@@ -8,16 +8,28 @@ import {
   hasRepresentativeDrawCadence,
   MIN_DRAW_CADENCE_SAMPLES,
 } from './showcase-gpu-cadence.mts';
+import type { SampleStats } from './showcase-gpu-cadence.mts';
 
 const require = createRequire(import.meta.url);
 const toolsDir = process.env.SHOWCASE_TOOLS_DIR;
 if (!toolsDir) {
   throw new Error('set SHOWCASE_TOOLS_DIR to a directory that contains node_modules/playwright');
 }
-const { chromium } = require(path.join(toolsDir, 'node_modules/playwright'));
+const { chromium }: typeof import('playwright') = require(path.join(toolsDir, 'node_modules/playwright'));
 const [base, outDir, label, ...paths] = process.argv.slice(2);
 if (!base || !outDir || !label || paths.length === 0) {
   throw new Error('usage: showcase-gpu-capture.mts <base-url> <out-dir> <label> <path...>');
+}
+
+declare const window: Window & { __probe: { draws: number[]; cpu: number[]; rafT: number } };
+/** One route and backend; showcase-receipts.mts reads these rows back. */
+export interface CaptureRow {
+  path: string; backend: string; vp: string; errors: string[];
+  loadMs?: number; firstDrawMs?: number | null; error?: string;
+  stats?: {
+    renderedFps: number; drawCadence: SampleStats | null; raf: SampleStats; rafCpu: SampleStats | null;
+    attrs: Record<string, string>; adapter: string | null; canvases: number;
+  };
 }
 
 const initScript = `(() => {
@@ -57,14 +69,14 @@ const initScript = `(() => {
   }
 })();`;
 
-const sortedStats = values => {
+const sortedStats = (values: number[]) => {
   if (!values.length) return null;
   const sorted = [...values].sort((a, b) => a - b);
   return {
     n: values.length,
     p50: Number(sorted[Math.floor(sorted.length * 0.5)].toFixed(2)),
     p95: Number(sorted[Math.floor(sorted.length * 0.95)].toFixed(2)),
-    max: Number(sorted.at(-1).toFixed(2)),
+    max: Number(sorted.at(-1)!.toFixed(2)),
   };
 };
 
@@ -78,7 +90,7 @@ try {
       const page = await context.newPage();
       await page.addInitScript(initScript);
       if (backend === 'webgl') await page.addInitScript('window.__gosx_scene3d_force_webgl = true;');
-      const errors = [];
+      const errors: string[] = [];
       page.on('pageerror', error => errors.push(`pageerror: ${String(error).slice(0, 250)}`));
       page.on('console', message => {
         if (message.type() === 'error') errors.push(`console: ${message.text().slice(0, 250)}`);
@@ -92,12 +104,12 @@ try {
         errors.push(`requestfailed: ${failure} ${request.url()}`);
       });
 
-      const row = { path: route, backend, vp: 'd1440', errors };
+      const row: CaptureRow = { path: route, backend, vp: 'd1440', errors };
       const startedAt = Date.now();
       try {
         await page.goto(base + route, { waitUntil: 'load', timeout: 60000 });
         row.loadMs = Date.now() - startedAt;
-        row.firstDrawMs = await page.evaluate(() => new Promise(resolve => {
+        row.firstDrawMs = await page.evaluate(() => new Promise<number | null>(resolve => {
           const start = performance.now();
           const check = () => {
             if (window.__probe.draws.length) return resolve(Math.round(window.__probe.draws[0]));
@@ -123,10 +135,10 @@ try {
         })();
 
         const sample = await page.evaluate(async () => {
-          const frameIntervals = [];
+          const frameIntervals: number[] = [];
           let previous = 0;
-          await new Promise(resolve => {
-            const next = timestamp => {
+          await new Promise<void>(resolve => {
+            const next = (timestamp: number) => {
               if (previous) frameIntervals.push(timestamp - previous);
               previous = timestamp;
               if (frameIntervals.length < 240) requestAnimationFrame(next);
@@ -137,15 +149,15 @@ try {
           const draws = window.__probe.draws;
           const cadence = draws.slice(1).map((timestamp, index) => timestamp - draws[index]);
           const marker = document.querySelector('[data-gosx-scene3d-renderer]') || document.querySelector('[data-gosx-scene3d-backend]');
-          const attrs = {};
+          const attrs: Record<string, string> = {};
           if (marker) for (const attribute of marker.getAttributeNames()) {
             if (/renderer|backend|dropped|quality|pacing|postfx/.test(attribute)) attrs[attribute] = (marker.getAttribute(attribute) || '').slice(0, 160);
           }
-          let adapter = null;
+          let adapter: string | null = null;
           try {
             const gl = document.createElement('canvas').getContext('webgl2');
             const extension = gl?.getExtension('WEBGL_debug_renderer_info');
-            if (extension) adapter = gl.getParameter(extension.UNMASKED_RENDERER_WEBGL);
+            if (extension) adapter = gl!.getParameter(extension.UNMASKED_RENDERER_WEBGL);
           } catch (_) {}
           return {
             drawCount: draws.length,

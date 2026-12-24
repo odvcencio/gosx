@@ -15,34 +15,43 @@ import { createRequire } from "node:module";
 const { readSceneMountSrc } = createRequire(import.meta.url)("./runtime-test-harness.ts");
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const read = (rel) => fs.readFileSync(path.join(here, rel), "utf8");
+const read = (rel: string) => fs.readFileSync(path.join(here, rel), "utf8");
 
 const loaderSource = transpile("../runtime/host/compatibility.ts") + "\n" + transpile("../runtime/scene3d/script-loader.ts");
 const bridgeSource = transpile("../runtime/scene3d/command-bridge.ts");
+
+interface Issue { scope: string; type: string; ref: string; component: string; source?: string }
+interface ScriptTag { attrs: Record<string, string>; setAttribute(name: string, value: string): void }
+// The loader sets both handlers before it adds the tag to the page.
+interface AppendedScript extends ScriptTag { onload(): void; onerror(event: object): void }
+interface PageWindow {
+  __gosx: { reportIssue(issue: Issue): Issue; scene3d?: { dispatchCrowdFrame(id: string, frame: Uint8Array): Promise<unknown> } };
+  __gosx_runtime_api: object; __gosx_scene3d_crowd_api?: object;
+}
 
 // sandbox evaluates the loader and the public command bridge against a page
 // whose feature-scene3d tag carries `dataset`. Script elements are recorded,
 // never executed; a test fires their onload or onerror itself.
 function sandbox(dataset = {}) {
-  const issues = [], scripts = [], errors = [];
+  const issues: Issue[] = [], scripts: AppendedScript[] = [], errors: string[] = [];
   const tag = { dataset };
   const document = {
-    querySelector: (selector) => (selector.includes("feature-scene3d") ? tag : null),
-    createElement: () => ({ attrs: {}, setAttribute(name, value) { this.attrs[name] = value; } }),
-    head: { appendChild(el) { scripts.push(el); return el; } },
+    querySelector: (selector: string) => (selector.includes("feature-scene3d") ? tag : null),
+    createElement: (): ScriptTag => ({ attrs: {}, setAttribute(name, value) { this.attrs[name] = value; } }),
+    head: { appendChild(el: AppendedScript) { scripts.push(el); return el; } },
   };
-  const window = { __gosx: { reportIssue: (issue) => { issues.push(issue); return issue; } }, __gosx_runtime_api: {} };
-  const console = { error: (...args) => errors.push(args.join(" ")), warn() {}, info() {}, log() {} };
+  const window: PageWindow = { __gosx: { reportIssue: (issue) => { issues.push(issue); return issue; } }, __gosx_runtime_api: {} };
+  const console = { error: (...args: unknown[]) => errors.push(args.join(" ")), warn() {}, info() {}, log() {} };
   const load = new Function("window", "document", "console", `${loaderSource}\n${bridgeSource}\nreturn ensureSceneGatedFeatureLoaded;`);
   return { ensure: load(window, document, console), window, issues, scripts, errors };
 }
 
 test("a crowd frame on a page that did not advertise the crowd chunk fails loudly and fetches nothing", async () => {
   const page = sandbox();
-  const first = page.window.__gosx.scene3d.dispatchCrowdFrame("crowd-root", new Uint8Array(8));
+  const first = page.window.__gosx.scene3d!.dispatchCrowdFrame("crowd-root", new Uint8Array(8));
   assert.equal(page.scripts.length, 0, "no unversioned /gosx/ fallback fetch");
   await assert.rejects(first, /scene3d-crowd chunk URL was not advertised/);
-  await assert.rejects(page.window.__gosx.scene3d.dispatchCrowdFrame("crowd-root", new Uint8Array(8)), /not advertised/);
+  await assert.rejects(page.window.__gosx.scene3d!.dispatchCrowdFrame("crowd-root", new Uint8Array(8)), /not advertised/);
   assert.equal(page.issues.length, 1, "reported once, not once per frame");
   assert.deepEqual(
     { scope: page.issues[0].scope, type: page.issues[0].type, ref: page.issues[0].ref, component: page.issues[0].component },

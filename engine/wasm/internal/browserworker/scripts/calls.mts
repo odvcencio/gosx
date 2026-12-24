@@ -3,7 +3,18 @@
 // would see it. Results land in window.__calls for the Go test to check.
 //
 // Query flags: crash=1 also presses the crash button at the end.
-export async function init(page) {
+import type { Page } from "playwright";
+
+// A call result as the page's signal store holds it.
+interface CallResult { ID: number; Value?: { Total: number }; Error: string; Seen: number }
+interface CallsPage {
+  __calls: { states: string[]; results: string[]; renders: number; steps: object[]; box: CallResult[]; late: CallResult[]; lastTick?: string };
+  __gosx_subscribe_shared_signal?: (name: string, handler: (value: CallResult) => void, options: { immediate: boolean }) => void;
+}
+declare const window: Window & CallsPage;
+declare const document: { getElementById(id: "add"): HTMLButtonElement } & Document;
+
+export async function init(page: Page) {
   await page.addInitScript(() => {
     window.__calls = { states: [], results: [], renders: 0, steps: [], box: [], late: [] };
     // Every value the page's store holds for the mailbox channel's result signal,
@@ -17,10 +28,10 @@ export async function init(page) {
     };
     document.addEventListener("DOMContentLoaded", record);
     const watch = () => {
-      const text = id => (document.getElementById(id) || {}).textContent || "";
+      const text = (id: string) => (document.getElementById(id) || {}).textContent || "";
       const state = document.getElementById("state"), result = document.getElementById("result"), tick = document.getElementById("tick");
       if (!state || !result || !tick) { setTimeout(watch, 20); return; }
-      const push = (list, value) => { if (list[list.length - 1] !== value) list.push(value); };
+      const push = (list: string[], value: string) => { if (list[list.length - 1] !== value) list.push(value); };
       push(window.__calls.states, text("state")); push(window.__calls.results, text("result"));
       new MutationObserver(() => { push(window.__calls.states, text("state")); push(window.__calls.results, text("result")); }).observe(document.body, { childList: true, subtree: true, characterData: true });
       // Count how often the view signal re-renders the tick (a text change).
@@ -30,12 +41,12 @@ export async function init(page) {
   });
 }
 
-const text = (page, id) => page.evaluate(i => (document.getElementById(i) || {}).textContent || "", id);
-const waitText = (page, id, re, timeout = 15000) =>
+const text = (page: Page, id: string) => page.evaluate(i => (document.getElementById(i) || {}).textContent || "", id);
+const waitText = (page: Page, id: string, re: RegExp, timeout = 15000) =>
   page.waitForFunction(([i, source]) => new RegExp(source).test((document.getElementById(i) || {}).textContent || ""), [id, re.source], { timeout, polling: 20 });
-const step = (page, name, value) => page.evaluate(([n, v]) => window.__calls.steps.push({ name: n, value: v, at: performance.now() }), [name, value]);
+const step = (page: Page, name: string, value: unknown) => page.evaluate(([n, v]) => window.__calls.steps.push({ name: n, value: v, at: performance.now() }), [name, value]);
 
-export async function run(page) {
+export async function run(page: Page) {
   const url = new URL(page.url());
   const mode = url.searchParams.get("mode") || "worker";
   if (mode === "required") {

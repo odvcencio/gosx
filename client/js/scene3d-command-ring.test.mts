@@ -22,25 +22,48 @@ const OP_TRANSFORM = 1;
 const OP_VISIBILITY = 2;
 const OP_SCALAR = 3;
 
-function bootBridge({ mounts = {}, dispatchLog = [], loadRuntime = true, mockDispatch = true } = {}) {
+type Context = import("node:vm").Context;
+interface SceneCommand { kind: string | number; objectId: string; data?: { props?: object } }
+type SceneCommands = SceneCommand[] | { commands: SceneCommand[] };
+type RingVisitor = (op: number, id: number, arg0: number, arg1: number, view: DataView, payloadOffset: number, payloadWords: number) => boolean | void;
+interface DispatchResult { applied?: boolean; fallback?: boolean; target?: string; count?: number }
+type QueuedRing = Promise<number> & { binary: boolean; count: number };
+// window.__gosx.scene3d
+interface CommandAPI {
+  decodeCommandRing(ring: ArrayBufferLike | Uint8Array, visit: RingVisitor, byteOffset?: number, byteLength?: number): number;
+  dispatchCommands(target: string, cmds: SceneCommand[]): Promise<DispatchResult>;
+  // Returns how many records it read (-1 for a ring that it cannot read), a promise of that number
+  // while older commands of the mount are still pending, or the result of the fallback commands.
+  applyCommandRing(
+    target: string, ring: ArrayBufferLike | object[], options?: { byteOffset?: number; byteLength?: number; fallbackCommands?: object[] },
+  ): number | QueuedRing | Promise<DispatchResult>;
+}
+interface BootOptions {
+  mounts?: Record<string, { __gosxScene3DHandle: object }>;
+  dispatchLog?: { target: string; cmds: SceneCommands }[];
+  loadRuntime?: boolean; mockDispatch?: boolean;
+}
+interface BootedBridge { win: Context; api: CommandAPI; dispatchLog: { target: string; cmds: SceneCommands }[]; getPreloadCount(): number }
+
+function bootBridge({ mounts = {}, dispatchLog = [], loadRuntime = true, mockDispatch = true }: BootOptions = {}): BootedBridge {
   const doc = {
-    getElementById: (id) => mounts[id] || null,
+    getElementById: (id: string) => mounts[id] || null,
   };
   let preloadCount = 0;
-  const win = {
+  const win: Context = {
     document: doc,
     SharedArrayBuffer,
     Atomics,
     __gosx: {},
   };
   const runtimeBridge = {
-    dispatchCommands(target, cmds) {
+    dispatchCommands(target: string, cmds: SceneCommands) {
       dispatchLog.push({ target, cmds });
       return { fallback: true, target, count: Array.isArray(cmds) ? cmds.length : (cmds?.commands?.length || 0) };
     },
     applyCommandScripts() {},
   };
-  const ensureSceneGatedFeatureLoaded = (name) => {
+  const ensureSceneGatedFeatureLoaded = (name: string) => {
     if (name === "command") {
       preloadCount++;
       return Promise.resolve(win.__gosx_scene3d_command_bridge || runtimeBridge);
@@ -79,7 +102,7 @@ function bootBridge({ mounts = {}, dispatchLog = [], loadRuntime = true, mockDis
   return { win, api: win.__gosx.scene3d, dispatchLog, getPreloadCount: () => preloadCount };
 }
 
-function makeRing(capacityRecords, { shared = false, byteOffset = 0 } = {}) {
+function makeRing(capacityRecords: number, { shared = false, byteOffset = 0 } = {}) {
   const byteLength = (HDR_WORDS + capacityRecords * RECORD_WORDS) * 4;
   const ab = shared ? new SharedArrayBuffer(byteOffset + byteLength) : new ArrayBuffer(byteOffset + byteLength);
   const dv = new DataView(ab, byteOffset, byteLength);
@@ -94,7 +117,7 @@ function makeRing(capacityRecords, { shared = false, byteOffset = 0 } = {}) {
   return { ab, dv, byteOffset, byteLength, cap: capacityRecords };
 }
 
-function pushRecord(ring, op, id, arg0, arg1, floats = []) {
+function pushRecord(ring: ReturnType<typeof makeRing>, op: number, id: number, arg0: number, arg1: number, floats: number[] = []) {
   const { dv, cap } = ring;
   const cap2 = cap * 2;
   const head = dv.getUint32(16, true);
@@ -128,7 +151,7 @@ test("command-bridge decodes Go CommandRing binary layout across wrap-around and
   assert.equal(pushRecord(ring, OP_VISIBILITY, 104, 0, 0), false);
   assert.equal(ring.dv.getUint32(24, true), 1);
 
-  const firstPass = [];
+  const firstPass: Record<"op" | "id" | "a0" | "a1" | "pw" | "f0" | "f12", number>[] = [];
   const consumed1 = api.decodeCommandRing(
     ring.ab,
     (op, id, a0, a1, dv, po, pw) => {
@@ -150,7 +173,7 @@ test("command-bridge decodes Go CommandRing binary layout across wrap-around and
   assert.equal(pushRecord(ring, OP_TRANSFORM, 105, 1, 9, [1, 2, 3, 0.1, 0.2, 0.3, 2, 2, 2]), true);
   assert.equal(pushRecord(ring, OP_SCALAR, 106, 3, 1, [9.5]), true);
 
-  const secondPass = [];
+  const secondPass: Record<"op" | "id" | "a0" | "a1" | "f0" | "f1", number>[] = [];
   const consumed2 = api.decodeCommandRing(
     new Uint8Array(ring.ab, ring.byteOffset, ring.byteLength),
     (op, id, a0, a1, dv, po) => {
@@ -170,7 +193,7 @@ test("command-bridge decodes Go CommandRing binary layout across wrap-around and
   pushRecord(partialRing, OP_VISIBILITY, 1, 1, 0);
   pushRecord(partialRing, OP_VISIBILITY, 2, 0, 0);
   pushRecord(partialRing, OP_SCALAR, 3, 2, 1, [9.5]);
-  const stopSeen = [];
+  const stopSeen: number[][] = [];
   const consumedPartial = api.decodeCommandRing(partialRing.ab, (op, id) => {
     if (id === 2) return false;
     stopSeen.push([op, id]);
@@ -192,11 +215,11 @@ test("command-bridge decodes Go CommandRing binary layout across wrap-around and
 });
 
 test("command-bridge decodes SharedArrayBuffer ring with Atomics and supports mount dispatch + JSON fallback", async () => {
-  const mountSeen = [];
+  const mountSeen: number[][] = [];
   const mounts = {
     arena: {
       __gosxScene3DHandle: {
-        applyRingCommand(op, id, a0, a1, dv, po) {
+        applyRingCommand(op: number, id: number, a0: number, a1: number, dv: DataView, po: number) {
           mountSeen.push([op, id, a0, a1, dv.getFloat32(po, true)]);
         },
       },
@@ -204,13 +227,13 @@ test("command-bridge decodes SharedArrayBuffer ring with Atomics and supports mo
     jsonOnly: {
       __gosxScene3DHandle: {
         __gosxScene3DCommandReady: true,
-        applyCommands(cmds) {
+        applyCommands(cmds: SceneCommand[]) {
           dispatchLog.push({ target: "jsonOnly", cmds });
         },
       },
     },
   };
-  const dispatchLog = [];
+  const dispatchLog: { target: string; cmds: SceneCommand[] }[] = [];
   const { api } = bootBridge({ mounts, dispatchLog });
 
   const sabRing = makeRing(4, { shared: true, byteOffset: 32 });
@@ -253,25 +276,25 @@ test("command-bridge decodes SharedArrayBuffer ring with Atomics and supports mo
   // Invalid binary ring falls back cleanly to fallbackCommands when supplied.
   const fbRes = await api.applyCommandRing("jsonOnly", new ArrayBuffer(8), {
     fallbackCommands: [{ kind: "setVisibility", objectId: "cube", visible: true }],
-  });
+  }) as DispatchResult;
   assert.equal(fbRes.applied, true);
   assert.equal(dispatchLog.length, 2);
 
   // Direct JSON array fallback when no binary ring is supplied.
-  const jsonRes = await api.applyCommandRing("jsonOnly", [{ kind: "removeObject", objectId: "old" }]);
+  const jsonRes = await api.applyCommandRing("jsonOnly", [{ kind: "removeObject", objectId: "old" }]) as DispatchResult;
   assert.equal(jsonRes.applied, true);
   assert.equal(dispatchLog.length, 3);
 });
 
 test("command-bridge serializes applyCommandRing behind pending async dispatchCommands queue", async () => {
-  const order = [];
-  let releaseResolve;
-  const gate = new Promise((r) => { releaseResolve = r; });
+  const order: string[][] = [];
+  let releaseResolve!: () => void;
+  const gate = new Promise<void>((r) => { releaseResolve = r; });
   const mounts = {
     asyncMount: {
       __gosxScene3DHandle: {
         __gosxScene3DCommandReady: true,
-        applyCommands(cmds) {
+        applyCommands(cmds: SceneCommand[]) {
           order.push(cmds.map((c) => c.kind + ":" + c.objectId));
         },
       },
@@ -279,7 +302,7 @@ test("command-bridge serializes applyCommandRing behind pending async dispatchCo
   };
   const { api, win } = bootBridge({ mounts, mockDispatch: false });
   win.__gosx_scene3d_assets = {
-    async resolveCommands(cmds) {
+    async resolveCommands(cmds: Required<SceneCommand>[]) {
       await gate;
       return cmds.map((c) => ({ ...c, data: { ...c.data, props: { ...c.data.props, vertices: [0, 0, 0] } } }));
     },
@@ -290,7 +313,7 @@ test("command-bridge serializes applyCommandRing behind pending async dispatchCo
   await Promise.resolve();
   const ring = makeRing(2);
   pushRecord(ring, OP_VISIBILITY, 42, 1, 0);
-  const queuedRing = api.applyCommandRing("asyncMount", ring.ab);
+  const queuedRing = api.applyCommandRing("asyncMount", ring.ab) as QueuedRing;
   assert.equal(typeof queuedRing?.then, "function");
   // Synchronous consumption is exposed on the queued result: the tail has
   // already advanced even though application is still behind the gate.

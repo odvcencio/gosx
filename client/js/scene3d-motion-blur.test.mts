@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import type { Context } from 'node:vm';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const ts = createRequire(new URL('../runtime/package.json', import.meta.url))('typescript');
-const read = path => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
+const read = (path: string) => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
 
 function load(files = ['depthfx', 'motion-blur', 'motion-blur-wgpu', 'motion-blur-gl']) {
-  const window = { console };
+  const window: Context = { console };
   const context = vm.createContext({ window, console, Float32Array, Int32Array, Math, Object, Array, Map, WeakMap, performance: { now: () => clock }, Date,
     GPUBufferUsage: { UNIFORM: 1, COPY_DST: 2, STORAGE: 4 }, GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 }, GPUTextureUsage: { TEXTURE_BINDING: 0x4, COPY_DST: 0x2, RENDER_ATTACHMENT: 0x10 } });
   for (const name of files) {
@@ -46,7 +47,7 @@ test('plan reads the preset, clamps to the tile, and follows the quality tier', 
   assert.deepEqual([plan.samples, plan.tile, plan.maxBlur, plan.strength, plan.quality], [10, 24, 24, 0.5, 'medium']);
   plan = fx.motionBlurPlan({ quality: 'low', maxBlur: 8 }, {}, 540);
   assert.equal(plan.maxBlur, 4, 'blur limit scales with canvas height');
-  const frame = tier => ({ meta: { qualityEnabled: true, qualityTier: tier } });
+  const frame = (tier: string) => ({ meta: { qualityEnabled: true, qualityTier: tier } });
   assert.equal(fx.motionBlurPlan({ quality: 'high' }, frame('survival'), 1080).skip, true);
   assert.equal(fx.motionBlurPlan({ quality: 'high' }, frame('low'), 1080).skip, true);
   plan = fx.motionBlurPlan({ quality: 'high' }, frame('balanced'), 1080);
@@ -98,15 +99,15 @@ test('eye and forward come out of the inverse view-projection', () => {
 });
 
 function mockGL({ floatTargets = true } = {}) {
-  const calls = [];
-  const gl = new Proxy({}, {
+  const calls: [name: string, ...args: unknown[]][] = [];
+  const gl = new Proxy<Record<string | symbol, unknown>>({}, {
     get(target, name) {
       if (name in target) return target[name];
       if (typeof name === 'symbol') return undefined;
       if (name === 'getExtension') return () => (floatTargets ? {} : null);
       if (name === 'checkFramebufferStatus') return () => 'FRAMEBUFFER_COMPLETE';
       if (/^[A-Z0-9_]+$/.test(name)) return name;
-      return (...args) => {
+      return (...args: unknown[]) => {
         calls.push([name, ...args]);
         if (name === 'getShaderParameter' || name === 'getProgramParameter') return true;
         if (name.startsWith('create')) return { kind: name };
@@ -122,7 +123,7 @@ test('WebGL blur skips the first frame, then runs four passes per frame and rest
   const { gl, calls } = mockGL();
   const state = { gl };
   const effect = { kind: 'motionBlur', quality: 'medium', strength: 0.5, maxBlur: 32 };
-  const frame = x => ({ viewProj: perspective(x, false), camera: {}, lights: [] });
+  const frame = (x: number) => ({ viewProj: perspective(x, false), camera: {}, lights: [] });
   clock = 1000;
   const input = { c: 1 }, target = { fbo: 'f', colorTex: { t: 'out' } };
   assert.equal(fx.webglRun(state, effect, 0, input, target, 320, 180, { d: 1 }, frame(0)), input, 'no previous frame yet');
@@ -132,7 +133,7 @@ test('WebGL blur skips the first frame, then runs four passes per frame and rest
   assert.equal(calls.filter(c => c[0] === 'drawArrays').length, 4, 'velocity, tile max, neighbor max, gather');
   const viewports = calls.filter(c => c[0] === 'viewport').map(c => [c[3], c[4]]);
   assert.deepEqual(viewports, [[320, 180], [14, 8], [14, 8], [320, 180]], 'tile targets are ceil(size / 24)');
-  assert.equal(calls.filter(c => c[0] === 'bindVertexArray').pop()[1], null);
+  assert.equal(calls.filter(c => c[0] === 'bindVertexArray').pop()![1], null);
   fx.dispose(state);
 });
 
@@ -156,15 +157,15 @@ test('WebGL blur needs float color targets and a depth texture', () => {
 });
 
 function mockDevice() {
-  const log = [];
-  const resource = (kind, extra = {}) => ({ kind, destroy() {}, createView() { return { view: kind }; }, ...extra });
-  const pass = { setPipeline: p => log.push(['pipeline', p.label]), setBindGroup: () => {}, draw: n => log.push(['draw', n]), end: () => {} };
+  const log: [event: 'pipeline' | 'pass' | 'draw' | 'write', labelOrCount: string | number][] = [];
+  const resource = (kind: string, extra = {}) => ({ kind, destroy() {}, createView() { return { view: kind }; }, ...extra });
+  const pass = { setPipeline: (p: { label: string }) => log.push(['pipeline', p.label]), setBindGroup: () => {}, draw: (n: number) => log.push(['draw', n]), end: () => {} };
   const device = checkGPUBindings({
-    queue: { writeBuffer: (_b, _o, data) => log.push(['write', data.length]) },
-    createBuffer: d => resource('buffer', d), createTexture: d => resource('texture', d), createShaderModule: d => resource('module', d),
-    createBindGroupLayout: () => resource('bgl'), createPipelineLayout: () => resource('pl'), createBindGroup: d => resource('group', d),
-    createRenderPipeline: d => ({ label: d.label, targets: d.fragment.targets }),
-    createCommandEncoder: () => ({ beginRenderPass: d => { log.push(['pass', d.label]); return pass; } }),
+    queue: { writeBuffer: (_b: GPUBuffer, _o: number, data: Float32Array) => log.push(['write', data.length]) },
+    createBuffer: (d: GPUBufferDescriptor) => resource('buffer', d), createTexture: (d: GPUTextureDescriptor) => resource('texture', d), createShaderModule: (d: GPUShaderModuleDescriptor) => resource('module', d),
+    createBindGroupLayout: () => resource('bgl'), createPipelineLayout: () => resource('pl'), createBindGroup: (d: GPUBindGroupDescriptor) => resource('group', d),
+    createRenderPipeline: (d: { label: string; fragment: GPUFragmentState }) => ({ label: d.label, targets: d.fragment.targets }),
+    createCommandEncoder: () => ({ beginRenderPass: (d: { label: string }) => { log.push(['pass', d.label]); return pass; } }),
   });
   return { device, log };
 }
@@ -175,7 +176,7 @@ test('WebGPU blur runs four passes and feeds mover velocity when the renderer su
   const state = { device };
   const effect = { kind: 'motionBlur', quality: 'high' };
   const encoder = device.createCommandEncoder();
-  const frame = (x, motion) => ({ viewProj: perspective(x, true), camera: {}, lights: [], motion });
+  const frame = (x: number, motion?: { velocityView: object }) => ({ viewProj: perspective(x, true), camera: {}, lights: [], motion });
   clock = 5000;
   const input = { id: 'in' }, output = { id: 'out' };
   assert.equal(fx.webgpuRun(state, effect, 1, encoder, input, output, 'rgba16float', {}, 640, 360, frame(0), null), input);
@@ -249,7 +250,7 @@ test('WebGL motion blur binds a depth-tested mover target only on moving frames'
   clock += 16; draw({ ...frame, velocityView });
   assert.equal(fx.stats.motionBlur.moverFrames, 1);
   assert.ok(calls.some(c => c[0] === 'bindTexture' && c[2] === velocityView));
-  assert.ok(calls.some(c => c[0] === 'shaderSource' && /abs\(mover.b - surfaceW\)/.test(c[2])));
+  assert.ok(calls.some(c => c[0] === 'shaderSource' && /abs\(mover.b - surfaceW\)/.test(c[2] as string)));
   clock += 16; draw(frame);
   assert.equal(fx.stats.motionBlur.moverFrames, 1);
   assert.equal(fx.stats.motionBlur.frames, 2);

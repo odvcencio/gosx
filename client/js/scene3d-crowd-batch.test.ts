@@ -7,17 +7,67 @@ const { transpileScene3DSource } = require("./scene3d-test-source.ts");
 // the Scene3D API: createSceneRenderBundle, prepareScene and the ray picker.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const vm = require("node:vm");
 const { bootstrapSource, createContext, runScript, flushAsyncWork } = require("./runtime-test-harness.ts");
 const fs = require("node:fs");
 const path = require("node:path");
 
+type SceneBundleCamera = import("./runtime-test-harness.ts").SceneBundleCamera;
+type Bounds = import("./runtime-test-harness.ts").Bounds;
+type CrowdSkin = import("./runtime-test-harness.ts").CrowdSkin;
+type CrowdMotion = import("./runtime-test-harness.ts").CrowdMotion;
+
+interface SceneObject {
+  id: string; x: number; vertices: { immutable?: boolean; revision?: number }; parentMatrix: Float32Array | null;
+  color: string | (number | undefined)[]; specularColor?: number[];
+  selected?: boolean; visible?: boolean; pickable?: boolean; planarReflection?: boolean;
+  _crowdSkin?: CrowdSkin; _crowdMotion?: CrowdMotion;
+}
+interface CrowdAgent extends SceneObject { _crowdSkin: CrowdSkin; }
+interface MotionAgent extends CrowdAgent { _crowdMotion: CrowdMotion; }
+interface CrowdOptions { motion?: boolean; parent?: string; appearance?: object; }
+
+// A bundle holds one record for a batch, and one for each object outside a batch.
+interface ObjectRecord { id: string; renderPass: string; planarReflection: boolean; _crowdBatch?: undefined; instanceCount?: undefined; }
+interface BatchRecord {
+  id: string; renderPass: string; planarReflection: boolean; _crowdBatch: true; instanceCount: number;
+  crowdMembers: object[]; instanceMatrices: object[]; bounds: Bounds; depthCenter?: number; crowdMotion: boolean;
+  crowdRevision: number; crowdShape: number; crowdDirtyRanges: ArrayLike<number> | null; crowdDirtyBase: number;
+  crowdParentMatrix: Float32Array | null;
+  crowdPickRecords(): { id: string; modelMatrix: Float32Array; bounds: Bounds }[];
+}
+interface CrowdBundle {
+  camera: SceneBundleCamera; meshObjects: (ObjectRecord | BatchRecord)[]; materials: object[];
+  retainedMeshObjectCount: number; retainedMeshVertexCount: number;
+}
+interface PreparedCrowd { ir: CrowdBundle; camera: SceneBundleCamera; pbrPasses: Record<"opaque" | "alpha", { id: string }[]>; rebuilds: number; }
+interface InstancedGLB { parentNode: string; palette?: string[]; castShadow?: boolean; instances: { id: string; tint?: number }[]; }
+interface SceneApi {
+  normalizeSceneObject(props: object, index: number): SceneObject;
+  createSceneRenderBundle(...frame: unknown[]): CrowdBundle;
+  prepareScene(bundle: CrowdBundle, camera: SceneBundleCamera, viewport: object, previous: PreparedCrowd | null): PreparedCrowd;
+  sceneRaycastPick(x: number, y: number, width: number, height: number, camera: SceneBundleCamera, bundle: CrowdBundle): { object: { id: string } } | null;
+  sceneReflectOpaqueList(records: CrowdBundle["meshObjects"], materials: object[]): CrowdBundle["meshObjects"];
+  normalizeSceneInstancedGLBMeshEntry(entry: object, index: number, previous: InstancedGLB | null): InstancedGLB;
+  sceneInstancedGLBModelsFromBatches(batches: InstancedGLB[]): { castShadow?: boolean }[];
+}
+type VesselState = object;
+interface VesselPhysics {
+  create(config: object, ocean: object, collision: object): VesselState;
+  localPoint(state: VesselState, x: number, y: number, z: number): { x: number; y: number; z: number };
+}
+interface VesselModelAPI {
+  create(scene: { objects: Map<string, SceneObject> }, config: object, physics: VesselPhysics): {
+    pose: Float32Array; update(state: VesselState, camera: object, time: number, detail?: number): void;
+  };
+}
+type VesselWindow = { __gosx_scene3d_vessel_physics?: VesselPhysics; __gosx_scene3d_vessel_model?: VesselModelAPI };
 
 // The bootstrap runs in a vm context, whose Float32Array differs from this
 // file's. The runtime tests typed arrays with instanceof, so build them in its
 // realm, as a browser page would.
-async function makeSceneApiEnv() {
+async function makeSceneApiEnv(): Promise<SceneApi> {
   const env = createContext({});
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
@@ -44,16 +94,18 @@ function cubeVertices() {
       joints.push(0, 0, 0, 0); weights.push(1, 0, 0, 0);
     }
   }
-  const f32 = values => new Float32(values);
+  const f32 = (values: number[]) => new Float32(values);
   return { count: 36, positions: f32(positions), normals: f32(normals), uvs: f32(uvs), tangents: f32(tangents), joints: f32(joints), weights: f32(weights) };
 }
 
-function matrixAt(x, z) {
+function matrixAt(x: number, z: number) {
   return new Float32([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, z, 1]);
 }
 
 // Agents shaped like hydrated InstancedGLB crowd objects.
-function makeCrowd(api, count, options = {}) {
+function makeCrowd(api: SceneApi, count: number, options: CrowdOptions & { motion: true }): MotionAgent[];
+function makeCrowd(api: SceneApi, count: number, options?: CrowdOptions): CrowdAgent[];
+function makeCrowd(api: SceneApi, count: number, options: CrowdOptions = {}): CrowdAgent[] {
   const proto = api.normalizeSceneObject(Object.assign({ id: "proto", kind: "mesh", vertices: cubeVertices(),
     materialKind: "standard", color: "#c8b27a", pickable: false }, options.appearance), 0);
   proto.vertices.immutable = true;
@@ -72,17 +124,17 @@ function makeCrowd(api, count, options = {}) {
       object._crowdMotion = { atlas, clipTable: { count: 1 }, record: new Float32(24), dirty: false,
         bounds: { minX: i * 2 - 1, minY: -1, minZ: -11, maxX: i * 2 + 1, maxY: 1, maxZ: -9 } };
     }
-    objects.push(object);
+    objects.push(object as CrowdAgent);
   }
   return objects;
 }
 
-function build(api, objects, camera = { x: 0, y: 2, z: 10, fov: 60, near: .1, far: 500 }, caps = capabilities) {
+function build(api: SceneApi, objects: SceneObject[], camera: SceneBundleCamera = { x: 0, y: 2, z: 10, fov: 60, near: .1, far: 500 }, caps = capabilities) {
   return api.createSceneRenderBundle(640, 360, "#000000", camera, objects, [], [], [], [], {}, 0,
     [], [], [], [], [], 0, false, caps);
 }
 
-function batchRecords(bundle) {
+function batchRecords(bundle: CrowdBundle) {
   return bundle.meshObjects.filter(record => record._crowdBatch === true);
 }
 
@@ -250,7 +302,7 @@ test("a translucent crowd keeps one record per agent so each sorts by depth", as
 
 test("translucent objects re-sort by depth when the camera moves even though the plan is reused", async () => {
   const api = await makeSceneApiEnv();
-  const glass = (id, z) => {
+  const glass = (id: string, z: number) => {
     const object = api.normalizeSceneObject({ id, kind: "mesh", vertices: cubeVertices(), z, wireframe: false, opacity: .5, blendMode: "alpha", color: "#88ccff" }, 0);
     object.vertices.immutable = true;
     object.vertices.revision = 0;
@@ -318,21 +370,21 @@ test("a partial motion frame hands the renderer the changed slot ranges", async 
 
   for (const slot of [3, 4, 5, 90, 150, 151]) objects[slot]._crowdMotion.dirty = true;
   build(api, objects);
-  assert.deepEqual(Array.from(record.crowdDirtyRanges), [3, 6, 90, 91, 150, 152]);
+  assert.deepEqual(Array.from(record.crowdDirtyRanges!), [3, 6, 90, 91, 150, 152]);
   assert.equal(record.crowdDirtyBase, record.crowdRevision - 1);
 
   // The renderer has not cleared the flags, so the next bundle repeats them.
   const before = record.crowdRevision;
   build(api, objects);
   assert.equal(record.crowdRevision, before + 1);
-  assert.deepEqual(Array.from(record.crowdDirtyRanges), [3, 6, 90, 91, 150, 152]);
+  assert.deepEqual(Array.from(record.crowdDirtyRanges!), [3, 6, 90, 91, 150, 152]);
 
   // A bundle with no change keeps the revision and the ranges that describe it.
   for (const object of objects) object._crowdMotion.dirty = false;
   const quiet = record.crowdRevision;
   build(api, objects);
   assert.equal(record.crowdRevision, quiet);
-  assert.deepEqual(Array.from(record.crowdDirtyRanges), [3, 6, 90, 91, 150, 152]);
+  assert.deepEqual(Array.from(record.crowdDirtyRanges!), [3, 6, 90, 91, 150, 152]);
 
   // A membership change restates every slot again.
   objects.splice(10, 1);
@@ -347,20 +399,20 @@ test("scattered changes collapse into a bounded range list", async () => {
   for (const object of objects) object._crowdMotion.dirty = false;
   for (let slot = 0; slot < 600; slot += 2) objects[slot]._crowdMotion.dirty = true;
   build(api, objects);
-  assert.ok(record.crowdDirtyRanges.length <= 256);
-  assert.equal(record.crowdDirtyRanges[0], 0);
-  assert.equal(record.crowdDirtyRanges[record.crowdDirtyRanges.length - 1], 599);
+  assert.ok(record.crowdDirtyRanges!.length <= 256);
+  assert.equal(record.crowdDirtyRanges![0], 0);
+  assert.equal(record.crowdDirtyRanges![record.crowdDirtyRanges!.length - 1], 599);
 });
 
 // A node the way the vessel presents itself: parts named "<node>/<part>" that
 // share one parentMatrix, which the vessel rewrites in place every frame.
-function makeShip(api, pose) {
+function makeShip(api: SceneApi, pose: Float32Array | null) {
   const part = api.normalizeSceneObject({ id: "ship/hull", kind: "mesh", vertices: cubeVertices(), materialKind: "standard", color: "#884422", pickable: false }, 0);
   Object.assign(part, { x: 0, y: 0, z: 0, rotationX: 0, rotationY: 0, rotationZ: 0, parentMatrix: pose, static: false });
   return part;
 }
 
-function yawPose(yaw, x, y, z) {
+function yawPose(yaw: number, x: number, y: number, z: number) {
   const c = Math.cos(yaw), s = Math.sin(yaw);
   return new Float32([c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, x, y, z, 1]);
 }
@@ -372,7 +424,7 @@ test("a parented crowd carries the node's world matrix and follows it without a 
   const first = build(api, objects);
   const [record] = batchRecords(first);
   assert.ok(record.crowdParentMatrix, "the record carries a batch matrix");
-  assert.ok(Array.from(pose).every((v, i) => record.crowdParentMatrix[i] === v), "the record carries the node's matrix values");
+  assert.ok(Array.from(pose).every((v, i) => record.crowdParentMatrix![i] === v), "the record carries the node's matrix values");
   assert.equal(first.meshObjects.filter(r => r.id === "ship/hull").length, 1, "the node itself is an ordinary record");
   const revision = record.crowdRevision;
   const localMinX = record.bounds.minX - 100;
@@ -407,7 +459,7 @@ test("a crowd draws in world space until its parent exists, and again if it goes
   const pose = yawPose(0, 50, 0, 0);
   const ship = makeShip(api, pose);
   build(api, [ship, ...crowd]);
-  assert.equal(record.crowdParentMatrix[12], 50);
+  assert.equal(record.crowdParentMatrix![12], 50);
   assert.ok(Math.abs(record.bounds.minX - (worldMinX + 50)) < 1e-4);
   build(api, crowd);
   assert.equal(record.crowdParentMatrix, null);
@@ -423,7 +475,7 @@ test("a parent name matches a node or its parts, not a longer name", async () =>
   assert.equal(record.crowdParentMatrix, null);
   const exact = makeShip(api, yawPose(0, 7, 0, 0));
   exact.id = "ship";
-  assert.equal(batchRecords(build(api, [other, exact, ...crowd]))[0].crowdParentMatrix[12], 7);
+  assert.equal(batchRecords(build(api, [other, exact, ...crowd]))[0].crowdParentMatrix![12], 7);
 });
 
 test("a crowd named under its parent's id never resolves one of its own agents as the parent", async () => {
@@ -442,7 +494,7 @@ test("a crowd named under its parent's id never resolves one of its own agents a
   const ship = makeShip(api, pose);
   const [record] = batchRecords(build(api, [...crowd, ship]));
   assert.equal(record.instanceCount, 3);
-  assert.equal(record.crowdParentMatrix[12], 70, "the batch rides the ship's pose, not its stray agent at x=500");
+  assert.equal(record.crowdParentMatrix![12], 70, "the batch rides the ship's pose, not its stray agent at x=500");
   // With no ship in the scene the crowd must draw in world space, not ride its own agent.
   const alone = batchRecords(build(api, crowd))[0];
   assert.equal(alone.crowdParentMatrix, null);
@@ -503,12 +555,13 @@ test("a crowd parented on today's vessel rides its JS-computed pose", async () =
   // The real vessel authority, as the vessel mount runs it: physics state in,
   // pose matrix out, written into every part's parentMatrix.
   const root = path.resolve(__dirname, "../..");
-  const vessel = vm.createContext({ window: {}, Float32Array, Uint8Array, Uint16Array, Uint32Array, Int8Array, Int16Array, ArrayBuffer, DataView, TextDecoder });
+  const vessel = vm.createContext<import("node:vm").Context & { window: VesselWindow }>({ window: {}, Float32Array,
+    Uint8Array, Uint16Array, Uint32Array, Int8Array, Int16Array, ArrayBuffer, DataView, TextDecoder });
   for (const source of ["client/js/bootstrap-src/11-scene-math.ts", "client/runtime/scene3d/gltf.ts", "client/runtime/scene3d/vessel-navigation.ts",
     "client/runtime/scene3d/vessel-physics.ts", "client/runtime/scene3d/vessel-model.ts"]) {
     vm.runInContext(transpileScene3DSource(source, fs.readFileSync(path.join(root, source), "utf8")), vessel);
   }
-  const physics = vessel.window.__gosx_scene3d_vessel_physics, modelAPI = vessel.window.__gosx_scene3d_vessel_model;
+  const physics = vessel.window.__gosx_scene3d_vessel_physics!, modelAPI = vessel.window.__gosx_scene3d_vessel_model!;
   const hull = makeShip(api, null);
   hull.id = "ship-high/tarred-hull";
   const mast = makeShip(api, null);
@@ -527,7 +580,7 @@ test("a crowd parented on today's vessel rides its JS-computed pose", async () =
     const [record] = batchRecords(bundle);
     const pose = hull.parentMatrix;
     assert.ok(pose === mast.parentMatrix && pose === model.pose, "the vessel shares one pose matrix across its parts");
-    assert.ok(Array.from(pose).every((v, i) => record.crowdParentMatrix[i] === v), "frame " + frame + ": the batch matrix is the vessel pose");
+    assert.ok(Array.from(pose).every((v, i) => record.crowdParentMatrix![i] === v), "frame " + frame + ": the batch matrix is the vessel pose");
     // Spot check: the agent at ship-local (2i, 0, -10) lands where the vessel says that deck point is.
     const local = physics.localPoint(state, 6, 0, -10);
     const [pick] = record.crowdPickRecords();
@@ -550,12 +603,12 @@ test("an InstancedGLB batch keeps its palette and each instance's tint index thr
   const api = await makeSceneApiEnv();
   const batch = api.normalizeSceneInstancedGLBMeshEntry({ id: "shirts", src: "/p.glb", palette: [" #d8a373 ", "#3a5a8c", 7],
     instances: [{ id: "a", tint: 2 }, { id: "b" }, { id: "c", tint: 1.9 }, { id: "d", tint: -3 }, { id: "e", tint: "x" }] }, 0, null);
-  assert.deepEqual(Array.from(batch.palette), ["#d8a373", "#3a5a8c", ""]);
+  assert.deepEqual(Array.from(batch.palette!), ["#d8a373", "#3a5a8c", ""]);
   assert.deepEqual(batch.instances.map(instance => instance.tint), [2, undefined, 1, undefined, undefined]);
   assert.equal(api.normalizeSceneInstancedGLBMeshEntry({ id: "plain", src: "/p.glb", instances: [{ id: "a" }] }, 0, null).palette, undefined);
   // An update that omits the palette keeps the mounted one.
   const kept = api.normalizeSceneInstancedGLBMeshEntry({ id: "shirts", src: "/p.glb", instances: [{ id: "a", tint: 1 }] }, 0, batch);
-  assert.deepEqual(Array.from(kept.palette), ["#d8a373", "#3a5a8c", ""]);
+  assert.deepEqual(Array.from(kept.palette!), ["#d8a373", "#3a5a8c", ""]);
 });
 
 test("a selected agent leaves its batch, unless the batch rides a parent", async () => {

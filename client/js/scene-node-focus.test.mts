@@ -6,8 +6,17 @@ import { createContext, baseBundle, quad } from "./17-scene-input-pick.test.mts"
 
 const focusSource = transpileScene3DSource("../runtime/scene3d/mount-scene-focus.ts");
 
+interface FakeEvent { type: string; }
+
 class FakeElement {
-  constructor(tagName) {
+  declare tagName: string;
+  declare attributes: Map<string, string>;
+  declare style: Record<string, string>;
+  declare listeners: Map<string, Array<(event: FakeEvent) => void>>;
+  declare events: string[];
+  declare children: FakeElement[];
+  declare parentNode: FakeElement | null;
+  constructor(tagName: string) {
     this.tagName = tagName;
     this.attributes = new Map();
     this.style = {};
@@ -16,28 +25,28 @@ class FakeElement {
     this.children = [];
     this.parentNode = null;
   }
-  setAttribute(name, value) { this.attributes.set(name, String(value)); }
-  getAttribute(name) { return this.attributes.has(name) ? this.attributes.get(name) : null; }
-  removeAttribute(name) { this.attributes.delete(name); }
-  addEventListener(name, listener) {
+  setAttribute(name: string, value: string) { this.attributes.set(name, String(value)); }
+  getAttribute(name: string) { return this.attributes.has(name) ? this.attributes.get(name) : null; }
+  removeAttribute(name: string) { this.attributes.delete(name); }
+  addEventListener(name: string, listener: (event: FakeEvent) => void) {
     if (!this.listeners.has(name)) this.listeners.set(name, []);
-    this.listeners.get(name).push(listener);
+    this.listeners.get(name)!.push(listener);
   }
-  removeEventListener(name, listener) {
+  removeEventListener(name: string, listener: (event: FakeEvent) => void) {
     this.listeners.set(name, (this.listeners.get(name) || []).filter((item) => item !== listener));
   }
-  dispatchEvent(event) {
+  dispatchEvent(event: FakeEvent) {
     this.events.push(event.type);
     for (const listener of this.listeners.get(event.type) || []) listener(event);
     return true;
   }
-  appendChild(child) {
+  appendChild(child: FakeElement) {
     if (child.parentNode) child.parentNode.removeChild(child);
     child.parentNode = this;
     this.children.push(child);
     return child;
   }
-  insertBefore(child, reference) {
+  insertBefore(child: FakeElement, reference: FakeElement | null) {
     if (child.parentNode) child.parentNode.removeChild(child);
     const index = reference ? this.children.indexOf(reference) : -1;
     child.parentNode = this;
@@ -45,14 +54,14 @@ class FakeElement {
     else this.children.splice(index, 0, child);
     return child;
   }
-  removeChild(child) {
+  removeChild(child: FakeElement) {
     this.children = this.children.filter((item) => item !== child);
     child.parentNode = null;
     return child;
   }
   focus() { for (const listener of this.listeners.get("focus") || []) listener({ type: "focus" }); }
   blur() { for (const listener of this.listeners.get("blur") || []) listener({ type: "blur" }); }
-  key(key) {
+  key(key: string) {
     let prevented = false;
     const event = { type: "keydown", key, preventDefault() { prevented = true; } };
     for (const listener of this.listeners.get("keydown") || []) listener(event);
@@ -60,11 +69,13 @@ class FakeElement {
   }
 }
 
+interface SceneState { objects?: object[]; }
+
 function loadFocusRuntime() {
   const host = new FakeElement("div");
   const context = vm.createContext({
-    document: { createElement: (tag) => new FakeElement(tag) },
-    sceneStateObjects: (state) => (state && state.objects) || [],
+    document: { createElement: (tag: string) => new FakeElement(tag) },
+    sceneStateObjects: (state: SceneState | null) => (state && state.objects) || [],
     Map,
     Set,
     Array,
@@ -77,7 +88,7 @@ function loadFocusRuntime() {
   });
   context.__host = host;
   // The focus layer is created lazily, so read it from the host after a sync.
-  const layer = new Proxy({}, { get: (_, key) => (host.children[0] || { children: [] })[key] });
+  const layer = new Proxy({}, { get: (_, key: "children") => (host.children[0] || { children: [] })[key] }) as { children: FakeElement[] };
   return { context, host, layer };
 }
 
@@ -128,13 +139,13 @@ test("picked pointer interactions reach the proxy in order and mirror state", ()
 test("the existing canvas picker forwards pointer phases to the matching proxy", () => {
   const context = createContext();
   const host = new FakeElement("div");
-  const documentListeners = new Map();
+  const documentListeners = new Map<string, EventListener>();
   context.document = {
-    createElement: (tag) => new FakeElement(tag),
-    addEventListener(name, listener) { documentListeners.set(name, listener); },
-    removeEventListener(name) { documentListeners.delete(name); },
+    createElement: (tag: string) => new FakeElement(tag),
+    addEventListener(name: string, listener: EventListener) { documentListeners.set(name, listener); },
+    removeEventListener(name: string) { documentListeners.delete(name); },
   };
-  context.sceneStateObjects = (state) => (state && state.objects) || [];
+  context.sceneStateObjects = (state: SceneState | null) => (state && state.objects) || [];
   context.__host = host;
   vm.runInContext(focusSource, context);
   context.__focus = vm.runInContext("setupSceneNodeFocusProxies(__host)", context);
@@ -144,18 +155,18 @@ test("the existing canvas picker forwards pointer phases to the matching proxy",
   }));
   context.__viewport = { cssWidth: 640, cssHeight: 360 };
   const canvas = {
-    listeners: new Map(),
-    addEventListener(name, listener) {
+    listeners: new Map<string, Array<(event: object) => void>>(),
+    addEventListener(name: string, listener: (event: object) => void) {
       if (!this.listeners.has(name)) this.listeners.set(name, []);
-      this.listeners.get(name).push(listener);
+      this.listeners.get(name)!.push(listener);
     },
-    removeEventListener(name, listener) {
+    removeEventListener(name: string, listener: (event: object) => void) {
       this.listeners.set(name, (this.listeners.get(name) || []).filter((item) => item !== listener));
     },
     getBoundingClientRect() { return { left: 0, top: 0, width: 640, height: 360 }; },
     setPointerCapture() {},
     releasePointerCapture() {},
-    fire(name) {
+    fire(name: string) {
       const event = {
         clientX: 320, clientY: 180, pointerId: 7, pointerType: "mouse",
         button: 0, isPrimary: true, preventDefault() {}, stopPropagation() {},

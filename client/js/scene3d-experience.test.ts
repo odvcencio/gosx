@@ -2,18 +2,31 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const ts=require('../runtime/node_modules/typescript');
 const source=ts.transpileModule(fs.readFileSync(__dirname+'/../runtime/scene3d/mount-presentation.ts','utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
-function harness(){const records=[],subscriptions=new Map();const ctx={window:{__gosx_runtime_api:{}},Map,URL,AbortController,console,location:{href:'https://coast.test/demos',origin:'https://coast.test'},gosxSubscribeSharedSignal:(name,fn)=>{subscriptions.set(name,fn);return()=>subscriptions.delete(name)},setSharedSignalValue:(name,value)=>records.push({name,value}),hashLightContent:()=>1,hashEnvironmentContent:()=>1};ctx.window.__gosx_runtime_api.gosxSubscribeSharedSignal=ctx.gosxSubscribeSharedSignal;ctx.window.__gosx_runtime_api.setSharedSignalValue=ctx.setSharedSignalValue;delete ctx.gosxSubscribeSharedSignal;delete ctx.setSharedSignalValue;vm.runInNewContext(source+'\nglobalThis.api={cycle:sceneCreateDayCycle,presentation:sceneSetupPresentation};',ctx);return{ctx,records,subscriptions,api:ctx.api};}
+// What a day cycle reads and writes on the scene.
+interface DayLight {color?:string;castShadow?:boolean;intensity?:number;directionY?:number;_lightHash?:number}
+interface DayScene {
+ environment:{sky:{mode:string;clouds:{coverage?:number};sunDirection?:Record<'x'|'y'|'z',number>};haze:object;envIntensity?:number;_envHash?:number};
+ lights:Map<string,DayLight>;camera?:object;vessel?:object;
+}
+// The parts of an environment that a day cycle scales.
+interface AuthoredDay {
+ envIntensity:number;fogColor?:string;sky:{mode:string;intensity:number;turbidity:number;rayleigh:number};
+ volumetricFog:{sunIntensity:number;sunColor?:number[]};
+}
+interface PublishedDay {Hour:number;HourLabel:string;Automatic:boolean}
+interface PublishedView {View:string;Period:string}
+function harness<Value=PublishedDay>(){const records:{name:string;value:Value}[]=[],subscriptions=new Map();const ctx:import('node:vm').Context={window:{__gosx_runtime_api:{}},Map,URL,AbortController,console,location:{href:'https://coast.test/demos',origin:'https://coast.test'},gosxSubscribeSharedSignal:(name:string,fn:(value:unknown)=>void)=>{subscriptions.set(name,fn);return()=>subscriptions.delete(name)},setSharedSignalValue:(name:string,value:Value)=>records.push({name,value}),hashLightContent:()=>1,hashEnvironmentContent:()=>1};ctx.window.__gosx_runtime_api.gosxSubscribeSharedSignal=ctx.gosxSubscribeSharedSignal;ctx.window.__gosx_runtime_api.setSharedSignalValue=ctx.setSharedSignalValue;delete ctx.gosxSubscribeSharedSignal;delete ctx.setSharedSignalValue;vm.runInNewContext(source+'\nglobalThis.api={cycle:sceneCreateDayCycle,presentation:sceneSetupPresentation};',ctx);return{ctx,records,subscriptions,api:ctx.api};}
 test('day cycle is continuous, seeded, pausable and independent of camera or vessel ownership',()=>{
- const h=harness(),state={environment:{sky:{mode:'physical',clouds:{}},haze:{}},lights:new Map([['sun',{}]]),camera:{x:3},vessel:{x:120}};
+ const h=harness(),state:DayScene={environment:{sky:{mode:'physical',clouds:{}},haze:{}},lights:new Map([['sun',{}]]),camera:{x:3},vessel:{x:120}};
  const cycle=h.api.cycle({durationSeconds:1080,initialHour:17.5,sunLightId:'sun',seed:42,weather:true,inputSignal:'$clock',outputSignal:'$day'},state,{light:()=>17,environment:()=>23});
- cycle.advance(0);assert.equal(state.lights.get('sun')._lightHash,17);assert.equal(state.environment._envHash,23);let a=h.records.at(-1).value;assert.equal(a.Hour,17.5);assert.equal(a.HourLabel,'17:30');const coverage=state.environment.sky.clouds.coverage;
- cycle.advance(270);a=h.records.at(-1).value;assert.equal(a.Hour,23.5);assert.ok(state.environment.envIntensity<.03);assert.equal(state.lights.get('sun').intensity,0);
- h.subscriptions.get('$clock')(false);cycle.advance(540);assert.equal(h.records.at(-1).value.Hour,23.5);
- cycle.seek(12);cycle.advance(541);assert.equal(h.records.at(-1).value.Hour,12);assert.ok(state.lights.get('sun').intensity>8);
- h.subscriptions.get('$clock')(true);cycle.advance(811);assert.equal(h.records.at(-1).value.Hour,18);
+ cycle.advance(0);assert.equal(state.lights.get('sun')!._lightHash,17);assert.equal(state.environment._envHash,23);let a=h.records.at(-1)!.value;assert.equal(a.Hour,17.5);assert.equal(a.HourLabel,'17:30');const coverage=state.environment.sky.clouds.coverage;
+ cycle.advance(270);a=h.records.at(-1)!.value;assert.equal(a.Hour,23.5);assert.ok(state.environment.envIntensity!<.03);assert.equal(state.lights.get('sun')!.intensity,0);
+ h.subscriptions.get('$clock')(false);cycle.advance(540);assert.equal(h.records.at(-1)!.value.Hour,23.5);
+ cycle.seek(12);cycle.advance(541);assert.equal(h.records.at(-1)!.value.Hour,12);assert.ok(state.lights.get('sun')!.intensity!>8);
+ h.subscriptions.get('$clock')(true);cycle.advance(811);assert.equal(h.records.at(-1)!.value.Hour,18);
  assert.deepEqual(state.camera,{x:3});assert.deepEqual(state.vessel,{x:120});assert.notEqual(coverage,state.environment.sky.clouds.coverage);
- const second={environment:{sky:{mode:'physical',clouds:{}},haze:{}},lights:new Map()};const c2=h.api.cycle({durationSeconds:1080,initialHour:17.5,seed:42,weather:true},second);c2.advance(0);assert.equal(second.environment.sky.clouds.coverage,coverage);
- for(let seconds=812;seconds<=3000;seconds+=37){cycle.advance(seconds);const sky=state.environment.sky;assert.ok(Object.values(sky.sunDirection).every(Number.isFinite));assert.ok(sky.clouds.coverage>=.18&&sky.clouds.coverage<=.88);assert.ok(h.records.at(-1).value.Hour>=0&&h.records.at(-1).value.Hour<24);}
+ const second:DayScene={environment:{sky:{mode:'physical',clouds:{}},haze:{}},lights:new Map()};const c2=h.api.cycle({durationSeconds:1080,initialHour:17.5,seed:42,weather:true},second);c2.advance(0);assert.equal(second.environment.sky.clouds.coverage,coverage);
+ for(let seconds=812;seconds<=3000;seconds+=37){cycle.advance(seconds);const sky=state.environment.sky;assert.ok(Object.values(sky.sunDirection!).every(Number.isFinite));assert.ok(sky.clouds.coverage!>=.18&&sky.clouds.coverage!<=.88);assert.ok(h.records.at(-1)!.value.Hour>=0&&h.records.at(-1)!.value.Hour<24);}
  cycle.dispose();assert.equal(h.subscriptions.size,0);assert.equal(h.api.cycle(null,state),null);
 });
 test('experience descriptors require the same origin, bound bytes and preserve authored geometry',async()=>{
@@ -27,16 +40,16 @@ test('experience descriptors require the same origin, bound bytes and preserve a
 });
 
 test('night lighting fades with the solar cycle and a held day avoids repeated Go signal writes',()=>{
- const h=harness(),sun={color:'#fff',castShadow:true},night={color:'#a8c4e8',castShadow:false};
- const state={environment:{sky:{mode:'physical'},haze:{}},lights:new Map([['sun',sun],['night',night]])};
- const cycle=h.api.cycle({initialHour:0,sunLightId:'sun',nightLightId:'night',nightIntensity:.28,nightEnvIntensity:.075,inputSignal:'$clock',outputSignal:'$day'},state,{light:l=>l.intensity,environment:()=>5});
- cycle.advance(0);assert.equal(sun.intensity,0);assert.equal(night.intensity,.28);assert.equal(night._lightHash,.28);assert.ok(night.directionY<0);assert.equal(night.color,'#a8c4e8');assert.equal(night.castShadow,false);assert.equal(state.environment.envIntensity,.075);
- cycle.seek(12);cycle.advance(0);assert.equal(night.intensity,0);assert.ok(sun.intensity>8);assert.equal(sun.castShadow,true);
+ const h=harness(),sun:DayLight={color:'#fff',castShadow:true},night:DayLight={color:'#a8c4e8',castShadow:false};
+ const state:{environment:{sky:object;haze:object;envIntensity?:number};lights:Map<string,DayLight>}={environment:{sky:{mode:'physical'},haze:{}},lights:new Map([['sun',sun],['night',night]])};
+ const cycle=h.api.cycle({initialHour:0,sunLightId:'sun',nightLightId:'night',nightIntensity:.28,nightEnvIntensity:.075,inputSignal:'$clock',outputSignal:'$day'},state,{light:(l:DayLight)=>l.intensity,environment:()=>5});
+ cycle.advance(0);assert.equal(sun.intensity,0);assert.equal(night.intensity,.28);assert.equal(night._lightHash,.28);assert.ok(night.directionY!<0);assert.equal(night.color,'#a8c4e8');assert.equal(night.castShadow,false);assert.equal(state.environment.envIntensity,.075);
+ cycle.seek(12);cycle.advance(0);assert.equal(night.intensity,0);assert.ok(sun.intensity!>8);assert.equal(sun.castShadow,true);
  h.subscriptions.get('$clock')(false);cycle.advance(2);const count=h.records.length;
  for(let seconds=3;seconds<=63;seconds++)cycle.advance(seconds);
  assert.equal(h.records.length,count,'holding unchanged light should not rerender Go islands every fifth of a second');
- assert.equal(h.records.at(-1).value.Automatic,false);assert.equal(h.records.at(-1).value.Hour,12);
- cycle.seek(0);cycle.advance(64);assert.equal(night.intensity,.28);assert.equal(h.records.at(-1).value.Hour,0);
+ assert.equal(h.records.at(-1)!.value.Automatic,false);assert.equal(h.records.at(-1)!.value.Hour,12);
+ cycle.seek(0);cycle.advance(64);assert.equal(night.intensity,.28);assert.equal(h.records.at(-1)!.value.Hour,0);
  cycle.dispose();assert.equal(h.subscriptions.size,0);
 });
 test('an authored EnvIntensity scales the night as it scales the noon',()=>{
@@ -52,7 +65,7 @@ type PresentationFetchResponse={ok:boolean;json:()=>Promise<{commands:Presentati
 type PresentationFetchEntry={url:URL;signal:AbortSignal|undefined;resolve:(response:PresentationFetchResponse)=>void};
 type PresentationHandle={applyCommands:(commands:PresentationCommand[])=>void|Promise<void>;setCamera:(camera:string)=>void;setDayHour:(hour:number)=>void};
 function presentationFixture(applyGate:PresentationGate|null){
- const h=harness();const ctx=h.ctx as typeof h.ctx&{document:{pointerLockElement:null};fetch:(href:string,opts?:{signal?:AbortSignal})=>Promise<PresentationFetchResponse>;window:typeof h.ctx.window&{addEventListener:()=>void;removeEventListener:()=>void}};ctx.document={pointerLockElement:null};ctx.window.addEventListener=()=>{};ctx.window.removeEventListener=()=>{};
+ const h=harness<PublishedView>();const ctx=h.ctx as typeof h.ctx&{document:{pointerLockElement:null};fetch:(href:string,opts?:{signal?:AbortSignal})=>Promise<PresentationFetchResponse>;window:typeof h.ctx.window&{addEventListener:()=>void;removeEventListener:()=>void}};ctx.document={pointerLockElement:null};ctx.window.addEventListener=()=>{};ctx.window.removeEventListener=()=>{};
  const fetches:PresentationFetchEntry[]=[],applied:PresentationCommand[][]=[],cameras:string[]=[],hours:number[]=[],attrs:Record<string,string>={};const scope={setAttribute:(k:string,v:string)=>{attrs[k]=v;}};
  const mount={closest:()=>scope,getAttribute:()=>null,querySelector:()=>null,addEventListener:()=>{},removeEventListener:()=>{},dispatchEvent:()=>{}};
  ctx.fetch=(href:string,opts?:{signal?:AbortSignal})=>{let resolve:PresentationFetchEntry['resolve']=()=>{};const promise=new Promise<PresentationFetchResponse>(r=>{resolve=r;});fetches.push({url:new URL(href),signal:opts?.signal,resolve});return promise;};
@@ -61,7 +74,7 @@ function presentationFixture(applyGate:PresentationGate|null){
  const dispose=h.api.presentation(mount,{presentation:config},handle,()=>{});
  const send=(value:PresentationSignal)=>{h.subscriptions.get('$in')(value);};
  const respond=(index:number,commands:PresentationCommand[])=>{fetches[index]!.resolve({ok:true,json:async()=>({commands})});};
- return {h,fetches,applied,cameras,hours,attrs,dispose,send,respond,handle,last:()=>h.records.at(-1).value};
+ return {h,fetches,applied,cameras,hours,attrs,dispose,send,respond,handle,last:()=>h.records.at(-1)!.value};
 }
 async function tick(){await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));}
 function deferred():PresentationGate{let resolve:()=>void=()=>{};const promise=new Promise<void>(r=>{resolve=()=>r(undefined);});return {promise,resolve};}
@@ -137,7 +150,7 @@ test('invalid and duplicate-revision presentation requests are ignored',async()=
  f.dispose();
 });
 test('a day cycle scales what the scene authored', () => {
- const run = (environment: any, sun: any) => {
+ const run = (environment: AuthoredDay, sun: DayLight) => {
   const h = harness(), state = { environment, lights: new Map([['sun', sun]]) };
   const cycle = h.api.cycle({ initialHour: 12, sunLightId: 'sun' }, state, { light: () => 1, environment: () => 1, color: (value: string) => value === '#ff0000' ? [1, 0, 0, 1] : [0, 0, 1, 1] });
   cycle.advance(0); cycle.advance(1); cycle.advance(1);
@@ -150,18 +163,18 @@ test('a day cycle scales what the scene authored', () => {
  for (const [name, got, want] of [['sky', a.sky.intensity, .65], ['turbidity', a.sky.turbidity, 3.5], ['rayleigh', a.sky.rayleigh, 1.2], ['env', a.envIntensity, .85], ['fog sun', a.volumetricFog.sunIntensity, 2.5]] as const) near(got, want, name);
  assert.equal(a.fogColor, '#99b3b8');
  // Go sends a fog sun colour only when the scene authored one.
- for (const [i, want] of [1, 244 / 255, 230 / 255].entries()) near(a.volumetricFog.sunColor[i], want, 'the cycle sun colour');
- for (const [name, got, want] of [['authored sky', b.sky.intensity, 1.3], ['authored turbidity', b.sky.turbidity, 8], ['authored rayleigh', b.sky.rayleigh, 3], ['authored env', b.envIntensity, 1.7], ['authored fog sun', b.volumetricFog.sunIntensity, 5], ['authored fog sun red', b.volumetricFog.sunColor[0], .5]] as const) near(got, want, name);
+ for (const [i, want] of [1, 244 / 255, 230 / 255].entries()) near(a.volumetricFog.sunColor![i], want, 'the cycle sun colour');
+ for (const [name, got, want] of [['authored sky', b.sky.intensity, 1.3], ['authored turbidity', b.sky.turbidity, 8], ['authored rayleigh', b.sky.rayleigh, 3], ['authored env', b.envIntensity, 1.7], ['authored fog sun', b.volumetricFog.sunIntensity, 5], ['authored fog sun red', b.volumetricFog.sunColor![0], .5]] as const) near(got, want, name);
  assert.equal(b.fogColor, '#ff0000');
- assert.equal(plain.state.lights.get('sun').color, '#fff4e6');
- assert.equal(own.state.lights.get('sun').color, '#ff0000');
+ assert.equal(plain.state.lights.get('sun')!.color, '#fff4e6');
+ assert.equal(own.state.lights.get('sun')!.color, '#ff0000');
  // A value authored again while the cycle runs becomes the new base.
  b.envIntensity = 4; own.cycle.advance(2); near(b.envIntensity, 3.4, 'authored again');
 });
 test('a day cycle moves the lights of a scene without a physical sky', () => {
- const h = harness(), sun: any = {}, state = { environment: { envIntensity: 1 }, lights: new Map([['sun', sun]]) };
+ const h = harness(), sun: DayLight = {}, state = { environment: { envIntensity: 1 }, lights: new Map([['sun', sun]]) };
  const cycle = h.api.cycle({ initialHour: 12, sunLightId: 'sun' }, state);
  assert.ok(cycle);
  cycle.advance(0);
- assert.ok(sun.intensity > 8 && sun.directionY < 0, JSON.stringify(sun));
+ assert.ok(sun.intensity! > 8 && sun.directionY! < 0, JSON.stringify(sun));
 });

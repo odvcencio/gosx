@@ -7,7 +7,7 @@ import {
   createContext, flushAsyncWork, hostCompatibilityBundle, navigationRuntimeMinifiedSource, runScript,
 } from "./runtime-test-harness.ts";
 
-const emitted = (name) => fs.readFileSync(new URL(name, import.meta.url), "utf8");
+const emitted = (name: string) => fs.readFileSync(new URL(name, import.meta.url), "utf8");
 const patch = readBuilt("patch.js");
 const relay = readBuilt("relay.js");
 
@@ -54,8 +54,8 @@ test("feature registers before the provider and the selective runtime", async ()
 test("soft navigation evaluates the provider before a managed patch", async () => {
   const provider = "http://localhost:3000/host-compat.js";
   const patchURL = "http://localhost:3000/patch-managed.js";
-  const roles = { [provider]: "host-compat", [patchURL]: "patch" };
-  const order = [];
+  const roles: Record<string, string> = { [provider]: "host-compat", [patchURL]: "patch" };
+  const order: string[] = [];
   const env = createContext({
     hostCompatibility: false,
     fetchRoutes: { "http://localhost:3000/next": { text: "next" } },
@@ -75,7 +75,7 @@ test("soft navigation evaluates the provider before a managed patch", async () =
     if (!roles[src]) return;
     order.push(roles[src]);
     runScript(src === provider ? hostCompatibilityBundle : emitted("../runtime/host/patch-managed.js"), env.context, roles[src]);
-    script.onload();
+    script.onload!();
   };
   assert.equal(await env.context.__gosx.navigation.navigate("/next"), true);
   assert.deepEqual(order, ["host-compat", "patch"]);

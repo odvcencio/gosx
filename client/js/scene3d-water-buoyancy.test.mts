@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { sceneControlFormsProbe } from "./scene3d-test-source.ts";
 import vm from "node:vm";
 
+type Vector3 = import("./runtime-test-harness.ts").Vector3;
+interface FluidState { objects: object; lastStepTime: number; transitionPending?: boolean; pointerMode?: string }
 
 function fixture(globals = {}) {
   let now = 1000;
@@ -12,7 +14,7 @@ function fixture(globals = {}) {
     Math,
     Number,
     performance: { now: () => now },
-    sceneNumber(value, fallback) {
+    sceneNumber(value: unknown, fallback: number) {
       const number = Number(value);
       return Number.isFinite(number) ? number : fallback;
     },
@@ -56,15 +58,15 @@ function fixture(globals = {}) {
     densityEnabled: false, density: 0.9,
     poolWidth: 1, poolHeight: 1, poolLength: 1, poolShape: "Box",
   };
-  const state = { objects: {}, lastStepTime: 0 };
-  return { api: context.fluidTest, profile, controls, state, sphere, duck, cube, advance(ms) { now += ms; } };
+  const state: FluidState = { objects: {}, lastStepTime: 0 };
+  return { api: context.fluidTest, profile, controls, state, sphere, duck, cube, advance(ms: number) { now += ms; } };
 }
 
-function snapshot(value) {
+function snapshot<T>(value: T): T {
   return JSON.parse(JSON.stringify(value));
 }
 
-function releaseAt(f, y, seconds = 6) {
+function releaseAt(f: ReturnType<typeof fixture>, y: number, seconds = 6) {
   const object = {
     position: { x: 0.2, y, z: -0.2 },
     velocity: { x: 0, y: 0, z: 0 },
@@ -186,10 +188,13 @@ test("water buoyancy: the duck still collides with the physical pool floor", () 
   assert.ok(object.velocity.y > 0, "physical floor contact still applies the authored bounce");
 });
 
+interface SceneObject { id: string }
+interface PickGroup { ray: object; objects: SceneObject[]; positions: number[]; startIndex: number; uvs: number[] | null }
+
 function pickingFixture() {
-  const calls = { sphere: 0, box: 0, groups: [] };
-  let hitPoint = { x: 0.4, y: 0.12, z: -0.2 };
-  let forcedHitObject = null;
+  const calls: { sphere: number; box: number; groups: PickGroup[] } = { sphere: 0, box: 0, groups: [] };
+  let hitPoint: Vector3 | null = { x: 0.4, y: 0.12, z: -0.2 };
+  let forcedHitObject: SceneObject | null = null;
   const f = fixture({
     sceneScreenToRay() {
       return { origin: { x: 0, y: 0, z: 4 }, direction: { x: 0, y: 0, z: -1 } };
@@ -202,7 +207,7 @@ function pickingFixture() {
       calls.box += 1;
       return { x: 0.4, y: -0.1, z: -0.2, distance: 1 };
     },
-    sceneRaycastPickGroup(ray, objects, positions, startIndex, uvs) {
+    sceneRaycastPickGroup(ray: PickGroup["ray"], objects: SceneObject[], positions: number[], startIndex: number, uvs: PickGroup["uvs"]) {
       calls.groups.push({ ray, objects, positions, startIndex, uvs });
       if (!hitPoint) return null;
       return {
@@ -224,8 +229,8 @@ function pickingFixture() {
     ...f,
     calls,
     miss() { hitPoint = null; },
-    forceHitObject(object) { forcedHitObject = object; },
-    hit(bundle) {
+    forceHitObject(object: SceneObject) { forcedHitObject = object; },
+    hit(bundle: Record<string, object>) {
       return f.api.activeObjectHit(form, canvas, sceneState, f.controls, f.profile, { clientX: 50, clientY: 50 }, {
         getBundle() { return bundle; },
       });
@@ -248,7 +253,7 @@ test("water picking: every selected model primitive reaches its exact raycast gr
   for (const [entriesKey, positionsKey, uvsKey] of [
     ["meshObjects", "worldMeshPositions", "worldMeshUVs"],
     ["objects", "worldPositions", null],
-  ]) {
+  ] as const) {
     const f = pickingFixture();
     const selected = [
       { id: "float-duck/LOD3spShape-prim-0" },
@@ -258,7 +263,7 @@ test("water picking: every selected model primitive reaches its exact raycast gr
     const unrelated = [{ id: "pool" }, { id: "float-duckling/body-prim-0" }, { id: "float-torus" }];
     const positions = [1, 2, 3];
     const uvs = [0, 1];
-    const bundle = { [entriesKey]: [unrelated[0], selected[0], unrelated[1], selected[1], selected[2], unrelated[2]], [positionsKey]: positions };
+    const bundle: Record<string, object> = { [entriesKey]: [unrelated[0], selected[0], unrelated[1], selected[1], selected[2], unrelated[2]], [positionsKey]: positions };
     if (uvsKey) bundle[uvsKey] = uvs;
     const hit = f.hit(bundle);
     assert.ok(hit, `${entriesKey} descendant group must produce the actual primitive hit`);

@@ -10,7 +10,7 @@
 // until the feature lands. Assertions are not weakened for the baseline.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const {
   bootstrapSource,
   FakeElement,
@@ -21,6 +21,10 @@ const {
   runScript,
   flushAsyncWork,
 } = require("./runtime-test-harness.ts");
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type FetchRoute = import("./runtime-test-harness.ts").FetchRoute;
+type MotionMixerCalls = import("./runtime-test-harness.ts").MotionMixerCalls;
+type RuntimeTestEnv = import("./runtime-test-harness.ts").RuntimeTestEnv;
 
 const S = Math.SQRT1_2;
 const BASE_TRI = [0, 0, 0, 1, 0, 0, 0, 1, 0];
@@ -57,7 +61,7 @@ const INST1_POINT = [7, 3, 0];
 const INST0_LINE = [7, 0, 0, 8, 0, 0];
 const INST1_LINE = [5, 3, 0, 6, 3, 0];
 
-function assertClose(actual, expected, label, tolerance) {
+function assertClose(actual: ArrayLike<number>, expected: number[], label: string, tolerance?: number) {
   const tol = tolerance == null ? 1e-4 : tolerance;
   assert.ok(actual && actual.length === expected.length,
     label + ": length " + (actual && actual.length) + " want " + expected.length);
@@ -65,6 +69,11 @@ function assertClose(actual, expected, label, tolerance) {
     assert.ok(Math.abs(Number(actual[i]) - expected[i]) < tol,
       label + "[" + i + "]: " + actual[i] + " ~ " + expected[i]);
   }
+}
+
+interface TRSOptions { ghost?: boolean; rotation?: boolean; normals?: boolean; instanced?: boolean }
+interface GLTFNode {
+  name: string; mesh?: number; children?: number[]; translation?: number[]; scale?: number[]; extensions?: object;
 }
 
 // Builds a real GLB: rig parent (animated translation), triangle+point mesh
@@ -78,11 +87,11 @@ function assertClose(actual, expected, label, tolerance) {
 // Clip "move": times [0, 0.2, 10] with a flat tail, so any sample after
 // ~0.2s yields the final pose regardless of frame cadence (duration 10,
 // looped).
-function buildTRSGLBBytes(opts) {
+function buildTRSGLBBytes(opts?: TRSOptions) {
   opts = opts || {};
-  const floats = [];
+  const floats: number[] = [];
   const accessors = [];
-  function acc(values, type, count) {
+  function acc(values: number[], type: string, count: number) {
     const index = accessors.length;
     accessors.push({ bufferView: 0, byteOffset: floats.length * 4, componentType: 5126, count, type });
     for (const v of values) floats.push(v);
@@ -101,7 +110,7 @@ function buildTRSGLBBytes(opts) {
   const idxAcc = accessors.length;
   accessors.push({ bufferView: 0, byteOffset: floats.length * 4, componentType: 5123, count: 3, type: "SCALAR" });
 
-  const triAttributes = { POSITION: posAcc };
+  const triAttributes: { POSITION: number; NORMAL?: number } = { POSITION: posAcc };
   if (nrmAcc >= 0) triAttributes.NORMAL = nrmAcc;
   const meshes = [
     { name: "tri", primitives: opts.instanced
@@ -118,7 +127,7 @@ function buildTRSGLBBytes(opts) {
     { name: "ghost", primitives: [{ attributes: { POSITION: posAcc }, indices: idxAcc, mode: 4 }] },
   ];
 
-  let nodes;
+  let nodes: GLTFNode[];
   if (opts.instanced) {
     nodes = [{
       name: "inst",
@@ -135,9 +144,9 @@ function buildTRSGLBBytes(opts) {
     if (opts.ghost) nodes.push({ name: "ghost", mesh: 2, scale: [0, 0, 0] });
   }
 
-  const samplers = [];
-  const channels = [];
-  function channel(output, node, path) {
+  const samplers: { input: number; output: number; interpolation: string }[] = [];
+  const channels: { sampler: number; target: { node: number; path: string } }[] = [];
+  function channel(output: number, node: number, path: string) {
     samplers.push({ input: timesAcc, output, interpolation: "LINEAR" });
     channels.push({ sampler: samplers.length - 1, target: { node, path } });
   }
@@ -149,7 +158,7 @@ function buildTRSGLBBytes(opts) {
   }
   if (opts.ghost) channel(ghostSAcc, 3, "scale");
 
-  const doc = {
+  const doc: { bufferViews: { buffer: number; byteOffset: number; byteLength: number }[]; buffers: { byteLength: number }[]; extensionsUsed?: string[]; [section: string]: unknown } = {
     asset: { version: "2.0" },
     scene: 0,
     scenes: [{ nodes: [0] }],
@@ -190,7 +199,7 @@ function buildTRSGLBBytes(opts) {
   return Array.from(glb);
 }
 
-function mountTRSEngine(mountId, engineId, modelProps, routes) {
+function mountTRSEngine(mountId: string, engineId: string, modelProps?: object | null, routes?: Record<string, FetchRoute>) {
   const mount = new FakeElement("div", null);
   mount.id = mountId;
   const env = createContext({
@@ -222,11 +231,11 @@ function mountTRSEngine(mountId, engineId, modelProps, routes) {
   return { mount, env };
 }
 
-function spyMixers(env) {
+function spyMixers(env: RuntimeTestEnv) {
   const api = env.context.__gosx_scene3d_animation_api;
   const original = api.createMixer;
-  const created = [];
-  api.createMixer = function trackedCreateMixer(...args) {
+  const created: object[] = [];
+  api.createMixer = function trackedCreateMixer(...args: unknown[]) {
     created.push(original.apply(this, args));
     return created[created.length - 1];
   };
@@ -235,7 +244,7 @@ function spyMixers(env) {
 
 // One monotonically advancing clock per RAF handle, carried across play
 // phases: stop/replay must never observe absolute time going backwards.
-async function playFrames(raf, count) {
+async function playFrames(raf: ReturnType<typeof installManualRAF> & { __trsClock?: number }, count: number) {
   if (typeof raf.__trsClock !== "number") raf.__trsClock = 48;
   for (let i = 0; i < count; i += 1) {
     raf.flush(raf.__trsClock);
@@ -244,22 +253,22 @@ async function playFrames(raf, count) {
   }
 }
 
-function stateObject(mount, id) {
+function stateObject(mount: FakeElement, id: string) {
   const state = mount.__gosxScene3DState;
   return state && state.objects && state.objects.get ? state.objects.get(id) : null;
 }
 
-function objectPositions(mount, id) {
+function objectPositions(mount: FakeElement, id: string) {
   const object = stateObject(mount, id);
   return object && object.vertices ? object.vertices.positions : null;
 }
 
-function linePointsOf(mount, id) {
+function linePointsOf(mount: FakeElement, id: string) {
   const object = stateObject(mount, id);
   return object && Array.isArray(object.points) ? object.points : null;
 }
 
-function pointPositionsOf(mount, id) {
+function pointPositionsOf(mount: FakeElement, id: string) {
   const state = mount.__gosxScene3DState;
   const entry = state && Array.isArray(state.points)
     ? state.points.find((point) => point.id === id)
@@ -270,7 +279,7 @@ function pointPositionsOf(mount, id) {
 // Read-only accessor over the real mount state. After real disposal
 // __gosxScene3DState is deleted, so this returns [] — asserted in the
 // disposal tests as teardown evidence.
-function modelRecords(mount, modelID) {
+function modelRecords(mount: FakeElement, modelID: string) {
   const state = mount.__gosxScene3DState;
   const skins = state && Array.isArray(state._modelSkins) ? state._modelSkins : [];
   return skins.filter((record) => record && record.id === modelID);
@@ -294,19 +303,19 @@ test("TRS-only clip moves triangle, point and line geometry through the JS mixer
 
   await playFrames(raf, 20);
 
-  assertClose(Array.from(objectPositions(mount, "trs/tri-prim-0")), MOVED_TRI,
+  assertClose(Array.from(objectPositions(mount, "trs/tri-prim-0")!), MOVED_TRI,
     "animated scale + ancestor translation on triangles");
-  assertClose(Array.from(pointPositionsOf(mount, "trs/tri-points-1")), MOVED_POINT,
+  assertClose(Array.from(pointPositionsOf(mount, "trs/tri-points-1")!), MOVED_POINT,
     "animated scale + ancestor translation on points");
   const line = linePointsOf(mount, "trs/filament-lines-0");
   assert.ok(line && line.length === 2, "line object hydrated");
   assertClose([line[0].x, line[0].y, line[0].z, line[1].x, line[1].y, line[1].z], MOVED_LINE,
     "static sibling rides the animated ancestor");
-  assertClose(Array.from(objectPositions(mount, "trs/ghost-prim-0")), GHOST_TRI,
+  assertClose(Array.from(objectPositions(mount, "trs/ghost-prim-0")!), GHOST_TRI,
     "authored zero scale must not block a later valid nonzero pose");
 
   // Point render cache must receive the changed positions, not just metadata.
-  const gl = mount.children[0].getContext("webgl2");
+  const gl = mount.children[0].getContext("webgl2")!;
   const uploads = Array.from(gl.bufferUploads.values());
   assert.ok(
     uploads.some((data) => data.length === 3
@@ -373,21 +382,21 @@ test("two mounts of one cached TRS GLB play independently; stop restores authore
   assert.notEqual(recordsA[0].mixer, recordsB[0].mixer, "mixer ownership is independent per mount");
   assert.equal(recordsA[0].animation, "move", "model A plays the requested clip");
   assert.equal(recordsB[0].animation, "", "model B never starts playback");
-  assertClose(Array.from(objectPositions(mountA, "trs-a/tri-prim-0")), MOVED_TRI, "mount A plays the clip");
-  assertClose(Array.from(objectPositions(mountB, "trs-b/tri-prim-0")), BASE_TRI, "mount B holds authored defaults");
+  assertClose(Array.from(objectPositions(mountA, "trs-a/tri-prim-0")!), MOVED_TRI, "mount A plays the clip");
+  assertClose(Array.from(objectPositions(mountB, "trs-b/tri-prim-0")!), BASE_TRI, "mount B holds authored defaults");
 
   env.document.dispatchEvent(new env.context.CustomEvent("gosx:hub:event", {
     detail: { event: "cmd", data: { "trs-a": { animation: "" } } },
   }));
   await playFrames(raf, 6);
-  assertClose(Array.from(objectPositions(mountA, "trs-a/tri-prim-0")), BASE_TRI,
+  assertClose(Array.from(objectPositions(mountA, "trs-a/tri-prim-0")!), BASE_TRI,
     "stop restores authored defaults");
 
   env.document.dispatchEvent(new env.context.CustomEvent("gosx:hub:event", {
     detail: { event: "cmd", data: { "trs-a": { animation: "move", animationSeq: "r2" } } },
   }));
   await playFrames(raf, 20);
-  assertClose(Array.from(objectPositions(mountA, "trs-a/tri-prim-0")), MOVED_TRI,
+  assertClose(Array.from(objectPositions(mountA, "trs-a/tri-prim-0")!), MOVED_TRI,
     "replay re-applies the clip");
 
   const pristine = await env.context.__gosx_scene3d_gltf_api.sceneLoadGLTFModel("/models/trs.glb");
@@ -410,11 +419,11 @@ test("animated rotation with authored nonuniform scale transforms normals throug
   await flushSceneInitialFrameBoundary(raf);
   await playFrames(raf, 20);
 
-  const object = stateObject(mount, "trs/tri-prim-0");
+  const object: { vertices?: { positions: ArrayLike<number>; normals?: Float32Array } } | null | undefined = stateObject(mount, "trs/tri-prim-0");
   assert.ok(object && object.vertices, "triangle object hydrated");
   assertClose(Array.from(object.vertices.positions), ROTATED_TRI,
     "animated rotation composes with authored nonuniform scale and the model transform");
-  assertClose(Array.from(object.vertices.normals.slice(0, 3)), ROTATED_NORMAL,
+  assertClose(Array.from(object.vertices.normals!.slice(0, 3)), ROTATED_NORMAL,
     "inverse-transpose normal under nonuniform scale");
   assert.equal(env.consoleLogs.error.length, 0);
 });
@@ -434,13 +443,13 @@ test("gpu-instanced TRS node keeps authored instance offsets under animated tran
   // Primitive IDs come from mesh.name ("tri"), not node.name ("inst"):
   // gltfPrimitiveID = (mesh.name || 'mesh-' + meshIndex) + '-' + channel
   // + '-' + primitiveIndex + suffix.
-  assertClose(Array.from(objectPositions(mount, "trs/tri-prim-0-inst-0")), INST0_TRI,
+  assertClose(Array.from(objectPositions(mount, "trs/tri-prim-0-inst-0")!), INST0_TRI,
     "instance 0 triangles retain their offset under the animated node translation");
-  assertClose(Array.from(objectPositions(mount, "trs/tri-prim-0-inst-1")), INST1_TRI,
+  assertClose(Array.from(objectPositions(mount, "trs/tri-prim-0-inst-1")!), INST1_TRI,
     "instance 1 triangles retain their offset under the animated node translation");
-  assertClose(Array.from(pointPositionsOf(mount, "trs/tri-points-1-inst-0")), INST0_POINT,
+  assertClose(Array.from(pointPositionsOf(mount, "trs/tri-points-1-inst-0")!), INST0_POINT,
     "instance 0 points retain their offset under the animated node translation");
-  assertClose(Array.from(pointPositionsOf(mount, "trs/tri-points-1-inst-1")), INST1_POINT,
+  assertClose(Array.from(pointPositionsOf(mount, "trs/tri-points-1-inst-1")!), INST1_POINT,
     "instance 1 points retain their offset under the animated node translation");
   const instLine0 = linePointsOf(mount, "trs/tri-lines-2-inst-0");
   assert.ok(instLine0 && instLine0.length === 2, "instanced line object hydrated for instance 0");
@@ -461,16 +470,16 @@ test("WASM motion mixer route (STUBBED mixer exports, real pose decoder) drives 
   // the packed records they emit are decoded by the REAL
   // sceneAnimWasmDecodePose through the published animation API. No real
   // WASM module executes in this test.
-  const calls = { create: 0, play: [], update: 0, destroy: [] };
+  const calls: Pick<MotionMixerCalls, "create" | "update" | "destroy"> & { play: Omit<MotionMixerCalls["play"][number], "handle">[] } = { create: 0, play: [], update: 0, destroy: [] };
   env.context.__gosx_motion_wasm = true;
   env.context.__gosx_motion_mixer_create = () => { calls.create += 1; return 1; };
   env.context.__gosx_motion_mixer_add_clip = () => true;
-  env.context.__gosx_motion_mixer_play = (handle, name, fadeIn, loop, speed, weight) => {
+  env.context.__gosx_motion_mixer_play = (handle: number, name: string, fadeIn: number, loop: boolean, speed: number, weight: number) => {
     calls.play.push({ name, fadeIn, loop, speed, weight });
   };
   env.context.__gosx_motion_mixer_stop = () => {};
   env.context.__gosx_motion_mixer_is_playing = () => true;
-  env.context.__gosx_motion_mixer_update = (handle, dt, reduced, outU8) => {
+  env.context.__gosx_motion_mixer_update = (handle: number, dt: number, reduced: boolean, outU8: Uint8Array) => {
     calls.update += 1;
     const f = new Float64Array(outU8.buffer, outU8.byteOffset, Math.floor(outU8.byteLength / 8));
     // [targetID, propID, arity, comps...]: node0 translation (propID 0),
@@ -479,7 +488,7 @@ test("WASM motion mixer route (STUBBED mixer exports, real pose decoder) drives 
     f[6] = 1; f[7] = 2; f[8] = 2; f[9] = 2; f[10] = 2; f[11] = 2;
     return 12;
   };
-  env.context.__gosx_motion_mixer_destroy = (handle) => { calls.destroy.push(handle); };
+  env.context.__gosx_motion_mixer_destroy = (handle: number) => { calls.destroy.push(handle); };
 
   // Safety net: the explicit dispose below is the meaningful assertion, but a
   // failed assertion must not leak the mounted engine.
@@ -492,7 +501,7 @@ test("WASM motion mixer route (STUBBED mixer exports, real pose decoder) drives 
 
   assert.equal(calls.create, 1, "one WASM mixer handle created for the TRS-only model");
   assert.ok(calls.update > 0, "per-frame pose ticks the WASM mixer");
-  assertClose(Array.from(objectPositions(mount, "trs/tri-prim-0")), MOVED_TRI,
+  assertClose(Array.from(objectPositions(mount, "trs/tri-prim-0")!), MOVED_TRI,
     "decoded packed TRS records move the live geometry");
 
   env.context.__gosx_dispose_engine("gosx-engine-trs-wasm");

@@ -18,7 +18,7 @@ test("gpu-driven plumbing: createSceneState normalizes the gpuDriven mode", asyn
   const api = harness.env.context.__gosx_scene3d_api;
   // JSON round trip: the state is built inside the harness VM, whose objects
   // carry that realm's Object.prototype and never deepStrictEqual a literal.
-  const mode = (props) => JSON.parse(JSON.stringify(api.createSceneState(props, { tier: "full" }).gpuDriven));
+  const mode = (props: object) => JSON.parse(JSON.stringify(api.createSceneState(props, { tier: "full" }).gpuDriven));
 
   assert.equal(mode({ scene: {} }), null, "absent mode is null");
   assert.equal(mode({ scene: { gpuDriven: true } }), null, "a non-object mode is ignored");
@@ -39,17 +39,19 @@ test("gpu-driven plumbing: mount.ts copies the mode onto both bundle paths", () 
   assert.match(source, /latestBundle\.gpuDriven = sceneState\.gpuDriven;/);
 });
 
+type InstanceStreamApply = (state: object, frame: Uint8Array, scheduleRender: () => void, mount: object) => { applied: boolean; revision?: number };
+
 function loadInstanceStreamApply() {
   const source = transpileScene3DSource("../runtime/scene3d/instance-stream.ts");
-  const window = {};
+  const window: { __gosx_scene3d_instance_stream_apply?: InstanceStreamApply } = {};
   new Function("window", "document", "TextDecoder", source + "\nreturn window;")(window, {}, TextDecoder);
-  return window.__gosx_scene3d_instance_stream_apply;
+  return window.__gosx_scene3d_instance_stream_apply!;
 }
 
 // instanceStreamFrame hand-encodes one kind-0 (transform) frame in the wire
 // layout scene.InstanceStreamFrame.Encode writes: a 24-byte header, the batch
 // id padded to 4 bytes, then count*16 little-endian float32 values.
-function instanceStreamFrame(batchId, revision, count) {
+function instanceStreamFrame(batchId: string, revision: number, count: number) {
   const id = Buffer.from(batchId, "utf8");
   const idPadded = Math.ceil(id.length / 4) * 4;
   const bytes = new Uint8Array(24 + idPadded + count * 64);
@@ -69,7 +71,7 @@ function instanceStreamFrame(batchId, revision, count) {
 
 test("gpu-driven plumbing: the instance stream stamps _instanceStreamRevision", () => {
   const apply = loadInstanceStreamApply();
-  const entry = { id: "crowd", count: 2 };
+  const entry: { id: string; count: number; transforms?: Float32Array; _instanceStreamRevision?: number } = { id: "crowd", count: 2 };
   const sceneState = { instancedMeshes: [entry] };
   const mount = { dispatchEvent() {} };
 

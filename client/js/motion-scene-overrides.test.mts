@@ -10,14 +10,29 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 const source = fs.readFileSync(path.join(repoRoot, "client/runtime/scene3d/mount-controls.ts"), "utf8");
 const trackSource = fs.readFileSync(path.join(repoRoot, "client/runtime/motion/track.ts"), "utf8");
 
+interface ScreenRect { left: number; top: number; width: number; height: number; }
+interface SceneMotionAdapter {
+  write(binding: { target: string; node?: string; property: string }, value: number | number[], program: object): void;
+  pin(binding: { node: string }, element: ScreenRect, viewport: ScreenRect, program: object): boolean;
+  disposeProgram(program: object): void;
+}
+interface FrameCamera { x: number; y: number; z: number; fov: number; rotationX?: number; }
+interface FrameObject {
+  id: string; x: number; y: number; z: number; scaleX: number; scaleY: number; scaleZ: number;
+  rotationX?: number;
+  customUniforms: { glow: number; tint?: number[] };
+}
+// The runtime adds the layer map at the first write: one map of overrides for each program.
+interface SceneState { camera: FrameCamera; objects: Map<string, object>; _gosxMotionRuntimeBindings?: Map<object, Map<string, object>>; }
+
 function createAdapterHarness() {
-  let adapter = null;
-  const invalidations = [];
-  const window = { __gosx: { motion: { registerProgramFeature() {}, attachScene(_mount, next) { adapter = next; return () => {}; } } } };
+  let adapter: SceneMotionAdapter | null = null;
+  const invalidations: string[] = [];
+  const window = { __gosx: { motion: { registerProgramFeature() {}, attachScene(_mount: object, next: SceneMotionAdapter) { adapter = next; return () => {}; } } } };
   const context = vm.createContext({
     window,
     document: {},
-    sceneNumber(value, fallback) { const number = Number(value); return Number.isFinite(number) ? number : fallback; },
+    sceneNumber(value: unknown, fallback: number) { const number = Number(value); return Number.isFinite(number) ? number : fallback; },
   });
   vm.runInContext(stripTypeScriptTypes(fs.readFileSync(path.join(repoRoot, "client/js/bootstrap-src/11-scene-math.ts"), "utf8"), { mode: "strip" }), context);
   vm.runInContext(stripTypeScriptTypes(source, { mode: "strip" }), context, { filename: "mount-controls.ts" });
@@ -25,12 +40,12 @@ function createAdapterHarness() {
   vm.runInContext(stripTypeScriptTypes(fs.readFileSync(path.join(repoRoot, "client/runtime/scene3d/scene-motion.ts"), "utf8"), { mode: "strip" }), context, { filename: "scene-motion.ts" });
   vm.runInContext(stripTypeScriptTypes(fs.readFileSync(path.join(repoRoot, "client/runtime/scene3d/controls-runtime.ts"), "utf8"), { mode: "strip" }), context, { filename: "controls-runtime.ts" });
   vm.runInContext(stripTypeScriptTypes(trackSource, { mode: "strip" }), context, { filename: "track.ts" });
-  const state = { camera: { x: 0, y: 0, z: 5, fov: 75 }, objects: new Map() };
-  context.attachSceneMotionBridge({}, state, (reason) => invalidations.push(reason));
-  return { context, state, adapter: () => adapter, invalidations };
+  const state: SceneState = { camera: { x: 0, y: 0, z: 5, fov: 75 }, objects: new Map() };
+  context.attachSceneMotionBridge({}, state, (reason: string) => invalidations.push(reason));
+  return { context, state, adapter: () => adapter!, invalidations };
 }
 
-function bundle(cameraZ = 5) {
+function bundle(cameraZ = 5): { camera: FrameCamera; meshObjects: FrameObject[] } {
   return {
     camera: { x: 0, y: 0, z: cameraZ, fov: 75 },
     meshObjects: [{ id: "cube", x: 0, y: 0, z: 0, scaleX: 1, scaleY: 1, scaleZ: 1, customUniforms: { glow: 0 } }],
@@ -65,7 +80,7 @@ test("Scene3D motion overrides survive rebuilt bundles and clear with their prog
   assert.equal(reusedScene.meshObjects[0].scaleX, 1);
   assert.equal(reusedScene.meshObjects[0].customUniforms.glow, 0);
   assert.equal(reusedScene.camera.z, 8);
-  assert.equal(harness.state._gosxMotionRuntimeBindings.size, 0);
+  assert.equal(harness.state._gosxMotionRuntimeBindings!.size, 0);
   assert.deepEqual(harness.invalidations, ["motion-dispose"]);
 });
 
@@ -112,7 +127,7 @@ test("disposing layered camera overrides never writes into the reused scene base
   harness.context.applyMotionBindingsToRuntimeBundle(afterDispose, harness.state, null);
   assert.equal(afterDispose.camera.x, 0);
   assert.equal(afterDispose.camera.z, 5);
-  assert.equal(harness.state._gosxMotionRuntimeBindings.size, 0);
+  assert.equal(harness.state._gosxMotionRuntimeBindings!.size, 0);
 });
 
 test("object layers apply before geometry baking without mutating scene or named material defaults", () => {
@@ -159,11 +174,11 @@ test("typed positions, scales and quaternion rotations share the renderer's comp
   const object = frame.meshObjects[0];
   assert.deepEqual([object.x,object.y,object.z],[1,2,3]);
   assert.deepEqual([object.scaleX,object.scaleY,object.scaleZ],[.5,1,2]);
-  assert.ok(Math.abs(object.rotationX-Math.PI/2)<1e-7);
+  assert.ok(Math.abs(object.rotationX!-Math.PI/2)<1e-7);
   assert.deepEqual([frame.camera.x,frame.camera.y,frame.camera.z],[3,4,8]);
-  assert.ok(Math.abs(frame.camera.rotationX-Math.PI/2)<1e-7);
-  assert.deepEqual(Array.from(object.customUniforms.tint),[.2,.4,.6,1]);
-  const entries = harness.state._gosxMotionRuntimeBindings.get(token), count = entries.size;
+  assert.ok(Math.abs(frame.camera.rotationX!-Math.PI/2)<1e-7);
+  assert.deepEqual(Array.from(object.customUniforms.tint!),[.2,.4,.6,1]);
+  const entries = harness.state._gosxMotionRuntimeBindings!.get(token)!, count = entries.size;
   adapter.write({target:"sceneNode",node:"cube",property:"position"},[5,6,7],token);
   assert.equal(entries.size,count,"repeated vector samples reuse their component entries");
   const next = bundle();harness.context.applyMotionBindingsToRuntimeBundle(next,harness.state,null);
@@ -171,7 +186,7 @@ test("typed positions, scales and quaternion rotations share the renderer's comp
   adapter.disposeProgram(token);
   const restored = bundle();harness.context.applyMotionBindingsToRuntimeBundle(restored,harness.state,null);
   assert.deepEqual([restored.meshObjects[0].x,restored.meshObjects[0].y,restored.meshObjects[0].z],[0,0,0]);
-  assert.equal(restored.camera.z,5);assert.equal(harness.state._gosxMotionRuntimeBindings.size,0);
+  assert.equal(restored.camera.z,5);assert.equal(harness.state._gosxMotionRuntimeBindings!.size,0);
 });
 
 test("direct Scene3D translation clips move collider poses without accumulating offsets", () => {

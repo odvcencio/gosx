@@ -6,18 +6,62 @@ const vm = require('node:vm');
 const { stripTypeScriptTypes } = require('node:module');
 const ts = require('../runtime/node_modules/typescript');
 const source = ts.transpileModule(['mount-pan.ts', 'mount-zoom.ts'].map(name => fs.readFileSync(require.resolve('../runtime/scene3d/'+name), 'utf8')).join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+type Vector3 = import('./runtime-test-harness.ts').Vector3;
+interface Camera extends Vector3 { fov: number; kind?: string; rotationX?: number; rotationY?: number; _gosxZoomFOV?: boolean }
+interface Controller {
+  mode: string; target: Vector3; touched: boolean; zoomScale: number; minDistance: number; maxDistance: number; orbit: { radius: number };
+  syncCamera(): void;
+  currentCamera(): Camera;
+  // A test that looks only at the lens leaves the position out.
+  applyCamera(camera: Partial<Camera>): void;
+}
+interface Controls {
+  controller: Controller;
+  // Only a vessel has a state.
+  state?: { mode: string; cameraMode: string; length: number; followDistance?: number };
+  cancelTouch(): void; reset(): void; dispose(): void;
+}
+interface ZoomHelpers {
+  read(): Camera; pan(delta: Vector3): void; schedule(reason: string): void; now(): number;
+  fov?(camera: Partial<Camera>): number | undefined;
+  subscribe(name: string, fn: (value: unknown) => void): () => void; publish(name: string, value: unknown): void;
+  requestFrame(fn: FrameRequestCallback): number; cancelFrame(id: number): void;
+}
+interface ZoomState { value: number; target: number; min: number; max: number }
+interface ClientPoint { clientX: number; clientY: number }
+interface ZoomAPI {
+  setup(canvas: Target, props: object, base: Controls, helpers: ZoomHelpers): Controls;
+  create(value: number, min: number, max: number): ZoomState;
+  change(state: ZoomState, delta: number): void;
+  advance(state: ZoomState, seconds: number, reduced: boolean): boolean;
+  wheel(event: { deltaY: number; deltaMode: number; ctrlKey?: boolean }, height: number): number;
+  distance(a: ClientPoint, b: ClientPoint): number;
+  pinch(previous: number, next: number): number;
+  scale(fov: number, initial: number): number;
+  panDelta(camera: Vector3 & { kind: string }, target: Vector3, dx: number, dy: number, height: number): Vector3;
+}
+interface SentEvent {
+  type: string; target: unknown; detail?: { factor: unknown };
+  // Unset until a listener makes the call.
+  defaultPrevented?: boolean; stopped?: boolean;
+  preventDefault(): void; stopImmediatePropagation(): void;
+}
+interface Listener { name: string; fn: (event: SentEvent) => void; options?: { capture?: boolean; passive?: boolean } }
+interface FakeWindow extends Target { __gosx_runtime_api?: Record<string, ZoomAPI>; matchMedia?: () => Target }
 class Target {
+  declare listeners: Listener[]; declare style: { touchAction?: string }; declare attrs: Record<string, string>;
+  declare host?: { getAttribute(name: string): string | null };
   constructor() { this.listeners = []; this.style = {}; this.attrs = {}; }
-  addEventListener(name, fn, options) { this.listeners.push({ name, fn, options }); }
-  removeEventListener(name, fn, options) { this.listeners = this.listeners.filter(x => x.name !== name || x.fn !== fn || x.options !== options); }
-  getAttribute(name) { return this.attrs[name] ?? null; }
-  setAttribute(name, value) { this.attrs[name] = value; }
-  removeAttribute(name) { delete this.attrs[name]; }
+  addEventListener(name: string, fn: Listener['fn'], options?: Listener['options']) { this.listeners.push({ name, fn, options }); }
+  removeEventListener(name: string, fn: Listener['fn'], options?: Listener['options']) { this.listeners = this.listeners.filter(x => x.name !== name || x.fn !== fn || x.options !== options); }
+  getAttribute(name: string) { return this.attrs[name] ?? null; }
+  setAttribute(name: string, value: string) { this.attrs[name] = value; }
+  removeAttribute(name: string) { delete this.attrs[name]; }
   closest() { return this.host || null; }
   setPointerCapture() {}
-  dispatchEvent(e) { this.emit(e.type, e); return true; }
-  emit(type, props = {}) {
-    const e = { type, target: this, ...props, preventDefault() { this.defaultPrevented = true; }, stopImmediatePropagation() { this.stopped = true; } };
+  dispatchEvent(e: SentEvent) { this.emit(e.type, e); return true; }
+  emit(type: string, props = {}) {
+    const e: SentEvent = { type, target: this, ...props, preventDefault() { this.defaultPrevented = true; }, stopImmediatePropagation() { this.stopped = true; } };
     for (const x of [...this.listeners].sort((a,b) => Number(!!b.options?.capture)-Number(!!a.options?.capture))) {
       if (x.name === type) x.fn(e);
       if (e.stopped) break;
@@ -26,25 +70,25 @@ class Target {
   }
 }
 function harness(mode = 'first-person', reduced = false, enabled = true, options = {}) {
-  const window = new Target(), canvas = new Target(), handle = new Target(), document = { activeElement: canvas, querySelector: () => handle }, media = new Target();
+  const window: FakeWindow = new Target(), canvas = new Target(), handle = new Target(), document: { activeElement: Target | null; querySelector(selector: string): Target } = { activeElement: canvas, querySelector: () => handle }, media: Target & { matches?: boolean } = new Target();
   window.__gosx_runtime_api = {};
   media.matches = reduced; window.matchMedia = () => media;
-  vm.runInNewContext(source, { window, document, Map, Math, Number, Array, CustomEvent: class { constructor(type, options) { this.type=type; Object.assign(this,options); } } });
-  const api = window.__gosx_runtime_api.scene3DZoom, frames = new Map(), reasons = [], subscribers=new Map(), signals=new Map();
-  let id = 0, now = 0, pose = { x: 1, y: 2, z: 3, fov: 75 }, cancelled = 0, disposed = 0;
-  const controller = { mode, target: {x:0,y:0,z:0}, touched: false, zoomScale: 1, minDistance: 2, maxDistance: 100, orbit: { radius: 20 }, syncCamera() {},
-    currentCamera: () => pose, applyCamera: c => { pose = c; } };
-  const base = { controller, cancelTouch: () => cancelled++, reset: () => { pose = { ...pose, fov: 75 }; }, dispose: () => disposed++ };
-  const helpers = { read: () => pose, pan: d => { pose = {...pose, x:pose.x+d.x, y:pose.y+d.y, z:pose.z+d.z}; }, schedule: r => reasons.push(r), now: () => now,
+  vm.runInNewContext(source, { window, document, Map, Math, Number, Array, CustomEvent: class { declare type: string; constructor(type: string, options?: object) { this.type=type; Object.assign(this,options); } } });
+  const api = window.__gosx_runtime_api.scene3DZoom, frames = new Map<number, FrameRequestCallback>(), reasons: string[] = [], subscribers=new Map<string, (value: unknown) => void>(), signals=new Map();
+  let id = 0, now = 0, pose: Camera = { x: 1, y: 2, z: 3, fov: 75 }, cancelled = 0, disposed = 0;
+  const controller: Controller = { mode, target: {x:0,y:0,z:0}, touched: false, zoomScale: 1, minDistance: 2, maxDistance: 100, orbit: { radius: 20 }, syncCamera() {},
+    currentCamera: () => pose, applyCamera: (c: Camera) => { pose = c; } };
+  const base: Controls = { controller, cancelTouch: () => cancelled++, reset: () => { pose = { ...pose, fov: 75 }; }, dispose: () => disposed++ };
+  const helpers: ZoomHelpers = { read: () => pose, pan: d => { pose = {...pose, x:pose.x+d.x, y:pose.y+d.y, z:pose.z+d.z}; }, schedule: r => reasons.push(r), now: () => now,
     subscribe: (name,fn) => {subscribers.set(name,fn);return ()=>subscribers.delete(name);},
     publish: (name,value) => {signals.set(name,value);subscribers.get(name)?.(value);},
     requestFrame: fn => { frames.set(++id, fn); return id; }, cancelFrame: id => frames.delete(id) };
   if (mode === 'stern' || mode === 'wheel') { base.state = { mode: 'sailing', cameraMode: mode, length: 10 }; pose.fov = 65; }
   api.setup(canvas, { controlZoom: enabled, ...options }, base, helpers);
   const flush = () => { for (let i = 0; frames.size && i < 200; i++) { now += 16; const pending = [...frames.values()]; frames.clear(); pending.forEach(fn => fn(now)); } };
-  return { api, window, canvas, handle, document, media, base, controller, frames, reasons, helpers, signals, subscribers, setSignal:(name,value)=>helpers.publish(name,value), flush, cancelled: () => cancelled, disposed: () => disposed };
+  return { api, window, canvas, handle, document, media, base, controller, frames, reasons, helpers, signals, subscribers, setSignal:(name: string,value: unknown)=>helpers.publish(name,value), flush, cancelled: () => cancelled, disposed: () => disposed };
 }
-const near = (a,b) => assert.ok(Math.abs(a-b)<1e-8, `${a} != ${b}`);
+const near = (a: number,b: number) => assert.ok(Math.abs(a-b)<1e-8, `${a} != ${b}`);
 test('zoom targets clamp and easing is invariant to frame subdivision', () => {
   const { api } = harness(), a = api.create(75,30,90), b = api.create(75,30,90);
   api.change(a,-100); api.change(b,-100); assert.equal(a.target,30);
@@ -80,11 +124,11 @@ test('FOV eases, clamps and resets on applying a view or reset; zoom scales navi
 test('orbit and stern dolly clamp their distances while helm changes FOV and resets on V', () => {
   const orbit=harness('orbit',true); orbit.canvas.emit('wheel',{deltaY:-5000}); assert.equal(orbit.controller.orbit.radius,2);
   orbit.canvas.emit('wheel',{deltaY:5000}); orbit.canvas.emit('wheel',{deltaY:5000}); assert.equal(orbit.controller.orbit.radius,100);
-  const ship=harness('stern',true); ship.canvas.emit('wheel',{deltaY:-5000}); assert.equal(ship.base.state.followDistance,8.1);
-  ship.base.state.cameraMode='wheel'; assert.equal(ship.controller.currentCamera().fov,65);
+  const ship=harness('stern',true); ship.canvas.emit('wheel',{deltaY:-5000}); assert.equal(ship.base.state!.followDistance,8.1);
+  ship.base.state!.cameraMode='wheel'; assert.equal(ship.controller.currentCamera().fov,65);
   ship.canvas.emit('wheel',{deltaY:-5000}); assert.equal(ship.controller.currentCamera().fov,30);
-  ship.base.state.cameraMode='stern'; ship.controller.currentCamera(); assert.equal(ship.base.state.followDistance,18);
-  ship.base.state.cameraMode='wheel'; assert.equal(ship.controller.currentCamera().fov,65);
+  ship.base.state!.cameraMode='stern'; ship.controller.currentCamera(); assert.equal(ship.base.state!.followDistance,18);
+  ship.base.state!.cameraMode='wheel'; assert.equal(ship.controller.currentCamera().fov,65);
 });
 test('focused + = - _ keys zoom, reduced motion updates immediately and page keys remain available', () => {
   const h=harness('first-person',true); h.document.activeElement=null;
@@ -126,10 +170,10 @@ test('portrait framing provides the default FOV and preserves optical zoom throu
   h.canvas.emit('wheel',{deltaY:-6000}); const zoomed=h.controller.currentCamera(); assert.equal(zoomed.fov,30);
   const core=fs.readFileSync(require.resolve('./bootstrap-src/10-runtime-scene-core.ts'),'utf8');
   const start=core.indexOf('  function sceneViewportCamera('),end=core.indexOf('  function normalizeSceneTextureDescriptor(',start);
-  const env={sceneNumber:(v,f)=>v??f}; vm.runInNewContext(stripTypeScriptTypes(core.slice(start,end), { mode: 'strip' }),env);
+  const env: import('node:vm').Context={sceneNumber:(v?: number,f?: number)=>v??f}; vm.runInNewContext(stripTypeScriptTypes(core.slice(start,end), { mode: 'strip' }),env);
   assert.equal(env.sceneViewportCamera(zoomed,{portraitFOV:70},{cssWidth:390,cssHeight:844}).fov,30);
-  let adapter;
-  env.window={__gosx_runtime_api:{scene3DZoom:{setup:(_canvas,_props,_base,helpers)=>{adapter=helpers;}}}};
+  let adapter!: Required<ZoomHelpers>;
+  env.window={__gosx_runtime_api:{scene3DZoom:{setup:(_canvas: object,_props: object,_base: object,helpers: Required<ZoomHelpers>)=>{adapter=helpers;}}}};
   env.sceneMotionRequestFrame=()=>{}; env.sceneMotionCancelFrame=()=>{}; env.sceneNowMilliseconds=()=>0;
   vm.runInNewContext(controlsSource(),env);
   env.setupSceneBaseControls=()=>({controller:{currentCamera:()=>({fov:42}),syncCamera(){}}}); env.sceneVesselEnabled=()=>false;
@@ -142,7 +186,7 @@ test('portrait framing provides the default FOV and preserves optical zoom throu
 
 test('the lazy zoom loader finds the controller in the runtime API', () => {
  const source = ts.transpileModule(fs.readFileSync(require.resolve('../runtime/scene3d/script-loader.ts'), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
- const api = { setup() {} }, env = { window: { __gosx_runtime_api: { scene3DZoom: api } } };
+ const api = { setup() {} }, env: import('node:vm').Context = { window: { __gosx_runtime_api: { scene3DZoom: api } } };
  vm.runInNewContext(source, env);
  assert.equal(env.sceneGatedFeatureAPI('zoom'), api);
 });
@@ -152,7 +196,7 @@ test('optical lens magnifies without moving or detaching a sailing camera and re
     const h=harness(mode,true), before=h.controller.currentCamera(), navigation=h.controller.zoomScale;
     h.canvas.emit('gosx:scene3d:optical-zoom',{detail:{factor:3}});
     const after=h.controller.currentCamera(); near(Math.tan(after.fov*Math.PI/360),Math.tan(before.fov*Math.PI/360)/3);
-    for(const key of ['x','y','z'])assert.equal(after[key],before[key]);
+    for(const key of ['x','y','z'] as const)assert.equal(after[key],before[key]);
     assert.equal(h.controller.zoomScale,navigation);assert.equal(h.frames.size,0,'lens uses the existing render scheduler');
     if(h.base.state)assert.equal(h.base.state.mode,'sailing');
     h.canvas.emit('gosx:scene3d:optical-zoom',{detail:{factor:1}});assert.equal(h.controller.currentCamera().fov,before.fov);
@@ -167,7 +211,7 @@ test('optical lens honors portrait FOV, rejects malformed and foreign events, an
   const expected=360/Math.PI*Math.atan(Math.tan(70*Math.PI/360)/3);near(h.controller.currentCamera().fov,expected);
   for(const factor of [NaN,Infinity,0,9,'3',null]) {h.canvas.emit('gosx:scene3d:optical-zoom',{detail:{factor}});near(h.controller.currentCamera().fov,expected);}
   h.canvas.emit('gosx:scene3d:optical-zoom',{target:{},detail:{factor:1}});near(h.controller.currentCamera().fov,expected);
-  let resets=0;h.canvas.addEventListener('gosx:scene3d:optical-zoom-state',e=>{if(e.detail.factor===1)resets++;});
+  let resets=0;h.canvas.addEventListener('gosx:scene3d:optical-zoom-state',e=>{if(e.detail!.factor===1)resets++;});
   h.base.reset();assert.equal(h.controller.currentCamera().fov,75);assert.equal(resets,1);
 });
 
@@ -178,7 +222,7 @@ test('Go-authored optics uses shared signals for magnification, readings, escape
  h.setSignal(input,true);const c=h.controller.currentCamera(),reading=h.signals.get(output);
  near(Math.tan(c.fov*Math.PI/360),Math.tan(65*Math.PI/360)/3);
  assert.equal(reading.Enabled,true);assert.equal(reading.LandmarkID,'north');assert.equal(reading.CanNavigate,true);
- assert.equal(h.base.state.mode,'sailing');assert.equal(h.frames.size,0);
+ assert.equal(h.base.state!.mode,'sailing');assert.equal(h.frames.size,0);
  h.canvas.emit('keydown',{key:'Escape',stopPropagation(){}});assert.equal(h.signals.get(input),false);assert.equal(h.controller.currentCamera().fov,65);
  h.setSignal(input,true);h.base.reset();assert.equal(h.signals.get(input),false);
  h.base.dispose();assert.equal(h.subscribers.size,0);assert.equal(h.canvas.listeners.length,0);
@@ -197,7 +241,7 @@ test('fixed-camera zoom limits are explicit and two-finger pan preserves angle',
   const h=harness('fixed',true,true,{controlPan:true,controlZoomMinFOV:15,controlZoomMaxFOV:75});
   h.canvas.emit('wheel',{deltaY:-6000}); assert.equal(h.controller.currentCamera().fov,15);
   const before=h.controller.currentCamera();
-  const touch=(type,id,x,y)=>h.canvas.emit(type,{pointerType:'touch',pointerId:id,clientX:x,clientY:y});
+  const touch=(type: string,id: number,x: number,y: number)=>h.canvas.emit(type,{pointerType:'touch',pointerId:id,clientX:x,clientY:y});
   assert.equal(touch('pointerdown',1,100,100).stopped,undefined,'one finger stays available to object interaction');
   assert.equal(touch('pointerdown',2,200,100).stopped,true);
   touch('pointermove',1,120,140); touch('pointermove',2,220,140);
@@ -234,12 +278,12 @@ test('screen-space pan follows pitched and orthographic cameras without changing
 
 test('opt-in navigation creates a fixed controller without enabling orbit drag', () => {
  const source=controlsSource();
- let adapter, sourceCamera={kind:'perspective',x:0,y:5,z:4,fov:40,rotationX:-.8};
- const env={window:{__gosx_runtime_api:{scene3DZoom:{setup:(_canvas,_props,base,helpers)=>{adapter={base,helpers};return base;}}}},
-  sceneNumber:(v,f)=>v??f,sceneRenderCamera:c=>({...c}),sceneControlsTarget:()=>({x:0,y:0,z:0}),sceneMotionRequestFrame(){},sceneMotionCancelFrame(){},sceneNowMilliseconds:()=>0,
-  sceneViewportCamera:c=>c};
+ let adapter!: { base: Controls; helpers: ZoomHelpers }, sourceCamera={kind:'perspective',x:0,y:5,z:4,fov:40,rotationX:-.8};
+ const env: import('node:vm').Context={window:{__gosx_runtime_api:{scene3DZoom:{setup:(_canvas: object,_props: object,base: Controls,helpers: ZoomHelpers)=>{adapter={base,helpers};return base;}}}},
+  sceneNumber:(v?: number,f?: number)=>v??f,sceneRenderCamera:(c: Camera)=>({...c}),sceneControlsTarget:()=>({x:0,y:0,z:0}),sceneMotionRequestFrame(){},sceneMotionCancelFrame(){},sceneNowMilliseconds:()=>0,
+  sceneViewportCamera:(c: Camera)=>c};
  vm.runInNewContext(source,env);env.setupSceneBaseControls=()=>({controller:null,dispose(){}});env.sceneVesselEnabled=()=>false;
- const base=env.setupSceneBuiltInControls({}, {controlZoom:true,controlPan:true},()=>({cssWidth:640,cssHeight:360}),()=>sourceCamera,()=>{}, {camera:sourceCamera});
+ const base: Controls=env.setupSceneBuiltInControls({}, {controlZoom:true,controlPan:true},()=>({cssWidth:640,cssHeight:360}),()=>sourceCamera,()=>{}, {camera:sourceCamera});
  assert.equal(base.controller.mode,'fixed');assert.equal(adapter.helpers.read().rotationX,-.8);
  adapter.helpers.pan({x:2,y:0,z:1});assert.equal(adapter.helpers.read().x,2);assert.equal(adapter.helpers.read().rotationX,-.8);
  base.controller.applyCamera({...sourceCamera,x:0});assert.equal(adapter.helpers.read().x,0,'switching views resets the pan');
@@ -257,11 +301,11 @@ test('optics sight a landmark on either world axis', () => {
 });
 
 // The camera that a frame was drawn with has the lens in it. It must not be the camera that the next frame starts from.
-test('a mounted scene magnifies once, however many frames it draws', async (t: any) => {
+test('a mounted scene magnifies once, however many frames it draws', async (t) => {
   const { readBuilt } = require('./built-runtime.ts'), { runScript, flushAsyncWork } = require('./runtime-test-harness.ts'), { mountScene } = require('./runtime-camera-test-helpers.ts');
   for (const controls of ['', 'orbit', 'first-person']) for (const spinY of [0, 1]) {
     const { mounted, canvas } = await mountScene({ controls, optics: { magnification: 3 }, scene: { objects: [{ id: 'box', kind: 'box', spinY }] } },
-      {}, (env: any) => runScript(readBuilt('bootstrap-feature-scene3d-zoom.js'), env.context, 'zoom.js'));
+      {}, (env) => runScript(readBuilt('bootstrap-feature-scene3d-zoom.js'), env.context, 'zoom.js'));
     t.after(() => mounted.handle.dispose());
     for (const [factor, want] of [[3, 27.2276448816], [1, 72]]) {
       canvas.dispatchEvent({ type: 'gosx:scene3d:optical-zoom', target: canvas, detail: { factor } });

@@ -4,7 +4,9 @@
 // between camera presets that look at different points and keep mouse orbit.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {FakeElement,createContext,installManualRAF,runScript,flushAsyncWork,bootstrapSource}=require('./runtime-test-harness.ts');
-const sources={};for(const part of ['walk','ocean-query','vessel'])sources[part]=require('./built-runtime.ts').readBuilt('bootstrap-feature-scene3d-'+part+'.js');
+type Vector3 = import('./runtime-test-harness.ts').Vector3;
+interface AimedCamera extends Vector3 { rotationX: number; rotationY: number }
+const sources: Record<string, string>={};for(const part of ['walk','ocean-query','vessel'])sources[part]=require('./built-runtime.ts').readBuilt('bootstrap-feature-scene3d-'+part+'.js');
 async function mountScene() {
  const mount=new FakeElement('div',null);mount.id='orbit-vessel';mount.setAttribute('data-gosx-engine','GoSXScene3D');
  const camera={x:16,y:9,z:24,rotationX:0,rotationY:0,fov:55,near:.1,far:600};
@@ -19,14 +21,14 @@ async function mountScene() {
  for(let i=0;i<12;i++) {await flushAsyncWork();raf.flush(i*17);}
  const mounted=env.context.__gosx.engines.get('orbit-vessel-scene');assert.ok(mounted&&mounted.handle);
  assert.equal(mount.getAttribute('data-gosx-scene3d-vessel')!==null||env.context.__gosx_scene3d_vessel_api!==undefined,true,'the vessel controller did not load');
- return {env,mount,raf,canvas:mount.querySelector('canvas'),handle:mounted.handle};
+ return {env,mount,raf,canvas:mount.querySelector('canvas')!,handle:mounted.handle};
 }
-const dist=(c,t)=>Math.hypot(c.x-t.x,c.y-t.y,c.z-t.z);
-function aimError(c,t) {
+const dist=(c: Vector3,t: Vector3)=>Math.hypot(c.x-t.x,c.y-t.y,c.z-t.z);
+function aimError(c: AimedCamera,t: Vector3) {
  const f={x:-Math.sin(c.rotationY)*Math.cos(c.rotationX),y:Math.sin(c.rotationX),z:-Math.cos(c.rotationY)*Math.cos(c.rotationX)},d=dist(c,t);
  return Math.hypot(f.x-(t.x-c.x)/d,f.y-(t.y-c.y)/d,f.z-(t.z-c.z)/d);
 }
-async function drag(h,dx,dy=0) {
+async function drag(h: Awaited<ReturnType<typeof mountScene>>,dx: number,dy=0) {
  const base={button:0,pointerId:3,preventDefault(){},stopPropagation(){}};
  h.canvas.dispatchEvent({...base,type:'pointerdown',clientX:320,clientY:180});
  h.canvas.dispatchEvent({...base,type:'pointermove',buttons:1,clientX:320+dx,clientY:180+dy});

@@ -3,7 +3,7 @@
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -16,11 +16,11 @@ const {
 
 const BRDF_MODEL = "ggx-split-sum/smith-schlick-k=alpha-over-2/schlick-fresnel";
 
-function readSource(name) {
+function readSource(name: string) {
   return fs.readFileSync(path.join(__dirname, "bootstrap-src", name), "utf8");
 }
 
-function readRuntimeSource(name) {
+function readRuntimeSource(name: string) {
   return fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", name), "utf8");
 }
 
@@ -177,7 +177,7 @@ test("scene state and render bundles keep both specular texture slots distinct o
   // Normalization adds zero mip/size/face fields to every descriptor; compare
   // the FULL normalized shape via a JSON roundtrip so VM-realm prototypes
   // never skew deepStrictEqual across realms.
-  const normalized = (value) => JSON.parse(JSON.stringify(value));
+  const normalized = (value: object) => JSON.parse(JSON.stringify(value));
   assert.deepEqual(normalized(objects[0].textureDescriptors.specularIntensity), {
     uri: sharedUri, role: "specular-intensity", colorSpace: "linear", channels: "a",
     view: "2d", format: "rgba8", mipLevels: 0, width: 0, height: 0, faces: 0, wrapS: 0, wrapT: 0,

@@ -8,6 +8,9 @@ const vm = require("node:vm");
 const { stripTypeScriptTypes } = require("node:module");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 
+// A scene that is at rest. The runtime sets _settling while its picture still improves.
+interface StillState { postEffects?: { kind: string }[]; environment?: object; _settling?: boolean }
+
 function sceneCore() {
   const context = vm.createContext({ window: {}, console });
   for (const name of ["10-runtime-primitives.ts", "10-runtime-scene-utils.ts",
@@ -20,7 +23,7 @@ function sceneCore() {
   return context;
 }
 
-function sourceSection(file, start, end, context) {
+function sourceSection(file: string, start: string | RegExp, end: string | RegExp, context: import("node:vm").Context) {
   const source = file.includes("\n") ? file : fs.readFileSync(path.join(__dirname, file), "utf8");
   const first = start instanceof RegExp ? source.search(start) : source.indexOf(start);
   const last = end instanceof RegExp ? (first < 0 ? -1 : first + source.slice(first).search(end)) : source.indexOf(end, first);
@@ -47,9 +50,11 @@ test("vertex normalization hits by immutable revision and misses after edits", (
   assert.equal(api.sceneNormalizeMeshVertexDataCached(raw).positions[0], 9);
 });
 
+interface InstancedMeshState { instancedMeshes: { _cachedTransforms?: Float32Array }[] }
+
 test("instanced transform cache follows the same ID and clears on replacement or remount", () => {
   const api = sceneCore();
-  const state = { instancedMeshes: [] };
+  const state: InstancedMeshState = { instancedMeshes: [] };
   api.applySceneInstancedMeshesCommand(state, { instancedMeshes: [{ id: "a", count: 1, transforms: Array(16).fill(1) }] });
   state.instancedMeshes[0]._cachedTransforms = new Float32Array(16);
   const cached = state.instancedMeshes[0]._cachedTransforms;
@@ -60,11 +65,11 @@ test("instanced transform cache follows the same ID and clears on replacement or
   state.instancedMeshes[0]._cachedTransforms = cached;
   api.applySceneInstancedMeshesCommand(state, { instancedMeshes: [{ id: "b", count: 1 }] });
   assert.equal(state.instancedMeshes[0]._cachedTransforms, undefined);
-  const remount = { instancedMeshes: [] };
+  const remount: InstancedMeshState = { instancedMeshes: [] };
   api.applySceneInstancedMeshesCommand(remount, { instancedMeshes: [{ id: "a", count: 1 }] });
   assert.equal(remount.instancedMeshes[0]._cachedTransforms, undefined);
 
-  const reordered = { instancedMeshes: [] };
+  const reordered: InstancedMeshState = { instancedMeshes: [] };
   api.applySceneInstancedMeshesCommand(reordered, { instancedMeshes: [{ id: "a", count: 1 }, { id: "b", count: 1 }] });
   reordered.instancedMeshes[0]._cachedTransforms = cached;
   api.applySceneInstancedMeshesCommand(reordered, { instancedMeshes: [{ id: "b", count: 1 }, { id: "a", count: 1 }] });
@@ -109,7 +114,7 @@ test("planner vertex scans hit by revision and invalidate on resize and material
 test("shared instance color parsing retains cache hits and bounds string entries", () => {
   let parses = 0;
   const api = vm.createContext({
-    sceneColorRGBA: value => { parses += 1; return [value, 1, 1, 1]; },
+    sceneColorRGBA: (value: unknown) => { parses += 1; return [value, 1, 1, 1]; },
   });
   const ts = require("../runtime/node_modules/typescript");
   const source = fs.readFileSync(path.join(__dirname, "../runtime/scene3d/instanced-data.ts"), "utf8");
@@ -158,21 +163,21 @@ test("WebGL constant and rigid key caches hit and invalidate", () => {
   assert.notEqual(api.sceneRigidBatchKey(rigid, true), key);
   assert.notEqual(vm.runInContext("sceneRigidBatchKeyCache.get(owner)", api), record);
   assert.notEqual(api.sceneRigidBatchKey(rigid, false), api.sceneRigidBatchKey(rigid, true));
-  const mutableOwner = {};
+  const mutableOwner: { _rigidBatchKeyCache?: { key: string } } = {};
   const mutableRigid = { ...rigid, resourceOwner: mutableOwner };
   const mutableKey = api.sceneRigidBatchKey(mutableRigid, true);
   assert.equal(api.sceneRigidBatchKey(mutableRigid, true), mutableKey);
-  assert.equal(mutableOwner._rigidBatchKeyCache.key, mutableKey);
+  assert.equal(mutableOwner._rigidBatchKeyCache!.key, mutableKey);
 });
 
 test("frame attributes skip unchanged values and publish on change and remount", () => {
-  const writes = [];
-  const makeMount = () => ({ setAttribute(name, value) { writes.push([name, value]); } });
+  const writes: [name: string, value: string][] = [];
+  const makeMount = () => ({ setAttribute(name: string, value: string) { writes.push([name, value]); } });
   const mount = makeMount();
-  const load = mount => sourceSection("../runtime/scene3d/mount.ts",
+  const load = (mount: ReturnType<typeof makeMount>) => sourceSection("../runtime/scene3d/mount.ts",
     "    const lastPublishedFrameAttrs = Object.create(null);",
     "    // syncMountedSceneGizmoHelpers", vm.createContext({ mount,
-      setAttrValue: (target, name, value) => target.setAttribute(name, value) }));
+      setAttrValue: (target: ReturnType<typeof makeMount>, name: string, value: string) => target.setAttribute(name, value) }));
   const first = load(mount);
   first.publishSceneFrameAttr("clock", "1");
   first.publishSceneFrameAttr("clock", "1");
@@ -184,7 +189,7 @@ test("frame attributes skip unchanged values and publish on change and remount",
 });
 
 test("WebGL particle attributes publish again when the mount changes", () => {
-  const writes = [];
+  const writes: [name: string, value: string][] = [];
   const api = vm.createContext({
     lastPublishedComputeParticleAttrs: Object.create(null),
     lastPublishedComputeParticleMount: null,
@@ -192,7 +197,7 @@ test("WebGL particle attributes publish again when the mount changes", () => {
   sourceSection(readSceneRendererBackendSrc("webgl"),
     "    function publishWebGLComputeParticleStatAttr(",
     "    function publishWebGLComputeParticleDrawStats()", api);
-  const mount = () => ({ setAttribute: (name, value) => writes.push([name, value]) });
+  const mount = () => ({ setAttribute: (name: string, value: string) => writes.push([name, value]) });
   const a = mount();
   api.publishWebGLComputeParticleStatAttr(a, "draws", "0");
   api.publishWebGLComputeParticleStatAttr(a, "draws", "0");
@@ -203,19 +208,21 @@ test("WebGL particle attributes publish again when the mount changes", () => {
   assert.equal(writes.length, 3);
 });
 
+interface BackendProps { preferWebGPU?: boolean; requireWebGL?: boolean; forceWebGL?: boolean }
+
 test("a SwiftShader WebGPU adapter preserves constrained tier and one MSAA sample without probing WebGL", () => {
   const api = sceneCore();
   sourceSection("../runtime/scene3d/mount-backend.ts", "  function sceneWebGLRendererLooksSoftware", "  function sceneProbeWebGLRenderer", api);
   sourceSection("../runtime/scene3d/mount-backend.ts", "  function sceneWebGPUOptions", "  function sceneWebGPUPresentationOptions", api);
   sourceSection("../runtime/scene3d/mount-webgl.ts", /  function sceneCapabilityProfile\(props[^)]*\)/, "  function sceneCapabilityWebGLPreference", api);
   let probes = 0;
-  const adapter: any = { info: { vendor: "google", architecture: "swiftshader", description: "SwiftShader Device" }, isFallbackAdapter: false };
+  const adapter: { info: Partial<GPUAdapterInfo>; isFallbackAdapter?: boolean } = { info: { vendor: "google", architecture: "swiftshader", description: "SwiftShader Device" }, isFallbackAdapter: false };
   Object.assign(api, {
-    window: { navigator: {}, __gosx_scene3d_webgpu_probe: () => ({ ready: true, adapter }) }, normalizeSceneCapabilityTier: value => value || "", gosxLowEndHardware: () => false,
+    window: { navigator: {}, __gosx_scene3d_webgpu_probe: () => ({ ready: true, adapter }) }, normalizeSceneCapabilityTier: (value: string) => value || "", gosxLowEndHardware: () => false,
     sceneEnvironmentState: () => ({ coarsePointer: false, hover: true, lowPower: false }),
     sceneProbeWebGLRenderer: () => { probes++; return { available: true, software: true }; },
-    sceneWebGPUAvailable: () => true, scenePrefersWebGPU: props => props.preferWebGPU === true,
-    sceneRequiresWebGL: props => props.requireWebGL === true, sceneForcesWebGL: props => props.forceWebGL === true,
+    sceneWebGPUAvailable: () => true, scenePrefersWebGPU: (props: BackendProps) => props.preferWebGPU === true,
+    sceneRequiresWebGL: (props: BackendProps) => props.requireWebGL === true, sceneForcesWebGL: (props: BackendProps) => props.forceWebGL === true,
     sceneNeedsWebGLForWebGPUCoverage: () => false,
     sceneBackendCapsOf: () => null, chooseSceneBackend: () => null,
     sceneWebGPUPowerPreference: () => "default", sceneWebGPUPresentationOptions: () => ({}),
@@ -232,7 +239,7 @@ test("a SwiftShader WebGPU adapter preserves constrained tier and one MSAA sampl
   assert.equal(api.sceneCapabilityProfile(props).tier, "constrained");
   assert.equal(probes, 0);
   adapter.isFallbackAdapter = undefined; // current browsers have the flag on the info only
-  for (const [flag, tier] of [[true, "constrained"], [false, "full"]]) {
+  for (const [flag, tier] of [[true, "constrained"], [false, "full"]] as const) {
     adapter.info = { vendor: "microsoft", architecture: "warp", isFallbackAdapter: flag };
     assert.equal(api.sceneCapabilityProfile(props).tier, tier);
   }
@@ -263,7 +270,7 @@ test("an authored MSAA sample count overrides the WebGPU tier default", () => {
 
 test("settling WebGPU has no extra animation-frame boundary", async () => {
   let frames = 0;
-  const preparation = [];
+  const preparation: string[] = [];
   const api = sourceSection("../runtime/scene3d/mount-webgl.ts", "  async function ensurePreferredWebGPUBackend", "  function ensureWebGLFeatureLoaded", vm.createContext({
     window: { __gosx_scene3d_webgpu_probe_ready: async () => { preparation.push("probe"); return true; } },
     sceneCapabilityWebGPUPreference: () => "prefer",
@@ -301,14 +308,14 @@ test("named materials reuse the WebGL rigid key across persistent-state frames",
 
 test("opaque planner groups pipelines and materials stably and keeps depth overrides last", () => {
   const api = sceneCore();
-  const obj = (id, materialIndex, extra = {}) => ({ id, materialIndex, vertexOffset: 0,
+  const obj = (id: string, materialIndex: number, extra = {}) => ({ id, materialIndex, vertexOffset: 0,
     vertexCount: 3, depthCenter: 1, ...extra });
   const a = obj("a", 1), b = obj("b", 0), c = obj("c", 1);
   const override = obj("override", 0, { depthWrite: false });
   const detail = obj("detail", 2);
   const passes = api.prepareScenePBRPasses({ materials: [{}, {}, { detail: {} }],
     meshObjects: [override, detail, a, b, c] });
-  assert.deepEqual(Array.from(passes.opaque, o => o.id), ["b", "a", "c", "detail", "override"]);
+  assert.deepEqual(Array.from(passes.opaque, (o: { id: string }) => o.id), ["b", "a", "c", "detail", "override"]);
 });
 
 
@@ -317,14 +324,14 @@ test("opaque planner preserves painter order without depth metadata", () => {
   const objects = [{ id: "fill", materialIndex: 0, vertexOffset: 0, vertexCount: 6 },
     { id: "sprite", materialIndex: 1, vertexOffset: 6, vertexCount: 6 }];
   const passes = api.prepareScenePBRPasses({ materials: [{ shaderBackend: "selena" }, {}], meshObjects: objects });
-  assert.deepEqual(Array.from(passes.opaque, o => o.id), ["fill", "sprite"]);
+  assert.deepEqual(Array.from(passes.opaque, (o: { id: string }) => o.id), ["fill", "sprite"]);
 });
 
 test("mipmapped images share one anisotropy query until context disposal", () => {
   const api = vm.createContext({
     scenePBRTextureLive: () => true,
     scenePBRNotifyTextureSettled() {},
-    scenePBRTextureUpload: (_gl: any, _target: number, upload: () => void) => upload(),
+    scenePBRTextureUpload: (_gl: object, _target: number, upload: () => void) => upload(),
   });
   const source = readSceneRendererBackendSrc("webgl");
   sourceSection(source, "  var sceneGLConstantCache = new WeakMap();", "  function scenePBRHDRIBLTextureMinimum(", api);
@@ -368,7 +375,7 @@ test("the WebGL texture key cache checks every sampler, image and Basis field", 
 });
 
 test("a still scene draws once more when its ribbon, crowd or splat file arrives", async () => {
-  const cases = [
+  const cases: { name: string; state: object; want: string[]; loaded?: boolean; fails?: boolean }[] = [
     { name: "ribbon", state: { ribbons: new Map([["trail", {}]]) }, want: ["ribbon-ready"] },
     { name: "crowd", state: { ribbons: new Map(), environment: { crowds: [{}] } }, want: ["crowd-ready"] },
     { name: "both", state: { ribbons: new Map([["trail", {}]]), environment: { crowds: [{}] } }, want: ["ribbon-ready", "crowd-ready"] },
@@ -377,7 +384,7 @@ test("a still scene draws once more when its ribbon, crowd or splat file arrives
     { name: "file already there", state: { ribbons: new Map([["trail", {}]]) }, loaded: true, want: [] },
     { name: "file that cannot be fetched", state: { ribbons: new Map([["trail", {}]]) }, fails: true, want: [] },
   ];
-  for (const c of cases as any[]) {
+  for (const c of cases) {
     const redraws: string[] = [], fetched: string[] = [];
     const ctx = vm.createContext({
       sceneGatedFeatureAPI: () => c.loaded ? {} : null,
@@ -396,7 +403,7 @@ test("a still scene draws once more when its ribbon, crowd or splat file arrives
 
 test("a still scene draws once more when a file for terrain, waves, particles, shadows or batches arrives", async () => {
   const lamp = new Map([["lamp", { kind: "point", castShadow: true }]]);
-  const cases: any[] = [
+  const cases: { name: string; state: object }[] = [
     { name: "terrain", state: { environment: { terrain: {} } } },
     { name: "ocean-fft", state: { environment: { ocean: { spectrum: {} } } } },
     { name: "ocean-fft", state: { computeGraphs: [{}] } },
@@ -407,7 +414,7 @@ test("a still scene draws once more when a file for terrain, waves, particles, s
     { name: "", state: { environment: {} } },
   ];
   for (const c of cases) {
-    let land: any;
+    let land!: (api: object) => void;
     const file = new Promise((resolve) => { land = resolve; });
     const redraws: string[] = [], fetched = new Set<string>();
     const ctx = vm.createContext({
@@ -429,7 +436,7 @@ test("a still scene draws once more when a file for terrain, waves, particles, s
 
 test("a still scene draws the frames TAA needs after each change, and then stops", () => {
   const taa = { postEffects: [{ kind: "tonemap" }, { kind: "taa" }] };
-  const cases: any[] = [
+  const cases: { name: string; state: StillState; want: number; moves?: boolean; drawn?: object[]; frameMS?: number; stall?: [afterFrames: number, waitMS: number] }[] = [
     { name: "taa", state: taa, want: 40 },
     { name: "taau effect", state: { postEffects: [{ kind: "taau" }] }, want: 40 },
     { name: "taau environment", state: { postEffects: [], environment: { taau: { enabled: true } } }, want: 40 },
@@ -477,7 +484,7 @@ test("frames in which only the traced picture improves count as settling while t
   ctx.sceneNowMilliseconds = () => 0;
   ctx.sceneLateContentRedraw = () => () => {};
   sourceSection("../runtime/scene3d/mount-backend.ts", "const SCENE_TEMPORAL_CLEAR_FRAMES", "\n// A live event can switch on", ctx);
-  const state: any = { environment: { pathTracer: { enabled: true } } };
+  const state: StillState = { environment: { pathTracer: { enabled: true } } };
   let still = true;
   const asked: string[] = [];
   const ask = ctx.sceneStillFrames(state, () => [], () => still, (reason: string) => { asked.push(reason); });
@@ -503,7 +510,7 @@ test("a WebGL2 renderer without screen-fx is replaced when a live change needs i
     const api = sceneCore();
     sourceSection("../runtime/scene3d/mount-backend.ts", "function sceneScreenFXLoader", "// A live event can switch on", api);
     api.ensureSceneGatedFeatureLoaded = () => Promise.resolve();
-    let renderer: any = { kind: c.kind || "webgl", screenFX: c.built }, replaced = 0;
+    let renderer: { kind: string; screenFX?: object } = { kind: c.kind || "webgl", screenFX: c.built }, replaced = 0;
     const load = api.sceneScreenFXLoader(c.state, () => renderer, () => { replaced++; renderer = { kind: "webgl" }; });
     load(); load();
     await new Promise(resolve => setImmediate(resolve));

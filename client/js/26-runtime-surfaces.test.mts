@@ -5,6 +5,8 @@ import { transpileRuntimeSource } from "./runtime-source.ts";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 
+type TelemetryRecord = import("./runtime-test-harness.ts").TelemetryRecord;
+
 const moduleSrc = [
   hostFragmentScope,
   transpileRuntimeSource("../runtime/host/request.ts"),
@@ -12,9 +14,99 @@ const moduleSrc = [
 ].join("\n");
 const domModuleSrc = transpileRuntimeSource("../runtime/host/dom.ts");
 
-function makeElement(attrs = {}, children = []) {
-  const listeners = new Map();
-  const el = {
+interface FakeElement {
+  _attrs: Record<string, string>;
+  children: FakeElement[];
+  listeners: Map<string, EventListener>;
+  parentNode: FakeElement | null;
+  tagName?: string;
+  value?: string;
+  getAttribute(name: string): string | null;
+  hasAttribute(name: string): boolean;
+  setAttribute(name: string, value: string): void;
+  removeAttribute(name: string): void;
+  addEventListener(type: string, listener: EventListener): void;
+  removeEventListener(type: string, listener: EventListener): void;
+  querySelectorAll(selector: string): FakeElement[];
+  contains(node: FakeElement): boolean;
+}
+
+// The members of the context a surface factory receives (facade.ts) that the tests use.
+interface SurfaceContext extends SurfaceServices {
+  root: FakeElement;
+  name: string;
+  version: string;
+  namespace: unknown;
+  signal: AbortSignal;
+  dom: { root: FakeElement; portal: unknown };
+  transport: { request: unknown };
+  scheduler: { schedule: unknown; frame: unknown };
+  listen: unknown;
+  on: unknown;
+  fetch: unknown;
+  request(input: string, init?: RequestInit): Promise<unknown>;
+  requestLatest(key: string, input: string, init?: RequestInit): Promise<unknown>;
+  json(response: { clone(): { json(): Promise<unknown> } }): Promise<unknown>;
+  navigate(url: string, options: object): Promise<unknown>;
+  reconcile(target: FakeElement, updater: () => object): { lifecycle: string } | null;
+  // null for a stale request. A page with its own reportFailure decides the result.
+  reportFailure(operation: string, error: { name: string; message: string }, fields?: { mode: string }): SurfaceIssue | { delegated: boolean } | null;
+  schedule(key: string, callback: () => void, delay: number): () => void;
+}
+// Each is null until the page installs the service.
+type SurfaceServices = Record<"navigation" | "diagnostics" | "telemetry" | "prose" | "actions" | "regions" | "stream", unknown>;
+interface SurfaceIssue { type: string; phase: string; severity: string; element: FakeElement; }
+interface SurfaceFailure {
+  operation: string;
+  error: Error;
+  fields: { scope: string; component: string; element: FakeElement; telemetry: { mode: string } };
+}
+
+interface RequestTarget { url: string; method: string; }
+interface SentInit { method?: string; headers?: Record<string, string>; signal?: AbortSignal; }
+interface SentRequest { input: string | RequestTarget; init: SentInit; }
+interface PageWindow {
+  __gosx: { reportIssue(issue: SurfaceIssue): unknown; [service: string]: unknown };
+  [name: string]: unknown;
+}
+// What request.ts and facade.ts add to the window, and dom.ts when a test asks for it.
+interface SurfaceWindow {
+  __gosx: {
+    request(input: SentRequest["input"], init?: RequestInit): Promise<unknown>;
+    transport: { json: unknown; requestLatest: unknown; scope(signal?: AbortSignal): TransportScope };
+    scheduler: { scope: unknown };
+    dom?: { scope: unknown };
+  };
+  __gosx_register_runtime_surface(name: string, factory: (context: SurfaceContext) => { dispose(): void }): void;
+  __gosx_mount_runtime_surfaces(root: FakeElement): void;
+  __gosx_dispose_runtime_surfaces(root: FakeElement): void;
+}
+interface TransportScope {
+  requestLatest(key: string, input: string): Promise<unknown>;
+  cancelRequest(key: string): void;
+}
+interface ModuleOptions {
+  baseURI?: string;
+  withDOM?: boolean;
+  querySelector?(selector: string): unknown;
+  querySelectorAll?(selector: string): unknown[];
+  fetch?(input: SentRequest["input"], init: SentInit): Promise<unknown>;
+  reportFailure?(operation: string, error: Error, fields: SurfaceFailure["fields"]): unknown;
+}
+interface FakeDocument {
+  body: FakeElement;
+  baseURI: string;
+  documentElement: FakeElement;
+  querySelector(selector: string): unknown;
+  querySelectorAll(selector: string): unknown[];
+  dispatchEvent(event: { type: string }): void;
+  createElement?(): FakeElement;
+  head?: { appendChild(el: FakeElement): void };
+}
+
+function makeElement(attrs: Record<string, string> = {}, children: FakeElement[] = []) {
+  const listeners = new Map<string, EventListener>();
+  const el: FakeElement = {
     _attrs: { ...attrs },
     children,
     listeners,
@@ -27,8 +119,8 @@ function makeElement(attrs = {}, children = []) {
     removeEventListener(type, listener) { if (listeners.get(type) === listener) listeners.delete(type); },
     querySelectorAll(selector) {
       if (selector !== "[data-gosx-runtime-surface]") return [];
-      const out = [];
-      const walk = (node) => {
+      const out: FakeElement[] = [];
+      const walk = (node: FakeElement) => {
         for (const child of node.children || []) {
           child.parentNode = node;
           if (child.hasAttribute("data-gosx-runtime-surface")) out.push(child);
@@ -46,10 +138,10 @@ function makeElement(attrs = {}, children = []) {
   return el;
 }
 
-function runModule(body, options = {}) {
-  const events = [];
-  const telemetry = [];
-  const document = {
+function runModule(body: FakeElement, options: ModuleOptions = {}) {
+  const events: { type: string }[] = [];
+  const telemetry: TelemetryRecord[] = [];
+  const document: FakeDocument = {
     body,
     baseURI: options.baseURI || "https://app.example/",
     querySelectorAll: options.querySelectorAll || (() => []),
@@ -57,19 +149,21 @@ function runModule(body, options = {}) {
     dispatchEvent(event) { events.push(event); },
     querySelector: options.querySelector || (() => null),
   };
-  const window = {
+  const window: PageWindow = {
     __gosx: {
       reportIssue() {},
       ...(options.reportFailure ? { reportFailure: options.reportFailure } : {}),
     },
-    __gosx_emit(level, category, message, fields) {
+    __gosx_emit(level: string, category: string, message: string, fields: unknown) {
       telemetry.push({ level, category, message, fields });
     },
     location: { href: "https://app.example/", origin: "https://app.example" },
     fetch: options.fetch || (() => Promise.resolve({})),
   };
   class CustomEvent {
-    constructor(type, init = {}) {
+    declare type: string;
+    declare detail: unknown;
+    constructor(type: string, init: { detail?: unknown } = {}) {
       this.type = type;
       this.detail = init.detail;
     }
@@ -78,7 +172,9 @@ function runModule(body, options = {}) {
   vm.createContext(context);
   vm.runInContext(moduleSrc, context);
   if (options.withDOM) vm.runInContext(domModuleSrc, context);
-  return { context, events, telemetry };
+  return { context, events, telemetry } as {
+    context: typeof context & { window: SurfaceWindow }; events: typeof events; telemetry: typeof telemetry;
+  };
 }
 
 test("runtime surfaces mount late registrations and expose the GoSX bridge", () => {
@@ -87,9 +183,9 @@ test("runtime surfaces mount late registrations and expose the GoSX bridge", () 
   const { context, events, telemetry } = runModule(body, { withDOM: true });
   let mounted = 0;
   let disposed = 0;
-  let receivedContext;
+  let receivedContext!: SurfaceContext;
 
-  context.window.__gosx_register_runtime_surface("editor", (surfaceContext) => {
+  context.window.__gosx_register_runtime_surface("editor", (surfaceContext: SurfaceContext) => {
     receivedContext = surfaceContext;
     mounted += 1;
     return { dispose: () => { disposed += 1; } };
@@ -103,7 +199,7 @@ test("runtime surfaces mount late registrations and expose the GoSX bridge", () 
   assert.equal(receivedContext.namespace, context.window.__gosx);
   assert.equal(typeof receivedContext.fetch, "function");
   assert.equal(typeof receivedContext.request, "function");
-  assert.equal(typeof context.window.__gosx.dom.scope, "function");
+  assert.equal(typeof context.window.__gosx.dom!.scope, "function");
   assert.equal(typeof context.window.__gosx.transport.scope, "function");
   assert.equal(typeof context.window.__gosx.transport.requestLatest, "function");
   assert.equal(typeof context.window.__gosx.scheduler.scope, "function");
@@ -137,20 +233,20 @@ test("surface contexts publish shared runtime services and navigate through core
   const surface = makeElement({ "data-gosx-runtime-surface": "editor" });
   const body = makeElement({}, [surface]);
   const navigation = {
-    navigate(url, options) {
+    navigate(url: string, options: object) {
       return { url, options };
     },
   };
   const diagnostics = { report() {} };
-  const telemetryEvents = [];
-  const telemetry = { emit(...args) { telemetryEvents.push(args); } };
+  const telemetryEvents: [level: string, category: string, message: string, fields: { mode: string }][] = [];
+  const telemetry = { emit(...args: (typeof telemetryEvents)[number]) { telemetryEvents.push(args); } };
   const prose = { reconcileHTML() {} };
   const actions = { run() {} };
   const regions = { refresh() {} };
   const stream = { reconcileHTML() {} };
   const { context } = runModule(body, { withDOM: true });
-  const issues = [];
-  context.window.__gosx.reportIssue = (issue) => {
+  const issues: SurfaceIssue[] = [];
+  context.window.__gosx.reportIssue = (issue: SurfaceIssue) => {
     issues.push(issue);
     return issue;
   };
@@ -162,8 +258,8 @@ test("surface contexts publish shared runtime services and navigate through core
   context.window.__gosx.regions = regions;
   context.window.__gosx.stream = stream;
 
-  let receivedContext;
-  context.window.__gosx_register_runtime_surface("editor", (surfaceContext) => {
+  let receivedContext!: SurfaceContext;
+  context.window.__gosx_register_runtime_surface("editor", (surfaceContext: SurfaceContext) => {
     receivedContext = surfaceContext;
     return { dispose() {} };
   });
@@ -179,9 +275,9 @@ test("surface contexts publish shared runtime services and navigate through core
     url: "/after",
     options: { replace: true },
   });
-  const reconciled = receivedContext.reconcile(surface, () => ({ changed: true }));
+  const reconciled = receivedContext.reconcile(surface, () => ({ changed: true }))!;
   assert.equal(reconciled.lifecycle, "mounted");
-  const issue = receivedContext.reportFailure("preview", new Error("preview unavailable"), { mode: "preview" });
+  const issue = receivedContext.reportFailure("preview", new Error("preview unavailable"), { mode: "preview" }) as SurfaceIssue;
   assert.equal(issue.type, "request");
   assert.equal(issue.phase, "preview");
   assert.equal(issue.severity, "warning");
@@ -197,7 +293,7 @@ test("surface contexts publish shared runtime services and navigate through core
 test("surface failure reporting delegates to the shared core policy", () => {
   const surface = makeElement({ "data-gosx-runtime-surface": "editor" });
   const body = makeElement({}, [surface]);
-  const failures = [];
+  const failures: SurfaceFailure[] = [];
   const { context } = runModule(body, {
     withDOM: true,
     reportFailure(operation, error, fields) {
@@ -205,8 +301,8 @@ test("surface failure reporting delegates to the shared core policy", () => {
       return { delegated: true };
     },
   });
-  let receivedContext;
-  context.window.__gosx_register_runtime_surface("editor", (surfaceContext) => {
+  let receivedContext!: SurfaceContext;
+  context.window.__gosx_register_runtime_surface("editor", (surfaceContext: SurfaceContext) => {
     receivedContext = surfaceContext;
     return { dispose() {} };
   });
@@ -241,9 +337,9 @@ test("runtime surfaces are remounted after disposal when the page changes", () =
 });
 
 test("core request transport owns CSRF defaults and preserves explicit headers", async () => {
-  const calls = [];
+  const calls: SentRequest[] = [];
   const body = makeElement();
-  const meta = { getAttribute(name) { return name === "content" ? "csrf-from-core" : null; } };
+  const meta = { getAttribute(name: string) { return name === "content" ? "csrf-from-core" : null; } };
   const { context } = runModule(body, {
     querySelector(selector) {
       return selector === 'meta[name="csrf-token"]' ? meta : null;
@@ -258,32 +354,32 @@ test("core request transport owns CSRF defaults and preserves explicit headers",
   assert.equal(typeof context.window.__gosx.transport.json, "function");
 
   await context.window.__gosx.request("/save", { method: "POST" });
-  assert.equal(calls[0].init.headers["X-CSRF-Token"], "csrf-from-core");
+  assert.equal(calls[0].init.headers!["X-CSRF-Token"], "csrf-from-core");
 
   await context.window.__gosx.request("/save", {
     method: "POST",
     headers: { "x-csrf-token": "csrf-from-form" },
   });
-  assert.equal(calls[1].init.headers["x-csrf-token"], "csrf-from-form");
-  assert.equal(calls[1].init.headers["X-CSRF-Token"], undefined);
+  assert.equal(calls[1].init.headers!["x-csrf-token"], "csrf-from-form");
+  assert.equal(calls[1].init.headers!["X-CSRF-Token"], undefined);
 
   await context.window.__gosx.request("/read", { method: "GET" });
   assert.equal(calls[2].init.headers, undefined);
 });
 
 test("core request transport preserves HeadersInit forms and explicit CSRF headers", async () => {
-  const calls = [];
+  const calls: SentInit[] = [];
   const { context } = runModule(makeElement(), {
     querySelector: () => ({ getAttribute: () => "automatic-token" }),
     fetch(input, init) { calls.push(init); return Promise.resolve({}); },
   });
   for (const explicit of [false, true]) {
-    const entries = [["X-Trace", "preserved"]];
+    const entries: [string, string][] = [["X-Trace", "preserved"]];
     if (explicit) entries.push(["x-CsRf-ToKeN", "explicit-token"]);
     for (const headers of [Object.fromEntries(entries), entries, new Headers(entries)]) {
       const before = JSON.stringify(headers instanceof Headers ? [...headers] : headers);
       await context.window.__gosx.request("/save", { method: "POST", headers });
-      const sent = new Headers(calls.at(-1).headers);
+      const sent = new Headers(calls.at(-1)!.headers);
       assert.equal(sent.get("x-trace"), "preserved");
       assert.equal(sent.get("x-csrf-token"), explicit ? "explicit-token" : "automatic-token");
       assert.equal(JSON.stringify(headers instanceof Headers ? [...headers] : headers), before);
@@ -292,7 +388,7 @@ test("core request transport preserves HeadersInit forms and explicit CSRF heade
 });
 
 test("surface requests inherit the surface abort signal through core transport", async () => {
-  const calls = [];
+  const calls: SentRequest[] = [];
   const surface = makeElement({ "data-gosx-runtime-surface": "editor" });
   const body = makeElement({}, [surface]);
   const { context } = runModule(body, {
@@ -301,9 +397,9 @@ test("surface requests inherit the surface abort signal through core transport",
       return Promise.resolve({});
     },
   });
-  let receivedContext;
+  let receivedContext!: SurfaceContext;
 
-  context.window.__gosx_register_runtime_surface("editor", (surfaceContext) => {
+  context.window.__gosx_register_runtime_surface("editor", (surfaceContext: SurfaceContext) => {
     receivedContext = surfaceContext;
     return { dispose() {} };
   });
@@ -314,7 +410,7 @@ test("surface requests inherit the surface abort signal through core transport",
 });
 
 test("surface latest requests cancel stale work and expose shared response JSON", async () => {
-  const calls = [];
+  const calls: SentRequest[] = [];
   const surface = makeElement({ "data-gosx-runtime-surface": "editor" });
   const body = makeElement({}, [surface]);
   const { context } = runModule(body, {
@@ -335,20 +431,20 @@ test("surface latest requests cancel stale work and expose shared response JSON"
       });
     },
   });
-  let receivedContext;
+  let receivedContext!: SurfaceContext;
 
-  context.window.__gosx_register_runtime_surface("editor", (surfaceContext) => {
+  context.window.__gosx_register_runtime_surface("editor", (surfaceContext: SurfaceContext) => {
     receivedContext = surfaceContext;
     return { dispose() {} };
   });
 
   const first = receivedContext.requestLatest("preview", "/first", { method: "POST" });
   const second = receivedContext.requestLatest("preview", "/second", { method: "POST" });
-  await assert.rejects(first, (error) => error && error.name === "AbortError");
+  await assert.rejects(first, (error: Error) => error && error.name === "AbortError");
   await second;
 
   assert.equal(calls.length, 2);
-  assert.equal(calls[0].init.signal.aborted, true);
+  assert.equal(calls[0].init.signal!.aborted, true);
   assert.notEqual(calls[0].init.signal, calls[1].init.signal);
   const decoded = await receivedContext.json({
     clone() {
@@ -359,7 +455,7 @@ test("surface latest requests cancel stale work and expose shared response JSON"
 });
 
 test("transport scopes isolate latest-request cancellation and inherit lifecycle aborts", async () => {
-  const calls = [];
+  const calls: SentRequest[] = [];
   const body = makeElement();
   const { context } = runModule(body, {
     fetch(input, init) {
@@ -382,21 +478,21 @@ test("transport scopes isolate latest-request cancellation and inherit lifecycle
   const stale = first.requestLatest("preview", "/first");
   const current = second.requestLatest("preview", "/first");
   firstController.abort();
-  await assert.rejects(stale, (error) => error && error.name === "AbortError");
-  assert.equal(calls[0].init.signal.aborted, true);
+  await assert.rejects(stale, (error: Error) => error && error.name === "AbortError");
+  assert.equal(calls[0].init.signal!.aborted, true);
   assert.equal(calls.length, 2);
   second.cancelRequest("preview");
-  await assert.rejects(current, (error) => error && error.name === "AbortError");
+  await assert.rejects(current, (error: Error) => error && error.name === "AbortError");
 });
 
 test("surface scheduler coalesces keyed work and cancels it on unmount", async () => {
   const surface = makeElement({ "data-gosx-runtime-surface": "editor" });
   const body = makeElement({}, [surface]);
   const { context } = runModule(body, { withDOM: true });
-  const calls = [];
-  let receivedContext;
+  const calls: string[] = [];
+  let receivedContext!: SurfaceContext;
 
-  context.window.__gosx_register_runtime_surface("editor", (surfaceContext) => {
+  context.window.__gosx_register_runtime_surface("editor", (surfaceContext: SurfaceContext) => {
     receivedContext = surfaceContext;
     return { dispose() {} };
   });
@@ -414,43 +510,43 @@ test("surface scheduler coalesces keyed work and cancels it on unmount", async (
 
 
 test("core requests attach automatic CSRF headers only to the same origin", async () => {
-  const calls = [];
+  const calls: SentInit[] = [];
   const { context } = runModule(makeElement(), {
     querySelector: () => ({ getAttribute: () => "response-token" }),
     fetch: (input, init) => { calls.push(init); return Promise.resolve({}); },
   });
   for (const input of ["/save", "https://app.example/save", { url: "https://app.example/save", method: "POST" }]) {
     await context.window.__gosx.request(input, { method: "POST" });
-    assert.equal(calls.at(-1).headers["X-CSRF-Token"], "response-token");
+    assert.equal(calls.at(-1)!.headers!["X-CSRF-Token"], "response-token");
   }
   for (const input of ["https://other.example/save", "//other.example/save", "http://app.example/save", { url: "https://other.example/save", method: "POST" }]) {
     await context.window.__gosx.request(input, { method: "POST" });
-    assert.equal(calls.at(-1).headers?.["X-CSRF-Token"], undefined);
+    assert.equal(calls.at(-1)!.headers?.["X-CSRF-Token"], undefined);
   }
 });
 
 test("core transport resolves document base and preserves Request inputs", async () => {
- const calls = [];
+ const calls: SentRequest[] = [];
  const meta = {getAttribute: () => "token"};
  const { context } = runModule(makeElement(), {
   baseURI: "https://other.example/forms/",
   querySelector: () => meta,
   fetch(input, init) { calls.push({input,init}); return Promise.resolve({}); },
  });
- for (const [input, expected, token] of [["/save", "https://other.example/save", undefined], ["save", "https://other.example/forms/save", undefined], ["https://app.example/save", "https://app.example/save", "token"]]) {
+ for (const [input, expected, token] of [["/save", "https://other.example/save", undefined], ["save", "https://other.example/forms/save", undefined], ["https://app.example/save", "https://app.example/save", "token"]] as const) {
   await context.window.__gosx.request(input, {method:"POST"});
-  const call = calls.at(-1);
+  const call = calls.at(-1)!;
   assert.equal(call.input, expected);
   assert.equal(call.init.headers?.["X-CSRF-Token"], token);
  }
  const request = {url:"https://app.example/save",method:"POST",body:"preserved"};
  await context.window.__gosx.request(request);
- assert.equal(calls.at(-1).input, request);
- assert.equal(calls.at(-1).init.headers["X-CSRF-Token"], "token");
+ assert.equal(calls.at(-1)!.input, request);
+ assert.equal(calls.at(-1)!.init.headers!["X-CSRF-Token"], "token");
 });
 
 test("JSON sign-in refreshes meta and native hidden tokens before the next mutation", async () => {
- const calls = [];
+ const calls: SentRequest[] = [];
  const meta = makeElement({content:"before-login"}); meta.tagName = "META";
  const hidden = makeElement({value:"before-login"}); hidden.tagName = "INPUT"; hidden.value = "before-login";
  const { context } = runModule(makeElement(), {
@@ -462,8 +558,8 @@ test("JSON sign-in refreshes meta and native hidden tokens before the next mutat
  assert.equal(hidden.value, "after-login");
  assert.equal(hidden.getAttribute("value"), "after-login");
  await context.window.__gosx.request("/save", {method:"POST"});
- assert.equal(calls[0].init.headers["X-CSRF-Token"], "before-login");
- assert.equal(calls[1].init.headers["X-CSRF-Token"], "after-login");
+ assert.equal(calls[0].init.headers!["X-CSRF-Token"], "before-login");
+ assert.equal(calls[1].init.headers!["X-CSRF-Token"], "after-login");
 });
 
 test("cross-origin responses cannot replace document CSRF tokens", async () => {
@@ -476,19 +572,19 @@ test("cross-origin responses cannot replace document CSRF tokens", async () => {
 });
 
 test("anonymous JSON sign-in creates the browser token meta before the next mutation", async () => {
- const calls = [];
- let meta;
+ const calls: SentRequest[] = [];
+ let meta: FakeElement | undefined;
  const {context} = runModule(makeElement(), {
   querySelector: () => meta,
   querySelectorAll: () => meta ? [meta] : [],
   fetch(input,init) { calls.push({input,init}); return Promise.resolve({headers:{get:()=>"first-session"}}); },
  });
  context.document.createElement = () => { const el = makeElement(); el.tagName = "META"; return el; };
- context.document.head = {appendChild(el) { meta = el; }};
+ context.document.head = {appendChild(el: FakeElement) { meta = el; }};
  await context.window.__gosx.request("/login", {method:"POST"});
- assert.equal(meta.getAttribute("name"), "csrf-token");
- assert.equal(meta.getAttribute("content"), "first-session");
+ assert.equal(meta!.getAttribute("name"), "csrf-token");
+ assert.equal(meta!.getAttribute("content"), "first-session");
  await context.window.__gosx.request("/save", {method:"POST"});
  assert.equal(calls[0].init.headers, undefined);
- assert.equal(calls[1].init.headers["X-CSRF-Token"], "first-session");
+ assert.equal(calls[1].init.headers!["X-CSRF-Token"], "first-session");
 });

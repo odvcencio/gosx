@@ -11,7 +11,7 @@ const coreSource = stripTypeScriptTypes(fs.readFileSync(path.join(repoRoot, "cli
 const mathSource = stripTypeScriptTypes(fs.readFileSync(path.join(repoRoot, "client/js/bootstrap-src/11-scene-math.ts"), "utf8"), { mode: "strip" });
 const overlaySource = stripTypeScriptTypes(fs.readFileSync(path.join(repoRoot, "client/runtime/scene3d/overlay-dom.ts"), "utf8"), { mode: "strip" });
 
-function functionSource(source, name) {
+function functionSource(source: string, name: string) {
   const start = source.indexOf(`function ${name}(`);
   assert.notEqual(start, -1, `missing function ${name}`);
   const bodyStart = source.indexOf("{", start);
@@ -32,12 +32,12 @@ function createHarness() {
     Float32Array,
     Float64Array,
     Uint8Array,
-    sceneNumber(value, fallback) {
+    sceneNumber(value: unknown, fallback: number) {
       const number = Number(value);
       return Number.isFinite(number) ? number : fallback;
     },
-    sceneClamp(value, min, max) { return Math.max(min, Math.min(max, value)); },
-    sceneRenderCamera(camera) {
+    sceneClamp(value: number, min: number, max: number) { return Math.max(min, Math.min(max, value)); },
+    sceneRenderCamera(camera?: object) {
       return Object.assign({
         kind: "perspective", x: 0, y: 0, z: 5,
         rotationX: 0, rotationY: 0, rotationZ: 0,
@@ -45,12 +45,12 @@ function createHarness() {
       }, camera || {});
     },
     sceneOrthographicBounds() { return { left: -1, right: 1, top: 1, bottom: -1 }; },
-    setAttrValue(element, name, value) { element.attributes[name] = String(value); },
-    setStyleValue(style, name, value) { style[name] = String(value); },
-    normalizeSceneHTMLPointerEvents(value) { return value || "none"; },
-    clamp01(value) { return Math.max(0, Math.min(1, value)); },
+    setAttrValue(element: PlaneElement, name: string, value: unknown) { element.attributes[name] = String(value); },
+    setStyleValue(style: Record<string, string>, name: string, value: unknown) { style[name] = String(value); },
+    normalizeSceneHTMLPointerEvents(value?: string) { return value || "none"; },
+    clamp01(value: number) { return Math.max(0, Math.min(1, value)); },
     sceneHTMLTextureSurfaceIsLive() { return false; },
-    normalizeSceneHTMLMode(value, fallback) { return String(value || fallback || "dom").toLowerCase(); },
+    normalizeSceneHTMLMode(value?: string, fallback?: string) { return String(value || fallback || "dom").toLowerCase(); },
   });
   vm.runInContext(mathSource, context, { filename: "11-scene-math.ts" });
   vm.runInContext(functionSource(coreSource, "sceneHTMLPerspectiveCorners"), context, { filename: "10-runtime-scene-core.ts" });
@@ -59,13 +59,13 @@ function createHarness() {
   return context;
 }
 
-function parseMatrix3d(value) {
+function parseMatrix3d(value: string) {
   const match = /^matrix3d\(([^)]+)\)$/.exec(value);
   assert.ok(match, `expected matrix3d(), got ${value}`);
   return match[1].split(",").map(Number);
 }
 
-function mapCSSPoint(matrix, x, y) {
+function mapCSSPoint(matrix: number[], x: number, y: number) {
   const w = matrix[3] * x + matrix[7] * y + matrix[15];
   return {
     x: (matrix[0] * x + matrix[4] * y + matrix[12]) / w,
@@ -73,7 +73,17 @@ function mapCSSPoint(matrix, x, y) {
   };
 }
 
-function element(width, height) {
+interface PlaneElement {
+  offsetWidth: number;
+  offsetHeight: number;
+  attributes: Record<string, string>;
+  style: Record<string, string>;
+  innerHTML: string;
+  // The overlay measures an element once and keeps the size here.
+  __gosxHTMLPerspectiveSize?: { width: number; height: number };
+}
+
+function element(width: number, height: number): PlaneElement {
   return {
     offsetWidth: width,
     offsetHeight: height,
@@ -102,8 +112,8 @@ test("perspective matrix3d maps all CSS box corners to projected rotated plane c
     assert.ok(Math.abs(actual.x - corners[index].x) < 1e-6, `corner ${index} x: ${actual.x} != ${corners[index].x}`);
     assert.ok(Math.abs(actual.y - corners[index].y) < 1e-6, `corner ${index} y: ${actual.y} != ${corners[index].y}`);
   }
-  assert.equal(target.__gosxHTMLPerspectiveSize.width, 240);
-  assert.equal(target.__gosxHTMLPerspectiveSize.height, 130);
+  assert.equal(target.__gosxHTMLPerspectiveSize!.width, 240);
+  assert.equal(target.__gosxHTMLPerspectiveSize!.height, 130);
 });
 
 test("plane facing the camera gets an axis-aligned scale and translate matrix", () => {

@@ -1,9 +1,16 @@
 "use strict";
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 
 const { createBoardWebGPUHarness, makePointsBundle, flushAsyncWork } = require("./runtime-test-harness.ts");
+
+type FakeGPURenderPipeline = import("./runtime-test-harness.ts").FakeGPURenderPipeline;
+interface PostShader { vertex: string; vs?: string; fragment: string; fs?: string; topology?: GPUPrimitiveTopology }
+interface PostShaderPair { kind: string; hdr: PostShader; direct: PostShader }
+interface PixelRequest { shaders: PostShaderPair[]; blit: PostShader & { sampler?: GPUSamplerDescriptor }; width: number; height: number; hardware: boolean }
+// The page has this constructor; the test's own library does not.
+declare const Float16Array: { from(source: ArrayLike<unknown>, map: (value: unknown, index: number) => number): ArrayBufferView<ArrayBuffer> };
 
 // Run the exact renderer shaders in Chrome. Keep the executable override for
 // local SwiftShader checks and use the shared browser for hardware tests.
@@ -16,15 +23,13 @@ test("direct WebGPU post output matches HDR effect plus present byte for byte", 
   const h = await createBoardWebGPUHarness({ fresh: true });
   h.canvas.width = h.canvas.height = 64;
   const bundle = makePointsBundle({ id: "p", count: 1, positions: [0, 0, 0] });
-  /** @type {{ kind: string, hdr: { vertex: string, vs: string, fragment: string, fs: string, topology: string }, direct: { vertex: string, vs: string, fragment: string, fs: string, topology: string } }[]} */
-  const shaders = [];
+  const shaders: PostShaderPair[] = [];
   // Selena emits a full-screen triangle with its own entry points. The
   // presentation blit and legacy effects use the four-vertex strip.
-  type Stage = { module: { code: string }, entryPoint: string };
-  const stages = ({ desc }: { desc: { vertex: Stage, fragment: Stage, primitive: { topology: string } } }) => ({
+  const stages = ({ desc }: FakeGPURenderPipeline): PostShader => ({
     vertex: desc.vertex.module.code, vs: desc.vertex.entryPoint,
-    fragment: desc.fragment.module.code, fs: desc.fragment.entryPoint,
-    topology: desc.primitive.topology,
+    fragment: desc.fragment!.module.code, fs: desc.fragment!.entryPoint,
+    topology: desc.primitive!.topology,
   });
   try {
     for (const kind of ["toneMapping", "fxaa", "vignette", "colorGrade"]) {
@@ -36,22 +41,22 @@ test("direct WebGPU post output matches HDR effect plus present byte for byte", 
         }
       }
       const matching = h.fake.state.renderPipelines.filter(p => p.desc.label === "gosx-post-" + kind || p.desc.label === "gosx-post-canvas-" + kind);
-      const hdr = matching.find(p => p.desc.fragment.targets[0].format === "rgba16float");
-      const direct = matching.find(p => p.desc.fragment.targets[0].format !== "rgba16float");
+      const hdr = matching.find(p => p.desc.fragment!.targets[0].format === "rgba16float");
+      const direct = matching.find(p => p.desc.fragment!.targets[0].format !== "rgba16float");
       assert.ok(hdr && direct, "both variants exist for " + kind);
       shaders.push({ kind, hdr: stages(hdr), direct: stages(direct) });
     }
-    const present = h.fake.state.renderPipelines.find(p => p.desc.label === "gosx-post-present");
+    const present = h.fake.state.renderPipelines.find(p => p.desc.label === "gosx-post-present")!;
     const presentPass = h.fake.state.renderPasses.find(pass =>
-      pass.draws[0]?.pipeline.desc.label === "gosx-post-present");
-    const sampler = presentPass.bindGroups.find(bg => bg.slot === 0).group.desc.entries
-      .find(entry => entry.binding === 1).resource.desc;
+      pass.draws[0]?.pipeline!.desc.label === "gosx-post-present")!;
+    const sampler = presentPass.bindGroups.find(bg => bg.slot === 0)!.group.desc.entries
+      .find(entry => entry.binding === 1)!.resource.desc;
     const blit = { ...stages(present), sampler };
     const { openSceneBrowser } = await import("../../scripts/scene3d-browser.mts");
     const browser = await openSceneBrowser({ useSoftware: !hardware, executablePath: process.env.GOSX_POST_PIXEL_CHROME });
     try {
       const page = await browser.newPage();
-      await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: "<title>post pixels</title>" }));
+      await page.route("**/*", (route: { fulfill(answer: { contentType: string; body: string }): Promise<void> }) => route.fulfill({ contentType: "text/html", body: "<title>post pixels</title>" }));
       await page.goto("http://localhost/");
       for (const [width, height] of [[64, 64], [63, 47], [640, 480]]) {
         h.canvas.width = width;
@@ -60,7 +65,7 @@ test("direct WebGPU post output matches HDR effect plus present byte for byte", 
           bundle.postEffects = [{ kind: shader.kind }];
           h.renderer.render(bundle, { width, height });
           await flushAsyncWork();
-          const label = h.fake.state.renderPasses.at(-1).draws[0].pipeline.desc.label;
+          const label = h.fake.state.renderPasses.at(-1)!.draws[0].pipeline!.desc.label;
           assert.equal(label, "gosx-post-canvas-" + shader.kind);
         }
         const results = await page.evaluate(comparePixels, { shaders, blit, width, height, hardware });
@@ -72,14 +77,13 @@ test("direct WebGPU post output matches HDR effect plus present byte for byte", 
   } finally { h.renderer.dispose(); }
 });
 
-/** @param {{ shaders: { kind: string, hdr: { vertex: string, vs: string, fragment: string, fs: string, topology: string }, direct: { vertex: string, vs: string, fragment: string, fs: string, topology: string } }[], blit: { vertex: string, vs: string, fragment: string, fs: string, topology: string, sampler: GPUAddressMode | GPUSamplerDescriptor }, width: number, height: number, hardware: boolean }} options */
-async function comparePixels({ shaders, blit, width, height, hardware }) {
+async function comparePixels({ shaders, blit, width, height, hardware }: PixelRequest) {
   const adapter = await navigator.gpu.requestAdapter();
   if (!adapter) throw new Error("WebGPU adapter unavailable");
   if (hardware && (adapter.info?.isFallbackAdapter || !adapter.info?.vendor || /swiftshader|software|llvmpipe|lavapipe/i.test(
     [adapter.info.vendor, adapter.info.architecture, adapter.info.description].join(" ")))) throw new Error("A hardware adapter is required");
   const device = await adapter.requestDevice();
-  const texture = /** @param {GPUTextureFormat} format */ (format) => device.createTexture({ size: [width, height], format,
+  const texture = (format: GPUTextureFormat) => device.createTexture({ size: [width, height], format,
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST });
   const source = texture("rgba16float");
   // The test runner may be Node 22. Generate half floats in Chrome so the
@@ -98,7 +102,7 @@ async function comparePixels({ shaders, blit, width, height, hardware }) {
       : shader.kind === "colorGrade" ? [1.3, 0.9, 0.8, 0] : [1.3, 1, 0, 0];
     const params = device.createBuffer({ size: values.length * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(params, 0, new Float32Array(values));
-    const pipeline = /** @param {{ vertex: string, vs: string, fragment: string, fs: string, topology: string }} stage @param {GPUTextureFormat} format */ async (stage, format) => {
+    const pipeline = async (stage: PostShader, format: GPUTextureFormat) => {
       const vertex = device.createShaderModule({ code: stage.vertex });
       const fragment = stage.fragment === stage.vertex ? vertex : device.createShaderModule({ code: stage.fragment });
       try {
@@ -114,8 +118,8 @@ async function comparePixels({ shaders, blit, width, height, hardware }) {
         throw error;
       }
     };
-    const encode = /** @param {GPUCommandEncoder} encoder @param {GPURenderPipeline} pipeline @param {GPUTexture} input @param {GPUTexture} output @param {boolean} withParams */ (encoder, pipeline, input, output, withParams) => {
-      const entries = [{ binding: 0, resource: input.createView() }, { binding: 1, resource: pipeline === present ? presentSampler : sampler }];
+    const encode = (encoder: GPUCommandEncoder, pipeline: GPURenderPipeline, input: GPUTexture, output: GPUTexture, withParams: boolean) => {
+      const entries: GPUBindGroupEntry[] = [{ binding: 0, resource: input.createView() }, { binding: 1, resource: pipeline === present ? presentSampler : sampler }];
       if (withParams && compose) {
         entries.push({ binding: 4, resource: { buffer: params } },
           { binding: 5, resource: entries[0].resource }, { binding: 6, resource: sampler });
@@ -136,7 +140,7 @@ async function comparePixels({ shaders, blit, width, height, hardware }) {
     device.queue.submit([encoder.finish()]);
     await Promise.all(readbacks.map(buffer => buffer.mapAsync(GPUMapMode.READ)));
     const bytes = readbacks.map(buffer => new Uint8Array(buffer.getMappedRange()));
-    results.push({ kind: shader.kind, differentBytes: bytes[0].reduce((n, value, i) => n + (value !== bytes[1][i]), 0) });
+    results.push({ kind: shader.kind, differentBytes: bytes[0].reduce((n, value, i) => n + Number(value !== bytes[1][i]), 0) });
     for (const buffer of readbacks) buffer.destroy();
     for (const target of [hdr, old, direct]) target.destroy();
     params.destroy();

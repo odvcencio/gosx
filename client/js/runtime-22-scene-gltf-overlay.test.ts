@@ -10,7 +10,7 @@
 // guard — and the quantized _POINT_SIZE decode that shrinks the base.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 
 const {
   bootstrapSource,
@@ -18,9 +18,11 @@ const {
   runScript,
 } = require("./runtime-test-harness.ts");
 
+type PointsEntry = { id: string };
+
 // Minimal GLB writer shared by the fixtures below. Layout mirrors
 // buildPointLineGLBBytes in the harness.
-function buildGLBBytes(gltf, binChunks) {
+function buildGLBBytes(gltf: Record<string, unknown>, binChunks: ArrayBufferView[]) {
   const chunks = [];
   let byteOffset = 0;
   const bufferViews = [];
@@ -106,7 +108,7 @@ function buildSplitBaseGLBBytes() {
 // Overlay: alpha rotates colors only; beta rotates colors and positions, with
 // a node translation the merge must apply. betaCount lets the mismatch test
 // build a skewed overlay.
-function buildSplitOverlayGLBBytes(options) {
+function buildSplitOverlayGLBBytes(options?: { betaCount?: number }) {
   const betaCount = options && options.betaCount ? options.betaCount : 2;
   const alphaColors = new Uint8Array([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255]);
   const betaColors = new Uint8Array(betaCount * 4).fill(128);
@@ -161,7 +163,7 @@ test("GLB overlay with baseSrc merges rotating attributes onto the cached base",
   assert.equal(env.fetchCalls.some((call) => call.url === "http://localhost:3000/models/split-base.glb"), true);
   assert.equal(scene.points.length, 2);
 
-  const alpha = scene.points.find((entry) => entry.id === "alpha-layer");
+  const alpha = scene.points.find((entry: PointsEntry) => entry.id === "alpha-layer");
   assert.ok(alpha, "alpha entry keyed by authored extras id");
   // Geometry from the base, colors from the overlay.
   assert.equal(alpha.count, 3);
@@ -172,7 +174,7 @@ test("GLB overlay with baseSrc merges rotating attributes onto the cached base",
   assert.equal(alpha.colors[5], 1);
   assert.equal(alpha.colors[10], 1);
 
-  const beta = scene.points.find((entry) => entry.id === "beta-points-0");
+  const beta = scene.points.find((entry: PointsEntry) => entry.id === "beta-points-0");
   assert.ok(beta, "beta entry keyed by mesh name");
   // Overlay positions must arrive world-transformed by the overlay node.
   assert.equal(beta.positions[0], 100);
@@ -197,7 +199,7 @@ test("GLB overlay count mismatch keeps base attributes and warns", async () => {
   runScript(bootstrapSource, env.context, "bootstrap.js");
   const scene = await env.context.__gosx_scene3d_gltf_api.sceneLoadGLTFModel("/models/split-overlay.glb");
 
-  const beta = scene.points.find((entry) => entry.id === "beta-points-0");
+  const beta = scene.points.find((entry: PointsEntry) => entry.id === "beta-points-0");
   assert.ok(beta);
   // Base geometry survives untouched; the skewed overlay is refused.
   assert.equal(beta.count, 2);
@@ -205,7 +207,7 @@ test("GLB overlay count mismatch keeps base attributes and warns", async () => {
   assert.equal(env.consoleLogs.warn.some((line) => String(line).indexOf("overlay skipped beta-points-0") >= 0), true);
 
   // Alpha's counts agree, so its patch still lands.
-  const alpha = scene.points.find((entry) => entry.id === "alpha-layer");
+  const alpha = scene.points.find((entry: PointsEntry) => entry.id === "alpha-layer");
   assert.equal(alpha.colors[0], 1);
 });
 
@@ -266,12 +268,12 @@ test("full overlay-only mesh is appended for presence drift", async () => {
   // Base contributes alpha and beta; the overlay-only gamma is appended, and
   // the patched alpha is not duplicated by its overlay presence.
   assert.equal(scene.points.length, 3);
-  const gamma = scene.points.find((entry) => entry.id === "gamma-points-0");
+  const gamma = scene.points.find((entry: PointsEntry) => entry.id === "gamma-points-0");
   assert.ok(gamma, "overlay-only mesh must reach the scene");
   assert.equal(gamma.count, 1);
   assert.equal(gamma.positions[0], 9);
   assert.deepEqual(Array.from(gamma.sizes), [11]);
-  assert.equal(scene.points.filter((entry) => entry.id === "alpha-layer").length, 1);
+  assert.equal(scene.points.filter((entry: PointsEntry) => entry.id === "alpha-layer").length, 1);
 });
 
 test("GLB without baseSrc loads exactly as before", async () => {
@@ -285,7 +287,7 @@ test("GLB without baseSrc loads exactly as before", async () => {
 
   assert.equal(env.fetchCalls.length, 1);
   assert.equal(scene.points.length, 2);
-  const alpha = scene.points.find((entry) => entry.id === "alpha-layer");
+  const alpha = scene.points.find((entry: PointsEntry) => entry.id === "alpha-layer");
   assert.ok(Math.abs(alpha.colors[0] - 10 / 255) < 0.00001);
 });
 

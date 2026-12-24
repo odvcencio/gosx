@@ -1,7 +1,7 @@
 "use strict";
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 
 const {
   bootstrapLiteSource,
@@ -12,7 +12,24 @@ const {
   flushAsyncWork,
 } = require("./runtime-test-harness.ts");
 
-function stripeSurface(kind, id, action, children = []) {
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type RuntimeTestEnv = import("./runtime-test-harness.ts").RuntimeTestEnv;
+type FetchReply = import("./runtime-test-harness.ts").FetchReply;
+type StripeListener = (value: object) => void;
+
+interface CheckoutActions { type: string; actions: { confirm(): Promise<{ type: string }> }; }
+interface StripeCheckout { on?(): void; off?(): void; destroy?(): void; loadActions?(): Promise<CheckoutActions>; }
+interface StripeOverrides { initCheckout?(init: object): Promise<StripeCheckout>; }
+interface StripeElement { type: string; mount(target: FakeElement): void; destroy(): void; fire(name: string, value: object): void; }
+interface EmbeddedInit { fetchClientSecret(): Promise<string>; }
+interface StripeCaptures {
+  instances: { key: string; options: object }[];
+  elementsOptions: { clientSecret: string }[]; elements: StripeElement[]; mounts: FakeElement[]; destroyed: string[];
+  embeddedInit: EmbeddedInit[]; embeddedMounts: FakeElement[]; embeddedDestroyed: number;
+  checkoutInit: object[]; confirmCalls: number;
+}
+
+function stripeSurface(kind: "elements" | "embedded" | "checkout", id: string, action: string, children: FakeElement[] = []) {
   const root = new FakeElement(kind === "embedded" ? "div" : "section", null);
   root.id = id;
   root.setAttribute("data-gosx-runtime-surface", kind === "elements"
@@ -31,7 +48,7 @@ function stripeSurface(kind, id, action, children = []) {
   return root;
 }
 
-function paymentMount(id) {
+function paymentMount(id: string) {
   const mount = new FakeElement("div", null);
   mount.id = id;
   mount.setAttribute("data-gosx-stripe-element", "payment");
@@ -42,7 +59,7 @@ function paymentMount(id) {
   return { mount, config };
 }
 
-function confirmControl(id) {
+function confirmControl(id: string) {
   const control = new FakeElement("button", null);
   control.id = id;
   control.setAttribute("type", "button");
@@ -55,7 +72,7 @@ function confirmControl(id) {
   return { control, config };
 }
 
-function checkoutConfirmControl(id) {
+function checkoutConfirmControl(id: string) {
   const control = new FakeElement("button", null);
   control.id = id;
   control.setAttribute("type", "button");
@@ -63,25 +80,25 @@ function checkoutConfirmControl(id) {
   return control;
 }
 
-function installStripeFake(context, captures, overrides = {}) {
-  context.Stripe = function(key, options) {
+function installStripeFake(context: RuntimeTestEnv["context"], captures: StripeCaptures, overrides: StripeOverrides = {}) {
+  context.Stripe = function(key: string, options: object) {
     captures.instances.push({ key, options });
     return {
-      elements(init) {
+      elements(init: { clientSecret: string }) {
         captures.elementsOptions.push(init);
         return {
-          create(type, elementOptions) {
-            const listeners = new Map();
+          create(type: string, elementOptions: object) {
+            const listeners = new Map<string, StripeListener>();
             const element = {
               type,
               elementOptions,
-              mount(target) { captures.mounts.push(target); },
+              mount(target: FakeElement) { captures.mounts.push(target); },
               destroy() { captures.destroyed.push(type); },
-              on(name, listener) { listeners.set(name, listener); },
-              off(name, listener) {
+              on(name: string, listener: StripeListener) { listeners.set(name, listener); },
+              off(name: string, listener: StripeListener) {
                 if (listeners.get(name) === listener) listeners.delete(name);
               },
-              fire(name, value) {
+              fire(name: string, value: object) {
                 const listener = listeners.get(name);
                 if (listener) listener(value);
               },
@@ -96,15 +113,15 @@ function installStripeFake(context, captures, overrides = {}) {
         captures.confirmCalls += 1;
         return { paymentIntent: { client_secret: "RAW_CONFIRM_RESULT_SECRET" } };
       },
-      async initEmbeddedCheckout(init) {
+      async initEmbeddedCheckout(init: EmbeddedInit) {
         captures.embeddedInit.push(init);
         await init.fetchClientSecret();
         return {
-          mount(target) { captures.embeddedMounts.push(target); },
+          mount(target: FakeElement) { captures.embeddedMounts.push(target); },
           destroy() { captures.embeddedDestroyed += 1; },
         };
       },
-      async initCheckout(init) {
+      async initCheckout(init: object) {
         captures.checkoutInit.push(init);
         if (overrides.initCheckout) return overrides.initCheckout(init);
         return {
@@ -117,7 +134,7 @@ function installStripeFake(context, captures, overrides = {}) {
   };
 }
 
-function newCaptures() {
+function newCaptures(): StripeCaptures {
   return {
     instances: [],
     elementsOptions: [],
@@ -132,7 +149,7 @@ function newCaptures() {
   };
 }
 
-async function bootStripe(env, captures, overrides) {
+async function bootStripe(env: RuntimeTestEnv, captures: StripeCaptures, overrides?: StripeOverrides) {
   installStripeFake(env.context, captures, overrides);
   runScript(bootstrapLiteSource, env.context, "bootstrap-lite.js");
   await flushAsyncWork();
@@ -200,8 +217,8 @@ test("Elements requests its secret through scoped same-origin transport and emit
   const request = env.fetchCalls.find((call) => call.url === env.context.location.origin + "/account/__actions/stripe-session");
   assert.ok(request, "expected the fixed session action to be called");
   assert.equal(request.init.method, "POST");
-  assert.equal(request.init.headers["X-CSRF-Token"], "csrf-token-public");
-  assert.equal(request.init.signal.aborted, false);
+  assert.equal(request.init.headers!["X-CSRF-Token"], "csrf-token-public");
+  assert.equal(request.init.signal!.aborted, false);
   assert.equal(captures.elementsOptions[0].clientSecret, "pi_secret_BROWSER_ONLY");
   assert.equal(captures.mounts[0], child.mount);
 
@@ -274,8 +291,8 @@ test("multiple Stripe surfaces own independent lifecycle and disposal", async ()
 });
 
 test("disposing a surface aborts an in-flight session request", async () => {
-  let release;
-  const response = new Promise((resolve) => { release = resolve; });
+  let release!: (reply: FetchReply) => void;
+  const response = new Promise<FetchReply>((resolve) => { release = resolve; });
   const child = paymentMount("payment-pending");
   const root = stripeSurface("elements", "elements-pending", "/session/pending", [child.config, child.mount]);
   const env = createContext({
@@ -291,7 +308,7 @@ test("disposing a surface aborts an in-flight session request", async () => {
   const request = env.fetchCalls.find((call) => call.url === env.context.location.origin + "/session/pending");
   assert.ok(request);
   env.context.__gosx_dispose_runtime_surfaces(root);
-  assert.equal(request.init.signal.aborted, true);
+  assert.equal(request.init.signal!.aborted, true);
   release({ text: JSON.stringify({ clientSecret: "late_secret" }), headers: { "content-type": "application/json" } });
   await flushAsyncWork();
   assert.equal(captures.mounts.length, 0);
@@ -299,8 +316,8 @@ test("disposing a surface aborts an in-flight session request", async () => {
 });
 
 test("disposing custom Checkout while loadActions is pending prevents late confirmation", async () => {
-  let resolveActions;
-  const pendingActions = new Promise((resolve) => { resolveActions = resolve; });
+  let resolveActions!: (actions: CheckoutActions) => void;
+  const pendingActions = new Promise<CheckoutActions>((resolve) => { resolveActions = resolve; });
   let loadActionsCalls = 0;
   let providerConfirmCalls = 0;
   let checkoutDestroyed = 0;
@@ -386,8 +403,8 @@ test("custom Checkout rechecks liveness after an adversarial confirm getter disp
 });
 
 test("disposing custom Checkout while initCheckout is pending cleans up the late provider object", async () => {
-  let resolveInit;
-  const pendingInit = new Promise((resolve) => { resolveInit = resolve; });
+  let resolveInit!: (checkout: StripeCheckout) => void;
+  const pendingInit = new Promise<StripeCheckout>((resolve) => { resolveInit = resolve; });
   let lateDestroyCalls = 0;
   const root = stripeSurface("checkout", "checkout-pending-init", "/session/checkout-init");
   const env = createContext({

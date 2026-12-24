@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
+import type { FakeShader, FakeWebGLContext, GPUUpload, WebGLOp } from "./runtime-test-harness.ts";
 
 const require = createRequire(import.meta.url);
 const ts = require("../runtime/node_modules/typescript");
@@ -14,6 +15,10 @@ const {
   createWebGLRendererForPost,
   flushAsyncWork,
 } = require("./runtime-test-harness.ts");
+
+type GLCall<Name extends WebGLOp[0]> = Extract<WebGLOp, { 0: Name }>;
+// createShader gives null once the context is lost.
+type LosableGL = Omit<FakeWebGLContext, "createShader"> & { createShader(type: GLenum): FakeShader | null };
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 
@@ -42,7 +47,7 @@ function compileGLSLWithValidator(source: string, label: string) {
   assert.equal(res.status, 0, `${label} glslangValidator failed:\n${res.stdout}\n${res.stderr}`);
 }
 
-function buildMeshObj(api: { normalizeSceneObject(input: object): any }, id: string, mat: Record<string, unknown>) {
+function buildMeshObj(api: { normalizeSceneObject(input: object, index: number, fallback: object | null): object }, id: string, mat: Record<string, unknown>) {
   return api.normalizeSceneObject({
     id,
     kind: "mesh",
@@ -108,7 +113,7 @@ test("SCENE_PBR_FRAGMENT_SOURCE compiles cleanly in glslangValidator across defa
     const gl = h.canvas.getContext("webgl2");
     const shaders: string[] = [];
     const origShaderSource = gl.shaderSource;
-    gl.shaderSource = function(shader: unknown, src: string) {
+    gl.shaderSource = function(shader: FakeShader, src: string) {
       if (typeof src === "string" && src.includes("gosxSetupLobes")) shaders.push(src);
       return origShaderSource.call(this, shader, src);
     };
@@ -163,12 +168,12 @@ test("WebGL2 texture unit budget drops GOSX_HDR_IBL cleanly on 16-unit context w
     glSrc.slice(gateStart, gateEnd),
   ].join("\n"), {
     SCENE_PBR_FRAGMENT_SOURCE: "#version 300 es\n#define GOSX_HDR_IBL 1\n#define GOSX_PBR_LOBE_MAPS 0\n",
-    sceneWebGLPBRLobeFragment(s, on) { return on ? s.replace("#define GOSX_PBR_LOBE_MAPS 0", "#define GOSX_PBR_LOBE_MAPS 1") : s; },
+    sceneWebGLPBRLobeFragment(s: string, on: boolean) { return on ? s.replace("#define GOSX_PBR_LOBE_MAPS 0", "#define GOSX_PBR_LOBE_MAPS 1") : s; },
   });
 
-  const makeGL = (maxUnits) => ({
+  const makeGL = (maxUnits: number) => ({
     MAX_TEXTURE_IMAGE_UNITS: 0x8872,
-    getParameter(p) { return p === 0x8872 ? maxUnits : 0; },
+    getParameter(p: number) { return p === 0x8872 ? maxUnits : 0; },
   });
   const gl16 = makeGL(16);
   const gl17 = makeGL(17);
@@ -203,29 +208,29 @@ test("13-scene-material profile preserves and caches all PBR lobe inputs and lea
   ].join("\n"), {
     WeakMap, WeakRef,
     window: { __gosx_scene3d_counters: null },
-    sceneObjectTextureDescriptors(m) { return m && m.textureDescriptors ? m.textureDescriptors : null; },
+    sceneObjectTextureDescriptors(m: { textureDescriptors?: object } | null) { return m && m.textureDescriptors ? m.textureDescriptors : null; },
     sceneMaterialTextureMapKeys() { return []; },
-    sceneColorHex(c) { return typeof c === "string" ? c : "#cccccc"; },
+    sceneColorHex(c: unknown) { return typeof c === "string" ? c : "#cccccc"; },
     sceneColorRGBA() { return [0.8, 0.8, 0.8, 1]; },
-    sceneVec3Array(v) { return Array.isArray(v) && v.length >= 3 ? [v[0], v[1], v[2]] : null; },
+    sceneVec3Array(v: unknown) { return Array.isArray(v) && v.length >= 3 ? [v[0], v[1], v[2]] : null; },
     sceneCSSVarReference() { return false; },
-    sceneNonnegativeNumberOrCSSVar(v, d) { return typeof v === "number" && Number.isFinite(v) ? Math.max(0, v) : d; },
-    sceneNumberOrCSSVar(v, d) { return typeof v === "number" && Number.isFinite(v) ? v : d; },
+    sceneNonnegativeNumberOrCSSVar(v: unknown, d: number | null) { return typeof v === "number" && Number.isFinite(v) ? Math.max(0, v) : d; },
+    sceneNumberOrCSSVar(v: unknown, d: number | null) { return typeof v === "number" && Number.isFinite(v) ? v : d; },
     sceneNormalizeMaterialAlphaCutoff() { return null; },
     sceneMaterialUVSets() { return {}; },
-    sceneBool(v, d) { return typeof v === "boolean" ? v : d; },
-    sceneFiniteNonnegative(v, d) { return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : d; },
+    sceneBool(v: unknown, d: boolean) { return typeof v === "boolean" ? v : d; },
+    sceneFiniteNonnegative(v: unknown, d: number) { return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : d; },
     sceneNormalUVScale() { return null; },
-    sceneNormalizeSpecularAA(v) { return v || null; },
-    sceneCloneData(v) { return v ? JSON.parse(JSON.stringify(v)) : v; },
+    sceneNormalizeSpecularAA(v: unknown) { return v || null; },
+    sceneCloneData(v: unknown) { return v ? JSON.parse(JSON.stringify(v)) : v; },
     sceneObjectMaterialSource() { return null; },
     sceneObjectMaterialValue() { return undefined; },
-    sceneContentHashString(_h, s) { return String(s); },
-    normalizeSceneMaterialKind(k) { return k || "standard"; },
-    normalizeSceneMaterialBlendMode(b) { return b || "opaque"; },
-    normalizeSceneMaterialRenderPass(r) { return r || "opaque"; },
-    sceneSpecularAA(v) { return v || null; },
-    sceneDetailValue(v) { return v || null; },
+    sceneContentHashString(_h: number, s: string) { return String(s); },
+    normalizeSceneMaterialKind(k: string) { return k || "standard"; },
+    normalizeSceneMaterialBlendMode(b: string) { return b || "opaque"; },
+    normalizeSceneMaterialRenderPass(r: string) { return r || "opaque"; },
+    sceneSpecularAA(v: unknown) { return v || null; },
+    sceneDetailValue(v: unknown) { return v || null; },
     sceneDetailProfileKey() { return ""; },
   });
 
@@ -274,7 +279,7 @@ test("WebGPU packs 336-byte uniform words 72..83 accurately and resets to neutra
   const packSlice = brdfSrc.slice(brdfSrc.indexOf("const SCENE_WEBGPU_PBR_LOBE_SLOTS"));
   const ctx = runTSInNewContext(packSlice, {
     wgpuCreateValidatedPipeline() { return {}; },
-    wgpuRequirePipeline(p) { return p; },
+    wgpuRequirePipeline(p: object) { return p; },
   });
 
   const buf = new ArrayBuffer(336);
@@ -360,13 +365,13 @@ test("WebGL2 renders material with PBR lobe uniforms, dispersion, and 7-layer lo
 for (const [name, mat, reject] of [
   ["material atlas", { clearcoat: 1, clearcoatRoughnessMap: "/coat-r.png" }, "void main(){color=texture(src,uv);}"],
   ["detail atlas", { detail: { ground: { albedo: "/sand.png", scale: 3 }, fadeStart: 5, fadeEnd: 12 } }, "uniform bool normalPass;"],
-] as Array<[string, any, string]>) {
+] as Array<[string, Record<string, unknown>, string]>) {
   for (const lost of [false, true]) {
     test(lost ? `WebGL2 finishes the frame when the context is lost before the ${name}` : `WebGL2 draws a mesh without its ${name} when the atlas shader fails to compile`, async () => {
       const h = createWebGLRendererForPost({ fresh: true, rejectShaderSources: lost ? [] : [reject] });
       try {
-        const api = h.env.context.__gosx_scene3d_api, gl = h.canvas.getContext("webgl2");
-        const frame = (material: any) => {
+        const api = h.env.context.__gosx_scene3d_api, gl: LosableGL = h.canvas.getContext("webgl2");
+        const frame = (material: Record<string, unknown>) => {
           const bundle = api.createSceneRenderBundle(64, 64, "#000000", { x: 0, y: 0, z: 5, fov: 60, near: 0.1, far: 100 }, [buildMeshObj(api, "mesh", material)], [], [], [], [], {}, 0, [], [], [], [], [], 0, false);
           Object.assign(bundle.materials[0], material);
           gl.ops.length = 0;
@@ -379,10 +384,10 @@ for (const [name, mat, reject] of [
         await flushAsyncWork();
         frame({ ...plain, ...mat });
         if (lost) return; // the frame must only not throw, because nothing shows until the context is back
-        assert.ok(gl.ops.some((op: any) => op[0] === "drawArrays" || op[0] === "drawElements"), "the mesh is drawn");
-        const masks = mat.detail ? gl.ops.filter((op: any) => op[0] === "uniform4fv" && op[1] === "u_detail[0]").map((op: any) => op[2][16])
-          : gl.ops.filter((op: any) => op[0] === "uniform1i" && op[1] === "u_pbrLobeMapMask").map((op: any) => op[2]);
-        assert.ok(masks.length > 0 && masks.every((mask: number) => mask === 0), `the shader must not read the empty atlas: ${masks}`);
+        assert.ok(gl.ops.some((op) => op[0] === "drawArrays" || op[0] === "drawElements"), "the mesh is drawn");
+        const masks = mat.detail ? gl.ops.filter((op): op is GLCall<"uniform4fv"> => op[0] === "uniform4fv" && op[1] === "u_detail[0]").map((op) => op[2][16])
+          : gl.ops.filter((op): op is GLCall<"uniform1i"> => op[0] === "uniform1i" && op[1] === "u_pbrLobeMapMask").map((op) => op[2]);
+        assert.ok(masks.length > 0 && masks.every((mask) => mask === 0), `the shader must not read the empty atlas: ${masks}`);
       } finally { h.renderer.dispose(); }
     });
   }
@@ -419,7 +424,7 @@ test("WebGPU render pass uploads 84-word PBR lobe uniforms to GPU buffer", async
     h.renderer.render(bundle, { width: 64, height: 64 });
     const matWrites = h.fake.state.writeBufferCalls.filter((w) => w.data && w.data.length === 84);
     assert.ok(matWrites.length > 0, "writes 84-word (336-byte) material uniform buffer");
-    const uploaded = matWrites.at(-1).data;
+    const uploaded = matWrites.at(-1)!.data as GPUUpload;
     assert.ok(Math.abs(uploaded[72] - 0.22) < 1e-6, "uploaded clearcoatRoughness");
     assert.ok(Math.abs(uploaded[73] - 0.85) < 1e-6, "uploaded clearcoatNormalScale");
     assert.ok(Math.abs(uploaded[74] - 0.4) < 1e-6, "uploaded sheenRoughness");

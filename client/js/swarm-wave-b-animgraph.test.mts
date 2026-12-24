@@ -3,16 +3,17 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
-const transpile = (source) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-const read = (...parts) => fs.readFileSync(path.join(here, ...parts), "utf8");
+const transpile = (source: string) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+const read = (...parts: string[]) => fs.readFileSync(path.join(here, ...parts), "utf8");
 
-function loadGraphChunk(extra = {}) {
-  const sandbox = { console: { warn() {}, error() {}, log() {} }, TextDecoder, performance, ...extra };
+function loadGraphChunk(extra: Context = {}) {
+  const sandbox: Context = { console: { warn() {}, error() {}, log() {} }, TextDecoder, performance, ...extra };
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   sandbox.document = { getElementById: () => null };
@@ -29,7 +30,7 @@ function loadGraphChunk(extra = {}) {
 }
 
 function loadAnimationModule() {
-  const sandbox = {
+  const sandbox: Context = {
     console: { warn() {}, error() {}, log() {} },
     Map,
     Set,
@@ -54,9 +55,17 @@ function loadAnimationModule() {
   return sandbox.__test_anim;
 }
 
-function encodeFrameWithMorphs(models) {
-  const names = [];
-  const intern = (s) => {
+interface GraphSample { name: string; time: number; weight: number; loop: boolean }
+interface GraphModel {
+  readonly id: string;
+  readonly detail?: number; readonly rigHash?: number; readonly dt?: number; readonly root?: number[]; readonly hold?: boolean;
+  readonly layers?: { weight: number; samples: GraphSample[] }[];
+  readonly morphs?: { nodeName?: string; weights: number[] }[];
+}
+
+function encodeFrameWithMorphs(models: GraphModel[]) {
+  const names: string[] = [];
+  const intern = (s: string) => {
     let idx = names.indexOf(s);
     if (idx < 0) {
       idx = names.length;
@@ -72,12 +81,12 @@ function encodeFrameWithMorphs(models) {
       if (mp.nodeName) intern(mp.nodeName);
     }
   }
-  const bytes = [];
-  const u8 = (v) => bytes.push(v & 255);
-  const u16 = (v) => { u8(v); u8(v >> 8); };
-  const u32 = (v) => { u16(v & 0xffff); u16(v >>> 16); };
-  const f32 = (v) => { const b = new Uint8Array(new Float32Array([v]).buffer); for (const x of b) u8(x); };
-  const str = (s) => { const b = Buffer.from(s, "utf8"); u16(b.length); for (const x of b) u8(x); };
+  const bytes: number[] = [];
+  const u8 = (v: number) => bytes.push(v & 255);
+  const u16 = (v: number) => { u8(v); u8(v >> 8); };
+  const u32 = (v: number) => { u16(v & 0xffff); u16(v >>> 16); };
+  const f32 = (v: number) => { const b = new Uint8Array(new Float32Array([v]).buffer); for (const x of b) u8(x); };
+  const str = (s: string) => { const b = Buffer.from(s, "utf8"); u16(b.length); for (const x of b) u8(x); };
   for (const c of "GSA2") u8(c.charCodeAt(0));
   u16(names.length);
   names.forEach(str);
@@ -116,7 +125,7 @@ function encodeFrameWithMorphs(models) {
   return Uint8Array.from(bytes);
 }
 
-function near(actual, expected, tol, label) {
+function near(actual: number | number[] | Float32Array, expected: number | number[], tol: number, label: string) {
   const a = Array.isArray(actual) || ArrayBuffer.isView(actual) ? Array.from(actual) : [actual];
   const e = Array.isArray(expected) ? expected : [expected];
   assert.equal(a.length, e.length, label);
@@ -131,7 +140,7 @@ test("GSA2 decodes bit-5 morph weights while keeping bit-7 invalid and golden fr
 
   // Golden frame still decodes with morphCount === 0.
   const hex = fs.readFileSync(path.join(here, "..", "..", "motion", "animgraph", "testdata", "frame.golden.hex"), "utf8").trim();
-  const golden = decode(Uint8Array.from(hex.match(/../g).map((h) => parseInt(h, 16))));
+  const golden = decode(Uint8Array.from(hex.match(/../g)!.map((h) => parseInt(h, 16))));
   assert.equal(golden.models[0].morphCount, 0);
   assert.equal(golden.models[1].morphCount, 0);
 
@@ -159,12 +168,22 @@ test("GSA2 decodes bit-5 morph weights while keeping bit-7 invalid and golden fr
   near(frame.models[0].morphs[1].weights.subarray(0, 1), [0.5], 1e-6, "default morph weight");
 });
 
+interface ClipSampler {
+  pose(record: object): boolean;
+  sample(layers: object[], count: number, out: Map<number, object>): Map<number, object>;
+}
+// configureSampledRecord adds the sampler.
+interface AnimatedRecord {
+  id: string; nodes: object[]; rootNodes: number[]; skins: object[]; morphTargets?: object[]; model: object;
+  rootTransform?: Float32Array | null; clipSampler?: ClipSampler; __animGraphClips?: object[];
+}
+
 test("animation-graph applies Go morph weights and glTF clip weights channels to skinned and rigid targets", () => {
-  const appliedCalls = [];
+  const appliedCalls: Record<number, number[] | null>[] = [];
   const { sandbox, api } = loadGraphChunk({
     __gosx_scene3d_gltf_api: {
-      applyMorphPose(entries, animatedWeights) {
-        const snap = {};
+      applyMorphPose(entries: object[], animatedWeights: Map<number, { weights?: ArrayLike<number> } | null>) {
+        const snap: Record<number, number[] | null> = {};
         if (animatedWeights && typeof animatedWeights.forEach === "function") {
           animatedWeights.forEach((v, k) => {
             snap[k] = v && v.weights ? Array.from(v.weights) : null;
@@ -175,16 +194,16 @@ test("animation-graph applies Go morph weights and glTF clip weights channels to
     },
   });
   sandbox.__gosx_scene3d_animation_api = {
-    configureSampledRecord(_s, record) { record.clipSampler = { pose() { return true; }, sample(_l, _c, out) { return out; } }; },
+    configureSampledRecord(_s: object, record: AnimatedRecord) { record.clipSampler = { pose() { return true; }, sample(_l, _c, out) { return out; } }; },
     applyClipFrame() { return { applied: true, pending: false }; },
   };
   vm.runInContext(transpile(read("..", "runtime", "scene3d", "command-runtime.ts")), vm.createContext(sandbox));
 
-  const nodes = [
+  const nodes: object[] = [
     { name: "Root", children: [1] },
     { name: "Head", translation: [0, 1.6, 0] },
   ];
-  const recordSkinned = {
+  const recordSkinned: AnimatedRecord = {
     id: "hero",
     nodes,
     rootNodes: [0],
@@ -205,12 +224,12 @@ test("animation-graph applies Go morph weights and glTF clip weights channels to
   const handle = {
     __gosxScene3DCommandReady: true,
     applyCommands() {},
-    applyClipFrame(models) {
+    applyClipFrame(models: object[]) {
       return sandbox.__gosx_scene3d_command_bridge.applyMountedClipFrame(
         state,
         models,
         sandbox.__gosx_scene3d_animation_api,
-        (rec) => rec.clipSampler.pose(rec),
+        (rec: { clipSampler: ClipSampler }) => rec.clipSampler.pose(rec),
         () => {},
         handle
       );
@@ -226,7 +245,7 @@ test("animation-graph applies Go morph weights and glTF clip weights channels to
   }]);
   assert.equal(sandbox.__gosx.scene3d.dispatchAnimationFrame("scene", goBytes).applied, true);
   assert.equal(appliedCalls.length, 1);
-  near(appliedCalls[0][1], [0.4, 0.9], 1e-6, "Go morph weights applied to node 1");
+  near(appliedCalls[0][1]!, [0.4, 0.9], 1e-6, "Go morph weights applied to node 1");
 
   // 2. Without Go morph weights, glTF clip "weights" channel evaluates in JS.
   const clipBytes = encodeFrameWithMorphs([{
@@ -235,7 +254,7 @@ test("animation-graph applies Go morph weights and glTF clip weights channels to
   }]);
   assert.equal(sandbox.__gosx.scene3d.dispatchAnimationFrame("scene", clipBytes).applied, true);
   assert.equal(appliedCalls.length, 2);
-  near(appliedCalls[1][1], [0.5, 0.25], 1e-6, "JS clip morph weights applied to node 1");
+  near(appliedCalls[1][1]!, [0.5, 0.25], 1e-6, "JS clip morph weights applied to node 1");
 
   // 3. Non-skinned (rigid) morph target falls back to sample() and leaves TRS undefined on weights-only nodes.
   const mRigid = api.createModel({
@@ -256,7 +275,7 @@ test("animation-graph applies Go morph weights and glTF clip weights channels to
     layers: [{ weight: 1, samples: [{ name: "Blink", time: 0.5, weight: 1, loop: false }] }],
   }])).models[0]);
   rHolder.serial++;
-  const recRigid = {
+  const recRigid: AnimatedRecord = {
     id: "rigid",
     nodes: [{ name: "Face" }],
     rootNodes: [0],
@@ -274,10 +293,10 @@ test("animation-graph applies Go morph weights and glTF clip weights channels to
   rigidHolder.data = rHolder.data;
   rigidHolder.serial = 1;
   sandbox.__gosx_scene3d_animation_api.configureSampledRecord(rigidState, recRigid, recRigid.__animGraphClips, {});
-  const poseUsed = recRigid.clipSampler.pose(recRigid);
+  const poseUsed = recRigid.clipSampler!.pose(recRigid);
   assert.equal(poseUsed, false, "rigid morph target takes general sample() path");
   const out = new Map();
-  recRigid.clipSampler.sample([], 0, out);
+  recRigid.clipSampler!.sample([], 0, out);
   const entry = out.get(0);
   assert.equal(entry.translation, undefined);
   assert.equal(entry.rotation, undefined);
@@ -333,7 +352,7 @@ test("JS spring-bone solver simulates gravity droop, bone length preservation, a
     { name: "hair1", translation: [0, -0.25, 0], children: [3] },
     { name: "hair2", translation: [0, -0.25, 0] },
   ];
-  const record = { id: "springy", nodes, rootNodes: [0], skins: [], model: {}, rootTransform: null };
+  const record: AnimatedRecord = { id: "springy", nodes, rootNodes: [0], skins: [], model: {}, rootTransform: null };
   const m = api.createModel(record, []);
   const holder = api.holder({}, "springy");
   const decode = api.createDecoder();
@@ -350,7 +369,7 @@ test("JS spring-bone solver simulates gravity droop, bone length preservation, a
     holder.serial++;
     api.evaluate(m, holder);
   }
-  const pos = (node) => [m.world[node * 16 + 12], m.world[node * 16 + 13], m.world[node * 16 + 14]];
+  const pos = (node: number) => [m.world[node * 16 + 12], m.world[node * 16 + 13], m.world[node * 16 + 14]];
   const h0 = pos(1), h1 = pos(2), head = pos(0);
   const segLen = Math.hypot(h1[0] - h0[0], h1[1] - h0[1], h1[2] - h0[2]);
   near(segLen, 0.25, 1e-4, "spring bone length preserved");
@@ -361,7 +380,7 @@ test("JS spring-bone solver simulates gravity droop, bone length preservation, a
 
 test("bind-pose delta retargeting transfers clips accurately across T-pose and A-pose rigs", () => {
   const { api } = loadGraphChunk();
-  const qAxis = (ax, ay, az, angle) => {
+  const qAxis = (ax: number, ay: number, az: number, angle: number) => {
     const s = Math.sin(angle / 2), l = Math.hypot(ax, ay, az);
     return [ax / l * s, ay / l * s, az / l * s, Math.cos(angle / 2)];
   };
@@ -403,7 +422,7 @@ test("bind-pose delta retargeting transfers clips accurately across T-pose and A
     ],
   }];
 
-  const evalPose = (nodes, clipList, time) => {
+  const evalPose = (nodes: object[], clipList: { name: string }[], time: number) => {
     const m = api.createModel({ id: "r", nodes, rootNodes: [0], skins: [], model: { rootMotion: true }, rootTransform: null }, clipList);
     const holder = api.holder({}, "r");
     holder.data = api.copyModel(holder.data, api.createDecoder()(encodeFrameWithMorphs([{
@@ -411,11 +430,11 @@ test("bind-pose delta retargeting transfers clips accurately across T-pose and A
       layers: [{ weight: 1, samples: [{ name: clipList[0].name, time, weight: 1, loop: false }] }],
     }])).models[0]);
     api.evaluate(m, holder);
-    return (node) => [m.world[node * 16 + 12], m.world[node * 16 + 13], m.world[node * 16 + 14]];
+    return (node: number) => [m.world[node * 16 + 12], m.world[node * 16 + 13], m.world[node * 16 + 14]];
   };
 
   const sMap = api.mapHumanoid(tPoseNodes, [], "auto", null);
-  for (const [label, targetNodes] of [["rotated A-pose", aPoseRotatedNodes], ["baked A-pose", aPoseBakedNodes]]) {
+  for (const [label, targetNodes] of [["rotated A-pose", aPoseRotatedNodes], ["baked A-pose", aPoseBakedNodes]] as const) {
     const tMap = api.mapHumanoid(targetNodes, [], "auto", null);
     const retargeted = api.retargetClips({ nodes: tPoseNodes, animations: sourceClips }, sMap, { nodes: targetNodes }, tMap, "");
     for (const t of [0, 1]) {

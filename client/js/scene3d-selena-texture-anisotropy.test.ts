@@ -7,11 +7,14 @@
 // texture upload sets 8x, stays sharp.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
 const { createBoardWebGPUHarness, flushAsyncWork } = require("./runtime-test-harness.ts");
+type FakeGPUBindGroupEntry = import("./runtime-test-harness.ts").FakeGPUBindGroupEntry;
+type FakeGPUSampler = import("./runtime-test-harness.ts").FakeGPUSampler;
+interface SamplerEntry extends FakeGPUBindGroupEntry { resource: FakeGPUSampler & { desc: GPUSamplerDescriptor }; }
 
 const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, "testdata", "selena-vertex-texture.json"), "utf8"));
 
@@ -39,12 +42,12 @@ test("WebGPU Selena URL textures request the anisotropy a standard texture does"
   }
   // The material's bind group holds its two textures (bindings 1 and 3) and their samplers (2 and 4).
   const group = harness.fake.state.bindGroups.find((g) => {
-    const at = (b) => (g.desc.entries || []).find((e) => e.binding === b);
-    return [1, 2, 3, 4].every((b) => at(b)) && at(2).resource.__kind === "sampler" && at(4).resource.__kind === "sampler";
+    const at = (b: number) => (g.desc.entries || []).find((e) => e.binding === b);
+    return [1, 2, 3, 4].every((b) => at(b)) && at(2)!.resource.__kind === "sampler" && at(4)!.resource.__kind === "sampler";
   });
   assert.ok(group, "expected the Selena material's bind group");
   for (const binding of [2, 4]) {
-    const sampler = group.desc.entries.find((e) => e.binding === binding).resource;
+    const sampler = group.desc.entries.find((e): e is SamplerEntry => e.binding === binding)!.resource;
     assert.equal(sampler.__kind, "sampler");
     assert.equal(sampler.desc.maxAnisotropy, 8, "sampler @binding(" + binding + ") maxAnisotropy");
     assert.equal(sampler.desc.mipmapFilter, "linear");

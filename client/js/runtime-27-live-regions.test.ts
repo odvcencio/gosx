@@ -19,7 +19,11 @@ const {
   buildNavigatedDocument,
 } = require("./runtime-test-harness.ts");
 
-function buildLiveRegion(options) {
+type FetchReply = import("./runtime-test-harness.ts").FetchReply;
+interface LiveRegionOptions { src?: string; interval?: string; bindKey?: string; flashClass?: string; initialText?: string; }
+interface SignalSubscription { name: string; fn: (value: string) => void; opts: { immediate?: boolean }; }
+
+function buildLiveRegion(options?: LiveRegionOptions) {
   const opts = options || {};
   const root = new FakeElement("div", null);
   root.setAttribute("data-gosx-live-src", opts.src || "/api/live/week");
@@ -272,18 +276,18 @@ test("a live region sends If-None-Match once a response carries an ETag, and a 3
 
   assert.equal(calls, 2);
   const secondRequest = env.fetchCalls[1];
-  assert.equal(secondRequest.init.headers["If-None-Match"], '"v1"');
+  assert.equal(secondRequest.init.headers!["If-None-Match"], '"v1"');
   assert.equal(score.textContent, "9.9", "a 304 leaves the previously-applied text untouched");
 });
 
 test("a live region never starts a second fetch while one is already in flight", async () => {
   const url = "http://localhost:3000/api/live/week";
   const { root } = buildLiveRegion({ src: url, interval: "10s" });
-  let resolveFetch;
+  let resolveFetch!: (reply: FetchReply) => void;
   const env = createContext({
     elements: [root],
     fetchRoutes: {
-      [url]: () => new Promise((resolve) => { resolveFetch = resolve; }),
+      [url]: () => new Promise<FetchReply>((resolve) => { resolveFetch = resolve; }),
     },
   });
 
@@ -419,12 +423,12 @@ test("data-gosx-live-signal refreshes on a shared-signal change, needs no interv
   const { root, score } = buildLiveRegion({ src: url, interval: "" });
   root.removeAttribute("data-gosx-live-interval");
   root.setAttribute("data-gosx-live-signal", "$syncTick");
-  const subs = [];
+  const subs: SignalSubscription[] = [];
   const env = createContext({
     elements: [root],
     fetchRoutes: { [url]: () => ({ text: JSON.stringify({ "score:t42": 8.1 }) }) },
   });
-  env.context.__gosx_subscribe_shared_signal = (name, fn, opts) => {
+  env.context.__gosx_subscribe_shared_signal = (name: string, fn: SignalSubscription["fn"], opts: SignalSubscription["opts"]) => {
     subs.push({ name, fn, opts });
     return () => {};
   };
@@ -450,12 +454,12 @@ test("data-gosx-live-signal still refreshes while the document is hidden — a s
   const { root, score } = buildLiveRegion({ src: url, interval: "" });
   root.removeAttribute("data-gosx-live-interval");
   root.setAttribute("data-gosx-live-signal", "$syncTick");
-  const subs = [];
+  const subs: SignalSubscription[] = [];
   const env = createContext({
     elements: [root],
     fetchRoutes: { [url]: () => ({ text: JSON.stringify({ "score:t42": 3.3 }) }) },
   });
-  env.context.__gosx_subscribe_shared_signal = (name, fn, opts) => {
+  env.context.__gosx_subscribe_shared_signal = (name: string, fn: SignalSubscription["fn"], opts: SignalSubscription["opts"]) => {
     subs.push({ name, fn, opts });
     return () => {};
   };
@@ -519,11 +523,11 @@ test("a manual trigger never overlaps an in-flight fetch, and the interval poll 
   const url = "http://localhost:3000/api/live/week";
   const { root, score } = buildLiveRegion({ src: url, interval: "10s" });
   root.setAttribute("data-gosx-live-on", "sync-now");
-  let resolveFetch;
+  let resolveFetch!: (reply: FetchReply) => void;
   const env = createContext({
     elements: [root],
     fetchRoutes: {
-      [url]: () => new Promise((resolve) => { resolveFetch = resolve; }),
+      [url]: () => new Promise<FetchReply>((resolve) => { resolveFetch = resolve; }),
     },
   });
 

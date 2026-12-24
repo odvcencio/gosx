@@ -29,9 +29,10 @@ function materialOverrideSource() {
   }).outputText;
 }
 
-function loadMaterialOverride(context: any) {
+function loadMaterialOverride<T extends object>(context: T): T {
   vm.runInContext(materialOverrideSource(), context, { filename: "model-hydration-material-override.js" });
   return context;
 }
 
-module.exports = { materialOverrideSource, loadMaterialOverride, readModelHydrationSource };
+const shared = module.exports = { materialOverrideSource, loadMaterialOverride, readModelHydrationSource };
+export type Exports = typeof shared;

@@ -5,6 +5,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const H = require("./runtime-test-harness.ts");
+type FakeProgram = import("./runtime-test-harness.ts").FakeProgram;
+type FakeShader = import("./runtime-test-harness.ts").FakeShader;
+type FakeWebGLOptions = import("./runtime-test-harness.ts").FakeWebGLOptions;
 
 const COMPLETION_STATUS_KHR = 0x91B1;
 
@@ -12,20 +15,21 @@ const COMPLETION_STATUS_KHR = 0x91B1;
 // warm-up probe shader stay incomplete until the test sets complete, like a
 // driver still compiling in the background; the base programs finish at once.
 class ParallelCompileGL extends H.FakeWebGLContext {
-  constructor(options) {
+  declare sources: string[]; declare complete: boolean;
+  constructor(options: FakeWebGLOptions) {
     super(options);
     this.sources = [];
     this.complete = false;
   }
-  shaderSource(shader, source) {
+  shaderSource(shader: FakeShader, source: string) {
     super.shaderSource(shader, source);
     this.sources.push(source);
   }
-  getExtension(name) {
+  getExtension(name: string) {
     if (name === "KHR_parallel_shader_compile") return { COMPLETION_STATUS_KHR };
     return super.getExtension(name);
   }
-  getProgramParameter(program, param) {
+  getProgramParameter(program: FakeProgram, param: GLenum) {
     if (param === COMPLETION_STATUS_KHR) {
       return this.complete || !(program.attached || []).some(shader => String(shader.source || "").includes("warm-up-probe"));
     }
@@ -59,7 +63,8 @@ function selenaRecord() {
   };
 }
 
-async function mountScene(props, gl) {
+interface ShaderProgress { ready: boolean; backend: string; done: number; total: number; }
+async function mountScene(props: object, gl: ParallelCompileGL) {
   let now = 1000;
   const mount = new H.FakeElement("div", null);
   mount.id = "warmup-scene";
@@ -71,8 +76,8 @@ async function mountScene(props, gl) {
   env.context.WebGL2RenderingContext = H.FakeWebGLContext;
   if (typeof env.context.Event !== "function") env.context.Event = env.context.CustomEvent;
   env.document.createWebGL2Context = () => gl;
-  const events = [];
-  mount.addEventListener("gosx:scene3d:shader-progress", event => events.push(event.detail));
+  const events: ShaderProgress[] = [];
+  mount.addEventListener("gosx:scene3d:shader-progress", (event: { detail: ShaderProgress }) => events.push(event.detail));
   const raf = H.installManualRAF(env.context);
   H.runScript(H.bootstrapSource, env.context, "bootstrap.js");
   for (let i = 0; i < 12; i++) await H.flushAsyncWork();
@@ -114,7 +119,7 @@ test("declared Selena and standard variants compile before the first frame and r
 
   assert.equal(s.mount.getAttribute("data-gosx-scene3d-shaders"), "ready");
   assert.equal(s.mount.getAttribute("data-gosx-scene3d-shaders-done"), s.mount.getAttribute("data-gosx-scene3d-shaders-total"));
-  const last = s.events.at(-1);
+  const last = s.events.at(-1)!;
   assert.equal(last.ready, true);
   assert.equal(last.backend, "webgl");
   assert.equal(last.done, last.total);

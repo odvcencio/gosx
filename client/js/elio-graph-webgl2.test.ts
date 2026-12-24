@@ -4,22 +4,40 @@
 const test = require("node:test"), assert = require("node:assert/strict");
 const { RecordingGL, GLC, runnerContext, floatCaps, testGraph } = require("./elio-graph-test-support.ts");
 
-function setup(glOptions, graphEdit, hostExtra) {
+type RecordingGL = import("./elio-graph-test-support.ts").RecordingGL;
+type RecordedDraw = import("./elio-graph-test-support.ts").RecordedDraw;
+type RecordedTexture = import("./elio-graph-test-support.ts").RecordedTexture;
+type RecordingGLOptions = import("./elio-graph-test-support.ts").RecordingGLOptions;
+type ElioGraph = import("./elio-graph-test-support.ts").ElioGraph;
+type ElioResource = import("./elio-graph-test-support.ts").ElioResource;
+type ElioPass = import("./elio-graph-test-support.ts").ElioPass;
+type GraphFrame = import("./elio-graph-test-support.ts").GraphFrame;
+type GraphRunner = import("./elio-graph-test-support.ts").GraphRunner<{ tex: RecordedTexture; width: number }>;
+type GraphEdit = (graph: ElioGraph) => void;
+
+interface HostExtra {
+  throttle?: Array<{ match: string; every: number; hold?: string }>;
+  profile?: (name: string, run: () => void) => void;
+}
+
+function setup(glOptions?: RecordingGLOptions, graphEdit?: GraphEdit | null, hostExtra?: HostExtra) {
   const context = runnerContext(), gl = new RecordingGL(glOptions);
   const g = context.window.__gosx_elio_graph, module = context.window.__gosx_scene3d_elio_ocean;
   const graph = testGraph("webgl2");
   if (graphEdit) graphEdit(graph);
   const textureCache = { _sceneTextureEpoch: 0 };
-  const failures = [];
-  const runner = g.create({ module, backend: "webgl2", graph, host: Object.assign({ gl, caps: floatCaps, textureCache }, hostExtra), onFail: (reason) => failures.push(reason) });
+  const failures: string[] = [];
+  const runner: GraphRunner = g.create({ module, backend: "webgl2", graph, host: Object.assign({ gl, caps: floatCaps, textureCache }, hostExtra), onFail: (reason: string) => failures.push(reason) });
   let time = 10;
-  const step = (extra) => runner.run(Object.assign({ time: (time += 1 / 60), dt: 1 / 60, cameraX: 0, cameraY: 30, cameraZ: 0 }, extra));
+  const step = (extra?: Partial<GraphFrame>) => runner.run(Object.assign({ time: (time += 1 / 60), dt: 1 / 60, cameraX: 0, cameraY: 30, cameraZ: 0 }, extra));
   // Resources are created in graph order, so the i-th texture is the i-th resource.
-  const tex = (name) => gl.created.texture[graph.resources.findIndex((r) => r.name === name)];
+  const tex = (name: string) => gl.created.texture[graph.resources.findIndex((r) => r.name === name)];
   return { context, gl, runner, graph, textureCache, failures, step, tex };
 }
-const draws = (gl) => gl.draws.filter((d) => d.kind === "draw");
-const names = (gl) => gl.draws.map((d) => d.kind === "mipmap" ? "mip:" + d.texture.format : d.kernel === "fft" ? "fft" + d.u32[2] : d.kernel);
+// Every kernel has a uniform block and draws into a framebuffer that the runner made.
+interface KernelDraw extends RecordedDraw { attachments: Record<string, RecordedTexture>; drawBuffers: GLenum[]; u32: number[]; }
+const draws = (gl: RecordingGL) => gl.draws.filter((d): d is KernelDraw => d.kind === "draw");
+const names = (gl: RecordingGL) => gl.draws.map((d) => d.kind === "mipmap" ? "mip:" + d.texture.format : d.kernel === "fft" ? "fft" + d.u32![2] : d.kernel!);
 
 test("passes run in graph order; a changed: pass runs on the first frame and when its parameter moves, a param: pass while the flag holds", () => {
   const s = setup();
@@ -42,8 +60,8 @@ test("passes run in graph order; a changed: pass runs on the first frame and whe
 test("kernels write the targets the graph binds: multi-target setup, formats, viewports and elio_width", () => {
   const s = setup();
   s.step();
-  const by = (k) => draws(s.gl).find((d) => d.kernel === k);
-  const formats = (d) => Object.keys(d.attachments).map((k) => d.attachments[k].format);
+  const by = (k: string) => draws(s.gl).find((d) => d.kernel === k)!;
+  const formats = (d: KernelDraw) => Object.keys(d.attachments).map((k) => d.attachments[k].format);
   assert.deepEqual(formats(by("evolve")), ["RGBA32F", "RGBA32F"]);
   assert.deepEqual(formats(by("assemble")), ["RGBA16F", "RGBA16F"]);
   assert.deepEqual(formats(by("fft")), ["RGBA32F"]);
@@ -70,12 +88,12 @@ test("a pass samples what the last pass wrote and never the texture it renders i
   assert.equal(b.input, s.tex("a1")); assert.equal(b.attachments[0], s.tex("a0"));
   for (const d of draws(s.gl)) for (const i of d.inputs) for (const o of Object.values(d.attachments)) assert.notEqual(i, o);
   // A graph that breaks the rule is disabled, and the host's GL state is still restored.
-  const bad = setup(undefined, (g) => { g.passes[1].bindings[1].resource = "a0"; });
+  const bad = setup(undefined, (g) => { g.passes[1].bindings![1].resource = "a0"; });
   const hostFB = bad.gl.createFramebuffer(); bad.gl.drawFB = hostFB;
   const warn = console.warn; console.warn = () => {};
   try { assert.equal(bad.step(), false); } finally { console.warn = warn; }
   assert.equal(bad.runner.failed, "error");
-  assert.match(bad.runner.error.message, /reads a0, which it writes/);
+  assert.match(bad.runner.error!.message, /reads a0, which it writes/);
   assert.equal(bad.gl.drawFB, hostFB);
   for (const kind of Object.keys(bad.gl.created)) assert.equal(bad.gl.live(kind).length, kind === "framebuffer" ? 1 : 0, kind + " leaked after the failure (the host's own framebuffer stays)");
   assert.deepEqual(bad.failures, ["error"]);
@@ -84,8 +102,8 @@ test("a pass samples what the last pass wrote and never the texture it renders i
 test("uniforms are packed from the layout with the frame's parameter values; constant blocks upload once", () => {
   const s = setup();
   s.step({ time: 1234.5 });
-  const evolve = draws(s.gl).find((d) => d.kernel === "evolve");
-  assert.ok(Math.abs(evolve.f32[0] - 234.5) < 1e-3, "t = time mod 1000");
+  const evolve = draws(s.gl).find((d) => d.kernel === "evolve")!;
+  assert.ok(Math.abs(evolve.f32![0] - 234.5) < 1e-3, "t = time mod 1000");
   assert.deepEqual(evolve.u32.slice(0, 1), [64]);
   const fftBuffer = s.gl.created.buffer.find((b) => b.data.length === 16 && b.data[0] === 64);
   assert.ok(fftBuffer, "fft stage block holds n = 64");
@@ -99,16 +117,16 @@ test("uniforms are packed from the layout with the frame's parameter values; con
 
 test("frameSwaps exchange resources after each frame and exports follow the swap", () => {
   const s = setup(undefined, (g) => { g.frameSwaps = [["disp", "slope"]]; });
-  const exportBefore = s.runner.export("disp0");
+  const exportBefore = s.runner.export("disp0")!;
   assert.equal(exportBefore.tex, s.tex("disp"));
   s.step();
-  assert.equal(s.runner.export("disp0").tex, s.tex("slope"), "disp now names the other texture");
-  assert.equal(s.runner.export("slope0").tex, s.tex("disp"));
+  assert.equal(s.runner.export("disp0")!.tex, s.tex("slope"), "disp now names the other texture");
+  assert.equal(s.runner.export("slope0")!.tex, s.tex("disp"));
   s.gl.draws.length = 0;
   s.step();
-  const assemble = draws(s.gl).find((d) => d.kernel === "assemble");
+  const assemble = draws(s.gl).find((d) => d.kernel === "assemble")!;
   assert.equal(assemble.attachments[0], s.tex("slope"), "the next frame renders into the swapped texture");
-  assert.equal(s.runner.export("disp0").width, 64);
+  assert.equal(s.runner.export("disp0")!.width, 64);
   assert.equal(s.runner.export("nope"), null);
 });
 
@@ -211,7 +229,7 @@ test("repeat passes run their body per iteration with the index in the uniform a
 });
 
 test("a mip pass may read level L-1 and write level L of one texture; the same level is a feedback loop and disables the graph", () => {
-  const mipGraph = (srcLevel, dstLevel) => (g) => {
+  const mipGraph = (srcLevel: number, dstLevel: number): GraphEdit => (g) => {
     g.passes = [{ name: "mip", type: "kernel", kernel: "ocean_mip", entry: "ocean_mip", when: "always", target: { width: 32, height: 32, elioWidth: 32 },
       bindings: [{ name: "src", resource: "disp", level: srcLevel }, { name: "dst", resource: "disp", level: dstLevel }],
       uniforms: [{ name: "mip", values: { srcLevel: srcLevel, dstWidth: 32, dstHeight: 32, pad: 0 } }] }];
@@ -225,7 +243,7 @@ test("a mip pass may read level L-1 and write level L of one texture; the same l
   try {
     const bad = setup(undefined, mipGraph(1, 1));
     assert.equal(bad.step(), false);
-    assert.match(bad.runner.error.message, /reads disp, which it writes/);
+    assert.match(bad.runner.error!.message, /reads disp, which it writes/);
   } finally { console.warn = warn; }
 });
 
@@ -242,12 +260,12 @@ test("a resource fed by a buffer parameter is uploaded from it every frame", () 
 
 // A WebGL2 kernel pass reads a buffer at the buffer's own width. A graph may still copy a buffer to lay it out at another width with a copy pass,
 // which lays the same elements out `width` texels wide, GPU to GPU through a pixel buffer, and only when the source changed.
-function wideGraph(g, extra) {
-  const wide = (name) => ({ name, kind: "buffer", elementType: "vec4<f32>", count: 4096, width: 32 });
+function wideGraph(g: ElioGraph, extra?: GraphEdit) {
+  const wide = (name: string): ElioResource => ({ name, kind: "buffer", elementType: "vec4<f32>", count: 4096, width: 32 });
   g.resources.push(wide("a0_w"), wide("b0_w"));
-  const assemble = g.passes.find((p) => p.name === "assemble");
+  const assemble = g.passes.find((p) => p.name === "assemble")!;
   assemble.target = Object.assign({}, assemble.target, { elioWidth: 32 });
-  assemble.bindings = assemble.bindings.map((b) => b.name === "fieldA" ? Object.assign({}, b, { resource: "a0_w" }) : b.name === "fieldB" ? Object.assign({}, b, { resource: "b0_w" }) : b);
+  assemble.bindings = assemble.bindings!.map((b) => b.name === "fieldA" ? Object.assign({}, b, { resource: "a0_w" }) : b.name === "fieldB" ? Object.assign({}, b, { resource: "b0_w" }) : b);
   const at = g.passes.indexOf(assemble);
   g.passes.splice(at, 0, { name: "copy-a", type: "copy", from: "a0", to: "a0_w", width: 32, when: "always" }, { name: "copy-b", type: "copy", from: "b0", to: "b0_w", width: 32, when: "always" });
   if (extra) extra(g);
@@ -263,7 +281,7 @@ test("copy passes lay a buffer out at another width through a pixel buffer, and 
   assert.deepEqual(reads().map((o) => o[2] + "x" + o[3]), ["64x64", "64x64"]);
   assert.ok(reads().every((o, i) => o[5] && o[5] === writes()[i][5]), "packed and unpacked through the same pixel buffer");
   assert.equal(writes()[0][1], s.tex("a0_w"), "into the copy's own texture");
-  const assemble = draws(s.gl).find((d) => d.kernel === "assemble");
+  const assemble = draws(s.gl).find((d) => d.kernel === "assemble")!;
   assert.equal(assemble.elioWidth, 32);
   assert.equal(assemble.inputs[0], s.tex("a0_w"));
   assert.equal(assemble.inputs[1], s.tex("b0_w"));
@@ -275,12 +293,12 @@ test("copy passes lay a buffer out at another width through a pixel buffer, and 
 });
 
 test("a pass reads each input buffer at the buffer's own width, set through its width uniform; a copy pass honours its condition", () => {
-  const plain = setup(undefined, (g) => { const p = g.passes.find((x) => x.name === "assemble"); p.target = Object.assign({}, p.target, { elioWidth: 32 }); });
+  const plain = setup(undefined, (g) => { const p = g.passes.find((x) => x.name === "assemble")!; p.target = Object.assign({}, p.target, { elioWidth: 32 }); });
   assert.equal(plain.step(), true, "reading a 64-wide buffer in a 32-wide pass is valid");
-  const assemble = draws(plain.gl).find((d) => d.kernel === "assemble");
+  const assemble = draws(plain.gl).find((d) => d.kernel === "assemble")!;
   assert.equal(assemble.elioWidth, 32);
   assert.deepEqual(Object.values(assemble.widths), [64, 64], "both inputs are 64 texels wide whatever the pass width");
-  const s = setup(undefined, (g) => wideGraph(g, (x) => { x.passes.find((p) => p.name === "copy-a").when = "param:mips"; }));
+  const s = setup(undefined, (g) => wideGraph(g, (x) => { x.passes.find((p) => p.name === "copy-a")!.when = "param:mips"; }));
   s.runner.setValue("mips", 0);
   s.step();
   assert.equal(s.gl.ops.filter((o) => o[0] === "readPixels").length, 1, "copy-a is skipped while mips is false");
@@ -299,11 +317,11 @@ test("a copy inside a repeat follows the repeat's swaps", () => {
 });
 
 // A host may run some pass groups at a lower rate (the wake on a slow GPU): matching passes run every n-th frame, with dt the time since their last run.
-function throttled(extra) {
+function throttled(extra?: HostExtra) {
   return setup(undefined, (g) => {
     g.params.push({ name: "half", type: "f32", source: { kind: "expr", op: "mul", args: ["param:dt", 0.5] } }, { name: "cellv", type: "f32", source: { kind: "value", value: 0 } },
       { name: "moved", type: "f32", source: { kind: "delta", of: "param:cellv" } });
-    const evolve = g.passes.find((p) => p.name === "evolve");
+    const evolve = g.passes.find((p) => p.name === "evolve")!;
     evolve.when = "always";
     evolve.uniforms = [{ name: "ev", values: { n: 64, t: "param:half", tile: "param:moved", loopPeriod: 1000 } }];
   }, Object.assign({ throttle: [{ match: "^evolve$", every: 2 }] }, extra));
@@ -313,7 +331,8 @@ test("throttle: a matching pass runs every n-th frame, with the dt of the frames
   const s = throttled();
   assert.equal(s.runner.failed, null);
   const evolves = () => draws(s.gl).filter((d) => d.kernel === "evolve");
-  const frame = (cell) => { s.runner.setValue("cellv", cell); s.runner.run({ time: (frame.t = (frame.t || 10) + 1 / 60), dt: 0.1, cameraX: 0, cameraY: 0, cameraZ: 0 }); };
+  const frame: { (cell: number): void; t?: number } = (cell) => {
+    s.runner.setValue("cellv", cell); s.runner.run({ time: (frame.t = (frame.t || 10) + 1 / 60), dt: 0.1, cameraX: 0, cameraY: 0, cameraZ: 0 }); };
   frame(0);
   assert.equal(evolves().length, 1, "frame 0 runs");
   frame(2);
@@ -321,11 +340,11 @@ test("throttle: a matching pass runs every n-th frame, with the dt of the frames
   frame(7);
   assert.equal(evolves().length, 2, "frame 2 runs");
   const last = evolves()[1];
-  assert.ok(Math.abs(last.f32[0] - 0.1) < 1e-6, "half of dt = 0.2 s (two frames of 0.1): " + last.f32[0]);
-  assert.equal(last.f32[1], 7, "movement since the last run: 0 to 7, not the last frame's 5");
+  assert.ok(Math.abs(last.f32![0] - 0.1) < 1e-6, "half of dt = 0.2 s (two frames of 0.1): " + last.f32![0]);
+  assert.equal(last.f32![1], 7, "movement since the last run: 0 to 7, not the last frame's 5");
   frame(7); frame(7);
   assert.equal(evolves().length, 3, "every second frame");
-  assert.equal(evolves()[2].f32[1], 0, "nothing moved since the last run");
+  assert.equal(evolves()[2].f32![1], 0, "nothing moved since the last run");
   // Other passes keep their own rate and the ordinary params.
   assert.ok(draws(s.gl).filter((d) => d.kernel === "assemble").length >= 5);
 });
@@ -333,10 +352,10 @@ test("throttle: a matching pass runs every n-th frame, with the dt of the frames
 test("throttle: a pass whose gating parameter changed runs at once, so a switch-on is never delayed", () => {
   const s = setup(undefined, (g) => {
     g.params.push({ name: "on", type: "bool", source: { kind: "value", value: 0 } });
-    g.passes.find((p) => p.name === "evolve").when = "param:on";
+    g.passes.find((p) => p.name === "evolve")!.when = "param:on";
   }, { throttle: [{ match: "^evolve$", every: 4 }] });
   const evolves = () => draws(s.gl).filter((d) => d.kernel === "evolve").length;
-  const f = (t) => s.runner.run({ time: t, dt: 0.016, cameraX: 0, cameraY: 0, cameraZ: 0 });
+  const f = (t: number) => s.runner.run({ time: t, dt: 0.016, cameraX: 0, cameraY: 0, cameraZ: 0 });
   f(1); f(1.02);
   assert.equal(evolves(), 0);
   s.runner.setValue("on", 1);
@@ -347,8 +366,8 @@ test("throttle: a pass whose gating parameter changed runs at once, so a switch-
 });
 
 test("profile: a host hook wraps every executed pass, by name, and skipped passes are not reported", () => {
-  const seen = [];
-  const s = setup(undefined, (g) => { g.passes.find((p) => p.name === "evolve").when = "param:off"; g.params.push({ name: "off", type: "bool", source: { kind: "value", value: 0 } }); },
+  const seen: string[] = [];
+  const s = setup(undefined, (g) => { g.passes.find((p) => p.name === "evolve")!.when = "param:off"; g.params.push({ name: "off", type: "bool", source: { kind: "value", value: 0 } }); },
     { profile: (name, fn) => { seen.push(name); fn(); } });
   s.runner.run({ time: 1, dt: 0.016, cameraX: 0, cameraY: 0, cameraZ: 0 });
   assert.ok(seen.length > 0 && seen.includes("assemble"));
@@ -358,7 +377,7 @@ test("profile: a host hook wraps every executed pass, by name, and skipped passe
 
 test("throttle: a frame swap that only a throttled group touches happens only on frames the group runs", () => {
   const s = setup(undefined, (g) => { g.frameSwaps = [["disp", "slope"]]; }, { throttle: [{ match: "^(assemble|mip-)", every: 2 }] });
-  const tex = () => s.runner.export("disp0").tex;
+  const tex = () => s.runner.export("disp0")!.tex;
   const first = tex();
   const f = () => s.runner.run({ time: 1, dt: 0.016, cameraX: 0, cameraY: 0, cameraZ: 0 });
   f();
@@ -372,7 +391,7 @@ test("throttle: a frame swap that only a throttled group touches happens only on
 
 test("throttle: parameters the group holds read as of its last run, so a surface pairs them with the group's textures", () => {
   const s = throttled({ throttle: [{ match: "^evolve$", every: 2, hold: "^cellv$" }] });
-  const go = (cell) => { s.runner.setValue("cellv", cell); s.runner.run({ time: 1, dt: 0.1, cameraX: 0, cameraY: 0, cameraZ: 0 }); };
+  const go = (cell: number) => { s.runner.setValue("cellv", cell); s.runner.run({ time: 1, dt: 0.1, cameraX: 0, cameraY: 0, cameraZ: 0 }); };
   go(3);
   assert.equal(s.runner.value("cellv"), 3, "the group ran this frame");
   go(9);
@@ -383,14 +402,14 @@ test("throttle: parameters the group holds read as of its last run, so a surface
 });
 
 test("a copy pass re-copies when another pass overwrote the destination in between", () => {
-  const s = setup(undefined, (g: { passes: { name: string; bindings?: { name: string; resource: string }[]; [key: string]: unknown }[] }) => {
+  const s = setup(undefined, (g) => {
     wideGraph(g, undefined);
-    const evolve = g.passes.find((p) => p.name === "evolve");
-    const overwrite = JSON.parse(JSON.stringify(evolve));
+    const evolve = g.passes.find((p) => p.name === "evolve")!;
+    const overwrite: ElioPass = JSON.parse(JSON.stringify(evolve));
     overwrite.name = "overwrite";
     overwrite.when = "always";
     overwrite.target = Object.assign({}, overwrite.target, { elioWidth: 32 });
-    overwrite.bindings = overwrite.bindings.map((b: { name: string; resource: string }) =>
+    overwrite.bindings = overwrite.bindings!.map((b) =>
       b.resource === "a0" ? Object.assign({}, b, { resource: "a0_w" }) :
       b.resource === "b0" ? Object.assign({}, b, { resource: "b0_w" }) : b);
     const at = g.passes.findIndex((p) => p.name === "assemble");
@@ -398,9 +417,9 @@ test("a copy pass re-copies when another pass overwrote the destination in betwe
   }, undefined);
   assert.equal(s.runner.failed, null, s.runner.error && s.runner.error.message);
   assert.equal(s.step({}), true);
-  const writes = s.gl.ops.filter((o: readonly unknown[]) => o[0] === "texSubImage2D" && o[1] === s.tex("a0_w"));
+  const writes = s.gl.ops.filter((o) => o[0] === "texSubImage2D" && o[1] === s.tex("a0_w"));
   assert.equal(writes.length, 2, "the second copy into the overwritten destination actually copies");
-  assert.equal(s.gl.ops.filter((o: readonly unknown[]) => o[0] === "readPixels").length, 3, "copy-a, copy-b and the repeated copy-a");
+  assert.equal(s.gl.ops.filter((o) => o[0] === "readPixels").length, 3, "copy-a, copy-b and the repeated copy-a");
 });
 
 test("host uniform-buffer and pixel-buffer bindings survive a graph run", () => {
@@ -419,10 +438,10 @@ test("host uniform-buffer and pixel-buffer bindings survive a graph run", () => 
   assert.equal(gl.buffers[gl.PIXEL_PACK_BUFFER], hostPack, "pixel-pack binding restored");
   assert.equal(gl.buffers[gl.PIXEL_UNPACK_BUFFER], hostUnpack, "pixel-unpack binding restored");
   assert.deepEqual(
-    { buffer: gl.uboBindings[0].buffer, offset: gl.uboBindings[0].offset, size: gl.uboBindings[0].size },
+    { buffer: gl.uboBindings[0]!.buffer, offset: gl.uboBindings[0]!.offset, size: gl.uboBindings[0]!.size },
     { buffer: hostRange, offset: 16, size: 32 }, "indexed UBO binding 0 restored with its range");
   assert.deepEqual(
-    { buffer: gl.uboBindings[2].buffer, offset: gl.uboBindings[2].offset, size: gl.uboBindings[2].size },
+    { buffer: gl.uboBindings[2]!.buffer, offset: gl.uboBindings[2]!.offset, size: gl.uboBindings[2]!.size },
     { buffer: hostHigh, offset: 0, size: 16 }, "indexed UBO binding 2 restored with its range");
 });
 

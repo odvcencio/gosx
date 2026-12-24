@@ -50,7 +50,9 @@ const {
   installManualTimers,
 } = require("./runtime-test-harness.ts");
 
-function lastAnnouncement(env) {
+type RuntimeTestEnv = import("./runtime-test-harness.ts").RuntimeTestEnv;
+
+function lastAnnouncement(env: RuntimeTestEnv) {
   const region = env.document.querySelector("[data-gosx-announcer]");
   return region ? region.textContent : "";
 }
@@ -283,12 +285,12 @@ test("gosx:region:after does not reset the shared countdown interval: three swap
   const originalSetInterval = env.context.setInterval;
   const originalClearInterval = env.context.clearInterval;
   const liveHandles = new Set();
-  env.context.setInterval = function(cb, delay) {
+  env.context.setInterval = function(cb: () => void, delay: number) {
     const handle = originalSetInterval.apply(this, arguments);
     if (Number(delay) === 1000) liveHandles.add(handle);
     return handle;
   };
-  env.context.clearInterval = function(handle) {
+  env.context.clearInterval = function(handle: number) {
     liveHandles.delete(handle);
     return originalClearInterval.apply(this, arguments);
   };

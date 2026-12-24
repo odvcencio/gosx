@@ -6,29 +6,57 @@ import vm from "node:vm";
 
 const source = ["./bootstrap-src/06-motion-core.ts", "../runtime/motion/transport.ts"].map(file => stripTypeScriptTypes(fs.readFileSync(new URL(file, import.meta.url), "utf8"), { mode: "strip" })).join("\n");
 
-function runtime(options = {}) {
-  const frames = new Map(), events = new Map(), observers = [];
-  class Observer { constructor(callback) { this.callback = callback; observers.push(this); } observe() {} disconnect() {} }
-  let id = 0, clock = 0, reduce;
-  const body = { nodeType: 1, programs: [], querySelectorAll(selector) { return selector === "[data-gosx-motion-program]" ? this.programs : []; } };
+interface TransportState { time: number; duration: number; paused: boolean; }
+interface Transport {
+  attach(adapter: { sample(ms: number): void; settled?(): Promise<void> }): () => void;
+  subscribe(listener: (state: TransportState) => void): () => void;
+  play(): void;
+  pause(): void;
+  reverse(): void;
+  replay(): void;
+  seek(position: number | string): void;
+  state(): TransportState;
+  duration(): number;
+  settled(options?: { timeoutMS: number }): Promise<void>;
+  dispose(): void;
+}
+interface SceneClock { timeSeconds: number; paused: boolean; pending: boolean; }
+interface SceneMount { __gosxScene3DHandle?: { getAnimationClock(): SceneClock; setAnimationClock(next: SceneClock): void }; }
+interface TransportMotion {
+  scheduler: { request(callback: () => void): number };
+  createTransport(options: { durationMs: number | (() => number); labels?: Record<string, number> }): Transport;
+  transport(id: string): Transport | null;
+  bindTransportScene(transport: Transport, mount: SceneMount): () => void;
+  attachScene(scene: object, adapter: { write(binding: { target: string }, value: number): void; invalidate?(): void }): () => void;
+  mountPrograms(root: object): void;
+  disposePrograms(root: object): void;
+}
+type ObserverCallback = (changes: object[]) => void;
+interface FakeBody { nodeType: number; programs: object[]; querySelectorAll(selector: string): object[] }
+
+function runtime(options: { observe?: boolean } = {}) {
+  const frames = new Map<number, FrameRequestCallback>(), events = new Map<string, Set<() => void>>(), observers: Observer[] = [];
+  class Observer { declare callback: ObserverCallback; constructor(callback: ObserverCallback) { this.callback = callback; observers.push(this); } observe() {} disconnect() {} }
+  let id = 0, clock = 0, reduce: (query: { matches: boolean }) => void;
+  const body: FakeBody = { nodeType: 1, programs: [], querySelectorAll(selector) { return selector === "[data-gosx-motion-program]" ? this.programs : []; } };
   const document = { body, documentElement: body, hidden: false,
-    addEventListener(name, fn) { let set = events.get(name); if (!set) events.set(name, set = new Set()); set.add(fn); },
-    removeEventListener(name, fn) { events.get(name)?.delete(fn); } };
-  const window = { __gosx: {}, console, addEventListener() {},
-    matchMedia() { return { matches: false, addEventListener(_name, fn) { reduce = fn; } }; },
-    requestAnimationFrame(fn) { frames.set(++id, fn); return id; }, cancelAnimationFrame(id) { frames.delete(id); } };
+    addEventListener(name: string, fn: () => void) { let set = events.get(name); if (!set) events.set(name, set = new Set()); set.add(fn); },
+    removeEventListener(name: string, fn: () => void) { events.get(name)?.delete(fn); } };
+  const window: { __gosx: { motion?: TransportMotion }; [name: string]: unknown } = { __gosx: {}, console, addEventListener() {},
+    matchMedia() { return { matches: false, addEventListener(_name: string, fn: typeof reduce) { reduce = fn; } }; },
+    requestAnimationFrame(fn: FrameRequestCallback) { frames.set(++id, fn); return id; }, cancelAnimationFrame(id: number) { frames.delete(id); } };
   vm.runInContext(source, vm.createContext({ window, document, console, performance: { now: () => clock }, setTimeout, clearTimeout, queueMicrotask, MutationObserver: options.observe ? Observer : undefined }));
-  return { motion: window.__gosx.motion, document, frames,
-    async deliver(changes) { for (const observer of observers.slice()) observer.callback(changes); await Promise.resolve(); },
-    advance(ms) { clock = ms; const pending = Array.from(frames.values()); frames.clear(); pending.forEach(fn => fn(ms)); },
-    hidden(value) { document.hidden = value; events.get("visibilitychange")?.forEach(fn => fn()); },
-    reduce(value) { reduce({matches: value}); },
+  return { motion: window.__gosx.motion!, document, frames,
+    async deliver(changes: object[]) { for (const observer of observers.slice()) observer.callback(changes); await Promise.resolve(); },
+    advance(ms: number) { clock = ms; const pending = Array.from(frames.values()); frames.clear(); pending.forEach(fn => fn(ms)); },
+    hidden(value: boolean) { document.hidden = value; events.get("visibilitychange")?.forEach(fn => fn()); },
+    reduce(value: boolean) { reduce({matches: value}); },
   };
 }
 
 test("shared transport seeks labels, reverses, pauses and leaves no idle RAF", () => {
   const r = runtime(), t = r.motion.createTransport({durationMs: 1000, labels: {middle: 500}});
-  const samples = [];
+  const samples: number[] = [];
   t.attach({sample: ms => samples.push(ms)});
   assert.equal(r.frames.size, 0);
   t.play(); r.advance(0); r.advance(100);
@@ -80,7 +108,7 @@ test("settled follows an asynchronous reduced-motion policy change", async () =>
 });
 
 test("Go-authored playhead reuses DOM, camera and uniform bindings and rewinds exactly", () => {
-  const r = runtime(), writes = [];
+  const r = runtime(), writes: Array<[target: string, value: number]> = [];
   const title = {style: {opacity: ""}}, scene = {};
   const program = {version: 1, id: "story", transport: {durationMs: 2000}, signals: [
     {id: "clock", kind: "playhead"},
@@ -90,11 +118,11 @@ test("Go-authored playhead reuses DOM, camera and uniform bindings and rewinds e
     {signal: "gain", target: "camera", selector: "#scene", property: "position.x"},
     {signal: "gain", target: "materialUniform", selector: "#scene", node: "plane", property: "gain"},
   ]};
-  const root = { nodeType: 1, hasAttribute: name => name === "data-gosx-motion-program", getAttribute: () => JSON.stringify(program),
-    querySelectorAll(selector) { return selector === ".title" ? [title] : selector === "#scene" ? [scene] : []; } };
+  const root = { nodeType: 1, hasAttribute: (name: string) => name === "data-gosx-motion-program", getAttribute: () => JSON.stringify(program),
+    querySelectorAll(selector: string) { return selector === ".title" ? [title] : selector === "#scene" ? [scene] : []; } };
   r.motion.attachScene(scene, { write(binding, value) { writes.push([binding.target, value]); }, invalidate() {} });
   r.motion.mountPrograms(root);
-  const t = r.motion.transport("story");
+  const t = r.motion.transport("story")!;
   for (const [ms, expected] of [[500, .25], [1500, .75], [500, .25]]) {
     t.seek(ms); r.advance(ms);
     assert.equal(Number(title.style.opacity), expected);
@@ -106,7 +134,7 @@ test("Go-authored playhead reuses DOM, camera and uniform bindings and rewinds e
 
 test("settled waits for adapters and rejects a concurrent seek or timeout", async () => {
   const r = runtime(), t = r.motion.createTransport({durationMs: 1000});
-  let finish;
+  let finish!: () => void;
   const detach = t.attach({sample() {}, settled: () => new Promise(resolve => { finish = resolve; })});
   t.seek(200);
   const pending = t.settled();
@@ -123,8 +151,8 @@ test("settled waits for adapters and rejects a concurrent seek or timeout", asyn
 });
 
 test("scene capture waits for producers then submits a fresh frame even at the same clock", async () => {
-  const r = runtime(), t = r.motion.createTransport({durationMs: 1000}), mount = {};
-  let finish, produced = false, submissions = 0, clock = {timeSeconds: .2, paused: true, pending: false};
+  const r = runtime(), t = r.motion.createTransport({durationMs: 1000}), mount: SceneMount = {};
+  let finish!: () => void, produced = false, submissions = 0, clock = {timeSeconds: .2, paused: true, pending: false};
   const producer = t.attach({sample() {}, settled: () => new Promise(resolve => { finish = resolve; })});
   const unbind = r.motion.bindTransportScene(t, mount);
   t.seek(200);
@@ -153,8 +181,8 @@ test("late scopes attach, replace their transport with the signal graph, and dis
   const r = runtime({observe: true}), title = {style: {opacity: ""}};
   let spec = {version: 1, id: "late", transport: {durationMs: 1000}, signals: [{id: "clock", kind: "playhead"}],
     bindings: [{signal: "clock", target: "style", selector: ".title", property: "opacity"}]};
-  const root = {nodeType: 1, isConnected: true, hasAttribute: name => name === "data-gosx-motion-program",
-    getAttribute: () => JSON.stringify(spec), querySelectorAll: selector => selector === ".title" ? [title] : []};
+  const root = {nodeType: 1, isConnected: true, hasAttribute: (name: string) => name === "data-gosx-motion-program",
+    getAttribute: () => JSON.stringify(spec), querySelectorAll: (selector: string) => selector === ".title" ? [title] : []};
   r.document.body.programs.push(root);
   await r.deliver([{type: "childList", addedNodes: [root], removedNodes: []}]);
   const first = r.motion.transport("late");
@@ -162,7 +190,7 @@ test("late scopes attach, replace their transport with the signal graph, and dis
   first.seek(250); r.advance(0); assert.equal(Number(title.style.opacity), .25);
   spec = {...spec, transport: {durationMs: 2000}};
   await r.deliver([{type: "attributes", target: root, attributeName: "data-gosx-motion-program", addedNodes: [], removedNodes: []}]);
-  const replacement = r.motion.transport("late");
+  const replacement = r.motion.transport("late")!;
   assert.notEqual(replacement, first); assert.equal(replacement.duration(), 2000);
   assert.throws(() => first.play(), /disposed/);
   replacement.seek(500); r.advance(16); assert.equal(Number(title.style.opacity), .5);
@@ -173,9 +201,9 @@ test("late scopes attach, replace their transport with the signal graph, and dis
 
 
 test("queued scene writes follow the current attachment and ignore detached adapters", () => {
-  const r = runtime(), mount = {}, writes = [];
+  const r = runtime(), mount = {}, writes: string[] = [];
   const spec = {version: 1,id: "binding",signals: [{id: "clock",kind: "time"}],bindings: [{signal: "clock",target: "camera",selector: "#scene",property: "position.x"}]};
-  const root = {nodeType: 1,hasAttribute: () => true,getAttribute: () => JSON.stringify(spec),querySelectorAll: selector => selector === "#scene" ? [mount] : []};
+  const root = {nodeType: 1,hasAttribute: () => true,getAttribute: () => JSON.stringify(spec),querySelectorAll: (selector: string) => selector === "#scene" ? [mount] : []};
   r.motion.mountPrograms(root);
   const detach = r.motion.attachScene(mount, {write() {writes.push("old");}});
   detach();

@@ -12,6 +12,7 @@ import {
   patchAuthoritySource, patchBundleSource,
   el, loadScene, describe,
 } from "./patch-test-dom.mts";
+import type { FakeDocument, FakeElement, FakeNode, PatchScene } from "./patch-test-dom.mts";
 
 const SET_TEXT = 0;
 const CREATE_ELEMENT = 3;
@@ -22,13 +23,13 @@ const REORDER = 7;
 const MARK = { attrs: { "data-gosx-implicit": "" } };
 
 // row builds <tr><td>label</td></tr>.
-const row = (doc, label) => el(doc, "tr", {}, el(doc, "td", {}, label));
+const row = (doc: FakeDocument, label: string) => el(doc, "tr", {}, el(doc, "td", {}, label));
 
 // A server-rendered table as the browser holds it after parsing the markup the
 // island renderer writes: thead, a marked tbody holding the rows, and an
 // optional tfoot. Island tree: table > [thead, tr..., tfoot].
 function serverTable({ head = true, foot = true, rows = ["a", "b", "c"] } = {}) {
-  return (root, doc) => {
+  return (root: FakeElement, doc: FakeDocument) => {
     const kids = [];
     if (head) kids.push(el(doc, "thead", {}, el(doc, "tr", {}, el(doc, "th", {}, "head"))));
     if (rows.length > 0) kids.push(el(doc, "tbody", MARK, ...rows.map((label) => row(doc, label))));
@@ -37,10 +38,10 @@ function serverTable({ head = true, foot = true, rows = ["a", "b", "c"] } = {}) 
   };
 }
 
-const labels = (scene) => {
+const labels = (scene: PatchScene) => {
   const table = scene.root.childNodes[0];
-  const out = [];
-  const walk = (node) => {
+  const out: string[] = [];
+  const walk = (node: FakeNode) => {
     for (const kid of node.childNodes) {
       if (kid.localName === "tr") out.push(kid.textContent);
       else if (kid.nodeType === 1) walk(kid);
@@ -51,7 +52,7 @@ const labels = (scene) => {
 };
 
 // physical lists the table's direct children, to prove where rows went.
-const physical = (scene) => scene.root.childNodes[0].childNodes.map((kid) => kid.localName);
+const physical = (scene: PatchScene) => scene.root.childNodes[0].childNodes.map((kid) => kid.localName);
 
 for (const [label, source] of [["authority", patchAuthoritySource], ["bundle", patchBundleSource]]) {
   test(`a text patch reaches the right row beside thead and tfoot (${label})`, () => {
@@ -194,7 +195,7 @@ for (const [label, source] of [["authority", patchAuthoritySource], ["bundle", p
     assert.deepEqual(labels(scene),['left','middle','RIGHT']);
     assert.deepEqual(physical(scene),['tbody','tbody','tbody']);
     assert.equal(table.childNodes[2].childNodes[0],right,'existing row identity must survive grouping');
-    assert.equal(table.childNodes[1].hasAttribute('data-gosx-implicit'),false);
+    assert.equal(table.childNodes[1].hasAttribute!('data-gosx-implicit'),false);
     assert.deepEqual(scene.warnings,[]);
   });
   test(`reorder creates a new implicit group for each separated row run (${label})`, () => {
@@ -203,7 +204,7 @@ for (const [label, source] of [["authority", patchAuthoritySource], ["bundle", p
     scene.apply([{kind:REORDER,path:'0',children:[0,2,1]},{kind:SET_TEXT,path:'0/2/0/0',text:'B'}]);
     assert.deepEqual(labels(scene),['a','foot','B']);
     assert.deepEqual(physical(scene),['tbody','tfoot','tbody']);
-    assert.equal(scene.root.childNodes[0].childNodes[2].hasAttribute('data-gosx-implicit'),true);
+    assert.equal(scene.root.childNodes[0].childNodes[2].hasAttribute!('data-gosx-implicit'),true);
     assert.deepEqual(scene.warnings,[]);
   });
 }
@@ -226,6 +227,6 @@ for (const [label, source] of [["authority", patchAuthoritySource], ["bundle", p
   test(`first dynamic rows get a marked implicit group (${label})`, () => {
     const scene=loadScene(source,serverTable({rows:[]}));
     scene.apply([{kind:CREATE_ELEMENT,path:'0',tag:'tr',children:[1]},{kind:CREATE_ELEMENT,path:'0/1',tag:'td',children:[0]},{kind:CREATE_TEXT,path:'0/1/0',text:'first',children:[0]}]);
-    assert.deepEqual(labels(scene),['head','first','foot']);assert.deepEqual(physical(scene),['thead','tbody','tfoot']);assert.equal(scene.root.childNodes[0].childNodes[1].hasAttribute('data-gosx-implicit'),true);
+    assert.deepEqual(labels(scene),['head','first','foot']);assert.deepEqual(physical(scene),['thead','tbody','tfoot']);assert.equal(scene.root.childNodes[0].childNodes[1].hasAttribute!('data-gosx-implicit'),true);
   });
 }

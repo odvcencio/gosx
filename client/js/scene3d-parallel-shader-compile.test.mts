@@ -4,10 +4,13 @@ import fs from "node:fs";
 import vm from "node:vm";
 import { createRequire } from "node:module";
 import { readBuilt } from "./built-runtime.mts";
+import type { FakeElement, FakeProgram, FakeWebGLContext as FakeWebGLContextInstance, SceneBundleRecord, SceneMeshObject, WebGLSceneRenderer } from "./runtime-test-harness.ts";
+type TestContext = import("node:test").TestContext;
+type VMContext = import("node:vm").Context;
 const require = createRequire(import.meta.url);
 const requireRuntime = createRequire(new URL("../runtime/package.json", import.meta.url));
 const ts = requireRuntime("typescript");
-function runSource(source, context) {
+function runSource(source: string, context: VMContext) {
   return vm.runInContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
 }
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
@@ -16,7 +19,7 @@ const { FakeWebGLContext, createContext, installManualRAF, runScript, flushAsync
 } = require("./runtime-test-harness.ts");
 const webglSource = readSceneRendererBackendSrc("webgl");
 
-function sourceBetween(source, start, end) {
+function sourceBetween(source: string, start: string, end: string) {
   const from = source.indexOf(start);
   const to = source.indexOf(end, from);
   assert.ok(from >= 0 && to > from, `missing source range ${start} -> ${end}`);
@@ -51,29 +54,62 @@ const rendererFactorySource = sourceBetween(
   "if (typeof window !== \"undefined\")",
 );
 
+interface HarnessShader { kind: "shader"; id: number; type: GLenum }
+interface HarnessProgram { kind: "program"; id: number }
+interface HarnessLocation { program: HarnessProgram; name: string }
+interface ProgramGL {
+  [member: string]: unknown; // the tests add the draw calls by name
+  VERTEX_SHADER: GLenum; FRAGMENT_SHADER: GLenum; LINK_STATUS: GLenum; COMPILE_STATUS: GLenum;
+  createShader(type: GLenum): HarnessShader;
+  shaderSource(shader: HarnessShader, source: string): void;
+  compileShader(shader: HarnessShader): void;
+  deleteShader(shader: HarnessShader): void;
+  getShaderParameter(shader: HarnessShader, parameter: GLenum): boolean;
+  createProgram(): HarnessProgram;
+  attachShader(program: HarnessProgram, shader: HarnessShader): void;
+  linkProgram(program: HarnessProgram): void;
+  deleteProgram(program: HarnessProgram): void;
+  getProgramParameter(program: HarnessProgram, parameter: GLenum): boolean;
+  getExtension(name: string): object | null;
+  getAttribLocation(program: HarnessProgram, name: string): GLint;
+  getUniformLocation(program: HarnessProgram, name: string): HarnessLocation;
+}
+// The calls that a test looks for. Shaders and programs are recorded by id, the added draw calls with what they were given.
+interface HarnessCalls {
+  createShader: [shader: number]; deleteShader: [shader: number]; shaderSource: [shader: number, source: string];
+  getShaderParameter: [shader: number, parameter: GLenum];
+  createProgram: [program: number]; linkProgram: [program: number]; deleteProgram: [program: number];
+  getProgramParameter: [program: number, parameter: GLenum];
+  getAttribLocation: [program: number, name: string]; getUniformLocation: [program: number, name: string];
+  syncCompile: [type: GLenum]; syncLink: []; programReadyEvent: [type: string, bubbles: boolean];
+  useProgram: [program: HarnessProgram | null]; uniform1f: [location: HarnessLocation | null, value: number];
+  uniformMatrix4fv: [location: HarnessLocation | null, transpose: boolean, value: Float32Array]; drawArrays: [mode: GLenum, first: number, count: number];
+}
+type ShaderHarness = ReturnType<typeof shaderHarness>;
+
 function shaderHarness({ extension = true, linkOK = true, scheduler = false } = {}) {
   let sequence = 0;
   let complete = false;
   let current = true;
-  const calls = [];
-  const scheduled = new Map();
+  const calls: Array<[name: string, ...args: unknown[]]> = [];
+  const scheduled = new Map<number, () => void>();
   let scheduleID = 0;
   const completionStatus = 91;
-  const gl = {
-    canvas: { dispatchEvent(event) { calls.push(["programReadyEvent", event.type, event.bubbles]); } },
+  const gl: ProgramGL = {
+    canvas: { dispatchEvent(event: Event) { calls.push(["programReadyEvent", event.type, event.bubbles]); } },
     VERTEX_SHADER: 1,
     FRAGMENT_SHADER: 2,
     LINK_STATUS: 3,
     COMPILE_STATUS: 4,
     createShader(type) {
-      const shader = { kind: "shader", id: ++sequence, type };
+      const shader: HarnessShader = { kind: "shader", id: ++sequence, type };
       calls.push(["createShader", shader.id]);
       return shader;
     },
     shaderSource(shader, source) { calls.push(["shaderSource", shader.id, source]); },
     compileShader(shader) { calls.push(["compileShader", shader.id]); },
     createProgram() {
-      const program = { kind: "program", id: ++sequence };
+      const program: HarnessProgram = { kind: "program", id: ++sequence };
       calls.push(["createProgram", program.id]);
       return program;
     },
@@ -107,7 +143,7 @@ function shaderHarness({ extension = true, linkOK = true, scheduler = false } = 
       return { program, name };
     },
   };
-  const context = vm.createContext({
+  const context: VMContext = vm.createContext({
     console,
     WeakMap,
     Promise,
@@ -117,20 +153,20 @@ function shaderHarness({ extension = true, linkOK = true, scheduler = false } = 
     SCENE_PBR_CROWD_VERTEX_SOURCE: "crowd vertex",
     SCENE_PBR_INSTANCED_VERTEX_SOURCE: "instanced vertex",
     SCENE_PBR_FRAGMENT_SOURCE: "fragment",
-    scenePBRFragmentSourceForContext: (_gl, source) => source,
-    scenePBRCacheBaseUniforms: (targetGL, program) => ({ model: targetGL.getUniformLocation(program, "u_model") }),
-    requestAnimationFrame(callback) {
+    scenePBRFragmentSourceForContext: (_gl: object, source: string) => source,
+    scenePBRCacheBaseUniforms: (targetGL: ProgramGL, program: HarnessProgram) => ({ model: targetGL.getUniformLocation(program, "u_model") }),
+    requestAnimationFrame(callback: () => void) {
       const id = ++scheduleID;
       scheduled.set(id, callback);
       return id;
     },
-    cancelAnimationFrame(id) { scheduled.delete(id); },
-    setTimeout(callback) {
+    cancelAnimationFrame(id: number) { scheduled.delete(id); },
+    setTimeout(callback: () => void) {
       const id = ++scheduleID;
       scheduled.set(id, callback);
       return id;
     },
-    clearTimeout(id) { scheduled.delete(id); },
+    clearTimeout(id: number) { scheduled.delete(id); },
   });
   runSource(sourceBetween(webglSource, "function scenePBRProgramLocations", "function scenePBRCompileShader"), context);
   runSource(sourceBetween(webglSource, "function sceneWebGLNow", "// One elapsed query covers"), context);
@@ -141,11 +177,11 @@ function shaderHarness({ extension = true, linkOK = true, scheduler = false } = 
   if (scheduler) {
     runSource(sourceBetween(webglSource, "function scenePBRCompileShader", "// --- Light Uniform Upload"), context);
   } else {
-  context.scenePBRCompileShader = (targetGL, type) => {
+  context.scenePBRCompileShader = (targetGL: ProgramGL, type: GLenum) => {
     calls.push(["syncCompile", type]);
     return targetGL.createShader(type);
   };
-  context.scenePBRLinkProgram = (targetGL) => {
+  context.scenePBRLinkProgram = (targetGL: ProgramGL) => {
     calls.push(["syncLink"]);
     return targetGL.createProgram();
   };
@@ -154,8 +190,8 @@ function shaderHarness({ extension = true, linkOK = true, scheduler = false } = 
     context,
     gl,
     calls,
-    setComplete(value) { complete = value; },
-    setCurrent(value) { current = value; },
+    setComplete(value: boolean) { complete = value; },
+    setCurrent(value: boolean) { current = value; },
     isCurrent() { return current; },
     flushScheduled() {
       const first = scheduled.entries().next().value;
@@ -166,8 +202,8 @@ function shaderHarness({ extension = true, linkOK = true, scheduler = false } = 
   };
 }
 
-function callsNamed(harness, name) {
-  return harness.calls.filter(call => call[0] === name);
+function callsNamed<Name extends keyof HarnessCalls>(harness: ShaderHarness, name: Name) {
+  return harness.calls.filter((call): call is [name: Name, ...args: HarnessCalls[Name]] => call[0] === name);
 }
 
 function parallelRendererHarness(extension = true, compiled = false) {
@@ -191,30 +227,30 @@ function parallelRendererHarness(extension = true, compiled = false) {
   gl.getExtension = name => name === "KHR_parallel_shader_compile"
     ? (extension ? { COMPLETION_STATUS_KHR: 91 } : null) : getExtension(name);
   gl.getProgramParameter = (program, parameter) => parameter === 91 ? complete : getProgramParameter(program, parameter);
-  const renderer = env.context.__gosx_scene3d_webgl_api.createScenePBRRendererOrFallback(gl, canvas, {});
+  const renderer: WebGLSceneRenderer = env.context.__gosx_scene3d_webgl_api.createScenePBRRendererOrFallback(gl, canvas, {});
   assert.ok(renderer);
-  return { env, canvas, gl, renderer, raf, setComplete(value) { complete = value; } };
+  return { env, canvas, gl, renderer, raf, setComplete(value: boolean) { complete = value; } };
 }
 
 const gpuCreationOps = new Set(["createProgram", "createShader", "createTexture", "createFramebuffer", "createBuffer", "createVertexArray"]);
-function gpuCreations(gl) {
+function gpuCreations(gl: FakeWebGLContextInstance) {
   return gl.ops.filter(op => gpuCreationOps.has(op[0])).length;
 }
 
-function synchronousPBRBundle(kind, Float32Array) {
+function synchronousPBRBundle(kind: string, Float32Array: Float32ArrayConstructor) {
   const bundle = makePointsBundle(null);
   bundle.points = [];
   const identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-  const vertices = {
+  const vertices: Record<string, Float32Array> = {
     positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
     normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
     uvs: new Float32Array(6),
   };
-  const object = {
+  const object: SceneMeshObject = {
     id: "synchronous-pbr", vertexOffset: 0, vertexCount: 3, materialIndex: 0,
     directVertices: true, retainedGeometry: true, vertices, modelMatrix: identity,
   };
-  const material = { kind: "standard", color: "#ffffff", opacity: 1 };
+  const material: SceneBundleRecord = { kind: "standard", color: "#ffffff", opacity: 1 };
   if (kind === "custom") {
     material.kind = "custom";
     material.customVertex = "float syncFactoryMarker = 0.125; position.x += syncFactoryMarker;";
@@ -257,10 +293,10 @@ for (const compiled of [false, true]) {
         h.gl.NO_ERROR = 0;
         h.gl.getError = () => h.gl.NO_ERROR;
       }
-      const drawnPrograms = [], deletedPrograms = new Set(), deletedShaders = new Set();
-      for (const name of ["drawArrays", "drawElements", "drawArraysInstanced", "drawElementsInstanced"]) {
-        const draw = h.gl[name].bind(h.gl);
-        h.gl[name] = (...args) => { drawnPrograms.push(h.gl._activeProgram); return draw(...args); };
+      const drawnPrograms: Array<FakeProgram | null> = [], deletedPrograms = new Set(), deletedShaders = new Set();
+      for (const name of ["drawArrays", "drawElements", "drawArraysInstanced", "drawElementsInstanced"] as const) {
+        const draw: (...args: number[]) => void = h.gl[name].bind(h.gl);
+        h.gl[name] = (...args: number[]) => { drawnPrograms.push(h.gl._activeProgram); return draw(...args); };
       }
       const deleteProgram = h.gl.deleteProgram.bind(h.gl), deleteShader = h.gl.deleteShader.bind(h.gl);
       h.gl.deleteProgram = program => { deletedPrograms.add(program); deleteProgram(program); };
@@ -313,7 +349,7 @@ for (const compiled of [false, true]) {
     h.raf.flush(16);
     let variantComplete = false;
     const getParameter = h.gl.getProgramParameter.bind(h.gl);
-    h.gl.getProgramParameter = (program, parameter) => parameter === 91 && program.attached.some(shader => shader.source.includes("selenaVariantReadinessProbe"))
+    h.gl.getProgramParameter = (program, parameter) => parameter === 91 && program!.attached.some(shader => shader.source!.includes("selenaVariantReadinessProbe"))
       ? variantComplete : getParameter(program, parameter);
     const getExtension = h.gl.getExtension.bind(h.gl);
     h.gl.getExtension = name => name === "EXT_color_buffer_float" ? {} : getExtension(name);
@@ -328,7 +364,7 @@ for (const compiled of [false, true]) {
       shaderLayout: { attributes: [{ name: "position", type: "vec3" }], uniformBlock: { fields: [] } },
     });
     bundle.postEffects = [{ kind: "bloom", source: "specular", intensity: 0.1 }];
-    const drawn = [], draw = h.gl.drawArrays.bind(h.gl);
+    const drawn: Array<FakeProgram | null> = [], draw = h.gl.drawArrays.bind(h.gl);
     h.gl.drawArrays = (...args) => { drawn.push(h.gl._activeProgram); return draw(...args); };
     const viewport = { width: 320, height: 180 };
     assert.doesNotThrow(() => h.renderer.render(bundle, viewport));
@@ -358,14 +394,14 @@ test("detail meshes wait for parallel linking before uploading lights and drawin
     count: 3, positions: [-1,-1,0,1,-1,0,0,1,0], normals: [0,0,1,0,0,1,0,0,1], uvs: [0,0,1,0,0.5,1],
   } }];
   const bundle = api.createSceneRenderBundle(64,64,"#000000",{x:0,y:0,z:5,fov:60,near:0.1,far:100},objects,[],[],[],[],{},0,[],[],[],[],[],0,false);
-  const draws = [], draw = h.gl.drawArrays.bind(h.gl);
+  const draws: Array<FakeProgram | null> = [], draw = h.gl.drawArrays.bind(h.gl);
   h.gl.drawArrays = (...args) => { draws.push(h.gl._activeProgram); return draw(...args); };
   assert.doesNotThrow(() => h.renderer.render(bundle, { width: 64, height: 64 }));
   h.setComplete(true);
   h.raf.flush(32);
   h.setComplete(false);
   assert.doesNotThrow(() => h.renderer.render(bundle, { width: 64, height: 64 }));
-  const program = h.gl.programs.find(program => program.attached.some(shader => shader.source.includes("DetailResult detailResult = detailApply")));
+  const program = h.gl.programs.find(program => program.attached.some(shader => shader.source!.includes("DetailResult detailResult = detailApply")));
   assert.ok(program, "the detailed mesh submits its shader");
   assert.ok(!draws.includes(program), "an unfinished detail shader never draws");
   h.setComplete(true);
@@ -383,14 +419,14 @@ test("ocean locations and draws wait for parallel shader completion", t => {
   bundle.points = [];
   h.renderer.render(bundle, {width:320,height:180});
   h.setComplete(false);
-  const locations = [], draws = [];
+  const locations: string[] = [], draws: number[] = [];
   const getUniformLocation = h.gl.getUniformLocation.bind(h.gl), drawArrays = h.gl.drawArrays.bind(h.gl);
   h.gl.getUniformLocation = (program, name) => {
-    if (program.attached.some(shader => shader.source.includes("u_ocean[35]"))) locations.push(name);
+    if (program!.attached.some(shader => shader.source!.includes("u_ocean[35]"))) locations.push(name);
     return getUniformLocation(program, name);
   };
   h.gl.drawArrays = (mode, first, count) => {
-    if (h.gl._activeProgram.attached.some(shader => shader.source.includes("u_ocean[35]"))) draws.push(count);
+    if (h.gl._activeProgram!.attached.some(shader => shader.source!.includes("u_ocean[35]"))) draws.push(count);
     drawArrays(mode, first, count);
   };
   bundle.environment.ocean = {level:0,waveHeight:0.8,extent:4000};
@@ -405,7 +441,7 @@ test("ocean locations and draws wait for parallel shader completion", t => {
   assert.ok(draws[0] > 3);
 });
 
-function cssPostRendererHarness(extension) {
+function cssPostRendererHarness(extension: boolean) {
   const h = parallelRendererHarness(extension);
   const bundle = makePointsBundle({ id: "css-point", count: 1, positions: [0, 0, 0] });
   const viewport = { width: 320, height: 180 };
@@ -458,9 +494,9 @@ for (const extension of [false, true]) {
 
 // A scene mounted on a driver that links shaders in the background. Programs
 // stay pending until `complete` is set.
-async function mountWithBackgroundLinking(t: any, programLinks: (sources: string) => boolean) {
+async function mountWithBackgroundLinking(t: TestContext, programLinks: (sources: string) => boolean) {
   const driver = { complete: false };
-  const contexts: any[] = [];
+  const contexts: Array<FakeWebGLContextInstance & { getFramebufferAttachmentParameter?(): GLenum }> = [];
   const env = createContext({ disableCanvas2D: true, createWebGL2Context() {
     const gl = new FakeWebGLContext();
     contexts.push(gl);
@@ -480,23 +516,23 @@ async function mountWithBackgroundLinking(t: any, programLinks: (sources: string
       const dispatch = element.dispatchEvent.bind(element);
       element.dispatchEvent = event => {
         const result = dispatch(event);
-        if (event.bubbles && element.parentNode) element.parentNode.dispatchEvent(event);
+        if (event.bubbles && element.parentNode) (element.parentNode as FakeElement).dispatchEvent(event);
         return result;
       };
       const getContext = element.getContext.bind(element);
-      element.getContext = (...args) => {
+      element.getContext = ((...args: Parameters<typeof getContext>) => {
         const gl = getContext(...args);
         if (gl instanceof FakeWebGLContext) gl.canvas = element;
         return gl;
-      };
+      }) as FakeElement["getContext"];
     }
     return element;
   };
   const raf = installManualRAF(env.context);
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
-  let factory;
+  let factory!: (context: object) => Promise<{ dispose(): void }>;
   const register = env.context.__gosx_register_engine_factory;
-  env.context.__gosx_register_engine_factory = (name, value) => {
+  env.context.__gosx_register_engine_factory = (name: string, value: typeof factory) => {
     if (name === "GoSXScene3D") factory = value;
     register(name, value);
   };
@@ -533,12 +569,12 @@ test("a rejected asynchronous base shader recovers through the mounted legacy fa
 });
 
 // The renderer is replaced on its own context once the effect's chunk is there.
-test("an effect switched on later draws when the driver links shaders in the background", async (t: any) => {
+test("an effect switched on later draws when the driver links shaders in the background", async (t) => {
   const { env, contexts, mount, driver, frames } = await mountWithBackgroundLinking(t, () => true);
-  const gl = contexts.find((candidate: any) => candidate.programMatching("u_normalUVScale"));
+  const gl = contexts.find((candidate) => candidate.programMatching("u_normalUVScale"))!;
   driver.complete = true;
   await frames(8);
-  const draws = () => gl.ops.filter((op: any) => op[0] === "drawArrays" || op[0] === "drawElements").length;
+  const draws = () => gl.ops.filter((op) => op[0] === "drawArrays" || op[0] === "drawElements").length;
   assert.ok(draws() > 0, "the scene draws before the effect");
   driver.complete = false;
   gl.getFramebufferAttachmentParameter = () => gl.NONE;
@@ -679,9 +715,9 @@ test("constructor failure after base consume releases all warm records", async (
   h.flushScheduled();
   await pending;
   h.context.WebGL2RenderingContext = class {
-    static [Symbol.hasInstance](value) { return value === h.gl; }
+    static [Symbol.hasInstance](value: unknown) { return value === h.gl; }
   };
-  h.context.createScenePBRRenderer = targetGL => {
+  h.context.createScenePBRRenderer = (targetGL: ProgramGL) => {
     assert.ok(h.context.scenePBRTakeInitialProgram(targetGL, "base"));
     throw new Error("constructor failed after consume");
   };
@@ -738,16 +774,16 @@ test("consume rejects a stale owner before any location lookup", async () => {
 
 test("initial context options are reused and crowd warming is narrowly requested", async () => {
   const context = vm.createContext({
-    sceneNumber: (value, fallback) => Number.isFinite(Number(value)) ? Number(value) : fallback,
-    sceneBool: (value, fallback) => value == null ? fallback : Boolean(value),
-    sceneCanvasAlpha: props => Boolean(props && props.alpha),
-    prepareScenePBRInitialPrograms: async gl => ({ gl }),
+    sceneNumber: (value: unknown, fallback: number) => Number.isFinite(Number(value)) ? Number(value) : fallback,
+    sceneBool: (value: unknown, fallback: boolean) => value == null ? fallback : Boolean(value),
+    sceneCanvasAlpha: (props: { alpha?: boolean } | null) => Boolean(props && props.alpha),
+    prepareScenePBRInitialPrograms: async (gl: object) => ({ gl }),
   });
   runSource(contextSource, context);
 
   const gl = {};
-  const requests = [];
-  const canvas = { getContext(kind, options) { requests.push({ kind, options }); return gl; } };
+  const requests: Array<{ kind: string; options: WebGLContextAttributes }> = [];
+  const canvas = { getContext(kind: string, options: WebGLContextAttributes) { requests.push({ kind, options }); return gl; } };
   const prepared = await context.prepareScenePBRInitialRenderer(
     canvas,
     { alpha: true, msaaSamples: 1 },
@@ -780,25 +816,25 @@ test("mount fences private hydration state at the new async abandonment boundary
   assert.match(mountSource, /catch \(error\) \{\s*discardSceneInitialWebGLRenderer\(initialShaderPreparation\);/);
 });
 
-function submitProgram(h, label) {
+function submitProgram(h: ShaderHarness, label: string): HarnessProgram {
   const vertex = h.context.scenePBRCompileShader(h.gl, h.gl.VERTEX_SHADER, label + " vertex");
   const fragment = h.context.scenePBRCompileShader(h.gl, h.gl.FRAGMENT_SHADER, label + " fragment");
   return h.context.scenePBRLinkProgram(h.gl, vertex, fragment, label);
 }
 
-function pointsHarness(h) {
+function pointsHarness(h: ShaderHarness) {
   for (const name of ["enable", "disable", "useProgram", "uniformMatrix4fv", "uniform1f", "uniform1i",
     "uniform3f", "uniform4f", "depthMask", "depthFunc", "bindBuffer", "enableVertexAttribArray",
     "vertexAttribPointer", "disableVertexAttribArray", "vertexAttrib1f", "vertexAttrib4f", "drawArrays"]) {
-    h.gl[name] = (...args) => h.calls.push([name, ...args]);
+    h.gl[name] = (...args: unknown[]) => h.calls.push([name, ...args]);
   }
   h.gl.POINTS = 100;
   Object.assign(h.context, {
     gl: h.gl, program: {}, pointsAuthoredGLPrograms: new Map(),
-    sceneWebGLNormalizeCustomShaderSource: source => source,
-    sceneNumber: (value, fallback) => typeof value === "number" ? value : fallback,
-    sceneColorRGBA: (_value, fallback) => fallback,
-    clamp01: value => Math.max(0, Math.min(1, value)),
+    sceneWebGLNormalizeCustomShaderSource: (source: string) => source,
+    sceneNumber: (value: unknown, fallback: number) => typeof value === "number" ? value : fallback,
+    sceneColorRGBA: (_value: unknown, fallback: number[]) => fallback,
+    clamp01: (value: number) => Math.max(0, Math.min(1, value)),
     scenePointStyleCode: () => 0,
     sceneEulerMatrixInto() {}, sceneWebGLUploadPointModelMatrix() {},
     ensureStaticPointVBO: () => ({}),
@@ -867,7 +903,7 @@ test("points draw skips a late authored program until completion without queryin
   assert.equal(h.context.webglComputeParticleDrawStats.authoredDrawCalls, 1);
 });
 
-function importedBatchCapabilityHarness(h) {
+function importedBatchCapabilityHarness(h: ShaderHarness) {
   Object.assign(h.context, {
     gl: h.gl, instancedProgram: null, instancedProgramFailed: false,
     textureCache: Object.assign(new Map(), { _gosxGeneration: { disposed: false } }),
@@ -904,9 +940,9 @@ test("imported-mesh batching preserves synchronous readiness and rejects failed 
   assert.equal(renderer.supportsRigidImportedBatches, false);
 });
 
-function waterPassHarness(h, program) {
+function waterPassHarness(h: ShaderHarness, program: HarnessProgram) {
   for (const name of ["bindFramebuffer", "viewport", "disable", "useProgram", "activeTexture", "bindTexture", "bindVertexArray", "drawArrays"]) {
-    h.gl[name] = (...args) => h.calls.push([name, ...args]);
+    h.gl[name] = (...args: unknown[]) => h.calls.push([name, ...args]);
   }
   Object.assign(h.context, {
     gl: h.gl, programs: { simulation: { program, descriptor: {} } },
@@ -985,13 +1021,13 @@ test("failed links and disposed queues never draw", () => {
 
 test("custom post link failures report once after completion", () => {
   const h = shaderHarness({ scheduler: true, linkOK: false });
-  const warnings = [];
-  const records = [];
-  h.context.console = { warn: (...args) => warnings.push(args) };
+  const warnings: string[][] = [];
+  const records: string[][] = [];
+  h.context.console = { warn: (...args: string[]) => warnings.push(args) };
   const program = submitProgram(h, "custom post");
-  const failures = {};
-  const truth = { record: (...args) => records.push(args) };
-  const report = name => h.context.scenePBRReportCustomPostFailure(name, failures, truth);
+  const failures: Record<string, boolean> = {};
+  const truth = { record: (...args: string[]) => records.push(args) };
+  const report = (name: string) => h.context.scenePBRReportCustomPostFailure(name, failures, truth);
   const pass = { program };
   assert.equal(h.context.scenePBRCustomPostPassReady(h.gl, pass, "lens", report), false);
   assert.equal(records.length, 0);

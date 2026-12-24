@@ -1,11 +1,30 @@
 "use strict";
 
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+
+type Context = import("node:vm").Context;
+interface CleanupError extends Error { code?: string; path?: string; label?: string; attempts?: number }
+interface ReadinessError extends Error {
+  terminal?: boolean; classification?: string; phase?: string;
+  lastPredicate: { ready: boolean; terminal: boolean; predicates: Record<string, unknown> };
+}
+interface WarningOccurrence { message: string; caseName: string; phase: string; source: string }
+interface ClassifiedWarning { classification: { reason: string; phase: string } }
+interface ProofCase {
+  name: string; acceptedOutcome: string; fallbackKind: string; fallbackReceipt: { phase: string } | null; outcomeVerdict: { accepted: boolean };
+}
+// The proof adds the optional fields when a case fails.
+interface CaseEvidence<Failure = string> {
+  name: string; backend: string; phase: string; finishedAt?: string;
+  failure?: { phase?: string; error: Failure; lastPredicate?: unknown };
+  webgpuFailureReceipt?: { classification: string; wrappers: { colorPasses: number } };
+  diagnosticFailures?: { stage: string; error: { message: string } }[];
+}
 
 const browserProof = fs.readFileSync(
   path.join(__dirname, "testdata", "scene3d-adapter-hydrate-browser.cts"), "utf8"
@@ -15,7 +34,7 @@ function cleanupHelpers() {
   const start = browserProof.indexOf("const CLEANUP_MAX_ATTEMPTS = 10;");
   const end = browserProof.indexOf("\nconst scratch = fs.mkdtempSync", start);
   assert.ok(start >= 0 && end > start, "browser proof cleanup helpers must remain extractable");
-  const errors = [];
+  const errors: string[] = [];
   const api = vm.runInNewContext(browserProof.slice(start, end) +
     "; ({ cleanupTempTree, cleanupTempTreeOrFail, singleFlightAsync, createProofFinalizer, " +
     "FINALIZATION_CLEANUP_ENVELOPE_MS, FINALIZATION_HARD_DEADLINE_MS })", {
@@ -26,7 +45,7 @@ function cleanupHelpers() {
     Object,
     Set,
     String,
-    fail(message) { errors.push(String(message)); },
+    fail(message: unknown) { errors.push(String(message)); },
     fs,
     os,
     path,
@@ -166,8 +185,8 @@ function warningClassifier() {
   return vm.runInNewContext(source);
 }
 
-function runtimeSendFor(context) {
-  return async (method, params) => {
+function runtimeSendFor(context: Context) {
+  return async (method: string, params: { expression: string }) => {
     assert.equal(method, "Runtime.evaluate");
     return { result: { value: vm.runInContext(params.expression, context) } };
   };
@@ -202,14 +221,27 @@ function rejectedWGOutcomeHelper() {
       probe: { lost: { reason: "destroyed", message: "test loss" } },
       mount: { renderer: "webgpu", fallback: "webgpu-probe-recovered" },
     }),
-    safeErrorSnapshot: (error) => ({ message: error && error.message ? error.message : String(error) }),
+    safeErrorSnapshot: (error: Error) => ({ message: error && error.message ? error.message : String(error) }),
     String,
   };
   return vm.runInNewContext(source, context);
 }
 
+interface ProofMount {
+  attributes: Record<string, string>;
+  getAttribute(name: string): string | null;
+  __gosxScene3DState?: { objects: Map<string, { x: number }> };
+  __gosxScene3DHandle?: object;
+  __gosxScene3DWebGPUStats?: { frameSeq: number; meshObjects: number };
+}
+interface WebGPUProbe {
+  ready: boolean; adapter: object; device: unknown; error: string; warnings: string[];
+  lost: { reason: string; message: string } | null;
+  lostProbeCount: number | string | null; // a number, unless a test writes a malformed counter
+}
+
 function browserContext() {
-  const submittedWork = [];
+  const submittedWork: { resolve: () => void; reject: (error: Error) => void }[] = [];
   let onSubmittedWorkDoneCalls = 0;
   function GPUCommandEncoder() {}
   GPUCommandEncoder.prototype.beginRenderPass = function () { return { end() {} }; };
@@ -220,15 +252,15 @@ function browserContext() {
   GPUQueue.prototype.submit = function () {};
   GPUQueue.prototype.onSubmittedWorkDone = function () {
     onSubmittedWorkDoneCalls += 1;
-    return new Promise((resolve, reject) => { submittedWork.push({ resolve, reject }); });
+    return new Promise<void>((resolve, reject) => { submittedWork.push({ resolve, reject }); });
   };
-  function GPUDevice(queue) { this.queue = queue; }
-  GPUDevice.prototype.createCommandEncoder = function () { return new GPUCommandEncoder(); };
+  function GPUDevice(this: { queue: unknown }, queue: unknown) { this.queue = queue; }
+  GPUDevice.prototype.createCommandEncoder = function () { return new (GPUCommandEncoder as unknown as new () => object)(); };
   function GPUCanvasContext() {}
   GPUCanvasContext.prototype.configure = function () {};
   GPUCanvasContext.prototype.getCurrentTexture = function () { return { createView() { return {}; } }; };
 
-  const mount = {
+  const mount: ProofMount = {
     attributes: {
       "data-gosx-scene3d-renderer": "webgpu",
       "data-gosx-scene3d-mounted": "true",
@@ -238,9 +270,9 @@ function browserContext() {
       "data-gosx-scene3d-command-revision": "1",
       "data-gosx-scene3d-command-applied-revision": "1",
     },
-    getAttribute(name) { return this.attributes[name] || null; },
+    getAttribute(name: string) { return this.attributes[name] || null; },
   };
-  const context = { GPUCommandEncoder, GPURenderPassEncoder, GPUQueue, GPUDevice, GPUCanvasContext, mount };
+  const context: Context = { GPUCommandEncoder, GPURenderPassEncoder, GPUQueue, GPUDevice, GPUCanvasContext, mount };
   context.window = context;
   context.document = { getElementById() { return mount; } };
   mount.__gosxScene3DState = { objects: new Map([["1", { x: 0 }]]) };
@@ -250,7 +282,7 @@ function browserContext() {
   vm.runInContext(preloadSource(), context, { filename: "scene3d-adapter-hydrate-browser-preload.js" });
   const queue = new context.GPUQueue();
   const device = new context.GPUDevice(queue);
-  const probe = { ready: true, adapter: {}, device, error: "", lost: null, lostProbeCount: 0, warnings: [] };
+  const probe: WebGPUProbe = { ready: true, adapter: {}, device, error: "", lost: null, lostProbeCount: 0, warnings: [] };
   const diagnostics = { renderer: "webgpu", ready: true, deviceLost: false };
   context.__gosx_scene3d_webgpu_probe = () => probe;
   context.__gosx_scene3d_webgpu_diagnostics = () => diagnostics;
@@ -269,7 +301,7 @@ function browserContext() {
       assert.ok(entry, "expected pending submitted-work fence");
       entry.resolve();
     },
-    rejectSubmittedWork(error) {
+    rejectSubmittedWork(error: Error) {
       const entry = submittedWork.shift();
       assert.ok(entry, "expected pending submitted-work fence");
       entry.reject(error);
@@ -297,7 +329,7 @@ function outcomeState(overrides = {}) {
   }, overrides);
 }
 
-function classifyOutcome(snapshot) {
+function classifyOutcome(snapshot?: object) {
   return outcomeClassifier()(Object.assign({
     nativeCaps: { webgl2: true, webgpu: true },
     acceptedOutcome: "native-webgpu",
@@ -327,7 +359,7 @@ function visibleMetrics(overrides = {}) {
   }, overrides);
 }
 
-function canvasIdentity(engine, overrides = {}) {
+function canvasIdentity(engine: string, overrides = {}) {
   return Object.assign({
     sameMount: true,
     sameState: true,
@@ -383,18 +415,18 @@ function canvasTransitionEvidence(overrides = {}) {
   }, overrides);
 }
 
-function cleanupTarget(prefix, suffix = "fixture") {
+function cleanupTarget(prefix: string, suffix = "fixture") {
   return path.join(os.tmpdir(), prefix + suffix);
 }
 
-function cleanupError(code, target) {
-  const error = new Error(code + " removing " + target);
+function cleanupError(code: string, target: string) {
+  const error: CleanupError = new Error(code + " removing " + target);
   error.code = code;
   error.path = target;
   return error;
 }
 
-async function cleanupAbsent(target) {
+async function cleanupAbsent(target: string) {
   throw cleanupError("ENOENT", target);
 }
 
@@ -491,7 +523,7 @@ test("adapter proof cleanup rejects unsafe, wrong-prefix, nontransient, and exha
       lstat: async () => ({}),
       delay: async () => { persistentDelays += 1; },
     }),
-    (error) => {
+    (error: CleanupError) => {
       assert.equal(error.label, "profile");
       assert.equal(error.code, "ENOTEMPTY");
       assert.equal(error.path, path.resolve(profileTarget));
@@ -514,7 +546,7 @@ test("adapter proof cleanup rejects unsafe, wrong-prefix, nontransient, and exha
         lstat: async () => ({}),
         delay: async () => { delays += 1; },
       }),
-      (error) => error.code === code && error.attempts === 1 && error.label === "profile"
+      (error: CleanupError) => error.code === code && error.attempts === 1 && error.label === "profile"
     );
     assert.equal(calls, 1, code);
     assert.equal(delays, 0, code);
@@ -531,9 +563,9 @@ test("adapter proof cleanup rejects unsafe, wrong-prefix, nontransient, and exha
       now: () => clock,
       remove: async () => { timedCalls += 1; throw cleanupError("EBUSY", profileTarget); },
       lstat: async () => ({}),
-      delay: async (delayMS) => { clock += delayMS; },
+      delay: async (delayMS: number) => { clock += delayMS; },
     }),
-    (error) => error.code === "EBUSY" && error.attempts === 3
+    (error: CleanupError) => error.code === "EBUSY" && error.attempts === 3
   );
   assert.equal(clock, 15, "retry delay must stop at the explicit deadline");
   assert.equal(timedCalls, 3, "deadline must stop before the ten-attempt ceiling");
@@ -548,7 +580,7 @@ test("adapter proof cleanup rejects unsafe, wrong-prefix, nontransient, and exha
         throw cleanupError("EACCES", profileTarget);
       },
     }),
-    (error) => error.code === "EACCES" && error.attempts === 1 && error.label === "profile"
+    (error: CleanupError) => error.code === "EACCES" && error.attempts === 1 && error.label === "profile"
   );
   assert.equal(inaccessibleStats, 1, "lstat EACCES must be fatal rather than mistaken for absence");
 
@@ -603,7 +635,7 @@ test("adapter proof cleanup rejects unsafe, wrong-prefix, nontransient, and exha
         remove: async () => { calls += 1; },
         lstat: cleanupAbsent,
       }),
-      (error) => {
+      (error: CleanupError) => {
         assert.equal(error.label, "profile", entry.name);
         assert.equal(error.code, entry.code, entry.name);
         assert.equal(error.path, path.resolve(entry.target), entry.name);
@@ -617,16 +649,16 @@ test("adapter proof cleanup rejects unsafe, wrong-prefix, nontransient, and exha
 
 test("adapter proof cleanup and finalization are single-flight and report only after cleanup", async () => {
   const helpers = cleanupHelpers();
-  let releaseChromeWait;
+  let releaseChromeWait!: () => void;
   let cleanupCalls = 0;
   let profileRemoves = 0;
-  const events = [];
+  const events: string[] = [];
   const profileTarget = cleanupTarget("gosx-adapter-chrome-", "watchdog-profile");
   const scratchTarget = cleanupTarget("gosx-adapter-hydrate-", "watchdog-scratch");
   const cleanup = helpers.singleFlightAsync(async () => {
     cleanupCalls += 1;
     events.push("cleanup-start");
-    await new Promise((resolve) => { releaseChromeWait = resolve; });
+    await new Promise<void>((resolve) => { releaseChromeWait = resolve; });
     await helpers.cleanupTempTree("profile", profileTarget, "gosx-adapter-chrome-", {
       maxAttempts: 2,
       retryDelayMS: 0,
@@ -649,25 +681,25 @@ test("adapter proof cleanup and finalization are single-flight and report only a
   const cleanupSecond = cleanup();
   assert.strictEqual(cleanupFirst, cleanupSecond, "concurrent cleanup callers must share one promise");
 
-  let deadlineCallback = null;
+  let deadlineCallback: (() => void) | null = null;
   let deadlineMS = 0;
-  const reports = [];
-  const exits = [];
+  const reports: { extra: { fatal?: string }; errors: string[] }[] = [];
+  const exits: number[] = [];
   const finalize = helpers.createProofFinalizer({
     cleanup,
-    fail(message) { helpers.errors.push(String(message)); },
-    writeReport(extra) {
+    fail(message: unknown) { helpers.errors.push(String(message)); },
+    writeReport(extra: { fatal?: string }) {
       events.push("report");
       reports.push({ extra, errors: [...helpers.errors] });
     },
     exitCode() { return helpers.errors.length ? 1 : 0; },
-    setTimer(callback, delayMS) {
+    setTimer(callback: () => void, delayMS: number) {
       deadlineCallback = callback;
       deadlineMS = delayMS;
       return { callback };
     },
     clearTimer() { events.push("deadline-clear"); },
-    exit(code) { events.push("exit"); exits.push(code); },
+    exit(code: number) { events.push("exit"); exits.push(code); },
   });
   const watchdogFinalization = finalize({ fatal: "overall watchdog" });
   const mainFinalization = finalize({});
@@ -707,31 +739,31 @@ test("adapter proof cleanup and finalization are single-flight and report only a
 
 test("adapter proof hard finalization deadline records failure before its sole exit", async () => {
   const helpers = cleanupHelpers();
-  let releaseCleanup;
-  const events = [];
-  let deadlineCallback = null;
+  let releaseCleanup!: () => void;
+  const events: [name: string, detail?: string | number | { fatal?: string }][] = [];
+  let deadlineCallback = null as (() => void) | null; // the finalizer sets it through setTimer
   const finalize = helpers.createProofFinalizer({
-    cleanup: helpers.singleFlightAsync(() => new Promise((resolve) => { releaseCleanup = resolve; })),
-    fail(message) { events.push(["fail", String(message)]); },
-    writeReport(extra) { events.push(["report", extra]); },
+    cleanup: helpers.singleFlightAsync(() => new Promise<void>((resolve) => { releaseCleanup = resolve; })),
+    fail(message: unknown) { events.push(["fail", String(message)]); },
+    writeReport(extra: { fatal?: string }) { events.push(["report", extra]); },
     exitCode() { return 0; },
-    setTimer(callback, delayMS) {
+    setTimer(callback: () => void, delayMS: number) {
       assert.equal(delayMS, helpers.FINALIZATION_HARD_DEADLINE_MS);
       deadlineCallback = callback;
       return callback;
     },
     clearTimer() { events.push(["deadline-clear"]); },
-    exit(code) { events.push(["exit", code]); },
+    exit(code: number) { events.push(["exit", code]); },
   });
   const first = finalize({ fatal: "overall watchdog" });
   assert.strictEqual(first, finalize({}), "deadline path must retain finalization idempotence");
   await Promise.resolve();
   assert.equal(events.length, 0);
 
-  deadlineCallback();
-  assert.match(events[0][1], /cleanup\/finalization deadline exceeded 15000ms/);
+  deadlineCallback!();
+  assert.match(events[0][1] as string, /cleanup\/finalization deadline exceeded 15000ms/);
   assert.equal(events[1][0], "report");
-  assert.equal(events[1][1].fatal, "cleanup/finalization deadline");
+  assert.equal((events[1][1] as { fatal?: string }).fatal, "cleanup/finalization deadline");
   assert.deepEqual(events[2], ["exit", 1]);
   releaseCleanup();
   await first;
@@ -777,7 +809,7 @@ test("adapter proof cleanup errors stay fatal while exact run WG warnings pass o
   classified = classifier.classifyWarningsForReport();
   assert.equal(classified.allowed.length, 0);
   assert.equal(classified.unexpected.length, 5);
-  assert.ok(classified.unexpected.every((entry) =>
+  assert.ok(classified.unexpected.every((entry: ClassifiedWarning) =>
     entry.classification.reason === "warning-outcome-mismatch"));
   assert.match(browserProof, /await cleanupTempTreeOrFail\('profile', profile, 'gosx-adapter-chrome-'\)/);
   assert.match(browserProof, /await cleanupTempTreeOrFail\('WASM scratch', scratch, 'gosx-adapter-hydrate-'\)/);
@@ -839,7 +871,7 @@ test("WebGPU browser-proof readiness rejects depth-only and pre-command color su
   fixture.resolveSubmittedWork();
   await baselineFence;
   const postCommandBaseline = fixture.context.__adapterWGColorPasses;
-  fixture.mount.__gosxScene3DState.objects.get("1").x = 1.25;
+  fixture.mount.__gosxScene3DState!.objects.get("1")!.x = 1.25;
 
   const completedPostCommandBaseline = fixture.context.__adapterWGCompletedColorPasses;
   const staleColor = vm.runInContext(
@@ -864,7 +896,7 @@ test("WebGPU browser-proof readiness rejects depth-only and pre-command color su
   assert.equal(postCommandReady.colorPasses, postCommandBaseline + 1);
   assert.equal(postCommandReady.objectX, 1.25);
 
-  fixture.mount.__gosxScene3DState.objects.get("1").x = 0;
+  fixture.mount.__gosxScene3DState!.objects.get("1")!.x = 0;
   const staleState = vm.runInContext(
     buildExpression(c, postCommandBaseline, completedPostCommandBaseline, 1.25, true), fixture.context
   );
@@ -1227,10 +1259,10 @@ test("adapter proof warning classifier allows only the exact GL ReadPixels captu
   ]);
   const classified = classifier.classifyWarningsForReport();
   assert.equal(classified.allowed.length, 3);
-  assert.ok(classified.allowed.every((entry) =>
+  assert.ok(classified.allowed.every((entry: ClassifiedWarning) =>
     entry.classification.reason === "accepted-gl-capture-readpixels-warning"));
   assert.deepEqual(
-    Array.from(classified.unexpected, (entry) => entry.classification.reason),
+    Array.from(classified.unexpected, (entry: ClassifiedWarning) => entry.classification.reason),
     [
       "capture-driver-warning-case-mismatch",
       "capture-driver-warning-phase-mismatch",
@@ -1255,10 +1287,10 @@ test("adapter proof owns each exact capability-probe browser notice once and rej
   let classified = classifier.classifyWarningsForReport();
   assert.equal(classified.allowed.length, 2);
   assert.equal(classified.unexpected.length, 0);
-  assert.ok(classified.allowed.every((entry) =>
+  assert.ok(classified.allowed.every((entry: ClassifiedWarning) =>
     entry.classification.reason === "accepted-capability-probe-browser-notice"));
 
-  const classifyOne = (occurrence, errors = []) => {
+  const classifyOne = (occurrence: WarningOccurrence, errors: string[] = []) => {
     classifier.setErrors(errors);
     classifier.setWarningOccurrences([occurrence]);
     const result = classifier.classifyWarningsForReport();
@@ -1297,7 +1329,7 @@ test("adapter proof owns each exact capability-probe browser notice once and rej
   classified = classifier.classifyWarningsForReport();
   assert.equal(classified.allowed.length, 0);
   assert.equal(classified.unexpected.length, 2);
-  assert.ok(classified.unexpected.every((entry) =>
+  assert.ok(classified.unexpected.every((entry: ClassifiedWarning) =>
     entry.classification.reason === "capability-probe-warning-duplicate"));
   assert.match(browserProof, /currentCaseName = 'caps';\n  currentCasePhase = 'capability-probe';/);
 });
@@ -1349,7 +1381,7 @@ test("adapter proof warning classifier allows exact WG device-loss warnings only
   assert.equal(classified.allowed.length, 5);
   assert.equal(classified.unexpected.length, 0);
   assert.deepEqual(
-    Array.from(classified.allowed, (entry) => entry.classification.reason),
+    Array.from(classified.allowed, (entry: ClassifiedWarning) => entry.classification.reason),
     [
       "accepted-typed-fallback-device-loss-console-warning",
       "accepted-typed-fallback-device-loss-console-warning",
@@ -1359,7 +1391,7 @@ test("adapter proof warning classifier allows exact WG device-loss warnings only
     ],
   );
   assert.deepEqual(
-    Array.from(classified.allowed, (entry) => entry.classification.phase),
+    Array.from(classified.allowed, (entry: ClassifiedWarning) => entry.classification.phase),
     ["stale-generation-release", "stale-generation-release", receiptPhase,
       "stale-generation-release", receiptPhase],
   );
@@ -1391,7 +1423,7 @@ test("adapter proof accepts run 33458217937 exact nine-warning artifact timeline
   assert.equal(classified.total, 9);
   assert.equal(classified.allowed.length, 9);
   assert.equal(classified.unexpected.length, 0);
-  const reasons = Array.from(classified.allowed, (entry) => entry.classification.reason);
+  const reasons = Array.from(classified.allowed, (entry: ClassifiedWarning) => entry.classification.reason);
   assert.equal(reasons.filter((reason) => reason === "accepted-gl-capture-readpixels-warning").length, 4);
   assert.equal(reasons.filter((reason) => reason ===
     "accepted-typed-fallback-device-loss-console-warning").length, 2);
@@ -1428,7 +1460,7 @@ test("adapter proof accepts run 33456783138 exact nine-warning artifact timeline
   assert.equal(classified.allowed.length, 9);
   assert.equal(classified.unexpected.length, 0);
   assert.deepEqual(
-    Array.from(classified.allowed, (entry) => entry.classification.reason),
+    Array.from(classified.allowed, (entry: ClassifiedWarning) => entry.classification.reason),
     [
       "accepted-gl-capture-readpixels-warning",
       "accepted-gl-capture-readpixels-warning",
@@ -1455,7 +1487,7 @@ test("adapter proof warning classifier rejects wrong WG device-loss ownership an
   };
   const consoleWarning = "console.warning: [gosx] WebGPU probe device lost: Device was destroyed.";
   const browserNotice = "browser log warning: A valid external Instance reference no longer exists.";
-  const classifyOne = (occurrence, cases = [accepted], errors = []) => {
+  const classifyOne = (occurrence: WarningOccurrence, cases: ProofCase[] = [accepted], errors: string[] = []) => {
     classifier.setErrors(errors);
     classifier.setCases(cases);
     classifier.setWarningOccurrences([occurrence]);
@@ -1595,7 +1627,7 @@ test("WebGPU browser-proof readiness exits promptly on device-loss fallback befo
   await assert.rejects(
     poll(runtimeSendFor(stillWebGPUFixture.context), buildExpression(c, 0, 0, undefined, false),
       "wg first frame submitted scene color frame", 500),
-    (caught) => {
+    (caught: ReadinessError) => {
       assert.equal(caught.terminal, true);
       assert.equal(caught.classification, "device-lost-after-color-pass");
       assert.equal(caught.lastPredicate.ready, false);
@@ -1620,7 +1652,7 @@ test("WebGPU browser-proof readiness exits promptly on device-loss fallback befo
   await assert.rejects(
     poll(runtimeSendFor(fixture.context), buildExpression(c, 0, 0, undefined, false),
       "wg first frame submitted scene color frame", 500),
-    (caught) => {
+    (caught: ReadinessError) => {
       assert.equal(caught.terminal, true);
       assert.equal(caught.classification, "device-lost-after-color-pass");
       assert.equal(caught.phase, "wg first frame submitted scene color frame");
@@ -1649,7 +1681,7 @@ test("WebGPU browser-proof readiness exits promptly on device-loss fallback befo
   await assert.rejects(
     slowPoll.poll(runtimeSendFor(slowFixture.context), buildExpression(c, 0, 0, undefined, false),
       "wg slow nonterminal readiness", 5),
-    (caught) => {
+    (caught: ReadinessError) => {
       assert.match(caught.message, /^timeout waiting for wg slow nonterminal readiness/);
       assert.equal(caught.terminal, undefined);
       assert.equal(caught.lastPredicate.terminal, false);
@@ -1764,7 +1796,7 @@ test("WebGPU browser-proof failure receipt survives a timeout and classifies obs
 
   const rejectedFence = vm.runInContext(buildFence(c, "first frame"), fixture.context);
   fixture.rejectSubmittedWork(new Error("adversarial queue rejection"));
-  await assert.rejects(rejectedFence, (caught) => caught.message === "adversarial queue rejection");
+  await assert.rejects(rejectedFence, (caught: Error) => caught.message === "adversarial queue rejection");
   const rejected = vm.runInContext(buildReceipt(c, "webgpu-first-presentation-readiness"), fixture.context);
   assert.equal(rejected.classification, "queue-completion-rejected");
   assert.equal(rejected.wrappers.failedSubmits, 1);
@@ -1790,13 +1822,13 @@ test("WebGPU browser-proof failure receipt survives a timeout and classifies obs
 
 test("WebGPU browser-proof case retention serializes a throwing active case and rethrows it", async () => {
   const { retainCaseEvidence: retain, boundedValue, safeErrorSnapshot } = caseEvidenceRetainer();
-  const sink = [];
-  const evidence = { name: "wg", backend: "webgpu", phase: "first-capture" };
+  const sink: CaseEvidence[] = [];
+  const evidence: CaseEvidence = { name: "wg", backend: "webgpu", phase: "first-capture" };
   const original = new Error("adversarial capture timeout");
-  let receiptError = null;
+  let receiptError: Error | null = null;
 
   await assert.rejects(
-    retain(sink, evidence, async () => { throw original; }, async (error) => {
+    retain(sink, evidence, async () => { throw original; }, async (error: Error) => {
       receiptError = error;
       evidence.failure = { phase: evidence.phase, error: error.message };
       evidence.webgpuFailureReceipt = { classification: "no-scene-color-pass", wrappers: { colorPasses: 0 } };
@@ -1806,32 +1838,32 @@ test("WebGPU browser-proof case retention serializes a throwing active case and 
   assert.equal(receiptError, original, "the exact original failure is offered to receipt collection");
   assert.equal(sink.length, 1, "the active case is retained even when capture/readiness throws");
   assert.equal(sink[0], evidence);
-  assert.equal(sink[0].failure.error, "adversarial capture timeout");
-  assert.equal(sink[0].webgpuFailureReceipt.classification, "no-scene-color-pass");
-  assert.match(sink[0].finishedAt, /^\d{4}-\d\d-\d\dT/);
+  assert.equal(sink[0].failure!.error, "adversarial capture timeout");
+  assert.equal(sink[0].webgpuFailureReceipt!.classification, "no-scene-color-pass");
+  assert.match(sink[0].finishedAt!, /^\d{4}-\d\d-\d\dT/);
 
-  const callbackSink = [];
-  const callbackEvidence = { name: "wg", backend: "webgpu", phase: "first-capture" };
+  const callbackSink: CaseEvidence[] = [];
+  const callbackEvidence: CaseEvidence = { name: "wg", backend: "webgpu", phase: "first-capture" };
   const callbackFailure = new Error("adversarial receipt failure");
   await assert.rejects(
     retain(callbackSink, callbackEvidence, async () => { throw original; }, async () => { throw callbackFailure; }),
     (caught) => caught === original
   );
   assert.equal(callbackSink.length, 1, "callback failure must not discard the active case");
-  assert.equal(callbackEvidence.diagnosticFailures[0].stage, "case-failure-receipt");
-  assert.equal(callbackEvidence.diagnosticFailures[0].error.message, "adversarial receipt failure");
+  assert.equal(callbackEvidence.diagnosticFailures![0].stage, "case-failure-receipt");
+  assert.equal(callbackEvidence.diagnosticFailures![0].error.message, "adversarial receipt failure");
 
-  const rejectingSink = [];
-  const rejectingEvidence = { name: "wg", backend: "webgpu", phase: "first-capture" };
+  const rejectingSink: CaseEvidence[] = [];
+  const rejectingEvidence: CaseEvidence = { name: "wg", backend: "webgpu", phase: "first-capture" };
   await assert.rejects(
     retain(rejectingSink, rejectingEvidence, async () => { throw original; }, () => Promise.reject(callbackFailure)),
     (caught) => caught === original
   );
   assert.equal(rejectingSink.length, 1, "rejected receipt must not discard the active case");
-  assert.equal(rejectingEvidence.diagnosticFailures[0].stage, "case-failure-receipt");
+  assert.equal(rejectingEvidence.diagnosticFailures![0].stage, "case-failure-receipt");
 
-  const timeoutSink = [];
-  const timeoutEvidence = { name: "wg", backend: "webgpu", phase: "first-capture" };
+  const timeoutSink: CaseEvidence[] = [];
+  const timeoutEvidence: CaseEvidence = { name: "wg", backend: "webgpu", phase: "first-capture" };
   const timeoutStartedAt = Date.now();
   await assert.rejects(
     retain(timeoutSink, timeoutEvidence, async () => { throw original; }, () => new Promise(() => {})),
@@ -1839,7 +1871,7 @@ test("WebGPU browser-proof case retention serializes a throwing active case and 
   );
   assert.ok(Date.now() - timeoutStartedAt < 500, "diagnostic callback timeout must not hang the proof failure path");
   assert.equal(timeoutSink.length, 1);
-  assert.equal(timeoutEvidence.diagnosticFailures[0].stage, "case-failure-receipt-timeout");
+  assert.equal(timeoutEvidence.diagnosticFailures![0].stage, "case-failure-receipt-timeout");
 
   let hostileReads = 0;
   const hostile = {};
@@ -1852,14 +1884,14 @@ test("WebGPU browser-proof case retention serializes a throwing active case and 
   assert.equal(hostileSnapshot.name, undefined);
   assert.equal(hostileSnapshot.message, undefined);
   assert.equal(hostileSnapshot.stack, undefined);
-  const cyclic = { value: 1 };
+  const cyclic: { value: number; self?: object } = { value: 1 };
   cyclic.self = cyclic;
   assert.equal(boundedValue(cyclic).self, "[cycle]", "bounded diagnostic data must survive cycles");
 
-  const hostileSink = [];
-  const hostileEvidence = { name: "wg", backend: "webgpu", phase: "first-capture" };
+  const hostileSink: CaseEvidence<{ kind: string }>[] = [];
+  const hostileEvidence: CaseEvidence<{ kind: string }> = { name: "wg", backend: "webgpu", phase: "first-capture" };
   await assert.rejects(
-    retain(hostileSink, hostileEvidence, async () => { throw hostile; }, async (caught) => {
+    retain(hostileSink, hostileEvidence, async () => { throw hostile; }, async (caught: unknown) => {
       hostileEvidence.failure = { error: safeErrorSnapshot(caught), lastPredicate: boundedValue(undefined) };
       throw callbackFailure;
     }),
@@ -1867,14 +1899,14 @@ test("WebGPU browser-proof case retention serializes a throwing active case and 
   );
   assert.equal(hostileReads, 0, "retention must rethrow a hostile error-like object without reading its getters");
   assert.equal(hostileSink.length, 1);
-  assert.equal(hostileEvidence.failure.error.kind, "object");
+  assert.equal(hostileEvidence.failure!.error.kind, "object");
 
-  const appendEvidence = { name: "wg", backend: "webgpu", phase: "first-capture" };
+  const appendEvidence: CaseEvidence = { name: "wg", backend: "webgpu", phase: "first-capture" };
   await assert.rejects(
     retain({ push() { throw callbackFailure; } }, appendEvidence, async () => { throw original; }, async () => {}),
     (caught) => caught === original
   );
-  assert.equal(appendEvidence.diagnosticFailures[0].stage, "case-evidence-append",
+  assert.equal(appendEvidence.diagnosticFailures![0].stage, "case-evidence-append",
     "receipt serialization/append failures must remain non-authoritative");
 });
 

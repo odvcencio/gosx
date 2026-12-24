@@ -13,22 +13,51 @@ const backend = {prefix: 'test_', maxFrames: 64, channels: 1, commandBytes: 16,
 // One tick is one beat is one bar, so at 120000 milli-BPM and 1 kHz a bar is 500 samples.
 const transport = {play: 1, stop: 2, seek: 3, target: 255, ticksPerBeat: 1, ticksPerBar: 1,
   seekBarOffset: 4, seekTickOffset: 8, boundaryTickOffset: 8, quantizedOpcodes: [9]};
-const command = op => { const bytes = new Uint8Array(16); bytes[0] = op; return bytes; };
+const command = (op: number) => { const bytes = new Uint8Array(16); bytes[0] = op; return bytes; };
 
-async function fixture({b = backend, rate = 1000, tempo = 120000, capabilities = 0, grow = false, required = 0, failRender = false, poll = false} = {}) {
-  const messages = [], reactors = [];
-  let Processor, closed = false;
-  const port = {
+type AudioBackend = typeof backend & {opcodeCapabilities?: {opcode: number; mask: number}[]; transport?: typeof transport};
+/** What the page sends to the processor, and what the processor posts back. */
+type PageMessage =
+  | {t: 'close'}
+  | {t: 'b'; bytes: ArrayBuffer}
+  | {t: 'c'; bytes: Uint8Array}
+  | {t: 'i'; i: ArrayBuffer; info: {tempoMilli: number; requiredCapabilities: number}; r: string}
+  | {t: 'q'; l: number};
+type ProcessorMessage =
+  | {t: 'r' | 't' | 'k'}
+  | {t: 'm'; bytes: ArrayBuffer; n: number; f: number}
+  | {t: 'f'; a: number}
+  | {t: 'e' | 'x'; e: string}
+  | {t: 's'; p: boolean}
+  | {t: 'q'; f: number};
+/** The exports of the scripted engine, with the counters that the tests read. */
+interface FakeReactor {
+  [name: string]: unknown;
+  memory: WebAssembly.Memory; messages?: number; test_msg_fault?: unknown;
+  frames: number[]; ring: number[][]; drains: number; faulted: number; polls: number;
+}
+interface FixtureOptions {
+  b?: AudioBackend; rate?: number; tempo?: number; capabilities?: number; grow?: boolean; required?: number;
+  failRender?: boolean; poll?: unknown;
+}
+
+async function fixture({b = backend, rate = 1000, tempo = 120000, capabilities = 0, grow = false, required = 0, failRender = false, poll = false}: FixtureOptions = {}) {
+  const messages: ProcessorMessage[] = [], reactors: {x: FakeReactor; calls: Uint8Array[]}[] = [];
+  let Processor!: new (options: {processorOptions: object}) => {process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean}, closed = false;
+  const port: {
+    onmessage: ((event: {data: PageMessage}) => void) | null;
+    postMessage(message: ProcessorMessage, transfer?: ArrayBuffer[]): void; close(): void;
+  } = {
     onmessage: null,
-    postMessage(message, transfer = []) { messages.push(structuredClone(message, {transfer})); },
+    postMessage(message: ProcessorMessage, transfer: ArrayBuffer[] = []) { messages.push(structuredClone(message, {transfer})); },
     close() { closed = true; },
   };
   const wasm = {Memory: WebAssembly.Memory, instantiate: async () => {
-    const memory = new WebAssembly.Memory({initial: 1}), calls = [];
+    const memory = new WebAssembly.Memory({initial: 1}), calls: Uint8Array[] = [];
     let level = .25, once = false;
-    const x = {
+    const x: FakeReactor = {
       memory, _initialize() {}, test_capabilities() { return capabilities; },
-      test_init(r, frames, channels) { assert.equal(frames, b.maxFrames); assert.equal(channels, 1); return 0; },
+      test_init(r: number, frames: number, channels: number) { assert.equal(frames, b.maxFrames); assert.equal(channels, 1); return 0; },
       test_project_alloc() { return 2048; },
       test_out_ptr() { return 4096; }, test_cmd_ptr() { return 1024; }, test_cmd_cap() { return 8; },
       test_msg_ptr() { return 3072; },
@@ -38,11 +67,11 @@ async function fixture({b = backend, rate = 1000, tempo = 120000, capabilities =
         x.drains++;
         if (!x.ring.length) { const n = x.messages || 0; x.messages = 0; return n; }
         const n = Math.min(x.ring.length, b.messageCapacity);
-        for (let i = 0; i < n; i++) new Uint8Array(memory.buffer, 3072 + i * b.messageBytes, b.messageBytes).set(x.ring.shift());
+        for (let i = 0; i < n; i++) new Uint8Array(memory.buffer, 3072 + i * b.messageBytes, b.messageBytes).set(x.ring.shift()!);
         return n;
       },
-      test_cmd_commit(n) { calls.push(new Uint8Array(memory.buffer, 1024, n * b.commandBytes).slice()); return 0; },
-      test_render(n) {
+      test_cmd_commit(n: number) { calls.push(new Uint8Array(memory.buffer, 1024, n * b.commandBytes).slice()); return 0; },
+      test_render(n: number) {
         if (failRender) throw new Error('render failed');
         if (grow && !once) { memory.grow(1); once = true; }
         const imageLevel = new Uint8Array(memory.buffer)[2048];
@@ -58,13 +87,13 @@ async function fixture({b = backend, rate = 1000, tempo = 120000, capabilities =
   }};
   const context = {sampleRate: rate, performance, WebAssembly: wasm, Uint8Array, Uint32Array, Float32Array,
     ArrayBuffer, DataView, Date, Math, Number, Error, Promise, String,
-    AudioWorkletProcessor: class {constructor() {this.port = port;}},
-    registerProcessor(name, cls) {assert.equal(name, 'gosx-wasm-audio'); Processor = cls;}};
+    AudioWorkletProcessor: class {declare port: object; constructor() {this.port = port;}},
+    registerProcessor(name: string, cls: typeof Processor) {assert.equal(name, 'gosx-wasm-audio'); Processor = cls;}};
   vm.runInNewContext(source, context);
   const p = new Processor({processorOptions: {m: {}, backend: b, info: {tempoMilli: tempo, requiredCapabilities: required}}});
   for (let i = 0; i < 10 && !messages.some(m => m.t === 'r' || m.t === 'e'); i++) await tick();
-  const send = data => port.onmessage?.({data});
-  const render = frames => {const output = new Float32Array(frames); const alive = p.process([], [[output]]); return {output, alive};};
+  const send = (data: PageMessage) => port.onmessage?.({data});
+  const render = (frames: number) => {const output = new Float32Array(frames); const alive = p.process([], [[output]]); return {output, alive};};
   return {p, port, messages, reactors, send, render, isClosed: () => closed};
 }
 
@@ -74,18 +103,18 @@ async function fixture({b = backend, rate = 1000, tempo = 120000, capabilities =
 // with an overflow fault (code 11), and a faulted engine emits nothing more.
 // page() decodes each batch into `seen` and gives the buffer back unless release is false, as a stalled
 // main thread would. drain() is one drain: eight callbacks. It returns the last block rendered.
-async function pager(options) {
-  const f = await fixture(options), x = f.reactors[0].x, seen = [], held = [];
+async function pager(options?: FixtureOptions & {ring?: number}) {
+  const f = await fixture(options), x = f.reactors[0].x, seen: (number | string)[] = [], held: ArrayBuffer[] = [];
   let sent = 0, read = 0;
   return {f, x, seen,
-    emit(count) {
+    emit(count: number) {
       for (let i = 0; i < count && !x.faulted; i++) {
         if (options?.ring && x.ring.length >= options.ring) this.fault(11);
         else x.ring.push([1, sent & 255, sent >> 8, 0]), sent++;
       }
     },
-    fault(code) { x.ring.push([7, 0, code & 255, code >> 8]); x.faulted = 0x10000 | code; },
-    drain() { let out; for (let i = 0; i < 8; i++) out = f.render(128).output; return out; },
+    fault(code: number) { x.ring.push([7, 0, code & 255, code >> 8]); x.faulted = 0x10000 | code; },
+    drain() { let out!: Float32Array; for (let i = 0; i < 8; i++) out = f.render(128).output; return out; },
     page(release = true) {
       for (;;) {
         for (; read < f.messages.length; read++) {
@@ -99,7 +128,7 @@ async function pager(options) {
           held.push(m.bytes);
         }
         if (!release || !held.length) return;
-        f.send({t: 'b', bytes: held.shift()});
+        f.send({t: 'b', bytes: held.shift()!});
       }
     },
   };
@@ -139,7 +168,7 @@ test('messages transfer and return while faults remain observable under backpres
   const x = f.reactors[0].x;
   new Uint8Array(x.memory.buffer, 3072, 4).set([1, 2, 3, 4]); x.messages = 1;
   for (let i = 0; i < 8; i++) f.render(128);
-  const message = f.messages.find(m => m.t === 'm');
+  const message = f.messages.find(m => m.t === 'm')!;
   assert.equal(message.n, 4);
   assert.deepEqual([...new Uint8Array(message.bytes).slice(0, 4)], [1, 2, 3, 4]);
   new Uint8Array(x.memory.buffer, 3072, 4).set([7, 0, 9, 0]); x.messages = 1;
@@ -355,7 +384,7 @@ test('image replacement waits for a musical boundary and crossfades without a ga
 // 120000 milli-BPM is 500 samples, so the swap falls in the fourth callback and the crossfade ends before
 // the eighth callback's drain point; 58823 milli-BPM makes the bar 1021 samples, so the swap is 3 samples
 // before the end of the eighth callback and that drain point falls inside the crossfade.
-for (const [name, tempo, drains] of [['no drain point falls inside the crossfade', 120000, 0], ['a drain point falls inside the crossfade', 58823, 1]]) {
+for (const [name, tempo, drains] of [['no drain point falls inside the crossfade', 120000, 0], ['a drain point falls inside the crossfade', 58823, 1]] as const) {
   test(`an image replacement discards what its retired reactor still has queued: ${name}`, async () => {
     const p = await pager({b: {...backend, transport}, tempo});
     p.f.send({t: 'c', bytes: command(1)});
@@ -389,9 +418,9 @@ test('message batches and timing replies report the engine position in frames', 
   new Uint8Array(x.memory.buffer, 3072, 4).set([1, 2, 3, 4]); x.messages = 1;
   for (let i = 0; i < 8; i++) f.render(128);
   // The batch is posted at the eighth quantum, after 8 * 128 frames have rendered.
-  assert.equal(f.messages.find(m => m.t === 'm').f, 8 * 128);
+  assert.equal(f.messages.find(m => m.t === 'm')!.f, 8 * 128);
   f.send({t: 'q', l: 0});
-  assert.equal(f.messages.find(m => m.t === 'q').f, 8 * 128);
+  assert.equal(f.messages.find(m => m.t === 'q')!.f, 8 * 128);
 });
 
 test('transport batches apply in record order: the last command wins', async () => {

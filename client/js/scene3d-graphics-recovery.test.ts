@@ -5,14 +5,15 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const H = require("./runtime-test-harness.ts");
+type FakeEvent = import("./runtime-test-harness.ts").FakeEvent;
 
 function recoveryAPI() {
   return H.createAdaptiveQualityHarness().api;
 }
 
 function recordingMount() {
-  const events = [];
-  return { events, dispatchEvent(event) { events.push({ type: event.type, ...event.detail }); return true; } };
+  const events: FakeEvent[] = [];
+  return { events, dispatchEvent(event: FakeEvent) { events.push({ type: event.type, ...event.detail }); return true; } };
 }
 
 test("a WebGPU device loss may return to WebGPU twice per five minutes", () => {
@@ -64,8 +65,8 @@ test("a mounted scene reports WebGL context loss and restore on the mount", asyn
       props: { width: 320, height: 200, autoRotate: false,
         scene: { objects: [{ kind: "box", width: 1, height: 1, depth: 1, color: "#8de1ff" }] } } }] },
   });
-  const resets = [];
-  mount.addEventListener("gosx:scene3d:graphics-reset", (event) => resets.push(event.detail));
+  const resets: Record<string, unknown>[] = [];
+  mount.addEventListener("gosx:scene3d:graphics-reset", (event) => resets.push(event.detail!));
   H.runScript(H.bootstrapSource, env.context, "bootstrap.js");
   await H.flushAsyncWork();
   const canvas = mount.children[0];

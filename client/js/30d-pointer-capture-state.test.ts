@@ -11,7 +11,11 @@ const {
   runScript,
 } = require("./runtime-test-harness.ts");
 
-const host = (name) => transpileRuntimeSource("../runtime/host/" + name);
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type ActionCall = [islandID: string, handler: string, eventJSON: string];
+type DeclaredEvents = { eventType: string }[];
+
+const host = (name: string) => transpileRuntimeSource("../runtime/host/" + name);
 const source = [
   hostFragmentScope,
   host("events.ts"),
@@ -21,7 +25,7 @@ const source = [
 ].join("\n");
 
 // Builds a mounted island whose pointerdown handler captures when capturing.value is true.
-function mount(id, handle, capturing) {
+function mount(id: string, handle: FakeElement, capturing: { value: boolean; pointerId: number }) {
   const root = new FakeElement("div", null);
   root.id = id;
   handle.setAttribute("data-gosx-on-pointerdown", "grab");
@@ -70,23 +74,23 @@ test("disposing an island with an active capture does not throw", () => {
   assert.equal(root.listenerCount("pointerdown"), 0, "delegated listeners are removed");
 });
 
-function wheelIsland(id) {
+function wheelIsland(id: string) {
   const root = new FakeElement("div", null);
   const child = new FakeElement("div", null);
   root.id = id;
   root.appendChild(child);
   const env = createContext({ elements: [root] });
-  const actions = [];
-  const options = [];
-  env.context.__gosx_action = (...args) => { actions.push(args[1]); return 0; };
+  const actions: string[] = [];
+  const options: [type: string, options?: AddEventListenerOptions][] = [];
+  env.context.__gosx_action = (...args: ActionCall) => { actions.push(args[1]); return 0; };
   env.context.__gosx = env.context.__gosx || {};
   env.context.__gosx.islands = new Map();
   const add = root.addEventListener.bind(root);
-  root.addEventListener = (type, listener, opts) => { options.push([type, opts]); add(type, listener, opts); };
+  root.addEventListener = (type, listener, opts?: AddEventListenerOptions) => { options.push([type, opts]); add(type, listener, opts); };
   runScript(source, env.context, "30d-wheel.js");
-  const wheelOptions = () => options.filter(([type]) => type === "wheel").map(([, opts]) => opts);
+  const wheelOptions = () => options.filter(([type]) => type === "wheel").map(([, opts]) => opts!);
   const wheel = () => root.dispatchEvent({ type: "wheel", target: child, deltaY: -120, preventDefault() {} });
-  const setup = (events) => {
+  const setup = (events?: DeclaredEvents) => {
     const listeners = env.context.__gosx_test_setup_event_delegation(root, root.id, events);
     env.context.__gosx.islands.set(root.id, { root, listeners });
   };

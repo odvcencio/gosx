@@ -15,7 +15,7 @@ const PATCH_CREATE_ELEMENT = 3;
 const PATCH_REPLACE_ELEMENT = 6;
 
 for (const [label, source] of [["authority", patchAuthoritySource], ["bundle", patchBundleSource]]) {
-  const create = (path, tag, at) => ({ kind: PATCH_CREATE_ELEMENT, path, tag, children: [at] });
+  const create = (path: string, tag: string, at: number) => ({ kind: PATCH_CREATE_ELEMENT, path, tag, children: [at] });
 
   test(`created svg and its children are SVG elements (${label})`, () => {
     const scene = loadScene(source, (root, doc) => root.appendChild(el(doc, "div")));
@@ -80,11 +80,11 @@ for (const [label, source] of [["authority", patchAuthoritySource], ["bundle", p
       { kind: PATCH_SET_ATTR, path: "0/0/0", attrName: "xlink:href", text: "#a" },
     ]);
     const svg = scene.root.childNodes[0].childNodes[0];
-    assert.equal(svg.getAttribute("viewBox"), "0 0 10 10");
-    assert.equal(svg.getAttribute("preserveAspectRatio"), "none");
+    assert.equal(svg.getAttribute!("viewBox"), "0 0 10 10");
+    assert.equal(svg.getAttribute!("preserveAspectRatio"), "none");
     const use = svg.childNodes[0];
-    assert.equal(use.getAttribute("xlink:href"), "#a");
-    assert.equal(use.getAttributeNamespace("xlink:href"), XLINK_NS);
+    assert.equal(use.getAttribute!("xlink:href"), "#a");
+    assert.equal(use.getAttributeNamespace!("xlink:href"), XLINK_NS);
   });
 }
 

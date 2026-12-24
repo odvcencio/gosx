@@ -4,7 +4,17 @@
 // server the test runs counts how often each call's handler ran (see
 // stall_browser_test.go); this script records what the page saw. Results land in
 // window.__calls.
-export async function init(page) {
+import type { Page } from "playwright";
+
+interface CallsPage {
+  __calls: { states: string[]; steps: object[]; replies: unknown[] };
+  __gosx: { sharedSignals: { values: Map<string, { ID: number; Error: string } | undefined> } };
+  __gosx_subscribe_shared_signal?: (name: string, handler: (value: unknown) => void, options: { immediate: boolean }) => void;
+  __gosx_set_shared_signal(name: string, json: string): string;
+}
+declare const window: Window & CallsPage;
+
+export async function init(page: Page) {
   await page.addInitScript(() => {
     window.__calls = { states: [], steps: [], replies: [] };
     // Every value the page's store holds for the result signal, as a subscriber
@@ -27,13 +37,13 @@ export async function init(page) {
   });
 }
 
-const waitText = (page, id, re, timeout = 15000) =>
+const waitText = (page: Page, id: string, re: RegExp, timeout = 15000) =>
   page.waitForFunction(([i, source]) => new RegExp(source).test((document.getElementById(i) || {}).textContent || ""), [id, re.source], { timeout, polling: 20 });
-const step = (page, name, value) => page.evaluate(([n, v]) => window.__calls.steps.push({ name: n, value: v, at: performance.now() }), [name, value]);
-const effects = page => page.evaluate(() => fetch("/probe/effects").then(r => r.json()));
+const step = (page: Page, name: string, value: unknown) => page.evaluate(([n, v]) => window.__calls.steps.push({ name: n, value: v, at: performance.now() }), [name, value]);
+const effects = (page: Page) => page.evaluate(() => fetch("/probe/effects").then(r => r.json()));
 const result = () => window.__gosx.sharedSignals.values.get("$bv.stall.result");
 
-export async function run(page) {
+export async function run(page: Page) {
   await waitText(page, "state", /^running\/worker\//);
 
   // Control: a call written while the page is free runs once.

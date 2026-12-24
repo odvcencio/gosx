@@ -1,6 +1,6 @@
 "use strict";
 
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const { readBuilt } = require("./built-runtime.ts");
 const path = require("node:path");
@@ -8,16 +8,46 @@ const test = require("node:test");
 const vm = require("node:vm");
 const { makeFakeGPUDevice } = require("./runtime-test-harness.ts");
 
-const context = { window: {}, performance, GPUShaderStage: { COMPUTE: 4 },
+type FakeGPUState = import("./runtime-test-harness.ts").FakeGPUState;
+type FakeGPUDevice = import("./runtime-test-harness.ts").FakeGPUDevice;
+type FakeGPUBuffer = import("./runtime-test-harness.ts").FakeGPUBuffer;
+type FakeGPUCommandEncoder = import("./runtime-test-harness.ts").FakeGPUCommandEncoder;
+type GPUUpload = import("./runtime-test-harness.ts").GPUUpload;
+interface ClusterCamera { near: number; far: number; }
+interface BuiltGrid { reason: string; data: Uint32Array; words: number; cells: number; references: number; }
+// A grid that was not built has a reason and none of the other members.
+type ClusterGrid = BuiltGrid | { reason: string; data?: undefined; words?: undefined; cells?: undefined; references?: undefined };
+type ClusterBuild = (width: number, height: number, camera: ClusterCamera, view: Float32Array, projection: Float32Array,
+  lights: Float32Array, count: number, stride: number) => ClusterGrid;
+interface ClusterGPUFrame {
+  camera: ClusterCamera; width: number; height: number; count: number; lightRevision: number;
+  view: Float32Array; projection: Float32Array; timestamps(edge: string): object | null;
+  lights: FakeGPUBuffer; frame: FakeGPUBuffer; encoder: FakeGPUCommandEncoder;
+}
+interface ClusterGPU {
+  build(next: ClusterGPUFrame): { cells: number; inputBytes: number; buffer: FakeGPUBuffer } | null;
+  dispose(): void;
+}
+interface ClusterAPI {
+  indexBits: number;
+  create(indexBits: 16): ClusterBuild;
+  create(indexBits?: number): () => { reason: string };
+  createGPU(device: object, create: (device: object, kind: string, descriptor: { label: string }) => object,
+    validation: Map<object, { ready: boolean; pipeline: object }>): ClusterGPU;
+}
+// The fake needs only the size of a buffer.
+type ElioDevice = Omit<FakeGPUDevice, "createBuffer"> & { createBuffer(desc: { size: number }): FakeGPUBuffer };
+
+const context: import("node:vm").Context & { window: { __gosx_scene3d_clustered_lights_api?: ClusterAPI } } = { window: {}, performance, GPUShaderStage: { COMPUTE: 4 },
   GPUBufferUsage: { STORAGE: 128, UNIFORM: 64, COPY_DST: 8, COPY_SRC: 4 } };
 vm.runInNewContext(readBuilt("bootstrap-feature-scene3d-clustered-lights.js"), context);
-const gridAPI = context.window.__gosx_scene3d_clustered_lights_api;
+const gridAPI = context.window.__gosx_scene3d_clustered_lights_api!;
 const create = () => gridAPI.create(16);
 const stride = 28;
 const identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
 test("Elio reuses the layout uploads and rebuilds on view, light or buffer changes", () => {
-  const { device, state } = makeFakeGPUDevice();
+  const { device, state }: { device: ElioDevice; state: FakeGPUState } = makeFakeGPUDevice();
   device.limits.maxStorageBufferBindingSize = 2 * 1024 * 1024;
   const validation = new Map();
   const gpu = gridAPI.createGPU(device, (_device, kind, descriptor) => {
@@ -37,32 +67,32 @@ test("Elio reuses the layout uploads and rebuilds on view, light or buffer chang
   assert.equal(state.computePasses.length, 0);
   for (const entry of validation.values()) entry.ready = true;
 
-  const first = gpu.build(next);
+  const first = gpu.build(next)!;
   assert.equal(first.cells, 3456);
   assert.equal(first.inputBytes, 192);
   const [params, header] = state.writeBufferCalls;
-  assert.equal(params.data.length * 4, 160);
-  assert.deepEqual(Array.from(header.data.slice(0, 5)), [16, 9, 120, 0, 24]);
+  assert.equal(params.data.length! * 4, 160);
+  assert.deepEqual(Array.from((header.data as GPUUpload).slice(0, 5)), [16, 9, 120, 0, 24]);
   assert.equal(header.data[7], 64, "128 entries in 64 packed words");
   assert.deepEqual(state.computePasses.map(pass => pass.dispatches[0].workgroupCountX), [3, 108]);
   assert.equal(gpu.build(next), first);
   assert.equal(state.computePasses.length, 2);
 
   next.view[12] = 3;
-  assert.equal(gpu.build(next).inputBytes, 0, "camera transforms are read from the frame buffer");
+  assert.equal(gpu.build(next)!.inputBytes, 0, "camera transforms are read from the frame buffer");
   next.lightRevision++;
-  assert.equal(gpu.build(next).inputBytes, 0, "light records are read from the light buffer");
+  assert.equal(gpu.build(next)!.inputBytes, 0, "light records are read from the light buffer");
   assert.equal(state.computePasses.length, 6);
   next.lights = device.createBuffer({ size: 256 * stride * 4 });
   assert.notEqual(gpu.build(next), first);
   assert.equal(state.computePasses.length, 8);
   next.width = 1080;
-  assert.equal(gpu.build(next).inputBytes, 192);
+  assert.equal(gpu.build(next)!.inputBytes, 192);
   assert.equal(first.buffer.destroyed, true, "the larger grid owns a new buffer");
   gpu.dispose();
-  for (const buffer of state.buffers.filter(b => b.label?.startsWith("gosx-elio-cluster"))) {
-    assert.equal(buffer.destroyed, true);
-  }
+  const owned = state.buffers.filter(b => b.label?.startsWith("gosx-elio-cluster"));
+  assert.equal(owned.length, 4, "the params, the view lights and two grids");
+  for (const buffer of owned) assert.equal(buffer.destroyed, true);
 });
 
 test("the cluster kernel module exports the native generated WGSL", () => {
@@ -75,7 +105,7 @@ test("the cluster kernel module exports the native generated WGSL", () => {
     fs.readFileSync(path.join(__dirname, "../../render/bundle/cluster-grid.wgsl"), "utf8"));
 });
 
-function pack(lights) {
+function pack(lights: number[][]) {
   const data = new Float32Array(lights.length * stride);
   for (const [i, light] of lights.entries()) {
     data.set(light.slice(0, 4), i * stride);
@@ -86,7 +116,7 @@ function pack(lights) {
   return data;
 }
 
-function references(result, cell) {
+function references(result: BuiltGrid, cell: number) {
   const start = result.data[cell + 8], end = result.data[cell + 9];
   const indices = [];
   for (let slot = start; slot < end; slot++) {
@@ -95,11 +125,11 @@ function references(result, cell) {
   return indices;
 }
 
-function transform(matrix, point) {
+function transform(matrix: Float32Array, point: number[]) {
   return [0, 1, 2, 3].map(i => matrix[i]*point[0] + matrix[i+4]*point[1] + matrix[i+8]*point[2] + matrix[i+12]*point[3]);
 }
 
-function coveringCell(result, view, projection, point, w, h, jitterX, jitterY) {
+function coveringCell(result: BuiltGrid, view: Float32Array, projection: Float32Array, point: number[], w: number, h: number, jitterX: number, jitterY: number) {
   const space = transform(view, [...point, 1]);
   const clip = transform(projection, space);
   const x = (clip[0]/clip[3] * .5 + .5) * w + jitterX;
@@ -122,7 +152,7 @@ test("cluster bounds cover finite contributions across perspective, ortho, near 
   }
   const data = pack(lights), camera = { near: .1, far: 40 };
   let checked = 0;
-  for (const [width, height, angle, ortho] of [[1920, 1080, 0, false], [720, 960, .34, false], [1280, 720, -.29, true]]) {
+  for (const [width, height, angle, ortho] of [[1920, 1080, 0, false], [720, 960, .34, false], [1280, 720, -.29, true]] as const) {
     const view = identity.slice(), projection = identity.slice();
     view[0] = view[10] = Math.cos(angle); view[2] = Math.sin(angle); view[8] = -view[2];
     view[12] = -.23; view[13] = .38; view[14] = -.1;
@@ -163,24 +193,24 @@ test("cluster bounds cover finite contributions across perspective, ortho, near 
 });
 
 const f32 = Math.fround;
-function dot(a, b) {
+function dot(a: number[], b: number[]) {
   return f32(f32(f32(a[0] * b[0]) + f32(a[1] * b[1])) + f32(a[2] * b[2]));
 }
 
-function normalized(v) {
+function normalized(v: number[]) {
   const length = f32(Math.sqrt(dot(v, v)));
   return v.map(x => f32(x / length));
 }
 
-function cross(a, b) {
+function cross(a: number[], b: number[]) {
   return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 }
 
-function spotDirection(axis, radial, polar) {
+function spotDirection(axis: number[], radial: number[], polar: number) {
   return axis.map((v, i) => v * Math.cos(polar) + radial[i] * Math.sin(polar));
 }
 
-function spotPoints(light) {
+function spotPoints(light: number[]) {
   const [x, y, z, , range, dx, dy, dz, angle] = light;
   const origin = [x, y, z], axis = normalized([dx, dy, dz]);
   const right = normalized(cross(axis, Math.abs(axis[1]) > .9 ? [1, 0, 0] : [0, 1, 0]));
@@ -202,7 +232,7 @@ function spotPoints(light) {
   return points;
 }
 
-function shaderCanLight(spot, p) {
+function shaderCanLight(spot: number[], p: number[]) {
   const delta = p.map((v, i) => f32(v - spot[i]));
   const distance = f32(Math.sqrt(dot(delta, delta)));
   if (!(distance < spot[4])) return false;
@@ -240,7 +270,7 @@ test("spotlight lists shrink the sphere lists and retain points near the shader 
   let covered = 0;
   for (const [width, height, angle, ortho] of [
     [1920, 1080, 0, false], [960, 1200, .31, false], [1280, 720, -.24, true],
-  ]) {
+  ] as const) {
     const view = identity.slice(), projection = identity.slice();
     view[0] = view[5] = Math.cos(angle);
     view[1] = Math.sin(angle);
@@ -287,7 +317,7 @@ test("sphere culling removes a corner cell covered by the light's broad bounds",
   assert.deepEqual(references(result, 7), [0]);
   const shiftedProjection = identity.slice();
   shiftedProjection[12] = .25;
-  const shifted = build(128, 128, camera, identity, shiftedProjection, data, lights.length, stride);
+  const shifted = build(128, 128, camera, identity, shiftedProjection, data, lights.length, stride) as BuiltGrid;
   assert.deepEqual(references(shifted, 3), [0]);
 });
 
@@ -322,7 +352,7 @@ test("packed lists share words across odd spans and clear padding when reusing s
   assert.equal(gridAPI.create(32)().reason, "grid-layout");
   const build = create(), camera = { near: .25, far: 24.25 };
   const points = Array.from({ length: 16 }, () => [100, 0, -.75, 2, .01]);
-  const buildPoints = data => build(96, 32, camera, identity, identity, pack(data), data.length, stride);
+  const buildPoints = (data: number[][]) => build(96, 32, camera, identity, identity, pack(data), data.length, stride) as BuiltGrid;
   const empty = buildPoints(points);
   const prefix = 8 + 72 + 1;
   assert.equal(empty.words, prefix);
@@ -358,7 +388,7 @@ test("packed grids keep large offsets and the largest u16 index without truncati
   data[local] = 0;
   data[local + 2] = -9;
   data[local + 11] = 7.5;
-  const result = build(32, 32, camera, identity, identity, data, count, stride);
+  const result = build(32, 32, camera, identity, identity, data, count, stride) as BuiltGrid;
   assert.equal(result.references, 262144);
   assert.equal(result.data[8 + result.cells], 2 * (8 + 24 + 1) + 262144);
   assert.equal(result.words, 8 + 24 + 1 + 131072);

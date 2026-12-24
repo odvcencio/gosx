@@ -9,18 +9,44 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
 
+interface VertexStreams { positions: Float32Array; normals: Float32Array; uvs: Float32Array; tangents: Float32Array; count: number }
+interface MorphMeta {
+  nodeIndex: number; defaults: Float32Array; basePositions: Float32Array; baseNormals: Float32Array | null; instanced: boolean;
+  targetPositions: Float32Array[]; targetNormals: (Float32Array | null)[]; targetTangents: (Float32Array | null)[];
+}
+// The loader keeps the morph data private: the public fields must stay absent.
+interface NoPublicMorph { morphTargets?: undefined; morphWeights?: undefined }
+interface MorphObject extends NoPublicMorph { vertices: VertexStreams & NoPublicMorph; transform: Float32Array; _morphAnim: MorphMeta }
+interface MorphAsset { objects: MorphObject[]; animations: { name: string }[]; nodes: object[] }
+interface MorphEntry {
+  meta: MorphMeta; vertices: VertexStreams; skinned: boolean;
+  nodeMatrix: Float32Array; modelMatrix: Float32Array | null; modelLocalVertices: VertexStreams | null;
+  lastWeights: Float32Array; lastFolded: object | null; lastNodeMatrix: Float32Array | null; lastModelMatrix: Float32Array | null;
+}
+interface GLTFApi {
+  applyMorphPose(entries: MorphEntry[], pose: ReadonlyMap<number, { translation?: number[]; weights?: number[] }>, nodeTransforms?: ReadonlyMap<number, Float32Array>): void;
+  gltfSceneToModelAsset(scene: MorphAsset, src: string): MorphAsset;
+}
+// What __morphFixture in FIXTURE_SOURCE reads.
+interface FixtureOptions {
+  indexed?: boolean; withNormals?: boolean; withTangents?: boolean; malformed?: boolean; extra?: boolean; parent?: boolean;
+  node?: { mesh: number; translation?: number[]; scale?: number[] };
+  translate?: number[][]; instances?: { t: number[]; r: number[]; s: number[] }[];
+}
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Tests live in client/js: bundled chunks in client/js/bootstrap-src, runtime
 // scene3d modules in client/runtime/scene3d.
-function readChunkSource(name) {
+function readChunkSource(name: string) {
   return fs.readFileSync(path.join(__dirname, "bootstrap-src", name), "utf8");
 }
-function readRuntimeSource(name) {
+function readRuntimeSource(name: string) {
   return fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", name), "utf8");
 }
 
@@ -184,12 +210,12 @@ const FIXTURE_SOURCE = [
 ].join("\n");
 
 function createContextWithFetch() {
-  const consoleLogs = { warn: [], error: [] };
-  const routes = new Map();
-  const sandbox = {
+  const consoleLogs: Record<"warn" | "error", string[]> = { warn: [], error: [] };
+  const routes = new Map<string, ArrayBuffer>();
+  const sandbox: Context = {
     console: {
-      warn: (...args) => consoleLogs.warn.push(args.join(" ")),
-      error: (...args) => consoleLogs.error.push(args.join(" ")),
+      warn: (...args: unknown[]) => consoleLogs.warn.push(args.join(" ")),
+      error: (...args: unknown[]) => consoleLogs.error.push(args.join(" ")),
       log: () => {},
     },
     Math, JSON, Number, Object, Array, String, Boolean, Date, Promise, Set, Map, WeakMap,
@@ -203,7 +229,7 @@ function createContextWithFetch() {
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   sandbox.self = sandbox;
-  sandbox.fetch = function (url) {
+  sandbox.fetch = function (url: string | URL) {
     const requested = String(url);
     let route = routes.get(requested);
     if (!route) {
@@ -238,7 +264,7 @@ function createContextWithAnimation() {
   return env;
 }
 
-async function parseMorphAsset(context, options) {
+async function parseMorphAsset(context: Context, options: FixtureOptions): Promise<{ asset: MorphAsset; fixture: { bytes: ArrayBuffer; finalWeights: number[] }; api: GLTFApi }> {
   const fixture = vm.runInContext("__morphFixture(" + JSON.stringify(options || {}) + ")", context);
   context.__morphRoutes.set("/models/morph.glb", fixture.bytes);
   const api = vm.runInContext("window.__gosx_scene3d_gltf_api", context);
@@ -267,7 +293,7 @@ const INSTANCE_TRS = [
   { t: [0, 3, 0], r: INSTANCE_Z_TURN, s: [1, 2, 1] },
 ];
 
-function assertClose(actual, expected, label, tolerance) {
+function assertClose(actual: ArrayLike<number>, expected: ArrayLike<number>, label: string, tolerance?: number) {
   const tol = tolerance == null ? 1e-5 : tolerance;
   assert.equal(actual.length, expected.length, label + " length");
   for (let i = 0; i < expected.length; i += 1) {
@@ -278,7 +304,7 @@ function assertClose(actual, expected, label, tolerance) {
   }
 }
 
-function assertTriangle(actual, expected, label, tolerance) {
+function assertTriangle(actual: number[] | Float32Array, expected: number[][], label: string, tolerance?: number) {
   assert.equal(actual.length, 9, label + " vertex count");
   for (let v = 0; v < 3; v += 1) {
     assertClose(Array.from(actual.slice(v * 3, v * 3 + 3)), expected[v], label + " v" + v, tolerance);
@@ -291,11 +317,13 @@ function assertTriangle(actual, expected, label, tolerance) {
 // GPU-instanced objects carry their authored instance-local TRS in the
 // loader-emitted meta.instanceMatrix, so entries need no extra argument; the
 // fixture parser is the source of the instance offsets.
-function makeEntry(object, modelMatrix, skinned, withLocal) {
+function makeEntry(object: MorphObject, modelMatrix: Float32Array | null, skinned: boolean, withLocal: true): MorphEntry & { modelLocalVertices: VertexStreams };
+function makeEntry(object: MorphObject, modelMatrix: Float32Array | null, skinned: boolean, withLocal?: boolean): MorphEntry;
+function makeEntry(object: MorphObject, modelMatrix: Float32Array | null, skinned: boolean, withLocal?: boolean) {
   const meta = object._morphAnim;
   assert.ok(meta, "asset object carries private morph metadata");
   const source = object.vertices;
-  const entry = {
+  const entry: MorphEntry = {
     meta,
     vertices: {
       positions: new Float32Array(source.positions),
@@ -325,7 +353,7 @@ function makeEntry(object, modelMatrix, skinned, withLocal) {
   return entry;
 }
 
-function weightsMap(nodeIndex, weights) {
+function weightsMap(nodeIndex: number, weights: number[]) {
   return new Map([[nodeIndex, { weights }]]);
 }
 
@@ -524,7 +552,7 @@ test("completed fade-out through the real mixer restores defaults, then replay r
   mixer.play(clip.name, { loop: false, fadeIn: 0 });
   const collect = () => {
     const sampled = new Map();
-    mixer.update(0.25, (targetNode, property, value) => {
+    mixer.update(0.25, (targetNode: number, property: string, value: ArrayLike<number>) => {
       let slot = sampled.get(targetNode);
       if (!slot) { slot = {}; sampled.set(targetNode, slot); }
       slot[property] = Array.from(value);
@@ -544,7 +572,7 @@ test("completed fade-out through the real mixer restores defaults, then replay r
     postFade = collect();
     api.applyMorphPose([entry], postFade);
   }
-  assert.equal(postFade.get(0) && postFade.get(0).weights, undefined, "weight channel gone after fade-out completes");
+  assert.equal(postFade!.get(0) && postFade!.get(0).weights, undefined, "weight channel gone after fade-out completes");
   assertTriangle(Array.from(entry.vertices.positions), BASE_TRIANGLES, "defaults restored after fade-out");
   mixer.play(clip.name, { loop: false, fadeIn: 0 });
   for (let i = 0; i < 4; i += 1) api.applyMorphPose([entry], collect());
@@ -622,7 +650,7 @@ test("real JS motion mixer samples the weight clip and drives the fold", async (
   mixer.addClip(clip.name, clip);
   mixer.play(clip.name, { loop: false, fadeIn: 0 });
   const sampled = new Map();
-  mixer.update(1.0, function (targetNode, property, value) {
+  mixer.update(1.0, function (targetNode: number, property: string, value: ArrayLike<number>) {
     sampled.set(targetNode, { [property]: Array.from(value) });
   });
   assertClose(Array.from(sampled.get(0).weights), FINAL_WEIGHTS, "mixer weight sample");
@@ -642,7 +670,7 @@ test("mixed morph + TRS animation: animated node TRS folds once, model transform
   mixer.addClip(clip.name, clip);
   mixer.play(clip.name, { loop: false, fadeIn: 0 });
   const sampled = new Map();
-  mixer.update(1.0, function (targetNode, property, value) {
+  mixer.update(1.0, function (targetNode: number, property: string, value: ArrayLike<number>) {
     let slot = sampled.get(targetNode);
     if (!slot) { slot = {}; sampled.set(targetNode, slot); }
     slot[property] = Array.from(value);
@@ -835,7 +863,7 @@ test("real mixer drives parent TRS and weights into the gpu-instanced fold", asy
   mixer.addClip(clip.name, clip);
   mixer.play(clip.name, { loop: false, fadeIn: 0 });
   const sampled = new Map();
-  mixer.update(1.0, function (targetNode, property, value) {
+  mixer.update(1.0, function (targetNode: number, property: string, value: ArrayLike<number>) {
     let slot = sampled.get(targetNode);
     if (!slot) { slot = {}; sampled.set(targetNode, slot); }
     slot[property] = Array.from(value);

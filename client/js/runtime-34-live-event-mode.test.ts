@@ -4,7 +4,11 @@ const assert = require("node:assert/strict");
 const { navigationSource, FakeElement, createContext, runScript, installManualTimers, flushAsyncWork } = require("./runtime-test-harness.ts");
 
 const url = "http://localhost:3000/draft/live.json";
-function eventRoot(withSrc) {
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type RuntimeTestEnv = import("./runtime-test-harness.ts").RuntimeTestEnv;
+type FetchRoute = import("./runtime-test-harness.ts").FetchRoute;
+
+function eventRoot(withSrc: boolean) {
   const root = new FakeElement("div", null);
   root.setAttribute("data-gosx-live-on", "draft:pick draft:clock");
   root.setAttribute("data-gosx-live-mode", "event");
@@ -15,8 +19,9 @@ function eventRoot(withSrc) {
   root.appendChild(name);
   return { root, name };
 }
-const hubEvent = (env, event, data, hubName) => env.document.dispatchEvent({ type: "gosx:hub:event", detail: { hubID: "h", hubName: hubName || "draft-live", event, data } });
-async function boot(root, routes) {
+const hubEvent = (env: RuntimeTestEnv, event: string, data: unknown, hubName?: string) =>
+  env.document.dispatchEvent({ type: "gosx:hub:event", detail: { hubID: "h", hubName: hubName || "draft-live", event, data } });
+async function boot(root: FakeElement, routes?: Record<string, FetchRoute>) {
   const env = createContext({ elements: [root], fetchRoutes: routes || {} });
   installManualTimers(env.context);
   runScript(navigationSource, env.context, "navigation_runtime.js");

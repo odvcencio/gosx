@@ -12,8 +12,8 @@ function viewport({ width = 390, height = 844, coarse = true, dpr = 3, max = 0, 
     window: { devicePixelRatio: dpr, screen: screen ? { width, height } : undefined },
     sceneEnvironmentState: () => environment,
     sceneMediaQueryMatches: () => false,
-    sceneNumber: (value, fallback) => value == null || !Number.isFinite(Number(value)) ? fallback : Number(value),
-    sceneBool: (value, fallback) => value == null ? fallback : Boolean(value),
+    sceneNumber: (value: unknown, fallback: number) => value == null || !Number.isFinite(Number(value)) ? fallback : Number(value),
+    sceneBool: (value: unknown, fallback: boolean) => value == null ? fallback : Boolean(value),
     defaultSceneMaxDevicePixelRatio: () => 2,
   });
   vm.runInContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);

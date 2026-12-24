@@ -2,11 +2,29 @@ import { transpileRuntimeSource } from "./runtime-source.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 
 const compatibility = transpileRuntimeSource("../runtime/host/compatibility.ts");
 const disclosure = transpileRuntimeSource("../runtime/host/disclosure.ts");
 
-function selectorPartMatches(element, selector) {
+interface FakeEvent {
+  type: string;
+  key: string;
+  shiftKey: boolean;
+  target: FakeElement | null;
+  defaultPrevented: boolean;
+  preventDefault(): void;
+}
+interface FakeDocument {
+  activeElement: FakeElement | null;
+  body?: FakeElement;
+  addEventListener(type: string, fn: (event: FakeEvent) => void): void;
+  querySelector(selector: string): FakeElement | null;
+  querySelectorAll(selector: string): FakeElement[];
+  contains(node: FakeElement): boolean;
+}
+
+function selectorPartMatches(element: FakeElement, selector: string) {
   selector = selector.trim();
   if (selector.startsWith("#")) return element.getAttribute("id") === selector.slice(1);
   const tag = /^([a-z]+)/i.exec(selector);
@@ -21,12 +39,22 @@ function selectorPartMatches(element, selector) {
   return Boolean(tag || selector.startsWith("["));
 }
 
-function matches(element, selector) {
+function matches(element: FakeElement, selector: string) {
   return selector.split(",").some((part) => selectorPartMatches(element, part));
 }
 
 class FakeElement {
-  constructor(tag = "div", attrs = {}) {
+  declare tagName: string;
+  declare _attrs: Record<string, string>;
+  declare children: FakeElement[];
+  declare parentNode: FakeElement | null;
+  declare ownerDocument: FakeDocument | null;
+  declare hidden: boolean;
+  declare disabled: boolean;
+  declare isConnected: boolean;
+  declare inert?: boolean;
+  declare focused?: number; // how often focus() ran
+  constructor(tag = "div", attrs: Record<string, string> = {}) {
     this.tagName = tag.toUpperCase();
     this._attrs = { ...attrs };
     this.children = [];
@@ -36,30 +64,30 @@ class FakeElement {
     this.disabled = false;
     this.isConnected = true;
   }
-  appendChild(child) {
+  appendChild(child: FakeElement) {
     child.parentNode = this;
     child.ownerDocument = this.ownerDocument;
     this.children.push(child);
     return child;
   }
-  getAttribute(name) { return name in this._attrs ? this._attrs[name] : null; }
-  hasAttribute(name) { return name in this._attrs; }
-  setAttribute(name, value) { this._attrs[name] = String(value); }
-  removeAttribute(name) { delete this._attrs[name]; }
-  contains(node) {
+  getAttribute(name: string) { return name in this._attrs ? this._attrs[name] : null; }
+  hasAttribute(name: string) { return name in this._attrs; }
+  setAttribute(name: string, value: string) { this._attrs[name] = String(value); }
+  removeAttribute(name: string) { delete this._attrs[name]; }
+  contains(node: FakeElement): boolean {
     if (node === this) return true;
     return this.children.some((child) => child.contains(node));
   }
-  matches(selector) { return matches(this, selector); }
-  closest(selector) {
-    for (let node = this; node; node = node.parentNode) {
+  matches(selector: string) { return matches(this, selector); }
+  closest(selector: string) {
+    for (let node: FakeElement | null = this; node; node = node.parentNode) {
       if (matches(node, selector)) return node;
     }
     return null;
   }
-  querySelectorAll(selector) {
-    const found = [];
-    const visit = (node) => {
+  querySelectorAll(selector: string) {
+    const found: FakeElement[] = [];
+    const visit = (node: FakeElement) => {
       for (const child of node.children) {
         if (matches(child, selector)) found.push(child);
         visit(child);
@@ -68,7 +96,7 @@ class FakeElement {
     visit(this);
     return found;
   }
-  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  querySelector(selector: string) { return this.querySelectorAll(selector)[0] || null; }
   focus() {
     this.focused = (this.focused || 0) + 1;
     if (this.ownerDocument) this.ownerDocument.activeElement = this;
@@ -76,33 +104,33 @@ class FakeElement {
 }
 
 function environment({ evaluateTwice = false } = {}) {
-  const listeners = new Map();
-  const document = {
+  const listeners = new Map<string, ((event: FakeEvent) => void)[]>();
+  const document: FakeDocument = {
     activeElement: null,
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
+      listeners.get(type)!.push(fn);
     },
-    querySelector(selector) { return this.body.querySelector(selector); },
-    querySelectorAll(selector) { return this.body.querySelectorAll(selector); },
-    contains(node) { return this.body.contains(node); },
+    querySelector(selector) { return this.body!.querySelector(selector); },
+    querySelectorAll(selector) { return this.body!.querySelectorAll(selector); },
+    contains(node) { return this.body!.contains(node); },
   };
   document.body = new FakeElement("body");
   document.body.ownerDocument = document;
-  const context = { window: {}, document, console, Map, setTimeout };
+  const context: Context = { window: {}, document, console, Map, setTimeout };
   context.window.document = document;
   vm.createContext(context);
   vm.runInContext(compatibility + "\n" + disclosure + (evaluateTwice ? "\n" + disclosure : ""), context);
-  function append(element) {
-    document.body.appendChild(element);
-    const setOwner = (node) => {
+  function append(element: FakeElement) {
+    document.body!.appendChild(element);
+    const setOwner = (node: FakeElement) => {
       node.ownerDocument = document;
       node.children.forEach(setOwner);
     };
     setOwner(element);
     return element;
   }
-  function dispatch(type, init = {}) {
+  function dispatch(type: string, init: { key?: string; shiftKey?: boolean; target?: FakeElement } = {}) {
     const event = {
       type,
       key: init.key || "",
@@ -117,11 +145,11 @@ function environment({ evaluateTwice = false } = {}) {
   return { context, document, listeners, append, dispatch };
 }
 
-function disclosureFixture(env, id, { modal = false, initial = true, focusable = true } = {}) {
+function disclosureFixture(env: ReturnType<typeof environment>, id: string, { modal = false, initial = true, focusable = true } = {}) {
   const trigger = env.append(new FakeElement("button", { "data-gosx-disclosure-target": `#${id}`, "aria-expanded": "false" }));
   const background = env.append(new FakeElement("main"));
   const backdrop = env.append(new FakeElement("div", { "data-gosx-disclosure-backdrop": `#${id}`, hidden: "" }));
-  const panelAttrs = { id, "data-gosx-disclosure": "", hidden: "" };
+  const panelAttrs: Record<string, string> = { id, "data-gosx-disclosure": "", hidden: "" };
   if (modal) panelAttrs["aria-modal"] = "true";
   const panel = env.append(new FakeElement("section", panelAttrs));
   let first = null;
@@ -134,9 +162,9 @@ function disclosureFixture(env, id, { modal = false, initial = true, focusable =
 
 test("disclosure authority installs exactly once across inline and bootstrap evaluation", () => {
   const env = environment({ evaluateTwice: true });
-  assert.equal(env.listeners.get("click").length, 1);
-  assert.equal(env.listeners.get("keydown").length, 1);
-  assert.equal(env.listeners.get("gosx:navigate").length, 1);
+  assert.equal(env.listeners.get("click")!.length, 1);
+  assert.equal(env.listeners.get("keydown")!.length, 1);
+  assert.equal(env.listeners.get("gosx:navigate")!.length, 1);
   assert.strictEqual(env.context.window.__gosx.disclosure, env.context.window.__gosx.host.disclosure);
 });
 

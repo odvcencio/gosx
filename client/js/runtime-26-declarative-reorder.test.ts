@@ -6,7 +6,7 @@
 // whole gesture.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 
 const {
   navigationSource,
@@ -16,12 +16,16 @@ const {
   flushAsyncWork,
   installManualTimers,
 } = require("./runtime-test-harness.ts");
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type RuntimeTestEnv = import("./runtime-test-harness.ts").RuntimeTestEnv;
 
-function reorderRuntime(env) {
+interface ListOptions { handle?: boolean; action?: string; itemField?: string; indexField?: string }
+
+function reorderRuntime(env: RuntimeTestEnv) {
   return env.context.__gosx.reorder;
 }
 
-function buildListElements(itemCount, options) {
+function buildListElements(itemCount: number, options: ListOptions) {
   const opts = options || {};
   const container = new FakeElement("ul", null);
   container.setAttribute("data-gosx-reorder", "true");
@@ -56,7 +60,7 @@ function buildListElements(itemCount, options) {
 // case for every test below except the revalidation-pause one, which needs
 // its data-gosx-revalidate-interval element present in document.body BEFORE
 // navigation.ts's own initial-load scan runs (see that test).
-function buildList(env, itemCount, options) {
+function buildList(env: RuntimeTestEnv, itemCount: number, options: ListOptions) {
   const built = buildListElements(itemCount, options);
   env.document.body.appendChild(built.container);
   env.document.dispatchEvent({ type: "gosx:region:after" });
@@ -67,7 +71,7 @@ function buildList(env, itemCount, options) {
 // before returning: announceNavigation defers the actual live-region text
 // write to a microtask (see navigation.ts), so a caller that wants to assert
 // on the announcement must await this instead of reading it synchronously.
-async function keydown(env, target, key) {
+async function keydown(env: RuntimeTestEnv, target: FakeElement, key: string) {
   const event = {
     type: "keydown",
     key,
@@ -82,11 +86,11 @@ async function keydown(env, target, key) {
   return event;
 }
 
-function actionRequests(env) {
+function actionRequests(env: RuntimeTestEnv) {
   return env.fetchCalls.filter((call) => call.init.method === "POST");
 }
 
-function lastAnnouncement(env) {
+function lastAnnouncement(env: RuntimeTestEnv) {
   const region = env.document.querySelector("[data-gosx-announcer]");
   return region ? region.textContent : "";
 }
@@ -186,7 +190,7 @@ test("a handle is prepared once: tabindex, role, aria-grabbed, touch-action", as
   const env = createContext({ elements: [] });
   runScript(navigationSource, env.context, "navigation_runtime.js");
   const { items } = buildList(env, 3, { handle: true });
-  const handle = items[0].__handle;
+  const handle = items[0].__handle!;
 
   await keydown(env, handle, "Enter");
 
@@ -215,7 +219,7 @@ test("every handle is tabbable from page load, with no prior pointer or keydown"
   env.document.dispatchEvent({ type: "gosx:navigate", detail: {} });
 
   for (const item of items) {
-    const handle = item.__handle;
+    const handle = item.__handle!;
     assert.equal(handle.getAttribute("tabindex"), "0", "handle is in the tab order");
     assert.equal(handle.getAttribute("aria-grabbed"), "false");
     assert.equal(handle.style.touchAction, "none");
@@ -233,7 +237,7 @@ test("keyboard: grab, move, drop announces each step and reorders the DOM", asyn
   });
   runScript(navigationSource, env.context, "navigation_runtime.js");
   const { container, items } = buildList(env, 3, { handle: true });
-  const handle = items[0].__handle;
+  const handle = items[0].__handle!;
 
   await keydown(env, handle, " ");
   assert.equal(
@@ -275,7 +279,7 @@ test("keyboard: grab, move, drop announces each step and reorders the DOM", asyn
   assert.equal(actionRequests(env).length, 1);
   assert.equal(actionRequests(env)[0].url, "http://localhost:3000/api/board/reorder");
   assert.equal(actionRequests(env)[0].init.method, "POST");
-  const body = new URLSearchParams(actionRequests(env)[0].init.body.toString());
+  const body = new URLSearchParams(actionRequests(env)[0].init.body!.toString());
   assert.equal(body.get("item_id"), "item-0");
   assert.equal(body.get("index"), "2");
   assert.equal(container.getAttribute("data-gosx-pending"), null);
@@ -286,7 +290,7 @@ test("keyboard: escape cancels and restores the original order with no submissio
   const env = createContext({ elements: [], fetchRoutes: {} });
   runScript(navigationSource, env.context, "navigation_runtime.js");
   const { container, items } = buildList(env, 3, { handle: true });
-  const handle = items[1].__handle;
+  const handle = items[1].__handle!;
 
   await keydown(env, handle, "Enter");
   await keydown(env, handle, "ArrowDown");
@@ -317,7 +321,7 @@ test("keyboard: a failed submission reverts the optimistic reorder and surfaces 
   });
   runScript(navigationSource, env.context, "navigation_runtime.js");
   const { container, items } = buildList(env, 3, { handle: true });
-  const handle = items[0].__handle;
+  const handle = items[0].__handle!;
 
   await keydown(env, handle, " ");
   await keydown(env, handle, "ArrowDown");
@@ -347,21 +351,21 @@ test("keyboard: custom field names post under the configured names", async () =>
     itemField: "playerId",
     indexField: "slot",
   });
-  const handle = items[1].__handle;
+  const handle = items[1].__handle!;
 
   await keydown(env, handle, " ");
   await keydown(env, handle, "ArrowUp");
   await keydown(env, handle, " ");
   await flushAsyncWork();
 
-  const body = new URLSearchParams(actionRequests(env)[0].init.body.toString());
+  const body = new URLSearchParams(actionRequests(env)[0].init.body!.toString());
   assert.equal(body.get("playerId"), "item-1");
   assert.equal(body.get("slot"), "0");
   assert.equal(body.get("item_id"), null);
 });
 
 test("keyboard: a second grab is blocked while a submission is in flight", async () => {
-  let resolveFetch;
+  let resolveFetch!: () => void;
   const env = createContext({
     elements: [],
     fetchRoutes: {
@@ -373,8 +377,8 @@ test("keyboard: a second grab is blocked while a submission is in flight", async
   });
   runScript(navigationSource, env.context, "navigation_runtime.js");
   const { container, items } = buildList(env, 3, { handle: true });
-  const first = items[0].__handle;
-  const second = items[1].__handle;
+  const first = items[0].__handle!;
+  const second = items[1].__handle!;
 
   await keydown(env, first, " ");
   await keydown(env, first, "ArrowDown");
@@ -407,7 +411,7 @@ test("missing data-gosx-reorder-action never throws and never submits", async ()
   const env = createContext({ elements: [] });
   runScript(navigationSource, env.context, "navigation_runtime.js");
   const { items } = buildList(env, 2, { handle: true, action: "" });
-  const handle = items[0].__handle;
+  const handle = items[0].__handle!;
 
   await keydown(env, handle, " ");
   await keydown(env, handle, " ");
@@ -438,7 +442,7 @@ test("a keyboard grab suspends periodic revalidation for its whole gesture", asy
   const timers = installManualTimers(env.context);
   runScript(navigationSource, env.context, "navigation_runtime.js");
 
-  const handle = items[0].__handle;
+  const handle = items[0].__handle!;
 
   // The first tick only records a baseline (see pollRevalidateSrc); consume
   // it before grabbing so every later tick is a real, countable poll.
@@ -508,7 +512,7 @@ test("autoScrollDeltaForPointer: a container too short for both edge zones never
 
 // --- pointer path -----------------------------------------------------------
 
-function withRect(element, rect) {
+function withRect(element: FakeElement, rect: { top: number; bottom: number; height: number }) {
   element.getBoundingClientRect = () => rect;
   return element;
 }
@@ -528,7 +532,7 @@ test("pointer: drag down past a sibling's midpoint reorders on drop and posts th
   withRect(items[1], { top: 40, height: 40, bottom: 80 });
   withRect(items[2], { top: 80, height: 40, bottom: 120 });
 
-  const handle = items[0].__handle;
+  const handle = items[0].__handle!;
   const pointerId = 7;
 
   env.document.dispatchEvent({
@@ -564,7 +568,7 @@ test("pointer: drag down past a sibling's midpoint reorders on drop and posts th
 
   await flushAsyncWork();
   assert.equal(actionRequests(env).length, 1);
-  const body = new URLSearchParams(actionRequests(env)[0].init.body.toString());
+  const body = new URLSearchParams(actionRequests(env)[0].init.body!.toString());
   assert.equal(body.get("item_id"), "item-0");
   assert.equal(body.get("index"), "2");
 });
@@ -578,7 +582,7 @@ test("pointer: pointercancel cancels an active drag and leaves the order untouch
   withRect(items[1], { top: 40, height: 40, bottom: 80 });
   withRect(items[2], { top: 80, height: 40, bottom: 120 });
 
-  const handle = items[0].__handle;
+  const handle = items[0].__handle!;
   const pointerId = 3;
   env.document.dispatchEvent({
     type: "pointerdown",
@@ -615,7 +619,7 @@ test("pointer: Escape cancels an active drag the same way pointercancel does (go
   withRect(items[1], { top: 40, height: 40, bottom: 80 });
   withRect(items[2], { top: 80, height: 40, bottom: 120 });
 
-  const handle = items[0].__handle;
+  const handle = items[0].__handle!;
   const pointerId = 9;
   env.document.dispatchEvent({
     type: "pointerdown",
@@ -670,7 +674,7 @@ test("pointer: Escape is ignored with no active pointer drag, so a keyboard grab
   const env = createContext({ elements: [], fetchRoutes: {} });
   runScript(navigationSource, env.context, "navigation_runtime.js");
   const { items } = buildList(env, 2, { handle: true });
-  const handle = items[0].__handle;
+  const handle = items[0].__handle!;
 
   // No pointer drag and no keyboard grab active: Escape is simply not this
   // listener's concern (it never calls preventDefault, and nothing throws).

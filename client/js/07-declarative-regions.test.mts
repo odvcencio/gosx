@@ -9,10 +9,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 
+type TelemetryRecord = import("./runtime-test-harness.ts").TelemetryRecord<Record<string, unknown>>;
+
 const ts = createRequire(new URL('../runtime/package.json', import.meta.url))('typescript');
-const transpile = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+const transpile = (source: string) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const moduleSrc = [
@@ -30,12 +33,43 @@ const scene3dCommandRuntimeSrc = fs.readFileSync(
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
+interface CommandScript { textContent: string; }
+interface FakeRegion {
+  _attrs: Record<string, string>;
+  innerHTML: string;
+  getAttribute(name: string): string | null;
+  setAttribute(name: string, value: string): void;
+  removeAttribute(name: string): void;
+  hasAttribute(name: string): boolean;
+  querySelectorAll(selector: string): CommandScript[];
+  // Set by the tests whose region needs more of the DOM.
+  contains?(node: object): boolean;
+  tagName?: string; isContentEditable?: boolean;
+  scrollTop?: number; scrollLeft?: number;
+}
+interface RegionFetchInit extends Omit<RequestInit, "headers"> { headers?: Record<string, string>; }
+interface RegionResponse { status?: number; ok?: boolean; headers?: Record<string, string>; json?: unknown; text?: string; }
+type RegionAnswer = RegionResponse | undefined;
+type RegionPayload = RegionResponse | ((url: string, init: RegionFetchInit | undefined, fetchCount: number) => RegionAnswer | Promise<RegionAnswer>);
+interface RegionEvent { type: string; detail: { element: FakeRegion; url: string; status?: number }; }
+type DocumentListener = (event?: object) => void;
+interface SceneEngineHandle { applyCommands(commands: object[]): void; __gosxScene3DCommandReady?: boolean; }
+interface EngineRecord { component: string; handle: SceneEngineHandle | null; }
+interface ModuleOptions {
+  engines?: Map<string, EngineRecord>;
+  initialCommandScripts?: CommandScript[];
+  hidden?: boolean;
+  transport?: object;
+  navigation?: object;
+  replaceRuntimeContent?(el: FakeRegion, html: string): boolean;
+}
+
 const SCENE_COMMANDS_SELECTOR = 'script[type="application/json"][data-gosx-scene-commands]';
 
 // makeCommandScript builds a fake <script type="application/json"
 // data-gosx-scene-commands> node — just enough shape (.textContent) for
 // applySceneCommandScripts's querySelectorAll(...) + textContent read.
-function makeCommandScript(textContent) {
+function makeCommandScript(textContent: string) {
   return { textContent };
 }
 
@@ -43,7 +77,7 @@ function makeCommandScript(textContent) {
 // makeCommandScript(...) nodes) so a test can simulate the swapped-in
 // fragment containing data-gosx-scene-commands payloads: after
 // `el.innerHTML = html`, 07 calls el.querySelectorAll(SCENE_COMMANDS_SELECTOR).
-function makeRegion(attrs, commandScripts) {
+function makeRegion(attrs: Record<string, string>, commandScripts?: CommandScript[]): FakeRegion {
   return {
     _attrs: attrs,
     innerHTML: "",
@@ -69,18 +103,18 @@ function makeRegion(attrs, commandScripts) {
 // client/js/runtime-test-harness.ts's installManualTimers gives the
 // navigation-runtime test suite. Always installed — a test that never
 // polls simply never calls run(), and the returned handle map stays empty.
-function installManualTimers(ctx) {
+function installManualTimers(ctx: Context) {
   let nextHandle = 1;
-  const intervals = new Map();
-  ctx.setInterval = (cb, delay) => {
+  const intervals = new Map<number, { cb: () => void; delay: number }>();
+  ctx.setInterval = (cb: () => void, delay?: number) => {
     const handle = nextHandle++;
     intervals.set(handle, { cb, delay: Number(delay || 0) });
     return handle;
   };
-  ctx.clearInterval = (handle) => { intervals.delete(handle); };
+  ctx.clearInterval = (handle: number) => { intervals.delete(handle); };
   return {
     count: () => intervals.size,
-    run: (delay) => {
+    run: (delay: number) => {
       const targetDelay = Number(delay || 0);
       const entries = Array.from(intervals.entries()).filter(([, timer]) => timer.delay === targetDelay);
       for (const [handle, timer] of entries) {
@@ -91,28 +125,30 @@ function installManualTimers(ctx) {
   };
 }
 
-function runModule(regions, payload, opts) {
+function runModule(regions: FakeRegion[], payload: RegionPayload, opts?: ModuleOptions) {
   opts = opts || {};
-  const subs = [];
-  const hubListeners = [];
-  const readyListeners = [];
-  const pointerListeners = { pointerdown: [], pointerup: [], pointercancel: [] };
-  const fetches = [];
-  const warnings = [];
-  const telemetry = [];
-  const dispatchedEvents = [];
+  const subs: { name: string; fn(value: string): void; opts: { immediate?: boolean } }[] = [];
+  const hubListeners: DocumentListener[] = [];
+  const readyListeners: DocumentListener[] = [];
+  const pointerListeners: Record<string, DocumentListener[]> = { pointerdown: [], pointerup: [], pointercancel: [] };
+  const fetches: { u: string; opts?: RegionFetchInit }[] = [];
+  const warnings: unknown[][] = [];
+  const telemetry: TelemetryRecord[] = [];
+  const dispatchedEvents: RegionEvent[] = [];
   const engines = opts.engines || new Map();
   const initialCommandScripts = opts.initialCommandScripts || [];
-  const ctx = {
-    console: { ...console, warn: (...args) => warnings.push(args) },
+  const ctx: Context = {
+    console: { ...console, warn: (...args: unknown[]) => warnings.push(args) },
     CustomEvent: class CustomEvent {
-      constructor(type, init) {
+      declare type: string;
+      declare detail: unknown;
+      constructor(type: string, init?: { detail?: unknown }) {
         this.type = type;
         this.detail = init && init.detail;
       }
     },
     encodeURIComponent,
-    fetch: async (u, fetchOpts) => {
+    fetch: async (u: string, fetchOpts?: RegionFetchInit) => {
       fetches.push({ u, opts: fetchOpts });
       // `payload` is either the flat {json, text} shape every pre-gosx#217
       // test still passes, a function of (url, fetchOpts, callIndex) a
@@ -120,14 +156,14 @@ function runModule(regions, payload, opts) {
       // polls (an ETag round-trip, a 304, a changing body), or — awaited
       // here — a Promise that function returns to hold a fetch open (the
       // "never overlapping" in-flight test below).
-      const resolved = (await (typeof payload === "function" ? payload(u, fetchOpts, fetches.length) : payload)) || {};
+      const resolved: RegionResponse = (await (typeof payload === "function" ? payload(u, fetchOpts, fetches.length) : payload)) || {};
       const status = resolved.status != null ? resolved.status : 200;
       const ok = resolved.ok != null ? resolved.ok : (status >= 200 && status < 300);
       const headerMap = resolved.headers || {};
       return {
         ok,
         status,
-        headers: { get: (name) => (headerMap[name] !== undefined ? headerMap[name] : null) },
+        headers: { get: (name: string) => (headerMap[name] !== undefined ? headerMap[name] : null) },
         json: () => Promise.resolve(resolved.json),
         text: () => Promise.resolve(resolved.text),
       };
@@ -137,22 +173,22 @@ function runModule(regions, payload, opts) {
       activeElement: null,
       hidden: !!opts.hidden,
       body: {},
-      querySelectorAll: (selector) => {
+      querySelectorAll: (selector: string) => {
         if (selector === "[data-gosx-region]") return regions;
         if (selector === SCENE_COMMANDS_SELECTOR) return initialCommandScripts;
         return [];
       },
-      addEventListener: (type, fn) => {
+      addEventListener: (type: string, fn: DocumentListener) => {
         if (type === "gosx:hub:event") hubListeners.push(fn);
         if (type === "gosx:ready") readyListeners.push(fn);
         if (pointerListeners[type]) pointerListeners[type].push(fn);
       },
       removeEventListener: () => {},
-      dispatchEvent: (event) => {
+      dispatchEvent: (event: RegionEvent) => {
         dispatchedEvents.push(event);
         return true;
       },
-      createElement: (tagName) => {
+      createElement: (tagName: string) => {
         const tag = String(tagName || "").toLowerCase();
         if (tag !== "script") return {};
         return {
@@ -164,7 +200,7 @@ function runModule(regions, payload, opts) {
         };
       },
       head: {
-        appendChild: (script) => {
+        appendChild: (script: { src: string; onload: ((event: object) => void) | null; onerror: ((error: unknown) => void) | null }) => {
           try {
             if (!script || script.src !== "/gosx/bootstrap-feature-scene3d-command.js") {
               throw new Error("script not found: " + (script && script.src));
@@ -179,8 +215,8 @@ function runModule(regions, payload, opts) {
       },
     },
     window: {
-      __gosx_subscribe_shared_signal: (name, fn, opts) => { subs.push({ name, fn, opts }); return () => {}; },
-      __gosx_emit: (level, category, message, fields) => telemetry.push({ level, category, message, fields }),
+      __gosx_subscribe_shared_signal: (name: string, fn: (value: string) => void, opts: { immediate?: boolean }) => { subs.push({ name, fn, opts }); return () => {}; },
+      __gosx_emit: (level: string, category: string, message: string, fields: Record<string, unknown>) => telemetry.push({ level, category, message, fields }),
       __gosx: {
         engines,
         ...(opts.transport ? { transport: opts.transport } : {}),
@@ -198,7 +234,7 @@ function runModule(regions, payload, opts) {
   vm.runInContext(transpile(fs.readFileSync(new URL("../runtime/scene3d/script-loader.ts", import.meta.url), "utf8")), ctx);
   vm.runInContext(transpile(scene3dBridgeSrc), ctx);
   vm.runInContext(moduleSrc, ctx);
-  const firePointer = (type, target) => {
+  const firePointer = (type: string, target: FakeRegion) => {
     for (const fn of pointerListeners[type] || []) fn({ target });
   };
   return { subs, hubListeners, readyListeners, fetches, warnings, telemetry, dispatchedEvents, engines, timers, firePointer, context: ctx };
@@ -207,9 +243,9 @@ function runModule(regions, payload, opts) {
 // makeEngineHandle returns a fake mounted-engine record + its handle's
 // applyCommands call log, in the exact {component, handle} shape
 // window.__gosx.engines stores (30-tail.js: rememberMountedEngine).
-function makeEngineHandle(component) {
-  const calls = [];
-  const handle = { applyCommands: (commands) => calls.push(commands) };
+function makeEngineHandle(component?: string) {
+  const calls: object[][] = [];
+  const handle: SceneEngineHandle = { applyCommands: (commands) => calls.push(commands) };
   return { record: { component: component === undefined ? "GoSXScene3D" : component, handle }, calls };
 }
 
@@ -217,7 +253,7 @@ function makeEngineHandle(component) {
 // never has to compare an array/object parsed inside the module's separate
 // vm context (a different realm — deepStrictEqual treats same-shaped
 // cross-realm values as NOT reference-equal) against a plain literal here.
-function asJSON(value) {
+function asJSON(value: unknown) {
   return JSON.parse(JSON.stringify(value));
 }
 
@@ -259,12 +295,12 @@ test("declarative regions delegate latest-request cancellation to the core trans
     "data-gosx-region-url": "/tree",
     "data-gosx-region-on": "change",
   });
-  const requests = [];
+  const requests: { key: string; url: string; init?: RegionFetchInit }[] = [];
   let disposed = 0;
   const transport = {
     scope() {
       return {
-        requestLatest(key, url, init) {
+        requestLatest(key: string, url: string, init?: RegionFetchInit) {
           requests.push({ key, url, init });
           return Promise.resolve({ ok: true, text: () => Promise.resolve("<p>core transport</p>") });
         },
@@ -415,7 +451,7 @@ test("regions delegate fragment replacement to the core runtime DOM lifecycle", 
     "data-gosx-region-url": "/tree",
     "data-gosx-region-on": "change",
   });
-  const replacements = [];
+  const replacements: { target: FakeRegion; html: string }[] = [];
   const { hubListeners } = runModule([region], { text: "<ul>tree</ul>" }, {
     replaceRuntimeContent(target, html) {
       replacements.push({ target, html });
@@ -506,7 +542,7 @@ test("region swap ignores engines that are not GoSXScene3D and engines without a
   const scene3d = makeEngineHandle();
   const otherComponent = makeEngineHandle("SomeOtherEngine");
   const noHandle = { component: "GoSXScene3D", handle: null };
-  const engines = new Map([
+  const engines = new Map<string, EngineRecord>([
     ["scene3d", scene3d.record],
     ["other", otherComponent.record],
     ["no-handle", noHandle],
@@ -823,7 +859,7 @@ test("a poll tick never starts a second fetch while one from a previous tick is 
     "data-gosx-region-url": "/api/wire/events",
     "data-gosx-region-interval": "20s",
   });
-  let resolveFetch;
+  let resolveFetch!: (response: RegionResponse) => void;
   const { fetches, timers } = runModule([region], () => new Promise((resolve) => { resolveFetch = resolve; }));
   await tick();
   assert.equal(fetches.length, 1, "the immediate first tick started one fetch");
@@ -857,7 +893,7 @@ test("a region sends If-None-Match once a response carries an ETag, and a 304 le
   await tick();
 
   assert.equal(calls, 2);
-  assert.equal(fetches[1].opts.headers["If-None-Match"], '"v1"');
+  assert.equal(fetches[1].opts!.headers!["If-None-Match"], '"v1"');
   assert.equal(region.innerHTML, "<ul>wire v1</ul>", "a 304 leaves the previously-swapped content untouched");
 });
 

@@ -20,6 +20,19 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import type { Context } from "node:vm";
+
+// A batch of the scene. A stream frame adds its transforms, colors and caches.
+interface StreamBatch {
+  id: string; count: number; geometry?: object; material?: object; parentNode?: string;
+  transforms?: Float32Array; colors?: Float32Array; _cachedTransforms?: Float32Array; _cachedInstanceColors?: Float32Array;
+  _instanceStreamColorStorage?: ArrayBuffer;
+}
+interface QuantizedBatch extends StreamBatch { transforms: Float32Array; _quantizedTRS?: { mirrored: boolean } | null; _instanceStreamRevision?: number }
+// An instance of the quantized frame, as the Go fixture prints it.
+interface DecodedInstance { Position: number[]; Rotation: number[]; Scale: number[]; Color: number[] }
+type FixtureFrames = Record<string, Uint8Array<ArrayBuffer>> & { "quantized-trs:decoded"?: DecodedInstance[] };
+interface StreamErrorEvent { type: string; detail: { reason: string; batchId: string } }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.join(__dirname, "..", "..");
@@ -31,8 +44,8 @@ const source = transpileScene3DSource("../runtime/scene3d/instance-stream.ts");
 // load of the chunk; within one such load, apply's per-batch revision
 // counter lives on the sceneState object a caller passes in (one per
 // mount), not on this shared window -- see the two-mounts test below.
-function loadInstanceStream(documentStub) {
-  const window = {};
+function loadInstanceStream(documentStub?: object) {
+  const window: Context = {};
   const factory = new Function(
     "window",
     "document",
@@ -55,8 +68,9 @@ function goFixtureFrames() {
     ["run", "./client/js/testdata/instance-stream-go-writer-fixture"],
     { cwd: repoRoot, encoding: "utf8" },
   );
-  const entries = JSON.parse(stdout);
-  const byName = {};
+  const entries: { name: string; bytes: string; decoded?: DecodedInstance[] }[] = JSON.parse(stdout);
+  // An entry's reference values, if any, go under "NAME:decoded"; only the quantized test reads them.
+  const byName: FixtureFrames = {};
   for (const entry of entries) {
     byName[entry.name] = new Uint8Array(Buffer.from(entry.bytes, "base64"));
     if (entry.decoded) Object.assign(byName, { [entry.name + ":decoded"]: entry.decoded });
@@ -64,7 +78,7 @@ function goFixtureFrames() {
   return byName;
 }
 
-function sequentialFloats(n) {
+function sequentialFloats(n: number) {
   const out = new Float32Array(n);
   for (let i = 0; i < n; i++) out[i] = i * 0.5;
   return out;
@@ -115,14 +129,14 @@ test("decodeInstanceStreamFrame rejects bytes that are not a recognized frame", 
   assert.equal(decode(null), null);
 });
 
-function makeSceneState(instancedMeshes) {
+function makeSceneState(instancedMeshes: StreamBatch[]) {
   return { instancedMeshes: instancedMeshes || [] };
 }
 
 function makeMount() {
-  const dispatched = [];
+  const dispatched: StreamErrorEvent[] = [];
   return {
-    dispatchEvent(event) { dispatched.push(event); return true; },
+    dispatchEvent(event: StreamErrorEvent) { dispatched.push(event); return true; },
     _dispatched: dispatched,
   };
 }
@@ -130,11 +144,11 @@ function makeMount() {
 test("applyInstanceStreamFrame writes bytes straight into the mounted batch's transforms and schedules a render", () => {
   const { apply } = loadInstanceStream();
   const frames = goFixtureFrames();
-  const entry = { id: "crowd-actors", count: 2 };
+  const entry: StreamBatch = { id: "crowd-actors", count: 2 };
   const sceneState = makeSceneState([entry]);
   const mount = makeMount();
-  const scheduled = [];
-  const scheduleRender = (reason) => scheduled.push(reason);
+  const scheduled: string[] = [];
+  const scheduleRender = (reason: string) => scheduled.push(reason);
 
   const result = apply(sceneState, frames["aligned-id-transform"], scheduleRender, mount);
 
@@ -149,11 +163,11 @@ test("applyInstanceStreamFrame writes bytes straight into the mounted batch's tr
 test("applyInstanceStreamFrame reuses the same retained Float32Array across frames of equal count", () => {
   const { apply, decode } = loadInstanceStream();
   const frames = goFixtureFrames();
-  const entry = { id: "crowd-actors", count: 2 };
+  const entry: StreamBatch = { id: "crowd-actors", count: 2 };
   const sceneState = makeSceneState([entry]);
-  const scheduled = [];
+  const scheduled: string[] = [];
 
-  apply(sceneState, frames["aligned-id-transform"], (r) => scheduled.push(r), makeMount());
+  apply(sceneState, frames["aligned-id-transform"], (r: string) => scheduled.push(r), makeMount());
   const firstBuffer = entry.transforms;
 
   // A second frame for the same batch, same count, higher revision: the Go
@@ -173,19 +187,19 @@ test("applyInstanceStreamFrame reuses the same retained Float32Array across fram
   secondFrame.set(payload, nextRevision.length);
   assert.ok(decode(secondFrame), "hand-built second frame must still decode");
 
-  const result = apply(sceneState, secondFrame, (r) => scheduled.push(r), makeMount());
+  const result = apply(sceneState, secondFrame, (r: string) => scheduled.push(r), makeMount());
   assert.equal(result.applied, true);
   assert.equal(entry.transforms, firstBuffer, "buffer identity must be retained across same-count frames");
-  assert.equal(entry.transforms[0], 99);
+  assert.equal(entry.transforms![0], 99);
 });
 
 test("applyInstanceStreamFrame drops a stale or replayed revision without touching state", () => {
   const { apply } = loadInstanceStream();
   const frames = goFixtureFrames();
-  const entry = { id: "crowd-actors", count: 2 };
+  const entry: StreamBatch = { id: "crowd-actors", count: 2 };
   const sceneState = makeSceneState([entry]);
-  const scheduled = [];
-  const scheduleRender = (r) => scheduled.push(r);
+  const scheduled: string[] = [];
+  const scheduleRender = (r: string) => scheduled.push(r);
 
   apply(sceneState, frames["aligned-id-transform"], scheduleRender, makeMount());
   const buffer = entry.transforms;
@@ -212,7 +226,7 @@ test("applyInstanceStreamFrame tracks revisions per mount (sceneState), not glob
 
   const entryA = { id: "crowd-actors", count: 2 };
   const sceneStateA = makeSceneState([entryA]);
-  const entryB = { id: "crowd-actors", count: 2 };
+  const entryB: StreamBatch = { id: "crowd-actors", count: 2 };
   const sceneStateB = makeSceneState([entryB]);
 
   const resultA = apply(sceneStateA, frames["aligned-id-transform"], () => {}, makeMount());
@@ -240,7 +254,7 @@ test("applyInstanceStreamFrame fails named (not silently) for an unsupported kin
   const sceneState = makeSceneState([{ id: "crowd", count: 0 }]);
   const mount = makeMount();
   const originalError = console.error;
-  const errors = [];
+  const errors: string[] = [];
   console.error = (...args) => errors.push(args.join(" "));
   try {
     const result = apply(sceneState, frames["zero-count-skinned-pose"], () => {}, mount);
@@ -277,7 +291,7 @@ test("applyInstanceStreamFrame fails named for an unknown batch id", () => {
 test("applyInstanceStreamFrame fails named for a count mismatch instead of truncating or padding", () => {
   const { apply } = loadInstanceStream();
   const frames = goFixtureFrames();
-  const entry = { id: "crowd-actors", count: 3 }; // fixture frame carries 2
+  const entry: StreamBatch = { id: "crowd-actors", count: 3 }; // fixture frame carries 2
   const sceneState = makeSceneState([entry]);
   const mount = makeMount();
   const originalError = console.error;
@@ -316,7 +330,7 @@ test("applyInstanceStreamFrame fails named for a malformed frame", () => {
 // would carry, versus decodeInstanceStreamFrame + applyInstanceStreamFrame
 // on the equivalent bytes. See scene/instance_stream_bench_test.go for the
 // Go encode-side benchmark this apply-side benchmark complements.
-function benchJSONRoundTrip(count) {
+function benchJSONRoundTrip(count: number) {
   const transforms = Array.from(sequentialFloats(count * 16));
   const payload = JSON.stringify({ revision: 1, commands: [{ kind: 8, data: { instancedMeshes: [{ id: "crowd-actors", count, kind: "box", transforms }] } }] });
   const start = process.hrtime.bigint();
@@ -327,8 +341,8 @@ function benchJSONRoundTrip(count) {
   return Number(end - start) / 1e6; // ms
 }
 
-function benchBinaryApply(apply, count, revision) {
-  const entry = { id: "crowd-actors", count };
+function benchBinaryApply(apply: (sceneState: object, bytes: Uint8Array, scheduleRender: () => void, mount: object) => { applied: boolean }, count: number, revision: number) {
+  const entry: StreamBatch = { id: "crowd-actors", count };
   const sceneState = makeSceneState([entry]);
   const data = sequentialFloats(count * 16);
   const header = new Uint8Array(24 + 12); // "crowd-actors" is 12 bytes, 4-aligned
@@ -370,25 +384,25 @@ test("apply-side benchmark: binary instance-stream vs. an equivalent JSON round 
 test("transform-color snapshots grow, shrink, empty and re-grow a retained batch atomically", () => {
   const { apply, decode } = loadInstanceStream(), frames = goFixtureFrames();
   const geometry = { positions: [0, 0, 0] }, material = { color: "white" };
-  const entry = { id: "tinted", count: 1, geometry, material, parentNode: "carrier", _cachedTransforms: new Float32Array(16) };
-  const state = makeSceneState([entry]), observed = [];
+  const entry: StreamBatch = { id: "tinted", count: 1, geometry, material, parentNode: "carrier", _cachedTransforms: new Float32Array(16) };
+  const state = makeSceneState([entry]), observed: number[][] = [];
   let storage;
   for (let i = 1; i <= 5; i++) {
     const bytes = frames[`tinted-${i}`].slice(), frame = decode(bytes);
-    const result = apply(state, bytes, () => observed.push([entry.count, entry.transforms.length, entry.colors.length]), makeMount());
+    const result = apply(state, bytes, () => observed.push([entry.count, entry.transforms!.length, entry.colors!.length]), makeMount());
     assert.equal(result.applied, true);
     assert.equal(entry.count, frame.count);
     assert.equal(entry._cachedTransforms, entry.transforms);
     assert.equal(entry._cachedInstanceColors, entry.colors);
     for (let n = 0; n < frame.count; n++) {
-      assert.deepEqual([...entry.transforms.subarray(n * 16, n * 16 + 16)], [...frame.data.subarray(n * 20, n * 20 + 16)]);
-      assert.deepEqual([...entry.colors.subarray(n * 4, n * 4 + 4)], [...frame.data.subarray(n * 20 + 16, n * 20 + 20)]);
+      assert.deepEqual([...entry.transforms!.subarray(n * 16, n * 16 + 16)], [...frame.data.subarray(n * 20, n * 20 + 16)]);
+      assert.deepEqual([...entry.colors!.subarray(n * 4, n * 4 + 4)], [...frame.data.subarray(n * 20 + 16, n * 20 + 20)]);
     }
     if (i === 1) storage = entry._instanceStreamColorStorage;
     if (i === 2 || i === 3) assert.equal(entry._instanceStreamColorStorage, storage, "shrinking and emptying reuse capacity");
-    const snapshot = [...entry.transforms, ...entry.colors];
+    const snapshot = [...entry.transforms!, ...entry.colors!];
     bytes.fill(0);
-    assert.deepEqual([...entry.transforms, ...entry.colors], snapshot, "producer bytes are independently owned");
+    assert.deepEqual([...entry.transforms!, ...entry.colors!], snapshot, "producer bytes are independently owned");
     assert.equal(entry.geometry, geometry); assert.equal(entry.material, material); assert.equal(entry.parentNode, "carrier");
   }
   assert.deepEqual(observed, [[2, 32, 8], [1, 16, 4], [0, 0, 0], [3, 48, 12], [2, 32, 8]]);
@@ -397,9 +411,9 @@ test("transform-color snapshots grow, shrink, empty and re-grow a retained batch
 
 test("invalid colors/matrices reject the entire snapshot without consuming its revision", () => {
   const { apply, decode } = loadInstanceStream(), frames = goFixtureFrames();
-  const entry = { id: "tinted", count: 0 }, state = makeSceneState([entry]);
+  const entry: StreamBatch = { id: "tinted", count: 0 }, state = makeSceneState([entry]);
   apply(state, frames['tinted-1'], () => {}, makeMount());
-  const transform = entry.transforms, colors = entry.colors, before = [...transform, ...colors];
+  const transform = entry.transforms!, colors = entry.colors!, before = [...transform, ...colors];
   const originalError = console.error; console.error = () => {};
   try {
     for (const [offset, value] of [[0, NaN], [19, Infinity], [18, -Infinity]]) {
@@ -414,9 +428,9 @@ test("invalid colors/matrices reject the entire snapshot without consuming its r
 
 test("same-count color edits retain views and transform-only frames use the current buffers", () => {
   const { apply } = loadInstanceStream(), frames = goFixtureFrames();
-  const entry = { id: "tinted", count: 2 }, state = makeSceneState([entry]);
+  const entry: StreamBatch = { id: "tinted", count: 2 }, state = makeSceneState([entry]);
   apply(state, frames['tinted-1'], () => {}, makeMount());
-  const transforms = entry.transforms, colors = entry.colors;
+  const transforms = entry.transforms!, colors = entry.colors!;
   apply(state, frames['tinted-5'], () => {}, makeMount());
   assert.equal(entry.transforms, transforms); assert.equal(entry.colors, colors);
   assert.equal(colors[1], Math.fround(.8));
@@ -489,33 +503,33 @@ test("one loop snapshot covers consecutive stream writes to a pending frame", ()
 
 test("a real Go-encoded quantized TRS frame decodes and expands to the Go reference matrices", () => {
   const { decode, apply, window: page } = loadInstanceStream({});
-  const window: any = page;
-  const frames = goFixtureFrames() as any;
+  const window = page;
+  const frames = goFixtureFrames();
   const frame = decode(frames["quantized-trs"]);
   assert.ok(frame, "expected a decoded frame");
   assert.equal(frame.kind, 3);
   assert.equal(frame.count, 3);
   assert.equal(frame.words.length, 15);
-  assert.ok(frame.cell.step.every((v: any) => v > 0));
+  assert.ok(frame.cell.step.every((v: number) => v > 0));
 
-  const entry: any = { id: "swarm", count: 0, transforms: new Float32Array(0) };
+  const entry: QuantizedBatch = { id: "swarm", count: 0, transforms: new Float32Array(0) };
   const sceneState = { instancedMeshes: [entry] };
-  const scheduled: any[] = [];
-  const result = apply(sceneState, frames["quantized-trs"], (reason: any) => scheduled.push(reason), null);
+  const scheduled: string[] = [];
+  const result = apply(sceneState, frames["quantized-trs"], (reason: string) => scheduled.push(reason), null);
   assert.deepEqual(result, { applied: true, revision: 4 });
   assert.equal(entry.count, 3);
   assert.equal(entry._instanceStreamRevision, 1, "the entry counts its own changes");
-  assert.equal(entry._quantizedTRS.mirrored, false);
+  assert.equal(entry._quantizedTRS!.mirrored, false);
   assert.deepEqual(apply(sceneState, frames["quantized-trs"], () => {}, null), { applied: false, reason: "stale-revision" });
   assert.equal(window.__gosx_scene3d_quantized_cpu_expansions, undefined, "apply must not expand on the CPU");
 
-  const expected = frames["quantized-trs:decoded"];
+  const expected = frames["quantized-trs:decoded"]!;
   const matrices = entry.transforms;
-  const colors = entry.colors;
+  const colors = entry.colors!;
   assert.equal(window.__gosx_scene3d_quantized_cpu_expansions, 1);
   assert.equal(entry.transforms, matrices, "one expansion per revision");
   assert.equal(window.__gosx_scene3d_quantized_cpu_expansions, 1);
-  expected.forEach((inst: any, n: any) => {
+  expected.forEach((inst, n) => {
     const [x, y, z, w] = inst.Rotation;
     const [sx, sy, sz] = inst.Scale;
     const col0 = [(1 - 2 * (y * y + z * z)) * sx, 2 * (x * y + w * z) * sx, 2 * (x * z - w * y) * sx];
@@ -529,7 +543,7 @@ test("a real Go-encoded quantized TRS frame decodes and expands to the Go refere
   });
 
   // The planner's Object.assign copy must not expand; the copy gets its own accessors.
-  const copy: any = Object.assign({}, entry);
+  const copy = Object.assign({}, entry);
   assert.equal(Object.hasOwn(copy, "transforms"), false);
   window.__gosx_scene3d_quantized_attach(copy);
   assert.equal(copy.transforms, matrices, "the copy shares the cached expansion");
@@ -542,8 +556,8 @@ test("a real Go-encoded quantized TRS frame decodes and expands to the Go refere
 
 test("a later float frame replaces a quantized batch's packed storage", () => {
   const { apply, window } = loadInstanceStream({});
-  const frames = goFixtureFrames() as any;
-  const entry: any = { id: "swarm", count: 0, transforms: new Float32Array(0) };
+  const frames = goFixtureFrames();
+  const entry: QuantizedBatch = { id: "swarm", count: 0, transforms: new Float32Array(0) };
   const sceneState = { instancedMeshes: [entry] };
   apply(sceneState, frames["quantized-trs"], () => {}, null);
   assert.ok(entry._quantizedTRS);
@@ -566,9 +580,9 @@ test("a later float frame replaces a quantized batch's packed storage", () => {
 
 test("quantized frames with a bad cell or a non-finite half scale are rejected whole", () => {
   const { apply } = loadInstanceStream({});
-  const frames = goFixtureFrames() as any;
+  const frames = goFixtureFrames();
   const good = frames["quantized-trs"];
-  const entry: any = { id: "swarm", count: 0, transforms: new Float32Array(0) };
+  const entry: QuantizedBatch = { id: "swarm", count: 0, transforms: new Float32Array(0) };
   const sceneState = { instancedMeshes: [entry] };
   const badCell = good.slice();
   new DataView(badCell.buffer).setFloat32(24 + 8 + 12, 0, true); // step x = 0 (id "swarm" pads to 8)
@@ -582,7 +596,7 @@ test("quantized frames with a bad cell or a non-finite half scale are rejected w
 
 test("a quantized frame knows whether it holds mirrored instances", () => {
   const { apply } = loadInstanceStream({});
-  const good = (goFixtureFrames() as any)["quantized-trs"];
+  const good = goFixtureFrames()["quantized-trs"];
   const signs = [0x8000, 0x8000, 0x8000]; // on scale x, y and z of the second instance
   for (const [flips, mirrored] of [[[0], true], [[1], true], [[2], true], [[0, 1], false], [[0, 1, 2], true]] as [number[], boolean][]) {
     const frame = good.slice(), view = new DataView(frame.buffer, frame.byteOffset);
@@ -591,9 +605,9 @@ test("a quantized frame knows whether it holds mirrored instances", () => {
       const at = words + 6 + axis * 2;
       view.setUint16(at, view.getUint16(at, true) ^ signs[axis], true);
     }
-    const entry: any = { id: "swarm", count: 0, transforms: new Float32Array(0) };
+    const entry: QuantizedBatch = { id: "swarm", count: 0, transforms: new Float32Array(0) };
     assert.equal(apply({ instancedMeshes: [entry] }, frame, () => {}, null).applied, true);
-    assert.equal(entry._quantizedTRS.mirrored, mirrored, "negative scales on axes " + flips);
+    assert.equal(entry._quantizedTRS!.mirrored, mirrored, "negative scales on axes " + flips);
     const m = entry.transforms.subarray(16, 32);
     const det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]);
     assert.equal(det < 0, mirrored, "the matrices agree");

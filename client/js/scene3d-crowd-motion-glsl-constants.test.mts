@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 // This test is the guard against the two literals drifting apart silently.
 const directory = path.dirname(fileURLToPath(import.meta.url));
 
-function constant(file, name) {
+function constant(file: string, name: string) {
   const source = fs.readFileSync(path.join(directory, '..', 'runtime', 'scene3d', file), 'utf8');
   const match = source.match(new RegExp('const ' + name + '\\s*=\\s*([0-9.]+)\\s*;'));
   assert.ok(match, `${name} not found as a const in ${file}`);

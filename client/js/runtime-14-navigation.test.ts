@@ -8,7 +8,7 @@
 
 const test = require("node:test");
 const { transpileRuntimeSource } = require("./runtime-source.ts");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -35,6 +35,34 @@ const {
   installManualTimers,
   createFakeAudioContextHarness,
 } = require("./runtime-test-harness.ts");
+
+type EmittedEvent = import("./runtime-test-harness.ts").EmittedEvent;
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type FakeFormData = import("./runtime-test-harness.ts").FakeFormData;
+type FakeFile = import("./runtime-test-harness.ts").FakeFile;
+type FetchReply = import("./runtime-test-harness.ts").FetchReply;
+type FetchRoute = import("./runtime-test-harness.ts").FetchRoute;
+type OwnerDocument = import("./runtime-test-harness.ts").OwnerDocument;
+type RuntimeTestOptions = import("./runtime-test-harness.ts").RuntimeTestOptions;
+type SceneCommand = import("./runtime-test-harness.ts").SceneCommand;
+
+// What the navigation runtime keeps in __gosx_page_cache.
+type CachedPage = Promise<{ html: string; url: string }> & { __gosxCachedAt?: number };
+type HistoryCall = [method: "push" | "replace", url: string];
+interface AppliedCommand extends SceneCommand { data?: { props: { color?: string } } }
+interface UpgradeSiteOptions extends RuntimeTestOptions {
+  hover?: FakeElement;
+  loader?: boolean;
+  extra?(path: string): FakeElement[];
+}
+interface CueLogEntry { cue: string }
+type SubmitForm = (form: FakeElement, submitter: FakeElement | null, data: FakeFormData) => Promise<unknown>;
+interface HubRecord {
+  entry: { id: string; bindings: { event: string; refresh: boolean; refreshDebounceMs?: number }[] };
+  socket: { close(): void };
+  // Set by the hub client when a message asks for a page refresh.
+  refreshFetchEpoch?: number | null;
+}
 
 const hubConnectionsSource = [
   transpileRuntimeSource("../runtime/host/compatibility.ts"),
@@ -78,7 +106,7 @@ test("navigation keeps retained styles connected for unchanged head order and in
     assert.equal(links.length, 1);
     assert.equal(links[0], stylesheet);
     if (addMeta) {
-      assert.ok(env.document.head.childNodes.indexOf(env.document.head.children.find(node => node.getAttribute("name") === "description")) < env.document.head.childNodes.indexOf(stylesheet));
+      assert.ok(env.document.head.childNodes.indexOf(env.document.head.children.find(node => node.getAttribute("name") === "description")!) < env.document.head.childNodes.indexOf(stylesheet));
     }
   }
 });
@@ -90,7 +118,7 @@ test("navigation still applies an intentional stylesheet cascade reorder", async
     fetchRoutes: { [url]: { text: "__REORDERED_STYLE__", url } },
     parseHTML(html) { return parsedDocs.get(html); },
   });
-  function style(name, owner) {
+  function style(name: string, owner: OwnerDocument) {
     const node = new FakeElement("link", owner);
     node.setAttribute("rel", "stylesheet");
     node.setAttribute("href", "/" + name + ".css");
@@ -121,10 +149,10 @@ test("application-owned popstate entries can cancel page navigation without clai
     title: "History destination", headNodes: [], bodyNodes: [new FakeElement("main", null)],
   }));
   const originalDispatch = env.document.dispatchEvent.bind(env.document);
-  env.document.dispatchEvent = function(event) {
+  env.document.dispatchEvent = function(event: { type: string; detail?: { url?: string; state?: { localSelection?: string } | null } }) {
     if (event.type === "gosx:popstate") {
-      assert.equal(event.detail.url, url);
-      if (event.detail.state && event.detail.state.localSelection) return false;
+      assert.equal(event.detail!.url, url);
+      if (event.detail!.state && event.detail!.state.localSelection) return false;
     }
     return originalDispatch(event);
   };
@@ -132,7 +160,9 @@ test("application-owned popstate entries can cancel page navigation without clai
   // Native history moves the URL before delivering popstate. Keep the
   // runtime's original page distinct from the history destination.
   env.context.location.href = url;
-  const popstate = env.windowListeners.get("popstate")[0];
+  // This listener reads only `state`, so the test gives the event no type. The
+  // method form of the declaration is what lets a listener take less.
+  const popstate: { handle(event: { type?: string; state?: object | null }): unknown }["handle"] = env.windowListeners.get("popstate")![0];
   const before = env.fetchCalls.length;
   popstate({ state: { localSelection: "piece-1" } });
   await flushAsyncWork();
@@ -176,7 +206,7 @@ test("initial document navigation state replays after parser-built links exist",
   link.setAttribute("data-gosx-link", "true");
   env.document.body.appendChild(link);
 
-  const bindingSnapshots = [];
+  const bindingSnapshots: (string | null)[] = [];
   env.context.__gosx.actions = {
     refreshBindings() {
       bindingSnapshots.push(link.getAttribute("aria-current"));
@@ -193,7 +223,7 @@ test("initial document navigation state replays after parser-built links exist",
 test("bootstrap restores legacy page navigation into the preserved namespace", async () => {
   const env = createContext({ elements: [] });
   const navigation = { navigate() {}, revalidate() {} };
-  const namespace = { host: env.context.__gosx.host, runtime: env.context.__gosx.runtime, request() {}, relay: {} };
+  const namespace: Record<string, unknown> = { host: env.context.__gosx.host, runtime: env.context.__gosx.runtime, request() {}, relay: {} };
   env.context.__gosx = namespace;
   env.context.__gosx_page_nav = navigation;
 
@@ -293,8 +323,8 @@ test("navigation runtime swaps managed head/body and calls page lifecycle hooks"
   oldBody.id = "old-page";
   oldBody.textContent = "old-page";
 
-  const disposeCalls = [];
-  const bootstrapCalls = [];
+  const disposeCalls: string[] = [];
+  const bootstrapCalls: string[] = [];
   const parsedDocs = new Map();
 
   const env = createContext({
@@ -335,7 +365,7 @@ test("navigation runtime swaps managed head/body and calls page lifecycle hooks"
   runScript(navigationSource, env.context, "navigation_runtime.js");
   assert.equal(env.context.__gosx.navigation, env.context.__gosx_page_nav);
   assert.equal(typeof env.context.__gosx.navigation.navigate, "function");
-  const clickListener = env.document.eventListeners.get("click").find((listener) => listener.name === "onClick");
+  const clickListener = env.document.eventListeners.get("click")!.find((listener) => listener.name === "onClick")!;
   let prevented = false;
   clickListener({
     type: "click",
@@ -358,14 +388,14 @@ test("navigation runtime swaps managed head/body and calls page lifecycle hooks"
   assert.deepEqual(bootstrapCalls, ["bootstrap"]);
   assert.equal(env.document.title, "Docs");
   assert.equal(env.context.location.href, "http://localhost:3000/docs");
-  assert.equal(env.document.getElementById("new-page").textContent, "new-page");
-  assert.equal(env.document.head.childNodes[1].getAttribute("content"), "new");
-  assert.equal(env.fetchCalls[0].init.headers["X-GoSX-Navigation"], "1");
-  assert.equal(env.document.dispatchedEvents.at(-1).type, "gosx:navigate");
+  assert.equal(env.document.getElementById("new-page")!.textContent, "new-page");
+  assert.equal(env.document.head.childNodes[1].getAttribute!("content"), "new");
+  assert.equal(env.fetchCalls[0].init.headers!["X-GoSX-Navigation"], "1");
+  assert.equal(env.document.dispatchedEvents.at(-1)!.type, "gosx:navigate");
   assert.equal(env.document.activeElement, env.document.getElementById("new-page"));
-  assert.equal(env.document.activeElement.getAttribute("tabindex"), "-1");
-  assert.equal(env.document.dispatchedEvents.at(-1).detail.focusTargetId, "new-page");
-  assert.equal(env.document.body.childNodes.at(-1).textContent, "Docs");
+  assert.equal(env.document.activeElement!.getAttribute("tabindex"), "-1");
+  assert.equal(env.document.dispatchedEvents.at(-1)!.detail!.focusTargetId, "new-page");
+  assert.equal(env.document.body.childNodes.at(-1)!.textContent, "Docs");
   assert.equal(env.scrollCalls.length, 1);
   assert.equal(env.scrollCalls[0].length, 1);
   assert.equal(env.scrollCalls[0][0].top, 0);
@@ -408,16 +438,16 @@ test("navigation revalidate invalidates cache and reconciles the current page wi
     bodyNodes: [freshMain],
   }));
 
-  const stale = Promise.resolve({ html: "__STALE_AGENDA__", url });
+  const stale: CachedPage = Promise.resolve({ html: "__STALE_AGENDA__", url });
   stale.__gosxCachedAt = Date.now();
   env.context.__gosx_page_cache = new Map([[url, stale]]);
-  const historyCalls = [];
+  const historyCalls: HistoryCall[] = [];
   env.context.history = {
-    pushState(_state, _title, nextURL) {
+    pushState(_state: unknown, _title: string, nextURL: string) {
       historyCalls.push(["push", String(nextURL)]);
       env.context.location.href = String(nextURL);
     },
-    replaceState(_state, _title, nextURL) {
+    replaceState(_state: unknown, _title: string, nextURL: string) {
       historyCalls.push(["replace", String(nextURL)]);
       env.context.location.href = String(nextURL);
     },
@@ -447,8 +477,8 @@ test("navigation revalidate invalidates cache and reconciles the current page wi
   assert.equal(env.fetchCalls[0].url, url);
   assert.notEqual(env.context.__gosx_page_cache.get(url), stale);
   assert.equal(env.document.title, "Fresh agenda");
-  assert.equal(env.document.getElementById("fresh-agenda").textContent, "fresh");
-  assert.equal(env.document.head.childNodes[1].getAttribute("content"), "fresh agenda");
+  assert.equal(env.document.getElementById("fresh-agenda")!.textContent, "fresh");
+  assert.equal(env.document.head.childNodes[1].getAttribute!("content"), "fresh agenda");
   assert.deepEqual(historyCalls, [["replace", url]]);
   assert.equal(env.context.location.href, url);
   assert.deepEqual(env.scrollCalls, []);
@@ -473,24 +503,24 @@ test("programmatic navigation soft-fetches only same-origin HTTP URLs", async ()
     },
     parseHTML(html) { return parsedDocs.get(html); },
   });
-  const assigned = [];
-  const replaced = [];
-  env.context.location.assign = (url) => assigned.push(String(url));
-  env.context.location.replace = (url) => replaced.push(String(url));
+  const assigned: string[] = [];
+  const replaced: string[] = [];
+  env.context.location.assign = (url: string) => assigned.push(String(url));
+  env.context.location.replace = (url: string) => replaced.push(String(url));
   env.context.__gosx_dispose_page = async function() {};
   env.context.__gosx_bootstrap_page = async function() {};
   runScript(navigationSource, env.context, "navigation_runtime.js");
 
   assert.equal(await env.context.__gosx.navigation.navigate(safeURL), true);
   assert.equal(env.fetchCalls.length, 1);
-  assert.equal(env.document.getElementById("safe-page").id, "safe-page");
+  assert.equal(env.document.getElementById("safe-page")!.id, "safe-page");
 
   await assert.rejects(
     env.context.__gosx.navigation.navigate(redirectedURL),
     /blocked cross-origin navigation response/,
   );
   assert.equal(env.fetchCalls.length, 2);
-  assert.equal(env.document.getElementById("safe-page").id, "safe-page");
+  assert.equal(env.document.getElementById("safe-page")!.id, "safe-page");
 
   assert.equal(await env.context.__gosx.navigation.navigate("https://elsewhere.example/path"), true);
   assert.deepEqual(assigned, ["https://elsewhere.example/path"]);
@@ -561,13 +591,13 @@ test("navigation carries an authored fragment across a fetch response that omits
   }));
   env.context.__gosx_dispose_page = async function() {};
   env.context.__gosx_bootstrap_page = async function() {};
-  const historyCalls = [];
+  const historyCalls: HistoryCall[] = [];
   env.context.history = {
-    pushState(_state, _title, url) {
+    pushState(_state: unknown, _title: string, url: string) {
       historyCalls.push(["push", String(url)]);
       env.context.location.href = String(url);
     },
-    replaceState(_state, _title, url) {
+    replaceState(_state: unknown, _title: string, url: string) {
       historyCalls.push(["replace", String(url)]);
       env.context.location.href = String(url);
     },
@@ -580,7 +610,7 @@ test("navigation carries an authored fragment across a fetch response that omits
   assert.deepEqual(historyCalls, [["push", "http://localhost:3000/board?view=all#board-pool"]]);
   assert.equal(env.context.location.href, "http://localhost:3000/board?view=all#board-pool");
   assert.equal(env.fetchCalls[0].url, requestedURL);
-  const renderedPool = env.document.getElementById("board-pool");
+  const renderedPool = env.document.getElementById("board-pool")!;
   assert.equal(renderedPool.scrollIntoViewCalls.length, 1);
   assert.equal(env.scrollCalls.length, 0);
   assert.equal(env.document.activeElement, renderedPool);
@@ -599,13 +629,13 @@ test("same-resource fragment navigation updates history and a11y without fetchin
   main.appendChild(first);
   main.appendChild(second);
   env.document.body.appendChild(main);
-  const historyCalls = [];
+  const historyCalls: HistoryCall[] = [];
   env.context.history = {
-    pushState(_state, _title, url) {
+    pushState(_state: unknown, _title: string, url: string) {
       historyCalls.push(["push", String(url)]);
       env.context.location.href = String(url);
     },
-    replaceState(_state, _title, url) {
+    replaceState(_state: unknown, _title: string, url: string) {
       historyCalls.push(["replace", String(url)]);
       env.context.location.href = String(url);
     },
@@ -662,23 +692,23 @@ test("managed action hash redirects revalidate, replace history, and scroll to t
     title: "Board",
     bodyNodes: [main],
   }));
-  const stale = Promise.resolve({ html: "__STALE_BOARD__", url: pageURL });
+  const stale: CachedPage = Promise.resolve({ html: "__STALE_BOARD__", url: pageURL });
   stale.__gosxCachedAt = Date.now();
   env.context.__gosx_page_cache = new Map([[redirectURL, stale]]);
-  const historyCalls = [];
+  const historyCalls: HistoryCall[] = [];
   env.context.history = {
-    pushState(_state, _title, url) {
+    pushState(_state: unknown, _title: string, url: string) {
       historyCalls.push(["push", String(url)]);
       env.context.location.href = String(url);
     },
-    replaceState(_state, _title, url) {
+    replaceState(_state: unknown, _title: string, url: string) {
       historyCalls.push(["replace", String(url)]);
       env.context.location.href = String(url);
     },
   };
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  env.document.eventListeners.get("submit")[0]({
+  env.document.eventListeners.get("submit")![0]({
     type: "submit",
     target: form,
     defaultPrevented: false,
@@ -690,7 +720,7 @@ test("managed action hash redirects revalidate, replace history, and scroll to t
   assert.notEqual(env.context.__gosx_page_cache.get(redirectURL), stale);
   assert.deepEqual(historyCalls, [["replace", redirectURL]]);
   assert.equal(env.scrollCalls.length, 0);
-  assert.equal(env.document.getElementById("board-pool").scrollIntoViewCalls.length, 1);
+  assert.equal(env.document.getElementById("board-pool")!.scrollIntoViewCalls.length, 1);
   assert.equal(env.document.activeElement, env.document.getElementById("board-pool"));
 });
 
@@ -720,14 +750,14 @@ test("managed links retain the current page on pre-apply failures and can retry"
         return buildNavigatedDocument({title: "Target", bodyNodes: [main]});
       },
     });
-    const alerts = [];
-    env.context.alert = message => alerts.push(message);
+    const alerts: string[] = [];
+    env.context.alert = (message: string) => alerts.push(message);
     env.context.location.href = original;
     env.context.__gosx_dispose_page = async function() { disposed += 1; };
     env.context.__gosx_bootstrap_page = async function() {};
     runScript(navigationSource, env.context, "navigation_runtime.js");
     draft.focus();
-    const click = () => env.document.eventListeners.get("click").find((listener) => listener.name === "onClick")({
+    const click = () => env.document.eventListeners.get("click")!.find((listener) => listener.name === "onClick")!({
       type: "click", button: 0, target: link, defaultPrevented: false,
       metaKey: false, ctrlKey: false, shiftKey: false, altKey: false,
       preventDefault() { this.defaultPrevented = true; },
@@ -763,7 +793,7 @@ test("hostless navigation errors replace older alerts and can be dismissed", asy
     return element;
   };
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  const click = target => env.document.eventListeners.get("click").find((listener) => listener.name === "onClick")({
+  const click = (target: FakeElement | null) => env.document.eventListeners.get("click")!.find((listener) => listener.name === "onClick")!({
     type: "click", button: 0, target, defaultPrevented: false,
     metaKey: false, ctrlKey: false, shiftKey: false, altKey: false,
     preventDefault() { this.defaultPrevented = true; },
@@ -797,7 +827,7 @@ test("managed navigation failures use the page's alert toast host", async () => 
   host.setAttribute("data-gosx-toast-host", "");
   const env = createContext({elements: [link, host], fetchRoutes: {[url]: {ok: false, status: 503, text: "unavailable", url}}});
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  env.document.eventListeners.get("click").find((listener) => listener.name === "onClick")({type: "click", button: 0, target: link,
+  env.document.eventListeners.get("click")!.find((listener) => listener.name === "onClick")!({type: "click", button: 0, target: link,
     defaultPrevented: false, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false,
     preventDefault() { this.defaultPrevented = true; }});
   await flushAsyncWork();
@@ -818,7 +848,7 @@ test("managed links still hard-load when page application fails", async () => {
     parseHTML() { return buildNavigatedDocument({title: "Target", bodyNodes: [new FakeElement("main", null)]}); }});
   env.context.__gosx_dispose_page = async function() { throw new Error("dispose failed"); };
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  env.document.eventListeners.get("click").find((listener) => listener.name === "onClick")({type: "click", button: 0, target: link,
+  env.document.eventListeners.get("click")!.find((listener) => listener.name === "onClick")!({type: "click", button: 0, target: link,
     defaultPrevented: false, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false,
     preventDefault() { this.defaultPrevented = true; }});
   await flushAsyncWork();
@@ -843,7 +873,7 @@ test("navigation revalidate rejects cleanly so callers can use the documented ha
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
   await assert.rejects(
-    env.context.__gosx.navigation.revalidate().catch(function(error) {
+    env.context.__gosx.navigation.revalidate().catch(function(error: unknown) {
       env.context.location.reload();
       throw error;
     }),
@@ -852,7 +882,7 @@ test("navigation revalidate rejects cleanly so callers can use the documented ha
 
   assert.equal(reloads, 1);
   assert.equal(env.context.location.href, url);
-  assert.equal(env.document.getElementById("current-agenda").textContent, "still current");
+  assert.equal(env.document.getElementById("current-agenda")!.textContent, "still current");
   assert.equal(env.context.__gosx.navigation.getState().phase, "idle");
   assert.equal(env.context.__gosx.navigation.getFetchEpoch().started, 1);
   assert.equal(env.context.__gosx.navigation.getFetchEpoch().applied, 0);
@@ -860,7 +890,7 @@ test("navigation revalidate rejects cleanly so callers can use the documented ha
 
 test("navigation fetch epoch stays uncommitted while pending and commits after page apply", async () => {
   const url = "http://localhost:3000/pending";
-  let resolveFetch;
+  let resolveFetch!: (reply: FetchReply) => void;
   const parsedDocs = new Map();
   const env = createContext({
     fetchRoutes: {
@@ -1030,8 +1060,8 @@ test("declarative revalidation triggers exactly once when its src body changes, 
   assert.equal(versionCalls, 3);
   assert.equal(env.fetchCalls.filter((call) => call.url === url).length, 1, "an unchanged body never triggers a second revalidate");
 
-  const versionRequest = env.fetchCalls.find((call) => call.url === versionURL);
-  assert.equal(versionRequest.init.headers.Accept, "application/json");
+  const versionRequest = env.fetchCalls.find((call) => call.url === versionURL)!;
+  assert.equal(versionRequest.init.headers!.Accept, "application/json");
   assert.equal(versionRequest.init.cache, "no-store");
 });
 
@@ -1094,7 +1124,7 @@ test("declarative revalidation skips a tick while a navigation is already in fli
   const main = new FakeElement("main", null);
   main.setAttribute("data-gosx-revalidate-interval", "4s");
   main.setAttribute("data-gosx-revalidate-src", "/api/league/version");
-  let resolvePending;
+  let resolvePending!: (reply: FetchReply) => void;
   const parsedDocs = new Map();
   const env = createContext({
     elements: [main],
@@ -1173,7 +1203,7 @@ test("declarative revalidation discards a stale-generation poll that settles aft
   main.setAttribute("data-gosx-revalidate-src", "/api/league/version");
 
   let versionCalls = 0;
-  let resolveStalePoll;
+  let resolveStalePoll!: (reply: FetchReply) => void;
   const parsedDocs = new Map();
   const env = createContext({
     elements: [main],
@@ -1306,7 +1336,7 @@ test("declarative revalidation skips a tick while the previous poll has not sett
   main.setAttribute("data-gosx-revalidate-interval", "4s");
   main.setAttribute("data-gosx-revalidate-src", "/api/league/version");
   let versionCalls = 0;
-  let resolveVersion;
+  let resolveVersion!: (reply: FetchReply) => void;
   const env = createContext({
     elements: [main],
     fetchRoutes: {
@@ -1431,7 +1461,7 @@ test("declarative revalidation skips a tick while a managed form submission is i
   form.setAttribute("method", "post");
   form.setAttribute("data-gosx-form", "");
 
-  let resolveAction;
+  let resolveAction!: (reply: FetchReply) => void;
   const parsedDocs = new Map();
   const env = createContext({
     elements: [main, form],
@@ -1456,7 +1486,7 @@ test("declarative revalidation skips a tick while a managed form submission is i
   runScript(navigationSource, env.context, "navigation_runtime.js");
   assert.equal(timers.count(), 1);
 
-  const submitListener = env.document.eventListeners.get("submit")[0];
+  const submitListener = env.document.eventListeners.get("submit")![0];
   submitListener({
     type: "submit",
     target: form,
@@ -1509,7 +1539,7 @@ test("navigation runtime sends typed beacons once per soft navigation path", asy
   link.setAttribute("data-gosx-link", "");
   link.textContent = "Docs";
 
-  const env = createContext({
+  const env = createContext<unknown, string>({
     elements: [link],
     fetchRoutes: {
       "http://localhost:3000/docs?tab=runtime": {
@@ -1548,14 +1578,14 @@ test("navigation runtime sends typed beacons once per soft navigation path", asy
   assert.equal(first.init.method, "POST");
   assert.equal(first.init.credentials, "same-origin");
   assert.equal(first.init.keepalive, true);
-  const payload = JSON.parse(first.init.body);
+  const payload = JSON.parse(first.init.body!);
   assert.deepEqual(payload, {
     path: "/docs?tab=runtime",
     navigation_id: payload.navigation_id,
   });
   assert.match(payload.navigation_id, /^[0-9a-f-]{36}$/);
 
-  const clickListener = env.document.eventListeners.get("click").find((listener) => listener.name === "onClick");
+  const clickListener = env.document.eventListeners.get("click")!.find((listener) => listener.name === "onClick")!;
   clickListener({
     type: "click",
     button: 0,
@@ -1576,17 +1606,22 @@ test("navigation runtime sends typed beacons once per soft navigation path", asy
 
 test("navigation runtime aborts stale fetches and lets the newest navigation win", async () => {
   class TestAbortSignal {
+    declare aborted: boolean;
+    declare listeners: (() => void)[];
+
     constructor() {
       this.aborted = false;
       this.listeners = [];
     }
 
-    addEventListener(type, listener) {
+    addEventListener(type: string, listener: () => void) {
       if (type === "abort") this.listeners.push(listener);
     }
   }
 
   class TestAbortController {
+    declare signal: TestAbortSignal;
+
     constructor() {
       this.signal = new TestAbortSignal();
     }
@@ -1602,13 +1637,13 @@ test("navigation runtime aborts stale fetches and lets the newest navigation win
     title: "Slow",
     bodyNodes: [new FakeElement("main", null)],
   });
-  slowDoc.body.firstChild.id = "slow-page";
+  (slowDoc.body.firstChild as FakeElement).id = "slow-page";
   slowDoc.body.firstChild.textContent = "slow";
   const fastDoc = buildNavigatedDocument({
     title: "Fast",
     bodyNodes: [new FakeElement("main", null)],
   });
-  fastDoc.body.firstChild.id = "fast-page";
+  (fastDoc.body.firstChild as FakeElement).id = "fast-page";
   fastDoc.body.firstChild.textContent = "fast";
 
   const parsedDocs = new Map([
@@ -1642,7 +1677,7 @@ test("navigation runtime aborts stale fetches and lets the newest navigation win
 
   assert.deepEqual(results, [false, true]);
   assert.equal(env.context.location.href, "http://localhost:3000/fast");
-  assert.equal(env.document.getElementById("fast-page").textContent, "fast");
+  assert.equal(env.document.getElementById("fast-page")!.textContent, "fast");
   assert.equal(env.document.getElementById("slow-page"), null);
   assert.equal(env.context.__gosx.navigation.getFetchEpoch().started, 2);
   assert.equal(env.context.__gosx.navigation.getFetchEpoch().applied, 2);
@@ -1668,7 +1703,7 @@ test("without AbortController a late navigation cannot change the committed page
   env.context.AbortController = undefined;
   const history: string[] = [];
   env.context.history = {
-    pushState(_state: any, _title: string, url: string) {
+    pushState(_state: unknown, _title: string, url: string) {
       history.push(String(url));
       env.context.location.href = String(url);
     },
@@ -1680,7 +1715,7 @@ test("without AbortController a late navigation cannot change the committed page
   const fast = nav.navigate(fastURL);
   assert.equal(nav.getState().pendingURL, fastURL);
   assert.equal(await fast, true);
-  const focused = env.document.activeElement;
+  const focused = env.document.activeElement!;
   assert.equal(focused.id, "fast");
   releaseSlow();
   assert.equal(await slow, false);
@@ -1694,23 +1729,28 @@ test("without AbortController a late navigation cannot change the committed page
   assert.equal(nav.getState().pendingURL, "");
   assert.equal(nav.getFetchEpoch().applied, 2);
   assert.equal(env.document.querySelector("[data-gosx-announcer]").textContent, "Fast");
-  assert.deepEqual(env.document.dispatchedEvents.filter((e: any) => e.type === "gosx:navigate")
-    .map((e: any) => e.detail.url), [fastURL]);
+  assert.deepEqual(env.document.dispatchedEvents.filter(e => e.type === "gosx:navigate")
+    .map(e => e.detail!.url), [fastURL]);
 });
 
 test("same-target pending navigations share one fetch and let the newest caller apply", async () => {
   class TestAbortSignal {
+    declare aborted: boolean;
+    declare listeners: (() => void)[];
+
     constructor() {
       this.aborted = false;
       this.listeners = [];
     }
 
-    addEventListener(type, listener) {
+    addEventListener(type: string, listener: () => void) {
       if (type === "abort") this.listeners.push(listener);
     }
   }
 
   class TestAbortController {
+    declare signal: TestAbortSignal;
+
     constructor() {
       this.signal = new TestAbortSignal();
     }
@@ -1724,7 +1764,7 @@ test("same-target pending navigations share one fetch and let the newest caller 
 
   for (const mode of ["ordinary", "revalidate"]) {
     const url = "http://localhost:3000/coalesced-" + mode;
-    let resolveFetch;
+    let resolveFetch!: (reply: FetchReply) => void;
     const parsedDocs = new Map();
     const main = new FakeElement("main", null);
     main.id = "coalesced-page-" + mode;
@@ -1737,7 +1777,7 @@ test("same-target pending navigations share one fetch and let the newest caller 
       fetchRoutes: {
         [url]: (_url, init) => new Promise((resolve, reject) => {
           resolveFetch = resolve;
-          init.signal.addEventListener("abort", () => {
+          init.signal!.addEventListener("abort", () => {
             const error = new Error("navigation aborted");
             error.name = "AbortError";
             reject(error);
@@ -1764,7 +1804,7 @@ test("same-target pending navigations share one fetch and let the newest caller 
     assert.equal(env.context.__gosx.navigation.getState().phase, "pending", mode);
     resolveFetch({ text: "__COALESCED_PAGE__", url });
     assert.deepEqual(await Promise.all([first, newest]), [false, true], mode);
-    assert.equal(env.document.getElementById("coalesced-page-" + mode).textContent, mode);
+    assert.equal(env.document.getElementById("coalesced-page-" + mode)!.textContent, mode);
     assert.equal(env.context.__gosx.navigation.getState().phase, "idle", mode);
     const epoch = env.context.__gosx.navigation.getFetchEpoch();
     assert.equal(epoch.started, 1, mode);
@@ -1779,8 +1819,8 @@ test("stale same-URL requests cannot evict a newer cached request", async () => 
     const link = new FakeElement("a", null);
     link.setAttribute("href", url);
     link.setAttribute("data-gosx-link", "");
-    let settleStale;
-    let resolveFresh;
+    let settleStale!: () => void;
+    let resolveFresh!: (reply: FetchReply) => void;
     let routeCalls = 0;
     const parsedDocs = new Map();
     const env = createContext({
@@ -1833,7 +1873,7 @@ test("stale same-URL requests cannot evict a newer cached request", async () => 
     settleStale();
     const staleResult = await stale;
     assert.equal(staleResult, false, staleOutcome);
-    env.document.eventListeners.get("mouseover")[0]({ type: "mouseover", target: link });
+    env.document.eventListeners.get("mouseover")![0]({ type: "mouseover", target: link });
     await Promise.resolve();
     assert.equal(routeCalls, 2, staleOutcome + " must retain request B");
 
@@ -1841,7 +1881,7 @@ test("stale same-URL requests cannot evict a newer cached request", async () => 
     assert.equal(await fresh, true, staleOutcome);
     assert.equal(env.context.__gosx_page_cache.has(url), true, staleOutcome);
     assert.equal(
-      env.document.getElementById("fresh-race-" + staleOutcome).textContent,
+      env.document.getElementById("fresh-race-" + staleOutcome)!.textContent,
       "fresh " + staleOutcome,
     );
   }
@@ -1868,7 +1908,7 @@ test("navigation runtime reports failures through the shared diagnostics policy"
     env.context.__gosx_page_nav.navigate("http://localhost:3000/broken"),
     /navigation fetch failed with status 503/
   );
-  const issue = env.context.__gosx.listIssues().find((entry) => entry.scope === "navigation");
+  const issue = env.context.__gosx.listIssues().find((entry: { scope: string }) => entry.scope === "navigation");
   assert.ok(issue);
   assert.equal(issue.type, "navigation");
   assert.equal(issue.severity, "warning");
@@ -1960,7 +2000,7 @@ test("navigation runtime loads patch, lifecycle, and managed scripts before page
     "managed",
     "bootstrap",
   ]);
-  assert.equal(env.document.getElementById("runtime-page").textContent, "Runtime page");
+  assert.equal(env.document.getElementById("runtime-page")!.textContent, "Runtime page");
   assert.equal(env.document.getElementById("managed-script"), null);
   const loadedManagedScript = env.document.head.children.find(
     (node) => node.getAttribute("data-gosx-script") === "managed",
@@ -1971,7 +2011,7 @@ test("navigation runtime loads patch, lifecycle, and managed scripts before page
   assert.equal(loadedManagedScript.getAttribute("crossorigin"), "use-credentials");
   assert.equal(loadedManagedScript.getAttribute("referrerpolicy"), "same-origin");
   assert.deepEqual(
-    Array.from(env.context.__gosx.document.get().assets.scripts, (entry) => entry.role),
+    Array.from(env.context.__gosx.document.get().assets.scripts, (entry: { role: string }) => entry.role),
     ["patch", "lifecycle"],
   );
 });
@@ -2089,7 +2129,7 @@ test("navigation runtime injects the bootstrap script when window.__gosx_bootstr
   await flushAsyncWork();
 
   assert.deepEqual(env.context.__scriptOrder, ["bootstrap-script"]);
-  assert.equal(env.document.getElementById("needs-bootstrap-page").textContent, "Needs bootstrap page");
+  assert.equal(env.document.getElementById("needs-bootstrap-page")!.textContent, "Needs bootstrap page");
 });
 
 test("navigation runtime replays only opted-in inline scripts after page bootstrap", async () => {
@@ -2120,7 +2160,7 @@ test("navigation runtime replays only opted-in inline scripts after page bootstr
   await flushAsyncWork();
 
   const originalBootstrap = env.context.__gosx_bootstrap_page;
-  env.context.__gosx_bootstrap_page = async function(reuseIDs) {
+  env.context.__gosx_bootstrap_page = async function(reuseIDs?: Set<string>) {
     env.context.__scriptOrder.push("bootstrap");
     await originalBootstrap(reuseIDs);
     env.context.__bootstrapDone = true;
@@ -2161,8 +2201,8 @@ test("navigation runtime replays only opted-in inline scripts after page bootstr
 
   assert.deepEqual(env.context.__scriptOrder, ["dispose", "bootstrap", "replay-after-bootstrap"]);
   assert.equal(env.context.__inlineReplayCount, 1);
-  assert.equal(env.document.getElementById("inline-replay-page").textContent, "Inline replay");
-  const replayedScript = env.document.getElementById("replay-script");
+  assert.equal(env.document.getElementById("inline-replay-page")!.textContent, "Inline replay");
+  const replayedScript = env.document.getElementById("replay-script")!;
   assert.equal(replayedScript.getAttribute("data-gosx-navigation-replayed"), "true");
   assert.equal(replayedScript.getAttribute("nonce"), "active-document-nonce");
 });
@@ -2191,7 +2231,7 @@ test("navigation runtime replays pre-bootstrap inline scripts before page bootst
   await flushAsyncWork();
 
   const originalBootstrap = env.context.__gosx_bootstrap_page;
-  env.context.__gosx_bootstrap_page = async function(reuseIDs) {
+  env.context.__gosx_bootstrap_page = async function(reuseIDs?: Set<string>) {
     env.context.__scriptOrder.push("bootstrap");
     await originalBootstrap(reuseIDs);
     env.context.__bootstrapDone = true;
@@ -2231,8 +2271,8 @@ test("navigation runtime replays pre-bootstrap inline scripts before page bootst
     "bootstrap",
     "post-after-bootstrap",
   ]);
-  assert.equal(env.document.getElementById("replay-pre-script").getAttribute("data-gosx-navigation-replayed"), "true");
-  assert.equal(env.document.getElementById("replay-post-script").getAttribute("data-gosx-navigation-replayed"), "true");
+  assert.equal(env.document.getElementById("replay-pre-script")!.getAttribute("data-gosx-navigation-replayed"), "true");
+  assert.equal(env.document.getElementById("replay-post-script")!.getAttribute("data-gosx-navigation-replayed"), "true");
 });
 
 test("navigation runtime caches lifecycle scripts across page transitions", async () => {
@@ -2268,7 +2308,7 @@ test("navigation runtime caches lifecycle scripts across page transitions", asyn
   };
   env.context.__gosx_dispose_page = async function() {};
 
-  function lifecycleDoc(title, id) {
+  function lifecycleDoc(title: string, id: string) {
     const script = new FakeElement("script", null);
     script.setAttribute("data-gosx-script", "lifecycle");
     script.setAttribute("src", "/shared-lifecycle.js");
@@ -2299,7 +2339,7 @@ test("navigation runtime caches lifecycle scripts across page transitions", asyn
     1,
   );
   assert.equal(bootstrapCount, 2);
-  assert.equal(env.document.getElementById("page-b").textContent, "Page B");
+  assert.equal(env.document.getElementById("page-b")!.textContent, "Page B");
 });
 
 // --- Persistent scene engines across soft navigations (v0.34.0) ---
@@ -2374,8 +2414,8 @@ test("navigation runtime reuses an engine with an identical scene: same canvas e
     bodyNodes: [nextMountPlaceholder, manifestScript],
   }));
 
-  const events = [];
-  env.context.__gosx_emit = function(level, cat, msg, fields) {
+  const events: EmittedEvent[] = [];
+  env.context.__gosx_emit = function(level: string, cat: string, msg: string, fields?: Record<string, unknown>) {
     events.push({ level, cat, msg, fields: fields || {} });
   };
 
@@ -2384,7 +2424,7 @@ test("navigation runtime reuses an engine with an identical scene: same canvas e
   await flushAsyncWork();
 
   assert.equal(disposed, false, "identical-scene navigation must not dispose the engine");
-  const liveMount = env.document.getElementById("bg-scene");
+  const liveMount = env.document.getElementById("bg-scene")!;
   assert.strictEqual(liveMount, mount, "the mount element itself must be the SAME live element, not a clone");
   assert.strictEqual(liveMount.children[0], canvasBefore, "the SAME canvas element must survive the navigation");
   assert.equal(mount.getAttribute("data-gosx-engine-reused"), "true");
@@ -2398,12 +2438,12 @@ test("navigation runtime reuses an engine with an identical scene: same canvas e
 test("stripe bridge never replaces the framework page lifecycle hooks", async () => {
   const env = createContext({});
 
-  const bootstrapCalls = [];
-  const disposeCalls = [];
-  env.context.__gosx_bootstrap_page = async function(reuseEngineIDs) {
+  const bootstrapCalls: Set<string>[] = [];
+  const disposeCalls: Set<string>[] = [];
+  env.context.__gosx_bootstrap_page = async function(reuseEngineIDs: Set<string>) {
     bootstrapCalls.push(reuseEngineIDs);
   };
-  env.context.__gosx_dispose_page = async function(reuseEngineIDs) {
+  env.context.__gosx_dispose_page = async function(reuseEngineIDs: Set<string>) {
     disposeCalls.push(reuseEngineIDs);
   };
 
@@ -2488,8 +2528,8 @@ test("navigation runtime reuses an engine across a soft navigation after Stripe 
     bodyNodes: [nextMountPlaceholder, manifestScript],
   }));
 
-  const events = [];
-  env.context.__gosx_emit = function(level, cat, msg, fields) {
+  const events: EmittedEvent[] = [];
+  env.context.__gosx_emit = function(level: string, cat: string, msg: string, fields?: Record<string, unknown>) {
     events.push({ level, cat, msg, fields: fields || {} });
   };
 
@@ -2498,7 +2538,7 @@ test("navigation runtime reuses an engine across a soft navigation after Stripe 
   await flushAsyncWork();
 
   assert.equal(disposed, false, "identical-scene navigation must not dispose the engine after Stripe surface registration");
-  const liveMount = env.document.getElementById("bg-scene-stripe");
+  const liveMount = env.document.getElementById("bg-scene-stripe")!;
   assert.strictEqual(liveMount, mount, "the mount element itself must be the SAME live element, not a clone");
   assert.strictEqual(liveMount.children[0], canvasBefore, "the SAME canvas element must survive the navigation");
   assert.equal(
@@ -2586,7 +2626,7 @@ test("navigation runtime reuses an engine when incoming scene still carries shad
   await flushAsyncWork();
 
   assert.equal(disposed, false, "raw shaderLib refs must compare equal after incoming manifest inflation");
-  const liveMount = env.document.getElementById("bg-scene-postfx");
+  const liveMount = env.document.getElementById("bg-scene-postfx")!;
   assert.strictEqual(liveMount, mount, "the live mount must be carried over");
   assert.strictEqual(liveMount.children[0], canvasBefore, "the existing canvas must survive");
   assert.equal(manifestScript.textContent.includes("fragmentWGSLRef"), true, "incoming DOM manifest text must not be mutated");
@@ -2648,9 +2688,9 @@ test("split runtime command-diffs a Scene3D material edit and keeps the same can
     disposed = true;
     return originalDispose();
   };
-  const appliedCommands = [];
+  const appliedCommands: AppliedCommand[] = [];
   const originalApplyCommands = recordBefore.handle.applyCommands.bind(recordBefore.handle);
-  recordBefore.handle.applyCommands = function(commands) {
+  recordBefore.handle.applyCommands = function(commands: AppliedCommand[]) {
     appliedCommands.push(...commands);
     return originalApplyCommands(commands);
   };
@@ -2668,8 +2708,8 @@ test("split runtime command-diffs a Scene3D material edit and keeps the same can
     bodyNodes: [nextMountPlaceholder, manifestScript],
   }));
 
-  const events = [];
-  env.context.__gosx_emit = function(level, cat, msg, fields) {
+  const events: EmittedEvent[] = [];
+  env.context.__gosx_emit = function(level: string, cat: string, msg: string, fields?: Record<string, unknown>) {
     events.push({ level, cat, msg, fields: fields || {} });
   };
 
@@ -2678,13 +2718,13 @@ test("split runtime command-diffs a Scene3D material edit and keeps the same can
   await flushAsyncWork();
 
   assert.equal(disposed, false, "split runtime must reuse a command-diffable Scene3D engine");
-  const liveMount = env.document.getElementById("bg-scene-split");
+  const liveMount = env.document.getElementById("bg-scene-split")!;
   assert.strictEqual(liveMount, mount, "split runtime must move the same mount element");
   assert.strictEqual(liveMount.children[0], canvasBefore, "split runtime must keep the same canvas element");
   assert.equal(liveMount.getAttribute("data-gosx-engine-reused"), "true");
   assert.strictEqual(env.context.__gosx.engines.get("bg-scene-split"), recordBefore, "the same engine record must persist");
   assert.deepEqual(appliedCommands.map((command) => command.kind), [1, 0]);
-  assert.equal(appliedCommands[1].data.props.color, "#ff8d8d");
+  assert.equal(appliedCommands[1].data!.props.color, "#ff8d8d");
   assert.equal(
     events.some((e) => e.msg === "engine-reused-across-navigation" && e.fields.engineID === "bg-scene-split"),
     true,
@@ -2707,10 +2747,10 @@ test("Scene3D public command API queues before ready, applies with ack, and reje
   const mount = new FakeElement("div", env.document);
   mount.id = "queued-scene";
   env.document.body.appendChild(mount);
-  const applied = [];
+  const applied: SceneCommand[][] = [];
   const handle = {
     __gosxScene3DCommandReady: true,
-    applyCommands(received) {
+    applyCommands(received: SceneCommand[]) {
       applied.push(received);
       return Promise.resolve({ ok: true });
     },
@@ -2821,7 +2861,7 @@ test("Scene3D public command revisions stay monotonic across navigation reuse", 
   await env.context.__gosx_page_nav.navigate("http://localhost:3000/revision-next");
   await flushAsyncWork();
 
-  const liveMount = env.document.getElementById("revision-scene");
+  const liveMount = env.document.getElementById("revision-scene")!;
   assert.strictEqual(liveMount, mount, "engine mount must be reused");
   const second = await env.context.__gosx.scene3d.dispatchCommands("revision-scene", [
     { kind: 14, data: { effects: [{ name: "lens", uniforms: { amount: 0.3 } }] } },
@@ -2844,8 +2884,8 @@ test("Scene3D public command API loads through the authored compat URL and rejec
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
   runScript(bootstrapFeatureScene3DSource, env.context, "bootstrap-feature-scene3d.js");
 
-  const applied = [];
-  const ack = await env.context.__gosx.scene3d.dispatchCommands({ id: "ready-scene", __gosxScene3DCommandReady: true, applyCommands: (received) => {
+  const applied: SceneCommand[][] = [];
+  const ack = await env.context.__gosx.scene3d.dispatchCommands({ id: "ready-scene", __gosxScene3DCommandReady: true, applyCommands: (received: SceneCommand[]) => {
     applied.push(received);
     return Promise.resolve();
   } }, commands);
@@ -2869,7 +2909,7 @@ test("Scene3D public command API loads through the authored compat URL and rejec
 test("Scene3D public command API retries lazy command chunk load after failure", async () => {
   const env = createContext({});
   const commands = [{ kind: 14, data: { effects: [{ name: "retry", uniforms: { amount: 1 } }] } }];
-  const applied = [];
+  const applied: SceneCommand[][] = [];
   let attempts = 0;
   // Count and fail only the command chunk. The base scene3d chunk also warm
   // starts the WebGL chunk on a browser with no navigator.gpu, so a global
@@ -2878,17 +2918,17 @@ test("Scene3D public command API retries lazy command chunk load after failure",
     env.fetchCalls.push({ url: src, init: {} });
     const isCommandChunk = String(src).indexOf("bootstrap-feature-scene3d-command.js") >= 0;
     if (!isCommandChunk) {
-      setTimeout(() => { scriptElement.onload({}); }, 0);
+      setTimeout(() => { scriptElement.onload!({}); }, 0);
       return;
     }
     attempts += 1;
     setTimeout(() => {
       if (attempts === 1) {
-        scriptElement.onerror(new Error("script not found: " + src));
+        scriptElement.onerror!(new Error("script not found: " + src));
         return;
       }
       runScript(bootstrapFeatureScene3DCommandSource, env.context, src);
-      scriptElement.onload({});
+      scriptElement.onload!({});
     }, 0);
   };
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
@@ -2897,7 +2937,7 @@ test("Scene3D public command API retries lazy command chunk load after failure",
   const target = {
     id: "retry-scene",
     __gosxScene3DCommandReady: true,
-    applyCommands(received) {
+    applyCommands(received: SceneCommand[]) {
       applied.push(received);
       return Promise.resolve();
     },
@@ -2914,16 +2954,16 @@ test("Scene3D public command API retries lazy command chunk load after failure",
 });
 
 test("Scene3D WebGL recovery API owns one-shot session persistence and reload", () => {
-  function makeSessionStorage(initial) {
+  function makeSessionStorage(initial: Record<string, string>) {
     const values = new Map(Object.entries(initial || {}));
     return {
-      getItem(key) {
+      getItem(key: string) {
         return values.has(key) ? values.get(key) : null;
       },
-      setItem(key, value) {
+      setItem(key: string, value: string) {
         values.set(key, String(value));
       },
-      removeItem(key) {
+      removeItem(key: string) {
         values.delete(key);
       },
     };
@@ -2986,8 +3026,8 @@ test("Scene3D canonical preloadModel wraps legacy model preload hook", async () 
   assert.equal(typeof env.context.__gosx.scene3d.preloadModel, "function");
   assert.equal(typeof env.context.__gosx_scene3d_preload_model, "function");
   const original = env.context.__gosx_scene3d_preload_model;
-  const calls = [];
-  env.context.__gosx_scene3d_preload_model = function(src) {
+  const calls: string[] = [];
+  env.context.__gosx_scene3d_preload_model = function(src: string) {
     calls.push(src);
     return Promise.resolve({ src: src, objects: [] });
   };
@@ -3067,9 +3107,9 @@ test("navigation runtime command-diffs a Scene3D material edit and preserves the
     disposed = true;
     return originalDispose();
   };
-  const appliedCommands = [];
+  const appliedCommands: AppliedCommand[] = [];
   const originalApplyCommands = recordBefore.handle.applyCommands.bind(recordBefore.handle);
-  recordBefore.handle.applyCommands = function(commands) {
+  recordBefore.handle.applyCommands = function(commands: AppliedCommand[]) {
     appliedCommands.push(...commands);
     return originalApplyCommands(commands);
   };
@@ -3108,8 +3148,8 @@ test("navigation runtime command-diffs a Scene3D material edit and preserves the
     bodyNodes: [nextMountPlaceholder, manifestScript],
   }));
 
-  const events = [];
-  env.context.__gosx_emit = function(level, cat, msg, fields) {
+  const events: EmittedEvent[] = [];
+  env.context.__gosx_emit = function(level: string, cat: string, msg: string, fields?: Record<string, unknown>) {
     events.push({ level, cat, msg, fields: fields || {} });
   };
 
@@ -3118,14 +3158,14 @@ test("navigation runtime command-diffs a Scene3D material edit and preserves the
   await flushAsyncWork();
 
   assert.equal(disposed, false, "a command-diffable material edit must not dispose the engine");
-  const liveMount = env.document.getElementById("bg-scene-2");
+  const liveMount = env.document.getElementById("bg-scene-2")!;
   assert.strictEqual(liveMount, mount, "the live Scene3D mount must be adopted into the incoming page");
   assert.strictEqual(liveMount.children[0], canvasBefore, "the same renderer canvas must survive the edit");
   assert.strictEqual(env.context.__gosx.engines.get("bg-scene-2"), recordBefore);
   assert.deepEqual(appliedCommands.map((command) => command.kind), [1, 0]);
   assert.equal(appliedCommands[0].objectId, "demo-box");
   assert.equal(appliedCommands[1].objectId, "demo-box");
-  assert.equal(appliedCommands[1].data.props.color, "#ff8d8d");
+  assert.equal(appliedCommands[1].data!.props.color, "#ff8d8d");
   assert.equal(
     events.some((e) => e.msg === "engine-reused-across-navigation" && e.fields.engineID === "bg-scene-2"),
     true,
@@ -3259,7 +3299,7 @@ test("navigation runtime remounts Scene3D when a command-diff application fails"
 });
 
 test("navigation runtime reuses an engine and its hub connection", async () => {
-  function makeSocket(url) {
+  function makeSocket(url: string) {
     return {
       url,
       closeCalled: false,
@@ -3353,7 +3393,7 @@ test("navigation runtime reuses an engine and its hub connection", async () => {
 
   // The engine and hub both survive the navigation.
   assert.equal(disposed, false, "identical-scene navigation must not dispose the engine even with a hub present");
-  assert.strictEqual(env.document.getElementById("bg-scene-3").children[0], canvasBefore);
+  assert.strictEqual(env.document.getElementById("bg-scene-3")!.children[0], canvasBefore);
 
   assert.equal(socketBefore.closeCalled, false, "the wanted hub socket must stay open on navigation");
   assert.equal(env.context.__gosx.hubs.size, 1);
@@ -3480,13 +3520,13 @@ test("navigation runtime prefetches marked links and reuses cached HTML", async 
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
 
-  const overListener = env.document.eventListeners.get("mouseover")[0];
+  const overListener = env.document.eventListeners.get("mouseover")![0];
   overListener({ type: "mouseover", target: link });
   await flushAsyncWork();
   assert.equal(env.fetchCalls.length, 1);
   assert.equal(link.getAttribute("data-gosx-prefetch-state"), "ready");
 
-  const clickListener = env.document.eventListeners.get("click").find((listener) => listener.name === "onClick");
+  const clickListener = env.document.eventListeners.get("click")!.find((listener) => listener.name === "onClick")!;
   clickListener({
     type: "click",
     button: 0,
@@ -3519,8 +3559,8 @@ test("navigation prefetch never requests external or non-HTTP managed links", as
   const env = createContext({ elements: [external, dangerous, blob] });
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  const hover = env.document.eventListeners.get("mouseover")[0];
-  const focus = env.document.eventListeners.get("focusin")[0];
+  const hover = env.document.eventListeners.get("mouseover")![0];
+  const focus = env.document.eventListeners.get("focusin")![0];
   for (const link of [external, dangerous, blob]) {
     hover({ type: "mouseover", target: link });
     focus({ type: "focusin", target: link });
@@ -3561,7 +3601,7 @@ test("navigation runtime page cache entries expire after their TTL", async () =>
   const clock = installManualClock(env.context, 0);
   runScript(navigationSource, env.context, "navigation_runtime.js");
 
-  const overListener = env.document.eventListeners.get("mouseover")[0];
+  const overListener = env.document.eventListeners.get("mouseover")![0];
 
   overListener({ type: "mouseover", target: link });
   await flushAsyncWork();
@@ -3614,7 +3654,7 @@ test("navigation runtime never caches HTML for a page that opts out via meta", a
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
 
-  const overListener = env.document.eventListeners.get("mouseover")[0];
+  const overListener = env.document.eventListeners.get("mouseover")![0];
 
   overListener({ type: "mouseover", target: link });
   await flushAsyncWork();
@@ -3677,7 +3717,7 @@ test("navigation runtime skips intent prefetch under reduced-data conditions", a
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
 
-  const overListener = env.document.eventListeners.get("mouseover")[0];
+  const overListener = env.document.eventListeners.get("mouseover")![0];
   overListener({ type: "mouseover", target: link });
   await flushAsyncWork();
 
@@ -3714,7 +3754,7 @@ test("navigation runtime leaves non-interceptable links to native handling", asy
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
 
-  const clickListener = env.document.eventListeners.get("click").find((listener) => listener.name === "onClick");
+  const clickListener = env.document.eventListeners.get("click")!.find((listener) => listener.name === "onClick")!;
   for (const [link, overrides] of [
     [hashLink, {}],
     [externalLink, {}],
@@ -3756,8 +3796,8 @@ test("navigation runtime consumes exact current-page link clicks without soft na
   stableBody.id = "stable-page";
   stableBody.textContent = "Home";
 
-  const disposeCalls = [];
-  const bootstrapCalls = [];
+  const disposeCalls: string[] = [];
+  const bootstrapCalls: string[] = [];
   const env = createContext({
     elements: [link, stableBody],
   });
@@ -3770,12 +3810,12 @@ test("navigation runtime consumes exact current-page link clicks without soft na
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
 
-  const overListener = env.document.eventListeners.get("mouseover")[0];
+  const overListener = env.document.eventListeners.get("mouseover")![0];
   overListener({ type: "mouseover", target: link });
   await flushAsyncWork();
 
   let prevented = false;
-  const clickListener = env.document.eventListeners.get("click").find((listener) => listener.name === "onClick");
+  const clickListener = env.document.eventListeners.get("click")!.find((listener) => listener.name === "onClick")!;
   clickListener({
     type: "click",
     target: link,
@@ -3797,8 +3837,8 @@ test("navigation runtime consumes exact current-page link clicks without soft na
   assert.deepEqual(disposeCalls, []);
   assert.deepEqual(bootstrapCalls, []);
   assert.equal(env.document.getElementById("stable-page"), stableBody);
-  assert.equal(env.document.dispatchedEvents.at(-1).type, "gosx:navigate");
-  assert.equal(env.document.dispatchedEvents.at(-1).detail.url, "http://localhost:3000/");
+  assert.equal(env.document.dispatchedEvents.at(-1)!.type, "gosx:navigate");
+  assert.equal(env.document.dispatchedEvents.at(-1)!.detail!.url, "http://localhost:3000/");
   assert.equal(
     JSON.stringify(env.scrollCalls.at(-1)),
     JSON.stringify([{ top: 0, left: 0, behavior: "instant" }]),
@@ -3857,14 +3897,14 @@ test("navigation runtime absolutizes managed asset URLs during navigation", asyn
   runScript(navigationSource, env.context, "navigation_runtime.js");
   await env.context.__gosx_page_nav.navigate("http://localhost:3000/docs/runtime/index.html");
 
-  assert.equal(env.document.head.childNodes[1].getAttribute("href"), "http://localhost:3000/docs/runtime/favicon.svg");
-  assert.equal(env.document.getElementById("hero").getAttribute("src"), "http://localhost:3000/docs/runtime/hero.png");
+  assert.equal(env.document.head.childNodes[1].getAttribute!("href"), "http://localhost:3000/docs/runtime/favicon.svg");
+  assert.equal(env.document.getElementById("hero")!.getAttribute("src"), "http://localhost:3000/docs/runtime/hero.png");
   assert.equal(
-    env.document.getElementById("hero").getAttribute("srcset"),
+    env.document.getElementById("hero")!.getAttribute("srcset"),
     "http://localhost:3000/docs/runtime/hero.png 1x, http://localhost:3000/docs/runtime/hero@2x.png 2x",
   );
-  assert.equal(env.document.getElementById("signup").getAttribute("action"), "http://localhost:3000/docs/runtime/signup");
-  assert.equal(env.document.getElementById("promo").getAttribute("poster"), "http://localhost:3000/docs/runtime/poster.jpg");
+  assert.equal(env.document.getElementById("signup")!.getAttribute("action"), "http://localhost:3000/docs/runtime/signup");
+  assert.equal(env.document.getElementById("promo")!.getAttribute("poster"), "http://localhost:3000/docs/runtime/poster.jpg");
   assert.equal(env.fetchCalls[1].url, "http://localhost:3000/docs/runtime/runtime.js");
   assert.equal(env.context.__navScriptLoaded, 1);
 });
@@ -3910,16 +3950,16 @@ test("navigation runtime honors explicit a11y markers and hash targets", async (
   await env.context.__gosx_page_nav.navigate("http://localhost:3000/docs/a11y#details");
   await flushAsyncWork();
 
-  const renderedTarget = env.document.getElementById("details");
+  const renderedTarget = env.document.getElementById("details")!;
   assert.equal(env.document.activeElement, renderedTarget);
   assert.equal(renderedTarget.getAttribute("tabindex"), "-1");
   assert.equal(renderedTarget.scrollIntoViewCalls.length, 1);
   assert.equal(renderedTarget.scrollIntoViewCalls[0].length, 1);
   assert.equal(renderedTarget.scrollIntoViewCalls[0][0].behavior, "instant");
   assert.deepEqual(env.scrollCalls, []);
-  assert.equal(env.document.body.childNodes.at(-1).textContent, "Accessibility docs");
-  assert.equal(env.document.dispatchedEvents.at(-1).detail.announcement, "Accessibility docs");
-  assert.equal(env.document.dispatchedEvents.at(-1).detail.focusTargetId, "details");
+  assert.equal(env.document.body.childNodes.at(-1)!.textContent, "Accessibility docs");
+  assert.equal(env.document.dispatchedEvents.at(-1)!.detail!.announcement, "Accessibility docs");
+  assert.equal(env.document.dispatchedEvents.at(-1)!.detail!.focusTargetId, "details");
 });
 
 test("navigation runtime preserves scroll when requested and still focuses the target", async () => {
@@ -3961,13 +4001,13 @@ test("navigation runtime preserves scroll when requested and still focuses the t
   });
   await flushAsyncWork();
 
-  const renderedTarget = env.document.getElementById("details");
+  const renderedTarget = env.document.getElementById("details")!;
   assert.equal(renderedTarget.scrollIntoViewCalls.length, 0);
   assert.deepEqual(env.scrollCalls, []);
   assert.equal(env.document.activeElement, renderedTarget);
-  assert.equal(env.document.dispatchedEvents.at(-1).type, "gosx:navigate");
-  assert.equal(env.document.dispatchedEvents.at(-1).detail.replace, true);
-  assert.equal(env.document.dispatchedEvents.at(-1).detail.focusTargetId, "details");
+  assert.equal(env.document.dispatchedEvents.at(-1)!.type, "gosx:navigate");
+  assert.equal(env.document.dispatchedEvents.at(-1)!.detail!.replace, true);
+  assert.equal(env.document.dispatchedEvents.at(-1)!.detail!.focusTargetId, "details");
 });
 
 test("navigation runtime intercepts managed form submissions and forwards action data", async () => {
@@ -3986,9 +4026,9 @@ test("navigation runtime intercepts managed form submissions and forwards action
   submitter.setAttribute("value", "publish");
   form.appendChild(submitter);
 
-  const inputBatchCalls = [];
+  const inputBatchCalls: string[] = [];
   const parsedDocs = new Map();
-  const env = createContext({
+  const env = createContext<unknown, FakeFormData>({
     elements: [form],
     fetchRoutes: {
       "http://localhost:3000/save": {
@@ -4004,7 +4044,7 @@ test("navigation runtime intercepts managed form submissions and forwards action
       return parsedDocs.get(html);
     },
   });
-  env.context.__gosx_set_input_batch = function(payload) {
+  env.context.__gosx_set_input_batch = function(payload: string) {
     inputBatchCalls.push(payload);
     return null;
   };
@@ -4018,16 +4058,16 @@ test("navigation runtime intercepts managed form submissions and forwards action
     title: "Done",
     bodyNodes: [doneBody],
   }));
-  const staleDone = Promise.resolve({ html: "__STALE_DONE__", url: "http://localhost:3000/done" });
+  const staleDone: CachedPage = Promise.resolve({ html: "__STALE_DONE__", url: "http://localhost:3000/done" });
   staleDone.__gosxCachedAt = Date.now();
   env.context.__gosx_page_cache = new Map([["http://localhost:3000/done", staleDone]]);
-  const historyCalls = [];
+  const historyCalls: HistoryCall[] = [];
   env.context.history = {
-    pushState(_state, _title, url) {
+    pushState(_state: unknown, _title: string, url: string) {
       historyCalls.push(["push", String(url)]);
       env.context.location.href = String(url);
     },
-    replaceState(_state, _title, url) {
+    replaceState(_state: unknown, _title: string, url: string) {
       historyCalls.push(["replace", String(url)]);
       env.context.location.href = String(url);
     },
@@ -4035,7 +4075,7 @@ test("navigation runtime intercepts managed form submissions and forwards action
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
 
-  const submitListener = env.document.eventListeners.get("submit")[0];
+  const submitListener = env.document.eventListeners.get("submit")![0];
   let prevented = false;
   submitListener({
     type: "submit",
@@ -4053,18 +4093,18 @@ test("navigation runtime intercepts managed form submissions and forwards action
   assert.equal(prevented, true);
   assert.equal(env.fetchCalls[0].url, "http://localhost:3000/save");
   assert.equal(env.fetchCalls[0].init.method, "POST");
-  assert.equal(env.fetchCalls[0].init.headers.Accept, "application/json");
+  assert.equal(env.fetchCalls[0].init.headers!.Accept, "application/json");
   assert.equal(env.fetchCalls[0].init.body instanceof FakeFormData, true);
-  assert.equal(env.fetchCalls[0].init.body.has("title"), true);
-  assert.equal(env.fetchCalls[0].init.body.has("intent"), true);
+  assert.equal(env.fetchCalls[0].init.body!.has("title"), true);
+  assert.equal(env.fetchCalls[0].init.body!.has("intent"), true);
   assert.deepEqual(inputBatchCalls, ['{"$draft.title":"hello"}']);
   assert.equal(env.fetchCalls[1].url, "http://localhost:3000/done");
   assert.notEqual(env.context.__gosx_page_cache.get("http://localhost:3000/done"), staleDone);
   assert.equal(env.context.location.href, "http://localhost:3000/done");
-  assert.equal(env.document.getElementById("done").textContent, "done");
+  assert.equal(env.document.getElementById("done")!.textContent, "done");
   assert.deepEqual(historyCalls, [["push", "http://localhost:3000/done"]]);
   assert.equal(env.scrollCalls.length, 1);
-  assert.equal(env.document.dispatchedEvents.at(-1).type, "gosx:form:result");
+  assert.equal(env.document.dispatchedEvents.at(-1)!.type, "gosx:form:result");
   assert.equal(form.getAttribute("data-gosx-pending"), null);
   assert.equal(form.getAttribute("data-gosx-form-state"), "idle");
   assert.equal(form.parentNode, null);
@@ -4101,23 +4141,23 @@ test("managed action same-URL redirects force a cache-bypassing soft refresh", a
     title: "Agenda",
     bodyNodes: [fresh],
   }));
-  const stale = Promise.resolve({ html: "__STALE_AGENDA__", url: pageURL });
+  const stale: CachedPage = Promise.resolve({ html: "__STALE_AGENDA__", url: pageURL });
   stale.__gosxCachedAt = Date.now();
   env.context.__gosx_page_cache = new Map([[pageURL, stale]]);
-  const historyCalls = [];
+  const historyCalls: HistoryCall[] = [];
   env.context.history = {
-    pushState(_state, _title, url) {
+    pushState(_state: unknown, _title: string, url: string) {
       historyCalls.push(["push", String(url)]);
       env.context.location.href = String(url);
     },
-    replaceState(_state, _title, url) {
+    replaceState(_state: unknown, _title: string, url: string) {
       historyCalls.push(["replace", String(url)]);
       env.context.location.href = String(url);
     },
   };
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  env.document.eventListeners.get("submit")[0]({
+  env.document.eventListeners.get("submit")![0]({
     type: "submit",
     target: form,
     defaultPrevented: false,
@@ -4127,7 +4167,7 @@ test("managed action same-URL redirects force a cache-bypassing soft refresh", a
 
   assert.deepEqual(env.fetchCalls.map((call) => call.url), [actionURL, pageURL]);
   assert.notEqual(env.context.__gosx_page_cache.get(pageURL), stale);
-  assert.equal(env.document.getElementById("fresh-agenda-after-move").textContent, "Session moved");
+  assert.equal(env.document.getElementById("fresh-agenda-after-move")!.textContent, "Session moved");
   assert.deepEqual(historyCalls, [["replace", pageURL]]);
   assert.deepEqual(env.scrollCalls, []);
   assert.equal(form.parentNode, null);
@@ -4164,7 +4204,7 @@ test("a successful redirected correction clears the previous retained form error
     env.context.__gosx_bootstrap_page = async function() {};
     parsedDocs.set("__CORRECTED_FORM__", buildNavigatedDocument({title: "Corrected", bodyNodes: [makeForm()]}));
     runScript(navigationSource, env.context, "navigation_runtime.js");
-    const submit = () => env.document.eventListeners.get("submit")[0]({
+    const submit = () => env.document.eventListeners.get("submit")![0]({
       type: "submit", target: form, defaultPrevented: false,
       preventDefault() { this.defaultPrevented = true; },
     });
@@ -4202,7 +4242,7 @@ test("accepted redirects preserve a destination form's current error feedback", 
   env.context.__gosx_bootstrap_page = async function() {};
   parsedDocs.set("__DESTINATION_ERROR__", buildNavigatedDocument({bodyNodes: [destination]}));
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  env.document.eventListeners.get("submit")[0]({
+  env.document.eventListeners.get("submit")![0]({
     type: "submit", target: form, defaultPrevented: false,
     preventDefault() { this.defaultPrevented = true; },
   });
@@ -4224,7 +4264,7 @@ test("an older redirected completion cannot restore over a newer pending or fail
   const fresh = form.cloneNode(true);
   const parsedDocs = new Map();
   let calls = 0;
-  let resolveNewer;
+  let resolveNewer!: (reply: FetchReply) => void;
   const env = createContext({
     elements: [form],
     fetchRoutes: {
@@ -4242,12 +4282,12 @@ test("an older redirected completion cannot restore over a newer pending or fail
   runScript(navigationSource, env.context, "navigation_runtime.js");
   // A queue adapter can begin the next submission from the public result
   // event, before the previous submitFormWith finalizer has returned.
-  env.context.__gosx.editQueue = {submit: (form, submitter, data, send) => send(form, submitter, data)};
-  const submit = () => env.document.eventListeners.get("submit")[0]({
+  env.context.__gosx.editQueue = {submit: (form: FakeElement, submitter: FakeElement | null, data: FakeFormData, send: SubmitForm) => send(form, submitter, data)};
+  const submit = () => env.document.eventListeners.get("submit")![0]({
     type: "submit", target: form, defaultPrevented: false,
     preventDefault() { this.defaultPrevented = true; },
   });
-  env.document.addEventListener("gosx:form:result", event => {
+  env.document.addEventListener("gosx:form:result", (event: { detail: { result?: { redirect?: string } } }) => {
     if (event.detail.result?.redirect) submit();
   });
   submit();
@@ -4263,17 +4303,22 @@ test("an older redirected completion cannot restore over a newer pending or fail
 
 test("accepted action redirects replace pre-mutation pending pages with a fresh fetch", async () => {
   class TestAbortSignal {
+    declare aborted: boolean;
+    declare listeners: (() => void)[];
+
     constructor() {
       this.aborted = false;
       this.listeners = [];
     }
 
-    addEventListener(type, listener) {
+    addEventListener(type: string, listener: () => void) {
       if (type === "abort") this.listeners.push(listener);
     }
   }
 
   class TestAbortController {
+    declare signal: TestAbortSignal;
+
     constructor() {
       this.signal = new TestAbortSignal();
     }
@@ -4296,8 +4341,8 @@ test("accepted action redirects replace pre-mutation pending pages with a fresh 
     form.setAttribute("action", actionURL);
     form.setAttribute("method", "post");
     form.setAttribute("data-gosx-form", "");
-    let rejectStale;
-    let staleSignal;
+    let rejectStale!: (error: Error) => void;
+    let staleSignal!: AbortSignal;
     let targetCalls = 0;
     const parsedDocs = new Map();
     const freshMain = new FakeElement("main", null);
@@ -4314,7 +4359,7 @@ test("accepted action redirects replace pre-mutation pending pages with a fresh 
         [targetURL]: (_url, init) => {
           targetCalls += 1;
           if (targetCalls === 1) {
-            staleSignal = init.signal;
+            staleSignal = init.signal!;
             return new Promise((_resolve, reject) => { rejectStale = reject; });
           }
           return { text: "__POST_MUTATION__", url: targetURL };
@@ -4326,13 +4371,13 @@ test("accepted action redirects replace pre-mutation pending pages with a fresh 
     env.context.location.href = currentURL;
     env.context.__gosx_dispose_page = async function() {};
     env.context.__gosx_bootstrap_page = async function() {};
-    const historyCalls = [];
+    const historyCalls: HistoryCall[] = [];
     env.context.history = {
-      pushState(_state, _title, url) {
+      pushState(_state: unknown, _title: string, url: string) {
         historyCalls.push(["push", String(url)]);
         env.context.location.href = String(url);
       },
-      replaceState(_state, _title, url) {
+      replaceState(_state: unknown, _title: string, url: string) {
         historyCalls.push(["replace", String(url)]);
         env.context.location.href = String(url);
       },
@@ -4345,7 +4390,7 @@ test("accepted action redirects replace pre-mutation pending pages with a fresh 
     await Promise.resolve();
     assert.equal(targetCalls, 1, label);
 
-    env.document.eventListeners.get("submit")[0]({
+    env.document.eventListeners.get("submit")![0]({
       type: "submit",
       target: form,
       defaultPrevented: false,
@@ -4360,7 +4405,7 @@ test("accepted action redirects replace pre-mutation pending pages with a fresh 
       [[targetURL, "GET"], [actionURL, "POST"], [targetURL, "GET"]],
       label,
     );
-    assert.equal(env.document.getElementById(freshMain.id).textContent, "fresh after mutation", label);
+    assert.equal(env.document.getElementById(freshMain.id)!.textContent, "fresh after mutation", label);
     assert.equal(env.context.__gosx.navigation.getState().phase, "idle", label);
     assert.deepEqual(historyCalls, [[sameURL ? "replace" : "push", targetURL]], label);
 
@@ -4369,7 +4414,7 @@ test("accepted action redirects replace pre-mutation pending pages with a fresh 
     rejectStale(abortError);
     assert.equal(await stale, false, label);
     assert.equal(env.context.__gosx_page_cache.has(targetURL), true, label);
-    assert.equal(env.document.getElementById(freshMain.id).textContent, "fresh after mutation", label);
+    assert.equal(env.document.getElementById(freshMain.id)!.textContent, "fresh after mutation", label);
   }
 });
 
@@ -4410,7 +4455,7 @@ test("action redirect fetch suppresses an older same-tab hub refresh echo", asyn
     env.context,
     "30c-tail-hub-connections.js",
   );
-  const record = {
+  const record: HubRecord = {
     entry: {
       id: "gosx-hub-action-echo",
       bindings: [{ event: "agenda.changed", refresh: true, refreshDebounceMs: 180 }],
@@ -4418,13 +4463,13 @@ test("action redirect fetch suppresses an older same-tab hub refresh echo", asyn
     socket: { close() {} },
   };
   env.context.__gosx.hubs.set(record.entry.id, record);
-  let hubTimer = null;
+  let hubTimer: () => void = null!;
   let hubDelay = null;
   let capturedEpoch = null;
   emitHubEvent = function() {
     const realSetTimeout = env.context.setTimeout;
     const realClearTimeout = env.context.clearTimeout;
-    env.context.setTimeout = function(callback, delay) {
+    env.context.setTimeout = function(callback: () => void, delay: number) {
       hubTimer = callback;
       hubDelay = delay;
       return 701;
@@ -4439,7 +4484,7 @@ test("action redirect fetch suppresses an older same-tab hub refresh echo", asyn
     env.context.clearTimeout = realClearTimeout;
   };
 
-  env.document.eventListeners.get("submit")[0]({
+  env.document.eventListeners.get("submit")![0]({
     type: "submit",
     target: form,
     defaultPrevented: false,
@@ -4466,8 +4511,8 @@ test("Hub refresh waits for a real pending navigation before refreshing its sett
   for (const outcome of ["success", "failure"]) {
     const currentURL = "http://localhost:3000/";
     const pendingURL = "http://localhost:3000/pending-" + outcome;
-    let settlePending;
-    let pendingSignal;
+    let settlePending!: () => void;
+    let pendingSignal!: AbortSignal;
     let pendingCalls = 0;
     const parsedDocs = new Map();
     const currentMain = new FakeElement("main", null);
@@ -4487,7 +4532,7 @@ test("Hub refresh waits for a real pending navigation before refreshing its sett
         [pendingURL]: (_url, init) => {
           pendingCalls += 1;
           if (pendingCalls > 1) return { text: "__PENDING_NAVIGATION__", url: pendingURL };
-          pendingSignal = init.signal;
+          pendingSignal = init.signal!;
           return new Promise((resolve, reject) => {
             settlePending = outcome === "success"
               ? () => resolve({ text: "__PENDING_NAVIGATION__", url: pendingURL })
@@ -4508,7 +4553,7 @@ test("Hub refresh waits for a real pending navigation before refreshing its sett
       env.context,
       "30c-tail-hub-connections.js",
     );
-    const record = {
+    const record: HubRecord = {
       entry: {
         id: "gosx-hub-pending-" + outcome,
         bindings: [{ event: "changed", refresh: true }],
@@ -4592,16 +4637,16 @@ test("accepted action redirects never resubmit the POST when soft navigation fai
     };
     const env = createContext({ elements: [form], fetchRoutes });
     env.context.location.href = scenario.pageURL;
-    const hardNavigations = [];
-    env.context.location.assign = function(url) {
+    const hardNavigations: [method: string, url: string][] = [];
+    env.context.location.assign = function(url: string) {
       hardNavigations.push(["assign", String(url)]);
     };
-    env.context.location.replace = function(url) {
+    env.context.location.replace = function(url: string) {
       hardNavigations.push(["replace", String(url)]);
     };
 
     runScript(navigationSource, env.context, "navigation_runtime.js");
-    env.document.eventListeners.get("submit")[0]({
+    env.document.eventListeners.get("submit")![0]({
       type: "submit",
       target: form,
       defaultPrevented: false,
@@ -4639,12 +4684,12 @@ test("accepted actions block malformed and unsafe redirect targets without nativ
         [actionURL]: { text: JSON.stringify({ ok: true, redirect }), url: actionURL },
       },
     });
-    const hardNavigations = [];
-    env.context.location.assign = function(url) { hardNavigations.push(["assign", String(url)]); };
-    env.context.location.replace = function(url) { hardNavigations.push(["replace", String(url)]); };
+    const hardNavigations: [method: string, url: string][] = [];
+    env.context.location.assign = function(url: string) { hardNavigations.push(["assign", String(url)]); };
+    env.context.location.replace = function(url: string) { hardNavigations.push(["replace", String(url)]); };
 
     runScript(navigationSource, env.context, "navigation_runtime.js");
-    env.document.eventListeners.get("submit")[0]({
+    env.document.eventListeners.get("submit")![0]({
       type: "submit",
       target: form,
       defaultPrevented: false,
@@ -4673,12 +4718,12 @@ test("action POST transport failure does not resubmit natively after dispatch", 
       [actionURL]() { throw new Error("action transport failed"); },
     },
   });
-  const hardNavigations = [];
-  env.context.location.assign = function(url) { hardNavigations.push(["assign", String(url)]); };
-  env.context.location.replace = function(url) { hardNavigations.push(["replace", String(url)]); };
+  const hardNavigations: [method: string, url: string][] = [];
+  env.context.location.assign = function(url: string) { hardNavigations.push(["assign", String(url)]); };
+  env.context.location.replace = function(url: string) { hardNavigations.push(["replace", String(url)]); };
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  env.document.eventListeners.get("submit")[0]({
+  env.document.eventListeners.get("submit")![0]({
     type: "submit",
     target: form,
     submitter,
@@ -4700,7 +4745,7 @@ test("navigation runtime exposes programmatic managed action submission", async 
   main.setAttribute("data-gosx-main", "");
   main.setAttribute("data-gosx-csrf-token", "root-token");
 
-  const env = createContext({
+  const env = createContext<unknown, FakeFormData>({
     elements: [main],
     fetchRoutes: {
       "http://localhost:3000/play/__actions/pilot": {
@@ -4728,13 +4773,13 @@ test("navigation runtime exposes programmatic managed action submission", async 
   assert.equal(form.getAttribute("data-gosx-form-state"), "success");
   assert.equal(env.fetchCalls[0].url, "http://localhost:3000/play/__actions/pilot");
   assert.equal(env.fetchCalls[0].init.method, "POST");
-  assert.equal(env.fetchCalls[0].init.headers["X-CSRF-Token"], "root-token");
-  assert.deepEqual(env.fetchCalls[0].init.body.values, [
+  assert.equal(env.fetchCalls[0].init.headers!["X-CSRF-Token"], "root-token");
+  assert.deepEqual(env.fetchCalls[0].init.body!.values, [
     ["unitId", "robot-1"],
     ["mode", "manual"],
     ["csrf_token", "root-token"],
   ]);
-  assert.equal(env.document.dispatchedEvents.at(-1).type, "gosx:form:result");
+  assert.equal(env.document.dispatchedEvents.at(-1)!.type, "gosx:form:result");
 });
 
 // Pins the field report behind gosx#187: the managed-form fetch submission
@@ -4770,7 +4815,7 @@ test("managed form submission carries a selected file straight through to fetch"
   });
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  env.document.eventListeners.get("submit")[0]({
+  env.document.eventListeners.get("submit")![0]({
     type: "submit",
     target: form,
     defaultPrevented: false,
@@ -4791,7 +4836,7 @@ test("managed form submission carries a selected file straight through to fetch"
     ["avatar", avatar],
   ]);
 
-  const uploaded = body.get("avatar");
+  const uploaded = body.get("avatar") as FakeFile;
   assert.equal(uploaded, avatar, "the file entry must remain the File object, not a stringified copy");
   assert.equal(uploaded.name, "avatar.png");
   assert.equal(uploaded.type, "image/png");
@@ -4807,7 +4852,7 @@ test("managed forms suppress duplicate submissions until their request settles",
   const status = new FakeElement("p", null);
   status.setAttribute("class", "form-status");
   form.appendChild(status);
-  let resolveFirst;
+  let resolveFirst!: (reply: FetchReply) => void;
   let calls = 0;
   const env = createContext({
     elements: [form],
@@ -4822,7 +4867,7 @@ test("managed forms suppress duplicate submissions until their request settles",
     },
   });
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  const submit = env.document.eventListeners.get("submit")[0];
+  const submit = env.document.eventListeners.get("submit")![0];
   const event = () => ({
     type: "submit",
     target: form,
@@ -4858,7 +4903,7 @@ test("programmatic hidden action forms ignore duplicate submit events while pend
   const actionURL = "http://localhost:3000/play/__actions/once";
   const main = new FakeElement("main", null);
   main.setAttribute("data-gosx-main", "");
-  let resolveAction;
+  let resolveAction!: (reply: FetchReply) => void;
   let calls = 0;
   const env = createContext({
     elements: [main],
@@ -4874,7 +4919,7 @@ test("programmatic hidden action forms ignore duplicate submit events while pend
     root: main,
     keepForm: true,
   });
-  env.document.eventListeners.get("submit")[0]({
+  env.document.eventListeners.get("submit")![0]({
     type: "submit",
     target: form,
     defaultPrevented: false,
@@ -4921,7 +4966,7 @@ test("managed action results clear stale form errors and project success locally
     },
   });
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  env.document.eventListeners.get("submit")[0]({
+  env.document.eventListeners.get("submit")![0]({
     type: "submit",
     target: form,
     defaultPrevented: false,
@@ -5005,7 +5050,7 @@ test("managed validation projects described field errors, focuses first invalid,
     },
   });
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  env.document.eventListeners.get("submit")[0]({
+  env.document.eventListeners.get("submit")![0]({
     type: "submit",
     target: form,
     defaultPrevented: false,
@@ -5062,7 +5107,7 @@ test("managed validation focuses invalid controls in form DOM order", async () =
   });
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  env.document.eventListeners.get("submit")[0]({
+  env.document.eventListeners.get("submit")![0]({
     type: "submit",
     target: form,
     defaultPrevented: false,
@@ -5114,7 +5159,7 @@ test("managed validation removes only framework-added error descriptions between
   });
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  const submit = env.document.eventListeners.get("submit")[0];
+  const submit = env.document.eventListeners.get("submit")![0];
   const submitForm = () => submit({
     type: "submit",
     target: form,
@@ -5169,7 +5214,7 @@ test("managed validation marks and describes every radio in a field group", asyn
   });
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  env.document.eventListeners.get("submit")[0]({
+  env.document.eventListeners.get("submit")![0]({
     type: "submit",
     target: form,
     defaultPrevented: false,
@@ -5193,12 +5238,12 @@ test("managed validation skips hidden or disabled first group members when focus
     {
       label: "hidden first",
       slug: "hidden-first",
-      configure(control) { control.setAttribute("type", "hidden"); },
+      configure(control: FakeElement) { control.setAttribute("type", "hidden"); },
     },
     {
       label: "disabled first",
       slug: "disabled-first",
-      configure(control) { control.setAttribute("disabled", ""); },
+      configure(control: FakeElement) { control.setAttribute("disabled", ""); },
     },
   ];
 
@@ -5233,7 +5278,7 @@ test("managed validation skips hidden or disabled first group members when focus
     });
 
     runScript(navigationSource, env.context, "navigation_runtime.js");
-    env.document.eventListeners.get("submit")[0]({
+    env.document.eventListeners.get("submit")![0]({
       type: "submit",
       target: form,
       defaultPrevented: false,
@@ -5252,7 +5297,7 @@ test("managed validation skips hidden or disabled first group members when focus
 });
 
 test("concurrent managed forms project only into their submitted form", async () => {
-  function formFixture(action) {
+  function formFixture(action: string) {
     const form = new FakeElement("form", null);
     form.setAttribute("action", action);
     form.setAttribute("method", "post");
@@ -5273,7 +5318,7 @@ test("concurrent managed forms project only into their submitted form", async ()
     },
   });
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  const submit = env.document.eventListeners.get("submit")[0];
+  const submit = env.document.eventListeners.get("submit")![0];
   for (const form of [first.form, second.form]) {
     submit({
       type: "submit",
@@ -5337,7 +5382,7 @@ test("managed validation safely handles malicious and missing field names withou
     },
   });
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  env.document.eventListeners.get("submit")[0]({
+  env.document.eventListeners.get("submit")![0]({
     type: "submit",
     target: form,
     defaultPrevented: false,
@@ -5375,7 +5420,7 @@ test("managed form result projection can be explicitly disabled", async () => {
     },
   });
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  env.document.eventListeners.get("submit")[0]({
+  env.document.eventListeners.get("submit")![0]({
     type: "submit",
     target: form,
     defaultPrevented: false,
@@ -5427,7 +5472,7 @@ test("managed redirect results become dismissible visible feedback in the destin
   }));
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  env.document.eventListeners.get("submit")[0]({
+  env.document.eventListeners.get("submit")![0]({
     type: "submit",
     target: form,
     defaultPrevented: false,
@@ -5442,18 +5487,18 @@ test("managed redirect results become dismissible visible feedback in the destin
   assert.equal(toast.getAttribute("role"), "status");
   assert.equal(toast.querySelector(".gosx-toast__message").textContent, "Profile saved.");
   assert.equal(env.context.location.href, "http://localhost:3000/profile");
-  const resultEvent = env.document.dispatchedEvents.find((event) => event.type === "gosx:form:result");
-  assert.equal(resultEvent.detail.ok, true, "structured action truth wins over Fetch response.ok for HTTP 303");
+  const resultEvent = env.document.dispatchedEvents.find((event) => event.type === "gosx:form:result")!;
+  assert.equal(resultEvent.detail!.ok, true, "structured action truth wins over Fetch response.ok for HTTP 303");
   assert.equal(env.document.dispatchedEvents.some((event) => event.type === "gosx:toast:show"), true);
 
   const dismiss = toast.querySelector("[data-gosx-toast-dismiss]");
-  env.document.eventListeners.get("click").find((listener) => listener.name === "onClick")({
+  env.document.eventListeners.get("click")!.find((listener) => listener.name === "onClick")!({
     type: "click",
     target: dismiss,
     preventDefault() {},
   });
   assert.equal(liveHost.querySelector("[data-gosx-toast]"), null);
-  assert.equal(env.document.dispatchedEvents.at(-1).type, "gosx:toast:dismiss");
+  assert.equal(env.document.dispatchedEvents.at(-1)!.type, "gosx:toast:dismiss");
 });
 
 test("managed action failures remain inline and also surface as persistent alert toasts", async () => {
@@ -5479,7 +5524,7 @@ test("managed action failures remain inline and also surface as persistent alert
   });
   const timers = installManualTimers(env.context);
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  env.document.eventListeners.get("submit")[0]({
+  env.document.eventListeners.get("submit")![0]({
     type: "submit",
     target: form,
     defaultPrevented: false,
@@ -5506,7 +5551,7 @@ test("managed form result projection skips a form detached while its action is p
   status.setAttribute("class", "form-status");
   status.textContent = "Keep detached state";
   form.appendChild(status);
-  let resolveAction;
+  let resolveAction!: (reply: FetchReply) => void;
   const env = createContext({
     elements: [form],
     fetchRoutes: {
@@ -5514,14 +5559,14 @@ test("managed form result projection skips a form detached while its action is p
     },
   });
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  env.document.eventListeners.get("submit")[0]({
+  env.document.eventListeners.get("submit")![0]({
     type: "submit",
     target: form,
     defaultPrevented: false,
     preventDefault() { this.defaultPrevented = true; },
   });
   await Promise.resolve();
-  form.parentNode.removeChild(form);
+  form.parentNode!.removeChild(form);
   resolveAction({ text: '{"ok":true,"message":"Do not project."}' });
   await flushAsyncWork();
 
@@ -5574,7 +5619,7 @@ test("navigation runtime intercepts managed GET forms and navigates with query p
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
 
-  const submitListener = env.document.eventListeners.get("submit")[0];
+  const submitListener = env.document.eventListeners.get("submit")![0];
   let prevented = false;
   submitListener({
     type: "submit",
@@ -5591,10 +5636,10 @@ test("navigation runtime intercepts managed GET forms and navigates with query p
   assert.equal(form.getAttribute("data-gosx-form-mode"), "get");
   assert.equal(prevented, true);
   assert.equal(env.fetchCalls[0].url, "http://localhost:3000/search?q=scene+labels&view=list");
-  assert.equal(env.fetchCalls[0].init.headers.Accept, "text/html");
+  assert.equal(env.fetchCalls[0].init.headers!.Accept, "text/html");
   assert.equal(env.context.location.href, "http://localhost:3000/search?q=scene+labels&view=list");
-  assert.equal(env.document.dispatchedEvents.at(-1).type, "gosx:form:navigate");
-  assert.equal(env.document.dispatchedEvents.at(-1).detail.method, "GET");
+  assert.equal(env.document.dispatchedEvents.at(-1)!.type, "gosx:form:navigate");
+  assert.equal(env.document.dispatchedEvents.at(-1)!.detail!.method, "GET");
   assert.equal(form.getAttribute("data-gosx-pending"), null);
   assert.equal(form.getAttribute("data-gosx-form-state"), "idle");
 });
@@ -5641,7 +5686,7 @@ test("navigation runtime intercepts forms carrying only the data-gosx-managed sh
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
 
-  const submitListener = env.document.eventListeners.get("submit")[0];
+  const submitListener = env.document.eventListeners.get("submit")![0];
   let prevented = false;
   submitListener({
     type: "submit",
@@ -5674,7 +5719,7 @@ test("navigation runtime leaves data-gosx-managed=\"false\" forms to native subm
   const env = createContext({ elements: [form] });
   runScript(navigationSource, env.context, "navigation_runtime.js");
 
-  const submitListener = env.document.eventListeners.get("submit")[0];
+  const submitListener = env.document.eventListeners.get("submit")![0];
   let prevented = false;
   submitListener({
     type: "submit",
@@ -5764,7 +5809,7 @@ test("navigation runtime intercepts a bare data-gosx-managed shorthand attribute
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
 
-  const submitListener = env.document.eventListeners.get("submit")[0];
+  const submitListener = env.document.eventListeners.get("submit")![0];
   let prevented = false;
   submitListener({
     type: "submit",
@@ -5807,7 +5852,7 @@ test("navigation runtime intercepts a POST form carrying only the data-gosx-mana
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
 
-  const submitListener = env.document.eventListeners.get("submit")[0];
+  const submitListener = env.document.eventListeners.get("submit")![0];
   let prevented = false;
   submitListener({
     type: "submit",
@@ -5849,7 +5894,7 @@ test("nativeSubmitForm strips and restores the shorthand attribute around a nati
   });
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  env.document.eventListeners.get("submit")[0]({
+  env.document.eventListeners.get("submit")![0]({
     type: "submit",
     target: form,
     submitter,
@@ -5902,7 +5947,7 @@ test("navigation runtime still intercepts an explicit data-gosx-form=\"true\" fo
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
 
-  const submitListener = env.document.eventListeners.get("submit")[0];
+  const submitListener = env.document.eventListeners.get("submit")![0];
   let prevented = false;
   submitListener({
     type: "submit",
@@ -5965,7 +6010,7 @@ test("navigation runtime restores prior managed form lifecycle attrs after submi
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
 
-  const submitListener = env.document.eventListeners.get("submit")[0];
+  const submitListener = env.document.eventListeners.get("submit")![0];
   submitListener({
     type: "submit",
     target: form,
@@ -5979,7 +6024,7 @@ test("navigation runtime restores prior managed form lifecycle attrs after submi
 
   assert.equal(form.getAttribute("data-gosx-pending"), "queued");
   assert.equal(form.getAttribute("data-gosx-form-state"), "validating");
-  assert.equal(env.document.dispatchedEvents.at(-1).type, "gosx:form:navigate");
+  assert.equal(env.document.dispatchedEvents.at(-1)!.type, "gosx:form:navigate");
 });
 
 test("navigation runtime honors submitter overrides and falls back with native semantics", async () => {
@@ -6029,7 +6074,7 @@ test("navigation runtime honors submitter overrides and falls back with native s
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
 
-  const submitListener = env.document.eventListeners.get("submit")[0];
+  const submitListener = env.document.eventListeners.get("submit")![0];
   submitListener({
     type: "submit",
     target: form,
@@ -6042,7 +6087,7 @@ test("navigation runtime honors submitter overrides and falls back with native s
   await flushAsyncWork();
 
   assert.equal(env.fetchCalls[0].url, "http://localhost:3000/preview?title=hello&intent=preview");
-  assert.equal(env.document.dispatchedEvents.at(-1).detail.method, "GET");
+  assert.equal(env.document.dispatchedEvents.at(-1)!.detail!.method, "GET");
 
   env.fetchCalls.length = 0;
   submitter.setAttribute("formmethod", "post");
@@ -6098,7 +6143,7 @@ test("navigation runtime ignores default submitter action property when no overr
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
 
-  const submitListener = env.document.eventListeners.get("submit")[0];
+  const submitListener = env.document.eventListeners.get("submit")![0];
   let prevented = false;
   submitListener({
     type: "submit",
@@ -6115,8 +6160,8 @@ test("navigation runtime ignores default submitter action property when no overr
   assert.equal(prevented, true);
   assert.equal(env.fetchCalls[0].url, "http://localhost:3000/save");
   assert.equal(env.fetchCalls[0].init.method, "POST");
-  assert.equal(env.document.dispatchedEvents.at(-1).type, "gosx:form:result");
-  assert.equal(env.document.dispatchedEvents.at(-1).detail.action, "http://localhost:3000/save");
+  assert.equal(env.document.dispatchedEvents.at(-1)!.type, "gosx:form:result");
+  assert.equal(env.document.dispatchedEvents.at(-1)!.detail!.action, "http://localhost:3000/save");
 });
 
 test("navigation runtime honors submitter override attributes without reflected props", async () => {
@@ -6164,7 +6209,7 @@ test("navigation runtime honors submitter override attributes without reflected 
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
 
-  const submitListener = env.document.eventListeners.get("submit")[0];
+  const submitListener = env.document.eventListeners.get("submit")![0];
   submitListener({
     type: "submit",
     target: form,
@@ -6177,7 +6222,7 @@ test("navigation runtime honors submitter override attributes without reflected 
   await flushAsyncWork();
 
   assert.equal(env.fetchCalls[0].url, "http://localhost:3000/preview-attr?title=hello&intent=preview");
-  assert.equal(env.document.dispatchedEvents.at(-1).detail.method, "GET");
+  assert.equal(env.document.dispatchedEvents.at(-1)!.detail!.method, "GET");
 
   env.fetchCalls.length = 0;
   submitter.setAttribute("formtarget", "_blank");
@@ -6596,7 +6641,7 @@ test("countdown boot survives a segment name that collides with an Object.protot
 
   assert.equal(typeof env.context.__gosx.navigation, "object", "the navigation runtime must still publish");
   assert.equal(typeof env.context.__gosx.navigation.navigate, "function");
-  assert.ok(env.context.document.eventListeners.get("click").some((listener) => listener.name === "onCueToggleClick"));
+  assert.ok(env.context.document.eventListeners.get("click").some((listener: { name: string }) => listener.name === "onCueToggleClick"));
 });
 
 test("countdown boot survives a \"__proto__\" segment name", () => {
@@ -6908,7 +6953,7 @@ test("a keydown gesture primes the shared AudioContext just like a pointerdown",
   clock.advance(1000);
   timers.runInterval(1000);
 
-  assert.deepEqual(env.context.__gosx.navigation.debugCueLog().map((entry) => entry.cue), ["beep"]);
+  assert.deepEqual(env.context.__gosx.navigation.debugCueLog().map((entry: CueLogEntry) => entry.cue), ["beep"]);
 });
 
 test("a \"chime\" cue schedules two tones, a rising fifth, back to back", () => {
@@ -6970,14 +7015,14 @@ test("countdown cue accepts several independent threshold:cue tiers, each firing
     timers.runInterval(1000);
   }
   // remainder = 30s: only the "chime" tier has crossed.
-  assert.deepEqual(env.context.__gosx.navigation.debugCueLog().map((entry) => entry.cue), ["chime"]);
+  assert.deepEqual(env.context.__gosx.navigation.debugCueLog().map((entry: CueLogEntry) => entry.cue), ["chime"]);
 
   for (let i = 0; i < 20; i += 1) {
     clock.advance(1000);
     timers.runInterval(1000);
   }
   // remainder = 10s: the "beep" tier has now also crossed, exactly once.
-  assert.deepEqual(env.context.__gosx.navigation.debugCueLog().map((entry) => entry.cue), ["chime", "beep"]);
+  assert.deepEqual(env.context.__gosx.navigation.debugCueLog().map((entry: CueLogEntry) => entry.cue), ["chime", "beep"]);
 
   for (let i = 0; i < 15; i += 1) {
     clock.advance(1000);
@@ -6985,7 +7030,7 @@ test("countdown cue accepts several independent threshold:cue tiers, each firing
   }
   // Both tiers stay crossed as the remainder keeps falling to zero — neither
   // must fire a second time.
-  assert.deepEqual(env.context.__gosx.navigation.debugCueLog().map((entry) => entry.cue), ["chime", "beep"]);
+  assert.deepEqual(env.context.__gosx.navigation.debugCueLog().map((entry: CueLogEntry) => entry.cue), ["chime", "beep"]);
 });
 
 test("a countdown cue does not replay when a revalidation swap rebuilds a fresh state for the same still-elapsed target", async () => {
@@ -7029,7 +7074,7 @@ test("a countdown cue does not replay when a revalidation swap rebuilds a fresh 
   }
 
   assert.deepEqual(
-    env.context.__gosx.navigation.debugCueLog().map((entry) => entry.cue),
+    env.context.__gosx.navigation.debugCueLog().map((entry: CueLogEntry) => entry.cue),
     ["beep"],
     "the cue's own threshold key has already fired for this target instant; every later rescan of the same instant must not replay it",
   );
@@ -7099,8 +7144,8 @@ test("a watch condition already true the first time it is seen fires its effects
   runScript(navigationSource, env.context, "navigation_runtime.js");
   env.document.dispatchEvent({ type: "pointerdown" });
 
-  const panelClasses = () => (env.document.getElementById("on-clock-panel").getAttribute("class") || "").split(/\s+/);
-  const sideClasses = () => (env.document.getElementById("side-panel").getAttribute("class") || "").split(/\s+/);
+  const panelClasses = () => (env.document.getElementById("on-clock-panel")!.getAttribute("class") || "").split(/\s+/);
+  const sideClasses = () => (env.document.getElementById("side-panel")!.getAttribute("class") || "").split(/\s+/);
 
   // Boot: data-on-clock="false" — the condition is false, nothing fires.
   assert.equal(panelClasses().includes("is-active"), false);
@@ -7118,7 +7163,7 @@ test("a watch condition already true the first time it is seen fires its effects
   assert.equal(panelClasses().includes("is-active"), true, "the self class effect must apply");
   assert.equal(sideClasses().includes("is-glowing"), true, "the selector-target class effect must apply");
   assert.equal(env.document.title, "It's your pick!", "the title effect must flash the configured message");
-  assert.deepEqual(env.context.__gosx.navigation.debugCueLog().map((entry) => entry.cue), ["chime"]);
+  assert.deepEqual(env.context.__gosx.navigation.debugCueLog().map((entry: CueLogEntry) => entry.cue), ["chime"]);
 
   // Swap 2: data-on-clock stays "true" — an unchanged swap must not replay
   // any one-shot effect, even though setupPageWatchers rebuilds a fresh
@@ -7128,7 +7173,7 @@ test("a watch condition already true the first time it is seen fires its effects
 
   assert.equal(panelClasses().includes("is-active"), true, "a level-tied class effect stays applied");
   assert.equal(env.document.title, "It's your pick!", "an unchanged swap must not restart the flash");
-  assert.deepEqual(env.context.__gosx.navigation.debugCueLog().map((entry) => entry.cue), ["chime"], "an unchanged swap must not replay the cue");
+  assert.deepEqual(env.context.__gosx.navigation.debugCueLog().map((entry: CueLogEntry) => entry.cue), ["chime"], "an unchanged swap must not replay the cue");
 
   // Swap 3: data-on-clock clears to "false" — the true-to-false edge stops
   // the title flash (restoring the ORIGINAL title captured before swap 1)
@@ -7140,7 +7185,7 @@ test("a watch condition already true the first time it is seen fires its effects
   assert.equal(panelClasses().includes("is-active"), false);
   assert.equal(sideClasses().includes("is-glowing"), false);
   assert.equal(env.document.title, "Draft Room", "the condition clearing must restore the exact original title");
-  assert.deepEqual(env.context.__gosx.navigation.debugCueLog().map((entry) => entry.cue), ["chime"]);
+  assert.deepEqual(env.context.__gosx.navigation.debugCueLog().map((entry: CueLogEntry) => entry.cue), ["chime"]);
 
   // Swap 4: data-on-clock flips back to "true" — proves the watcher
   // re-armed: every effect fires again, including a second cue.
@@ -7150,7 +7195,7 @@ test("a watch condition already true the first time it is seen fires its effects
 
   assert.equal(panelClasses().includes("is-active"), true);
   assert.equal(env.document.title, "It's your pick!");
-  assert.deepEqual(env.context.__gosx.navigation.debugCueLog().map((entry) => entry.cue), ["chime", "chime"]);
+  assert.deepEqual(env.context.__gosx.navigation.debugCueLog().map((entry: CueLogEntry) => entry.cue), ["chime", "chime"]);
 });
 
 test("a title flash stops and restores the original title on window focus, independent of the condition", () => {
@@ -7201,7 +7246,7 @@ test("a watch condition can reference another element's attribute or text conten
   const env = createContext({ elements: [viewer, attrWatcher, textWatcher, mismatchWatcher] });
   runScript(navigationSource, env.context, "navigation_runtime.js");
 
-  const classes = (el) => (el.getAttribute("class") || "").split(/\s+/);
+  const classes = (el: FakeElement) => (el.getAttribute("class") || "").split(/\s+/);
   assert.equal(classes(attrWatcher).includes("matches-seat"), true, "an [attrName] reference compares against the target's attribute");
   assert.equal(classes(textWatcher).includes("matches-seat"), true, "a bare @selector reference compares against the target's trimmed textContent");
   assert.equal(classes(mismatchWatcher).includes("matches-seat"), false, "a non-matching value must never fire");
@@ -7434,7 +7479,7 @@ test("navigation runtime keeps a managed chunk when only its per-route config at
   );
 
   const headScripts = env.document.head.childNodes.filter(
-    (node) => node.tagName === "SCRIPT" && node.getAttribute("src") === "/feature-scene3d.js",
+    (node): node is FakeElement => node.tagName === "SCRIPT" && node.getAttribute("src") === "/feature-scene3d.js",
   );
   assert.equal(headScripts.length, 1, "exactly one managed chunk node stays in the head");
   assert.equal(headScripts[0], liveScript, "the already-executed node is retained, not replaced");
@@ -7475,7 +7520,7 @@ test("POST dispatch failure surfaces an indeterminate result without native resu
   const failures: { operation: string; error: unknown; fields: FailureFields }[] = [];
   env.context.__gosx.reportFailure = function(operation: string, error: unknown, fields: FailureFields) { failures.push({ operation, error, fields }); };
 
-  env.document.eventListeners.get("submit")[0]({
+  env.document.eventListeners.get("submit")![0]({
     type: "submit", target: form, submitter: null, defaultPrevented: false,
     preventDefault() { this.defaultPrevented = true; },
   });
@@ -7511,13 +7556,13 @@ test("programmatic submitAction refuses a cross-origin action and withholds the 
 
   const form = env.context.__gosx_submit_action("/play/__actions/pilot", { id: "one" }, { root: main, keepForm: true });
   await form.__gosxSubmitPromise;
-  assert.equal(env.fetchCalls[0].init.headers["X-CSRF-Token"], "root-token");
+  assert.equal(env.fetchCalls[0].init.headers!["X-CSRF-Token"], "root-token");
 });
 
 test("submitAction tuple-array fields keep their field names", async () => {
   const main = new FakeElement("main", null);
   main.setAttribute("data-gosx-main", "");
-  const env = createContext({
+  const env = createContext<unknown, FakeFormData>({
     elements: [main],
     fetchRoutes: {
       "http://localhost:3000/tags": { text: '{"ok":true}', url: "http://localhost:3000/tags" },
@@ -7528,7 +7573,7 @@ test("submitAction tuple-array fields keep their field names", async () => {
   const form = env.context.__gosx_submit_action("/tags", [["tag", "red"], ["tag", "blue"]], { root: main, keepForm: true });
   await form.__gosxSubmitPromise;
 
-  const body = env.fetchCalls[0].init.body;
+  const body = env.fetchCalls[0].init.body!;
   assert.deepEqual(body.getAll("tag"), ["red", "blue"]);
   assert.equal(body.has("0"), false);
   assert.equal(body.has("1"), false);
@@ -7550,20 +7595,20 @@ test("managed form serialization keeps a submitter value sharing a control name"
   submitter.setAttribute("value", "publish");
   form.appendChild(submitter);
 
-  const env = createContext({
+  const env = createContext<unknown, FakeFormData>({
     elements: [form],
     fetchRoutes: {
       [actionURL]: { text: '{"ok":true}', url: actionURL },
     },
   });
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  env.document.eventListeners.get("submit")[0]({
+  env.document.eventListeners.get("submit")![0]({
     type: "submit", target: form, submitter, defaultPrevented: false,
     preventDefault() { this.defaultPrevented = true; },
   });
   await flushAsyncWork();
 
-  assert.deepEqual(env.fetchCalls[0].init.body.getAll("intent"), ["edit", "publish"]);
+  assert.deepEqual(env.fetchCalls[0].init.body!.getAll("intent"), ["edit", "publish"]);
 });
 
 test("navigation page cache evicts expired entries when a new page arrives", async () => {
@@ -7605,7 +7650,7 @@ test("navigation page cache evicts expired entries when a new page arrives", asy
   assert.equal(cache.has(urls.c), true);
 
   // In-flight/cache deduplication still applies to a fresh entry.
-  const overListener = env.document.eventListeners.get("mouseover")[0];
+  const overListener = env.document.eventListeners.get("mouseover")![0];
   overListener({ type: "mouseover", target: anchor });
   await flushAsyncWork();
   overListener({ type: "mouseover", target: anchor });
@@ -7645,11 +7690,11 @@ test("navigation reuse decision honors a changed litSurface", async () => {
 // with bootstrap-lite to a page with islands needs the selective runtime.
 const documentListenerCount = (env: ReturnType<typeof createContext>, type: string) => (env.document.eventListeners.get(type) || []).length;
 
-function upgradeSite(start: string, options: Record<string, any> = {}) {
+function upgradeSite(start: string, options: UpgradeSiteOptions = {}) {
   const origin = "http://localhost:3000";
   const docs = new Map();
   const pages = { "/lite": "lite", "/island": "full", "/island-two": "full" };
-  const routes: Record<string, any> = {
+  const routes: Record<string, FetchRoute> = {
     [origin + "/bootstrap-runtime.js"]: { text: "window.__fullLoads = (window.__fullLoads || 0) + 1;\n" + bootstrapRuntimeSource },
     [origin + "/bootstrap-lite.js"]: { text: "window.__liteLoads = (window.__liteLoads || 0) + 1;\n" + bootstrapLiteSource },
     [origin + "/gosx/bootstrap-feature-islands.js"]: { text: "window.__gosx_register_bootstrap_feature('islands', function() { return { runtimeReady(manifest) { (window.__hydrated ||= []).push(manifest.islands[0].id); }, disposePage() {} }; });" },
@@ -7729,7 +7774,7 @@ test("upgrading from lite leaves no more observers than starting full", async ()
     const site = upgradeSite(start);
     await site.boot();
     await site.go("/island");
-    return site.env.mutationObservers.filter((observer: any) => observer.targets.size > 0).length;
+    return site.env.mutationObservers.filter((observer) => observer.targets.size > 0).length;
   };
   assert.equal(await live("lite"), await live("full"));
 });
@@ -7754,7 +7799,7 @@ for (const start of ["lite", "full"] as const) {
     assert.equal(gosx().audioMixer.muted("master"), true, "the visitor's mute setting is kept");
     assert.equal(gosx().audio.stop("music"), true, "the page can still stop what is playing");
     assert.equal(gosx().motion.scheduler, scheduler, "one scheduler and one motion engine");
-    assert.equal(site.env.document.getElementById("card").listeners.get("pointerenter")?.length, 1, "the hover program is attached once");
+    assert.equal(site.env.document.getElementById("card")!.listeners.get("pointerenter")?.length, 1, "the hover program is attached once");
     const full = upgradeSite("full");
     await full.boot();
     await full.go("/island");
@@ -7816,7 +7861,7 @@ function menu(id: string) {
 function press(env: ReturnType<typeof createContext>, id: string) {
   const target = env.document.getElementById(id);
   env.document.dispatchEvent({ type: "click", target, button: 0, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
-  return env.document.getElementById(id.replace(/-(button|close)$/, "")).hasAttribute("hidden");
+  return env.document.getElementById(id.replace(/-(button|close)$/, ""))!.hasAttribute("hidden");
 }
 
 test("a disclosure works on a lite page with the loader, before and after the first navigation", async () => {
@@ -7851,5 +7896,5 @@ test("sound and motion survive the upgrade when the loader brought the runtime",
   assert.equal(gosx().audioMixer.muted("master"), true);
   assert.equal(gosx().audio.stop("music"), true);
   assert.equal(gosx().motion.scheduler, scheduler);
-  assert.equal(site.env.document.getElementById("card").listeners.get("pointerenter")?.length, 1);
+  assert.equal(site.env.document.getElementById("card")!.listeners.get("pointerenter")?.length, 1);
 });

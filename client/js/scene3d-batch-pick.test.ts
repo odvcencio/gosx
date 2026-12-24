@@ -7,6 +7,9 @@ const { readBuilt } = require("./built-runtime.ts");
 const { bootstrapSource, bootstrapRuntimeSource, bootstrapFeatureEnginesSource, bootstrapFeatureScene3DSource,
   buildSkinnedGLBBytes, createContext, runScript, flushAsyncWork, FakeElement } = require("./runtime-test-harness.ts");
 
+interface SkinnedVertices { count: number; positions: number[]; joints: number[]; weights: number[]; revision?: number }
+interface SceneInteraction { detail: { targetID: string } }
+
 test("a ray that hits a batch slot reports its source object", async () => {
   const env = createContext({});
   runScript(bootstrapSource, env.context, "bootstrap.js");
@@ -38,7 +41,7 @@ test("a ray hits an animated mesh where its joints and its placement have moved 
   const pick = env.context.__gosx_scene3d_api.sceneRaycastPickGroup;
   const at = (x: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1];
   // A square 2 wide. The left edge follows joint 0, the right edge joint 1.
-  const vertices: any = { count: 6, positions: [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0],
+  const vertices: SkinnedVertices = { count: 6, positions: [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0],
     joints: [0, 1, 1, 0, 1, 0].flatMap((joint) => [joint, 0, 0, 0]), weights: Array(6).fill([1, 0, 0, 0]).flat() };
   const part = (id: string, placed: number, left: number, right: number) => ({ id, kind: "gltf-mesh", directVertices: true, resourceOwner: { id }, vertices,
     vertexCount: 6, bounds: { minX: -1, minY: -1, minZ: 0, maxX: 1, maxY: 1, maxZ: 0 }, modelMatrix: at(placed), skin: { jointMatrices: [...at(left), ...at(right)] } });
@@ -74,7 +77,7 @@ test("the pointer finds an imported character away from the origin", async () =>
         models: [{ id: "rig", src: "/models/rig.glb", x: 3, pickable: true }] } }] },
   });
   const hits: string[] = [];
-  env.document.addEventListener("gosx:engine:scene-interaction", (event: any) => hits.push(event.detail.detail.targetID));
+  env.document.addEventListener("gosx:engine:scene-interaction", (event: { detail: SceneInteraction }) => hits.push(event.detail.detail.targetID));
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
   runScript(bootstrapFeatureScene3DSource, env.context, "bootstrap-feature-scene3d.js");
   for (let i = 0; i < 20; i++) await flushAsyncWork();

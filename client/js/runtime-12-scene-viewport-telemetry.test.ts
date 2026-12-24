@@ -7,7 +7,7 @@
 // factory lives in ./runtime-test-harness.ts.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const path = require("node:path");
 
 const {
@@ -25,6 +25,21 @@ const {
   loadSceneViewportAPI,
   resolveSceneViewportForTest,
 } = require("./runtime-test-harness.ts");
+
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type RenderEngineArgs = import("./runtime-test-harness.ts").RenderEngineArgs;
+type SceneBundleArgs = import("./runtime-test-harness.ts").SceneBundleArgs;
+type SceneViewportElement = import("./runtime-test-harness.ts").SceneViewportElement;
+type TelemetryEvent = import("./runtime-test-harness.ts").TelemetryEvent;
+type WebGLOp = import("./runtime-test-harness.ts").WebGLOp;
+
+interface FluidElement extends SceneViewportElement {
+  style: Record<string, string>;
+  getAttribute(name: string): string | null | undefined;
+}
+interface RendererWarmupEvent extends TelemetryEvent {
+  fields: { rendererKind: string; bundleMeshObjects: number };
+}
 
 test("Scene3D viewport honors minDevicePixelRatio as a sharpness floor after capability selection", () => {
   const viewport = resolveSceneViewportForTest({
@@ -135,7 +150,7 @@ test("responsive Scene3D keeps canvas and labels in CSS coordinates under parent
       style: {}, setAttribute() {},
       getBoundingClientRect: () => ({ left: 30 + 14 * scale, top: 40 + 14 * scale, width: 916 * scale, height: 320 * scale }),
     };
-    const layer = { style: {} };
+    const layer: { style: Record<string, string> } = { style: {} };
     const viewport = api.sceneViewportFromMount(mount, props, base, canvas, { tier: "full" }, null);
     assert.equal(viewport.cssWidth, 916, "CSS width must not inherit the parent's visual scale");
     assert.equal(viewport.cssHeight, 320, "height uses the same unscaled coordinate system");
@@ -152,8 +167,8 @@ test("responsive fill-height viewport converges when its mount is content-sized"
   const api = loadSceneViewportAPI();
   const props = { width: 1920, height: 1080, responsive: true, fillHeight: true };
   const base = api.sceneViewportBase(props);
-  const makeElement = () => {
-    const attributes = new Map();
+  const makeElement = (): FluidElement => {
+    const attributes = new Map<string, string>();
     return {
       style: {},
       setAttribute(name, value) { attributes.set(name, String(value)); },
@@ -170,17 +185,17 @@ test("responsive fill-height viewport converges when its mount is content-sized"
   canvas.style.height = "auto";
   mount.computedStyle = { paddingTop: "12px", paddingBottom: "8px" };
   Object.defineProperty(mount, "clientHeight", {
-    get() { return Math.ceil(mount.getBoundingClientRect().height); },
+    get() { return Math.ceil(mount.getBoundingClientRect!().height); },
   });
   canvas.getBoundingClientRect = () => {
-    const width = canvas.style.width === "100%" ? mountWidth : Number.parseFloat(canvas.style.width) || canvas.width;
+    const width = canvas.style.width === "100%" ? mountWidth : Number.parseFloat(canvas.style.width) || canvas.width!;
     const height = canvas.style.height === "auto"
-      ? width * canvas.height / Math.max(1, canvas.width)
-      : Number.parseFloat(canvas.style.height) || canvas.height;
+      ? width * canvas.height! / Math.max(1, canvas.width!)
+      : Number.parseFloat(canvas.style.height) || canvas.height!;
     return { left: 0, top: 0, width, height };
   };
   mount.getBoundingClientRect = () => {
-    const canvasRect = canvas.getBoundingClientRect();
+    const canvasRect = canvas.getBoundingClientRect!();
     const labelHeight = labelLayer.style.position === "absolute" ? 0 : Number.parseFloat(labelLayer.style.height) || 0;
     const inlineBaselineGap = canvas.style.display === "block" ? 0 : 9;
     const verticalPadding = 20;
@@ -399,7 +414,7 @@ test("bootstrap falls back from WebGL and restores Scene3D rendering after conte
   await flushAsyncWork();
 
   const canvas = mount.children[0];
-  const ctx2d = canvas.getContext("2d");
+  const ctx2d = canvas.getContext("2d")!;
   let prevented = false;
 
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgl");
@@ -419,7 +434,7 @@ test("bootstrap falls back from WebGL and restores Scene3D rendering after conte
   const lostGl = canvas.getContext("webgl");
   canvas._webglContext = null;
   canvas.dispatchEvent({ type: "webglcontextrestored" });
-  const restoredGl = canvas.getContext("webgl");
+  const restoredGl = canvas.getContext("webgl")!;
 
   assert.notEqual(restoredGl, lostGl);
   assert.ok(
@@ -573,8 +588,8 @@ test("bootstrap telemetry captures uncaught window errors", async () => {
   assert.equal(events[0].cat, "runtime");
   assert.equal(events[0].lvl, "error");
   assert.equal(events[0].msg, "Test uncaught");
-  assert.equal(events[0].fields.filename, "app.js");
-  assert.equal(events[0].fields.lineno, 7);
+  assert.equal(events[0].fields!.filename, "app.js");
+  assert.equal(events[0].fields!.lineno, 7);
 });
 
 test("bootstrap scene3d emits telemetry for webgl context-lost and context-restored", async () => {
@@ -643,7 +658,7 @@ test("bootstrap scene3d emits telemetry for webgl context-lost and context-resto
     "restored renderer must produce non-empty bundle (render-empty should not fire), got: " + JSON.stringify(renderEmpty),
   );
 
-  const warmup = events.find((ev) => ev.cat === "scene3d" && ev.msg === "renderer-warmup");
+  const warmup = events.find((ev): ev is RendererWarmupEvent => ev.cat === "scene3d" && ev.msg === "renderer-warmup");
   assert.ok(warmup, "renderer-warmup should fire after restore, events: " + JSON.stringify(events));
   assert.equal(warmup.fields.rendererKind, "webgl");
   assert.ok(warmup.fields.bundleMeshObjects >= 0, "warmup reports mesh object count");
@@ -652,7 +667,7 @@ test("bootstrap scene3d emits telemetry for webgl context-lost and context-resto
 test("bootstrap keeps hidden Scene3D WebGL contexts alive instead of voluntary loss", async () => {
   const mount = new FakeElement("div", null);
   mount.id = "scene-hidden-webgl";
-  let canvas = null;
+  let canvas: FakeElement = null!;
   let lost = false;
   let loseCalls = 0;
   let restoreCalls = 0;
@@ -783,7 +798,7 @@ test("scene3d render-empty does NOT fire on restore when bundle has meshObjects 
   // detector must treat that as "geometry is present" and skip render-empty.
   const api = env.context.__gosx_scene3d_api;
   const origCreateBundle = api.createSceneRenderBundle;
-  api.createSceneRenderBundle = function (...args) {
+  api.createSceneRenderBundle = function (...args: SceneBundleArgs) {
     const bundle = origCreateBundle.apply(this, args);
     return Object.assign({}, bundle, {
       vertexCount: 0,
@@ -811,7 +826,7 @@ test("scene3d render-empty does NOT fire on restore when bundle has meshObjects 
     undefined,
     "render-empty must not fire when bundle has meshObjects (modern PBR), got: " + JSON.stringify(renderEmpty),
   );
-  const warmup = events.find((ev) => ev.cat === "scene3d" && ev.msg === "renderer-warmup");
+  const warmup = events.find((ev): ev is RendererWarmupEvent => ev.cat === "scene3d" && ev.msg === "renderer-warmup");
   assert.ok(warmup, "renderer-warmup should fire after restore, events: " + JSON.stringify(events));
   assert.equal(warmup.fields.rendererKind, "webgl");
 });
@@ -822,8 +837,8 @@ test("bootstrap telemetry flushes via sendBeacon on visibility hidden", async ()
       "/_gosx/client-events": { status: 204, text: "" },
     },
   });
-  const beaconCalls = [];
-  env.context.navigator.sendBeacon = function (url, body) {
+  const beaconCalls: { url: string; body: string }[] = [];
+  env.context.navigator.sendBeacon = function (url: string, body: string) {
     beaconCalls.push({ url, body });
     return true;
   };
@@ -853,8 +868,8 @@ test("bootstrap telemetry drains every queued batch via beacon when visibility b
       "/_gosx/client-events": { status: 204, text: "" },
     },
   });
-  const beaconBodies = [];
-  env.context.navigator.sendBeacon = function (_url, body) {
+  const beaconBodies: { events: TelemetryEvent[] }[] = [];
+  env.context.navigator.sendBeacon = function (_url: string, body: string) {
     beaconBodies.push(JSON.parse(body));
     return true;
   };
@@ -969,7 +984,7 @@ test("bootstrap telemetry records rejected beacons while successful fetch fallba
 });
 
 test("bootstrap telemetry records rejected fetch requests and pending request depth", async () => {
-  let rejectRequest;
+  let rejectRequest!: (reason: Error) => void;
   const env = createContext({
     fetchRoutes: {
       "/_gosx/client-events": () => new Promise((_resolve, reject) => {
@@ -1003,20 +1018,20 @@ test("bootstrap telemetry records rejected fetch requests and pending request de
 });
 
 // Exercise native Response bodies as well as injected request compatibility.
-async function telemetryResponseFixture(transport, response) {
+async function telemetryResponseFixture(transport: string, response: object) {
   const env = createContext({});
   env.context.__gosx_telemetry_config = { flushInterval: 30000 };
   installManualTimers(env.context);
-  const requests = [];
+  const requests: { url: string; init: RequestInit }[] = [];
   if (transport === "fetch") {
     const original = env.context.fetch;
-    env.context.fetch = (url, init) => {
+    env.context.fetch = (url: string, init: RequestInit) => {
       if (new URL(url, env.context.location.href).pathname !== "/_gosx/client-events") return original(url, init);
       requests.push({ url, init });
       return Promise.resolve(response);
     };
   } else {
-    env.context.__gosx.request = (url, init) => {
+    env.context.__gosx.request = (url: string, init: RequestInit) => {
       requests.push({ url, init });
       return transport === "custom-sync" ? response : Promise.resolve(response);
     };
@@ -1032,8 +1047,8 @@ for (const transport of ["fetch", "custom-promise", "custom-sync"]) {
   test(`bootstrap telemetry keeps a 204 response pending until text completion (${transport})`, async () => {
     const response = new Response(null, { status: 204 });
     const originalText = response.text.bind(response);
-    let complete;
-    const completion = new Promise(resolve => { complete = resolve; });
+    let complete!: () => void;
+    const completion = new Promise<void>(resolve => { complete = resolve; });
     let reads = 0;
     response.text = () => { reads++; return completion.then(originalText); };
     const x = await telemetryResponseFixture(transport, response);
@@ -1054,7 +1069,7 @@ for (const transport of ["fetch", "custom-promise", "custom-sync"]) {
 }
 
 test("bootstrap telemetry consumes a native streamed response before accepting it", async () => {
-  let controller;
+  let controller!: ReadableStreamDefaultController;
   const response = new Response(new ReadableStream({ start(value) { controller = value; } }));
   const x = await telemetryResponseFixture("fetch", response);
   await flushAsyncWork();
@@ -1069,7 +1084,7 @@ test("bootstrap telemetry consumes a native streamed response before accepting i
 });
 
 test("bootstrap telemetry records a native body rejection once without accepting or retrying", async () => {
-  let controller;
+  let controller!: ReadableStreamDefaultController;
   const response = new Response(new ReadableStream({ start(value) { controller = value; } }));
   const x = await telemetryResponseFixture("fetch", response);
   await flushAsyncWork();
@@ -1142,7 +1157,7 @@ test("bootstrap telemetry drops unserializable batches without throwing or recur
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
 
-  const circular = {};
+  const circular: { self?: object } = {};
   circular.self = circular;
   env.context.__gosx_emit("error", "serialization", "circular", circular);
   assert.doesNotThrow(() => env.context.__gosx_telemetry_flush());
@@ -1291,16 +1306,16 @@ test("animated Scene3D scroll camera renders immediately on scroll input", async
   await flushSceneInitialFrameBoundary(raf);
 
   const canvas = mount.children[0];
-  const gl = canvas.getContext("webgl");
+  const gl = canvas.getContext("webgl")!;
   const cameraZ = () => {
-    const calls = gl.ops.filter((entry) => entry[0] === "uniform4f" && entry[1] === "u_camera");
+    const calls = gl.ops.filter((entry): entry is Extract<WebGLOp, ["uniform4f", ...unknown[]]> => entry[0] === "uniform4f" && entry[1] === "u_camera");
     return calls[calls.length - 1][4];
   };
   assert.equal(cameraZ(), 10);
 
   env.context.scrollY = 900;
   env.context.dispatchEvent({ type: "scroll" });
-  assert.equal(mount.__gosxScene3DScheduleCounts["schedule:scroll"], 1);
+  assert.equal(mount.__gosxScene3DScheduleCounts!["schedule:scroll"], 1);
 
   raf.flush(32);
   await flushAsyncWork();
@@ -1312,7 +1327,7 @@ test("bootstrap rerenders shared-runtime Scene3D with responsive viewport dimens
   const mount = new FakeElement("div", null);
   mount.id = "scene-runtime-responsive";
   mount.width = 640;
-  const renderArgs = [];
+  const renderArgs: RenderEngineArgs[] = [];
 
   const env = createContext({
     elements: [mount],
@@ -1374,7 +1389,7 @@ test("bootstrap rerenders shared-runtime Scene3D on visual viewport scroll chang
   const mount = new FakeElement("div", null);
   mount.id = "scene-runtime-viewport-scroll";
   mount.width = 640;
-  const renderArgs = [];
+  const renderArgs: RenderEngineArgs[] = [];
 
   const env = createContext({
     elements: [mount],
@@ -1424,9 +1439,9 @@ test("bootstrap rerenders shared-runtime Scene3D on visual viewport scroll chang
 
   const initialRenderCount = renderArgs.length;
   assert.equal(initialRenderCount > 0, true);
-  assert.equal(env.visualViewport.listenerCount("scroll") >= 1, true);
+  assert.equal(env.visualViewport!.listenerCount("scroll") >= 1, true);
 
-  env.visualViewport.dispatchEvent({ type: "scroll" });
+  env.visualViewport!.dispatchEvent({ type: "scroll" });
   await flushAsyncWork();
 
   assert.equal(renderArgs.length > initialRenderCount, true);
@@ -1495,7 +1510,7 @@ test("bootstrap defers offscreen shared-runtime Scene3D rerenders until the moun
   const mount = new FakeElement("div", null);
   mount.id = "scene-intersection-runtime";
   mount.width = 640;
-  const renderArgs = [];
+  const renderArgs: RenderEngineArgs[] = [];
 
   const env = createContext({
     elements: [mount],
@@ -1632,7 +1647,7 @@ test("Scene3D webgl loss recovery rebuilds without a contextrestored event", asy
 
   const originalCanvas = mount.children[0];
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgl");
-  const lostGL = originalCanvas.getContext("webgl");
+  const lostGL = originalCanvas.getContext("webgl")!;
   originalCanvas.dispatchEvent({ type: "webglcontextlost", preventDefault() {} });
   await flushAsyncWork();
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "canvas");
@@ -1661,7 +1676,7 @@ test("Scene3D webgl loss recovery rebuilds without a contextrestored event", asy
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer-fallback"), null);
   const recoveredCanvas = mount.children[0];
   assert.notEqual(recoveredCanvas, originalCanvas);
-  const recoveredGL = recoveredCanvas.getContext("webgl");
+  const recoveredGL = recoveredCanvas.getContext("webgl")!;
   assert.notEqual(recoveredGL, lostGL);
   assert.ok(
     recoveredGL.ops.some((entry) => entry[0] === "bufferData" && entry[3] > 0),

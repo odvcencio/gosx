@@ -4,11 +4,14 @@
 // occlusion pyramid after a resize, the normal and roughness pass, and a mirror.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { harness, rejected, draws, H, readBuilt } = require("./gpu-driven-strict-harness.ts");
+type GPUDrivenBundle = import("./gpu-driven-strict-harness.ts").GPUDrivenBundle;
+type GPUDrivenMesh = import("./gpu-driven-strict-harness.ts").GPUDrivenMesh;
+type StrictHarness = Awaited<ReturnType<typeof harness>>;
 
 // run draws n frames and returns every problem a real queue would report.
-async function run(m: any, batches: any[], n: number, patch?: (b: any) => void) {
+async function run(m: StrictHarness, batches: GPUDrivenMesh[], n: number, patch?: (b: GPUDrivenBundle) => void) {
   const problems: string[] = [];
   for (let i = 0; i < n; i++) for (const s of rejected(await m.frame(batches, patch))) problems.push(...s.problems);
   return Array.from(new Set(problems));
@@ -23,23 +26,23 @@ test("enlarging the canvas with occlusion on keeps every frame valid", async () 
 });
 
 for (const [label, patch] of [
-  ["gtao", (b: any) => { b.postEffects = [{ kind: "gtao", enabled: true }]; }],
-  ["ssr", (b: any) => { b.postEffects = [{ kind: "ssr", enabled: true }]; }],
-  ["area lights", (b: any) => { b.environment = Object.assign({}, b.environment, { areaLights: [{ x: 0, y: 3, z: 0, width: 1, height: 1, intensity: 2, color: "#ffffff" }] }); }],
-] as any[]) for (const samples of [1, 4]) for (const occlusion of [false, true]) {
+  ["gtao", (b: GPUDrivenBundle) => { b.postEffects = [{ kind: "gtao", enabled: true }]; }],
+  ["ssr", (b: GPUDrivenBundle) => { b.postEffects = [{ kind: "ssr", enabled: true }]; }],
+  ["area lights", (b: GPUDrivenBundle) => { b.environment = Object.assign({}, b.environment, { areaLights: [{ x: 0, y: 3, z: 0, width: 1, height: 1, intensity: 2, color: "#ffffff" }] }); }],
+] as const) for (const samples of [1, 4]) for (const occlusion of [false, true]) {
   test(`normal pass, ${label}, ${samples} sample, occlusion ${occlusion}: GPU-driven meshes use a matching pipeline`, async () => {
     const m = await harness({ occlusion }), list = [m.batch("a", 5), m.batch("b", 3)];
-    const settings = (b: any) => { patch(b); b.msaaSamples = samples; };
+    const settings = (b: GPUDrivenBundle) => { patch(b); b.msaaSamples = samples; };
     await run(m, list, 14, settings);
     assert.deepEqual(await run(m, list, 6, settings), []);
     assert.equal(m.attr("active"), "true", m.attr("reason"));
     const pass = m.passNamed("gosx-normal-roughness");
     assert.ok(pass, "the normal pass ran");
-    const indirect = draws(pass).filter((d: any) => d.buffer);
-    assert.ok(indirect.every((d: any) => d.pipeline.desc.fragment.entryPoint.startsWith("fragmentMainNormal")),
-      "normal pass entry points: " + indirect.map((d: any) => d.pipeline.desc.fragment.entryPoint));
+    const indirect = draws(pass).filter((d) => d.buffer);
+    assert.ok(indirect.every((d) => d.pipeline!.desc.fragment!.entryPoint!.startsWith("fragmentMainNormal")),
+      "normal pass entry points: " + indirect.map((d) => d.pipeline!.desc.fragment!.entryPoint));
     // Each mesh is drawn from every camera list the main pass used.
-    const lists = indirect.map((d: any) => (d.offset / 16) % 4).sort();
+    const lists = indirect.map((d) => (d.offset! / 16) % 4).sort();
     assert.deepEqual(lists, occlusion ? [0, 0, 1, 1] : [0, 0]);
   });
 }
@@ -61,16 +64,16 @@ test("a mirror draws GPU-driven meshes itself, not from the main camera's lists"
   const mirror = m.passNamed("planar-reflector-mirror");
   assert.ok(mirror, "the mirror pass ran");
   const drawn = draws(mirror);
-  assert.deepEqual(drawn.filter((d: any) => d.buffer).map((d: any) => d.buffer.label), [], "no indirect draws");
-  assert.ok(drawn.some((d: any) => d.instanceCount === 6), "every crate is drawn: " + drawn.map((d: any) => d.instanceCount));
+  assert.deepEqual(drawn.filter((d) => d.buffer).map((d) => d.buffer!.label), [], "no indirect draws");
+  assert.ok(drawn.some((d) => d.instanceCount === 6), "every crate is drawn: " + drawn.map((d) => d.instanceCount));
 });
 
 test("a batch that leaves and returns somewhere else gets new bounding spheres", async () => {
   const m = await harness({});
   const bridge = await import(require("node:path").join(__dirname, "../runtime/scene3d/gpu-driven-bridge.ts"));
   m.h.env.context.__gosx_scene3d_gpu_driven_api = { renderGPUDrivenFrame: bridge.renderGPUDrivenFrame, disposeGPUDriven: bridge.disposeGPUDriven };
-  const settings = (b: any) => { b.environment = Object.assign({}, b.environment, { gpuDriven: { enabled: true, batches: [{ name: "near", sortByDepth: true }] } }); };
-  const keep = m.batch("keep", 3), spheres = () => m.uploads.filter((u: any) => u.label === "gosx.gpu-driven.lod-spheres").length;
+  const settings = (b: GPUDrivenBundle) => { b.environment = Object.assign({}, b.environment, { gpuDriven: { enabled: true, batches: [{ name: "near", sortByDepth: true }] } }); };
+  const keep = m.batch("keep", 3), spheres = () => m.uploads.filter((u) => u.label === "gosx.gpu-driven.lod-spheres").length;
   await run(m, [m.batch("near", 4, m.at(4, 400, 0)), keep], 14, settings);
   await run(m, [keep], 2, settings);
   const back = m.batch("near", 4, m.at(4, -1, 0));
@@ -86,9 +89,9 @@ test("a sheared instance gets a bounding sphere that covers it", async () => {
   const sheared = m.at(1);
   sheared[4] = 1; // the y axis leans along x
   const list = [m.batch("near", 1, sheared)];
-  await run(m, list, 14, (b: any) => { b.environment = Object.assign({}, b.environment, { gpuDriven: { enabled: true, batches: [{ name: "near", sortByDepth: true }] } }); });
-  const buffer = m.buffers.filter((x: any) => x.label === "gosx.gpu-driven.lod-spheres").at(-1);
-  const radius = new Float32Array(buffer.shadow.slice().buffer)[3];
+  await run(m, list, 14, (b: GPUDrivenBundle) => { b.environment = Object.assign({}, b.environment, { gpuDriven: { enabled: true, batches: [{ name: "near", sortByDepth: true }] } }); });
+  const buffer = m.buffers.filter((x) => x.label === "gosx.gpu-driven.lod-spheres").at(-1)!;
+  const radius = new Float32Array(buffer.shadow!.slice().buffer)[3];
   // The triangle's own radius is sqrt(2); its corner (1,-1,0) maps to (0,-1,0) and (-1,-1,0) to (-2,-1,0).
   assert.ok(radius >= Math.hypot(2, 1), "radius " + radius);
 });
@@ -108,8 +111,8 @@ test("panning a GPU-driven scene uploads no instances again", async () => {
     b.gpuDriven = state.gpuDriven;
     assert.deepEqual(rejected(await m.show(b)), []);
     if (i < 14) continue;
-    records += m.uploads.filter((u: any) => u.label === "gosx.gpu-driven.instances").length;
-    most = Math.max(most, m.uploads.reduce((n: number, u: any) => n + u.bytes, 0));
+    records += m.uploads.filter((u) => u.label === "gosx.gpu-driven.instances").length;
+    most = Math.max(most, m.uploads.reduce((n, u) => n + u.bytes, 0));
   }
   assert.equal(m.attr("active"), "true", m.attr("reason"));
   assert.deepEqual([...counts], [200], "one batch holds every box");
@@ -125,7 +128,7 @@ test("a device that refuses the host culls ordinary batches on the CPU", async (
   for (let i = 0; i < 20; i++) {
     const b = m.bundle(api.sceneStateObjects(state), state, m.camera({ y: 0, z: 6, rotationY: 0.5 }));
     b.gpuDriven = state.gpuDriven;
-    out = b.instancedMeshes.filter((x: any) => x.viewCulled).reduce((n: number, x: any) => n + x.count, 0);
+    out = b.instancedMeshes.filter((x) => x.viewCulled).reduce((n, x) => n + x.count, 0);
     assert.deepEqual(rejected(await m.show(b)), []);
   }
   assert.equal(m.attr("reason"), "unsupported");

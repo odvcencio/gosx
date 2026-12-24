@@ -24,6 +24,7 @@ import { fileURLToPath } from "node:url";
 import rendererSourceSet from "./scene3d-renderer-source-set.ts";
 import ts from "../runtime/node_modules/typescript/lib/typescript.js";
 import { checkGPUBindings } from "./webgpu-binding-check.mts";
+import type { Vector3 } from "./runtime-test-harness.ts";
 
 const { readSceneRendererBackendSrc } = rendererSourceSet;
 const webgpuScript = ts.transpileModule(readSceneRendererBackendSrc("webgpu"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -31,14 +32,53 @@ const webgpuScript = ts.transpileModule(readSceneRendererBackendSrc("webgpu"), {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
 
-function readSource(name) {
+function readSource(name: string) {
   return fs.readFileSync(name.startsWith("../") ? path.join(__dirname, name) : path.join(srcDir, name), "utf8");
 }
 
 // --- Fake WebGPU device -----------------------------------------------------
 
+interface FakeBuffer { label: string; size: number; usage: number; destroyed: boolean; mapped: boolean; bytes: Uint8Array<ArrayBuffer>; }
+interface FakeTexture { label: string; format: GPUTextureFormat; size: GPUExtent3D; usage: number; destroyed: boolean; }
+interface FakePassDescriptor {
+  label?: string;
+  colorAttachments?: Array<{ view: { format: GPUTextureFormat }; loadOp: GPULoadOp } | null>;
+  depthStencilAttachment?: { depthLoadOp?: GPULoadOp; depthStoreOp?: GPUStoreOp };
+}
+interface RecordedPass {
+  label: string;
+  colorFormats: Array<GPUTextureFormat | null>;
+  loadOp: GPULoadOp | "";
+  depthLoadOp: GPULoadOp | "" | undefined;
+  depthStoreOp: GPUStoreOp | "" | undefined;
+  scissor: number[] | null;
+  pipelines: string[];
+  draws: Array<[vertexCount: number, instanceCount: number]>;
+  drawOffsets: Array<number[] | null>;
+  vertexBuffers: number[];
+  ended: boolean;
+}
+interface RecordedPipeline {
+  label?: string;
+  targets: GPUFragmentState["targets"];
+  cullMode?: GPUCullMode | "";
+  depthCompare?: GPUCompareFunction | "";
+  depthWriteEnabled?: boolean | null;
+  vertexBuffers: GPUVertexState["buffers"];
+}
+interface GPULog {
+  shaderModules: GPUShaderModuleDescriptor[];
+  pipelines: RecordedPipeline[];
+  textures: FakeTexture[];
+  buffers: FakeBuffer[];
+  writes: Array<{ label: string; offset: number; size: number; slotID(slot: number): number }>;
+  passes: RecordedPass[];
+  copies: Array<GPUTexelCopyBufferLayout & { texture: string; origin?: GPUOrigin3D; buffer: FakeBuffer; size: GPUExtent3D }>;
+  bindGroupLayouts: Array<{ label?: string; hasDynamicOffset: boolean; minBindingSize?: number }>;
+}
+
 function createFakeGPU() {
-  const log = {
+  const log: GPULog = {
     shaderModules: [],
     pipelines: [],
     textures: [],
@@ -48,9 +88,9 @@ function createFakeGPU() {
     copies: [],
     bindGroupLayouts: [],
   };
-  let pendingMapResolvers = [];
+  let pendingMapResolvers: Array<() => void> = [];
 
-  function makeBuffer(desc) {
+  function makeBuffer(desc: GPUBufferDescriptor) {
     const bytes = new Uint8Array(desc.size || 256);
     const buffer = {
       label: desc.label || "",
@@ -59,7 +99,7 @@ function createFakeGPU() {
       destroyed: false,
       mapped: false,
       bytes,
-      mapAsync() {
+      mapAsync(): Promise<void> {
         return new Promise((resolve) => {
           pendingMapResolvers.push(() => {
             buffer.mapped = true;
@@ -81,8 +121,8 @@ function createFakeGPU() {
     return buffer;
   }
 
-  function makePass(desc) {
-    const record = {
+  function makePass(desc: FakePassDescriptor) {
+    const record: RecordedPass = {
       label: desc.label || "",
       colorFormats: (desc.colorAttachments || []).map((a) => (a && a.view ? a.view.format : null)),
       loadOp: desc.colorAttachments && desc.colorAttachments[0] ? desc.colorAttachments[0].loadOp : "",
@@ -96,15 +136,15 @@ function createFakeGPU() {
       ended: false,
     };
     log.passes.push(record);
-    let currentOffsets = null;
+    let currentOffsets: number[] | null = null;
     return {
-      setScissorRect(x, y, w, h) { record.scissor = [x, y, w, h]; },
-      setPipeline(p) { record.pipelines.push(p && p.label); },
-      setBindGroup(index, group, offsets) {
+      setScissorRect(x: number, y: number, w: number, h: number) { record.scissor = [x, y, w, h]; },
+      setPipeline(p: { label: string }) { record.pipelines.push(p && p.label); },
+      setBindGroup(index: number, group: object, offsets?: Iterable<number>) {
         currentOffsets = offsets ? Array.from(offsets) : null;
       },
-      setVertexBuffer(slot, buffer) { record.vertexBuffers.push(slot); },
-      draw(vertexCount, instanceCount) {
+      setVertexBuffer(slot: number, buffer: object) { record.vertexBuffers.push(slot); },
+      draw(vertexCount: number, instanceCount?: number) {
         record.draws.push([vertexCount, instanceCount === undefined ? 1 : instanceCount]);
         record.drawOffsets.push(currentOffsets ? currentOffsets.slice() : null);
       },
@@ -113,11 +153,11 @@ function createFakeGPU() {
   }
 
   const device = checkGPUBindings({
-    createShaderModule(desc) {
+    createShaderModule(desc: GPUShaderModuleDescriptor) {
       log.shaderModules.push({ label: desc.label, code: desc.code });
       return { label: desc.label, code: desc.code };
     },
-    createBindGroupLayout(desc) {
+    createBindGroupLayout(desc: { label?: string; entries: GPUBindGroupLayoutEntry[] }) {
       log.bindGroupLayouts.push({
         label: desc.label,
         hasDynamicOffset: Boolean(desc.entries && desc.entries[0] && desc.entries[0].buffer && desc.entries[0].buffer.hasDynamicOffset),
@@ -127,7 +167,7 @@ function createFakeGPU() {
     },
     createPipelineLayout() { return {}; },
     createBindGroup() { return {}; },
-    createRenderPipeline(desc) {
+    createRenderPipeline(desc: GPURenderPipelineDescriptor) {
       log.pipelines.push({
         label: desc.label,
         targets: desc.fragment ? desc.fragment.targets : [],
@@ -140,10 +180,10 @@ function createFakeGPU() {
     },
     pushErrorScope() {},
     popErrorScope() {
-      return { then(resolve) { return Promise.resolve(resolve(null)); } };
+      return { then(resolve: (error: GPUError | null) => unknown) { return Promise.resolve(resolve(null)); } };
     },
     createBuffer: makeBuffer,
-    createTexture(desc) {
+    createTexture(desc: GPUTextureDescriptor) {
       const texture = {
         label: desc.label || "",
         format: desc.format,
@@ -159,7 +199,7 @@ function createFakeGPU() {
     createCommandEncoder() {
       return {
         beginRenderPass: makePass,
-        copyTextureToBuffer(source, destination, size) {
+        copyTextureToBuffer(source: { texture: FakeTexture; origin?: GPUOrigin3D }, destination: GPUTexelCopyBufferLayout & { buffer: FakeBuffer }, size: GPUExtent3D) {
           log.copies.push({
             texture: source.texture && source.texture.label,
             origin: source.origin,
@@ -173,7 +213,7 @@ function createFakeGPU() {
       };
     },
     queue: {
-      writeBuffer(buffer, offset, data, dataOffset, size) {
+      writeBuffer(buffer: FakeBuffer, offset: number, data: ArrayBufferView, dataOffset?: number, size?: number) {
         const floats = data instanceof Float32Array ? data : new Float32Array(0);
         const words = new Uint32Array(floats.buffer.slice(0));
         log.writes.push({
@@ -181,7 +221,7 @@ function createFakeGPU() {
           offset,
           size: size === undefined ? floats.length : size,
           // Base ID of slot i lives at word (i * 64) + 16 (byte 256*i + 64).
-          slotID(i) { return words[i * 64 + 16]; },
+          slotID(i: number) { return words[i * 64 + 16]; },
         });
       },
       submit() {},
@@ -204,8 +244,10 @@ function createFakeGPU() {
 
 // --- Bundle-shaped VM context ----------------------------------------------
 
+type Context = import("node:vm").Context;
+
 function createContext() {
-  const sandbox = {
+  const sandbox: Context = {
     console: { warn() {}, log() {}, error() {} },
     Math,
     JSON,
@@ -230,7 +272,7 @@ function createContext() {
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   sandbox.__gosx_scene3d_api = {};
-  sandbox.setTimeout = (fn) => { fn(); return 0; };
+  sandbox.setTimeout = (fn: () => void) => { fn(); return 0; };
   sandbox.clearTimeout = () => {};
 
   const context = vm.createContext(sandbox);
@@ -296,13 +338,39 @@ function createContext() {
   return { context, sandbox };
 }
 
-function api(sandbox) {
+interface PickRay { origin: Vector3; dir: Vector3; }
+interface PickEntry { id: number; group: "mesh" | "instanced"; index: number; count: number; }
+interface PickPlan { entries: PickEntry[]; meshBases: number[]; nextID: number; }
+interface PickHit extends Record<"index" | "inside" | "depth" | "primitiveIndex" | "triangleIndex"
+  | "worldPosition" | "localPosition" | "point" | "uv", unknown> {
+  object: InstancedMesh & { id: string };
+  distance: number;
+  instanceIndex: number;
+  ray: PickRay;
+}
+interface InstancedMesh { count?: number; transforms?: Float32Array; }
+interface Picker {
+  hasPending(): boolean;
+  queuePick(x: number, y: number, width: number, height: number, onHit: (hit: PickHit | null) => void): boolean;
+  recordPickPass(encoder: object, bundle: object, width: number, height: number): boolean;
+  finishReadback(): boolean;
+  diagnostics(): { pickLastID: number; pickDrops: number; pickSkippedDraws: number };
+  dispose(): void;
+}
+interface PickAPI {
+  sceneWebGPUPickIDPlan(bundle: object): PickPlan;
+  sceneWebGPUPickEntryForID(plan: PickPlan, id: number): { entry: PickEntry; instanceIndex: number } | null;
+  sceneWebGPUPickResolve(bundle: object, plan: PickPlan, id: number, ray: PickRay): PickHit | null;
+  createSceneWebGPUPicker(device: object, adapter: object): Picker;
+}
+
+function api(sandbox: Context): PickAPI {
   return sandbox.__gosx_scene3d_api;
 }
 
 // plain strips the VM realm's prototypes so node:assert/strict can compare a
 // value the sandbox built against a literal this file built.
-function plain(value) {
+function plain(value: unknown): unknown {
   return JSON.parse(JSON.stringify(value));
 }
 
@@ -352,7 +420,7 @@ test("sceneWebGPUPickAllowsObject agrees with the WebGL pick predicate", () => {
     { kind: "box" },
   ];
   sandbox.__pickCases = cases;
-  const got = vm.runInContext(
+  const got: Array<[webgl: boolean, webgpu: boolean]> = vm.runInContext(
     "__pickCases.map(function(c) { return [sceneObjectAllowsPointerPick(c), sceneWebGPUPickAllowsObject(c)]; })",
     context,
   );
@@ -450,7 +518,7 @@ test("sceneWebGPUPickEntryForID maps every ID in an instance span", () => {
   });
   const plan = scene.sceneWebGPUPickIDPlan(bundle);
   for (let i = 0; i < 3; i += 1) {
-    const found = scene.sceneWebGPUPickEntryForID(plan, 1 + i);
+    const found = scene.sceneWebGPUPickEntryForID(plan, 1 + i)!;
     assert.equal(found.instanceIndex, i, `ID ${1 + i} should be instance ${i}`);
     assert.equal(found.entry.group, "instanced");
   }
@@ -470,13 +538,13 @@ test("sceneWebGPUPickResolve reproduces the WebGL hit record for a mesh object",
   sandbox.__px = 200;
   sandbox.__py = 150;
 
-  const cpu = vm.runInContext(
+  const cpu: PickHit = vm.runInContext(
     "sceneRaycastPick(__px, __py, __w, __h, __bundle.camera, __bundle)",
     context,
   );
   assert.ok(cpu, "the CPU pick must hit the quad; the fixture is wrong otherwise");
 
-  const ray = vm.runInContext("sceneScreenToRay(__px, __py, __w, __h, __bundle.camera)", context);
+  const ray: PickRay = vm.runInContext("sceneScreenToRay(__px, __py, __w, __h, __bundle.camera)", context);
   const plan = scene.sceneWebGPUPickIDPlan(bundle);
   const gpu = scene.sceneWebGPUPickResolve(bundle, plan, 1, ray);
 
@@ -484,10 +552,10 @@ test("sceneWebGPUPickResolve reproduces the WebGL hit record for a mesh object",
   for (const key of [
     "index", "distance", "inside", "depth",
     "instanceIndex", "primitiveIndex", "triangleIndex",
-  ]) {
+  ] as const) {
     assert.deepEqual(gpu[key], cpu[key], `field ${key} diverged`);
   }
-  for (const key of ["worldPosition", "localPosition", "point", "uv"]) {
+  for (const key of ["worldPosition", "localPosition", "point", "uv"] as const) {
     assert.deepEqual(gpu[key], cpu[key], `field ${key} diverged`);
   }
   assert.equal(gpu.object.id, cpu.object.id);
@@ -531,11 +599,11 @@ test("sceneWebGPUPickResolve reports the GPU-selected instance, not the nearest 
   sandbox.__h = 300;
   sandbox.__px = 200;
   sandbox.__py = 150;
-  const ray = vm.runInContext("sceneScreenToRay(__px, __py, __w, __h, __bundle.camera)", context);
+  const ray: PickRay = vm.runInContext("sceneScreenToRay(__px, __py, __w, __h, __bundle.camera)", context);
   const plan = scene.sceneWebGPUPickIDPlan(bundle);
 
-  const first = scene.sceneWebGPUPickResolve(bundle, plan, 1, ray);
-  const second = scene.sceneWebGPUPickResolve(bundle, plan, 2, ray);
+  const first = scene.sceneWebGPUPickResolve(bundle, plan, 1, ray)!;
+  const second = scene.sceneWebGPUPickResolve(bundle, plan, 2, ray)!;
   assert.equal(first.instanceIndex, 0);
   assert.equal(second.instanceIndex, 1);
   assert.equal(first.object.id, "pair");
@@ -543,7 +611,7 @@ test("sceneWebGPUPickResolve reports the GPU-selected instance, not the nearest 
   assert.ok(second.distance > first.distance, "instance 1 sits behind instance 0");
   // The clone used for refinement must not leak into the reported object.
   assert.equal(second.object.count, 2);
-  assert.equal(second.object.transforms.length, 32);
+  assert.equal(second.object.transforms!.length, 32);
 });
 
 test("sceneWebGPUPickResolve returns null for a background ID with nothing else under the ray", () => {
@@ -555,7 +623,7 @@ test("sceneWebGPUPickResolve returns null for a background ID with nothing else 
   sandbox.__h = 300;
   sandbox.__px = 0;
   sandbox.__py = 0;
-  const ray = vm.runInContext("sceneScreenToRay(__px, __py, __w, __h, __bundle.camera)", context);
+  const ray: PickRay = vm.runInContext("sceneScreenToRay(__px, __py, __w, __h, __bundle.camera)", context);
   const plan = scene.sceneWebGPUPickIDPlan(bundle);
   assert.equal(scene.sceneWebGPUPickResolve(bundle, plan, 0, ray), null);
 });
@@ -584,8 +652,8 @@ test("sceneWebGPUPickResolve merges the CPU-only objects group by nearest distan
   sandbox.__h = 300;
   sandbox.__px = 200;
   sandbox.__py = 150;
-  const ray = vm.runInContext("sceneScreenToRay(__px, __py, __w, __h, __bundle.camera)", context);
-  const cpu = vm.runInContext("sceneRaycastPick(__px, __py, __w, __h, __bundle.camera, __bundle)", context);
+  const ray: PickRay = vm.runInContext("sceneScreenToRay(__px, __py, __w, __h, __bundle.camera)", context);
+  const cpu: PickHit = vm.runInContext("sceneRaycastPick(__px, __py, __w, __h, __bundle.camera, __bundle)", context);
   const plan = scene.sceneWebGPUPickIDPlan(bundle);
   const gpu = scene.sceneWebGPUPickResolve(bundle, plan, 0, ray);
   assert.ok(cpu, "the CPU pick must hit the legacy triangle");
@@ -597,7 +665,7 @@ test("sceneWebGPUPickResolve merges the CPU-only objects group by nearest distan
 
 // --- Picker pass + readback -------------------------------------------------
 
-function makePicker(sandbox, gpu, bundle) {
+function makePicker(sandbox: Context, gpu: ReturnType<typeof createFakeGPU>, bundle: object) {
   const geometry = {
     positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
     vertexCount: 3,
@@ -609,8 +677,8 @@ function makePicker(sandbox, gpu, bundle) {
     instancedGeometry: () => geometry,
     instancedGeometryBuffer: () => ({ label: "instanced-positions" }),
     instancedTransformBuffer: () => ({ label: "instanced-transforms" }),
-    instancedCount: (mesh) => Math.floor(mesh.count || 0),
-    instancedTransforms: (mesh) => mesh.transforms || null,
+    instancedCount: (mesh: InstancedMesh) => Math.floor(mesh.count || 0),
+    instancedTransforms: (mesh: InstancedMesh) => mesh.transforms || null,
     onError: () => {},
   });
 }
@@ -663,9 +731,9 @@ test("the pick pipelines match the main pass depth and cull state", () => {
     assert.equal(pipeline.depthCompare, "less-equal");
     assert.equal(pipeline.depthWriteEnabled, true);
   }
-  const fragment = gpu.log.shaderModules.find((m) => m.label === "pick-frag");
+  const fragment = gpu.log.shaderModules.find((m) => m.label === "pick-frag")!;
   assert.match(fragment.code, /-> @location\(0\) u32/, "the fragment must output a u32 ID");
-  const instanced = gpu.log.shaderModules.find((m) => m.label === "pick-instanced-vert");
+  const instanced = gpu.log.shaderModules.find((m) => m.label === "pick-instanced-vert")!;
   assert.match(instanced.code, /pick\.baseID \+ instance/, "instances must stamp baseID + instance_index");
 });
 
@@ -676,7 +744,8 @@ test("the readback resolves the callback with the hit for the read-back ID", asy
   const picker = makePicker(sandbox, gpu, bundle);
   sandbox.__bundle = bundle;
 
-  let result = "unset";
+  // Reads as a hit because TypeScript cannot see that the callback replaces the marker.
+  let result = "unset" as unknown as PickHit | null;
   picker.queuePick(200, 150, 400, 300, (hit) => { result = hit; });
   const encoder = gpu.device.createCommandEncoder();
   picker.recordPickPass(encoder, bundle, 400, 300);
@@ -693,7 +762,7 @@ test("the readback resolves the callback with the hit for the read-back ID", asy
 
   assert.ok(result, "the callback must receive a hit for ID 1");
   assert.equal(result.object.id, "quad");
-  const cpu = vm.runInContext(
+  const cpu: PickHit = vm.runInContext(
     "sceneRaycastPick(200, 150, 400, 300, __bundle.camera, __bundle)",
     context,
   );
@@ -711,7 +780,7 @@ test("a background ID resolves the callback with null", async () => {
   const picker = makePicker(sandbox, gpu, bundle);
 
   let called = false;
-  let result = "unset";
+  let result: PickHit | null | "unset" = "unset";
   picker.queuePick(200, 150, 400, 300, (hit) => { called = true; result = hit; });
   picker.recordPickPass(gpu.device.createCommandEncoder(), bundle, 400, 300);
   // Leave the staging buffer at 0 — the cleared ID attachment.
@@ -730,7 +799,7 @@ test("an out-of-bounds pick reports background without recording a pass", () => 
   const bundle = quadBundle();
   const picker = makePicker(sandbox, gpu, bundle);
 
-  let result = "unset";
+  let result: PickHit | null | "unset" = "unset";
   picker.queuePick(9999, 150, 400, 300, (hit) => { result = hit; });
   assert.equal(picker.recordPickPass(gpu.device.createCommandEncoder(), bundle, 400, 300), false);
   assert.equal(result, null);
@@ -744,7 +813,7 @@ test("a newer pick replaces an unsubmitted one and only the newest callback fire
   const bundle = quadBundle();
   const picker = makePicker(sandbox, gpu, bundle);
 
-  const calls = [];
+  const calls: string[] = [];
   picker.queuePick(10, 10, 400, 300, () => calls.push("stale"));
   picker.queuePick(200, 150, 400, 300, () => calls.push("fresh"));
   picker.recordPickPass(gpu.device.createCommandEncoder(), bundle, 400, 300);
@@ -789,8 +858,8 @@ test("dispose releases the pick textures and the uniform buffer", () => {
   picker.recordPickPass(gpu.device.createCommandEncoder(), bundle, 400, 300);
   picker.dispose();
 
-  const idTexture = gpu.log.textures.find((t) => t.label === "gosx-pick-id");
-  const depthTexture = gpu.log.textures.find((t) => t.label === "gosx-pick-depth");
+  const idTexture = gpu.log.textures.find((t) => t.label === "gosx-pick-id")!;
+  const depthTexture = gpu.log.textures.find((t) => t.label === "gosx-pick-depth")!;
   assert.equal(idTexture.destroyed, true);
   assert.equal(depthTexture.destroyed, true);
   assert.equal(picker.hasPending(), false);
@@ -804,7 +873,7 @@ test("the ID texture allocates COPY_SRC so the 1x1 readback is legal", () => {
   picker.queuePick(200, 150, 400, 300, () => {});
   picker.recordPickPass(gpu.device.createCommandEncoder(), bundle, 400, 300);
 
-  const idTexture = gpu.log.textures.find((t) => t.label === "gosx-pick-id");
+  const idTexture = gpu.log.textures.find((t) => t.label === "gosx-pick-id")!;
   assert.equal(idTexture.format, "r32uint");
   assert.ok(idTexture.usage & sandbox.GPUTextureUsage.COPY_SRC, "the ID texture needs COPY_SRC");
   assert.ok(idTexture.usage & sandbox.GPUTextureUsage.RENDER_ATTACHMENT, "the ID texture needs RENDER_ATTACHMENT");
@@ -887,7 +956,7 @@ test("a superseded submitted pick still frees its staging buffer", async () => {
   const bundle = quadBundle();
   const picker = makePicker(sandbox, gpu, bundle);
 
-  const calls = [];
+  const calls: string[] = [];
   picker.queuePick(200, 150, 400, 300, () => calls.push("first"));
   picker.recordPickPass(gpu.device.createCommandEncoder(), bundle, 400, 300);
   const firstStaging = gpu.log.copies[0].buffer;

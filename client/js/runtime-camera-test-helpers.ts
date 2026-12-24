@@ -1,7 +1,7 @@
 "use strict";
 // Shared setup for the Scene3D camera-command tests (not a test file).
 
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 
 const {
   bootstrapSource,
@@ -13,12 +13,38 @@ const {
 
 const SET_CAMERA = 5;
 
+type PageElement = import("./runtime-test-harness.ts").FakeElement;
+type PageEnv = import("./runtime-test-harness.ts").RuntimeTestEnv;
+type PageOptions = import("./runtime-test-harness.ts").RuntimeTestOptions;
+type Vector3 = import("./runtime-test-harness.ts").Vector3;
+type SceneCamera = import("./runtime-test-harness.ts").SceneCamera;
+type SceneCommand = import("./runtime-test-harness.ts").SceneCommand;
+type SceneHandle = import("./runtime-test-harness.ts").SceneHandle;
+type CameraRequest = import("./runtime-test-harness.ts").SceneCameraRequest;
+type OrbitRequest = import("./runtime-test-harness.ts").SceneOrbitRequest;
+interface MountedScene { handle: SceneHandle }
+
+interface SentEvent {
+  type: string;
+  target?: unknown;
+  bubbles?: boolean;
+  stopPropagation?(): void;
+  stopImmediatePropagation?(): void;
+}
+interface ListeningNode {
+  listeners: Map<string, { listener(event: SentEvent): unknown; capture: boolean; once: boolean }[]>;
+  parentNode: ListeningNode | SilentNode | null;
+  removeEventListener(type: string, listener: (event: SentEvent) => unknown, capture: boolean): void;
+}
+// A document fragment takes no listeners, so the path ends there.
+interface SilentNode { nodeType: number; listeners?: undefined }
+
 // envOptions reach createContext, for a test that owns the clock
 // (performanceNow) or the reduced-motion preference (prefersReducedMotion).
 // prepare(env) runs after the runtime script and before the mount starts, for
 // a test that loads a lazy chunk (the zoom chunk, which a controlZoom scene
 // needs) the way a page that has already fetched it would.
-async function mountScene(extraProps, envOptions, prepare) {
+async function mountScene(extraProps: object, envOptions?: PageOptions, prepare?: (env: PageEnv) => void) {
   const mount = new FakeElement("div", null);
   mount.id = "scene-camera-commands";
   const env = createContext({
@@ -43,16 +69,16 @@ async function mountScene(extraProps, envOptions, prepare) {
   runScript(bootstrapSource, env.context, "bootstrap.js");
   if (prepare) prepare(env);
   await flushAsyncWork();
-  let mounted = env.context.__gosx.engines.get("gosx-engine-camera-commands");
+  let mounted: MountedScene | undefined = env.context.__gosx.engines.get("gosx-engine-camera-commands");
   for (let attempt = 0; attempt < 5 && !mounted; attempt += 1) {
     await flushAsyncWork();
     mounted = env.context.__gosx.engines.get("gosx-engine-camera-commands");
   }
   assert.ok(mounted, "scene did not mount: " + JSON.stringify(env.consoleLogs.error));
-  return { env, mount, mounted, canvas: mount.firstElementChild };
+  return { env, mount, mounted, canvas: mount.firstElementChild! };
 }
 
-function drag(canvas, from, to) {
+function drag(canvas: PageElement, from: [x: number, y: number], to: [x: number, y: number]) {
   const base = { button: 0, pointerId: 4, preventDefault() {}, stopPropagation() {} };
   canvas.dispatchEvent({ ...base, type: "pointerdown", clientX: from[0], clientY: from[1] });
   canvas.dispatchEvent({ ...base, type: "pointermove", buttons: 1, clientX: to[0], clientY: to[1] });
@@ -68,21 +94,21 @@ function drag(canvas, from, to) {
 // before the handler a test expects to see it (ControlZoom's wheel and key
 // handlers do this). A page's CustomEvent keeps its bubbles flag. The returned
 // function undoes both changes.
-function browserEvents(env) {
+function browserEvents(env: PageEnv) {
   const original = FakeElement.prototype.dispatchEvent;
   const BaseCustomEvent = env.context.CustomEvent;
   env.context.CustomEvent = class CustomEvent extends BaseCustomEvent {
-    constructor(type, init = {}) { super(type, init); this.bubbles = init.bubbles === true; }
+    constructor(type: string, init: { detail?: unknown; bubbles?: boolean } = {}) { super(type, init); this.bubbles = init.bubbles === true; }
   };
-  FakeElement.prototype.dispatchEvent = function dispatchEvent(event) {
+  FakeElement.prototype.dispatchEvent = function dispatchEvent(this: ListeningNode, event: SentEvent) {
     const stopped = { immediate: false, propagation: false };
     const stopImmediate = event.stopImmediatePropagation, stop = event.stopPropagation;
     event.stopImmediatePropagation = function() { stopped.immediate = stopped.propagation = true; if (typeof stopImmediate === "function") stopImmediate.call(this); };
     event.stopPropagation = function() { stopped.propagation = true; if (typeof stop === "function") stop.call(this); };
     if (!event.target) event.target = this;
     const path = [];
-    for (let node = this; node && node.listeners; node = node.parentNode) path.push(node);
-    const run = (node, capture) => {
+    for (let node: ListeningNode | SilentNode | null = this; node && node.listeners; node = node.parentNode) path.push(node);
+    const run = (node: ListeningNode, capture: boolean) => {
       for (const entry of (node.listeners.get(event.type) || []).slice()) {
         if (stopped.immediate) return;
         if (entry.capture !== capture) continue;
@@ -90,7 +116,7 @@ function browserEvents(env) {
         entry.listener(event);
       }
     };
-    const visit = (node, capture) => { if (!stopped.propagation) run(node, capture); };
+    const visit = (node: ListeningNode, capture: boolean) => { if (!stopped.propagation) run(node, capture); };
     for (let index = path.length - 1; index > 0; index--) visit(path[index], true);
     visit(path[0], true);
     run(path[0], false);
@@ -100,11 +126,11 @@ function browserEvents(env) {
   return () => { FakeElement.prototype.dispatchEvent = original; env.context.CustomEvent = BaseCustomEvent; };
 }
 
-const distance = (camera, target) => Math.hypot(camera.x - target.x, camera.y - target.y, camera.z - target.z);
+const distance = (camera: Vector3, target: Vector3) => Math.hypot(camera.x - target.x, camera.y - target.y, camera.z - target.z);
 
 // forward is the camera's view direction for the runtime's Euler convention
 // (rotationY turns about +y, rotationX pitches).
-function forward(camera) {
+function forward(camera: Pick<SceneCamera, "rotationX" | "rotationY">) {
   return {
     x: -Math.sin(camera.rotationY) * Math.cos(camera.rotationX),
     y: Math.sin(camera.rotationX),
@@ -112,11 +138,13 @@ function forward(camera) {
   };
 }
 
-function aimError(camera, target) {
+function aimError(camera: SceneCamera, target: Vector3) {
   const f = forward(camera);
   const d = distance(camera, target);
   const to = { x: (target.x - camera.x) / d, y: (target.y - camera.y) / d, z: (target.z - camera.z) / d };
   return Math.hypot(f.x - to.x, f.y - to.y, f.z - to.z);
 }
 
-module.exports = { SET_CAMERA, mountScene, drag, browserEvents, distance, aimError };
+const shared = module.exports = { SET_CAMERA, mountScene, drag, browserEvents, distance, aimError };
+export type Exports = typeof shared;
+export type { CameraRequest, MountedScene, OrbitRequest, SceneCamera, SceneCommand, SceneHandle, Vector3 };

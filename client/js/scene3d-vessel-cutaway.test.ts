@@ -1,18 +1,38 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const { stripTypeScriptTypes } = require('node:module');
-const context={window:{}};
+type Vector3 = import('./runtime-test-harness.ts').Vector3;
+type Pose = import('./runtime-test-harness.ts').Pose;
+interface VesselPhysics { localPoint(pose: Pose, ...xyz: number[]): Vector3 }
+interface Deck { y: number }
+interface VesselDecks { update(pose: Pose): void }
+interface DecksAPI { create(decks: Deck[], physics: VesselPhysics): VesselDecks }
+interface CutawayPart { id: string; castShadow: boolean; cutaway?: Float32Array | null; cutawayCrowd?: Float32Array | null }
+interface CutawayState { deck: number; height: number; fade: number; section: { on: boolean } }
+interface Cutaway {
+  cut: Float32Array; state: CutawayState;
+  set(config: object): boolean; update(decks: VesselDecks): void; touch(part: CutawayPart): void;
+}
+interface CutawayAPI {
+  BACKENDS: string[];
+  create(decks: VesselDecks, mount: ReturnType<typeof mountStub>, schedule: (reason: string) => void, config?: object): Cutaway;
+  normalize(config: object, deckCount: number): CutawayState;
+  normalize(config: unknown, deckCount: number): CutawayState | null;
+  register(mountId: string, nodeId: string, cutaway: Cutaway): void;
+  unregister(mountId: string, nodeId: string, cutaway: Cutaway): void;
+}
+const context: { window: import('node:vm').Context }={window:{}};
 for(const name of ['vessel-physics','vessel-decks','vessel-cutaway'])vm.runInNewContext(stripTypeScriptTypes(fs.readFileSync(path.join(__dirname,'../runtime/scene3d',name+'.ts'),'utf8'), { mode: 'strip' }),context);
-const physics=context.window.__gosx_scene3d_vessel_physics,decksApi=context.window.__gosx_scene3d_vessel_decks,api=context.window.__gosx_scene3d_vessel_cutaway_api;
-const fixture=JSON.parse(fs.readFileSync(path.join(__dirname,'testdata/vessel-decks-liner.json'),'utf8'));
-function mountStub(backend='webgl') {const attrs={'data-gosx-scene3d-backend':backend};return {id:'m',attrs,getAttribute:k=>attrs[k]??null,setAttribute:(k,v)=>{attrs[k]=String(v);}};}
-function rig(pose,config,backend) {
- const decks=decksApi.create(fixture.decks,physics),mount=mountStub(backend),scheduled=[];
+const physics: VesselPhysics=context.window.__gosx_scene3d_vessel_physics,decksApi: DecksAPI=context.window.__gosx_scene3d_vessel_decks,api: CutawayAPI=context.window.__gosx_scene3d_vessel_cutaway_api;
+const fixture: { decks: Deck[] }=JSON.parse(fs.readFileSync(path.join(__dirname,'testdata/vessel-decks-liner.json'),'utf8'));
+function mountStub(backend='webgl') {const attrs: Record<string, string>={'data-gosx-scene3d-backend':backend};return {id:'m',attrs,getAttribute:(k: string)=>attrs[k]??null,setAttribute:(k: string,v: unknown)=>{attrs[k]=String(v);}};}
+function rig(pose: Pose,config?: object,backend?: string) {
+ const decks=decksApi.create(fixture.decks,physics),mount=mountStub(backend),scheduled: string[]=[];
  const cw=api.create(decks,mount,reason=>scheduled.push(reason),config);decks.update(pose);cw.update(decks);
  return {decks,mount,cw,scheduled,pose};
 }
 // A point is cut when dot(n, p) + w > 0 for a plane; fade is cut[8].
-const cutBy=(cut,plane,p)=>cut[4*plane]*p.x+cut[4*plane+1]*p.y+cut[4*plane+2]*p.z+cut[4*plane+3]>0;
+const cutBy=(cut: Float32Array,plane: number,p: Vector3)=>cut[4*plane]*p.x+cut[4*plane+1]*p.y+cut[4*plane+2]*p.z+cut[4*plane+3]>0;
 const level={x:0,y:0,z:0,heading:0,pitch:0,roll:0},tilted={x:120,y:1.4,z:-80,heading:1.3,pitch:.06,roll:.22};
 test('settings are validated and clamped',()=>{
  assert.equal(api.normalize(null,14),null);assert.equal(api.normalize('x',14),null);
@@ -52,7 +72,7 @@ test('the cut follows the ship while it rolls and pitches',()=>{
  assert.equal(checked,5);
 });
 test('the hull section removes one side of a ship-local plane',()=>{
- for(const [axis,side,pick] of [['x',1,(v)=>({x:v,y:12,z:5})],['x',-1,(v)=>({x:v,y:12,z:5})],['z',1,(v)=>({x:3,y:12,z:v})],['z',-1,(v)=>({x:3,y:12,z:v})]]) {
+ for(const [axis,side,pick] of [['x',1,(v: number)=>({x:v,y:12,z:5})],['x',-1,(v: number)=>({x:v,y:12,z:5})],['z',1,(v: number)=>({x:3,y:12,z:v})],['z',-1,(v: number)=>({x:3,y:12,z:v})]] as const) {
   const r=rig(tilted,{enabled:true,deck:13,section:{axis,position:2,side}});
   const far=physics.localPoint(tilted,...Object.values(pick(side*10))),near=physics.localPoint(tilted,...Object.values(pick(-side*10)));
   assert.ok(cutBy(r.cw.cut,1,far),`${axis} side ${side}: the removed side is cut`);assert.ok(!cutBy(r.cw.cut,1,near),`${axis} side ${side}: the kept side stays`);
@@ -61,17 +81,17 @@ test('the hull section removes one side of a ship-local plane',()=>{
  }
 });
 test('fade keeps a share of pixels and parts stop casting shadows only while the cut is on',()=>{
- const r=rig(level,{enabled:true,deck:4,above:'fade',fadeAlpha:.25}),part={id:'ship/hull',castShadow:true},other={id:'ship/mast',castShadow:false};
+ const r=rig(level,{enabled:true,deck:4,above:'fade',fadeAlpha:.25}),part: CutawayPart={id:'ship/hull',castShadow:true},other: CutawayPart={id:'ship/mast',castShadow:false};
  assert.equal(r.cw.cut[8],.25);
  r.cw.touch(part);r.cw.touch(other);
- assert.equal(part.cutaway,r.cw.cut);assert.equal(part.cutawayCrowd.length,8);assert.equal(part.castShadow,false);
+ assert.equal(part.cutaway,r.cw.cut);assert.equal(part.cutawayCrowd!.length,8);assert.equal(part.castShadow,false);
  // The crowd view is the same memory: a later update shows in it with no copy.
- r.decks.update({...level,y:1});r.cw.update(r.decks);assert.equal(part.cutawayCrowd[3],r.cw.cut[3]);
+ r.decks.update({...level,y:1});r.cw.update(r.decks);assert.equal(part.cutawayCrowd![3],r.cw.cut[3]);
  r.cw.set({enabled:false});r.cw.update(r.decks);r.cw.touch(part);r.cw.touch(other);
  assert.equal(part.castShadow,true,'the original is restored');assert.equal(other.castShadow,false);assert.equal(part.cutaway,null);assert.equal(part.cutawayCrowd,null);
 });
 test('a backend that cannot clip leaves the ship whole and says so',()=>{
- const r=rig(level,{enabled:true,deck:4},'canvas2d'),part={id:'ship/hull',castShadow:true};
+ const r=rig(level,{enabled:true,deck:4},'canvas2d'),part: CutawayPart={id:'ship/hull',castShadow:true};
  r.cw.touch(part);assert.equal(part.cutaway,undefined);assert.equal(part.castShadow,true);
  assert.ok(r.cw.cut.every(v=>v===0));assert.equal(r.mount.attrs['data-gosx-scene3d-cutaway'],'unsupported');
  assert.deepEqual([...api.BACKENDS],['webgl','webgpu']);

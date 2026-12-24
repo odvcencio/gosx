@@ -10,10 +10,17 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const { bootstrapSource, createContext, runScript, flushAsyncWork } = require("./runtime-test-harness.ts");
+type SceneObjectRecord = import("./runtime-test-harness.ts").SceneObjectRecord;
+interface InstancedMesh { parentNode?: string; count: number; transforms: Float32Array; _cachedTransforms?: Float32Array; _instanceStreamRevision: number }
+interface SceneApi extends Pick<import("./runtime-test-harness.ts").SceneFrameAPI, "normalizeSceneObject"> {
+  normalizeSceneInstancedMeshEntry(raw: object, index: number, previous: object | null): InstancedMesh;
+  sceneStateInstancedMeshesWithMaterials(state: { instancedMeshes: InstancedMesh[]; materials: object[] }): InstancedMesh[];
+  createSceneRenderBundle(...frame: import("./runtime-test-harness.ts").SceneBundleArgs): { instancedMeshes: InstancedMesh[] };
+}
 
 // The bootstrap runs in a vm context whose Float32Array differs from this
 // file's; build typed arrays in its realm, as a browser page would.
-async function makeSceneApiEnv() {
+async function makeSceneApiEnv(): Promise<SceneApi> {
   const env = createContext({});
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
@@ -36,7 +43,7 @@ test("an instanced mesh keeps its parentNode through normalization and carries i
 
 const identity = () => new Float32([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
-function yawRollPose(yaw, roll, x, y, z) {
+function yawRollPose(yaw: number, roll: number, x: number, y: number, z: number) {
   const cy = Math.cos(yaw), sy = Math.sin(yaw), cr = Math.cos(roll), sr = Math.sin(roll);
   // Column-major: yaw about Y, then roll about Z, translation last.
   const yawM = [cy, 0, -sy, 0, 0, 1, 0, 0, sy, 0, cy, 0, 0, 0, 0, 1];
@@ -51,34 +58,34 @@ function yawRollPose(yaw, roll, x, y, z) {
   return out;
 }
 
-function apply(m, x, y, z) {
+function apply(m: ArrayLike<number>, x: number, y: number, z: number) {
   return [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
 }
 
-function translation(x, y, z) {
+function translation(x: number, y: number, z: number) {
   const m = identity();
   m[12] = x; m[13] = y; m[14] = z;
   return m;
 }
 
-function shipPart(api, id, pose) {
+function shipPart(api: SceneApi, id: string, pose: Float32Array) {
   const part = api.normalizeSceneObject({ id, kind: "cube", size: 1 }, 0);
   Object.assign(part, { x: 0, y: 0, z: 0, rotationX: 0, rotationY: 0, rotationZ: 0, parentMatrix: pose, static: false });
   return part;
 }
 
-function bundleOf(api, objects, instanced, time = 0) {
+function bundleOf(api: SceneApi, objects: SceneObjectRecord[], instanced: InstancedMesh[], time = 0) {
   return api.createSceneRenderBundle(640, 360, "#000000", { x: 0, y: 2, z: 10, fov: 60, near: .1, far: 500 }, objects,
     [], [], [], [], {}, time, [], instanced, [], [], [], 0, false, {});
 }
 
-function windows(api, extra = {}) {
+function windows(api: SceneApi, extra = {}) {
   // Two instances in the ship's own frame: (1, 0, 2) and (-3, 4, 5).
   const transforms = [...translation(1, 0, 2), ...translation(-3, 4, 5)];
   return api.normalizeSceneInstancedMeshEntry(Object.assign({ id: "ship/windows", count: 2, kind: "box", size: 1, transforms }, extra), 0, null);
 }
 
-function assertNear(actual, expected, message) {
+function assertNear(actual: ArrayLike<number>, expected: ArrayLike<number>, message: string) {
   for (let i = 0; i < 3; i++) assert.ok(Math.abs(actual[i] - expected[i]) < 1e-4, `${message}: ${Array.from(actual)} vs ${Array.from(expected)}`);
 }
 
@@ -183,12 +190,12 @@ test("streamed count/color snapshots preserve parent-space picking and re-declar
   runScript(bootstrapSource, env.context, "bootstrap.js"); await flushAsyncWork();
   runScript(transpileScene3DSource("../runtime/scene3d/instance-stream.ts"), env.context, 'instance-stream.ts');
   const api = env.context.__gosx_scene3d_api;
-  const fixtures = JSON.parse(execFileSync(process.env.GOSX_GO || 'go', ['run', './client/js/testdata/instance-stream-go-writer-fixture'], {cwd:path.join(__dirname, '../..'),encoding:'utf8'}));
+  const fixtures: { name: string; bytes: string }[] = JSON.parse(execFileSync(process.env.GOSX_GO || 'go', ['run', './client/js/testdata/instance-stream-go-writer-fixture'], {cwd:path.join(__dirname, '../..'),encoding:'utf8'}));
   const state = api.createSceneState({scene:{instancedMeshes:[{id:'tinted',count:0,kind:'box',size:.5,parentNode:'carrier',transforms:[],pickable:true}]}},{tier:'full'});
   const pose = [1,0,0,0,0,1,0,0,0,0,1,0,10,0,0,1];
   const carrier = api.normalizeSceneObject({id:'carrier',kind:'cube'},0); carrier.parentMatrix = pose;
   for (const name of ['tinted-1','tinted-2','tinted-3','tinted-4','tinted-5']) {
-    const raw = Buffer.from(fixtures.find(f=>f.name===name).bytes,'base64');
+    const raw = Buffer.from(fixtures.find(f=>f.name===name)!.bytes,'base64');
     const bytes = vm.runInContext(`new Uint8Array(${JSON.stringify([...raw])})`, env.context);
     assert.equal(env.context.__gosx_scene3d_instance_stream_apply(state,bytes,()=>{},null).applied,true);
     const bundle = bundleOf(api,[carrier],state.instancedMeshes), entry = bundle.instancedMeshes[0];
@@ -205,7 +212,7 @@ test("streamed count/color snapshots preserve parent-space picking and re-declar
   api.applySceneCommands(state,[{kind:8,data:{instancedMeshes:[]}}]);
   assert.equal(state.instancedMeshes.length,0);
   api.applySceneCommands(state,[{kind:8,data:{instancedMeshes:[{id:'tinted',count:0,kind:'sphere',transforms:[]}]}}]);
-  const first = fixtures.find(f=>f.name==='tinted-1');
+  const first = fixtures.find(f=>f.name==='tinted-1')!;
   const bytes = vm.runInContext(`new Uint8Array(${JSON.stringify([...Buffer.from(first.bytes,'base64')])})`, env.context);
   assert.equal(env.context.__gosx_scene3d_instance_stream_apply(state,bytes,()=>{},null).applied,true,'recreated declaration accepts a new stream lifetime');
   assert.equal(state.instancedMeshes[0].kind,'sphere');

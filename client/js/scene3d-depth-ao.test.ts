@@ -1,6 +1,6 @@
 "use strict";
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { createWebGLRendererForPost, makeWebGLBundleWithCustomPost, loadSceneAdaptiveQualityAPI } = require("./runtime-test-harness.ts");
 
 test("depth AO binds the scene depth and actual projection, including orthographic cameras", () => {
@@ -10,9 +10,9 @@ test("depth AO binds the scene depth and actual projection, including orthograph
     const gl = h.canvas.getContext("webgl2");
     gl.TEXTURE1 = gl.TEXTURE0 + 1;
     gl.deleteRenderbuffer = () => {};
-    const matrices = [];
+    const matrices: number[][] = [];
     const upload = gl.uniformMatrix4fv.bind(gl);
-    gl.uniformMatrix4fv = (loc, transpose, value) => { if (loc.name === "u_projection") matrices.push(Array.from(value)); upload(loc, transpose, value); };
+    gl.uniformMatrix4fv = (loc, transpose, value) => { if (loc!.name === "u_projection") matrices.push(Array.from(value)); upload(loc, transpose, value); };
     const bundle = makeWebGLBundleWithCustomPost();
     bundle.camera = camera;
     // Three consecutive depth readers exercise both scratch targets and depth.
@@ -58,7 +58,7 @@ test("AO remains opt-in and its quality rung removes the depth pass", () => {
   } });
   const quality = loadSceneAdaptiveQualityAPI();
   quality.api.sceneApplyQualityLadderRung(state, { mode: "ladder", rungIndex: 0, ladder: [{ postEffects: ["toneMapping", "fxaa"], layerGroups: [] }] });
-  assert.equal(state.postEffects.some(e => e.kind === "ssao"), false);
+  assert.equal(state.postEffects.some((e: { kind: string }) => e.kind === "ssao"), false);
   const bundle = makeWebGLBundleWithCustomPost();
   bundle.postEffects = state.postEffects;
   h.renderer.render(bundle, { width: 320, height: 180 });
@@ -73,10 +73,10 @@ test("orthographic off-axis AO faces parallel viewing rays and retains front-sid
     const bundle = makeWebGLBundleWithCustomPost();
     bundle.camera = { kind: "orthographic", x: 0, y: 0, z: 5, orthoSize: 8 };
     bundle.postEffects = [{ kind: "ssao" }]; h.renderer.render(bundle, { width: 320, height: 180 });
-    const source = gl.programMatching("postViewNormal").attached.find(s => s.type === gl.FRAGMENT_SHADER).source;
+    const source = gl.programMatching("postViewNormal")!.attached.find(s => s.type === gl.FRAGMENT_SHADER)!.source!;
     const expression = source.match(/vec3 viewRay = ([^;]+);/)?.[1] || "p";
     const ray = new Function("u_projection", "p", "vec3", `return ${expression};`)(
-      [[], [], [0, 0, 0, 0]], [3, 0, -1], (...v) => v);
+      [[], [], [0, 0, 0, 0]], [3, 0, -1], (...v: number[]) => v);
     const n = [Math.SQRT1_2, 0, Math.SQRT1_2];
     const facing = n.reduce((sum, v, i) => sum + v * ray[i], 0) > 0 ? n.map(v => -v) : n;
     const occluder = [0.2, 0, 0.2];
@@ -117,14 +117,14 @@ test("WebGPU 4x MSAA resolves covered depth before AO samples it", async () => {
     const resolve = passes.find(p => p.descriptor.label === "gosx-post-depth-resolve");
     assert.ok(resolve, "multisampled depth is resolved each frame");
     const source = resolve.bindGroups[0].group.desc.entries[0].resource;
-    const target = resolve.descriptor.depthStencilAttachment.view;
+    const target = resolve.descriptor.depthStencilAttachment!.view;
     assert.notEqual(source, target);
-    const main = passes.find(p => p.descriptor.depthStencilAttachment?.view === source);
-    assert.equal(main.descriptor.depthStencilAttachment.depthStoreOp, "store");
+    const main = passes.find(p => p.descriptor.depthStencilAttachment?.view === source)!;
+    assert.equal(main.descriptor.depthStencilAttachment!.depthStoreOp, "store");
     const ao = passes.find(p => p.descriptor.label === "gosx-gtao-integrate");
     assert.ok(ao);
     assert.ok(passes.indexOf(main) < passes.indexOf(resolve) && passes.indexOf(resolve) < passes.indexOf(ao));
-    assert.equal(ao.bindGroups[0].group.desc.entries.find(e => e.binding === 0).resource, target);
-    assert.match(resolve.pipelines[0].desc.fragment.module.code, /sample < 4/);
+    assert.equal(ao.bindGroups[0].group.desc.entries.find(e => e.binding === 0)!.resource, target);
+    assert.match(resolve.pipelines[0].desc.fragment!.module.code, /sample < 4/);
   } finally { renderer.dispose(); }
 });

@@ -22,6 +22,8 @@ const {
   buildNavigatedDocument,
 } = require("./runtime-test-harness.ts");
 
+type FetchReply = import("./runtime-test-harness.ts").FetchReply;
+
 test("declarative heartbeat pings its endpoint on the declared interval while the document is visible", async () => {
   const pingURL = "http://localhost:3000/api/presence/ping";
   const env = createContext({
@@ -203,13 +205,13 @@ test("declarative heartbeat never starts a second overlapping ping while the pre
   main.setAttribute("data-gosx-heartbeat", "/api/presence/ping");
   main.setAttribute("data-gosx-heartbeat-interval", "5s");
   let pingCalls = 0;
-  let resolvePing;
+  let resolvePing!: (reply: FetchReply) => void;
   const env = createContext({
     elements: [main],
     fetchRoutes: {
       [pingURL]: () => {
         pingCalls += 1;
-        return new Promise((resolve) => { resolvePing = resolve; });
+        return new Promise<FetchReply>((resolve) => { resolvePing = resolve; });
       },
     },
   });

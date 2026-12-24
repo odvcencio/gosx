@@ -11,6 +11,17 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const repoRoot = path.resolve(__dirname, "..", "..");
 
+type EngineFactory = (context: object) => Promise<{ dispose?: () => void }>;
+declare const globalThis: {
+  Go?: object;
+  __gosx_register_go_wasm_engine_factory?: (token: string, component: string, factory: EngineFactory) => boolean;
+  __gosx_standard_go_wasm_ctor?: new () => {
+    env: Record<string, string>;
+    importObject: WebAssembly.Imports;
+    run(instance: WebAssembly.Instance): Promise<void>;
+  };
+};
+
 test("engine/wasm registers and disposes through the version-matched standard-Go runtime", async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "gosx-go-wasm-engine-"));
   const wasmPath = path.join(tempDir, "fixture.wasm");
@@ -59,9 +70,9 @@ test("engine/wasm registers and disposes through the version-matched standard-Go
     assert.equal(globalThis.Go, sharedRuntimeCtor, "standard-Go shim must restore the shared runtime constructor");
 
     const token = "integration-registration-token";
-    const factories = new Map();
-    let registered;
-    const registration = new Promise((resolve) => { registered = resolve; });
+    const factories = new Map<string, EngineFactory>();
+    let registered: () => void;
+    const registration = new Promise<void>((resolve) => { registered = resolve; });
     globalThis.__gosx_register_go_wasm_engine_factory = (candidate, component, callback) => {
       if (candidate !== token || typeof component !== "string" || typeof callback !== "function") {
         return false;
@@ -71,7 +82,7 @@ test("engine/wasm registers and disposes through the version-matched standard-Go
       return true;
     };
 
-    const go = new globalThis.__gosx_standard_go_wasm_ctor();
+    const go = new globalThis.__gosx_standard_go_wasm_ctor!();
     go.env[envContract[1]] = token;
     const result = await WebAssembly.instantiate(fs.readFileSync(wasmPath), go.importObject);
     const runPromise = go.run(result.instance);
@@ -80,9 +91,9 @@ test("engine/wasm registers and disposes through the version-matched standard-Go
     assert.equal(typeof factory, "function");
     assert.equal(typeof factories.get("GoWASMFixtureAlias"), "function");
 
-    const mount = { dataset: {}, textContent: "server fallback" };
+    const mount: { dataset: Record<string, string>; textContent: string } = { dataset: {}, textContent: "server fallback" };
     let emitted = null;
-    const handle = await factory({
+    const handle = await factory!({
       id: "real-go-wasm-engine",
       kind: "surface",
       component: "GoWASMFixture",
@@ -92,7 +103,7 @@ test("engine/wasm registers and disposes through the version-matched standard-Go
       props: { label: "real standard-Go mount" },
       capabilities: [],
       requiredCapabilities: ["wasm"],
-      emit(name, detail) { emitted = { name, detail }; },
+      emit(name: string, detail: unknown) { emitted = { name, detail }; },
     });
     assert.equal(mount.textContent, "real standard-Go mount");
     assert.equal(mount.dataset.engineID, "real-go-wasm-engine");
@@ -106,7 +117,7 @@ test("engine/wasm registers and disposes through the version-matched standard-Go
       },
     });
 
-    handle.dispose();
+    handle.dispose!();
     assert.equal(mount.dataset.disposeCount, "1");
     assert.equal(handle.dispose, undefined, "the Go callback releases itself after exact-once disposal");
     void runPromise;

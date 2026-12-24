@@ -16,13 +16,88 @@ const require = createRequire(import.meta.url);
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 const { createContext } = require("./runtime-test-harness.ts");
-const read = (name) => fs.readFileSync(new URL("../runtime/scene3d/" + name, import.meta.url), "utf8");
-const transpile = (source) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+const read = (name: string) => fs.readFileSync(new URL("../runtime/scene3d/" + name, import.meta.url), "utf8");
+const transpile = (source: string) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const sources = ["crowd-layout.ts", "crowd-rig.ts", "crowd-state.ts", "crowd-glsl.ts", "crowd-wgsl.ts", "crowd.ts"];
 const code = sources.map((name) => transpile(read(name))).join("\n");
-const fixture = JSON.parse(fs.readFileSync(new URL("./testdata/scene3d-crowd-fixture.json", import.meta.url), "utf8"));
+const fixture: CrowdFixture = JSON.parse(fs.readFileSync(new URL("./testdata/scene3d-crowd-fixture.json", import.meta.url), "utf8"));
 
-function runtime(extra = {}) {
+interface CrowdSeat {
+  index: number; seat: number; section: number; stand: number; row: number;
+  x: number; y: number; z: number; yaw: number; wave: number; seed: number;
+  color: number; accent: number; prop: number; variant: number; phase: number; eagerness: number;
+}
+interface CrowdSection { id: string; stand: number; colors: string[]; accents: string[]; fill: number; rimFill?: number; standing?: boolean; }
+interface CrowdFan { height: number; skinTones: string[]; legs: string; }
+// A normalized scene.Crowd, with the fields that these tests read or change.
+interface CrowdIR {
+  id: string; seats: number; rotation?: number; shadeVariation?: number;
+  sections: CrowdSection[]; fan: CrowdFan; lod: { fullPixels: number; lowPixels: number; maxFull: number };
+}
+
+// testdata/scene3d-crowd-fixture.json: what the Go side computed.
+interface GoSeat {
+  Index: number; Seat: number; Section: number; Stand: number; Row: number; Position: { x?: number; y?: number; z?: number };
+  Yaw: number; Wave: number; Seed: number; Color: number; Accent: number; Prop: number; Variant: number; Phase: number; Eagerness: number;
+}
+interface GoFrameSection {
+  Section: number; From: string; To: string; BlendStart: number; Blend: number; ExcitementFrom: number; ExcitementTo: number;
+  ExcitementStart: number; ExcitementRamp: number; Rate: number; Epoch: number; Jitter: number; Synced: boolean; Props: boolean;
+}
+interface GoFrame {
+  Crowd: string; Now: number; Sections: GoFrameSection[]; Waves: { Start: number; Speed: number }[];
+  Palettes: { Section: number; Colors: string[]; Accents?: string[] }[];
+}
+interface CrowdFixture {
+  crowds: { ir: CrowdIR; seats: GoSeat[]; count: number; digest: number }[];
+  frame: string; frameFields: GoFrame; hashes: Record<string, number>;
+  actions: { Action: string; Index: number; Cycle: number; Beat: number }[];
+}
+
+interface CrowdPack {
+  count: number; mismatch: boolean; records: Uint8Array; sectionFans: Uint32Array;
+  blocks: Uint32Array; spheres: Float32Array; props: number; propRecords: Uint8Array; propBlocks: Uint32Array;
+}
+interface CrowdBake { width: number; height: number; data: Float32Array; clips: Float32Array; }
+interface CrowdMesh { vertices: Uint8Array; indices: Uint16Array; vertexCount: number; indexCount: number; bodyIndexCount: number; }
+interface CrowdPose { root: number[]; angles: number[][]; }
+interface CrowdStore { sections: Float32Array; waves: Float32Array; version: number; lastNow: number; fans?: Uint32Array; }
+interface CrowdView { viewProj: Float32Array; proj: Float32Array; camera: { x: number; y: number; z: number }; height: number; }
+interface CrowdLevels { loudness: number; sections: { id: string; action: string; excitement: number; fans: number }[]; }
+interface DecodedCrowdFrame {
+  crowd: string; now: number; sections: Required<CrowdFrameSection>[]; waves: CrowdFrameWave[]; replaceWaves: boolean;
+  palettes: { section: number; colors: string[] | null; accents: string[] | null }[];
+}
+type CrowdMount = { id?: string; getAttribute(name: string): string | null };
+interface CrowdRuntime {
+  sceneCrowdLayout(ir: CrowdIR, emit: (seat: CrowdSeat) => void): number;
+  sceneCrowdPack(ir: CrowdIR): CrowdPack;
+  sceneCrowdHash(value: number): number;
+  sceneCrowdBake(height: number): CrowdBake;
+  sceneCrowdMeshes(height: number, figure?: string): CrowdMesh[];
+  sceneCrowdSkinMatrices(pose: CrowdPose, height: number): Float64Array[];
+  sceneCrowdActionPose(action: number, t: number): CrowdPose;
+  sceneCrowdDecode(frame: Uint8Array): DecodedCrowdFrame;
+  sceneCrowdApply(mount: CrowdMount, frame: Uint8Array): boolean;
+  sceneCrowdStore(mount: CrowdMount, ir: CrowdIR): CrowdStore;
+  sceneCrowdNoteClock(mount: CrowdMount, now: number): void;
+  sceneCrowdSelect(gpu: { model?: Float32Array }, packed: CrowdPack, ir: CrowdIR, view: CrowdView): { ranges: number[][]; propRanges: number[][]; fans: number[] };
+  sceneCrowdModel(ir: CrowdIR): Float32Array;
+  sceneCrowdUniforms(ir: Pick<CrowdIR, "rotation" | "shadeVariation" | "sections"> & { fan: Partial<CrowdFan> }, store: Pick<CrowdStore, "waves">,
+    bake: Pick<CrowdBake, "clips">, model: Float32Array, now: number, out: Float32Array): Float32Array;
+  sceneCrowdInitialSections(ir: CrowdIR): Float32Array;
+  sceneCrowdLevels(mount: CrowdMount, crowdID: string): CrowdLevels | null;
+  sceneCrowdFragmentGLSL(pbr: string): string;
+  sceneCrowdFragmentWGSL(pbr: string): string;
+  sceneCrowdVertexWGSL(frameStructs: string, shade?: boolean): string;
+  sceneCrowdShadeGLSL(text: string, shade: boolean): string;
+  SCENE_CROWD_GLSL_VERTEX: string;
+  SCENE_CROWD_ACTIONS: [name: string, cycle: number, beat: number][];
+  SCENE_CROWD_SECTION_TEXELS: number;
+  SCENE_CROWD_BLOCK_SEATS: number;
+}
+
+function runtime(extra = {}): { c: CrowdRuntime; window: object } {
   const window = {};
   const context = vm.createContext({ window, Math, Float32Array, Float64Array, Uint8Array, Uint16Array, Uint32Array, Int8Array, ArrayBuffer, DataView,
     TextDecoder, Number, Array, Object, String, JSON, Error, TypeError, Map, Set, WeakMap, performance, ...extra });
@@ -34,7 +109,7 @@ function runtime(extra = {}) {
   return { c: context.c, window };
 }
 
-function digest(seats) {
+function digest(seats: CrowdSeat[]) {
   let h = 2166136261 >>> 0;
   for (const s of seats) for (const v of [s.seat, s.section, s.row, s.seed, s.color, s.accent, s.prop, s.variant, s.phase, s.eagerness]) {
     let x = v >>> 0;
@@ -43,13 +118,13 @@ function digest(seats) {
   return h >>> 0;
 }
 
-function expand(c, ir) {
-  const seats = [];
+function expand(c: CrowdRuntime, ir: CrowdIR) {
+  const seats: CrowdSeat[] = [];
   const n = c.sceneCrowdLayout(ir, (seat) => seats.push({ ...seat }));
   return { n, seats };
 }
 
-const bowl = () => fixture.crowds.find((entry) => entry.ir.id === "bowl");
+const bowl = () => fixture.crowds.find((entry) => entry.ir.id === "bowl")!;
 
 test("browser seats match scene.Crowd.Layout from the Go fixture", () => {
   const { c } = runtime();
@@ -61,11 +136,11 @@ test("browser seats match scene.Crowd.Layout from the Go fixture", () => {
     assert.equal(digest(seats), entry.digest, entry.ir.id + " digest over every seat's integer fields");
     for (const want of entry.seats) {
       const got = seats[want.Index];
-      for (const [a, b] of [["seat", "Seat"], ["section", "Section"], ["stand", "Stand"], ["row", "Row"], ["seed", "Seed"], ["color", "Color"], ["accent", "Accent"], ["prop", "Prop"], ["variant", "Variant"], ["phase", "Phase"], ["eagerness", "Eagerness"]]) {
+      for (const [a, b] of [["seat", "Seat"], ["section", "Section"], ["stand", "Stand"], ["row", "Row"], ["seed", "Seed"], ["color", "Color"], ["accent", "Accent"], ["prop", "Prop"], ["variant", "Variant"], ["phase", "Phase"], ["eagerness", "Eagerness"]] as const) {
         assert.equal(got[a], want[b], `${entry.ir.id} seat ${want.Index} ${a}`);
       }
       // Go and the browser share the arithmetic; trig may differ in the last bit.
-      for (const [a, b] of [["x", want.Position.x || 0], ["y", want.Position.y || 0], ["z", want.Position.z || 0], ["yaw", want.Yaw], ["wave", want.Wave]]) {
+      for (const [a, b] of [["x", want.Position.x || 0], ["y", want.Position.y || 0], ["z", want.Position.z || 0], ["yaw", want.Yaw], ["wave", want.Wave]] as const) {
         assert.ok(Math.abs(got[a] - b) < 1e-9, `${entry.ir.id} seat ${want.Index} ${a}: ${got[a]} vs ${b}`);
       }
     }
@@ -84,7 +159,7 @@ test("a crowd frame Go encoded decodes to the same fields", () => {
     const g = got.sections[i];
     assert.equal(g.section, w.Section);
     assert.equal(names[g.from], w.From); assert.equal(names[g.to], w.To);
-    for (const [a, b] of [["blendStart", "BlendStart"], ["blend", "Blend"], ["excitementFrom", "ExcitementFrom"], ["excitementTo", "ExcitementTo"], ["rate", "Rate"], ["epoch", "Epoch"], ["jitter", "Jitter"], ["excitementStart", "ExcitementStart"], ["excitementRamp", "ExcitementRamp"]]) {
+    for (const [a, b] of [["blendStart", "BlendStart"], ["blend", "Blend"], ["excitementFrom", "ExcitementFrom"], ["excitementTo", "ExcitementTo"], ["rate", "Rate"], ["epoch", "Epoch"], ["jitter", "Jitter"], ["excitementStart", "ExcitementStart"], ["excitementRamp", "ExcitementRamp"]] as const) {
       assert.ok(Math.abs(g[a] - w[b]) < 1e-5, `section ${w.Section} ${a}: ${g[a]} vs ${w[b]}`);
     }
     assert.equal(Boolean(g.flags & 1), w.Synced); assert.equal(Boolean(g.flags & 4), w.Props);
@@ -94,8 +169,8 @@ test("a crowd frame Go encoded decodes to the same fields", () => {
   assert.equal(got.palettes.length, want.Palettes.length);
   want.Palettes.forEach((p, i) => {
     assert.equal(got.palettes[i].section, p.Section);
-    assert.deepEqual(Array.from(got.palettes[i].colors), p.Colors);
-    assert.deepEqual(got.palettes[i].accents ? Array.from(got.palettes[i].accents) : null, p.Accents || null);
+    assert.deepEqual(Array.from(got.palettes[i].colors!), p.Colors);
+    assert.deepEqual(got.palettes[i].accents ? Array.from(got.palettes[i].accents!) : null, p.Accents || null);
   });
 });
 
@@ -171,19 +246,19 @@ test("the palette bakes every action as a closed loop of finite matrices", () =>
   for (let j = 0; j < 11; j++) for (let e = 0; e < 16; e++) {
     assert.ok(Math.abs(bake.data[(j * 4) * 4 + e] - (e % 5 === 0 ? 1 : 0)) < 1e-6, `bind joint ${j} element ${e}`);
   }
-  const rowOf = (a, i) => bake.clips[a * 4] + i;
-  const texel = (row, j) => bake.data.subarray((row * bake.width + j * 4) * 4, (row * bake.width + j * 4) * 4 + 16);
+  const rowOf = (a: number, i: number) => bake.clips[a * 4] + i;
+  const texel = (row: number, j: number) => bake.data.subarray((row * bake.width + j * 4) * 4, (row * bake.width + j * 4) * 4 + 16);
   for (let a = 0; a < 8; a++) {
     assert.equal(bake.clips[a * 4 + 1], 24);
     for (let j = 0; j < 11; j++) assert.deepEqual(Array.from(texel(rowOf(a, 24), j)), Array.from(texel(rowOf(a, 0), j)), `action ${a} loops`);
   }
   // The hip moves: seated idle lowers it, a jump lifts it at mid-air.
-  const hipY = (a, t) => c.sceneCrowdSkinMatrices(c.sceneCrowdActionPose(a, t), 1.75)[0][13] + 0.95;
+  const hipY = (a: number, t: number) => c.sceneCrowdSkinMatrices(c.sceneCrowdActionPose(a, t), 1.75)[0][13] + 0.95;
   assert.ok(hipY(0, 0) < 0.6, "idle sits");
   assert.ok(Math.abs(hipY(1, 0) - 0.95) < 0.05, "stand stands");
   assert.ok(hipY(5, 0.5) > 1.15, "jump leaves the ground");
   // The wave clip rises with hands overhead at its middle and sits at both ends.
-  const hand = (a, t) => { const m = c.sceneCrowdSkinMatrices(c.sceneCrowdActionPose(a, t), 1.75)[4]; return m[1] * 0.22 + m[5] * 0.86 + m[13]; };
+  const hand = (a: number, t: number) => { const m = c.sceneCrowdSkinMatrices(c.sceneCrowdActionPose(a, t), 1.75)[4]; return m[1] * 0.22 + m[5] * 0.86 + m[13]; };
   assert.ok(hand(8, 0.5) > 1.9 && hand(8, 0) < 1.0 && hand(8, 1) < 1.0, "wave hand heights " + [hand(8, 0), hand(8, 0.5), hand(8, 1)]);
   assert.ok(hand(2, 0) > 1.9, "cheer raises the fists");
 });
@@ -224,7 +299,7 @@ test("meshes are closed, outward-wound and use the 11-joint skeleton", () => {
     for (let i = 0; i < mesh.indexCount; i += 3) {
       const [a, b, d] = [mesh.indices[i], mesh.indices[i + 1], mesh.indices[i + 2]];
       assert.ok(a < mesh.vertexCount && b < mesh.vertexCount && d < mesh.vertexCount);
-      const p = (k) => [f32[k * 9], f32[k * 9 + 1], f32[k * 9 + 2]];
+      const p = (k: number) => [f32[k * 9], f32[k * 9 + 1], f32[k * 9 + 2]];
       const [p0, p1, p2] = [p(a), p(b), p(d)];
       const e1 = p1.map((x, k) => x - p0[k]), e2 = p2.map((x, k) => x - p0[k]);
       const n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
@@ -238,7 +313,7 @@ test("meshes are closed, outward-wound and use the 11-joint skeleton", () => {
 // a change to the person figure or to the figure switch cannot move them.
 test("the box figure's meshes are byte-identical to the pinned ones", () => {
   const { c } = runtime();
-  const sha = (a) => crypto.createHash("sha256").update(Buffer.from(a.buffer, a.byteOffset, a.byteLength)).digest("hex").slice(0, 16);
+  const sha = (a: Uint8Array | Uint16Array) => crypto.createHash("sha256").update(Buffer.from(a.buffer, a.byteOffset, a.byteLength)).digest("hex").slice(0, 16);
   const want = [
     [432, 648, 468, "f7de4ecacc126e14", "6e7333c7bb31601b"],
     [80, 360, 180, "286ea2681bee2961", "8452b97ab8371260"],
@@ -252,7 +327,7 @@ test("the box figure's meshes are byte-identical to the pinned ones", () => {
 
 test("the shaders of a crowd without shade variation are the pinned text", () => {
   const { c } = runtime();
-  const sha = (t) => crypto.createHash("sha256").update(t).digest("hex").slice(0, 16);
+  const sha = (t: string) => crypto.createHash("sha256").update(t).digest("hex").slice(0, 16);
   assert.equal(sha(c.SCENE_CROWD_GLSL_VERTEX), "a9a68e64cb6e25a4", "the GLSL vertex text moved");
   assert.equal(sha(c.sceneCrowdVertexWGSL("FRAMESTRUCTS")), "ab1a6b5e715649f1", "the WGSL vertex text moved");
   assert.equal(sha(c.sceneCrowdVertexWGSL("FRAMESTRUCTS", false)), "ab1a6b5e715649f1");
@@ -305,7 +380,7 @@ test("the person figure's meshes use the same vertex contract as the box figure"
       const slots = [0, 1, 2].map((k) => mesh.vertices[mesh.indices[i + k] * 36 + 32]);
       assert.ok(slots[0] === slots[1] && slots[1] === slots[2], "triangle " + i / 3 + " mixes colour slots " + slots);
       const [a, b, d] = [mesh.indices[i], mesh.indices[i + 1], mesh.indices[i + 2]];
-      const p = (k) => [f32[k * 9], f32[k * 9 + 1], f32[k * 9 + 2]];
+      const p = (k: number) => [f32[k * 9], f32[k * 9 + 1], f32[k * 9 + 2]];
       const [p0, p1, p2] = [p(a), p(b), p(d)];
       const e1 = p1.map((x, k) => x - p0[k]), e2 = p2.map((x, k) => x - p0[k]);
       const n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
@@ -319,7 +394,7 @@ test("the person figure's torso narrows to the waist and its head is narrower th
   const { c } = runtime();
   const low = c.sceneCrowdMeshes(1.75, "person")[1];
   const f32 = new Float32Array(low.vertices.buffer, low.vertices.byteOffset, low.vertexCount * 9);
-  const width = (slot, joint, lo, hi) => {
+  const width = (slot: number, joint: number, lo: number, hi: number) => {
     let w = 0;
     for (let v = 0; v < low.vertexCount; v++) {
       if (low.vertices[v * 36 + 32] !== slot || low.vertices[v * 36 + 24] !== joint) continue;
@@ -339,13 +414,13 @@ test("the person figure's torso narrows to the waist and its head is narrower th
 // returns the covered pixel count and the mean of the covered colours (shirt,
 // skin, legs slots). Later triangles draw over earlier ones, as depth would
 // order those in front.
-function rasterise(c, mesh, pixels) {
+function rasterise(c: CrowdRuntime, mesh: CrowdMesh, pixels: number) {
   const bake = c.sceneCrowdSkinMatrices(c.sceneCrowdActionPose(0, 0), 1.75);
   const f32 = new Float32Array(mesh.vertices.buffer, mesh.vertices.byteOffset, mesh.vertexCount * 9);
   const colours = [[0.8, 0.1, 0.1], [0.78, 0.55, 0.4], [0.17, 0.18, 0.23]];
   const scale = pixels / 1.85, w = Math.ceil(0.9 * scale) + 4, h = pixels + 4;
-  const grid = new Array(w * h).fill(null);
-  const pos = [];
+  const grid: (number | null)[] = new Array(w * h).fill(null);
+  const pos: number[][] = [];
   for (let v = 0; v < mesh.vertexCount; v++) {
     const m = bake[mesh.vertices[v * 36 + 24]], x = f32[v * 9], y = f32[v * 9 + 1], z = f32[v * 9 + 2];
     pos.push([m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]]);
@@ -357,7 +432,7 @@ function rasterise(c, mesh, pixels) {
     const minY = Math.floor(Math.min(...q.map((p) => p[1]))), maxY = Math.ceil(Math.max(...q.map((p) => p[1])));
     for (let y = Math.max(0, minY); y <= Math.min(h - 1, maxY); y++) for (let x = Math.max(0, minX); x <= Math.min(w - 1, maxX); x++) {
       const px = x + 0.5, py = y + 0.5;
-      const e = (a, b) => (b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0]);
+      const e = (a: number[], b: number[]) => (b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0]);
       const s = [e(q[0], q[1]), e(q[1], q[2]), e(q[2], q[0])];
       if (s.every((v) => v >= 0) || s.every((v) => v <= 0)) grid[y * w + x] = slot;
     }
@@ -369,7 +444,7 @@ function rasterise(c, mesh, pixels) {
 
 // seatedExtent is the height of the seated figure in the idle pose (the mesh's
 // highest point less its lowest), the figure the "40 px figure" below measures.
-function seatedExtent(c, mesh) {
+function seatedExtent(c: CrowdRuntime, mesh: CrowdMesh) {
   const bake = c.sceneCrowdSkinMatrices(c.sceneCrowdActionPose(0, 0), 1.75);
   const f32 = new Float32Array(mesh.vertices.buffer, mesh.vertices.byteOffset, mesh.vertexCount * 9);
   let lo = Infinity, hi = -Infinity;
@@ -383,16 +458,16 @@ function seatedExtent(c, mesh) {
 
 // Pixels the head covers (its width and its area) for a seated figure `pixels`
 // tall, seen from the front: the triangles of the head joint's skin.
-function headCoverage(c, mesh, pixels, extent) {
+function headCoverage(c: CrowdRuntime, mesh: CrowdMesh, pixels: number, extent: number) {
   const bake = c.sceneCrowdSkinMatrices(c.sceneCrowdActionPose(0, 0), 1.75);
   const f32 = new Float32Array(mesh.vertices.buffer, mesh.vertices.byteOffset, mesh.vertexCount * 9);
   const scale = pixels / extent;
-  const pos = [];
+  const pos: number[][] = [];
   for (let v = 0; v < mesh.vertexCount; v++) {
     const m = bake[mesh.vertices[v * 36 + 24]], x = f32[v * 9], y = f32[v * 9 + 1], z = f32[v * 9 + 2];
     pos.push([(m[0] * x + m[4] * y + m[8] * z + m[12]) * scale, (m[1] * x + m[5] * y + m[9] * z + m[13]) * scale]);
   }
-  const grid = new Set();
+  const grid = new Set<string>();
   for (let i = 0; i < mesh.bodyIndexCount; i += 3) {
     const t = [0, 1, 2].map((k) => mesh.indices[i + k]);
     if (mesh.vertices[t[0] * 36 + 24] !== 2 || mesh.vertices[t[0] * 36 + 32] !== 1) continue;
@@ -401,7 +476,7 @@ function headCoverage(c, mesh, pixels, extent) {
     const minY = Math.floor(Math.min(...q.map((p) => p[1]))), maxY = Math.ceil(Math.max(...q.map((p) => p[1])));
     for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) {
       const px = x + 0.5, py = y + 0.5;
-      const e = (a, b) => (b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0]);
+      const e = (a: number[], b: number[]) => (b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0]);
       const sgn = [e(q[0], q[1]), e(q[1], q[2]), e(q[2], q[0])];
       if (sgn.every((v) => v >= 0) || sgn.every((v) => v <= 0)) grid.add(x + "," + y);
     }
@@ -414,7 +489,7 @@ test("the person figure's head reads at the sizes a stand is seen at", () => {
   const { c } = runtime();
   const meshes = c.sceneCrowdMeshes(1.75, "person");
   const extent = seatedExtent(c, meshes[1]);
-  for (const [name, mesh] of [["full", meshes[0]], ["low", meshes[1]]]) {
+  for (const [name, mesh] of [["full", meshes[0]], ["low", meshes[1]]] as const) {
     const head = headCoverage(c, mesh, 40, extent);
     assert.ok(head.width >= 6 && head.area >= 30, name + " tier at a 40 px figure: the head covers " + head.width + " px across and " + head.area + " px");
   }
@@ -428,8 +503,8 @@ test("the person figure's head reads at the sizes a stand is seen at", () => {
 test("the person figure's forearms and hands wear the skin colour in the full and low tiers", () => {
   const { c } = runtime();
   const [full, low] = c.sceneCrowdMeshes(1.75, "person");
-  for (const [name, mesh] of [["full", full], ["low", low]]) {
-    const slots = { 0: 0, 1: 0 }, joints = {};
+  for (const [name, mesh] of [["full", full], ["low", low]] as const) {
+    const slots: Record<number, number> = { 0: 0, 1: 0 }, joints: Record<number, number> = {};
     for (let i = 0; i < mesh.bodyIndexCount; i += 3) {
       const v = mesh.indices[i], slot = mesh.vertices[v * 36 + 32];
       // A forearm triangle has all three corners on the forearm's joint (the elbow ring of the upper arm
@@ -451,9 +526,9 @@ test("the person figure's low tier and impostor match in area and colour at the 
   const [, low, impostor] = c.sceneCrowdMeshes(1.75, "person");
   const a = rasterise(c, low, 20), b = rasterise(c, impostor, 20);
   const big = [rasterise(c, low, 200), rasterise(c, impostor, 200)];
-  for (const [name, x, y] of [["20 px", a, b], ["200 px", big[0], big[1]]]) {
+  for (const [name, x, y] of [["20 px", a, b], ["200 px", big[0], big[1]]] as const) {
     assert.ok(Math.abs(x.area - y.area) / x.area <= 0.1, name + " covered area low " + x.area + " [" + x.bySlot + "] impostor " + y.area + " [" + y.bySlot + "]");
-    const lum = (m) => 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2];
+    const lum = (m: number[]) => 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2];
     for (let k = 0; k < 3; k++) assert.ok(Math.abs(x.mean[k] - y.mean[k]) / x.mean[k] <= 0.1, name + " (slots " + x.bySlot + " / " + y.bySlot + ") mean colour channel " + k + " low " + x.mean + " impostor " + y.mean);
     assert.ok(Math.abs(lum(x.mean) - lum(y.mean)) / lum(x.mean) <= 0.1, name + " luminance");
   }
@@ -538,15 +613,15 @@ test("levels report fan-weighted loudness for audio", () => {
   const store = c.sceneCrowdStore(mount, ir);
   store.fans = c.sceneCrowdPack(ir).sectionFans;
   store.lastNow = 50;
-  const quiet = c.sceneCrowdLevels(mount, "bowl");
+  const quiet = c.sceneCrowdLevels(mount, "bowl")!;
   assert.ok(quiet.loudness < 0.05);
   for (let i = 0; i < ir.sections.length; i++) { const o = i * c.SCENE_CROWD_SECTION_TEXELS * 4; store.sections.set([2, 2, 0, 0.5, 1, 1], o); store.sections.set([0, 0.04, 0, 0.5], o + 8); }
-  const loud = c.sceneCrowdLevels(mount, "bowl");
+  const loud = c.sceneCrowdLevels(mount, "bowl")!;
   assert.ok(loud.loudness > 0.95, "everyone cheering: " + loud.loudness);
   assert.equal(loud.sections[0].action, "cheer");
 });
 
-function lookAt(eye, target, fovY, aspect) {
+function lookAt(eye: number[], target: number[], fovY: number, aspect: number) {
   const f = [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]];
   const fl = Math.hypot(...f); f.forEach((v, i) => (f[i] = v / fl));
   let s = [f[1] * 0 - f[2] * 1, f[2] * 0 - f[0] * 0, f[0] * 1 - f[1] * 0];
@@ -585,11 +660,11 @@ test("selection culls blocks outside the view and grades the rest by height on s
 
 test("a crowd that only moves is drawn where it is now", () => {
   const { c } = runtime();
-  const ir = { ...bowl().ir }, packed = c.sceneCrowdPack(ir), gpu: any = {};
+  const ir = { ...bowl().ir }, packed = c.sceneCrowdPack(ir), gpu: { model?: Float32Array } = {};
   const seen = (x: number) => c.sceneCrowdSelect(gpu, packed, Object.assign(ir, { x }), { ...lookAt([x, 40, 110], [x, 0, 0], Math.PI / 3, 16 / 9), height: 1080 }).fans.join();
   const home = seen(0);
   assert.equal(seen(512), home, "the view from the same seat shows the same fans");
-  assert.equal(gpu.model[12], 512);
+  assert.equal(gpu.model![12], 512);
 });
 
 test("uniform block layout", () => {
@@ -605,7 +680,7 @@ test("uniform block layout", () => {
   assert.equal(out[124], ir.sections.length);
 });
 
-function rendererContext(backend) {
+function rendererContext(backend: string) {
   const env = createContext({});
   for (const file of ["10-runtime-primitives.ts", "10-runtime-scene-utils.ts", "11-scene-math.ts", "13-scene-material.ts", "16c1-scene-detail.ts"]) {
     vm.runInContext(fs.readFileSync(new URL("./bootstrap-src/" + file, import.meta.url), "utf8"), env.context);
@@ -616,7 +691,7 @@ function rendererContext(backend) {
   return env.context;
 }
 
-function tool(name, args) {
+function tool(name: string, args: string[]) {
   try { execFileSync(name, args, { stdio: "ignore" }); return true; } catch { return false; }
 }
 const hasNaga = tool("naga", ["--version"]);
@@ -625,7 +700,7 @@ const hasGlslang = tool("glslangValidator", ["--version"]);
 test("the WGSL crowd pass composes with the renderer's frame structs and PBR fragment", { skip: hasNaga ? false : "naga is not on PATH" }, () => {
   const { c } = runtime();
   const ctx = rendererContext("webgpu");
-  const frameStructs = vm.runInContext("WGSL_FRAME_STRUCTS", ctx), fragment = vm.runInContext("WGSL_PBR_FRAGMENT", ctx);
+  const frameStructs: string = vm.runInContext("WGSL_FRAME_STRUCTS", ctx), fragment: string = vm.runInContext("WGSL_PBR_FRAGMENT", ctx);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gosx-crowd-"));
   try {
     for (const tier of [0, 1, 2]) {
@@ -652,7 +727,7 @@ test("the WGSL crowd pass composes with the renderer's frame structs and PBR fra
 test("the GLSL crowd pass compiles against the renderer's PBR fragment", { skip: hasGlslang ? false : "glslangValidator is not on PATH" }, () => {
   const { c } = runtime();
   const ctx = rendererContext("webgl");
-  const fragment = vm.runInContext("SCENE_PBR_FRAGMENT_SOURCE", ctx);
+  const fragment: string = vm.runInContext("SCENE_PBR_FRAGMENT_SOURCE", ctx);
   const patched = c.sceneCrowdFragmentGLSL(fragment);
   assert.match(patched, /flat in vec4 v_crowdGlow;/);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gosx-crowd-"));
@@ -675,21 +750,26 @@ test("the GLSL crowd pass compiles against the renderer's PBR fragment", { skip:
 
 test("renderer hooks stay single statements on existing lines", () => {
   const gl = readSceneRendererBackendSrc("webgl"), gpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-crowd"] });
-  assert.equal(gl.match(/window\.__gosx_scene3d_crowd_api\?\.webgl\(gl, Object\.assign\(\{/g).length, 1);
-  assert.equal(gpu.match(/if \(c\) c\.webgpu\(pass, \{/g).length, 1);
-  assert.equal(gl.match(/window\.__gosx_scene3d_crowd_api\?\.dispose\(gl\)/g).length, 1);
-  assert.equal(gpu.match(/window\.__gosx_scene3d_crowd_api\?\.dispose\(s\.device\)/g).length, 1);
+  assert.equal(gl.match(/window\.__gosx_scene3d_crowd_api\?\.webgl\(gl, Object\.assign\(\{/g)!.length, 1);
+  assert.equal(gpu.match(/if \(c\) c\.webgpu\(pass, \{/g)!.length, 1);
+  assert.equal(gl.match(/window\.__gosx_scene3d_crowd_api\?\.dispose\(gl\)/g)!.length, 1);
+  assert.equal(gpu.match(/window\.__gosx_scene3d_crowd_api\?\.dispose\(s\.device\)/g)!.length, 1);
   // The anchors the fragment patches need.
   assert.ok(gl.includes("void gosxApplyCustomFragment(inout vec3 color, inout float opacity, vec3 normal, vec3 worldPosition, vec2 uv) {}"));
-  assert.equal(gpu.match(/gosxPBRColor\(in\)/g).length, 3, "each fragment entry point calls gosxPBRColor(in)");
+  assert.equal(gpu.match(/gosxPBRColor\(in\)/g)!.length, 3, "each fragment entry point calls gosxPBRColor(in)");
 });
 
+type CrowdDraw = CrowdView & { environment: { crowds: CrowdIR[] }; mount: object; time: number };
+interface CrowdDrawRuntime extends Pick<CrowdRuntime, "sceneCrowdSelect" | "sceneCrowdPack" | "sceneCrowdModel"> {
+  sceneCrowdGPUDraw(pass: object, o: CrowdDraw): string;
+  sceneCrowdGLDraw(gl: object, o: CrowdDraw): string;
+}
 // A crowd's full level of detail is drawn only when the camera nears the
 // stands, which in a match first happens mid-play. Building that level's
 // pipeline or program on its first use held the whole WebGPU frame while it
 // built (1 s with the frame-rate cap lifted on an Apple M4 Pro) and cost a
 // 39 ms synchronous compile on WebGL. The first draw now starts every level.
-function drawRuntime() {
+function drawRuntime(): CrowdDrawRuntime {
   const window = {};
   const context = vm.createContext({ window, Math, Float32Array, Float64Array, Uint8Array, Uint16Array, Uint32Array, Int8Array, ArrayBuffer, DataView,
     TextDecoder, Number, Array, Object, String, JSON, Error, TypeError, Map, Set, WeakMap, performance,
@@ -700,7 +780,7 @@ function drawRuntime() {
 }
 
 // Any property or call on the stub gives the stub; it stands for GPU objects.
-const stub = new Proxy(function () {}, { get: (_, key) => (key === "then" || typeof key === "symbol") ? undefined : stub, apply: () => stub });
+const stub: object = new Proxy(function () {}, { get: (_, key) => (key === "then" || typeof key === "symbol") ? undefined : stub, apply: () => stub });
 const mount = { setAttribute() {}, getAttribute() { return null; }, removeAttribute() {}, dispatchEvent() {} };
 const farView = () => ({ ...lookAt([0, 160, 520], [0, 0, 0], Math.PI / 4, 16 / 9), height: 1080 });
 // The smallest PBR fragments that carry the anchors the crowd splices into.
@@ -712,11 +792,11 @@ test("the first crowd draw starts every level of detail's WebGPU pipeline", () =
   const pick = d.sceneCrowdSelect({ model: d.sceneCrowdModel(ir) }, d.sceneCrowdPack(ir), ir, farView());
   assert.equal(pick.fans[0], 0, "precondition: no fan is near enough for the full level");
   assert.ok(pick.fans[1] + pick.fans[2] > 0);
-  const built = [];
+  const built: string[] = [];
   const device = new Proxy({}, { get: (_, key) => key === "queue" ? stub : () => stub });
   const o = { ...farView(), device, environment: { crowds: [ir] }, mount, time: 1, frameStructs: "", fragment: wgslFragment, format: "bgra8unorm", samples: 1,
     specular: false, frameLayout: stub, materialLayout: stub, frameGroup: stub, material: () => ({ data: new Float32Array(64) }),
-    create: (_device, kind, descriptor) => { built.push(descriptor.label); return {}; }, validation: new Map() };
+    create: (_device: object, kind: string, descriptor: { label: string }) => { built.push(descriptor.label); return {}; }, validation: new Map() };
   assert.equal(d.sceneCrowdGPUDraw(stub, o), "ready");
   assert.deepEqual([...new Set(built)].sort(), ["gosx-crowd-0", "gosx-crowd-1", "gosx-crowd-2"], "every level is built on the first draw");
   const count = built.length;
@@ -724,18 +804,18 @@ test("the first crowd draw starts every level of detail's WebGPU pipeline", () =
   assert.equal(built.length, count, "later draws build nothing");
 });
 
-function fakeGL(parallel) {
-  const links = [], checks = [];
+function fakeGL(parallel: boolean) {
+  const links: number[] = [], checks: number[] = [];
   let next = 1;
   const gl = new Proxy({}, { get: (_, key) => {
     if (typeof key === "string" && /^[A-Z0-9_]+$/.test(key)) return key;
     switch (key) {
-      case "getExtension": return (name) => name === "KHR_parallel_shader_compile" && parallel ? { COMPLETION_STATUS_KHR: "COMPLETION_STATUS_KHR" } : null;
-      case "getParameter": return (name) => name === "VERTEX_ARRAY_BINDING" ? null : 16;
+      case "getExtension": return (name: string) => name === "KHR_parallel_shader_compile" && parallel ? { COMPLETION_STATUS_KHR: "COMPLETION_STATUS_KHR" } : null;
+      case "getParameter": return (name: string) => name === "VERTEX_ARRAY_BINDING" ? null : 16;
       case "isEnabled": return () => false;
       case "createProgram": return () => ({ id: next++ });
-      case "linkProgram": return (program) => links.push(program.id);
-      case "getProgramParameter": return (program, name) => { if (name === "LINK_STATUS") checks.push(program.id); return true; };
+      case "linkProgram": return (program: { id: number }) => links.push(program.id);
+      case "getProgramParameter": return (program: { id: number }, name: string) => { if (name === "LINK_STATUS") checks.push(program.id); return true; };
       case "getShaderParameter": return () => true;
       default: return () => stub;
     }
@@ -784,19 +864,25 @@ test("Crowd v2 rimFill matches Go row-by-row occupancy falloff", () => {
   assert.ok(countRow(tapered.seats, topRow) < countRow(full.seats, topRow) * 0.4, "top rim row falls off toward ~20%");
 });
 
+interface CrowdBuffer { label: string; size: number; usage: number; destroyed: boolean; destroy(): void; }
+interface CrowdBatchState {
+  params: CrowdBuffer | null; agents: CrowdBuffer | null; poses: CrowdBuffer | null; tints: CrowdBuffer | null; identity: CrowdBuffer | null;
+  visible: CrowdBuffer | null; visibility: CrowdBuffer | null; capacity: number; motion: boolean; pending: number;
+}
+
 test("wgpuCrowdEnsureBatchBuffers keeps state.params alive across initial alloc and capacity growth", async () => {
   const webgpuSrc = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-crowd"] });
   const sliceStart = webgpuSrc.indexOf("function wgpuCrowdMaxBatchInstances(");
   const sliceEnd = webgpuSrc.indexOf("function wgpuCrowdDispatchWorkgroups(");
   assert.ok(sliceStart >= 0 && sliceEnd > sliceStart, "crowd buffer helpers found in webgpu source set");
   const helpersTS = webgpuSrc.slice(sliceStart, sliceEnd);
-  const pendingDone = [];
-  const created = [];
+  const pendingDone: Array<() => void> = [];
+  const created: CrowdBuffer[] = [];
   const device = {
     limits: { maxStorageBufferBindingSize: 134217728, maxBufferSize: 268435456 },
     queue: {
       writeBuffer() {},
-      onSubmittedWorkDone: () => new Promise((resolve) => pendingDone.push(resolve)),
+      onSubmittedWorkDone: () => new Promise<void>((resolve) => pendingDone.push(resolve)),
     },
   };
   const ctx = vm.createContext({
@@ -805,31 +891,31 @@ test("wgpuCrowdEnsureBatchBuffers keeps state.params alive across initial alloc 
     SCENE_WEBGPU_CROWD_PARAMS_BYTES: 656,
   });
   vm.runInContext(transpile(helpersTS), ctx);
-  const makeBuffer = (label, size, usage) => {
-    const buf = { label, size, usage, destroyed: false, destroy() { buf.destroyed = true; } };
+  const makeBuffer = (label: string, size: number, usage: number) => {
+    const buf: CrowdBuffer = { label, size, usage, destroyed: false, destroy() { buf.destroyed = true; } };
     created.push(buf);
     return buf;
   };
-  const state = { params: null, agents: null, poses: null, tints: null, identity: null, visible: null, visibility: null, capacity: 0, motion: false, pending: 0 };
-  const retire = (r) => ctx.wgpuCrowdRetire(device, state, r);
+  const state: CrowdBatchState = { params: null, agents: null, poses: null, tints: null, identity: null, visible: null, visibility: null, capacity: 0, motion: false, pending: 0 };
+  const retire = (r: CrowdBuffer) => ctx.wgpuCrowdRetire(device, state, r);
 
   ctx.wgpuCrowdEnsureBatchBuffers(device, state, { crowdMotion: false, instanceCount: 4 }, makeBuffer, retire);
   const paramsBuf = state.params;
   const firstAgents = state.agents;
   assert.ok(paramsBuf && firstAgents);
-  while (pendingDone.length) pendingDone.shift()();
+  while (pendingDone.length) pendingDone.shift()!();
   await Promise.resolve();
   assert.equal(paramsBuf.destroyed, false, "params must stay alive after initial batch creation");
 
   ctx.wgpuCrowdEnsureBatchBuffers(device, state, { crowdMotion: false, instanceCount: 64 }, makeBuffer, retire);
   assert.equal(state.params, paramsBuf, "capacity growth must reuse params buffer");
-  while (pendingDone.length) pendingDone.shift()();
+  while (pendingDone.length) pendingDone.shift()!();
   await Promise.resolve();
   assert.equal(paramsBuf.destroyed, false, "params must stay alive after capacity growth");
   assert.equal(firstAgents.destroyed, true, "replaced agents buffer must be retired on capacity growth");
 
   ctx.wgpuCrowdReleaseState(state, retire);
-  while (pendingDone.length) pendingDone.shift()();
+  while (pendingDone.length) pendingDone.shift()!();
   await Promise.resolve();
   assert.equal(paramsBuf.destroyed, true, "stale eviction / dispose must destroy params buffer");
 });

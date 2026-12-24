@@ -7,18 +7,26 @@
 // Needs Playwright in the repo's node_modules. ENGINE_WORKER_CHROME (or
 // NETPLAY_CHROME) selects the Chromium or chrome-headless-shell binary.
 import { chromium } from "playwright";
+import type { Page } from "playwright";
+
+// What the page and the scripts under scripts/ collect for the report.
+interface RuntimeIssue { code: string; scope: string; type: string; severity: string; message: string; fallback: string }
+declare const window: Window & {
+  __reports?: unknown[]; __events?: unknown[]; __frames?: unknown[]; __calls?: object; __mainTicks?: number;
+  __gosx?: { sharedSignals?: { values: Map<string, unknown> }; listIssues?(): RuntimeIssue[] };
+};
 
 const [url, waitExpr, timeoutArg, shotsArg, scriptArg] = process.argv.slice(2);
 const timeoutMs = Number(timeoutArg || 30000);
-const shots = shotsArg ? JSON.parse(shotsArg) : [];
+const shots: { name: string; when: string; selector: string }[] = shotsArg ? JSON.parse(shotsArg) : [];
 const executablePath = process.env.ENGINE_WORKER_CHROME || process.env.NETPLAY_CHROME || undefined;
 const browser = await chromium.launch({
   headless: true,
   executablePath,
   args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--enable-webgl", "--ignore-gpu-blocklist"],
 });
-const log = [];
-let page;
+const log: string[] = [];
+let page: Page | undefined;
 try {
   page = await browser.newPage({ viewport: { width: 600, height: 500 } });
   page.on("console", m => log.push(m.type() + ": " + m.text()));
@@ -40,7 +48,7 @@ try {
       await img.decode();
       const canvas = document.createElement("canvas");
       canvas.width = img.width; canvas.height = img.height;
-      const g = canvas.getContext("2d");
+      const g = canvas.getContext("2d")!;
       g.drawImage(img, 0, 0);
       const d = g.getImageData(0, 0, img.width, img.height).data;
       let n = 0, sx = 0;
@@ -68,7 +76,7 @@ try {
 } catch (err) {
   let partial = null;
   try {
-    partial = await page.evaluate(() => ({ reports: window.__reports, events: window.__events, frames: window.__frames,
+    partial = await page!.evaluate(() => ({ reports: window.__reports, events: window.__events, frames: window.__frames,
       issues: window.__gosx && window.__gosx.listIssues ? window.__gosx.listIssues().map(i => i.message) : [] }));
   } catch {}
   console.log(JSON.stringify({ error: String(err), partial, log: log.slice(-60) }));

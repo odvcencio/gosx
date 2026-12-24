@@ -34,9 +34,11 @@ function meter() {
 const truth = { backend: "webgpu", adapter: "Example GPU", fallbackReason: "" };
 const viewport = { devicePixelRatio: 1.35, cssWidth: 1920, cssHeight: 1080 };
 
+interface GovernorSample { source: string; rendererDurationMS: number; durationMS?: number }
+
 test("the meter reports frames a second, main-thread work and GPU time over its window", () => {
   const { context, owner } = meter();
-  const quality = { enabled: true, activeTier: "balanced", rendererSample: null };
+  const quality: { enabled: boolean; activeTier: string; rendererSample: GovernorSample | null } = { enabled: true, activeTier: "balanced", rendererSample: null };
   for (let i = 0; i < 200; i++) {
     const at = 1000 + i * (1000 / 60);
     // The governor polled a GPU timestamp on every third frame.
@@ -65,7 +67,7 @@ test("the meter reports frames a second, main-thread work and GPU time over its 
 
 test("a slow frame shows in the 95th percentile, and only GPU timers count as GPU time", () => {
   const { context, owner } = meter();
-  const quality = { mode: "ladder", rungName: "low", enabled: true, rendererSample: null };
+  const quality: { mode: string; rungName: string; enabled: boolean; rendererSample: GovernorSample | null } = { mode: "ladder", rungName: "low", enabled: true, rendererSample: null };
   let at = 0;
   for (let i = 0; i < 100; i++) {
     at += i % 20 === 19 ? 50 : 1000 / 60;
@@ -113,7 +115,7 @@ test("the mount handle's getFrameStats counts the frames an engine hook drives",
   await flushAsyncWork();
   await flushAsyncWork();
   await flushSceneInitialFrameBoundary(raf);
-  const handle = mount.__gosxScene3DHandle;
+  const handle = mount.__gosxScene3DHandle!;
   assert.equal(typeof handle.getFrameStats, "function");
   const before = handle.getFrameStats().frames;
   handle.setFrameHook(function() { return 0; });

@@ -10,6 +10,27 @@ import { transpileScene3DSource } from "./scene3d-test-source.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 
+type InstanceStreamApplyResult = { applied: boolean; reason?: string; revision?: number };
+type InstanceStreamApply = (sceneState: unknown, bytes: Uint8Array, scheduleRender?: () => void, mount?: unknown) => InstanceStreamApplyResult;
+type InstanceStreamBridgeWindow = {
+  // A loaded codec answers at once, and a call that waits for the codec returns a promise.
+  __gosx_scene3d_apply_instance_stream_frame: (sceneState: unknown, bytes: ArrayBufferView, scheduleRender: () => void, mount: unknown) =>
+    (InstanceStreamApplyResult & { then?: undefined }) | (Promise<InstanceStreamApplyResult> & { applied?: undefined });
+  __gosx_scene3d_instance_stream_apply?: InstanceStreamApply;
+  __gosx: { host: { scene3d: { preloadInstanceStream(): Promise<InstanceStreamApply> } } };
+};
+interface FakeScript {
+  attrs: Record<string, string>; src: string; crossOrigin: string; referrerPolicy: string;
+  setAttribute(name: string, value: string): void; onload(): void; onerror(error: Error): void;
+}
+interface ScriptData { gosxScene3dInstanceStreamUrl?: string }
+interface FakeDocument {
+  querySelector(selector: string): { dataset: ScriptData } | null;
+  head: { appendChild(el: FakeScript): FakeScript };
+  createElement?(tag: string): Partial<FakeScript>;
+}
+interface StreamErrorEvent { type: string; detail: { reason: string; batchId: string } }
+
 const sharedLoaderSource = transpileScene3DSource("../runtime/scene3d/script-loader.ts");
 const source = transpileScene3DSource("../runtime/scene3d/instance-stream-bridge.ts");
 
@@ -19,7 +40,7 @@ const source = transpileScene3DSource("../runtime/scene3d/instance-stream-bridge
 // on a real element; onload/onerror are captured so the test can invoke
 // them directly instead of waiting on a real network fetch.
 function makeFakeScriptElement() {
-  const el = { attrs: {} };
+  const el: Partial<FakeScript> & Pick<FakeScript, "attrs"> = { attrs: {} };
   el.setAttribute = (name, value) => { el.attrs[name] = value; };
   return el;
 }
@@ -28,7 +49,7 @@ function makeFakeScriptElement() {
 // calls are recorded in `scripts` (in creation order) and whose
 // head.appendChild is a no-op recorder — nothing here ever actually
 // executes a script; the test drives onload/onerror itself.
-function makeFakeDocument(scripts, dataAttrs) {
+function makeFakeDocument(scripts: FakeScript[], dataAttrs?: ScriptData): FakeDocument {
   return {
     querySelector(_selector) {
       if (!dataAttrs) return null;
@@ -48,9 +69,9 @@ function makeFakeDocument(scripts, dataAttrs) {
 // carries window.__gosx_scene3d_apply_instance_stream_frame once the IIFE
 // runs) plus the fake document's createElement so a test can drive the
 // script element it captured.
-function loadInstanceStreamBridge(dataAttrs) {
-  const scripts = [];
-  const window = {};
+function loadInstanceStreamBridge(dataAttrs?: ScriptData) {
+  const scripts: FakeScript[] = [];
+  const window = {} as InstanceStreamBridgeWindow; // the bridge source fills it
   const document = makeFakeDocument(scripts, dataAttrs);
   document.createElement = (tag) => {
     assert.equal(tag, "script");
@@ -61,14 +82,14 @@ function loadInstanceStreamBridge(dataAttrs) {
   return { window, scripts };
 }
 
-function makeSceneState() {
+function makeSceneState(): { instancedMeshes: { id: string; count: number }[] } {
   return { instancedMeshes: [] };
 }
 
 function makeMount() {
-  const dispatched = [];
+  const dispatched: StreamErrorEvent[] = [];
   return {
-    dispatchEvent(event) { dispatched.push(event); return true; },
+    dispatchEvent(event: StreamErrorEvent) { dispatched.push(event); return true; },
     _dispatched: dispatched,
   };
 }
@@ -82,7 +103,7 @@ function makeMount() {
 // bytes are not meaningful) — see instance-stream.ts's own real decoder,
 // exercised against real Go-encoded fixtures in
 // scene3d-instance-stream.test.mts, for that.
-function buildFrameBytes(batchId, revision) {
+function buildFrameBytes(batchId: string, revision: number) {
   const idBytes = Buffer.from(batchId, "utf8");
   const idLen = idBytes.length;
   const pad = (4 - (idLen % 4)) % 4;
@@ -100,7 +121,7 @@ function buildFrameBytes(batchId, revision) {
   return buf;
 }
 
-function revisionOf(bytes) {
+function revisionOf(bytes: Uint8Array) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   return dv.getUint32(8, true);
 }
@@ -126,7 +147,7 @@ test("explicit residency shares the lazy load without a dummy frame or mount", a
 
 test("applyInstanceStreamFrame calls the already-loaded apply function directly, with no script fetch", () => {
   const { window, scripts } = loadInstanceStreamBridge();
-  let calledWith = null;
+  let calledWith: Record<"sceneState" | "bytes" | "scheduleRender" | "mount", unknown> = null!;
   window.__gosx_scene3d_instance_stream_apply = (sceneState, bytes, scheduleRender, mount) => {
     calledWith = { sceneState, bytes, scheduleRender, mount };
     return { applied: true, revision: 1 };
@@ -165,7 +186,7 @@ test("applyInstanceStreamFrame lazy-loads the chunk on first use, reading the ve
   // Simulate the chunk finishing its load: it would have published this
   // global itself (instance-stream.ts's own top-level assignment), which is
   // exactly what the real onload handler reads.
-  let appliedWith = null;
+  let appliedWith: { sceneStateArg: unknown; bytesArg: Uint8Array; mountArg: unknown } = null!;
   window.__gosx_scene3d_instance_stream_apply = (sceneStateArg, bytesArg, _scheduleRender, mountArg) => {
     appliedWith = { sceneStateArg, bytesArg, mountArg };
     return { applied: true, revision: 7 };
@@ -212,7 +233,7 @@ test("many frames for one batch during a single load: only the newest frame appl
 
   assert.equal(scripts.length, 1, "every frame for the same batch during the same load must share one script fetch");
 
-  let appliedBytes = null;
+  let appliedBytes: Uint8Array = null!;
   let applyCallCount = 0;
   window.__gosx_scene3d_instance_stream_apply = (_sceneState, bytes) => {
     applyCallCount++;
@@ -255,7 +276,7 @@ test("two distinct batches during a single load: each batch's newest frame appli
 
   assert.equal(scripts.length, 1, "frames for different batches during the same load still share one script fetch");
 
-  const appliedRevisions = [];
+  const appliedRevisions: number[] = [];
   window.__gosx_scene3d_instance_stream_apply = (_sceneState, bytes) => {
     appliedRevisions.push(revisionOf(bytes));
     return { applied: true };
@@ -274,7 +295,7 @@ test("applyInstanceStreamFrame reports a named error (not a silent drop) when th
   const { window, scripts } = loadInstanceStreamBridge();
   const mount = makeMount();
   const originalError = console.error;
-  const errors = [];
+  const errors: string[] = [];
   console.error = (...args) => errors.push(args.join(" "));
 
   let result;
@@ -384,7 +405,7 @@ test("queued offset views preserve 16-bit batch IDs and own their copied bytes",
   const { window, scripts } = loadInstanceStreamBridge();
   const mount = makeMount();
   const pending = [];
-  for (const [suffix, revision] of [["x", 11], ["y", 22]]) {
+  for (const [suffix, revision] of [["x", 11], ["y", 22]] as const) {
     const frame = buildFrameBytes("a".repeat(256) + suffix, revision);
     const reusable = new Uint8Array(frame.length + 17);
     reusable.fill(255);
@@ -395,7 +416,7 @@ test("queued offset views preserve 16-bit batch IDs and own their copied bytes",
     pending.push(window.__gosx_scene3d_apply_instance_stream_frame(makeSceneState(), view, () => {}, mount));
     reusable.fill(0);
   }
-  const applied = [];
+  const applied: number[] = [];
   window.__gosx_scene3d_instance_stream_apply = (_state, bytes) => {
     applied.push(revisionOf(bytes));
     return { applied: true };
@@ -410,7 +431,7 @@ test("empty and literal sentinel batch IDs stay distinct from truncated headers"
   const mount = makeMount();
   const frames = [buildFrameBytes("", 1), buildFrameBytes("unparsed", 2), buildFrameBytes("missing", 3).slice(0, 24)];
   const pending = frames.map((bytes) => window.__gosx_scene3d_apply_instance_stream_frame(makeSceneState(), bytes, () => {}, mount));
-  const applied = [];
+  const applied: number[] = [];
   window.__gosx_scene3d_instance_stream_apply = (_state, bytes) => {
     applied.push(revisionOf(bytes));
     return { applied: true };
@@ -438,7 +459,7 @@ test("queued streams cannot mutate a batch re-declared while the codec loads", a
   state.instancedMeshes = [{ id: "reused", count: 1 }];
   window.__gosx_scene3d_instance_stream_apply = () => assert.fail("old lifetime applied");
   scripts[0].onload();
-  assert.match((await promise).reason, /declaration changed/);
+  assert.match((await promise).reason!, /declaration changed/);
   window.__gosx_scene3d_instance_stream_apply = () => ({ applied: true });
   assert.equal(window.__gosx_scene3d_apply_instance_stream_frame(state, buildFrameBytes("reused", 1), () => {}, mount).applied, true);
 });
@@ -462,16 +483,9 @@ for (const event of ["error", "missing-api"]) {
   });
 }
 
-type InstanceStreamApplyResult = { applied: boolean; reason?: string; revision?: number };
-type InstanceStreamApply = (sceneState: unknown, bytes: Uint8Array, scheduleRender?: () => void, mount?: unknown) => InstanceStreamApplyResult;
-type InstanceStreamBridgeWindow = {
-  __gosx_scene3d_apply_instance_stream_frame: (sceneState: unknown, bytes: Uint8Array, scheduleRender: () => void, mount: unknown) => Promise<InstanceStreamApplyResult>;
-  __gosx_scene3d_instance_stream_apply?: InstanceStreamApply;
-};
-
 test("queued frames settle their own callers: the superseded caller is told, the survivor gets its result", async () => {
   const { window, scripts } = loadInstanceStreamBridge(undefined);
-  const win = window as unknown as InstanceStreamBridgeWindow;
+  const win = window;
   const mount = makeMount();
   const sceneState = makeSceneState();
   const first = win.__gosx_scene3d_apply_instance_stream_frame(sceneState, buildFrameBytes("batch", 1), () => {}, mount);
@@ -517,7 +531,7 @@ test("a transform-plus-color frame queued before load is retained ahead of a lat
 
   // Delayed loader: both frames queue, then the real codec arrives.
   const { window, scripts } = loadInstanceStreamBridge(undefined);
-  const win = window as unknown as InstanceStreamBridgeWindow;
+  const win = window;
   const mount = makeMount();
   const entry: { id: string; count: number; transforms: Float32Array; colors?: Float32Array } = { id: "batch", count: 1, transforms: new Float32Array(16) };
   const sceneState = { instancedMeshes: [entry] };

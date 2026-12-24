@@ -15,7 +15,7 @@ async function mountQuality(extra = {}) {
   H.runScript(H.bootstrapSource, env.context, "bootstrap.js");
   for (let i = 0; i < 12; i++) await H.flushAsyncWork();
   raf.flush(now); await H.flushAsyncWork();
-  return {mount, canvas: mount.children[0], tick(ms) {now += ms; raf.flush(now);}, env};
+  return {mount, canvas: mount.children[0], tick(ms: number) {now += ms; raf.flush(now);}, env};
 }
 
 test("adaptive quality defaults on at capability DPR and publishes the rendered DPR", async () => {
@@ -89,7 +89,7 @@ for (const [name, limits, width, dpr] of [
 test("on-demand refresh gaps do not demote a static scene", async () => {
   const s = await mountQuality({autoRotate: false});
   for (let i = 0; i < 12; i++) {
-    s.mount.__gosxScene3DHandle.applyCommands([{kind: 7, data: {background: "#123456"}}]);
+    s.mount.__gosxScene3DHandle!.applyCommands([{kind: 7, data: {background: "#123456"}}]);
     s.tick(2000); await H.flushAsyncWork();
   }
   assert.equal(s.mount.getAttribute("data-gosx-scene3d-quality-active"), "full");

@@ -6,7 +6,7 @@
 // already-typed query after a soft navigation swap.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 
 const {
   navigationSource,
@@ -18,9 +18,23 @@ const {
   buildNavigatedDocument,
 } = require("./runtime-test-harness.ts");
 
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type RuntimeTestEnv = import("./runtime-test-harness.ts").RuntimeTestEnv;
+
+// A row that the fixture has already appended to its list.
+type FilterRow = FakeElement & { parentNode: FakeElement };
+
+type FilterFixtureOptions = {
+  announce?: boolean;
+  // The data-gosx-filter value, when it is not the list's own id.
+  filterTarget?: string;
+  inputId?: string;
+  targetId?: string;
+};
+
 const FILTER_DEBOUNCE_MS = 150;
 
-function buildFilterFixture(rowTexts, options) {
+function buildFilterFixture(rowTexts: string[], options?: FilterFixtureOptions) {
   const opts = options || {};
   const targetId = opts.targetId || "pool-list";
   const input = new FakeElement("input", null);
@@ -39,20 +53,20 @@ function buildFilterFixture(rowTexts, options) {
     row.textContent = text;
     container.appendChild(row);
     return row;
-  });
+  }) as FilterRow[];
   return { input, container, rows };
 }
 
-function isHidden(row) {
+function isHidden(row: FakeElement) {
   return String(row.getAttribute("class") || "").split(/\s+/).includes("gosx-filter-row--hidden");
 }
 
-function dispatchInput(env, input, value) {
+function dispatchInput(env: RuntimeTestEnv, input: FakeElement, value: string) {
   input.value = value;
   env.document.dispatchEvent({ type: "input", target: input });
 }
 
-function lastAnnouncement(env) {
+function lastAnnouncement(env: RuntimeTestEnv) {
   const region = env.document.querySelector("[data-gosx-announcer]");
   return region ? region.textContent : "";
 }
@@ -260,10 +274,10 @@ test("declarative filter re-applies its remembered query, and restores the input
   assert.equal(await env.context.__gosx.navigation.navigate(nextURL, { replace: false }), true);
   await flushAsyncWork();
 
-  const swappedInput = env.document.getElementById("pool-search");
+  const swappedInput = env.document.getElementById("pool-search")!;
   assert.equal(swappedInput.value, "josh", "the visitor's typed query survives the swap");
 
-  const swappedContainer = env.document.getElementById("pool-list");
+  const swappedContainer = env.document.getElementById("pool-list")!;
   const swappedRows = swappedContainer.children;
   assert.equal(isHidden(swappedRows[0]), true, "\"Patrick Mahomes\" still fails \"josh\" on the fresh rows");
   assert.equal(isHidden(swappedRows[1]), false, "\"Josh Allen\" still matches");

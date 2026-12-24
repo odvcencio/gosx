@@ -6,6 +6,8 @@ const path = require("node:path");
 const vm = require("node:vm");
 const fixture = JSON.parse(fs.readFileSync(path.join(__dirname,"../../scene/testdata/text3d.json"),"utf8"));
 
+interface TextSurface { sourceID: string; textureKey: string; materialIndex: number; vertexCount: number; textureBytes: number; textureMaxBytes: number; positions: number[] }
+
 function runtime() {
   const context = vm.createContext({ window:{},console });
   for (const name of ["10-runtime-primitives.ts","10-runtime-scene-utils.ts","11-scene-math.ts","12-scene-geometry.ts","13-scene-material.ts","10-runtime-scene-core.ts","15-scene-draw-plan.ts","15b-scene-planner.ts"]) {
@@ -21,7 +23,7 @@ test("Go-authored Text3D wire creates a bounded world-space textured plane", () 
   entry.textureReady=true;
   const bundle=api.createSceneRenderBundle(640,360,"#08151f",{x:0,y:2,z:8,fov:60},[],[],[],[entry],[],{},0,[],[],[],[],[],921600);
   assert.equal(bundle.surfaces.length,1);
-  const surface=bundle.surfaces[0], material=bundle.materials[surface.materialIndex];
+  const surface: TextSurface=bundle.surfaces[0], material=bundle.materials[surface.materialIndex];
   assert.equal(surface.sourceID,"score");assert.equal(surface.textureKey,"gosx-html://score");
   assert.equal(surface.vertexCount,6);assert.equal(surface.textureBytes,512*128*4);
   assert.equal(surface.textureMaxBytes,256*1024*4);

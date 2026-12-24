@@ -21,6 +21,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { readBuilt } from "./built-runtime.mts";
@@ -33,6 +34,16 @@ const webgpuChunk = freshFeatureBundleSource("scene3d-webgpu");
 const gltfChunk = readBuilt("bootstrap-feature-scene3d-gltf.js");
 const ktx2Source = fs.readFileSync(path.join(__dirname, "bootstrap-src", "19a-scene-ktx2.ts"), "utf8");
 
+interface KTX2Error extends Error { code?: string; }
+interface TextureRecord {
+  loaded: boolean; failed: boolean; pending?: boolean; disposed?: boolean;
+  texture: object; generation?: object;
+  error?: unknown; ktx2?: boolean;
+}
+// The page's Image, which the test finishes by calling onload.
+interface PendingImage { onload(): void; }
+type ImageCopy = { destination: GPUCopyExternalImageDestInfo; size: GPUExtent3D };
+
 async function settle(turns = 8) {
   for (let i = 0; i < turns; i += 1) {
     await Promise.resolve();
@@ -43,8 +54,8 @@ async function settle(turns = 8) {
 // tail. Both chunks bail out early without window.__gosx_scene3d_api, and the
 // tail is where the gate global is assigned.
 function makeWindow() {
-  const warnings = [];
-  const win = {
+  const warnings: string[] = [];
+  const win: Context = {
     __gosx_scene3d_api: {},
     __gosx_scene3d_webgpu_probe() {
       return { adapter: false, device: null, ready: true };
@@ -53,7 +64,7 @@ function makeWindow() {
   win.window = win;
   win.globalThis = win;
   win.console = {
-    warn(...args) { warnings.push(args.join(" ")); },
+    warn(...args: unknown[]) { warnings.push(args.join(" ")); },
     error() {},
     log() {},
   };
@@ -63,14 +74,14 @@ function makeWindow() {
   return win;
 }
 
-function loadGateGlobal(chunkSource) {
+function loadGateGlobal(chunkSource: string) {
   const win = makeWindow();
   const context = vm.createContext(win);
   vm.runInContext(chunkSource, context, { filename: "chunk.js" });
   return win;
 }
 
-function loadInternalTextureLoader(chunkSource, functionName) {
+function loadInternalTextureLoader(chunkSource: string, functionName: string) {
   const win = makeWindow();
   const context = vm.createContext(win);
   const marker = "})();";
@@ -86,10 +97,10 @@ function loadInternalTextureLoader(chunkSource, functionName) {
 // A fake KTX2 API that fails the way the real reader fails. The reader raises a
 // named Error for each of these, so the renderer path is the only thing under
 // test here.
-function failingKTX2(code, message) {
+function failingKTX2(code: string, message: string) {
   return {
     load() {
-      const error = new Error("ktx2: " + message);
+      const error: KTX2Error = new Error("ktx2: " + message);
       error.code = code;
       return Promise.reject(error);
     },
@@ -128,13 +139,13 @@ test("a KTX2 fetch that 404s marks the record failed and never loaded", async ()
   for (const [name, source] of [["webgl", webglChunk], ["webgpu", webgpuChunk]]) {
     const win = loadGateGlobal(source);
     win.__gosx_scene3d_ktx2 = failingKTX2("fetch", "GET /t.ktx2 gave HTTP 404");
-    const record = { loaded: false, failed: false, pending: true, texture: {} };
+    const record: TextureRecord = { loaded: false, failed: false, pending: true, texture: {} };
     await win.__gosx_scene3d_ktx2_texture_loader({}, "/t.ktx2", record);
     await settle();
     assert.equal(record.failed, true, `${name}: a 404 must set failed`);
     assert.equal(record.loaded, false, `${name}: a 404 must never set loaded`);
     assert.match(String(record.error), /404/, `${name}: the record must carry the reason`);
-    assert.ok(win.warnings.some((line) => line.includes("/t.ktx2")),
+    assert.ok(win.warnings.some((line: string) => line.includes("/t.ktx2")),
       `${name}: a failed texture must warn with its URL`);
   }
 });
@@ -143,7 +154,7 @@ test("a format the device cannot sample marks the record failed and never loaded
   for (const [name, source] of [["webgl", webglChunk], ["webgpu", webgpuChunk]]) {
     const win = loadGateGlobal(source);
     win.__gosx_scene3d_ktx2 = failingKTX2("format", "vkFormat 23 has no block upload path");
-    const record = { loaded: false, failed: false, pending: true, texture: {} };
+    const record: TextureRecord = { loaded: false, failed: false, pending: true, texture: {} };
     await win.__gosx_scene3d_ktx2_texture_loader({}, "/t.ktx2", record);
     await settle();
     assert.equal(record.failed, true, `${name}: an unsupported format must set failed`);
@@ -155,7 +166,7 @@ test("a level whose byte length disagrees with its block arithmetic fails loudly
   for (const [name, source] of [["webgl", webglChunk], ["webgpu", webgpuChunk]]) {
     const win = loadGateGlobal(source);
     win.__gosx_scene3d_ktx2 = failingKTX2("level-size", "level 0 holds 8 bytes, want 16");
-    const record = { loaded: false, failed: false, pending: true, texture: {} };
+    const record: TextureRecord = { loaded: false, failed: false, pending: true, texture: {} };
     await win.__gosx_scene3d_ktx2_texture_loader({}, "/t.ktx2", record);
     await settle();
     assert.equal(record.failed, true, `${name}: a short level must set failed`);
@@ -175,12 +186,12 @@ test("an upload that throws leaves the placeholder bound and the record failed",
       return Promise.resolve({ width: 4, height: 4, levels: [{ bytes: new Uint8Array(8) }] });
     },
     uploadWebGL2() {
-      const error = new Error("ktx2: this context has no EXT_texture_compression_bptc");
+      const error: KTX2Error = new Error("ktx2: this context has no EXT_texture_compression_bptc");
       error.code = "extension";
       throw error;
     },
   };
-  const record = { loaded: false, failed: false, texture: {} };
+  const record: TextureRecord = { loaded: false, failed: false, texture: {} };
   await win.__gosx_scene3d_ktx2_texture_loader({}, "/t.ktx2", record);
   await settle();
   assert.equal(record.failed, true, "a throwing upload must set failed");
@@ -198,7 +209,7 @@ test("a successful upload swaps the texture and clears pending", async () => {
     uploadWebGPU() { return uploaded; },
   };
   let destroyed = false;
-  const record = {
+  const record: TextureRecord = {
     loaded: false,
     failed: false,
     pending: true,
@@ -216,7 +227,7 @@ test("a successful upload swaps the texture and clears pending", async () => {
 
 test("late KTX2 completion after renderer generation disposal destroys WebGPU resources and never republishes", async () => {
   const win = loadGateGlobal(webgpuChunk);
-  let resolveLoad;
+  let resolveLoad!: (image: object) => void;
   let replacementDestroyed = false;
   const replacement = {
     createView: () => ({ __kind: "late-view" }),
@@ -230,7 +241,7 @@ test("late KTX2 completion after renderer generation disposal destroys WebGPU re
   };
   const placeholder = { destroy() {} };
   const generation = { disposed: false };
-  const record = { loaded: false, failed: false, pending: true, texture: placeholder, generation };
+  const record: TextureRecord = { loaded: false, failed: false, pending: true, texture: placeholder, generation };
   const pending = win.__gosx_scene3d_ktx2_texture_loader({}, "/late.ktx2", record);
   generation.disposed = true;
   record.disposed = true;
@@ -243,7 +254,7 @@ test("late KTX2 completion after renderer generation disposal destroys WebGPU re
 
 test("late KTX2 completion after WebGL disposal never calls the deleted-context uploader", async () => {
   const win = loadGateGlobal(webglChunk);
-  let resolveLoad;
+  let resolveLoad!: (image: object) => void;
   let uploads = 0;
   win.__gosx_scene3d_ktx2 = {
     load() {
@@ -252,7 +263,7 @@ test("late KTX2 completion after WebGL disposal never calls the deleted-context 
     uploadWebGL2() { uploads += 1; },
   };
   const generation = { disposed: false };
-  const record = { loaded: false, failed: false, texture: {}, generation };
+  const record: TextureRecord = { loaded: false, failed: false, texture: {}, generation };
   const pending = win.__gosx_scene3d_ktx2_texture_loader({}, "/late.ktx2", record);
   generation.disposed = true;
   record.disposed = true;
@@ -264,10 +275,11 @@ test("late KTX2 completion after WebGL disposal never calls the deleted-context 
 
 test("late ordinary WebGL image completion is fenced before touching a disposed context", () => {
   const { win, context, loader } = loadInternalTextureLoader(webglChunk, "scenePBRLoadTexture");
-  const images = [];
+  const images: PendingImage[] = [];
   win.Image = class {
+    declare onload: () => void; declare _src: string;
     constructor() { images.push(this); }
-    set src(value) { this._src = value; }
+    set src(value: string) { this._src = value; }
   };
   let uploads = 0;
   const gl = {
@@ -302,10 +314,11 @@ test("late ordinary WebGL image completion is fenced before touching a disposed 
 
 test("ordinary WebGL image completion notifies a live renderer generation", () => {
   const { win, context, loader } = loadInternalTextureLoader(webglChunk, "scenePBRLoadTexture");
-  const images = [];
+  const images: PendingImage[] = [];
   win.Image = class {
+    declare onload: () => void; declare _src: string;
     constructor() { images.push(this); }
-    set src(value) { this._src = value; }
+    set src(value: string) { this._src = value; }
   };
   const gl = {
     TEXTURE_2D: 0x0DE1, TEXTURE_CUBE_MAP: 0x8513, RGBA: 0x1908,
@@ -339,15 +352,17 @@ test("late ordinary WebGPU bitmap completion destroys its replacement texture", 
     TEXTURE_BINDING: 0x04,
     RENDER_ATTACHMENT: 0x10,
   };
-  const images = [];
+  const images: PendingImage[] = [];
   win.Image = class {
+    declare onload: () => void; declare _src: string;
+    declare width: number; declare height: number;
     constructor() { images.push(this); this.width = 4; this.height = 4; }
-    set src(value) { this._src = value; }
+    set src(value: string) { this._src = value; }
   };
-  let resolveBitmap;
+  let resolveBitmap!: (bitmap: { close(): void }) => void;
   win.createImageBitmap = () => new Promise((resolve) => { resolveBitmap = resolve; });
   let copyCalls = 0;
-  const textures = [];
+  const textures: { destroyed: boolean }[] = [];
   const device = {
     queue: {
       writeTexture() {},
@@ -389,29 +404,31 @@ test("specular-color and base-color WebGPU uploads decode unpremultiplied; other
     TEXTURE_BINDING: 0x04,
     RENDER_ATTACHMENT: 0x10,
   };
-  const images = [];
+  const images: PendingImage[] = [];
   win.Image = class {
+    declare onload: () => void; declare _src: string;
+    declare width: number; declare height: number;
     constructor() { images.push(this); this.width = 4; this.height = 4; }
-    set src(value) { this._src = value; }
+    set src(value: string) { this._src = value; }
   };
-  const bitmapOptionCalls = [];
-  win.createImageBitmap = (image, options) => {
+  const bitmapOptionCalls: (ImageBitmapOptions | undefined)[] = [];
+  win.createImageBitmap = (image: PendingImage, options?: ImageBitmapOptions) => {
     bitmapOptionCalls.push(options);
     return Promise.resolve({ close() {} });
   };
-  const copies = [];
-  const formats = [];
+  const copies: ImageCopy[] = [];
+  const formats: GPUTextureFormat[] = [];
   win.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2 };
   const device = {
     ...makeFakeGPUDevice({}).device,
     queue: {
       submit() {},
       writeTexture() {},
-      copyExternalImageToTexture(source, destination, size) {
+      copyExternalImageToTexture(source: object, destination: GPUCopyExternalImageDestInfo, size: GPUExtent3D) {
         copies.push({ destination, size });
       },
     },
-    createTexture(descriptor) {
+    createTexture(descriptor: GPUTextureDescriptor) {
       formats.push(descriptor.format);
       return {
         createView() { return {}; },
@@ -438,16 +455,16 @@ test("specular-color and base-color WebGPU uploads decode unpremultiplied; other
   assert.equal(formats[1], "rgba8unorm-srgb",
     "the uploaded replacement texture must use the srgb format");
 
-  const baseOptionCalls = [];
-  win.createImageBitmap = (image, options) => {
+  const baseOptionCalls: (ImageBitmapOptions | undefined)[] = [];
+  win.createImageBitmap = (image: PendingImage, options?: ImageBitmapOptions) => {
     baseOptionCalls.push(options);
     return Promise.resolve({ close() {} });
   };
-  const baseCopies = [];
+  const baseCopies: ImageCopy[] = [];
   device.queue.copyExternalImageToTexture = (source, destination, size) => {
     baseCopies.push({ destination, size });
   };
-  const baseFormats = [];
+  const baseFormats: GPUTextureFormat[] = [];
   device.createTexture = (descriptor) => {
     baseFormats.push(descriptor.format);
     return { createView() { return {}; }, destroy() {} };
@@ -467,11 +484,11 @@ test("specular-color and base-color WebGPU uploads decode unpremultiplied; other
   assert.equal(baseFormats[1], "rgba8unorm",
     "the base-color uploaded replacement texture keeps the linear format");
 
-  const intensityCopies = [];
+  const intensityCopies: ImageCopy[] = [];
   device.queue.copyExternalImageToTexture = (source, destination, size) => {
     intensityCopies.push({ destination, size });
   };
-  const intensityFormats = [];
+  const intensityFormats: GPUTextureFormat[] = [];
   device.createTexture = (descriptor) => {
     intensityFormats.push(descriptor.format);
     return { createView() { return {}; }, destroy() {} };
@@ -490,37 +507,43 @@ test("specular-color and base-color WebGPU uploads decode unpremultiplied; other
     "specular-intensity linear format must be unchanged");
 });
 
+interface RendererGeneration {
+  textureRefinements: Set<object>; retiredTextures: object[];
+  onResourceReady(): void;
+  disposed?: boolean;
+}
+
 function mipStreamHarness({ bc = true, chainMatches = true, fallbackFails = false } = {}) {
   const { win, loader } = loadInternalTextureLoader(webgpuChunk,
     "({ load: wgpuLoadTexture, refine: wgpuStartTextureRefinements, retire: wgpuReleaseRetiredTextures })");
   win.AbortController = AbortController;
   win.GPUTextureUsage = { TEXTURE_BINDING: 4, COPY_DST: 2, RENDER_ATTACHMENT: 16 };
   const chain = "a".repeat(64);
-  const part = (width, levels, format, id) => ({
+  const part = (width: number, levels: number, format: string, id: string | null) => ({
     width, height: width, depth: 1, layers: 1, faces: 1,
     levels: Array.from({length: levels}), layout: { webgpuFormat: format }, keyValues: { GoSXMipChain: id },
   });
-  const requests = [], uploads = [], destroyed = [];
-  const cache = new Map();
-  const generation = cache._gosxGeneration = {
+  const requests: string[] = [], uploads: { label: string; levels: number }[] = [], destroyed: string[] = [];
+  const cache: Map<string, object> & { _gosxGeneration?: RendererGeneration } = new Map();
+  const generation: RendererGeneration = cache._gosxGeneration = {
     textureRefinements: new Set(), retiredTextures: [], onResourceReady() {},
   };
   win.__gosx_scene3d_ktx2 = {
-    async load(url) {
+    async load(url: string) {
       requests.push(url);
       if (url === "/tail.ktx2") return part(64, 7, "bc7-rgba-unorm", chain);
       if (url === "/head.ktx2") return part(256, 2, "bc7-rgba-unorm", chainMatches ? chain : "b".repeat(64));
       if (fallbackFails) throw new Error("fallback unavailable");
       return part(256, 9, "rgba8unorm", null);
     },
-    uploadWebGPU(device, image, {label}) {
+    uploadWebGPU(device: { createTexture(descriptor: { label: string }): object }, image: { levels: unknown[] }, {label}: { label: string }) {
       uploads.push({label, levels: image.levels.length});
       return device.createTexture({label});
     },
   };
   const device = {
     features: new Set(bc ? ["texture-compression-bc"] : []),
-    createTexture({label}) { return { createView() { return {}; }, destroy() { destroyed.push(label); } }; },
+    createTexture({label}: { label: string }) { return { createView() { return {}; }, destroy() { destroyed.push(label); } }; },
     queue: { writeTexture() {} },
     pushErrorScope() {},
     popErrorScope() { return Promise.resolve(null); },
@@ -582,11 +605,13 @@ test("WebGPU disposal prevents a queued mip refinement from starting", async () 
   assert.equal(h.uploads.length, 1);
 });
 
+interface GateWindow { window: GateWindow | null; __gosx_scene3d_ktx2_texture_loader?: () => void; }
+
 test("the gate global is what sceneKTX2UploadPathReady reads", () => {
   // Pin the contract between the reader and the renderers. The reader tests
   // the global for null; the renderers assign it. Break either side and the
   // glTF variant swap silently keeps serving the PNG, with no test to see it.
-  const win = { window: null };
+  const win: GateWindow = { window: null };
   win.window = win;
   const factory = new Function("window", ktx2Source + "\nreturn window.__gosx_scene3d_ktx2;");
   const api = factory(win);

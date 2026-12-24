@@ -1,14 +1,104 @@
 "use strict";
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const vm = require("node:vm");
 const {
   bootstrapRuntimeSource, createContext, freshFeatureBundleSource,
   createWebGLRendererForPost, runScript, flushAsyncWork, buildMinimalGLBBytes, FakeWebGLContext,
 } = require("./runtime-test-harness.ts");
 
-function importedMeshRuntime(options = {}) {
+type RuntimeTestEnv = import("./runtime-test-harness.ts").RuntimeTestEnv;
+type RuntimeTestOptions = import("./runtime-test-harness.ts").RuntimeTestOptions;
+type WebGLHarnessOptions = import("./runtime-test-harness.ts").WebGLHarnessOptions;
+type FakeWebGLContext = import("./runtime-test-harness.ts").FakeWebGLContext;
+type Bounds = import("./runtime-test-harness.ts").Bounds;
+type SceneBuiltBundle<Mesh extends SceneMeshRecord> = import("./runtime-test-harness.ts").SceneBuiltBundle<Mesh>;
+type SceneBundleCamera = import("./runtime-test-harness.ts").SceneBundleCamera;
+type SceneBundleRecord = import("./runtime-test-harness.ts").SceneBundleRecord;
+type SceneBundleStream = import("./runtime-test-harness.ts").SceneBundleStream;
+type SceneDrawBundle = import("./runtime-test-harness.ts").SceneDrawBundle;
+type SceneMeshObject = import("./runtime-test-harness.ts").SceneMeshObject;
+type SceneMeshRecord = import("./runtime-test-harness.ts").SceneMeshRecord;
+type SceneMeshVertices = import("./runtime-test-harness.ts").SceneMeshVertices;
+type SceneState = import("./runtime-test-harness.ts").SceneState;
+
+// The tests make more arrays with the constructor of the page's own Float32Array.
+type Floats = Float32Array & { constructor: Float32ArrayConstructor };
+
+interface MeshVertices extends SceneMeshVertices { _rigidPool?: boolean }
+
+// An object of the scene state that a model or a test put there.
+interface MeshObject {
+  id: string; color: string; visible: boolean; pickable: boolean; selected?: boolean;
+  interactive?: boolean; interactiveOrder?: number; label?: string;
+  vertices: MeshVertices;
+  parentMatrix: Float32Array;
+  customUniforms?: Record<string, number[]>;
+  planarReflection?: boolean;
+  _rigidMaterialProfileStable?: boolean; _rigidSharedAppearance?: boolean;
+}
+
+// The fields that the tests change on a mesh with its own shader.
+interface AuthoredMesh {
+  id: string; color: string; wireframe: boolean;
+  x: number; y: number; z: number;
+  rotationX: number; rotationY: number; rotationZ: number;
+  scaleX: number; scaleY: number; scaleZ: number;
+  parentMatrix?: Float32Array;
+  blendMode?: string; opacity?: number; customUniforms?: Record<string, number>;
+  geometryDirty?: boolean;
+  vertices: MeshVertices;
+}
+
+// A mesh record that a test writes for the renderer.
+interface DrawRecord extends SceneMeshObject {
+  id: string;
+  vertices: MeshVertices;
+  modelMatrix: Float32Array;
+  bounds?: Bounds;
+}
+
+// A mesh record that the bundle builder makes.
+interface MeshRecord extends SceneMeshRecord {
+  vertices: MeshVertices;
+  planarReflection: boolean;
+  // Equal imported meshes share one record, with a matrix and the bounds of each.
+  _rigidImportedBatch?: boolean; instanceMatrices?: Float32Array[]; instanceBounds?: Bounds[];
+}
+
+interface MeshBundle extends Omit<SceneBuiltBundle<MeshRecord>, SceneBundleStream | "materials">, Record<SceneBundleStream, Floats> {
+  materials: (SceneBundleRecord & { customUniforms: Record<string, number>; shaderData: number[] })[];
+  plannerTelemetry: { fullVertexHashScans: number };
+}
+
+type InstanceDeclaration = { id: string; x?: number; scaleX?: number };
+type ModelDeclaration = {
+  id: string; src: string; x?: number;
+  materialOverride?: { color: string }; animation?: string; _live?: { event: string }[];
+};
+
+interface HydratedState extends Omit<SceneState, "objects" | "_hydratedModelRecords"> {
+  objects: Map<string, MeshObject>;
+  models: ModelDeclaration[];
+  instancedGLBMeshes: { instances: InstanceDeclaration[] }[];
+  _hydratedModelRecords: {
+    objects: string[];
+    staticModels: Map<string, { objects: MeshObject[] }>;
+    rigidInstances: Map<string, { objects: MeshObject[] }>;
+    rigidInstancesByID: Map<string, object>;
+  };
+  _modelHydrationGeneration: number;
+  _modelTextureVariantScope?: { key: string };
+  _modelOwner?: () => boolean;
+}
+
+// How often the bake called each attribute helper.
+type HelperCounts = Record<"normalInto" | "worldNormalInto" | "uvInto" | "tangentInto" | "worldTangentInto" | "normalizeInto", number>;
+
+type BundleCapabilities = { retainedGeometry: boolean; rigidImportedBatches?: boolean; objectBatches?: boolean };
+
+function importedMeshRuntime(options: RuntimeTestOptions = {}) {
   const env = createContext(options);
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
   const source = freshFeatureBundleSource("scene3d").replace(
@@ -55,14 +145,14 @@ window.__gosx_scene3d_model_live_api = {`);
   return env;
 }
 
-function buildWorldBakedBundle(env, objects, timeSeconds = 0, camera = null) {
+function buildWorldBakedBundle(env: RuntimeTestEnv, objects: object[], timeSeconds = 0, camera: SceneBundleCamera | null = null): MeshBundle {
   return env.context.__gosx_scene3d_api.createSceneRenderBundle(640, 360, "#000000",
     camera || { x: 0, y: 1, z: 8, fov: 72, near: .05, far: 128 },
     objects, [], [], [], [], {}, timeSeconds, [], [], [], [], [], 0, false,
     { retainedGeometry: true, rigidImportedBatches: true });
 }
 
-function immutableAuthoredShaderTriangle(env, overrides = {}) {
+function immutableAuthoredShaderTriangle(env: RuntimeTestEnv, overrides: Partial<AuthoredMesh> = {}): AuthoredMesh {
   const F32 = vm.runInContext("Float32Array", env.context);
   const U32 = vm.runInContext("Uint32Array", env.context);
   return Object.assign({
@@ -84,7 +174,7 @@ function immutableAuthoredShaderTriangle(env, overrides = {}) {
   }, overrides);
 }
 
-function fallbackHelperCalls(counts) {
+function fallbackHelperCalls(counts: HelperCounts) {
   return {
     normalInto: counts.normalInto,
     worldNormalInto: counts.worldNormalInto,
@@ -162,7 +252,7 @@ test("immutable authored-shader world bake reuses exact finalized attributes wit
   const reference = env.context.__meshTest.fallbackReference(object, 0);
   const helperCounts = env.context.__meshTest.countFallbackAttributeHelpers();
   const first = buildWorldBakedBundle(env, [object]);
-  for (const key of ["worldMeshPositions", "worldMeshColors", "worldMeshNormals", "worldMeshUVs", "worldMeshTangents"]) {
+  for (const key of ["worldMeshPositions", "worldMeshColors", "worldMeshNormals", "worldMeshUVs", "worldMeshTangents"] as const) {
     assert.ok(first[key] instanceof vm.runInContext("Float32Array", env.context), key);
   }
   const firstCalls = fallbackHelperCalls(helperCounts());
@@ -200,7 +290,7 @@ test("immutable authored-shader world bake reuses exact finalized attributes wit
   assert.deepEqual(Array.from(second.worldMeshNormals), snapshot.normals);
   assert.deepEqual(Array.from(second.worldMeshUVs), snapshot.uvs);
   assert.deepEqual(Array.from(second.worldMeshTangents), snapshot.tangents);
-  for (const key of ["worldMeshPositions", "worldMeshColors", "worldMeshNormals", "worldMeshUVs", "worldMeshTangents"]) {
+  for (const key of ["worldMeshPositions", "worldMeshColors", "worldMeshNormals", "worldMeshUVs", "worldMeshTangents"] as const) {
     assert.notEqual(second[key], first[key], `${key} storage is owned by its bundle`);
   }
   assert.equal(second.meshObjects[0].id, "authored-baked-live-id");
@@ -239,7 +329,7 @@ test("cached world attributes preserve mixed object offsets and independent fram
   ];
   objects[2].vertices.dynamic = true;
   const cold = buildWorldBakedBundle(env, objects);
-  const keys = ["worldMeshPositions", "worldMeshColors", "worldMeshNormals", "worldMeshUVs", "worldMeshTangents"];
+  const keys = ["worldMeshPositions", "worldMeshColors", "worldMeshNormals", "worldMeshUVs", "worldMeshTangents"] as const;
   const expected = Object.fromEntries(keys.map(key => [key, Array.from(cold[key])]));
   const warm = buildWorldBakedBundle(env, objects);
   for (const key of keys) {
@@ -277,7 +367,7 @@ test("authored-shader world bake invalidates exact transform, revision, attribut
   assert.deepEqual(Array.from(replacedNormal.worldMeshNormals.slice(0, 3)), [0,1,0]);
 
   object.vertices.positions[0] = 2;
-  object.vertices.revision += 1;
+  object.vertices.revision! += 1;
   const revised = build();
   assert.equal(helperCounts().worldNormalInto, 12, "revision change rebakes in-place attribute edits");
   assert.equal(revised.worldMeshPositions[0], 7);
@@ -321,10 +411,10 @@ test("authored-shader world bake observes in-place parent matrices and reuses th
 
 test("mutable, dirty, and wire authored-shader meshes never enter the world-bake cache", () => {
   for (const fixture of [
-    { name: "mutable", mutate: object => { object.vertices.immutable = false; } },
-    { name: "dynamic", mutate: object => { object.vertices.dynamic = true; } },
-    { name: "dirty", mutate: object => { object.geometryDirty = true; } },
-    { name: "wire", mutate: object => { object.wireframe = true; } },
+    { name: "mutable", mutate: (object: AuthoredMesh) => { object.vertices.immutable = false; } },
+    { name: "dynamic", mutate: (object: AuthoredMesh) => { object.vertices.dynamic = true; } },
+    { name: "dirty", mutate: (object: AuthoredMesh) => { object.geometryDirty = true; } },
+    { name: "wire", mutate: (object: AuthoredMesh) => { object.wireframe = true; } },
   ]) {
     const env = importedMeshRuntime();
     const object = immutableAuthoredShaderTriangle(env, { id: fixture.name });
@@ -337,14 +427,14 @@ test("mutable, dirty, and wire authored-shader meshes never enter the world-bake
     if (fixture.name === "wire") {
       assert.ok(first.worldPositions.length > 0 && second.worldPositions.length > 0,
         "wire lighting and line geometry remain on the live path");
-      for (const key of ["worldMeshPositions", "worldMeshColors", "worldMeshNormals", "worldMeshUVs", "worldMeshTangents"]) {
+      for (const key of ["worldMeshPositions", "worldMeshColors", "worldMeshNormals", "worldMeshUVs", "worldMeshTangents"] as const) {
         assert.ok(first[key] instanceof vm.runInContext("Float32Array", env.context), key);
       }
     }
   }
 });
 
-function largeWorldBakedVertices(env, vertexCount) {
+function largeWorldBakedVertices(env: RuntimeTestEnv, vertexCount: number): MeshVertices {
   const F32 = vm.runInContext("Float32Array", env.context);
   const positions = new F32(vertexCount * 3);
   const normals = new F32(vertexCount * 3);
@@ -382,7 +472,7 @@ test("world-bake cache retains a dense multi-mesh scene within one bounded budge
   assert.equal(diagnostics.entries, objects.length);
   assert.equal(diagnostics.bytes, objects.length * 18000 * 48);
   assert.ok(diagnostics.bytes > 2 * 1024 * 1024 && diagnostics.bytes <= diagnostics.maxBytes);
-  for (const key of ["worldMeshPositions", "worldMeshColors", "worldMeshNormals", "worldMeshUVs", "worldMeshTangents"]) {
+  for (const key of ["worldMeshPositions", "worldMeshColors", "worldMeshNormals", "worldMeshUVs", "worldMeshTangents"] as const) {
     assert.notEqual(first[key], second[key], "each frame owns its " + key);
     assert.deepEqual(first[key], second[key], "caching must preserve every " + key + " value");
   }
@@ -404,7 +494,7 @@ test("world-bake cache keeps hot owners, declines over-budget churn, and release
   assert.deepEqual({ entries: hotDiagnostics.entries, bytes: hotDiagnostics.bytes },
     { entries: 1, bytes: hotCount * 48 });
 
-  let lastChurn = null;
+  let lastChurn: AuthoredMesh = null!;
   for (let index = 0; index < 12; index += 1) {
     lastChurn = immutableAuthoredShaderTriangle(env, {
       id: `replacement-${index}`, vertices: churnVertices, x: index + 2,
@@ -561,7 +651,7 @@ for (const fresh of [true, false]) {
     // never write transparent geometry into the depth buffer.
     bundle.instancedMeshes = [2, 1, 0].map(index => ({ id: "batch"+index, kind: "box", materialIndex: index,
       count: index+2, transforms: Array.from({ length: index+2 }, () => identity).flat() }));
-    const gl = h.canvas.getContext("webgl2");
+    const gl = h.canvas.getContext("webgl2")!;
     const start = gl.ops.length;
     h.renderer.render(bundle, { cssWidth: 320, cssHeight: 180, width: 320, height: 180 });
     let blend = false, depth = true, destination;
@@ -590,9 +680,9 @@ test("ordinary rigid Model updates retain GPU geometry and still invalidate chan
   runScript(freshFeatureBundleSource("scene3d-gltf"), env.context, "bootstrap-feature-scene3d-gltf.js");
   const api = env.context.__gosx_scene3d_api;
   const models = [{ id: "deck", src: "/actor.glb", static: true }, { id: "robot", src: "/actor.glb", x: 1 }];
-  const state = api.createSceneState({ scene: { models } });
+  const state: HydratedState = api.createSceneState({ scene: { models } });
   await env.context.__meshTest.hydrate(state, null);
-  const robot = Array.from(state.objects.values()).find(o => o.id.startsWith("robot/"));
+  const robot = Array.from(state.objects.values()).find(o => o.id.startsWith("robot/"))!;
   const generation = state._modelHydrationGeneration;
   await api.applySceneCommands(state, [{ kind: 10, data: { models: [models[0], { ...models[1], x: 7, rotationY: .5, scaleX: 2 }] } }]);
   assert.equal(state._modelHydrationGeneration, generation);
@@ -608,7 +698,7 @@ test("rigid instances of the same GLB share immutable geometry and keep independ
   runScript(freshFeatureBundleSource("scene3d-gltf"), env.context, "bootstrap-feature-scene3d-gltf.js");
   const api = env.context.__gosx_scene3d_api;
   const models = [{ id: "a", src: "/swarm.glb", x: -2 }, { id: "b", src: "/swarm.glb", x: 3 }];
-  const state = api.createSceneState({ scene: { models } });
+  const state: HydratedState = api.createSceneState({ scene: { models } });
   await env.context.__meshTest.hydrate(state, null);
   const objects = Array.from(state.objects.values());
   assert.equal(objects.length, 2);
@@ -622,6 +712,12 @@ test("rigid instances of the same GLB share immutable geometry and keep independ
   assert.deepEqual(Array.from(vertices.positions), positions, "pose changes must never rebake the shared stream");
 });
 
+// The ways in which an author can make the vertices of a skin change.
+type MutableSkin = {
+  vertices: { dynamic?: boolean; dirty?: boolean; revision: number | null };
+  geometryDynamic?: boolean; computedMorph?: object;
+};
+
 function ordinarySkinFixture(metadata = {}) {
   const env = importedMeshRuntime({ enableWebGL2: true, disableCanvas2D: true });
   env.context.WebGL2RenderingContext = FakeWebGLContext;
@@ -631,7 +727,7 @@ function ordinarySkinFixture(metadata = {}) {
   const canvas = env.document.createElement("canvas");
   const backend = api.sceneBackendRegistry.select({ webgl: true, webgl2: true, canvas2d: false });
   const renderer = backend.create(canvas, { background: "#000000" }, { tier: "full" });
-  const gl = canvas.getContext("webgl2");
+  const gl = canvas.getContext("webgl2")!;
   const attribute = gl.getAttribLocation.bind(gl);
   gl.getAttribLocation = (program, name) => name === "a_tangent" ? 6 : attribute(program, name);
   const raw = vm.runInContext(`({id:"skin",kind:"gltf-mesh",wireframe:false,skinIndex:0,
@@ -642,11 +738,11 @@ function ordinarySkinFixture(metadata = {}) {
       joints:new Float32Array(12),weights:new Float32Array([1,0,0,0,1,0,0,0,1,0,0,0])},
     skin:{jointMatrices:new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1])}})`, env.context);
   Object.assign(raw, metadata);
-  const instantiate = id => env.context.__meshTest.instantiate(raw,
+  const instantiate = (id: string) => env.context.__meshTest.instantiate(raw,
     env.context.__meshTest.normalize({ id, scaleX: 1, scaleY: 1, scaleZ: 1 }, 0), id, 0,
     [{ jointMatrices: new raw.skin.jointMatrices.constructor(raw.skin.jointMatrices) }]);
-  const build = objects => buildWorldBakedBundle(env, objects);
-  const render = bundle => renderer.render(bundle, { cssWidth: 640, cssHeight: 360, width: 640, height: 360 });
+  const build = (objects: object[]) => buildWorldBakedBundle(env, objects);
+  const render = (bundle: MeshBundle) => renderer.render(bundle, { cssWidth: 640, cssHeight: 360, width: 640, height: 360 });
   return { env, api, raw, instantiate, build, render, renderer, gl };
 }
 
@@ -666,7 +762,7 @@ test("ordinary imported skeletal bind streams stay resident while live joints an
   const warm = h.renderer.diagnostics().retainedGeometry;
   assert.equal(warm.allocations, 12, "all six bind attributes are uploaded once for each independent owner");
   const start = h.gl.ops.length;
-  const joints = [];
+  const joints: number[][] = [];
   const uploadMatrix = h.gl.uniformMatrix4fv.bind(h.gl);
   h.gl.uniformMatrix4fv = (location, transpose, value) => {
     if (location?.name === "u_jointMatrices[0]") joints.push(Array.from(value));
@@ -726,7 +822,7 @@ test("ordinary imported skinned morph animation is a revisioned snapshot that up
   h.render(first);
   const start = h.gl.ops.length;
   object.vertices.positions[0] = .25;
-  object.vertices.revision++;
+  object.vertices.revision!++;
   h.render(h.build([object]));
   assert.ok(h.gl.ops.slice(start).some(op => op[0] === "bufferData"), "a folded revision uploads the changed streams");
   h.renderer.dispose();
@@ -734,11 +830,11 @@ test("ordinary imported skinned morph animation is a revisioned snapshot that up
 
 test("ordinary skeletal retention rejects authored mutable or unversioned snapshots", () => {
   const h = ordinarySkinFixture();
-  for (const mutate of [object => { object.vertices.dynamic = true; },
-                        object => { object.vertices.dirty = true; },
-                        object => { object.geometryDynamic = true; },
-                        object => { object.computedMorph = {}; },
-                        object => { object.vertices.revision = null; }]) {
+  for (const mutate of [(object: MutableSkin) => { object.vertices.dynamic = true; },
+                        (object: MutableSkin) => { object.vertices.dirty = true; },
+                        (object: MutableSkin) => { object.geometryDynamic = true; },
+                        (object: MutableSkin) => { object.computedMorph = {}; },
+                        (object: MutableSkin) => { object.vertices.revision = null; }]) {
     const object = h.instantiate("mutable");
     mutate(object);
     const record = h.build([object]).meshObjects[0];
@@ -748,7 +844,7 @@ test("ordinary skeletal retention rejects authored mutable or unversioned snapsh
   h.renderer.dispose();
 });
 
-function rigidBatchFixture(fresh, count = 100) {
+function rigidBatchFixture(fresh: boolean, count = 100) {
   const h = createWebGLRendererForPost({ fresh });
   const api = h.env.context.__gosx_scene3d_api;
   const vertices = vm.runInContext(`({count:3, immutable:true, revision:0,
@@ -757,7 +853,7 @@ function rigidBatchFixture(fresh, count = 100) {
     uvs:new Float32Array([0,0,1,0,.5,1]),
     indices:new Uint32Array([0,1,2])})`, h.env.context);
   const F32 = vm.runInContext("Float32Array", h.env.context);
-  const bundle = api.createSceneRenderBundle(320, 180, "#000000",
+  const bundle: Omit<SceneDrawBundle, "meshObjects"> & { meshObjects: DrawRecord[] } = api.createSceneRenderBundle(320, 180, "#000000",
     { x: 0, y: 0, z: 6, fov: 72, near: .05, far: 128 },
     [], [], [], [], [], {}, 0, [], [], [], [], [], 0, false);
   bundle.materials = [{ key:"swarm", kind:"standard", color:"#669966", renderPass:"opaque", opacity:1 }];
@@ -767,12 +863,17 @@ function rigidBatchFixture(fresh, count = 100) {
     castShadow:true, receiveShadow:true,
     modelMatrix:new F32([1,0,0,0, 0,1,0,0, 0,0,1,0, (i%10)*.15-1,Math.floor(i/10)*.1,0,1]),
   }));
-  const gl = h.canvas.getContext("webgl2");
+  const gl = h.canvas.getContext("webgl2")!;
   const render = () => h.renderer.render(bundle, { cssWidth:320, cssHeight:180, width:320, height:180 });
   return { ...h, bundle, gl, render };
 }
 
-function earlyRigidFixture(fresh, xs, overrides = {}, rendererOptions = {}) {
+type RigidOverrides = {
+  pickable?: boolean; castShadow?: boolean; opacity?: number | string; planarReflection?: boolean; viewCulled?: boolean;
+  _rigidSharedAppearance?: boolean;
+};
+
+function earlyRigidFixture(fresh: boolean, xs: number[], overrides: Record<number, RigidOverrides> = {}, rendererOptions: WebGLHarnessOptions = {}) {
   const h = createWebGLRendererForPost(Object.assign({ fresh }, rendererOptions));
   const api = h.env.context.__gosx_scene3d_api;
   const F32 = vm.runInContext("Float32Array", h.env.context);
@@ -792,7 +893,7 @@ function earlyRigidFixture(fresh, xs, overrides = {}, rendererOptions = {}) {
     rotationX:0, rotationY:0, rotationZ:0,
     parentMatrix:new F32([1,0,0,0, 0,1,0,0, 0,0,1,0, x,0,0,1]),
   }, overrides[index] || {}));
-  const build = (source = objects, capabilities = { retainedGeometry:true, rigidImportedBatches:true }) =>
+  const build = (source: object[] = objects, capabilities: BundleCapabilities = { retainedGeometry:true, rigidImportedBatches:true }): MeshBundle =>
     api.createSceneRenderBundle(320,180,"#000000",{x:0,y:0,z:6,fov:72,near:.05,far:128},
       source,[],[],[],[],{},0,[],[],[],[],[],0,false,capabilities);
   return { ...h, api, F32, vertices, objects, build };
@@ -806,7 +907,7 @@ for (const fresh of [true, false]) {
     assert.equal(one.meshObjects.length, 1);
     assert.equal(one.meshObjects[0]._rigidImportedBatch, true);
     assert.equal(one.meshObjects[0].instanceCount, 1);
-    assert.equal(one.meshObjects[0].modelMatrix[12], 1);
+    assert.equal(one.meshObjects[0].modelMatrix![12], 1);
     const stableID = one.meshObjects[0].id;
     assert.equal(h.build([]).meshObjects.length,0);
     assert.equal(h.build([h.objects[0]]).meshObjects[0].id,stableID,
@@ -815,11 +916,11 @@ for (const fresh of [true, false]) {
     assert.equal(two.meshObjects.length, 1);
     assert.equal(two.meshObjects[0].id, stableID);
     assert.equal(two.meshObjects[0].instanceCount, 2);
-    assert.deepEqual(Array.from(two.meshObjects[0].instanceMatrices,matrix=>matrix[12]),[1,2]);
+    assert.deepEqual(Array.from(two.meshObjects[0].instanceMatrices!,matrix=>matrix[12]),[1,2]);
     h.objects[0].parentMatrix[12] = 4;
     const moved = h.build([h.objects[0]]);
     assert.equal(moved.meshObjects[0].id, stableID);
-    assert.equal(moved.meshObjects[0].modelMatrix[12], 4,
+    assert.equal(moved.meshObjects[0].modelMatrix![12], 4,
       "a 1-member cohort must carry the current pose for the ordinary draw fallback");
     const firstPlan=h.api.prepareScene(one,one.camera,{width:320,height:180},null,{});
     const movedPlan=h.api.prepareScene(moved,moved.camera,{width:320,height:180},firstPlan,{});
@@ -852,23 +953,25 @@ test("a model's planar-mirror participation reaches every mesh object it makes, 
     vertices: { count: 3, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
       uvs: new Float32Array([0, 0, 1, 0, 0, 1]), tangents: new Float32Array([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1]) } })`, env.context);
   const hooks = env.context.__meshTest, api = env.context.__gosx_scene3d_api;
-  const modelWith = (extra) => hooks.normalize(vm.runInContext(`(${JSON.stringify(Object.assign({ id: "sky", scaleX: 1, scaleY: 1, scaleZ: 1 }, extra))})`, env.context), 0);
+  const modelWith = (extra: { planarReflection?: boolean }) =>
+    hooks.normalize(vm.runInContext(`(${JSON.stringify(Object.assign({ id: "sky", scaleX: 1, scaleY: 1, scaleZ: 1 }, extra))})`, env.context), 0);
   // The model record keeps what its author wrote; absent stays absent so that it overrides nothing.
   assert.deepEqual([modelWith({}).planarReflection, modelWith({ planarReflection: true }).planarReflection, modelWith({ planarReflection: false }).planarReflection], [undefined, true, false]);
   const objects = [undefined, true, false].map((value) => hooks.instantiate(raw(), modelWith(value === undefined ? {} : { planarReflection: value }), "sky", 0, []));
   assert.deepEqual(objects.map((object) => object.planarReflection), [true, true, false], "the mesh object takes the model's value; no value means participates");
-  const bundle = api.createSceneRenderBundle(320, 180, "#000000", { x: 0, y: 0, z: 6, fov: 72, near: .05, far: 128 },
+  const bundle: MeshBundle = api.createSceneRenderBundle(320, 180, "#000000", { x: 0, y: 0, z: 6, fov: 72, near: .05, far: 128 },
     objects.map((object, index) => Object.assign(object, { id: "sky-" + index })), [], [], [], [], {}, 0, [], [], [], [], [], 0, false, { retainedGeometry: true });
   assert.deepEqual(Array.from(bundle.meshObjects, (record) => record.planarReflection), [true, true, false]);
-  assert.deepEqual(Array.from(api.sceneReflectOpaqueList(bundle.meshObjects, bundle.materials), (record) => record.id), ["sky-0", "sky-1"], "the mirror leaves out the dome that opts out");
+  assert.deepEqual(Array.from(api.sceneReflectOpaqueList(bundle.meshObjects, bundle.materials), (record: MeshRecord) => record.id), ["sky-0", "sky-1"],
+    "the mirror leaves out the dome that opts out");
 });
 
 test("a SetModels change of planarReflection reaches the mesh objects of a hydrated model, and a record without the key restores the default", async () => {
   const env = importedMeshRuntime({ fetchRoutes: { "/prepared.glb": { bytes: buildMinimalGLBBytes() } } });
   runScript(freshFeatureBundleSource("scene3d-gltf"), env.context, "gltf.js");
-  const api = env.context.__gosx_scene3d_api, state = api.createSceneState({ scene: { models: [] } });
+  const api = env.context.__gosx_scene3d_api, state: HydratedState = api.createSceneState({ scene: { models: [] } });
   const flags = () => Array.from([...state.objects.values()].filter((object) => object.id.startsWith("dome/")), (object) => object.planarReflection);
-  const setModels = (extra) => api.applySceneCommands(state, [{ kind: 10, data: { models: [Object.assign({ id: "dome", src: "/prepared.glb", x: 7 }, extra)] } }]);
+  const setModels = (extra: { planarReflection?: boolean }) => api.applySceneCommands(state, [{ kind: 10, data: { models: [Object.assign({ id: "dome", src: "/prepared.glb", x: 7 }, extra)] } }]);
   state.models = [env.context.__meshTest.normalize({ id: "dome", src: "/prepared.glb", x: 7 }, 0)];
   await env.context.__meshTest.hydrate(state, null);
   assert.deepEqual(flags(), [true], "a model that says nothing participates");
@@ -887,7 +990,7 @@ for (const fresh of [true, false]) {
     const h = earlyRigidFixture(fresh, [1,2,3,4], {0:{planarReflection:false}, 1:{planarReflection:false}});
     const split = h.build().meshObjects.filter(object=>object._rigidImportedBatch===true);
     assert.deepEqual(Array.from(split,record=>[record.planarReflection,record.instanceCount]).sort(), [[false,2],[true,2]]);
-    assert.deepEqual(Array.from(h.api.sceneReflectOpaqueList(split,[]),record=>record.planarReflection), [true],
+    assert.deepEqual(Array.from(h.api.sceneReflectOpaqueList(split,[]),(record: MeshRecord)=>record.planarReflection), [true],
       "the mirror draws the participating cohort only");
     // Without the key every mesh participates and the four share one cohort again.
     const plain = earlyRigidFixture(fresh, [1,2,3,4]).build().meshObjects.filter(object=>object._rigidImportedBatch===true);
@@ -954,13 +1057,13 @@ test("early rigid imported cohorts preserve per-instance side-frustum culling an
   h.renderer.render(bundle,{cssWidth:320,cssHeight:180,width:320,height:180});
   const firstDraws = h.canvas.getContext("webgl2").ops.filter(op=>op[0]==="drawElements");
   assert.equal(firstDraws.length,1,"one surviving member uses the ordinary retained draw with its current matrix");
-  assert.equal(bundle.meshObjects[0].modelMatrix[12],0);
+  assert.equal(bundle.meshObjects[0].modelMatrix![12],0);
   const stableID = bundle.meshObjects[0].id;
   h.objects[1].parentMatrix[12] = .5;
   bundle = h.build();
   assert.equal(bundle.meshObjects[0].id,stableID);
   h.renderer.render(bundle,{cssWidth:320,cssHeight:180,width:320,height:180});
-  assert.equal(h.canvas.getContext("webgl2").ops.filter(op=>op[0]==="drawElementsInstanced").at(-1)[5],2);
+  assert.equal(h.canvas.getContext("webgl2").ops.filter(op=>op[0]==="drawElementsInstanced").at(-1)![5],2);
   const removedAt = h.canvas.getContext("webgl2").ops.length;
   bundle = h.build([]);
   bundle.points=[{id:"keep",count:1,positions:new h.F32([0,0,0]),color:"#fff"}];
@@ -1069,9 +1172,9 @@ test("pooled swarm geometry retains a returning wave between 32 and 48 MiB", () 
   h.bundle.points=[{id:"keep",count:1,positions:new F32([0,0,0]),color:"#fff"}];
   h.render();
   const idle=h.renderer.diagnostics().retainedGeometry;
-  assert.ok(idle.idleBytes>32*1024*1024,
+  assert.ok(idle.idleBytes!>32*1024*1024,
     `the measured returning wave must exceed the former 32 MiB limit (got ${idle.idleBytes})`);
-  assert.ok(idle.idleBytes<=48*1024*1024,"idle residency remains within its bounded 48 MiB limit");
+  assert.ok(idle.idleBytes!<=48*1024*1024,"idle residency remains within its bounded 48 MiB limit");
   assert.equal(idle.retirements,warm.retirements,"the complete sub-48 MiB wave must remain resident");
   const start=h.gl.ops.length;
   h.bundle.meshObjects=actors;
@@ -1091,20 +1194,20 @@ test("instanced GLB sharedAppearance reaches only opted-in rigid wrappers", asyn
   const env=importedMeshRuntime({fetchRoutes:{"/actor.glb":{bytes:buildMinimalGLBBytes()}}});
   runScript(freshFeatureBundleSource("scene3d-gltf"),env.context,"bootstrap-feature-scene3d-gltf.js");
   const api=env.context.__gosx_scene3d_api;
-  const state=api.createSceneState({scene:{instancedGLBMeshes:[
+  const state: HydratedState=api.createSceneState({scene:{instancedGLBMeshes:[
     {id:"shared",src:"/actor.glb",sharedAppearance:true,instances:[{id:"one"}]},
     {id:"styled",src:"/actor.glb",instances:[{id:"two"}]},
   ]}});
   await env.context.__meshTest.hydrate(state,null);
   const objects=Array.from(state.objects.values());
-  const shared=objects.find(object=>object.id.startsWith("shared/one/"));
+  const shared=objects.find(object=>object.id.startsWith("shared/one/"))!;
   assert.equal(shared._rigidSharedAppearance,true);
-  assert.equal(objects.find(object=>object.id.startsWith("styled/two/"))._rigidSharedAppearance,false);
+  assert.equal(objects.find(object=>object.id.startsWith("styled/two/"))!._rigidSharedAppearance,false);
   await api.applySceneCommands(state,[{kind:11,data:{instancedGLBMeshes:[
     {id:"shared",src:"/actor.glb",instances:[{id:"one"}]},
     {id:"styled",src:"/actor.glb",instances:[{id:"two"}]},
   ]}}]);
-  const cleared=Array.from(state.objects.values()).find(object=>object.id.startsWith("shared/one/"));
+  const cleared=Array.from(state.objects.values()).find(object=>object.id.startsWith("shared/one/"))!;
   assert.notEqual(cleared,shared,"clearing the contract must invalidate the trusted hydration template");
   assert.equal(cleared._rigidSharedAppearance,false,"an omitted replacement field restores exact per-node CSS semantics");
 });
@@ -1157,9 +1260,9 @@ test("hundreds of fresh instance arrays reuse stream buffers and retire removed 
     { x: 0, y: 0, z: 6, fov: 72, near: .05, far: 128 },
     [], [], [], [], [], {}, 0, [], [], [], [], [], 0, false);
   bundle.materials = [{ key: "effect", kind: "standard", color: "#ffffff", renderPass: "alpha", opacity: .2 }];
-  const gl = h.canvas.getContext("webgl2");
+  const gl = h.canvas.getContext("webgl2")!;
   const render = () => h.renderer.render(bundle, { cssWidth: 320, cssHeight: 180, width: 320, height: 180 });
-  function update(frame) {
+  function update(frame: number) {
     bundle.instancedMeshes = [{ id: "live-fx", kind: "box", materialIndex: 0, count: 1,
       transforms: [1,0,0,0, 0,1,0,0, 0,0,1,0, frame/100,0,0,1], colors: [frame % 2 ? "#44ccff" : "#ffcc44"] }];
     render();
@@ -1206,7 +1309,7 @@ test("rigid imported mesh snapshots retain attributes and invalidate after a liv
   const retainedAgain = api.createSceneRenderBundle(320, 180, "#000000",
     { x: 0, y: 0, z: 6, fov: 72, near: .05, far: 128 },
     [object], [], [], [], [], {}, 0, [], [], [], [], [], 0, false, { retainedGeometry: true });
-  for (const key of ["worldMeshPositions", "worldMeshColors", "worldMeshNormals", "worldMeshUVs", "worldMeshTangents"]) {
+  for (const key of ["worldMeshPositions", "worldMeshColors", "worldMeshNormals", "worldMeshUVs", "worldMeshTangents"] as const) {
     assert.ok(bundle[key] instanceof F32, key);
     assert.equal(bundle[key].length, 0, key);
     assert.notEqual(bundle[key], retainedAgain[key], `${key} empty output remains bundle-owned`);
@@ -1219,7 +1322,7 @@ test("rigid imported mesh snapshots retain attributes and invalidate after a liv
   assert.equal(object.vertices.positions[0], 5);
   assert.equal(raw.vertices.positions[0], 0, "live transforms cannot mutate the shared asset");
   raw.vertices.count = 3000;
-  for (const [key, width] of [["positions", 3], ["normals", 3], ["uvs", 2], ["tangents", 4]]) {
+  for (const [key, width] of [["positions", 3], ["normals", 3], ["uvs", 2], ["tangents", 4]] as const) {
     raw.vertices[key] = new F32(raw.vertices.count * width);
   }
   const beforeLarge = matrixCalls();
@@ -1241,7 +1344,7 @@ for (const fresh of [true, false]) {
       [], [], [], [html], [], {}, 0, [], [], [], [], [], 0, false);
     assert.equal(bundle.worldVertexCount, 0);
     assert.equal(bundle.surfaces.length, 1);
-    const gl = harness.canvas.getContext("webgl2");
+    const gl = harness.canvas.getContext("webgl2")!;
     const start = gl.ops.length;
     harness.renderer.render(bundle, { cssWidth: 320, cssHeight: 180, width: 320, height: 180 });
     assert.equal(gl.ops.slice(start).filter(op => op[0] === "drawArrays" && op[1] === gl.TRIANGLES).length, 0,
@@ -1262,13 +1365,13 @@ test("instance-only hydration retains the static deck and bounds its cache to th
   } });
   runScript(freshFeatureBundleSource("scene3d-gltf"), env.context, "bootstrap-feature-scene3d-gltf.js");
   const api = env.context.__gosx_scene3d_api;
-  const state = api.createSceneState({ scene: {
+  const state: HydratedState = api.createSceneState({ scene: {
     models: [{ id: "deck", src: "/models/deck.glb", static: true }],
     instancedGLBMeshes: [{ id: "heroes", src: "/models/hero.glb", instances: [{ id: "one", x: 0 }] }],
   } });
   const hydrate = () => env.context.__meshTest.hydrate(state, null);
   assert.equal((await hydrate()).committed, true);
-  const find = prefix => Array.from(state.objects.values()).find(object => object.id.startsWith(prefix));
+  const find = (prefix: string) => Array.from(state.objects.values()).find(object => object.id.startsWith(prefix));
   const deck = find("deck/");
   const initialHero = find("heroes/one/");
   assert.ok(deck && initialHero, "real GLB stages must emit both the static deck and the moving instance");
@@ -1277,19 +1380,19 @@ test("instance-only hydration retains the static deck and bounds its cache to th
     state.instancedGLBMeshes[0].instances[0].x = x;
     assert.equal((await hydrate()).committed, true);
     assert.equal(find("deck/"), deck);
-    assert.equal(find("deck/").vertices.positions, deck.vertices.positions);
-    assert.equal(find("heroes/one/").vertices.positions, initialHero.vertices.positions);
-    assert.equal(find("heroes/one/").parentMatrix[12], x);
+    assert.equal(find("deck/")!.vertices.positions, deck.vertices.positions);
+    assert.equal(find("heroes/one/")!.vertices.positions, initialHero.vertices.positions);
+    assert.equal(find("heroes/one/")!.parentMatrix[12], x);
     assert.equal(state._hydratedModelRecords.staticModels.size, 1);
   }
   state.models[0].x = 4;
   await hydrate();
-  const movedDeck = find("deck/");
+  const movedDeck = find("deck/")!;
   assert.notEqual(movedDeck.vertices.positions, deck.vertices.positions);
   assert.equal(movedDeck.vertices.positions[0], deck.vertices.positions[0] + 4);
   state.models[0].materialOverride = { color: "#112233" };
   await hydrate();
-  const recoloredDeck = find("deck/");
+  const recoloredDeck = find("deck/")!;
   assert.notEqual(recoloredDeck, movedDeck);
   assert.equal(recoloredDeck.color, "#112233");
   state._modelTextureVariantScope = { key: "different-texture-backend" };
@@ -1319,12 +1422,12 @@ test("instance-only hydration retains the static deck and bounds its cache to th
 });
 
 test("spawning and clearing waves preserve survivor wrappers and isolate failed stages", async () => {
-  const env=importedMeshRuntime({fetchRoutes:{"/actor.glb":{bytes:buildMinimalGLBBytes()},"/missing.glb":{status:500,body:"unavailable"}}});
+  const env=importedMeshRuntime({fetchRoutes:{"/actor.glb":{bytes:buildMinimalGLBBytes()},"/missing.glb":{ok:false,status:500,text:"unavailable"}}});
   runScript(freshFeatureBundleSource("scene3d-gltf"),env.context,"bootstrap-feature-scene3d-gltf.js");
   const api=env.context.__gosx_scene3d_api;
-  const state=api.createSceneState({scene:{models:[{id:"survivor",src:"/actor.glb",x:1}]}});
+  const state: HydratedState=api.createSceneState({scene:{models:[{id:"survivor",src:"/actor.glb",x:1}]}});
   const hydrate=()=>env.context.__meshTest.hydrate(state,null);
-  const models=values=>{state.models=values.map(env.context.__meshTest.normalize);};
+  const models=(values: ModelDeclaration[])=>{state.models=values.map(env.context.__meshTest.normalize);};
   await hydrate();
   const survivor=Array.from(state.objects.values())[0];
   const vertexTransforms=env.context.__meshTest.countVertexTransforms();
@@ -1354,12 +1457,12 @@ test("rigid actor pose and membership commands preserve survivors without full h
   const env = importedMeshRuntime({ fetchRoutes: { "/actor.glb": { bytes: buildMinimalGLBBytes() } } });
   runScript(freshFeatureBundleSource("scene3d-gltf"), env.context, "bootstrap-feature-scene3d-gltf.js");
   const api = env.context.__gosx_scene3d_api;
-  const state = api.createSceneState({ scene: { instancedGLBMeshes: [
+  const state: HydratedState = api.createSceneState({ scene: { instancedGLBMeshes: [
     { id: "swarm", src: "/actor.glb", instances: [{ id: "one", x: 2 }, { id: "two", x: -2 }] },
   ] } });
   await env.context.__meshTest.hydrate(state, null);
   const generation = state._modelHydrationGeneration;
-  const first = Array.from(state.objects.values()).find(o => o.id.startsWith("swarm/one/"));
+  const first = Array.from(state.objects.values()).find(o => o.id.startsWith("swarm/one/"))!;
   const vertices = first.vertices.positions;
   const matrices = env.context.__meshTest.countMatrices();
   for (let frame = 0; frame < 60; frame++) {
@@ -1372,12 +1475,12 @@ test("rigid actor pose and membership commands preserve survivors without full h
   }
   assert.equal(matrices(),120,"two actors build one matrix each per submitted pose");
   assert.ok(Math.abs(first.parentMatrix[12] - 5.9) < .00001);
-  const second = Array.from(state.objects.values()).find(o => o.id.startsWith("swarm/two/"));
+  const second = Array.from(state.objects.values()).find(o => o.id.startsWith("swarm/two/"))!;
   const membershipWork = env.context.__meshTest.countMembershipWork();
   await api.applySceneCommands(state, [{ kind: 11, data: { instancedGLBMeshes: [
     { id: "swarm", src: "/actor.glb", instances: [{ id: "one", x: 7 }, { id: "three", x: 3 }] },
   ] } }]);
-  const third = Array.from(state.objects.values()).find(o => o.id.startsWith("swarm/three/"));
+  const third = Array.from(state.objects.values()).find(o => o.id.startsWith("swarm/three/"))!;
   assert.equal(state._modelHydrationGeneration, generation, "rigid membership uses its incremental transaction");
   assert.equal(state.objects.get(first.id), first, "survivor wrapper identity must remain stable");
   assert.equal(first.parentMatrix[12], 7);
@@ -1405,7 +1508,7 @@ test("rigid imported material profiles skip deep comparison until a supported mu
   const env = importedMeshRuntime({ fetchRoutes: { "/actor.glb": { bytes: buildMinimalGLBBytes() } } });
   runScript(freshFeatureBundleSource("scene3d-gltf"), env.context, "bootstrap-feature-scene3d-gltf.js");
   const api = env.context.__gosx_scene3d_api;
-  const state = api.createSceneState({ scene: { instancedGLBMeshes: [
+  const state: HydratedState = api.createSceneState({ scene: { instancedGLBMeshes: [
     { id: "swarm", src: "/actor.glb", customUniforms: { pulse: [0.25, 0.75] }, instances: [{ id: "one" }] },
   ] } });
   await env.context.__meshTest.hydrate(state, null);
@@ -1425,7 +1528,7 @@ test("rigid imported material profiles skip deep comparison until a supported mu
   assert.ok(comparisons() > 0, "mutable wrappers retain the recursive invalidation contract");
 
   await api.applySceneCommands(state, [{ kind: 3, objectId: object.id, data: { color: "#123456" } }]);
-  const patched = state.objects.get(object.id);
+  const patched = state.objects.get(object.id)!;
   assert.notEqual(patched, object);
   assert.equal(patched._rigidMaterialProfileStable, false);
   assert.equal(env.context.__meshTest.materialProfile(patched).color, "#123456");
@@ -1436,14 +1539,14 @@ test("incremental additions retain the normalized nested batch snapshot across a
   runScript(freshFeatureBundleSource("scene3d-gltf"), env.context, "bootstrap-feature-scene3d-gltf.js");
   const api = env.context.__gosx_scene3d_api;
   const initial = { id: "swarm", src: "/actor.glb", customUniforms: { pulse: [0.25, 0.75] }, instances: [{ id: "one" }] };
-  const state = api.createSceneState({ scene: { instancedGLBMeshes: [initial] } });
+  const state: HydratedState = api.createSceneState({ scene: { instancedGLBMeshes: [initial] } });
   await env.context.__meshTest.hydrate(state, null);
   const next = { id: "swarm", src: "/actor.glb", customUniforms: { pulse: [0.25, 0.75] }, instances: [{ id: "one" }, { id: "two" }] };
   const pending = api.applySceneCommands(state, [{ kind: 11, data: { instancedGLBMeshes: [next] } }]);
   next.customUniforms.pulse[0] = 9;
   await pending;
-  const added = Array.from(state.objects.values()).find(o => o.id.startsWith("swarm/two/"));
-  assert.equal(added.customUniforms.pulse[0], 0.25,
+  const added = Array.from(state.objects.values()).find(o => o.id.startsWith("swarm/two/"))!;
+  assert.equal(added.customUniforms!.pulse[0], 0.25,
     "async staging must observe the once-normalized command snapshot, not later authored mutation");
 });
 
@@ -1451,12 +1554,12 @@ test("mixed ordinary and instanced membership snapshots do not alias later matri
   const env = importedMeshRuntime({ fetchRoutes: { "/actor.glb": { bytes: buildMinimalGLBBytes() } } });
   runScript(freshFeatureBundleSource("scene3d-gltf"), env.context, "bootstrap-feature-scene3d-gltf.js");
   const api = env.context.__gosx_scene3d_api;
-  const state = api.createSceneState({ scene: {
+  const state: HydratedState = api.createSceneState({ scene: {
     models: [{ id: "ordinary", src: "/actor.glb", x: 1 }],
     instancedGLBMeshes: [{ id: "effects", src: "/actor.glb", instances: [{ id: "one" }] }],
   } });
   await env.context.__meshTest.hydrate(state, null);
-  const ordinary = Array.from(state.objects.values()).find(object => object.id.startsWith("ordinary/"));
+  const ordinary = Array.from(state.objects.values()).find(object => object.id.startsWith("ordinary/"))!;
   state.models[0].x = 3;
   await api.applySceneCommands(state, [{ kind: 11, data: { instancedGLBMeshes: [
     { id: "effects", src: "/actor.glb", instances: [{ id: "one" }, { id: "two" }] },
@@ -1477,7 +1580,7 @@ test("indexed rigid survivors fall back when a pose becomes mirrored", async () 
     const env = importedMeshRuntime({ fetchRoutes: { "/actor.glb": { bytes: buildMinimalGLBBytes() } } });
     runScript(freshFeatureBundleSource("scene3d-gltf"), env.context, "bootstrap-feature-scene3d-gltf.js");
     const api = env.context.__gosx_scene3d_api;
-    const state = api.createSceneState({ scene: { instancedGLBMeshes: [
+    const state: HydratedState = api.createSceneState({ scene: { instancedGLBMeshes: [
       { id: "effects", src: "/actor.glb", instances: [{ id: "one", scaleX: 1 }] },
     ] } });
     await env.context.__meshTest.hydrate(state, null);
@@ -1487,7 +1590,7 @@ test("indexed rigid survivors fall back when a pose becomes mirrored", async () 
     const { api, state } = await makeState();
     const generation = state._modelHydrationGeneration;
     const prior = Array.from(state.objects.values())[0];
-    const instances = [{ id: "one", scaleX: -1 }];
+    const instances: InstanceDeclaration[] = [{ id: "one", scaleX: -1 }];
     if (countChanges) instances.push({ id: "two" });
     await api.applySceneCommands(state, [{ kind: 11, data: { instancedGLBMeshes: [
       { id: "effects", src: "/actor.glb", instances },
@@ -1504,7 +1607,7 @@ test("832 moving rigid wrappers retain constant-time material profile cache hits
   runScript(freshFeatureBundleSource("scene3d-gltf"), env.context, "bootstrap-feature-scene3d-gltf.js");
   const api = env.context.__gosx_scene3d_api;
   const instances = Array.from({ length: 832 }, (_, index) => ({ id: "slot-" + index, x: index / 100 }));
-  const state = api.createSceneState({ scene: { instancedGLBMeshes: [
+  const state: HydratedState = api.createSceneState({ scene: { instancedGLBMeshes: [
     { id: "effects", src: "/actor.glb", customUniforms: { pulse: [0.25, 0.75] }, instances },
   ] } });
   await env.context.__meshTest.hydrate(state, null);
@@ -1535,12 +1638,12 @@ test("832 moving rigid wrappers retain constant-time material profile cache hits
 test("rigid membership failures and stale additions preserve the complete committed generation", async () => {
   const env = importedMeshRuntime({ fetchRoutes: {
     "/actor.glb": { bytes: buildMinimalGLBBytes() },
-    "/missing.glb": { status: 500, body: "unavailable" },
+    "/missing.glb": { ok: false, status: 500, text: "unavailable" },
   } });
   runScript(freshFeatureBundleSource("scene3d-gltf"), env.context, "bootstrap-feature-scene3d-gltf.js");
   const api = env.context.__gosx_scene3d_api;
-  const batch = instances => ({ id: "swarm", src: "/actor.glb", instances });
-  const state = api.createSceneState({ scene: { instancedGLBMeshes: [batch([{ id: "one", x: 1 }])] } });
+  const batch = (instances: InstanceDeclaration[]) => ({ id: "swarm", src: "/actor.glb", instances });
+  const state: HydratedState = api.createSceneState({ scene: { instancedGLBMeshes: [batch([{ id: "one", x: 1 }])] } });
   await env.context.__meshTest.hydrate(state, null);
   env.context.__meshTest.failLoad("/missing.glb");
   const one = Array.from(state.objects.values())[0];
@@ -1584,17 +1687,17 @@ test("rigid membership churn retains one survivor and only live records", async 
   const env = importedMeshRuntime({ fetchRoutes: { "/actor.glb": { bytes: buildMinimalGLBBytes() } } });
   runScript(freshFeatureBundleSource("scene3d-gltf"), env.context, "bootstrap-feature-scene3d-gltf.js");
   const api = env.context.__gosx_scene3d_api;
-  const command = instances => [{ kind: 11, data: { instancedGLBMeshes: [
+  const command = (instances: InstanceDeclaration[]) => [{ kind: 11, data: { instancedGLBMeshes: [
     { id: "effects", src: "/actor.glb", instances },
   ] } }];
-  const state = api.createSceneState({ scene: { instancedGLBMeshes: [
+  const state: HydratedState = api.createSceneState({ scene: { instancedGLBMeshes: [
     { id: "effects", src: "/actor.glb", instances: [{ id: "anchor" }, { id: "slot-0" }] },
   ] } });
   await env.context.__meshTest.hydrate(state, null);
   const stages = env.context.__meshTest.countStages();
   const membershipWork = env.context.__meshTest.countMembershipWork();
   const generation = state._modelHydrationGeneration;
-  const anchor = Array.from(state.objects.values()).find(o => o.id.startsWith("effects/anchor/"));
+  const anchor = Array.from(state.objects.values()).find(o => o.id.startsWith("effects/anchor/"))!;
   const vertices = anchor.vertices;
   for (let wave = 1; wave <= 100; wave += 1) {
     await api.applySceneCommands(state, command([{ id: "anchor", x: wave / 10 }, { id: "slot-" + wave, x: wave }]));
@@ -1609,7 +1712,7 @@ test("rigid membership churn retains one survivor and only live records", async 
   assert.equal(stages(), 100, "each churn step stages only its one new member, never every survivor");
   const work = membershipWork();
   assert.ok(work.keys > 0);
-  assert.equal(work.keyIDs.some(id => id === "effects/anchor"), false,
+  assert.equal(work.keyIDs.some((id: string) => id === "effects/anchor"), false,
     "bounded churn generates hydration identity only for admitted members, not the survivor");
   assert.equal(anchor.vertices, vertices);
   assert.equal(anchor.parentMatrix[12], 10);
@@ -1619,13 +1722,13 @@ test("static membership changes fall back instead of leaving derived objects orp
   const env = importedMeshRuntime({ fetchRoutes: { "/actor.glb": { bytes: buildMinimalGLBBytes() } } });
   runScript(freshFeatureBundleSource("scene3d-gltf"), env.context, "bootstrap-feature-scene3d-gltf.js");
   const api = env.context.__gosx_scene3d_api;
-  const state = api.createSceneState({ scene: {
+  const state: HydratedState = api.createSceneState({ scene: {
     models: [{ id: "deck", src: "/actor.glb", static: true }],
     instancedGLBMeshes: [{ id: "effects", src: "/actor.glb", instances: [{ id: "one" }] }],
   } });
   await env.context.__meshTest.hydrate(state, null);
   const generation = state._modelHydrationGeneration;
-  const deck = Array.from(state.objects.values()).find(o => o.id.startsWith("deck/"));
+  const deck = Array.from(state.objects.values()).find(o => o.id.startsWith("deck/"))!;
   state.models = [];
   await api.applySceneCommands(state, [{ kind: 11, data: { instancedGLBMeshes: [
     { id: "effects", src: "/actor.glb", instances: [{ id: "one" }, { id: "two" }] },
@@ -1640,20 +1743,20 @@ test("a logical pool slot can transfer families while an unrelated sibling keeps
   const env = importedMeshRuntime({ fetchRoutes: { "/actor.glb": { bytes: buildMinimalGLBBytes() } } });
   runScript(freshFeatureBundleSource("scene3d-gltf"), env.context, "bootstrap-feature-scene3d-gltf.js");
   const api = env.context.__gosx_scene3d_api;
-  const family = (id, instances) => ({ id, src: "/actor.glb", instances });
-  const state = api.createSceneState({ scene: { instancedGLBMeshes: [
+  const family = (id: string, instances: InstanceDeclaration[]) => ({ id, src: "/actor.glb", instances });
+  const state: HydratedState = api.createSceneState({ scene: { instancedGLBMeshes: [
     family("shell", [{ id: "sibling" }, { id: "death-slot-7", x: 1 }]),
     family("metal", [{ id: "steady", x: 2 }]),
   ] } });
   await env.context.__meshTest.hydrate(state, null);
   const generation = state._modelHydrationGeneration;
-  const sibling = Array.from(state.objects.values()).find(o => o.id.startsWith("shell/sibling/"));
-  const oldSlot = Array.from(state.objects.values()).find(o => o.id.startsWith("shell/death-slot-7/"));
+  const sibling = Array.from(state.objects.values()).find(o => o.id.startsWith("shell/sibling/"))!;
+  const oldSlot = Array.from(state.objects.values()).find(o => o.id.startsWith("shell/death-slot-7/"))!;
   await api.applySceneCommands(state, [{ kind: 11, data: { instancedGLBMeshes: [
     family("shell", [{ id: "sibling", x: 4 }]),
     family("metal", [{ id: "steady", x: 2 }, { id: "death-slot-7", x: 8 }]),
   ] } }]);
-  const newSlot = Array.from(state.objects.values()).find(o => o.id.startsWith("metal/death-slot-7/"));
+  const newSlot = Array.from(state.objects.values()).find(o => o.id.startsWith("metal/death-slot-7/"))!;
   assert.equal(state._modelHydrationGeneration, generation);
   assert.equal(state.objects.get(sibling.id), sibling);
   assert.equal(sibling.parentMatrix[12], 4);
@@ -1668,14 +1771,14 @@ test("shared hydration templates keep per-actor IDs and observe nested overrides
   runScript(freshFeatureBundleSource("scene3d-gltf"),env.context,"bootstrap-feature-scene3d-gltf.js");
   const api=env.context.__gosx_scene3d_api;
   const batch={id:"swarm",src:"/actor.glb",specularColor:[1,.8,.6],instances:[{id:"a",x:1},{id:"b",x:2}]};
-  const state=api.createSceneState({scene:{instancedGLBMeshes:[batch]}});
+  const state: HydratedState=api.createSceneState({scene:{instancedGLBMeshes:[batch]}});
   await env.context.__meshTest.hydrate(state,null);
   const initial=state._modelHydrationGeneration;
   batch.instances.reverse();batch.instances[0].x=5;
   await api.applySceneCommands(state,[{kind:11,data:{instancedGLBMeshes:[batch]}}]);
   assert.equal(state._modelHydrationGeneration,initial,"reordering identical declarations preserves identity");
   assert.equal(state._hydratedModelRecords.rigidInstances.size,2);
-  const actorB=Array.from(state.objects.values()).find(o=>o.id.startsWith('swarm/b/'));
+  const actorB=Array.from(state.objects.values()).find(o=>o.id.startsWith('swarm/b/'))!;
   assert.equal(actorB.parentMatrix[12],5);
   batch.specularColor[1]=.25;
   await api.applySceneCommands(state,[{kind:11,data:{instancedGLBMeshes:[batch]}}]);
@@ -1704,7 +1807,7 @@ test("embedded GLB images share one URL across material slots and refresh on re-
   const api=env.context.__gosx_scene3d_gltf_api;
   const first=api.extractForTest(gltf,bytes.buffer);
   assert.equal(first.objects.length,3);assert.equal(allocations,1);
-  assert.equal(new Set(first.objects.map(o=>o.material.texture)).size,1);
+  assert.equal(new Set(first.objects.map((o: { material: { texture: string } })=>o.material.texture)).size,1);
   assert.equal(first.objects[0].material.texture,first.objects[0].material.normalMap);
   const second=api.extractForTest(gltf,bytes.buffer);
   assert.equal(allocations,2,"new extraction owns new image bytes");
@@ -1717,17 +1820,17 @@ test("committed actor poses advance through held, rejected and superseded asset 
   for (const outcome of ["committed", "failed", "stale"]) await t.test(mode + "/" + outcome, async () => {
     const env = importedMeshRuntime({ fetchRoutes: {
       "/actor.glb": { bytes: buildMinimalGLBBytes() },
-      "/slow.glb": outcome === "failed" ? { status: 500, body: "unavailable" } : { bytes: buildMinimalGLBBytes() },
+      "/slow.glb": outcome === "failed" ? { ok: false, status: 500, text: "unavailable" } : { bytes: buildMinimalGLBBytes() },
     } });
     runScript(freshFeatureBundleSource("scene3d-gltf"), env.context, "bootstrap-feature-scene3d-gltf.js");
     const bridgeSource = freshFeatureBundleSource("scene3d-command");
     runScript(bridgeSource, env.context, "command-runtime.ts");
     const api = env.context.__gosx_scene3d_api;
     const bridge = env.context.__gosx_scene3d_command_bridge;
-    const batch = x => ({ id: "heroes", src: "/actor.glb", instances: [{ id: "hero", x }] });
-    const state = api.createSceneState({ scene: { instancedGLBMeshes: [batch(1)] } });
+    const batch = (x: number) => ({ id: "heroes", src: "/actor.glb", instances: [{ id: "hero", x }] });
+    const state: HydratedState = api.createSceneState({ scene: { instancedGLBMeshes: [batch(1)] } });
     await env.context.__meshTest.hydrate(state, null);
-    const hero = Array.from(state.objects.values()).find(o => o.id.startsWith("heroes/hero/"));
+    const hero = Array.from(state.objects.values()).find(o => o.id.startsWith("heroes/hero/"))!;
     if (outcome === "failed") env.context.__meshTest.failLoad("/slow.glb");
     const release = env.context.__meshTest.holdLoad("/slow.glb");
     t.after(release);
@@ -1737,7 +1840,7 @@ test("committed actor poses advance through held, rejected and superseded asset 
     const loading = api.applySceneCommands(state, commands);
     assert.ok(state._modelHydrationPromise, "fixture must hold an actual hydration transaction");
     const handle = {};
-    const pose = x => bridge.applyMountedPoseFrame(state, [{ id: "heroes", instances: [{
+    const pose = (x: number) => bridge.applyMountedPoseFrame(state, [{ id: "heroes", instances: [{
       id: "hero", x, y: 0, z: 0, rotationX: 0, rotationY: 0, rotationZ: 0,
       scaleX: 1, scaleY: 1, scaleZ: 1, animation: "", animationTime: 0, animationLoop: false,
     }] }], env.context.__meshTest.updatePoses, () => {}, handle);
@@ -1778,29 +1881,29 @@ test("committed actor poses advance through held, rejected and superseded asset 
 
 test("object state patches keep normalized vertex buffers and clear old interaction defaults", async () => {
   const env=importedMeshRuntime(),api=env.context.__gosx_scene3d_api;
-  const state=api.createSceneState({scene:{objects:[{id:"tile",kind:"mesh",interactive:true,label:"Play",interactiveOrder:7,pickable:true,selected:true,visible:false,
+  const state: HydratedState=api.createSceneState({scene:{objects:[{id:"tile",kind:"mesh",interactive:true,label:"Play",interactiveOrder:7,pickable:true,selected:true,visible:false,
    vertices:{positions:[0,0,0,1,0,0,0,1,0],immutable:true,revision:1}}]}});
-  const previous=state.objects.get("tile"),vertices=previous.vertices;
+  const previous=state.objects.get("tile")!,vertices=previous.vertices;
   await api.applySceneCommands(state,[{kind:2,objectId:"tile",data:{x:0,y:0,z:0,rotationX:0,rotationY:0,rotationZ:0,scaleX:1,scaleY:1,scaleZ:1,parentMatrix:null,
    interactive:false,label:"",interactiveOrder:0,pickable:false,visible:true,selected:false}}]);
-  const next=state.objects.get("tile");assert.equal(next.vertices,vertices,"turn changes must not normalize/re-upload unchanged geometry");
+  const next=state.objects.get("tile")!;assert.equal(next.vertices,vertices,"turn changes must not normalize/re-upload unchanged geometry");
   assert.equal(next.interactive,false);assert.equal(next.label,"");assert.equal(next.interactiveOrder,0);assert.equal(next.pickable,false);assert.equal(next.visible,true);assert.equal(next.selected,false);
 });
 
 
 test("geometry caches survive state patches and still invalidate changed transforms", async () => {
   const env=importedMeshRuntime(),api=env.context.__gosx_scene3d_api;
-  const state=api.createSceneState({scene:{objects:[{id:"cached-tile",kind:"mesh",x:2,wireframe:false,
+  const state: HydratedState=api.createSceneState({scene:{objects:[{id:"cached-tile",kind:"mesh",x:2,wireframe:false,
    customVertex:"void main() { gl_Position = vec4(a_position, 1.0); }",customFragment:"void main() { gl_FragColor = vec4(1.0); }",
    vertices:{positions:[0,0,0,1,0,0,0,1,0],immutable:true,revision:1}}]}});
   const counts=env.context.__meshTest.countFallbackAttributeHelpers();
-  const first=buildWorldBakedBundle(env,[state.objects.get("cached-tile")]);const before=counts().worldNormalInto;
+  const first=buildWorldBakedBundle(env,[state.objects.get("cached-tile")!]);const before=counts().worldNormalInto;
   await api.applySceneCommands(state,[{kind:2,objectId:"cached-tile",data:{label:"Next turn",interactive:true}}]);
-  const second=buildWorldBakedBundle(env,[state.objects.get("cached-tile")]);
+  const second=buildWorldBakedBundle(env,[state.objects.get("cached-tile")!]);
   assert.equal(counts().worldNormalInto,before,"unchanged triangles stay warm across interaction patches");
   assert.deepEqual(Array.from(second.worldMeshPositions),Array.from(first.worldMeshPositions));
   await api.applySceneCommands(state,[{kind:2,objectId:"cached-tile",data:{x:3}}]);
-  const moved=buildWorldBakedBundle(env,[state.objects.get("cached-tile")]);
+  const moved=buildWorldBakedBundle(env,[state.objects.get("cached-tile")!]);
   assert.equal(counts().worldNormalInto,before+3,"changed transform re-bakes the triangle");
   assert.notDeepEqual(Array.from(moved.worldMeshPositions),Array.from(first.worldMeshPositions));
 });
@@ -1809,18 +1912,18 @@ test("geometry caches survive state patches and still invalidate changed transfo
 test("resource-only rigid preparation creates no scene members and first visible hydration reuses streams", async () => {
  const env=importedMeshRuntime({fetchRoutes:{"/prepared.glb":{bytes:buildMinimalGLBBytes()}}});
  runScript(freshFeatureBundleSource("scene3d-gltf"),env.context,"gltf.js");
- const api=env.context.__gosx_scene3d_api, state=api.createSceneState({scene:{models:[]}});
+ const api=env.context.__gosx_scene3d_api, state: HydratedState=api.createSceneState({scene:{models:[]}});
  const initialMembers=[...state.objects.entries()];
  const asset=await env.context.__gosx_scene3d_preload_model("/prepared.glb");
  const transforms=env.context.__meshTest.countVertexTransforms();
  const copies=env.context.__meshTest.countVertexCopies();
- asset.objects.forEach(raw=>env.context.__gosx_scene3d_api.modelGeometry.prepare(raw));
+ asset.objects.forEach((raw: object)=>env.context.__gosx_scene3d_api.modelGeometry.prepare(raw));
  const prepared=env.context.__meshTest.rigidGeometry(asset.objects[0]);
  assert.ok(prepared && prepared.immutable && prepared._rigidPool);
  assert.deepEqual([...state.objects.entries()],initialMembers,"no scene nodes or drawable membership added");
  const warmTransforms=transforms(),warmCopies=copies();
  assert.ok(warmTransforms>0,"actually prepares CPU streams");
- asset.objects.forEach(raw=>env.context.__gosx_scene3d_api.modelGeometry.prepare(raw));
+ asset.objects.forEach((raw: object)=>env.context.__gosx_scene3d_api.modelGeometry.prepare(raw));
  assert.equal(transforms(),warmTransforms,"repeated preparation does no geometry work");
  state.models=[env.context.__meshTest.normalize({id:"first-visible",src:"/prepared.glb",x:7},0)];
  await env.context.__meshTest.hydrate(state,null);
@@ -1838,12 +1941,12 @@ test("rigid cohort reuses stationary bounds and detects in-place movement", () =
   const h = earlyRigidFixture(true, [0,1]);
   const first = h.build().meshObjects[0];
   const same = h.build().meshObjects[0];
-  assert.equal(same.instanceBounds[0],first.instanceBounds[0]);
-  const min = first.instanceBounds[0].minX;
+  assert.equal(same.instanceBounds![0],first.instanceBounds![0]);
+  const min = first.instanceBounds![0].minX;
   h.objects[0].parentMatrix[12] = .25;
   const moved = h.build().meshObjects[0];
-  assert.equal(moved.instanceBounds[0].minX,min+.25);
-  assert.equal(first.instanceBounds[0].minX,min);
+  assert.equal(moved.instanceBounds![0].minX,min+.25);
+  assert.equal(first.instanceBounds![0].minX,min);
   h.objects[0].viewCulled=true;
   assert.equal(h.build().meshObjects[0].instanceCount,1);
   h.renderer.dispose();

@@ -7,7 +7,7 @@ const { createBoardWebGPUHarness } = require("./runtime-test-harness.ts");
 test("ocean normalization applies defaults, clamps values, wraps direction, and validates bathymetry", async () => {
   const h = await createBoardWebGPUHarness({ fresh: true });
   const api = h.env.context.__gosx_scene3d_api;
-  const plain = value => JSON.parse(JSON.stringify(value));
+  const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
   assert.equal(api.normalizeSceneOcean(null), null);
   assert.equal(api.normalizeSceneOcean("ocean"), null);
   assert.deepEqual(plain(api.normalizeSceneOcean({})), {

@@ -6,10 +6,30 @@ const childProcess = require("node:child_process");
 
 const clientJS = __dirname;
 const repoRoot = path.resolve(clientJS, "..", "..");
-const manifest = JSON.parse(fs.readFileSync(path.join(clientJS, "bootstrap-src", "chunks.json"), "utf8"));
-const architecture = JSON.parse(fs.readFileSync(path.join(clientJS, "testdata", "scene3d-renderer-architecture.json"), "utf8"));
+const manifest: ChunkManifest = JSON.parse(fs.readFileSync(path.join(clientJS, "bootstrap-src", "chunks.json"), "utf8"));
+const architecture: RendererArchitecture = JSON.parse(fs.readFileSync(path.join(clientJS, "testdata", "scene3d-renderer-architecture.json"), "utf8"));
 
-function backendContract(backend: any, contract: any = architecture) {
+interface ChunkManifest { chunks: Array<{ name: string; sources: string[] }>; }
+interface SourceSet { chunk?: string; sources: string[]; chunkSources?: string[]; chunkSourceRoles?: Record<string, string>; maxLines?: number; maxFileLines?: number; }
+interface RendererReference { file: string; source: string; count: number; }
+type ModuleSources = Record<string, { chunk: string; sources: string[] }>;
+interface RendererContract {
+  sourceSets?: Record<string, SourceSet>; governedModules?: ModuleSources; rendererLeaves?: ModuleSources;
+  extraProtectedSources?: string[]; directRendererReferenceSources?: string[]; intentionalDirectRendererReferences?: RendererReference[];
+}
+// The parts of testdata/scene3d-renderer-architecture.json that code reads.
+interface RendererArchitecture extends RendererContract {
+  sourceSets: Record<string, Required<SourceSet>>; files: Record<string, number>;
+  governanceBudgetRevision: { revisedGovernanceLineBudget: number; actualGovernanceLinesAtReview: number };
+  rendererSets: Record<string, { chunks: string[]; raw: number; gzip: number; brotli: number }>;
+  rendererABI: { required: string[]; optional: string[]; experimental: string[]; implementations: Record<string, string[]> };
+}
+interface SourceFileOptions { validateFiles?: boolean; }
+interface RendererSourceOptions extends SourceFileOptions { root?: string; contract?: RendererContract; manifest?: ChunkManifest; availableSources?: string[]; }
+interface RendererTextOptions extends RendererSourceOptions { leaves?: string[]; readSource?: (source: string) => string; }
+interface ReferenceScanOptions { contract?: RendererContract; sourceNames?: string[]; ignoreFiles?: string[]; }
+
+function backendContract(backend: string, contract: RendererContract = architecture): SourceSet {
   if (backend !== "webgl" && backend !== "webgpu") {
     throw new Error(`unknown Scene3D renderer backend ${JSON.stringify(backend)}`);
   }
@@ -20,23 +40,23 @@ function backendContract(backend: any, contract: any = architecture) {
   return entry;
 }
 
-function sameList(actual, expected) {
+function sameList(actual: string[], expected: string[]) {
   return actual.length === expected.length && actual.every((value, index) => value === expected[index]);
 }
 
-function isRendererSource(backend, source) {
+function isRendererSource(backend: string, source: string) {
   const runtime = new RegExp(`^\\.\\./runtime/scene3d/${backend}(?:-[a-z0-9-]+)?\\.ts$`);
   if (runtime.test(source)) return true;
   if (backend === "webgpu" && source === "../runtime/scene3d/pipeline-recovery.ts") return true;
   return backend === "webgpu" && /^bootstrap-src\/16a\d+-scene-webgpu-[a-z0-9-]+\.ts$/.test(source);
 }
 
-function isGovernedModuleSource(source) {
+function isGovernedModuleSource(source: string) {
   const mods = architecture && architecture.governedModules ? Object.values(architecture.governedModules) : [];
   return mods.some((mod) => mod && Array.isArray(mod.sources) && mod.sources.includes(source));
 }
 
-function isPotentialRendererExtractionSource(backend, source) {
+function isPotentialRendererExtractionSource(backend: string, source: string) {
   if (!/\.ts$/.test(source)) return false;
   const name = path.posix.basename(source);
   if (isRendererSource(backend, source)) return true;
@@ -48,7 +68,7 @@ function isPotentialRendererExtractionSource(backend, source) {
   return false;
 }
 
-function discoverRendererSources(backend, root = clientJS) {
+function discoverRendererSources(backend: string, root = clientJS) {
   backendContract(backend);
   const runtimeDir = path.resolve(root, "..", "runtime", "scene3d");
   const runtime = fs.readdirSync(runtimeDir).map((name) => `../runtime/scene3d/${name}`);
@@ -62,7 +82,7 @@ function discoverRendererSources(backend, root = clientJS) {
   return runtime.concat(supplemental).filter((source) => isRendererSource(backend, source)).sort();
 }
 
-function rendererSourcesInChunk(backend, sources) {
+function rendererSourcesInChunk(backend: string, sources: string[]) {
   const selected = [];
   for (const source of sources) {
     if (isRendererSource(backend, source)) {
@@ -76,7 +96,7 @@ function rendererSourcesInChunk(backend, sources) {
   return selected;
 }
 
-function rendererBackendSources(backend: any, options: any = {}) {
+function rendererBackendSources(backend: string, options: RendererSourceOptions = {}) {
   const contract = options.contract || architecture;
   const entry = backendContract(backend, contract);
   protectedRendererReferenceSources(contract);
@@ -103,8 +123,8 @@ function rendererBackendSources(backend: any, options: any = {}) {
   }
 
   const available = options.availableSources || discoverRendererSources(backend, options.root || clientJS);
-  const leaves = new Set();
-  for (const [key, leaf] of Object.entries(contract.rendererLeaves || {}) as [string, any][]) {
+  const leaves = new Set<string>();
+  for (const [key, leaf] of Object.entries(contract.rendererLeaves || {})) {
     if (!key.startsWith(backend + "-")) continue;
     const matches = sourceManifest.chunks.filter(chunk => chunk.name === leaf.chunk);
     if (matches.length !== 1 || !sameList(matches[0].sources, leaf.sources)) {
@@ -120,27 +140,27 @@ function rendererBackendSources(backend: any, options: any = {}) {
   return actual.slice();
 }
 
-function allProtectedSourcePaths(contract: any = architecture) {
+function allProtectedSourcePaths(contract: RendererContract = architecture) {
   const sources = [];
-  for (const sourceSet of Object.values(contract.sourceSets || {}) as any[]) {
+  for (const sourceSet of Object.values(contract.sourceSets || {})) {
     for (const source of sourceSet.sources || []) sources.push(source);
   }
   for (const source of contract.extraProtectedSources || []) sources.push(source);
   return sources;
 }
 
-function validateProtectedSourceFiles(contract: any = architecture, root: any = clientJS, options: any = {}) {
+function validateProtectedSourceFiles(contract: RendererContract = architecture, root = clientJS, options: SourceFileOptions = {}) {
   validateGovernedSourceFiles(allProtectedSourcePaths(contract), root, options);
 }
 
-function validateGovernedSourceFiles(sources, root = clientJS, options = {}) {
+function validateGovernedSourceFiles(sources: string[], root = clientJS, options: SourceFileOptions = {}) {
   if (options.validateFiles === false) return;
   const roots = [
     path.resolve(root, "..", "runtime", "scene3d"),
     path.resolve(root, "bootstrap-src"),
   ];
-  const realPaths = new Map();
-  const fileIDs = new Map();
+  const realPaths = new Map<string, string>();
+  const fileIDs = new Map<string, string>();
   for (const source of sources) {
     if (typeof source !== "string" || source.length === 0 || source.includes("\\") || path.posix.isAbsolute(source) || path.posix.normalize(source) !== source) {
       throw new Error(`Scene3D renderer source path ${JSON.stringify(source)} is malformed`);
@@ -167,7 +187,7 @@ function validateGovernedSourceFiles(sources, root = clientJS, options = {}) {
   }
 }
 
-function validateNoSymlinkPathComponents(source, filename, root, roots) {
+function validateNoSymlinkPathComponents(source: string, filename: string, root: string, roots: string[]) {
   const base = roots.find((allowed) => filename === allowed || filename.startsWith(allowed + path.sep));
   if (!base) return;
   const rel = path.relative(base, filename);
@@ -182,7 +202,7 @@ function validateNoSymlinkPathComponents(source, filename, root, roots) {
   }
 }
 
-function validateChunkSourceRoles(backend, chunkSources, entry, root = clientJS, options = {}) {
+function validateChunkSourceRoles(backend: string, chunkSources: string[], entry: SourceSet, root = clientJS, options: SourceFileOptions = {}) {
   const roles = entry.chunkSourceRoles || {};
   const roleKeys = Object.keys(roles).sort();
   const rosterKeys = chunkSources.slice().sort();
@@ -196,7 +216,7 @@ function validateChunkSourceRoles(backend, chunkSources, entry, root = clientJS,
     if (!authorities.has(role)) {
       throw new Error(`${entry.chunk} source ${source} has unknown governed role ${JSON.stringify(role)}`);
     }
-    if (!authorities.get(role).has(source)) {
+    if (!authorities.get(role)!.has(source)) {
       throw new Error(`${entry.chunk} source ${source} has role ${role}, but that role is not authorized for this path`);
     }
     if (governed.has(source)) {
@@ -213,8 +233,8 @@ function validateChunkSourceRoles(backend, chunkSources, entry, root = clientJS,
   validateGovernedSourceFiles(chunkSources, root, options);
 }
 
-function chunkRoleAuthorities(backend, entry) {
-  const exact = {
+function chunkRoleAuthorities(backend: string, entry: SourceSet) {
+  const exact: Record<string, Record<string, string[]>> = {
     webgl: {
       "chunk-wrapper": [
         "bootstrap-src/26j-feature-scene3d-webgl-prefix.ts",
@@ -246,7 +266,7 @@ function chunkRoleAuthorities(backend, entry) {
   return roles;
 }
 
-function isRendererOwnedChunkSource(backend, source) {
+function isRendererOwnedChunkSource(backend: string, source: string) {
   if (isRendererSource(backend, source)) return true;
   const name = path.posix.basename(source);
   if (source.startsWith("../runtime/scene3d/")) {
@@ -257,31 +277,31 @@ function isRendererOwnedChunkSource(backend, source) {
   }
   return false;
 }
-function orderedSceneSources(core, leaves) {
-  const selected = new Set<string>(core);
+function orderedSceneSources(core: string[], leaves: string[]) {
+  const selected = new Set(core);
   for (const key of leaves) {
     const chunk = manifest.chunks.find(entry => entry.name === "bootstrap-feature-scene3d-" + key + ".js");
-    for (const source of chunk.sources) selected.add(source);
+    for (const source of chunk!.sources) selected.add(source);
   }
-  const inline = manifest.chunks.find(chunk => chunk.name === "bootstrap.js").sources;
+  const inline = manifest.chunks.find(chunk => chunk.name === "bootstrap.js")!.sources;
   // Passes that load on demand on every page follow the renderer.
   return [...inline.filter(path => selected.has(path)), ...[...selected].filter(path => !inline.includes(path) && path.startsWith("../runtime/"))];
 }
 
-function readSceneRendererBackendSrc(backend, options = {}) {
+function readSceneRendererBackendSrc(backend: string, options: RendererTextOptions = {}) {
   const root = options.root || clientJS;
-  const readSource = options.readSource || ((source) => fs.readFileSync(path.join(root, source), "utf8"));
+  const readSource = options.readSource || ((source: string) => fs.readFileSync(path.join(root, source), "utf8"));
   const governed = rendererBackendSources(backend, options);
-  const asked = (options as { leaves?: string[] }).leaves;
+  const asked = options.leaves;
   // The post chain and the ocean load beside a renderer and are part of it.
   const leaves = [...(options.root || options.contract ? [] : backend === "webgpu" ? ["webgpu-post", "webgpu-ocean"] : ["webgl-ocean"]), ...(asked || [])];
   const sources = leaves.length ? orderedSceneSources(governed, leaves) : governed;
   // The shadow atlas chunk loads beside a renderer and is part of it.
-  const planner = (options as any).root || (options as any).contract ? [] : ["bootstrap-src/15a2-scene-shadow-atlas-plan.ts", "../runtime/scene3d/shadow-atlas-gl.ts", "../runtime/scene3d/volumetric-fog-gl.ts", "../runtime/scene3d/shadow-authored-gl.ts", "../runtime/scene3d/terrain-shadow.ts"];
+  const planner = options.root || options.contract ? [] : ["bootstrap-src/15a2-scene-shadow-atlas-plan.ts", "../runtime/scene3d/shadow-atlas-gl.ts", "../runtime/scene3d/volumetric-fog-gl.ts", "../runtime/scene3d/shadow-authored-gl.ts", "../runtime/scene3d/terrain-shadow.ts"];
   // The pure helpers both renderers call close the backend shim of each chunk.
   // The rest of the shim stays out, so that a test can stub the data textures.
   let helpers = "";
-  const given = options as { root?: string; contract?: unknown };
+  const given = options;
   if (!given.root && !given.contract) {
     const shim = String(readSource("bootstrap-src/16c3-scene-data-texture-shims.ts"));
     helpers = "\n" + shim.slice(shim.indexOf("// Pure helpers of both renderers"));
@@ -290,18 +310,19 @@ function readSceneRendererBackendSrc(backend, options = {}) {
   return eraseTypeScriptAnnotations(source);
 }
 
-function eraseTypeScriptAnnotations(source) {
+function eraseTypeScriptAnnotations(source: string) {
   // Source-inspection tests also execute this joined text in a JavaScript VM.
   // Erase TypeScript annotations while retaining offsets, comments, and lines.
   const ts = require("../runtime/node_modules/typescript");
   const tree = ts.createSourceFile("renderer.ts", source, ts.ScriptTarget.Latest, true);
   const chars = source.split("");
-  function erase(start, end) {
+  function erase(start: number, end: number) {
     for (let i = start; i < end; i++) {
       if (chars[i] !== "\n" && chars[i] !== "\r") chars[i] = " ";
     }
   }
-  function visit(node) {
+  type SyntaxNode = import("../runtime/node_modules/typescript").Node;
+  function visit(node: SyntaxNode & { type?: SyntaxNode; body?: SyntaxNode }) {
     if (ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node)) {
       erase(node.getStart(tree), node.end);
       return;
@@ -330,7 +351,7 @@ function eraseTypeScriptAnnotations(source) {
   return chars.join("");
 }
 
-function directRendererReadFindings(source, filename) {
+function directRendererReadFindings(source: string, filename: string) {
   const findings = [];
   const patterns = [
     /\b(?:read|load)[A-Za-z0-9_$]*\s*\(\s*["'](?:[^"']*\/)?web(?:gl|gpu)\.ts["']/g,
@@ -344,8 +365,8 @@ function directRendererReadFindings(source, filename) {
   return findings;
 }
 
-function walkedFiles(root: any): any {
-  const files = [];
+function walkedFiles(root: string): string[] {
+  const files: string[] = [];
   for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
     if (entry.name === ".git" || entry.name === "node_modules" || entry.name === "vendor") continue;
     const filename = path.join(root, entry.name);
@@ -366,8 +387,8 @@ function scanDirectRendererReads(root = clientJS) {
   return findings;
 }
 
-function protectedRendererReferenceSources(contract: any = architecture) {
-  const names = new Set();
+function protectedRendererReferenceSources(contract: RendererContract = architecture) {
+  const names = new Set<string>();
   for (const sourceSet of Object.values(contract.sourceSets || {})) {
     for (const source of sourceSet.sources || []) names.add(path.posix.basename(source));
   }
@@ -383,7 +404,7 @@ function protectedRendererReferenceSources(contract: any = architecture) {
   return [...names].sort();
 }
 
-function gitInventoryFiles(root) {
+function gitInventoryFiles(root: string) {
   try {
     const output = childProcess.execFileSync("git", ["-C", root, "ls-files", "--cached", "--others", "--exclude-standard", "-z"], {
       encoding: "utf8",
@@ -403,20 +424,20 @@ function generatedBootstrapArtifactPaths(sourceManifest = manifest) {
   for (const chunk of sourceManifest.chunks || []) {
     if (chunk && typeof chunk.name === "string" && chunk.name.startsWith("bootstrap")) names.add(chunk.name); // none is committed; a stray built copy is still generated output
   }
-  const generated = new Set();
+  const generated = new Set<string>();
   for (const name of names) {
     for (const suffix of ["", ".map", ".gz", ".br"]) generated.add(`client/js/${name}${suffix}`);
   }
   return generated;
 }
 
-function isGeneratedInventoryPath(rel) {
+function isGeneratedInventoryPath(rel: string) {
   if (rel.startsWith("build/") || rel.startsWith("dist/") || rel.startsWith("tmp/")) return true;
   if (generatedBootstrapArtifactPaths().has(rel)) return true;
   return false;
 }
 
-function isTextInventoryFile(root, filename) {
+function isTextInventoryFile(root: string, filename: string) {
   const rel = path.relative(root, filename).split(path.sep).join("/");
   if (isGeneratedInventoryPath(rel)) return false;
   let stat;
@@ -431,7 +452,7 @@ function isTextInventoryFile(root, filename) {
   return true;
 }
 
-function validateDirectRendererReferenceRegistry(contract = architecture) {
+function validateDirectRendererReferenceRegistry(contract: RendererContract = architecture) {
   const protectedNames = new Set(protectedRendererReferenceSources(contract));
   const seen = new Set();
   for (const entry of contract.intentionalDirectRendererReferences || []) {
@@ -448,7 +469,7 @@ function validateDirectRendererReferenceRegistry(contract = architecture) {
   }
 }
 
-function rendererReferenceCounts(root = repoRoot, options = {}) {
+function rendererReferenceCounts(root = repoRoot, options: ReferenceScanOptions = {}) {
   const contract = options.contract || architecture;
   const sourceNames = options.sourceNames || protectedRendererReferenceSources(contract);
   const ignoreFiles = new Set([
@@ -461,7 +482,7 @@ function rendererReferenceCounts(root = repoRoot, options = {}) {
     "internal/scene3drenderersource/source.go",
     ...(options.ignoreFiles || []),
   ]);
-  const counts = new Map();
+  const counts = new Map<string, RendererReference>();
   for (const filename of gitInventoryFiles(root)) {
     const rel = path.relative(root, filename).split(path.sep).join("/");
     if (ignoreFiles.has(rel)) continue;
@@ -477,7 +498,7 @@ function rendererReferenceCounts(root = repoRoot, options = {}) {
   ));
 }
 
-function directRendererReferenceRegistryFindings(root = repoRoot, options = {}) {
+function directRendererReferenceRegistryFindings(root = repoRoot, options: ReferenceScanOptions = {}) {
   const contract = options.contract || architecture;
   validateDirectRendererReferenceRegistry(contract);
   const allowed = new Map((contract.intentionalDirectRendererReferences || []).map((entry) => [
@@ -486,7 +507,7 @@ function directRendererReferenceRegistryFindings(root = repoRoot, options = {}) 
   ]));
   const actual = rendererReferenceCounts(root, options);
   const seen = new Set();
-  const findings = [];
+  const findings: Array<RendererReference & { expected?: number; reason: string }> = [];
   for (const entry of actual) {
     const key = `${entry.file}\0${entry.source}`;
     seen.add(key);
@@ -505,7 +526,7 @@ function directRendererReferenceRegistryFindings(root = repoRoot, options = {}) 
   return findings;
 }
 
-module.exports = {
+const shared = module.exports = {
   orderedSceneSources,
   architecture,
   directRendererReadFindings,
@@ -518,3 +539,10 @@ module.exports = {
   generatedBootstrapArtifactPaths,
   scanDirectRendererReads,
 };
+export type Exports = typeof shared;
+declare module "./scene3d-renderer-source-set.ts" { // the same names, for ES modules that import them
+  export const architecture: Exports["architecture"], directRendererReadFindings: Exports["directRendererReadFindings"], directRendererReferenceRegistryFindings: Exports["directRendererReferenceRegistryFindings"],
+    eraseTypeScriptAnnotations: Exports["eraseTypeScriptAnnotations"], generatedBootstrapArtifactPaths: Exports["generatedBootstrapArtifactPaths"], orderedSceneSources: Exports["orderedSceneSources"],
+    readSceneRendererBackendSrc: Exports["readSceneRendererBackendSrc"], rendererBackendSources: Exports["rendererBackendSources"], rendererReferenceCounts: Exports["rendererReferenceCounts"],
+    rendererSourcesInChunk: Exports["rendererSourcesInChunk"], scanDirectRendererReads: Exports["scanDirectRendererReads"];
+}

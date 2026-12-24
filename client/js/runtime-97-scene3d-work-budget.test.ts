@@ -6,7 +6,10 @@ const path = require("node:path");
 const { measureAll, uploadBytes } = require("./scene3d-work-measure.ts");
 const budgetPath = path.join(__dirname, "../../perf/budgets/scene3d-work.json");
 
-function check(actual, limits, name = "cases") {
+// A limit is a number where the measurement has a number, and another level of limits elsewhere.
+// The body reads both levels by name, so it types them more closely than a caller has to.
+function check(actual: object, limits: object | number, name?: string): void;
+function check<Work extends Record<string, unknown>, Limits extends Record<string, number>>(actual: Work, limits: Limits, name = "cases") {
   assert.deepEqual(Object.keys(actual).sort(), Object.keys(limits).sort(), `${name}: measurement coverage changed`);
   for (const key of Object.keys(actual)) {
     const metric = `${name}.${key}`, value = actual[key], limit = limits[key];

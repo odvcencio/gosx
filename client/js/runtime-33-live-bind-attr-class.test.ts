@@ -3,8 +3,10 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { navigationSource, FakeElement, createContext, runScript, installManualTimers, flushAsyncWork } = require("./runtime-test-harness.ts");
 
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+
 const url = "http://localhost:3000/draft/live.json";
-function liveRoot(bindAttr) {
+function liveRoot(bindAttr?: string) {
   const root = new FakeElement("div", null);
   root.setAttribute("data-gosx-live-src", url);
   root.setAttribute("data-gosx-live-interval", "10s");
@@ -17,7 +19,7 @@ function liveRoot(bindAttr) {
   root.appendChild(node);
   return { root, node };
 }
-async function boot(root, payload) {
+async function boot(root: FakeElement, payload: () => object) {
   const env = createContext({ elements: [root], fetchRoutes: { [url]: () => ({ text: JSON.stringify(payload()) }) } });
   const timers = installManualTimers(env.context);
   runScript(navigationSource, env.context, "navigation_runtime.js");
@@ -35,7 +37,7 @@ test("an attribute bind sets the named attribute and leaves text and class alone
 
 test("a class bind toggles each named class from a boolean and ignores a non-boolean", async () => {
   const { root, node } = liveRoot();
-  let payload = { clock: { deadline: "2026-09-06T17:00:00Z", warn: true, paused: "yes" } };
+  let payload: { clock: Record<string, string | boolean> } = { clock: { deadline: "2026-09-06T17:00:00Z", warn: true, paused: "yes" } };
   const { timers } = await boot(root, () => payload);
   assert.equal(node.getAttribute("class"), "pick-clock pick-clock--warn");
   payload = { clock: { deadline: "2026-09-06T17:00:00Z", warn: false, paused: true } };

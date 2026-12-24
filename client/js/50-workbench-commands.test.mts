@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { readBuilt } from "./built-runtime.mts";
+import type { RuntimeTestEnv, RuntimeTestOptions } from "./runtime-test-harness.ts";
 const require = createRequire(import.meta.url);
 const { bootstrapRuntimeSource, createContext, runScript, flushAsyncWork, FakeElement } = require("./runtime-test-harness.ts");
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -12,14 +13,29 @@ const workbenchSource = readBuilt("bootstrap-feature-workbench.js");
 export const WORKBENCH_URL = "/hashed/bootstrap-feature-workbench.abcd1234.js";
 export { FakeElement, flushAsyncWork };
 
-export function contractElement(assets) {
+type WorkbenchElement = InstanceType<typeof FakeElement>;
+interface WorkbenchPage extends Pick<RuntimeTestOptions, "elements" | "fetchRoutes" | "manifest"> {
+  contract?: Record<string, unknown>;
+  platform?: string;
+}
+interface KeyFields {
+  key: string; code?: string;
+  ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean;
+  target?: WorkbenchElement;
+  defaultPrevented?: boolean; __gosx_stop_island_fanout?: boolean;
+}
+type CommandEvent = { detail: { id: string; at: number } };
+type CommandFailure = { detail: { id: string; reason: string } };
+type Disclosure = [change: string, panel: WorkbenchElement];
+
+export function contractElement(assets: Record<string, unknown>) {
   const el = new FakeElement("script", null);
   el.id = "gosx-document";
   el.textContent = JSON.stringify({ version: 1, assets: { bootstrapMode: "full", manifest: true, ...assets } });
   return el;
 }
 
-export function bootWorkbench(extra = {}) {
+export function bootWorkbench(extra: WorkbenchPage = {}) {
   const env = createContext({
     elements: [contractElement({ bootstrapFeatureWorkbenchPath: WORKBENCH_URL, ...(extra.contract || {}) }), ...(extra.elements || [])],
     fetchRoutes: { [WORKBENCH_URL]: { text: workbenchSource }, ...(extra.fetchRoutes || {}) },
@@ -30,7 +46,7 @@ export function bootWorkbench(extra = {}) {
   return env;
 }
 
-export function keydown(env, fields) {
+export function keydown(env: RuntimeTestEnv, fields: KeyFields) {
   const event = { type: "keydown", target: env.document, prevented: false,
     preventDefault() { this.prevented = true; }, stopPropagation() {}, ...fields };
   env.document.dispatchEvent(event);
@@ -47,9 +63,9 @@ export const cmds = [
   { id: "edit.type", title: "Type", keys: ["Mod+T"], allowEditable: true, action: { signal: "$edit", value: "type" } },
 ];
 
-export function subscribe(env, name) {
-  const seen = [];
-  env.context.__gosx_subscribe_shared_signal(name, v => seen.push(v), { immediate: false });
+export function subscribe<Value = unknown>(env: RuntimeTestEnv, name: string) {
+  const seen: Value[] = [];
+  env.context.__gosx_subscribe_shared_signal(name, (v: Value) => seen.push(v), { immediate: false });
   return seen;
 }
 
@@ -68,9 +84,9 @@ test("exact chords, symbol Shift, When, and reserved commands dispatch once", as
   const env = bootWorkbench({ manifest: { commands: cmds }, platform: "Win32" });
   await flushAsyncWork();
   const edits = subscribe(env, "$edit"), transport = subscribe(env, "$transport"), zoom = subscribe(env, "$zoom");
-  const fired = [], unavailable = [];
-  env.document.addEventListener("gosx:command", e => { fired.push(e.detail.id); assert.equal(typeof e.detail.at, "number"); });
-  env.document.addEventListener("gosx:command:unavailable", e => unavailable.push(e.detail.id));
+  const fired: string[] = [], unavailable: string[] = [];
+  env.document.addEventListener("gosx:command", (e: CommandEvent) => { fired.push(e.detail.id); assert.equal(typeof e.detail.at, "number"); });
+  env.document.addEventListener("gosx:command:unavailable", (e: CommandEvent) => unavailable.push(e.detail.id));
   assert.equal(keydown(env, { key: "z", ctrlKey: true }).prevented, true);
   keydown(env, { key: "z", ctrlKey: true, shiftKey: true });
   assert.deepEqual(edits, ["undo", "redo"]);
@@ -145,8 +161,8 @@ test("programmatic commands use deep When equality, defaults, and disclosures", 
   const conditional = { id: "panel.open", title: "Open", group: "Panels", keys: ["Option+F9"], when: { "$state": { selected: [1, 2] } }, action: { signal: "$intent", open: "#panel" } };
   const env = bootWorkbench({ elements: [panel], manifest: { commands: [conditional, { id: "panel.close", title: "Close", action: { close: "#panel" } }] } });
   await flushAsyncWork();
-  const api = env.context.__gosx.commands, intents = subscribe(env, "$intent"), calls = [];
-  env.context.__gosx.disclosure = { open: el => calls.push(["open", el]), close: el => calls.push(["close", el]) };
+  const api = env.context.__gosx.commands, intents = subscribe<{ id: string; at: number }>(env, "$intent"), calls: Disclosure[] = [];
+  env.context.__gosx.disclosure = { open: (el: WorkbenchElement) => calls.push(["open", el]), close: (el: WorkbenchElement) => calls.push(["close", el]) };
   assert.equal(api.run("panel.open"), false);
   env.context.__gosx.workbench.debug.setSignal("$state", { selected: [1, 2] });
   assert.equal(api.available("panel.open"), true);
@@ -187,7 +203,7 @@ test("browser chord grammar mirrors the Go grammar", async () => {
 test("submit actions call requestSubmit on a form or on a button's form", async () => {
   const form = new FakeElement("form", null), button = new FakeElement("button", null);
   form.id = "undo-form"; button.id = "undo-button"; button.form = form; button.type = "submit";
-  const calls = [];
+  const calls: (WorkbenchElement | string | null)[] = [];
   form.requestSubmit = (submitter) => calls.push(submitter === undefined ? "form" : submitter);
   const manifest = { commands: [
     { id: "edit.undo", title: "Undo", keys: ["Mod+Z"], action: { submit: "#undo-form" } },
@@ -197,9 +213,9 @@ test("submit actions call requestSubmit on a form or on a button's form", async 
   const env = bootWorkbench({ elements: [form, button], manifest, platform: "Win32" });
   await flushAsyncWork();
   const api = env.context.__gosx.commands;
-  const seen = [], errors = [];
-  env.document.addEventListener("gosx:command", e => seen.push(e.detail.id));
-  env.document.addEventListener("gosx:command:error", e => errors.push(e.detail));
+  const seen: string[] = [], errors: CommandFailure["detail"][] = [];
+  env.document.addEventListener("gosx:command", (e: CommandEvent) => seen.push(e.detail.id));
+  env.document.addEventListener("gosx:command:error", (e: CommandFailure) => errors.push(e.detail));
   assert.equal(keydown(env, { key: "z", ctrlKey: true }).prevented, true);
   assert.deepEqual(calls, ["form"]);
   assert.deepEqual(seen, ["edit.undo"]);
@@ -215,9 +231,9 @@ test("submit actions call requestSubmit on a form or on a button's form", async 
 test("submit actions accept only forms and real submitters", async () => {
   const form = new FakeElement("form", null);
   form.id = "f";
-  const calls = [];
-  form.requestSubmit = (submitter) => calls.push(submitter === undefined ? "form" : submitter.id);
-  const make = (tag, id, type) => { const el = new FakeElement(tag, null); el.id = id; el.type = type; el.form = form; return el; };
+  const calls: string[] = [];
+  form.requestSubmit = (submitter?: WorkbenchElement) => calls.push(submitter === undefined ? "form" : submitter.id);
+  const make = (tag: string, id: string, type: string) => { const el = new FakeElement(tag, null); el.id = id; el.type = type; el.form = form; return el; };
   // The DOM reports type "submit" for a button with no or an invalid type attribute.
   const els = [
     make("input", "text", "text"), make("button", "plain", "button"), make("input", "check", "checkbox"),
@@ -226,8 +242,8 @@ test("submit actions accept only forms and real submitters", async () => {
   const commands = [["f", "#f"], ...els.map(e => [e.id, "#" + e.id])].map(([id, submit]) => ({ id: "c." + id, title: id, action: { submit } }));
   const env = bootWorkbench({ elements: [form, ...els], manifest: { commands } });
   await flushAsyncWork();
-  const api = env.context.__gosx.commands, errors = [];
-  env.document.addEventListener("gosx:command:error", e => errors.push(e.detail.id + ":" + e.detail.reason));
+  const api = env.context.__gosx.commands, errors: string[] = [];
+  env.document.addEventListener("gosx:command:error", (e: CommandFailure) => errors.push(e.detail.id + ":" + e.detail.reason));
   for (const id of ["text", "plain", "check"]) assert.doesNotThrow(() => api.run("c." + id));
   assert.deepEqual(errors, ["c.text:submit-target", "c.plain:submit-target", "c.check:submit-target"]);
   assert.deepEqual(calls, []);

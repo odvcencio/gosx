@@ -5,6 +5,7 @@ const path = require('node:path');
 const util = require('node:util');
 const vm = require('node:vm');
 const { test } = require('node:test');
+type Context = import('node:vm').Context;
 
 const producer = fs.readFileSync(path.join(__dirname, 'testdata/scene3d-cubic-spline-browser.cts'), 'utf8');
 const verifier = fs.readFileSync(path.join(__dirname, 'testdata/scene3d-cubic-spline-browser-matrix.cts'), 'utf8');
@@ -31,19 +32,20 @@ function eventHarness() {
     function snapshot() { return { completions: clientEventCompletions, failures: networkFailures }; }
   `, context);
   return {
-    send(method, params, caseName = 'gl') { context.receive({ method, params }, caseName); },
+    send(method: string, params: object, caseName = 'gl') { context.receive({ method, params }, caseName); },
     snapshot() { return JSON.parse(JSON.stringify(context.snapshot())); },
   };
 }
 
-function request(x, id, caseName = 'gl', url = 'http://127.0.0.1:12345/_gosx/client-events', method = 'POST') {
+type EventHarness = ReturnType<typeof eventHarness>;
+function request(x: EventHarness, id: string, caseName = 'gl', url = 'http://127.0.0.1:12345/_gosx/client-events', method = 'POST') {
   x.send('Network.requestWillBeSent', { requestId: id, request: { method, url } }, caseName);
   return url;
 }
-function headers(x, id, url, status = 204) {
+function headers(x: EventHarness, id: string, url: string, status = 204) {
   x.send('Network.responseReceived', { requestId: id, response: { url, status } });
 }
-function complete(x, id) { x.send('Network.loadingFinished', { requestId: id }); }
+function complete(x: EventHarness, id: string) { x.send('Network.loadingFinished', { requestId: id }); }
 
 function reportHarness() {
   const begin = verifier.indexOf('function checkClientEventCompletion(');
@@ -53,7 +55,7 @@ function reportHarness() {
   vm.runInContext(`const EXPECTED_CASE_NAMES = ${JSON.stringify(names)};`, context);
   const helpers = verifier.slice(verifier.indexOf('function check('), verifier.indexOf('function containsSwiftShader('));
   vm.runInContext(helpers + verifier.slice(begin, end), context);
-  return report => {
+  return (report: object) => {
     context.reportJSON = JSON.stringify(report);
     return JSON.parse(vm.runInContext(`(function () {
       const failures = [];
@@ -110,7 +112,7 @@ test('only the owned POST204 endpoint may produce completion evidence', () => {
     ['query', 'http://127.0.0.1:12345/_gosx/client-events?x=1', 'POST', 204],
     ['asset', 'http://127.0.0.1:12345/bootstrap.js', 'GET', 204],
     ['wrong-status', 'http://127.0.0.1:12345/_gosx/client-events', 'POST', 200],
-  ]) {
+  ] satisfies [id: string, url: string, method: string, status: number][]) {
     request(x, id, 'gl', url, method); headers(x, id, url, status); complete(x, id);
   }
   complete(x, 'unknown');
@@ -160,7 +162,8 @@ test('browser renderer receipts retain primitive metadata for async pipelines', 
   const end = producer.indexOf("  if (typeof GPUCommandEncoder !== 'undefined'", start);
   assert.ok(wrapStart >= 0 && wrapEnd > wrapStart && start >= 0 && end > start);
   vm.runInContext(producer.slice(wrapStart, wrapEnd) + producer.slice(start, end), context);
-  const device = new GPUDevice();
+  // A function declaration has no construct signature.
+  const device = new (GPUDevice as unknown as new () => { createRenderPipelineAsync(descriptor: object): Promise<object> })();
   const pending = device.createRenderPipelineAsync({ primitive: { frontFace: 'cw', cullMode: 'none' } });
   assert.ok(pending instanceof Promise);
   assert.equal(await pending, pipeline, 'the hook must forward the native pipeline');
@@ -175,7 +178,7 @@ test('affine receipt joins the model arena through the recorded dynamic offset',
   const arena = Array(80).fill(0); arena.splice(0,16,...identity); arena.splice(64,16,...model);
   const record = { kind:'drawIndexed', positionBuffer:1, materialBuffer:2, modelBuffer:3,
     modelOffset:256, bundle:1, frontFace:'cw', cullMode:'none' };
-  const window = { __affineRefs:{object:{parentMatrix:model},mount:{id:'affine-wg'}},
+  const window: Context = { __affineRefs:{object:{parentMatrix:model},mount:{id:'affine-wg'}},
     __affineWGUploads:[{buffer:1,values:local},{buffer:2,values:material},{buffer:3,values:arena}],
     __affineWGDrawRecords:[record], __affineWGExecutedBundles:[1] };
   const begin = producer.indexOf('function affineEvidenceExpr() {');
@@ -198,13 +201,19 @@ test('affine receipt joins the model arena through the recorded dynamic offset',
 test('affine GPU instrumentation records the bound model buffer and typed dynamic-offset range', () => {
   class Device {
     createBuffer() { return {}; }
+    createBindGroup(descriptor: object): object;
     createBindGroup() { return {}; }
     createRenderPipeline() { return {}; }
   }
   class Pass {
-    setVertexBuffer() {} setBindGroup() {} setPipeline() {} draw() {} drawIndexed() {} executeBundles() {}
+    setVertexBuffer(slot: number, buffer: object): void;
+    setVertexBuffer() {}
+    setBindGroup(index: number, group: object, offsets: Uint32Array, start: number, length: number): void;
+    setBindGroup() {} setPipeline() {} draw() {}
+    drawIndexed(indexCount: number): void;
+    drawIndexed() {} executeBundles() {}
   }
-  const window = {__affineWGDrawRecords:[],__affineWGExecutedBundles:[]};
+  const window: Context = {__affineWGDrawRecords:[],__affineWGExecutedBundles:[]};
   const begin = producer.indexOf('  var nextWGBufferID =');
   const end = producer.indexOf("  document.addEventListener('gosx:scene3d:input'",begin);
   assert.ok(begin > 0 && end > begin);
@@ -235,14 +244,14 @@ test('a telemetry count mismatch names the case events without loosening the cou
     { caseName: 'textured-wg', cat: 'scene3d', lvl: 'warn', msg: 'adaptive-quality-transition' },
     { caseName: 'gl', cat: 'scene3d', lvl: 'info', msg: 'model-hydration-committed' },
   ]);
-  const telemetry = (count) => ({ enabled: true, queueDepth: 0, pendingRequests: 0, droppedOverflowEvents: 0, droppedSerializationEvents: 0,
+  const telemetry = (count: number) => ({ enabled: true, queueDepth: 0, pendingRequests: 0, droppedOverflowEvents: 0, droppedSerializationEvents: 0,
     failedEvents: 0, failedBatches: 0, beaconFailures: 0, fetchFailures: 0, emittedEvents: count, attemptedEvents: count, attemptedBatches: count,
     dispatchedEvents: count, dispatchedBatches: count, serverAcceptedEvents: count, serverAcceptedBatches: count,
     lastFlushReason: 'manual-drain', lastFailureReason: '' });
-  const run = (value) => JSON.parse(vm.runInContext(`(function () { const f = []; checkTelemetry(f, ${JSON.stringify(value)}, 'textured-wg.telemetry'); return JSON.stringify(f); })()`, context));
+  const run = (value: object) => JSON.parse(vm.runInContext(`(function () { const f = []; checkTelemetry(f, ${JSON.stringify(value)}, 'textured-wg.telemetry'); return JSON.stringify(f); })()`, context));
   assert.deepEqual(run(telemetry(1)), [], 'one event per case still passes');
   const failures = run(telemetry(2));
   assert.ok(failures.includes('textured-wg.telemetry.emittedEvents [events: scene3d info model-hydration-committed; scene3d warn adaptive-quality-transition]: got 2, want 1'), failures.join('\n'));
-  assert.ok(failures.some((f) => f.startsWith('textured-wg.telemetry.attemptedEvents [events: ')));
+  assert.ok(failures.some((f: string) => f.startsWith('textured-wg.telemetry.attemptedEvents [events: ')));
   assert.ok(failures.includes('textured-wg.telemetry.dispatchedEvents: got 2, want 1'), 'other counters keep their plain message');
 });

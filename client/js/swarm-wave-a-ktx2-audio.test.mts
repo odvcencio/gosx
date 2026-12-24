@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 
@@ -18,8 +19,9 @@ function loadKTX2() {
   return factory(window);
 }
 
+interface KTX2Source { vkFormat: number; width: number; height: number; supercompressionScheme: number; payload: Uint8Array }
 // Build a valid single-level KTX2 v2.0 container matching Khronos header + level index layout.
-function buildKTX2Container({ vkFormat, width, height, supercompressionScheme, payload }) {
+function buildKTX2Container({ vkFormat, width, height, supercompressionScheme, payload }: KTX2Source) {
   const compressed = supercompressionScheme === 3 ? zlib.deflateSync(payload) : payload;
   const headerSize = 80;
   const levelIndexSize = 24;
@@ -104,29 +106,29 @@ test("19a-scene-ktx2 decodes and uploads ETC2 and ASTC 4x4 on WebGPU and WebGL2"
       assert.deepEqual(Array.from(img.levels[0].bytes), Array.from(rawBlocks));
 
       // WebGPU upload
-      const gpuWrites = [];
-      let createdDesc = null;
+      const gpuWrites: { dst: object; byteLength: number; layout: GPUTexelCopyBufferLayout; size: GPUExtent3DDict }[] = [];
+      let createdDesc = null as GPUTextureDescriptor | null;
       const fakeGPUDevice = {
-        createTexture(desc) {
+        createTexture(desc: GPUTextureDescriptor) {
           createdDesc = desc;
           return { label: desc.label };
         },
         queue: {
-          writeTexture(dst, data, layout, size) {
+          writeTexture(dst: object, data: ArrayBufferView, layout: GPUTexelCopyBufferLayout, size: GPUExtent3DDict) {
             gpuWrites.push({ dst, byteLength: data.byteLength, layout, size });
           },
         },
       };
       ktx2.uploadWebGPU(fakeGPUDevice, img, { label: "mobile-tex" });
-      assert.equal(createdDesc.format, spec.webgpu);
+      assert.equal(createdDesc!.format, spec.webgpu);
       assert.equal(gpuWrites.length, 1);
       assert.equal(gpuWrites[0].layout.bytesPerRow, 2 * spec.blockBytes);
       assert.equal(gpuWrites[0].size.width, 8);
       assert.equal(gpuWrites[0].size.height, 8);
 
       // WebGL2 upload with required extension enabled
-      const glCalls = [];
-      const extRequests = [];
+      const glCalls: { target: GLenum; level: GLint; internalFmt: GLenum; w: GLsizei; h: GLsizei; border: GLint; byteLength: number }[] = [];
+      const extRequests: string[] = [];
       const fakeGL = {
         TEXTURE_2D: 0x0DE1,
         TEXTURE_MAX_LEVEL: 0x813D,
@@ -136,11 +138,11 @@ test("19a-scene-ktx2 decodes and uploads ETC2 and ASTC 4x4 on WebGPU and WebGL2"
         createTexture: () => ({ id: 1 }),
         bindTexture: () => {},
         texParameteri: () => {},
-        getExtension(name) {
+        getExtension(name: string) {
           extRequests.push(name);
           return name === spec.ext ? {} : null;
         },
-        compressedTexImage2D(target, level, internalFmt, w, h, border, data) {
+        compressedTexImage2D(target: GLenum, level: GLint, internalFmt: GLenum, w: GLsizei, h: GLsizei, border: GLint, data: ArrayBufferView) {
           glCalls.push({ target, level, internalFmt, w, h, border, byteLength: data.byteLength });
         },
       };
@@ -165,19 +167,20 @@ const textLayoutHelpers = `
   function walkElementTree() {}
 `;
 
-function loadEnvAndMixer({ navigator = {}, coarsePointer = false, audioContextCtor = null } = {}) {
+interface BrowserFakes { navigator?: Partial<Navigator> & { deviceMemory?: number }; coarsePointer?: boolean; audioContextCtor?: (new () => object) | null }
+function loadEnvAndMixer({ navigator = {}, coarsePointer = false, audioContextCtor = null }: BrowserFakes = {}) {
   const document = {
     visibilityState: "visible",
     title: "",
-    createDocumentFragment: () => ({ nodeType: 11, childNodes: [], appendChild(n) { this.childNodes.push(n); return n; } }),
+    createDocumentFragment: (): { nodeType: number; childNodes: object[]; appendChild(n: object): object } => ({ nodeType: 11, childNodes: [], appendChild(n) { this.childNodes.push(n); return n; } }),
     createElement: () => ({ nodeType: 1, childNodes: [], style: {}, setAttribute() {}, removeAttribute() {} }),
-    createTextNode: (text) => ({ nodeType: 3, textContent: text }),
+    createTextNode: (text: string) => ({ nodeType: 3, textContent: text }),
     addEventListener() {},
     removeEventListener() {},
     dispatchEvent() {},
     getElementById: () => null,
   };
-  const window = {
+  const window: Context = {
     __gosx: {},
     document,
     navigator,
@@ -185,7 +188,7 @@ function loadEnvAndMixer({ navigator = {}, coarsePointer = false, audioContextCt
     innerHeight: 844,
     devicePixelRatio: 3,
     addEventListener() {},
-    matchMedia(query) {
+    matchMedia(query: string) {
       if (query === "(pointer: coarse)" || query === "(any-pointer: coarse)") {
         return { matches: coarsePointer, addEventListener() {}, removeEventListener() {} };
       }
@@ -201,7 +204,8 @@ function loadEnvAndMixer({ navigator = {}, coarsePointer = false, audioContextCt
     window,
     AudioContext: audioContextCtor || undefined,
     CustomEvent: class CustomEvent {
-      constructor(type, init = {}) { this.type = type; this.detail = init.detail; }
+      declare type: string; declare detail: unknown;
+      constructor(type: string, init: { detail?: unknown } = {}) { this.type = type; this.detail = init.detail; }
     },
   };
   vm.createContext(ctx);
@@ -270,8 +274,18 @@ test("05-document-env classifies iOS / mobile WebKit with missing deviceMemory c
   assert.equal(desktopSafari.env.lowPower, false);
 });
 
+interface FakeAudioNode {
+  kind: string; outputs: FakeAudioNode[];
+  connect(target: FakeAudioNode): FakeAudioNode; disconnect(target?: FakeAudioNode): void;
+}
+interface FakeAudioBuffer { numberOfChannels: number; length: number; sampleRate: number; getChannelData(ch: number): Float32Array }
+
 function createFakeAudioContextClass() {
   return class FakeAudioContext {
+    declare currentTime: number; declare sampleRate: number; declare state: AudioContextState;
+    declare destination: { id: string; kind: string; inputs: object[] };
+    declare gains: FakeAudioNode[]; declare filters: FakeAudioNode[]; declare convolvers: FakeAudioNode[];
+    declare buffers: FakeAudioBuffer[]; declare mediaSources: FakeAudioNode[];
     constructor() {
       this.currentTime = 0;
       this.sampleRate = 48000;
@@ -283,8 +297,8 @@ function createFakeAudioContextClass() {
       this.buffers = [];
       this.mediaSources = [];
     }
-    _makeNode(kind, extra = {}) {
-      const node = {
+    _makeNode(kind: string, extra: object = {}) {
+      const node: FakeAudioNode = {
         kind,
         outputs: [],
         connect(target) {
@@ -304,7 +318,7 @@ function createFakeAudioContextClass() {
     }
     createGain() {
       const g = this._makeNode("gain", {
-        gain: { value: 1, setValueAtTime(v) { this.value = v; }, setTargetAtTime(v) { this.value = v; } },
+        gain: { value: 1, setValueAtTime(v: number) { this.value = v; }, setTargetAtTime(v: number) { this.value = v; } },
       });
       this.gains.push(g);
       return g;
@@ -329,18 +343,18 @@ function createFakeAudioContextClass() {
       this.convolvers.push(c);
       return c;
     }
-    createBuffer(channels, length, sampleRate) {
+    createBuffer(channels: number, length: number, sampleRate: number) {
       const data = Array.from({ length: channels }, () => new Float32Array(length));
       const buf = {
         numberOfChannels: channels,
         length,
         sampleRate,
-        getChannelData(ch) { return data[ch]; },
+        getChannelData(ch: number) { return data[ch]; },
       };
       this.buffers.push(buf);
       return buf;
     }
-    createMediaElementSource(element) {
+    createMediaElementSource(element: object) {
       const s = this._makeNode("mediaElement", { element });
       this.mediaSources.push(s);
       return s;
@@ -383,7 +397,7 @@ test("05a-audio-mixer supports per-bus BiquadFilterNode, procedural ConvolverNod
   assert.equal(mixer.clearBusFilter("sfx"), true);
   assert.ok(sfxInput.outputs.includes(masterInput));
   assert.ok(!sfxInput.outputs.includes(ctx.filters[0]));
-  assert.ok(sfxInput.outputs.some((n) => n.kind === "gain" && Math.abs(n.gain.value - 0.5) < 1e-6));
+  assert.ok(sfxInput.outputs.some((n: { kind: string; gain: { value: number } }) => n.kind === "gain" && Math.abs(n.gain.value - 0.5) < 1e-6));
 
   // HTMLMediaElement streaming routes through music bus idempotently.
   const mediaEl = {};

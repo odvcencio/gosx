@@ -5,12 +5,28 @@ import { transpileRuntimeSource } from "./runtime-source.ts";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 
+type TelemetryRecord = import("./runtime-test-harness.ts").TelemetryRecord;
+
 const moduleSrc = [
   hostFragmentScope,
   transpileRuntimeSource("../runtime/host/stream.ts"),
 ].join("\n");
 
-function makeTarget(id) {
+interface StreamFragment { kind: string; targetID: string; }
+interface FakeTarget {
+  id: string;
+  parentNode: { replaced?: { next: StreamFragment; previous: FakeTarget }; replaceChild(next: StreamFragment, previous: FakeTarget): void };
+  replaced?: StreamFragment;
+  replaceWith(next: StreamFragment): void;
+}
+interface FakeTemplate {
+  content: { cloneNode(): StreamFragment };
+  removed?: boolean;
+  getAttribute(name: string): string | null;
+  remove?(): void;
+}
+
+function makeTarget(id: string): FakeTarget {
   return {
     id,
     parentNode: {
@@ -24,9 +40,9 @@ function makeTarget(id) {
   };
 }
 
-function makeTemplate(targetID) {
+function makeTemplate(targetID: string) {
   const content = { cloneNode: () => ({ kind: "fragment", targetID }) };
-  const template = {
+  const template: FakeTemplate = {
     content,
     getAttribute(name) {
       return name === "data-gosx-stream-target" ? targetID : null;
@@ -36,24 +52,33 @@ function makeTemplate(targetID) {
   return template;
 }
 
-function runModule(template, target, options = {}) {
-  const events = [];
-  const telemetry = [];
+interface StreamDOM { replaceFragment(target: FakeTarget, content: StreamFragment): boolean; }
+type ConsumeTemplates = (root: object) => number;
+interface StreamWindow {
+  __gosx: { dom?: StreamDOM; stream?: { consume: ConsumeTemplates } };
+  __gosx_mount_stream_templates?: ConsumeTemplates;
+  [name: string]: unknown;
+}
+function runModule(template: FakeTemplate, target: FakeTarget, options: { gosx?: { dom: StreamDOM } } = {}) {
+  const events: { type: string }[] = [];
+  const telemetry: TelemetryRecord[] = [];
   const document = {
     body: { querySelectorAll: () => [template] },
     documentElement: { querySelectorAll: () => [template] },
-    getElementById(id) { return id === target.id ? target : null; },
-    dispatchEvent(event) { events.push(event); },
+    getElementById(id: string) { return id === target.id ? target : null; },
+    dispatchEvent(event: { type: string }) { events.push(event); },
   };
   class CustomEvent {
-    constructor(type, init = {}) {
+    declare type: string;
+    declare detail: unknown;
+    constructor(type: string, init: { detail?: unknown } = {}) {
       this.type = type;
       this.detail = init.detail;
     }
   }
-  const window = {
+  const window: StreamWindow = {
     __gosx: options.gosx || {},
-    __gosx_emit(level, category, message, fields) {
+    __gosx_emit(level: string, category: string, message: string, fields: unknown) {
       telemetry.push({ level, category, message, fields });
     },
   };
@@ -68,13 +93,13 @@ test("stream templates replace their target through the bootstrap contract", () 
   const template = makeTemplate("slot-1");
   const { context, events, telemetry } = runModule(template, target);
 
-  const consumed = context.window.__gosx_mount_stream_templates(context.document.body);
+  const consumed = context.window.__gosx_mount_stream_templates!(context.document.body);
   assert.equal(consumed, 1);
-  assert.equal(target.replaced.kind, "fragment");
+  assert.equal(target.replaced!.kind, "fragment");
   assert.equal(template.removed, true);
-  assert.equal(events.at(-1).type, "gosx:stream:consume");
-  assert.equal(telemetry.at(-1).message, "stream template consumed");
-  assert.equal(context.window.__gosx.stream.consume, context.window.__gosx_mount_stream_templates);
+  assert.equal(events.at(-1)!.type, "gosx:stream:consume");
+  assert.equal(telemetry.at(-1)!.message, "stream template consumed");
+  assert.equal(context.window.__gosx.stream!.consume, context.window.__gosx_mount_stream_templates);
 });
 
 test("stream templates remain pending when their target is not present", () => {
@@ -82,14 +107,14 @@ test("stream templates remain pending when their target is not present", () => {
   const template = makeTemplate("missing-slot");
   const { context } = runModule(template, target);
 
-  assert.equal(context.window.__gosx_mount_stream_templates(context.document.body), 0);
+  assert.equal(context.window.__gosx_mount_stream_templates!(context.document.body), 0);
   assert.equal(target.replaced, undefined);
 });
 
 test("stream templates delegate fragment replacement to the core DOM lifecycle", () => {
   const target = makeTarget("slot-1");
   const template = makeTemplate("slot-1");
-  const calls = [];
+  const calls: { receivedTarget: FakeTarget; content: StreamFragment }[] = [];
   const { context } = runModule(template, target, {
     gosx: {
       dom: {
@@ -101,7 +126,7 @@ test("stream templates delegate fragment replacement to the core DOM lifecycle",
     },
   });
 
-  assert.equal(context.window.__gosx.stream.consume(context.document.body), 1);
+  assert.equal(context.window.__gosx.stream!.consume(context.document.body), 1);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].receivedTarget, target);
   assert.equal(calls[0].content.kind, "fragment");

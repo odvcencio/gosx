@@ -9,9 +9,31 @@ const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const { createWebGLRendererForPost } = require("./runtime-test-harness.ts");
 
+type SceneBundleCamera = import("./runtime-test-harness.ts").SceneBundleCamera;
+type SceneDrawBundle = import("./runtime-test-harness.ts").SceneDrawBundle;
+type FakeWebGLContext = import("./runtime-test-harness.ts").FakeWebGLContext;
+type CrowdSkin = import("./runtime-test-harness.ts").CrowdSkin;
+type CrowdMotion = import("./runtime-test-harness.ts").CrowdMotion;
+
+interface CrowdAgent { color: string; parentMatrix: Float32Array; _crowdSkin: CrowdSkin; _crowdMotion?: CrowdMotion; }
+interface BatchRecord { crowdRevision: number; crowdMotion: boolean; crowdColors: Float32Array | null; crowdColorGen: number; crowdParentMatrix: Float32Array | null; }
+interface CrowdBundle extends Omit<SceneDrawBundle, "meshObjects"> { meshObjects: BatchRecord[]; }
+
+// The fixture adds constants and calls that the fake context lacks, by name.
+// An upload takes its data second or third; the numbers beside it have no length.
+type UploadCall = (target: number, ...rest: (Float32Array | (number & { length?: undefined }))[]) => void;
+interface PatchableGL extends Omit<FakeWebGLContext, "bufferData" | "bufferSubData"> {
+  bufferData: UploadCall; bufferSubData: UploadCall; [name: string]: unknown;
+}
+interface FixtureOptions { object?: Partial<CrowdAgent>; tint?(index: number): Float32Array | null; }
+interface Fixture extends ReturnType<typeof createWebGLRendererForPost> {
+  api: object; atlas: object; F32: typeof Float32Array; objects: CrowdAgent[]; gl: PatchableGL; uploads: number[][];
+  build(camera?: SceneBundleCamera, source?: CrowdAgent[]): CrowdBundle;
+}
+
 const viewport = { cssWidth: 320, cssHeight: 180, width: 320, height: 180 };
 
-function fixture(count, options = {}) {
+function fixture(count: number, options: FixtureOptions = {}): Fixture {
   const h = createWebGLRendererForPost({ fresh: false });
   const api = h.env.context.__gosx_scene3d_api;
   const F32 = vm.runInContext("Float32Array", h.env.context);
@@ -36,12 +58,12 @@ function fixture(count, options = {}) {
     }, options.object);
     object._crowdSkin = { atlas, bounds, rows: new F32([1, 2, .5]), poseRows: null, batchID: "swarm", rev: 0, group: null,
       tint: options.tint ? options.tint(index) : null };
-    return object;
+    return object as CrowdAgent;
   });
-  const build = (camera = { x: 0, y: 0, z: 6, fov: 72, near: .05, far: 128 }, source = objects) =>
+  const build = (camera: SceneBundleCamera = { x: 0, y: 0, z: 6, fov: 72, near: .05, far: 128 }, source: object[] = objects) =>
     api.createSceneRenderBundle(320, 180, "#000000", camera, source, [], [], [], [], {}, 0, [], [], [], [], [], 0, false,
       { retainedGeometry: true, rigidImportedBatches: true, crowdBatches: typeof h.renderer.prepareCrowdMotionShaders === "function" });
-  const gl = h.canvas.getContext("webgl2");
+  const gl = h.canvas.getContext("webgl2") as PatchableGL;
   // The fake context lacks the capability queries the crowd palette makes.
   const limits = { MAX_TEXTURE_SIZE: [0x0D33, 4096], MAX_COMBINED_TEXTURE_IMAGE_UNITS: [0x8B4D, 32],
     MAX_VERTEX_TEXTURE_IMAGE_UNITS: [0x8B4C, 16], MAX_TEXTURE_IMAGE_UNITS: [0x8872, 16] };
@@ -57,8 +79,8 @@ function fixture(count, options = {}) {
   const getParameter = gl.getParameter.bind(gl);
   gl.getParameter = param => (answers.has(param) ? answers.get(param) : getParameter(param));
   // The fake context keeps only the last upload per buffer id; keep every array-buffer upload's values.
-  const uploads = [];
-  for (const name of ["bufferData", "bufferSubData"]) {
+  const uploads: number[][] = [];
+  for (const name of ["bufferData", "bufferSubData"] as const) {
     const original = gl[name].bind(gl);
     gl[name] = (...args) => {
       const data = name === "bufferData" ? args[1] : args[2];
@@ -69,11 +91,11 @@ function fixture(count, options = {}) {
   return { ...h, api, F32, objects, build, gl, atlas, uploads };
 }
 
-function drawn(gl, from = 0) {
+function drawn(gl: PatchableGL, from = 0) {
   return gl.ops.slice(from).filter(op => op[0] === "drawArraysInstanced" || op[0] === "drawElementsInstanced");
 }
 
-function streamUploads(gl, from = 0) {
+function streamUploads(gl: PatchableGL, from = 0) {
   return gl.ops.slice(from).filter(op => op[0] === "bufferSubData" || op[0] === "bufferData").length;
 }
 
@@ -165,7 +187,7 @@ test("a GPU-motion crowd draws as one call and uploads motion records only after
   const draws = drawn(h.gl);
   assert.equal(draws.length, 1);
   assert.equal(draws[0][draws[0].length - 1], 30);
-  assert.ok(h.objects.every(object => object._crowdMotion.dirty === false), "the renderer consumed the dirty flags");
+  assert.ok(h.objects.every(object => object._crowdMotion!.dirty === false), "the renderer consumed the dirty flags");
 
   const before = h.gl.ops.length;
   h.renderer.render(h.build({ x: 2, y: 0, z: 6, fov: 72, near: .05, far: 128 }), viewport);
@@ -173,7 +195,7 @@ test("a GPU-motion crowd draws as one call and uploads motion records only after
   assert.equal(streamUploads(h.gl, before), 0, "a camera move uploads nothing");
 
   // A motion frame touches three agents: only that range uploads.
-  for (const object of h.objects.slice(10, 13)) { object._crowdMotion.record[0] += 5; object._crowdMotion.dirty = true; }
+  for (const object of h.objects.slice(10, 13)) { object._crowdMotion!.record[0] += 5; object._crowdMotion!.dirty = true; }
   const mark = h.gl.ops.length;
   h.renderer.render(h.build(), viewport);
   const uploads = h.gl.ops.slice(mark).filter(op => op[0] === "bufferSubData");
@@ -185,13 +207,13 @@ test("a GPU-motion crowd draws as one call and uploads motion records only after
 });
 
 // Linear RGBA, as the hydration path stores a palette entry.
-const tintOf = (h, r, g, b) => new h.F32([r, g, b, 1]);
+const tintOf = (h: Fixture, r: number, g: number, b: number) => new h.F32([r, g, b, 1]);
 
-function uploadedWith(h, values) {
+function uploadedWith(h: Fixture, values: number[]) {
   return h.uploads.some(data => data.length === values.length && values.every((v, i) => Math.abs(data[i] - v) < 1e-6));
 }
 
-function colorBinding(gl, from) {
+function colorBinding(gl: PatchableGL, from: number) {
   const ops = gl.ops.slice(from);
   return {
     pointer: ops.filter(op => op[0] === "vertexAttribPointer" && op[1] === 9),
@@ -204,13 +226,13 @@ test("a tinted pose crowd binds one colour per agent and uploads it only when a 
   const h = fixture(6);
   const palette = [tintOf(h, 1, 0, 0), tintOf(h, 0, 1, 0), tintOf(h, 0, 0, 1)];
   h.objects.forEach((object, i) => { object._crowdSkin.tint = i === 4 ? null : palette[i % 3]; });
-  const expected = [];
+  const expected: number[] = [];
   h.objects.forEach((object, i) => expected.push(...(i === 4 ? [1, 1, 1, 1] : palette[i % 3])));
 
   const first = h.build();
   const [record] = first.meshObjects;
   const revision = record.crowdRevision;
-  assert.deepEqual(Array.from(record.crowdColors), expected, "the record carries 4 floats per agent, white for an untinted one");
+  assert.deepEqual(Array.from(record.crowdColors!), expected, "the record carries 4 floats per agent, white for an untinted one");
   h.renderer.render(first, viewport);
   const bound = colorBinding(h.gl, 0);
   assert.equal(bound.pointer.length, 1, "one instance-colour attribute binding for the batch");
@@ -244,7 +266,7 @@ test("a tinted pose crowd binds one colour per agent and uploads it only when a 
   const recolored = h.build();
   assert.equal(recolored.meshObjects[0], record);
   assert.equal(record.crowdRevision, posedRevision, "a recolour is not a pose revision");
-  assert.deepEqual(Array.from(record.crowdColors), expected);
+  assert.deepEqual(Array.from(record.crowdColors!), expected);
   h.renderer.render(recolored, viewport);
   const colorUploads = h.gl.ops.slice(mark).filter(op => (op[0] === "bufferSubData" || op[0] === "bufferData") && op[0] === "bufferSubData" && op[3] === 16 && op[4] === 3);
   assert.equal(colorUploads.length, 1, "one changed RGB span at the second agent, reusing the resident colour buffer");
@@ -297,7 +319,7 @@ test("a tinted GPU-motion crowd binds its colours beside the motion records", ()
   const bound = colorBinding(h.gl, 0);
   assert.equal(bound.pointer.length, 1);
   assert.ok(bound.flags.includes(1), "the motion program turns the colour attribute on");
-  const expected = [];
+  const expected: number[] = [];
   for (let i = 0; i < 8; i++) expected.push(...(i % 2 ? blue : red));
   assert.ok(uploadedWith(h, expected));
   assert.equal(drawn(h.gl).length, 1);

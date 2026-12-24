@@ -36,12 +36,14 @@ import { bootPage } from "./signal-batch-page.mts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
-const has = (name) => argv.includes("--" + name);
-function option(name, fallback) {
+const has = (name: string) => argv.includes("--" + name);
+function option(name: string): string | undefined;
+function option(name: string, fallback: string): string;
+function option(name: string, fallback?: string) {
   const at = argv.indexOf("--" + name);
   return at < 0 ? fallback : argv[at + 1];
 }
-const depthList = (name, fallback) => String(option(name, fallback)).split(",").map((depth) => Number(depth.trim())).filter((depth) => depth > 0);
+const depthList = (name: string, fallback: string) => String(option(name, fallback)).split(",").map((depth) => Number(depth.trim())).filter((depth) => depth > 0);
 
 if (has("help") || argv.length === 0) {
   const source = fs.readFileSync(fileURLToPath(import.meta.url), "utf8");
@@ -65,7 +67,7 @@ if (!settings.wasm || !settings.wasmExec) {
 }
 
 // An island program whose only shared-signal read, $deep, sits under `depth` nested elements.
-function deepIsland(depth) {
+function deepIsland(depth: number) {
   const nodes = [];
   for (let i = 0; i < depth; i++) nodes.push({ kind: 0, tag: "div", text: "", expr: 0, attrs: null, children: [i + 1] });
   nodes.push({ kind: 2, tag: "", text: "", expr: 0, attrs: null, children: null });
@@ -76,20 +78,20 @@ function deepIsland(depth) {
   });
 }
 
-const patches = [];
+const patches: Array<{ island: string; text: string }> = [];
 const page = await bootPage({
   wasm: settings.wasm, wasmExec: settings.wasmExec, tree: settings.tree, direct: settings.direct, id: "depth",
   applyPatches: (island, text) => patches.push({ island, text: String(text) }),
 });
 const { ctx } = page;
-const problems = [];
-const describe = (error) => String(error && error.message || error);
-const summary = [];
+const problems: string[] = [];
+const describe = (error: unknown) => String(error && (error as { message?: unknown }).message || error);
+const summary: string[] = [];
 
 // ---- island ---------------------------------------------------------------
 
 // Every island stays on the page, so each batch also re-renders the shallower ones.
-const islands = [];
+const islands: Array<{ id: string; depth: number; textPath: string }> = [];
 let sent = 0;
 for (const depth of settings.islandDepths) {
   if (problems.length) break;
@@ -117,7 +119,7 @@ for (const depth of settings.islandDepths) {
     }
     const heard = patches.slice(before);
     for (const island of islands) {
-      const ops = heard.filter((patch) => patch.island === island.id).flatMap((patch) => JSON.parse(patch.text));
+      const ops: Array<{ path: string; text: string }> = heard.filter((patch) => patch.island === island.id).flatMap((patch) => JSON.parse(patch.text));
       if (!(ops.length === 1 && ops[0].path === island.textPath && ops[0].text === value)) {
         problems.push(`island of ${depth} levels, batch ${i + 1}: expected one patch of text ${value} for the island of ${island.depth} levels, got ${JSON.stringify(ops).slice(0, 200)}`);
         break;
@@ -129,12 +131,12 @@ if (!problems.length && islands.length) summary.push(`island ${islands.map((isla
 
 // ---- json -----------------------------------------------------------------
 
-const jsonDone = [];
+const jsonDone: number[] = [];
 for (const depth of settings.jsonDepths) {
   if (problems.length) break;
   const name = "$json" + depth;
-  const nested = (i) => "[".repeat(depth) + i + "]".repeat(depth);
-  const heard = [];
+  const nested = (i: number) => "[".repeat(depth) + i + "]".repeat(depth);
+  const heard: string[] = [];
   ctx.subscribeSignalJSON(name, (text) => { heard.push(text); }, { immediate: false });
   for (let i = 0; i < settings.batches && !problems.length; i++) {
     const want = nested(i);

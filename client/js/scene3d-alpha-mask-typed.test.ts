@@ -30,11 +30,13 @@ const fixture = JSON.parse(execFileSync(
   ["run", "./client/js/testdata/alpha-mask-typed-fixture"],
   { cwd: REPO_ROOT, encoding: "utf8", timeout: 60000 }));
 
+interface CutoffSpec { present: boolean; value?: number | null }
+interface SceneSpec { opacity: number; rawCutoff: CutoffSpec; normalizedCutoff: number | null; pass: string }
 // Authored per-scene constants: exact raw opacity, exact raw alphaCutoff
 // presence/value, exact NORMALIZED cutoff, and the exact authored render
 // pass. These are contract constants, never derived from runtime values.
 // Note: discard routes opaque (the cutoff changes pixels, NOT routing).
-const SCENES = {
+const SCENES: Record<string, SceneSpec> = {
   opaque: {
     opacity: 1,
     rawCutoff: { present: false },
@@ -68,7 +70,7 @@ const SCENES = {
 };
 
 // Authored per-transition constants for the FINAL lowered object.
-const TRANSITIONS = {
+const TRANSITIONS: Record<string, { opacity: number; cutoff: number | null; pass: string }> = {
   "absent-to-zero": { opacity: 0, cutoff: 0, pass: "opaque" },
   "mask-to-disabled": { opacity: 0.5, cutoff: null, pass: "alpha" },
   "mask-to-absent": { opacity: 1, cutoff: null, pass: "opaque" },
@@ -77,11 +79,11 @@ const TRANSITIONS = {
 const srcDir = path.join(__dirname, "bootstrap-src");
 const SHARED_API_EXPORT_MARKER = "// Scene3D shared API";
 
-function readBootstrapSource(name) {
+function readBootstrapSource(name: string) {
   return fs.readFileSync(path.join(srcDir, name), "utf8");
 }
 
-function trimBeforeSharedApiExport(source) {
+function trimBeforeSharedApiExport(source: string) {
   const at = source.indexOf(SHARED_API_EXPORT_MARKER);
   assert.ok(at >= 0, "core export marker located");
   return source.slice(0, at);
@@ -120,13 +122,17 @@ function createContext() {
 
 const api = createContext();
 
+interface Transition { name: string; initial: { objects: object[] }; commands: object[] }
+/** The masking fields of a scene object, as Go wrote them or as the runtime normalized them. */
+interface MaskedObject { opacity?: number; alphaCutoff?: number | null }
+
 test("fixture shape: exact schema, exact five scene keys, exact three transition names", () => {
   assert.equal(typeof fixture, "object");
   assert.notEqual(fixture, null);
   assert.equal(fixture.schema, FIXTURE_SCHEMA);
   assert.deepEqual(Object.keys(fixture.scenes).sort(), FIXTURE_SCENE_KEYS);
   assert.ok(Array.isArray(fixture.transitions), "transitions array present");
-  assert.deepEqual(fixture.transitions.map((t) => t.name).sort(),
+  assert.deepEqual(fixture.transitions.map((t: Transition) => t.name).sort(),
     FIXTURE_TRANSITION_NAMES);
 });
 
@@ -142,7 +148,7 @@ test("every fixture scene ships exactly one shared typed-mask object", () => {
 // ---- RAW Go JSON assertions (presence AND value, kept separate from the
 // normalized-object assertions below).
 
-function assertRawOpacity(raw, expected, label) {
+function assertRawOpacity(raw: MaskedObject, expected: number, label: string) {
   assert.ok(Object.prototype.hasOwnProperty.call(raw, "opacity"),
     label + ": raw opacity key present");
   assert.strictEqual(typeof raw.opacity, "number",
@@ -150,7 +156,7 @@ function assertRawOpacity(raw, expected, label) {
   assert.strictEqual(raw.opacity, expected, label + ": exact raw opacity");
 }
 
-function assertRawCutoff(raw, spec, label) {
+function assertRawCutoff(raw: MaskedObject, spec: CutoffSpec, label: string) {
   const has = Object.prototype.hasOwnProperty.call(raw, "alphaCutoff");
   assert.strictEqual(has, spec.present,
     label + ": raw alphaCutoff presence exactly " + spec.present);
@@ -173,14 +179,14 @@ function assertRawCutoff(raw, spec, label) {
 
 // ---- NORMALIZED object assertions.
 
-function assertNormalizedOpacity(normalized, expected, label) {
+function assertNormalizedOpacity(normalized: MaskedObject, expected: number, label: string) {
   assert.strictEqual(typeof normalized.opacity, "number",
     label + ": normalized opacity strictly numeric");
   assert.strictEqual(normalized.opacity, expected,
     label + ": exact normalized opacity");
 }
 
-function assertNormalizedCutoff(normalized, expected, label) {
+function assertNormalizedCutoff(normalized: MaskedObject, expected: number | null, label: string) {
   if (expected === null) {
     // Missing and disabled BOTH normalize to strict null (never undefined).
     assert.notStrictEqual(normalized.alphaCutoff, undefined,
@@ -201,7 +207,7 @@ function assertNormalizedCutoff(normalized, expected, label) {
 
 // sceneMaterialRenderPass is always consulted through the material profile,
 // never on the raw normalized object.
-function profilePass(normalized) {
+function profilePass(normalized: MaskedObject) {
   return api.sceneMaterialRenderPass(api.sceneObjectMaterialProfile(normalized));
 }
 
@@ -226,7 +232,7 @@ for (const name of FIXTURE_SCENE_KEYS) {
 // Map-backed scene state seeded with the transition's own initial object
 // (transition.initial.objects[0]) plus the empty label/sprite/html/light
 // maps the production command applier expects.
-function newState(initialNormalized) {
+function newState(initialNormalized: MaskedObject & { id: string }) {
   return {
     objects: new Map([[String(initialNormalized.id), initialNormalized]]),
     labels: new Map(),
@@ -236,7 +242,7 @@ function newState(initialNormalized) {
   };
 }
 
-function loweredFinalObject(transition) {
+function loweredFinalObject(transition: Transition) {
   const spec = TRANSITIONS[transition.name];
   assert.ok(spec, "authored expectation exists for " + transition.name);
   const initial =
@@ -249,7 +255,7 @@ function loweredFinalObject(transition) {
     transition.name + ": diff commands apply synchronously");
   assert.equal(state.objects.size, 1,
     transition.name + ": exactly one object after commands");
-  return state.objects.values().next().value;
+  return state.objects.values().next().value!;
 }
 
 for (const transition of fixture.transitions) {

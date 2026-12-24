@@ -18,7 +18,9 @@ const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.t
 // unit tests read backend source text (see scene3d-renderer-architecture.test.ts).
 const webgpuSrc = readSceneRendererBackendSrc("webgpu");
 
-function extractFn(source, name) {
+interface PipelineAttribute { name: string; source: string; components: number; format: string; shaderLocation: number }
+
+function extractFn(source: string, name: string) {
   const start = source.indexOf("function " + name + "(");
   assert.ok(start >= 0, "missing " + name);
   let depth = 0;
@@ -33,8 +35,8 @@ function extractFn(source, name) {
 }
 
 function makeSandbox() {
-  const sandbox = {
-    sceneNumber(value, fallback) {
+  const sandbox: import("node:vm").Context = {
+    sceneNumber(value: unknown, fallback: number) {
       const n = typeof value === "number" ? value : Number(value);
       return Number.isFinite(n) ? n : fallback;
     },
@@ -74,7 +76,7 @@ test("webgpu sceneSelenaPipelineAttributes: custom float and vec3 descriptors ge
       { location: 4, name: "flowVec", type: "vec3" },
     ],
   };
-  const out = sandbox.sceneSelenaPipelineAttributes(layout);
+  const out: PipelineAttribute[] = sandbox.sceneSelenaPipelineAttributes(layout);
   const byName = Object.fromEntries(out.map((a) => [a.name, a]));
 
   assert.equal(byName.position.source, "positions");
@@ -97,7 +99,7 @@ test("webgpu sceneSelenaPipelineAttributes: fails closed on reserved names, bad 
 
   // A custom attribute reusing a reserved builtin alias is dropped even
   // though sceneSelenaAttributeSource only recognizes bare "position" et al.
-  let out = sandbox.sceneSelenaPipelineAttributes({
+  let out: PipelineAttribute[] = sandbox.sceneSelenaPipelineAttributes({
     attributes: [{ location: 2, name: "tangents", type: "vec3" }],
   });
   assert.equal(out.length, 0, "reserved alias must never become a custom attribute");

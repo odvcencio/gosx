@@ -4,8 +4,11 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { bootstrapRuntimeSource, bootstrapFeatureEnginesSource, createContext, runScript, flushAsyncWork, FakeElement } = require("./runtime-test-harness.ts");
 
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type FakeNode = import("./runtime-test-harness.ts").FakeNode;
+
 const BRIDGE_URL = "/gosx/assets/runtime/bootstrap-feature-engine-bridge.abcd.js";
-const chunk = (name, marker) => `(function(){
+const chunk = (name: string, marker: string) => `(function(){
   window.__gosx_register_bootstrap_feature(${JSON.stringify(name)}, function(api) {
     window.${marker} = (window.${marker} || 0) + 1;
     window.${marker}_has_ensure = typeof api.ensureBootstrapFeature === "function";
@@ -13,7 +16,7 @@ const chunk = (name, marker) => `(function(){
   });
 })();`;
 
-function contractElement(assets) {
+function contractElement(assets: { bootstrapFeatureEngineBridgePath?: string }) {
   const el = new FakeElement("script", null);
   el.id = "gosx-document";
   el.textContent = JSON.stringify({ version: 1, assets: { bootstrapMode: "full", manifest: true, ...assets } });
@@ -82,15 +85,15 @@ test("the preload fallback matches the whole feature name, not a prefix", async 
 test("text layout releases a failed load during the error event without clearing an immediate retry", async () => {
   const env = createContext({});
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
-  const scripts = [];
-  env.document.head.appendChild = script => { scripts.push(script); return script; };
+  const scripts: FakeElement[] = [];
+  env.document.head.appendChild = <T extends FakeNode>(script: T & FakeElement) => { scripts.push(script); return script; };
   const load = env.context.__gosx_load_text_layout_engine;
   const first = load();
-  scripts[0].onerror(new Error("network failure"));
+  scripts[0].onerror!(new Error("network failure"));
   const second = load();
   assert.equal(scripts.length, 2, "the error event must release the old load synchronously");
   assert.equal(await first, false);
   assert.equal(load(), second, "the old rejection must not clear the new promise");
-  scripts[1].onload();
+  scripts[1].onload!();
   assert.equal(await second, false);
 });

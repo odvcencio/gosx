@@ -14,7 +14,7 @@ const { architecture, readSceneRendererBackendSrc } = require("./scene3d-rendere
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 const TURBO_TS_PATH = path.join(REPO_ROOT, "client/runtime/scene3d/webgl-vao-ubo.ts");
 
-function transpileTS(source) {
+function transpileTS(source: string) {
   return ts.transpileModule(source, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText;
@@ -31,17 +31,25 @@ function createTurboContext(extraGlobals = {}) {
   return ctx;
 }
 
-function createMockWebGL2(options = {}) {
+interface MockGLObject { id: number; kind: string }
+type MockGLOp = [name: string, ...args: unknown[]];
+interface MultiDrawCall {
+  kind: string; mode: GLenum; type: GLenum; drawCount: number;
+  counts: number[]; offsets: number[]; instanceCounts?: number[];
+}
+
+function createMockWebGL2(options: { blockIndices?: Record<string, number>; withMultiDraw?: boolean } = {}) {
   let seq = 0;
   let contextLost = false;
-  const ops = [];
-  const vaos = new Set();
-  const buffers = new Set();
-  const storage = new Map();
+  const ops: MockGLOp[] = [];
+  const vaos = new Set<MockGLObject>();
+  const buffers = new Set<MockGLObject>();
+  const storage = new Map<MockGLObject | null, Uint8Array<ArrayBuffer>>();
   const blockIndices = new Map(Object.entries(options.blockIndices || { SceneFrameUBO: 0, SceneMaterialUBO: 1 }));
-  const multiDrawCalls = [];
+  const multiDrawCalls: MultiDrawCall[] = [];
   const multiDrawExt = options.withMultiDraw ? {
-    multiDrawElementsInstancedWEBGL(mode, counts, countsOffset, type, offsets, offsetsOffset, instanceCounts, instanceOffset, drawCount) {
+    multiDrawElementsInstancedWEBGL(mode: GLenum, counts: Int32Array, countsOffset: number, type: GLenum,
+        offsets: Int32Array, offsetsOffset: number, instanceCounts: Int32Array, instanceOffset: number, drawCount: number) {
       ops.push(["multiDrawElementsInstancedWEBGL", mode, drawCount]);
       multiDrawCalls.push({
         kind: "instanced",
@@ -53,7 +61,7 @@ function createMockWebGL2(options = {}) {
         instanceCounts: Array.from(instanceCounts.slice(instanceOffset, instanceOffset + drawCount)),
       });
     },
-    multiDrawElementsWEBGL(mode, counts, countsOffset, type, offsets, offsetsOffset, drawCount) {
+    multiDrawElementsWEBGL(mode: GLenum, counts: Int32Array, countsOffset: number, type: GLenum, offsets: Int32Array, offsetsOffset: number, drawCount: number) {
       ops.push(["multiDrawElementsWEBGL", mode, drawCount]);
       multiDrawCalls.push({
         kind: "elements",
@@ -66,10 +74,10 @@ function createMockWebGL2(options = {}) {
     },
   } : null;
 
-  let boundArrayBuffer = null;
-  let boundElementBuffer = null;
-  let boundUniformBuffer = null;
-  let boundVAO = null;
+  let boundArrayBuffer: MockGLObject | null = null;
+  let boundElementBuffer: MockGLObject | null = null;
+  let boundUniformBuffer: MockGLObject | null = null;
+  let boundVAO: MockGLObject | null = null;
 
   const gl = {
     TRIANGLES: 0x0004,
@@ -85,7 +93,7 @@ function createMockWebGL2(options = {}) {
     buffers,
     storage,
     multiDrawCalls,
-    setContextLost(lost) {
+    setContextLost(lost: boolean) {
       contextLost = Boolean(lost);
       if (contextLost) {
         vaos.clear();
@@ -95,7 +103,7 @@ function createMockWebGL2(options = {}) {
       }
     },
     isContextLost() { return contextLost; },
-    getExtension(name) {
+    getExtension(name: string) {
       ops.push(["getExtension", name]);
       if (name === "WEBGL_multi_draw") return multiDrawExt;
       return null;
@@ -106,12 +114,12 @@ function createMockWebGL2(options = {}) {
       ops.push(["createVertexArray", vao.id]);
       return vao;
     },
-    deleteVertexArray(vao) {
+    deleteVertexArray(vao: MockGLObject) {
       vaos.delete(vao);
       if (boundVAO === vao) boundVAO = null;
       ops.push(["deleteVertexArray", vao && vao.id]);
     },
-    bindVertexArray(vao) {
+    bindVertexArray(vao: MockGLObject | null) {
       boundVAO = vao;
       ops.push(["bindVertexArray", vao ? vao.id : null]);
     },
@@ -121,18 +129,18 @@ function createMockWebGL2(options = {}) {
       ops.push(["createBuffer", buf.id]);
       return buf;
     },
-    deleteBuffer(buf) {
+    deleteBuffer(buf: MockGLObject) {
       buffers.delete(buf);
       storage.delete(buf);
       ops.push(["deleteBuffer", buf && buf.id]);
     },
-    bindBuffer(target, buf) {
+    bindBuffer(target: GLenum, buf: MockGLObject | null) {
       if (target === gl.ARRAY_BUFFER) boundArrayBuffer = buf;
       else if (target === gl.ELEMENT_ARRAY_BUFFER) boundElementBuffer = buf;
       else if (target === gl.UNIFORM_BUFFER) boundUniformBuffer = buf;
       ops.push(["bindBuffer", target, buf ? buf.id : null]);
     },
-    bufferData(target, dataOrSize) {
+    bufferData(target: GLenum, dataOrSize: number | ArrayBufferView) {
       const targetBuf = target === gl.ARRAY_BUFFER ? boundArrayBuffer : target === gl.ELEMENT_ARRAY_BUFFER ? boundElementBuffer : boundUniformBuffer;
       const bytes = typeof dataOrSize === "number"
         ? new Uint8Array(dataOrSize)
@@ -140,53 +148,57 @@ function createMockWebGL2(options = {}) {
       storage.set(targetBuf, bytes);
       ops.push(["bufferData", target, targetBuf && targetBuf.id, bytes.length]);
     },
-    bufferSubData(target, offset, data) {
+    bufferSubData(target: GLenum, offset: number, data: ArrayBufferView) {
       const targetBuf = target === gl.UNIFORM_BUFFER ? boundUniformBuffer : boundArrayBuffer;
       const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
       const dst = storage.get(targetBuf);
       if (dst) dst.set(bytes, offset);
       ops.push(["bufferSubData", target, targetBuf && targetBuf.id, offset, bytes.length]);
     },
-    bindBufferRange(target, index, buffer, offset, size) {
+    bindBufferRange(target: GLenum, index: number, buffer: MockGLObject | null, offset: number, size: number) {
       ops.push(["bindBufferRange", target, index, buffer && buffer.id, offset, size]);
     },
-    getUniformBlockIndex(program, name) {
+    getUniformBlockIndex(program: { id: number } | null, name: string) {
       ops.push(["getUniformBlockIndex", program && program.id, name]);
       return blockIndices.has(name) ? blockIndices.get(name) : 0xffffffff;
     },
-    uniformBlockBinding(program, blockIndex, bindingPoint) {
+    uniformBlockBinding(program: { id: number } | null, blockIndex: number, bindingPoint: number) {
       ops.push(["uniformBlockBinding", program && program.id, blockIndex, bindingPoint]);
     },
-    enableVertexAttribArray(loc) { ops.push(["enableVertexAttribArray", loc]); },
-    vertexAttribPointer(loc, size, type, normalized, stride, offset) {
+    enableVertexAttribArray(loc: number) { ops.push(["enableVertexAttribArray", loc]); },
+    vertexAttribPointer(loc: number, size: number, type: GLenum, normalized: boolean, stride: number, offset: number) {
       ops.push(["vertexAttribPointer", loc, size, type, normalized, stride, offset]);
     },
-    vertexAttribIPointer(loc, size, type, stride, offset) {
+    vertexAttribIPointer(loc: number, size: number, type: GLenum, stride: number, offset: number) {
       ops.push(["vertexAttribIPointer", loc, size, type, stride, offset]);
     },
-    vertexAttribDivisor(loc, divisor) { ops.push(["vertexAttribDivisor", loc, divisor]); },
-    drawElements(mode, count, type, offset) {
+    vertexAttribDivisor(loc: number, divisor: number) { ops.push(["vertexAttribDivisor", loc, divisor]); },
+    drawElements(mode: GLenum, count: number, type: GLenum, offset: number) {
       ops.push(["drawElements", mode, count, type, offset]);
     },
-    drawElementsInstanced(mode, count, type, offset, instanceCount) {
+    drawElementsInstanced(mode: GLenum, count: number, type: GLenum, offset: number, instanceCount: number) {
       ops.push(["drawElementsInstanced", mode, count, type, offset, instanceCount]);
     },
-    drawArrays(mode, first, count) {
+    drawArrays(mode: GLenum, first: number, count: number) {
       ops.push(["drawArrays", mode, first, count]);
     },
-    drawArraysInstanced(mode, first, count, instanceCount) {
+    drawArraysInstanced(mode: GLenum, first: number, count: number, instanceCount: number) {
       ops.push(["drawArraysInstanced", mode, first, count, instanceCount]);
     },
   };
   return gl;
 }
 
+interface VertexBinding {
+  location: number; buffer: object; size?: number; offset?: number; stride?: number; divisor?: number; byteLength?: number;
+}
+
 test("interleaved VAO attribute keys track mutations, first size and generation", () => {
   const ctx = createTurboContext();
   const cache = ctx.sceneWebGLCreateVAOCache(4);
   const buffer = {};
-  const a: any = { location: 1, buffer, size: 3, offset: 16, stride: 64 };
-  const b = { ...a, location: 2, offset: 32 };
+  const a: VertexBinding = { location: 1, buffer, size: 3, offset: 16, stride: 64 };
+  const b: Record<string, unknown> = { ...a, location: 2, offset: 32 };
   const key = () => ctx.sceneWebGLBuildVAOKey(cache, [a, b], null).key;
   const first = key();
   assert.equal(key(), first);
@@ -623,7 +635,7 @@ test("WebGL2 live turbo wires uboFrame/uboLights, per-(geometry,program) VAO poo
   };
   const owner = new WeakMap();
   const ownedBufs = new Set();
-  const cachedFn = (cache, key, createFn, uploadFn) => {
+  const cachedFn = (cache: WeakMap<object, object>, key: object, createFn: () => object, uploadFn: (buffer: object, key: object) => void) => {
     let b = cache.get(key);
     if (!b) { b = createFn(); uploadFn(b, key); cache.set(key, b); }
     return b;
@@ -685,18 +697,18 @@ test("material UBO macros survive a packed fragment with a local vector m", () =
 });
 
 test("rectangular lights reuse the light block and upload the fitted table once when available", () => {
-  const host: any = {};
+  const host: { __gosx_scene3d_hair_sss_wgpu_api?: object } = {};
   const ctx = createTurboContext({ window: host });
   const gl = createMockWebGL2({ blockIndices: { SceneLightsUBO: 2 } });
   const program = { id: 81 };
   const rect = { kind: "rect-area", width: 3, height: 0.25 };
   const spot = { kind: "spot", angle: 0.75, penumbra: 0.125 };
   const sync = (lights = [rect, spot]) => ctx.sceneWebGLSyncLightsUBO(gl, program, lights, {});
-  const tables = () => gl.ops.filter((op: any[]) => op[0] === "bufferSubData" && op[3] === 656);
+  const tables = () => gl.ops.filter((op) => op[0] === "bufferSubData" && op[3] === 656);
   assert.ok(sync());
   const { uboPool: pool } = ctx.sceneWebGLGetTurboState(gl);
   const buffer = pool.uboLights.buffer;
-  const data = gl.storage.get(buffer);
+  const data = gl.storage.get(buffer)!;
   assert.equal(data.byteLength, 656 + 31 * 31 * 16);
   const floats = new Float32Array(data.buffer);
   assert.deepEqual([floats[7], floats[101], floats[102]], [5, 3, 0.25]);
@@ -738,7 +750,7 @@ test("rectangular lights reuse the light block and upload the fitted table once 
 
 test("instanced mesh VAOs reuse bound streams without synchronous attribute queries", () => {
   const source = readSceneRendererBackendSrc("webgl", { availableSources: architecture.sourceSets.webgl.sources });
-  const gl: any = createMockWebGL2();
+  const gl: ReturnType<typeof createMockWebGL2> & Partial<Record<"getVertexAttrib" | "getVertexAttribOffset", () => void>> = createMockWebGL2();
   gl.getVertexAttrib = gl.getVertexAttribOffset = () => assert.fail("attribute readback during submit");
   const pos = gl.createBuffer(), matrix = gl.createBuffer(), color = gl.createBuffer();
   const ctx = createTurboContext({ gl, staticMeshArrayVBOs: new WeakMap(), ensureStaticArrayVBO: () => pos });
@@ -750,12 +762,12 @@ test("instanced mesh VAOs reuse bound streams without synchronous attribute quer
     assert.ok(end > start, name);
     vm.runInContext(transpileTS(source.slice(start, source.indexOf("}", end) + 1)), ctx);
   }
-  const bindings: any[] = [];
+  const bindings: VertexBinding[] = [];
   assert.equal(ctx.bindInstancedVertexAttribute(0, new Float32Array(9), 3, [0, 0, 0], bindings), 3);
   assert.equal(ctx.bindInstancedVertexAttribute(-1, null, 3, [0, 1, 0], bindings), 0);
   ctx.bindInstanceMatrixAttributes(2, bindings, matrix, 128);
   ctx.bindInstanceColors({ attributes: { instanceColor: 6 } }, color, bindings);
-  assert.deepEqual(bindings.map((b: any) => [b.location, b.buffer, b.stride || 0, b.offset || 0, b.divisor || 0]), [
+  assert.deepEqual(bindings.map((b) => [b.location, b.buffer, b.stride || 0, b.offset || 0, b.divisor || 0]), [
     [0, pos, 0, 0, 0], [2, matrix, 64, 0, 1], [3, matrix, 64, 16, 1],
     [4, matrix, 64, 32, 1], [5, matrix, 64, 48, 1], [6, color, 0, 0, 1],
   ]);
@@ -769,5 +781,5 @@ test("instanced mesh VAOs reuse bound streams without synchronous attribute quer
   state.instancedDrawInfo.bindings = bindings.slice(0, -1);
   draw();
   assert.equal(state.vaoCache.stats.misses, 2, "disabling per-instance color changes the layout");
-  assert.equal(gl.ops.filter((op: any) => op[0] === "drawArraysInstanced").length, 3);
+  assert.equal(gl.ops.filter((op) => op[0] === "drawArraysInstanced").length, 3);
 });

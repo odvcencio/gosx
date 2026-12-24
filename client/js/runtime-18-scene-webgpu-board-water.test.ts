@@ -9,7 +9,7 @@ const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.t
 // factory lives in ./runtime-test-harness.ts.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
@@ -49,6 +49,30 @@ const {
   waterComputeKernelPipeline,
   assertWaterComputeKernelBindings,
 } = require("./runtime-test-harness.ts");
+type FakeGPUState = import("./runtime-test-harness.ts").FakeGPUState;
+type BoardWebGPUHarness = import("./runtime-test-harness.ts").BoardWebGPUHarness;
+type FakeGPUDevice = import("./runtime-test-harness.ts").FakeGPUDevice;
+type FakeGPUBuffer = import("./runtime-test-harness.ts").FakeGPUBuffer;
+type FakeGPUBindGroup = import("./runtime-test-harness.ts").FakeGPUBindGroup;
+type GPUUpload = import("./runtime-test-harness.ts").GPUUpload;
+type RecordedVertexBuffer = import("./runtime-test-harness.ts").RecordedVertexBuffer;
+type DeviceCallCounts = import("./runtime-test-harness.ts").DeviceCallCounts;
+type SceneBundleCamera = import("./runtime-test-harness.ts").SceneBundleCamera;
+type SceneDrawBundle = import("./runtime-test-harness.ts").SceneDrawBundle;
+type SceneQualityProfile = import("./runtime-test-harness.ts").SceneQualityProfile;
+
+// The object that keeps a skinned mesh's GPU state between frames.
+interface SkinOwner {
+  id: string;
+  _gosxWGPUElioSkinRecord?: { outputBuffer?: FakeGPUBuffer; bindGroup?: FakeGPUBindGroup | null };
+}
+
+// A bundle as the Go side marshals it. The renderer's board adapter adds the lists that it lacks.
+interface BoardBundle extends Partial<Omit<SceneDrawBundle, "camera">> {
+  camera: Partial<SceneBundleCamera>;
+  worldNormals?: number[];
+}
+
 
 test("Selena water surface samples only the projected texture required by each mesh subtype", () => {
   const wgsl = waterSurfaceSelenaFixture.wgsl;
@@ -147,7 +171,7 @@ test("Scene3D WebGPU pool pass routes through the generic Selena render path wit
     (p) => p.desc && p.desc.label && String(p.desc.label).indexOf("WaterPool") >= 0,
   );
   assert.ok(poolPipeline, "expected a compiled gosx-selena-*-WaterPool-* render pipeline");
-  const poolBGL = poolPipeline.desc.layout.desc.bindGroupLayouts[0];
+  const poolBGL = poolPipeline.desc.layout.desc!.bindGroupLayouts[0];
   // Array.from (the OUTER realm's, not the sandboxed vm context's) copies the
   // vm-context entries into plain outer-realm values -- they were built by
   // code running inside env.context's vm.Context, so without this copy
@@ -251,7 +275,7 @@ test("Scene3D WebGPU water surface/surface-below/caustics passes route through t
     (p) => p.desc && p.desc.label && String(p.desc.label).indexOf("WaterSurface-") >= 0 && String(p.desc.label).indexOf("WaterSurfaceBelow") < 0,
   );
   assert.ok(surfacePipeline, "expected a compiled gosx-selena-*-WaterSurface-* render pipeline");
-  const surfaceBGL = surfacePipeline.desc.layout.desc.bindGroupLayouts[0];
+  const surfaceBGL = surfacePipeline.desc.layout.desc!.bindGroupLayouts[0];
   const surfaceBindings = Array.from(surfaceBGL.desc.entries, (e) => e.binding).sort((a, b) => a - b);
   assert.deepEqual(surfaceBindings, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], "surface bind group layout must expose uniform(0) + 6 textures/samplers(1-12) + grid(13) + state(14)");
   const skyEntry = surfaceBGL.desc.entries.find((e) => e.binding === 5);
@@ -310,37 +334,33 @@ test("Scene3D WebGPU water surface/surface-below/caustics passes route through t
   const normalScale = waterSelenaFieldFloats(waterSurfaceSelenaFixture.layout, surfaceFloats, "normalScale", 1)[0];
   assert.equal(normalScale, 1, "normalScale must reach the surface pass uniform buffer (entry.normalScale, default 1.0)");
 
-  // Every real (non-mesh-RTT-dependent) texture binding must resolve to a
-  // LIVE view, not silently collapse to the shared 1x1 placeholder. With
-  // tileTexture/cubeMap URLs supplied and the caustics pass having rendered
-  // this frame, tile(1)/caustic(3)/sky(5) must each be genuinely distinct
-  // resources; objectRefractionTex(7)/objectReflectionTex(9)/
-  // objectClippedReflectionTex(11) legitimately fall back to the SAME shared
-  // placeholder here (a plain Sphere, kind<2.5, never populates the
-  // mesh-projected RTT targets) -- comparing against that known-placeholder
-  // group is a robust way to prove the other three are NOT placeholders
-  // without reaching into renderer-private state.
+  // Every texture binding must resolve to a LIVE view, not silently collapse
+  // to a shared placeholder. The water system owns its caustics target
+  // and its three object targets, also while no mesh is projected into them.
   // The fake device's createTexture().createView() mints a FRESH wrapper
-  // object on every call (even for the same underlying texture), so identity
-  // is compared via textureId (the fake's real per-texture identity marker),
-  // not object reference equality.
-  function textureIdFor(binding) {
-    const entry = surfaceBindGroup.desc.entries.find((e) => e.binding === binding);
+  // object on every call (even for the same underlying texture), so the
+  // texture is found via textureId (the fake's real per-texture identity
+  // marker), not object reference equality.
+  function textureFor(binding: number) {
+    const group = harness.fake.state.bindGroups.findLast((bg) => bg.desc && bg.desc.layout === surfaceBGL)!;
+    const entry = group.desc.entries.find((e) => e.binding === binding);
     assert.ok(entry, "expected a texture entry at binding " + binding);
-    assert.ok(entry.resource && entry.resource.__kind === "textureView", "expected binding " + binding + " to resolve to a textureView resource");
-    return entry.resource.textureId;
+    const resource = entry.resource;
+    assert.ok(resource && resource.__kind === "textureView", "expected binding " + binding + " to resolve to a textureView resource");
+    return harness.fake.state.textures.find((texture) => texture.id === resource.textureId)!;
   }
-  const tileId = textureIdFor(1);
-  const causticId = textureIdFor(3);
-  const skyId = textureIdFor(5);
-  const refractionId = textureIdFor(7);
-  const reflectionId = textureIdFor(9);
-  const clippedReflectionId = textureIdFor(11);
-  assert.equal(reflectionId, refractionId, "sanity: with no active mesh-RTT subject, objectReflectionTex shares the same placeholder as objectRefractionTex");
-  assert.equal(clippedReflectionId, refractionId, "sanity: with no active mesh-RTT subject, objectClippedReflectionTex shares the same placeholder as objectRefractionTex");
-  assert.notEqual(tileId, refractionId, "tileTexture must resolve to the loaded /water/tiles.jpg view, not fall back to the placeholder");
-  assert.notEqual(causticId, refractionId, "causticTexture must resolve to the live gosx:water:*:caustics render-target view, not fall back to the placeholder");
-  assert.notEqual(skyId, refractionId, "sky must resolve to the loaded cube-map view, not fall back to the placeholder");
+  // The tile and sky images load after the first frame, so the second frame
+  // binds the textures that their pixels were copied to.
+  await flushAsyncWork();
+  await renderPreparedFrame(harness.renderer, sceneState, { width: 64, height: 64 });
+  const loaded = harness.fake.state.copyExternalCalls.map((call) => call.texture);
+  assert.deepEqual(harness.env.imageLoads.filter((src) => !/[xyz](pos|neg)/.test(src)), ["/water/tiles.jpg"], "the only image besides the sky faces is the tile image");
+  assert.ok(loaded.includes(textureFor(1)), "tileTexture must resolve to the /water/tiles.jpg view, not fall back to the placeholder");
+  assert.equal(textureFor(3).desc.label, "gosx-water-caustics-target", "causticTexture must resolve to the live gosx:water:*:caustics render-target view");
+  assert.ok(loaded.includes(textureFor(5)), "sky must resolve to the cube-map view, not fall back to the placeholder");
+  assert.equal(textureFor(7).desc.label, "gosx-water-object-refraction-target");
+  assert.equal(textureFor(9).desc.label, "gosx-water-object-reflection-target");
+  assert.equal(textureFor(11).desc.label, "gosx-water-object-clipped-reflection-target");
 });
 
 test("Scene3D WebGPU water compound-shadow / object-mesh-shadow passes route through the generic Selena render path (G1 array-uniform packing)", async () => {
@@ -452,7 +472,7 @@ test("Scene3D WebGPU water compound-shadow / object-mesh-shadow passes route thr
 
   const spheresWrite = harness.fake.state.writeBufferCalls.find((call) => call.data && call.data.length === 144);
   assert.ok(spheresWrite, "expected a 576-byte (144-float) UserUniforms write for the compound-shadow material");
-  const floats = Array.from(spheresWrite.data);
+  const floats = Array.from(spheresWrite.data as GPUUpload);
   const sphereBase = 16; // 64 bytes / 4
   // Compare against Math.fround (the value re-rounded through float32) since
   // spheresWrite.data is itself a Float32Array -- sphere0.offsetX (0.2) is
@@ -561,11 +581,11 @@ test("Scene3D WebGPU water object-material/duck-material meshes route through th
 
   // Object material samples the real caustic target; duck adds its albedo
   // texture. Both then bind the state grid and sampled height texture.
-  const objectMatBGL = objectMatPipeline.desc.layout.desc.bindGroupLayouts[0];
+  const objectMatBGL = objectMatPipeline.desc.layout.desc!.bindGroupLayouts[0];
   const objectMatBindings = Array.from(objectMatBGL.desc.entries, (e) => e.binding).sort((a, b) => a - b);
   assert.deepEqual(objectMatBindings, [0, 1, 2, 3, 4], "object-material bind group layout must expose uniform(0) + caustic(1-2) + grid(3) + state(4)");
 
-  const duckMatBGL = duckMatPipeline.desc.layout.desc.bindGroupLayouts[0];
+  const duckMatBGL = duckMatPipeline.desc.layout.desc!.bindGroupLayouts[0];
   const duckMatBindings = Array.from(duckMatBGL.desc.entries, (e) => e.binding).sort((a, b) => a - b);
   assert.deepEqual(duckMatBindings, [0, 1, 2, 3, 4, 5, 6], "duck-material bind group layout must expose uniform(0) + model/caustic textures(1-4) + grid(5) + state(6)");
 
@@ -699,7 +719,7 @@ test("[perf-shape] adaptive survival quality cadences moving duck RTT work", asy
       (p) => p.desc && p.desc.label && String(p.desc.label).indexOf("WaterSurface-") >= 0 && String(p.desc.label).indexOf("WaterSurfaceBelow") < 0,
     );
     assert.ok(surfacePipeline, "expected the Selena surface pipeline by frame " + frame);
-    const surfaceBGL = surfacePipeline.desc.layout.desc.bindGroupLayouts[0];
+    const surfaceBGL = surfacePipeline.desc.layout.desc!.bindGroupLayouts[0];
     const surfaceBindGroup = harness.fake.state.bindGroups.slice().reverse().find((bg) => bg.desc && bg.desc.layout === surfaceBGL);
     assert.ok(surfaceBindGroup, "expected the Selena surface bind group by frame " + frame);
     const surfaceFloats = waterSelenaLastUniformWrite(harness.fake, surfaceBindGroup);
@@ -734,13 +754,13 @@ test("Scene3D WebGPU submits only the water surface side facing the camera", asy
   harness.canvas.width = 64;
   harness.canvas.height = 64;
 
-  async function renderAtCameraY(cameraY, nowMS) {
+  async function renderAtCameraY(cameraY: number, nowMS: number) {
     const bundle = api.createSceneRenderBundle(
       64, 64, "#000000", { x: 0, y: cameraY, z: 4, fov: 60, near: 0.05, far: 128 },
       objects, [], [], [], [], {}, nowMS / 1000, [], [], [], state.waterSystems, [], 0, false,
     );
     await renderPreparedFrame(harness.renderer, bundle, { width: 64, height: 64 }, { nowMS, active: true });
-    return harness.mount.__gosxScene3DWebGPUStats;
+    return harness.mount.__gosxScene3DWebGPUStats!;
   }
 
   const above = await renderAtCameraY(1, 0);
@@ -766,7 +786,7 @@ test("Scene3D fake WebGPU water executes fixed ticks, normals, and queued events
   harness.canvas.width = 64;
   harness.canvas.height = 64;
 
-  async function renderAt(nowMS) {
+  async function renderAt(nowMS: number) {
     const bundle = api.createSceneRenderBundle(
       64, 64, "#000000",
       { x: 0, y: 0, z: 4, fov: 60, near: 0.05, far: 128 },
@@ -779,7 +799,7 @@ test("Scene3D fake WebGPU water executes fixed ticks, normals, and queued events
       qualityTier: "balanced",
       qualityRevision: 0,
     });
-    return harness.mount.__gosxScene3DWebGPUStats;
+    return harness.mount.__gosxScene3DWebGPUStats!;
   }
 
   let stats = await renderAt(0);
@@ -858,7 +878,7 @@ test("Scene3D fake WebGPU water drains an ENTIRE queued dropEvents burst in one 
   harness.canvas.width = 64;
   harness.canvas.height = 64;
 
-  async function renderAt(nowMS) {
+  async function renderAt(nowMS: number) {
     const bundle = api.createSceneRenderBundle(
       64, 64, "#000000",
       { x: 0, y: 0, z: 4, fov: 60, near: 0.05, far: 128 },
@@ -867,7 +887,7 @@ test("Scene3D fake WebGPU water drains an ENTIRE queued dropEvents burst in one 
     await renderPreparedFrame(harness.renderer, bundle, { width: 64, height: 64 }, {
       nowMS, displayDeltaMS: 0, active: true, qualityTier: "balanced", qualityRevision: 0,
     });
-    return harness.mount.__gosxScene3DWebGPUStats;
+    return harness.mount.__gosxScene3DWebGPUStats!;
   }
 
   await renderAt(0); // anchor the fixed clock
@@ -910,14 +930,14 @@ test("Scene3D fake WebGPU quality transitions preserve simulation buffers and au
   entry.objectTexturePixelBudget = 786432;
   harness.canvas.width = 64;
   harness.canvas.height = 64;
-  async function renderProfile(nowMS, revision, profile) {
+  async function renderProfile(nowMS: number, revision: number, profile: Partial<SceneQualityProfile>) {
     const bundle = api.createSceneRenderBundle(
       64, 64, "#000000",
       { x: 0, y: 0, z: 4, fov: 60, near: 0.05, far: 128 },
       objects, [], [], [], [], {}, nowMS / 1000, [], [], [], state.waterSystems, [], 0, false,
     );
     await renderPreparedFrame(harness.renderer, bundle, { width: 64, height: 64 }, { nowMS, active: true, qualityEnabled: true, qualityRevision: revision, qualityProfile: profile });
-    return harness.mount.__gosxScene3DWebGPUStats;
+    return harness.mount.__gosxScene3DWebGPUStats!;
   }
   const balanced = { tier: "balanced", dprCap: 1.25, surfaceResolution: 128, causticsResolution: 384, objectShadowResolution: 384, objectTextureMaxSide: 384, objectTexturePixelBudget: 442368, expensivePassCadence: 2 };
   let stats = await renderProfile(0, 1, balanced);
@@ -973,7 +993,7 @@ test("Scene3D fake WebGPU ignores supplied quality profiles when adaptive qualit
       objectTexturePixelBudget: 196608, expensivePassCadence: 3,
     },
   });
-  const stats = harness.mount.__gosxScene3DWebGPUStats;
+  const stats = harness.mount.__gosxScene3DWebGPUStats!;
   assert.equal(stats.waterQualityTier, "full");
   assert.equal(stats.waterQualityRevision, 0);
   assert.equal(stats.waterSurfaceResolution, 192);
@@ -983,7 +1003,7 @@ test("Scene3D fake WebGPU ignores supplied quality profiles when adaptive qualit
 
 test("Scene3D fake WebGPU timestamp ring is supported and nonblocking", async () => {
   let nowMS = 0;
-  const waiting = [];
+  const waiting: (() => void)[] = [];
   const harness = await createBoardWebGPUHarness({ fresh: true, configureDevice(device) {
     const create = device.createBuffer.bind(device);
     device.createBuffer = desc => {
@@ -1010,7 +1030,7 @@ test("Scene3D fake WebGPU timestamp ring is supported and nonblocking", async ()
   const status = harness.renderer.getPerformanceTimingStatus();
   assert.equal(status.available, true);
   assert.equal(status.active, true);
-  const sample = harness.renderer.pollPerformanceSample();
+  const sample = harness.renderer.pollPerformanceSample()!;
   assert.equal(sample.source, "gpu-timestamp");
   assert.equal(sample.gpuMS, 4);
   nowMS = 300;
@@ -1053,7 +1073,7 @@ test("Scene3D fake WebGPU timing partial allocation failure destroys candidates 
   const originalCreateBuffer = device.createBuffer.bind(device);
   const querySet = { destroyed: false, destroy() { this.destroyed = true; } };
   device.createQuerySet = function() { return querySet; };
-  const timingBuffers = [];
+  const timingBuffers: FakeGPUBuffer[] = [];
   device.createBuffer = function(desc) {
     const isTimingBuffer = desc && desc.size === 16 && (desc.usage === (0x200 | 0x4) || desc.usage === (0x8 | 0x1));
     if (!isTimingBuffer) return originalCreateBuffer(desc);
@@ -1159,7 +1179,7 @@ test("Scene3D fake WebGL water executes fixed ticks, normals, and queued events 
   canvas._webglContext = gl;
 
   const shader = "void main() {}";
-  const entry = {
+  const entry: Record<string, unknown> = {
     id: "water-main",
     resolution: 192,
     seedDrops: 0,
@@ -1336,7 +1356,7 @@ test("[perf-shape] Scene3D WebGPU water: steady-state per-frame device calls sta
     renderWaterPerfShapeFrames(true, FRAME_COUNT),
   ]);
 
-  function assertSteadyState(label, deltas) {
+  function assertSteadyState(label: string, deltas: DeviceCallCounts[]) {
     // Frame 0 is the warmup frame: pipelines/shader modules compile and the
     // bind-group/uniform-buffer pools fill for the first time here, so it is
     // EXPECTED to carry the compile + first-build cost. Frames 1..N-1 are
@@ -1361,10 +1381,8 @@ test("[perf-shape] Scene3D WebGPU water: steady-state per-frame device calls sta
     // so the STEADY count itself may be reached over 2 frames, but it must not
     // grow without bound over 5.
     const steadyBindGroups = deltas.slice(2).map((d) => d.bindGroups);
-    const maxBindGroups = Math.max(...steadyBindGroups);
-    const lastBindGroups = steadyBindGroups[steadyBindGroups.length - 1];
     assert.ok(
-      lastBindGroups <= maxBindGroups,
+      steadyBindGroups.slice(1).every((n) => n === 0),
       label + ": createBindGroup count must plateau, not keep growing -- per-frame deltas were " + JSON.stringify(steadyBindGroups),
     );
     // writeBuffer volume: once caches are warm, only per-frame UNIFORM values
@@ -1459,7 +1477,7 @@ test("[perf-shape] Scene3D WebGPU keeps exact frame proof while throttling broad
     attributeWrites += 1;
     return originalSetAttribute(name, value);
   };
-  async function renderFrame(time) {
+  async function renderFrame(time: number) {
     const bundle = api.createSceneRenderBundle(
       64, 64, "#000000",
       { x: 0, y: 0, z: 4, fov: 60, near: 0.05, far: 128 },
@@ -1479,8 +1497,8 @@ test("[perf-shape] Scene3D WebGPU keeps exact frame proof while throttling broad
   const thirdFrameWrites = attributeWrites - firstFrameWrites - secondFrameWrites;
   assert.ok(secondFrameWrites <= 12, "second frame should only publish essential proof attrs, got " + secondFrameWrites);
   assert.ok(thirdFrameWrites <= 12, "third frame should only publish essential proof attrs, got " + thirdFrameWrites);
-  assert.equal(harness.mount.__gosxScene3DWebGPUStats.frameSeq, 3, "in-memory stats must advance exactly every frame");
-  assert.equal(harness.mount.__gosxScene3DWebGPUProof.frameSeq, 3, "essential proof must advance exactly every frame");
+  assert.equal(harness.mount.__gosxScene3DWebGPUStats!.frameSeq, 3, "in-memory stats must advance exactly every frame");
+  assert.equal(harness.mount.__gosxScene3DWebGPUProof!.frameSeq, 3, "essential proof must advance exactly every frame");
   assert.equal(Number(harness.mount.getAttribute("data-gosx-scene3d-webgpu-frame-seq")), 1, "DOM frame sequence remains at the last diagnostic mirror");
 
   harness.env.context.__gosx_scene3d_webgpu_telemetry = true;
@@ -1488,7 +1506,7 @@ test("[perf-shape] Scene3D WebGPU keeps exact frame proof while throttling broad
   nowMS = 48;
   await renderFrame(0.048);
   assert.ok(attributeWrites - beforeVerbose < 50, "explicit diagnostics should write only changed attributes");
-  assert.equal(harness.mount.__gosxScene3DWebGPUStats.frameSeq, 4);
+  assert.equal(harness.mount.__gosxScene3DWebGPUStats!.frameSeq, 4);
 });
 
 test("[perf-shape] Scene3D WebGPU wgpuStablePBRAttributeBuffer still re-uploads every frame a mesh object's world geometry actually changes", async () => {
@@ -1670,15 +1688,15 @@ test("Scene3D WebGPU water compute kernels route through the generic Selena feed
   assertWaterComputeKernelBindings(harness.fake, "WaterSimDisplace", [0, 1, 2, 3]);
   assertWaterComputeKernelBindings(harness.fake, "WaterSimStep", [0, 1, 2, 3]);
   assertWaterComputeKernelBindings(harness.fake, "WaterSimNormal", [0, 1, 2, 3]);
-  const normalPipeline = waterComputeKernelPipeline(harness.fake, "WaterSimNormal");
-  const normalLayout = normalPipeline.desc.layout.desc.bindGroupLayouts[0];
-  const normalGroup = harness.fake.state.bindGroups.find((bg) => bg.desc && bg.desc.layout === normalLayout);
-  const normalUniform = normalGroup.desc.entries.find((entry) => entry.binding === 3).resource.buffer;
+  const normalPipeline = waterComputeKernelPipeline(harness.fake, "WaterSimNormal")!;
+  const normalLayout = normalPipeline.desc.layout.desc!.bindGroupLayouts[0];
+  const normalGroup = harness.fake.state.bindGroups.find((bg) => bg.desc && bg.desc.layout === normalLayout)!;
+  const normalUniform = normalGroup.desc.entries.find((entry) => entry.binding === 3)!.resource.buffer;
   const normalUniformWrite = harness.fake.state.writeBufferCalls.find((call) => call.buffer === normalUniform);
   assert.ok(normalUniformWrite, "physical water-cell spacing must be uploaded to the Selena normal kernel");
-  assert.ok(Math.abs(normalUniformWrite.data[0] - 0.125) < 1e-7, "cellSizeX must be 2*poolWidth/resolution");
-  assert.ok(Math.abs(normalUniformWrite.data[1] - 0.125) < 1e-7, "cellSizeZ must be 2*poolLength/resolution");
-  assert.equal(mount.__gosxScene3DWebGPUStats.waterSurfaceResolution, 3, "render topology must use authored surfaceResolution, not simulation resolution");
+  assert.ok(Math.abs(normalUniformWrite.data[0]! - 0.125) < 1e-7, "cellSizeX must be 2*poolWidth/resolution");
+  assert.ok(Math.abs(normalUniformWrite.data[1]! - 0.125) < 1e-7, "cellSizeZ must be 2*poolLength/resolution");
+  assert.equal(mount.__gosxScene3DWebGPUStats!.waterSurfaceResolution, 3, "render topology must use authored surfaceResolution, not simulation resolution");
 });
 
 test("16a render() adapts a Go-marshaled ortho-2D board bundle and draws its rect quads (zero-copy seam)", async () => {
@@ -1739,7 +1757,7 @@ test("16a render() adapts a Go-marshaled ortho-2D board bundle and draws its rec
 
   // (3) background: the generic clear-color path reads bundle.background.
   // "#102030" → rgba(16/255, 32/255, 48/255, 1).
-  const clear = main.descriptor.colorAttachments[0].clearValue;
+  const clear = main.descriptor.colorAttachments[0].clearValue!;
   assert.ok(Math.abs(clear.r - 16 / 255) < 1e-6, "clear r from bundle.background");
   assert.ok(Math.abs(clear.g - 32 / 255) < 1e-6, "clear g from bundle.background");
   assert.ok(Math.abs(clear.b - 48 / 255) < 1e-6, "clear b from bundle.background");
@@ -1776,7 +1794,7 @@ test("16a render() draws board rect+line+sprite quads from the Go GPU bundle (M1
   // painter z-order with per-primitive materials.
   assert.equal(bundle.objects.length, 4, "rect + 2 line quads + sprite quad");
   assert.deepEqual(
-    bundle.objects.map((obj) => obj.kind),
+    bundle.objects.map((obj: { kind: string }) => obj.kind),
     ["rect", "line", "line", "sprite"],
     "objects ride in painter z-order (rects, lines, sprites)",
   );
@@ -1895,8 +1913,8 @@ test("16a board sprite draws on the default PBR pipeline with its albedo texture
   }
   const spriteDraw = main.draws[3];
   assert.notEqual(spriteDraw.pipeline, selenaPipelines[0], "the sprite draws through the default PBR pipeline, not BoardFill");
-  assert.match(spriteDraw.pipeline.desc.label, /gosx-pbr-/, "the sprite pipeline is the PBR object pipeline");
-  assert.equal(spriteDraw.pipeline.desc.primitive.cullMode, "none", "the PBR board pipeline disables culling so the +Z board quad stays visible");
+  assert.match(spriteDraw.pipeline!.desc.label!, /gosx-pbr-/, "the sprite pipeline is the PBR object pipeline");
+  assert.equal(spriteDraw.pipeline!.desc.primitive!.cullMode, "none", "the PBR board pipeline disables culling so the +Z board quad stays visible");
 
   // The sprite's material bind group (the last PBR material bind group bound
   // before the sprite draw, slot 1) must carry the resolved albedo texture
@@ -1913,7 +1931,7 @@ test("16a board sprite draws on the default PBR pipeline with its albedo texture
   const spriteBindGroup = materialBindGroups[materialBindGroups.length - 1].group;
   const albedoEntry = spriteBindGroup.desc.entries.find((entry) => entry.binding === 1);
   assert.ok(albedoEntry && albedoEntry.resource && albedoEntry.resource.__kind === "textureView", "binding 1 is the albedo texture view");
-  assert.ok(copyTargetIds.has(albedoEntry.resource.textureId), "the bound albedo view is the uploaded sprite texture, not the placeholder");
+  assert.ok(copyTargetIds.has(albedoEntry.resource.textureId!), "the bound albedo view is the uploaded sprite texture, not the placeholder");
 
   // Sprite quads draw as mesh objects, never via a line pipeline.
   assert.equal(harness.mount.getAttribute("data-gosx-scene3d-webgpu-line-entries"), "0");
@@ -1926,7 +1944,7 @@ test("16a adaptOrtho2DBoardBundle gate: aliases exactly once, only for ortho-2D 
   // with positions but WITHOUT normals fails 16a's hasPBRData gate and
   // returns before the typed-array canonicalization — the aliases must be
   // the very same array objects.
-  const partial = {
+  const partial: BoardBundle = {
     camera: { mode: "ortho2d", z: 1, near: -1, far: 1 },
     materials: [{ kind: "flat", color: "#fff", unlit: true }],
     objects: [{ id: "r", kind: "rect", vertexCount: 6, bounds: { maxX: 10, maxY: 10 } }],
@@ -1940,7 +1958,7 @@ test("16a adaptOrtho2DBoardBundle gate: aliases exactly once, only for ortho-2D 
 
   // (2) Non-ortho2d bundles are untouched even when they carry native-shaped
   // objects/worldPositions.
-  const perspective = {
+  const perspective: BoardBundle = {
     camera: { x: 0, y: 0, z: 6 },
     materials: [{ kind: "flat", color: "#fff" }],
     objects: [{ id: "r", kind: "rect", vertexOffset: 0, vertexCount: 6 }],
@@ -1969,7 +1987,7 @@ test("16a adaptOrtho2DBoardBundle gate: aliases exactly once, only for ortho-2D 
   assert.equal(already.worldMeshPositions, presetPositions, "existing worldMeshPositions must keep identity");
 
   // (4) ortho2d with no objects → nothing to alias.
-  const empty = {
+  const empty: BoardBundle = {
     camera: { mode: "ortho2d", z: 1, near: -1, far: 1 },
     objects: [],
   };
@@ -2030,15 +2048,15 @@ test("16a board rects draw through the Selena BoardFill pipeline: custom WGSL mo
   );
   assert.equal(uniformWrites.length, 2, "one selena uniform write per rect material");
   assert.notEqual(uniformWrites[0].buffer, uniformWrites[1].buffer, "each object owns its uniform buffer (N bind groups)");
-  const approx = (got, want, label) => assert.ok(Math.abs(got - want) < 1e-6, label + ": " + got + " vs " + want);
+  const approx = (got: number, want: number, label: string) => assert.ok(Math.abs(got - want) < 1e-6, label + ": " + got + " vs " + want);
   // #3a86ff → (58, 134, 255)/255
-  approx(uniformWrites[0].data[28], 58 / 255, "card-a baseColor.r");
-  approx(uniformWrites[0].data[29], 134 / 255, "card-a baseColor.g");
-  approx(uniformWrites[0].data[30], 255 / 255, "card-a baseColor.b");
+  approx(uniformWrites[0].data[28]!, 58 / 255, "card-a baseColor.r");
+  approx(uniformWrites[0].data[29]!, 134 / 255, "card-a baseColor.g");
+  approx(uniformWrites[0].data[30]!, 255 / 255, "card-a baseColor.b");
   // #ffbe0b → (255, 190, 11)/255
-  approx(uniformWrites[1].data[28], 255 / 255, "card-b baseColor.r");
-  approx(uniformWrites[1].data[29], 190 / 255, "card-b baseColor.g");
-  approx(uniformWrites[1].data[30], 11 / 255, "card-b baseColor.b");
+  approx(uniformWrites[1].data[28]!, 255 / 255, "card-b baseColor.r");
+  approx(uniformWrites[1].data[29]!, 190 / 255, "card-b baseColor.g");
+  approx(uniformWrites[1].data[30]!, 11 / 255, "card-b baseColor.b");
   // The MVP (floats 0..15) rides the same block — the ortho-2D viewProjection
   // must be present (non-zero diagonal), proving the 2D camera reached the
   // selena uniform path.
@@ -2108,11 +2126,11 @@ test("16a Selena mesh draws request cullMode:none only for doubleSided:true obje
   const draws = mains[0].draws;
   assert.equal(draws.length, 2, "both mesh objects draw");
   assert.equal(
-    draws[0].pipeline.desc.primitive.cullMode, "back",
+    draws[0].pipeline!.desc.primitive!.cullMode, "back",
     "absent doubleSided keeps the Selena pipeline's existing back-face cull default",
   );
   assert.equal(
-    draws[1].pipeline.desc.primitive.cullMode, "none",
+    draws[1].pipeline!.desc.primitive!.cullMode, "none",
     "doubleSided:true draws through a cullMode:none Selena pipeline",
   );
 });
@@ -2126,7 +2144,7 @@ test("16a Selena skinned mesh draws preserve per-object doubleSided cull mode", 
     0, 0, 1, 0,
     0, 0, 0, 1,
   ]);
-  function skinnedMesh(id, doubleSided, depthCenter) {
+  function skinnedMesh(id: string, doubleSided: boolean, depthCenter: number) {
     return {
       id,
       kind: "gltf-mesh",
@@ -2171,7 +2189,7 @@ test("16a Selena skinned mesh draws preserve per-object doubleSided cull mode", 
   const mains = mainRenderPasses(harness.fake);
   assert.equal(mains.length, 1);
   assert.deepEqual(
-    mains[0].draws.map((draw) => draw.pipeline.desc.primitive.cullMode),
+    mains[0].draws.map((draw) => draw.pipeline!.desc.primitive!.cullMode),
     ["back", "none"],
     "skinned Selena pipelines must cache and draw distinct single- and double-sided variants",
   );
@@ -2198,14 +2216,20 @@ test("16a Selena skinned LBS packs per-vertex normals/tangents into the gosx-eli
     0, 0, 0, 1,
   ]);
 
+  interface SkinnedVertices {
+    count: number;
+    positions: Float32Array; joints: Float32Array; weights: Float32Array; uvs: Float32Array;
+    normals?: Float32Array; tangents?: Float32Array;
+  }
+
   // Both fixtures share one body: a single 3-vertex direct skinned object on
   // one identity joint matrix, so the only difference between cases is how
   // the LBS packing stage fills the normals/tangents lanes of its input.
-  async function runSkinPackCase(caseLabel, explicitNormalsTangents) {
+  async function runSkinPackCase(caseLabel: string, explicitNormalsTangents: boolean) {
     const harness = await createBoardWebGPUHarness();
     const uvs = new Float32Array([0, 0, 1, 0, 0, 1]);
-    function skinnedMesh(id, depthCenter) {
-      const vertices = {
+    function skinnedMesh(id: string, depthCenter: number) {
+      const vertices: SkinnedVertices = {
         count: 3,
         positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
         joints: new Float32Array(12),
@@ -2289,8 +2313,8 @@ test("16a Selena skinned LBS packs per-vertex normals/tangents into the gosx-eli
       (call) => call.buffer === packedInputBuffer,
     );
     assert.ok(inputWrite, caseLabel + ": the packed input staging reached queue.writeBuffer");
-    const view = new DataView(inputWrite.data.buffer, inputWrite.data.byteOffset, inputWrite.data.byteLength);
-    const readF32 = (byteOffset) => view.getFloat32(byteOffset, true);
+    const view = new DataView(inputWrite.data.buffer!, inputWrite.data.byteOffset, inputWrite.data.byteLength);
+    const readF32 = (byteOffset: number) => view.getFloat32(byteOffset, true);
     for (let vertex = 0; vertex < 3; vertex += 1) {
       const base = vertex * 72;
       if (explicitNormalsTangents) {
@@ -2324,9 +2348,9 @@ test("16a Selena skinned LBS packs per-vertex normals/tangents into the gosx-eli
     // buffer in slot 1.
     const mains = mainRenderPasses(harness.fake);
     assert.ok(mains.length >= 1, caseLabel + ": the frame encodes a main render pass");
-    const pipeline = mains.flatMap(pass => pass.draws).find(draw => draw.pipeline.desc.label.startsWith("gosx-selena-")).pipeline.desc;
-    assert.deepEqual(Array.from(pipeline.vertex.buffers, slot => slot.attributes[0].shaderLocation), [6, 4, 2, 0]);
-    const bound = {};
+    const pipeline = mains.flatMap(pass => pass.draws).find(draw => draw.pipeline!.desc.label!.startsWith("gosx-selena-"))!.pipeline!.desc;
+    assert.deepEqual(Array.from(pipeline.vertex.buffers!, slot => slot.attributes[0].shaderLocation), [6, 4, 2, 0]);
+    const bound: Record<number, RecordedVertexBuffer> = {};
     for (const pass of mains) {
       for (const vb of pass.vertexBuffers) {
         bound[vb.slot] = vb;
@@ -2365,7 +2389,7 @@ test("16a skinned LBS output survives renderer disposal with a fresh bind group 
     0, 0, 1, 0,
     0, 0, 0, 1,
   ]);
-  function skinnedMesh(id) {
+  function skinnedMesh(id: string) {
     return {
       id,
       kind: "gltf-mesh",
@@ -2399,7 +2423,7 @@ test("16a skinned LBS output survives renderer disposal with a fresh bind group 
     worldMeshPositions: new Float32Array(0),
     worldMeshNormals: new Float32Array(0),
   };
-  const meshObject = bundle.meshObjects[0];
+  const meshObject: SkinOwner = bundle.meshObjects[0];
 
   // Renderer 1: one frame caches the skin record, output buffer and bind group.
   const first = await createBoardWebGPUHarness({ fresh: true });
@@ -2418,7 +2442,7 @@ test("16a skinned LBS output survives renderer disposal with a fresh bind group 
   const second = await createBoardWebGPUHarness({ fresh: true });
   await renderPreparedFrame(second.renderer, bundle, {});
 
-  const record2 = meshObject._gosxWGPUElioSkinRecord;
+  const record2 = meshObject._gosxWGPUElioSkinRecord!;
   assert.strictEqual(record2, record, "the skin record persists across renderers by design");
   const freshBuffer = record2.outputBuffer;
   assert.ok(freshBuffer, "the second render must have an LBS output buffer");
@@ -2447,7 +2471,7 @@ test("16a skinned LBS output survives renderer disposal with a fresh bind group 
     "LBS compute bind group binding 2 must reference the fresh output buffer");
 
   // The position-only material consumes the new buffer in its one declared slot.
-  const bound = {};
+  const bound: Record<number, RecordedVertexBuffer> = {};
   for (const pass of mainRenderPasses(second.fake)) {
     for (const vb of pass.vertexBuffers) bound[vb.slot] = vb;
   }
@@ -2485,8 +2509,9 @@ test("16a skinned meshes keep no CPU copy of the packed skin input and rebuild i
     worldMeshNormals: new Float32Array(0),
   });
   const packedBytes = 64 * 72;
+  type GeometryPart = number | string | boolean | null | undefined | ArrayBuffer | ArrayBufferView | { [field: string]: GeometryPart };
   // Every array buffer two property levels under the geometry, except the source attributes.
-  function held(value, depth, out) {
+  function held(value: GeometryPart, depth: number, out: number[]) {
     if (!value || typeof value !== "object" || depth > 2) return out;
     if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) { out.push(value.byteLength); return out; }
     for (const key of Object.keys(value)) {
@@ -2495,7 +2520,7 @@ test("16a skinned meshes keep no CPU copy of the packed skin input and rebuild i
     }
     return out;
   }
-  function inputBuffer(state, from) {
+  function inputBuffer(state: FakeGPUState, from: number) {
     for (const pass of state.computePasses.slice(from)) {
       if (!pass.dispatches.some((d) => d.pipeline && d.pipeline.label === "gosx-elio-skin-lbs")) continue;
       for (const record of pass.bindGroups) {
@@ -2525,7 +2550,7 @@ test("16a skinned meshes keep no CPU copy of the packed skin input and rebuild i
   assert.ok(rebuilt && rebuilt !== input && !rebuilt.destroyed, "the new renderer uploads its own live input");
   const write = second.fake.state.writeBufferCalls.find((c) => c.buffer === rebuilt);
   assert.ok(write, "the rebuilt input is uploaded");
-  const view = new DataView(write.data.buffer, write.data.byteOffset, write.data.byteLength);
+  const view = new DataView(write.data.buffer!, write.data.byteOffset, write.data.byteLength);
   assert.deepEqual([view.getFloat32(72, true), view.getFloat32(76, true), view.getFloat32(144 + 4, true)], [1, 0, 1],
     "the rebuilt input carries the source positions");
   assert.deepEqual(held(vertices, 0, []).filter((n) => n === packedBytes), []);
@@ -2564,10 +2589,10 @@ test("16a skinned draw records rebuilt every frame keep one LBS output, bind gro
       "struct VertexInput { @location(4) uv : vec2<f32>,");
   }
 
-  async function runCase(label, material, uvSlot) {
+  async function runCase(label: string, material: object, uvSlot: number) {
     const harness = await createBoardWebGPUHarness({ fresh: true });
     const state = harness.fake.state;
-    const owners = [{ id: label + "-a" }, { id: label + "-b" }];
+    const owners: SkinOwner[] = [{ id: label + "-a" }, { id: label + "-b" }];
     const skins = owners.map(() => ({ jointMatrices: identity }));
     const frames = [];
     for (let frame = 0; frame < 4; frame += 1) {
@@ -2618,7 +2643,7 @@ test("16a skinned draw records rebuilt every frame keep one LBS output, bind gro
         label + " frame " + frame + ": no new compute bind group around an output buffer");
       assert.equal(f.writes.filter((w) => w.buffer === uvBuffer).length, 0, label + " frame " + frame + ": unchanged UVs are not uploaded again");
     }
-    assert.strictEqual(owners[0]._gosxWGPUElioSkinRecord.outputBuffer, outputs[0], label + ": the skin record lives on the owner");
+    assert.strictEqual(owners[0]._gosxWGPUElioSkinRecord!.outputBuffer, outputs[0], label + ": the skin record lives on the owner");
     harness.renderer.dispose();
   }
 
@@ -2627,8 +2652,12 @@ test("16a skinned draw records rebuilt every frame keep one LBS output, bind gro
 });
 
 test("Scene3D completion timestamps enclose water and post without encoder.writeTimestamp", async () => {
-  const waiting = [];
-  const harness = await createBoardWebGPUHarness({ fresh: true, configureDevice(device) {
+  const waiting: (() => void)[] = [];
+  // The test replaces these encoder calls by name, so the three share one signature.
+  type EncoderCall = { call(descriptor?: { label?: string }, ...rest: unknown[]): unknown }["call"];
+  interface TracedEncoder { beginComputePass: EncoderCall; beginRenderPass: EncoderCall; resolveQuerySet?: EncoderCall }
+  type TracedDevice = Omit<FakeGPUDevice, "createCommandEncoder"> & { createCommandEncoder(desc?: GPUCommandEncoderDescriptor): TracedEncoder };
+  const harness: Omit<BoardWebGPUHarness, "fake"> & { fake: { device: TracedDevice } } = await createBoardWebGPUHarness({ fresh: true, configureDevice(device) {
     const create = device.createBuffer.bind(device);
     device.createBuffer = desc => {
       const buffer = create(desc);
@@ -2644,12 +2673,12 @@ test("Scene3D completion timestamps enclose water and post without encoder.write
     objects, [], [], [], [], {}, 0, [], [], [], state.waterSystems, [], 0, false);
   bundle.postEffects = [{ kind: "fxaa" }, { kind: "bloom", threshold: 1.06 }];
   harness.canvas.width = harness.canvas.height = 64;
-  const events = [];
+  const events: [step: string, label: string | undefined][] = [];
   const original = harness.fake.device.createCommandEncoder;
   harness.fake.device.createCommandEncoder = function(...args) {
     const encoder = original.apply(this, args);
-    for (const name of ["beginComputePass", "beginRenderPass", "resolveQuerySet"]) {
-      const call = encoder[name];
+    for (const name of ["beginComputePass", "beginRenderPass", "resolveQuerySet"] as const) {
+      const call = encoder[name]!;
       encoder[name] = function(...args) { events.push([name, args[0]?.label]); return call.apply(this, args); };
     }
     return encoder;
@@ -2663,7 +2692,7 @@ test("Scene3D completion timestamps enclose water and post without encoder.write
   const draws = events.map((e, i) => e[0] === "beginRenderPass" ? i : -1).filter(i => i > start);
   assert.ok(draws.length > 2, "water and post add passes to the main draw");
   assert.ok(draws.every(i => i > start && i < end), "all frame draws precede the completion timestamp");
-  const sample = harness.renderer.pollPerformanceSample();
+  const sample = harness.renderer.pollPerformanceSample()!;
   assert.equal(sample.scope, "frame");
   assert.equal(harness.renderer.getFrameTiming().gpuMS, sample.gpuMS, "public snapshot survives adaptive-quality consumption");
   assert.equal(harness.renderer.getFrameTiming().frameSeq, sample.frameSeq);
@@ -2687,12 +2716,12 @@ test("Pass timing stamps the skinning compute pass and reports it beside the fra
     camera: { x: 0, y: 0, z: 6, fov: 60, near: 0.1, far: 100 }, environment: {}, materials: [selenaMaterial], meshObjects: [skinned],
     objects: [], worldPositions: new Float32Array(0), worldColors: new Float32Array(0), worldMeshPositions: new Float32Array(0), worldMeshNormals: new Float32Array(0),
   };
-  for (let i = 0; i < 10; i++) { await renderPreparedFrame(harness.renderer, bundle, { nowMS: i * 16, active: true }); await flushAsyncWork(); }
+  for (let i = 0; i < 10; i++) { await renderPreparedFrame(harness.renderer, bundle, {}, { nowMS: i * 16, active: true }); await flushAsyncWork(); }
   const skins = harness.fake.state.computePasses.filter(p => p.descriptor && p.descriptor.label === "gosx-elio-skin-lbs" && p.descriptor.timestampWrites);
   assert.ok(skins.length > 0, "the skinning pass carries stamps once pass timing is on");
-  const writes = skins.at(-1).descriptor.timestampWrites;
-  assert.equal(writes.beginningOfPassWriteIndex % 10, 6, "skinning takes stamps 6 and 7 of its ring entry");
-  assert.equal(writes.endOfPassWriteIndex, writes.beginningOfPassWriteIndex + 1);
+  const writes = skins.at(-1)!.descriptor.timestampWrites!;
+  assert.equal(writes.beginningOfPassWriteIndex! % 10, 6, "skinning takes stamps 6 and 7 of its ring entry");
+  assert.equal(writes.endOfPassWriteIndex, writes.beginningOfPassWriteIndex! + 1);
   assert.equal(harness.mount.getAttribute("data-gosx-scene3d-webgpu-gpu-pass-skin-ms"), "0.400", "the fake ramp's 0.4 ms of skinning");
   harness.renderer.dispose();
 });

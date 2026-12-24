@@ -6,6 +6,13 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { H, readBuilt } = require("./gpu-driven-strict-harness.ts");
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type FakeGPUState = import("./runtime-test-harness.ts").FakeGPUState;
+type FetchRoute = import("./runtime-test-harness.ts").FetchRoute;
+type RecordedDraw = import("./runtime-test-harness.ts").RecordedDraw;
+interface AuthoredMesh {
+  customVertex?: string; customVertexWGSL?: string; customFragmentWGSL?: string; shaderLayout?: object; [setting: string]: unknown;
+}
 
 const CHUNK = "/gosx/bootstrap-feature-scene3d-instanced-shaders.js";
 const at = (x: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1];
@@ -13,7 +20,7 @@ const plain = { id: "crates", kind: "box", width: 0.5, height: 0.5, depth: 0.5, 
 // Selena gives a material one module that holds both stages.
 const selenaModule = "struct U { mvp: mat4x4<f32>, };\n@group(0) @binding(0) var<uniform> u : U;\nstruct In { @location(0) position : vec3<f32>, };\n@vertex fn vertexMain(input : In) -> @builtin(position) vec4<f32> { return u.mvp * vec4<f32>(input.position, 1.0); }\n@fragment fn fragmentMain() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }";
 // A WebGL2 hook and a WebGPU Selena shader: the two kinds the chunk rewrites.
-const authored: Record<string, any> = {
+const authored: Record<string, AuthoredMesh> = {
   webgl: Object.assign({}, plain, { id: "authored", materialKind: "custom",
     customVertex: "void gosxApplyCustomVertex(inout vec3 position, inout vec3 normal, inout vec2 uv) { position.y += 1.0; }" }),
   webgpu: Object.assign({}, plain, { id: "authored", materialKind: "custom", shaderBackend: "selena",
@@ -22,13 +29,19 @@ const authored: Record<string, any> = {
       uniformBlock: { size: 64, fields: [{ name: "mvp", type: "mat4", offset: 0 }] } } }),
 };
 
+// Passes and render bundles, by the calls that both record.
+type DrawnMesh = Pick<RecordedDraw, "instanceCount" | "pipeline">;
+interface DrawList { draws: DrawnMesh[]; drawIndexeds: DrawnMesh[] }
+interface DrawnState extends Pick<FakeGPUState, "renderPipelines"> { renderPasses: DrawList[]; renderBundleEncoders: DrawList[] }
+
+interface PageOptions { hold?: boolean; missing?: boolean; objects?: object[]; props?: { shaderWarmup?: object } }
 // mounted opens a hand-written page, which lists none of its chunks. hold
 // keeps the chunk back until release; missing answers 404 for it.
-async function mounted(backend: string, meshes: any[], options: { hold?: boolean, missing?: boolean, objects?: any[], props?: any } = {}): Promise<any> {
+async function mounted(backend: string, meshes: object[], options: PageOptions = {}) {
   const mount = new H.FakeElement("div", null);
   mount.id = "scene-instanced";
-  const fake = H.makeFakeGPUDevice({});
-  const routes: any = { [CHUNK]: options.missing ? { status: 404, ok: false, text: "" } : { text: readBuilt("bootstrap-feature-scene3d-instanced-shaders.js") } };
+  const fake: { device: object; state: DrawnState } = H.makeFakeGPUDevice({});
+  const routes: Record<string, FetchRoute> = { [CHUNK]: options.missing ? { status: 404, ok: false, text: "" } : { text: readBuilt("bootstrap-feature-scene3d-instanced-shaders.js") } };
   for (const name of ["engines", "scene3d-webgpu", "scene3d-postfx-webgpu", "scene3d-compute", "scene3d-webgl", "scene3d-postfx-webgl"]) {
     routes[`/gosx/bootstrap-feature-${name}.js`] = { text: readBuilt(`bootstrap-feature-${name}.js`) };
   }
@@ -44,19 +57,19 @@ async function mounted(backend: string, meshes: any[], options: { hold?: boolean
   env.context.GPUTextureUsage = { COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 };
   env.context.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 };
   const raf = H.installManualRAF(env.context), document = env.context.document, load = document.scriptLoader, held: Array<() => void> = [];
-  if (options.hold) document.scriptLoader = (src: string, node: any) => src.includes(CHUNK) ? held.push(() => load(src, node)) : load(src, node);
+  if (options.hold) document.scriptLoader = (src: string, node: FakeElement) => src.includes(CHUNK) ? held.push(() => load(src, node)) : load(src, node);
 
-  const issues: any[] = [];
+  const issues: { ref: string }[] = [];
   // seen lists the instanced draws so far, "authored" or "standard".
   const seen = (): string[] => {
-    if (backend === "webgpu") return fake.state.renderPasses.concat(fake.state.renderBundleEncoders || []).flatMap((pass: any) => pass.draws.concat(pass.drawIndexeds)).filter((d: any) => d.instanceCount > 1)
-      .map((d: any) => /^gosx-selena-instanced-/.test(d.pipeline?.desc?.label) ? "authored" : "standard");
-    const gl = mount.children.find((node: any) => node.tagName === "CANVAS")?.getContext("webgl2"), list: string[] = [];
-    let program = 0;
+    if (backend === "webgpu") return fake.state.renderPasses.concat(fake.state.renderBundleEncoders || []).flatMap((pass) => pass.draws.concat(pass.drawIndexeds)).filter((d) => d.instanceCount > 1)
+      .map((d) => /^gosx-selena-instanced-/.test(d.pipeline?.desc?.label!) ? "authored" : "standard");
+    const gl = mount.children.find((node) => node.tagName === "CANVAS")?.getContext("webgl2"), list: string[] = [];
+    let program: number | null = 0;
     for (const [op, id] of gl?.ops || []) {
       if (op === "useProgram") program = id;
       if (op !== "drawArraysInstanced" && op !== "drawElementsInstanced") continue;
-      const source = gl.programShaderSources(gl.programs.find((p: any) => p.id === program));
+      const source = gl!.programShaderSources(gl!.programs.find((p) => p.id === program)!);
       list.push(source.includes("gosxApplyCustomVertex(gosxPosition") ? "authored" : "standard");
     }
     return list;
@@ -66,18 +79,18 @@ async function mounted(backend: string, meshes: any[], options: { hold?: boolean
   tag.setAttribute("data-gosx-scene3d-compute-url", "/gosx/bootstrap-feature-scene3d-compute.js");
   document.head.appendChild(tag);
   H.runScript(H.bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
-  env.context.__gosx.reportIssue = (issue: any) => { if (String(issue.ref).includes("instanced-shaders")) issues.push(issue); };
+  env.context.__gosx.reportIssue = (issue: { ref: string }) => { if (String(issue.ref).includes("instanced-shaders")) issues.push(issue); };
   H.runScript(H.bootstrapFeatureScene3DSource, env.context, "bootstrap-feature-scene3d.js");
   if (options.props?.shaderWarmup) H.runScript(readBuilt("bootstrap-feature-scene3d-warmup.js"), env.context, "warmup.js");
   let now = 0;
   const spin = async (n: number) => { for (let i = 0; i < n; i++) { raf.flush(now += 16); await H.flushAsyncWork(); } };
   await H.flushAsyncWork(); await H.flushSceneInitialFrameBoundary(raf); await H.flushAsyncWork(); await spin(40);
   return { seen, issues,
-    compiled: () => (fake.state.renderPipelines || []).map((p: any) => String(p.desc?.label)),
+    compiled: () => (fake.state.renderPipelines || []).map((p) => String(p.desc?.label)),
     drew: () => Boolean(mount.getAttribute("data-gosx-scene3d-first-frame")),
-    requests: () => env.fetchCalls.filter((call: any) => String(call.url ?? call).includes(CHUNK)).length + held.length,
+    requests: () => env.fetchCalls.filter((call) => String(call.url ?? call).includes(CHUNK)).length + held.length,
     release: async () => { held.splice(0).forEach((deliver) => deliver()); await H.flushAsyncWork(); await spin(40); },
-    set: async (list: any[]) => {
+    set: async (list: object[]) => {
       env.context.__gosx.engines.get("gosx-engine-scene-instanced").handle.applyCommands([{ kind: 8 /* set instanced meshes */, data: { instancedMeshes: list } }]);
       await spin(40);
     } };
@@ -134,5 +147,5 @@ test("webgpu: a warm-up that lists an authored shader on instances loads the chu
   const material = { kind: "custom", materialKind: "custom", shaderBackend: "selena", customVertexWGSL, customFragmentWGSL, shaderLayout };
   const m = await mounted("webgpu", [], { props: { shaderWarmup: { materials: [{ material, instances: 4 }] } } });
   assert.equal(m.requests(), 1);
-  assert.ok(m.compiled().some((label: string) => /^gosx-selena-instanced-/.test(label)), "the instanced pipeline is ready before the mesh arrives");
+  assert.ok(m.compiled().some((label) => /^gosx-selena-instanced-/.test(label)), "the instanced pipeline is ready before the mesh arrives");
 });

@@ -148,7 +148,9 @@ func TestEveryRuntimeTypeScriptAuthorityIsInTheBuildGraph(t *testing.T) {
 		filepath.Join(runtimeDir, "generated", "runtime-abi.ts"):      "consumed by wasm/abi.ts and checked by test-runtime-types",
 		filepath.Join(runtimeDir, "scene3d", "bootstrap-bridge.d.ts"): "ambient declarations for tsconfig.scene3d.json only; no bundle loads it",
 		filepath.Join(runtimeDir, "host", "globals.d.ts"):             "typed host globals for tsconfig.host.json only; no bundle loads it",
+		filepath.Join(runtimeDir, "tests", "helpers.d.ts"):            "shared test helper declarations for tsconfig.tests.json only; no bundle loads it",
 		filepath.Join(runtimeDir, "tests", "node.d.ts"):               "Node test declarations for tsconfig.tests.json only; no bundle loads it",
+		filepath.Join(runtimeDir, "tests", "webgpu.d.ts"):             "WebGPU declarations for tsconfig.tests.json only; no bundle loads it",
 	}
 	err := filepath.WalkDir(runtimeDir, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {

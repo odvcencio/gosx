@@ -9,30 +9,60 @@ import { createRequire } from "node:module";
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
 const { readSceneRendererBackendSrc } = createRequire(import.meta.url)("./scene3d-renderer-source-set.ts");
 const { rendererConstants } = createRequire(import.meta.url)("./scene3d-shader-constants.ts");
-const read = (name) => fs.readFileSync(new URL("../runtime/scene3d/" + name, import.meta.url), "utf8");
-const transpile = (source) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+const read = (name: string) => fs.readFileSync(new URL("../runtime/scene3d/" + name, import.meta.url), "utf8");
+const transpile = (source: string) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const code = ["terrain.ts", "terrain-wgsl.ts", "terrain-glsl.ts"].map((name) => transpile(read(name))).join("\n");
 const fixture = JSON.parse(fs.readFileSync(new URL("./testdata/scene3d-terrain-fixture.json", import.meta.url), "utf8"));
 
-function runtime() {
-  const context = vm.createContext({ window: {}, atob, Math, Float32Array, Float64Array, Uint8Array, Uint16Array, Number, Array, Object, String, JSON, Error, performance });
+type VMContext = import("node:vm").Context;
+interface Eye { x: number; y: number; z: number }
+interface TerrainModel {
+  ir: { lodErrors: number[] }; columns: number; levels: number; spacing: number; minX: number; minZ: number;
+  heights: Float32Array; nodeMin: Float32Array[]; nodeMax: Float32Array[]; normals: { width: number }[];
+  // The number that the shadow pass gives a model, or 0 when it must give a new one.
+  shadowID?: number;
+}
+// What runtime() takes from the terrain sources.
+interface TerrainRuntime {
+  sceneTerrainBytes(text: string): Uint8Array;
+  sceneTerrainSamples(bytes: Uint8Array, count: number): Uint16Array | null;
+  sceneTerrainBuild(ir: object, samples: Uint16Array): TerrainModel;
+  sceneTerrainHeight(model: TerrainModel, x: number, z: number): number;
+  sceneTerrainRanges(model: TerrainModel, viewportHeight: number, fovDegrees: number, pixelError: number, out: Float64Array): Float64Array;
+  sceneTerrainSelect(model: TerrainModel, eye: Eye, planes: Float64Array | null, ranges: Float64Array, out: Float32Array): number;
+  sceneTerrainUniforms(model: TerrainModel, ranges: Float64Array, layerFlags: number[], tint: boolean, out: Float32Array): Float32Array;
+  sceneTerrainIndices(): Uint16Array;
+  sceneTerrainPlanes(m: ArrayLike<number>, out: Float64Array): Float64Array;
+  sceneTerrainFragmentWGSL(pbr: string): string;
+  sceneTerrainFragmentGLSL(pbr: string): string;
+  sceneTerrainVertexWGSL(frameStructs: string): string;
+  SCENE_TERRAIN_VERTEX_GLSL: string;
+  // Null until the samples of a terrain with a src have arrived, and for heights that do not decode.
+  sceneTerrainModelFor(resources: object, ir: object): TerrainModel | null;
+  sceneWindUpdate(environment: object, time: number): Float32Array;
+  sceneWindFor(batch?: object): Float32Array;
+  sceneWindGust(state: ArrayLike<number>, x: number, z: number, t: number): number;
+}
+
+function runtime(): VMContext & { t: TerrainRuntime } {
+  const context: VMContext = vm.createContext({ window: {}, atob, Math, Float32Array, Float64Array, Uint8Array, Uint16Array, Number, Array, Object, String, JSON, Error, performance });
   vm.runInContext(code + `
     globalThis.t = { sceneTerrainBuild, sceneTerrainSamples, sceneTerrainBytes, sceneTerrainHeight, sceneTerrainSelect,
       sceneTerrainRanges, sceneTerrainUniforms, sceneTerrainIndices, sceneTerrainPlanes, sceneTerrainFragmentWGSL,
       sceneTerrainFragmentGLSL, sceneTerrainVertexWGSL, SCENE_TERRAIN_VERTEX_GLSL, sceneTerrainModelFor,
       sceneWindUpdate, sceneWindFor, sceneWindGust };`, context);
-  return context;
+  return context as VMContext & { t: TerrainRuntime };
 }
 
-function fixtureModel(t) {
+function fixtureModel(t: TerrainRuntime) {
   const ir = fixture.terrain;
-  const samples = t.sceneTerrainSamples(t.sceneTerrainBytes(ir.heights), ir.columns * ir.rows);
+  const samples = t.sceneTerrainSamples(t.sceneTerrainBytes(ir.heights), ir.columns * ir.rows)!;
   return t.sceneTerrainBuild(ir, samples);
 }
 
 // A square terrain built in the test: heights from a smooth function, the IR
 // fields the Go lowering would produce for a 256 m, 257-sample map.
-function squareModel(t, levels = 4) {
+function squareModel(t: TerrainRuntime, levels = 4) {
   const columns = 257, rows = 257, samples = new Uint16Array(columns * rows);
   for (let r = 0; r < rows; r++) for (let c = 0; c < columns; c++) {
     samples[r * columns + c] = Math.round(65535 * (0.5 + 0.25 * Math.sin(c * 0.07) * Math.cos(r * 0.05) + 0.2 * Math.sin((c + r) * 0.013)));
@@ -45,7 +75,7 @@ function squareModel(t, levels = 4) {
 
 test("samples decode little-endian and reject a wrong length", () => {
   const { t } = runtime();
-  const samples = t.sceneTerrainSamples(new Uint8Array([1, 2, 255, 0]), 2);
+  const samples = t.sceneTerrainSamples(new Uint8Array([1, 2, 255, 0]), 2)!;
   assert.deepEqual(Array.from(samples), [0x0201, 0x00ff]);
   assert.equal(t.sceneTerrainSamples(new Uint8Array(3), 2), null);
 });
@@ -70,11 +100,11 @@ test("node bounds enclose every sample", () => {
   assert.ok(model.nodeMin[root][0] <= low + 1e-4 && model.nodeMax[root][0] >= high - 1e-4);
   assert.equal(model.nodeMin[0].length, 64);
   assert.equal(model.normals[0].width, 257);
-  assert.equal(model.normals.at(-1).width, 1);
+  assert.equal(model.normals.at(-1)!.width, 1);
 });
 
 // patchVertex mirrors vertexMain in terrain-wgsl.ts and terrain-glsl.ts.
-function patchVertex(t, model, uniforms, eye, patch, i, j) {
+function patchVertex(t: TerrainRuntime, model: TerrainModel, uniforms: Float32Array, eye: Eye, patch: number[], i: number, j: number) {
   const s = uniforms[8], loX = uniforms[0], loZ = uniforms[1], hiX = loX + uniforms[2], hiZ = loZ + uniforms[3];
   let ix = patch[0] + i * patch[2], iz = patch[1] + j * patch[2];
   const px = Math.min(loX + ix * s, hiX), pz = Math.min(loZ + iz * s, hiZ);
@@ -85,12 +115,12 @@ function patchVertex(t, model, uniforms, eye, patch, i, j) {
   return [Math.min(loX + ix * s, hiX), Math.min(loZ + iz * s, hiZ)];
 }
 
-function selectAt(t, model, eye, height = 1080, fov = 60) {
+function selectAt(t: TerrainRuntime, model: TerrainModel, eye: Eye, height = 1080, fov = 60) {
   const ranges = new Float64Array(12), patches = new Float32Array(4096 * 4);
   t.sceneTerrainRanges(model, height, fov, 1, ranges);
   const count = t.sceneTerrainSelect(model, eye, null, ranges, patches);
   const uniforms = t.sceneTerrainUniforms(model, ranges, [0, 0, 0, 0], false, new Float32Array(144));
-  const list = [];
+  const list: number[][] = [];
   for (let p = 0; p < count; p++) list.push(Array.from(patches.subarray(p * 4, p * 4 + 4)));
   return { list, uniforms, ranges };
 }
@@ -122,7 +152,7 @@ test("neighbouring patches differ by at most one level and share morphed edges (
   for (const eye of [{ x: 3, y: 12, z: -7 }, { x: -100, y: 25, z: 110 }, { x: 60, y: 4, z: 60 }, { x: 0, y: 140, z: -50 }]) {
     const { list, uniforms } = selectAt(t, model, eye);
     // Coarse-edge vertex positions of every patch, keyed by world position.
-    const key = (p) => p[0].toFixed(4) + ":" + p[1].toFixed(4);
+    const key = (p: number[]) => p[0].toFixed(4) + ":" + p[1].toFixed(4);
     const edgeVertices = new Map();
     for (const patch of list) {
       const set = new Set();
@@ -264,9 +294,9 @@ const tinyTerrainIR = (heights: string) => ({ id: "tiny", columns: 2, rows: 2, h
 test("replacing terrain heights with equally sized data replaces the cached model", () => {
   const { t } = runtime();
   const res = {};
-  const first = t.sceneTerrainModelFor(res, tinyTerrainIR(terrainHeightsBase64([0, 0, 0, 0])));
+  const first = t.sceneTerrainModelFor(res, tinyTerrainIR(terrainHeightsBase64([0, 0, 0, 0])))!;
   assert.equal(first.heights[0], 0);
-  const second = t.sceneTerrainModelFor(res, tinyTerrainIR(terrainHeightsBase64([65535, 65535, 65535, 65535])));
+  const second = t.sceneTerrainModelFor(res, tinyTerrainIR(terrainHeightsBase64([65535, 65535, 65535, 65535])))!;
   assert.notEqual(second, first, "a new model object makes both backends re-upload the height texture");
   assert.equal(second.heights[0], 1);
 });
@@ -291,7 +321,7 @@ test("invalid inline terrain data stays failed and a valid replacement recovers"
   assert.equal(res.modelError, "heights");
   assert.equal(t.sceneTerrainModelFor(res, tinyTerrainIR("?")), null);
   assert.equal(res.modelError, "heights", "the second frame is still failed, not pending");
-  const model = t.sceneTerrainModelFor(res, tinyTerrainIR(terrainHeightsBase64([65535, 65535, 65535, 65535])));
+  const model = t.sceneTerrainModelFor(res, tinyTerrainIR(terrainHeightsBase64([65535, 65535, 65535, 65535])))!;
   assert.equal(model.heights[0], 1);
   assert.equal(res.modelError, "");
 });
@@ -337,15 +367,15 @@ test("both renderers sway instanced batches from the shared wind without breakin
 
 test("a terrain that only moves keeps its model", () => {
   const { t } = runtime();
-  const res: any = {}, ir = fixture.terrain, away = { ...ir, minX: ir.minX + 512, minZ: ir.minZ - 512, baseY: ir.baseY + 64 };
-  const model = t.sceneTerrainModelFor(res, ir), built = t.sceneTerrainModelFor({}, away);
+  const res = {}, ir = fixture.terrain, away = { ...ir, minX: ir.minX + 512, minZ: ir.minZ - 512, baseY: ir.baseY + 64 };
+  const model = t.sceneTerrainModelFor(res, ir)!, built = t.sceneTerrainModelFor({}, away)!;
   const { x, z } = { x: ir.minX + ir.sizeX * 0.3, z: ir.minZ + ir.sizeZ * 0.6 };
   const height = t.sceneTerrainHeight(model, x, z);
   model.shadowID = 7;
   assert.equal(t.sceneTerrainModelFor(res, away), model, "nothing is decoded or uploaded again");
   assert.ok(Math.abs(t.sceneTerrainHeight(model, x + 512, z - 512) - height - 64) < 1e-9);
   assert.notEqual(model.shadowID, 7, "a cached shadow map is of the old place");
-  const select = (m: any) => {
+  const select = (m: TerrainModel) => {
     const out = new Float32Array(4096 * 4), ranges = t.sceneTerrainRanges(m, 720, 50, 1, new Float64Array(12));
     const count = t.sceneTerrainSelect(m, { x: x + 512, y: height + 70, z: z - 512 }, null, ranges, out);
     return [count, ...out.slice(0, count * 4)];
@@ -356,10 +386,10 @@ test("a terrain that only moves keeps its model", () => {
 test("a live change to the look makes a new model and keeps the heights", () => {
   const { t } = runtime();
   const res = {};
-  const first = t.sceneTerrainModelFor(res, fixture.terrain);
+  const first = t.sceneTerrainModelFor(res, fixture.terrain)!;
   assert.equal(t.sceneTerrainModelFor(res, { ...fixture.terrain }), first, "an equal copy keeps the model");
   for (const change of [{ pixelError: 4 }, { triplanarSlope: 70 }, { layers: [] }, { splat: { columns: 1, rows: 1, data: "/////w==" } }]) {
-    const next = t.sceneTerrainModelFor(res, { ...fixture.terrain, ...change });
+    const next = t.sceneTerrainModelFor(res, { ...fixture.terrain, ...change })!;
     assert.notEqual(next, first, JSON.stringify(change));
     assert.equal(next.heights, first.heights);
   }

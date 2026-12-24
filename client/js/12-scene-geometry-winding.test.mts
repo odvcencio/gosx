@@ -32,12 +32,15 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
 
+type Context = import("node:vm").Context;
+interface TriangleMesh { positions: ArrayLike<number>; normals: ArrayLike<number>; tangents: ArrayLike<number>; }
+
 // loadGeometryModule loads 12-scene-geometry.ts on its own, with
 // generateInstancedGeometry stubbed out. Use it to measure a generator this file
 // owns. Pass true to load 16c-scene-shared-pbr.ts first, which makes the real
 // instanced generators reachable and lets one test compare the two paths.
-function loadGeometryModule(withSharedPBR) {
-  const sandbox = {
+function loadGeometryModule(withSharedPBR: boolean) {
+  const sandbox: Context = {
     console: { warn() {}, log() {}, error() {} },
     Math,
     JSON,
@@ -78,14 +81,14 @@ function loadGeometryModule(withSharedPBR) {
   return context;
 }
 
-function buildMesh(context, generator, object) {
+function buildMesh(context: Context, generator: string, object: object): TriangleMesh {
   return vm.runInContext(`${generator}(${JSON.stringify(object)})`, context);
 }
 
 // measureWinding returns the dot product between each triangle's geometric normal
 // and the average of the shaded normals its own vertices carry. It mirrors
 // assertWindingMatchesNormals in scene/geom/geom_test.go term for term.
-function measureWinding(mesh) {
+function measureWinding(mesh: TriangleMesh) {
   const positions = mesh.positions;
   const normals = mesh.normals;
   let worst = Infinity;
@@ -134,7 +137,7 @@ function measureWinding(mesh) {
   return { triangles, degenerate, reversed, worst, mean: total / triangles };
 }
 
-function measureTangentFrames(mesh) {
+function measureTangentFrames(mesh: TriangleMesh) {
   const count = Math.floor(mesh.positions.length / 3);
   let invalid = 0;
   let shortest = Infinity;
@@ -395,7 +398,7 @@ test("both browser geometry paths wind the same shape the same way", () => {
   // out of 16c through sceneInstancedTriangleMesh, so both browser figures are
   // one number by construction; Go builds them from its own code and lands on a
   // different segment count, so it is left out of the comparison for those three.
-  const goMean = { box: 1.0, cube: 1.0, plane: 1.0, sphere: 0.99369, torus: 0.997526 };
+  const goMean: Record<string, number> = { box: 1.0, cube: 1.0, plane: 1.0, sphere: 0.99369, torus: 0.997526 };
   for (const kind of ["box", "cube", "plane", "sphere", "torus", "torusknot", "cylinder", "cone", "pyramid"]) {
     const object = Object.assign({ kind }, dims);
     const direct = vm.runInContext(`scenePrimitiveTriangleMesh(${JSON.stringify(object)})`, context);

@@ -1618,7 +1618,7 @@
     "client/runtime/scene3d/vsm-wgpu.ts": "db2cea6cd1dd60c26ecf6fa6f0aefb2963ce99cd24e59542a5e34268c9631cbe",
     "client/runtime/scene3d/walk-input.ts": "f27f08f25754971acc711aedfbc99a83769706b4fa0c4d7195ba2903a2b38608",
     "client/runtime/scene3d/walk-surfaces.ts": "fa288c205eea449fdb1350745b9d5ea1497b713b2093a549f91c6d02cb39e905",
-    "client/runtime/scene3d/water-wakes-bridge.ts": "bc417cad085a3148c37f8bb0191698d78edb9c3db11058aa8656669cc7b121f2",
+    "client/runtime/scene3d/water-wakes-bridge.ts": "44898e53d2c3be673cca1bf2b196ee9b42a57f9c567e24558cc44b311882458d",
     "client/runtime/scene3d/water-wakes-entry.ts": "988bf6fd1891a50944a1a7a39ed35ad0bea098d6c38d133096a651eb0ee39dfc",
     "client/runtime/scene3d/water-wakes-wgpu.mts": "6e9ba3d7f5530fc3648b181bdd49c0e58197ec753627f80dc04d0653b2c88894",
     "client/runtime/scene3d/wboit-wgpu.ts": "b2f0cc3826b8afb68d01462de747805eb164b2bc4f23d0bd0043df146f686b96",

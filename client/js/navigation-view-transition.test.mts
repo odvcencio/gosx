@@ -6,15 +6,16 @@ import test from 'node:test';
 const source=fs.readFileSync(new URL('../runtime/host/navigation.ts',import.meta.url),'utf8');
 const start=source.indexOf('  function observeNativeViewTransition(');
 const end=source.indexOf('  const HEAD_START',start);
+type NativeTransitionHandler=(event:{type:string;viewTransition:object|null})=>void;
 function harness(){
- const handlers={},warnings=[];
- vm.runInNewContext(transpileRuntimeSource('../runtime/host/navigation.ts', source.slice(start,end)),{window:{addEventListener:(name,handler)=>handlers[name]=handler},console:{warn:(...args)=>warnings.push(args)}});
+ const handlers:Record<string,NativeTransitionHandler>={},warnings:unknown[][]=[];
+ vm.runInNewContext(transpileRuntimeSource('../runtime/host/navigation.ts', source.slice(start,end)),{window:{addEventListener:(name:string,handler:NativeTransitionHandler)=>handlers[name]=handler},console:{warn:(...args:unknown[])=>warnings.push(args)}});
  return {handlers,warnings};
 }
 test('outbound native fallback owns all promises before synchronously skipping animation',async()=>{
- const {handlers,warnings}=harness(),order=[];
- const transition={skipTransition(){order.push('skip');}};
- for(const key of ['ready','finished','updateCallbackDone'])transition[key]={catch(){order.push(key);}};
+ const {handlers,warnings}=harness(),order:string[]=[];
+ const transition:{skipTransition():void}&Partial<Record<'ready'|'finished'|'updateCallbackDone',{catch():void}>>={skipTransition(){order.push('skip');}};
+ for(const key of ['ready','finished','updateCallbackDone'] as const)transition[key]={catch(){order.push(key);}};
  handlers.pageswap({type:'pageswap',viewTransition:transition});
  assert.deepEqual(order,['ready','finished','updateCallbackDone','skip']);
  // Incoming transitions remain browser-owned; only the outbound fallback is skipped.
@@ -44,7 +45,16 @@ import {
   navigationManagedSource, runScript,
 } from "./runtime-test-harness.ts";
 
-function softNavigation({ reduced = false, transition, broken } = {}) {
+type Commit = () => unknown;
+interface FakeTransition { ready?: Promise<unknown>; finished?: Promise<unknown>; updateCallbackDone: Promise<unknown> }
+interface SoftNavigation {
+  reduced?: boolean;
+  // null stands for a browser without view transitions.
+  transition?: ((commit: Commit) => FakeTransition) | null;
+  broken?: Error;
+}
+
+function softNavigation({ reduced = false, transition, broken }: SoftNavigation = {}) {
   const base = "http://localhost:3000";
   const input = new FakeElement("input", null);
   input.id = "editable";
@@ -81,7 +91,7 @@ function softNavigation({ reduced = false, transition, broken } = {}) {
   };
   for (const method of ["pushState", "replaceState"]) {
     const original = env.context.history[method];
-    env.context.history[method] = (...args) => {
+    env.context.history[method] = (...args: unknown[]) => {
       calls.history++;
       original(...args);
     };
@@ -93,7 +103,7 @@ function softNavigation({ reduced = false, transition, broken } = {}) {
   return { env, calls, input, anchor, navigation: env.context.__gosx.navigation };
 }
 
-function fakeTransition(commit) {
+function fakeTransition(commit: Commit) {
   return {
     ready: Promise.resolve(), finished: Promise.resolve(),
     updateCallbackDone: Promise.resolve().then(commit),
@@ -140,9 +150,9 @@ test("soft navigation commits once when the browser skips the animation", async 
 });
 
 test("a superseded transition cannot commit after a newer navigation", async () => {
-  let runUpdate;
-  let started;
-  const starting = new Promise((resolve) => { started = resolve; });
+  let runUpdate!: () => void;
+  let started!: () => void;
+  const starting = new Promise<void>((resolve) => { started = resolve; });
   const { calls, navigation, env } = softNavigation({
     transition(commit) {
       const updateCallbackDone = new Promise((resolve) => {
@@ -162,9 +172,9 @@ test("a superseded transition cannot commit after a newer navigation", async () 
 });
 
 test("a fragment navigation supersedes a waiting transition without disposing the page", async () => {
-  let runUpdate;
-  let started;
-  const starting = new Promise((resolve) => { started = resolve; });
+  let runUpdate!: () => void;
+  let started!: () => void;
+  const starting = new Promise<void>((resolve) => { started = resolve; });
   const { env, calls, input, navigation } = softNavigation({
     transition(commit) {
       const updateCallbackDone = new Promise((resolve) => {
@@ -193,12 +203,12 @@ test("a fragment navigation supersedes a waiting transition without disposing th
 
 test("a navigation waits for a transition commit that has started disposal", async () => {
   const { env, navigation } = softNavigation({ transition: fakeTransition });
-  let finishDisposal;
-  let started;
-  const starting = new Promise((resolve) => { started = resolve; });
+  let finishDisposal!: (() => void) | undefined;
+  let started!: () => void;
+  const starting = new Promise<void>((resolve) => { started = resolve; });
   env.context.__gosx_dispose_page = () => {
     if (finishDisposal) return;
-    return new Promise((resolve) => {
+    return new Promise<void>((resolve) => {
       finishDisposal = resolve;
       started();
     });
@@ -209,7 +219,7 @@ test("a navigation waits for a transition commit that has started disposal", asy
   await flushAsyncWork();
   assert.equal(env.context.location.href, "http://localhost:3000/");
   assert.equal(env.fetchCalls.length, 1);
-  finishDisposal();
+  finishDisposal!();
   assert.equal(await first, true);
   assert.equal(await second, true);
   assert.equal(env.document.body.getAttribute("data-route"), "/next");

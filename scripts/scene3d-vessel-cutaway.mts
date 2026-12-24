@@ -39,12 +39,35 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { builtFile } from "../client/js/built-runtime.mts";
+import type { Browser, BrowserContext, BrowserType, Page } from "playwright";
+import type { CrowdAtlas, MeshVertices, PlacedObject, SceneCamera, SceneObject, ScenePage, SceneRenderer } from "./scene3d-crowd-webgpu-parity.mts";
+
+type ShipPose = import("../client/js/runtime-test-harness.ts").Pose;
+interface Decks { update(pose: ShipPose): void; }
+interface VesselPage extends ScenePage {
+  __gosx_scene3d_vessel_physics: object;
+  __gosx_scene3d_vessel_decks: { create(config: Array<{ y: number; polygons: number[][] }>, physics: object): Decks };
+  __gosx_scene3d_vessel_model: { matrix(pose: ShipPose, physics: object, out: Float32Array): Float32Array };
+  __gosx_scene3d_vessel_cutaway_api: {
+    create(decks: Decks, mount: object, schedule: (() => void) | null, initial: object | undefined): { set(cutaway: object): void; update(decks: Decks): void; touch(object: SceneObject): void };
+  };
+}
+// The page that this script serves: one canvas, and what the bundles add.
+declare const window: Window & VesselPage;
+declare const document: { getElementById(id: 'c'): HTMLCanvasElement } & Document;
+// A part or an agent, with the deck and the side of the ship it stands on.
+interface ShipPart { deck: number; side: number; obj: PlacedObject; }
+interface Shot { status: string; pixels: Uint8Array; }
+interface StateResult {
+  label: string; status: string[]; different: number; maxDelta: number; lit: number; budget: number;
+  minLit?: number; between?: [number, number]; dropsPixels?: number;
+}
 
 const root = process.env.SCENE3D_JS_DIR || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'client', 'js');
 const toolsDir = process.env.SCENE3D_TOOLS_DIR;
 if (!toolsDir) throw new Error('set SCENE3D_TOOLS_DIR to a directory that contains node_modules/playwright');
 const toolsRequire = createRequire(import.meta.url);
-let chromium;
+let chromium!: BrowserType;
 for (const name of ['playwright', 'playwright-core']) {
   try { ({ chromium } = toolsRequire(path.join(toolsDir, 'node_modules', name))); break; } catch (error) { if (name === 'playwright-core') throw error; }
 }
@@ -56,7 +79,7 @@ const outDir = outIndex >= 0 ? argv[outIndex + 1] : '';
 if (outDir) fs.mkdirSync(outDir, { recursive: true });
 const realProfile = process.env.SCENE3D_REAL_GPU_PROFILE;
 
-let browser, page;
+let browser: Browser | BrowserContext, page: Page;
 if (realProfile) {
   browser = await chromium.launchPersistentContext(realProfile, {
     executablePath: process.env.SCENE3D_BROWSER, headless: false, viewport: { width: 400, height: 300 },
@@ -90,9 +113,10 @@ const { results, images, adapter } = await page.evaluate(async ([withShadows, ba
   const api = window.__gosx_scene3d_api;
   const physics = window.__gosx_scene3d_vessel_physics;
   const canvas = document.getElementById('c');
-  let adapter = null, renderer;
+  let adapter: Pick<GPUAdapterInfo, 'vendor' | 'architecture' | 'device' | 'description'> | null = null, renderer: SceneRenderer;
   if (backendName === 'webgpu') {
-    const a = await navigator.gpu.requestAdapter();
+    // Older Chromium has requestAdapterInfo() in place of info.
+    const a: GPUAdapter & { requestAdapterInfo?(): Promise<GPUAdapterInfo> } | null = await navigator.gpu.requestAdapter();
     const info = a && (a.info || (a.requestAdapterInfo && await a.requestAdapterInfo()));
     adapter = info ? { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description } : null;
     if (!(await window.__gosx_scene3d_webgpu_probe_ready())) throw new Error('WebGPU probe failed: ' + JSON.stringify(window.__gosx_scene3d_webgpu_probe().error));
@@ -106,14 +130,14 @@ const { results, images, adapter } = await page.evaluate(async ([withShadows, ba
   // Frames are copied through a 2D canvas in the same task as the render, so both backends read upright pixels.
   const copy = document.createElement('canvas');
   copy.width = 320; copy.height = 240;
-  const copyContext = copy.getContext('2d', { willReadFrequently: true });
-  const images = [];
+  const copyContext = copy.getContext('2d', { willReadFrequently: true })!;
+  const images: Array<{ name: string; url: string }> = [];
   const W = 320, H = 240;
 
   // ---- geometry ----
-  const box = (x0, y0, z0, x1, y1, z1, openEnd = false) => {
-    const pos = [], nor = [], uv = [], tan = [];
-    const face = (n, a, b, c, d) => {
+  const box = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, openEnd = false): MeshVertices => {
+    const pos: number[] = [], nor: number[] = [], uv: number[] = [], tan: number[] = [];
+    const face = (n: number[], a: number[], b: number[], c: number[], d: number[]) => {
       for (const p of [a, b, c, a, c, d]) { pos.push(...p); nor.push(...n); uv.push(p[0], p[2]); tan.push(1, 0, 0, 1); }
     };
     face([0, 1, 0], [x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]);
@@ -124,18 +148,18 @@ const { results, images, adapter } = await page.evaluate(async ([withShadows, ba
     face([0, 0, -1], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]);
     return { count: pos.length / 3, immutable: true, revision: 0, positions: new Float32Array(pos), normals: new Float32Array(nor), uvs: new Float32Array(uv), tangents: new Float32Array(tan) };
   };
-  const part = (id, geometry, color) => {
+  const part = (id: string, geometry: MeshVertices, color: string) => {
     const o = api.normalizeSceneObject({ id, kind: 'mesh', vertices: geometry, materialKind: 'standard', color, roughness: .7 }, 1);
     Object.assign(o, { x: 0, y: 0, z: 0, rotationX: 0, rotationY: 0, rotationZ: 0, spinX: 0, spinY: 0, spinZ: 0, shiftX: 0, shiftY: 0, shiftZ: 0,
       static: false, skin: null, pickable: false, castShadow: withShadows, receiveShadow: withShadows, depthWrite: true, parentMatrix: new Float32Array(16) });
     o.vertices.immutable = true; o.vertices.revision = 0;
     return o;
   };
-  const Y = k => 1.5 + 3.3 * k;
+  const Y = (k: number) => 1.5 + 3.3 * k;
   const DECKS = 4;
   const deckConfig = Array.from({ length: DECKS }, (_, k) => ({ y: Y(k), polygons: [[-4, -7, 4, -7, 4, 7, -4, 7]] }));
   const colors = ['#c2b280', '#a0b4c8', '#b88a9a', '#8ab890'];
-  const parts = [];
+  const parts: ShipPart[] = [];
   for (let k = 0; k < DECKS; k++) {
     const slab = part(`ship/slab${k}`, box(-4, Y(k) - .2, -7, 4, Y(k), 7), colors[k]);
     const wallR = part(`ship/wallR${k}`, box(3.9, Y(k), -7, 4, Y(k) + 2.9, 7), '#e8e8e8');
@@ -146,8 +170,10 @@ const { results, images, adapter } = await page.evaluate(async ([withShadows, ba
   node.visible = false;
 
   // A tapered prism skinned to one joint, as in the crowd parity script.
-  const pos = [], nor = [], uv = [], tan = [], joints = [], weights = [];
-  const tri = (a, b, c, n) => { for (const p of [a, b, c]) { pos.push(...p); nor.push(...n); uv.push(p[0], p[1]); tan.push(1, 0, 0, 1); joints.push(0, 0, 0, 0); weights.push(1, 0, 0, 0); } };
+  const pos: number[] = [], nor: number[] = [], uv: number[] = [], tan: number[] = [], joints: number[] = [], weights: number[] = [];
+  const tri = (a: number[], b: number[], c: number[], n: number[]) => {
+    for (const p of [a, b, c]) { pos.push(...p); nor.push(...n); uv.push(p[0], p[1]); tan.push(1, 0, 0, 1); joints.push(0, 0, 0, 0); weights.push(1, 0, 0, 0); }
+  };
   const s = .22;
   tri([-s, 0, s], [s, 0, s], [0, 1.6, 0], [0, .3, 1]); tri([s, 0, s], [s, 0, -s], [0, 1.6, 0], [1, .3, 0]);
   tri([s, 0, -s], [-s, 0, -s], [0, 1.6, 0], [0, .3, -1]); tri([-s, 0, -s], [-s, 0, s], [0, 1.6, 0], [-1, .3, 0]);
@@ -155,9 +181,9 @@ const { results, images, adapter } = await page.evaluate(async ([withShadows, ba
     uvs: new Float32Array(uv), tangents: new Float32Array(tan), joints: new Float32Array(joints), weights: new Float32Array(weights) };
   const width = 4, height = 32, data = new Float32Array(width * height * 4);
   for (let row = 0; row < height; row++) { const o = row * width * 4; data[o] = data[o + 5] = data[o + 10] = data[o + 15] = 1; data[o + 13] = row * .03; }
-  const atlas = { id: 'cutaway-atlas', width, height, data, clips: new Map([['Run', { start: 1, segments: 30, duration: 1 }]]), missingClips: new Set() };
+  const atlas: CrowdAtlas = { id: 'cutaway-atlas', width, height, data, clips: new Map([['Run', { start: 1, segments: 30, duration: 1 }]]), missingClips: new Set() };
   const bounds = { minX: -.3, minY: 0, minZ: -.3, maxX: .3, maxY: 1.8, maxZ: .3 };
-  const agents = [];
+  const agents: ShipPart[] = [];
   for (let k = 0; k < DECKS; k++) {
     for (const [i, [x, z]] of [[-2.4, -3], [-1.2, 2], [1.4, -2], [2.6, 3.5]].entries()) {
       const a = api.normalizeSceneObject({ id: `crowd/d${k}a${i}/0`, kind: 'mesh', vertices: agentGeometry, materialKind: 'standard', color: '#d98c5f', roughness: .6 }, 2);
@@ -169,19 +195,20 @@ const { results, images, adapter } = await page.evaluate(async ([withShadows, ba
       agents.push({ deck: k, side: x > 0 ? 1 : -1, obj: a });
     }
   }
-  const ground = withShadows ? part('ground', { count: 6, immutable: true, revision: 0,
+  const ground: SceneObject | null = withShadows ? part('ground', { count: 6, immutable: true, revision: 0,
     positions: new Float32Array([-14, -.02, 14, 14, -.02, 14, 14, -.02, -14, -14, -.02, 14, 14, -.02, -14, -14, -.02, -14]),
     normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]), uvs: new Float32Array(12),
     tangents: new Float32Array([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1]) }, '#808080') : null;
   if (ground) { ground.castShadow = false; ground.receiveShadow = true; ground.parentMatrix = null; ground.shiftY = 0; }
 
   // ---- cutaway controller, driven the way the vessel mount drives it ----
-  const mountStub = { id: 'm', attrs: {}, getAttribute(k) { return this.attrs[k] ?? null; }, setAttribute(k, v) { this.attrs[k] = String(v); } };
+  const mountStub: { id: string; attrs: Record<string, string>; getAttribute(k: string): string | null; setAttribute(k: string, v: unknown): void } =
+    { id: 'm', attrs: {}, getAttribute(k) { return this.attrs[k] ?? null; }, setAttribute(k, v) { this.attrs[k] = String(v); } };
   const decks = window.__gosx_scene3d_vessel_decks.create(deckConfig, physics);
   const cw = window.__gosx_scene3d_vessel_cutaway_api.create(decks, mountStub, null, undefined);
   const matrix = new Float32Array(16);
   const shipState = { x: 0, y: 0, z: 0, heading: 0, pitch: 0, roll: 0 };
-  const place = pose => {
+  const place = (pose: Partial<ShipPose>) => {
     Object.assign(shipState, { x: 0, y: 0, z: 0, heading: 0, pitch: 0, roll: 0 }, pose);
     window.__gosx_scene3d_vessel_model.matrix(shipState, physics, matrix);
     decks.update(shipState); cw.update(decks);
@@ -189,16 +216,16 @@ const { results, images, adapter } = await page.evaluate(async ([withShadows, ba
   };
   const lights = [{ id: 'sun', kind: 'directional', directionX: .35, directionY: -1, directionZ: -.5, intensity: 1.5, color: '#ffffff', castShadow: withShadows, shadowSize: 1024 }];
   const viewport = { cssWidth: W, cssHeight: H, width: W, height: H };
-  const camera = { x: 16, y: 11, z: 17, rotationX: 0, rotationY: 0, fov: 46, near: .1, far: 120 };
+  const camera: SceneCamera = { x: 16, y: 11, z: 17, rotationX: 0, rotationY: 0, fov: 46, near: .1, far: 120 };
   { const t = { x: 0, y: 5.5, z: 0 }; camera.rotationY = Math.atan2(-(t.x - camera.x), -(t.z - camera.z)); camera.rotationX = Math.atan2(t.y - camera.y, Math.hypot(t.x - camera.x, t.z - camera.z)); }
-  const build = list => {
+  const build = (list: SceneObject[]) => {
     for (const a of agents) if (a.obj._crowdMotion) a.obj._crowdMotion.dirty = true;
     const bundle = api.createSceneRenderBundle(W, H, '#101820', camera, list, [], [], [], [], {}, 0.4, [], [], [], [], [], 0, false,
       { retainedGeometry: true, worldBakedAttributeViews: true, rigidImportedBatches: true, crowdBatches: true });
     bundle.lights = lights;
     return bundle;
   };
-  async function draw(list) {
+  async function draw(list: SceneObject[]): Promise<Shot> {
     let status = '';
     // WebGPU compiles pipelines lazily; settle for a few submitted frames before the one that is kept.
     let settled = 0;
@@ -213,16 +240,19 @@ const { results, images, adapter } = await page.evaluate(async ([withShadows, ba
     const pixels = new Uint8Array(copyContext.getImageData(0, 0, W, H).data);
     return { status, pixels };
   }
-  const lit = pixels => { let n = 0; for (let i = 0; i < pixels.length; i += 4) if (Math.abs(pixels[i] - 0x10) + Math.abs(pixels[i + 1] - 0x18) + Math.abs(pixels[i + 2] - 0x20) > 12) n++; return n; };
-  const diff = (a, b) => { let n = 0, max = 0; for (let i = 0; i < a.length; i += 4) { let d = 0; for (let k = 0; k < 3; k++) d = Math.max(d, Math.abs(a[i + k] - b[i + k])); if (d > 0) n++; max = Math.max(max, d); } return { different: n, maxDelta: max }; };
+  const lit = (pixels: Uint8Array) => { let n = 0; for (let i = 0; i < pixels.length; i += 4)
+    if (Math.abs(pixels[i] - 0x10) + Math.abs(pixels[i + 1] - 0x18) + Math.abs(pixels[i + 2] - 0x20) > 12) n++; return n; };
+  const diff = (a: Uint8Array, b: Uint8Array) => { let n = 0, max = 0; for (let i = 0; i < a.length; i += 4) { let d = 0; for (let k = 0; k < 3; k++) d = Math.max(d, Math.abs(a[i + k] - b[i + k])); if (d > 0) n++; max = Math.max(max, d); } return { different: n, maxDelta: max }; };
   const all = () => [...(ground ? [ground] : []), node, ...parts.map(p => p.obj), ...agents.map(a => a.obj)];
-  const without = predicate => [...(ground ? [ground] : []), node, ...parts.filter(p => !predicate(p)).map(p => p.obj), ...agents.filter(a => !predicate(a)).map(a => a.obj)];
-  const out = [];
-  const snap = (name, frame) => images.push({ name, url: copy.toDataURL('image/png') });
-  const record = (label, a, b, budget, extra = {}) => out.push({ label, status: [a.status, b.status], ...diff(a.pixels, b.pixels), lit: lit(a.pixels), budget, ...extra });
+  const without = (predicate: (part: ShipPart) => boolean) => [
+    ...(ground ? [ground] : []), node, ...parts.filter(p => !predicate(p)).map(p => p.obj), ...agents.filter(a => !predicate(a)).map(a => a.obj)];
+  const out: StateResult[] = [];
+  const snap = (name: string, frame: Shot) => images.push({ name, url: copy.toDataURL('image/png') });
+  const record = (label: string, a: Shot, b: Shot, budget: number, extra: Partial<StateResult> = {}) =>
+    out.push({ label, status: [a.status, b.status], ...diff(a.pixels, b.pixels), lit: lit(a.pixels), budget, ...extra });
 
   // Reference scenes cast no shadows from model parts, as under a cutaway.
-  const quiet = list => { for (const p of parts) p.obj.castShadow = false; return list; };
+  const quiet = (list: SceneObject[] | null) => { for (const p of parts) p.obj.castShadow = false; return list; };
   const loud = () => { for (const p of parts) p.obj.castShadow = withShadows; };
 
   place({});
@@ -271,7 +301,7 @@ const { results, images, adapter } = await page.evaluate(async ([withShadows, ba
   snap('off', off);
   record('disabling restores the whole ship', off, full, 0);
   return { results: out, images, adapter };
-}, [shadows, backendName]);
+}, [shadows, backendName] satisfies [boolean, string]);
 await browser.close();
 if (adapter) console.log('adapter', JSON.stringify(adapter));
 images.forEach((image, index) => {

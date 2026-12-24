@@ -23,7 +23,7 @@ assert.ok(start >= 0 && end > start, 'slice markers found');
 const prefix = SRC.slice(start, end);
 const sandbox = vm.createContext({
   Buffer, zlib, console, TextEncoder, TextDecoder,
-  F0: (ior) => ((ior - 1) / (ior + 1)) ** 2,
+  F0: (ior: number) => ((ior - 1) / (ior + 1)) ** 2,
   IBL_FIXTURE: { descriptor: {} },
 });
 const CASES = JSON.parse(JSON.stringify(
@@ -31,9 +31,12 @@ const CASES = JSON.parse(JSON.stringify(
 
 const NAMES = ['opaque', 'mask-c5-f5', 'mask-c0-f0', 'discard-c5-f25',
   'alpha-opaque', 'alpha-mask-c5-f5', 'mask-disabled', 'mask-css-cutoff'];
+type RouteRow = [opacity: number, inputCutoff: number | string | null | undefined, effectiveCutoff: number,
+  depthWrite: boolean, blend: boolean, empty: true | undefined, same: string | undefined, differs: string | undefined,
+  renderPass: string | undefined];
 // [expectedOpacity, inputCutoff, effectiveCutoff, depthWrite, blend,
 //  expectedEmpty, same, differs, renderPass]
-const TABLE = {
+const TABLE: Record<string, RouteRow> = {
   'opaque': [1, undefined, -1, true, false, undefined, undefined, undefined, undefined],
   'mask-c5-f5': [0.5, 0.5, 0.5, true, false, undefined, 'opaque', undefined, undefined],
   'mask-c0-f0': [0, 0, 0, true, false, undefined, 'opaque', undefined, undefined],
@@ -43,13 +46,29 @@ const TABLE = {
   'mask-disabled': [0.5, null, -2, false, true, undefined, undefined, undefined, undefined],
   'mask-css-cutoff': [0.5, 'var(--mask-cutoff, 0.5)', 0.5, true, false, undefined, 'opaque', undefined, undefined],
 };
-const routeCases = () => CASES.filter((c) => String(c.name).indexOf('-maskroute-') >= 0);
+interface RouteCase {
+  name: string; webgpu: boolean; f0: number; f90: number; model?: object; instanced?: object;
+  expectedDepthWrite: boolean; expectedBlend: boolean; expectedOpacity: number;
+  obj: { materialKind: string; wireframe: boolean; vertices: object; color: string; roughness: number; metalness: number; ior: number };
+}
+// A function declaration has no construct signature, so every `new` on a scripted native class names its instance.
+type NativeClass<Instance> = new () => Instance;
+interface ScriptedEncoder {
+  failNative?: boolean; nativeDraws?: number;
+  setPipeline(pipeline: object): void; draw(vertexCount: number): void; drawIndexed(indexCount: number): void;
+}
+interface ScriptedDevice {
+  createRenderPipeline(descriptor: object): object;
+  createRenderPipelineAsync(descriptor: object): Promise<object>;
+}
+type Context = import('node:vm').Context;
+const routeCases = (): RouteCase[] => CASES.filter((c: RouteCase) => String(c.name).indexOf('-maskroute-') >= 0);
 
 test('mask-route inventory: exactly 8 unique cases per backend', () => {
   const route = routeCases();
   assert.equal(route.length, NAMES.length * 2);
   assert.equal(new Set(route.map((c) => c.name)).size, route.length);
-  for (const [pfx, wg] of [['gl-maskroute-', false], ['wg-maskroute-', true]]) {
+  for (const [pfx, wg] of [['gl-maskroute-', false], ['wg-maskroute-', true]] satisfies [string, boolean][]) {
     const sub = route.filter((c) => String(c.name).indexOf(pfx) === 0);
     assert.equal(sub.length, NAMES.length);
     assert.deepEqual(sub.map((c) => String(c.name).slice(pfx.length)).sort(), [...NAMES].sort());
@@ -81,7 +100,7 @@ test('mask-route fixtures: single standard wireframe:false OBJ, real props only'
 test('mask-route authored routing table exactly (input vs effective cutoff)', () => {
   for (const pfx of ['gl-maskroute-', 'wg-maskroute-']) {
     for (const nm of NAMES) {
-      const c = CASES.find((x) => x.name === pfx + nm);
+      const c = CASES.find((x: RouteCase) => x.name === pfx + nm);
       assert.ok(c, pfx + nm + ' exists');
       const [op, cut, eff, dw, bl, empty, same, diff, pass] = TABLE[nm];
       assert.equal(c.expectedOpacity, op, pfx + nm + ' opacity');
@@ -135,7 +154,7 @@ test('actual PRELOAD and READ strings compile', () => {
 });
 
 test('scripted PRELOAD: WebGL depth/blend observed via saved native APIs', () => {
-  const window = {};
+  const window: Context = {};
   function FakeCtx() {}
   const proto = FakeCtx.prototype;
   // The prototype-level getParameter/isEnabled throw: any use of the wrapped
@@ -154,26 +173,26 @@ test('scripted PRELOAD: WebGL depth/blend observed via saved native APIs', () =>
   proto.framebufferTexture2D = function () {};
   function FakeGL1() {}
   FakeGL1.prototype = {};
-  const ctx = new FakeCtx();
+  const ctx = new (FakeCtx as unknown as NativeClass<Context>)();
   ctx.CURRENT_PROGRAM = 0x8B8D;
   // 0x0B72 is the real DEPTH_WRITEMASK; 0x0B71 is DEPTH_TEST.
   ctx.DEPTH_WRITEMASK = 0x0B72;
   ctx.BLEND = 0x0BE2;
   const program = { id: 1 };
-  const loc = (kind) => ({ kind });
-  let depthVal = true;
+  const loc = (kind: string) => ({ kind });
+  let depthVal: boolean | number = true;
   let blendVal = false;
-  const queriedParams = [];
-  ctx.__origGetParameter = function (p) {
+  const queriedParams: number[] = [];
+  ctx.__origGetParameter = function (p: number) {
     queriedParams.push(p);
     if (p === ctx.CURRENT_PROGRAM) return program;
     if (p === ctx.DEPTH_WRITEMASK) return depthVal;
     throw new Error('unexpected getParameter ' + p);
   };
-  ctx.__origIsEnabled = function (cap) {
+  ctx.__origIsEnabled = function (cap: number) {
     return cap === ctx.BLEND ? blendVal : false;
   };
-  ctx.__origGetUniform = function (prog, l) {
+  ctx.__origGetUniform = function (prog: object, l: { kind: string }) {
     if (l.kind === 'f0') return [0.04, 0.04, 0.04];
     if (l.kind === 'f90') return 1;
     if (l.kind === 'op') return 0.5;
@@ -221,7 +240,7 @@ test('scripted PRELOAD: WebGL depth/blend observed via saved native APIs', () =>
   assert.equal(IOR.draws, 2);
 
   // Native observation failure is recorded (bounded) and never defaults.
-  ctx.__origGetParameter = function (p) {
+  ctx.__origGetParameter = function (p: number) {
     if (p === ctx.CURRENT_PROGRAM) return program;
     throw new Error('boom');
   };
@@ -240,10 +259,10 @@ test('scripted PRELOAD: WebGL depth/blend observed via saved native APIs', () =>
 });
 
 test('scripted PRELOAD: WebGPU PBR qualification and draw-route tracking', async () => {
-  const window = {};
+  const window: Context = {};
   function GPUDevice() {}
-  GPUDevice.prototype.createRenderPipeline = function (d) { return { desc: d }; };
-  GPUDevice.prototype.createRenderPipelineAsync = function (d) {
+  GPUDevice.prototype.createRenderPipeline = function (d: object) { return { desc: d }; };
+  GPUDevice.prototype.createRenderPipelineAsync = function (d: object) {
     return Promise.resolve({ desc: d });
   };
   function GPURenderPassEncoder() {}
@@ -265,7 +284,7 @@ test('scripted PRELOAD: WebGPU PBR qualification and draw-route tracking', async
   vm.runInContext(PRELOAD, sbx, { filename: 'preload.js' });
   const D = window.__gosxWGPUDraws;
   assert.ok(D, 'preload installed __gosxWGPUDraws');
-  const pbrDesc = (depthWrite, blend) => ({
+  const pbrDesc = (depthWrite: boolean, blend: boolean) => ({
     label: 'gosx-pbr-' + (blend ? 'alpha' : 'opaque'),
     vertex: { module: {}, entryPoint: 'vertexMain' },
     fragment: { module: {}, entryPoint: 'fragmentMain',
@@ -274,9 +293,9 @@ test('scripted PRELOAD: WebGPU PBR qualification and draw-route tracking', async
     depthStencil: { format: 'depth24plus', depthWriteEnabled: depthWrite,
       depthCompare: 'less-equal' },
   });
-  const device = new GPUDevice();
-  const enc = new GPURenderPassEncoder();
-  const bundle = new GPURenderBundleEncoder();
+  const device = new (GPUDevice as unknown as NativeClass<ScriptedDevice>)();
+  const enc = new (GPURenderPassEncoder as unknown as NativeClass<ScriptedEncoder>)();
+  const bundle = new (GPURenderBundleEncoder as unknown as NativeClass<ScriptedEncoder>)();
 
   enc.setPipeline(device.createRenderPipeline(pbrDesc(true, false)));
   enc.draw(6);
@@ -286,7 +305,7 @@ test('scripted PRELOAD: WebGPU PBR qualification and draw-route tracking', async
   assert.equal(D.lastBlend, false);
 
   // Non-PBR pipelines never qualify: generic label, no color target.
-  const enc2 = new GPURenderPassEncoder();
+  const enc2 = new (GPURenderPassEncoder as unknown as NativeClass<ScriptedEncoder>)();
   enc2.setPipeline(device.createRenderPipeline({
     label: 'generic', vertex: { entryPoint: 'vertexMain' },
     fragment: { entryPoint: 'fragmentMain', targets: [{ format: 'rgba8unorm' }] },
@@ -308,7 +327,7 @@ test('scripted PRELOAD: WebGPU PBR qualification and draw-route tracking', async
   assert.equal(D.lastBlend, true);
 
   // A failed native draw is never observed as a routed draw.
-  const encFail = new GPURenderPassEncoder();
+  const encFail = new (GPURenderPassEncoder as unknown as NativeClass<ScriptedEncoder>)();
   encFail.setPipeline(device.createRenderPipeline(pbrDesc(true, false)));
   encFail.failNative = true;
   assert.throws(() => encFail.draw(6));

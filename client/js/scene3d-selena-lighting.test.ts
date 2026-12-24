@@ -9,7 +9,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {readSceneRendererBackendSrc} = require("./scene3d-renderer-source-set.ts");
 
-function fn(source, name) {
+interface TextureInput { name: string; engine?: string; dimension?: string; gl: { unit: number }; }
+interface BoundTexture { unit: number; texture: unknown; target: GLenum; }
+type LightingHolder = { _gosxSelenaLightingInput?: object };
+
+function fn(source: string, name: string) {
   const start = source.indexOf("function " + name + "(");
   assert.ok(start >= 0, name);
   let depth = 0;
@@ -20,7 +24,7 @@ function fn(source, name) {
   throw new Error("unclosed " + name);
 }
 
-function decl(source, name) {
+function decl(source: string, name: string) {
   const start = source.indexOf("var " + name + " = ");
   assert.ok(start >= 0, name);
   return source.slice(start, source.indexOf(";\n", start) + 1);
@@ -34,8 +38,8 @@ const lightingFunctions = ["sceneSelenaLightingRecord", "sceneSelenaLightKind", 
 function lightingContext(extra = {}) {
   const context = vm.createContext(Object.assign({
     Float32Array, Int32Array, Math, Object, Array, String,
-    sceneNumber: (v, d) => (Number.isFinite(Number(v)) && v !== null && v !== "" ? Number(v) : d),
-    sceneColorRGBA: (value, fallback) => Array.isArray(value) ? value : fallback,
+    sceneNumber: (v: unknown, d: number) => (Number.isFinite(Number(v)) && v !== null && v !== "" ? Number(v) : d),
+    sceneColorRGBA: (value: unknown, fallback: number[]) => Array.isArray(value) ? value : fallback,
   }, extra));
   vm.runInContext(["SCENE_SELENA_LIGHT_CAPACITY", "SCENE_SELENA_CASCADE_CAPACITY", "SCENE_SELENA_FAR_SPLIT", "SCENE_SELENA_LIGHTING_NAMES"]
     .map((n) => decl(shared, n)).concat(lightingFunctions.map((n) => fn(shared, n))).join("\n"), context);
@@ -43,8 +47,8 @@ function lightingContext(extra = {}) {
 }
 
 // Objects built inside the VM have another realm's prototypes.
-const plain = (v) => JSON.parse(JSON.stringify(v));
-const close = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-5, `${msg}: ${a} != ${b}`);
+const plain = (v: unknown) => JSON.parse(JSON.stringify(v));
+const close = (a: number, b: number, msg: string) => assert.ok(Math.abs(a - b) < 1e-5, `${msg}: ${a} != ${b}`);
 
 test("lights pack in the Selena layout with the key light, ambient, fog and camera", () => {
   const ctx = lightingContext();
@@ -61,12 +65,12 @@ test("lights pack in the Selena layout with the key light, ambient, fog and came
   const out = ctx.sceneSelenaFillLighting(null, {cam: {x: 1, y: 2, z: 3}, view, lights, environment: env, clip: "gl"});
   assert.equal(out.lightCount, 5, "rect-area is skipped; the light probe folds into ambient (kind 0)");
   assert.deepEqual(Array.from(out.cameraPos), [1, 2, 3]);
-  assert.deepEqual(Array.from(out.cameraForward).map((v) => v + 0), [0, 0, -1]);
+  assert.deepEqual(Array.from<number>(out.cameraForward).map((v) => v + 0), [0, 0, -1]);
   assert.deepEqual(Array.from(out.ambient), [0.5, 0.25, 0]);
   assert.deepEqual(Array.from(out.fog), [0.3, 0.4, 0.5, 0.02].map(Math.fround));
-  assert.deepEqual(Array.from(out.sunDir).map((v) => v + 0), [0, 1, 0], "sunDir points toward the first directional light");
+  assert.deepEqual(Array.from<number>(out.sunDir).map((v) => v + 0), [0, 1, 0], "sunDir points toward the first directional light");
   assert.deepEqual(Array.from(out.sunColor), [2, 1, 0.5]);
-  const L = (i, k) => Array.from(out.lights.slice(i * 16 + k * 4, i * 16 + k * 4 + 4));
+  const L = (i: number, k: number) => Array.from<number>(out.lights.slice(i * 16 + k * 4, i * 16 + k * 4 + 4));
   assert.deepEqual(L(0, 0), [0, 0, 0, 1]);
   assert.deepEqual(L(0, 1), [0, -2, 0, 0]);
   assert.deepEqual(L(1, 0), [1, 2, 3, 2]);
@@ -83,7 +87,7 @@ test("lights pack in the Selena layout with the key light, ambient, fog and came
 test("the light capacity is eight, and fill allocates nothing after the first frame", () => {
   const ctx = lightingContext();
   const lights = Array.from({length: 12}, (_, i) => ({kind: "point", x: i}));
-  const holder = {};
+  const holder: LightingHolder = {};
   const first = ctx.sceneSelenaFrameLighting(holder, {}, null, {lights}, null, null, null, "gl");
   assert.equal(first.lightCount, 8);
   const lightsArray = first.lights, input = holder._gosxSelenaLightingInput;
@@ -99,7 +103,7 @@ test("the light capacity is eight, and fill allocates nothing after the first fr
 // texture coordinate and uvz.z compares with stored depth. These references are
 // the renderers' own shader math: WebGL shadowFactor (projCoords * 0.5 + 0.5)
 // and WebGPU shadowProjectedCoords (x * 0.5 + 0.5, 0.5 - y * 0.5, z).
-function project(m, p) {
+function project(m: ArrayLike<number>, p: number[]) {
   const out = [0, 0, 0, 0];
   for (let r = 0; r < 4; r++) out[r] = m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r];
   return out;
@@ -132,7 +136,7 @@ test("WebGL cascades and WebGPU single maps fill both shadow slots", () => {
   const glSlot = {numCascades: 3, size: 2048, depthTexture: {}, cascades: [
     {lightMatrix: ident, splitFar: 8}, {lightMatrix: ident, splitFar: 30}, {lightMatrix: ident, splitFar: 90}]};
   const out = ctx.sceneSelenaFillLighting(null, {lights, slots: [glSlot, null], lightIndices: [1, -1], clip: "gl"});
-  assert.deepEqual(Array.from(out.shadow0).map((v) => +v.toFixed(6)), [3, 0.002, +(5 / 2048).toFixed(6), 1]);
+  assert.deepEqual(Array.from<number>(out.shadow0).map((v) => +v.toFixed(6)), [3, 0.002, +(5 / 2048).toFixed(6), 1]);
   assert.deepEqual(Array.from(out.shadowSplits0.slice(0, 2)), [8, 30], "far split of every cascade but the last");
   assert.ok(out.shadowSplits0[2] > 1e37, "the last cascade reaches to infinity");
   assert.equal(out.shadowMatrices0[16 * 2 + 12], 0.5, "cascade 2 has the gl mapping");
@@ -163,7 +167,7 @@ test("WebGPU cascaded slots fill the Selena layout and scale the bias per cascad
   const ctx = lightingContext();
   // The WebGPU cascaded shadow slot: one depth texture array, each cascade's
   // matrix already in WebGPU clip (depth 0..1), and a per-cascade bias scale.
-  const ortho = (z) => new Float32Array([0.1, 0, 0, 0, 0, 0.1, 0, 0, 0, 0, -0.01, 0, 0, 0, z, 1]);
+  const ortho = (z: number) => new Float32Array([0.1, 0, 0, 0, 0, 0.1, 0, 0, 0, 0, -0.01, 0, 0, 0, z, 1]);
   const slot = {texture: {}, view: {}, size: 2048, numCascades: 2, cascades: [
     {lightMatrix: ortho(0.4), splitFar: 12, biasScale: 0.25}, {lightMatrix: ortho(0.5), splitFar: 60, biasScale: 1}]};
   const lights = [{kind: "directional", shadowBias: 0.004, shadowSoftness: 0}];
@@ -205,24 +209,24 @@ test("only engine context fields read the lighting record", () => {
 
 test("WebGL uploads array fields whole and binds shadow maps as depth arrays", () => {
   const source = readSceneRendererBackendSrc("webgl");
-  const calls = [];
+  const calls: BoundTexture[] = [];
   const ctx = lightingContext({
     textureCache: {_sceneTextureEpoch: 0, _gosxSelenaLighting: null},
-    sceneSelenaTextureDescriptors: (l) => l.textures,
-    scenePBRBindTexture: (gl, unit, texture, target) => calls.push({unit, texture, target}),
+    sceneSelenaTextureDescriptors: (l: { textures: TextureInput[] }) => l.textures,
+    scenePBRBindTexture: (gl: object, unit: number, texture: unknown, target: GLenum) => calls.push({unit, texture, target}),
     scenePBRPlaceholderShadow: () => "placeholder-array",
     scenePBRPlaceholderCube: () => ({texture: "cube"}),
     scenePBRLoadTexture: () => null,
   });
   vm.runInContext(["sceneSelenaFloatCount", "sceneSelenaUploadScalar", "sceneWebGLSelenaUploadUniformArrayImpl", "sceneSelenaUploadUniformArray", "sceneSelenaUploadUniform", "sceneWebGLSelenaEnvironmentSlot",
     "sceneSelenaTextureURL", "sceneWebGLBindSelenaTextures"].map((n) => fn(source, n)).join("\n"), ctx);
-  const uploads = [];
+  const uploads: Array<[name: string, data?: number[]]> = [];
   const gl = {TEXTURE_2D: 3553, TEXTURE_2D_ARRAY: 35866, TEXTURE_CUBE_MAP: 34067,
-    uniform4fv: (loc, data) => uploads.push(["4fv", Array.from(data)]), uniform1fv: (loc, data) => uploads.push(["1fv", Array.from(data)]),
+    uniform4fv: (loc: object, data: ArrayLike<number>) => uploads.push(["4fv", Array.from(data)]), uniform1fv: (loc: object, data: ArrayLike<number>) => uploads.push(["1fv", Array.from(data)]),
     uniform4f: () => uploads.push(["4f"]), uniform1i: () => {}, getUniformLocation: () => ({})};
   ctx.sceneSelenaUploadUniform(gl, {}, "vec4", new Float32Array(128).fill(2), 32);
   assert.equal(uploads[0][0], "4fv");
-  assert.equal(uploads[0][1].length, 128);
+  assert.equal(uploads[0][1]!.length, 128);
   ctx.sceneSelenaUploadUniform(gl, {}, "float", [1, 2], 3);
   assert.deepEqual(uploads[1], ["1fv", [1, 2, 0]], "short JS arrays pad with zeros");
   ctx.sceneSelenaUploadUniform(gl, {}, "vec4", [1, 2, 3, 4]);
@@ -239,14 +243,14 @@ test("WebGL uploads array fields whole and binds shadow maps as depth arrays", (
 
 test("WebGPU resolves lighting uniforms and shadow-map array views", () => {
   const uniforms = readSceneRendererBackendSrc("webgpu");
-  const created = [];
+  const created: GPUTextureDescriptor[] = [];
   const ctx = lightingContext({GPUTextureUsage: {TEXTURE_BINDING: 4}, sceneAffineNormalMatrix: () => [1, 0, 0, 0, 1, 0, 0, 0, 1]});
   vm.runInContext("var selenaIdentityMatrix4 = new Float32Array(16);\n" + ["sceneSelenaFloatCount", "sceneSelenaUniformDefault",
     "sceneSelenaRenderContextUniformValue", "sceneSelenaMaterialValue", "webGPUObjectModelMatrix", "webGPUSelenaObjectModelMatrix",
     "sceneSelenaUniformValue", "sceneSelenaShadowMapView"].map((n) => fn(uniforms, n)).join("\n"), ctx);
   const frame = {time: 1, cameraProximity: 0, _gosxSelenaLighting: ctx.sceneSelenaLightingRecord()};
   frame._gosxSelenaLighting.sunDir.set([0, 0, 1]);
-  const field = (name, extra = {}) => Object.assign({name, class: "context", type: "vec3"}, extra);
+  const field = (name: string, extra = {}) => Object.assign({name, class: "context", type: "vec3"}, extra);
   assert.equal(ctx.sceneSelenaUniformValue({}, {}, field("sunDir"), null, null, frame), frame._gosxSelenaLighting.sunDir,
     "WebGPU now supplies the key light like WebGL");
   assert.equal(ctx.sceneSelenaUniformValue({}, {}, field("cameraPos"), null, {uniforms: {cameraPos: [9, 9, 9]}}, frame)[0], 9,
@@ -254,7 +258,7 @@ test("WebGPU resolves lighting uniforms and shadow-map array views", () => {
   assert.equal(ctx.sceneSelenaUniformValue({customUniforms: {lights: 7}}, {}, {name: "lights", type: "vec4"}, null, null, frame), 7,
     "author params named like engine inputs keep their values");
 
-  const device = {createTexture: (desc) => { created.push(desc); return {createView: (v) => ({placeholder: true, v})}; }};
+  const device = {createTexture: (desc: GPUTextureDescriptor) => { created.push(desc); return {createView: (v: GPUTextureViewDescriptor) => ({placeholder: true, v})}; }};
   const context = {device, frame};
   const tex = {engine: "shadowMap0"};
   const placeholder = ctx.sceneSelenaShadowMapView(context, tex);
@@ -262,8 +266,8 @@ test("WebGPU resolves lighting uniforms and shadow-map array views", () => {
   assert.equal(ctx.sceneSelenaShadowMapView(context, tex), placeholder, "the placeholder is created once");
   assert.equal(created.length, 1);
   assert.equal(created[0].format, "depth32float");
-  const views = [];
-  frame._gosxSelenaLighting.shadowMaps[0] = {texture: {createView: (v) => { views.push(v); return {slot: true}; }}};
+  const views: GPUTextureViewDescriptor[] = [];
+  frame._gosxSelenaLighting.shadowMaps[0] = {texture: {createView: (v: GPUTextureViewDescriptor) => { views.push(v); return {slot: true}; }}};
   const view = ctx.sceneSelenaShadowMapView(context, tex);
   assert.ok(view.slot);
   assert.equal(ctx.sceneSelenaShadowMapView(context, tex), view, "the slot's array view is cached on the slot");
@@ -273,7 +277,7 @@ test("WebGPU resolves lighting uniforms and shadow-map array views", () => {
 
 test("the lighting module ships in a gated chunk, not the eager scene3d chunk", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "bootstrap-src", "chunks.json"), "utf8"));
-  const chunk = (name) => manifest.chunks.find((c) => c.name === name);
+  const chunk = (name: string) => manifest.chunks.find((c: { name: string }) => c.name === name);
   const module = "bootstrap-src/16c2-scene-selena-lighting.ts";
   assert.ok(chunk("bootstrap.js").sources.includes(module), "the monolith carries the module inline");
   assert.ok(!chunk("bootstrap-feature-scene3d.js").sources.includes(module), "the eager scene3d chunk must not carry it");
@@ -286,15 +290,15 @@ test("the lighting module ships in a gated chunk, not the eager scene3d chunk", 
   assert.ok(!/sceneSelena/.test(core), "the base chunk exports no lighting helpers");
 });
 
-function prefixShims(file, extra) {
+function prefixShims(file: string, extra?: object) {
   const source = fs.readFileSync(path.join(__dirname, "bootstrap-src", file), "utf8");
-  const loads = [];
-  const ctx = vm.createContext(Object.assign({
+  const loads: string[][] = [];
+  const ctx: import("node:vm").Context = vm.createContext(Object.assign({
     Math, Array, String, Object,
     window: {},
-    sceneApi: { loadPresentation: (...args) => { loads.push(args); return Promise.reject(new Error("not advertised")); } },
-    sceneNumber: (v, d) => (Number.isFinite(Number(v)) && v !== null && v !== "" ? Number(v) : d),
-    sceneColorRGBA: (value, fallback) => Array.isArray(value) ? value : fallback,
+    sceneApi: { loadPresentation: (...args: string[]) => { loads.push(args); return Promise.reject(new Error("not advertised")); } },
+    sceneNumber: (v: unknown, d: number) => (Number.isFinite(Number(v)) && v !== null && v !== "" ? Number(v) : d),
+    sceneColorRGBA: (value: unknown, fallback: number[]) => Array.isArray(value) ? value : fallback,
   }, extra));
   const names = ["sceneSelenaFrameLighting", "sceneSelenaLightingValue", "sceneSelenaShadowMapSlot"];
   if (source.includes("function sceneSelenaLightingAPI(")) names.unshift("sceneSelenaLightingAPI");

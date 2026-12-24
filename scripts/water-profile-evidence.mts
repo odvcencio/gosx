@@ -4,8 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import type { Browser, BrowserType, Page } from "playwright";
 
-const runtimeProcess = typeof process === "object" && process
+const runtimeProcess: Pick<typeof process, "env" | "argv" | "arch" | "version" | "exitCode"> & { platform: string } = typeof process === "object" && process
   ? process
   : {
       env: {},
@@ -27,7 +28,43 @@ const DEFAULT_SCHEMA = "perf/water-profile-evidence.schema.json";
 const DEFAULT_OUTPUT = "build/water-profile-evidence";
 const DEFAULT_VIEWPORT = { width: 1440, height: 900 };
 
-export function parseArgs(argv) {
+type MonotonicField = "dprCap" | "maxPixels" | "simulationResolution" | "surfaceResolution" | "causticsResolution" |
+  "objectShadowResolution" | "objectTextureMaxSide" | "objectTexturePixelBudget";
+// The budget file sets these for each profile, and the page's manifest authors them.
+type ProfileLimits = Record<MonotonicField | "expensivePassCadence" | "msaaSamples", number>;
+type HardwareThresholds = Partial<Record<"fpsMin" | "p95MaxMS" | "p99MaxMS" | "maxMaxMS", number>>;
+interface Budget {
+  schemaVersion: number;
+  profiles: Record<string, ProfileLimits & { features: Record<string, boolean> }>;
+  // By backend, then by workload.
+  hardwareThresholds?: Record<string, Record<string, HardwareThresholds>>;
+}
+interface WaterManifest { engines?: Array<{ props?: WaterProps } | null>; }
+interface WaterProps {
+  maxDevicePixelRatio?: number; maxPixels?: number; msaaSamples?: number; antialias?: boolean; capabilityTier?: string; qualityTier?: string;
+  qualityProfiles?: Record<string, Partial<ProfileLimits>>;
+  // A water system also carries its feature flags, as booleans under their own names.
+  scene?: { waterSystems?: Array<Partial<ProfileLimits> & { resolution?: number; [name: string]: unknown }> };
+}
+interface BackendTruth {
+  parseError?: boolean; shaderDiagnostics?: { messages?: number; errors?: number }; backend?: string; fallbackReason?: string; gpu?: boolean;
+  implementation?: string; browserEngine?: string; adapter?: string; adapterInfo?: object; deviceLost?: boolean; initError?: string; lastError?: string;
+}
+interface WaterMount extends Element { __gosxScene3DWaterFrameSeq?: number; __gosxScene3DWaterSimulationSeq?: number; }
+interface FailedRequest { url: string; reason: string; }
+interface CapturedErrors { console: string[]; page: string[]; requests: FailedRequest[]; ignoredRequests: FailedRequest[]; http: Array<{ url: string; status: number }>; }
+type EvidenceOptions = ReturnType<typeof parseArgs>;
+type EvidenceCase = Awaited<ReturnType<typeof sampleWorkload>>;
+interface Evidence {
+  [field: string]: unknown;
+  environment?: { classification: string; [field: string]: unknown };
+  cases: EvidenceCase[];
+  validation?: ReturnType<typeof validateEvidence>;
+}
+// The DOM library types this entry only by its base class.
+declare const performance: { getEntriesByType(type: "navigation"): PerformanceNavigationTiming[] } & Performance;
+
+export function parseArgs(argv: string[]) {
   const options = {
     url: runtimeProcess.env.GOSX_WATER_EVIDENCE_URL || "http://127.0.0.1:3000/demos/water",
     outDir: runtimeProcess.env.GOSX_WATER_EVIDENCE_OUT || DEFAULT_OUTPUT,
@@ -80,13 +117,13 @@ export function parseArgs(argv) {
   return options;
 }
 
-export function percentile(sorted, fraction) {
+export function percentile(sorted: number[], fraction: number) {
   if (!Array.isArray(sorted) || sorted.length === 0) return 0;
   const index = Math.max(0, Math.min(sorted.length - 1, Math.ceil(sorted.length * fraction) - 1));
   return sorted[index];
 }
 
-export function summarizeFrameIntervals(intervals) {
+export function summarizeFrameIntervals(intervals: number[]) {
   const finite = intervals.filter((value) => Number.isFinite(value) && value >= 0);
   if (finite.length === 0) {
     return { samples: 0, meanMS: 0, p50MS: 0, p95MS: 0, p99MS: 0, maxMS: 0, fps: 0 };
@@ -104,7 +141,7 @@ export function summarizeFrameIntervals(intervals) {
   };
 }
 
-export function validateBudget(budget) {
+export function validateBudget(budget: Budget) {
   const failures = [];
   if (!budget || budget.schemaVersion !== 1) failures.push("budget.schemaVersion must be 1");
   if (!budget || !budget.profiles || typeof budget.profiles !== "object") {
@@ -130,9 +167,9 @@ export function validateBudget(budget) {
   return failures;
 }
 
-export function validateMonotonicProfiles(profiles, label = "profiles") {
+export function validateMonotonicProfiles(profiles: Record<string, ProfileLimits>, label = "profiles") {
   const failures = [];
-  const ordered = WATER_PROFILES.map((name) => [name, profiles[name]]);
+  const ordered = WATER_PROFILES.map((name): [string, ProfileLimits | undefined] => [name, profiles[name]]);
   for (const field of monotonicFields()) {
     for (let index = 1; index < ordered.length; index++) {
       const [higherName, higher] = ordered[index - 1];
@@ -159,7 +196,7 @@ export function validateMonotonicProfiles(profiles, label = "profiles") {
   return failures;
 }
 
-export function validateEvidence(evidence, budget, options = {}) {
+export function validateEvidence(evidence: Evidence, budget: Budget, options: { environment?: string; enforceHardware?: boolean } = {}) {
   const failures = [...validateBudget(budget)];
   const warnings = [];
   const cases = Array.isArray(evidence?.cases) ? evidence.cases : [];
@@ -229,7 +266,7 @@ export function validateEvidence(evidence, budget, options = {}) {
     }
   }
 
-  const observedProfiles = {};
+  const observedProfiles: Record<string, ProfileLimits> = {};
   for (const profile of WATER_PROFILES) {
     const sphere = cases.find((entry) => entry.profile === profile && entry.workload.id === "sphere");
     if (sphere) observedProfiles[profile] = sphere.authored;
@@ -246,11 +283,11 @@ export function validateEvidence(evidence, budget, options = {}) {
         continue;
       }
       const raf = entry.raf;
-      if (Number.isFinite(thresholds.fpsMin) && raf.fps < thresholds.fpsMin) {
+      if (Number.isFinite(thresholds.fpsMin) && raf.fps < thresholds.fpsMin!) {
         failures.push(`${entry.profile}/${entry.workload.id} fps ${raf.fps} < ${thresholds.fpsMin}`);
       }
-      for (const [field, thresholdField] of [["p95MS", "p95MaxMS"], ["p99MS", "p99MaxMS"], ["maxMS", "maxMaxMS"]]) {
-        if (Number.isFinite(thresholds[thresholdField]) && raf[field] > thresholds[thresholdField]) {
+      for (const [field, thresholdField] of [["p95MS", "p95MaxMS"], ["p99MS", "p99MaxMS"], ["maxMS", "maxMaxMS"]] as const) {
+        if (Number.isFinite(thresholds[thresholdField]) && raf[field] > thresholds[thresholdField]!) {
           failures.push(`${entry.profile}/${entry.workload.id} ${field} ${raf[field]} > ${thresholds[thresholdField]}`);
         }
       }
@@ -272,10 +309,10 @@ export function validateEvidence(evidence, budget, options = {}) {
   return { passed: failures.length === 0, failures, warnings };
 }
 
-export async function runWaterProfileEvidence({ browser, options, budget }) {
+export async function runWaterProfileEvidence({ browser, options, budget }: { browser: Browser; options: EvidenceOptions; budget: Budget }) {
   const outputDir = path.resolve(options.outDir);
   fs.mkdirSync(outputDir, { recursive: true });
-  const cases = [];
+  const cases: EvidenceCase[] = [];
   const runStartedAt = new Date().toISOString();
 
   for (const profile of WATER_PROFILES) {
@@ -285,7 +322,7 @@ export async function runWaterProfileEvidence({ browser, options, budget }) {
     });
     const page = await context.newPage();
     const errors = installErrorCapture(page);
-    const requests = [];
+    const requests: string[] = [];
     page.on("request", (request) => requests.push(request.url()));
     try {
       const profileURL = withProfile(options.url, profile);
@@ -331,7 +368,7 @@ export async function runWaterProfileEvidence({ browser, options, budget }) {
     }
   }
 
-  const evidence = {
+  const evidence: Evidence = {
     schemaVersion: 1,
     generatedAt: new Date().toISOString(),
     runStartedAt,
@@ -357,7 +394,7 @@ export async function runWaterProfileEvidence({ browser, options, budget }) {
   return { evidence, reportPath };
 }
 
-export async function runWaterProfileEvidenceFromFiles({ browser, options }) {
+export async function runWaterProfileEvidenceFromFiles({ browser, options }: { browser: Browser; options: EvidenceOptions }) {
   const budget = JSON.parse(fs.readFileSync(path.resolve(options.budgetPath), "utf8"));
   const failures = validateBudget(budget);
   if (failures.length) {
@@ -377,6 +414,17 @@ async function sampleWorkload({
   outputDir,
   errors,
   workloadRequests,
+}: {
+  page: Page;
+  profile: string;
+  workload: typeof WATER_WORKLOADS[number];
+  manifest: Awaited<ReturnType<typeof readAuthoredManifest>>;
+  selectedProfile: string;
+  timings: { cold: object; warm: object; workloadReadyMS: number };
+  options: EvidenceOptions;
+  outputDir: string;
+  errors: CapturedErrors;
+  workloadRequests: string[];
 }) {
   const before = await readMountedState(page);
   const intervals = await sampleAnimationFrames(page, options.samples);
@@ -425,7 +473,7 @@ async function sampleWorkload({
   };
 }
 
-async function navigateAndWait(page, targetURL, timeoutMS, mode) {
+async function navigateAndWait(page: Page, targetURL: string, timeoutMS: number, mode: "goto" | "reload") {
   const startedAt = Date.now();
   let response;
   if (mode === "reload") {
@@ -437,11 +485,11 @@ async function navigateAndWait(page, targetURL, timeoutMS, mode) {
     throw new Error(`${mode} ${targetURL} returned ${response?.status() ?? "no response"}`);
   }
   await page.waitForFunction(() => {
-    const mount = document.querySelector("[data-gosx-scene3d-mounted]");
+    const mount = document.querySelector<WaterMount>("[data-gosx-scene3d-mounted]");
     const renderer = mount?.getAttribute("data-gosx-scene3d-water-renderer") || "";
     const frame = Number(mount?.__gosxScene3DWaterFrameSeq || mount?.getAttribute("data-gosx-scene3d-water-frame-seq") || 0);
     return renderer === "unsupported" || (renderer === "active" && frame > 0);
-  }, { timeout: timeoutMS });
+  }, null, { timeout: timeoutMS });
   await waitAnimationFrames(page, 2);
   const navigation = await page.evaluate(() => {
     const entry = performance.getEntriesByType("navigation")[0];
@@ -456,7 +504,7 @@ async function navigateAndWait(page, targetURL, timeoutMS, mode) {
   return { externalReadyMS: Date.now() - startedAt, ...roundObject(navigation) };
 }
 
-async function selectDuck(page, timeoutMS) {
+async function selectDuck(page: Page, timeoutMS: number) {
   const toggle = page.locator("[data-gosx-scene3d-control-toggle]");
   if (await toggle.getAttribute("aria-expanded") !== "true") {
     await toggle.click();
@@ -465,7 +513,7 @@ async function selectDuck(page, timeoutMS) {
   await page.waitForFunction(() => {
     const mount = document.querySelector("[data-gosx-scene3d-mounted]");
     return mount?.getAttribute("data-gosx-scene3d-water-state-active-object") === "Rubber Duck";
-  }, { timeout: timeoutMS });
+  }, null, { timeout: timeoutMS });
   await page.waitForFunction(() => {
     const paths = performance.getEntriesByType("resource").map((entry) => {
       try {
@@ -479,14 +527,14 @@ async function selectDuck(page, timeoutMS) {
       /\/water\/models\/duck\/Duck0\.bin$/i,
       /\/water\/models\/duck\/DuckCM\.(?:png|jpe?g)$/i,
     ].every((pattern) => paths.some((pathname) => pattern.test(pathname)));
-  }, { timeout: timeoutMS });
+  }, null, { timeout: timeoutMS });
 }
 
-async function readAuthoredManifest(page) {
+async function readAuthoredManifest(page: Page) {
   return page.evaluate(() => {
     const node = document.querySelector("#gosx-manifest");
     if (!node) throw new Error("missing #gosx-manifest");
-    const manifest = JSON.parse(node.textContent);
+    const manifest: WaterManifest = JSON.parse(node.textContent);
     const props = manifest.engines?.find((engine) => engine?.props?.scene?.waterSystems?.length)?.props;
     const water = props?.scene?.waterSystems?.[0];
     if (!props || !water) throw new Error("water Scene3D props are missing from manifest");
@@ -518,21 +566,21 @@ async function readAuthoredManifest(page) {
   });
 }
 
-async function readSelectedProfile(page) {
+async function readSelectedProfile(page: Page) {
   return page.evaluate(() => {
-    const link = [...document.querySelectorAll('a[href*="quality="]')]
+    const link = [...document.querySelectorAll<HTMLAnchorElement>('a[href*="quality="]')]
       .find((candidate) => candidate.getAttribute("aria-current") === "page");
     return link ? new URL(link.href).searchParams.get("quality") || "" : "";
   });
 }
 
-async function readMountedState(page) {
+async function readMountedState(page: Page) {
   return page.evaluate(() => {
-    const mount = document.querySelector("[data-gosx-scene3d-mounted]");
+    const mount = document.querySelector<WaterMount>("[data-gosx-scene3d-mounted]");
     if (!mount) throw new Error("water mount is not committed");
-    const string = (name) => mount.getAttribute(name) || "";
-    const number = (name) => Number(string(name) || 0);
-    let truth = {};
+    const string = (name: string) => mount.getAttribute(name) || "";
+    const number = (name: string) => Number(string(name) || 0);
+    let truth: BackendTruth = {};
     try {
       truth = JSON.parse(string("data-gosx-scene3d-render-backend-truth") || "{}");
     } catch {
@@ -546,10 +594,10 @@ async function readMountedState(page) {
           /(?:pass|draw|dispatch|frame-seq|simulation-seq|vertices|cells)/.test(name) &&
           Number.isFinite(Number(value))
         ))
-        .map(([name, value]) => [name, Number(value)])
+        .map(([name, value]): [string, number] => [name, Number(value)])
         .sort(([left], [right]) => left.localeCompare(right)),
     );
-    const numberEnding = (suffix) => {
+    const numberEnding = (suffix: string) => {
       const entry = Object.entries(attributes).find(([name]) => name.endsWith(suffix));
       return entry ? Number(entry[1] || 0) : 0;
     };
@@ -626,11 +674,11 @@ async function readMountedState(page) {
   });
 }
 
-async function sampleAnimationFrames(page, samples) {
-  return page.evaluate((count) => new Promise((resolve) => {
-    const intervals = [];
+async function sampleAnimationFrames(page: Page, samples: number) {
+  return page.evaluate((count) => new Promise<number[]>((resolve) => {
+    const intervals: number[] = [];
     let previous = 0;
-    function frame(now) {
+    function frame(now: number) {
       if (previous > 0) intervals.push(now - previous);
       previous = now;
       if (intervals.length >= count) resolve(intervals);
@@ -640,8 +688,8 @@ async function sampleAnimationFrames(page, samples) {
   }), samples);
 }
 
-async function waitAnimationFrames(page, count) {
-  await page.evaluate((frameCount) => new Promise((resolve) => {
+async function waitAnimationFrames(page: Page, count: number) {
+  await page.evaluate((frameCount) => new Promise<void>((resolve) => {
     let remaining = Math.max(1, frameCount);
     function frame() {
       remaining--;
@@ -652,8 +700,8 @@ async function waitAnimationFrames(page, count) {
   }), count);
 }
 
-function installErrorCapture(page) {
-  const errors = { console: [], page: [], requests: [], ignoredRequests: [], http: [] };
+function installErrorCapture(page: Page) {
+  const errors: CapturedErrors = { console: [], page: [], requests: [], ignoredRequests: [], http: [] };
   page.on("console", (message) => {
     if (message.type() === "error") errors.console.push(message.text());
   });
@@ -672,7 +720,7 @@ function installErrorCapture(page) {
   return errors;
 }
 
-function snapshotErrors(errors) {
+function snapshotErrors(errors: CapturedErrors): CapturedErrors {
   return {
     console: [...errors.console],
     page: [...errors.page],
@@ -682,7 +730,7 @@ function snapshotErrors(errors) {
   };
 }
 
-export function isExpectedDevStreamAbort(failure) {
+export function isExpectedDevStreamAbort(failure: FailedRequest) {
   if (!failure || failure.reason !== "net::ERR_ABORTED") return false;
   try {
     const pathname = new URL(failure.url).pathname;
@@ -692,10 +740,10 @@ export function isExpectedDevStreamAbort(failure) {
   }
 }
 
-function validateNoUpgrade(entry, expected) {
+function validateNoUpgrade(entry: EvidenceCase, expected: ProfileLimits) {
   const failures = [];
   const resolved = entry.resolved;
-  const checks = [
+  const checks: Array<[MonotonicField, number]> = [
     ["dprCap", resolved.dprCap],
     ["surfaceResolution", resolved.surfaceResolution],
     ["causticsResolution", resolved.causticsResolution],
@@ -718,13 +766,13 @@ function validateNoUpgrade(entry, expected) {
   return failures;
 }
 
-function withProfile(source, profile) {
+function withProfile(source: string, profile: string) {
   const url = new URL(source);
   url.searchParams.set("quality", profile);
   return url.href;
 }
 
-function monotonicFields() {
+function monotonicFields(): MonotonicField[] {
   return [
     "dprCap",
     "maxPixels",
@@ -737,29 +785,29 @@ function monotonicFields() {
   ];
 }
 
-function splitArgument(argument) {
+function splitArgument(argument: string) {
   const index = argument.indexOf("=");
   return index >= 0 ? [argument.slice(0, index), argument.slice(index + 1)] : [argument, undefined];
 }
 
-function positiveInteger(value, fallback) {
+function positiveInteger(value: string | undefined, fallback: number) {
   const parsed = Number.parseInt(String(value ?? ""), 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-function round(value) {
+function round(value: number) {
   return Math.round(Number(value) * 1000) / 1000;
 }
 
-function roundObject(value) {
+function roundObject(value: Record<string, number | undefined>) {
   return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, typeof entry === "number" ? round(entry) : entry]));
 }
 
-function portablePath(value) {
+function portablePath(value: string) {
   return path.resolve(value).replaceAll("\\", "/");
 }
 
-async function loadChromium(options) {
+async function loadChromium(options: EvidenceOptions): Promise<BrowserType> {
   if (options.playwrightModule) {
     const source = /^[a-z]+:/i.test(options.playwrightModule)
       ? options.playwrightModule
@@ -773,7 +821,7 @@ async function loadChromium(options) {
       return (await import("playwright-core")).chromium;
     } catch {
       throw new Error(
-        `Playwright is required for browser evidence. Set GOSX_PLAYWRIGHT_MODULE or --playwright-module. ${firstError.message}`,
+        `Playwright is required for browser evidence. Set GOSX_PLAYWRIGHT_MODULE or --playwright-module. ${(firstError as Error).message}`,
       );
     }
   }
@@ -803,7 +851,7 @@ Options:
 `;
 }
 
-async function main(argv) {
+async function main(argv: string[]) {
   const options = parseArgs(argv);
   if (options.help) {
     console.log(usage());
@@ -829,13 +877,13 @@ async function main(argv) {
   try {
     const result = await runWaterProfileEvidence({ browser, options, budget });
     console.log(JSON.stringify({
-      passed: result.evidence.validation.passed,
+      passed: result.evidence.validation!.passed,
       report: portablePath(result.reportPath),
       cases: result.evidence.cases.length,
-      failures: result.evidence.validation.failures,
-      warnings: result.evidence.validation.warnings,
+      failures: result.evidence.validation!.failures,
+      warnings: result.evidence.validation!.warnings,
     }, null, 2));
-    if (!result.evidence.validation.passed) runtimeProcess.exitCode = 1;
+    if (!result.evidence.validation!.passed) runtimeProcess.exitCode = 1;
   } finally {
     await browser.close().catch(() => {});
   }

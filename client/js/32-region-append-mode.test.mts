@@ -16,10 +16,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 
 const ts = createRequire(new URL('../runtime/package.json', import.meta.url))('typescript');
-const transpile = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+const transpile = (source: string) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const moduleSrc = [
@@ -37,7 +38,24 @@ const scene3dBridgeSrc = transpile(
   )
 );
 
-function attrOf(tag, name) {
+interface AttrNode { getAttribute(name: string): string | null; }
+interface TopLevelNode extends AttrNode { tagName: string; outerHTML: string; nodeType: number; }
+interface FakeRegion extends AttrNode {
+  _attrs: Record<string, string>;
+  innerHTML: string;
+  children: TopLevelNode[];
+  inserted: { position: string; html: string }[];
+  readonly childNodes: TopLevelNode[];
+  setAttribute(name: string, value: string): void;
+  removeAttribute(name: string): void;
+  hasAttribute(name: string): boolean;
+  seed(html: string): void;
+  querySelectorAll(selector: string): AttrNode[];
+  insertAdjacentHTML(position: string, html: string): void;
+}
+interface FakeTemplate { innerHTML: string; content: { childNodes: TopLevelNode[] }; }
+
+function attrOf(tag: string, name: string) {
   const m = new RegExp("\\b" + name + "=\"([^\"]*)\"").exec(tag);
   return m ? m[1] : null;
 }
@@ -49,11 +67,11 @@ function attrOf(tag, name) {
 // but enough to prove ":scope > [attr]" (direct children only) diverges
 // from a bare "[attr]" (every descendant) once a fragment nests the
 // same attribute name inside a wrapper row.
-function findNestedAttrNodes(outerHTML, attrName) {
+function findNestedAttrNodes(outerHTML: string, attrName: string) {
   const openTag = /^<[^>]+>/.exec(outerHTML);
   const inner = openTag ? outerHTML.slice(openTag[0].length) : "";
   const re = new RegExp("\\b" + attrName + "=\"([^\"]*)\"", "g");
-  const nodes = [];
+  const nodes: AttrNode[] = [];
   let m;
   while ((m = re.exec(inner))) {
     const value = m[1];
@@ -64,8 +82,8 @@ function findNestedAttrNodes(outerHTML, attrName) {
 // parseTopLevel splits html into top-level element records: {tagName,
 // outerHTML, getAttribute}. A child with the same tag name stays inside its
 // parent because the depth counter only closes at depth zero.
-function parseTopLevel(html) {
-  const nodes = [];
+function parseTopLevel(html: string) {
+  const nodes: TopLevelNode[] = [];
   const re = /<\/?([a-zA-Z][\w-]*)[^>]*>/g;
   let depth = 0, start = -1, m;
   while ((m = re.exec(html))) {
@@ -75,7 +93,7 @@ function parseTopLevel(html) {
     else depth -= 1;
     if (depth === 0 && start >= 0) {
       const outer = html.slice(start, m.index + m[0].length);
-      const open = /<[^>]+>/.exec(outer)[0];
+      const open = /<[^>]+>/.exec(outer)![0];
       nodes.push({ tagName: m[1].toUpperCase(), outerHTML: outer, nodeType: 1, getAttribute: (n) => attrOf(open, n) });
       start = -1;
     }
@@ -88,8 +106,8 @@ function parseTopLevel(html) {
 // setAttribute/hasAttribute/innerHTML/querySelectorAll) for regions.ts's
 // bindRegion + fetchRegion to run against, extended with seed/inserted/
 // insertAdjacentHTML/childNodes for the append/prepend assertions below.
-function makeRegion(attrs) {
-  const region = {
+function makeRegion(attrs: Record<string, string>) {
+  const region: FakeRegion = {
     _attrs: attrs, innerHTML: "", children: [], inserted: [],
     getAttribute(n) { return n in this._attrs ? this._attrs[n] : null; },
     setAttribute(n, v) { this._attrs[n] = String(v); },
@@ -113,7 +131,7 @@ function makeRegion(attrs) {
       const bare = /^\[([^\]]+)\]$/.exec(selector);
       if (!bare) return [];
       const name = bare[1];
-      const found = [];
+      const found: AttrNode[] = [];
       for (const child of this.children) {
         if (child.getAttribute(name) != null) found.push(child);
         found.push(...findNestedAttrNodes(child.outerHTML, name));
@@ -130,6 +148,14 @@ function makeRegion(attrs) {
   return region;
 }
 
+interface RegionResponse { status?: number; ok?: boolean; headers?: Record<string, string>; json?: unknown; text?: string; }
+type RegionPayload = RegionResponse | ((url: string, init: RequestInit | undefined, fetchCount: number) => RegionResponse | Promise<RegionResponse>);
+interface RegionEvent { type: string; detail: { element: FakeRegion; url: string }; }
+interface ModuleOptions {
+  replaceRuntimeContent?(el: FakeRegion, html: string): boolean;
+  mountRuntimeSurfaces?(node: AttrNode): void;
+}
+
 // runModule is a trimmed copy of 07-declarative-regions.test.mts's own
 // helper of the same name, dropped to the pieces this file's assertions
 // need: a fetch fake, and a document.dispatchEvent spy. document.createElement
@@ -137,30 +163,32 @@ function makeRegion(attrs) {
 // document.createElement("template") + .innerHTML parse works) and an inert
 // object for anything else, matching 30-region-after-event.test.mts's own
 // stub for every other tag.
-function runModule(regions, payload, opts) {
+function runModule(regions: FakeRegion[], payload: RegionPayload, opts?: ModuleOptions) {
   opts = opts || {};
-  const dispatchedEvents = [];
-  const fetches = [];
-  const warnings = [];
-  const ctx = {
-    console: Object.assign({}, console, { warn: (...args) => warnings.push(args.map(String).join(" ")) }),
+  const dispatchedEvents: RegionEvent[] = [];
+  const fetches: { u: string; opts?: RequestInit }[] = [];
+  const warnings: string[] = [];
+  const ctx: Context = {
+    console: Object.assign({}, console, { warn: (...args: unknown[]) => warnings.push(args.map(String).join(" ")) }),
     CustomEvent: class CustomEvent {
-      constructor(type, init) {
+      declare type: string;
+      declare detail: unknown;
+      constructor(type: string, init?: { detail?: unknown }) {
         this.type = type;
         this.detail = init && init.detail;
       }
     },
     encodeURIComponent,
-    fetch: async (u, fetchOpts) => {
+    fetch: async (u: string, fetchOpts?: RequestInit) => {
       fetches.push({ u, opts: fetchOpts });
-      const resolved = (await (typeof payload === "function" ? payload(u, fetchOpts, fetches.length) : payload)) || {};
+      const resolved: RegionResponse = (await (typeof payload === "function" ? payload(u, fetchOpts, fetches.length) : payload)) || {};
       const status = resolved.status != null ? resolved.status : 200;
       const ok = resolved.ok != null ? resolved.ok : (status >= 200 && status < 300);
       const headerMap = resolved.headers || {};
       return {
         ok,
         status,
-        headers: { get: (name) => (headerMap[name] !== undefined ? headerMap[name] : null) },
+        headers: { get: (name: string) => (headerMap[name] !== undefined ? headerMap[name] : null) },
         json: () => Promise.resolve(resolved.json),
         text: () => Promise.resolve(resolved.text),
       };
@@ -170,15 +198,15 @@ function runModule(regions, payload, opts) {
       activeElement: null,
       hidden: false,
       body: {},
-      querySelectorAll: (selector) => (selector === "[data-gosx-region]" ? regions : []),
+      querySelectorAll: (selector: string) => (selector === "[data-gosx-region]" ? regions : []),
       addEventListener: () => {},
       removeEventListener: () => {},
-      dispatchEvent: (event) => {
+      dispatchEvent: (event: RegionEvent) => {
         dispatchedEvents.push(event);
         return true;
       },
-      createElement: (tag) => tag === "template" ? { set innerHTML(v) { this.content = { childNodes: parseTopLevel(v) }; } } : ({}),
-      head: { appendChild: (script) => script },
+      createElement: (tag: string): Partial<FakeTemplate> => tag === "template" ? { set innerHTML(v: string) { this.content = { childNodes: parseTopLevel(v) }; } } : ({}),
+      head: { appendChild: (script: object) => script },
     },
     window: {
       __gosx_subscribe_shared_signal: () => () => {},
@@ -241,7 +269,7 @@ test("append mode inserts at the end", async () => {
 test("append/prepend mounts exactly the fresh nodes, never the container itself", async () => {
   const region = makeRegion({ "data-gosx-region-url": "/tape", "data-gosx-region-mode": "prepend", "data-gosx-region-key": "data-tape-key" });
   region.seed('<div data-tape-key="pick-19"></div>');
-  const mounted = [];
+  const mounted: AttrNode[] = [];
   const { context } = runModule(
     [region],
     { text: '<div data-tape-key="round-3"><div class="idx">ROUND 3</div></div><div data-tape-key="pick-20"></div>' },

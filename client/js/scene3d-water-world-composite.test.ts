@@ -7,15 +7,47 @@ const path = require("node:path");
 const vm = require("node:vm");
 const ts = require("node:module").createRequire(path.join(__dirname, "../runtime/package.json"))("typescript");
 
+interface FrameBundle { postEffects?: object[]; [field: string]: unknown }
+// What the mount hands to the world renderer, and to the water renderer.
+interface WorldFrame { compositeBeforePost(target: object): void; compositeOverWater: boolean }
+interface WaterFrame { compositeWorld: boolean; clearComposite: boolean; renderTarget: object }
+interface WorldRenderer {
+  render(bundle: FrameBundle, viewport: object, frame: WorldFrame): unknown;
+  renderSurfaces(bundle: FrameBundle, target: object): void; dispose(): void;
+}
+interface WaterRenderer { render(bundle: FrameBundle, viewport: object, frame: WaterFrame): unknown; dispose(): void }
+// The renderer that the mount makes from the two.
+interface MountRenderer {
+  kind: string; isWaterForced: boolean; isWaterWorldComposite: boolean;
+  render(bundle: FrameBundle, viewport: object, frame: object): unknown; dispose(): void;
+  pollPerformanceSample(): string; suppressedPostFXAddsFXAA(kept: boolean): boolean; drawnPostEffects(): { kind: string }[];
+}
+interface MountCanvas { getContext?(kind: string, attributes?: WebGLContextAttributes): object | null }
+type CreateResult = (canvas: MountCanvas, props: object, capability: object, reason: string) => { renderer: MountRenderer; degraded: string[] };
+interface MountContext {
+  sceneNumber(value: unknown, fallback: number): number;
+  sceneBool(value: unknown, fallback: boolean): boolean;
+  window: {
+    __gosx_scene3d_api: { createSceneWebGLRenderer?(canvas: object, attributes: WebGLContextAttributes): object };
+    __gosx_scene3d_webgl_api?: {
+      createSceneWaterRendererWebGL(gl: object): WaterRenderer;
+      createScenePBRRendererOrFallback(gl: object): WorldRenderer;
+    };
+  };
+  // The mount source, run in this context, adds these.
+  createSceneWaterWebGLResult?: CreateResult; createSceneWebGLResult?: CreateResult;
+}
+interface RecordedPass { pass: string; bundle: FrameBundle; viewport?: object; options?: Partial<WorldFrame & WaterFrame>; target?: object }
+
 const source = fs.readFileSync(
   path.join(__dirname, "../runtime/scene3d/mount-webgl.ts"), "utf8",
 );
 
 test("WebGL water blends over the depth-tested world in one context", () => {
-  const draws = [];
+  const draws: RecordedPass[] = [];
   const gl = {};
   const target = { framebuffer: {}, width: 320, height: 180, linear: true };
-  const context = {
+  const context: MountContext = {
     sceneNumber: (value, fallback) => Number(value) || fallback,
     sceneBool: (value, fallback) => value == null ? fallback : Boolean(value),
     window: {
@@ -46,9 +78,9 @@ test("WebGL water blends over the depth-tested world in one context", () => {
   vm.createContext(context);
   vm.runInContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context, { filename: "mount-webgl.ts" });
 
-  const canvas = { getContext: (kind) => kind === "webgl2" ? gl : null };
+  const canvas = { getContext: (kind: string) => kind === "webgl2" ? gl : null };
   const props = { scene: { waterSystems: [{ id: "cove" }], models: [{ id: "cliff" }] } };
-  const result = context.createSceneWaterWebGLResult(canvas, props, { tier: "full" }, "");
+  const result = context.createSceneWaterWebGLResult!(canvas, props, { tier: "full" }, "");
   assert.equal(result.renderer.isWaterWorldComposite, true);
 
   const bundle = { background: "#31424b", postEffects: [{ kind: "fxaa" }] };
@@ -57,11 +89,11 @@ test("WebGL water blends over the depth-tested world in one context", () => {
 
   assert.deepEqual(draws.map(({ pass }) => pass), ["world", "water", "surfaces", "post"]);
   assert.equal(draws[0].bundle.postEffects, bundle.postEffects);
-  assert.equal(draws[0].options.compositeOverWater, false);
+  assert.equal(draws[0].options!.compositeOverWater, false);
   assert.equal(draws[1].bundle, bundle);
-  assert.equal(draws[1].options.compositeWorld, true);
-  assert.equal(draws[1].options.clearComposite, false);
-  assert.equal(draws[1].options.renderTarget, target);
+  assert.equal(draws[1].options!.compositeWorld, true);
+  assert.equal(draws[1].options!.clearComposite, false);
+  assert.equal(draws[1].options!.renderTarget, target);
   assert.equal(draws[0].viewport, draws[1].viewport);
   assert.equal(draws[2].bundle, bundle);
   assert.equal(draws[2].target, target);
@@ -74,7 +106,7 @@ const {
 
 test("water wrapper follows live world state and timing methods", () => {
   const waterSample = () => "water", worldSample = () => "world";
-  const context = {
+  const context: MountContext = {
     sceneNumber: (value, fallback) => Number(value) || fallback,
     sceneBool: (value, fallback) => value == null ? fallback : Boolean(value),
     window: { __gosx_scene3d_api: {}, __gosx_scene3d_webgl_api: {
@@ -84,7 +116,7 @@ test("water wrapper follows live world state and timing methods", () => {
   };
   vm.createContext(context);
   vm.runInContext(ts.transpileModule(source, {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText, context);
-  const result = context.createSceneWaterWebGLResult({getContext:()=>({})}, {scene:{waterSystems:[{id:"cove"}]}}, {tier:"full"}, "");
+  const result = context.createSceneWaterWebGLResult!({getContext:()=>({})}, {scene:{waterSystems:[{id:"cove"}]}}, {tier:"full"}, "");
   assert.equal(result.renderer.kind, "webgl");
   assert.equal(result.renderer.isWaterForced, true);
   assert.equal(result.renderer.isWaterWorldComposite, false);
@@ -99,10 +131,10 @@ test("water wrapper answers the suppression question with the world renderer's c
   // Adaptive quality asks the renderer it holds whether suppression will add an FXAA pass, and which post chain
   // the last frame drew. With a world pass the canvas and the chain are the world renderer's, so the wrapper must
   // pass both on; a water-only renderer adds nothing and has no chain.
-  const asked = [];
-  const worldAnswer = (kept) => { asked.push(kept); return true; };
+  const asked: boolean[] = [];
+  const worldAnswer = (kept: boolean) => { asked.push(kept); return true; };
   const worldChain = () => [{kind:"vignette"}, {kind:"toneMapping"}];
-  const context = {
+  const context: MountContext = {
     sceneNumber: (value, fallback) => Number(value) || fallback,
     sceneBool: (value, fallback) => value == null ? fallback : Boolean(value),
     window: { __gosx_scene3d_api: {}, __gosx_scene3d_webgl_api: {
@@ -112,7 +144,7 @@ test("water wrapper answers the suppression question with the world renderer's c
   };
   vm.createContext(context);
   vm.runInContext(ts.transpileModule(source, {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText, context);
-  const result = context.createSceneWaterWebGLResult({getContext:()=>({})}, {scene:{waterSystems:[{id:"cove"}]}}, {tier:"full"}, "");
+  const result = context.createSceneWaterWebGLResult!({getContext:()=>({})}, {scene:{waterSystems:[{id:"cove"}]}}, {tier:"full"}, "");
   assert.equal(typeof result.renderer.suppressedPostFXAddsFXAA, "undefined", "a water-only renderer has no post chain to add FXAA to");
   assert.equal(typeof result.renderer.drawnPostEffects, "undefined", "a water-only renderer has no post chain to report");
   result.renderer.render({environment:{ocean:{}}}, {}, {});
@@ -123,6 +155,9 @@ test("water wrapper answers the suppression question with the world renderer's c
   assert.equal(result.renderer.drawnPostEffects, worldChain);
   result.renderer.dispose();
 });
+
+// The target that the real renderer gives; a null framebuffer is the canvas.
+interface PostTarget { framebuffer: { id: string } | null; width: number; height: number; linear: boolean }
 
 function rendererHarness() {
   const env = createContext({ enableWebGL2: true, disableCanvas2D: true });
@@ -145,11 +180,11 @@ test('the real PBR post target includes a composite while models load and follow
   const { gl, canvas, renderer, bundle } = rendererHarness();
   bundle.postEffects = [{ kind: 'toneMapping' }, { kind: 'fxaa' }];
   bundle.postFXMaxPixels = 320 * 180;
-  const targets = [];
-  function compositeBeforePost(target) {
+  const targets: PostTarget[] = [];
+  function compositeBeforePost(target: PostTarget) {
     targets.push(target);
-    const bind = gl.ops.filter(op => op[0] === 'bindFramebuffer').at(-1);
-    assert.equal(bind[2], target.framebuffer.id);
+    const bind = gl.ops.filter(op => op[0] === 'bindFramebuffer').at(-1)!;
+    assert.equal(bind[2], target.framebuffer!.id);
     assert.ok(target.width * target.height <= bundle.postFXMaxPixels);
     assert.equal(target.linear, true);
     gl.ops.push(['composite']);
@@ -160,7 +195,7 @@ test('the real PBR post target includes a composite while models load and follow
   assert.equal(targets[0].height, 180);
   const marker = gl.ops.findIndex(op => op[0] === 'composite');
   assert.ok(gl.ops.slice(marker + 1).some(op => op[0] === 'drawArrays'), 'post processing draws after the composite');
-  const old = targets[0].framebuffer;
+  const old = targets[0].framebuffer!;
   bundle.postFXMaxPixels = 160 * 90;
   renderer.render(bundle, canvas, { compositeBeforePost });
   assert.notEqual(targets[1].framebuffer, old);
@@ -169,12 +204,12 @@ test('the real PBR post target includes a composite while models load and follow
   assert.equal(targets[1].height, 90);
   // FXAA alone works on display colors, so the composite writes them too.
   bundle.postEffects = [{ kind: 'fxaa' }];
-  renderer.render(bundle, canvas, { compositeBeforePost(target: any) {
+  renderer.render(bundle, canvas, { compositeBeforePost(target: PostTarget) {
     assert.notEqual(target.framebuffer, null);
     assert.equal(target.linear, false);
   }});
   bundle.postEffects = [];
-  renderer.render(bundle, canvas, { compositeBeforePost(target) {
+  renderer.render(bundle, canvas, { compositeBeforePost(target: PostTarget) {
     assert.equal(target.framebuffer, null);
     assert.equal(target.linear, false);
     assert.equal(target.width, 640);
@@ -189,7 +224,7 @@ test('water restores the shared target after simulation without clearing world d
   gl.FRAMEBUFFER_COMPLETE = 0x8cd5;
   gl.checkFramebufferStatus = () => gl.FRAMEBUFFER_COMPLETE;
   gl.getExtension = name => ['EXT_color_buffer_float', 'OES_texture_float_linear'].includes(name) ? {} : null;
-  const entry = { id: 'tide', resolution: 16, surfaceResolution: 4, seedDrops: 0,
+  const entry: Record<string, string | number | boolean> = { id: 'tide', resolution: 16, surfaceResolution: 4, seedDrops: 0,
     activeObject: 'None', objectKind: 'none', renderPool: false };
   for (const name of ['simulation', 'normal', 'pool', 'surface']) {
     entry[name + 'VertexGLES'] = 'void main() {}';
@@ -208,7 +243,7 @@ test('water restores the shared target after simulation without clearing world d
   assert.equal(gl.ops.slice(bind).some(op => op[0] === 'clear'), false, 'world depth must survive');
   assert.ok(gl.ops.slice(bind).some(op => op[0] === 'drawArrays'), 'water draws into the shared target');
   water.render(bundle, canvas, { nowMS: 34, compositeWorld: true });
-  assert.equal(gl.ops.filter(op => op[0] === 'bindFramebuffer').at(-1)[2], null);
+  assert.equal(gl.ops.filter(op => op[0] === 'bindFramebuffer').at(-1)![2], null);
   water.dispose();
   world.dispose();
   assert.equal(gl.ops.some(op => op[0] === 'deleteFramebuffer' && op[1] === target.framebuffer.id), false,
@@ -220,8 +255,8 @@ test("water composition propagates complete outcomes and rejects partial subpass
   for (const world of [false, true]) {
     for (const worldOutcome of ["submitted", "pending", "failed", "empty"]) {
       for (const waterOutcome of ["submitted", "pending", "failed", "empty"]) {
-        const calls = []; const gl = {};
-        const context = {
+        const calls: string[] = []; const gl = {};
+        const context: MountContext = {
           sceneNumber: (v, fallback) => Number(v) || fallback,
           sceneBool: (v, fallback) => v == null ? fallback : Boolean(v),
           window: { __gosx_scene3d_api: {}, __gosx_scene3d_webgl_api: {
@@ -237,7 +272,7 @@ test("water composition propagates complete outcomes and rejects partial subpass
         };
         vm.createContext(context);
         vm.runInContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
-        const result = context.createSceneWaterWebGLResult({ getContext: () => gl },
+        const result = context.createSceneWaterWebGLResult!({ getContext: () => gl },
           { scene: { waterSystems: [{ id: "cove" }], models: world ? [{ id: "cliff" }] : [] } }, { tier: "full" }, "");
         const outcome = result.renderer.render({}, {}, {});
         assert.equal(outcome, world && worldOutcome !== "submitted" ? worldOutcome : waterOutcome,
@@ -252,8 +287,8 @@ test("water composition propagates complete outcomes and rejects partial subpass
 
 test("water-only post requests keep canvas MSAA while composite post disables it", () => {
   for (const models of [[], [{id: "world"}]]) {
-    let options;
-    const context = {
+    let options!: WebGLContextAttributes;
+    const context: MountContext = {
       sceneNumber: (value, fallback) => Number(value) || fallback,
       sceneBool: (value, fallback) => value == null ? fallback : Boolean(value),
       window: {__gosx_scene3d_api: {}, __gosx_scene3d_webgl_api: {
@@ -263,15 +298,15 @@ test("water-only post requests keep canvas MSAA while composite post disables it
     };
     vm.createContext(context);
     vm.runInContext(ts.transpileModule(source, {compilerOptions: {target: ts.ScriptTarget.ES2022}}).outputText, context);
-    const canvas = {getContext(kind, received) {options = received; return {};}};
-    context.createSceneWaterWebGLResult(canvas, {scene: {models, waterSystems: [{id: "cove"}], postEffects: [{kind: "bloom"}]}}, {tier: "full"}, "");
+    const canvas = {getContext(kind: string, received: WebGLContextAttributes) {options = received; return {};}};
+    context.createSceneWaterWebGLResult!(canvas, {scene: {models, waterSystems: [{id: "cove"}], postEffects: [{kind: "bloom"}]}}, {tier: "full"}, "");
     assert.equal(options.antialias, models.length === 0);
   }
 });
 
 test("legacy shader-failure renderer keeps the canvas MSAA request", () => {
-  let options;
-  const context = {
+  let options!: WebGLContextAttributes;
+  const context: MountContext = {
     sceneNumber: (value, fallback) => Number(value) || fallback,
     sceneBool: (value, fallback) => value == null ? fallback : Boolean(value),
     window: {__gosx_scene3d_api: {
@@ -280,6 +315,6 @@ test("legacy shader-failure renderer keeps the canvas MSAA request", () => {
   };
   vm.createContext(context);
   vm.runInContext(ts.transpileModule(source, {compilerOptions: {target: ts.ScriptTarget.ES2022}}).outputText, context);
-  context.createSceneWebGLResult({}, {scene: {postEffects: [{kind: "bloom"}]}}, {tier: "full"}, "webgl-shader-failed");
+  context.createSceneWebGLResult!({}, {scene: {postEffects: [{kind: "bloom"}]}}, {tier: "full"}, "webgl-shader-failed");
   assert.equal(options.antialias, true);
 });

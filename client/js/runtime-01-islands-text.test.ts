@@ -7,7 +7,7 @@
 // factory lives in ./runtime-test-harness.ts.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const path = require("node:path");
 
 const {
@@ -21,6 +21,9 @@ const {
   flushAsyncWork,
   appendManagedHead,
 } = require("./runtime-test-harness.ts");
+
+type EmittedEvent = import("./runtime-test-harness.ts").EmittedEvent<object>;
+interface LayoutLine { text: string }
 
 test("bootstrap hydrates, delegates click events, and disposes islands", async () => {
   const wrapper = new FakeElement("div", null);
@@ -65,7 +68,7 @@ test("bootstrap hydrates, delegates click events, and disposes islands", async (
   assert.equal(env.hydrateCalls[0][4], "json");
   assert.equal(env.context.__gosx.ready, true);
   assert.equal(env.context.__gosx.islands.size, 1);
-  assert.equal(env.document.dispatchedEvents.at(-1).type, "gosx:ready");
+  assert.equal(env.document.dispatchedEvents.at(-1)!.type, "gosx:ready");
   assert.equal(env.document.dispatchedEvents.some((event) => event.type === "gosx:ready"), true);
 
   const clickEntries = wrapper.listeners.get("click") || [];
@@ -183,8 +186,8 @@ test("bootstrap keeps first-time engine factory registration open after init", (
   // first load, its registration was rejected, and the page's Scene3D
   // engines never mounted until a refresh). First-time registration must
   // stay open and hand the name to the late-mount hook.
-  const lateMounted = [];
-  env.context.__gosx_mount_late_engine_factory = function(name) {
+  const lateMounted: string[] = [];
+  env.context.__gosx_mount_late_engine_factory = function(name: string) {
     lateMounted.push(name);
   };
   const late = function() {};
@@ -221,8 +224,8 @@ test("bootstrap exposes subscribable diagnostics with scoped clearing", () => {
   const root = new FakeElement("section", env.document);
   const child = new FakeElement("div", env.document);
   root.appendChild(child);
-  const changes = [];
-  const unsubscribe = env.context.__gosx.diagnostics.subscribe((change) => changes.push(change));
+  const changes: { type: string }[] = [];
+  const unsubscribe = env.context.__gosx.diagnostics.subscribe((change: { type: string }) => changes.push(change));
 
   env.context.__gosx.diagnostics.report({
     scope: "surface",
@@ -352,7 +355,7 @@ test("bootstrap exposes a browser text layout helper without wasm runtime", () =
   runScript(bootstrapSource, env.context, "bootstrap.js");
 
   const layout = env.context.__gosx_text_layout("hello world from gosx", "600 16px serif", 88, "normal", 20);
-  assert.deepEqual(Array.from(layout.lines, (line) => line.text), ["hello world", "from gosx"]);
+  assert.deepEqual(Array.from(layout.lines, (line: LayoutLine) => line.text), ["hello world", "from gosx"]);
   assert.equal(layout.lineCount, 2);
   assert.equal(layout.height, 40);
   assert.equal(layout.maxLineWidth, 88);
@@ -393,7 +396,7 @@ test("bootstrap browser text layout helper preserves pre-wrap hard breaks", () =
   runScript(bootstrapSource, env.context, "bootstrap.js");
 
   const layout = env.context.__gosx_text_layout("hi\n", "600 16px serif", 200, "pre-wrap", 18);
-  assert.deepEqual(Array.from(layout.lines, (line) => line.text), ["hi", ""]);
+  assert.deepEqual(Array.from(layout.lines, (line: LayoutLine) => line.text), ["hi", ""]);
   assert.equal(layout.lineCount, 2);
   assert.equal(layout.height, 36);
   assert.equal(layout.lines[0].hardBreak, true);
@@ -421,7 +424,7 @@ test("bootstrap browser text layout breaks long tokens at grapheme boundaries", 
   runScript(bootstrapSource, env.context, "bootstrap.js");
 
   const layout = env.context.__gosx_text_layout("abcdef", "600 16px serif", 4, "normal", 12);
-  assert.deepEqual(Array.from(layout.lines, (line) => line.text), ["abcd", "ef"]);
+  assert.deepEqual(Array.from(layout.lines, (line: LayoutLine) => line.text), ["abcd", "ef"]);
   assert.equal(layout.maxLineWidth, 4);
 });
 
@@ -450,7 +453,7 @@ test("bootstrap browser text layout breaks at soft hyphens", () => {
   runScript(bootstrapSource, env.context, "bootstrap.js");
 
   const layout = env.context.__gosx_text_layout("ab\u00adcd", "600 16px serif", 3, "normal", 12);
-  assert.deepEqual(Array.from(layout.lines, (line) => line.text), ["ab-", "cd"]);
+  assert.deepEqual(Array.from(layout.lines, (line: LayoutLine) => line.text), ["ab-", "cd"]);
   assert.equal(layout.lines[0].width, 3);
 });
 
@@ -464,7 +467,7 @@ test("bootstrap browser text layout breaks at zero-width spaces", () => {
   runScript(bootstrapSource, env.context, "bootstrap.js");
 
   const layout = env.context.__gosx_text_layout("foo\u200bbar", "600 16px serif", 3, "normal", 12);
-  assert.deepEqual(Array.from(layout.lines, (line) => line.text), ["foo", "bar"]);
+  assert.deepEqual(Array.from(layout.lines, (line: LayoutLine) => line.text), ["foo", "bar"]);
 });
 
 test("bootstrap browser text layout prefers word boundaries inside punctuation-heavy runs", () => {
@@ -477,7 +480,7 @@ test("bootstrap browser text layout prefers word boundaries inside punctuation-h
   runScript(bootstrapSource, env.context, "bootstrap.js");
 
   const layout = env.context.__gosx_text_layout("hello,world", "600 16px serif", 7, "normal", 12);
-  assert.deepEqual(Array.from(layout.lines, (line) => line.text), ["hello,", "world"]);
+  assert.deepEqual(Array.from(layout.lines, (line: LayoutLine) => line.text), ["hello,", "world"]);
 });
 
 test("bootstrap browser text layout uses Intl word boundaries for Thai runs", () => {
@@ -490,7 +493,7 @@ test("bootstrap browser text layout uses Intl word boundaries for Thai runs", ()
   runScript(bootstrapSource, env.context, "bootstrap.js");
 
   const layout = env.context.__gosx_text_layout("สวัสดีครับโลก", "600 16px serif", 6, "normal", 12);
-  assert.deepEqual(Array.from(layout.lines, (line) => line.text), ["สวัสดี", "ครับ", "โลก"]);
+  assert.deepEqual(Array.from(layout.lines, (line: LayoutLine) => line.text), ["สวัสดี", "ครับ", "โลก"]);
 });
 
 test("bootstrap browser text layout keeps CJK closing punctuation off line starts", () => {
@@ -503,7 +506,7 @@ test("bootstrap browser text layout keeps CJK closing punctuation off line start
   runScript(bootstrapSource, env.context, "bootstrap.js");
 
   const layout = env.context.__gosx_text_layout("あ。い", "600 16px serif", 1, "normal", 12);
-  assert.deepEqual(Array.from(layout.lines, (line) => line.text), ["あ。", "い"]);
+  assert.deepEqual(Array.from(layout.lines, (line: LayoutLine) => line.text), ["あ。", "い"]);
   assert.equal(layout.lines[0].width, 2);
 });
 
@@ -517,7 +520,7 @@ test("bootstrap browser text layout keeps opening punctuation with following gly
   runScript(bootstrapSource, env.context, "bootstrap.js");
 
   const layout = env.context.__gosx_text_layout("(a", "600 16px serif", 1, "normal", 12);
-  assert.deepEqual(Array.from(layout.lines, (line) => line.text), ["(a"]);
+  assert.deepEqual(Array.from(layout.lines, (line: LayoutLine) => line.text), ["(a"]);
   assert.equal(layout.lines[0].width, 2);
 });
 
@@ -536,7 +539,7 @@ test("bootstrap browser text layout keeps emoji grapheme clusters intact", () =>
   runScript(bootstrapSource, env.context, "bootstrap.js");
 
   const layout = env.context.__gosx_text_layout("👨‍👩‍👧‍👦a", "600 16px serif", 1, "normal", 12);
-  assert.deepEqual(Array.from(layout.lines, (line) => line.text), ["👨‍👩‍👧‍👦", "a"]);
+  assert.deepEqual(Array.from(layout.lines, (line: LayoutLine) => line.text), ["👨‍👩‍👧‍👦", "a"]);
   assert.equal(layout.lineCount, 2);
 });
 
@@ -573,13 +576,13 @@ test("bootstrap browser text layout invalidates cached widths after font loading
   runScript(bootstrapSource, env.context, "bootstrap.js");
 
   const before = env.context.__gosx_text_layout("hello world from gosx", "600 16px serif", 88, "normal", 20);
-  assert.deepEqual(Array.from(before.lines, (line) => line.text), ["hello world", "from gosx"]);
+  assert.deepEqual(Array.from(before.lines, (line: LayoutLine) => line.text), ["hello world", "from gosx"]);
 
   scale = 2;
   fonts.dispatch("loadingdone");
 
   const after = env.context.__gosx_text_layout("hello world from gosx", "600 16px serif", 88, "normal", 20);
-  assert.deepEqual(Array.from(after.lines, (line) => line.text), ["hello", "world", "from", "gosx"]);
+  assert.deepEqual(Array.from(after.lines, (line: LayoutLine) => line.text), ["hello", "world", "from", "gosx"]);
   assert.equal(after.lineCount, 4);
 });
 
@@ -1137,11 +1140,11 @@ test("bootstrap exposes unified environment, document, and presentation state", 
   assert.equal(documentState.css.owned[0].layer, "page");
   assert.equal(documentState.css.layers.page.count, 1);
   assert.equal(documentState.css.layers.page.owners[0], "page-file");
-  assert.equal(documentState.css.owned.some((entry) => entry.kind === "stylesheet" && entry.href === "/app.css"), true);
+  assert.equal(documentState.css.owned.some((entry: { kind: string; href: string }) => entry.kind === "stylesheet" && entry.href === "/app.css"), true);
   assert.equal(documentState.css.stylesheets[0].layer, "global");
   assert.equal(documentState.css.stylesheets[0].owner, "document-global");
   assert.equal(documentState.css.stylesheets[0].source, "/app.css");
-  assert.equal(documentState.css.owned.some((entry) => entry.layer === "runtime"), true);
+  assert.equal(documentState.css.owned.some((entry: { layer: string }) => entry.layer === "runtime"), true);
   assert.equal(documentState.css.layers.runtime.count, 1);
   assert.equal(env.context.__gosx.document.css("page").count, 1);
   assert.equal(env.document.documentElement.getAttribute("data-gosx-document-id"), "gosx-doc-docs-home");
@@ -1440,7 +1443,7 @@ test("bootstrap adopts and caches runtime-provided text layout implementations",
   runScript(bootstrapSource, env.context, "bootstrap.js");
 
   let calls = 0;
-  env.context.__gosx_text_layout = function(text, font, maxWidth, whiteSpace, lineHeight) {
+  env.context.__gosx_text_layout = function(text: string, font: string, maxWidth: number, whiteSpace: string, lineHeight: number) {
     calls += 1;
     return {
       lines: [{ text: String(text) }],
@@ -1471,7 +1474,7 @@ test("bootstrap adopts and caches runtime-provided text layout metrics implement
   runScript(bootstrapSource, env.context, "bootstrap.js");
 
   let calls = 0;
-  env.context.__gosx_text_layout_metrics = function(text, font, maxWidth, whiteSpace, lineHeight) {
+  env.context.__gosx_text_layout_metrics = function(text: string, font: string, maxWidth: number, whiteSpace: string, lineHeight: number) {
     calls += 1;
     return {
       lineCount: 3,
@@ -1500,7 +1503,7 @@ test("bootstrap adopts and caches runtime-provided text layout ranges implementa
   runScript(bootstrapSource, env.context, "bootstrap.js");
 
   let calls = 0;
-  env.context.__gosx_text_layout_ranges = function(text) {
+  env.context.__gosx_text_layout_ranges = function(text: string) {
     calls += 1;
     return {
       lines: [{ start: 0, end: 1, byteStart: 0, byteEnd: 1, runeStart: 0, runeEnd: 1, width: 7, hardBreak: false, softBreak: true }],
@@ -1533,7 +1536,7 @@ test("bootstrap falls back to browser layout when runtime text layout fails", ()
   env.context.__gosx_runtime_ready();
 
   const layout = env.context.__gosx_text_layout("hello world from gosx", "600 16px serif", 88, "normal", 20);
-  assert.deepEqual(Array.from(layout.lines, (line) => line.text), ["hello world", "from gosx"]);
+  assert.deepEqual(Array.from(layout.lines, (line: LayoutLine) => line.text), ["hello world", "from gosx"]);
   assert.equal(layout.lineCount, 2);
   assert.equal(env.consoleLogs.error.length > 0, true);
 });
@@ -1708,7 +1711,7 @@ test("bootstrap exposes managed pixel surfaces to surface engines", async () => 
     elements: [mount],
     engineFactories: {
       PixelBoard(ctx) {
-        const frameFromContext = ctx.runtime.pixelSurface();
+        const frameFromContext = ctx.runtime.pixelSurface()!;
         const frameFromGlobal = env.context.__gosx_engine_frame(ctx.id);
         env.engineMounts.push({
           id: ctx.id,
@@ -1776,9 +1779,9 @@ test("bootstrap exposes managed pixel surfaces to surface engines", async () => 
   assert.equal(mount.children[0].height, 144);
   assert.equal(mount.children[0].style.width, "320px");
   assert.equal(mount.children[0].style.height, "288px");
-  const ctx2d = mount.children[0].getContext("2d");
+  const ctx2d = mount.children[0].getContext("2d")!;
   assert.ok(ctx2d.ops.some((entry) => entry[0] === "putImageData" && entry[1] === 0 && entry[2] === 0));
-  assert.equal(Array.from(ctx2d.lastImageData.data.slice(0, 4)).join(","), "17,34,51,255");
+  assert.equal(Array.from(ctx2d.lastImageData!.data.slice(0, 4)).join(","), "17,34,51,255");
   const frame = env.context.__gosx_engine_frame("gosx-engine-pixel");
   assert.equal(frame.width, 160);
   assert.deepEqual(JSON.parse(JSON.stringify(frame.toPixel(64, 72))), { x: 32, y: 36, inside: true });
@@ -1855,7 +1858,7 @@ test("bootstrap restores server fallback when pixel-surface engine mount fails",
     elements: [mount],
     engineFactories: {
       BrokenPixel(ctx) {
-        const frame = ctx.runtime.frame();
+        const frame = ctx.runtime.frame()!;
         frame.present();
         throw new Error("boom");
       },
@@ -1892,7 +1895,7 @@ test("bootstrap restores server fallback when pixel-surface engine mount fails",
   assert.equal(mount.children[0], fallback);
   assert.equal(mount.children[0].textContent, "loading");
   const issues = env.context.__gosx.listIssues();
-  assert.equal(issues.some((issue) => issue.scope === "engine" && issue.type === "mount" && issue.source === "gosx-engine-broken-pixel"), true);
+  assert.equal(issues.some((issue: { scope: string; type: string; source: string }) => issue.scope === "engine" && issue.type === "mount" && issue.source === "gosx-engine-broken-pixel"), true);
 });
 
 test("bootstrap batches keyboard and pointer input for capable engines", async () => {
@@ -1956,11 +1959,11 @@ test("bootstrap batches keyboard and pointer input for capable engines", async (
 
   env.context.__gosx_dispose_engine("gosx-engine-input");
   assert.equal(
-    env.document.eventListeners.get("keydown").length,
+    env.document.eventListeners.get("keydown")!.length,
     2,
     "the disclosure and declarative-action authorities each retain one shared listener",
   );
-  assert.equal(env.document.eventListeners.get("pointermove").length, 0);
+  assert.equal(env.document.eventListeners.get("pointermove")!.length, 0);
 });
 
 test("bootstrap does not report an engine as remounted on a genuine first page load", async () => {
@@ -1999,8 +2002,8 @@ test("bootstrap does not report an engine as remounted on a genuine first page l
   // pattern used by the navigation test below also observes first-load
   // telemetry.
   runScript(bootstrapSource, env.context, "bootstrap.js");
-  const events = [];
-  env.context.__gosx_emit = function(level, cat, msg, fields) {
+  const events: EmittedEvent[] = [];
+  env.context.__gosx_emit = function(level: string, cat: string, msg: string, fields?: object) {
     events.push({ level, cat, msg, fields: fields || {} });
   };
   await flushAsyncWork();

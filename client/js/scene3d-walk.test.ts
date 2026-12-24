@@ -6,9 +6,17 @@ const { FakeElement, createContext, installManualRAF, runScript, flushAsyncWork,
 const fs = require("node:fs");
 const { readBuilt } = require("./built-runtime.ts");
 const path = require("node:path");
+
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type FakeEvent = import("./runtime-test-harness.ts").FakeEvent;
+type SceneCamera = import("./runtime-test-harness.ts").SceneCamera;
+type ControlOptions = import("./runtime-test-harness.ts").RuntimeTestOptions & { props?: Record<string, unknown> };
+// An element, the document or the page's window.
+type InputTarget = { dispatchEvent(event: FakeEvent): unknown } | import("./runtime-test-harness.ts").SandboxContext;
+
 const walkSource = readBuilt("bootstrap-feature-scene3d-walk.js");
 const camera = { x: 0, y: 4, z: 0, rotationX: 0.2, rotationY: 0, rotationZ: 0.1, fov: 67, near: 0.1, far: 100 };
-function ground(heights, cols = 2, rows = 2, sizeX = 1, sizeZ = 1) {
+function ground(heights: number[], cols = 2, rows = 2, sizeX = 1, sizeZ = 1) {
   const minHeight = Math.min(...heights), maxHeight = Math.max(...heights), bytes = Buffer.alloc(heights.length * 2);
   heights.forEach((h, i) => bytes.writeUInt16LE(maxHeight === minHeight ? 0 : Math.round((h - minHeight) / (maxHeight - minHeight) * 65535), i * 2));
   return { minX: 0, minZ: 0, sizeX, sizeZ, cols, rows, minHeight, maxHeight, heights: bytes.toString("base64") };
@@ -19,7 +27,7 @@ function model(config = {}, reduced = false, pose = camera) {
   const api = env.context.__gosx_scene3d_walk_api;
   return { env, api, state: api.createState(pose, config, reduced) };
 }
-function near(actual, expected, tolerance = 1e-5) { assert.ok(Math.abs(actual - expected) < tolerance, `${actual} != ${expected}`); }
+function near(actual: number, expected: number, tolerance = 1e-5) { assert.ok(Math.abs(actual - expected) < tolerance, `${actual} != ${expected}`); }
 
 test("moving decks remain walkable beyond land bounds without permitting a step into deep water", () => {
   const bounds = { minX: -10, minZ: -10, maxX: 10, maxZ: 10 };
@@ -77,7 +85,7 @@ test("first frame retains the entire authored camera; eye following starts on mo
   near(state.camera.y, 1.7); assert.equal(state.settling, false);
 });
 test("head bob is distance based, fades out, and is zero for reduced motion or amplitude zero", () => {
-  for (const [config, reduced] of [[{}, true], [{ headBob: 0 }, false]]) {
+  for (const [config, reduced] of [[{}, true], [{ headBob: 0 }, false]] as const) {
     const { api, state } = model(config, reduced); api.advance(state, 0.1, 0, 1, true); assert.equal(state.bob, 0);
   }
   const { api, state } = model(); api.advance(state, 0.1, 0, 1, false); assert.notEqual(state.bob, 0);
@@ -107,19 +115,19 @@ test("slow display frames retain walking pace, bound stalls, and cannot tunnel t
   assert.ok(blocked.z > -0.28, "catch-up must query collisions throughout the travel");
 });
 
-function controls(config = {}, options = {}) {
+function controls(config = {}, options: ControlOptions = {}) {
   const mount = new FakeElement("div", null); mount.id = "walk-scene"; mount.setAttribute("data-gosx-engine", "GoSXScene3D");
   const env = createContext({ ...options, elements: [mount], performanceNow: () => 0 });
   env.context.atob = atob; runScript(walkSource, env.context, "walk.js");
   const canvas = env.document.createElement("canvas"); canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 400 }); mount.appendChild(canvas);
-  const raf = installManualRAF(env.context), reasons = [], sceneState = {};
-  const handle = env.context.__gosx_scene3d_walk_api.setup(canvas, { controls: "first-person", walk: config, ...(options.props || {}) }, () => camera, (r) => reasons.push(r), sceneState, {
-    camera: (c) => c, requestLock: (c) => { c.requestPointerLock(); return true; },
-    exitLock: () => env.document.exitPointerLock(), locked: (c) => env.document.pointerLockElement === c,
-    requestFrame: (cb) => env.context.requestAnimationFrame(cb), cancelFrame: (id) => env.context.cancelAnimationFrame(id), now: () => 0,
+  const raf = installManualRAF(env.context), reasons: string[] = [], sceneState: { _gosxMotionController?: object | null } = {};
+  const handle = env.context.__gosx_scene3d_walk_api.setup(canvas, { controls: "first-person", walk: config, ...(options.props || {}) }, () => camera, (r: string) => reasons.push(r), sceneState, {
+    camera: (c: SceneCamera) => c, requestLock: (c: FakeElement) => { c.requestPointerLock(); return true; },
+    exitLock: () => env.document.exitPointerLock(), locked: (c: FakeElement) => env.document.pointerLockElement === c,
+    requestFrame: (cb: FrameRequestCallback) => env.context.requestAnimationFrame(cb), cancelFrame: (id: number) => env.context.cancelAnimationFrame(id), now: () => 0,
   });
-  function event(target, type, props = {}) {
-    const e = { type, ...props, preventDefault() { this.defaultPrevented = true; } }; target.dispatchEvent(e); return e;
+  function event(target: InputTarget, type: string, props = {}) {
+    const e: FakeEvent & { defaultPrevented?: boolean } = { type, ...props, preventDefault() { this.defaultPrevented = true; } }; target.dispatchEvent(e); return e;
   }
   return { env, mount, canvas, raf, handle, event, reasons, sceneState };
 }
@@ -133,7 +141,7 @@ test("keyboard navigation is focus scoped, supports look and Home reset, and sto
   h.event(h.env.document, "keydown", { code: "Home" }); assert.deepEqual({ ...pose }, camera); assert.equal(h.raf.count(), 0);
   h.event(h.env.document, "keydown", { code: "KeyW" }); h.raf.flush(48); h.event(h.env.document, "keyup", { code: "KeyW" });
   for (let t = 64; t < 1500; t += 16) h.raf.flush(t);
-  assert.equal(h.raf.count(), 0); assert.equal(h.canvas.getAttribute("tabindex"), "0"); assert.match(h.canvas.getAttribute("aria-label"), /Home/);
+  assert.equal(h.raf.count(), 0); assert.equal(h.canvas.getAttribute("tabindex"), "0"); assert.match(h.canvas.getAttribute("aria-label")!, /Home/);
   h.handle.dispose(); assert.equal(h.sceneState._gosxMotionController, null);
 });
 test("hiding a tab clears held movement before a delayed frame resumes", () => {
@@ -245,11 +253,11 @@ test("walk scene fetches its advertised chunk, preserves the first pose, publish
   await flushAsyncWork(); raf.flush(16); await flushAsyncWork(); raf.flush(32); await flushAsyncWork();
   const mounted = env.context.__gosx.engines.get("walker"); assert.ok(mounted && mounted.handle);
   assert.equal(env.fetchCalls.filter((c) => c.url === "/walk-chunk.js").length, 1);
-  const output = [];
-  const unsubscribe = env.context.__gosx_subscribe_shared_signal("walk.camera", (value) => output.push(value));
+  const output: (SceneCamera | null)[] = [];
+  const unsubscribe = env.context.__gosx_subscribe_shared_signal("walk.camera", (value: SceneCamera | null) => output.push(value));
   const initial = { ...mounted.handle.getCamera() };
   for (const [key, value] of Object.entries(camera)) near(initial[key], value);
-  const canvas = mount.querySelector("canvas"), gl = canvas.getContext("webgl"), programCount = gl.programs.length;
+  const canvas = mount.querySelector("canvas"), gl = canvas.getContext("webgl")!, programCount = gl.programs.length;
   assert.ok(programCount > 0, "fixture must render with a compiled shader");
   canvas.focus(); env.document.dispatchEvent({ type: "keydown", code: "KeyW", preventDefault() {} });
   raf.flush(48); raf.flush(64); await flushAsyncWork();
@@ -261,7 +269,7 @@ test("walk scene fetches its advertised chunk, preserves the first pose, publish
   assert.equal(mounted.handle.resetCamera(), true);
   assert.deepEqual({ ...mounted.handle.getCamera() }, initial);
   // Reproduce browsers that return a rejected promise for raw mouse input.
-  const request = canvas.requestPointerLock.bind(canvas), calls = [];
+  const request = canvas.requestPointerLock.bind(canvas), calls: (PointerLockOptions | null | undefined)[] = [];
   canvas.requestPointerLock = (options) => {
     calls.push(options);
     if (options) return Promise.reject(Object.assign(new Error("raw mouse input unsupported"), { name: "NotSupportedError" }));
@@ -314,7 +322,7 @@ test("walk renders honour the frame cap on a fast display while movement still i
 
 test("hint and joystick defaults live in one zero-specificity stylesheet so pages can restyle them", () => {
   const h = controls({});
-  const hint = h.mount.children.find((c) => c.getAttribute && c.getAttribute("class") === "gosx-scene3d-walk-hint");
+  const hint = h.mount.children.find((c) => c.getAttribute && c.getAttribute("class") === "gosx-scene3d-walk-hint")!;
   assert.ok(hint, "hint element");
   assert.equal(hint.getAttribute("style") || "", "", "no inline default style on the hint");
   const styles = (h.env.document.head.children || []).filter((c) => c.getAttribute && c.getAttribute("data-gosx-scene3d-walk-style") === "true");

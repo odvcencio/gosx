@@ -82,7 +82,7 @@ test("compute-particle-builtin shader and pipeline compile once per raw GPUDevic
       return typeof v === "function" ? v.bind(target) : v;
     },
   });
-  const ctx = vm.createContext({
+  const ctx: import("node:vm").Context = vm.createContext({
     console,
     Float32Array,
     Uint32Array,

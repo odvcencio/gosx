@@ -2,7 +2,7 @@
 // The island-only core: the bootstrap for pages whose islands are all compiled
 // ahead of time. It is compiled here from the sources the bundle lists.
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { transpileRuntimeSource } = require("./runtime-source.ts");
@@ -16,9 +16,12 @@ const coreSource = transpileRuntimeSource("island-core.bundle.ts",
     "request.ts", "island-core.ts", "../../js/bootstrap-src/26a-island-core-suffix.ts"].map(read).join("\n"));
 const patchSource = transpileRuntimeSource("../runtime/host/patch.ts");
 
+interface AOTPatch { kind: number; binding: number; attribute?: number; text?: string }
+interface AOTImports { gosx_aot_v1: { patch(island: number, kind: number, binding: number, attribute: number, value: number): void } }
+
 // Compiled modules need a real WASM toolchain, so this stands in for one: it
 // speaks the gosx_aot_v1 ABI and emits the patches a test asks for.
-function fakeModule(script: any) {
+function fakeModule(script: { metadata: object; patches(): AOTPatch[] }) {
   const memory = new ArrayBuffer(65536);
   const bytes = new Uint8Array(memory);
   const view = new DataView(memory);
@@ -27,15 +30,15 @@ function fakeModule(script: any) {
     bytes.set(encoded, at);
     return encoded.length;
   };
-  return function (imports: any) {
+  return function (imports: AOTImports) {
     const metaLength = write(1024, JSON.stringify(script.metadata));
-    let queued: any[] = [];
+    let queued: AOTPatch[] = [];
     const exports = {
       memory: { buffer: memory }, metaPtr: () => 1024, metaLen: () => metaLength,
       store: () => 0, begin: () => 0, initSignals: () => 0, initialize: () => 0, bind: () => 0,
       dispatch() { queued = script.patches(); return 0; },
       render() {
-        queued.forEach((patch: any, index: number) => {
+        queued.forEach((patch, index) => {
           const value = 8192 + index * 512;
           view.setUint32(value + 16, value + 24, true);
           view.setUint32(value + 20, write(value + 24, patch.text || ""), true);
@@ -63,7 +66,7 @@ test("event delegation, the four patch kinds and disposal", async () => {
   component.appendChild(input);
   component.appendChild(button);
   root.appendChild(component);
-  let patches: any[] = [];
+  let patches: AOTPatch[] = [];
   const env = createContext({
     elements: [root],
     manifest: { version: "0.1.0", islands: [{ id: root.id, component: "Demo", programRef: "/demo.wasm", programFormat: "aot" }] },
@@ -80,7 +83,7 @@ test("event delegation, the four patch kinds and disposal", async () => {
     },
     patches: () => patches,
   });
-  env.context.WebAssembly = { instantiate: async (_: unknown, imports: any) => instantiate(imports), instantiateStreaming: undefined };
+  env.context.WebAssembly = { instantiate: async (_: unknown, imports: AOTImports) => instantiate(imports), instantiateStreaming: undefined };
   env.context.fetch = async () => ({ ok: true, clone() { return this; }, arrayBuffer: async () => new ArrayBuffer(4) });
   runScript(hostCompat, env.context, "host-compat.js");
   runScript(coreSource, env.context, "islands.js");
@@ -215,9 +218,9 @@ test("an AOT island still patches under the full runtime that replaced the core"
     metadata: { handlers: ["press"], inputs: [], signals: [], tags: ["div"], bindings: [{ kind: 0, tagId: 0, path: "" }, { kind: 0, path: "0" }] },
     patches: () => [{ kind: 0, binding: 1, text: String(++count) }],
   });
-  env.context.WebAssembly = { instantiate: async (_: unknown, imports: any) => instantiate(imports), instantiateStreaming: undefined };
+  env.context.WebAssembly = { instantiate: async (_: unknown, imports: AOTImports) => instantiate(imports), instantiateStreaming: undefined };
   const fetchRoute = env.context.fetch;
-  env.context.fetch = async (url: string, init: any) => String(url).endsWith(".wasm")
+  env.context.fetch = async (url: string, init: object) => String(url).endsWith(".wasm")
     ? { ok: true, clone() { return this; }, arrayBuffer: async () => new ArrayBuffer(4) }
     : fetchRoute(url, init);
   const settle = async () => { for (let i = 0; i < 6; i++) await flushAsyncWork(); };
@@ -262,7 +265,7 @@ test("a managed POST from a core page carries the csrf-token meta value", async 
   runScript(harness.navigationSource, env.context, "navigation_runtime.js");
   env.document.dispatchEvent({ type: "submit", target: form, defaultPrevented: false, preventDefault() {} });
   for (let i = 0; i < 4; i++) await flushAsyncWork();
-  const post = env.fetchCalls.find((call: any) => String(call.url).endsWith("/save"));
+  const post = env.fetchCalls.find((call) => String(call.url).endsWith("/save"));
   assert.ok(post, "the form was submitted");
-  assert.equal(post.init.headers["X-CSRF-Token"], "tok-1");
+  assert.equal(post.init.headers!["X-CSRF-Token"], "tok-1");
 });

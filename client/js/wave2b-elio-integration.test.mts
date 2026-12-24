@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import type { FakeGPUDeviceLoss } from "./runtime-test-harness.ts";
 
 const require = createRequire(import.meta.url);
 const ts = require("../runtime/node_modules/typescript/lib/typescript.js");
@@ -21,7 +22,7 @@ const gpuConstants = {
   GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
 };
 
-function transpileTS(source) {
+function transpileTS(source: string) {
   return ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
 
@@ -38,7 +39,7 @@ test("elio-graph pack() handles vectors, mat4x4, fixed arrays, param arrays, and
       { name: "m", offset: 64, type: "mat4x4<f32>" },
     ],
   };
-  const scratch = {};
+  const scratch: { buf?: ArrayBuffer } = {};
   const packed = G.pack(layout, {
     v2: [1.5, -2.25],
     v3: "param:dir",
@@ -83,7 +84,7 @@ test("elio-graph syncSceneGraphs & exports() drive custom graph lifecycle and is
   const host = {
     device: fake.device,
     validation,
-    create(device, kind, descriptor) {
+    create(device: object, kind: string, descriptor: { label: string }) {
       const h = { label: descriptor.label, kind };
       validation.set(h, { ready: true });
       return h;
@@ -92,13 +93,13 @@ test("elio-graph syncSceneGraphs & exports() drive custom graph lifecycle and is
   const mod = ctx.window.__gosx_scene3d_elio_ocean;
   const g1 = testGraph("webgpu");
   g1.name = "custom-sim";
-  const owner = {};
+  const owner: { _gosxCustomElio?: Record<string, object> } = {};
   const enc = () => fake.device.createCommandEncoder();
   const exports1 = G.syncSceneGraphs(owner, [{ id: "sim", module: mod, graphs: undefined, tier: "high", params: { windSpeed: 14 } }], "webgpu", host, { encoder: enc(), time: 1 });
   assert.ok(exports1 && exports1.sim && exports1.sim.disp0, "custom compute graph exposes disp0 export");
   const exportsDisabled = G.syncSceneGraphs(owner, [{ id: "sim", enabled: false, module: mod }], "webgpu", host, { encoder: enc(), time: 2 });
   assert.deepEqual(Object.keys(exportsDisabled), [], "disabling a graph removes its live exports and disposes its runner");
-  assert.equal(Object.keys(owner._gosxCustomElio).length, 0);
+  assert.equal(Object.keys(owner._gosxCustomElio!).length, 0);
 });
 
 test("elio-graph-compute honors ELEMENT_BYTES, vertex/indirect usage, externalBuffers, and device.lost / rejected pipeline", async () => {
@@ -106,7 +107,7 @@ test("elio-graph-compute honors ELEMENT_BYTES, vertex/indirect usage, externalBu
   const G = ctx.window.__gosx_elio_graph;
   const mod = ctx.window.__gosx_scene3d_elio_ocean;
   const fake = makeFakeGPUDevice();
-  let resolveLost;
+  let resolveLost!: (loss: FakeGPUDeviceLoss) => void;
   fake.device.lost = new Promise((r) => { resolveLost = r; });
 
   const extBuf = fake.device.createBuffer({ label: "host-external", size: 64, usage: 128 });
@@ -118,18 +119,18 @@ test("elio-graph-compute honors ELEMENT_BYTES, vertex/indirect usage, externalBu
   });
   const externalMap = { a0: extBuf };
   const validation = new Map();
-  const failures = [];
+  const failures: string[] = [];
   const host = {
     device: fake.device,
     validation,
     externalBuffers: externalMap,
-    create(device, kind, descriptor) {
+    create(device: object, kind: string, descriptor: { label: string }) {
       const h = { label: descriptor.label, kind };
       validation.set(h, { ready: true });
       return h;
     },
   };
-  const runner = G.create({ module: mod, backend: "webgpu", graph, host, onFail: (reason) => failures.push(reason) });
+  const runner = G.create({ module: mod, backend: "webgpu", graph, host, onFail: (reason: string) => failures.push(reason) });
   const h0 = fake.state.buffers.find((b) => b.size === 4 * 64 && b !== extBuf);
   const omega = fake.state.buffers.find((b) => b.size === 8 * 12);
   assert.ok(h0, "mat4x4<f32> resource allocates 64 bytes per element");
@@ -141,7 +142,7 @@ test("elio-graph-compute honors ELEMENT_BYTES, vertex/indirect usage, externalBu
   assert.ok(!extBuf.destroyed, "externalBuffers borrowed from host are never destroyed on runner dispose");
 
   // device.lost triggers onFail cleanly on a fresh runner.
-  const runner2 = G.create({ module: mod, backend: "webgpu", graph, host, onFail: (reason) => failures.push(reason) });
+  const runner2 = G.create({ module: mod, backend: "webgpu", graph, host, onFail: (reason: string) => failures.push(reason) });
   resolveLost({ reason: "destroyed", message: "lost" });
   await Promise.resolve();
   await Promise.resolve();
@@ -152,7 +153,7 @@ test("elio-graph-compute honors ELEMENT_BYTES, vertex/indirect usage, externalBu
   const badFake = makeFakeGPUDevice();
   badFake.device.lost = new Promise(() => {});
   const badValidation = new Map();
-  const badFailures = [];
+  const badFailures: string[] = [];
   const badRunner = G.create({
     module: mod,
     backend: "webgpu",
@@ -160,13 +161,13 @@ test("elio-graph-compute honors ELEMENT_BYTES, vertex/indirect usage, externalBu
     host: {
       device: badFake.device,
       validation: badValidation,
-      create(_d, _k, desc) {
+      create(_d: object, _k: string, desc: { label: string }) {
         const h = { label: desc.label };
         badValidation.set(h, { ready: false, failed: true, error: "bad-shader" });
         return h;
       },
     },
-    onFail: (reason) => badFailures.push(reason),
+    onFail: (reason: string) => badFailures.push(reason),
   });
   assert.equal(badRunner.run({ time: 1, dt: 1 / 60, encoder: badFake.device.createCommandEncoder() }), false);
   assert.equal(badRunner.failed, "pipeline-failed");
@@ -271,7 +272,7 @@ test("elio-graph-gather honors r.count len uniform, reuses feedScratch/bumps ver
   assert.equal(failedMRT[0].deleted, true, "incomplete multi-target FBO is immediately deleted");
 });
 
-function extractFn(src, sig) {
+function extractFn(src: string, sig: string) {
   const start = src.indexOf(sig);
   assert.ok(start >= 0, `missing ${sig}`);
   let depth = 0, i = src.indexOf("{", start);
@@ -293,9 +294,9 @@ test("pipeline-recovery scopes custom gosx-elio-custom-<id>-* failures to elioGr
   assert.equal(ctx.wgpuOptionalPipelinePass("gosx-elio-custom-caustics-step"), "elioGraph:caustics");
   assert.equal(ctx.wgpuOptionalPipelinePass("gosx-elio-custom-wake-step"), "elioGraph:wake");
   assert.equal(ctx.wgpuOptionalPipelinePass("gosx-elio-test-ocean_evolve"), "elioGraph");
-  const failures = [];
+  const failures: { pass: string; label: string; msg: string }[] = [];
   const guard = { disposed: false, coreError: "", disabled: new Set(), failures: [], changed() {} };
-  const truth = { pipelineFailure(pass, label, msg) { failures.push({ pass, label, msg }); } };
+  const truth = { pipelineFailure(pass: string, label: string, msg: string) { failures.push({ pass, label, msg }); } };
   const canvas = { parentNode: null };
   ctx.wgpuRecoverPipeline(guard, canvas, truth, "gosx-elio-custom-caustics-step", "wgsl compile error");
   assert.equal(guard.disabled.has("elioGraph:caustics"), true);
@@ -324,8 +325,8 @@ test("WebGPU PR #13 Selena surface instanced culling & gosx:elio resource refs w
   const sandbox = vm.createContext({
     window: {},
     Map, Set, WeakMap, Array, Object, String, Boolean, Number, Math, Float32Array,
-    sceneNumber(v, d) { return Number.isFinite(Number(v)) ? Number(v) : d; },
-    sceneSelenaMaterialValue(mat, name) { return mat?.customUniforms?.[name]; },
+    sceneNumber(v: unknown, d: number) { return Number.isFinite(Number(v)) ? Number(v) : d; },
+    sceneSelenaMaterialValue(mat: { customUniforms?: Record<string, unknown> } | null, name: string) { return mat?.customUniforms?.[name]; },
     sceneWebGPUDiagnostics() { return {}; },
     GPUShaderStage: gpuConstants.GPUShaderStage,
   });

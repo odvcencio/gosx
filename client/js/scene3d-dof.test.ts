@@ -33,11 +33,11 @@ test("WebGPU DOF uploads the focus distance and the camera clip planes", async (
     bundle.camera = { x: 0, y: 0, z: 5, fov: 60, near: 0.25, far: 300 };
     bundle.postEffects = [{ kind: "dof", focusDistance: 6, aperture: 0.08, maxBlur: 12 }];
     for (let i = 0; i < 3; i++) { h.renderer.render(bundle, { width: 320, height: 180 }); await flushAsyncWork(); }
-    const write = h.fake.state.writeBufferCalls.filter((c: {data?: Float32Array}) => c.data && c.data.length === 16 && Math.abs(c.data[0]! - 6) < 1e-6).at(-1);
+    const write = h.fake.state.writeBufferCalls.filter((c) => c.data && c.data.length === 16 && Math.abs(c.data[0]! - 6) < 1e-6).at(-1);
     assert.ok(write, "a DOF parameter upload");
-    const d = Array.from(write.data as Float32Array);
+    const d = Array.from(write!.data as import("./runtime-test-harness.ts").GPUUpload);
     assert.deepEqual([d[0], Math.round(d[1]! * 100) / 100, d[2], d[3], d[6]], [6, 0.08, 12, 0.25, 300]);
-    const module = h.fake.state.shaderModules.find((m: {code: string}) => typeof m.code === "string" && m.code.includes("DOFParams"));
+    const module = h.fake.state.shaderModules.find((m) => typeof m.code === "string" && m.code.includes("DOFParams"));
     assert.ok(module && module.code.includes("GOLDEN_ANGLE"), "the gather shader ships");
   } finally { h.renderer.dispose(); }
 });
@@ -47,10 +47,10 @@ test("WebGL DOF compiles the gather shader and keeps its uniforms", () => {
   const gl = h.canvas.getContext("webgl2");
   const sources: string[] = [];
   const shaderSource = gl.shaderSource.bind(gl);
-  gl.shaderSource = (shader: unknown, source: string) => { sources.push(source); shaderSource(shader, source); };
+  gl.shaderSource = (shader, source) => { sources.push(source); shaderSource(shader, source); };
   const uniforms: Record<string, number> = {};
   const uniform1f = gl.uniform1f.bind(gl);
-  gl.uniform1f = (loc: {name?: string} | null, v: number) => { if (loc && loc.name) uniforms[loc.name] = v; uniform1f(loc, v); };
+  gl.uniform1f = (loc, v) => { if (loc && loc.name) uniforms[loc.name] = v; uniform1f(loc, v); };
   try {
     const bundle = makeWebGLBundleWithCustomPost();
     bundle.camera = { x: 0, y: 0, z: 5, fov: 60, near: 0.25, far: 300 };

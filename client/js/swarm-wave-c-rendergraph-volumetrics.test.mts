@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { checkGPUBindings } from "./webgpu-binding-check.mts";
@@ -19,15 +20,32 @@ function loadTypeScript() {
 
 const ts = loadTypeScript();
 
-function transpile(relPath) {
+function transpile(relPath: string) {
   const src = fs.readFileSync(path.join(ROOT, relPath), "utf8");
   return ts.transpileModule(src, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText;
 }
 
+interface MockTextureDescriptor extends GPUTextureDescriptor { size: number[] }
+interface RenderPassTargets extends GPUObjectDescriptorBase {
+  colorAttachments: { view: unknown; loadOp: string }[];
+  depthStencilAttachment?: { view: unknown; depthLoadOp: string };
+}
+interface RecordedRenderPass { label?: string; passDesc: RenderPassTargets; draws: number; ended: boolean }
+interface RecordedComputePass {
+  label?: string; hasTimestampWrites: boolean; passDesc: GPUComputePassDescriptor; dispatches: number[][]; ended: boolean;
+}
+interface MockCalls {
+  pipelines: object[]; renderPasses: RecordedRenderPass[]; computePasses: RecordedComputePass[];
+  bufferWrites: { bufId: number; offset: number; byteLength: number }[];
+  textures: { desc: MockTextureDescriptor }[]; buffers: object[]; destroyed: object[];
+  copies: { src: GPUTexelCopyTextureInfo; dst: GPUTexelCopyTextureInfo; size: GPUExtent3D }[];
+  draws: { type: string; count: number }[];
+}
+
 function makeMockWebGPUDevice() {
-  const calls = {
+  const calls: MockCalls = {
     pipelines: [],
     renderPasses: [],
     computePasses: [],
@@ -42,55 +60,55 @@ function makeMockWebGPUDevice() {
   const device = checkGPUBindings({
     limits: { maxTextureDimension2D: 4096, maxTextureDimension3D: 2048 },
     queue: {
-      writeBuffer(buf, offset, data) {
+      writeBuffer(buf: { id: number }, offset: number, data: ArrayBufferView) {
         calls.bufferWrites.push({ bufId: buf.id, offset, byteLength: data.byteLength });
       },
     },
-    createShaderModule(desc) { return { id: nextId++, desc }; },
-    createBindGroupLayout(desc) { return { id: nextId++, desc }; },
-    createPipelineLayout(desc) { return { id: nextId++, desc }; },
-    createBindGroup(desc) { return { id: nextId++, desc }; },
-    createSampler(desc) { return { id: nextId++, desc }; },
-    createBuffer(desc) {
+    createShaderModule(desc: GPUShaderModuleDescriptor) { return { id: nextId++, desc }; },
+    createBindGroupLayout(desc: GPUBindGroupLayoutDescriptor) { return { id: nextId++, desc }; },
+    createPipelineLayout(desc: GPUPipelineLayoutDescriptor) { return { id: nextId++, desc }; },
+    createBindGroup(desc: GPUBindGroupDescriptor) { return { id: nextId++, desc }; },
+    createSampler(desc: GPUSamplerDescriptor) { return { id: nextId++, desc }; },
+    createBuffer(desc: GPUBufferDescriptor) {
       const b = { id: nextId++, size: desc.size, desc, destroy() { calls.destroyed.push(this); } };
       calls.buffers.push(b);
       return b;
     },
-    createTexture(desc) {
+    createTexture(desc: MockTextureDescriptor) {
       const t = {
         id: nextId++,
         desc,
-        createView(v) { return { textureId: t.id, viewDesc: v || {} }; },
+        createView(v?: GPUTextureViewDescriptor) { return { textureId: t.id, viewDesc: v || {} }; },
         destroy() { calls.destroyed.push(this); },
       };
       calls.textures.push(t);
       return t;
     },
-    createRenderPipeline(desc) {
+    createRenderPipeline(desc: GPURenderPipelineDescriptor) {
       const p = { id: nextId++, desc };
       calls.pipelines.push(p);
       return p;
     },
-    createComputePipeline(desc) {
+    createComputePipeline(desc: GPUComputePipelineDescriptor) {
       const p = { id: nextId++, desc };
       calls.pipelines.push(p);
       return p;
     },
-    createCommandEncoder(desc) {
+    createCommandEncoder(desc?: GPUCommandEncoderDescriptor) {
       return {
         desc,
-        beginRenderPass(passDesc) {
+        beginRenderPass(passDesc: RenderPassTargets) {
           const rec = { label: passDesc.label, passDesc, draws: 0, ended: false };
           calls.renderPasses.push(rec);
           return {
             setPipeline() {},
             setBindGroup() {},
-            draw(count) { rec.draws++; calls.draws.push({ type: "draw", count }); },
+            draw(count: number) { rec.draws++; calls.draws.push({ type: "draw", count }); },
             end() { rec.ended = true; },
           };
         },
-        beginComputePass(passDesc) {
-          const rec = {
+        beginComputePass(passDesc: GPUComputePassDescriptor) {
+          const rec: RecordedComputePass = {
             label: passDesc.label,
             hasTimestampWrites: Object.prototype.hasOwnProperty.call(passDesc, "timestampWrites") && passDesc.timestampWrites != null,
             passDesc,
@@ -101,11 +119,11 @@ function makeMockWebGPUDevice() {
           return {
             setPipeline() {},
             setBindGroup() {},
-            dispatchWorkgroups(x, y, z) { rec.dispatches.push([x, y, z]); },
+            dispatchWorkgroups(x: number, y: number, z: number) { rec.dispatches.push([x, y, z]); },
             end() { rec.ended = true; },
           };
         },
-        copyTextureToTexture(src, dst, size) {
+        copyTextureToTexture(src: GPUTexelCopyTextureInfo, dst: GPUTexelCopyTextureInfo, size: GPUExtent3D) {
           calls.copies.push({ src, dst, size });
         },
       };
@@ -116,7 +134,7 @@ function makeMockWebGPUDevice() {
 
 function loadWaveCContext() {
   const { device, calls } = makeMockWebGPUDevice();
-  const ctx = {
+  const ctx: Context = {
     window: {},
     globalThis: null,
     console,
@@ -175,7 +193,7 @@ test("1. RenderGraph DAG compiles topological order, prunes dead passes, detects
   assert.deepEqual(Array.from(plan.prunedPasses), ["dead-pass"]);
   assert.equal(api.validateAcyclicOrder(plan), true);
 
-  const lifetimeByName = Object.fromEntries(plan.lifetimes.map((l) => [l.name, l]));
+  const lifetimeByName = Object.fromEntries(plan.lifetimes.map((l: { name: string; aliasedSlot: number }) => [l.name, l]));
   assert.equal(lifetimeByName["hdr-a"].aliasedSlot, lifetimeByName["hdr-c"].aliasedSlot, "hdr-c should reuse hdr-a AliasedSlot");
   assert.notEqual(lifetimeByName["hdr-a"].aliasedSlot, lifetimeByName["hdr-b"].aliasedSlot, "overlapping hdr-b cannot share slot");
   assert.ok(plan.memorySavedBytes > 0, "aliased pooling should save GPU memory");
@@ -271,10 +289,7 @@ test("RenderGraph orders ready ties, prunes dead branches, and tracks shared-res
     "a disconnected cycle must fail even when all of its passes would be pruned");
 });
 
-function renderDescriptor(record: { passDesc: {
-  colorAttachments: { view: unknown; loadOp: string }[];
-  depthStencilAttachment: { view: unknown; depthLoadOp: string };
-} }) {
+function renderDescriptor(record: RecordedRenderPass) {
   return record.passDesc;
 }
 
@@ -311,8 +326,8 @@ test("2. RenderGraph executor runs render & compute passes and strips compute ti
   const rep1 = exec.execute(enc1, {
     host: { inlineTiming: true },
     handlers: {
-      "compute-prep": ({ passEncoder }) => { passEncoder.dispatchWorkgroups(16, 16, 1); },
-      "draw-out": ({ passEncoder }) => { passEncoder.draw(3); },
+      "compute-prep": ({ passEncoder }: { passEncoder: GPUComputePassEncoder }) => { passEncoder.dispatchWorkgroups(16, 16, 1); },
+      "draw-out": ({ passEncoder }: { passEncoder: GPURenderPassEncoder }) => { passEncoder.draw(3); },
     },
   });
   assert.deepEqual(Array.from(rep1.executedPasses), ["compute-prep", "draw-out"]);
@@ -349,7 +364,7 @@ for (const kind of ["color", "depth"]) {
       exec.setExternal("out", { view, texture: { usage: ctx.GPUTextureUsage.RENDER_ATTACHMENT } });
       exec.execute(device.createCommandEncoder({}));
       const desc = renderDescriptor(calls.renderPasses[0]);
-      const attachment = kind === "depth" ? desc.depthStencilAttachment : desc.colorAttachments[0];
+      const attachment = kind === "depth" ? desc.depthStencilAttachment! : desc.colorAttachments[0];
       assert.equal(attachment.view, view);
       assert.equal("depthLoadOp" in attachment ? attachment.depthLoadOp : attachment.loadOp, "load");
       exec.dispose();
@@ -443,7 +458,7 @@ test("4. Volumetric froxel RenderGraph aliases froxel-raw and froxel-integrated 
     outputs: ["scene-lit"],
   }, 1280, 720);
 
-  const lt = Object.fromEntries(plan.lifetimes.map((l) => [l.name, l]));
+  const lt = Object.fromEntries(plan.lifetimes.map((l: { name: string; aliasedSlot: number }) => [l.name, l]));
   assert.equal(lt["froxel-raw"].aliasedSlot, lt["froxel-integrated"].aliasedSlot);
   assert.notEqual(lt["froxel-accum"].aliasedSlot, lt["froxel-raw"].aliasedSlot);
   assert.equal(lt["froxel-history"].aliasedSlot, -1);
@@ -453,13 +468,13 @@ test("4. Volumetric froxel RenderGraph aliases froxel-raw and froxel-integrated 
 
 test("5. Volumetric cascade splits use practical shadow data, explicit overrides, and linear fallback", () => {
   const { ctx, device } = loadWaveCContext();
-  const volApi = (ctx.window as any).__gosx_scene3d_volumetrics_wgpu_api;
+  const volApi = ctx.window.__gosx_scene3d_volumetrics_wgpu_api;
   const vol = volApi.createVolumetrics(() => ({ device }), {
     config: { gridWidth: 8, gridHeight: 8, gridDepth: 8, near: 10, far: 100 },
   });
   const extraWrites: number[][] = [];
   const originalWrite = device.queue.writeBuffer.bind(device.queue);
-  device.queue.writeBuffer = (buffer: any, offset: number, data: any) => {
+  device.queue.writeBuffer = (buffer, offset, data) => {
     if (offset === 64 * 48) extraWrites.push(Array.from(new Float32Array(data.buffer, data.byteOffset, data.byteLength / 4)));
     originalWrite(buffer, offset, data);
   };
@@ -487,7 +502,7 @@ test("6. Volumetrics clamps NaN/Inf/zero-vector/w=0 inputs on CPU and WGSL shade
   assert.match(volApi.WGSL_FROXEL_RAYMARCH_COMPUTE, /sampleVal\.rgb == sampleVal\.rgb/);
   assert.match(volApi.WGSL_FROXEL_COMPOSITE_FRAGMENT, /fog\.rgb == fog\.rgb/);
 
-  const writes = [];
+  const writes: number[][] = [];
   const origWrite = device.queue.writeBuffer.bind(device.queue);
   device.queue.writeBuffer = (buf, off, data) => {
     writes.push(Array.from(new Float32Array(data.buffer, data.byteOffset, data.byteLength / 4)));

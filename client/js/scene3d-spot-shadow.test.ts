@@ -1,7 +1,7 @@
 "use strict";
 
 const { test } = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
@@ -13,14 +13,18 @@ const {
   shadowUniformState,
 } = require("./runtime-test-harness.ts");
 
+type SandboxContext = import("./runtime-test-harness.ts").SandboxContext;
+type FakeGPUDeviceLoss = import("./runtime-test-harness.ts").FakeGPUDeviceLoss;
+type SceneFrameAPI = import("./runtime-test-harness.ts").SceneFrameAPI;
+
 const sourceRoot = path.join(__dirname, "bootstrap-src");
 const runtimeRoot = path.join(__dirname, "..", "runtime", "scene3d");
 
-function read(file) {
+function read(file: string) {
   return fs.readFileSync(file, "utf8");
 }
 
-function between(source, startMarker, endMarker) {
+function between(source: string, startMarker: string, endMarker: string) {
   const start = source.indexOf(startMarker);
   const end = source.indexOf(endMarker, start + startMarker.length);
   assert.ok(start >= 0 && end > start, "source markers exist: " + startMarker + " -> " + endMarker);
@@ -37,13 +41,13 @@ function matrixContext() {
   return context;
 }
 
-function build(context, light, bounds) {
+function build(context: SandboxContext, light: object, bounds: object): Float32Array | null {
   context.light = light;
   context.bounds = bounds;
   return vm.runInContext("sceneShadowLightSpaceMatrix(light, bounds)", context);
 }
 
-function project(matrix, point) {
+function project(matrix: ArrayLike<number>, point: number[]) {
   const [x, y, z] = point;
   return [
     matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12],
@@ -56,11 +60,11 @@ function project(matrix, point) {
 // Match the renderer's shader-visible f32 inputs and left-associated
 // multiply/add chain. Matrix entries are already f32, while vertex attributes
 // and every arithmetic result are rounded explicitly here.
-function projectShaderF32(matrix, point) {
+function projectShaderF32(matrix: ArrayLike<number>, point: number[]) {
   const x = Math.fround(point[0]);
   const y = Math.fround(point[1]);
   const z = Math.fround(point[2]);
-  function component(row) {
+  function component(row: number) {
     let value = Math.fround(Math.fround(matrix[row]) * x);
     value = Math.fround(value + Math.fround(Math.fround(matrix[4 + row]) * y));
     value = Math.fround(value + Math.fround(Math.fround(matrix[8 + row]) * z));
@@ -69,7 +73,7 @@ function projectShaderF32(matrix, point) {
   return [component(0), component(1), component(2), component(3)];
 }
 
-function webGPUShadowMatrix(context, raw) {
+function webGPUShadowMatrix(context: SandboxContext, raw: Float32Array): Float32Array {
   if (typeof context.sceneWebGPUShadowDepthMatrix !== "function") {
     const webgpu = read(path.join(runtimeRoot, "webgpu.ts"));
     vm.runInContext(ts.transpileModule(between(webgpu, "function sceneWebGPUShadowDepthMatrix", "// Night layer"), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText, context);
@@ -78,7 +82,7 @@ function webGPUShadowMatrix(context, raw) {
   return vm.runInContext("sceneWebGPUShadowDepthMatrix(raw)", context);
 }
 
-function deterministicRandom(seed) {
+function deterministicRandom(seed: number) {
   let state = seed >>> 0;
   return function next() {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
@@ -117,10 +121,10 @@ test("spot shadow projection is stable and fail-closed at the one-map boundary",
   ]) {
     assert.equal(build(context, Object.assign({}, spot, patch), bounds), null);
   }
-  const huge = build(context, Object.assign({}, spot, { directionY: -1e200 }), bounds);
-  const tiny = build(context, Object.assign({}, spot, { directionY: -1e-200 }), bounds);
+  const huge = build(context, Object.assign({}, spot, { directionY: -1e200 }), bounds)!;
+  const tiny = build(context, Object.assign({}, spot, { directionY: -1e-200 }), bounds)!;
   assert.deepEqual(Array.from(huge), Array.from(tiny));
-  const ranged = build(context, Object.assign({}, spot, { range: 4 }), bounds);
+  const ranged = build(context, Object.assign({}, spot, { range: 4 }), bounds)!;
   const farAtRange = project(ranged, [0, -1, 0]);
   assert.ok(Math.abs(farAtRange[2] / farAtRange[3] - 1) < 1e-4);
 });
@@ -153,7 +157,7 @@ test("spot far padding conservatively contains 10k shader-f32 boundary corners",
     dz /= directionLength;
 
     let furthestDepth = -Infinity;
-    let furthestCorner = null;
+    let furthestCorner: number[] | null = null;
     for (let corner = 0; corner < 8; corner++) {
       const point = [
         (corner & 1) ? sampleBounds.maxX : sampleBounds.minX,
@@ -174,8 +178,8 @@ test("spot far padding conservatively contains 10k shader-f32 boundary corners",
     }, sampleBounds);
     assert.ok(raw, "sample " + sample + " remains numerically projectable");
     const converted = webGPUShadowMatrix(context, raw);
-    for (const [backend, matrix] of [["WebGL", raw], ["WebGPU", converted]]) {
-      const clip = projectShaderF32(matrix, furthestCorner);
+    for (const [backend, matrix] of [["WebGL", raw], ["WebGPU", converted]] as const) {
+      const clip = projectShaderF32(matrix, furthestCorner!);
       assert.ok(Number.isFinite(clip[2]) && Number.isFinite(clip[3]) && clip[3] > 0,
         backend + " sample " + sample + " has finite positive clip w");
       assert.ok(clip[2] / clip[3] <= 1,
@@ -191,7 +195,7 @@ test("authored range boundary stays inside bounded f32 projection padding", () =
   const converted = webGPUShadowMatrix(context, raw);
   const boundary = [0, -1, 0];
   const outside = [0, -5, 0];
-  for (const [backend, matrix] of [["WebGL", raw], ["WebGPU", converted]]) {
+  for (const [backend, matrix] of [["WebGL", raw], ["WebGPU", converted]] as const) {
     const atRange = projectShaderF32(matrix, boundary);
     assert.ok(atRange[2] / atRange[3] <= 1,
       backend + " authored range boundary remains covered");
@@ -242,7 +246,7 @@ test("WebGL and WebGPU receivers reject invalid perspective coordinates before s
 
 test("WebGPU shadow depth conversion maps GL near/far to 0/1 without mutating input", () => {
   const context = matrixContext();
-  const raw = build(context, spot, bounds);
+  const raw = build(context, spot, bounds)!;
   const converted = webGPUShadowMatrix(context, raw);
   assert.notEqual(converted, raw);
   const near = project(converted, [0, 2.99, 0]);
@@ -263,7 +267,7 @@ test("ordinary shadow casters keep texture-free depth shaders", () => {
   }
 });
 
-function spotShadowBundle(api, lights) {
+function spotShadowBundle(api: SceneFrameAPI, lights: object[]) {
   const state = api.createSceneState({
     scene: {
       materials: [{ id: "m", color: "#ffffff", roughness: 1 }],
@@ -281,8 +285,8 @@ function spotShadowBundle(api, lights) {
 }
 
 test("WebGPU spot shadows render in deterministic slots and retire on removal and device loss", async () => {
-  let resolveLost;
-  const lost = new Promise((resolve) => { resolveLost = resolve; });
+  let resolveLost!: (loss: FakeGPUDeviceLoss) => void;
+  const lost = new Promise<FakeGPUDeviceLoss>((resolve) => { resolveLost = resolve; });
   const harness = await createBoardWebGPUHarness({ fresh: true, fakeDeviceOptions: { lost } });
   const api = harness.env.context.__gosx_scene3d_api;
   const liveState = api.createSceneState({ scene: { lights: [{
@@ -322,7 +326,7 @@ test("WebGPU spot shadows render in deterministic slots and retire on removal an
     (pass) => pass.descriptor && Array.isArray(pass.descriptor.colorAttachments) && pass.descriptor.colorAttachments.length === 0,
   );
   assert.equal(shadowPasses.length, 2);
-  const shadowTextureIDs = shadowPasses.map((pass) => pass.descriptor.depthStencilAttachment.view.textureId);
+  const shadowTextureIDs = shadowPasses.map((pass) => pass.descriptor.depthStencilAttachment!.view.textureId);
   assert.equal(new Set(shadowTextureIDs).size, 2);
 
   // ShadowUniforms: two 100-float cascade slots, then the light indices.
@@ -331,7 +335,7 @@ test("WebGPU spot shadows render in deterministic slots and retire on removal an
 
   harness.renderer.render(spotShadowBundle(api, []), { width: 64, height: 64 }, { nowMS: 17, active: true });
   for (const id of shadowTextureIDs) {
-    assert.equal(harness.fake.state.textures.find((texture) => texture.id === id).destroyed, true,
+    assert.equal(harness.fake.state.textures.find((texture) => texture.id === id)!.destroyed, true,
       "removed light retires shadow texture " + id);
   }
 

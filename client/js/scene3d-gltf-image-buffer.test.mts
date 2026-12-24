@@ -22,15 +22,15 @@ function fixture() {
   };
 }
 
-function loader(BlobConstructor = Blob) {
-  const blobs = [];
+function loader(BlobConstructor: new (parts: BlobPart[], options?: BlobPropertyBag) => Blob = Blob) {
+  const blobs: Blob[] = [];
   const context = vm.createContext({ ArrayBuffer, Uint8Array, Blob: BlobConstructor,
-    URL: { createObjectURL(blob) { blobs.push(blob); return "blob:fixture-" + blobs.length; } } });
+    URL: { createObjectURL(blob: Blob) { blobs.push(blob); return "blob:fixture-" + blobs.length; } } });
   vm.runInContext(source, context);
   return { context, blobs, create: context.gltfCreateBlobURLFromBufferView };
 }
 
-const blobBytes = async blob => Array.from(new Uint8Array(await blob.arrayBuffer()));
+const blobBytes = async (blob: Blob) => Array.from(new Uint8Array(await blob.arrayBuffer()));
 
 test("embedded images give Blob a bounded source view without a preliminary byte copy", async () => {
   const f = fixture();
@@ -40,7 +40,7 @@ test("embedded images give Blob a bounded source view without a preliminary byte
     return ArrayBuffer.prototype.slice.apply(this, args);
   };
   class InspectingBlob extends Blob {
-    constructor(parts, options) {
+    constructor(parts: BlobPart[], options?: BlobPropertyBag) {
       assert.equal(preliminaryCopies, 0, "the loader must leave byte snapshotting to Blob");
       assert.equal(parts.length, 1);
       assert.ok(parts[0] instanceof Uint8Array);
@@ -62,7 +62,7 @@ test("embedded images give Blob a bounded source view without a preliminary byte
 
 test("invalid embedded image bounds retain their errors before Blob creation", () => {
   const r = loader();
-  const cases = [
+  const cases: [alter: (f: ReturnType<typeof fixture>) => void, message: string][] = [
     [f => f.doc.bufferViews[0].buffer = 2, "glTF image bufferView 0 references unavailable buffer 2"],
     [f => f.doc.bufferViews[0].byteOffset = -1, "glTF bufferView 0 has invalid byteOffset -1"],
     [f => f.doc.bufferViews[0].byteLength = 14, "glTF bufferView 0 exceeds buffer 1 bounds"],
@@ -71,7 +71,7 @@ test("invalid embedded image bounds retain their errors before Blob creation", (
   ];
   for (const [alter, message] of cases) {
     const f = fixture(); alter(f);
-    assert.throws(() => r.create(f.doc, f.image, f.buffers), error => error.message === message);
+    assert.throws(() => r.create(f.doc, f.image, f.buffers), (error: Error) => error.message === message);
   }
   assert.equal(r.blobs.length, 0);
 });

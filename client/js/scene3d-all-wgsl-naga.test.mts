@@ -18,6 +18,30 @@ const {
   readSceneRendererBackendSrc,
 } = require("./scene3d-renderer-source-set.ts");
 
+type Context = import("node:vm").Context;
+type ExecError = Error & { stderr?: string }; // execFileSync adds stderr
+interface CollectedShader { origin: string; label: string; code: string }
+// What the feature controllers below call on the mock device themselves.
+interface ControllerDevice {
+  createTexture(): { createView(): object };
+  createCommandEncoder(): { beginRenderPass(descriptor: object): object };
+  createRenderPipeline(descriptor: object): object;
+}
+type CreateController = (device: ControllerDevice, options?: string | object) => {
+  prepare?(): void; dispose?(): void; compileRecipe?(recipe: object): void; stepAndRender?(encoder: object, frame: object): void;
+} | undefined;
+// The browser features publish these on window; each one has only its own members.
+interface ControllerAPI {
+  createController?: CreateController; getController?: CreateController; createVSMController?: CreateController;
+  createSynthesizer?: CreateController; createSystem?: CreateController;
+  renderPathTracerFrame?(controller: ReturnType<CreateController>, frame: object): void;
+  seedForwardPass(options: {
+    createPipeline(device: ControllerDevice, kind: string, descriptor: object): object;
+    requirePipeline(pipeline: object): object;
+    [option: string]: unknown;
+  }): void;
+}
+
 const clientJSDir = __dirname;
 const scene3DDir = path.resolve(clientJSDir, "..", "runtime", "scene3d");
 const bootstrapSrcDir = path.join(clientJSDir, "bootstrap-src");
@@ -31,7 +55,7 @@ function findNagaBin() {
   ].filter(Boolean);
   for (const bin of candidates) {
     try {
-      execFileSync(bin, ["--version"], { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
+      execFileSync(bin!, ["--version"], { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
       return bin;
     } catch (_) {
       // keep searching
@@ -40,7 +64,7 @@ function findNagaBin() {
   return null;
 }
 
-function transpileTS(source, fileName) {
+function transpileTS(source: string, fileName: string) {
   return ts.transpileModule(source, {
     fileName,
     compilerOptions: {
@@ -51,9 +75,9 @@ function transpileTS(source, fileName) {
   }).outputText;
 }
 
-function makeMockWGPUDevice(collected, origin) {
+function makeMockWGPUDevice(collected: CollectedShader[], origin: string) {
   const noop = () => {};
-  const fakeBuffer = (desc = {}) => ({
+  const fakeBuffer = (desc: Partial<GPUBufferDescriptor> = {}) => ({
     size: desc.size || 256,
     usage: desc.usage || 0,
     destroy: noop,
@@ -62,7 +86,7 @@ function makeMockWGPUDevice(collected, origin) {
     mapAsync: async () => {},
   });
   const fakeView = () => ({});
-  const fakeTex = (desc = {}) => ({
+  const fakeTex = (desc: { size?: GPUExtent3DDict } = {}) => ({
     width: desc.size?.width || 64,
     height: desc.size?.height || 64,
     depthOrArrayLayers: desc.size?.depthOrArrayLayers || 1,
@@ -109,7 +133,7 @@ function makeMockWGPUDevice(collected, origin) {
       submit: noop,
       onSubmittedWorkDone: async () => {},
     },
-    createShaderModule(desc) {
+    createShaderModule(desc?: GPUShaderModuleDescriptor) {
       if (desc && typeof desc.code === "string" && desc.code.trim()) {
         collected.push({
           origin,
@@ -149,9 +173,9 @@ function makeMockWGPUDevice(collected, origin) {
   });
 }
 
-function makeSandbox(collected, origin) {
+function makeSandbox(collected: CollectedShader[], origin: string) {
   const device = makeMockWGPUDevice(collected, origin);
-  const windowObj = {
+  const windowObj: Context = {
     devicePixelRatio: 1,
     __gosx_scene3d_api: {},
     __gosx_scene3d_asset_ext: {},
@@ -214,17 +238,17 @@ function makeSandbox(collected, origin) {
     GPUMapMode: { READ: 1, WRITE: 2 },
     GPUColorWrite: { RED: 1, GREEN: 2, BLUE: 4, ALPHA: 8, ALL: 15 },
     sceneBackendRegistry: { register: () => {} },
-    sceneNumber: (v, d = 0) => (typeof v === "number" && Number.isFinite(v) ? v : d),
-    sceneClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)),
-    sceneColorRGBA: (c, fb = [1, 1, 1, 1]) => Array.isArray(c) ? c : fb,
-    sceneNormalizeMaterialAlphaCutoff: (v, fb = null) => (typeof v === "number" ? v : fb),
-    sceneSelenaIsMaterial: (m) => Boolean(m && m.shaderBackend === "selena"),
+    sceneNumber: (v: unknown, d = 0) => (typeof v === "number" && Number.isFinite(v) ? v : d),
+    sceneClamp: (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v)),
+    sceneColorRGBA: (c: unknown, fb = [1, 1, 1, 1]) => Array.isArray(c) ? c : fb,
+    sceneNormalizeMaterialAlphaCutoff: (v: unknown, fb = null) => (typeof v === "number" ? v : fb),
+    sceneSelenaIsMaterial: (m?: { shaderBackend?: string }) => Boolean(m && m.shaderBackend === "selena"),
     scenePostToneMapMode: () => 1,
     sceneDataTextureSampleWGSL: () => "",
     sceneSkyPhysicalSource: () => "fn gosxPhysicalSky(ray: vec3<f32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: f32, e: vec3<f32>) -> vec3<f32> { return max(ray * 0.1, vec3<f32>(0.0)); }",
     sceneMat4Identity: () => new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]),
     sceneMat4Multiply: () => new Float32Array(16),
-    sceneMat4MultiplyInto: (o) => o,
+    sceneMat4MultiplyInto: (o: Float32Array) => o,
     sceneMat4Inverse: () => new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]),
   };
   Object.assign(windowObj, {
@@ -238,7 +262,7 @@ function makeSandbox(collected, origin) {
   return { ctx, sandbox, windowObj, device };
 }
 
-function collectStandaloneAndModuleShaders(collected) {
+function collectStandaloneAndModuleShaders(collected: CollectedShader[]) {
   const bootstrapLibs = [
     "11-scene-math.ts",
     "13-scene-material.ts",
@@ -298,7 +322,7 @@ function collectStandaloneAndModuleShaders(collected) {
       continue;
     }
 
-    const pushCode = (label, code) => {
+    const pushCode = (label: string, code: unknown) => {
       if (
         typeof code === "string" &&
         /@(vertex|fragment|compute)\b/.test(code) &&
@@ -316,7 +340,7 @@ function collectStandaloneAndModuleShaders(collected) {
     }
 
     // Specific standalone builders that require a fullscreen vertex prefix or boolean variants
-    const tryCall = (expr, label) => {
+    const tryCall = (expr: string, label: string) => {
       try {
         const res = vm.runInContext(expr, ctx);
         pushCode(label, res);
@@ -433,7 +457,7 @@ function collectStandaloneAndModuleShaders(collected) {
       }
     }
 
-    const invokeController = (name, runner) => {
+    const invokeController = (name: string, runner: (api: ControllerAPI, device: ControllerDevice) => void) => {
       const api = windowObj[name] || ctx[name];
       if (!api) return;
       try { runner(api, device); } catch (_) {}
@@ -511,7 +535,7 @@ function collectStandaloneAndModuleShaders(collected) {
   return shaderFiles;
 }
 
-function collectGovernedWebGPUBackendShaders(collected) {
+function collectGovernedWebGPUBackendShaders(collected: CollectedShader[]) {
   const { ctx, windowObj, device } = makeSandbox(collected, "webgpu-backend");
   const bootstrapLibs = [
     "10-runtime-primitives.ts",
@@ -570,9 +594,9 @@ function collectGovernedWebGPUBackendShaders(collected) {
   return { ctx, windowObj, device };
 }
 
-function collectBatch1ShaderVariants(collected, backend) {
+function collectBatch1ShaderVariants(collected: CollectedShader[], backend: ReturnType<typeof collectGovernedWebGPUBackendShaders>) {
   const { ctx, windowObj, device } = backend;
-  const load = (file) => vm.runInContext(transpileTS(fs.readFileSync(path.join(scene3DDir, file), "utf8"), file), ctx);
+  const load = (file: string) => vm.runInContext(transpileTS(fs.readFileSync(path.join(scene3DDir, file), "utf8"), file), ctx);
   for (const file of ["asset-ext.ts", "terrain-wgsl.ts", "gi-wgpu.ts", "temporal-camera.ts", "taau-wgpu.ts"]) load(file);
 
   const pbr = ctx.WGSL_PBR_FRAGMENT;
@@ -637,7 +661,7 @@ test("all Scene3D WGSL shaders validate cleanly with Naga", (t) => {
     return;
   }
 
-  const collected = [];
+  const collected: CollectedShader[] = [];
   const scannedFiles = collectStandaloneAndModuleShaders(collected);
   const backend = collectGovernedWebGPUBackendShaders(collected);
   collectBatch1ShaderVariants(collected, backend);
@@ -657,7 +681,7 @@ test("all Scene3D WGSL shaders validate cleanly with Naga", (t) => {
   assert.ok(scannedFiles.length >= 15, `expected at least 15 WGSL source files, got ${scannedFiles.length}`);
   assert.ok(collected.length >= 30, `expected at least 30 WGSL shaders collected, got ${collected.length}`);
 
-  const unique = new Map();
+  const unique = new Map<string, CollectedShader>();
   for (const item of collected) {
     const code = item.code.trim() + "\n";
     if (!unique.has(code)) unique.set(code, item);
@@ -677,7 +701,7 @@ test("all Scene3D WGSL shaders validate cleanly with Naga", (t) => {
         failures.push({
           origin: meta.origin,
           label: meta.label,
-          stderr: String(err.stderr || err.message || err).trim(),
+          stderr: String((err as ExecError).stderr || (err as ExecError).message || err).trim(),
         });
       }
     }
@@ -694,8 +718,18 @@ test("all Scene3D WGSL shaders validate cleanly with Naga", (t) => {
   }
 });
 
+interface BindGroupLayout { entries: GPUBindGroupLayoutEntry[] }
+// A device that hands every descriptor back, so that the test can read it.
+interface DescriptorDevice {
+  createBindGroupLayout(desc: object): object;
+  createPipelineLayout(desc: object): object;
+  createBindGroup(desc: { entries: GPUBindGroupEntry[]; layout: BindGroupLayout }): object;
+  createRenderPipelineAsync?: unknown;
+  createRenderPipeline(desc: object): object;
+}
+
 test("Batch 1 WebGPU descriptors keep terrain within 16 textures and forward specialization values", () => {
-  const { ctx, device } = collectGovernedWebGPUBackendShaders([]);
+  const { ctx, device }: { ctx: Context; device: DescriptorDevice } = collectGovernedWebGPUBackendShaders([]);
   for (const file of ["terrain.ts", "terrain-wgsl.ts"]) {
     vm.runInContext(transpileTS(fs.readFileSync(path.join(scene3DDir, file), "utf8"), file), ctx);
   }
@@ -709,12 +743,12 @@ test("Batch 1 WebGPU descriptors keep terrain within 16 textures and forward spe
   device.createRenderPipelineAsync = undefined;
   device.createRenderPipeline = (desc) => desc;
   const frameBindGroupLayout = ctx.wgpuCreateFrameBindGroupLayout(device);
-  const terrainFrameLayout = ctx.wgpuCreateFrameBindGroupLayout(device, "gosx-frame-terrain");
+  const terrainFrameLayout: BindGroupLayout = ctx.wgpuCreateFrameBindGroupLayout(device, "gosx-frame-terrain");
   const materialBindGroupLayout = ctx.wgpuCreateMaterialBindGroupLayout(device, true);
   const inputs = { frameLayout: terrainFrameLayout, materialLayout: materialBindGroupLayout };
   const resources = {};
   ctx.sceneTerrainGPUStatic(resources, device);
-  const terrain = ctx.sceneTerrainGPUPipeline(resources, {
+  const terrain: { layout: { bindGroupLayouts: BindGroupLayout[] } } = ctx.sceneTerrainGPUPipeline(resources, {
     ...inputs, device, samples: 1, format: "rgba16float",
     frameStructs: ctx.WGSL_FRAME_STRUCTS, fragment: ctx.wgpuPBRWithoutScreenTransmission(ctx.WGSL_PBR_FRAGMENT),
   });
@@ -760,22 +794,22 @@ test("Batch 1 WebGPU composes transparency at render size before TAAU and keeps 
   ctx.wgpuLazyPostFrame = () => null;
   ctx.wgpuDeferredCanvasView = () => ({});
   ctx.endGPUPassTimingFrame = () => {};
-  const events = [];
+  const events: string[] = [];
   const rawDepth = {}, resolvedDepth = {}, opaque = {}, composite = {}, upscaled = {};
   const s = {
     postProcessor: {
-      resolveSceneDepth(_encoder, source, _effects, samples, force) {
+      resolveSceneDepth(_encoder: unknown, source: unknown, _effects: unknown, samples: number, force: boolean) {
         assert.equal(source, rawDepth);
         assert.equal(samples, 4);
         assert.equal(force, true, "LTC forces a single-sample resolve");
         return resolvedDepth;
       },
       wboitPass: {
-        ensureCompositeView(w, h) {
+        ensureCompositeView(w: number, h: number) {
           assert.deepEqual([w, h], [320, 180]);
           return composite;
         },
-        resolve(_encoder, source, output, _effect, w, h) {
+        resolve(_encoder: unknown, source: unknown, output: unknown, _effect: unknown, w: number, h: number) {
           events.push("wboit");
           assert.equal(source, opaque);
           assert.equal(output, composite);
@@ -783,7 +817,7 @@ test("Batch 1 WebGPU composes transparency at render size before TAAU and keeps 
           return true;
         },
       },
-      apply(_encoder, effects, _rw, _rh, _w, _h, _final, _camera, frame) {
+      apply(_encoder: unknown, effects: { kind: string }[], _rw: number, _rh: number, _w: number, _h: number, _final: unknown, _camera: unknown, frame: Record<string, unknown>) {
         events.push("post");
         assert.deepEqual(Array.from(effects, e => e.kind), ["toneMapping"]);
         assert.equal(frame.reconstructedColor, upscaled);
@@ -792,7 +826,7 @@ test("Batch 1 WebGPU composes transparency at render size before TAAU and keeps 
       },
     },
     temporalAA: {
-      resolve(_encoder, effects, frame) {
+      resolve(_encoder: unknown, effects: { kind: string }[], frame: Record<string, unknown>) {
         events.push("temporal");
         assert.equal(frame.samples, 4);
         assert.equal(frame.depthView, rawDepth);
@@ -824,7 +858,7 @@ test("Batch 1 WebGPU composes transparency at render size before TAAU and keeps 
     temporalAA: () => ({
       beginFrame: () => true,
       velocityView: () => velocity,
-      resolve(_encoder, chain, inputs) {
+      resolve(_encoder: unknown, chain: { kind: string }[], inputs: Record<string, unknown>) {
         assert.equal(chain[0].kind, "motionBlur");
         assert.equal(inputs.samples, 4, "the legacy particle mask uses multisampled depth");
         assert.equal(inputs.depthView, rawDepth);
@@ -834,7 +868,7 @@ test("Batch 1 WebGPU composes transparency at render size before TAAU and keeps 
   windowObj.__gosx_scene3d_taau_wgpu_api = {
     createTAAUController: () => ({
       beginFrame: () => ({ jitterPhases: 8 }),
-      resolve(_encoder, inputs) {
+      resolve(_encoder: unknown, inputs: Record<string, unknown>) {
         assert.equal(inputs.samples, 1);
         assert.equal(inputs.depthView, resolvedDepth);
         assert.equal(inputs.velocityView, velocity);

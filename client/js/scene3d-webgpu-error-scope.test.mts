@@ -46,7 +46,7 @@ const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("t
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
 
-function readSrc(name) {
+function readSrc(name: string) {
   return fs.readFileSync(name.startsWith("../") ? path.join(__dirname, name) : path.join(srcDir, name), "utf8");
 }
 
@@ -61,6 +61,13 @@ const sharedSource = ts.transpileModule(readSrc("15a-scene-postfx-shared.ts"), {
 const GOOD_KERNEL = "@compute @workgroup_size(64) fn simulate() {}";
 const BAD_KERNEL = "@compute @workgroup_size(64) fn simulate() { let x = 10u * 3812015801u; }";
 
+interface FakeModule {
+  __code: string; __invalid: boolean; label?: string;
+  getCompilationInfo(): Promise<{ messages: { type: string; lineNum: number; message: string }[] }>;
+}
+interface FakePipelineDescriptor { compute?: { module: FakeModule }; vertex?: { module: FakeModule } }
+interface BuildTrace { pushErrorScope: number; popErrorScope: number; pipelineBuilds: string[]; dispatched: string[] }
+
 // ---------------------------------------------------------------------------
 // Fake GPUDevice
 // ---------------------------------------------------------------------------
@@ -68,25 +75,25 @@ const BAD_KERNEL = "@compute @workgroup_size(64) fn simulate() { let x = 10u * 3
 // Faithful to the four measured cases above. `settleAfter` controls how many
 // microtask turns a pipeline build takes, so the interleaving that produced
 // the production defect is DETERMINISTIC rather than hoped for.
-function createFakeDevice(options = {}) {
+function createFakeDevice(options: { badSources?: Set<string>; settleAfter?: Map<string, number> } = {}) {
   const badSources = options.badSources || new Set();
   const settleAfter = options.settleAfter || new Map(); // wgsl -> microtask turns
-  const trace = {
+  const trace: BuildTrace = {
     pushErrorScope: 0,
     popErrorScope: 0,
     pipelineBuilds: [],      // wgsl of every create*PipelineAsync call, in order
     dispatched: [],          // wgsl of every pipeline actually bound by a pass
   };
   // The device-global error scope stack, exactly as WebGPU specifies it.
-  const scopeStack = [];
+  const scopeStack: { filter: GPUErrorFilter; error: { message: string } | null }[] = [];
 
-  const delay = (turns) => {
+  const delay = (turns: number) => {
     let p = Promise.resolve();
     for (let i = 0; i < turns; i++) p = p.then(() => {});
     return p;
   };
 
-  function createShaderModule(desc) {
+  function createShaderModule(desc: GPUShaderModuleDescriptor): FakeModule {
     const code = desc && desc.code ? String(desc.code) : "";
     const invalid = badSources.has(code);
     if (invalid && scopeStack.length > 0) {
@@ -113,11 +120,11 @@ function createFakeDevice(options = {}) {
     };
   }
 
-  function buildPipeline(desc, kind) {
+  function buildPipeline(desc: FakePipelineDescriptor, kind: string) {
     const mod = desc && desc.compute ? desc.compute.module : (desc.vertex && desc.vertex.module);
     const code = mod ? mod.__code : "";
     trace.pipelineBuilds.push(code);
-    const turns = settleAfter.has(code) ? settleAfter.get(code) : 1;
+    const turns = settleAfter.has(code) ? settleAfter.get(code)! : 1;
     return delay(turns).then(() => {
       // MEASURED: an async pipeline creation failure rejects the promise and
       // generates NO device error. The scope stack is deliberately untouched.
@@ -135,15 +142,15 @@ function createFakeDevice(options = {}) {
     limits: {},
     features: new Set(),
     createShaderModule,
-    createComputePipelineAsync: (desc) => buildPipeline(desc, "compute"),
-    createRenderPipelineAsync: (desc) => buildPipeline(desc, "render"),
+    createComputePipelineAsync: (desc: FakePipelineDescriptor) => buildPipeline(desc, "compute"),
+    createRenderPipelineAsync: (desc: FakePipelineDescriptor) => buildPipeline(desc, "render"),
     createPipelineLayout: () => ({}),
     createBindGroupLayout: () => ({}),
     createBindGroup: () => ({}),
-    createBuffer: (desc) => ({ size: (desc && desc.size) || 0, destroy() {} }),
+    createBuffer: (desc: GPUBufferDescriptor) => ({ size: (desc && desc.size) || 0, destroy() {} }),
     createSampler: () => ({}),
     createTexture: () => ({ createView: () => ({}), destroy() {} }),
-    pushErrorScope(filter) {
+    pushErrorScope(filter: GPUErrorFilter) {
       trace.pushErrorScope++;
       scopeStack.push({ filter, error: null });
     },
@@ -160,10 +167,10 @@ function createFakeDevice(options = {}) {
   return device;
 }
 
-function fakeEncoder(trace) {
+function fakeEncoder(trace: BuildTrace) {
   return {
     beginComputePass: () => ({
-      setPipeline(p) { trace.dispatched.push(p && p.__code); },
+      setPipeline(p: { __code: string }) { trace.dispatched.push(p && p.__code); },
       setBindGroup() {},
       dispatchWorkgroups() {},
       end() {},
@@ -171,10 +178,13 @@ function fakeEncoder(trace) {
   };
 }
 
+interface ParticleSystem { isReady(): boolean; update(device: object, encoder: object, seconds: number, time: number): void }
+interface ComputeAPI { createSceneParticleSystem(device: object, options: object): ParticleSystem }
+
 // loadCompute evaluates 16b in a throwaway VM. Only sceneNumber /
 // sceneColorRGBA and the two WebGPU bitfield globals are needed from outside.
-function loadCompute() {
-  const windowStub = { __gosx_scene3d_api: {} };
+function loadCompute(): { api: ComputeAPI; windowStub: import("node:vm").Context } {
+  const windowStub: import("node:vm").Context = { __gosx_scene3d_api: {} };
   const context = vm.createContext({
     window: windowStub,
     console: { warn() {}, error() {}, log() {} },
@@ -309,8 +319,14 @@ test("webgpu: a module carrying compilation errors is refused even if the pipeli
 // Telemetry: a rejected authored kernel is one attribute read away
 // ---------------------------------------------------------------------------
 
+interface RenderTruth {
+  pipelineFailureCount(): number; encodePipelineFailures(): string;
+  events(): { kind: string; detail: string }[];
+  publish(mount: { setAttribute(name: string, value: unknown): void }, state: object): void;
+}
+
 function loadRenderTruth() {
-  const windowStub = { __gosx_scene3d_render_truth: true };
+  const windowStub: import("node:vm").Context = { __gosx_scene3d_render_truth: true };
   const context = vm.createContext({
     window: windowStub,
     navigator: { userAgent: "test" },
@@ -333,7 +349,7 @@ test("render truth: a rejected authored compute kernel is published, not just lo
   api.createSceneParticleSystem(device, { id: "elio-galaxy", count: 64, computeWGSL: BAD_KERNEL, computeEntry: "simulate" });
   await flush();
 
-  const truth = truthWindow.__gosx_scene3d_render_truth_api;
+  const truth: RenderTruth = truthWindow.__gosx_scene3d_render_truth_api;
   assert.equal(truth.pipelineFailureCount(), 1, "the rejection must increment a published counter");
   const encoded = truth.encodePipelineFailures();
   assert.match(encoded, /^compute-payload@elio-galaxy:/, "the failure must name the stage and the system");
@@ -345,10 +361,10 @@ test("render truth: a rejected authored compute kernel is published, not just lo
   assert.match(events[0].detail, /compute-payload@elio-galaxy/);
 
   // The publish surface: one attribute read, no multi-session investigation.
-  const attrs = new Map();
+  const attrs = new Map<string, string>();
   truth.publish({ setAttribute: (n, v) => attrs.set(n, String(v)) }, { backend: "webgpu" });
   assert.equal(attrs.get("data-gosx-scene3d-render-pipeline-failures"), "1");
-  assert.match(attrs.get("data-gosx-scene3d-render-pipeline-failed"), /compute-payload@elio-galaxy/);
+  assert.match(attrs.get("data-gosx-scene3d-render-pipeline-failed")!, /compute-payload@elio-galaxy/);
 });
 
 // ---------------------------------------------------------------------------

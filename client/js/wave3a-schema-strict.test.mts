@@ -4,9 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 
-function loadStrictValidator() {
+type StrictValidator = (ir: object, options: { strict: boolean }) => { valid: boolean; diagnostics: { code: string }[] };
+
+function loadStrictValidator(): StrictValidator {
   const source = fs.readFileSync(path.join(import.meta.dirname, "bootstrap-src", "15-scene-ir-schema-strict.ts"), "utf8");
-  const sandbox = { globalThis: null, window: null, Object, Array, Number, String, Uint8Array, isFinite };
+  const sandbox: Record<string, unknown> = { globalThis: null, window: null, Object, Array, Number, String, Uint8Array, isFinite };
   sandbox.globalThis = sandbox;
   sandbox.window = sandbox;
   const context = vm.createContext(sandbox);

@@ -5,9 +5,11 @@ const vm = require("node:vm");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 const source = readSceneRendererBackendSrc("webgl").split("  // @ts-check")[0];
 
-function harness(options = {}) {
-  let now = 10, current = null, disjoint = false, lost = false;
-  const queries = [];
+interface FrameQuery { ready: boolean; ns: number; deleted: boolean }
+
+function harness(options: { unavailable?: boolean; failAt?: number } = {}) {
+  let now = 10, current: FrameQuery | null = null, disjoint = false, lost = false;
+  const queries: FrameQuery[] = [];
   const gl = {
     QUERY_RESULT_AVAILABLE: 1, QUERY_RESULT: 2, CURRENT_QUERY: 3,
     getExtension: () => options.unavailable ? null : { TIME_ELAPSED_EXT: 4, GPU_DISJOINT_EXT: 5 },
@@ -15,20 +17,20 @@ function harness(options = {}) {
       if (queries.length === options.failAt) throw new Error("allocation");
       const q = { ready: false, ns: 2_500_000, deleted: false }; queries.push(q); return q;
     },
-    deleteQuery(q) { q.deleted = true; },
+    deleteQuery(q: FrameQuery) { q.deleted = true; },
     getParameter: () => disjoint,
     getQuery: () => current,
     isContextLost: () => lost,
-    getQueryParameter(q, field) {
+    getQueryParameter(q: FrameQuery, field: number) {
       if (field === gl.QUERY_RESULT_AVAILABLE) return q.ready;
       assert.equal(q.ready, true, "never read a pending query"); return q.ns;
     },
-    beginQuery(_target, q) { assert.equal(current, null, "elapsed queries cannot nest"); current = q; },
+    beginQuery(_target: number, q: FrameQuery) { assert.equal(current, null, "elapsed queries cannot nest"); current = q; },
     endQuery() { current = null; },
   };
-  const ctx = { performance: { now: () => now } }; vm.createContext(ctx); vm.runInContext(source, ctx);
+  const ctx: import("node:vm").Context = { performance: { now: () => now } }; vm.createContext(ctx); vm.runInContext(source, ctx);
   return { timer: ctx.createSceneWebGLFrameTimer(gl), gl, queries,
-    time: v => now = v, disjoint: v => disjoint = v, lost: () => lost = true };
+    time: (v: number) => now = v, disjoint: (v: boolean) => disjoint = v, lost: () => lost = true };
 }
 
 test("WebGL frame timer is bounded, nonblocking, and does not consume public snapshots", () => {
@@ -62,13 +64,13 @@ test("WebGL disjoint invalidates all pending samples and recovers on a new frame
   h.disjoint(false);
   assert.equal(h.timer.snapshot().status, "disjoint");
   assert.equal(h.timer.snapshot().gpuMS, null);
-  h.timer.end(h.timer.begin()); h.queries.at(-3).ready = true;
+  h.timer.end(h.timer.begin()); h.queries.at(-3)!.ready = true;
   assert.equal(h.timer.snapshot().status, "measured");
 });
 
 test("WebGL nested water cannot begin a query inside the world's frame query", () => {
   const h = harness(), outer = h.timer.begin();
-  const ctx = { performance: { now: () => 10 } }; vm.createContext(ctx); vm.runInContext(source, ctx);
+  const ctx: import("node:vm").Context = { performance: { now: () => 10 } }; vm.createContext(ctx); vm.runInContext(source, ctx);
   const water = ctx.createSceneWebGLFrameTimer(h.gl);
   assert.equal(water.begin(), null);
   water.end(null); h.timer.end(outer);

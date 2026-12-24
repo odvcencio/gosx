@@ -11,4 +11,5 @@ function readWebGPULazyDispatchSource(): string {
     .join("\n");
 }
 
-module.exports = { readWebGPULazyDispatchSource };
+const shared = module.exports = { readWebGPULazyDispatchSource };
+export type Exports = typeof shared;

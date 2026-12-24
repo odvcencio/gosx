@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import rendererSourceSet from "./scene3d-renderer-source-set.ts";
@@ -17,12 +18,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
 const runtimeDir = path.join(__dirname, "..", "runtime", "scene3d");
 
-function readSource(name) {
+function readSource(name: string) {
   if (name === "10-runtime-scene-core.ts") return readSceneCoreSource();
   return fs.readFileSync(path.join(srcDir, name), "utf8");
 }
 
-function readRuntime(name) {
+function readRuntime(name: string) {
   if (name.endsWith("mount-webgl.ts")) return readSceneMountWebGLSource();
   return fs.readFileSync(path.join(runtimeDir, name), "utf8");
 }
@@ -32,14 +33,14 @@ const gltfSource = ts.transpileModule(readRuntime("gltf.ts"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
 
-function trimBeforeSharedAPI(source) {
+function trimBeforeSharedAPI(source: string) {
   const marker = source.indexOf("// Scene3D shared API");
   assert.ok(marker >= 0);
   return source.slice(0, marker);
 }
 
 function createCoreContext({ mount = false } = {}) {
-  const sandbox = {
+  const sandbox: Context = {
     __gosx_scene3d_api: {},
     console: { warn() {}, error() {}, log() {} },
     Math, JSON, Number, Object, Array, Map, Set, WeakMap,
@@ -80,7 +81,7 @@ function createCoreContext({ mount = false } = {}) {
   return context;
 }
 
-function runJSON(context, expression) {
+function runJSON(context: Context, expression: string) {
   return JSON.parse(JSON.stringify(vm.runInContext(expression, context)));
 }
 
@@ -284,7 +285,7 @@ test("model roots compose the same parent matrix and use inverse-transpose norma
 });
 
 test("strict browser schema validates every parent matrix carrier", () => {
-  const sandbox = { globalThis: null, window: null, Object, Array, Number, String, Uint8Array, isFinite };
+  const sandbox: Context = { globalThis: null, window: null, Object, Array, Number, String, Uint8Array, isFinite };
   sandbox.globalThis = sandbox;
   sandbox.window = sandbox;
   const context = vm.createContext(sandbox);
@@ -308,7 +309,7 @@ test("strict browser schema validates every parent matrix carrier", () => {
     ]) {
       context.__matrix = vm.runInContext(valid, context);
       const diagnostics = vm.runInContext(`__gosx_validate_scene_ir_strict(${family}, {strict:true}).diagnostics`, context);
-      assert.ok(!diagnostics.some((item) => item.code === "scene.transform.invalid_parent_matrix"), `${family} rejected ${valid}`);
+      assert.ok(!diagnostics.some((item: { code: string }) => item.code === "scene.transform.invalid_parent_matrix"), `${family} rejected ${valid}`);
     }
     for (const invalid of [
       `null`,
@@ -323,14 +324,16 @@ test("strict browser schema validates every parent matrix carrier", () => {
     ]) {
       context.__matrix = vm.runInContext(invalid, context);
       const diagnostics = vm.runInContext(`__gosx_validate_scene_ir_strict(${family}, {strict:true}).diagnostics`, context);
-      assert.ok(diagnostics.some((item) => item.code === "scene.transform.invalid_parent_matrix"), `${family} accepted ${invalid}`);
+      assert.ok(diagnostics.some((item: { code: string }) => item.code === "scene.transform.invalid_parent_matrix"), `${family} accepted ${invalid}`);
     }
   }
 });
 
+interface AffineInspection {without: number; withOut: number; inverse: number[]; normalized: boolean}
+
 test("shared affine determinant and inverse agree across extreme anisotropy", () => {
   const context = createCoreContext();
-  const result = runJSON(context, `(() => {
+  const result: Record<"valid" | "invalid", Record<string, AffineInspection>> = runJSON(context, `(() => {
     function inspect(matrix) {
       const inverse = new Float64Array(12);
       return {
@@ -419,7 +422,7 @@ test("instanced CPU picking preserves world distance across large and small affi
       shearedSmall:sheared(1e-9),
     };
   })()`);
-  function close(actual, expected, relative = 1e-6) {
+  function close(actual: number, expected: number, relative = 1e-6) {
     assert.ok(Math.abs(actual - expected) <= Math.abs(expected) * relative,
       `${actual} is not within ${relative} of ${expected}`);
   }
@@ -470,7 +473,7 @@ test("shared affine normal matrix is scale-stable and singular-neutral", () => {
 test("browser direct, instanced, skinned and morph shaders share affine normal semantics", () => {
   const webgl = readSceneRendererBackendSrc("webgl");
   const webgpu = readSceneRendererBackendSrc("webgpu");
-  function assertContract(gl, gpu, uniforms) {
+  function assertContract(gl: string, gpu: string, uniforms: string) {
     assert.match(gl, /vec4 q=gosxAffineNormal\(m,a_normal\)/);
     assert.match(gl, /gosxAffineNormal\(m,gosxNormal\)/);
     assert.match(gl, /gosxAffineNormal\(mat3\(u_modelMatrix \* selenaSkinMatrix\), a_normal\)/);
@@ -672,7 +675,7 @@ test("a ray through the center of a half-turned scaled rotor tip hits its sphere
 });
 
 test("browser group matrices agree with Go for nested spin, base rotation, shear and reflection", () => {
-  const fixture=JSON.parse(fs.readFileSync(path.join(__dirname,"testdata/group-spin-affine.json"),"utf8"));
+  const fixture: {groups: object[]; samples: {time: number; matrices: Record<string, number[]>}[]}=JSON.parse(fs.readFileSync(path.join(__dirname,"testdata/group-spin-affine.json"),"utf8"));
   const context=createCoreContext();
   context.groupParityFixture=fixture;
   const result=runJSON(context,`(() => {
@@ -751,7 +754,7 @@ test("group-parented instance batches compose once even when a child matches the
   return {first,second,reused:b.transforms===c.transforms,revision:b._instanceStreamRevision===c._instanceStreamRevision,local:mesh.transforms[12]};
  })()`);
  assert.deepEqual(result.first,[5,4,0]);
- result.second.forEach((v,i)=>assert.ok(Math.abs(v-[3,6,0][i])<1e-6));
+ result.second.forEach((v: number,i: number)=>assert.ok(Math.abs(v-[3,6,0][i])<1e-6));
  assert.equal(result.reused,true);assert.equal(result.revision,true);assert.equal(result.local,1);
 });
 
@@ -795,7 +798,7 @@ const ONE_TRIANGLE = `({objects:[{id:'mesh',kind:'mesh',vertices:{count:3,immuta
   positions:new Float32Array([0,0,0, 1,0,0, 0,1,0])}}],
   skins:[],nodes:[],animations:[],points:[],labels:[],sprites:[],html:[],lights:[]})`;
 
-async function hydrationRun(body) {
+async function hydrationRun(body: string) {
   const result = await vm.runInContext(`(async () => {
     gosxSceneEmit = function() {};
     ${body}

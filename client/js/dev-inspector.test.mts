@@ -4,8 +4,25 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 
-function makeNode(tag) {
-  const n = {
+type Listeners = Record<string, ((event: object) => void)[]>;
+
+interface FakeNode {
+  tagName: string; id: string; className: string; textContent: string; value: string; checked: boolean;
+  style: Record<string, string>; attrs: Record<string, string>; children: FakeNode[]; listeners: Listeners;
+  parentNode: FakeNode | null;
+  setAttribute(k: string, v: unknown): void;
+  getAttribute(k: string): string | null;
+  appendChild(c: FakeNode): FakeNode;
+  removeChild(c: FakeNode): void;
+  addEventListener(ev: string, fn: (event: object) => void): void;
+  removeEventListener(): void;
+  contains(target: FakeNode): boolean;
+  querySelectorAll(sel: string): FakeNode[];
+  querySelector(sel: string): FakeNode | null;
+}
+
+function makeNode(tag: string) {
+  const n: FakeNode = {
     tagName: String(tag || "DIV").toUpperCase(),
     id: "",
     className: "",
@@ -45,10 +62,10 @@ function makeNode(tag) {
       return this.children.some((c) => c.contains && c.contains(target));
     },
     querySelectorAll(sel) {
-      const out = [];
+      const out: FakeNode[] = [];
       const attrMatch = sel.match(/^\[([^\]=]+)(?:="([^"]*)")?\]$/);
       const tagAttrMatch = sel.match(/^a\[href\]$/);
-      const walk = (node) => {
+      const walk = (node: FakeNode) => {
         if (!node || !node.children) return;
         for (const ch of node.children) {
           if (attrMatch) {
@@ -78,14 +95,14 @@ function makeNode(tag) {
   return n;
 }
 
-function collectText(node) {
+function collectText(node: FakeNode | null) {
   if (!node) return "";
   let s = node.textContent || "";
   for (const c of (node.children || [])) s += " " + collectText(c);
   return s;
 }
 
-function findById(root, id) {
+function findById(root: FakeNode, id: string): FakeNode | null {
   if (!root) return null;
   if (root.id === id) return root;
   for (const ch of (root.children || [])) {
@@ -95,30 +112,38 @@ function findById(root, id) {
   return null;
 }
 
-function createHarness({ surfaces = [] } = {}) {
+/** The page global that the inspector script runs in, with the members that this file adds or reads. */
+interface InspectorPage {
+  [name: string]: unknown;
+  addEventListener?(ev: string, fn: (event: object) => void): void;
+  dispatchEvent?(ev: { type: string; detail?: object }): void;
+  __gosx_inspector?: { open(): void; getTab(): string };
+}
+
+function createHarness({ surfaces = [] }: { surfaces?: string[] } = {}) {
   const docRoot = makeNode("HTML");
   const head = makeNode("HEAD");
   const body = makeNode("BODY");
   docRoot.appendChild(head);
   docRoot.appendChild(body);
 
-  const winListeners = {};
-  const docListeners = {};
+  const winListeners: Listeners = {};
+  const docListeners: Listeners = {};
   const document = {
     documentElement: docRoot,
     head,
     body,
     activeElement: null,
-    createElement: (tag) => makeNode(tag),
+    createElement: (tag: string) => makeNode(tag),
     createDocumentFragment: () => makeNode("FRAG"),
-    getElementById: (id) => findById(docRoot, id),
-    querySelectorAll: (sel) => docRoot.querySelectorAll(sel),
-    querySelector: (sel) => docRoot.querySelector(sel),
-    addEventListener: (ev, fn) => { (docListeners[ev] = docListeners[ev] || []).push(fn); },
+    getElementById: (id: string) => findById(docRoot, id),
+    querySelectorAll: (sel: string) => docRoot.querySelectorAll(sel),
+    querySelector: (sel: string) => docRoot.querySelector(sel),
+    addEventListener: (ev: string, fn: (event: object) => void) => { (docListeners[ev] = docListeners[ev] || []).push(fn); },
     removeEventListener: () => {},
   };
 
-  const sandbox = {
+  const sandbox: InspectorPage = {
     console: { info() {}, warn() {}, error() {}, debug() {} },
     document,
     location: { pathname: "/demos/configurator", search: "?slot=2" },
@@ -150,7 +175,7 @@ function createHarness({ surfaces = [] } = {}) {
   if (surfaces.length) {
     sandbox.__gosx_scene3d_debug = {
       listSurfaces: () => surfaces.map((id) => ({ id, backend: "webgl2" })),
-      inspect: (id) => ({ id, backend: "webgl2", mounts: [{ engineID: id }] }),
+      inspect: (id: string) => ({ id, backend: "webgl2", mounts: [{ engineID: id }] }),
     };
   }
 
@@ -182,11 +207,11 @@ function createHarness({ surfaces = [] } = {}) {
 
 test("Inspector Web Inspector opens on Web tab when no Scene3D canvas exists and renders islands, signals, routes, and actions", () => {
   const { sandbox, body } = createHarness({ surfaces: [] });
-  const inspector = sandbox.__gosx_inspector;
+  const inspector = sandbox.__gosx_inspector!;
   inspector.open();
 
   assert.equal(inspector.getTab(), "web");
-  sandbox.dispatchEvent({ type: "gosx:action:commit", detail: { url: "/__actions/save-slot" } });
+  sandbox.dispatchEvent!({ type: "gosx:action:commit", detail: { url: "/__actions/save-slot" } });
 
   const panel = findById(body, "inspector-panel");
   assert.ok(panel, "expected inspector panel mounted");
@@ -214,7 +239,7 @@ test("Inspector Web Inspector opens on Web tab when no Scene3D canvas exists and
 
 test("Inspector defaults to Scene3D when surfaces exist and toggles cleanly to Web Inspector", () => {
   const { sandbox, body } = createHarness({ surfaces: ["viewport-1"] });
-  const inspector = sandbox.__gosx_inspector;
+  const inspector = sandbox.__gosx_inspector!;
   inspector.open();
 
   assert.equal(inspector.getTab(), "scene3d");

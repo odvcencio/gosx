@@ -4,7 +4,12 @@ const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 
-function slices() {
+interface VertexSlicer {
+  // The tests name the stream too. The slice does not depend on it.
+  slice(source: ArrayLike<unknown> | null, offset: number, count: number, stride: number, name: string): Float32Array;
+}
+
+function slices(): VertexSlicer {
   const source = readSceneRendererBackendSrc("webgl");
   const start = source.indexOf("  function scenePBRVertexSlice(");
   const end = source.indexOf("  function createScenePBRRenderer(", start);
@@ -41,7 +46,7 @@ test("legacy, Float64 and incomplete vertex streams retain conversion and zero p
     [new Float32Array([1, 2, 3, 4]), 1, [4, 0, 0]],
     [null, 0, [0, 0, 0]],
     [new Float32Array([1, 2, 3]), -1, [0, 0, 0]],
-  ]) {
+  ] as const) {
     const { slice } = slices();
     assert.deepEqual([...slice(source, offset, 1, 3, "positions")], expected);
   }

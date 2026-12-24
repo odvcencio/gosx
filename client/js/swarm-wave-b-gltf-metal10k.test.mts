@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import type { FakeGPUCommandBuffer, FakeGPUCommandEncoder, FakeGPUComputePass } from "./runtime-test-harness.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -17,7 +19,7 @@ const {
 } = require("./runtime-test-harness.ts");
 const { runnerContext, testGraph } = require("./elio-graph-test-support.ts");
 
-const transpile = (rel) => ts.transpileModule(
+const transpile = (rel: string) => ts.transpileModule(
   fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", rel), "utf8"),
   { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
 ).outputText;
@@ -34,7 +36,7 @@ const GPUBufferUsageMock = {
 };
 
 function makeGltfContext(extraGlobals = {}) {
-  const window = { URL: globalThis.URL, Blob: globalThis.Blob, GPUBufferUsage: GPUBufferUsageMock, ...extraGlobals };
+  const window: Context = { URL: globalThis.URL, Blob: globalThis.Blob, GPUBufferUsage: GPUBufferUsageMock, ...extraGlobals };
   const ctx = {
     window,
     self: window,
@@ -76,7 +78,7 @@ function makeGltfContext(extraGlobals = {}) {
   return ctx;
 }
 
-function buildGLB(jsonObj, binBuffer) {
+function buildGLB(jsonObj: object, binBuffer: ArrayBuffer) {
   const jsonBytes = new TextEncoder().encode(JSON.stringify(jsonObj));
   const jsonPad = (4 - (jsonBytes.length % 4)) % 4;
   const jsonChunkLen = jsonBytes.length + jsonPad;
@@ -103,7 +105,7 @@ function buildGLB(jsonObj, binBuffer) {
   return ab;
 }
 
-function concatBytes(parts) {
+function concatBytes(parts: ArrayBuffer[]) {
   let len = 0;
   for (const p of parts) len += p.byteLength;
   const out = new Uint8Array(len);
@@ -129,7 +131,7 @@ test("A.1/A.3: indexed primitives with NORMAL preserve Uint32Array indices & COL
   const idx = new Uint16Array([0, 1, 2, 0, 2, 3]);
   const bin = concatBytes([pos.buffer, nrm.buffer, uv.buffer, col.buffer, idx.buffer]);
 
-  const makeDoc = (withNormals) => ({
+  const makeDoc = (withNormals: boolean) => ({
     asset: { version: "2.0" },
     buffers: [{ byteLength: bin.byteLength }],
     bufferViews: [
@@ -459,20 +461,25 @@ test("A.6: Blob Web Worker decodes GLB + meshopt with Transferable ArrayBuffers 
   assert.equal(inlineRes.binaryBuffer.byteLength, pos.byteLength);
 
   // 2) Blob Worker mode with simulated Worker executing the generated Blob script via vm!
-  const transfersSeen = [];
+  const transfersSeen: number[] = [];
   let blobCreated = 0;
   let revoked = 0;
   class FakeBlob {
-    constructor(parts) { this.text = parts.join(""); blobCreated += 1; }
+    declare text: string;
+    constructor(parts: string[]) { this.text = parts.join(""); blobCreated += 1; }
   }
   const fakeURL = {
-    createObjectURL: (b) => { fakeURL.lastText = b.text; return "blob:fake-worker"; },
+    createObjectURL: (b: FakeBlob) => { fakeURL.lastText = b.text; return "blob:fake-worker"; },
     revokeObjectURL: () => { revoked += 1; },
     lastText: "",
   };
+  interface WorkerEvent { data: unknown }
+  interface WorkerSelf { postMessage(data: unknown, transfer?: ArrayBuffer[]): void; onmessage?(event: WorkerEvent): void }
   class FakeWorker {
+    declare onmessage?: (event: WorkerEvent) => void;
+    declare workerSelf: WorkerSelf;
     constructor() {
-      const workerSelf = {
+      const workerSelf: WorkerSelf = {
         postMessage: (data, xfer) => {
           queueMicrotask(() => this.onmessage && this.onmessage({ data }));
         },
@@ -481,9 +488,9 @@ test("A.6: Blob Web Worker decodes GLB + meshopt with Transferable ArrayBuffers 
       vm.runInNewContext(fakeURL.lastText, wCtx);
       this.workerSelf = workerSelf;
     }
-    postMessage(msg, xfer) {
+    postMessage(msg: unknown, xfer: ArrayBuffer[]) {
       transfersSeen.push(xfer.length);
-      this.workerSelf.onmessage({ data: msg });
+      this.workerSelf.onmessage!({ data: msg });
     }
     terminate() {}
   }
@@ -504,7 +511,11 @@ test("A.6: Blob Web Worker decodes GLB + meshopt with Transferable ArrayBuffers 
 // Part B — Double Hi-Z elimination, translucent batch coalescing, limits/2D, Elio guard
 // ---------------------------------------------------------------------------
 
-function makeTrackedHarness(limits, submits) {
+interface PassRecord { label?: string; hasTimestampWrites: boolean }
+interface EncoderRecord extends PassRecord { computePasses: PassRecord[]; renderPasses: PassRecord[] }
+type TrackedCommandBuffer = FakeGPUCommandBuffer & { _rec?: EncoderRecord };
+
+function makeTrackedHarness(limits: Record<string, number> | null, submits: EncoderRecord[]) {
   return createBoardWebGPUHarness({
     fresh: true,
     fakeDeviceOptions: { renderBundles: true, timestampQuery: true },
@@ -519,7 +530,7 @@ function makeTrackedHarness(limits, submits) {
       const origCreate = device.createCommandEncoder;
       device.createCommandEncoder = function (desc) {
         const enc = origCreate.call(this, desc);
-        const rec = { label: desc && desc.label, hasTimestampWrites: false, computePasses: [], renderPasses: [] };
+        const rec: EncoderRecord = { label: desc && desc.label, hasTimestampWrites: false, computePasses: [], renderPasses: [] };
         const origC = enc.beginComputePass;
         enc.beginComputePass = function (pDesc) {
           const pass = origC.call(this, pDesc);
@@ -536,14 +547,14 @@ function makeTrackedHarness(limits, submits) {
         };
         const origF = enc.finish;
         enc.finish = function () {
-          const cmd = origF.call(this);
+          const cmd: TrackedCommandBuffer = origF.call(this);
           cmd._rec = rec;
           return cmd;
         };
         return enc;
       };
-      const origSubmit = device.queue.submit;
-      device.queue.submit = function (cmds) {
+      const origSubmit: { apply(queue: object, commands: ArrayLike<TrackedCommandBuffer[]>): void } = device.queue.submit;
+      device.queue.submit = function (cmds: TrackedCommandBuffer[]) {
         for (const c of cmds) if (c && c._rec) submits.push(c._rec);
         return origSubmit.apply(this, arguments);
       };
@@ -552,7 +563,7 @@ function makeTrackedHarness(limits, submits) {
 }
 
 test("B.3/B.4: coalesces translucent _crowdSkin records (eliminating 7*N buffer explosion), chunks by limits, and uses 2D dispatch", async () => {
-  const submits = [];
+  const submits: EncoderRecord[] = [];
   const harness = await makeTrackedHarness({
     maxStorageBufferBindingSize: 16384, // 16384 / 64 = 256 pose agents per chunk (4 workgroups > maxDim=2)
     maxBufferSize: 16384,
@@ -574,7 +585,7 @@ test("B.3/B.4: coalesces translucent _crowdSkin records (eliminating 7*N buffer 
     joints: new F32(12),
     weights: new F32([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]),
   };
-  const objects = [];
+  const objects: object[] = [];
   for (let i = 0; i < 300; i++) {
     const o = api.normalizeSceneObject({ id: "ghost-" + i, kind: "mesh", vertices, materialKind: "standard", color: "#ffffff", renderPass: "alpha", opacity: 0.5 }, i);
     Object.assign(o, {
@@ -604,7 +615,7 @@ test("B.3/B.4: coalesces translucent _crowdSkin records (eliminating 7*N buffer 
     await flushAsyncWork();
   }
 
-  const stats = harness.mount.__gosxScene3DWebGPUStats;
+  const stats = harness.mount.__gosxScene3DWebGPUStats!;
   assert.equal(stats.crowdBatches, 2, "300 translucent agents coalesce & chunk to 2 batches at 16 KiB binding limit");
   assert.equal(stats.crowdAgents, 300);
   const liveBufs = harness.fake.state.buffers.filter((b) => !b.destroyed && b.label?.startsWith("gosx.crowd."));
@@ -616,7 +627,7 @@ test("B.3/B.4: coalesces translucent _crowdSkin records (eliminating 7*N buffer 
 });
 
 test("B.3/B.2: gpuDriven + crowd active together perform one late pass split cleanly with unstamped compute passes on gosx-frame", async () => {
-  const submits = [];
+  const submits: EncoderRecord[] = [];
   const harness = await makeTrackedHarness(null, submits);
   const F32 = vm.runInContext("Float32Array", harness.env.context);
   const api = harness.env.context.__gosx_scene3d_api;
@@ -676,14 +687,14 @@ test("B.3/B.2: gpuDriven + crowd active together perform one late pass split cle
     await flushAsyncWork();
     await flushAsyncWork();
   }
-  const frameEnc = submits.find((s: any) => s.label === "gosx-frame");
+  const frameEnc = submits.find((s) => s.label === "gosx-frame");
   assert.ok(frameEnc);
-  const lateFrameComputePasses = frameEnc.computePasses.filter((p: any) => p.label === "gosx-crowd-hiz" || p.label === "gosx-crowd-cull" || p.label === "gosx-gpu-driven-hiz" || p.label === "gosx-gpu-driven-cull");
-  assert.ok(lateFrameComputePasses.every((p: any) => p.hasTimestampWrites === false), "every late Hi-Z/cull compute pass on gosx-frame is unstamped, got: " + JSON.stringify(lateFrameComputePasses));
-  assert.equal(submits.filter((s: any) => s.label === "gosx-crowd-hiz" || s.label === "gosx-gpu-driven-hiz").length, 0, "no standalone mid-frame Hi-Z encoder was submitted");
-  const hizPasses = harness.fake.state.computePasses.filter((p: any) => p.descriptor?.label === "gosx-gpu-driven-hiz" || p.descriptor?.label === "gosx-crowd-hiz");
+  const lateFrameComputePasses = frameEnc.computePasses.filter((p) => p.label === "gosx-crowd-hiz" || p.label === "gosx-crowd-cull" || p.label === "gosx-gpu-driven-hiz" || p.label === "gosx-gpu-driven-cull");
+  assert.ok(lateFrameComputePasses.every((p) => p.hasTimestampWrites === false), "every late Hi-Z/cull compute pass on gosx-frame is unstamped, got: " + JSON.stringify(lateFrameComputePasses));
+  assert.equal(submits.filter((s) => s.label === "gosx-crowd-hiz" || s.label === "gosx-gpu-driven-hiz").length, 0, "no standalone mid-frame Hi-Z encoder was submitted");
+  const hizPasses = harness.fake.state.computePasses.filter((p) => p.descriptor?.label === "gosx-gpu-driven-hiz" || p.descriptor?.label === "gosx-crowd-hiz");
   assert.equal(hizPasses.length, 1, "single Hi-Z pass built for the active occluding crowd host here");
-  const lateRenderPasses = harness.fake.state.renderPasses.filter((p: any) => p.descriptor?.label === "gosx-main-late");
+  const lateRenderPasses = harness.fake.state.renderPasses.filter((p) => p.descriptor?.label === "gosx-main-late");
   assert.equal(lateRenderPasses.length, 1, "only one late render pass (gosx-main-late) is opened");
   harness.renderer.dispose();
 });
@@ -697,16 +708,17 @@ test("B.5: elio-graph-compute guards host.inlineTiming so compute passes never s
   const g = ctx.window.__gosx_elio_graph;
   const module = ctx.window.__gosx_scene3d_elio_ocean;
   const fake = makeFakeGPUDevice({ timestampQuery: true });
-  const submitted = [];
+  type GraphCommandBuffer = FakeGPUCommandBuffer & { encoder?: FakeGPUCommandEncoder & { cPasses: FakeGPUComputePass[] } };
+  const submitted: GraphCommandBuffer[] = [];
   const origCreate = fake.device.createCommandEncoder.bind(fake.device);
   const origSubmit = fake.device.queue.submit.bind(fake.device.queue);
-  fake.device.queue.submit = (bufs) => { submitted.push(...bufs); origSubmit(bufs); };
+  fake.device.queue.submit = (bufs: GraphCommandBuffer[]) => { submitted.push(...bufs); origSubmit(bufs); };
   fake.device.createCommandEncoder = (desc) => {
     const enc = origCreate(desc);
     enc.label = desc && desc.label;
     enc.cPasses = [];
     const origCP = enc.beginComputePass.bind(enc);
-    enc.beginComputePass = (d) => { const p = origCP(d); enc.cPasses.push(p); return p; };
+    enc.beginComputePass = (d) => { const p = origCP(d); enc.cPasses!.push(p); return p; };
     const origF = enc.finish.bind(enc);
     enc.finish = () => { const cmd = origF(); cmd.encoder = enc; return cmd; };
     return enc;
@@ -716,7 +728,7 @@ test("B.5: elio-graph-compute guards host.inlineTiming so compute passes never s
     device: fake.device,
     validation,
     inlineTiming: true,
-    create(_d, _k, descriptor) {
+    create(_d: object, _k: string, descriptor: { label: string }) {
       const h = { label: descriptor.label };
       validation.set(h, { ready: true });
       return h;

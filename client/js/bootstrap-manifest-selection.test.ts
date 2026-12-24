@@ -6,18 +6,34 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createContext, runScript } = require("./runtime-test-harness.ts");
 
-const corpus = JSON.parse(fs.readFileSync(path.join(__dirname,
+type FakeDocument = import("./runtime-test-harness.ts").FakeDocument;
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type FakeNode = import("./runtime-test-harness.ts").FakeNode;
+type FakeChildNode = import("./runtime-test-harness.ts").FakeChildNode;
+// A node of the shared corpus. One with text is a text node and has nothing else.
+interface CorpusNode {
+  text?: string;
+  tag?: string;
+  key?: string;
+  attributes?: Record<string, string>;
+  children?: CorpusNode[];
+  srcdoc?: CorpusNode[];
+}
+interface CorpusSelection { candidate: string; manifest: object | null }
+interface CorpusFixture { name: string; document: CorpusNode[]; expected: CorpusSelection; childExpected: CorpusSelection[] }
+
+const corpus: CorpusFixture[] = JSON.parse(fs.readFileSync(path.join(__dirname,
   "../../perf/wire/testdata/manifest-selection.json"), "utf8"));
 // Execute the authored source itself, not a copy or an extracted function.
 const source = fs.readFileSync(path.join(__dirname,
   "bootstrap-src/10-runtime-scene-utils.ts"), "utf8") +
   "\nglobalThis.__corpusLoadManifest = loadManifest;";
 
-function corpusDocument(nodes, document) {
+function corpusDocument(nodes: CorpusNode[], document: FakeDocument) {
   const children = [];
-  function build(node) {
-    if (Object.hasOwn(node, "text")) return document.createTextNode(node.text);
-    const element = document.createElement(node.tag);
+  function build(node: CorpusNode): FakeChildNode {
+    if (Object.hasOwn(node, "text")) return document.createTextNode(node.text!);
+    const element = document.createElement(node.tag!);
     element.__corpusKey = node.key || "";
     for (const [key, value] of Object.entries(node.attributes || {})) {
       element.setAttribute(key, value);
@@ -25,7 +41,7 @@ function corpusDocument(nodes, document) {
     // Template content lives in a detached DocumentFragment. The harness's
     // default ID map is not a tree-order lookup and indexes detached nodes;
     // use an actual tree walk for these duplicate/template controls.
-    const parent = node.tag === "template"
+    const parent: { appendChild(child: FakeChildNode): unknown } = node.tag === "template"
       ? (element.content = document.createDocumentFragment()) : element;
     for (const child of node.children || []) parent.appendChild(build(child));
     return element;
@@ -36,7 +52,7 @@ function corpusDocument(nodes, document) {
     document.body.appendChild(element);
   }
   document.getElementById = (id) => {
-    function find(node) {
+    function find(node: FakeNode & { childNodes?: FakeChildNode[] }): FakeElement | null {
       if (node.nodeType === 1 && node.getAttribute("id") === id) return node;
       for (const child of node.childNodes || []) {
         const found = find(child);
@@ -49,7 +65,7 @@ function corpusDocument(nodes, document) {
   return children;
 }
 
-function assertSelection(nodes, expected) {
+function assertSelection(nodes: CorpusNode[], expected: CorpusSelection) {
   const env = createContext({});
   corpusDocument(nodes, env.document);
   runScript(source, env.context, "10-runtime-scene-utils.ts");
@@ -66,10 +82,10 @@ for (const fixture of corpus) {
   test("real loadManifest shared corpus: " + fixture.name, () => {
     assertSelection(fixture.document, fixture.expected);
     let child = 0;
-    function visit(nodes) {
+    function visit(nodes: CorpusNode[]) {
       for (const node of nodes) {
         if (Object.hasOwn(node, "srcdoc")) {
-          assertSelection(node.srcdoc, fixture.childExpected[child++]);
+          assertSelection(node.srcdoc!, fixture.childExpected[child++]);
         }
         visit(node.children || []);
       }

@@ -23,7 +23,7 @@ const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("t
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
 
-function readSrc(name: any) {
+function readSrc(name: string) {
   return fs.readFileSync(name.startsWith("../") ? path.join(__dirname, name) : path.join(srcDir, name), "utf8");
 }
 
@@ -39,14 +39,36 @@ const webgpuSource = readSceneRendererBackendSrc("webgpu");
 const backendMountSource = eraseTypeScriptAnnotations(readSrc("../runtime/scene3d/mount-webgl.ts"));
 const pipelineRecoverySource = readSrc("../runtime/scene3d/pipeline-recovery.ts");
 
+type VMContext = import("node:vm").Context;
+type PipelineTruth = "missing" | "pending" | "failed" | "ok";
+interface EffectTruth { kind: string; name: string; pipeline: PipelineTruth; dispatched: number }
+interface FrameTruth { backend: string; postChain: EffectTruth[]; meshSubmitted: number; uniformTime: number; [count: string]: unknown }
+interface RenderTruthAPI {
+  PIPELINE_MISSING: PipelineTruth; PIPELINE_PENDING: PipelineTruth; PIPELINE_FAILED: PipelineTruth; PIPELINE_OK: PipelineTruth;
+  enabled(): boolean;
+  chain(effects: { kind: string; name?: string }[]): EffectTruth[];
+  mark(chain: EffectTruth[], index: number, pipeline: PipelineTruth, dispatched: number): void;
+  chainCounts(chain: EffectTruth[]): Record<"authored" | "dispatched" | "dead" | "failed" | "pending", number>;
+  encodeChain(chain: EffectTruth[]): string;
+  publish(mount: { setAttribute(name: string, value: string): void }, truth: FrameTruth): void;
+  record(kind: string, detail: string): object;
+  events(): { at: number; kind: string; detail: string }[];
+  encodeEvents(): string;
+  latch(name: string, backend: string, settled: boolean): object;
+  staleLatches(liveBackend: string): number;
+  encodeLatches(liveBackend: string): string;
+  browserEngine(): string;
+  implementation(adapterInfo: { vendor?: string; architecture?: string; description?: string }): string;
+}
+
 // loadRenderTruth evaluates 15a in a throwaway VM with a minimal window and
 // returns the published API. No DOM library needed: the only DOM surface the
 // module touches is setAttribute, which the fake mount below implements.
-function loadRenderTruth(windowOverrides: any = {}) {
-  const windowStub: any = Object.assign({
+function loadRenderTruth(windowOverrides: { navigator?: { userAgent: string } } = {}): { api: RenderTruthAPI; windowStub: VMContext } {
+  const windowStub: VMContext = Object.assign({
     __gosx_scene3d_render_truth: true,
   }, windowOverrides);
-  const context: any = vm.createContext({
+  const context = vm.createContext({
     window: windowStub,
     navigator: windowOverrides.navigator || { userAgent: "test" },
     performance: { now: () => 1000 },
@@ -58,11 +80,11 @@ function loadRenderTruth(windowOverrides: any = {}) {
 }
 
 function fakeMount() {
-  const attrs = new Map();
+  const attrs = new Map<string, string>();
   return {
     attrs,
-    setAttribute(name: any, value: any) { attrs.set(name, String(value)); },
-    getAttribute(name: any) { return attrs.has(name) ? attrs.get(name) : null; },
+    setAttribute(name: string, value: string) { attrs.set(name, String(value)); },
+    getAttribute(name: string) { return attrs.has(name) ? attrs.get(name) : null; },
   };
 }
 
@@ -154,7 +176,7 @@ test("render truth: uniform-time-advancing flips once the clock moves", () => {
 });
 
 test("render truth: telemetry is OFF unless the diagnostics tier is enabled", () => {
-  const context = vm.createContext({
+  const context: VMContext = vm.createContext({
     window: {},
     navigator: { userAgent: "test" },
     performance: { now: () => 0 },
@@ -162,7 +184,7 @@ test("render truth: telemetry is OFF unless the diagnostics tier is enabled", ()
     WeakMap,
   });
   vm.runInContext(sharedSource, context);
-  const api = context.window.__gosx_scene3d_render_truth_api;
+  const api: RenderTruthAPI = context.window.__gosx_scene3d_render_truth_api;
   assert.equal(api.enabled(), false, "production must not pay for render truth");
   context.window.__gosx_telemetry_config = { scene3dDiagnostics: true };
   assert.equal(api.enabled(), true);
@@ -309,13 +331,13 @@ test("scene status binding exposes the rolling frame percentile in milliseconds"
     hidden: true,
     textContent: "measuring…",
     attrs: new Map([["data-gosx-scene3d-status", "frame-p95"]]),
-    getAttribute(name) { return this.attrs.get(name) || null; },
-    setAttribute(name, value) { this.attrs.set(name, String(value)); },
+    getAttribute(name: string) { return this.attrs.get(name) || null; },
+    setAttribute(name: string, value: string) { this.attrs.set(name, String(value)); },
   };
   const scope = {
     parentNode: null,
-    hasAttribute(name) { return name === "data-gosx-scene3d-status-scope"; },
-    querySelectorAll(selector) {
+    hasAttribute(name: string) { return name === "data-gosx-scene3d-status-scope"; },
+    querySelectorAll(selector: string) {
       assert.equal(selector, "[data-gosx-scene3d-status]");
       return [output];
     },
@@ -323,13 +345,13 @@ test("scene status binding exposes the rolling frame percentile in milliseconds"
   const mount = {
     parentNode: scope,
     hasAttribute() { return false; },
-    getAttribute(name) { return name === "data-gosx-scene3d-quality-p95-ms" ? "12.34" : null; },
+    getAttribute(name: string) { return name === "data-gosx-scene3d-quality-p95-ms" ? "12.34" : null; },
   };
   const context = {
     Number,
     mount,
-    sceneStatusBindingLabel(value) { return String(value); },
-    setAttrValue(element, name, value) { element.setAttribute(name, value); },
+    sceneStatusBindingLabel(value: unknown) { return String(value); },
+    setAttrValue(element: typeof output, name: string, value: string) { element.setAttribute(name, value); },
   };
   vm.runInNewContext(`${backendMountSource.slice(start, end)}\nsceneSyncStatusBindings(mount);`, context);
   assert.equal(output.textContent, "12.3 ms");
@@ -345,12 +367,12 @@ test("scene status binding reports that frame-p95 is measuring without a sample"
     hidden: true,
     textContent: "",
     attrs: new Map([["data-gosx-scene3d-status", "frame-p95"]]),
-    getAttribute(name) { return this.attrs.get(name) || null; },
-    setAttribute(name, value) { this.attrs.set(name, String(value)); },
+    getAttribute(name: string) { return this.attrs.get(name) || null; },
+    setAttribute(name: string, value: string) { this.attrs.set(name, String(value)); },
   };
   const scope = {
     parentNode: null,
-    hasAttribute(name) { return name === "data-gosx-scene3d-status-scope"; },
+    hasAttribute(name: string) { return name === "data-gosx-scene3d-status-scope"; },
     querySelectorAll() { return [output]; },
   };
   const mount = {
@@ -361,8 +383,8 @@ test("scene status binding reports that frame-p95 is measuring without a sample"
   const context = {
     Number,
     mount,
-    sceneStatusBindingLabel(value) { return String(value); },
-    setAttrValue(element, name, value) { element.setAttribute(name, value); },
+    sceneStatusBindingLabel(value: unknown) { return String(value); },
+    setAttrValue(element: typeof output, name: string, value: string) { element.setAttribute(name, value); },
   };
   vm.runInNewContext(`${backendMountSource.slice(start, end)}\nsceneSyncStatusBindings(mount);`, context);
   assert.equal(output.textContent, "measuring…");

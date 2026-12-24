@@ -15,17 +15,33 @@ const relaySource = [
   transpileRuntimeSource("../runtime/host/relay.ts"),
 ].join("\n");
 
+interface PeerWindow {
+  sent: Array<{ msg: { type: string; name: string; valueJSON: string; origin: string }; targetOrigin: string }>;
+  postMessage(msg: PeerWindow["sent"][number]["msg"], targetOrigin: string): void;
+  _origin: string;
+}
+interface RelayMessage {
+  data: { type: string; name: string; valueJSON: string; origin?: string };
+  origin: string;
+  source?: PeerWindow;
+}
+// The relay source adds its __gosx_relay_* functions to the window, so a window has open members.
+type RelayWindow = import("node:vm").Context & {
+  __gosx: { relay?: { configs: unknown[] } };
+  __gosx_relay_dispatch_inbound?: (name: string, valueJSON: string, origin: string) => void;
+};
+
 // makeRelayContext sets up a minimal browser-like sandbox: window, console,
 // a message-listener registry, and an origin. Returns the sandbox plus a
 // helper to dispatch incoming postMessage events. Peer windows are simple
 // objects with their own postMessage spy.
-function makeRelayContext(opts) {
+function makeRelayContext(opts: { origin?: string }) {
   opts = opts || {};
-  const messageListeners = [];
-  const window = {
+  const messageListeners: Array<(event: RelayMessage) => void> = [];
+  const window: RelayWindow = {
     location: { origin: opts.origin || "https://storefront.example" },
     __gosx: {},
-    addEventListener: function(type, fn) {
+    addEventListener: function(type: string, fn: (event: RelayMessage) => void) {
       if (type === "message") {
         messageListeners.push(fn);
       }
@@ -44,14 +60,14 @@ function makeRelayContext(opts) {
   vm.createContext(ctx);
   vm.runInContext(relaySource, ctx);
 
-  function dispatchMessage(event) {
+  function dispatchMessage(event: RelayMessage) {
     for (const fn of messageListeners) {
       fn(event);
     }
   }
 
-  function makePeerWindow(origin) {
-    const peer = {
+  function makePeerWindow(origin: string) {
+    const peer: PeerWindow = {
       sent: [],
       postMessage: function(msg, targetOrigin) {
         peer.sent.push({ msg: msg, targetOrigin: targetOrigin });
@@ -119,7 +135,7 @@ test("send skips a peer registered for a conflicting origin", () => {
 test("inbound message dispatches to __gosx_relay_dispatch_inbound", () => {
   const env = makeRelayContext({});
   const peer = env.makePeerWindow("https://editor.example");
-  const dispatched = [];
+  const dispatched: Array<{ name: string; valueJSON: string; origin: string }> = [];
   env.window.__gosx_relay_dispatch_inbound = function(name, valueJSON, origin) {
     dispatched.push({ name: name, valueJSON: valueJSON, origin: origin });
   };
@@ -253,7 +269,7 @@ test("inbound messages buffer pre-bridge and flush on demand", () => {
     source: peer,
   });
 
-  const dispatched = [];
+  const dispatched: Array<{ name: string; valueJSON: string }> = [];
   env.window.__gosx_relay_dispatch_inbound = function(name, valueJSON, origin) {
     dispatched.push({ name: name, valueJSON: valueJSON });
   };
@@ -275,13 +291,13 @@ test("configure is idempotent for repeated entries", () => {
   env.window.__gosx_relay_configure([
     { prefix: "$preview.", allowedOrigin: "https://editor.example" },
   ]);
-  assert.equal(env.window.__gosx.relay.configs.length, 1);
+  assert.equal(env.window.__gosx.relay!.configs.length, 1);
 });
 
 test("configure rejects a missing allowed origin", () => {
   const env = makeRelayContext({});
   env.window.__gosx_relay_configure([{ prefix: "$preview." }]);
-  assert.equal(env.window.__gosx.relay.configs.length, 0);
+  assert.equal(env.window.__gosx.relay!.configs.length, 0);
 });
 
 test("inbound message from an unregistered frame source is dropped", () => {

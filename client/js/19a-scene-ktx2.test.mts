@@ -28,25 +28,60 @@ const srcDir = path.join(__dirname, "bootstrap-src");
 const fixtureDir = path.join(__dirname, "..", "..", "assetpipe", "ktx2", "testdata");
 const ktx2Source = fs.readFileSync(path.join(srcDir, "19a-scene-ktx2.ts"), "utf8");
 
-function loadKTX2() {
+interface KTX2Error extends Error { code: string; }
+interface KTX2Format {
+  webgpuFormat: string | null;
+  webglInternalFormat: number;
+  webglFormat: number;
+  webglType: number;
+  blockWidth: number;
+  blockHeight: number;
+  bytesPerBlock: number;
+  compressed: boolean;
+}
+interface KTX2Level { bytes: Uint8Array<ArrayBuffer>; width: number; height: number; }
+interface KTX2Image {
+  vkFormat: number;
+  width: number; height: number; depth: number;
+  faces: number;
+  layers: number;
+  levelCount: number;
+  supercompressionScheme: number;
+  levels: KTX2Level[];
+  keyValues: Record<string, string>;
+}
+interface DecodedKTX2Image extends KTX2Image {
+  layout: KTX2Format;
+  levels: Array<KTX2Level & { blockColumns: number; blockRows: number }>;
+}
+interface KTX2API {
+  parse(bytes: Uint8Array): KTX2Image;
+  decode(bytes: Uint8Array): Promise<DecodedKTX2Image>;
+  formatInfo(vkFormat: number): KTX2Format;
+  uploadPathReady(): boolean;
+  uploadWebGPU(device: object, image: KTX2Image, options?: { label: string }): { descriptor: GPUTextureDescriptor };
+  uploadWebGL2(gl: object, image: KTX2Image): void;
+}
+
+function loadKTX2(): { api: KTX2API; window: { __gosx_scene3d_ktx2_texture_loader?: () => void } } {
   const window = {};
   const factory = new Function("window", ktx2Source + "\nreturn window.__gosx_scene3d_ktx2;");
   return { api: factory(window), window };
 }
 
-function readFixture(name) {
+function readFixture(name: string) {
   const buffer = fs.readFileSync(path.join(fixtureDir, name));
   return new Uint8Array(buffer);
 }
 
-let u8GoFixtures;
-function readU8GoFixture(name) {
+let u8GoFixtures: Record<string, string> | undefined;
+function readU8GoFixture(name: string) {
   if (!u8GoFixtures) {
     u8GoFixtures = JSON.parse(execFileSync(process.env.GOSX_GO || "go",
       ["run", "./client/js/testdata/ktx2-u8-go-writer-fixture"],
       { cwd: path.join(__dirname, "..", ".."), encoding: "utf8" }));
   }
-  return new Uint8Array(Buffer.from(u8GoFixtures[name], "base64"));
+  return new Uint8Array(Buffer.from(u8GoFixtures![name], "base64"));
 }
 
 // Every reference container, with the VkFormat, the WebGPU name and the WebGL2
@@ -180,7 +215,7 @@ test("portable assetpipe formats have byte-exact WebGL upload layouts", () => {
     [29, null, 0x8C41, 0x1907, 3],
     [37, "rgba8unorm", 0x8058, 0x1908, 4],
     [43, "rgba8unorm-srgb", 0x8C43, 0x1908, 4],
-  ]) {
+  ] as const) {
     const info = api.formatInfo(vkFormat);
     assert.equal(info.webgpuFormat, gpu);
     assert.equal(info.webglInternalFormat, internal);
@@ -195,7 +230,7 @@ test("portable assetpipe formats have byte-exact WebGL upload layouts", () => {
   const etc2 = api.formatInfo(151);
   assert.equal(etc2.webgpuFormat, "etc2-rgba8unorm");
   assert.equal(etc2.compressed, true);
-  assert.throws(() => api.formatInfo(999), (error) => error.code === "format", "unknown VkFormat is rejected");
+  assert.throws(() => api.formatInfo(999), (error: KTX2Error) => error.code === "format", "unknown VkFormat is rejected");
 });
 
 // --- decoding ----------------------------------------------------------------
@@ -217,7 +252,7 @@ test("decode fills the block geometry of every reference container", async () =>
 // The BC bytes come from a Khronos file. The framing follows the layout the
 // scheme 0 tests already pinned: a 12-byte identifier, a 68-byte header, then a
 // 24-byte entry per level.
-function buildZlibContainer(vkFormat, width, height, levelPayloads) {
+function buildZlibContainer(vkFormat: number, width: number, height: number, levelPayloads: Uint8Array[]) {
   const identifier = [0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A];
   const packed = levelPayloads.map((bytes) => new Uint8Array(zlib.deflateSync(Buffer.from(bytes))));
   const indexBytes = levelPayloads.length * 24;
@@ -250,7 +285,7 @@ function buildZlibContainer(vkFormat, width, height, levelPayloads) {
   return out;
 }
 
-function buildIBLContainer(vkFormat, width, height, faces, levelPayloads, keyValues) {
+function buildIBLContainer(vkFormat: number, width: number, height: number, faces: number, levelPayloads: Uint8Array[], keyValues: Record<string, string>) {
   const identifier = [0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A];
   const encoder = new TextEncoder();
   const kvEntries = Object.entries(keyValues || {}).map(([key, value]) => {
@@ -379,7 +414,7 @@ test("Zstandard supercompression is refused by name", async () => {
   const raw = readFixture("bc7.ktx2");
   const corrupt = raw.slice();
   new DataView(corrupt.buffer).setUint32(44, 2, true); // scheme 2 is Zstandard
-  await assert.rejects(() => api.decode(corrupt), (error) => {
+  await assert.rejects(() => api.decode(corrupt), (error: KTX2Error) => {
     assert.equal(error.code, "scheme-zstd");
     assert.match(error.message, /Zstandard/);
     return true;
@@ -390,7 +425,7 @@ test("BasisLZ supercompression is refused by name", async () => {
   const { api } = loadKTX2();
   const corrupt = readFixture("bc7.ktx2").slice();
   new DataView(corrupt.buffer).setUint32(44, 1, true);
-  await assert.rejects(() => api.decode(corrupt), (error) => error.code === "scheme-basislz");
+  await assert.rejects(() => api.decode(corrupt), (error: KTX2Error) => error.code === "scheme-basislz");
 });
 
 test("a level offset outside the file is refused", () => {
@@ -398,7 +433,7 @@ test("a level offset outside the file is refused", () => {
   const corrupt = readFixture("bc7.ktx2").slice();
   // Push level 0 one byte past the end of the file.
   new DataView(corrupt.buffer).setBigUint64(80, BigInt(corrupt.byteLength), true);
-  assert.throws(() => api.parse(corrupt), (error) => error.code === "level-range");
+  assert.throws(() => api.parse(corrupt), (error: KTX2Error) => error.code === "level-range");
 });
 
 test("a level offset inside the header is refused", () => {
@@ -406,7 +441,7 @@ test("a level offset inside the header is refused", () => {
   const corrupt = readFixture("bc7.ktx2").slice();
   // A level may not start inside the header or the level index.
   new DataView(corrupt.buffer).setBigUint64(80, 64n, true);
-  assert.throws(() => api.parse(corrupt), (error) => error.code === "level-range");
+  assert.throws(() => api.parse(corrupt), (error: KTX2Error) => error.code === "level-range");
 });
 
 test("a level whose bytes disagree with the block arithmetic is refused", async () => {
@@ -416,7 +451,7 @@ test("a level whose bytes disagree with the block arithmetic is refused", async 
   const view = new DataView(corrupt.buffer);
   view.setUint32(20, 16, true);
   view.setUint32(24, 16, true);
-  await assert.rejects(() => api.decode(corrupt), (error) => {
+  await assert.rejects(() => api.decode(corrupt), (error: KTX2Error) => {
     assert.equal(error.code, "level-size");
     return true;
   });
@@ -426,15 +461,22 @@ test("a file that is not KTX2 is refused", () => {
   const { api } = loadKTX2();
   const corrupt = readFixture("bc7.ktx2").slice();
   corrupt[1] = 0x00;
-  assert.throws(() => api.parse(corrupt), (error) => error.code === "identifier");
-  assert.throws(() => api.parse(new Uint8Array(16)), (error) => error.code === "truncated");
+  assert.throws(() => api.parse(corrupt), (error: KTX2Error) => error.code === "identifier");
+  assert.throws(() => api.parse(new Uint8Array(16)), (error: KTX2Error) => error.code === "truncated");
 });
 
 // --- uploading ---------------------------------------------------------------
 
+interface TextureWrite { destination: GPUTexelCopyTextureInfo; byteLength: number; layout: GPUTexelCopyBufferLayout; size: GPUExtent3D; }
+interface RecordingDevice {
+  calls: { createTexture: GPUTextureDescriptor[]; writeTexture: TextureWrite[] };
+  features?: Set<string>;
+  createTexture(descriptor: GPUTextureDescriptor): { descriptor: GPUTextureDescriptor };
+  queue: { writeTexture(destination: GPUTexelCopyTextureInfo, data: Uint8Array, layout: GPUTexelCopyBufferLayout, size: GPUExtent3D): void };
+}
 // recordingDevice captures every WebGPU call the uploader makes.
-function recordingDevice() {
-  const calls = { createTexture: [], writeTexture: [] };
+function recordingDevice(): RecordingDevice {
+  const calls: RecordingDevice["calls"] = { createTexture: [], writeTexture: [] };
   return {
     calls,
     createTexture(descriptor) {
@@ -512,13 +554,27 @@ test("the WebGPU uploader preserves every IBL cube face and mip", async () => {
 test("the WebGPU uploader refuses an image that was never decoded", () => {
   const { api } = loadKTX2();
   const parsed = api.parse(readFixture("bc7.ktx2"));
-  assert.throws(() => api.uploadWebGPU(recordingDevice(), parsed), (error) => error.code === "undecoded");
+  assert.throws(() => api.uploadWebGPU(recordingDevice(), parsed), (error: KTX2Error) => error.code === "undecoded");
 });
 
+type TexelData = Uint8Array<ArrayBuffer> | Uint16Array<ArrayBuffer>;
+interface CompressedUpload {
+  level: GLint; internalFormat: GLenum; width: GLsizei; height: GLsizei; border: GLint;
+  byteLength: number;
+  view: string;
+  data: TexelData;
+}
+interface PixelUpload extends CompressedUpload { target: GLenum; format: GLenum; type: GLenum; }
+interface GLCalls {
+  compressedTexImage2D: CompressedUpload[];
+  texImage2D: PixelUpload[];
+  extensions: string[];
+  pixelStorei: Array<[name: GLenum, value: GLint]>;
+}
 // recordingGL captures every WebGL2 call and grants the named extensions.
-function recordingGL(extensions) {
+function recordingGL(extensions: string[]) {
   const granted = new Set(extensions);
-  const calls = { compressedTexImage2D: [], texImage2D: [], extensions: [], pixelStorei: [] };
+  const calls: GLCalls = { compressedTexImage2D: [], texImage2D: [], extensions: [], pixelStorei: [] };
   let unpackAlignment = 4;
   return {
     calls,
@@ -531,22 +587,22 @@ function recordingGL(extensions) {
     TEXTURE_WRAP_R: 0x8072,
     CLAMP_TO_EDGE: 0x812F,
     UNPACK_ALIGNMENT: 0x0CF5,
-    getParameter(name) { return name === 0x0CF5 ? unpackAlignment : null; },
-    pixelStorei(name, value) { calls.pixelStorei.push([name, value]); if (name === 0x0CF5) unpackAlignment = value; },
-    getExtension(name) {
+    getParameter(name: GLenum) { return name === 0x0CF5 ? unpackAlignment : null; },
+    pixelStorei(name: GLenum, value: GLint) { calls.pixelStorei.push([name, value]); if (name === 0x0CF5) unpackAlignment = value; },
+    getExtension(name: string) {
       calls.extensions.push(name);
       return granted.has(name) ? {} : null;
     },
     createTexture: () => ({}),
     bindTexture: () => {},
     texParameteri: () => {},
-    compressedTexImage2D(target, level, internalFormat, width, height, border, data) {
+    compressedTexImage2D(target: GLenum, level: GLint, internalFormat: GLenum, width: GLsizei, height: GLsizei, border: GLint, data: TexelData) {
       calls.compressedTexImage2D.push({
         level, internalFormat, width, height, border,
         byteLength: data.byteLength, view: data.constructor.name, data,
       });
     },
-    texImage2D(target, level, internalFormat, width, height, border, format, type, data) {
+    texImage2D(target: GLenum, level: GLint, internalFormat: GLenum, width: GLsizei, height: GLsizei, border: GLint, format: GLenum, type: GLenum, data: TexelData) {
       calls.texImage2D.push({
         target, level, internalFormat, width, height, border, format, type,
         byteLength: data.byteLength, view: data.constructor.name, data,
@@ -570,7 +626,7 @@ test("portable RGB8 normal mips upload as byte pixels with restored WebGL alignm
   assert.deepEqual(Array.from(gl.calls.texImage2D[1].data), Array.from(final));
   assert.deepEqual(gl.calls.pixelStorei, [[gl.UNPACK_ALIGNMENT, 1], [gl.UNPACK_ALIGNMENT, 4]]);
   assert.equal(gl.calls.compressedTexImage2D.length, 0);
-  assert.throws(() => api.uploadWebGPU(recordingDevice(), image), error => error.code === "format");
+  assert.throws(() => api.uploadWebGPU(recordingDevice(), image), (error: KTX2Error) => error.code === "format");
 });
 
 test("portable RGBA8 sRGB alpha reaches WebGPU and WebGL without conversion", async () => {
@@ -615,7 +671,7 @@ test("the WebGL2 uploader refuses a context without the matching extension", asy
   const { api } = loadKTX2();
   const image = await api.decode(readFixture("bc7.ktx2"));
   const gl = recordingGL(["WEBGL_compressed_texture_s3tc"]);
-  assert.throws(() => api.uploadWebGL2(gl, image), (error) => {
+  assert.throws(() => api.uploadWebGL2(gl, image), (error: KTX2Error) => {
     assert.equal(error.code, "extension");
     assert.match(error.message, /EXT_texture_compression_bptc/);
     return true;
@@ -740,7 +796,7 @@ test("odd-length half-float payloads fail with a named error instead of truncati
   ));
   image.levels[0].bytes = new Uint8Array(image.levels[0].bytes.buffer, 0, 3);
   const gl = recordingGL(["OES_texture_float_linear"]);
-  assert.throws(() => api.uploadWebGL2(gl, image), (error) => {
+  assert.throws(() => api.uploadWebGL2(gl, image), (error: KTX2Error) => {
     assert.equal(error.code, "half-float-size");
     assert.match(error.message, /even byte length/);
     return true;
@@ -802,7 +858,7 @@ test("half-float IBL textures upload on WebGL2 without OES_texture_float_linear"
     const gl = recordingGL([]);
     api.uploadWebGL2(gl, image);
     assert.equal(gl.calls.texImage2D.length, 1, `vkFormat ${vkFormat}: one upload`);
-    const upload = gl.calls.texImage2D[0] as unknown as { internalFormat: number; format: number; type: number; data: Uint8Array | Uint16Array; view: string; byteLength: number };
+    const upload = gl.calls.texImage2D[0];
     assert.equal(upload.internalFormat, internalFormat, `vkFormat ${vkFormat}: internal format`);
     assert.equal(upload.format, externalFormat, `vkFormat ${vkFormat}: external format`);
     assert.equal(upload.type, 0x140B, `vkFormat ${vkFormat}: HALF_FLOAT type`);
@@ -816,7 +872,7 @@ test("half-float IBL textures upload on WebGL2 without OES_texture_float_linear"
 test("the upload path stays closed until a renderer registers a loader", () => {
   const { api, window } = loadKTX2();
   assert.equal(api.uploadPathReady(), false, "no renderer has registered a KTX2 texture loader");
-  (window as unknown as { __gosx_scene3d_ktx2_texture_loader: () => void }).__gosx_scene3d_ktx2_texture_loader = () => {};
+  window.__gosx_scene3d_ktx2_texture_loader = () => {};
   assert.equal(api.uploadPathReady(), true);
 });
 
@@ -830,7 +886,7 @@ test("a scheme 3 level that inflates past its block size is refused without buff
   // the incremental reader must cancel rather than buffer the output.
   const payload = new Uint8Array(4096);
   const container = buildZlibContainer(37, 1, 1, [payload]);
-  await assert.rejects(() => api.decode(container), (error: { code: string; message: string }) => {
+  await assert.rejects(() => api.decode(container), (error: KTX2Error) => {
     assert.equal(error.code, "level-size");
     assert.match(error.message, /declares 4096 uncompressed bytes, want 4/);
     return true;
@@ -839,7 +895,7 @@ test("a scheme 3 level that inflates past its block size is refused without buff
   // stream over-produces: the incremental reader cancels past the cap.
   const lying = buildZlibContainer(37, 1, 1, [payload]);
   new DataView(lying.buffer, lying.byteOffset, lying.byteLength).setBigUint64(80 + 16, 4n, true);
-  await assert.rejects(() => api.decode(lying), (error: { code: string; message: string }) => {
+  await assert.rejects(() => api.decode(lying), (error: KTX2Error) => {
     assert.equal(error.code, "inflate");
     assert.match(error.message, /inflated past 4 bytes/);
     return true;
@@ -860,7 +916,7 @@ test("volume textures are refused by both uploaders before any GPU call", async 
   const image = await api.decode(buildVolumeContainer());
   assert.equal(image.depth, 2);
   const device = recordingDevice();
-  assert.throws(() => api.uploadWebGPU(device, image), (error: { code: string; message: string }) => {
+  assert.throws(() => api.uploadWebGPU(device, image), (error: KTX2Error) => {
     assert.equal(error.code, "shape");
     assert.match(error.message, /depth 2/);
     return true;
@@ -868,7 +924,7 @@ test("volume textures are refused by both uploaders before any GPU call", async 
   assert.equal(device.calls.createTexture.length, 0, "WebGPU must not create a texture for a volume image");
   assert.equal(device.calls.writeTexture.length, 0);
   const gl = recordingGL([]);
-  assert.throws(() => api.uploadWebGL2(gl, image), (error: { code: string; message: string }) => {
+  assert.throws(() => api.uploadWebGL2(gl, image), (error: KTX2Error) => {
     assert.equal(error.code, "shape");
     assert.match(error.message, /depth 2/);
     return true;
@@ -884,8 +940,8 @@ test("a compressed WebGPU texture with unaligned base size is refused without th
   // BC compression.
   const image = await api.decode(buildZlibContainer(145, 6, 4, [new Uint8Array(2 * 16)]));
   const device = recordingDevice();
-  (device as unknown as { features: Set<string> }).features = new Set(["texture-compression-bc"]);
-  assert.throws(() => api.uploadWebGPU(device, image), (error: { code: string; message: string }) => {
+  device.features = new Set(["texture-compression-bc"]);
+  assert.throws(() => api.uploadWebGPU(device, image), (error: KTX2Error) => {
     assert.equal(error.code, "unaligned");
     assert.match(error.message, /6x4/);
     return true;

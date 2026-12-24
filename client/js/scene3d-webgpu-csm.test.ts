@@ -12,7 +12,21 @@ const ts = require("../runtime/node_modules/typescript");
 const { createBoardWebGPUHarness, shadowUniformState } = require("./runtime-test-harness.ts");
 const { checkGPUBindings } = require("./webgpu-binding-check.mts");
 
-function extract(file, name) {
+type BoardWebGPUHarness = import("./runtime-test-harness.ts").BoardWebGPUHarness;
+type SceneAPI = import("./runtime-test-harness.ts").SceneFrameAPI;
+type VMContext = import("node:vm").Context;
+interface ShadowSlot { cascades: { splitFar: number; lightMatrix: Float32Array; biasScale: number }[] }
+interface ShadowMath {
+  sceneWebGPUShadowCascadeSplits(near: number, far: number, count: number, lambda: number): number[];
+  sceneWebGPUShadowCascadeCount(light: object, camera: object): number;
+  wgpuEnsureShadowSlot(device: object, slot: ShadowSlot | null, size: number, layers: number, retire: () => void): ShadowSlot;
+  wgpuFitShadowSlot(slot: ShadowSlot, light: object, lightMatrix: Float32Array, view: object): ShadowSlot;
+  // The changed span of the uniforms, in floats; null when nothing changed.
+  wgpuPackShadowUniforms(floats: Float32Array, ints: Int32Array, slots: (ShadowSlot | null)[], lightIndexes: number[], lights: object[]): number[] | null;
+  WGSL_SHADOW_UNIFORMS_STRUCT: string; WGSL_SHADOW_CASCADE_FNS: string; SCENE_WEBGPU_SHADOW_UNIFORM_BYTES: number;
+}
+
+function extract(file: string, name: string) {
   const source = fs.readFileSync(path.join(__dirname, file), "utf8");
   const start = source.indexOf("function " + name + "(");
   assert.ok(start >= 0, name + " missing from " + file);
@@ -20,9 +34,9 @@ function extract(file, name) {
   return stripTypeScriptTypes(source.slice(start, end), { mode: "strip" });
 }
 
-function loadCSM() {
+function loadCSM(): ShadowMath {
   const source = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "webgpu-shadows.ts"), "utf8");
-  const context = { GPUTextureUsage: { RENDER_ATTACHMENT: 0x10, TEXTURE_BINDING: 0x4 }, Float32Array, Int32Array, Math };
+  const context: VMContext = { GPUTextureUsage: { RENDER_ATTACHMENT: 0x10, TEXTURE_BINDING: 0x4 }, Float32Array, Int32Array, Math };
   vm.createContext(context);
   vm.runInContext([
     "function sceneNumber(v, f) { const n = Number(v); return Number.isFinite(n) ? n : f; }",
@@ -38,7 +52,7 @@ function loadCSM() {
 
 const csm = loadCSM();
 
-function lookAt(eye, target) {
+function lookAt(eye: number[], target: number[]) {
   let fx = target[0] - eye[0], fy = target[1] - eye[1], fz = target[2] - eye[2];
   const fl = Math.hypot(fx, fy, fz); fx /= fl; fy /= fl; fz /= fl;
   let rx = fy * 0 - fz * 1, ry = fz * 0 - fx * 0, rz = fx * 1 - fy * 0;
@@ -50,8 +64,8 @@ function lookAt(eye, target) {
   ]);
 }
 
-function fakeSlot(size, layers) {
-  const device = { createTexture(desc) { return { desc, createView(v) { return { view: v || {} }; } }; } };
+function fakeSlot(size: number, layers: number) {
+  const device = { createTexture(desc: GPUTextureDescriptor) { return { desc, createView(v?: GPUTextureViewDescriptor) { return { view: v || {} }; } }; } };
   return csm.wgpuEnsureShadowSlot(device, null, size, layers, () => {});
 }
 
@@ -60,11 +74,11 @@ const bounds = { minX: -60, maxX: 60, minY: -2, maxY: 30, minZ: -60, maxZ: 60 };
 const camera = { fov: 60, near: 0.1, far: 120 };
 const raw = new Float32Array([0.02, 0, 0, 0, 0, 0.02, 0, 0, 0, 0, -0.01, 0, 0, 0, -1, 1]);
 
-function fit(eye, target, slot = fakeSlot(2048, 4)) {
+function fit(eye: number[], target: number[], slot = fakeSlot(2048, 4)) {
   return csm.wgpuFitShadowSlot(slot, light, raw, { view: lookAt(eye, target), camera, aspect: 16 / 9, bounds });
 }
 
-function project(m, p) {
+function project(m: Float32Array, p: number[]) {
   const x = m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12];
   const y = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13];
   const z = m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14];
@@ -176,14 +190,14 @@ test("shadow uniforms report only the span that changed since the last upload", 
   const f = new Float32Array(csm.SCENE_WEBGPU_SHADOW_UNIFORM_BYTES / 4), i32 = new Int32Array(f.buffer);
   // The GPU buffer starts zeroed, so an unshadowed first frame uploads only
   // the two -1 light indices.
-  assert.deepEqual(Array.from(csm.wgpuPackShadowUniforms(f, i32, [null, null], [-1, -1], [])), [200, 202]);
+  assert.deepEqual(Array.from(csm.wgpuPackShadowUniforms(f, i32, [null, null], [-1, -1], [])!), [200, 202]);
   assert.equal(csm.wgpuPackShadowUniforms(f, i32, [null, null], [-1, -1], []), null, "an unchanged frame uploads nothing");
   const lights = [{}, {}, { ...light, shadowSoftness: 0.25 }];
   const slot = fit([0, 6, 20], [0, 2, 0]);
-  const first = Array.from(csm.wgpuPackShadowUniforms(f, i32, [slot, null], [2, -1], lights));
+  const first = Array.from(csm.wgpuPackShadowUniforms(f, i32, [slot, null], [2, -1], lights)!);
   assert.deepEqual([first[0], first[1]], [0, 201], "a new shadow uploads slot 0 and its light index");
   slot.cascades[1].lightMatrix[3] += 1;
-  assert.deepEqual(Array.from(csm.wgpuPackShadowUniforms(f, i32, [slot, null], [2, -1], lights)), [19, 20], "one moved matrix element uploads one float");
+  assert.deepEqual(Array.from(csm.wgpuPackShadowUniforms(f, i32, [slot, null], [2, -1], lights)!), [19, 20], "one moved matrix element uploads one float");
   assert.equal(f[100 + 69], 0, "an empty slot keeps zero parameters");
 });
 
@@ -194,7 +208,7 @@ test("the cascade WGSL declares the documented struct and samples array layers",
   assert.doesNotMatch(csm.WGSL_SHADOW_CASCADE_FNS, /select\([^;]*shadowCascadeTaps/, "the next cascade is sampled only inside its blend band");
 });
 
-function cascadeBundle(api, lights, extra = {}) {
+function cascadeBundle(api: SceneAPI, lights: object[], extra = {}) {
   const state = api.createSceneState({
     scene: {
       materials: [{ id: "m", color: "#ffffff", roughness: 1 }],
@@ -224,7 +238,7 @@ async function cascadeHarness() {
   } });
 }
 
-function cascadePasses(h, start) {
+function cascadePasses(h: BoardWebGPUHarness, start: number) {
   return h.fake.state.renderPasses.slice(start).filter((pass) => {
     const view = pass.descriptor && pass.descriptor.depthStencilAttachment && pass.descriptor.depthStencilAttachment.view;
     return pass.descriptor.colorAttachments.length === 0 && view && view.texture && view.texture.desc.label === "gosx-shadow-cascades";
@@ -240,12 +254,12 @@ test("a four-cascade sun renders one array layer per cascade and samples the arr
     const start = h.fake.state.renderPasses.length;
     h.renderer.render(cascadeBundle(api, [sun]), { width: 64, height: 64 }, { nowMS: 0, active: true });
     const passes = cascadePasses(h, start);
-    assert.deepEqual(passes.map((pass) => pass.descriptor.depthStencilAttachment.view.desc.baseArrayLayer), [0, 1, 2, 3]);
+    assert.deepEqual(passes.map((pass) => pass.descriptor.depthStencilAttachment!.view.desc!.baseArrayLayer), [0, 1, 2, 3]);
     // Each cascade writes its light matrix into its own arena slot, so no
     // cascade overwrites another's matrix before the frame is submitted.
-    const offsets = passes.map((pass) => pass.bindGroups[0].dynamicOffsets[0]);
+    const offsets = passes.map((pass) => pass.bindGroups[0].dynamicOffsets![0]);
     assert.equal(new Set(offsets).size, 4, `distinct arena offsets: ${offsets}`);
-    const texture = h.fake.state.textures.find((t) => t.desc && t.desc.label === "gosx-shadow-cascades");
+    const texture = h.fake.state.textures.find((t) => t.desc && t.desc.label === "gosx-shadow-cascades")!;
     assert.deepEqual(Array.from(texture.desc.size), [512, 512, 4]);
     const { f, i32 } = shadowUniformState(h.fake);
     assert.deepEqual([f[68], i32[200], i32[201]], [4, 0, -1]);
@@ -255,7 +269,7 @@ test("a four-cascade sun renders one array layer per cascade and samples the arr
     ] } }, { tier: "full" });
     h.renderer.render(api.createSceneRenderBundle(64, 64, "#000000", { x: 0, y: 3, z: 8, fov: 60, near: 0.1, far: 100 },
       api.sceneStateObjectsWithMaterials(solidState), [], [], [], api.sceneStateLights(solidState), {}, 0, [], [], [], [], [], 0, false), { width: 64, height: 64 }, { nowMS: 17, active: true });
-    const pbr = h.fake.state.shaderModules.find((m) => m.label === "pbr-frag" || m.label === "pbr-frag-lean");
+    const pbr = h.fake.state.shaderModules.find((m) => m.label === "pbr-frag" || m.label === "pbr-frag-lean")!;
     assert.match(pbr.code, /var shadowMap0: texture_depth_2d_array;/);
     assert.match(pbr.code, /shadowSlotFactor\(shadowMap0, shadowSampler0, shadow\.slot0, in\.worldPos\)/);
   } finally { h.renderer.dispose(); }
@@ -265,11 +279,11 @@ test("a frame without a shadow slot draws with the PBR fragment that omits the s
   const h = await cascadeHarness();
   try {
     const api = h.env.context.__gosx_scene3d_api;
-    const pbrModules = (start) => h.fake.state.renderPasses.slice(start).flatMap((pass) => pass.draws)
-      .filter((draw) => draw.pipeline && /^gosx-pbr-opaque$/.test(draw.pipeline.desc.label))
-      .map((draw) => draw.pipeline.desc.fragment.module);
+    const pbrModules = (start: number) => h.fake.state.renderPasses.slice(start).flatMap((pass) => pass.draws)
+      .filter((draw) => draw.pipeline && /^gosx-pbr-opaque$/.test(draw.pipeline.desc.label!))
+      .map((draw) => draw.pipeline!.desc.fragment!.module);
     // Solid boxes: cascadeBundle's boxes default to wireframe, which draws lines.
-    const solid = (lights) => {
+    const solid = (lights: object[]) => {
       const state = api.createSceneState({ scene: { materials: [{ id: "m", color: "#ffffff", roughness: 1 }], lights, objects: [
         { id: "caster", kind: "box", width: 1, height: 1, depth: 1, material: "m", wireframe: false, castShadow: true, receiveShadow: true },
         { id: "ground", kind: "box", width: 40, height: 0.1, depth: 40, y: -1, material: "m", wireframe: false, receiveShadow: true },
@@ -302,13 +316,13 @@ test("the shadow memory cap covers every cascade layer, and a spot light keeps o
   try {
     const api = h.env.context.__gosx_scene3d_api;
     h.renderer.render(cascadeBundle(api, [sun], { shadowMaxPixels: 512 * 512 }), { width: 64, height: 64 }, { nowMS: 0, active: true });
-    let texture = h.fake.state.textures.filter((t) => t.desc && t.desc.label === "gosx-shadow-cascades").at(-1);
+    let texture = h.fake.state.textures.filter((t) => t.desc && t.desc.label === "gosx-shadow-cascades").at(-1)!;
     assert.ok(texture.desc.size[0] * texture.desc.size[1] * texture.desc.size[2] <= 512 * 512, `cascades fit the cap: ${texture.desc.size}`);
     const spot = { id: "spot", kind: "spot", castShadow: true, x: 0, y: 4, z: 0, directionX: 0, directionY: -1, directionZ: 0, angle: 0.6, range: 10, shadowSize: 256 };
     const start = h.fake.state.renderPasses.length;
     h.renderer.render(cascadeBundle(api, [spot]), { width: 64, height: 64 }, { nowMS: 17, active: true });
     assert.equal(cascadePasses(h, start).length, 1);
-    texture = h.fake.state.textures.filter((t) => t.desc && t.desc.label === "gosx-shadow-cascades").at(-1);
+    texture = h.fake.state.textures.filter((t) => t.desc && t.desc.label === "gosx-shadow-cascades").at(-1)!;
     assert.deepEqual(Array.from(texture.desc.size), [256, 256, 1]);
   } finally { h.renderer.dispose(); }
 });
@@ -319,7 +333,7 @@ test("shadowMaxPixels caps each light in the atlas, not the atlas as a whole", a
     const api = h.env.context.__gosx_scene3d_api;
     const spot = (id: string, x: number) => ({ id, kind: "spot", castShadow: true, x, y: 4, z: 0, directionX: 0, directionY: -1, directionZ: 0, angle: 0.6, range: 10, shadowSize: 1024 });
     h.renderer.render(cascadeBundle(api, [spot("a", -2), spot("b", 0), spot("c", 2)], { shadowAtlas: true, shadowMaxPixels: 1024 * 1024 }), { width: 64, height: 64 }, { nowMS: 0, active: true });
-    const write = h.fake.state.writeBufferCalls.filter((call: any) => call.buffer.size === 6672).at(-1);
+    const write = h.fake.state.writeBufferCalls.filter((call) => call.buffer.size === 6672).at(-1)!;
     const block = new Float32Array(write.data);
     // A tile's last word is one over its side.
     assert.deepEqual([0, 1, 2].map((tile: number) => Math.round(1 / block[4 + 128 + tile * 24 + 23])), [1024, 1024, 1024]);
@@ -331,7 +345,7 @@ test("the one-map directional fit keeps the whole scene inside the light's clip 
   // at clip z near -2, outside the map, so one-map directional shadows drew
   // nothing on either backend.
   const source = fs.readFileSync(path.join(__dirname, "bootstrap-src", "16c-scene-shared-pbr.ts"), "utf8");
-  const context = { Float32Array, Math };
+  const context: VMContext = { Float32Array, Math };
   vm.createContext(context);
   vm.runInContext([
     "function sceneNumber(v, f) { const n = Number(v); return Number.isFinite(n) ? n : f; }",
@@ -353,19 +367,19 @@ test("the one-map directional fit keeps the whole scene inside the light's clip 
   }
 });
 
-function loadAuthoredShadows(context: any) {
+function loadAuthoredShadows(context: VMContext) {
   const source = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "webgpu-shadow-authored.ts"), "utf8");
   vm.runInContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
 }
 
 test("a skinned surface caster casts its authored shape, from the skinned streams", () => {
   const bound: string[] = [], draws: number[] = [];
-  const context: any = { Float32Array, Array, Object, Math };
+  const context: VMContext = { Float32Array, Array, Object, Math };
   vm.createContext(context);
   loadAuthoredShadows(context);
   Object.assign(context, {
     webGPUObjectIsSkinned: () => true, sceneWebGPUObjectReflected: () => false, wgpuShadowArenaSet: () => {}, webGPUBindRetainedMeshIndexBuffer: () => 6,
-    webGPUBindPBRObjectAttribute: (_state: unknown, _device: unknown, _pass: unknown, _buffers: unknown, attr: any) => { bound.push(attr.source); return true; },
+    webGPUBindPBRObjectAttribute: (_state: unknown, _device: unknown, _pass: unknown, _buffers: unknown, attr: { source: string }) => { bound.push(attr.source); return true; },
     wgpuShadowAuthoredKind: () => "surface", wgpuShadowAuthoredSurface: () => true,
   });
   const pass = { setBindGroup() {}, drawIndexed: (count: number) => draws.push(count), draw: (count: number) => draws.push(count) };
@@ -375,21 +389,25 @@ test("a skinned surface caster casts its authored shape, from the skinned stream
   assert.deepEqual(draws, [6]);
 });
 
+interface ValuesBuffer { device: ValuesDevice }
+interface ValuesDevice { createBuffer(): ValuesBuffer; createBindGroup(desc: object): object }
+
 test("a cut-out surface caster makes new values for a new renderer, which frees them", () => {
-  const made: any[] = [];
-  const context: any = { Float32Array, Array, Object, Math, GPUBufferUsage: { UNIFORM: 64, COPY_DST: 8 }, SCENE_WEBGPU_SELENA_SURFACE_SLOTS: [] };
+  const made: ValuesBuffer[] = [];
+  const context: VMContext = { Float32Array, Array, Object, Math, GPUBufferUsage: { UNIFORM: 64, COPY_DST: 8 }, SCENE_WEBGPU_SELENA_SURFACE_SLOTS: [] };
   vm.createContext(context);
   loadAuthoredShadows(context);
   Object.assign(context, { clamp01: (v: number) => v, sceneNumber: (v: number) => v, sceneWebGPUSelenaSurfaceTextures() {}, wgpuWriteChangedFloats() {}, wgpuRetainFloatUpload: (data: Float32Array) => ({ data }) });
   const material = { opacity: 1, alphaCutoff: 0.5 }, record = { values: {}, entries: [{}] };
   const renderer = () => {
-    const device: any = checkGPUBindings({ createBuffer: () => { const buffer = { device }; made.push(buffer); return buffer; }, createBindGroup: (desc: any) => desc });
-    const drawState = { gpuRes: {}, pipeState: { selenaSurfaces: { states: new Set<any>() } } };
-    return { device, states: drawState.pipeState.selenaSurfaces.states, draw: () => context.wgpuShadowAuthoredValues(drawState, device, material, record, true).entries[0].resource.buffer };
+    const device: ValuesDevice = checkGPUBindings({ createBuffer: () => { const buffer = { device }; made.push(buffer); return buffer; }, createBindGroup: (desc: object) => desc });
+    const drawState = { gpuRes: {}, pipeState: { selenaSurfaces: { states: new Set<{ buffer: ValuesBuffer }>() } } };
+    return { device, states: drawState.pipeState.selenaSurfaces.states,
+      draw: (): ValuesBuffer => context.wgpuShadowAuthoredValues(drawState, device, material, record, true).entries[0].resource.buffer };
   };
   const before = renderer(), after = renderer();
   assert.equal(before.draw(), before.draw(), "one buffer serves every frame");
-  assert.equal((after.draw() as any).device, after.device, "a restored context does not read the lost one's buffer");
+  assert.equal(after.draw().device, after.device, "a restored context does not read the lost one's buffer");
   assert.equal(made.length, 2);
   assert.deepEqual([...after.states].map((state) => state.buffer), [made[1]]);
 });

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { checkGPUBindings } from "./webgpu-binding-check.mts";
@@ -12,16 +13,32 @@ const require = createRequire(import.meta.url);
 const ROOT = path.join(__dirname, "../..");
 const ts = require(path.join(ROOT, "client/runtime/node_modules/typescript"));
 
-function transpile(relPath) {
+function transpile(relPath: string) {
   const src = fs.readFileSync(path.join(ROOT, relPath), "utf8");
   return ts.transpileModule(src, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText;
 }
 
+interface MockTexture {
+  id: number; desc: Partial<GPUTextureDescriptor>; destroyed: boolean;
+  createView(v?: GPUTextureViewDescriptor): object; destroy(): void;
+}
+interface RecordedComputePass {
+  label?: string; dispatches: [x: number, y?: number, z?: number][]; indirectDispatches: { buf: object; offset: number }[]; ended: boolean;
+}
+interface RecordedRenderPass {
+  label?: string; draws: (number | undefined)[][]; indirectDraws: { buf: object; off: number }[]; ended: boolean;
+}
+interface MockState {
+  shaderModules: { code: string }[]; computePipelines: object[]; renderPipelines: object[]; bindGroups: object[];
+  buffers: { destroyed: boolean }[]; textures: MockTexture[];
+  computePasses: RecordedComputePass[]; renderPasses: RecordedRenderPass[]; submits: object[][];
+}
+
 function makeMockWebGPU() {
   let seq = 0;
-  const state = {
+  const state: MockState = {
     shaderModules: [],
     computePipelines: [],
     renderPipelines: [],
@@ -38,73 +55,73 @@ function makeMockWebGPU() {
     limits: { maxTextureDimension2D: 4096, maxTextureDimension3D: 2048 },
     queue: {
       writeBuffer() {},
-      submit(cbs) { state.submits.push(cbs); },
+      submit(cbs: object[]) { state.submits.push(cbs); },
     },
-    createShaderModule(desc) {
+    createShaderModule(desc: GPUShaderModuleDescriptor) {
       const m = { id: ++seq, desc, code: desc.code };
       state.shaderModules.push(m);
       return m;
     },
-    createComputePipeline(desc) {
-      const p = { id: ++seq, desc, getBindGroupLayout(i) { return { pipelineId: p.id, group: i }; } };
+    createComputePipeline(desc: GPUComputePipelineDescriptor) {
+      const p = { id: ++seq, desc, getBindGroupLayout(i: number) { return { pipelineId: p.id, group: i }; } };
       state.computePipelines.push(p);
       return p;
     },
-    async createComputePipelineAsync(desc) {
+    async createComputePipelineAsync(desc: GPUComputePipelineDescriptor) {
       return device.createComputePipeline(desc);
     },
-    createRenderPipeline(desc) {
-      const p = { id: ++seq, desc, getBindGroupLayout(i) { return { pipelineId: p.id, group: i }; } };
+    createRenderPipeline(desc: GPURenderPipelineDescriptor) {
+      const p = { id: ++seq, desc, getBindGroupLayout(i: number) { return { pipelineId: p.id, group: i }; } };
       state.renderPipelines.push(p);
       return p;
     },
-    async createRenderPipelineAsync(desc) {
+    async createRenderPipelineAsync(desc: GPURenderPipelineDescriptor) {
       return device.createRenderPipeline(desc);
     },
-    createBuffer(desc) {
+    createBuffer(desc: GPUBufferDescriptor) {
       const b = { id: ++seq, size: desc.size, usage: desc.usage, desc, destroyed: false, destroy() { this.destroyed = true; } };
       state.buffers.push(b);
       return b;
     },
-    createTexture(desc) {
+    createTexture(desc: Partial<GPUTextureDescriptor>) {
       const t = {
         id: ++seq,
         desc,
         destroyed: false,
-        createView(v) { return { textureId: t.id, viewDesc: v || {} }; },
+        createView(v?: GPUTextureViewDescriptor) { return { textureId: t.id, viewDesc: v || {} }; },
         destroy() { this.destroyed = true; },
       };
       state.textures.push(t);
       return t;
     },
-    createBindGroup(desc) {
+    createBindGroup(desc: GPUBindGroupDescriptor) {
       const bg = { id: ++seq, desc };
       state.bindGroups.push(bg);
       return bg;
     },
-    createCommandEncoder(desc) {
+    createCommandEncoder(desc?: GPUCommandEncoderDescriptor) {
       return {
         id: ++seq,
         desc,
-        beginComputePass(passDesc = {}) {
-          const rec = { label: passDesc.label, dispatches: [], indirectDispatches: [], ended: false };
+        beginComputePass(passDesc: { label?: string } = {}) {
+          const rec: RecordedComputePass = { label: passDesc.label, dispatches: [], indirectDispatches: [], ended: false };
           state.computePasses.push(rec);
           return {
             setPipeline() {},
             setBindGroup() {},
-            dispatchWorkgroups(x, y, z) { rec.dispatches.push([x, y, z]); },
-            dispatchWorkgroupsIndirect(buf, offset) { rec.indirectDispatches.push({ buf, offset }); },
+            dispatchWorkgroups(x: number, y?: number, z?: number) { rec.dispatches.push([x, y, z]); },
+            dispatchWorkgroupsIndirect(buf: object, offset: number) { rec.indirectDispatches.push({ buf, offset }); },
             end() { rec.ended = true; },
           };
         },
-        beginRenderPass(passDesc = {}) {
-          const rec = { label: passDesc.label, draws: [], indirectDraws: [], ended: false };
+        beginRenderPass(passDesc: { label?: string } = {}) {
+          const rec: RecordedRenderPass = { label: passDesc.label, draws: [], indirectDraws: [], ended: false };
           state.renderPasses.push(rec);
           return {
             setPipeline() {},
             setBindGroup() {},
-            draw(vc, ic, fv, fi) { rec.draws.push([vc, ic, fv, fi]); },
-            drawIndirect(buf, off) { rec.indirectDraws.push({ buf, off }); },
+            draw(vc: number, ic?: number, fv?: number, fi?: number) { rec.draws.push([vc, ic, fv, fi]); },
+            drawIndirect(buf: object, off: number) { rec.indirectDraws.push({ buf, off }); },
             end() { rec.ended = true; },
           };
         },
@@ -116,8 +133,8 @@ function makeMockWebGPU() {
   return { device, state };
 }
 
-function makeSandbox(extra = {}) {
-  const sandbox = {
+function makeSandbox(extra: Context = {}) {
+  const sandbox: Context = {
     console, Math, Number, Object, Array, String, Boolean, BigInt, Map, Set, WeakMap, WeakSet, JSON, Error, Promise, Date,
     ArrayBuffer, DataView, Uint8Array, Uint32Array, Int32Array, Float32Array, Float64Array, TextDecoder, TextEncoder,
     GPUBufferUsage: { MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256 },
@@ -166,8 +183,8 @@ test("Live Elio VFX: stepAndRenderVFX drives compute spawn/sim/compaction, 3D fl
   assert.equal(res.clothSimulated, true);
   assert.equal(res.ribbonRendered, true);
   assert.equal(res.indirectDraws, 2);
-  assert.ok(state.computePasses.some((p) => p.label.includes("fluid-advect")));
-  assert.ok(state.computePasses.some((p) => p.label.includes("cloth-solve-0")));
+  assert.ok(state.computePasses.some((p) => p.label!.includes("fluid-advect")));
+  assert.ok(state.computePasses.some((p) => p.label!.includes("cloth-solve-0")));
   assert.equal(state.renderPasses.length, 1);
   assert.equal(state.renderPasses[0].indirectDraws.length, 2, "billboards + camera-facing ribbons rendered via drawIndirect");
   assert.match(state.shaderModules.map((m) => m.code).join("\n"), /cross\(toCam, tangent\)/);
@@ -177,6 +194,11 @@ test("Live Elio VFX: stepAndRenderVFX drives compute spawn/sim/compaction, 3D fl
   assert.ok(state.textures.every((t) => t.destroyed));
 });
 
+interface SynthMaterial {
+  elioRecipe: object;
+  _elioSynthTextures?: { mipLevelCount: number; albedo: MockTexture; normal: MockTexture; orm: MockTexture };
+}
+
 test("Live Elio Synth: ensureSynthesizedMaterials generates mipmapped albedo/normal/ORM textures, caches by content hash, and evicts/disposes cleanly", () => {
   const ctx = makeSandbox();
   vm.runInContext(transpile("client/runtime/scene3d/elio-synth.ts"), ctx, { filename: "elio-synth.ts" });
@@ -184,7 +206,7 @@ test("Live Elio Synth: ensureSynthesizedMaterials generates mipmapped albedo/nor
   assert.equal(typeof api.ensureSynthesizedMaterials, "function");
 
   const { device, state } = makeMockWebGPU();
-  const makeRecipe = (name, seed) => ({
+  const makeRecipe = (name: string, seed: number) => ({
     name,
     resolution: [64, 64],
     seed,
@@ -196,8 +218,8 @@ test("Live Elio Synth: ensureSynthesizedMaterials generates mipmapped albedo/nor
     outputs: { heightNode: "h", albedoNode: "c", normalStrength: 2.0 },
   });
 
-  const matA = { elioRecipe: makeRecipe("basalt", 11) };
-  const matB = { elioRecipe: makeRecipe("sandstone", 22) };
+  const matA: SynthMaterial = { elioRecipe: makeRecipe("basalt", 11) };
+  const matB: SynthMaterial = { elioRecipe: makeRecipe("sandstone", 22) };
   const owner = {};
 
   const first = api.ensureSynthesizedMaterials({
@@ -223,11 +245,11 @@ test("Live Elio Synth: ensureSynthesizedMaterials generates mipmapped albedo/nor
   assert.equal(state.computePasses.length, passCountAfterFirst);
 
   // Adding a 3rd recipe with maxCacheEntries=2 evicts LRU entry ("sandstone") and destroys its textures
-  const matC = { elioRecipe: makeRecipe("copper", 33) };
+  const matC: SynthMaterial = { elioRecipe: makeRecipe("copper", 33) };
   const third = api.ensureSynthesizedMaterials({ device, owner, materials: [matC], maxCacheEntries: 2 });
   assert.equal(third.stats.evictions, 1);
   assert.equal(third.stats.cacheEntries, 2);
-  assert.equal(matB._elioSynthTextures.albedo.destroyed, true);
+  assert.equal(matB._elioSynthTextures!.albedo.destroyed, true);
   assert.equal(matA._elioSynthTextures.albedo.destroyed, false);
 
   api.ensureSynthesizedMaterials({ device, owner, dispose: true });
@@ -349,8 +371,8 @@ test("Live 16km Floating Origin & World Stream: rebaseFrame shifts origin with h
   assert.ok(r2.worldStream.evicted.includes("0,0,0"), "far cell evicted synchronously");
   assert.ok(r2.worldStream.hlodCells.includes("32,0,31"));
   assert.ok(r2.worldStream.impostorCells.includes("33,0,31"));
-  assert.ok(r2.worldStream.impostorSelections.some((s) => s.id === "far-island"));
-  assert.ok(r2.worldStream.impostorSelections.some((s) => s.id === "33,0,31"));
+  assert.ok(r2.worldStream.impostorSelections.some((s: { id: string }) => s.id === "far-island"));
+  assert.ok(r2.worldStream.impostorSelections.some((s: { id: string }) => s.id === "33,0,31"));
   await r2.worldStream.streamPromise;
 
   foApi.rebaseFrame({ owner, dispose: true });
@@ -372,32 +394,36 @@ test("Live Pipeline IDB Cache: recordPipelines and warmFromCache persist/restore
 
   // 2. With IndexedDB -> persists warmup manifest and restores shader modules + render/compute pipelines across cache instances
   const dbStore = new Map();
+  type FakeHandler = ((event: { target: object }) => void) | null;
+  interface FakeRequest {
+    result: unknown; error?: unknown; onsuccess: FakeHandler; onerror: FakeHandler; onupgradeneeded?: FakeHandler; onblocked?: FakeHandler;
+  }
   const fakeIDB = {
-    open(name, version = 1) {
-      const req = { result: null, error: null, onsuccess: null, onerror: null, onupgradeneeded: null, onblocked: null };
+    open(name: string, version = 1) {
+      const req: FakeRequest = { result: null, error: null, onsuccess: null, onerror: null, onupgradeneeded: null, onblocked: null };
       queueMicrotask(() => {
         let dbState = dbStore.get(name);
         const oldVer = dbState ? dbState.version : 0;
         if (!dbState) { dbState = { version, stores: new Map() }; dbStore.set(name, dbState); }
         const handle = {
-          objectStoreNames: { contains: (s) => dbState.stores.has(s) },
-          createObjectStore(s, o) {
+          objectStoreNames: { contains: (s: string) => dbState.stores.has(s) },
+          createObjectStore(s: string, o: { keyPath?: string }) {
             const st = { keyPath: o.keyPath || "key", rows: new Map() };
             dbState.stores.set(s, st);
             return { createIndex() {} };
           },
-          deleteObjectStore(s) { dbState.stores.delete(s); },
-          transaction(s) {
-            const tx = {
+          deleteObjectStore(s: string) { dbState.stores.delete(s); },
+          transaction(s: string) {
+            const tx: { oncomplete: FakeHandler; onerror: FakeHandler; onabort: FakeHandler; objectStore(n: string): object } = {
               oncomplete: null, onerror: null, onabort: null,
-              objectStore(n) {
+              objectStore(n: string) {
                 const st = dbState.stores.get(n || s);
                 return {
-                  get(k) { const r = { result: undefined, onsuccess: null, onerror: null }; queueMicrotask(() => { r.result = st.rows.get(k); r.onsuccess?.({ target: r }); }); return r; },
-                  getAll() { const r = { result: undefined, onsuccess: null, onerror: null }; queueMicrotask(() => { r.result = Array.from(st.rows.values()); r.onsuccess?.({ target: r }); }); return r; },
-                  put(v) { const r = { result: undefined, onsuccess: null, onerror: null }; st.rows.set(v[st.keyPath], structuredClone(v)); queueMicrotask(() => { r.result = v[st.keyPath]; r.onsuccess?.({ target: r }); }); return r; },
-                  delete(k) { const r = { result: undefined, onsuccess: null, onerror: null }; st.rows.delete(k); queueMicrotask(() => r.onsuccess?.({ target: r })); return r; },
-                  clear() { const r = { result: undefined, onsuccess: null, onerror: null }; st.rows.clear(); queueMicrotask(() => r.onsuccess?.({ target: r })); return r; },
+                  get(k: IDBValidKey) { const r: FakeRequest = { result: undefined, onsuccess: null, onerror: null }; queueMicrotask(() => { r.result = st.rows.get(k); r.onsuccess?.({ target: r }); }); return r; },
+                  getAll() { const r: FakeRequest = { result: undefined, onsuccess: null, onerror: null }; queueMicrotask(() => { r.result = Array.from(st.rows.values()); r.onsuccess?.({ target: r }); }); return r; },
+                  put(v: Record<string, IDBValidKey>) { const r: FakeRequest = { result: undefined, onsuccess: null, onerror: null }; st.rows.set(v[st.keyPath], structuredClone(v)); queueMicrotask(() => { r.result = v[st.keyPath]; r.onsuccess?.({ target: r }); }); return r; },
+                  delete(k: IDBValidKey) { const r: FakeRequest = { result: undefined, onsuccess: null, onerror: null }; st.rows.delete(k); queueMicrotask(() => r.onsuccess?.({ target: r })); return r; },
+                  clear() { const r: FakeRequest = { result: undefined, onsuccess: null, onerror: null }; st.rows.clear(); queueMicrotask(() => r.onsuccess?.({ target: r })); return r; },
                 };
               },
             };
@@ -458,7 +484,7 @@ test("Live Elio VFX: unset switches stay off, and a changed capacity makes a new
   const api = ctx.window.__gosx_scene3d_elio_vfx_api;
   const { device, state } = makeMockWebGPU();
   const owner = {};
-  const step = (config: any) => api.stepAndRenderVFX({ device, owner, colorView: { id: "c" }, dt: 1 / 60, environment: { elioVFX: config } });
+  const step = (config: object) => api.stepAndRenderVFX({ device, owner, colorView: { id: "c" }, dt: 1 / 60, environment: { elioVFX: config } });
 
   const plain = step({ enabled: true });
   assert.equal(plain.ribbonRendered, false);
@@ -475,11 +501,11 @@ test("Live Elio VFX: unset switches stay off, and a changed capacity makes a new
   const full = step({ enabled: true, ribbonTrails: true, xpbdCloth: true, cloth: { columns: 4, rows: 3 } });
   assert.equal(full.ribbonRendered, true);
   assert.equal(full.stats.clothVertices, 12);
-  assert.ok(state.computePasses.some((p: any) => p.label.includes("cloth-solve-7")));
+  assert.ok(state.computePasses.some((p) => p.label!.includes("cloth-solve-7")));
 
   // The birth rate is per second, so half the frame time gives half as many.
   const born: number[] = [];
-  device.queue.writeBuffer = (...args: any[]) => { if (args[2]?.byteLength === 320) born.push(new Float32Array(args[2])[2]!); };
+  device.queue.writeBuffer = (...args: [buffer?: object, offset?: number, data?: ArrayBuffer]) => { if (args[2]?.byteLength === 320) born.push(new Float32Array(args[2])[2]!); };
   for (const [rate, dt] of [[undefined, 1 / 60], [undefined, 1 / 120], [120, 1 / 30]] as const) {
     api.stepAndRenderVFX({ device, owner: {}, colorView: { id: "c" }, dt, environment: { elioVFX: { enabled: true, rate } } });
   }
@@ -508,9 +534,9 @@ test("Live Elio Synth: a recipe's records get the asked format and mip levels", 
     [{ generateMips: false, format: "rgba16float" }, "rgba16float", 1],
   ] as const) {
     const { device, state } = makeMockWebGPU();
-    const record: any = { src: "elio-synth://cells", descriptor: { role: "base-color" } };
+    const record: { src: string; descriptor: object; loaded?: boolean } = { src: "elio-synth://cells", descriptor: { role: "base-color" } };
     api.fillTextures(device, new Map([["cells", record]]), { enabled: true, resolution: 64, recipes: [recipe], ...config });
-    const made = (state.textures as any[]).find((texture) => texture.desc.label === "gosx-elio-synth-material");
+    const made = state.textures.find((texture) => texture.desc.label === "gosx-elio-synth-material");
     assert.deepEqual([record.loaded, made?.desc.format, made?.desc.mipLevelCount], [true, format, levels]);
   }
 });
@@ -523,7 +549,7 @@ test("Live Elio VFX: the distance volume is built over several frames, also for 
   const { device } = makeMockWebGPU();
   const uploads: { frame: number; data: Int8Array }[] = [];
   let frame = 0;
-  Object.assign(device.queue, { writeTexture: (_to: any, data: Int8Array) => { uploads.push({ frame, data: data.slice() }); } });
+  Object.assign(device.queue, { writeTexture: (_to: object, data: Int8Array) => { uploads.push({ frame, data: data.slice() }); } });
 
   // Forty triangles, each slanted across the whole volume.
   const corners: number[] = [];
@@ -547,7 +573,7 @@ test("Live Elio Synth: a recipe edited live keeps only the textures its material
   const api = ctx.window.__gosx_scene3d_elio_synth_api;
   const { device, state } = makeMockWebGPU();
   const recipe = { version: 1, name: "cells", nodes: [{ id: "h", op: "voronoi", scale: 4 }], outputs: { heightNode: "h", albedoNode: "h" } };
-  const records = ["base-color", "normal", "roughness"].map((role) => ({ src: "elio-synth://cells", descriptor: { role }, texture: device.createTexture({ label: "placeholder" }) } as any));
+  const records = ["base-color", "normal", "roughness"].map((role) => ({ src: "elio-synth://cells", descriptor: { role }, texture: device.createTexture({ label: "placeholder" }) }));
   const cache = new Map(records.map((record) => [record.descriptor.role, record]));
   const owner = { device };
 
@@ -555,9 +581,9 @@ test("Live Elio Synth: a recipe edited live keeps only the textures its material
     const config = { enabled: true, resolution: 64, generateMips: true, recipes: [{ ...recipe, seed }] };
     api.ensureSynthesizedMaterials({ owner, device, environment: { elioSynth: config }, config, textureCache: cache });
     await new Promise((done) => setImmediate(done));
-    assert.deepEqual(state.textures.filter((t: any) => !t.destroyed), records.map((record) => record.texture), "live textures after change " + seed);
-    assert.equal(state.buffers.filter((b: any) => !b.destroyed).length, 0, "live buffers after change " + seed);
+    assert.deepEqual(state.textures.filter((t) => !t.destroyed), records.map((record) => record.texture), "live textures after change " + seed);
+    assert.equal(state.buffers.filter((b) => !b.destroyed).length, 0, "live buffers after change " + seed);
   }
   // Each change builds the recipe once.
-  assert.equal(state.textures.filter((t: any) => t.desc.label.endsWith("-height")).length, 8);
+  assert.equal(state.textures.filter((t) => t.desc.label!.endsWith("-height")).length, 8);
 });

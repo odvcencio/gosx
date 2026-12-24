@@ -12,17 +12,18 @@ import path from "node:path";
 import vm from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import type { AnimationGraphAPI } from "./scene3d-animation-graph.test.mts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
-const read = (...p) => fs.readFileSync(path.join(here, ...p), "utf8");
-const transpile = (s) => ts.transpileModule(s, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+const read = (...p: string[]) => fs.readFileSync(path.join(here, ...p), "utf8");
+const transpile = (s: string) => ts.transpileModule(s, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 
 // Run in the main realm, like the shipped chunk in a page. A vm sandbox
 // would route every global read (Math, performance) through the sandbox's
 // property interceptors, which a browser global does not have, and would
 // overstate the cost severalfold.
-const sandbox = globalThis;
+const sandbox: { window?: object; document?: object; __gosx_scene3d_animation_graph_api?: AnimationGraphAPI } = globalThis;
 sandbox.window = sandbox;
 sandbox.document = { getElementById: () => null };
 const quiet = console.warn;
@@ -35,13 +36,13 @@ vm.runInThisContext(transpile([
   read("bootstrap-src", "26n-feature-scene3d-animation-graph-suffix.ts"),
 ].join("\n")), { filename: "bootstrap-feature-scene3d-animation-graph.js" });
 console.warn = quiet;
-const api = sandbox.__gosx_scene3d_animation_graph_api;
+const api = sandbox.__gosx_scene3d_animation_graph_api!;
 const F32 = Float32Array;
 const U8 = Uint8Array;
 
 // --- 60-joint humanoid ----------------------------------------------------
-const nodes = [{ name: "Armature", children: [] }];
-function add(name, parent, t) {
+const nodes: { name: string; translation?: number[]; children: number[] }[] = [{ name: "Armature", children: [] }];
+function add(name: string, parent: number, t: number[]) {
   const index = nodes.length;
   nodes.push({ name: "mixamorig:" + name, translation: t, children: [] });
   nodes[parent].children.push(index);
@@ -51,10 +52,10 @@ const hips = add("Hips", 0, [0, 1, 0]);
 const spine = add("Spine", hips, [0, 0.1, 0]), spine1 = add("Spine1", spine, [0, 0.12, 0]), spine2 = add("Spine2", spine1, [0, 0.12, 0]);
 const neck = add("Neck", spine2, [0, 0.15, 0]), head = add("Head", neck, [0, 0.1, 0.02]);
 add("HeadTop_End", head, [0, 0.18, 0]); add("LeftEye", head, [0.03, 0.06, 0.08]); add("RightEye", head, [-0.03, 0.06, 0.08]); add("Jaw", head, [0, -0.03, 0.05]);
-for (const [side, sx] of [["Left", 1], ["Right", -1]]) {
+for (const [side, sx] of [["Left", 1], ["Right", -1]] satisfies [string, number][]) {
   const shoulder = add(side + "Shoulder", spine2, [0.05 * sx, 0.12, 0]);
   const arm = add(side + "Arm", shoulder, [0.12 * sx, 0, 0]), fore = add(side + "ForeArm", arm, [0.26 * sx, 0, 0]), hand = add(side + "Hand", fore, [0.24 * sx, 0, 0]);
-  for (const [finger, z] of [["Thumb", 0.03], ["Index", 0.02], ["Middle", 0], ["Ring", -0.02], ["Pinky", -0.04]]) {
+  for (const [finger, z] of [["Thumb", 0.03], ["Index", 0.02], ["Middle", 0], ["Ring", -0.02], ["Pinky", -0.04]] satisfies [string, number][]) {
     let parent = hand;
     const segments = finger === "Thumb" || finger === "Index" ? 4 : 3; // Mixamo end bones on two fingers
     for (let k = 1; k <= segments; k++) parent = add(side + "Hand" + finger + k, parent, [0.03 * sx, 0, k === 1 ? z : 0]);
@@ -68,7 +69,7 @@ const ibm = new F32(jointCount * 16);
 for (let j = 0; j < jointCount; j++) ibm.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], j * 16);
 const skins = [{ joints, inverseBindMatrices: ibm }];
 
-function clip(name, duration, amplitude, seed) {
+function clip(name: string, duration: number, amplitude: number, seed: number) {
   const keys = Math.round(duration * 30) + 1;
   const channels = [];
   for (const node of joints) {
@@ -101,11 +102,11 @@ const rig = {
 api.defineRig(9, JSON.stringify(rig));
 
 // GSA2 frame bytes, as motion/animgraph.FrameEncoder writes them.
-function frame(t) {
-  const bytes = [];
-  const u8 = (v) => bytes.push(v & 255), u16 = (v) => { u8(v); u8(v >> 8); }, u32 = (v) => { u16(v & 0xffff); u16(v >>> 16); };
-  const f32 = (v) => { for (const x of new Uint8Array(new Float32Array([v]).buffer)) u8(x); };
-  const str = (s) => { u16(s.length); for (const c of s) u8(c.charCodeAt(0)); };
+function frame(t: number) {
+  const bytes: number[] = [];
+  const u8 = (v: number) => bytes.push(v & 255), u16 = (v: number) => { u8(v); u8(v >> 8); }, u32 = (v: number) => { u16(v & 0xffff); u16(v >>> 16); };
+  const f32 = (v: number) => { for (const x of new Uint8Array(new Float32Array([v]).buffer)) u8(x); };
+  const str = (s: string) => { u16(s.length); for (const c of s) u8(c.charCodeAt(0)); };
   for (const c of "GSA2") u8(c.charCodeAt(0));
   u16(3); ["Walk", "Run", "Aim"].forEach(str);
   u16(1); str("hero"); u32(9); f32(1 / 60); u8(0);
@@ -126,9 +127,9 @@ const holder = api.holder({}, "hero");
 const decode = api.createDecoder();
 const frames = Array.from({ length: 240 }, (_, i) => frame(i / 60));
 
-function stats(samples) {
+function stats(samples: number[]) {
   samples.sort((a, b) => a - b);
-  const pick = (q) => samples[Math.min(samples.length - 1, Math.floor(q * samples.length))];
+  const pick = (q: number) => samples[Math.min(samples.length - 1, Math.floor(q * samples.length))];
   const mean = samples.reduce((s, v) => s + v, 0) / samples.length;
   return `mean ${mean.toFixed(1).padStart(6)}  p50 ${pick(0.5).toFixed(1).padStart(6)}  p95 ${pick(0.95).toFixed(1).padStart(6)}  p99 ${pick(0.99).toFixed(1).padStart(6)} us`;
 }
@@ -161,11 +162,11 @@ console.log("decode+evaluate " + stats(full));
 // no fingers/eyes/jaw), 10 at level 2 (20 Hz, base layer only, no IK, no
 // toes or unmapped bones). Characters skipped in a frame are only re-skinned
 // for their new position.
-function teamFrame(level) {
-  const bytes = [];
-  const u8 = (v) => bytes.push(v & 255), u16 = (v) => { u8(v); u8(v >> 8); }, u32 = (v) => { u16(v & 0xffff); u16(v >>> 16); };
-  const f32 = (v) => { for (const x of new Uint8Array(new Float32Array([v]).buffer)) u8(x); };
-  const str = (s) => { u16(s.length); for (const c of s) u8(c.charCodeAt(0)); };
+function teamFrame(level: number) {
+  const bytes: number[] = [];
+  const u8 = (v: number) => bytes.push(v & 255), u16 = (v: number) => { u8(v); u8(v >> 8); }, u32 = (v: number) => { u16(v & 0xffff); u16(v >>> 16); };
+  const f32 = (v: number) => { for (const x of new Uint8Array(new Float32Array([v]).buffer)) u8(x); };
+  const str = (s: string) => { u16(s.length); for (const c of s) u8(c.charCodeAt(0)); };
   for (const c of "GSA2") u8(c.charCodeAt(0));
   u16(3); ["Walk", "Run", "Aim"].forEach(str);
   u16(1); str("hero"); u32(9); f32(1 / 60); u8([0, 1, 2][level]);
@@ -182,7 +183,11 @@ function teamFrame(level) {
   }
   return U8.from(bytes);
 }
-const team = [];
+interface TeamMember {
+  m: ReturnType<AnimationGraphAPI["createModel"]>; h: ReturnType<AnimationGraphAPI["holder"]>; rec: { rootTransform: Float32Array };
+  level: number; period: number; phase: number; bytesFull: Uint8Array; bytesLod: Uint8Array;
+}
+const team: TeamMember[] = [];
 for (let i = 0; i < 22; i++) {
   const level = i < 4 ? 0 : i < 12 ? 1 : 2;
   const rec = { id: "p" + i, nodes, rootNodes: [0], skins: [{ joints, inverseBindMatrices: ibm }], model: {}, rootTransform: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, i, 0, 0, 1]) };
@@ -191,8 +196,8 @@ for (let i = 0; i < 22; i++) {
   const bytesFull = teamFrame(0), bytesLod = teamFrame(level);
   team.push({ m, h, rec, level, period: [1, 2, 3][level], phase: i % [1, 2, 3][level], bytesFull, bytesLod });
 }
-function runTeam(lod, frames) {
-  const samples = [];
+function runTeam(lod: boolean, frames: number) {
+  const samples: number[] = [];
   for (let f = 0; f < frames; f++) {
     const t0 = performance.now();
     for (const p of team) {

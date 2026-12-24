@@ -6,7 +6,7 @@
 // fake DOM and source readers live in ./runtime-test-harness.ts.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 
 const {
   bootstrapScene3DMountSourceFile,
@@ -18,7 +18,22 @@ const {
   flushAsyncWork,
 } = require("./runtime-test-harness.ts");
 
-function createDOMRegionTrackerHarness(options = {}) {
+// The uniforms of the default names, one Rect and one Meta for each region.
+interface RegionUniforms {
+  uCount?: number; uAspect?: number; uRect?: undefined; uMeta?: undefined;
+  [region: `uRegion${number}${"Rect" | "Meta"}`]: ArrayLike<number>;
+}
+interface RegionBounds { mode: string; active: boolean; [edge: string]: unknown }
+interface RegionEffect { kind: string; name: string; uniforms: RegionUniforms; domRegions: object; _domRegionBounds?: RegionBounds }
+interface RegionPatch { effects: { name: string; uniforms: RegionUniforms; domRegionBounds?: RegionBounds | null }[] }
+interface RegionOptions {
+  targetCount?: number; max?: number;
+  uniforms?: Record<"count" | "aspect" | "rect" | "meta", string>;
+  bounds?: { mode: string; paddingPx: number };
+  postEffects?: RegionEffect[];
+}
+
+function createDOMRegionTrackerHarness(options: RegionOptions = {}) {
   const mount = new FakeElement("div", null);
   mount.id = "dom-region-scene";
   mount.width = 400;
@@ -52,9 +67,9 @@ function createDOMRegionTrackerHarness(options = {}) {
 
   const env = createContext({ elements: [mount].concat(targets) });
   const raf = installManualRAF(env.context);
-  const patches = [];
-  const renders = [];
-  function applyUniforms(state, data) {
+  const patches: RegionPatch[] = [];
+  const renders: string[] = [];
+  function applyUniforms(state: { postEffects: RegionEffect[] }, data: RegionPatch) {
     patches.push(JSON.parse(JSON.stringify(data)));
     const entries = Array.isArray(data && data.effects) ? data.effects : [];
     for (const entry of entries) {
@@ -69,7 +84,7 @@ function createDOMRegionTrackerHarness(options = {}) {
     }
   }
   runScript(freshFeatureBundleSource("scene3d-dom-regions"), env.context, "dom-regions.js");
-  const defaultPostEffects = [{
+  const defaultPostEffects: RegionEffect[] = [{
       kind: "customPost",
       name: "Glass",
       uniforms: {},
@@ -88,7 +103,7 @@ function createDOMRegionTrackerHarness(options = {}) {
     mount,
     () => activeCanvas,
     state,
-    (reason) => renders.push(reason),
+    (reason: string) => renders.push(reason),
     applyUniforms,
   );
   return {
@@ -175,12 +190,12 @@ test("CustomPost DOMRegions computes padded clipped union bounds", async () => {
 
 test("CustomPost DOMRegions emits inactive bounds for hidden targets", async () => {
   const harness = createDOMRegionTrackerHarness({ bounds: { mode: "union", paddingPx: 12 } });
-  harness.targets[0].computedStyle.opacity = "0";
+  harness.targets[0].computedStyle!.opacity = "0";
   harness.raf.flush(16);
   await flushAsyncWork();
 
-  assert.equal(harness.state.postEffects[0]._domRegionBounds.mode, "union");
-  assert.equal(harness.state.postEffects[0]._domRegionBounds.active, false);
+  assert.equal(harness.state.postEffects[0]._domRegionBounds!.mode, "union");
+  assert.equal(harness.state.postEffects[0]._domRegionBounds!.active, false);
   assert.equal(harness.mount.getAttribute("data-gosx-scene3d-dom-region-bounds"), "0");
 });
 
@@ -208,7 +223,7 @@ test("CustomPost DOMRegions coalesces unchanged keys and disposes listeners", as
   await flushAsyncWork();
   assert.equal(harness.patches.length, 1);
 
-  const observer = harness.env.resizeObservers.at(-1);
+  const observer = harness.env.resizeObservers.at(-1)!;
   const observe = observer.observe.bind(observer);
   const disconnect = observer.disconnect.bind(observer);
   let observeCalls = 0;
@@ -230,11 +245,11 @@ test("CustomPost DOMRegions coalesces unchanged keys and disposes listeners", as
   assert.equal(disconnectCalls, 0, "unchanged targets must not disconnect the observer");
 
   assert.ok((harness.env.windowListeners.get("scroll") || []).length > 0);
-  assert.ok(harness.env.resizeObservers.at(-1).targets.size > 0);
+  assert.ok(harness.env.resizeObservers.at(-1)!.targets.size > 0);
   harness.tracker.dispose();
   assert.equal((harness.env.windowListeners.get("scroll") || []).length, 0);
   assert.equal((harness.env.windowListeners.get("resize") || []).length, 0);
-  assert.equal(harness.env.resizeObservers.at(-1).targets.size, 0);
+  assert.equal(harness.env.resizeObservers.at(-1)!.targets.size, 0);
   harness.tracker.schedule();
   assert.equal(harness.raf.count(), 0);
 });

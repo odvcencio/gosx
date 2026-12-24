@@ -81,7 +81,7 @@ export async function checkPresentedModel(page: any, evidence: any, out?: string
     const pixels = await canvasPixels(page, out, prefix);
     const counts = textured.textureColorCounts(pixels);
     evidence.colors = counts;
-    for (const key of ["red", "green", "blue", "yellow"]) assert.ok(counts[key] > 100, key + " quadrant");
+    for (const key of ["red", "green", "blue", "yellow"] as const) assert.ok(counts[key] > 100, key + " quadrant");
     return;
   }
   evidence.poses = [];

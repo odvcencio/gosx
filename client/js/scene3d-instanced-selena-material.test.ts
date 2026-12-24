@@ -36,7 +36,7 @@ test("instanced GLB normalization and hydration preserve compiled Selena materia
 
   const batch = api.normalizeSceneInstancedGLBMeshEntry(raw, 0, null);
   const model = api.sceneInstancedGLBMeshToModels(batch, 0)[0];
-  for (const key of ["customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "shaderBackend", "shaderSource"]) {
+  for (const key of ["customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "shaderBackend", "shaderSource"] as const) {
     assert.equal(batch[key], raw[key], "batch " + key);
     assert.equal(model.materialOverride[key], raw[key], "model override " + key);
   }
@@ -76,7 +76,7 @@ test("instanced GLB Selena material survives inherited command normalization", (
 
 test("hoisted instanced GLB Selena shaders inflate before normalization and hydration", () => {
   const api = runtime();
-  const wire = {
+  const wire: { shaderLib?: object; instancedGLBMeshes: { [key: string]: unknown; customVertex?: string; customFragment?: string }[] } = {
     shaderLib: { vertex: "compiled vertex", fragment: "compiled fragment" },
     instancedGLBMeshes: ["a", "b"].map(id => ({
       id,

@@ -10,12 +10,13 @@ const {
   bootstrapRuntimeSource, bootstrapFeatureEnginesSource, bootstrapFeatureScene3DSource,
   FakeElement, createContext, installManualRAF, runScript, flushAsyncWork,
 } = require("./runtime-test-harness.ts");
+type FetchRoute = import("./runtime-test-harness.ts").FetchRoute;
 
-async function mountScene(extra: any) {
+async function mountScene(extra: object) {
   const mount = new FakeElement("div", null);
   mount.id = "parts";
   const events: string[] = [];
-  const fetchRoutes: any = { "/gosx/bootstrap-feature-engines.js": { text: bootstrapFeatureEnginesSource } };
+  const fetchRoutes: Record<string, FetchRoute> = { "/gosx/bootstrap-feature-engines.js": { text: bootstrapFeatureEnginesSource } };
   for (const part of ["controls", "input"]) {
     const file = "bootstrap-feature-scene3d-" + part + ".js";
     const source = readBuilt(file);
@@ -56,7 +57,7 @@ test("orbit controls arrive before the first frame, without canvas interactions"
   const scene = await mountScene({ controls: "orbit" });
   assert.deepEqual(scene.parts, ["controls"]);
   assert.deepEqual(scene.all, ["controls"]);
-  const canvas = scene.mount.children.find((child: any) => child.tagName === "CANVAS");
+  const canvas = scene.mount.children.find((child) => child.tagName === "CANVAS")!;
   assert.equal(canvas.style.touchAction, "none");
   assert.equal(canvas.style.cursor, "grab");
 });
@@ -64,7 +65,7 @@ test("orbit controls arrive before the first frame, without canvas interactions"
 test("drag to rotate has its handlers before the first frame", async () => {
   const scene = await mountScene({ dragToRotate: true });
   assert.deepEqual(scene.parts, ["controls", "input"]);
-  const canvas = scene.mount.children.find((child: any) => child.tagName === "CANVAS");
+  const canvas = scene.mount.children.find((child) => child.tagName === "CANVAS")!;
   assert.equal(canvas.style.cursor, "grab");
 });
 

@@ -70,14 +70,35 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import type { Browser, BrowserContext, Page } from "playwright-core";
 
 const SCHEMA_VERSION = 2;
 const DEFAULT_URL = "https://m31labs.dev/";
 const DEFAULT_OUT = "scene3d-probe";
 const DEFAULT_OFFSETS = [8, 10, 12];
 
-const BROWSER_CANDIDATES = {
+type RenderTruth = Awaited<ReturnType<typeof readRenderTruth>>;
+interface WebGPUReport {
+  available: boolean; reason?: string; vendor?: string; architecture?: string; device?: string; description?: string;
+  isFallbackAdapter?: boolean; features?: string[];
+}
+interface GPUReport {
+  webgpu: WebGPUReport | null;
+  webgl: { available: boolean; reason?: string; version?: string; vendor?: string; renderer?: string } | null;
+  userAgent: string;
+}
+interface ProbeReport {
+  schemaVersion: number; startedAt: string; finishedAt?: string; url: string; requestedBrowser: string;
+  host: { platform: string; release: string; node: string; cpus: number };
+  browser: { requested?: string; engine?: string; executablePath?: string; version?: string; expectedWebGPUImplementation?: string };
+  gpuReport: GPUReport | null;
+  samples: Array<Awaited<ReturnType<typeof capture>>>;
+  failures: string[]; warnings: string[]; pass: boolean;
+}
+declare const window: Window & { __gosx_scene3d_render_truth?: boolean; __gosx_telemetry_config?: object };
+
+const BROWSER_CANDIDATES: Record<string, string[]> = {
   edge: [
     "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
     "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
@@ -106,11 +127,11 @@ if (hasFlag("--diff")) {
 // Argument helpers
 // ---------------------------------------------------------------------------
 
-function hasFlag(name) {
+function hasFlag(name: string) {
   return argv.includes(name);
 }
 
-function readArg(name, fallback = "") {
+function readArg(name: string, fallback = "") {
   const prefix = `${name}=`;
   const inline = argv.find((arg) => arg.startsWith(prefix));
   if (inline) return inline.slice(prefix.length);
@@ -140,7 +161,7 @@ async function runRenderTruthProbe() {
 
   fs.mkdirSync(outDir, { recursive: true });
 
-  const report = {
+  const report: ProbeReport = {
     schemaVersion: SCHEMA_VERSION,
     startedAt: new Date().toISOString(),
     url,
@@ -154,10 +175,10 @@ async function runRenderTruthProbe() {
     pass: false,
   };
 
-  const consoleLines = [];
-  let browser = null;
-  let context = null;
-  let page = null;
+  const consoleLines: string[] = [];
+  let browser: Browser | null = null;
+  let context: BrowserContext | null = null;
+  let page: Page | null = null;
 
   try {
     const launch = await launchBrowser(browserName);
@@ -230,7 +251,7 @@ async function runRenderTruthProbe() {
     report.gpuReport = await collectGPUReport(page);
     evaluateProbe(report);
   } catch (err) {
-    report.failures.push(`probe error: ${err && err.message ? err.message : String(err)}`);
+    report.failures.push(`probe error: ${err && (err as Error).message ? (err as Error).message : String(err)}`);
   } finally {
     await page?.close().catch(() => {});
     await context?.close().catch(() => {});
@@ -248,7 +269,7 @@ async function runRenderTruthProbe() {
   process.exit(report.pass ? 0 : 1);
 }
 
-async function capture(page, outDir, label, offsetSeconds) {
+async function capture(page: Page, outDir: string, label: string, offsetSeconds: number) {
   const telemetry = await readRenderTruth(page);
   const file = path.join(outDir, `${label}.png`);
   await page.screenshot({ path: file, fullPage: false });
@@ -265,16 +286,16 @@ async function capture(page, outDir, label, offsetSeconds) {
 // evaluate. Everything here reports an observed GPU action or the specific
 // reason none happened -- no configuration values, because configuration is
 // what read healthy through every incident this probe exists to prevent.
-async function readRenderTruth(page) {
+async function readRenderTruth(page: Page) {
   return page.evaluate(() => {
     const mount = document.querySelector("[data-gosx-scene3d-renderer]")
       || document.querySelector("[data-gosx-scene3d-backend]")
       || document.querySelector("[data-gosx-scene3d]");
-    const canvas = document.querySelector("canvas[data-gosx-scene3d-canvas]") || document.querySelector("canvas");
-    const attr = (name) => (mount ? mount.getAttribute(name) || "" : "");
-    const num = (name) => Number(attr(name) || 0);
+    const canvas = document.querySelector<HTMLCanvasElement>("canvas[data-gosx-scene3d-canvas]") || document.querySelector("canvas");
+    const attr = (name: string) => (mount ? mount.getAttribute(name) || "" : "");
+    const num = (name: string) => Number(attr(name) || 0);
 
-    let backendTruth = null;
+    let backendTruth: object | null = null;
     try {
       const raw = attr("data-gosx-scene3d-render-backend-truth");
       backendTruth = raw ? JSON.parse(raw) : null;
@@ -358,15 +379,17 @@ async function readRenderTruth(page) {
 // collectGPUReport asks the BROWSER what hardware and what WGSL implementation
 // it has, independent of anything gosx published. If the two disagree, that
 // disagreement is itself the finding.
-async function collectGPUReport(page) {
+async function collectGPUReport(page: Page) {
   return page.evaluate(async () => {
-    const out = { webgpu: null, webgl: null, userAgent: navigator.userAgent };
+    const out: GPUReport = { webgpu: null, webgl: null, userAgent: navigator.userAgent };
 
     if (navigator.gpu && typeof navigator.gpu.requestAdapter === "function") {
       try {
-        const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+        // Only older Chromium has these two. isFallbackAdapter is a member of adapter.info today.
+        const adapter: GPUAdapter & { isFallbackAdapter?: boolean; requestAdapterInfo?(): Promise<GPUAdapterInfo> } | null =
+          await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
         if (adapter) {
-          let info: any = {};
+          let info: Partial<GPUAdapterInfo> = {};
           try {
             info = adapter.info || (adapter.requestAdapterInfo ? await adapter.requestAdapterInfo() : {}) || {};
           } catch (_err) {
@@ -387,7 +410,7 @@ async function collectGPUReport(page) {
           out.webgpu = { available: false, reason: "requestAdapter returned null" };
         }
       } catch (err) {
-        out.webgpu = { available: false, reason: String(err && err.message ? err.message : err) };
+        out.webgpu = { available: false, reason: String(err && (err as Error).message ? (err as Error).message : err) };
       }
     } else {
       out.webgpu = { available: false, reason: "navigator.gpu missing" };
@@ -408,7 +431,7 @@ async function collectGPUReport(page) {
         out.webgl = { available: false };
       }
     } catch (err) {
-      out.webgl = { available: false, reason: String(err && err.message ? err.message : err) };
+      out.webgl = { available: false, reason: String(err && (err as Error).message ? (err as Error).message : err) };
     }
 
     return out;
@@ -417,7 +440,7 @@ async function collectGPUReport(page) {
 
 // evaluateProbe turns the dump into PASS or FAIL. Every check below is one of
 // today's failures, expressed as an assertion that would have caught it.
-function evaluateProbe(report) {
+function evaluateProbe(report: ProbeReport) {
   const settled = report.samples.find((sample) => sample.label === "settled") || report.samples[report.samples.length - 1];
   const telemetry = settled && settled.telemetry;
   if (!telemetry || !telemetry.mountFound) {
@@ -503,7 +526,7 @@ function evaluateProbe(report) {
   }
 }
 
-function renderSummary(report, outDir) {
+function renderSummary(report: ProbeReport, outDir: string) {
   const lines = [];
   lines.push(report.pass ? "RESULT: PASS" : "RESULT: FAIL");
   lines.push(`url:      ${report.url}`);
@@ -561,8 +584,8 @@ function renderSummary(report, outDir) {
 // Browser launch
 // ---------------------------------------------------------------------------
 
-async function launchBrowser(name) {
-  const playwright = await import(playwrightCoreURL());
+async function launchBrowser(name: string) {
+  const playwright: typeof import("playwright-core") = await import(playwrightCoreURL());
   if (name === "firefox") {
     // Playwright's bundled Firefox is used when present; a system Firefox is
     // NOT interchangeable (playwright patches its remote protocol), so the
@@ -586,7 +609,7 @@ async function launchBrowser(name) {
   return { browser, engine: name === "edge" ? "blink-edge" : "blink", executablePath };
 }
 
-function browserExecutablePath(name) {
+function browserExecutablePath(name: string) {
   if (process.env.GOSX_BROWSER_EXECUTABLE) return process.env.GOSX_BROWSER_EXECUTABLE;
   const candidates = BROWSER_CANDIDATES[name] || BROWSER_CANDIDATES.edge;
   for (const candidate of candidates) {
@@ -620,8 +643,8 @@ async function runDiff() {
     console.error("usage: --diff <dirA> <dirB>");
     process.exit(2);
   }
-  const a = JSON.parse(fs.readFileSync(path.join(path.resolve(left), "report.json"), "utf8"));
-  const b = JSON.parse(fs.readFileSync(path.join(path.resolve(right), "report.json"), "utf8"));
+  const a: ProbeReport = JSON.parse(fs.readFileSync(path.join(path.resolve(left), "report.json"), "utf8"));
+  const b: ProbeReport = JSON.parse(fs.readFileSync(path.join(path.resolve(right), "report.json"), "utf8"));
 
   const lines = [`diff: ${left} vs ${right}`, ""];
   lines.push(`browser:        ${a.browser.requested} vs ${b.browser.requested}`);
@@ -629,7 +652,7 @@ async function runDiff() {
   lines.push(`result:         ${a.pass ? "PASS" : "FAIL"} vs ${b.pass ? "PASS" : "FAIL"}`);
   lines.push("");
 
-  const fields = [
+  const fields: Array<keyof RenderTruth> = [
     "backend", "fallbackReason", "implementation", "gpu",
     "postAuthored", "postDispatched", "postDead", "postFailed", "postPending",
     "meshSubmitted", "meshDrawn", "meshViewCulled", "meshUndrawable",

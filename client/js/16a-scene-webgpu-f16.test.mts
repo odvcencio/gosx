@@ -33,11 +33,17 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
 const webgpuSource = readSceneRendererBackendSrc("webgpu");
 
+type Context = import("node:vm").Context;
+interface PrecisionFixture {
+  api: { mode(device: object | null): string };
+  win: { __gosx_scene3d_webgpu_post_f16?: boolean };
+}
+
 // loadShaderVariants evaluates the preamble helper and the two shader bodies out
 // of the shipped source, then builds all four variants exactly as the renderer
 // does. It lifts real text, not a copy.
-function loadShaderVariants() {
-  function grab(name) {
+function loadShaderVariants(): Record<string, string> {
+  function grab(name: string) {
     const start = webgpuSource.indexOf("var " + name + " = [");
     assert.notEqual(start, -1, `${name} moved; update this loader`);
     const end = webgpuSource.indexOf("\n  ];", start);
@@ -47,7 +53,7 @@ function loadShaderVariants() {
   const preambleStart = webgpuSource.indexOf("function sceneWebGPUPostPrecisionPreamble");
   assert.notEqual(preambleStart, -1);
   const preamble = webgpuSource.slice(preambleStart, webgpuSource.indexOf("var WGSL_POST_BLUR_BODY"));
-  const sandbox = {};
+  const sandbox: Context = {};
   vm.runInNewContext(
     [
       preamble,
@@ -111,7 +117,7 @@ test("the blur weights sum to one, so the half-precision accumulator cannot over
   const from = webgpuSource.indexOf("function sceneBloomBlur(");
   assert.notEqual(from, -1);
   const blur: (radius?: number) => number[] = vm.runInNewContext(ts.transpile(webgpuSource.slice(from, webgpuSource.indexOf("\n}\n", from) + 2))
-    + "\nsceneBloomBlur", { sceneNumber: (value: any, fallback: any) => Number.isFinite(value) ? value : fallback });
+    + "\nsceneBloomBlur", { sceneNumber: (value: unknown, fallback: number) => Number.isFinite(value) ? value : fallback });
   let widest = 0;
   assert.deepEqual(blur(), blur(5), "the default radius");
   for (const radius of [0, 1, 2.5, 5, 12, 24, 38, 60, 200]) {
@@ -153,20 +159,20 @@ test("the stages where half precision bites are still f32", () => {
 
 // --- Variant selection ------------------------------------------------------
 
-function loadPrecisionMode() {
+function loadPrecisionMode(): PrecisionFixture {
   const startMark = "  function sceneWebGPUDeviceHasF16(";
   const endMark = "  function sceneWebGPUPostFrameContext(";
   const start = webgpuSource.indexOf(startMark);
   assert.notEqual(start, -1, "the precision helpers moved; update this loader");
   const body = webgpuSource.slice(start, webgpuSource.indexOf(endMark, start));
-  const sandbox = { window: {} };
+  const sandbox: Context = { window: {} };
   sandbox.window.window = sandbox.window;
   vm.runInNewContext(body + "\nout = { hasF16: sceneWebGPUDeviceHasF16, mode: sceneWebGPUPostPrecisionMode };", sandbox);
   return { api: sandbox.out, win: sandbox.window };
 }
 
-function deviceWith(features) {
-  return { features: { has: (name) => features.includes(name) } };
+function deviceWith(features: string[]) {
+  return { features: { has: (name: string) => features.includes(name) } };
 }
 
 test("a device that negotiated shader-f16 gets the half-precision chain", () => {
@@ -240,24 +246,24 @@ test(
 
 // Inspect the HLSL output too: valid WGSL can still lower to duplicate array
 // constructor definitions, which DXC rejects when Firefox uses the DX12 path.
-function loadBuiltinPostShaders() {
+function loadBuiltinPostShaders(): Record<string, string> {
   const statements = [];
   const names = [];
   const tree = ts.createSourceFile("webgpu.js", webgpuSource, ts.ScriptTarget.Latest, true);
   for (const node of tree.statements) {
     if (ts.isFunctionDeclaration(node) &&
-        ["sceneWebGPUPostPrecisionPreamble", "sceneWebGPUPostShaderSource"].includes(node.name?.text)) {
+        (["sceneWebGPUPostPrecisionPreamble", "sceneWebGPUPostShaderSource"] as Array<string | undefined>).includes(node.name?.text)) {
       statements.push(node.getText(tree));
     }
     if (!ts.isVariableStatement(node)) continue;
     for (const declaration of node.declarationList.declarations) {
       const name = declaration.name.getText(tree);
       if (!name.startsWith("WGSL_POST_") && name !== "WGSL_ENCODE_SRGB" && name !== "POST_DEPTH_VIEW_WGSL" && !name.startsWith("SCENE_SELENA_")) continue;
-      statements.push(`var ${name} = ${declaration.initializer.getText(tree)};`);
+      statements.push(`var ${name} = ${declaration.initializer!.getText(tree)};`);
       if (name.startsWith("WGSL_POST_") && !name.endsWith("_BODY")) names.push(name);
     }
   }
-  const context = {};
+  const context: Context = {};
   vm.runInNewContext(statements.join("\n") + `\nshaders = { ${names.join(", ")} };`, context);
   return context.shaders;
 }

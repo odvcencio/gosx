@@ -25,6 +25,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -105,15 +106,27 @@ const exposeSrc = `
 
 // --- minimal DOM stub -------------------------------------------------
 
+type FakeNode = FakeElement | FakeTextNode;
+interface FakeFragment { nodeType: 11; childNodes: FakeNode[]; appendChild(node: FakeNode): FakeNode; }
+
 class FakeTextNode {
-  constructor(text) {
+  declare nodeType: 3;
+  declare textContent: string;
+  constructor(text: string) {
     this.nodeType = 3;
     this.textContent = text;
   }
 }
 
 class FakeElement {
-  constructor(tag) {
+  declare nodeType: 1;
+  declare tagName: string;
+  declare childNodes: FakeNode[];
+  declare _attrs: Record<string, string>;
+  declare style: Record<string, string>;
+  declare className: string;
+  declare animate?: (keyframes: Keyframe[], options: KeyframeAnimationOptions) => ReturnType<typeof fakeAnimation>;
+  constructor(tag: string) {
     this.nodeType = 1;
     this.tagName = String(tag || "div").toUpperCase();
     this.childNodes = [];
@@ -121,13 +134,13 @@ class FakeElement {
     this.style = {};
     this.className = "";
   }
-  get textContent() {
+  get textContent(): string {
     return this.childNodes.map((node) => node.textContent || "").join("");
   }
-  set textContent(value) {
+  set textContent(value: string) {
     this.childNodes = value ? [new FakeTextNode(String(value))] : [];
   }
-  appendChild(node) {
+  appendChild(node: FakeNode | FakeFragment) {
     // A DocumentFragment's children move into the parent on append, same as
     // real DOM -- gosxMotionSplitUnits relies on this to flush its fragment.
     if (node && node.nodeType === 11) {
@@ -139,23 +152,23 @@ class FakeElement {
     this.childNodes.push(node);
     return node;
   }
-  getAttribute(name) {
+  getAttribute(name: string) {
     return Object.prototype.hasOwnProperty.call(this._attrs, name) ? this._attrs[name] : null;
   }
-  hasAttribute(name) {
+  hasAttribute(name: string) {
     return Object.prototype.hasOwnProperty.call(this._attrs, name);
   }
-  setAttribute(name, value) {
+  setAttribute(name: string, value: string) {
     this._attrs[name] = String(value);
   }
-  removeAttribute(name) {
+  removeAttribute(name: string) {
     delete this._attrs[name];
   }
   // Supports only the ".class-name" form gosxMotionSplitUnits issues.
-  querySelectorAll(selector) {
+  querySelectorAll(selector: string) {
     const cls = selector.startsWith(".") ? selector.slice(1) : null;
-    const out = [];
-    const walk = (node) => {
+    const out: FakeElement[] = [];
+    const walk = (node: FakeElement) => {
       for (const child of node.childNodes || []) {
         if (child && child.nodeType === 1) {
           if (cls && String(child.className || "").split(/\s+/).filter(Boolean).includes(cls)) {
@@ -170,7 +183,7 @@ class FakeElement {
   }
 }
 
-function makeTextEl(text) {
+function makeTextEl(text: string) {
   const el = new FakeElement("div");
   el.textContent = text;
   return el;
@@ -178,7 +191,7 @@ function makeTextEl(text) {
 
 function makeDocument() {
   return {
-    createDocumentFragment() {
+    createDocumentFragment(): FakeFragment {
       return {
         nodeType: 11,
         childNodes: [],
@@ -188,10 +201,10 @@ function makeDocument() {
         },
       };
     },
-    createElement(tag) {
+    createElement(tag: string) {
       return new FakeElement(tag);
     },
-    createTextNode(text) {
+    createTextNode(text: string) {
       return new FakeTextNode(text);
     },
     addEventListener() {},
@@ -205,11 +218,31 @@ function makeDocument() {
   };
 }
 
+interface MotionRecord {
+  element: FakeElement;
+  config: { preset: string; duration: number; delay: number; easing: string; stagger: number } | null;
+  played?: boolean;
+  animation?: unknown;
+  unitAnimations?: unknown[] | null;
+}
+// What exposeSrc puts on window.__test_hooks.
+interface MotionHooks {
+  gosxMotionSplitUnits(element: FakeElement, mode: string): FakeElement[];
+  playManagedMotionUnits(record: MotionRecord, units: FakeElement[]): void;
+  playManagedMotion(record: MotionRecord, trigger: string): void;
+  normalizeGosxMotionSplit(value?: string): string;
+  GOSX_MOTION_UNIT_CLASS: string;
+  GOSX_MOTION_SPLIT_ATTR: string;
+  GOSX_MOTION_REVEALED_ATTR: string;
+  GOSX_MOTION_LIFE_TOKEN: string;
+  document: ReturnType<typeof makeDocument>;
+}
+
 // runModule loads the helpers, the real 05-document-env.ts source, and the
 // internal-hooks capture script into one shared vm context, then returns the
 // exposed hooks plus the raw context for anything else a test might need.
-function runModule() {
-  const ctx = { console };
+function runModule(): MotionHooks {
+  const ctx: Context = { console };
   ctx.document = makeDocument();
   ctx.window = {
     __gosx: {},
@@ -218,7 +251,9 @@ function runModule() {
   };
   ctx.window.document = ctx.document;
   class CustomEvent {
-    constructor(type, init = {}) {
+    declare type: string;
+    declare detail: unknown;
+    constructor(type: string, init: { detail?: unknown } = {}) {
       this.type = type;
       this.detail = init.detail;
     }
@@ -308,18 +343,6 @@ test("line mode: one unit per newline-delimited line", () => {
   }
 });
 
-// BUG (found while testing, implementation left unchanged): unlike char and
-// word mode, line mode's split does not preserve its separators. It splits
-// on `text.split(/\r?\n/)` with no capturing group, so the newline
-// characters between lines are discarded rather than kept as plain text
-// nodes. Rebuilding the element from the returned spans therefore loses both
-// the newlines AND any inter-line spacing -- textContent goes from
-// "First line\nSecond line" to "First lineSecond line" (line 3 words run
-// together with no separator at all, not even a line break). Char and word
-// mode do not have this defect: both use a capturing split
-// (`text.split(/(\s+)/)` for word) that keeps whitespace as sibling text
-// nodes. This test pins the current (lossy) behavior; it is not asserting
-// this is correct.
 // Regression: line mode originally split on /\r?\n/ with no capturing group,
 // which discarded the separators. Rebuilding the element from the units then
 // ran adjacent lines together — "First line\nSecond line" rendered as
@@ -417,7 +440,7 @@ test("stagger: unit N receives delay = base delay + stagger * N", () => {
   const units = hooks.gosxMotionSplitUnits(el, "char");
   assert.equal(units.length, 4);
 
-  const calls = [];
+  const calls: { index: number; keyframes: Keyframe[]; options: KeyframeAnimationOptions }[] = [];
   units.forEach((unit, index) => {
     unit.animate = (keyframes, options) => {
       calls.push({ index, keyframes, options });
@@ -425,7 +448,7 @@ test("stagger: unit N receives delay = base delay + stagger * N", () => {
     };
   });
 
-  const record = {
+  const record: MotionRecord = {
     element: el,
     config: {
       preset: "fade",
@@ -446,7 +469,7 @@ test("stagger: unit N receives delay = base delay + stagger * N", () => {
 
   // The record tracks the animation with the largest delay -- normally the
   // last unit -- as its representative "when does this settle" animation.
-  assert.equal(record.unitAnimations.length, 4);
+  assert.equal(record.unitAnimations!.length, 4);
 });
 
 test("stagger of 0 gives every unit the same (base) delay", () => {
@@ -454,7 +477,7 @@ test("stagger of 0 gives every unit the same (base) delay", () => {
   const el = makeTextEl("xyz");
   const units = hooks.gosxMotionSplitUnits(el, "char");
 
-  const calls = [];
+  const calls: KeyframeAnimationOptions[] = [];
   units.forEach((unit) => {
     unit.animate = (keyframes, options) => {
       calls.push(options);
@@ -481,7 +504,7 @@ test("fail-safe: every unit animation is created with fill: \"both\" (no CSS pre
   const el = makeTextEl("word");
   const units = hooks.gosxMotionSplitUnits(el, "char");
 
-  const calls = [];
+  const calls: KeyframeAnimationOptions[] = [];
   units.forEach((unit) => {
     unit.animate = (keyframes, options) => {
       calls.push(options);

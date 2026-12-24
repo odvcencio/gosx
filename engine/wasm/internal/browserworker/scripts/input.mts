@@ -1,6 +1,10 @@
 // Drives page input for the worker input test: keyboard, mouse and a fake
 // gamepad (headless Chromium has none, so navigator.getGamepads is replaced).
-export async function init(page) {
+import type { Page } from "playwright";
+
+declare const window: Window & { __pads: unknown[]; __reports?: { kind: string }[]; __done?: boolean };
+
+export async function init(page: Page) {
   await page.addInitScript(() => {
     window.__pads = [];
     Object.defineProperty(navigator, "getGamepads", { configurable: true, value: () => window.__pads });
@@ -8,12 +12,12 @@ export async function init(page) {
 }
 
 // Built inside the page so timestamp uses the page's clock, as a real pad's does.
-const setPad = (page, buttons, axes) => page.evaluate(({ buttons, axes }) => {
+const setPad = (page: Page, buttons: number[], axes: number[]) => page.evaluate(({ buttons, axes }) => {
   window.__pads = [{ index: 0, id: "Fake Pad (STANDARD GAMEPAD)", mapping: "standard", connected: true, timestamp: performance.now(),
     buttons: buttons.map(value => ({ value, pressed: value > 0.5 })), axes }];
 }, { buttons, axes });
 
-export async function run(page) {
+export async function run(page: Page) {
   await page.waitForFunction(() => (window.__reports || []).some(r => r.kind === "input-ready"), null, { timeout: 30000 });
   await page.mouse.move(40, 50);
   await page.keyboard.down("KeyA");

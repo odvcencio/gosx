@@ -6,13 +6,39 @@
 // a NEW bundle per frame, the way mount.ts does.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
 const { createBoardWebGPUHarness, flushAsyncWork } = require("./runtime-test-harness.ts");
+type BoardHarnessOptions = import("./runtime-test-harness.ts").BoardHarnessOptions;
+type BoardWebGPUHarness = import("./runtime-test-harness.ts").BoardWebGPUHarness;
+type FakeGPU = import("./runtime-test-harness.ts").FakeGPU;
+type FakeGPUBuffer = import("./runtime-test-harness.ts").FakeGPUBuffer;
+type FakeGPUDevice = import("./runtime-test-harness.ts").FakeGPUDevice;
+type FakeGPUPass = import("./runtime-test-harness.ts").FakeGPUPass;
+type SceneDrawBundle = import("./runtime-test-harness.ts").SceneDrawBundle;
+type SceneInstancedMesh = import("./runtime-test-harness.ts").SceneInstancedMesh;
+type GPUDrivenSettings = import("./gpu-driven-strict-harness.ts").GPUDrivenSettings;
 
-function golden(name) {
+interface InstancedMesh {
+  colors?: string[]; transforms?: ArrayLike<number> | null; _instanceStreamRevision?: number; _quantizedTRS?: { revision: number; [field: string]: unknown };
+}
+interface DrawnBatch { id: string; count: number; _quantizedTRS?: object | null }
+interface InstancedState { gpuDriven?: GPUDrivenSettings; instancedMeshes: InstancedMesh[] }
+type InstancingAPI = import("./runtime-test-harness.ts").SceneFrameAPI<InstancedState>;
+interface InstancedBundle extends SceneDrawBundle {
+  gpuDriven?: GPUDrivenSettings; instancedMeshes: (SceneInstancedMesh & { _cachedInstanceColors?: Float32Array })[];
+}
+interface SceneOptions { light?: boolean; surface?: boolean; noDepthWrite?: boolean; transmission?: boolean }
+interface HarnessOptions extends Pick<BoardHarnessOptions, "configureDevice"> { production?: boolean; device?: BoardHarnessOptions["fakeDeviceOptions"] }
+// Both builders by what one replacement for the two needs.
+interface PipelineBuilders extends Omit<FakeGPUDevice, "createRenderPipeline" | "createComputePipeline"> {
+  createRenderPipeline(descriptor: { label?: string }): object;
+  createComputePipeline(descriptor: { label?: string }): object;
+}
+
+function golden(name: string) {
   return fs.readFileSync(path.join(__dirname, "testdata", "elio", name), "utf8").replace(/\n$/, "");
 }
 
@@ -82,15 +108,15 @@ test("gpu-driven: pure helpers match appendix B", async () => {
 });
 
 
-function transformsFor(count) {
-  const out = [];
+function transformsFor(count: number) {
+  const out: number[] = [];
   for (let i = 0; i < count; i += 1) out.push(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, (i % 10) - 5, 0, -Math.floor(i / 10), 1);
   return out;
 }
 
-function sceneState(api, gpuDriven, options) {
+function sceneState(api: InstancingAPI, gpuDriven: GPUDrivenSettings | null, options?: SceneOptions) {
   const opts = options || {};
-  const scene = {
+  const scene: { instancedMeshes: { depthWrite?: boolean; [field: string]: unknown }[]; lights?: object[]; gpuDriven?: GPUDrivenSettings } = {
     instancedMeshes: [
       { id: "crates", count: 30, kind: "box", width: 0.5, height: 0.5, depth: 0.5, transforms: transformsFor(30), castShadow: true, colors: new Array(30).fill("#ff8800") },
       { id: "orbs", count: 12, kind: "sphere", radius: 0.3, transforms: transformsFor(12) },
@@ -112,8 +138,8 @@ function sceneState(api, gpuDriven, options) {
   return api.createSceneState({ scene }, { tier: "full" });
 }
 
-function frameBundle(api, state) {
-  const bundle = api.createSceneRenderBundle(
+function frameBundle(api: InstancingAPI, state: InstancedState) {
+  const bundle: InstancedBundle = api.createSceneRenderBundle(
     64, 64, "#000000",
     { x: 0, y: 2, z: 12, fov: 60, near: 0.05, far: 200 },
     [], [], [], [], api.sceneStateLights(state), {}, 0, [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false,
@@ -122,7 +148,7 @@ function frameBundle(api, state) {
   return bundle;
 }
 
-async function renderFrames(harness, api, state, frames) {
+async function renderFrames(harness: BoardWebGPUHarness, api: InstancingAPI, state: InstancedState, frames: number) {
   for (let frame = 0; frame < frames; frame += 1) {
     harness.fake.state.renderPasses.length = 0;
     harness.fake.state.computePasses.length = 0;
@@ -131,7 +157,7 @@ async function renderFrames(harness, api, state, frames) {
   }
 }
 
-async function gpuDrivenHarness(options) {
+async function gpuDrivenHarness(options?: HarnessOptions) {
   const opts = options || {};
   const harness = await createBoardWebGPUHarness({ fresh: opts.production !== true, configureDevice: opts.configureDevice, fakeDeviceOptions: Object.assign({ timestampQuery: true }, opts.device || {}) });
   harness.canvas.width = 64;
@@ -146,10 +172,10 @@ async function gpuDrivenHarness(options) {
   return { harness, api: harness.env.context.__gosx_scene3d_api };
 }
 
-const label = (buffer) => buffer && buffer.label;
-const mainPasses = (fake) => fake.state.renderPasses.filter((pass) => pass.descriptor && pass.descriptor.colorAttachments && pass.descriptor.colorAttachments.length > 0 && pass.descriptor.label !== "gosx-frame-end-marker");
-const shadowPasses = (fake) => fake.state.renderPasses.filter((pass) => pass.descriptor && pass.descriptor.colorAttachments && pass.descriptor.colorAttachments.length === 0);
-const cullPasses = (fake) => fake.state.computePasses.filter((pass) => pass.descriptor && pass.descriptor.label === "gosx-gpu-driven-cull");
+const label = (buffer: FakeGPUBuffer) => buffer && buffer.label;
+const mainPasses = (fake: FakeGPU) => fake.state.renderPasses.filter((pass) => pass.descriptor && pass.descriptor.colorAttachments && pass.descriptor.colorAttachments.length > 0 && pass.descriptor.label !== "gosx-frame-end-marker");
+const shadowPasses = (fake: FakeGPU) => fake.state.renderPasses.filter((pass) => pass.descriptor && pass.descriptor.colorAttachments && pass.descriptor.colorAttachments.length === 0);
+const cullPasses = (fake: FakeGPU) => fake.state.computePasses.filter((pass) => pass.descriptor && pass.descriptor.label === "gosx-gpu-driven-cull");
 
 test("gpu-driven: without the mode the renderer takes its classic path", async () => {
   const { harness, api } = await gpuDrivenHarness();
@@ -175,7 +201,7 @@ test("gpu-driven: frustum mode culls once and draws owned meshes indirectly", as
   const main = mainPasses(fake)[0];
   const indirect = main.drawIndirects.filter((d) => label(d.buffer) === "gosx.gpu-driven.args");
   assert.deepEqual(indirect.map((d) => d.offset), [0, 64], "slot 0 of mesh 0 and mesh 1");
-  assert.equal(indirect[0].pipeline.desc.label, "gosx-gpu-driven-pbr");
+  assert.equal(indirect[0].pipeline!.desc.label, "gosx-gpu-driven-pbr");
   assert.equal(main.pipelines.filter((p: unknown) => p === indirect[0].pipeline).length, 1,
     "consecutive indirect draws share a pipeline within one pass");
   assert.equal(main.bindGroups.filter((b: { slot: number }) => b.slot === 2).length, 1,
@@ -200,7 +226,7 @@ test("gpu-driven: shadow lights cull casters and draw from their own slot", asyn
   const shadow = shadowPasses(fake).find((pass) => pass.drawIndirects.length > 0);
   assert.ok(shadow, "the shadow pass draws owned casters indirectly");
   assert.deepEqual(shadow.drawIndirects.map((d) => d.offset), [32], "slot 2 of the one owned caster (orbs cast no shadow)");
-  assert.equal(shadow.drawIndirects[0].pipeline.desc.label, "gosx-gpu-driven-shadow");
+  assert.equal(shadow.drawIndirects[0].pipeline!.desc.label, "gosx-gpu-driven-shadow");
 });
 
 test("gpu-driven: frustum mode keeps render bundles replaying and uploads only on change", async () => {
@@ -222,7 +248,7 @@ test("gpu-driven: frustum mode keeps render bundles replaying and uploads only o
 test("gpu-driven: vertex shader derivations swap every instance input", async () => {
   const { harness, api } = await gpuDrivenHarness();
   await renderFrames(harness, api, sceneState(api, {}), 2);
-  const code = (name) => harness.fake.state.shaderModules.find((m) => m.label === name).code;
+  const code = (name: string) => harness.fake.state.shaderModules.find((m) => m.label === name)!.code;
   const pbr = code("gosx-gpu-driven-pbr-vert");
   assert.ok(pbr.includes("@location(4) gdSlot: u32,"));
   assert.ok(pbr.includes("@group(2) @binding(0) var<storage, read> gdInstances: array<GDInstance>;"));
@@ -251,7 +277,7 @@ test("gpu-driven: material layout matches the renderer's dynamic model binding",
   await renderFrames(harness, api, sceneState(api, {}), 4);
   const pipeline = harness.fake.state.renderPipelines.find(value => value.desc.label === "gosx-gpu-driven-pbr");
   assert.ok(pipeline, "the indirect PBR pipeline must be created");
-  const expected = pipeline.desc.layout.desc.bindGroupLayouts[1].desc.entries;
+  const expected = pipeline.desc.layout.desc!.bindGroupLayouts[1].desc.entries;
   const draws = mainPasses(harness.fake).flatMap(pass => pass.drawIndirects).filter(draw => draw.pipeline === pipeline);
   assert.ok(draws.length > 0, "the indirect pipeline must draw");
   for (const draw of draws) {
@@ -266,17 +292,17 @@ test("gpu-driven: a Selena surface retains its fragment and uniform bindings in 
   const { harness, api } = await gpuDrivenHarness({ production: true });
   await renderFrames(harness, api, sceneState(api, { occlusion: true }, { surface: true }), 5);
   const main = mainPasses(harness.fake);
-  const surface = main.flatMap(pass => pass.drawIndirects).find(draw => draw.pipeline.desc.label === "gosx-gpu-driven-pbr-selena");
+  const surface = main.flatMap(pass => pass.drawIndirects).find(draw => draw.pipeline!.desc.label === "gosx-gpu-driven-pbr-selena");
   assert.ok(surface, "the authored batch must reach an indirect Selena draw");
-  const pipeline = surface.pipeline.desc;
+  const pipeline = surface.pipeline!.desc;
   assert.match(pipeline.vertex.module.code, /@group\(3\) @binding\(0\) var<storage, read> gdInstances/);
-  assert.match(pipeline.fragment.module.code, /@group\(2\) @binding\(0\) var<uniform> selenaParams/);
-  assert.deepEqual(Array.from(pipeline.layout.desc.bindGroupLayouts).slice(2).map(layout => layout.desc.label),
+  assert.match(pipeline.fragment!.module.code, /@group\(2\) @binding\(0\) var<uniform> selenaParams/);
+  assert.deepEqual(Array.from(pipeline.layout.desc!.bindGroupLayouts).slice(2).map(layout => layout.desc.label),
     ["gosx-selena-surface", "gosx-gpu-driven-instances"]);
   const bindings = main.flatMap(pass => pass.bindGroups);
   assert.ok(bindings.some(b => b.slot === 2 && b.group.desc.layout.desc.label === "gosx-selena-surface"));
   assert.ok(bindings.some(b => b.slot === 3 && b.group.desc.layout.desc.label === "gosx-gpu-driven-instances"));
-  assert.ok(main.flatMap(pass => pass.drawIndirects).some(draw => draw.pipeline.desc.label === "gosx-gpu-driven-pbr"),
+  assert.ok(main.flatMap(pass => pass.drawIndirects).some(draw => draw.pipeline!.desc.label === "gosx-gpu-driven-pbr"),
     "the standard batch shares the same cull");
 });
 
@@ -295,8 +321,8 @@ test("gpu-driven: failure to build the indirect Selena pipeline keeps its classi
   await renderFrames(harness, api, sceneState(api, {}, { surface: true }), 5);
   const passes = mainPasses(harness.fake);
   assert.equal(rejected, 1, JSON.stringify(harness.env.consoleLogs));
-  assert.ok(passes.flatMap(pass => pass.draws).some(draw => draw.pipeline?.desc.fragment.module.label === "selena-surface-frag"));
-  assert.ok(passes.flatMap(pass => pass.drawIndirects).some(draw => draw.pipeline.desc.label === "gosx-gpu-driven-pbr"));
+  assert.ok(passes.flatMap(pass => pass.draws).some(draw => draw.pipeline?.desc.fragment!.module.label === "selena-surface-frag"));
+  assert.ok(passes.flatMap(pass => pass.drawIndirects).some(draw => draw.pipeline!.desc.label === "gosx-gpu-driven-pbr"));
   assert.equal(harness.renderer.getFailureReason(), "");
 });
 
@@ -304,9 +330,9 @@ test("gpu-driven: a surface without depth writes draws only in the classic opaqu
   const { harness, api } = await gpuDrivenHarness();
   await renderFrames(harness, api, sceneState(api, { occlusion: true }, { surface: true, noDepthWrite: true }), 5);
   const [early, late] = mainPasses(harness.fake);
-  const surfaceDraws = pass => pass.draws.filter(draw => draw.pipeline?.desc.fragment.module.label === "selena-surface-frag");
+  const surfaceDraws = (pass: FakeGPUPass) => pass.draws.filter(draw => draw.pipeline?.desc.fragment!.module.label === "selena-surface-frag");
   assert.equal(surfaceDraws(early).length, 1);
-  assert.equal(surfaceDraws(early)[0].pipeline.desc.depthStencil.depthWriteEnabled, false);
+  assert.equal(surfaceDraws(early)[0].pipeline!.desc.depthStencil!.depthWriteEnabled, false);
   assert.equal(surfaceDraws(late).length, 0);
   assert.equal(harness.mount.getAttribute("data-gosx-scene3d-webgpu-gpu-driven-meshes"), "1");
 });
@@ -315,7 +341,7 @@ test("gpu-driven: pipeline settlement wakes a stationary scene after host readin
   const { harness, api } = await gpuDrivenHarness();
   const createHost = api.createSceneGPUDrivenHost;
   let ready = 0;
-  api.createSceneGPUDrivenHost = function(device, hooks) {
+  api.createSceneGPUDrivenHost = function(device: object, hooks: { onResourceReady(): void }) {
     assert.equal(typeof hooks.onResourceReady, "function", "renderer must forward its resource-ready notification");
     const notify = hooks.onResourceReady;
     hooks.onResourceReady = function() { ready++; notify(); };
@@ -355,14 +381,14 @@ test("gpu-driven: two-phase occlusion splits the main pass around a Hi-Z build",
   const late = passes[1];
   assert.equal(late.descriptor.label, "gosx-main-late");
   assert.equal(late.descriptor.colorAttachments[0].loadOp, "load");
-  assert.equal(late.descriptor.depthStencilAttachment.depthLoadOp, "load");
+  assert.equal(late.descriptor.depthStencilAttachment!.depthLoadOp, "load");
   assert.equal(passes[0].ended, true);
-  assert.equal(passes[0].descriptor.timestampWrites.endOfPassWriteIndex, undefined, "the early pass only stamps the start");
-  assert.equal(late.descriptor.timestampWrites.endOfPassWriteIndex, passes[0].descriptor.timestampWrites.beginningOfPassWriteIndex + 1, "the late pass stamps the end");
+  assert.equal(passes[0].descriptor.timestampWrites!.endOfPassWriteIndex, undefined, "the early pass only stamps the start");
+  assert.equal(late.descriptor.timestampWrites!.endOfPassWriteIndex, passes[0].descriptor.timestampWrites!.beginningOfPassWriteIndex! + 1, "the late pass stamps the end");
   assert.deepEqual(late.drawIndirects.map((d) => d.offset), [16, 80], "slot 1 of both owned meshes");
   const hiz = fake.state.computePasses.find((pass) => pass.descriptor && pass.descriptor.label === "gosx-gpu-driven-hiz");
   assert.ok(hiz, "Hi-Z pass ran");
-  assert.deepEqual(hiz.dispatches.map(d => [d.workgroupCountX, d.workgroupCountY, d.pipeline.desc.label]), [
+  assert.deepEqual(hiz.dispatches.map(d => [d.workgroupCountX, d.workgroupCountY, d.pipeline!.desc.label]), [
     [4, 4, "gosx-gpu-driven-hiz-seed"],
     [1, 1, "gosx-gpu-driven-hiz-downsample"],
   ], "six pyramid levels in two dispatches");
@@ -372,20 +398,20 @@ test("gpu-driven: two-phase occlusion splits the main pass around a Hi-Z build",
 
 for (const rejected of ["gosx-gpu-driven-cull", "gosx-gpu-driven-pbr"]) {
   test(`gpu-driven: scoped synchronous ${rejected} rejection keeps the classic renderer safe`, async () => {
-    const warnings = [], stack = [], message = "Validation Error: rejected " + rejected;
+    const warnings: string[] = [], stack: { filter?: GPUErrorFilter; error: { message: string } | null }[] = [], message = "Validation Error: rejected " + rejected;
     let attempts = 0;
-    const { harness, api } = await gpuDrivenHarness({ configureDevice(device, state, env) {
-      env.context.console = { warn: (...args) => warnings.push(args.join(" ")), error() {}, log() {} };
+    const { harness, api } = await gpuDrivenHarness({ configureDevice(device: PipelineBuilders, state, env) {
+      env.context.console = { warn: (...args: unknown[]) => warnings.push(args.join(" ")), error() {}, log() {} };
       device.createRenderPipelineAsync = device.createComputePipelineAsync = undefined;
       device.pushErrorScope = filter => stack.push({ filter, error: null });
-      device.popErrorScope = () => Promise.resolve(stack.pop().error);
-      for (const method of ["createRenderPipeline", "createComputePipeline"]) {
+      device.popErrorScope = () => Promise.resolve(stack.pop()!.error);
+      for (const method of ["createRenderPipeline", "createComputePipeline"] as const) {
         const create = device[method];
         device[method] = descriptor => {
-          assert.equal(stack.at(-1).filter, "validation");
+          assert.equal(stack.at(-1)!.filter, "validation");
           if (descriptor.label === rejected) {
             attempts++;
-            stack.at(-1).error = { message };
+            stack.at(-1)!.error = { message };
           }
           return create(descriptor);
         };
@@ -429,8 +455,8 @@ test("gpu-driven: selective bloom preserves both MSAA attachments across occlusi
   }
   assert.ok(late.drawIndirects.length, "actual indirect draw uses the MRT pipeline");
   for (const draw of late.drawIndirects) {
-    assert.equal(draw.pipeline.desc.fragment.entryPoint, "fragmentMainSpecular");
-    assert.deepEqual(Array.from(draw.pipeline.desc.fragment.targets, target => target.format), ["rgba16float", "rgba16float"]);
+    assert.equal(draw.pipeline!.desc.fragment!.entryPoint, "fragmentMainSpecular");
+    assert.deepEqual(Array.from(draw.pipeline!.desc.fragment!.targets, target => target.format), ["rgba16float", "rgba16float"]);
   }
   assert.equal(harness.renderer.getFailureReason(), "");
   harness.renderer.dispose();
@@ -450,7 +476,7 @@ test("gpu-driven: transmission continuation resolves both selective MSAA attachm
   }
   const passes = mainPasses(harness.fake).filter(p => p.descriptor.colorAttachments.length === 2);
   assert.equal(passes.length, 3, "opaque, late occlusion, then transparent transmission");
-  for (const attachment of passes.at(-1).descriptor.colorAttachments) {
+  for (const attachment of passes.at(-1)!.descriptor.colorAttachments) {
     assert.equal(attachment.loadOp, "load");
     assert.ok(attachment.resolveTarget, "transparent contribution must reach the resolved texture");
   }
@@ -475,7 +501,7 @@ test("gpu-driven: changed palettes upload correctly while CPU color storage is r
   const second = frameBundle(api, state);
   harness.renderer.render(second, { width:64,height:64 }, { nowMS:96,active:true });
   await flushAsyncWork();
-  assert.equal(second.instancedMeshes[0]._cachedInstanceColors.buffer, prepared.buffer);
+  assert.equal(second.instancedMeshes[0]._cachedInstanceColors!.buffer, prepared.buffer);
   const writes = harness.fake.state.writeBufferCalls.slice(mark).filter(call => label(call.buffer) === "gosx.gpu-driven.instances");
   assert.equal(writes.length, 1); assert.equal(writes[0].offset, 0);
   const data = writes[0].data;
@@ -495,7 +521,7 @@ test("S3D-48: 300 unchanged frames skip transform scans for revision-owned insta
     return origScale(tf, count);
   };
   const origFingerprint = api.sceneInstanceTransformFingerprint;
-  api.sceneInstanceTransformFingerprint = function(tf: any, count: any) {
+  api.sceneInstanceTransformFingerprint = function(tf: Float32Array, count: number) {
     fingerprintCalls += 1;
     return origFingerprint(tf, count);
   };
@@ -521,9 +547,9 @@ test("S3D-48: 300 unchanged frames skip transform scans for revision-owned insta
     }
     assert.equal(fingerprintCalls, 0, "revision-owned instances must perform 0 transform scans across 300 frames");
 
-    const beforeBump = harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.cull.input").length;
+    const beforeBump = harness.fake.state.writeBufferCalls.filter((c) => label(c.buffer) === "gosx.cull.input").length;
     assert.ok(beforeBump >= 1, "initial culled transforms upload must have occurred");
-    const writesTo = (name: string) => harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === name).length;
+    const writesTo = (name: string) => harness.fake.state.writeBufferCalls.filter((c) => label(c.buffer) === name).length;
     const priorUniforms = writesTo("gosx.cull.uniform"), priorArgs = writesTo("gosx.cull.drawArgs");
     assert.ok(priorUniforms > 0);
     revState.instancedMeshes[0].transforms[12] += 1;
@@ -535,7 +561,7 @@ test("S3D-48: 300 unchanged frames skip transform scans for revision-owned insta
     );
     harness.renderer.render(bumpedBundle, { width: 64, height: 64 }, { nowMS: 5000, active: true });
     assert.equal(fingerprintCalls, 0);
-    const afterBump = harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.cull.input").length;
+    const afterBump = harness.fake.state.writeBufferCalls.filter((c) => label(c.buffer) === "gosx.cull.input").length;
     assert.equal(afterBump, beforeBump + 1, "bumping transformRevision triggers input buffer upload");
     assert.equal(writesTo("gosx.cull.uniform"), priorUniforms, "camera and instance count stayed fixed");
     assert.equal(writesTo("gosx.cull.drawArgs"), priorArgs + 1, "new transforms still reset the counter");
@@ -551,7 +577,7 @@ test("S3D-48: 300 unchanged frames skip transform scans for revision-owned insta
         [], [], [], [], [], {}, 0, [], api.sceneStateInstancedMeshesWithMaterials(revState), [], [], [], 0, false,
       );
       harness.renderer.render(next, { width: 64, height: 64 }, { nowMS: 5004 + i * 4, active: true });
-      assert.equal(harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.cull.input").length,
+      assert.equal(harness.fake.state.writeBufferCalls.filter((c) => label(c.buffer) === "gosx.cull.input").length,
         afterBump + 1, "replacement with unchanged revision uploads once");
     }
     assert.equal(fingerprintCalls, 0);
@@ -571,7 +597,7 @@ test("S3D-48: 300 unchanged frames skip transform scans for revision-owned insta
       [], [], [], [], [], {}, 0, [], api.sceneStateInstancedMeshesWithMaterials(mutState), [], [], [], 0, false,
     );
     harness.renderer.render(mutB1Ready, { width: 64, height: 64 }, { nowMS: 5030, active: true });
-    const mutBefore = harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.cull.input").length;
+    const mutBefore = harness.fake.state.writeBufferCalls.filter((c) => label(c.buffer) === "gosx.cull.input").length;
     mutTf[12] += 2;
     const mutB2 = api.createSceneRenderBundle(
       64, 64, "#000000", { x: 0, y: 2, z: 20, fov: 60, near: 0.05, far: 200 },
@@ -579,7 +605,7 @@ test("S3D-48: 300 unchanged frames skip transform scans for revision-owned insta
     );
     harness.renderer.render(mutB2, { width: 64, height: 64 }, { nowMS: 5040, active: true });
     assert.ok(fingerprintCalls >= 2, "unowned mutable transforms must keep fingerprinting");
-    const mutAfter = harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.cull.input").length;
+    const mutAfter = harness.fake.state.writeBufferCalls.filter((c) => label(c.buffer) === "gosx.cull.input").length;
     assert.equal(mutAfter, mutBefore + 1, "in-place mutation without transformRevision must upload via fingerprint");
     assert.equal(scaleScans, 0, "the built-in kernel scales each sphere on the GPU");
   } finally {
@@ -612,7 +638,7 @@ test("S3D-48: built-in indexed indirect cull uses 20B drawIndexedIndirect while 
       ],
     },
   }, { tier: "full" });
-  const renderOnce = async (tMS: any) => {
+  const renderOnce = async (tMS: number) => {
     harness.fake.state.renderPasses.length = 0;
     const bundle = api.createSceneRenderBundle(
       64, 64, "#000000",
@@ -630,41 +656,41 @@ test("S3D-48: built-in indexed indirect cull uses 20B drawIndexedIndirect while 
   };
   try {
     await renderOnce(0);
-    const direct = mainPasses(harness.fake).at(-1);
+    const direct = mainPasses(harness.fake).at(-1)!;
     const buffers = harness.fake.state.buffers;
-    const matrices = buffers.find((b: any) => label(b) === "gosx.cull.input");
-    const visible = buffers.find((b: any) => label(b) === "gosx.cull.output");
-    assert.ok(direct.vertexBuffers.some((v: any) => v.buffer === matrices),
+    const matrices = buffers.find((b) => label(b) === "gosx.cull.input")!;
+    const visible = buffers.find((b) => label(b) === "gosx.cull.output")!;
+    assert.ok(direct.vertexBuffers.some((v) => v.buffer === matrices),
       "the initial direct draw must bind the same matrices as the subsequent cull");
-    assert.ok(!direct.vertexBuffers.some((v: any) => v.buffer === visible), "the first draw cannot read the unfilled output");
+    assert.ok(!direct.vertexBuffers.some((v) => v.buffer === visible), "the first draw cannot read the unfilled output");
     assert.equal(matrices.size, 256 * 64, "the built-in input holds just the live matrices");
     assert.equal(visible.size, 256 * 64, "visible matrices use the direct draw layout without pick IDs");
-    assert.equal(harness.fake.state.writeBufferCalls.filter((c: any) => c.buffer === matrices).length, 1,
+    assert.equal(harness.fake.state.writeBufferCalls.filter((c) => c.buffer === matrices).length, 1,
       "the warm-up draw needs initialized transforms");
     await renderOnce(16);
     await renderOnce(32);
     assert.deepEqual(scans, [256], "only the custom kernel needs a CPU radius bound, once per revision");
-    const inputs = harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.cull.input");
-    assert.deepEqual(inputs.map((c: any) => c.data.byteLength), [256 * 64, 256 * 80], "built-in uploads matrices and custom uploads records");
+    const inputs = harness.fake.state.writeBufferCalls.filter((c) => label(c.buffer) === "gosx.cull.input");
+    assert.deepEqual(inputs.map((c) => c.data.byteLength), [256 * 64, 256 * 80], "built-in uploads matrices and custom uploads records");
     assert.equal(inputs[0].buffer, matrices, "pipeline readiness must not cause a second matrix upload");
-    const entries = harness.fake.state.bindGroups.find((g: any) => g.desc.entries.some((e: any) => e.resource?.buffer === matrices))?.desc.entries;
-    assert.equal(entries.find((e: any) => e.binding === 4)?.resource.size, 256 * 64);
-    assert.equal(entries.find((e: any) => e.binding === 5)?.resource.buffer, visible);
-    assert.equal(entries.find((e: any) => e.binding === 5)?.resource.size, 256 * 64);
+    const entries = harness.fake.state.bindGroups.find((g) => g.desc.entries.some((e) => e.resource?.buffer === matrices))!.desc.entries;
+    assert.equal(entries.find((e) => e.binding === 4)?.resource.size, 256 * 64);
+    assert.equal(entries.find((e) => e.binding === 5)?.resource.buffer, visible);
+    assert.equal(entries.find((e) => e.binding === 5)?.resource.size, 256 * 64);
     assert.equal(inputs[1].buffer.size, 320 * 80);
-    assert.ok(harness.fake.state.buffers.some((b: any) => label(b) === "gosx.cull.output" && b.size === 320 * 80),
+    assert.ok(harness.fake.state.buffers.some((b) => label(b) === "gosx.cull.output" && b.size === 320 * 80),
       "the custom kernel still writes full records with picking data");
   } finally {
     api.sceneInstancedMaxTransformScale = maxScale;
   }
-  const drawArgsBufs = harness.fake.state.buffers.filter((b: any) => label(b) === "gosx.cull.drawArgs");
-  assert.ok(drawArgsBufs.some((b: any) => b.size === 20), "built-in indexed cull allocates 20B DrawIndexedIndirect args");
-  assert.ok(drawArgsBufs.some((b: any) => b.size === 16), "custom-kernel cull preserves 16B drawIndirect args");
-  const main = mainPasses(harness.fake).at(-1);
+  const drawArgsBufs = harness.fake.state.buffers.filter((b) => label(b) === "gosx.cull.drawArgs");
+  assert.ok(drawArgsBufs.some((b) => b.size === 20), "built-in indexed cull allocates 20B DrawIndexedIndirect args");
+  assert.ok(drawArgsBufs.some((b) => b.size === 16), "custom-kernel cull preserves 16B drawIndirect args");
+  const main = mainPasses(harness.fake).at(-1)!;
   assert.ok(main.drawIndexedIndirects.length >= 1, "built-in indexed mesh draws with drawIndexedIndirect");
   assert.ok(main.drawIndexedIndirects[0].indexBuffer, "index buffer is bound before drawIndexedIndirect");
   assert.equal(main.drawIndexedIndirects[0].buffer.size, 20);
-  assert.ok(main.drawIndirects.some((d: any) => d.buffer.size === 16), "custom-kernel indexed mesh keeps 16B drawIndirect");
+  assert.ok(main.drawIndirects.some((d) => d.buffer.size === 16), "custom-kernel indexed mesh keeps 16B drawIndirect");
   harness.renderer.dispose();
 });
 
@@ -683,11 +709,11 @@ test("compact built-in cull binds instance colors for the direct PBR layout", as
     harness.renderer.render(bundle, { width: 64, height: 64 }, { nowMS, active: true });
     await flushAsyncWork();
   }
-  const main = mainPasses(harness.fake).at(-1);
+  const main = mainPasses(harness.fake).at(-1)!;
   const draws = [...main.drawIndirects, ...main.drawIndexedIndirects];
-  assert.ok(draws.some((d: any) => d.pipeline?.desc?.vertex?.buffers?.length === 6),
+  assert.ok(draws.some((d) => d.pipeline?.desc?.vertex?.buffers?.length === 6),
     "the built-in cull draws visible matrices through the six-buffer direct PBR layout");
-  assert.ok(main.vertexBuffers.some((v: any) => v.slot === 5 && v.buffer),
+  assert.ok(main.vertexBuffers.some((v) => v.slot === 5 && v.buffer),
     "that layout reads instance colors at slot 5, so the indirect draw must bind it");
   harness.renderer.dispose();
 });
@@ -718,7 +744,7 @@ test("gpu-driven: a quantized stream keeps 24-byte records on the GPU and never 
   const { harness, api } = await gpuDrivenHarness({ device: { renderBundles: true } });
   let reads = 0;
   // Stand-in for instance-stream.ts's accessors: count every CPU read.
-  harness.env.context.__gosx_scene3d_quantized_attach = (entry: any) => Object.defineProperty(entry, "transforms", {
+  harness.env.context.__gosx_scene3d_quantized_attach = (entry: { count: number }) => Object.defineProperty(entry, "transforms", {
     configurable: true, enumerable: false, get() { reads++; return new Float32Array(entry.count * 16); },
   });
   const state = sceneState(api, {}, { light: true });
@@ -733,29 +759,29 @@ test("gpu-driven: a quantized stream keeps 24-byte records on the GPU and never 
   crates._instanceStreamRevision = 1;
   Object.defineProperty(crates, "transforms", { configurable: true, enumerable: false, get() { reads++; return null; } });
   await renderFrames(harness, api, state, 4);
-  const get = (name: any) => harness.mount.getAttribute("data-gosx-scene3d-webgpu-gpu-driven-" + name);
+  const get = (name: string) => harness.mount.getAttribute("data-gosx-scene3d-webgpu-gpu-driven-" + name);
   assert.equal(get("active"), "true");
   assert.equal(get("quantized"), "true");
   // While pipelines warm up the batch draws classically, which expands it once; that is the fallback.
   reads = 0;
   assert.equal(get("meshes"), "1", "the float meshes keep the classic path while a quantized layout owns the buffers");
   assert.equal(get("instances"), "30");
-  const code = (name: any) => harness.fake.state.shaderModules.find((m: any) => m.label === name).code;
+  const code = (name: string) => harness.fake.state.shaderModules.find((m) => m.label === name)!.code;
   for (const name of ["gosx-gpu-driven-pbr-vert", "gosx-gpu-driven-shadow-vert"]) {
     assert.ok(code(name).includes("gdQLoad(in.gdSlot)"), name);
     assert.ok(code(name).includes("array<u32>"), name);
   }
-  const instances = harness.fake.state.buffers.find((b: any) => b.label === "gosx.gpu-driven.instances");
+  const instances = harness.fake.state.buffers.find((b) => b.label === "gosx.gpu-driven.instances")!;
   assert.equal(instances.size, 64 * 24, "24 bytes per record, 64-record minimum capacity");
-  const writes = harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.gpu-driven.instances");
+  const writes = harness.fake.state.writeBufferCalls.filter((c) => label(c.buffer) === "gosx.gpu-driven.instances");
   assert.equal(writes.length, 1, "an unchanged revision uploads once");
   assert.equal(writes[0].data.byteLength, 64 * 24, "the staging copy holds 24-byte records (the fake records the whole staging buffer, not the range)");
   // A new revision uploads again, without any CPU read of the matrices.
   crates._quantizedTRS.revision = 2;
   crates._instanceStreamRevision = 2;
   await renderFrames(harness, api, state, 1);
-  assert.equal(harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.gpu-driven.instances").length, 2);
-  const qmeshWrites = harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.gpu-driven.meshes");
+  assert.equal(harness.fake.state.writeBufferCalls.filter((c) => label(c.buffer) === "gosx.gpu-driven.instances").length, 2);
+  const qmeshWrites = harness.fake.state.writeBufferCalls.filter((c) => label(c.buffer) === "gosx.gpu-driven.meshes");
   assert.ok(qmeshWrites.length >= 4, "the mesh rows carry the stream cell, so they are rewritten every frame");
   assert.equal(reads, 0, "no CPU expansion of an owned quantized batch");
 });
@@ -764,26 +790,26 @@ test("gpu-driven: a quantized stream with mirrored instances or a transform ring
   const { harness, api } = await gpuDrivenHarness({});
   const matrices = new Float32Array(transformsFor(30));
   matrices[16] = -matrices[16]; // instance 1 is mirrored
-  harness.env.context.__gosx_scene3d_quantized_attach = (entry: any) => { entry.transforms = matrices; };
+  harness.env.context.__gosx_scene3d_quantized_attach = (entry: InstancedMesh) => { entry.transforms = matrices; };
   const words = new Uint32Array(30 * 5);
   const stream = (mirrored: boolean) => ({ words, count: 30, origin: new Float32Array(3), step: new Float32Array([1, 1, 1]), revision: 1, maxScale: 1, mirrored,
     bounds: { minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 1, maxZ: 1 } });
-  const batches = (packed: any, extra = {}) => {
+  const batches = (packed: InstancedMesh["_quantizedTRS"], extra = {}) => {
     const state = sceneState(api, {}, {});
     Object.assign(state.instancedMeshes[0], { _quantizedTRS: packed, _instanceStreamRevision: 1 }, extra);
     return state;
   };
-  const bundleOf = (state: any) => api.createSceneRenderBundle(64, 64, "#000000", { x: 0, y: 2, z: 20, fov: 60, near: 0.05, far: 200 },
-    [], [], [], [], [], {}, 0, [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false).instancedMeshes.filter((m: any) => m.id.startsWith("crates"));
+  const bundleOf = (state: InstancedState) => api.createSceneRenderBundle(64, 64, "#000000", { x: 0, y: 2, z: 20, fov: 60, near: 0.05, far: 200 },
+    [], [], [], [], [], {}, 0, [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false).instancedMeshes.filter((m: DrawnBatch) => m.id.startsWith("crates"));
 
-  assert.deepEqual(Array.from(bundleOf(batches(stream(false))), (m: any) => [m.id, m.count, !!m._quantizedTRS]), [["crates", 30, true]],
+  assert.deepEqual(Array.from(bundleOf(batches(stream(false))), (m: DrawnBatch) => [m.id, m.count, !!m._quantizedTRS]), [["crates", 30, true]],
     "a stream without mirrored instances stays whole and packed");
-  assert.deepEqual(Array.from(bundleOf(batches(stream(true))), (m: any) => [m.id, m.count, !!m._quantizedTRS]),
+  assert.deepEqual(Array.from(bundleOf(batches(stream(true))), (m: DrawnBatch) => [m.id, m.count, !!m._quantizedTRS]),
     [["crates", 29, false], ["crates:mirrored", 1, false]], "the two parts draw from matrices");
 
   const state = batches(stream(false), { transformRing: { consume() {} } });
   await renderFrames(harness, api, state, 4);
-  const get = (name: any) => harness.mount.getAttribute("data-gosx-scene3d-webgpu-gpu-driven-" + name);
+  const get = (name: string) => harness.mount.getAttribute("data-gosx-scene3d-webgpu-gpu-driven-" + name);
   assert.equal(get("active"), "true");
   assert.equal(get("quantized"), "false", "a transform ring writes matrices, so its batch keeps them");
   harness.renderer.dispose();

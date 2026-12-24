@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { readBuilt, readBootstrapAuthoredSources } from "./built-runtime.mts";
 import { checkGPUBindings } from "./webgpu-binding-check.mts";
+import type { FakeGPUBindGroupDescriptor, FakeGPUBuffer, FakeGPUDevice } from "./runtime-test-harness.ts";
 
 const require = createRequire(import.meta.url);
 const ts = require("../runtime/node_modules/typescript/lib/typescript.js");
@@ -30,15 +31,21 @@ const {
 } = require("./runtime-test-harness.ts");
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-function sourceBySymbol(needle) {
+function sourceBySymbol(needle: string) {
   const hit = readBootstrapAuthoredSources().find((src) => typeof src === "string" && src.includes(needle));
   assert.ok(hit, `expected bootstrap authored source containing ${needle}`);
   return ts.transpileModule(hit, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
 
+// The tests replace these methods with stubs that keep only the descriptor.
+type StubbedCall = "createBindGroupLayout" | "createPipelineLayout" | "createShaderModule" | "createBindGroup"
+  | "createRenderPipeline" | "createComputePipeline" | "createTexture";
+// Method syntax on purpose: a function with narrower parameters still fits.
+type StubbedGPUDevice = Omit<FakeGPUDevice, StubbedCall> & Record<StubbedCall, { make(desc: object): object }["make"]>;
+
 function deferred() {
-  let resolve, reject;
-  const promise = new Promise((res, rej) => {
+  let resolve!: () => void, reject!: (reason?: unknown) => void;
+  const promise = new Promise<void>((res, rej) => {
     resolve = res;
     reject = rej;
   });
@@ -80,19 +87,19 @@ function gpuStubGlobals(extra = {}) {
 test("wave1 1A-a: auto-exposure disposes buffers safely and defers busy staging destroy", async () => {
   const mapDeferred = deferred();
   const submittedDeferred = deferred();
-  const buffers = [];
+  const buffers: { label?: string; destroyed: boolean }[] = [];
   const device = checkGPUBindings({
     queue: {
       writeBuffer() {},
       onSubmittedWorkDone: () => submittedDeferred.promise,
     },
-    createBindGroupLayout: (d) => ({ d }),
-    createPipelineLayout: (d) => ({ d }),
-    createShaderModule: (d) => ({ d }),
-    createComputePipeline: (d) => ({ d }),
-    createRenderPipeline: (d) => ({ d }),
-    createBindGroup: (d) => ({ d }),
-    createBuffer(desc) {
+    createBindGroupLayout: (d: object) => ({ d }),
+    createPipelineLayout: (d: object) => ({ d }),
+    createShaderModule: (d: object) => ({ d }),
+    createComputePipeline: (d: object) => ({ d }),
+    createRenderPipeline: (d: object) => ({ d }),
+    createBindGroup: (d: object) => ({ d }),
+    createBuffer(desc: GPUBufferDescriptor) {
       const buf = {
         label: desc.label,
         destroyed: false,
@@ -121,9 +128,9 @@ test("wave1 1A-a: auto-exposure disposes buffers safely and defers busy staging 
   });
 
   const ctx = vm.createContext(gpuStubGlobals({
-    sceneNumber: (v, f) => (Number.isFinite(Number(v)) ? Number(v) : f),
-    wgpuCreateValidatedPipeline: (_d, _k, desc) => ({ desc }),
-    wgpuRequirePipeline: (p) => p,
+    sceneNumber: (v: unknown, f: number) => (Number.isFinite(Number(v)) ? Number(v) : f),
+    wgpuCreateValidatedPipeline: (_d: unknown, _k: unknown, desc: object) => ({ desc }),
+    wgpuRequirePipeline: (p: object) => p,
   }));
   vm.runInContext(transpileScene3DSource("../runtime/scene3d/exposure-wgpu.ts"), ctx);
   const ae = ctx.wgpuCreateAutoExposure(resources);
@@ -162,7 +169,7 @@ test("wave1 1A-b: PostFX lazy proxy dispose does not instantiate underlying modu
     WGSL_POINTS_SHADE: "",
     WGSL_POINTS_UNIFORM_FIELDS: "",
     wgpuCreateValidatedPipeline: () => ({}),
-    wgpuRequirePipeline: (p) => p,
+    wgpuRequirePipeline: (p: object) => p,
     window: {
       __gosx_scene3d_postfx_webgpu_api: {
         temporalAA() {
@@ -191,8 +198,11 @@ test("wave1 1A-b: PostFX lazy proxy dispose does not instantiate underlying modu
   assert.equal(disposedCalls, 1, "disposing an instantiated module must delegate to impl.dispose()");
 });
 
+interface SkinOwner { id: string; _gosxTAAPreviousSkin?: FakeGPUBuffer | null }
+interface SkinnedRecord extends SkinOwner { skinned?: boolean; resourceOwner?: SkinOwner }
+
 test("wave1 1A-c: TAA dispose destroys _gosxTAAPreviousSkin buffers registered on owners", () => {
-  const { device } = makeFakeGPUDevice();
+  const { device }: { device: StubbedGPUDevice } = makeFakeGPUDevice();
   const origCreateBuffer = device.createBuffer.bind(device);
   device.createBuffer = (desc) => {
     const b = origCreateBuffer(desc);
@@ -213,12 +223,12 @@ test("wave1 1A-c: TAA dispose destroys _gosxTAAPreviousSkin buffers registered o
   const stubTex = () => ({ createView: () => ({}), destroy() {} });
   device.createTexture = stubTex;
 
-  const owner = { id: "skinned-actor" };
+  const owner: SkinOwner = { id: "skinned-actor" };
   const skin = { count: 90, outputBuffer: { size: 90 * 40 } };
   const ctx = vm.createContext(gpuStubGlobals({
-    sceneNumber: (v, f) => (Number.isFinite(Number(v)) ? Number(v) : f),
-    wgpuCreateValidatedPipeline: (_d, _k, desc) => ({ desc }),
-    wgpuRequirePipeline: (p) => p,
+    sceneNumber: (v: unknown, f: number) => (Number.isFinite(Number(v)) ? Number(v) : f),
+    wgpuCreateValidatedPipeline: (_d: unknown, _k: unknown, desc: object) => ({ desc }),
+    wgpuRequirePipeline: (p: object) => p,
     WGSL_FRAME_STRUCTS: "",
     WGSL_POINTS_UNIFORM_FIELDS: "",
     WGSL_POINTS_SHADE: "",
@@ -230,8 +240,8 @@ test("wave1 1A-c: TAA dispose destroys _gosxTAAPreviousSkin buffers registered o
     device,
     linearSampler: {},
     materialGroup: () => ({}),
-    previousSkin: (o) => (o.resourceOwner || o)._gosxTAAPreviousSkin || null,
-    skinRecord: (o) => (o.skinned ? skin : null),
+    previousSkin: (o: SkinnedRecord) => (o.resourceOwner || o)._gosxTAAPreviousSkin || null,
+    skinRecord: (o: SkinnedRecord) => (o.skinned ? skin : null),
     bindPositions: () => true,
     bindIndices: () => 0,
   }));
@@ -302,7 +312,7 @@ test("wave1 1A-d: main WebGPU backend fixes (lighting order, jitter VP, resumeMa
 
   // iv. dispose cleans up temporalAA, autoExposure, specularTarget, postProcessor
   const disposeMatch = webgpu.match(/function dispose\(s\s*\)\s*\{/);
-  const disposeIdx = disposeMatch ? disposeMatch.index : -1;
+  const disposeIdx = disposeMatch ? disposeMatch.index! : -1;
   assert.ok(disposeIdx > 0);
   const diagIdx = webgpu.indexOf("function diagnostics(s", disposeIdx);
   const disposeBody = webgpu.slice(disposeIdx, diagIdx > disposeIdx ? diagIdx : disposeIdx + 12000);
@@ -310,7 +320,7 @@ test("wave1 1A-d: main WebGPU backend fixes (lighting order, jitter VP, resumeMa
 });
 
 test("wave1 1A-e: indirect instancing & crowd resumeMainPass guard and dispose readback cleanup", async () => {
-  const { device } = makeFakeGPUDevice();
+  const { device }: { device: StubbedGPUDevice } = makeFakeGPUDevice();
   const trackedBuffers = [];
   const mapDeferred = deferred();
   const origCreateBuffer = device.createBuffer.bind(device);
@@ -335,8 +345,8 @@ test("wave1 1A-e: indirect instancing & crowd resumeMainPass guard and dispose r
   const crowdCtx = vm.createContext(gpuStubGlobals({
     window: {},
     sceneMat4Multiply: () => new Float32Array(16),
-    wgpuCreateValidatedPipeline: (_d, _k, desc) => ({ desc }),
-    wgpuRequirePipeline: (p) => p,
+    wgpuCreateValidatedPipeline: (_d: unknown, _k: unknown, desc: object) => ({ desc }),
+    wgpuRequirePipeline: (p: object) => p,
   }));
   vm.runInContext(crowdSrc, crowdCtx);
   const crowd = crowdCtx.window.__gosx_scene3d_webgpu_crowd_api.createSceneWebGPUCrowd(device, {
@@ -355,8 +365,8 @@ test("wave1 1A-e: indirect instancing & crowd resumeMainPass guard and dispose r
   // Indirect instancing check: resumeMainPass(undefined) is safe and dispose cleans up
   const iiSrc = transpileScene3DSource("../runtime/scene3d/indirect-instancing.ts");
   const iiCtx = vm.createContext(gpuStubGlobals({
-    wgpuCreateValidatedPipeline: (_d, _k, desc) => ({ desc }),
-    wgpuRequirePipeline: (p) => p,
+    wgpuCreateValidatedPipeline: (_d: unknown, _k: unknown, desc: object) => ({ desc }),
+    wgpuRequirePipeline: (p: object) => p,
     sceneWebGPUSortingGroup: () => 2,
     sceneMat4MultiplyInto: () => {},
     wgpuExtractFrustumPlanes: () => new Float32Array(24),
@@ -368,10 +378,10 @@ test("wave1 1A-e: indirect instancing & crowd resumeMainPass guard and dispose r
 });
 
 test("wave1 1A-f: compute instanced cull binds liveCount * 80 bytes and stops post-dispose leaks", async () => {
-  const bindGroupSizes = [];
+  const bindGroupSizes: number[] = [];
   const mapDeferred = deferred();
-  const stagingBuffers = [];
-  const { device } = makeFakeGPUDevice();
+  const stagingBuffers: FakeGPUBuffer[] = [];
+  const { device }: { device: StubbedGPUDevice } = makeFakeGPUDevice();
   const origCreateBuffer = device.createBuffer.bind(device);
   device.createBuffer = (desc) => {
     const b = origCreateBuffer(desc);
@@ -390,7 +400,7 @@ test("wave1 1A-f: compute instanced cull binds liveCount * 80 bytes and stops po
   device.createShaderModule = (d) => ({ d });
   device.createComputePipeline = (d) => ({ d });
   device.createComputePipelineAsync = (d) => Promise.resolve({ d });
-  device.createBindGroup = (desc) => {
+  device.createBindGroup = (desc: FakeGPUBindGroupDescriptor) => {
     for (const entry of desc.entries || []) {
       if (entry.resource && entry.resource.size != null) bindGroupSizes.push(entry.resource.size);
     }
@@ -428,7 +438,7 @@ test("wave1 1A-f: compute instanced cull binds liveCount * 80 bytes and stops po
 });
 
 test("wave1 1A-g: Ocean FFT probe pipeline avoids pushErrorScope on createComputePipelineAsync", async () => {
-  const { device } = makeFakeGPUDeviceForCompute({
+  const { device, computePipelineAsyncCalls } = makeFakeGPUDeviceForCompute({
     pipelineAsyncBehavior: () => Promise.reject(new Error("boom-wgsl")),
   });
   let scopeCalls = 0;
@@ -436,6 +446,7 @@ test("wave1 1A-g: Ocean FFT probe pipeline avoids pushErrorScope on createComput
   device.popErrorScope = () => { scopeCalls++; return Promise.resolve(null); };
 
   const env = createContext({ enableWebGPU: true });
+  Object.assign(env.context, gpuStubGlobals());
   runScript(bootstrapRuntimeSource, env.context);
   runScript(bootstrapFeatureScene3DSource, env.context);
   runScript(readBuilt("bootstrap-feature-scene3d-ocean-fft.js"), env.context);
@@ -445,17 +456,37 @@ test("wave1 1A-g: Ocean FFT probe pipeline avoids pushErrorScope on createComput
   const fftSrc = fs.readFileSync(new URL("../runtime/scene3d/ocean-fft.ts", import.meta.url), "utf8");
   assert.match(fftSrc, /function probeWGSL\(\)/);
   assert.doesNotMatch(fftSrc, /pushErrorScope/, "probe pipeline creation must not wrap createComputePipelineAsync in pushErrorScope");
+
+  // A host that asks for one point makes the running ocean build the probe pipeline.
+  const COUNT = 10, FLAGS = 13, UNAVAILABLE = 4, water = new Float64Array(340);
+  const resources = {}, validation = new Map<object, { ready: boolean }>();
+  const frame = (time: number) => {
+    oceanFFT.frame(resources, {
+      device, validation, tier: "high", time, camera: { x: 0, y: 30, z: 0 }, encoder: device.createCommandEncoder(),
+      environment: { ocean: { level: 0, spectrum: { windSpeed: 9 } } },
+      create: (_device: object, _kind: string, desc: { label: string }) => { const made = { label: desc.label }; validation.set(made, { ready: true }); return made; },
+    });
+    oceanFFT.fill(water);
+  };
+  water[COUNT] = 1;
+  frame(1);
+  frame(1.02);
+  await flushAsyncWork();
+  frame(1.04);
+  assert.deepEqual(computePipelineAsyncCalls.map((desc: { label?: string }) => desc.label), ["gosx-probe-ocean"]);
+  assert.equal(water[FLAGS], UNAVAILABLE, "the rejected pipeline must reach the host that asked");
   assert.equal(scopeCalls, 0);
 });
 
 test("wave1 1A-h: glTF FinalizationRegistry revokes embedded blob URLs on release and anim preserves transforms", async () => {
-  const registrations = [];
+  const registrations: { cb(held: unknown): void; target: object; held: unknown }[] = [];
   const createdURLs = [];
-  const revokedURLs = [];
+  const revokedURLs: string[] = [];
 
   class FakeFinalizationRegistry {
-    constructor(cb) { this.cb = cb; }
-    register(target, held) { registrations.push({ cb: this.cb, target, held }); }
+    declare cb: (held: unknown) => void;
+    constructor(cb: (held: unknown) => void) { this.cb = cb; }
+    register(target: object, held: unknown) { registrations.push({ cb: this.cb, target, held }); }
   }
   const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const gltfDoc = {
@@ -489,8 +520,8 @@ test("wave1 1A-h: glTF FinalizationRegistry revokes embedded blob URLs on releas
     isFinite, Blob, TextDecoder, FinalizationRegistry: FakeFinalizationRegistry,
     console: { warn() {}, log() {}, error() {} },
     URL: {
-      createObjectURL(blob) { const u = "blob:test-" + createdURLs.length; createdURLs.push(u); return u; },
-      revokeObjectURL(u) { revokedURLs.push(u); },
+      createObjectURL(blob: Blob) { const u = "blob:test-" + createdURLs.length; createdURLs.push(u); return u; },
+      revokeObjectURL(u: string) { revokedURLs.push(u); },
     },
   });
   ctx.window = ctx;

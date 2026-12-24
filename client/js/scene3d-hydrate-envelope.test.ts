@@ -14,10 +14,21 @@ const {
   runScript,
   flushAsyncWork,
 } = require("./runtime-test-harness.ts");
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type FetchReply = import("./runtime-test-harness.ts").FetchReply;
+type RuntimeTestEnv = import("./runtime-test-harness.ts").RuntimeTestEnv;
+type RuntimeTestOptions = import("./runtime-test-harness.ts").RuntimeTestOptions;
+
+// The rejection tests put wrong commands and extra keys in, and take fields out.
+interface HydrateEnvelope {
+  version: number; surfaceKind: string; outputKind: string; targetId: string; mode?: string; commands?: unknown[];
+  extra?: boolean; [hidden: symbol]: boolean;
+}
+type SceneOptions = Pick<RuntimeTestOptions, "enableWebGPU" | "fetchRoutes"> & { elements?: FakeElement[]; props?: Record<string, unknown> };
 
 const targetID = "gosx-engine-hydrate-envelope";
 
-function createCommand(objectID) {
+function createCommand(objectID: number) {
   return {
     kind: 0,
     objectId: objectID,
@@ -32,7 +43,7 @@ function createCommand(objectID) {
   };
 }
 
-function createEnvelope(commands = []) {
+function createEnvelope(commands: unknown[] = []): HydrateEnvelope {
   return {
     version: 1,
     surfaceKind: "scene3d",
@@ -43,9 +54,9 @@ function createEnvelope(commands = []) {
   };
 }
 
-function createDeferredRoute() {
-  let resolve;
-  const promise = new Promise((resolvePromise) => {
+function createDeferredRoute<Answer>() {
+  let resolve!: (answer: Answer) => void;
+  const promise = new Promise<Answer>((resolvePromise) => {
     resolve = resolvePromise;
   });
   return { promise, resolve };
@@ -80,7 +91,7 @@ test("standalone Scene3D hydrate chunk publishes the strict initial boundary", a
 
 test("standalone Scene3D hydrate chunk fences stale output before descriptor access", async () => {
   const context = createHydrateChunkContext();
-  const deferred = createDeferredRoute();
+  const deferred = createDeferredRoute<object>();
   let current = true;
   let ownKeyReads = 0;
   const output = new Proxy({}, {
@@ -107,7 +118,7 @@ test("standalone Scene3D hydrate chunk fences stale output before descriptor acc
   assert.equal(ctx._ssr, true);
 });
 
-function modelAssetResponse(id) {
+function modelAssetResponse(id: string) {
   return {
     text: JSON.stringify({
       objects: [{ id, kind: "box", width: 1, height: 1, depth: 1 }],
@@ -115,7 +126,7 @@ function modelAssetResponse(id) {
   };
 }
 
-function createSceneEnvironment(onHydrate, options = {}) {
+function createSceneEnvironment(onHydrate: () => unknown, options: SceneOptions = {}) {
   const mount = new FakeElement("div", null);
   mount.id = "scene-hydrate-envelope-root";
   const ssr = new FakeElement("span", null);
@@ -150,7 +161,7 @@ function createSceneEnvironment(onHydrate, options = {}) {
   return { env, mount, ssr };
 }
 
-async function waitFor(predicate, label) {
+async function waitFor(predicate: () => unknown, label: string) {
   for (let attempt = 0; attempt < 40; attempt += 1) {
     if (predicate()) return;
     await flushAsyncWork();
@@ -158,7 +169,7 @@ async function waitFor(predicate, label) {
   assert.fail("timed out waiting for " + label);
 }
 
-const malformedEnvelopes = [
+const malformedEnvelopes: [name: string, makeEnvelope: () => unknown][] = [
   ["null", () => null],
   ["string", () => "[]"],
   ["array", () => []],
@@ -285,10 +296,10 @@ test("Scene3D hydrate rejects a custom prototype forged with Object constructor"
   assert.equal(mount.__gosxScene3DHandle, undefined);
 });
 
-const nestedAccessorEnvelopes = [
+const nestedAccessorEnvelopes: [name: string, makeEnvelope: () => { value: unknown; getterReads(): number }][] = [
   ["command array index", () => {
     let getterReads = 0;
-    const commands = [];
+    const commands: unknown[] = [];
     Object.defineProperty(commands, "0", {
       get() {
         getterReads += 1;
@@ -430,16 +441,19 @@ test("Scene3D hydrate accepts a genuine cross-realm JSON envelope", async () => 
     "cross-realm Scene3D handle",
   );
 
-  assert.equal(mount.__gosxScene3DState.objects.has("33"), true);
-  assert.equal(mount.__gosxScene3DHandle.__gosxScene3DCommandReady, true);
+  assert.equal(mount.__gosxScene3DState!.objects.has("33"), true);
+  assert.equal(mount.__gosxScene3DHandle!.__gosxScene3DCommandReady, true);
   env.context.__gosx_dispose_engine(targetID);
 });
+
+// The state's keys are strings, and a test looks a number up to see that it is not there.
+interface SceneMount extends Pick<FakeElement, "__gosxScene3DHandle"> { __gosxScene3DState?: { objects: ReadonlyMap<string | number, object> } }
 
 test("Scene3D hydrate applies a descriptor snapshot without consuming the original iterable", async () => {
   let iteratorReads = 0;
   let publishedDuringApply = false;
-  let env;
-  let mount;
+  let env: RuntimeTestEnv;
+  let mount: SceneMount;
   const commands = new Proxy([createCommand(7)], {
     get(target, property, receiver) {
       if (property === Symbol.iterator) {
@@ -472,20 +486,20 @@ test("Scene3D hydrate applies a descriptor snapshot without consuming the origin
     '{"name":"HydrateEnvelope"}',
     "json",
   ]);
-  assert.equal(mount.__gosxScene3DState.objects.has("7"), true);
-  assert.equal(mount.__gosxScene3DState.objects.has(7), false);
-  assert.equal(mount.__gosxScene3DHandle.__gosxScene3DCommandReady, true);
+  assert.equal(mount.__gosxScene3DState!.objects.has("7"), true);
+  assert.equal(mount.__gosxScene3DState!.objects.has(7), false);
+  assert.equal(mount.__gosxScene3DHandle!.__gosxScene3DCommandReady, true);
 });
 
 test("a stale blocked hydrate cannot apply or publish after a same-id winner", async () => {
-  let resolveFirst;
+  let resolveFirst!: (envelope: HydrateEnvelope) => void;
   let hydrateCount = 0;
   const firstEnvelope = createEnvelope([createCommand(11)]);
   const secondEnvelope = createEnvelope([createCommand(22)]);
   const { env, mount } = createSceneEnvironment(() => {
     hydrateCount += 1;
     if (hydrateCount === 1) {
-      return new Promise((resolve) => {
+      return new Promise<HydrateEnvelope>((resolve) => {
         resolveFirst = resolve;
       });
     }
@@ -501,8 +515,8 @@ test("a stale blocked hydrate cannot apply or publish after a same-id winner", a
     () => env.hydrateCalls.length === 2 && env.context.__gosx.engines.has(targetID),
     "replacement hydrate",
   );
-  assert.equal(mount.__gosxScene3DState.objects.has("22"), true);
-  assert.equal(mount.__gosxScene3DState.objects.has("11"), false);
+  assert.equal(mount.__gosxScene3DState!.objects.has("22"), true);
+  assert.equal(mount.__gosxScene3DState!.objects.has("11"), false);
   assert.deepEqual(env.engineDisposeCalls, [[targetID]]);
 
   resolveFirst(firstEnvelope);
@@ -510,13 +524,13 @@ test("a stale blocked hydrate cannot apply or publish after a same-id winner", a
 
   assert.equal(env.context.__gosx.engines.size, 1);
   assert.equal(env.context.__gosx.engines.has(targetID), true);
-  assert.equal(mount.__gosxScene3DState.objects.has("22"), true);
-  assert.equal(mount.__gosxScene3DState.objects.has("11"), false);
+  assert.equal(mount.__gosxScene3DState!.objects.has("22"), true);
+  assert.equal(mount.__gosxScene3DState!.objects.has("11"), false);
   assert.deepEqual(env.engineDisposeCalls, [[targetID]]);
 });
 
 test("a post-hydrate same-id replacement cannot lose winner state to stale cleanup", async () => {
-  let env;
+  let env: RuntimeTestEnv;
   let hydrateCount = 0;
   let mount;
   ({ env, mount } = createSceneEnvironment(() => {
@@ -538,7 +552,7 @@ test("a post-hydrate same-id replacement cannot lose winner state to stale clean
   );
 
   const winnerRecord = env.context.__gosx.engines.get(targetID);
-  const winnerState = mount.__gosxScene3DState;
+  const winnerState = mount.__gosxScene3DState!;
   const winnerHandle = mount.__gosxScene3DHandle;
   const winnerCanvas = mount.querySelector("canvas");
   await flushAsyncWork();
@@ -558,7 +572,7 @@ test("a post-hydrate same-id replacement cannot lose winner state to stale clean
 
 test("a stale post-owner model settlement preserves winner debug and inspector ownership", async () => {
   const modelURL = "/models/deferred-owner.gosx3d.json";
-  const route = createDeferredRoute();
+  const route = createDeferredRoute<FetchReply>();
   const controlForm = new FakeElement("form", null);
   controlForm.setAttribute("data-gosx-scene3d-control-form", "fluid-object");
   let hydrateCount = 0;
@@ -619,7 +633,7 @@ test("a stale post-owner model settlement preserves winner debug and inspector o
       "post-owner replacement winner",
     );
     const winnerEngineRecord = env.context.__gosx.engines.get(targetID);
-    const winnerState = mount.__gosxScene3DState;
+    const winnerState = mount.__gosxScene3DState!;
     const winnerHandle = mount.__gosxScene3DHandle;
     await flushAsyncWork();
 
@@ -652,8 +666,8 @@ test("a stale post-owner model settlement preserves winner debug and inspector o
 test("a reverse-order stale model settlement cannot publish over the same-id winner", async () => {
   const oldURL = "/models/deferred-old-owner.gosx3d.json";
   const winnerURL = "/models/deferred-winner-owner.gosx3d.json";
-  const oldRoute = createDeferredRoute();
-  const winnerRoute = createDeferredRoute();
+  const oldRoute = createDeferredRoute<FetchReply>();
+  const winnerRoute = createDeferredRoute<FetchReply>();
   const assetEvents = [];
   const hydrationEvents = [];
   let hydrateCount = 0;
@@ -699,7 +713,7 @@ test("a reverse-order stale model settlement cannot publish over the same-id win
         mount.getAttribute("data-gosx-scene3d-model-asset") === winnerURL,
       "reverse-order replacement winner",
     );
-    const winnerState = mount.__gosxScene3DState;
+    const winnerState = mount.__gosxScene3DState!;
     const winnerHandle = mount.__gosxScene3DHandle;
     const winnerDebug = env.context.__gosx_scene3d_debug_registry.get(targetID);
     const assetEventCount = assetEvents.length;

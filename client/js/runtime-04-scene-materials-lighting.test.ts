@@ -7,7 +7,7 @@
 // factory lives in ./runtime-test-harness.ts.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const path = require("node:path");
 const vm = require("node:vm");
 
@@ -25,17 +25,32 @@ const {
   freshFeatureBundleSource,
 } = require("./runtime-test-harness.ts");
 
+type FetchReply = import("./runtime-test-harness.ts").FetchReply;
+type SceneBuiltBundle = import("./runtime-test-harness.ts").SceneBuiltBundle;
+type ScenePostEffect = import("./runtime-test-harness.ts").ScenePostEffect;
+type SceneState = import("./runtime-test-harness.ts").SceneState;
+
+// The details of the runtime's events that the tests read.
+interface ModelAssetStatus { status: string; modelID: string }
+interface ModelHydrationStatus { status: string; generation: number; stage?: string }
+interface SceneInteraction { detail: { type: string } }
+interface TexturePointer {
+  type: string; htmlID: string; targetID: string;
+  fallback: string; fallbackReason: string;
+  uvX: number; localX: number;
+}
+
 function createDeferredModelRoute() {
-  let resolve;
-  let reject;
-  const promise = new Promise((resolvePromise, rejectPromise) => {
+  let resolve!: (reply: FetchReply) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<FetchReply>((resolvePromise, rejectPromise) => {
     resolve = resolvePromise;
     reject = rejectPromise;
   });
   return { promise, resolve, reject };
 }
 
-function modelAssetJSON(id) {
+function modelAssetJSON(id: string) {
   return {
     text: JSON.stringify({
       objects: [{ id, kind: "box", width: 1, height: 1, depth: 1 }],
@@ -88,10 +103,10 @@ test("bootstrap resolves Scene3D shadow and IBL resource budgets", () => {
   assert.equal(budget.totalBytes <= 26 * 1024 * 1024, true);
   assert.equal(budget.ibl, true);
   assert.equal(budget.iblProfile.sourceFaceSize <= 256, true);
-  assert.equal(budget.warnings.some((msg) => msg.includes("IBL profile downscaled")), true);
+  assert.equal(budget.warnings.some((msg: string) => msg.includes("IBL profile downscaled")), true);
 
   const halfFloat = api.resolveIBLRenderTargetMode({
-    getExtension(name) {
+    getExtension(name: string) {
       return name === "EXT_color_buffer_half_float" ? { name } : null;
     },
   });
@@ -346,9 +361,9 @@ test("bootstrap binds Scene3D environment maps for WebGL PBR", async () => {
   assert.equal(env.imageLoads.includes("/hdri/studio.png"), true);
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgl");
   assert.equal(mount.children[0].listenerCount("gosx:scene3d:resource-ready"), 1);
-  const gl = mount.children[0].getContext("webgl2");
+  const gl = mount.children[0].getContext("webgl2")!;
   assert.ok(
-    mount.__gosxScene3DScheduleCounts["schedule:resource-ready"] >= 1,
+    mount.__gosxScene3DScheduleCounts!["schedule:resource-ready"] >= 1,
     "a static scene must schedule a post-load frame when its environment texture becomes ready",
   );
   assert.ok(gl.ops.some((entry) => entry[0] === "uniform1i" && entry[1] === "u_hasEnvMap" && entry[2] === 1));
@@ -424,7 +439,7 @@ test("bootstrap keeps Scene3D CSM shadow units ahead of IBL units", async () => 
 
   assert.equal(env.imageLoads.includes("/hdri/studio.png"), true);
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgl");
-  const gl = mount.children[0].getContext("webgl2");
+  const gl = mount.children[0].getContext("webgl2")!;
   assert.equal(gl.ops.filter((entry) => entry[0] === "createFramebuffer").length, 4);
   assert.ok(gl.ops.some((entry) => entry[0] === "uniform1i" && entry[1] === "u_shadowCascades0" && entry[2] === 4));
   assert.ok(gl.ops.some((entry) => entry[0] === "uniform1i" && entry[1] === "u_shadowMap0" && entry[2] === 9));
@@ -498,7 +513,7 @@ test("bootstrap fetches Radiance HDR Scene3D environment maps for WebGL PBR", as
 
   assert.equal(env.fetchCalls.some((call) => call.url === "/hdri/studio.hdr"), true);
   assert.equal(env.imageLoads.includes("/hdri/studio.hdr"), false);
-  const gl = mount.children[0].getContext("webgl2");
+  const gl = mount.children[0].getContext("webgl2")!;
   assert.ok(gl.ops.filter((entry) => entry[0] === "texImage2D").length >= 2);
   assert.ok(gl.ops.some((entry) => entry[0] === "uniform1i" && entry[1] === "u_envMap" && entry[2] === 13));
   assert.equal(env.consoleLogs.error.length, 0);
@@ -546,7 +561,7 @@ test("bootstrap keeps GLB Scene3D assets visible on canvas fallback", async () =
 
   assert.equal(env.fetchCalls.some((call) => call.url === "/models/runner.glb"), true);
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "canvas");
-  const ctx2d = mount.children[0].getContext("2d");
+  const ctx2d = mount.children[0].getContext("2d")!;
   const lineCount = ctx2d.ops.filter((entry) => entry[0] === "lineTo").length;
   assert.ok(lineCount >= 3);
   assert.equal(env.consoleLogs.error.length, 0);
@@ -625,7 +640,7 @@ test("bootstrap renders model-relative Scene3D textures without authored JS", as
     : [];
   assert.equal(env.imageLoads.includes("http://localhost:3000/models/paper-card.png"), true, "imageLoads=" + JSON.stringify(env.imageLoads) + " state=" + JSON.stringify(modelTextureDebug));
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgl");
-  const gl = mount.children[0].getContext("webgl");
+  const gl = mount.children[0].getContext("webgl")!;
   assert.ok(gl.ops.some((entry) => entry[0] === "createTexture"));
   assert.ok(gl.ops.some((entry) => entry[0] === "uniform1i" && entry[1] === "u_texture" && entry[2] === 0));
   assert.ok(gl.ops.some((entry) => entry[0] === "vertexAttribPointer" && entry[1] === 3 && entry[2] === 2));
@@ -704,7 +719,7 @@ test("bootstrap renders declarative Scene3D sprite billboards without authored J
   assert.equal(sprite.getAttribute("data-gosx-scene-sprite-fit"), "cover");
   assert.equal(sprite.getAttribute("data-gosx-scene-sprite-occlude"), "true");
   assert.equal(sprite.firstChild.tagName, "IMG");
-  assert.equal(sprite.firstChild.getAttribute("src"), "/paper-card.png");
+  assert.equal(sprite.firstChild.getAttribute!("src"), "/paper-card.png");
   assert.equal(env.consoleLogs.error.length, 0);
 });
 
@@ -773,7 +788,7 @@ test("bootstrap renders declarative Scene3D HTML overlays on the canvas backend"
   assert.equal(html.getAttribute("data-gosx-scene-html-mode"), "texture");
   assert.equal(html.getAttribute("data-gosx-scene-html-fallback"), "dom-overlay");
   assert.equal(html.getAttribute("data-gosx-scene-html-fallback-reason"), "html-texture-accessibility-mirror");
-  assert.ok(html.getAttribute("data-gosx-scene-html-texture-key").startsWith("data:image/svg+xml;charset=utf-8,"));
+  assert.ok(html.getAttribute("data-gosx-scene-html-texture-key")!.startsWith("data:image/svg+xml;charset=utf-8,"));
   assert.equal(html.getAttribute("data-gosx-scene-html-texture-width"), "512");
   assert.equal(html.getAttribute("data-gosx-scene-html-texture-height"), "320");
   assert.equal(html.getAttribute("data-gosx-scene-html-texture-bytes"), "655360");
@@ -796,7 +811,7 @@ test("bootstrap renders declarative Scene3D HTML overlays on the canvas backend"
   assert.equal(html.getAttribute("data-gosx-scene-html-texture-font-state"), "unavailable");
   assert.equal(html.getAttribute("data-gosx-scene-html-texture-mirror"), "false");
   assert.match(
-    decodeURIComponent(html.getAttribute("data-gosx-scene-html-texture-key")),
+    decodeURIComponent(html.getAttribute("data-gosx-scene-html-texture-key")!),
     /\.hud \{ display:grid; color:#8de1ff; \}/,
   );
   assert.equal(labelLayer.getAttribute("data-gosx-scene-html-texture-count"), "1");
@@ -833,7 +848,7 @@ test("bootstrap rerasterizes static HTML textures after async webfonts settle", 
   mount.id = "scene-html-font-root";
   const disposedMount = new FakeElement("div", null);
   disposedMount.id = "scene-html-font-disposed-root";
-  let resolveFont;
+  let resolveFont!: (reply: FetchReply) => void;
   const fontResponse = new Promise((resolve) => {
     resolveFont = resolve;
   });
@@ -895,7 +910,7 @@ test("bootstrap rerasterizes static HTML textures after async webfonts settle", 
       ],
     },
   });
-  env.context.btoa = (value) => Buffer.from(value, "binary").toString("base64");
+  env.context.btoa = (value: string) => Buffer.from(value, "binary").toString("base64");
   env.context.window.__gosx_scene3d_perf = true;
   env.document.styleSheets = [
     {
@@ -910,13 +925,13 @@ test("bootstrap rerasterizes static HTML textures after async webfonts settle", 
   await flushAsyncWork();
 
   const labelLayer = mount.children[1];
-  const html = labelLayer.children.find((child) => child.getAttribute("data-gosx-scene-html") === "font-panel");
+  const html = labelLayer.children.find((child) => child.getAttribute("data-gosx-scene-html") === "font-panel")!;
   const loadingRevision = Number(html.getAttribute("data-gosx-scene-html-texture-revision"));
   const loadingKey = html.getAttribute("data-gosx-scene-html-texture-key");
   assert.equal(html.getAttribute("data-gosx-scene-html-texture-font-state"), "loading");
-  assert.equal(mount.__gosxScene3DScheduleCounts["schedule:html-texture-fonts"], undefined);
+  assert.equal(mount.__gosxScene3DScheduleCounts!["schedule:html-texture-fonts"], undefined);
   env.context.__gosx_dispose_engine("gosx-engine-html-font-disposed");
-  const disposedFontSchedules = disposedMount.__gosxScene3DScheduleCounts["schedule:html-texture-fonts"] || 0;
+  const disposedFontSchedules = disposedMount.__gosxScene3DScheduleCounts!["schedule:html-texture-fonts"] || 0;
 
   resolveFont({ bytes: [0, 1, 2, 3, 4, 5] });
   for (
@@ -940,16 +955,16 @@ test("bootstrap rerasterizes static HTML textures after async webfonts settle", 
   assert.equal(Number(html.getAttribute("data-gosx-scene-html-texture-revision")), loadingRevision + 1);
   assert.notEqual(html.getAttribute("data-gosx-scene-html-texture-key"), loadingKey);
   assert.ok(
-    mount.__gosxScene3DScheduleCounts["schedule:html-texture-fonts"] >= 1,
+    mount.__gosxScene3DScheduleCounts!["schedule:html-texture-fonts"] >= 1,
     "a static scene must schedule a frame after asynchronous fonts settle",
   );
   assert.equal(
-    disposedMount.__gosxScene3DScheduleCounts["schedule:html-texture-fonts"] || 0,
+    disposedMount.__gosxScene3DScheduleCounts!["schedule:html-texture-fonts"] || 0,
     disposedFontSchedules,
     "font settlement must not retain or wake a disposed texture state",
   );
   assert.match(
-    decodeURIComponent(html.getAttribute("data-gosx-scene-html-texture-key")),
+    decodeURIComponent(html.getAttribute("data-gosx-scene-html-texture-key")!),
     /data:font\/woff2;base64,AAECAwQF/,
   );
   assert.equal(env.consoleLogs.error.length, 0);
@@ -988,8 +1003,8 @@ test("bootstrap clips HTML texture mirrors only after renderer upload succeeds",
   await flushAsyncWork();
 
   const labelLayer = mount.children[1];
-  const uploaded = labelLayer.children.find((child) => child.getAttribute("data-gosx-scene-html") === "upload-ok");
-  const fallback = labelLayer.children.find((child) => child.getAttribute("data-gosx-scene-html") === "upload-fails");
+  const uploaded = labelLayer.children.find((child) => child.getAttribute("data-gosx-scene-html") === "upload-ok")!;
+  const fallback = labelLayer.children.find((child) => child.getAttribute("data-gosx-scene-html") === "upload-fails")!;
   assert.equal(uploaded.getAttribute("data-gosx-scene-html-texture-mirror"), "false");
   assert.equal(fallback.getAttribute("data-gosx-scene-html-texture-mirror"), "false");
   assert.equal(uploaded.getAttribute("data-gosx-scene-html-texture-upload-state"), "pending");
@@ -1073,7 +1088,7 @@ test("bootstrap emits ready HTML texture surfaces into render bundles", async ()
   assert.equal(bundle.surfaces[0].textureReady, true);
   assert.equal(bundle.surfaces[0].contentWidth, 256);
   assert.equal(bundle.surfaces[0].contentHeight, 128);
-  assert.equal(new Set(Array.from(bundle.surfaces[0].positions, (value) => value.toFixed(9))).size > 2, true);
+  assert.equal(new Set(Array.from(bundle.surfaces[0].positions, (value: number) => value.toFixed(9))).size > 2, true);
   assert.equal(bundle.materials[bundle.surfaces[0].materialIndex].texture, "gosx-html://panel");
 
   const pending = api.createSceneRenderBundle(
@@ -1487,8 +1502,8 @@ test("bootstrap emits declarative Scene3D pick signals without authored JS", asy
       objectCount: 2,
     }),
   });
-  const interactionEvents = [];
-  env.document.addEventListener("gosx:engine:scene-interaction", (event) => interactionEvents.push(event.detail));
+  const interactionEvents: SceneInteraction[] = [];
+  env.document.addEventListener("gosx:engine:scene-interaction", (event: { detail: SceneInteraction }) => interactionEvents.push(event.detail));
 
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
@@ -1501,8 +1516,8 @@ test("bootstrap emits declarative Scene3D pick signals without authored JS", asy
   const htmlSurface = labelLayer.children.find((child) => child.getAttribute("data-gosx-scene-html") === "shape-panel");
   assert.ok(htmlSurface);
   assert.equal(htmlSurface.getAttribute("data-gosx-scene-html-target"), "shape");
-  const textureEvents = [];
-  htmlSurface.addEventListener("gosx:scene-html-texture-pointer", (event) => textureEvents.push(event.detail));
+  const textureEvents: TexturePointer[] = [];
+  htmlSurface.addEventListener("gosx:scene-html-texture-pointer", (event: { detail: TexturePointer }) => textureEvents.push(event.detail));
 
   canvas.dispatchEvent({
     type: "pointermove",
@@ -1704,7 +1719,7 @@ test("bootstrap emits declarative Scene3D pick signals without authored JS", asy
   assert.equal(batch["$scene.event.type"], "deselect");
   assert.equal(batch["$scene.event.selected"], false);
   assert.equal(batch["$scene.event.object.shape.selected"], false);
-  assert.equal(interactionEvents.at(-1).detail.type, "deselect");
+  assert.equal(interactionEvents.at(-1)!.detail.type, "deselect");
 });
 
 test("bootstrap stamps and validates Scene3D IR bundles", async () => {
@@ -1771,8 +1786,8 @@ test("bootstrap stamps and validates Scene3D IR bundles", async () => {
     nodes: [{ kind: "points", points: { count: -1 } }],
   });
   assert.equal(invalid.valid, false);
-  assert.ok(invalid.errors.some((entry) => entry.includes("camera.far")));
-  assert.ok(invalid.errors.some((entry) => entry.includes("points.count")));
+  assert.ok(invalid.errors.some((entry: string) => entry.includes("camera.far")));
+  assert.ok(invalid.errors.some((entry: string) => entry.includes("points.count")));
 
   const emptyCanonical = api.validateSceneIR({
     schema: api.SCENE_IR_SCHEMA,
@@ -1789,7 +1804,7 @@ test("bootstrap stamps and validates Scene3D IR bundles", async () => {
     camera: { near: 0.05, far: 128 },
   });
   assert.equal(badSchema.valid, false);
-  assert.ok(badSchema.errors.some((entry) => entry.includes("schema must be gosx.scene3d.ir.v1")));
+  assert.ok(badSchema.errors.some((entry: string) => entry.includes("schema must be gosx.scene3d.ir.v1")));
 
   const mismatched = api.validateSceneIR({
     version: 1,
@@ -1797,7 +1812,7 @@ test("bootstrap stamps and validates Scene3D IR bundles", async () => {
     nodes: [{ kind: "mesh", points: { count: 1 } }],
   });
   assert.equal(mismatched.valid, false);
-  assert.ok(mismatched.errors.some((entry) => entry.includes(".mesh is required")));
+  assert.ok(mismatched.errors.some((entry: string) => entry.includes(".mesh is required")));
 
   const negativeInstanced = api.validateSceneIR({
     version: 1,
@@ -1805,7 +1820,7 @@ test("bootstrap stamps and validates Scene3D IR bundles", async () => {
     nodes: [{ kind: "instanced-mesh", instancedMesh: { count: -1 } }],
   });
   assert.equal(negativeInstanced.valid, false);
-  assert.ok(negativeInstanced.errors.some((entry) => entry.includes("instancedMesh.count")));
+  assert.ok(negativeInstanced.errors.some((entry: string) => entry.includes("instancedMesh.count")));
 });
 
 test("a scene's shadow map cap reaches the render bundle", async () => {
@@ -1814,7 +1829,7 @@ test("a scene's shadow map cap reaches the render bundle", async () => {
   await flushAsyncWork();
 
   const api = env.context.__gosx_scene3d_api;
-  const bundleFor = (state) => api.createSceneRenderBundle(
+  const bundleFor = (state: SceneState) => api.createSceneRenderBundle(
     320, 180, "#08151f", { x: 0, y: 0, z: 6, fov: 72, near: 0.05, far: 128 },
     [], [], [], [], [], { ambientColor: "#ffffff", ambientIntensity: 0.1 }, 0,
     [], [], [], [], [], 0, false, {}, state,
@@ -1917,7 +1932,7 @@ test("Scene3D post-effect kinds keep their canonical camelCase spelling through 
   // Array.from re-homes the vm-context array into this realm so deepStrictEqual
   // compares contents rather than cross-realm Array prototypes.
   assert.deepEqual(
-    Array.from(state.postEffects, (effect) => effect.kind),
+    Array.from(state.postEffects, (effect: ScenePostEffect) => effect.kind),
     [api.SCENE_POST_CUSTOM_POST, api.SCENE_POST_TONE_MAPPING, api.SCENE_POST_COLOR_GRADE, "bloom", "ssao"],
     "createSceneState must preserve the canonical kind spelling for every effect",
   );
@@ -1934,7 +1949,7 @@ test("Scene3D post-effect kinds keep their canonical camelCase spelling through 
     },
   }]);
   assert.deepEqual(
-    Array.from(state.postEffects, (effect) => effect.kind),
+    Array.from(state.postEffects, (effect: ScenePostEffect) => effect.kind),
     [api.SCENE_POST_CUSTOM_POST, api.SCENE_POST_TONE_MAPPING],
     "applySceneCommands must preserve the canonical kind spelling too",
   );
@@ -1952,7 +1967,7 @@ test("Scene3D post-effect kinds keep their canonical camelCase spelling through 
     },
   });
   assert.deepEqual(
-    Array.from(aliased.postEffects, (effect) => effect.kind),
+    Array.from(aliased.postEffects, (effect: ScenePostEffect) => effect.kind),
     ["customPost", "customPost", "toneMapping", "colorGrade"],
     "aliases must fold to the canonical spelling the backends dispatch on",
   );
@@ -2259,7 +2274,7 @@ test("bootstrap keeps authored zero-opacity model meshes in mesh bundle", async 
   assert.equal(state.objects.get("custom/tri")._modelHidden, false);
   assert.equal(state.objects.get("plain/tri")._modelHidden, true);
 
-  const bundle = api.createSceneRenderBundle(
+  const bundle: SceneBuiltBundle = api.createSceneRenderBundle(
     64, 64, "#000000",
     { x: 0, y: 0, z: 4, fov: 60, near: 0.05, far: 128 },
     api.sceneStateObjectsWithMaterials(state), [], [], [], [], {}, 0, [], [], [], [], [], 0, false,
@@ -2272,7 +2287,7 @@ test("bootstrap keeps authored zero-opacity model meshes in mesh bundle", async 
   assert.equal(bundle.meshObjects.some((object) => object.id === "plain/tri"), false);
 });
 
-async function assertNewestSceneModelHydrationWins(resolveNewestFirst) {
+async function assertNewestSceneModelHydrationWins(resolveNewestFirst: boolean) {
   const routeA = createDeferredModelRoute();
   const routeB = createDeferredModelRoute();
   const env = createContext({
@@ -2287,10 +2302,10 @@ async function assertNewestSceneModelHydrationWins(resolveNewestFirst) {
   const api = env.context.__gosx_scene3d_api;
   const state = api.createSceneState({ scene: { objects: [] } });
   const mount = new FakeElement("div", null);
-  const assetStatuses = [];
-  const hydrationStatuses = [];
-  mount.addEventListener("gosx:scene3d:model-status", (event) => assetStatuses.push(event.detail));
-  mount.addEventListener("gosx:scene3d:model-hydration-status", (event) => hydrationStatuses.push(event.detail));
+  const assetStatuses: ModelAssetStatus[] = [];
+  const hydrationStatuses: ModelHydrationStatus[] = [];
+  mount.addEventListener("gosx:scene3d:model-status", (event: { detail: ModelAssetStatus }) => assetStatuses.push(event.detail));
+  mount.addEventListener("gosx:scene3d:model-hydration-status", (event: { detail: ModelHydrationStatus }) => hydrationStatuses.push(event.detail));
   state._modelStatusMount = mount;
 
   const hydrationA = api.applySceneCommands(state, [{
@@ -2355,15 +2370,15 @@ test("Scene3D supersession during skin setup discards the stale mixer and live r
   const api = env.context.__gosx_scene3d_api;
   const state = api.createSceneState({ scene: { objects: [] } });
   const mount = new FakeElement("div", null);
-  const hydrationStatuses = [];
-  mount.addEventListener("gosx:scene3d:model-hydration-status", (event) => hydrationStatuses.push(event.detail));
+  const hydrationStatuses: ModelHydrationStatus[] = [];
+  mount.addEventListener("gosx:scene3d:model-hydration-status", (event: { detail: ModelHydrationStatus }) => hydrationStatuses.push(event.detail));
   state._modelStatusMount = mount;
 
   const animationAPI = env.context.__gosx_scene3d_animation_api;
   const originalCreateMixer = animationAPI.createMixer;
   const originalComputeJointMatrices = animationAPI.computeJointMatrices;
   let disposedMixers = 0;
-  let hydrationB = null;
+  let hydrationB: Promise<unknown> | null = null;
   animationAPI.createMixer = function trackedStaleMixer() {
     const mixer = originalCreateMixer.call(animationAPI);
     const originalDispose = mixer.dispose;
@@ -2373,7 +2388,7 @@ test("Scene3D supersession during skin setup discards the stale mixer and live r
     };
     return mixer;
   };
-  animationAPI.computeJointMatrices = function supersedeDuringSkin(skin, transforms) {
+  animationAPI.computeJointMatrices = function supersedeDuringSkin(skin: object, transforms: object) {
     if (!hydrationB) {
       hydrationB = api.applySceneCommands(state, [{
         kind: 10,
@@ -2463,8 +2478,8 @@ test("Scene3D throwing skin hydration rolls back staged records and mixers, then
   const routeRig = createDeferredModelRoute();
   const mount = new FakeElement("div", null);
   mount.id = "scene-model-transaction-root";
-  const hydrationStatuses = [];
-  mount.addEventListener("gosx:scene3d:model-hydration-status", (event) => hydrationStatuses.push(event.detail));
+  const hydrationStatuses: ModelHydrationStatus[] = [];
+  mount.addEventListener("gosx:scene3d:model-hydration-status", (event: { detail: ModelHydrationStatus }) => hydrationStatuses.push(event.detail));
   const env = createContext({
     elements: [mount],
     fetchRoutes: {
@@ -2489,8 +2504,8 @@ test("Scene3D throwing skin hydration rolls back staged records and mixers, then
     },
   });
 
-  const unhandled = [];
-  const onUnhandled = (error) => unhandled.push(error);
+  const unhandled: unknown[] = [];
+  const onUnhandled = (error: unknown) => unhandled.push(error);
   process.on("unhandledRejection", onUnhandled);
   let originalComputeJointMatrices;
   let originalCreateMixer;
@@ -2594,16 +2609,16 @@ test("Scene3D unsupported renderer fences initial model hydration before late as
   const route = createDeferredModelRoute();
   const mount = new FakeElement("div", null);
   mount.id = "scene-model-unsupported-fence";
-  let state = null;
+  let state: SceneState | null = null;
   Object.defineProperty(mount, "__gosxScene3DState", {
     configurable: true,
     get() { return state; },
     set(value) { state = value; },
   });
-  const assetStatuses = [];
-  const hydrationStatuses = [];
-  mount.addEventListener("gosx:scene3d:model-status", (event) => assetStatuses.push(event.detail));
-  mount.addEventListener("gosx:scene3d:model-hydration-status", (event) => hydrationStatuses.push(event.detail));
+  const assetStatuses: ModelAssetStatus[] = [];
+  const hydrationStatuses: ModelHydrationStatus[] = [];
+  mount.addEventListener("gosx:scene3d:model-status", (event: { detail: ModelAssetStatus }) => assetStatuses.push(event.detail));
+  mount.addEventListener("gosx:scene3d:model-hydration-status", (event: { detail: ModelHydrationStatus }) => hydrationStatuses.push(event.detail));
   const env = createContext({
     elements: [mount],
     disableCanvas2D: true,
@@ -2645,10 +2660,10 @@ test("Scene3D disposal fences a deferred SetModels hydration before late commit 
   const route = createDeferredModelRoute();
   const mount = new FakeElement("div", null);
   mount.id = "scene-model-dispose-fence";
-  const assetStatuses = [];
-  const hydrationStatuses = [];
-  mount.addEventListener("gosx:scene3d:model-status", (event) => assetStatuses.push(event.detail));
-  mount.addEventListener("gosx:scene3d:model-hydration-status", (event) => hydrationStatuses.push(event.detail));
+  const assetStatuses: ModelAssetStatus[] = [];
+  const hydrationStatuses: ModelHydrationStatus[] = [];
+  mount.addEventListener("gosx:scene3d:model-status", (event: { detail: ModelAssetStatus }) => assetStatuses.push(event.detail));
+  mount.addEventListener("gosx:scene3d:model-hydration-status", (event: { detail: ModelHydrationStatus }) => hydrationStatuses.push(event.detail));
   const env = createContext({
     scene3DLazyChunks: true,
     elements: [mount],
@@ -2676,15 +2691,15 @@ test("Scene3D disposal fences a deferred SetModels hydration before late commit 
   await flushAsyncWork();
   const mounted = env.context.__gosx.engines.get("gosx-engine-model-dispose-fence");
   assert.ok(mounted);
-  const state = mount.__gosxScene3DState;
+  const state = mount.__gosxScene3DState!;
   const hydration = mounted.handle.applyCommands([{
     kind: 10,
     data: { models: [{ id: "late", src: "/models/disposed-late.gosx3d.json" }] },
   }]);
   await flushAsyncWork();
-  const generationBeforeDispose = state._modelHydrationGeneration;
+  const generationBeforeDispose = state._modelHydrationGeneration!;
   env.context.__gosx_dispose_engine("gosx-engine-model-dispose-fence");
-  assert.ok(state._modelHydrationGeneration > generationBeforeDispose);
+  assert.ok(state._modelHydrationGeneration! > generationBeforeDispose);
 
   route.resolve(modelAssetJSON("must-not-commit"));
   await hydration;
@@ -2703,7 +2718,7 @@ test("bootstrap prepares Scene3D pass plans and cached buffers through shared pl
   assert.equal(typeof api.prepareScene, "function");
   assert.equal(typeof api.sceneCachedBuffer, "function");
 
-  const bundle = {
+  const bundle: Record<string, unknown> = {
     bundleVersion: api.SCENE_RENDER_BUNDLE_VERSION,
     camera: { x: 0, y: 0, z: 6, fov: 72, near: 0.05, far: 128 },
     environment: {},
@@ -2724,8 +2739,8 @@ test("bootstrap prepares Scene3D pass plans and cached buffers through shared pl
   };
   const viewport = { cssWidth: 320, cssHeight: 180, pixelWidth: 320, pixelHeight: 180, pixelRatio: 1 };
   const prepared = api.prepareScene(bundle, bundle.camera, viewport, null);
-  assert.equal(JSON.stringify(prepared.pbrPasses.opaque.map((entry) => entry.id)), JSON.stringify(["solid"]));
-  assert.equal(JSON.stringify(prepared.pbrPasses.alpha.map((entry) => entry.id)), JSON.stringify(["far", "near"]));
+  assert.equal(JSON.stringify(prepared.pbrPasses.opaque.map((entry: { id: string }) => entry.id)), JSON.stringify(["solid"]));
+  assert.equal(JSON.stringify(prepared.pbrPasses.alpha.map((entry: { id: string }) => entry.id)), JSON.stringify(["far", "near"]));
   assert.equal(JSON.stringify(api.scenePreparedCommandSequence(prepared)), JSON.stringify([
     { op: "drawMesh", pass: "opaque", id: "solid", kind: "box", vertexOffset: 6, vertexCount: 3 },
     { op: "drawMesh", pass: "alpha", id: "far", kind: "box", vertexOffset: 3, vertexCount: 3 },
@@ -2761,7 +2776,7 @@ test("bootstrap prepares Scene3D pass plans and cached buffers through shared pl
   assert.equal(first, second);
   assert.equal(uploads, 1);
 
-  const owner = {};
+  const owner: { gpuBuffer?: object } = {};
   const small = new Float32Array([1]);
   const large = new Float32Array([1, 2, 3, 4]);
   const smallHandle = api.sceneCachedBuffer(
@@ -2775,7 +2790,7 @@ test("bootstrap prepares Scene3D pass plans and cached buffers through shared pl
     owner,
     large,
     () => ({ id: "unused" }),
-    (handle, data, state) => state.bytesChanged && data.byteLength > handle.size
+    (handle: { size: number }, data: Float32Array, state: { bytesChanged: boolean }) => state.bytesChanged && data.byteLength > handle.size
       ? { id: "large", size: data.byteLength }
       : handle,
     { slot: "gpuBuffer" }

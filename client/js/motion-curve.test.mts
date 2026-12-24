@@ -8,24 +8,37 @@ import { fileURLToPath } from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const source = fs.readFileSync(path.join(repoRoot, "client/js/bootstrap-src/06-motion-core.ts"), "utf8");
 
+interface CurveMotion {
+  attachScene(scene: object, adapter: {
+    write(binding: { property: string }, value: number): void;
+    pin(): boolean;
+    invalidate(): void;
+    disposeProgram(): void;
+  }): void;
+  mountPrograms(root: object): void;
+}
+interface MotionWindow { __gosx: { motion?: CurveMotion }; [name: string]: unknown; }
+// The malformed-stops test also authors stops that are not numbers.
+interface CurveSpec { stops: Array<Array<number | string>>; smooth: boolean; }
+
 function createRuntime() {
   let nextFrameID = 0;
-  const frames = new Map();
+  const frames = new Map<number, FrameRequestCallback>();
   let clock = 0;
   const body = { nodeType: 1, children: [], querySelectorAll() { return []; }, contains() { return false; } };
   const document = { body, documentElement: body, scrollingElement: body, addEventListener() {}, querySelector() { return null; } };
-  const window = {
+  const window: MotionWindow = {
     __gosx: {}, scrollX: 0, scrollY: 0, innerWidth: 1280, innerHeight: 720, console,
     matchMedia() { return { matches: false, addEventListener() {} }; },
     addEventListener() {},
-    requestAnimationFrame(callback) { const id = ++nextFrameID; frames.set(id, callback); return id; },
-    cancelAnimationFrame(id) { frames.delete(id); },
+    requestAnimationFrame(callback: FrameRequestCallback) { const id = ++nextFrameID; frames.set(id, callback); return id; },
+    cancelAnimationFrame(id: number) { frames.delete(id); },
   };
   const context = vm.createContext({ window, document, console, performance: { now() { return clock; } }, Date, setTimeout, clearTimeout });
   vm.runInContext(source, context, { filename: "06-motion-core.ts" });
   return {
-    motion: window.__gosx.motion,
-    advance(timestamp) {
+    motion: window.__gosx.motion!,
+    advance(timestamp: number) {
       clock = timestamp;
       const pending = Array.from(frames.values());
       frames.clear();
@@ -34,20 +47,20 @@ function createRuntime() {
   };
 }
 
-function programElement(program, selectors = {}) {
+function programElement(program: object, selectors: Record<string, object> = {}) {
   return {
     nodeType: 1,
     children: [],
-    hasAttribute(name) { return name === "data-gosx-motion-program"; },
-    getAttribute(name) { return name === "data-gosx-motion-program" ? JSON.stringify(program) : null; },
-    querySelectorAll(selector) { return selectors[selector] ? [selectors[selector]] : []; },
+    hasAttribute(name: string) { return name === "data-gosx-motion-program"; },
+    getAttribute(name: string) { return name === "data-gosx-motion-program" ? JSON.stringify(program) : null; },
+    querySelectorAll(selector: string) { return selectors[selector] ? [selectors[selector]] : []; },
   };
 }
 
-function mountCurve(spec) {
+function mountCurve(spec: CurveSpec) {
   const runtime = createRuntime();
   const scene = { nodeType: 1, getBoundingClientRect() { return { left: 0, top: 0, width: 400, height: 200 }; } };
-  const writes = [];
+  const writes: Array<{ property: string; value: number }> = [];
   runtime.motion.attachScene(scene, {
     write(binding, value) { writes.push({ property: binding.property, value }); },
     pin() { return false; },
@@ -68,7 +81,7 @@ function mountCurve(spec) {
 }
 
 test("curve signals match every Go CurveValue golden sample", () => {
-  const cases = JSON.parse(fs.readFileSync(path.join(repoRoot, "motion/testdata/curve_golden.json"), "utf8"));
+  const cases: Array<CurveSpec & { name: string; samples: Array<[x: number, want: number]> }> = JSON.parse(fs.readFileSync(path.join(repoRoot, "motion/testdata/curve_golden.json"), "utf8"));
   assert.ok(cases.length >= 3);
   for (const fixture of cases) {
     // The time signal starts at zero, so replay the samples at x >= 0. Curves
@@ -101,26 +114,26 @@ test("malformed curve stops leave the signal at zero instead of throwing", () =>
 // when the browser cannot run scroll timelines.
 test("cssCompiled bindings are skipped only when scroll timelines are supported", () => {
   for (const supported of [true, false]) {
-    const runtimeWrites = [];
+    const runtimeWrites: string[] = [];
     let clock = 0;
     const body = { nodeType: 1, children: [], querySelectorAll() { return []; }, contains() { return false; } };
     const document = { body, documentElement: body, scrollingElement: body, addEventListener() {}, querySelector() { return null; } };
-    const frames = new Map();
+    const frames = new Map<number, FrameRequestCallback>();
     let id = 0;
-    const window = {
+    const window: MotionWindow = {
       __gosx: {}, scrollX: 0, scrollY: 0, innerWidth: 1280, innerHeight: 720, console,
       matchMedia() { return { matches: false, addEventListener() {} }; },
       addEventListener() {},
-      requestAnimationFrame(cb) { frames.set(++id, cb); return id; },
-      cancelAnimationFrame(i) { frames.delete(i); },
+      requestAnimationFrame(cb: FrameRequestCallback) { frames.set(++id, cb); return id; },
+      cancelAnimationFrame(i: number) { frames.delete(i); },
     };
     const context = vm.createContext({
       window, document, console, performance: { now() { return clock; } }, Date, setTimeout, clearTimeout,
-      CSS: { supports(query) { return supported && /animation-timeline: scroll\(\)/.test(query); } },
+      CSS: { supports(query: string) { return supported && /animation-timeline: scroll\(\)/.test(query); } },
     });
     vm.runInContext(source, context, { filename: "06-motion-core.ts" });
     const scene = { nodeType: 1, getBoundingClientRect() { return { left: 0, top: 0, width: 1, height: 1 }; } };
-    window.__gosx.motion.attachScene(scene, { write(binding, value) { runtimeWrites.push(binding.property + "=" + value); }, pin() { return false; }, invalidate() {}, disposeProgram() {} });
+    window.__gosx.motion!.attachScene(scene, { write(binding, value) { runtimeWrites.push(binding.property + "=" + value); }, pin() { return false; }, invalidate() {}, disposeProgram() {} });
     const program = programElement({
       version: 1,
       id: "css",
@@ -136,7 +149,7 @@ test("cssCompiled bindings are skipped only when scroll timelines are supported"
       ],
       cssCompiled: [0],
     }, { "#scene": scene });
-    window.__gosx.motion.mountPrograms(program);
+    window.__gosx.motion!.mountPrograms(program);
     clock = 500;
     for (const cb of Array.from(frames.values())) cb(500);
     const xs = runtimeWrites.filter((w) => w.startsWith("position.x="));

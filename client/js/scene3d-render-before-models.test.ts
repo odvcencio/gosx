@@ -18,17 +18,27 @@ const {
 } = require("./runtime-test-harness.ts");
 
 const gltfSource = readBuilt("bootstrap-feature-scene3d-gltf.js");
+type FetchReply = import("./runtime-test-harness.ts").FetchReply;
 
-async function mountPendingModel(renderBeforeModels, options = {}) {
+// What the tests read of a bundle that the renderer was given.
+interface RenderedBundle {
+  environment: { sky: { mode: string } }; waterSystems: Array<{ id: string }>; lights: Array<{ id: string }>; meshObjects: Array<{ id: string }>;
+}
+interface SceneProps {
+  width: number; height: number; preferWebGL: boolean; adaptiveQuality: boolean; camera: { z: number }; renderBeforeModels?: boolean;
+  scene: { environment?: object; waterSystems?: object[]; objects?: object[]; lights?: object[]; models: Array<{ id: string; src: string }> };
+}
+
+async function mountPendingModel(renderBeforeModels: boolean | undefined, options: { empty?: boolean; outcome?: string } = {}) {
   const mount = new FakeElement("div", null);
   mount.id = "scene-first-frame";
-  let resolveModel;
-  let rejectModel;
-  const pendingModel = new Promise((resolve, reject) => {
+  let resolveModel: (reply: FetchReply) => void;
+  let rejectModel: (reason: Error) => void;
+  const pendingModel = new Promise<FetchReply>((resolve, reject) => {
     resolveModel = resolve;
     rejectModel = reject;
   });
-  const props = {
+  const props: SceneProps = {
     width: 320,
     height: 180,
     preferWebGL: true,
@@ -60,14 +70,14 @@ async function mountPendingModel(renderBeforeModels, options = {}) {
       id: "first-frame-engine", component: "GoSXScene3D", kind: "surface", mountId: mount.id, props,
     }] },
   });
-  const renders = [];
+  const renders: RenderedBundle[] = [];
   let rendererDisposals = 0;
   env.context.__gosx_scene3d_perf = true;
   env.context.__gosx_scene3d_webgl_api = {
     createSceneWaterRendererWebGL: () => ({ kind: "webgl", render() {}, dispose() { rendererDisposals++; } }),
     createScenePBRRendererOrFallback: () => ({
       kind: "webgl",
-      render(bundle) { renders.push(bundle); return options.outcome; },
+      render(bundle: RenderedBundle) { renders.push(bundle); return options.outcome; },
       renderSurfaces() {},
       dispose() { rendererDisposals++; },
     }),
@@ -89,14 +99,14 @@ async function mountPendingModel(renderBeforeModels, options = {}) {
   };
 }
 
-async function drawInitialFrame(raf) {
+async function drawInitialFrame(raf: ReturnType<typeof installManualRAF>) {
   for (const now of [16, 32, 48]) {
     raf.flush(now);
     await flushAsyncWork();
   }
 }
 
-function modelObjects(bundle) {
+function modelObjects(bundle: RenderedBundle) {
   return bundle.meshObjects.filter(object => String(object.id).startsWith("asset/"));
 }
 
@@ -108,7 +118,7 @@ test("renderBeforeModels draws the atmosphere first and renders hydrated model o
   assert.equal(renders[0].environment.sky.mode, "gradient");
   assert.equal(renders[0].waterSystems[0].id, "ocean");
   assert.equal(renders[0].lights[0].id, "sun");
-  assert.ok(mount.__gosxScene3DSentinels.has("guide"));
+  assert.ok(mount.__gosxScene3DSentinels!.has("guide"));
   assert.equal(modelObjects(renders[0]).length, 0);
 
   resolveModel();
@@ -117,8 +127,8 @@ test("renderBeforeModels draws the atmosphere first and renders hydrated model o
   await flushAsyncWork();
   assert.equal(renders.length, 2);
   assert.ok(modelObjects(renders[1]).length > 0);
-  assert.equal(mount.__gosxScene3DScheduleCounts["schedule:models"], 1);
-  assert.equal(mount.__gosxScene3DScheduleCounts["render:models"], 1);
+  assert.equal(mount.__gosxScene3DScheduleCounts!["schedule:models"], 1);
+  assert.equal(mount.__gosxScene3DScheduleCounts!["render:models"], 1);
   assert.equal(env.consoleLogs.error.length, 0);
 });
 
@@ -127,7 +137,7 @@ for (const drawBeforeDispose of [false, true]) {
     const { env, mount, raf, renders, resolveModel, rendererDisposals } = await mountPendingModel(true);
     if (drawBeforeDispose) await drawInitialFrame(raf);
     const rendered = renders.length;
-    assert.doesNotThrow(() => mount.__gosxScene3DHandle.dispose());
+    assert.doesNotThrow(() => mount.__gosxScene3DHandle!.dispose());
     const disposed = rendererDisposals();
     assert.ok(disposed > 0);
     resolveModel();
@@ -151,7 +161,7 @@ for (const prop of [undefined, false]) {
     assert.equal(renders.length, 1);
     assert.ok(modelObjects(renders[0]).length > 0);
     assert.equal(mount.getAttribute("data-gosx-scene3d-first-frame"), "after-models");
-    assert.equal(mount.__gosxScene3DScheduleCounts["schedule:models"], undefined);
+    assert.equal(mount.__gosxScene3DScheduleCounts!["schedule:models"], undefined);
     assert.equal(env.consoleLogs.error.length, 0);
   });
 }
@@ -165,7 +175,7 @@ test("failed model hydration schedules a models render and keeps the first frame
   await flushAsyncWork();
   assert.equal(renders.length, 2);
   assert.equal(modelObjects(renders[1]).length, 0);
-  assert.equal(mount.__gosxScene3DScheduleCounts["render:models"], 1);
+  assert.equal(mount.__gosxScene3DScheduleCounts!["render:models"], 1);
   assert.equal(mount.getAttribute("data-gosx-scene3d-first-frame"), "before-models");
   assert.equal(env.consoleLogs.error.length, 0);
 });

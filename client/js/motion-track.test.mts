@@ -5,24 +5,47 @@ import inspector from "node:inspector";
 import test from "node:test";
 import vm from "node:vm";
 
-const read = file => file.endsWith(".ts") ? stripTypeScriptTypes(fs.readFileSync(new URL(file, import.meta.url), "utf8"), { mode: "strip" }) : fs.readFileSync(new URL(file, import.meta.url), "utf8");
+const read = (file: string) => file.endsWith(".ts")
+  ? stripTypeScriptTypes(fs.readFileSync(new URL(file, import.meta.url), "utf8"), { mode: "strip" })
+  : fs.readFileSync(new URL(file, import.meta.url), "utf8");
 const core = read("./bootstrap-src/06-motion-core.ts");
 const track = read("../runtime/motion/track.ts"), transport = read("../runtime/motion/transport.ts");
-const fixtures = JSON.parse(read("../../motion/testdata/track_signal_golden.json"));
+const fixtures: Array<{ signal: { frames: object[]; interp?: number }; samples: Array<[time: number, want: number]> }> = JSON.parse(read("../../motion/testdata/track_signal_golden.json"));
+interface MotionSignal<T> {
+  get(): T;
+  set(value: T): void;
+  subscribe(listener: () => void, options: { immediate: boolean }): () => void;
+  dispose(): void;
+}
+interface SceneBinding { target: string; node?: string; property: string; }
+interface TrackMotion {
+  signal<T>(value: T): MotionSignal<T>;
+  mix<T>(from: MotionSignal<T>, to: MotionSignal<T>, weight: MotionSignal<number>): MotionSignal<T>;
+  map(input: MotionSignal<number>, inMin: number, inMax: number, outMin: number, outMax: number): MotionSignal<number>;
+  bind(signal: MotionSignal<number>, element: object, property: string, unit: string): () => void;
+  // The tests also pass frames, options and times that a sampler must reject.
+  createTrackSampler(frames: unknown, arity?: 0, interp?: unknown): (time: unknown) => number;
+  createTrackSampler(frames: unknown, arity: number, interp?: unknown): (time: number, out?: number[]) => number[];
+  attachScene<Value = number>(scene: object, adapter: { write(binding: SceneBinding, value: Value): void; invalidate(): void }): void;
+  mountPrograms(root: object): void;
+  disposePrograms(root: object): void;
+  transport(id: string): { seek(ms: number): void } | null;
+}
+
 function runtime() {
-  let clock = 0, id = 0, reduced;
-  const frames = new Map();
+  let clock = 0, id = 0, reduced: (query: { matches: boolean }) => void;
+  const frames = new Map<number, FrameRequestCallback>();
   const body = {nodeType: 1, querySelectorAll() {return [];}};
   const document = {body, documentElement: body, hidden: false, addEventListener() {}, removeEventListener() {}};
-  const window = {__gosx: {}, console, addEventListener() {},
-    matchMedia() {return {matches: false, addEventListener(_name, fn) {reduced = fn;}};},
-    requestAnimationFrame(fn) {frames.set(++id, fn); return id;}, cancelAnimationFrame(key) {frames.delete(key);}};
+  const window: { __gosx: { motion?: TrackMotion }; [name: string]: unknown } = {__gosx: {}, console, addEventListener() {},
+    matchMedia() {return {matches: false, addEventListener(_name: string, fn: typeof reduced) {reduced = fn;}};},
+    requestAnimationFrame(fn: FrameRequestCallback) {frames.set(++id, fn); return id;}, cancelAnimationFrame(key: number) {frames.delete(key);}};
   const context = vm.createContext({window, document, console, performance: {now: () => clock}, setTimeout, clearTimeout, queueMicrotask});
   vm.runInContext(core, context);
-  return {motion: window.__gosx.motion, frames,
+  return {motion: window.__gosx.motion!, frames,
     load(source = track, filename = "motion-feature.ts") {vm.runInContext(stripTypeScriptTypes(source, { mode: "strip" }), context, {filename});},
     advance(ms = clock) {clock = ms; const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach(fn => fn(ms));},
-    reduce(value) {reduced({matches: value});},
+    reduce(value: boolean) {reduced({matches: value});},
   };
 }
 
@@ -52,7 +75,7 @@ test("mix selects exact endpoints without cancellation, overflow or vector alias
 });
 
 test("signals suppress equal scalar and nested vector writes while retaining signed zero changes", () => {
-  const r = runtime(), value = r.motion.signal([1, [-0, NaN]]);
+  const r = runtime(), value = r.motion.signal<unknown>([1, [-0, NaN]]);
   let writes = 0;
   const stop = value.subscribe(() => writes++, {immediate: false});
   value.set([1, [-0, NaN]]); assert.equal(writes, 0);
@@ -79,7 +102,7 @@ test("samplers own their snapshots and reject malformed or excessive tracks", ()
   const r = runtime(); r.load();
   const keys = [{at: 0, value: 0, ease: {kind: 1, args: [3]}}, {at: 1, value: 8}];
   const sample = r.motion.createTrackSampler(keys);
-  keys[0].value = 100; keys[0].ease.args[0] = 1; keys[1].at = 20;
+  keys[0].value = 100; keys[0].ease!.args[0] = 1; keys[1].at = 20;
   assert.equal(sample(.5), 1); assert.equal(sample(-1), 0); assert.equal(sample(100), 8);
   for (const bad of [null, [], [{}], Array(4097).fill({}), [{at: 0,value: 1},{at: 0,value: 2}],
     [{at: 0,value: NaN},{at: 1,value: 1}], [{at: 0,value: 1,ease: {kind: 99}},{at: 1,value: 2}],
@@ -106,8 +129,9 @@ test("DOM bindings compose opacity and transform components, coalesce per bindin
   assert.equal(r.frames.size, 0);
 });
 
-function mount(r) {
-  const title = {style: {opacity: ""}}, scene = {}, writes = [];
+type SceneWrite<Value = number> = [target: string, value: Value];
+function mount(r: ReturnType<typeof runtime>) {
+  const title = {style: {opacity: ""}}, scene = {}, writes: SceneWrite[] = [];
   const program = {version: 1, id: "story", transport: {durationMs: 2000}, signals: [
     {id: "clock", kind: "playhead"},
     {id: "out", kind: "track", input: "clock", frames: [{at: 0,value: 0,ease: {kind: 1,args: [2]}},{at: 2,value: 1}]},
@@ -117,8 +141,8 @@ function mount(r) {
     {signal: "gain", target: "camera", selector: "#scene", property: "position.x"},
     {signal: "gain", target: "materialUniform", selector: "#scene", node: "orb", property: "gain"},
   ]};
-  const root = {nodeType: 1, hasAttribute: name => name === "data-gosx-motion-program", getAttribute: () => JSON.stringify(program),
-    querySelectorAll(selector) {return selector === ".title" ? [title] : selector === "#scene" ? [scene] : [];}};
+  const root = {nodeType: 1, hasAttribute: (name: string) => name === "data-gosx-motion-program", getAttribute: () => JSON.stringify(program),
+    querySelectorAll(selector: string) {return selector === ".title" ? [title] : selector === "#scene" ? [scene] : [];}};
   r.motion.attachScene(scene, {write(binding, value) {writes.push([binding.target, value]);},invalidate() {}});
   r.motion.mountPrograms(root);
   return {root, title, writes};
@@ -130,12 +154,12 @@ test("track and transport chunks tolerate either load order, deferred loading, c
     if (order === "track-first" || order === "both-first") r.load();
     if (order === "transport-first" || order === "both-first" || order === "late-track") r.load(transport);
     const {root, title, writes} = mount(r);
-    if (order === "late-track") r.motion.transport("story").seek(1500);
+    if (order === "late-track") r.motion.transport("story")!.seek(1500);
     if (order !== "track-first" && order !== "both-first") r.load();
     if (order === "track-first") r.load(transport);
     r.advance();
     if (order === "late-track") assert.equal(Number(title.style.opacity), .5625, "late feature must inherit current time");
-    const t = r.motion.transport("story");
+    const t = r.motion.transport("story")!;
     for (const [ms, want] of [[500,.0625],[1500,.5625],[500,.0625]]) {
       t.seek(ms); r.advance(ms);
       assert.equal(Number(title.style.opacity), want, order);
@@ -151,24 +175,27 @@ test("track and transport chunks tolerate either load order, deferred loading, c
   }
 });
 
-const valueFixtures = JSON.parse(read("../../motion/testdata/track_value_golden.json"));
+interface ValueFixture { signal: { frames: object[]; arity: number; interp?: number }; samples: Array<{ time: number; value: number[] }> }
+const valueFixtures: ValueFixture[] = JSON.parse(read("../../motion/testdata/track_value_golden.json"));
 
-const timelineFixtures = [...JSON.parse(read("../../scene/testdata/timeline_motion.json")), ...JSON.parse(read("../../scene/testdata/timeline_motion_windows.json"))];
+interface SceneCommand { kind: number; objectId?: string; data: Record<string, number>; }
+interface TimelineFixture { name: string; program: { id: string }; offset?: number; samples: Array<{ seconds: number; commands: SceneCommand[] }>; final: SceneCommand[]; }
+const timelineFixtures: TimelineFixture[] = [...JSON.parse(read("../../scene/testdata/timeline_motion.json")), ...JSON.parse(read("../../scene/testdata/timeline_motion_windows.json"))];
 test("Go scene plans mounted as motion programs agree with native poses through seeks, cuts and reduced motion", () => {
-  const property = name => /^[xyz]$/.test(name) ? `position.${name}` : name.replace(/^(rotation|scale)([XYZ])$/, (_, prefix, axis) => `${prefix}.${axis.toLowerCase()}`);
+  const property = (name: string) => /^[xyz]$/.test(name) ? `position.${name}` : name.replace(/^(rotation|scale)([XYZ])$/, (_, prefix: string, axis: string) => `${prefix}.${axis.toLowerCase()}`);
   for (const deferred of [false, true]) for (const fixture of timelineFixtures) {
-    const r = runtime(), scene = {}, latest = new Map();
+    const r = runtime(), scene = {}, latest = new Map<string, number>();
     r.load(transport); if (!deferred) r.load();
-    const root = {nodeType: 1, hasAttribute: name => name === "data-gosx-motion-program", getAttribute: () => JSON.stringify(fixture.program),
-      querySelectorAll(selector) {return selector === "#scene" ? [scene] : [];}};
+    const root = {nodeType: 1, hasAttribute: (name: string) => name === "data-gosx-motion-program", getAttribute: () => JSON.stringify(fixture.program),
+      querySelectorAll(selector: string) {return selector === "#scene" ? [scene] : [];}};
     r.motion.mountPrograms(root);
     if (deferred) r.load();
     r.motion.attachScene(scene, {write(binding, value) {latest.set(`${binding.target}:${binding.node || ""}:${binding.property}`, value);}, invalidate() {}});
     r.advance();
-    const playback = r.motion.transport(fixture.program.id);
-    const check = (commands, at) => {
+    const playback = r.motion.transport(fixture.program.id)!;
+    const check = (commands: SceneCommand[], at?: number) => {
       for (const command of commands) for (const [name, want] of Object.entries(command.data)) {
-        const key = `${command.kind === 5 ? "camera" : "sceneNode"}:${command.objectId || ""}:${property(name)}`, got = latest.get(key);
+        const key = `${command.kind === 5 ? "camera" : "sceneNode"}:${command.objectId || ""}:${property(name)}`, got = latest.get(key)!;
         assert.ok(Number.isFinite(got) && Math.abs(got - want) <= 1e-9 * Math.max(1, Math.abs(want)), `${fixture.name} at ${at} ${key}: ${got} vs ${want}`);
       }
     };
@@ -185,17 +212,18 @@ test("Go scene plans mounted as motion programs agree with native poses through 
 });
 
 test("long Go scene sequences stop sampling inactive branches without another runtime primitive", async () => {
-  const fixture = timelineFixtures.find(f => f.name === "long-linear"), r = runtime(), scene = {};
+  const fixture = timelineFixtures.find(f => f.name === "long-linear")!, r = runtime(), scene = {};
   r.load(transport); r.load(track, "timeline-work-proof.ts");
-  let latest;
-  const root = {nodeType: 1, hasAttribute: name => name === "data-gosx-motion-program", getAttribute: () => JSON.stringify(fixture.program),
-    querySelectorAll(selector) {return selector === "#scene" ? [scene] : [];}};
+  let latest: number | undefined;
+  const root = {nodeType: 1, hasAttribute: (name: string) => name === "data-gosx-motion-program", getAttribute: () => JSON.stringify(fixture.program),
+    querySelectorAll(selector: string) {return selector === "#scene" ? [scene] : [];}};
   r.motion.attachScene(scene, {write(_binding, value) {latest = value;}, invalidate() {}});
   r.motion.mountPrograms(root); r.advance();
-  const playback = r.motion.transport(fixture.program.id);
+  const playback = r.motion.transport(fixture.program.id)!;
   playback.seek(32125); r.advance();
   const session = new inspector.Session(); session.connect();
-  const post = (method, params = {}) => new Promise((resolve, reject) => session.post(method, params, (error, value) => error ? reject(error) : resolve(value)));
+  const post = <Method extends string>(method: Method, params = {}) =>
+    new Promise<import("node:inspector").SessionResult<Method>>((resolve, reject) => session.post(method, params, (error, value) => error ? reject(error) : resolve(value)));
   try {
     await post("Profiler.enable");
     await post("Profiler.startPreciseCoverage", {callCount: true, detailed: true});
@@ -234,9 +262,9 @@ test("typed vector, HDR color and shortest-arc quaternion tracks agree with nati
 
 test("typed samplers reject invalid shapes, values and quaternions", () => {
   const r = runtime(); r.load();
-  const keys = value => [{at:0,value},{at:1,value}];
+  const keys = (value: number[]) => [{at:0,value},{at:1,value}];
   for (const [frames,arity] of [[keys([1,2]),2],[keys([1,2,NaN]),2],[keys([0,0,0,0]),4],
-    [keys([0,0,0,2]),4],[keys(new Array(3)),2],[keys([1,2]),6],[keys([1,2]),1.5]]) {
+    [keys([0,0,0,2]),4],[keys(new Array(3)),2],[keys([1,2]),6],[keys([1,2]),1.5]] as const) {
     assert.throws(() => r.motion.createTrackSampler(frames,arity));
   }
   const frames = keys([1,2,3]), sample = r.motion.createTrackSampler(frames,2);
@@ -251,7 +279,7 @@ test("spline samplers own tangents, accept quaternion derivatives and reject mal
   const sample = r.motion.createTrackSampler(frames,1,2), out = [0,0];
   assert.equal(sample(1,out),out);
   assert.deepEqual(out,[1,1]);
-  frames[0].outTangent[1] = 99; frames[1].inTangent[1] = 99;
+  frames[0].outTangent![1] = 99; frames[1].inTangent![1] = 99;
   assert.deepEqual(Array.from(sample(1)),[1,1]);
   assert.throws(() => sample(1,[]), /width/);
   for (const tangent of [[1], [1,NaN], [1,Infinity], new Array(2), 2]) {
@@ -266,7 +294,7 @@ test("spline samplers own tangents, accept quaternion derivatives and reject mal
 
 test("typed tracks preserve their rest pose across seeks, reduced motion, load order and disposal", () => {
   for (const late of [false,true]) {
-    const r = runtime(), title = {style:{color:""}}, scene = {}, writes = [];
+    const r = runtime(), title = {style:{color:""}}, scene = {}, writes: Array<SceneWrite<number[]>> = [];
     r.load(transport); if (!late) r.load();
     const program = {version:1,id:"typed",transport:{durationMs:2000},signals:[
       {id:"clock",kind:"playhead"},
@@ -280,11 +308,11 @@ test("typed tracks preserve their rest pose across seeks, reduced motion, load o
       {signal:"tint",target:"materialUniform",selector:"#scene",node:"orb",property:"glow"},
       {signal:"tint",target:"style",selector:".title",property:"color"},
     ]};
-    const root = {nodeType:1,hasAttribute:name=>name==="data-gosx-motion-program",getAttribute:()=>JSON.stringify(program),
-      querySelectorAll:selector=>selector===".title"?[title]:selector==="#scene"?[scene]:[]};
-    r.motion.attachScene(scene,{write(binding,value){writes.push([binding.target,Array.from(value || [])]);},invalidate(){}});
+    const root = {nodeType:1,hasAttribute:(name: string)=>name==="data-gosx-motion-program",getAttribute:()=>JSON.stringify(program),
+      querySelectorAll:(selector: string)=>selector===".title"?[title]:selector==="#scene"?[scene]:[]};
+    r.motion.attachScene<number[]>(scene,{write(binding,value){writes.push([binding.target,Array.from(value || [])]);},invalidate(){}});
     r.motion.mountPrograms(root);
-    const t = r.motion.transport("typed"); t.seek(1000); if(late)r.load(); r.advance();
+    const t = r.motion.transport("typed")!; t.seek(1000); if(late)r.load(); r.advance();
     assert.deepEqual(writes.slice(-2),[["camera",[2,3,4.5]],["materialUniform",[.5,.25,0,.75]]]);
     assert.equal(title.style.color,"rgba(128,64,0,0.75)");
     t.seek(500);r.advance();r.reduce(true);r.advance();

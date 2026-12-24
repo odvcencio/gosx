@@ -9,11 +9,11 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 
-function read(file) { return fs.readFileSync(path.join(__dirname, file), "utf8"); }
+function read(file: string) { return fs.readFileSync(path.join(__dirname, file), "utf8"); }
 
 // kernel reads the four-entry table named name from shader text: the numbers of
 // each vec2(x, y), in order.
-function kernel(text, name) {
+function kernel(text: string, name: string) {
   const at = text.indexOf(name);
   assert.ok(at >= 0, name + " is missing");
   const end = text.indexOf(");", at);
@@ -59,7 +59,7 @@ test("the shadow map's size is one function of the request, the cap and the casc
   assert.equal(size(1024, 0, 2), 1024, "no cap given: the 1024 square default, not divided");
   assert.equal(size(2048, 0, 1), 1024);
   assert.equal(size(512, 2048 * 2048), 512);
-  for (const [backend, pattern] of [["webgl", /resolveShadowSize\([^;]*[Cc]ascades/], ["webgpu", /resolveShadowSize\([^;]*cascades/]]) {
+  for (const [backend, pattern] of [["webgl", /resolveShadowSize\([^;]*[Cc]ascades/], ["webgpu", /resolveShadowSize\([^;]*cascades/]] as const) {
     assert.match(readSceneRendererBackendSrc(backend), pattern, backend + " sizes its shadow map with the cascade count");
   }
 });
@@ -91,7 +91,7 @@ test("the no-softness path takes four taps of a hand-made 2 by 2 comparison and 
 
 // samplerCount counts the sampler uniforms a GLSL source declares once its
 // "#if GOSX_HDR_IBL" blocks are resolved for the value the source defines.
-function samplerCount(source) {
+function samplerCount(source: string) {
   const on = /#define GOSX_HDR_IBL 1/.test(source);
   let skipping = [], count = 0;
   for (const line of source.split("\n")) {

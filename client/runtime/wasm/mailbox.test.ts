@@ -8,10 +8,17 @@ const { stripTypeScriptTypes } = require("node:module");
 const generatedSource = stripTypeScriptTypes(fs.readFileSync(path.join(__dirname, "../generated/runtime-abi.ts"), "utf8"), { mode: "strip" });
 const mailboxSource = stripTypeScriptTypes(fs.readFileSync(path.join(__dirname, "mailbox.ts"), "utf8"), { mode: "strip" });
 
-function load(constructed) {
+interface Contract { mailboxMagic: number; mailboxVersion: number; mailboxFlagResponse: number; opcodes: { patches: number } }
+type Text = string | Uint8Array;
+interface Patch { kind: number; path: Text; tag: Text; text: Text; attrName: Text; children: number[] }
+interface Mailbox {
+  decodePatchMailbox(bytes: Uint8Array): { islandID: string; patches: { path: string; text: string; attrName: string }[] };
+}
+
+function load(constructed: { count: number }): { mailbox: Mailbox; contract: Contract } {
   const RealDecoder = TextDecoder;
-  const window = {};
-  const context = {
+  const window: { __gosx_runtime_contract?: Contract } = {};
+  const context: import("node:vm").Context = {
     window: window,
     gosxRuntime: {},
     Uint8Array, ArrayBuffer, DataView, Error, TypeError, String,
@@ -20,23 +27,23 @@ function load(constructed) {
   vm.createContext(context);
   vm.runInContext(generatedSource, context);
   vm.runInContext(mailboxSource, context);
-  return { mailbox: context.gosxRuntime.mailbox, contract: window.__gosx_runtime_contract };
+  return { mailbox: context.gosxRuntime.mailbox, contract: window.__gosx_runtime_contract! };
 }
 
 const enc = new TextEncoder();
-function str(parts, s) {
+function str(parts: Uint8Array[], s: Text) {
   const b = typeof s === "string" ? enc.encode(s) : s;
   const len = new Uint8Array(4);
   new DataView(len.buffer).setUint32(0, b.length, true);
   parts.push(len, b);
 }
-function u32(parts, n) {
+function u32(parts: Uint8Array[], n: number) {
   const b = new Uint8Array(4);
   new DataView(b.buffer).setUint32(0, n, true);
   parts.push(b);
 }
-function build(contract, island, patches) {
-  const parts = [];
+function build(contract: Contract, island: string, patches: Patch[]) {
+  const parts: Uint8Array[] = [];
   str(parts, island);
   u32(parts, patches.length);
   for (const p of patches) {
@@ -70,12 +77,12 @@ const texts = [
 test("mailbox strings decode like a fresh TextDecoder", () => {
   const constructed = { count: 0 };
   const { mailbox, contract } = load(constructed);
-  const patches = texts.map((t, i) => ({ kind: i % 7, path: t, tag: t, text: t, attrName: t, children: [i, -i] }));
+  const patches: Patch[] = texts.map((t, i) => ({ kind: i % 7, path: t, tag: t, text: t, attrName: t, children: [i, -i] }));
   const bad = Uint8Array.of(0x61, 0xff, 0xc3, 0x28, 0x62);
   patches.push({ kind: 1, path: bad, tag: "p", text: bad, attrName: "", children: [] });
   const decoded = mailbox.decodePatchMailbox(build(contract, "islé", patches));
   assert.equal(decoded.islandID, "islé");
-  const ref = (b) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(b);
+  const ref = (b: Uint8Array) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(b);
   decoded.patches.forEach((p, i) => {
     const want = i < texts.length ? ref(enc.encode(texts[i])) : ref(bad);
     assert.equal(p.path, want);

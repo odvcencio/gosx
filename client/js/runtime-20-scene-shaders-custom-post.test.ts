@@ -9,7 +9,7 @@ const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.t
 // factory lives in ./runtime-test-harness.ts.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -46,6 +46,27 @@ const {
   countDefaultFramebufferDraws,
   makeSceneApiEnv,
 } = require("./runtime-test-harness.ts");
+
+type BoardWebGPUHarness = import("./runtime-test-harness.ts").BoardWebGPUHarness;
+type EmittedEvent = import("./runtime-test-harness.ts").EmittedEvent<object>;
+type FakeGPUDeviceLoss = import("./runtime-test-harness.ts").FakeGPUDeviceLoss;
+type FakeGPURenderPipelineDescriptor = import("./runtime-test-harness.ts").FakeGPURenderPipelineDescriptor;
+type FakeProgram = import("./runtime-test-harness.ts").FakeProgram;
+type FakeShader = import("./runtime-test-harness.ts").FakeShader;
+type RecordedDraw = import("./runtime-test-harness.ts").RecordedDraw;
+type RuntimeTestEnv = import("./runtime-test-harness.ts").RuntimeTestEnv;
+type SceneCommand = import("./runtime-test-harness.ts").SceneCommand;
+type SceneFrameMeta = import("./runtime-test-harness.ts").SceneFrameMeta;
+type SceneState = import("./runtime-test-harness.ts").SceneState;
+type SceneViewportSize = import("./runtime-test-harness.ts").SceneViewportSize;
+type WebGLOp = import("./runtime-test-harness.ts").WebGLOp;
+type WebGPUSceneRenderer = import("./runtime-test-harness.ts").WebGPUSceneRenderer;
+
+interface PostSceneState extends SceneState { postEffectPatches: number; postEffectPatchMisses: number }
+type PostFrameAPI = import("./runtime-test-harness.ts").SceneFrameAPI<PostSceneState>;
+interface PostSceneAPI extends PostFrameAPI {
+  applySceneCommands(state: PostSceneState, commands: SceneCommand[]): unknown;
+}
 
 test("Scene3D WebGL normalizes custom GLSL precision before Firefox link", () => {
   const webgl = readSceneRendererBackendSrc("webgl");
@@ -988,7 +1009,7 @@ test("getSelenaPipeline memo: N objects sharing one material build the content k
   const sandboxJSON = harness.env.context.JSON;
   const realStringify = sandboxJSON.stringify;
   let layoutStringifyCount = 0;
-  sandboxJSON.stringify = function(value) {
+  sandboxJSON.stringify = function(value?: { uniformBlock?: object }) {
     if (value && typeof value === "object" && value.uniformBlock) {
       layoutStringifyCount++;
     }
@@ -1097,7 +1118,9 @@ test("custom post WebGPU: valid fragmentWGSL+vertexWGSL builds async pipeline an
 // reaches the GPU: its WGSL compiles into a shader module, and on the frame
 // after the async pipeline resolves it is BOUND AND DRAWN. Assert the draw, not
 // just the compile: a pass that compiles but never dispatches is exactly the bug.
-async function renderValidatedPostFrame(harness, bundle, viewport, meta) {
+async function renderValidatedPostFrame(
+  harness: { renderer: WebGPUSceneRenderer }, bundle: object, viewport: SceneViewportSize, meta?: SceneFrameMeta,
+) {
   const before = harness.renderer.diagnostics().frameSeq;
   for (let i = 0; i < 8; i++) {
     await renderPreparedFrame(harness.renderer, bundle, viewport, meta);
@@ -1242,7 +1265,7 @@ test("custom post WebGPU: reserved time and authored uniforms reach the post uni
   await renderValidatedPostFrame(harness, bundle, viewport);
 
   const postUniformWrites = fake.state.writeBufferCalls
-    .filter((call) => call.data && call.data.length >= 2)
+    .filter((call) => call.data && call.data.length! >= 2)
     .filter((call) => Math.abs(Number(call.data[1]) - 0.75) < 0.00001);
   assert.equal(postUniformWrites.length >= 1, true, "patched cardPresence must reach the custom post uniform buffer");
   const packed = postUniformWrites[postUniformWrites.length - 1].data;
@@ -1255,7 +1278,7 @@ test("custom post WebGPU: reserved time and authored uniforms reach the post uni
     nowMS += 1000;
     await renderValidatedPostFrame(harness, bundle, viewport, {nowMS, sceneTime: seconds});
     const writes = fake.state.writeBufferCalls.filter(call => call.data && Math.abs(Number(call.data[1]) - .75) < .00001);
-    assert.equal(Number(writes.at(-1).data[0]), seconds);
+    assert.equal(Number(writes.at(-1)!.data[0]), seconds);
     assert.equal(harness.renderer.diagnostics().uniformTime, seconds);
   }
 });
@@ -1276,7 +1299,7 @@ const ORDERED_POST_LAYOUT = {
   },
 };
 
-function orderedPostScene(sceneAPI, extra) {
+function orderedPostScene(sceneAPI: PostSceneAPI, extra: (tag: string) => object) {
   const state = sceneAPI.createSceneState({
     scene: {
       postEffects: [
@@ -1291,7 +1314,7 @@ function orderedPostScene(sceneAPI, extra) {
   return state;
 }
 
-function orderedPostBundle(sceneAPI, state) {
+function orderedPostBundle(sceneAPI: PostSceneAPI, state: PostSceneState) {
   return sceneAPI.createSceneRenderBundle(
     320, 180,
     null,
@@ -1308,7 +1331,7 @@ function orderedPostBundle(sceneAPI, state) {
   );
 }
 
-function sendOrderedPostPatch(sceneAPI, state, name, uniforms) {
+function sendOrderedPostPatch(sceneAPI: PostSceneAPI, state: PostSceneState, name: string, uniforms: Record<string, number>) {
   sceneAPI.applySceneCommands(state, [{
     kind: 14, // SCENE_CMD_SET_POST_UNIFORMS
     data: { effects: [{ name, uniforms }] },
@@ -1340,7 +1363,7 @@ test("v1 ordered-post-custom-uniforms WebGPU: declaration order and live uniform
   const harness = await createComputeParticleHarness(fake.device);
   const sceneAPI = harness.env.context.__gosx_scene3d_api;
   const viewport = { cssWidth: 320, cssHeight: 180, pixelWidth: 320, pixelHeight: 180, pixelRatio: 1 };
-  const wgsl = (tag) => ({
+  const wgsl = (tag: string) => ({
     fragmentWGSL: "@fragment fn fragmentMain() -> @location(0) vec4<f32> { return vec4<f32>(1.0); } // " + tag,
     vertexWGSL: "@vertex fn vertexMain(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> { return vec4<f32>(0.0, 0.0, 0.0, 1.0); } // " + tag,
   });
@@ -1355,11 +1378,11 @@ test("v1 ordered-post-custom-uniforms WebGPU: declaration order and live uniform
 
   // Fullscreen post passes bind a pipeline; read its label from the pipeline
   // itself (async-built pipelines) or its descriptor (synchronous ones).
-  const pipelineLabel = (draw) => draw.pipeline && (draw.pipeline.label || (draw.pipeline.desc && draw.pipeline.desc.label)) || "";
-  const isAuthoredPost = (label) => /^gosx-selena-post-order-[ab]$/.test(label) || label === "gosx-post-toneMapping";
+  const pipelineLabel = (draw: RecordedDraw) => draw.pipeline && (draw.pipeline.label || (draw.pipeline.desc && draw.pipeline.desc.label)) || "";
+  const isAuthoredPost = (label: string) => /^gosx-selena-post-order-[ab]$/.test(label) || label === "gosx-post-toneMapping";
   // The complete list of authored post draws in the frame that started at
   // render pass index `start`.
-  const framePostLabels = (start) => {
+  const framePostLabels = (start: number) => {
     const labels = [];
     for (const pass of fake.state.renderPasses.slice(start)) {
       if (!(pass.descriptor && Array.isArray(pass.descriptor.colorAttachments) && pass.descriptor.colorAttachments.length > 0)) continue;
@@ -1374,9 +1397,9 @@ test("v1 ordered-post-custom-uniforms WebGPU: declaration order and live uniform
   assert.deepEqual(framePostLabels(passStart1), expectedOrder,
     "frame 2 must draw exactly the three post passes in declaration order");
 
-  const writesFor = (name) => fake.state.writeBufferCalls.filter(
+  const writesFor = (name: string) => fake.state.writeBufferCalls.filter(
     (call) => call.buffer === buffersByLabel.get("gosx-selena-post-uniforms-" + name));
-  const lastWrite = (name) => writesFor(name).at(-1);
+  const lastWrite = (name: string) => writesFor(name).at(-1)!;
   assert.equal(lastWrite("order-a").data[0], 0.25, "order-a must upload its authored strength");
   assert.equal(lastWrite("order-b").data[0], 0.75, "order-b must upload its authored strength");
 
@@ -1408,16 +1431,17 @@ test("v1 ordered-post-custom-uniforms WebGL2: declaration order and live uniform
   const viewport = { cssWidth: 320, cssHeight: 180, pixelWidth: 320, pixelHeight: 180, pixelRatio: 1 };
   const sceneAPI = env.context.__gosx_scene3d_api;
   const vert = "attribute vec2 a_position; varying vec2 v_uv; void main() { v_uv = a_position * 0.5 + 0.5; gl_Position = vec4(a_position, 0.0, 1.0); }";
-  const frag = (tag) => "precision mediump float; varying vec2 v_uv; uniform sampler2D _sceneColor; uniform float strength; uniform float mixAmount; void main() { gl_FragColor = texture2D(_sceneColor, v_uv) * strength * mixAmount; } // " + tag;
+  const frag = (tag: string) =>
+    "precision mediump float; varying vec2 v_uv; uniform sampler2D _sceneColor; uniform float strength; uniform float mixAmount; void main() { gl_FragColor = texture2D(_sceneColor, v_uv) * strength * mixAmount; } // " + tag;
   const state = orderedPostScene(sceneAPI, (tag) => ({ vertexGLSL: vert, fragmentGLSL: frag("order-" + tag) }));
   const bundleFor = () => Object.assign(makeWebGLBundleWithCustomPost({}), { postEffects: state.postEffects });
   const gl = canvas.getContext("webgl2");
 
   // Walk the op log from `start`: which program is bound, and which float
   // uniforms are uploaded while it is bound.
-  const trace = (start) => {
+  const trace = (start: number) => {
     const programs = [];
-    const uniforms = {};
+    const uniforms: Record<string, number> = {};
     let current = null;
     for (const op of gl.ops.slice(start)) {
       if (op[0] === "useProgram") {
@@ -1435,7 +1459,7 @@ test("v1 ordered-post-custom-uniforms WebGL2: declaration order and live uniform
   };
 
   // Collapse only consecutive repeats of one program (rebinding within a pass).
-  const collapse = (list) => list.filter((name, i) => i === 0 || list[i - 1] !== name);
+  const collapse = (list: string[]) => list.filter((name, i) => i === 0 || list[i - 1] !== name);
   const expected = ["order-a", "toneMapping", "order-b"];
 
   const start1 = gl.ops.length;
@@ -1465,7 +1489,7 @@ test("v1 ordered-post-custom-uniforms WebGL2: declaration order and live uniform
 
 test("Selena mesh WebGPU: postFX MSAA render pass uses a matching pipeline sample count", async () => {
   const harness = await createBoardWebGPUHarness();
-  const viewport = { cssWidth: 320, height: 180, pixelWidth: 320, pixelHeight: 180, pixelRatio: 1 };
+  const viewport: SceneViewportSize = { cssWidth: 320, height: 180, pixelWidth: 320, pixelHeight: 180, pixelRatio: 1 };
   viewport.cssHeight = viewport.height;
   delete viewport.height;
   const selenaWGSL = [
@@ -1691,7 +1715,7 @@ test("WebGL post passes replace targets after additive geometry across frames", 
   const gl = canvas.getContext("webgl2");
   gl.deleteRenderbuffer = buffer => gl.ops.push(["deleteRenderbuffer", buffer]);
   const drawArrays = gl.drawArrays.bind(gl), drawInstanced = gl.drawArraysInstanced.bind(gl);
-  const postBlending = [], geometryBlending = [];
+  const postBlending: boolean[] = [], geometryBlending: boolean[] = [];
   gl.drawArrays = (mode, first, count) => {
     if (mode === gl.TRIANGLE_STRIP) postBlending.push(gl.isEnabled(gl.BLEND));
     drawArrays(mode, first, count);
@@ -1888,8 +1912,8 @@ test("computeParticles WebGL: renderVertex/renderFragment use authored points pr
   const authoredProgram = gl.programMatching("uniform float brightness");
   assert.ok(authoredProgram, "the authored points program must be identifiable by its shader source");
   const authoredShaders = authoredProgram.attached.slice();
-  const deletedPrograms = [];
-  const deletedShaders = [];
+  const deletedPrograms: (FakeProgram | null)[] = [];
+  const deletedShaders: (FakeShader | null)[] = [];
   const deleteProgram = gl.deleteProgram.bind(gl);
   const deleteShader = gl.deleteShader.bind(gl);
   gl.deleteProgram = function(program) {
@@ -1933,7 +1957,7 @@ test("computeParticles authored render WebGPU: dual-entry WGSL prefers vertexSto
     errorScopeBehavior() { return Promise.resolve(null); },
   });
 
-  const capturedDescs = [];
+  const capturedDescs: FakeGPURenderPipelineDescriptor[] = [];
   fake.device.createRenderPipelineAsync = function(desc) {
     capturedDescs.push(desc);
     return Promise.resolve({ __kind: "renderPipeline", label: desc && desc.label });
@@ -1989,7 +2013,7 @@ test("computeParticles authored render WebGPU: renderShaderLayout vertexStorage 
     errorScopeBehavior() { return Promise.resolve(null); },
   });
 
-  const capturedDescs = [];
+  const capturedDescs: FakeGPURenderPipelineDescriptor[] = [];
   fake.device.createRenderPipelineAsync = function(desc) {
     capturedDescs.push(desc);
     return Promise.resolve({ __kind: "renderPipeline", label: desc && desc.label });
@@ -2183,8 +2207,8 @@ test("GLB-style points authored profile: multiple profiles share authored shader
   const points = api.sceneStatePointsWithMaterials(state);
   assert.equal(points.length, 2);
 
-  const starsLayer  = points.find(p => p.id === "layer-stars");
-  const nebulaLayer = points.find(p => p.id === "layer-nebula");
+  const starsLayer  = points.find((p: { id: string }) => p.id === "layer-stars");
+  const nebulaLayer = points.find((p: { id: string }) => p.id === "layer-nebula");
   assert.ok(starsLayer,  "layer-stars missing");
   assert.ok(nebulaLayer, "layer-nebula missing");
 
@@ -2272,7 +2296,7 @@ test("Scene3D WebGPU clean frames and manual post toggles restore a healthy chai
   harness.canvas.width = 64;
   harness.canvas.height = 64;
 
-  async function renderFrame(hasError) {
+  async function renderFrame(hasError: boolean) {
     harness.renderer.render(bundle, { width: 64, height: 64 });
     // endWebGPUErrorScope's device.popErrorScope().then(...) resolves over
     // two microtask hops (the fake's Promise.resolve(...) plus the real
@@ -2312,12 +2336,15 @@ test("Scene3D WebGPU clean frames and manual post toggles restore a healthy chai
   assert.equal(harness.renderer.enablePostProcessing(), false, "idempotent: not currently demoted");
 });
 
+// A buffer or a texture, with the count of destroy calls that the test keeps on it.
+type GPUResource = { destroyed?: boolean; destroyCalls?: number; destroy(): void };
+
 test("Scene3D WebGPU device loss disposes every live resource once and leaves explicit disposal idempotent", async () => {
-  let resolveDeviceLost;
-  const lost = new Promise((resolve) => {
+  let resolveDeviceLost!: (loss: FakeGPUDeviceLoss) => void;
+  const lost = new Promise<FakeGPUDeviceLoss>((resolve) => {
     resolveDeviceLost = resolve;
   });
-  const harness = await createBoardWebGPUHarness({
+  const harness: BoardWebGPUHarness & { fake: { state: { buffers: GPUResource[] } } } = await createBoardWebGPUHarness({
     fresh: true,
     fakeDeviceOptions: { lost },
   });
@@ -2347,7 +2374,7 @@ test("Scene3D WebGPU device loss disposes every live resource once and leaves ex
     const destroy = resource.destroy.bind(resource);
     resource.destroyCalls = 0;
     resource.destroy = function() {
-      resource.destroyCalls += 1;
+      resource.destroyCalls! += 1;
       if (resourceIndex === 0) throw new Error("injected destroy failure");
       destroy();
     };
@@ -2390,7 +2417,7 @@ test("Scene3D WebGPU device loss disposes every live resource once and leaves ex
 // in production -- reportWebGPUFrameError zeroes the clean streak on any
 // error frame, and endWebGPUErrorScope's clean branch zeroes the error
 // streak on any clean frame).
-function window_testFrameState(env, state) {
+function window_testFrameState(env: RuntimeTestEnv, state: { errorStreak: number; cleanStreak: number }) {
   env.context.__testWebGPUFrameErrorStreak = state.errorStreak || 0;
   env.context.__testWebGPUFrameCleanStreak = state.cleanStreak || 0;
 }
@@ -2399,7 +2426,7 @@ test("Scene3D WebGPU post-FX demotes at the trip threshold, restores after a sca
   const mount = new FakeElement("div", null);
   mount.id = "scene-webgpu-postfx-restore";
   let now = 0;
-  const events = [];
+  const events: EmittedEvent[] = [];
   const env = createContext({
     elements: [mount],
     enableWebGPU: true,
@@ -2507,7 +2534,7 @@ test("Scene3D WebGPU post-FX demotes at the trip threshold, restores after a sca
   const raf = installManualRAF(env.context);
 
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
-  env.context.__gosx_emit = (level, cat, msg, fields) => {
+  env.context.__gosx_emit = (level: string, cat: string, msg: string, fields?: object) => {
     events.push({ level, cat, msg, fields: fields || {} });
   };
   runScript(bootstrapFeatureScene3DSource, env.context, "bootstrap-feature-scene3d.js");
@@ -2519,7 +2546,7 @@ test("Scene3D WebGPU post-FX demotes at the trip threshold, restores after a sca
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgpu");
   assert.equal(mount.getAttribute("data-gosx-scene3d-webgpu-postfx-demoted"), null);
 
-  function poll(atMS) {
+  function poll(atMS: number) {
     now = atMS;
     timers.runInterval(2000);
   }
@@ -2712,11 +2739,11 @@ const POST_PARAMS_CHAIN = [
   { kind: "toneMapping", exposure: 1 },
 ];
 
-function postParamsScene(sceneAPI) {
+function postParamsScene(sceneAPI: PostSceneAPI) {
   return sceneAPI.createSceneState({ scene: { postEffects: POST_PARAMS_CHAIN.map((e) => Object.assign({}, e)) } });
 }
 
-function sendPostParams(sceneAPI, state, effects) {
+function sendPostParams(sceneAPI: PostSceneAPI, state: PostSceneState, effects: { kind: string; params: Record<string, number> }[]) {
   sceneAPI.applySceneCommands(state, [
     { kind: 5, data: { x: 0, y: 1, z: 6, fov: 60, near: 0.05, far: 128 } }, // SCENE_CMD_SET_CAMERA, batched
     { kind: 17, data: { effects } }, // SCENE_CMD_SET_POST_EFFECT_PARAMS
@@ -2739,8 +2766,8 @@ test("post effect params WebGPU: a patch reaches the GPU and builds nothing, ove
   await flushAsyncWork();
   await renderValidatedPostFrame(harness, orderedPostBundle(sceneAPI, state), viewport);
 
-  const sawRow = (from, row) => fake.state.writeBufferCalls.slice(from).some((call) =>
-    call.data && row.every((v, i) => Math.abs(call.data[i] - v) < 1e-6));
+  const sawRow = (from: number, row: number[]) => fake.state.writeBufferCalls.slice(from).some((call) =>
+    call.data && row.every((v, i) => Math.abs(call.data[i]! - v) < 1e-6));
   const modules = fake.state.shaderModules.length;
   const pipelines = fake.state.renderPipelines.length;
   const textures = fake.state.textures.length;
@@ -2784,7 +2811,7 @@ test("post effect params WebGL2: a patch reaches the uniforms and builds nothing
     renderer.render(bundleFor(), viewport);
   }
   assert.equal(creates(), before, "120 patched frames must not create a program, texture or framebuffer");
-  const last = (name) => gl.ops.slice(start).filter((op) => op[0] === "uniform1f" && op[1] === name).at(-1);
+  const last = (name: string) => gl.ops.slice(start).filter((op): op is Extract<WebGLOp, { 0: "uniform1f" }> => op[0] === "uniform1f" && op[1] === name).at(-1)!;
   assert.ok(last("u_focusDistance"), "depth of field must upload its focus");
   assert.ok(Math.abs(last("u_focusDistance")[2] - (5 + 119 * 0.1)) < 1e-6, "the last patched focus must be uploaded");
   assert.equal(last("u_aperture")[2], 0.02);

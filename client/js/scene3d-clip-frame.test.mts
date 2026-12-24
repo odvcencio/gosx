@@ -15,11 +15,34 @@ const { readSceneMountWebGLSource } = createRequire(import.meta.url)('./scene3d-
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
-const transpile = (source) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-const read = (...parts) => fs.readFileSync(path.join(here, ...parts), "utf8");
+const transpile = (source: string) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+const read = (...parts: string[]) => fs.readFileSync(path.join(here, ...parts), "utf8");
 
-function animationContext() {
-  const sandbox = { console: { warn() {}, error() {}, log() {} }, Math, JSON, Number, Object, Array, Map, Set, WeakMap, Float32Array, Float64Array, isFinite };
+type Context = import("node:vm").Context;
+interface ClipLayer { name: string; index: number; time: number; weight: number; loop: boolean }
+interface SampledSkin { joints: number[]; inverseBindMatrices: Float32Array; jointMatrices?: Float32Array }
+export interface SampledRecord {
+  rootNodes: number[]; skins: SampledSkin[]; rootTransform: Float32Array | null; poseDirty?: boolean;
+  sampledLayers?: ClipLayer[]; sampledLayerCount?: number; clipSampler?: ClipSampler;
+  jointScales?: Float64Array; morphTargets?: object[];
+}
+type NodePose = Map<unknown, unknown>;
+export interface ClipSampler {
+  sample(layers: ClipLayer[], count: number, out: NodePose): void;
+  pose(record: SampledRecord): boolean;
+}
+// The members of window.__gosx_scene3d_animation_api that the tests and the benchmarks use.
+export interface AnimationAPI {
+  createClipSampler(clips: object[], options: object): ClipSampler;
+  buildNodeTransforms(nodes: object[], pose: NodePose, root: Float32Array | null, rootNodes: number[], jointScales?: Float64Array): object;
+  computeJointMatrices(skin: SampledSkin, transforms: object): Float32Array;
+  configureSampledRecord(state: object, record: SampledRecord, clips: object[], options: { rootMotion: boolean }): void;
+  applyClipFrame(state: object, models: { id: string; layers: ClipLayer[] }[], applyPose: (record: SampledRecord) => boolean): { applied: boolean; pending?: boolean; reason?: string };
+  isModelPlaying(record: SampledRecord): boolean;
+}
+
+function animationContext(): { sandbox: Context; context: Context; api: AnimationAPI } {
+  const sandbox: Context = { console: { warn() {}, error() {}, log() {} }, Math, JSON, Number, Object, Array, Map, Set, WeakMap, Float32Array, Float64Array, isFinite };
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   const context = vm.createContext(sandbox);
@@ -40,7 +63,7 @@ function rig() {
   const ibm = new Float32Array(32);
   ibm.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1], 0);
   ibm.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -1, -1, 0, 1], 16);
-  const skins = [{ joints: [1, 2], inverseBindMatrices: ibm }];
+  const skins: SampledSkin[] = [{ joints: [1, 2], inverseBindMatrices: ibm }];
   const s = Math.SQRT1_2; // sin(45 deg) = cos(45 deg)
   const clips = () => [
     { // index 0: hips travel (0,1,0) -> (5,2,5) -> (0,1,0); arm rotates 0 -> 90 deg about Z
@@ -58,14 +81,14 @@ function rig() {
   return { nodes, skins, clips };
 }
 
-function pose(api, options = {}) {
+function pose(api: AnimationAPI, options = {}) {
   const { nodes, skins, clips } = rig();
   const sampler = api.createClipSampler(clips(), { nodes, skins, rootNodes: [0], ...options });
   const output = new Map();
   const skin = { joints: skins[0].joints, inverseBindMatrices: skins[0].inverseBindMatrices };
   return {
     sampler,
-    at(layers) {
+    at(layers: ClipLayer[]) {
       output.clear();
       sampler.sample(layers, layers.length, output);
       const world = api.buildNodeTransforms(nodes, output, null, [0]);
@@ -74,15 +97,15 @@ function pose(api, options = {}) {
   };
 }
 
-const layer = (clip, time, weight = 1, loop = false) => typeof clip === "string"
+const layer = (clip: string | number, time: number, weight = 1, loop = false) => typeof clip === "string"
   ? { name: clip, index: 0, time, weight, loop }
   : { name: "", index: clip, time, weight, loop };
-const apply = (m, x, y, z) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
-const near = (actual, expected, label) => {
+const apply = (m: Float32Array, x: number, y: number, z: number) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
+const near = (actual: number[], expected: number[], label: string) => {
   assert.equal(actual.length, expected.length, label);
   actual.forEach((v, i) => assert.ok(Math.abs(v - expected[i]) < 1e-5, `${label}: [${i}] ${v} != ${expected[i]}`));
 };
-const joint = (matrices, i) => matrices.subarray(i * 16, i * 16 + 16);
+const joint = (matrices: Float32Array, i: number) => matrices.subarray(i * 16, i * 16 + 16);
 
 test("sampling a known clip at a known time yields the hand-derived joint matrices", () => {
   const { api } = animationContext();
@@ -178,10 +201,19 @@ test("the sampler never reads a clock and does not mutate clip data", () => {
 
 // --- mount record plumbing (clip frame apply / clock advance) ----------------
 
+interface MountState {
+  _modelAnimations: MountedRecord[]; _modelSkins: MountedRecord[];
+  _clipFrameLayers: Map<string, { count: number }>; _modelHydrationPromise?: object;
+}
+interface MountedRecord extends SampledRecord {
+  id: string; model: { id: string }; nodes: object[]; animatedTransforms: Map<unknown, unknown>;
+  animationApi: AnimationAPI; mixer: null; animation: string;
+}
+
 function mountFixture() {
   const { sandbox, context, api } = animationContext();
   const source = readSceneMountWebGLSource();
-  const slice = (first, last) => source.slice(source.indexOf(`  function ${first}(`), source.indexOf(`  function ${last}(`));
+  const slice = (first: string, last: string) => source.slice(source.indexOf(`  function ${first}(`), source.indexOf(`  function ${last}(`));
   const code = [
     slice("sceneApplyModelSkinPose", "sceneOwns"),
     slice("sceneRegisterModelAnimationRecord", "sceneRegisterStaticModelLiveRecord"),
@@ -190,8 +222,8 @@ function mountFixture() {
   assert.match(code, /function sceneAdvanceModelAnimations\(/);
   vm.runInContext(transpile(code), context);
   const { nodes, skins, clips } = rig();
-  const state = { _modelAnimations: [], _modelSkins: [], _clipFrameLayers: new Map() };
-  const record = {
+  const state: MountState = { _modelAnimations: [], _modelSkins: [], _clipFrameLayers: new Map() };
+  const record: MountedRecord = {
     id: "p1", model: { id: "p1" }, nodes, rootNodes: [0], skins: skins.map(s => ({ ...s })),
     animatedTransforms: new Map(), rootTransform: null, animationApi: api, mixer: null, animation: "", poseDirty: false,
   };
@@ -199,8 +231,8 @@ function mountFixture() {
   const configure = () => api.configureSampledRecord(state, record, clips(), { rootMotion: true });
   configure();
   vm.runInContext("sceneRegisterModelAnimationRecord", context)(state, record);
-  const call = (name, ...args) => vm.runInContext(name, context)(...args);
-  const applyFrame = (st, models) => api.applyClipFrame(st, models, vm.runInContext("sceneApplyModelSkinPose", context));
+  const call = (name: string, ...args: unknown[]) => vm.runInContext(name, context)(...args);
+  const applyFrame = (st: MountState, models: { id: string; layers: ClipLayer[] }[]) => api.applyClipFrame(st, models, vm.runInContext("sceneApplyModelSkinPose", context));
   return { state, record, call, sandbox, context, configure, applyFrame };
 }
 
@@ -211,20 +243,20 @@ test("a sampled record in the animation list never advances with the client cloc
   assert.equal(call("sceneHasActiveModelAnimations", state), false, "a sampled model never asks for continuous rendering");
   const result = applyFrame(state, [{ id: "p1", layers: [layer("walk", 1)] }]);
   assert.equal(result.applied, true);
-  const held = Float32Array.from(record.skins[0].jointMatrices);
+  const held = Float32Array.from(record.skins[0].jointMatrices!);
   assert.ok(held.some((v, i) => Math.abs(v - [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1][i % 16]) > 1e-3), "pose is not the bind pose");
   for (let frame = 0; frame < 120; frame++) call("sceneAdvanceModelAnimations", state, 1 / 60, false);
   call("sceneAdvanceModelAnimations", state, 30, false);
-  assert.deepEqual(Float32Array.from(record.skins[0].jointMatrices), held, "120 clock ticks and a 30 s tick changed nothing");
+  assert.deepEqual(Float32Array.from(record.skins[0].jointMatrices!), held, "120 clock ticks and a 30 s tick changed nothing");
   // A live transform patch sets poseDirty; the re-skin keeps the same layers.
   record.poseDirty = true;
   call("sceneAdvanceModelAnimations", state, 5, false);
-  assert.deepEqual(Float32Array.from(record.skins[0].jointMatrices), held);
+  assert.deepEqual(Float32Array.from(record.skins[0].jointMatrices!), held);
 });
 
 test("rollback: re-sending an earlier frame restores exactly that pose", () => {
   const { state, record, call, applyFrame } = mountFixture();
-  const send = (t) => { applyFrame(state, [{ id: "p1", layers: [layer("walk", t, 1, true), layer("pop", t, 0.25, true)] }]); return Float32Array.from(record.skins[0].jointMatrices); };
+  const send = (t: number) => { applyFrame(state, [{ id: "p1", layers: [layer("walk", t, 1, true), layer("pop", t, 0.25, true)] }]); return Float32Array.from(record.skins[0].jointMatrices!); };
   const f10 = send(10 / 60);
   const f11 = send(11 / 60);
   const f12 = send(12 / 60);
@@ -244,7 +276,7 @@ test("applyClipFrame rejects unknown models without writing, and remembers frame
   const pending = applyFrame(state, [{ id: "later", layers: [layer("walk", 1)] }]);
   assert.equal(pending.applied, true);
   assert.equal(pending.pending, true);
-  assert.equal(state._clipFrameLayers.get("later").count, 1);
+  assert.equal(state._clipFrameLayers.get("later")!.count, 1);
 });
 
 test("re-hydration re-poses from the last frame instead of the bind pose", () => {
@@ -253,14 +285,14 @@ test("re-hydration re-poses from the last frame instead of the bind pose", () =>
   record.sampledLayers = []; record.sampledLayerCount = 0;
   configure();
   assert.equal(record.sampledLayerCount, 1);
-  assert.equal(record.sampledLayers[0].time, 1);
+  assert.equal(record.sampledLayers![0].time, 1);
 });
 
 // --- wire decoding -----------------------------------------------------------
 
 const commandSource = transpile(read("..", "runtime", "scene3d", "command-runtime.ts"));
 function bridge() {
-  const context = { window: {}, document: {}, TextDecoder, Uint8Array, ArrayBuffer, DataView, Set, Map, Date, Promise, setTimeout, Object };
+  const context: Context = { window: {}, document: {}, TextDecoder, Uint8Array, ArrayBuffer, DataView, Set, Map, Date, Promise, setTimeout, Object };
   vm.createContext(context);
   vm.runInContext(commandSource, context);
   return context.window.__gosx_scene3d_command_bridge;
@@ -269,10 +301,10 @@ function bridge() {
 test("decodeClipFrame reads names, indexes, times, weights and loop flags", () => {
   const b = bridge();
   const enc = new TextEncoder();
-  const out = [];
-  const u16 = (v) => out.push(v & 255, v >> 8);
-  const f32 = (v) => { const d = new DataView(new ArrayBuffer(4)); d.setFloat32(0, v, true); out.push(...new Uint8Array(d.buffer)); };
-  const id = (v) => { const c = enc.encode(v); u16(c.length); out.push(...c); };
+  const out: number[] = [];
+  const u16 = (v: number) => out.push(v & 255, v >> 8);
+  const f32 = (v: number) => { const d = new DataView(new ArrayBuffer(4)); d.setFloat32(0, v, true); out.push(...new Uint8Array(d.buffer)); };
+  const id = (v: string) => { const c = enc.encode(v); u16(c.length); out.push(...c); };
   out.push(71, 83, 80, 52); u16(1); id("walk"); u16(2);
   id("p1"); out.push(2); u16(0); f32(1.5); f32(0.25); out.push(1); u16(0x8000 | 3); f32(0.5); f32(0.75); out.push(0);
   id("p2"); out.push(0);
@@ -288,11 +320,11 @@ test("decodeClipFrame reads names, indexes, times, weights and loop flags", () =
 test("decodeClipFrame rejects malformed frames", () => {
   const b = bridge();
   const enc = new TextEncoder();
-  const build = ({ names = ["walk"], layer = [0, 1, 1, 0], layerCount = 1, trailing = [] } = {}) => {
-    const out = [];
-    const u16 = (v) => out.push(v & 255, v >> 8);
-    const f32 = (v) => { const d = new DataView(new ArrayBuffer(4)); d.setFloat32(0, v, true); out.push(...new Uint8Array(d.buffer)); };
-    const id = (v) => { const c = enc.encode(v); u16(c.length); out.push(...c); };
+  const build = ({ names = ["walk"], layer = [0, 1, 1, 0], layerCount = 1, trailing = [] }: { names?: string[]; layer?: number[]; layerCount?: number; trailing?: number[] } = {}) => {
+    const out: number[] = [];
+    const u16 = (v: number) => out.push(v & 255, v >> 8);
+    const f32 = (v: number) => { const d = new DataView(new ArrayBuffer(4)); d.setFloat32(0, v, true); out.push(...new Uint8Array(d.buffer)); };
+    const id = (v: string) => { const c = enc.encode(v); u16(c.length); out.push(...c); };
     out.push(71, 83, 80, 52); u16(names.length); names.forEach(id); u16(1); id("p1"); out.push(layerCount);
     for (let i = 0; i < layerCount; i++) { u16(layer[0]); f32(layer[1]); f32(layer[2]); out.push(layer[3]); }
     out.push(...trailing);
@@ -314,14 +346,14 @@ test("decodeClipFrame rejects malformed frames", () => {
 
 test("applyMountedClipFrame counts accepted frames, renders once, and reports rejections", () => {
   const b = bridge();
-  const handle = {};
-  const renders = [];
-  const ok = b.applyMountedClipFrame({}, [], { applyClipFrame: () => ({ applied: true }) }, null, (r) => renders.push(r), handle);
+  const handle: { __gosxClipFrameStats?: { accepted: number; rejected: Record<string, number> } } = {};
+  const renders: string[] = [];
+  const ok = b.applyMountedClipFrame({}, [], { applyClipFrame: () => ({ applied: true }) }, null, (r: string) => renders.push(r), handle);
   assert.deepEqual(JSON.parse(JSON.stringify(ok)), { applied: true, binary: true, pending: false });
   assert.deepEqual(renders, ["clip-frame"]);
-  assert.equal(handle.__gosxClipFrameStats.accepted, 1);
+  assert.equal(handle.__gosxClipFrameStats!.accepted, 1);
   assert.throws(() => b.applyMountedClipFrame({}, [], { applyClipFrame: () => ({ applied: false, reason: "unknown-model", id: "ghost" }) }, null, () => assert.fail("no render"), handle), /unknown-model \(ghost\)/);
-  assert.equal(handle.__gosxClipFrameStats.rejected["unknown-model"], 1);
+  assert.equal(handle.__gosxClipFrameStats!.rejected["unknown-model"], 1);
   assert.throws(() => b.applyMountedClipFrame({}, [], undefined, null, () => assert.fail("no render"), handle), /renderer-not-ready/);
 });
 
@@ -341,18 +373,20 @@ test("decodeClipFrame reads the bytes the Go encoder writes", () => {
 // --- allocation-free steady state ---------------------------------------------
 
 // A seeded generator keeps these tests reproducible.
-function lcg(seed) { let x = seed >>> 0; return () => ((x = (Math.imul(x, 1664525) + 1013904223) >>> 0) / 4294967296); }
+function lcg(seed: number) { let x = seed >>> 0; return () => ((x = (Math.imul(x, 1664525) + 1013904223) >>> 0) / 4294967296); }
 
+// The search keeps the index it found last on the channel.
+interface CursorChannel { times: Float32Array; values: Float32Array; property: string; interpolation: string; _lastIndex?: number }
 test("the cached key search returns exactly the index a scan from zero finds", () => {
   const { api, context } = animationContext();
   const seek = vm.runInContext("sceneAnimSeekChannel", context);
   const rnd = lcg(7);
   // Irregular times, including duplicates, so boundary and tie handling is exercised.
   const times = Float32Array.from([0, 0.1, 0.1, 0.25, 0.5, 0.5, 0.75, 1, 1.5, 2, 2.0625, 3]);
-  const channel = { times, values: new Float32Array(times.length * 3), property: "translation", interpolation: "LINEAR" };
+  const channel: CursorChannel = { times, values: new Float32Array(times.length * 3), property: "translation", interpolation: "LINEAR" };
   // Canonical segment: smallest i with times[i + 1] > t (the key-selection
   // fix in animation.ts; a key time belongs to the segment starting there).
-  const scan = (t) => { let i = 0; while (i < times.length - 1 && times[i + 1] <= t) i++; return i; };
+  const scan = (t: number) => { let i = 0; while (i < times.length - 1 && times[i + 1] <= t) i++; return i; };
   let time = 1;
   for (let n = 0; n < 20000; n++) {
     const mode = rnd();
@@ -366,12 +400,12 @@ test("the cached key search returns exactly the index a scan from zero finds", (
   void api;
 });
 
-function poseFixture(options = {}) {
+function poseFixture(options: { root?: Float32Array | null; rootMotion?: boolean } = {}) {
   const { api, context } = animationContext();
   const { nodes, skins, clips } = rig();
   const clipList = clips();
-  const skin = { joints: skins[0].joints, inverseBindMatrices: skins[0].inverseBindMatrices };
-  const record = { rootNodes: [0], skins: [skin], rootTransform: options.root || null, sampledLayers: [], sampledLayerCount: 0 };
+  const skin: SampledSkin = { joints: skins[0].joints, inverseBindMatrices: skins[0].inverseBindMatrices };
+  const record: SampledRecord = { rootNodes: [0], skins: [skin], rootTransform: options.root || null, sampledLayers: [], sampledLayerCount: 0 };
   const sampler = api.createClipSampler(clipList, { nodes, skins: [skin], rootNodes: [0], rootMotion: options.rootMotion === true });
   return { api, context, nodes, skin, record, sampler };
 }
@@ -392,7 +426,7 @@ test("the allocation-free pose path is bit-equal to the general node-transform p
       slow.sampler.sample(layers, layers.length, output);
       const world = slow.api.buildNodeTransforms(slow.nodes, output, root, [0]);
       const expected = slow.api.computeJointMatrices(slow.skin, world);
-      assert.deepEqual(Array.from(fast.skin.jointMatrices), Array.from(expected), `rootMotion=${rootMotion} root=${!!root} frame ${n}`);
+      assert.deepEqual(Array.from(fast.skin.jointMatrices!), Array.from(expected), `rootMotion=${rootMotion} root=${!!root} frame ${n}`);
     }
   }
 });
@@ -408,7 +442,7 @@ test("a model's own joint scales scale the joint's frame and its children on bot
   const output = new Map();
   slow.sampler.sample(layers, 1, output);
   const expected = slow.api.computeJointMatrices(slow.skin, slow.api.buildNodeTransforms(slow.nodes, output, null, [0], scales));
-  assert.deepEqual(Array.from(fast.skin.jointMatrices), Array.from(expected), "fast and general paths agree");
+  assert.deepEqual(Array.from(fast.skin.jointMatrices!), Array.from(expected), "fast and general paths agree");
   // At t=0 the hips sit at (0,1,0) and the arm 1 to the right of them; with the
   // hips scaled 2x the arm joint moves to (2,1,0) and a point 1 beyond it on
   // the arm (bind (2,1,0)) lands at (4,1,0).
@@ -434,7 +468,7 @@ test("with a joint scale that is not a power of two, the fast path stays bit-equ
     output.clear();
     slow.sampler.sample(layers, 1, output);
     const expected = slow.api.computeJointMatrices(slow.skin, slow.api.buildNodeTransforms(slow.nodes, output, null, [0], scales));
-    assert.deepEqual(Array.from(fast.skin.jointMatrices), Array.from(expected), `frame ${n}`);
+    assert.deepEqual(Array.from(fast.skin.jointMatrices!), Array.from(expected), `frame ${n}`);
   }
 });
 
@@ -453,7 +487,7 @@ test("pose declines models with morph or rigid node-animation targets", () => {
 test("applying clip frames allocates (almost) nothing in steady state", () => {
   const probe = fileURLToPath(new URL("./scene3d-clip-frame-alloc.probe.mts", import.meta.url));
   const out = execFileSync(process.execPath, ["--expose-gc", "--min-semi-space-size=64", "--max-semi-space-size=64", probe], { encoding: "utf8", timeout: 120000 });
-  const { applyBytes, controlBytes, frames } = JSON.parse(out.trim().split("\n").pop());
+  const { applyBytes, controlBytes, frames } = JSON.parse(out.trim().split("\n").pop()!);
   assert.equal(frames, 5000);
   // The general path must clearly exceed the budget below, or the probe measures nothing.
   assert.ok(controlBytes > 2 * 1024 * frames, `probe sanity: the general path allocated only ${controlBytes} bytes`);

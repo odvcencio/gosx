@@ -23,11 +23,16 @@ const {
   runScript,
 } = require("./runtime-test-harness.ts");
 
-function transpileTS(source) {
+type NodePoseLookup = (id: string) => { x: number; z: number; heading: number; speed: number } | null;
+interface GraphFrame { encoder: string; time: number; dt: number; cameraX: number; cameraY: number; cameraZ: number; nodePose: NodePoseLookup }
+interface GraphSync { owner: object; graphs: object[]; backend: string; host: { nodePose: NodePoseLookup }; frame: GraphFrame; disposeOnly: boolean }
+type CulledMesh = { id: string };
+
+function transpileTS(source: string) {
   return ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
 
-function readSrc(rel) {
+function readSrc(rel: string) {
   return fs.readFileSync(path.join(__dirname, "..", rel), "utf8");
 }
 
@@ -39,8 +44,8 @@ function loadScenePlannerAPI() {
 }
 
 test("Task 1: WebGPU and WebGL syncSceneGraphs forward time, dt, cameraX/Y/Z, and nodePose", () => {
-  const gpuCalls = [];
-  const glCalls = [];
+  const gpuCalls: GraphSync[] = [];
+  const glCalls: GraphSync[] = [];
   const poses = { ship: { x: 12, z: -8, heading: 0.5, speed: 4 } };
 
   const gpuSrc = readSceneRendererBackendSrc("webgpu");
@@ -52,7 +57,7 @@ test("Task 1: WebGPU and WebGL syncSceneGraphs forward time, dt, cameraX/Y/Z, an
     window: {
       __gosx_scene3d_node_poses: poses,
       __gosx_elio_graph: {
-        syncSceneGraphs(owner, graphs, backend, host, frame, disposeOnly) {
+        syncSceneGraphs(owner: object, graphs: object[], backend: string, host: GraphSync["host"], frame: GraphFrame, disposeOnly?: boolean) {
           gpuCalls.push({ owner, graphs, backend, host, frame, disposeOnly: Boolean(disposeOnly) });
           return { sim: { tex: "gpu-tex" } };
         },
@@ -98,7 +103,7 @@ test("Task 1: WebGPU and WebGL syncSceneGraphs forward time, dt, cameraX/Y/Z, an
     window: {
       __gosx_scene3d_node_poses: poses,
       __gosx_elio_graph: {
-        syncSceneGraphs(owner, graphs, backend, host, frame, disposeOnly) {
+        syncSceneGraphs(owner: object, graphs: object[], backend: string, host: GraphSync["host"], frame: GraphFrame, disposeOnly?: boolean) {
           glCalls.push({ owner, graphs, backend, host, frame, disposeOnly: Boolean(disposeOnly) });
           return { sim: { tex: "gl-tex" } };
         },
@@ -137,8 +142,8 @@ test("Task 2: camera-far culling sets viewCulled without setting shadowCulled, w
     320, 180, "#000", camera, api.sceneStateObjectsWithMaterials(state),
     [], [], [], [], {}, 0, [], [], [], [], [], 0, false, { retainedGeometry: true },
   );
-  const far = bundle.meshObjects.find((o) => o.id === "far");
-  const hidden = bundle.meshObjects.find((o) => o.id === "hidden");
+  const far = bundle.meshObjects.find((o: CulledMesh) => o.id === "far");
+  const hidden = bundle.meshObjects.find((o: CulledMesh) => o.id === "hidden");
   assert.equal(far.viewCulled, true);
   assert.equal(far.shadowCulled, false);
   assert.equal(hidden.viewCulled, true);
@@ -220,7 +225,7 @@ test("Task 3: double-sided PBR normals flip on back faces and WebGPU single-side
       h.renderer.render(bundle, { width: 640, height: 480 }, { nowMS: i * 16, active: true });
       await flushAsyncWork();
     }
-    const pbrPipelines = h.fake.state.renderPipelines.filter((p) => p.desc?.label === "gosx-pbr-opaque");
+    const pbrPipelines = h.fake.state.renderPipelines.filter((p): p is typeof p & { desc: { primitive: GPUPrimitiveState; fragment: { entryPoint?: string } } } => p.desc?.label === "gosx-pbr-opaque");
     assert.ok(pbrPipelines.some((p) => p.desc.primitive.cullMode === "back" && p.desc.primitive.frontFace === "ccw" && p.desc.fragment.entryPoint === "fragmentMain"));
     assert.ok(pbrPipelines.some((p) => p.desc.primitive.cullMode === "back" && p.desc.primitive.frontFace === "cw" && p.desc.fragment.entryPoint === "fragmentMain"));
     assert.ok(pbrPipelines.some((p) => p.desc.primitive.cullMode === "none" && p.desc.fragment.entryPoint === "fragmentMainDoubleSided"));
@@ -253,11 +258,11 @@ test("Task 4: TerrainLayer.Normal binds, flags, and patches WGSL and GLSL terrai
   };
   const model = t.sceneTerrainBuild(ir, new Uint16Array(9));
   const res = { whiteView: { id: "white" } };
-  const loaded = [];
+  const loaded: [url: string, role: string, colorSpace: string][] = [];
   const flags = t.sceneTerrainGPULayers(res, {
     device: {},
     textureCache: {},
-    load(_dev, url, _cache, _desc, role, cs) {
+    load(_dev: object, url: string, _cache: object, _desc: object, role: string, cs: string) {
       loaded.push([url, role, cs]);
       return { loaded: true, failed: false, view: { id: url } };
     },

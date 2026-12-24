@@ -18,12 +18,18 @@ const {
   installManualTimers,
 } = require("./runtime-test-harness.ts");
 
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type FakeFormData = import("./runtime-test-harness.ts").FakeFormData;
+type FetchBody = import("./runtime-test-harness.ts").FetchBody;
+type FetchReply = import("./runtime-test-harness.ts").FetchReply;
+type RuntimeTestEnv<Body extends FetchBody = FetchBody> = import("./runtime-test-harness.ts").RuntimeTestEnv<unknown, Body>;
+
 // Companion scripts are separate requests from the transfer action.
-function transferRequests(env) {
+function transferRequests<Body extends FetchBody>(env: RuntimeTestEnv<Body>) {
   return env.fetchCalls.filter(call => new URL(call.url).pathname !== "/gosx/assets/runtime/navigation-transfer.js");
 }
 
-function response(message, ok = true, status = 200) {
+function response(message: { message?: string }, ok = true, status = 200) {
   return {
     ok,
     status,
@@ -31,7 +37,17 @@ function response(message, ok = true, status = 200) {
   };
 }
 
-function buildTransfer(options) {
+interface TransferSource { id: string; label?: string; handle?: boolean; handleAttrs?: Record<string, string>; }
+interface TransferTarget {
+  id: string; label?: string; tagName?: string; attrs?: Record<string, string>;
+  rect?: { left: number; top: number; width: number; height: number; right?: number; bottom?: number };
+}
+interface TransferOptions {
+  marker?: string; action?: string; context?: string; csrf?: string; sourceField?: string; targetField?: string;
+  sources?: TransferSource[]; targets?: TransferTarget[];
+}
+
+function buildTransfer(options: TransferOptions) {
   const opts = options || {};
   const root = new FakeElement("section", null);
   root.setAttribute("data-gosx-transfer", opts.marker === undefined ? "true" : opts.marker);
@@ -94,7 +110,7 @@ function buildTransfer(options) {
   return { root, sources, targets };
 }
 
-function pointer(env, type, target, options) {
+function pointer(env: RuntimeTestEnv, type: string, target: FakeElement, options?: { clientX: number; clientY: number }) {
   const event = Object.assign({
     type,
     target,
@@ -114,7 +130,7 @@ function pointer(env, type, target, options) {
   return event;
 }
 
-async function keydown(env, target, key, options) {
+async function keydown(env: RuntimeTestEnv, target: FakeElement, key: string, options?: { shiftKey: boolean }) {
   const event = Object.assign({
     type: "keydown",
     target,
@@ -130,18 +146,18 @@ async function keydown(env, target, key, options) {
   return event;
 }
 
-function lastAnnouncement(env) {
+function lastAnnouncement(env: RuntimeTestEnv) {
   const region = env.document.querySelector("[data-gosx-announcer]");
   return region ? region.textContent : "";
 }
 
-function bodyFields(call) {
-  return new Map(call.init.body.values.map(([name, value]) => [name, value]));
+function bodyFields(call: RuntimeTestEnv<FakeFormData>["fetchCalls"][number]) {
+  return new Map(call.init.body!.values.map(([name, value]) => [name, value]));
 }
 
 test("pointer touch transfer posts stable identities and leaves DOM order authoritative", async () => {
   const built = buildTransfer({ context: "team_id=team-1&week=1", csrf: "csrf-7" });
-  const env = createContext({
+  const env = createContext<unknown, FakeFormData>({
     elements: [built.root],
     navigationCompanionMode: "emitted",
     maxTouchPoints: 5,
@@ -151,7 +167,7 @@ test("pointer touch transfer posts stable identities and leaves DOM order author
   });
   runScript(navigationSource, env.context, "navigation_runtime.js");
   const sourceOrder = built.root.children.slice();
-  const handle = built.sources[0].__handle;
+  const handle = built.sources[0].__handle!;
 
   const down = pointer(env, "pointerdown", handle, { clientX: 10, clientY: 10 });
   assert.equal(down.defaultPrevented, true);
@@ -176,7 +192,7 @@ test("pointer touch transfer posts stable identities and leaves DOM order author
     player_id: "player-7",
     slot: "QB",
   });
-  assert.equal(transferRequests(env)[0].init.headers["X-CSRF-Token"], "csrf-7");
+  assert.equal(transferRequests(env)[0].init.headers!["X-CSRF-Token"], "csrf-7");
   assert.equal(built.root.getAttribute("data-gosx-pending"), null);
   assert.equal(built.root.getAttribute("data-gosx-form-state"), "success");
   assert.equal(built.root.getAttribute("class"), "");
@@ -193,7 +209,7 @@ test("keyboard transfer cycles eligible targets with Tab direction and source-sp
       { id: "QB", label: "Quarterback", attrs: { "data-gosx-transfer-eligible-for": "qb-2" } },
     ],
   });
-  const env = createContext({
+  const env = createContext<unknown, FakeFormData>({
     elements: [built.root],
     fetchRoutes: {
       "http://localhost:3000/team/actions/lineup-set": response({}),
@@ -201,7 +217,7 @@ test("keyboard transfer cycles eligible targets with Tab direction and source-sp
   });
   runScript(navigationSource, env.context, "navigation_runtime.js");
   const source = built.sources[0];
-  const transfer = env.context.__gosx.transfer;
+  const transfer: { eligibleTargets(root: FakeElement, source: FakeElement): FakeElement[] } = env.context.__gosx.transfer;
   assert.deepEqual(
     Array.from(transfer.eligibleTargets(built.root, source)).map((target) => target.getAttribute("data-gosx-transfer-target")),
     ["WR", "FLEX"],
@@ -232,15 +248,15 @@ test("disabled handles, locked targets, and opt-out roots never start a transfer
   });
   const env = createContext({ elements: [disabledHandle.root], fetchRoutes: {} });
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  await keydown(env, disabledHandle.sources[0].__handle, "Enter");
+  await keydown(env, disabledHandle.sources[0].__handle!, "Enter");
   assert.equal(disabledHandle.root.getAttribute("class"), null);
-  pointer(env, "pointerdown", disabledHandle.sources[0].__handle);
+  pointer(env, "pointerdown", disabledHandle.sources[0].__handle!);
   assert.equal(transferRequests(env).length, 0);
 
   const optOut = buildTransfer({ marker: "false" });
   const env2 = createContext({ elements: [optOut.root], fetchRoutes: {} });
   runScript(navigationSource, env2.context, "navigation_runtime.js");
-  const handle = optOut.sources[0].__handle;
+  const handle = optOut.sources[0].__handle!;
   await keydown(env2, handle, " ");
   pointer(env2, "pointerdown", handle);
   assert.equal(transferRequests(env2).length, 0);
@@ -255,13 +271,13 @@ test("disabled handles, locked targets, and opt-out roots never start a transfer
   });
   const env3 = createContext({ elements: [blocked.root], fetchRoutes: {} });
   runScript(navigationSource, env3.context, "navigation_runtime.js");
-  await keydown(env3, blocked.sources[0].__handle, " ");
+  await keydown(env3, blocked.sources[0].__handle!, " ");
   assert.equal(blocked.targets[2].getAttribute("class"), "gosx-transfer-target--over");
-  await keydown(env3, blocked.sources[0].__handle, "Escape");
-  pointer(env3, "pointerdown", blocked.sources[0].__handle, { clientX: 5, clientY: 10 });
-  pointer(env3, "pointermove", blocked.sources[0].__handle, { clientX: 5, clientY: 10 });
+  await keydown(env3, blocked.sources[0].__handle!, "Escape");
+  pointer(env3, "pointerdown", blocked.sources[0].__handle!, { clientX: 5, clientY: 10 });
+  pointer(env3, "pointermove", blocked.sources[0].__handle!, { clientX: 5, clientY: 10 });
   assert.equal(blocked.targets[0].getAttribute("class"), null);
-  pointer(env3, "pointerup", blocked.sources[0].__handle, { clientX: 5, clientY: 10 });
+  pointer(env3, "pointerup", blocked.sources[0].__handle!, { clientX: 5, clientY: 10 });
   assert.equal(transferRequests(env3).length, 0);
 });
 
@@ -274,9 +290,9 @@ test("failure clears transient state and distinguishes an unknown server outcome
     },
   });
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  pointer(env, "pointerdown", built.sources[0].__handle);
-  pointer(env, "pointermove", built.sources[0].__handle, { clientX: 150, clientY: 20 });
-  pointer(env, "pointerup", built.sources[0].__handle, { clientX: 150, clientY: 20 });
+  pointer(env, "pointerdown", built.sources[0].__handle!);
+  pointer(env, "pointermove", built.sources[0].__handle!, { clientX: 150, clientY: 20 });
+  pointer(env, "pointerup", built.sources[0].__handle!, { clientX: 150, clientY: 20 });
   await flushAsyncWork();
   assert.equal(built.root.getAttribute("data-gosx-form-state"), "error");
   assert.equal(built.root.getAttribute("data-gosx-pending"), null);
@@ -292,8 +308,8 @@ test("failure clears transient state and distinguishes an unknown server outcome
     },
   });
   runScript(navigationSource, env2.context, "navigation_runtime.js");
-  await keydown(env2, unknown.sources[0].__handle, " ");
-  await keydown(env2, unknown.sources[0].__handle, "Enter");
+  await keydown(env2, unknown.sources[0].__handle!, " ");
+  await keydown(env2, unknown.sources[0].__handle!, "Enter");
   await flushAsyncWork();
   assert.equal(unknown.root.getAttribute("data-gosx-form-state"), "error");
   assert.equal(lastAnnouncement(env2), "Could not confirm transfer; refresh and check the current assignment.");
@@ -315,11 +331,11 @@ test("touch transfer edge-scrolls the nearest scrollable container on both axes 
   frame.computedStyle = { overflowX: "auto", overflowY: "auto" };
   frame.appendChild(built.root);
   built.targets[0].getBoundingClientRect = () => {
-    const left = 400 - frame.scrollLeft;
-    const top = 250 - frame.scrollTop;
+    const left = 400 - frame.scrollLeft!;
+    const top = 250 - frame.scrollTop!;
     return { left, top, width: 180, height: 50, right: left + 180, bottom: top + 50 };
   };
-  const env = createContext({
+  const env = createContext<unknown, FakeFormData>({
     elements: [frame],
     maxTouchPoints: 5,
     fetchRoutes: {
@@ -328,7 +344,7 @@ test("touch transfer edge-scrolls the nearest scrollable container on both axes 
   });
   const timers = installManualTimers(env.context);
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  const handle = built.sources[0].__handle;
+  const handle = built.sources[0].__handle!;
   pointer(env, "pointerdown", handle, { clientX: 100, clientY: 20 });
   pointer(env, "pointermove", handle, { clientX: 310, clientY: 190 });
   assert.equal(frame.scrollLeft, 0, "touch movement alone does not fake horizontal scroll");
@@ -354,12 +370,12 @@ test("touch transfer edge-scrolls the viewport fallback without another pointerm
     targets: [{ id: "RB", label: "Running back", rect: { left: 10, top: 250, width: 180, height: 50 } }],
   });
   let pageOffset = 0;
-  const scrollCalls = [];
+  const scrollCalls: ScrollToOptions[] = [];
   built.targets[0].getBoundingClientRect = () => {
     const top = 250 - pageOffset;
     return { left: 10, top, width: 180, height: 50, right: 190, bottom: top + 50 };
   };
-  const env = createContext({
+  const env = createContext<unknown, FakeFormData>({
     elements: [built.root],
     maxTouchPoints: 5,
     fetchRoutes: {
@@ -368,7 +384,7 @@ test("touch transfer edge-scrolls the viewport fallback without another pointerm
   });
   env.context.innerWidth = 320;
   env.context.innerHeight = 200;
-  env.context.scrollBy = (requestOrX, maybeY) => {
+  env.context.scrollBy = (requestOrX: ScrollToOptions | number, maybeY?: number) => {
     const options = typeof requestOrX === "object"
       ? requestOrX
       : { left: requestOrX, top: maybeY };
@@ -377,7 +393,7 @@ test("touch transfer edge-scrolls the viewport fallback without another pointerm
   };
   const timers = installManualTimers(env.context);
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  const handle = built.sources[0].__handle;
+  const handle = built.sources[0].__handle!;
   pointer(env, "pointerdown", handle, { clientX: 50, clientY: 20 });
   pointer(env, "pointermove", handle, { clientX: 50, clientY: 190 });
   let ticks = 0;
@@ -406,7 +422,7 @@ test("touch transfer clears edge scrolling on every cancel path and never submit
     env.context.innerHeight = 200;
     const timers = installManualTimers(env.context);
     runScript(navigationSource, env.context, "navigation_runtime.js");
-    const handle = built.sources[0].__handle;
+    const handle = built.sources[0].__handle!;
     pointer(env, "pointerdown", handle, { clientX: 50, clientY: 20 });
     pointer(env, "pointermove", handle, { clientX: 50, clientY: 190 });
     assert.equal(timers.runInterval(16), 1, "edge timer starts for " + terminal);
@@ -426,7 +442,7 @@ test("touch transfer clears edge scrolling on every cancel path and never submit
 });
 
 test("pending transfer blocks a second source and soft navigation/cancel cleans up", async () => {
-  let resolveRequest;
+  let resolveRequest!: (reply: FetchReply) => void;
   const built = buildTransfer({
     sources: [
       { id: "player-1", label: "Player 1", handle: true },
@@ -436,15 +452,15 @@ test("pending transfer blocks a second source and soft navigation/cancel cleans 
   const env = createContext({
     elements: [built.root],
     fetchRoutes: {
-      "http://localhost:3000/team/actions/lineup-set": () => new Promise((resolve) => { resolveRequest = resolve; }),
+      "http://localhost:3000/team/actions/lineup-set": () => new Promise<FetchReply>((resolve) => { resolveRequest = resolve; }),
     },
   });
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  await keydown(env, built.sources[0].__handle, " ");
-  await keydown(env, built.sources[0].__handle, " ");
+  await keydown(env, built.sources[0].__handle!, " ");
+  await keydown(env, built.sources[0].__handle!, " ");
   assert.equal(built.root.getAttribute("data-gosx-pending"), "true");
   assert.equal(transferRequests(env).length, 1);
-  await keydown(env, built.sources[1].__handle, " ");
+  await keydown(env, built.sources[1].__handle!, " ");
   assert.equal(transferRequests(env).length, 1, "pending root refuses a second source");
   resolveRequest(response({ message: "Done" }));
   await flushAsyncWork();
@@ -454,7 +470,7 @@ test("pending transfer blocks a second source and soft navigation/cancel cleans 
   const cancel = buildTransfer({});
   const env2 = createContext({ elements: [cancel.root], fetchRoutes: {} });
   runScript(navigationSource, env2.context, "navigation_runtime.js");
-  const handle = cancel.sources[0].__handle;
+  const handle = cancel.sources[0].__handle!;
   pointer(env2, "pointerdown", handle);
   assert.equal(cancel.root.getAttribute("class"), "gosx-transfer--active");
   env2.document.dispatchEvent({ type: "gosx:navigate", detail: {} });

@@ -9,7 +9,7 @@ const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.t
 // factory lives in ./runtime-test-harness.ts.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -23,6 +23,9 @@ const {
   flushAsyncWork,
   makeSceneApiEnv,
 } = require("./runtime-test-harness.ts");
+
+type SceneBundleCamera = import("./runtime-test-harness.ts").SceneBundleCamera;
+type Vector3 = import("./runtime-test-harness.ts").Vector3;
 
 test("bootstrap Scene3D bounds depth uses PBR camera forward depth", async () => {
   const api = await makeSceneApiEnv();
@@ -81,15 +84,14 @@ test("bootstrap Scene3D PBR view matrix matches scalar camera-local transform", 
   assert.equal(typeof api.scenePBRViewMatrix, "function");
   assert.equal(typeof api.sceneCameraLocalPoint, "function");
 
-  type CameraPoint = { x: number; y: number; z: number };
-  function transformPoint(matrix: ArrayLike<number>, point: CameraPoint) {
+  function transformPoint(matrix: ArrayLike<number>, point: Vector3) {
     return {
       x: matrix[0] * point.x + matrix[4] * point.y + matrix[8] * point.z + matrix[12],
       y: matrix[1] * point.x + matrix[5] * point.y + matrix[9] * point.z + matrix[13],
       z: matrix[2] * point.x + matrix[6] * point.y + matrix[10] * point.z + matrix[14],
     };
   }
-  function assertClose(actual: CameraPoint, expected: CameraPoint, label: string) {
+  function assertClose(actual: Vector3, expected: Vector3, label: string) {
     assert.ok(Math.abs(actual.x - expected.x) < 1e-6, label + " x got " + actual.x + " want " + expected.x);
     assert.ok(Math.abs(actual.y - expected.y) < 1e-6, label + " y got " + actual.y + " want " + expected.y);
     assert.ok(Math.abs(actual.z - expected.z) < 1e-6, label + " z got " + actual.z + " want " + expected.z);
@@ -321,7 +323,7 @@ test("bootstrap Scene3D PBR cameraPos uniforms use world eye position", () => {
 test("bootstrap resolves Scene3D CSS custom properties in the planner", async () => {
   let computedStyleCalls = 0;
   const env = createContext({
-    getComputedStyle(element: { computedStyle?: Record<string, string> } | null) {
+    getComputedStyle(element) {
       computedStyleCalls += 1;
       return element && element.computedStyle ? element.computedStyle : {};
     },
@@ -419,7 +421,7 @@ test("bootstrap Scene3D planner invalidates cached spot-light projection and sha
     ["range", 12], ["decay", 3], ["angle", 0.75], ["penumbra", 0.4],
     ["castShadow", true], ["shadowBias", -0.001], ["shadowSize", 512],
     ["shadowCascades", 1], ["shadowSoftness", 1.25],
-  ]) {
+  ] satisfies [field: string, value: number | boolean][]) {
     const bundle = {
       bundleVersion: api.SCENE_RENDER_BUNDLE_VERSION,
       camera: { x: 0, y: 0, z: 6, fov: 72, near: 0.05, far: 128 },
@@ -561,7 +563,7 @@ test("a retained camera pan matches a fresh draw plan and leaves the previous ca
     },
     ...overrides
   }, 0, null);
-  const makeBundle = (cam: any, object = makeObject(), grid = false) => api.createSceneRenderBundle(
+  const makeBundle = (cam: SceneBundleCamera, object = makeObject(), grid = false) => api.createSceneRenderBundle(
     64, 64, "#000000", cam, [object], [], [], [], [], {}, 0, [], [], [], [], [], 0, grid, { retainedGeometry: true }
   );
   const viewport = { cssWidth: 64, cssHeight: 64 };

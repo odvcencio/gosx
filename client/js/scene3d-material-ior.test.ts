@@ -22,7 +22,7 @@ const { loadMaterialOverride } = require("./scene3d-material-override-fixture.ts
 // browser claim.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
@@ -30,11 +30,11 @@ const vm = require("node:vm");
 const srcDir = path.join(__dirname, "bootstrap-src");
 const SHARED_API_EXPORT_MARKER = "// Scene3D shared API";
 
-function readBootstrapSource(name) {
+function readBootstrapSource(name: string) {
   return fs.readFileSync(path.join(srcDir, name), "utf8");
 }
 
-function readRuntimeSource(name) {
+function readRuntimeSource(name: string) {
   return fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", name), "utf8");
 }
 
@@ -43,13 +43,13 @@ function readRuntimeSource(name) {
 // monolith, so loading the file whole throws before any test runs.
 // Everything these tests exercise sits above that marker; trim exactly
 // there instead of faking the missing boot symbols.
-function trimBeforeSharedApiExport(source) {
+function trimBeforeSharedApiExport(source: string) {
   const at = source.indexOf(SHARED_API_EXPORT_MARKER);
   assert.ok(at >= 0, "core '// Scene3D shared API' export marker located");
   return source.slice(0, at);
 }
 
-function runFragment(context, source, filename) {
+function runFragment(context: object, source: string, filename: string) {
   vm.runInContext(source, context, { filename });
 }
 
@@ -57,7 +57,7 @@ function runFragment(context, source, filename) {
 // source between two exact markers from the current source. Nested/runtime
 // functions live inside larger scopes, so the end marker is the explicit
 // next declaration named in the source, never a heuristic.
-function sliceBetween(source, startMarker, endMarker) {
+function sliceBetween(source: string, startMarker: string, endMarker: string) {
   const start = source.indexOf(startMarker);
   assert.ok(start >= 0, "start marker located: " + startMarker);
   const end = source.indexOf(endMarker, start + startMarker.length);
@@ -65,7 +65,7 @@ function sliceBetween(source, startMarker, endMarker) {
   return source.slice(start, end);
 }
 
-function indexOfMatch(source, pattern) {
+function indexOfMatch(source: string, pattern: RegExp) {
   const match = pattern.exec(source);
   return match === null ? -1 : match.index;
 }
@@ -93,14 +93,14 @@ function createSceneCoreContext() {
   return context;
 }
 
-function callIn(context, expression) {
+function callIn(context: object, expression: string) {
   return vm.runInContext(expression, context, { filename: "scene-ior-expression.js" });
 }
 
 // Spec formula used only to compute expectations: F0 = ((ior-1)/(ior+1))^2,
 // with ior 0 pinning the dielectric Fresnel to 1. The functions under test
 // are the production implementations.
-function expectedDielectricF0(ior) {
+function expectedDielectricF0(ior: number) {
   return ior === 0 ? 1 : Math.fround(((ior - 1) / (ior + 1)) ** 2);
 }
 
@@ -108,7 +108,7 @@ function expectedDielectricF0(ior) {
 
 test("sceneNormalizeMaterialIor enforces the KHR ior numeric contract", () => {
   const context = createSceneCoreContext();
-  const normalize = (valueExpression, fallbackExpression) =>
+  const normalize = (valueExpression: string, fallbackExpression: string) =>
     callIn(context, "sceneNormalizeMaterialIor(" + valueExpression + ", " + fallbackExpression + ")");
 
   // Missing, null, booleans and empty strings default; they are never
@@ -236,7 +236,7 @@ test("normalizeSceneObject and material profiles preserve imported PBR factors",
   assert.strictEqual(result.secondNormalScale, 0.5);
   assert.strictEqual(result.secondOcclusionStrength, 0.25);
 
-  const keyOf = (fields) => callIn(context,
+  const keyOf = (fields: string) => callIn(context,
     "sceneObjectMaterialProfile(Object.assign({ materialKind: 'standard' }, " + fields + ")).key");
   const base = keyOf("{}");
   assert.notStrictEqual(keyOf("{ emissiveColor: [0, 0, 0] }"), base,
@@ -399,7 +399,7 @@ test("instanced GLB -> override chain preserves the raw glTF authored ior", () =
   // instance merged into the raw entry) into the real batch-to-models
   // conversion and the real override application against a raw glTF record
   // with material.ior 2.42.
-  const chain = (entryLiteral, fallbackLiteral) => callIn(context,
+  const chain = (entryLiteral: string, fallbackLiteral: string) => callIn(context,
     "(() => {" +
     "const batch = normalizeSceneInstancedGLBMeshEntry(Object.assign(" + entryLiteral + ", { instances: [{}] }), 0, " + fallbackLiteral + ");" +
     "const models = sceneInstancedGLBMeshToModels(batch, 0);" +
@@ -420,7 +420,7 @@ test("instanced GLB -> override chain preserves the raw glTF authored ior", () =
 
 test("material profile keys differentiate ior and keep the default compatible", () => {
   const context = createSceneCoreContext();
-  const keyOf = (expr) => callIn(context, "sceneObjectMaterialProfile(" + expr + ").key");
+  const keyOf = (expr: string) => callIn(context, "sceneObjectMaterialProfile(" + expr + ").key");
 
   const base = keyOf('{ materialKind: "standard" }');
   // Omitted ior and explicit 1.5 collapse into one profile, preserving the
@@ -449,7 +449,7 @@ test("planner material signatures hash the authored ior", () => {
 
   // Production signature: scenePlannerHashMaterial(hash, material). The
   // planner is loaded whole, so the real hash chain runs directly.
-  const signatureOf = (iorLiteral) => callIn(context,
+  const signatureOf = (iorLiteral: string) => callIn(context,
     'scenePlannerHashMaterial(0, { key: "k", kind: "standard", ior: ' + iorLiteral + " })");
   const base = signatureOf("1.5");
   assert.notStrictEqual(signatureOf("1.33"), base);
@@ -463,7 +463,7 @@ test("planner material signatures hash the authored ior", () => {
 
 test("sceneMaterialProfileKey treats raw invalid ior as the 1.5 default", () => {
   const context = createSceneCoreContext();
-  const keyOf = (expr) => callIn(context, "sceneMaterialProfileKey({ ior: " + expr + " })");
+  const keyOf = (expr: string) => callIn(context, "sceneMaterialProfileKey({ ior: " + expr + " })");
 
   const base = keyOf("1.5");
   // Raw invalid values (undefined, null, false, empty) all land on the 1.5
@@ -491,7 +491,7 @@ test("sceneMaterialProfileKey treats raw invalid ior as the 1.5 default", () => 
 test("planner CSS input signature invalidates when authored ior changes", () => {
   const context = createSceneCoreContext();
 
-  const signature = (edits) => callIn(context, "sceneCSSInputSignature(" + JSON.stringify({
+  const signature = (edits: object) => callIn(context, "sceneCSSInputSignature(" + JSON.stringify({
     environment: null,
     materials: [{ id: "glass", ior: 1.5 }],
     lights: [],
@@ -593,17 +593,17 @@ test("WebGL PBR shaders upload and consume the effective specular factors", () =
     "function sceneWebGLSafeUploadPBRLobeUniforms() {}",
   ].join("\n"), "webgl-upload-extract.js");
 
-  const uploadWithIor = (iorLiteral) => callIn(context,
+  const uploadWithIor = (iorLiteral: string) => callIn(context,
     "(() => { const gl = recordingGL(); const uniforms = uniformSlots();" +
     "uploadMaterial(gl, uniforms, { color: '#ffffff', ior: " + iorLiteral + " }, null);" +
     "return { f0: gl.floats.get('specularF0'), f90: gl.floats.get('specularF90') }; })()");
-  const uploadedF0 = (iorLiteral) => uploadWithIor(iorLiteral).f0;
-  const uploadedF90 = (iorLiteral) => uploadWithIor(iorLiteral).f90;
+  const uploadedF0 = (iorLiteral: string) => uploadWithIor(iorLiteral).f0;
+  const uploadedF90 = (iorLiteral: string) => uploadWithIor(iorLiteral).f90;
 
   // The production numeric helper implements the contract end to end.
-  const f0 = (expression) => callIn(context, "sceneDielectricF0(" + expression + ")");
+  const f0 = (expression: string) => callIn(context, "sceneDielectricF0(" + expression + ")");
   const defaultF0 = ((1.5 - 1) / (1.5 + 1)) ** 2;
-  const close = (actual, expected) => Math.abs(actual - expected) <= 1e-9;
+  const close = (actual: number, expected: number) => Math.abs(actual - expected) <= 1e-9;
 
   assert.ok(close(f0("1"), 0));
   assert.ok(close(f0("1.33"), ((1.33 - 1) / (1.33 + 1)) ** 2));
@@ -632,9 +632,9 @@ test("WebGL PBR shaders upload and consume the effective specular factors", () =
   // And the production uploadMaterial pushes those values through the real
   // uniform call for every contract branch: authored default, glTF zero
   // mode, bounds, above the legacy max=5, and invalid inputs.
-  const unit = (actual, expected) => Math.abs(actual - expected) <= 1e-6;
+  const unit = (actual: number, expected: number) => Math.abs(actual - expected) <= 1e-6;
   // The upload is the live vec3 effective F0: every channel must match.
-  const uploadedChannels = (actual, expected) => {
+  const uploadedChannels = (actual: number[], expected: number) => {
     assert.ok(Array.isArray(actual) && actual.length === 3, "specularF0 uploaded as a vec3");
     for (let c = 0; c < 3; c++) {
       assert.ok(unit(actual[c], expected), "f0[" + c + "] = " + actual[c] + ", want " + expected);
@@ -658,7 +658,7 @@ test("WebGL PBR shaders upload and consume the effective specular factors", () =
     assert.ok(unit(uploadedF90(iorLiteral), 1), "specularF90 for ior " + iorLiteral);
   }
   // Neighbouring scalars still ride the same upload call.
-  const scalarFor = (iorLiteral, name) => callIn(context,
+  const scalarFor = (iorLiteral: string, name: string) => callIn(context,
     "(() => { const gl = recordingGL(); const uniforms = uniformSlots();" +
     "uploadMaterial(gl, uniforms, { color: '#ffffff', ior: " + iorLiteral + " }, null);" +
     "return gl.floats.get('" + name + "'); })()");
@@ -725,7 +725,7 @@ test("WebGPU material uniform packing carries the effective specular factors wit
 
   // IOR-only materials have white colour and intensity 1, so the effective
   // F0 equals the IOR F0 in all three channels and F90 is 1.
-  const effectiveF0At = (materialLiteral, expected) => {
+  const effectiveF0At = (materialLiteral: string, expected: number) => {
     const packed = callIn(context,
       "materialUniformData(uniformState, " + materialLiteral + ", false)");
     for (let c = 0; c < 3; c++) {
@@ -800,7 +800,7 @@ test("WebGPU material uniform packing carries the effective specular factors wit
 test("WebGPU materialUniformData packs an authored emissive colour and rim term", () => {
   const source = readSceneRendererBackendSrc("webgpu");
   const bufMatch = source.match(/_materialUniformBuf\s*=\s*new ArrayBuffer\(\d+\)/);
-  const bufferDecls = "var " + bufMatch[0] + ";\nvar uniformState = { _materialUniformF: new Float32Array(_materialUniformBuf), _materialUniformU: new Uint32Array(_materialUniformBuf) };";
+  const bufferDecls = "var " + bufMatch![0] + ";\nvar uniformState = { _materialUniformF: new Float32Array(_materialUniformBuf), _materialUniformU: new Uint32Array(_materialUniformBuf) };";
   const context = createSceneCoreContext();
   runFragment(context, [
     bufferDecls,
@@ -812,7 +812,7 @@ test("WebGPU materialUniformData packs an authored emissive colour and rim term"
   const packed = callIn(context,
     'materialUniformData(uniformState, { color: "#ffffff", emissiveColor: [1, 0, 0], emissive: 3, ' +
     'normalScale: 0.5, occlusionStrength: 0.25, rimColor: [0, 1, 0], rimPower: 4, rimStrength: 0.6 }, false)');
-  const near = (actual, expected, label) => assert.ok(Math.abs(actual - expected) <= 1e-6, label + ": got " + actual + ", want " + expected);
+  const near = (actual: number, expected: number, label: string) => assert.ok(Math.abs(actual - expected) <= 1e-6, label + ": got " + actual + ", want " + expected);
   near(packed.data[52], 0.5, "normalScale carries the authored value");
   near(packed.data[53], 0.25, "occlusionStrength carries the authored value");
   assert.strictEqual(packed.u[54], 1, "hasEmissiveColor set for an authored emissiveColor");

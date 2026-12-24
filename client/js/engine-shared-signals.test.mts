@@ -2,54 +2,77 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 
 const source = fs.readFileSync(new URL("./bootstrap-src/30b-tail-engine-mounting.ts", import.meta.url), "utf8");
 const contextSource = source.slice(source.indexOf("function createEngineContext("), source.indexOf("async function mountEngine("));
 
+// A signal holds any JSON value. The optional fields are those that the tests use where it is an object.
+// valueOf lets a plain string, number or boolean be a SignalValue.
+interface SignalValue { valueOf(): unknown; turn?: string; ID?: number; Name?: string }
+type SignalHandler<T> = (value: T, name: string, raw: string) => void;
+interface SubscribeOptions { immediate: boolean }
+// The members of the page's engine context (createEngineContext) that the tests use.
+interface EngineContext {
+  requiredCapabilities: string[];
+  isCurrent(): boolean;
+  getSignal(name: string): SignalValue | undefined;
+  setSignal(name: string, value: unknown): void;
+  setSignals(values: Record<string, unknown>): void;
+  setSignalsJSON(encoded: string, changedOnly: boolean): void;
+  subscribeSignal<T>(name: string, handler: SignalHandler<T>, options?: SubscribeOptions): () => void;
+  subscribeSignalJSON(name: string, handler: (raw: string, name: string) => void, options?: SubscribeOptions): () => void;
+  trimCalls(name: string, through: number): boolean;
+  navigate(target: string, options: object): Promise<unknown>;
+  scene3D(method: string, target: object): Promise<unknown>;
+}
+
 test("engine context bridges shared signals without replay and releases subscriptions", () => {
-  const values = new Map([["$ray", { requestId: "old" }]]), listeners = new Map();
-  const context = {
+  const values = new Map([["$ray", { requestId: "old" }]]), listeners = new Map<string, Set<(value: object) => void>>();
+  const context: Context = {
     requiredCapabilityList: () => [], engineCapabilityStatus: () => ({}), pendingEngineOwned: () => true,
-    setSharedSignalValue(name, value) {
+    setSharedSignalValue(name: string, value: { requestId: string }) {
       values.set(name, value);
       for (const callback of listeners.get(name) || []) callback(value);
       return "";
     },
-    gosxSubscribeSharedSignal(name, callback, options) {
+    gosxSubscribeSharedSignal(name: string, callback: (value: object) => void, options: SubscribeOptions) {
       assert.equal(options.immediate, false);
       const handlers = listeners.get(name) || new Set(); handlers.add(callback); listeners.set(name, handlers);
       return () => handlers.delete(callback);
     },
   };
   vm.createContext(context); vm.runInContext(contextSource, context);
-  const ctx = context.createEngineContext({ id: "picker", component: "Picker" }, {}, {}, { required: ["wasm"] }, {});
+  const ctx: EngineContext = context.createEngineContext({ id: "picker", component: "Picker" }, {}, {}, { required: ["wasm"] }, {});
   assert.deepEqual(ctx.requiredCapabilities, ["wasm"]);
   let calls = 0;
-  const dispose = ctx.subscribeSignal("$ray", request => {
+  const dispose = ctx.subscribeSignal("$ray", (request: { requestId: string }) => {
     calls++; ctx.setSignal("$hit", { requestId: request.requestId, hit: { id: "end" } });
   }, { immediate: false });
   assert.equal(calls, 0);
   ctx.setSignal("$ray", { requestId: "new" });
   assert.deepEqual(values.get("$hit"), { requestId: "new", hit: { id: "end" } });
   dispose(); ctx.setSignal("$ray", { requestId: "late" });
-  assert.equal(calls, 1); assert.equal(listeners.get("$ray").size, 0);
+  assert.equal(calls, 1); assert.equal(listeners.get("$ray")!.size, 0);
 });
 
+type SignalListeners = Map<string, Set<SignalHandler<unknown>>>;
+type MountedEngines = Map<string, { context: object; disposed: boolean }>;
 function mountedHarness(nativeBatch = false) {
-  const values = new Map([["$left", 1], ["$right", 2]]), listeners = new Map(), engines = new Map();
+  const values = new Map<string, SignalValue>([["$left", 1], ["$right", 2]]), listeners: SignalListeners = new Map(), engines: MountedEngines = new Map();
   const pending = {generation: 1, closed: false};
-  const scope = {
+  const scope: Context = {
     window: {__gosx: {sharedSignals: {values}, engines}},
     goWASMEnginePageGeneration: 1,
-    pendingEngineOwned: value => !value.closed,
-    gosxReadSharedSignal: name => values.get(name),
-    gosxNotifySharedSignal(name, raw) { values.set(name, JSON.parse(raw)); for (const callback of listeners.get(name) || []) callback(values.get(name), name, raw); },
-    setSharedSignalValue(name, value) { scope.gosxNotifySharedSignal(name, JSON.stringify(value)); },
-    gosxSubscribeSharedSignal(name, fn) { const set = listeners.get(name) || new Set(); listeners.set(name, set); set.add(fn); return () => set.delete(fn); },
+    pendingEngineOwned: (value: typeof pending) => !value.closed,
+    gosxReadSharedSignal: (name: string) => values.get(name),
+    gosxNotifySharedSignal(name: string, raw: string) { values.set(name, JSON.parse(raw)); for (const callback of listeners.get(name) || []) callback(values.get(name), name, raw); },
+    setSharedSignalValue(name: string, value: unknown) { scope.gosxNotifySharedSignal(name, JSON.stringify(value)); },
+    gosxSubscribeSharedSignal(name: string, fn: SignalHandler<unknown>) { const set = listeners.get(name) || new Set(); listeners.set(name, set); set.add(fn); return () => set.delete(fn); },
   };
-  if (nativeBatch) scope.window.__gosx_set_input_batch = raw => { for (const [name, value] of Object.entries(JSON.parse(raw))) scope.gosxNotifySharedSignal(name, JSON.stringify(value)); };
+  if (nativeBatch) scope.window.__gosx_set_input_batch = (raw: string) => { for (const [name, value] of Object.entries(JSON.parse(raw))) scope.gosxNotifySharedSignal(name, JSON.stringify(value)); };
   vm.createContext(scope); vm.runInContext(contextSource, scope);
-  const ctx = scope.createEngineContext({id:"test"}, {}, {}, {required:[]}, pending);
+  const ctx: EngineContext = scope.createEngineContext({id:"test"}, {}, {}, {required:[]}, pending);
   return {ctx, scope, values, pending, engines};
 }
 
@@ -94,23 +117,23 @@ for (const native of [false, true]) test(`encoded state batches skip browser str
   const {ctx, scope, values} = mountedHarness(native);
   const raw = '{ "$left": 3, "$right": {"turn":"west"} }';
   let observed, submitted, flag;
-  ctx.subscribeSignalJSON("$left", value => { observed = value; assert.equal(ctx.getSignal("$right").turn,"west"); }, {immediate:false});
+  ctx.subscribeSignalJSON("$left", value => { observed = value; assert.equal(ctx.getSignal("$right")!.turn,"west"); }, {immediate:false});
   if (native) {
     scope.JSON = {parse: JSON.parse, stringify() { throw new Error("redundant stringify"); }};
-    scope.window.__gosx_set_input_batch = (value, changedOnly) => {
+    scope.window.__gosx_set_input_batch = (value: string, changedOnly: boolean) => {
       submitted=value; flag=changedOnly;
       for (const [name, field] of Object.entries(JSON.parse(value))) scope.gosxNotifySharedSignal(name,JSON.stringify(field));
     };
   }
   ctx.setSignalsJSON(raw,true);
-  assert.equal(observed,"3"); assert.equal(values.get("$right").turn,"west");
+  assert.equal(observed,"3"); assert.equal(values.get("$right")!.turn,"west");
   if (native) { assert.equal(submitted,raw); assert.equal(flag,true); }
   else {
     observed=null; ctx.setSignalsJSON(raw,true);
     assert.equal(observed,null,"identical snapshot notified in fallback");
-    values.get("$right").turn="east";
+    values.get("$right")!.turn="east";
     ctx.setSignalsJSON(raw,true);
-    assert.equal(values.get("$right").turn,"west","live edit was concealed");
+    assert.equal(values.get("$right")!.turn,"west","live edit was concealed");
     ctx.setSignals({"$left":3}); assert.equal(observed,"3","pulse delivery was suppressed");
   }
 });
@@ -134,10 +157,10 @@ test("replaced contexts revoke encoded writes and raw subscriptions", () => {
 test("shared store forwards the original encoded value to raw subscribers", () => {
   const text = fs.readFileSync(new URL("./bootstrap-src/00-textlayout.ts", import.meta.url), "utf8");
   const notify = text.slice(text.indexOf("function gosxNotifySharedSignal("),text.indexOf("function gosxSubscribeSharedSignal("));
-  const listeners = new Map(); let got;
-  listeners.set("raw",(...args)=>{got=args});
+  const listeners = new Map(); let got!: Parameters<SignalHandler<SignalValue>>;
+  listeners.set("raw",(...args: typeof got)=>{got=args});
   const store = {values:new Map(),subscribers:new Map([["$view",listeners]])};
-  const scope={gosxSharedSignalStore:()=>store,parseSharedSignalJSON:JSON.parse};
+  const scope: Context={gosxSharedSignalStore:()=>store,parseSharedSignalJSON:JSON.parse};
   vm.createContext(scope); vm.runInContext(notify,scope);
   const raw='{ "turn": "west" }'; scope.gosxNotifySharedSignal("$view",raw);
   assert.equal(got[0].turn,"west"); assert.equal(got[1],"$view"); assert.equal(got[2],raw);
@@ -149,7 +172,7 @@ test("shared store forwards the original encoded value to raw subscribers", () =
 test("engine context drops the answered calls of a mailbox and leaves anything else alone", () => {
   const {ctx, values} = mountedHarness();
   values.set("$bv.cmd", [{ID: 1, Name: "a"}, {ID: 2, Name: "b"}, null, {ID: "x"}, 7, {ID: 3, Name: "c"}]);
-  const seen = [];
+  const seen: unknown[] = [];
   ctx.subscribeSignal("$bv.cmd", value => seen.push(value));
   assert.equal(ctx.trimCalls("$bv.cmd", 2), true);
   assert.deepEqual(values.get("$bv.cmd"), [{ID: 3, Name: "c"}], "calls 1 and 2 are answered, and an entry with no usable ID can never be");

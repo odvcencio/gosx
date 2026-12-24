@@ -3,12 +3,13 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
 const { createContext } = require("./runtime-test-harness.ts");
+type FakeGPUBindGroupLayoutDescriptor = import("./runtime-test-harness.ts").FakeGPUBindGroupLayoutDescriptor;
 const crypto = require("node:crypto");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 const { loadMaterialOverride } = require("./scene3d-material-override-fixture.ts");
 const ts = require("node:module").createRequire(path.join(__dirname, "../runtime/package.json"))("typescript");
 
-function detailContext(backend) {
+function detailContext(backend?: string) {
   const env = createContext({});
   for (const file of ["10-runtime-primitives.ts", "10-runtime-scene-utils.ts", "11-scene-math.ts", "13-scene-material.ts", "16c1-scene-detail.ts"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "bootstrap-src", file), "utf8"), env.context);
@@ -47,8 +48,8 @@ test("detail packs scales, fade, slope, projection, readiness and quality", () =
 });
 
 test("missing, failed and pending detail textures stay neutral through existing loaders", () => {
-  const c = detailContext(); const urls = [];
-  const result = c.sceneDetailTextureRecords({ ground: { albedo: "/a.ktx2", normal: "/n.png", roughness: "/r.jpg" } }, (url, role) => {
+  const c = detailContext(); const urls: [string, string][] = [];
+  const result = c.sceneDetailTextureRecords({ ground: { albedo: "/a.ktx2", normal: "/n.png", roughness: "/r.jpg" } }, (url: string, role: string) => {
     urls.push([url, role]); return { loaded: role !== "normal", failed: role === "roughness" };
   });
   assert.deepEqual(Array.from(result.masks), [1, 0, 0, 0, 0, 0]);
@@ -62,7 +63,7 @@ test("WebGL detail is a cached compile variant with nil source unchanged", () =>
   // comparison also renders height and optical maps with and without detail.
   assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "ec9db08e5c8508f83958043c023b938c6ad8c087cc8cd2bab1c158181140b5b4");
   const shader = c.sceneWebGLDetailFragment(base, true);
-  const glWithUnits = units => ({ MAX_TEXTURE_IMAGE_UNITS: 1, getParameter: () => units });
+  const glWithUnits = (units: number) => ({ MAX_TEXTURE_IMAGE_UNITS: 1, getParameter: () => units });
   assert.match(c.scenePBRFragmentSourceForContext(glWithUnits(16), base), /#define GOSX_HDR_IBL 1/);
   const bounded = c.scenePBRFragmentSourceForContext(glWithUnits(16), shader);
   assert.match(bounded, /#define GOSX_HDR_IBL 0/);
@@ -70,11 +71,11 @@ test("WebGL detail is a cached compile variant with nil source unchanged", () =>
   assert.match(bounded, /DetailResult detailResult = detailApply/);
   assert.match(c.scenePBRFragmentSourceForContext(glWithUnits(17), shader), /#define GOSX_HDR_IBL 1/);
   c.sceneAllocateTextureUnits = () => ({ ibl: { brdfLUT: 13 }, shadows: [9, 10] });
-  for (const [units, detail, minimum] of [[15, false, 16], [16, true, 17]]) {
-    const uniforms = { detail: detail ? {} : null };
+  for (const [units, detail, minimum] of [[15, false, 16], [16, true, 17]] as const) {
+    const uniforms: { detail: object | null; _gosxIBLDiagnostics?: { reason: string } } = { detail: detail ? {} : null };
     const gl = { ...glWithUnits(units), uniform1i() {}, uniform1f() {} };
     c.scenePBRUploadEnvironmentMap(gl, uniforms, { ibl: {} }, {}, [], []);
-    assert.equal(uniforms._gosxIBLDiagnostics.reason, `fragment-texture-units<${minimum}`);
+    assert.equal(uniforms._gosxIBLDiagnostics!.reason, `fragment-texture-units<${minimum}`);
   }
   assert.match(shader, /textureGrad\(u_detailAtlas/);
   assert.ok(shader.indexOf("dFdx(v_worldPosition)") < shader.indexOf("detailApply(v_worldPosition"));
@@ -82,7 +83,7 @@ test("WebGL detail is a cached compile variant with nil source unchanged", () =>
   let compilations = 0;
   c.createScenePBRProgram = () => { compilations++; return { program: {}, uniforms: {} }; };
   const resources = { programs: new Map() };
-  const gl = { getUniformLocation: (_, name) => name };
+  const gl = { getUniformLocation: (_: unknown, name: string) => name };
   const first = c.sceneWebGLDetailProgram(gl, resources, "base");
   assert.equal(c.sceneWebGLDetailProgram(gl, resources, "base"), first);
   assert.equal(compilations, 1); assert.ok(resources.programs.has("base-detail"));
@@ -110,40 +111,41 @@ test("WebGPU detail preserves the nil shader and uses a separate array binding",
   assert.match(shader, /fade > 0\.0 && detail.data\[4\]\.w > 0\.5/);
   assert.equal(c.wgpuPipelineKey(c.sceneDetailVariantKey("pbr", true), "opaque", true, "rgba8unorm", "depth24plus", 1), "pbr-detail|opaque|1|rgba8unorm|depth24plus|1");
   assert.equal(c.sceneDetailVariantKey("pbr", null), "pbr");
-  const layouts = [], modules = [];
+  const layouts: FakeGPUBindGroupLayoutDescriptor[] = [], modules: { code: string }[] = [];
   c.GPUShaderStage = { FRAGMENT: 2 };
-  const device = { createBindGroupLayout: d => (layouts.push(d), d), createPipelineLayout: d => d,
-    createShaderModule: d => (modules.push(d), d), createSampler: d => d };
+  const device = { createBindGroupLayout: (d: FakeGPUBindGroupLayoutDescriptor) => (layouts.push(d), d), createPipelineLayout: (d: unknown) => d,
+    createShaderModule: (d: { code: string }) => (modules.push(d), d), createSampler: (d: unknown) => d };
   assert.equal(c.sceneWebGPUEnsureDetailResources(device, null, [], "frame", "material", base), null);
   assert.equal(layouts.length, 0, "scenes without detail must not allocate detail resources");
   const r = c.sceneWebGPUEnsureDetailResources(device, null, [{ detail: {} }], "frame", "material", base);
-  assert.equal(layouts[0].entries[1].texture.viewDimension, "2d-array");
+  assert.equal(layouts[0].entries[1].texture!.viewDimension, "2d-array");
   assert.deepEqual(Array.from(r.pipelineLayout.bindGroupLayouts.slice(0, 2)), ["frame", "material"]);
   assert.equal(modules.length, 1); assert.equal(modules[0].code, shader);
   const bounded = { ...device, limits: { maxSampledTexturesPerShaderStage: 16 } };
-  const gpu: any = {};
+  const gpu: { detailPackedLayout?: FakeGPUBindGroupLayoutDescriptor } = {};
   const compact = c.sceneWebGPUEnsureDetailResources(bounded, null, [{ detail: {} }], "frame", "material", base, gpu);
   assert.ok(gpu.detailPackedLayout);
   assert.equal(compact.pipelineLayout.bindGroupLayouts[1], gpu.detailPackedLayout);
-  assert.equal(gpu.detailPackedLayout.entries.filter((e: { texture?: unknown }) => e.texture).length, 8);
+  assert.equal(gpu.detailPackedLayout!.entries.filter(e => e.texture).length, 8);
   assert.doesNotMatch(compact.fragment.code, /specularIntensityTex|specularIntensitySamp/);
   assert.match(compact.fragment.code, /gosxLobeMap\(9, materialUV\)\.a/);
   assert.match(compact.fragment.code, /var transmissionScene/);
 });
 
 test("WebGL uploads detail controls and the atlas without rebinding base maps", () => {
-  const c = detailContext("webgl"), calls = [];
+  const c = detailContext("webgl"),
+    calls: [params?: number[], unit?: number, bound?: [target: number, texture: object], sampler?: number, ...later: (number | number[] | [number, object])[]] = [];
   const material = { detail: { ground: { scale: 3 }, fadeStart: 5, fadeEnd: 12, slopeStart: 20, slopeEnd: 50 } };
   const atlas = { texture: {}, masks: [1, 1, 1, 0, 0, 0] };
-  const gl = { TEXTURE0: 100, TEXTURE_2D_ARRAY: 7, uniform4fv: (_, data) => calls.push(Array.from(data)),
-    activeTexture: unit => calls.push(unit), bindTexture: (target, texture) => calls.push([target, texture]), uniform1i: (_, unit) => calls.push(unit) };
+  const gl = { TEXTURE0: 100, TEXTURE_2D_ARRAY: 7, uniform4fv: (_: string, data: Float32Array) => calls.push(Array.from(data)),
+    activeTexture: (unit: number) => calls.push(unit), bindTexture: (target: number, texture: object) => calls.push([target, texture]), uniform1i: (_: string, unit: number) => calls.push(unit) };
   c.sceneWebGLUploadDetail(gl, { materials: new Map([[material, atlas]]) }, { detail: "params", detailAtlas: "atlas" }, material, true);
-  assert.equal(calls[0][0], 3); assert.equal(calls[0][8], 5); assert.equal(calls[0][9], 12);
-  assert.ok(Math.abs(calls[0][10] - 20 * Math.PI / 180) < 1e-7);
+  assert.equal(calls[0]![0], 3); assert.equal(calls[0]![8], 5); assert.equal(calls[0]![9], 12);
+  assert.ok(Math.abs(calls[0]![10] - 20 * Math.PI / 180) < 1e-7);
   assert.equal(calls[1], 115); assert.deepEqual(calls[2], [7, atlas.texture]); assert.equal(calls[3], 15);
   const samplers = new Map();
   Object.assign(gl, { TEXTURE_2D: 8, uniform3fv() {}, uniform2f() {}, uniformMatrix4fv() {},
-    uniform1i: (name, unit) => samplers.set(name, unit) });
+    uniform1i: (name: string, unit: number) => samplers.set(name, unit) });
   vm.runInContext(fs.readFileSync(path.join(__dirname, "bootstrap-src", "15a1-scene-texture-budget.ts"), "utf8"), c);
   c.sceneCreateTransmissionWebGL(gl).upload({ transmissionScene: "transmission" }, {}, [], [], {});
   c.sceneWebGLUploadDetail(gl, { materials: new Map([[material, atlas]]) }, { detail: "params", detailAtlas: "atlas" }, material, true);
@@ -153,11 +155,11 @@ test("WebGL uploads detail controls and the atlas without rebinding base maps", 
 });
 
 test("WebGPU updates a stable detail group when quality changes", () => {
-  const c = detailContext("webgpu"), writes = [];
+  const c = detailContext("webgpu"), writes: { buffer: object; offset: number; data: number[] }[] = [];
   const material = { detail: { ground: { scale: 4 }, fadeStart: 6, fadeEnd: 13 } };
   const entry = { buffer: {}, group: {}, atlas: { masks: [1, 1, 0, 0, 0, 0] } };
   const resources = { materials: new Map([[c.sceneWebGPUDetailMaterialKey(material.detail), entry]]) };
-  const device = { queue: { writeBuffer: (buffer, offset, data) => writes.push({ buffer, offset, data: Array.from(data) }) } };
+  const device = { queue: { writeBuffer: (buffer: object, offset: number, data: Float32Array) => writes.push({ buffer, offset, data: Array.from(data) }) } };
   assert.equal(c.sceneWebGPUUploadDetail(device, resources, material, true), entry.group);
   assert.equal(c.sceneWebGPUUploadDetail(device, resources, material, false), entry.group);
   assert.equal(writes[0].buffer, entry.buffer); assert.equal(writes[0].data[0], 4);
@@ -177,7 +179,7 @@ test("Model.Detail reaches every imported primitive without replacing glTF maps"
   const model = c.normalizeSceneModel({ src: "/asset.glb", detail: detail }, 0);
   assert.equal(model.materialOverride.detail.ground.albedo, "/detail.png");
   for (const texture of ["/a.png", "/b.ktx2"]) {
-    const raw = { material: { kind: "standard", texture: texture, normalMap: "/base-normal.png", roughnessMap: "/base-rough.png" } };
+    const raw: { material: Record<string, unknown> } = { material: { kind: "standard", texture: texture, normalMap: "/base-normal.png", roughnessMap: "/base-rough.png" } };
     const primitive = c.sceneApplyMaterialOverride(raw, model);
     assert.equal(primitive.material.texture, texture);
     assert.equal(primitive.material.normalMap, "/base-normal.png");

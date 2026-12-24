@@ -29,8 +29,10 @@ const srcDir = path.join(__dirname, "bootstrap-src");
 // 17-scene-input.ts must equal this.
 const POINT_THRESHOLD = 0.1;
 
+type Context = import("node:vm").Context;
+
 function createContext() {
-  const sandbox = {
+  const sandbox: Context = {
     console: { warn() {}, log() {}, error() {} },
     Math,
     JSON,
@@ -107,14 +109,22 @@ function createContext() {
 // pick runs the shared raycast through the centre of a 640x360 viewport with the
 // camera at (0, 0, 4) looking down -Z. sceneScreenToRay returns origin (0, 0, 4)
 // and direction (0, 0, -1) there, which is the exact ray the Go tests use.
-function pick(context, bundle, pointerX = 320, pointerY = 180) {
+function pick(context: Context, bundle: object, pointerX = 320, pointerY = 180) {
   context.__bundle = bundle;
   context.__px = pointerX;
   context.__py = pointerY;
   return vm.runInContext("sceneRaycastPick(__px, __py, 640, 360, __bundle.camera, __bundle)", context);
 }
 
-function baseBundle(extra) {
+interface MeshObject {
+  id: string; kind: string;
+  pickable: boolean; viewCulled?: boolean;
+  vertexOffset: number; vertexCount: number;
+  bounds: { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number };
+}
+interface PickBundle { meshObjects: MeshObject[]; [part: string]: unknown; }
+
+function baseBundle(extra?: Partial<PickBundle>): PickBundle {
   return Object.assign(
     {
       camera: { x: 0, y: 0, z: 4, fov: 75, near: 0.05, far: 128 },
@@ -129,7 +139,7 @@ function baseBundle(extra) {
   );
 }
 
-function pointsLayer(extra) {
+function pointsLayer(extra?: object) {
   return Object.assign(
     { id: "cloud", count: 1, positions: [0, 0, -3] },
     extra || {},
@@ -138,7 +148,7 @@ function pointsLayer(extra) {
 
 // A two-triangle quad at z = -1, nearer the camera than the point cloud. Copied
 // from the WebGPU pick suite so both suites describe the same mesh.
-function quad(z) {
+function quad(z: number) {
   return {
     worldMeshPositions: new Float32Array([
       -1, -1, z, 1, -1, z, 1, 1, z,

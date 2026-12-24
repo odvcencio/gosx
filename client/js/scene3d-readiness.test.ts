@@ -225,7 +225,7 @@ test("a mounted scene with nothing to wait for reports its first complete frame 
   await flushAsyncWork();
   await flushAsyncWork();
   await flushSceneInitialFrameBoundary(raf);
-  const handle = mount.__gosxScene3DHandle;
+  const handle = mount.__gosxScene3DHandle!;
   handle.setFrameHook(function() { return 0; });
   for (let i = 1; i <= 10; i++) {
     raf.flush(1000 + i * 20);

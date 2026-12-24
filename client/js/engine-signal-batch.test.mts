@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { hostFragmentScope } from "./host-test-source.ts";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 
 // These tests run the page's real shared-signal store (00-textlayout.ts) and the
 // real engine context (30b-tail-engine-mounting.ts) against a stand-in for the Go
@@ -20,15 +21,28 @@ assert.ok(storeSource.includes("function gosxNotifySharedSignal(") && contextSou
 const realParse = JSON.parse;
 const realStringify = JSON.stringify;
 
+// The members of the page's engine context (createEngineContext) that the tests use.
+interface SubscribeOptions { immediate?: boolean }
+interface EngineContext {
+  getSignal(name: string): unknown;
+  setSignal(name: string, value: unknown): void;
+  setSignals(values: Record<string, unknown>): void;
+  setSignalsJSON(encoded: unknown, changedOnly: boolean): void;
+  subscribeSignal(name: string, handler: (value: unknown, name: string) => void, options?: SubscribeOptions): () => void;
+  subscribeSignalJSON(name: string, handler: (text: string, name: string) => void, options?: SubscribeOptions): () => void;
+}
+interface RuntimeState { calls: { encoded: string; changedOnly: boolean }[]; values: Map<string, string>; failure: string }
+interface SetInputBatch { (encoded: string, changedOnly: boolean): string | null; exports?: object }
+
 // runtime builds the stand-in. A page that has no batch method on its notify
 // function gets the changes one by one, as the Go runtime does.
-function runtime(window, { announce = true } = {}) {
-  const state = { calls: [], values: new Map(), failure: "" };
-  const fn = (encoded, changedOnly) => {
+function runtime(window: Context, { announce = true } = {}) {
+  const state: RuntimeState = { calls: [], values: new Map(), failure: "" };
+  const fn = (encoded: string, changedOnly: boolean) => {
     state.calls.push({ encoded, changedOnly });
     if (state.failure) return state.failure;
     let batch;
-    try { batch = realParse(encoded); } catch (error) { return "decode shared signal batch: " + error.message; }
+    try { batch = realParse(encoded); } catch (error) { return "decode shared signal batch: " + (error as Error).message; }
     if (batch === null || typeof batch !== "object" || Array.isArray(batch)) return "decode shared signal batch: expected JSON object";
     const changes = [];
     for (const [name, value] of Object.entries(batch)) {
@@ -44,31 +58,31 @@ function runtime(window, { announce = true } = {}) {
   };
   if (announce) fn.batchDelivery = true;
   window.__gosx_set_input_batch = fn;
-  window.__gosx_get_shared_signal = name => state.values.has(name) ? state.values.get(name) : "null";
+  window.__gosx_get_shared_signal = (name: string) => state.values.has(name) ? state.values.get(name) : "null";
   return state;
 }
 
 // page loads the bootstrap pieces into a fresh sandbox and returns an engine context.
-function page(options = {}) {
-  const sandbox = { console: { error() {}, warn() {}, log() {} }, document: {}, parses: 0 };
+function page(options: { codecs?: boolean; announce?: boolean } = {}) {
+  const sandbox: Context = { console: { error() {}, warn() {}, log() {} }, document: {}, parses: 0 };
   if (options.codecs) { sandbox.TextEncoder = TextEncoder; sandbox.TextDecoder = TextDecoder; }
   sandbox.window = sandbox;
-  sandbox.JSON = { parse(...args) { sandbox.parses++; return realParse(...args); }, stringify: realStringify };
+  sandbox.JSON = { parse(...args: Parameters<typeof realParse>) { sandbox.parses++; return realParse(...args); }, stringify: realStringify };
   sandbox.pendingEngineOwned = () => true;
   sandbox.goWASMEnginePageGeneration = 1;
   vm.createContext(sandbox);
   vm.runInContext(`${hostFragmentScope}
 const GOSX_VERSION = "test";\n${storeSource}\n${contextSource}`, sandbox);
   const state = runtime(sandbox, options);
-  const ctx = sandbox.createEngineContext({ id: "view" }, {}, {}, { required: [] }, { generation: 1, closed: false });
-  return { window: sandbox, ctx, state, parses: () => sandbox.parses, store: () => sandbox.__gosx.sharedSignals };
+  const ctx: EngineContext = sandbox.createEngineContext({ id: "view" }, {}, {}, { required: [] }, { generation: 1, closed: false });
+  return { window: sandbox, ctx, state, parses: (): number => sandbox.parses, store: (): { values: Map<string, unknown> } => sandbox.__gosx.sharedSignals };
 }
 
-const batch = (a, b, c) => realStringify({ "$a": a, "$b": b, "$c": c });
+const batch = (a: unknown, b: unknown, c: unknown) => realStringify({ "$a": a, "$b": b, "$c": c });
 
 test("a batch costs the page no JSON.parse while only raw subscribers read it", () => {
   const { ctx, state, parses } = page();
-  const raw = {};
+  const raw: Record<string, string> = {};
   for (const name of ["$a", "$b", "$c"]) ctx.subscribeSignalJSON(name, (text, signalName) => { raw[signalName] = text; }, { immediate: false });
   const encoded = batch({ x: 1 }, [1, 2, 3], "s");
   ctx.setSignalsJSON(encoded, false);
@@ -94,7 +108,7 @@ test("a signal is decoded once, when something first reads it", () => {
 
 test("a value subscriber gets the decoded value, shared with later reads and with other subscribers", () => {
   const { ctx, parses } = page();
-  const got = [];
+  const got: [string, unknown][] = [];
   ctx.subscribeSignal("$a", (value, name) => got.push([name, value]), { immediate: false });
   ctx.subscribeSignal("$a", value => got.push(["again", value]), { immediate: false });
   let raw;
@@ -110,7 +124,7 @@ test("a value subscriber gets the decoded value, shared with later reads and wit
 test("every signal of a batch can be read before any subscriber runs", () => {
   const { ctx } = page();
   ctx.setSignalsJSON(batch(1, 1, 1), false);
-  const seen = [];
+  const seen: unknown[] = [];
   ctx.subscribeSignal("$a", () => seen.push([ctx.getSignal("$b"), ctx.getSignal("$c")]), { immediate: false });
   ctx.subscribeSignalJSON("$c", () => seen.push(ctx.getSignal("$a")), { immediate: false });
   ctx.setSignalsJSON(batch(2, 3, 4), false);
@@ -119,7 +133,7 @@ test("every signal of a batch can be read before any subscriber runs", () => {
 
 test("a changed-only batch tells the runtime and notifies nothing for what did not change", () => {
   const { ctx, state, parses } = page();
-  const notified = [];
+  const notified: string[] = [];
   for (const name of ["$a", "$b", "$c"]) ctx.subscribeSignalJSON(name, (text, signalName) => notified.push(signalName), { immediate: false });
   ctx.setSignalsJSON(batch(1, 2, 3), true);
   notified.length = 0;
@@ -177,7 +191,7 @@ test("a blank name is refused before the runtime sees the batch", () => {
 
 test("setSignals sends the runtime the encoded object and decodes nothing", () => {
   const { ctx, state, parses } = page();
-  const seen = [];
+  const seen: string[] = [];
   ctx.subscribeSignalJSON("$a", text => seen.push(text), { immediate: false });
   ctx.setSignals({ "$a": { x: [1, 2] } });
   assert.equal(state.calls[0].encoded, '{"$a":{"x":[1,2]}}');
@@ -188,7 +202,7 @@ test("setSignals sends the runtime the encoded object and decodes nothing", () =
 
 test("a page whose runtime does not announce batch delivery decodes the batch before it sends it", () => {
   const { ctx, state, parses } = page({ announce: false });
-  const seen = [];
+  const seen: unknown[] = [];
   ctx.subscribeSignal("$b", value => seen.push(value), { immediate: false });
   ctx.setSignalsJSON(batch(1, [5], 3), false);
   assert.deepEqual(seen, [[5]]);
@@ -200,7 +214,7 @@ test("a page whose runtime does not announce batch delivery decodes the batch be
 test("a notify function without a batch method gets the changes one at a time", () => {
   const { window, ctx, state, parses } = page();
   delete window.__gosx_notify_shared_signal.batch;
-  const seen = [];
+  const seen: unknown[] = [];
   ctx.subscribeSignal("$a", value => seen.push(value), { immediate: false });
   ctx.setSignalsJSON(batch(1, 2, 3), false);
   assert.deepEqual(seen, [1]);
@@ -211,7 +225,7 @@ test("a notify function without a batch method gets the changes one at a time", 
 
 test("the batch method delivers names and texts in pairs and skips blank names", () => {
   const { window, ctx, store } = page();
-  const raw = [];
+  const raw: string[][] = [];
   ctx.subscribeSignalJSON("$a", (text, name) => raw.push([name, text]), { immediate: false });
   window.__gosx_notify_shared_signal.batch("$a", "1", "  ", "2", " $b ", "3", "$a", "4", "$dangling");
   assert.deepEqual(raw, [["$a", "1"], ["$a", "4"]]);
@@ -222,9 +236,9 @@ test("the batch method delivers names and texts in pairs and skips blank names",
 
 test("a subscriber that throws does not stop the others", () => {
   const { window, ctx } = page();
-  const errors = [];
-  window.console.error = (...args) => errors.push(args[0]);
-  const seen = [];
+  const errors: unknown[] = [];
+  window.console.error = (...args: unknown[]) => errors.push(args[0]);
+  const seen: string[] = [];
   ctx.subscribeSignal("$a", () => { throw new Error("boom"); }, { immediate: false });
   ctx.subscribeSignalJSON("$a", text => seen.push(text), { immediate: false });
   ctx.subscribeSignalJSON("$b", text => seen.push(text), { immediate: false });
@@ -235,8 +249,8 @@ test("a subscriber that throws does not stop the others", () => {
 
 test("one notification at a time still decodes at once and notifies as before", () => {
   const { window, parses } = page();
-  const calls = [];
-  window.__gosx_subscribe_shared_signal("$x", (...args) => calls.push(args), { immediate: false });
+  const calls: unknown[][] = [];
+  window.__gosx_subscribe_shared_signal("$x", (...args: unknown[]) => calls.push(args), { immediate: false });
   window.__gosx_notify_shared_signal("$x", '{"n":1}');
   assert.equal(parses(), 1);
   assert.deepEqual(calls, [[{ n: 1 }, "$x", '{"n":1}']]);
@@ -262,7 +276,7 @@ test("the store answers every Map method as if its values were already decoded",
   assert.deepEqual([...values.keys()], ["$a", "$b", "$c"]);
   assert.deepEqual([...values.values()], [1, { k: 2 }, [3]]);
   assert.deepEqual([...values].map(([name]) => name), ["$a", "$b", "$c"]);
-  const each = [];
+  const each: [string, boolean][] = [];
   values.forEach((value, name, map) => { each.push([name, map === values]); });
   assert.deepEqual(each, [["$a", true], ["$b", true], ["$c", true]]);
   assert.equal(parses(), 3);
@@ -288,7 +302,7 @@ test("the store answers every Map method as if its values were already decoded",
 test("a store that is a plain Map still works, decoding when it is told of a change", () => {
   const { window, ctx, parses } = page();
   window.__gosx.sharedSignals = vm.runInContext("({ values: new Map(), subscribers: new Map(), nextID: 0 })", window);
-  const seen = [];
+  const seen: unknown[] = [];
   ctx.subscribeSignal("$a", value => seen.push(value), { immediate: false });
   window.__gosx_notify_shared_signal.batch("$a", '{"n":1}', "$b", "2");
   assert.deepEqual(seen, [{ n: 1 }]);
@@ -306,8 +320,8 @@ test("a value the runtime has but the page never heard of is read from the runti
 
 // A page whose runtime tells it about a write at once, as the Go runtime does:
 // __gosx_set_shared_signal stores the value and calls back into the page before it returns.
-function writesReachThePageAtOnce({ window, state }) {
-  window.__gosx_set_shared_signal = (name, text) => {
+function writesReachThePageAtOnce({ window, state }: ReturnType<typeof page>) {
+  window.__gosx_set_shared_signal = (name: string, text: string) => {
     state.values.set(name, text);
     window.__gosx_notify_shared_signal(name, text);
     return "";
@@ -318,7 +332,7 @@ test("a subscriber that writes a later signal of the batch leaves every subscrib
   const p = page();
   const { ctx, state } = p;
   writesReachThePageAtOnce(p);
-  const heard = { "$a": [], "$b": [] };
+  const heard: Record<string, string[]> = { "$a": [], "$b": [] };
   for (const name of ["$a", "$b"]) ctx.subscribeSignalJSON(name, text => heard[name].push(text), { immediate: false });
   ctx.subscribeSignal("$a", () => ctx.setSignal("$b", "fromA"), { immediate: false });
   ctx.setSignalsJSON('{"$a":1,"$b":"batch"}', false);
@@ -332,7 +346,7 @@ test("a value subscriber is not woken a second time for a change that a later wr
   const p = page();
   const { ctx } = p;
   writesReachThePageAtOnce(p);
-  const seen = [];
+  const seen: unknown[] = [];
   ctx.subscribeSignal("$a", () => ctx.setSignal("$b", "fromA"), { immediate: false });
   ctx.subscribeSignal("$b", value => seen.push(value), { immediate: false });
   ctx.setSignalsJSON('{"$a":1,"$b":"batch"}', false);
@@ -342,7 +356,7 @@ test("a value subscriber is not woken a second time for a change that a later wr
 test("a batch sent from a subscriber supersedes the older batch that woke it", () => {
   const p = page();
   const { ctx } = p;
-  const heard = [];
+  const heard: string[] = [];
   ctx.subscribeSignalJSON("$b", text => heard.push(text), { immediate: false });
   let sent = false;
   ctx.subscribeSignal("$a", () => {
@@ -359,7 +373,7 @@ test("a write to a signal outside the batch does not hold back the batch", () =>
   const p = page();
   const { ctx } = p;
   writesReachThePageAtOnce(p);
-  const heard = [];
+  const heard: string[] = [];
   ctx.subscribeSignalJSON("$b", text => heard.push(text), { immediate: false });
   ctx.subscribeSignalJSON("$reply", text => heard.push("reply " + text), { immediate: false });
   ctx.subscribeSignal("$a", () => ctx.setSignal("$reply", "seen"), { immediate: false });
@@ -369,7 +383,7 @@ test("a write to a signal outside the batch does not hold back the batch", () =>
 
 test("a write that is replaced by the batch's own later duplicate still announces both", () => {
   const { window, ctx } = page();
-  const raw = [];
+  const raw: string[] = [];
   ctx.subscribeSignalJSON("$a", text => raw.push(text), { immediate: false });
   window.__gosx_notify_shared_signal.batch("$a", "1", "$a", "2");
   assert.deepEqual(raw, ["1", "2"], "two changes of one batch are not superseded by each other");
@@ -380,7 +394,7 @@ test("a store that is a plain Map also drops a change that a later write replace
   const { window, ctx, state } = p;
   writesReachThePageAtOnce(p);
   window.__gosx.sharedSignals = vm.runInContext("({ values: new Map(), subscribers: new Map(), nextID: 0 })", window);
-  const heard = [];
+  const heard: string[] = [];
   ctx.subscribeSignalJSON("$b", text => heard.push(text), { immediate: false });
   ctx.subscribeSignal("$a", () => ctx.setSignal("$b", "fromA"), { immediate: false });
   ctx.setSignalsJSON('{"$a":1,"$b":"batch"}', false);
@@ -390,7 +404,7 @@ test("a store that is a plain Map also drops a change that a later write replace
 
 test("deleting a staged signal while its batch is delivered drops the change", () => {
   const { window, ctx, store } = page();
-  const heard = [];
+  const heard: string[] = [];
   ctx.subscribeSignalJSON("$b", text => heard.push(text), { immediate: false });
   ctx.subscribeSignal("$a", () => store().values.delete("$b"), { immediate: false });
   window.__gosx_notify_shared_signal.batch("$a", "1", "$b", "2");
@@ -419,16 +433,16 @@ function directEntry({ grow = false, exportsOverride = {} } = {}) {
   const memory = new WebAssembly.Memory({ initial: 1, maximum: 64 });
   const staging = 4096;
   const failureAt = 60000;
-  const direct = { reserved: [], applied: [], failure: "" };
-  const fn = window.__gosx_set_input_batch;
+  const direct: { reserved: number[]; applied: { text: string; length: number; changedOnly: number }[]; failure: "" | { length: number } } = { reserved: [], applied: [], failure: "" };
+  const fn: SetInputBatch = window.__gosx_set_input_batch;
   const exports = {
     memory,
-    gosx_batch_reserve(room) {
+    gosx_batch_reserve(room: number) {
       direct.reserved.push(room);
       if (grow) memory.grow(1); // the old buffer is detached; a view made before this call is dead
       return staging;
     },
-    gosx_batch_apply(length, changedOnly) {
+    gosx_batch_apply(length: number, changedOnly: number) {
       const text = new TextDecoder().decode(new Uint8Array(memory.buffer, staging, length));
       direct.applied.push({ text, length, changedOnly });
       // Past this point the runtime behaves as it does behind the function.
@@ -451,7 +465,7 @@ function directEntry({ grow = false, exportsOverride = {} } = {}) {
 
 test("a batch goes through the runtime's exports and the page reads the text as UTF-8", () => {
   const { ctx, state, direct, parses } = directEntry();
-  const raw = [];
+  const raw: string[] = [];
   ctx.subscribeSignalJSON("$t", text => raw.push(text), { immediate: false });
   const text = '{"$t":"h\u00e9llo \u2603 \ud834\udd1e","$n":1}';
   ctx.setSignalsJSON(text, false);
@@ -479,7 +493,7 @@ test("a batch the runtime refuses through its exports throws the message the fun
   const { ctx, state, direct } = directEntry();
   ctx.setSignalsJSON(batch(1, 2, 3), false);
   state.failure = "shared signal name required";
-  assert.throws(() => ctx.setSignalsJSON(batch(7, 8, 9), false), (error) => error.name === "Error" && error.message === "error: shared signal name required");
+  assert.throws(() => ctx.setSignalsJSON(batch(7, 8, 9), false), (error: Error) => error.name === "Error" && error.message === "error: shared signal name required");
   assert.equal(ctx.getSignal("$a"), 1);
   state.failure = "";
   assert.throws(() => ctx.setSignalsJSON('{"$a":', false), /^Error: error: decode shared signal batch/);

@@ -7,7 +7,7 @@
 // factory lives in ./runtime-test-harness.ts.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const path = require("node:path");
 
 const {
@@ -24,6 +24,12 @@ const {
   VIDEO_PRIMITIVES_FAKE_HLS_SCRIPT,
   readBootstrapSrc,
 } = require("./runtime-test-harness.ts");
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type FakeSocket = import("./runtime-test-harness.ts").FakeSocket;
+type RuntimeTestEnv = import("./runtime-test-harness.ts").RuntimeTestEnv;
+
+// The socket of a synced video.
+interface SyncSocket extends FakeSocket { sent: ArrayBuffer[]; closeCalls: number; send(payload: ArrayBuffer): void }
 
 test("bootstrap mounts builtin video engines and bridges shared signals", async () => {
   const mount = new FakeElement("div", null);
@@ -31,7 +37,7 @@ test("bootstrap mounts builtin video engines and bridges shared signals", async 
   mount.width = 640;
   mount.height = 360;
 
-  let env;
+  let env: RuntimeTestEnv;
   env = createContext({
     elements: [mount],
     fetchRoutes: {
@@ -69,7 +75,7 @@ test("bootstrap mounts builtin video engines and bridges shared signals", async 
   assert.equal(env.context.__gosx.ready, true);
   assert.equal(env.context.__gosx.engines.size, 1);
 
-  const video = mount.firstChild;
+  const video = mount.firstChild as FakeElement;
   assert.ok(video);
   assert.equal(video.tagName, "VIDEO");
   assert.equal(video.volume, 0.5);
@@ -123,7 +129,7 @@ test("bootstrap mounts builtin video engines and bridges shared signals", async 
 
   mount.width = 800;
   mount.height = 450;
-  env.resizeObservers.at(-1).trigger([mount]);
+  env.resizeObservers.at(-1)!.trigger([mount]);
   await flushAsyncWork();
   assert.deepEqual(sharedSignalValue(env, "$video.viewport"), [800, 450]);
   assert.ok(rectCalls >= 1);
@@ -141,19 +147,29 @@ test("bootstrap mounts builtin video engines and bridges shared signals", async 
 test("bootstrap registers audio manifests and plays clips", async () => {
   const mount = new FakeElement("div", null);
   mount.id = "audio-root";
-  const audioGraph = { sources: [], gains: [], stereoPanners: [], panners: [], starts: 0 };
+  const audioGraph: Record<"sources" | "gains" | "stereoPanners" | "panners", FakeAudioNode[]> & { starts: number } = { sources: [], gains: [], stereoPanners: [], panners: [], starts: 0 };
+  interface FakeAudioParam { value: number }
   class FakeAudioNode {
-    constructor(kind) {
+    declare kind: string; declare connections: FakeAudioNode[];
+    // Each kind has its own.
+    declare playbackRate?: FakeAudioParam; declare start?: () => void; declare stop?: () => void;
+    declare gain?: FakeAudioParam; declare pan?: FakeAudioParam;
+    declare positionX?: FakeAudioParam; declare positionY?: FakeAudioParam; declare positionZ?: FakeAudioParam;
+    declare refDistance?: number; declare maxDistance?: number; declare rolloffFactor?: number;
+
+    constructor(kind: string) {
       this.kind = kind;
       this.connections = [];
     }
 
-    connect(target) {
+    connect(target: FakeAudioNode) {
       this.connections.push(target);
       return target;
     }
   }
   class FakeAudioContext {
+    declare destination: FakeAudioNode;
+
     constructor() {
       this.destination = new FakeAudioNode("destination");
     }
@@ -192,7 +208,7 @@ test("bootstrap registers audio manifests and plays clips", async () => {
       return panner;
     }
 
-    async decodeAudioData(data) {
+    async decodeAudioData(data: ArrayBuffer) {
       return { byteLength: data.byteLength };
     }
   }
@@ -237,8 +253,8 @@ test("bootstrap registers audio manifests and plays clips", async () => {
   assert.equal(snapshot.clips.length, 1);
   assert.equal(snapshot.clips[0].id, "hit");
   assert.equal(snapshot.clips[0].bus, "sfx");
-  assert.ok(snapshot.buses.some((bus) => bus.id === "master" && bus.volume === 0.5));
-  assert.ok(snapshot.buses.some((bus) => bus.id === "sfx" && bus.volume === 0.8));
+  assert.ok(snapshot.buses.some((bus: { id: string; volume: number }) => bus.id === "master" && bus.volume === 0.5));
+  assert.ok(snapshot.buses.some((bus: { id: string; volume: number }) => bus.id === "sfx" && bus.volume === 0.8));
 
   const handle = await audio.play("hit", {
     handle: "hit-1",
@@ -254,15 +270,15 @@ test("bootstrap registers audio manifests and plays clips", async () => {
   // volumes (sfx 0.8, master 0.5) live on the shared mixer's bus nodes, so a
   // later bus change reaches a clip that is already playing.
   const clipGain = audioGraph.gains[audioGraph.gains.length - 1];
-  assert.ok(Math.abs(clipGain.gain.value - 0.375) < 0.000001);
-  const busGains = audioGraph.gains.filter((gain) => gain !== clipGain).map((gain) => gain.gain.value);
+  assert.ok(Math.abs(clipGain.gain!.value - 0.375) < 0.000001);
+  const busGains = audioGraph.gains.filter((gain) => gain !== clipGain).map((gain) => gain.gain!.value);
   assert.ok(busGains.includes(0.8) && busGains.includes(0.5), "bus gains = " + busGains);
   assert.ok(audioGraph.panners[0].connections.some((node) => node.gain && node.gain.value === 0.8), "the panner feeds the sfx bus");
   assert.equal(audioGraph.stereoPanners.length, 0);
   assert.equal(audioGraph.panners.length, 1);
-  assert.equal(audioGraph.panners[0].positionX.value, 2);
-  assert.equal(audioGraph.panners[0].positionY.value, 1.5);
-  assert.equal(audioGraph.panners[0].positionZ.value, -4);
+  assert.equal(audioGraph.panners[0].positionX!.value, 2);
+  assert.equal(audioGraph.panners[0].positionY!.value, 1.5);
+  assert.equal(audioGraph.panners[0].positionZ!.value, -4);
   assert.equal(audioGraph.panners[0].refDistance, 2);
   assert.equal(audioGraph.panners[0].maxDistance, 64);
   assert.equal(audioGraph.panners[0].rolloffFactor, 0.75);
@@ -315,7 +331,7 @@ test("bootstrap mounts only the first video engine on a page", async () => {
   assert.equal(secondMount.firstChild, null);
   assert.ok(env.consoleLogs.error.some((entry) => entry.includes("only one video engine is supported per page")));
   const issues = env.context.__gosx.listIssues();
-  assert.equal(issues.some((issue) => issue.scope === "engine" && issue.source === "gosx-engine-1"), true);
+  assert.equal(issues.some((issue: { scope: string; source: string }) => issue.scope === "engine" && issue.source === "gosx-engine-1"), true);
 });
 
 test("bootstrap upgrades server-rendered video fallbacks in place and loads explicit subtitle track URLs", async () => {
@@ -385,7 +401,7 @@ test("bootstrap upgrades server-rendered video fallbacks in place and loads expl
   await flushAsyncWork();
   await flushAsyncWork();
 
-  const video = mount.firstChild;
+  const video = mount.firstChild as FakeElement;
   assert.equal(video, fallback);
   assert.equal(video.tagName, "VIDEO");
   assert.equal(video.getAttribute("data-gosx-video"), "true");
@@ -418,7 +434,7 @@ test("bootstrap video engines retry warming subtitle tracks with Retry-After", a
   mount.id = "video-subtitle-root";
 
   let subtitleFetches = 0;
-  let env;
+  let env: RuntimeTestEnv;
   env = createContext({
     elements: [mount],
     fetchRoutes: {
@@ -475,10 +491,10 @@ test("bootstrap video engines retry warming subtitle tracks with Retry-After", a
   assert.equal(subtitleFetches, 2);
   assert.equal(sharedSignalValue(env, "$video.subtitleStatus"), "ready");
 
-  const video = mount.firstChild;
+  const video = mount.firstChild as FakeElement;
   const overlay = mount.children.find((child) => child.getAttribute("data-gosx-video-subtitles") === "true");
   assert.ok(overlay, "expected managed subtitle overlay");
-  const nativeTrack = video.children.find((child) => child.tagName === "TRACK" && child.getAttribute("src") === "/subs/en.vtt");
+  const nativeTrack: (FakeElement & { mode?: TextTrackMode }) | undefined = video.children.find((child) => child.tagName === "TRACK" && child.getAttribute("src") === "/subs/en.vtt");
   assert.ok(nativeTrack, "expected native subtitle mirror");
   assert.equal(nativeTrack.getAttribute("src"), "/subs/en.vtt");
   assert.equal(nativeTrack.mode, "hidden");
@@ -504,7 +520,7 @@ test("bootstrap video engines render bitmap WebVTT cues as positioned images", a
   const mount = new FakeElement("div", null);
   mount.id = "video-bitmap-subtitle-root";
 
-  let env;
+  let env: RuntimeTestEnv;
   env = createContext({
     elements: [mount],
     fetchRoutes: {
@@ -544,7 +560,7 @@ test("bootstrap video engines render bitmap WebVTT cues as positioned images", a
   await flushAsyncWork();
   await flushAsyncWork();
 
-  const video = mount.firstChild;
+  const video = mount.firstChild as FakeElement;
   const overlay = mount.children.find((child) => child.getAttribute("data-gosx-video-subtitles") === "true");
   assert.ok(overlay, "expected managed subtitle overlay");
   assert.equal(sharedSignalValue(env, "$video.subtitleStatus"), "ready");
@@ -583,9 +599,9 @@ test("bootstrap video engines render bitmap WebVTT cues as positioned images", a
 test("bootstrap video follow sync nudges both ahead and behind without repeated play calls", async () => {
   const mount = new FakeElement("div", null);
   mount.id = "video-sync-root";
-  let socket = null;
+  let socket: SyncSocket = null!; // set by createWebSocket
 
-  let env;
+  let env: RuntimeTestEnv;
   env = createContext({
     elements: [mount],
     fetchRoutes: {
@@ -638,18 +654,18 @@ test("bootstrap video follow sync nudges both ahead and behind without repeated 
   await flushAsyncWork();
 
   assert.ok(socket);
-  const video = mount.firstChild;
+  const video = mount.firstChild as FakeElement;
   video.paused = false;
   video.ended = false;
 
-  socket.onmessage({ data: JSON.stringify({ type: "sync", position: 10, playing: true, rate: 1, sentAtMS: 0 }) });
+  socket.onmessage!({ data: JSON.stringify({ type: "sync", position: 10, playing: true, rate: 1, sentAtMS: 0 }) });
   video.currentTime = 12;
-  socket.onmessage({ data: JSON.stringify({ type: "sync", position: 10, playing: true, rate: 1, sentAtMS: 0 }) });
+  socket.onmessage!({ data: JSON.stringify({ type: "sync", position: 10, playing: true, rate: 1, sentAtMS: 0 }) });
   assert.equal(video.playbackRate, 0.92);
   assert.equal(video.playCalls.length, 0);
 
   video.currentTime = 8;
-  socket.onmessage({ data: JSON.stringify({ type: "sync", position: 10, playing: true, rate: 1, sentAtMS: 0 }) });
+  socket.onmessage!({ data: JSON.stringify({ type: "sync", position: 10, playing: true, rate: 1, sentAtMS: 0 }) });
   assert.equal(video.playbackRate, 1.08);
   assert.equal(video.playCalls.length, 0);
 });
@@ -659,8 +675,8 @@ test("bootstrap video follow sync nudges both ahead and behind without repeated 
 test("bootstrap video follow sync consumes binary heartbeats and answers pings", async () => {
   const mount = new FakeElement("div", null);
   mount.id = "video-binary-sync-root";
-  let socket = null;
-  let env;
+  let socket: SyncSocket = null!; // set by createWebSocket
+  let env: RuntimeTestEnv;
 
   env = createContext({
     elements: [mount],
@@ -716,16 +732,16 @@ test("bootstrap video follow sync consumes binary heartbeats and answers pings",
   assert.ok(socket);
   assert.equal(socket.binaryType, "arraybuffer");
 
-  const video = mount.firstChild;
+  const video = mount.firstChild as FakeElement;
   video.paused = false;
   video.ended = false;
   video.currentTime = 22;
-  socket.onmessage({ data: theatreSyncHeartbeat({ position: 20, playing: true, viewerCount: 7 }) });
+  socket.onmessage!({ data: theatreSyncHeartbeat({ position: 20, playing: true, viewerCount: 7 }) });
   assert.equal(video.playbackRate, 0.92);
   assert.equal(sharedSignalValue(env, "$video.viewerCount"), 7);
 
   const ping = theatrePing(1706000000000);
-  socket.onmessage({ data: ping });
+  socket.onmessage!({ data: ping });
   assert.equal(socket.sent.length, 1);
   const pong = new Uint8Array(socket.sent[0]);
   assert.equal(pong[0], 0x04);
@@ -736,7 +752,7 @@ test("video sync binary decode parses a 0x04 pong frame into an echoedTimestamp"
   // Extract the module-private decode helpers from the unminified source so we
   // can exercise the new 0x04 case directly without a full DOM/brain mount.
   const videoSource = readBootstrapSrc("video-player.ts");
-  function extractFn(name) {
+  function extractFn(name: string) {
     const marker = "function " + name + "(";
     const start = videoSource.indexOf(marker);
     assert.notEqual(start, -1, "missing source function " + name);
@@ -788,9 +804,9 @@ test("video sync binary decode parses a 0x04 pong frame into an echoedTimestamp"
 test("bootstrap video follow sync honors prepare countdown before server play", async () => {
   const mount = new FakeElement("div", null);
   mount.id = "video-countdown-root";
-  let socket = null;
+  let socket: SyncSocket = null!; // set by createWebSocket
 
-  let env;
+  let env: RuntimeTestEnv;
   env = createContext({
     elements: [mount],
     fetchRoutes: {
@@ -843,18 +859,18 @@ test("bootstrap video follow sync honors prepare countdown before server play", 
   await flushAsyncWork();
 
   assert.ok(socket);
-  const video = mount.firstChild;
+  const video = mount.firstChild as FakeElement;
   const overlay = mount.children.find((child) => child.getAttribute("data-gosx-video-sync-overlay") === "true");
   assert.ok(overlay);
 
-  socket.onmessage({ data: JSON.stringify({ type: "sync_prepare", position: 14, start_at: Date.now() + 3000, countdown_ms: 3000 }) });
+  socket.onmessage!({ data: JSON.stringify({ type: "sync_prepare", position: 14, start_at: Date.now() + 3000, countdown_ms: 3000 }) });
   assert.equal(video.currentTime, 14);
   assert.equal(video.paused, true);
   assert.equal(overlay.hasAttribute("hidden"), false);
   assert.match(overlay.textContent, /Starting in/);
   assert.equal(sharedSignalValue(env, "$video.syncPhase"), "countdown");
 
-  socket.onmessage({ data: JSON.stringify({ type: "sync_play", position: 14, rate: 1, sentAtMS: 0 }) });
+  socket.onmessage!({ data: JSON.stringify({ type: "sync_play", position: 14, rate: 1, sentAtMS: 0 }) });
   assert.equal(video.playCalls.length, 1);
   assert.equal(video.paused, false);
   assert.equal(overlay.hasAttribute("hidden"), true);
@@ -863,9 +879,9 @@ test("bootstrap video follow sync honors prepare countdown before server play", 
 test("bootstrap video follow sync falls back to muted autoplay", async () => {
   const mount = new FakeElement("div", null);
   mount.id = "video-muted-autoplay-root";
-  let socket = null;
+  let socket: SyncSocket = null!; // set by createWebSocket
 
-  let env;
+  let env: RuntimeTestEnv;
   env = createContext({
     elements: [mount],
     fetchRoutes: {
@@ -918,7 +934,7 @@ test("bootstrap video follow sync falls back to muted autoplay", async () => {
   await flushAsyncWork();
 
   assert.ok(socket);
-  const video = mount.firstChild;
+  const video = mount.firstChild as FakeElement;
   let firstPlay = true;
   video.play = function() {
     this.playCalls.push([]);
@@ -931,7 +947,7 @@ test("bootstrap video follow sync falls back to muted autoplay", async () => {
     return Promise.resolve();
   };
 
-  socket.onmessage({ data: JSON.stringify({ type: "sync_play", position: 14, rate: 1, sentAtMS: 0 }) });
+  socket.onmessage!({ data: JSON.stringify({ type: "sync_play", position: 14, rate: 1, sentAtMS: 0 }) });
   await flushAsyncWork();
   await flushAsyncWork();
 
@@ -946,9 +962,9 @@ test("bootstrap video follow sync falls back to muted autoplay", async () => {
 test("bootstrap video follow sync shows cache progress and blocks local play", async () => {
   const mount = new FakeElement("div", null);
   mount.id = "video-cache-wait-root";
-  let socket = null;
+  let socket: SyncSocket = null!; // set by createWebSocket
 
-  let env;
+  let env: RuntimeTestEnv;
   env = createContext({
     elements: [mount],
     fetchRoutes: {
@@ -1000,11 +1016,11 @@ test("bootstrap video follow sync shows cache progress and blocks local play", a
   await flushAsyncWork();
 
   assert.ok(socket);
-  const video = mount.firstChild;
+  const video = mount.firstChild as FakeElement;
   const overlay = mount.children.find((child) => child.getAttribute("data-gosx-video-sync-overlay") === "true");
   assert.ok(overlay);
 
-  socket.onmessage({
+  socket.onmessage!({
     data: JSON.stringify({
       type: "channel_status",
       state: {
@@ -1033,8 +1049,8 @@ test("bootstrap video follow sync treats bare cache waiting attributes as active
   fallback.setAttribute("data-gosx-video-cache-progress", "37");
   fallback.setAttribute("data-gosx-video-cache-segments", "55");
   mount.appendChild(fallback);
-  let socket = null;
-  let env;
+  let socket: SyncSocket = null!; // set by createWebSocket
+  let env: RuntimeTestEnv;
 
   env = createContext({
     elements: [mount],
@@ -1097,9 +1113,9 @@ test("bootstrap video follow sync treats bare cache waiting attributes as active
 test("bootstrap video subtitle warmup does not block sync connection", async () => {
   const mount = new FakeElement("div", null);
   mount.id = "video-subtitle-sync-root";
-  let socket = null;
+  let socket: SyncSocket = null!; // set by createWebSocket
   let subtitleFetches = 0;
-  let env;
+  let env: RuntimeTestEnv;
 
   env = createContext({
     elements: [mount],
@@ -1170,7 +1186,7 @@ test("bootstrap video engine owns hover interaction state", async () => {
   const mount = new FakeElement("div", null);
   mount.id = "video-hover-root";
 
-  let env;
+  let env: RuntimeTestEnv;
   env = createContext({
     elements: [mount],
     fetchRoutes: {
@@ -1202,7 +1218,7 @@ test("bootstrap video engine owns hover interaction state", async () => {
   await flushAsyncWork();
   await flushAsyncWork();
 
-  const video = mount.firstChild;
+  const video = mount.firstChild as FakeElement;
   assert.equal(mount.getAttribute("data-gosx-video-interaction"), "active");
   assert.equal(video.getAttribute("data-gosx-video-interaction"), "active");
 
@@ -1300,7 +1316,7 @@ window.Hls.Events = {};`,
   assert.ok(mounted);
   assert.equal(mounted.handle.video.tagName, "VIDEO");
   assert.equal(
-    mounted.handle.video.children.some((child) => child.tagName === "SOURCE" && String(child.getAttribute("src") || "").endsWith(".m3u8")),
+    mounted.handle.video.children.some((child: FakeElement) => child.tagName === "SOURCE" && String(child.getAttribute("src") || "").endsWith(".m3u8")),
     false,
   );
 });
@@ -1311,7 +1327,7 @@ test("bootstrap video engines recover fatal HLS network and media errors", async
   mount.width = 1280;
   mount.height = 720;
 
-  let env;
+  let env: RuntimeTestEnv;
   env = createContext({
     elements: [mount],
     fetchRoutes: {
@@ -1419,7 +1435,7 @@ test("bootstrap video engine exposes HLS audio tracks and applies audioTrack sel
   const mount = new FakeElement("div", null);
   mount.id = "video-audio-tracks-root";
 
-  let env;
+  let env: RuntimeTestEnv;
   env = createContext({
     elements: [mount],
     fetchRoutes: {
@@ -1499,7 +1515,7 @@ test("bootstrap video engine exposes HLS quality levels and switches via nextLev
   const mount = new FakeElement("div", null);
   mount.id = "video-quality-levels-root";
 
-  let env;
+  let env: RuntimeTestEnv;
   env = createContext({
     elements: [mount],
     fetchRoutes: {
@@ -1583,7 +1599,7 @@ test("bootstrap video engine reports seekable range, live state, and live edge l
   const mount = new FakeElement("div", null);
   mount.id = "video-seekable-root";
 
-  let env;
+  let env: RuntimeTestEnv;
   env = createContext({
     elements: [mount],
     onSetSharedSignal(name, payload) {
@@ -1610,7 +1626,7 @@ test("bootstrap video engine reports seekable range, live state, and live edge l
   await flushAsyncWork();
   await flushAsyncWork();
 
-  const video = mount.firstChild;
+  const video = mount.firstChild as FakeElement;
   assert.ok(video);
   video.seekable = {
     length: 1,
@@ -1637,7 +1653,7 @@ test("bootstrap video engine enters and exits picture-in-picture via command sig
   const mount = new FakeElement("div", null);
   mount.id = "video-pip-root";
 
-  let env;
+  let env: RuntimeTestEnv;
   env = createContext({
     elements: [mount],
     onSetSharedSignal(name, payload) {
@@ -1664,7 +1680,7 @@ test("bootstrap video engine enters and exits picture-in-picture via command sig
   await flushAsyncWork();
   await flushAsyncWork();
 
-  const video = mount.firstChild;
+  const video = mount.firstChild as FakeElement;
   assert.ok(video);
 
   env.context.__gosx_notify_shared_signal("$video.command", JSON.stringify("enter-pip"));
@@ -1718,7 +1734,7 @@ test("bootstrap video engine lockInput swallows click/keyboard transport interac
   await flushAsyncWork();
   await flushAsyncWork();
 
-  const video = mount.firstChild;
+  const video = mount.firstChild as FakeElement;
   assert.ok(video);
   assert.equal(video.hasAttribute("controls"), false);
   assert.equal(sharedSignalValue(env, "$video.inputLocked"), true);
@@ -1757,19 +1773,21 @@ test("bootstrap video engine lockInput swallows click/keyboard transport interac
 
 test("bootstrap video engine persists and restores playback preferences when persistPrefs is set", async () => {
   class FakeLocalStorage {
+    declare map: Map<string, string>;
+
     constructor() {
       this.map = new Map();
     }
 
-    getItem(key) {
+    getItem(key: string) {
       return this.map.has(key) ? this.map.get(key) : null;
     }
 
-    setItem(key, value) {
+    setItem(key: string, value: unknown) {
       this.map.set(key, String(value));
     }
 
-    removeItem(key) {
+    removeItem(key: string) {
       this.map.delete(key);
     }
   }
@@ -1778,7 +1796,7 @@ test("bootstrap video engine persists and restores playback preferences when per
   const mountA = new FakeElement("div", null);
   mountA.id = "video-persist-root-a";
 
-  let envA;
+  let envA: RuntimeTestEnv;
   envA = createContext({
     elements: [mountA],
     onSetSharedSignal(name, payload) {
@@ -1811,7 +1829,7 @@ test("bootstrap video engine persists and restores playback preferences when per
   envA.context.__gosx_notify_shared_signal("$video.mute", JSON.stringify(true));
   await flushAsyncWork();
 
-  const stored = JSON.parse(storage.getItem("gosx:video:gosx-engine-persist:prefs"));
+  const stored = JSON.parse(storage.getItem("gosx:video:gosx-engine-persist:prefs")!);
   assert.equal(stored.volume, 0.3);
   assert.equal(stored.mute, true);
 
@@ -1842,7 +1860,7 @@ test("bootstrap video engine persists and restores playback preferences when per
   await flushAsyncWork();
   await flushAsyncWork();
 
-  const videoB = mountB.firstChild;
+  const videoB = mountB.firstChild as FakeElement;
   assert.ok(videoB);
   assert.equal(videoB.volume, 0.3);
   assert.equal(sharedSignalValue(envB, "$video.muted"), true);

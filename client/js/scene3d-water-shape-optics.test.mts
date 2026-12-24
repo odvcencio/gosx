@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readSceneRendererBackendSrc } from "./scene3d-renderer-source-set.ts";
 
 const source = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
-function rendererFunction(name, globals = {}) {
+function rendererFunction(name: string, globals: object = {}) {
   const start = source.indexOf(`function ${name}(`);
   assert.ok(start >= 0, `missing renderer function ${name}`);
   let depth = 0;
@@ -16,9 +16,18 @@ function rendererFunction(name, globals = {}) {
   throw new Error(`unclosed renderer function ${name}`);
 }
 
-const sceneNumber = (value, fallback) => Number.isFinite(Number(value)) ? Number(value) : fallback;
-const waterSystemHasObjectTextureSubject = system => !!system?.waterObjectActive && system.waterObjectKind === 3;
+const sceneNumber = (value: unknown, fallback: number) => Number.isFinite(Number(value)) ? Number(value) : fallback;
+const waterSystemHasObjectTextureSubject = (system: { waterObjectActive: boolean; waterObjectKind: number } | null | undefined) => !!system?.waterObjectActive && system.waterObjectKind === 3;
 const sceneWaterObjectTextureTargetSlots = rendererFunction("sceneWaterObjectTextureTargetSlots", { sceneNumber });
+
+interface SelenaRenderContext { uniforms: { objectKind: number; poolWidth: number; baseColor: number[] } }
+// What the extracted functions see as globals: stubs, and the renderer's own functions.
+interface PackingGlobals {
+  [name: string]: unknown;
+  selenaState: { waterSystems: Map<string, object>; frame: object };
+  sceneSelenaUniformData?(material: object, owner: object, context: SelenaRenderContext | undefined, frame: object): Float32Array;
+  sceneWaterObjectTextureSelenaContext?(system: object, mode: number, backend: string): SelenaRenderContext;
+}
 
 function materialPackingHarness() {
   const system = {
@@ -49,7 +58,7 @@ function materialPackingHarness() {
       { name: "lightDir", type: "vec3", offset: 64, class: "context" },
     ] } },
   };
-  const g = { sceneNumber,
+  const g: PackingGlobals = { sceneNumber,
     selenaState: { waterSystems: new Map([[system.id, { system }]]), frame: {} },
     sceneWaterResolution: () => 256,
     sceneWaterObjectKind: () => 0, sceneWaterObjectSubtype: () => 0,
@@ -67,22 +76,22 @@ function materialPackingHarness() {
     "sceneWaterObjectTextureSelenaUniforms", "sceneWaterObjectTextureSelenaContext",
     "sceneWaterMainSelenaContext",
   ]) g[name] = rendererFunction(name, g);
-  let packed;
+  let packed: Float32Array;
   const create = rendererFunction("createSelenaBindGroup", {
     ...g,
-    sceneSelenaUniformData: (m, owner, renderContext, frame) => {
-      packed = g.sceneSelenaUniformData(m, owner, renderContext, frame);
+    sceneSelenaUniformData: (m: object, owner: object, renderContext: SelenaRenderContext | undefined, frame: object) => {
+      packed = g.sceneSelenaUniformData!(m, owner, renderContext, frame);
       return null; // Stop before GPU allocation; packing is the actual implementation.
     },
   });
   return {
     system, material,
-    context: mode => g.sceneWaterObjectTextureSelenaContext(system, mode, "test"),
-    pack: context => { create({}, g.selenaState, {}, material, {}, {}, context); return Array.from(packed); },
+    context: (mode: number) => g.sceneWaterObjectTextureSelenaContext!(system, mode, "test"),
+    pack: (context?: SelenaRenderContext) => { create({}, g.selenaState, {}, material, {}, {}, context); return Array.from(packed); },
   };
 }
 
-function assertLiveObjectUniforms(h, packed) {
+function assertLiveObjectUniforms(h: ReturnType<typeof materialPackingHarness>, packed: number[]) {
   const s = h.system;
   const expected = [s.waterPoolWidth, s.waterPoolHeight, s.waterPoolLength, s.waterObjectRadius,
     s.waterObjectCenter.x, s.waterObjectCenter.y, s.waterObjectCenter.z, s.waterObjectKind,
@@ -125,16 +134,25 @@ test("water RTT material packing supplies declared live object fields and preser
   }
 });
 
-function textureHarness(failedPasses = 0, targetPass) {
-  const system = {
+interface OpticsSystem {
+  entry: { activeObject: string };
+  waterObjectActive: boolean; waterObjectKind: number; waterObjectSubtype: number;
+  objectViewProjectionMatrix: Float32Array; objectReflectionViewProjectionMatrix: Float32Array;
+  // The renderer writes this. null makes it draw every view again.
+  waterObjectTextureSubject?: string | null;
+}
+interface PassStats { passes: number; drawCalls: number; selenaDrawCalls: number }
+
+function textureHarness(failedPasses = 0, targetPass?: () => PassStats) {
+  const system: OpticsSystem = {
     entry: { activeObject: "Rubber Duck" },
     waterObjectActive: true, waterObjectKind: 3, waterObjectSubtype: 2,
     objectViewProjectionMatrix: new Float32Array(16),
     objectReflectionViewProjectionMatrix: new Float32Array(16),
   };
-  const globals = {
+  const globals: Record<string, unknown> = {
     sceneNumber, waterSystemHasObjectTextureSubject, sceneWaterObjectTextureTargetSlots,
-    sceneWaterActiveObjectID: entry => entry.activeObject,
+    sceneWaterActiveObjectID: (entry: OpticsSystem["entry"]) => entry.activeObject,
     sceneWaterObjectKind: () => system.waterObjectKind,
     sceneWaterOpticsFlags: () => ({ object: true, reflection: true, refraction: true }),
     sceneWaterObjectMeshList: () => [{ id: system.entry.activeObject }],
@@ -202,20 +220,23 @@ test("water retries a pending mesh-target pass before exposing projected optics"
   assert.equal(h.enabled(), 1, "successful retry completes the required views");
 });
 
+interface TextureRecord { pending: boolean; loaded: boolean; failed?: boolean }
+interface PendingImage { width: number; height: number; onload(): void }
+
 test("water projected targets wait for deferred model texture decode and GPU upload", async () => {
-  let image, decode, upload, settled = 0, textureLoads = 0;
-  const decoded = new Promise(resolve => { decode = resolve; });
-  const uploaded = new Promise(resolve => { upload = resolve; });
+  let image!: PendingImage, decode!: (bitmap: object) => void, upload!: () => void, settled = 0, textureLoads = 0;
+  const decoded = new Promise<object>(resolve => { decode = resolve; });
+  const uploaded = new Promise<void>(resolve => { upload = resolve; });
   const texture = () => ({ createView: () => ({}), destroy() {} });
   const device = { createTexture: texture, queue: { writeTexture() {}, copyExternalImageToTexture() {} } };
-  const textureCache = new Map();
+  const textureCache: Map<string, TextureRecord> & { _gosxGeneration?: { onResourceReady(): void } } = new Map();
   textureCache._gosxGeneration = { onResourceReady() { settled++; } };
-  const g = {
+  const g: { [name: string]: unknown; wgpuLoadTexture?(...args: unknown[]): TextureRecord } = {
     sceneNumber, device, textureCache, gpuRes: { textureCache },
     GPUTextureUsage: { TEXTURE_BINDING: 0x4, COPY_DST: 0x2, RENDER_ATTACHMENT: 0x10 },
-    Image: class { constructor() { image = this; this.width = this.height = 512; } },
+    Image: class { declare width: number; declare height: number; declare onload: () => void; constructor() { image = this; this.width = this.height = 512; } },
     createImageBitmap: () => decoded,
-    sceneTextureChannelSource: (source: any) => source,
+    sceneTextureChannelSource: (source: object) => source,
     wgpuGenerateTextureMips: () => uploaded,
     wgpuCreateImageTexture: () => ({ texture: texture(), format: "rgba8unorm", levels: 10 }),
     wgpuKTX2API: () => null,
@@ -225,7 +246,7 @@ test("water projected targets wait for deferred model texture decode and GPU upl
     "sceneSelenaMaterialValue", "sceneSelenaParseResourceRef", "sceneSelenaResourceRef", "wgpuSceneSelenaTextureURL", "wgpuSceneSelenaTextureDescriptors"]) {
     g[name] = rendererFunction(name, g);
   }
-  const actualLoad = g.wgpuLoadTexture;
+  const actualLoad = g.wgpuLoadTexture!;
   g.wgpuLoadTexture = (...args) => { textureLoads++; return actualLoad(...args); };
   g.wgpuLoadCubeTexture = () => { throw new Error("this material has no cube upload"); };
   const material = { customUniforms: { modelTexture: "/duck-albedo.png", causticTexture: "gosx:water:pond-a:caustics" } };
@@ -236,8 +257,8 @@ test("water projected targets wait for deferred model texture decode and GPU upl
     scenePBRObjectRenderPass: () => "opaque",
     getSelenaPipeline: () => resource,
     WATER_OBJECT_TEXTURE_FORMAT: "rgba8unorm",
-    wgpuRequirePipeline: value => value,
-    sceneWaterObjectSelenaTexturesPending: (...args) => rendererFunction("sceneWaterObjectSelenaTexturesPending", g)(...args),
+    wgpuRequirePipeline: (value: object) => value,
+    sceneWaterObjectSelenaTexturesPending: (...args: unknown[]) => rendererFunction("sceneWaterObjectSelenaTexturesPending", g)(...args),
     createSelenaBindGroup: () => { actualLoad(device, "/duck-albedo.png", textureCache); return {}; },
     bindWaterObjectSelenaAttributes: () => true,
   });
@@ -318,9 +339,9 @@ test("water invalidates a compound shadow once when None is selected, even witho
 });
 
 test("water counts an encoded empty shadow clear as a successful cached pass", () => {
-  const encoded = [];
+  const encoded: { colorAttachments: { clearValue: GPUColorDict }[] }[] = [];
   const render = rendererFunction("renderWaterObjectShadowPass", { waterSystemHasObjectTextureSubject: () => false });
-  const result = render({ beginRenderPass: descriptor => {
+  const result = render({ beginRenderPass: (descriptor: typeof encoded[number]) => {
     encoded.push(descriptor);
     return { end() {} };
   } }, { objectShadowView: {} });

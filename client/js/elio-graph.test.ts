@@ -4,10 +4,43 @@
 const test = require("node:test"), assert = require("node:assert/strict");
 const { runnerContext, testGraph } = require("./elio-graph-test-support.ts");
 
-const api = () => runnerContext().window.__gosx_elio_graph;
-const decl = (name, source, extra) => Object.assign({ name, type: "f32", source }, extra);
-const frame = (time, dt = 1 / 60, camera = {}) => Object.assign({ time, dt, cameraX: 0, cameraY: 0, cameraZ: 0 }, camera);
-const evaluator = (params) => api().createParams(params);
+type ElioGraph = import("./elio-graph-test-support.ts").ElioGraph;
+// A graph as Elio emits it, without the members that have a default.
+interface SlimGraph { params?: ElioGraph["params"]; paramsFrom?: string; passes: Array<Partial<ElioGraph["passes"][number]>>; }
+type UniformValues = Record<string, number | string>;
+
+// The part of a parameter evaluator that the tests use. A buffer parameter holds an array, any other a number.
+interface ParamEvaluator<Values> {
+  current: Values;
+  changed: Record<string, boolean>;
+  set(name: string, value: number | boolean | number[]): void;
+  setNodes(ids: Record<string, string>): void;
+  evaluate(frame: object): void;
+  snapshot(): object;
+  derive(dt: number, since: object | null): Values;
+}
+interface UniformLayout { fields: Array<{ name: string; offset: number }>; }
+interface ExpandedPass {
+  name: string; when: string; from?: string; to?: string;
+  bindings: Array<{ resource: string; level?: number }>;
+  uniforms: Array<{ values: UniformValues }>;
+}
+// Graphs, parameters and modules are plain objects here, because many tests pass one that must be rejected.
+interface ElioGraphAPI {
+  createParams<Values = Record<string, number>>(params: object[]): ParamEvaluator<Values>;
+  holds(when: string, current: object, changed: Record<string, boolean>): boolean;
+  pack(layout: UniformLayout, values: UniformValues, params: Record<string, number>, where: string): ArrayBuffer;
+  kernelKey(name: string): string;
+  check(graph: object, module: object, backend: string): void;
+  expand(graph: object): ExpandedPass[];
+  normalize(graph: object, module: object): ElioGraph & { exportParams: string[]; paramsFrom?: string };
+  create(options: object): { failed: string | null; run(frame: object): boolean; export(name: string): object | null; dispose(): void };
+}
+
+const api = (): ElioGraphAPI => runnerContext().window.__gosx_elio_graph;
+const decl = (name: string, source: object, extra?: object) => Object.assign({ name, type: "f32", source }, extra);
+const frame = (time: number, dt = 1 / 60, camera = {}) => Object.assign({ time, dt, cameraX: 0, cameraY: 0, cameraZ: 0 }, camera);
+const evaluator = <Values = Record<string, number>>(params: object[]) => api().createParams<Values>(params);
 
 test("frame sources supply time, dt and the camera", () => {
   const p = evaluator([decl("t", { kind: "frame", name: "time" }), decl("dt", { kind: "frame", name: "dt" }), decl("cx", { kind: "frame", name: "cameraX" }),
@@ -30,7 +63,7 @@ test("value sources start at their value and change through setValue", () => {
 });
 
 test("expr sources evaluate in declaration order: add, sub, mul, div, mod, floor, min, max", () => {
-  const e = (name, op, ...args) => decl(name, { kind: "expr", op, args });
+  const e = (name: string, op: string, ...args: Array<string | number>) => decl(name, { kind: "expr", op, args });
   const p = evaluator([decl("a", { kind: "value", value: 7 }), decl("b", { kind: "value", value: -3 }),
     e("add", "add", "param:a", "param:b"), e("sub", "sub", "param:a", 1), e("mul", "mul", "param:a", "param:b"), e("div", "div", "param:a", 2),
     e("mod", "mod", "param:b", 5), e("floor", "floor", "param:b"), e("min", "min", "param:a", "param:b"), e("max", "max", "param:a", "param:b"),
@@ -116,8 +149,8 @@ test("uniform packing follows the layout and rejects typos, missing fields and u
   const { pack, kernelKey } = api();
   assert.equal(kernelKey("ocean_evolve"), "oceanEvolve");
   assert.equal(kernelKey("fft_gather_64"), "fftGather64");
-  const layout = runnerContext().window.__gosx_scene3d_elio_ocean.kernels.oceanEvolve.uniforms[0];
-  const field = (name) => layout.fields.find((f) => f.name === name);
+  const layout: UniformLayout = runnerContext().window.__gosx_scene3d_elio_ocean.kernels.oceanEvolve.uniforms[0];
+  const field = (name: string) => layout.fields.find((f) => f.name === name)!;
   const view = new DataView(pack(layout, { n: 64, t: "param:t", tile: 250, loopPeriod: 1000 }, { t: 12.5 }, "evolve"));
   assert.equal(view.getUint32(field("n").offset, true), 64);
   assert.equal(view.getFloat32(field("t").offset, true), 12.5);
@@ -131,20 +164,20 @@ test("check rejects graphs the runner cannot run, before any GPU object exists",
   const module = runnerContext().window.__gosx_scene3d_elio_ocean;
   const ok = testGraph("webgl2");
   check(ok, module, "webgl2");
-  const clone = () => JSON.parse(JSON.stringify(ok));
+  const clone = (): ElioGraph => JSON.parse(JSON.stringify(ok));
   assert.throws(() => check(ok, module, "webgpu"), /not webgpu/);
   const g1 = clone(); g1.passes[0].when = "changed:nothing"; assert.throws(() => check(g1, module, "webgl2"), /undeclared parameter nothing/);
   const g2 = clone(); g2.passes[0].kernel = "ocean_nothing"; assert.throws(() => check(g2, module, "webgl2"), /no kernel/);
   const g3 = clone(); g3.exports.x = "a0"; assert.throws(() => check(g3, module, "webgl2"), /must name a texture/);
-  const g4 = clone(); g4.passes[0].bindings[0].resource = "nope"; assert.throws(() => check(g4, module, "webgl2"), /unknown resource/);
+  const g4 = clone(); g4.passes[0].bindings![0].resource = "nope"; assert.throws(() => check(g4, module, "webgl2"), /unknown resource/);
   const g5 = clone(); g5.version = 2; assert.throws(() => check(g5, module, "webgl2"), /version/);
-  const g6 = clone(); g6.passes[0].uniforms[0].values.tile = "param:nothing"; assert.throws(() => check(g6, module, "webgl2"), /undeclared parameter/);
+  const g6 = clone(); g6.passes[0].uniforms![0].values.tile = "param:nothing"; assert.throws(() => check(g6, module, "webgl2"), /undeclared parameter/);
 });
 
 test("a graph that cannot be built is disabled with a reason, not thrown", () => {
-  const ctx = runnerContext(), g = ctx.window.__gosx_elio_graph, module = ctx.window.__gosx_scene3d_elio_ocean;
-  const failures = [];
-  const r = g.create({ module, backend: "webgl2", tier: "ultra", host: {}, onFail: (reason) => failures.push(reason) });
+  const ctx = runnerContext(), g: ElioGraphAPI = ctx.window.__gosx_elio_graph, module = ctx.window.__gosx_scene3d_elio_ocean;
+  const failures: string[] = [];
+  const r = g.create({ module, backend: "webgl2", tier: "ultra", host: {}, onFail: (reason: string) => failures.push(reason) });
   assert.equal(r.failed, "no-graph");
   assert.equal(r.run(frame(0)), false);
   assert.equal(r.export("disp0"), null);
@@ -175,7 +208,7 @@ test("f32 parameters stay in float64 until a uniform is packed, so a wrapped wat
 });
 
 test("buffer parameters hold arrays; a new array marks them changed", () => {
-  const p = evaluator([{ name: "probes", type: "vec4<f32>[]", count: 2, source: { kind: "value", value: [1, 2, 3, 4, 5, 6, 7, 8] } }]);
+  const p = evaluator<{ probes: Float32Array }>([{ name: "probes", type: "vec4<f32>[]", count: 2, source: { kind: "value", value: [1, 2, 3, 4, 5, 6, 7, 8] } }]);
   p.evaluate(frame(0));
   assert.deepEqual(Array.from(p.current.probes), [1, 2, 3, 4, 5, 6, 7, 8]);
   assert.ok(p.current.probes instanceof Float32Array);
@@ -189,7 +222,7 @@ test("buffer parameters hold arrays; a new array marks them changed", () => {
 
 test("repeat passes expand as Elio's graph.Expand does: named <repeat>[i].<pass>, indexes substituted, swaps persisting and cancelling", () => {
   const { expand } = api();
-  const kernel = (name, src, dst, values, extra) => Object.assign({ name, type: "kernel", kernel: "fft_gather_64", entry: "fft_stage", when: "always",
+  const kernel = (name: string, src: string, dst: string, values: UniformValues, extra?: object) => Object.assign({ name, type: "kernel", kernel: "fft_gather_64", entry: "fft_stage", when: "always",
     bindings: [{ name: "src", resource: src, level: 0 }, { name: "dst", resource: dst, level: 0 }], uniforms: [{ name: "fft", values }] }, extra);
   const res = ["p", "q", "x", "y"].map((name) => ({ name, kind: "buffer", elementType: "vec4<f32>", count: 4096, width: 64 }));
   const body = kernel("stage", "p", "q", { n: 64, stage: "param:s", axis: "param:a" });
@@ -207,7 +240,7 @@ test("repeat passes expand as Elio's graph.Expand does: named <repeat>[i].<pass>
   assert.ok(out.every((p) => p.when === "changed:t"), "a repeat's condition applies to passes that have none");
   assert.equal(body.uniforms[0].values.stage, "param:s", "the source graph is not modified");
   assert.throws(() => expand(Object.assign({}, graph, { passes: [Object.assign({}, graph.passes[0], { swap: [["x", "y"]], count: 1 })] })), /swaps are not restored/);
-  const bad = (edit) => expand(Object.assign({}, graph, { passes: [Object.assign({}, graph.passes[0], edit)] }));
+  const bad = (edit: object) => expand(Object.assign({}, graph, { passes: [Object.assign({}, graph.passes[0], edit)] }));
   assert.throws(() => bad({ count: 0 }), /want at least 1/);
   assert.throws(() => bad({ index: "" }), /index/);
   assert.throws(() => bad({ body: [] }), /body is empty/);
@@ -226,7 +259,7 @@ test("IndexExpr values and level bindings follow Elio: i + offset, or max(shr >>
 });
 
 test("exportParams are read from the runner in float64; a buffer may be exported on webgpu only", () => {
-  const ctx = runnerContext(), g = ctx.window.__gosx_elio_graph, module = ctx.window.__gosx_scene3d_elio_ocean;
+  const ctx = runnerContext(), g: ElioGraphAPI = ctx.window.__gosx_elio_graph, module = ctx.window.__gosx_scene3d_elio_ocean;
   const graph = testGraph("webgl2");
   graph.params.push({ name: "water", type: "f32", source: { kind: "value", value: 1234.56789012345 } });
   graph.exportParams = ["water", "lambda"];
@@ -250,7 +283,7 @@ test("exportParams are read from the runner in float64; a buffer may be exported
 });
 
 test("sin and cos are unary expr ops over radians", () => {
-  const e = (name, op, ...args) => decl(name, { kind: "expr", op, args });
+  const e = (name: string, op: string, ...args: Array<string | number>) => decl(name, { kind: "expr", op, args });
   const p = evaluator([decl("h", { kind: "value", value: Math.PI / 6 }), e("s", "sin", "param:h"), e("c", "cos", "param:h"), e("s0", "sin", 0), e("c0", "cos", 0),
     e("fwdX", "mul", "param:s", 10), e("fwdZ", "mul", "param:c", 10)]);
   p.evaluate(frame(0));
@@ -279,8 +312,8 @@ test("node sources read a scene node's pose from the host each frame; speed is t
   const p = evaluator([decl("hullX", { kind: "node", node: "hull", field: "x" }), decl("hullZ", { kind: "node", node: "hull", field: "z" }),
     decl("hullHeading", { kind: "node", node: "hull", field: "heading" }), decl("hullSpeed", { kind: "node", node: "hull", field: "speed" }),
     decl("otherX", { kind: "node", node: "other", field: "x" })]);
-  const poses = { ship: { x: 10, z: -5, heading: 1.5 }, tug: { x: 3, z: 4, heading: 0, speed: 7 } };
-  const f = (time, dt, extra) => Object.assign(frame(time, dt), { nodePose: (id) => poses[id] || null }, extra);
+  const poses: Record<string, { x: number; z: number; heading: number; speed?: number }> = { ship: { x: 10, z: -5, heading: 1.5 }, tug: { x: 3, z: 4, heading: 0, speed: 7 } };
+  const f = (time: number, dt: number, extra?: object) => Object.assign(frame(time, dt), { nodePose: (id: string) => poses[id] || null }, extra);
   p.setNodes({ hull: "ship", other: "tug" });
   p.evaluate(f(0, 0.5));
   assert.deepEqual([p.current.hullX, p.current.hullZ, p.current.hullHeading, p.current.hullSpeed, p.current.otherX], [10, -5, 1.5, 0, 3], "no earlier pose, no speed");
@@ -322,11 +355,11 @@ test("an expr argument may itself be an expression, evaluated depth first in flo
 });
 
 test("emitted graph JSON omits defaults: missing type, entry, params and exportParams are filled in, and paramsFrom takes another graph's parameters", () => {
-  const ctx = runnerContext(), G = ctx.window.__gosx_elio_graph, module = ctx.window.__gosx_scene3d_elio_ocean;
+  const ctx = runnerContext(), G: ElioGraphAPI = ctx.window.__gosx_elio_graph, module = ctx.window.__gosx_scene3d_elio_ocean;
   const base = testGraph("webgpu");
-  const slim = JSON.parse(JSON.stringify(base));
+  const slim: SlimGraph = JSON.parse(JSON.stringify(base));
   for (const pass of slim.passes) { if (pass.type === "kernel") delete pass.type; if (pass.when === "always") delete pass.when; for (const b of pass.bindings || []) if (b.level === 0) delete b.level; }
-  slim.passes.find((p) => p.name === "evolve").entry = undefined;
+  slim.passes.find((p) => p.name === "evolve")!.entry = undefined;
   slim.params = undefined;
   slim.paramsFrom = "webgpu/high";
   const donor = Object.assign(JSON.parse(JSON.stringify(base)), { exportParams: ["wakeOn"] });
@@ -335,15 +368,15 @@ test("emitted graph JSON omits defaults: missing type, entry, params and exportP
   assert.equal(normalized.params.length, base.params.length, "params come from the named graph");
   assert.deepEqual(Array.from(normalized.exportParams), ["wakeOn"]);
   assert.equal(normalized.paramsFrom, undefined);
-  const evolve = normalized.passes.find((p) => p.name === "evolve");
+  const evolve = normalized.passes.find((p) => p.name === "evolve")!;
   assert.equal(evolve.type, "kernel");
   assert.equal(evolve.entry, module.kernels.oceanEvolve.entry, "a missing entry is the kernel's primary entry");
   assert.equal(evolve.when, "changed:windSpeed");
-  assert.equal(normalized.passes.find((p) => p.name === "assemble").when, "always");
-  assert.equal(normalized.passes.find((p) => p.name === "assemble").bindings[0].level, 0);
-  assert.ok(!("entry" in slim.passes.find((p) => p.name === "evolve") && slim.passes.find((p) => p.name === "evolve").entry), "the source graph is not modified");
+  assert.equal(normalized.passes.find((p) => p.name === "assemble")!.when, "always");
+  assert.equal(normalized.passes.find((p) => p.name === "assemble")!.bindings![0].level, 0);
+  assert.ok(!("entry" in slim.passes.find((p) => p.name === "evolve")! && slim.passes.find((p) => p.name === "evolve")!.entry), "the source graph is not modified");
   // An explicit entry (fft_cols) is kept; a graph that names itself or a graph of another backend is rejected.
-  const cols = normalized.passes.find((p) => p.name === "fft-cols");
+  const cols = normalized.passes.find((p) => p.name === "fft-cols")!;
   assert.equal(cols.entry, "fft_cols");
   assert.throws(() => G.normalize(Object.assign({}, slim, { paramsFrom: "webgpu/low" }), holder), /paramsFrom/);
   assert.throws(() => G.normalize(Object.assign({}, slim, { paramsFrom: "webgl2/high" }), holder), /paramsFrom/);
@@ -369,7 +402,7 @@ test("derive: a group that runs at a lower rate sees dt since its own last run, 
   const p = evaluator([decl("dt", { kind: "frame", name: "dt" }), decl("speed", { kind: "value", value: 2 }), decl("step", { kind: "expr", op: "mul", args: ["param:dt", "param:speed"] }),
     decl("capped", { kind: "expr", op: "min", args: ["param:step", 0.2] }), decl("cell", { kind: "value", value: 0 }), { name: "shift", type: "i32", source: { kind: "delta", of: "param:cell" } },
     decl("age", { kind: "accumulate", of: "param:speed" })]);
-  const run = (cell, dt) => { p.set("cell", cell); p.evaluate(frame(0, dt)); };
+  const run = (cell: number, dt: number) => { p.set("cell", cell); p.evaluate(frame(0, dt)); };
   run(0, 0.05);
   const snapshot = p.snapshot();
   run(3, 0.05);

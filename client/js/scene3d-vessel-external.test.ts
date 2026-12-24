@@ -1,10 +1,32 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const { stripTypeScriptTypes } = require('node:module');
-const context={window:{},TextDecoder,DataView,Uint8Array,Float64Array,Math,Number,Map,Error,Date};
+type Vector3 = import('./runtime-test-harness.ts').Vector3;
+interface VesselPose extends Vector3 {
+  id: string; time: number; heading?: number; pitch?: number; roll?: number; speed?: number; snap?: boolean;
+}
+interface PoseChannel {
+  duration: number; dropped: number; time: number;
+  push(pose: VesselPose, now: number): boolean;
+  // null before the first push.
+  pose(now: number): Required<VesselPose> | null;
+  active(now: number): boolean;
+}
+interface ExternalPoses {
+  decode(bytes: Uint8Array): Required<VesselPose>[];
+  create(onPush?: () => void): PoseChannel;
+  register(mountID: string, shipID: string, channel: PoseChannel): void;
+  unregister(mountID: string, shipID: string, channel: PoseChannel): void;
+  now(): number;
+}
+interface SceneProps {
+  controls: string; walk: object; camera: Vector3; maxFPS: number; vessel?: object;
+  scene: { camera: Vector3; objects: object[]; environment?: object };
+}
+const context: { window: import('node:vm').Context; [name: string]: unknown }={window:{},TextDecoder,DataView,Uint8Array,Float64Array,Math,Number,Map,Error,Date};
 vm.runInNewContext(stripTypeScriptTypes(fs.readFileSync(path.join(__dirname,'../runtime/scene3d/vessel-external.ts'),'utf8'), { mode: 'strip' }),context);
-const api=context.window.__gosx_scene3d_vessel_external;
-function frame(...poses) {
+const api: ExternalPoses=context.window.__gosx_scene3d_vessel_external;
+function frame(...poses: VesselPose[]) {
  const parts=[Buffer.from('GSV1'),Buffer.alloc(2)];parts[1].writeUInt16LE(poses.length);
  for(const p of poses) {
   const id=Buffer.from(p.id),b=Buffer.alloc(3+id.length+48);b[0]=p.snap?1:0;b.writeUInt16LE(id.length,1);id.copy(b,3);
@@ -26,12 +48,12 @@ test('the decoder rejects malformed frames',()=>{
  assert.throws(()=>api.decode(frame({id:'a',time:1,x:NaN,y:0,z:0})),/non-finite/);
  assert.throws(()=>api.decode(frame({id:'',time:1,x:0,y:0,z:0})));
 });
-const sample=(time,x,extra={})=>({id:'a',snap:false,time,x,y:0,z:0,heading:0,pitch:0,roll:0,speed:0,...extra});
+const sample=(time: number,x: number,extra: Partial<VesselPose>={})=>({id:'a',snap:false,time,x,y:0,z:0,heading:0,pitch:0,roll:0,speed:0,...extra});
 test('a channel blends between ticks without a jump and holds when a tick is late',()=>{
  const c=api.create();assert.equal(c.pose(0),null);
- c.push(sample(0,0),10);assert.equal(c.pose(10).x,0);
+ c.push(sample(0,0),10);assert.equal(c.pose(10)!.x,0);
  c.push(sample(.1,10),10.1);
- const at=t=>c.pose(t).x;
+ const at=(t: number)=>c.pose(t)!.x;
  assert.ok(Math.abs(at(10.2)-10)<1e-9);c.push(sample(.2,20),10.2);
  assert.ok(Math.abs(at(10.2)-10)<1e-9,'starts where the previous blend had reached');
  assert.ok(at(10.25)>10&&at(10.25)<20);
@@ -41,38 +63,38 @@ test('a channel blends between ticks without a jump and holds when a tick is lat
 });
 test('headings blend the short way round and stale or repeated ticks are dropped',()=>{
  const c=api.create();c.push(sample(0,0,{heading:3.1}),0);c.push(sample(.1,0,{heading:-3.1}),.1);
- const h=c.pose(.1+c.duration/2).heading;assert.ok(Math.abs(Math.abs(h)-Math.PI)<.05,`heading ${h}`);
+ const h=c.pose(.1+c.duration/2)!.heading;assert.ok(Math.abs(Math.abs(h)-Math.PI)<.05,`heading ${h}`);
  assert.equal(c.push(sample(.1,5),.2),false);assert.equal(c.push(sample(.05,5),.2),false);assert.equal(c.dropped,2);
 });
 test('snap and large jumps cut instead of sliding',()=>{
  const c=api.create();c.push(sample(0,0),0);c.push(sample(.1,1),.1);
- c.push(sample(.2,9,{snap:true}),.2);assert.equal(c.pose(.2).x,9);
- c.push(sample(.3,5000),.3);assert.equal(c.pose(.3).x,5000);
+ c.push(sample(.2,9,{snap:true}),.2);assert.equal(c.pose(.2)!.x,9);
+ c.push(sample(.3,5000),.3);assert.equal(c.pose(.3)!.x,5000);
 });
 test('active covers a blend and a short gap, then goes idle',()=>{
  const c=api.create();assert.equal(c.active(0),false);c.push(sample(0,0),1);
  assert.equal(c.active(1.5),true);assert.equal(c.active(3),false);
 });
 test('dispatch routes by mount ID and ship ID and reports whether a vessel took the frame',()=>{
- const taken=[],c=api.create();api.register('scene-1','liner',c);
+ const taken: number[]=[],c=api.create(()=>taken.push(c.time));api.register('scene-1','liner',c);
  api.now=()=>5;
  assert.equal(context.window.__gosx_scene3d_vessel_pose('scene-1',frame({id:'liner',time:1,x:3,y:0,z:4})),true);
- assert.equal(c.pose(5).x,3);
+ assert.equal(c.pose(5)!.x,3);
  assert.equal(context.window.__gosx_scene3d_vessel_pose('scene-2',frame({id:'liner',time:2,x:3,y:0,z:4})),false);
  assert.equal(context.window.__gosx_scene3d_vessel_pose('scene-1',frame({id:'other',time:2,x:3,y:0,z:4})),false);
  api.unregister('scene-1','liner',c);
  assert.equal(context.window.__gosx_scene3d_vessel_pose('scene-1',frame({id:'liner',time:3,x:3,y:0,z:4})),false);
- assert.deepEqual(taken,[]);
+ assert.deepEqual(taken,[1],'only the frame for this mount and ship reaches the channel');
 });
 
 // Mount-level checks use the built vessel chunk, like scene3d-vessel.test.ts.
 const {FakeElement,createContext,installManualRAF,runScript,flushAsyncWork,bootstrapSource}=require('./runtime-test-harness.ts');
-async function mountExternal(extra={},cameraAt=null) {
- const sources={};for(const part of ['walk','ocean-query','vessel'])sources[part]=require('./built-runtime.ts').readBuilt('bootstrap-feature-scene3d-'+part+'.js');
+async function mountExternal(extra: object={},cameraAt: Vector3 | null=null) {
+ const sources: Record<string, string>={};for(const part of ['walk','ocean-query','vessel'])sources[part]=require('./built-runtime.ts').readBuilt('bootstrap-feature-scene3d-'+part+'.js');
  const mount=new FakeElement('div',null);mount.id='go-ship';mount.setAttribute('data-gosx-engine','GoSXScene3D');
  const camera={x:0,y:4.2,z:6.5,rotationX:0,rotationY:0,fov:60,near:.1,far:200};
  if(cameraAt)Object.assign(camera,cameraAt);
- const props={controls:'first-person',walk:{headBob:0},camera,maxFPS:60,scene:{camera,objects:[{id:'ship/hull',kind:'box',geometry:'box',size:3}]}};
+ const props: SceneProps={controls:'first-person',walk:{headBob:0},camera,maxFPS:60,scene:{camera,objects:[{id:'ship/hull',kind:'box',geometry:'box',size:3}]}};
  props.vessel={nodeId:'ship',position:{x:10,y:0,z:-20},heading:.5,externalPose:true,wake:false,windStrength:8,helm:{x:0,y:4.2,z:6.5},...extra};
  props.scene.environment={ocean:{waveHeight:.9,waveLength:17,choppiness:.7}};
  const routes=Object.fromEntries(Object.entries(sources).map(([name,text])=>['/'+name+'.js',{text}]));
@@ -83,19 +105,19 @@ async function mountExternal(extra={},cameraAt=null) {
  const raf=installManualRAF(env.context);runScript(bootstrapSource,env.context,'bootstrap.js');env.document.dispatchEvent({type:'DOMContentLoaded'});
  for(let i=0;i<12;i++) {await flushAsyncWork();raf.flush(i*17);}
  const mounted=env.context.__gosx.engines.get('ship-scene');assert.ok(mounted&&mounted.handle);
- return {env,mount,raf,handle:mounted.handle,objects:()=>mount.__gosxScene3DState.objects};
+ return {env,mount,raf,handle:mounted.handle,objects:()=>mount.__gosxScene3DState!.objects};
 }
 test('an external vessel shows the pose Go sends and runs no sailing physics',async()=>{
  const h=await mountExternal();
  assert.equal(h.mount.getAttribute('data-gosx-scene3d-vessel-source'),'go');
- const hull=()=>h.objects().get('ship/hull');
- const at=m=>[m[12],m[13],m[14]];
+ const hull=()=>h.objects().get('ship/hull')!;
+ const at=(m: ArrayLike<number>)=>[m[12],m[13],m[14]];
  for(let t=200;t<1200;t+=17)h.raf.flush(t);
- assert.ok(Math.abs(at(hull().parentMatrix)[0]-10)<1e-4&&Math.abs(at(hull().parentMatrix)[2]+20)<1e-4,'waits at the authored position');
- const push=(poses)=>h.env.context.__gosx_scene3d_vessel_pose('go-ship',frame(...poses));
+ assert.ok(Math.abs(at(hull().parentMatrix!)[0]-10)<1e-4&&Math.abs(at(hull().parentMatrix!)[2]+20)<1e-4,'waits at the authored position');
+ const push=(poses: VesselPose[])=>h.env.context.__gosx_scene3d_vessel_pose('go-ship',frame(...poses));
  assert.equal(push([{id:'ship',time:1,x:300,y:1.5,z:-700,heading:Math.PI/2,pitch:.05,roll:-.1,speed:9,snap:true}]),true);
  for(let t=1300;t<1500;t+=17)h.raf.flush(t);
- const m=hull().parentMatrix;
+ const m=hull().parentMatrix!;
  assert.ok(Math.abs(m[12]-300)<1e-3&&Math.abs(m[13]-1.5)<1e-3&&Math.abs(m[14]+700)<1e-3,`pose ${at(m)}`);
  // The ship's local +Z axis (stern) points along world +X at heading pi/2 with the bow toward -X... check the yaw column.
  assert.ok(Math.abs(m[0])<.02&&m[8]!==0,'yaw is applied');
@@ -105,7 +127,7 @@ test('an external vessel shows the pose Go sends and runs no sailing physics',as
 });
 test('the scene keeps rendering while poses arrive and a sailing vessel is unaffected',async()=>{
  const h=await mountExternal();
- const controller=h.mount.__gosxScene3DState._gosxMotionController;assert.ok(controller);
+ const controller=h.mount.__gosxScene3DState!._gosxMotionController!;assert.ok(controller);
  assert.equal(controller.active,false);
  h.env.context.__gosx_scene3d_vessel_pose('go-ship',frame({id:'ship',time:1,x:1,y:0,z:1,snap:true}));
  assert.equal(controller.active,true);
@@ -132,15 +154,15 @@ test('the cutaway reaches the model parts of a mounted vessel and Go can switch 
  const fixture=JSON.parse(fs.readFileSync(path.join(__dirname,'testdata/vessel-decks-liner.json'),'utf8'));
  const h=await mountExternal({position:{x:0,y:0,z:0},heading:0,decks:fixture.decks,cutaway:{enabled:true,deck:4}});
  for(let t=200;t<700;t+=17)h.raf.flush(t);
- const hull=()=>h.objects().get('ship/hull');
+ const hull=()=>h.objects().get('ship/hull')!;
  assert.equal(h.mount.getAttribute('data-gosx-scene3d-cutaway'),'on');
- assert.equal(hull().cutaway.constructor.name,'Float32Array');assert.equal(hull().cutaway.length,12);assert.equal(hull().cutawayCrowd.length,8);
- assert.equal(hull().cutaway[1],1,'the deck cut faces up on a level ship');
- const ceiling=fixture.decks[5].y-.35;assert.ok(Math.abs(hull().cutaway[3]+ceiling)<1e-4,`cut at deck 5 ceiling: ${hull().cutaway[3]}`);
+ assert.equal(hull().cutaway!.constructor.name,'Float32Array');assert.equal(hull().cutaway!.length,12);assert.equal(hull().cutawayCrowd!.length,8);
+ assert.equal(hull().cutaway![1],1,'the deck cut faces up on a level ship');
+ const ceiling=fixture.decks[5].y-.35;assert.ok(Math.abs(hull().cutaway![3]+ceiling)<1e-4,`cut at deck 5 ceiling: ${hull().cutaway![3]}`);
  // A tilted pose from Go tilts the cut with it.
  h.env.context.__gosx_scene3d_vessel_pose('go-ship',frame({id:'ship',time:1,x:0,y:0,z:0,heading:0,pitch:0,roll:.3,snap:true}));
  for(let t=800;t<1000;t+=17)h.raf.flush(t);
- assert.ok(Math.abs(hull().cutaway[0])>.25&&hull().cutaway[1]<.97,`tilted normal ${[...hull().cutaway.slice(0,3)]}`);
+ assert.ok(Math.abs(hull().cutaway![0])>.25&&hull().cutaway![1]<.97,`tilted normal ${[...hull().cutaway!.slice(0,3)]}`);
  assert.equal(h.env.context.__gosx_scene3d_vessel_cutaway('go-ship','ship',JSON.stringify({enabled:false})),true);
  for(let t=1100;t<1300;t+=17)h.raf.flush(t);
  assert.equal(h.mount.getAttribute('data-gosx-scene3d-cutaway'),'off');assert.equal(hull().cutaway,null);

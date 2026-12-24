@@ -5,10 +5,12 @@ const { execFileSync, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const {
   createBoardWebGPUHarness, createWebGLRendererForPost, makePointsBundle,
 } = require("./runtime-test-harness.ts");
+
+type Uniform4fv = Extract<import("./runtime-test-harness.ts").WebGLOp, ["uniform4fv", ...unknown[]]>;
 
 // Same parameter block as TestPhysicalSkyParamsGolden in scene/sky_physical_test.go:
 // sun at 8 degrees elevation, 20 degrees azimuth; turbidity 6; Rayleigh 1.5;
@@ -62,8 +64,8 @@ test("WebGPU draws the physical sky from one 224-byte uniform block", async () =
   h.canvas.width = h.canvas.height = 64;
   h.renderer.render(bundle, { width: 64, height: 64 });
   assert.equal(h.mount.getAttribute("data-gosx-scene3d-sky"), "physical");
-  const module = h.fake.state.shaderModules.find(m => m.label === "gosx-sky");
-  assert.match(module.desc ? module.desc.code : module.code, /fn gosxPhysicalSky\(/);
+  const module = h.fake.state.shaderModules.find(m => m.label === "gosx-sky")!;
+  assert.match(module.code, /fn gosxPhysicalSky\(/);
   const draw = h.fake.state.renderPasses.flatMap(p => p.draws).find(d => d.pipeline?.desc?.label === "gosx-sky");
   assert.ok(draw, "the physical sky draws with no geometry");
   assert.ok(h.fake.state.buffers.some(b => b.size === 224), "one 224-byte sky uniform buffer");
@@ -77,18 +79,18 @@ test("WebGL packs mode 4 and the physical parameters into u_sky[14]", () => {
   const enabled = new Set([gl.CULL_FACE]);
   gl.isEnabled = cap => enabled.has(cap);
   gl.enable = cap => enabled.add(cap); gl.disable = cap => enabled.delete(cap);
-  gl.uniform4fv = (location, data) => gl.ops.push(["uniform4fv", location.name, Array.from(data)]);
+  gl.uniform4fv = (location, data) => gl.ops.push(["uniform4fv", location!.name, Array.from(data)]);
   gl.createSampler = () => ({}); gl.deleteSampler = () => {};
   gl.samplerParameteri = () => {}; gl.bindSampler = () => {};
   const bundle = makePointsBundle(null); bundle.points = [];
   bundle.environment.sky = goldenSky();
   h.renderer.render(bundle, { width: 320, height: 180 });
   assert.equal(mount.getAttribute("data-gosx-scene3d-sky"), "physical");
-  const upload = gl.ops.filter(op => op[0] === "uniform4fv" && op[1] === "u_sky[0]").at(-1);
+  const upload = gl.ops.filter((op): op is Uniform4fv => op[0] === "uniform4fv" && op[1] === "u_sky[0]").at(-1);
   assert.ok(upload, "the sky uniform block is uploaded");
   assert.equal(upload[2].length, 56);
   assert.equal(upload[2][23], 4, "mode 4 selects the physical branch");
-  assert.ok(Math.abs(upload[2][31] - GOLDEN[3]) < 1e-3, "sunE reaches the shader");
+  assert.ok(Math.abs(upload[2][31] - GOLDEN[3]!) < 1e-3, "sunE reaches the shader");
   assert.deepEqual(h.warnLog, []);
   h.renderer.dispose();
 });
@@ -99,8 +101,8 @@ test("the sky pass draws the night function only in the sky shaders and packs th
   bundle.environment.sky = Object.assign(goldenSky(), { night: { moonPhase: 0.5, starSeed: 3 } });
   h.canvas.width = h.canvas.height = 64;
   h.renderer.render(bundle, { width: 64, height: 64 });
-  const sky = h.fake.state.shaderModules.find(m => m.label === "gosx-sky");
-  assert.match(sky.desc ? sky.desc.code : sky.code, /fn gosxNightSky\(/);
+  const sky = h.fake.state.shaderModules.find(m => m.label === "gosx-sky")!;
+  assert.match(sky.code, /fn gosxNightSky\(/);
   h.renderer.dispose();
 });
 

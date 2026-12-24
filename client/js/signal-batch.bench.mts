@@ -83,13 +83,20 @@ const repoRoot = path.resolve(here, "..", "..");
 const argv = process.argv.slice(2);
 const flags = new Set(["soak", "compare", "worker", "json", "no-yield", "help", "gate", "direct"]);
 
-function option(name, fallback) {
+// One sample row, as a run prints it with --json and as a child process returns it.
+type BatchRow = Awaited<ReturnType<typeof measure>>;
+interface PayloadSet { name: string; args: string[]; load(): string[]; }
+
+// A flag gives true. No caller asks for the value of one.
+function option(name: string, fallback: string): string;
+function option(name: string, fallback?: string): string | undefined;
+function option(name: string, fallback?: string) {
   const at = argv.indexOf("--" + name);
   if (at < 0) return fallback;
   if (flags.has(name)) return true;
   return argv[at + 1];
 }
-const has = (name) => argv.includes("--" + name);
+const has = (name: string) => argv.includes("--" + name);
 
 if (has("help") || argv.length === 0) {
   console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").filter((l) => l.startsWith("//")).map((l) => l.slice(3)).join("\n"));
@@ -115,23 +122,23 @@ const settings = {
 };
 
 // The built-in synthetic batches. A seeded generator keeps every run on the same bytes.
-function rng(seed) {
+function rng(seed: number) {
   let s = (seed >>> 0) || 1;
   return () => {
     s = (Math.imul(s ^ (s >>> 15), 0x2c1b3c6d) + 0x297a2d39) >>> 0;
     return s / 4294967296;
   };
 }
-const pad2 = (n) => String(n).padStart(2, "0");
-const button = (k, i) => ({ Label: "Speed " + k, Short: String(k), Key: "speed|" + k, Disabled: false, Hint: "Set the game speed to " + k + "x", Pressed: k === 1 + (i % 6), Icon: "icon-speed-" + k });
-function rows(n, i, spark) {
+const pad2 = (n: number) => String(n).padStart(2, "0");
+const button = (k: number, i: number) => ({ Label: "Speed " + k, Short: String(k), Key: "speed|" + k, Disabled: false, Hint: "Set the game speed to " + k + "x", Pressed: k === 1 + (i % 6), Icon: "icon-speed-" + k });
+function rows(n: number, i: number, spark: number) {
   return Array.from({ length: n }, (_, k) => ({
     ID: "row-" + k, Label: "Row label number " + k, Detail: "Detail text for row " + k + " at tick " + i, Tone: k % 4,
     Value: (k * 7 + i) % 1000, Spark: Array.from({ length: spark }, (_, s) => (s * k + i) % 100),
     Key: "select|row-" + k, Selected: k === i % n, Unit: "kW", Trend: ((i + k) % 3) - 1,
   }));
 }
-function hud(i) {
+function hud(i: number) {
   const r = rng(i);
   return {
     version: 3, vessel: 1, tick: i, day: 5 + Math.floor(i / 1440), minute: 578 + i, speed: 1 + (i % 6), paused: false,
@@ -140,8 +147,8 @@ function hud(i) {
     systems: Array.from({ length: 20 }, (_, k) => ({ id: "sys-" + k, label: "System number " + k, value: { v: (k * 37 + i) % 1000, unit: "kW" }, state: k % 5 === 0 ? "warn" : "ok" })),
   };
 }
-const alerts = (i) => ({ version: 3, vessel: 1, latches: i % 50 === 0 ? ["fuel"] : [], stops: [], incidents: [], count: i % 50 === 0 ? 1 : 0 });
-function people(i) {
+const alerts = (i: number) => ({ version: 3, vessel: 1, latches: i % 50 === 0 ? ["fuel"] : [], stops: [], incidents: [], count: i % 50 === 0 ? 1 : 0 });
+function people(i: number) {
   const r = rng(i * 3 + 1);
   return {
     version: 3, vessel: 1,
@@ -150,7 +157,7 @@ function people(i) {
     cast: Array.from({ length: 80 }, (_, k) => ({ id: 1000 + k, name: "Guest " + k, mood: ((i + k) % 5) - 2, activity: "activity-" + (k % 7), history: [(i + k) % 9, (i * 3 + k) % 9, (i * 5 + k) % 9] })),
   };
 }
-function plant(i) {
+function plant(i: number) {
   return {
     version: 3, vessel: 1,
     power: { demand: 3200 + (i % 100), supply: 3300, store: 0 },
@@ -159,7 +166,7 @@ function plant(i) {
     food: { stock: Array.from({ length: 4 }, (_, k) => ({ category: "cat-" + k, grams: 800000 - i * (k + 1) * 10, cold: k % 2 === 0 })) },
   };
 }
-function voyage(i) {
+function voyage(i: number) {
   return {
     version: 3, vessel: 1, machine: "underway", plan: { leg: 2, eta: 1440 - (i % 1440), speed: 14 },
     ports: Array.from({ length: 12 }, (_, k) => ({ id: k + 1, name: "Port " + k, nm: 100 + k * 40, open: k % 3 !== 0 })),
@@ -167,7 +174,7 @@ function voyage(i) {
     ledger: Array.from({ length: 120 }, (_, k) => ({ id: i * 100 + k, label: "Entry " + k, amount: ((k * 31 + i) % 5000) - 2500, cause: "cause-" + (k % 9) })),
   };
 }
-function minigame(i) {
+function minigame(i: number) {
   return {
     version: 3, vessel: 1,
     sessions: Array.from({ length: 4 }, (_, k) => ({ id: k, kind: ["dock", "buffet", "room"][k % 3], t: i % 600, score: (i * 5 + k) % 100, nodes: Array.from({ length: 54 }, (_, n) => ({ n, load: (n * 3 + i) % 10, edges: [n + 1, n + 2] })) })),
@@ -175,7 +182,7 @@ function minigame(i) {
     outcomes: Array.from({ length: 12 }, (_, k) => ({ seq: i - k, score: (k * 17) % 100, note: "Outcome " + k })),
   };
 }
-const synthetic = {
+const synthetic: Record<string, (i: number) => Record<string, object>> = {
   hud: (i) => ({ "$bv.hud": hud(i), "$bv.alerts": alerts(i) }),
   ui: (i) => ({
     "$ui.bar": { Guide: "Next: fix the fuel line", GuideKey: "guide|next", Day: "Day " + (5 + (i % 30)), Clock: pad2(Math.floor(i / 60) % 24) + ":" + pad2(i % 60), Speeds: [1, 2, 3, 4, 5, 6].map((k) => button(k, i)), Pause: button(0, i), FastForward: button(9, i), Cash: "$" + (247360000 + i * 100), CashTrend: "-$275/h", TrendArrow: "down", WeatherNow: "Clear, light swell", WeatherNext: "Squall at 18:00" },
@@ -188,7 +195,7 @@ const synthetic = {
 // payloadSets lists the batches to send. Each set is measured in a process of its own, so the
 // arguments that name a set are kept with it.
 function payloadSets() {
-  const sets = [];
+  const sets: PayloadSet[] = [];
   const synthetics = settings.scenarios.length || settings.payloadFiles.length ? settings.scenarios : ["ui"];
   for (const name of synthetics) {
     if (!synthetic[name]) throw new Error("unknown --scenario " + name + " (hud, ui, full)");
@@ -209,11 +216,11 @@ function payloadSets() {
 
 // ---- one measurement, in this process -------------------------------------
 
-async function measure(set) {
+async function measure(set: PayloadSet) {
   const list = set.load();
   // --direct publishes the instance's exports on the batch function, as the loaders do, and
   // insists that they take a batch: the page would otherwise fall back to the function without a word.
-  const page = await bootPage({ wasm: settings.wasm, wasmExec: settings.wasmExec, tree: settings.tree, direct: has("direct"), id: "bench" });
+  const page = await bootPage({ wasm: settings.wasm!, wasmExec: settings.wasmExec!, tree: settings.tree, direct: has("direct"), id: "bench" });
   const { ctx, instance } = page;
   const crashed = () => page.crashed();
 
@@ -228,7 +235,7 @@ async function measure(set) {
 
   const memoryMiB = () => page.memoryMiB();
   const samples = new Float64Array(settings.iters);
-  const memory = [];
+  const memory: Array<[iteration: number, mib: number]> = [];
   let bytes = 0;
   let failure = "";
   let done = 0;
@@ -242,7 +249,7 @@ async function measure(set) {
       const result = ctx.setSignalsJSON(text, settings.changedOnly);
       if (result) throw new Error("setSignalsJSON: " + result);
     } catch (error) {
-      failure = String(error && error.message || error);
+      failure = String(error && (error as Error).message || error);
       break;
     }
     const spent = performance.now() - start;
@@ -253,9 +260,9 @@ async function measure(set) {
   memory.push([done, peak]);
 
   const taken = Array.from(samples.subarray(0, done)).sort((a, b) => a - b);
-  const at = (p) => taken.length ? taken[Math.min(taken.length - 1, Math.ceil(taken.length * p) - 1)] : 0;
+  const at = (p: number) => taken.length ? taken[Math.min(taken.length - 1, Math.ceil(taken.length * p) - 1)] : 0;
   const mean = taken.length ? taken.reduce((a, b) => a + b, 0) / taken.length : 0;
-  const memAt = (fraction) => {
+  const memAt = (fraction: number) => {
     const wanted = Math.floor(settings.iters * fraction);
     let last = memory[0] ? memory[0][1] : 0;
     for (const [i, mib] of memory) { if (i <= wanted) last = mib; }
@@ -263,7 +270,7 @@ async function measure(set) {
   };
   const half = memAt(0.5);
   return {
-    label: settings.label, payload: set.name, runtime: path.basename(settings.wasm), iters: done, requested: settings.iters,
+    label: settings.label, payload: set.name, runtime: path.basename(settings.wasm!), iters: done, requested: settings.iters,
     avgBytes: done ? Math.round(bytes / done) : 0, changedOnly: settings.changedOnly, listeners: settings.listeners,
     meanMS: round(mean), p50MS: round(at(0.5)), p95MS: round(at(0.95)), p99MS: round(at(0.99)), maxMS: round(taken.at(-1) || 0),
     over2ms: taken.filter((v) => v > 2).length, over20ms: taken.filter((v) => v > 20).length,
@@ -272,25 +279,25 @@ async function measure(set) {
     heard, failed: failure || crashed(),
   };
 }
-const round = (v) => Math.round(v * 1000) / 1000;
+const round = (v: number) => Math.round(v * 1000) / 1000;
 
 // ---- compare: interleaved child runs --------------------------------------
 
 // child measures one set in a process of its own: a fresh WASM instance, a cold JIT and no
 // memory left over from an earlier set.
-function child(set, extra) {
+function child(set: PayloadSet, extra: string[]) {
   // The first occurrence of an option wins, so what the caller passes in extra comes before the defaults.
   const args = [fileURLToPath(import.meta.url), "--worker", ...extra, "--yield", String(settings.yieldEvery), "--iters", String(settings.iters), "--warmup", String(settings.warmup),
     "--listeners", settings.listeners, "--changed-only", String(settings.changedOnly), "--mem-every", String(settings.memEvery),
-    "--label", settings.label, "--wasm", settings.wasm, "--wasm-exec", settings.wasmExec, "--tree", settings.tree, ...set.args];
+    "--label", settings.label, "--wasm", settings.wasm!, "--wasm-exec", settings.wasmExec!, "--tree", settings.tree, ...set.args];
   const run = spawnSync(process.execPath, args, { encoding: "utf8", maxBuffer: 1 << 26 });
-  const rows = run.stdout.split("\n").filter((line) => line.startsWith("{")).map((line) => JSON.parse(line));
+  const rows = run.stdout.split("\n").filter((line) => line.startsWith("{")).map((line): BatchRow => JSON.parse(line));
   if (rows.length === 0) throw new Error("worker failed (exit " + run.status + "): " + (run.stderr || run.stdout).slice(0, 2000));
   return rows[0];
 }
-const median = (values) => { const s = [...values].sort((a, b) => a - b); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : 0; };
+const median = (values: number[]) => { const s = [...values].sort((a, b) => a - b); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : 0; };
 
-function printRow(row) {
+function printRow(row: BatchRow) {
   const m = row.memoryMiB;
   console.log(`${row.label.padEnd(10)} ${row.payload.padEnd(16)} ${String(row.avgBytes).padStart(6)} B  mean ${row.meanMS.toFixed(3).padStart(8)}  p50 ${row.p50MS.toFixed(3).padStart(7)}  p95 ${row.p95MS.toFixed(3).padStart(7)}  p99 ${row.p99MS.toFixed(3).padStart(8)}  max ${row.maxMS.toFixed(1).padStart(8)} ms  >2ms ${String(row.over2ms).padStart(4)}  >20ms ${String(row.over20ms).padStart(3)}  mem ${m.start}/${m.half}/${m.end} MiB${m.growthSecondHalf > settings.allowGrowthMiB ? "  GROWING" : ""}${row.failed ? "  FAILED: " + row.failed : ""}`);
 }
@@ -303,7 +310,7 @@ async function main() {
   if (has("build")) {
     // --build core|engine|full: build that TinyGo runtime from --tree into a temporary directory.
     const variant = option("build");
-    const tags = { core: "tinygo gosx_tiny_runtime gosx_runtime_core", engine: "tinygo gosx_tiny_runtime gosx_runtime_engine", full: "tinygo gosx_runtime_full" }[variant];
+    const tags = ({ core: "tinygo gosx_tiny_runtime gosx_runtime_core", engine: "tinygo gosx_tiny_runtime gosx_runtime_engine", full: "tinygo gosx_runtime_full" } as Record<string, string | undefined>)[variant!];
     if (!tags) throw new Error("--build takes core, engine or full");
     const out = fs.mkdtempSync(path.join(os.tmpdir(), "gosx-signal-bench-"));
     const target = path.join(out, "gosx-runtime.wasm");
@@ -343,8 +350,8 @@ async function main() {
   const baselineExec = option("baseline-wasm-exec", settings.wasmExec);
   const trials = Number(option("trials", "3"));
   const tolerance = Number(option("tolerance", "0.10"));
-  const rowsByKey = new Map();
-  const keep = (label, row) => { const key = label + "|" + row.payload; if (!rowsByKey.has(key)) rowsByKey.set(key, []); rowsByKey.get(key).push(row); };
+  const rowsByKey = new Map<string, BatchRow[]>();
+  const keep = (label: string, row: BatchRow) => { const key = label + "|" + row.payload; if (!rowsByKey.has(key)) rowsByKey.set(key, []); rowsByKey.get(key)!.push(row); };
   for (const set of sets) {
     for (let trial = 0; trial < trials; trial++) {
       // Alternate the order, so neither build always runs first on a warm host.
@@ -362,9 +369,9 @@ async function main() {
   console.log("\nmedian of " + trials + " trial(s):");
   let failed = 0;
   for (const set of sets) {
-    const pick = (label) => rowsByKey.get(label + "|" + set.name) || [];
-    const med = (rows, field) => median(rows.map((row) => row[field]));
-    const summary = (label, rows) => ({
+    const pick = (label: string) => rowsByKey.get(label + "|" + set.name) || [];
+    const med = <F extends string>(rows: Array<Record<NoInfer<F>, number>>, field: F) => median(rows.map((row) => row[field]));
+    const summary = (label: string, rows: BatchRow[]) => ({
       ...rows[0], label, meanMS: med(rows, "meanMS"), p50MS: med(rows, "p50MS"), p95MS: med(rows, "p95MS"), p99MS: med(rows, "p99MS"), maxMS: med(rows, "maxMS"),
       over2ms: med(rows, "over2ms"), over20ms: med(rows, "over20ms"), failed: rows.map((r) => r.failed).find(Boolean) || "",
       memoryMiB: {
@@ -389,7 +396,7 @@ async function main() {
   finish(failed ? 1 : 0);
 }
 
-function finish(code) {
+function finish(code: number) {
   process.exit(code);
 }
 

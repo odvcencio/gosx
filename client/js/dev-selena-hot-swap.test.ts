@@ -10,15 +10,33 @@ const vm = require("node:vm");
 
 const script = fs.readFileSync(path.join(__dirname, "../../dev/inject/selena_swap.js"), "utf8");
 
-function harness(objects, extra = {}) {
-  const listeners = {};
-  const dispatched = [];
+type SceneEntry = { id: string; [field: string]: unknown };
+/** The data that the tests read. Kind 3 carries one object's shaders, kinds 6 and 7 carry whole lists. */
+interface SwapCommand {
+  kind: number;
+  objectId?: string;
+  data: {
+    customFragment?: string; customFragmentWGSL?: string; specularFragmentGLSL?: string;
+    shaderLayout?: { uniformBlock: { fields: { name: string }[] } };
+    postEffects?: { fragmentWGSL: string }[];
+    computeParticles?: { renderFragmentWGSL: string }[];
+  };
+}
+interface SwapWindow {
+  [name: string]: unknown;
+  // The injected script defines __gosx_dev_selena_swap. It returns the number of patched entries.
+  [hook: `__gosx_dev_${string}`]: (update: object) => number;
+}
+
+function harness(objects: SceneEntry[], extra = {}) {
+  const listeners: Record<string, (event: { data: string }) => void> = {};
+  const dispatched: { target: object; commands: SwapCommand[] }[] = [];
   let reloads = 0;
   const mount = { __gosxScene3DState: Object.assign({ objects: new Map(objects.map(o => [o.id, o])) }, extra) };
-  const window = {
+  const window: SwapWindow = {
     location: { reload() { reloads++; } },
-    __gosx: { scene3d: { dispatchCommands(target, commands) { dispatched.push({ target, commands }); return Promise.resolve(); } } },
-    __gosxDevEvents: { addEventListener(name, fn) { listeners[name] = fn; } },
+    __gosx: { scene3d: { dispatchCommands(target: object, commands: SwapCommand[]) { dispatched.push({ target, commands }); return Promise.resolve(); } } },
+    __gosxDevEvents: { addEventListener(name: string, fn: (event: { data: string }) => void) { listeners[name] = fn; } },
   };
   const context = vm.createContext({ window, document: { querySelectorAll: () => [mount] }, console: { debug() {}, error() {} }, JSON, EventSource: function() { throw new Error("must reuse the dev EventSource"); } });
   vm.runInContext(script, context);
@@ -47,7 +65,7 @@ test("a selena event patches only objects that use the rebuilt material", async 
   const rock = commands[0].data;
   assert.equal(rock.customFragment, "f2");
   assert.equal(rock.customFragmentWGSL, "wf2");
-  assert.equal(rock.shaderLayout.uniformBlock.fields[0].name, "heat");
+  assert.equal(rock.shaderLayout!.uniformBlock.fields[0].name, "heat");
   assert.equal("customUniforms" in rock, false, "uniform values stay the app's");
   assert.equal("specularFragmentGLSL" in rock, false, "objects without the specular variant do not gain it");
   assert.equal(commands[1].data.specularFragmentGLSL, "s2");
@@ -65,7 +83,7 @@ test("post effects, points, and computeParticles patch in place", () => {
   assert.equal(post.window.__gosx_dev_selena_swap(update), 1);
   assert.equal(post.reloads(), 0, "post effects patch in place via kind 7");
   assert.equal(post.dispatched[0].commands[0].kind, 7);
-  assert.equal(post.dispatched[0].commands[0].data.postEffects[0].fragmentWGSL, "wf2");
+  assert.equal(post.dispatched[0].commands[0].data.postEffects![0].fragmentWGSL, "wf2");
 
   const pts = harness([], { points: [{ shaderLayout: { material: "Lava" } }] });
   assert.equal(pts.window.__gosx_dev_selena_swap(update), 1);
@@ -76,7 +94,7 @@ test("post effects, points, and computeParticles patch in place", () => {
   assert.equal(cp.window.__gosx_dev_selena_swap(update), 1);
   assert.equal(cp.reloads(), 0, "computeParticles patch in place via kind 6");
   assert.equal(cp.dispatched[0].commands[0].kind, 6);
-  assert.equal(cp.dispatched[0].commands[0].data.computeParticles[0].renderFragmentWGSL, "wf2");
+  assert.equal(cp.dispatched[0].commands[0].data.computeParticles![0].renderFragmentWGSL, "wf2");
 
   const unrelated = harness([], { points: [{ shaderLayout: { material: "Sparks" } }] });
   unrelated.window.__gosx_dev_selena_swap(update);

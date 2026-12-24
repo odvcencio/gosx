@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -13,15 +14,38 @@ const moduleSrc = hostFragmentScope + "\n" + fs.readFileSync(
   "utf8"
 );
 
-function makeNode(tag, text = "") {
-  const attrs = new Map();
-  const node = {
+interface FakeNode {
+  nodeType: number;
+  nodeValue: null;
+  tagName: string;
+  textContent: string;
+  parentNode: FakeRoot | null;
+  readonly outerHTML?: string;
+  getAttribute(name: string): string | null;
+  setAttribute(name: string, value: string): void;
+  removeAttribute(name: string): void;
+  cloneNode(): FakeNode;
+  remove(): void;
+}
+interface FakeRoot {
+  childNodes: FakeNode[];
+  readonly children: FakeNode[];
+  readonly lastElementChild: FakeNode | null;
+  appendChild(node: FakeNode): FakeNode;
+  removeChild(node: FakeNode): FakeNode;
+  replaceChild(next: FakeNode, previous: FakeNode): FakeNode;
+  insertBefore(node: FakeNode, anchor: FakeNode | null): FakeNode;
+}
+
+function makeNode(tag: string, text = "") {
+  const attrs = new Map<string, string>();
+  const node: FakeNode = {
     nodeType: 1,
     nodeValue: null,
     tagName: tag.toUpperCase(),
     textContent: text,
     parentNode: null,
-    getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null; },
+    getAttribute(name) { return attrs.has(name) ? attrs.get(name)! : null; },
     setAttribute(name, value) { attrs.set(name, String(value)); },
     removeAttribute(name) { attrs.delete(name); },
     cloneNode() {
@@ -44,8 +68,8 @@ function makeNode(tag, text = "") {
   return node;
 }
 
-function makeRoot(nodes = []) {
-  const root = {
+function makeRoot(nodes: FakeNode[] = []) {
+  const root: FakeRoot = {
     childNodes: [],
     get children() { return this.childNodes; },
     get lastElementChild() { return this.childNodes[this.childNodes.length - 1] || null; },
@@ -82,13 +106,19 @@ function makeRoot(nodes = []) {
   return root;
 }
 
-function runModule(options = {}) {
-  const parse = (html) => {
+interface ModuleOptions {
+  gosx?: object;
+  runtimeDOM?: { inTransaction(): boolean };
+  dispose?(node: FakeNode): void;
+  mount?(node: FakeNode): void;
+}
+function runModule(options: ModuleOptions = {}) {
+  const parse = (html: string) => {
     const match = /^<([a-z0-9-]+)>([\s\S]*)<\/\1>$/.exec(String(html || "").trim());
     return match ? makeNode(match[1], match[2]) : null;
   };
   const document = {
-    createElement(tag) {
+    createElement(tag: string) {
       assert.equal(tag, "template");
       let html = "";
       const content = {};
@@ -100,7 +130,7 @@ function runModule(options = {}) {
       });
       return {
         content,
-        set innerHTML(value) { html = value; },
+        set innerHTML(value: string) { html = value; },
       };
     },
   };
@@ -110,7 +140,7 @@ function runModule(options = {}) {
     ...(options.dispose ? { __gosx_dispose_runtime_content: options.dispose } : {}),
     ...(options.mount ? { __gosx_mount_runtime_content: options.mount } : {}),
   };
-  const context = { window, document, console };
+  const context: Context = { window, document, console };
   vm.createContext(context);
   vm.runInContext(moduleSrc, context);
   return context;
@@ -147,9 +177,9 @@ test("core stream reconciler accepts a domain signature and HTML updates", () =>
   const context = runModule();
   const root = makeRoot([makeNode("p", "old")]);
   const stream = context.window.__gosx.stream;
-  const signatures = [];
+  const signatures: string[] = [];
   const result = stream.reconcileHTML(root, "<p>new</p>", {
-    signature(node) {
+    signature(node: FakeNode) {
       signatures.push(node.textContent);
       return node.tagName;
     },
@@ -160,8 +190,8 @@ test("core stream reconciler accepts a domain signature and HTML updates", () =>
 });
 
 test("core stream reconciliation disposes replaced nodes and mounts inserted nodes", () => {
-  const disposed = [];
-  const mounted = [];
+  const disposed: FakeNode[] = [];
+  const mounted: FakeNode[] = [];
   const context = runModule({
     runtimeDOM: { inTransaction: () => false },
     dispose(node) { disposed.push(node); },
@@ -180,7 +210,7 @@ test("core stream reconciliation disposes replaced nodes and mounts inserted nod
 });
 
 test("core stream reconciliation defers node lifecycle to an outer DOM transaction", () => {
-  const calls = [];
+  const calls: [step: string, node: FakeNode][] = [];
   const context = runModule({
     runtimeDOM: { inTransaction: () => true },
     dispose(node) { calls.push(["dispose", node]); },

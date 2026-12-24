@@ -30,7 +30,7 @@ function midiEngine() {
   return { id: "midi-engine", component: "MidiFixture", kind: "surface", requiredCapabilities: ["midi"] };
 }
 
-function fixture(features) {
+function fixture(features: string[] | null) {
   const mount = new FakeElement("div", null);
   mount.id = "midi-root";
   const entry = { ...midiEngine(), mountId: "midi-root" };
@@ -69,7 +69,7 @@ test("a no-probe miss is never cached: the probe added later wins (case C)", asy
   await flushAsyncWork();
   assert.equal(env.context.__gosx.engines.get("midi-engine"), undefined);
 
-  const manifestEl = env.document.getElementById("gosx-manifest");
+  const manifestEl = env.document.getElementById("gosx-manifest")!;
   const manifest = JSON.parse(manifestEl.textContent);
   manifest.features = ["probe-fixture"];
   manifestEl.textContent = JSON.stringify(manifest);

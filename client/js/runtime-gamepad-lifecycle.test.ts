@@ -15,7 +15,10 @@ function pad(index = 0, pressed = true) {
   };
 }
 
-async function mountInput(split, options = {}) {
+interface InputOptions { pads?: ReturnType<typeof pad>[]; engines?: number; hidden?: boolean; api?: "missing" | "throwing" | "inaccessible"; }
+type InputFixture = Awaited<ReturnType<typeof mountInput>>;
+
+async function mountInput(split: boolean, options: InputOptions = {}) {
   const state = { pads: options.pads || [], scans: 0, fail: false };
   const mounts = Array.from({ length: options.engines || 1 }, (_, i) => {
     const mount = new FakeElement("div", null);
@@ -68,14 +71,14 @@ async function mountInput(split, options = {}) {
       for (let i = 0; i < 6 && raf.count(); i++) raf.flush(time += 16);
       assert.equal(raf.count(), 0, "polling and one-shot input delivery settle");
     },
-    signal(name) { return sharedSignalValue(env, "$input." + name); },
-    event(name) { env.context.dispatchEvent({ type: name }); },
-    hidden(hidden) { env.document.hidden = hidden; env.document.dispatchEvent({ type: "visibilitychange" }); },
+    signal(name: string) { return sharedSignalValue(env, "$input." + name); },
+    event(name: string) { env.context.dispatchEvent({ type: name }); },
+    hidden(hidden: boolean) { env.document.hidden = hidden; env.document.dispatchEvent({ type: "visibilitychange" }); },
     dispose(i = 0) { env.context.__gosx_dispose_engine("gosx-gamepad-input-" + i); },
   };
 }
 
-function assertCleared(fixture, slot = 0) {
+function assertCleared(fixture: InputFixture, slot = 0) {
   const prefix = "gamepad" + slot + ".";
   assert.equal(fixture.signal(prefix + "connected"), false);
   for (const key of ["leftX", "leftY", "rightX", "rightY"]) assert.equal(fixture.signal(prefix + key), 0, key);
@@ -84,7 +87,7 @@ function assertCleared(fixture, slot = 0) {
   }
 }
 
-function assertInitialNeutral(fixture) {
+function assertInitialNeutral(fixture: InputFixture) {
   fixture.drain();
   assert.equal(fixture.signal("gamepad.count"), 0);
   assert.equal(fixture.signal("gamepad0.connected"), false);
@@ -172,7 +175,7 @@ for (const split of [false, true]) {
     const provider = f.env.context.__gosx.input.providers.gamepad;
     assert.equal(provider.refCount, 2);
     assert.equal(f.state.scans, 1, "second engine shares the first provider scan");
-    assert.equal(f.env.windowListeners.get("gamepadconnected").length, 1);
+    assert.equal(f.env.windowListeners.get("gamepadconnected")!.length, 1);
     f.step(); f.dispose(0);
     assert.equal(provider.refCount, 1);
     const scans = f.state.scans; f.step();
@@ -180,8 +183,8 @@ for (const split of [false, true]) {
     assert.equal(f.signal("gamepad0.buttonY"), true);
     f.dispose(1); f.drain(); assertCleared(f);
     assert.equal(f.env.context.__gosx.input.providers.gamepad, undefined);
-    assert.equal(f.env.windowListeners.get("gamepadconnected").length, 0);
-    assert.equal(f.env.windowListeners.get("gamepaddisconnected").length, 0);
+    assert.equal(f.env.windowListeners.get("gamepadconnected")!.length, 0);
+    assert.equal(f.env.windowListeners.get("gamepaddisconnected")!.length, 0);
     const stopped = f.state.scans;
     f.event("gamepadconnected"); f.hidden(true); f.hidden(false); f.step();
     assert.equal(f.state.scans, stopped, "released provider cannot restart from stale listeners");
@@ -193,7 +196,7 @@ for (const split of [false, true]) {
     assert.deepEqual(f.env.consoleLogs.error, []);
   });
 
-  for (const api of ["missing", "throwing", "inaccessible"]) {
+  for (const api of ["missing", "throwing", "inaccessible"] as const) {
     test(mode + " unavailable gamepad API sleeps without an engine error: " + api, async () => {
       const f = await mountInput(split, { api });
       assertInitialNeutral(f);

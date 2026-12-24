@@ -13,10 +13,12 @@ const { createContext } = require("./runtime-test-harness.ts");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 const ts = require("node:module").createRequire(path.join(__dirname, "../runtime/package.json"))("typescript");
 const { checkGPUBindings } = require("./webgpu-binding-check.mts");
+type TestContext = import("node:test").TestContext;
+type SelenaLayout = import("./runtime-test-harness.ts").SelenaLayout;
 
 const fixture = path.join(__dirname, "testdata", "selena-surface");
 
-function rendererContext(backend) {
+function rendererContext(backend: string) {
   const env = createContext({});
   for (const file of ["10-runtime-primitives.ts", "10-runtime-scene-utils.ts", "11-scene-math.ts", "13-scene-material.ts", "16c1-scene-detail.ts", "16c2-scene-selena-lighting.ts"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "bootstrap-src", file), "utf8"), env.context);
@@ -27,7 +29,13 @@ function rendererContext(backend) {
   return env.context;
 }
 
-function surfaceMaterial() {
+interface SurfaceMaterial {
+  kind: string; shaderBackend: string; customFragment: string; customFragmentWGSL: string;
+  shaderLayout: SelenaLayout & { surface: { abi: string }; surfaceTextures: Array<{ name: string; uri: string; colorSpace: string }> };
+  customUniforms: Record<string, string | number | number[]>;
+  textureDescriptors?: Record<string, { uri: string }>;
+}
+function surfaceMaterial(): SurfaceMaterial {
   return {
     kind: "custom", shaderBackend: "selena",
     shaderLayout: JSON.parse(fs.readFileSync(path.join(fixture, "rock.layout.json"), "utf8")),
@@ -39,14 +47,14 @@ function surfaceMaterial() {
 
 // validate runs a real shader compiler when it is installed, like the other
 // shader tests; CI's shader-validation job installs naga.
-function validate(t, tool, args, source, ext) {
+function validate(t: TestContext, tool: string, args: string[], source: string, ext: string) {
   try { execFileSync(tool, ["--version"], { stdio: "ignore" }); } catch (_error) { t.skip(tool + " not on PATH"); return; }
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "gosx-surface-")), "shader" + ext);
   fs.writeFileSync(file, source);
   execFileSync(tool, [...args, file], { stdio: ["ignore", "pipe", "pipe"] });
 }
 
-function between(source, start, end) {
+function between(source: string, start: string, end: string) {
   const a = source.indexOf(start), b = source.indexOf(end, a);
   assert.ok(a >= 0 && b > a, `missing ${start} .. ${end}`);
   return source.slice(a, b);
@@ -56,7 +64,7 @@ test("WebGPU diagnostics count unsupported custom hooks and accept Selena surfac
   const c = rendererContext("webgpu");
   const surface = surfaceMaterial();
   const unsupported = { ...surface, shaderBackend: "custom" };
-  const read = (material) => c.webGPUCustomMaterialStats([material]);
+  const read = (material: SurfaceMaterial) => c.webGPUCustomMaterialStats([material]);
   for (const key of ["customMaterialFallbacks", "customWGSLFallbacks", "customUniformFallbacks"]) {
     assert.equal(read(surface)[key], 0, key);
     assert.equal(read(unsupported)[key], 1, key);
@@ -86,7 +94,7 @@ test("WebGPU splices the surface hook into the standard PBR fragment", (t) => {
     assert.ok(color.includes(shared), "surface variant keeps " + shared);
   }
   const standard = between(base, "fn gosxPBRColor(in: VertexOutput) -> vec4f {", "@fragment fn fragmentMain");
-  const tail = (source) => source.slice(source.indexOf("    let V = normalize(frame.cameraPos - in.worldPos);"));
+  const tail = (source: string) => source.slice(source.indexOf("    let V = normalize(frame.cameraPos - in.worldPos);"));
   assert.equal(tail(color), tail(standard), "everything after the material block is the standard lighting");
   validate(t, "naga", [], shader, ".wgsl");
 });
@@ -102,14 +110,14 @@ test("WebGL splices the surface hook into the standard PBR fragment", (t) => {
   assert.match(main, /SelenaSurface gosxS = selenaSurface\(SelenaSurfaceGeo\(v_worldPosition, normalize\(v_normal\), v_uv/);
   assert.match(main, /if \(u_unlit\) \{/, "the unlit branch stays");
   assert.doesNotMatch(main, /vec3 albedo = u_albedo;|u_hasAlbedoMap|u_hasNormalMap/);
-  const tail = (source) => source.slice(source.indexOf("    vec3 V = normalize(u_cameraPosition - v_worldPosition);"));
+  const tail = (source: string) => source.slice(source.indexOf("    vec3 V = normalize(u_cameraPosition - v_worldPosition);"));
   assert.equal(tail(main), tail(base.slice(base.indexOf("void main() {"))), "everything after the material block is the standard lighting");
   validate(t, "glslangValidator", [], c.scenePBRFragmentSourceForContext({ getExtension: () => null, getParameter: () => 16 }, shader), ".frag");
 });
 
 test("a surface hook that reads geo.color owns the instance color on both backends", () => {
   const cases = [["webgpu", "WGSL_PBR_FRAGMENT", "sceneWebGPUSelenaSurfaceFragment", "customFragmentWGSL", /var albedo = gosxS\.baseColor \* in\.instanceColor\.rgb;/, /var albedo = gosxS\.baseColor;/],
-    ["webgl", "SCENE_PBR_FRAGMENT_SOURCE", "sceneWebGLSelenaSurfaceFragment", "customFragment", /vec3 albedo = gosxS\.baseColor \* v_instanceColor\.rgb;/, /vec3 albedo = gosxS\.baseColor;/]];
+    ["webgl", "SCENE_PBR_FRAGMENT_SOURCE", "sceneWebGLSelenaSurfaceFragment", "customFragment", /vec3 albedo = gosxS\.baseColor \* v_instanceColor\.rgb;/, /vec3 albedo = gosxS\.baseColor;/]] as const;
   for (const [backend, base, splice, field, multiplied, owned] of cases) {
     const c = rendererContext(backend);
     const source = vm.runInContext(base, c);
@@ -128,12 +136,12 @@ test("a surface hook that reads geo.color owns the instance color on both backen
 
 test("WebGL builds an instanced surface program from the instanced vertex stage", () => {
   const c = rendererContext("webgl");
-  const sources = [], names = [];
-  const gl = new Proxy({ VERTEX_SHADER: 35633, FRAGMENT_SHADER: 35632, COMPILE_STATUS: 35713, LINK_STATUS: 35714,
-    createShader: (type) => ({ type }), shaderSource: (shader, source) => { shader.source = source; sources.push(source); },
+  const sources: string[] = [], names: string[] = [];
+  const gl = new Proxy<Record<string, unknown>>({ VERTEX_SHADER: 35633, FRAGMENT_SHADER: 35632, COMPILE_STATUS: 35713, LINK_STATUS: 35714,
+    createShader: (type: GLenum) => ({ type }), shaderSource: (shader: { source?: string }, source: string) => { shader.source = source; sources.push(source); },
     getShaderParameter: () => true, createProgram: () => ({}), getProgramParameter: () => true, getExtension: () => null,
-    getAttribLocation: (_p, name) => (names.push(name), names.length), getUniformLocation: (_p, name) => ({ name }),
-  }, { get: (target, key) => key in target ? target[key] : () => null });
+    getAttribLocation: (_p: object, name: string) => (names.push(name), names.length), getUniformLocation: (_p: object, name: string) => ({ name }),
+  }, { get: (target, key: string) => key in target ? target[key] : () => null });
   const cache = new Map();
   const material = surfaceMaterial();
   const info = c.sceneWebGLSelenaSurfaceProgram(gl, cache, material, "instanced");
@@ -149,8 +157,9 @@ test("WebGL builds an instanced surface program from the instanced vertex stage"
   assert.equal(c.sceneWebGLSelenaSurfaceProgram(gl, cache, null, "instanced"), null);
 });
 
+interface InstancedPipeline { layout: string; vertex: { module: string }; fragment: { module: string; targets: Array<{ blend: GPUBlendState }> }; }
 test("WebGPU instanced pipelines take a surface variant's layout and fragment", () => {
-  const created = [];
+  const created: InstancedPipeline[] = [];
   const c = rendererContext("webgpu");
   const state = {
     pipelineCache: {}, targetFormat: "rgba8unorm", activeSampleCount: 1, selectiveBloom: false, pbrShadowsActive: true,
@@ -160,10 +169,10 @@ test("WebGPU instanced pipelines take a surface variant's layout and fragment", 
   const device = {
     pushErrorScope() {},
     popErrorScope: async () => null,
-    createRenderPipeline(desc) { created.push(desc); return desc; },
+    createRenderPipeline(desc: InstancedPipeline) { created.push(desc); return desc; },
   };
   const surface = { key: "surface0", pipelineLayout: "surface-layout", fragment: "surface-frag" };
-  const create = (variant) => c.getPBRInstancedPipeline(state, device, "alpha", false, variant);
+  const create = (variant: boolean | typeof surface) => c.getPBRInstancedPipeline(state, device, "alpha", false, variant);
   const plain = create(false), detail = create(true), hooked = create(surface);
   assert.deepEqual(created.map(desc => [desc.layout, desc.fragment.module]), [["pbr-layout", "pbr-frag"], ["detail-layout", "detail-frag"], ["surface-layout", "surface-frag"]]);
   assert.ok(created.every(desc => desc.vertex.module === "instanced-vertex"), "every variant uses the instanced vertex stage");
@@ -217,7 +226,7 @@ test("surface textures ride the standard slots with their color space and REPEAT
 test("WebGL picks the surface program, waits for it, and uploads prefixed params", () => {
   const c = rendererContext("webgl");
   let created = 0;
-  c.sceneWebGLCreateSelenaSurfaceProgram = (_gl, _material, skinned) => { created++; return { program: { skinned }, uniforms: {}, surface: [] }; };
+  c.sceneWebGLCreateSelenaSurfaceProgram = (_gl: object, _material: SurfaceMaterial, skinned: boolean) => { created++; return { program: { skinned }, uniforms: {}, surface: [] }; };
   const cache = new Map(), gl = {};
   const custom = () => "custom";
   const material = surfaceMaterial();
@@ -229,30 +238,31 @@ test("WebGL picks the surface program, waits for it, and uploads prefixed params
   assert.equal(c.sceneWebGLAuthoredProgram(gl, cache, { kind: "custom" }, false, custom), "custom");
   assert.equal(c.sceneWebGLAuthoredProgram(gl, cache, { kind: "custom" }, true, custom), null);
 
-  const calls = [];
-  const record = (loc, ...values) => calls.push([loc, values.length === 1 && typeof values[0] === "object" ? Array.from(values[0]) : (values.length === 1 ? values[0] : values)]);
-  const upload = {};
+  const calls: Array<[location: string, value: number | Array<number | number[]>]> = [];
+  const record = (loc: string, ...values: Array<number | number[]>) => calls.push([loc, values.length === 1 && typeof values[0] === "object" ? Array.from(values[0]) : (values.length === 1 ? values[0] : values)]);
+  const upload: Record<string, typeof record> = {};
   for (const name of ["uniform1f", "uniform2f", "uniform3f", "uniform4f", "uniform1fv", "uniform2fv", "uniform3fv", "uniform4fv", "uniformMatrix3fv", "uniformMatrix4fv"]) upload[name] = record;
   const fields = material.shaderLayout.uniformBlock.fields;
   const params = fields.map((field) => ({ field, location: "selena_" + field.name }));
-  c.sceneWebGLUploadSelenaSurface(upload, { surface: params }, material, (m, _layout, field) => m.customUniforms[field.name]);
+  c.sceneWebGLUploadSelenaSurface(upload, { surface: params }, material, (m: SurfaceMaterial, _layout: SelenaLayout, field: { name: string }) => m.customUniforms[field.name]);
   assert.deepEqual(calls.map((call) => call[0]).sort(), params.map((p) => p.location).sort());
-  assert.ok(calls.some((call) => call[0] === "selena_roughness" && Math.abs(call[1] - 0.6) < 1e-6));
+  assert.ok(calls.some((call) => call[0] === "selena_roughness" && Math.abs(call[1] as number - 0.6) < 1e-6));
   c.sceneWebGLUploadSelenaSurface(upload, { uniforms: {} }, material, () => { throw new Error("a non-surface program uploads nothing"); });
 });
 
+interface SurfaceBuffer { desc: object; destroyed: boolean; destroy(): void; }
 test("WebGPU retains one @group(2) buffer and uploads changed surface parameters", () => {
   const c = rendererContext("webgpu");
   c.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2 };
   c.GPUBufferUsage = { UNIFORM: 64, COPY_DST: 8 };
-  const writes = [];
+  const writes: Array<[buffer: SurfaceBuffer, offset: number, values: number[]]> = [];
   const device = checkGPUBindings({
-    queue: { writeBuffer(buffer, offset, data, start = 0, size = data.length) {
+    queue: { writeBuffer(buffer: SurfaceBuffer, offset: number, data: Float32Array, start = 0, size = data.length) {
       writes.push([buffer, offset, Array.from(data.subarray(start, start + size))]);
     } },
-    createBuffer: (desc) => ({ desc, destroyed: false, destroy() { this.destroyed = true; } }),
-    createBindGroupLayout: (desc) => ({ desc }), createPipelineLayout: (desc) => ({ desc }),
-    createShaderModule: (desc) => ({ desc }), createBindGroup: (desc) => ({ desc }),
+    createBuffer: (desc: object): SurfaceBuffer => ({ desc, destroyed: false, destroy() { this.destroyed = true; } }),
+    createBindGroupLayout: (desc: object) => ({ desc }), createPipelineLayout: (desc: object) => ({ desc }),
+    createShaderModule: (desc: object) => ({ desc }), createBindGroup: (desc: object) => ({ desc }),
   });
   const resources = c.sceneWebGPUSelenaSurfaceResources();
   const material = surfaceMaterial();
@@ -266,7 +276,7 @@ test("WebGPU retains one @group(2) buffer and uploads changed surface parameters
   const group = c.sceneWebGPUSelenaSurfaceGroup(device, resources, material, variant, frame);
   assert.equal(c.sceneWebGPUSelenaSurfaceGroup(device, resources, material, variant, frame), group);
   assert.equal(writes.length, 1, "one upload per frame");
-  const fields = Object.fromEntries(material.shaderLayout.uniformBlock.fields.map((f) => [f.name, f.offset / 4]));
+  const fields: Record<string, number> = Object.fromEntries(material.shaderLayout.uniformBlock.fields.map((f) => [f.name, f.offset / 4]));
   const data = writes[0][2];
   assert.ok(Math.abs(data[fields.roughness] - 0.6) < 1e-6);
   assert.deepEqual(data.slice(fields.tint, fields.tint + 3).map((v) => Math.round(v * 100) / 100), [0.9, 0.85, 0.8]);
@@ -293,7 +303,7 @@ test("the surface splice matches the packed shaders in the shipped chunks", () =
       ["albedo", "roughness", "metalness", "volumePathLength", "ambientOcclusion", "emissiveColor", "emissiveStrength", "alphaEnabled", "coverage", "cutoff", "blendOpacity", "surfaceClearcoat", "surfaceClearcoatRoughness", "surfaceSheen", "surfaceTransmission"]],
     ["webgl", "bootstrap-feature-scene3d-webgl.js", "void main() {", /["`\n][ \t]*vec3 albedo ?= ?u_albedo;/, /["`\n][ \t]*gosxSpecularOutput ?= ?vec4\(max\(/, "sceneWebGLSelenaSurfaceFragment",
       ["albedo", "roughness", "metalness", "volumePathLength", "ambientOcclusion", "emissiveColor", "emissiveStrength", "masked", "blendTexAlpha", "surfaceClearcoat", "surfaceClearcoatRoughness", "surfaceSheen", "surfaceTransmission"]],
-  ]) {
+  ] as const) {
     const code = readBuilt(chunk);
     // The shipped PBR fragment packs multiline shader runs into backtick template
     // literals or JSON string literals. Find its albedo read, entry line, and end.

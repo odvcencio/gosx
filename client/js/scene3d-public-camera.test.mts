@@ -5,12 +5,27 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 const ts = createRequire(new URL('../runtime/package.json', import.meta.url))('typescript');
 const source = fs.readFileSync(new URL('../runtime/scene3d/command-runtime.ts',import.meta.url),'utf8');
-const compile = source => ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+const compile = (source: string) => ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+interface CameraPose { kind?: string; x: number; rotationX?: number; fov?: number }
+interface StubCommand { id?: number; kind: number; data: object }
+interface StubHandle {
+ __gosxScene3DCommandReady: boolean;
+ // The last values that the bridge passed on.
+ camera?: CameraPose; clock?: { timeSeconds: number; paused: boolean };
+ applyCommands(commands: StubCommand[]): void; getCamera(): CameraPose;
+ setCamera(camera: CameraPose): void; setAnimationClock(clock: StubHandle['clock']): void;
+}
+interface FakeElement {
+ name: string; nodeType: number; childNodes: FakeElement[]; hidden: boolean; parentNode: FakeElement | null; textContent: string;
+ readonly firstChild: FakeElement | null; __gosxScene3DFallback?: object;
+ setAttribute(): void; appendChild(node: FakeElement): void; removeChild(node: FakeElement): void;
+ insertBefore(node: FakeElement, next: FakeElement): void;
+}
 function harness() {
- const calls=[], attrs={};
- const handle={__gosxScene3DCommandReady:true,applyCommands(commands){calls.push(commands);},getCamera(){return {kind:'perspective',x:2,rotationX:-.8,fov:40};},setCamera(camera){this.camera=camera;},setAnimationClock(clock){this.clock=clock;}};
- const mount={id:'stage',__gosxScene3DHandle:handle,setAttribute(k,v){attrs[k]=v;},getAttribute(k){return attrs[k];},querySelector(){return null;}};
- const window={__gosx:{engines:new Map()}}, document={getElementById(id){return id==='stage'?mount:null;}};
+ const calls: StubCommand[][]=[], attrs: Record<string, string>={};
+ const handle: StubHandle={__gosxScene3DCommandReady:true,applyCommands(commands){calls.push(commands);},getCamera(){return {kind:'perspective',x:2,rotationX:-.8,fov:40};},setCamera(camera){this.camera=camera;},setAnimationClock(clock){this.clock=clock;}};
+ const mount={id:'stage',__gosxScene3DHandle:handle,setAttribute(k: string,v: string){attrs[k]=v;},getAttribute(k: string){return attrs[k];},querySelector(){return null;}};
+ const window: import('node:vm').Context={__gosx:{engines:new Map()}}, document={getElementById(id: string){return id==='stage'?mount:null;}};
  const context=vm.createContext({window,document,Promise,Map,WeakMap,Set,ArrayBuffer,Uint8Array,DataView,TextDecoder,DOMException,Date,setTimeout,clearTimeout});
  vm.runInContext(compile(source),context);
  return {api:window.__gosx_scene3d_command_bridge,window,mount,handle,calls,attrs};
@@ -19,9 +34,9 @@ test('public camera preserves explicit resets and exposes effective pose',async(
  const h=harness();
  assert.equal(h.api.getCamera(h.mount).rotationX,-.8);
  await h.api.setCamera(h.mount,{kind:'perspective',x:0,rotationX:0,fov:40});
- assert.equal(h.handle.camera.rotationX,0);assert.equal(h.handle.camera.x,0);
+ assert.equal(h.handle.camera!.rotationX,0);assert.equal(h.handle.camera!.x,0);
  await h.api.setAnimationClock(h.mount,{timeSeconds:0,paused:true});
- assert.equal(h.handle.clock.paused,true);
+ assert.equal(h.handle.clock!.paused,true);
  assert.equal(await h.api.whenReady(h.mount),true);
 });
 test('readiness cancellation removes its wait and prevents a late mutation',async()=>{
@@ -35,9 +50,9 @@ test('readiness cancellation removes its wait and prevents a late mutation',asyn
  assert.equal(h.handle.camera,undefined);
 });
 test('geometry resolution preserves transaction order and failed fetch leaves scene healthy',async()=>{
- const h=harness();let release;
- h.window.__gosx_scene3d_assets={async resolveCommands(commands){if(commands[0].id===1)await new Promise(resolve=>release=resolve);if(commands[0].id===3)throw new Error('fetch failed');return commands;}};
- const command=id=>({id,kind:0,data:{props:{verticesURL:"/geometry"}}});
+ const h=harness();let release!: () => void;
+ h.window.__gosx_scene3d_assets={async resolveCommands(commands: StubCommand[]){if(commands[0].id===1)await new Promise<void>(resolve=>release=resolve);if(commands[0].id===3)throw new Error('fetch failed');return commands;}};
+ const command=(id: number)=>({id,kind:0,data:{props:{verticesURL:"/geometry"}}});
  const first=h.api.dispatchCommands(h.mount,[command(1)]),second=h.api.dispatchCommands(h.mount,[command(2)]);
  await Promise.resolve();await Promise.resolve();
  assert.equal(h.calls.length,0);release();
@@ -46,7 +61,7 @@ test('geometry resolution preserves transaction order and failed fetch leaves sc
  await h.api.dispatchCommands(h.mount,[command(4)]);assert.deepEqual(h.calls.map(c=>c[0].id),[1,2,4]);
 });
 test('cancellation during geometry fetch cannot mutate a replaced scene',async()=>{
- const h=harness(),abort=new AbortController();let release;
+ const h=harness(),abort=new AbortController();let release!: () => void;
  h.window.__gosx_scene3d_assets={resolveCommands(){return new Promise(resolve=>release=()=>resolve([{id:1}]));}};
  const pending=h.api.dispatchCommands(h.mount,[{id:1,kind:0,data:{props:{verticesURL:"/geometry"}}}],{signal:abort.signal});
  await Promise.resolve();await Promise.resolve();abort.abort();await assert.rejects(pending,{name:'AbortError'});
@@ -58,7 +73,7 @@ test('terminal unsupported readiness rejects without waiting for timeout',async(
 });
 
 test('authored fallback keeps node identity through hidden updates, failure and dispose',()=>{
- function element(name){return {name,nodeType:1,childNodes:[],hidden:false,parentNode:null,textContent:'',setAttribute(){},get firstChild(){return this.childNodes[0]||null;},appendChild(node){if(node.parentNode)node.parentNode.removeChild(node);this.childNodes.push(node);node.parentNode=this;},removeChild(node){this.childNodes.splice(this.childNodes.indexOf(node),1);node.parentNode=null;},insertBefore(node,next){if(node.parentNode)node.parentNode.removeChild(node);this.childNodes.splice(this.childNodes.indexOf(next),0,node);node.parentNode=this;}};}
+ function element(name: string): FakeElement{return {name,nodeType:1,childNodes:[],hidden:false,parentNode:null,textContent:'',setAttribute(){},get firstChild(){return this.childNodes[0]||null;},appendChild(node){if(node.parentNode)node.parentNode.removeChild(node);this.childNodes.push(node);node.parentNode=this;},removeChild(node){this.childNodes.splice(this.childNodes.indexOf(node),1);node.parentNode=null;},insertBefore(node,next){if(node.parentNode)node.parentNode.removeChild(node);this.childNodes.splice(this.childNodes.indexOf(next),0,node);node.parentNode=this;}};}
  const mount=element('mount'),svg=element('svg');mount.appendChild(svg);
  const mountSource=fs.readFileSync(new URL('../runtime/scene3d/mount-lifecycle.ts',import.meta.url),'utf8');
  const helper=mountSource.slice(mountSource.indexOf('function sceneRetainFallback('));

@@ -7,7 +7,7 @@
 // factory lives in ./runtime-test-harness.ts.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") =  require("node:assert/strict");
 const path = require("node:path");
 
 const {
@@ -25,6 +25,12 @@ const {
   mountMaterialMotionScene,
 } = require("./runtime-test-harness.ts");
 
+
+type RenderEngine = import("./runtime-test-harness.ts").RuntimeTestOptions["onRenderEngine"];
+type TextLayoutCall = [text: string, font: string, maxWidth: number, whiteSpace: string, lineHeight: number,
+  options: { maxLines: number; overflow: string }];
+interface CommandsApplied { revision: number; commandCount: number }
+interface CameraEventDetail { detail?: { reason?: string } }
 test("bootstrap hydrates shared-runtime Scene3D programs", async () => {
   const mount = new FakeElement("div", null);
   mount.id = "scene-runtime-root";
@@ -117,8 +123,8 @@ test("bootstrap hydrates shared-runtime Scene3D programs", async () => {
       objectCount: 3,
     }),
   });
-  const textLayoutCalls = [];
-  env.context.__gosx_text_layout = (...args) => {
+  const textLayoutCalls: TextLayoutCall[] = [];
+  env.context.__gosx_text_layout = (...args: TextLayoutCall) => {
     textLayoutCalls.push(args);
     return {
       lines: [{ text: "Orbit node" }, { text: "Shared runtime" }],
@@ -154,7 +160,7 @@ test("bootstrap hydrates shared-runtime Scene3D programs", async () => {
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgl");
   assert.equal(env.engineRenderCalls.length > 0, true);
   assert.equal(env.engineTickCalls.length, 0);
-  const gl = mount.children[0].getContext("webgl");
+  const gl = mount.children[0].getContext("webgl")!;
   assert.ok(gl.ops.some((entry) => entry[0] === "uniform4f" && entry[1] === "u_camera"));
   assert.ok(gl.ops.some((entry) => entry[0] === "vertexAttribPointer" && entry[2] === 3));
   assert.ok(gl.ops.some((entry) => entry[0] === "vertexAttribPointer" && entry[1] === 2 && entry[2] === 3));
@@ -270,14 +276,14 @@ test("Scene3D initial render waits for the second frame boundary", async () => {
   assert.equal(env.engineRenderCalls.length, 1, "second frame performs the initial Scene3D render");
   assert.equal(mount.getAttribute("data-gosx-scene3d-ready"), "true");
   assert.equal(mount.getAttribute("data-gosx-scene3d-mounted"), "true");
-  assert.equal(mount.__gosxScene3DScheduleCounts["schedule:commands"], 1);
-  assert.equal(mount.__gosxScene3DScheduleCounts["schedule:update-props"], 1);
+  assert.equal(mount.__gosxScene3DScheduleCounts!["schedule:commands"], 1);
+  assert.equal(mount.__gosxScene3DScheduleCounts!["schedule:update-props"], 1);
   // The scroll request is retained through async Scene3D startup, so the
   // initial render boundary schedules once more with the same latest reason.
-  assert.equal(mount.__gosxScene3DScheduleCounts["schedule:scroll"], 2);
+  assert.equal(mount.__gosxScene3DScheduleCounts!["schedule:scroll"], 2);
 });
 
-async function mountSharedRuntimeSceneForFrameRegression(id, props, onRenderEngine) {
+async function mountSharedRuntimeSceneForFrameRegression(id: string, props: Record<string, unknown>, onRenderEngine: RenderEngine) {
   const mount = new FakeElement("div", null);
   mount.id = id + "-root";
   mount.width = 320;
@@ -534,8 +540,8 @@ test("Scene3D label layout does not throw under the split runtime+scene3d featur
     },
   });
 
-  const uncaughtErrors = [];
-  env.context.addEventListener("error", (event) => {
+  const uncaughtErrors: unknown[] = [];
+  env.context.addEventListener("error", (event: { error?: unknown }) => {
     uncaughtErrors.push(event && event.error ? event.error : event);
   });
 
@@ -600,12 +606,12 @@ test("Scene3D mount command bridge applies only increasing revisions and reports
       props: { width: 320, height: 180, scene: { objects: [] } },
     }] },
   });
-  const applied = [];
-  mount.addEventListener("gosx:scene3d:commands-applied", (event) => applied.push(event.detail));
+  const applied: CommandsApplied[] = [];
+  mount.addEventListener("gosx:scene3d:commands-applied", (event: { detail: CommandsApplied }) => applied.push(event.detail));
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
 
-  const createLabel = (id) => ({ kind: 0, objectId: id, data: { kind: "label", props: { id, text: id } } });
+  const createLabel = (id: string) => ({ kind: 0, objectId: id, data: { kind: "label", props: { id, text: id } } });
   mount.dispatchEvent(new env.context.CustomEvent("gosx:scene3d:commands", {
     detail: { revision: 2, commands: [createLabel("accepted")] },
   }));
@@ -635,7 +641,7 @@ test("Scene3D WASM motion seam applies a quaternion rotation through SET_TRANSFO
   // Quaternion for +90° about Y: (0, sin45, 0, cos45). Decoded → rotationY = π/2
   // → world-space X/Z extents swap (the box's 1.5 half-width moves to Z).
   const s = Math.SQRT1_2;
-  const tick = (handle, t, reduced, outU8) => {
+  const tick = (handle: number, t: number, reduced: boolean, outU8: Uint8Array) => {
     const f = new Float64Array(outU8.buffer, outU8.byteOffset, outU8.byteLength / 8);
     // packed: [targetID, propID, arity(quat=4), qx, qy, qz, qw]
     f[0] = 0; f[1] = 0; f[2] = 4; f[3] = 0; f[4] = s; f[5] = 0; f[6] = s;
@@ -740,9 +746,9 @@ test("Scene3D declared material motion runs without application flags and releas
   const { state, tickCalls, color, env, raf, loadCalls, unloadCalls } = await mountMaterialMotionScene(false);
   assert.equal(env.context.__gosx_motion_wasm, undefined);
   assert.ok(tickCalls() > 0, "declared material motion must tick without an application flag");
-  const obj = state.objects.get("1");
+  const obj = state!.objects.get("1");
   assert.ok(obj, "expected the glow-cube object in sceneState");
-  assert.deepEqual(obj.customUniforms.emissive, color);
+  assert.deepEqual(obj.customUniforms!.emissive, color);
   assert.equal(loadCalls(), 1);
   await env.context.__gosx_dispose_page();
   assert.deepEqual(unloadCalls, [1]);
@@ -761,11 +767,11 @@ test("Scene3D material motion releases a loaded program whose references fail", 
 
 test("Scene3D material program replacement releases each mount-owned handle", async () => {
   const { mount, env, raf, loadCalls, unloadCalls, tickCalls } = await mountMaterialMotionScene(false);
-  mount.__gosxScene3DHandle.updateSceneProps({scene:{materialMotionProgram:"AQID"}});
+  mount.__gosxScene3DHandle!.updateSceneProps({scene:{materialMotionProgram:"AQID"}});
   raf.flush(100); await flushAsyncWork();
   assert.equal(loadCalls(), 2);
   assert.deepEqual(unloadCalls, [1]);
-  mount.__gosxScene3DHandle.updateSceneProps({scene:{}});
+  mount.__gosxScene3DHandle!.updateSceneProps({scene:{}});
   raf.flush(200); await flushAsyncWork();
   assert.deepEqual(unloadCalls, [1, 2]);
   const before = tickCalls(); raf.flush(300); await flushAsyncWork();
@@ -1044,8 +1050,8 @@ test("bootstrap drives shared-runtime Scene3D orbit controls without authored JS
       objectCount: 1,
     }),
   });
-  const cameraEvents = [];
-  env.document.addEventListener("gosx:engine:scene-camera", (event) => cameraEvents.push(event.detail));
+  const cameraEvents: CameraEventDetail[] = [];
+  env.document.addEventListener("gosx:engine:scene-camera", (event: { detail: CameraEventDetail }) => cameraEvents.push(event.detail));
 
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
@@ -1068,7 +1074,7 @@ test("bootstrap drives shared-runtime Scene3D orbit controls without authored JS
   assert.equal(typeof mounted.handle.getCamera, "function");
   assert.equal(typeof mounted.handle.setCamera, "function");
   const orbitTarget = { x: 0, y: 0.2, z: 0.8 };
-  const cameraDistanceToTarget = (camera) => Math.hypot(
+  const cameraDistanceToTarget = (camera: { x: number; y: number; z: number }) => Math.hypot(
     camera.x - orbitTarget.x,
     camera.y - orbitTarget.y,
     camera.z - orbitTarget.z,
@@ -1274,7 +1280,7 @@ test("bootstrap drives shared-runtime Scene3D first-person controls without auth
   await flushAsyncWork();
 
   const canvas = mount.firstElementChild;
-  const gl = canvas.getContext("webgl");
+  const gl = canvas.getContext("webgl")!;
   const initialCamera = gl.ops.filter((entry) => entry[0] === "uniform4f" && entry[1] === "u_camera").at(-1);
   const initialRotation = gl.ops.filter((entry) => entry[0] === "uniform3f" && entry[1] === "u_camera_rotation").at(-1);
   assert.ok(initialCamera);

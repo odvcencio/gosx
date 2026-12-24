@@ -1,16 +1,25 @@
 "use strict";
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const { readBuilt } = require("./built-runtime.ts");
 const path = require("node:path");
 const { createBoardWebGPUHarness, flushAsyncWork, bundleMeshScene, bundleBoxes, deviceCallSnapshot, runScript } = require("./runtime-test-harness.ts");
 
-function firstScene(api, lit) {
+type SceneFrameAPI = import("./runtime-test-harness.ts").SceneFrameAPI;
+type SceneDrawBundle = import("./runtime-test-harness.ts").SceneDrawBundle;
+type SceneObjectRecord = import("./runtime-test-harness.ts").SceneObjectRecord;
+type FakeGPUPass = import("./runtime-test-harness.ts").FakeGPUPass;
+type FakeGPUDevice = import("./runtime-test-harness.ts").FakeGPUDevice;
+type FakePipeline = import("./runtime-test-harness.ts").FakeGPURenderPipeline | import("./runtime-test-harness.ts").FakeGPUComputePipeline;
+// startup() replaces the pipeline makers by name.
+type PipelineDevice = FakeGPUDevice & Record<string, (desc: { label: string }) => FakePipeline | Promise<FakePipeline>>;
+
+function firstScene(api: SceneFrameAPI, lit: boolean) {
   if (!lit) return bundleMeshScene(api, bundleBoxes(10, 1));
   const state = api.createSceneState({ scene: {
     materials: [{ id: "m", color: "#8de1ff", roughness: 0.4, metalness: 0.1 }, { id: "glass", color: "#ffffff", opacity: 0.5, blendMode: "alpha" }],
-    objects: bundleBoxes(10, 1).map(o => Object.assign(o, { castShadow: true, receiveShadow: true })).concat([{ id: "g", kind: "box", width: 1, height: 1, depth: 1, x: 0, y: 1, z: 0, material: "glass", wireframe: false }]),
+    objects: bundleBoxes(10, 1).map<SceneObjectRecord>(o => Object.assign(o, { castShadow: true, receiveShadow: true })).concat([{ id: "g", kind: "box", width: 1, height: 1, depth: 1, x: 0, y: 1, z: 0, material: "glass", wireframe: false }]),
   } }, { tier: "full" });
   const bundle = api.createSceneRenderBundle(64, 64, "#000000", { x: 0, y: 0, z: 6, fov: 60, near: 0.05, far: 128 }, api.sceneStateObjectsWithMaterials(state), [], [], [], [], {}, 0, [], [], [], [], [], 0, false);
   bundle.lights = [{ kind: "directional", directionX: -1, directionY: -2, directionZ: -1, intensity: 1, castShadow: true, color: "#ffffff" }];
@@ -18,25 +27,25 @@ function firstScene(api, lit) {
   return bundle;
 }
 
-async function startup(lit, asyncPipelines = true, edit = () => {}, fakeDeviceOptions = {}) {
-  const waiting = [], asyncLabels = [];
-  const h = await createBoardWebGPUHarness({ fresh: true, fakeDeviceOptions, configureDevice(device) {
+async function startup(lit: boolean, asyncPipelines = true, edit: (scene: SceneDrawBundle, api: SceneFrameAPI) => SceneDrawBundle | void = () => {}, fakeDeviceOptions = {}) {
+  const waiting: (() => void)[] = [], asyncLabels: string[] = [];
+  const h = await createBoardWebGPUHarness({ fresh: true, fakeDeviceOptions, configureDevice(device: PipelineDevice) {
     device.popErrorScope = () => new Promise(resolve => waiting.push(() => resolve(null)));
     if (asyncPipelines) for (const kind of ["Render", "Compute"]) {
       const create = device["create" + kind + "Pipeline"].bind(device);
       device["create" + kind + "PipelineAsync"] = desc => {
         asyncLabels.push(desc.label);
         const pipeline = create(desc);
-        return new Promise(resolve => waiting.push(() => resolve(pipeline)));
+        return new Promise<FakePipeline>(resolve => waiting.push(() => resolve(pipeline)));
       };
     }
   } });
-  const context = h.canvas.getContext("webgpu"), acquire = context.getCurrentTexture;
+  const context = h.canvas.getContext("webgpu")!, acquire = context.getCurrentTexture;
   let acquired = 0, pending = 0, partial = 0;
   context.getCurrentTexture = () => { acquired++; return acquire(); };
   const construction = { ...deviceCallSnapshot(h.fake), buffers: h.fake.state.buffers.length };
   assert.equal(h.renderer.diagnostics().initialPipelinesReady, false, "initial readiness needs the prepared bundle");
-  let scene = firstScene(h.env.context.__gosx_scene3d_api, lit);
+  let scene: SceneDrawBundle = firstScene(h.env.context.__gosx_scene3d_api, lit);
   scene = edit(scene, h.env.context.__gosx_scene3d_api) || scene;
   let result;
   for (let i = 0; i < 20; i++) {
@@ -44,7 +53,7 @@ async function startup(lit, asyncPipelines = true, edit = () => {}, fakeDeviceOp
     result = h.renderer.render(scene, { width: 64, height: 64 }, { nowMS: i * 16, active: true });
     if (result === "submitted") { assert.equal(h.renderer.diagnostics().initialPipelinesReady, true); break; }
     if (result === "pending") { assert.equal(h.renderer.diagnostics().initialPipelinesReady, false); pending++; partial += acquired - before; }
-    while (waiting.length) waiting.shift()();
+    while (waiting.length) waiting.shift()!();
     await flushAsyncWork();
   }
   const counts = { ...deviceCallSnapshot(h.fake), buffers: h.fake.state.buffers.length, pending, acquired, partial, bundleEncodes: h.fake.state.renderBundleEncoders.length };
@@ -75,7 +84,7 @@ test("a non-water renderer compiles no water, skin or morph shaders", async () =
   try {
     const scene = firstScene(h.env.context.__gosx_scene3d_api, false);
     for (let i = 0; i < 3; i++) { h.renderer.render(scene, { width: 64, height: 64 }); await flushAsyncWork(); }
-    assert.deepEqual(h.fake.state.shaderModules.filter(m => /water|elio|morph/.test(m.label)).map(m => m.label), []);
+    assert.deepEqual(h.fake.state.shaderModules.filter(m => /water|elio|morph/.test(m.label!)).map(m => m.label), []);
     assert.equal(h.fake.state.computePipelines.length, 0);
   } finally { h.renderer.dispose(); }
 });
@@ -103,14 +112,14 @@ for (const label of ["gosx-pbr-opaque", "gosx-post-toneMapping"]) test(`async re
 
 test("a pipeline discovered inside the main pass never acquires or submits the canvas", async () => {
   const h = await createBoardWebGPUHarness({ fresh: true });
-  const context = h.canvas.getContext("webgpu"), acquire = context.getCurrentTexture;
+  const context = h.canvas.getContext("webgpu")!, acquire = context.getCurrentTexture;
   let acquired = 0;
   context.getCurrentTexture = () => { acquired++; return acquire(); };
   try {
     const scene = firstScene(h.env.context.__gosx_scene3d_api, false);
     for (let i = 0; i < 3; i++) { h.renderer.render(scene, { width: 64, height: 64 }); await flushAsyncWork(); }
     scene.environment = { sky: { mode: "physical" } };
-    const waiting = [];
+    const waiting: ((noError: null) => void)[] = [];
     h.fake.device.popErrorScope = () => new Promise(resolve => waiting.push(resolve));
     const before = acquired, passes = h.fake.state.renderPasses.length;
     assert.equal(h.renderer.render(scene, { width: 64, height: 64 }), "pending");
@@ -128,11 +137,11 @@ for (const kind of ["ssao", "gtao", "ssr"]) test(`${kind} that compiles late joi
   // Late work resolves only when released, as on a cold shader cache.
   const held: (() => void)[] = [], late = new RegExp(kind === "ssr" ? "ssr" : "gtao");
   let release = false;
-  const h = await createBoardWebGPUHarness({ fresh: true, configureDevice(device: any) {
+  const h = await createBoardWebGPUHarness({ fresh: true, configureDevice(device) {
     const create = device.createRenderPipeline.bind(device);
-    device.createRenderPipelineAsync = (desc: any) => {
+    device.createRenderPipelineAsync = desc => {
       const pipeline = create(desc);
-      return late.test(desc.label) && !release ? new Promise<unknown>(resolve => held.push(() => resolve(pipeline))) : Promise.resolve(pipeline);
+      return late.test(desc.label!) && !release ? new Promise<FakePipeline>(resolve => held.push(() => resolve(pipeline))) : Promise.resolve(pipeline);
     };
   } });
   try {
@@ -143,7 +152,7 @@ for (const kind of ["ssao", "gtao", "ssr"]) test(`${kind} that compiles late joi
       const from = h.fake.state.renderPasses.length;
       const result = h.renderer.render(scene, { width: 64, height: 64 }, { nowMS: now += 16, active: true });
       await flushAsyncWork();
-      return { result, prepass: h.fake.state.renderPasses.slice(from).some((pass: any) => pass.descriptor.label === "gosx-normal-roughness" && pass.draws.length > 0) };
+      return { result, prepass: h.fake.state.renderPasses.slice(from).some(pass => pass.descriptor.label === "gosx-normal-roughness" && pass.draws.length > 0) };
     };
     for (let i = 0; i < 6; i++) await frame();
     assert.ok(held.length > 0, "the effect's pipelines are still compiling");
@@ -153,7 +162,7 @@ for (const kind of ["ssao", "gtao", "ssr"]) test(`${kind} that compiles late joi
     release = true;
     for (const resolve of held) resolve();
     await flushAsyncWork();
-    const joined: { result: string; prepass: boolean }[] = [];
+    const joined: { result: string | undefined; prepass: boolean }[] = [];
     for (let i = 0; i < 4; i++) joined.push(await frame());
     assert.deepEqual(joined.map(f => f.result), ["submitted", "submitted", "submitted", "submitted"]);
     assert.equal(joined[0].prepass, true, "the effect joins on the first frame after its pipelines are ready");
@@ -227,11 +236,11 @@ test("the shipped VSM chunk draws shadow casters with its own uniform arena", as
     assert.equal(result, "submitted", h.renderer.diagnostics().lastError);
     const passes = h.fake.state.renderPasses;
     const vsm = passes.find(pass => pass.descriptor.label === "gosx-vsm-dirty-pages-raster");
-    const hasDraws = pass => pass.draws.length > 0 || pass.drawIndexeds.length > 0;
+    const hasDraws = (pass: FakeGPUPass) => pass.draws.length > 0 || pass.drawIndexeds.length > 0;
     assert.ok(vsm && hasDraws(vsm), "the VSM atlas must contain actual caster draws");
     const csm = passes.find(pass => pass !== vsm && pass.descriptor.colorAttachments.length === 0 && hasDraws(pass));
     assert.ok(csm, "the regular shadow map also draws casters");
-    const shadowBuffer = pass => pass.bindGroups.find(binding => binding.slot === 0).group.desc.entries[0].resource.buffer;
+    const shadowBuffer = (pass: FakeGPUPass) => pass.bindGroups.find(binding => binding.slot === 0)!.group.desc.entries[0].resource.buffer!;
     const vsmBuffer = shadowBuffer(vsm);
     assert.notEqual(vsmBuffer, shadowBuffer(csm), "the two passes must not overwrite a shared uniform arena");
     h.renderer.dispose();

@@ -11,26 +11,33 @@ const inline = ts.transpileModule(fs.readFileSync(new URL("../runtime/scene3d/an
 }).outputText;
 const lazy = freshFeatureBundleSource("scene3d-animation");
 
+interface ModelRecord {
+  model: { loop: boolean; animationSpeed: number; animationWeight: number; animationFadeInMS: number };
+  animation: string; animationSeq: string; morphTargets: object[]; poseDirty?: boolean;
+  wasmMixerActive?: boolean; wasmMixer?: number;
+  mixer?: { play(name: string, options: object): void; stop(name: string, options: object): void; isPlaying(name: string): boolean };
+}
+
 for (const [publication, source] of [["inline", inline], ["lazy", lazy]]) {
   for (const backend of ["JS", "WASM"]) {
     test(publication + " model controls preserve " + backend + " playback, replay and stop semantics without loading", () => {
-      const calls = [], playing = new Set();
-      const sandbox = { console, document: { head: { appendChild() { assert.fail("control adapters must not load scripts"); } } } };
+      const calls: [method: string, name: string, options: object][] = [], playing = new Set();
+      const sandbox: import("node:vm").Context = { console, document: { head: { appendChild() { assert.fail("control adapters must not load scripts"); } } } };
       sandbox.window = sandbox;
       vm.runInContext(source, vm.createContext(sandbox));
       const api = sandbox.__gosx_scene3d_animation_api;
-      const play = (name, options) => { calls.push(["play", name, JSON.parse(JSON.stringify(options))]); if (name === "walk") playing.add(name); };
-      const stop = (name, options) => { calls.push(["stop", name, JSON.parse(JSON.stringify(options))]); playing.delete(name); };
-      const record = { model: { loop: false, animationSpeed: 1.5, animationWeight: 0.6, animationFadeInMS: 250 }, animation: "", animationSeq: "", morphTargets: [{}] };
+      const play = (name: string, options: object) => { calls.push(["play", name, JSON.parse(JSON.stringify(options))]); if (name === "walk") playing.add(name); };
+      const stop = (name: string, options: object) => { calls.push(["stop", name, JSON.parse(JSON.stringify(options))]); playing.delete(name); };
+      const record: ModelRecord = { model: { loop: false, animationSpeed: 1.5, animationWeight: 0.6, animationFadeInMS: 250 }, animation: "", animationSeq: "", morphTargets: [{}] };
       if (backend === "WASM") {
         record.wasmMixerActive = true; record.wasmMixer = 7;
-        sandbox.__gosx_motion_mixer_play = (handle, name, fadeIn, loop, speed, weight) => {
+        sandbox.__gosx_motion_mixer_play = (handle: number, name: string, fadeIn: number, loop: boolean, speed: number, weight: number) => {
           assert.equal(handle, 7); play(name, { loop, speed, weight, fadeIn });
         };
-        sandbox.__gosx_motion_mixer_stop = (handle, name, fadeOut) => { assert.equal(handle, 7); stop(name, { fadeOut }); };
-        sandbox.__gosx_motion_mixer_is_playing = (handle, name) => { assert.equal(handle, 7); return playing.has(name); };
+        sandbox.__gosx_motion_mixer_stop = (handle: number, name: string, fadeOut: number) => { assert.equal(handle, 7); stop(name, { fadeOut }); };
+        sandbox.__gosx_motion_mixer_is_playing = (handle: number, name: string) => { assert.equal(handle, 7); return playing.has(name); };
       } else {
-        record.mixer = { play, stop, isPlaying: name => playing.has(name) };
+        record.mixer = { play, stop, isPlaying: (name: string) => playing.has(name) };
       }
       api.initializeModelPlayback(record, { ...record.model, animation: " walk ", animationSeq: "initial" });
       assert.equal(record.animation, "walk");

@@ -35,26 +35,26 @@ for (const [name, source] of [["monolith", bootstrapSource], ["selective", boots
 
 test("canceled native navigation resumes, and a superseded abort cannot resume its replacement", async () => {
   const env = createContext({});
-  const listeners = new Map();
-  env.context.navigation = { addEventListener(name, fn) { listeners.set(name, fn); } };
+  const listeners = new Map<string, (event?: object) => void>();
+  env.context.navigation = { addEventListener(name: string, fn: (event?: object) => void) { listeners.set(name, fn); } };
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
   const api = env.context.__gosx.host.lifecycle;
   const first = new env.context.AbortController();
-  listeners.get("navigate")({ destination: { sameDocument: true }, signal: first.signal });
+  listeners.get("navigate")!({ destination: { sameDocument: true }, signal: first.signal });
   assert.equal(api.documentActive(), true, "hash/history changes keep the document active");
-  listeners.get("navigate")({ destination: { sameDocument: false }, signal: first.signal });
+  listeners.get("navigate")!({ destination: { sameDocument: false }, signal: first.signal });
   assert.equal(api.documentActive(), false);
   first.abort();
   await flushAsyncWork();
   assert.equal(api.documentActive(), true);
   const old = new env.context.AbortController();
   const next = new env.context.AbortController();
-  listeners.get("navigate")({ destination: { sameDocument: false }, signal: old.signal });
+  listeners.get("navigate")!({ destination: { sameDocument: false }, signal: old.signal });
   old.abort();
-  listeners.get("navigate")({ destination: { sameDocument: false }, signal: next.signal });
+  listeners.get("navigate")!({ destination: { sameDocument: false }, signal: next.signal });
   await flushAsyncWork();
   assert.equal(api.documentActive(), false);
-  listeners.get("navigateerror")();
+  listeners.get("navigateerror")!();
   assert.equal(api.documentActive(), true, "failed/canceled navigation retains its usable document");
 });
 

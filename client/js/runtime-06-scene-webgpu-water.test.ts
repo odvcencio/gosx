@@ -9,7 +9,7 @@ const { eraseTypeScriptAnnotations, orderedSceneSources, readSceneRendererBacken
 // factory lives in ./runtime-test-harness.ts.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const { readBuilt } = require("./built-runtime.ts");
 const path = require("node:path");
@@ -26,6 +26,8 @@ const {
   createAdaptiveQualityHarness,
   readSceneMountSrc: readCoreMount,
 } = require("./runtime-test-harness.ts");
+
+type SceneWaterClock = import("./runtime-test-harness.ts").SceneWaterClock;
 
 function readSceneMountSrc() {
   return readCoreMount({ leaves: ["model-hydration"] });
@@ -200,12 +202,12 @@ test("bootstrap uploads Scene3D point pixel clamps to WebGL", async () => {
   await flushAsyncWork();
 
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgl");
-  const gl = mount.children[0].getContext("webgl2");
-  assert.ok(gl.ops.some((entry: any) => entry[0] === "getUniformLocation" && entry[1] === "u_minPixelSize"));
-  assert.ok(gl.ops.some((entry: any) => entry[0] === "getUniformLocation" && entry[1] === "u_maxPixelSize"));
-  assert.ok(gl.ops.some((entry: any) => entry[0] === "uniform1f" && entry[1] === "u_minPixelSize" && entry[2] === 3));
-  assert.ok(gl.ops.some((entry: any) => entry[0] === "uniform1f" && entry[1] === "u_maxPixelSize" && entry[2] === 12));
-  assert.ok(gl.ops.some((entry: any) => entry[0] === "drawArrays" && entry[1] === gl.POINTS && entry[3] === 2));
+  const gl = mount.children[0].getContext("webgl2")!;
+  assert.ok(gl.ops.some((entry) => entry[0] === "getUniformLocation" && entry[1] === "u_minPixelSize"));
+  assert.ok(gl.ops.some((entry) => entry[0] === "getUniformLocation" && entry[1] === "u_maxPixelSize"));
+  assert.ok(gl.ops.some((entry) => entry[0] === "uniform1f" && entry[1] === "u_minPixelSize" && entry[2] === 3));
+  assert.ok(gl.ops.some((entry) => entry[0] === "uniform1f" && entry[1] === "u_maxPixelSize" && entry[2] === 12));
+  assert.ok(gl.ops.some((entry) => entry[0] === "drawArrays" && entry[1] === gl.POINTS && entry[3] === 2));
 });
 
 test("bootstrap preserves Scene3D point maxPixelSize from GLB extras", () => {
@@ -583,7 +585,7 @@ test("Scene3D WebGPU water renders an upstream-style pool pass with caustics and
 
 test("Scene3D managed control forms replace the route water-controls bridge", () => {
   const build = fs.readFileSync(path.join(__dirname, "..", "..", "internal", "runtimebundle", "main.go"), "utf8");
-  const controls = eraseTypeScriptAnnotations(orderedSceneSources(["bootstrap-src/19b-scene-control-forms.ts"], ["control-forms"]).map((file: any) => fs.readFileSync(path.join(__dirname, file), "utf8")).join("\n"));
+  const controls = eraseTypeScriptAnnotations(orderedSceneSources(["bootstrap-src/19b-scene-control-forms.ts"], ["control-forms"]).map((file) => fs.readFileSync(path.join(__dirname, file), "utf8")).join("\n"));
   const strictSchema = fs.readFileSync(path.join(__dirname, "bootstrap-src", "15-scene-ir-schema-strict.ts"), "utf8");
   const mount = readSceneMountSrc();
   const waterDir = path.join(__dirname, "..", "..", "examples", "gosx-docs", "app", "demos", "water");
@@ -1521,7 +1523,7 @@ test("Scene3D gt tone mapping runs Uchimura's curve with its contrast, the exact
   assert.match(webgpu, /sceneWebGPUToneMapMode\(effect\.mode\), sceneNumber\(effect\.exposure, 1\.0\), sceneNumber\(effect\.contrast, 1\.0\), 0/);
   // Uchimura's curve (P 1, m .22, l .4, c 1.33, b 0) at contrast 1.1, the
   // values the shaders compute: continuous at both joins and below white.
-  const gt = (x: any, a: any) => {
+  const gt = (x: number, a: number) => {
     const l0 = 0.78 * 0.4 / a, s0 = 0.22 + l0, s1 = 0.22 + a * l0;
     const t = Math.min(Math.max(x / 0.22, 0), 1), w0 = 1 - t * t * (3 - 2 * t), w2 = x >= s0 ? 1 : 0;
     return Math.min(Math.max(0.22 * Math.pow(Math.max(x, 0) / 0.22, 1.33) * w0 + (0.22 + a * (x - 0.22)) * (1 - w0 - w2) + (1 - (1 - s1) * Math.exp(-a / (1 - s1) * (x - s0))) * w2, 0), 1);
@@ -1687,8 +1689,8 @@ test("Scene3D selena camera proximity auto-uniform is renderer-owned on both bac
   assert.match(webgl, /sceneSelenaFrameProximity = Math\.max\(0, Math\.min\(1, sceneNumber\(bundle\.cameraProximity, 0\)\)\);/);
   assert.match(webgpu, /selenaState\.frame\.cameraProximity = Math\.max\(0, Math\.min\(1, sceneNumber\(bundle\.cameraProximity, 0\)\)\);/);
 
-  const webglResolver = webgl.match(/function selenaUniformValue[\s\S]*?\n    }/)[0];
-  const webgpuResolver = webgpu.match(/function sceneSelenaUniformValue[\s\S]*?\n  }/)[0];
+  const webglResolver = webgl.match(/function selenaUniformValue[\s\S]*?\n    }/)![0];
+  const webgpuResolver = webgpu.match(/function sceneSelenaUniformValue[\s\S]*?\n  }/)![0];
   const webglCustomIdx = webglResolver.indexOf('return values[name]');
   const webgpuProximityIdx = webgpuResolver.indexOf('if (name === "cameraProximity")');
   const webgpuCustomIdx = webgpuResolver.indexOf('sceneSelenaMaterialValue(material, name)');
@@ -1707,8 +1709,8 @@ test("Scene3D selena time auto-uniform: time is forced before customUniforms (re
   // The time branch must appear BEFORE the customUniforms early-return in both
   // resolvers (mirrors mvp/normalMatrix), so a compiled `param time` default
   // shipped in customUniforms cannot shadow the per-frame clock.
-  const webglResolver = webgl.match(/function selenaUniformValue[\s\S]*?\n    }/)[0];
-  const webgpuResolver = webgpu.match(/function sceneSelenaUniformValue[\s\S]*?\n  }/)[0];
+  const webglResolver = webgl.match(/function selenaUniformValue[\s\S]*?\n    }/)![0];
+  const webgpuResolver = webgpu.match(/function sceneSelenaUniformValue[\s\S]*?\n  }/)![0];
 
   const webglCustomIdx = webglResolver.indexOf('return values[name]');
   const webglTimeIdx = webglResolver.indexOf('sceneSelenaAutoUniformValue(name, sceneSelenaFrameTime, sceneSelenaFrameProximity)');
@@ -1793,8 +1795,8 @@ test("Scene3D shared water clock is fixed-rate across display cadence and lifecy
   const api = loadSceneWaterClockAPI();
   const options = { simulationHz: 60, maxCatchUpTicks: 2, solverSubsteps: 2 };
 
-  function runCadence(displayHz: any, seconds: any) {
-    const clock: Record<string, any> = {};
+  function runCadence(displayHz: number, seconds: number) {
+    const clock: SceneWaterClock = {};
     api.sceneWaterAdvanceClock(clock, 0, true, false, options);
     const frames = displayHz * seconds;
     for (let frame = 1; frame <= frames; frame += 1) {
@@ -1810,20 +1812,20 @@ test("Scene3D shared water clock is fixed-rate across display cadence and lifecy
     assert.equal(clock.droppedTicks, 0, displayHz + " Hz display must not drop healthy cadence");
   }
 
-  const jitter: Record<string, any> = {};
+  const jitter: SceneWaterClock = {};
   const jitterTimes = [0, 4, 11, 19, 28, 35, 51, 67, 83, 100];
   for (const now of jitterTimes) api.sceneWaterAdvanceClock(jitter, now, true, false, options);
   assert.equal(jitter.tickSeq, 6, "jitter must accumulate elapsed time instead of tying ticks to display count");
   assert.equal(jitter.solverSubstepSeq, 12);
 
-  const stalled: Record<string, any> = {};
+  const stalled: SceneWaterClock = {};
   api.sceneWaterAdvanceClock(stalled, 0, true, false, options);
   api.sceneWaterAdvanceClock(stalled, 100, true, false, options);
   assert.equal(stalled.ticks, 2, "catch-up must be capped");
   assert.equal(stalled.substeps, 4);
   assert.equal(stalled.dropped, 4, "six elapsed ticks minus two executed ticks must drop four");
   assert.equal(stalled.droppedTicks, 4);
-  assert.ok(stalled.accumulatorMS >= 0 && stalled.accumulatorMS < stalled.tickMS);
+  assert.ok(stalled.accumulatorMS! >= 0 && stalled.accumulatorMS! < stalled.tickMS!);
 
   api.sceneWaterAdvanceClock(stalled, 90, true, false, options);
   assert.equal(stalled.ticks, 0, "clock rollback must not simulate");
@@ -1843,12 +1845,24 @@ test("Scene3D shared water clock is fixed-rate across display cadence and lifecy
   api.sceneWaterAdvanceClock(stalled, 12000, true, false, options);
   assert.equal(stalled.ticks, 0, "first frame after offscreen resume must never catch up");
 });
+
+type WaterEventQueue = Map<number, { id: number }>;
+// The variables around drainWaterEvents in the renderer. Running the extracted source adds the function.
+interface WaterEventSandbox {
+  pendingDropEvents: WaterEventQueue; pendingObjectDisplacementEvents: WaterEventQueue;
+  // Each call says whether it was applied.
+  sim: { drop(event: { id: number }): boolean; displace(event: { id: number }): boolean };
+  primeCount: number; primeRipples(): void;
+  lastDropEventID: number; lastObjectDisplacementEventID: number; drainedWaterEventCount: number;
+  drainWaterEvents?(): void;
+}
+
 // Behavioral drain harness: readSceneRendererBackendSrc erases TS types,
 // generics (<T>) and non-null assertions (!) to spaces, so source regexes on
 // drainPendingEvents/drainWaterEvents are fragile even when they pass. Extract
 // the type-erased functions through `var disposed = false` and run them for
 // real with supplied pending maps / sim / counters.
-function exerciseWebGLWaterEventDrain(webgl: any) {
+function exerciseWebGLWaterEventDrain(webgl: string) {
   const vm = require("node:vm");
   const start = webgl.indexOf("function drainPendingEvents");
   const end = webgl.indexOf("var disposed = false", start);
@@ -1856,15 +1870,15 @@ function exerciseWebGLWaterEventDrain(webgl: any) {
   const src = webgl.slice(start, end);
   assert.match(src, /if \(pendingDropEvents\.size\) drainPendingEvents\(pendingDropEvents/);
   assert.match(src, /if \(pendingObjectDisplacementEvents\.size\) drainPendingEvents\(pendingObjectDisplacementEvents/);
-  const applied: any[] = [];
+  const applied: string[] = [];
   const failedDrops = new Set([20]);
   const failedDisplacements = new Set([7]);
-  const sandbox: Record<string, any> = {
+  const sandbox: WaterEventSandbox = {
     pendingDropEvents: new Map([[30, { id: 30 }], [10, { id: 10 }], [20, { id: 20 }]]),
     pendingObjectDisplacementEvents: new Map([[9, { id: 9 }], [5, { id: 5 }], [7, { id: 7 }]]),
     sim: {
-      drop(v: any) { applied.push(`drop:${v.id}`); return !failedDrops.has(v.id); },
-      displace(v: any) { applied.push(`displace:${v.id}`); return !failedDisplacements.has(v.id); },
+      drop(v) { applied.push(`drop:${v.id}`); return !failedDrops.has(v.id); },
+      displace(v) { applied.push(`displace:${v.id}`); return !failedDisplacements.has(v.id); },
     },
     primeCount: 0,
     primeRipples() { sandbox.primeCount++; },
@@ -1874,7 +1888,7 @@ function exerciseWebGLWaterEventDrain(webgl: any) {
   };
   vm.runInNewContext(src, sandbox);
   assert.equal(typeof sandbox.drainWaterEvents, "function", "extracted drainWaterEvents must be callable");
-  sandbox.drainWaterEvents();
+  sandbox.drainWaterEvents!();
   // Unordered ids are sorted; a failed apply breaks that drain (later ids not
   // attempted, failed + later ids retained, last-id/counter not advanced for
   // them) but the other drain still runs.
@@ -1887,7 +1901,7 @@ function exerciseWebGLWaterEventDrain(webgl: any) {
   assert.equal(sandbox.primeCount, 1);
   failedDrops.clear();
   failedDisplacements.clear();
-  sandbox.drainWaterEvents();
+  sandbox.drainWaterEvents!();
   assert.deepEqual(applied.slice(4), ["drop:20", "drop:30", "displace:7", "displace:9"], "retained failures retry in sorted order");
   assert.equal(sandbox.pendingDropEvents.size, 0);
   assert.equal(sandbox.pendingObjectDisplacementEvents.size, 0);
@@ -1895,7 +1909,7 @@ function exerciseWebGLWaterEventDrain(webgl: any) {
   assert.equal(sandbox.lastObjectDisplacementEventID, 9);
   assert.equal(sandbox.drainedWaterEventCount, 6);
   assert.equal(sandbox.primeCount, 2);
-  sandbox.drainWaterEvents();
+  sandbox.drainWaterEvents!();
   assert.equal(sandbox.drainedWaterEventCount, 6, "empty pending maps drain nothing (size guards)");
 }
 
@@ -1912,7 +1926,7 @@ test("Scene3D fixed-clock backend contracts skip zero-tick work and retain event
   exerciseWebGLWaterEventDrain(webgl);
   assert.match(webgl, /if \(clockFrame\.ticks > 0\) \{\s*drainWaterEvents\(\);\s*sim\.simulate\(clockFrame\.substeps\);\s*sim\.recomputeNormal\(\);\s*\}/);
   assert.match(webgl, /var causticsCadenceDue = clockFrame\.ticks > 0 &&[\s\S]*Math\.floor\(logicalCausticsTickSeq \/ expensivePassCadence\)/);
-  assert.doesNotMatch(webgl.match(/function createSceneWaterRendererWebGL[\s\S]*?return \{\s*\n\s*kind: "webgl"/)[0], /requestAnimationFrame|cancelAnimationFrame/);
+  assert.doesNotMatch(webgl.match(/function createSceneWaterRendererWebGL[\s\S]*?return \{\s*\n\s*kind: "webgl"/)![0], /requestAnimationFrame|cancelAnimationFrame/);
 
   assert.match(webgpu, /var hasSimulationTick = canConsumeWaterState && waterClock\.ticks > 0/);
   assert.match(webgpu, /if \(hasSimulationTick && !system\.seeded\)/);
@@ -1933,7 +1947,7 @@ test("Scene3D fixed-clock backend contracts skip zero-tick work and retain event
   assert.doesNotMatch(webgpu, /if \(hasSimulationTick && runWaterSim\) \{\s*var normalResult/);
   assert.match(webgpu, /Math\.floor\(Math\.max\(0, waterClock\.tickSeq \|\| 0\) \/ expensivePassCadence\)/);
 
-  function frameSeam(name: any, next: any) {
+  function frameSeam(name: string, next: string) {
     const start = mount.indexOf(`function ${name}(`);
     const end = mount.indexOf(`function ${next}(`, start);
     assert.ok(start >= 0 && end > start, `${name} must have an inspectable render seam`);
@@ -2140,7 +2154,7 @@ test("Scene3D WebGPU Selena materials can bind live water resources", () => {
 
 test("Scene3D WebGPU Selena materials expose object matrices as auto-uniforms", () => {
   const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
-  const resolver = webgpu.match(/function sceneSelenaUniformValue[\s\S]{0,900}/)[0];
+  const resolver = webgpu.match(/function sceneSelenaUniformValue[\s\S]{0,900}/)![0];
 
   // mvp and viewProjectionMatrix read the live matrix off selenaFrame, which
   // the renderer owns and passes in. The packer itself holds no renderer state.

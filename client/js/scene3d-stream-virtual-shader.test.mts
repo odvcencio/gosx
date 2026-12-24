@@ -10,7 +10,7 @@ function findNagaBin() {
   const candidates = [process.env.NAGA_BIN, path.join(os.homedir(), ".cargo", "bin", "naga"), "naga"].filter(Boolean);
   for (const bin of candidates) {
     try {
-      execFileSync(bin, ["--version"], { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
+      execFileSync(bin!, ["--version"], { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
       return bin;
     } catch (_) {}
   }

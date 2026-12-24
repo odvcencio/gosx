@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -221,7 +222,8 @@ function makeMockWebGPUDevice() {
   return { device, state };
 }
 
-type ModelFetch = (url: string, opts?: { signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; arrayBuffer(): Promise<ArrayBuffer> }>;
+type ModelResponse = { ok: boolean; status: number; arrayBuffer(): Promise<ArrayBuffer> };
+type ModelFetch = (url: string, opts?: { signal?: AbortSignal }) => Promise<ModelResponse>;
 
 function loadDeformableHostSandbox({ fetchMock, consoleWarn, nowMock }: { fetchMock?: ModelFetch; consoleWarn?: (...args: unknown[]) => void; nowMock?: () => number } = {}) {
   const defCode = ts.transpileModule(fs.readFileSync(DEFORMABLE_TS, "utf8"), {
@@ -275,8 +277,17 @@ function loadDeformableHostSandbox({ fetchMock, consoleWarn, nowMock }: { fetchM
 }
 
 type MockDevice = ReturnType<typeof makeMockWebGPUDevice>["device"];
+type MockState = ReturnType<typeof makeMockWebGPUDevice>["state"];
 type RendererState = ReturnType<typeof makeRendererState>["s"];
 type PipelineState = { ready: boolean; pipelineValidation: boolean; pipeline: MockObject };
+interface MountNode {
+  attrs: Map<string, string>; attrWrites: number;
+  // A page sets these to change the speed of the simulation and its wind.
+  __gosxScene3DDeformableTimeScale?: number; __gosxScene3DDeformableWind?: number[];
+  setAttribute(name: string, value: string): void;
+  getAttribute(name: string): string | null;
+  removeAttribute(name: string): void;
+}
 
 function makeRendererState(device: MockDevice) {
   const shadowBGL = device.createBindGroupLayout({ label: "shadow-bgl", entries: [{ binding: 0 }] });
@@ -285,7 +296,7 @@ function makeRendererState(device: MockDevice) {
     layerViews: [{ id: "shadow-2d-layer0" }],
     cascades: [{ lightMatrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) }],
   };
-  const mountNode: any = {
+  const mountNode: MountNode = {
     attrs: new Map<string, string>(),
     attrWrites: 0,
     setAttribute(k: string, v: string) { this.attrWrites++; this.attrs.set(k, v); },
@@ -313,7 +324,7 @@ function makeRendererState(device: MockDevice) {
   };
 }
 
-function createHost(ctx: { __gosx_scene3d_deformable_api: { createDeformableHost(options: object): any } }, s: RendererState, recordedPasses: string[] = []) {
+function createHost(ctx: Context, s: RendererState, recordedPasses: string[] = []) {
   const host = ctx.__gosx_scene3d_deformable_api.createDeformableHost({
     s,
     createValidatedPipeline(device: MockDevice, kind: string, desc: Descriptor) {
@@ -898,20 +909,36 @@ test("shared compute pass, zero steady-state geometry rebuilds, and cached parse
   host.dispose();
 });
 
+// A test may give a pin or a capsule a malformed point.
+interface BonePin { vertex: number; joint: number; bind: number[] | null }
+interface BoneCapsule { joint: number; a: number[]; b: number[] | null; radius: number }
+interface BonePinOptions { hydrated?: boolean; skinnedBodyId?: string; bonePins?: BonePin[] }
+interface CapsuleOptions extends BonePinOptions { withBonePins?: boolean; boneCapsules?: BoneCapsule[] }
+interface SkinOwner { id: string; kind: string; skin?: { jointMatrices: Float32Array }; modelMatrix?: Float32Array }
+interface DeformableSpec {
+  id: string; targetObjectId: string; kind: string; pinnedVertices: number[];
+  skinnedBodyId?: string; bonePins?: BonePin[]; boneCapsules?: BoneCapsule[]; usePhysicsColliders?: boolean;
+  solver: {
+    iterations: number; substeps: number; optimizerModel?: string; waitForOptimizer?: boolean; mode?: string; solverMode?: string;
+  };
+}
+interface DeformableBundle { meshObjects: object[]; deformables: DeformableSpec[]; worldMeshPositions?: Float32Array }
+interface CapsuleRecord { a: number[]; kind: number; b: number[]; radius: number }
+
 // Bone-pin (skinnedBodyId/bonePins) fixtures: skin.jointMatrices is column-major
 // with inverse bind included; host applies it, then the live modelMatrix.
-function bonePinSetup(opts: any = {}) {
+function bonePinSetup(opts: BonePinOptions = {}) {
   const { device, state } = makeMockWebGPUDevice();
   const ctx = loadDeformableHostSandbox();
   const { s } = makeRendererState(device);
   const host = createHost(ctx, s);
   // Rz(90deg) + translation (2,3,4), column-major.
   const joint = new Float32Array([0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 2, 3, 4, 1]);
-  const skinOwner: any = { id: "hero/body", kind: "buffer" };
+  const skinOwner: SkinOwner = { id: "hero/body", kind: "buffer" };
   if (opts.hydrated !== false) skinOwner.skin = { jointMatrices: joint };
   // Rz(90deg) + translation (10,20,30), column-major.
   skinOwner.modelMatrix = new Float32Array([0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 10, 20, 30, 1]);
-  const bundle: any = {
+  const bundle: DeformableBundle = {
     meshObjects: [
       { id: "banner", kind: "plane", bounds: { minX: -1, minY: 0, minZ: 0, maxX: 1, maxY: 2, maxZ: 0.01 } },
       skinOwner,
@@ -931,55 +958,55 @@ function bonePinSetup(opts: any = {}) {
   };
   return { device, state, host, joint, skinOwner, bundle, enc: device.createCommandEncoder() };
 }
-function boneTargetWrites(state: any) {
-  return state.writeBufferCalls.filter((w: any) => String(w.buf.label).endsWith("-target-pos"));
+function boneTargetWrites(state: MockState) {
+  return state.writeBufferCalls.filter((w) => String(w.buf.label).endsWith("-target-pos"));
 }
 function required<T>(value: T | null | undefined, message: string): T {
   if (value == null) throw new Error(message);
   return value;
 }
-function boneFloats(w: any) {
+function boneFloats(w: BufferWrite | undefined) {
   return w ? new Float32Array(w.bytes.buffer, w.bytes.byteOffset, w.bytes.byteLength / 4) : null;
 }
-function boneLastTarget(state: any) {
+function boneLastTarget(state: MockState) {
   return boneFloats(boneTargetWrites(state).at(-1));
 }
-function boneRestPositions(state: any) {
-  const w = state.writeBufferCalls.find((x: any) => String(x.buf.label).endsWith("-positions"));
+function boneRestPositions(state: MockState) {
+  const w = state.writeBufferCalls.find((x) => String(x.buf.label).endsWith("-positions"));
   return boneFloats(w);
 }
-function boneInvMassWrites(state: any) {
-  return state.writeBufferCalls.filter((w: any) => String(w.buf.label).endsWith("-inv-mass"));
+function boneInvMassWrites(state: MockState) {
+  return state.writeBufferCalls.filter((w) => String(w.buf.label).endsWith("-inv-mass"));
 }
-function boneLastInvMass(state: any) {
+function boneLastInvMass(state: MockState) {
   return boneFloats(boneInvMassWrites(state).at(-1));
 }
-function boneVertex(vals: any, v: number) {
-  return [vals[v * 3], vals[v * 3 + 1], vals[v * 3 + 2]];
+function boneVertex(vals: Float32Array | null, v: number) {
+  return [vals![v * 3], vals![v * 3 + 1], vals![v * 3 + 2]];
 }
-function boneHasTargets(state: any) {
-  const ws = state.writeBufferCalls.filter((w: any) => {
+function boneHasTargets(state: MockState) {
+  const ws = state.writeBufferCalls.filter((w) => {
     const label = String(w.buf.label);
     return label.endsWith("-u-inertial") || label === "u-inertial";
   });
   if (!ws.length) return null;
-  const w = ws.at(-1);
+  const w = ws.at(-1)!;
   return new DataView(w.bytes.buffer, w.bytes.byteOffset).getUint32(12, true);
 }
 
 // Bone-capsule colliders: local (skinned) capsules packed into the same 12-float
 // collider record stream as ambient colliders, ahead of them. Record layout:
 // [a.xyz, kind=2, b.xyz, radius, ...pad] — kind at float 3, as for ambient records.
-function capsuleWrites(state: any) {
+function capsuleWrites(state: MockState) {
   // Exact primary collider buffer label; deliberately does NOT match any
   // previous-motion / velocity-snapshot upload buffers.
-  return state.writeBufferCalls.filter((w: any) => w.buf.label === "gosx-deformable-b1-colliders");
+  return state.writeBufferCalls.filter((w) => w.buf.label === "gosx-deformable-b1-colliders");
 }
-function capsuleRecords(state: any) {
+function capsuleRecords(state: MockState) {
   const ws = capsuleWrites(state);
   if (!ws.length) return null;
   const f = required(boneFloats(ws.at(-1)), "capsule collider write must contain packed floats");
-  const out: any[] = [];
+  const out: CapsuleRecord[] = [];
   for (let i = 0; i + 12 <= f.length; i += 12) {
     out.push({
       a: [f[i], f[i + 1], f[i + 2]],
@@ -990,8 +1017,8 @@ function capsuleRecords(state: any) {
   }
   return out;
 }
-function capsuleSetup(opts: any = {}) {
-  const fx: any = bonePinSetup(opts);
+function capsuleSetup(opts: CapsuleOptions = {}) {
+  const fx = bonePinSetup(opts);
   // Capsules stand alone unless a scenario asks to coexist with bone pins.
   if (!opts.withBonePins) fx.bundle.deformables[0].bonePins = [];
   fx.bundle.deformables[0].boneCapsules = opts.boneCapsules ?? [
@@ -1012,7 +1039,7 @@ test("boneCapsules: transformed endpoints, radius and kind=2 packed with no bone
   assert.deepEqual(recs[0].b, [7, 21, 34]);
   assert.equal(recs[0].kind, 2, "capsule records must use kind=2");
   assert.equal(recs[0].radius, 0.125);
-  assert.equal(capsuleWrites(fx.state).at(-1).byteLength, 48, "one capsule = one 12-float record");
+  assert.equal(capsuleWrites(fx.state).at(-1)!.byteLength, 48, "one capsule = one 12-float record");
   fx.host.dispose();
 });
 
@@ -1136,7 +1163,7 @@ test("boneCapsules: coexist with bonePins and precede usePhysicsColliders ambien
 });
 
 test("boneCapsules: capped at 64 records in declaration order", () => {
-  const caps: any[] = [];
+  const caps: BoneCapsule[] = [];
   for (let i = 0; i < 70; i++) caps.push({ joint: 0, a: [i, 0, 0], b: [i + 1, 0, 0], radius: 0.125 });
   const fx = capsuleSetup({ boneCapsules: caps });
   fx.joint.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
@@ -1146,11 +1173,11 @@ test("boneCapsules: capped at 64 records in declaration order", () => {
   const recs = required(capsuleRecords(fx.state), "capsule colliders must be uploaded to the gosx-deformable-b1-colliders buffer");
   assert.ok(recs);
   assert.equal(recs.length, 64, "capsule records must be capped at 64");
-  assert.equal(capsuleWrites(fx.state).at(-1).byteLength, 64 * 48);
+  assert.equal(capsuleWrites(fx.state).at(-1)!.byteLength, 64 * 48);
   assert.deepEqual(recs[0].a, [0, 0, 0]);
   assert.deepEqual(recs[63].a, [63, 0, 0]);
   assert.deepEqual(recs[63].b, [64, 0, 0]);
-  assert.ok(recs.every((r: any) => r.kind === 2 && r.radius === 0.125));
+  assert.ok(recs.every((r) => r.kind === 2 && r.radius === 0.125));
   fx.host.dispose();
 });
 
@@ -1325,11 +1352,11 @@ test("bonePins: noncontiguous last-vertex pin on explicit indexed quad, inverse 
     1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1,
     0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 2, 3, 4, 1,
   ]);
-  const skinOwner: any = { id: "hero/body", kind: "buffer", skin: { jointMatrices: joints }, modelMatrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) };
+  const skinOwner: SkinOwner = { id: "hero/body", kind: "buffer", skin: { jointMatrices: joints }, modelMatrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) };
   const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0]);
   const indices = [0, 1, 2, 1, 3, 2];
   const worldMeshPositions = new Float32Array(indices.flatMap(i => [positions[3 * i], positions[3 * i + 1] + 2, positions[3 * i + 2]]));
-  const bundle: any = {
+  const bundle: DeformableBundle = {
     worldMeshPositions,
     meshObjects: [
       { id: "quad", kind: "buffer", vertices: { positions, indices }, _worldBakedBounds: true, vertexOffset: 0, vertexCount: indices.length, _worldBakedMatrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 2, 0, 1]), bounds: { minX: 0, minY: 2, minZ: 0, maxX: 1, maxY: 3, maxZ: 0.01 } },
@@ -1370,7 +1397,7 @@ test("bonePins: noncontiguous last-vertex pin on explicit indexed quad, inverse 
   assert.deepEqual(boneVertex(boneLastTarget(state), 3), [4, 4, 4]);
 
   // Joint-index change (1 -> 0): structural rebuild, then the last vertex follows joint 0.
-  bundle.deformables[0].bonePins[0].joint = 0;
+  bundle.deformables[0].bonePins![0].joint = 0;
   const buffersBeforeRebind = state.buffers.length;
   const destroyedBeforeRebind = state.destroyed.length;
   host.syncAndStep(enc, bundle, { sceneTime: 40 + 3 / 60 });
@@ -1411,15 +1438,24 @@ test("world-baked indexed shells start at their rendered height and retain pin o
   host.dispose();
   assert.deepEqual(initial, [0,2,0, 1,2,0, 0,3,0, 0,2,1]);
 });
-function stubHostSystems(ctx: any) {
-  const systems: any[] = [];
+
+interface StubFrame { tickIndex: number; finalTick: boolean }
+interface StubSystem {
+  frames: StubFrame[]; copies: number; loaded: object[];
+  step(encoder: object, frame: StubFrame): boolean;
+  stats(): { lastPassesEncoded: number; lastDispatchesEncoded: number };
+  copyPrevPositions(): void; setColliders(): void; loadWeights(weights: object): void; resetWeights(): void;
+  dispose(): void; buffers(): null;
+}
+function stubHostSystems(ctx: Context) {
+  const systems: StubSystem[] = [];
   ctx.__gosx_scene3d_deformable_api.createDeformableSystem = () => {
-    const sys: any = {
-      frames: [] as any[], copies: 0, loaded: [] as any[],
-      step(_enc: any, frame: any) { sys.frames.push(frame); return true; },
+    const sys: StubSystem = {
+      frames: [], copies: 0, loaded: [],
+      step(_enc, frame) { sys.frames.push(frame); return true; },
       stats() { return { lastPassesEncoded: 2, lastDispatchesEncoded: 5 }; },
       copyPrevPositions() { sys.copies++; },
-      setColliders() {}, loadWeights(p: any) { sys.loaded.push(p); }, resetWeights() {},
+      setColliders() {}, loadWeights(p) { sys.loaded.push(p); }, resetWeights() {},
       dispose() {}, buffers() { return null; },
     };
     systems.push(sys);
@@ -1427,7 +1463,7 @@ function stubHostSystems(ctx: any) {
   };
   return systems;
 }
-function stubBundle(modelA = "/models/a.mll", modelB = "/models/b.mll") {
+function stubBundle(modelA = "/models/a.mll", modelB = "/models/b.mll"): DeformableBundle {
   const mk = (id: string, tgt: string, m: string) => ({ id, targetObjectId: tgt, kind: "cloth", pinnedVertices: [0], solver: { optimizerModel: m, iterations: 1, substeps: 1 } });
   return {
     meshObjects: [
@@ -1448,8 +1484,8 @@ test("catchup stats sum all ticks, shared pass counts once per tick, finalTick f
   host.syncAndStep(enc, stubBundle(), 3 / 60, {});
   assert.equal(systems.length, 2);
   for (const sys of systems) {
-    assert.deepEqual(sys.frames.map((f: any) => f.tickIndex), [0, 1, 2]);
-    assert.deepEqual(sys.frames.map((f: any) => f.finalTick), [false, false, true]);
+    assert.deepEqual(sys.frames.map((f) => f.tickIndex), [0, 1, 2]);
+    assert.deepEqual(sys.frames.map((f) => f.finalTick), [false, false, true]);
     assert.equal(sys.copies, 1, "velocity snapshot once per frame");
   }
   assert.equal(host.stats.lastDispatchesEncoded, 30); // 2 systems * 5 * 3 ticks
@@ -1466,7 +1502,7 @@ test("deferred weights fetch: dedup, A->B->A, abort on dispose with no late warn
   const calls: string[] = [];
   const signals: AbortSignal[] = [];
   const warned: unknown[][] = [];
-  let rejectFetch: ((e: any) => void) | null = null;
+  let rejectFetch = null as ((reason: Error) => void) | null; // set by fetchMock
   const fetchMock: ModelFetch = (url, opts) => {
     calls.push(url);
     if (opts?.signal) signals.push(opts.signal);
@@ -1489,22 +1525,22 @@ test("deferred weights fetch: dedup, A->B->A, abort on dispose with no late warn
   assert.ok(signals.length >= 2 && signals.every((sg) => sg instanceof AbortSignal));
   host.dispose();
   assert.ok(signals.every((sg) => sg.aborted), "dispose aborts in-flight fetches");
-  if (rejectFetch) (rejectFetch as any)(new Error("AbortError"));
+  if (rejectFetch) rejectFetch(new Error("AbortError"));
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(warned.length, 0, "no late warning after dispose");
-  assert.ok(systems.every((sys: any) => sys.loaded.length === 0), "no late loadWeights after dispose");
+  assert.ok(systems.every((sys) => sys.loaded.length === 0), "no late loadWeights after dispose");
 });
 
 const ATTR = "data-gosx-deformable-optimizer";
 function optBundle(waitA: boolean, waitB: boolean, urlA = "/models/opt-a.mll", urlB = "/models/opt-b.mll") {
-  const b: any = stubBundle(urlA, urlB);
+  const b = stubBundle(urlA, urlB);
   b.deformables[0].solver.waitForOptimizer = waitA;
   b.deformables[1].solver.waitForOptimizer = waitB;
   return b;
 }
 
 test("waitForOptimizer deferred success: no fallback step while loading, trained after hot-swap, no repeated attr writes", async () => {
-  let resolveFetch: ((v: any) => void) | null = null;
+  let resolveFetch = null as ((response: ModelResponse) => void) | null; // set by fetchMock
   const fetchMock: ModelFetch = (_url) => new Promise((res) => { resolveFetch = res; });
   const clock = { t: 1000 };
   const ctx = loadDeformableHostSandbox({ fetchMock, nowMock: () => clock.t });
@@ -1519,15 +1555,15 @@ test("waitForOptimizer deferred success: no fallback step while loading, trained
   host.syncAndStep(enc, bundle, 1 / 60, {});
   assert.equal(mountNode.getAttribute(ATTR), "loading");
   assert.equal(mountNode.attrWrites, 1, "no repeated attribute writes while status unchanged");
-  assert.ok(systems.every((sys: any) => sys.frames.length === 0), "waiting systems must not step (no fallback sim)");
+  assert.ok(systems.every((sys) => sys.frames.length === 0), "waiting systems must not step (no fallback sim)");
   assert.equal(host.stats.steps, 0);
   assert.equal(host.stats.lastDispatchesEncoded, 0);
   resolveFetch!({ ok: true, status: 200, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) });
   await new Promise((r) => setTimeout(r, 10));
-  assert.ok(systems.every((sys: any) => sys.loaded.length === 1), "late success hot-swaps weights");
+  assert.ok(systems.every((sys) => sys.loaded.length === 1), "late success hot-swaps weights");
   assert.equal(mountNode.getAttribute(ATTR), "trained");
   host.syncAndStep(enc, bundle, 1 / 60, {});
-  assert.ok(systems.every((sys: any) => sys.frames.length === 1), "trained systems step with no catch-up burst");
+  assert.ok(systems.every((sys) => sys.frames.length === 1), "trained systems step with no catch-up burst");
   assert.equal(host.stats.steps, 1);
   host.dispose();
   assert.equal(mountNode.getAttribute(ATTR), null, "dispose clears stale attribute");
@@ -1606,7 +1642,7 @@ test("explicit gd mode never waits or requests model: new entries and updates ig
   const { s, mountNode } = makeRendererState(device);
   const host = createHost(ctx, s);
   const enc = device.createCommandEncoder();
-  const bundle: any = optBundle(true, true, "/models/gd-a.mll", "/models/gd-b.mll");
+  const bundle = optBundle(true, true, "/models/gd-a.mll", "/models/gd-b.mll");
   bundle.deformables[0].solver.mode = "gd";
   bundle.deformables[1].solver.solverMode = "gd";
   host.syncAndStep(enc, bundle, 1 / 60, {});
@@ -1614,19 +1650,19 @@ test("explicit gd mode never waits or requests model: new entries and updates ig
   assert.deepEqual(calls, [], "gd entries must not request optimizer model");
   assert.equal(mountNode.getAttribute(ATTR), null, "gd entries must not wait (loading attr)");
   assert.equal(mountNode.attrWrites, 0);
-  assert.ok(systems.every((sys: any) => sys.frames.length >= 1), "gd entries step immediately despite waitForOptimizer");
-  assert.ok(systems.every((sys: any) => sys.loaded.length === 0), "gd entries never load weights");
+  assert.ok(systems.every((sys) => sys.frames.length >= 1), "gd entries step immediately despite waitForOptimizer");
+  assert.ok(systems.every((sys) => sys.loaded.length === 0), "gd entries never load weights");
   // Update path: change model URLs (same structural key) with wait still true.
-  const framesBefore = systems.map((sys: any) => sys.frames.length);
-  const updated: any = optBundle(true, true, "/models/gd-a2.mll", "/models/gd-b2.mll");
+  const framesBefore = systems.map((sys) => sys.frames.length);
+  const updated = optBundle(true, true, "/models/gd-a2.mll", "/models/gd-b2.mll");
   updated.deformables[0].solver.mode = "gd";
   updated.deformables[1].solver.solverMode = "gd";
   // entry keys derive from def ids/targets; keep ids from stubBundle (d1/d2, a/b)
   host.syncAndStep(enc, updated, 1 / 60, {});
   assert.deepEqual(calls, [], "gd updates must not request optimizer model");
   assert.equal(mountNode.getAttribute(ATTR), null, "gd updates must not wait");
-  assert.ok(systems.every((sys: any, i: number) => sys.frames.length > framesBefore[i]), "gd updates keep stepping");
-  assert.ok(systems.every((sys: any) => sys.loaded.length === 0));
+  assert.ok(systems.every((sys, i) => sys.frames.length > framesBefore[i]), "gd updates keep stepping");
+  assert.ok(systems.every((sys) => sys.loaded.length === 0));
   host.dispose();
 });
 
@@ -1722,16 +1758,16 @@ test("host loads real Eos v4 q8 checkpoints cleanly, reports modelArch/latentDim
   for (const c of urlCases) {
     const fetchMock: ModelFetch = () => new Promise(() => {});
     const ctx = loadDeformableHostSandbox({ fetchMock });
-    const createdOpts: any[] = [];
-    const api: any = ctx.__gosx_scene3d_deformable_api;
-    api.createDeformableSystem = (_device: unknown, _meshData: unknown, opts: any) => {
+    const createdOpts: { latentDim: number }[] = [];
+    const api = ctx.__gosx_scene3d_deformable_api;
+    api.createDeformableSystem = (_device: unknown, _meshData: unknown, opts: { latentDim: number }) => {
       createdOpts.push(opts);
-      const sys: any = {
-        frames: [] as any[], copies: 0, loaded: [] as any[],
-        step(_enc: any, frame: any) { sys.frames.push(frame); return true; },
+      const sys: StubSystem = {
+        frames: [], copies: 0, loaded: [],
+        step(_enc, frame) { sys.frames.push(frame); return true; },
         stats() { return { lastPassesEncoded: 2, lastDispatchesEncoded: 5 }; },
         copyPrevPositions() { sys.copies++; },
-        setColliders() {}, loadWeights(p: any) { sys.loaded.push(p); }, resetWeights() {},
+        setColliders() {}, loadWeights(p) { sys.loaded.push(p); }, resetWeights() {},
         dispose() {}, buffers() { return null; },
       };
       return sys;

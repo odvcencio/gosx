@@ -16,7 +16,7 @@ const {
 const SWAP = ["non-existent mailbox"];
 const LIFECYCLE = ["device was destroyed"];
 
-function stderrFixture(gl, wg, startup = "startup noise\n") {
+function stderrFixture(gl: string, wg: string, startup = "startup noise\n") {
   const capability = "capability: non-existent mailbox\n";
   const glStart = Buffer.byteLength(startup + capability);
   const glContent = gl + "\n";
@@ -148,21 +148,21 @@ test("adapter proof drains capability teardown before renderer case ownership", 
   const end = source.indexOf("\nasync function poll", start);
   assert.ok(start >= 0 && end > start, "capability drain helper must remain extractable");
 
-  const events = [];
-  let loaded;
+  const events: [step: string, ...detail: unknown[]][] = [];
+  let loaded: () => void;
   const context = {
     CAPABILITY_TEARDOWN_DRAIN_MS: 100,
     STEP_MS: 20000,
     currentCaseName: "",
     currentCasePhase: "",
-    waitForEvent(name, timeout) {
+    waitForEvent(name: string, timeout: number) {
       events.push(["wait", name, timeout]);
-      return new Promise((resolve) => { loaded = resolve; });
+      return new Promise<void>((resolve) => { loaded = resolve; });
     },
-    async sleep(ms) { events.push(["sleep", ms]); },
+    async sleep(ms: number) { events.push(["sleep", ms]); },
   };
   const drain = vm.runInNewContext(source.slice(start, end) + "; drainCapabilityPage", context);
-  await drain(async (method, params) => {
+  await drain(async (method: string, params: object) => {
     events.push(["send", method, params]);
     loaded();
   });

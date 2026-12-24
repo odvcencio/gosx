@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import type { FakeGPUBuffer } from "./runtime-test-harness.ts";
 
 const require = createRequire(import.meta.url);
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
@@ -43,8 +44,9 @@ test("BRDF, gtCurve, and DOF shaders guard NaN/+Inf/opposite-vector singularitie
   const glHarness = createWebGLRendererForPost({ fresh: true });
   runScript(bootstrapFeatureScene3DPostFXWebGLSource, glHarness.env.context, "bootstrap-feature-scene3d-postfx-webgl.js");
   const dofGL = glHarness.env.context.__gosx_scene3d_postfx_webgl_api.dofSource;
-  assert.match(dofGL, /clamp\(mix\(rawCenter, vec3\(0\.0\), isnan\(rawCenter\)\), vec3\(0\.0\), vec3\(64\.0\)\)/);
-  assert.match(dofGL, /clamp\(mix\(rawSample, vec3\(0\.0\), isnan\(rawSample\)\), vec3\(0\.0\), vec3\(64\.0\)\)/);
+  // The build renames the locals: the centre pixel, then each sample, is guarded as soon as it is read.
+  assert.match(dofGL, /vec3 (\w+)=\w+\.rgb;\s*vec3 \w+=clamp\(mix\(\1,vec3\(0\.0\),isnan\(\1\)\),vec3\(0\.0\),vec3\(64\.0\)\)/);
+  assert.match(dofGL, /vec3 (\w+)=texture\(u_texture,\w+\)\.rgb;\s*vec3 \w+=clamp\(mix\(\1,vec3\(0\.0\),isnan\(\1\)\),vec3\(0\.0\),vec3\(64\.0\)\)/);
   glHarness.renderer.dispose();
 });
 
@@ -163,7 +165,7 @@ test("WebGL renders indexed BufferGeometry InstancedMesh via drawElementsInstanc
   const bundle = api.createSceneRenderBundle(
     320, 180, "#000000",
     { x: 0, y: 2, z: 8, fov: 60, near: 0.1, far: 100 },
-    [], [], [], [], state.lights, state.environment, 0,
+    [], [], [], [], api.sceneStateLights(state), state.environment, 0,
     [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false,
   );
   const gl = h.canvas.getContext("webgl2");
@@ -176,7 +178,7 @@ test("WebGL renders indexed BufferGeometry InstancedMesh via drawElementsInstanc
 });
 
 test("WebGPU renders indexed BufferGeometry InstancedMesh via drawIndexed in color and shadow passes", async () => {
-  const drawCalls = [];
+  const drawCalls: { label?: string; indexCount: number; instanceCount?: number }[] = [];
   const h = await createBoardWebGPUHarness({
     fresh: true,
     configureDevice(device) {
@@ -233,7 +235,7 @@ test("WebGPU renders indexed BufferGeometry InstancedMesh via drawIndexed in col
   const bundle = api.createSceneRenderBundle(
     320, 180, "#000000",
     { x: 0, y: 2, z: 8, fov: 60, near: 0.1, far: 100 },
-    [], [], [], [], state.lights, state.environment, 0,
+    [], [], [], [], api.sceneStateLights(state), state.environment, 0,
     [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false,
   );
   for (let i = 0; i < 3; i++) {
@@ -248,7 +250,7 @@ test("WebGPU renders indexed BufferGeometry InstancedMesh via drawIndexed in col
 test("WebGL2 unbinds ELEMENT_ARRAY_BUFFER after drawElementsInstanced and deletes stale EBO when mesh geometry is replaced", () => {
   const h = createWebGLRendererForPost({ fresh: true });
   const api = h.env.context.__gosx_scene3d_api;
-  const makeBundle = (indices, revision) => {
+  const makeBundle = (indices: number[], revision: number) => {
     const state = api.createSceneState({
       scene: {
         lights: [
@@ -280,7 +282,7 @@ test("WebGL2 unbinds ELEMENT_ARRAY_BUFFER after drawElementsInstanced and delete
     return api.createSceneRenderBundle(
       320, 180, "#000000",
       { x: 0, y: 2, z: 8, fov: 60, near: 0.1, far: 100 },
-      [], [], [], [], state.lights, state.environment, 0,
+      [], [], [], [], api.sceneStateLights(state), state.environment, 0,
       [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false,
     );
   };
@@ -307,8 +309,8 @@ test("WebGL2 unbinds ELEMENT_ARRAY_BUFFER after drawElementsInstanced and delete
 });
 
 test("WebGPU retires stale instanced GPU buffers after onSubmittedWorkDone when mesh geometry is replaced", async () => {
-  const createdBuffers = [];
-  const workDoneCallbacks = [];
+  const createdBuffers: FakeGPUBuffer[] = [];
+  const workDoneCallbacks: (() => void)[] = [];
   let workDoneResolveCount = 0;
   const h = await createBoardWebGPUHarness({
     fresh: true,
@@ -338,7 +340,7 @@ test("WebGPU retires stale instanced GPU buffers after onSubmittedWorkDone when 
   const api = h.env.context.__gosx_scene3d_api;
   h.canvas.width = 320;
   h.canvas.height = 180;
-  const makeBundle = (indices, revision) => {
+  const makeBundle = (indices: number[], revision: number) => {
     const state = api.createSceneState({
       scene: {
         instancedMeshes: [{
@@ -366,7 +368,7 @@ test("WebGPU retires stale instanced GPU buffers after onSubmittedWorkDone when 
     return api.createSceneRenderBundle(
       320, 180, "#000000",
       { x: 0, y: 2, z: 8, fov: 60, near: 0.1, far: 100 },
-      [], [], [], [], state.lights, state.environment, 0,
+      [], [], [], [], api.sceneStateLights(state), state.environment, 0,
       [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false,
     );
   };
@@ -378,7 +380,7 @@ test("WebGPU retires stale instanced GPU buffers after onSubmittedWorkDone when 
   h.renderer.render(makeBundle([0, 1, 2, 1, 3, 2, 0, 2, 3], 2), { width: 320, height: 180 }, { nowMS: 16, active: true });
   assert.ok(workDoneCallbacks.length >= 1, "expected replacement to await queue.onSubmittedWorkDone before destroying stale buffers");
   assert.ok(firstBatch.every((b) => !b._destroyed), "stale buffers must not be destroyed before onSubmittedWorkDone resolves");
-  while (workDoneCallbacks.length > 0) workDoneCallbacks.shift()();
+  while (workDoneCallbacks.length > 0) workDoneCallbacks.shift()!();
   await flushAsyncWork();
   assert.ok(workDoneResolveCount >= 1);
   assert.ok(firstBatch.some((b) => b._destroyed), "expected stale instanced GPU buffers destroyed once onSubmittedWorkDone resolves");
@@ -452,7 +454,7 @@ test("safe handling of empty and out-of-bounds instanced index arrays across Web
   });
   assert.equal(emptyUnindexed.vertexCount, 0);
   assert.equal(emptyUnindexed.positions.length, 0);
-  const oobDrawCalls = [];
+  const oobDrawCalls: string[] = [];
   helperEnv.context.wgpuDrawInstancedGeometry(
     { meshState: {} },
     {},
@@ -468,8 +470,8 @@ test("instanced and shape settings reach the normalized records and the geometry
   const api = h.env.context.__gosx_scene3d_api;
   const warnings: string[] = [];
   h.env.context.console.warn = (message: string) => warnings.push(String(message));
-  const batch = (entry: any) => api.normalizeSceneInstancedMeshEntry({ id: "batch", count: 1, ...entry }, 0, null);
-  const object = (entry: any) => api.createSceneState({ scene: { objects: [{ id: "o", ...entry }] } }).objects.values().next().value;
+  const batch = (entry: object) => api.normalizeSceneInstancedMeshEntry({ id: "batch", count: 1, ...entry }, 0, null);
+  const object = (entry: object) => api.createSceneState({ scene: { objects: [{ id: "o", ...entry }] } }).objects.values().next().value;
   const points = [{ x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }];
   const cases: [string, () => unknown, unknown][] = [
     ["default cull backend", () => batch({ kind: "box" }).cullBackend, ""],
@@ -498,17 +500,17 @@ test("WebGL2 culls instances where CullBackend says, with the radius of the geom
   // Seen from z=8 at 60 degrees, x=60 is far outside. A sphere of radius 3 at
   // x=10 reaches into view although its centre is more than 2 units outside.
   const at = (x: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1];
-  const drawn = (entry: any) => {
+  const drawn = (entry: object) => {
     const state = api.createSceneState({ scene: { instancedMeshes: [{ id: "batch", kind: "sphere", radius: 3, ...entry }] } });
     const bundle = api.createSceneRenderBundle(320, 180, "#000000", { x: 0, y: 0, z: 8, fov: 60, near: 0.1, far: 100 },
-      [], [], [], [], state.lights, state.environment, 0, [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false);
+      [], [], [], [], api.sceneStateLights(state), state.environment, 0, [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false);
     const gl = h.canvas.getContext("webgl2");
     gl.ops.length = 0;
     h.renderer.render(bundle, { cssWidth: 320, cssHeight: 180, width: 320, height: 180 });
-    return gl.ops.filter((op: any[]) => op[0] === "drawArraysInstanced" || op[0] === "drawElementsInstanced").map((op: any[]) => op[op.length - 1]).join();
+    return gl.ops.filter((op) => op[0] === "drawArraysInstanced" || op[0] === "drawElementsInstanced").map((op) => op[op.length - 1]).join();
   };
   const pair = { count: 2, transforms: at(0).concat(at(60)) };
-  const cases: [string, any, string][] = [
+  const cases: [string, object, string][] = [
     ["no kernel, default backend", pair, "2"],
     ["cpu", { ...pair, cullBackend: "cpu" }, "1"],
     ["kernel", { ...pair, cullKernelWGSL: "cull" }, "1"],
@@ -533,7 +535,7 @@ test("the fallback WebGL renderer draws hairlines beside a drawn surface", () =>
   const resources = api.createSceneWebGLResources(gl, api.createSceneWebGLProgram(gl));
   gl.ops.length = 0;
   api.renderSceneWebGLWorldBundle(gl, bundle, h.canvas, resources);
-  const lines = gl.ops.filter((op: any[]) => op[0] === "drawArrays" && op[1] === gl.LINES);
-  assert.ok(lines.length > 0, `no line draw in ${JSON.stringify(gl.ops.filter((op: any[]) => String(op[0]).startsWith("draw")))}`);
+  const lines = gl.ops.filter((op) => op[0] === "drawArrays" && op[1] === gl.LINES);
+  assert.ok(lines.length > 0, `no line draw in ${JSON.stringify(gl.ops.filter((op) => String(op[0]).startsWith("draw")))}`);
   h.renderer.dispose();
 });

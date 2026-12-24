@@ -10,7 +10,7 @@ const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.t
 
 const test = require("node:test");
 const { sceneControlFormsProbe } = require("./scene3d-test-source.ts");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
@@ -26,6 +26,43 @@ const {
   flushAsyncWork,
   installWasmMotionMixerStub,
 } = require("./runtime-test-harness.ts");
+type Context = import("node:vm").Context;
+type FakeSocket = import("./runtime-test-harness.ts").FakeSocket;
+type FluidObjectState = import("./runtime-test-harness.ts").FluidObjectState;
+type SceneCamera = import("./runtime-test-harness.ts").SceneCamera;
+type Vector3 = import("./runtime-test-harness.ts").Vector3;
+
+// A stand-in for a form of fluid controls, with the members that the control code reads.
+interface FluidForm {
+  dataset: Record<string, string>;
+  elements: Record<string, { value?: string; max?: string; checked?: boolean; disabled: boolean }>;
+  getAttribute(name: string): string | null;
+  setAttribute?(name: string, value: string): void;
+  querySelector?(): null; closest?(): null;
+  __gosxScene3DFluidObjectState?: FluidObjectState;
+}
+
+// The commands that the control code sends, with the water fields that the tests read.
+interface FluidObjectFields {
+  activeObject: string; objectKind: string; objectRadius: number;
+  objectX: number; objectY: number; objectZ: number;
+  objectPreviousSet: boolean; objectPreviousX: number; objectPreviousY: number; objectPreviousZ: number;
+}
+interface FluidWaterSystem extends FluidObjectFields {
+  id: string;
+  poolShape: string; poolWidth: number; poolHeight: number; poolLength: number;
+  dropEventID: number; dropX: number; dropZ: number;
+  dropEvents?: { id: number; x: number; z: number }[];
+  objectDisplacementEvents?: (FluidObjectFields & { id: number })[];
+}
+interface FluidCommand { kind: number; data: { waterSystems: FluidWaterSystem[] } }
+
+// The commands of a tap on the water. Only the system that it hit has the place of a drop.
+interface TapWaterSystem {
+  id: string; poolWidth: number; poolLength: number; seedDrops?: number;
+  dropEventID?: number; dropX?: number; dropZ?: number;
+}
+interface TapCommand { kind: number; data: { waterSystems: TapWaterSystem[]; points?: object[]; computeParticles?: object[] } }
 
 test("P4-M3 motion mixer: glTF model routes clip add/play/update/destroy through the WASM mixer when the flag is on", async () => {
   const mount = new FakeElement("div", null);
@@ -76,13 +113,13 @@ test("P4-M3 motion mixer: glTF model routes clip add/play/update/destroy through
   const animationApi = env.context.__gosx_scene3d_animation_api;
   const originalCreateMixer = animationApi.createMixer;
   let jsMixerCreated = 0;
-  animationApi.createMixer = function trackedCreateMixer(...args) {
+  animationApi.createMixer = function trackedCreateMixer(...args: unknown[]) {
     jsMixerCreated += 1;
     return originalCreateMixer.apply(this, args);
   };
-  let lastJointMatrices = null;
+  let lastJointMatrices: Float32Array = null!; // set by trackedCompute
   const originalComputeJointMatrices = animationApi.computeJointMatrices;
-  animationApi.computeJointMatrices = function trackedCompute(skin, nodeTransforms) {
+  animationApi.computeJointMatrices = function trackedCompute(skin: object, nodeTransforms: object) {
     const result = originalComputeJointMatrices.call(this, skin, nodeTransforms);
     lastJointMatrices = result;
     return result;
@@ -285,7 +322,7 @@ test("P4-M3 motion mixer: stays inert when window.__gosx_motion_wasm is unset (J
   const animationApi = env.context.__gosx_scene3d_animation_api;
   const originalCreateMixer = animationApi.createMixer;
   let jsMixerCreated = 0;
-  animationApi.createMixer = function trackedCreateMixer(...args) {
+  animationApi.createMixer = function trackedCreateMixer(...args: unknown[]) {
     jsMixerCreated += 1;
     return originalCreateMixer.apply(this, args);
   };
@@ -331,8 +368,8 @@ test("P4-M3 motion mixer: grow-and-retick passes dt=0 to avoid double clock adva
   let overflowOnNext = false;
   // dtForOverflowCall / dtForRetickCall record the dt values around the
   // specific grow/re-tick pair we're interested in.
-  let dtForOverflowCall = undefined;
-  let dtForRetickCall = undefined;
+  let dtForOverflowCall: number = undefined!;
+  let dtForRetickCall: number | undefined = undefined;
   let overflowSeen = false;
 
   env.context.__gosx_motion_wasm = true;
@@ -341,7 +378,7 @@ test("P4-M3 motion mixer: grow-and-retick passes dt=0 to avoid double clock adva
   env.context.__gosx_motion_mixer_play = () => {};
   env.context.__gosx_motion_mixer_stop = () => {};
   env.context.__gosx_motion_mixer_is_playing = () => true;
-  env.context.__gosx_motion_mixer_update = (handle, dt, reduced, outU8) => {
+  env.context.__gosx_motion_mixer_update = (handle: number, dt: number, reduced: boolean, outU8: Uint8Array) => {
     const f = new Float64Array(outU8.buffer, outU8.byteOffset, Math.floor(outU8.byteLength / 8));
     if (overflowOnNext && !overflowSeen) {
       overflowSeen = true;
@@ -404,14 +441,14 @@ test("Scene3D managed fluid controls clamp rounded pool radius like upstream", (
     documentElement: { setAttribute() {} },
     querySelector() { return null; },
   };
-  const context = vm.createContext({
+  const context: Context = vm.createContext({
     Date,
     JSON,
     Math,
     Number,
     document,
     performance: { now: () => 0 },
-    sceneNumber(value, fallback) {
+    sceneNumber(value: unknown, fallback: number) {
       const num = Number(value);
       return Number.isFinite(num) ? num : fallback;
     },
@@ -425,7 +462,7 @@ test("Scene3D managed fluid controls clamp rounded pool radius like upstream", (
 
   const api = context.window.__managedFluidObjectTest;
   const cornerRadius = { value: "1", max: "1", disabled: false };
-  const form = {
+  const form: FluidForm = {
     dataset: {},
     elements: {
       paused: { checked: false, disabled: false },
@@ -478,7 +515,7 @@ test("Scene3D managed fluid controls sync previous position on pool resize like 
     querySelector() { return null; },
   };
   let nowMs = 0;
-  const context = vm.createContext({
+  const context: Context = vm.createContext({
     Date,
     JSON,
     Math,
@@ -488,7 +525,7 @@ test("Scene3D managed fluid controls sync previous position on pool resize like 
     SCENE_CMD_SET_MODELS: 10,
     document,
     performance: { now: () => nowMs },
-    sceneNumber(value, fallback) {
+    sceneNumber(value: unknown, fallback: number) {
       const num = Number(value);
       return Number.isFinite(num) ? num : fallback;
     },
@@ -524,8 +561,8 @@ test("Scene3D managed fluid controls sync previous position on pool resize like 
       },
     },
   };
-  const attrs = {};
-  const form = {
+  const attrs: Record<string, string> = {};
+  const form: FluidForm = {
     dataset: {},
     elements: {
       paused: { checked: false, disabled: false },
@@ -550,9 +587,9 @@ test("Scene3D managed fluid controls sync previous position on pool resize like 
     closest() { return null; },
   };
   const sceneState = { waterSystems: [{ id: "water-main" }], models: [] };
-  let applied = [];
-  const applyCommands = commands => { applied = commands; };
-  const waterPayload = () => applied.find(command => command.kind === 6).data.waterSystems[0];
+  let applied: FluidCommand[] = [];
+  const applyCommands = (commands: FluidCommand[]) => { applied = commands; };
+  const waterPayload = () => applied.find(command => command.kind === 6)!.data.waterSystems[0];
 
   assert.equal(context.window.__managedFluidPoolResizeTest.apply(form, sceneState, applyCommands, {}), true);
   let water = waterPayload();
@@ -561,7 +598,7 @@ test("Scene3D managed fluid controls sync previous position on pool resize like 
   assert.equal(water.objectY, -0.75);
   assert.equal(water.objectPreviousSet, false);
 
-  form.__gosxScene3DFluidObjectState.objects.Sphere.velocity.y = -3;
+  form.__gosxScene3DFluidObjectState!.objects.Sphere.velocity.y = -3;
   nowMs = 50;
   form.elements.gravity.checked = true;
   form.elements.poolShape.value = "Rounded Box";
@@ -582,7 +619,7 @@ test("Scene3D managed fluid controls sync previous position on pool resize like 
   assert.equal(water.objectPreviousX, 0);
   assert.equal(water.objectPreviousY, 0);
   assert.equal(water.objectPreviousZ, 0);
-  assert.equal(form.__gosxScene3DFluidObjectState.objects.Sphere.velocity.y, 0);
+  assert.equal(form.__gosxScene3DFluidObjectState!.objects.Sphere.velocity.y, 0);
 });
 
 
@@ -608,7 +645,7 @@ test("Scene3D managed fluid dragging threads the pre-drag position into the wate
     querySelector() { return null; },
   };
   let nowMs = 0;
-  const context = vm.createContext({
+  const context: Context = vm.createContext({
     Date,
     JSON,
     Math,
@@ -618,7 +655,7 @@ test("Scene3D managed fluid dragging threads the pre-drag position into the wate
     SCENE_CMD_SET_MODELS: 10,
     document,
     performance: { now: () => nowMs },
-    sceneNumber(value, fallback) {
+    sceneNumber(value: unknown, fallback: number) {
       const num = Number(value);
       return Number.isFinite(num) ? num : fallback;
     },
@@ -655,7 +692,7 @@ test("Scene3D managed fluid dragging threads the pre-drag position into the wate
     ],
   };
   const profile = { objects: { Duck: duck } };
-  const form = {
+  const form: FluidForm = {
     dataset: {},
     elements: {
       paused: { checked: false, disabled: false },
@@ -680,9 +717,9 @@ test("Scene3D managed fluid dragging threads the pre-drag position into the wate
     closest() { return null; },
   };
   const sceneState = { waterSystems: [{ id: "water-main" }], models: [] };
-  let applied = [];
-  const applyCommands = commands => { applied = commands; };
-  const waterPayload = () => applied.find(command => command.kind === 6).data.waterSystems[0];
+  let applied: FluidCommand[] = [];
+  const applyCommands = (commands: FluidCommand[]) => { applied = commands; };
+  const waterPayload = () => applied.find(command => command.kind === 6)!.data.waterSystems[0];
 
   nowMs = 500;
   assert.equal(context.window.__managedFluidDragTest.apply(form, sceneState, applyCommands, {}), true);
@@ -734,7 +771,7 @@ test("Scene3D managed fluid controls queue every drop event in a fast pointer bu
     getElementById() { return null; },
     querySelector() { return null; },
   };
-  const context = vm.createContext({
+  const context: Context = vm.createContext({
     Date,
     JSON,
     Math,
@@ -744,7 +781,7 @@ test("Scene3D managed fluid controls queue every drop event in a fast pointer bu
     SCENE_CMD_SET_MODELS: 10,
     document,
     performance: { now: () => 0 },
-    sceneNumber(value, fallback) {
+    sceneNumber(value: unknown, fallback: number) {
       const num = Number(value);
       return Number.isFinite(num) ? num : fallback;
     },
@@ -760,7 +797,7 @@ test("Scene3D managed fluid controls queue every drop event in a fast pointer bu
     tagName: "canvas",
     getBoundingClientRect() { return { left: 0, top: 0, width: 800, height: 600 }; },
   };
-  const form = {
+  const form: FluidForm = {
     dataset: {},
     elements: {
       paused: { checked: false, disabled: false },
@@ -782,9 +819,9 @@ test("Scene3D managed fluid controls queue every drop event in a fast pointer bu
     closest() { return null; },
   };
   const sceneState = { waterSystems: [{ id: "water-main" }], models: [] };
-  let applied = [];
-  const applyCommands = commands => { applied = commands; };
-  const waterPayload = () => applied.find(command => command.kind === 6).data.waterSystems[0];
+  let applied: FluidCommand[] = [];
+  const applyCommands = (commands: FluidCommand[]) => { applied = commands; };
+  const waterPayload = () => applied.find(command => command.kind === 6)!.data.waterSystems[0];
 
   const queueDrop = context.window.__managedFluidDropBurstTest.queueDrop;
   // Fire 20 pointermove-shaped events in one tight synchronous burst --
@@ -820,7 +857,7 @@ test("Scene3D managed fluid controls queue outgoing object displacement when sel
     getElementById() { return null; },
     querySelector() { return null; },
   };
-  const context = vm.createContext({
+  const context: Context = vm.createContext({
     Date,
     JSON,
     Math,
@@ -830,7 +867,7 @@ test("Scene3D managed fluid controls queue outgoing object displacement when sel
     SCENE_CMD_SET_MODELS: 10,
     document,
     performance: { now: () => 0 },
-    sceneNumber(value, fallback) {
+    sceneNumber(value: unknown, fallback: number) {
       const num = Number(value);
       return Number.isFinite(num) ? num : fallback;
     },
@@ -869,7 +906,7 @@ test("Scene3D managed fluid controls queue outgoing object displacement when sel
       },
     },
   };
-  const form = {
+  const form: FluidForm = {
     dataset: {},
     elements: {
       paused: { checked: true, disabled: false },
@@ -894,9 +931,9 @@ test("Scene3D managed fluid controls queue outgoing object displacement when sel
     closest() { return null; },
   };
   const sceneState = { waterSystems: [{ id: "water-main" }], models: [] };
-  let applied = [];
-  const applyCommands = commands => { applied = commands; };
-  const waterPayload = () => applied.find(command => command.kind === 6).data.waterSystems[0];
+  let applied: FluidCommand[] = [];
+  const applyCommands = (commands: FluidCommand[]) => { applied = commands; };
+  const waterPayload = () => applied.find(command => command.kind === 6)!.data.waterSystems[0];
 
   assert.equal(context.window.__managedFluidObjectExitTest.apply(form, sceneState, applyCommands, {}), true);
   assert.equal(waterPayload().activeObject, "Sphere");
@@ -907,8 +944,8 @@ test("Scene3D managed fluid controls queue outgoing object displacement when sel
   const water = waterPayload();
   assert.equal(water.activeObject, "None");
   assert.equal(water.objectPreviousSet, false);
-  assert.equal(water.objectDisplacementEvents.length, 1);
-  const event = water.objectDisplacementEvents[0];
+  assert.equal(water.objectDisplacementEvents!.length, 1);
+  const event = water.objectDisplacementEvents![0];
   assert.equal(event.id, 1);
   assert.equal(event.activeObject, "Sphere");
   assert.equal(event.objectKind, "sphere");
@@ -929,30 +966,30 @@ test("Scene3D managed fluid object hit policy matches upstream water objects", (
     querySelector() { return null; },
   };
   const calls = { sphere: 0, box: 0, pick: 0 };
-  let pickReturn = { x: 9, y: 8, z: 7 };
-  const context = vm.createContext({
+  let pickReturn: Vector3 | null = { x: 9, y: 8, z: 7 };
+  const context: Context = vm.createContext({
     Date,
     JSON,
     Math,
     Number,
     document,
     performance: { now: () => 0 },
-    sceneNumber(value, fallback) {
+    sceneNumber(value: unknown, fallback: number) {
       const num = Number(value);
       return Number.isFinite(num) ? num : fallback;
     },
     sceneScreenToRay() {
       return { origin: { x: 0, y: 0, z: 1 }, direction: { x: 0, y: 0, z: -1 } };
     },
-    sceneRayIntersectSphere(_ray, center, radius) {
+    sceneRayIntersectSphere(_ray: object, center: Vector3, radius: number) {
       calls.sphere++;
       return { x: center.x, y: center.y, z: center.z + radius, distance: 1 };
     },
-    sceneRayIntersectAABB(_ray, min) {
+    sceneRayIntersectAABB(_ray: object, min: Vector3) {
       calls.box++;
       return { x: min.x, y: min.y, z: min.z, distance: 1 };
     },
-    sceneRaycastPickGroup(_ray, objects) {
+    sceneRaycastPickGroup(_ray: object, objects: object[]) {
       calls.pick++;
       if (!pickReturn) return null;
       return {
@@ -1049,14 +1086,14 @@ test("Scene3D managed fluid interactions stop camera inertia before consuming wa
     documentElement: { setAttribute() {} },
     querySelector() { return null; },
   };
-  const context = vm.createContext({
+  const context: Context = vm.createContext({
     Date,
     JSON,
     Math,
     Number,
     document,
     performance: { now: () => 0 },
-    sceneNumber(value, fallback) {
+    sceneNumber(value: unknown, fallback: number) {
       const num = Number(value);
       return Number.isFinite(num) ? num : fallback;
     },
@@ -1075,7 +1112,7 @@ test("Scene3D managed fluid interactions stop camera inertia before consuming wa
   );
   const api = context.window.__managedFluidStartTest;
   const profile = { interaction: { profile: "water-object-drop-orbit", pointerDrops: true }, objects: {} };
-  const form = {
+  const form: Omit<FluidForm, "dataset"> = {
     elements: {
       paused: { checked: false, disabled: false },
       object: { value: "None", disabled: false },
@@ -1108,12 +1145,12 @@ test("Scene3D managed fluid interactions stop camera inertia before consuming wa
   );
   assert.equal(mode, "AddDrops");
   assert.equal(stopCalls, 1);
-  assert.equal(form.__gosxScene3DFluidObjectState.pointerMode, "AddDrops");
+  assert.equal(form.__gosxScene3DFluidObjectState!.pointerMode, "AddDrops");
 });
 
-function loadWaterTapAPI(overrides) {
+function loadWaterTapAPI(overrides?: Record<string, unknown>) {
   const document = { documentElement: { setAttribute() {} }, querySelector() { return null; } };
-  const context = vm.createContext(Object.assign({
+  const context: Context = vm.createContext(Object.assign({
     Date,
     JSON,
     Math,
@@ -1123,7 +1160,7 @@ function loadWaterTapAPI(overrides) {
     String,
     document,
     performance: { now: () => 0 },
-    sceneNumber(value, fallback) {
+    sceneNumber(value: unknown, fallback: number) {
       const num = Number(value);
       return Number.isFinite(num) ? num : fallback;
     },
@@ -1139,13 +1176,13 @@ function loadWaterTapAPI(overrides) {
 }
 
 function fakeCanvasMount() {
-  const listeners = new Map();
+  const listeners = new Map<string, (event: object) => void>();
   return {
     tagName: "canvas",
     getBoundingClientRect() { return { left: 0, top: 0, width: 100, height: 100 }; },
-    addEventListener(type, handler) { listeners.set(type, handler); },
-    removeEventListener(type) { listeners.delete(type); },
-    dispatch(type, event) {
+    addEventListener(type: string, handler: (event: object) => void) { listeners.set(type, handler); },
+    removeEventListener(type: string) { listeners.delete(type); },
+    dispatch(type: string, event: object) {
       const handler = listeners.get(type);
       if (handler) handler(event);
     },
@@ -1174,13 +1211,13 @@ test("water-tap: a pointer hit inside the pool patches only the matching WaterSy
   const computeParticles = [{ id: "embers" }];
   const sceneState = { camera: { x: 0, y: 5, z: 10 }, waterSystems: [targetSystem, otherSystem], points, computeParticles };
   const form = {
-    getAttribute(name) {
+    getAttribute(name: string) {
       return name === "data-gosx-scene3d-control-subject" ? "blackglass-cove" : null;
     },
   };
   const mount = fakeCanvasMount();
-  const calls = [];
-  const binding = api.bind(form, mount, sceneState, function(commands) { calls.push(commands); }, {});
+  const calls: TapCommand[][] = [];
+  const binding = api.bind(form, mount, sceneState, function(commands: TapCommand[]) { calls.push(commands); }, {});
   assert.ok(binding, "bind must succeed against an unscoped control-target");
   let prevented = false;
   mount.dispatch("pointerdown", {
@@ -1197,8 +1234,8 @@ test("water-tap: a pointer hit inside the pool patches only the matching WaterSy
   const [patched, untouched] = command.data.waterSystems;
   assert.equal(patched.id, "blackglass-cove");
   assert.equal(patched.dropEventID, 3, "dropEventID must increment from the live system, not reset");
-  assert.ok(Math.abs(patched.dropX - 5 / 34) < 1e-9);
-  assert.ok(Math.abs(patched.dropZ - -3 / 24) < 1e-9);
+  assert.ok(Math.abs(patched.dropX! - 5 / 34) < 1e-9);
+  assert.ok(Math.abs(patched.dropZ! - -3 / 24) < 1e-9);
   assert.equal(patched.seedDrops, 18, "unrelated WaterSystem fields must survive the patch");
   assert.equal(untouched, otherSystem, "a non-matching WaterSystem must pass through by reference, unmodified");
   binding.dispose();
@@ -1212,13 +1249,13 @@ test("water-tap: a pointer hit outside the pool dispatches nothing and leaves th
   const targetSystem = { id: "blackglass-cove", poolWidth: 34, poolLength: 24, dropEventID: 2 };
   const sceneState = { camera: { x: 0, y: 5, z: 10 }, waterSystems: [targetSystem] };
   const form = {
-    getAttribute(name) {
+    getAttribute(name: string) {
       return name === "data-gosx-scene3d-control-subject" ? "blackglass-cove" : null;
     },
   };
   const mount = fakeCanvasMount();
-  const calls = [];
-  const binding = api.bind(form, mount, sceneState, function(commands) { calls.push(commands); }, {});
+  const calls: TapCommand[][] = [];
+  const binding = api.bind(form, mount, sceneState, function(commands: TapCommand[]) { calls.push(commands); }, {});
   let prevented = false;
   mount.dispatch("pointerdown", {
     clientX: 99, clientY: 99, pointerType: "mouse", button: 0,
@@ -1232,16 +1269,16 @@ test("water-tap: a pointer hit outside the pool dispatches nothing and leaves th
 
 test("Scene3D managed fluid L key light direction points toward camera like upstream", () => {
   const document = { documentElement: { setAttribute() {} }, querySelector() { return null; } };
-  const context = vm.createContext({
+  const context: Context = vm.createContext({
     Date,
     JSON,
     Math,
     Number,
     document,
     performance: { now: () => 0 },
-    sceneNumber(value, fallback) { const num = Number(value); return Number.isFinite(num) ? num : fallback; },
-    sceneRenderCamera(camera) { return camera; },
-    sceneRotatePoint(point, rotationX, rotationY, rotationZ) {
+    sceneNumber(value: unknown, fallback: number) { const num = Number(value); return Number.isFinite(num) ? num : fallback; },
+    sceneRenderCamera(camera: object) { return camera; },
+    sceneRotatePoint(point: Vector3, rotationX: number, rotationY: number, rotationZ: number) {
       let x = point.x;
       let y = point.y;
       let z = point.z;
@@ -1297,19 +1334,19 @@ test("Scene3D managed fluid L key light direction points toward camera like upst
   vm.runInContext(sceneControlFormsProbe("globalThis.dragNormal = sceneManagedFluidObjectCameraDragNormal;"), fallbackContext);
   const fallbackNormal = fallbackContext.dragNormal({ x: 0, y: 0, z: 4 }, { x: 0, y: 0, z: 0 });
   assert.ok(Math.abs(fallbackNormal.z + 1) < 0.000001, "fallback drag normal z=" + fallbackNormal.z);
-  let nextCamera = null;
+  let nextCamera: SceneCamera = null!; // set by setCamera
   const zoomed = api.zoom({ camera: { x: 0, y: -0.5, z: 4, rotationX: 0, rotationY: 0, rotationZ: 0, fov: 45 } }, {
     getCamera() { return { x: 0, y: -0.5, z: 4, rotationX: 0, rotationY: 0, rotationZ: 0, fov: 45 }; },
     getControlTarget() { return { x: 0, y: -0.5, z: 0 }; },
-    setCamera(camera) { nextCamera = camera; return true; },
+    setCamera(camera: SceneCamera) { nextCamera = camera; return true; },
   }, 0.5, {});
   assert.equal(zoomed, true);
   assert.ok(Math.abs(nextCamera.z - 2) < 0.000001, "zoomed z=" + nextCamera.z);
-  nextCamera = null;
+  nextCamera = null!;
   const wheelZoomed = api.wheel({ camera: { x: 0, y: -0.5, z: 4, rotationX: 0, rotationY: 0, rotationZ: 0, fov: 45 } }, {
     getCamera() { return { x: 0, y: -0.5, z: 4, rotationX: 0, rotationY: 0, rotationZ: 0, fov: 45 }; },
     getControlTarget() { return { x: 0, y: -0.5, z: 0 }; },
-    setCamera(camera) { nextCamera = camera; return true; },
+    setCamera(camera: SceneCamera) { nextCamera = camera; return true; },
   }, { deltaY: Math.log(2) * 1000 }, {});
   assert.equal(wheelZoomed, true);
   assert.ok(Math.abs(nextCamera.z - 8) < 0.000001, "wheel zoomed z=" + nextCamera.z);
@@ -1597,13 +1634,18 @@ test("P7 gizmoHelper: helper group hides/repositions/switches form via selection
     },
   });
 
-  function syncHelpers(selectedID, mode) {
-    const objects = api.sceneStateObjects(state);
+  interface GizmoPiece extends Vector3 {
+    id: string; visible: boolean; gizmoHelper?: boolean; gizmoFormMode?: string;
+    rotationX: number; rotationY: number; rotationZ: number;
+  }
+
+  function syncHelpers(selectedID: string, mode: string) {
+    const objects: GizmoPiece[] = api.sceneStateObjects(state);
     const target = selectedID ? objects.find((o) => o.id === selectedID) : null;
     for (const obj of objects) {
       if (!obj.gizmoHelper) continue;
       const visible = Boolean(target) && obj.gizmoFormMode === mode;
-      const data = { visible };
+      const data: Partial<GizmoPiece> = { visible };
       if (target) {
         data.x = target.x;
         data.y = target.y;
@@ -1623,13 +1665,13 @@ test("P7 gizmoHelper: helper group hides/repositions/switches form via selection
       api.sceneStateObjectsWithMaterials(state),
       [], [], [], [], {}, 0, [], [], [], [], [], 0, false,
     );
-    return bundle.objects.map((o) => o.id);
+    return bundle.objects.map((o: { id: string }) => o.id);
   }
 
   // Nothing selected yet: every helper piece stays hidden and excluded from
   // the render bundle regardless of mode (P7 DoD: "deselect -> hidden").
   syncHelpers("", "translate");
-  let objects = api.sceneStateObjects(state);
+  let objects: GizmoPiece[] = api.sceneStateObjects(state);
   assert.ok(objects.filter((o) => o.gizmoHelper).every((o) => o.visible === false), "no helper piece should be visible with nothing selected");
   let ids = bundleObjectIDs();
   assert.ok(!ids.includes("gizmo-x") && !ids.includes("gizmo-ring") && !ids.includes("gizmo-scale-x"), "hidden helper pieces must not reach the render bundle");
@@ -1639,9 +1681,9 @@ test("P7 gizmoHelper: helper group hides/repositions/switches form via selection
   // onto the selected object's world transform.
   syncHelpers("cube-1", "translate");
   objects = api.sceneStateObjects(state);
-  const axisX = objects.find((o) => o.id === "gizmo-x");
-  const ring = objects.find((o) => o.id === "gizmo-ring");
-  const scaleX = objects.find((o) => o.id === "gizmo-scale-x");
+  const axisX = objects.find((o) => o.id === "gizmo-x")!;
+  const ring = objects.find((o) => o.id === "gizmo-ring")!;
+  const scaleX = objects.find((o) => o.id === "gizmo-scale-x")!;
   assert.equal(axisX.visible, true, "translate axis must be visible in translate mode with a selection");
   assert.equal(ring.visible, false, "ring must stay hidden in translate mode");
   assert.equal(scaleX.visible, false, "scale handle must stay hidden in translate mode");
@@ -1660,18 +1702,18 @@ test("P7 gizmoHelper: helper group hides/repositions/switches form via selection
   // Switch to rotate mode (still selected): only the ring shows now.
   syncHelpers("cube-1", "rotate");
   objects = api.sceneStateObjects(state);
-  assert.equal(objects.find((o) => o.id === "gizmo-x").visible, false, "translate axis hides when mode switches to rotate");
-  assert.equal(objects.find((o) => o.id === "gizmo-ring").visible, true, "ring shows in rotate mode");
-  assert.equal(objects.find((o) => o.id === "gizmo-scale-x").visible, false);
+  assert.equal(objects.find((o) => o.id === "gizmo-x")!.visible, false, "translate axis hides when mode switches to rotate");
+  assert.equal(objects.find((o) => o.id === "gizmo-ring")!.visible, true, "ring shows in rotate mode");
+  assert.equal(objects.find((o) => o.id === "gizmo-scale-x")!.visible, false);
   ids = bundleObjectIDs();
   assert.ok(ids.includes("gizmo-ring") && !ids.includes("gizmo-x") && !ids.includes("gizmo-scale-x"));
 
   // Switch to scale mode (still selected): only the scale handle shows.
   syncHelpers("cube-1", "scale");
   objects = api.sceneStateObjects(state);
-  assert.equal(objects.find((o) => o.id === "gizmo-x").visible, false);
-  assert.equal(objects.find((o) => o.id === "gizmo-ring").visible, false);
-  assert.equal(objects.find((o) => o.id === "gizmo-scale-x").visible, true, "scale handle shows in scale mode");
+  assert.equal(objects.find((o) => o.id === "gizmo-x")!.visible, false);
+  assert.equal(objects.find((o) => o.id === "gizmo-ring")!.visible, false);
+  assert.equal(objects.find((o) => o.id === "gizmo-scale-x")!.visible, true, "scale handle shows in scale mode");
 
   // Deselect: everything hides again regardless of mode (form stays "scale").
   syncHelpers("", "scale");
@@ -1937,8 +1979,9 @@ test("P5 cameraOutputSignal: camera drag publishes to output signal", async () =
 
 // === P1 hub outbound binding: direction:"out" sends signal to socket ===
 test("P1 hub outbound binding: signal publishes to socket and in-binding still writes shared signal", async () => {
-  const sent = [];
-  function makeSocket(url) {
+  interface HubSocket extends FakeSocket { closeCalled: boolean; send(raw: string): void }
+  const sent: { event: string; data?: { x: number; y: number } }[] = [];
+  function makeSocket(url: string): HubSocket {
     return {
       url,
       readyState: 1,
@@ -1996,7 +2039,7 @@ test("P1 hub outbound binding: signal publishes to socket and in-binding still w
 
   // An "in" binding receiving a message should write the shared signal but NOT fire socket.send for "out" bindings
   const sentBefore = sent.length;
-  env.sockets[0].onmessage({ data: JSON.stringify({ event: "state", data: { active: true } }) });
+  env.sockets[0].onmessage!({ data: JSON.stringify({ event: "state", data: { active: true } }) });
   await flushAsyncWork();
 
   assert.deepEqual(env.sharedSignalCalls.find((c) => c[0] === "$state"),
@@ -2048,7 +2091,7 @@ test("Selena context-class fields resolve to live per-frame scene state on WebGL
 test("Scene3D primitive kinds all build solid triangle meshes", () => {
   const geometry = fs.readFileSync(path.join(__dirname, "bootstrap-src", "12-scene-geometry.ts"), "utf8");
   const shared = fs.readFileSync(path.join(__dirname, "bootstrap-src", "16c-scene-shared-pbr.ts"), "utf8");
-  const context = {
+  const context: Context = {
     window: {}, document: {}, console, Math, Number, Float32Array, Array,
     Object, String, Boolean, JSON,
   };

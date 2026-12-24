@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import type {
+  BoardWebGPUHarness, FakeGPUBuffer, FakeGPUDevice, FakeGPUState, FakeWebGLContext, Forward, SceneBuiltBundle, SceneBundleArgs, SceneFrameAPI,
+  SceneInstancedMesh, SceneState, UploadedData,
+} from "./runtime-test-harness.ts";
 
 interface Vertices {
   count: number;
@@ -11,13 +15,12 @@ interface Vertices {
   immutable?: boolean;
   revision?: number;
 }
-interface FakeBuffer { destroyed?: boolean; _captured?: ArrayBuffer; getMappedRange?: (...args: unknown[]) => ArrayBuffer }
-interface FakeDevice {
-  createBuffer: (desc: unknown) => FakeBuffer;
-  createRenderPipeline: (desc: unknown) => unknown;
-  createRenderPipelineAsync?: (desc: unknown) => Promise<unknown>;
-}
-interface FakeState { writeBufferCalls: { data?: ArrayLike<number> }[]; buffers: FakeBuffer[] }
+// The frame keeps the arrays of the batch's own geometry, so an edit of them reaches the renderer.
+interface GeometryBundle extends SceneBuiltBundle { instancedMeshes: (SceneInstancedMesh & { vertices: Vertices })[] }
+interface GeometryState extends SceneState { environment: object }
+interface GeometrySceneAPI extends SceneFrameAPI<GeometryState> { createSceneRenderBundle(...frame: SceneBundleArgs): GeometryBundle }
+interface CapturedBuffer extends FakeGPUBuffer { _captured?: ArrayBuffer }
+interface FakeState extends FakeGPUState { buffers: CapturedBuffer[] }
 
 const require = createRequire(import.meta.url);
 const { createWebGLRendererForPost, createBoardWebGPUHarness, flushAsyncWork } = require("./runtime-test-harness.ts");
@@ -40,7 +43,7 @@ function vertices(extra?: Partial<Vertices>): Vertices {
   };
 }
 
-function bundleFor(api: any, verts: Vertices) {
+function bundleFor(api: GeometrySceneAPI, verts: Vertices) {
   const state = api.createSceneState({
     scene: {
       lights: [{ id: "sun", kind: "directional", directionX: -1, directionY: -2, directionZ: -1, intensity: 2, castShadow: true }],
@@ -49,12 +52,12 @@ function bundleFor(api: any, verts: Vertices) {
   }, { tier: "full" });
   return api.createSceneRenderBundle(
     320, 180, "#000000", { x: 0, y: 2, z: 8, fov: 60, near: 0.1, far: 100 },
-    [], [], [], [], state.lights, state.environment, 0,
+    [], [], [], [], api.sceneStateLights(state), state.environment, 0,
     [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false,
   );
 }
 
-async function webgpuFrames(h: any, bundle: any, count: number, start = 0): Promise<void> {
+async function webgpuFrames(h: BoardWebGPUHarness, bundle: GeometryBundle, count: number, start = 0): Promise<void> {
   for (let i = 0; i < count; i++) {
     // A frame of an unchanged bundle is skipped, so each frame is a new bundle over the same meshes.
     h.renderer.render({ ...bundle, instancedMeshes: [...bundle.instancedMeshes] }, { width: 320, height: 180 }, { nowMS: (start + i) * 16, active: true });
@@ -62,15 +65,15 @@ async function webgpuFrames(h: any, bundle: any, count: number, start = 0): Prom
   }
 }
 
-const sawMarker = (data: ArrayLike<number> | undefined): boolean => Boolean(data) && typeof data!.length === "number" && Array.prototype.includes.call(data, MARKER);
+const sawMarker = (data: ArrayLike<number> | UploadedData | undefined): boolean => Boolean(data) && typeof data!.length === "number" && Array.prototype.includes.call(data, MARKER);
 
 // The fake device drops the bytes of a buffer created mapped, so keep a reference to them.
-function captureMappedBuffers(device: FakeDevice): void {
+function captureMappedBuffers(device: FakeGPUDevice): void {
   // The default fake device has no async render pipeline creation, which the core pipelines need.
   device.createRenderPipelineAsync = (desc) => Promise.resolve().then(() => device.createRenderPipeline(desc));
   const create = device.createBuffer.bind(device);
   device.createBuffer = (desc) => {
-    const buffer = create(desc);
+    const buffer: CapturedBuffer = create(desc);
     const range = buffer.getMappedRange;
     if (typeof range === "function") buffer.getMappedRange = (...args) => (buffer._captured = range.apply(buffer, args));
     return buffer;
@@ -82,7 +85,7 @@ const gpuSawMarker = (fake: FakeState): boolean => fake.writeBufferCalls.some((c
 
 test("WebGPU re-uploads mutable custom geometry that is edited in place", async () => {
   let fake!: FakeState;
-  const h = await createBoardWebGPUHarness({ fresh: true, configureDevice(device: FakeDevice, state: FakeState) { fake = state; captureMappedBuffers(device); } });
+  const h = await createBoardWebGPUHarness({ fresh: true, configureDevice(device, state) { fake = state; captureMappedBuffers(device); } });
   h.canvas.width = 320; h.canvas.height = 180;
   const api = h.env.context.__gosx_scene3d_api;
   const bundle = bundleFor(api, vertices());
@@ -97,7 +100,7 @@ test("WebGPU re-uploads mutable custom geometry that is edited in place", async 
 
 test("WebGPU retires the buffers of custom geometry it replaces", async () => {
   let fake!: FakeState;
-  const h = await createBoardWebGPUHarness({ fresh: true, configureDevice(device: FakeDevice, state: FakeState) { fake = state; captureMappedBuffers(device); } });
+  const h = await createBoardWebGPUHarness({ fresh: true, configureDevice(device, state) { fake = state; captureMappedBuffers(device); } });
   h.canvas.width = 320; h.canvas.height = 180;
   const api = h.env.context.__gosx_scene3d_api;
   const bundle = bundleFor(api, vertices({ immutable: true, revision: 1 }));
@@ -123,7 +126,7 @@ test("WebGL rebuilds mutable custom geometry that is edited in place", () => {
   const bundle = bundleFor(api, vertices());
   const edited = bundle.instancedMeshes[0].vertices.positions;
   const gl = h.canvas.getContext("webgl2");
-  const frame = (): void => h.renderer.render({ ...bundle, instancedMeshes: [...bundle.instancedMeshes] }, viewport);
+  const frame = () => h.renderer.render({ ...bundle, instancedMeshes: [...bundle.instancedMeshes] }, viewport);
   frame(); frame();
   const uploaded = (): boolean => Array.from<ArrayLike<number>>(gl.bufferUploads.values()).some(sawMarker);
   assert.equal(uploaded(), false);
@@ -138,7 +141,7 @@ test("WebGL frees the buffers of replaced custom geometry across repeated same-s
   const api = h.env.context.__gosx_scene3d_api;
   const bundle = bundleFor(api, vertices());
   const gl = h.canvas.getContext("webgl2");
-  const frame = (): void => h.renderer.render({ ...bundle, instancedMeshes: [...bundle.instancedMeshes] }, viewport);
+  const frame = () => h.renderer.render({ ...bundle, instancedMeshes: [...bundle.instancedMeshes] }, viewport);
   const live = (): number => gl.ops.filter((op: unknown[]) => op[0] === "createBuffer").length - gl.ops.filter((op: unknown[]) => op[0] === "deleteBuffer").length;
   const positions = bundle.instancedMeshes[0].vertices.positions;
   frame(); frame();
@@ -154,9 +157,9 @@ test("WebGL redraws the shadow of a custom caster whose indices alone changed", 
   const api = h.env.context.__gosx_scene3d_api;
   const gl = h.canvas.getContext("webgl2");
   let shadowDraws = 0;
-  for (const fn of ["drawElementsInstanced", "drawArraysInstanced"]) {
-    const original = gl[fn];
-    gl[fn] = function (this: any, ...args: unknown[]) {
+  for (const fn of ["drawElementsInstanced", "drawArraysInstanced"] as const) {
+    const original: Forward<typeof gl[typeof fn]> = gl[fn];
+    gl[fn] = function (this: FakeWebGLContext, ...args: unknown[]) {
       const source: string = this._activeProgram ? this.programShaderSources(this._activeProgram) : "";
       if (source.includes("u_lightViewProjection *") && source.includes("a_instanceMatrix")) shadowDraws += 1;
       return original.apply(this, args);

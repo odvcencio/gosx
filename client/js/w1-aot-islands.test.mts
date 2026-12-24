@@ -7,6 +7,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { FakeElement, RuntimeTestEnv, RuntimeTestOptions } from "./runtime-test-harness.ts";
 
 const require = createRequire(import.meta.url);
 const __filename = fileURLToPath(import.meta.url);
@@ -16,7 +17,7 @@ const harness = require("./runtime-test-harness.ts");
 
 const repoRoot = path.resolve(__dirname, "../..");
 
-let cachedFreshBootstrap = null;
+let cachedFreshBootstrap: string | null = null;
 function freshBootstrapSource() {
   if (cachedFreshBootstrap) return cachedFreshBootstrap;
   const raw = harness
@@ -27,7 +28,7 @@ function freshBootstrapSource() {
   return cachedFreshBootstrap;
 }
 
-let cachedDirectSources = null;
+let cachedDirectSources: { name: string; code: string }[] | null = null;
 function directRuntimeSources() {
   if (cachedDirectSources) return cachedDirectSources;
   const files = [
@@ -47,7 +48,11 @@ function directRuntimeSources() {
   return cachedDirectSources;
 }
 
-let cachedFixture = null;
+interface CounterFixture {
+  wasmBytes: Uint8Array<ArrayBuffer>; brotliBytes: Uint8Array<ArrayBuffer>;
+  meta: { component: string; rawBytes: number; brBytes: number };
+}
+let cachedFixture: CounterFixture | null = null;
 function compileCounterAOTFixture() {
   if (cachedFixture) return cachedFixture;
   const tmpDir = fs.mkdtempSync(path.join(repoRoot, "aot-js-test-"));
@@ -152,7 +157,9 @@ component Counter(props: CounterProps) {
   }
 }
 
-function buildCounterElements(options) {
+interface CounterMarkup { id?: string; initialText?: string; hydrate?: string; program?: string; props?: { Initial: number } }
+
+function buildCounterElements(options: CounterMarkup) {
   const opts = options || {};
   const host = new harness.FakeElement("div", null);
   host.id = opts.id || "counter-1";
@@ -186,8 +193,10 @@ function buildCounterElements(options) {
   return { host, rootDiv, span, button };
 }
 
-function installStreamingEnv(env, wasmRoutes) {
-  const fetchedUrls = [];
+type WasmRoutes = Record<string, Uint8Array<ArrayBuffer>>;
+
+function installStreamingEnv(env: RuntimeTestEnv, wasmRoutes: WasmRoutes) {
+  const fetchedUrls: string[] = [];
   const streamingUrls: string[] = [];
   const responseURLs = new WeakMap<Response, string>();
   env.context.WebAssembly = {
@@ -208,7 +217,7 @@ function installStreamingEnv(env, wasmRoutes) {
   delete env.context.__gosx_action;
   delete env.context.__gosx_hydrate;
 
-  function makeWasmResponse(bytes, url) {
+  function makeWasmResponse(bytes: Uint8Array<ArrayBuffer>, url: string) {
     const resp = new Response(bytes, {
       status: 200,
       headers: { "content-type": "application/wasm" },
@@ -223,7 +232,7 @@ function installStreamingEnv(env, wasmRoutes) {
     return resp;
   }
 
-  env.context.fetch = function(url) {
+  env.context.fetch = function(url: string | URL) {
     const target = String(url);
     fetchedUrls.push(target);
     if (Object.prototype.hasOwnProperty.call(wasmRoutes, target)) {
@@ -235,7 +244,7 @@ function installStreamingEnv(env, wasmRoutes) {
   return { fetchedUrls, streamingUrls };
 }
 
-function setupDirectContext(wasmRoutes, options) {
+function setupDirectContext(wasmRoutes: WasmRoutes, options?: Pick<RuntimeTestOptions, "elements" | "manifest">) {
   const opts = options || {};
   const env = harness.createContext({
     elements: opts.elements || [],
@@ -264,7 +273,7 @@ function setupDirectContext(wasmRoutes, options) {
 
 // WebAssembly compiles on a thread of its own, so a busy machine can need more
 // turns than flushAsyncWork gives it.
-async function hydrated(host: any) {
+async function hydrated(host: FakeElement) {
   const end = Date.now() + 10_000;
   while (host.getAttribute("data-gosx-hydrate-state") !== "hydrated" && Date.now() < end) {
     await new Promise((resolve) => setTimeout(resolve, 5));

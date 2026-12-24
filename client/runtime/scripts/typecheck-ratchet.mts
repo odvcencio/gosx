@@ -6,8 +6,8 @@
 //
 // Each check in typecheck-ratchets.json names a tsconfig and a checked-in
 // baseline of type errors per file. The script compiles the tsconfig's
-// program and counts, per file, each type error plus each @ts-ignore or
-// @ts-expect-error comment (a suppressed error is still an error). A normal
+// program and counts, per file, each type error plus each ts-ignore or
+// ts-expect-error comment (a suppressed error is still an error). A normal
 // run fails unless every file's count equals its baseline exactly:
 //   - a rise is a regression;
 //   - a fall must be written into the baseline in the same change, so the
@@ -33,32 +33,33 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const runtimeRoot = path.resolve(here, "..");
 
+interface Check { config: string; baseline: string; joined?: Record<string, string[]> }
 // "host-strict" joins the navigation fragments in the order cmd/buildbootstrap's
 // navigationSources uses; client/js/runtime-typecheck-coverage.test.ts keeps
 // the two in step.
-const checks = JSON.parse(readFileSync(path.join(runtimeRoot, "typecheck-ratchets.json"), "utf8"));
+const checks: Record<string, Check | undefined> = JSON.parse(readFileSync(path.join(runtimeRoot, "typecheck-ratchets.json"), "utf8"));
 
 const args = process.argv.slice(2);
 const writeBaseline = args.includes("--write-baseline");
 const allowShift = args.includes("--allow-shift");
 const name = args.find((arg) => !arg.startsWith("--"));
-const check = checks[name];
+const check = checks[name!];
 if (!check || (allowShift && !writeBaseline)) {
   console.error(`usage: typecheck-ratchet.mts <${Object.keys(checks).join("|")}> [--write-baseline [--allow-shift]]`);
   process.exit(2);
 }
 
-const relative = (file) => path.relative(runtimeRoot, file).split(path.sep).join("/");
-const byName = ([a], [b]) => (a < b ? -1 : a > b ? 1 : 0);
+const relative = (file: string) => path.relative(runtimeRoot, file).split(path.sep).join("/");
+const byName = ([a]: [string, number], [b]: [string, number]) => (a < b ? -1 : a > b ? 1 : 0);
 const config = ts.getParsedCommandLineOfConfigFile(
   path.join(runtimeRoot, check.config), {},
   { ...ts.sys, onUnRecoverableConfigFileDiagnostic(diagnostic) {
     throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"));
   } },
-);
+)!;
 
 // Each joined file maps to its fragments' text and start offsets.
-const joined = new Map();
+const joined = new Map<string, { text: string; ranges: { file: string; start: number }[] }>();
 for (const [joinedName, parts] of Object.entries(check.joined || {})) {
   let text = "";
   const ranges = [];
@@ -101,11 +102,11 @@ const fileExists = host.fileExists.bind(host);
 host.fileExists = (file) => joined.has(path.resolve(file)) || fileExists(file);
 
 const program = ts.createProgram([...config.fileNames, ...joined.keys()], config.options, host);
-const sourceName = (sourceFile, position) => {
+const sourceName = (sourceFile: ts.SourceFile, position: number) => {
   const entry = joined.get(path.resolve(sourceFile.fileName));
-  return entry ? entry.ranges.findLast((range) => range.start <= position).file : relative(sourceFile.fileName);
+  return entry ? entry.ranges.findLast((range) => range.start <= position)!.file : relative(sourceFile.fileName);
 };
-const describe = (diagnostic) => {
+const describe = (diagnostic: ts.Diagnostic) => {
   const where = diagnostic.file ? `${sourceName(diagnostic.file, diagnostic.start || 0)}: ` : "";
   return where + ts.flattenDiagnosticMessageText(diagnostic.messageText, " ");
 };
@@ -117,8 +118,8 @@ if (fatal.length > 0) {
   process.exit(1);
 }
 
-const actual = new Map();
-const add = (file) => actual.set(file, (actual.get(file) || 0) + 1);
+const actual = new Map<string, number>();
+const add = (file: string) => actual.set(file, (actual.get(file) || 0) + 1);
 for (const diagnostic of program.getSemanticDiagnostics()) {
   if (!diagnostic.file) throw new Error(describe(diagnostic));
   add(sourceName(diagnostic.file, diagnostic.start || 0));
@@ -132,7 +133,7 @@ for (const sourceFile of program.getSourceFiles()) {
 }
 
 const baselinePath = path.join(runtimeRoot, check.baseline);
-const baseline = existsSync(baselinePath) ? JSON.parse(readFileSync(baselinePath, "utf8")) : null;
+const baseline: Record<string, number> | null = existsSync(baselinePath) ? JSON.parse(readFileSync(baselinePath, "utf8")) : null;
 if (!baseline && !writeBaseline) {
   console.error(`${name}: ${check.baseline} is missing; create it with --write-baseline.`);
   process.exit(1);
@@ -154,7 +155,7 @@ for (const file of new Set([...actual.keys(), ...Object.keys(baseline || {})])) 
 }
 rises.sort();
 falls.sort();
-const total = (counts) => [...counts].reduce((a, b) => a + b, 0);
+const total = (counts: Iterable<number>) => [...counts].reduce((a, b) => a + b, 0);
 const before = total(Object.values(baseline || {}));
 const after = total(actual.values());
 

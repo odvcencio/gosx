@@ -1,12 +1,22 @@
 "use strict";
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { createWebGLRendererForPost, makeWebGLBundleWithCustomPost, createBoardWebGPUHarness, makePointsBundle } = require("./runtime-test-harness.ts");
+
+type FakeGPU = import("./runtime-test-harness.ts").FakeGPU;
+type FakeGPUBuffer = import("./runtime-test-harness.ts").FakeGPUBuffer;
+type FakeWebGLContext = import("./runtime-test-harness.ts").FakeWebGLContext;
+type GPUUpload = import("./runtime-test-harness.ts").GPUUpload;
+type Harness = import("./runtime-test-harness.ts").EitherRendererHarness;
+interface ContactWire {
+  postEffects: (import("./runtime-test-harness.ts").ScenePostEffect & { direction?: object })[];
+  lights?: import("./runtime-test-harness.ts").SceneBundleRecord[];
+}
 
 test("WebGL contact shadows bind view-space sunlight, bounded parameters, and a separate depth target", () => {
   const h = createWebGLRendererForPost({ fresh: true });
   const gl = h.canvas.getContext("webgl2"); gl.TEXTURE1 = gl.TEXTURE0 + 1; gl.deleteRenderbuffer = () => {};
-  const vectors = new Map(); gl.uniform4fv = (loc, value) => vectors.set(loc.name, Array.from(value));
+  const vectors = new Map(); gl.uniform4fv = (loc, value) => vectors.set(loc!.name, Array.from(value));
   const bundle = makeWebGLBundleWithCustomPost();
   bundle.lights = [{ kind: "directional", directionX: 0, directionY: -1, directionZ: 0 }];
   bundle.postEffects = [{ kind: "ssao" }, { kind: "contactShadows", distance: 50, thickness: 4, intensity: 0.6, bias: 0.02 }, { kind: "fxaa" }];
@@ -36,39 +46,39 @@ const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 
 const axes = [[0, -1, 0], [0, 1, 0], [-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1]];
-const wireCases = JSON.parse(execFileSync("go", ["run", "./client/js/testdata/contact-shadow-directions.go"], {
+const wireCases: ContactWire[] = JSON.parse(execFileSync("go", ["run", "./client/js/testdata/contact-shadow-directions.go"], {
   cwd: path.resolve(__dirname, "../.."), env: { ...process.env, GOWORK: "off" }, encoding: "utf8",
 }));
 
-function assertDirection(actual, expected) {
+function assertDirection(actual: number[], expected: number[]) {
   assert.equal(actual.length, 3);
   actual.forEach((value, i) => assert.ok(Math.abs(value - expected[i]) < 0.000001,
     `component ${i}: got ${value}, expected ${expected[i]}`));
 }
 
-function contactBuffers(h) {
-  return h.fake.state.renderPasses.filter(pass => pass.draws.some(draw =>
+function contactBuffers(h: { fake?: FakeGPU }) {
+  return h.fake!.state.renderPasses.filter(pass => pass.draws.some(draw =>
     draw.pipeline?.desc?.fragment?.module?.label === "post-contactShadows"))
-    .map(pass => pass.bindGroups.find(binding => binding.slot === 0).group.desc.entries
-      .find(entry => entry.binding === 3).resource.buffer);
+    .map(pass => pass.bindGroups.find(binding => binding.slot === 0)!.group.desc.entries
+      .find(entry => entry.binding === 3)!.resource.buffer!);
 }
 
-function latestUniforms(h, buffer) {
-  return Array.from(h.fake.state.writeBufferCalls.filter(write => write.buffer === buffer).at(-1).data);
+function latestUniforms(h: { fake?: FakeGPU }, buffer: FakeGPUBuffer) {
+  return Array.from(h.fake!.state.writeBufferCalls.filter(write => write.buffer === buffer).at(-1)!.data as GPUUpload);
 }
 
 for (const [axisIndex, axis] of axes.entries()) {
   for (const [sourceIndex, source] of ["authored", "sunlight"].entries()) {
     const wire = wireCases[axisIndex * 2 + sourceIndex];
-    const vector = source === "authored" ? wire.postEffects[0].direction : wire.lights[0];
+    const vector = source === "authored" ? wire.postEffects[0].direction! : wire.lights![0];
     assert.equal(Object.keys(vector).filter(key => /^([xyz]|direction[XYZ])$/.test(key)).length, 1,
       "the Go wire payload must omit both zero components");
     for (const backend of ["WebGL", "WebGPU"]) {
       test(`${backend} preserves Go JSON ${source} direction (${axis})`, async () => {
-        const h = backend === "WebGL" ? createWebGLRendererForPost({ fresh: true }) :
+        const h: Harness = backend === "WebGL" ? createWebGLRendererForPost({ fresh: true }) :
           await createBoardWebGPUHarness({ fresh: true });
         if (backend === "WebGL") {
-          const gl = h.canvas.getContext("webgl2");
+          const gl = h.canvas.getContext("webgl2") as FakeWebGLContext;
           gl.TEXTURE1 = gl.TEXTURE0 + 1; gl.deleteRenderbuffer = () => {}; gl.uniform4fv = () => {};
         }
         const bundle = backend === "WebGL" ? makeWebGLBundleWithCustomPost() :
@@ -77,8 +87,8 @@ for (const [axisIndex, axis] of axes.entries()) {
         bundle.lights = wire.lights || [];
         try {
           h.renderer.render(bundle, { width: 320, height: 180 });
-          const actual = backend === "WebGL" ? h.canvas.getContext("webgl2").ops
-            .find(op => op[0] === "uniform3f" && op[1] === "u_lightDirection").slice(2) :
+          const actual = backend === "WebGL" ? (h.canvas.getContext("webgl2") as FakeWebGLContext).ops
+            .find(op => op[0] === "uniform3f" && op[1] === "u_lightDirection")!.slice(2) as number[] :
             latestUniforms(h, contactBuffers(h)[0]).slice(16, 19);
           assertDirection(actual, axis.map(value => -value));
         } finally { h.renderer.dispose(); }
@@ -95,7 +105,7 @@ test("WebGPU contact passes retain separate settings, reuse slot buffers, and de
     { kind: "fxaa" },
     { kind: "contactShadows", distance: 2, thickness: 0.25, bias: 0.03125, intensity: 0.75, direction: { x: -1 } },
   ];
-  let buffers;
+  let buffers: FakeGPUBuffer[];
   try {
     h.renderer.render(bundle, { width: 320, height: 180 });
     buffers = contactBuffers(h);

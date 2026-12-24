@@ -21,13 +21,25 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import type { Context } from "node:vm";
 
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
 
-function readSource(name) {
+// What gltfExtractScene returns, as far as extractScene reads it.
+interface GLTFScene {
+  objects?: {
+    id: string; vertices?: { count: number; positions: Float32Array }; points?: { x: number; y: number; z: number }[];
+    count?: number; positions?: ArrayLike<number>;
+  }[];
+  points?: { id: string; count: number; positions?: ArrayLike<number> }[];
+}
+// A point entry that gltfApplyPointOverlay patches.
+interface PatchedPoints { id: string; count: number; positions: ArrayLike<number>; _cachedPos?: ArrayLike<number> }
+
+function readSource(name: string) {
   return fs.readFileSync(name.startsWith("../") ? path.join(__dirname, name) : path.join(srcDir, name), "utf8");
 }
 
@@ -37,10 +49,10 @@ const gltfSource = ts.transpileModule(readSource("../runtime/scene3d/gltf.ts"), 
 }).outputText;
 
 function createLoaderContext() {
-  const warnings = [];
-  const sandbox = {
+  const warnings: string[] = [];
+  const sandbox: Context = {
     console: {
-      warn: (...args) => warnings.push(args.join(" ")),
+      warn: (...args: unknown[]) => warnings.push(args.join(" ")),
       error: () => {},
       log: () => {},
     },
@@ -72,12 +84,12 @@ function createLoaderContext() {
   return { context, sandbox, warnings };
 }
 
-function call(context, expression) {
+function call(context: Context, expression: string) {
   return vm.runInContext(expression, context);
 }
 
 // plain strips VM realm prototypes so node:assert can compare values.
-function plain(value) {
+function plain(value: object) {
   return JSON.parse(JSON.stringify(value));
 }
 
@@ -86,10 +98,10 @@ function plain(value) {
 // expose production's vertices.positions / vertices.count; line objects
 // expose production's points array of {x,y,z}; point entries expose
 // entry.positions / entry.count. Everything is copied into host plain arrays.
-function extractScene(context, gltfDoc, binaryBuffer) {
+function extractScene(context: Context, gltfDoc: object, binaryBuffer: ArrayBuffer) {
   context.gltfDoc = gltfDoc;
   context.binaryBuffer = binaryBuffer;
-  const result = call(context, "gltfExtractScene(gltfDoc, binaryBuffer)");
+  const result: GLTFScene = call(context, "gltfExtractScene(gltfDoc, binaryBuffer)");
 
   const objects = Array.from(result.objects || [], (o) => {
     if (o && o.vertices && o.vertices.positions) {
@@ -151,7 +163,7 @@ function buildBinary() {
   return floats.buffer;
 }
 
-function buildDoc(nodeTranslations, meshName) {
+function buildDoc(nodeTranslations: number[][], meshName: string) {
   return {
     asset: { version: "2.0" },
     scene: 0,
@@ -207,8 +219,8 @@ test("shared mesh nodes land at distinct world-space positions", () => {
   const doc = buildDoc([[10, 0, 0], [0, 10, 0]], "shared");
   const result = extractScene(context, doc, binary);
 
-  const firstVert = (entry) => entry.positions.slice(0, 3);
-  const vecEq = (a, b) =>
+  const firstVert = (entry: { positions: number[] | null }) => entry.positions!.slice(0, 3);
+  const vecEq = (a: number[], b: number[]) =>
     a.length === 3 && b.length === 3 &&
     a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 
@@ -344,12 +356,12 @@ test("instanced reused mesh emits unique IDs per node, instance, and channel", (
   assert.equal(new Set(pointIDs).size, pointIDs.length,
     "point IDs must be unique across both nodes and all instance copies, got: " + pointIDs.join(", "));
 
-  const vecEq = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+  const vecEq = (a: number[], b: number[]) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
   // TRI first vertex is (0,0,0) local; world = node translation + instance
   // translation: (1,0,0)+[100,0,0]=(101,0,0), etc.
   const triFirsts = result.objects
     .filter((o) => o.kind === "mesh")
-    .map((o) => Array.from(o.positions.slice(0, 3)));
+    .map((o) => Array.from(o.positions!.slice(0, 3)));
   assert.equal(triFirsts.length, 4);
   const triExpected = [[101, 0, 0], [201, 0, 0], [0, 101, 0], [0, 201, 0]];
   for (const expected of triExpected) {
@@ -358,7 +370,7 @@ test("instanced reused mesh emits unique IDs per node, instance, and channel", (
   }
 
   // POINT first vertex is (2,0,0) local.
-  const pointFirsts = result.points.map((p) => Array.from(p.positions.slice(0, 3)));
+  const pointFirsts = result.points.map((p) => Array.from(p.positions!.slice(0, 3)));
   const pointExpected = [[103, 0, 0], [203, 0, 0], [2, 101, 0], [2, 201, 0]];
   for (const expected of pointExpected) {
     assert.ok(pointFirsts.some((v) => vecEq(v, expected)),
@@ -368,7 +380,7 @@ test("instanced reused mesh emits unique IDs per node, instance, and channel", (
   // LINE first vertex is (5,0,0) local.
   const lineFirsts = result.objects
     .filter((o) => o.kind === "line")
-    .map((o) => Array.from(o.positions.slice(0, 3)));
+    .map((o) => Array.from(o.positions!.slice(0, 3)));
   assert.equal(lineFirsts.length, 4);
   const lineExpected = [[106, 0, 0], [206, 0, 0], [5, 101, 0], [5, 201, 0]];
   for (const expected of lineExpected) {
@@ -400,9 +412,9 @@ function buildOverlayBinary() {
   return Float32Array.from([50, 0, 0, 60, 0, 0, 70, 0, 0]).buffer;
 }
 
-function buildPointsDoc(translate, nodeExtras, overlayPositions) {
+function buildPointsDoc(translate: number[][], nodeExtras: ((node: number) => object) | null, overlayPositions: boolean) {
   const nodes = translate.map((t, i) => {
-    const node = { mesh: 0, translation: t };
+    const node: { mesh: number; translation: number[]; extras?: object } = { mesh: 0, translation: t };
     if (nodeExtras) node.extras = nodeExtras(i);
     return node;
   });
@@ -428,13 +440,13 @@ function buildPointsDoc(translate, nodeExtras, overlayPositions) {
   };
 }
 
-function collectOverlay(context, overlayDoc, binary) {
+function collectOverlay(context: Context, overlayDoc: object, binary: ArrayBuffer): Record<string, object> {
   context.overlayDoc = overlayDoc;
   context.binaryBuffer = binary;
   return call(context, "gltfCollectPointOverlay(overlayDoc, binaryBuffer)");
 }
 
-function applyOverlay(context, scene, overlay) {
+function applyOverlay(context: Context, scene: { points: PatchedPoints[] }, overlay: Record<string, object>) {
   context.baseScene = scene;
   context.overlayPatch = overlay;
   call(context, "gltfApplyPointOverlay(baseScene, overlayPatch)");
@@ -451,7 +463,7 @@ test("point overlay replaces positions on both reused-mesh point entries", () =>
   assert.equal(base.points.length, 2, "base must extract one point entry per node");
   const baseIDs = base.points.map((p) => p.id);
   assert.equal(new Set(baseIDs).size, 2, "base point IDs must be unique per node, got: " + baseIDs.join(", "));
-  const before = Object.fromEntries(base.points.map((p) => [p.id, Array.from(p.positions)]));
+  const before = Object.fromEntries(base.points.map((p) => [p.id, Array.from(p.positions!)]));
 
   const overlayBinary = buildOverlayBinary();
   const overlayBinarySnapshot = Array.from(new Uint8Array(overlayBinary));
@@ -465,7 +477,7 @@ test("point overlay replaces positions on both reused-mesh point entries", () =>
   assert.deepEqual(overlayKeys.slice().sort(), baseIDs.slice().sort(),
     "overlay keys must match the base extraction point IDs one-to-one");
 
-  const scene = { points: base.points.map((p) => ({ ...p, positions: p.positions.slice() })) };
+  const scene: { points: PatchedPoints[] } = { points: base.points.map((p) => ({ ...p, positions: p.positions!.slice() })) };
   applyOverlay(context, scene, overlay);
 
   // Exact per-node overlay world positions: node A (translation [10,0,0]) gets
@@ -504,15 +516,15 @@ test("point overlay replaces positions on both reused-mesh point entries", () =>
 
 test("authored extras ids stay authoritative and the overlay patches both authored entries", () => {
   const { context } = createLoaderContext();
-  const authored = (i) => ({ gosx: { id: "authored-pts-" + i }, scene3d: { id: "authored-pts-" + i } });
+  const authored = (i: number) => ({ gosx: { id: "authored-pts-" + i }, scene3d: { id: "authored-pts-" + i } });
   const baseBinary = buildPointsBinary();
   const doc = buildPointsDoc([[10, 0, 0], [0, 10, 0]], authored, false);
   const base = extractScene(context, doc, baseBinary);
 
   // Distinct nodes carry distinct authored IDs; they pass through unchanged.
   assert.deepEqual(base.points.map((p) => p.id), ["authored-pts-0", "authored-pts-1"]);
-  const before0 = Array.from(base.points[0].positions);
-  const before1 = Array.from(base.points[1].positions);
+  const before0 = Array.from(base.points[0].positions!);
+  const before1 = Array.from(base.points[1].positions!);
 
   const overlay = collectOverlay(context, buildPointsDoc([[10, 0, 0], [0, 10, 0]], authored, true), buildOverlayBinary());
   const overlayKeys = Object.keys(overlay);
@@ -520,7 +532,7 @@ test("authored extras ids stay authoritative and the overlay patches both author
   assert.deepEqual(overlayKeys.slice().sort(), ["authored-pts-0", "authored-pts-1"],
     "overlay must key by the same authored extras.id the base extraction used");
 
-  const scene = { points: base.points.map((p) => ({ ...p, positions: p.positions.slice() })) };
+  const scene: { points: PatchedPoints[] } = { points: base.points.map((p) => ({ ...p, positions: p.positions!.slice() })) };
   applyOverlay(context, scene, overlay);
 
   const byID = Object.fromEntries(scene.points.map((e) => [e.id, e]));

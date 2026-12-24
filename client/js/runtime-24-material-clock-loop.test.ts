@@ -10,7 +10,7 @@
 // boundary around it: a genuinely static scene must still stop the loop.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 
 const {
   bootstrapSource,
@@ -55,7 +55,7 @@ test("mounted declarative clock seeks, reverses and resumes without wall-time ju
 	assert.throws(()=>handle.setAnimationClock({timeSeconds:0}),/disposed/);
 });
 
-function starfieldLikeManifest(points) {
+function starfieldLikeManifest(points: object[]) {
   return {
     engines: [
       {

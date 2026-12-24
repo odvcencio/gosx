@@ -30,7 +30,7 @@ for (const { name, chunks, environment, passes } of features) test(`${name} rend
     const scene = bundleMeshScene(h.env.context.__gosx_scene3d_api, bundleBoxes(4, 1));
     scene.lights = [{ kind: "directional", directionX: -1, directionY: -2, directionZ: -1, intensity: 1, castShadow: true, color: "#ffffff" }];
     scene.environment = environment;
-    let result = "";
+    let result: string | undefined = "";
     for (let frame = 0; frame < 6; frame++) {
       result = h.renderer.render(scene, { width: 64, height: 64 }, { nowMS: frame * 16, active: true });
       await flushAsyncWork();

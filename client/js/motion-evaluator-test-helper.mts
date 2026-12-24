@@ -1,19 +1,34 @@
 // Test-only port of the Go timeline evaluator. The live frame scheduler uses
 // signals and the spring integrator in 06-motion-core.ts; this helper exists
 // only to keep coverage for the packed timeline/write-buffer golden corpus.
-const number = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
-const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
-function bezier(u, c1, c2) {
+// The Go encoder writes each field under its Go name, and null for an empty one.
+// The evaluator reads the same field with a small first letter as well.
+type EitherCase<T> = { [Field in keyof T]?: T[Field] | null } & { [Field in keyof T as Uncapitalize<string & Field>]?: T[Field] | null };
+type MotionValue = EitherCase<{ Arity: number; F: number[] }>;
+type MotionEase = EitherCase<{ Kind: number; Args: number[] }>;
+type MotionSpring = EitherCase<{ Mass: number; Stiffness: number; Damping: number; Velocity: number }>;
+type MotionKey = EitherCase<{ T: number; Value: MotionValue; Ease: MotionEase; InTangent: MotionValue; OutTangent: MotionValue }>;
+type MotionGenerator = EitherCase<{ Kind: number; Base: MotionValue; Spring: MotionSpring }>;
+type MotionTrack = EitherCase<{ TargetID: number; PropID: number; Interp: number; Ease: MotionEase; Gen: MotionGenerator; Keys: MotionKey[] }>;
+type MotionChild = EitherCase<{ At: EitherCase<{ Kind: number; Val: number }>; Track: MotionTrack; Sub: MotionTimeline }>;
+export type MotionTimeline = EitherCase<{ Children: Array<MotionChild | null> }>;
+// The target, the property, the arity, then one number for each component of the value.
+export type MotionWrite = number[];
+
+const number = (value: unknown, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+
+function bezier(u: number, c1: number, c2: number) {
   const v = 1 - u;
   return 3 * v * v * u * c1 + 3 * v * u * u * c2 + u * u * u;
 }
 
-function bezierDerivative(u, x1, x2) {
+function bezierDerivative(u: number, x1: number, x2: number) {
   return 3 * x1 * (1 - u) * (1 - 3 * u) + 3 * x2 * u * (2 - 3 * u) + 3 * u * u;
 }
 
-function ease(t, raw = {}) {
+function ease(t: number, raw: MotionEase = {}) {
   const kind = number(raw.Kind ?? raw.kind);
   const args = Array.isArray(raw.Args) ? raw.Args : (Array.isArray(raw.args) ? raw.args : []);
   const x = clamp(t, 0, 1);
@@ -68,13 +83,13 @@ function ease(t, raw = {}) {
   return x;
 }
 
-function components(value, arity) {
+function components(value: MotionValue | null | undefined, arity: number) {
   const width = arity === 0 ? 1 : arity === 1 ? 2 : arity === 2 ? 3 : 4;
   const floats = value && Array.isArray(value.F) ? value.F : [];
   return Array.from({ length: width }, (_, index) => number(floats[index]));
 }
 
-function slerp(a, b, t) {
+function slerp(a: number[], b: number[], t: number) {
   let bx = b[0], by = b[1], bz = b[2], bw = b[3];
   let dot = a[0] * bx + a[1] * by + a[2] * bz + a[3] * bw;
   if (dot < 0) { bx = -bx; by = -by; bz = -bz; bw = -bw; dot = -dot; }
@@ -89,13 +104,13 @@ function slerp(a, b, t) {
   return [wa * a[0] + wb * bx, wa * a[1] + wb * by, wa * a[2] + wb * bz, wa * a[3] + wb * bw];
 }
 
-function lerpValue(a, b, t, arity) {
+function lerpValue(a: MotionValue, b: MotionValue, t: number, arity: number) {
   const av = components(a, arity), bv = components(b, arity);
   if (arity === 4) return slerp(av, bv, t);
   return av.map((value, index) => value + (bv[index] - value) * t);
 }
 
-function cubicValue(a, outTangent, b, inTangent, delta, t, arity) {
+function cubicValue(a: MotionValue, outTangent: MotionValue | null | undefined, b: MotionValue, inTangent: MotionValue | null | undefined, delta: number, t: number, arity: number) {
   const av = components(a, arity), ov = components(outTangent, arity);
   const bv = components(b, arity), iv = components(inTangent, arity);
   const t2 = t * t, t3 = t2 * t;
@@ -110,7 +125,7 @@ function cubicValue(a, outTangent, b, inTangent, delta, t, arity) {
   return out;
 }
 
-function springDuration(spring) {
+function springDuration(spring: MotionSpring) {
   const mass = number(spring.Mass ?? spring.mass, 1) || 1;
   const stiffness = number(spring.Stiffness ?? spring.stiffness, 100) || 100;
   const damping = number(spring.Damping ?? spring.damping, 10) || 10;
@@ -124,7 +139,7 @@ function springDuration(spring) {
   return Math.min(10, result);
 }
 
-function springValue(from, to, t, spring) {
+function springValue(from: number, to: number, t: number, spring: MotionSpring) {
   if (t <= 0) return from;
   if (t >= springDuration(spring)) return to;
   const mass = number(spring.Mass ?? spring.mass, 1) || 1;
@@ -139,9 +154,9 @@ function springValue(from, to, t, spring) {
   return value;
 }
 
-export function evaluateTimeline(timeline, time, reducedMotion = false) {
-  const writes = [];
-  function visit(current, baseOffset) {
+export function evaluateTimeline(timeline: MotionTimeline | null, time: number, reducedMotion = false): MotionWrite[] {
+  const writes: MotionWrite[] = [];
+  function visit(current: MotionTimeline | null, baseOffset: number) {
     for (const child of current && (current.Children || current.children) || []) {
       if (!child) continue;
       const at = child.At || child.at || {};

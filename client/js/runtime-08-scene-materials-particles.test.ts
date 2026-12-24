@@ -9,7 +9,7 @@ const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.t
 // factory lives in ./runtime-test-harness.ts.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -136,15 +136,15 @@ test("bootstrap normalizes orthographic Scene3D cameras, LOD, lights, and custom
   assert.equal(bundle.camera.kind, "orthographic");
   assert.equal(bundle.materials[0].kind, "line-dashed");
   assert.equal(bundle.materials[0].lineDash, true);
-  assert.equal(bundle.materials.some((material) => material.clearcoat === 0.6), false);
-  assert.equal(bundle.materials.some((material) => material.transmission === 0.25), true);
+  assert.equal(bundle.materials.some((material: { clearcoat?: number }) => material.clearcoat === 0.6), false);
+  assert.equal(bundle.materials.some((material: { transmission?: number }) => material.transmission === 0.25), true);
   assert.equal(bundle.worldLineWidths[0], 3);
   assert.equal(bundle.worldLineDashes[0], true);
   assert.equal(rectLight.kind, "rect-area");
   assert.equal(rectLight.width, 3);
   assert.equal(probe.kind, "light-probe");
-  assert.equal(bundle.objects.some((entry) => entry.id === "near-lod"), false);
-  assert.equal(bundle.objects.some((entry) => entry.id === "far-lod"), true);
+  assert.equal(bundle.objects.some((entry: { id: string }) => entry.id === "near-lod"), false);
+  assert.equal(bundle.objects.some((entry: { id: string }) => entry.id === "far-lod"), true);
   assert.deepEqual(bundle.postEffects, [{ kind: "dof", focusDistance: 8, aperture: 0.05, maxBlur: 7 }]);
 });
 
@@ -375,7 +375,7 @@ test("bootstrap registers Scene3D material profiles through the shared API", asy
     key: "cloth-v1",
   });
   assert.equal(registered.kind, "cloth");
-  assert.equal(api.listSceneMaterialProfiles().some((profile) => profile.kind === "cloth"), true);
+  assert.equal(api.listSceneMaterialProfiles().some((profile: { kind: string }) => profile.kind === "cloth"), true);
 
   const object = api.normalizeSceneObject({
     id: "panel",
@@ -404,7 +404,7 @@ test("bootstrap registers Scene3D material profiles through the shared API", asy
     0,
   );
 
-  const material = bundle.materials.find((entry) => entry.kind === "cloth");
+  const material = bundle.materials.find((entry: { kind: string }) => entry.kind === "cloth");
   assert.ok(material, JSON.stringify(bundle.materials));
   assert.equal(material.opacity, 0.64);
   assert.equal(material.blendMode, "alpha");
@@ -424,7 +424,7 @@ test("bootstrap registers Scene3D CPU particle force handlers through the shared
   assert.equal(typeof api.registerSceneParticleForce, "function");
   assert.equal(typeof api.createSceneParticleSystem, "function");
 
-  assert.equal(api.registerSceneParticleForce("lift", (ctx) => ({ y: ctx.force.strength * ctx.deltaTime })), true);
+  assert.equal(api.registerSceneParticleForce("lift", (ctx: { force: { strength: number }; deltaTime: number }) => ({ y: ctx.force.strength * ctx.deltaTime })), true);
   const system = api.createSceneParticleSystem(null, {
     id: "spark",
     count: 1,
@@ -435,7 +435,7 @@ test("bootstrap registers Scene3D CPU particle force handlers through the shared
   system.update(1, 1);
 
   assert.ok(system.positions[1] > 1.9, Array.from(system.positions).join(","));
-  assert.equal(api.listSceneParticleForces().some((force) => force.kind === "lift" && force.handler), true);
+  assert.equal(api.listSceneParticleForces().some((force: { kind: string; handler: boolean }) => force.kind === "lift" && force.handler), true);
   assert.equal(api.unregisterSceneParticleForce("lift"), true);
 });
 

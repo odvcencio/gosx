@@ -15,7 +15,7 @@ test('deployment cartridge is external, pinned, validated and recorded without a
     const rom = Buffer.alloc(32768); let checksum = 0; for (let i=0x134; i<0x14d; i++) checksum=(checksum-1)&255; rom[0x14d]=checksum;
     const source=join(dir,'private.gbc'),root=join(dir,'dist');writeFileSync(source,rom);
     const hash=createHash('sha256').update(rom).digest('hex');
-    const stage=expected=>spawnSync('python3',[helper,'--root',root,'--source',source,'--sha256',expected],{encoding:'utf8'});
+    const stage=(expected: string)=>spawnSync('python3',[helper,'--root',root,'--source',source,'--sha256',expected],{encoding:'utf8'});
     assert.notEqual(stage('0'.repeat(64)).status,0);assert.equal(existsSync(join(root,'runtime-assets/blackglass-cartridge.gbc')),false);
     const valid=stage(hash);assert.equal(valid.status,0,valid.stderr);
     assert.deepEqual(readFileSync(join(root,'runtime-assets/blackglass-cartridge.gbc')),rom);
@@ -42,7 +42,7 @@ test('served cartridge verification identifies its client through a gateway and 
     mkdirSync(join(root,'runtime-assets'),{recursive:true});
     writeFileSync(join(root,'runtime-assets/blackglass-cartridge.json'),JSON.stringify({sha256:hash,bytes:rom.length}));
     server.listen(0,'127.0.0.1');await once(server,'listening');
-    const verify=()=>new Promise((resolve,reject)=>{
+    const verify=()=>new Promise<{status: number | null; stderr: string}>((resolve,reject)=>{
       const child=spawn('python3',[helper,'--root',root,'--verify-base','http://127.0.0.1:'+server.address().port]);let stderr='';
       child.stdout.resume();child.stderr.on('data',data=>stderr+=data);child.on('error',reject);child.on('close',status=>resolve({status,stderr}));
     });

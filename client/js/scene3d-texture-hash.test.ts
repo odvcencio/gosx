@@ -8,7 +8,7 @@ const vm = require("node:vm");
 const ts = require("node:module").createRequire(path.join(__dirname, "../runtime/package.json"))("typescript");
 const { readSceneCoreSource, readSceneMountWebGLSource } = require("./scene3d-test-source.ts");
 
-function runtime() {
+function runtime(): import("node:vm").Context {
   const context = vm.createContext({ window: { __gosx_scene3d_api: {} }, console });
   for (const name of ["10-runtime-primitives.ts", "10-runtime-scene-utils.ts", "11-scene-math.ts", "12-scene-geometry.ts", "13-scene-material.ts", "10-runtime-scene-core.ts", "15-scene-draw-plan.ts", "15b-scene-planner.ts"]) {
     let source = name === "10-runtime-scene-core.ts" ? readSceneCoreSource() : fs.readFileSync(path.join(__dirname, "bootstrap-src", name), "utf8");
@@ -85,14 +85,15 @@ test("HTML rerasterization never serializes its previous generated texture into 
   // Exercise the real clone/serialization path, including an existing mirror
   // URL, rather than the authored-markup fallback used by non-DOM tests.
   class Element {
-    constructor(attributes, markup) { this.attributes = { ...attributes }; this.innerHTML = markup; }
+    declare attributes: Record<string, string>; declare innerHTML: string;
+    constructor(attributes: Record<string, string>, markup: string) { this.attributes = { ...attributes }; this.innerHTML = markup; }
     cloneNode() { return new Element(this.attributes, this.innerHTML); }
-    removeAttribute(key) { delete this.attributes[key]; }
-    setAttribute(key, value) { this.attributes[key] = value; }
+    removeAttribute(key: string) { delete this.attributes[key]; }
+    setAttribute(key: string, value: string) { this.attributes[key] = value; }
     querySelectorAll() { return []; }
   }
   api.XMLSerializer = class {
-    serializeToString(element) {
+    serializeToString(element: Element) {
       const attrs = Object.entries(element.attributes).map(([k,v]) => `${k}="${String(v).replaceAll('&','&amp;').replaceAll('"','&quot;')}"`).join(' ');
       return `<div ${attrs}>${element.innerHTML}</div>`;
     }
@@ -122,7 +123,11 @@ test("HTML rerasterization never serializes its previous generated texture into 
 
 test("moving objects reuse material profiles and in-place appearance edits invalidate them", () => {
   const api = runtime();
-  const object = { materialKind: "standard", color: "#445566", roughness: .4,
+  const object: {
+    materialKind: string; color: string; roughness: number | string; texture: string; specularColor: number[];
+    customUniforms: { pulse: number[] }; textureDescriptors: { baseColor: { uri: string; colorSpace: string } };
+    x?: number; customFragment?: string; renderPass?: string;
+  } = { materialKind: "standard", color: "#445566", roughness: .4,
     texture: "data:image/png;base64," + "a".repeat(4096),
     specularColor: [1, .8, .6], customUniforms: { pulse: [1, 2] },
     textureDescriptors: { baseColor: { uri: "/first.png", colorSpace: "srgb" } },
@@ -211,8 +216,8 @@ test("direct TRS matrices match point transforms with rotation, nonuniform scale
       spinX: .15, spinY: -.2, spinZ: .11, shiftX: .3, shiftY: .2, shiftZ: .1, driftPhase: .4, driftSpeed: 1.3 };
     const t=frame*.07, matrix=api.sceneObjectModelMatrix(object,t);
     for (const p of [[0,0,0],[1,0,0],[0,1,0],[0,0,1],[.3,-.7,1.5]]) {
-      const expected={}; api.translateScenePointInto(expected,...p,object,t);
-      for (const [axis,k] of ['x','y','z'].map((axis,k)=>[axis,k])) {
+      const expected: Record<string, number>={}; api.translateScenePointInto(expected,...p,object,t);
+      for (const [axis,k] of ['x','y','z'].map((axis,k): [string, number]=>[axis,k])) {
         const actual=matrix[k]*p[0]+matrix[k+4]*p[1]+matrix[k+8]*p[2]+matrix[k+12];
         assert.ok(Math.abs(actual-expected[axis])<.00001, axis);
       }
@@ -226,9 +231,9 @@ test("affine bounds and camera depths enclose the actual transformed corners", (
   for(let i=0;i<40;i++) {
     const object={x:i*.1,y:1,z:-2,rotationX:.3,rotationY:i*.13,rotationZ:-.2,scaleX:1.5,scaleY:.7,scaleZ:i%2?-.9:.9};
     const m=api.sceneObjectModelMatrix(object,0), bounds=api.sceneTransformMeshBounds(local,m);
-    const actual={minX:Infinity,minY:Infinity,minZ:Infinity,maxX:-Infinity,maxY:-Infinity,maxZ:-Infinity};
+    const actual: Record<string, number>={minX:Infinity,minY:Infinity,minZ:Infinity,maxX:-Infinity,maxY:-Infinity,maxZ:-Infinity};
     for(let j=0;j<8;j++) {
-      const p={}; api.translateScenePointInto(p,j&1?local.maxX:local.minX,j&2?local.maxY:local.minY,j&4?local.maxZ:local.minZ,object,0);
+      const p: Record<string, number>={}; api.translateScenePointInto(p,j&1?local.maxX:local.minX,j&2?local.maxY:local.minY,j&4?local.maxZ:local.minZ,object,0);
       for(const axis of ['X','Y','Z']) { actual['min'+axis]=Math.min(actual['min'+axis],p[axis.toLowerCase()]); actual['max'+axis]=Math.max(actual['max'+axis],p[axis.toLowerCase()]); }
     }
     for(const k in actual) assert.ok(Math.abs(actual[k]-bounds[k])<.00001,k);
@@ -266,7 +271,7 @@ test("profile reuse observes registry changes and keeps dynamic shader factories
 test("CSS property reads are shared within a resolution pass and refresh on the next pass", () => {
   const api = runtime();
   let reads = 0, color = "#123456";
-  api.window.getComputedStyle = () => ({ getPropertyValue: name => { reads++; return name === "--shell" ? color : ""; } });
+  api.window.getComputedStyle = () => ({ getPropertyValue: (name: string) => { reads++; return name === "--shell" ? color : ""; } });
   const mount = {};
   const pass = api.sceneCSSResolverContext({ mount });
   for (let i = 0; i < 1000; i++) {
@@ -298,7 +303,7 @@ test("cached texture digest preserves keyed material appearance invalidation", (
   const api = runtime();
   const texture = "data:image/png;base64," + "a".repeat(4096);
   const material = { key: "stable:" + texture, kind: "standard", texture, color: "#ffffff", opacity: 1, emissive: 0, roughness: .5, metalness: .3 };
-  const hash = value => api.scenePlannerMaterialsHash({ materials: [value] });
+  const hash = (value: object) => api.scenePlannerMaterialsHash({ materials: [value] });
   const initial = hash(material);
   for (const [field, value] of Object.entries({ color: "#113355", opacity: .4, emissive: .7, roughness: .8, metalness: .6, texture: texture.slice(0, -1) + "b" })) {
     assert.notEqual(hash({ ...material, [field]: value }), initial, field);
@@ -337,14 +342,19 @@ test("material identities stay compact, exact and bounded with embedded atlases"
   assert.notEqual(api.sceneMaterialIdentityAtom("x".repeat(300)), token, "an evicted token must never identify different data");
 });
 
+interface PlannerScene {
+  materials: object[];
+  objects: { id: string; kind: string; materialIndex: number; x: number | string; y: number; z: number }[];
+  meshObjects: { id: string; kind: string; materialIndex: number; depthCenter: number | string; vertexOffset: number; vertexCount: number }[];
+}
 test("numeric camera depths and poses reuse CSS resolution while the draw plan stays current", () => {
   const api = runtime();
   let reads = 0, tint = "#123456";
-  api.window.getComputedStyle = () => ({getPropertyValue: name => {
+  api.window.getComputedStyle = () => ({getPropertyValue: (name: string) => {
     reads++; return name === "--shell" ? tint : "";
   }});
   const mount = {}, camera = {x:0,y:0,z:10}, viewport = {width:800,height:600};
-  const make = (frame, depth = frame + 4) => ({
+  const make = (frame: number, depth: number | string = frame + 4): PlannerScene => ({
     materials: [{kind:"standard",color:"var(--shell)",opacity:1}],
     objects: [{id:"pilot",kind:"box",materialIndex:0,x:frame,y:0,z:0}],
     meshObjects: [{id:"bug",kind:"mesh",materialIndex:0,depthCenter:depth,vertexOffset:0,vertexCount:3}],
@@ -410,9 +420,13 @@ test("CSS field tags distinguish missing properties and in-place edits", () => {
   }
 });
 
+interface RetainedMesh {
+  id: string; kind: string; materialIndex: number; renderPass: string; _renderPassDerived: boolean | null;
+  depthCenter: number; vertexOffset: number; vertexCount: number; retainedGeometry: boolean; opacity?: string; color?: string;
+}
 test("producer-stamped retained meshes avoid repeated CSS string hashing without masking mutations", (t) => {
   const api = runtime();
-  const makeRecord = index => ({
+  const makeRecord = (index: number): RetainedMesh => ({
     id: `actor-${index}`, kind: "mesh", materialIndex: index % 7,
     renderPass: "opaque", _renderPassDerived: false,
     depthCenter: index / 10, vertexOffset: 0, vertexCount: 36,
@@ -425,10 +439,10 @@ test("producer-stamped retained meshes avoid repeated CSS string hashing without
     return record;
   });
   const generic = stamped.map((_, index) => makeRecord(index));
-  const countStringHashes = records => {
+  const countStringHashes = (records: RetainedMesh[]) => {
     let calls = 0;
     const original = api.scenePlannerHashString;
-    api.scenePlannerHashString = function(...args) { calls++; return original(...args); };
+    api.scenePlannerHashString = function(...args: unknown[]) { calls++; return original(...args); };
     const started = process.hrtime.bigint();
     for (let iteration = 0; iteration < 80; iteration++) {
       api.sceneCSSInputSignature({ meshObjects: records });
@@ -442,7 +456,7 @@ test("producer-stamped retained meshes avoid repeated CSS string hashing without
   assert.ok(fast.calls < slow.calls / 8,
     `guarded fingerprints should remove per-record string hashes (${fast.calls} vs ${slow.calls})`);
   t.diagnostic(`66,560 retained records: stamped=${fast.elapsedMS.toFixed(2)}ms/${fast.calls} string hashes generic=${slow.elapsedMS.toFixed(2)}ms/${slow.calls}`);
-  const measureFreshFrames = stamp => {
+  const measureFreshFrames = (stamp: boolean) => {
     const started = process.hrtime.bigint();
     for (let frame = 0; frame < 80; frame++) {
       const records = owners.map((owner, index) => {
@@ -522,9 +536,9 @@ test("instanced model templates preserve normalization and re-read batch appeara
   const models=api.sceneInstancedGLBMeshToModels(batch,0);
   assert.equal(models.length,2);
   for(const [slot,index] of [[0,0],[1,2]]) {
-    const instance=batch.instances[index];
-    const raw={...instance,id:batch.id+"/"+(instance.id||"instance-"+index),src:batch.src};
-    for(const key of ['color','roughness','visible','static','specularColor']) raw[key]=batch[key];
+    const instance=batch.instances[index]!;
+    const raw: Record<string, unknown>={...instance,id:batch.id+"/"+(instance.id||"instance-"+index),src:batch.src};
+    for(const key of ['color','roughness','visible','static','specularColor'] as const) raw[key]=batch[key];
     const expected=api.normalizeSceneModel(raw,"0-"+index);expected._instancedGLB=true;expected._instancedGLBSharedAppearance=false;
     assert.equal(JSON.stringify(models[slot]),JSON.stringify(expected));
   }
@@ -539,11 +553,11 @@ test("instanced model templates preserve normalization and re-read batch appeara
 
 test("large instance batches normalize their shared declaration once", () => {
   const api=runtime(),normalize=api.normalizeSceneModel;let normalizations=0;
-  api.normalizeSceneModel=(...args)=>{normalizations++;return normalize(...args);};
-  const batch={id:"swarm",src:"/actor.glb",instances:Array.from({length:180},(_,i)=>({id:String(i),x:i}))};
+  api.normalizeSceneModel=(...args: unknown[])=>{normalizations++;return normalize(...args);};
+  const batch: { id: string; src: string; color?: string; instances: object[] }={id:"swarm",src:"/actor.glb",instances:Array.from({length:180},(_,i)=>({id:String(i),x:i}))};
   const models=api.sceneInstancedGLBMeshToModels(batch,0);
   assert.equal(models.length,180);assert.equal(normalizations,1);
-  assert.equal(new Set(models.map(m=>m.id)).size,180);
+  assert.equal(new Set(models.map((m: { id: string })=>m.id)).size,180);
   batch.color="#abcdef";api.sceneInstancedGLBMeshToModels(batch,0);
   assert.equal(normalizations,2,"fresh commands re-evaluate shared appearance");
 });
@@ -567,6 +581,15 @@ test("rigid declarations omit pose metadata while explicit empty clips retain bi
   assert.equal(new Set(api.__poseKeys).size,1);
 });
 
+
+interface CrowdStageState {
+  _crowdWebGLRequested: boolean; _crowdRenderer?: object; _modelHydrationGeneration?: number;
+  _crowdWaiters: (() => void)[] | null;
+}
+interface StageResult {
+  ok: boolean; error?: string;
+  staged: { objects: { _crowdSkin: { atlas: object }; vertices: object }[]; modelSkins: object[] };
+}
 
 function crowdStageFixture() {
   const api = runtime();
@@ -595,7 +618,7 @@ function crowdStageFixture() {
 test("default opaque instanced batch reaches crowd staging with its resolved material override", async () => {
   const { api, model, atlas, asset, shared, renderer, prepares } = crowdStageFixture();
   const state={_crowdWebGLRequested:true,_crowdRenderer:renderer};
-  const result=await api.sceneModelHydrationAPI().stage(state,model,0,1);
+  const result: StageResult=await api.sceneModelHydrationAPI().stage(state,model,0,1);
   assert.equal(result.ok,true, result.error);
   assert.equal(prepares(),1);
   assert.equal(result.staged.objects[0]._crowdSkin.atlas,atlas);
@@ -607,9 +630,9 @@ test("default opaque instanced batch reaches crowd staging with its resolved mat
 
 test("a crowd whose file is ready before the renderer waits for it and still draws as a crowd", async () => {
   const { api, model, atlas, renderer, prepares } = crowdStageFixture();
-  const state: any = { _crowdWebGLRequested: true, _crowdWaiters: [] };
+  const state: CrowdStageState = { _crowdWebGLRequested: true, _crowdWaiters: [] };
   let settled = false;
-  const staging = api.sceneModelHydrationAPI().stage(state, model, 0, 1).then((result: any) => { settled = true; return result; });
+  const staging: Promise<StageResult> = api.sceneModelHydrationAPI().stage(state, model, 0, 1).then((result: StageResult) => { settled = true; return result; });
   await new Promise((resolve) => setTimeout(resolve, 5));
   assert.equal(settled, false, "staging waits for the renderer");
   state._crowdRenderer = renderer;
@@ -623,16 +646,16 @@ test("a crowd whose file is ready before the renderer waits for it and still dra
 
 test("a crowd that waits for the renderer gives up when the scene is replaced or closed", async () => {
   const { api, model, prepares } = crowdStageFixture();
-  const state: any = { _crowdWebGLRequested: true, _crowdWaiters: [], _modelHydrationGeneration: 1 };
-  api.sceneModelHydrationIsCurrent = (meta: any) => meta.generation === state._modelHydrationGeneration;
-  const staging = api.sceneModelHydrationAPI().stage(state, model, 0, 1);
+  const state: CrowdStageState = { _crowdWebGLRequested: true, _crowdWaiters: [], _modelHydrationGeneration: 1 };
+  api.sceneModelHydrationIsCurrent = (meta: { generation: number }) => meta.generation === state._modelHydrationGeneration;
+  const staging: Promise<StageResult> = api.sceneModelHydrationAPI().stage(state, model, 0, 1);
   await new Promise((resolve) => setTimeout(resolve, 5));
   api.invalidateSceneModelHydration(state);
   const result = await staging;
   assert.equal(result.ok, true, result.error);
   assert.equal(result.staged.objects.length, 0);
   assert.equal(prepares(), 0);
-  assert.deepEqual([...state._crowdWaiters], [], "the next generation can wait again");
+  assert.deepEqual([...state._crowdWaiters!], [], "the next generation can wait again");
 });
 
 test("CSS hot schemas match uncached hashing across replacements and in-place changes", () => {

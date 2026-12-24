@@ -6,11 +6,14 @@ import {
   installManualTimers, navigationCompanionSources, navigationManagedSource,
   navigationRuntimeMinifiedSource, navigationSource, runScript,
 } from "./runtime-test-harness.ts";
+import type { RuntimeTestEnv } from "./runtime-test-harness.ts";
+
+type CompanionMode = keyof (typeof navigationCompanionSources)[string];
 
 const base = "http://localhost:3000";
-const companionURL = (name) => base + "/gosx/assets/runtime/navigation-" + name + ".js";
+const companionURL = (name: string) => base + "/gosx/assets/runtime/navigation-" + name + ".js";
 
-function marked(tag, attributes) {
+function marked(tag: string, attributes: Record<string, string>) {
   const node = new FakeElement(tag, null);
   for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
   return node;
@@ -37,8 +40,8 @@ function transferList() {
   return { root, handle, target };
 }
 
-function gesture(env, type, target, fields = {}) {
-  const event = {
+function gesture(env: RuntimeTestEnv, type: string, target: FakeElement, fields: object = {}) {
+  const event: { type: string; target: FakeElement; defaultPrevented?: boolean; preventDefault(): void } = {
     type, target, ...fields,
     preventDefault() { this.defaultPrevented = true; },
   };
@@ -46,8 +49,8 @@ function gesture(env, type, target, fields = {}) {
   return event;
 }
 
-function delayCompanions(env, mode) {
-  const loads = new Map();
+function delayCompanions(env: RuntimeTestEnv, mode: CompanionMode) {
+  const loads = new Map<string, FakeElement[]>();
   env.document.scriptLoader = (src, element) => {
     const pending = loads.get(src) || [];
     pending.push(element);
@@ -55,21 +58,21 @@ function delayCompanions(env, mode) {
   };
   return {
     loads,
-    finish(name, successful = true, url = companionURL(name), source = navigationCompanionSources[name][mode]) {
+    finish(name: string, successful = true, url = companionURL(name), source = navigationCompanionSources[name][mode]) {
       const element = loads.get(url)?.at(-1);
       assert.ok(element, "requested " + url);
       if (successful) {
         runScript(source, env.context, url, element);
-        element.onload();
+        element.onload!();
       } else {
-        element.onerror();
+        element.onerror!();
       }
     },
   };
 }
 
-for (const mode of ["readable", "emitted"]) {
-  function boot(env) {
+for (const mode of ["readable", "emitted"] as const) {
+  function boot(env: RuntimeTestEnv) {
     if (mode === "emitted") {
       runScript(hostCompatibilityBundle, env.context, "host-compat.js");
       runScript(navigationManagedSource, env.context, "navigation-managed.js");
@@ -79,7 +82,7 @@ for (const mode of ["readable", "emitted"]) {
   }
 
   test(mode + " navigation defers optional requests and replays delayed keyboard and pointer input", async () => {
-    const env = createContext({
+    const env = createContext<unknown, URLSearchParams>({
       elements: [marked("a", { href: "/next" })],
       hostCompatibility: false,
       fetchRoutes: { [base + "/reorder"]: { text: "{}" }, [base + "/transfer"]: { text: "{}" } },
@@ -96,11 +99,11 @@ for (const mode of ["readable", "emitted"]) {
     for (const key of [" ", "ArrowDown", " "]) {
       assert.equal(gesture(env, "keydown", reorder.handles[0], { key }).defaultPrevented, true);
     }
-    assert.equal(loader.loads.get(companionURL("reorder")).length, 1);
+    assert.equal(loader.loads.get(companionURL("reorder"))!.length, 1);
     loader.finish("reorder");
     await flushAsyncWork();
     assert.equal(reorder.root.children[1], reorder.handles[0].parentNode);
-    const reorderPOST = env.fetchCalls.find((call) => call.init.method === "POST");
+    const reorderPOST = env.fetchCalls.find((call) => call.init.method === "POST")!;
     assert.equal(new URLSearchParams(reorderPOST.init.body).get("index"), "1");
 
     const transfer = transferList();
@@ -113,11 +116,11 @@ for (const mode of ["readable", "emitted"]) {
     gesture(env, "pointerup", transfer.handle, { ...pointer, clientX: 70, clientY: 70 });
     loader.finish("transfer");
     await flushAsyncWork();
-    const transferPOST = env.fetchCalls.find((call) => call.url === base + "/transfer");
-    const fields = transferPOST.init.body;
+    const transferPOST = env.fetchCalls.find((call) => call.url === base + "/transfer")!;
+    const fields = transferPOST.init.body!;
     assert.equal(fields.get("player_id"), "player");
     assert.equal(fields.get("slot"), "slot");
-    assert.equal(loader.loads.get(companionURL("transfer")).length, 1);
+    assert.equal(loader.loads.get(companionURL("transfer"))!.length, 1);
   });
 
   test(mode + " navigation retries a failed load and abandons delayed input when the document changes", async () => {
@@ -135,7 +138,7 @@ for (const mode of ["readable", "emitted"]) {
     loader.finish("reorder", false);
     await flushAsyncWork();
     gesture(env, "keydown", outgoing.handles[0], { key: " " });
-    assert.equal(loader.loads.get(companionURL("reorder")).length, 2);
+    assert.equal(loader.loads.get(companionURL("reorder"))!.length, 2);
     await env.context.__gosx.navigation.navigate("/next");
     loader.finish("reorder");
     assert.equal(outgoing.handles[0].hasAttribute("tabindex"), false);
@@ -144,7 +147,7 @@ for (const mode of ["readable", "emitted"]) {
     env.document.body.appendChild(added.root);
     gesture(env, "gosx:region:after", added.root);
     assert.equal(added.handles[0].getAttribute("tabindex"), "0");
-    assert.equal(loader.loads.get(companionURL("reorder")).length, 2);
+    assert.equal(loader.loads.get(companionURL("reorder"))!.length, 2);
     assert.equal(env.fetchCalls.filter((call) => call.init.method === "POST").length, 0);
   });
 
@@ -176,9 +179,9 @@ for (const mode of ["readable", "emitted"]) {
     clock.advance(1000);
     timers.runInterval(1000);
     assert.equal(countdown.textContent, "0:03");
-    assert.deepEqual(Array.from(env.context.__gosx.navigation.debugCueLog(), (entry) => entry.cue), ["beep"]);
-    assert.equal(loader.loads.get(companionURL("cues")).length, 1);
-    assert.equal(loader.loads.get(companionURL("countdown")).length, 1);
+    assert.deepEqual(Array.from(env.context.__gosx.navigation.debugCueLog(), (entry: { cue: string }) => entry.cue), ["beep"]);
+    assert.equal(loader.loads.get(companionURL("cues"))!.length, 1);
+    assert.equal(loader.loads.get(companionURL("countdown"))!.length, 1);
     env.document.body.removeChild(countdown);
     gesture(env, "gosx:region:after", mute);
     assert.equal(timers.count(), 0);
@@ -196,7 +199,7 @@ test("standalone navigation uses companion tags from the static head and the nex
     "data-gosx-countdown": "2026-01-01T00:00:10Z",
     "data-gosx-countdown-format": "mm:ss",
   });
-  const companion = (src) => marked("script", { src, "data-gosx-navigation-companion": "countdown" });
+  const companion = (src: string) => marked("script", { src, "data-gosx-navigation-companion": "countdown" });
   const initialPath = "/gosx/assets/runtime/navigation-countdown.1234.js";
   const nextPath = "/gosx/assets/runtime/navigation-countdown.5678.js";
   const initialTag = companion("." + initialPath);
@@ -219,7 +222,7 @@ test("standalone navigation uses companion tags from the static head and the nex
   runScript(navigationRuntimeMinifiedSource, env.context, "navigation-runtime.min.js", runtime);
   assert.equal(loader.loads.size, 0, "reuse the companion already in the static head");
   runScript(navigationCompanionSources.countdown.emitted, env.context, initialPath, initialTag);
-  initialTag.onload();
+  initialTag.onload!();
   clock.advance(1000);
   timers.runInterval(1000);
   assert.equal(initial.textContent, "0:09");
@@ -229,7 +232,7 @@ test("standalone navigation uses companion tags from the static head and the nex
   loader.finish("countdown", true, base + nextPath);
   clock.advance(1000);
   timers.runInterval(1000);
-  assert.equal(env.document.getElementById("countdown").textContent, "0:08");
+  assert.equal(env.document.getElementById("countdown")!.textContent, "0:08");
 });
 
 test("soft navigation preloads a parsed companion before disposal and installs only after activation", async () => {
@@ -246,7 +249,7 @@ test("soft navigation preloads a parsed companion before disposal and installs o
   env.context.__gosx_dispose_page = () => {
     if (disposed) return;
     disposed = true;
-    assert.equal(loader.loads.get(companionURL("reorder")).length, 1);
+    assert.equal(loader.loads.get(companionURL("reorder"))!.length, 1);
     loader.finish("reorder");
     assert.equal(added.handles[0].getAttribute("tabindex"), null);
   };
@@ -254,7 +257,7 @@ test("soft navigation preloads a parsed companion before disposal and installs o
   runScript(navigationManagedSource, env.context, "navigation-managed.js");
   assert.equal(await env.context.__gosx.navigation.navigate("/next"), true);
   assert.equal(env.document.querySelector("[data-gosx-reorder-handle]").getAttribute("tabindex"), "0");
-  assert.equal(loader.loads.get(companionURL("reorder")).length, 1);
+  assert.equal(loader.loads.get(companionURL("reorder"))!.length, 1);
 });
 
 test("a late companion registers only for the page that selected its URL", async () => {
@@ -273,7 +276,7 @@ test("a late companion registers only for the page that selected its URL", async
     },
   });
   const loader = delayCompanions(env, "emitted");
-  let finishReuse;
+  let finishReuse!: ((engineIDs: Set<string>) => void) | undefined;
   env.context.__gosx_reusable_engines = () => finishReuse ? new Set() : new Promise((resolve) => { finishReuse = resolve; });
   runScript(navigationManagedSource, env.context, "navigation-managed.js");
   const navigation = env.context.__gosx.navigation;
@@ -282,12 +285,12 @@ test("a late companion registers only for the page that selected its URL", async
   await flushAsyncWork();
   assert.ok(loader.loads.has(urls[0]));
   assert.equal(await navigation.navigate(pages[1]), true);
-  finishReuse(new Set());
+  finishReuse!(new Set());
   assert.equal(await first, false);
   assert.ok(loader.loads.has(urls[1]));
 
-  const countdown = env.document.getElementById("second");
-  const register = (label) => `window.__gosx.host.navigationCompanions.register("countdown", api => ({
+  const countdown = env.document.getElementById("second")!;
+  const register = (label: string) => `window.__gosx.host.navigationCompanions.register("countdown", api => ({
     scan() { api.findCountdownRootElements()[0].textContent = "${label}"; }
   }));`;
   loader.finish("countdown", true, urls[0], register("first factory"));
@@ -308,7 +311,7 @@ test("a different navigation runtime build falls back before disposal or head up
   env.document.title = "Original";
   let destination;
   let disposals = 0;
-  env.context.location.assign = (url) => { destination = url; };
+  env.context.location.assign = (url: string) => { destination = url; };
   env.context.__gosx_dispose_page = () => { disposals++; };
   runScript(navigationManagedSource, env.context, "navigation-managed.js", runtime);
   assert.equal(await env.context.__gosx.navigation.navigate("/next"), true);
@@ -342,7 +345,7 @@ test("pending pointer cancellation and keyboard detachment discard the first inp
   const loader = delayCompanions(env, "readable");
   runScript(navigationSource, env.context, "navigation.ts");
   gesture(env, "keydown", reorder.handles[0], { key: " " });
-  reorder.handles[0].parentNode.removeChild(reorder.handles[0]);
+  reorder.handles[0].parentNode!.removeChild(reorder.handles[0]);
   loader.finish("reorder");
   assert.notEqual(reorder.handles[0].getAttribute("aria-grabbed"), "true");
   const pointer = { pointerId: 77, pointerType: "touch", clientX: 40, clientY: 40 };

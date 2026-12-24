@@ -4,17 +4,56 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 const { readSceneMountWebGLSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
 
 const ts = createRequire(new URL('../runtime/package.json', import.meta.url))('typescript');
-const transpile = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+const transpile = (source: string) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+
+type AxisField = `${"" | "Rotation" | "Scale"}${"X" | "Y" | "Z"}`;
+// A full frame names an instance by id, and a partial frame by slot.
+interface MotionInstance extends Record<`${"prev" | "next"}${AxisField}` | "tPrev" | "tNext" | "clipStartTime" | "playbackRate", number> {
+  id?: string; slot?: number; animation: string; animationLoop: boolean;
+}
+interface MotionBatch { id: string; partial?: boolean; size?: number; instances: MotionInstance[] }
+type SceneCommand = import("./runtime-test-harness.ts").SceneCommand;
+interface FrameResult { applied: boolean; binary?: boolean; superseded?: boolean; fallbackReason?: string }
+interface MotionFrameStats { accepted: number; errors: number; lastError: string; superseded: number; rejected: Record<string, number | undefined> }
+interface MotionHandle {
+  __gosxScene3DCommandReady?: boolean;
+  // The bridge adds the stats with the first frame.
+  __gosxMotionFrameStats?: MotionFrameStats;
+  applyCommands?(commands: SceneCommand[]): unknown;
+  applyMotionFrame?(batches: MotionBatch[]): FrameResult;
+  applyPoseFrame?(batches: object[]): FrameResult;
+}
+interface MotionDispatchOptions {
+  beforeCommands?: SceneCommand[]; fallbackCommands?: SceneCommand[]; fallbackPoseFrame?: Uint8Array;
+  signal?: AbortSignal; timeoutMS?: number;
+}
+interface MountedState {
+  instancedGLBMeshes: { id: string; instances: { id: string }[] }[];
+  _hydratedModelRecords: object | null;
+  _modelHydrationUncommitted?: boolean; _modelHydrationPromise?: Promise<unknown> | null; _modelHydrationFailed?: boolean;
+}
+interface CommandBridge {
+  decodeMotionFrame(frame: Uint8Array): MotionBatch[];
+  decodePoseFrame(frame: Uint8Array): object[];
+  dispatchMotionFrame(target: MotionHandle, frame: Uint8Array, options?: MotionDispatchOptions): Promise<FrameResult>;
+  applyMountedMotionFrame(state: MountedState, batches: MotionBatch[], updateRigidMotion: (state: MountedState, batches: MotionBatch[]) => boolean, scheduleRender: () => void, handle: MotionHandle): FrameResult;
+}
+type Bounds = import("./runtime-test-harness.ts").Bounds;
+interface CrowdObject {
+  _crowdSkin: { atlas: object; bounds?: Bounds };
+  _crowdMotion?: { atlas: object; clipTable: object; dirty: boolean; record: Float32Array; bounds: Bounds };
+}
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const source = fs.readFileSync(path.join(directory, "..", "runtime", "scene3d", "command-runtime.ts"), "utf8");
 
-function runtime(handle, extra = {}) {
-  const context = { window: {}, document: {}, TextDecoder, Uint8Array, ArrayBuffer, DataView, Set, Map, Date, Promise, setTimeout, Object, ...extra };
+function runtime(handle?: MotionHandle | null, extra: object = {}): { context: Context; bridge: CommandBridge; handle?: MotionHandle | null } {
+  const context: Context = { window: {}, document: {}, TextDecoder, Uint8Array, ArrayBuffer, DataView, Set, Map, Date, Promise, setTimeout, Object, ...extra };
   vm.createContext(context);
   vm.runInContext(transpile(source), context);
   return { context, bridge: context.window.__gosx_scene3d_command_bridge, handle };
@@ -23,12 +62,12 @@ function runtime(handle, extra = {}) {
 // frame() builds a valid GSP3 byte buffer: one batch ("heroes") of `count`
 // instances, each carrying a motion key from prev(1,0,0) at tPrev=10 to
 // next(2,0,0) at tNext=10.1, animating clip "run" from clipStartTime=9.5.
-function frame(count = 1, overrides = {}) {
+function frame(count = 1, overrides: { prev?: number[]; tPrev?: number; next?: number[]; tNext?: number; clipStartTime?: number; loop?: boolean; rate?: number } = {}) {
   const bytes = [];
   const encoder = new TextEncoder();
-  const id = (value) => { const chars = encoder.encode(value); bytes.push(chars.length, 0, ...chars); };
-  const u16 = (value) => bytes.push(value & 255, value >> 8);
-  const f32 = (value) => { const data = new DataView(new ArrayBuffer(4)); data.setFloat32(0, value, true); bytes.push(...new Uint8Array(data.buffer)); };
+  const id = (value: string) => { const chars = encoder.encode(value); bytes.push(chars.length, 0, ...chars); };
+  const u16 = (value: number) => bytes.push(value & 255, value >> 8);
+  const f32 = (value: number) => { const data = new DataView(new ArrayBuffer(4)); data.setFloat32(0, value, true); bytes.push(...new Uint8Array(data.buffer)); };
   const prev = overrides.prev || [1, 0, 0, 0, 0, 0, 1, 1, 1];
   const tPrev = overrides.tPrev != null ? overrides.tPrev : 10;
   const next = overrides.next || [2, 0, 0, 0, 0, 0, 1, 1, 1];
@@ -78,8 +117,8 @@ test("GSP3 decoder rejects a frame where tNext does not exceed tPrev", () => {
 });
 
 test("GSP3 dispatch calls the retained motion path", async () => {
-  const received = [];
-  const handle = { __gosxScene3DCommandReady: true, applyCommands() { throw new Error("JSON planner called"); }, applyMotionFrame(batches) { received.push(batches); return { applied: true }; } };
+  const received: MotionBatch[][] = [];
+  const handle: MotionHandle = { __gosxScene3DCommandReady: true, applyCommands() { throw new Error("JSON planner called"); }, applyMotionFrame(batches) { received.push(batches); return { applied: true }; } };
   const { bridge } = runtime(handle);
   const result = await bridge.dispatchMotionFrame(handle, frame());
   assert.equal(result.applied, true);
@@ -89,8 +128,8 @@ test("GSP3 dispatch calls the retained motion path", async () => {
 
 test("motion rejection falls back to fallbackPoseFrame, then fallbackCommands", async () => {
   const commands = [{ kind: 11, data: { instancedGLBMeshes: [] } }];
-  const poseCalls = [];
-  const handle = {
+  const poseCalls: object[][] = [];
+  const handle: MotionHandle = {
     __gosxScene3DCommandReady: true,
     applyMotionFrame() { throw new Error("retained-motion-unavailable"); },
     applyPoseFrame(batches) { poseCalls.push(batches); throw new Error("retained-pose-unavailable"); },
@@ -101,9 +140,9 @@ test("motion rejection falls back to fallbackPoseFrame, then fallbackCommands", 
   const poseBytes = (() => {
     const b = [];
     const encoder = new TextEncoder();
-    const id = (value) => { const chars = encoder.encode(value); b.push(chars.length, 0, ...chars); };
-    const u16 = (value) => b.push(value & 255, value >> 8);
-    const f32 = (value) => { const data = new DataView(new ArrayBuffer(4)); data.setFloat32(0, value, true); b.push(...new Uint8Array(data.buffer)); };
+    const id = (value: string) => { const chars = encoder.encode(value); b.push(chars.length, 0, ...chars); };
+    const u16 = (value: number) => b.push(value & 255, value >> 8);
+    const f32 = (value: number) => { const data = new DataView(new ArrayBuffer(4)); data.setFloat32(0, value, true); b.push(...new Uint8Array(data.buffer)); };
     b.push(71, 83, 80, 50); u16(0); u16(1); id("heroes"); u16(1); id("hero");
     for (const v of [1, 0, 0, 0, 0, 0, 1, 1, 1, 0]) f32(v);
     u16(0); b.push(0);
@@ -112,13 +151,13 @@ test("motion rejection falls back to fallbackPoseFrame, then fallbackCommands", 
   const result = await bridge.dispatchMotionFrame(handle, frame(), { fallbackPoseFrame: poseBytes, fallbackCommands: commands });
   assert.equal(result.applied, true);
   assert.equal(result.binary, false);
-  assert.match(result.fallbackReason, /retained-pose-unavailable/);
+  assert.match(result.fallbackReason!, /retained-pose-unavailable/);
   assert.equal(poseCalls.length, 1);
 });
 
 test("motion rejection uses fallbackCommands directly when no fallbackPoseFrame is supplied", async () => {
   const commands = [{ kind: 11, data: { instancedGLBMeshes: [] } }];
-  const handle = {
+  const handle: MotionHandle = {
     __gosxScene3DCommandReady: true,
     applyMotionFrame() { throw new Error("membership-changed"); },
     applyCommands(value) { assert.equal(value, commands); return { applied: true }; },
@@ -126,18 +165,18 @@ test("motion rejection uses fallbackCommands directly when no fallbackPoseFrame 
   const { bridge } = runtime(handle);
   const result = await bridge.dispatchMotionFrame(handle, frame(), { fallbackCommands: commands });
   assert.equal(result.binary, false);
-  assert.match(result.fallbackReason, /membership-changed/);
+  assert.match(result.fallbackReason!, /membership-changed/);
 });
 
 test("per-target queue orders prerequisite JSON and motion across overlapping frames", async () => {
-  const order = [];
-  let releaseFirst;
+  const order: string[] = [];
+  let releaseFirst!: () => void;
   let commandsSeen = 0;
-  const handle = {
+  const handle: MotionHandle = {
     __gosxScene3DCommandReady: true,
     applyCommands() {
       order.push("commands");
-      if (++commandsSeen === 1) return new Promise(resolve => { releaseFirst = resolve; });
+      if (++commandsSeen === 1) return new Promise<void>(resolve => { releaseFirst = resolve; });
       return Promise.resolve();
     },
     applyMotionFrame() { order.push("motion"); return { applied: true, binary: true }; },
@@ -153,36 +192,36 @@ test("per-target queue orders prerequisite JSON and motion across overlapping fr
 });
 
 test("slow first frame keeps only the latest pending declaration and motion", async () => {
-  const order = [];
-  let releaseFirst;
+  const order: string[] = [];
+  let releaseFirst!: () => void;
   let commandsSeen = 0;
-  const handle = {
+  const handle: MotionHandle = {
     __gosxScene3DCommandReady: true,
     applyCommands(commands) {
       order.push(`commands-${commands[0].objectId}`);
-      if (++commandsSeen === 1) return new Promise(resolve => { releaseFirst = resolve; });
+      if (++commandsSeen === 1) return new Promise<void>(resolve => { releaseFirst = resolve; });
     },
     applyMotionFrame() { order.push("motion"); return { applied: true, binary: true }; },
   };
   const { bridge } = runtime(handle);
-  const submit = n => bridge.dispatchMotionFrame(handle, frame(), { beforeCommands: [{ kind: 5, objectId: n }] });
+  const submit = (n: number) => bridge.dispatchMotionFrame(handle, frame(), { beforeCommands: [{ kind: 5, objectId: n }] });
   const first = submit(1), stale = submit(2), latest = submit(3);
   assert.equal((await stale).superseded, true);
   assert.deepEqual(order, ["commands-1"]);
   releaseFirst();
   await Promise.all([first, latest]);
   assert.deepEqual(order, ["commands-1", "motion", "commands-3", "motion"]);
-  assert.equal(handle.__gosxMotionFrameStats.superseded, 1);
+  assert.equal(handle.__gosxMotionFrameStats!.superseded, 1);
 });
 
 test("superseding a queued declaration carries its membership into the latest motion frame", async () => {
-  let releaseFirst;
-  const seenCommands = [];
-  const handle = {
+  let releaseFirst!: () => void;
+  const seenCommands: SceneCommand[][] = [];
+  const handle: MotionHandle = {
     __gosxScene3DCommandReady: true,
     applyCommands(commands) {
       seenCommands.push(commands);
-      if (seenCommands.length === 1) return new Promise(resolve => { releaseFirst = resolve; });
+      if (seenCommands.length === 1) return new Promise<void>(resolve => { releaseFirst = resolve; });
     },
     applyMotionFrame() { return { applied: true, binary: true }; },
   };
@@ -199,13 +238,13 @@ test("superseding a queued declaration carries its membership into the latest mo
 });
 
 test("asynchronous motion failures update telemetry and emit a resync event", async () => {
-  const events = [];
-  class FakeCustomEvent { constructor(type, options) { this.type = type; this.detail = options.detail; } }
-  const handle = { __gosxScene3DCommandReady: true, applyCommands() {}, applyMotionFrame() { throw new Error("retained motion unavailable"); } };
-  const { bridge } = runtime(handle, { window: { dispatchEvent(event) { events.push(event); } }, CustomEvent: FakeCustomEvent });
+  const events: FakeCustomEvent[] = [];
+  class FakeCustomEvent { declare type: string; declare detail: { reason: string }; constructor(type: string, options: { detail: { reason: string } }) { this.type = type; this.detail = options.detail; } }
+  const handle: MotionHandle = { __gosxScene3DCommandReady: true, applyCommands() {}, applyMotionFrame() { throw new Error("retained motion unavailable"); } };
+  const { bridge } = runtime(handle, { window: { dispatchEvent(event: FakeCustomEvent) { events.push(event); } }, CustomEvent: FakeCustomEvent });
   await assert.rejects(bridge.dispatchMotionFrame(handle, frame()), /retained motion unavailable/);
-  assert.equal(handle.__gosxMotionFrameStats.errors, 1);
-  assert.equal(handle.__gosxMotionFrameStats.lastError, "retained motion unavailable");
+  assert.equal(handle.__gosxMotionFrameStats!.errors, 1);
+  assert.equal(handle.__gosxMotionFrameStats!.lastError, "retained motion unavailable");
   assert.equal(events[0].type, "gosx:scene3d:motion-frame-error");
   assert.equal(events[0].detail.reason, "retained motion unavailable");
 });
@@ -213,8 +252,8 @@ test("asynchronous motion failures update telemetry and emit a resync event", as
 test("applyMountedMotionFrame validates membership and order before calling updateRigidMotion", () => {
   const { bridge } = runtime();
   const state = { instancedGLBMeshes: [{ id: "heroes", instances: [{ id: "hero" }] }], _hydratedModelRecords: {} };
-  const handle = {};
-  const calls = [];
+  const handle: MotionHandle = {};
+  const calls: [MountedState, MotionBatch[]][] = [];
   let rendered = 0;
   const batches = bridge.decodeMotionFrame(frame());
   const result = bridge.applyMountedMotionFrame(state, batches, function(s, b) { calls.push([s, b]); return true; }, () => rendered++, handle);
@@ -222,7 +261,7 @@ test("applyMountedMotionFrame validates membership and order before calling upda
   assert.equal(calls.length, 1);
   assert.equal(calls[0][1], batches);
   assert.equal(rendered, 1);
-  assert.equal(handle.__gosxMotionFrameStats.accepted, 1);
+  assert.equal(handle.__gosxMotionFrameStats!.accepted, 1);
 
   // Membership changed: different instance count.
   const changedState = { instancedGLBMeshes: [{ id: "heroes", instances: [] }], _hydratedModelRecords: {} };
@@ -237,12 +276,12 @@ test("applyMountedMotionFrame validates membership and order before calling upda
 test("applyMountedMotionFrame rejects when updateRigidMotion cannot retain, and never renders", () => {
   const { bridge } = runtime();
   const state = { instancedGLBMeshes: [{ id: "heroes", instances: [{ id: "hero" }] }], _hydratedModelRecords: {} };
-  const handle = {};
+  const handle: MotionHandle = {};
   let rendered = 0;
   const batches = bridge.decodeMotionFrame(frame());
   assert.throws(() => bridge.applyMountedMotionFrame(state, batches, () => false, () => rendered++, handle), /retained-motion-unavailable/);
   assert.equal(rendered, 0);
-  assert.equal(handle.__gosxMotionFrameStats.rejected["retained-motion-unavailable"], 1);
+  assert.equal(handle.__gosxMotionFrameStats!.rejected["retained-motion-unavailable"], 1);
 
   // A throwing updateRigidMotion is treated the same as returning false.
   assert.throws(() => bridge.applyMountedMotionFrame(state, batches, () => { throw new Error("boom"); }, () => rendered++, handle), /retained-motion-unavailable/);
@@ -257,21 +296,21 @@ test("applyMountedMotionFrame reaches sceneUpdateRigidInstanceMotion and writes 
   assert.ok(start > 0 && end > start);
   vm.runInContext(transpile(rendererSource.slice(start, end)), context);
   // A motion writer changes the agent in place, so it tells the crowd partition (10-runtime-scene-core.ts).
-  const touched = [];
-  context.sceneCrowdBatchTouch = (agent) => touched.push(agent);
-  const writes = [];
+  const touched: CrowdObject[] = [];
+  context.sceneCrowdBatchTouch = (agent: CrowdObject) => touched.push(agent);
+  const writes: { record: Float32Array; instance: MotionInstance; clipRow: number }[] = [];
   const clipTable = { count: 2 };
   const atlas = {};
   context.window.__gosx_scene3d_animation_api = {
     crowdMotionRecordFloats: 24,
     crowdMotionMaxClips: 32,
     crowdMotionClipTable() { return clipTable; },
-    crowdMotionClipIndex(a, name) { return name === "run" ? 1 : 0; },
-    crowdMotionWriteRecord(record, instance, clipRow) { writes.push({ record, instance, clipRow }); record[20] = clipRow; },
+    crowdMotionClipIndex(a: object, name: string) { return name === "run" ? 1 : 0; },
+    crowdMotionWriteRecord(record: Float32Array, instance: MotionInstance, clipRow: number) { writes.push({ record, instance, clipRow }); record[20] = clipRow; },
     crowdMotionLocalRadius() { return 2; },
-    crowdMotionSweptBoundsInto(bounds) { bounds.minX = 1; bounds.maxX = 3; bounds.minY = bounds.minZ = -2; bounds.maxY = bounds.maxZ = 2; },
+    crowdMotionSweptBoundsInto(bounds: Bounds) { bounds.minX = 1; bounds.maxX = 3; bounds.minY = bounds.minZ = -2; bounds.maxY = bounds.maxZ = 2; },
   };
-  const object = { _crowdSkin: { atlas, bounds: { minX: -1, minY: -1, minZ: -1, maxX: 1, maxY: 1, maxZ: 1 } } };
+  const object: CrowdObject = { _crowdSkin: { atlas, bounds: { minX: -1, minY: -1, minZ: -1, maxX: 1, maxY: 1, maxZ: 1 } } };
   const staged = { objects: [object] };
   const membership = { id: "heroes/hero", key: "hero-key", staged };
   const cache = new Map([["hero-key", staged]]);
@@ -310,7 +349,7 @@ test("sceneUpdateRigidInstanceMotion fails closed when the backend has no GPU-mo
   const end = rendererSource.indexOf("function sceneRigidMembershipModelID(", start);
   vm.runInContext(transpile(rendererSource.slice(start, end)), context);
   context.window.__gosx_scene3d_animation_api = { crowdMotionRecordFloats: 24, crowdMotionClipTable() { return {}; }, crowdMotionClipIndex() { return 0; }, crowdMotionWriteRecord() {} };
-  const object = { _crowdSkin: { atlas: {} } };
+  const object: CrowdObject = { _crowdSkin: { atlas: {} } };
   const staged = { objects: [object] };
   const membership = { id: "hero", key: "hero-key", staged };
   const cache = new Map([["hero-key", staged]]);
@@ -336,12 +375,12 @@ const GSP5_GOLDEN = Uint8Array.from(Buffer.from(
 
 // partialFrame builds a GSP5 buffer by hand: one batch of `size` instances that
 // lists `slots`, each with the motion key prev(slot,0,0) -> next(slot+1,0,0).
-function partialFrame(slots, size = 300, id = "crowd") {
+function partialFrame(slots: number[], size = 300, id = "crowd") {
   const bytes = [];
   const encoder = new TextEncoder();
-  const text = value => { const chars = encoder.encode(value); bytes.push(chars.length, 0, ...chars); };
-  const u16 = value => bytes.push(value & 255, value >> 8);
-  const f32 = value => { const data = new DataView(new ArrayBuffer(4)); data.setFloat32(0, value, true); bytes.push(...new Uint8Array(data.buffer)); };
+  const text = (value: string) => { const chars = encoder.encode(value); bytes.push(chars.length, 0, ...chars); };
+  const u16 = (value: number) => bytes.push(value & 255, value >> 8);
+  const f32 = (value: number) => { const data = new DataView(new ArrayBuffer(4)); data.setFloat32(0, value, true); bytes.push(...new Uint8Array(data.buffer)); };
   bytes.push(71, 83, 80, 53);
   u16(1); text("run");
   u16(1); text(id); u16(size); u16(slots.length);
@@ -386,7 +425,7 @@ test("applyMountedMotionFrame resolves partial slots to mounted IDs and checks t
   const instances = Array.from({ length: 6 }, (_, i) => ({ id: i === 3 ? "" : `agent-${i}` }));
   const state = { instancedGLBMeshes: [{ id: "crowd", instances }], _hydratedModelRecords: {} };
   const batches = bridge.decodeMotionFrame(partialFrame([1, 3, 5], 6));
-  const seen = [];
+  const seen: (string | undefined)[][] = [];
   const result = bridge.applyMountedMotionFrame(state, batches, (s, b) => { seen.push(b[0].instances.map(i => i.id)); return true; }, () => {}, {});
   assert.equal(result.applied, true);
   assert.deepEqual(Array.from(seen[0]), ["agent-1", "instance-3", "agent-5"], "an unnamed agent is addressed the way hydration names it");
@@ -397,10 +436,10 @@ test("applyMountedMotionFrame resolves partial slots to mounted IDs and checks t
 });
 
 test("queued partial frames merge so no changed agent is dropped", async () => {
-  const applied = [];
-  let release;
-  const gate = new Promise(resolve => { release = resolve; });
-  const handle = {
+  const applied: MotionBatch[][] = [];
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const handle: MotionHandle = {
     __gosxScene3DCommandReady: true,
     applyCommands() { return gate; },
     applyMotionFrame(batches) { applied.push(batches); return { applied: true, binary: true }; },
@@ -424,10 +463,10 @@ test("queued partial frames merge so no changed agent is dropped", async () => {
 });
 
 test("a full frame does not supersede a queued partial frame", async () => {
-  const applied = [];
-  let release;
-  const gate = new Promise(resolve => { release = resolve; });
-  const handle = {
+  const applied: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const handle: MotionHandle = {
     __gosxScene3DCommandReady: true,
     applyCommands() { return gate; },
     applyMotionFrame(batches) { applied.push(batches[0].partial ? "partial" : "full"); return { applied: true, binary: true }; },
@@ -447,15 +486,15 @@ test("a full frame does not supersede a queued partial frame", async () => {
 // applyMotionFrame is the real bridge function over a fake renderer state, so
 // the frame meets exactly what a mounted scene reports. commit() ends the
 // hydration the way the renderer does: records published, flags cleared.
-function hydratingMount(bridge, { records = false } = {}) {
-  const state = {
+function hydratingMount(bridge: CommandBridge, { records = false } = {}) {
+  const state: MountedState = {
     instancedGLBMeshes: [{ id: "heroes", instances: [{ id: "hero" }] }],
     _hydratedModelRecords: records ? {} : null,
     _modelHydrationUncommitted: true,
     _modelHydrationPromise: null,
   };
-  const retained = [];
-  const handle = {
+  const retained: MotionBatch[][] = [];
+  const handle: MotionHandle = {
     __gosxScene3DCommandReady: true,
     applyCommands() {},
     applyMotionFrame(batches) {
@@ -470,7 +509,7 @@ function hydratingMount(bridge, { records = false } = {}) {
 }
 
 // settled reports whether a promise finished (either way) within a short wait.
-const settled = promise => Promise.race([
+const settled = (promise: Promise<unknown>) => Promise.race([
   promise.then(() => true, () => true),
   new Promise(resolve => setTimeout(() => resolve(false), 80)),
 ]);
@@ -492,9 +531,9 @@ test("a motion frame sent while the first models hydrate waits for them", async 
   assert.equal(result.applied, true);
   assert.equal(mount.retained.length, 1);
   assert.equal(mount.retained[0][0].instances[0].id, "hero");
-  assert.equal(mount.handle.__gosxMotionFrameStats.accepted, 1);
-  assert.equal(mount.handle.__gosxMotionFrameStats.errors, 0);
-  assert.equal(mount.handle.__gosxMotionFrameStats.rejected["renderer-not-ready"], undefined);
+  assert.equal(mount.handle.__gosxMotionFrameStats!.accepted, 1);
+  assert.equal(mount.handle.__gosxMotionFrameStats!.errors, 0);
+  assert.equal(mount.handle.__gosxMotionFrameStats!.rejected["renderer-not-ready"], undefined);
 });
 
 test("a motion frame sent during a membership rehydration waits for the commit", async () => {
@@ -502,8 +541,8 @@ test("a motion frame sent during a membership rehydration waits for the commit",
   const mount = hydratingMount(bridge, { records: true });
   // The previous generation's records still exist, but the pending commit may
   // replace the objects a motion record would be written to.
-  let finish;
-  mount.state._modelHydrationPromise = new Promise(resolve => { finish = resolve; });
+  let finish!: () => void;
+  mount.state._modelHydrationPromise = new Promise<void>(resolve => { finish = resolve; });
   const sent = bridge.dispatchMotionFrame(mount.handle, frame());
   assert.equal(await settled(sent), false, "the frame was rejected instead of held");
   assert.equal(mount.retained.length, 0);
@@ -517,13 +556,13 @@ test("a held motion frame gives up at the call's timeout and then takes its fall
   const commands = [{ kind: 11, data: { instancedGLBMeshes: [] } }];
   const { bridge } = runtime(null, timers);
   const mount = hydratingMount(bridge);
-  const applied = [];
+  const applied: SceneCommand[][] = [];
   mount.handle.applyCommands = value => { applied.push(value); return { applied: true }; };
   await assert.rejects(bridge.dispatchMotionFrame(mount.handle, frame(), { timeoutMS: 40 }), /did not become ready.*hydrating/);
   assert.equal(mount.retained.length, 0);
   const result = await bridge.dispatchMotionFrame(mount.handle, frame(), { timeoutMS: 40, fallbackCommands: commands });
   assert.equal(result.binary, false);
-  assert.match(result.fallbackReason, /hydrating/);
+  assert.match(result.fallbackReason!, /hydrating/);
   assert.deepEqual(applied, [commands]);
 });
 
@@ -544,9 +583,9 @@ test("aborting a held motion frame cancels it for good", async () => {
 function minimalPoseFrame() {
   const bytes = [];
   const encoder = new TextEncoder();
-  const id = value => { const chars = encoder.encode(value); bytes.push(chars.length, 0, ...chars); };
-  const u16 = value => bytes.push(value & 255, value >> 8);
-  const f32 = value => { const data = new DataView(new ArrayBuffer(4)); data.setFloat32(0, value, true); bytes.push(...new Uint8Array(data.buffer)); };
+  const id = (value: string) => { const chars = encoder.encode(value); bytes.push(chars.length, 0, ...chars); };
+  const u16 = (value: number) => bytes.push(value & 255, value >> 8);
+  const f32 = (value: number) => { const data = new DataView(new ArrayBuffer(4)); data.setFloat32(0, value, true); bytes.push(...new Uint8Array(data.buffer)); };
   bytes.push(71, 83, 80, 50); u16(0); u16(1); id("heroes"); u16(1); id("hero");
   for (const v of [1, 0, 0, 0, 0, 0, 1, 1, 1, 0]) f32(v);
   u16(0); bytes.push(0);
@@ -556,7 +595,7 @@ function minimalPoseFrame() {
 test("aborting a held motion frame takes none of its fallbacks", async () => {
   const { bridge } = runtime(null, timers);
   const mount = hydratingMount(bridge);
-  const applied = [];
+  const applied: string[] = [];
   mount.handle.applyCommands = () => { applied.push("commands"); return { applied: true }; };
   mount.handle.applyPoseFrame = () => { applied.push("pose frame"); return { applied: true, binary: true }; };
   const abort = new AbortController();
@@ -594,7 +633,7 @@ test("a motion frame still fails at once when no hydration can make the renderer
   const started = Date.now();
   await assert.rejects(bridge.dispatchMotionFrame(mount.handle, frame()), /renderer-not-ready/);
   assert.ok(Date.now() - started < FAST, "an unready renderer with no hydration must not wait");
-  assert.equal(mount.handle.__gosxMotionFrameStats.rejected["renderer-not-ready"], 1);
+  assert.equal(mount.handle.__gosxMotionFrameStats!.rejected["renderer-not-ready"], 1);
 });
 
 test("a motion frame fails at once when the hydration that was loading has failed", async () => {
@@ -605,7 +644,7 @@ test("a motion frame fails at once when the hydration that was loading has faile
   const started = Date.now();
   await assert.rejects(bridge.dispatchMotionFrame(mount.handle, frame(), { timeoutMS: 5000 }), /renderer-not-ready/);
   assert.ok(Date.now() - started < FAST, "a failed hydration must not hold the frame for its timeout");
-  assert.equal(mount.handle.__gosxMotionFrameStats.rejected["renderer-not-ready"], 1);
+  assert.equal(mount.handle.__gosxMotionFrameStats!.rejected["renderer-not-ready"], 1);
 });
 
 test("a hydration that fails while a frame is held ends the wait", async () => {

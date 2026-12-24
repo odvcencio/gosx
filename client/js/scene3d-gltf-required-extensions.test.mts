@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
@@ -25,9 +26,9 @@ const gltfSource = ts.transpileModule(rawGltfSource, {
 }).outputText;
 
 function createLoaderContext() {
-  const warnings = [];
-  const sandbox = {
-    console: { warn: (...args) => warnings.push(args.join(" ")), error: () => {}, log: () => {} },
+  const warnings: string[] = [];
+  const sandbox: Context = {
+    console: { warn: (...args: unknown[]) => warnings.push(args.join(" ")), error: () => {}, log: () => {} },
     Math, JSON, Number, Object, Array, String, Boolean, isFinite,
     Float32Array, Uint8Array, Uint16Array, Uint32Array, Int8Array, Int16Array,
     ArrayBuffer, DataView, TextDecoder, Error, URL,
@@ -46,7 +47,7 @@ function createLoaderContext() {
 
 // load extracts one indexed triangle with the given top-level fields and
 // optional primitive extensions, and returns the object count.
-function load(context, top, primitiveExtensions) {
+function load(context: Context, top: { extensionsUsed?: string[]; extensionsRequired?: string[] }, primitiveExtensions?: object) {
   context.top = top;
   context.primitiveExtensions = primitiveExtensions || null;
   return vm.runInContext(`
@@ -75,7 +76,7 @@ test("an unknown required extension rejects the load, naming its index and name"
   const { context } = createLoaderContext();
   assert.throws(
     () => load(context, { extensionsUsed: ["VENDOR_fancy"], extensionsRequired: ["VENDOR_fancy"] }),
-    (err) => err.message.includes('extensionsRequired[0]') && err.message.includes("VENDOR_fancy"),
+    (err: Error) => err.message.includes('extensionsRequired[0]') && err.message.includes("VENDOR_fancy"),
   );
 });
 
@@ -83,7 +84,7 @@ test("two unknown required extensions are both named, each with its index", () =
   const { context } = createLoaderContext();
   assert.throws(
     () => load(context, { extensionsRequired: ["KHR_mesh_quantization", "VENDOR_one", "VENDOR_two"] }),
-    (err) =>
+    (err: Error) =>
       err.message.includes('extensionsRequired[1] "VENDOR_one"') &&
       err.message.includes('extensionsRequired[2] "VENDOR_two"') &&
       !err.message.includes("KHR_mesh_quantization"),
@@ -118,7 +119,7 @@ test("a required Draco extension keeps the Draco message", () => {
       { extensionsUsed: ["KHR_draco_mesh_compression"], extensionsRequired: ["KHR_draco_mesh_compression"] },
       { KHR_draco_mesh_compression: { bufferView: 0, attributes: {} } },
     ),
-    (err) =>
+    (err: Error) =>
       err.message.includes("Re-export the asset without Draco compression") &&
       !err.message.includes("does not support"),
   );

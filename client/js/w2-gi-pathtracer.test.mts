@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "../runtime/node_modules/typescript/lib/typescript.js";
 import { checkGPUBindings } from "./webgpu-binding-check.mts";
@@ -10,18 +11,37 @@ import { checkGPUBindings } from "./webgpu-binding-check.mts";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const scene3dDir = path.join(__dirname, "..", "runtime", "scene3d");
 
-function readScene3dFile(name) {
+interface MockTextureDescriptor extends GPUTextureDescriptor { size: number[] | GPUExtent3DDict }
+interface MockPipelineDescriptor extends GPUObjectDescriptorBase {
+  compute: GPUProgrammableStage;
+  layout?: { bindGroupLayouts?: object[] };
+}
+type UploadData = (ArrayBuffer & { buffer?: undefined }) | Uint8Array<ArrayBuffer> | Uint32Array<ArrayBuffer> | Float32Array<ArrayBuffer>;
+interface MockBuffer { label: string; size: number; usage: number; destroyed: boolean }
+// The resource is a sampler, a texture view with the id of its texture, or a range of a buffer.
+interface MockBindGroup { entries: { binding: number; resource: { buffer?: MockBuffer; offset?: number; _texId?: number } }[] }
+interface RecordedWrite {
+  buffer: MockBuffer; offset: number; byteLength: number;
+  dataOffset?: number; size?: number; data: UploadData;
+}
+interface RecordedComputePass {
+  label: string; hasTimestampWrites: boolean; ended: boolean;
+  pipeline: { label: string } | null; bindGroups: MockBindGroup[];
+  dispatches: number[][]; indirectDispatches: { buf: object; off: number }[];
+}
+
+function readScene3dFile(name: string) {
   return fs.readFileSync(path.join(scene3dDir, name), "utf8");
 }
 
-function createMockWebGPUDevice(limitsOverride = {}) {
-  const createdBuffers = [];
-  const createdTextures = [];
-  const createdSamplers = [];
-  const createdShaderModules = [];
-  const createdComputePipelines = [];
-  const recordedPasses = [];
-  const writes = [];
+function createMockWebGPUDevice(limitsOverride: Record<string, number> = {}) {
+  const createdBuffers: MockBuffer[] = [];
+  const createdTextures: { label: string; width?: number; height?: number; destroyed: boolean }[] = [];
+  const createdSamplers: object[] = [];
+  const createdShaderModules: { label: string; code: string }[] = [];
+  const createdComputePipelines: { label: string; compute: GPUProgrammableStage }[] = [];
+  const recordedPasses: RecordedComputePass[] = [];
+  const writes: RecordedWrite[] = [];
   let idSeq = 1;
 
   const device = checkGPUBindings({
@@ -31,12 +51,12 @@ function createMockWebGPUDevice(limitsOverride = {}) {
       ...limitsOverride,
     },
     queue: {
-      writeBuffer(buffer, offset, data, dataOffset, size) {
+      writeBuffer(buffer: MockBuffer, offset: number, data: UploadData, dataOffset?: number, size?: number) {
         writes.push({ buffer, offset, byteLength: data?.byteLength ?? 0, dataOffset, size, data: data?.slice?.(0) });
       },
       submit() {},
     },
-    createBuffer(desc) {
+    createBuffer(desc: GPUBufferDescriptor) {
       const buf = {
         _id: idSeq++,
         label: desc.label || "",
@@ -48,7 +68,7 @@ function createMockWebGPUDevice(limitsOverride = {}) {
       createdBuffers.push(buf);
       return buf;
     },
-    createTexture(desc) {
+    createTexture(desc: MockTextureDescriptor) {
       const sizeArr = Array.isArray(desc.size) ? desc.size : [desc.size.width, desc.size.height, desc.size.depthOrArrayLayers || 1];
       const tex = {
         _id: idSeq++,
@@ -59,7 +79,7 @@ function createMockWebGPUDevice(limitsOverride = {}) {
         format: desc.format,
         usage: desc.usage,
         destroyed: false,
-        createView(viewDesc) {
+        createView(viewDesc?: GPUTextureViewDescriptor) {
           return { _texId: tex._id, label: tex.label, viewDesc: viewDesc || null };
         },
         destroy() { this.destroyed = true; },
@@ -67,36 +87,36 @@ function createMockWebGPUDevice(limitsOverride = {}) {
       createdTextures.push(tex);
       return tex;
     },
-    createSampler(desc) {
+    createSampler(desc?: GPUSamplerDescriptor) {
       const s = { _id: idSeq++, label: desc?.label || "" };
       createdSamplers.push(s);
       return s;
     },
-    createShaderModule(desc) {
+    createShaderModule(desc: GPUShaderModuleDescriptor) {
       const m = { _id: idSeq++, label: desc.label || "", code: desc.code || "" };
       createdShaderModules.push(m);
       return m;
     },
-    createBindGroupLayout(desc) {
+    createBindGroupLayout(desc: GPUBindGroupLayoutDescriptor) {
       return { _id: idSeq++, label: desc.label || "", entries: desc.entries || [] };
     },
-    createPipelineLayout(desc: { label?: string; bindGroupLayouts?: unknown[] }) {
+    createPipelineLayout(desc: { label?: string; bindGroupLayouts?: { entries: GPUBindGroupLayoutEntry[] }[] }) {
       let buffers = 0;
-      for (const group of desc.bindGroupLayouts as any[]) {
+      for (const group of desc.bindGroupLayouts!) {
         for (const e of group.entries) if (e.buffer?.type?.endsWith("storage")) buffers++;
       }
       assert.ok(buffers <= device.limits.maxStorageBuffersPerShaderStage, `${desc.label} requires ${buffers} storage buffers`);
       return { _id: idSeq++, label: desc.label || "", bindGroupLayouts: desc.bindGroupLayouts || [] };
     },
-    createBindGroup(desc) {
+    createBindGroup(desc: GPUBindGroupDescriptor) {
       return { _id: idSeq++, label: desc.label || "", layout: desc.layout, entries: desc.entries || [] };
     },
-    createComputePipeline(desc) {
+    createComputePipeline(desc: MockPipelineDescriptor) {
       const pipe = {
         _id: idSeq++,
         label: desc.label || "",
         compute: desc.compute,
-        getBindGroupLayout(groupIdx) {
+        getBindGroupLayout(groupIdx: number) {
           if (desc.layout && desc.layout.bindGroupLayouts) return desc.layout.bindGroupLayouts[groupIdx];
           return { _pipeId: pipe._id, groupIdx };
         },
@@ -104,11 +124,11 @@ function createMockWebGPUDevice(limitsOverride = {}) {
       createdComputePipelines.push(pipe);
       return pipe;
     },
-    createCommandEncoder(desc) {
+    createCommandEncoder(desc?: GPUCommandEncoderDescriptor) {
       return {
         label: desc?.label || "",
-        beginComputePass(passDesc) {
-          const rec = {
+        beginComputePass(passDesc?: GPUComputePassDescriptor) {
+          const rec: RecordedComputePass = {
             label: passDesc?.label || "",
             hasTimestampWrites: Boolean(passDesc && "timestampWrites" in passDesc && passDesc.timestampWrites != null),
             pipeline: null,
@@ -119,10 +139,10 @@ function createMockWebGPUDevice(limitsOverride = {}) {
           };
           recordedPasses.push(rec);
           return {
-            setPipeline(p) { rec.pipeline = p; },
-            setBindGroup(idx, bg) { rec.bindGroups[idx] = bg; },
-            dispatchWorkgroups(x, y = 1, z = 1) { rec.dispatches.push([x, y, z]); },
-            dispatchWorkgroupsIndirect(buf, off) { rec.indirectDispatches.push({ buf, off }); },
+            setPipeline(p: { label: string }) { rec.pipeline = p; },
+            setBindGroup(idx: number, bg: MockBindGroup) { rec.bindGroups[idx] = bg; },
+            dispatchWorkgroups(x: number, y = 1, z = 1) { rec.dispatches.push([x, y, z]); },
+            dispatchWorkgroupsIndirect(buf: object, off: number) { rec.indirectDispatches.push({ buf, off }); },
             end() { rec.ended = true; },
           };
         },
@@ -144,7 +164,7 @@ function createMockWebGPUDevice(limitsOverride = {}) {
 }
 
 function loadWave2Context(ml = false) {
-  const sandbox = {
+  const sandbox: Context = {
     console,
     Math,
     JSON,
@@ -453,7 +473,7 @@ test("pathtracer-wgpu is opt-in desktop, runs wavefront + ReSTIR DI/GI + SVGF + 
 });
 
 test("the trained PT denoiser reads G-buffer data, shares history and skips SVGF", () => {
-  const win: any = loadWave2Context(true);
+  const win = loadWave2Context(true);
   const mock = createMockWebGPUDevice();
   const pt = win.__gosx_scene3d_pathtracer_wgpu_api.createController(mock.device, {
     config: { enabled: true, width: 64, height: 48, samplesPerPixel: 2, svgf: true, neuralDenoise: true },
@@ -475,13 +495,13 @@ test("the trained PT denoiser reads G-buffer data, shares history and skips SVGF
   const denoise = () => mock.recordedPasses.filter(p => p.label === "neural-denoise-pass");
   assert.equal(denoise().length, 2);
   assert.ok(!mock.recordedPasses.some(p => p.label.includes("svgf")));
-  const bound = (i: number, k: number) => (denoise()[i]!.bindGroups[0] as any).entries.find((e: any) => e.binding === k).resource;
-  assert.match(bound(0, 3).buffer.label, /gbuffer$/);
+  const bound = (i: number, k: number) => denoise()[i]!.bindGroups[0].entries.find((e) => e.binding === k)!.resource;
+  assert.match(bound(0, 3).buffer!.label, /gbuffer$/);
   assert.equal(bound(0, 0).offset, 256);
   assert.equal(bound(1, 0).offset, 0);
   assert.notEqual(bound(0, 1)._texId, bound(0, 7)._texId);
   assert.notEqual(bound(0, 2)._texId, bound(1, 2)._texId);
-  assert.ok(bound(0, 6).buffer.size < 1140 * 2);
+  assert.ok(bound(0, 6).buffer!.size < 1140 * 2);
   render(); render();
   assert.equal(denoise()[3]!.bindGroups[0], denoise()[5]!.bindGroups[0]);
   pt.resize(128, 96);
@@ -492,7 +512,7 @@ test("the trained PT denoiser reads G-buffer data, shares history and skips SVGF
 });
 
 test("PT model fetch resets a converged tracer and aborts on disposal", async () => {
-  const win: any = loadWave2Context(true);
+  const win = loadWave2Context(true);
   const mock = createMockWebGPUDevice();
   const model = fs.readFileSync(new URL("../../examples/gosx-docs/public/models/scene3d-ml/scene3d-neural-denoise-q8.mll", import.meta.url));
   let ready = 0, requests = 0, signal: AbortSignal | undefined;
@@ -525,7 +545,7 @@ test("PT model fetch resets a converged tracer and aborts on disposal", async ()
 });
 
 test("path tracing batches sample uniforms, respects the sample limit and skips disabled histories", () => {
-  const api = (loadWave2Context() as any).__gosx_scene3d_pathtracer_wgpu_api;
+  const api = loadWave2Context().__gosx_scene3d_pathtracer_wgpu_api;
   const run = (enabled: boolean) => {
     const mock = createMockWebGPUDevice();
     const pt = api.createController(mock.device, { config: {
@@ -538,7 +558,7 @@ test("path tracing batches sample uniforms, respects the sample limit and skips 
     assert.equal(uploads().length, 1);
     assert.equal(pt.getStats().sampleCount, 2);
     const passes = mock.recordedPasses.filter(p => p.label.includes("pt-svgf-atrous-"));
-    const offsets = passes.map(p => (p.bindGroups[0] as any).entries[0].resource.offset);
+    const offsets = passes.map(p => p.bindGroups[0].entries[0].resource.offset);
     assert.deepEqual(offsets, enabled ? [0, 1024, 2048, 512, 1536, 2560] : []);
     render();
     assert.equal(uploads().length, 2);
@@ -557,8 +577,8 @@ test("path tracing batches sample uniforms, respects the sample limit and skips 
 });
 
 test("DDGI bounds the largest probe atlases, classifies from the trace and batches each frame upload", () => {
-  const win: any = loadWave2Context();
-  const mock: any = createMockWebGPUDevice();
+  const win = loadWave2Context();
+  const mock = createMockWebGPUDevice();
   const bvhAPI = win.__gosx_scene3d_bvh_wgpu_api;
   const bvh = bvhAPI.upload(mock.device, bvhAPI.buildFromTriangles([
     { v0: [-2, 0, -2], v1: [2, 0, -2], v2: [0, 0, 2] },
@@ -568,31 +588,31 @@ test("DDGI bounds the largest probe atlases, classifies from the trace and batch
     enabled: true, mode: "ddgi", width: 64, height: 64, ssrEnabled: true,
     ddgi: { gridDims: [32, 16, 32], raysPerProbe: 64, distanceProbeSize: 32 },
   } });
-  const groups = new Set<any>();
+  const groups = new Set<MockBindGroup>();
   const render = () => {
     mock.recordedPasses.length = mock.writes.length = 0;
     assert.ok(gi.renderFrame(mock.device.createCommandEncoder({})));
-    const trace = mock.recordedPasses.find((p: any) => p.label.endsWith("ddgi-trace"));
+    const trace = mock.recordedPasses.find((p) => p.label.endsWith("ddgi-trace"));
     assert.ok(trace);
     assert.equal(trace.dispatches.length, 2);
-    assert.match(trace.pipeline.label, /ddgi-classify$/);
+    assert.match(trace.pipeline!.label, /ddgi-classify$/);
     for (const pass of mock.recordedPasses) for (const group of pass.bindGroups) if (group) groups.add(group);
     for (const w of mock.writes) {
       assert.ok(w.offset + w.byteLength <= w.buffer.size, w.buffer.label);
     }
-    assert.equal(mock.writes.filter((w: any) => w.byteLength === 224).length, 1);
-    assert.equal(mock.writes.filter((w: any) => w.byteLength === 288).length, 1);
+    assert.equal(mock.writes.filter((w) => w.byteLength === 224).length, 1);
+    assert.equal(mock.writes.filter((w) => w.byteLength === 288).length, 1);
   };
   render(); render();
   const warmGroups = groups.size;
   render(); render();
   assert.equal(groups.size, warmGroups, "layouts, BVH and resource bind groups are reusable after both parities");
-  assert.ok(mock.createdTextures.every((tex: any) => tex.width <= 8192 && tex.height <= 8192));
-  const atlas = mock.createdTextures.find((t: any) => t.label.endsWith("ddgi-dist-a"));
+  assert.ok(mock.createdTextures.every((tex) => tex.width! <= 8192 && tex.height! <= 8192));
+  const atlas = mock.createdTextures.find((t) => t.label.endsWith("ddgi-dist-a"));
   assert.deepEqual([atlas?.width, atlas?.height], [4352, 4352]);
-  const metadata = mock.createdBuffers.find((b: any) => b.label.endsWith("ddgi-probes"));
+  const metadata = mock.createdBuffers.find((b) => b.label.endsWith("ddgi-probes"));
   assert.equal(metadata?.size, 32 * 16 * 32 * 32);
-  assert.ok(!mock.createdTextures.some((t: any) => t.label.includes("rc-a-")));
+  assert.ok(!mock.createdTextures.some((t) => t.label.includes("rc-a-")));
   gi.dispose();
   assert.equal(metadata?.destroyed, true);
   bvh.dispose();
@@ -606,8 +626,9 @@ const facing = [0, 0, 1, 0, 0, 1, 0, 0, 1];
 const near = (got: ArrayLike<number>, want: number[], name: string) =>
   want.forEach((w, i) => assert.ok(Math.abs(got[i]! - w) < 1e-5, `${name}: got ${Array.from(got)}, want ${want}`));
 
+interface TracedCase { name: string; bundle: object; tris: number; v0: number[]; n0?: number[]; options?: { maxTriangles: number }; dropped?: number }
 test("the traced tree holds each mesh where and how the rasterizer draws it", () => {
-  const win: any = loadWave2Context();
+  const win = loadWave2Context();
   const api = win.__gosx_scene3d_bvh_wgpu_api;
   const tri = { id: "a", positions: corner, normals: facing };
   for (const c of [
@@ -623,7 +644,7 @@ test("the traced tree holds each mesh where and how the rasterizer draws it", ()
       instancedMeshes: [{ id: "i", positions: corner, normals: facing, count: 2, transforms: [...identity, ...moved] }] } },
     { name: "MaxTriangles leaves whole meshes out", tris: 1, v0: [0, 0, 0], options: { maxTriangles: 1 }, dropped: 1,
       bundle: { meshObjects: [tri, { ...tri, id: "b", modelMatrix: moved }] } },
-  ] as any[]) {
+  ] satisfies TracedCase[]) {
     const sync = api.createSceneSync(createMockWebGPUDevice().device, c.options || {});
     const result = sync.sync(c.bundle);
     const pack = result.handle.getPack();
@@ -636,7 +657,7 @@ test("the traced tree holds each mesh where and how the rasterizer draws it", ()
 });
 
 test("RefitDynamic moves the bounds of the tree instead of building it again", () => {
-  const api = (loadWave2Context() as any).__gosx_scene3d_bvh_wgpu_api;
+  const api = loadWave2Context().__gosx_scene3d_bvh_wgpu_api;
   const scene = (matrix: number[]) => ({ meshObjects: [{ id: "a", positions: corner, modelMatrix: matrix }] });
   for (const refitDynamic of [false, true]) {
     const sync = api.createSceneSync(createMockWebGPUDevice().device, { refitDynamic });
@@ -648,18 +669,21 @@ test("RefitDynamic moves the bounds of the tree instead of building it again", (
   }
 });
 
+// What the test below reads of the shared tree that every traced feature uses. The API gives null when no feature traces.
+interface TracedTree { geometryHash: string; handle: { getPack(): { triangles: Float32Array; digestHex: string } } }
+
 // The digest reads every byte of the tree: 0.8 s for 200,000 triangles in Node.
 // A digest that was already worked out does not see an edit made after it, so
 // an edited tree whose digest is right was not hashed before the edit.
 test("a frame with a moved mesh never hashes the whole tree", () => {
-  const win: any = loadWave2Context();
+  const win = loadWave2Context();
   const api = win.__gosx_scene3d_bvh_wgpu_api;
   const meshObjects = (matrix: number[]) => [{ id: "a", positions: corner, normals: facing, modelMatrix: matrix }, { id: "b", positions: corner, normals: facing }];
   for (const refitDynamic of [false, true]) {
     for (const traced of ["gi", "pathTracer"]) {
       const mock = createMockWebGPUDevice(), owner = { device: mock.device }, name = `${traced}, refitDynamic ${refitDynamic}`;
       const hashes = new Set<string>();
-      let tree: any;
+      let tree!: TracedTree;
       for (const matrix of [identity, moved, moved]) {
         const bundle = { environment: { gpuBVH: { enabled: true, refitDynamic }, [traced]: { enabled: true } }, meshObjects: meshObjects(matrix) };
         tree = api.frame(owner, bundle);
@@ -677,7 +701,7 @@ test("a frame with a moved mesh never hashes the whole tree", () => {
 });
 
 test("the traced lights carry the authored colours, cones and sizes", () => {
-  const api = (loadWave2Context() as any).__gosx_scene3d_bvh_wgpu_api;
+  const api = loadWave2Context().__gosx_scene3d_bvh_wgpu_api;
   // Float offsets of the uniform: count 0, ambient sky 4, light records from 48.
   const { data, count } = api.scene({ environment: { areaLights: [{ color: "#0000ff", intensity: 2, width: 2, height: 4, position: { x: 1 } }] } }, [
     { kind: "ambient", color: "#ff0000", intensity: 0.5 },
@@ -692,10 +716,10 @@ test("the traced lights carry the authored colours, cones and sizes", () => {
   near(data.slice(80, 83), [0, 0, 2], "area colour");
 });
 
-test("lights past the 64th are reported once, and any change of the lights changes their hash", (t: any) => {
+test("lights past the 64th are reported once, and any change of the lights changes their hash", (t) => {
   const warned: string[] = [];
   t.mock.method(console, "warn", (text: string) => warned.push(text));
-  const api = (loadWave2Context() as any).__gosx_scene3d_bvh_wgpu_api;
+  const api = loadWave2Context().__gosx_scene3d_bvh_wgpu_api;
   const lights = Array.from({ length: 70 }, (_, i) => ({ kind: "point", x: i, intensity: 1 }));
   assert.equal(api.scene({}, lights).count, 64);
   assert.equal(api.scene({}, lights).count, 64);
@@ -709,7 +733,7 @@ test("lights past the 64th are reported once, and any change of the lights chang
 });
 
 test("the traced lights have the shapes, fades and probe light of the forward pass", () => {
-  const api = (loadWave2Context() as any).__gosx_scene3d_bvh_wgpu_api;
+  const api = loadWave2Context().__gosx_scene3d_bvh_wgpu_api;
   const areaLights = [
     { kind: "disk", radius: 0.5, width: 8, height: 8 }, // a radius wins over the sizes
     { kind: "tube", width: 3, radius: 0.1, height: 9, normal: { x: 1 } },
@@ -731,7 +755,7 @@ test("the traced lights have the shapes, fades and probe light of the forward pa
 });
 
 test("GI knows its mode names, warns once about others and follows a live Hysteresis", () => {
-  const win: any = loadWave2Context();
+  const win = loadWave2Context();
   const warned: string[] = [];
   win.console = { ...console, warn: (m: string) => warned.push(m) };
   const api = win.__gosx_scene3d_gi_wgpu_api;
@@ -755,7 +779,7 @@ test("GI knows its mode names, warns once about others and follows a live Hyster
 });
 
 test("NeuralDenoise without a model says so once", () => {
-  const win: any = loadWave2Context();
+  const win = loadWave2Context();
   const warned: string[] = [];
   win.console = { ...console, warn: (m: string) => warned.push(m) };
   const mock = createMockWebGPUDevice();
@@ -768,7 +792,7 @@ test("NeuralDenoise without a model says so once", () => {
 });
 
 test("the traced sheen has the strength the rasterizer gives it", () => {
-  const api = (loadWave2Context() as any).__gosx_scene3d_bvh_wgpu_api;
+  const api = loadWave2Context().__gosx_scene3d_bvh_wgpu_api;
   for (const c of [
     { material: { sheen: 0.25, sheenColor: [1, 0.5, 0] }, want: [0.25, 0.125, 0] },
     { material: { sheenColor: [1, 0.5, 0] }, want: [1, 0.5, 0] },
@@ -784,16 +808,16 @@ test("the traced sheen has the strength the rasterizer gives it", () => {
 });
 
 test("a disposed path tracer leaves no texture behind", () => {
-  const win: any = loadWave2Context();
+  const win = loadWave2Context();
   const mock = createMockWebGPUDevice();
   const pt = win.__gosx_scene3d_pathtracer_wgpu_api.createController(mock.device, { config: { enabled: true, width: 8, height: 8 } });
   pt.render(mock.device.createCommandEncoder({}));
   pt.dispose();
-  assert.deepEqual(mock.createdTextures.filter((t: any) => !t.destroyed).map((t: any) => t.label), []);
+  assert.deepEqual(mock.createdTextures.filter((t) => !t.destroyed).map((t) => t.label), []);
 });
 
 test("the shared tree is kept only while a traced feature reads it", () => {
-  const api = (loadWave2Context() as any).__gosx_scene3d_bvh_wgpu_api;
+  const api = loadWave2Context().__gosx_scene3d_bvh_wgpu_api;
   const owner = { device: createMockWebGPUDevice().device };
   const bundle = (environment: object) => ({ environment, meshObjects: [{ id: "a", positions: corner }] });
   const tree = { enabled: true };

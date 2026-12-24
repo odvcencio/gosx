@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
@@ -26,9 +27,9 @@ function transpilePipelineCache() {
   }).outputText;
 }
 
-function loadPipelineIDBCacheContext(opts = {}) {
+function loadPipelineIDBCacheContext(opts: { noWebCrypto?: boolean; indexedDB?: object } = {}) {
   const js = transpilePipelineCache();
-  const sandbox = {
+  const sandbox: Context = {
     console,
     Math,
     JSON,
@@ -60,12 +61,22 @@ function loadPipelineIDBCacheContext(opts = {}) {
   return sandbox;
 }
 
-function makeMockIndexedDB(opts = {}) {
+type MockHandler = ((event: { target: object; oldVersion?: number; newVersion?: number }) => void) | null;
+interface MockRequest {
+  result: unknown; error: Error | null;
+  onsuccess: MockHandler; onerror: MockHandler; onupgradeneeded: MockHandler; onblocked: MockHandler;
+}
+interface MockTransaction {
+  error: Error | null; oncomplete: MockHandler; onerror: MockHandler; onabort: MockHandler;
+  objectStore(name: string): object;
+}
+
+function makeMockIndexedDB(opts: { failOpen?: boolean; quotaTriggers?: number } = {}) {
   const databases = new Map();
   let failOpen = Boolean(opts.failOpen);
   let quotaTriggersRemaining = opts.quotaTriggers || 0;
 
-  function makeRequest() {
+  function makeRequest(): MockRequest {
     return {
       result: undefined,
       error: null,
@@ -76,14 +87,14 @@ function makeMockIndexedDB(opts = {}) {
     };
   }
 
-  function scheduleSuccess(req, result) {
+  function scheduleSuccess(req: MockRequest, result: unknown) {
     queueMicrotask(() => {
       req.result = result;
       if (typeof req.onsuccess === "function") req.onsuccess({ target: req });
     });
   }
 
-  function scheduleError(req, err) {
+  function scheduleError(req: MockRequest, err: Error) {
     queueMicrotask(() => {
       req.error = err;
       if (typeof req.onerror === "function") req.onerror({ target: req });
@@ -92,13 +103,13 @@ function makeMockIndexedDB(opts = {}) {
 
   const factory = {
     _databases: databases,
-    setFailOpen(v) {
+    setFailOpen(v: boolean) {
       failOpen = Boolean(v);
     },
-    setQuotaTriggers(n) {
+    setQuotaTriggers(n: number) {
       quotaTriggersRemaining = n;
     },
-    open(name, version = 1) {
+    open(name: string, version = 1) {
       const req = makeRequest();
       queueMicrotask(() => {
         if (failOpen) {
@@ -118,11 +129,11 @@ function makeMockIndexedDB(opts = {}) {
           version,
           onversionchange: null,
           objectStoreNames: {
-            contains(storeName) {
+            contains(storeName: string) {
               return dbState.stores.has(storeName);
             },
           },
-          createObjectStore(storeName, storeOpts = {}) {
+          createObjectStore(storeName: string, storeOpts: IDBObjectStoreParameters = {}) {
             const storeState = {
               keyPath: storeOpts.keyPath || "key",
               rows: new Map(),
@@ -130,25 +141,25 @@ function makeMockIndexedDB(opts = {}) {
             };
             dbState.stores.set(storeName, storeState);
             return {
-              createIndex(indexName, keyPath, indexOpts) {
+              createIndex(indexName: string, keyPath: string, indexOpts?: IDBIndexParameters) {
                 storeState.indexes.set(indexName, { keyPath, indexOpts });
               },
             };
           },
-          deleteObjectStore(storeName) {
+          deleteObjectStore(storeName: string) {
             dbState.stores.delete(storeName);
           },
-          transaction(storeName, _mode) {
-            const tx = {
+          transaction(storeName: string, _mode?: IDBTransactionMode) {
+            const tx: MockTransaction = {
               error: null,
               oncomplete: null,
               onerror: null,
               onabort: null,
-              objectStore(requestedName) {
+              objectStore(requestedName: string) {
                 const storeState = dbState.stores.get(requestedName || storeName);
                 if (!storeState) throw new Error(`Missing object store ${requestedName}`);
                 return {
-                  get(key) {
+                  get(key: IDBValidKey) {
                     const r = makeRequest();
                     const row = storeState.rows.get(key);
                     scheduleSuccess(r, row ? structuredClone(row) : undefined);
@@ -159,7 +170,7 @@ function makeMockIndexedDB(opts = {}) {
                     scheduleSuccess(r, Array.from(storeState.rows.values()).map((row) => structuredClone(row)));
                     return r;
                   },
-                  put(val) {
+                  put(val: Record<string, IDBValidKey>) {
                     const r = makeRequest();
                     if (quotaTriggersRemaining > 0) {
                       quotaTriggersRemaining -= 1;
@@ -177,7 +188,7 @@ function makeMockIndexedDB(opts = {}) {
                     scheduleSuccess(r, cloned[storeState.keyPath]);
                     return r;
                   },
-                  delete(key) {
+                  delete(key: IDBValidKey) {
                     const r = makeRequest();
                     storeState.rows.delete(key);
                     scheduleSuccess(r, undefined);
@@ -372,11 +383,11 @@ test("warmShaderModule and warmRenderPipeline track SHA-256 keys across calls", 
   let shaderCalls = 0;
   let pipelineAsyncCalls = 0;
   const mockDevice = {
-    createShaderModule(desc) {
+    createShaderModule(desc: GPUShaderModuleDescriptor) {
       shaderCalls += 1;
       return { id: shaderCalls, label: desc.label };
     },
-    async createRenderPipelineAsync(desc) {
+    async createRenderPipelineAsync(desc: GPURenderPipelineDescriptor) {
       pipelineAsyncCalls += 1;
       return { id: pipelineAsyncCalls, label: desc.label };
     },

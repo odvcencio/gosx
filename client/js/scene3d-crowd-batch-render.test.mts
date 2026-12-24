@@ -11,21 +11,23 @@ const ts = createRequire(new URL('../runtime/package.json', import.meta.url))('t
 const { readSceneRendererBackendSrc } = createRequire(import.meta.url)('./scene3d-renderer-source-set.ts');
 const STRIDE = 24;
 
-function between(source, first, last) {
+function between(source: string, first: string, last: string) {
   const start = source.indexOf(first);
   const end = source.indexOf(last, start);
   if (start < 0 || end < start) throw new Error(`source markers not found: ${first}`);
   return source.slice(start, end);
 }
 
+interface StreamOwner { id: string }
+
 function harness() {
   const source = readSceneRendererBackendSrc('webgl');
-  const uploads = [];
+  const uploads: { id: string; slot: string; length: number }[] = [];
   const streams = new Map();
   const context = vm.createContext({
     gl: {}, Float32Array, Math, Number, Array, Map,
     SCENE_CROWD_MOTION_MAX_CLIPS: 32,
-    sceneNumber: (value, fallback) => (Number.isFinite(value) ? value : fallback),
+    sceneNumber: (value: unknown, fallback: number) => (Number.isFinite(value) ? value : fallback),
     crowdAtlasTextures: new Map(), crowdProgram: null, crowdShadowProgram: null, crowdFrame: 0,
     crowdPaletteUploads: 0, crowdPaletteBytes: 0, crowdCapabilities: null, crowdCapabilityError: null,
     createScenePBRInstancedProgram: () => ({}), createSceneShadowProgram: () => ({}),
@@ -33,13 +35,13 @@ function harness() {
     bindScenePBRDirectAttribute: () => true,
     prebuiltRigidBatchRecords: new Map(), prebuiltRigidBatchEpoch: 7,
     meshColorVisibility: new Map(), rigidObjectBatches: new Map(),
-    uploadInstancedStream: (mesh, index, slot, data, activeLength) => {
+    uploadInstancedStream: (mesh: StreamOwner, index: number, slot: string, data: Float32Array, activeLength: number) => {
       uploads.push({ id: mesh.id, slot, length: activeLength });
       const buffer = { id: mesh.id, slot };
       streams.set(`${mesh.id}:${slot}`, buffer);
       return buffer;
     },
-    touchInstancedStream: (mesh, index, slot) => streams.get(`${mesh.id}:${slot}`) || null,
+    touchInstancedStream: (mesh: StreamOwner, index: number, slot: string) => streams.get(`${mesh.id}:${slot}`) || null,
     atlasPrepared: 0,
   });
   const code = [
@@ -57,13 +59,20 @@ const planes = [[1, 0, 0, 10], [-1, 0, 0, 10], [0, 0, 1, 1000], [0, 0, -1, 1000]
 const inside = { minX: -1, minY: 0, minZ: 0, maxX: 1, maxY: 1, maxZ: 1 };
 const outside = { minX: 50, minY: 0, minZ: 0, maxX: 52, maxY: 1, maxZ: 1 };
 
-function motionAgent(row) {
+/** What a crowd hands the renderer for one batch. A motion record carries no transforms or poses. */
+interface CrowdBatchRecord {
+  id: string; _crowdBatch: boolean; crowdMotion: boolean; crowdAtlas: { id: string }; crowdClipTable: { count: number } | null;
+  crowdMembers: { id: string }[]; crowdShape: number; instanceCount: number; crowdRevision: number; bounds: typeof inside;
+  crowdTransforms?: Float32Array; crowdPoses?: Float32Array; crowdDirtyRanges?: number[] | null; crowdDirtyBase?: number;
+}
+
+function motionAgent(row: number) {
   const record = new Float32Array(STRIDE);
   record[20] = row;
   return { id: `a${row}`, _crowdMotion: { record, dirty: true } };
 }
 
-function poseRecord(count, revision) {
+function poseRecord(count: number, revision: number): CrowdBatchRecord {
   return {
     id: 'crowd-batch-1', _crowdBatch: true, crowdMotion: false, crowdAtlas: { id: 'atlas' }, crowdClipTable: null,
     crowdMembers: Array.from({ length: count }, (_v, i) => ({ id: `a${i}` })), crowdShape: 1,
@@ -72,7 +81,7 @@ function poseRecord(count, revision) {
   };
 }
 
-function motionRecordFor(members, revision, shape = 1) {
+function motionRecordFor(members: ReturnType<typeof motionAgent>[], revision: number, shape = 1): CrowdBatchRecord {
   return {
     id: 'crowd-batch-2', _crowdBatch: true, crowdMotion: true, crowdAtlas: { id: 'atlas' }, crowdClipTable: { count: 1 },
     crowdMembers: members, crowdShape: shape, instanceCount: members.length, crowdRevision: revision, bounds: inside,
@@ -212,7 +221,7 @@ test('dirty slot ranges limit the scan to the slots a partial motion frame touch
   const members = Array.from({ length: 40 }, (_v, i) => motionAgent(i));
   const record = motionRecordFor(members, 1);
   context.prepareCrowdBatchRecord(record, planes);
-  const batch = context.prebuiltRigidBatchRecords.get(record.id);
+  const batch: { motion: Float32Array; _motionDirtyFlags: Uint8Array } = context.prebuiltRigidBatchRecords.get(record.id);
   assert.ok(members.every(m => m._crowdMotion.dirty === false), 'the first pack copies every slot');
   batch._motionDirtyFlags.fill(0); // as if the GPU upload ran
 

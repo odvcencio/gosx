@@ -4,7 +4,7 @@
 // rewritten program, and the bind hook is checked against a fake context.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -20,7 +20,7 @@ const extSource = ts.transpileModule(
 ).outputText;
 
 function loadExt() {
-  const window = {};
+  const window: import("node:vm").Context = {};
   vm.runInNewContext(extSource, { window, WeakMap, Object, Map, GPUBufferUsage: { VERTEX: 32, COPY_DST: 8 } });
   return window.__gosx_scene3d_asset_ext;
 }
@@ -72,17 +72,17 @@ test("every rewritten program compiles under glslang and links its varyings", (t
 });
 
 function fakeGL() {
-  const calls = [];
+  const calls: (string | number)[][] = [];
   const gl = {
     ARRAY_BUFFER: 1, FLOAT: 2, DYNAMIC_DRAW: 3, calls,
-    getAttribLocation: (_p, name) => (calls.push(["attrib", name]), 7),
-    getUniformLocation: (_p, name) => ({ name }),
-    uniform1i: (loc, v) => calls.push(["uniform1i", loc.name, v]),
+    getAttribLocation: (_p: object, name: string) => (calls.push(["attrib", name]), 7),
+    getUniformLocation: (_p: object, name: string) => ({ name }),
+    uniform1i: (loc: { name: string }, v: number) => calls.push(["uniform1i", loc.name, v]),
     createBuffer: () => ({ id: "buf" }),
     bindBuffer: () => calls.push(["bindBuffer"]),
-    bufferData: (_t, data) => calls.push(["bufferData", data.length]),
-    enableVertexAttribArray: (l) => calls.push(["enable", l]),
-    vertexAttribPointer: (l, size) => calls.push(["pointer", l, size]),
+    bufferData: (_t: GLenum, data: Float32Array) => calls.push(["bufferData", data.length]),
+    enableVertexAttribArray: (l: number) => calls.push(["enable", l]),
+    vertexAttribPointer: (l: number, size: number) => calls.push(["pointer", l, size]),
   };
   return gl;
 }
@@ -101,16 +101,18 @@ test("wanted needs a second stream and a material that reads it", () => {
 
 const BASE = { program: { id: "uv1-base" } };
 const SKINNED = { program: { id: "uv1-skinned" } };
-const creators = (built) => ({
-  base: (gl, detail, variant) => (built.push(["base", detail, typeof variant.vertex]), BASE),
-  skinned: (gl, detail, variant) => (built.push(["skinned", detail, typeof variant.fragment]), SKINNED),
-  usable: (info) => info,
+interface ShaderVariant { vertex(source: string): string; fragment(source: string): string }
+type BuiltVariant = [program: string, detail: boolean, rewriter: string];
+const creators = (built: BuiltVariant[]) => ({
+  base: (gl: object, detail: boolean, variant: ShaderVariant) => (built.push(["base", detail, typeof variant.vertex]), BASE),
+  skinned: (gl: object, detail: boolean, variant: ShaderVariant) => (built.push(["skinned", detail, typeof variant.fragment]), SKINNED),
+  usable: (info: object) => info,
 });
 
 test("use builds each variant once and hands it to the draw", () => {
   const { uv1 } = loadExt();
   const gl = fakeGL();
-  const built = [];
+  const built: BuiltVariant[] = [];
   const obj = { uvs1: new Float32Array(6) };
   const mat = { occlusionTexCoord: 1 };
   assert.equal(uv1.use(gl, obj, mat, false, creators(built)), BASE);
@@ -122,7 +124,7 @@ test("use builds each variant once and hands it to the draw", () => {
 test("use leaves authored shaders and unrelated draws on the default path", () => {
   const { uv1 } = loadExt();
   const gl = fakeGL();
-  const built = [];
+  const built: BuiltVariant[] = [];
   const obj = { uvs1: new Float32Array(6) };
   assert.equal(uv1.use(gl, obj, { occlusionTexCoord: 1, customFragment: "x" }, false, creators(built)), null);
   assert.equal(uv1.use(gl, obj, { occlusionTexCoord: 1, shaderBackend: "selena" }, false, creators(built)), null);
@@ -152,17 +154,17 @@ test("a variant that fails to build stops being wanted", () => {
   const gl = fakeGL();
   const obj = { uvs1: new Float32Array(2) };
   const mat = { occlusionTexCoord: 1 };
-  assert.equal(uv1.use(gl, obj, mat, false, { base: () => null, skinned: () => null, usable: (x) => x }), null);
+  assert.equal(uv1.use(gl, obj, mat, false, { base: () => null, skinned: () => null, usable: (x: unknown) => x }), null);
   assert.equal(uv1.wanted(obj, mat), false);
 });
 
 // --- WebGPU ---------------------------------------------------------------
 
-function wgslConstants(names) {
+function wgslConstants(names: string[]) {
   const source = readSceneRendererBackendSrc("webgpu");
   const context = vm.createContext({});
-  const loaded = new Set();
-  function load(name) {
+  const loaded = new Set<string>();
+  function load(name: string) {
     if (loaded.has(name)) return;
     loaded.add(name);
     const m = new RegExp("\\b(?:var|const) " + name + " = ").exec(source);
@@ -177,7 +179,7 @@ function wgslConstants(names) {
     vm.runInContext(text, context);
   }
   for (const name of names) load(name);
-  return (name) => vm.runInContext(name, context);
+  return (name: string) => vm.runInContext(name, context);
 }
 
 test("the WGSL variants add the second UV set to the vertex input and the stage interface", () => {
@@ -216,8 +218,8 @@ test("gpuWanted names the maps and refuses paths that cannot bind the fifth slot
 
 test("gpuModules builds each variant once and gives the vertex module a five slot layout", () => {
   const { uv1 } = loadExt();
-  const created = [];
-  const device = { createShaderModule: (d) => (created.push(d.label), { label: d.label }) };
+  const created: string[] = [];
+  const device = { createShaderModule: (d: { label: string }) => (created.push(d.label), { label: d.label }) };
   const a = uv1.gpuModules(device, "vertex", "fragment", "o");
   assert.equal(uv1.gpuModules(device, "vertex", "fragment", "o"), a);
   uv1.gpuModules(device, "vertex", "fragment", "e");
@@ -228,13 +230,13 @@ test("gpuModules builds each variant once and gives the vertex module a five slo
 
 test("gpuDraw binds four sub-ranges, uploads UV1 and draws once", () => {
   const { uv1 } = loadExt();
-  const calls = [];
+  const calls: (string | number)[][] = [];
   const device = {
-    createBuffer: (d) => (calls.push(["createBuffer", d.size]), { destroy() {} }),
-    queue: { writeBuffer: (_b, off, data) => calls.push(["write", off, data.length]) },
+    createBuffer: (d: GPUBufferDescriptor) => (calls.push(["createBuffer", d.size]), { destroy() {} }),
+    queue: { writeBuffer: (_b: object, off: number, data: Float32Array) => calls.push(["write", off, data.length]) },
   };
-  const pass = { setVertexBuffer: (slot, _b, off, size) => calls.push(["slot", slot, off, size]), draw: (n) => calls.push(["draw", n]) };
-  const bindRange = (_p, slot, rec, offset, count) => (calls.push(["range", slot, offset, count]), !!rec);
+  const pass = { setVertexBuffer: (slot: number, _b: object, off: number, size: number) => calls.push(["slot", slot, off, size]), draw: (n: number) => calls.push(["draw", n]) };
+  const bindRange = (_p: object, slot: number, rec: object, offset: number, count: number) => (calls.push(["range", slot, offset, count]), !!rec);
   const buffers = { positions: {}, normals: {}, uvs: {}, tangents: {} };
   const ok = uv1.gpuDraw(device, pass, { id: "m", uvs1: new Float32Array(12) }, 30, 6, bindRange, buffers);
   assert.equal(ok, true);

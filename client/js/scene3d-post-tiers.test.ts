@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const { loadSceneAdaptiveQualityAPI, FakeElement, createWebGLRendererForPost, makeWebGLBundleWithCustomPost } = require("./runtime-test-harness.ts");
 
 const gatedKinds = ["ssao", "contactShadows", "taa"];
-function prime(tier, mobile, adaptive = false) {
+function prime(tier: string, mobile: boolean, adaptive = false) {
   const h = loadSceneAdaptiveQualityAPI();
   h.context.navigator = { userAgent: mobile ? "Android Mobile" : "Desktop" };
   const quality = h.api.createSceneAdaptiveQualityState({ qualityTier: tier, adaptiveQuality: adaptive }, {}, {});
@@ -60,6 +60,6 @@ test("a gated WebGL chain creates no effect targets, depth uploads, or extra dra
   h.renderer.render(bundle, { width: 320, height: 180 });
   const ops = gl.ops.slice(start);
   assert.equal(ops.some(op => ["createTexture", "createFramebuffer", "blitFramebuffer"].includes(op[0])), false);
-  assert.equal(ops.some(op => op[0].startsWith("uniform") && ["u_depthTexture", "u_projection", "u_temporalParams", "u_contactParams"].includes(op[1])), false);
+  assert.equal(ops.some(op => op[0].startsWith("uniform") && ["u_depthTexture", "u_projection", "u_temporalParams", "u_contactParams"].includes(op[1] as string)), false);
   h.renderer.dispose();
 });
