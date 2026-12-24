@@ -234,3 +234,21 @@ func BenchmarkQuantizedTRSEncode50k(b *testing.B) {
 	}
 	b.SetBytes(int64(len(buf)))
 }
+
+// A caller keeps one frame for its storage, so each kind must leave the frame
+// ready to encode after the other one.
+func TestInstanceStreamFrameSwitchesKinds(t *testing.T) {
+	frame := InstanceStreamFrame{BatchID: "crowd", Revision: 1}
+	for turn := range 2 {
+		if err := frame.SetQuantizedTRS([]InstanceTRS{{Position: [3]float32{1, 2, 3}, Rotation: [4]float32{0, 0, 0, 1}, Scale: [3]float32{1, 1, 1}}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := frame.Encode(); err != nil {
+			t.Fatalf("turn %d, quantized: %v", turn, err)
+		}
+		frame.SetTransformColors(make([]InstanceTransformColor, 2))
+		if _, err := frame.Encode(); err != nil {
+			t.Fatalf("turn %d, matrices and colors: %v", turn, err)
+		}
+	}
+}

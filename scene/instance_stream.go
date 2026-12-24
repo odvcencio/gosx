@@ -146,6 +146,7 @@ type InstanceTransformColor struct {
 func (f *InstanceStreamFrame) SetTransformColors(instances []InstanceTransformColor) {
 	f.Kind = InstanceStreamTransformColor
 	f.Count = len(instances)
+	f.Cell, f.Packed = InstanceCell{}, f.Packed[:0]
 	needed := len(instances) * 20
 	if cap(f.Data) < needed {
 		f.Data = make([]float32, needed)
