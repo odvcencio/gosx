@@ -50,6 +50,8 @@
   - Points, particles, lights, labels, sprites and instanced meshes in a `scene.LODGroup` pick their level by the camera's distance to the group. Before, the distance was measured from the origin of the world, so a group elsewhere showed the wrong level or none.
 - **Floating origin (`client/runtime/scene3d`):**
   - With `Environment.FloatingOrigin`, terrain, the grass on it, crowds, area lights and reflection probes move with the origin like the rest of the scene. Before, they stayed behind and vanished far from the origin.
+- **Volumetric fog (`client/runtime/scene3d`):**
+  - WebGPU fog keeps its history when the camera's near and far distances differ from the fog's, so it is smoother.
 
 ### Changed
 

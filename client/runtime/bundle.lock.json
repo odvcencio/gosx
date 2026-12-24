@@ -707,8 +707,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-postfx-webgpu.js",
-      "sha256": "544678e5cfe0dc386a19383be0d40d84c523e544ea0942222930f3a71f7db3df",
-      "size": 143884,
+      "sha256": "a4f1332b6ccc782e80acd90f99aab8be37fd527e8bfca03bf666ce8fdd75ef0c",
+      "size": 143798,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1612,7 +1612,7 @@
     "client/runtime/scene3d/visbuffer-tile-classify.mts": "d2d1981f58d82db3fcb7c4c8b1dd5d442951e701a60eb3613cad0da4b342364a",
     "client/runtime/scene3d/visbuffer-wgpu.ts": "e0bdda009bf2e2fce61606db80ab6abe816b5680683603b9680bb3528c5f4dca",
     "client/runtime/scene3d/volumetric-fog-gl.ts": "3fe9ed0c7824cd13ebe7b9056c9562fcb4489b27e580777295df153a3b179f2c",
-    "client/runtime/scene3d/volumetrics-wgpu.ts": "076a36ec9212af1ddb30809c1005834c0def19c5c952d4f57f0478cfeee4d381",
+    "client/runtime/scene3d/volumetrics-wgpu.ts": "4904379303b70c2d3152be2b642025a83118ff7ce95135f6495d7ac6ade37680",
     "client/runtime/scene3d/vsm-wgpu.ts": "20c80dca351f47f7478b02f39fd3f68a3ad083bdfe48bee57f1f0582edf4da26",
     "client/runtime/scene3d/walk-input.ts": "f27f08f25754971acc711aedfbc99a83769706b4fa0c4d7195ba2903a2b38608",
     "client/runtime/scene3d/walk-surfaces.ts": "fa288c205eea449fdb1350745b9d5ea1497b713b2093a549f91c6d02cb39e905",
