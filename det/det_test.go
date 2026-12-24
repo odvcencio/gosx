@@ -63,7 +63,7 @@ var unaryCases = []unaryCase{
 	{"Exp", Exp, math.Exp, [][2]float64{{-1, 1}, {-50, 50}, {-700, 700}}, 2, refExpF, 1},
 	{"Exp2", Exp2, math.Exp2, [][2]float64{{-1, 1}, {-30, 30}, {-1000, 1000}}, 1, nil, 0},
 	{"Log", Log, math.Log, [][2]float64{{0.5, 2}, {1e-6, 1e6}, {1e-300, 1e300}}, 1, nil, 0},
-	{"Log2", Log2, math.Log2, [][2]float64{{0.5, 2}, {1e-6, 1e6}, {1e-300, 1e300}}, 1, nil, 0},
+	{"Log2", Log2, stdLog2, [][2]float64{{0.5, 2}, {1e-6, 1e6}, {1e-300, 1e300}}, 1, refLog2, 2},
 	{"Log10", Log10, math.Log10, [][2]float64{{0.5, 2}, {1e-6, 1e6}, {1e-300, 1e300}}, 1, nil, 0},
 	{"Cbrt", Cbrt, math.Cbrt, [][2]float64{{-1, 1}, {-1000, 1000}, {-1e300, 1e300}, {-1e-310, 1e-310}}, 1, nil, 0},
 	{"Sin", Sin, math.Sin, [][2]float64{{-1, 1}, {-100, 100}, {-1e6, 1e6}, {-1e12, 1e12}}, 1, nil, 0},
