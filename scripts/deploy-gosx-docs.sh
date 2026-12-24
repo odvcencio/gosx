@@ -661,14 +661,16 @@ if [ "$identity_ok" -ne 1 ]; then
 	exit 1
 fi
 
-CURL="$curl_cmd" scripts/wait-gosx-docs-release.sh "$public_url" \
+# These checks come from beside this script, like the source check. A release
+# tag holds the copy of its own day, which nobody can correct.
+CURL="$curl_cmd" "${script_dir}/wait-gosx-docs-release.sh" "$public_url" \
 	"$framework_version" "$revision" "$built_at" "$public_url"
 
 GOSX_DOCS_EXPECT_FRAMEWORK_VERSION="$framework_version" \
 	GOSX_DOCS_EXPECT_REVISION="$revision" \
 	GOSX_DOCS_EXPECT_BUILT_AT="$built_at" \
 	GOSX_DOCS_EXPECT_PUBLIC_URL="$public_url" \
-	scripts/smoke-gosx-docs.sh "$public_url"
+	"${script_dir}/smoke-gosx-docs.sh" "$public_url"
 if [ -f "${dist_dir}/runtime-assets/blackglass-cartridge.json" ]; then
 	python3 scripts/blackglass-cartridge.py --root "$dist_dir" --verify-base "$public_url"
 fi
