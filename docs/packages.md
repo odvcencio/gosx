@@ -97,7 +97,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `format` | stable | yes | Provides a canonical formatter for GoSX source files. |
 | `ir` | experimental | yes | Defines the intermediate representation for GoSX components. |
 | `ir/exprcheck` | experimental | yes | Defines target support for scalar expression operations. |
-| `ir/golower` | experimental | yes | Lowers Go function bodies in .gsx files to the island program. |
+| `ir/golower` | experimental | yes | Lowers Go source files into program.Program values for the shared VM. |
 | `render/boardgpu` | experimental | yes | Turns a Canvas2D board RenderBundle into GPU-drawable form: rect/line/sprite quads in the bundle's World* vertex streams (+ per-object RenderObjects in painter z-order) and the BoardFill Selena material on the flat fills. |
 | `render/bundle` | experimental | yes | GoSX's high-level renderer. |
 | `render/bundle/anim` | experimental | yes | Evaluates animation clips to bone palettes for render bundles. |

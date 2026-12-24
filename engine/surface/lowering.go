@@ -1,11 +1,11 @@
 //go:build !js
 
-// Bytecode lowering for engine surfaces. Wraps ir/golower so
+// Bytecode lowering for engine surfaces. Wraps internal/golower so
 // engine/surface/discover.go can route annotation-free surface
 // declarations to the shared-VM bytecode path.
 //
 // Host-only (like discover.go, its sole caller): LowerToBytecode compiles
-// .gsx source into bytecode at build time via ir/golower, which pulls in
+// .gsx source into bytecode at build time via internal/golower, which pulls in
 // ir (and, transitively, gotreesitter for CST parsing — see ir/lower.go).
 // The WASM client only ever hydrates the already-compiled bytecode this
 // produces (client/bridge/bridge_engine_surface.go's decodeEngineSurfaceProgram
@@ -64,8 +64,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"m31labs.dev/gosx/internal/golower"
 	"m31labs.dev/gosx/ir"
-	"m31labs.dev/gosx/ir/golower"
 	"m31labs.dev/gosx/island/program"
 )
 

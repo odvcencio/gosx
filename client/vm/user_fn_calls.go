@@ -1,6 +1,6 @@
 // Slice Y.D — OpIndirectCall evaluator: user-defined function dispatch.
 //
-// OpIndirectCall is emitted by ir/golower for `helper(args...)` calls
+// OpIndirectCall is emitted by internal/golower for `helper(args...)` calls
 // that resolve to a sibling function in the same surface (a registered
 // program.FuncDef). The VM evaluator here:
 //
@@ -152,7 +152,7 @@ func (vm *VM) indirectCallValue(e *program.Expr) Value {
 
 	// Step 4: multi-return shaping. When the callee declares 2+
 	// results, the body's OpReturn payload is already an ObjectVal
-	// carrier (lowered by lowerMultiReturn — see ir/golower for the
+	// carrier (lowered by lowerMultiReturn — see internal/golower for the
 	// `__ret_<i>` keying contract). Pass it through unchanged so the
 	// caller's lowerMultiAssign reads it via OpIndex.
 	return result

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	gosx "m31labs.dev/gosx"
+	"m31labs.dev/gosx/internal/gsxcompile"
 	"m31labs.dev/gosx/ir"
 )
 
@@ -127,7 +127,7 @@ func Handler() http.Handler {
 }
 
 // Discover walks projectRoot looking for *.gsx files, lowers each engine
-// surface component to shared-VM bytecode via ir/golower, registers an
+// surface component to shared-VM bytecode via internal/golower, registers an
 // in-memory asset route for each, and writes
 // .gosx/cache/surfaces/manifest.json.
 //
@@ -220,7 +220,7 @@ func discoverFile(gszPath, cacheDir string, mux *http.ServeMux, manifest *surfac
 		return fmt.Errorf("read %s: %w", gszPath, err)
 	}
 
-	prog, err := gosx.Compile(src)
+	prog, err := gsxcompile.Compile(src)
 	if err != nil {
 		// Compilation errors in user .gsx are non-fatal; log and continue.
 		fmt.Fprintf(os.Stderr, "gosx/surface: skip %s: compile error: %v\n", gszPath, err)

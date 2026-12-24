@@ -1,7 +1,7 @@
 // Slice Y.A — composite-literal evaluator tests. These exercise the
 // new OpComposite handler in vm.go directly against handcrafted
 // programs (no lowerer round-trip). Lowerer-end tests live in
-// ir/golower/composite_lit_test.go and assert end-to-end behavior; the
+// internal/golower/composite_lit_test.go and assert end-to-end behavior; the
 // tests here pin the operand encoding so a future encoding tweak
 // breaks loudly at the VM seam first.
 package vm

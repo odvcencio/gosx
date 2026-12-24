@@ -289,7 +289,7 @@ func decodeEngineSurfaceProgram(data []byte, format string) (*program.Program, e
 // indexEngineSurfaceHandlers builds the "handler-name → first ExprID"
 // lookup used by DispatchEngineSurfaceEvent. Each Handler.Body is a
 // single OpSeq id per the golower convention (see
-// ir/golower/decl.go:lowerFuncDecl); we index Body[0].
+// internal/golower/decl.go:lowerFuncDecl); we index Body[0].
 func indexEngineSurfaceHandlers(prog *program.Program) map[string]program.ExprID {
 	out := make(map[string]program.ExprID, len(prog.Handlers))
 	for _, h := range prog.Handlers {

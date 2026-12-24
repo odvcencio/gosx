@@ -5,7 +5,7 @@
 // drives the closure via the same path canvas_js.go's TickFrame uses
 // on WASM.
 //
-// This stops short of importing ir/golower (which would create an
+// This stops short of importing internal/golower (which would create an
 // import cycle since engine/surface already depends on it). Instead
 // we construct a Program by hand whose shape matches what the lowerer
 // emits for `c.StartLoop(func(dt float64) { rec.Tick(dt) })`. That

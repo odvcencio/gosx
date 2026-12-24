@@ -1,5 +1,5 @@
 // Slice Y.E.1.3 — VM-level tests for OpMake. The lowering side gets
-// its own coverage in ir/golower/make_test.go; this file pins the
+// its own coverage in internal/golower/make_test.go; this file pins the
 // evaluator contract independently so a future opcode-shape refactor
 // can land without coupling to the lowerer's encoder.
 

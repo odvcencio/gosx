@@ -6,6 +6,7 @@ import (
 	"go/build"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"m31labs.dev/gosx/internal/gsxcompile"
 	"m31labs.dev/gosx/internal/gsxlang"
 	"m31labs.dev/gosx/ir"
 )
@@ -56,11 +57,8 @@ func Parse(source []byte) (*gotreesitter.Tree, *gotreesitter.Language, error) {
 // otherwise sibling Go and GoSX declarations are not available to resolve
 // package types. File-based CLI, route, and development paths do this for you.
 func Compile(source []byte) (*ir.Program, error) {
-	tree, _, prog, err := ParseAndCompile(source)
-	if tree != nil {
-		defer tree.Release()
-	}
-	return prog, err
+	prog, err := gsxcompile.Compile(source)
+	return prog, publicSyntaxError(err)
 }
 
 // ParseAndCompile validates GoSX and returns the syntax tree used to build
@@ -78,28 +76,6 @@ func ParseAndCompileFile(path string, source []byte) (*gotreesitter.Tree, *gotre
 // ParseAndCompileFileWithBuildContext is ParseAndCompileFile with an explicit
 // build context for companion Go schema selection.
 func ParseAndCompileFileWithBuildContext(path string, source []byte, ctx build.Context) (*gotreesitter.Tree, *gotreesitter.Language, *ir.Program, error) {
-	tree, lang, err := Parse(source)
-	if err != nil {
-		return tree, lang, nil, err
-	}
-
-	root := tree.RootNode()
-	if root.HasError() {
-		return tree, lang, nil, DescribeParseError(root, source, lang)
-	}
-	if err := gsxlang.RequirePackageClause(root, lang); err != nil {
-		return tree, lang, nil, publicSyntaxError(err)
-	}
-
-	prog, err := ir.LowerFileWithBuildContext(root, source, lang, path, ctx)
-	if err != nil {
-		return tree, lang, nil, err
-	}
-
-	diags := ir.Validate(prog)
-	if len(diags) > 0 {
-		return tree, lang, nil, ir.NewDiagnosticsError("validation", diags)
-	}
-
-	return tree, lang, prog, nil
+	tree, lang, prog, err := gsxcompile.File(path, source, ctx)
+	return tree, lang, prog, publicSyntaxError(err)
 }
