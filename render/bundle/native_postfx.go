@@ -22,6 +22,7 @@ const (
 	nativePostFXCustom
 	nativePostFXReflections
 	nativePostFXOcclusion
+	nativePostFXToneCurve // stands for the tone curve, see tone_order.go
 )
 
 type nativePostFXEffect struct {
@@ -626,6 +627,49 @@ func (r *Renderer) createNativePostFXBindGroup(layout gpu.BindGroupLayout, sourc
 	return bg, nil
 }
 
+// nativePostEffectKind returns the canonical name of a post effect that the
+// native renderer runs, or "" for an effect it has no pass for.
+// TestEveryPostEffectKindRunsOrIsReported checks it against the scene package.
+func nativePostEffectKind(kind string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "ssao":
+		return "ssao"
+	case "dof":
+		return "dof"
+	case "decals":
+		return "decals"
+	case "contactshadows":
+		return "contactshadows"
+	case "vignette":
+		return "vignette"
+	case "colorgrade", "color-grade":
+		return "colorgrade"
+	case "bloom":
+		return "bloom"
+	case "tonemapping", "tonemap", "tone-mapping":
+		return "tonemapping"
+	case "fxaa":
+		return "fxaa" // The last pass of every frame, asked for or not.
+	case "godrays":
+		return "godrays"
+	case "motionblur":
+		return "motionblur"
+	case "smaa":
+		return "smaa" // Takes the place of FXAA in the last pass.
+	case "taa":
+		return "taa"
+	case "wboit":
+		return "wboit"
+	case "ssr":
+		return "ssr"
+	case "gtao":
+		return "gtao"
+	case "custompost":
+		return "custompost"
+	}
+	return ""
+}
+
 func resolveNativePostFXEffects(b engine.RenderBundle) []nativePostFXEffect {
 	effects := make([]nativePostFXEffect, 0, len(b.PostEffects))
 	seenSSAO := false
@@ -911,6 +955,17 @@ func (r *Renderer) recordNativePostFXPasses(enc gpu.CommandEncoder, effects []na
 				bg, err = r.recordOcclusion(enc, source, sourceScratch)
 			}
 			if err != nil {
+				return nil, false, err
+			}
+		case nativePostFXToneCurve:
+			label = "bundle.postfx.toneCurve"
+			pipeline = r.tonePipeline
+			source := r.hdrView
+			if sourceScratch {
+				source = r.nativePostFX.view
+			}
+			var err error
+			if bg, err = r.recordToneGlow(enc, source, sourceScratch); err != nil {
 				return nil, false, err
 			}
 		case nativePostFXCustom:

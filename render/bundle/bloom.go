@@ -338,21 +338,16 @@ func (r *Renderer) ensureBloom(surfaceWidth, surfaceHeight int, cfg bloomConfig)
 	}
 	r.bloom = next
 	r.presentBindGrp = bg
-	r.bloomSourceKey = "hdr"
+	r.brightSourceKey, r.presentSourceKey = "hdr", "hdr"
 	return nil
 }
 
-func (r *Renderer) ensureBloomSourceBindGroups(source gpu.TextureView, sourceKey string) error {
-	if r.bloom == nil {
+// ensureBrightSource makes the bright pass read source.
+func (r *Renderer) ensureBrightSource(source gpu.TextureView, key string) error {
+	if r.brightSourceKey == key && r.bloom.brightBindGrp != nil {
 		return nil
 	}
-	if sourceKey == "" {
-		sourceKey = "hdr"
-	}
-	if r.bloomSourceKey == sourceKey && r.bloom.brightBindGrp != nil && r.presentBindGrp != nil {
-		return nil
-	}
-	brightBG, err := r.device.CreateBindGroup(gpu.BindGroupDesc{
+	group, err := r.device.CreateBindGroup(gpu.BindGroupDesc{
 		Layout: r.brightBGLayout,
 		Entries: []gpu.BindGroupEntry{
 			{Binding: 0, TextureView: source},
@@ -362,33 +357,48 @@ func (r *Renderer) ensureBloomSourceBindGroups(source gpu.TextureView, sourceKey
 		Label: "bundle.bloom.bright.bg",
 	})
 	if err != nil {
-		return fmt.Errorf("bundle.ensureBloomSourceBindGroups: %w", err)
-	}
-	presentBG, err := r.device.CreateBindGroup(gpu.BindGroupDesc{
-		Layout: r.presentBGLayout,
-		Entries: []gpu.BindGroupEntry{
-			{Binding: 0, TextureView: source},
-			{Binding: 1, Sampler: r.presentSampler},
-			{Binding: 4, Buffer: r.bloom.presentUniform, Size: 48},
-			{Binding: 5, TextureView: r.bloom.viewA},
-			{Binding: 6, Sampler: r.presentSampler},
-		},
-		Label: "bundle.present.compose.bg",
-	})
-	if err != nil {
-		brightBG.Destroy()
-		return fmt.Errorf("bundle.ensureBloomSourceBindGroups: %w", err)
+		return fmt.Errorf("bundle.ensureBrightSource: %w", err)
 	}
 	if r.bloom.brightBindGrp != nil {
 		r.bloom.brightBindGrp.Destroy()
 	}
+	r.bloom.brightBindGrp, r.brightSourceKey = group, key
+	return nil
+}
+
+// ensurePresentSource makes the present pass read source.
+func (r *Renderer) ensurePresentSource(source gpu.TextureView, key string) error {
+	if r.presentSourceKey == key && r.presentBindGrp != nil {
+		return nil
+	}
+	group, err := r.composeGroup(r.presentBGLayout, source, r.bloom.presentUniform, "bundle.present.compose.bg")
+	if err != nil {
+		return err
+	}
 	if r.presentBindGrp != nil {
 		r.presentBindGrp.Destroy()
 	}
-	r.bloom.brightBindGrp = brightBG
-	r.presentBindGrp = presentBG
-	r.bloomSourceKey = sourceKey
+	r.presentBindGrp, r.presentSourceKey = group, key
 	return nil
+}
+
+// composeGroup binds source and the bloom image for composePresentWGSL.
+func (r *Renderer) composeGroup(layout gpu.BindGroupLayout, source gpu.TextureView, uniform gpu.Buffer, label string) (gpu.BindGroup, error) {
+	group, err := r.device.CreateBindGroup(gpu.BindGroupDesc{
+		Layout: layout,
+		Entries: []gpu.BindGroupEntry{
+			{Binding: 0, TextureView: source},
+			{Binding: 1, Sampler: r.presentSampler},
+			{Binding: 4, Buffer: uniform, Size: 48},
+			{Binding: 5, TextureView: r.bloom.viewA},
+			{Binding: 6, Sampler: r.presentSampler},
+		},
+		Label: label,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("bundle.composeGroup: %w", err)
+	}
+	return group, nil
 }
 
 func resolveBloomConfig(b engine.RenderBundle) bloomConfig {
@@ -519,35 +529,43 @@ func (r *Renderer) encodesSRGB() bool {
 }
 
 // configureToneMap sets up the present pass. It copies the image when the
-// materials already wrote screen color.
-func (r *Renderer) configureToneMap(cfg toneMapConfig, done bool) {
+// materials or a pass in front of it already wrote screen color.
+func (r *Renderer) configureToneMap(cfg toneMapConfig, done, bloom bool) {
 	if r.bloom == nil || r.bloom.presentUniform == nil {
 		return
 	}
-	exposure := cfg.exposure
-	if exposure <= 0 {
-		exposure = 1
-	}
-	contrast := cfg.contrast
-	if contrast <= 0 {
-		contrast = 1
-	}
-	bloom := r.bloom.paramsCache.value
-	var encodeSRGB float32
-	if r.encodesSRGB() && !done {
-		encodeSRGB = 1
-	}
-	if done {
-		cfg.mode, exposure = "none", 1
-	}
-	next := [12]float32{bloom[0], bloom[1], bloom[2], bloom[3],
-		toneMapModeCode(cfg.mode), float32(exposure), float32(contrast), 0,
-		encodeSRGB, 1, 1, 0} // display encoding, clamp negative inputs, opaque alpha
+	next := r.composeParams(cfg, bloom, done)
 	if r.bloom.presentValid && r.bloom.presentCache == next {
 		return
 	}
 	r.bloom.presentCache, r.bloom.presentValid = next, true
 	r.device.Queue().WriteBuffer(r.bloom.presentUniform, 0, float32sToBytes(next[:]))
+}
+
+// composeParams packs the uniform block of composePresentWGSL. done leaves the
+// tone curve and the encoding out, bloom adds the bloom image.
+func (r *Renderer) composeParams(cfg toneMapConfig, bloom, done bool) [12]float32 {
+	exposure, contrast := cfg.exposure, cfg.contrast
+	if exposure <= 0 || done {
+		exposure = 1
+	}
+	if contrast <= 0 {
+		contrast = 1
+	}
+	glow := r.bloom.paramsCache.value
+	if !bloom {
+		glow[1] = 0
+	}
+	var encodeSRGB float32
+	if r.encodesSRGB() && !done {
+		encodeSRGB = 1
+	}
+	if done {
+		cfg.mode = "none"
+	}
+	return [12]float32{glow[0], glow[1], glow[2], glow[3],
+		toneMapModeCode(cfg.mode), float32(exposure), float32(contrast), 0,
+		encodeSRGB, 1, 1, 0} // display encoding, clamp negative inputs, opaque alpha
 }
 
 // recordBloomPasses runs the three bloom passes between the main HDR pass

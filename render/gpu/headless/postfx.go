@@ -142,7 +142,7 @@ func postFragmentFor(label string, bg *BindGroup, dst postTarget) postFragment {
 		return nil
 	}
 	switch label {
-	case "bundle.present", "bundle.present.compose":
+	case "bundle.present", "bundle.present.compose", "bundle.postfx.toneCurve":
 		return newComposePresentFragment(bg, dst)
 	case "bundle.postfx.ssao", "bundle.postfx.dof":
 		return newDepthPostFragment(bg, dst, label == "bundle.postfx.ssao")

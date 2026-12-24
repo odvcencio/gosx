@@ -64,6 +64,7 @@ type Renderer struct {
 	blendedLayer
 	reflectionLayer
 	occlusionLayer
+	toneLayer
 	worldLineLayer
 	wideLineLayer
 	temporalLayer
@@ -194,12 +195,12 @@ type Renderer struct {
 	surfacePickBases []uint32
 
 	// Bloom chain (bright-pass + 2 blur passes → composited into present).
-	brightPipeline gpu.RenderPipeline
-	brightBGLayout gpu.BindGroupLayout
-	blurPipeline   gpu.RenderPipeline
-	blurBGLayout   gpu.BindGroupLayout
-	bloom          *bloomResources
-	bloomSourceKey string
+	brightPipeline                    gpu.RenderPipeline
+	brightBGLayout                    gpu.BindGroupLayout
+	blurPipeline                      gpu.RenderPipeline
+	blurBGLayout                      gpu.BindGroupLayout
+	bloom                             *bloomResources
+	brightSourceKey, presentSourceKey string
 
 	// Native depth-backed post-FX run in HDR before bloom/present.
 	ssaoPipeline       gpu.RenderPipeline
@@ -809,6 +810,7 @@ func (r *Renderer) Destroy() {
 	r.blended.destroy()
 	r.destroyReflections()
 	r.destroyOcclusion()
+	r.destroyToneCurve()
 	for _, pipeline := range r.surfacePipelines {
 		if pipeline != nil {
 			pipeline.Destroy()
@@ -1059,7 +1061,12 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	}
 	r.configureBloom(bloom)
 	display := r.displayParams(b)
-	r.configureToneMap(resolveToneMapConfig(b), display[0] > 0)
+	tone := r.planTone(b)
+	nativePostFX = tone.withToneCurve(nativePostFX)
+	if err := r.prepareToneCurve(resolveToneMapConfig(b), tone); err != nil {
+		return err
+	}
+	r.configureToneMap(resolveToneMapConfig(b), !tone.light || tone.early, !tone.early || tone.bloomBehind)
 	if err := r.ensurePostFX(width, height); err != nil {
 		return err
 	}
@@ -1120,15 +1127,11 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 
 	// 3) Main pass — lit scene rendered to the HDR intermediate with depth,
 	// plus the GPU picking id buffer as a second color attachment.
-	background := parseBackground(b.Background)
-	background.R = r.authoredColor(background.R, display)
-	background.G = r.authoredColor(background.G, display)
-	background.B = r.authoredColor(background.B, display)
 	r.mainColorAttachments[0] = gpu.RenderPassColorAttachment{
 		View:       r.hdrView,
 		LoadOp:     gpu.LoadOpClear,
 		StoreOp:    gpu.StoreOpStore,
-		ClearValue: background,
+		ClearValue: r.backgroundColor(b, tone, display),
 	}
 	// pick ID = 0 means "background / not a pickable surface".
 	r.mainColorAttachments[1] = gpu.RenderPassColorAttachment{
@@ -1291,12 +1294,15 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if hdrSourceScratch {
 		hdrSourceKey = "native"
 	}
-	if err := r.ensureBloomSourceBindGroups(hdrSourceView, hdrSourceKey); err != nil {
+	if err := r.ensurePresentSource(hdrSourceView, hdrSourceKey); err != nil {
 		return err
 	}
 
 	// 4) Optional bloom chain (bright-pass + horizontal + vertical blurs).
-	if bloom.enabled {
+	if bloom.enabled && (!tone.early || tone.bloomBehind) {
+		if err := r.ensureBrightSource(hdrSourceView, hdrSourceKey); err != nil {
+			return err
+		}
 		r.recordBloomPasses(enc)
 	}
 
@@ -2568,20 +2574,15 @@ func fogParams(env engine.RenderEnvironment) [4]float32 {
 }
 
 // displayParams tells the materials to write screen color instead of light. The
-// browser runtime does this in every scene without post effects, so the
+// browser runtime does this in every scene whose effects need no light, so the
 // background, unlit colors and lines stay as authored and see-through surfaces
-// blend screen colors. A post effect or an external pass needs the light.
+// blend screen colors. See planTone. An external pass needs the light too.
 func (r *Renderer) displayParams(b engine.RenderBundle) [4]float32 {
-	if postEffectsNeedLight(b) || slices.ContainsFunc(r.externalPasses, func(p compute.ExternalComputePass) bool {
-		return p.Phase() == compute.PhaseBeforePostFX
-	}) {
+	if r.planTone(b).light {
 		return [4]float32{}
 	}
 	cfg := resolveToneMapConfig(b)
 	mode := toneMapModeCode(cfg.mode)
-	if !materialToneCurve(mode) {
-		return [4]float32{}
-	}
 	out := [4]float32{mode + 1, float32(cfg.exposure)}
 	if r.encodesSRGB() {
 		out[2] = 1
@@ -2591,12 +2592,11 @@ func (r *Renderer) displayParams(b engine.RenderBundle) [4]float32 {
 	return out
 }
 
-// postEffectsNeedLight reports whether the frame runs a post effect. Effects that
-// the native renderer skips do not count, so skipping one leaves the frame alone.
-// FXAA does not count either: it runs on the finished picture of every frame.
-func postEffectsNeedLight(b engine.RenderBundle) bool {
-	return resolveBloomConfig(b).enabled || len(resolveNativePostFXEffects(b)) > 0 ||
-		slices.ContainsFunc(b.PostEffects, isToneMapEffect)
+// planTone is planTone for this renderer, whose external passes may need light.
+func (r *Renderer) planTone(b engine.RenderBundle) tonePlan {
+	return planTone(b, slices.ContainsFunc(r.externalPasses, func(p compute.ExternalComputePass) bool {
+		return p.Phase() == compute.PhaseBeforePostFX
+	}))
 }
 
 // materialToneCurve reports whether the material shader holds a tone curve.

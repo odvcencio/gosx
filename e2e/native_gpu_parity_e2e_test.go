@@ -397,7 +397,11 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 		scene.Mesh{ID: "floor", Geometry: scene.BoxGeometry{Width: 18, Height: 0.2, Depth: 18}, Position: scene.Vector3{Y: -0.1}, Material: scene.StandardMaterial{Color: "#c0c0c0", Roughness: 0.9}},
 		mover("box", -1.4, 0.55, 0, material), mover("skinned-box", 0.2, 0.55, -1, scene.StandardMaterial{Color: "#40c0ff", Roughness: 0.4}),
 		mover("glow", 1.8, 0.55, 0.5, scene.FlatMaterial{Color: "#ff4040"}))
-	return []nativeGPUFixture{{"corners", corners}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	// The tone curve between effects that work on light and on the colors of the screen.
+	graded := settled
+	graded.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.Bloom{Threshold: 0.4, Strength: 0.8}, scene.Tonemap{Mode: scene.TonemapReinhard, Exposure: 1.5},
+		scene.ColorGrade{Exposure: 1, Contrast: 1.2, Saturation: 1.3}, scene.Vignette{Intensity: 1}}}
+	return []nativeGPUFixture{{"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {

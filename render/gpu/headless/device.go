@@ -860,12 +860,12 @@ func clearTexture(t *Texture, c gpu.Color) {
 		for i := 0; i+3 < len(t.data); i += bpp {
 			binary.LittleEndian.PutUint32(t.data[i:i+4], v)
 		}
-	case gpu.FormatRGBA16Float:
+	case gpu.FormatRGBA16Float: // a float target keeps values above one
 		half := [4]uint16{
-			float32ToHalf(float32(clamp01(c.R))),
-			float32ToHalf(float32(clamp01(c.G))),
-			float32ToHalf(float32(clamp01(c.B))),
-			float32ToHalf(float32(clamp01(c.A))),
+			float32ToHalf(float32(c.R)),
+			float32ToHalf(float32(c.G)),
+			float32ToHalf(float32(c.B)),
+			float32ToHalf(float32(c.A)),
 		}
 		for i := 0; i+7 < len(t.data); i += bpp {
 			binary.LittleEndian.PutUint16(t.data[i+0:i+2], half[0])
@@ -875,10 +875,10 @@ func clearTexture(t *Texture, c gpu.Color) {
 		}
 	case gpu.FormatRGBA32Float:
 		vals := [4]float32{
-			float32(clamp01(c.R)),
-			float32(clamp01(c.G)),
-			float32(clamp01(c.B)),
-			float32(clamp01(c.A)),
+			float32(c.R),
+			float32(c.G),
+			float32(c.B),
+			float32(c.A),
 		}
 		for i := 0; i+15 < len(t.data); i += bpp {
 			for j, v := range vals {

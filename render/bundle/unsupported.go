@@ -85,7 +85,7 @@ func appendUnsupportedDiagnostics(out []engine.RenderDiagnostic, b engine.Render
 				"the native renderer reads no worldMesh vertex stream, so this mesh draws nothing"))
 		}
 	}
-	unlitTakesToneCurve := !postEffectsNeedLight(b) && !materialToneCurve(toneMapModeCode(resolveToneMapConfig(b).mode))
+	unlitTakesToneCurve := planTone(b, false).whole
 	for i := range b.Materials {
 		out = appendUnsupportedMaterial(out, &b.Materials[i], unlitTakesToneCurve)
 	}
