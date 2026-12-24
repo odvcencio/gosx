@@ -551,53 +551,73 @@ func TestScene3DClusterHierarchySharpensAsItLoads(t *testing.T) {
 
 // partServer serves an asset, or parts of it, and counts what it sends.
 type partServer struct {
-	asset       []byte
-	mu          sync.Mutex
-	parts, sent int
-	last        time.Time
+	asset             []byte
+	mu                sync.Mutex
+	open, parts, sent int
+	last              time.Time
 }
 
 func (p *partServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	p.count(1, 0, 0)
+	defer p.count(-1, 0, 0)
 	// Slow enough for frames between a request and its answer.
 	time.Sleep(20 * time.Millisecond)
 	w.Header().Set("ETag", `"rock"`)
-	http.ServeContent(countWriter{w, p}, r, "rock.gsd", time.Time{}, bytes.NewReader(p.asset))
+	http.ServeContent(&countWriter{ResponseWriter: w, server: p, cancelled: r.Context().Done()}, r, "rock.gsd", time.Time{}, bytes.NewReader(p.asset))
+}
+
+func (p *partServer) count(open, parts, sent int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.open += open
+	p.parts += parts
+	p.sent += sent
+	p.last = time.Now()
 }
 
 type countWriter struct {
 	http.ResponseWriter
-	server *partServer
+	server    *partServer
+	cancelled <-chan struct{}
+	pause     int // bytes until the page should have cancelled
 }
 
-func (w countWriter) WriteHeader(status int) {
-	w.server.mu.Lock()
-	defer w.server.mu.Unlock()
+func (w *countWriter) WriteHeader(status int) {
 	if status == http.StatusPartialContent {
-		w.server.parts++
+		w.server.count(0, 1, 0)
+	} else {
+		w.pause = firstPageEnd(w.server.asset) + 2<<20
 	}
-	w.server.last = time.Now()
 	w.ResponseWriter.WriteHeader(status)
 }
 
-func (w countWriter) Write(b []byte) (int, error) {
-	// A connection to this machine would have the whole file on its way before
-	// the page can say that it has enough.
-	time.Sleep(time.Millisecond)
+func (w *countWriter) Write(b []byte) (int, error) {
 	n, err := w.ResponseWriter.Write(b)
-	w.server.mu.Lock()
-	defer w.server.mu.Unlock()
-	w.server.sent += n
-	w.server.last = time.Now()
+	w.server.count(0, 0, n)
+	// The buffers on the way have room for the whole file, so a page that is busy
+	// would get all of it before it can say that it has enough. A page that never
+	// says so gets the rest later.
+	if w.pause > 0 {
+		if w.pause -= n; w.pause <= 0 {
+			if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+				flusher.Flush()
+			}
+			select {
+			case <-w.cancelled:
+			case <-time.After(20 * time.Second):
+			}
+		}
+	}
 	return n, err
 }
 
-// settle waits until nothing has been sent for a while.
+// settle waits until every request has ended and none has come for a while.
 func (p *partServer) settle() (parts, sent int) {
 	for {
 		p.mu.Lock()
-		quiet, parts, sent := time.Since(p.last), p.parts, p.sent
+		quiet, parts, sent := p.open == 0 && time.Since(p.last) > 1500*time.Millisecond, p.parts, p.sent
 		p.mu.Unlock()
-		if quiet > 1500*time.Millisecond {
+		if quiet {
 			return parts, sent
 		}
 		time.Sleep(100 * time.Millisecond)
