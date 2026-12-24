@@ -72,6 +72,12 @@ jobs:
         shell: bash
         run: cd render/gpu/native && GOWORK=off CGO_ENABLED=0 go test -count=1 ./...
 
+      # Other goroutines may post work while the window closes. The race
+      # detector needs cgo, which the step above leaves off.
+      - name: Test the window package for data races
+        if: runner.os == 'Linux'
+        run: cd render/gpu/native && GOWORK=off CGO_ENABLED=1 go test -race -count=1 ./window
+
       # The pictures help to explain a failed test, so compare them either way.
       - name: Compare the native window with Chrome
         if: ${{ !cancelled() }}
