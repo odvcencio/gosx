@@ -234,6 +234,7 @@ func specs() []Spec {
 				"../runtime/scene3d/residency.ts",
 				"../runtime/scene3d/virtual-texture.ts",
 				"../runtime/scene3d/gpu-scene-wgpu.ts",
+				"../runtime/scene3d/cluster-pages-wgpu.mts",
 				"../runtime/scene3d/cluster-hierarchy-wgpu.mts",
 				"../runtime/scene3d/cluster-shadows-wgpu.mts",
 				"../runtime/scene3d/visbuffer-wgpu.ts",

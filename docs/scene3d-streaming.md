@@ -27,11 +27,11 @@ props.VisBuffer = &scene.VisBufferConfig{
 }
 ```
 
-The runtime validates and uploads the full hierarchy, up to 256 MB. The GPU walks it every frame and draws each part of the mesh with the detail it needs there. `LODErrorPixels` is how far the drawn surface may be from the original, one pixel by default. `Placements` draws a copy of the mesh for each entry, so an empty list draws nothing. When it is not set, the mesh is drawn once in world space.
+The file starts with the coarsest detail. The mesh appears as soon as that has arrived, whole but coarse, and sharpens while the rest loads. The full hierarchy stays on the GPU, up to 256 MB. The GPU walks it every frame and draws each part of the mesh with the detail it needs there. `LODErrorPixels` is how far the drawn surface may be from the original, one pixel by default. `Placements` draws a copy of the mesh for each entry, so an empty list draws nothing. When it is not set, the mesh is drawn once in world space.
 
 `meshlet.WriteDAG` writes the older GSD1 asset, which draws each copy with one level of detail and is limited to smaller scenes, because the GPU looks at every meshlet of every copy. There a `LODErrorPixels` of zero draws the finest level.
 
-Keep ordinary geometry in the scene so it can render while the asset loads and on devices that use forward rendering.
+Keep ordinary geometry in the scene for devices that use forward rendering, and to have something to show until the first part of the file arrives.
 
 ## Gaussian splat range streaming
 

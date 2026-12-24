@@ -4,13 +4,19 @@ package e2e
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"image"
 	"image/png"
 	"io"
 	"math"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"testing"
+	"time"
 
 	"m31labs.dev/gosx/assetpipe/meshlet"
 	"m31labs.dev/gosx/scene"
@@ -351,4 +357,93 @@ func TestScene3DClusterHierarchyFieldShadows(t *testing.T) {
 	if counts.ShadowTriangles == 0 || counts.ShadowTriangles*3 > total {
 		t.Errorf("%d of %d triangles drawn into the shadow map", counts.ShadowTriangles, total)
 	}
+}
+
+// The mesh must be whole from its first page on, and sharpen while the rest of
+// the file is on its way.
+func TestScene3DClusterHierarchySharpensAsItLoads(t *testing.T) {
+	root := e2eRepoRoot(t)
+	const rings = 96
+	asset := rockAsset(t, rings, meshlet.WriteHierarchy)
+	placements := scene.VisBufferPlacements{{Rotation: scene.Euler{X: 0.4, Y: 1.1, Z: -0.7}}}
+	camera := scene.PerspectiveCamera{Position: scene.Vector3{Z: 3.2}, FOV: 45, Near: 0.1, Far: 100}
+	want := shootWebGPUScene(t, root, "rock-load-meshes", rockScene(t, camera, nil, rockMeshes(rings, placements)...))
+
+	vis := &scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", Placements: &placements, LODErrorPixels: 0.01}
+	inner, err := url.Parse(renderUpgradeServerWithAssets(t, root, renderUpgradePage(t, "feature-shot", 320, 240, rockScene(t, camera, vis)), nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages, rest := httputil.NewSingleHostReverseProxy(inner), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/rock.gsd" {
+			pages.ServeHTTP(w, r)
+			return
+		}
+		first := firstPageEnd(asset)
+		_, _ = w.Write(asset[:first])
+		w.(http.Flusher).Flush()
+		select {
+		case <-rest:
+			_, _ = w.Write(asset[first:])
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	browser := renderUpgradeBrowser(t, "webgpu", 320, 240, recordWGPUErrors)
+	browser.navigate(t, server.URL+"/")
+	requirePass(t, browser, "gosx-visbuffer-deferred-pbr")
+	early, coarse := shootWebGPUPage(t, browser, "rock-load-first"), readHierarchyCounts(t, browser)
+	close(rest)
+	fine := coarse
+	for until := time.Now().Add(time.Minute); fine.HardwareTriangles < rock(rings).TriangleCount()/4 && time.Now().Before(until); {
+		time.Sleep(200 * time.Millisecond)
+		fine = readHierarchyCounts(t, browser)
+	}
+	late := shootWebGPUPage(t, browser, "rock-load-all")
+	t.Logf("%d triangles from the first page, %d in the end; %d and %d pixels differ from an ordinary mesh",
+		coarse.HardwareTriangles, fine.HardwareTriangles, differingPixels(want, early, 14), differingPixels(want, late, 14))
+	if coarse.HardwareTriangles == 0 || coarse.HardwareTriangles*4 > fine.HardwareTriangles {
+		t.Errorf("%d triangles from the first page, %d in the end", coarse.HardwareTriangles, fine.HardwareTriangles)
+	}
+	if open := holes(want, early, 3); open > 0 {
+		t.Errorf("the first page leaves %d pixels open", open)
+	}
+	if off := differingPixels(want, late, 14); off > 150 {
+		t.Errorf("%d pixels differ from an ordinary mesh in the end", off)
+	}
+}
+
+// firstPageEnd is where the second page of a GSD3 asset starts.
+func firstPageEnd(asset []byte) int {
+	word := func(at int) int { return int(binary.LittleEndian.Uint32(asset[at:])) }
+	clusters, nodes, pages := word(8), word(16), word(24)
+	table := meshlet.HierarchyHeaderBytes + clusters*(meshlet.GPUMeshletStrideBytes+16+4) + nodes*meshlet.HierarchyNodeStrideBytes
+	return table + pages*16 + word(table+8)*meshlet.GPUVertexStrideBytes + (word(table+12)*2+3)&^3
+}
+
+// holes counts the pixels where got shows the background and want shows
+// something else for reach pixels around.
+func holes(want, got image.Image, reach int) int {
+	b := want.Bounds()
+	back := want.At(b.Min.X, b.Min.Y)
+	count := 0
+	for y := b.Min.Y + reach; y < b.Max.Y-reach; y++ {
+	pixel:
+		for x := b.Min.X + reach; x < b.Max.X-reach; x++ {
+			if got.At(x, y) != back {
+				continue
+			}
+			for dy := -reach; dy <= reach; dy++ {
+				for dx := -reach; dx <= reach; dx++ {
+					if want.At(x+dx, y+dy) == back {
+						continue pixel
+					}
+				}
+			}
+			count++
+		}
+	}
+	return count
 }

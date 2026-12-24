@@ -27,7 +27,7 @@ export function loadVisBuffer(files = ["gpu-scene-wgpu.ts", "sw-raster-wgpu.mts"
       writeBuffer(buf: any, offset: number, data: any, dataOffset = 0, size?: number) {
         const unit = data.BYTES_PER_ELEMENT || 1;
         const bytes = new Uint8Array(data.buffer || data, (data.byteOffset || 0) + dataOffset * unit,
-          size === undefined ? undefined : size * unit);
+          size === undefined ? data.byteLength - dataOffset * unit : size * unit);
         calls.bufferWrites.push({ label: buf.desc.label, offset, data: bytes.slice() });
       },
       writeTexture() {},
@@ -63,13 +63,13 @@ export function loadVisBuffer(files = ["gpu-scene-wgpu.ts", "sw-raster-wgpu.mts"
   context.window = context;
   vm.createContext(context);
   for (const file of files) {
-    const source = fs.readFileSync(path.join(ROOT, "client/runtime/scene3d", file), "utf8").replace(/^import type .*$|^export /gm, "");
+    const source = fs.readFileSync(path.join(ROOT, "client/runtime/scene3d", file), "utf8").replace(/^import .*$|^export /gm, "");
     vm.runInContext(ts.transpileModule(source, {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
     }).outputText, context, { filename: file });
   }
   if (files.includes("cluster-hierarchy-wgpu.mts")) {
-    vm.runInContext("Object.assign(window.__gosx_scene3d_gpu_scene_wgpu_api, { ClusterHierarchy, hierarchyData, hierarchyLayout, hierarchyWalkWGSL });", context);
+    vm.runInContext("Object.assign(window.__gosx_scene3d_gpu_scene_wgpu_api, { ClusterHierarchy, ClusterPages, HierarchyReader, hierarchyWalkWGSL });", context);
   }
   if (files.includes("cluster-shadows-wgpu.mts")) {
     vm.runInContext("Object.assign(window.__gosx_scene3d_gpu_scene_wgpu_api, { ClusterShadows, copyBounds, lightEye });", context);

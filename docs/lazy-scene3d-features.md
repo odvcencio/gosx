@@ -254,9 +254,9 @@ func bakeMeshlets(w io.Writer, mesh meshlet.Mesh) error {
 Serve the resulting binary from the scene's origin. Set `scene.Props.VisBuffer`
 to `&scene.VisBufferConfig{Enabled: true, DAGURL: "/meshes/hall.gsd"}`. The GPU
 picks the detail of each part of the mesh, so that no surface is more than
-`LODErrorPixels` from the original, one pixel by default. Keep ordinary
-geometry available while the hierarchy loads and for devices that use forward
-rendering.
+`LODErrorPixels` from the original, one pixel by default. The mesh appears whole
+but coarse after the first 100 KB or so of geometry, and sharpens while the rest
+of the file loads. Keep ordinary geometry for devices that use forward rendering.
 
 `Placements` draws copies of the mesh. Thousands cost two draw calls, and the
 work follows what is on screen. An empty list draws nothing; without a list,

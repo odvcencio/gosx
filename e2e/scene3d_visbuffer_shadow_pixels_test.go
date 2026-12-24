@@ -104,6 +104,12 @@ func openWebGPUSceneWithAssets(t *testing.T, root, name string, props map[string
 	for _, pass := range passes {
 		requirePass(t, browser, pass)
 	}
+	return shootWebGPUPage(t, browser, name), browser
+}
+
+// shootWebGPUPage takes a picture of an open scene once it has settled.
+func shootWebGPUPage(t *testing.T, browser *browserPage, name string) image.Image {
+	t.Helper()
 	// With no pass to wait for, the scene may not have mounted yet.
 	var settled bool
 	browser.eval(t, `(async () => {
@@ -132,7 +138,7 @@ func openWebGPUSceneWithAssets(t *testing.T, root, name string, props map[string
 	if err != nil {
 		t.Fatal(err)
 	}
-	return img, browser
+	return img
 }
 
 // The visibility buffer must shade and shadow the scene like the normal

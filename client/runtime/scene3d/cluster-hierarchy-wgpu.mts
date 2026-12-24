@@ -14,6 +14,11 @@
 //
 // view.control.y says which phase it is: 0 or 1, or 2 for a shadow map, which
 // has no depth to test against and needs one phase.
+//
+// The geometry arrives in pages, which cluster-pages-wgpu.mts explains. A leaf
+// whose page is not there is closed, and its parents are drawn instead.
+import { largestBinding } from "./cluster-pages-wgpu.mts";
+import type { HierarchyData, HierarchyLimits } from "./cluster-pages-wgpu.mts";
 
 export interface HierarchyBuffer { size: number; destroy?: () => void }
 
@@ -35,32 +40,6 @@ export interface HierarchyDevice {
   createBindGroup(descriptor: { label: string; layout: unknown; entries: unknown[] }): unknown;
 }
 
-export interface HierarchyLimits {
-  maxStorageBufferBindingSize?: number;
-  maxBufferSize?: number;
-  maxStorageBuffersPerShaderStage?: number;
-}
-
-export interface HierarchyLayout {
-  vertices: number;
-  indices: number;
-  clusters: number;
-  nodes: number;
-  // Levels of the tree, the root's included.
-  depth: number;
-  indexStart: number;
-  clusterStart: number;
-  treeStart: number;
-  size: number;
-}
-
-export interface HierarchyData {
-  tree: Uint8Array;
-  clusters: number;
-  nodes: number;
-  depth: number;
-}
-
 // What the scene owns and one frame of it binds.
 export interface HierarchyScene {
   view: HierarchyBuffer;
@@ -72,13 +51,8 @@ export interface HierarchyScene {
   instanceCount: number;
 }
 
-export const HIERARCHY_MAGIC = 0x33445347; // "GSD3"
-export const HIERARCHY_HEADER_BYTES = 48;
 // Clusters a draw can name: 14 bits of the visibility buffer's word.
 export const HIERARCHY_SECTION = 0x3fff;
-const MAX_ASSET_BYTES = 256 * 1024 * 1024;
-const MAX_DEPTH = 24;
-const LEAF = 0x80000000;
 // The most entries in a work list and in the list of drawn clusters. A draw
 // record, its second phase and the software list take 44 bytes a cluster.
 const WORK_ITEMS = 262144;
@@ -86,59 +60,9 @@ const DRAW_BYTES = 44;
 
 const STORAGE = 0x80, UNIFORM = 0x40, INDIRECT = 0x100, COPY_DST = 0x08, COPY_SRC = 0x04, COMPUTE = 0x4;
 
-function largestBinding(limits?: HierarchyLimits): number {
-  return Math.min(limits?.maxStorageBufferBindingSize || 134217728, limits?.maxBufferSize || 268435456);
-}
-
 // The most clusters that one phase draws when it looks at this many.
 export function hierarchyDrawLimit(clusters: number, limits?: HierarchyLimits): number {
   return Math.max(64, Math.min(clusters, WORK_ITEMS, Math.floor(largestBinding(limits) / DRAW_BYTES / 2)));
-}
-
-export function hierarchyLayout(bytes: Uint8Array, limits?: HierarchyLimits): HierarchyLayout {
-  if (bytes.byteLength < HIERARCHY_HEADER_BYTES) throw new Error("Truncated cluster hierarchy header");
-  const d = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const word = (i: number) => d.getUint32(i * 4, true);
-  if (word(0) !== HIERARCHY_MAGIC || word(1) !== 1) throw new Error("Expected a GSD3 version 1 cluster hierarchy");
-  const vertices = word(2), indices = word(3), clusters = word(4), nodes = word(5), depth = word(6);
-  const indexStart = HIERARCHY_HEADER_BYTES + vertices * 32;
-  const clusterStart = indexStart + indices * 4;
-  const treeStart = clusterStart + clusters * 48;
-  const size = treeStart + clusters * 16 + nodes * 32;
-  const largest = Math.max(vertices * 32, indices * 4, clusters * 48, size - treeStart);
-  if (!vertices || !clusters || !nodes || !indices || indices % 3 || depth < 2 || depth > MAX_DEPTH ||
-      size > MAX_ASSET_BYTES || largest > largestBinding(limits)) {
-    throw new Error("Unsupported cluster hierarchy dimensions");
-  }
-  return { vertices, indices, clusters, nodes, depth, indexStart, clusterStart, treeStart, size };
-}
-
-// checkTree makes sure that a walk from the root visits each cluster and each
-// other node once and ends within the stated depth.
-export function checkHierarchyTree(d: DataView, layout: HierarchyLayout): void {
-  const start = layout.treeStart + layout.clusters * 16;
-  let clusters = 0, next = 1, levelEnd = 1, depth = 1;
-  for (let i = 0; i < layout.nodes; i++) {
-    if (i === levelEnd) {
-      levelEnd = next;
-      depth++;
-    }
-    const at = start + i * 32;
-    const first = d.getUint32(at + 20, true), packed = d.getUint32(at + 24, true);
-    const leaf = packed >= LEAF, count = leaf ? packed - LEAF : packed;
-    const finite = Number.isFinite(d.getFloat32(at, true) + d.getFloat32(at + 4, true) + d.getFloat32(at + 8, true) + d.getFloat32(at + 12, true));
-    if (!finite || !(d.getFloat32(at + 16, true) >= 0) || !count || (!leaf && (first !== next || count > 8)) || (leaf && first + count > layout.clusters)) {
-      throw new Error("Invalid cluster hierarchy node " + i);
-    }
-    if (leaf) clusters += count;
-    else next += count;
-  }
-  if (next !== layout.nodes || clusters !== layout.clusters || depth !== layout.depth) throw new Error("Cluster hierarchy tree mismatch");
-}
-
-export function hierarchyData(bytes: Uint8Array, layout: HierarchyLayout): HierarchyData {
-  checkHierarchyTree(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), layout);
-  return { tree: bytes.subarray(layout.treeStart), clusters: layout.clusters, nodes: layout.nodes, depth: layout.depth };
 }
 
 const BINDINGS = `
@@ -177,6 +101,7 @@ const NODES_TESTED = 8u;
 const CLUSTERS_TESTED = 9u;
 const DROPPED = 10u;
 const HIDDEN = 0x80000000u;
+const CLOSED = 0x80000000u;
 `;
 
 const WALK_KERNELS = `
@@ -295,6 +220,7 @@ fn open(instance: u32, node: u32, info: vec4u) {
 fn visit(instance: u32, node: u32, p: Placement) {
     let at = walk.nodes + node * 2u;
     let info = tree[at + 1u];
+    if (info.w >= CLOSED) { return; }
     let sphere = worldSphere(p, bitcast<vec4<f32>>(tree[at]));
     // Rounding must not end the walk above a leaf that would go on.
     let slack = select(0.9999, 1.0, info.z >= HIDDEN);
@@ -481,9 +407,11 @@ export class ClusterHierarchy {
     if (this.#data === data) return;
     this.#tree?.destroy?.();
     this.#tree = this.#device.createBuffer({ label: "gosx-hierarchy-tree", size: data.tree.byteLength, usage: STORAGE | COPY_DST });
-    this.#device.queue.writeBuffer(this.#tree, 0, data.tree);
     this.#data = data;
   }
+
+  // ClusterPages fills the tree's buffer.
+  tree(): HierarchyBuffer | null { return this.#tree; }
 
   counters(): HierarchyBuffer { return this.#counters[0]!; }
 

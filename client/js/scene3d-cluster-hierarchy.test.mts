@@ -5,48 +5,56 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadVisBuffer } from "./scene3d-visbuffer-harness.mts";
 
-const FILES = ["gpu-scene-wgpu.ts", "cluster-hierarchy-wgpu.mts", "cluster-shadows-wgpu.mts", "sw-raster-wgpu.mts", "visbuffer-wgpu.ts"];
+const FILES = ["gpu-scene-wgpu.ts", "cluster-pages-wgpu.mts", "cluster-hierarchy-wgpu.mts", "cluster-shadows-wgpu.mts", "sw-raster-wgpu.mts", "visbuffer-wgpu.ts"];
 const LEAF = 0x80000000;
 
-// hierarchyAsset packs one triangle for each cluster under a root with one
-// leaf for each entry of leaves, which says how many clusters it holds.
+const CLOSED = 0x80000000;
+
+// hierarchyAsset packs one triangle for each cluster under a root with one leaf
+// for each entry of leaves, which says how many clusters it holds. Each leaf has
+// a page of its own. The clusters of a leaf were simplified from the next leaf,
+// where the error is 1 / its number.
 function hierarchyAsset(leaves: number[]): Uint8Array {
   const clusters = leaves.reduce((sum, n) => sum + n, 0), nodes = leaves.length + 1;
-  const indexStart = 48 + 3 * 32, clusterStart = indexStart + clusters * 12;
-  const boundsStart = clusterStart + clusters * 48, nodeStart = boundsStart + clusters * 16;
-  const bytes = new Uint8Array(nodeStart + nodes * 32), d = new DataView(bytes.buffer);
-  [0x33445347, 1, 3, clusters * 3, clusters, nodes, 2, 0].forEach((word, i) => d.setUint32(i * 4, word, true));
+  const parts = layoutOf(clusters, nodes, leaves.length);
+  const geometry = (count: number) => 3 * 32 + Math.ceil(count * 3 / 2) * 4;
+  const bytes = new Uint8Array(parts.geometry + leaves.reduce((sum, n) => sum + geometry(n), 0)), d = new DataView(bytes.buffer);
+  [0x33445347, 2, clusters, clusters * 3, nodes, 2, leaves.length, 8, 3 * Math.max(...leaves)].forEach((word, i) => d.setUint32(i * 4, word, true));
   const sphere = (at: number) => d.setFloat32(at + 12, 2, true);
-  sphere(32);
-  d.setFloat32(48 + 32, 1, true);
-  d.setFloat32(48 + 64 + 4, 1, true);
-  for (let c = 0; c < clusters; c++) {
-    [0, 1, 2].forEach((v, k) => d.setUint32(indexStart + (c * 3 + k) * 4, v, true));
-    const at = clusterStart + c * 48;
+  const node = (i: number, first: number, count: number, error: number, page: number) => {
+    const at = parts.nodes + i * 32;
     sphere(at);
-    d.setUint32(at + 24, c * 3, true);
-    d.setUint32(at + 28, (3 << 16) | 1, true);
-    d.setFloat32(at + 36, 3e38, true);
-    sphere(boundsStart + c * 16);
-  }
-  const node = (i: number, first: number, count: number) => {
-    sphere(nodeStart + i * 32);
-    d.setFloat32(nodeStart + i * 32 + 16, 3e38, true);
-    d.setUint32(nodeStart + i * 32 + 20, first, true);
-    d.setUint32(nodeStart + i * 32 + 24, count, true);
+    d.setFloat32(at + 16, error, true);
+    [first, count, page].forEach((word, k) => d.setUint32(at + 20 + k * 4, word >>> 0, true));
   };
-  node(0, 1, leaves.length);
-  let first = 0;
+  node(0, 1, leaves.length, 3e38, 0);
+  let first = 0, page = parts.geometry;
   leaves.forEach((count, i) => {
-    node(i + 1, first, (LEAF | count) >>> 0);
+    const error = i ? 1 / i : 3e38;
+    node(i + 1, first, LEAF | count, error, CLOSED | i);
+    [first, count, 3, count * 3].forEach((word, k) => d.setUint32(parts.pages + i * 16 + k * 4, word, true));
+    for (let c = first; c < first + count; c++) {
+      const at = parts.clusters + c * 48;
+      sphere(at);
+      d.setUint32(at + 24, c * 3, true);
+      d.setUint32(at + 28, (3 << 16) | 1, true);
+      d.setFloat32(at + 36, error, true);
+      sphere(parts.bounds + c * 16);
+      d.setUint32(parts.sources + c * 4, i + 1 < leaves.length ? i + 2 : 0, true);
+      [0, 1, 2].forEach((v, k) => d.setUint16(page + 96 + ((c - first) * 3 + k) * 2, v, true));
+    }
+    d.setFloat32(page + 32, 1, true);
+    d.setFloat32(page + 64 + 4, 1, true);
+    page += geometry(count);
     first += count;
   });
   return bytes;
 }
 
-function nodeStart(bytes: Uint8Array): number {
-  const d = new DataView(bytes.buffer);
-  return bytes.byteLength - d.getUint32(20, true) * 32;
+// Where each part of the file starts.
+function layoutOf(clusters: number, nodes: number, pages: number) {
+  const bounds = 48 + clusters * 48, tree = bounds + clusters * 16, sources = tree + nodes * 32, table = sources + clusters * 4;
+  return { clusters: 48, bounds, nodes: tree, sources, pages: table, geometry: table + pages * 16 };
 }
 
 test("a hierarchy becomes one instance record with no meshlet list of its own", () => {
@@ -71,22 +79,126 @@ test("a cluster number that a pixel can't hold gets a record of its own", () => 
 
 test("damaged hierarchies are refused", () => {
   const { gpuScene } = loadVisBuffer(FILES);
-  const damaged = (change: (d: DataView, nodes: number) => void) => {
+  const at = layoutOf(5, 3, 2);
+  const damaged = (change: (d: DataView) => void) => {
     const bytes = hierarchyAsset([2, 3]);
-    change(new DataView(bytes.buffer), nodeStart(bytes));
+    change(new DataView(bytes.buffer));
     return () => gpuScene.decodeDAG(bytes);
   };
+  const word = (offset: number, value: number) => damaged((d) => d.setUint32(offset, value >>> 0, true));
   assert.doesNotThrow(damaged(() => {}));
-  assert.throws(damaged((d) => d.setUint32(4, 2, true)), /version 1/);
-  assert.throws(damaged((d) => d.setUint32(24, 25, true)), /dimensions/);
-  assert.throws(damaged((d) => d.setUint32(24, 3, true)), /tree mismatch/);
+  assert.throws(word(4, 1), /version 2/);
+  assert.throws(word(20, 25), /dimensions/);
+  assert.throws(word(20, 3), /tree mismatch/);
   // A node that leads back to the root would keep the GPU busy forever.
-  assert.throws(damaged((d, nodes) => { d.setUint32(nodes + 32 + 20, 0, true); d.setUint32(nodes + 32 + 24, 1, true); }), /node 1/);
-  assert.throws(damaged((d, nodes) => d.setUint32(nodes + 64 + 24, LEAF + 4, true)), /node 2/);
-  assert.throws(damaged((d, nodes) => d.setUint32(nodes + 64 + 24, LEAF + 2, true)), /tree mismatch/);
-  assert.throws(damaged((d, nodes) => d.setFloat32(nodes + 12, NaN, true)), /node 0/);
+  assert.throws(damaged((d) => { d.setUint32(at.nodes + 32 + 20, 0, true); d.setUint32(at.nodes + 32 + 24, 1, true); }), /node 1/);
+  assert.throws(word(at.nodes + 64 + 24, LEAF + 4), /node 2/);
+  assert.throws(word(at.nodes + 64 + 24, LEAF + 2), /tree mismatch/);
+  assert.throws(damaged((d) => d.setFloat32(at.nodes + 12, NaN, true)), /node 0/);
+  // Pages: one that is too big, one that skips a cluster, and wrong counts.
+  assert.throws(word(28, 2), /page 0/);
+  assert.throws(word(at.pages + 16, 3), /page 1/);
+  assert.throws(word(at.pages + 16 + 4, 2), /index range/);
+  assert.throws(word(at.pages + 16 + 12, 6), /index range/);
+  assert.throws(word(at.nodes + 64 + 28, CLOSED), /node 2 is in the wrong page/);
+  assert.throws(word(at.nodes + 28, CLOSED), /node 0 is in the wrong page/);
+  assert.throws(word(at.sources, 7), /cluster 0/i);
+  assert.throws(word(at.sources + 4 * 4, 1), /cluster 4/i);
+  assert.throws(damaged((d) => d.setUint16(at.geometry + 96, 3, true)), /vertex index/);
+  assert.throws(damaged((d) => d.setFloat32(at.geometry, Infinity, true)), /position/);
   assert.throws(() => gpuScene.decodeDAG(hierarchyAsset([2, 3]).subarray(0, 40)), /Truncated/);
-  assert.throws(() => gpuScene.decodeDAG(hierarchyAsset([2, 3]).slice(0, -4)), /length/);
+  assert.throws(() => gpuScene.decodeDAG(hierarchyAsset([2, 3]).slice(0, -4)), /Truncated/);
+  const long = new Uint8Array(hierarchyAsset([2, 3]).length + 4);
+  long.set(hierarchyAsset([2, 3]));
+  assert.throws(() => gpuScene.decodeDAG(long), /Excess/);
+});
+
+test("a page opens its leaves and hands its clusters' parents their error", async () => {
+  const { render, context, calls } = loadVisBuffer(FILES);
+  const bytes = hierarchyAsset([1, 2, 3]), at = layoutOf(6, 4, 3);
+  let more!: (value?: Uint8Array) => void;
+  Object.assign(context, { URL, AbortController, location: { href: "https://example.test/", origin: "https://example.test" },
+    fetch: async () => new Response(new ReadableStream({ start(c) { more = (value) => value ? c.enqueue(value) : c.close(); } })) });
+  const owner = {};
+  let asked = 0;
+  const frame = () => {
+    calls.bufferWrites.length = 0;
+    const vis = render({}, { dagURL: "/rock.gsd" }, { owner, onDAGReady: () => { asked++; } });
+    const writes = calls.bufferWrites.filter((w) => /pool|meshlets|tree/.test(w.label));
+    return { rendered: vis.rendered, writes, small: writes.filter((w) => w.data.length === 4).map((w) => [w.label, w.offset]) };
+  };
+  const send = async (from: number, to: number) => {
+    asked = 0;
+    more(bytes.slice(from, to));
+    for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 1));
+    return asked;
+  };
+  const error = (w: { data: Uint8Array }) => new Float32Array(w.data.buffer)[0];
+  const ends = [96 + 8, 96 + 12, 96 + 20].map((_, i, sizes) => at.geometry + sizes.slice(0, i + 1).reduce((a, b) => a + b, 0));
+  frame();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(await send(0, 7), 0, "a header in two pieces");
+  assert.equal(await send(7, at.geometry + 50), 0);
+  assert.equal(frame().rendered, false, "nothing can be drawn before the first page");
+
+  assert.equal(await send(at.geometry + 50, ends[0]!), 1);
+  const first = frame();
+  assert.equal(first.rendered, true);
+  assert.deepEqual(first.small, [["gosx-hierarchy-tree", 6 * 16 + 32 + 28]]);
+  const tree = first.writes.find((w) => w.label === "gosx-hierarchy-tree" && w.data.length > 4)!;
+  assert.equal(new DataView(tree.data.buffer).getUint32(6 * 16 + 64 + 28, true), CLOSED + 1, "the second leaf starts closed");
+  assert.ok(first.writes.indexOf(tree) < first.writes.findIndex((w) => w.data.length === 4));
+  assert.deepEqual(frame().writes, [], "a still frame sends nothing");
+
+  // Two pages in one piece, and the start of nothing more.
+  assert.equal(await send(ends[0]!, ends[2]!), 1);
+  const rest = frame();
+  assert.deepEqual(rest.small, [
+    ["gosx-hierarchy-tree", 6 * 16 + 64 + 28], ["gosx-gpusecene-meshlets", 32],
+    ["gosx-hierarchy-tree", 6 * 16 + 96 + 28], ["gosx-gpusecene-meshlets", 48 + 32], ["gosx-gpusecene-meshlets", 2 * 48 + 32],
+  ]);
+  assert.deepEqual(rest.writes.filter((w) => w.label === "gosx-gpusecene-meshlets").map(error), [1, 0.5, 0.5]);
+  // The third page's triangles use the third page's vertices.
+  const pools = rest.writes.filter((w) => /pool/.test(w.label));
+  assert.deepEqual(pools.map((w) => [w.label.slice(15), w.offset]), [["vertex-pool", 8 * 32], ["index-pool", 9 * 4], ["vertex-pool", 16 * 32], ["index-pool", 18 * 4]]);
+  assert.deepEqual(Array.from(new Uint32Array(pools[3]!.data.buffer)), [16, 17, 18, 16, 17, 18, 16, 17, 18]);
+});
+
+test("a load that breaks off keeps the detail that arrived", async () => {
+  const { render, context } = loadVisBuffer(FILES);
+  const bytes = hierarchyAsset([1, 2, 3]), at = layoutOf(6, 4, 3), warnings: string[] = [];
+  serve(context, bytes.slice(0, at.geometry + 150));
+  context.console = { warn: (...words: unknown[]) => warnings.push(words.join(" ")) };
+  const owner = {};
+  const frame = () => render({}, { dagURL: "/rock.gsd" }, { owner });
+  frame();
+  for (let i = 0; i < 100 && !warnings.length; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.match(warnings.join(), /Truncated/);
+  assert.equal(frame().rendered, true);
+});
+
+test("a big asset reaches the GPU over several frames", () => {
+  const { gpuScene, render, calls } = loadVisBuffer(FILES);
+  const input = gpuScene.decodeDAG(hierarchyAsset(Array(8).fill(1)));
+  const { hierarchy } = input, pageBytes = 65536 * 32;
+  hierarchy.roomVertices = 65536;
+  hierarchy.pages.forEach((page: any, i: number) => {
+    page.vertices = 65536;
+    hierarchy.loaded[i] = new Uint8Array(pageBytes + 8);
+  });
+  let asked = 0, frames = 0, bytes = 0;
+  do {
+    asked = 0;
+    calls.bufferWrites.length = 0;
+    render({}, {}, { uploadInput: input, onDAGReady: () => { asked++; } });
+    const sent = calls.bufferWrites.filter((w) => /pool/.test(w.label)).reduce((sum, w) => sum + w.data.length, 0);
+    assert.ok(sent < 9 * 1024 * 1024, sent + " bytes in one frame");
+    assert.equal(calls.draws.length, 2, "the pages that are there are drawn");
+    bytes += sent;
+    frames++;
+  } while (asked);
+  assert.equal(frames, 2);
+  assert.equal(bytes, 8 * (pageBytes + 3 * 4));
 });
 
 test("placements turn like scene.Euler: about X, then Y, then Z", () => {

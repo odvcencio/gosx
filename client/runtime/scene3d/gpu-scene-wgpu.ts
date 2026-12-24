@@ -975,7 +975,7 @@ interface GPUSceneHostController {
   };
 })();
 
-interface GPUSceneHierarchyInput { tree: Uint8Array; clusters: number; nodes: number; depth: number }
+interface GPUSceneHierarchyInput { tree: Uint8Array; clusters: number; nodes: number; depth: number; roomVertices: number; roomIndices: number; pages: any[] }
 
 interface GPUSceneSyncResult {
   ok: boolean;
@@ -983,7 +983,7 @@ interface GPUSceneSyncResult {
   geometryUploaded: boolean;
   instancesUploaded: boolean;
   materialsUploaded: boolean;
-  bytesUploaded: number;
+  bytesUploaded: number; morePages?: boolean; // more of the hierarchy is ready for the next frame
 }
 
 interface GPUSceneFallbackDraws {
@@ -1311,8 +1311,12 @@ function gpuSceneSyncGeometry(st: any, device: any, input: GPUSceneUploadInput):
     st.geometryCacheHits++;
     return { uploaded: false, bytes: 0 };
   }
-  st.vertexPoolBuf = gpuSceneEnsureStorageBuf(device, st.vertexPoolBuf, "gosx-gpusecene-vertex-pool", vBytes.byteLength);
-  st.indexPoolBuf = gpuSceneEnsureStorageBuf(device, st.indexPoolBuf, "gosx-gpusecene-index-pool", iBytes.byteLength, GPUBufferUsage.INDEX);
+  // The pools of a hierarchy asset are filled page by page, as it loads.
+  const paged = input.hierarchy;
+  const vertexBytes = paged ? paged.pages.length * paged.roomVertices * 32 : vBytes.byteLength;
+  const indexBytes = paged ? paged.pages.length * paged.roomIndices * 4 : iBytes.byteLength;
+  st.vertexPoolBuf = gpuSceneEnsureStorageBuf(device, st.vertexPoolBuf, "gosx-gpusecene-vertex-pool", vertexBytes);
+  st.indexPoolBuf = gpuSceneEnsureStorageBuf(device, st.indexPoolBuf, "gosx-gpusecene-index-pool", indexBytes, GPUBufferUsage.INDEX);
   st.meshletsBuf = gpuSceneEnsureStorageBuf(device, st.meshletsBuf, "gosx-gpusecene-meshlets", mBytes.byteLength);
   device.queue.writeBuffer(st.vertexPoolBuf, 0, vBytes);
   device.queue.writeBuffer(st.indexPoolBuf, 0, iBytes);
@@ -1388,8 +1392,9 @@ function gpuSceneSyncBuffers(st: any, input: GPUSceneUploadInput): GPUSceneSyncR
   const empty = { ok: false, geometryUploaded: false, instancesUploaded: false, materialsUploaded: false, bytesUploaded: 0 };
   if (st.disposed || !input) return empty;
   if (input.hierarchy && input === st.walkInput && !input.force) {
-    st.lastFrameUploadSkipped = true;
-    return { ...empty, ok: true };
+    const pages = gpuSceneSyncPages(st, input.hierarchy, false);
+    st.lastFrameUploadSkipped = !pages.bytes;
+    return { ...empty, ok: true, bytesUploaded: pages.bytes, morePages: pages.more };
   }
   // S3D-44: validate before resolving/preparing or allocating any GPU buffer.
   const invalidReason = gpuSceneValidateInstanceCounts(input.instances);
@@ -1420,12 +1425,22 @@ function gpuSceneSyncBuffers(st: any, input: GPUSceneUploadInput): GPUSceneSyncR
     st.lastTotalClusterDraws = st.totalClusterDraws;
   }
 
-  const bytesUploaded = g.bytes + im.bytes;
+  const pages = input.hierarchy ? gpuSceneSyncPages(st, input.hierarchy, g.uploaded) : { bytes: 0, more: false };
+  const bytesUploaded = g.bytes + im.bytes + pages.bytes;
   st.ssboBytesUploaded += bytesUploaded;
   st.lastFrameUploadSkipped = !g.uploaded && !im.instancesUploaded && !im.materialsUploaded;
   // Set last, so an upload that failed part way is tried again.
   st.walkInput = input.hierarchy ? input : null;
-  return { ok: true, geometryUploaded: g.uploaded, instancesUploaded: im.instancesUploaded, materialsUploaded: im.materialsUploaded, bytesUploaded };
+  return { ok: true, geometryUploaded: g.uploaded, instancesUploaded: im.instancesUploaded, materialsUploaded: im.materialsUploaded, bytesUploaded, morePages: pages.more };
+}
+
+// Sends the pages of a hierarchy asset that have arrived since the last frame.
+function gpuSceneSyncPages(st: any, hierarchy: GPUSceneHierarchyInput, restart: boolean): { bytes: number; more: boolean } {
+  // Not in one expression: tdewolff's minifier turns "new (f().C)()" into "new f().C".
+  const { ClusterPages } = gpuSceneHierarchyAPI();
+  st.pages ??= new ClusterPages();
+  return st.pages.send(gpuSceneResolveDevice(st).queue, hierarchy,
+    { vertices: st.vertexPoolBuf, indices: st.indexPoolBuf, meshlets: st.meshletsBuf, tree: st.walk.tree() }, restart);
 }
 
 // A hierarchy asset lists no meshlets for each instance. The walk finds them,
@@ -2313,17 +2328,29 @@ function gpuSceneDAGBounds(view: DataView, start: number, count: number, indices
 
 function gpuSceneDecodeDAG(src: ArrayBuffer | Uint8Array, materials: GPUSceneMaterialInput[] = [{}], limits?: any): GPUSceneUploadInput {
   const bytes = src instanceof Uint8Array ? src : new Uint8Array(src);
-  const { d, tree, vertices, indices, clusters, vertexStart, indexStart, clusterStart, clusterEnd, size } = gpuSceneAssetLayout(bytes, limits);
+  if (gpuSceneIsHierarchy(bytes)) {
+    const reader = gpuSceneHierarchyReader(materials, limits);
+    reader.push(bytes);
+    reader.end();
+    return reader.input;
+  }
+  const { d, vertices, indices, clusters, indexStart, clusterStart, size } = gpuSceneDAGLayout(bytes, limits);
   if (bytes.byteLength !== size) throw new Error("Meshlet asset length mismatch");
-  const bounds = gpuSceneDAGBounds(d, clusterStart, clusters, indices, materials.length);
-  for (let i = vertexStart; i < indexStart; i += 32) {
+  for (let i = 16; i < indexStart; i += 32) {
     if (!Number.isFinite(d.getFloat32(i, true) + d.getFloat32(i + 4, true) + d.getFloat32(i + 8, true)))
       throw new Error("Non-finite meshlet position");
   }
   for (let offset = indexStart; offset < clusterStart; offset += 4) {
     if (d.getUint32(offset, true) >= vertices) throw new Error("Invalid meshlet vertex index");
   }
-  const hierarchy = tree && gpuSceneHierarchyAPI().hierarchyData(bytes, tree);
+  return { ...gpuSceneDAGInput(bytes.subarray(clusterStart), clusters, indices, materials),
+    vertexPool: bytes.subarray(16, indexStart), indexPool: bytes.subarray(indexStart, clusterStart) };
+}
+
+// The upload for an asset's clusters. A hierarchy finds the clusters itself, so
+// its instances list none.
+function gpuSceneDAGInput(meshlets: Uint8Array, clusters: number, indices: number, materials: GPUSceneMaterialInput[], hierarchy = false): GPUSceneUploadInput {
+  const bounds = gpuSceneDAGBounds(new DataView(meshlets.buffer, meshlets.byteOffset, meshlets.byteLength), 0, clusters, indices, materials.length);
   const model = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   const instances: GPUSceneInstanceInput[] = [];
   // Local cluster IDs have 14 bits. Keep a common sphere for the entire
@@ -2332,24 +2359,25 @@ function gpuSceneDecodeDAG(src: ArrayBuffer | Uint8Array, materials: GPUSceneMat
     ...bounds, model, firstMeshlet: first, meshletCount: hierarchy ? 0 : Math.min(clusters - first, 0x3fff), materialId: 0,
     rootNode: hierarchy && first === 0 ? 1 : 0,
   });
-  return { vertexPool: bytes.subarray(vertexStart, indexStart), indexPool: bytes.subarray(indexStart, clusterStart),
-    meshlets: bytes.subarray(clusterStart, clusterEnd), meshletCount: clusters, instances, materials, hierarchy,
+  return { vertexPool: new Uint8Array(0), indexPool: new Uint8Array(0), meshlets, meshletCount: clusters, instances, materials,
     geometryHash: "gsd1-" + (++gpuSceneDAGRevision) };
 }
 
 function gpuSceneHierarchyAPI(): any {
   const api = (window as any).__gosx_scene3d_gpu_scene_wgpu_api;
-  if (!api?.ClusterHierarchy) throw new Error("Cluster hierarchies need cluster-hierarchy-wgpu.mts");
+  if (!api?.HierarchyReader) throw new Error("Cluster hierarchies need cluster-pages-wgpu.mts");
   return api;
 }
 
-function gpuSceneAssetLayout(bytes: Uint8Array, limits?: any) {
-  if (bytes.byteLength >= 4 && bytes[0] === 0x47 && bytes[1] === 0x53 && bytes[2] === 0x44 && bytes[3] === 0x33) {
-    const tree = gpuSceneHierarchyAPI().hierarchyLayout(bytes, limits);
-    return { ...tree, tree, d: new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), vertexStart: 48, clusterEnd: tree.treeStart };
-  }
-  const layout = gpuSceneDAGLayout(bytes, limits);
-  return { ...layout, tree: undefined, vertexStart: 16, clusterEnd: layout.size };
+// GSD3 starts with its name.
+function gpuSceneIsHierarchy(bytes: Uint8Array): boolean {
+  return bytes[0] === 0x47 && bytes[1] === 0x53 && bytes[2] === 0x44 && bytes[3] === 0x33;
+}
+
+function gpuSceneHierarchyReader(materials: GPUSceneMaterialInput[], limits?: any): any {
+  const { HierarchyReader } = gpuSceneHierarchyAPI();
+  return new HierarchyReader(limits, (meshlets: Uint8Array, clusters: number, indices: number) =>
+    gpuSceneDAGInput(meshlets, clusters, indices, materials, true));
 }
 
 // The column-major matrix for placement i of scene.VisBufferPlacements: seven
@@ -2382,15 +2410,17 @@ function gpuScenePlaceInstances(input: GPUSceneUploadInput, placements?: ArrayLi
 
 // Allocate the exact uncompressed payload once, as soon as the header has
 // arrived. The transfer may be compressed or have no Content-Length header.
-async function gpuSceneFetchDAG(path: string, materials: any[], limits: any, signal: AbortSignal): Promise<GPUSceneUploadInput> {
+// onPage gets a hierarchy asset each time that more of it can be drawn.
+async function gpuSceneFetchDAG(path: string, materialInputs: any[], limits: any, signal: AbortSignal, onPage?: (input: GPUSceneUploadInput) => void): Promise<GPUSceneUploadInput> {
   const url = new URL(path, window.location.href);
   if (url.origin !== window.location.origin || !/^https?:$/.test(url.protocol) || url.username || url.password)
     throw new Error("Meshlet assets require a same-origin HTTP URL");
   const response = await fetch(url, { signal, mode: "same-origin", redirect: "error" });
   if (!response.ok || !response.body) throw new Error("Meshlet request failed " + response.status);
   const reader = response.body.getReader();
+  const materials: GPUSceneMaterialInput[] = materialInputs?.length ? materialInputs.map(gpuSceneToMaterial) : [{}];
   // The longest header. No valid asset is shorter.
-  let bytes = new Uint8Array(48), pos = 0, complete = false;
+  let bytes = new Uint8Array(48), pos = 0, complete = false, paged: any = null;
   try {
     while (true) {
       const { value, done } = await reader.read();
@@ -2401,17 +2431,30 @@ async function gpuSceneFetchDAG(path: string, materials: any[], limits: any, sig
         bytes.set(value.subarray(0, at), pos);
         pos += at;
         if (pos < 48) continue;
-        const payload = new Uint8Array(gpuSceneAssetLayout(bytes, limits).size);
-        payload.set(bytes);
-        bytes = payload;
+        if (gpuSceneIsHierarchy(bytes)) {
+          paged = gpuSceneHierarchyReader(materials, limits);
+          paged.push(bytes);
+        } else {
+          const payload = new Uint8Array(gpuSceneDAGLayout(bytes, limits).size);
+          payload.set(bytes);
+          bytes = payload;
+        }
+      }
+      if (paged) {
+        if (paged.push(value.subarray(at))) onPage?.(paged.input);
+        continue;
       }
       if (pos + value.length - at > bytes.length) throw new Error("Excess meshlet data");
       bytes.set(value.subarray(at), pos);
       pos += value.length - at;
     }
     complete = true;
+    if (paged) {
+      paged.end();
+      return paged.input;
+    }
     if (pos !== bytes.length) throw new Error("Truncated meshlet asset");
-    return gpuSceneDecodeDAG(bytes, materials?.length ? materials.map(gpuSceneToMaterial) : [{}], limits);
+    return gpuSceneDecodeDAG(bytes, materials, limits);
   } finally {
     if (!complete) await reader.cancel().catch(() => {});
     reader.releaseLock();

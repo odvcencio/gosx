@@ -2209,17 +2209,20 @@ function visBufferOpenDAG(ctx: any, device: any, owner: object, url: string, api
   const asset: VisDAGAsset = { url, abort: new AbortController() };
   visDAGAssets.set(owner, asset);
   visDAGPending.add(asset);
-  api.fetchDAG(url, ctx.materials || ctx.bundle?.materials, device?.limits, asset.abort.signal).then(
-    (input: any) => { asset.input = input; },
+  // A hierarchy asset is drawn from its first page on, and sharpens with each.
+  const show = (input?: any) => {
+    asset.input = input || asset.input;
+    if (visDAGAssets.get(owner) === asset) ctx.onDAGReady?.();
+  };
+  api.fetchDAG(url, ctx.materials || ctx.bundle?.materials, device?.limits, asset.abort.signal, show).then(
+    (input: any) => { if (asset.input !== input) show(input); },
     (err: any) => {
       if (asset.abort.signal.aborted) return;
       asset.failure = String(err?.message || err);
       console.warn("Scene3D meshlet load failed", asset.failure);
+      show();
     },
-  ).finally(() => {
-    visDAGPending.delete(asset);
-    if (visDAGAssets.get(owner) === asset) ctx.onDAGReady?.();
-  });
+  ).finally(() => visDAGPending.delete(asset));
   return asset;
 }
 
@@ -2368,6 +2371,7 @@ function visBufferRenderFrame(ctx: any): Record<string, unknown> {
 
   const syncStats = ctrl.syncScene(extracted.uploadInput);
   if (syncStats?.ok === false) return visBufferFallbackResult(false, "forward-fallback", syncStats.reason || "upload-failed", extracted.fallbackDraws);
+  if (syncStats?.morePages) ctx.onDAGReady?.();
   const rendered = ctrl.render(ctx.encoder, visBufferFrameParams(ctx, ownerKey));
 
   return {

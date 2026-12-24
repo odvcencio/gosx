@@ -54,6 +54,22 @@ func triangles(d DAGResult, ids []uint32) [][3]uint32 {
 	return out
 }
 
+// looseEdge returns an edge that does not have exactly one triangle on each side.
+func looseEdge(tris [][3]uint32, point []uint32) *[2]uint32 {
+	edges := map[[2]uint32]int{}
+	for _, tri := range tris {
+		for k := range tri {
+			edges[[2]uint32{point[tri[k]], point[tri[(k+1)%3]]}]++
+		}
+	}
+	for e, n := range edges {
+		if n != 1 || edges[[2]uint32{e[1], e[0]}] != 1 {
+			return &e
+		}
+	}
+	return nil
+}
+
 // A closed surface must get as coarse as the screen needs, or distant objects
 // cost as much as near ones.
 func TestBuildDAGReachesOneCluster(t *testing.T) {
@@ -120,16 +136,8 @@ func TestSelectDAGCutAtHasNoCracks(t *testing.T) {
 	for _, eye := range [][3]float32{{0, 0, 1.05}, {1.2, 0, 0}, {0, 1.5, 0}, {2, 2, 2}, {0, 0, 40}, {0, 0, 0}} {
 		for _, budget := range []float32{0, 0.001, 0.01, 0.1} {
 			cut := SelectDAGCutAt(d, eye, budget)
-			edges := map[[2]uint32]int{}
-			for _, tri := range triangles(d, cut) {
-				for k := range tri {
-					edges[[2]uint32{point[tri[k]], point[tri[(k+1)%3]]}]++
-				}
-			}
-			for e, n := range edges {
-				if n != 1 || edges[[2]uint32{e[1], e[0]}] != 1 {
-					t.Fatalf("eye %v budget %g: edge %v is open or doubled", eye, budget, e)
-				}
+			if e := looseEdge(triangles(d, cut), point); e != nil {
+				t.Fatalf("eye %v budget %g: edge %v is open or doubled", eye, budget, *e)
 			}
 			if budget == 0 && len(cut) != full {
 				t.Fatalf("eye %v: %d of %d clusters without an error budget", eye, len(cut), full)
