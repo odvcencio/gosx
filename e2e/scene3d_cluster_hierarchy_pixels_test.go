@@ -170,6 +170,8 @@ func meshCopies(geometry scene.BufferGeometry, material scene.Material, placemen
 type hierarchyCounts struct {
 	HardwareTriangles, NodesTested, ClustersTested, ClustersDropped, ShadowTriangles int
 	Pages, Resident, Slots                                                           int
+	ShadowClustersDropped                                                            int
+	Coarser, ShadowCoarser                                                           float64
 }
 
 func readHierarchyCounts(t *testing.T, browser *browserPage) hierarchyCounts {
@@ -382,6 +384,107 @@ func TestScene3DClusterHierarchyFieldShadows(t *testing.T) {
 	}
 	if counts.ShadowTriangles == 0 || counts.ShadowTriangles*3 > total {
 		t.Errorf("%d of %d triangles drawn into the shadow map", counts.ShadowTriangles, total)
+	}
+}
+
+// smallBuffers makes the page believe in a GPU whose buffers hold 1 MB, so that
+// the lists between the steps of the walk are short.
+const smallBuffers = recordWGPUErrors + `
+	Object.defineProperty(GPUSupportedLimits.prototype, "maxStorageBufferBindingSize", { get: () => 1 << 20 });
+`
+
+// A picture that needs more than the lists of the walk hold must get coarser,
+// alike in the shadow maps, and not lose the copies that come last.
+func TestScene3DClusterHierarchyWithFullListsIsWhole(t *testing.T) {
+	root := e2eRepoRoot(t)
+	assets := map[string][]byte{"/rock.gsd": rockAsset(t, 64, meshlet.WriteHierarchy)}
+	const side = 34
+	var copies scene.VisBufferPlacements
+	for i := range side * side {
+		x, z := i%side, i/side
+		copies = append(copies, scene.VisBufferPlacement{Position: scene.Vector3{X: 2.7 * float64(x-side/2), Y: math.Sin(float64(x)*1.7) * math.Cos(float64(z)*0.9), Z: -2.7 * float64(z)},
+			Rotation: scene.Euler{Y: float64(x*7+z*13) * 0.61}, Scale: 0.7 + 0.05*float64((x*31+z*17)%10)})
+	}
+	camera := scene.PerspectiveCamera{Position: scene.Vector3{Y: 16, Z: 9}, Rotation: scene.Euler{X: -0.6}, FOV: 60, Near: 0.1, Far: 400}
+	page := renderUpgradePage(t, "feature-shot", 320, 240, rockScene(t, camera,
+		&scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", Placements: &copies, LODErrorPixels: 0.02, CastShadow: true, ReceiveShadow: true},
+		scene.DirectionalLight{ID: "shade", Color: "#ffffff", Intensity: 2, Direction: scene.Vector3{X: 1, Y: -0.6, Z: 0.2}, CastShadow: true, ShadowSize: 1024},
+		scene.Mesh{ID: "floor", Position: scene.Vector3{Y: -2, Z: -45}, ReceiveShadow: true,
+			Geometry: scene.BoxGeometry{Width: 100, Height: 0.5, Depth: 110}, Material: scene.StandardMaterial{Color: "#d8d2c4", Roughness: 0.8}}))
+	shoot := func(name, script string) (image.Image, hierarchyCounts) {
+		browser := renderUpgradeBrowser(t, "webgpu", 320, 240, script)
+		browser.navigate(t, renderUpgradeServerWithAssets(t, root, page, assets)+"/")
+		requirePass(t, browser, "gosx-visbuffer-deferred-pbr")
+		img, counts := shootWebGPUPage(t, browser, name), readHierarchyCounts(t, browser)
+		// The scene asks for frames until everything fits.
+		for until := time.Now().Add(time.Minute); counts.ClustersDropped+counts.ShadowClustersDropped > 0 && time.Now().Before(until); {
+			time.Sleep(200 * time.Millisecond)
+			counts = readHierarchyCounts(t, browser)
+		}
+		if name == "rocks-short-lists" {
+			img = shootWebGPUPage(t, browser, name)
+			counts = readHierarchyCounts(t, browser)
+		}
+		t.Logf("%s: %+v", name, counts)
+		return img, counts
+	}
+	want, room := shoot("rocks-long-lists", recordWGPUErrors)
+	if room.ClustersDropped+room.ShadowClustersDropped > 0 || room.Coarser != 1 || room.ShadowCoarser != 1 {
+		t.Fatalf("the scene does not fit into the usual lists: %+v", room)
+	}
+	got, full := shoot("rocks-short-lists", smallBuffers)
+	if full.Coarser <= 1 || full.ShadowCoarser <= 1 {
+		t.Errorf("the lists were not too short for this scene: %+v", full)
+	}
+	if full.ClustersDropped+full.ShadowClustersDropped > 0 {
+		t.Errorf("%d clusters are missing, and %d in the shadow map", full.ClustersDropped, full.ShadowClustersDropped)
+	}
+	off := differingPixels(want, got, 20)
+	t.Logf("%d pixels differ from a picture with room for everything", off)
+	if off > 320*240/100 {
+		t.Errorf("%d pixels differ from a picture with room for everything", off)
+	}
+}
+
+// Copies of one size change their level all at once in a shadow map, so that the
+// lists are too full at one error and nearly empty at the next. The picture must
+// come to rest all the same.
+func TestScene3DClusterHierarchyEqualCopiesComeToRest(t *testing.T) {
+	root := e2eRepoRoot(t)
+	const side = 78
+	var copies scene.VisBufferPlacements
+	for i := range side * side {
+		copies = append(copies, scene.VisBufferPlacement{Position: scene.Vector3{X: 3 * float64(i%side-side/2), Z: -3 * float64(i/side)}})
+	}
+	page := renderUpgradePage(t, "feature-shot", 320, 240, rockScene(t,
+		scene.PerspectiveCamera{Position: scene.Vector3{Y: 30, Z: 20}, Rotation: scene.Euler{X: -0.5}, FOV: 60, Near: 0.1, Far: 600},
+		&scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", Placements: &copies, CastShadow: true, ReceiveShadow: true},
+		scene.DirectionalLight{ID: "shade", Color: "#ffffff", Intensity: 2, Direction: scene.Vector3{X: 1, Y: -0.6, Z: 0.2}, CastShadow: true, ShadowSize: 1024}))
+	browser := renderUpgradeBrowser(t, "webgpu", 320, 240, smallBuffers)
+	browser.navigate(t, renderUpgradeServerWithAssets(t, root, page, map[string][]byte{"/rock.gsd": rockAsset(t, 64, meshlet.WriteHierarchy)})+"/")
+	requirePass(t, browser, "gosx-visbuffer-deferred-pbr")
+	shootWebGPUPage(t, browser, "rocks-equal")
+	var frames []int
+	browser.eval(t, `(async () => {
+		const drawn = () => document.getElementById("feature-shot").__gosxScene3DHandle.getFrameStats().completeFrames;
+		const all = [drawn()], until = performance.now() + 60000;
+		while (performance.now() < until && (all.length < 2 || all.at(-1) !== all.at(-2))) {
+			await new Promise((r) => setTimeout(r, 1500));
+			await window.__wgpuDevice.queue.onSubmittedWorkDone();
+			all.push(drawn());
+		}
+		return all;
+	})()`, &frames)
+	counts := readHierarchyCounts(t, browser)
+	t.Logf("frames over time %v, then %+v", frames, counts)
+	if n := len(frames); frames[n-1] != frames[n-2] {
+		t.Errorf("a still scene is drawn again and again: %v", frames)
+	}
+	if counts.ShadowCoarser <= 1 {
+		t.Errorf("the lists were not too short for this scene: %+v", counts)
+	}
+	if counts.ClustersDropped+counts.ShadowClustersDropped > 0 {
+		t.Errorf("%d clusters are missing, and %d in the shadow map", counts.ClustersDropped, counts.ShadowClustersDropped)
 	}
 }
 

@@ -264,8 +264,9 @@ occlusion and glow maps of its material. See
 devices that use forward rendering.
 
 `Placements` draws copies of the mesh. Thousands cost two draw calls, and the
-work follows what is on screen. An empty list draws nothing; without a list,
-the mesh is drawn once in world space:
+work follows what is on screen. A picture that needs more pieces than the GPU's
+lists hold gets coarser until they fit. An empty list draws nothing; without a
+list, the mesh is drawn once in world space:
 
 ```go
 var rocks scene.VisBufferPlacements

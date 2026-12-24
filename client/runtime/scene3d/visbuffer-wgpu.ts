@@ -2090,18 +2090,18 @@ function visBufferDestroySW(st: any): void {
 async function visBufferReadRasterCounts(st: any): Promise<Record<string, number> | null> {
   const device = visBufferResolveDevice(st), buffers = st.gpuScene?.buffers?.();
   if (st.disposed || !device || !buffers?.drawArgsAndVis) return null;
-  const walk = st.gpuScene.walkCounters?.(), shadow = st.gpuScene.shadowTriangles?.();
-  const staging = device.createBuffer({ label: st.labelPrefix + "raster-counts", size: 32, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  const walks: any[] = st.gpuScene.walkCounters?.() ?? [], shadow = st.gpuScene.shadowTriangles?.();
+  const staging = device.createBuffer({ label: st.labelPrefix + "raster-counts", size: 16 + 20 * walks.length, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
   const encoder = device.createCommandEncoder();
   encoder.copyBufferToBuffer(buffers.drawArgsAndVis, 48, staging, 0, 8);
   encoder.copyBufferToBuffer(buffers.drawArgsAndVis, st.gpuScene.counts().swListByteOffset, staging, 8, 4);
-  if (walk) encoder.copyBufferToBuffer(walk, 32, staging, 16, 12);
-  if (shadow) encoder.copyBufferToBuffer(shadow.buffer, shadow.offset, staging, 28, 4);
+  walks.forEach((walk, i) => encoder.copyBufferToBuffer(walk, 32, staging, 16 + 20 * i, 20));
+  if (shadow) encoder.copyBufferToBuffer(shadow.buffer, shadow.offset, staging, 12, 4);
   device.queue.submit([encoder.finish()]);
   await staging.mapAsync(GPUMapMode.READ);
   const words = new Uint32Array(staging.getMappedRange());
   const counts: Record<string, number> = { hardwareTriangles: words[0]!, softwareTriangles: words[1]!, softwareMeshlets: words[2]! };
-  if (walk) Object.assign(counts, { nodesTested: words[4]!, clustersTested: words[5]!, clustersDropped: words[6]!, shadowTriangles: words[7]! }, st.gpuScene.pageStats?.());
+  if (walks.length) Object.assign(counts, { shadowTriangles: words[3]! }, st.gpuScene.walkCounts(words.slice(4)), st.gpuScene.pageStats?.());
   staging.destroy();
   return counts;
 }

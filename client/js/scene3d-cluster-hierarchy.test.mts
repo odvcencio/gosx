@@ -301,7 +301,7 @@ test("whatever pages come and go, what is open can be drawn without holes", asyn
   }
   await frames();
   for (let round = 0; round < 60; round++) {
-    calls.notes = Array.from({ length: count }, () => random() < 0.15 ? 1 + Math.floor(random() * 1000) : 0);
+    calls.notes = Array.from({ length: count }, (_, page) => page && random() < 0.15 ? 1 + Math.floor(random() * 1000) : 0);
     await frames();
   }
   assert.ok(seen.size > 30, "only " + seen.size + " different states");
@@ -313,7 +313,7 @@ test("whatever pages come and go, what is open can be drawn without holes", asyn
   };
   for (let i = 0; i < count; i++) {
     const page = i * 7 % count;
-    calls.notes = Array.from({ length: count }, (_, k) => Number(k === page));
+    calls.notes = Array.from({ length: count }, (_, k) => Number(k && k === page));
     await frames();
     if (chain(page).size <= 8) assert.ok(open()[page], "page " + page + " did not open");
   }
@@ -507,9 +507,71 @@ test("the walk's buffers go when the scene has no hierarchy any more", () => {
   const { gpuScene, render, calls } = loadVisBuffer(FILES);
   const walk = () => calls.buffers.filter((b) => b.label.startsWith("gosx-hierarchy-") && !b.destroyed).length;
   render({}, {}, { uploadInput: gpuScene.decodeDAG(hierarchyAsset([2])) });
-  assert.equal(walk(), 7);
+  assert.equal(walk(), 6);
   render({}, {}, { uploadInput: { ...gpuScene.decodeDAG(hierarchyAsset([2])), hierarchy: undefined, geometryHash: "flat" } });
   assert.equal(walk(), 0);
+});
+
+test("a scene that may need more than the lists hold hears from the GPU", async () => {
+  const { gpuScene, render, calls } = loadVisBuffer(FILES), warnings: string[] = [];
+  const asset = (copies: number) => {
+    const input = gpuScene.placeInstances(gpuScene.decodeDAG(hierarchyAsset(Array(64).fill(64))), Array.from({ length: copies }, (_, i) => [i, 0, 0, 0, 0, 0, 1]).flat());
+    input.hierarchy.changed = () => { asked++; };
+    return input;
+  };
+  const size = (label: string) => calls.buffers.filter((b) => b.label === label && !b.destroyed)[0].size;
+  let asked = 0;
+  // Everything fits: 4,096 clusters and a little room to spare. Nothing is read back.
+  const few = asset(1);
+  for (let i = 0; i < 30; i++) { render({}, {}, { uploadInput: few }); await rest(); }
+  const reads = () => calls.buffers.filter((b) => b.label === "gosx-hierarchy-notes-read").length;
+  assert.equal(reads(), 0);
+  assert.equal(size("gosx-hierarchy-work"), 4342 * 5 * 8);
+
+  // 81,920,000 clusters: the lists have their greatest length.
+  const many = asset(20000);
+  const frames = async (n: number) => { for (let i = 0; i < n; i++) { render({}, {}, { uploadInput: many }); await rest(); } };
+  await frames(30);
+  assert.equal(size("gosx-hierarchy-work"), (262144 * 3 + 2097152 * 2) * 8);
+  assert.equal(reads(), 1);
+  asked = 0;
+  await frames(3);
+  assert.equal(asked, 0, "a picture that fits comes to rest");
+  calls.notes = [1];
+  await frames(1);
+  assert.equal(asked, 1, "a picture that will look different is drawn again");
+  const warn = console.warn;
+  console.warn = (text: string) => { warnings.push(text); };
+  try {
+    calls.notes = [2];
+    await frames(3);
+  } finally {
+    console.warn = warn;
+  }
+  assert.equal(asked, 1, "drawing again would not help");
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0]!, /parts of them are missing/);
+
+  // The camera and the shadow maps share the note, one bit for each message.
+  calls.notes = [3];
+  await frames(1);
+  assert.equal(asked, 2, "one view is lost for good, another one will look different");
+
+  // Nobody listens once everything fits again, so the detail goes back at once.
+  calls.notes = [];
+  const reset = () => calls.bufferWrites.filter((w) => w.label === "gosx-hierarchy-counters").length;
+  assert.equal(reset(), 0);
+  render({}, {}, { uploadInput: few });
+  assert.equal(reset(), 1);
+});
+
+test("the counts tell the camera and the shadow maps apart", () => {
+  const { gpuScene, device } = loadVisBuffer(FILES);
+  const walk = new gpuScene.ClusterHierarchy(device, "", ""), bits = (f: number) => new Uint32Array(new Float32Array([f]).buffer)[0]!;
+  assert.deepEqual({ ...walk.counts(new Uint32Array([10, 20, 3, 0, bits(1.5), 1, 1, 4, 0, 0, 1, 1, 5, 0, bits(2)])) },
+    { nodesTested: 10, clustersTested: 20, clustersDropped: 3, coarser: 1.5, shadowClustersDropped: 9, shadowCoarser: 2 });
+  assert.deepEqual({ ...walk.counts(new Uint32Array(5)) },
+    { nodesTested: 0, clustersTested: 0, clustersDropped: 0, coarser: 1, shadowClustersDropped: 0, shadowCoarser: 1 });
 });
 
 // shadowSlot is a light's shadow map as the renderer keeps it, with one ortho
