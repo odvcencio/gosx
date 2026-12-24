@@ -66,7 +66,7 @@ func TestUnsupportedGeometryKindsAreReported(t *testing.T) {
 		{"buffer", "carries no vertex buffer field"},
 		{"typo", `did you mean "sphere"?`},
 		{"blank", "no geometry kind"},
-		{"wires", "bundle.worldLine line-list pipeline"},
+		{"wires", "bundle.worldLine pipeline"},
 	} {
 		diagnostic, ok := byTarget[want.target]
 		if !ok {

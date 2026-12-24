@@ -40,7 +40,6 @@ var unsupportedCases = map[string]struct {
 	"label":                {"a", engine.RenderBundle{Labels: []engine.RenderLabel{{ID: "a"}}}},
 	"sprite":               {"a", engine.RenderBundle{Sprites: []engine.RenderSprite{{ID: "a"}}}},
 	"html":                 {"a", engine.RenderBundle{HTML: []engine.RenderHTML{{ID: "a"}}}},
-	"wireframe":            {"a", engine.RenderBundle{Materials: []engine.RenderMaterial{{Key: "a", Wireframe: true}}}},
 	"material-kind":        {"a", engine.RenderBundle{Materials: []engine.RenderMaterial{{Key: "a", Kind: "line-dashed"}}}},
 	"unlit-tone-mapping":   {"a", engine.RenderBundle{Environment: engine.RenderEnvironment{ToneMapping: "agx"}, Materials: []engine.RenderMaterial{{Key: "a", Unlit: true}}}},
 	"diffuse-transmission": {"a", engine.RenderBundle{Materials: []engine.RenderMaterial{{Key: "a", DiffuseTransmission: 1}}}},

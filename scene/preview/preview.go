@@ -363,6 +363,10 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 		}
 		material := textures.material(materialFromObject(object))
 		materialIndex := ensureMaterial(&frame, materialIndexes, material)
+		if drawsAsWire(object) {
+			appendWire(&frame, object, materialIndex)
+			continue
+		}
 		frame.InstancedMeshes = append(frame.InstancedMeshes, engine.RenderInstancedMesh{
 			ID: object.ID, Kind: object.Kind, Size: object.Size,
 			Width: object.Width, Height: object.Height, Depth: object.Depth,

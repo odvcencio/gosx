@@ -229,9 +229,6 @@ var nativeGaps = map[string][]columnCase{
 	},
 	"temporal anti-aliasing": {{gap: addPost(scene.TAAIR{}), report: "post_effect_unsupported"}},
 	"terrain":                {{gap: func(ir *scene.SceneIR) { ir.Environment.Terrain = &scene.TerrainIR{} }, report: "terrain"}},
-	"wireframe materials": {
-		{gap: func(ir *scene.SceneIR) { on := true; ir.Objects[0].Wireframe = &on }, report: "wireframe"},
-	},
 }
 
 func same(a, b *Result) bool { return bytes.Equal(a.Image.Pix, b.Image.Pix) }

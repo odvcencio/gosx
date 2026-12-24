@@ -73,7 +73,6 @@ var NativeGaps = map[string]string{
 	"sprites, labels and HTML surfaces":  "the renderer draws no images or text over the scene",
 	"temporal anti-aliasing":             "FXAA always runs instead",
 	"terrain":                            "no terrain mesh is built",
-	"wireframe materials":                "materials are filled",
 }
 
 func nativeGapNames() []string {

@@ -119,10 +119,6 @@ func appendUnsupportedDiagnostics(out []engine.RenderDiagnostic, b engine.Render
 }
 
 func appendUnsupportedMaterial(out []engine.RenderDiagnostic, m *engine.RenderMaterial, unlitTakesToneCurve bool) []engine.RenderDiagnostic {
-	if m.Wireframe {
-		out = append(out, nativeUnsupported("scene.native.unsupported_wireframe", m.Key,
-			"the native renderer has no wireframe pipeline and fills this material's triangles"))
-	}
 	switch strings.ToLower(strings.TrimSpace(m.Kind)) {
 	case "", "standard", "flat", "ghost", "glass", "glow", "matte", "custom":
 	default:

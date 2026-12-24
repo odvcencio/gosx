@@ -9,6 +9,7 @@
   - Fog (`fogColor`, `fogDensity`) fades meshes as in the browser. Particles stay clear of it, and `scene.native.unsupported_particle-fog` says so.
   - `InstancedMesh.Colors` tints each instance. Alpha fades an instance of a blended material and counts toward `AlphaCutoff`.
   - Unlit materials and the `flat`, `ghost`, `glass`, `glow` and `matte` kinds draw as in the browser, and an unlit color comes out as authored. See-through materials blend after the opaque ones, the farthest mesh first, and show their back faces. Additive ones add light.
+  - `Wireframe: true` draws the outline of a mesh with the same lines and line colors as the browser. An `InstancedMesh` stays filled, also as in the browser. The renderer now applies the opacity, blend mode and kind of a material to the world lines of an object, and the CPU device draws those lines.
 
 ### Fixed
 

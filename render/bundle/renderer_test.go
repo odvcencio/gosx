@@ -641,7 +641,7 @@ func TestFrameDrawsNativeWorldObjectMeshes(t *testing.T) {
 	if !stringSliceContains(mainPass.pipelineLabels, "bundle.lit") {
 		t.Fatalf("main pass pipelines %v did not include lit object pipeline", mainPass.pipelineLabels)
 	}
-	if !stringSliceContains(mainPass.pipelineLabels, "bundle.worldLine") {
+	if !stringSliceContains(mainPass.pipelineLabels, "bundle.worldLine.opaque") {
 		t.Fatalf("main pass pipelines %v did not include world-line pipeline for non-mesh object", mainPass.pipelineLabels)
 	}
 	if !stringSliceContains(mainPass.vbufLabels, "bundle.object.positions:0:mesh-object:0:0:3") {

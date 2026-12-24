@@ -28,10 +28,6 @@ import (
 // The tables objectMaterialFields and instanceMaterialFields list the material
 // fields that the native renderer does not draw.
 //
-// wireframe: it has no lane in materialFingerprint, so it never reaches the
-// material uniform at all. It needs a line-topology pipeline and an edge walk in
-// render/bundle.
-//
 // Note on metalnessMap and emissiveMap: both are MODULATING maps. They scale a
 // factor, so they change nothing when that factor is zero. They are sampled, and
 // therefore not ignored — but an author who sees no change should check the

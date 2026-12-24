@@ -56,6 +56,7 @@ type Renderer struct {
 	// Pipelines created once and reused across frames.
 	unlitPipeline gpu.RenderPipeline
 	blendedLayer
+	worldLineLayer
 	unlitBGLayout            gpu.BindGroupLayout
 	litPipeline              gpu.RenderPipeline
 	litBGLayout              gpu.BindGroupLayout
@@ -763,6 +764,7 @@ func (r *Renderer) Destroy() {
 		}
 	}
 	r.surfaceBindGrps = nil
+	r.destroyWorldLineLayer()
 	if r.worldLineBindGrp != nil {
 		r.worldLineBindGrp.Destroy()
 		r.worldLineBindGrp = nil
@@ -1076,7 +1078,11 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		mainPass.End()
 		return err
 	}
-	if err := r.drawWorldLines(mainPass, b); err != nil {
+	if err := r.uploadWorldLines(b); err != nil {
+		mainPass.End()
+		return err
+	}
+	if err := r.drawWorldLines(mainPass, surfacePassOpaque); err != nil {
 		mainPass.End()
 		return err
 	}
@@ -1086,6 +1092,10 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 			return err
 		}
 		if err := r.drawSurfaces(mainPass, b, mode); err != nil {
+			mainPass.End()
+			return err
+		}
+		if err := r.drawWorldLines(mainPass, mode); err != nil {
 			mainPass.End()
 			return err
 		}

@@ -1444,10 +1444,17 @@ func skinVertex(palette *Buffer, paletteOffset, paletteCount int, pos, normal [3
 }
 
 func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVertex, firstInstance int, indices []byte, indexStride int) {
-	if r.pipeline == nil || vertexCount < 3 || instanceCount <= 0 {
+	if r.pipeline == nil || instanceCount <= 0 {
 		return
 	}
 	label := r.pipeline.desc.Label
+	if strings.HasPrefix(label, "bundle.worldLine") {
+		r.rasterizeLines(vertexCount, firstVertex)
+		return
+	}
+	if vertexCount < 3 {
+		return
+	}
 	if label == "bundle.particles.render" {
 		r.rasterizeParticles(instanceCount, firstInstance)
 		return

@@ -61,7 +61,7 @@ const (
 		"Metalness MetalnessMap ORMMap NormalMap HeightMap ParallaxScale AlphaCutoff Clearcoat Sheen Transmission " +
 		"Iridescence Anisotropy IOR SpecularIntensity SpecularIntensityMap SpecularColor SpecularColorMap RenderPass " +
 		"MaterialKind BlendMode "
-	surfaceIgnored = " Wireframe EmissiveColor NormalScale DoubleSided DepthWrite " +
+	surfaceIgnored = " EmissiveColor NormalScale DoubleSided DepthWrite " +
 		"SpecularFragmentGLSL SpecularFragmentWGSL ClearcoatRoughness ClearcoatRoughnessMap ClearcoatNormalMap " +
 		"ClearcoatNormalScale SheenColor SheenRoughness SheenColorMap SheenRoughnessMap TransmissionMap Dispersion " +
 		"Subsurface Thickness ThicknessMap AttenuationDistance AttenuationColor SpecularAA IridescenceIOR " +
@@ -75,14 +75,16 @@ const (
 // objectMaterialFields and instanceMaterialFields feed the note about material
 // fields. The remaining object fields go in a note of their own.
 var objectMaterialFields = fieldTable{
-	drawn:     surfaceDrawn,
+	drawn:     surfaceDrawn + "Wireframe",
 	ignored:   surfaceIgnored + "RimColor RimPower RimStrength",
 	elsewhere: surfaceElsewhere + "CustomVertexRef CustomFragmentRef CustomVertexWGSLRef CustomFragmentWGSLRef SpecularFragmentGLSLRef SpecularFragmentWGSLRef",
 	inert:     "ShaderSource ShaderSourceFiles",
 }
 
+// The browser runtime fills an instanced mesh whatever Wireframe says, so the
+// field is inert there.
 var instanceMaterialFields = fieldTable{
-	drawn: surfaceDrawn, ignored: surfaceIgnored, elsewhere: surfaceElsewhere, inert: "ShaderSource ShaderSourceFiles",
+	drawn: surfaceDrawn, ignored: surfaceIgnored, elsewhere: surfaceElsewhere, inert: "Wireframe ShaderSource ShaderSourceFiles",
 }
 
 var objectFields = fieldTable{
