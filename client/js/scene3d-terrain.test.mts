@@ -335,6 +335,24 @@ test("both renderers sway instanced batches from the shared wind without breakin
   assert.match(bind, /uploads\.pbr\(ip\.program, ip\.uniforms, mat, mesh\.materialIndex\);\s*\}\s*sceneWebGLWindUpload\(gl, ip, mesh\.wind\);/);
 });
 
+test("a terrain that only moves keeps its model", () => {
+  const { t } = runtime();
+  const res: any = {}, ir = fixture.terrain, away = { ...ir, minX: ir.minX + 512, minZ: ir.minZ - 512, baseY: ir.baseY + 64 };
+  const model = t.sceneTerrainModelFor(res, ir), built = t.sceneTerrainModelFor({}, away);
+  const { x, z } = { x: ir.minX + ir.sizeX * 0.3, z: ir.minZ + ir.sizeZ * 0.6 };
+  const height = t.sceneTerrainHeight(model, x, z);
+  model.shadowID = 7;
+  assert.equal(t.sceneTerrainModelFor(res, away), model, "nothing is decoded or uploaded again");
+  assert.ok(Math.abs(t.sceneTerrainHeight(model, x + 512, z - 512) - height - 64) < 1e-9);
+  assert.notEqual(model.shadowID, 7, "a cached shadow map is of the old place");
+  const select = (m: any) => {
+    const out = new Float32Array(4096 * 4), ranges = t.sceneTerrainRanges(m, 720, 50, 1, new Float64Array(12));
+    const count = t.sceneTerrainSelect(m, { x: x + 512, y: height + 70, z: z - 512 }, null, ranges, out);
+    return [count, ...out.slice(0, count * 4)];
+  };
+  assert.deepEqual(select(model), select(built), "the same patches as a terrain built there");
+});
+
 test("a live change to the look makes a new model and keeps the heights", () => {
   const { t } = runtime();
   const res = {};

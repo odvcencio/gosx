@@ -583,6 +583,15 @@ test("selection culls blocks outside the view and grades the rest by height on s
   assert.ok(close.fans[1] > 0, "the budget demotes the rest to the low mesh");
 });
 
+test("a crowd that only moves is drawn where it is now", () => {
+  const { c } = runtime();
+  const ir = { ...bowl().ir }, packed = c.sceneCrowdPack(ir), gpu: any = {};
+  const seen = (x: number) => c.sceneCrowdSelect(gpu, packed, Object.assign(ir, { x }), { ...lookAt([x, 40, 110], [x, 0, 0], Math.PI / 3, 16 / 9), height: 1080 }).fans.join();
+  const home = seen(0);
+  assert.equal(seen(512), home, "the view from the same seat shows the same fans");
+  assert.equal(gpu.model[12], 512);
+});
+
 test("uniform block layout", () => {
   const { c } = runtime();
   const ir = bowl().ir, bake = c.sceneCrowdBake(1.75);

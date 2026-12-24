@@ -2,6 +2,9 @@
 // and trample.
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+import { stripTypeScriptTypes } from "node:module";
 import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const issues: any[] = [];
@@ -69,6 +72,22 @@ test("grass on terrain waits for the heights, then uploads them", () => {
   assert.equal(h.draws(), 1);
   assert.deepEqual([...h.writes.find((w) => w.label === "procedural-foliage-terrain-heights")!.data], [0, 0.5, 0.5, 1]);
   assert.deepEqual(h.problems, []);
+});
+
+test("grass follows terrain that a floating origin moves, in the same frame and without a new upload", () => {
+  // The terrain sources are one script in the browser.
+  const read = (name: string) => fs.readFileSync(new URL("../runtime/scene3d/" + name, import.meta.url), "utf8");
+  vm.runInThisContext("(() => {" + ["terrain.ts", "terrain-wgsl.ts", "terrain-glsl.ts"].map((name) => stripTypeScriptTypes(read(name))).join("\n") + "})()");
+  const terrain = globals.window.__gosx_scene3d_terrain_api;
+  const ground = (minX: number, minZ: number, baseY: number) => ({ id: "ground", columns: 2, rows: 2, sizeX: 10, sizeZ: 10, heightScale: 2, minX, minZ, baseY });
+  const h = harness();
+  h.owner.terrainResources = { model: terrain.build(ground(-5, -5, 1), new Uint16Array([0, 1, 2, 3])) };
+  const environment = { foliage: { enabled: true, bladeCount: 64 }, terrain: ground(-5, -5, 1) };
+  const place = () => { h.frame(environment); const data = h.writes.filter((w) => /uniform/.test(w.label)).at(-1)!.data; return [data[52], data[53], data[56]]; };
+  assert.deepEqual(place(), [-5, -5, 1]);
+  environment.terrain = ground(-1029, 507, -3);
+  assert.deepEqual(place(), [-1029, 507, -3]);
+  assert.equal(h.writes.filter((w) => w.label === "procedural-foliage-terrain-heights").length, 1);
 });
 
 test("named nodes press the grass as they move", () => {

@@ -48,6 +48,8 @@
   - `RuntimeHandler` serves the file from the output of `gosx build`, so it fits the runtime and needs no compiler on the server. A program moved out of that folder asks TinyGo, then Go.
 - **Levels of detail (`client/runtime/scene3d`):**
   - Points, particles, lights, labels, sprites and instanced meshes in a `scene.LODGroup` pick their level by the camera's distance to the group. Before, the distance was measured from the origin of the world, so a group elsewhere showed the wrong level or none.
+- **Floating origin (`client/runtime/scene3d`):**
+  - With `Environment.FloatingOrigin`, terrain, the grass on it, crowds, area lights and reflection probes move with the origin like the rest of the scene. Before, they stayed behind and vanished far from the origin.
 
 ### Changed
 

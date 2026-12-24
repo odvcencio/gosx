@@ -706,14 +706,16 @@ export function createFoliageController(device: object, config: Partial<FoliageC
     },
     setTerrain(next: FoliageTerrain | null): void {
       assertLive();
-      if (next === terrain) return;
+      // A floating origin moves the terrain in place, so its place is read again every time.
+      const sameHeights = next?.heights === terrain?.heights;
       terrain = next;
       if (!next) { uniformData.fill(0, 52, 60); return; }
+      uniformData.set([next.minX, next.minZ, next.sizeX, next.sizeZ, next.baseY, next.scale, next.columns, next.rows], 52);
+      if (sameHeights) return;
       terrainBuffer.destroy?.();
       terrainBuffer = gpu.createBuffer({ label: `${label}-terrain-heights`, size: Math.max(16, next.heights.byteLength), usage: BUFFER_STORAGE | BUFFER_COPY_DST });
       gpu.queue.writeBuffer(terrainBuffer, 0, next.heights);
       computeBindGroup = null;
-      uniformData.set([next.minX, next.minZ, next.sizeX, next.sizeZ, next.baseY, next.scale, next.columns, next.rows], 52);
     },
     recordSim(encoder: object, frameParams: FoliageFrameParams = {}): void {
       assertLive();

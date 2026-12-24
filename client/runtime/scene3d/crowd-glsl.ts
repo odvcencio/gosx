@@ -295,7 +295,7 @@ function sceneCrowdGLCrowd(res: any, gl: any, ir: any, store: any): any {
     if (gpu) sceneCrowdGLDisposeCrowd(gl, gpu);
     const packed = sceneCrowdPack(ir);
     if (packed.error) throw new Error(packed.error);
-    gpu = { ir, packed, shade: Number(ir.shadeVariation) > 0, model: sceneCrowdModel(ir), version: -1, uniforms: new Float32Array(SCENE_CROWD_UNIFORM_VEC4S * 4) };
+    gpu = { ir, packed, shade: Number(ir.shadeVariation) > 0, version: -1, uniforms: new Float32Array(SCENE_CROWD_UNIFORM_VEC4S * 4) };
     gpu.instances = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, gpu.instances);
     gl.bufferData(gl.ARRAY_BUFFER, packed.records, gl.STATIC_DRAW);

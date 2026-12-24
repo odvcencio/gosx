@@ -120,17 +120,49 @@
     entry.view.transforms = entry.view._cachedTransforms = held;
   }
 
+  // A place moved by d: {x, y, z} or an array.
+  const moved = (p: Item, d: Vec): Item => p.length ? Array.from(p as ArrayLike<number>, (v, i) => v + d[i]) : Object.assign({}, p, { x: (p.x || 0) + d[0], y: (p.y || 0) + d[1], z: (p.z || 0) + d[2] });
+
+  // The view of a feature, with fields moved by the caller. It stays the same
+  // object, because the renderers rebuild their buffers for a new one.
+  function placed(host: Host, feature: Item, fields: Item): Item {
+    let entry = host.views.get(feature);
+    if (!entry) host.views.set(feature, entry = { view: {}, seen: {} });
+    return Object.assign(mirror(entry, feature), fields);
+  }
+
+  function shiftTerrain(host: Host, ground: Item, d: Vec): Item {
+    const lift = (at: any) => (Number.isFinite(at) ? at + d[1] : at);
+    return placed(host, ground, {
+      minX: ground.minX + d[0], minZ: ground.minZ + d[2],
+      baseY: lift(ground.baseY), minHeight: lift(ground.minHeight), maxHeight: lift(ground.maxHeight),
+      layers: d[1] && Array.isArray(ground.layers)
+        ? ground.layers.map((layer: Item) => Object.assign({}, layer, { minHeight: lift(layer.minHeight), maxHeight: lift(layer.maxHeight) }))
+        : ground.layers,
+    });
+  }
+
+  function shiftProbe(probe: Item, d: Vec): Item {
+    const box = (bounds: any) => (bounds?.min && bounds.max ? { min: moved(bounds.min, d), max: moved(bounds.max, d) } : bounds);
+    return Object.assign({}, probe, { position: moved(probe.position || {}, d), influence: box(probe.influence) },
+      probe.projection ? { projection: box(probe.projection) } : null);
+  }
+
   // Environment features that sit somewhere in the world.
-  function shiftEnvironment(environment: Item, d: Vec): Item {
+  function shiftEnvironment(host: Host, environment: Item, d: Vec): Item {
     let out = environment;
+    const put = (key: string, feature: any) => { (out === environment ? out = Object.assign({}, environment) : out)[key] = feature; };
+    if (environment.terrain) put("terrain", shiftTerrain(host, environment.terrain, d));
+    if (Array.isArray(environment.crowds)) put("crowds", environment.crowds.map((crowd) => crowd && placed(host, crowd, moved(crowd, d))));
+    if (Array.isArray(environment.areaLights)) {
+      put("areaLights", environment.areaLights.map((light) => light && Object.assign({}, light, { position: moved(light.position || [0, 2, 0], d) }))); // the renderers' default
+    }
+    if (Array.isArray(environment.probes)) put("probes", environment.probes.map((probe) => probe && shiftProbe(probe, d)));
     for (const key of Object.keys(environment)) {
       const feature = environment[key];
       const center = feature && typeof feature === "object" ? feature.center : null;
       if (!center || typeof center !== "object") continue;
-      if (out === environment) out = Object.assign({}, environment);
-      out[key] = Object.assign({}, feature, { center: Array.isArray(center)
-        ? center.map((v: number, i: number) => v + d[i])
-        : { x: (center.x || 0) + d[0], y: (center.y || 0) + d[1], z: (center.z || 0) + d[2] } });
+      put(key, Object.assign({}, feature, { center: moved(center, d) }));
     }
     return out;
   }
@@ -331,8 +363,10 @@
     const state64 = host.origin.update([world.x, world.y, world.z]);
     const origin: Vec = state64.origin;
     state._modelStatusMount?.setAttribute("data-gosx-scene3d-floating-origin", origin.join(" "));
-    if (!origin[0] && !origin[1] && !origin[2]) return unmoved;
     const d: Vec = [-origin[0], -origin[1], -origin[2]];
+    const placedEnvironment = shiftEnvironment(host, environment, d);
+    // At the world's own origin too, or a crowd would start anew when the origin moves on.
+    if (!origin[0] && !origin[1] && !origin[2]) return Object.assign(unmoved, { environment: placedEnvironment });
     const objects = new Set((lists.objects || []).map((record) => record?.id));
     const isParent = (id: string) => Boolean(hierarchy?.has(id)) || objects.has(id);
     for (const name of Object.keys(lists)) {
@@ -340,7 +374,7 @@
     }
     const local = Object.assign({}, world, { x: world.x + d[0], y: world.y + d[1], z: world.z + d[2] });
     return {
-      camera: local, environment: shiftEnvironment(environment, d), lists, hierarchy: shiftGroups(host, hierarchy, d),
+      camera: local, environment: placedEnvironment, lists, hierarchy: shiftGroups(host, hierarchy, d),
       origin: { x: origin[0], y: origin[1], z: origin[2] }, sourceCamera: world,
     };
   }
