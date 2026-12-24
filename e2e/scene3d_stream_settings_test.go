@@ -277,6 +277,23 @@ func lampAt(at scene.Vector3, inGroup bool, config func(*scene.Environment)) sce
 	return p
 }
 
+// carried is a tilted box that carries a smaller one on its side. With moves, a
+// clip shifts and turns the large box.
+func carried(at scene.Vector3, moves bool, config func(*scene.Environment)) scene.Props {
+	parent := solid("parent", "#e04040", 1, scene.Vector3{X: at.X - 1, Y: at.Y - 0.5, Z: at.Z})
+	parent.Rotation = scene.Euler{X: 0.4, Z: 0.3}
+	parent.Children = []scene.Node{solid("child", "#40c040", 0.6, scene.Vector3{X: 1.4})}
+	nodes := []scene.Node{parent, solid("still", "#4060e0", 0.5, scene.Vector3{X: at.X + 1.8, Y: at.Y - 1.6, Z: at.Z})}
+	if moves {
+		nodes = append(nodes, scene.AnimationClip{Name: "carry", Duration: 100, Channels: []scene.AnimationChannel{
+			hold(0, "translation", 0.8, 0.4, 0), hold(0, "rotation", 0, 0, math.Sin(0.4), math.Cos(0.4)),
+		}})
+	}
+	p := streamScene(config, nodes...)
+	p.Camera = scene.PerspectiveCamera{Position: scene.Vector3{X: at.X, Y: at.Y, Z: at.Z + 6}, FOV: 50, Near: 0.1, Far: 50}
+	return p
+}
+
 // trail is a mark and a ribbon that falls from left to right, seen from 6 units.
 func trail(at scene.Vector3, config func(*scene.Environment)) scene.Props {
 	ribbon := scene.Ribbon{ID: "trail", HeadWidth: 0.5, TailWidth: 0.1, TailAlpha: 0.6, Color: "#40c0ff"}
@@ -342,6 +359,8 @@ func TestScene3DStreamSettings(t *testing.T) {
 			return p
 		}(), check: looksLike(20)},
 		{name: "origin-grouped-light", without: lampAt(scene.Vector3{}, false, nil), with: lampAt(far, true, rebased), check: looksLike(20)},
+		{name: "carried-child-moves", without: carried(scene.Vector3{}, false, nil), with: carried(scene.Vector3{}, true, nil), check: changesPixels(1500, 48)},
+		{name: "origin-carried-child", without: carried(scene.Vector3{}, true, nil), with: carried(far, true, rebased), check: looksLike(20)},
 		{name: "origin-ribbon", without: trail(scene.Vector3{}, nil), with: trail(mid, rebased), check: looksLike(40)},
 		{name: "origin-instances-and-points", without: placedInstances(scene.Vector3{}, nil), with: placedInstances(far, rebased), check: looksLike(20)},
 		{name: "lod-compression-near", without: truth, with: instances(&scene.Compression{BitWidth: 8, LOD: true, LODThreshold: 100}), check: looksLike(60)},

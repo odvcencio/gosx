@@ -616,17 +616,22 @@
   function sceneNormalizeLifecycle(item, fallback) {
     const current = sceneIsPlainObject(fallback) ? fallback : {};
     const source = sceneIsPlainObject(item) ? item : {};
-    const hasInState = sceneHasOwn(source, "inState");
-    const hasOutState = sceneHasOwn(source, "outState");
-    const hasLive = sceneHasOwn(source, "live");
+    // A record the browser sends back through a command, as a particle burst
+    // does, carries the stored names.
+    const read = key => sceneHasOwn(source, key) ? source[key] : source["_" + key];
+    const inState = read("inState"), outState = read("outState");
     const result = {
-      _transition: normalizeSceneTransition(source.transition, current._transition),
-      _inState: sceneCloneData(hasInState ? source.inState : current._inState),
-      _outState: sceneCloneData(hasOutState ? source.outState : current._outState),
-      _live: sceneNormalizeLive(hasLive ? source.live : undefined, current._live),
+      _transition: normalizeSceneTransition(read("transition"), current._transition),
+      _inState: sceneCloneData(inState === undefined ? current._inState : inState),
+      _outState: sceneCloneData(outState === undefined ? current._outState : outState),
+      _live: sceneNormalizeLive(read("live"), current._live),
     };
     if (typeof source.parentNode === "string" || typeof current.parentNode === "string") {
       result["parentNode"] = sceneFallbackString(source,current,"parentNode").trim();
+    }
+    // The level-of-detail band (scene.LODGroup), selected per frame.
+    if (source.lodGroup || current.lodGroup) {
+      for (const key of ["lodGroup", "lodLevel", "lodMinDistance", "lodMaxDistance", "lodCenter"]) result[key] = source[key] ?? current[key];
     }
     return result;
   }
@@ -1385,6 +1390,7 @@
       occlude: sceneBoolFallback(item, current, "occlude", false),
       whiteSpace: normalizeSceneLabelWhiteSpace(item.whiteSpace || current.whiteSpace),
       textAlign: normalizeSceneLabelAlign(item.textAlign || current.textAlign),
+      opacity: clamp01(sceneFallbackNumber(item, current, "opacity", 1)),
       ...lifecycle,
     };
   }
@@ -2046,7 +2052,7 @@
     // identity and pose vary here. Do not share these across command batches:
     // material/lifecycle changes must still participate in hydration.
     const raw = { src: batch.src };
-    for (const key of ["material", "materialKind", "color", "texture", "opacity", "emissive", "emissiveColor", "normalScale", "occlusionStrength", "blendMode", "roughness", "metalness", "ior", "specularIntensity", "specularColor", "unlit", "normalMap", "roughnessMap", "metalnessMap", "occlusionMap", "emissiveMap", "specularIntensityMap", "specularColorMap", "diffuseTransmission", "diffuseTransmissionColor", "diffuseTransmissionMap", "diffuseTransmissionColorMap", "ormMap", "heightMap", "parallaxScale", "neuralBRDF", "textureDescriptors", "customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "specularFragmentGLSL", "specularFragmentWGSL", "customUniforms", "shaderBackend", "shaderLayout", "shaderSource", "shaderSourceFiles", "pickable", "visible", "static", "castShadow"]) {
+    for (const key of ["material", "materialKind", "color", "texture", "opacity", "emissive", "emissiveColor", "normalScale", "occlusionStrength", "blendMode", "roughness", "metalness", "ior", "specularIntensity", "specularColor", "unlit", "normalMap", "roughnessMap", "metalnessMap", "occlusionMap", "emissiveMap", "specularIntensityMap", "specularColorMap", "diffuseTransmission", "diffuseTransmissionColor", "diffuseTransmissionMap", "diffuseTransmissionColorMap", "ormMap", "heightMap", "parallaxScale", "neuralBRDF", "textureDescriptors", "customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "specularFragmentGLSL", "specularFragmentWGSL", "customUniforms", "shaderBackend", "shaderLayout", "shaderSource", "shaderSourceFiles", "pickable", "visible", "static", "castShadow", "lodGroup", "lodLevel", "lodMinDistance", "lodMaxDistance"]) {
       if (batch[key] !== undefined && batch[key] !== null && batch[key] !== "") raw[key] = batch[key];
     }
     // Preserve an explicit null, which disables masking, as well as a numeric
@@ -3564,6 +3570,7 @@
   }
 
   function createSceneState(props, capability) {
+    props = window.__gosx_scene3d_motion_api?.canonical(props) || props;
     // Decompress any TurboQuant-compressed vertex data before the render loop.
     // Progressive mode: decompress preview now, schedule the full-resolution
     // upgrade after the first frame.
@@ -4288,7 +4295,8 @@
     if (keyName === "particleCount") return to;
     if (typeof from === "number" && typeof to === "number" && Number.isFinite(from) && Number.isFinite(to)) {
       const value = from + (to - from) * t;
-      return Number.isInteger(from) && Number.isInteger(to) ? Math.round(value) : value;
+      // Only counts are whole numbers: a fade from 1 to 0 passes through 0.5.
+      return /count$|segments$|lines$|order$/i.test(keyName) ? Math.round(value) : value;
     }
     if (sceneTransitionColorLike(keyName, from, to)) {
       return sceneLerpColorString(from, to, t);
@@ -4476,6 +4484,9 @@
       case "points":
       case "sprite":
       case "html":
+      case "label":
+      case "instanced":
+      case "model":
         return { opacity: 0 };
       case "light":
         return { intensity: 0 };
@@ -4508,6 +4519,8 @@
     if ((!startPatch || !Object.keys(startPatch).length) && timing.duration <= 0) {
       return false;
     }
+    // A record without an opacity is opaque, and can only fade from a number.
+    if (startPatch && "opacity" in startPatch && !Number.isFinite(entry.opacity)) entry.opacity = 1;
     const fullTarget = sceneCloneData(entry);
     const fullStartState = sceneNormalizeEntryByKind(kind, startPatch || {}, fullTarget);
     const target = sceneCloneTransitionData(kind, fullTarget);
@@ -4537,6 +4550,7 @@
 
   function scenePrimeInitialTransitions(state, reducedMotion, nowMs) {
     let started = false;
+    if (!reducedMotion) window.__gosx_scene3d_motion_api?.prime(state);
     if (state && sceneIsPlainObject(state.environment)) {
       started = sceneStartEntryTransition(state, "environment", state.environment, reducedMotion, nowMs) || started;
     }
@@ -4568,7 +4582,16 @@
     const next = [];
     for (let i = 0; i < active.length; i += 1) {
       const transition = active[i];
-      const elapsed = Math.max(0, nowMs - sceneNumber(transition.startTime, 0));
+      // A model's transition waits for its meshes to load.
+      if (transition.waiting?.()) {
+        next.push(transition);
+        continue;
+      }
+      // A start of 0 is not yet on the clock. It begins at the second frame,
+      // so that loading and the first draw do not use up the animation.
+      if (transition.startTime === 0 && transition.armed) transition.startTime = nowMs;
+      transition.armed = true;
+      const elapsed = transition.startTime === 0 ? 0 : Math.max(0, nowMs - sceneNumber(transition.startTime, 0));
       const rawT = sceneClamp(elapsed / Math.max(1, sceneNumber(transition.duration, 1)), 0, 1);
       const eased = sceneTransitionEase(transition.easing, rawT);
       const patch = sceneTransitionPatchAt(transition.delta, eased);
@@ -4580,6 +4603,7 @@
       } else {
         next.push(transition);
       }
+      if (transition.step) transition.step(rawT >= 1);
     }
     state._transitions = next;
     return true;
@@ -4738,8 +4762,50 @@
   const SCENE_CMD_PATCH_UNIFORMS = 19;
   const SCENE_CMD_PATCH_SPLAT = 20;
 
+  function sceneLoadMotion() {
+    return ensureSceneGatedFeatureLoaded("motion", "gosxScene3dMotionUrl", "/gosx/bootstrap-feature-scene3d-motion.js", true).catch(function() {});
+  }
+
+  // Meshes and group transforms take timeline and engine bindings without the
+  // motion chunk. It is loaded for a binding on any other record the scene has.
+  function sceneLoadMotionFor(state, id, properties) {
+    if (window.__gosx_scene3d_motion_api || state.objects?.has?.(id)) return null;
+    const named = list => Array.from(list?.values?.() || []).some(record => record?.id === id);
+    const needed = ["models", "labels", "sprites", "html", "lights", "points", "instancedMeshes", "computeParticles"]
+      .some(field => named(state[field])) || properties.includes("opacity") && named(state.groups);
+    return needed ? sceneLoadMotion() : null;
+  }
+
+  // sceneCommandsAnimate is true when a command needs the motion chunk: it
+  // brings a transition, a state to move from or to, or clips, or it patches
+  // uniforms of records that are not the ones drawn.
+  function sceneCommandsAnimate(commands) {
+    const lifecycle = record => Boolean(record && (record.transition || record.inState || record.outState));
+    return commands.some(command => {
+      const data = command?.data;
+      return command?.kind === SCENE_CMD_SET_ANIMATIONS || lifecycle(data)
+        || command?.kind === SCENE_CMD_PATCH_UNIFORMS && (data?.patches || []).some(patch => ["model", "instancedGLB", "material", "object"].includes(patch?.target)) || lifecycle(data?.props) || lifecycle(data?.environment)
+        || Object.values(data || {}).some(value => Array.isArray(value) && value.some(lifecycle));
+    });
+  }
+
+  // applySceneCommands lets the motion chunk compare the scene before and after
+  // a batch, which is where entry and exit transitions start. Batches wait in
+  // order while that chunk loads.
   function applySceneCommands(state, commands) {
     if (!state || !Array.isArray(commands) || commands.length === 0) return;
+    const run = () => {
+      const settle = window.__gosx_scene3d_motion_api?.watch(state, commands);
+      const result = sceneRunCommands(state, commands);
+      return settle ? (result ? result.then(settle) : settle() || null) : result;
+    };
+    if (!state._motionWait && (window.__gosx_scene3d_motion_api || !sceneCommandsAnimate(commands)
+        || typeof ensureSceneGatedFeatureLoaded !== "function")) return run();
+    const waiting = state._motionWait = (state._motionWait || sceneLoadMotion()).then(run).then(function() { if (state._motionWait === waiting) state._motionWait = null; });
+    return waiting;
+  }
+
+  function sceneRunCommands(state, commands) {
     const pending = [];
     for (let index = 0; index < commands.length; index++) {
       const command = commands[index];
@@ -4748,7 +4814,7 @@
         pending.push(result);
         // A newly loaded parent must exist before later commands target it.
         if (command.kind === SCENE_CMD_SET_GROUPS && state._hierarchyPending) {
-          return Promise.all(pending).then(() => applySceneCommands(state, commands.slice(index + 1)));
+          return Promise.all(pending).then(() => sceneRunCommands(state, commands.slice(index + 1)));
         }
       }
     }
@@ -4870,13 +4936,11 @@
   function applySceneEnvironmentCommand(state, data) {
     if (!state) return;
     const payload = sceneIsPlainObject(data) ? data : {};
-    let rawEnvironment = sceneIsPlainObject(payload.environment) ? payload.environment : payload;
-    if (payload.shape === "sceneIR") {
-      // Go drops a setting that is off. It has no wboit field, so that one is kept.
-      rawEnvironment = Object.assign({}, rawEnvironment);
-      for (const k of LAZY_ENV_KEYS) if (k !== "wboit" && !(k in rawEnvironment)) rawEnvironment[k] = null;
-    }
-    state.environment = normalizeSceneEnvironment(rawEnvironment, state.environment);
+    const rawEnvironment = sceneIsPlainObject(payload.environment) ? payload.environment : payload;
+    // A shaped payload is the whole environment: Go drops a setting that is
+    // off, so a missing one takes its default. Go has no wboit field.
+    state.environment = normalizeSceneEnvironment(rawEnvironment,
+      payload.shape ? { wboit: state.environment?.wboit } : state.environment);
     const added = { environment: state.environment };
     if (typeof sceneDetectLazyChunks === "function" && sceneDetectLazyChunks(added).length) return sceneLoadLazyChunks(added);
   }
@@ -4955,7 +5019,8 @@
         fallback = currentByID.get(id) || null;
       }
       if (!fallback && !explicitID) fallback = atIndex || null;
-      return normalizeSceneInstancedMeshEntry(entry, index, fallback);
+      // A scene diff sends whole batches, so what one leaves out is off again.
+      return normalizeSceneInstancedMeshEntry(entry, index, payload.replace ? null : fallback);
     });
   }
 
@@ -5388,6 +5453,7 @@
       } else {
         matched = 0;
       }
+      matched += window.__gosx_scene3d_motion_api?.patchUniforms(state, patch, uniforms, matched) || 0;
       if (matched > 0) state.uniformPatches += matched; else state.uniformPatchMisses += 1;
     }
   }
@@ -5928,9 +5994,12 @@
         }
       }
       const distance = sceneLODDistance(candidates[0], camera);
-      const active = sceneLODLevelActive(candidates, distance) || candidates[0];
-      const activeLevel = Math.max(0, Math.floor(sceneNumber(active && active.lodLevel, 0)));
-      const activeEntries = levels.get(activeLevel);
+      // Outside every band the group shows nothing here: that level holds only
+      // other node kinds. Nearer than the first level still shows it.
+      const first = candidates[0];
+      const active = sceneLODLevelActive(candidates, distance)
+        || (!sceneNumber(first.lodLevel, 0) && distance < sceneNumber(first.lodMinDistance, 0) ? first : null);
+      const activeEntries = active && levels.get(Math.max(0, Math.floor(sceneNumber(active.lodLevel, 0))));
       if (activeEntries && activeEntries.length) {
         selected.push.apply(selected, activeEntries);
       }
@@ -6178,6 +6247,14 @@
       lights = sceneGroupRecords(lights, hierarchy, "light");
     }
     sceneBeginWorldBakedGeometryCacheBundle();
+    // Level-of-detail bands of records that are not meshes (terrain.ts).
+    const bands = window.__gosx_scene3d_terrain_api?.bands;
+    let banded = false;
+    if (bands) {
+      const eye = sceneRenderCamera(camera);
+      banded = [labels, sprites, html, lights].some(list => list?.some(record => record.lodGroup));
+      [labels, sprites, html, lights, points, computeParticles] = [labels, sprites, html, lights, points, computeParticles].map(list => bands(list, eye));
+    }
     const resolvedEnvironment = sceneResolveLightingEnvironment(environment, Array.isArray(lights) && lights.length > 0);
     const renderCamera = sceneRenderCamera(camera);
     const bundle = {
@@ -6344,7 +6421,7 @@
         bundle.meshObjects.length === drawObjects.length && !hierarchy && selectedObjects === objects &&
         !showDebugGrid && !labels?.length && !sprites?.length && !html?.length &&
         !points?.length && !instancedMeshes?.length && !computeParticles?.length &&
-        !waterSystems?.length && !splats?.length && !bundle.computeGraphs.length &&
+        !waterSystems?.length && !splats?.length && !bundle.computeGraphs.length && !banded &&
         !bundle.objects.length && !bundle.lines.length && !bundle.surfaces.length &&
         !hierarchyState?.animations?.length && !hierarchyState?._gosxMotionRuntimeBindings?.size &&
         bundle.meshObjects.every((row) => sceneStaticMeshRow(row)) && !objects.some(sceneObjectAnimated)) {
@@ -8654,6 +8731,7 @@
       occlude: Boolean(label.occlude),
       whiteSpace: normalizeSceneLabelWhiteSpace(label.whiteSpace),
       textAlign: normalizeSceneLabelAlign(label.textAlign),
+      opacity: label.opacity,
     });
   }
 

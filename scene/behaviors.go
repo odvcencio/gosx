@@ -18,8 +18,10 @@ type FloatOptions struct {
 // SpinOptions configures a continuously looping rotation animation.
 type SpinOptions struct {
 	Rotation Euler // authored starting rotation
-	Speed    Euler // angular velocity in radians per second; defaults to one Y turn per 4 seconds
-	Period   float64
+	Speed    Euler // angular velocity in radians per second; defaults to one Y turn per Period
+	// Period is the length of the loop in seconds. It defaults to one turn of
+	// the fastest Speed axis, or 4 when Speed is zero.
+	Period float64
 }
 
 // OrbitOptions configures circular motion around Center in the XZ plane.
@@ -96,7 +98,7 @@ func FloatBehavior(id string, child any, opts FloatOptions) (Group, AnimationCli
 	amplitude := creativeFiniteAbsOr(opts.Amplitude, .15)
 	period := creativePositiveOr(opts.Period, 3)
 	phase := creativeFiniteOr(opts.Phase, 0)
-	group := Group{ID: id, Position: opts.Position, Children: behaviorChildren(child)}
+	group := Group{ID: id, Position: opts.Position, Children: behaviorChildren(child), animated: true}
 	const samples = 8
 	channel := AnimationChannel{TargetNode: 0, Property: "translation", Interpolation: "LINEAR"}
 	for i := 0; i <= samples; i++ {
@@ -111,17 +113,22 @@ func FloatBehavior(id string, child any, opts FloatOptions) (Group, AnimationCli
 // Spin creates a group and a looping rotation clip, sampling intermediate
 // orientations so a complete turn does not collapse to identical endpoints.
 func Spin(id string, child any, opts SpinOptions) (Group, AnimationClip) {
-	period := creativePositiveOr(opts.Period, 4)
 	speed := opts.Speed
+	fastest := math.Max(math.Abs(speed.X), math.Max(math.Abs(speed.Y), math.Abs(speed.Z)))
+	period := creativePositiveOr(opts.Period, creativePositiveOr(2*math.Pi/fastest, 4))
 	if speed == (Euler{}) {
 		speed.Y = 2 * math.Pi / period
 	}
-	group := Group{ID: id, Rotation: opts.Rotation, Children: behaviorChildren(child)}
-	const samples = 8
+	group := Group{ID: id, Rotation: opts.Rotation, Children: behaviorChildren(child), animated: true}
+	// Keys at most an eighth of a turn apart keep the interpolation on the
+	// intended way round.
+	turns := math.Max(fastest, math.Abs(speed.Y)) * period / (2 * math.Pi)
+	samples := int(math.Min(512, math.Max(8, math.Ceil(8*turns-1e-9))))
 	channel := AnimationChannel{TargetNode: 0, Property: "rotation", Interpolation: "LINEAR"}
 	for i := 0; i <= samples; i++ {
-		t := period * float64(i) / samples
-		q := eulerQuaternion(Euler{X: opts.Rotation.X + float64(speed.X*t), Y: opts.Rotation.Y + float64(speed.Y*t), Z: opts.Rotation.Z + float64(speed.Z*t)})
+		t := period * float64(i) / float64(samples)
+		// The clip turns the group on top of its authored rotation.
+		q := eulerQuaternion(Euler{X: float64(speed.X * t), Y: float64(speed.Y * t), Z: float64(speed.Z * t)})
 		channel.Times = append(channel.Times, t)
 		channel.Values = append(channel.Values, q[0], q[1], q[2], q[3])
 	}
@@ -134,7 +141,7 @@ func OrbitAround(id string, child any, opts OrbitOptions) (Group, AnimationClip)
 	period := creativePositiveOr(opts.Period, 6)
 	radius := creativeFiniteAbsOr(opts.Radius, 1)
 	phase := creativeFiniteOr(opts.Phase, 0)
-	group := Group{ID: id, Position: opts.Center, Children: behaviorChildren(child)}
+	group := Group{ID: id, Position: opts.Center, Children: behaviorChildren(child), animated: true}
 	const samples = 16
 	channel := AnimationChannel{TargetNode: 0, Property: "translation", Interpolation: "LINEAR"}
 	for i := 0; i <= samples; i++ {

@@ -88,7 +88,7 @@ func (s *AnimationSampler) SampleInto(dst []Command, at float64, final bool) []C
 			case "translation":
 				pose.X, pose.Y, pose.Z = track.offset[0]+v[0], track.offset[1]+v[1], track.offset[2]+v[2]
 			case "rotation":
-				pose.RotationX, pose.RotationY, pose.RotationZ = track.offset[0]+v[0], track.offset[1]+v[1], track.offset[2]+v[2]
+				pose.RotationX, pose.RotationY, pose.RotationZ = poseRotation(track.offset, v)
 			case "scale":
 				pose.ScaleX, pose.ScaleY, pose.ScaleZ = v[0], v[1], v[2]
 			}

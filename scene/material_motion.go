@@ -113,7 +113,7 @@ func materialMotionTracks(anims []MaterialUniformAnim, ref string) []motion.Trac
 			}
 		}
 
-		out = append(out, motion.Track{
+		track := motion.Track{
 			Target: motion.Target{
 				Kind: motion.TargetMaterial,
 				Ref:  ref,
@@ -121,12 +121,41 @@ func materialMotionTracks(anims []MaterialUniformAnim, ref string) []motion.Trac
 			Prop:   uniform,
 			Keys:   keys,
 			Interp: interpFromString(a.Interp),
-		})
+			Loop:   a.Loop,
+		}
+		setTrackDuration(&track, a.Duration)
+		out = append(out, track)
 	}
 	if len(out) == 0 {
 		return nil
 	}
 	return out
+}
+
+// setTrackDuration makes the last key's time the length of one pass: it holds
+// the last value up to duration, or cuts the keys that lie past it.
+func setTrackDuration(track *motion.Track, duration float64) {
+	keys := track.Keys
+	if duration <= 0 || duration == keys[len(keys)-1].T {
+		return
+	}
+	n := len(keys)
+	for n > 0 && keys[n-1].T >= duration {
+		n--
+	}
+	end := keys[min(n, len(keys)-1)]
+	if n > 0 && n < len(keys) {
+		from := keys[n-1]
+		alpha := (duration - from.T) / (end.T - from.T)
+		if track.Interp == motion.InterpStep {
+			alpha = 0
+		}
+		for c := range end.Value.F {
+			end.Value.F[c] = from.Value.F[c] + float64(alpha*(end.Value.F[c]-from.Value.F[c]))
+		}
+	}
+	end.T = duration
+	track.Keys = append(keys[:n], end)
 }
 
 // materialSpringTrack lowers a MaterialUniformAnim with a Spring spec into a
@@ -233,7 +262,7 @@ func (ir SceneIR) MaterialMotionTimeline() *motion.Timeline {
 	}
 	return &motion.Timeline{
 		Children: children,
-		Loop:     -1, // infinite; runtime player honours per-anim Loop hints
+		Loop:     -1, // the timeline runs for ever; each track says whether it repeats
 		Autoplay: true,
 	}
 }

@@ -110,7 +110,7 @@
       await applySceneCommands(sceneState, initialRuntimeCommands);
       if (!scene3DFactoryCurrent()) { retireSceneModelTextureVariantScopes(sceneState); return {}; }
     }
-    if (sceneUsesInput(props, sceneState)) await sceneLoadMountParts(props, sceneState); // focusable nodes
+    await sceneLoadMountParts(props, sceneState); // parts the state asks for: focusable nodes, motion
     if (!scene3DFactoryCurrent()) { retireSceneModelTextureVariantScopes(sceneState); return {}; }
 
     const sceneMountOwner = { m: mount };
@@ -246,7 +246,7 @@
       if (runtimeScene) {
         return { wants: true, reason: "runtime-program" };
       }
-      if (sceneState.animations?.some((clip: any) => clip.channels.some((channel: any) => channel.property === "translation" && (clip.duration > 0 || clockSeconds < channel.times.at(-1))))) {
+      if (sceneState.animations?.some((clip: any) => clip.channels.some((channel: any) => ["translation", "rotation", "scale"].includes(channel.property) && (clip.duration > 0 || clockSeconds < channel.times.at(-1))))) {
         return { wants: true, reason: "translation" };
       }
       const materialProgram = sceneMotionProgram("materialMotionProgram");
@@ -3066,13 +3066,10 @@
         if (c + width > count) break;
         i = c + width;
         if (meshId == null || uniformName == null) continue;
+        const value = width === 1 ? f[c] : Array.prototype.slice.call(f, c, c + width);
+        if (window.__gosx_scene3d_motion_api?.material(sceneState, String(meshId), uniformName, value)) continue;
         const uniforms = sceneResolveMaterialUniforms(sceneState, meshId);
-        if (!uniforms) continue;
-        if (width === 1) {
-          uniforms[uniformName] = f[c];
-        } else {
-          uniforms[uniformName] = Array.prototype.slice.call(f, c, c + width);
-        }
+        if (uniforms) uniforms[uniformName] = value;
       }
     }
     function publishReady() {
@@ -3271,6 +3268,7 @@
       applyWasmMaterialMotionFrame(timeSeconds);
       if (sceneAdvanceTransitions(sceneState, now)) sceneLoadEnvironmentChunks();
       applySceneFrameLOD(props, sceneState, sceneControlHandle, timeSeconds);
+      const pose = sceneMotionPose(sceneState, timeSeconds);
       if (perfEnabled) performance.mark("scene3d-bundle-start");
       const activeCamera = frameDriver.camera() || sceneViewportCamera(sceneCurrentControlCamera(sceneControlHandle.controller, sceneState.camera, sceneState._scrollCamera), sceneState.camera, viewport), bundleSerial = frameOwner.serial; const audioMixer = window.__gosx && window.__gosx.audioMixer; if (audioMixer && audioMixer.updateCamera) audioMixer.updateCamera(activeCamera); const expensivePassCadence = sceneAdaptiveExpensivePassCadence(adaptiveQuality);
       if (sceneFrameOwnerCanReuse(frameOwner, latestBundle, renderer, viewport, activeCamera, () => sceneState._scrollCamera || sceneState._gosxMotionController?.active || sceneControlHandle?.advance || sceneOwnAnimationState().wants)) {
@@ -3294,16 +3292,16 @@
         viewport.cssHeight,
         sceneState.background,
         activeCamera,
-        sceneFilterObjectsByQualityGroups(sceneMotionObjects.call(null, sceneStateObjectsWithMaterials(sceneState), sceneState, timeSeconds), sceneQualityLadderAdmittedGroups(adaptiveQuality)),
-        sceneStateLabels(sceneState),
-        sceneStateSprites(sceneState),
-        sceneStateHTML(sceneState),
-        sceneStateLights(sceneState),
+        sceneFilterObjectsByQualityGroups(sceneMotionObjects.call(null, sceneStateObjectsWithMaterials(sceneState), sceneState, timeSeconds, pose), sceneQualityLadderAdmittedGroups(adaptiveQuality)),
+        pose("label", sceneStateLabels(sceneState)),
+        pose("sprite", sceneStateSprites(sceneState)),
+        pose("html", sceneStateHTML(sceneState)),
+        pose("light", sceneStateLights(sceneState)),
         sceneState.environment,
         timeSeconds,
-        budgetedPoints,
-        sceneStateInstancedMeshesWithMaterials(sceneState),
-        qualityScaledComputeParticles,
+        pose("points", budgetedPoints),
+        pose("instanced", sceneStateInstancedMeshesWithMaterials(sceneState)),
+        pose("compute", qualityScaledComputeParticles),
         sceneState.waterSystems,
         inspectorOverlay ? inspectorOverlay.effects(sceneState.postEffects) : sceneState.postEffects,
         sceneState.postFXMaxPixels,

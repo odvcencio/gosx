@@ -42,6 +42,15 @@ async function sceneLoadRendererFeatures(props: any): Promise<void> {
   ]);
 }
 
+// sceneUsesMotion is true for a scene that animates after its first frame.
+function sceneUsesMotion(props: any, state: any): boolean {
+  const scene = props.scene || props;
+  const moves = (record: any) => Object.values(record?._transition || {}).some((phase: any) => phase?.duration > 0);
+  return Boolean(state.animations?.length || scene.materialMotionProgram) || moves(state.environment) ||
+    ["objects", "models", "labels", "sprites", "html", "lights", "points", "instancedMeshes", "computeParticles"]
+      .some((field) => Array.from(state[field]?.values?.() || []).some(moves));
+}
+
 function sceneUsesOffscreenHost(props: any): boolean {
   return props.offscreenWorker === true || props.scene?.offscreenWorker === true;
 }
@@ -56,6 +65,10 @@ async function sceneLoadMountParts(props: any, sceneState?: any): Promise<void> 
   };
   if (sceneUsesOffscreenHost(props)) await load("offscreen-host", "gosxScene3dOffscreenHostUrl");
   if (sceneUsesOverlays(props)) await load("overlays", "gosxScene3dOverlaysUrl");
+  // Canonical IR (nodes other than splats) becomes records before the state does.
+  if (sceneState ? sceneUsesMotion(props, sceneState) : (props.scene || props).nodes?.some((node: any) => !node.splat)) {
+    await load("motion", "gosxScene3dMotionUrl");
+  }
   const input = sceneUsesInput(props, sceneState);
   // Canvas interactions share their pointer helpers with the controls.
   if (input || sceneUsesControls(props)) await load("controls", "gosxScene3dControlsUrl");

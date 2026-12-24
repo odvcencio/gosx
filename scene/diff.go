@@ -513,12 +513,16 @@ func SetParticlesCommand(points []PointsIR, compute []ComputeParticlesIR, water 
 	}
 }
 
-// SetInstancedMeshesCommand replaces the instanced primitive batches.
+// SetInstancedMeshesCommand replaces the instanced primitive batches. A
+// setting that a batch leaves out goes back to its default.
 func SetInstancedMeshesCommand(meshes []InstancedMeshIR) Command {
 	return Command{
 		Kind: CommandSetInstancedMeshes,
 		Data: map[string]any{
 			"instancedMeshes": instancedMeshReplacements(meshes),
+			// Without this the runtime keeps a batch's old value for every
+			// setting that is false, 0 or empty and so left off the wire.
+			"replace": true,
 		},
 	}
 }

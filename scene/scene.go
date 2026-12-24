@@ -546,7 +546,10 @@ type Node interface {
 	sceneNode()
 }
 
-// Group applies a transform to descendant nodes.
+// Group applies a transform to descendant nodes. A group that an AnimationClip
+// targets keeps its transform as a boundary that the clip moves. Compile accepts
+// such a target only for a group with Spin or one that FloatBehavior, Spin or
+// OrbitAround made.
 type Group struct {
 	ID       string
 	Position Vector3
@@ -559,6 +562,8 @@ type Group struct {
 	// It rotates descendants around this group's local origin.
 	Spin     Euler
 	Children []Node
+	// animated marks the groups the behavior helpers make for their clips.
+	animated bool
 }
 
 // Mesh lowers into one legacy scene object.
@@ -571,7 +576,8 @@ type Mesh struct {
 	// Scale is a leaf (non-hierarchical) scale applied to this mesh's own
 	// geometry. The zero value means unit scale so existing scenes are
 	// unaffected. Mesh scale does not propagate to Mesh.Children; Group.Scale
-	// is the hierarchical scale contract.
+	// is the hierarchical scale contract. The children of a mesh with an ID,
+	// or of one that moves by itself, move and turn with it.
 	Scale       Vector3
 	Pickable    *bool
 	Interactive bool
@@ -665,16 +671,16 @@ type Mesh struct {
 // len(Times)*Arity (the per-key components laid out contiguously). Arity selects
 // the component width: 1 (scalar, e.g. roughness/metalness), 3 (vec3, e.g. an
 // RGB color), or 4 (vec4/color, e.g. RGBA emissive). Interp is "LINEAR" (default)
-// or "STEP". Loop/Duration are advisory hints for the runtime player; the lowered
-// Track itself is keyframe-driven.
+// or "STEP". The uniform is a custom uniform of the node's own shader, or, for a
+// built-in material, one of color, emissive, roughness, metalness and opacity.
 type MaterialUniformAnim struct {
 	Uniform  string    // material uniform name (e.g. "emissive", "roughness")
 	Arity    int       // component width per key: 1, 3, or 4
 	Times    []float64 // keyframe times (seconds)
 	Values   []float64 // flat keyframe values, len == len(Times)*Arity
 	Interp   string    // "LINEAR" (default) or "STEP"
-	Loop     bool      // advisory: whether the runtime should loop this animation
-	Duration float64   // advisory: total clip duration (seconds)
+	Loop     bool      // start again after one pass; false holds the last value
+	Duration float64   // length of one pass in seconds; 0 ends at the last of Times
 
 	// Spring and Oscillator are optional procedural generators that REPLACE the
 	// keyframe (Times/Values) path when set. They lower to a motion.Generator
@@ -2049,18 +2055,21 @@ type pendingLabel struct {
 	path   *graphPath
 	label  Label
 	parent worldTransform
+	band   LODBandIR
 }
 
 type pendingSprite struct {
 	path   *graphPath
 	sprite Sprite
 	parent worldTransform
+	band   LODBandIR
 }
 
 type pendingHTML struct {
 	path   *graphPath
 	html   HTML
 	parent worldTransform
+	band   LODBandIR
 }
 
 type graphLowerer struct {
@@ -2083,7 +2092,9 @@ type graphLowerer struct {
 	// write, which interleaves lights, points, clips, and other node kinds), so
 	// lowerAnimationClip resolves each TargetNode back to its stable node ID
 	// here instead of letting consumers guess from flattened renderable arrays.
-	rootNodes            []Node
+	rootNodes []Node
+	// targeted holds the node IDs that animation clips move.
+	targeted             map[string]bool
 	pending              []pendingLabel
 	pendingSprites       []pendingSprite
 	ribbons              []RibbonIR
@@ -3046,7 +3057,7 @@ func retainedGroupID(raw string, next *int) string {
 }
 
 func (l *graphLowerer) lowerGroup(group Group, parent worldTransform) {
-	if group.Spin != (Euler{}) || parent.ParentNode != "" {
+	if group.Spin != (Euler{}) || parent.ParentNode != "" || l.targeted[strings.TrimSpace(group.ID)] {
 		group.ID = retainedGroupID(group.ID, &l.nextGroupID)
 		l.validation.record(l.path, group.ID, true)
 		l.lowerRetainedGroup(group, parent)
@@ -3090,8 +3101,7 @@ func (l *graphLowerer) lowerLODGroup(group LODGroup, parent worldTransform) {
 		if level.Node == nil {
 			continue
 		}
-		startObjects := len(l.objects)
-		startModels := len(l.models)
+		start := l.lodStarts()
 		l.lowerNode(level.Node, world)
 		minDistance := level.Distance
 		if minDistance < 0 {
@@ -3104,23 +3114,23 @@ func (l *graphLowerer) lowerLODGroup(group LODGroup, parent worldTransform) {
 				maxDistance = 0
 			}
 		}
-		l.annotateLODRecords(startObjects, startModels, id, index, minDistance, maxDistance)
+		center := l.worldPoint(world)
+		l.annotateLODRecords(start, LODBandIR{
+			LODGroup: id, LODLevel: index, LODMinDistance: minDistance, LODMaxDistance: maxDistance,
+			LODCenter: &[3]float64{center.X, center.Y, center.Z},
+		})
 	}
 }
 
-func (l *graphLowerer) annotateLODRecords(startObjects, startModels int, group string, level int, minDistance, maxDistance float64) {
-	for i := startObjects; i < len(l.objects); i++ {
-		l.objects[i].LODGroup = group
-		l.objects[i].LODLevel = level
-		l.objects[i].LODMinDistance = minDistance
-		l.objects[i].LODMaxDistance = maxDistance
+// worldPoint is where an anchor sits in the world as the scene is authored.
+// Under a retained boundary its own position is relative to that boundary.
+func (l *graphLowerer) worldPoint(anchor worldTransform) Vector3 {
+	if anchor.ParentNode != "" {
+		if matrices, err := GroupWorldMatrices(l.groups, 0); err == nil {
+			return affinePoint(matrices[anchor.ParentNode], anchor.Position)
+		}
 	}
-	for i := startModels; i < len(l.models); i++ {
-		l.models[i].LODGroup = group
-		l.models[i].LODLevel = level
-		l.models[i].LODMinDistance = minDistance
-		l.models[i].LODMaxDistance = maxDistance
-	}
+	return anchor.Position
 }
 
 func (l *graphLowerer) lowerDecal(decal Decal, parent worldTransform) {
@@ -3313,7 +3323,7 @@ func (l *graphLowerer) lowerTransformControls(control TransformControls, parent 
 	position := control.Position
 	if target := strings.TrimSpace(control.Target); target != "" {
 		if anchor, ok := l.anchors[target]; ok {
-			position = anchor.Position
+			position = l.worldPoint(anchor)
 		} else if l.validation != nil {
 			l.validation.err = fmt.Errorf("scene: unresolved reference %q at %s: target must name an anchored node that appears before the controls", target, l.path)
 			return
@@ -3503,6 +3513,13 @@ func (l *graphLowerer) lowerMesh(mesh Mesh, parent worldTransform) {
 	l.validation.record(l.path, id, true)
 	l.objects = append(l.objects, record)
 	l.anchors[id] = world
+	// A command or a tween can move any mesh that has an ID, at any time.
+	moves := strings.TrimSpace(mesh.ID) != "" || mesh.Spin != (Euler{}) || mesh.Drift != (Vector3{}) || mesh.RigidBody != nil ||
+		len(record.Live) > 0 || record.InState != nil || mesh.Transition != (Transition{}) || l.targeted[id]
+	if moves && len(mesh.Children) > 0 {
+		l.followChildren(mesh, id, parent, world)
+		return
+	}
 	for _, child := range mesh.Children {
 		l.lowerNode(child, world)
 	}
@@ -4258,7 +4275,7 @@ func (l *graphLowerer) lowerModel(model Model, parent worldTransform) {
 	record.Attachments = lowerAttachments(model.Attachments)
 	record.JointScales = positiveJointScales(model.JointScales)
 	l.materialTracks = append(l.materialTracks, materialMotionTracks(model.MaterialAnims, "model:"+id)...)
-	l.validation.record(l.path, id, false)
+	l.validation.record(l.path, id, true)
 	l.models = append(l.models, record)
 	l.anchors[id] = world
 }
@@ -4395,6 +4412,7 @@ func (l *graphLowerer) resolveLabels() []LabelIR {
 	out := make([]LabelIR, 0, len(l.pending))
 	for _, item := range l.pending {
 		if record, ok := l.resolveLabel(item); ok {
+			record.LODBandIR = item.band
 			l.validation.record(item.path, record.ID, false)
 			out = append(out, record)
 		}
@@ -4409,6 +4427,7 @@ func (l *graphLowerer) resolveSprites() []SpriteIR {
 	out := make([]SpriteIR, 0, len(l.pendingSprites))
 	for _, item := range l.pendingSprites {
 		if record, ok := l.resolveSprite(item); ok {
+			record.LODBandIR = item.band
 			l.validation.record(item.path, record.ID, false)
 			out = append(out, record)
 		}
@@ -4423,6 +4442,7 @@ func (l *graphLowerer) resolveHTML() []HTMLIR {
 	out := make([]HTMLIR, 0, len(l.pendingHTML))
 	for _, item := range l.pendingHTML {
 		if record, ok := l.resolveHTMLNode(item); ok {
+			record.LODBandIR = item.band
 			l.validation.record(item.path, record.ID, false)
 			out = append(out, record)
 		}

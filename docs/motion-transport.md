@@ -394,8 +394,9 @@ Go binding rather than authoring browser scripts.
 
 ## Native material choreography
 
-Declare uniform animation beside the mesh's Selena material. The material must
-declare the named uniform, such as a scalar `gain` parameter:
+Declare uniform animation beside the mesh's material. A Selena material must
+declare the named uniform, such as a scalar `gain` parameter; a built-in
+material takes `color`, `emissive`, `roughness`, `metalness` and `opacity`:
 
 ```go
 scene.Mesh{
