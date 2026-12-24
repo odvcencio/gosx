@@ -5,7 +5,6 @@ package bundle
 import (
 	"cmp"
 	"fmt"
-	"image"
 	"math"
 	"slices"
 	"strconv"
@@ -16,7 +15,6 @@ import (
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/gomono"
 	"golang.org/x/image/font/gofont/goregular"
-	"golang.org/x/image/vector"
 
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/textlayout"
@@ -240,7 +238,7 @@ func (t *labelText) MeasureBatch(_ string, texts []string) ([]float64, error) {
 }
 
 // draw adds a line of text to the path, with its baseline at y.
-func (t *labelText) draw(path *vector.Rasterizer, text string, left, y float64) {
+func (t *labelText) draw(path *glyphPath, text string, left, y float64) {
 	t.each(text, func(f *glyphFont, id int, x float64) {
 		scale, budget := t.size/float64(f.shape.UnitsPerEm), glyphBudget
 		f.draw(path, id, glyphMatrix{xx: scale, yy: -scale, dx: left + x, dy: y}, &budget)
@@ -377,7 +375,7 @@ func paintLabel(l *engine.RenderLabel, text *labelText, lines []textlayout.Line,
 	boxWidth, boxHeight := contentWidth+2*labelPaddingX, contentHeight+2*labelPaddingY
 	width, height = boxWidth+2*labelShadowReach, boxHeight+2*labelShadowReach
 	top := labelShadowReach - labelShadowDrop
-	path := vector.NewRasterizer(boxWidth, boxHeight)
+	path := newGlyphPath(boxWidth, boxHeight)
 	face := text.fonts[text.face]
 	ascent, descent := math.Round(face.ascent*text.size), math.Round(face.descent*text.size)
 	for i, line := range lines {
@@ -392,8 +390,7 @@ func paintLabel(l *engine.RenderLabel, text *labelText, lines []textlayout.Line,
 		y := labelPaddingY + float64(i)*lineHeight + math.Floor((lineHeight-ascent-descent)/2) + ascent
 		text.draw(path, line.Text, x, y)
 	}
-	letters := image.NewAlpha(image.Rect(0, 0, boxWidth, boxHeight))
-	path.Draw(letters, letters.Rect, image.Opaque, image.Point{})
+	letters := path.coverage()
 	ink := cssColorOr(l.Color, labelDefaultColor)
 	fill := cssColorOr(l.Background, labelDefaultBackground)
 	border := cssColorOr(l.BorderColor, labelDefaultBorder)
@@ -413,7 +410,7 @@ func paintLabel(l *engine.RenderLabel, text *labelText, lines []textlayout.Line,
 				inner := roundedCoverage(px-labelBorder, py-labelBorder, float64(boxWidth-2*labelBorder), float64(boxHeight-2*labelBorder), labelRadius-labelBorder)
 				color = paintOver(color, fill, outer)
 				color = paintOver(color, border, outer-inner)
-				color = paintOver(color, ink, float64(letters.AlphaAt(x-labelShadowReach, y-top).A)/255)
+				color = paintOver(color, ink, letters[(y-top)*boxWidth+x-labelShadowReach])
 			}
 			for c, v := range color {
 				pixels[(y*width+x)*4+c] = byte(math.Round(255 * max(0, min(1, v))))

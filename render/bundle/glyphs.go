@@ -7,8 +7,6 @@ import (
 	"errors"
 	"strconv"
 
-	"golang.org/x/image/vector"
-
 	"m31labs.dev/gosx/textlayout"
 )
 
@@ -69,8 +67,8 @@ func (f *glyphFont) outline(id int) []byte {
 // glyphMatrix takes a point of an outline to pixels: x' = xx*x + xy*y + dx.
 type glyphMatrix struct{ xx, xy, yx, yy, dx, dy float64 }
 
-func (m glyphMatrix) apply(x, y float64) (float32, float32) {
-	return float32(float64(m.xx*x) + float64(m.xy*y) + m.dx), float32(float64(m.yx*x) + float64(m.yy*y) + m.dy)
+func (m glyphMatrix) apply(x, y float64) (float64, float64) {
+	return float64(m.xx*x) + float64(m.xy*y) + m.dx, float64(m.yx*x) + float64(m.yy*y) + m.dy
 }
 
 // glyphBudget bounds the parts of one compound glyph, which a broken file can
@@ -78,7 +76,7 @@ func (m glyphMatrix) apply(x, y float64) (float32, float32) {
 const glyphBudget = 64
 
 // draw adds a glyph to the path. A damaged outline draws what can be read.
-func (f *glyphFont) draw(path *vector.Rasterizer, id int, m glyphMatrix, budget *int) {
+func (f *glyphFont) draw(path *glyphPath, id int, m glyphMatrix, budget *int) {
 	data := f.outline(id)
 	if *budget--; *budget < 0 || len(data) < 10 {
 		return
@@ -91,7 +89,7 @@ func (f *glyphFont) draw(path *vector.Rasterizer, id int, m glyphMatrix, budget 
 	drawContours(path, data, contours, m)
 }
 
-func (f *glyphFont) drawParts(path *vector.Rasterizer, data []byte, m glyphMatrix, budget *int) {
+func (f *glyphFont) drawParts(path *glyphPath, data []byte, m glyphMatrix, budget *int) {
 	const (
 		words, offsets, oneScale    = 1, 2, 8
 		more, twoScales, fullMatrix = 0x20, 0x40, 0x80
@@ -154,7 +152,7 @@ type glyphPoint struct {
 	on   bool
 }
 
-func drawContours(path *vector.Rasterizer, data []byte, contours int, m glyphMatrix) {
+func drawContours(path *glyphPath, data []byte, contours int, m glyphMatrix) {
 	if contours == 0 || len(data) < 2*contours+2 {
 		return
 	}
@@ -226,7 +224,7 @@ func drawContours(path *vector.Rasterizer, data []byte, contours int, m glyphMat
 
 // drawContour joins the points. Between two control points lies a point on the
 // curve that the file leaves out.
-func drawContour(path *vector.Rasterizer, points []glyphPoint, m glyphMatrix) {
+func drawContour(path *glyphPath, points []glyphPoint, m glyphMatrix) {
 	n := len(points)
 	if n < 2 {
 		return
@@ -239,16 +237,16 @@ func drawContour(path *vector.Rasterizer, points []glyphPoint, m glyphMatrix) {
 		}
 		from = 0
 	}
-	path.MoveTo(m.apply(first.x, first.y))
+	path.moveTo(m.apply(first.x, first.y))
 	var control *glyphPoint
 	curve := func(to glyphPoint) {
 		x, y := m.apply(to.x, to.y)
 		if control == nil {
-			path.LineTo(x, y)
+			path.lineTo(x, y)
 			return
 		}
 		cx, cy := m.apply(control.x, control.y)
-		path.QuadTo(cx, cy, x, y)
+		path.quadTo(cx, cy, x, y)
 	}
 	for i := from; i < n; i++ {
 		p := points[i]
@@ -263,7 +261,7 @@ func drawContour(path *vector.Rasterizer, points []glyphPoint, m glyphMatrix) {
 		control = &points[i]
 	}
 	curve(first)
-	path.ClosePath()
+	path.close()
 }
 
 func glyphFontName(index int) string { return strconv.Itoa(index) }

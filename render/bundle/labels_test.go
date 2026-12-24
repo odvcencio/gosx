@@ -11,7 +11,6 @@ import (
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/gomono"
 	"golang.org/x/image/font/gofont/goregular"
-	"golang.org/x/image/vector"
 
 	"m31labs.dev/gosx/engine"
 )
@@ -187,7 +186,7 @@ func TestDamagedGlyphsDoNotCrash(t *testing.T) {
 	}
 	draw := func(f *glyphFont) {
 		for id := range 200 {
-			path, budget := vector.NewRasterizer(20, 20), glyphBudget
+			path, budget := newGlyphPath(20, 20), glyphBudget
 			f.draw(path, id, glyphMatrix{xx: 0.01, yy: -0.01, dy: 15}, &budget)
 		}
 	}
@@ -209,7 +208,7 @@ func TestDamagedGlyphsDoNotCrash(t *testing.T) {
 	self := []byte{0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x22, 0, 0, 0, 0, 0, 0x02, 0, 0, 0, 0}
 	loop := glyphFont{glyf: self, loca: binary.BigEndian.AppendUint16([]byte{0, 0}, uint16(len(self)/2))}
 	budget := glyphBudget
-	loop.draw(vector.NewRasterizer(4, 4), 0, glyphMatrix{xx: 1, yy: 1}, &budget)
+	loop.draw(newGlyphPath(4, 4), 0, glyphMatrix{xx: 1, yy: 1}, &budget)
 	if budget >= 0 {
 		t.Errorf("the budget was not used up: %d", budget)
 	}
