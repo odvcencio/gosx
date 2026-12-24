@@ -6502,7 +6502,7 @@
 
   // These read per-object mesh records (or ray structures built from them), so
   // a scene using one keeps a draw per object.
-  const sceneObjectBatchBlockers = ["gi", "pathTracer", "gpuBVH", "vsm", "visBuffer", "swRaster", "ocean"];
+  const sceneObjectBatchBlockers = ["gi", "pathTracer", "vsm", "visBuffer", "swRaster", "ocean"];
 
   function sceneObjectBatchingAllowed(bundle, hierarchyState, environment) {
     if (!bundle.retainedGeometryEnabled || !bundle.objectBatchesEnabled || bundle.meshWireframeFallback || bundle.waterSystems.length) return false;

@@ -23,5 +23,8 @@
   "temporal-upscale": true,
   "mip-streaming": true,
   "elio-vfx": true,
-  "virtual-shadow-maps": true
+  "virtual-shadow-maps": true,
+  "path-tracing": true,
+  "global-illumination": true,
+  "gpu-bvh": true
 }

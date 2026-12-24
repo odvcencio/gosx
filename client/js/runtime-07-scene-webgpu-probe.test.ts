@@ -44,7 +44,7 @@ test("Scene3D resource readiness is canvas-scoped and detach-safe", () => {
 
   assert.match(mount, /target\.addEventListener\("gosx:scene3d:resource-ready", onSceneResourceReady\)/);
   assert.match(mount, /target\.removeEventListener\("gosx:scene3d:resource-ready", onSceneResourceReady\)/);
-  assert.match(mount, /function onSceneResourceReady\(\)[\s\S]{0,120}!disposed[\s\S]{0,120}scheduleRender\("resource-ready"\)/);
+  assert.match(mount, /function onSceneResourceReady\(event\s*\)[\s\S]{0,60}!disposed[\s\S]{0,60}scheduleRender\([^\n]{0,60}"resource-ready"\)/);
   assert.match(webgl, /new CustomEvent\("gosx:scene3d:resource-ready"\)/);
   assert.match(webgpu, /new CustomEvent\("gosx:scene3d:resource-ready"\)/);
 });

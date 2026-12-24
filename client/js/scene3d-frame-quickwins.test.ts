@@ -462,6 +462,23 @@ test("a still scene draws the frames TAA needs after each change, and then stops
   }
 });
 
+test("frames in which only the traced picture improves count as settling while the scene is still", () => {
+  const ctx = sceneCore();
+  ctx.sceneNowMilliseconds = () => 0;
+  ctx.sceneLateContentRedraw = () => () => {};
+  sourceSection("../runtime/scene3d/mount-backend.ts", "const SCENE_TEMPORAL_CLEAR_FRAMES", "\n// A live event can switch on", ctx);
+  const state: any = { environment: { pathTracer: { enabled: true } } };
+  let still = true;
+  const asked: string[] = [];
+  const ask = ctx.sceneStillFrames(state, () => [], () => still, (reason: string) => { asked.push(reason); });
+  for (const [reason, moves, settling] of [["camera", false, false], ["temporal-settle", false, true], ["temporal-settle", true, false]] as [string, boolean, boolean][]) {
+    still = !moves;
+    assert.equal(ask(reason), 0);
+    assert.equal(state._settling, settling, `${reason}, ${moves ? "moving" : "still"}`);
+  }
+  assert.deepEqual(asked, [], "the renderer asks for these frames");
+});
+
 test("a WebGL2 renderer without screen-fx is replaced when a live change needs it", async () => {
   const cases = [
     { name: "wboit", state: { postEffects: [{ kind: "wboit" }] }, want: 1 },

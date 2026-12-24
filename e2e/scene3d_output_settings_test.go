@@ -5,6 +5,7 @@ package e2e
 import (
 	"fmt"
 	"image"
+	"slices"
 	"testing"
 	"time"
 
@@ -304,28 +305,33 @@ func TestScene3DOutputShadowCadence(t *testing.T) {
 }
 
 // The reactive mask is in no picture of a still scene, so read it back: a
-// marked pixel of the velocity target carries the value 2.
+// marked pixel of the velocity target carries the value 2. A frame without
+// history marks nothing, as it has nothing to correct. Which frame is read back
+// first depends on the machine, so read several.
 func TestScene3DOutputReactiveMask(t *testing.T) {
 	studio := openSettingStudio(t, "webgpu")
 	for _, reactive := range []bool{false, true} {
 		studio.mount(t, outputBlended(reactive))
-		var marked int
+		var marked []int
 		studio.browser.eval(t, `(async () => {
-			const mount = document.getElementById("setting");
-			delete mount.__gosxScene3DWebGPUTAAReadback;
-			window.__gosx_scene3d_webgpu_taa_readback = true;
-			for (let i = 0; i < 200 && !mount.__gosxScene3DWebGPUTAAReadback; i++) {
+			const mount = document.getElementById("setting"), marked = [], start = performance.now();
+			for (let i = 0; marked.length < 6 && performance.now() - start < 40000; i++) {
+				if (i === 0 || mount.__gosxScene3DWebGPUTAAReadback) {
+					const data = mount.__gosxScene3DWebGPUTAAReadback?.data;
+					if (data) marked.push(data.filter((value, at) => at % 4 === 3 && value > 1.5).length);
+					delete mount.__gosxScene3DWebGPUTAAReadback;
+					window.__gosx_scene3d_webgpu_taa_readback = true;
+				}
 				await mount.__gosxScene3DHandle.applyCommands([{ kind: 2, objectId: "blended", data: { x: 0.5 + (i % 2) * 0.01 } }]);
 				await new Promise((resolve) => setTimeout(resolve, 25));
 			}
-			const data = mount.__gosxScene3DWebGPUTAAReadback?.data;
-			if (!data) return -1;
-			let marked = 0;
-			for (let i = 3; i < data.length; i += 4) if (data[i] > 1.5) marked++;
 			return marked;
 		})()`, &marked)
-		if reactive && marked < 2000 || !reactive && marked != 0 {
-			t.Errorf("ReactiveMask %v marks %d pixels", reactive, marked)
+		if len(marked) < 6 {
+			t.Fatalf("ReactiveMask %v: read back %d frames, want 6", reactive, len(marked))
+		}
+		if most := slices.Max(marked); reactive && most < 2000 || !reactive && most != 0 {
+			t.Errorf("ReactiveMask %v marks %v pixels in six frames", reactive, marked)
 		}
 	}
 }

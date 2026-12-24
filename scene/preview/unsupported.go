@@ -50,8 +50,8 @@ var environmentFields = fieldTable{
 	ignored: "FogColor FogDensity Haze VolumetricFog IBL StudioIBL Probes ClusteredLighting LightModel AreaLights " +
 		"Sky Ocean WaterWakes Terrain Foliage Wind Crowds AutoExposure VisBuffer VSM GI PathTracer TAAU HairSSS " +
 		"ElioVFX ElioSynth WorldStream PlanarReflector SelenaEffect SelenaPostChain FloatingOrigin " +
-		"SWRaster RadianceCascades Optics Transition InState OutState Live",
-	inert: "PipelineIDBCache GPUBVH GPUDriven FrameGraph",
+		"SWRaster RadianceCascades Optics GPUBVH Transition InState OutState Live",
+	inert: "PipelineIDBCache GPUDriven FrameGraph",
 }
 
 // surfaceDrawn and surfaceIgnored hold the material fields that ObjectIR and
@@ -136,7 +136,7 @@ var propsFields = fieldTable{
 	ignored: "OrthographicCamera Optics Presentation DayCycle XR MSAASamples " +
 		"AutoRotate ScrollCameraStart ScrollCameraEnd ScrollCameraOffset Physics CanvasAlpha",
 	elsewhere: "ComputeGraphs Deformables Splats VisBuffer VSM GI PathTracer TAAU HairSSS ElioVFX ElioSynth " +
-		"FloatingOrigin WorldStream AreaLights Compression SWRaster RadianceCascades",
+		"FloatingOrigin WorldStream AreaLights Compression SWRaster RadianceCascades GPUBVH",
 	inert: "ExperienceRef ProgramRef Capabilities RequiredCapabilities Width Height Label AriaLabel Walk Vessel " +
 		"Responsive FillHeight PreferWebGPU PreferWebGL ForceWebGL RequireWebGL PreferCanvas UnsupportedMessage " +
 		"DragToRotate PointerLock DeferPostFX DeferPostFXDelayMS DragSignalNamespace PickSignalNamespace " +
@@ -149,7 +149,7 @@ var propsFields = fieldTable{
 		"MaxPixels MinDevicePixelRatio AdaptiveQuality AdaptiveTargetFrameMS AdaptiveWarmupFrames AdaptivePostFX " +
 		"AdaptiveBudget AdaptiveCooldownMS AdaptiveSevereCooldownMS AutoQualityGovernor GeometryAssets " +
 		"WebGPUAlphaMode WebGPUColorSpace WebGPUToneMapping WebGPUPowerPreference Stats Inspector QualityLadder " +
-		"QualityStartRung PointQualityGroups Audio GPUDriven GPUBVH PipelineIDBCache OffscreenWorker",
+		"QualityStartRung PointQualityGroups Audio GPUDriven PipelineIDBCache OffscreenWorker",
 }
 
 // neutralValues holds the values that ask for what the native renderer already

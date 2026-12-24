@@ -13,7 +13,7 @@ WebGPU is the preferred browser backend when available; the renderer can fall ba
 | Backend role | Preferred browser backend | Browser fallback | Not directly selectable in browser; may underlie WebGPU |
 | HDR / EDR | Output-path and display dependent; no general hardware claim here | Output-path and display dependent; no general hardware claim here | Not a separately certified browser backend here |
 | DAG | No parity claim in this reference | No parity claim in this reference | No separate renderer parity claim |
-| DDGI | Not listed in the feature matrix below | Not listed in the feature matrix below | No separate renderer parity claim |
+| DDGI | See `global-illumination` in the feature matrix below | See `global-illumination` in the feature matrix below | No separate renderer parity claim |
 | VSM | See `virtual-shadow-maps` in the feature matrix below | See `virtual-shadow-maps` in the feature matrix below | No separate renderer parity claim |
 | Splats | See [Gaussian splats](scene3d-splats.md); no backend parity claim here | See [Gaussian splats](scene3d-splats.md); no backend parity claim here | No separate renderer parity claim |
 | Water wakes | Spectral ocean and water-system pools; see [water wakes](scene3d-water-wakes.md) | Not supported: the simulation is a WebGPU compute pass | No parity claim |
@@ -33,6 +33,8 @@ Native is the Go renderer in `render/bundle`, which draws `scene/preview` images
 | elio-vfx | supported | unsupported | unsupported | unsupported |
 | environment-map | supported | supported | unsupported | partial |
 | environment-probes | supported | unsupported | unsupported | unsupported |
+| global-illumination | supported | unsupported | unsupported | unsupported |
+| gpu-bvh | supported | unsupported | unsupported | unsupported |
 | gpu-cull | supported | unsupported | unsupported | partial |
 | gpu-picking | supported | supported | unsupported | supported |
 | ibl | supported | supported | unsupported | unsupported |
@@ -41,6 +43,7 @@ Native is the Go renderer in `render/bundle`, which draws `scene/preview` images
 | many-lights | supported | unsupported | unsupported | supported |
 | mip-streaming | supported | unsupported | unsupported | unsupported |
 | ocean | supported | supported | unsupported | unsupported |
+| path-tracing | supported | unsupported | unsupported | unsupported |
 | rect-area-light | supported | supported | unsupported | unsupported |
 | rect-area-specular | supported | supported | unsupported | unsupported |
 | skinning | supported | supported | unsupported | partial |
@@ -65,12 +68,15 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | elio-vfx | unsupported | the particle fountain is not simulated or drawn |
 | environment-map | partial | the program must register a KTX2 cube; other sources are replaced by colors made from the file name |
 | environment-probes | unsupported | no probe data is loaded or blended |
+| global-illumination | unsupported | surfaces get no light from other surfaces |
+| gpu-bvh | unsupported | no triangle tree is built, because nothing traces rays |
 | gpu-cull | partial | a built-in kernel culls instances; an authored kernel is ignored |
 | ibl | unsupported | the prefiltered radiance, irradiance and BRDF images are not loaded |
 | light-probe-sh | unsupported | a light probe is shaded as flat ambient light without its coefficients |
 | line-dashed | unsupported | line objects draw nothing |
 | mip-streaming | unsupported | surface textures of custom materials are not loaded |
 | ocean | unsupported | no ocean surface is drawn |
+| path-tracing | unsupported | the scene is always rasterized |
 | rect-area-light | unsupported | the light adds nothing, because its width and height do not reach the renderer |
 | rect-area-specular | unsupported | the light adds nothing, because its width and height do not reach the renderer |
 | skinning | partial | a program can supply a skinned mesh and its bones; scenes cannot, because glTF models are not loaded |

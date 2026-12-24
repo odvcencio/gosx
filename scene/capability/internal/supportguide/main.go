@@ -21,7 +21,7 @@ WebGPU is the preferred browser backend when available; the renderer can fall ba
 | Backend role | Preferred browser backend | Browser fallback | Not directly selectable in browser; may underlie WebGPU |
 | HDR / EDR | Output-path and display dependent; no general hardware claim here | Output-path and display dependent; no general hardware claim here | Not a separately certified browser backend here |
 | DAG | No parity claim in this reference | No parity claim in this reference | No separate renderer parity claim |
-| DDGI | Not listed in the feature matrix below | Not listed in the feature matrix below | No separate renderer parity claim |
+| DDGI | See ` + "`global-illumination`" + ` in the feature matrix below | See ` + "`global-illumination`" + ` in the feature matrix below | No separate renderer parity claim |
 | VSM | See ` + "`virtual-shadow-maps`" + ` in the feature matrix below | See ` + "`virtual-shadow-maps`" + ` in the feature matrix below | No separate renderer parity claim |
 | Splats | See [Gaussian splats](scene3d-splats.md); no backend parity claim here | See [Gaussian splats](scene3d-splats.md); no backend parity claim here | No separate renderer parity claim |
 | Water wakes | Spectral ocean and water-system pools; see [water wakes](scene3d-water-wakes.md) | Not supported: the simulation is a WebGPU compute pass | No parity claim |
