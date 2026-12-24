@@ -98,6 +98,8 @@ interface GIFrameInput {
   invViewProj?: Float32Array | number[];
   cameraPos?: [number, number, number];
   frameIndex?: number;
+  /** Frames since the scene last changed. Left out, the scene counts as changing. */
+  stillFrames?: number;
   bvh?: any;
   depthView?: any;
   sharedHiZView?: any;
@@ -224,7 +226,7 @@ interface GIController {
     "    invViewProj: mat4x4f,",
     "    cameraPos: vec4f,",      // xyz, frameIndex
     "    screenSize: vec4f,",     // w, h, rcWeight, ddgiWeight
-    "    reserved: vec4f,",
+    "    probeBlend: vec4f,",     // usual share of a new update, -, -, -
     "    intervalMeta: vec4f,",   // -, -, -, intervalBase
     "    rayMeta: vec4f,",        // -, -, -, maxRayDist
     "    ddgiOrigin: vec4f,",     // xyz, hysteresis
@@ -322,6 +324,7 @@ interface GIController {
   // The first vector belongs to the current atlases, the second to the next trace.
   // Negative w excludes an inside probe. Positive w resets temporal blending.
   const WGSL_DDGI_PROBE = `
+// nextOffset.w counts the updates since the probe last started over.
 struct DDGIProbe { baked: vec4f, nextOffset: vec4f, };
 struct DDGIScrollParams { scroll: vec4i, budget: vec4u, };
 fn ddgiDue(p: DDGIProbe, index: u32, frame: u32) -> bool {
@@ -396,7 +399,8 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
     if (distance(offset, candidate) < 0.005) { candidate = offset; }
     let reset = isDirty || prev.baked.w < 0.0 || any(prev.baked.xyz != offset);
     let state = select(select(0.0, 1.0, reset), -1.0, inside);
-    probes[idx] = DDGIProbe(vec4f(offset, state), vec4f(candidate, 0.0));
+    let updates = select(min(prev.nextOffset.w + 1.0, 255.0), 1.0, reset);
+    probes[idx] = DDGIProbe(vec4f(offset, state), vec4f(candidate, updates));
 }
 `;
 
@@ -577,12 +581,32 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
     ].join("\n");
   }
 
+  // Few rays reach a small bright object: one in some frames, none in the rest.
+  // Such a hit looks like a change of light, so a probe follows a difference
+  // fast only when it is well above the noise of its rays. error is the squared
+  // standard error of this frame's light, and noise is half of the usual one.
+  // The result is the share of the new light, between slow and fast, and the
+  // noise to remember.
+  const WGSL_DDGI_ADAPT = `
+fn ddgiAdapt(light: f32, old: f32, error: f32, noise: f32, updates: f32, slow: f32, fast: f32) -> vec2f {
+    let fresh = 0.25 * error;
+    let usual = noise * noise;
+    let delta = abs(light - old);
+    let certain = smoothstep(2.0, 4.0, delta / max(sqrt(usual + fresh), 0.0001));
+    let shift = certain * smoothstep(0.08, 0.45, delta / max(light, 0.05));
+    // The first updates count alike, or the very first one stays visible for long.
+    let average = 1.0 / updates;
+    let share = max(mix(slow, fast, shift), select(0.0, average, updates < 13.0));
+    return vec2f(share, sqrt(mix(usual, fresh, max(shift, max(average, 0.0625)))));
+}`;
+
   function buildDDGIUpdateIrradianceWGSL(): string {
     return [
       WGSL_GI_COMMON,
       "@group(0) @binding(0) var<uniform> giParams: GIParams;",
       "@group(0) @binding(1) var<storage, read> ddgiRayResults: array<vec4f>;",
       WGSL_DDGI_PROBE,
+      WGSL_DDGI_ADAPT,
       "@group(0) @binding(4) var<storage, read> ddgiProbes: array<DDGIProbe>;",
       "@group(0) @binding(5) var<uniform> ddgiScroll: DDGIScrollParams;",
       "@group(0) @binding(6) var<storage, read> ddgiScrollFlags: array<u32>;",
@@ -627,26 +651,29 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
       "    }",
       "    let octUV = (vec2f(f32(innerX), f32(innerY)) + 0.5) / f32(probeSize);",
       "    let texelDir = giOctDecode(octUV);",
+      "    let luma = vec3f(0.2126, 0.7152, 0.0722);",
       "    var sumIrr = vec3f(0.0);",
       "    var sumW = 0.0;",
+      "    var squares = vec3f(0.0);", // of the weights, alone and times the light and its square
       "    for (var r = 0u; r < raysPerProbe; r += 1u) {",
       "        let sample = ddgiRayResults[probeIdx * raysPerProbe + r];",
       "        if (sample.w < 0.0) { continue; }",
       "        let rayDir = giRayDirections[r];",
       "        let w = max(dot(texelDir, rayDir), 0.0);",
+      "        let light = dot(sample.rgb, luma);",
       "        sumIrr += sample.rgb * w;",
       "        sumW += w;",
+      "        squares += w * w * vec3f(1.0, light, light * light);",
       "    }",
       "    let newIrr = sumIrr / max(sumW, 1e-4);",
-      "    let prevIrr = textureLoad(prevIrrAtlas, vec2i(gid.xy), 0).rgb;",
-      "    let hyst = select(giParams.ddgiOrigin.w, 0.0, giParams.cameraPos.w < 0.5 || state > 0.0 || scrollFlag == 2u);",
-      "    let luminanceDelta = abs(dot(newIrr - prevIrr, vec3f(0.2126, 0.7152, 0.0722)));",
-      "    let luminanceScale = max(dot(max(newIrr, vec3f(0.0)), vec3f(0.2126, 0.7152, 0.0722)), 0.05);",
-      "    let shift = smoothstep(0.08, 0.45, luminanceDelta / luminanceScale);",
-      "    let responsiveHyst = hyst * (1.0 - shift * 0.7);",
-      "    let cosineAdapt = clamp(1.0 - responsiveHyst, 0.08, 1.0);",
-      "    let blended = mix(prevIrr, newIrr, cosineAdapt);",
-      "    textureStore(outIrrAtlas, vec2i(gid.xy), vec4f(blended, 1.0));",
+      "    let newLight = dot(newIrr, luma);",
+      "    let error = max(squares.z + newLight * (newLight * squares.x - 2.0 * squares.y), 0.0) / max(sumW * sumW, 1e-8);",
+      "    let prevIrr = textureLoad(prevIrrAtlas, vec2i(gid.xy), 0);",
+      "    let updates = select(max(ddgiProbes[probeIdx].nextOffset.w, 1.0), 1.0, giParams.cameraPos.w < 0.5 || state > 0.0 || scrollFlag == 2u);",
+      // Alpha is 1 plus the noise: readers clamp it, so 1 and more mean lit.
+      "    let adapt = ddgiAdapt(newLight, dot(prevIrr.rgb, luma), error, max(prevIrr.a - 1.0, 0.0), updates, giParams.probeBlend.x, 1.0 - giParams.ddgiOrigin.w * 0.3);",
+      "    let blended = mix(prevIrr.rgb, newIrr, adapt.x);",
+      "    textureStore(outIrrAtlas, vec2i(gid.xy), vec4f(blended, min(1.0 + adapt.y, 60000.0)));",
       "}",
     ].join("\n");
   }
@@ -1712,6 +1739,10 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
       uniformF32[20] = cfg.width; uniformF32[21] = cfg.height;
       uniformF32[22] = cfg.cascades.enabled ? cfg.rcWeight : 0; uniformF32[23] = cfg.ddgi.enabled ? cfg.ddgiWeight : 0;
 
+      // While the scene stands still, every update counts alike.
+      const updates = (frame?.stillFrames || 0) * ddgiLastUpdatedProbes / Math.max(1, totalProbes);
+      uniformF32[24] = Math.min(Math.max(0.08, 1 - cfg.ddgi.hysteresis), 1 / Math.max(1, Math.min(updates, GI_SETTLE_FRAMES)));
+
       uniformF32[31] = cfg.cascades.intervalBase;
 
       uniformF32[35] = cfg.cascades.maxRayDistance;
@@ -2314,14 +2345,15 @@ fn ddgiRingToLogical(ringCoord: vec3i, scroll: vec3i, grid: vec3i) -> vec3i {
       timestampWrites: ctx.timestampWrites,
     };
 
+    const sceneKey = `${cfgKey}|${frameInput.scene?.hash}|${frameInput.geometryHash}|${activeBVH?.getDirtyEpoch?.()}`;
+    state.frames = sceneKey === state.sceneKey ? (state.frames || 0) + 1 : 1;
+    state.sceneKey = sceneKey;
+    frameInput.stillFrames = state.frames - 1;
+
     const rendered = state.controller.renderFrame(encoder, frameInput);
     if (ownEncoder && rendered && device.queue && typeof device.queue.submit === "function") {
       device.queue.submit([encoder.finish()]);
     }
-
-    const sceneKey = `${cfgKey}|${frameInput.scene?.hash}|${frameInput.geometryHash}|${activeBVH?.getDirtyEpoch?.()}`;
-    state.frames = sceneKey === state.sceneKey ? (state.frames || 0) + 1 : 1;
-    state.sceneKey = sceneKey;
 
     return {
       rendered,

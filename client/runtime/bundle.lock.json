@@ -451,8 +451,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-gi.js",
-      "sha256": "44eb95e3910a806180f259a12bfe225f38db5747264c4aaaaafad6a309c87c7c",
-      "size": 62555,
+      "sha256": "172af2834cc20d33f398ef239545a478701ffe52faf5a304229343e1cc74e3f2",
+      "size": 63304,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1467,7 +1467,7 @@
     "client/runtime/scene3d/foliage-wgpu.mts": "e7d912e6e0287dd172f4d320e39de3f52311203668f0debaa1e90d023a14fe99",
     "client/runtime/scene3d/frame-owner.ts": "e17c9bfe06b72369f7b08f8dc1c652d77b852f912aeb0e30a267df703981ce99",
     "client/runtime/scene3d/geometry-assets.ts": "757271c6e2ee251c3fb1a248195aff902cd1edcc9bd0fcd18003adecca2232f6",
-    "client/runtime/scene3d/gi-wgpu.ts": "e9c40ac73bfe21223f6e9ebf88ce463cbf2a42a4bc8fc177cd2c566f785b555a",
+    "client/runtime/scene3d/gi-wgpu.ts": "449d39a1b417b768f2d5664325933032b49526ee2c3d4516999b31010c61cdda",
     "client/runtime/scene3d/gltf-basis.ts": "fb50a5f52766544593407069414c491eea5382aa5db888aa9c87f00ad46d65af",
     "client/runtime/scene3d/gltf-codecs.ts": "9afd47e63134c4642f3ae546bd2c19534786b7f56f3d6a61b4088629010d9218",
     "client/runtime/scene3d/gltf-decode-worker.ts": "9021d8ecba5df549c74067659850b57e9b4c6843f3c39f69c2bdc4c7a75809bd",

@@ -130,6 +130,8 @@
   - `Environment.EnvIntensity` now scales the light at night as it scales the noon. Before, it had no effect at night, so a scene that sets it looks different there: brighter above 1, darker below.
 - **Lit line batches (`client/runtime/scene3d`):**
   - An `InstancedMesh` of `LinesGeometry` is lit by the size of its points, as ordinary lines are. Before, each instance was lit as if it were 1.2 units large, so lit line batches can look different.
+- **Global illumination (`client/runtime/scene3d`):**
+  - WebGPU global illumination no longer flickers in a still scene when a small bright object lights it. The light settles on its average, so such a scene can look a little brighter or darker than in one of the old flashes. A light that comes on or goes out still shows within a few frames, and a small change of a light takes a few frames longer.
 - **Splat posters (`client/runtime/scene3d`):**
   - The poster picture of a splat goes away when the splat is ready, also when its ID holds a quote or a backslash.
 - **WebGL2 transparency (`client/runtime/scene3d`):**
