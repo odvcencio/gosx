@@ -542,6 +542,14 @@ test-editor:
 build-wasm-all:
 	GOOS=js GOARCH=wasm $(GO) build ./...
 
+# test-simd needs Go 1.28 or later: older versions ignore the tag, so there it
+# would test plain Go.
+.PHONY: test-simd
+test-simd:
+	$(GO) list -tags gosx_simd -f '{{range .GoFiles}}{{println .}}{{end}}' ./render/internal/matmul | grep -qx mul_simd.go
+	$(GO) test -tags gosx_simd ./render/internal/matmul ./render/bundle/...
+	GOOS=js GOARCH=wasm $(GO) test -tags gosx_simd -exec="$(GO_WASM_EXEC)" ./render/internal/matmul
+
 test-wasm:
 	GOMAXPROCS=1 GOOS=js GOARCH=wasm $(GO) test -exec="$(GO_WASM_EXEC)" ./client/wasm
 	GOMAXPROCS=1 GOOS=js GOARCH=wasm $(GO) test -timeout=3m -exec="$(GO_WASM_EXEC)" ./hub/client

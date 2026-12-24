@@ -7,6 +7,7 @@ import (
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/internal/scenelens"
 	"m31labs.dev/gosx/motion"
+	"m31labs.dev/gosx/render/internal/matmul"
 )
 
 // mat4 is a column-major 4x4 float32 matrix. m[0..3] = column 0, etc.
@@ -47,17 +48,8 @@ func mat4Identity() mat4 {
 }
 
 func mat4Mul(a, b mat4) mat4 {
-	var r mat4
-	for col := 0; col < 4; col++ {
-		for row := 0; row < 4; row++ {
-			var sum float32
-			for k := 0; k < 4; k++ {
-				sum += float32(a[k*4+row] * b[col*4+k])
-			}
-			r[col*4+row] = sum
-		}
-	}
-	return r
+	matmul.Mat4((*[16]float32)(&a), (*[16]float32)(&a), (*[16]float32)(&b))
+	return a
 }
 
 func mat4Perspective(fovRad, aspect, near, far float32) mat4 {

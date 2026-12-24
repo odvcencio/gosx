@@ -281,3 +281,31 @@ func BenchmarkComputeCascades(b *testing.B) {
 
 // sink keeps the compiler from discarding the benchmark body.
 var sink cascadeData
+
+// BenchmarkFrameNullAnimated20Mesh500Instance moves every mesh on every frame,
+// so each one multiplies, encodes and uploads all its instances again.
+func BenchmarkFrameNullAnimated20Mesh500Instance(b *testing.B) {
+	r, err := New(Config{Device: newNullDevice(), Surface: fakeSurface{}})
+	if err != nil {
+		b.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	bundle := benchFrameBundle(20, 500)
+	clip := engine.RenderAnimation{Name: "sway", Duration: 1}
+	for _, mesh := range bundle.InstancedMeshes {
+		clip.Channels = append(clip.Channels, engine.RenderAnimationChannel{
+			TargetID: mesh.ID,
+			Property: "translation",
+			Times:    []float64{0, 1},
+			Values:   []float64{0, 0, 0, 1, 2, 3},
+		})
+	}
+	bundle.Animations = []engine.RenderAnimation{clip}
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		if err := r.Frame(bundle, 64, 64, float64(i)*0.016); err != nil {
+			b.Fatalf("Frame: %v", err)
+		}
+	}
+}

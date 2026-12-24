@@ -8,6 +8,7 @@ import (
 	"m31labs.dev/gosx/det"
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/motion"
+	"m31labs.dev/gosx/render/internal/matmul"
 )
 
 type nativeAnimationState struct {
@@ -432,17 +433,7 @@ func mat4Scale(x, y, z float32) mat4 {
 
 func applyAnimationMatrixToTransforms(transforms []float64, instanceCount int, animation mat4) []float64 {
 	out := append([]float64(nil), transforms...)
-	for instance := 0; instance < instanceCount; instance++ {
-		offset := instance * 16
-		if offset+16 > len(out) {
-			break
-		}
-		base := mat4FromFloat64(out[offset : offset+16])
-		animated := mat4Mul(animation, base)
-		for i := 0; i < 16; i++ {
-			out[offset+i] = float64(animated[i])
-		}
-	}
+	matmul.Each((*[16]float32)(&animation), out[:min(instanceCount*16, len(out))])
 	return out
 }
 

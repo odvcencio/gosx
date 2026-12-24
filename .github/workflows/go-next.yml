@@ -68,3 +68,7 @@ jobs:
           set -euo pipefail
           packages=$(go run ./internal/citest list unit | grep -v '/scripts/staticgate$')
           go test -skip '^(TestMinimalClientWasmSizeBudget|TestBeachMomentsIntegrated)$' $packages
+
+      # No other job compiles the files behind this tag: they need Go 1.28.
+      - name: SIMD matrix math
+        run: make test-simd
