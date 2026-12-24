@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
+	"image/png"
 	"io"
 	"math"
 	"testing"
@@ -256,6 +257,70 @@ func TestScene3DClusterHierarchyCastsShadows(t *testing.T) {
 				t.Errorf("%d pixels differ from ordinary meshes", off)
 			}
 		})
+	}
+}
+
+// A copy that moves must take its shadow along, also between others that don't
+// move, beside a caster whose own map is kept, and when a quality rung redraws
+// shadows only every eighth frame.
+func TestScene3DClusterHierarchyMovedCopyTakesItsShadow(t *testing.T) {
+	root := e2eRepoRoot(t)
+	assets := map[string][]byte{"/rock.gsd": rockAsset(t, 24, meshlet.WriteHierarchy)}
+	page := func(x float64, cadence int) map[string]any {
+		// The outer copies are the bigger ones, so that the box around all three
+		// stays the same.
+		copies := scene.VisBufferPlacements{
+			{Position: scene.Vector3{X: -4, Y: 1.4, Z: -1}},
+			{Position: scene.Vector3{X: x, Y: 1.4, Z: 0.5}, Scale: 0.5},
+			{Position: scene.Vector3{X: 4, Y: 1.4, Z: 2}},
+		}
+		props := rockScene(t, scene.PerspectiveCamera{Position: scene.Vector3{Y: 9, Z: 6}, Rotation: scene.Euler{X: -1}, FOV: 55, Near: 0.1, Far: 60},
+			&scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", Placements: &copies, CastShadow: true, ReceiveShadow: true},
+			scene.DirectionalLight{ID: "shade", Color: "#ffffff", Intensity: 2, Direction: scene.Vector3{X: 0.3, Y: -1, Z: 0.3}, CastShadow: true, ShadowSize: 1024},
+			scene.Mesh{ID: "post", Position: scene.Vector3{Y: 0.8, Z: -3}, Geometry: scene.BoxGeometry{Width: 0.4, Height: 1.6, Depth: 0.4}, Material: rockMaterial, CastShadow: true, StaticShadow: true},
+			scene.Mesh{ID: "floor", Position: scene.Vector3{Y: -0.25}, ReceiveShadow: true,
+				Geometry: scene.BoxGeometry{Width: 14, Height: 0.5, Depth: 12}, Material: scene.StandardMaterial{Color: "#d8d2c4", Roughness: 0.8}})
+		props["qualityLadder"] = []map[string]any{{"name": "only", "expensivePassCadence": cadence}}
+		return props
+	}
+	places := []float64{-1.5, 1.5}
+	want := map[float64]image.Image{}
+	for _, x := range places {
+		want[x], _ = openWebGPUSceneWithAssets(t, root, fmt.Sprintf("rock-moved-want-%g", x), page(x, 1), assets, "gosx-cluster-shadow")
+	}
+	if moved := differingPixels(want[-1.5], want[1.5], 14); moved < 1500 {
+		t.Fatalf("the copy and its shadow cover %d pixels", moved)
+	}
+	for _, cadence := range []int{1, 8} {
+		_, browser := openWebGPUSceneWithAssets(t, root, "rock-moved-start", page(places[0], cadence), assets, "gosx-cluster-shadow")
+		for move := 1; move <= 4; move++ {
+			x := places[move%2]
+			environment, err := json.Marshal(map[string]any{"visBuffer": page(x, cadence)["scene"].(map[string]any)["environment"].(map[string]any)["visBuffer"]})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var drawn bool
+			browser.eval(t, fmt.Sprintf(`(async () => {
+				const scene = document.getElementById("feature-shot").__gosxScene3DHandle, before = scene.getFrameStats().completeFrames;
+				await scene.applyCommands([{ kind: 13, data: { environment: %s } }]);
+				for (let i = 0; i < 600 && scene.getFrameStats().completeFrames === before; i++) await new Promise((r) => requestAnimationFrame(r));
+				await window.__wgpuDevice?.queue.onSubmittedWorkDone();
+				for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+				return scene.getFrameStats().completeFrames > before;
+			})()`, environment), &drawn)
+			if !drawn {
+				t.Fatalf("cadence %d: move %d draws no frame", cadence, move)
+			}
+			got, err := png.Decode(bytes.NewReader(browser.screenshotElement(t, "canvas")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if off := differingPixels(want[x], got, 14); off > 60 {
+				t.Errorf("cadence %d: %d pixels differ from a fresh scene after move %d", cadence, off, move)
+			} else {
+				t.Logf("cadence %d: %d pixels differ after move %d", cadence, off, move)
+			}
+		}
 	}
 }
 
