@@ -44,14 +44,31 @@ func TestDeferredIslandsHydrate(t *testing.T) {
 	for _, tc := range []struct {
 		path, name string
 		shell      bool
+		link       bool
 	}{
-		{"/after-boot", "delta applies to a running runtime", true},
-		{"/before-boot", "delta arrives before the runtime boots", true},
-		{"/bare", "delta loads the island runtime itself", false},
+		{"/after-boot", "delta applies to a running runtime", true, false},
+		{"/before-boot", "delta arrives before the runtime boots", true, false},
+		{"/bare", "delta loads the island runtime itself", false, false},
+		{"/before-boot", "a link brings the delta in with the page", true, true},
+		{"/bare", "a link brings the delta and its scripts", false, true},
 	} {
-		t.Run(strings.TrimPrefix(tc.path, "/"), func(t *testing.T) {
+		name := strings.TrimPrefix(tc.path, "/")
+		if tc.link {
+			name += "-by-link"
+		}
+		t.Run(name, func(t *testing.T) {
 			page := newBrowserPage(t, chrome, nil, 800, 600, "", 90*time.Second)
-			page.navigate(t, baseURL+tc.path)
+			if tc.link {
+				page.navigate(t, baseURL+"/links")
+				page.waitFor(t, `!!window.__gosx?.ready || !!window.__gosx_page_nav`, 30*time.Second, "navigation runtime")
+				var ignored any
+				page.eval(t, `window.__stay = true`, &ignored)
+				if err := chromedp.Run(page.ctx, chromedp.Click("#to-"+strings.TrimPrefix(tc.path, "/"), chromedp.ByQuery)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				page.navigate(t, baseURL+tc.path)
+			}
 			page.waitFor(t, `!!document.querySelector('#late-counter')`, 30*time.Second, "streamed island markup")
 			if tc.shell {
 				page.waitFor(t, `!!window.__gosx?.islands?.get(document.querySelector('#shell-counter')?.closest('[data-gosx-island]')?.id)`, 30*time.Second, "shell island hydrated")
@@ -63,6 +80,12 @@ func TestDeferredIslandsHydrate(t *testing.T) {
 				t.Fatal(err)
 			}
 			page.waitFor(t, `document.querySelector('#late-count').textContent==='1'`, 10*time.Second, "streamed island click changes its text")
+			if tc.link {
+				var stayed bool
+				if page.eval(t, `window.__stay === true`, &stayed); !stayed {
+					t.Fatal("the link loaded the page in full, so this case shows nothing")
+				}
+			}
 			if tc.shell {
 				if err := chromedp.Run(page.ctx, chromedp.Click("#shell-inc", chromedp.ByQuery)); err != nil {
 					t.Fatal(err)

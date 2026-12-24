@@ -574,14 +574,16 @@ func jsString(s string) string {
 
 // renderManifestDelta hands the manifest of a section to the browser runtime.
 // It follows the fragment, so the elements that it names exist. A runtime that
-// has not started yet finds it in window.__gosx_manifest_deltas.
+// has not started yet finds it in window.__gosx_manifest_deltas. A GoSX link
+// copies the page in without running its inline scripts, so this one is marked
+// to run once the page is in place.
 func renderManifestDelta(slotID, delta, nonce string) string {
 	if delta == "" {
 		return ""
 	}
 	id, scriptNonce := slotID+"-manifest", nonceAttr(nonce)
 	return `<script type="application/json"` + gosx.RenderAttrs(gosx.Attrs(gosx.Attr("id", id), gosx.BoolAttr("data-gosx-manifest-delta"))) + scriptNonce + `>` +
-		strings.ReplaceAll(delta, "<", `\u003c`) + `</script><script` + scriptNonce + `>(function(){var el=document.getElementById(` + jsString(id) +
+		strings.ReplaceAll(delta, "<", `\u003c`) + `</script><script data-gosx-navigation-replay` + scriptNonce + `>(function(){var el=document.getElementById(` + jsString(id) +
 		`);if(!el){return;}var delta;try{delta=JSON.parse(el.textContent);}catch(e){return;}el.remove();var g=window.__gosx;if(g&&typeof g.applyManifestDelta==="function"){g.applyManifestDelta(delta);return;}(window.__gosx_manifest_deltas=window.__gosx_manifest_deltas||[]).push(delta);})();</script>`
 }
 

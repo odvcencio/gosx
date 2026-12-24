@@ -7,6 +7,8 @@
 //     the delta script runs before the runtime has booted and queues.
 //   - /bare has no shell island, so nothing but the section needs the runtime,
 //     and the delta has to load the island runtime itself.
+//   - /links goes to the last two by a GoSX link, which copies the page in and
+//     runs none of its plain inline scripts.
 package main
 
 import (
@@ -37,6 +39,7 @@ func main() {
 	}
 
 	app := server.New()
+	app.EnableNavigation()
 	page := func(shell bool, delay time.Duration) func(ctx *server.Context) gosx.Node {
 		return func(ctx *server.Context) gosx.Node {
 			var head gosx.Node = gosx.Text("")
@@ -61,6 +64,12 @@ func main() {
 	app.Page("GET /after-boot", page(true, 2500*time.Millisecond))
 	app.Page("GET /before-boot", page(true, 0))
 	app.Page("GET /bare", page(false, 0))
+	app.Page("GET /links", func(ctx *server.Context) gosx.Node {
+		return gosx.El("main",
+			server.Link("/before-boot", gosx.Attrs(gosx.Attr("id", "to-before-boot")), gosx.Text("shell")),
+			server.Link("/bare", gosx.Attrs(gosx.Attr("id", "to-bare")), gosx.Text("bare")),
+		)
+	})
 
 	port := os.Getenv("PORT")
 	if port == "" {

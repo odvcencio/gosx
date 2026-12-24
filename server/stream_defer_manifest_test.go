@@ -99,6 +99,10 @@ func TestDeferredStateIslandsHydrate(t *testing.T) {
 	if got := len(islandIDPattern.FindAllStringSubmatch(body, -1)); got != 3 {
 		t.Fatalf("island elements = %d, want 3", got)
 	}
+	// Navigation by a GoSX link runs only the inline scripts with this marker.
+	if got := strings.Count(body, "<script data-gosx-navigation-replay"); got != 2 {
+		t.Fatalf("scripts that hand over a delta after a link = %d, want 2\n%s", got, body)
+	}
 	// The delta must follow the fragment, so the island element exists when the
 	// browser hydrates it.
 	if strings.Index(body, "data-gosx-manifest-delta") < strings.Index(body, "data-gosx-stream-template") {
