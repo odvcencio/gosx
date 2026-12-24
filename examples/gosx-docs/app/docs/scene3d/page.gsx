@@ -586,7 +586,7 @@ func Page() Node {
 			<p>
 				Five presets share the
 				<span class="inline-code">scene.MaterialStyle</span>
-				field set: Color, Texture, Opacity, Emissive, BlendMode, RenderPass, and Wireframe. Use
+				field set: Color, Texture, Opacity, Emissive, BlendMode, RenderPass, Wireframe, and DoubleSided. Use
 				<span class="inline-code">scene.Float</span>
 				and
 				<span class="inline-code">scene.Bool</span>

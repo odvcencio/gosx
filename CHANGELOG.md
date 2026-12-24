@@ -21,6 +21,8 @@
   - Of a big file, the browser loads only the parts that the picture needs, with HTTP range requests. `VisBufferConfig.CacheBytes` limits the graphics memory for them, 256 MB by default.
   - `VisBufferConfig.Placements` draws thousands of copies of the mesh with two draw calls.
   - `VisBufferConfig.CastShadow` and `ReceiveShadow` give the mesh and its copies shadows. The GPU picks their detail for each shadow map as well.
+- **Preset materials that draw both sides (`scene`):**
+  - `scene.MaterialStyle` has `DoubleSided`. Glass, ghost, glow, flat and matte meshes draw the front only, and `DoubleSided: scene.Bool(true)` brings the far side back.
 
 ### Fixed
 

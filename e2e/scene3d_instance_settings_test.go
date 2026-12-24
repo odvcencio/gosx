@@ -186,6 +186,16 @@ func TestScene3DInstanceSettings(t *testing.T) {
 			scene.Mesh{ID: "mesh", Geometry: g, Material: m, Position: scene.Vector3{X: -2.2}, Rotation: turned},
 			scene.Mesh{ID: "glass", Geometry: g, Material: glass, Position: scene.Vector3{X: 2.2}, Rotation: turned})
 	}
+	// The same planes with the style presets.
+	presetsAway := func(double *bool) scene.Props {
+		style := scene.MaterialStyle{Color: "#ffffff", Emissive: scene.Float(1), DoubleSided: double}
+		var nodes []scene.Node
+		for i, m := range []scene.Material{scene.FlatMaterial(style), scene.MatteMaterial(style), scene.GhostMaterial(style), scene.GlassMaterial(style), scene.GlowMaterial(style)} {
+			nodes = append(nodes, scene.Mesh{ID: fmt.Sprintf("preset-%d", i), Geometry: scene.PlaneGeometry{Width: 0.8, Height: 0.8}, Material: m,
+				Position: scene.Vector3{X: float64(i-2) * 1.1}, Rotation: scene.Euler{X: -math.Pi / 2}})
+		}
+		return instanceScene(nodes...)
+	}
 	// S237/S162/S241: an authored shader moves and colours instances from
 	// per-instance attributes.
 	selena, _, err := scene.CompileSelenaMaterial([]byte(instanceTintSelena), scene.SelenaMaterialOptions{})
@@ -341,6 +351,12 @@ func TestScene3DInstanceSettings(t *testing.T) {
 			brightShare{"mesh", -2.5, -0.3, -1.9, 0.3, 0.9, 1, 0, 0.02},
 			brightShare{"batch", -0.3, -0.3, 0.3, 0.3, 0.9, 1, 0, 0.02},
 			brightShare{"see-through mesh", 1.9, -0.3, 2.5, 0.3, 0.9, 1, 0, 0.02})},
+		{name: "one-sided-presets", without: presetsAway(scene.Bool(true)), with: presetsAway(nil), check: brightShares(
+			brightShare{"flat", -2.5, -0.3, -1.9, 0.3, 0.9, 1, 0, 0.02},
+			brightShare{"matte", -1.4, -0.3, -0.8, 0.3, 0.9, 1, 0, 0.02},
+			brightShare{"ghost", -0.3, -0.3, 0.3, 0.3, 0.9, 1, 0, 0.02},
+			brightShare{"glass", 0.8, -0.3, 1.4, 0.3, 0.9, 1, 0, 0.02},
+			brightShare{"glow", 1.9, -0.3, 2.5, 0.3, 0.9, 1, 0, 0.02})},
 		{name: "instanced-selena", without: boxes(white), with: boxes(selena), check: tinted},
 		{name: "instanced-hooks", backends: webgl, without: hooked(scene.FlatMaterial{Color: "#808080"}), with: hooked(hooks), check: brightShares(
 			brightShare{"moved", 1.9, 0.15, 2.1, 0.35, 0, 0.05, 0.9, 1},

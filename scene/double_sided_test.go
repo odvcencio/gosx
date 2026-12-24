@@ -30,6 +30,26 @@ func TestDoubleSidedMeshStandardMaterial(t *testing.T) {
 	}
 }
 
+// The presets draw their front only, as every surface does, unless asked.
+func TestDoubleSidedPresetMaterials(t *testing.T) {
+	for _, asked := range []*bool{nil, Bool(true), Bool(false)} {
+		style := MaterialStyle{Color: "#fff", DoubleSided: asked}
+		for _, material := range []Material{FlatMaterial(style), GhostMaterial(style), GlassMaterial(style), GlowMaterial(style), MatteMaterial(style)} {
+			mesh := Mesh{ID: "m", Geometry: SphereGeometry{Radius: 1}, Material: material}
+			batch := InstancedMesh{ID: "im", Count: 1, Geometry: SphereGeometry{Radius: 1}, Material: material, Positions: []Vector3{{}}}
+			for name, wire := range map[string]any{
+				"mesh props": mesh.SpreadProps(), "mesh": Props{Graph: NewGraph(mesh)}.SceneIR(), "mesh legacy": Props{Graph: NewGraph(mesh)}.LegacyProps(),
+				"batch props": batch.SpreadProps(), "batch": Props{Graph: NewGraph(batch)}.SceneIR(), "batch legacy": Props{Graph: NewGraph(batch)}.LegacyProps(),
+			} {
+				want := asked != nil && *asked
+				if got := strings.Contains(marshalDoubleSided(t, wire), `"doubleSided":true`); got != want {
+					t.Errorf("%T, %s: asked for %v, sent %v", material, name, want, got)
+				}
+			}
+		}
+	}
+}
+
 func TestDoubleSidedMeshCustomMaterial(t *testing.T) {
 	m := Mesh{ID: "m", Geometry: BoxGeometry{Width: 1, Height: 1, Depth: 1}, Material: CustomMaterial{StandardMaterial: StandardMaterial{Color: "#fff", DoubleSided: Bool(true)}}}
 	if got := marshalDoubleSided(t, m.SpreadProps()); !strings.Contains(got, `"doubleSided":true`) {
