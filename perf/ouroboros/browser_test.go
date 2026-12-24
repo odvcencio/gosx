@@ -1302,6 +1302,11 @@ func TestRouteStateMachineR08ValidatesBackendTruth(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if !tt.wantPass {
+				// These wait for the whole commit bound. The others need their
+				// commit to be on time.
+				t.Parallel()
+			}
 			d := requireOuroborosBrowserDriver(t, 45*time.Second)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -1459,6 +1464,7 @@ func TestRouteStateMachineR05AcceptsOnlyDOMPickAndPixelsWithRuntimeProbe(t *test
 }
 
 func TestRouteStateMachineR05RejectsMissingDOMListenerEvenWhenDirectABIWorks(t *testing.T) {
+	t.Parallel()
 	d := requireOuroborosBrowserDriver(t, 45*time.Second)
 	injectR05RuntimeProbe(t, d)
 	srv := newR05ProofMockServer(t, r05ProofMockPage(true, "draw", ""))
@@ -1497,6 +1503,7 @@ func TestRouteStateMachineR05RejectsMissingDOMListenerEvenWhenDirectABIWorks(t *
 }
 
 func TestRouteStateMachineR05RejectsMissingRuntimeProbeEvenWhenDOMPickWorks(t *testing.T) {
+	t.Parallel()
 	d := requireOuroborosBrowserDriver(t, 45*time.Second)
 	srv := newR05ProofMockServer(t, r05ProofMockPage(true, "draw", "listener"))
 	defer srv.Close()
@@ -1521,6 +1528,7 @@ func TestRouteStateMachineR05RejectsMissingRuntimeProbeEvenWhenDOMPickWorks(t *t
 }
 
 func TestRouteStateMachineR05RejectsRuntimeCallWithoutKindEvidence(t *testing.T) {
+	t.Parallel()
 	d := requireOuroborosBrowserDriver(t, 45*time.Second)
 	srv := newR05ProofMockServer(t, r05ProofMockPage(true, "draw", "manual-probe-missing-kind"))
 	defer srv.Close()
@@ -1544,6 +1552,7 @@ func TestRouteStateMachineR05RejectsRuntimeCallWithoutKindEvidence(t *testing.T)
 }
 
 func TestRouteStateMachineR05RejectsWrongRuntimeEventKind(t *testing.T) {
+	t.Parallel()
 	d := requireOuroborosBrowserDriver(t, 45*time.Second)
 	srv := newR05ProofMockServer(t, r05ProofMockPage(true, "draw", "manual-probe-wrong-kind"))
 	defer srv.Close()
@@ -1575,6 +1584,7 @@ func TestRouteStateMachineR05RejectsWrongRuntimeEventKind(t *testing.T) {
 }
 
 func TestRouteStateMachineR05RejectsBadCanvasPixelProof(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		canvas bool
@@ -1587,6 +1597,7 @@ func TestRouteStateMachineR05RejectsBadCanvasPixelProof(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			d := requireOuroborosBrowserDriver(t, 45*time.Second)
 			injectR05RuntimeProbe(t, d)
 			srv := newR05ProofMockServer(t, r05ProofMockPage(tt.canvas, tt.pixel, "listener"))

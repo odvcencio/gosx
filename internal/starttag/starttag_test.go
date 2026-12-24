@@ -23,6 +23,9 @@ func TestRepeated(t *testing.T) {
 		{`<div a = "1"b a>`, true},
 		{`<p =x>`, false},
 		{`<br/>`, false},
+		{`<p a='b" a=c' b>`, false},
+		{`<p a=b a="c`, true},
+		{`<p a="b a=c>`, false},
 	} {
 		if got := Repeated([]byte(tc.tag)); got != tc.want {
 			t.Errorf("Repeated(%q) = %v, want %v", tc.tag, got, tc.want)

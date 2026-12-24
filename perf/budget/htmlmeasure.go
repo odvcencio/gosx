@@ -132,7 +132,7 @@ func measureHTML(body []byte, opts HTMLMeasureOptions, normalize bodyNormalizer)
 		return result, measureFailure("capability", "/html")
 	}
 	var execution HTMLExecution
-	caps, err := inspectExecutionTree(tree, func(_ *pagecaps.Document, source pagecaps.ExecutableSource) { execution.observe(source, owned) })
+	caps, err := inspectExecutionTree(tree, &classified, func(_ *pagecaps.Document, source pagecaps.ExecutableSource) { execution.observe(source, owned) })
 	if err != nil {
 		return result, err
 	}
@@ -411,22 +411,27 @@ func cspLower(s string) string {
 
 // Execution selection belongs to pagecaps; raw spans belong to the structural
 // classifier so byte counts and signature checks retain exact served source.
-func inspectExecutionTree(tree *pagecaps.DocumentTree, observe func(*pagecaps.Document, pagecaps.ExecutableSource)) (pagecaps.Capabilities, error) {
+// A caller that has already classified the root document passes the result.
+func inspectExecutionTree(tree *pagecaps.DocumentTree, root *htmlClassification, observe func(*pagecaps.Document, pagecaps.ExecutableSource)) (pagecaps.Capabilities, error) {
 	// The first observed script is proof this document needs exact byte
 	// spans. Reuse that visit to avoid walking every DOM twice.
 	remaining := make(map[*pagecaps.Document][]htmlElement)
 	var spanErr error
-	caps, err := pagecaps.InspectDocumentTree(tree, func(doc *pagecaps.Document, source pagecaps.ExecutableSource) {
+	caps, err := pagecaps.InspectDocumentTreeWithoutScriptBodies(tree, func(doc *pagecaps.Document, source pagecaps.ExecutableSource) {
 		if spanErr != nil {
 			return
 		}
 		if source.Script {
 			scripts, found := remaining[doc]
 			if !found {
-				classified, err := classifyHTML(doc.Body)
-				if err != nil {
-					spanErr = err
-					return
+				classified := root
+				if classified == nil || doc != tree.Root {
+					result, err := classifyHTML(doc.Body)
+					if err != nil {
+						spanErr = err
+						return
+					}
+					classified = &result
 				}
 				for _, element := range classified.elements {
 					if element.executable {

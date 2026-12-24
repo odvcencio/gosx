@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 )
 
@@ -29,9 +30,16 @@ func TestProducerAliasTreesPreserveInputsAndCollect(t *testing.T) {
 		}
 	}
 	rand.New(rand.NewSource(57402)).Shuffle(len(corpus), func(i, j int) { corpus[i], corpus[j] = corpus[j], corpus[i] })
-	accepted := 0
+	var accepted atomic.Int64
+	t.Cleanup(func() {
+		if accepted.Load() == 0 {
+			t.Error("corpus did not exercise a successful fixture")
+		}
+		t.Logf("seed=57402 trees=%d successful=%d", len(corpus), accepted.Load())
+	})
 	for i, shape := range corpus {
 		t.Run(fmt.Sprintf("%03d/%s/%s/%s/sidecar=%v", i, shape.input, shape.link, shape.relation, shape.sidecar), func(t *testing.T) {
+			t.Parallel()
 			opts, document := fixtureProducer(t)
 			runtime := "assets/runtime/" + filepath.Base(opts.Build.PerfAssetUses.Assets[0].URL)
 			body, err := os.ReadFile(filepath.Join(opts.DistDir, runtime))
@@ -103,7 +111,7 @@ func TestProducerAliasTreesPreserveInputsAndCollect(t *testing.T) {
 				}
 				return
 			}
-			accepted++
+			accepted.Add(1)
 			for _, chunks := range []bool{false, true} {
 				_, err = testCollect(context.Background(), CollectOptions{Inputs: opts.Inputs, SHA: opts.SourceSHA, Client: opts.Client, ChunksOnly: chunks,
 					Bindings: []CollectionBinding{{App: opts.App, DistDir: opts.DistDir, BaseURL: opts.BaseURL, ArtifactSHA256: digest}}})
@@ -113,10 +121,6 @@ func TestProducerAliasTreesPreserveInputsAndCollect(t *testing.T) {
 			}
 		})
 	}
-	if accepted == 0 {
-		t.Error("corpus did not exercise a successful fixture")
-	}
-	t.Logf("seed=57402 trees=%d successful=%d", len(corpus), accepted)
 }
 
 func TestProducerRechecksIdentityAfterPreflight(t *testing.T) {

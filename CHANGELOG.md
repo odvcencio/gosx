@@ -105,6 +105,8 @@
 - **Mesh levels of detail (`assetpipe/meshlet`):**
   - `BuildDAG` makes coarser levels until one meshlet is left, without cracks between levels or at texture seams. Before, it stopped after a few levels. `LODError` is now a distance in the units of the mesh. Build assets for `WriteDAG` again to get this.
   - `DAGOptions.GroupSize` defaults to 16 instead of 4, and `MaxLevels` to 24.
+- **Faster page measurements (`gosx perf budget`, `internal/pagecaps`):**
+  - Measuring the HTML of a page takes less than half the time, with the same numbers.
 
 ## v0.70.0
 

@@ -98,11 +98,11 @@ func TestMeasurePrefetchedHTMLDoesNotExecute(t *testing.T) {
 func TestMeasureFinalURLClosureCorpus(t *testing.T) {
 	const cases = 256
 	rng := rand.New(rand.NewSource(54202))
-	dir := t.TempDir()
 	for i := 0; i < cases; i++ {
 		g := generatedClosureGraph(i, rng)
 		t.Run(fmt.Sprintf("graph-%03d", i), func(t *testing.T) {
-			report, fetched := measureClosureGraph(t, dir, g)
+			t.Parallel()
+			report, fetched := measureClosureGraph(t, t.TempDir(), g)
 			want := referenceClosure(g)
 			assertClosureModel(t, report, want)
 			gotFetches := map[string]bool{}

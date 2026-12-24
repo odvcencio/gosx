@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"m31labs.dev/gosx/buildmanifest"
@@ -296,16 +297,45 @@ func TestProducerGeneratedCatalogRoundTrip(t *testing.T) {
 	ownershipCoverage := map[string]bool{}
 	sourceLayouts := []string{"local", "imported-relative", "imported-absolute", "input-root-fallback"}
 	sourceCoverage := map[string]int{}
+	var coverageMu sync.Mutex
+	t.Cleanup(func() {
+		for _, from := range categories {
+			for _, to := range categories {
+				if from != to && !coverage[from+"->"+to] {
+					t.Errorf("missing accepted dependency pair %s->%s", from, to)
+				}
+			}
+		}
+		for _, owner := range enum("owner") {
+			for _, registered := range []bool{false, true} {
+				if !ownershipCoverage[fmt.Sprintf("%s/registered=%v", owner, registered)] {
+					t.Errorf("missing owner/registration case: %s/%v", owner, registered)
+				}
+			}
+		}
+		for _, layout := range sourceLayouts {
+			if sourceCoverage[layout] == 0 {
+				t.Errorf("missing source layout %s", layout)
+			}
+		}
+		t.Logf("source layouts=%v", sourceCoverage)
+		t.Logf("owner/registration combinations=%v", ownershipCoverage)
+		t.Logf("generated catalogs=%d; body categories=%v; accepted dependency pairs=%d; representations=identity,gzip,brotli",
+			12*len(enum("phase"))*len(enum("condition")), categories, len(coverage))
+	})
 	// Twelve permutations per phase/condition combination make 336 catalogs.
 	// Sidecars are gzip/Brotli representations of these nodes, not graph IDs.
 	for seed := 0; seed < 12*len(enum("phase"))*len(enum("condition")); seed++ {
 		t.Run(fmt.Sprintf("seed-%02d", seed), func(t *testing.T) {
+			t.Parallel()
 			rng := rand.New(rand.NewSource(int64(seed)))
 			opts, baseDocument := fixtureProducer(t)
 			// Source inputs use a distinct project root and can cross its boundary;
 			// catalog inputs stay under Inputs.RootDir and outputs under DistDir.
 			layout := sourceLayouts[seed%len(sourceLayouts)]
+			coverageMu.Lock()
 			sourceCoverage[layout]++
+			coverageMu.Unlock()
 			sourceRoot := filepath.Join(t.TempDir(), "app")
 			opts.Build.SourceRoot = sourceRoot
 			if layout == "input-root-fallback" {
@@ -374,6 +404,7 @@ func TestProducerGeneratedCatalogRoundTrip(t *testing.T) {
 			order := slices.Clone(categories)
 			rng.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
 			dependencies := map[string][]string{}
+			coverageMu.Lock()
 			for i, from := range order {
 				dependencies[ids[from]] = []string{}
 				for _, to := range order[i+1:] {
@@ -381,6 +412,7 @@ func TestProducerGeneratedCatalogRoundTrip(t *testing.T) {
 					coverage[from+"->"+to] = true
 				}
 			}
+			coverageMu.Unlock()
 			runtimeBody, err := os.ReadFile(filepath.Join(opts.DistDir, "assets/runtime", filepath.Base(runtime.URL)))
 			if err != nil {
 				t.Fatal(err)
@@ -422,7 +454,9 @@ func TestProducerGeneratedCatalogRoundTrip(t *testing.T) {
 			combination := seed / (len(enum("phase")) * len(enum("condition")))
 			owner := enum("owner")[combination%len(enum("owner"))].(string)
 			registered := (combination/len(enum("owner")))%2 == 0
+			coverageMu.Lock()
 			ownershipCoverage[fmt.Sprintf("%s/registered=%v", owner, registered)] = true
+			coverageMu.Unlock()
 			id := "app/fixture/scheduled.js"
 			if owner == "framework" {
 				id = "framework/runtime/scheduled.js"
@@ -558,27 +592,4 @@ func TestProducerGeneratedCatalogRoundTrip(t *testing.T) {
 			}
 		})
 	}
-	for _, from := range categories {
-		for _, to := range categories {
-			if from != to && !coverage[from+"->"+to] {
-				t.Errorf("missing accepted dependency pair %s->%s", from, to)
-			}
-		}
-	}
-	for _, owner := range enum("owner") {
-		for _, registered := range []bool{false, true} {
-			if !ownershipCoverage[fmt.Sprintf("%s/registered=%v", owner, registered)] {
-				t.Errorf("missing owner/registration case: %s/%v", owner, registered)
-			}
-		}
-	}
-	for _, layout := range sourceLayouts {
-		if sourceCoverage[layout] == 0 {
-			t.Errorf("missing source layout %s", layout)
-		}
-	}
-	t.Logf("source layouts=%v", sourceCoverage)
-	t.Logf("owner/registration combinations=%v", ownershipCoverage)
-	t.Logf("generated catalogs=%d; body categories=%v; accepted dependency pairs=%d; representations=identity,gzip,brotli",
-		12*len(enum("phase"))*len(enum("condition")), categories, len(coverage))
 }

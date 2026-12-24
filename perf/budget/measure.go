@@ -259,7 +259,7 @@ func measureApp(ctx context.Context, opts MeasureOptions, normalize bodyNormaliz
 			}
 			counted[node.Key] = true
 			var execution HTMLExecution
-			caps, err := inspectExecutionTree(&pagecaps.DocumentTree{Root: node, Documents: []*pagecaps.Document{node}}, func(_ *pagecaps.Document, source pagecaps.ExecutableSource) { execution.observe(source, inlineHashes) })
+			caps, err := inspectExecutionTree(&pagecaps.DocumentTree{Root: node, Documents: []*pagecaps.Document{node}}, nil, func(_ *pagecaps.Document, source pagecaps.ExecutableSource) { execution.observe(source, inlineHashes) })
 			if err != nil {
 				return result, measureFailure("capability", "/html")
 			}

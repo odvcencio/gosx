@@ -35,6 +35,16 @@ func InspectHTML(data []byte, observe func(ExecutableSource)) (Capabilities, err
 // for planning. Hydration metadata belongs to the root document; execution
 // evidence includes every permitted document, deduplicated by document key.
 func InspectDocumentTree(tree *DocumentTree, observe func(*Document, ExecutableSource)) (Capabilities, error) {
+	return inspectDocumentTree(tree, true, observe)
+}
+
+// InspectDocumentTreeWithoutScriptBodies leaves Body and ExactBody unset for
+// script elements, for a caller that takes them from its own source spans.
+func InspectDocumentTreeWithoutScriptBodies(tree *DocumentTree, observe func(*Document, ExecutableSource)) (Capabilities, error) {
+	return inspectDocumentTree(tree, false, observe)
+}
+
+func inspectDocumentTree(tree *DocumentTree, scriptBodies bool, observe func(*Document, ExecutableSource)) (Capabilities, error) {
 	if tree == nil || tree.Root == nil {
 		return Capabilities{}, errors.New("invalid capability HTML")
 	}
@@ -106,7 +116,7 @@ func InspectDocumentTree(tree *DocumentTree, observe func(*Document, ExecutableS
 		}
 		return nil
 	}
-	if err := walkActiveDocuments(tree, visit, func(doc *Document, source ExecutableSource) {
+	if err := walkActiveDocuments(tree, scriptBodies, visit, func(doc *Document, source ExecutableSource) {
 		executable = true
 		if observe != nil {
 			observe(doc, source)

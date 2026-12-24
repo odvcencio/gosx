@@ -1,6 +1,9 @@
 package pagecaps
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // ScriptExecutes selects executable JavaScript for an active script element
 // in a module-capable browser. Callers determine inert tree contexts.
@@ -47,10 +50,23 @@ func ScriptExecutes(namespace string, attributes map[string]string) bool {
 }
 
 func scriptASCIILower(value string) string {
+	if lowerASCII(value) {
+		return value
+	}
 	return strings.Map(func(r rune) rune {
 		if r >= 'A' && r <= 'Z' {
 			return r + ('a' - 'A')
 		}
 		return r
 	}, value)
+}
+
+// lowerASCII reports whether value is ASCII without upper-case letters.
+func lowerASCII(value string) bool {
+	for i := 0; i < len(value); i++ {
+		if c := value[i]; c >= utf8.RuneSelf || c >= 'A' && c <= 'Z' {
+			return false
+		}
+	}
+	return true
 }

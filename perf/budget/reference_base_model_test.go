@@ -10,11 +10,12 @@ import (
 func TestMeasureReferenceBaseClosureCorpus(t *testing.T) {
 	const cases = 128
 	rng := rand.New(rand.NewSource(54203))
-	dir := t.TempDir()
 	for i := 0; i < cases; i++ {
 		t.Run(fmt.Sprintf("base-%03d", i), func(t *testing.T) {
+			// Consume the shared seed in corpus order.
 			g := generatedReferenceBaseGraph(i, rng)
-			report, fetched := measureClosureGraph(t, dir, g)
+			t.Parallel()
+			report, fetched := measureClosureGraph(t, t.TempDir(), g)
 			want := referenceClosure(g)
 			assertClosureModel(t, report, want)
 			got := map[string]bool{}

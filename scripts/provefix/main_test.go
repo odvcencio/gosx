@@ -66,24 +66,28 @@ func check(t *testing.T, repo string, wantCode int, want ...string) {
 }
 
 func TestProofByFailingTest(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	write(map[string]string{"sum/sum.go": fixedSum, "sum/add_test.go": addTest})
 	check(t, repo, 0, "| `sum.TestAdd` | fail | pass |", "PROVEN. 1 test(s)")
 }
 
 func TestTestThatPassesOnBothSidesIsNoProof(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	write(map[string]string{"sum/sum.go": fixedSum, "sum/add_test.go": strings.Replace(addTest, "Add(2, 3) != 5", "Add(0, 0) != 0", 1)})
 	check(t, repo, 1, "| `sum.TestAdd` | pass | pass |", "Passed on both sides", "`sum.TestAdd`", "NO PROOF. No test failed on the base")
 }
 
 func TestFailingWithTheChangeIsNoProof(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	write(map[string]string{"sum/add_test.go": addTest, "sum/data.go": "package sum\n\nconst Name = \"sum\" // the bug stays\n"})
 	check(t, repo, 1, "do not pass with the change: `sum.TestAdd`")
 }
 
 func TestNoTestIsNoProof(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	write(map[string]string{"sum/sum.go": fixedSum})
 	check(t, repo, 1, "no test changed", "no-regression-test")
@@ -105,6 +109,7 @@ func TestDouble(t *testing.T) {
 
 // A behavioural test beside a test of a new symbol still runs on the base, and it decides.
 func TestCompileFailureBesideOtherTests(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	write(map[string]string{"sum/double.go": "package sum\n\nfunc Double(a int) int { return 2 * a }\n",
 		"sum/double_test.go": newSymbolTest, "sum/sum.go": fixedSum,
@@ -115,6 +120,7 @@ func TestCompileFailureBesideOtherTests(t *testing.T) {
 }
 
 func TestOnlyEditedTestsAreRows(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	old, err := os.ReadFile(filepath.Join(repo, "sum/old_test.go"))
 	if err != nil {
@@ -134,6 +140,7 @@ func TestOnlyEditedTestsAreRows(t *testing.T) {
 // The base checkout must hold the base version of a file a test reads at run
 // time.
 func TestBaseHoldsFilesReadAtRunTime(t *testing.T) {
+	t.Parallel()
 	repo, write := fixture(t)
 	write(map[string]string{"sum/greeting.txt": "hello\n", "sum/read_test.go": `package sum
 

@@ -17,8 +17,12 @@ import (
 // Repeated reports whether a start tag names an attribute twice. tag is the raw
 // bytes of one start tag, as html.Tokenizer.Raw returns them.
 func Repeated(tag []byte) bool {
-	seen := map[string]bool{}
-	for _, name := range names(tag) {
+	found := names(tag)
+	if len(found) < 2 {
+		return false
+	}
+	seen := make(map[string]bool, len(found))
+	for _, name := range found {
 		if seen[name] {
 			return true
 		}
@@ -77,10 +81,12 @@ func names(tag []byte) []string {
 		i++
 		skip(space)
 		if at(`"'`) {
-			quote := tag[i]
-			i++
-			until(string(quote))
-			i++
+			// The value can be a whole srcdoc document.
+			end := bytes.IndexByte(tag[i+1:], tag[i])
+			if end < 0 {
+				return found
+			}
+			i += end + 2
 		} else {
 			until(space + ">")
 		}
@@ -88,7 +94,7 @@ func names(tag []byte) []string {
 }
 
 func lowerASCII(name []byte) string {
-	out := []byte(string(name))
+	out := bytes.Clone(name)
 	for i, c := range out {
 		if 'A' <= c && c <= 'Z' {
 			out[i] = c + 'a' - 'A'
