@@ -12,6 +12,8 @@
   - `Wireframe: true` draws the outline of a mesh with the same lines and line colors as the browser. An `InstancedMesh` stays filled, also as in the browser. The renderer now applies the opacity, blend mode and kind of a material to the world lines of an object, and the CPU device draws those lines.
   - Meshes with inline vertices draw: `BufferGeometry` and every generator built on it, such as `ExtrudeGeometry`, `RingGeometry` and `IcosahedronGeometry`, for a `Mesh` and an `InstancedMesh`. They cast shadows and take clicks. `engine.RenderInstancedMesh.Vertices` carries the triangles. Vertices behind a URL of `GeometryAssets` are still reported and not drawn.
   - `DoubleSided`, `EmissiveColor` and `NormalScale` work. A double-sided material shows its back faces and casts shadows from them.
+- **Reading compressed GLB files in Go (`assetpipe/gltfedit`):**
+  - `Document.DecodeCompressedViews` decompresses `EXT_meshopt_compression`, and `Document.BufferViewBytes` returns embedded images. `Parse` accepts a GLB without a binary chunk when its buffer is empty.
 
 ### Fixed
 
