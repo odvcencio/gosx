@@ -58,107 +58,115 @@ export const SPLAT_STREAM_KEYS_WGSL = splatKeyShader(true);
 export const SPLAT_SORT_KEYS_F16_WGSL = splatKeyShader(false, true);
 export const SPLAT_STREAM_KEYS_F16_WGSL = splatKeyShader(true, true);
 
-export const SPLAT_RADIX_HISTOGRAM_WGSL = `
-struct Params { count: u32, groups: u32, shift: u32, _pad: u32 };
-@group(0) @binding(0) var<uniform> params: Params;
-@group(0) @binding(1) var<storage, read> keys: array<u32>;
-@group(0) @binding(2) var<storage, read_write> histogram: array<u32>;
-var<workgroup> localCounts: array<atomic<u32>, 256>;
-@compute @workgroup_size(256) fn main(@builtin(local_invocation_id) lid: vec3u, @builtin(workgroup_id) wid: vec3u) {
-  atomicStore(&localCounts[lid.x], 0u);
-  workgroupBarrier();
-  let index = wid.x * 256u + lid.x;
-  if (index < params.count) {
-    let digit = (keys[index] >> params.shift) & 255u;
-    atomicAdd(&localCounts[digit], 1u);
-  }
-  workgroupBarrier();
-  histogram[wid.x * 256u + lid.x] = atomicLoad(&localCounts[lid.x]);
-}
-`;
+/** Splats that one workgroup of the radix sort ranks: 16 rows of 256 lanes. */
+export const SPLAT_RADIX_TILE = 4096;
+/** The dispatches of one 8-bit digit, in order. `prefixTiles` always runs one workgroup. */
+export const SPLAT_RADIX_STAGES = ['countDigits', 'sumTiles', 'prefixTiles', 'prefixCounts', 'scatter'] as const;
 
-export const SPLAT_RADIX_PREFIX_WGSL = `
-struct Params { count: u32, groups: u32, shift: u32, _pad: u32 };
-@group(0) @binding(0) var<uniform> params: Params;
-@group(0) @binding(1) var<storage, read> histogram: array<u32>;
-@group(0) @binding(2) var<storage, read_write> offsets: array<u32>;
-var<workgroup> bucketTotals: array<u32, 256>;
-@compute @workgroup_size(256) fn main(@builtin(local_invocation_id) lid: vec3u) {
-  let bucket = lid.x;
-  var sum = 0u;
-  for (var group = 0u; group < params.groups; group++) {
-    let value = histogram[group * 256u + bucket];
-    offsets[group * 256u + bucket] = sum;
-    sum += value;
-  }
-  bucketTotals[bucket] = sum;
-  workgroupBarrier();
-  for (var step = 1u; step < 256u; step = step * 2u) {
-    var add = 0u;
-    if (bucket >= step) { add = bucketTotals[bucket - step]; }
-    workgroupBarrier();
-    bucketTotals[bucket] += add;
-    workgroupBarrier();
-  }
-  let bucketBase = bucketTotals[bucket] - sum;
-  // offsets already holds this group's exclusive count within the bucket.
-  for (var group = 0u; group < params.groups; group++) {
-    offsets[group * 256u + bucket] += bucketBase;
-  }
-}
-`;
-
-export const SPLAT_RADIX_SCATTER_WGSL = `
-struct Params { count: u32, groups: u32, shift: u32, _pad: u32 };
+// A stable least-significant-digit radix sort. counts holds tiles entries for
+// each digit in turn, so one running sum over all of it gives every tile the
+// first destination of each digit. That sum is split over blocks of 256 counts
+// (there are as many blocks as tiles), because one workgroup that walks through
+// every tile leaves the rest of the GPU idle.
+export const SPLAT_RADIX_SORT_WGSL = `
+struct Params { count: u32, tiles: u32, shift: u32, _pad: u32 };
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> sourceKeys: array<u32>;
 @group(0) @binding(2) var<storage, read> sourceOrder: array<u32>;
 @group(0) @binding(3) var<storage, read_write> destinationKeys: array<u32>;
 @group(0) @binding(4) var<storage, read_write> destinationOrder: array<u32>;
-@group(0) @binding(5) var<storage, read> offsets: array<u32>;
-// Each digit owns a 256-bit ballot in workgroup memory. Rank is the
-// population of matching lanes before this one, including partial groups.
-var<workgroup> ballots: array<atomic<u32>, 2048>;
-@compute @workgroup_size(256) fn main(@builtin(local_invocation_id) lid: vec3u, @builtin(workgroup_id) wid: vec3u) {
-  let index = wid.x * 256u + lid.x;
-  let word = lid.x >> 5u;
-  let laneBit = 1u << (lid.x & 31u);
-  var key = 0u;
-  if (index < params.count) { key = sourceKeys[index]; }
-  let digit = (key >> params.shift) & 255u;
-  let first = digit * 8u;
-  // WebGPU initializes workgroup variables to zero on each dispatch.
-  if (index < params.count) { atomicOr(&ballots[first + word], laneBit); }
-  workgroupBarrier();
-  if (index >= params.count) { return; }
-  var rank = countOneBits(atomicLoad(&ballots[first + word]) & (laneBit - 1u));
-  for (var prior = 0u; prior < word; prior++) {
-    rank += countOneBits(atomicLoad(&ballots[first + prior]));
+@group(0) @binding(5) var<storage, read_write> counts: array<u32>;
+@group(0) @binding(6) var<storage, read_write> sums: array<u32>;
+const ROWS = ${SPLAT_RADIX_TILE / 256}u;
+
+// WebGPU sets workgroup variables to zero at the start of each dispatch.
+var<workgroup> digitCounts: array<atomic<u32>, 256>;
+@compute @workgroup_size(256) fn countDigits(@builtin(local_invocation_index) lane: u32, @builtin(workgroup_id) wid: vec3u) {
+  for (var row = 0u; row < ROWS; row++) {
+    let index = (wid.x * ROWS + row) * 256u + lane;
+    if (index < params.count) { atomicAdd(&digitCounts[(sourceKeys[index] >> params.shift) & 255u], 1u); }
   }
-  let destination = offsets[wid.x * 256u + digit] + rank;
-  destinationKeys[destination] = key;
-  destinationOrder[destination] = sourceOrder[index];
+  workgroupBarrier();
+  counts[lane * params.tiles + wid.x] = atomicLoad(&digitCounts[lane]);
+}
+
+var<workgroup> total: atomic<u32>;
+@compute @workgroup_size(256) fn sumTiles(@builtin(local_invocation_index) lane: u32, @builtin(workgroup_id) wid: vec3u) {
+  atomicAdd(&total, counts[wid.x * 256u + lane]);
+  workgroupBarrier();
+  if (lane == 0u) { sums[wid.x] = atomicLoad(&total); }
+}
+
+var<workgroup> lanes: array<u32, 256>;
+fn sumBefore(lane: u32, value: u32) -> u32 {
+  lanes[lane] = value;
+  workgroupBarrier();
+  for (var step = 1u; step < 256u; step = step * 2u) {
+    var add = 0u;
+    if (lane >= step) { add = lanes[lane - step]; }
+    workgroupBarrier();
+    lanes[lane] += add;
+    workgroupBarrier();
+  }
+  return lanes[lane] - value;
+}
+
+@compute @workgroup_size(256) fn prefixTiles(@builtin(local_invocation_index) lane: u32) {
+  let run = (params.tiles + 255u) / 256u;
+  let first = min(lane * run, params.tiles);
+  let end = min(first + run, params.tiles);
+  var sum = 0u;
+  for (var i = first; i < end; i++) { sum += sums[i]; }
+  var next = sumBefore(lane, sum);
+  for (var i = first; i < end; i++) {
+    let value = sums[i];
+    sums[i] = next;
+    next += value;
+  }
+}
+
+@compute @workgroup_size(256) fn prefixCounts(@builtin(local_invocation_index) lane: u32, @builtin(workgroup_id) wid: vec3u) {
+  let index = wid.x * 256u + lane;
+  counts[index] = sums[wid.x] + sumBefore(lane, counts[index]);
+}
+
+// Each digit owns a 256-bit ballot, one bit for each lane. The rank of a splat
+// is the number of matching lanes before its own.
+var<workgroup> ballots: array<atomic<u32>, 2048>;
+var<workgroup> next: array<u32, 256>;
+@compute @workgroup_size(256) fn scatter(@builtin(local_invocation_index) lane: u32, @builtin(workgroup_id) wid: vec3u) {
+  next[lane] = counts[lane * params.tiles + wid.x];
+  let word = lane >> 5u;
+  let laneBit = 1u << (lane & 31u);
+  for (var row = 0u; row < ROWS; row++) {
+    let index = (wid.x * ROWS + row) * 256u + lane;
+    let used = index < params.count;
+    var key = 0u;
+    if (used) { key = sourceKeys[index]; }
+    let digit = (key >> params.shift) & 255u;
+    if (used) { atomicOr(&ballots[digit * 8u + word], laneBit); }
+    workgroupBarrier();
+    if (used) {
+      var rank = countOneBits(atomicLoad(&ballots[digit * 8u + word]) & (laneBit - 1u));
+      for (var prior = 0u; prior < word; prior++) {
+        rank += countOneBits(atomicLoad(&ballots[digit * 8u + prior]));
+      }
+      let destination = next[digit] + rank;
+      destinationKeys[destination] = key;
+      destinationOrder[destination] = sourceOrder[index];
+    }
+    workgroupBarrier();
+    // Each lane now prepares the digit of its own number for the next row.
+    var matches = 0u;
+    for (var i = 0u; i < 8u; i++) {
+      matches += countOneBits(atomicLoad(&ballots[lane * 8u + i]));
+      atomicStore(&ballots[lane * 8u + i], 0u);
+    }
+    next[lane] += matches;
+    workgroupBarrier();
+  }
 }
 `;
-
-export const SPLAT_RADIX_SCATTER_SUBGROUP_WGSL = `enable subgroups;\n${SPLAT_RADIX_SCATTER_WGSL.replace(
-  `  var rank = countOneBits(atomicLoad(&ballots[first + word]) & (laneBit - 1u));
-  for (var prior = 0u; prior < word; prior++) {
-    rank += countOneBits(atomicLoad(&ballots[first + prior]));
-  }`,
-  `  let matches = subgroupBallot(index < params.count && ((key >> params.shift) & 255u) == digit);
-  let subgroupStart = lid.x - subgroup_invocation_id;
-  let startWord = subgroupStart >> 5u;
-  let startBit = subgroupStart & 31u;
-  var priorRank = 0u;
-  for (var prior = 0u; prior < startWord; prior++) {
-    priorRank += countOneBits(atomicLoad(&ballots[first + prior]));
-  }
-  if (startBit > 0u) {
-    priorRank += countOneBits(atomicLoad(&ballots[first + startWord]) & ((1u << startBit) - 1u));
-  }
-  let rank = priorRank + subgroupBallotExclusiveBitCount(matches);`,
-)}`;
 
 export const SPLAT_BITONIC_SORT_WGSL = `
 struct Params { count: u32, j: u32, k: u32, _pad: u32 };
