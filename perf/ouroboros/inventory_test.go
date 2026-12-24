@@ -572,7 +572,10 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		// bootstrap.js retains it inline, so it is full-anchor-only.
 		"__gosx_scene3d_hdr_api",
 		// Lazy Scene3D Gaussian Splatting chunk (bootstrap-feature-scene3d-splat.js).
-		"__gosx_scene3d_splat_api"))
+		"__gosx_scene3d_splat_api",
+		// Manifests of streamed sections that arrive before the page runtime
+		// starts (server/stream.go fills it, the runtime empties it).
+		"__gosx_manifest_deltas"))
 	if !equalStrings(audit.Reconciliation.MissingFromAnchor, wantReceiptOnly) {
 		t.Fatalf("receipt-only names = %+v, want %+v", audit.Reconciliation.MissingFromAnchor, wantReceiptOnly)
 	}
