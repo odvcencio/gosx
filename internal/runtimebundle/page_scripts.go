@@ -22,6 +22,7 @@ var pageScripts = []embeddedScript{
 	docsPageScript("scene3d-bench-client"),
 	docsPageScript("water-diag"),
 	{"../../examples/gosx-docs/app/capabilities/probe.ts", "../../examples/gosx-docs/app/capabilities/probe.js"},
+	{"../../internal/scene3dgate/probe.ts", "../../internal/scene3dgate/probe.js"},
 	{"../../editor/vscode/extension.ts", "../../editor/vscode/extension.js"},
 }
 

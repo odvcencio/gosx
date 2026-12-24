@@ -86,6 +86,9 @@
 
 ### Added
 
+- **Scene3D render checks (`internal/scene3dgate`, `internal/webgpulimits`):**
+  - `make test-js` now fails when a shader or a bind group layout needs more than the WebGPU core limits allow, or when code uses an optional GPU feature without checking for it. Known cases sit on a list that can only shrink.
+  - `TestScene3DReferenceGate` compares two renders of a scene on a real GPU: image difference, cracks, shimmer, frame time and WebGPU errors. See "Reference-render gates on a real GPU" in `docs/scene3d-image-quality.md`.
 - **Native desktop GPU (`render/gpu/native`):**
   - A new module opens a window on Windows, macOS or Linux (X11) and gives `render/bundle` a GPU device in it, through Direct3D 12, Metal or Vulkan. It needs no C compiler. It refuses a software driver unless the caller allows one. Intel Macs are not supported yet. See `examples/native-webgpu`.
 - **The native renderer reports what it does not draw (`render/bundle`, `scene/preview`, `scene/capability`):**
