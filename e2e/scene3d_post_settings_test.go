@@ -55,6 +55,51 @@ func occludes(without, with image.Image) error {
 	return nil
 }
 
+// keepsOpenFloor wants the floor in front of a low camera as light as before.
+func keepsOpenFloor(without, with image.Image) error {
+	open := image.Rect(10, 190, 310, 232)
+	if d := lumaOf(without, open) - lumaOf(with, open); d > 2 || d < -2 {
+		return fmt.Errorf("the open floor darkens by %.1f, want at most 2", d)
+	}
+	return nil
+}
+
+// darkensToTheWall wants the row of floor that touches the wall as dark as the corner
+// is deep. With the direction of the wall it keeps more light and shows as a line.
+func darkensToTheWall(without, with image.Image) error {
+	deepest := 0.0
+	for y := 140; y < 170; y++ {
+		row := image.Rect(100, y, 220, y+1)
+		deepest = max(deepest, lumaOf(without, row)-lumaOf(with, row))
+	}
+	if deepest < 43 {
+		return fmt.Errorf("the darkest row of the corner loses %.1f, want at least 43", deepest)
+	}
+	return nil
+}
+
+// keepsThinWires wants wires two pixels wide, far in front of a wall, to keep their
+// light. With the direction of the wall behind them they show dark dots.
+func keepsThinWires(without, with image.Image) error {
+	pixels, dark := 0, 0
+	for y := range settingHeight {
+		for x := range settingWidth {
+			if p := pixel8(without, x, y); int(p[0])-int(p[2]) < 70 {
+				continue // not a wire
+			}
+			pixels++
+			r := image.Rect(x, y, x+1, y+1)
+			if lumaOf(without, r)-lumaOf(with, r) > 15 {
+				dark++
+			}
+		}
+	}
+	if pixels < 2000 || dark*12 > pixels {
+		return fmt.Errorf("%d of %d wire pixels lose more than 15, want at most one in twelve of at least 2000", dark, pixels)
+	}
+	return nil
+}
+
 // areaBrightens wants a rectangle brighter by at least by with the setting. The
 // rectangle is for a picture of the setting size and grows with a larger one: a
 // browser window has a smallest width.
@@ -155,6 +200,33 @@ func TestScene3DPostSettings(t *testing.T) {
 				box("right", [3]float64{0.7, 1.3, 0.7}, scene.Vector3{X: 0.6, Y: 0.65, Z: -0.4}, flat("#6090c8", 0.9, 0)),
 			),
 		}
+	}
+	// The floor alone, seen by a camera close to it.
+	low := func(effects ...scene.PostEffect) scene.Props {
+		p := room(effects...)
+		p.Camera = scene.PerspectiveCamera{Position: scene.Vector3{Y: 0.5, Z: 4}, FOV: 50, Near: 0.1, Far: 30}
+		p.Graph = scene.NewGraph(box("floor", [3]float64{20, 0.2, 14}, scene.Vector3{Y: -0.1}, flat("#808080", 0.9, 0)))
+		return p
+	}
+	// A floor that meets a wall, in ambient light only.
+	corner := func(effects ...scene.PostEffect) scene.Props {
+		p := low(effects...)
+		p.Graph = scene.NewGraph(box("floor", [3]float64{20, 0.2, 14}, scene.Vector3{Y: -0.1}, flat("#808080", 0.9, 0)),
+			box("wall", [3]float64{20, 1.2, 0.2}, scene.Vector3{Y: 0.6}, flat("#808080", 0.9, 0)))
+		return p
+	}
+	// Wires about two pixels wide in front of the back wall.
+	wires := func(effects ...scene.PostEffect) scene.Props {
+		p := room(effects...)
+		p.Camera = scene.PerspectiveCamera{Position: scene.Vector3{Y: 1.6, Z: 4}, Rotation: scene.Euler{X: -0.2}, FOV: 50, Near: 0.1, Far: 30}
+		nodes := []scene.Node{box("floor", [3]float64{20, 0.2, 14}, scene.Vector3{Y: -0.1}, flat("#c8c8c8", 0.9, 0)),
+			box("wall", [3]float64{20, 3, 0.2}, scene.Vector3{Y: 1.5, Z: -1.2}, flat("#c8c8c8", 0.9, 0))}
+		for i := -8; i <= 8; i++ {
+			at := scene.Vector3{X: float64(i) * 0.223, Y: 0.8, Z: -0.2 - 0.02*float64(i)}
+			nodes = append(nodes, box(fmt.Sprint("wire", i), [3]float64{0.0326, 1.6, 0.0326}, at, flat("#d09040", 0.9, 0)))
+		}
+		p.Graph = scene.NewGraph(nodes...)
+		return p
 	}
 	// A polished floor with a red block and a green ball standing on it.
 	mirror := func(effects ...scene.PostEffect) scene.Props {
@@ -278,6 +350,9 @@ func TestScene3DPostSettings(t *testing.T) {
 	beside := image.Rect(174, 112, 190, 128) // the black of the ball, right of its highlight
 	cases := []settingCase{
 		{name: "gtao", without: room(), with: room(scene.GTAO{Radius: 24, Intensity: 1.6}), check: occludes, moving: true},
+		{name: "gtao-flat-angle", without: low(), with: low(scene.GTAO{Radius: 6, Intensity: 2}), check: keepsOpenFloor, moving: true},
+		{name: "gtao-wall-line", without: corner(), with: corner(scene.GTAO{Radius: 24, Intensity: 2}), check: darkensToTheWall, moving: true},
+		{name: "gtao-thin-wires", backends: []string{"webgl"}, without: wires(), with: wires(scene.GTAO{Radius: 24, Intensity: 2}), check: keepsThinWires, moving: true},
 		{name: "ssao", without: room(), with: room(scene.SSAO{Radius: 24, Intensity: 1.6}), check: occludes, moving: true},
 		{name: "ssao-indirect-strength", without: room(scene.SSAO{Radius: 24, Intensity: 1.6, IndirectStrength: 0.15}),
 			with: room(scene.SSAO{Radius: 24, Intensity: 1.6}), check: changesPixels(600, 6), moving: true},
