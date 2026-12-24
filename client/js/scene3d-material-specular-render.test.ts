@@ -15,21 +15,32 @@ const { assertBaseUniformLocations } = require("./scene3d-uniform-test-helper.ts
 // settings.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const ts = require("../runtime/node_modules/typescript");
 const { checkGPUBindings } = require("./webgpu-binding-check.mts");
 
+type VMContext = import("node:vm").Context;
+interface TextureState { loaded?: boolean; pending?: boolean; failed?: boolean; view?: object }
+interface MaterialGPUCalls {
+  loads: { url: string; role: string; colorSpace: string }[];
+  // The tests compare views and buffers by identity. Only a sampler has a descriptor.
+  bindGroups: { entries: { binding: number; resource: { descriptor?: GPUSamplerDescriptor } }[] }[];
+  buffers: object[];
+  samplers: GPUSamplerDescriptor[];
+}
+interface LoadingImage { width: number; height: number; onload(): void; onerror(): void }
+
 const srcDir = path.join(__dirname, "bootstrap-src");
 const SHARED_API_EXPORT_MARKER = "// Scene3D shared API";
 
-function readBootstrapSource(name: any) {
+function readBootstrapSource(name: string) {
   return fs.readFileSync(path.join(srcDir, name), "utf8");
 }
 
-function readSceneRuntimeSource(name: any) {
+function readSceneRuntimeSource(name: string) {
   return fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", name), "utf8");
 }
 
@@ -38,17 +49,17 @@ const gltfSource = ts.transpileModule(readSceneRuntimeSource("gltf.ts"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
 
-function trimBeforeSharedApiExport(source: any) {
+function trimBeforeSharedApiExport(source: string) {
   const at = source.indexOf(SHARED_API_EXPORT_MARKER);
   assert.ok(at >= 0, "core '// Scene3D shared API' export marker located");
   return source.slice(0, at);
 }
 
-function runFragment(context: any, source: any, filename: any) {
+function runFragment(context: VMContext, source: string, filename: string) {
   vm.runInContext(source, context, { filename });
 }
 
-function sliceBetween(source: any, startMarker: any, endMarker: any) {
+function sliceBetween(source: string, startMarker: string, endMarker: string) {
   const start = source.indexOf(startMarker);
   assert.ok(start >= 0, "start marker located: " + startMarker);
   const end = source.indexOf(endMarker, start + startMarker.length);
@@ -64,7 +75,7 @@ const SCENE_FRAGMENT_FILES = [
   "13-scene-material.ts",
 ];
 
-function createSceneCoreContext() {
+function createSceneCoreContext(): VMContext {
   const context = vm.createContext({ console, window: {} });
   for (const name of SCENE_FRAGMENT_FILES) {
     runFragment(context, readBootstrapSource(name), name);
@@ -75,16 +86,16 @@ function createSceneCoreContext() {
   return context;
 }
 
-function callIn(context: any, expression: any) {
+function callIn(context: VMContext, expression: string) {
   return vm.runInContext(expression, context, { filename: "scene-specular-expression.js" });
 }
 
-const close6 = (actual: any, expected: any) => Math.abs(actual - expected) <= 1e-6;
+const close6 = (actual: number, expected: number) => Math.abs(actual - expected) <= 1e-6;
 
 // Spec formula used only to compute expectations: F0 = ((ior-1)/(ior+1))^2,
 // with ior 0 pinning the dielectric Fresnel to 1. The functions under test
 // are the production implementations.
-function expectedDielectricF0(ior: any) {
+function expectedDielectricF0(ior: number) {
   return ior === 0 ? 1 : Math.fround(((ior - 1) / (ior + 1)) ** 2);
 }
 
@@ -180,7 +191,7 @@ function setupWebGLRenderer() {
   return { source, context };
 }
 
-function webglUpload(context: any, literal: any) {
+function webglUpload(context: VMContext, literal: string) {
   return callIn(context,
     "(() => { const gl = recordingGL(); const uniforms = uniformSlots();" +
     "uploadMaterial(gl, uniforms, " + literal + ", null);" +
@@ -204,7 +215,7 @@ test("imported PBR factors reach single-skin and GPU palette crowd uniforms", ()
     ],
   };
   const documentLiteral = JSON.stringify(document);
-  const importAndUpload = (index: any, skinKind: any) => callIn(context,
+  const importAndUpload = (index: number, skinKind: string) => callIn(context,
     '(() => {' +
       'const imported = gltfExtractMaterial(' + documentLiteral + ', ' + index + ', null);' +
       'const object = normalizeSceneObject({ kind: "mesh", material: imported' +
@@ -274,7 +285,7 @@ test("imported PBR factors reach single-skin and GPU palette crowd uniforms", ()
   assert.strictEqual(cacheEdit.nextOcclusionStrength, 0.25);
 
   const gpu = setupWebGPURenderer();
-  const packProfile = (profile) => callIn(gpu.context,
+  const packProfile = (profile: object) => callIn(gpu.context,
     "materialUniformData(uniformState, " + JSON.stringify(JSON.parse(JSON.stringify(profile))) + ", false)");
   const gpuBlack = packProfile(importAndUpload(0, "single").profile);
   assert.strictEqual(gpuBlack.u[54], 1);
@@ -301,7 +312,7 @@ test("a normal-texture-only KHR_texture_transform scale reaches the WebGL normal
       { pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1] } },
     ],
   });
-  const upload = index => callIn(context,
+  const upload = (index: number) => callIn(context,
     '(() => {' +
       'const imported = gltfExtractMaterial(' + document + ', ' + index + ', null);' +
       'const object = normalizeSceneObject({ kind: "mesh", material: imported }, 0, null);' +
@@ -315,8 +326,8 @@ test("a normal-texture-only KHR_texture_transform scale reaches the WebGL normal
 
 test("WebGL uploadMaterial uploads the effective specular factors", () => {
   const { context } = setupWebGLRenderer();
-  const upload = (literal) => webglUpload(context, literal);
-  const f0Is = (result, expected) => {
+  const upload = (literal: string) => webglUpload(context, literal);
+  const f0Is = (result: { f0: number[] }, expected: number[]) => {
     assert.ok(Array.isArray(result.f0) && result.f0.length === 3, "specularF0 uploaded as a vec3");
     for (let c = 0; c < 3; c++) {
       assert.ok(close6(result.f0[c], expected[c]),
@@ -409,7 +420,7 @@ test("WebGL uploadMaterial uploads the effective specular factors", () => {
 
 test("WebGL specular-intensity map is neutral when missing, pending or failed", () => {
   const { context } = setupWebGLRenderer();
-  const upload = (literal) => callIn(context,
+  const upload = (literal: string) => callIn(context,
     "(() => { const gl = recordingGL(); const uniforms = uniformSlots();" +
     "uploadMaterial(gl, uniforms, " + literal + ", null);" +
     "return { gl, uniforms }; })()");
@@ -534,7 +545,7 @@ test("WebGL pending specular-intensity map blocks the fast path and a late load 
 
 test("WebGL uploadMaterial normalizes alphaCutoff through the shared normalizer", () => {
   const { context } = setupWebGLRenderer();
-  const cutoffOf = (literal) => callIn(context,
+  const cutoffOf = (literal: string) => callIn(context,
     "(() => { const gl = recordingGL(); uploadMaterial(gl, uniformSlots(), { alphaCutoff: " + literal + " }, null);" +
     "return gl.floats.get('alphaCutoff'); })()");
   // Disabled: missing, null, false, negative, non-finite, non-numeric text.
@@ -559,7 +570,7 @@ test("WebGL uploadMaterial normalizes alphaCutoff through the shared normalizer"
 test("WebGL alphaCutoff resets to disabled on the same uniforms after a masked material", () => {
   const { context } = setupWebGLRenderer();
   callIn(context, "var seqUniforms = uniformSlots();");
-  const cutoffOf = (literal) => callIn(context,
+  const cutoffOf = (literal: string) => callIn(context,
     "(() => { const gl = recordingGL(); uploadMaterial(gl, seqUniforms, " + literal + ", null);" +
     "return gl.floats.get('alphaCutoff'); })()");
   assert.ok(close6(cutoffOf("{ alphaCutoff: 0.5 }"), 0.5));
@@ -751,7 +762,7 @@ test("WebGL PBR shader consumes the uploaded factors in direct and IBL paths", (
 
 test("WebGL specular-color log coefficients stay finite at the extremes", () => {
   const { context } = setupWebGLRenderer();
-  const logs = (literal) => callIn(context, "scenePBRSpecularColorLogs(" + literal + ")");
+  const logs = (literal: string) => callIn(context, "scenePBRSpecularColorLogs(" + literal + ")");
   const defaultLog = Math.log2(0.04);
 
   // Omitted colour falls back to white: the log is exactly log2(IOR F0).
@@ -786,12 +797,12 @@ test("WebGL specular-color log coefficients stay finite at the extremes", () => 
 
 test("WebGL uploadMaterial uploads finite float32 specular-color log coefficients", () => {
   const { context } = setupWebGLRenderer();
-  const upload = (literal) => callIn(context,
+  const upload = (literal: string) => callIn(context,
     "(() => { const gl = recordingGL(); const uniforms = uniformSlots();" +
     "uploadMaterial(gl, uniforms, " + literal + ", null);" +
     "return gl.floats.get('specularColorLog'); })()");
-  const expect = (literal) => callIn(context, "scenePBRSpecularColorLogs(" + literal + ")");
-  const checkVec3 = (logs, label) => {
+  const expect = (literal: string) => callIn(context, "scenePBRSpecularColorLogs(" + literal + ")");
+  const checkVec3 = (logs: number[], label: string) => {
     assert.ok(Array.isArray(logs) && logs.length === 3, label + " uploaded as a vec3");
     for (let c = 0; c < 3; c++) assert.ok(Number.isFinite(logs[c]), label + " log coefficient finite");
   };
@@ -835,7 +846,7 @@ test("WebGL specular-color map stays neutral when missing, pending or failed", (
   const { context } = setupWebGLRenderer();
   callIn(context, "setTextureState('pending-color.png', 'pending')");
   callIn(context, "setTextureState('failed-color.png', 'failed')");
-  const upload = (literal) => callIn(context,
+  const upload = (literal: string) => callIn(context,
     "(() => { const gl = recordingGL(); const uniforms = uniformSlots();" +
     "uploadMaterial(gl, uniforms, " + literal + ", null);" +
     "return { gl, uniforms }; })()");
@@ -978,7 +989,7 @@ test("WebGL PBR shader samples the specular-color map RGB-only before the metall
 function setupWebGPURenderer() {
   const source = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-crowd", "webgpu-water"] });
   const bufMatch = source.match(/_materialUniformBuf\s*=\s*new ArrayBuffer\(\d+\)/);
-  const bufferDecls = "var " + bufMatch[0] + ";\nvar uniformState = { _materialUniformF: new Float32Array(_materialUniformBuf), _materialUniformU: new Uint32Array(_materialUniformBuf) };";
+  const bufferDecls = "var " + bufMatch![0] + ";\nvar uniformState = { _materialUniformF: new Float32Array(_materialUniformBuf), _materialUniformU: new Uint32Array(_materialUniformBuf) };";
   const context = createSceneCoreContext();
   runFragment(context, [
     bufferDecls,
@@ -1027,9 +1038,9 @@ test("sceneNormalizeMaterialAlphaCutoff bridges from the base chunk into the Web
 
 test("WebGPU materialUniformData normalizes alphaCutoff into slot 42", () => {
   const { context } = setupWebGPURenderer();
-  const pack = (literal) => callIn(context,
+  const pack = (literal: string) => callIn(context,
     "materialUniformData(uniformState, " + literal + ", false)");
-  const cutoff = (literal) => pack("{ alphaCutoff: " + literal + " }").data[42];
+  const cutoff = (literal: string) => pack("{ alphaCutoff: " + literal + " }").data[42];
   for (const bad of ["undefined", "null", "-0.25", "NaN", "Infinity", "false",
     "'oops'", "'var(--accent)'"]) {
     assert.strictEqual(cutoff(bad), -1, "alphaCutoff " + bad + " normalizes to -1");
@@ -1044,7 +1055,7 @@ test("WebGPU materialUniformData normalizes alphaCutoff into slot 42", () => {
 
 test("WebGPU material scratch buffer resets and neighbor slots stay put", () => {
   const { context } = setupWebGPURenderer();
-  const pack = (literal) => callIn(context,
+  const pack = (literal: string) => callIn(context,
     "materialUniformData(uniformState, " + literal + ", false)");
   const dirty = pack("{ alphaCutoff: 0.5, specularIntensity: 0.75 }");
   assert.ok(close6(dirty.data[42], 0.5));
@@ -1098,7 +1109,7 @@ test("WebGPU instanceColor varyings are flat (primitive-constant, no interpolati
   // @interpolate(flat) keeps the primitive-constant alpha exact.
   const { source } = setupWebGPURenderer();
   const flat = "@location(5) @interpolate(flat) instanceColor: vec4f,";
-  assert.ok(source.match(/var WGSL_PBR_VOUT = [^\n]+/)[0].includes(flat));
+  assert.ok(source.match(/var WGSL_PBR_VOUT = [^\n]+/)![0].includes(flat));
   for (const shader of ["WGSL_PBR_VERTEX", "WGSL_PBR_INSTANCED_VERTEX", "WGSL_PBR_FRAGMENT"]) {
     const start = source.indexOf("var " + shader + " = [");
     assert.ok(start >= 0 && source.slice(start, source.indexOf("].join", start)).includes("WGSL_PBR_VOUT"), shader);
@@ -1127,7 +1138,7 @@ test("WebGPU materialUniformData packs finite effective specular factors", () =>
   assert.doesNotMatch(source, /_materialUniformBuf\s*=\s*new ArrayBuffer\(192\)/);
   assert.doesNotMatch(source, /_materialUniformBuf\s*=\s*new ArrayBuffer\(176\)/);
 
-  const pack = (literal) => callIn(context,
+  const pack = (literal: string) => callIn(context,
     "materialUniformData(uniformState, " + literal + ", false)");
 
   const def = pack("{}");
@@ -1287,7 +1298,7 @@ function setupWebGPUMaterialBinding() {
   const source = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-crowd", "webgpu-water"] });
   const context = createSceneCoreContext();
   const bufMatch = source.match(/_materialUniformBuf\s*=\s*new ArrayBuffer\(\d+\)/);
-  const bufferDecls = "var " + bufMatch[0] + ";\nvar uniformState = { _materialUniformF: new Float32Array(_materialUniformBuf), _materialUniformU: new Uint32Array(_materialUniformBuf), materialFrame: { buffer: null } };";
+  const bufferDecls = "var " + bufMatch![0] + ";\nvar uniformState = { _materialUniformF: new Float32Array(_materialUniformBuf), _materialUniformU: new Uint32Array(_materialUniformBuf), materialFrame: { buffer: null } };";
   runFragment(context, [
     bufferDecls,
     sliceBetween(source, "function wgpuHasLobeMaps", "function wgpuBakeLobeStack"),
@@ -1306,8 +1317,8 @@ function setupWebGPUMaterialBinding() {
 // Stubs only the GPU resource and texture-loader boundaries; the production
 // materialUniformData, createMaterialBindGroup and bind-group cache execute
 // for real against the real 256-byte shared buffer.
-function makeGPUHarness(context, textureStates) {
-  const calls = { loads: [], bindGroups: [] as Array<{ entries: Array<{ binding: number }> }>, buffers: [], samplers: [] };
+function makeGPUHarness(context: import("node:vm").Context, textureStates: Record<string, TextureState>) {
+  const calls: MaterialGPUCalls = { loads: [], bindGroups: [], buffers: [], samplers: [] };
   context.GPUBufferUsage = { UNIFORM: 0x40, COPY_DST: 0x8 };
   context.placeholderView = { __view: "placeholder" };
   context.linearSampler = { __sampler: "linear", descriptor: { addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" } };
@@ -1315,7 +1326,7 @@ function makeGPUHarness(context, textureStates) {
   context.defaultMaterialOwner = {};
   context.materialBindGroupLayout = { __layout: "material" };
   context.gpuRes = { placeholderView: context.placeholderView, linearSampler: context.linearSampler, textureCache: context.textureCache, defaultMaterialOwner: context.defaultMaterialOwner, materialBindGroupLayout: context.materialBindGroupLayout };
-  context.wgpuLoadTexture = function (device, url, cache, descriptor, role, colorSpace) {
+  context.wgpuLoadTexture = function (device: object, url: string, cache: object, descriptor: object | undefined, role: string, colorSpace: string) {
     calls.loads.push({ url, role, colorSpace });
     const state = textureStates[url];
     if (!state || !state.loaded) {
@@ -1325,7 +1336,7 @@ function makeGPUHarness(context, textureStates) {
     return { loaded: true, view: state.view };
   };
   context.meshState = {};
-  context.wgpuCachedTrackedBuffer = function (meshState, device, owner, slot) {
+  context.wgpuCachedTrackedBuffer = function (meshState: object, device: object, owner: Record<string, object>, slot: string) {
     if (!owner[slot]) {
       const buffer = { __buffer: slot };
       owner[slot] = buffer;
@@ -1334,8 +1345,8 @@ function makeGPUHarness(context, textureStates) {
     return owner[slot];
   };
   context.device = checkGPUBindings({
-    createSampler: (descriptor) => { calls.samplers.push(descriptor); return { descriptor }; },
-    createBindGroup: (desc) => {
+    createSampler: (descriptor: GPUSamplerDescriptor) => { calls.samplers.push(descriptor); return { descriptor }; },
+    createBindGroup: (desc: MaterialGPUCalls["bindGroups"][number]) => {
       calls.bindGroups.push(desc);
       return { __bg: calls.bindGroups.length };
     },
@@ -1344,7 +1355,7 @@ function makeGPUHarness(context, textureStates) {
   // second materialUniformData call would re-zero the flags.
   const realPack = context.materialUniformData;
   context.__lastUniform = null;
-  context.materialUniformData = function (...args) {
+  context.materialUniformData = function (...args: unknown[]) {
     const packed = realPack(...args);
     context.__lastUniform = packed;
     return packed;
@@ -1352,7 +1363,7 @@ function makeGPUHarness(context, textureStates) {
   return calls;
 }
 
-function lastBoundResource(calls, binding) {
+function lastBoundResource(calls: MaterialGPUCalls, binding: number) {
   const last = calls.bindGroups[calls.bindGroups.length - 1];
   assert.ok(last, "a bind group was created");
   const entry = last.entries.find((candidate) => candidate.binding === binding);
@@ -1420,7 +1431,7 @@ test("WebGPU specular-intensity loaded map binds the real view and reuses the bi
 
 test("WebGPU specular-intensity late load and new view invalidate the cached bind group", () => {
   const { context } = setupWebGPUMaterialBinding();
-  const state = { loaded: false };
+  const state: TextureState = { loaded: false };
   const calls = makeGPUHarness(context, { "late.png": state });
   context.material = { textureDescriptors: { specularIntensity: { uri: "late.png" } } };
   context.owner = {};
@@ -1457,36 +1468,36 @@ test("WebGPU material bind group layout declares specular-intensity texture and 
   runFragment(context,
     sliceBetween(source, "function wgpuCreateMaterialBindGroupLayout", "function wgpuCreatePointsBindGroupLayout"),
     "webgpu-layout-extract.js");
-  context.device = { createBindGroupLayout: (desc) => desc };
+  context.device = { createBindGroupLayout: (desc: GPUBindGroupLayoutDescriptor) => desc };
   const desc = callIn(context, "wgpuCreateMaterialBindGroupLayout(device)");
   assert.strictEqual(desc.entries.length, 20);
   assert.strictEqual(desc.entries.find((entry: {binding: number}) => entry.binding === 22).buffer.type, "read-only-storage");
   // The found entry objects were created inside the VM with foreign Object
   // prototypes; compare JSON roundtrips so only the values matter.
   assert.deepStrictEqual(JSON.parse(JSON.stringify(
-    desc.entries.find((entry) => entry.binding === 13))),
+    desc.entries.find((entry: GPUBindGroupLayoutEntry) => entry.binding === 13))),
     { binding: 13, visibility: 2, texture: { sampleType: "float" } });
   assert.deepStrictEqual(JSON.parse(JSON.stringify(
-    desc.entries.find((entry) => entry.binding === 14))),
+    desc.entries.find((entry: GPUBindGroupLayoutEntry) => entry.binding === 14))),
     { binding: 14, visibility: 2, sampler: {} });
   assert.deepStrictEqual(JSON.parse(JSON.stringify(
-    desc.entries.find((entry) => entry.binding === 15))),
+    desc.entries.find((entry: GPUBindGroupLayoutEntry) => entry.binding === 15))),
     { binding: 15, visibility: 2, texture: { sampleType: "float" } });
   assert.deepStrictEqual(JSON.parse(JSON.stringify(
-    desc.entries.find((entry) => entry.binding === 16))),
+    desc.entries.find((entry: GPUBindGroupLayoutEntry) => entry.binding === 16))),
     { binding: 16, visibility: 2, sampler: {} });
 });
 
 test("WebGPU packed log coefficients reconstruct clamped reflectance numerically", () => {
   const { context } = setupWebGPURenderer();
-  const pack = (literal) => callIn(context, "materialUniformData(uniformState, " + literal + ", false)");
+  const pack = (literal: string) => callIn(context, "materialUniformData(uniformState, " + literal + ", false)");
   const TOL = 1e-6;
 
   // JS reconstruction of the production WGSL expression
   // exp2(min(logCoef + log2(texel), 0)) * specF90 for a positive texel.
   // Math.fround models the f32 shader math; this validates the PACKED f32
   // coefficients and is NOT real GPU execution (browser tests follow).
-  const reconstruct = (texel, logCoef, f90) => {
+  const reconstruct = (texel: number, logCoef: number, f90: number) => {
     if (texel === 1) return null; // exact white takes the specF0 branch
     if (!(texel > 0) || logCoef <= -1e29) return 0;
     const sum = Math.fround(logCoef + Math.fround(Math.log2(texel)));
@@ -1498,7 +1509,7 @@ test("WebGPU packed log coefficients reconstruct clamped reflectance numerically
   const def = pack("{}");
   // Fractional 0.1 texel: unclamped 0.04 * 0.1.
   const frac = reconstruct(0.1, def.data[48], def.data[47]);
-  assert.ok(Math.abs(frac - 0.04 * 0.1) <= TOL, "0.1 texel reconstructs 0.004, got " + frac);
+  assert.ok(Math.abs(frac! - 0.04 * 0.1) <= TOL, "0.1 texel reconstructs 0.004, got " + frac);
   // Exact white retains the old effective F0 (the specF0 branch value).
   assert.ok(close6(def.data[44], 0.04));
   // Sentinel reconstructs to exact zero for any positive texel.
@@ -1509,14 +1520,14 @@ test("WebGPU packed log coefficients reconstruct clamped reflectance numerically
   const half = pack("{ specularIntensity: 0.5 }");
   const alpha = 128 / 255;
   const halfFrac = reconstruct(0.1, half.data[48], Math.fround(half.data[47] * Math.fround(alpha)));
-  assert.ok(Math.abs(halfFrac - 0.04 * 0.1 * (0.5 * alpha)) <= TOL,
+  assert.ok(Math.abs(halfFrac! - 0.04 * 0.1 * (0.5 * alpha)) <= TOL,
     "intensity-map alpha scales the color-textured F0, got " + halfFrac);
 
   // Real counterexample: IOR 1+EPS with a Number.MAX_VALUE colour keeps a
   // huge finite log (the rejected 1e32 ceiling returned 0.1232595 here).
   const extreme = pack("{ ior: 1 + Number.EPSILON, specularColor: [Number.MAX_VALUE, Number.MAX_VALUE, Number.MAX_VALUE] }");
   assert.ok(Number.isFinite(extreme.data[48]) && extreme.data[48] > 0);
-  assert.ok(Math.abs(reconstruct(0.1, extreme.data[48], extreme.data[47]) - 1) <= TOL,
+  assert.ok(Math.abs(reconstruct(0.1, extreme.data[48], extreme.data[47])! - 1) <= TOL,
     "0.1 texel with a huge coefficient clamps to 1 before intensity");
   // Zero texel with the same huge coefficient stays exactly 0, never 1.
   assert.strictEqual(reconstruct(0, extreme.data[48], extreme.data[47]), 0);
@@ -1579,7 +1590,7 @@ test("WebGPU specular-color map binds at 15/16 with srgb role and flags 41/51 in
 
 test("WebGPU specular-color late load and new view invalidate the cached bind group", () => {
   const { context } = setupWebGPUMaterialBinding();
-  const state = { loaded: false };
+  const state: TextureState = { loaded: false };
   const calls = makeGPUHarness(context, { "late-c.png": state });
   context.material = { textureDescriptors: { specularColor: { uri: "late-c.png" } } };
   context.owner = {};
@@ -1638,7 +1649,7 @@ test("signed and zero normal scales survive glTF, object profiles and both rende
     assert.match(gpuBackend.source, /textureSample\(normalTex, normalSamp, materialUV \* vec2f\(material\.modelScaleSigns\.w, material\.normalUVScaleV\)\)/);
     for (const actual of [Array.from(result.scale), [packed[39], packed[43]]]) {
       const uv = [0.123, 0.234];
-      const repeat = x => x - Math.floor(x);
+      const repeat = (x: number) => x - Math.floor(x);
       const sampled = uv.map((x, i) => repeat(x * actual[i]));
       const want = expected.map((x, i) => repeat(uv[i] * x));
       assert.deepEqual(sampled, want);
@@ -1653,21 +1664,21 @@ test("glTF wrap modes reach WebGL NPOT uploads and WebGPU bindings and invalidat
   runFragment(context, gltfSource, "gltf.ts");
   const source = readSceneRendererBackendSrc("webgl");
   runFragment(context, sliceBetween(source, "function scenePBRTextureDescriptor", "// Bind a texture record"), "texture-loader.js");
-  const images = [];
-  context.Image = class { constructor() { this.width = 63; this.height = 45; images.push(this); } };
+  const images: LoadingImage[] = [];
+  context.Image = class { declare width: number; declare height: number; declare onload: () => void; declare onerror: () => void; constructor() { this.width = 63; this.height = 45; images.push(this); } };
   context.scenePBRTextureLooksHDR = () => false;
   context.scenePBRIsKTX2URL = () => false;
   context.scenePBRNotifyTextureSettled = () => {};
-  const parameters = [], extQueries = [];
+  const parameters: [axis: number, value: number][] = [], extQueries = [];
   let mipmaps = 0;
   context.gl = { TEXTURE_2D: 3553, TEXTURE_CUBE_MAP: 34067, TEXTURE_MIN_FILTER: 10241, TEXTURE_MAG_FILTER: 10240,
     TEXTURE_WRAP_S: 10242, TEXTURE_WRAP_T: 10243, CLAMP_TO_EDGE: 33071,
     LINEAR: 9729, LINEAR_MIPMAP_LINEAR: 9987, RGBA: 6408, UNSIGNED_BYTE: 5121,
     createTexture: () => ({}), bindTexture() {}, texImage2D() {},
-    getParameter: (p) => p === 0x84FF ? 4 : null, activeTexture() {},
-    getExtension: (name) => { extQueries.push(name); return name === "EXT_texture_filter_anisotropic" ? { TEXTURE_MAX_ANISOTROPY_EXT: 0x84FE, MAX_TEXTURE_MAX_ANISOTROPY_EXT: 0x84FF } : null; },
-    texParameteri: (target, axis, value) => parameters.push([axis, value]),
-    texParameterf: (target, axis, value) => parameters.push([axis, value]),
+    getParameter: (p: number) => p === 0x84FF ? 4 : null, activeTexture() {},
+    getExtension: (name: string) => { extQueries.push(name); return name === "EXT_texture_filter_anisotropic" ? { TEXTURE_MAX_ANISOTROPY_EXT: 0x84FE, MAX_TEXTURE_MAX_ANISOTROPY_EXT: 0x84FF } : null; },
+    texParameteri: (target: number, axis: number, value: number) => parameters.push([axis, value]),
+    texParameterf: (target: number, axis: number, value: number) => parameters.push([axis, value]),
     generateMipmap: () => mipmaps++, };
   context.cache = new Map();
   const gpu = setupWebGPUMaterialBinding();
@@ -1684,7 +1695,7 @@ test("glTF wrap modes reach WebGL NPOT uploads and WebGPU bindings and invalidat
     context.descriptor = profile.textureDescriptors.normal;
     parameters.length = 0;
     const record = callIn(context, 'scenePBRLoadTexture(gl, "shared.png", cache, descriptor, "normal", "linear")');
-    images.at(-1).onload();
+    images.at(-1)!.onload();
     assert.equal(record.loaded, true);
     assert.equal(record.width, 63);
     assert.equal(record.height, 45);
@@ -1699,8 +1710,8 @@ test("glTF wrap modes reach WebGL NPOT uploads and WebGPU bindings and invalidat
     previousGroup = group;
     for (const binding of [2, 4]) {
       const sampler = lastBoundResource(calls, binding);
-      assert.equal(sampler.descriptor.addressModeU, u);
-      assert.equal(sampler.descriptor.addressModeV, v);
+      assert.equal(sampler.descriptor!.addressModeU, u);
+      assert.equal(sampler.descriptor!.addressModeV, v);
     }
     assert.equal(callIn(gpu.context, 'createMaterialBindGroup(uniformState, gpuRes, meshState, device, material, false, owner)'), group, "unchanged samplers reuse the bind group");
   }
@@ -1719,12 +1730,12 @@ test("KTX2 material uploads restore the declared wrap modes after decoder defaul
   const gl = { TEXTURE_2D: 3553, TEXTURE_CUBE_MAP: 34067, TEXTURE_WRAP_S: 10242, TEXTURE_WRAP_T: 10243,
     getParameter() { return null; }, activeTexture() {}, bindTexture() {},
     TEXTURE_MIN_FILTER: 10241, TEXTURE_MAG_FILTER: 10240, LINEAR: 9729,
-    texParameteri: (target, axis, value) => parameters.set(axis, value) };
+    texParameteri: (target: number, axis: number, value: number) => parameters.set(axis, value) };
   context.scenePBRKTX2API = () => ({ load: async () => ({ faces: 1, levels: [{}], width: 63, height: 45 }),
     uploadWebGL2: () => { parameters.set(10242, 33071); parameters.set(10243, 33071); } });
   context.scenePBRNotifyTextureSettled = () => {};
   for (const [wrapS, wrapT] of [[10497, 10497], [33071, 33648]]) {
-    const record = { descriptor: { wrapS, wrapT } };
+    const record: { descriptor: object; loaded?: boolean } = { descriptor: { wrapS, wrapT } };
     await context.scenePBRUploadKTX2Texture(gl, "normal.ktx2", record);
     assert.equal(record.loaded, true);
     assert.equal(parameters.get(10242), wrapS);
@@ -1762,10 +1773,10 @@ function setupTextureUploadHarness() {
   const { context } = setupWebGLRenderer();
   const source = readSceneRendererBackendSrc("webgl");
   runFragment(context, sliceBetween(source, "function scenePBRTextureLive", "// Bind a texture record"), "texture-upload.js");
-  const images = [];
-  context.Image = class { constructor() { this.width = 4; this.height = 4; images.push(this); } };
-  context.scenePBRTextureLooksHDR = url => url.endsWith(".hdr");
-  context.scenePBRIsKTX2URL = url => url.endsWith(".ktx2");
+  const images: LoadingImage[] = [];
+  context.Image = class { declare width: number; declare height: number; declare onload: () => void; declare onerror: () => void; constructor() { this.width = 4; this.height = 4; images.push(this); } };
+  context.scenePBRTextureLooksHDR = (url: string) => url.endsWith(".hdr");
+  context.scenePBRIsKTX2URL = (url: string) => url.endsWith(".ktx2");
   context.scenePBRKTX2API = () => null;
   context.window.__gosx_scene3d_hdr_api = { parse: () => ({}), linear: () => ({ width: 1, height: 1, pixels: new Float32Array(4) }) };
   context.sceneParseRadianceHDR = () => ({ width: 1, height: 1, data: [1, 2, 3] });
@@ -1777,7 +1788,7 @@ function setupTextureUploadHarness() {
   // sampler restore and epoch settlement keep their success and failure
   // behaviour (a throwing texImage2D still lands in the caller's catch).
   context.window.__gosx_scene3d_api = {
-    loadHDR: async (url) => {
+    loadHDR: async (url: string) => {
       const response = await context.fetch(url);
       if (!response || !response.ok) throw new Error("HDR fetch failed: " + url);
       const buffer = await response.arrayBuffer();
@@ -1799,13 +1810,13 @@ function setupTextureUploadHarness() {
     FLOAT: 5126, UNSIGNED_BYTE: 5121,
     activeUnit: 33984, bindings: new Map(), bindingCalls: 0, uploads: 0,
     createTexture: () => ({}), getExtension: () => ({}),
-    getParameter(name) {
+    getParameter(name: number) {
       if (name === this.ACTIVE_TEXTURE) return this.activeUnit;
       const target = name === this.TEXTURE_BINDING_2D ? this.TEXTURE_2D : this.TEXTURE_CUBE_MAP;
       return this.bindings.get(`${this.activeUnit}:${target}`) || null;
     },
-    activeTexture(unit) { this.activeUnit = unit; },
-    bindTexture(target, texture) {
+    activeTexture(unit: number) { this.activeUnit = unit; },
+    bindTexture(target: number, texture: object | null) {
       this.bindingCalls++;
       this.bindings.set(`${this.activeUnit}:${target}`, texture);
     },
@@ -1816,13 +1827,13 @@ function setupTextureUploadHarness() {
   runFragment(context, "var lobeResources = null;\n" + sliceBetween(source, "const textureCache ", "// Persistent shadow pass state"), "renderer-texture-generation.js");
   const cache = callIn(context, "textureCache");
   const uniforms = callIn(context, "uniformSlots()");
-  const load = (url, descriptor) => context.scenePBRLoadTexture(gl, url, cache, descriptor, "base-color", "srgb");
+  const load = (url: string, descriptor?: object) => context.scenePBRLoadTexture(gl, url, cache, descriptor, "base-color", "srgb");
   const resident = load("resident.png");
-  images.at(-1).onload();
+  images.at(-1)!.onload();
   const material = { color: "#ffffff", texture: "resident.png" };
   context.uploadMaterial(gl, uniforms, material, cache);
   const draw = () => context.uploadMaterial(gl, uniforms, material, cache);
-  const binding = target => gl.getParameter(target === gl.TEXTURE_CUBE_MAP ? gl.TEXTURE_BINDING_CUBE_MAP : gl.TEXTURE_BINDING_2D);
+  const binding = (target: number) => gl.getParameter(target === gl.TEXTURE_CUBE_MAP ? gl.TEXTURE_BINDING_CUBE_MAP : gl.TEXTURE_BINDING_2D);
   return { context, gl, cache, images, uniforms, resident, load, draw, binding,
     notifications: () => notifications };
 }
@@ -1842,7 +1853,7 @@ test("creating a pending texture preserves the current material's 2D and cube sa
 test("a delayed PNG preserves cached samplers and invalidates exactly one material epoch", () => {
   const h = setupTextureUploadHarness();
   const delayed = h.load("delayed.png");
-  const image = h.images.at(-1);
+  const image = h.images.at(-1)!;
   // The currently active unit can belong to a different, settled material.
   h.gl.activeTexture(h.gl.TEXTURE0 + 5);
   const other = {};
@@ -1866,7 +1877,7 @@ test("a delayed PNG preserves cached samplers and invalidates exactly one materi
 test("HDR settlement restores samplers on successful and throwing uploads", async () => {
   for (const fails of [false, true]) {
     const h = setupTextureUploadHarness();
-    let resolve;
+    let resolve!: (response: { ok: boolean; arrayBuffer(): Promise<ArrayBuffer> }) => void;
     h.context.fetch = () => new Promise(r => { resolve = r; });
     const record = h.load("environment.hdr");
     h.gl.bindTexture(h.gl.TEXTURE_2D, h.resident.texture);
@@ -1890,7 +1901,7 @@ test("KTX2 settlement preserves 2D and cube samplers, including decoder failures
       h.gl.bindTexture(target, original);
       h.context.scenePBRKTX2API = () => ({
         load: async () => ({ faces, width: 4, height: 4, levels: [{}] }),
-        uploadWebGL2(gl, _image, opts) {
+        uploadWebGL2(gl: Pick<WebGL2RenderingContext, "bindTexture">, _image: object, opts: { texture: WebGLTexture }) {
           gl.bindTexture(target, opts.texture);
           if (fails) throw new Error("decode refused");
         },
@@ -1910,7 +1921,7 @@ test("KTX2 settlement preserves 2D and cube samplers, including decoder failures
 test("PNG load and upload failures invalidate caches while disposed callbacks stay inert", () => {
   for (const failure of ["load", "upload", "disposed"]) {
     const h = setupTextureUploadHarness();
-    const record = h.load("delayed.png"), image = h.images.at(-1);
+    const record = h.load("delayed.png"), image = h.images.at(-1)!;
     h.gl.bindTexture(h.gl.TEXTURE_2D, h.resident.texture);
     const epoch = h.cache._sceneTextureEpoch, uploads = h.gl.uploads, notices = h.notifications();
     if (failure === "load") image.onerror();

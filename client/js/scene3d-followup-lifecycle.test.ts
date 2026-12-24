@@ -1,18 +1,22 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert/strict");
 const {FakeWebGLContext,createContext,installManualRAF,runScript,flushAsyncWork,bootstrapRuntimeSource,freshFeatureBundleSource,installManualTimers} = require("./runtime-test-harness.ts");
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type FakeEvent = import("./runtime-test-harness.ts").FakeEvent;
+type SceneHandle = import("./runtime-test-harness.ts").SceneHandle;
+interface LifecycleOptions { parallel?: boolean; reduced?: boolean; tier?: string; reject?(source: string): boolean }
 
 function water(paused=false) {
- const entry = {id:"tide",resolution:16,surfaceResolution:4,seedDrops:0,activeObject:"None",objectKind:"none",renderPool:false,paused};
+ const entry: Record<string, unknown> = {id:"tide",resolution:16,surfaceResolution:4,seedDrops:0,activeObject:"None",objectKind:"none",renderPool:false,paused};
  for (const name of ["simulation","normal","pool","surface"]) {
   entry[name+"VertexGLES"] = "void main() {}";
   entry[name+"FragmentGLES"] = `void main() { /* ${name}-program */ }`;
  }
  return entry;
 }
-function harness(options={}) {
+function harness(options: LifecycleOptions={}) {
  let complete = !options.parallel;
- const contexts=[];
+ const contexts: InstanceType<typeof FakeWebGLContext>[]=[];
  const env=createContext({disableCanvas2D:true,prefersReducedMotion:options.reduced,createWebGL2Context() {
   const gl=new FakeWebGLContext(); contexts.push(gl);
   gl.createSampler=()=>({});gl.samplerParameteri=()=>{};gl.bindSampler=()=>{};gl.deleteSampler=()=>{};
@@ -29,21 +33,21 @@ function harness(options={}) {
   const element=create(tag);
   if(tag==="canvas") {
    const dispatch=element.dispatchEvent.bind(element), get=element.getContext.bind(element);
-   element.dispatchEvent=e=>{const result=dispatch(e);if(e.bubbles && element.parentNode) element.parentNode.dispatchEvent(e);return result;};
-   element.getContext=(...args)=>{const gl=get(...args);if(gl instanceof FakeWebGLContext) gl.canvas=element;return gl;};
+   element.dispatchEvent=e=>{const result=dispatch(e);if(e.bubbles && element.parentNode) (element.parentNode as FakeElement).dispatchEvent(e);return result;};
+   element.getContext=((...args: Parameters<typeof get>)=>{const gl=get(...args);if(gl instanceof FakeWebGLContext) gl.canvas=element;return gl;}) as FakeElement["getContext"];
   }
   return element;
  };
  const timers=installManualTimers(env.context),raf=installManualRAF(env.context);
  runScript(bootstrapRuntimeSource,env.context,"bootstrap-runtime.js");
- let factory; const register=env.context.__gosx_register_engine_factory;
- env.context.__gosx_register_engine_factory=(name,value)=>{if(name==="GoSXScene3D") factory=value;register(name,value);};
+ let factory!: (context: object) => Promise<SceneHandle>; const register=env.context.__gosx_register_engine_factory;
+ env.context.__gosx_register_engine_factory=(name: string,value: typeof factory)=>{if(name==="GoSXScene3D") factory=value;register(name,value);};
  for(const name of ["scene3d","scene3d-webgl","scene3d-webgl-ocean"]) runScript(freshFeatureBundleSource(name),env.context,name+".js");
  env.context.__gosx_scene3d_webgl_api.prepareScenePBRInitialRenderer=null;
  const mount=env.document.createElement("div"); env.document.body.appendChild(mount);
  let frame=0;
  async function advance(count=8) {for(let i=0;i<count;i++){timers.runDelay(0);timers.runDelay(16);await flushAsyncWork();raf.flush(++frame*16);}}
- async function start(scene) {const pending=factory({mount,emit(){},props:{capabilityTier:options.tier,preferWebGL:true,width:320,height:180,forceWebGL:true,scene:{objects:[],...scene}}});await advance();return pending;}
+ async function start(scene: object) {const pending=factory({mount,emit(){},props:{capabilityTier:options.tier,preferWebGL:true,width:320,height:180,forceWebGL:true,scene:{objects:[],...scene}}});await advance();return pending;}
  return {env,contexts,mount,raf,timers,factory,start,advance,setComplete(){complete=true;}};
 }
 
@@ -74,18 +78,18 @@ test("cloud-only mounts animate, pause, resume, and respect reduced motion",asyn
 });
 
 for(const failure of ["surface","world"]) test(`${failure} shader rejection in mounted water stops with an explicit unsupported state`,async t=>{
- const h=harness({parallel:true,reject:source=>failure==="surface" ? source.includes("surface-program") : source.includes("u_normalUVScale") && !source.includes("a_instanceMatrix")});
+ const h=harness({parallel:true,reject:(source: string)=>failure==="surface" ? source.includes("surface-program") : source.includes("u_normalUVScale") && !source.includes("a_instanceMatrix")});
  const c=await h.start({waterSystems:[water()],environment:failure==="world" ? {ocean:{}} : {}});t.after(()=>c.dispose());
  h.setComplete();await h.advance(16);
  assert.equal(h.mount.getAttribute("data-gosx-scene3d-backend"),"unsupported");
  assert.equal(h.mount.getAttribute("data-gosx-scene3d-ready"),"false");
- assert.match(h.mount.getAttribute("data-gosx-scene3d-renderer-fallback"),/shader-failed/);
+ assert.match(h.mount.getAttribute("data-gosx-scene3d-renderer-fallback")!,/shader-failed/);
  assert.equal(h.mount.getAttribute("data-gosx-scene3d-render-loop-wants-animation"),"false");
  const count=h.contexts.length;await h.advance(20);assert.equal(h.contexts.length,count,"failure does not repeatedly recreate the renderer");
 });
 
 test("superseded shader preparation does not retain a readiness listener",async t=>{
- const h=harness();let release,seen;
+ const h=harness();let release!: (value: unknown) => void,seen!: (value?: unknown) => void;
  const preparing=new Promise(resolve=>{seen=resolve;});
  h.env.context.__gosx_scene3d_webgl_api.prepareScenePBRInitialRenderer=()=>{seen();return new Promise(resolve=>{release=resolve;});};
  const abandoned=h.factory({mount:h.mount,props:{forceWebGL:true}});
@@ -95,7 +99,7 @@ test("superseded shader preparation does not retain a readiness listener",async 
  const replacement=await h.start({environment:{ocean:{}}});t.after(()=>replacement.dispose());
  release(null);await abandoned;
  assert.equal(h.mount.listenerCount("gosx:scene3d:program-ready"),1);
- assert.doesNotThrow(()=>h.mount.dispatchEvent(new Event("gosx:scene3d:program-ready")));
+ assert.doesNotThrow(()=>h.mount.dispatchEvent(new Event("gosx:scene3d:program-ready") as Event & FakeEvent));
  replacement.dispose();assert.equal(h.mount.listenerCount("gosx:scene3d:program-ready"),0);
 });
 
@@ -124,7 +128,7 @@ test("resuming a visible WebGL water scene after 8s idle trim keeps water simula
   for (const gl of h.contexts) {
    const simProg = gl.programMatching("simulation-program");
    if (!simProg) continue;
-   let currentId = 0;
+   let currentId: number | null = 0;
    for (const op of gl.ops) {
     if (op[0] === "useProgram") currentId = op[1];
     else if ((op[0] === "drawArrays" || op[0] === "drawElements") && currentId === simProg.id) count++;
@@ -161,7 +165,7 @@ test("pending renderer frames do not promote the adaptive quality ladder", async
    supportsBundle: () => true,
   }),
  });
- const pending = (h.factory as unknown as (o: unknown) => Promise<any>)({
+ const pending = h.factory({
   mount: h.mount,
   emit() {},
   props: {
@@ -201,7 +205,7 @@ for (const authored of [{}, { adaptiveTargetFrameMS: 16.7, autoQualityGovernor: 
    capabilities: ["webgl", "webgl2"],
    create: () => ({ backend: "webgl", render: () => "submitted", resize() {}, dispose() {}, setLifecycle() {}, supportsBundle: () => true }),
   });
-  const pending = (h.factory as unknown as (o: unknown) => Promise<any>)({ mount: h.mount, emit() {}, props: {
+  const pending = h.factory({ mount: h.mount, emit() {}, props: {
    forceWebGL: true, width: 320, height: 180, autoRotate: true, adaptiveWarmupFrames: 0, qualityLadderPromoteFrames: 6,
    qualityLadder: [{ name: "low", postEffects: [] }, { name: "high", postEffects: [] }], scene: { objects: [] }, ...authored,
   } });
@@ -234,7 +238,7 @@ test("hub-motion events honor maxFrameRate on animated mounts and stay silent wh
    supportsBundle: () => true,
   }),
  });
- const pending = (h.factory as unknown as (o: unknown) => Promise<any>)({
+ const pending = h.factory({
   mount: h.mount,
   emit() {},
   props: {

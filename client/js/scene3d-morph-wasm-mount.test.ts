@@ -5,7 +5,7 @@
 // client/js; no GPU hardware required.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const {
   bootstrapSource,
   FakeElement,
@@ -16,6 +16,13 @@ const {
   runScript,
   flushAsyncWork,
 } = require("./runtime-test-harness.ts");
+type FakeWebGLContext = import("./runtime-test-harness.ts").FakeWebGLContext;
+type MotionMixerCalls = import("./runtime-test-harness.ts").MotionMixerCalls;
+type SandboxContext = import("./runtime-test-harness.ts").SandboxContext;
+
+// What the runtime hands to applyMorphPose, and what a spy on it keeps.
+interface MorphEntry { vertices: { positions: Float32Array }; meta: { nodeIndex: number } }
+interface MorphTick { owner: MorphEntry["vertices"] | null; positions: number[]; positionsRef?: Float32Array | null }
 
 const BASE_TRIANGLES = [[0, 0, 0], [1, 0, 0], [0, 1, 0]];
 const FULL_FOLD = [
@@ -31,9 +38,9 @@ const FINAL_WEIGHTS = [1, 0.5, -0.25, 2, 0.75];
 // weights). Chunk headers follow the GLB spec: [length][type] — JSON length
 // at 12 / type at 16; BIN length then type.
 function buildMorphGLBBytes() {
-  const floats = [];
+  const floats: number[] = [];
   const accessors = [];
-  function pushAccessor(values, type, count) {
+  function pushAccessor(values: number[], type: string, count: number) {
     const index = accessors.length;
     accessors.push({ bufferView: 0, byteOffset: floats.length * 4, componentType: 5126, count, type });
     for (const value of values) floats.push(value);
@@ -51,7 +58,7 @@ function buildMorphGLBBytes() {
     [0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05],
   ];
   const targets = targetPos.map((pos, t) => {
-    const target = { POSITION: pushAccessor(pos, "VEC3", 3) };
+    const target: { POSITION: number; NORMAL?: number; TANGENT?: number } = { POSITION: pushAccessor(pos, "VEC3", 3) };
     if (t === 0) {
       target.NORMAL = pushAccessor([0, 0, 0.25, 0, 0, 0.25, 0, 0, 0.25], "VEC3", 3);
       target.TANGENT = pushAccessor([0, 1, 0, 0, 1, 0, 0, 1, 0], "VEC3", 3);
@@ -117,7 +124,7 @@ function buildMorphGLBBytes() {
   return new Uint8Array(glb);
 }
 
-function assertClose(actual, expected, label, tolerance) {
+function assertClose(actual: ArrayLike<number>, expected: number[], label: string, tolerance?: number) {
   const tol = tolerance == null ? 1e-5 : tolerance;
   assert.equal(actual.length, expected.length, label + " length");
   for (let i = 0; i < expected.length; i += 1) {
@@ -125,14 +132,14 @@ function assertClose(actual, expected, label, tolerance) {
   }
 }
 
-function assertTriangle(actual, expected, label, tolerance) {
+function assertTriangle(actual: number[] | Float32Array, expected: number[][], label: string, tolerance?: number) {
   assert.equal(actual.length, 9, label + " vertex count");
   for (let v = 0; v < 3; v += 1) {
     assertClose(Array.from(actual.slice(v * 3, v * 3 + 3)), expected[v], label + " v" + v, tolerance);
   }
 }
 
-function trianglesClose(actual, expected, tolerance) {
+function trianglesClose(actual: number[], expected: number[][], tolerance?: number) {
   const tol = tolerance == null ? 1e-5 : tolerance;
   if (!actual || actual.length !== 9) return false;
   for (let i = 0; i < 9; i += 1) {
@@ -143,8 +150,8 @@ function trianglesClose(actual, expected, tolerance) {
 
 // bufferUploads maps bufferID -> the LATEST number array uploaded for that
 // buffer (no history), so tests snapshot the whole Map at phase boundaries.
-function snapshotUploads(gl) {
-  const snapshot = new Map();
+function snapshotUploads(gl: FakeWebGLContext) {
+  const snapshot = new Map<number, number[]>();
   for (const [bufferID, data] of gl.bufferUploads) {
     if (data && typeof data.length === "number") snapshot.set(bufferID, Array.from(data));
   }
@@ -153,7 +160,7 @@ function snapshotUploads(gl) {
 
 // 9-float buffers (3 x VEC3 positions) whose latest upload matches the
 // expected triangle, so a test can track one buffer id across phases.
-function triangleBufferIds(uploads, expected) {
+function triangleBufferIds(uploads: Map<number, number[]>, expected: number[][]) {
   const ids = [];
   for (const [bufferID, data] of uploads) {
     if (data.length === 9 && trianglesClose(data, expected, 1e-4)) ids.push(bufferID);
@@ -161,7 +168,7 @@ function triangleBufferIds(uploads, expected) {
   return ids;
 }
 
-function mountMorphEngine(mountId, engineId) {
+function mountMorphEngine(mountId: string, engineId: string) {
   const mount = new FakeElement("div", null);
   mount.id = mountId;
   // createContext does not enable a WebGL backend by default: mirror the
@@ -201,26 +208,26 @@ function mountMorphEngine(mountId, engineId) {
 // the packet capacity and returns the REQUIRED float64 slot count for every
 // record — the production caller grows the buffer and re-emits at dt=0 when
 // that count exceeds buffer.length.
-function installWasmMorphMixerStub(context, nodeIndex, weightsForHandle) {
-  const calls = { create: 0, addClip: [], play: [], stop: [], update: 0, isPlaying: 0, destroy: [] };
+function installWasmMorphMixerStub(context: SandboxContext, nodeIndex: number, weightsForHandle: (handle: number) => number[]) {
+  const calls: MotionMixerCalls = { create: 0, addClip: [], play: [], stop: [], update: 0, isPlaying: 0, destroy: [] };
   let nextHandle = 1;
   context.__gosx_motion_wasm = true;
   context.__gosx_motion_mixer_create = () => { calls.create += 1; return nextHandle++; };
-  context.__gosx_motion_mixer_add_clip = (handle, name, clipJSON) => {
+  context.__gosx_motion_mixer_add_clip = (handle: number, name: string, clipJSON: string) => {
     calls.addClip.push({ handle, name, clipJSON });
     return true;
   };
-  context.__gosx_motion_mixer_play = (handle, name, fadeIn, loop, speed, weight) => {
+  context.__gosx_motion_mixer_play = (handle: number, name: string, fadeIn: number, loop: boolean, speed: number, weight: number) => {
     calls.play.push({ handle, name, fadeIn, loop, speed, weight });
   };
-  context.__gosx_motion_mixer_stop = (handle, name, fadeOut) => {
+  context.__gosx_motion_mixer_stop = (handle: number, name: string, fadeOut: number) => {
     calls.stop.push({ handle, name, fadeOut });
   };
   context.__gosx_motion_mixer_is_playing = () => {
     calls.isPlaying += 1;
     return true;
   };
-  context.__gosx_motion_mixer_update = (handle, dt, reduced, outU8) => {
+  context.__gosx_motion_mixer_update = (handle: number, dt: number, reduced: boolean, outU8: Uint8Array) => {
     calls.update += 1;
     const weights = weightsForHandle(handle);
     const count = Array.isArray(weights) ? weights.length : 0;
@@ -239,7 +246,7 @@ function installWasmMorphMixerStub(context, nodeIndex, weightsForHandle) {
     // grows the buffer and re-emits at dt=0 when this exceeds buffer.length.
     return count * 4;
   };
-  context.__gosx_motion_mixer_destroy = (handle) => {
+  context.__gosx_motion_mixer_destroy = (handle: number) => {
     calls.destroy.push(handle);
   };
   return calls;
@@ -260,7 +267,7 @@ test("P5 morph animation: hydration + JS mixer frames fold sampled weights into 
   const animationApi = env.context.__gosx_scene3d_animation_api;
   const originalCreateMixer = animationApi.createMixer;
   let jsMixers = 0;
-  animationApi.createMixer = function trackedCreateMixer(...args) {
+  animationApi.createMixer = function trackedCreateMixer(...args: unknown[]) {
     jsMixers += 1;
     return originalCreateMixer.apply(this, args);
   };
@@ -268,8 +275,8 @@ test("P5 morph animation: hydration + JS mixer frames fold sampled weights into 
   // Spy the frame-time morph apply seam; it exposes the live vertices
   // objects the render bundle reads.
   const originalApply = gltfApi.applyMorphPose;
-  const ticks = [];
-  gltfApi.applyMorphPose = function spiedApplyMorphPose(entries, weights, nodeTransforms) {
+  const ticks: (MorphTick & { entries: MorphEntry[] })[] = [];
+  gltfApi.applyMorphPose = function spiedApplyMorphPose(entries: MorphEntry[], weights: unknown, nodeTransforms: unknown) {
     originalApply.call(this, entries, weights, nodeTransforms);
     ticks.push({
       entries,
@@ -357,8 +364,8 @@ test("P5 morph animation: WASM mixer weight records drive real deformation throu
   const gltfApi = env.context.__gosx_scene3d_gltf_api;
   assert.equal(typeof gltfApi.applyMorphPose, "function", "split-bundle suffix keeps applyMorphPose published");
   const originalApply = gltfApi.applyMorphPose;
-  const ticks = [];
-  gltfApi.applyMorphPose = function spiedApplyMorphPose(entries, weights, nodeTransforms) {
+  const ticks: MorphTick[] = [];
+  gltfApi.applyMorphPose = function spiedApplyMorphPose(entries: MorphEntry[], weights: unknown, nodeTransforms: unknown) {
     originalApply.call(this, entries, weights, nodeTransforms);
     if (entries.length) {
       ticks.push({ owner: entries[0].vertices, positions: Array.from(entries[0].vertices.positions) });
@@ -371,7 +378,7 @@ test("P5 morph animation: WASM mixer weight records drive real deformation throu
   assert.equal(calls.create, 1, "WASM mixer created for the morph-only model");
 
   assert.equal(calls.addClip.length, 1);
-  const clip = JSON.parse(calls.addClip[0].clipJSON);
+  const clip: { channels?: { property: string; times: number[]; values: number[]; weightCount: number }[] } = JSON.parse(calls.addClip[0].clipJSON);
   const weightChannel = (clip.channels || []).find((channel) => channel.property === "weights");
   assert.ok(weightChannel, "weight channel transmitted to the WASM mixer");
   assert.deepEqual(weightChannel.times, [0, 0.5, 2]);
@@ -415,7 +422,7 @@ test("P5 morph animation: morph model disposal tears down cleanly", async () => 
 
 test("P5 morph animation: WASM stub reports required float count for a too-small buffer (no overrun, full re-emission)", async () => {
   const weights = [0.25, 0.5, 0.75];
-  const stubContext = {};
+  const stubContext: SandboxContext = {};
   installWasmMorphMixerStub(stubContext, 7, (handle) => (handle === 1 ? weights : []));
   const handle = stubContext.__gosx_motion_mixer_create();
 
@@ -502,8 +509,8 @@ test("P5 morph animation: two mounts of one cached GLB keep independent live ver
 
   const gltfApi = env.context.__gosx_scene3d_gltf_api;
   const originalApply = gltfApi.applyMorphPose;
-  const ticks = [];
-  gltfApi.applyMorphPose = function spiedApplyMorphPose(entries, weights, nodeTransforms) {
+  const ticks: MorphTick[] = [];
+  gltfApi.applyMorphPose = function spiedApplyMorphPose(entries: MorphEntry[], weights: unknown, nodeTransforms: unknown) {
     originalApply.call(this, entries, weights, nodeTransforms);
     if (entries.length) {
       ticks.push({

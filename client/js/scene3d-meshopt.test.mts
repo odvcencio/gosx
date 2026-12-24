@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
@@ -16,7 +17,7 @@ const require = createRequire(import.meta.url);
 const ts = require("../runtime/node_modules/typescript");
 const fixtures = path.join(__dirname, "testdata", "meshopt");
 const assetBuild = path.join(__dirname, "testdata", "blender-meshopt");
-const transpile = (file) => ts.transpileModule(fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", file), "utf8"), {
+const transpile = (file: string) => ts.transpileModule(fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", file), "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const meshoptSource = transpile("asset-meshopt.ts");
@@ -24,30 +25,36 @@ const gltfSource = transpile("gltf.ts");
 const sceneMathSource = fs.readFileSync(path.join(__dirname, "bootstrap-src", "11-scene-math.ts"), "utf8");
 
 function meshopt() {
-  const window = {};
+  const window: Context = {};
   vm.runInNewContext(meshoptSource, { window, Uint8Array, Uint32Array, DataView, Math, Error, Object });
   return window.__gosx_scene3d_asset_ext.meshopt;
 }
 
-function load(name) {
+interface MeshoptView {
+  byteOffset?: number;
+  byteLength: number;
+  extensions?: { EXT_meshopt_compression: { byteOffset?: number; byteLength: number; byteStride: number; count: number; mode: string; filter?: string } };
+}
+
+function load(name: string) {
   const data = fs.readFileSync(path.join(fixtures, name));
   const jsonLength = data.readUInt32LE(12);
   return { data, json: JSON.parse(data.subarray(20, 20 + jsonLength).toString()), binary: 20 + jsonLength + 8 };
 }
 
-function decodeView(glb, index) {
+function decodeView(glb: ReturnType<typeof load>, index: number) {
   const ext = glb.json.bufferViews[index].extensions.EXT_meshopt_compression;
   const source = new Uint8Array(glb.data.buffer, glb.data.byteOffset + glb.binary + (ext.byteOffset || 0), ext.byteLength);
   return meshopt().decode(ext.count, ext.byteStride, source, ext.mode, ext.filter);
 }
 
-function plainView(glb, index) {
+function plainView(glb: ReturnType<typeof load>, index: number) {
   const view = glb.json.bufferViews[index];
   const start = glb.data.byteOffset + glb.binary + (view.byteOffset || 0);
   return new Uint8Array(glb.data.buffer.slice(start, start + view.byteLength));
 }
 
-const normalizeTriangle = (arr, i) => {
+const normalizeTriangle = (arr: Uint16Array, i: number) => {
   const t = [arr[i], arr[i + 1], arr[i + 2]];
   const m = t.indexOf(Math.min(...t));
   return [t[m], t[(m + 1) % 3], t[(m + 2) % 3]].join(",");
@@ -57,7 +64,7 @@ test("vertex attribute views decode to the exact uncompressed bytes", () => {
   const compressed = load("cmp.glb");
   const reference = load("ref.glb");
   let checked = 0;
-  compressed.json.bufferViews.forEach((view, i) => {
+  compressed.json.bufferViews.forEach((view: MeshoptView, i: number) => {
     const ext = view.extensions && view.extensions.EXT_meshopt_compression;
     if (!ext || ext.mode !== "ATTRIBUTES") return;
     assert.deepEqual(Array.from(decodeView(compressed, i)), Array.from(plainView(reference, i)), "bufferView " + i);
@@ -69,7 +76,7 @@ test("vertex attribute views decode to the exact uncompressed bytes", () => {
 test("the triangle index codec decodes every triangle, rotated at most", () => {
   const compressed = load("cmp.glb");
   const reference = load("ref.glb");
-  const index = compressed.json.bufferViews.findIndex((v) => v.extensions && v.extensions.EXT_meshopt_compression.mode === "TRIANGLES");
+  const index = compressed.json.bufferViews.findIndex((v: MeshoptView) => v.extensions && v.extensions.EXT_meshopt_compression.mode === "TRIANGLES");
   const ext = compressed.json.bufferViews[index].extensions.EXT_meshopt_compression;
   assert.equal(ext.count, 4608);
   const got = new Uint16Array(decodeView(compressed, index).buffer);
@@ -83,7 +90,7 @@ test("the triangle index codec decodes every triangle, rotated at most", () => {
 test("the octahedral filter restores unit normals close to the source", () => {
   const compressed = load("out_cc.glb");
   const reference = load("refq.glb"); // the same asset quantized without compression
-  const index = compressed.json.bufferViews.findIndex((v) => v.extensions && v.extensions.EXT_meshopt_compression.filter === "OCTAHEDRAL");
+  const index = compressed.json.bufferViews.findIndex((v: MeshoptView) => v.extensions && v.extensions.EXT_meshopt_compression.filter === "OCTAHEDRAL");
   const decoded = new Int8Array(decodeView(compressed, index).buffer);
   const normalView = reference.json.accessors[reference.json.meshes[0].primitives[0].attributes.NORMAL].bufferView;
   const plain = new Int8Array(plainView(reference, normalView).buffer);
@@ -116,16 +123,18 @@ test("malformed input fails with a named error", () => {
   assert.throws(() => api.decode(4, 12, new Uint8Array(40), "UNKNOWN_MODE", "NONE"), /unknown mode/);
 });
 
+interface LoadedVertices { indices: Uint32Array; positions: Float32Array; uvs: Float32Array }
+
 // The whole loader: the same asset, compressed and plain, extracts the same mesh.
 function loader() {
   const window = { location: { href: "https://example.test/" } };
-  const fetch = async (url) => {
+  const fetch = async (url: string) => {
     const name = path.basename(new URL(url).pathname);
     const bytes = fs.readFileSync(path.join(name.startsWith("asset-") ? assetBuild : fixtures, name.replace(/^asset-/, "")));
     return { ok: true, status: 200, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
   };
   const console = { warn: () => {}, error: () => {}, log: () => {} };
-  class FakeBlob { constructor(parts, opts) { this.type = opts && opts.type; } }
+  class FakeBlob { declare type: string | undefined; constructor(parts: BlobPart[], opts?: BlobPropertyBag) { this.type = opts && opts.type; } }
   const urlWithBlob = new Proxy(URL, {});
   urlWithBlob.createObjectURL = () => "blob:image";
   const factory = new Function("window", "loadManifest", "console", "URL", "fetch", "Blob",
@@ -142,7 +151,7 @@ test("the loader reads a meshopt-compressed GLB as the uncompressed mesh", async
   assert.ok(a.indices && a.indices.length === 4608, "preserved indexed geometry keeps all 4608 indices");
   assert.ok(b.indices && b.indices.length === 4608);
   // The index codec may rotate a triangle, so compare triangles as sorted corner lists.
-  const triangles = (v) => {
+  const triangles = (v: LoadedVertices) => {
     const out = [];
     for (let t = 0; t < v.indices.length; t += 3) {
       const corners = [0, 1, 2].map((k) => {
@@ -175,7 +184,7 @@ test("the loader reads a GLB written by the Go meshopt encoder as the uncompress
   assert.equal(a.count, b.count);
   assert.equal(a.count, 825);
   assert.equal(a.indices.length, 4608);
-  const triangles = (v) => {
+  const triangles = (v: LoadedVertices) => {
     const out = [];
     for (let t = 0; t < v.indices.length; t += 3) {
       const corners = [0, 1, 2].map((k) => {
@@ -194,7 +203,7 @@ test("the loader reads a GLB written by the Go meshopt encoder as the uncompress
 
 test("decoding is fast enough to run at load time", () => {
   const glb = load("cmp.glb");
-  const index = glb.json.bufferViews.findIndex((v) => v.extensions && v.extensions.EXT_meshopt_compression.mode === "ATTRIBUTES");
+  const index = glb.json.bufferViews.findIndex((v: MeshoptView) => v.extensions && v.extensions.EXT_meshopt_compression.mode === "ATTRIBUTES");
   const start = performance.now();
   for (let i = 0; i < 200; i++) decodeView(glb, index);
   const perDecode = (performance.now() - start) / 200;

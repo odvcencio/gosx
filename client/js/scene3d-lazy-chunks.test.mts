@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
@@ -155,12 +156,21 @@ type InjectedScript = {
   onerror(error: { message: string }): void;
 };
 
+// LazyChunksAPI is the part of optional-chunks.ts that these tests call.
+interface LazyChunksAPI {
+  lazyChunkSpecs: { key: string }[];
+  detectLazyChunks(scene: object): string[];
+  loadLazyChunks(scene: object, options?: { mount: object }): Promise<{ requested: string[]; loaded: string[]; failed: { key: string; error: string }[] }>;
+  ensureLazyChunkLoaded(key: string, options?: { resolveChunk(): string; throwOnError: boolean }): Promise<{ status: string; url: string; integrity: string }>;
+  getLazyChunkTelemetry(): { dedupHits: number; entries: Record<string, { status: string }> };
+}
+
 function createHarness(
   scriptMeta: ReturnType<typeof parseFeatureScriptDataset> | null,
   opts: { onAppend?(script: InjectedScript, win: Record<string, unknown>): void } = {},
 ) {
   const code = transpileOptionalChunks();
-  const window = { __gosx_scene3d_api: {}, __gosx: { reportIssue(issue: unknown) { reportedIssues.push(issue); } } };
+  const window: Context & { __gosx_scene3d_api: LazyChunksAPI } = { __gosx_scene3d_api: {} as LazyChunksAPI, __gosx: { reportIssue(issue: unknown) { reportedIssues.push(issue); } } };
   const reportedIssues: unknown[] = [];
   const appendedScripts: InjectedScript[] = [];
   const dispatchedEvents: FakeCustomEvent[] = [];
@@ -381,7 +391,7 @@ for (const [key, name] of [["webgpu-post", "the WebGPU post chain"], ["webgl-oce
         script.onload();
       },
     });
-    const api = h.api as { ensureLazyChunkLoaded(key: string): Promise<{ status: string; url: string; integrity: string }> };
+    const api = h.api;
     const result = await api.ensureLazyChunkLoaded(key);
     assert.equal(result.status, "loaded", name);
     assert.equal(result.url, url, name);
@@ -398,10 +408,7 @@ test("XR stays opt-in and exposes the compiled stereo session adapter before a g
       script.onload();
     },
   });
-  const api = h.api as {
-    detectLazyChunks(scene: object): string[];
-    ensureLazyChunkLoaded(key: string, options: { resolveChunk(): string; throwOnError: boolean }): Promise<unknown>;
-  };
+  const api = h.api;
   assert.ok(!api.detectLazyChunks({}).includes("xr"));
   assert.equal(h.appendedScripts.length, 0);
   const opts = { resolveChunk: () => "/gosx/bootstrap-feature-scene3d-xr.js", throwOnError: true };

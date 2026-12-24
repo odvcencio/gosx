@@ -4,6 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { createRequire } from "node:module";
+import type { GPUDrivenSceneAPI, GPUDrivenState } from "./gpu-driven-strict-harness.ts";
+import type {
+  BoardWebGPUHarness, CrowdObject, FakeGPU, FakeGPUBuffer, FakeGPUCommandBuffer, FakeGPUComputePass, FakeGPUDevice,
+  FakeGPUPass, FakeGPURenderPassDescriptor, Forward, SceneInstancedMesh, WebGPUFrameStats,
+} from "./runtime-test-harness.ts";
 
 // S3D-13: hierarchical-depth (Hi-Z) submission ordering on the frame encoder.
 //
@@ -61,40 +66,43 @@ function sliceBetween(src: string, startMarker: string, endMarker: string) {
 // every queue.submit, tagging command buffers with their encoder record.
 // ---------------------------------------------------------------------------
 
-interface HizOp {
-  seq?: number;
-  kind?: string;
-  label?: any;
-  encoder?: any;
-  pass?: any;
-  snapshot?: any;
-  [key: string]: any;
-}
+// One call on an encoder. A render pass keeps its descriptor as it was at the start.
+interface HizCall { seq: number; label?: string; encoder: HizEncoderRecord }
+interface ComputeOp extends HizCall { kind: "compute"; pass: FakeGPUComputePass }
+interface RenderBeginOp extends HizCall { kind: "render-begin"; pass: FakeGPUPass; snapshot: FakeGPURenderPassDescriptor }
+interface RenderEndOp extends HizCall { kind: "render-end"; pass: FakeGPUPass }
+type HizOp = ComputeOp | RenderBeginOp | RenderEndOp;
+// The encoder is null for a command buffer that the device did not make.
+interface SubmitEvent { seq: number; kind: "submit"; label?: string | null; encoder: HizEncoderRecord | null }
 
 interface HizEncoderRecord {
-  label?: any;
-  computePasses: any[];
-  renderPasses: any[];
+  label?: string;
+  computePasses: (Pick<ComputeOp, "label" | "pass"> & { hasTimestampWrites: boolean })[];
+  renderPasses: (Pick<RenderBeginOp, "label" | "pass" | "snapshot"> & { hasTimestampWrites: boolean })[];
   ops: HizOp[];
   hasTimestampWrites: boolean;
-  [key: string]: any;
+}
+interface HizCommandBuffer extends FakeGPUCommandBuffer { _hizRecord?: HizEncoderRecord }
+interface HizRecording {
+  encoders: HizEncoderRecord[]; submits: (HizEncoderRecord | null)[]; events: (HizOp | SubmitEvent)[]; seq: number;
+  clear(): void;
 }
 
-function snapshotDescriptor(desc: any) {
+function snapshotDescriptor(desc: FakeGPURenderPassDescriptor): FakeGPURenderPassDescriptor {
   if (!desc || typeof desc !== "object") return desc;
   return {
     ...desc,
-    colorAttachments: (desc.colorAttachments || []).map((c: any) => (c ? { ...c } : c)),
+    colorAttachments: (desc.colorAttachments || []).map((c) => (c ? { ...c } : c)),
     depthStencilAttachment: desc.depthStencilAttachment ? { ...desc.depthStencilAttachment } : desc.depthStencilAttachment,
     timestampWrites: desc.timestampWrites ? { ...desc.timestampWrites } : desc.timestampWrites,
   };
 }
 
-async function recordingHarness(vendor = "") {
-  const rec = {
-    encoders: [] as any[],
-    submits: [] as any[],
-    events: [] as any[],
+async function recordingHarness(vendor = ""): Promise<{ harness: BoardWebGPUHarness; rec: HizRecording; api: GPUDrivenSceneAPI }> {
+  const rec: HizRecording = {
+    encoders: [],
+    submits: [],
+    events: [],
     seq: 0,
     clear() {
       this.encoders.length = 0;
@@ -105,44 +113,44 @@ async function recordingHarness(vendor = "") {
   const harness = await createBoardWebGPUHarness({ modelChunk: true,
     fresh: true,
     fakeDeviceOptions: { renderBundles: true, timestampQuery: true },
-    configureDevice(device: any) {
+    configureDevice(device: FakeGPUDevice & { adapterInfo?: { vendor: string } }) {
       if (vendor) device.adapterInfo = { vendor };
       const createEncoder = device.createCommandEncoder;
-      device.createCommandEncoder = function (desc: any) {
+      device.createCommandEncoder = function (desc) {
         const enc = createEncoder.call(this, desc);
         const record: HizEncoderRecord = {
           label: desc && desc.label,
-          computePasses: [] as any[],
-          renderPasses: [] as any[],
-          ops: [] as HizOp[],
+          computePasses: [],
+          renderPasses: [],
+          ops: [],
           hasTimestampWrites: false,
         };
         rec.encoders.push(record);
         const origCompute = enc.beginComputePass;
-        enc.beginComputePass = function (pDesc: any) {
+        enc.beginComputePass = function (pDesc) {
           const pass = origCompute.call(this, pDesc);
           const hasTS = Boolean(pDesc && pDesc.timestampWrites);
           if (hasTS) record.hasTimestampWrites = true;
           record.computePasses.push({ label: pDesc && pDesc.label, hasTimestampWrites: hasTS, pass });
-          const op = { seq: ++rec.seq, kind: "compute", label: pDesc && pDesc.label, encoder: record, pass };
+          const op: ComputeOp = { seq: ++rec.seq, kind: "compute", label: pDesc && pDesc.label, encoder: record, pass };
           record.ops.push(op);
           rec.events.push(op);
           return pass;
         };
         const origRender = enc.beginRenderPass;
-        enc.beginRenderPass = function (pDesc: any) {
-          const pass = origRender.call(this, pDesc);
+        enc.beginRenderPass = function (pDesc) {
+          const pass: FakeGPUPass & { _hizOrderEndWrapped?: boolean } = origRender.call(this, pDesc);
           const hasTS = Boolean(pDesc && pDesc.timestampWrites);
           if (hasTS) record.hasTimestampWrites = true;
           const snapshot = snapshotDescriptor(pDesc);
           record.renderPasses.push({ label: pDesc && pDesc.label, hasTimestampWrites: hasTS, snapshot, pass });
-          const beginOp = { seq: ++rec.seq, kind: "render-begin", label: pDesc && pDesc.label, encoder: record, pass, snapshot };
+          const beginOp: RenderBeginOp = { seq: ++rec.seq, kind: "render-begin", label: pDesc && pDesc.label, encoder: record, pass, snapshot };
           record.ops.push(beginOp);
           rec.events.push(beginOp);
           if (pass && typeof pass.end === "function" && !pass._hizOrderEndWrapped) {
             const origEnd = pass.end;
-            pass.end = function (...args: any[]) {
-              const op = { seq: ++rec.seq, kind: "render-end", label: pDesc && pDesc.label, encoder: record, pass };
+            pass.end = function (...args) {
+              const op: RenderEndOp = { seq: ++rec.seq, kind: "render-end", label: pDesc && pDesc.label, encoder: record, pass };
               record.ops.push(op);
               rec.events.push(op);
               return origEnd.apply(this, args);
@@ -153,14 +161,14 @@ async function recordingHarness(vendor = "") {
         };
         const origFinish = enc.finish;
         enc.finish = function () {
-          const cmd = origFinish.call(this);
+          const cmd: HizCommandBuffer = origFinish.call(this);
           cmd._hizRecord = record;
           return cmd;
         };
         return enc;
       };
-      const origSubmit = device.queue.submit;
-      device.queue.submit = function (cmds: any) {
+      const origSubmit: Forward<typeof device.queue.submit> = device.queue.submit;
+      device.queue.submit = function (cmds: HizCommandBuffer[]) {
         for (const c of cmds || []) {
           const record = c && c._hizRecord ? c._hizRecord : null;
           rec.submits.push(record);
@@ -173,7 +181,7 @@ async function recordingHarness(vendor = "") {
   // Preserve buffer labels, the way scene3d-gpu-driven.test.ts does, so the
   // independence assertions can tell the two Hi-Z pyramids' buffers apart.
   const createBuffer = harness.fake.device.createBuffer;
-  harness.fake.device.createBuffer = function (desc: any) {
+  harness.fake.device.createBuffer = function (desc) {
     const buf = createBuffer.call(this, desc);
     buf.label = desc && desc.label;
     return buf;
@@ -181,8 +189,8 @@ async function recordingHarness(vendor = "") {
   return { harness, rec, api: harness.env.context.__gosx_scene3d_api };
 }
 
-function frameRecord(rec: any) {
-  const record = rec.submits.find((r: any) => r && r.label === "gosx-frame");
+function frameRecord(rec: HizRecording) {
+  const record = rec.submits.find((r) => r && r.label === "gosx-frame");
   assert.ok(record, "gosx-frame encoder was submitted");
   return record;
 }
@@ -190,10 +198,10 @@ function frameRecord(rec: any) {
 // Asserts the S3D-13 split window on gosx-frame: the early pass ends, then
 // exactly `computeLabels` are encoded (in order), then the single late pass
 // begins -- with zero queue.submit calls anywhere inside the window.
-function assertSplitWindow(rec: any, computeLabels: string[]) {
+function assertSplitWindow(rec: HizRecording, computeLabels: string[]) {
   const frame = frameRecord(rec);
   const ops = frame.ops;
-  const firstIdx = ops.findIndex((op: any) => op.kind === "compute" && op.label === computeLabels[0]);
+  const firstIdx = ops.findIndex((op) => op.kind === "compute" && op.label === computeLabels[0]);
   assert.ok(firstIdx !== -1, computeLabels[0] + " encoded on gosx-frame");
   let earlyEndIdx = -1;
   for (let i = firstIdx - 1; i >= 0; i--) {
@@ -206,10 +214,10 @@ function assertSplitWindow(rec: any, computeLabels: string[]) {
   }
   assert.ok(lateBeginIdx !== -1, "late render pass begins on gosx-frame after the late culls");
   assert.ok(earlyEndIdx < firstIdx && firstIdx < lateBeginIdx, "split window is ordered end < compute < begin");
-  const windowCompute = ops.slice(earlyEndIdx, lateBeginIdx).filter((op: any) => op.kind === "compute").map((op: any) => op.label);
+  const windowCompute = ops.slice(earlyEndIdx, lateBeginIdx).filter((op) => op.kind === "compute").map((op) => op.label);
   assert.deepEqual(windowCompute, computeLabels, "encodeLateCull compute passes inside the split window, in order");
   const submitsInWindow = rec.events.filter(
-    (e: any) => e.kind === "submit" && e.seq > ops[earlyEndIdx].seq && e.seq < ops[lateBeginIdx].seq,
+    (e) => e.kind === "submit" && e.seq > ops[earlyEndIdx].seq && e.seq < ops[lateBeginIdx].seq,
   );
   assert.equal(submitsInWindow.length, 0, "zero mid-frame queue.submit calls between early end and late begin");
   // The render-begin paired with the early end is the nearest begin before it.
@@ -221,18 +229,19 @@ function assertSplitWindow(rec: any, computeLabels: string[]) {
   return {
     frame,
     ops,
-    earlyBegin: ops[earlyBeginIdx],
+    // The searches above stop at an operation of this kind.
+    earlyBegin: ops[earlyBeginIdx] as RenderBeginOp,
     earlyEnd: ops[earlyEndIdx],
-    lateBegin: ops[lateBeginIdx],
+    lateBegin: ops[lateBeginIdx] as RenderBeginOp,
   };
 }
 
-function hasFrameOp(rec: any, label: string) {
-  const frame = rec.submits.find((r: any) => r && r.label === "gosx-frame");
-  return !!frame && frame.ops.some((op: any) => op.kind === "compute" && op.label === label);
+function hasFrameOp(rec: HizRecording, label: string) {
+  const frame = rec.submits.find((r) => r && r.label === "gosx-frame");
+  return !!frame && frame.ops.some((op) => op.kind === "compute" && op.label === label);
 }
 
-async function renderUntil(harness: any, rec: any, makeBundle: () => any, size: any, ready: () => boolean, what: string) {
+async function renderUntil(harness: BoardWebGPUHarness, rec: HizRecording, makeBundle: () => object, size: { width: number; height: number }, ready: () => boolean, what: string) {
   let done = false;
   for (let frameSeq = 1; frameSeq <= 12 && !done; frameSeq++) {
     rec.clear();
@@ -251,9 +260,9 @@ async function renderUntil(harness: any, rec: any, makeBundle: () => any, size: 
   assert.ok(done, what + " never became ready within 12 frames");
 }
 
-const mainPasses = (fake: any) =>
+const mainPasses = (fake: FakeGPU) =>
   fake.state.renderPasses.filter(
-    (pass: any) =>
+    (pass) =>
       pass.descriptor &&
       pass.descriptor.colorAttachments &&
       pass.descriptor.colorAttachments.length > 0 &&
@@ -270,7 +279,7 @@ function transformsFor(count: number) {
   return out;
 }
 
-function gpuDrivenSceneState(api: any) {
+function gpuDrivenSceneState(api: GPUDrivenSceneAPI) {
   const scene = {
     instancedMeshes: [
       { id: "crates", count: 30, kind: "box", width: 0.5, height: 0.5, depth: 0.5, transforms: transformsFor(30), castShadow: true, colors: new Array(30).fill("#ff8800") },
@@ -281,7 +290,7 @@ function gpuDrivenSceneState(api: any) {
   return api.createSceneState({ scene }, { tier: "full" });
 }
 
-function gpuDrivenBundle(api: any, state: any, width: number, height: number, msaa: boolean) {
+function gpuDrivenBundle(api: GPUDrivenSceneAPI, state: GPUDrivenState, width: number, height: number, msaa: boolean) {
   const bundle = api.createSceneRenderBundle(
     width, height, "#000000",
     { x: 0, y: 2, z: 12, fov: 60, near: 0.05, far: 200 },
@@ -292,7 +301,7 @@ function gpuDrivenBundle(api: any, state: any, width: number, height: number, ms
   return bundle;
 }
 
-function makeCrowdAgents(api: any, F32: any, count: number) {
+function makeCrowdAgents(api: GPUDrivenSceneAPI, F32: Float32ArrayConstructor, count: number) {
   const atlasData = new F32(4 * 8 * 4);
   for (let row = 0; row < 8; row++) {
     const o = row * 16;
@@ -319,9 +328,9 @@ function makeCrowdAgents(api: any, F32: any, count: number) {
   };
   const bounds = { minX: -0.3, minY: 0, minZ: -0.3, maxX: 0.3, maxY: 1.2, maxZ: 0.3 };
   const clipTable = { count: 2, data: new F32([0, 0, 0, 0, 1, 6, 1, 0]) };
-  const agents: any[] = new Array(count);
+  const agents: CrowdObject[] = new Array(count);
   for (let i = 0; i < count; i++) {
-    const agent = api.normalizeSceneObject(
+    const agent: CrowdObject = api.normalizeSceneObject(
       { id: "c/a" + i + "/0", kind: "mesh", vertices, materialKind: "standard", color: "#d98c5f" },
       i,
     );
@@ -334,16 +343,16 @@ function makeCrowdAgents(api: any, F32: any, count: number) {
       castShadow: false, receiveShadow: false, depthWrite: true,
       parentMatrix: new F32([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, (i % 100) - 50, 0, -5 - Math.floor(i / 100), 1]),
     });
-    agent.vertices.immutable = true;
-    agent.vertices.revision = 0;
+    agent.vertices!.immutable = true;
+    agent.vertices!.revision = 0;
     agent._crowdSkin = {
       atlas, bounds, rows: new F32([0, 1, 0.5]), poseRows: null,
       batchID: "c", rev: 0, group: null, parent: "",
     };
     const record = new F32(24);
     record.set([
-      agent.parentMatrix[12], 0, agent.parentMatrix[14], 0, 0, 0, 1, 1, 1, 0,
-      agent.parentMatrix[12], 0, agent.parentMatrix[14], 0, 0, 0, 1, 1, 1, 1,
+      agent.parentMatrix![12], 0, agent.parentMatrix![14], 0, 0, 0, 1, 1, 1, 0,
+      agent.parentMatrix![12], 0, agent.parentMatrix![14], 0, 0, 0, 1, 1, 1, 1,
       1, 0, 1, 1,
     ]);
     agent._crowdMotion = {
@@ -355,7 +364,7 @@ function makeCrowdAgents(api: any, F32: any, count: number) {
   return { agents, atlas };
 }
 
-function crowdBundle(api: any, agents: any, instanced: any, width: number, height: number) {
+function crowdBundle(api: GPUDrivenSceneAPI, agents: CrowdObject[], instanced: SceneInstancedMesh[] | null, width: number, height: number) {
   const bundle = api.createSceneRenderBundle(
     width, height, "#000000",
     { x: 0, y: 12, z: 24, fov: 60, near: 0.1, far: 400 },
@@ -431,31 +440,50 @@ test("hiz-order: hosts encode late cull directly on the passed encoder, never a 
 // prepareMainPass removed, and that no submit happens inside the helpers.
 // ---------------------------------------------------------------------------
 
+// Each texture view is a name here.
+interface StubDescriptor {
+  label?: string;
+  colorAttachments: { view: string; loadOp?: string; storeOp?: string; resolveTarget?: { view: string } }[];
+  depthStencilAttachment: { view: string; depthLoadOp?: string; depthStoreOp?: string };
+  timestampWrites?: { querySet: object; beginningOfPassWriteIndex?: number; endOfPassWriteIndex?: number };
+}
+interface StubPass { descriptor?: StubDescriptor; end(): void }
+// What a host must have when no host splits the pass.
+interface SplitHost { splitsMainPass(): boolean; prepareMainPass(descriptor: StubDescriptor): boolean }
+// The targets and the stamps that the hosts take from the early pass.
+interface SplitContext { resolveTargets: object[]; timestamps: { endOfPassWriteIndex: number } }
+type FrameArgs = [frameBindGroup: string, materials: string, opaque: string];
+interface OcclusionSplitHelpers {
+  wgpuPrepareOcclusionMainPass(descriptor: StubDescriptor, gpuDriven: SplitHost, crowd: SplitHost): SplitContext | null;
+  // The late pass, or the given one when there is no split.
+  wgpuExecuteOcclusionMainPassSplit(encoder: object, pass: StubPass, descriptor: StubDescriptor, split: SplitContext, ...frame: FrameArgs): Required<StubPass>;
+  wgpuExecuteOcclusionMainPassSplit(encoder: object, pass: StubPass, descriptor: StubDescriptor, split: null, ...frame: FrameArgs): StubPass;
+}
 function loadOcclusionSplitHelpers() {
   const src = readSceneRendererBackendSrc("webgpu");
   const start = src.indexOf("function wgpuPrepareOcclusionMainPass");
   const end = src.indexOf("// sceneWebGPUDrawListHasDynamicMesh", start);
   assert.ok(start !== -1 && end > start, "occlusion split helpers present in joined WebGPU source");
   const js = transpileRuntimeSource("webgpu", src.slice(start, end));
-  const ctx = { console, __helpers: undefined as any };
+  const ctx: { console: Console; __helpers?: OcclusionSplitHelpers } = { console, __helpers: undefined };
   vm.createContext(ctx);
   vm.runInContext(
     js + "\n;globalThis.__helpers = { wgpuPrepareOcclusionMainPass, wgpuExecuteOcclusionMainPassSplit };",
     ctx,
   );
-  return ctx.__helpers;
+  return ctx.__helpers!;
 }
 
 test("hiz-order: wgpuPrepare/wgpuExecute keep MSAA resolve + end timestamps on the single late pass", () => {
   const { wgpuPrepareOcclusionMainPass, wgpuExecuteOcclusionMainPassSplit } = loadOcclusionSplitHelpers();
-  const events: any[] = [];
+  const events: string[] = [];
   let submitCount = 0;
   const recordingEncoder = {
-    beginComputePass(desc: any) {
+    beginComputePass(desc: { label: string }) {
       events.push("compute:" + desc.label);
       return { setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, end() {} };
     },
-    beginRenderPass(desc: any) {
+    beginRenderPass(desc: StubDescriptor) {
       events.push("render-begin");
       const pass = {
         descriptor: desc,
@@ -468,23 +496,23 @@ test("hiz-order: wgpuPrepare/wgpuExecute keep MSAA resolve + end timestamps on t
     splitsMainPass: () => true,
     // Mimics the real prepareMainPass of both hosts: strip the resolve
     // target, and move the end timestamp off the early descriptor.
-    prepareMainPass(descriptor: any) {
+    prepareMainPass(descriptor: StubDescriptor) {
       events.push(name + ".prepare");
-      descriptor.colorAttachments.forEach((c: any) => { delete c.resolveTarget; });
+      descriptor.colorAttachments.forEach((c) => { delete c.resolveTarget; });
       const stamps = descriptor.timestampWrites;
       if (stamps && stamps.endOfPassWriteIndex !== undefined) {
         descriptor.timestampWrites = { querySet: stamps.querySet, beginningOfPassWriteIndex: stamps.beginningOfPassWriteIndex };
       }
       return true;
     },
-    encodeLateCull(encoder: any, depthView: any) {
+    encodeLateCull(encoder: typeof recordingEncoder, depthView: string) {
       events.push(name + ".encodeLateCull");
       assert.equal(depthView, "depthView");
       encoder.beginComputePass({ label: name + "-hiz" });
       encoder.beginComputePass({ label: name + "-cull" });
       return true;
     },
-    drawLatePass(pass: any, frameBindGroup: any, materials: any, opaque: any) {
+    drawLatePass(pass: StubPass, frameBindGroup: string, materials: string, opaque: string) {
       events.push(name + ".drawLatePass");
       assert.ok(frameBindGroup === "frameBG" && materials === "materials");
       if (name === "gpu") assert.equal(opaque, "opaqueList");
@@ -496,7 +524,7 @@ test("hiz-order: wgpuPrepare/wgpuExecute keep MSAA resolve + end timestamps on t
 
   const resolveTarget = { view: "resolve" };
   const querySet = { label: "timestamps" };
-  const descriptor: any = {
+  const descriptor: StubDescriptor = {
     colorAttachments: [
       { view: "main", loadOp: "clear", storeOp: "discard", resolveTarget },
       { view: "specular", loadOp: "clear", storeOp: "discard", resolveTarget: { view: "specular-resolve" } },
@@ -510,9 +538,9 @@ test("hiz-order: wgpuPrepare/wgpuExecute keep MSAA resolve + end timestamps on t
   assert.equal(splitCtx.resolveTargets[0], resolveTarget, "resolve targets captured before prepare strips them");
   assert.equal(splitCtx.timestamps.endOfPassWriteIndex, 3, "end timestamp captured before prepare");
   assert.equal(descriptor.colorAttachments[0].resolveTarget, undefined, "early descriptor resolve stripped by prepare");
-  assert.ok(descriptor.colorAttachments.every((c: any) => c.storeOp === "store"), "both MSAA targets survive the early pass");
-  assert.equal(descriptor.timestampWrites.endOfPassWriteIndex, undefined, "early descriptor end stamp stripped by prepare");
-  assert.equal(descriptor.timestampWrites.beginningOfPassWriteIndex, 2, "early descriptor keeps the begin stamp");
+  assert.ok(descriptor.colorAttachments.every((c) => c.storeOp === "store"), "both MSAA targets survive the early pass");
+  assert.equal(descriptor.timestampWrites!.endOfPassWriteIndex, undefined, "early descriptor end stamp stripped by prepare");
+  assert.equal(descriptor.timestampWrites!.beginningOfPassWriteIndex, 2, "early descriptor keeps the begin stamp");
 
   const earlyPass = { end() { events.push("early-end"); } };
   const latePass = wgpuExecuteOcclusionMainPassSplit(
@@ -535,9 +563,9 @@ test("hiz-order: wgpuPrepare/wgpuExecute keep MSAA resolve + end timestamps on t
   assert.equal(latePass.descriptor.colorAttachments[0].storeOp, "store");
   assert.equal(latePass.descriptor.depthStencilAttachment.depthLoadOp, "load");
   assert.equal(latePass.descriptor.depthStencilAttachment.depthStoreOp, "store");
-  assert.equal(latePass.descriptor.timestampWrites.querySet, querySet);
-  assert.equal(latePass.descriptor.timestampWrites.beginningOfPassWriteIndex, undefined, "the late pass must not overwrite the start timestamp");
-  assert.equal(latePass.descriptor.timestampWrites.endOfPassWriteIndex, 3, "end timestamp preserved on the single late pass");
+  assert.equal(latePass.descriptor.timestampWrites!.querySet, querySet);
+  assert.equal(latePass.descriptor.timestampWrites!.beginningOfPassWriteIndex, undefined, "the late pass must not overwrite the start timestamp");
+  assert.equal(latePass.descriptor.timestampWrites!.endOfPassWriteIndex, 3, "end timestamp preserved on the single late pass");
   assert.equal(descriptor.colorAttachments[0].resolveTarget, resolveTarget, "descriptor resolve restored for later passes");
 
   // No split: prepare returns null and execute is a pass-through.
@@ -573,8 +601,8 @@ test("hiz-order: gpuDriven.encodeLateCull rides gosx-frame between the passes, M
   // intentionally preserves the pre-frame beginFrame unstamped
   // gosx-gpu-driven-cull encoder before gosx-frame while eliminating
   // mid-frame gosx-gpu-driven-hiz submits.
-  assert.equal(rec.submits.filter((r: any) => r && r.label === "gosx-gpu-driven-hiz").length, 0, "no gosx-gpu-driven-hiz encoder submit");
-  const gpuCullEncs = rec.submits.filter((r: any) => r && r.label === "gosx-gpu-driven-cull");
+  assert.equal(rec.submits.filter((r) => r && r.label === "gosx-gpu-driven-hiz").length, 0, "no gosx-gpu-driven-hiz encoder submit");
+  const gpuCullEncs = rec.submits.filter((r) => r && r.label === "gosx-gpu-driven-cull");
   assert.equal(gpuCullEncs.length, 1, "only the pre-frame gpu-driven cull encoder submits separately");
   const frame = frameRecord(rec);
   assert.equal(gpuCullEncs[0]!.hasTimestampWrites, false, "pre-frame gpu-driven cull carries no timestampWrites");
@@ -583,7 +611,7 @@ test("hiz-order: gpuDriven.encodeLateCull rides gosx-frame between the passes, M
   const { earlyBegin, lateBegin } = assertSplitWindow(rec, ["gosx-gpu-driven-hiz", "gosx-gpu-driven-cull"]);
   assert.equal(lateBegin.snapshot.label, "gosx-main-late", "single late pass opened by the split");
   assert.equal(lateBegin.snapshot.colorAttachments[0].loadOp, "load");
-  assert.equal(lateBegin.snapshot.depthStencilAttachment.depthLoadOp, "load");
+  assert.equal(lateBegin.snapshot.depthStencilAttachment!.depthLoadOp, "load");
 
   // (c) MSAA resolve target + end timestamp preserved on the single late pass.
   // prepareMainPass strips both from the early descriptor (the renderer
@@ -593,19 +621,19 @@ test("hiz-order: gpuDriven.encodeLateCull rides gosx-frame between the passes, M
   const lateResolve = lateBegin.snapshot.colorAttachments[0].resolveTarget;
   assert.ok(lateResolve, "late pass carries the MSAA resolveTarget again");
   assert.notEqual(lateResolve, lateBegin.snapshot.colorAttachments[0].view, "late pass resolves the MSAA color into its target");
-  assert.equal(earlyBegin.snapshot.timestampWrites.endOfPassWriteIndex, undefined, "early pass stamps only the beginning");
-  assert.equal(lateBegin.snapshot.timestampWrites.querySet, earlyBegin.snapshot.timestampWrites.querySet);
+  assert.equal(earlyBegin.snapshot.timestampWrites!.endOfPassWriteIndex, undefined, "early pass stamps only the beginning");
+  assert.equal(lateBegin.snapshot.timestampWrites!.querySet, earlyBegin.snapshot.timestampWrites!.querySet);
   assert.equal(
-    lateBegin.snapshot.timestampWrites.endOfPassWriteIndex,
-    earlyBegin.snapshot.timestampWrites.beginningOfPassWriteIndex + 1,
+    lateBegin.snapshot.timestampWrites!.endOfPassWriteIndex,
+    earlyBegin.snapshot.timestampWrites!.beginningOfPassWriteIndex! + 1,
     "late pass stamps the end, right after the early beginning",
   );
 
   // The late pass really draws slot 1 of both owned meshes.
   const passes = mainPasses(harness.fake);
   assert.equal(passes.length, 2, "early + late main passes only");
-  assert.deepEqual(passes[1].drawIndirects.map((d: any) => d.offset), [16, 80], "slot 1 of both owned meshes");
-  const hiz = harness.fake.state.computePasses.find((p: any) => p.descriptor && p.descriptor.label === "gosx-gpu-driven-hiz");
+  assert.deepEqual(passes[1].drawIndirects.map((d) => d.offset), [16, 80], "slot 1 of both owned meshes");
+  const hiz = harness.fake.state.computePasses.find((p) => p.descriptor && p.descriptor.label === "gosx-gpu-driven-hiz");
   assert.ok(hiz, "gpu-driven Hi-Z pass ran on the frame encoder");
   assert.equal(hiz!.dispatches.length, 2, "seed + downsample batches at 64x64");
 
@@ -622,10 +650,10 @@ test("hiz-order: crowd.encodeLateCull rides gosx-frame; early cull submits unsta
   harness.canvas.width = 320;
   harness.canvas.height = 240;
   const COUNT = 192;
-  const F32: any = vm.runInContext("Float32Array", harness.env.context);
+  const F32: Float32ArrayConstructor = vm.runInContext("Float32Array", harness.env.context);
   const { agents, atlas } = makeCrowdAgents(api, F32, COUNT);
   harness.renderer.prepareCrowdAtlas(atlas);
-  const stats = () => harness.mount.__gosxScene3DWebGPUStats || {};
+  const stats = (): Partial<WebGPUFrameStats> => harness.mount.__gosxScene3DWebGPUStats || {};
   await renderUntil(
     harness, rec,
     () => crowdBundle(api, agents, null, 320, 240),
@@ -638,18 +666,18 @@ test("hiz-order: crowd.encodeLateCull rides gosx-frame; early cull submits unsta
   assert.equal(stats().crowdCulling, true);
 
   // (a) Early frustum cull: own unstamped encoder, submitted before the frame.
-  const crowdCullEnc = rec.submits.find((r: any) => r && r.label === "gosx-crowd-cull");
+  const crowdCullEnc = rec.submits.find((r) => r && r.label === "gosx-crowd-cull");
   const frame = frameRecord(rec);
   assert.ok(crowdCullEnc, "early crowd cull encoder submitted");
   assert.equal(crowdCullEnc!.hasTimestampWrites, false, "early crowd cull carries no timestampWrites");
   assert.ok(rec.submits.indexOf(crowdCullEnc) < rec.submits.indexOf(frame), "early cull submits before gosx-frame");
-  assert.ok(crowdCullEnc!.computePasses.some((p: any) => p.label === "gosx-crowd-cull"), "early cull pass on its own encoder");
-  assert.equal(crowdCullEnc!.computePasses.some((p: any) => p.label === "gosx-crowd-hiz"), false, "no Hi-Z build on the early encoder");
+  assert.ok(crowdCullEnc!.computePasses.some((p) => p.label === "gosx-crowd-cull"), "early cull pass on its own encoder");
+  assert.equal(crowdCullEnc!.computePasses.some((p) => p.label === "gosx-crowd-hiz"), false, "no Hi-Z build on the early encoder");
 
   // Zero premature gosx-crowd-hiz encoder submits anywhere this frame.
-  assert.equal(rec.submits.filter((r: any) => r && r.label === "gosx-crowd-hiz").length, 0, "no gosx-crowd-hiz encoder submit");
+  assert.equal(rec.submits.filter((r) => r && r.label === "gosx-crowd-hiz").length, 0, "no gosx-crowd-hiz encoder submit");
   assert.equal(
-    rec.submits.slice(0, rec.submits.indexOf(frame)).filter((r: any) => r && r.label === "gosx-crowd-hiz").length,
+    rec.submits.slice(0, rec.submits.indexOf(frame)).filter((r) => r && r.label === "gosx-crowd-hiz").length,
     0,
     "zero premature gosx-crowd-hiz submits before gosx-frame",
   );
@@ -658,10 +686,10 @@ test("hiz-order: crowd.encodeLateCull rides gosx-frame; early cull submits unsta
   const { lateBegin } = assertSplitWindow(rec, ["gosx-crowd-hiz", "gosx-crowd-cull"]);
   assert.equal(lateBegin.snapshot.label, "gosx-main-late");
 
-  const hizPass = harness.fake.state.computePasses.find((p: any) => p.descriptor && p.descriptor.label === "gosx-crowd-hiz");
+  const hizPass = harness.fake.state.computePasses.find((p) => p.descriptor && p.descriptor.label === "gosx-crowd-hiz");
   assert.ok(hizPass, "crowd Hi-Z pass ran");
   assert.equal(hizPass!.dispatches.length, 9, "1 seed + 8 downsample dispatches for 320x240 (9 levels)");
-  const culls = harness.fake.state.computePasses.filter((p: any) => p.descriptor && p.descriptor.label === "gosx-crowd-cull");
+  const culls = harness.fake.state.computePasses.filter((p) => p.descriptor && p.descriptor.label === "gosx-crowd-cull");
   assert.equal(culls.length, 2, "early + late crowd culls");
   assert.equal(culls[0].dispatches[0].workgroupCountX, Math.ceil(COUNT / 64));
   assert.equal(culls[1].dispatches[0].workgroupCountX, Math.ceil(COUNT / 64));
@@ -680,11 +708,11 @@ test("hiz-order: gpuDriven and crowd build independent Hi-Z pyramids on gosx-fra
   harness.canvas.width = 320;
   harness.canvas.height = 240;
   const COUNT = 192;
-  const F32: any = vm.runInContext("Float32Array", harness.env.context);
+  const F32: Float32ArrayConstructor = vm.runInContext("Float32Array", harness.env.context);
   const { agents, atlas } = makeCrowdAgents(api, F32, COUNT);
   harness.renderer.prepareCrowdAtlas(atlas);
   const state = gpuDrivenSceneState(api);
-  const stats = () => harness.mount.__gosxScene3DWebGPUStats || {};
+  const stats = (): Partial<WebGPUFrameStats> => harness.mount.__gosxScene3DWebGPUStats || {};
   const bothReady = () =>
     harness.mount.getAttribute("data-gosx-scene3d-webgpu-gpu-driven-occlusion") === "true" &&
     stats().crowdOcclusion === true &&
@@ -708,14 +736,14 @@ test("hiz-order: gpuDriven and crowd build independent Hi-Z pyramids on gosx-fra
     "gosx-crowd-hiz", "gosx-crowd-cull",
   ]);
   assert.equal(lateBegin.snapshot.label, "gosx-main-late", "one late pass for both hosts");
-  assert.equal(rec.submits.filter((r: any) => r && (r.label === "gosx-gpu-driven-hiz" || r.label === "gosx-crowd-hiz")).length, 0,
+  assert.equal(rec.submits.filter((r) => r && (r.label === "gosx-gpu-driven-hiz" || r.label === "gosx-crowd-hiz")).length, 0,
     "no separate mid-frame Hi-Z encoder submits for either host");
 
   // Independence: each Hi-Z pass binds its own pyramid buffer, and the two
   // hosts dispatch their pyramids differently (gpuDriven batches four levels
   // per dispatch; crowd dispatches once per level).
-  const pyramidBuffers = (pass: any) => {
-    const buffers: any[] = [];
+  const pyramidBuffers = (pass: FakeGPUComputePass) => {
+    const buffers: FakeGPUBuffer[] = [];
     for (const binding of pass.bindGroups || []) {
       const entries = (binding.group && binding.group.desc && binding.group.desc.entries) || [];
       for (const entry of entries) {
@@ -725,15 +753,15 @@ test("hiz-order: gpuDriven and crowd build independent Hi-Z pyramids on gosx-fra
     }
     return buffers;
   };
-  const gpuHiz = harness.fake.state.computePasses.find((p: any) => p.descriptor && p.descriptor.label === "gosx-gpu-driven-hiz");
-  const crowdHiz = harness.fake.state.computePasses.find((p: any) => p.descriptor && p.descriptor.label === "gosx-crowd-hiz");
+  const gpuHiz = harness.fake.state.computePasses.find((p) => p.descriptor && p.descriptor.label === "gosx-gpu-driven-hiz");
+  const crowdHiz = harness.fake.state.computePasses.find((p) => p.descriptor && p.descriptor.label === "gosx-crowd-hiz");
   assert.ok(gpuHiz && crowdHiz, "both Hi-Z passes ran this frame");
   const gpuBuffers = pyramidBuffers(gpuHiz!);
   const crowdBuffers = pyramidBuffers(crowdHiz!);
-  assert.ok(gpuBuffers.some((b: any) => b.label === "gosx.gpu-driven.hzb"), "gpu-driven pyramid buffer bound by its Hi-Z pass");
-  assert.ok(crowdBuffers.some((b: any) => b.label === "gosx.crowd.hzb"), "crowd pyramid buffer bound by its Hi-Z pass");
+  assert.ok(gpuBuffers.some((b) => b.label === "gosx.gpu-driven.hzb"), "gpu-driven pyramid buffer bound by its Hi-Z pass");
+  assert.ok(crowdBuffers.some((b) => b.label === "gosx.crowd.hzb"), "crowd pyramid buffer bound by its Hi-Z pass");
   assert.equal(
-    gpuBuffers.some((b: any) => crowdBuffers.includes(b)),
+    gpuBuffers.some((b) => crowdBuffers.includes(b)),
     false,
     "the two pyramids share no buffer",
   );
@@ -745,10 +773,10 @@ test("hiz-order: gpuDriven and crowd build independent Hi-Z pyramids on gosx-fra
   const passes = mainPasses(harness.fake);
   assert.equal(passes.length, 2, "early + one late main pass for both hosts");
   assert.equal(passes[1].descriptor.label, "gosx-main-late");
-  const gpuDrivenIndirects = passes[1].drawIndirects.filter((d: any) => !String(d.pipeline?.desc?.label || "").startsWith("gosx-crowd-"));
-  assert.deepEqual(gpuDrivenIndirects.map((d: any) => d.offset), [16, 80], "gpu-driven slot-1 indirect draws in the late pass");
-  const crowdIndirects = passes[1].drawIndirects.filter((d: any) => String(d.pipeline?.desc?.label || "").startsWith("gosx-crowd-"));
-  assert.deepEqual(crowdIndirects.map((d: any) => d.offset), [32], "crowd indirect draw in the late pass");
+  const gpuDrivenIndirects = passes[1].drawIndirects.filter((d) => !String(d.pipeline?.desc?.label || "").startsWith("gosx-crowd-"));
+  assert.deepEqual(gpuDrivenIndirects.map((d) => d.offset), [16, 80], "gpu-driven slot-1 indirect draws in the late pass");
+  const crowdIndirects = passes[1].drawIndirects.filter((d) => String(d.pipeline?.desc?.label || "").startsWith("gosx-crowd-"));
+  assert.deepEqual(crowdIndirects.map((d) => d.offset), [32], "crowd indirect draw in the late pass");
   assert.ok(crowdIndirects.length > 0 || passes[1].drawIndexeds.length + passes[1].draws.length > 0, "crowd late draws in the same late pass");
 
   harness.renderer.dispose();
@@ -759,7 +787,7 @@ test("hiz-order: NVIDIA submits camera culls, split passes and both Hi-Z pyramid
   try {
     harness.canvas.width = 320;
     harness.canvas.height = 240;
-    const F32: any = vm.runInContext("Float32Array", harness.env.context);
+    const F32: Float32ArrayConstructor = vm.runInContext("Float32Array", harness.env.context);
     const { agents, atlas } = makeCrowdAgents(api, F32, 192);
     harness.renderer.prepareCrowdAtlas(atlas);
     const state = gpuDrivenSceneState(api);
@@ -775,7 +803,7 @@ test("hiz-order: NVIDIA submits camera culls, split passes and both Hi-Z pyramid
       "gosx-gpu-driven-hiz", "gosx-gpu-driven-cull", "gosx-crowd-hiz", "gosx-crowd-cull",
     ]);
     for (const label of ["gosx-gpu-driven-cull", "gosx-crowd-cull"]) {
-      const first = frame.ops.findIndex((op: any) => op.kind === "compute" && op.label === label);
+      const first = frame.ops.findIndex((op) => op.kind === "compute" && op.label === label);
       assert.ok(first >= 0 && first < frame.ops.indexOf(earlyBegin), label + " precedes the early pass");
     }
   } finally {

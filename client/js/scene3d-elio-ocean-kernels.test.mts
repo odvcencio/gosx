@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -12,18 +13,18 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 const file = path.join(root, "client/runtime/scene3d/ocean-fft-kernels.ts");
 const source = fs.readFileSync(file, "utf8");
 
-const unescapeTemplate = (s) => s.replaceAll("\\${", "${").replaceAll("\\`", "`").replaceAll("\\\\", "\\");
+const unescapeTemplate = (s: string) => s.replaceAll("\\${", "${").replaceAll("\\`", "`").replaceAll("\\\\", "\\");
 
 // The generator hashes each kernel's WGSL and, for gather kernels, its GLSL, in
 // file order. Recompute that from the text so a hand edit cannot go unnoticed.
-function embeddedSources(text) {
+function embeddedSources(text: string) {
   const out = [];
   const re = /^ {6}(?:wgsl|glsl): `((?:[^`\\]|\\[\s\S])*)`,$/gm;
   for (let m; (m = re.exec(text)); ) out.push(unescapeTemplate(m[1]));
   return out;
 }
 
-function embeddedGraphs(text) {
+function embeddedGraphs(text: string) {
   const out = [];
   const re = /^ {6}"((?:webgpu|webgl2)\/(?:high|medium|low))": (\{.*?\}),?$/gm;
   for (let m; (m = re.exec(text)); ) out.push([m[1], m[2]]);
@@ -46,11 +47,11 @@ test("generated Elio ocean kernels match their embedded SHA-256 header", () => {
 
 test("generated Elio ocean kernels assign one frozen global", () => {
   assert.ok(!/^export /m.test(source), "classic script must not use ES exports");
-  const window = {};
+  const window: Context = {};
   vm.runInNewContext(transpileScene3DSource(file, source), { window });
   const set = window.__gosx_scene3d_elio_ocean;
   assert.ok(set && Object.isFrozen(set) && Object.isFrozen(set.kernels));
-  assert.equal(set.sha256, /^\/\/ sha256: ([0-9a-f]{64}) /m.exec(source)[1]);
+  assert.equal(set.sha256, /^\/\/ sha256: ([0-9a-f]{64}) /m.exec(source)![1]);
   assert.deepEqual(Object.keys(set.graphs).sort(), ["webgl2/high", "webgl2/low", "webgl2/medium", "webgpu/high", "webgpu/low", "webgpu/medium"]);
   assert.ok(Object.isFrozen(set.graphs));
   for (const name of ["oceanSpectrum", "oceanEvolve", "oceanAssemble", "oceanMip", "oceanFoam", "oceanProbe", "fftCompute64", "fftCompute128", "fftCompute256"]) {

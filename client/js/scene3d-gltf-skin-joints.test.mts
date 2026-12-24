@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
@@ -11,7 +12,7 @@ const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("t
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
 
-function readSource(name) {
+function readSource(name: string) {
   return fs.readFileSync(name.startsWith("../") ? path.join(__dirname, name) : path.join(srcDir, name), "utf8");
 }
 
@@ -21,7 +22,7 @@ const gltfSource = ts.transpileModule(readSource("../runtime/scene3d/gltf.ts"), 
 }).outputText;
 
 function createLoaderContext() {
-  const sandbox = {
+  const sandbox: Context = {
     console: { warn: () => {}, error: () => {}, log: () => {} },
     Math, JSON, Number, Object, Array, String, Boolean, isFinite,
     Float32Array, Uint8Array, Uint16Array, Uint32Array, Int8Array, Int16Array,
@@ -36,8 +37,8 @@ function createLoaderContext() {
 }
 
 
-function skinDoc(jointCount) {
-  const nodes = [{ name: "root", children: [] }];
+function skinDoc(jointCount: number) {
+  const nodes: { name: string; children?: number[] }[] = [{ name: "root", children: [] }];
   const joints = [];
   for (let i = 0; i < jointCount; i++) {
     nodes.push({ name: "j" + i });
@@ -53,7 +54,7 @@ function skinDoc(jointCount) {
   };
 }
 
-function extractSkins(context, doc) {
+function extractSkins(context: Context, doc: ReturnType<typeof skinDoc>) {
   context.gltfDoc = doc;
   return vm.runInContext("gltfExtractScene(gltfDoc, new ArrayBuffer(4)).skins", context);
 }
@@ -72,6 +73,6 @@ test("glTF skins above 256 joints fail with a message naming the skin and the ca
   const context = createLoaderContext();
   assert.throws(
     () => extractSkins(context, skinDoc(257)),
-    (error) => /"rig"/.test(error.message) && /257 joints/.test(error.message) && /maximum supported is 256/.test(error.message),
+    (error: Error) => /"rig"/.test(error.message) && /257 joints/.test(error.message) && /maximum supported is 256/.test(error.message),
   );
 });

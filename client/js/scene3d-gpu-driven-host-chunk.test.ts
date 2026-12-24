@@ -11,18 +11,25 @@ const { checkGPUBindings } = require("./webgpu-binding-check.mts");
 const URL_HOST = "/gosx/bootstrap-feature-scene3d-gpu-driven-host.js";
 const identity = (x = 0) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1];
 
+type FetchRoute = import("./runtime-test-harness.ts").FetchRoute;
+// Passes and render bundles, by the calls that both record.
+type DrawList = Pick<import("./runtime-test-harness.ts").FakeGPUPass, "draws" | "drawIndexeds">;
+interface DrawnGPU { device: import("./runtime-test-harness.ts").FakeGPUDevice; state: Record<"renderPasses" | "renderBundleEncoders", DrawList[]> }
+
+type SceneProps = (mesh: object) => object;
+
 // mounted loads a page as the server writes it: the host chunk's URL is on the
 // scene script's tag, and nothing runs the chunk but the mount.
-async function mounted(scene: any, route: any = { text: readBuilt("bootstrap-feature-scene3d-gpu-driven-host.js") }, listed = true) {
+async function mounted(scene: SceneProps, route: FetchRoute = { text: readBuilt("bootstrap-feature-scene3d-gpu-driven-host.js") }, listed = true) {
   const mount = new H.FakeElement("div", null);
   mount.id = "scene-host-chunk";
-  const fake = H.makeFakeGPUDevice({ renderBundles: true }), uploads: string[] = [], issues: any[] = [];
+  const fake: DrawnGPU = H.makeFakeGPUDevice({ renderBundles: true }), uploads: (string | undefined)[] = [], issues: { ref: string }[] = [];
   checkGPUBindings(fake.device);
   const createBuffer = fake.device.createBuffer;
-  fake.device.createBuffer = function (desc: any) { const made = createBuffer.call(this, desc); made.label = desc?.label; return made; };
+  fake.device.createBuffer = function (desc) { const made = createBuffer.call(this, desc); made.label = desc?.label; return made; };
   const write = fake.device.queue.writeBuffer;
-  fake.device.queue.writeBuffer = function (buffer: any, ...rest: any[]) { uploads.push(buffer.label); return write.call(this, buffer, ...rest); };
-  const chunks: any = { [URL_HOST]: route };
+  fake.device.queue.writeBuffer = function (buffer, ...rest) { uploads.push(buffer.label); return write.call(this, buffer, ...rest); };
+  const chunks: Record<string, FetchRoute> = { [URL_HOST]: route };
   for (const name of ["engines", "scene3d-webgpu", "scene3d-postfx-webgpu", "scene3d-compute", "scene3d-webgl", "scene3d-postfx-webgl"]) {
     chunks[`/gosx/bootstrap-feature-${name}.js`] = { text: readBuilt(`bootstrap-feature-${name}.js`) };
   }
@@ -45,13 +52,13 @@ async function mounted(scene: any, route: any = { text: readBuilt("bootstrap-fea
   if (listed) tag.setAttribute("data-gosx-scene3d-gpu-driven-host-url", URL_HOST);
   env.context.document.head.appendChild(tag);
   H.runScript(H.bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
-  env.context.__gosx.reportIssue = (issue: any) => { if (String(issue.ref).includes("gpu-driven-host")) issues.push(issue); };
+  env.context.__gosx.reportIssue = (issue: { ref: string }) => { if (String(issue.ref).includes("gpu-driven-host")) issues.push(issue); };
   H.runScript(H.bootstrapFeatureScene3DSource, env.context, "bootstrap-feature-scene3d.js");
   await H.flushAsyncWork(); await H.flushSceneInitialFrameBoundary(raf); await H.flushAsyncWork();
   let now = 0;
   const spin = async (n: number) => { for (let i = 0; i < n; i++) { raf.flush(now += 16); await H.flushAsyncWork(); } };
   await spin(40);
-  const requests = () => env.fetchCalls.filter((call: any) => String(call.url ?? call).includes("gpu-driven-host")).length;
+  const requests = () => env.fetchCalls.filter((call) => String(call.url ?? call).includes("gpu-driven-host")).length;
   const hostDraws = () => uploads.includes("gosx.gpu-driven.instances");
   const turnOn = async () => {
     env.context.__gosx.engines.get("gosx-engine-scene-host-chunk").handle.applyCommands([{ kind: 13, data: { environment: { gpuDriven: { enabled: true } } } }]);
@@ -66,12 +73,12 @@ test("a scene with particles never downloads the host", async () => {
 });
 
 test("a scene with instanced meshes never downloads the host", async () => {
-  const m = await mounted((mesh: any) => ({ instancedMeshes: [mesh] }));
+  const m = await mounted((mesh) => ({ instancedMeshes: [mesh] }));
   assert.equal(m.requests(), 0);
 });
 
 test("Props.GPUDriven loads the host and draws through it", async () => {
-  const m = await mounted((mesh: any) => ({ gpuDriven: { shadowCulling: true }, instancedMeshes: [mesh] }));
+  const m = await mounted((mesh) => ({ gpuDriven: { shadowCulling: true }, instancedMeshes: [mesh] }));
   assert.equal(m.requests(), 1);
   assert.ok(m.hostDraws(), "the host uploaded its instance records");
 });
@@ -79,25 +86,25 @@ test("Props.GPUDriven loads the host and draws through it", async () => {
 // Hand-written pages list only the chunks they know. The host was part of the
 // compute chunk, which has a default address.
 test("a page that does not list the host loads it from the default path", async () => {
-  const m = await mounted((mesh: any) => ({ gpuDriven: { shadowCulling: true }, instancedMeshes: [mesh] }), undefined, false);
+  const m = await mounted((mesh) => ({ gpuDriven: { shadowCulling: true }, instancedMeshes: [mesh] }), undefined, false);
   assert.equal(m.requests(), 1);
   assert.ok(m.hostDraws(), "the host uploaded its instance records");
   assert.deepEqual(m.issues, []);
 });
 
 test("turning GPU-driven drawing on later loads the host", async () => {
-  const m = await mounted((mesh: any) => ({ instancedMeshes: [mesh] }));
+  const m = await mounted((mesh) => ({ instancedMeshes: [mesh] }));
   assert.equal(m.requests(), 0);
   await m.turnOn();
   assert.equal(m.requests(), 1);
 });
 
 test("a host that fails to load is reported once and the scene still draws", async () => {
-  const m = await mounted((mesh: any) => ({ gpuDriven: { shadowCulling: true }, instancedMeshes: [mesh] }), { status: 404, ok: false, text: "" });
+  const m = await mounted((mesh) => ({ gpuDriven: { shadowCulling: true }, instancedMeshes: [mesh] }), { status: 404, ok: false, text: "" });
   await m.turnOn();
   assert.equal(m.requests(), 1);
   assert.equal(m.issues.length, 1);
   assert.ok(!m.hostDraws());
   const recorded = m.fake.state.renderPasses.concat(m.fake.state.renderBundleEncoders);
-  assert.ok(recorded.some((pass: any) => pass.draws.length + pass.drawIndexeds.length > 0), "the instances are drawn the ordinary way");
+  assert.ok(recorded.some((pass) => pass.draws.length + pass.drawIndexeds.length > 0), "the instances are drawn the ordinary way");
 });

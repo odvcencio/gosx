@@ -1,8 +1,10 @@
 "use strict";
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const vm = require("node:vm");
 const { createBoardWebGPUHarness, flushAsyncWork, deviceCallSnapshot } = require("./runtime-test-harness.ts");
+type FakeGPUBuffer = import("./runtime-test-harness.ts").FakeGPUBuffer;
+type GPUUpload = import("./runtime-test-harness.ts").GPUUpload;
 
 async function materialHarness(selena = false, count = 50, renderBundles = true, fresh = true) {
   const harness = await createBoardWebGPUHarness({ fresh, fakeDeviceOptions: { renderBundles, validateBindings: true } });
@@ -36,12 +38,12 @@ async function materialHarness(selena = false, count = 50, renderBundles = true,
   return { ...harness, api, state, bundle, render };
 }
 
-const materialWrites = h => h.fake.state.writeBufferCalls.filter(call => call.buffer.size === 336).length;
+const materialWrites = (h: Awaited<ReturnType<typeof materialHarness>>) => h.fake.state.writeBufferCalls.filter(call => call.buffer.size === 336).length;
 
 for (const selena of [false, true]) test(`persistent ${selena ? "Selena" : "named"} materials plateau after frame 2`, async t => {
   const h = await materialHarness(selena);
   t.after(() => h.renderer.dispose());
-  let steady;
+  let steady!: { buffers: number; bindGroups: number; renderPipelines: number };
   let pending = 0;
   for (let frame = 0; frame < 30; frame++) {
     if (await h.render() === "pending") pending++;
@@ -59,7 +61,7 @@ for (const selena of [false, true]) test(`persistent ${selena ? "Selena" : "name
   if (selena) {
     h.state.materials[0].customUniforms = { baseColor: [0.125, 0.25, 0.5, 1] };
     for (let i = 0; i < 3; i++) await h.render();
-    const uniform = h.fake.state.writeBufferCalls.filter(c => c.data && c.data.byteLength === 144).at(-1);
+    const uniform = h.fake.state.writeBufferCalls.filter(c => c.data && c.data.byteLength === 144).at(-1)!;
     assert.equal(h.mount.getAttribute("data-gosx-scene3d-webgpu-bundle-state"), "replayed");
     assert.equal(uniform.data[32], 0.125, "replayed Selena bundle receives live uniforms");
   }
@@ -111,8 +113,8 @@ test("stable Selena owners invalidate groups when the shader layout changes", as
   material.customVertexWGSL = material.customVertexWGSL.replace(/@binding\(0\)/g, "@binding(1)");
   material.customFragmentWGSL = material.customFragmentWGSL.replace(/@binding\(0\)/g, "@binding(1)");
   for (let i = 0; i < 3; i++) await h.render();
-  const pipeline = h.fake.state.renderPipelines.filter(p => /selena/.test(p.label || p.desc.label)).at(-1);
-  const layout = pipeline.desc.layout.desc.bindGroupLayouts[0];
+  const pipeline = h.fake.state.renderPipelines.filter(p => /selena/.test(p.label || p.desc.label!)).at(-1)!;
+  const layout = pipeline.desc.layout.desc!.bindGroupLayouts[0];
   assert.ok(h.fake.state.bindGroups.some(g => g.desc.layout === layout && g.desc.entries[0].binding === 1),
     "the new pipeline binds a group with the current layout");
 });
@@ -136,8 +138,8 @@ for (const mode of ["shadow casters", "shared vertices"]) test(`patched named ${
   const uniformUsage = h.env.context.GPUBufferUsage.UNIFORM;
   const live = () => h.fake.state.buffers.filter(b => !b.destroyed && (b.usage & uniformUsage)).length;
   const initial = live();
-  let beforeSubmit = null, earlyRetirements = 0;
-  const observe = buffer => {
+  let beforeSubmit: number | null = null, earlyRetirements = 0;
+  const observe = (buffer: FakeGPUBuffer) => {
     const destroy = buffer.destroy.bind(buffer);
     buffer.destroy = () => {
       if (beforeSubmit !== null && h.fake.state.submitCount <= beforeSubmit) earlyRetirements++;
@@ -187,13 +189,13 @@ test("a named PBR field edit refreshes both objects sharing that material", asyn
   await h.render();
   const writes = h.fake.state.writeBufferCalls.slice(start).filter(w => w.buffer.size === 336);
   assert.ok(writes.length >= 1);
-  for (const write of writes) assert.equal(new Float32Array(write.data.buffer)[3], 0.75);
-  const bindings = h.fake.state.renderPasses.at(-1).bindGroups.filter(binding => binding.slot === 1);
+  for (const write of writes) assert.equal(new Float32Array(write.data.buffer!)[3], 0.75);
+  const bindings = h.fake.state.renderPasses.at(-1)!.bindGroups.filter(binding => binding.slot === 1);
   assert.equal(bindings.length, 2, "both named-material objects draw");
   for (const binding of bindings) {
-    const buffer = binding.group.desc.entries.find(e => e.binding === 0).resource.buffer;
-    const write = h.fake.state.writeBufferCalls.findLast(w => w.buffer === buffer);
-    assert.equal(new Float32Array(write.data.buffer)[3], 0.75, "both draws use the edited field");
+    const buffer = binding.group.desc.entries.find(e => e.binding === 0)!.resource.buffer;
+    const write = h.fake.state.writeBufferCalls.findLast(w => w.buffer === buffer)!;
+    assert.equal(new Float32Array(write.data.buffer!)[3], 0.75, "both draws use the edited field");
   }
 });
 
@@ -201,13 +203,13 @@ test("two objects sharing a named material preserve the surviving owner after re
   const h = await materialHarness(false, 2, false);
   t.after(() => h.renderer.dispose());
   for (let i = 0; i < 5; i++) await h.render();
-  const groups = h.fake.state.renderPasses.at(-1).bindGroups.filter(b => b.slot === 1);
+  const groups = h.fake.state.renderPasses.at(-1)!.bindGroups.filter(b => b.slot === 1);
   assert.equal(groups.length, 2);
-  const survivor = groups[1].group.desc.entries.find(e => e.binding === 0).resource.buffer;
+  const survivor = groups[1].group.desc.entries.find(e => e.binding === 0)!.resource.buffer!;
   h.api.applySceneCommands(h.state, [{ kind: 1, objectId: "box-0" }]);
   await h.render();
-  const group = h.fake.state.renderPasses.at(-1).bindGroups.find(b => b.slot === 1).group;
-  assert.equal(group.desc.entries.find(e => e.binding === 0).resource.buffer, survivor);
+  const group = h.fake.state.renderPasses.at(-1)!.bindGroups.find(b => b.slot === 1)!.group;
+  assert.equal(group.desc.entries.find(e => e.binding === 0)!.resource.buffer, survivor);
   assert.notEqual(survivor.destroyed, true);
 });
 
@@ -224,7 +226,7 @@ for (const bundles of [false, true]) test(`400 retained meshes batch uploads (bu
       encoder.beginRenderPass = (...args) => {
         const pass = beginPass(...args), bind = pass.setBindGroup.bind(pass);
         pass.setBindGroup = (slot, group, offsets, ...rest) => {
-          if (slot === 1 && offsets?.[0] > 0) offsetViews.add(offsets);
+          if (slot === 1 && offsets?.[0]! > 0) offsetViews.add(offsets);
           return bind(slot, group, offsets, ...rest);
         };
         return pass;
@@ -254,14 +256,14 @@ for (const bundles of [false, true]) test(`400 retained meshes batch uploads (bu
 
 for (const fresh of [true, false]) test(`unchanged ${fresh ? "source" : "generated"} bundled frames avoid serializing draw metadata`, async t => {
   const h = await materialHarness(false, 400, true, fresh);
-  const originalJSON = vm.runInContext("JSON", h.env.context);
+  const originalJSON: JSON = vm.runInContext("JSON", h.env.context);
   t.after(() => { h.env.context.JSON = originalJSON; h.renderer.dispose(); });
   const bundle = h.bundle();
   for (let i = 0; i < 4; i++) await h.render(bundle);
   let serializedDraws = 0;
   h.env.context.JSON = {
     parse: originalJSON.parse,
-    stringify(value, replacer, space) {
+    stringify(value: unknown, replacer?: (string | number)[] | null, space?: string | number) {
       const encoded = originalJSON.stringify(value, replacer, space);
       if (typeof encoded === "string") serializedDraws += (encoded.match(/"box-\d+"/g) || []).length;
       return encoded;
@@ -281,12 +283,12 @@ test("material revisions refresh packed fields once and retire the replaced bloc
   const h = await materialHarness(false, 2, false);
   t.after(() => h.renderer.dispose());
   for (let i = 0; i < 3; i++) await h.render();
-  const old = h.fake.state.renderPasses.at(-1).bindGroups.find(c => c.slot === 1)
-    .group.desc.entries.find(e => e.binding === 0).resource.buffer;
+  const old = h.fake.state.renderPasses.at(-1)!.bindGroups.find(c => c.slot === 1)!
+    .group.desc.entries.find(e => e.binding === 0)!.resource.buffer!;
   const b = h.bundle(); b.materials[0].revision = 1; b.materials[0].roughness = 0.625;
   const materialUploadCount = materialWrites(h);
   await h.render(b);
-  const updated = h.fake.state.writeBufferCalls.filter(c => c.data?.byteLength === 336).at(-1);
+  const updated = h.fake.state.writeBufferCalls.filter(c => c.data?.byteLength === 336).at(-1)!;
   assert.equal(updated.data[3], 0.625);
   assert.equal(old.destroyed, true);
   assert.equal(materialWrites(h), materialUploadCount + 1, "material revision uploads once");
@@ -303,8 +305,8 @@ for (const [fresh, bundles] of [[true, false], [false, false], [true, true]]) te
   for (let i = 0; i < 4; i++) await h.render(b);
   const group = h.fake.state.bindGroups.findLast(g =>
     g.desc.entries.some(e => e.binding === 0 && e.resource.buffer?.size === 336) &&
-    g.desc.entries.some(e => e.binding === 19));
-  const arena = group.desc.entries.find(e => e.binding === 19).resource.buffer;
+    g.desc.entries.some(e => e.binding === 19))!;
+  const arena = group.desc.entries.find(e => e.binding === 19)!.resource.buffer;
   const writes = () => h.fake.state.writeBufferCalls.filter(c => c.buffer === arena);
   const initial = writes().length;
   const submissions = h.fake.state.submitCount;
@@ -312,22 +314,22 @@ for (const [fresh, bundles] of [[true, false], [false, false], [true, true]]) te
   assert.equal(h.fake.state.submitCount, submissions + 3);
   assert.equal(writes().length, initial, "settled transforms need no model uploads");
 
-  const matrix = Array.from(b.meshObjects[1].modelMatrix);
+  const matrix: number[] = Array.from(b.meshObjects[1].modelMatrix);
   matrix[12] = 0.1; // The wire format carries float64 numbers; the uniform stores float32.
   b.meshObjects[1].modelMatrix = matrix;
   await h.render(b);
   assert.equal(writes().length, initial + 1);
-  assert.equal(writes().at(-1).offset, 512);
-  assert.equal(writes().at(-1).data.byteLength, 64, "one changed transform sends one matrix");
-  assert.deepEqual(Array.from(writes().at(-1).data), Array.from(new Float32Array(matrix)));
+  assert.equal(writes().at(-1)!.offset, 512);
+  assert.equal(writes().at(-1)!.data.byteLength, 64, "one changed transform sends one matrix");
+  assert.deepEqual(Array.from(writes().at(-1)!.data as GPUUpload), Array.from(new Float32Array(matrix)));
 
   b.meshObjects[1].modelMatrix = matrix.slice();
   await h.render(b);
   assert.equal(writes().length, initial + 1, "equivalent float64 input stays cached after float32 rounding");
   if (!bundles) {
-    const bound = h.fake.state.renderPasses.at(-1).bindGroups.filter(c => c.slot === 1 &&
+    const bound = h.fake.state.renderPasses.at(-1)!.bindGroups.filter(c => c.slot === 1 &&
       c.group.desc.entries.some(e => e.binding === 19 && e.resource.buffer === arena));
-    assert.deepEqual(bound.map(c => c.dynamicOffsets[0]), [256, 512, 768], "fresh matrix arrays retain their draw offsets");
+    assert.deepEqual(bound.map(c => c.dynamicOffsets![0]), [256, 512, 768], "fresh matrix arrays retain their draw offsets");
   }
 });
 
@@ -340,27 +342,27 @@ test("model arena offsets preserve transforms and growth refreshes cached bindin
   b.meshObjects[0].modelMatrix[12] = 3.25;
   b.meshObjects[1].modelMatrix[12] = -2.5;
   await h.render(b);
-  const bound = h.fake.state.renderPasses.at(-1).bindGroups.filter(c => c.slot === 1 && c.group.desc.entries.some(e => e.binding === 19));
-  assert.deepEqual(bound.map(c => c.dynamicOffsets[0]), [256, 512]);
-  const arena = bound[0].group.desc.entries.find(e => e.binding === 19).resource.buffer;
+  const bound = h.fake.state.renderPasses.at(-1)!.bindGroups.filter(c => c.slot === 1 && c.group.desc.entries.some(e => e.binding === 19));
+  assert.deepEqual(bound.map(c => c.dynamicOffsets![0]), [256, 512]);
+  const arena = bound[0].group.desc.entries.find(e => e.binding === 19)!.resource.buffer!;
   const uploaded = new Uint8Array(arena.size);
   const writes = h.fake.state.writeBufferCalls.slice(firstWrite).filter(c => c.buffer === arena);
   for (const { offset, data } of writes) {
-    uploaded.set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength), offset);
+    uploaded.set(new Uint8Array(data.buffer!, data.byteOffset, data.byteLength), offset);
   }
   for (const [i, binding] of bound.entries()) {
-    const matrix = new Float32Array(uploaded.buffer, binding.dynamicOffsets[0], 16);
+    const matrix = new Float32Array(uploaded.buffer, binding.dynamicOffsets![0], 16);
     assert.deepEqual(Array.from(matrix), Array.from(new Float32Array(b.meshObjects[i].modelMatrix)));
   }
-  const material = bound[0].group.desc.entries.find(e => e.binding === 0).resource.buffer;
+  const material = bound[0].group.desc.entries.find(e => e.binding === 0)!.resource.buffer;
   const big = h.bundle();
   big.meshObjects = Array.from({ length: 8 }, (_, i) => ({ ...big.meshObjects[i % 2], id: 'grown-' + i,
     modelMatrix: new Float32Array(big.meshObjects[i % 2].modelMatrix) }));
   await h.render(big);
   assert.equal(arena.destroyed, true);
-  const groups = h.fake.state.renderPasses.at(-1).bindGroups.filter(c => c.slot === 1);
-  assert.ok(groups.every(c => c.group.desc.entries.find(e => e.binding === 19).resource.buffer !== arena));
-  assert.ok(groups.every(c => c.group.desc.entries.find(e => e.binding === 0).resource.buffer === material));
+  const groups = h.fake.state.renderPasses.at(-1)!.bindGroups.filter(c => c.slot === 1);
+  assert.ok(groups.every(c => c.group.desc.entries.find(e => e.binding === 19)!.resource.buffer !== arena));
+  assert.ok(groups.every(c => c.group.desc.entries.find(e => e.binding === 0)!.resource.buffer === material));
 });
 
 test("bundle reuse invalidates for depth overrides", async t => {
@@ -371,8 +373,8 @@ test("bundle reuse invalidates for depth overrides", async t => {
   const b = h.bundle(); b.meshObjects[0].depthWrite = false;
   await h.render(b);
   assert.equal(h.fake.state.renderBundles.length, bundles + 1, "depth override re-encodes pipeline commands");
-  const groups = h.fake.state.renderBundles.at(-1);
-  assert.ok(groups.recorded.pipelines.some(p => p.desc.depthStencil.depthWriteEnabled === false));
+  const groups = h.fake.state.renderBundles.at(-1)!;
+  assert.ok(groups.recorded.pipelines.some(p => p.desc.depthStencil!.depthWriteEnabled === false));
 });
 
 
@@ -384,8 +386,8 @@ test("bundle reuse preserves transparent order below the planner hash precision"
   for (const object of b.meshObjects) object.renderPass = "alpha";
   b.meshObjects[0].depthCenter = 1; b.meshObjects[1].depthCenter = 1.0000001;
   for (let i = 0; i < 4; i++) await h.render(b);
-  const offsets = () => h.fake.state.renderBundles.at(-1).recorded.bindGroups
-    .filter(binding => binding.slot === 1).map(binding => binding.dynamicOffsets[0]);
+  const offsets = () => h.fake.state.renderBundles.at(-1)!.recorded.bindGroups
+    .filter(binding => binding.slot === 1).map(binding => binding.dynamicOffsets![0]);
   assert.deepEqual(offsets(), [512, 256], "farther transparent draw appears first");
   const bundles = h.fake.state.renderBundles.length;
   b.meshObjects[0].depthCenter = 1.0000001; b.meshObjects[1].depthCenter = 1;
@@ -399,8 +401,8 @@ for (const fresh of [true, false]) test(`fallback materials survive bundle repla
   t.after(() => h.renderer.dispose());
   const b = h.bundle(); b.materials = []; b.meshObjects[0].materialIndex = 4;
   await h.render(b);
-  const group = h.fake.state.renderBundles.at(-1).recorded.bindGroups.find(c => c.slot === 1).group;
-  const uniform = group.desc.entries.find(e => e.binding === 0).resource.buffer;
+  const group = h.fake.state.renderBundles.at(-1)!.recorded.bindGroups.find(c => c.slot === 1)!.group;
+  const uniform = group.desc.entries.find(e => e.binding === 0)!.resource.buffer!;
   await h.render(b);
   assert.notEqual(uniform.destroyed, true, 'a live fallback material must remain valid during replay');
   assert.equal(h.mount.getAttribute('data-gosx-scene3d-webgpu-bundle-state'), 'replayed');

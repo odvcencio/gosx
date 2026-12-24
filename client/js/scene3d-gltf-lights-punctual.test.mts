@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
@@ -11,7 +12,7 @@ const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("t
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
 
-function readSource(name) {
+function readSource(name: string) {
   return fs.readFileSync(name.startsWith("../") ? path.join(__dirname, name) : path.join(srcDir, name), "utf8");
 }
 
@@ -21,7 +22,7 @@ const gltfSource = ts.transpileModule(readSource("../runtime/scene3d/gltf.ts"), 
 }).outputText;
 
 function createLoaderContext() {
-  const sandbox = {
+  const sandbox: Context = {
     console: { warn: () => {}, error: () => {}, log: () => {} },
     Math, JSON, Number, Object, Array, String, Boolean, isFinite,
     Float32Array, Uint8Array, Uint16Array, Uint32Array, Int8Array, Int16Array,
@@ -64,14 +65,14 @@ function lightDoc() {
   };
 }
 
-function extractLights(doc) {
+function extractLights(doc: ReturnType<typeof lightDoc>) {
   const context = createLoaderContext();
   context.gltfDoc = doc;
   const lights = vm.runInContext("gltfExtractScene(gltfDoc, new ArrayBuffer(4)).lights", context);
   return Array.from(lights, (l) => JSON.parse(JSON.stringify(l)));
 }
 
-const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-5, actual + " != " + expected);
+const near = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < 1e-5, actual + " != " + expected);
 
 test("KHR_lights_punctual imports directional, point and spot lights", () => {
   const lights = extractLights(lightDoc());
@@ -115,6 +116,6 @@ test("KHR_lights_punctual defaults the spot cone to pi/4 outer and 0 inner", () 
 
 test("a node that references a missing light is skipped", () => {
   const doc = lightDoc();
-  doc.nodes[0].extensions.KHR_lights_punctual.light = 99;
+  doc.nodes[0].extensions.KHR_lights_punctual!.light = 99;
   assert.equal(extractLights(doc).length, 3);
 });

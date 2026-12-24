@@ -8,6 +8,9 @@ const vm = require("node:vm");
 const { transpileScene3DSource } = require("./scene3d-test-source.ts");
 const { bootstrapRuntimeSource, createBoardWebGPUHarness, createContext, FakeElement, installManualRAF,
   freshFeatureBundleSource, flushAsyncWork, renderPreparedFrame, bundleMeshScene, bundleBoxes } = require("./runtime-test-harness.ts");
+type SandboxContext = import("./runtime-test-harness.ts").SandboxContext;
+interface FakeScript { parentNode?: object | null; onload: (() => void) | null; onerror(): void }
+type SceneFactory = (context: object) => Promise<{ dispose(): void }>;
 
 const optional = transpileScene3DSource("../runtime/scene3d/optional-chunks.ts");
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -17,29 +20,29 @@ test("the typecheck and its inherited ratchet cover the shipped Scene3D bootstra
   const root = path.resolve(__dirname, "../runtime");
   const files = fs.readdirSync(path.join(__dirname, "bootstrap-src")).filter(name => /^scene3d-.*\.ts$/.test(name));
   for (const name of ["tsconfig.scene3d.json", "tsconfig.scene3d.ratchet.json"]) {
-    const config = ts.getParsedCommandLineOfConfigFile(path.join(root, name), {}, ts.sys);
+    const config = ts.getParsedCommandLineOfConfigFile(path.join(root, name), {}, ts.sys as typeof ts.sys & import("../runtime/node_modules/typescript").ParseConfigFileHost)!;
     for (const file of files) assert.ok(config.fileNames.includes(path.join(__dirname, "bootstrap-src", file)), file + " missing from " + name);
   }
 });
 
-function loader(key) {
-  const scripts = [], attached = new Set(), timers = new Map(), issues = [];
+function loader(key: string) {
+  const scripts: FakeScript[] = [], attached = new Set(), timers = new Map<() => void, number>(), issues: { message: string }[] = [];
   const head = {
-    appendChild(script) { scripts.push(script); attached.add(script); script.parentNode = head; },
-    removeChild(script) { attached.delete(script); script.parentNode = null; },
+    appendChild(script: FakeScript) { scripts.push(script); attached.add(script); script.parentNode = head; },
+    removeChild(script: FakeScript) { attached.delete(script); script.parentNode = null; },
   };
-  const context = vm.createContext({
+  const context: SandboxContext = vm.createContext({
     document: { createElement: () => ({ setAttribute() {} }), head,
-      querySelector: () => ({ getAttribute: name => name === "data-gosx-scene3d-" + key + "-url" ? "/leaf.js" : "" }) },
+      querySelector: () => ({ getAttribute: (name: string) => name === "data-gosx-scene3d-" + key + "-url" ? "/leaf.js" : "" }) },
     console: { error() {} }, applyScenePostUniformsCommand() {},
-    window: { __gosx: { reportIssue: issue => issues.push(issue) } },
-    setTimeout(cb, delay) { timers.set(cb, delay); return cb; }, clearTimeout(cb) { timers.delete(cb); },
+    window: { __gosx: { reportIssue: (issue: { message: string }) => issues.push(issue) } },
+    setTimeout(cb: () => void, delay: number) { timers.set(cb, delay); return cb; }, clearTimeout(cb: () => void) { timers.delete(cb); },
   });
   vm.runInContext(optional, context);
   return { context, api: context.window.__gosx_scene3d_api, scripts, attached, issues,
     fireTimer() {
       assert.equal(timers.size, 1);
-      const [callback, delay] = timers.entries().next().value;
+      const [callback, delay] = timers.entries().next().value!;
       timers.delete(callback); callback();
       return delay;
     } };
@@ -78,7 +81,7 @@ test("live controls bind once after a later load, disposed controls stay detache
     "sceneRaycastPickGroup", "sceneRenderCamera", "sceneRotatePoint", "sceneScreenToRay"]) c[name] = () => {};
   vm.runInContext(transpileScene3DSource("bootstrap-src/19b-scene-control-forms.ts"), c);
   const profiles = c.window.__gosx_scene3d_control_profiles;
-  const calls = [], disposals = [];
+  const calls: string[] = [], disposals: string[] = [];
   const live = profiles["fluid-object"].bind("live");
   profiles["water-tap"].bind("disposed").dispose();
   const bad = profiles["water-tap"].bind("bad");
@@ -88,7 +91,7 @@ test("live controls bind once after a later load, disposed controls stay detache
     if (i < 2) { h.fireTimer(); await tick(); }
   }
   const later = profiles["water-tap"].bind("later");
-  function bind(form) {
+  function bind(form: string) {
     calls.push(form);
     if (form === "bad") throw new Error("binder failed");
     return { dispose() { disposals.push(form); } };
@@ -96,7 +99,7 @@ test("live controls bind once after a later load, disposed controls stay detache
   c.window.__gosx_scene3d_control_forms_api = { create: () => ({
     sceneManagedFluidObjectBindForm: bind, sceneManagedPoolTapBind: bind,
   }) };
-  h.scripts[3].onload();
+  h.scripts[3].onload!();
   await tick();
   assert.deepEqual(calls, ["live", "bad", "later"]);
   assert.ok(h.issues.some(issue => issue.message === "binder failed"));
@@ -135,15 +138,15 @@ test("DOM-region bindings on outer props load the leaf and update uniforms; empt
   vm.runInContext(optional, Object.assign(c, { applyScenePostUniformsCommand() {} }));
   const outer = [{ target: "shader", uniform: "phase", value: "2" }];
   const nested = [{ target: "shader", uniform: "phase", value: "1" }];
-  const state = { postEffects: [{ kind: "customPost" }] };
+  const state: { postEffects: { kind: string; uniforms?: Record<string, number> }[] } = { postEffects: [{ kind: "customPost" }] };
   const tracker = c.sceneLazyDOMRegionTracker(mount, mount, state, () => {}, { scene: { scene3dRules: nested }, scene3dBindings: outer });
   await flushAsyncWork();
   raf.flush(16);
   assert.equal(env.fetchCalls.filter(call => call.url === leaf).length, 1);
-  assert.equal(state.postEffects[0].uniforms.phase, 2);
+  assert.equal(state.postEffects[0].uniforms!.phase, 2);
   tracker.configureBindings(c.sceneDOMRegionBindings({ scene: { scene3dRules: nested } }));
   raf.flush(32);
-  assert.equal(state.postEffects[0].uniforms.phase, 1);
+  assert.equal(state.postEffects[0].uniforms!.phase, 1);
   tracker.configureBindings(c.sceneDOMRegionBindings({ scene: { scene3dBindings: nested }, scene3dRules: [] }));
   tracker.schedule();
   assert.equal(raf.count(), 0);
@@ -158,7 +161,7 @@ test("a failed renderer leaf wakes the mount once, exposes fallback, and keeps i
   const frame = () => h.renderer.render(bundle, viewport, {});
   assert.equal(await renderPreparedFrame(h.renderer, bundle, viewport, {}), "submitted");
   assert.equal(h.renderer.getFrameProgress().waterDPRCap, 1);
-  let wake = 0, requests = 0, reject;
+  let wake = 0, requests = 0, reject!: (error: Error) => void;
   h.mount.addEventListener("gosx:scene3d:program-ready", () => wake++);
   h.env.context.__gosx_scene3d_api.ensureLazyChunkLoaded = () => {
     requests++;
@@ -182,9 +185,9 @@ test("an unavailable initial water leaf excludes WebGPU on a mount with a workin
   } });
   const c = env.context, raf = installManualRAF(c);
   vm.runInContext(bootstrapRuntimeSource, c);
-  let factory, gpuAttempts = 0;
+  let factory!: SceneFactory, gpuAttempts = 0;
   const register = c.__gosx_register_engine_factory;
-  c.__gosx_register_engine_factory = (name, create) => {
+  c.__gosx_register_engine_factory = (name: string, create: SceneFactory) => {
     if (name === "GoSXScene3D") factory = create;
     register(name, create);
   };
@@ -207,17 +210,17 @@ test("an unavailable initial water leaf excludes WebGPU on a mount with a workin
 test("crowd atlas settlement checks both renderer ownership and disposal before creating a host", async () => {
   const h = await createBoardWebGPUHarness({ fresh: true, rendererLeaves: [] });
   const c = h.env.context;
-  let release, hosts = 0;
+  let release!: (value?: unknown) => void, hosts = 0;
   c.__gosx_scene3d_api.ensureLazyChunkLoaded = () => new Promise(resolve => { release = resolve; });
   assert.throws(() => h.renderer.prepareCrowdMotionShaders(), /shaders unavailable/);
   const api = { createSceneWebGPUCrowd() { hosts++; throw new Error("unexpected allocation"); } };
   let owned = true;
-  const first = h.renderer.prepareCrowdAtlas({}, () => owned);
+  const first = h.renderer.prepareCrowdAtlas({}, () => owned) as Promise<unknown>;
   owned = false;
   c.__gosx_scene3d_webgpu_crowd_api = api; release();
   await assert.rejects(first, /renderer changed/);
   delete c.__gosx_scene3d_webgpu_crowd_api;
-  const second = h.renderer.prepareCrowdAtlas({});
+  const second = h.renderer.prepareCrowdAtlas({}) as Promise<unknown>;
   h.renderer.dispose();
   c.__gosx_scene3d_webgpu_crowd_api = api; release();
   await assert.rejects(second, /no longer active/);

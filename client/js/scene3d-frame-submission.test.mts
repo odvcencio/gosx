@@ -4,31 +4,32 @@ import fs from "node:fs";
 import vm from "node:vm";
 import { createRequire } from "node:module";
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
-const source = name => fs.readFileSync(new URL("../runtime/scene3d/" + name, import.meta.url), "utf8");
-function run(code, context) {
+const source = (name: string) => fs.readFileSync(new URL("../runtime/scene3d/" + name, import.meta.url), "utf8");
+function run(code: string, context: object) {
   return vm.runInContext(ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
 }
+interface FrameEvent { type: string; detail: { revision: number; commandRevision: number; objectIDs: string[] } }
 function harness() {
-  const events = [];
-  const lifecycleEvents = [], attributes = {};
+  const events: FrameEvent[] = [];
+  const lifecycleEvents: { type: string; detail: unknown }[] = [], attributes: Record<string, string> = {};
   const state = { objects: new Map([0, 1, 2].map(i => [i, { id: `hero/slot-0/prim-${i}`, visible: true, opacity: 1 }])),
     _modelHydrationGeneration: 4, _modelHydrationUncommitted: false };
   const renderer = { kind: "webgl" };
-  const mount = { dispatchEvent(event) { events.push(event); } };
+  const mount = { dispatchEvent(event: FrameEvent) { events.push(event); } };
   let sets = 0;
-  class CountingSet extends Set { constructor(...args) { super(...args); sets++; } }
+  class CountingSet extends Set<unknown> { constructor(...args: ConstructorParameters<typeof Set>) { super(...args); sets++; } }
   const context = vm.createContext({ Set: CountingSet, state, sceneState: state, renderer, mount, disposed: false,
-    ctx:{emit(type,detail){lifecycleEvents.push({type,detail});}},viewport:{cssWidth:320,cssHeight:200},props:{},sceneWorkerRoute:{ownsCanvas:false},
+    ctx:{emit(type: string,detail: unknown){lifecycleEvents.push({type,detail});}},viewport:{cssWidth:320,cssHeight:200},props:{},sceneWorkerRoute:{ownsCanvas:false},
     readyAttr:'ready',mountedAttr:'mounted',revealedAttr:'revealed',revealClass:'',
     capability:{softwareWebGL:false},sceneMarkStartup(){},
-    setAttrValue(_mount,name,value){attributes[name]=value;},
-    sceneStateObjects:s=>Array.from(s.objects.values()),sceneStateLabels:()=>[],sceneStateSprites:()=>[],
+    setAttrValue(_mount: object,name: string,value: string){attributes[name]=value;},
+    sceneStateObjects:(s: { objects: Map<number, object> })=>Array.from(s.objects.values()),sceneStateLabels:()=>[],sceneStateSprites:()=>[],
     sceneStateHTML:()=>[],sceneStateLights:()=>[],sceneModels:()=>[],
-    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } }, performance: { now: () => 1 } });
+    CustomEvent: class { declare type: string; declare detail: unknown; constructor(type: string, options: { detail: unknown }) { this.type = type; this.detail = options.detail; } }, performance: { now: () => 1 } });
   const telemetry = source("mount-telemetry.ts");
   run(telemetry.slice(telemetry.indexOf("function sceneCreateFrameRequest")), context);
   const mounted = source("mount.ts");
-  run(mounted.match(/const clockSubmission = [^\n]+/)[0], context);
+  run(mounted.match(/const clockSubmission = [^\n]+/)![0], context);
   run('let readySent=false,mountedSent=false,revealSent=false;',context);
   run(mounted.slice(mounted.indexOf('    function publishReady('),mounted.indexOf('    function finishScenePerfMeasure(')),context);
   run(mounted.slice(mounted.indexOf("    let lastMountCommandRevision = 0;"), mounted.indexOf("    function createSceneRenderFrameMeta")), context);
@@ -37,7 +38,7 @@ function harness() {
     pendingFrameRequest.accepted=true;
     var receipt=scenePrepareFrameRequest(pendingFrameRequest,state,9);
     var meta={frameRequest:receipt,frameRenderer:renderer,commandRevision:9,hydrationGeneration:4,clockRevision:0};`, context);
-  return { context, events, lifecycleEvents, attributes, state, eval: code => run(code, context), sets: () => sets };
+  return { context, events, lifecycleEvents, attributes, state, eval: (code: string) => run(code, context), sets: () => sets };
 }
 
 test("requested submission needs every live color primitive, not a declaration or shadow pass", () => {
@@ -154,14 +155,14 @@ test("receipt coverage excludes foreign IDs and clears the previous frame before
   assert.equal(h.eval("sceneFrameRequestSubmitted(receipt,state,9,'submitted')"),false);
 });
 
-function completedFrame(outcome,checkEmpty=false,covered=true) {
-  const h=harness(),trace=[];
+function completedFrame(outcome: string | undefined,checkEmpty=false,covered=true) {
+  const h=harness(),trace: string[]=[];
   const bundle={id:'current'},viewport={cssWidth:320,cssHeight:200};
-  const step=name=>(...args)=>{trace.push(name);return args;};
+  const step=(name: string)=>(...args: unknown[])=>{trace.push(name);return args;};
   Object.assign(h.context,{bundle,viewport,renderTiming:{},adaptiveQuality:{},viewportDirty:false,
     ensureRendererCanCoverBundle(){trace.push('coverage');return covered;},
     syncSceneNodeSentinels:step('sentinels'),createSceneRenderFrameMeta(){trace.push('meta');return h.eval('meta');},
-    sceneRenderWithTiming(_renderer,rendered){assert.equal(rendered,bundle);trace.push('render');return outcome;},
+    sceneRenderWithTiming(_renderer: object,rendered: object){assert.equal(rendered,bundle);trace.push('render');return outcome;},
     publishMetrics(){},recordSceneWaterFrame:step('water'),maybeEmitRenderEmpty:step('empty'),
     renderSceneLayers:step('layers'),statsOverlay:{update:step('stats')},inspectorOverlay:{update:step('inspector')},
     sceneUpdateAdaptiveQuality(){trace.push('quality');return true;},scheduleRender:step('schedule'),
@@ -194,7 +195,7 @@ test("shared completion preserves runtime/native ordering, overlays, quality and
 });
 
 test("WebGPU partial validation submission returns pending instead of a positive full-frame outcome", () => {
-  const gpu=source("webgpu.ts");const events=[];
+  const gpu=source("webgpu.ts");const events: string[]=[];
   const c=vm.createContext({guard:{},wgpuSubmitPendingFrame:()=>events.push('partial'),fail:()=>events.push('failure')});
   run(gpu.slice(gpu.indexOf("    function wrapFrame("),gpu.indexOf("    function release(")),c);
   assert.equal(run("wrapFrame(()=>{throw {pipelineValidation:true}},()=>{})(null,null,null)",c),'pending');

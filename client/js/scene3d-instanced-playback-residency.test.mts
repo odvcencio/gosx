@@ -5,24 +5,32 @@ import path from 'node:path';
 import vm from 'node:vm';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
+import type { Context } from 'node:vm';
 const { readSceneMountWebGLSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
 const { readSceneCoreSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
+
+interface CrowdSkin { rows: Float32Array; rev: number }
+interface ModelSkin { model: { _crowdPose?: object }; rootTransform: Float32Array | null; sampledPose?: object }
+interface StagedModel {
+  model: { _crowdPose?: object }; rigidInstanceModel: object; _poseRevision: number; modelSkins: ModelSkin[];
+  objects: { parentMatrix: Float32Array; _crowdSkin: CrowdSkin }[];
+}
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const ts = createRequire(import.meta.url)('../runtime/node_modules/typescript');
 const {readSceneRendererBackendSrc} = createRequire(import.meta.url)('./scene3d-renderer-source-set.ts');
 const {webGLInstancedStreamSource} = createRequire(import.meta.url)('./scene3d-webgl-stream-source.ts');
 const source = readSceneMountWebGLSource();
-function functions(first, next) {
+function functions(first: string, next: string) {
   return ts.transpileModule(source.slice(source.indexOf('  function '+first+'('), source.indexOf('  function '+next+'(')), {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
 }
 function fixture() {
   const c = vm.createContext({console, Float32Array, Map, Set, WeakMap});
   vm.runInContext(fs.readFileSync(path.join(root,'client/js/bootstrap-src/11-scene-math.ts'),'utf8'),c);
   vm.runInContext('const sceneInstancedGLBHydrationTemplates = new WeakMap(); const sceneInstancedGLBTints = new WeakMap();',c);
-  c.sceneModelTransformMatrix = m => new Float32Array([m.scaleX,0,0,0,0,m.scaleY,0,0,0,0,m.scaleZ,0,m.x,0,0,1]);
-  c.sceneHydrationModels = s => s.models;
-  c.sceneApplyModelSkinPose = r => {r.sampledPose=r.model._crowdPose;};
+  c.sceneModelTransformMatrix = (m: Record<'scaleX' | 'scaleY' | 'scaleZ' | 'x', number>) => new Float32Array([m.scaleX,0,0,0,0,m.scaleY,0,0,0,0,m.scaleZ,0,m.x,0,0,1]);
+  c.sceneHydrationModels = (s: { models: object[] }) => s.models;
+  c.sceneApplyModelSkinPose = (r: ModelSkin) => {r.sampledPose=r.model._crowdPose;};
   { const core=readSceneCoreSource(); vm.runInContext(core.slice(core.indexOf('  function sceneCommitCrowdPoseUpdates('),core.indexOf('  // ---- Batch parent')),c); }
   vm.runInContext(ts.transpileModule(fs.readFileSync(path.join(root,'client/runtime/scene3d/model-pose-data.ts'),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,c);
   vm.runInContext(functions('sceneStaticModelHydrationKey','sceneCommitRigidInstancePatch')+
@@ -37,7 +45,7 @@ function fixture() {
     const key=sceneRigidInstanceHydrationKey(state,model);
     state._hydratedModelRecords={modelCount:1,staticModels:new Map(),rigidInstances:new Map([[key,staged]]),rigidInstancesByID:new Map([[model.id,sceneRigidMembershipDescriptor(state,key,staged)]])};
   `, c);
-  return { c, run:s=>vm.runInContext(s,c) };
+  return { c, run:(s: string)=>vm.runInContext(s,c) };
 }
 
 test('fading, hidden and retired poses keep model identity and geometry for 1200 frames', () => {
@@ -124,11 +132,11 @@ function packedFixture() {
     functions('sceneCommitRigidInstancePatch','sceneUpdateRigidInstanceMotion')+
     functions('sceneRigidMembershipModelID','sceneRigidMembershipSnapshotModel')+
     functions('sceneHydrationModels','sceneClearHydratedModelRecords'),c);
-  c.sceneModelTransformMatrix = model => c.sceneObjectModelMatrix(model,0);
-  c.sceneApplyModelSkinPose = record => {record.sampledPose=record.model._crowdPose;};
+  c.sceneModelTransformMatrix = (model: object) => c.sceneObjectModelMatrix(model,0);
+  c.sceneApplyModelSkinPose = (record: ModelSkin) => {record.sampledPose=record.model._crowdPose;};
   vm.runInContext(ts.transpileModule(fs.readFileSync(path.join(root,'client/runtime/scene3d/command-runtime.ts'),'utf8'),
     {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,c);
-  const run = text => vm.runInContext(text,c);
+  const run = (text: string) => vm.runInContext(text,c);
   run(`
     const actors=normalizeSceneInstancedGLBMeshEntry({id:'actors',src:'actors.glb',
       instances:[{id:'a',x:1,animation:'Walk'},{id:'b',x:2,animation:'Walk'}]},0);
@@ -156,15 +164,15 @@ function packedFixture() {
     function submit(batches) {return window.__gosx_scene3d_command_bridge.applyMountedPoseFrame(
       state,batches,sceneUpdateRigidInstancePoses,()=>renders++,handle);}
   `);
-  const expanded=[];
+  const expanded: { id: string; instances: number }[]=[];
   const expand=c.sceneInstancedGLBMeshToModels;
-  c.sceneInstancedGLBMeshToModels=(batch,index)=>{
+  c.sceneInstancedGLBMeshToModels=(batch: { id: string; instances: object[] },index: number)=>{
     expanded.push({id:batch.id,instances:batch.instances.length});
     return expand(batch,index);
   };
   let fullExpansions=0;
   const hydrate=c.sceneHydrationModels;
-  c.sceneHydrationModels=(...args)=>{fullExpansions++;return hydrate(...args);};
+  c.sceneHydrationModels=(...args: unknown[])=>{fullExpansions++;return hydrate(...args);};
   return {c,run,expanded,fullExpansions:()=>fullExpansions};
 }
 
@@ -263,13 +271,13 @@ test('renderer ownership and full declaration pose validation remain authoritati
 
 
 test('a pose arriving before first hydration stays deferred without a rejection', () => {
-  const c=vm.createContext({window:{},document:{},TextDecoder,Uint8Array,ArrayBuffer,DataView,Set,Map,Date,Promise,setTimeout});
+  const c: Context=vm.createContext({window:{},document:{},TextDecoder,Uint8Array,ArrayBuffer,DataView,Set,Map,Date,Promise,setTimeout});
   vm.runInContext(ts.transpileModule(fs.readFileSync(path.join(root,'client/runtime/scene3d/command-runtime.ts'),'utf8'), {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,c);
-  const handle={};
+  const handle: { __gosxPoseFrameStats?: { rejected: object } }={};
   const result=c.window.__gosx_scene3d_command_bridge.applyMountedPoseFrame(
     {_modelHydrationPromise:Promise.resolve()},[],()=>{throw Error('updater called')},()=>{},handle);
   assert.equal(result.pending,true);
-  assert.deepEqual(Object.keys(handle.__gosxPoseFrameStats.rejected),[]);
+  assert.deepEqual(Object.keys(handle.__gosxPoseFrameStats!.rejected),[]);
 });
 
 
@@ -281,13 +289,13 @@ test('CPU stages enter the identity cache and membership retires only removed pl
   c.sceneModelHydrationAPI = () => ({ stage: c.sceneStageModelHydration });
   c.sceneModelHydrationIsCurrent=()=>true;
   c.loadSceneModelAsset=async()=>({objects:[{skin:{},vertices:{count:3}}],skins:[{}],nodes:[{}],points:[],labels:[],sprites:[],html:[],lights:[]});
-  c.sceneModelWithAssetFit=m=>m;
+  c.sceneModelWithAssetFit=(m: object)=>m;
   c.sceneModelHasSkins=()=>true;
   c.sceneModelHasWeightAnimations=()=>false;
   c.sceneModelHasNodeAnimations=()=>false;
-  c.sceneCloneModelSkins=s=>s;
-  c.sceneInstantiateModelObject=(_source,_model,prefix)=>({id:prefix+'/primitive',vertices:{count:3,immutable:false},parentMatrix:null});
-  c.scenePrepareModelSkinPlayback=async(s,_asset,m)=>s._modelSkins.push({model:m,explicitClips:[],mixer:null});
+  c.sceneCloneModelSkins=(s: object[])=>s;
+  c.sceneInstantiateModelObject=(_source: object,_model: object,prefix: string)=>({id:prefix+'/primitive',vertices:{count:3,immutable:false},parentMatrix:null});
+  c.scenePrepareModelSkinPlayback=async(s: { _modelSkins: object[] },_asset: object,m: object)=>s._modelSkins.push({model:m,explicitClips:[],mixer:null});
   run("model._crowdPose={animation:'Walk'}");
   const result=await run('sceneStageModelHydration(state,model,0,1)');
   assert.equal(result.ok,true);
@@ -301,7 +309,7 @@ test('CPU stages enter the identity cache and membership retires only removed pl
     state._hydratedModelRecords={modelCount:1,objects:cpuStage.objects.map(o=>o.id),staticModels:new Map(),rigidInstances:new Map([[key,cpuStage]]),rigidInstancesByID:new Map([[model.id,sceneRigidMembershipDescriptor(state,key,cpuStage)]])};`);
   const commitEnd=source.indexOf('  function sceneReconcileRigidInstanceMembership(');
   vm.runInContext(ts.transpileModule(source.slice(source.indexOf('  function sceneRigidMembershipSnapshotModel('),commitEnd), {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,c);
-  Object.assign(c,{sceneNumber:(v,f)=>Number.isFinite(v)?v:f,sceneModelHydrationCounts:()=>({}),publishSceneModelHydrationStatus(){},gosxSceneEmit(){},sceneModelHydrationOutcome:()=>({committed:true}),sceneDestroyStagedModelHydrations(){},hydrateSceneStateModels(){throw Error('full hydration called')}});
+  Object.assign(c,{sceneNumber:(v: unknown,f: number)=>Number.isFinite(v)?v:f,sceneModelHydrationCounts:()=>({}),publishSceneModelHydrationStatus(){},gosxSceneEmit(){},sceneModelHydrationOutcome:()=>({committed:true}),sceneDestroyStagedModelHydrations(){},hydrateSceneStateModels(){throw Error('full hydration called')}});
   const survivor=run('cpuStage.modelSkins[0]');
   for(let cycle=0;cycle<20;cycle++) {
     run(`const addition${cycle}={...model,id:'debris/new-${cycle}'};
@@ -327,11 +335,11 @@ test('incompatible lazy animation APIs leave skin playback disabled', async () =
   const prepare = ts.transpileModule(source.slice(begin, end), {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
   const compatible = {
     buildNodeTransforms() {}, computeJointMatrices() {},
-    initializeModelPlayback(record) { record.initialized = true; },
+    initializeModelPlayback(record: { initialized?: boolean }) { record.initialized = true; },
     isModelPlaying() { return false; }, applyModelAnimation() { return false; },
   };
-  async function stage(api) {
-    const state = {};
+  async function stage(api: object) {
+    const state: { _modelSkins?: { initialized?: boolean; sampled?: boolean }[]; _modelAnimations?: object[] } = {};
     const c = vm.createContext({console, Map,
       ensureAnimationFeatureLoaded: async () => api,
       sceneModelHasSkins: () => true,
@@ -339,7 +347,7 @@ test('incompatible lazy animation APIs leave skin playback disabled', async () =
       sceneModelJointScales: () => null,
       sceneModelTransformMatrix: () => new Float32Array(16),
       sceneCloneModelAnimations: () => [],
-      sceneApplyModelSkinPose: record => { record.sampled = true; },
+      sceneApplyModelSkinPose: (record: { sampled?: boolean }) => { record.sampled = true; },
     });
     vm.runInContext(prepare, c);
     await c.scenePrepareModelSkinPlayback(state, {nodes:[{}]}, {}, [], [], [], []);
@@ -353,9 +361,9 @@ test('incompatible lazy animation APIs leave skin playback disabled', async () =
     }
   }
   const state = await stage(compatible);
-  assert.equal(state._modelSkins.length, 1);
-  assert.equal(state._modelSkins[0].initialized, true);
-  assert.equal(state._modelSkins[0].sampled, true);
+  assert.equal(state._modelSkins!.length, 1);
+  assert.equal(state._modelSkins![0].initialized, true);
+  assert.equal(state._modelSkins![0].sampled, true);
 });
 
 test('committed binary poses reuse only two private wrappers without growing residency', () => {
@@ -372,7 +380,7 @@ test('committed binary poses reuse only two private wrappers without growing res
   assert.ok(expanded.every(batch=>batch.id==='actors'&&batch.instances===1));
 });
 
-function addGenericSkinPrimitives(run) {
+function addGenericSkinPrimitives(run: (text: string) => void) {
   run(`for(const id of ['actors/a','actors/b']) {
     const staged=records.rigidInstancesByID.get(id).staged;
     const second={id:id+'/second',vertices:{immutable:false,revision:1},parentMatrix:null};
@@ -408,7 +416,7 @@ test('warm-cache rejection preserves wrapper references and every primitive and 
   for(const invalidate of ['pose-rows','ownership','scope','template']) {
     const {run}=packedFixture();addGenericSkinPrimitives(run);
     assert.equal(run('submit([poseBatch()]).applied'),true);
-    const stages=run("['actors/a','actors/b'].map(id=>records.rigidInstancesByID.get(id).staged)");
+    const stages: StagedModel[]=run("['actors/a','actors/b'].map(id=>records.rigidInstancesByID.get(id).staged)");
     const before=stages.map(stage=>({stage,model:stage.model,rigid:stage.rigidInstanceModel,revision:stage._poseRevision,
       playback:stage.modelSkins[0],playbackModel:stage.modelSkins[0].model,root:stage.modelSkins[0].rootTransform,
       pose:{...stage.model._crowdPose},objects:stage.objects.map(object=>({object,parent:object.parentMatrix,rows:object._crowdSkin.rows,values:Array.from(object._crowdSkin.rows),rev:object._crowdSkin.rev}))}));
@@ -488,29 +496,29 @@ test('moving model ParentNode affine poses remain live after local binary poses'
   assert.ok(expanded.every(batch=>batch.id==='actors'&&batch.instances===2));
 });
 
-function checkpointFunction(text,name) {
-  const ast=ts.createSourceFile('renderer.ts',text,ts.ScriptTarget.ES2022,true,ts.ScriptKind.TS);let found;
-  function visit(node){if(ts.isFunctionDeclaration(node)&&node.name?.text===name)found=node.getText(ast);if(!found)ts.forEachChild(node,visit);}visit(ast);
+function checkpointFunction(text: string,name: string): string {
+  const ast=ts.createSourceFile('renderer.ts',text,ts.ScriptTarget.ES2022,true,ts.ScriptKind.TS);let found: string | undefined;
+  function visit(node: import('../runtime/node_modules/typescript/lib/typescript.js').Node){if(ts.isFunctionDeclaration(node)&&node.name?.text===name)found=node.getText(ast);if(!found)ts.forEachChild(node,visit);}visit(ast);
   assert.ok(found,'missing renderer function '+name);return found;
 }
 for(const backend of ['WebGL','WebGPU']) for(const representation of ['typed','numeric-array']) {
  test(`${backend} renderer caches upload six A/B/A pose frames (${representation})`,()=>{
-  const {run}=packedFixture(),storage=new Map(),context={Float32Array,Uint32Array,Uint8Array,ArrayBuffer,Map,Set,WeakMap,Math,Number};
-  const cache=vm.createContext(context),owner={},sources=new WeakMap();let buffer,bound,sequence=0,writes=0;
-  const compile=text=>vm.runInContext(ts.transpileModule(text,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,cache);
+  const {run}=packedFixture(),storage=new Map(),context: Context={Float32Array,Uint32Array,Uint8Array,ArrayBuffer,Map,Set,WeakMap,Math,Number};
+  const cache=vm.createContext(context),owner={},sources=new WeakMap();let buffer,bound: object | null,sequence=0,writes=0;
+  const compile=(text: string)=>vm.runInContext(ts.transpileModule(text,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,cache);
   compile(fs.readFileSync(path.join(root,'client/runtime/scene3d/instanced-data.ts'),'utf8'));
   if(backend==='WebGL'){
    Object.assign(context,{instancedStreamRecords:new Map(),pointsEntryBuffers:new Set(),instancedStreamEpoch:0,gl:{ARRAY_BUFFER:1,DYNAMIC_DRAW:2,
-    createBuffer:()=>({id:++sequence}),bindBuffer(_target,value){bound=value;},
-    bufferData(_target,data){storage.set(bound,typeof data==='number'?new Uint8Array(data):new Uint8Array(data.buffer,data.byteOffset,data.byteLength).slice());writes++;},
-    bufferSubData(_target,offset,data){storage.get(bound).set(new Uint8Array(data.buffer,data.byteOffset,data.byteLength),offset);writes++;},deleteBuffer(value){storage.delete(value);}}});
+    createBuffer:()=>({id:++sequence}),bindBuffer(_target: GLenum,value: object | null){bound=value;},
+    bufferData(_target: GLenum,data: number | ArrayBufferView){storage.set(bound,typeof data==='number'?new Uint8Array(data):new Uint8Array(data.buffer,data.byteOffset,data.byteLength).slice());writes++;},
+    bufferSubData(_target: GLenum,offset: number,data: ArrayBufferView){storage.get(bound).set(new Uint8Array(data.buffer,data.byteOffset,data.byteLength),offset);writes++;},deleteBuffer(value: object){storage.delete(value);}}});
    const renderer=readSceneRendererBackendSrc('webgl');
    compile(webGLInstancedStreamSource(renderer));
   }else{
    const renderer=readSceneRendererBackendSrc('webgpu');
    Object.assign(context,{meshState:{pointsEntryGPUBuffers:new Set(),pbrSceneAttributeCache:{},instancedCacheOwnerEpoch:0},GPUBufferUsage:{VERTEX:1,COPY_DST:2},device:{
-    createBuffer({size}){const value={size,getMappedRange(){return storage.get(value).buffer;},unmap(){},destroy(){storage.delete(value);}};storage.set(value,new Uint8Array(size));return value;},
-    queue:{writeBuffer(value,offset,data){storage.get(value).set(new Uint8Array(data.buffer,data.byteOffset,data.byteLength),offset);writes++;}}}});
+    createBuffer({size}: { size: number }){const value={size,getMappedRange(){return storage.get(value).buffer;},unmap(){},destroy(){storage.delete(value);}};storage.set(value,new Uint8Array(size));return value;},
+    queue:{writeBuffer(value: object,offset: number,data: ArrayBufferView){storage.get(value).set(new Uint8Array(data.buffer,data.byteOffset,data.byteLength),offset);writes++;}}}});
    const planner=fs.readFileSync(path.join(root,'client/js/bootstrap-src/15b-scene-planner.ts'),'utf8');
    compile(checkpointFunction(planner,'sceneCachedSlotBuffer')+checkpointFunction(planner,'sceneCachedBuffer'));
    for(const name of ['wgpuArrayContentsMatch','wgpuAlignUp','wgpuCreateBuffer','wgpuCreateTrackedBuffer','wgpuTrackedBufferSize','wgpuUploadTrackedBuffer','wgpuCachedTrackedBuffer','wgpuStablePBRAttributeBuffer'])compile(checkpointFunction(renderer,name));
@@ -582,7 +590,7 @@ test('same-container membership shrink and growth evict stale wrapper slots and 
  assert.equal(run('submit([poseBatch()]).applied'),true);
  assert.equal(run('state._retainedBinaryPoseCache.batches.get(actors).length'),2);
  assert.equal(run("records.rigidInstancesByID.get('actors/new').staged.objects[0].parentMatrix[12]"),23);
- const after=run('[actors,actors.instances,records,records.rigidInstances,records.rigidInstancesByID]');after.forEach((value,i)=>assert.equal(value,containers[i]));
+ const after=run('[actors,actors.instances,records,records.rigidInstances,records.rigidInstancesByID]');after.forEach((value: unknown,i: number)=>assert.equal(value,containers[i]));
 });
 
 test('an empty retained batch releases its cached wrappers', () => {

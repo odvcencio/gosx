@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
@@ -40,7 +41,7 @@ function transpileAndCheck(source: string, fileName: string, strictNoImplicitAny
     (diagnostic: { category: number }) => diagnostic.category === ts.DiagnosticCategory.Error,
   );
   assert.deepEqual(
-    errors.map((diagnostic: { messageText: unknown }) =>
+    errors.map((diagnostic) =>
       ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
     ),
     [],
@@ -88,13 +89,13 @@ function checkNoImplicitAnySlice(
     (d: { file?: { fileName: string } }) => d.file?.fileName === virtualName,
   );
   assert.deepEqual(
-    diagnostics.map((d: { messageText: unknown }) => ts.flattenDiagnosticMessageText(d.messageText, "\n")),
+    diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n")),
     [],
     `${fileName} new HDR/EDR code must have zero strict TS / implicit-any diagnostics`,
   );
 }
 
-const runtime: Record<string, any> = {
+const runtime: Context = {
   window: {},
   sceneNumber(value: unknown, fallback: number): number {
     const n = Number(value);
@@ -457,7 +458,7 @@ test("the offscreen worker is told whether the screen shows high dynamic range",
   vm.runInContext(read("mount-offscreen.ts").match(/function sceneOffscreenWorkerOptions[\s\S]*?\n\}/)![0], page);
   const options = vm.runInContext("sceneOffscreenWorkerOptions({}, {}, {})", page);
   for (const [highDynamicRange, want] of [[options.highDynamicRange, true], [false, false]]) {
-    const scope: any = { location: { href: "https://site.test/" }, fetch() {}, createImageBitmap() {}, URL, options: { highDynamicRange } };
+    const scope: Context = { location: { href: "https://site.test/" }, fetch() {}, createImageBitmap() {}, URL, options: { highDynamicRange } };
     vm.createContext(scope);
     vm.runInContext(read("offscreen-worker-scene.mts").match(/function installSceneWorkerRealm[\s\S]*?\n\}/)![0] + "\ninstallSceneWorkerRealm(globalThis, options)", scope);
     assert.equal(scope.matchMedia("(dynamic-range: high)").matches, want);

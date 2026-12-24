@@ -8,6 +8,11 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { harness, rejected, H, readBuilt } = require("./gpu-driven-strict-harness.ts");
 const { checkGPUBindings } = require("./webgpu-binding-check.mts");
+type FetchRoute = import("./runtime-test-harness.ts").FetchRoute;
+type GPUDrivenBundle = import("./gpu-driven-strict-harness.ts").GPUDrivenBundle;
+type GPUDrivenMesh = import("./gpu-driven-strict-harness.ts").GPUDrivenMesh;
+type StrictHarness = Awaited<ReturnType<typeof harness>>;
+type TransformRing = import("../runtime/scene3d/sab-transform-ring.mts").SABTransformRing;
 
 const identity = (x = 0, y = 0, z = 0) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
 const loadBridge = () => import(path.join(__dirname, "../runtime/scene3d/gpu-driven-bridge.ts"));
@@ -18,27 +23,27 @@ async function controlled() {
   m.h.env.context.__gosx_scene3d_gpu_driven_api = { renderGPUDrivenFrame: bridge.renderGPUDrivenFrame, disposeGPUDriven: bridge.disposeGPUDriven };
   return { m, bridge };
 }
-const setting = (batches: any[]) => (b: any) => { b.environment = Object.assign({}, b.environment, { gpuDriven: { enabled: true, batches } }); };
-async function run(m: any, batches: any[], n: number, patch?: (b: any) => void) {
+const setting = (batches: object[]) => (b: GPUDrivenBundle) => { b.environment = Object.assign({}, b.environment, { gpuDriven: { enabled: true, batches } }); };
+async function run(m: StrictHarness, batches: GPUDrivenMesh[], n: number, patch?: (b: GPUDrivenBundle) => void) {
   for (let i = 0; i < n; i++) assert.deepEqual(rejected(await m.frame(batches, patch)), []);
 }
-function publish(ring: any, count: number, x: number) {
+function publish(ring: TransformRing, count: number, x: number) {
   const write = ring.acquireWriteSlot();
   for (let i = 0; i < count; i++) write.writeMat4(i, identity(i + x, 2));
   write.publish();
 }
 
 // mounted is a whole page with a still scene: nothing asks for a frame.
-async function mounted(batches: any[]) {
+async function mounted(batches: object[]) {
   const mount = new H.FakeElement("div", null);
   mount.id = "scene-rings";
-  const fake = H.makeFakeGPUDevice({ renderBundles: true }), uploads: string[] = [];
+  const fake = H.makeFakeGPUDevice({ renderBundles: true }), uploads: (string | undefined)[] = [];
   checkGPUBindings(fake.device);
   const createBuffer = fake.device.createBuffer;
-  fake.device.createBuffer = function (desc: any) { const made = createBuffer.call(this, desc); made.label = desc?.label; return made; };
+  fake.device.createBuffer = function (desc) { const made = createBuffer.call(this, desc); made.label = desc?.label; return made; };
   const write = fake.device.queue.writeBuffer;
-  fake.device.queue.writeBuffer = function (buffer: any, ...rest: any[]) { uploads.push(buffer.label); return write.call(this, buffer, ...rest); };
-  const chunks: any = {};
+  fake.device.queue.writeBuffer = function (buffer, ...rest) { uploads.push(buffer.label); return write.call(this, buffer, ...rest); };
+  const chunks: Record<string, FetchRoute> = {};
   for (const name of ["engines", "scene3d-webgpu", "scene3d-postfx-webgpu", "scene3d-compute", "scene3d-webgl", "scene3d-postfx-webgl", "scene3d-gpu-driven", "scene3d-gpu-driven-host"]) {
     chunks[`/gosx/bootstrap-feature-${name}.js`] = { text: readBuilt(`bootstrap-feature-${name}.js`) };
   }
@@ -128,7 +133,7 @@ test("a parented batch stays where the ring put it", async () => {
   assert.deepEqual(places, [[5, 1], [5, 1], [5, 1], [5, 1]]);
 });
 
-const controllerBuffers = (m: any) => m.buffers.filter((b: any) => !b.destroyed && /^gosx\.gpu-driven\.(lod|light)/.test(b.label || ""));
+const controllerBuffers = (m: StrictHarness) => m.buffers.filter((b) => !b.destroyed && /^gosx\.gpu-driven\.(lod|light)/.test(b.label || ""));
 
 test("turning batches, or their rings, off releases them", async () => {
   const { m, bridge } = await controlled();
@@ -155,7 +160,7 @@ test("turning the whole setting off releases every controller buffer and ring", 
   const ring = bridge.transformRing("one", m.h.mount);
   assert.ok(ring && controllerBuffers(m).length > 0);
   await run(m, [one], 4);
-  assert.deepEqual(controllerBuffers(m).map((b: any) => b.label), []);
+  assert.deepEqual(controllerBuffers(m).map((b) => b.label), []);
   publish(ring, 1, 77);
   await run(m, [one], 3);
   assert.equal(one.transforms[12], 0);

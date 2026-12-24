@@ -32,29 +32,46 @@ const coreEnd = coreSource.indexOf("  function applySceneModelTransformCommand("
 assert.ok(coreStart > 0 && coreEnd > coreStart);
 const coreFragment = transpileScene3DSource(coreFile, coreSource.slice(coreStart, coreEnd));
 
-function deferred() {
-  let resolve, reject;
-  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+interface TextureScope { key: string; fingerprint: string; retired: boolean; context: { profile: string }; ownerState: object | null }
+interface TextureRenderer { kind: string; textureVariantContext?: { backend: string; uploadReady: boolean; tokens: string[] } }
+interface ModelRequest { id?: string; src: string }
+interface ProfileState {
+  models: ModelRequest[]; _modelTextureVariantScope: TextureScope; _textureDeliveryProfile: string;
+  // The runtime adds these.
+  _modelHydrationUncommitted?: boolean; _modelTextureProfileStage?: object | null;
+  _modelTextureOwnedScopes?: Set<TextureScope>; _modelTextureScopeRegistry?: object | null;
+}
+interface ProfileModule {
+  prepare(mount: object, requests: ModelRequest[], signal: AbortSignal, scope: TextureScope): Promise<PreparedModels>;
+  scope?: TextureScope;
+}
+interface PreparedModels { models?: number; textures: number; records?: object[] }
+interface HydrationResult { committed: boolean; stale?: boolean }
+interface Deferred<T> { promise: Promise<T>; resolve(value: T): void; reject(error: Error): void }
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: Deferred<T>["resolve"], reject!: Deferred<T>["reject"];
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 }
 
 function harness() {
-  const preload = deferred(), hydration = deferred();
+  const preload = deferred<PreparedModels>(), hydration = deferred<HydrationResult>();
   const manifest = {};
   const renderer = { kind: "webgl", textureVariantContext: { backend: "webgl", uploadReady: true, tokens: ["container:ktx2"] } };
-  let currentRenderer = renderer, generation = 0, disposed = false, commits = 0;
+  let currentRenderer: TextureRenderer = renderer, generation = 0, disposed = false, commits = 0;
   const context = vm.createContext({
     DOMException, Map, Set, loadManifest: () => manifest,
-    sceneHydrationModels: (value) => value.models,
+    sceneHydrationModels: (value: ProfileState) => value.models,
   });
   vm.runInContext(scopeFragment + fragment, context);
   const oldScope = context.createSceneModelTextureVariantScope(
     context.sceneModelTextureVariantContextForRenderer(renderer, "high"));
-  const state = { models: [{ src: "/hero.glb" }], _modelTextureVariantScope: oldScope, _textureDeliveryProfile: "high" };
+  const state: ProfileState = { models: [{ src: "/hero.glb" }], _modelTextureVariantScope: oldScope, _textureDeliveryProfile: "high" };
   context.rememberSceneModelTextureVariantScope(state, oldScope);
   const hooks = {
     disposed: () => disposed, renderer: () => currentRenderer,
-    nextGeneration: () => ++generation, current: n => n === generation,
+    nextGeneration: () => ++generation, current: (n: number) => n === generation,
     rehydrate: () => { state._modelHydrationUncommitted = true; return hydration.promise.then(result => {
       state._modelHydrationUncommitted = false; return result;
     }); },
@@ -62,7 +79,7 @@ function harness() {
     commit: () => { commits++; },
   };
   const requests = [{ id: "hero", src: "/hero.glb" }];
-  const module = { prepare: (_mount, _requests, _signal, scope) => { module.scope = scope; return preload.promise; } };
+  const module: ProfileModule = { prepare: (_mount, _requests, _signal, scope) => { module.scope = scope; return preload.promise; } };
   const apply = (signal = new AbortController().signal, selection = requests) => context.sceneApplyMountedTextureProfile(state, {}, selection, "low", signal, module, hooks);
   return { apply, state, oldScope, preload, hydration, module, hooks, context,
     get commits() { return commits; },
@@ -76,7 +93,7 @@ test("renderer and profile both change the actual mount scope fingerprint", () =
   vm.runInContext(scopeFragment + "\nthis.scopeAPI = { createSceneModelTextureVariantScope, sceneModelTextureVariantContextForRenderer };", context);
   const webgl = { kind: "webgl", textureVariantContext: { backend: "webgl", uploadReady: true, tokens: ["container:ktx2"] } };
   const webgpu = { kind: "webgpu", textureVariantContext: { backend: "webgpu", uploadReady: true, tokens: ["container:ktx2"] } };
-  const scope = (renderer, profile) => context.scopeAPI.createSceneModelTextureVariantScope(
+  const scope = (renderer: TextureRenderer, profile: string) => context.scopeAPI.createSceneModelTextureVariantScope(
     context.scopeAPI.sceneModelTextureVariantContextForRenderer(renderer, profile));
   const low = scope(webgl, "low"), high = scope(webgl, "high"), gpu = scope(webgpu, "low");
   assert.notEqual(low.fingerprint, high.fingerprint);
@@ -87,7 +104,7 @@ test("renderer and profile both change the actual mount scope fingerprint", () =
 test("profile switch keeps old scope through upload and staged hydration", async () => {
   const h = harness(), result = h.apply();
   assert.equal(h.state._modelTextureVariantScope, h.oldScope);
-  assert.equal(h.module.scope.context.profile, "low");
+  assert.equal(h.module.scope!.context.profile, "low");
   h.preload.resolve({ models: 1, textures: 2 });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(h.state._modelTextureVariantScope, h.module.scope);
@@ -148,7 +165,7 @@ test("abort during hydration invalidates the staged generation and retains the o
 });
 
 test("a 51-model profile prepares bounded batches and counts shared map records once", async () => {
-  const h = harness(), shared = {}, batches = [];
+  const h = harness(), shared = {}, batches: number[] = [];
   const requests = Array.from({ length: 51 }, (_, index) => ({ id: "model-" + index, src: "/model-" + index + ".glb" }));
   h.state.models = requests;
   h.module.prepare = (_mount, batch) => {
@@ -191,9 +208,9 @@ test("a model joining during upload invalidates bounded profile preparation befo
 });
 
 test("ordinary model rehydration rolls back a staged profile before taking its texture scope", async () => {
-  const h = harness(), jobs = [], drawn = { scope: h.oldScope };
-  h.context.hydrateSceneStateModels = state => {
-    const job = deferred(), scope = state._modelTextureVariantScope;
+  const h = harness(), jobs: { job: Deferred<HydrationResult>; scope: TextureScope }[] = [], drawn = { scope: h.oldScope };
+  h.context.hydrateSceneStateModels = (state: ProfileState) => {
+    const job = deferred<HydrationResult>(), scope = state._modelTextureVariantScope;
     jobs.push({ job, scope });
     return job.promise.then(result => { if (result.committed) drawn.scope = scope; return result; });
   };
@@ -219,26 +236,26 @@ test("ordinary model rehydration rolls back a staged profile before taking its t
 });
 
 function cacheHarness() {
-  let decodeGate = null;
-  let manifest = {}, decoded = 0, renderer = {
+  let decodeGate: Promise<void> | null = null;
+  let manifest = {}, decoded = 0, renderer: TextureRenderer = {
     kind: "webgl", textureVariantContext: { backend: "webgl", uploadReady: true, tokens: ["container:ktx2"] },
   };
   const context = vm.createContext({
     Map, Set, Promise, DOMException, console,
     loadManifest: () => manifest,
-    sceneHydrationModels: state => state.models,
+    sceneHydrationModels: (state: ProfileState) => state.models,
     sceneModelAssetFormat: () => "glb",
     sceneModelHydrationIsCurrent: () => false,
-    parseSceneModelAsset: asset => asset,
+    parseSceneModelAsset: (asset: object) => asset,
     gosxSceneEmit: () => {},
     ensureGLTFFeatureLoaded: async () => ({
-      sceneLoadGLTFModel: async (_src, ready) => {
+      sceneLoadGLTFModel: async (_src: string, ready: Promise<unknown>) => {
         await ready;
         if (decodeGate) await decodeGate;
         decoded++;
         return { objects: [{ vertices: { count: 3 } }] };
       },
-      gltfSceneToModelAsset: asset => asset,
+      gltfSceneToModelAsset: (asset: object) => asset,
     }),
   });
   vm.runInContext(scopeFragment + fragment + loaderFragment + `
@@ -249,26 +266,26 @@ function cacheHarness() {
   function makeMount() {
     const initial = api.createSceneModelTextureVariantScope(
       context.sceneModelTextureVariantContextForRenderer(renderer, "high"));
-    const state = { models: [{ id: "hero", src: "/generic-hero.glb" }],
+    const state: ProfileState = { models: [{ id: "hero", src: "/generic-hero.glb" }],
       _modelTextureVariantScope: initial, _textureDeliveryProfile: "high" };
     api.rememberSceneModelTextureVariantScope(state, initial);
     let generation = 0, disposed = false;
     const hooks = { disposed: () => disposed, renderer: () => renderer,
-      nextGeneration: () => ++generation, current: n => n === generation,
+      nextGeneration: () => ++generation, current: (n: number) => n === generation,
       rehydrate: async () => ({ committed: true }), commit: () => {} };
-    const module = { prepare: async (_mount, requests, _signal, scope) => {
+    const module: ProfileModule = { prepare: async (_mount, requests, _signal, scope) => {
       for (const request of requests) await api.loadSceneModelAsset(request.src, null, { variantScope: scope });
       return { models: requests.length, textures: 1 };
     } };
     return { state, module, hooks,
       dispose: () => { disposed = true; api.retireSceneModelTextureVariantScopes(state); },
-      apply: profile => api.sceneApplyMountedTextureProfile(
+      apply: (profile: string) => api.sceneApplyMountedTextureProfile(
       state, {}, state.models, profile, new AbortController().signal, module, hooks) };
   }
   return { api, makeMount, get decoded() { return decoded; },
-    blockDecode: gate => { decodeGate = gate; },
+    blockDecode: (gate: Promise<void>) => { decodeGate = gate; },
     replaceManifest: () => { manifest = {}; },
-    replaceRenderer: value => { renderer = value; } };
+    replaceRenderer: (value: TextureRenderer) => { renderer = value; } };
 }
 
 test("actual model cache stays bounded across repeated profile revisits and isolates mounts", async () => {
@@ -281,10 +298,10 @@ test("actual model cache stays bounded across repeated profile revisits and isol
   await second.apply("low");
   await second.apply("standard");
   assert.equal(h.decoded, 4, "another mount must not share scoped decoded assets");
-  const firstScopes = Array.from(first.state._modelTextureOwnedScopes);
+  const firstScopes = Array.from(first.state._modelTextureOwnedScopes!);
   first.dispose();
   assert.equal(first.state._modelTextureScopeRegistry, null);
-  assert.equal(first.state._modelTextureOwnedScopes.size, 0);
+  assert.equal(first.state._modelTextureOwnedScopes!.size, 0);
   assert.ok(firstScopes.every(scope => scope.retired && scope.ownerState === null));
   assert.equal(h.api.sceneModelAssetCache.size, 2, "first disposal must preserve the other mount");
   h.api.retireSceneModelTextureVariantScopes(second.state);
@@ -309,13 +326,13 @@ test("manifest replacement and renderer capability changes do not reuse stale de
 });
 
 test("retired scope cannot repopulate ready cache after an in-flight decode", async () => {
-  const pending = deferred(), h = cacheHarness(), mount = h.makeMount();
+  const pending = deferred<object>(), h = cacheHarness(), mount = h.makeMount();
   const api = h.api;
   const context = vm.createContext({ Map, Set, Promise, console,
     sceneModelAssetFormat: () => "glb", sceneModelHydrationIsCurrent: () => false,
-    parseSceneModelAsset: asset => asset,
+    parseSceneModelAsset: (asset: object) => asset,
     ensureGLTFFeatureLoaded: async () => ({ sceneLoadGLTFModel: async () => pending.promise,
-      gltfSceneToModelAsset: asset => asset }),
+      gltfSceneToModelAsset: (asset: object) => asset }),
   });
   vm.runInContext(scopeFragment + loaderFragment + `this.api = { createSceneModelTextureVariantScope,
     loadSceneModelAsset, sceneModelAssetCache, sceneModelAssetReady, retireSceneModelTextureVariantScope };`, context);
@@ -357,7 +374,7 @@ test("manifest replacement through renderer recovery retires every obsolete moun
     await h.api.loadSceneModelAsset("/generic-hero.glb", null, { variantScope: replacement.scope });
     assert.equal(h.api.sceneModelAssetCache.size, 1);
     assert.equal(h.api.sceneModelAssetReady.size, 1);
-    assert.equal(mount.state._modelTextureOwnedScopes.size, 1);
+    assert.equal(mount.state._modelTextureOwnedScopes!.size, 1);
   }
   h.api.retireSceneModelTextureVariantScopes(mount.state);
   assert.equal(h.api.sceneModelAssetCache.size, 0);
@@ -399,7 +416,7 @@ test("repeated failed manifest replacements remain bounded while protecting the 
     assert.equal(mount.state._modelTextureVariantScope, drawn);
     assert.equal(drawn.retired, false);
     assert.equal(h.api.sceneModelAssetCache.size, 2);
-    assert.equal(mount.state._modelTextureOwnedScopes.size, 2);
+    assert.equal(mount.state._modelTextureOwnedScopes!.size, 2);
   }
   h.api.retireSceneModelTextureVariantScopes(mount.state);
   assert.equal(h.api.sceneModelAssetCache.size, 0);
@@ -410,10 +427,10 @@ test("loader failure evicts the candidate promise so the same profile can retry"
   let attempts = 0;
   const context = vm.createContext({ Map, Set, Promise, console: { warn: () => {} },
     gosxSceneEmit: () => {}, sceneModelAssetFormat: () => "glb", sceneModelHydrationIsCurrent: () => false,
-    parseSceneModelAsset: asset => asset,
+    parseSceneModelAsset: (asset: object) => asset,
     ensureGLTFFeatureLoaded: async () => ({
       sceneLoadGLTFModel: async () => { if (++attempts === 1) throw new Error("network"); return { objects: [] }; },
-      gltfSceneToModelAsset: asset => asset,
+      gltfSceneToModelAsset: (asset: object) => asset,
     }),
   });
   vm.runInContext(scopeFragment + loaderFragment + `this.api = { createSceneModelTextureVariantScope,
@@ -429,15 +446,15 @@ test("loader failure evicts the candidate promise so the same profile can retry"
 
 
 test("disposing a mount during actual model decode cannot repopulate caches or commit the profile", async () => {
-  const h = cacheHarness(), mount = h.makeMount(), pending = deferred();
+  const h = cacheHarness(), mount = h.makeMount(), pending = deferred<void>();
   h.blockDecode(pending.promise);
   const applying = mount.apply("low");
   await new Promise(resolve => setImmediate(resolve));
-  const scopes = Array.from(mount.state._modelTextureOwnedScopes);
+  const scopes = Array.from(mount.state._modelTextureOwnedScopes!);
   assert.equal(h.api.sceneModelAssetCache.size, 1);
   mount.dispose();
   assert.ok(scopes.every(scope => scope.retired && scope.ownerState === null));
-  assert.equal(mount.state._modelTextureOwnedScopes.size, 0);
+  assert.equal(mount.state._modelTextureOwnedScopes!.size, 0);
   assert.equal(mount.state._modelTextureScopeRegistry, null);
   pending.resolve();
   await assert.rejects(applying, /stale/);

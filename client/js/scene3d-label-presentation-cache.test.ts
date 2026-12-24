@@ -9,8 +9,16 @@ const {
 const fs = require("node:fs");
 const path = require("node:path");
 
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+interface TextLayoutRuntime { applyTextLayoutPresentation(...args: unknown[]): void }
+interface LabelProbe {
+  render(element: FakeElement, label: object, layoutKey: string, layout: object, metrics: object, box: object, hidden: boolean, occluded: boolean): void;
+  key(label: object): string;
+  box(label: object, layout: object): { totalWidth: number; totalHeight: number };
+}
+
 // labelProbe loads the overlay module and returns three of its functions.
-function labelProbe(patch?: (runtime: any) => void) {
+function labelProbe(patch?: (runtime: TextLayoutRuntime) => void): LabelProbe {
   const env = createContext({});
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
   patch?.(env.context.__gosx_runtime_api);
@@ -36,10 +44,10 @@ test("moving labels retain text presentation while appearance and layout changes
     };
   });
   const element = new FakeElement("div", null);
-  const label = { id: "turn", text: "Your turn", font: "600 13px system-ui", maxWidth: 180, color: "#ffffff" };
+  const label: { text: string; font: string; [field: string]: unknown } = { id: "turn", text: "Your turn", font: "600 13px system-ui", maxWidth: 180, color: "#ffffff" };
   const layout = { lines: [{ text: label.text }], maxLineWidth: 64, height: 18, truncated: false };
   const metrics = { totalWidth: 84, totalHeight: 34, maxTotalWidth: 200 };
-  const render = (x, hidden = false) => api.render(element, label, api.key(label), layout, metrics,
+  const render = (x: number, hidden = false) => api.render(element, label, api.key(label), layout, metrics,
     { anchor: { x, y: 40 } }, hidden, false);
   render(20);
   assert.equal(presentations, 1);

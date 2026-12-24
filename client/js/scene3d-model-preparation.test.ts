@@ -8,11 +8,30 @@ const ts = require('../runtime/node_modules/typescript');
 const { createWebGLRendererForPost, createBoardWebGPUHarness, freshFeatureBundleSource } = require('./runtime-test-harness.ts');
 const source = fs.readFileSync(path.join(__dirname, '../runtime/scene3d/model-preparation.ts'), 'utf8');
 const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+type SceneRenderer = import('./runtime-test-harness.ts').SceneRenderer;
+type NativeHarness = import('./runtime-test-harness.ts').EitherRendererHarness;
+interface ModelRequest { id: string; src: string; rigidGeometry?: unknown } // a test gives a wrong flag
+interface PreloadMeta { variantScope: object; scope: object; signal: AbortSignal }
+interface PreparationCall {
+  src?: string; meta?: PreloadMeta;
+  uri?: string; desc?: object | null; role?: string; colorSpace?: string;
+}
+interface ListenerCanvas {
+  addEventListener?(name: string, callback: (event?: { type: string }) => void): void;
+  removeEventListener?(name: string, callback: (event?: { type: string }) => void): void;
+  dispatchEvent?(event: { type: string }): unknown;
+}
+interface LoadingImage { width: number; height: number; onload(): void; onerror(): void }
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
-function boundary(native) {
-  const listeners = new Map(), observers = [], calls = [], pending = new Map(), records = new Map();
-  const canvas = native?.canvas || {
+interface PreparedMount {
+  isConnected: boolean; ownerDocument: object; __gosxScene3DHandle: object;
+  __gosxScene3DState: { _crowdRenderer: object; _modelTextureVariantScope: object; objects?: undefined };
+  querySelector(): ListenerCanvas;
+}
+function boundary(native?: NativeHarness | null) {
+  const listeners = new Map(), observers: { closed?: boolean }[] = [], calls: PreparationCall[] = [], pending = new Map(), records = new Map();
+  const canvas: ListenerCanvas = native?.canvas || {
     addEventListener(name, callback) { if (!listeners.has(name)) listeners.set(name, new Set()); listeners.get(name).add(callback); },
     removeEventListener(name, callback) { listeners.get(name)?.delete(callback); if (!listeners.get(name)?.size) listeners.delete(name); },
   };
@@ -22,20 +41,20 @@ function boundary(native) {
     canvas.dispatchEvent = event => { for (const callback of [...(listeners.get(event.type) || [])]) callback(event); return true; };
   }
   const generation = { disposed: false };
-  const renderer = native?.renderer || { texturePreparation: { generation, load(uri, desc, role, colorSpace) {
+  const renderer: Pick<SceneRenderer, 'texturePreparation'> & Partial<SceneRenderer> = native?.renderer || { texturePreparation: { generation, load(uri, desc, role, colorSpace) {
     calls.push({ uri, desc, role, colorSpace });
     if (!records.has(uri)) records.set(uri, { src: uri, loaded: false, failed: false, generation });
     return records.get(uri);
   } } };
   const scope = { key: 'actual-webgl-scope', ready: Promise.resolve({ backend: 'webgl' }) };
-  const mount = { isConnected: true, ownerDocument: {}, __gosxScene3DHandle: {}, __gosxScene3DState: { _crowdRenderer: renderer, _modelTextureVariantScope: scope }, querySelector() { return canvas; } };
+  const mount: PreparedMount = { isConnected: true, ownerDocument: {}, __gosxScene3DHandle: {}, __gosxScene3DState: { _crowdRenderer: renderer, _modelTextureVariantScope: scope }, querySelector() { return canvas; } };
   const context = native?.env.context || vm.createContext({ window: {}, DOMException });
   context.DOMException = DOMException;
-  context.MutationObserver = class { constructor(callback) { this.callback = callback; observers.push(this); } observe() {} disconnect() { this.closed = true; } };
+  context.MutationObserver = class { declare callback: MutationCallback; declare closed?: boolean; constructor(callback: MutationCallback) { this.callback = callback; observers.push(this); } observe() {} disconnect() { this.closed = true; } };
   const win = context.window || context;
-  win.__gosx_scene3d_preload_model = (src, meta) => { calls.push({ src, meta }); if (!pending.has(src)) pending.set(src, deferred()); return pending.get(src).promise; };
+  win.__gosx_scene3d_preload_model = (src: string, meta: PreloadMeta) => { calls.push({ src, meta }); if (!pending.has(src)) pending.set(src, deferred()); return pending.get(src).promise; };
   vm.runInContext(code, context, { filename: 'model-preparation.ts' });
-  const prepare = (requests = [{ id: 'hero', src: '/hero.glb' }], controller = new AbortController()) => win.__gosx_scene3d_model_preparation_api.prepare(mount, requests, controller.signal);
+  const prepare = (requests: ModelRequest[] = [{ id: 'hero', src: '/hero.glb' }], controller = new AbortController()): Promise<{ models: number; textures: number }> => win.__gosx_scene3d_model_preparation_api.prepare(mount, requests, controller.signal);
   const notify = () => { for (const callback of [...(listeners.get('gosx:scene3d:resource-ready') || [])]) callback(); };
   const material = { texture: '/albedo.png', normalMap: '/normal.png', textureDescriptors: { baseColor: { uri: '/albedo.png', wrapS: 'repeat' } } };
   return { prepare, mount, renderer, canvas, calls, pending, records, scope, observers, listeners, generation, notify, material };
@@ -47,7 +66,7 @@ test('selected models stay pending until decoded geometry and every native map s
   const wait = h.prepare(selected).then(result => { finished = true; return result; });
   selected[0].src = '/changed.glb';
   assert.deepEqual(h.calls.map(call => call.src), ['/hero.glb', '/enemy.glb']);
-  assert.ok(h.calls.every(call => call.meta.variantScope === h.scope));
+  assert.ok(h.calls.every(call => call.meta!.variantScope === h.scope));
   h.pending.get('/hero.glb').resolve({ objects: [{ material: h.material }], animations: [{ name: 'idle' }] });
   h.pending.get('/enemy.glb').resolve({ objects: [{ material: h.material }] });
   await tick();
@@ -57,7 +76,7 @@ test('selected models stay pending until decoded geometry and every native map s
   h.records.get('/normal.png').loaded = true; h.notify();
   assert.deepEqual({ ...await wait }, { models: 2, textures: 2 });
   assert.equal(h.listeners.size, 0); assert.ok(h.observers.every(observer => observer.closed));
-  assert.equal(h.calls.find(call => call.uri === '/albedo.png').role, 'base-color');
+  assert.equal(h.calls.find(call => call.uri === '/albedo.png')!.role, 'base-color');
 });
 
 test('delayed model failure and material upload failure reject with asset identity', async () => {
@@ -108,8 +127,12 @@ test('already disposed renderer fails before model fetch and invalid selections 
 for (const backend of ['webgl', 'webgpu']) {
   test('failed ' + backend + ' map retries only during preparation on the same cached record', async () => {
     const native = backend === 'webgl' ? createWebGLRendererForPost({ fresh: true }) : await createBoardWebGPUHarness({ fresh: true });
-    const h = boundary(native), images = [];
-    native.env.context.Image = class { constructor() { this.width = this.naturalWidth = 2; this.height = this.naturalHeight = 2; images.push(this); } };
+    const h = boundary(native), images: LoadingImage[] = [];
+    native.env.context.Image = class {
+      declare width: number; declare naturalWidth: number; declare height: number; declare naturalHeight: number;
+      declare onload: () => void; declare onerror: () => void;
+      constructor() { this.width = this.naturalWidth = 2; this.height = this.naturalHeight = 2; images.push(this); }
+    };
     const asset = { objects: [{ material: { texture: '/retry.png' } }] };
     const first = h.prepare();
     h.pending.get('/hero.glb').resolve(asset);
@@ -142,8 +165,12 @@ for (const backend of ['webgl', 'webgpu']) {
 
   test('preparation uses actual ' + backend + ' image upload/cache and native disposal notification', async () => {
     const native = backend === 'webgl' ? createWebGLRendererForPost({ fresh: true }) : await createBoardWebGPUHarness({ fresh: true });
-    const h = boundary(native), images = [];
-    native.env.context.Image = class { constructor() { this.width = this.naturalWidth = 2; this.height = this.naturalHeight = 2; images.push(this); } };
+    const h = boundary(native), images: LoadingImage[] = [];
+    native.env.context.Image = class {
+      declare width: number; declare naturalWidth: number; declare height: number; declare naturalHeight: number;
+      declare onload: () => void; declare onerror: () => void;
+      constructor() { this.width = this.naturalWidth = 2; this.height = this.naturalHeight = 2; images.push(this); }
+    };
     const wait = h.prepare(); let settled = false; wait.then(() => { settled = true; });
     h.pending.get('/hero.glb').resolve({ objects: [{ material: h.material }] }); await tick();
     assert.equal(images.length, 2); assert.equal(settled, false);
@@ -160,13 +187,13 @@ for (const backend of ['webgl', 'webgpu']) {
 }
 
 test('preparation is separately gated and has a fixed new-chunk size bound', () => {
-  const chunks = JSON.parse(fs.readFileSync(path.join(__dirname, 'bootstrap-src/chunks.json'))).chunks;
-  const chunk = chunks.find(chunk => chunk.name === 'bootstrap-feature-scene3d-model-preparation.js');
+  const chunks: { name: string; sources: string[] }[] = JSON.parse(fs.readFileSync(path.join(__dirname, 'bootstrap-src/chunks.json'))).chunks;
+  const chunk = chunks.find(chunk => chunk.name === 'bootstrap-feature-scene3d-model-preparation.js')!;
   assert.deepEqual(chunk.sources, ['../runtime/scene3d/model-preparation.ts']);
   for (const base of ['bootstrap.js', 'bootstrap-feature-scene3d.js', 'bootstrap-feature-scene3d-command.js']) {
-    assert.ok(!chunks.find(chunk => chunk.name === base).sources.includes('../runtime/scene3d/model-preparation.ts'));
+    assert.ok(!chunks.find(chunk => chunk.name === base)!.sources.includes('../runtime/scene3d/model-preparation.ts'));
   }
-  for (const [suffix, limit] of [['', 4096], ['.gz', 1536], ['.br', 1343]]) {
+  for (const [suffix, limit] of [['', 4096], ['.gz', 1536], ['.br', 1343]] as const) {
     assert.ok(fs.statSync(require('./built-runtime.ts').builtFile(chunk.name + suffix)).size <= limit, 'new optional chunk budget ' + suffix);
   }
   assert.doesNotMatch(source, /requestAnimationFrame|setInterval|getParameter|getError/);
@@ -178,21 +205,21 @@ for(const backend of ['webgl','webgpu']) {
   const hydrationURL = '/gosx/bootstrap-feature-scene3d-model-hydration.js';
   const opts = { fresh: true, fetchRoutes: { [hydrationURL]: { text: freshFeatureBundleSource('scene3d-model-hydration') } } };
   const native=backend==='webgl'?createWebGLRendererForPost(opts):await createBoardWebGPUHarness(opts);
-  const h=boundary(native),win=native.env.context.window||native.env.context,geometry=[];
-  let draws=0;const render=h.renderer.render.bind(h.renderer);
+  const h=boundary(native),win=native.env.context.window||native.env.context,geometry:object[]=[];
+  let draws=0;const render=h.renderer.render!.bind(h.renderer);
   h.renderer.render=(...args)=>{draws++;return render(...args);};
   const tag = native.env.document.createElement('script');
   tag.setAttribute('data-gosx-script', 'feature-scene3d');
   tag.setAttribute('data-gosx-scene3d-model-hydration-url', hydrationURL);
   native.env.document.head.appendChild(tag);
   const preloadDecoded = win.__gosx_scene3d_preload_model;
-  win.__gosx_scene3d_preload_model = async (...args) => {
+  win.__gosx_scene3d_preload_model = async (...args: unknown[]) => {
     const [asset] = await Promise.all([preloadDecoded(...args), win.__gosx_scene3d_api.ensureLazyChunkLoaded('model-hydration')]);
     return asset;
   };
   const prepareRigid=win.__gosx_scene3d_api.modelGeometry.prepare;
-  win.__gosx_scene3d_api.modelGeometry.prepare=raw=>{geometry.push(raw);return prepareRigid(raw);};
-  const asset={objects:[{kind:'mesh',vertices:{count:3,positions:[0,0,0,1,0,0,0,1,0],normals:[0,0,1,0,0,1,0,0,1],uvs:[0,0,1,0,0,1]}}],skins:[],animations:[],points:[],labels:[],sprites:[],html:[],lights:[]},selection=[{id:'prop',src:'/prop.glb',rigidGeometry:true}];
+  win.__gosx_scene3d_api.modelGeometry.prepare=(raw:object)=>{geometry.push(raw);return prepareRigid(raw);};
+  const asset={objects:[{kind:'mesh',vertices:{count:3,positions:[0,0,0,1,0,0,0,1,0],normals:[0,0,1,0,0,1,0,0,1],uvs:[0,0,1,0,0,1]}}],skins:[],animations:[],points:[],labels:[],sprites:[],html:[],lights:[]},selection:ModelRequest[]=[{id:'prop',src:'/prop.glb',rigidGeometry:true}];
   const wait=h.prepare(selection);
   selection[0].rigidGeometry=false;
   h.pending.get('/prop.glb').resolve(asset);
@@ -206,7 +233,7 @@ for(const backend of ['webgl','webgpu']) {
   }
   const identity=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);
   const skinObject={...asset.objects[0],skinIndex:0,vertices:{...asset.objects[0].vertices,joints:new Float32Array(12),weights:new Float32Array([1,0,0,0,1,0,0,0,1,0,0,0])}};
-  const metadataCases={skinIndex:{objects:[skinObject],skins:[{joints:[0],inverseBindMatrices:identity}],nodes:[{}]}};
+  const metadataCases:Record<string,object>={skinIndex:{objects:[skinObject],skins:[{joints:[0],inverseBindMatrices:identity}],nodes:[{}]}};
   for(const property of ['weights','translation','rotation','scale']) metadataCases[property]={nodes:[{}],animations:[{name:'Attack',channels:[{nodeIndex:0,property,times:new Float32Array([0,1]),values:new Float32Array([0,1])}]}]};
   const before=geometry.length;
   for(const [name,change] of Object.entries(metadataCases)) {
@@ -242,13 +269,13 @@ test('rigid preparation failure is explicit and opt-out leaves it untouched',asy
 });
 
 test('preparation bounds concurrent preloads, passes signal and mount scope, and handles 32 models', async () => {
-  const h: any = boundary(null), controller: any = new AbortController();
-  const requests: any[] = Array.from({ length: 32 }, (_unused: any, i: number): any => ({ id: 'm' + i, src: '/m' + i + '.glb' }));
-  const wait: any = h.prepare(requests, controller);
+  const h = boundary(null), controller = new AbortController();
+  const requests = Array.from({ length: 32 }, (_unused, i) => ({ id: 'm' + i, src: '/m' + i + '.glb' }));
+  const wait = h.prepare(requests, controller);
   await tick(); await tick();
   assert.ok(h.calls.length >= 1 && h.calls.length <= 4, 'bounded preload batch, got ' + h.calls.length);
-  assert.ok(h.calls.every((call: any) => call.meta && call.meta.signal === controller.signal), 'signal reaches every preload');
-  assert.ok(h.calls.every((call: any) => call.meta && call.meta.scope === h.mount), 'mount scope reaches every preload');
+  assert.ok(h.calls.every((call) => call.meta && call.meta.signal === controller.signal), 'signal reaches every preload');
+  assert.ok(h.calls.every((call) => call.meta && call.meta.scope === h.mount), 'mount scope reaches every preload');
   for (let wave = 0; wave < 40; wave++) {
     for (const call of [...h.calls]) {
       if (h.pending.has(call.src)) { h.pending.get(call.src).resolve({ objects: [{}] }); h.pending.delete(call.src); }
@@ -260,12 +287,12 @@ test('preparation bounds concurrent preloads, passes signal and mount scope, and
 });
 
 test('preparation cancellation aborts the signal handed to preloads', async () => {
-  const h: any = boundary(null), controller: any = new AbortController();
-  const wait: any = h.prepare(undefined, controller);
-  const rejected: any = assert.rejects(wait, /canceled/);
+  const h = boundary(null), controller = new AbortController();
+  const wait = h.prepare(undefined, controller);
+  const rejected = assert.rejects(wait, /canceled/);
   await tick();
   assert.equal(h.calls.length, 1);
-  const signal: any = h.calls[0].meta.signal;
+  const signal = h.calls[0].meta!.signal;
   assert.ok(signal, 'preload received a signal');
   controller.abort();
   await rejected;

@@ -6,16 +6,26 @@ const { transpileScene3DSource } = require("./scene3d-test-source.ts");
 // those scans read has changed. The crowd and focus tests run the built
 // bootstrap (regenerate it with cmd/buildbootstrap after a source change).
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const vm = require("node:vm");
 const { bootstrapSource, createBoardWebGPUHarness, createContext, flushAsyncWork, runScript } = require("./runtime-test-harness.ts");
+type BoardWebGPUHarness = import("./runtime-test-harness.ts").BoardWebGPUHarness;
+type CrowdObject = import("./runtime-test-harness.ts").CrowdObject;
+type FakeDocument = import("./runtime-test-harness.ts").FakeDocument;
+// A device method, called with the arguments that its replacement received.
+type Forward<Method extends (...args: never[]) => unknown> = import("./runtime-test-harness.ts").Forward<Method>;
+type SceneBundleArgs = import("./runtime-test-harness.ts").SceneBundleArgs;
+type SceneCommand = import("./runtime-test-harness.ts").SceneCommand;
+type SceneDrawBundle = import("./runtime-test-harness.ts").SceneDrawBundle;
+type SceneMeshObject = import("./runtime-test-harness.ts").SceneMeshObject;
+type SceneObjectRecord = import("./runtime-test-harness.ts").SceneObjectRecord;
 
 // ---- Water shader sources (WebGPU) ------------------------------------------
 
 const viewport = { width: 64, height: 64 };
 const camera = { x: 0, y: 2, z: 12, fov: 60, near: 0.05, far: 200 };
 
-function boxBundle(h) {
+function boxBundle(h: BoardWebGPUHarness) {
   const api = h.env.context.__gosx_scene3d_api;
   const objects = [api.normalizeSceneObject({ id: "box", kind: "box", color: "#88ccff", wireframe: false }, 0, null)];
   return api.createSceneRenderBundle(64, 64, "#000000", camera, objects, [], [], [], [], {}, 0, [], [], [], [], [], 0, false, {});
@@ -23,7 +33,7 @@ function boxBundle(h) {
 
 // A manifest script whose text the renderer can see but that declares no
 // water shader source; every read is counted.
-function countedScript(doc, id, text) {
+function countedScript(doc: FakeDocument, id: string, text: string) {
   const script = doc.createElement("script");
   if (id) script.id = id;
   const reads = { count: 0 };
@@ -38,7 +48,7 @@ test("WebGPU reads the page manifest for water shader sources once, not every fr
   // Large and holding both marker words, so a scan parses it.
   const text = JSON.stringify({ engines: [{ props: { scene: { waterSystems: [], note: "WGSL" } } }], pad: "x".repeat(1 << 20) });
   const manifest = countedScript(doc, "gosx-manifest", text);
-  const frame = async (n) => {
+  const frame = async (n: number) => {
     h.renderer.render(boxBundle(h), viewport, { nowMS: 16 * n, active: true });
     await flushAsyncWork();
   };
@@ -48,7 +58,7 @@ test("WebGPU reads the page manifest for water shader sources once, not every fr
     assert.ok(afterFirst > 0, "the first frame scans the manifest");
     for (let n = 2; n <= 6; n++) await frame(n);
     assert.equal(manifest.count, afterFirst, "frames 2 to 6 must not read the manifest text again");
-    assert.equal(h.mount.__gosxScene3DWebGPUStats.waterManifestShaderSystems, 0);
+    assert.equal(h.mount.__gosxScene3DWebGPUStats!.waterManifestShaderSystems, 0);
 
     // A new script on the page invalidates the empty result; a source found
     // there is kept, as before.
@@ -56,27 +66,48 @@ test("WebGPU reads the page manifest for water shader sources once, not every fr
     const extra = countedScript(doc, "", pool);
     await frame(7);
     assert.equal(extra.count, 1, "the added script is scanned once");
-    assert.equal(h.mount.__gosxScene3DWebGPUStats.waterManifestShaderSystems, 1);
+    assert.equal(h.mount.__gosxScene3DWebGPUStats!.waterManifestShaderSystems, 1);
     const scanned = manifest.count + extra.count;
     for (let n = 8; n <= 10; n++) await frame(n);
     assert.equal(manifest.count + extra.count, scanned, "a found source is not rescanned");
-    assert.equal(h.mount.__gosxScene3DWebGPUStats.waterManifestShaderSystems, 1);
+    assert.equal(h.mount.__gosxScene3DWebGPUStats!.waterManifestShaderSystems, 1);
   } finally { h.renderer.dispose(); }
 });
 
 // ---- Shared fixtures ---------------------------------------------------------
 
+// The focus tests store records with only the fields that the proxies read.
+interface SceneRecords { objects: Map<string, Partial<SceneObjectRecord>> }
+interface MeshRecord extends SceneMeshObject { materialIndex: number; modelMatrix?: Float32Array }
+// A frame has one record for each batch, and one for each object outside a batch.
+interface ObjectRecord extends MeshRecord { _crowdBatch?: undefined }
+interface BatchRecord extends MeshRecord {
+  _crowdBatch: true; crowdMembers: CrowdObject[]; crowdRevision: number; crowdPoses: Float32Array; instanceCount: number;
+}
+interface CrowdBundle extends SceneDrawBundle { meshObjects: (BatchRecord | ObjectRecord)[]; gpuDriven?: { occlusion: boolean } }
+interface CrowdSceneAPI {
+  createSceneState(props: object): SceneRecords;
+  normalizeSceneObject(raw: object, index: number): CrowdObject;
+  sceneStateObjects(state: SceneRecords): SceneObjectRecord[];
+  createSceneRenderBundle(...frame: SceneBundleArgs): CrowdBundle;
+  applySceneCommands(state: SceneRecords, commands: SceneCommand[]): void;
+  sceneCrowdBatchTouch(object: object | undefined): void;
+}
+interface SceneFixture { api: CrowdSceneAPI; F32: Float32ArrayConstructor }
+
 // The bootstrap runs in a vm context, whose Float32Array differs from this
 // file's; the runtime tests typed arrays with instanceof, so build them there.
-async function sceneAPI() {
+async function sceneAPI(): Promise<SceneFixture> {
   const env = createContext({});
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
   return { api: env.context.__gosx_scene3d_api, F32: vm.runInContext("Float32Array", env.context) };
 }
 
+interface ReadCount { n: number }
+
 // countedField makes object[name] a getter that counts its reads.
-function countedField(object, name, value, reads) {
+function countedField<Target extends object>(object: Target, name: string, value: unknown, reads: ReadCount) {
   Object.defineProperty(object, name, { configurable: true, enumerable: true, get() { reads.n += 1; return value; } });
   return object;
 }
@@ -84,31 +115,33 @@ function countedField(object, name, value, reads) {
 // ---- Focus proxies -----------------------------------------------------------
 
 class FakeElement {
-  constructor(tagName) { this.tagName = tagName; this.attributes = new Map(); this.style = {}; this.children = []; this.parentNode = null; }
-  setAttribute(name, value) { this.attributes.set(name, String(value)); }
-  getAttribute(name) { return this.attributes.has(name) ? this.attributes.get(name) : null; }
-  removeAttribute(name) { this.attributes.delete(name); }
+  declare tagName: string; declare attributes: Map<string, string>; declare style: object;
+  declare children: FakeElement[]; declare parentNode: FakeElement | null;
+  constructor(tagName: string) { this.tagName = tagName; this.attributes = new Map(); this.style = {}; this.children = []; this.parentNode = null; }
+  setAttribute(name: string, value: unknown) { this.attributes.set(name, String(value)); }
+  getAttribute(name: string) { return this.attributes.has(name) ? this.attributes.get(name) : null; }
+  removeAttribute(name: string) { this.attributes.delete(name); }
   addEventListener() {}
-  appendChild(child) { return this.insertBefore(child, null); }
-  insertBefore(child, reference) {
+  appendChild(child: FakeElement) { return this.insertBefore(child, null); }
+  insertBefore(child: FakeElement, reference: FakeElement | null) {
     if (child.parentNode) child.parentNode.removeChild(child);
     const index = reference ? this.children.indexOf(reference) : -1;
     child.parentNode = this;
     if (index < 0) this.children.push(child); else this.children.splice(index, 0, child);
     return child;
   }
-  removeChild(child) { this.children = this.children.filter((item) => item !== child); child.parentNode = null; return child; }
+  removeChild(child: FakeElement) { this.children = this.children.filter((item) => item !== child); child.parentNode = null; return child; }
 }
 
 function focusRuntime() {
   const host = new FakeElement("div");
-  const context = vm.createContext({ document: { createElement: (tag) => new FakeElement(tag) },
-    sceneStateObjects: (state) => Array.from(state.objects.values()) });
+  const context = vm.createContext({ document: { createElement: (tag: string) => new FakeElement(tag) },
+    sceneStateObjects: (state: SceneRecords) => Array.from(state.objects.values()) });
   vm.runInContext(transpileScene3DSource("../runtime/scene3d/mount-scene-focus.ts"), context,
     { filename: "mount-scene-focus.ts" });
   const focus = context.setupSceneNodeFocusProxies(host);
   return {
-    sync: (state) => context.syncSceneNodeFocusProxies(focus, { meshObjects: [] }, state),
+    sync: (state: SceneRecords) => context.syncSceneNodeFocusProxies(focus, { meshObjects: [] }, state),
     ids: () => (host.children[0] ? host.children[0].children : []).map((el) => el.getAttribute("data-gosx-scene-node")),
   };
 }
@@ -142,7 +175,7 @@ test("focus proxies read only the scene state's interactive objects each frame",
 
 // ---- Crowd partition ---------------------------------------------------------
 
-function cubeVertices(F32) {
+function cubeVertices(F32: Float32ArrayConstructor) {
   const faces = [
     [[0, 0, 1], [1, 0, 0], [0, 1, 0]], [[0, 0, -1], [-1, 0, 0], [0, 1, 0]],
     [[1, 0, 0], [0, 0, -1], [0, 1, 0]], [[-1, 0, 0], [0, 0, 1], [0, 1, 0]],
@@ -162,13 +195,13 @@ function cubeVertices(F32) {
 
 // Agents shaped like hydrated InstancedGLB crowd objects. reads counts reads
 // of an agent's _crowdSkin: the partition reads it once for each agent it visits.
-function crowd(fixture, batchID, count, reads, vertices) {
+function crowd(fixture: SceneFixture, batchID: string, count: number, reads: ReadCount, vertices?: object) {
   const { api, F32 } = fixture;
   const proto = api.normalizeSceneObject({ id: "proto", kind: "mesh", vertices: vertices || cubeVertices(F32),
     materialKind: "standard", color: "#c8b27a", pickable: false }, 0);
   const atlas = { id: "atlas-" + batchID };
   const bounds = { minX: -.5, minY: -.5, minZ: -.5, maxX: .5, maxY: .5, maxZ: .5 };
-  const agents = [];
+  const agents: CrowdObject[] = [];
   for (let i = 0; i < count; i++) {
     const agent = Object.assign({}, proto, {
       id: `${batchID}/agent-${i}/0`, x: 0, y: 0, z: 0, rotationX: 0, rotationY: 0, rotationZ: 0,
@@ -185,14 +218,14 @@ const crowdCapabilities = { retainedGeometry: true, worldBakedAttributeViews: tr
 
 // build makes a frame's bundle the way the mount does: the scene state's
 // objects, after a list transform when given one, with the state as hierarchy.
-function build(api: any, state: any, transform?: (objects: any[]) => any[]) {
+function build(api: CrowdSceneAPI, state: SceneRecords, transform?: ((objects: SceneObjectRecord[]) => SceneObjectRecord[]) | null) {
   const objects = api.sceneStateObjects(state);
   return api.createSceneRenderBundle(640, 360, "#000000", { x: 0, y: 2, z: 30, fov: 60, near: .1, far: 900 },
     transform ? transform(objects) : objects, [], [], [], [], {}, 0, [], [], [], [], [], 0, false, crowdCapabilities, state);
 }
 
-function batches(bundle: { meshObjects: any[] }) {
-  const out: Record<string, { record: any; revision: number; count: number; members: any[] }> = {};
+function batches(bundle: CrowdBundle) {
+  const out: Record<string, { record: BatchRecord; revision: number; count: number; members: CrowdObject[] }> = {};
   for (const record of bundle.meshObjects) {
     if (record._crowdBatch !== true) continue;
     out[record.crowdMembers[0].id.split("/")[0]] = { record, revision: record.crowdRevision, count: record.instanceCount, members: record.crowdMembers.slice() };
@@ -200,7 +233,7 @@ function batches(bundle: { meshObjects: any[] }) {
   return out;
 }
 
-async function crowdScene(fans, players) {
+async function crowdScene(fans: number, players: number) {
   const fixture = await sceneAPI();
   const state = fixture.api.createSceneState({});
   const reads = { n: 0 };
@@ -217,7 +250,7 @@ test("a frame whose crowd did not change visits no agent, after any list transfo
   assert.equal(first.fans.count, 3000);
   // A list transform (named materials, quality groups, hierarchy views) hands
   // over a new array of the same objects.
-  for (const transform of [null, (list) => list.map((object) => object), (list) => list.slice()]) {
+  for (const transform of [null, (list: SceneObjectRecord[]) => list.map((object) => object), (list: SceneObjectRecord[]) => list.slice()]) {
     reads.n = 0;
     const next = batches(build(api, state, transform));
     assert.ok(reads.n <= 2, `an idle frame read ${reads.n} agents' pose records`);
@@ -231,7 +264,7 @@ test("a frame whose crowd did not change visits no agent, after any list transfo
 test("a touched agent re-walks only its own batch, and its pose reaches the record", async () => {
   const { api, state, reads, groups } = await crowdScene(3000, 22);
   const first = batches(build(api, state));
-  const skin = groups.players[5]._crowdSkin;
+  const skin = groups.players[5]._crowdSkin!;
   skin.rows.set([3, 4, .25]);
   skin.rev += 1;
   api.sceneCrowdBatchTouch(groups.players[5]);
@@ -267,12 +300,12 @@ test("a table write or a touch on an agent that left its batch makes the next fr
   assert.equal(next.players.count, 21);
 });
 
-function ball(api: any, F32: Float32ArrayConstructor, id: string, x: number) {
+function ball(api: CrowdSceneAPI, F32: Float32ArrayConstructor, id: string, x: number) {
   const vertices = cubeVertices(F32);
   return api.normalizeSceneObject({ id, kind: "mesh", vertices, materialKind: "standard", color: "#ffffff", pickable: false, x }, 0);
 }
 
-function plainRecords(bundle: { meshObjects: { _crowdBatch?: boolean }[] }) {
+function plainRecords(bundle: CrowdBundle) {
   return JSON.parse(JSON.stringify(bundle.meshObjects.filter((record) => record._crowdBatch !== true)));
 }
 
@@ -298,7 +331,7 @@ test("patching ordinary objects between frames keeps the crowd's walk and the sa
     for (const [key, object] of state.objects) reference.objects.set(key, object);
     const expected = build(api, reference);
     assert.deepEqual(plainRecords(bundle), plainRecords(expected));
-    assert.equal(bundle.meshObjects.find((record: { id: string }) => record.id === "ball").modelMatrix[12], frame);
+    assert.equal(bundle.meshObjects.find((record) => record.id === "ball")!.modelMatrix![12], frame);
     // The shared groups were walked by the reference scene; the next frame of
     // this scene must see that and walk again, or stay correct either way.
     assert.deepEqual(Object.keys(batches(build(api, state))).sort(), ["fans", "players"]);
@@ -327,7 +360,7 @@ test("a patched object keeps its material profile and a color patch still reache
   const { api, F32, state } = await crowdScene(10, 0);
   const SET_TRANSFORM = 2, SET_MATERIAL = 3;
   state.objects.set("ball", ball(api, F32, "ball", 0));
-  const colorOf = (bundle: any) => bundle.materials[bundle.meshObjects.find((record: { id: string }) => record.id === "ball").materialIndex].color;
+  const colorOf = (bundle: CrowdBundle) => bundle.materials[bundle.meshObjects.find((record) => record.id === "ball")!.materialIndex].color;
   assert.equal(colorOf(build(api, state)), "#ffffff");
   for (let frame = 1; frame <= 3; frame++) {
     api.applySceneCommands(state, [{ kind: SET_TRANSFORM, objectId: "ball", data: { x: frame } }]);
@@ -337,7 +370,7 @@ test("a patched object keeps its material profile and a color patch still reache
   assert.equal(colorOf(build(api, state)), "#102030", "a color patch is not hidden by the carried profile");
   api.applySceneCommands(state, [{ kind: SET_MATERIAL, objectId: "ball", data: { roughness: 0.25 } }]);
   const bundle = build(api, state);
-  assert.equal(bundle.materials[bundle.meshObjects.find((record: { id: string }) => record.id === "ball").materialIndex].roughness, 0.25);
+  assert.equal(bundle.materials[bundle.meshObjects.find((record) => record.id === "ball")!.materialIndex].roughness, 0.25);
 });
 
 test("two scenes whose batches share a group each draw their own agents", async () => {
@@ -366,7 +399,7 @@ test("a batch whose pose records the hierarchy derives is re-walked every frame,
   const { api, F32, state, reads } = await crowdScene(2000, 0);
   // hierarchy.ts marks the pose record of each agent view it builds this way.
   const riders = crowd({ api, F32 }, "riders", 12, reads);
-  for (const rider of riders) { rider._crowdSkin.derived = true; state.objects.set(rider.id, rider); }
+  for (const rider of riders) { rider._crowdSkin!.derived = true; state.objects.set(rider.id, rider); }
   const first = batches(build(api, state));
   for (let frame = 0; frame < 2; frame++) {
     reads.n = 0;
@@ -374,7 +407,7 @@ test("a batch whose pose records the hierarchy derives is re-walked every frame,
     assert.ok(reads.n >= 12 && reads.n <= 14, `the frame read ${reads.n} pose records, want the 12 riders`);
     assert.equal(next.fans.revision, first.fans.revision);
   }
-  riders[4]._crowdSkin.rev += 1; // a view's pose changes without a touch
+  riders[4]._crowdSkin!.rev += 1; // a view's pose changes without a touch
   assert.equal(batches(build(api, state)).riders.revision, first.riders.revision + 1);
 });
 
@@ -383,17 +416,23 @@ test("a batch whose pose records the hierarchy derives is re-walked every frame,
 // encoder of their own ("gosx-crowd-cull"), and that encoder is submitted before
 // the frame's ("gosx-frame"), so the frame's GPU timer does not count them.
 
+interface RecordedEncoder { label?: string; passes: (string | undefined)[]; finished: boolean }
+interface CullLog {
+  encoders: RecordedEncoder[]; events: { label?: string; record?: { label?: string } }[];
+  hold?: (pattern: RegExp) => void;
+}
+
 async function cullSplitHarness() {
-  const log = { encoders: [], events: [] };
+  const log: CullLog = { encoders: [], events: [] };
   const h = await createBoardWebGPUHarness({
     fresh: true,
     fakeDeviceOptions: { renderBundles: true },
     configureDevice(device) {
       // hold(pattern) makes validation of a render pipeline whose label matches settle on a later
       // turn, so that pipeline is not ready within the frame that made it. Other pipelines stay ready.
-      let held = null, heldNext = false;
-      const createRenderPipeline = device.createRenderPipeline, popErrorScope = device.popErrorScope;
-      log.hold = (pattern) => { held = pattern; };
+      let held: RegExp | null = null, heldNext = false;
+      const createRenderPipeline: Forward<typeof device.createRenderPipeline> = device.createRenderPipeline, popErrorScope: Forward<typeof device.popErrorScope> = device.popErrorScope;
+      log.hold = (pattern: RegExp) => { held = pattern; };
       device.createRenderPipeline = function(descriptor) {
         if (held && held.test(descriptor.label || "")) heldNext = true;
         return createRenderPipeline.apply(this, arguments);
@@ -403,17 +442,17 @@ async function cullSplitHarness() {
         heldNext = false;
         return Promise.resolve(null);
       };
-      const create = device.createCommandEncoder;
+      const create: Forward<typeof device.createCommandEncoder> = device.createCommandEncoder;
       device.createCommandEncoder = function(descriptor) {
         const encoder = create.apply(this, arguments);
-        const record = { label: descriptor && descriptor.label, passes: [], finished: false };
+        const record: RecordedEncoder = { label: descriptor && descriptor.label, passes: [], finished: false };
         log.encoders.push(record);
-        const beginComputePass = encoder.beginComputePass;
+        const beginComputePass: Forward<typeof encoder.beginComputePass> = encoder.beginComputePass;
         encoder.beginComputePass = function(passDescriptor) {
           record.passes.push(passDescriptor && passDescriptor.label);
           return beginComputePass.apply(this, arguments);
         };
-        const finish = encoder.finish;
+        const finish: Forward<typeof encoder.finish> = encoder.finish;
         encoder.finish = function() {
           const buffer = Object.assign({}, finish.apply(this, arguments), { encoder: record });
           record.finished = true;
@@ -421,15 +460,15 @@ async function cullSplitHarness() {
         };
         return encoder;
       };
-      const submit = device.queue.submit;
+      const submit: Forward<typeof device.queue.submit> = device.queue.submit;
       device.queue.submit = function(buffers) {
         for (const buffer of buffers) log.events.push({ label: buffer.encoder && buffer.encoder.label, record: buffer.encoder });
         return submit.apply(this, arguments);
       };
     },
   });
-  const F32 = vm.runInContext("Float32Array", h.env.context);
-  const api = h.env.context.__gosx_scene3d_api;
+  const F32: Float32ArrayConstructor = vm.runInContext("Float32Array", h.env.context);
+  const api: CrowdSceneAPI = h.env.context.__gosx_scene3d_api;
   h.canvas.width = 64;
   h.canvas.height = 64;
   const atlas = { id: "split-atlas", width: 4, height: 8, data: new F32(4 * 8 * 4), clips: new Map([["Run", { start: 1, segments: 6, duration: 1 }]]), missingClips: new Set() };
@@ -439,19 +478,19 @@ async function cullSplitHarness() {
     tangents: new F32(count * 4).map((_v, i) => (i % 4 === 0 || i % 4 === 3 ? 1 : 0)), joints: new F32(count * 4),
     weights: new F32(count * 4).map((_v, i) => (i % 4 === 0 ? 1 : 0)) };
   const bounds = { minX: -0.3, minY: 0, minZ: -0.3, maxX: 0.3, maxY: 1.2, maxZ: 0.3 };
-  const agents = [];
+  const agents: SceneObjectRecord[] = [];
   for (let i = 0; i < 20; i++) {
     const agent = api.normalizeSceneObject({ id: "p/a" + i + "/0", kind: "mesh", vertices, materialKind: "standard", color: "#d98c5f", roughness: 0.6 }, i);
     Object.assign(agent, { x: 0, y: 0, z: 0, rotationX: 0, rotationY: 0, rotationZ: 0, spinX: 0, spinY: 0, spinZ: 0, shiftX: 0, shiftY: 0, shiftZ: 0,
       static: false, skin: null, pickable: true, castShadow: true, receiveShadow: false, depthWrite: true,
       parentMatrix: new F32([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, (i % 10) * 0.5 - 2, 0, -3 - Math.floor(i / 10), 1]) });
-    agent.vertices.immutable = true;
-    agent.vertices.revision = 0;
+    agent.vertices!.immutable = true;
+    agent.vertices!.revision = 0;
     agent._crowdSkin = { atlas, bounds, rows: new F32([i % 6, (i % 6) + 1, 0.5]), poseRows: null, batchID: "p", rev: 0, group: null, parent: "" };
     agents.push(agent);
   }
   h.renderer.prepareCrowdAtlas(atlas);
-  const bundle = (gpuDriven) => {
+  const bundle = (gpuDriven: boolean) => {
     const out = api.createSceneRenderBundle(64, 64, "#000000", { x: 0, y: 1.2, z: 3, fov: 62, near: 0.05, far: 100 }, agents, [], [], [], [], {}, 0.4, [], [], [], [], [], 0, false,
       { retainedGeometry: true, worldBakedAttributeViews: false, rigidImportedBatches: false, crowdBatches: true });
     out.lights = [];
@@ -459,7 +498,7 @@ async function cullSplitHarness() {
     return out;
   };
   let n = 0;
-  const frame = async (b) => {
+  const frame = async (b: object) => {
     n += 1;
     const result = h.renderer.render(b, { width: 64, height: 64 }, { nowMS: n * 16, sceneTime: 0.5, active: true });
     await flushAsyncWork();
@@ -470,10 +509,10 @@ async function cullSplitHarness() {
 }
 
 // The frames after `from` in log.encoders.
-function encodersFrom(log, from) { return log.encoders.slice(from); }
+function encodersFrom(log: CullLog, from: number) { return log.encoders.slice(from); }
 
 // Index of an encoder's submission among the submits after `from`; -1 when it was never submitted.
-function submittedAt(log, from, record) { return log.events.slice(from).findIndex((e) => e.record === record); }
+function submittedAt(log: CullLog, from: number, record: RecordedEncoder) { return log.events.slice(from).findIndex((e) => e.record === record); }
 
 test("GPU-driven crowd culls run on their own encoder, submitted before the frame's", async () => {
   const { h, log, bundle, frame } = await cullSplitHarness();
@@ -507,7 +546,7 @@ test("a frame held for pipeline validation still submits the crowd cull encoder 
     // until a frame stops there: the renderer then calls wgpuSubmitPendingFrame.
     // First warm up until the cull kernels are ready, as a running scene does.
     for (let i = 0; i < 6; i++) await frame(bundle(true));
-    log.hold(/crowd-shadow/);
+    log.hold!(/crowd-shadow/);
     let held = null;
     for (let i = 0; i < 10 && !held; i++) {
       const next = bundle(true);
@@ -518,7 +557,7 @@ test("a frame held for pipeline validation still submits the crowd cull encoder 
       if (result === "pending" && frames.some((e) => e.label === "gosx-crowd-cull")) held = { frames, submits };
     }
     assert.ok(held, "a frame is held for validation after it encoded the crowd cull");
-    const cull = held.frames.find((e) => e.label === "gosx-crowd-cull");
+    const cull = held.frames.find((e) => e.label === "gosx-crowd-cull")!;
     const main = held.frames.find((e) => e.label === "gosx-frame");
     assert.ok(main, "the held frame created its own encoder");
     assert.ok(cull.passes.includes("gosx-crowd-cull"), "the held frame encoded the crowd cull");

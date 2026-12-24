@@ -44,7 +44,7 @@ async function mountScene(extraProps?: Record<string, unknown>) {
   await flushSceneInitialFrameBoundary(raf);
   raf.flush(48);
   await flushAsyncWork();
-  return { env, mount, raf, handle: mount.__gosxScene3DHandle };
+  return { env, mount, raf, handle: mount.__gosxScene3DHandle! };
 }
 
 type DriverFrame = (now: number, info?: { views: unknown[] }) => void;
@@ -147,7 +147,7 @@ test("a failing driver, a replaced driver and disposal release cleanly", async (
   console.error = () => {};
   try { handle.setFrameDriver(broken); } finally { console.error = original; }
   assert.deepEqual(broken.reasons, ["failed"]);
-  assert.throws(() => handle.setFrameDriver({}), /requestFrame/);
+  assert.throws(() => handle.setFrameDriver({} as import("./runtime-test-harness.ts").SceneFrameDriver), /requestFrame/);
   const last = fakeDriver();
   handle.setFrameDriver(last);
   handle.dispose();

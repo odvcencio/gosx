@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
@@ -11,7 +12,7 @@ const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("t
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
 
-function readSource(name) {
+function readSource(name: string) {
   return fs.readFileSync(name.startsWith("../") ? path.join(__dirname, name) : path.join(srcDir, name), "utf8");
 }
 
@@ -20,10 +21,10 @@ const gltfSource = ts.transpileModule(readSource("../runtime/scene3d/gltf.ts"), 
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
 
-const warnings = [];
+const warnings: string[] = [];
 function createLoaderContext() {
-  const sandbox = {
-    console: { warn: (...a) => { warnings.push(a.join(' ')); }, error: () => {}, log: () => {} },
+  const sandbox: Context = {
+    console: { warn: (...a: unknown[]) => { warnings.push(a.join(' ')); }, error: () => {}, log: () => {} },
     Math, JSON, Number, Object, Array, String, Boolean, isFinite,
     Float32Array, Uint8Array, Uint16Array, Uint32Array, Int8Array, Int16Array,
     ArrayBuffer, DataView, TextDecoder, Error,
@@ -44,9 +45,18 @@ const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
 const UV0 = [0, 0, 1, 0, 0, 1];
 const UV1 = [0.25, 0.25, 0.75, 0.25, 0.25, 0.75];
 
-function triangleDoc(material) {
+interface TextureInfo { index: number; texCoord?: number; extensions?: { KHR_texture_transform: { texCoord: number } } }
+interface TexturedMaterial {
+  name?: string;
+  pbrMetallicRoughness?: { baseColorTexture: TextureInfo };
+  normalTexture?: TextureInfo;
+  occlusionTexture?: TextureInfo;
+  emissiveTexture?: TextureInfo;
+}
+
+function triangleDoc(material: TexturedMaterial) {
   const floats = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, ...UV0, ...UV1]);
-  const doc = {
+  const doc: { [key: string]: unknown; meshes: { primitives: { attributes: Record<string, number>; material: number }[] }[] } = {
     asset: { version: "2.0" },
     scene: 0,
     scenes: [{ nodes: [0] }],
@@ -66,7 +76,7 @@ function triangleDoc(material) {
   return { doc, binary: floats.buffer };
 }
 
-function extract(material) {
+function extract(material: TexturedMaterial) {
   warnings.length = 0;
   const context = createLoaderContext();
   const { doc, binary } = triangleDoc(material);

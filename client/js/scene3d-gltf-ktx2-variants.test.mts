@@ -28,7 +28,7 @@ const PLAIN_TOKENS = ["backend:webgl", "budget:high", "container:ktx2", "texture
 
 function loader() {
   const window = { location: { href: "https://example.test/" } };
-  const fetch = async (url) => {
+  const fetch = async (url: string) => {
     const file = path.join(fixtureDir, path.basename(new URL(url).pathname));
     const bytes = fs.readFileSync(file);
     return { ok: true, status: 200, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
@@ -36,14 +36,16 @@ function loader() {
   const console = { warn: () => {}, error: () => {}, log: () => {} };
   const factory = new Function("window", "loadManifest", "console", "URL", "fetch", "Blob",
     sceneMathSource + "\n" + gltfSource + "\nreturn { sceneLoadGLTFModel };");
-  class FakeBlob { constructor(parts, opts) { this.parts = parts; this.type = opts && opts.type; } }
+  class FakeBlob { declare parts: BlobPart[]; declare type: string | undefined; constructor(parts: BlobPart[], opts?: BlobPropertyBag) { this.parts = parts; this.type = opts && opts.type; } }
   const urlWithBlob = new Proxy(URL, {});
   urlWithBlob.createObjectURL = () => "blob:embedded-original";
   return factory(window, () => null, console, urlWithBlob, fetch, FakeBlob);
 }
 
-function baseColorTexture(scene) {
-  return scene.materials.concat(scene.objects.map((o) => o.material)).map((m) => m && m.texture).find(Boolean);
+interface LoadedMaterial { texture?: string }
+
+function baseColorTexture(scene: { materials: (LoadedMaterial | undefined)[]; objects: { material?: LoadedMaterial }[] }) {
+  return scene.materials.concat(scene.objects.map((o) => o.material)).map((m) => m && m.texture).find(Boolean)!;
 }
 
 for (const name of ["crate.glb", "crate.lod1.glb"]) {

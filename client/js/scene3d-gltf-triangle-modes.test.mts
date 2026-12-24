@@ -33,7 +33,7 @@ const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("t
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
 
-function readSource(name) {
+function readSource(name: string) {
   return fs.readFileSync(name.startsWith("../") ? path.join(__dirname, name) : path.join(srcDir, name), "utf8");
 }
 
@@ -43,7 +43,7 @@ const gltfSource = ts.transpileModule(readSource("../runtime/scene3d/gltf.ts"), 
 }).outputText;
 
 function createLoaderContext() {
-  const sandbox = {
+  const sandbox: import("node:vm").Context = {
     console: { warn: () => {}, error: () => {}, log: () => {} },
     Math, JSON, Number, Object, Array, String, Boolean, isFinite,
     Float32Array, Uint8Array, Uint16Array, Uint32Array, Int8Array, Int16Array,
@@ -83,13 +83,16 @@ const COMPONENT_CTORS = {
   5126: Float32Array,
 };
 
+type Components = number[] | Float32Array;
+interface AccessorData { ctype: keyof typeof COMPONENT_BPE; type: keyof typeof TYPE_WIDTH; data: Components }
+
 // Binary builder: each entry becomes one bufferView + accessor.
 // accessor.count counts ELEMENTS (data.length / type width) while
 // bufferView.byteLength stays based on the raw scalar component count —
 // mixing the two up makes accessor reads run past the bufferView.
-function makeBinary(entries) {
+function makeBinary(entries: AccessorData[]) {
   let offset = 0;
-  const metas = [];
+  const metas: { offset: number; bpe: number; width: number; scalarCount: number; elementCount: number }[] = [];
   for (const e of entries) {
     const bpe = COMPONENT_BPE[e.ctype];
     const width = TYPE_WIDTH[e.type] || 1;
@@ -105,13 +108,13 @@ function makeBinary(entries) {
     offset += e.data.length * bpe;
   }
   const buffer = new ArrayBuffer(Math.max(offset, 4));
-  const accessors = [];
-  const bufferViews = [];
+  const accessors: object[] = [];
+  const bufferViews: object[] = [];
   entries.forEach((e, i) => {
     const m = metas[i];
     new COMPONENT_CTORS[e.ctype](buffer, m.offset, m.scalarCount).set(e.data);
     bufferViews.push({ buffer: 0, byteOffset: m.offset, byteLength: m.scalarCount * m.bpe });
-    const accessor = { bufferView: i, componentType: e.ctype, count: m.elementCount, type: e.type };
+    const accessor: { bufferView: number; componentType: number; count: number; type: string; min?: number[]; max?: number[] } = { bufferView: i, componentType: e.ctype, count: m.elementCount, type: e.type };
     if (m.scalarCount > 0) {
       // glTF 2.0 requires valid min/max on POSITION; supplying accurate
       // component-wise bounds on every stream keeps every fixture valid.
@@ -140,12 +143,16 @@ function makeBinary(entries) {
 const STRIP_POS = [0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 2, 0];
 const FAN_POS = [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0];
 
-// spec: { mode, positions, indices:{data,type}, uvs, normals, tangents,
-//         joints, weights, deltas, meshWeights, animateWeights }
-function buildFixture(spec) {
-  const entries = [{ ctype: 5126, type: "VEC3", data: spec.positions }];
+interface FixtureSpec {
+  mode: number; positions: Components; indices?: { data: number[]; type: AccessorData["ctype"] };
+  uvs?: number[]; normals?: number[]; tangents?: number[]; joints?: number[]; weights?: number[]; deltas?: number[];
+  meshWeights?: number[]; animateWeights?: [times: number[], values: number[]];
+}
+
+function buildFixture(spec: FixtureSpec) {
+  const entries: AccessorData[] = [{ ctype: 5126, type: "VEC3", data: spec.positions }];
   let next = 1;
-  const add = (data, ctype, type) => { entries.push({ ctype, type, data }); return next++; };
+  const add = (data: Components, ctype: AccessorData["ctype"], type: AccessorData["type"]) => { entries.push({ ctype, type, data }); return next++; };
   const posAcc = 0;
   const idxAcc = spec.indices ? add(spec.indices.data, spec.indices.type, "SCALAR") : null;
   const uvAcc = spec.uvs ? add(spec.uvs, 5126, "VEC2") : null;
@@ -163,18 +170,18 @@ function buildFixture(spec) {
     animValAcc = add(spec.animateWeights[1], 5126, "SCALAR");
   }
   const bin = makeBinary(entries);
-  const attributes = { POSITION: posAcc };
+  const attributes: Record<string, number> = { POSITION: posAcc };
   if (uvAcc != null) attributes.TEXCOORD_0 = uvAcc;
   if (normalAcc != null) attributes.NORMAL = normalAcc;
   if (tangentAcc != null) attributes.TANGENT = tangentAcc;
   if (jointAcc != null) attributes.JOINTS_0 = jointAcc;
   if (weightAcc != null) attributes.WEIGHTS_0 = weightAcc;
-  const prim = { mode: spec.mode, attributes };
+  const prim: { mode: number; attributes: object; indices?: number; targets?: { POSITION: number }[] } = { mode: spec.mode, attributes };
   if (idxAcc != null) prim.indices = idxAcc;
   if (deltaAcc != null) prim.targets = [{ POSITION: deltaAcc }];
-  const mesh = { name: "m", primitives: [prim] };
+  const mesh: { name: string; primitives: object[]; weights?: number[] } = { name: "m", primitives: [prim] };
   if (spec.meshWeights) mesh.weights = spec.meshWeights;
-  const doc = {
+  const doc: Record<string, unknown> = {
     asset: { version: "2.0" },
     scene: 0,
     scenes: [{ nodes: [0] }],
@@ -193,10 +200,24 @@ function buildFixture(spec) {
   return { doc, binary: bin.buffer };
 }
 
+type LinePoint = number | number[] | { x: number; y: number; z: number };
+// What gltfExtractScene returns, as far as extractScene reads it.
+interface GLTFScene {
+  objects?: {
+    id: string; kind: string; points?: ArrayLike<LinePoint>;
+    vertices?: { count: number; positions: Float32Array } & Partial<Record<"normals" | "uvs" | "tangents" | "joints" | "weights", ArrayLike<number>>>;
+    _morphAnim?: {
+      vertexCount: number; defaults: ArrayLike<number>; basePositions: ArrayLike<number>;
+      targetPositions: (ArrayLike<number> | null)[]; targetNormals: (ArrayLike<number> | null)[];
+    };
+  }[];
+  points?: { id: string; count: number; positions?: ArrayLike<number> }[];
+}
+
 // Line entries publish renderer points (flat xyz numbers, [x,y,z] tuples or
 // {x,y,z} records depending on the internal representation); normalize all
 // of them to flat coordinates so the assertion is about real positions.
-function flattenLinePoints(points) {
+function flattenLinePoints(points?: ArrayLike<LinePoint>) {
   if (!points || typeof points.length !== "number") return null;
   const out = [];
   for (let i = 0; i < points.length; i++) {
@@ -211,10 +232,10 @@ function flattenLinePoints(points) {
   return out;
 }
 
-function extractScene(context, doc, binary) {
+function extractScene(context: import("node:vm").Context, doc: object, binary: ArrayBuffer) {
   context.gltfDoc = doc;
   context.binaryBuffer = binary;
-  const result = vm.runInContext("gltfExtractScene(gltfDoc, binaryBuffer)", context);
+  const result: GLTFScene = vm.runInContext("gltfExtractScene(gltfDoc, binaryBuffer)", context);
   const objects = Array.from(result.objects || [], (o) => {
     if (o.kind === "lines") {
       const coords = flattenLinePoints(o.points);
@@ -252,11 +273,14 @@ function extractScene(context, doc, binary) {
   return { objects, points };
 }
 
-function meshObjects(result) {
+type ExtractedScene = ReturnType<typeof extractScene>;
+type ExtractedObject = ExtractedScene["objects"][number];
+
+function meshObjects(result: ExtractedScene) {
   return result.objects.filter((o) => o.kind === "gltf-mesh");
 }
 
-function assertCorners(object, sourceVertices, cornerIndices) {
+function assertCorners(object: ExtractedObject, sourceVertices: Components, cornerIndices: number[]) {
   assert.equal(object.count, cornerIndices.length, "triangle corner count");
   const expected = [];
   for (const c of cornerIndices) expected.push(sourceVertices[c * 3], sourceVertices[c * 3 + 1], sourceVertices[c * 3 + 2]);
@@ -264,7 +288,7 @@ function assertCorners(object, sourceVertices, cornerIndices) {
 }
 
 // Expand one authored per-vertex stream through the corner map.
-function expandByCornerMap(authored, width, cornerMap) {
+function expandByCornerMap(authored: number[], width: number, cornerMap: number[]) {
   const out = [];
   for (const s of cornerMap) {
     for (let k = 0; k < width; k++) out.push(authored[s * width + k]);
@@ -272,11 +296,11 @@ function expandByCornerMap(authored, width, cornerMap) {
   return out;
 }
 
-function assertFinite(values, label) {
+function assertFinite(values: number[], label: string) {
   for (const v of values) assert.ok(Number.isFinite(v), label + " must stay finite");
 }
 
-function assertFaceNormals(object, cornerIndices, expected) {
+function assertFaceNormals(object: ExtractedObject, cornerIndices: number[], expected: number[]) {
   const normals = object.normals;
   assert.ok(normals, "fallback flat normals must be generated");
   assert.equal(normals.length, cornerIndices.length * 3);
@@ -347,7 +371,7 @@ test("Uint32 strip indices above 65535 are not truncated", () => {
   const context = createLoaderContext();
   const vertexCount = 70010;
   const positions = new Float32Array(vertexCount * 3); // mostly zeros
-  const mark = (v, x, y) => { positions[v * 3] = x; positions[v * 3 + 1] = y; };
+  const mark = (v: number, x: number, y: number) => { positions[v * 3] = x; positions[v * 3 + 1] = y; };
   mark(70000, 1, 0); mark(70001, 0, 1); mark(70002, 2, 0); mark(70003, 0, 2);
   const { doc, binary } = buildFixture({
     mode: 5, positions,
@@ -365,7 +389,7 @@ test("fewer than 3 input corners yield zero triangles without dropping the valid
   const context = createLoaderContext();
   const tri = [0, 0, 0, 1, 0, 0, 0, 1, 0];
   const short = [5, 0, 0, 6, 0, 0];
-  const entries = [
+  const entries: AccessorData[] = [
     { ctype: 5126, type: "VEC3", data: tri },
     { ctype: 5126, type: "VEC3", data: short },
   ];
@@ -438,7 +462,7 @@ test("primitive extraction maps every channel through the strip corner map", () 
   );
   const cornerMap = STRIP_4_CORNERS; // [0,1,2, 3,2,1]
   assert.equal(geometry.count, 6, "two strip windows -> six corners");
-  const channelChecks = [
+  const channelChecks: [key: string, authored: number[], width: number][] = [
     ["positions", verts, 3],
     ["normals", normals, 3],
     ["uvs", uvs, 2],
@@ -527,7 +551,7 @@ test("points and lines primitives are unaffected by the strip/fan change", () =>
   const context = createLoaderContext();
   const pointData = [2, 0, 0, 3, 0, 0, 4, 0, 0];
   const lineData = [5, 0, 0, 6, 0, 0, 6, 1, 0, 5, 1, 0];
-  const entries = [
+  const entries: AccessorData[] = [
     { ctype: 5126, type: "VEC3", data: [0, 0, 0, 1, 0, 0, 0, 1, 0] },
     { ctype: 5126, type: "VEC3", data: pointData },
     { ctype: 5126, type: "VEC3", data: lineData },

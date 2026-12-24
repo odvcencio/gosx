@@ -1,11 +1,21 @@
 "use strict";
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const vm = require("node:vm");
 const { createWebGLRendererForPost, createBoardWebGPUHarness, flushAsyncWork } = require("./runtime-test-harness.ts");
+interface InstancedState { instancedMeshes: { transforms: number[]; colors: number[]; _cachedTransforms?: Float32Array }[] }
+interface InstancingApi extends Pick<import("./runtime-test-harness.ts").SceneFrameAPI<InstancedState>, "createSceneState" | "sceneStateInstancedMeshesWithMaterials"> {
+  createSceneRenderBundle(...frame: import("./runtime-test-harness.ts").SceneBundleArgs): { instancedMeshes: { _cachedTransforms?: Float32Array; _cachedInstanceColors?: Float32Array }[] };
+}
+interface PreparationApi {
+  scenePrepareInstancedTransforms(owner: object, transforms: number[] | Float32Array): Float32Array;
+  scenePrepareInstancedTransforms(owner: object, transforms: null): null;
+  // null when there is nothing to upload, as for an empty list.
+  scenePrepareInstancedColors(owner: object, colors: ArrayLike<unknown> | null, count: number, whiteFallback?: boolean): Float32Array | null;
+}
 
-function scene(api, count = 1000) {
+function scene(api: InstancingApi, count = 1000) {
   const transforms = Array(count * 16).fill(0);
   for (let i = 0; i < count; i++) {
     for (const diagonal of [0, 5, 10, 15]) transforms[i * 16 + diagonal] = 1;
@@ -15,7 +25,7 @@ function scene(api, count = 1000) {
   return api.createSceneState({ scene: { instancedMeshes: [{ id: "fleet", count, kind: "box", width: .2, height: .2, depth: .2, transforms, colors: Array(count * 4).fill(1), color: "#ffffff" }] } }, { tier: "full" });
 }
 
-function bundle(api, state, frame) {
+function bundle(api: InstancingApi, state: InstancedState, frame: number) {
   return api.createSceneRenderBundle(320, 180, "#000000", { x: frame * .01, y: 2, z: 12, fov: 60, near: .05, far: 200 },
     [], [], [], [], [], {}, frame / 60, [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false);
 }
@@ -31,9 +41,9 @@ test("WebGL preparation retains matrix and color storage across fresh mutable re
     const b = bundle(api, state, frame);
     h.renderer.render(b, { cssWidth: 320, cssHeight: 180, width: 320, height: 180 });
     const prepared = b.instancedMeshes[0];
-    assert.equal(prepared._cachedTransforms[12], Math.fround(frame));
-    assert.equal(prepared._cachedInstanceColors[1], Math.fround(frame / 20));
-    transforms.add(prepared._cachedTransforms.buffer); colors.add(prepared._cachedInstanceColors.buffer);
+    assert.equal(prepared._cachedTransforms![12], Math.fround(frame));
+    assert.equal(prepared._cachedInstanceColors![1], Math.fround(frame / 20));
+    transforms.add(prepared._cachedTransforms!.buffer); colors.add(prepared._cachedInstanceColors!.buffer);
   }
   assert.equal(transforms.size, 1, "matrix backing storage must survive wrapper and source-array replacement");
   assert.equal(colors.size, 1, "color backing storage must survive wrapper and source-array replacement");
@@ -56,7 +66,7 @@ test("WebGPU preparation retains matrix storage while changed frames reach the r
   h.renderer.dispose();
 });
 
-let helpers;
+let helpers: { h: import("./runtime-test-harness.ts").WebGLPostHarness; api: PreparationApi; F32: Float32ArrayConstructor } | undefined;
 function preparation() {
   if (!helpers) {
     const h = createWebGLRendererForPost({ fresh: true });
@@ -81,28 +91,28 @@ test("prepared transforms retain coercion, signed zero and mutable typed-view se
 
 test("prepared colors handle palettes, mutable RGBA/RGB, count and representation changes", () => {
   const { api, F32 } = preparation(), owner = {}, palette = ["#ff0000", "#00ff00"];
-  const first = api.scenePrepareInstancedColors(owner, palette, 3);
+  const first = api.scenePrepareInstancedColors(owner, palette, 3)!;
   assert.deepEqual(Array.from(first), [1,0,0,1, 0,1,0,1, 0,1,0,1]);
   assert.equal(api.scenePrepareInstancedColors(owner, palette.slice(), 3), first);
   palette[0] = "#0000ff";
   assert.equal(api.scenePrepareInstancedColors(owner, palette, 3), first);
   assert.deepEqual(Array.from(first).slice(0,4), [0,0,1,1]);
   const rgba = [1, -0, NaN, .5, 0, 1, 0, 1];
-  const data = api.scenePrepareInstancedColors(owner, rgba, 2);
+  const data = api.scenePrepareInstancedColors(owner, rgba, 2)!;
   assert.deepEqual(Array.from(data), Array.from(new F32(rgba)));
   rgba[1] = 0; assert.equal(api.scenePrepareInstancedColors(owner, rgba, 2), data);
   assert.equal(Object.is(data[1], -0), false);
   const rgb = [1,0,0, 0,0,1];
-  assert.deepEqual(Array.from(api.scenePrepareInstancedColors(owner, rgb, 2)), [1,0,0,1, 0,0,1,1]);
-  assert.deepEqual(Array.from(api.scenePrepareInstancedColors(owner, rgb, 1)), rgb);
+  assert.deepEqual(Array.from(api.scenePrepareInstancedColors(owner, rgb, 2)!), [1,0,0,1, 0,0,1,1]);
+  assert.deepEqual(Array.from(api.scenePrepareInstancedColors(owner, rgb, 1)!), rgb);
   const packed = new F32([.5,0,0,1]);
   assert.equal(api.scenePrepareInstancedColors(owner, packed, 1), packed);
 });
 
 test("different owners cannot overwrite each other's prepared data", () => {
   const { api } = preparation(), a = {}, b = {}, source = [1,0,0, 0,0,1];
-  const rgba = api.scenePrepareInstancedColors(a, source, 1);
-  const rgb = api.scenePrepareInstancedColors(b, source, 2);
+  const rgba = api.scenePrepareInstancedColors(a, source, 1)!;
+  const rgb = api.scenePrepareInstancedColors(b, source, 2)!;
   assert.notEqual(rgba.buffer, rgb.buffer);
   assert.deepEqual(Array.from(rgba), source);
   assert.deepEqual(Array.from(rgb), [1,0,0,1, 0,0,1,1]);
@@ -114,11 +124,11 @@ test("different owners cannot overwrite each other's prepared data", () => {
 test("backend white fallback is retained, cleared and rebuilt without stale palette values", () => {
   const { api } = preparation(), owner = {};
   assert.equal(api.scenePrepareInstancedColors(owner, [], 2), null);
-  const white = api.scenePrepareInstancedColors(owner, [], 2, true);
+  const white = api.scenePrepareInstancedColors(owner, [], 2, true)!;
   assert.deepEqual(Array.from(white), Array(8).fill(1));
   assert.equal(api.scenePrepareInstancedColors(owner, null, 2, true), white);
   api.scenePrepareInstancedColors(owner, ["#ff0000"], 2, true);
-  assert.deepEqual(Array.from(api.scenePrepareInstancedColors(owner, [], 2, true)), Array(8).fill(1));
+  assert.deepEqual(Array.from(api.scenePrepareInstancedColors(owner, [], 2, true)!), Array(8).fill(1));
   assert.equal(api.scenePrepareInstancedColors(owner, [], 0, true), null);
   assert.equal(api.scenePrepareInstancedColors(owner, [], 2), null);
 });
@@ -137,14 +147,14 @@ test("prepared storage resizes with live data and does not retain a removed batc
   const state = scene(api, 8), first = bundle(api, state, 0);
   const viewport = { cssWidth:320,cssHeight:180,width:320,height:180 };
   h.renderer.render(first, viewport);
-  const data = first.instancedMeshes[0]._cachedTransforms;
+  const data = first.instancedMeshes[0]._cachedTransforms!;
   const meshes = state.instancedMeshes; state.instancedMeshes = [];
   const beforeRemoval = h.canvas.getContext("webgl2").ops.length;
   h.renderer.render(bundle(api, state, 1), viewport);
   assert.equal(h.canvas.getContext("webgl2").ops.slice(beforeRemoval).filter(op => op[0] === "deleteBuffer").length, 2, "an empty frame must free matrix and color GPU streams");
   state.instancedMeshes = meshes;
   const returned = bundle(api, state, 2); h.renderer.render(returned, viewport);
-  assert.notEqual(returned.instancedMeshes[0]._cachedTransforms.buffer, data.buffer, "retirement must end CPU preparation ownership too");
+  assert.notEqual(returned.instancedMeshes[0]._cachedTransforms!.buffer, data.buffer, "retirement must end CPU preparation ownership too");
   h.renderer.dispose();
 });
 
@@ -165,14 +175,14 @@ test("WebGPU batch retirement ends CPU preparation ownership", async () => {
   state.instancedMeshes = meshes;
   const returned = bundle(api, state, 126); h.renderer.render(returned, viewport, { nowMS:2016,active:true });
   await flushAsyncWork();
-  assert.notEqual(returned.instancedMeshes[0]._cachedTransforms.buffer, prior.buffer);
+  assert.notEqual(returned.instancedMeshes[0]._cachedTransforms!.buffer, prior.buffer);
   h.renderer.dispose();
 });
 
 test("coercible numeric colors are refreshed even when their object identity is stable", () => {
   const { api } = preparation(), owner = {}; let value = .25;
   const coercible = { valueOf: () => value }, colors = [coercible, 0, 0, 1];
-  const first = api.scenePrepareInstancedColors(owner, colors, 1);
+  const first = api.scenePrepareInstancedColors(owner, colors, 1)!;
   assert.equal(first[0], .25); value = .75;
   assert.equal(api.scenePrepareInstancedColors(owner, colors, 1), first);
   assert.equal(first[0], .75);
@@ -181,12 +191,12 @@ test("coercible numeric colors are refreshed even when their object identity is 
 
 test("palette counts resize prepared storage without holding peak capacity", () => {
   const { api } = preparation(), owner = {}, palette = ["#00ff00"];
-  const a = api.scenePrepareInstancedColors(owner, palette, 1000);
-  const b = api.scenePrepareInstancedColors(owner, palette, 2);
+  const a = api.scenePrepareInstancedColors(owner, palette, 1000)!;
+  const b = api.scenePrepareInstancedColors(owner, palette, 2)!;
   assert.equal(a.length, 4000); assert.equal(b.length, 8);
   assert.notEqual(a.buffer, b.buffer);
   assert.deepEqual(Array.from(b), [0,1,0,1,0,1,0,1]);
-  const c = api.scenePrepareInstancedColors(owner, palette, 5);
+  const c = api.scenePrepareInstancedColors(owner, palette, 5)!;
   assert.equal(c.length, 20); assert.notEqual(c.buffer, b.buffer);
 });
 
@@ -194,10 +204,10 @@ test("numeric NaN color payloads retain constructor-equivalent bits after mutati
   const { api, F32 } = preparation(), owner = {}, source = new Float64Array([0,0,0,1]);
   const bits = new BigUint64Array(source.buffer);
   bits[0] = 0x7ff8000020000000n;
-  const a = api.scenePrepareInstancedColors(owner, source, 1);
+  const a = api.scenePrepareInstancedColors(owner, source, 1)!;
   assert.deepEqual(Array.from(new Uint32Array(a.buffer)), Array.from(new Uint32Array(new F32(source).buffer)));
   bits[0] = 0x7ff8000040000000n;
-  const b = api.scenePrepareInstancedColors(owner, source, 1);
+  const b = api.scenePrepareInstancedColors(owner, source, 1)!;
   assert.equal(a, b);
   assert.deepEqual(Array.from(new Uint32Array(b.buffer)), Array.from(new Uint32Array(new F32(source).buffer)));
 });
@@ -208,7 +218,7 @@ test("a conversion failure cannot poison a previously cached palette", () => {
   api.scenePrepareInstancedColors(owner, palette, 1);
   const invalid = [0, 1, { valueOf() { throw new Error("transient numeric conversion"); } }, 1];
   assert.throws(() => api.scenePrepareInstancedColors(owner, invalid, 1), /transient numeric conversion/);
-  assert.deepEqual(Array.from(api.scenePrepareInstancedColors(owner, palette, 1)), [1,0,0,1]);
+  assert.deepEqual(Array.from(api.scenePrepareInstancedColors(owner, palette, 1)!), [1,0,0,1]);
 });
 
 test("palette preparation scales with active instances and follows the last-color fallback", () => {
@@ -220,7 +230,7 @@ test("palette preparation scales with active instances and follows the last-colo
     if (typeof key === "string" && /^\d+$/.test(key)) reads++;
     return Reflect.get(target, key, receiver);
   } });
-  const first = api.scenePrepareInstancedColors(owner, source, 2);
+  const first = api.scenePrepareInstancedColors(owner, source, 2)!;
   assert.deepEqual(Array.from(first), [0,1,0,1, 0,0,1,1]);
   assert.ok(reads < 20, `two active instances must not scan 10,000 palette entries (${reads} reads)`);
   reads = 0;
@@ -229,20 +239,20 @@ test("palette preparation scales with active instances and follows the last-colo
   assert.ok(reads < 20, `unused palette edits must not force a full scan (${reads} reads)`);
   palette[1] = "";
   palette[9999] = "#ff0000";
-  assert.deepEqual(Array.from(api.scenePrepareInstancedColors(owner, source, 2)), [0,1,0,1, 1,0,0,1]);
+  assert.deepEqual(Array.from(api.scenePrepareInstancedColors(owner, source, 2)!), [0,1,0,1, 1,0,0,1]);
   palette[9999] = "#0000ff";
-  assert.deepEqual(Array.from(api.scenePrepareInstancedColors(owner, source, 2)), [0,1,0,1, 0,0,1,1]);
+  assert.deepEqual(Array.from(api.scenePrepareInstancedColors(owner, source, 2)!), [0,1,0,1, 0,0,1,1]);
   palette.length = 1;
-  assert.deepEqual(Array.from(api.scenePrepareInstancedColors(owner, source, 3)), [0,1,0,1, 0,1,0,1, 0,1,0,1]);
+  assert.deepEqual(Array.from(api.scenePrepareInstancedColors(owner, source, 3)!), [0,1,0,1, 0,1,0,1, 0,1,0,1]);
 });
 
 test("hex string instance colors decode sRGB to linear while alpha remains linear", () => {
   const { api } = preparation(), owner = {};
-  const srgbToLinear = (c8) => {
+  const srgbToLinear = (c8: number) => {
     const c = c8 / 255;
     return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
   };
-  const out = api.scenePrepareInstancedColors(owner, ["#804020", "rgba(128, 64, 32, 0.5)"], 2);
+  const out = api.scenePrepareInstancedColors(owner, ["#804020", "rgba(128, 64, 32, 0.5)"], 2)!;
   const eps = 1e-6;
   assert.ok(Math.abs(out[0] - srgbToLinear(0x80)) < eps, `red mismatch: ${out[0]}`);
   assert.ok(Math.abs(out[1] - srgbToLinear(0x40)) < eps, `green mismatch: ${out[1]}`);

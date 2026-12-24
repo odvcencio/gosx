@@ -18,14 +18,21 @@ const {
   runScript,
   flushAsyncWork,
 } = require("./runtime-test-harness.ts");
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type FetchReply = import("./runtime-test-harness.ts").FetchReply;
+type FetchRoute = import("./runtime-test-harness.ts").FetchRoute;
+type RuntimeTestEnv = import("./runtime-test-harness.ts").RuntimeTestEnv;
+type SceneHandle = import("./runtime-test-harness.ts").SceneHandle;
+// What the command bridge answers for a motion frame that did not fail.
+interface MotionReply { binary: boolean; fallbackReason: string }
 
 // A GSP3 frame: one batch ("heroes") with one instance ("hero") moving along x.
 function motionFrame() {
   const bytes = [];
   const encoder = new TextEncoder();
-  const text = (value) => { const chars = encoder.encode(value); bytes.push(chars.length, 0, ...chars); };
-  const u16 = (value) => bytes.push(value & 255, value >> 8);
-  const f32 = (value) => { const data = new DataView(new ArrayBuffer(4)); data.setFloat32(0, value, true); bytes.push(...new Uint8Array(data.buffer)); };
+  const text = (value: string) => { const chars = encoder.encode(value); bytes.push(chars.length, 0, ...chars); };
+  const u16 = (value: number) => bytes.push(value & 255, value >> 8);
+  const f32 = (value: number) => { const data = new DataView(new ArrayBuffer(4)); data.setFloat32(0, value, true); bytes.push(...new Uint8Array(data.buffer)); };
   bytes.push(71, 83, 80, 51);
   u16(1); text("run");
   u16(1); text("heroes"); u16(1);
@@ -39,25 +46,25 @@ function motionFrame() {
 }
 
 function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((resolvePromise, rejectPromise) => { resolve = resolvePromise; reject = rejectPromise; });
+  let resolve!: (reply: FetchReply) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<FetchReply>((resolvePromise, rejectPromise) => { resolve = resolvePromise; reject = rejectPromise; });
   return { promise, resolve, reject };
 }
 
 // settled reports whether a promise finished, either way, within ms.
-const settled = (promise, ms) => Promise.race([
+const settled = (promise: Promise<unknown>, ms: number) => Promise.race([
   promise.then(() => true, () => true),
   new Promise((resolve) => setTimeout(() => resolve(false), ms)),
 ]);
 
 // outcome waits for a frame and reports how it ended and how long that took.
-async function outcome(promise) {
+async function outcome(promise: Promise<MotionReply>) {
   const started = Date.now();
   try {
     return { ok: true, value: await promise, ms: Date.now() - started };
   } catch (error) {
-    return { ok: false, error: String(error && error.message || error), ms: Date.now() - started };
+    return { ok: false, error: String(error && (error as Error).message || error), ms: Date.now() - started };
   }
 }
 
@@ -68,7 +75,7 @@ const CROWD = { id: "heroes", src: "/models/hero.glb", instances: [{ id: "hero" 
 // TextDecoder of its own, which the frame decoder needs. prepare(env) runs once
 // the runtime is loaded and prepareMount(mount) before the page exists, for a
 // test that changes how the mount behaves before the scene starts.
-async function mountScene(props, fetchRoutes, prepare, prepareMount) {
+async function mountScene(props: object, fetchRoutes: Record<string, FetchRoute>, prepare?: ((env: RuntimeTestEnv) => void) | null, prepareMount?: (mount: FakeElement) => void) {
   const mount = new FakeElement("div", null);
   mount.id = "scene-motion-frame-mount";
   if (prepareMount) prepareMount(mount);
@@ -87,12 +94,12 @@ async function mountScene(props, fetchRoutes, prepare, prepareMount) {
   for (let attempt = 0; attempt < 8; attempt += 1) await flushAsyncWork();
   runScript(bootstrapFeatureScene3DCommandSource, env.context, "bootstrap-feature-scene3d-command.js");
   const mounted = env.context.__gosx.engines.get("gosx-engine-motion-frame");
-  return { env, mount, mounted, state: () => mount.__gosxScene3DState, bridge: env.context.__gosx_scene3d_command_bridge };
+  return { env, mount, mounted, state: () => mount.__gosxScene3DState!, bridge: env.context.__gosx_scene3d_command_bridge };
 }
 
 // failSkinStage makes the next model hydration fail the way the transactional
 // skin-stage test in runtime-04-scene-materials-lighting.test.ts does.
-function failSkinStage(env) {
+function failSkinStage(env: RuntimeTestEnv) {
   const animationAPI = env.context.__gosx_scene3d_animation_api;
   animationAPI.computeJointMatrices = function throwingSkinStage() { throw new Error("transactional-skin-stage-boom"); };
   animationAPI.createMixer = function trackedMixer() {
@@ -105,9 +112,9 @@ const BROKEN_RIG = { id: "broken-rig", src: "/models/transaction-rig.glb", anima
 // A frame that reached the committed crowd either applies or is refused by the
 // renderer's own checks. The fake WebGL context has no GPU crowd path, so these
 // tests see the second; what they show is that it was not "renderer-not-ready".
-function assertReachedCommittedCrowd(result, mounted) {
-  assert.ok(result.ok || /retained-motion-unavailable/.test(result.error), JSON.stringify(result));
-  assert.equal(mounted.handle.__gosxMotionFrameStats.rejected["renderer-not-ready"], undefined);
+function assertReachedCommittedCrowd(result: Awaited<ReturnType<typeof outcome>>, mounted: { handle: SceneHandle }) {
+  assert.ok(result.ok || /retained-motion-unavailable/.test(result.error!), JSON.stringify(result));
+  assert.equal(mounted.handle.__gosxMotionFrameStats!.rejected["renderer-not-ready"], undefined);
 }
 
 test("a motion frame sent after the first model hydration failed fails at once", async () => {
@@ -122,7 +129,7 @@ test("a motion frame sent after the first model hydration failed fails at once",
 
   const frame = await outcome(bridge.dispatchMotionFrame(mount, motionFrame(), { timeoutMS: 5000 }));
   assert.equal(frame.ok, false);
-  assert.match(frame.error, /renderer-not-ready/, "not a wait that ends in 'still hydrating'");
+  assert.match(frame.error!, /renderer-not-ready/, "not a wait that ends in 'still hydrating'");
   assert.ok(frame.ms < 1000, "a hydration that failed will not finish, so the frame must not wait for it: " + frame.ms + " ms");
   assert.equal(env.consoleLogs.error.length, 0);
 });
@@ -136,10 +143,10 @@ test("a failed model hydration lets a motion frame take its fallback at once", a
   const fallback = [{ kind: 0, objectId: "fallback-marker", data: { kind: "mesh", props: { geometry: "box" } } }];
   const frame = await outcome(bridge.dispatchMotionFrame(mount, motionFrame(), { timeoutMS: 5000, fallbackCommands: fallback }));
   assert.equal(frame.ok, true, JSON.stringify(frame));
-  assert.equal(frame.value.binary, false);
-  assert.match(frame.value.fallbackReason, /renderer-not-ready/);
+  assert.equal(frame.value!.binary, false);
+  assert.match(frame.value!.fallbackReason, /renderer-not-ready/);
   assert.ok(frame.ms < 1000, "the fallback is not delayed by the call's timeout: " + frame.ms + " ms");
-  assert.ok(mount.__gosxScene3DState.objects.has("fallback-marker"), "the fallback commands applied");
+  assert.ok(mount.__gosxScene3DState!.objects.has("fallback-marker"), "the fallback commands applied");
 });
 
 test("a motion frame sent while a renderBeforeModels scene loads its crowd waits for the commit", async () => {
@@ -188,7 +195,7 @@ test("a held motion frame fails promptly when its hydration fails", async () => 
   route.resolve({ bytes: buildSkinnedGLBBytes() });
   const frame = await sent;
   assert.equal(frame.ok, false);
-  assert.match(frame.error, /renderer-not-ready/);
+  assert.match(frame.error!, /renderer-not-ready/);
   assert.ok(frame.ms < 1000, "the frame must not wait for its timeout after the load failed: " + frame.ms + " ms");
 });
 
@@ -220,8 +227,8 @@ test("a later hydration that succeeds lets motion frames wait and apply again", 
 // unexpected failure of the kind the mount's own guard around the first
 // hydration anticipates (a producer or listener that throws), not one of the
 // structured failures a load or a stage reports.
-function throwOnHydrationStatus(status) {
-  return (mount) => {
+function throwOnHydrationStatus(status: string) {
+  return (mount: FakeElement) => {
     const setAttribute = mount.setAttribute.bind(mount);
     mount.setAttribute = (name, value) => {
       if (name === "data-gosx-scene3d-model-hydration-status" && value === status) throw new Error("unexpected-hydration-failure");
@@ -242,7 +249,7 @@ test("a motion frame sent after a hydration threw unexpectedly fails at once", a
 
   const frame = await outcome(bridge.dispatchMotionFrame(mount, motionFrame(), { timeoutMS: 5000 }));
   assert.equal(frame.ok, false);
-  assert.match(frame.error, /renderer-not-ready/, "not a wait that ends in 'still hydrating'");
+  assert.match(frame.error!, /renderer-not-ready/, "not a wait that ends in 'still hydrating'");
   assert.ok(frame.ms < 1000, "nothing is loading, so the frame must not wait for its timeout: " + frame.ms + " ms");
 });
 
@@ -265,6 +272,6 @@ test("a hydration that throws while it commits ends the wait of a held motion fr
   assert.ok(env.consoleLogs.warn.some((line) => /model hydration failed.*unexpected-commit-failure/.test(line)), "the mount reported the exception: " + JSON.stringify(env.consoleLogs.warn));
   assert.equal(state()._hydratedModelRecords == null, true, "nothing committed");
   assert.equal(frame.ok, false);
-  assert.match(frame.error, /renderer-not-ready/);
+  assert.match(frame.error!, /renderer-not-ready/);
   assert.ok(frame.ms < 1000, "the frame must not wait for its timeout after the commit failed: " + frame.ms + " ms");
 });
