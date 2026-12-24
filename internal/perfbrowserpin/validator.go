@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -167,7 +168,7 @@ var baseAggregateNeeds = []string{
 	"go-tests-c",
 	"go-desktop-fuzz",
 	"go-race-tests",
-	// go-race-cli runs cmd/gosx under the race detector in three name shards
+	// go-race-cli runs cmd/gosx under the race detector in name shards
 	// on pushes; pull requests skip it.
 	"go-race-cli",
 	"desktop-macos",
@@ -186,11 +187,9 @@ var baseAggregateNeeds = []string{
 	"shader-validation",
 	"wire-gates",
 	"wasm-tests",
+	"wasm-size-gates",
 	"browser-tests",
 	"browser-tests-b",
-	"browser-tests-c",
-	"browser-tests-d",
-	"browser-tests-e",
 	// water-webgpu-certification is opt-in on a self-hosted GPU runner and
 	// only runs on main/master pushes; the aggregate assertion accepts its
 	// skip only while the runner is disabled or the ref cannot run it.
@@ -224,10 +223,15 @@ var jsShardJobs = []struct {
 	{"shader-validation", "Validate shaders with naga and glslangValidator", "make test-shaders", "15", "scene3d", false},
 }
 
-// browserShardJobs are the e2e browser lanes in citest shard order. The first
-// is the governed browser-tests job, which also owns the perf and media steps.
-// All five run on pushes and manual dispatches only.
-var browserShardJobs = []string{browserJobName, "browser-tests-b", "browser-tests-c", "browser-tests-d", "browser-tests-e"}
+// browserShardJob runs every e2e browser shard but the first, which the governed
+// browser-tests job owns with the perf and media steps. Both run on pushes and
+// manual dispatches only. browserShards must equal the shard count of
+// browserLayout in internal/citest; a test there compares the matrix with it.
+const (
+	browserShardJob = "browser-tests-b"
+	browserShards   = 8
+	matrixShard     = "${{ matrix.shard }}"
+)
 
 // Validate checks a complete GitHub Actions workflow document.
 func Validate(source []byte) error {
@@ -298,14 +302,12 @@ func Validate(source []byte) error {
 	if err := validateMemoryBrowser(wireJob); err != nil {
 		return err
 	}
-	for index, name := range browserShardJobs[1:] {
-		job, ok := jobs[name]
-		if !ok {
-			return fmt.Errorf("workflow.jobs: %s job is missing", name)
-		}
-		if err := validateBrowserShardJob(job, name, index+1); err != nil {
-			return err
-		}
+	shardJob, ok := jobs[browserShardJob]
+	if !ok {
+		return fmt.Errorf("workflow.jobs: %s job is missing", browserShardJob)
+	}
+	if err := validateBrowserShardJob(shardJob, browserShardJob); err != nil {
+		return err
 	}
 
 	_, hasStableJob := jobs[stableJobName]
@@ -428,26 +430,29 @@ type stepContract struct {
 	validate func(*yaml.Node) error
 }
 
-func docsContract(shard int) stepContract {
+func docsContract(shard string) stepContract {
 	return stepContract{docsName, "browser docs E2E gate", func(node *yaml.Node) error {
 		return validateDocs(node, shard)
 	}}
 }
 
-func docsUploadContract(shard int) stepContract {
+func docsUploadContract(shard string) stepContract {
 	return stepContract{docsUploadName, "browser behavior evidence upload", func(node *yaml.Node) error {
 		return validateDocsUpload(node, shard)
 	}}
 }
 
-// validateBrowserShardJob pins a browser-tests-b or -c lane. These lanes run
-// only their share of the e2e suite, on the floating browser, so they carry no
-// pinned-browser or perf step. The draft gate and the timeout match
-// browser-tests: a skipped or shortened shard would drop tests unnoticed.
-func validateBrowserShardJob(node *yaml.Node, name string, shard int) error {
+// validateBrowserShardJob pins the matrix lane. Its shards run only their share
+// of the e2e suite, on the floating browser, so they carry no pinned-browser or
+// perf step. The draft gate and the timeout match browser-tests: a skipped,
+// missing or shortened shard would drop tests unnoticed.
+func validateBrowserShardJob(node *yaml.Node, name string) error {
 	label := name + " job"
-	job, err := exactMapping(node, label, "if", "runs-on", "timeout-minutes", "steps")
+	job, err := exactMapping(node, label, "if", "runs-on", "timeout-minutes", "strategy", "steps")
 	if err != nil {
+		return err
+	}
+	if err := validateShardMatrix(job["strategy"], label+".strategy", 1, browserShards-1); err != nil {
 		return err
 	}
 	if err := exactString(job["if"], label+".if", pushOnlyIf); err != nil {
@@ -464,8 +469,8 @@ func validateBrowserShardJob(node *yaml.Node, name string, shard int) error {
 		{goSetupName, name + " Go setup", validateGoSetup},
 		{latestSetupName, name + " browser setup", validateLatestSetup},
 		{tinyGoName, name + " TinyGo install", validateTinyGo},
-		docsContract(shard),
-		docsUploadContract(shard),
+		docsContract(matrixShard),
+		docsUploadContract(matrixShard),
 	}
 	if err := validateExactStepRoster(job["steps"], label+".steps", contracts); err != nil {
 		return err
@@ -475,6 +480,32 @@ func validateBrowserShardJob(node *yaml.Node, name string, shard int) error {
 	}
 	if got := countContainingScalar(node, latestChromePath); got != 1 {
 		return fmt.Errorf("%s: latest browser path is referenced %d times, want 1", label, got)
+	}
+	return nil
+}
+
+// validateShardMatrix requires a matrix of the shards first to last and nothing
+// else, so that no shard is left out and one that fails does not stop the others.
+func validateShardMatrix(node *yaml.Node, label string, first, last int) error {
+	strategy, err := exactMapping(node, label, "fail-fast", "matrix")
+	if err != nil {
+		return err
+	}
+	if err := exactBool(strategy["fail-fast"], label+".fail-fast", false); err != nil {
+		return err
+	}
+	matrix, err := exactMapping(strategy["matrix"], label+".matrix", "shard")
+	if err != nil {
+		return err
+	}
+	shards := matrix["shard"]
+	if shards.Kind != yaml.SequenceNode || len(shards.Content) != last-first+1 {
+		return fmt.Errorf("%s.matrix.shard: want the shards %d to %d", label, first, last)
+	}
+	for i, shard := range shards.Content {
+		if err := exactInt(shard, fmt.Sprintf("%s.matrix.shard[%d]", label, i), strconv.Itoa(first+i)); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -569,8 +600,8 @@ func browserStepContracts() []stepContract {
 		{latestSetupName, "latest browser setup", validateLatestSetup},
 		{encoderName, "WebAssembly encoder browser validation", validateEncoder},
 		{tinyGoName, "browser TinyGo install", validateTinyGo},
-		docsContract(0),
-		docsUploadContract(0),
+		docsContract("0"),
+		docsUploadContract("0"),
 		{ouroborosName, "Ouroboros browser smoke", validateOuroboros},
 		{driverName, "perf driver browser tests", validateDriver},
 		{pinnedSetupName, "pinned perf browser setup", validatePinnedSetup},
@@ -712,7 +743,7 @@ func validateTinyGo(node *yaml.Node) error {
 	})
 }
 
-func validateDocs(node *yaml.Node, shard int) error {
+func validateDocs(node *yaml.Node, shard string) error {
 	const label = "browser docs E2E gate"
 	step, err := exactMapping(node, label, "name", "env", "run")
 	if err != nil {
@@ -720,7 +751,7 @@ func validateDocs(node *yaml.Node, shard int) error {
 	}
 	if err := exactStrings(step, label, map[string]string{
 		"name": docsName,
-		"run":  fmt.Sprintf("make test-e2e E2E_SHARD=%d", shard),
+		"run":  "make test-e2e E2E_SHARD=" + shard,
 	}); err != nil {
 		return err
 	}
@@ -732,7 +763,7 @@ func validateDocs(node *yaml.Node, shard int) error {
 	})
 }
 
-func validateDocsUpload(node *yaml.Node, shard int) error {
+func validateDocsUpload(node *yaml.Node, shard string) error {
 	const label = "browser behavior evidence upload"
 	step, err := exactMapping(node, label, "name", "if", "uses", "with")
 	if err != nil {
@@ -750,7 +781,7 @@ func validateDocsUpload(node *yaml.Node, shard int) error {
 		return err
 	}
 	if err := exactStrings(with, label+".with", map[string]string{
-		"name":              fmt.Sprintf("gosx-browser-proof-${{ github.run_id }}-${{ github.run_attempt }}-%d", shard),
+		"name":              "gosx-browser-proof-${{ github.run_id }}-${{ github.run_attempt }}-" + shard,
 		"path":              docsProofDir,
 		"if-no-files-found": "ignore",
 	}); err != nil {
@@ -1332,7 +1363,7 @@ for result in \
           js-tests|js-tests-b) [ "$JS_CLIENT" = false ] && continue ;;
           js-tests-scene3d|js-tests-scene3d-b|js-tests-scene3d-c|shader-validation) [ "$SCENE3D" = false ] && continue ;;
           go-nested-modules) [ "$NESTED_MODS" = false ] && continue ;;
-          go-desktop-fuzz|desktop-macos|go-race-tests|go-race-cli|go-cli-tests|go-cli-tests-b|go-cli-tests-c|go-runtime-without-bundles|wasm-tests|wire-gates|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof|browser-tests|browser-tests-b|browser-tests-c|browser-tests-d|browser-tests-e|water-webgpu-certification) continue ;;
+          go-desktop-fuzz|desktop-macos|go-race-tests|go-race-cli|go-cli-tests|go-cli-tests-b|go-cli-tests-c|go-runtime-without-bundles|wasm-tests|wasm-size-gates|wire-gates|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof|browser-tests|browser-tests-b|water-webgpu-certification) continue ;;
         esac
       fi
       if [ "${result%=*}" = water-webgpu-certification ]; then

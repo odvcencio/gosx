@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -114,17 +115,18 @@ func TestBrowserPartsRunTheirOwnTests(t *testing.T) {
 	const nightlyTest, pullTest = "TestScene3DWaterWakesModels", "TestScene3DViewsPixels"
 	for _, test := range []struct {
 		run               func([]string, string, io.Writer, io.Writer) error
+		shard             int
 		timeout, has, not string
 		message           string
 	}{
-		{runBrowserShard, "30m", pullTest, nightlyTest, "tests run only at night"},
-		{runNightlyBrowserShard, browserNightlyTimeout, nightlyTest, pullTest, "browser-nightly shard 0 runs"},
+		{runBrowserShard, browserLayout.shardOf(pullTest), "30m", pullTest, nightlyTest, "tests run only at night"},
+		{runNightlyBrowserShard, browserNightlyLayout.shardOf(nightlyTest), browserNightlyTimeout, nightlyTest, pullTest, "browser-nightly shard 0 runs"},
 	} {
 		if err := os.WriteFile(log, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		var output bytes.Buffer
-		if err := test.run([]string{"0"}, goTool, &output, &output); err != nil {
+		if err := test.run([]string{strconv.Itoa(test.shard)}, goTool, &output, &output); err != nil {
 			t.Fatal(err)
 		}
 		calls, err := os.ReadFile(log)

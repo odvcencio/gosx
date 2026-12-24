@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -108,7 +109,34 @@ func digest(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// builderModules are the modules this package links. A module that only the
+// calling program links cannot change the output, so it stays out of the cache
+// key, and programs share one compiled runtime. A test binary records no
+// modules, so test binaries share an entry of their own.
+var builderModules = []string{
+	"github.com/andybalholm/brotli",
+	"github.com/evanw/esbuild",
+	"github.com/foobaz/go-zopfli",
+	"github.com/odvcencio/gotreesitter",
+	"github.com/rivo/uniseg",
+	"github.com/tdewolff/minify/v2",
+	"github.com/tdewolff/parse/v2",
+	"golang.org/x/sys",
+	"m31labs.dev/elio",
+	"m31labs.dev/gosx",
+	"m31labs.dev/prism",
+	"m31labs.dev/selena",
+}
+
 func builderVersion() string {
+	var deps []*debug.Module
+	if info, ok := debug.ReadBuildInfo(); ok {
+		deps = info.Deps
+	}
+	return builderVersionWith(deps)
+}
+
+func builderVersionWith(deps []*debug.Module) string {
 	h := sha256.New()
 	files, _ := fs.ReadDir(builderSources, ".")
 	for _, file := range files {
@@ -122,12 +150,13 @@ func builderVersion() string {
 	// Capture the table derived from internal/scenechunks and linked versions
 	// and replacements of minifiers, parsers and compressors.
 	h.Write([]byte(chunksManifestJSON()))
-	if info, ok := debug.ReadBuildInfo(); ok {
-		for _, dep := range info.Deps {
-			fmt.Fprintf(h, "%s\x00%s\x00%s\x00", dep.Path, dep.Version, dep.Sum)
-			if dep.Replace != nil {
-				fmt.Fprintf(h, "%+v\x00", *dep.Replace)
-			}
+	for _, dep := range deps {
+		if !slices.Contains(builderModules, dep.Path) {
+			continue
+		}
+		fmt.Fprintf(h, "%s\x00%s\x00%s\x00", dep.Path, dep.Version, dep.Sum)
+		if dep.Replace != nil {
+			fmt.Fprintf(h, "%+v\x00", *dep.Replace)
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil))

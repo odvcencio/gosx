@@ -1,12 +1,13 @@
 package ciscope
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -51,6 +52,7 @@ type workflow struct {
 	Jobs map[string]struct {
 		Steps []struct {
 			Name string `yaml:"name"`
+			If   string `yaml:"if"`
 			Run  string `yaml:"run"`
 		} `yaml:"steps"`
 	} `yaml:"jobs"`
@@ -71,6 +73,17 @@ func (w workflow) runs(job string) []string {
 		out = append(out, s.Run)
 	}
 	return out
+}
+
+// runsExactly reports whether a step of job runs this command and nothing else,
+// under no condition that could skip it.
+func (w workflow) runsExactly(job, command string) bool {
+	for _, s := range w.Jobs[job].Steps {
+		if strings.TrimSpace(s.Run) == command && (s.If == "" || s.If == "${{ !cancelled() }}") {
+			return true
+		}
+	}
+	return false
 }
 
 func anyContains(runs []string, sub string) bool {
@@ -487,13 +500,22 @@ func TestWhitespaceCheckUsesMergeCommitForPR(t *testing.T) {
 func TestHeavyLanesRunOnPushAndKeepChromeShards(t *testing.T) {
 	raw := read(t, ".github/workflows/ci.yml")
 	w := loadWorkflow(t, "ci.yml")
-	for i, job := range []string{"browser-tests", "browser-tests-b", "browser-tests-c", "browser-tests-d", "browser-tests-e"} {
+	for job, shard := range map[string]string{"browser-tests": "0", "browser-tests-b": "${{ matrix.shard }}"} {
 		block := jobBlock(t, raw, job)
 		if !strings.Contains(block, "if: ${{ github.event_name != 'pull_request' }}") {
 			t.Errorf("%s must run on pushes and manual dispatches", job)
 		}
-		if !anyContains(w.runs(job), "make test-e2e E2E_SHARD="+strconv.Itoa(i)) || !strings.Contains(block, `GOSX_REQUIRE_CHROME: "1"`) {
-			t.Errorf("%s must require Chrome and run shard %d", job, i)
+		if !w.runsExactly(job, "make test-e2e E2E_SHARD="+shard) || !strings.Contains(block, `GOSX_REQUIRE_CHROME: "1"`) {
+			t.Errorf("%s must require Chrome and run shard %s", job, shard)
+		}
+	}
+	for run, job := range map[string]string{
+		"make test-water-prod":  "wasm-tests",
+		"make wasm-size-budget": "wasm-size-gates",
+		"make wasm-heap-gate":   "wasm-size-gates",
+	} {
+		if !w.runsExactly(job, run) {
+			t.Errorf("%s must run exactly %q, under no condition that could skip it", job, run)
 		}
 	}
 	test := jobBlock(t, raw, "test")
@@ -507,18 +529,96 @@ func TestHeavyLanesRunOnPushAndKeepChromeShards(t *testing.T) {
 		"go-cli-tests-c",
 		"go-runtime-without-bundles",
 		"wasm-tests",
+		"wasm-size-gates",
 		"wire-gates",
 		"scene3d-v1-browser-renderer-proof",
 		"scene3d-v1-adapter-proof",
 		"browser-tests",
 		"browser-tests-b",
-		"browser-tests-c",
-		"browser-tests-d",
-		"browser-tests-e",
 	} {
 		if !strings.Contains(test, "- "+job) {
 			t.Errorf("test aggregate needs must retain push-only job %s", job)
 		}
+	}
+}
+
+// bundleParts returns the parts that the bundle matrix starts, and what keeps
+// one of them from running.
+func bundleParts(text string) ([]string, string) {
+	const job, run = "go-runtime-without-bundles", "make test-without-bundles BUNDLE_PART=${{ matrix.part }}"
+	var steps workflow
+	var w struct {
+		Jobs map[string]struct {
+			Strategy struct {
+				Matrix struct {
+					Part    []string
+					Include yaml.Node
+					Exclude yaml.Node
+				}
+			}
+		}
+	}
+	if err := errors.Join(yaml.Unmarshal([]byte(text), &steps), yaml.Unmarshal([]byte(text), &w)); err != nil {
+		return nil, err.Error()
+	}
+	matrix := w.Jobs[job].Strategy.Matrix
+	if !matrix.Include.IsZero() || !matrix.Exclude.IsZero() {
+		return nil, job + " must list its parts without include or exclude"
+	}
+	if !steps.runsExactly(job, run) {
+		return nil, fmt.Sprintf("%s must run exactly %q, under no condition", job, run)
+	}
+	return matrix.Part, ""
+}
+
+// The jobs of the bundle matrix run every package of the undivided target once.
+func TestBundlePartsCoverEveryPackage(t *testing.T) {
+	if _, err := exec.LookPath("make"); err != nil {
+		t.Skip("make unavailable")
+	}
+	packages := func(args ...string) ([]string, error) {
+		cmd := exec.Command("make", append([]string{"-n", "--no-print-directory", "test-without-bundles"}, args...)...)
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(), "MAKEFLAGS=")
+		out, err := cmd.Output()
+		_, list, _ := strings.Cut(string(out), "test-without-bundles.go")
+		return strings.Fields(list), err
+	}
+	raw := read(t, ".github/workflows/ci.yml")
+	parts, problem := bundleParts(raw)
+	if problem != "" {
+		t.Fatal(problem)
+	}
+	const list, run = "        part: [cli, other]\n", "        run: make test-without-bundles BUNDLE_PART=${{ matrix.part }}\n"
+	for name, seed := range map[string][2]string{
+		"a part is left out":  {list, list + "        exclude: [{part: cli}]\n"},
+		"a part skips a step": {run, "        if: ${{ matrix.part != 'other' }}\n" + run},
+		"a failure passes":    {run, strings.TrimSuffix(run, "\n") + " || true\n"},
+	} {
+		broken := strings.Replace(raw, seed[0], seed[1], 1)
+		if _, problem := bundleParts(broken); broken == raw || problem == "" {
+			t.Errorf("%s: not reported", name)
+		}
+	}
+	var got []string
+	for _, part := range parts {
+		list, err := packages("BUNDLE_PART=" + part)
+		if err != nil || len(list) == 0 {
+			t.Fatalf("part %s runs %v: %v", part, list, err)
+		}
+		got = append(got, list...)
+	}
+	want, err := packages()
+	if err != nil || len(want) == 0 {
+		t.Fatalf("the undivided target runs %v: %v", want, err)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("the parts run %v, want %v", got, want)
+	}
+	if list, err := packages("BUNDLE_PART=typo"); err == nil {
+		t.Errorf("an unknown part runs %v", list)
 	}
 }
 

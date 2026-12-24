@@ -2,7 +2,11 @@ package runtimebundle
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime/debug"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -117,4 +121,37 @@ func TestRuntimeCacheReusesAndInvalidatesBuilds(t *testing.T) {
 		t.Fatal("invalid TypeScript accepted")
 	}
 	t.Log("cold miss, warm hit, source/version invalidation, corruption repair and failed-build isolation passed")
+}
+
+// Two programs that link the same builder must share one cache entry, and a
+// changed builder dependency must not reuse the old one.
+func TestBuilderVersionDependsOnBuilderModulesOnly(t *testing.T) {
+	esbuild := &debug.Module{Path: "github.com/evanw/esbuild", Version: "v1.0.0"}
+	base := builderVersionWith([]*debug.Module{esbuild})
+	if got := builderVersionWith([]*debug.Module{{Path: "example.com/unrelated", Version: "v1.0.0"}, esbuild}); got != base {
+		t.Error("a module that the builder does not link changed the cache key")
+	}
+	for name, dep := range map[string]*debug.Module{
+		"version":     {Path: esbuild.Path, Version: "v1.0.1"},
+		"checksum":    {Path: esbuild.Path, Version: esbuild.Version, Sum: "h1:other"},
+		"replacement": {Path: esbuild.Path, Version: esbuild.Version, Replace: &debug.Module{Path: "../esbuild"}},
+	} {
+		if builderVersionWith([]*debug.Module{dep}) == base {
+			t.Errorf("another esbuild %s kept the cache key", name)
+		}
+	}
+}
+
+func TestBuilderModulesListEveryLinkedModule(t *testing.T) {
+	cmd := exec.Command("go", "list", "-deps", "-f", "{{with .Module}}{{.Path}}{{end}}", ".")
+	cmd.Env = append(os.Environ(), "GOWORK=off")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked := strings.Fields(string(out))
+	slices.Sort(linked)
+	if linked = slices.Compact(linked); !slices.Equal(linked, builderModules) {
+		t.Fatalf("this package links %v, builderModules is %v", linked, builderModules)
+	}
 }

@@ -174,6 +174,8 @@ window.pageReady = true;
 
 func TestWASMWorkletRendersInOfflineAudioContext(t *testing.T) {
 	chrome := e2eChromePath(t)
+	// Compile the runtime here: it can take longer than the page may wait.
+	processor := runtimetest.ReadFile(t, "processor.js")
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -181,7 +183,7 @@ func TestWASMWorkletRendersInOfflineAudioContext(t *testing.T) {
 	})
 	mux.HandleFunc("/processor.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		_, _ = w.Write(runtimetest.ReadFile(t, "processor.js"))
+		_, _ = w.Write(processor)
 	})
 	server := httptest.NewServer(mux)
 	defer server.Close()

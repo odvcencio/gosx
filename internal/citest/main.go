@@ -140,7 +140,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: citest verify | unit <0|1|2> | cli <0|1|2> | cli-race <0|1|2> | browser <0|1|2> | browser-nightly <0|1> | list <unit|cli|race|full-race> | test <unit|race|full-race|ouroboros-race>")
+		return errors.New("usage: citest verify | unit <0|1|2> | race <0..3> | cli <0|1|2> | cli-race <0..4> | browser <0..7> | browser-nightly <0|1> | list <unit|cli|race|full-race> | test <unit|race|full-race|ouroboros-race>")
 	}
 
 	goBinary := os.Getenv("GOSX_CI_GO")
@@ -171,12 +171,17 @@ func run(args []string, stdout, stderr io.Writer) error {
 		if err := verifyUnitShards(plan, stdout); err != nil {
 			return err
 		}
+		if err := verifyRaceShards(plan, stdout); err != nil {
+			return err
+		}
 		if err := verifyCLIShardPins(stdout); err != nil {
 			return err
 		}
 		return verifyBrowserShards(stdout)
 	case "unit":
 		return runUnitShard(plan, args[1:], goBinary, stdout, stderr)
+	case "race":
+		return runRaceShard(plan, args[1:], goBinary, stdout, stderr)
 	case "list":
 		if len(args) != 2 {
 			return errors.New("usage: citest list <unit|cli|race|full-race>")
@@ -203,18 +208,14 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		var packages []string
 		if args[1] == "ouroboros-race" {
-			commandArgs = append(commandArgs,
-				"-timeout", ouroborosScopedRacePackageTimeout,
-				"-skip", raceSkipPattern(plan.ouroborosRace.skips),
-			)
-			packages = []string{plan.ouroborosRace.ImportPath}
+			commandArgs, packages = ouroborosRaceArgs(plan), []string{plan.ouroborosRace.ImportPath}
 		} else {
 			packages, err = selectPackages(plan, args[1])
 			if err != nil {
 				return err
 			}
+			commandArgs = append(commandArgs, packages...)
 		}
-		commandArgs = append(commandArgs, packages...)
 		fmt.Fprintf(stderr, "citest: running %s tests across %d packages\n", args[1], len(packages))
 		if err := runGoTest(goBinary, commandArgs, stdout, stderr); err != nil {
 			return fmt.Errorf("%s tests: %w", args[1], err)
@@ -714,16 +715,18 @@ var unitLayout = shardLayout{name: "unit", cutoffs: []int{24, 62}, pins: map[str
 	"perf/budget":      2,
 }}
 
-func splitUnitPackages(plan testPlan) ([][]string, error) {
-	relNames := make([]string, len(plan.unit))
-	for i, pkg := range plan.unit {
+// splitPlanPackages assigns every package to one shard of layout. The layout
+// names packages by their path below the module root, and the root itself ".".
+func splitPlanPackages(layout shardLayout, plan testPlan, packages []listedPackage) ([][]string, error) {
+	relNames := make([]string, len(packages))
+	for i, pkg := range packages {
 		if pkg.ImportPath == plan.modulePath {
 			relNames[i] = "."
 		} else {
 			relNames[i] = strings.TrimPrefix(pkg.ImportPath, plan.modulePath+"/")
 		}
 	}
-	relShards, err := unitLayout.splitPackages(relNames)
+	relShards, err := layout.splitPackages(relNames)
 	if err != nil {
 		return nil, err
 	}
@@ -731,14 +734,166 @@ func splitUnitPackages(plan testPlan) ([][]string, error) {
 	for i, relShard := range relShards {
 		shards[i] = make([]string, len(relShard))
 		for j, rel := range relShard {
-			if rel == "." {
-				shards[i][j] = plan.modulePath
-			} else {
-				shards[i][j] = plan.modulePath + "/" + rel
-			}
+			shards[i][j] = plan.importPath(rel)
 		}
 	}
 	return shards, nil
+}
+
+func (p testPlan) importPath(rel string) string {
+	if rel == "." {
+		return p.modulePath
+	}
+	return p.modulePath + "/" + rel
+}
+
+func splitUnitPackages(plan testPlan) ([][]string, error) {
+	return splitPlanPackages(unitLayout, plan, plan.unit)
+}
+
+// raceHeavy lists, for each race shard, its slowest packages in the order they
+// start. A long package that starts last would run alone while the other CPUs
+// wait. perf/ouroboros, which has its own flags, and raceAlone run after the
+// others. Seconds are from main run 51560866131. Measure again from the log of a
+// full run before moving a package.
+var raceHeavy = [][]string{
+	{ // shard 0
+		"perf/budget",                   // 1631s
+		"assetpipe/texture",             // 114s
+		"game/audio/speech/voicerender", // 107s
+		"scripts/apigate",               // 87s
+		"examples/gosx-docs",            // 74s
+		"buildmanifest",                 // 66s
+		"examples/dashboard",            // 58s
+		"physics",                       // 49s
+	},
+	{ // shard 1
+		"internal/runtimebundle",                // 1299s
+		"scripts/provefix",                      // 238s
+		"scripts/pkgmap",                        // 176s
+		"examples/gosx-docs/app/demos/eulerian", // 131s
+		"route",                                 // 111s
+		"netplay",                               // 103s
+		"scripts/staticgate",                    // 76s
+		"assetpipe",                             // 67s
+		"render/bundle",                         // 56s
+		"hub",                                   // 53s
+	},
+	{ // shard 2
+		"island",              // 481s
+		".",                   // 410s
+		"ir/golower",          // 337s
+		"scene",               // 246s
+		"scene/preview",       // 218s
+		"render/gpu/headless", // 118s
+		"perf/ouroboros",      // 110s
+		"scene/harness",       // 73s
+		"internal/uirecipe",   // 60s
+		"internal/claimcheck", // 39s
+		"imagepipe",           // 37s
+	},
+	{ // shard 3
+		"ir",                                   // 827s
+		"perf/wire",                            // 363s
+		"internal/webgpulimits",                // 258s
+		"examples/gosx-docs/internal/beachgen", // 224s
+		"internal/budgetci",                    // 126s
+		"assetpipe/texture/bc7",                // 113s
+		"dev",                                  // 90s
+		"telemetry",                            // 87s
+		"examples/gosx-docs/app/demos/beacon",  // 68s
+		"client/vm",                            // 60s
+		"scripts/depgate",                      // 41s
+		"hub/redis",                            // 138s next to other packages
+	},
+}
+
+// raceAlone packages run by themselves, after the others of their shard. A test
+// of hub/redis allows a change of 9 MiB 5s to pass, and under the race detector
+// that is too short while other packages keep the CPUs busy (run 51586554258).
+var raceAlone = []string{"hub/redis"}
+
+// raceLayout spreads the exhaustive race run (every package but cmd/gosx,
+// which has its own lanes) across CI runners.
+var raceLayout = shardLayout{name: "race", cutoffs: []int{25, 50, 75}, pins: pinsOf(raceHeavy)}
+
+func pinsOf(shards [][]string) map[string]int {
+	pins := make(map[string]int)
+	for shard, names := range shards {
+		for _, name := range names {
+			pins[name] = shard
+		}
+	}
+	return pins
+}
+
+// splitRacePackages covers the full-race packages and perf/ouroboros, whose
+// scoped run has its own flags.
+func splitRacePackages(plan testPlan) ([][]string, error) {
+	shards, err := splitPlanPackages(raceLayout, plan, append(slices.Clone(plan.fullRace), plan.ouroborosRace.listedPackage))
+	if err != nil {
+		return nil, err
+	}
+	for i, shard := range shards {
+		order := make(map[string]int, len(raceHeavy[i]))
+		for at, name := range raceHeavy[i] {
+			order[plan.importPath(name)] = at - len(raceHeavy[i])
+		}
+		slices.SortStableFunc(shard, func(a, b string) int { return order[a] - order[b] })
+	}
+	return shards, nil
+}
+
+// ouroborosRaceArgs are the go test arguments of the perf/ouroboros race run,
+// without the reviewed real-repository recomputations.
+func ouroborosRaceArgs(plan testPlan) []string {
+	return []string{
+		"-race", "-timeout", ouroborosScopedRacePackageTimeout,
+		"-skip", raceSkipPattern(plan.ouroborosRace.skips),
+		plan.ouroborosRace.ImportPath,
+	}
+}
+
+// raceShardArgs returns the go test arguments of each run of one race shard.
+// The shards together run what `test full-race` and `test ouroboros-race` run.
+func raceShardArgs(plan testPlan, index int) ([][]string, error) {
+	shards, err := splitRacePackages(plan)
+	if err != nil {
+		return nil, err
+	}
+	flags := []string{"-race", "-timeout", exhaustiveRacePackageTimeout}
+	together := slices.Clone(flags)
+	var after [][]string
+	for _, pkg := range shards[index] {
+		switch {
+		case pkg == plan.ouroborosRace.ImportPath:
+			after = append(after, ouroborosRaceArgs(plan))
+		case slices.ContainsFunc(raceAlone, func(name string) bool { return pkg == plan.importPath(name) }):
+			after = append(after, append(slices.Clone(flags), pkg))
+		default:
+			together = append(together, pkg)
+		}
+	}
+	return append([][]string{together}, after...), nil
+}
+
+func runRaceShard(plan testPlan, args []string, goBinary string, stdout, stderr io.Writer) error {
+	index, err := shardIndex(args, raceLayout)
+	if err != nil {
+		return err
+	}
+	runs, err := raceShardArgs(plan, index)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stderr, "citest: running race shard %d/%d in %d runs\n", index, raceLayout.count(), len(runs))
+	var failed []error
+	for _, run := range runs {
+		if err := runGoTest(goBinary, run, stdout, stderr); err != nil {
+			failed = append(failed, fmt.Errorf("race shard %d: %w", index, err))
+		}
+	}
+	return errors.Join(failed...)
 }
 
 func runUnitShard(plan testPlan, args []string, goBinary string, stdout, stderr io.Writer) error {
@@ -762,12 +917,25 @@ func verifyUnitShards(plan testPlan, w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	fmt.Fprintf(w, "citest: unit shards verified packages=%d shards=%s\n", len(plan.unit), shardSizes(shards))
+	return nil
+}
+
+func verifyRaceShards(plan testPlan, w io.Writer) error {
+	shards, err := splitRacePackages(plan)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "citest: race shards verified packages=%d shards=%s\n", len(plan.fullRace)+1, shardSizes(shards))
+	return nil
+}
+
+func shardSizes(shards [][]string) string {
 	sizes := make([]string, len(shards))
 	for i, shard := range shards {
 		sizes[i] = strconv.Itoa(len(shard))
 	}
-	fmt.Fprintf(w, "citest: unit shards verified packages=%d shards=%s\n", len(plan.unit), strings.Join(sizes, "/"))
-	return nil
+	return strings.Join(sizes, "/")
 }
 
 // cliLayout: lane 0 also runs the documentation example tests, the tutorial
@@ -778,9 +946,8 @@ func verifyUnitShards(plan testPlan, w io.Writer) error {
 // Seconds are the measured test durations from that run. Re-measure with the
 // -v output of a full run before moving a pin.
 //
-// Two more export builds hashed to lane 2 together with the prerender test.
-// In main run 48915432408 they cost 484s and 477s under -race, exhausting
-// the 40-minute alarm. Lanes 0 and 1 each take one of those exports.
+// The first two pins keep two export builds of 21s and 28s out of lane 2, which
+// has the most work.
 var cliLayout = shardLayout{name: "CLI", cutoffs: []int{28, 64}, pins: map[string]int{
 	"TestRunExportWritesOutFolderWithoutPrecompressedCopiesAndSingleFile": 0,
 	"TestRunExportWritesStaticBundleForStarterApp":                        1,
@@ -795,77 +962,136 @@ var cliLayout = shardLayout{name: "CLI", cutoffs: []int{28, 64}, pins: map[strin
 	"TestRunBuildProdHandlesRelativeProjectDir":              2, // 128s
 }}
 
+// raceCLILayout splits the same tests for the race detector, which slows them
+// unevenly: compression in the test process takes about ten times as long, while
+// the compilers that the tests start take the same time. Seconds are means of
+// ci runs 51535296440, 51540364784, 51549299392 and 51560866131, over the runs
+// that have the test.
+var raceCLILayout = shardLayout{name: "cli-race", cutoffs: []int{20, 40, 60, 80}, pins: map[string]int{
+	"TestExportStagesExternalFileCSS":                0, // 270s
+	"TestDevRuntimeManifestBindsEveryStagedAsset":    0, // 230s
+	"TestGoWASMBuildTagsApplyToDiscoveryAndWASMOnly": 0, // 81s
+
+	"TestRunExportWritesStaticBundleForStarterApp":              1, // 277s
+	"TestRuntimeCacheMatchesEveryCommittedOutput":               1, // 241s
+	"TestGoWASMOnlyBuildSkipsApplicationAndPreservesFullOutput": 1, // 42s
+
+	"TestBuildLeavesExcludedFoldersOutOfTheArtifact": 2, // 608s
+	"TestRunCheckAcceptsDocsAppPages":                2, // 35s
+
+	"TestRunBuildProdSkipsLoadAndActionsUnlessOptedIn": 3, // 495s
+	"TestGoWASMBuildTagsSelectSource":                  3, // 91s
+	"TestInitTemplatesTeachStrictSyntax":               3, // 37s
+
+	"TestRunExportWritesOutFolderWithoutPrecompressedCopiesAndSingleFile": 4, // 300s
+	"TestGoWASMBuildCompilesHashesCompressesAndReports":                   4, // 136s
+	"TestCompiledPagesCorpus":                                             4, // 97s
+	"TestGoWASMOnlyCustomOutputAndMissingConfig":                          4, // 46s
+}}
+
 // browserLayout: shard 0 also runs the Ouroboros media smoke, the perf driver
-// tests and the perf budget gate (about 530s), so it takes the smaller share.
+// tests and the perf budget gate (about 250s), so it takes the smaller share.
 //
-// Seconds are the longest of CI runs of 22 and 23 December 2026. The cutoffs and
-// pins bring each job to about 20 minutes of tests; the limit is 30. Tests of
+// Seconds are means of the runs that raceCLILayout names. The pins bring each
+// job to about 13 minutes of tests; the limit is 30. Tests of
 // startProductionDocsApp stay in one shard, because the first of them in a job
 // builds the production docs, which takes 4 to 5.5 minutes.
-var browserLayout = shardLayout{name: "browser", cutoffs: []int{11, 30, 73, 99}, pins: map[string]int{
-	"TestProductionBuildHydratesStrictIsland": 0, // 116s
-	"TestScene3DViewsPixels":                  0, // 87s
-	"TestScene3DOffscreenWorkerPixels":        0, // 60s
-	"TestScene3DObjectBatchPixels":            0, // 33s
-	"TestScene3DVisBufferShadowPixels":        0, // 18s
-	"TestScene3DSWRasterPixels":               0, // 14s
-	"TestDeferredIslandsHydrate":              0, // 241s
-	"TestScene3DInstanceSettings":             0, // 111s
+var browserLayout = shardLayout{name: "browser", cutoffs: []int{12, 25, 38, 50, 62, 75, 88}, pins: map[string]int{
+	"TestScene3DValueSettings":                            0, // 104s
+	"TestScene3DCommandTurnsOnAChunkFoundThroughTheIndex": 0, // 80s
+	"TestWaterRendererLifecycle":                          0, // 54s
+	"TestDOFGatherOnGPU":                                  0, // 43s
+	"TestManagedFormFeedbackAfterRedirect":                0, // 37s
+	"TestScene3DDisplayWedge":                             0, // 24s
+	"TestFirstCompleteFrameOnGPU":                         0, // 23s
+	"TestScene3DXRSkyPixels":                              0, // 20s
+	"TestScene3DRadianceCascadesLampPixels":               0, // 12s
 
-	"TestDocsGalleryInitializesPageOwnedDemoScripts":      1, // 340s with the docs build
-	"TestScene3DFoliagePixelsOnWebGPU":                    1, // 144s
-	"TestDocsRendererBenchControlsRemainVisible":          1, // 121s
-	"TestGameStressSmoke":                                 1, // 81s; moved out of shard 0, where it ran first on a cold machine and was too slow
-	"TestScene3DCommandTurnsOnAChunkFoundThroughTheIndex": 1, // 87s
-	"TestDocsSiteServes":                                  1, // 71s
-	"TestScene3DPostSettingsLive":                         1, // 24s on a development host
-	"TestDocsHomeSceneCanvasesStayBounded":                1, // 12s after it
-	"TestScene3DOutputSettings":                           1, // 55s on a development host
-	"TestScene3DOutputShadowCadence":                      1, // 23s on a development host
-	"TestScene3DBloomRadiusPixels":                        1, // 14s on a development host
-	"TestScene3DSharpenPixels":                            1, // 10s
-	"TestPlaygroundDirectLoadMetadataAndMobileHeader":     1, // 8s after it
-	"TestPlaygroundCounterHydratesAndUpdates":             1, // 3s after it
-	"TestMotionMaterialProgramShips":                      1, // 2s after it
+	"TestDocsGalleryInitializesPageOwnedDemoScripts":  1, // 294s
+	"TestScene3DViewsPixels":                          1, // 120s
+	"TestScene3DPipelineIDBCache":                     1, // 54s
+	"TestGameStressSmoke":                             1, // 53s; too slow when it runs first on a cold machine, so it follows the docs tests
+	"TestScene3DOutputSettings":                       1, // 52s
+	"TestOrreryReducedMotionDisablesToggleTruthfully": 1, // 38s
+	"TestColdDevRuntimeHydratesAndRejectsTampering":   1, // 34s
+	"TestScene3DStreamSettingsLive":                   1, // 23s
+	"TestScene3DXRStereoPixels":                       1, // 20s
+	"TestScene3DMirrorGlassPixels":                    1, // 15s
+	"TestDocsHomeSceneCanvasesStayBounded":            1, // 6s
+	"TestPlaygroundCounterHydratesAndUpdates":         1, // 3s
+	"TestMotionMaterialProgramShips":                  1, // 2s
+	"TestPlaygroundDirectLoadMetadataAndMobileHeader": 1, // 2s
 
-	"TestPrefixedProductionBuild":                          2, // 151s
-	"TestProductionBuildRunsMixedTinyGoAndStandardGoWASM":  2, // 138s
-	"TestProductionBuildLoadsNavigationAndRuntimeOnDemand": 2, // 115s
-	"TestDocsRoomsDemoPlaysAFullRoundWithABot":             2, // 90s
-	"TestScene3DInstancedShadowFacePixels":                 2, // 74s
-	"TestScene3DGPUDrivenPixels":                           2, // 49s
-	"TestScene3DXRStereoPixels":                            2, // 20s
+	"TestProductionBuildHydratesStrictIsland":               2, // 154s
+	"TestScene3DSelenaSettings":                             2, // 153s
+	"TestScene3DFoliagePixelsOnWebGPU":                      2, // 142s
+	"TestScene3DInstancedShadowFacePixels":                  2, // 82s
+	"TestDocsMobileNavigationWorksWithoutDisclosureRuntime": 2, // 74s
+	"TestScene3DSWRasterWatertight":                         2, // 44s
+	"TestDocsAccessibilityInvariants":                       2, // 42s
+	"TestScene3DClusteredLightPixels":                       2, // 28s
+	"TestScene3DMotionModelsAndIR":                          2, // 25s
+	"TestShippedWebGLShaderVariantsLinkAndDraw":             2, // 23s
 
-	"TestProductionBuildHydratesIslandsAcrossFiles": 3, // 136s
-	"TestScene3DLazyPixels":                         3, // 105s
-	"TestScene3DLightSettings":                      3, // 108s
-	"TestScene3DValueSettings":                      3, // 113s on a development host
-	"TestScene3DLazyFeaturesOnWebGPU":               3, // 77s
-	"TestScene3DShadowsMatchAfterLiveUpdate":        3, // 74s
-	"TestScene3DWaterWakesRoundedPool":              3, // 35s
-	"TestScene3DStudioProbePixels":                  3, // 17s
-	"TestScene3DPostEffectsKeepBrightness":          3, // 30s on a development host
-	"TestScene3DOutputCanvasAlpha":                  3, // 12s on a development host
-	"TestScene3DOutputReactiveMask":                 3, // 5s on a development host
-	"TestScene3DOpticsAgXPixels":                    3, // 14s
-	"TestScene3DSelenaParticlesOnlyPixels":          3, // 5s
-	"TestScene3DGPUDrivenControllerOnDevice":        3, // 2s
+	"TestDeferredIslandsHydrate":                             3, // 223s
+	"TestProductionBuildLoadsNavigationAndRuntimeOnDemand":   3, // 142s
+	"TestScene3DInstanceSettings":                            3, // 84s
+	"TestScene3DGPUDrivenPixels":                             3, // 77s
+	"TestScene3DPostSettings":                                3, // 75s
+	"TestScene3DSplatSettings":                               3, // 48s
+	"TestDocsSiteServes":                                     3, // 42s
+	"TestDeclarativeTransferAutoScrollTouchWithSmoothScroll": 3, // 27s
+	"TestLit2DUnlitPresentWithClasses":                       3, // 27s
 
-	// The hash sends shard 4 about one other test in a hundred.
-	"TestScene3DShadowSettings":                 4, // 318s
-	"TestScene3DEffectSettings":                 4, // 111s
-	"TestScene3DPostSettings":                   4, // 115s on a development host
-	"TestScene3DWarmupCounts":                   4, // 170s on a development host
-	"TestScene3DPipelineIDBCache":               4, // 48s on a development host
-	"TestScene3DTracedSettings":                 4, // 140s on a development host
-	"TestScene3DRadianceCascadesLampPixels":     4, // 14s
-	"TestScene3DXRSkyPixels":                    4, // 21s
-	"TestScene3DMirrorGlassPixels":              4, // 16s
-	"TestScene3DVisBufferMeshPixels":            4, // 14s
-	"TestScene3DSelenaPostChainHighlightPixels": 4, // 15s
-	"TestScene3DWarmupDecalPools":               4, // 10s on a development host
-	"TestScene3DPipelineWarmup":                 4, // 10s on a development host
-	"TestScene3DWarmupDecalColours":             4, // 10s on a development host
+	"TestScene3DTracedSettings":                 4, // 282s
+	"TestScene3DLazyFeaturesOnWebGPU":           4, // 117s
+	"TestScene3DEffectSettings":                 4, // 102s
+	"TestScene3DSplatLiveSettings":              4, // 64s
+	"TestOrreryDeclarativeAnimationPauseResume": 4, // 53s
+	"TestMotionMaterialProgramDev":              4, // 40s
+	"TestScene3DPostEffectsKeepBrightness":      4, // 36s
+	"TestScene3DWaterWakesRoundedPool":          4, // 25s
+	"TestScene3DPostSettingsLive":               4, // 23s
+	"TestScene3DOpticsAgXPixels":                4, // 13s
+	"TestScene3DSWRasterPixels":                 4, // 13s
+
+	"TestScene3DShadowSettings":                      5, // 176s
+	"TestPrefixedProductionBuild":                    5, // 138s
+	"TestScene3DNightSkyDrawsStarsMoonAndMoonlitSea": 5, // 83s
+	"TestScene3DShadowsMatchAfterLiveUpdate":         5, // 64s
+	"TestScene3DMotionCommands":                      5, // 54s
+	"TestMotionSpinAnimates":                         5, // 41s
+	"TestScene3DObjectBatchPixels":                   5, // 32s
+	"TestAnimationGraphCharacterOnTheGPU":            5, // 30s
+	"TestScene3DOutputShadowCadence":                 5, // 25s
+	"TestScene3DStudioProbePixels":                   5, // 21s
+	"TestStandardMaterialShadowOnGPU":                5, // 20s
+	"TestScene3DSelenaParticlesOnlyPixels":           5, // 4s
+
+	"TestProductionBuildHydratesIslandsAcrossFiles": 6, // 199s
+	"TestScene3DLightSettings":                      6, // 114s
+	"TestScene3DLazyPixels":                         6, // 100s
+	"TestScene3DStreamSettings":                     6, // 64s
+	"TestScene3DOceanFileLoadsWithTheOcean":         6, // 47s
+	"TestWaterUnsupportedHonesty":                   6, // 42s
+	"TestAnimationPairedLODMascotOnTheGPU":          6, // 30s
+	"TestGameKitBrowserAdapters":                    6, // 25s
+	"TestScene3DShadowAtlasRedrawsMovedTiles":       6, // 20s
+	"TestScene3DVisBufferShadowPixels":              6, // 19s
+	"TestScene3DVisBufferMeshPixels":                6, // 15s
+	"TestScene3DSharpenPixels":                      6, // 9s
+
+	"TestProductionBuildRunsMixedTinyGoAndStandardGoWASM": 7, // 209s
+	"TestDocsRoomsDemoPlaysAFullRoundWithABot":            7, // 109s
+	"TestDocsScenePosterDemoLayouts":                      7, // 96s
+	"TestDocsRendererBenchControlsRemainVisible":          7, // 64s
+	"TestScene3DOffscreenWorkerPixels":                    7, // 54s
+	"TestShaderWarmupRemovesFirstUseHitches":              7, // 53s
+	"TestWebGPUHonestyGate":                               7, // 40s
+	"TestScene3DSelenaPostChainGlowPixels":                7, // 31s
+	"TestScene3DMotionSettings":                           7, // 24s
+	"TestScene3DShadowMapSizeFollowsTheSceneCap":          7, // 22s
+	"TestScene3DSelenaPostChainHighlightPixels":           7, // 13s
 }}
 
 const (
@@ -926,18 +1152,15 @@ func runCLIShard(args []string, goBinary string, stdout, stderr io.Writer) error
 
 // cliRaceTimeout bounds each race shard. A shard that hangs fails after this
 // time with Go's goroutine dump, not after the 60-minute full-package alarm.
-// Measured under -race on one host: the eight slowest tests took 36 to 351s
-// each (about 1440s together); the other 500 took a few seconds each.
 const cliRaceTimeout = "40m"
 
-// runCLIRaceShard runs one name shard of the CLI tests under the race
-// detector, using the same shard layout as the ordinary CLI lanes.
+// runCLIRaceShard runs one name shard of the CLI tests under the race detector.
 func runCLIRaceShard(args []string, goBinary string, stdout, stderr io.Writer) error {
-	index, err := shardIndex(args, cliLayout)
+	index, err := shardIndex(args, raceCLILayout)
 	if err != nil {
 		return err
 	}
-	return runShard(cliLayout, cliLayout.split, index, goBinary, []string{"-race", "-v", "-timeout", cliRaceTimeout}, "./"+cliRelativePath, stdout, stderr)
+	return runShard(raceCLILayout, raceCLILayout.split, index, goBinary, []string{"-race", "-v", "-timeout", cliRaceTimeout}, "./"+cliRelativePath, stdout, stderr)
 }
 
 // runBrowserShard runs one share of the pull request part of the e2e browser
@@ -977,6 +1200,9 @@ func runBrowserPart(layout shardLayout, index int, timeout, goBinary string, std
 
 // Docs readiness includes dev asset staging. Warm both native programs and
 // the standard-Go browser runtime before the unchanged 45s readiness checks.
+// The JavaScript runtime comes last. Compiling it takes 20s or more, and the
+// first test that serves it may allow only 12s. Test binaries and the gosx
+// command cache it apart, so each gets its own warm-up.
 func warmBrowserBuildCache(goBinary string, stderr io.Writer) error {
 	for _, pkg := range []string{"./cmd/gosx", "./examples/gosx-docs", "./client/wasm"} {
 		warm := exec.Command(goBinary, "build", "-o", os.DevNull, pkg)
@@ -996,6 +1222,14 @@ func warmBrowserBuildCache(goBinary string, stderr io.Writer) error {
 		fmt.Fprintf(stderr, "citest: warming build cache: go build %s\n", pkg)
 		if err := warm.Run(); err != nil {
 			return fmt.Errorf("warm build cache %s: %w", pkg, err)
+		}
+	}
+	for _, args := range [][]string{{"run", "./runtimetest/cmd/root"}, {"test", "-count=1", "./runtimetest"}} {
+		warm := exec.Command(goBinary, args...)
+		warm.Stdout, warm.Stderr = stderr, stderr
+		fmt.Fprintf(stderr, "citest: compiling the JavaScript runtime: go %s\n", strings.Join(args, " "))
+		if err := warm.Run(); err != nil {
+			return fmt.Errorf("compile the JavaScript runtime: %w", err)
 		}
 	}
 	return nil
@@ -1038,10 +1272,12 @@ func verifyCLIShardPins(w io.Writer) error {
 	for _, name := range names {
 		current[name] = true
 	}
-	if err := cliLayout.validatePins(current); err != nil {
-		return err
+	for _, layout := range []shardLayout{cliLayout, raceCLILayout} {
+		if err := layout.validatePins(current); err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "citest: %s shard pins verified pins=%d\n", layout.name, len(layout.pins))
 	}
-	fmt.Fprintf(w, "citest: CLI shard pins verified pins=%d\n", len(cliLayout.pins))
 	return nil
 }
 

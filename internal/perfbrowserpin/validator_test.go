@@ -930,12 +930,12 @@ func TestAggregateAcceptsMainOnlyJobSkipOnPullRequest(t *testing.T) {
 		"go-cli-tests-c",
 		"go-runtime-without-bundles",
 		"wasm-tests",
+		"wasm-size-gates",
 		"wire-gates",
 		"scene3d-v1-browser-renderer-proof",
 		"scene3d-v1-adapter-proof",
 		"browser-tests",
 		"browser-tests-b",
-		"browser-tests-c",
 	} {
 		t.Run(job, func(t *testing.T) {
 			if output, err := runAggregateWithEnv(t, needs, false, job, "skipped", []string{"EVENT_NAME=pull_request"}); err != nil {
@@ -1289,9 +1289,9 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 			want:   "browser-tests-b job: missing field \"if\"",
 		},
 		{
-			name:   "browser-tests-c weakens push-only condition",
-			mutate: replaceJobOnce("browser-tests-c", pushOnlyIf, "${{ github.event_name == 'workflow_dispatch' }}"),
-			want:   "browser-tests-c job.if",
+			name:   "browser-tests-b weakens push-only condition",
+			mutate: replaceJobOnce("browser-tests-b", pushOnlyIf, "${{ github.event_name == 'workflow_dispatch' }}"),
+			want:   "browser-tests-b job.if",
 		},
 		{
 			name:   "browser-tests-b timeout raised",
@@ -1299,18 +1299,18 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 			want:   "browser-tests-b job.timeout-minutes",
 		},
 		{
-			name:   "browser-tests-c timeout shortened",
-			mutate: replaceJobOnce("browser-tests-c", "timeout-minutes: 45", "timeout-minutes: 4"),
-			want:   "browser-tests-c job.timeout-minutes",
+			name:   "browser-tests-b timeout shortened",
+			mutate: replaceJobOnce("browser-tests-b", "timeout-minutes: 45", "timeout-minutes: 4"),
+			want:   "browser-tests-b job.timeout-minutes",
 		},
 		{
-			name:   "browser-tests-b repeats shard 0",
-			mutate: replaceJobOnce("browser-tests-b", "E2E_SHARD=1", "E2E_SHARD=0"),
+			name:   "browser-tests-b runs one shard in every slot",
+			mutate: replaceJobOnce("browser-tests-b", "E2E_SHARD=${{ matrix.shard }}", "E2E_SHARD=1"),
 			want:   "browser docs E2E gate.run",
 		},
 		{
-			name:   "browser-tests-c runs the whole suite",
-			mutate: replaceJobOnce("browser-tests-c", "make test-e2e E2E_SHARD=2", "make test-e2e"),
+			name:   "browser-tests-b runs the whole suite",
+			mutate: replaceJobOnce("browser-tests-b", "make test-e2e E2E_SHARD=${{ matrix.shard }}", "make test-e2e"),
 			want:   "browser docs E2E gate.run",
 		},
 		{
@@ -1319,14 +1319,48 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 			want:   "browser docs E2E gate.run",
 		},
 		{
+			name:   "browser-tests-b matrix loses its last shard",
+			mutate: replaceJobOnce("browser-tests-b", "shard: [1, 2, 3, 4, 5, 6, 7]", "shard: [1, 2, 3, 4, 5, 6]"),
+			want:   "browser-tests-b job.strategy.matrix.shard: want the shards 1 to 7",
+		},
+		{
+			name:   "browser-tests-b matrix names an unknown shard",
+			mutate: replaceJobOnce("browser-tests-b", "shard: [1, 2, 3, 4, 5, 6, 7]", "shard: [1, 2, 3, 4, 5, 6, 8]"),
+			want:   "browser-tests-b job.strategy.matrix.shard[6]",
+		},
+		{
+			name:   "browser-tests-b matrix excludes a shard",
+			mutate: replaceJobOnce("browser-tests-b", "        shard: [1, 2, 3, 4, 5, 6, 7]\n", "        shard: [1, 2, 3, 4, 5, 6, 7]\n        exclude:\n          - shard: 3\n"),
+			want:   "browser-tests-b job.strategy.matrix: unexpected field \"exclude\"",
+		},
+		{
+			name:   "browser-tests-b stops at the first failure",
+			mutate: replaceJobOnce("browser-tests-b", "fail-fast: false", "fail-fast: true"),
+			want:   "browser-tests-b job.strategy.fail-fast",
+		},
+		{
+			name: "browser-tests-b matrix removed",
+			mutate: func(t *testing.T, workflow string) string {
+				for _, edit := range [][2]string{
+					{"    strategy:\n      fail-fast: false\n      matrix:\n        shard: [1, 2, 3, 4, 5, 6, 7]\n", ""},
+					{"E2E_SHARD=${{ matrix.shard }}", "E2E_SHARD=1"},
+					{"-${{ matrix.shard }}", "-1"},
+				} {
+					workflow = replaceJobOnce("browser-tests-b", edit[0], edit[1])(t, workflow)
+				}
+				return workflow
+			},
+			want: "browser-tests-b job: missing field \"strategy\"",
+		},
+		{
 			name:   "browser-tests-b drops the TinyGo step",
 			mutate: replaceJobOnce("browser-tests-b", "      - name: Install TinyGo\n        env:\n          TINYGO_VERSION: 0.41.1\n        run: scripts/install-ci-tinygo.sh\n\n", ""),
 			want:   "browser-tests-b job.steps: got 5 steps",
 		},
 		{
-			name:   "browser-tests-c extra step",
-			mutate: replaceJobOnce("browser-tests-c", "        run: make test-e2e E2E_SHARD=2", "        run: make test-e2e E2E_SHARD=2\n\n      - name: Extra\n        run: echo extra"),
-			want:   "browser-tests-c job.steps: got 7 steps",
+			name:   "browser-tests-b extra step",
+			mutate: replaceJobOnce("browser-tests-b", "        run: make test-e2e E2E_SHARD=${{ matrix.shard }}", "        run: make test-e2e E2E_SHARD=${{ matrix.shard }}\n\n      - name: Extra\n        run: echo extra"),
+			want:   "browser-tests-b job.steps: got 7 steps",
 		},
 		{
 			name:   "browser-tests-b binds the browser path to the wrong output",
@@ -1334,39 +1368,14 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 			want:   "browser docs E2E gate.env.GOSX_E2E_CHROME",
 		},
 		{
-			name:   "browser-tests-c continue on error",
-			mutate: replaceJobOnce("browser-tests-c", "      - name: Browser docs E2E gate\n", "      - name: Browser docs E2E gate\n        continue-on-error: true\n"),
+			name:   "browser-tests-b continue on error",
+			mutate: replaceJobOnce("browser-tests-b", "      - name: Browser docs E2E gate\n", "      - name: Browser docs E2E gate\n        continue-on-error: true\n"),
 			want:   "browser docs E2E gate: unexpected field \"continue-on-error\"",
 		},
 		{
 			name:   "browser-tests-b job removed",
 			mutate: removeJobAndSlot("browser-tests-b", "BROWSER_TESTS_B_RESULT"),
 			want:   "browser-tests-b job is missing",
-		},
-		{
-			name:   "browser-tests-c job removed",
-			mutate: removeJobAndSlot("browser-tests-c", "BROWSER_TESTS_C_RESULT"),
-			want:   "browser-tests-c job is missing",
-		},
-		{
-			name:   "browser-tests-d repeats shard 2",
-			mutate: replaceJobOnce("browser-tests-d", "E2E_SHARD=3", "E2E_SHARD=2"),
-			want:   "browser docs E2E gate.run",
-		},
-		{
-			name:   "browser-tests-d job removed",
-			mutate: removeJobAndSlot("browser-tests-d", "BROWSER_TESTS_D_RESULT"),
-			want:   "browser-tests-d job is missing",
-		},
-		{
-			name:   "browser-tests-e repeats shard 3",
-			mutate: replaceJobOnce("browser-tests-e", "E2E_SHARD=4", "E2E_SHARD=3"),
-			want:   "browser docs E2E gate.run",
-		},
-		{
-			name:   "browser-tests-e job removed",
-			mutate: removeJobAndSlot("browser-tests-e", "BROWSER_TESTS_E_RESULT"),
-			want:   "browser-tests-e job is missing",
 		},
 		{
 			name:   "js-tests-b repeats the runtime group",
@@ -1529,21 +1538,6 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 			want:   "aggregate test job.needs",
 		},
 		{
-			name:   "aggregate drops browser-tests-c",
-			mutate: removeAggregateSlot("browser-tests-c", "BROWSER_TESTS_C_RESULT"),
-			want:   "aggregate test job.needs",
-		},
-		{
-			name:   "aggregate drops browser-tests-d",
-			mutate: removeAggregateSlot("browser-tests-d", "BROWSER_TESTS_D_RESULT"),
-			want:   "aggregate test job.needs",
-		},
-		{
-			name:   "aggregate drops browser-tests-e",
-			mutate: removeAggregateSlot("browser-tests-e", "BROWSER_TESTS_E_RESULT"),
-			want:   "aggregate test job.needs",
-		},
-		{
 			name:   "aggregate drops go-cli-tests-c",
 			mutate: removeAggregateSlot("go-cli-tests-c", "GO_CLI_TESTS_C_RESULT"),
 			want:   "aggregate test job.needs",
@@ -1556,23 +1550,23 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 		{
 			name: "aggregate needs reordered",
 			mutate: replace(
-				"      - browser-tests-b\n      - browser-tests-c\n",
-				"      - browser-tests-c\n      - browser-tests-b\n",
+				"      - browser-tests\n      - browser-tests-b\n",
+				"      - browser-tests-b\n      - browser-tests\n",
 			),
 			want: "aggregate test job.needs",
 		},
 		{
 			name: "aggregate env binds the wrong result",
 			mutate: replace(
-				"BROWSER_TESTS_C_RESULT: ${{ needs.browser-tests-c.result }}",
-				"BROWSER_TESTS_C_RESULT: ${{ needs.browser-tests-b.result }}",
+				"BROWSER_TESTS_B_RESULT: ${{ needs.browser-tests-b.result }}",
+				"BROWSER_TESTS_B_RESULT: ${{ needs.browser-tests.result }}",
 			),
-			want: "aggregate dependency assertion.env.BROWSER_TESTS_C_RESULT",
+			want: "aggregate dependency assertion.env.BROWSER_TESTS_B_RESULT",
 		},
 		{
-			name: "aggregate run skips browser-tests-c",
+			name: "aggregate run skips browser-tests-b",
 			mutate: replace(
-				"            \"browser-tests-c=$BROWSER_TESTS_C_RESULT\" \\\n",
+				"            \"browser-tests-b=$BROWSER_TESTS_B_RESULT\" \\\n",
 				"",
 			),
 			want: "aggregate dependency assertion.run",
@@ -1659,9 +1653,9 @@ func removeJobAndSlot(job, envName string) func(*testing.T, string) string {
 // upload as tightly as the existing test steps so evidence cannot redirect
 // execution, hide failures, or silently refer to a different shard.
 func TestBrowserEvidenceMutationsFailClosed(t *testing.T) {
-	for shard, job := range browserShardJobs {
+	for job, shard := range map[string]string{browserJobName: "0", browserShardJob: matrixShard} {
 		t.Run(job, func(t *testing.T) {
-			artifactName := fmt.Sprintf("gosx-browser-proof-${{ github.run_id }}-${{ github.run_attempt }}-%d", shard)
+			artifactName := "gosx-browser-proof-${{ github.run_id }}-${{ github.run_attempt }}-" + shard
 			tests := []struct{ name, old, replacement, want string }{
 				{"proof directory absent", "          GOSX_E2E_PROOF_DIR: ${{ runner.temp }}/gosx-e2e-proof\n", "", "browser docs E2E gate.env"},
 				{"proof directory redirected", "GOSX_E2E_PROOF_DIR: ${{ runner.temp }}/gosx-e2e-proof", "GOSX_E2E_PROOF_DIR: /other-proof", "browser docs E2E gate.env.GOSX_E2E_PROOF_DIR"},
