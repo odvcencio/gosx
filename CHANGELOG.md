@@ -152,6 +152,8 @@
   - On WebGL2, particles and points that have faded out no longer draw. Without a blend mode, a burst that had ended left a dot at its emitter.
   - Decals: angle fade and hard edges are right on WebGPU. A pool, decal or material name that is left out is logged.
   - Terrain: changes of its look apply to a live scene. Ribbons without an ID get one, and scatter species that are too dense are logged.
+- **Glass on WebGPU (`client/runtime/scene3d`):**
+  - A `StandardMaterial` with `Transmission` showed only the light around it, so clear glass in front of a red wall was white. It now shows the scene behind it, as on WebGL2.
 
 ## v0.69.2
 
