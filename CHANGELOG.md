@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- **Bright colors in CPU-rendered 3D pictures (`render/gpu/headless`):**
+  - Posters, `gosx scene` and picture tests cut every color at full brightness before tone mapping, which shifted the hue of bright objects and weakened bloom. Half-float targets now keep the bright values, as a GPU does. GPU rendering is unchanged.
 - **Mirrored animated models (`client/runtime/scene3d`):**
   - A model with a skeleton that a negative scale mirrors now looks like its mirror image. Before, a double-sided one was too dark, because it was lit from behind, and a one-sided one showed its inside. This applied to both renderers, and in WebGL2 also to a crowd under a mirrored group.
 - **`det.Log2` is accurate near 1 (`det`):**
