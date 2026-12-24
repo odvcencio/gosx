@@ -836,6 +836,7 @@ var browserLayout = shardLayout{name: "browser", cutoffs: []int{11, 30, 73}, pin
 	"TestProductionBuildRunsMixedTinyGoAndStandardGoWASM":  2, // 138s
 	"TestProductionBuildLoadsNavigationAndRuntimeOnDemand": 2, // 115s
 	"TestDocsRoomsDemoPlaysAFullRoundWithABot":             2, // 90s
+	"TestScene3DValueSettings":                             2, // 113s on a development host
 	"TestScene3DInstancedShadowFacePixels":                 2, // 74s
 	"TestScene3DGPUDrivenPixels":                           2, // 49s
 	"TestScene3DXRStereoPixels":                            2, // 20s

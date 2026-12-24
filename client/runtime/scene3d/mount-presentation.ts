@@ -169,8 +169,8 @@ function sceneSetupPresentation(mount: any, props: any, handle: any, schedule: a
     return () => { disposed = true; controller?.abort(); unsubscribe(); window.removeEventListener('popstate', pop); mount.removeEventListener('keydown', home, true); };
 }
 // Slow environmental changes share the pausable scene clock and renderer state.
-function sceneCreateDayCycle(config: any, state: any, hashes?: { light: any; environment: any }): any {
-    if (!config || !state.environment?.sky || state.environment.sky.mode !== 'physical')
+function sceneCreateDayCycle(config: any, state: any, hashes?: { light: any; environment: any; color?: any }): any {
+    if (!config || !state.environment)
         return null;
     const duration = Number.isFinite(config.durationSeconds) && config.durationSeconds >= 60 ? Math.min(86400, config.durationSeconds) : 1080;
     const peak = Math.min(89, Math.max(1, Number(config.peakElevation) || 55));
@@ -185,6 +185,17 @@ function sceneCreateDayCycle(config: any, state: any, hashes?: { light: any; env
     const mix = (a: number, b: number, t: number) => a + (b - a) * t;
     const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
     const color = (a: number[], b: number[], t: number) => '#' + a.map((n, i) => Math.round(mix(n, b[i], t)).toString(16).padStart(2, '0')).join('');
+    // The scene's own strengths and colours are kept and the day scales them. A
+    // value that differs from the last write was authored again since.
+    const held: Record<string, { own: any; wrote: any }> = {};
+    function follow(target: any, key: string, at: (own: any) => any): void {
+        const h = held[key] || (held[key] = { own: target[key], wrote: target[key] });
+        if (target[key] !== h.wrote)
+            h.own = target[key];
+        h.wrote = target[key] = at(h.own);
+    }
+    // An authored colour as 0..255, or the cycle's own noon colour.
+    const rgb = (value: any, noon: number[]): number[] => typeof value === 'string' && value && hashes?.color ? hashes.color(value, noon.map(n => n / 255).concat(1)).slice(0, 3).map((n: number) => n * 255) : noon;
     function advance(seconds: number): void {
         if (!Number.isFinite(seconds))
             return;
@@ -199,28 +210,31 @@ function sceneCreateDayCycle(config: any, state: any, hashes?: { light: any; env
         const daytime = smooth(-6, 4, elevation), midday = smooth(3, 35, elevation);
         const azimuth = ((Number(config.sunAzimuth) || 90) + (hour - 12) * 4) * Math.PI / 180, rad = elevation * Math.PI / 180;
         const sun = { x: Math.sin(azimuth) * Math.cos(rad), y: Math.sin(rad), z: -Math.cos(azimuth) * Math.cos(rad) };
-        const env = state.environment, sky = env.sky;
-        sky.sunDirection = sun;
-        sky.intensity = mix(.05, .65, daytime);
-        sky.turbidity = mix(3.2, 3.5, midday);
-        sky.rayleigh = mix(1.4, 1.2, midday);
-        env.envIntensity = mix(nightEnvironment, .85, daytime);
-        env.fogColor = color([9, 18, 36], [153, 179, 184], daytime * (.65 + .35 * midday));
+        const env = state.environment, sky = env.sky?.mode === 'physical' ? env.sky : null;
+        if (sky) {
+            sky.sunDirection = sun;
+            follow(sky, 'intensity', own => mix(.05, .65, daytime) * (own ?? 1));
+            // Unset turbidity and rayleigh are 0 here.
+            follow(sky, 'turbidity', own => mix(3.2, 3.5, midday) * (own > 0 ? own / 3.5 : 1));
+            follow(sky, 'rayleigh', own => mix(1.4, 1.2, midday) * (own > 0 ? own / 1.2 : 1));
+        }
+        follow(env, 'envIntensity', own => mix(nightEnvironment, .85 * (own ?? 1), daytime));
+        follow(env, 'fogColor', own => color([9, 18, 36], rgb(own, [153, 179, 184]), daytime * (.65 + .35 * midday)));
         const weather = .5 + .32 * Math.sin(seconds / 170 + phase) + .12 * Math.sin(seconds / 61 + phase * 1.7);
         const coverage = Math.max(.18, Math.min(.88, weather));
-        if (config.weather && sky.clouds) {
+        if (config.weather && sky?.clouds) {
             sky.clouds.coverage = coverage;
             sky.clouds.opacity = mix(.55, .84, coverage);
         }
         if (config.weather && env.haze)
             env.haze.density = mix(.00065, .0016, coverage);
-        if (env.volumetricFog?.enabled !== false && env.volumetricFog) {
+        const fog = env.volumetricFog;
+        if (fog && fog.enabled !== false) {
             const dc = (a: number, b: number) => mix(a / 255, b / 255, midday);
-            Object.assign(env.volumetricFog, {
-                sunDirection: [sun.x, sun.y, sun.z],
-                sunColor: [mix(.38, 1, daytime), mix(.48, dc(188, 244), daytime), mix(.75, dc(133, 230), daytime)],
-                sunIntensity: Math.max(.02, 2.5 * daytime * mix(.45, 1, midday)),
-            });
+            fog.sunDirection = [sun.x, sun.y, sun.z];
+            follow(fog, 'sunColor', own => [mix(.38, 1, daytime), mix(.48, dc(188, 244), daytime), mix(.75, dc(133, 230), daytime)]
+                .map((n, i) => n * (Array.isArray(own) ? own[i] / [1, 244 / 255, 230 / 255][i]! : 1)));
+            follow(fog, 'sunIntensity', own => Math.max(.02, 2.5 * daytime * mix(.45, 1, midday)) * ((own ?? 2.5) / 2.5));
         }
         const light = state.lights instanceof Map ? state.lights.get(config.sunLightId) : null;
         if (light) {
@@ -228,7 +242,11 @@ function sceneCreateDayCycle(config: any, state: any, hashes?: { light: any; env
             light.directionY = -sun.y;
             light.directionZ = -sun.z;
             light.intensity = intensity * daytime * mix(.71, 1, midday);
-            light.color = color([255, 188, 133], [255, 244, 230], midday);
+            // #f3fbff is the colour of a light that names none.
+            follow(light, 'color', own => {
+                const noon = rgb(own === '#f3fbff' ? '' : own, [255, 244, 230]);
+                return color([noon[0]!, noon[1]! * 188 / 244, noon[2]! * 133 / 230], noon, midday);
+            });
             if (typeof hashes?.light === 'function')
                 light._lightHash = hashes.light(light);
         }

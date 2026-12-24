@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"reflect"
 	"strconv"
 	"strings"
 )
@@ -742,7 +743,7 @@ func (pfx PostFX) sceneIR() []PostEffectIR {
 	}
 	out := make([]PostEffectIR, 0, len(pfx.Effects))
 	for _, e := range pfx.Effects {
-		switch ev := e.(type) {
+		switch ev := effectValue(e).(type) {
 		case Tonemap:
 			out = append(out, TonemapIR{
 				Mode:     tonemapModeString(ev.Mode),
@@ -868,11 +869,23 @@ func errCustomPostMaterial(name string) error {
 // validatePostFX rejects effects that would be dropped from the chain.
 func validatePostFX(effects []PostEffect) error {
 	for i, effect := range effects {
-		if cp, ok := effect.(CustomPost); ok && cp.Material == nil {
+		if cp, ok := effectValue(effect).(CustomPost); ok && cp.Material == nil {
 			return fmt.Errorf("scene: PostFX.Effects[%d]: %w", i, errCustomPostMaterial(cp.Name))
 		}
 	}
 	return nil
+}
+
+// effectValue follows a pointer to its effect: every effect has value
+// receivers, so &Bloom{} is a PostEffect too. A nil pointer is no effect.
+func effectValue(e PostEffect) PostEffect {
+	if v := reflect.ValueOf(e); v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return nil
+		}
+		e, _ = v.Elem().Interface().(PostEffect)
+	}
+	return e
 }
 
 // lowerCustomPost lowers a CustomPost scene value to a CustomPostIR. Returns

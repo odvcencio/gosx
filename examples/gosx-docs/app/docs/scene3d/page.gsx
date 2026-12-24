@@ -70,7 +70,7 @@ func Page() Node {
 			<h2>Interactive Experiences</h2>
 			<p>Author controls in GoSX islands with typed shared signals. Scene3D owns the camera, simulation, environmental clock, and input lifecycle. Selecting a view or changing the light preserves the mounted world.</p>
 			{CodeBlock("go", data.sample051)}
-			<p><span class="inline-code">DayCycle</span> advances a physical sky over 18 minutes by default. It pauses with the scene clock. Its seeded weather changes cloud coverage and haze; it does not simulate rain or rebuild the environment map. The cloud scattering source is Selena and compiles for both WebGPU and WebGL.</p>
+			<p><span class="inline-code">DayCycle</span> advances a physical sky over 18 minutes by default. It pauses with the scene clock. It keeps what the scene authored: sky turbidity, Rayleigh, fog colour, the sun light's colour and the volumetric fog's sun are the noon values, and sky and environment intensity multiply the day's curve. Without a physical sky it still moves the lights. Its seeded weather changes cloud coverage and haze; it does not simulate rain or rebuild the environment map. The cloud scattering source is Selena and compiles for both WebGPU and WebGL.</p>
 			<p>Set <span class="inline-code">NightLightID</span> to an existing directional light to illuminate the world after sunset. Scene3D moves it opposite the sun and fades its intensity at dawn; its color and shadows remain authored in Go. <span class="inline-code">NightEnvIntensity</span> sets the ambient floor so paths and controls remain readable.</p>
 			<p><span class="inline-code">Optics</span> publishes bearings and surveyed landmarks. <span class="inline-code">Presentation</span> accepts typed viewpoint and lighting requests. <span class="inline-code">Exploration</span> records discoveries, plays authored synth cues, and can retain a pocket surface when it is put away.</p>
 			<p>For a larger world, serve <span class="inline-code">scene.Experience.GoSXProps()</span> as same-origin JSON and set <span class="inline-code">ExperienceRef</span>. The descriptor loads before controls mount and is limited to 128 KiB. The experience runtime loads only when a scene requests these constructs.</p>
@@ -376,7 +376,7 @@ func Page() Node {
 				<span class="inline-code">scene.PerspectiveCamera</span>
 				sets the initial view.
 				<span class="inline-code">Props.OrthographicCamera</span>
-				replaces it for computer-aided design (CAD), editor, and flat views. Set
+				replaces it for computer-aided design (CAD), editor, and flat views. A camera without a position stands at Z 6. Set
 				<span class="inline-code">TransitionMS</span>
 				above zero on a camera you update later and the page eases to the new pose over that many milliseconds instead of cutting.
 				A newer camera replaces a move in progress, starting from the pose on screen, and the viewer's drag, wheel, key, pinch or pan ends it. Viewers who ask for reduced motion get a cut,
@@ -1117,6 +1117,7 @@ func Page() Node {
 				, and
 				<span class="inline-code">radial</span>
 				.
+				A <span class="inline-code">gravity</span> force without a <span class="inline-code">Direction</span> pulls down.
 			</p>
 			<p>
 				Replace the built-in kernel with

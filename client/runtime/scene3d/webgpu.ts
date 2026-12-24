@@ -149,14 +149,20 @@
   // Pipeline validation can pause a frame after compute commands have advanced
   // CPU-side simulation state. Submit those valid commands before retrying so
   // seed flags, consumed events and ping-pong indices still describe the GPU.
+  // A frame whose pipelines were all ready keeps no record of its open pass
+  // (frameAbort is null). The browser then refuses the frame, which is only
+  // this one's loss: the next frame has the pipeline.
   function wgpuSubmitPendingFrame(guard: any, error: any) {
     if (!error || !error.pipelineValidation || !guard.frameEncoder) return;
+    var device = guard.frameAbort ? null : guard.device;
+    device?.pushErrorScope?.("validation");
     try {
       if (guard.framePass) guard.framePass.end();
       if (guard.frameAbort) guard.frameAbort();
       if (guard.frameCleanup) guard.frameCleanup();
       guard.submit([guard.frameEncoder.finish()]);
     } catch (failure) { guard.fail("frame", String(failure && failure.message || failure)); }
+    finally { device?.popErrorScope?.().catch(function() {}); }
   }
 
   function wgpuFinishGPUDrivenEncoding(host: any, encoder: any) {
@@ -281,7 +287,7 @@
 
   function wgpuGuardDevice(raw: any, guard: any): any {
     var methods = Object.create(null);
-    guard.submit = raw.queue.submit.bind(raw.queue);
+    guard.submit = raw.queue.submit.bind(raw.queue); guard.device = raw;
     guard.supportsBundles = typeof raw.createRenderBundleEncoder === "function";
     return new Proxy(raw, {
       get: function(target, key) {
@@ -2870,7 +2876,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   // shadow-matrix arena slot, so no pass overwrites another's matrix.
   function renderLightShadowCascades(s: any, encoder: any, light: any, lightIndex: number, slot: number, rawLightMatrix: any, bounds: any, frame: any) { var uniformState = s.uniformState, drawState = s.drawState; drawState.terrainResources = s.terrainResources; drawState.terrainView = { camera: frame.camera, height: frame.height };
     var cascades = sceneWebGPUShadowCascadeCount(light, frame.camera);
-    var size = Math.max(256, Math.min(4096, sceneNumber(light.shadowSize, 1024)));
+    var size = Math.max(256, Math.min(4096, sceneNumber(light.shadowSize, 256)));
     // A directional light with static casters gets one more layer for them.
     var staticBounds = wgpuStaticShadowBounds(frame, light);
     // The authored memory cap covers every layer of the light, the static layer too.

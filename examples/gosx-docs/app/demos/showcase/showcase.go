@@ -407,7 +407,7 @@ func BuildArchipelagoProof() ArchipelagoProof {
 		scene.PointLight{
 			ID:        "beacon-inspector",
 			Color:     "#ffb347",
-			Intensity: 8.5,
+			Intensity: 6,
 			Range:     28,
 			Position:  scene.Vec3(float64(spireLocal[0]), 6.2, float64(spireLocal[2])),
 		},

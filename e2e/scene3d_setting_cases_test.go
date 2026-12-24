@@ -154,13 +154,13 @@ func (s *settingStudio) waitForFrame(t *testing.T) {
 				mounted ||= now;
 				if (!window.settingLoads && (stats?.completeFrames > 0 ? !stats.pendingResources : now - mounted > 3000)) return "";
 			}
-			if (now - start > 60000) return Array.from(mount.attributes, (a) => a.name + "=" + a.value.slice(0, 80)).join(" ");
+			if (now - start > 60000) return Array.from(mount.attributes, (a) => a.name + "=" + a.value.slice(0, a.name.endsWith("-failed") ? 2000 : 80)).join(" ");
 			await new Promise((r) => setTimeout(r, 20));
 		}
 	})()`, s.backend), &state)
 	if state != "" {
 		s.broken = true
-		t.Fatalf("the scene does not draw with %s: %s; page errors: %v", s.backend, state, s.browser.PageErrors())
+		t.Fatalf("the scene does not draw with %s: %s; page errors: %v", s.backend, state, fmt.Sprint(s.browser.PageErrors())+"\n"+s.consoleTail())
 	}
 }
 
@@ -253,12 +253,18 @@ func (s *settingStudio) compare(t *testing.T, c settingCase) {
 	s.keep(t, c.name+"-without", without)
 	s.keep(t, c.name+"-with", with)
 	if err != nil {
-		t.Error(err)
+		t.Errorf("%v\nthe last lines of the page's console:\n%s", err, s.consoleTail())
 	}
 	if errs := s.browser.PageErrors(); len(errs) > 0 {
 		s.broken = true
 		t.Fatalf("page errors: %v", errs)
 	}
+}
+
+// consoleTail is what the browser said last, which often names the cause.
+func (s *settingStudio) consoleTail() string {
+	said := s.browser.Console()
+	return said[max(0, len(said)-3000):]
 }
 
 func (s *settingStudio) keep(t *testing.T, name string, img image.Image) {

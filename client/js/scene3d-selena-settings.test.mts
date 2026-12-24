@@ -137,3 +137,40 @@ test("a hook uniform may carry a name the PBR module already uses", () => {
   assert.match(code, /gosxU_color\.g \+= gosxU_material \+ geo\.material \+ gosxU_color\.r;/);
   assert.match(code, /gosxU_material = gosxCustom\.gosxU_material;/);
 });
+
+test("a hand-written shader that has compiled asks for a frame, and for its pipeline before that frame", async () => {
+  let frames = 0;
+  const context = load("webgpu", ["sceneWebGPUHookVariant", "sceneWebGPUBuildHookVariant", "sceneWebGPUHasMaterialHooks",
+    "sceneWebGPUHookUniforms", "sceneWebGPUWhenCompiled"], { sceneWebGPUHookCode: () => ({ fragment: "f", vertex: "" }) });
+  const device = {
+    createPipelineLayout: () => ({}),
+    createShaderModule: () => ({ getCompilationInfo: async () => ({ messages: [] }) }),
+    __gosxPipelineGuard: { changed: () => { frames++; } },
+  };
+  const pipeState: any = { selenaSurfaces: { variants: new Map() } };
+  const material = { kind: "custom", customFragmentWGSL: "color.g = 1.0;" };
+  assert.equal(context.sceneWebGPUHookVariant(pipeState, {}, device, material), null, "the standard material draws until then");
+  assert.equal(frames, 0);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(frames, 1, "a still scene draws no other frame by itself");
+  assert.equal(pipeState.hooksReady, 1);
+  assert.equal(context.sceneWebGPUHookVariant(pipeState, {}, device, material).ready, true);
+});
+
+test("a frame that stops in the middle for a new pipeline keeps the scene on WebGPU", async () => {
+  const context = load("webgpu", ["wgpuSubmitPendingFrame"]);
+  for (const tracked of [false, true]) {
+    const scopes: string[][] = [], uncaptured: string[] = [];
+    let passOpen = true, submitted = 0;
+    // An untracked frame leaves its pass open, which the browser reports when the encoder finishes.
+    const finish = () => { if (passOpen) (scopes.at(-1) || uncaptured).push("locked while a pass is open"); return {}; };
+    context.wgpuSubmitPendingFrame({
+      frameEncoder: { finish }, framePass: tracked ? { end: () => { passOpen = false; } } : null, frameAbort: tracked ? () => {} : null,
+      device: { pushErrorScope: () => { scopes.push([]); }, popErrorScope: async () => scopes.pop()![0] },
+      submit: () => { submitted++; }, fail: (_: string, message: string) => { uncaptured.push(message); },
+    }, { pipelineValidation: true });
+    assert.deepEqual(uncaptured, [], tracked ? "tracked" : "untracked");
+    assert.equal(submitted, 1);
+    assert.equal(scopes.length, 0, "every scope is closed");
+  }
+});
