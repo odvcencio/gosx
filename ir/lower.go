@@ -4,7 +4,7 @@
 // -only tooling (its only callers are compile.go's gosx.Compile and
 // lsp/symbols.go — never client/wasm at runtime, which only ever hydrates
 // already-lowered IR/bytecode). It is excluded from TinyGo builds for the
-// same reason compile.go/grammar.go/grammargen_aliases.go/gsx_attr_scanner.go
+// same reason compile.go/grammar.go/grammargen_aliases.go/internal/gsxlang
 // are (see compile_stub_tinygo.go): its gotreesitter dependency is not
 // TinyGo-clean. Specifically, gotreesitter transitively pulls in
 // encoding/gob (via its embedded-grammar loader), and TinyGo's

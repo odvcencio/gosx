@@ -1,8 +1,9 @@
 //go:build !tinygo
 
-package gosx
+package gsxlang
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 )
@@ -40,16 +41,16 @@ func TestLoadGSXLanguageBlobCorruptRegeneratesWithOptIn(t *testing.T) {
 	}
 }
 
-// gosxGrammarCache.setBlob's already-initialized behavior — a second
+// languageCache.setBlob's already-initialized behavior — a second
 // SetGrammarBlob call after the language is already cached used to be a
 // silent no-op regardless of whether the second call's data actually
 // matched what was loaded. These tests exercise a private cache instance
-// (never the shared gosxLang singleton every other test in this package
+// (never the shared singleton every other test in this package
 // also relies on staying warm), so they can freely simulate both an
 // initialized and an uninitialized cache.
 
 func TestGosxGrammarCacheSetBlobIdempotentForIdenticalBytes(t *testing.T) {
-	c := &gosxGrammarCache{}
+	c := &languageCache{}
 	blobA := []byte("blob-a")
 
 	// Whether the load itself succeeds is irrelevant to this test; only
@@ -64,7 +65,7 @@ func TestGosxGrammarCacheSetBlobIdempotentForIdenticalBytes(t *testing.T) {
 }
 
 func TestGosxGrammarCacheSetBlobAfterInitWithDifferentBytesErrors(t *testing.T) {
-	c := &gosxGrammarCache{}
+	c := &languageCache{}
 	blobA := []byte("blob-a")
 	blobB := []byte("blob-b")
 
@@ -76,5 +77,20 @@ func TestGosxGrammarCacheSetBlobAfterInitWithDifferentBytesErrors(t *testing.T) 
 	}
 	if !strings.Contains(err.Error(), "already initialized") {
 		t.Fatalf("error should say the cache is already initialized, got: %v", err)
+	}
+}
+
+func TestGrammarRegistrationOwnsInput(t *testing.T) {
+	if len(embeddedBlob) == 0 {
+		t.Skip("no embedded grammar blob in this build")
+	}
+	var cache languageCache
+	input := bytes.Clone(embeddedBlob)
+	if err := cache.setBlob(input, embeddedBlob); err != nil {
+		t.Fatal(err)
+	}
+	clear(input)
+	if err := cache.setBlob(embeddedBlob, embeddedBlob); err != nil {
+		t.Fatalf("reusing the registration buffer changed the grammar: %v", err)
 	}
 }

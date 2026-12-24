@@ -10,7 +10,7 @@ import (
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
-	gosxlang "m31labs.dev/gosx"
+	"m31labs.dev/gosx/internal/gsxlang"
 )
 
 type parseResult struct {
@@ -92,7 +92,7 @@ func bestGoParse(source string) (*parseResult, error) {
 
 func bestGoSXParse(source string) (*parseResult, error) {
 	return bestParseAttempt(source, classifyGoSXNode, func(src string) (*gotreesitter.Tree, *gotreesitter.Language, error) {
-		return gosxlang.Parse([]byte(src))
+		return gsxlang.Parse([]byte(src))
 	}, []parseAttempt{
 		{source: source},
 		{

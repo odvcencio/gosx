@@ -3,7 +3,6 @@
 package gosx
 
 import (
-	"bytes"
 	"strings"
 	"testing"
 )
@@ -15,11 +14,11 @@ import (
 // mismatch is refused so Language() falls back to the embedded grammar.
 
 func TestSetGrammarBlobRejectsMismatchedOverride(t *testing.T) {
-	if len(embeddedGrammarBlob) == 0 {
+	if len(GrammarBlob()) == 0 {
 		t.Skip("no embedded grammar blob in this build")
 	}
 
-	stale := append([]byte(nil), embeddedGrammarBlob...)
+	stale := append([]byte(nil), GrammarBlob()...)
 	stale[len(stale)/2] ^= 0xFF
 
 	err := SetGrammarBlob(stale)
@@ -38,25 +37,10 @@ func TestSetGrammarBlobRejectsMismatchedOverride(t *testing.T) {
 }
 
 func TestSetGrammarBlobAcceptsMatchingOverride(t *testing.T) {
-	if len(embeddedGrammarBlob) == 0 {
+	if len(GrammarBlob()) == 0 {
 		t.Skip("no embedded grammar blob in this build")
 	}
-	if err := SetGrammarBlob(append([]byte(nil), embeddedGrammarBlob...)); err != nil {
+	if err := SetGrammarBlob(append([]byte(nil), GrammarBlob()...)); err != nil {
 		t.Fatalf("SetGrammarBlob rejected a byte-identical override: %v", err)
-	}
-}
-
-func TestGrammarRegistrationOwnsInput(t *testing.T) {
-	if len(embeddedGrammarBlob) == 0 {
-		t.Skip("no embedded grammar blob in this build")
-	}
-	var cache gosxGrammarCache
-	input := bytes.Clone(embeddedGrammarBlob)
-	if err := cache.setBlob(input, embeddedGrammarBlob); err != nil {
-		t.Fatal(err)
-	}
-	clear(input)
-	if err := cache.setBlob(embeddedGrammarBlob, embeddedGrammarBlob); err != nil {
-		t.Fatalf("reusing the registration buffer changed the grammar: %v", err)
 	}
 }

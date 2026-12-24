@@ -1,6 +1,6 @@
 //go:build !tinygo
 
-package gosx
+package gsxlang
 
 import gotreesitter "github.com/odvcencio/gotreesitter"
 

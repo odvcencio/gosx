@@ -63,6 +63,7 @@ var browserPackages = []string{
 var forbiddenInBrowser = map[string]string{
 	"m31labs.dev/gosx":                             "the root package links the .gsx compiler; build nodes with package markup, mount helpers live in game/serve",
 	"m31labs.dev/gosx/internal/gsxparse":           "the .gsx parser",
+	"m31labs.dev/gosx/internal/gsxlang":            "the .gsx grammar and its parse tables",
 	"github.com/odvcencio/gotreesitter":            "the tree-sitter runtime behind the .gsx and Selena parsers",
 	"github.com/odvcencio/gotreesitter/grammargen": "the grammar generator the .gsx parser links",
 	"m31labs.dev/selena/parse":                     "the Selena compiler; scene loads Selena artifacts without it",

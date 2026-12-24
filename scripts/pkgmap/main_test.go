@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -115,5 +116,19 @@ func TestLayerRulesHoldExceptForKnownEdges(t *testing.T) {
 		if !seen[e] {
 			t.Errorf("%s in layer_exceptions.txt no longer breaks the rules; delete the line", e)
 		}
+	}
+}
+
+// TestThroughInternalFollowsHiddenImports keeps an internal package from hiding
+// an import of a higher layer.
+func TestThroughInternalFollowsHiddenImports(t *testing.T) {
+	internal := map[string][]string{
+		"m/internal/a": {"m/internal/b", "m/server"},
+		"m/internal/b": {"m/internal/a", "m/hub", "fmt"},
+	}
+	got := throughInternal([]string{"m/hub", "m/internal/a", "m/det"}, internal)
+	want := []string{"m/hub", "fmt", "m/server", "m/det"}
+	if !slices.Equal(got, want) {
+		t.Errorf("throughInternal = %v, want %v", got, want)
 	}
 }

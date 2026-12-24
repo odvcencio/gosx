@@ -2,13 +2,32 @@ package field
 
 import (
 	"encoding/json"
+	"reflect"
 	"sync"
 
 	enc "m31labs.dev/gosx/crdt/encoding"
-	"m31labs.dev/gosx/hub"
 )
 
 const fieldEventPrefix = "field:"
+
+// Broadcaster sends frames to connected clients. *hub.Hub implements it.
+//
+// Topics are kept per Broadcaster value, so the value must be comparable; a
+// pointer is. A nil Broadcaster, also a nil *hub.Hub, reaches only the local
+// subscribers.
+type Broadcaster interface {
+	Broadcast(event string, data any)
+	BroadcastBinary(payload []byte) int
+}
+
+// normalize turns a nil pointer inside a Broadcaster into a plain nil, so that
+// both name the same topics and neither is called.
+func normalize(h Broadcaster) Broadcaster {
+	if v := reflect.ValueOf(h); v.Kind() == reflect.Pointer && v.IsNil() {
+		return nil
+	}
+	return h
+}
 
 // streamState holds, for each (hub, topic) pair, the most recent published
 // field (used as the delta base for the next publish) and the set of local
@@ -16,7 +35,7 @@ const fieldEventPrefix = "field:"
 // don't share state.
 type streamState struct {
 	mu     sync.Mutex
-	topics map[*hub.Hub]map[string]*topicState
+	topics map[Broadcaster]map[string]*topicState
 }
 
 type topicState struct {
@@ -29,14 +48,14 @@ type topicState struct {
 	resync      bool          // a subscriber joined since the last publish; next auto publish is a keyframe
 }
 
-var streams = &streamState{topics: make(map[*hub.Hub]map[string]*topicState)}
+var streams = &streamState{topics: make(map[Broadcaster]map[string]*topicState)}
 
 // get returns (and lazily creates) the topicState for the given hub and topic.
 //
 // IMPORTANT: callers must hold s.mu before calling get. This function reads
 // and mutates s.topics directly without acquiring the lock itself, so calling
 // it from an unlocked context is a data race.
-func (s *streamState) get(h *hub.Hub, topic string) *topicState {
+func (s *streamState) get(h Broadcaster, topic string) *topicState {
 	if s.topics[h] == nil {
 		s.topics[h] = make(map[string]*topicState)
 	}
@@ -56,7 +75,8 @@ func (s *streamState) get(h *hub.Hub, topic string) *topicState {
 //
 // If opts.DeltaAgainst is nil and a previous field exists for this topic,
 // PublishField automatically uses the previous field as the delta base.
-func PublishField(h *hub.Hub, topic string, f *Field, opts QuantizeOptions) error {
+func PublishField(h Broadcaster, topic string, f *Field, opts QuantizeOptions) error {
+	h = normalize(h)
 	state := topicStateFor(h, topic)
 	state.mu.Lock()
 	defer state.mu.Unlock()
@@ -96,7 +116,8 @@ const fieldBinaryPrefix byte = 0x00
 //
 // The stock GoSX browser runtime ignores binary hub frames, so a caller must
 // supply its own decoder before switching a page to this transport.
-func PublishFieldBinary(h *hub.Hub, topic string, f *Field, opts QuantizeOptions) (int, error) {
+func PublishFieldBinary(h Broadcaster, topic string, f *Field, opts QuantizeOptions) (int, error) {
+	h = normalize(h)
 	state := topicStateFor(h, topic)
 	state.mu.Lock()
 	defer state.mu.Unlock()
@@ -142,7 +163,8 @@ func DecodeFieldFrame(frame []byte) (string, *Quantized, error) {
 }
 
 // topicStateFor returns the topic state for (h, topic), creating it if needed.
-func topicStateFor(h *hub.Hub, topic string) *topicState {
+func topicStateFor(h Broadcaster, topic string) *topicState {
+	h = normalize(h)
 	streams.mu.Lock()
 	defer streams.mu.Unlock()
 	return streams.get(h, topic)
@@ -161,7 +183,7 @@ func cloneField(f *Field) *Field {
 // quantizeAndDispatch runs the shared part of both publish paths under the
 // topic lock: it picks the delta base, quantizes, records the new base, and
 // hands the decoded field to the local subscribers.
-func quantizeAndDispatch(h *hub.Hub, topic string, f *Field, opts QuantizeOptions) (*Quantized, error) {
+func quantizeAndDispatch(h Broadcaster, topic string, f *Field, opts QuantizeOptions) (*Quantized, error) {
 	state := topicStateFor(h, topic)
 	state.mu.Lock()
 	defer state.mu.Unlock()
@@ -242,7 +264,7 @@ func decodeForSubscriber(q *Quantized, base *Field) (*Field, error) {
 //
 // Use SubscribeFieldWithCancel for subscribers with a shorter lifetime
 // than the topic.
-func SubscribeField(h *hub.Hub, topic string) <-chan *Field {
+func SubscribeField(h Broadcaster, topic string) <-chan *Field {
 	ch := make(chan *Field, 4)
 	state := topicStateFor(h, topic)
 	state.mu.Lock()
@@ -261,10 +283,8 @@ func SubscribeField(h *hub.Hub, topic string) <-chan *Field {
 
 // UnsubscribeField stops delivery on a channel returned by SubscribeField.
 // The caller can still drain buffered updates. Repeated calls are safe.
-func UnsubscribeField(h *hub.Hub, topic string, ch <-chan *Field) {
-	streams.mu.Lock()
-	state := streams.topics[h][topic]
-	streams.mu.Unlock()
+func UnsubscribeField(h Broadcaster, topic string, ch <-chan *Field) {
+	state := existingTopic(normalize(h), topic)
 	if state == nil || ch == nil {
 		return
 	}
@@ -281,8 +301,16 @@ func UnsubscribeField(h *hub.Hub, topic string, ch <-chan *Field) {
 	}
 }
 
+// existingTopic returns the state of a topic, or nil. The deferred unlock keeps
+// the streams of other hubs working when h is not a valid map key.
+func existingTopic(h Broadcaster, topic string) *topicState {
+	streams.mu.Lock()
+	defer streams.mu.Unlock()
+	return streams.topics[h][topic]
+}
+
 // SubscribeFieldWithCancel returns a channel and a function that unsubscribes it.
-func SubscribeFieldWithCancel(h *hub.Hub, topic string) (<-chan *Field, func()) {
+func SubscribeFieldWithCancel(h Broadcaster, topic string) (<-chan *Field, func()) {
 	ch := SubscribeField(h, topic)
 	return ch, func() { UnsubscribeField(h, topic, ch) }
 }

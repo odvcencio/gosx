@@ -1,6 +1,6 @@
 //go:build !tinygo
 
-package gosx
+package gsxlang
 
 import (
 	"bytes"
@@ -113,7 +113,7 @@ func validateMarkup(root *gotreesitter.Node, source []byte, lang *gotreesitter.L
 		// An invalid expression can hide a present closing tag from recovery.
 		// Preserve the syntax diagnostic instead of calling that tag unclosed.
 		if strings.Contains(string(source[open.end:]), "</"+open.name+">") {
-			if err := DescribeParseError(root, source, lang); err != nil {
+			if err := DescribeError(root, source, lang); err != nil {
 				return err
 			}
 			return markupError(open.point, source, fmt.Sprintf("unexpected syntax inside <%s>; could not parse its closing tag", open.name), "check expressions and nested tags before </"+open.name+">")
@@ -123,8 +123,8 @@ func validateMarkup(root *gotreesitter.Node, source []byte, lang *gotreesitter.L
 	return nil
 }
 
-func markupError(point gotreesitter.Point, source []byte, message, hint string) *ParseError {
-	return &ParseError{Line: int(point.Row) + 1, Column: int(point.Column) + 1, Message: message, Snippet: sourceLine(source, point.Row), Hint: hint}
+func markupError(point gotreesitter.Point, source []byte, message, hint string) *SyntaxError {
+	return &SyntaxError{Line: int(point.Row) + 1, Column: int(point.Column) + 1, Message: message, Snippet: sourceLine(source, point.Row), Hint: hint}
 }
 
 // DescribeMissingComponents reports markup in a file where the component

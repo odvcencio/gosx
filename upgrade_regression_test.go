@@ -7,49 +7,13 @@ import (
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"m31labs.dev/gosx/internal/gsxlang"
 )
 
 // Regressions found by the gotreesitter v0.20.4 to v0.47.0 upgrade.
 //
 // Each test pins a behaviour that the upgrade changed. Read the comment on
 // each one before you relax it.
-
-// TestExternalTokenIndicesResolveByName pins the scanner's index resolution.
-//
-// gsxScanner once hard-coded the external token indices 0, 1, and 2. The base
-// Go grammar declared no externals then. Go later gained _automatic_semicolon,
-// which took index 0 and moved every jsx_* token up by one. The fixed indices
-// then read the wrong validSymbols slot and every parse failed.
-func TestExternalTokenIndicesResolveByName(t *testing.T) {
-	lang, err := Language()
-	if err != nil {
-		t.Fatalf("Language(): %v", err)
-	}
-	s := newGSXScanner(lang)
-
-	for _, tc := range []struct {
-		name string
-		idx  int
-	}{
-		{gsxExternalNameAttributeExpression, s.idxAttributeExpression},
-		{gsxExternalNameText, s.idxText},
-		{gsxExternalNameRawText, s.idxRawText},
-		{gsxExternalNameAutoSemicolon, s.idxAutoSemicolon},
-	} {
-		if tc.idx < 0 {
-			t.Errorf("external %q not found in the language", tc.name)
-			continue
-		}
-		if tc.idx >= len(lang.ExternalSymbols) {
-			t.Errorf("external %q index %d is out of range", tc.name, tc.idx)
-			continue
-		}
-		got := lang.SymbolNames[lang.ExternalSymbols[tc.idx]]
-		if got != tc.name {
-			t.Errorf("external index %d holds %q, want %q", tc.idx, got, tc.name)
-		}
-	}
-}
 
 // TestAutomaticSemicolonKeepsTrailingBrace pins Go's automatic semicolon
 // insertion.
@@ -143,33 +107,6 @@ func TestAttributeStringLiteralAcceptsEscapedQuotes(t *testing.T) {
 	}
 }
 
-// TestExternalLexStatesKeepGoAndGSXTokensDisjoint pins the gotreesitter v1
-// C-faithful lookahead invariant: no parser state may accept both Go's
-// _automatic_semicolon and GSX's jsx_text, and script/style raw-text tokens
-// must never overlap with each other or jsx_text.
-func TestExternalLexStatesKeepGoAndGSXTokensDisjoint(t *testing.T) {
-	lang, err := Language()
-	if err != nil {
-		t.Fatalf("Language(): %v", err)
-	}
-	s := newGSXScanner(lang)
-	if s.idxRawStyleText < 0 {
-		t.Fatal("style raw-text external token was not resolved")
-	}
-	for rowIdx, row := range lang.ExternalLexStates {
-		active := 0
-		for _, v := range row {
-			if v {
-				active++
-			}
-		}
-		if active > 1 {
-			t.Errorf("ExternalLexStates[%d] enables %d external tokens simultaneously (%v); want mutually disjoint external states",
-				rowIdx, active, row)
-		}
-	}
-}
-
 // TestRawTextElementsIgnoreForeignClosingTags verifies that `</style>` inside
 // `<script>` and `</script>` inside `<style>` do not prematurely close the
 // enclosing raw-text element.
@@ -234,7 +171,7 @@ func CoastChart(props struct{ DriftX, DriftZ, BellX, BellZ, StarX, StarZ float64
 	if root.HasError() {
 		t.Fatalf("unexpected parse error:\n%s", dumpCST(root, lang))
 	}
-	if err := validateCSTBounds(root, lang); err != nil {
+	if err := gsxlang.ValidateCSTBounds(root, lang); err != nil {
 		t.Fatalf("CST integrity check failed: %v", err)
 	}
 

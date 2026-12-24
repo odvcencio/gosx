@@ -1,12 +1,13 @@
 // Command gosx-grammar-blob regenerates the embedded GSX grammar blob.
 //
-// gosx.Language() loads gosx-grammar.blob in preference to generating the
-// language from GosxGrammar() at runtime, so any edit to grammar.go only
-// takes effect once the blob is rebuilt. Run this after changing the grammar:
+// gosx.Language() loads the embedded blob in preference to generating the
+// language from GosxGrammar() at runtime, so any edit to
+// internal/gsxlang/grammar.go only takes effect once the blob is rebuilt. Run
+// this from the module root after changing the grammar:
 //
 //	go run ./cmd/gosx-grammar-blob
 //
-// It writes gosx-grammar.blob at the module root.
+// It writes internal/gsxlang/gosx-grammar.blob, or the path given as argument.
 package main
 
 import (
@@ -18,7 +19,7 @@ import (
 )
 
 func main() {
-	out := "gosx-grammar.blob"
+	out := filepath.Join("internal", "gsxlang", "gosx-grammar.blob")
 	if len(os.Args) > 1 {
 		out = os.Args[1]
 	}

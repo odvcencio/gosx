@@ -5,8 +5,6 @@
 engine/surface -> .
 engine/surface -> ir
 engine/surface -> ir/golower
-field -> hub
-highlight -> .
 ir -> island/aot
 physics/hubrunner -> hub
 physics/hubrunner -> sim

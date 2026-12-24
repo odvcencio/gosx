@@ -6,7 +6,7 @@ Every importable package in `m31labs.dev/gosx`, grouped by layer. The [guides in
 
 ## Layers and import direction
 
-Layers run from the bottom up. A package may import its own layer and the layers listed before it in this table, subject to the extra rule in the second column. Browser-side and tool packages are special cases. A test (`scripts/pkgmap`) enforces the order and that no library imports a tool package, except for the known edges in `scripts/pkgmap/layer_exceptions.txt`; each is a place where the code does not yet follow the rule. The browser-side rule is enforced by `game/deps_test.go`.
+Layers run from the bottom up. A package may import its own layer and the layers listed before it in this table, subject to the extra rule in the second column. Browser-side and tool packages are special cases. A test (`scripts/pkgmap`) enforces the order for the native build, also through `internal` packages, and that no library imports a tool package, except for the known edges in `scripts/pkgmap/layer_exceptions.txt`; each is a place where the code does not yet follow the rule. The browser-side rule is enforced by `game/deps_test.go`.
 
 | Layer | Rule |
 |---|---|

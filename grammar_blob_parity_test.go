@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"m31labs.dev/gosx/internal/gsxlang"
 )
 
 // Blob and in-code grammar parity.
@@ -35,13 +36,13 @@ var (
 func blobLanguage(t testing.TB) *gotreesitter.Language {
 	t.Helper()
 	parityBlobLangOnce.Do(func() {
-		if len(embeddedGrammarBlob) == 0 {
+		if len(GrammarBlob()) == 0 {
 			parityBlobLangErr = fmt.Errorf("embedded grammar blob is empty")
 			return
 		}
-		parityBlobLang, parityBlobLangErr = LoadLanguageBlob(embeddedGrammarBlob)
+		parityBlobLang, parityBlobLangErr = LoadLanguageBlob(GrammarBlob())
 		if parityBlobLangErr == nil && parityBlobLang != nil {
-			parityBlobLang.ExternalScanner = newGSXScanner(parityBlobLang)
+			gsxlang.BindScanner(parityBlobLang)
 		}
 	})
 	if parityBlobLangErr != nil {
@@ -53,7 +54,7 @@ func blobLanguage(t testing.TB) *gotreesitter.Language {
 // codeLanguage returns the language generated from GosxGrammar().
 func codeLanguage(t testing.TB) *gotreesitter.Language {
 	t.Helper()
-	lang, err := generateGSXLanguage()
+	lang, err := gsxlang.Generate()
 	if err != nil {
 		t.Fatalf("generate language from GosxGrammar(): %v", err)
 	}
