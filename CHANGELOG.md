@@ -32,6 +32,10 @@
   - `VisBufferConfig.CastShadow` and `ReceiveShadow` give the mesh and its copies shadows. The GPU picks their detail for each shadow map as well.
 - **Preset materials that draw both sides (`scene`):**
   - `scene.MaterialStyle` has `DoubleSided`. Glass, ghost, glow, flat and matte meshes draw the front only, and `DoubleSided: scene.Bool(true)` brings the far side back.
+- **Experimental SIMD matrix math in the native renderer (`render/bundle`, `render/bundle/anim`):**
+  - Build with Go 1.28 and `-tags gosx_simd` to multiply animated instances and bone palettes with the processor's vector instructions, on amd64, arm64 and WebAssembly. The results are the same to the last bit as in the default build, which still uses plain Go. Older Go versions ignore the tag. A WebAssembly build with the tag loads only where the runtime supports SIMD.
+  - The default build got faster too. With 10,000 animated instances, the renderer's processor time per frame fell from 1.9 to 1.3 ms on a 2.1 GHz Xeon, and to 0.9 ms with the tag.
+  - On arm64, the matrix products of bone palettes no longer use fused multiply-adds, so the last bits of a palette can change.
 
 ### Fixed
 

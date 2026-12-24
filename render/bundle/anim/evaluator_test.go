@@ -1,6 +1,7 @@
 package anim
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
@@ -178,6 +179,29 @@ func TestSampleChannelSTEPAtInteriorKey(t *testing.T) {
 		got := sampleChannel(ch, 1, tc.at)
 		if got[0] != tc.want {
 			t.Errorf("STEP at %v = %v, want %v", tc.at, got[0], tc.want)
+		}
+	}
+}
+
+// BenchmarkEvaluateBonePalette64 samples a chain of 64 joints with a rotation
+// channel each, the size of a detailed character.
+func BenchmarkEvaluateBonePalette64(b *testing.B) {
+	var joints []Joint
+	clip := engine.RenderAnimation{Name: "walk", Duration: 1}
+	for i := range 64 {
+		id := fmt.Sprintf("joint%d", i)
+		joints = append(joints, Joint{ID: id, Parent: i - 1, Translation: [3]float32{0, 1, 0}})
+		clip.Channels = append(clip.Channels, engine.RenderAnimationChannel{
+			TargetID: id,
+			Property: "rotation",
+			Times:    []float64{0, 1},
+			Values:   []float64{0, 0, 0, 1, 0, 0, 0.7071067811865476, 0.7071067811865476},
+		})
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := EvaluateBonePalette(clip, 0.4, joints); err != nil {
+			b.Fatal(err)
 		}
 	}
 }

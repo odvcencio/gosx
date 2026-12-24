@@ -7,6 +7,7 @@ import (
 
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/motion"
+	"m31labs.dev/gosx/render/internal/matmul"
 )
 
 // Joint describes one skeleton joint in palette order.
@@ -255,17 +256,8 @@ func composeTRS(t [3]float32, q [4]float32, s [3]float32) [16]float32 {
 }
 
 func mulMat4(a, b [16]float32) [16]float32 {
-	var out [16]float32
-	for col := 0; col < 4; col++ {
-		for row := 0; row < 4; row++ {
-			out[col*4+row] =
-				a[0*4+row]*b[col*4+0] +
-					a[1*4+row]*b[col*4+1] +
-					a[2*4+row]*b[col*4+2] +
-					a[3*4+row]*b[col*4+3]
-		}
-	}
-	return out
+	matmul.Mat4(&a, &a, &b)
+	return a
 }
 
 func matrixOrIdentity(m [16]float32) [16]float32 {
