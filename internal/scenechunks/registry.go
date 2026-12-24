@@ -235,6 +235,7 @@ func specs() []Spec {
 				"../runtime/scene3d/virtual-texture.ts",
 				"../runtime/scene3d/gpu-scene-wgpu.ts",
 				"../runtime/scene3d/cluster-hierarchy-wgpu.mts",
+				"../runtime/scene3d/cluster-shadows-wgpu.mts",
 				"../runtime/scene3d/visbuffer-wgpu.ts",
 				"../runtime/scene3d/visbuffer-bridge.ts"),
 			chunk(VSM, "__gosx_scene3d_vsm_wgpu_api", "", "vsm.enabled", 2, 8, true,

@@ -94,7 +94,7 @@ interface VisBufferFrameInput {
   onReady?: () => void; // asks for another frame
   inlineTiming?: boolean;
   timestampWrites?: Record<string, unknown>;
-  swRaster?: any; hybridSW?: any;
+  swRaster?: any; hybridSW?: any; shadowMaps?: any[]; // ShadowMap of cluster-shadows-wgpu.mts, for the copies
 }
 
 const VB_MAX_LIGHTS = 256; // the forward renderer's limit, which reports "light-cap" above it
@@ -1994,6 +1994,7 @@ function visBufferRenderFrameInternal(
   visBufferEncodeRasterPhase({ st, encoder, bufs, rasterBG, byteOffset: baseOffset + strideDraws * 20, maxDraws, late: true, multiDrawIndirect: neg.multiDrawIndirect });
   if (sw) visBufferEncodeSWRaster(st, device, encoder, bufs, sw, counts.swListByteOffset, frame.onReady);
   visBufferResolveDepth(st, device, encoder, "nearest");
+  if (frame.shadowMaps?.length) st.gpuScene.castShadows(encoder, frame.shadowMaps, () => api.wgpuVisBufferRasterWGSL(true, true), frame.lodErrorPixels);
 
   const activeShadowView = hasVSM ? visBufferEncodeVSMPass(st, device, encoder, vsmBindings) : st.fallbackShadowView;
   visBufferPrepareLighting(st, device, encoder, bufs, frame, hasVSM);
@@ -2065,17 +2066,18 @@ function visBufferDestroySW(st: any): void {
 async function visBufferReadRasterCounts(st: any): Promise<Record<string, number> | null> {
   const device = visBufferResolveDevice(st), buffers = st.gpuScene?.buffers?.();
   if (st.disposed || !device || !buffers?.drawArgsAndVis) return null;
-  const walk = st.gpuScene.walkCounters?.();
+  const walk = st.gpuScene.walkCounters?.(), shadow = st.gpuScene.shadowTriangles?.();
   const staging = device.createBuffer({ label: st.labelPrefix + "raster-counts", size: 32, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
   const encoder = device.createCommandEncoder();
   encoder.copyBufferToBuffer(buffers.drawArgsAndVis, 48, staging, 0, 8);
   encoder.copyBufferToBuffer(buffers.drawArgsAndVis, st.gpuScene.counts().swListByteOffset, staging, 8, 4);
   if (walk) encoder.copyBufferToBuffer(walk, 32, staging, 16, 12);
+  if (shadow) encoder.copyBufferToBuffer(shadow.buffer, shadow.offset, staging, 28, 4);
   device.queue.submit([encoder.finish()]);
   await staging.mapAsync(GPUMapMode.READ);
   const words = new Uint32Array(staging.getMappedRange());
   const counts: Record<string, number> = { hardwareTriangles: words[0]!, softwareTriangles: words[1]!, softwareMeshlets: words[2]! };
-  if (walk) Object.assign(counts, { nodesTested: words[4]!, clustersTested: words[5]!, clustersDropped: words[6]! });
+  if (walk) Object.assign(counts, { nodesTested: words[4]!, clustersTested: words[5]!, clustersDropped: words[6]!, shadowTriangles: words[7]! });
   staging.destroy();
   return counts;
 }
@@ -2163,15 +2165,18 @@ interface VisDAGAsset {
   abort: AbortController;
   input?: any;
   placements?: ArrayLike<number>;
+  receives?: boolean;
   placed?: any;
   failure?: string;
 }
 
-function visBufferPlacedDAG(asset: VisDAGAsset, placements: ArrayLike<number> | undefined, api: any): any {
-  if (!placements) return asset.input;
-  if (asset.placements !== placements) {
+function visBufferPlacedDAG(asset: VisDAGAsset, options: any, api: any): any {
+  const placements = options.placements || undefined, receives = Boolean(options.receiveShadow);
+  if (!placements && !receives) return asset.input;
+  if (!asset.placed || asset.placements !== placements || asset.receives !== receives) {
     asset.placements = placements;
-    asset.placed = api.placeInstances(asset.input, placements);
+    asset.receives = receives;
+    asset.placed = api.placeInstances(asset.input, placements, receives);
   }
   return asset.placed;
 }
@@ -2186,6 +2191,7 @@ function visBufferReleaseDAG(owner?: object) {
     const asset = visDAGAssets.get(owner);
     if (asset) {
       visDAGAssets.delete(owner);
+      if ((owner as any).drawState) (owner as any).drawState.meshletBounds = null;
       visDAGPending.delete(asset);
       asset.abort.abort();
     }
@@ -2309,11 +2315,28 @@ function visBufferFrameParams(ctx: any, ownerKey: any) {
     samples: ctx.samples,
     onReady: ctx.onDAGReady,
     lights: ctx.lights || ctx.bundle?.lights,
-    lighting: ctx.lighting,
+    lighting: ctx.lighting, shadowMaps: ctx.options?.castShadow ? visBufferShadowMaps(ctx) : undefined,
     hybridSW: ctx.hybridSW || ctx.options?.hybridSW || false,
     tileClassify: Boolean(ctx.options?.tileClassify),
     swRaster: ctx.swRaster || ctx.options?.swRaster || false,
   };
+}
+
+// Every cascade of the renderer's shadow maps, drawn earlier this frame.
+function visBufferShadowMaps(ctx: any): any[] {
+  return (ctx.lighting?.shadowMaps || []).filter(Boolean).flatMap((slot: any) =>
+    slot.cascades.map((cascade: any, i: number) => ({ view: slot.layerViews[i], matrix: cascade.lightMatrix, size: slot.size })));
+}
+
+// The renderer fits its shadow maps around the casters before this file runs,
+// so new bounds need one more frame.
+function visBufferSetCasterBounds(ctx: any, api: any): void {
+  const state = ctx.owner?.drawState;
+  if (!state) return;
+  const bounds = ctx.options.castShadow && ctx.uploadInput.hierarchy && ctx.uploadInput.instances.length ? api.copyBounds(ctx.uploadInput) : null;
+  if ((state.meshletBounds || null) === bounds) return;
+  state.meshletBounds = bounds;
+  ctx.onDAGReady?.();
 }
 
 function visBufferRenderFrame(ctx: any): Record<string, unknown> {
@@ -2329,7 +2352,8 @@ function visBufferRenderFrame(ctx: any): Record<string, unknown> {
   if (dagURL && !ctx.uploadInput && device && neg.supported && gpuSceneApi?.fetchDAG) {
     const dag = visBufferOpenDAG(ctx, device, ownerKey, dagURL, gpuSceneApi);
     if (!dag.input) return visBufferFallbackResult(!dag.failure, "forward-fallback", dag.failure || "loading-dag", emptyFallback);
-    ctx = { ...ctx, uploadInput: visBufferPlacedDAG(dag, ctx.options.placements, gpuSceneApi) };
+    ctx = { ...ctx, uploadInput: visBufferPlacedDAG(dag, ctx.options, gpuSceneApi) };
+    visBufferSetCasterBounds(ctx, gpuSceneApi);
   }
   const extracted = gpuSceneApi && typeof gpuSceneApi.extractSceneForVisBuffer === "function"
     ? gpuSceneApi.extractSceneForVisBuffer(ctx)

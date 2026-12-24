@@ -19,6 +19,7 @@
 - **Meshes with millions of triangles (`assetpipe/meshlet`, `scene`, `client/runtime/scene3d`):**
   - `meshlet.WriteHierarchy` writes a mesh at every level of detail with a tree over its pieces. With `VisBuffer` on WebGPU, the GPU picks the detail for each part of the mesh, skips what is off screen or hidden, and draws no more triangles than the picture needs. See `docs/scene3d-streaming.md`.
   - `VisBufferConfig.Placements` draws thousands of copies of the mesh with two draw calls.
+  - `VisBufferConfig.CastShadow` and `ReceiveShadow` give the mesh and its copies shadows. The GPU picks their detail for each shadow map as well.
 
 ### Fixed
 

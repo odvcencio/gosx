@@ -108,8 +108,35 @@ func rockScene(t *testing.T, camera scene.PerspectiveCamera, vis *scene.VisBuffe
 
 var rockMaterial = scene.StandardMaterial{Color: "#c08050", Roughness: 0.8}
 
+// rockMeshes draws the copies as ordinary meshes that cast and receive shadows.
+func rockMeshes(rings int, placements scene.VisBufferPlacements) []scene.Node {
+	mesh := rock(rings)
+	geometry := scene.BufferGeometry{}
+	for _, v := range mesh.Positions {
+		geometry.Positions = append(geometry.Positions, float64(v))
+	}
+	for _, v := range mesh.Normals {
+		geometry.Normals = append(geometry.Normals, float64(v))
+	}
+	for _, v := range mesh.UVs {
+		geometry.UVs = append(geometry.UVs, float64(v))
+	}
+	for _, v := range mesh.Indices {
+		geometry.Indices = append(geometry.Indices, int(v))
+	}
+	var nodes []scene.Node
+	for i, p := range placements {
+		if p.Scale == 0 {
+			p.Scale = 1
+		}
+		nodes = append(nodes, scene.Mesh{ID: fmt.Sprintf("rock-%d", i), Geometry: geometry, Material: rockMaterial, CastShadow: true, ReceiveShadow: true,
+			Position: p.Position, Rotation: p.Rotation, Scale: scene.Vector3{X: p.Scale, Y: p.Scale, Z: p.Scale}})
+	}
+	return nodes
+}
+
 type hierarchyCounts struct {
-	HardwareTriangles, NodesTested, ClustersTested, ClustersDropped int
+	HardwareTriangles, NodesTested, ClustersTested, ClustersDropped, ShadowTriangles int
 }
 
 func readHierarchyCounts(t *testing.T, browser *browserPage) hierarchyCounts {
@@ -127,35 +154,13 @@ func readHierarchyCounts(t *testing.T, browser *browserPage) hierarchyCounts {
 func TestScene3DClusterHierarchyMatchesMeshes(t *testing.T) {
 	root := e2eRepoRoot(t)
 	const rings = 24
-	mesh := rock(rings)
-	geometry := scene.BufferGeometry{}
-	for _, v := range mesh.Positions {
-		geometry.Positions = append(geometry.Positions, float64(v))
-	}
-	for _, v := range mesh.Normals {
-		geometry.Normals = append(geometry.Normals, float64(v))
-	}
-	for _, v := range mesh.UVs {
-		geometry.UVs = append(geometry.UVs, float64(v))
-	}
-	for _, v := range mesh.Indices {
-		geometry.Indices = append(geometry.Indices, int(v))
-	}
 	placements := scene.VisBufferPlacements{
 		{Position: scene.Vector3{X: -2.6, Y: 0.3}, Rotation: scene.Euler{X: 0.4, Y: 1.1, Z: -0.7}},
 		{Position: scene.Vector3{X: 0.8, Y: 1.1, Z: -3}, Rotation: scene.Euler{Z: 1.4}, Scale: 1.5},
 		{Position: scene.Vector3{X: 2.2, Y: -0.9, Z: 1}, Rotation: scene.Euler{X: -1, Y: 0.3}, Scale: 0.7},
 	}
 	camera := scene.PerspectiveCamera{Position: scene.Vector3{Z: 9}, FOV: 45, Near: 0.1, Far: 100}
-	var nodes []scene.Node
-	for i, p := range placements {
-		if p.Scale == 0 {
-			p.Scale = 1
-		}
-		nodes = append(nodes, scene.Mesh{ID: fmt.Sprintf("rock-%d", i), Geometry: geometry, Material: rockMaterial,
-			Position: p.Position, Rotation: p.Rotation, Scale: scene.Vector3{X: p.Scale, Y: p.Scale, Z: p.Scale}})
-	}
-	want := shootWebGPUScene(t, root, "rock-meshes", rockScene(t, camera, nil, nodes...))
+	want := shootWebGPUScene(t, root, "rock-meshes", rockScene(t, camera, nil, rockMeshes(rings, placements)...))
 	if drawn := differingPixels(want, shootWebGPUScene(t, root, "rock-none", rockScene(t, camera, nil)), 14); drawn < 9000 {
 		t.Fatalf("the meshes cover %d pixels", drawn)
 	}
@@ -213,5 +218,72 @@ func TestScene3DClusterHierarchyManyCopies(t *testing.T) {
 	}
 	if many.ClustersTested > 100_000 {
 		t.Errorf("%d clusters tested for a scene of %d", many.ClustersTested, total/80)
+	}
+}
+
+// Copies must shade the ground and each other as ordinary meshes do.
+func TestScene3DClusterHierarchyCastsShadows(t *testing.T) {
+	root := e2eRepoRoot(t)
+	const rings = 24
+	assets := map[string][]byte{"/rock.gsd": rockAsset(t, rings, meshlet.WriteHierarchy)}
+	placements := scene.VisBufferPlacements{
+		{Position: scene.Vector3{X: -2.4, Y: 1.2}, Rotation: scene.Euler{X: 0.4, Y: 1.1, Z: -0.7}},
+		{Position: scene.Vector3{X: 1.2, Y: 2.6, Z: -1.5}, Rotation: scene.Euler{Z: 1.4}, Scale: 1.2},
+		{Position: scene.Vector3{X: 0.6, Y: 0.6, Z: 0.4}, Rotation: scene.Euler{X: -1, Y: 0.3}, Scale: 0.6},
+	}
+	floor := scene.Mesh{ID: "floor", Position: scene.Vector3{Y: -0.25}, ReceiveShadow: true,
+		Geometry: scene.BoxGeometry{Width: 14, Height: 0.5, Depth: 12}, Material: scene.StandardMaterial{Color: "#d8d2c4", Roughness: 0.8}}
+	camera := scene.PerspectiveCamera{Position: scene.Vector3{Y: 8, Z: 7}, Rotation: scene.Euler{X: -0.85}, FOV: 50, Near: 0.1, Far: 60}
+	sun := scene.DirectionalLight{ID: "shade", Color: "#ffffff", Intensity: 2, Direction: scene.Vector3{X: 0.6, Y: -1, Z: 0.2}, CastShadow: true, ShadowSize: 1024}
+	cascades := sun
+	cascades.ShadowCascades = 3
+	for name, light := range map[string]scene.Node{
+		"sun": sun, "cascades": cascades,
+		"spot": scene.SpotLight{ID: "shade", Color: "#ffffff", Intensity: 200, Position: scene.Vector3{X: -4, Y: 9, Z: 2},
+			Direction: scene.Vector3{X: 0.42, Y: -0.9, Z: -0.2}, Angle: 0.7, CastShadow: true, ShadowSize: 1024},
+	} {
+		t.Run(name, func(t *testing.T) {
+			copies := func(shot string, cast bool) image.Image {
+				vis := &scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", Placements: &placements, CastShadow: cast, ReceiveShadow: true}
+				img, _ := openWebGPUSceneWithAssets(t, root, "rock-shadow-"+name+shot, rockScene(t, camera, vis, light, floor), assets, "gosx-visbuffer-deferred-pbr")
+				return img
+			}
+			want := shootWebGPUScene(t, root, "rock-shadow-"+name+"-meshes", rockScene(t, camera, nil, append(rockMeshes(rings, placements), light, floor)...))
+			if shaded := differingPixels(want, copies("-off", false), 14); shaded < 3000 {
+				t.Fatalf("the shadows cover %d pixels", shaded)
+			}
+			if off := differingPixels(want, copies("-on", true), 14); off > 150 {
+				t.Errorf("%d pixels differ from ordinary meshes", off)
+			}
+		})
+	}
+}
+
+// A field wider than anything else in the scene must be inside the shadow map,
+// and cost the map only the detail that it can hold.
+func TestScene3DClusterHierarchyFieldShadows(t *testing.T) {
+	root := e2eRepoRoot(t)
+	const rings, side = 32, 9
+	var copies scene.VisBufferPlacements
+	for i := range side * side {
+		x, z := i%side, i/side
+		copies = append(copies, scene.VisBufferPlacement{Position: scene.Vector3{X: 3.4 * float64(x-side/2), Y: float64((x*5+z*3)%4) * 0.8, Z: -3.4 * float64(z)},
+			Rotation: scene.Euler{Y: float64(x*7+z*13) * 0.61}, Scale: 0.9 + 0.05*float64((x*31+z*17)%10)})
+	}
+	camera := scene.PerspectiveCamera{Position: scene.Vector3{Y: 14, Z: 8}, Rotation: scene.Euler{X: -0.75}, FOV: 60, Near: 0.1, Far: 100}
+	sun := scene.DirectionalLight{ID: "shade", Color: "#ffffff", Intensity: 2, Direction: scene.Vector3{X: 1, Y: -0.6, Z: 0.2}, CastShadow: true, ShadowSize: 1024}
+	post := scene.Mesh{ID: "post", Position: scene.Vector3{X: 1.7, Z: -12}, Geometry: scene.BoxGeometry{Width: 0.5, Height: 4, Depth: 0.5}, Material: rockMaterial, ReceiveShadow: true}
+	want := shootWebGPUScene(t, root, "rock-field-meshes", rockScene(t, camera, nil, append(rockMeshes(rings, copies), sun, post)...))
+	vis := &scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", Placements: &copies, CastShadow: true, ReceiveShadow: true}
+	assets := map[string][]byte{"/rock.gsd": rockAsset(t, rings, meshlet.WriteHierarchy)}
+	got, browser := openWebGPUSceneWithAssets(t, root, "rock-field-copies", rockScene(t, camera, vis, sun, post), assets, "gosx-visbuffer-deferred-pbr", "gosx-cluster-shadow")
+	off, counts := differingPixels(want, got, 20), readHierarchyCounts(t, browser)
+	total := len(copies) * rock(rings).TriangleCount()
+	t.Logf("%d pixels differ, %d triangles in the scene, %+v", off, total, counts)
+	if off > 900 {
+		t.Errorf("%d pixels differ from ordinary meshes", off)
+	}
+	if counts.ShadowTriangles == 0 || counts.ShadowTriangles*3 > total {
+		t.Errorf("%d of %d triangles drawn into the shadow map", counts.ShadowTriangles, total)
 	}
 }

@@ -3130,13 +3130,13 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     return null;
   }
   function wgpuSceneShadowBounds(drawState: any, device: any, bundle: any) {
-    const procedural = drawState.proceduralGeometry?.shadowBounds;
-    const mesh = webGPUShadowComputeBounds(drawState, device, bundle, procedural ? null : undefined);
-    if (!mesh || !procedural) return mesh || procedural;
-    return {
-      minX: Math.min(mesh.minX, procedural.minX), minY: Math.min(mesh.minY, procedural.minY), minZ: Math.min(mesh.minZ, procedural.minZ),
-      maxX: Math.max(mesh.maxX, procedural.maxX), maxY: Math.max(mesh.maxY, procedural.maxY), maxZ: Math.max(mesh.maxZ, procedural.maxZ),
-    };
+    // The visibility buffer sets meshletBounds for the copies that it casts.
+    const extra = [drawState.proceduralGeometry?.shadowBounds, drawState.meshletBounds].filter(Boolean);
+    let bounds = webGPUShadowComputeBounds(drawState, device, bundle, extra.length ? null : undefined);
+    for (const box of extra) {
+      bounds = expandBoundsPoint(expandBoundsPoint(bounds, box.minX, box.minY, box.minZ), box.maxX, box.maxY, box.maxZ);
+    }
+    return bounds;
   }
   function wgpuRenderShadowAtlasTiles(s: any, drawState: any, encoder: any, bundle: any, cam: any, sceneBounds: any, opts: any) {
     drawState.terrainResources = s.terrainResources; drawState.terrainView = { camera: cam, height: opts.height };

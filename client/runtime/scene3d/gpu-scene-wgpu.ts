@@ -97,7 +97,7 @@ interface GPUSceneHostController {
   hizView: () => any;
   hizLevels: () => Array<{ x: number; y: number; w: number; h: number }>;
   counts: () => { instanceCount: number; meshletCount: number; materialCount: number; totalClusterDraws: number; maxDrawArgs: number; drawIndirectByteOffset: number; dispatchVec4Offset?: number; };
-  stats: () => Record<string, unknown>; walkCounters: () => any; partitionSurvivingClusters: <T extends { screenExtentPx: number; triangleCount?: number }>(clusters: T[], thresholdPx?: number) => { hwClusters: T[]; swClusters: T[]; thresholdPx: number; swTriangleCount: number; indirectArgs: Uint32Array }; swIndirectArgsBuffer: () => any; dispatchSWRaster: (pass: any, controller: { dispatch: (pass: any, indirectBuffer?: any) => void; updateTriangleCount?: (count: number) => void }) => boolean;
+  stats: () => Record<string, unknown>; walkCounters: () => any; castShadows: (encoder: any, maps: any[], rasterWGSL: () => string, lodErrorPixels?: number) => void; shadowTriangles: () => any; partitionSurvivingClusters: <T extends { screenExtentPx: number; triangleCount?: number }>(clusters: T[], thresholdPx?: number) => { hwClusters: T[]; swClusters: T[]; thresholdPx: number; swTriangleCount: number; indirectArgs: Uint32Array }; swIndirectArgsBuffer: () => any; dispatchSWRaster: (pass: any, controller: { dispatch: (pass: any, indirectBuffer?: any) => void; updateTriangleCount?: (count: number) => void }) => boolean;
   dispose: () => void;
   isDisposed: () => boolean;
 }
@@ -939,6 +939,8 @@ interface GPUSceneHostController {
       }),
       stats: () => gpuSceneHostStats(st),
       walkCounters: () => st.walk?.counters() ?? null,
+      castShadows: (encoder: any, maps: any[], rasterWGSL: () => string, lodErrorPixels?: number) => gpuSceneCastShadows(st, encoder, maps, rasterWGSL, lodErrorPixels),
+      shadowTriangles: () => st.shadows?.triangles() ?? null,
       dispose: () => gpuSceneDisposeHostState(st, host),
       isDisposed: () => st.disposed,
     };
@@ -1433,7 +1435,8 @@ function gpuSceneSyncWalk(st: any, device: any, input: GPUSceneUploadInput): voi
   st.walkInput = null;
   if (!input.hierarchy) {
     st.walk?.destroy();
-    st.walk = null;
+    st.shadows?.destroy();
+    st.walk = st.shadows = null;
     return;
   }
   st.walk ??= new api.ClusterHierarchy(device, api.WGSL_GPU_SCENE_STRUCTS, gpuSceneEmitWGSL());
@@ -1490,7 +1493,7 @@ function gpuSceneWriteViewUniforms(st: any, frame: GPUSceneCullFrameInput, phase
 
   const bitsetWords = Math.max(1, Math.ceil(Math.max(1, st.totalClusterDraws) / 32));
   u32[64] = st.totalClusterDraws >>> 0; u32[65] = phase >>> 0;
-  u32[66] = st.hizLevelList.length >>> 0; u32[67] = bitsetWords | (frame.compactRaster ? 0x80000000 : 0);
+  u32[66] = phase === 2 ? 0 : st.hizLevelList.length >>> 0; u32[67] = bitsetWords | (frame.compactRaster ? 0x80000000 : 0);
   u32[68] = st.instVec4Offset >>> 0; u32[69] = st.matVec4Offset >>> 0;
   u32[70] = st.drawArgsU32Offset >>> 0; u32[71] = st.maxDrawArgs >>> 0;
 
@@ -1505,6 +1508,20 @@ function gpuSceneWriteViewUniforms(st: any, frame: GPUSceneCullFrameInput, phase
     frame.swThresholdPx ?? 0.0, frame.shadowStrength ?? 1.0, frame.swCapacity ?? 0.0, frame.hasVSM ? 1.0 : 0.0], 132);
   for (let i = 0; i < 16; i++) f32[144 + i] = frame.shadowMatrix ? (frame.shadowMatrix[i] ?? (i % 5 === 0 ? 1 : 0)) : (i % 5 === 0 ? 1 : 0);
   device.queue.writeBuffer(targetBuf, 0, buf);
+}
+
+// Draws the copies of a hierarchy asset into maps, a list of ShadowMap from
+// cluster-shadows-wgpu.mts. It goes with the camera's phases of the same frame.
+function gpuSceneCastShadows(st: any, encoder: any, maps: any[], rasterWGSL: () => string, lodErrorPixels?: number): void {
+  const device = gpuSceneResolveDevice(st);
+  if (st.disposed || !st.walk || !st.hizFullView) return;
+  st.shadows ??= new (window as any).__gosx_scene3d_gpu_scene_wgpu_api.ClusterShadows(device, rasterWGSL());
+  st.shadows.encode(encoder, st.walk, {
+    meshlets: st.meshletsBuf, instances: st.instancesMaterialsBuf, vertices: st.vertexPoolBuf, indices: st.indexPoolBuf,
+    hiz: st.hizFullView, instanceCount: st.instanceCount, recordStart: st.drawArgsU32Offset * 4, viewBytes: st.VIEW_UNIFORM_BYTES,
+    writeView: (map: any, eye: [number, number, number], buffer: any) => gpuSceneWriteViewUniforms(st,
+      { viewProj: map.matrix, eye, viewportWidth: map.size, viewportHeight: map.size, compactRaster: true, lodErrorPixels: lodErrorPixels || 1 }, 2, buffer),
+  }, maps);
 }
 
 function gpuSceneRunCullPhase(st: any, encoder: any, frame: GPUSceneCullFrameInput, phase: number): boolean {
@@ -1615,7 +1632,8 @@ function gpuSceneDisposeHostState(st: any, host: GPUSceneHostController): void {
   gpuSceneDestroyBuf(st.swIndirectArgsBuf);
   st.swIndirectArgsBuf = null;
   st.walk?.destroy();
-  st.walk = st.walkInput = null;
+  st.shadows?.destroy();
+  st.walk = st.shadows = st.walkInput = null;
   for (const key of ["vertexPoolBuf", "indexPoolBuf", "meshletsBuf", "instancesMaterialsBuf", "drawArgsAndVisBuf", "viewUniformBuf", "viewUniformBufLate"]) {
     gpuSceneDestroyBuf(st[key]);
     st[key] = null;
@@ -2347,15 +2365,17 @@ function gpuScenePlacementMatrix(placements: ArrayLike<number>, i: number): Floa
   ]);
 }
 
-// Repeats an asset's instances for each placement.
-function gpuScenePlaceInstances(input: GPUSceneUploadInput, placements: ArrayLike<number>): GPUSceneUploadInput {
+// Repeats an asset's instances for each placement, if it has any.
+function gpuScenePlaceInstances(input: GPUSceneUploadInput, placements?: ArrayLike<number>, receiveShadow = false): GPUSceneUploadInput {
+  const flags = gpuSceneInstanceFlags({ receiveShadow });
+  if (!placements) return { ...input, instances: input.instances.map((inst) => ({ ...inst, flags })), instancesHash: "placed-" + (++gpuSceneDAGRevision) };
   const wanted = Math.floor(placements.length / 7);
   const count = Math.min(wanted, Math.floor(0x3ffff / input.instances.length));
   if (count < wanted) gpuSceneWarnOnce("placements", "Scene3D draws " + count + " of " + wanted + " meshlet placements: there is no room for more");
   const instances: GPUSceneInstanceInput[] = [];
   for (let i = 0; i < count; i++) {
     const model = gpuScenePlacementMatrix(placements, i);
-    for (const inst of input.instances) instances.push({ ...inst, model });
+    for (const inst of input.instances) instances.push({ ...inst, model, flags });
   }
   return { ...input, instances, instancesHash: "placed-" + (++gpuSceneDAGRevision) };
 }

@@ -11,6 +11,9 @@
 // previous frame's depth from where the camera was then, and puts what looks
 // hidden aside. The second starts from that and tests it against the depth of
 // what the first drew, so nothing that has come into view is missed.
+//
+// view.control.y says which phase it is: 0 or 1, or 2 for a shadow map, which
+// has no depth to test against and needs one phase.
 
 export interface HierarchyBuffer { size: number; destroy?: () => void }
 
@@ -263,7 +266,8 @@ fn inSight(vp: mat4x4f, sphere: vec4f) -> bool {
 fn facesAway(p: Placement, packed: u32, sphere: vec4f) -> bool {
     let cone = decodeCone(packed);
     if (cone.w >= 0.99) { return false; }
-    let toSphere = sphere.xyz - view.eyeAndMaxDist.xyz;
+    // A shadow map draws the far side of a surface, so there the near side is what faces away.
+    let toSphere = (sphere.xyz - view.eyeAndMaxDist.xyz) * select(1.0, -1.0, view.control.y == 2u);
     let axis = normalize((p.model * vec4f(cone.xyz, 0.0)).xyz);
     return dot(toSphere, axis) >= cone.w * length(toSphere) + sphere.w;
 }
@@ -348,7 +352,7 @@ fn cullFound(@builtin(global_invocation_id) gid: vec3u) {
     if (!goodEnough(m.lodError, worldSphere(p, bitcast<vec4<f32>>(tree[item.y])), p.scale, 1.0)) { return; }
     let sphere = worldSphere(p, m.boundSphere);
     if (!onScreen(sphere) || facesAway(p, m.conePacked, sphere)) { return; }
-    let phase = view.control.y;
+    let phase = view.control.y & 1u;
     if (early()) {
         if (!inSight(walk.prevViewProj, sphere)) {
             putNode(walk.items * 4u, LATE_FOUND, item);
@@ -429,9 +433,10 @@ export class ClusterHierarchy {
   #data: HierarchyData | null = null;
   #walk: HierarchyBuffer;
   #work: HierarchyBuffer | null = null;
-  #counters: HierarchyBuffer;
+  // One set for the camera and one for shadow maps, so that counters() is about the camera.
+  #counters: HierarchyBuffer[];
   #dispatch: HierarchyBuffer;
-  #stepGroup: unknown;
+  #stepGroups: unknown[];
   #groups: Array<{ bound: unknown[]; group: unknown }> = [];
   #uniform = new ArrayBuffer(80);
   // The camera whose depth the Hi-Z texture holds.
@@ -442,7 +447,7 @@ export class ClusterHierarchy {
     this.#device = device;
     const buffer = (label: string, size: number, usage: number) => device.createBuffer({ label: "gosx-hierarchy-" + label, size, usage });
     this.#walk = buffer("walk", 80, UNIFORM | COPY_DST);
-    this.#counters = buffer("counters", 64, STORAGE | COPY_SRC);
+    this.#counters = ["counters", "view-counters"].map((label) => buffer(label, 64, STORAGE | COPY_SRC));
     this.#dispatch = buffer("dispatch", 16, STORAGE | INDIRECT);
     const bind = (label: string, types: string[]) => device.createBindGroupLayout({ label: "gosx-hierarchy-" + label, entries: types.map((type, binding) => (
       type === "texture"
@@ -459,8 +464,8 @@ export class ClusterHierarchy {
     };
     compile("walk", this.#layout, hierarchyWalkWGSL(structsWGSL, emitWGSL), ["cullInstances", "expandNodes", "cullFound"], this.#kernels);
     compile("step", this.#stepLayout, hierarchyStepWGSL(), ["startEarly", "startLate", "nextLevel", "nextClusters"], this.#steps);
-    this.#stepGroup = device.createBindGroup({ label: "gosx-hierarchy-step", layout: this.#stepLayout,
-      entries: [this.#walk, this.#counters, this.#dispatch].map((b, binding) => ({ binding, resource: { buffer: b } })) });
+    this.#stepGroups = this.#counters.map((counters) => device.createBindGroup({ label: "gosx-hierarchy-step", layout: this.#stepLayout,
+      entries: [this.#walk, counters, this.#dispatch].map((b, binding) => ({ binding, resource: { buffer: b } })) }));
   }
 
   // upload takes the asset and how many copies of it the scene has.
@@ -480,7 +485,7 @@ export class ClusterHierarchy {
     this.#data = data;
   }
 
-  counters(): HierarchyBuffer { return this.#counters; }
+  counters(): HierarchyBuffer { return this.#counters[0]!; }
 
   // encode records one phase into pass. Draw records go where the scene's own
   // cull shader puts them.
@@ -488,18 +493,30 @@ export class ClusterHierarchy {
     const data = this.#data;
     if (!data || !this.#tree) return false;
     if (phase === 0) this.#writeWalk(data, scene, viewProj);
-    const group = this.#group(scene, phase);
+    this.#record(pass, data, scene, phase, 0);
+    return true;
+  }
+
+  // encodeView records a walk for a shadow map, whose uniforms are scene.view.
+  // It goes with the camera's phases of the same frame. slot tells the maps of
+  // a frame apart.
+  encodeView(pass: HierarchyComputePass, scene: HierarchyScene, slot: number): void {
+    if (this.#data && this.#tree) this.#record(pass, this.#data, scene, 2 + slot, 1);
+  }
+
+  #record(pass: HierarchyComputePass, data: HierarchyData, scene: HierarchyScene, phase: number, counters: number): void {
+    const group = this.#group(scene, phase, this.#counters[counters]!);
     const step = (name: Step) => {
       pass.setPipeline(this.#steps[name]);
-      pass.setBindGroup(0, this.#stepGroup);
+      pass.setBindGroup(0, this.#stepGroups[counters]);
       pass.dispatchWorkgroups(1);
     };
     const run = (name: Kernel) => {
       pass.setPipeline(this.#kernels[name]);
       pass.setBindGroup(0, group);
     };
-    step(phase === 0 ? "startEarly" : "startLate");
-    if (phase === 0) {
+    step(phase === 1 ? "startLate" : "startEarly");
+    if (phase !== 1) {
       run("cullInstances");
       pass.dispatchWorkgroups(Math.ceil(scene.instanceCount / 64));
     }
@@ -511,11 +528,10 @@ export class ClusterHierarchy {
     step("nextClusters");
     run("cullFound");
     pass.dispatchWorkgroupsIndirect(this.#dispatch, 0);
-    return true;
   }
 
   destroy(): void {
-    for (const buffer of [this.#walk, this.#work, this.#counters, this.#dispatch, this.#tree]) buffer?.destroy?.();
+    for (const buffer of [this.#walk, this.#work, ...this.#counters, this.#dispatch, this.#tree]) buffer?.destroy?.();
     this.#tree = this.#data = null;
     this.#groups = [];
   }
@@ -531,9 +547,9 @@ export class ClusterHierarchy {
     this.#seen.set(viewProj);
   }
 
-  #group(scene: HierarchyScene, phase: number): unknown {
-    const bound = [phase === 0 ? scene.view : scene.viewLate, this.#walk, scene.meshlets, scene.instances, this.#tree,
-      this.#work, this.#counters, scene.drawArgs, scene.hiz];
+  #group(scene: HierarchyScene, phase: number, counters: HierarchyBuffer): unknown {
+    const bound = [phase === 1 ? scene.viewLate : scene.view, this.#walk, scene.meshlets, scene.instances, this.#tree,
+      this.#work, counters, scene.drawArgs, scene.hiz];
     const cached = this.#groups[phase];
     if (cached && bound.every((value, i) => value === cached.bound[i])) return cached.group;
     const group = this.#device.createBindGroup({ label: "gosx-hierarchy-walk", layout: this.#layout,

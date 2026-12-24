@@ -92,6 +92,12 @@ type VisBufferConfig struct {
 	// list draws nothing. When it is not set, the asset is drawn once, in world
 	// space. It is a pointer because configs can be compared with ==.
 	Placements *VisBufferPlacements `json:"placements,omitempty"`
+	// CastShadow draws a WriteHierarchy asset, with all its copies, into the
+	// shadow maps of directional and spot lights, with the detail that each map
+	// can hold. It does not reach Environment.VSM or the shadow atlas.
+	CastShadow bool `json:"castShadow,omitempty"`
+	// ReceiveShadow lets shadows fall on the DAGURL asset and its copies.
+	ReceiveShadow bool `json:"receiveShadow,omitempty"`
 	// LODErrorPixels is how many pixels a simplified surface may be away from
 	// the original. Zero means 1 for a WriteHierarchy asset, whose detail varies
 	// within each copy. For a WriteDAG asset, which has one level at a time, zero

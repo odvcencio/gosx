@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadVisBuffer } from "./scene3d-visbuffer-harness.mts";
 
-const FILES = ["gpu-scene-wgpu.ts", "cluster-hierarchy-wgpu.mts", "sw-raster-wgpu.mts", "visbuffer-wgpu.ts"];
+const FILES = ["gpu-scene-wgpu.ts", "cluster-hierarchy-wgpu.mts", "cluster-shadows-wgpu.mts", "sw-raster-wgpu.mts", "visbuffer-wgpu.ts"];
 const LEAF = 0x80000000;
 
 // hierarchyAsset packs one triangle for each cluster under a root with one
@@ -117,16 +117,98 @@ test("the walk's buffers go when the scene has no hierarchy any more", () => {
   const { gpuScene, render, calls } = loadVisBuffer(FILES);
   const walk = () => calls.buffers.filter((b) => b.label.startsWith("gosx-hierarchy-") && !b.destroyed).length;
   render({}, {}, { uploadInput: gpuScene.decodeDAG(hierarchyAsset([2])) });
-  assert.equal(walk(), 5);
+  assert.equal(walk(), 6);
   render({}, {}, { uploadInput: { ...gpuScene.decodeDAG(hierarchyAsset([2])), hierarchy: undefined, geometryHash: "flat" } });
   assert.equal(walk(), 0);
 });
 
-test("an empty list of placements draws nothing, and no list draws the mesh once", async () => {
-  const { render, context, calls } = loadVisBuffer(FILES);
-  const bytes = hierarchyAsset([2, 3]);
+// shadowSlot is a light's shadow map as the renderer keeps it, with one ortho
+// matrix for each cascade.
+function shadowSlot(name: string, scales: number[]) {
+  return { size: 512, layerViews: scales.map((_, i) => name + i),
+    cascades: scales.map((s) => ({ lightMatrix: new Float32Array([s, 0, 0, 0, 0, 0, -0.01, 0, 0, s, 0, 0, 0, 0, 0.5, 1]) })) };
+}
+
+test("the copies are added to every cascade of every light's shadow map", () => {
+  const { gpuScene, render, calls, device } = loadVisBuffer(FILES);
+  const uploadInput = gpuScene.placeInstances(gpuScene.decodeDAG(hierarchyAsset([2, 3])), [0, 0, 0, 0, 0, 0, 1, 5, 0, 0, 0, 0, 0, 1]);
+  const uniform = () => device.createBuffer({ label: "renderer", size: 4096, usage: 64 });
+  const lighting = { frameUniforms: uniform(), envUniforms: uniform(), fogUniforms: uniform(), shadowUniforms: uniform(), shadowViews: [{}, {}],
+    sampler: {}, shadowWGSL: "fn wgpuShadow() {}", shadowMaps: [shadowSlot("sun", [0.2, 0.1]), null, shadowSlot("spot", [0.05])] };
+  const shadowPasses = () => calls.passes.filter((label) => label.startsWith("gosx-cluster-shadow"));
+
+  assert.equal(render({}, {}, { uploadInput, lighting }).rendered, true);
+  assert.deepEqual(shadowPasses(), [], "copies cast shadows only when asked to");
+
+  calls.bufferWrites.length = 0;
+  assert.equal(render({}, { castShadow: true }, { uploadInput, lighting }).rendered, true);
+  assert.deepEqual(shadowPasses(), Array(3).fill(["gosx-cluster-shadow-cull", "gosx-cluster-shadow"]).flat());
+  // The maps already hold the renderer's own casters.
+  assert.deepEqual(calls.depthTargets.filter((t) => typeof t.view === "string").map((t) => [t.view, t.depthLoadOp]),
+    [["sun0", "load"], ["sun1", "load"], ["spot0", "load"]]);
+  assert.ok(calls.passes.lastIndexOf("gosx-cluster-shadow") < calls.passes.findIndex((label) => label.endsWith("cascade-shadow")), "the copies must read their own shadows");
+  const views = calls.bufferWrites.filter((w) => w.label === "gosx-cluster-shadow-view").map((w) => new Float32Array(w.data.buffer));
+  assert.deepEqual(views.map((v) => Math.fround(v[0]!)), [0.2, 0.1, 0.05].map(Math.fround));
+  // One texel of each map: 512 texels show 2 / scale units.
+  views.forEach((v, i) => assert.ok(Math.abs(v[62]! * -256 * [0.2, 0.1, 0.05][i]! - 1) < 1e-5));
+});
+
+test("a map's rays start at its light", () => {
+  const { gpuScene } = loadVisBuffer(FILES);
+  // A sun straight above: depth grows as y falls.
+  const [x, y, z] = gpuScene.lightEye(shadowSlot("sun", [0.2]).cascades[0]!.lightMatrix);
+  assert.ok(y > 1e11 && Math.abs(x / y) < 1e-9 && Math.abs(z / y) < 1e-9);
+  // A spot light at (3, 4, 5) that looks along -Z, with depth from 0 to 1.
+  const f = 1.7, near = 0.1, far = 50, a = far / (near - far), b = near * a;
+  const spot = [f, 0, 0, 0, 0, f, 0, 0, 0, 0, a, -1, -3 * f, -4 * f, -5 * a + b, 5];
+  gpuScene.lightEye(spot).forEach((v: number, i: number) => assert.ok(Math.abs(v - [3, 4, 5][i]!) < 1e-9));
+});
+
+test("shadows fall on the copies when asked to", () => {
+  const { gpuScene } = loadVisBuffer(FILES);
+  const input = gpuScene.decodeDAG(hierarchyAsset([1]));
+  const flags = (placements?: number[], receives?: boolean) => Array.from(gpuScene.placeInstances(input, placements, receives).instances, (i: any) => i.flags);
+  assert.deepEqual(flags([0, 0, 0, 0, 0, 0, 1]), [0]);
+  assert.deepEqual(flags([0, 0, 0, 0, 0, 0, 1], true), [0x80000000]);
+  assert.deepEqual(flags(undefined, true), [0x80000000]);
+});
+
+function serve(context: any, bytes: Uint8Array) {
   Object.assign(context, { URL, AbortController, location: { href: "https://example.test/", origin: "https://example.test" },
     fetch: async () => new Response(bytes.buffer as ArrayBuffer) });
+}
+
+test("the renderer learns how far the copies reach and draws once more", async () => {
+  const { render, context } = loadVisBuffer(FILES);
+  serve(context, hierarchyAsset([2, 3]));
+  const owner: any = { drawState: {} };
+  let asked = 0;
+  const frame = (options: any) => render({}, { dagURL: "/rock.gsd", placements, ...options }, { owner, onDAGReady: () => { asked++; } });
+  const placements = [0, 0, 0, 0, 0, 0, 1, 10, 0, -4, 0, 0, 0, 2];
+  frame({ castShadow: true });
+  for (let i = 0; i < 100 && !asked; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(asked, 1);
+  frame({ castShadow: true });
+  assert.equal(asked, 2);
+  const box = owner.drawState.meshletBounds;
+  // The clusters are spheres of radius 2, in a box whose own sphere has radius 2√3.
+  const r = 2 * Math.sqrt(3);
+  assert.deepEqual([box.minX, box.maxX, box.minY, box.maxZ].map((v) => v.toFixed(4)), [-r, 10 + 2 * r, -2 * r, r].map((v) => v.toFixed(4)));
+  frame({ castShadow: true });
+  assert.equal(asked, 2, "a still scene must not draw forever");
+  frame({ castShadow: true, placements: [] });
+  assert.equal(owner.drawState.meshletBounds, null, "no copies reach nowhere");
+  frame({ castShadow: true });
+  frame({});
+  assert.equal(owner.drawState.meshletBounds, null);
+  frame({ castShadow: true });
+  context.__gosx_scene3d_visbuffer_wgpu_api.dispose(owner);
+  assert.equal(owner.drawState.meshletBounds, null);
+});
+
+test("an empty list of placements draws nothing, and no list draws the mesh once", async () => {
+  const { render, context, calls } = loadVisBuffer(FILES);
+  serve(context, hierarchyAsset([2, 3]));
   const owner = {};
   let loaded = false;
   const frame = (placements?: number[] | null) => render({}, { dagURL: "/rock.gsd", placements }, { owner, onDAGReady: () => { loaded = true; } });
