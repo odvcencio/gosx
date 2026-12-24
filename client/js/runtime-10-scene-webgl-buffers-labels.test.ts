@@ -1,6 +1,7 @@
 "use strict";
 
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
+const { sceneFactoryProbe } = require("./scene3d-test-source.ts");
 // WebGL2 buffer reuse and invalidation, pass caches, native Scene3D engines,
 // projected labels, renderer preference and the custom post-effect passes.
 //
@@ -15,9 +16,11 @@ const path = require("node:path");
 
 const {
   bootstrapSource,
+  bootstrapFeatureScene3DCommandSource,
   FakeWebGLContext,
   FakeElement,
   createContext,
+  installManualRAF,
   installManualTimers,
   runScript,
   flushAsyncWork,
@@ -1569,6 +1572,117 @@ test("bootstrap marks occluded Scene3D labels when scene geometry covers their a
   const label = mount.children[1].children[0];
   assert.equal(label.getAttribute("data-gosx-scene-label-occluded"), "true");
   assert.equal(label.getAttribute("data-gosx-scene-label-visibility"), "hidden");
+});
+
+test("a label, a sprite or HTML with occlude hides behind a filled mesh, and only there", async () => {
+  // The camera at z = 6 looks at a ball. A floor runs from the camera to far behind it.
+  const ball = { id: "ball", kind: "sphere", wireframe: false, radius: 1, color: "#d06030" }, floor = { id: "floor", kind: "box", wireframe: false, width: 30, height: 0.2, depth: 30, y: -1.5, color: "#808080" };
+  const twin = { ...ball, id: "twin", x: 9 }; // two balls are drawn as one batch
+  const bar = { id: "bar", kind: "box", wireframe: false, width: 4, height: 0.2, depth: 0.2, rotationZ: Math.PI / 2, color: "#d06030" }, bars = [bar, { ...bar, id: "bar2", x: 9 }];
+  // A square of a character. The joint has moved it 3 to the right, and its object stands 1.5 to the right.
+  const body = { id: "body", kind: "gltf-mesh", wireframe: false, color: "#d06030", x: 1.5, skin: { jointMatrices: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 3, 0, 0, 1] }, vertices: { count: 6,
+    positions: [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0], normals: Array(6).fill([0, 0, 1]).flat(), uvs: Array(12).fill(0), joints: Array(24).fill(0), weights: Array(6).fill([1, 0, 0, 0]).flat() } };
+  const cases: Array<[string, any[], any, boolean]> = [
+    ["behind the ball", [ball, floor], { z: -3 }, true],
+    ["inside the ball", [ball, floor], {}, true],
+    ["behind a ball that no pointer can pick", [{ ...ball, pickable: false }, floor], { z: -3 }, true],
+    ["behind a ball of a batch", [ball, twin, floor], { z: -3 }, true],
+    ["behind a ball of a batch that no pointer can pick", [{ ...ball, pickable: false }, { ...twin, pickable: false }, floor], { z: -3 }, true],
+    ["in front of the ball", [ball, floor], { z: 2 }, false],
+    ["beside the ball, on the far half of the floor", [ball, floor], { x: 3, y: -1.3, z: -6 }, false],
+    ["behind glass", [{ ...ball, materialKind: "glass", opacity: 0.3 }, floor], { z: -3 }, false],
+    ["behind an upright bar of a batch", bars, { y: 1.8, z: -3 }, true],
+    ["beside an upright bar of a batch", bars, { x: 1.8, z: -3 }, false],
+    ["behind a character where its joint has moved it", [body], { x: 6.75, z: -3 }, true],
+    ["behind the object of a character, but not its body", [body], { x: 2.25, z: -3 }, false],
+    ["behind the ball without occlude", [ball, floor], { z: -3, occlude: false }, false],
+  ];
+  for (const [name, objects, at, hidden] of cases) {
+    const mount = new FakeElement("div", null);
+    mount.id = "scene-filled-occlusion";
+    const entry = { x: 0, y: 0, z: 0, offsetY: 0, occlude: true, ...at };
+    const env = createContext({
+      elements: [mount], enableWebGL: true, disableCanvas2D: true,
+      manifest: { engines: [{ id: "gosx-engine-filled-occlusion", component: "GoSXScene3D", kind: "surface", mountId: mount.id, jsExport: "GoSXScene3D", capabilities: ["canvas", "webgl", "animation"],
+        props: { width: 520, height: 320, autoRotate: false, camera: { x: 0, y: 0, z: 6, fov: 60 }, scene: {
+          objects, labels: [{ id: "label", text: "Behind", ...entry }], sprites: [{ id: "sprite", src: "/flag.png", width: 0.2, height: 0.2, ...entry }], html: [{ id: "html", html: "<b>Behind</b>", width: 0.2, height: 0.2, ...entry }],
+        } } }] },
+    });
+    runScript(bootstrapSource, env.context, "bootstrap.js");
+    await flushAsyncWork();
+    const all = (element: any): any[] => [element, ...element.children.flatMap(all)];
+    for (const kind of ["label", "sprite", "html"]) {
+      const shown = all(mount).find((element) => element.getAttribute(`data-gosx-scene-${kind}`) === kind);
+      assert.equal(shown?.getAttribute(`data-gosx-scene-${kind}-visibility`), hidden ? "hidden" : "visible", `${kind} ${name}`);
+    }
+    assert.deepEqual(env.consoleLogs.error, []);
+  }
+});
+
+test("each part of a character hides labels where its own vertices are", async () => {
+  const env = createContext({});
+  runScript(bootstrapSource, env.context, "bootstrap.js");
+  await flushAsyncWork();
+  runScript(sceneFactoryProbe("../runtime/scene3d/overlay-dom.ts", "createSceneOverlayCover", "", null), env.context, "overlay-cover.js");
+  const skin = { jointMatrices: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] };
+  const part = (id: string, x: number) => ({ id, skin, renderPass: "opaque", directVertices: true, resourceOwner: { id }, vertices: { count: 3,
+    positions: [x - 1, -1, 0, x + 1, -1, 0, x, 1, 0], joints: Array(12).fill(0), weights: Array(3).fill([1, 0, 0, 0]).flat() } });
+  const bundle = { camera: { x: 0, y: 0, z: 6, fov: 60 }, meshObjects: [part("left", -2), part("right", 2)] };
+  const api = env.context.__gosx_scene3d_api, cover = env.context.createSceneOverlayCover();
+  const behind = (x: number) => {
+    const at = api.sceneProjectPoint({ x, y: 0, z: 0 }, bundle.camera, 520, 320);
+    return cover.covers("label" + x, bundle, at, 7, 520, 320);
+  };
+  cover.begin();
+  assert.deepEqual([2, 0, -2].map(behind), [true, false, true]);
+});
+
+test("many labels behind a detailed mesh take turns, and all are right once the scene is still", async () => {
+  // The labels are seen through the hole of a ring, so every triangle has to be ruled out.
+  const ring = { id: "ring", kind: "torus", wireframe: false, radius: 2, tube: 0.3, rotationX: Math.PI / 2, radialSegments: 128, tubularSegments: 64, color: "#d06030" }, ball = { id: "ball", kind: "sphere", wireframe: false, radius: 1, x: 50, color: "#d06030" }, pin = { ...ball, id: "pin", radius: 0.02, x: 30 };
+  const labels = Array.from({ length: 24 }, (_, i) => ({ id: "label" + i, text: "City", x: 0.5 * Math.cos(i), y: 0.5 * Math.sin(i), z: -1, offsetY: 0, collision: "allow", occlude: true }));
+  const mount = new FakeElement("div", null);
+  mount.id = "scene-many-labels";
+  const env = createContext({
+    elements: [mount], enableWebGL: true, disableCanvas2D: true,
+    manifest: { engines: [{ id: "gosx-engine-many-labels", component: "GoSXScene3D", kind: "surface", mountId: mount.id, jsExport: "GoSXScene3D", capabilities: ["canvas", "webgl", "animation"],
+      props: { width: 520, height: 320, autoRotate: false, camera: { x: 0, y: 0, z: 6, fov: 60 }, scene: { objects: [ring, ball, pin], labels } } }] },
+  });
+  const raf = installManualRAF(env.context);
+  let now = 0;
+  const frame = async () => { raf.flush(now += 16); await flushAsyncWork(); };
+  const all = (element: any): any[] => [element, ...element.children.flatMap(all)];
+  const shown = () => all(mount).filter((element) => element.getAttribute("data-gosx-scene-label-visibility") === "visible").length;
+  const settle = async () => {
+    const counts = [];
+    for (let i = 0; i < 60 && raf.count() > 0; i++) { await frame(); counts.push(shown()); }
+    assert.equal(raf.count(), 0, "a still scene stops asking for frames");
+    return counts;
+  };
+  runScript(bootstrapSource, env.context, "bootstrap.js");
+  await flushAsyncWork();
+  const first = await settle();
+  assert.equal(first.at(-1), 24);
+  assert.ok(first.some((count) => count > 0 && count < 24), `one frame must not test them all: ${first}`);
+  // The ball moves in front of them all. It stops while some answers are from the step before.
+  runScript(bootstrapFeatureScene3DCommandSource, env.context, "bootstrap-feature-scene3d-command.js");
+  for (const x of [40, 0]) {
+    await env.context.__gosx.scene3d.dispatchCommands(mount, [{ kind: 2, objectId: "ball", data: { x } }]);
+    await frame();
+  }
+  assert.equal((await settle()).at(-1), 0);
+  // The ball leaves. Its next step far away starts a turn, and then the pin goes in front of
+  // the first label only, after that label had its turn. No later answer shows the change.
+  for (const x of [40, 41]) {
+    await settle();
+    await env.context.__gosx.scene3d.dispatchCommands(mount, [{ kind: 2, objectId: "ball", data: { x } }]);
+  }
+  await frame();
+  await env.context.__gosx.scene3d.dispatchCommands(mount, [{ kind: 2, objectId: "pin", data: { x: 0.43 } }]);
+  const labelZero = all(mount).find((element) => element.getAttribute("data-gosx-scene-label") === "label0");
+  assert.equal((await settle()).at(-1), 23);
+  assert.equal(labelZero.getAttribute("data-gosx-scene-label-visibility"), "hidden");
+  assert.deepEqual(env.consoleLogs.error, []);
 });
 
 test("bootstrap prefers WebGL Scene3D rendering when available", async () => {

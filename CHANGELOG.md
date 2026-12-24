@@ -107,6 +107,9 @@
   - A detail or layer shader that fails to compile leaves the plain material instead of stopping the frame, also in browsers without `KHR_parallel_shader_compile`, such as Firefox.
 - **Go tests notice a new bundler version (`internal/runtimebundle`):**
   - After an update of esbuild or another bundler module in `go.mod`, tests on your machine used the old compiled runtime until a runtime source changed. Now they compile it again.
+- **Labels, sprites and HTML hide behind filled meshes (`client/js`, `scene`):**
+  - `Occlude` works with filled meshes. Before, only objects drawn as lines hid them. Transparent meshes, characters drawn as a crowd and an `InstancedMesh` hide nothing in the browser.
+  - Pages that already set `Occlude` look different: their labels disappear behind filled meshes, as the field says.
 
 ### Changed
 

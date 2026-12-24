@@ -643,8 +643,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-overlay-dom.js",
-      "sha256": "720ece3c3809d6569c61fb20d4edc81341665904809dd540f89c08206d13a017",
-      "size": 32964,
+      "sha256": "005ecb337ae75ea7f50a8a1bcfd40b5c4d95702f64c9b53e0621876d3347d090",
+      "size": 36596,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1050,8 +1050,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "f5899f4b005513519ad4ebb63fcdc09a1c74f4425cc986b295b38206d76a631e",
-      "size": 2551139,
+      "sha256": "4ddb1f229dd2c13b7ba34c0c3f9a9a8abffc6e6c1c71e8fdb9e2f0b1ef09d983",
+      "size": 2554731,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1533,7 +1533,7 @@
     "client/runtime/scene3d/optics-tonemap-bridge.ts": "e9391d28a0c13277163d3aa0d0704491b312b959130a0ee8c0414270508ac878",
     "client/runtime/scene3d/optics-tonemap-wgpu.mts": "1d9ec0ea45edaeff8b2e5e1a22a39b6e10fff86168c5f0c241c6989c897bd58a",
     "client/runtime/scene3d/optional-chunks.ts": "2dc9e47d6f7ebdde4ba7dbf0b3bbdef4d9ab46092377db73853fd281ff879b72",
-    "client/runtime/scene3d/overlay-dom.ts": "80ec94c1303af58089c4ce7912bfce4194e4e8ae554c9efb5b8959797be767a2",
+    "client/runtime/scene3d/overlay-dom.ts": "fe9c6bda8c53913e201db9935fdc44d89fbe1c395c8f3ef8e0dc955dc0791daa",
     "client/runtime/scene3d/overlays.ts": "f7871167df4e40aa0367e694bf6ad0524b897187b49421809f2d87498227b5a0",
     "client/runtime/scene3d/particle-burst.ts": "0b992311bba368335eebc858317735b5176296dceb17c48c8bf26edcabccd885",
     "client/runtime/scene3d/pathtracer-wgpu.ts": "95f5797dfcbe6329f4b42392d91013b0098299dd567de0c6b2dc3552de177278",

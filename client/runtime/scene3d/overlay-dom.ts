@@ -13,6 +13,155 @@ function sceneOverlayHDRPolicy(settings?: any): any {
   };
 }
 
+// createSceneOverlayCover says for each label, sprite and HTML element with
+// Occlude whether an opaque mesh covers its point. The point decides, not the
+// box of the mesh as for lines: a floor is larger than what it hides.
+//
+// The cost is elements times triangles, so a frame tests a limited number of
+// triangles. The elements take turns, and the rest keep their last answer.
+function createSceneOverlayCover() {
+  const trianglesPerFrame = 100000;
+  const answers = new Map<string, any>(), poses = new WeakMap<any, Float32Array>();
+  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  let frame = 0, turn = 0, turnFrame = 0, spent = 0, waiting = false, changed = false, scene = 0;
+  let meshes: any[] | null = null, shapes = new Map<any, any>();
+
+  // follow notes when a mesh moves between two frames of one turn: the answers
+  // of the frames before are then old, whatever the later ones say.
+  function follow(list: any[]) {
+    let now = 0;
+    for (const mesh of list) {
+      const box = mesh.bounds || {};
+      for (const values of [[box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ], mesh.transforms || mesh.modelMatrix || [], mesh.skin?.jointMatrices || []])
+        for (let i = 0; i < values.length; i++) now = now * 0.99999 + values[i];
+    }
+    if (!Object.is(now, scene) && turnFrame !== frame) changed = true;
+    scene = now;
+  }
+
+  // posed moves the bind pose by the joints, as the skinning shaders do. The
+  // parts of a character share a skin, so each part has a buffer of its own.
+  function posed(mesh: any): Float32Array {
+    const { positions, joints, weights, count } = mesh.vertices, matrices = mesh.skin.jointMatrices;
+    const owner = mesh.resourceOwner || mesh;
+    let out = poses.get(owner);
+    if (out?.length !== count * 3) poses.set(owner, out = new Float32Array(count * 3));
+    else out.fill(0);
+    for (let i = 0; i < count * 4; i++) {
+      const weight = weights[i], m = joints[i] * 16, to = (i >> 2) * 3;
+      if (!weight || m + 16 > matrices.length) continue;
+      const x = positions[to], y = positions[to + 1], z = positions[to + 2];
+      for (let axis = 0; axis < 3; axis++) out[to + axis] += weight * (matrices[m + axis] * x + matrices[m + axis + 4] * y + matrices[m + axis + 8] * z + matrices[m + axis + 12]);
+    }
+    spent += count;
+    return out;
+  }
+
+  // shapeOf is the geometry of a mesh in this frame, with a sphere around it.
+  function shapeOf(mesh: any, bundle: any): any {
+    let shape = shapes.get(mesh);
+    if (shape) return shape;
+    const own = mesh.transforms || mesh.directVertices, first = own ? 0 : mesh.vertexOffset * 3;
+    const positions = (own ? mesh.skin ? posed(mesh) : mesh.vertices?.positions : bundle.worldMeshPositions) || [];
+    const count = Math.min(own ? mesh.vertices?.count || 0 : mesh.vertexCount, (positions.length - first) / 3);
+    const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < count * 3; i++) {
+      const value = positions[first + i], axis = i % 3;
+      if (value < low[axis]) low[axis] = value;
+      if (value > high[axis]) high[axis] = value;
+    }
+    const x = (low[0] + high[0]) / 2, y = (low[1] + high[1]) / 2, z = (low[2] + high[2]) / 2;
+    let radius = 0;
+    for (let i = first; i < first + count * 3; i += 3) radius = Math.max(radius, (positions[i] - x) ** 2 + (positions[i + 1] - y) ** 2 + (positions[i + 2] - z) ** 2);
+    spent += count / 3;
+    const indices = own && mesh.vertices.indices?.length >= 3 ? mesh.vertices.indices : null;
+    shape = { positions, first, indices, total: indices ? indices.length : count, x, y, z, radius: radius * 1.0001 };
+    shapes.set(mesh, shape);
+    return shape;
+  }
+
+  // hit is where the ray meets a triangle of the shape before the limit, or 0.
+  // Any such triangle will do, so it stops at the first.
+  function hit(shape: any, matrix: any, base: number, ray: any, limit: number): number {
+    const [ax, ay, az, , bx, by, bz, , cx, cy, cz, , wx, wy, wz] = matrix.slice(base, base + 16);
+    const bcx = by * cz - bz * cy, bcy = bz * cx - bx * cz, bcz = bx * cy - by * cx, det = ax * bcx + ay * bcy + az * bcz;
+    if (!det) return 0;
+    // The ray in the space of the mesh, where its distances stay the same.
+    const local = (x: number, y: number, z: number) => [(x * bcx + y * bcy + z * bcz) / det,
+      (x * (cy * az - cz * ay) + y * (cz * ax - cx * az) + z * (cx * ay - cy * ax)) / det, (x * (ay * bz - az * by) + y * (az * bx - ax * bz) + z * (ax * by - ay * bx)) / det];
+    const { positions, first, indices, total } = shape, { origin, dir } = ray;
+    const [ox, oy, oz] = local(origin.x - wx, origin.y - wy, origin.z - wz), [dx, dy, dz] = local(dir.x, dir.y, dir.z);
+    const sx = ox - shape.x, sy = oy - shape.y, sz = oz - shape.z;
+    const a = dx * dx + dy * dy + dz * dz, b = sx * dx + sy * dy + sz * dz, root = Math.sqrt(b * b - a * (sx * sx + sy * sy + sz * sz - shape.radius));
+    if (!(root - b > 0) || (-b - root) / a > limit) return 0;
+    for (let i = 0; i + 2 < total; i += 3) {
+      const p = first + (indices ? indices[i] : i) * 3, q = first + (indices ? indices[i + 1] : i + 1) * 3, r = first + (indices ? indices[i + 2] : i + 2) * 3;
+      const px = positions[p], py = positions[p + 1], pz = positions[p + 2];
+      const ux = positions[q] - px, uy = positions[q + 1] - py, uz = positions[q + 2] - pz, vx = positions[r] - px, vy = positions[r + 1] - py, vz = positions[r + 2] - pz;
+      const nx = dy * vz - dz * vy, ny = dz * vx - dx * vz, nz = dx * vy - dy * vx, scale = 1 / (ux * nx + uy * ny + uz * nz);
+      const tx = ox - px, ty = oy - py, tz = oz - pz, u = (tx * nx + ty * ny + tz * nz) * scale;
+      if (!(u >= -1e-6 && u <= 1.000001)) continue;
+      const mx = ty * uz - tz * uy, my = tz * ux - tx * uz, mz = tx * uy - ty * ux, v = (dx * mx + dy * my + dz * mz) * scale;
+      if (!(v >= -1e-6 && u + v <= 1.000001)) continue;
+      const distance = (vx * mx + vy * my + vz * mz) * scale;
+      if (distance > 0 && distance < limit) { spent += i / 3; return distance; }
+    }
+    spent += total / 3;
+    return 0;
+  }
+
+  // firstHit is the distance of a triangle in front of the point, or 0.
+  function firstHit(bundle: any, at: any, depth: number, width: number, height: number): number {
+    const api = (window as any).__gosx_scene3d_api, camera = bundle.camera, ray = api.sceneScreenToRay(at.x, at.y, width, height, camera), { origin, dir: to } = ray;
+    const near = -api.sceneCameraLocalPoint(origin, camera).z, step = -api.sceneCameraLocalPoint({ x: origin.x + to.x, y: origin.y + to.y, z: origin.z + to.z }, camera).z - near;
+    const limit = (depth - 0.05 - near) / step;
+    // A crowd is posed on the graphics card, so only there is its shape known.
+    if (!meshes) follow(meshes = [...bundle.meshObjects || [], ...(bundle.instancedMeshes || []).filter((mesh: any) => mesh._gosxObjectBatch)]
+      .filter((mesh: any) => mesh.renderPass === "opaque" && !mesh.viewCulled && !mesh._crowdBatch && !mesh._crowdSkin));
+    for (const mesh of meshes) {
+      const box = mesh.bounds;
+      // The box of a skinned mesh is that of its bind pose.
+      if (!mesh.skin && !(box && api.sceneRayIntersectAABB(ray, { x: box.minX, y: box.minY, z: box.minZ }, { x: box.maxX, y: box.maxY, z: box.maxZ }))) continue;
+      const shape = shapeOf(mesh, bundle), matrices = mesh.transforms || mesh.directVertices && mesh.modelMatrix || identity;
+      for (let i = 0; i < (mesh.transforms ? mesh.count : 1); i++) {
+        if (mesh.sourceObjects && !mesh.sourceObjects[i]) continue; // a vacated slot
+        const distance = hit(shape, matrices, i * 16, ray, limit);
+        if (distance) return distance;
+      }
+    }
+    return 0;
+  }
+
+  return {
+    begin() {
+      frame++;
+      spent = 0; meshes = null; shapes.clear();
+      if (!waiting) { turn++; turnFrame = frame; changed = false; }
+      waiting = false;
+    },
+    covers(key: string, bundle: any, at: any, depth: number, width: number, height: number): boolean {
+      const place = depth + at.x + at.y;
+      let answer = answers.get(key);
+      if (!answer) answers.set(key, answer = { hidden: true, turn: 0, frame: 0, place });
+      answer.frame = frame;
+      if (answer.turn === turn) {
+        if (!Object.is(place, answer.place)) changed = true;
+        return answer.hidden;
+      }
+      if (spent >= trianglesPerFrame) { waiting = true; return answer.hidden; }
+      answer.hidden = firstHit(bundle, at, depth, width, height) > 0;
+      answer.turn = turn; answer.place = place;
+      return answer.hidden;
+    },
+    // end says whether another frame is needed, also in a still scene: elements
+    // wait for their turn, or some answers of a turn come from an older picture.
+    end(): boolean {
+      for (const [key, answer] of answers) if (answer.frame !== frame) answers.delete(key);
+      return waiting || changed;
+    },
+  };
+}
+
 function createSceneOverlayDom(host: any) {
   const {
     applyTextLayoutPresentation, clamp01, clearChildren, gosxTextLayoutRevision,
@@ -248,34 +397,21 @@ function createSceneOverlayDom(host: any) {
     return occluders;
   }
 
-  function sceneLabelOccluded(entry: any, occluders: any) {
-    return sceneOverlayOccluded(entry, occluders, entry && entry.label && entry.label.occlude);
+  const covers = new WeakMap<any, any>();
+  function overlayCover(layer: any): any {
+    if (!covers.has(layer)) covers.set(layer, createSceneOverlayCover());
+    return covers.get(layer);
   }
 
-  function sceneOverlayOccluded(entry: any, occluders: any, occlude: any) {
-    if (!entry || !occlude || !Array.isArray(occluders) || !occluders.length) {
+  function sceneOverlayOccluded(entry: any, occluders: any, item: any, kind: string, layer: any, bundle: any, width: number, height: number) {
+    if (!item?.occlude) {
       return false;
     }
-    const overlayDepth = sceneNumber(entry && entry.depth, 0);
-    for (const occluder of occluders) {
-      if (occluder.depth > overlayDepth + 0.05) {
-        continue;
-      }
-      if (!sceneRectsIntersect(entry.box, occluder.bounds)) {
-        continue;
-      }
-      if (scenePointInPolygon(entry.box.anchor, occluder.hull) || sceneBoundsContainPoint(occluder.bounds, entry.box.anchor)) {
-        return true;
-      }
-      if (scenePointInPolygon(entry.box.center, occluder.hull)) {
-        return true;
-      }
-      const overlapRatio = sceneRectOverlapArea(entry.box, occluder.bounds) / Math.max(1, sceneRectArea(entry.box));
-      if (overlapRatio >= 0.28) {
-        return true;
-      }
-    }
-    return false;
+    const depth = sceneNumber(entry.depth, 0), box = entry.box;
+    return occluders.some(({ bounds, hull, depth: front }: any) => front <= depth + 0.05 && sceneRectsIntersect(box, bounds) && (
+      sceneBoundsContainPoint(bounds, box.anchor) || scenePointInPolygon(box.center, hull)
+      || sceneRectOverlapArea(box, bounds) / Math.max(1, sceneRectArea(box)) >= 0.28
+    )) || overlayCover(layer).covers(kind + entry.id, bundle, item.position, depth, width, height);
   }
 
   function sceneLabelPriorityCompare(a: any, b: any) {
@@ -290,7 +426,7 @@ function createSceneOverlayDom(host: any) {
     return sceneNumber(a && a.order, 0) - sceneNumber(b && b.order, 0);
   }
 
-  function prepareSceneLabelEntries(bundle: any, layoutCache: any, width: any, height: any) {
+  function prepareSceneLabelEntries(layer: any, bundle: any, layoutCache: any, width: any, height: any) {
     const labels = bundle && Array.isArray(bundle.labels) ? bundle.labels : [];
     const occluders = buildSceneLabelOccluders(bundle, width, height);
     const entries = [];
@@ -319,7 +455,7 @@ function createSceneOverlayDom(host: any) {
     const sorted = entries.slice().sort(sceneLabelPriorityCompare);
     const occupied = [];
     for (const entry of sorted) {
-      entry.occluded = sceneLabelOccluded(entry, occluders);
+      entry.occluded = sceneOverlayOccluded(entry, occluders, entry.label, "label", layer, bundle, width, height);
       if (entry.occluded) {
         entry.hidden = true;
         continue;
@@ -371,7 +507,7 @@ function createSceneOverlayDom(host: any) {
     return sceneNumber(a && a.order, 0) - sceneNumber(b && b.order, 0);
   }
 
-  function prepareSceneSpriteEntries(bundle: any, width: any, height: any) {
+  function prepareSceneSpriteEntries(layer: any, bundle: any, width: any, height: any) {
     const sprites = bundle && Array.isArray(bundle.sprites) ? bundle.sprites : [];
     const occluders = buildSceneLabelOccluders(bundle, width, height);
     const entries = [];
@@ -393,7 +529,7 @@ function createSceneOverlayDom(host: any) {
     }
     const sorted = entries.slice().sort(sceneSpritePriorityCompare);
     for (const entry of sorted) {
-      entry.occluded = sceneOverlayOccluded(entry, occluders, entry.sprite && entry.sprite.occlude);
+      entry.occluded = sceneOverlayOccluded(entry, occluders, entry.sprite, "sprite", layer, bundle, width, height);
       if (entry.occluded) {
         entry.hidden = true;
       }
@@ -475,7 +611,8 @@ function createSceneOverlayDom(host: any) {
     }
     applySceneOverlayHDRPolicy(layer);
 
-    const labels = prepareSceneLabelEntries(bundle, layoutCache, width, height);
+    overlayCover(layer).begin();
+    const labels = prepareSceneLabelEntries(layer, bundle, layoutCache, width, height);
     const active = new Set();
 
     for (const entry of labels) {
@@ -542,7 +679,7 @@ function createSceneOverlayDom(host: any) {
     }
     applySceneOverlayHDRPolicy(layer);
 
-    const sprites = prepareSceneSpriteEntries(bundle, width, height);
+    const sprites = prepareSceneSpriteEntries(layer, bundle, width, height);
     const active = new Set();
     for (const entry of sprites) {
       const id = entry.id;
@@ -597,7 +734,7 @@ function createSceneOverlayDom(host: any) {
     return sceneNumber(a && a.order, 0) - sceneNumber(b && b.order, 0);
   }
 
-  function prepareSceneHTMLEntries(bundle: any, width: any, height: any) {
+  function prepareSceneHTMLEntries(layer: any, bundle: any, width: any, height: any) {
     const htmlEntries = bundle && Array.isArray(bundle.html) ? bundle.html : [];
     const occluders = buildSceneLabelOccluders(bundle, width, height);
     const entries = [];
@@ -619,7 +756,7 @@ function createSceneOverlayDom(host: any) {
     }
     const sorted = entries.slice().sort(sceneHTMLPriorityCompare);
     for (const entry of sorted) {
-      entry.occluded = sceneOverlayOccluded(entry, occluders, entry.html && entry.html.occlude);
+      entry.occluded = sceneOverlayOccluded(entry, occluders, entry.html, "html", layer, bundle, width, height);
       if (entry.occluded) {
         entry.hidden = true;
       }
@@ -1501,7 +1638,8 @@ function createSceneOverlayDom(host: any) {
       return;
     }
     applySceneOverlayHDRPolicy(layer);
-    const entries = prepareSceneHTMLEntries(bundle, width, height);
+    const entries = prepareSceneHTMLEntries(layer, bundle, width, height);
+    if (overlayCover(layer).end()) textureState.requestRender?.("overlay-occlusion");
     const textureLifecycle = syncSceneHTMLTextureState(textureState, entries);
     const textureStats = sceneHTMLTextureStats(entries, textureLifecycle);
     setSceneHTMLTextureLayerAttrs(layer, textureStats, entries.length);
