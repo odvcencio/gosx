@@ -8,13 +8,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
-const transpile = (source) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-const read = (...parts) => fs.readFileSync(path.join(here, ...parts), "utf8");
+const transpile = (source: string) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+const read = (...parts: string[]) => fs.readFileSync(path.join(here, ...parts), "utf8");
 
 type AgChannelSpec = {
   targetID: number; property: string; interpolation: string; componentCount?: number;
@@ -25,7 +26,7 @@ type AgBoundChannel = {
   times: number[]; values: number[]; hint: number; ref: Float64Array;
 };
 type AgBoundClip = { name: string; duration: number; channels: AgBoundChannel[] };
-type AgFakeNode = { name: string; translation?: number[] };
+type AgFakeNode = { name: string; translation?: number[]; rotation?: number[]; scale?: number[]; matrix?: number[]; children?: number[] };
 type AgFakeModel = {
   clips: { list: AgBoundClip[]; byName: Map<string, number> };
   n: number; nodes: AgFakeNode[]; record: { poseDirty: boolean }; sourcesRequested: boolean;
@@ -43,9 +44,64 @@ type AgTestGlobals = {
   __gosx_test_rigMapHumanoid: (nodes: AgFakeNode[], skins: unknown[], scheme: string, overrides: unknown) => unknown;
   __gosx_scene3d_gltf_api?: { sceneLoadGLTFModel: (src: string) => Promise<AgGltfAsset> };
 };
+// jointMatrices is written when the model is posed.
+interface GraphSkin { joints: number[]; inverseBindMatrices: Float32Array; jointMatrices?: Float32Array }
+interface GraphClip {
+  name: string; duration: number;
+  channels: { targetNode: number; property: string; interpolation: string; times: Float32Array; values: Float32Array }[];
+}
+interface ClipSampler {
+  pose(record: GraphRecord): boolean;
+  sample(layers: object[], count: number, out: Map<number, object>): unknown;
+  __animGraph?: boolean; model?: GraphModel;
+}
+interface GraphRecord {
+  id: string; nodes: AgFakeNode[]; rootNodes: number[]; skins: GraphSkin[]; model: { rootMotion?: boolean };
+  rootTransform: Float32Array | null; poseDirty?: boolean; jointScales?: Float64Array | null;
+  clipSampler?: ClipSampler; __animGraphClips?: GraphClip[];
+}
+interface GraphModel { world: Float32Array; r: Float64Array; flags: Uint8Array; nodeClass: Uint8Array }
+// The decoder fills fixed-size lists, so each list has a count beside it.
+interface DecodedModel {
+  id: string; dt: number; detail: number; springEpoch: number; hasRoot: boolean; hold: boolean; root: Float64Array;
+  layerCount: number; layers: { weight: number; count: number; samples: Required<FrameSample>[] }[];
+  ikCount: number;
+  ik: {
+    chain: number; flags: number; weight: number; height: number; other: number; bone: number;
+    target: Float64Array; pole: Float64Array; offset: Float64Array; aim: Float64Array;
+  }[];
+  lookCount: number; look: { target: Float64Array }[];
+}
+interface GraphHolder { data: DecodedModel | null; serial: number; feedback: Float64Array; root: Float64Array; hasRoot: boolean }
+interface HumanoidMap { bone: Map<string, number>; nodeBone: Int16Array; scheme: string }
+// The members of window.__gosx_scene3d_animation_graph_api that the tests and the benchmark use.
+export interface AnimationGraphAPI {
+  bones: string[];
+  mapHumanoid(nodes: AgFakeNode[], skins: GraphSkin[], scheme: string, overrides: Record<string, string> | null): HumanoidMap;
+  retargetClips(source: { nodes: AgFakeNode[]; animations: GraphClip[] }, sourceMap: HumanoidMap, target: { nodes: AgFakeNode[] }, targetMap: HumanoidMap, prefix: string): GraphClip[];
+  createDecoder(): (bytes: Uint8Array) => { count: number; models: DecodedModel[] };
+  createModel(record: GraphRecord, clips: GraphClip[]): GraphModel;
+  evaluate(model: GraphModel, holder: GraphHolder, force?: boolean): void;
+  defineRig(hash: number, json: string): boolean;
+  holder(state: object, id: string): GraphHolder;
+  copyModel(target: DecodedModel | null, source: DecodedModel): DecodedModel;
+  solveTwoBone(model: GraphModel, a: number, b: number, c: number, x: number, y: number, z: number, pole: Float64Array | null, weight: number): void;
+}
+interface PalmChain { palmL: Float64Array; axis: Float64Array; rest: Float64Array; restInv: Float64Array; swing: number; twist: number; forearm: number }
+interface LoadedChunk {
+  sandbox: Context; context: Context; api: AnimationGraphAPI;
+  aimEnd(out: Float64Array, chain: PalmChain, end: Float64Array, parent: Float64Array, nx: number, ny: number, nz: number, weight: number): number;
+  agBindChannel: AgTestGlobals["__gosx_test_agBindChannel"]; agEvalChannel: AgTestGlobals["__gosx_test_agEvalChannel"];
+  agAttachSources: AgTestGlobals["__gosx_test_agAttachSources"]; rigMapHumanoid: AgTestGlobals["__gosx_test_rigMapHumanoid"];
+}
+// The animation chunk's API, as far as the graph chunk wraps it.
+interface AnimationAPI {
+  configureSampledRecord(state: object, record: GraphRecord, clips: GraphClip[], options: object): void;
+  applyClipFrame(...args: unknown[]): unknown;
+}
 
-export function loadChunk(extra = {}) {
-  const sandbox = { console: { warn() {}, error() {}, log() {} }, TextDecoder, performance, ...extra };
+export function loadChunk(extra = {}): LoadedChunk {
+  const sandbox: Context = { console: { warn() {}, error() {}, log() {} }, TextDecoder, performance, ...extra };
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   sandbox.document = { getElementById: () => null };
@@ -73,18 +129,29 @@ export function loadChunk(extra = {}) {
 }
 
 // --- GSA1 encoder mirroring motion/animgraph.FrameEncoder ---------------------
-export function encodeFrame(models) {
+interface FrameSample { name: string; time: number; weight: number; loop?: boolean }
+interface FrameIK {
+  chain: number; weight: number; rawFlags?: number; target?: number[]; pole?: number[]; ground?: { height: number; normal?: number[] };
+  bone?: { model: number; index: number; offset?: number[] }; aim?: { normal: number[]; weight: number };
+}
+interface FrameOverride { bone: string; weight: number; translation?: number[]; rotation?: number[]; worldSpace?: boolean }
+interface FrameModel {
+  id: string; rigHash?: number; dt?: number; detail?: number; root?: number[]; hold?: boolean; springEpoch?: number;
+  layers?: { weight: number; samples: FrameSample[] }[]; ik?: FrameIK[];
+  look?: { chain: number; weight: number; target: number[] }[]; overrides?: FrameOverride[];
+}
+export function encodeFrame(models: FrameModel[]) {
   const names: string[] = [];
   for (const m of models) {
     for (const l of m.layers || []) for (const s of l.samples) if (!names.includes(s.name)) names.push(s.name);
     for (const ov of m.overrides || []) if (!names.includes(ov.bone)) names.push(ov.bone);
   }
-  const bytes = [];
-  const u8 = (v) => bytes.push(v & 255);
-  const u16 = (v) => { u8(v); u8(v >> 8); };
-  const u32 = (v) => { u16(v & 0xffff); u16(v >>> 16); };
-  const f32 = (v) => { const b = new Uint8Array(new Float32Array([v]).buffer); for (const x of b) u8(x); };
-  const str = (s) => { const b = Buffer.from(s, "utf8"); u16(b.length); for (const x of b) u8(x); };
+  const bytes: number[] = [];
+  const u8 = (v: number) => bytes.push(v & 255);
+  const u16 = (v: number) => { u8(v); u8(v >> 8); };
+  const u32 = (v: number) => { u16(v & 0xffff); u16(v >>> 16); };
+  const f32 = (v: number) => { const b = new Uint8Array(new Float32Array([v]).buffer); for (const x of b) u8(x); };
+  const str = (s: string) => { const b = Buffer.from(s, "utf8"); u16(b.length); for (const x of b) u8(x); };
   for (const c of "GSA2") u8(c.charCodeAt(0));
   u16(names.length); names.forEach(str);
   u16(models.length);
@@ -96,7 +163,7 @@ export function encodeFrame(models) {
     str(m.id); u32(m.rigHash || 0); f32(m.dt || 0);
     u8((m.detail || 0) | (m.root ? 4 : 0) | (m.hold ? 8 : 0) | (hasOv ? 16 : 0) | (hasSpring ? 64 : 0));
     if (m.root) m.root.forEach(f32);
-    if (hasSpring) u32(m.springEpoch);
+    if (hasSpring) u32(m.springEpoch!);
     if (m.hold) continue;
     u8((m.layers || []).length);
     for (const l of m.layers || []) {
@@ -116,8 +183,8 @@ export function encodeFrame(models) {
     u8((m.look || []).length);
     for (const k of m.look || []) { u8(k.chain); f32(k.weight); k.target.forEach(f32); }
     if ((m.overrides || []).length > 0) {
-      u8(m.overrides.length);
-      for (const ov of m.overrides) {
+      u8(m.overrides!.length);
+      for (const ov of m.overrides!) {
         u16(names.indexOf(ov.bone));
         u8((ov.translation ? 1 : 0) | (ov.rotation ? 2 : 0) | (ov.worldSpace ? 4 : 0));
         f32(ov.weight);
@@ -139,7 +206,7 @@ export function encodeFrame(models) {
 //   11 Spine_twist (unmapped leaf under Spine)   12 LeftToeBase (under LeftFoot)
 // The knees sit 3 cm forward, so each leg has a bend plane.
 export function humanoid() {
-  const nodes = [
+  const nodes: AgFakeNode[] = [
     { name: "Armature", children: [1] },
     { name: "Hips", translation: [0, 1, 0], children: [2, 5, 8] },
     { name: "LeftUpLeg", translation: [0.1, 0, 0], children: [3] },
@@ -156,7 +223,7 @@ export function humanoid() {
   nodes[4].children = [12];
   nodes.push({ name: "LeftToeBase", translation: [0, -0.05, 0.12] });
   const joints = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
-  const skins = [{ joints, inverseBindMatrices: new Float32Array(joints.length * 16).map((_, i) => (i % 16 % 5 === 0 ? 1 : 0)) }];
+  const skins: GraphSkin[] = [{ joints, inverseBindMatrices: new Float32Array(joints.length * 16).map((_, i) => (i % 16 % 5 === 0 ? 1 : 0)) }];
   return { nodes, skins };
 }
 
@@ -192,9 +259,9 @@ export const RIG = {
   pelvis: { bone: "hips", maxDrop: 0.4 }, sources: [],
 };
 
-function setup(api, frameModel, { rig = RIG, record: overrides = {} } = {}) {
+function setup(api: AnimationGraphAPI, frameModel: Partial<FrameModel>, { rig = RIG, record: overrides = {} }: { rig?: object; record?: Partial<GraphRecord> } = {}) {
   const { nodes, skins } = humanoid();
-  const record = { id: "hero", nodes, rootNodes: [0], skins, model: {}, rootTransform: null, ...overrides };
+  const record: GraphRecord = { id: "hero", nodes, rootNodes: [0], skins, model: {}, rootTransform: null, ...overrides };
   api.defineRig(7, JSON.stringify(rig));
   const m = api.createModel(record, clips());
   const state = {};
@@ -203,19 +270,19 @@ function setup(api, frameModel, { rig = RIG, record: overrides = {} } = {}) {
   const frame = decode(encodeFrame([{ id: "hero", rigHash: 7, ...frameModel }]));
   holder.data = api.copyModel(holder.data, frame.models[0]);
   holder.serial++;
-  return { m, holder, record, decode, step(next) { holder.data = api.copyModel(holder.data, decode(encodeFrame([{ id: "hero", rigHash: 7, ...next }])).models[0]); holder.serial++; api.evaluate(m, holder); } };
+  return { m, holder, record, decode, step(next: Partial<FrameModel>) { holder.data = api.copyModel(holder.data, decode(encodeFrame([{ id: "hero", rigHash: 7, ...next }])).models[0]); holder.serial++; api.evaluate(m, holder); } };
 }
 
-const pos = (m, node) => [m.world[node * 16 + 12], m.world[node * 16 + 13], m.world[node * 16 + 14]];
-const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-function near(actual, expected, tol, label) {
+const pos = (m: GraphModel, node: number) => [m.world[node * 16 + 12], m.world[node * 16 + 13], m.world[node * 16 + 14]];
+const dist = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+function near(actual: number | number[] | Float32Array | Float64Array, expected: number | number[], tol: number, label: string) {
   const a = Array.isArray(actual) || ArrayBuffer.isView(actual) ? Array.from(actual) : [actual];
   const e = Array.isArray(expected) ? expected : [expected];
   assert.equal(a.length, e.length, label);
   for (let i = 0; i < a.length; i++) assert.ok(Math.abs(a[i] - e[i]) <= tol, `${label}[${i}]: ${a[i]} vs ${e[i]}`);
 }
 
-const base = (samples, extra = {}) => ({ layers: [{ weight: 1, samples }], ...extra });
+const base = (samples: FrameSample[], extra: Partial<FrameModel> = {}) => ({ layers: [{ weight: 1, samples }], ...extra });
 
 test("STEP rotations produce the Go FK child world matrix at every key", () => {
   // Match TestFKStepRotationKeysNormalizeAtKeys in motion/animgraph/fk_test.go.
@@ -236,7 +303,7 @@ test("STEP rotations produce the Go FK child world matrix at every key", () => {
     [0,   [ 1, 0, 0, 0,  0,  1, 0, 0, 0, 0, 1, 0, 2, 2, 3, 1]],
     [0.5, [ 0, 1, 0, 0, -1,  0, 0, 0, 0, 0, 1, 0, 1, 3, 3, 1]],
     [1,   [-1, 0, 0, 0,  0, -1, 0, 0, 0, 0, 1, 0, 0, 2, 3, 1]],
-  ] as const) {
+  ] satisfies [number, number[]][]) {
     const frame = decode(encodeFrame([{ id, ...base([{ name: turn.name, time, weight: 1, loop: false }]) }]));
     holder.data = api.copyModel(holder.data, frame.models[0]);
     holder.serial++;
@@ -251,7 +318,7 @@ test("STEP rotations produce the Go FK child world matrix at every key", () => {
 test("decoder reads the Go encoder's golden frame", () => {
   const { api } = loadChunk();
   const hex = fs.readFileSync(path.join(here, "..", "..", "motion", "animgraph", "testdata", "frame.golden.hex"), "utf8").trim();
-  const frame = api.createDecoder()(Uint8Array.from(hex.match(/../g).map((h) => parseInt(h, 16))));
+  const frame = api.createDecoder()(Uint8Array.from(hex.match(/../g)!.map((h) => parseInt(h, 16))));
   // The Go fixture names "rival" (joint detail 1) first, then "hero".
   assert.equal(frame.count, 2);
   assert.equal(frame.models[0].id, "rival");
@@ -285,7 +352,7 @@ test("decoder reads the Go encoder's golden frame", () => {
 test("decoder reads a palm aim from the Go golden frame", () => {
   const { api } = loadChunk();
   const hex = fs.readFileSync(path.join(here, "..", "..", "motion", "animgraph", "testdata", "frame-aim.golden.hex"), "utf8").trim();
-  const frame = api.createDecoder()(Uint8Array.from(hex.match(/../g).map((h) => parseInt(h, 16))));
+  const frame = api.createDecoder()(Uint8Array.from(hex.match(/../g)!.map((h) => parseInt(h, 16))));
   // The Go fixture (TestGoldenFrameWithAim): rightHand (chain 3) at weight 0.5
   // with a target and a palm aim (0, 2, 0) at weight 0.5; the wire carries the
   // unit normal and EndWeight x chain weight.
@@ -298,7 +365,7 @@ test("decoder reads a palm aim from the Go golden frame", () => {
 test("decoder reads root placements and placement-only models from the Go golden frame", () => {
   const { api } = loadChunk();
   const hex = fs.readFileSync(path.join(here, "..", "..", "motion", "animgraph", "testdata", "frame-root.golden.hex"), "utf8").trim();
-  const frame = api.createDecoder()(Uint8Array.from(hex.match(/../g).map((h) => parseInt(h, 16))));
+  const frame = api.createDecoder()(Uint8Array.from(hex.match(/../g)!.map((h) => parseInt(h, 16))));
   // The Go fixture (rootGoldenFrame in motion/animgraph/sampled_test.go):
   // "runner" placed at (3.5, 0.125, -42) yaw 0.75 with a sampled layer of
   // Walk at 0.25 s weight 0.75 and Run at 0.125 s weight 0.25, then "distant"
@@ -473,13 +540,13 @@ test("foot alignment tilts the foot to the ground normal", () => {
 
 // --- Aiming an end bone ------------------------------------------------------
 
-const quatMulT = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
-const quatConjT = (a) => [-a[0], -a[1], -a[2], a[3]];
-const quatAxisT = (axis, angle) => { const s = Math.sin(angle / 2), l = Math.hypot(...axis); return [axis[0] / l * s, axis[1] / l * s, axis[2] / l * s, Math.cos(angle / 2)]; };
-const quatRotT = (q, v) => { const p = quatMulT(quatMulT(q, [v[0], v[1], v[2], 0]), quatConjT(q)); return [p[0], p[1], p[2]]; };
-const angleT = (a, b) => Math.atan2(Math.hypot(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]), a[0] * b[0] + a[1] * b[1] + a[2] * b[2]);
+const quatMulT = (a: number[], b: number[]) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+const quatConjT = (a: number[]) => [-a[0], -a[1], -a[2], a[3]];
+const quatAxisT = (axis: number[], angle: number) => { const s = Math.sin(angle / 2), l = Math.hypot(...axis); return [axis[0] / l * s, axis[1] / l * s, axis[2] / l * s, Math.cos(angle / 2)]; };
+const quatRotT = (q: number[], v: number[]) => { const p = quatMulT(quatMulT(q, [v[0], v[1], v[2], 0]), quatConjT(q)); return [p[0], p[1], p[2]]; };
+const angleT = (a: number[], b: number[]) => Math.atan2(Math.hypot(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]), a[0] * b[0] + a[1] * b[1] + a[2] * b[2]);
 // A world matrix's rotation as a quaternion (scale 1), read from its columns.
-const worldQuat = (m, node) => {
+const worldQuat = (m: GraphModel, node: number) => {
   const w = m.world, o = node * 16;
   const [m00, m10, m20, m01, m11, m21, m02, m12, m22] = [w[o], w[o + 1], w[o + 2], w[o + 4], w[o + 5], w[o + 6], w[o + 8], w[o + 9], w[o + 10]];
   const tr = m00 + m11 + m22;
@@ -491,9 +558,14 @@ const worldQuat = (m, node) => {
   return q;
 };
 
+interface AimCase {
+  name: string; palmLocal: number[]; twistAxis: number[]; restLocal: number[]; endWorld: number[]; parentWorld: number[]; normal: number[];
+  maxSwing: number; maxTwist: number; forearmTwist: number; weight: number; local: number[]; midTwist: number;
+}
+
 test("the end-aim step reproduces the Go reference cases", () => {
   const { aimEnd } = loadChunk();
-  const cases = JSON.parse(fs.readFileSync(path.join(here, "..", "..", "motion", "animgraph", "testdata", "ik_end_aim.golden.json"), "utf8"));
+  const cases: AimCase[] = JSON.parse(fs.readFileSync(path.join(here, "..", "..", "motion", "animgraph", "testdata", "ik_end_aim.golden.json"), "utf8"));
   assert.ok(cases.length >= 20);
   for (const c of cases) {
     const chain = {
@@ -530,9 +602,10 @@ test("the end-aim step reproduces the Go reference cases", () => {
   }
 });
 
+interface AimSceneOptions { roll?: boolean; palm: number[]; swing?: number; twist?: number; forearm?: number; withPalm?: boolean; wrist?: number; frameIk: FrameIK[] }
 // A rolled arm (see rolledArm) with one IK chain on it. The clip turns the
 // hand away from rest so the aim has something to undo.
-function aimScene(api, { roll = true, palm, swing = 3, twist = 3, forearm = 0, withPalm = true, wrist: wristTurn = 0.5, frameIk }) {
+function aimScene(api: AnimationGraphAPI, { roll = true, palm, swing = 3, twist = 3, forearm = 0, withPalm = true, wrist: wristTurn = 0.5, frameIk }: AimSceneOptions) {
   const arm = rolledArm(roll);
   const rig = {
     v: 1, humanoid: "auto", bones: {}, masks: [], layers: [{ name: "base", mask: -1, additive: false, refClip: "", refTime: 0 }],
@@ -569,7 +642,7 @@ test("a two-bone arm aims its palm after the reach and the wrist stays where the
   // The palm in the hand's frame is the model-space palm at bind turned by
   // the hand's rest rotation (rolls[3] is the hand's world rest rotation).
   const palmLocal = quatRotT(quatConjT(aimed.arm.rolls[3]), palm);
-  const facing = (scene) => quatRotT(worldQuat(scene.m, 3), palmLocal);
+  const facing = (scene: ReturnType<typeof aimScene>) => quatRotT(worldQuat(scene.m, 3), palmLocal);
   assert.ok(angleT(facing(reach), normal) > 0.1, "without the aim the palm is off the normal");
   assert.ok(angleT(facing(aimed), normal) < 1e-4, `with the aim the palm meets the normal (off by ${angleT(facing(aimed), normal)})`);
   // Half weight: the palm is between the unaimed and the aimed one.
@@ -585,14 +658,14 @@ test("twist beyond the end bone's limit goes into the forearm", () => {
   // so a turn about X is a pure twist. The end bone may take 0.2 rad, the
   // forearm 0.5: a 0.5 rad request is 0.2 + 0.3.
   const palm = [0, -1, 0];
-  const place = (frameIk) => aimScene(api, { roll: true, palm, swing: 3, twist: 0.2, forearm: 0.5, wrist: 0, frameIk });
+  const place = (frameIk: FrameIK[]) => aimScene(api, { roll: true, palm, swing: 3, twist: 0.2, forearm: 0.5, wrist: 0, frameIk });
   const hand = pos(place([]).m, 3);
-  const normalFor = (turn) => quatRotT(quatAxisT([1, 0, 0], turn), [0, -1, 0]);
+  const normalFor = (turn: number) => quatRotT(quatAxisT([1, 0, 0], turn), [0, -1, 0]);
   const reach = place([{ chain: 0, weight: 1, target: hand }]);
   const aimed = place([{ chain: 0, weight: 1, target: hand, aim: { normal: normalFor(0.5), weight: 1 } }]);
   const palmLocal = quatRotT(quatConjT(aimed.arm.rolls[3]), palm);
   // The wrist is at rest, so the palm starts on the bind axis.
-  const facing = (scene) => quatRotT(worldQuat(scene.m, 3), palmLocal);
+  const facing = (scene: ReturnType<typeof aimScene>) => quatRotT(worldQuat(scene.m, 3), palmLocal);
   near(pos(aimed.m, 3), pos(reach.m, 3), 1e-5, "wrist stays");
   // The forearm turned 0.3 rad about its own axis relative to the reach.
   const midDelta = quatMulT(quatConjT(Array.from(reach.m.r.subarray(8, 12))), Array.from(aimed.m.r.subarray(8, 12)));
@@ -637,9 +710,9 @@ test("look-at turns the head toward a target within the angle limit", () => {
 
 test("humanoid mapping reads common naming schemes", () => {
   const { api } = loadChunk();
-  const chain = (names) => names.map((name, i) => ({ name, children: i + 1 < names.length ? [i + 1] : [] }));
+  const chain = (names: string[]) => names.map((name, i) => ({ name, children: i + 1 < names.length ? [i + 1] : [] }));
   // Each case: a parent chain of names and the canonical bones expected in order.
-  const cases = {
+  const cases: Record<string, [names: string[], bones: (string | null)[]]> = {
     mixamo: [["mixamorig:Hips", "mixamorig:Spine", "mixamorig:Spine1", "mixamorig:Spine2", "mixamorig:Neck", "mixamorig:Head", "mixamorig:HeadTop_End"],
       ["hips", "spine", "chest", "upperChest", "neck", "head", null]],
     mixamoArm: [["mixamorig:LeftShoulder", "mixamorig:LeftArm", "mixamorig:LeftForeArm", "mixamorig:LeftHand", "mixamorig:LeftHandIndex1", "mixamorig:LeftHandIndex2", "mixamorig:LeftHandIndex4"],
@@ -675,17 +748,17 @@ test("humanoid mapping reads common naming schemes", () => {
 // Build a two-bone arm whose bones carry arbitrary rest rotations (as a
 // Blender bone roll does) while the joints sit at the same places as an
 // unrotated rig. Retargeting must give the same world motion on both.
-function rolledArm(roll) {
+function rolledArm(roll: boolean) {
   // Unrotated rig: Hips (0,1,0) > LeftArm (0.2,0.4,0) > LeftForeArm +0.3 x > LeftHand +0.25 x.
-  const q = (ax, ay, az, angle) => { const s = Math.sin(angle / 2), l = Math.hypot(ax, ay, az); return [ax / l * s, ay / l * s, az / l * s, Math.cos(angle / 2)]; };
-  const mul = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
-  const conj = (a) => [-a[0], -a[1], -a[2], a[3]];
-  const rot = (a, v) => { const p = mul(mul(a, [v[0], v[1], v[2], 0]), conj(a)); return [p[0], p[1], p[2]]; };
+  const q = (ax: number, ay: number, az: number, angle: number) => { const s = Math.sin(angle / 2), l = Math.hypot(ax, ay, az); return [ax / l * s, ay / l * s, az / l * s, Math.cos(angle / 2)]; };
+  const mul = (a: number[], b: number[]) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+  const conj = (a: number[]) => [-a[0], -a[1], -a[2], a[3]];
+  const rot = (a: number[], v: number[]) => { const p = mul(mul(a, [v[0], v[1], v[2], 0]), conj(a)); return [p[0], p[1], p[2]]; };
   const rolls = roll ? [q(0, 1, 0, 0.7), q(1, 0, 0, -1.1), q(0, 0, 1, 2.0), q(1, 1, 0, 0.4)] : [[0, 0, 0, 1], [0, 0, 0, 1], [0, 0, 0, 1], [0, 0, 0, 1]];
   // World rest rotation of bone i is rolls[i]; local = conj(parent world) * world.
   const offsets = [[0, 1, 0], [0.2, 0.4, 0], [0.3, 0, 0], [0.25, 0, 0]];
   const names = roll ? ["DEF-spine", "DEF-upper_arm.L", "DEF-forearm.L", "DEF-hand.L"] : ["mixamorig:Hips", "mixamorig:LeftArm", "mixamorig:LeftForeArm", "mixamorig:LeftHand"];
-  const nodes = names.map((name, i) => {
+  const nodes: (AgFakeNode & { rotation: number[] })[] = names.map((name, i) => {
     const parentWorld = i > 0 ? rolls[i - 1] : [0, 0, 0, 1];
     return { name, rotation: mul(conj(parentWorld), rolls[i]), translation: rot(conj(parentWorld), offsets[i]), children: i < 3 ? [i + 1] : [] };
   });
@@ -706,8 +779,8 @@ test("retargeting transfers rest-relative rotation between rigs with different b
   const sMap = api.mapHumanoid(source.nodes, [], "auto", null), tMap = api.mapHumanoid(target.nodes, [], "auto", null);
   const retargeted = api.retargetClips({ nodes: source.nodes, animations: sourceClips }, sMap, { nodes: target.nodes }, tMap, "mx_");
   assert.equal(retargeted[0].name, "mx_Raise");
-  const record = (nodes) => ({ id: "x", nodes, rootNodes: [0], skins: [], model: { rootMotion: true }, rootTransform: null });
-  const evalAt = (nodes, clipList, time) => {
+  const record = (nodes: AgFakeNode[]) => ({ id: "x", nodes, rootNodes: [0], skins: [], model: { rootMotion: true }, rootTransform: null });
+  const evalAt = (nodes: AgFakeNode[], clipList: GraphClip[], time: number) => {
     const m = api.createModel(record(nodes), clipList);
     const holder = api.holder({}, "x");
     holder.data = api.copyModel(holder.data, api.createDecoder()(encodeFrame([{ id: "x", ...base([{ name: clipList[0].name, time, weight: 1 }]) }])).models[0]);
@@ -725,23 +798,23 @@ test("dispatch routes frames through the mount's clip-frame hook and reports fee
   // A real command runtime, a stand-in animation API, and a mount handle that
   // forwards applyClipFrame exactly as mount.ts does.
   const { sandbox, api } = loadChunk();
-  const sampled = [];
+  const sampled: string[] = [];
   sandbox.__gosx_scene3d_animation_api = {
     configureSampledRecord(state, record) { record.clipSampler = { pose() { sampled.push("default"); return true; }, sample(_l, _c, out) { return out; } }; },
     applyClipFrame() { return { applied: true, pending: false }; },
-  };
+  } satisfies AnimationAPI;
   const commandSource = transpile(read("..", "runtime", "scene3d", "command-runtime.ts"));
   vm.runInContext(commandSource, vm.createContext(sandbox));
   const { nodes, skins } = humanoid();
-  const record = { id: "hero", nodes, rootNodes: [0], skins, model: {}, rootTransform: null };
+  const record: GraphRecord = { id: "hero", nodes, rootNodes: [0], skins, model: {}, rootTransform: null };
   const state = { _modelSkins: [record] };
   sandbox.__gosx_scene3d_animation_api.configureSampledRecord(state, record, clips(), {});
-  const posed = [];
+  const posed: string[] = [];
   const handle = {
     __gosxScene3DCommandReady: true,
     applyCommands() {},
-    applyClipFrame(models) {
-      return sandbox.__gosx_scene3d_command_bridge.applyMountedClipFrame(state, models, sandbox.__gosx_scene3d_animation_api, (rec) => { posed.push(rec.id); rec.clipSampler.pose(rec); }, () => {}, handle);
+    applyClipFrame(models: unknown) {
+      return sandbox.__gosx_scene3d_command_bridge.applyMountedClipFrame(state, models, sandbox.__gosx_scene3d_animation_api, (rec: GraphRecord) => { posed.push(rec.id); rec.clipSampler!.pose(rec); }, () => {}, handle);
     },
   };
   sandbox.__gosx.engines = new Map([["scene", { handle }]]);
@@ -754,7 +827,7 @@ test("dispatch routes frames through the mount's clip-frame hook and reports fee
   const result = scene3d.dispatchAnimationFrame("scene", bytes);
   assert.deepEqual({ ...result }, { applied: true, pending: false });
   assert.deepEqual(posed, ["hero"]);
-  assert.equal(record.clipSampler.__animGraph, true);
+  assert.equal(record.clipSampler!.__animGraph, true);
   assert.ok(ArrayBuffer.isView(skins[0].jointMatrices) && skins[0].jointMatrices.length === 12 * 16, "joint matrices written");
   const out = new Float64Array(64);
   const count = scene3d.animationFeedback("scene", "hero", out);
@@ -777,10 +850,10 @@ test("a frame's root placement moves the model, and a placement-only entry keeps
   sandbox.__gosx_scene3d_animation_api = {
     configureSampledRecord(state, record) { record.clipSampler = { pose() { return true; }, sample(_l, _c, out) { return out; } }; },
     applyClipFrame() { return { applied: true, pending: false }; },
-  };
+  } satisfies AnimationAPI;
   vm.runInContext(transpile(read("..", "runtime", "scene3d", "command-runtime.ts")), vm.createContext(sandbox));
   const { nodes, skins } = humanoid();
-  const record = { id: "hero", nodes, rootNodes: [0], skins, model: {}, rootTransform: null, poseDirty: false };
+  const record: GraphRecord = { id: "hero", nodes, rootNodes: [0], skins, model: {}, rootTransform: null, poseDirty: false };
   const state = { _modelSkins: [record] };
   sandbox.__gosx_scene3d_animation_api.configureSampledRecord(state, record, clips(), {});
   record.__animGraphClips = clips();
@@ -788,8 +861,8 @@ test("a frame's root placement moves the model, and a placement-only entry keeps
   // it takes {x, y, z, rotationY}, builds a translation and a rotation about
   // +Y (column-major), and marks the record dirty. The patch object is reused
   // between calls, so the stand-in copies what it reads.
-  const placed = [];
-  const place = (st, rec, patch) => {
+  const placed: (string | number)[][] = [];
+  const place = (st: object, rec: GraphRecord, patch: { x: number; y: number; z: number; rotationY: number }) => {
     assert.equal(st, state);
     assert.deepEqual(Object.keys(patch).sort(), ["rotationY", "x", "y", "z"]);
     const { x, y, z, rotationY: yaw } = patch;
@@ -802,15 +875,15 @@ test("a frame's root placement moves the model, and a placement-only entry keeps
   const handle = {
     __gosxScene3DCommandReady: true,
     applyCommands() {},
-    applyClipFrame(models) {
-      return sandbox.__gosx_scene3d_command_bridge.applyMountedClipFrame(state, models, sandbox.__gosx_scene3d_animation_api, (rec) => { posed++; rec.clipSampler.pose(rec); }, () => {}, handle, place);
+    applyClipFrame(models: unknown) {
+      return sandbox.__gosx_scene3d_command_bridge.applyMountedClipFrame(state, models, sandbox.__gosx_scene3d_animation_api, (rec: GraphRecord) => { posed++; rec.clipSampler!.pose(rec); }, () => {}, handle, place);
     },
   };
   sandbox.__gosx.engines = new Map([["scene", { handle }]]);
   const scene3d = sandbox.__gosx.scene3d;
   scene3d.defineAnimationRig(7, JSON.stringify(RIG));
   const hips = 0, leftFoot = 3; // joint indexes; inverse binds are identity
-  const jointPos = (joint) => Array.from(skins[0].jointMatrices.subarray(joint * 16 + 12, joint * 16 + 15));
+  const jointPos = (joint: number) => Array.from(skins[0].jointMatrices!.subarray(joint * 16 + 12, joint * 16 + 15));
   const quarter = Math.fround(Math.PI / 2);
 
   // Bob at 0.5 s lifts the hips to y = 1.1 (its X/Z travel is root motion and
@@ -823,7 +896,7 @@ test("a frame's root placement moves the model, and a placement-only entry keeps
   near(jointPos(hips), [2, 1.6, -3], 1e-5, "hips after the placed frame");
   near(jointPos(leftFoot), [2, 0.7, -3.1], 1e-5, "left foot after the placed frame");
   assert.equal(record.poseDirty, false, "the frame's own pose pass leaves nothing for the mount to redo");
-  const spine = Array.from(record.clipSampler.model.r.subarray(8 * 4, 8 * 4 + 4));
+  const spine = Array.from(record.clipSampler!.model!.r.subarray(8 * 4, 8 * 4 + 4));
 
   // A placement-only entry moves the model to (5, 0, 1) facing +Z and keeps
   // the pose: hips (5, 1.1, 1), left foot (5.1, 0.2, 1), spine unchanged.
@@ -833,7 +906,7 @@ test("a frame's root placement moves the model, and a placement-only entry keeps
   assert.equal(posed, 2);
   near(jointPos(hips), [5, 1.1, 1], 1e-5, "hips after the placement-only entry");
   near(jointPos(leftFoot), [5.1, 0.2, 1], 1e-5, "left foot after the placement-only entry");
-  near(record.clipSampler.model.r.subarray(8 * 4, 8 * 4 + 4), spine, 0, "local pose kept");
+  near(record.clipSampler!.model!.r.subarray(8 * 4, 8 * 4 + 4), spine, 0, "local pose kept");
 
   // A frame without a root leaves the model where it is and stops placing.
   const free = encodeFrame([{ id: "hero", rigHash: 7, ...base([{ name: "Bob", time: 0, weight: 1 }]) }]);
@@ -844,18 +917,21 @@ test("a frame's root placement moves the model, and a placement-only entry keeps
   // A record that hydrates later starts at its holder's last root.
   scene3d.dispatchAnimationFrame("scene", encodeFrame([{ id: "hero", rigHash: 7, root: [-4, 0, 9, 0], hold: true }]));
   const again = humanoid();
-  const rehydrated = { id: "hero", nodes: again.nodes, rootNodes: [0], skins: again.skins, model: {}, rootTransform: null, poseDirty: false };
+  const rehydrated: GraphRecord = { id: "hero", nodes: again.nodes, rootNodes: [0], skins: again.skins, model: {}, rootTransform: null, poseDirty: false };
   state._modelSkins = [rehydrated];
   sandbox.__gosx_scene3d_animation_api.configureSampledRecord(state, rehydrated, clips(), {});
   assert.deepEqual(placed[placed.length - 1], ["hero", -4, 0, 9, 0], "the re-hydrated record is placed before its first pose");
-  assert.deepEqual(Array.from(rehydrated.rootTransform.subarray(12, 15)), [-4, 0, 9]);
+  assert.deepEqual(Array.from(rehydrated.rootTransform!.subarray(12, 15)), [-4, 0, 9]);
 });
 
 test("the animation API hook captures clips for records created after the chunk loads", () => {
   const { sandbox } = loadChunk();
-  const captured = [];
-  sandbox.__gosx_scene3d_animation_api = { configureSampledRecord(_s, record) { record.clipSampler = { pose() { return true; }, sample() {} }; captured.push(record.id); }, applyClipFrame() {} };
-  const record = { id: "late" };
+  const captured: string[] = [];
+  sandbox.__gosx_scene3d_animation_api = {
+    configureSampledRecord(_s, record) { record.clipSampler = { pose() { return true; }, sample() {} }; captured.push(record.id); },
+    applyClipFrame() {},
+  } satisfies AnimationAPI;
+  const record: Pick<GraphRecord, "id" | "__animGraphClips"> = { id: "late" };
   const list = clips();
   sandbox.__gosx_scene3d_animation_api.configureSampledRecord({}, record, list, {});
   assert.deepEqual(captured, ["late"]);
@@ -885,12 +961,12 @@ test("a rig defined after the first frame binds on the next frame", () => {
 
 test("joint detail fades fingers, eyes and twist bones out without snapping", () => {
   const { api } = loadChunk();
-  const play = (detail, dt = 0.1) => base([{ name: "Detail", time: 0, weight: 1, loop: true }], { detail, dt });
+  const play = (detail: number, dt = 0.1) => base([{ name: "Detail", time: 0, weight: 1, loop: true }], { detail, dt });
   const { m, holder, step } = setup(api, play(0));
   api.evaluate(m, holder);
   // Classes: the eye is class 1, the twist bone and the toe class 2.
   assert.deepEqual([m.nodeClass[10], m.nodeClass[11], m.nodeClass[12], m.nodeClass[8]], [1, 2, 2, 0]);
-  const angleX = (node) => 2 * Math.atan2(m.r[node * 4], m.r[node * 4 + 3]);
+  const angleX = (node: number) => 2 * Math.atan2(m.r[node * 4], m.r[node * 4 + 3]);
   near([angleX(10), angleX(11), angleX(12)], [Math.PI / 4, Math.PI / 4, Math.PI / 4], 1e-6, "all detail joints animate at detail 0");
   // Detail 1: the eye (class 1) eases out by 0.1 / 0.25 per 0.1 s frame.
   step(play(1));
@@ -912,12 +988,12 @@ test("a frame without new data re-skins the moved model and keeps the pose", () 
   api.evaluate(m, holder);
   const footY = pos(m, 4)[1], spineRot = Array.from(m.r.subarray(32, 36));
   const footJoint = 3; // LeftFoot is joint 3 of the skin; its inverse bind is identity
-  const before = Array.from(record.skins[0].jointMatrices.subarray(footJoint * 16 + 12, footJoint * 16 + 15));
+  const before = Array.from(record.skins[0].jointMatrices!.subarray(footJoint * 16 + 12, footJoint * 16 + 15));
   near(before, pos(m, 4), 1e-6, "joint matrix places the foot");
   // The model moves 2 m along X (a live transform patch); no new frame.
   record.rootTransform = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 0, 0, 1]);
   api.evaluate(m, holder);
-  const after = Array.from(record.skins[0].jointMatrices.subarray(footJoint * 16 + 12, footJoint * 16 + 15));
+  const after = Array.from(record.skins[0].jointMatrices!.subarray(footJoint * 16 + 12, footJoint * 16 + 15));
   near(after, [before[0] + 2, before[1], before[2]], 1e-5, "foot joint carried by the move, IK result kept");
   near(m.r.subarray(32, 36), spineRot, 0, "local pose untouched");
   // A forced evaluation re-solves IK against the moved model: still the
@@ -931,26 +1007,29 @@ test("a frame without new data re-skins the moved model and keeps the pose", () 
   api.evaluate(plain.m, plain.holder);
   plain.record.rootTransform = new Float32Array([0, 0, -1.5, 0, 0, 1.5, 0, 0, 1.5, 0, 0, 0, -3, 0.5, 1, 1]);
   api.evaluate(plain.m, plain.holder);
-  const cheap = Array.from(plain.record.skins[0].jointMatrices);
+  const cheap = Array.from(plain.record.skins[0].jointMatrices!);
   api.evaluate(plain.m, plain.holder, true);
-  near(cheap, Array.from(plain.record.skins[0].jointMatrices), 2e-5, "re-skin equals a full evaluation");
+  near(cheap, Array.from(plain.record.skins[0].jointMatrices!), 2e-5, "re-skin equals a full evaluation");
 });
 
 test("IK reaches a bone of another model posed in the same frame", () => {
   const { sandbox, api } = loadChunk();
-  sandbox.__gosx_scene3d_animation_api = { configureSampledRecord(_s, record) { record.clipSampler = { pose() { return true; }, sample() {} }; }, applyClipFrame() { return { applied: true }; } };
+  sandbox.__gosx_scene3d_animation_api = {
+    configureSampledRecord(_s, record) { record.clipSampler = { pose() { return true; }, sample() {} }; },
+    applyClipFrame() { return { applied: true }; },
+  } satisfies AnimationAPI;
   vm.runInContext(transpile(read("..", "runtime", "scene3d", "command-runtime.ts")), vm.createContext(sandbox));
-  const make = (id, x) => {
+  const make = (id: string, x: number) => {
     const { nodes, skins } = humanoid();
-    const record = { id, nodes, rootNodes: [0], skins, model: {}, rootTransform: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1]) };
+    const record: GraphRecord = { id, nodes, rootNodes: [0], skins, model: {}, rootTransform: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1]) };
     sandbox.__gosx_scene3d_animation_api.configureSampledRecord(state, record, clips(), {});
     return record;
   };
-  const state = {};
+  const state: { _modelSkins?: GraphRecord[] } = {};
   state._modelSkins = [make("a", 0), make("b", 0.3)];
   const handle = {
     __gosxScene3DCommandReady: true, applyCommands() {},
-    applyClipFrame(models) { return sandbox.__gosx_scene3d_command_bridge.applyMountedClipFrame(state, models, sandbox.__gosx_scene3d_animation_api, (rec) => rec.clipSampler.pose(rec), () => {}, handle); },
+    applyClipFrame(models: unknown) { return sandbox.__gosx_scene3d_command_bridge.applyMountedClipFrame(state, models, sandbox.__gosx_scene3d_animation_api, (rec: GraphRecord) => rec.clipSampler!.pose(rec), () => {}, handle); },
   };
   sandbox.__gosx.engines = new Map([["scene", { handle }]]);
   const scene3d = sandbox.__gosx.scene3d;
@@ -1089,7 +1168,7 @@ test("world-space overrides give one pose whatever order the caller lists them i
   const rotZ90 = [0, 0, Math.SQRT1_2, Math.SQRT1_2];
   const spine = { bone: "spine", rotation: rotZ90, weight: 1, worldSpace: true };
   const head = { bone: "head", rotation: [0, 0, 0, 1], weight: 1, worldSpace: true };
-  const pose = (overrides: unknown[]) => {
+  const pose = (overrides: FrameOverride[]) => {
     const f = setup(api, base([], { overrides }));
     api.evaluate(f.m, f.holder);
     return { spine: worldQuat(f.m, 8), head: worldQuat(f.m, 9) };

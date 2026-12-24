@@ -18,8 +18,8 @@ async function mountScene(extra = {}, environment = {}) {
   raf.flush(now);
   await H.flushAsyncWork();
   const canvas = mount.children[0];
-  const renders = () => canvas._webglContext.ops.filter(op => op[0] === "clear").length;
-  const tick = time => { now = time; raf.flush(now); };
+  const renders = () => canvas._webglContext!.ops.filter(op => op[0] === "clear").length;
+  const tick = (time: number) => { now = time; raf.flush(now); };
   return { mount, canvas, tick, renders, env };
 }
 
@@ -68,7 +68,7 @@ for (const [name, extra, expected, input] of [
 
 test("transitions retain display cadence alongside ambient spin", async () => {
   const s = await mountScene({ autoRotate: true });
-  s.mount.__gosxScene3DState._transitions.push({ startTime: 1000, duration: 10000,
+  s.mount.__gosxScene3DState!._transitions.push({ startTime: 1000, duration: 10000,
     entry: {}, delta: {}, target: {} });
   for (let i = 1; i <= 120; i++) s.tick(1000 + i * 1000 / 120);
   const before = s.renders();
@@ -84,7 +84,7 @@ test("Canvas2D draws CSS coordinates at the capped backing scale below DPR 1", a
   assert.equal(s.mount.getAttribute("data-gosx-scene3d-css-width"), "2560");
   assert.equal(canvas.width, 1920);
   assert.equal(canvas.height, 1080);
-  const scales = canvas._canvasContext.ops.filter(op => op[0] === "scale");
+  const scales = canvas._canvasContext!.ops.filter(op => op[0] === "scale");
   assert.ok(scales.length > 0, "capped Canvas2D frames must scale their CSS coordinates");
   assert.deepEqual(scales.at(-1), ["scale", 0.75, 0.75]);
 });
@@ -113,8 +113,8 @@ for (const reason of ["motion-frame", "motion-binding", "motion-dispose"]) {
   test(`${reason} does not extend the user-input window`, async () => {
     const s = await mountScene();
     for (let i = 1; i <= 120; i++) s.tick(1000 + i * 1000 / 120);
-    s.env.context.__gosx_scene3d_command_bridge = {applyMountedMotionFrame: (_state, _batches, _update, schedule) => schedule(reason)};
-    s.mount.__gosxScene3DHandle.applyMotionFrame([]);
+    s.env.context.__gosx_scene3d_command_bridge = {applyMountedMotionFrame: (_state: object, _batches: object[], _update: unknown, schedule: (reason: string) => void) => schedule(reason)};
+    s.mount.__gosxScene3DHandle!.applyMotionFrame([]);
     s.tick(2000 + 1000 / 120);
     const before = s.renders();
     for (let i = 2; i <= 13; i++) s.tick(2000 + i * 1000 / 120);

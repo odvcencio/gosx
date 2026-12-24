@@ -12,11 +12,11 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const fixture = require(path.join(__dirname, 'testdata', 'cubic-spline-fixture.cts'));
+const fixture: CubicSplineFixture = require(path.join(__dirname, 'testdata', 'cubic-spline-fixture.cts'));
 
 const { test } = require('node:test');
 
-function assertCloseArray(actual, expected, tol, label) {
+function assertCloseArray(actual: number[], expected: number[], tol: number, label: string) {
   assert.ok(Array.isArray(actual) && actual.length === expected.length,
     label + ': missing or wrong length (got ' + (actual && actual.length) + ')');
   for (let i = 0; i < expected.length; i += 1) {
@@ -25,16 +25,16 @@ function assertCloseArray(actual, expected, tol, label) {
   }
 }
 
-const COMP_SIZE = { 5126: 4, 5123: 2 };
-const COMP_COUNT = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
+const COMP_SIZE: Record<number, number> = { 5126: 4, 5123: 2 };
+const COMP_COUNT: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
 
-function parseGLB(buf) {
+function parseGLB(buf: Buffer) {
   assert.ok(buf.length >= 12, 'GLB too short');
   assert.strictEqual(buf.readUInt32LE(0), fixture.GLB_MAGIC, 'magic');
   assert.strictEqual(buf.readUInt32LE(4), 2, 'version');
   assert.strictEqual(buf.readUInt32LE(8), buf.length, 'total length field matches buffer');
   let off = 12;
-  const chunks = {};
+  const chunks: Record<number, Buffer> = {};
   while (off < buf.length) {
     const len = buf.readUInt32LE(off);
     const type = buf.readUInt32LE(off + 4);
@@ -51,7 +51,11 @@ function parseGLB(buf) {
   return { json: JSON.parse(jsonChunk.toString('utf8')), bin: binChunk };
 }
 
-function readAccessor(gltf, bin, index) {
+interface BinaryLayout {
+  accessors: { bufferView: number; byteOffset?: number; componentType: number; type: string; count: number }[];
+  bufferViews: { byteOffset: number; byteLength: number }[];
+}
+function readAccessor(gltf: BinaryLayout, bin: Buffer, index: number) {
   const acc = gltf.accessors[index];
   assert.ok(acc, 'accessor ' + index + ' present');
   const bv = gltf.bufferViews[acc.bufferView];
@@ -166,7 +170,7 @@ test('one clip with five channels over times [0,4]; four CUBICSPLINE + one LINEA
 
 test('CUBICSPLINE keys store exact endpoint values and derivative tangents', () => {
   const anim = json.animations[0];
-  const out = (i) => readAccessor(json, bin, anim.samplers[i].output);
+  const out = (i: number) => readAccessor(json, bin, anim.samplers[i].output);
   // Triplets per key: [inTangent, value, outTangent]; first in-tangent and
   // last out-tangent are unused and zero.
   assertCloseArray(out(0), [

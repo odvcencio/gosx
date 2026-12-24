@@ -41,12 +41,21 @@ import { createRequire } from 'node:module';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import type { CrowdMotion, CrowdSkin, SceneBundleCamera, SceneDrawBundle } from './runtime-test-harness.ts';
 
 const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const H = require(path.join(here, 'runtime-test-harness.ts'));
 
-function arg(name, fallback) {
+interface SceneObject { vertices: { immutable?: boolean; revision?: number }; _crowdSkin?: CrowdSkin; _crowdMotion?: CrowdMotion }
+interface CrowdAgent extends SceneObject { _crowdSkin: CrowdSkin }
+interface SceneApi {
+  normalizeSceneObject(props: object, index: number): SceneObject;
+  createSceneRenderBundle(...frame: unknown[]): SceneDrawBundle;
+  prepareScene(bundle: SceneDrawBundle, camera: SceneBundleCamera, viewport: object, previous: object | null): object;
+}
+
+function arg(name: string, fallback: string) {
   const index = process.argv.indexOf('--' + name);
   return index >= 0 && process.argv[index + 1] ? process.argv[index + 1] : fallback;
 }
@@ -57,9 +66,9 @@ const warmup = 40;
 
 // Run bootstrap.js with ordinary globals, as a browser does. A contextified VM
 // global makes numeric work several times slower and would swamp the result.
-async function loadAPI() {
+async function loadAPI(): Promise<SceneApi> {
   const env = H.createContext({});
-  const names = ['window', 'globalThis', 'document', 'console', 'navigator', 'performance', 'Date', 'Math', 'JSON',
+  const names: (keyof typeof globalThis)[] = ['window', 'globalThis', 'document', 'console', 'navigator', 'performance', 'Date', 'Math', 'JSON',
     'requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
     'fetch', 'Image', 'ResizeObserver', 'IntersectionObserver', 'MutationObserver', 'getComputedStyle', 'matchMedia',
     'WebGL2RenderingContext', 'GPUBufferUsage', 'GPUTextureUsage', 'GPUShaderStage', 'CustomEvent', 'Event',
@@ -84,12 +93,12 @@ function cubeVertices() {
       joints.push(0, 0, 0, 0); weights.push(1, 0, 0, 0);
     }
   }
-  const f32 = values => new Float32Array(values);
+  const f32 = (values: number[]) => new Float32Array(values);
   return { count: 36, positions: f32(positions), normals: f32(normals), uvs: f32(uvs), tangents: f32(tangents),
     joints: f32(joints), weights: f32(weights) };
 }
 
-function makeCrowd(api, count) {
+function makeCrowd(api: SceneApi, count: number): { objects: CrowdAgent[]; batch: { id: string } } {
   const shared = cubeVertices();
   const proto = api.normalizeSceneObject({ id: 'proto', kind: 'mesh', vertices: shared, materialKind: 'standard',
     color: '#c8b27a', roughness: .6, receiveShadow: true, pickable: false }, 0);
@@ -111,7 +120,7 @@ function makeCrowd(api, count) {
       object._crowdMotion = { atlas, clipTable: { count: 1 }, record: new Float32Array(24), dirty: true,
         bounds: { minX: -1, minY: -1, minZ: -1, maxX: 1, maxY: 1, maxZ: 1 } };
     }
-    objects.push(object);
+    objects.push(object as CrowdAgent);
   }
   return { objects, batch };
 }
@@ -119,7 +128,7 @@ function makeCrowd(api, count) {
 // The writes sceneUpdateRigidInstanceMotion (motion mode) and the pose path
 // (pose mode) make. Both signal the bundle builder the way the runtime does:
 // motion writers set _crowdMotion.dirty, pose writers bump _crowdSkin.rev.
-function applyMotionFrame(crowd, tick) {
+function applyMotionFrame(crowd: ReturnType<typeof makeCrowd>, tick: number) {
   for (const object of crowd.objects) {
     if (object._crowdMotion) {
       object._crowdMotion.record[0] = tick * .1;
@@ -132,19 +141,19 @@ function applyMotionFrame(crowd, tick) {
   }
 }
 
-function median(values) {
+function median(values: number[]) {
   const sorted = values.slice().sort((a, b) => a - b);
   return sorted[sorted.length >> 1];
 }
 
-function runCase(api, count, kind) {
+function runCase(api: SceneApi, count: number, kind: string) {
   const crowd = makeCrowd(api, count);
   const camera = { x: 0, y: 6, z: 24, fov: 60, near: .1, far: 600 };
   const viewport = { cssWidth: 1280, cssHeight: 720, pixelWidth: 1280, pixelHeight: 720, pixelRatio: 1 };
   const capabilities = { retainedGeometry: true, worldBakedAttributeViews: true, rigidImportedBatches: true, crowdBatches: true };
   const lights = [{ id: 'sun', kind: 'directional', directionX: .3, directionY: -1, directionZ: -.4, intensity: 1.2 }];
   let prepared = null;
-  const bundleMS = [], plannerMS = [];
+  const bundleMS: number[] = [], plannerMS: number[] = [];
   for (let frame = -warmup; frame < frames; frame++) {
     if (kind === 'b') camera.x = Math.sin(frame * .05) * 4;
     if (kind === 'c') applyMotionFrame(crowd, frame);

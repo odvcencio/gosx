@@ -25,13 +25,14 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import type { Context } from "node:vm";
 
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
 
-function readSource(name) {
+function readSource(name: string) {
   return fs.readFileSync(name.startsWith("../") ? path.join(__dirname, name) : path.join(srcDir, name), "utf8");
 }
 
@@ -41,7 +42,7 @@ const gltfSource = ts.transpileModule(readSource("../runtime/scene3d/gltf.ts"), 
 }).outputText;
 
 function createContext() {
-  const sandbox = {
+  const sandbox: Context = {
     console: { warn: () => {}, error: () => {}, log: () => {} },
     Math, JSON, Number, Object, Array, Map, Set, Error, isFinite,
     Float32Array, Float64Array,
@@ -72,11 +73,11 @@ function loadGltfContext() {
   return context;
 }
 
-function run(context, expression) {
+function run(context: Context, expression: string) {
   return JSON.parse(JSON.stringify(vm.runInContext(expression, context)));
 }
 
-function assertVecClose(actual, expected, epsilon = 1e-6) {
+function assertVecClose(actual: ArrayLike<number>, expected: number[], epsilon = 1e-6) {
   assert.equal(actual.length, expected.length);
   for (let i = 0; i < expected.length; i++) {
     assert.ok(

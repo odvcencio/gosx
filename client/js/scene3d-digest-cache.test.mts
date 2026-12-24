@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 const source = fs.readFileSync(new URL("bootstrap-src/13-scene-material.ts", import.meta.url), "utf8");
 function harness() {
-  const c = {};
+  const c: Context = {};
   vm.runInNewContext(source.slice(source.indexOf("  var sceneLongStringHashes")), c);
   return c;
 }
-function reference(seed, value) {
+function reference(seed: number, value: string) {
   const text = String(value || "");
   let digest = text.length < 256 ? seed : 2166136261;
   for (let i = 0; i < text.length; i++) digest = Math.imul(digest ^ text.charCodeAt(i), 16777619) >>> 0;

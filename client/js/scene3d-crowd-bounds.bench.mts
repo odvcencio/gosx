@@ -11,12 +11,16 @@ const paths = process.argv.slice(2);
 assert.ok(paths.length, 'supply authored GLB paths');
 const { context: c, allocations } = crowdContext({ decode: true });
 const before = crowdContext({ baseline: '9c748bbe484298c077c04468f7ac321d4d635c3c' }).context;
+interface SkinResult {
+  skinIndex: number; joints: number; rows: number; primitives: number; paletteBytes: number;
+  obsoleteWork: number; actualWork: number; coldMS: number; previousGuard: string;
+}
 const results = [], animated = [];
 for (const path of paths) {
   const decodeStart = performance.now();
   const asset = decodedGLB(c, path);
   const decodeMS = performance.now() - decodeStart;
-  const result = { path, sha256: createHash('sha256').update(fs.readFileSync(path)).digest('hex'), decodeMS, skins: [] };
+  const result: { path: string; sha256: string; decodeMS: number; skins: SkinResult[] } = { path, sha256: createHash('sha256').update(fs.readFileSync(path)).digest('hex'), decodeMS, skins: [] };
   for (let skinIndex = 0; skinIndex < asset.skins.length; skinIndex++) {
     const start = performance.now();
     const atlas = c.sceneBuildCrowdAtlas(asset, skinIndex);
@@ -33,7 +37,7 @@ for (const path of paths) {
     }
     let previousGuard = 'accepted';
     try { before.sceneBuildCrowdAtlas(asset, skinIndex); }
-    catch (error) { previousGuard = error.message; }
+    catch (error: unknown) { previousGuard = (error as Error).message; }
     result.skins.push({ skinIndex, joints: asset.skins[skinIndex].joints.length, rows: atlas.height, primitives: atlas.primitives.size, paletteBytes: atlas.data.byteLength, obsoleteWork, actualWork, coldMS, previousGuard });
     animated.push({ asset, skinIndex, atlas, primitives: Array.from(atlas.primitives.values()), pose: { animation: atlas.clips.keys().next().value, animationTime: .5, animationLoop: true }, rows: new c.Float32Array(3) });
   }

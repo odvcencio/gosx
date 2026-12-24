@@ -4,6 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { createRequire } from "node:module";
+import type { MeasureObserver } from "./scene3d-bench-client.test.mts";
+import type { FakeGPUCommandBuffer, FakeGPUPass, WebGPUFrameStats } from "./runtime-test-harness.ts";
 const { readSceneCoreSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
 
 const require = createRequire(import.meta.url);
@@ -16,7 +18,9 @@ const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.t
 
 const REPO_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "..");
 
-function readRepoFile(relPath) {
+interface BenchReport { cpuSamples: number; cpuSubmitMs: { p50: number; p95: number; mean: number } }
+
+function readRepoFile(relPath: string) {
   return fs.readFileSync(path.join(REPO_ROOT, relPath), "utf8");
 }
 
@@ -36,40 +40,40 @@ test("scene3d-bench-client.js statsFrom aligns on p50/p95/mean", () => {
       textContent: "",
       listeners: {},
       getAttribute: () => "crowd",
-      addEventListener(name, fn) {
+      addEventListener(this: { listeners: Record<string, () => void> }, name: string, fn: () => void) {
         this.listeners[name] = fn;
       },
     });
   }
   const mount = {
-    getAttribute: (name) =>
+    getAttribute: (name: string) =>
       name === "data-gosx-scene3d-renderer"
         ? "webgpu"
         : name === "data-gosx-scene3d-mounted"
           ? "true"
           : null,
   };
-  let perfObs;
-  let copied;
+  let perfObs!: MeasureObserver;
+  let copied!: BenchReport;
   const ctx = {
     window: {},
     console,
     URL,
     Float64Array,
     Date,
-    navigator: { userAgent: "parity-test", clipboard: { writeText: async (s) => { copied = JSON.parse(s); } } },
+    navigator: { userAgent: "parity-test", clipboard: { writeText: async (s: string) => { copied = JSON.parse(s); } } },
     document: {
       readyState: "complete",
       addEventListener() {},
       removeEventListener() {},
-      getElementById: (id) => elements.get(id) ?? null,
+      getElementById: (id: string) => elements.get(id) ?? null,
       querySelector: () => mount,
       querySelectorAll: () => [],
       createElement: () => ({ getContext: () => null }),
     },
     performance: { now: () => 100, clearMeasures() {} },
     PerformanceObserver: class {
-      constructor(fn) {
+      constructor(fn: MeasureObserver) {
         perfObs = fn;
       }
       observe() {}
@@ -94,44 +98,33 @@ test("scene3d-bench-client.js statsFrom aligns on p50/p95/mean", () => {
   });
 });
 
-interface BenchOp {
-  kind?: string;
-  label?: any;
-  descriptor?: any;
-  [key: string]: any;
-}
-
-interface BenchEncoderRecord {
-  label?: any;
-  computePasses: any[];
-  renderPasses: any[];
-  ops: BenchOp[];
-  hasTimestampWrites: boolean;
-  [key: string]: any;
-}
+interface BenchPass { label?: string; hasTimestampWrites: boolean }
+interface BenchOp { kind: string; label?: string; descriptor?: FakeGPUPass["descriptor"] }
+interface BenchEncoderRecord extends BenchPass { computePasses: BenchPass[]; renderPasses: BenchPass[]; ops: BenchOp[] }
+type BenchCommandBuffer = FakeGPUCommandBuffer & { _benchRecord?: BenchEncoderRecord };
 
 test("crowd >= 10k buffer, dispatch, and indirect-draw math on fake WebGPU device", async () => {
-  const encoders: any[] = [];
-  const submits: any[] = [];
+  const encoders: BenchEncoderRecord[] = [];
+  const submits: BenchEncoderRecord[] = [];
   const harness = await createBoardWebGPUHarness({ modelChunk: true,
     fresh: true,
     fakeDeviceOptions: { renderBundles: true, timestampQuery: true },
-    configureDevice(device: any) {
+    configureDevice(device) {
       const createEncoder = device.createCommandEncoder;
-      device.createCommandEncoder = function (desc: any) {
+      device.createCommandEncoder = function (desc) {
         const enc = createEncoder.call(this, desc);
         const record: BenchEncoderRecord = {
           label: desc && desc.label,
-          computePasses: [] as any[],
-          renderPasses: [] as any[],
+          computePasses: [],
+          renderPasses: [],
           // Ordered within-encoder ops (S3D-13): render begins/ends and
           // compute passes in the order they were encoded on this encoder.
-          ops: [] as BenchOp[],
+          ops: [],
           hasTimestampWrites: false,
         };
         encoders.push(record);
         const origCompute = enc.beginComputePass;
-        enc.beginComputePass = function (pDesc: any) {
+        enc.beginComputePass = function (pDesc) {
           const pass = origCompute.call(this, pDesc);
           const hasTS = Boolean(pDesc && pDesc.timestampWrites);
           if (hasTS) record.hasTimestampWrites = true;
@@ -143,8 +136,8 @@ test("crowd >= 10k buffer, dispatch, and indirect-draw math on fake WebGPU devic
           return pass;
         };
         const origRender = enc.beginRenderPass;
-        enc.beginRenderPass = function (pDesc: any) {
-          const pass = origRender.call(this, pDesc);
+        enc.beginRenderPass = function (pDesc) {
+          const pass: FakeGPUPass & { _benchEndWrapped?: boolean } = origRender.call(this, pDesc);
           const hasTS = Boolean(pDesc && pDesc.timestampWrites);
           if (hasTS) record.hasTimestampWrites = true;
           record.renderPasses.push({
@@ -154,7 +147,7 @@ test("crowd >= 10k buffer, dispatch, and indirect-draw math on fake WebGPU devic
           record.ops.push({ kind: "render-begin", label: pDesc && pDesc.label, descriptor: pDesc });
           if (pass && typeof pass.end === "function" && !pass._benchEndWrapped) {
             const origEnd = pass.end;
-            pass.end = function (...args: any[]) {
+            pass.end = function (...args: []) {
               record.ops.push({ kind: "render-end", label: pDesc && pDesc.label });
               return origEnd.apply(this, args);
             };
@@ -164,15 +157,15 @@ test("crowd >= 10k buffer, dispatch, and indirect-draw math on fake WebGPU devic
         };
         const origFinish = enc.finish;
         enc.finish = function () {
-          const cmd = origFinish.call(this);
+          const cmd: BenchCommandBuffer = origFinish.call(this);
           cmd._benchRecord = record;
           return cmd;
         };
         return enc;
       };
-      const origSubmit = device.queue.submit;
-      device.queue.submit = function (cmds: any) {
-        for (const c of cmds) submits.push(c._benchRecord);
+      const origSubmit: { apply(queue: object, commands: ArrayLike<BenchCommandBuffer[]>): void } = device.queue.submit;
+      device.queue.submit = function (cmds: BenchCommandBuffer[]) {
+        for (const c of cmds) submits.push(c._benchRecord!);
         return origSubmit.apply(this, arguments);
       };
     },
@@ -180,7 +173,7 @@ test("crowd >= 10k buffer, dispatch, and indirect-draw math on fake WebGPU devic
 
   // Preserve buffer labels for exact byte-size verification.
   const createBuffer = harness.fake.device.createBuffer;
-  harness.fake.device.createBuffer = function (desc: any) {
+  harness.fake.device.createBuffer = function (desc) {
     const buf = createBuffer.call(this, desc);
     buf.label = desc && desc.label;
     return buf;
@@ -267,7 +260,7 @@ test("crowd >= 10k buffer, dispatch, and indirect-draw math on fake WebGPU devic
     return b;
   };
 
-  let stats: any = {};
+  let stats: Partial<WebGPUFrameStats> = {};
   let frameSeq = 0;
   for (let i = 0; i < 6 && !stats.crowdOcclusion; i++) {
     frameSeq++;
@@ -291,7 +284,7 @@ test("crowd >= 10k buffer, dispatch, and indirect-draw math on fake WebGPU devic
   assert.equal(stats.crowdOcclusion, true);
 
   // Pin exact buffer byte allocations for 10,000 agents in motion mode.
-  const bufSize = (label: string) => harness.fake.state.buffers.find((b: any) => b.label === "gosx.crowd." + label)?.size;
+  const bufSize = (label: string) => harness.fake.state.buffers.find((b) => b.label === "gosx.crowd." + label)?.size;
   assert.equal(bufSize("agents"), CAPACITY * 24 * 4, "agents buffer = ceil(N*1.25) * 96B = 1,200,000 B");
   assert.equal(bufSize("visible"), CAPACITY * 16, "visible survivor list = ceil(N*1.25) * 16B = 200,000 B");
   assert.equal(bufSize("visibility"), CAPACITY * 4, "visibility history = ceil(N*1.25) * 4B = 50,000 B");
@@ -300,13 +293,13 @@ test("crowd >= 10k buffer, dispatch, and indirect-draw math on fake WebGPU devic
   assert.equal(bufSize("poses"), 16, "poses buffer in motion mode is 16B sentinel");
 
   // Pin workgroup dispatch count: ceil(10000 / 64) = 157.
-  const cullPasses = harness.fake.state.computePasses.filter((p: any) => p.descriptor?.label === "gosx-crowd-cull");
+  const cullPasses = harness.fake.state.computePasses.filter((p) => p.descriptor?.label === "gosx-crowd-cull");
   assert.equal(cullPasses.length, 2, "early camera cull + late occlusion cull");
   assert.equal(cullPasses[0].dispatches[0].workgroupCountX, Math.ceil(COUNT / 64));
   assert.equal(cullPasses[1].dispatches[0].workgroupCountX, Math.ceil(COUNT / 64));
 
   // Pin Hi-Z compute dispatches: 1280x720 -> 11 levels (640x360 down to 1x1) = 1 seed + 10 downsamples.
-  const hizPass = harness.fake.state.computePasses.find((p: any) => p.descriptor?.label === "gosx-crowd-hiz");
+  const hizPass = harness.fake.state.computePasses.find((p) => p.descriptor?.label === "gosx-crowd-hiz");
   assert.ok(hizPass, "crowd Hi-Z pass ran");
   assert.equal(hizPass.dispatches.length, 11, "1 seed + 10 downsample dispatches for 1280x720");
 
@@ -314,8 +307,8 @@ test("crowd >= 10k buffer, dispatch, and indirect-draw math on fake WebGPU devic
   // as amended by S3D-13 (hierarchical-depth submission ordering on the frame encoder):
   // 1) Early frustum cull still runs on its own unstamped gosx-crowd-cull encoder
   //    and submits before gosx-frame (beginFrame, pre-frame).
-  const crowdCullEnc = submits.find((r: any) => r.label === "gosx-crowd-cull");
-  const frameEnc = submits.find((r: any) => r.label === "gosx-frame");
+  const crowdCullEnc = submits.find((r) => r.label === "gosx-crowd-cull");
+  const frameEnc = submits.find((r) => r.label === "gosx-frame");
   assert.ok(crowdCullEnc && frameEnc, "early cull and frame encoders submitted");
   assert.equal(crowdCullEnc.hasTimestampWrites, false, "crowd-cull encoder carries no timestampWrites");
   assert.ok(
@@ -323,11 +316,11 @@ test("crowd >= 10k buffer, dispatch, and indirect-draw math on fake WebGPU devic
     "early frustum cull (gosx-crowd-cull) submits unstamped before gosx-frame",
   );
   assert.ok(
-    crowdCullEnc.computePasses.some((p: any) => p.label === "gosx-crowd-cull"),
+    crowdCullEnc.computePasses.some((p) => p.label === "gosx-crowd-cull"),
     "early gosx-crowd-cull encoder carries the early frustum cull",
   );
   assert.equal(
-    crowdCullEnc.computePasses.some((p: any) => p.label === "gosx-crowd-hiz"),
+    crowdCullEnc.computePasses.some((p) => p.label === "gosx-crowd-hiz"),
     false,
     "early gosx-crowd-cull encoder carries no Hi-Z build",
   );
@@ -337,34 +330,34 @@ test("crowd >= 10k buffer, dispatch, and indirect-draw math on fake WebGPU devic
   //    before the late render pass begins. No premature gosx-crowd-hiz encoder
   //    is spawned or submitted mid-frame.
   assert.equal(
-    submits.filter((r: any) => r.label === "gosx-crowd-hiz").length,
+    submits.filter((r) => r.label === "gosx-crowd-hiz").length,
     0,
     "no separate gosx-crowd-hiz encoder is submitted this frame",
   );
   assert.equal(
-    submits.slice(0, submits.indexOf(frameEnc)).filter((r: any) => r.label === "gosx-crowd-hiz").length,
+    submits.slice(0, submits.indexOf(frameEnc)).filter((r) => r.label === "gosx-crowd-hiz").length,
     0,
     "zero premature gosx-crowd-hiz encoder submits before gosx-frame",
   );
   assert.ok(frameEnc.hasTimestampWrites, "gosx-frame carries timestampWrites");
-  const frameComputeLabels = frameEnc.computePasses.map((p: any) => p.label);
+  const frameComputeLabels = frameEnc.computePasses.map((p) => p.label);
   assert.ok(frameComputeLabels.includes("gosx-crowd-hiz"), "gosx-crowd-hiz runs on gosx-frame between the split passes");
   assert.ok(frameComputeLabels.includes("gosx-crowd-cull"), "late gosx-crowd-cull runs on gosx-frame between the split passes");
   const frameOps = frameEnc.ops || [];
-  const hizOpIdx = frameOps.findIndex((op: any) => op.kind === "compute" && op.label === "gosx-crowd-hiz");
+  const hizOpIdx = frameOps.findIndex((op) => op.kind === "compute" && op.label === "gosx-crowd-hiz");
   const lateCullOpIdx = frameOps.findIndex(
-    (op: any, i: number) => i > hizOpIdx && op.kind === "compute" && op.label === "gosx-crowd-cull",
+    (op, i) => i > hizOpIdx && op.kind === "compute" && op.label === "gosx-crowd-cull",
   );
-  const earlyEndOpIdx = frameOps.findIndex((op: any, i: number) => i < hizOpIdx && op.kind === "render-end");
+  const earlyEndOpIdx = frameOps.findIndex((op, i) => i < hizOpIdx && op.kind === "render-end");
   const lateBeginOpIdx = frameOps.findIndex(
-    (op: any, i: number) => i > lateCullOpIdx && op.kind === "render-begin",
+    (op, i) => i > lateCullOpIdx && op.kind === "render-begin",
   );
   assert.ok(hizOpIdx !== -1 && lateCullOpIdx !== -1, "Hi-Z and late cull encoded on gosx-frame");
   assert.ok(earlyEndOpIdx !== -1 && earlyEndOpIdx < hizOpIdx, "early render pass ends before the Hi-Z build on gosx-frame");
   assert.ok(hizOpIdx < lateCullOpIdx, "gosx-crowd-hiz precedes the late gosx-crowd-cull on gosx-frame");
   assert.ok(lateBeginOpIdx !== -1 && lateCullOpIdx < lateBeginOpIdx, "late render pass begins after the late cull on gosx-frame");
-  assert.equal(frameOps[lateBeginOpIdx].descriptor.colorAttachments[0].loadOp, "load", "late pass loads color");
-  assert.equal(frameOps[lateBeginOpIdx].descriptor.depthStencilAttachment.depthLoadOp, "load", "late pass loads depth");
+  assert.equal(frameOps[lateBeginOpIdx].descriptor!.colorAttachments[0].loadOp, "load", "late pass loads color");
+  assert.equal(frameOps[lateBeginOpIdx].descriptor!.depthStencilAttachment!.depthLoadOp, "load", "late pass loads depth");
 
   harness.renderer.dispose();
 });

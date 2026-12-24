@@ -13,11 +13,11 @@ const vm = require("node:vm");
 const srcDir = path.join(__dirname, "bootstrap-src");
 const SHARED_API_EXPORT_MARKER = "// Scene3D shared API";
 
-function readBootstrapSource(name) {
+function readBootstrapSource(name: string) {
   return fs.readFileSync(path.join(srcDir, name), "utf8");
 }
 
-function trimBeforeSharedApiExport(source) {
+function trimBeforeSharedApiExport(source: string) {
   const at = source.indexOf(SHARED_API_EXPORT_MARKER);
   assert.ok(at >= 0, "core export marker located");
   return source.slice(0, at);
@@ -34,7 +34,7 @@ const FRAGMENTS = [
   "16c-scene-shared-pbr.ts",
 ];
 
-const harnessWindow = {};
+const harnessWindow: import("node:vm").Context = {};
 
 function createContext() {
   const context = vm.createContext({ console, window: harnessWindow });
@@ -70,10 +70,10 @@ const api = createContext();
 
 // Minimal scripted CSS computed-style source: it only supplies property
 // VALUES for var() resolution; all routing stays in production code.
-const cssProps = { "--mask-cutoff": "0.5" };
+const cssProps: Record<string, string> = { "--mask-cutoff": "0.5" };
 harnessWindow.getComputedStyle = function () {
   return {
-    getPropertyValue: function (name) {
+    getPropertyValue: function (name: string) {
       return Object.prototype.hasOwnProperty.call(cssProps, name)
         ? String(cssProps[name])
         : "";
@@ -83,7 +83,16 @@ harnessWindow.getComputedStyle = function () {
 const CSS_MOUNT = { id: "scene-css-mount" };
 const VIEWPORT = { width: 64, height: 64 };
 
-function cssMaskVertexObject(alphaCutoff, extra) {
+interface AuthoredRoute { id?: string; blendMode: string; renderPass: string }
+interface RoutedObject {
+  x: number;
+  blendMode: string;
+  renderPass: string;
+  _blendModeDerived: boolean;
+  _renderPassDerived: boolean;
+}
+
+function cssMaskVertexObject(alphaCutoff: number | string, extra?: AuthoredRoute) {
   return api.normalizeSceneObject(Object.assign({
     id: "css-mask-quad",
     kind: "mesh",
@@ -98,7 +107,8 @@ function cssMaskVertexObject(alphaCutoff, extra) {
   }, extra || {}), 0);
 }
 
-function buildCssMaskBundle(objects, instancedMeshes, rendererCapabilities) {
+function buildCssMaskBundle(objects: object[], instancedMeshes?: object[] | null,
+  rendererCapabilities?: { retainedGeometry: boolean }) {
   return api.createSceneRenderBundle(
     VIEWPORT.width, VIEWPORT.height, "#000000",
     {},
@@ -106,18 +116,18 @@ function buildCssMaskBundle(objects, instancedMeshes, rendererCapabilities) {
     [], instancedMeshes || [], [], [], [], 0, false, rendererCapabilities || null);
 }
 
-function prepareCssMask(bundle, lastPrepared, revision) {
+function prepareCssMask(bundle: object, lastPrepared: object | null, revision: number) {
   return api.prepareScene(bundle, null, VIEWPORT, lastPrepared || null, {
     mount: CSS_MOUNT,
     revision,
   });
 }
 
-function profileOf(value) {
+function profileOf(value: object) {
   return api.sceneObjectMaterialProfile(value);
 }
 
-function snapshotOf(value) {
+function snapshotOf(value: object) {
   return JSON.stringify(value);
 }
 
@@ -901,7 +911,7 @@ test("same-revision prepareScene invalidates cached routes after authored overri
   assert.equal(second.pbrPasses.opaque.length, 0);
 });
 
-function mkPatchState(obj) {
+function mkPatchState(obj: RoutedObject) {
   return {
     objects: new Map([["x", obj]]),
     labels: new Map(),
@@ -922,16 +932,16 @@ test("applySceneObjectPatch: explicit route over derived default stays authored"
   api.applySceneObjectPatch(state, "x", patch);
   assert.equal(JSON.stringify(patch), patchBefore);
   assert.equal(snapshotOf(base), baseBefore);
-  let obj = state.objects.get("x");
+  let obj = state.objects.get("x")!;
   assert.equal(obj.renderPass, "alpha");
   assert.equal(obj._renderPassDerived, false);
   // Authored alpha survives cutoff null/.5 toggles.
   api.applySceneObjectPatch(state, "x", { alphaCutoff: null });
-  obj = state.objects.get("x");
+  obj = state.objects.get("x")!;
   assert.equal(obj.renderPass, "alpha");
   assert.equal(obj._renderPassDerived, false);
   api.applySceneObjectPatch(state, "x", { alphaCutoff: 0.5 });
-  obj = state.objects.get("x");
+  obj = state.objects.get("x")!;
   assert.equal(obj.renderPass, "alpha");
   assert.equal(obj._renderPassDerived, false);
   assert.equal(api.scenePBRObjectRenderPass(obj, profileOf(obj)), "alpha");
@@ -944,12 +954,12 @@ test("applySceneObjectPatch: explicit alpha over an already-alpha derived defaul
   assert.equal(base._renderPassDerived, true);
   const state = mkPatchState(base);
   api.applySceneObjectPatch(state, "x", { renderPass: "alpha" });
-  let obj = state.objects.get("x");
+  let obj = state.objects.get("x")!;
   assert.equal(obj.renderPass, "alpha");
   assert.equal(obj._renderPassDerived, false);
   // Enabling the mask keeps the authored alpha route.
   api.applySceneObjectPatch(state, "x", { alphaCutoff: 0.5 });
-  obj = state.objects.get("x");
+  obj = state.objects.get("x")!;
   assert.equal(obj.renderPass, "alpha");
   assert.equal(obj._renderPassDerived, false);
 });
@@ -962,26 +972,26 @@ test("applySceneObjectPatch: unrelated patches keep derived routing; clear resto
   const state = mkPatchState(base);
   // Unrelated transform patch retains derived markers and re-derives.
   api.applySceneObjectPatch(state, "x", { x: 1 });
-  let obj = state.objects.get("x");
+  let obj = state.objects.get("x")!;
   assert.equal(obj.x, 1);
   assert.equal(obj._renderPassDerived, true);
   assert.equal(obj.renderPass, "alpha");
   // Cutoff-only patch re-evaluates the derived default.
   api.applySceneObjectPatch(state, "x", { alphaCutoff: 0.5 });
-  obj = state.objects.get("x");
+  obj = state.objects.get("x")!;
   assert.equal(obj._renderPassDerived, true);
   assert.equal(obj.renderPass, "opaque");
   // Blend alias patch stays authored; explicit clear restores the default.
   api.applySceneObjectPatch(state, "x", { blendMode: "add" });
-  obj = state.objects.get("x");
+  obj = state.objects.get("x")!;
   assert.equal(obj.blendMode, "additive");
   assert.equal(obj._blendModeDerived, false);
   api.applySceneObjectPatch(state, "x", { blendMode: null });
-  obj = state.objects.get("x");
+  obj = state.objects.get("x")!;
   assert.equal(obj.blendMode, "opaque");
   // Explicit renderPass clear re-derives the masked opaque default.
   api.applySceneObjectPatch(state, "x", { renderPass: null });
-  obj = state.objects.get("x");
+  obj = state.objects.get("x")!;
   assert.equal(obj.renderPass, "opaque");
   assert.equal(obj._renderPassDerived, true);
 });

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { crowdContext, syntheticRig } from './scene3d-crowd-bounds-fixture.mts';
 
+interface BoundsBudget { work: number }
+
 test('detailed multi-joint geometry exceeding obsolete vertex-row estimate fits actual bounds work', () => {
   const { context: c } = crowdContext();
   const asset = syntheticRig({ jointCount: 32, vertexCount: 130000, duration: 9, clipCount: 1 });
@@ -31,8 +33,8 @@ test('one cumulative asset-skin budget charges every unique primitive scan and a
   const { context: c } = crowdContext();
   const asset = syntheticRig({ jointCount: 8, vertexCount: 128, primitiveCount: 3 });
   asset.objects.push({ ...asset.objects[0] });
-  const charges = [], charge = c.sceneCrowdChargeBoundsWork;
-  c.sceneCrowdChargeBoundsWork = (budget, work) => {
+  const charges: { budget: BoundsBudget; work: number; prior: number; result: number }[] = [], charge = c.sceneCrowdChargeBoundsWork;
+  c.sceneCrowdChargeBoundsWork = (budget: BoundsBudget, work: number) => {
     const prior = budget.work;
     charge(budget, work);
     charges.push({ budget, work, prior, result: budget.work });
@@ -52,7 +54,8 @@ test('one cumulative asset-skin budget charges every unique primitive scan and a
 
 test('atlas builder charges all four four-influence loops before stream allocation and does not cache failure', () => {
   const { context: c } = crowdContext();
-  const asset = syntheticRig();
+  // The streams are proxies with a length and no elements.
+  const asset: { objects: { vertices: { count: number } & Record<'positions' | 'joints' | 'weights', { length: number }> }[] } = syntheticRig();
   const original = asset.objects[0].vertices;
   const count = 32 * 1024 * 1024 / 4 + 1;
   const unread = new Proxy({ length: count * 4 }, { get(target, key) {
@@ -72,7 +75,7 @@ test('shared primitive streams preprocess once and four heroes plus 181 enemies 
   const atlases = assets.map(a => c.sceneBuildCrowdAtlas(a, 0));
   assert.equal(atlases[0].primitives.size, 3);
   const originals = assets.map(a => a.objects.map(o => o.vertices));
-  const wrappers = atlases.map(a => Array.from(a.primitives.values(), p => p.vertices));
+  const wrappers = atlases.map(a => Array.from(a.primitives.values(), (p: { vertices: object }) => p.vertices));
   const rows = new c.Float32Array(3), pose = { animation: 'clip-0', animationTime: .5, animationLoop: true };
   const before = allocations();
   for (let frame = 0; frame < 120; frame++) for (let actor = 0; actor < 185; actor++) {
@@ -147,7 +150,7 @@ test('varied rigs conservatively contain weighted vertices throughout palette in
             if (!w) continue;
             sum += w;
             const o = row * atlas.width * 4 + v.joints[i * 4 + k] * 16;
-            const matrix = n => atlas.data[o + n] * (1 - t) + atlas.data[o + atlas.width * 4 + n] * t;
+            const matrix = (n: number) => atlas.data[o + n] * (1 - t) + atlas.data[o + atlas.width * 4 + n] * t;
             for (let axis = 0; axis < 3; axis++) p[axis] += w * (matrix(axis) * v.positions[i * 3] + matrix(axis + 4) * v.positions[i * 3 + 1] + matrix(axis + 8) * v.positions[i * 3 + 2] + matrix(axis + 12));
           }
           if (!sum) for (let axis = 0; axis < 3; axis++) p[axis] = v.positions[i * 3 + axis];

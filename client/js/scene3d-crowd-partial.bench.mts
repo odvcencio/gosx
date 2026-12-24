@@ -45,6 +45,7 @@ import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import type { Context } from 'node:vm';
 import { builtFile, readBuilt } from "./built-runtime.mts";
 
 const require = createRequire(import.meta.url);
@@ -55,7 +56,12 @@ const ts = createRequire(path.join(root, 'client/runtime/package.json'))('typesc
 const { readSceneRendererBackendSrc } = require(path.join(here, 'scene3d-renderer-source-set.ts'));
 const { webGLInstancedStreamSource } = require('./scene3d-webgl-stream-source.ts');
 
-function arg(name, fallback) {
+type Kind = 'full' | 'partial';
+// One agent's motion between two ticks.
+interface MotionKey { prev: number[]; next: number[]; yaw: number; t0: number; t1: number }
+type BenchEnvironment = Awaited<ReturnType<typeof loadEnvironment>>;
+
+function arg(name: string, fallback: string) {
   const index = process.argv.indexOf('--' + name);
   return index >= 0 && process.argv[index + 1] ? process.argv[index + 1] : fallback;
 }
@@ -69,16 +75,16 @@ if (!Number.isFinite(share) || share < 0 || share > 1) {
 const FRAMES_PER_TICK = 6;
 const RUNS = 5;
 
-const transpile = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-const read = file => fs.readFileSync(path.join(root, file), 'utf8');
-function section(source, first, last) {
+const transpile = (source: string) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+const read = (file: string) => fs.readFileSync(path.join(root, file), 'utf8');
+function section(source: string, first: string, last: string) {
   const start = source.indexOf(first);
   const end = source.indexOf(last, start + first.length);
   if (start < 0 || end < start) throw new Error(`missing source section: ${first}`);
   return source.slice(start, end);
 }
 
-const GLOBAL_NAMES = ['window', 'globalThis', 'document', 'console', 'navigator', 'performance', 'Date', 'Math', 'JSON',
+const GLOBAL_NAMES: (keyof typeof globalThis)[] = ['window', 'globalThis', 'document', 'console', 'navigator', 'performance', 'Date', 'Math', 'JSON',
   'requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
   'fetch', 'Image', 'ResizeObserver', 'IntersectionObserver', 'MutationObserver', 'getComputedStyle', 'matchMedia',
   'WebGL2RenderingContext', 'GPUBufferUsage', 'GPUTextureUsage', 'GPUShaderStage', 'CustomEvent', 'Event',
@@ -88,7 +94,7 @@ const GLOBAL_NAMES = ['window', 'globalThis', 'document', 'console', 'navigator'
 async function loadEnvironment() {
   const env = H.createContext({});
   const c = env.context;
-  const run = source => new Function(...GLOBAL_NAMES, source)(...GLOBAL_NAMES.map(key => key === 'globalThis' ? c : (c[key] !== undefined ? c[key] : globalThis[key])));
+  const run = (source: string) => new Function(...GLOBAL_NAMES, source)(...GLOBAL_NAMES.map(key => key === 'globalThis' ? c : (c[key] !== undefined ? c[key] : globalThis[key])));
   run(H.bootstrapSource);
   await H.flushAsyncWork();
   // Crowd batching has its own file; in a browser, model loading fetches it first.
@@ -100,7 +106,7 @@ async function loadEnvironment() {
 
 // The command bridge (frame decoding and the mounted apply) from its source,
 // and the writer that the model chunk ships.
-function loadFrameRuntime(window) {
+function loadFrameRuntime(window: Context) {
   window.document = window.document || {};
   new Function('window', 'document', 'TextDecoder', 'Date', 'Promise', 'setTimeout', transpile(read('client/runtime/scene3d/command-runtime.ts')))(
     window, window.document, TextDecoder, Date, Promise, setTimeout);
@@ -116,13 +122,13 @@ function loadRenderer() {
   const gl = {
     ARRAY_BUFFER: 1, DYNAMIC_DRAW: 2,
     createBuffer: () => ++bufferID, bindBuffer() {}, deleteBuffer() {},
-    bufferData(_target, data) { if (typeof data !== 'number') { uploads.bytes += data.byteLength; uploads.calls++; } },
-    bufferSubData(_target, _offset, data) { uploads.bytes += data.byteLength; uploads.calls++; },
+    bufferData(_target: number, data: number | Float32Array) { if (typeof data !== 'number') { uploads.bytes += data.byteLength; uploads.calls++; } },
+    bufferSubData(_target: number, _offset: number, data: Float32Array) { uploads.bytes += data.byteLength; uploads.calls++; },
   };
   const context = vm.createContext({
     console, Float32Array, Map, WeakMap, Set, Math, Number, Array, gl,
     instancedStreamRecords: new Map(), instancedStreamEpoch: 1, pointsEntryBuffers: new Set(),
-    sceneNumber: (value, fallback) => Number.isFinite(value) ? value : fallback,
+    sceneNumber: (value: unknown, fallback: number) => Number.isFinite(value) ? value : fallback,
     prepareCrowdAtlas() {}, SCENE_CROWD_MOTION_RECORD_FLOATS: 24,
     prebuiltRigidBatchRecords: new Map(), prebuiltRigidBatchEpoch: 1,
     meshColorVisibility: new Map(), rigidObjectBatches: new Map(),
@@ -137,18 +143,18 @@ function loadRenderer() {
 
 const encoder = new TextEncoder();
 function writer() {
-  const chunks = [];
+  const chunks: Uint8Array[] = [];
   let view = new DataView(new ArrayBuffer(1 << 16)), offset = 0;
-  const grow = n => {
+  const grow = (n: number) => {
     if (offset + n <= view.byteLength) return;
     chunks.push(new Uint8Array(view.buffer, 0, offset));
     view = new DataView(new ArrayBuffer(Math.max(1 << 16, n))); offset = 0;
   };
   return {
-    u16(v) { grow(2); view.setUint16(offset, v, true); offset += 2; },
-    u8(v) { grow(1); view.setUint8(offset, v); offset += 1; },
-    f32(v) { grow(4); view.setFloat32(offset, v, true); offset += 4; },
-    text(s) { const b = encoder.encode(s); this.u16(b.length); grow(b.length); new Uint8Array(view.buffer, offset, b.length).set(b); offset += b.length; },
+    u16(v: number) { grow(2); view.setUint16(offset, v, true); offset += 2; },
+    u8(v: number) { grow(1); view.setUint8(offset, v); offset += 1; },
+    f32(v: number) { grow(4); view.setFloat32(offset, v, true); offset += 4; },
+    text(s: string) { const b = encoder.encode(s); this.u16(b.length); grow(b.length); new Uint8Array(view.buffer, offset, b.length).set(b); offset += b.length; },
     done() {
       chunks.push(new Uint8Array(view.buffer, 0, offset));
       const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
@@ -158,22 +164,22 @@ function writer() {
     },
   };
 }
-function payload(w, k) {
+function payload(w: ReturnType<typeof writer>, k: MotionKey) {
   for (const v of [k.prev[0], k.prev[1], k.prev[2], 0, k.yaw, 0, 1, 1, 1, k.t0, k.next[0], k.next[1], k.next[2], 0, k.yaw, 0, 1, 1, 1, k.t1]) w.f32(v);
   w.u16(1); w.f32(k.t0); w.u8(1); w.f32(1);
 }
-function fullFrame(batchID, ids, keys) {
+function fullFrame(batchID: string, ids: string[], keys: MotionKey[]) {
   const w = writer();
   for (const c of [71, 83, 80, 51]) w.u8(c);
   w.u16(1); w.text('Run'); w.u16(1); w.text(batchID); w.u16(ids.length);
   for (let i = 0; i < ids.length; i++) { w.text(ids[i]); payload(w, keys[i]); }
   return w.done();
 }
-function partialFrame(batchID, size, slots, keys) {
+function partialFrame(batchID: string, size: number, slots: number[], keys: Map<number, MotionKey>) {
   const w = writer();
   for (const c of [71, 83, 80, 53]) w.u8(c);
   w.u16(1); w.text('Run'); w.u16(1); w.text(batchID); w.u16(size); w.u16(slots.length);
-  for (const slot of slots) { w.u16(slot); payload(w, keys.get(slot)); }
+  for (const slot of slots) { w.u16(slot); payload(w, keys.get(slot)!); }
   return w.done();
 }
 
@@ -193,27 +199,27 @@ function cubeVertices() {
       joints.push(0, 0, 0, 0); weights.push(1, 0, 0, 0);
     }
   }
-  const f32 = values => new Float32Array(values);
+  const f32 = (values: number[]) => new Float32Array(values);
   return { count: 36, positions: f32(positions), normals: f32(normals), uvs: f32(uvs), tangents: f32(tangents), joints: f32(joints), weights: f32(weights) };
 }
 
 // Column-major pose from a translation and Euler angles (R = Rz * Ry * Rx).
-function pose(out, tx, ty, tz, rx, ry, rz) {
+function pose(out: Float32Array, tx: number, ty: number, tz: number, rx: number, ry: number, rz: number) {
   const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry), cz = Math.cos(rz), sz = Math.sin(rz);
   out.set([cy * cz, cy * sz, -sy, 0, sx * sy * cz - cx * sz, sx * sy * sz + cx * cz, sx * cy, 0,
     cx * sy * cz + sx * sz, cx * sy * sz - sx * cz, cx * cy, 0, tx, ty, tz, 1]);
   return out;
 }
-const apply = (m, x, y, z) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
+const apply = (m: Float32Array, x: number, y: number, z: number) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
 // The ship at time t: sails along -Z, rolls and pitches.
-const shipPose = (out, t) => pose(out, 0, .4 * Math.sin(t * 1.3), -3 * t, .05 * Math.sin(t * 0.9), 0.02 * t, .09 * Math.sin(t * 1.1));
+const shipPose = (out: Float32Array, t: number) => pose(out, 0, .4 * Math.sin(t * 1.3), -3 * t, .05 * Math.sin(t * 0.9), 0.02 * t, .09 * Math.sin(t * 1.1));
 
-function median(values) {
+function median(values: number[]) {
   const sorted = values.slice().sort((a, b) => a - b);
   return sorted[sorted.length >> 1];
 }
 
-function makeScene(env, count, parented) {
+function makeScene(env: BenchEnvironment, count: number, parented: boolean) {
   const { api, anim } = env;
   const proto = api.normalizeSceneObject({ id: 'proto', kind: 'mesh', vertices: cubeVertices(), materialKind: 'standard',
     color: '#c8b27a', roughness: .6, receiveShadow: true, pickable: false }, 0);
@@ -221,7 +227,7 @@ function makeScene(env, count, parented) {
   proto.vertices.revision = 0;
   const atlas = { id: 'bench-atlas', clips: new Map([['Run', { start: 1, segments: 30, duration: 1 }]]), missingClips: new Set() };
   const bounds = { minX: -.5, minY: -.5, minZ: -.5, maxX: .5, maxY: .5, maxZ: .5 };
-  const ids = [], objects = [], locals = [];
+  const ids: string[] = [], objects: object[] = [], locals: { x: number; z: number; yaw: number }[] = [];
   for (let i = 0; i < count; i++) {
     ids.push(`agent-${i}`);
     locals.push({ x: (i % 100) * .6 - 30, z: -Math.floor(i / 100) * .6, yaw: (i % 7) * .3 });
@@ -252,7 +258,10 @@ function makeScene(env, count, parented) {
   return { ids, objects, locals, ship, state, atlas, anim };
 }
 
-function runScenario(env, runtime, renderer, count, kind) {
+function runScenario(
+  env: BenchEnvironment, runtime: ReturnType<typeof loadFrameRuntime>, renderer: ReturnType<typeof loadRenderer>,
+  count: number, kind: Kind,
+) {
   const parented = kind === 'partial';
   const scene = makeScene(env, count, parented);
   const { api } = env;
@@ -270,7 +279,7 @@ function runScenario(env, runtime, renderer, count, kind) {
   const handle = {};
 
   // Agents walk along the deck; keys for tick n are the motion from n to n+1.
-  const localKey = (i, n) => {
+  const localKey = (i: number, n: number) => {
     const l = scene.locals[i];
     return { x0: l.x + n * .1 * (i % 3 - 1), x1: l.x + (n + 1) * .1 * (i % 3 - 1), z: l.z, yaw: l.yaw };
   };
@@ -297,10 +306,10 @@ function runScenario(env, runtime, renderer, count, kind) {
         });
         bytes = fullFrame('crowd', scene.ids, keys);
       } else {
-        const picked = new Set();
+        const picked = new Set<number>();
         while (picked.size < changeCount) picked.add(Math.floor(rand() * count));
         const slots = Array.from(picked).sort((a, b) => a - b);
-        const keys = new Map();
+        const keys = new Map<number, MotionKey>();
         for (const slot of slots) {
           const k = localKey(slot, n);
           keys.set(slot, { prev: [k.x0, 0, k.z], next: [k.x1, 0, k.z], yaw: k.yaw, t0, t1 });
@@ -346,16 +355,16 @@ const runtime = loadFrameRuntime(env.window);
 console.log(`node=${process.version} tick every ${FRAMES_PER_TICK} frames (10 Hz at 60 fps), ${ticks} ticks, ${share * 100}% of agents change per tick`);
 console.log('agents | path | wire B/tick | decode+apply ms/tick | other ms/frame | avg ms/frame | GL upload B/tick');
 for (const count of sizes) {
-  const results = { full: [], partial: [] };
+  const results: Record<Kind, ReturnType<typeof runScenario>[]> = { full: [], partial: [] };
   for (let run = 0; run < RUNS; run++) {
-    for (const kind of ['full', 'partial']) {
+    for (const kind of ['full', 'partial'] as const) {
       if (global.gc) global.gc();
       results[kind].push(runScenario(env, runtime, loadRenderer(), count, kind));
     }
   }
-  for (const kind of ['full', 'partial']) {
+  for (const kind of ['full', 'partial'] as const) {
     const rows = results[kind];
-    const pick = field => median(rows.map(row => row[field]));
+    const pick = (field: keyof ReturnType<typeof runScenario>) => median(rows.map(row => row[field]));
     console.log(`${count} | ${kind} | ${pick('wire').toFixed(0)} | ${pick('tick').toFixed(2)} | ${pick('frame').toFixed(2)} | ${pick('average').toFixed(2)} | ${pick('upload').toFixed(0)}`);
   }
 }

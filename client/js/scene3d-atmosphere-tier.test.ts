@@ -9,11 +9,12 @@ const vm = require("node:vm");
 const ts = require("../runtime/node_modules/typescript");
 
 const source = fs.readFileSync(path.join(__dirname, "bootstrap-src", "16d-scene-atmosphere.ts"), "utf8");
-const context = { sceneNumber: (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d), sceneIsPlainObject: (v) => Boolean(v) && typeof v === "object" };
+const context: import("node:vm").Context = { sceneNumber: (v: unknown, d: number) => (Number.isFinite(Number(v)) ? Number(v) : d),
+  sceneIsPlainObject: (v: unknown) => Boolean(v) && typeof v === "object" };
 vm.createContext(context);
 vm.runInContext(source + "\n;globalThis.__tier = sceneAtmosphereTier;", context);
-const tier = context.__tier;
-const ladder = (rungIndex) => ({ mode: "ladder", rungIndex, ladder: [0, 1, 2, 3] });
+const tier: (governor: object | null, deviceTier: string) => string | null = context.__tier;
+const ladder = (rungIndex: number) => ({ mode: "ladder", rungIndex, ladder: [0, 1, 2, 3] });
 
 test("a full device follows the adaptive ladder", () => {
   assert.equal(tier(ladder(0), "full"), "survival");
@@ -40,7 +41,7 @@ test("ladder demotion only sheds atmosphere work and promotion restores it", () 
   vm.runInContext(ts.transpileModule(governor, {compilerOptions: {target: ts.ScriptTarget.ES2022}}).outputText, context);
   const state = {...ladder(3), rungRevision:0, cooldownMS:0};
   const work = () => context.sceneAtmosphereQuality({atmosphereTier:tier(state,"full")});
-  const measure = q => [q.reflections,q.planar,q.reflectionSteps,q.clouds,q.cloudOctaves,q.godRays,q.raySamples,q.haze,q.grain].map(Number);
+  const measure = (q: Record<string, number | boolean>) => [q.reflections,q.planar,q.reflectionSteps,q.clouds,q.cloudOctaves,q.godRays,q.raySamples,q.haze,q.grain].map(Number);
   let previous = measure(work());
   assert.equal(tier(state,"full"),"full");
   for (let rung=2; rung>=0; rung--) {

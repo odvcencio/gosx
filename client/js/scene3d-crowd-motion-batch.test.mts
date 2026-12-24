@@ -17,7 +17,7 @@ const { webGLInstancedStreamSource } = createRequire(import.meta.url)('./scene3d
 // protected source's filename directly in a read/load call so every
 // consumer is easy to grep for; mirrors scene3d-crowd-animation.test.mts's
 // functionSource helper, which reads the same way.
-function rendererSourceText(sourceFile) {
+function rendererSourceText(sourceFile: string) {
   return fs.readFileSync(path.join(directory, '..', 'runtime', 'scene3d', sourceFile), 'utf8');
 }
 
@@ -33,9 +33,19 @@ function crowdMotionBatchSource() {
   return source.slice(start, end);
 }
 
+interface StreamCall { mesh: MotionBatch; slot: string; length?: number }
+interface MotionBatch {
+  id?: string;
+  atlas: object;
+  objects: ReturnType<typeof object>[];
+  count: number;
+  motion: Float32Array | null; // prepareCrowdMotionRecords allocates it and counts the copies
+  _motionGeneration?: number;
+}
+
 function harness() {
-  const uploads = [];
-  const touches = [];
+  const uploads: StreamCall[] = [];
+  const touches: StreamCall[] = [];
   const buffers = new Map();
   const context = vm.createContext({
     gl: {}, // prepareCrowdAtlas is stubbed below and never touches gl directly here.
@@ -47,13 +57,13 @@ function harness() {
     createScenePBRInstancedProgram: () => ({}), createSceneShadowProgram: () => ({}),
     createScenePBRCrowdMotionProgram: () => ({}), createSceneShadowMotionProgram: () => ({}),
     bindScenePBRDirectAttribute: () => true,
-    uploadInstancedStream: (mesh, index, slot, data, activeLength) => {
+    uploadInstancedStream: (mesh: MotionBatch, index: number, slot: string, data: Float32Array, activeLength: number) => {
       uploads.push({ mesh, slot, length: activeLength });
       const buffer = { slot };
       buffers.set(`${mesh.id}:${slot}`, buffer);
       return buffer;
     },
-    touchInstancedStream: (mesh, index, slot) => {
+    touchInstancedStream: (mesh: MotionBatch, index: number, slot: string) => {
       const buffer = buffers.get(`${mesh.id}:${slot}`) || null;
       if (buffer) touches.push({ mesh, slot });
       return buffer;
@@ -79,63 +89,63 @@ function object(clipRow = 1) {
 test('prepareCrowdMotionRecords copies dirty instances, clears dirty, and advances the generation once', () => {
   const { context } = harness();
   const a = object(1), b = object(2);
-  const batch = { atlas: {}, objects: [a, b], count: 2, motion: null };
+  const batch: MotionBatch = { atlas: {}, objects: [a, b], count: 2, motion: null };
   context.prepareCrowdMotionRecords(batch);
   assert.equal(a._crowdMotion.dirty, false);
   assert.equal(b._crowdMotion.dirty, false);
-  assert.equal(batch.motion[20], 1);
-  assert.equal(batch.motion[STRIDE + 20], 2);
+  assert.equal(batch.motion![20], 1);
+  assert.equal(batch.motion![STRIDE + 20], 2);
   assert.equal(batch._motionGeneration, 1);
 });
 
 test('prepareCrowdMotionRecords is a no-op (no copy, no generation bump) when nothing is dirty', () => {
   const { context } = harness();
   const a = object(1);
-  const batch = { atlas: {}, objects: [a], count: 1, motion: null };
+  const batch: MotionBatch = { atlas: {}, objects: [a], count: 1, motion: null };
   context.prepareCrowdMotionRecords(batch);
-  const generationAfterFirst = batch._motionGeneration;
-  batch.motion[0] = 999; // sentinel: would be overwritten by a real re-copy
+  const generationAfterFirst = batch._motionGeneration!;
+  batch.motion![0] = 999; // sentinel: would be overwritten by a real re-copy
   context.prepareCrowdMotionRecords(batch);
   assert.equal(batch._motionGeneration, generationAfterFirst);
-  assert.equal(batch.motion[0], 999);
+  assert.equal(batch.motion![0], 999);
 });
 
 test('prepareCrowdMotionRecords copies only the instance a later frame marked dirty', () => {
   const { context } = harness();
   const a = object(1), b = object(2);
-  const batch = { atlas: {}, objects: [a, b], count: 2, motion: null };
+  const batch: MotionBatch = { atlas: {}, objects: [a, b], count: 2, motion: null };
   context.prepareCrowdMotionRecords(batch);
-  const generationAfterFirst = batch._motionGeneration;
+  const generationAfterFirst = batch._motionGeneration!;
   a._crowdMotion.record[20] = 9;
   a._crowdMotion.dirty = true;
   context.prepareCrowdMotionRecords(batch);
-  assert.equal(batch.motion[20], 9);
-  assert.equal(batch.motion[STRIDE + 20], 2); // untouched instance keeps its prior value
-  assert.ok(batch._motionGeneration > generationAfterFirst);
+  assert.equal(batch.motion![20], 9);
+  assert.equal(batch.motion![STRIDE + 20], 2); // untouched instance keeps its prior value
+  assert.ok(batch._motionGeneration! > generationAfterFirst);
 });
 
 test('prepareCrowdMotionRecords resyncs everything when membership order changes even with no dirty flags', () => {
   const { context } = harness();
   const a = object(1), b = object(2);
-  const batch = { atlas: {}, objects: [a, b], count: 2, motion: null };
+  const batch: MotionBatch = { atlas: {}, objects: [a, b], count: 2, motion: null };
   context.prepareCrowdMotionRecords(batch);
-  const generationAfterFirst = batch._motionGeneration;
+  const generationAfterFirst = batch._motionGeneration!;
   a._crowdMotion.dirty = false; b._crowdMotion.dirty = false;
   batch.objects = [b, a]; // swapped order, same objects, same count -- a real membership change
   context.prepareCrowdMotionRecords(batch);
-  assert.equal(batch.motion[20], 2); // b is now first
-  assert.equal(batch.motion[STRIDE + 20], 1); // a is now second
-  assert.ok(batch._motionGeneration > generationAfterFirst);
+  assert.equal(batch.motion![20], 2); // b is now first
+  assert.equal(batch.motion![STRIDE + 20], 1); // a is now second
+  assert.ok(batch._motionGeneration! > generationAfterFirst);
 });
 
 test('prepareCrowdMotionRecords resyncs everything when the buffer grows past capacity', () => {
   const { context } = harness();
   const objects = Array.from({ length: 40 }, (_v, i) => object(i));
-  const batch = { atlas: {}, objects, count: 40, motion: null };
+  const batch: MotionBatch = { atlas: {}, objects, count: 40, motion: null };
   context.prepareCrowdMotionRecords(batch);
-  assert.ok(batch.motion.length >= 40 * STRIDE);
+  assert.ok(batch.motion!.length >= 40 * STRIDE);
   for (let i = 0; i < 40; i++) objects[i]._crowdMotion.dirty = false;
-  for (let i = 0; i < 40; i++) assert.equal(batch.motion[i * STRIDE + 20], i);
+  for (let i = 0; i < 40; i++) assert.equal(batch.motion![i * STRIDE + 20], i);
 });
 
 test('crowdMotionStreamBuffer uploads on the first bind and on every generation change, but not in between', () => {
@@ -164,14 +174,14 @@ test('crowdMotionStreamBuffer uploads on the first bind and on every generation 
 test('motion stream uploads one dirty instance range and keeps its GPU storage', () => {
   const { context } = harness();
   const source = webGLInstancedStreamSource(rendererSourceText('webgl.ts'));
-  const calls = [];
+  const calls: { kind: string; offset?: number; bytes: number }[] = [];
   let sequence = 0;
   context.gl = {
     ARRAY_BUFFER: 1, DYNAMIC_DRAW: 2,
     createBuffer: () => ({ id: ++sequence }),
     bindBuffer: () => {},
-    bufferData: (_target, data) => calls.push({ kind: 'allocate', bytes: typeof data === 'number' ? data : data.byteLength }),
-    bufferSubData: (_target, offset, data) => calls.push({ kind: 'upload', offset, bytes: data.byteLength }),
+    bufferData: (_target: number, data: number | Float32Array) => calls.push({ kind: 'allocate', bytes: typeof data === 'number' ? data : data.byteLength }),
+    bufferSubData: (_target: number, offset: number, data: Float32Array) => calls.push({ kind: 'upload', offset, bytes: data.byteLength }),
     deleteBuffer: () => {},
   };
   context.instancedStreamRecords = new Map();

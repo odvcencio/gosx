@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { createRequire } from "node:module";
+import type { Context } from "node:vm";
 
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
 
-function context() {
+function context(): Context {
   const c = vm.createContext({ console, Float32Array, Map, WeakMap, Set, Math });
   for (const p of ['bootstrap-src/11-scene-math.ts', '../runtime/scene3d/animation.ts']) {
     vm.runInContext(ts.transpileModule(fs.readFileSync(new URL(p, import.meta.url), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, c);
@@ -126,7 +127,7 @@ test('angle lerp takes the shorter arc across the +/-PI wraparound and matches p
 
 test('interpolation factor clamps before tPrev, interpolates linearly, and caps extrapolation past tNext', () => {
   const c = context();
-  const f = (now) => c.sceneCrowdMotionInterpolationFactor(now, 10, 10.1, .25);
+  const f = (now: number) => c.sceneCrowdMotionInterpolationFactor(now, 10, 10.1, .25);
   assert.equal(f(9), 0);
   assert.equal(f(10), 0);
   assert.ok(Math.abs(f(10.05) - .5) < 1e-9);
@@ -228,7 +229,8 @@ test('crowd bundle carries motion records and their swept bounds to WebGL', () =
   const sweptBounds = { minX: -3, minY: -2, minZ: -2, maxX: 14, maxY: 2, maxZ: 2 };
   const motion = { bounds: sweptBounds, record: new Float32Array(24) };
   const skin = { bounds: { minX: -1, minY: -1, minZ: -1, maxX: 1, maxY: 1, maxZ: 1 } };
-  const bundle = { meshObjects: [], retainedMeshObjectCount: 0, retainedMeshVertexCount: 0,
+  const bundle: { meshObjects: { _crowdMotion: object; bounds: object }[]; [counter: string]: object | number } = {
+    meshObjects: [], retainedMeshObjectCount: 0, retainedMeshVertexCount: 0,
     retainedGeometryTelemetry: { retained: 0 } };
   let transformed = 0;
   const c = vm.createContext({

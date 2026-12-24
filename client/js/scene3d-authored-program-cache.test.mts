@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 
 const require = createRequire(import.meta.url);
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 const source = readSceneRendererBackendSrc("webgl");
-function extract(name) {
+function extract(name: string) {
   const marker = "function " + name + "(";
   const start = source.indexOf(marker);
   assert.ok(start >= 0, name);
@@ -19,16 +20,16 @@ function extract(name) {
 function harness() {
   let compilations=0;
   let sourceEncodings=0;
-  const context={gl:{},selectiveBloom:false,
+  const context: Context={gl:{},selectiveBloom:false,
     scenePBRAuthoredProgramKeys:new WeakMap(),
-    JSON:{stringify(value){
+    JSON:{stringify(value: unknown){
       if(Array.isArray(value)&&value.some(x=>typeof x==='string'&&x.startsWith('vertex')))sourceEncodings++;
       return JSON.stringify(value);
     }},
     scenePBRHasCustomHooks:()=>true,sceneSelenaIsMaterial:()=>true,
-    sceneSelenaMaterialLayout:m=>m.shaderLayout,
-    scenePBRCustomUniformDeclarations:values=>Object.keys(values||{}).sort().map(k=>k+":"+ (Array.isArray(values[k])?values[k].length:"float")).join("|"),
-    sceneMaterialProfileKey:m=>JSON.stringify(m),
+    sceneSelenaMaterialLayout:(m: { shaderLayout: object })=>m.shaderLayout,
+    scenePBRCustomUniformDeclarations:(values?: Record<string, number | number[]>)=>Object.keys(values||{}).sort().map(k=>k+":"+ (Array.isArray(values![k])?values![k].length:"float")).join("|"),
+    sceneMaterialProfileKey:(m: object)=>JSON.stringify(m),
     customProgramCache:new Map(),selenaProgramCache:new Map(),scenePBRProgramFailed:()=>false,
     createScenePBRCustomProgram:()=>({program:++compilations}),
     createSceneSelenaProgram:()=>({program:++compilations}),

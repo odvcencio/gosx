@@ -16,14 +16,28 @@ const ts = require("../runtime/node_modules/typescript");
 const { loadMaterialOverride } = require("./scene3d-material-override-fixture.ts");
 const { readSceneMountWebGLSource } = require("./scene3d-test-source.ts");
 
+type Context = import("node:vm").Context;
+/** The fields of an authored object, model or material that decide masking and hiding. */
+interface Cutoff { alphaCutoff?: string | number | null }
+interface AuthoredObject extends Cutoff {
+  material?: string | Cutoff;
+  opacity?: number;
+  visible?: boolean;
+  _modelHidden?: boolean;
+  scaleX?: number;
+  scaleY?: number;
+  scaleZ?: number;
+}
+interface GLTFMaterial extends Cutoff { alphaMode?: string; pbrMetallicRoughness: { baseColorFactor: number[] } }
+
 const srcDir = path.join(__dirname, "bootstrap-src");
 const SHARED_API_EXPORT_MARKER = "// Scene3D shared API";
 
-function readBootstrapSource(name) {
+function readBootstrapSource(name: string) {
   return fs.readFileSync(path.join(srcDir, name), "utf8");
 }
 
-function readRuntimeSource(name) {
+function readRuntimeSource(name: string) {
   if (name.endsWith("mount-webgl.ts")) return readSceneMountWebGLSource();
   return fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", name), "utf8");
 }
@@ -36,7 +50,7 @@ const gltfSource = ts.transpileModule(readRuntimeSource("gltf.ts"), {
 // The core's trailing export block reads engine-frame helpers that only
 // exist in the assembled monolith; everything under test sits above that
 // marker, so trim exactly there as the existing material tests do.
-function trimBeforeSharedApiExport(source) {
+function trimBeforeSharedApiExport(source: string) {
   const at = source.indexOf(SHARED_API_EXPORT_MARKER);
   assert.ok(at >= 0, "core '// Scene3D shared API' export marker located");
   return source.slice(0, at);
@@ -44,7 +58,7 @@ function trimBeforeSharedApiExport(source) {
 
 // Extract the source region between two explicit markers so mount-webgl
 // fragments can be evaluated without the engine-frame monolith tail.
-function sliceBetween(source, startMarker, endMarker) {
+function sliceBetween(source: string, startMarker: string, endMarker: string) {
   const start = source.indexOf(startMarker);
   assert.ok(start >= 0, "start marker located: " + startMarker);
   const end = source.indexOf(endMarker, start + startMarker.length);
@@ -52,7 +66,7 @@ function sliceBetween(source, startMarker, endMarker) {
   return source.slice(start, end);
 }
 
-function runFragment(context, source, filename) {
+function runFragment(context: Context, source: string, filename: string) {
   vm.runInContext(stripTypeScriptTypes(source, { mode: "strip" }), context, { filename });
 }
 
@@ -92,10 +106,10 @@ function createSceneCoreContext() {
 // tests. glTF alpha-cutoff extraction must not depend on the material
 // fragment, so the loader context deliberately omits it.
 function createLoaderContext() {
-  const warnings = [];
-  const sandbox = {
+  const warnings: string[] = [];
+  const sandbox: Context = {
     console: {
-      warn: (...args) => warnings.push(args.join(" ")),
+      warn: (...args: unknown[]) => warnings.push(args.join(" ")),
       error: () => {},
       log: () => {},
     },
@@ -119,7 +133,9 @@ function createLoaderContext() {
     Error,
     URL,
     Blob: class {
-      constructor(parts, options) {
+      declare parts: BlobPart[];
+      declare type: string | undefined;
+      constructor(parts: BlobPart[], options?: BlobPropertyBag) {
         this.parts = parts;
         this.type = options && options.type;
       }
@@ -135,7 +151,7 @@ function createLoaderContext() {
   return { context, warnings };
 }
 
-function callIn(context, expression) {
+function callIn(context: Context, expression: string) {
   return vm.runInContext(expression, context, { filename: "scene3d-alpha-mask-expression.js" });
 }
 
@@ -444,7 +460,7 @@ test("alphaCutoff CSS resolution and signature invalidation across collections",
 });
 
 // plain strips VM realm prototypes so node:assert can compare values.
-function plain(value) {
+function plain(value: object) {
   return JSON.parse(JSON.stringify(value));
 }
 
@@ -452,7 +468,7 @@ function plain(value) {
 
 test("sceneNormalizeMaterialAlphaCutoff normalizes cutoffs without coercing to 0", () => {
   const context = createSceneCoreContext();
-  const normalize = (value, fallback) =>
+  const normalize = (value: string, fallback: string) =>
     callIn(context, "sceneNormalizeMaterialAlphaCutoff(" + value + ", " + fallback + ")");
 
   // undefined inherits a validated fallback.
@@ -497,8 +513,8 @@ test("sceneNormalizeMaterialAlphaCutoff normalizes cutoffs without coercing to 0
 
 test("sceneObjectMaterialProfile and sceneMaterialProfileKey carry distinct alpha cutoffs", () => {
   const context = createSceneCoreContext();
-  const profile = (expr) => callIn(context, "sceneObjectMaterialProfile(" + expr + ")");
-  const key = (expr) => callIn(context, "sceneMaterialProfileKey(sceneObjectMaterialProfile(" + expr + "))");
+  const profile = (expr: string) => callIn(context, "sceneObjectMaterialProfile(" + expr + ")");
+  const key = (expr: string) => callIn(context, "sceneMaterialProfileKey(sceneObjectMaterialProfile(" + expr + "))");
 
   assert.strictEqual(profile("{}").alphaCutoff, null);
   assert.strictEqual(profile("{alphaCutoff: null}").alphaCutoff, null);
@@ -525,15 +541,15 @@ test("sceneObjectMaterialProfile and sceneMaterialProfileKey carry distinct alph
 
 // --- glTF extraction ----------------------------------------------------------
 
-function materialDoc(material) {
+function materialDoc(material: GLTFMaterial) {
   return { asset: { version: "2.0" }, materials: [material] };
 }
 
 test("gltfExtractMaterial carries alphaCutoff on MASK only", () => {
   const { context } = createLoaderContext();
-  const extract = (material) =>
+  const extract = (material: GLTFMaterial) =>
     plain(callIn(context, "gltfExtractMaterial(" + JSON.stringify(materialDoc(material)) + ", 0, null)"));
-  const hasCutoff = (record) => Object.prototype.hasOwnProperty.call(record, "alphaCutoff");
+  const hasCutoff = (record: object) => Object.prototype.hasOwnProperty.call(record, "alphaCutoff");
 
   const def = extract({ alphaMode: "MASK", pbrMetallicRoughness: { baseColorFactor: [1, 0, 0, 0.4] } });
   assert.equal(def.alphaMode, "MASK");
@@ -584,7 +600,7 @@ test("gltfIsAlphaMaterial excludes MASK and preserves BLEND/unknown behavior", (
 
 // One shared in-memory scene: points mode 0, LINE_STRIP mode 3, triangles
 // mode 4 over a single 3-vertex noncollinear accessor.
-function alphaSceneDoc(material) {
+function alphaSceneDoc(material: GLTFMaterial) {
   return {
     asset: { version: "2.0" },
     scenes: [{ nodes: [0] }],
@@ -618,8 +634,8 @@ test("MASK materials map to the opaque pass and never mutate the source doc", ()
 
   assert.equal(res.before, res.after, "gltfExtractScene mutated the source doc");
 
-  const mesh = res.scene.objects.find((o) => o.kind === "gltf-mesh");
-  const lines = res.scene.objects.find((o) => o.kind === "lines");
+  const mesh = res.scene.objects.find((o: { kind: string }) => o.kind === "gltf-mesh");
+  const lines = res.scene.objects.find((o: { kind: string }) => o.kind === "lines");
   assert.ok(mesh && lines);
 
   assert.equal(mesh.material.alphaCutoff, 0.25);
@@ -637,7 +653,7 @@ test("BLEND meshes retain an explicit alpha route and disable depth writes at fu
   for (const opacity of [1, 0.5]) {
     const doc = JSON.stringify(alphaSceneDoc({alphaMode: "BLEND", pbrMetallicRoughness: {baseColorFactor: [1,0,0,opacity]}}));
     const scene = plain(callIn(context, "gltfExtractScene("+doc+", new Float32Array([0,0,0, 1,0,0, 0,1,0]).buffer)"));
-    const mesh = scene.objects.find(o => o.kind === "gltf-mesh");
+    const mesh = scene.objects.find((o: { kind: string }) => o.kind === "gltf-mesh");
     assert.equal(mesh.renderPass, "alpha");assert.equal(mesh.blendMode, "alpha");assert.equal(mesh.depthWrite, false);assert.equal(mesh.material.opacity, opacity);
   }
 });
@@ -689,7 +705,7 @@ test("instanced GLB -> override chain preserves alphaCutoff masking end to end",
   // instance merged into the raw entry), the real batch-to-models conversion,
   // and the real override application against a raw glTF record whose
   // material.alphaCutoff is the asset-authored 0.4.
-  const chain = (entryLiteral, fallbackLiteral) => callIn(context,
+  const chain = (entryLiteral: string, fallbackLiteral: string) => callIn(context,
     "(() => {" +
     "const batch = normalizeSceneInstancedGLBMeshEntry(Object.assign(" + entryLiteral + ", { instances: [{}] }), 0, " + fallbackLiteral + ");" +
     "const models = sceneInstancedGLBMeshToModels(batch, 0);" +
@@ -753,7 +769,7 @@ test("instanced GLB -> override chain preserves alphaCutoff masking end to end",
 test("scene object/instanced normalizers flatten nested alphaCutoff with fallback carry-through", () => {
   const context = createSceneCoreContext();
   for (const name of ["normalizeSceneObject", "normalizeSceneInstancedMeshEntry"]) {
-    const run = (item, fallback) => callIn(context, "(function () {" +
+    const run = (item: AuthoredObject, fallback: Cutoff) => callIn(context, "(function () {" +
       " return " + name + "(" + JSON.stringify(item) + ", 0, " + JSON.stringify(fallback) + ");" +
       "})()");
     const fallback = { alphaCutoff: 0.4 };
@@ -783,10 +799,10 @@ test("scene object/instanced normalizers flatten nested alphaCutoff with fallbac
 
 test("material record normalization feeds named-material application", () => {
   const context = createSceneCoreContext();
-  const record = (raw, fallback) => callIn(context, "(function () {" +
+  const record = (raw: Cutoff, fallback?: Cutoff) => callIn(context, "(function () {" +
     " return normalizeSceneMaterialRecord(" + JSON.stringify(raw) + ", 0, " + JSON.stringify(fallback) + ");" +
     "})()");
-  const apply = (raw, fallback, object) => callIn(context, "(function () {" +
+  const apply = (raw: Cutoff, fallback: Cutoff | undefined, object: AuthoredObject) => callIn(context, "(function () {" +
     " return sceneApplyNamedMaterialToObject(" + JSON.stringify(object) + ", normalizeSceneMaterialRecord(" +
     JSON.stringify(raw) + ", 0, " + JSON.stringify(fallback) + "));" +
     "})()");
@@ -830,7 +846,7 @@ test("material record normalization feeds named-material application", () => {
 
 test("opacity-based invisibility cull spares enabled numeric alpha cutoffs", () => {
   const context = createSceneCoreContext();
-  const invisible = (object, material) => callIn(context,
+  const invisible = (object: AuthoredObject, material: AuthoredObject) => callIn(context,
     "(function () { return sceneMeshObjectEffectivelyInvisible(" +
     JSON.stringify(object) + ", " + JSON.stringify(material) + "); })()");
 
@@ -870,11 +886,11 @@ test("opacity-based invisibility cull spares enabled numeric alpha cutoffs", () 
 // legacy hide. Authored visible:false and zero-scale paths stay untouched.
 test("scene model zero-opacity hide gate spares enabled numeric alpha cutoffs", () => {
   const context = createSceneCoreContext();
-  const hidden = (model, object) => callIn(context,
+  const hidden = (model: AuthoredObject, object: AuthoredObject) => callIn(context,
     "(function () { return sceneModelEffectivelyHidden(" +
     JSON.stringify(model) + ", normalizeSceneObject(" +
     JSON.stringify(object) + ", 0, " + JSON.stringify(model) + ")); })()");
-  const appliedHidden = (object, model) => callIn(context,
+  const appliedHidden = (object: AuthoredObject, model: AuthoredObject) => callIn(context,
     "(function () { var o = normalizeSceneObject(" +
     JSON.stringify(object) + ", 0, " + JSON.stringify(model) + ");" +
     " sceneApplyModelObjectHiddenState(o, " + JSON.stringify(model) + ");" +

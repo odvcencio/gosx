@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -32,6 +33,7 @@ type Descriptor = {
   compute?: { entryPoint: string };
   vertex?: { entryPoint: string };
   fragment?: { entryPoint: string; targets: { format: string }[] };
+  entries?: { binding: number; resource?: { buffer?: MockBuffer } }[];
   [key: string]: unknown;
 };
 type BufferDescriptor = Descriptor & { size: number; usage: number };
@@ -241,7 +243,7 @@ function loadDeformableChunk(deviceOpts?: Parameters<typeof makeMockWebGPUDevice
   }).outputText;
 
   const mock = makeMockWebGPUDevice(deviceOpts);
-  const ctx = vm.createContext({
+  const ctx: Context = vm.createContext({
     window: {},
     Math,
     Number,
@@ -1432,21 +1434,21 @@ type CapturedDispatch = {
 // pass, where pass.pipeline only retains the last pipeline.
 function recordComputeDispatches(mock: ReturnType<typeof makeMockWebGPUDevice>) {
   const captured: CapturedDispatch[] = [];
-  const deviceAny = mock.device as any;
+  const deviceAny = mock.device;
   const originalCreateCommandEncoder = deviceAny.createCommandEncoder.bind(mock.device);
-  deviceAny.createCommandEncoder = (desc?: unknown) => {
-    const enc: any = originalCreateCommandEncoder(desc);
+  deviceAny.createCommandEncoder = (desc?: Descriptor) => {
+    const enc = originalCreateCommandEncoder(desc);
     const originalBeginComputePass = enc.beginComputePass.bind(enc);
-    enc.beginComputePass = (passDesc: unknown = {}) => {
-      const pass: any = originalBeginComputePass(passDesc);
-      let pipeline: any = null;
-      const boundByIndex = new Map<number, any>();
+    enc.beginComputePass = (passDesc: Descriptor = {}) => {
+      const pass = originalBeginComputePass(passDesc);
+      let pipeline: MockComputePipeline | null = null;
+      const boundByIndex = new Map<number, MockObject>();
       return {
-        setPipeline(p: any) {
+        setPipeline(p: MockComputePipeline) {
           pipeline = p;
           pass.setPipeline(p);
         },
-        setBindGroup(idx: number, bg: any) {
+        setBindGroup(idx: number, bg: MockObject) {
           boundByIndex.set(idx, bg);
           pass.setBindGroup(idx, bg);
         },
@@ -1457,9 +1459,9 @@ function recordComputeDispatches(mock: ReturnType<typeof makeMockWebGPUDevice>) 
           const bufferLabels: string[] = [];
           const buffersByBinding: Record<number, string | undefined> = {};
           for (const bg of boundGroups) {
-            const entries: any[] = Array.isArray(bg?.desc?.entries) ? bg.desc.entries : [];
+            const entries = Array.isArray(bg?.desc?.entries) ? bg.desc.entries : [];
             for (const entry of entries) {
-              const label = entry?.resource?.buffer?.label as string | undefined;
+              const label = entry?.resource?.buffer?.label;
               bufferLabels.push(label ?? "");
               if (typeof entry?.binding === "number") buffersByBinding[entry.binding] = label;
             }
@@ -1523,7 +1525,38 @@ function assertFinalLatentBinding(caps: CapturedDispatch[], ctx: string) {
   );
 }
 
-function makeNeDOV4Mesh(api: any, meshKind: "cloth" | "tet") {
+interface NeDOWeights {
+  config: { arch: string; latent_dim: number };
+  offsets: { extraAgg?: object[] };
+}
+interface NeDOSystemOptions {
+  substeps: number;
+  iterations: number;
+  solverMode: string;
+  collisionMode: string;
+  latentDim: number;
+  weights: NeDOWeights;
+  batchComputePass: boolean;
+  fusedFastPath: boolean;
+}
+interface NeDOSystem {
+  stats(): { modelArch: string };
+  step(encoder: MockObject, frame: { dt: number }): boolean;
+  dispose(): void;
+}
+// The part of the deformable API that the nedo_v4 scenarios use.
+interface NeDOV4API {
+  buildDefaultNeDOWeights(latentDim: number): NeDOWeights;
+  buildClothMeshData(positions: Float32Array, triangles: Uint32Array, pinned: Uint32Array): object;
+  buildTetMeshData(positions: Float32Array, tets: Uint32Array, pinned: Uint32Array): object;
+  createDeformableSystem(
+    device: ReturnType<typeof makeMockWebGPUDevice>["device"],
+    mesh: object,
+    options: NeDOSystemOptions,
+  ): NeDOSystem;
+}
+
+function makeNeDOV4Mesh(api: NeDOV4API, meshKind: "cloth" | "tet") {
   if (meshKind === "cloth") {
     const { positions, triangles, pinned } = makeClothGrid3x3();
     return api.buildClothMeshData(positions, triangles, pinned);
@@ -1533,7 +1566,7 @@ function makeNeDOV4Mesh(api: any, meshKind: "cloth" | "tet") {
 }
 
 function runNeDOV4Scenario(
-  api: any,
+  api: NeDOV4API,
   mock: ReturnType<typeof makeMockWebGPUDevice>,
   captured: CapturedDispatch[],
   meshKind: "cloth" | "tet",

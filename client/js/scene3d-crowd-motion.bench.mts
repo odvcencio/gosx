@@ -8,7 +8,9 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import vm from 'node:vm';
+import type { Context } from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import type { Vector3 } from './runtime-test-harness.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const baselineRef = process.argv[2] || 'origin/main';
@@ -20,21 +22,21 @@ const files = {
   webgl: 'client/runtime/scene3d/webgl.ts',
   core: 'client/js/bootstrap-src/10-runtime-scene-core.ts',
 };
-function readSource(file, before) {
+function readSource(file: string, before: boolean) {
   return before
     ? execFileSync('git', ['show', `${baselineRef}:${file}`], { cwd: root, encoding: 'utf8' })
     : fs.readFileSync(path.join(root, file), 'utf8');
 }
-function section(source, first, last) {
+function section(source: string, first: string, last: string) {
   const start = source.indexOf(first);
   const end = source.indexOf(last, start + first.length);
   if (start < 0 || end < start) throw new Error(`missing source section: ${first}`);
   return source.slice(start, end);
 }
-function evaluate(context, source) {
+function evaluate(context: Context, source: string) {
   vm.runInContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
 }
-function setup(before) {
+function setup(before: boolean) {
   const animation = readSource(files.animation, before);
   const webgl = readSource(files.webgl, before);
   const core = readSource(files.core, before);
@@ -43,10 +45,10 @@ function setup(before) {
   const gl = {
     ARRAY_BUFFER: 1, DYNAMIC_DRAW: 2,
     createBuffer: () => ++bufferID, bindBuffer() {}, deleteBuffer() {},
-    bufferData(_target, data) {
+    bufferData(_target: number, data: number | Float32Array) {
       if (typeof data !== 'number') { uploads.bytes += data.byteLength; uploads.calls++; }
     },
-    bufferSubData(_target, _offset, data) { uploads.bytes += data.byteLength; uploads.calls++; },
+    bufferSubData(_target: number, _offset: number, data: Float32Array) { uploads.bytes += data.byteLength; uploads.calls++; },
   };
   const context = vm.createContext({
     console, Float32Array, Map, WeakMap, Set, Math, Number, gl,
@@ -55,8 +57,8 @@ function setup(before) {
     _sceneObjectModelMatrixCache: new WeakMap(),
     _objectMatrixOriginScratch: {}, _objectMatrixXScratch: {},
     _objectMatrixYScratch: {}, _objectMatrixZScratch: {},
-    sceneNumber: (value, fallback) => Number.isFinite(value) ? value : fallback,
-    translateScenePointInto: (out, x, y, z, object) => {
+    sceneNumber: (value: unknown, fallback: number) => Number.isFinite(value) ? value : fallback,
+    translateScenePointInto: (out: Vector3, x: number, y: number, z: number, object: Vector3) => {
       out.x = object.x + x; out.y = object.y + y; out.z = object.z + z;
     },
     prepareCrowdAtlas() {},
@@ -72,10 +74,10 @@ function setup(before) {
   return { context, uploads };
 }
 
-function run(before, count) {
+function run(before: boolean, count: number) {
   const { context: c, uploads } = setup(before);
   const atlas = { clips: new Map([['Run', { start: 1, segments: 30, duration: 1 }]]), missingClips: new Set() };
-  let frame;
+  let frame: (index: number) => void;
   if (before) {
     const objects = Array.from({ length: count }, (_unused, i) => ({
       x: i * .1, y: 0, z: 0, rotationX: 0, rotationY: i * .01, rotationZ: 0,

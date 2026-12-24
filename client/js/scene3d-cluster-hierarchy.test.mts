@@ -4,11 +4,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { loadVisBuffer } from "./scene3d-visbuffer-harness.mts";
+import type { HierarchyPage } from "../runtime/scene3d/cluster-pages-wgpu.mts";
+import type { Bounds } from "../runtime/scene3d/cluster-shadows-wgpu.mts";
 
 const FILES = ["residency.ts", "gpu-scene-wgpu.ts", "cluster-pages-wgpu.mts", "cluster-hierarchy-wgpu.mts", "cluster-material-wgpu.mts", "cluster-residency-wgpu.mts", "cluster-shadows-wgpu.mts", "sw-raster-wgpu.mts", "visbuffer-wgpu.ts"];
 const LEAF = 0x80000000;
 
 const CLOSED = 0x80000000;
+
+// What these tests read of a GPUSceneInstanceInput in gpu-scene-wgpu.ts.
+interface InstanceRecord { model: ArrayLike<number>; firstMeshlet: number; rootNode?: number; flags?: number }
 
 // How many nodes each level of a tree has, down to the leaves. No node has more
 // than eight children.
@@ -87,10 +92,10 @@ test("a hierarchy becomes one instance record with no meshlet list of its own", 
 test("a cluster number that a pixel can't hold gets a record of its own", () => {
   const { gpuScene } = loadVisBuffer(FILES);
   const input = gpuScene.decodeDAG(hierarchyAsset([0x3fff, 10]));
-  assert.deepEqual(Array.from(input.instances, (i: any) => [i.firstMeshlet, i.rootNode]), [[0, 1], [0x3fff, 0]]);
+  assert.deepEqual(Array.from(input.instances, (i: InstanceRecord) => [i.firstMeshlet, i.rootNode]), [[0, 1], [0x3fff, 0]]);
   const placed = gpuScene.placeInstances(input, [0, 0, 0, 0, 0, 0, 1, 5, 0, 0, 0, 0, 0, 1]);
-  assert.deepEqual(Array.from(placed.instances, (i: any) => i.rootNode), [1, 0, 1, 0]);
-  assert.deepEqual(Array.from(placed.instances, (i: any) => i.model[12]), [0, 0, 5, 5]);
+  assert.deepEqual(Array.from(placed.instances, (i: InstanceRecord) => i.rootNode), [1, 0, 1, 0]);
+  assert.deepEqual(Array.from(placed.instances, (i: InstanceRecord) => i.model[12]), [0, 0, 5, 5]);
 });
 
 test("damaged hierarchies are refused", () => {
@@ -212,7 +217,7 @@ test("a big asset reaches the GPU over several frames", async () => {
   const input = gpuScene.decodeDAG(hierarchyAsset(Array(8).fill(1)));
   const { hierarchy } = input, pageBytes = 65536 * 32;
   hierarchy.roomVertices = 65536;
-  hierarchy.pages.forEach((page: any, i: number) => {
+  hierarchy.pages.forEach((page: HierarchyPage, i: number) => {
     page.vertices = 65536;
     hierarchy.loaded[i] = new Uint8Array(pageBytes + 8);
   });
@@ -372,12 +377,12 @@ test("only the start of a big file is loaded, and then what the picture needs", 
     Object.assign(harness.context, { URL, AbortController, location: { href: "https://example.test/", origin: "https://example.test" },
       // The test ends the long rests itself.
       setTimeout: (run: () => void, ms: number) => { rests.push({ ms, end: run }); if (ms < 16000) setImmediate(run); }, console: { warn: (...words: unknown[]) => warnings.push(words.join(" ")) },
-      fetch: async (_: URL, options: any) => {
+      fetch: async (_: URL, options: { headers?: { Range: string; "If-Range"?: string } }) => {
         const range = options.headers?.Range;
         if (!range) return new Response(body(), { headers });
         ranges.push(range);
         const [from, to] = range.slice(6).split("-").map(Number);
-        return answer(range, options.headers["If-Range"] ?? null) ||
+        return answer(range, options.headers!["If-Range"] ?? null) ||
           new Response(bytes.slice(from, to + 1), { status: 206, headers: { "Content-Range": `bytes ${from}-${to}/${bytes.length}` } });
       } });
     const owner = {};
@@ -463,7 +468,7 @@ test("placements turn like scene.Euler: about X, then Y, then Z", () => {
   const quarter = Math.PI / 2;
   const { model } = gpuScene.placeInstances(input, [1, 2, 3, quarter, quarter, 0, 2]).instances[0];
   // Y goes to Z about X, then to X about Y.
-  assert.deepEqual(Array.from(model.subarray(4, 8), (v: any) => Math.round(v)), [2, 0, 0, 0]);
+  assert.deepEqual(Array.from(model.subarray(4, 8), (v: number) => Math.round(v)), [2, 0, 0, 0]);
   assert.deepEqual(Array.from(model.subarray(12)), [1, 2, 3, 1]);
 });
 
@@ -481,18 +486,22 @@ test("thousands of copies are uploaded once and drawn with two draw calls", () =
   assert.equal(liveBufferBytes(), memory);
 });
 
+// The URL of each map that a material has, by its property.
+type MaterialMapURLs = Record<string, string>;
+
 test("an asset is shaded with the maps of its own material while it has some", () => {
   const { gpuScene, render, calls, device } = loadVisBuffer(FILES);
   const pipelines: string[] = [], create = device.createComputePipeline;
-  device.createComputePipeline = (d: any) => { pipelines.push(d.label); return create(d); };
+  device.createComputePipeline = (d: { label: string }) => { pipelines.push(d.label); return create(d); };
   const asset = hierarchyAsset([2]);
   new DataView(asset.buffer).setUint32(layoutOf(2, 2, 1).clusters + 40, 1, true); // material 1
   const uploadInput = gpuScene.decodeDAG(asset, [{}, {}]);
+  // The engine leaves two slots null for a material with an ORM map; none here has one.
   const maps = { slots: ["texture", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "occlusionMap"].map((prop, index) => ({ prop, index })),
-    fill: (material: any, loaded: Uint32Array, slots: any[], _: number, views: any[], samplers: any[]) => slots.forEach((slot, i) => {
-      loaded[slot.index] = Number(Boolean(material[slot.prop])); views[i] = samplers[i] = maps;
+    fill: (material: MaterialMapURLs, loaded: Uint32Array, slots: ({ prop: string; index: number } | null)[], _: number, views: object[], samplers: object[]) => slots.forEach((slot, i) => {
+      loaded[slot!.index] = Number(Boolean(material[slot!.prop])); views[i] = samplers[i] = maps;
     }) };
-  const frame = (...materials: any[]) => {
+  const frame = (...materials: MaterialMapURLs[]) => {
     assert.equal(render({ materials }, {}, { uploadInput, maps }).rendered, true);
     return calls.buffers.filter((b) => b.label.endsWith("maps") && !b.destroyed).length;
   };
@@ -634,13 +643,13 @@ test("a map's rays start at its light", () => {
 test("shadows fall on the copies when asked to", () => {
   const { gpuScene } = loadVisBuffer(FILES);
   const input = gpuScene.decodeDAG(hierarchyAsset([1]));
-  const flags = (placements?: number[], receives?: boolean) => Array.from(gpuScene.placeInstances(input, placements, receives).instances, (i: any) => i.flags);
+  const flags = (placements?: number[], receives?: boolean) => Array.from(gpuScene.placeInstances(input, placements, receives).instances, (i: InstanceRecord) => i.flags);
   assert.deepEqual(flags([0, 0, 0, 0, 0, 0, 1]), [0]);
   assert.deepEqual(flags([0, 0, 0, 0, 0, 0, 1], true), [0x80000000]);
   assert.deepEqual(flags(undefined, true), [0x80000000]);
 });
 
-function serve(context: any, bytes: Uint8Array) {
+function serve(context: object, bytes: Uint8Array) {
   Object.assign(context, { URL, AbortController, location: { href: "https://example.test/", origin: "https://example.test" },
     fetch: async () => new Response(bytes.buffer as ArrayBuffer) });
 }
@@ -648,16 +657,16 @@ function serve(context: any, bytes: Uint8Array) {
 test("the renderer learns how far the copies reach and draws once more", async () => {
   const { render, context } = loadVisBuffer(FILES);
   serve(context, hierarchyAsset([2, 3]));
-  const owner: any = { drawState: {} };
+  const owner: { drawState: { meshletBounds?: Bounds | null } } = { drawState: {} };
   let asked = 0;
-  const frame = (options: any) => render({}, { dagURL: "/rock.gsd", placements, ...options }, { owner, onDAGReady: () => { asked++; } });
+  const frame = (options: { castShadow?: boolean; placements?: number[] }) => render({}, { dagURL: "/rock.gsd", placements, ...options }, { owner, onDAGReady: () => { asked++; } });
   const placements = [0, 0, 0, 0, 0, 0, 1, 10, 0, -4, 0, 0, 0, 2];
   frame({ castShadow: true });
   for (let i = 0; i < 100 && !asked; i++) await new Promise((r) => setTimeout(r, 5));
   assert.equal(asked, 1);
   frame({ castShadow: true });
   assert.equal(asked, 2);
-  const box = owner.drawState.meshletBounds;
+  const box = owner.drawState.meshletBounds!;
   // The clusters are spheres of radius 2, in a box whose own sphere has radius 2√3.
   const r = 2 * Math.sqrt(3);
   assert.deepEqual([box.minX, box.maxX, box.minY, box.maxZ].map((v) => v.toFixed(4)), [-r, 10 + 2 * r, -2 * r, r].map((v) => v.toFixed(4)));
@@ -679,7 +688,7 @@ test("a material that changes later changes on the copies", async () => {
   const owner = {}, options = { dagURL: "/rock.gsd", placements: Array.from({ length: 1000 }, (_, i) => [i, 0, 0, 0, 0, 0, 1]).flat() };
   let loaded = 0;
   // What a frame sends to the buffer with the instances and the materials.
-  const frame = (color: string, placed: any = options) => {
+  const frame = (color: string, placed: { dagURL: string; placements?: number[] } = options) => {
     calls.bufferWrites.length = 0;
     render({ materials: [{ color, roughness: 0.5 }] }, placed, { owner, onDAGReady: () => { loaded++; } });
     return calls.bufferWrites.filter((w) => w.label === "gosx-gpusecene-instances-materials").map((w) => w.data.length);

@@ -5,7 +5,7 @@
 // This executes the pure fixture+case source prefix only; it checks fixture
 // DATA, not renderer shading. Native tests remain required.
 const { test } = require('node:test');
-const assert = require('node:assert/strict');
+const assert: typeof import('node:assert/strict') = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -28,15 +28,18 @@ const prefix = SRC.slice(start, end);
 // behavior is verified here.
 const sandbox = vm.createContext({
   Buffer, zlib, console, TextEncoder, TextDecoder,
-  F0: (ior) => ((ior - 1) / (ior + 1)) ** 2,
+  F0: (ior: number) => ((ior - 1) / (ior + 1)) ** 2,
   IBL_FIXTURE: { descriptor: {} },
 });
 const [GLB_FILES, TEX_PNGS, CASES] = vm.runInContext(
   prefix + '\n;[GLB_FILES, TEX_PNGS, CASES];', sandbox);
-const cases = JSON.parse(JSON.stringify(CASES)); // unwrap cross-realm objects
+interface ProbeCase { name: string; model: { src: string; wireframe: boolean }; webgpu?: boolean; [field: string]: unknown }
+const cases: ProbeCase[] = JSON.parse(JSON.stringify(CASES)); // unwrap cross-realm objects
 
+type MaskRow = readonly [base: string, alphaMode: string, cutoff: number, baseAlphaFactor: number, opacity: number,
+  ref: Record<string, string> | null, expectedEmpty: boolean];
 // [base, alphaMode, cutoff, baseAlphaFactor, opacity, ref, expectedEmpty]
-const TABLE = [
+const TABLE: MaskRow[] = [
   ['control', 'OPAQUE', -1, 1, 1, null, false],
   ['opaque-a0', 'OPAQUE', -1, 1, 1, { same: 'gl-masktex-control' }, false],
   ['mask-a0', 'MASK', 0.5, 1, 1, { differs: 'gl-masktex-control' }, true],
@@ -90,7 +93,7 @@ test('masktex probe cases are registered and reference valid controls', () => {
 
 test('masktex unlit/lit dark probe cases gate on expectedUnlit', () => {
   // [name, expectedUnlit, src, control name, comparison key]
-  const DARK = [
+  const DARK: [name: string, unlit: boolean, src: string, control: string, key: 'same' | 'differs'][] = [
     ['gl-unlit-dark', true, '/models/gl-masktex-unlit-control.glb',
       'gl-masktex-unlit-control', 'same'],
     ['wg-unlit-dark', true, '/models/gl-masktex-unlit-control.glb',
@@ -149,7 +152,7 @@ test('masktex GLB materials and PNG texels match authored fixtures', () => {
     const uri = json.images[
       json.textures[mat.pbrMetallicRoughness.baseColorTexture.index].source].uri;
     assert.equal(uri, '/tex/alb-white-' + SUFFIX[i] + '.png');
-    assert.deepEqual(cases.find((c) => c.name === 'gl-masktex-' + row[0]).requiredTex, [uri]);
+    assert.deepEqual(cases.find((c) => c.name === 'gl-masktex-' + row[0])!.requiredTex, [uri]);
     // Decode the actual PNG: 4x4 RGBA, unfiltered rows, white RGB, alpha per suffix.
     const png = TEX_PNGS[uri];
     assert.deepEqual([...png.subarray(0, 8)],

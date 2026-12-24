@@ -3,14 +3,15 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import test from 'node:test';
+import type { Context } from 'node:vm';
 import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const ts = createRequire(new URL('../runtime/package.json', import.meta.url))('typescript');
-const read = path => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
+const read = (path: string) => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
 
-let lastWindow = null;
+let lastWindow: Context | null = null; // set by load
 function load(files = ['depthfx', 'decal-data', 'decal-wgpu', 'decal-gl']) {
-  const window = lastWindow = { console };
+  const window: Context = lastWindow = { console };
   const context = vm.createContext({ window, console, Float32Array, Int32Array, Uint32Array, Float64Array, Math, Object, Array, Map, WeakMap, Promise, GPUBufferUsage: { UNIFORM: 1, COPY_DST: 2, STORAGE: 4 }, GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 }, GPUTextureUsage: { TEXTURE_BINDING: 0x4, COPY_DST: 0x2, RENDER_ATTACHMENT: 0x10 } });
   context.fetch = () => Promise.reject(new Error('no network in unit test'));
   for (const name of files) {
@@ -143,7 +144,7 @@ test('pool streams join the static set and rebuild only when their revision chan
   assert.equal(set.prepare(orthoVP(), false, new Float32Array(3)), 3);
 });
 
-test('every named pool is drawn, and the 8192 decal limit is reported once', (t: any) => {
+test('every named pool is drawn, and the 8192 decal limit is reported once', (t) => {
   const fx = load(['depthfx', 'decal-data']);
   const warned: string[] = [];
   t.mock.method(console, 'warn', (text: string) => warned.push(text));
@@ -160,9 +161,9 @@ test('every named pool is drawn, and the 8192 decal limit is reported once', (t:
   assert.match(warned[0], /more than 8192/);
 });
 
-function window_pools(_fx, pools) {
+function window_pools(_fx: object, pools: Record<string, { data: Float32Array; count: number; revision: number }>) {
   // The decal data module reads window.__gosx_scene3d_decal_pools from its own window.
-  lastWindow.__gosx_scene3d_decal_pools = pools;
+  lastWindow!.__gosx_scene3d_decal_pools = pools;
 }
 
 test('material uniforms encode fade cosines, blend mode and map flags', () => {
@@ -188,13 +189,13 @@ test('records with an unknown material index are skipped', () => {
 
 // A recording stand-in for a WebGL2 context.
 function mockGL() {
-  const calls = [];
-  const gl = new Proxy({}, {
+  const calls: [name: string, ...args: unknown[]][] = [];
+  const gl = new Proxy<Record<string | symbol, unknown>>({}, {
     get(target, name) {
       if (name in target) return target[name];
       if (typeof name === 'symbol') return undefined;
       if (/^[A-Z0-9_]+$/.test(name)) return name;
-      return (...args) => {
+      return (...args: unknown[]) => {
         calls.push([name, ...args]);
         if (name === 'getShaderParameter' || name === 'getProgramParameter') return true;
         if (name.startsWith('create')) return { kind: name };
@@ -221,7 +222,7 @@ test('WebGL pass draws one instanced batch per material run with the matching bl
   assert.deepEqual(offsets, [0, 160]);
   // The pass restores the state later passes rely on.
   assert.equal(calls.filter(c => c[0] === 'disable' && c[1] === 'BLEND').length >= 2, true);
-  assert.equal(calls.filter(c => c[0] === 'bindVertexArray').pop()[1], null);
+  assert.equal(calls.filter(c => c[0] === 'bindVertexArray').pop()![1], null);
   fx.dispose(state);
 });
 
@@ -240,20 +241,24 @@ test('WebGL pass is a no-op without decals, depth or a view-projection', () => {
   assert.equal(fx.webglRun(state, { kind: 'decals', materials: [material()], records: record() }, 0, input, null, 8, 8, {}, frame), null);
 });
 
+interface DecalPipeline {
+  label: string; primitive: { cullMode: GPUCullMode }; fragment: { targets: { blend?: GPUBlendState }[] };
+}
+
 function mockDevice() {
-  const log = [];
-  const resource = (kind, extra = {}) => ({ kind, destroy() {}, createView() { return { view: kind }; }, ...extra });
+  const log: [step: string, ...detail: unknown[]][] = [];
+  const resource = (kind: string, extra: object = {}) => ({ kind, destroy() {}, createView() { return { view: kind }; }, ...extra });
   const pass = {
-    setPipeline: p => log.push(['pipeline', p.label]), setBindGroup: (i, g) => log.push(['group', i]),
-    draw: (...a) => log.push(['draw', ...a]), end: () => log.push(['end']),
+    setPipeline: (p: { label: string }) => log.push(['pipeline', p.label]), setBindGroup: (i: number, g: object) => log.push(['group', i]),
+    draw: (...a: number[]) => log.push(['draw', ...a]), end: () => log.push(['end']),
   };
   const device = checkGPUBindings({
-    queue: { writeBuffer: (...a) => log.push(['writeBuffer', a[1], a[4]]), writeTexture() {}, copyExternalImageToTexture() {}, submit() {} },
-    createSampler: () => resource('sampler'), createBuffer: d => resource('buffer', d), createTexture: d => resource('texture', d),
-    createShaderModule: d => resource('module', d), createBindGroupLayout: () => resource('bgl'), createPipelineLayout: () => resource('pl'),
+    queue: { writeBuffer: (...a: unknown[]) => log.push(['writeBuffer', a[1], a[4]]), writeTexture() {}, copyExternalImageToTexture() {}, submit() {} },
+    createSampler: () => resource('sampler'), createBuffer: (d: object) => resource('buffer', d), createTexture: (d: object) => resource('texture', d),
+    createShaderModule: (d: object) => resource('module', d), createBindGroupLayout: () => resource('bgl'), createPipelineLayout: () => resource('pl'),
     createBindGroup: () => resource('group'),
-    createRenderPipeline: d => ({ label: d.label, blend: d.fragment.targets[0].blend, cull: d.primitive.cullMode }),
-    createCommandEncoder: () => ({ beginRenderPass: d => { log.push(['pass', d.label]); return pass; }, finish: () => ({}) }),
+    createRenderPipeline: (d: DecalPipeline) => ({ label: d.label, blend: d.fragment.targets[0].blend, cull: d.primitive.cullMode }),
+    createCommandEncoder: () => ({ beginRenderPass: (d: { label: string }) => { log.push(['pass', d.label]); return pass; }, finish: () => ({}) }),
   });
   return { device, log };
 }
@@ -319,8 +324,8 @@ test('steady-state decal preparation does not allocate typed arrays', () => {
 
 test('the WebGPU hook marks the render-truth chain only when a pass drew', () => {
   const fx = load();
-  const marks = [];
-  lastWindow.__gosx_scene3d_render_truth_api = { mark: (...args) => marks.push(args) };
+  const marks: unknown[][] = [];
+  lastWindow!.__gosx_scene3d_render_truth_api = { mark: (...args: unknown[]) => marks.push(args) };
   let draws = true;
   fx.webgpu.decals = () => ({ apply: () => draws, dispose() {} });
   const state = { device: {} }, chain = { chain: 1 }, input = {}, output = {};
@@ -338,5 +343,5 @@ test('preparing a WebGL decal pass that already drew compiles nothing again', ()
   const pass = fx.webgl.decals(gl);
   pass.prepare();
   pass.prepare();
-  assert.equal(calls.filter((call: any) => call[0] === 'createProgram').length, 2);
+  assert.equal(calls.filter((call) => call[0] === 'createProgram').length, 2);
 });
