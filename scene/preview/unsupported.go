@@ -497,6 +497,8 @@ var postEffectParameters = map[string]string{
 	"tonemapping": "exposure contrast",
 	"taa":         "historyWeight clampGamma depthThreshold trackInstances",
 	"decals":      "maxDistance",
+
+	"contactshadows": "distance thickness bias intensity",
 }
 
 // postEffectFieldDiagnostics reports the numeric parameters that a native pass

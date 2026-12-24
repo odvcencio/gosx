@@ -374,7 +374,8 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 		scene.Mesh{ID: "floor", Geometry: scene.BoxGeometry{Width: 18, Height: 0.2, Depth: 18}, Position: scene.Vector3{Y: -0.1}, Material: scene.StandardMaterial{Color: "#404850", Roughness: 0.15, Metalness: 1}},
 		mover("box", -1.4, 0.8, 0, material), mover("skinned-box", 0.2, 0.8, -1, scene.StandardMaterial{Color: "#40c0ff", Roughness: 0.8}),
 		mover("glow", 1.8, 0.8, 0.5, scene.FlatMaterial{Color: "#ff4040"}))
-	// The same objects close to the floor, so that they dim the ambient light there. Paint lies on the floor and on a box.
+	// The same objects close to the floor, so that they dim the ambient light and cast
+	// contact shadows there. Paint lies on the floor and on a box.
 	corners := polished
 	corners.Environment = scene.Environment{AmbientColor: "#c0d0ff", AmbientIntensity: 1}
 	corners.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.GTAO{Radius: 16, Intensity: 1.5}, scene.Decals{
@@ -389,7 +390,7 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 			{Material: "sign", Position: scene.Vector3{X: -1.4, Y: 0.55, Z: 0.5}, Normal: scene.Vector3{Z: 1}, Frame: 1, Size: scene.Vector3{X: 1, Y: 1, Z: 0.8}},
 			{Material: "glow", Position: scene.Vector3{X: 1.8, Z: 1.8}, Size: scene.Vector3{X: 0.7, Y: 0.7, Z: 0.4}, Opacity: 0.6},
 		},
-	}}}
+	}, scene.ContactShadows{Distance: 1.5, Thickness: 0.6, Intensity: 0.8}}}
 	corners.Graph = scene.NewGraph(light,
 		scene.Mesh{ID: "floor", Geometry: scene.BoxGeometry{Width: 18, Height: 0.2, Depth: 18}, Position: scene.Vector3{Y: -0.1}, Material: scene.StandardMaterial{Color: "#c0c0c0", Roughness: 0.9}},
 		mover("box", -1.4, 0.55, 0, material), mover("skinned-box", 0.2, 0.55, -1, scene.StandardMaterial{Color: "#40c0ff", Roughness: 0.4}),

@@ -57,6 +57,7 @@ type Renderer struct {
 	// Pipelines created once and reused across frames.
 	unlitPipeline gpu.RenderPipeline
 	decalLayer
+	contactLayer
 	blendedLayer
 	reflectionLayer
 	occlusionLayer
@@ -790,6 +791,7 @@ func (r *Renderer) Destroy() {
 		r.skinnedLitPipeline.Destroy()
 	}
 	r.destroyDecals()
+	r.destroyContacts()
 	r.blended.destroy()
 	r.destroyReflections()
 	r.destroyOcclusion()
@@ -1066,6 +1068,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return err
 	}
 	if err := r.prepareDecals(b, nativePostFX, viewProj, depthView); err != nil {
+		return err
+	}
+	if err := r.prepareContacts(b, nativePostFX, viewProj, depthView); err != nil {
 		return err
 	}
 	if err := r.prepareSky(b, env, display, width, height); err != nil {

@@ -89,6 +89,8 @@ func nativePostEffectKind(kind string) string {
 		return "dof"
 	case "decals":
 		return "decals"
+	case "contactshadows":
+		return "contactshadows"
 	case "vignette":
 		return "vignette"
 	case "colorgrade", "color-grade":
