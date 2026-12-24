@@ -73,14 +73,17 @@ func TestRuntimeHandlerInTrimmedBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	exe := filepath.Join(dir, "wasmexec.exe")
+	if err := os.Mkdir(filepath.Join(dir, "server"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(dir, "server", "wasmexec.exe")
 	if out, err := exec.Command("go", "build", "-trimpath", "-o", exe, "./testdata/wasmexec").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
 	served := func(path string) string {
 		cmd := exec.Command(exe)
 		for _, kv := range os.Environ() {
-			if name, _, _ := strings.Cut(kv, "="); name != "GOROOT" && !strings.EqualFold(name, "PATH") {
+			if name, _, _ := strings.Cut(kv, "="); name != "GOROOT" && name != "GOSX_APP_ROOT" && name != "GOSX_DEV" && !strings.EqualFold(name, "PATH") {
 				cmd.Env = append(cmd.Env, kv)
 			}
 		}
@@ -94,6 +97,28 @@ func TestRuntimeHandlerInTrimmedBinary(t *testing.T) {
 	goOnly := filepath.Join(goroot, "bin")
 	if got := served(goOnly); got != string(ofGo) {
 		t.Errorf("with Go installed: served %d bytes, want the %d bytes of Go's file: %.300s", len(got), len(ofGo), got)
+	}
+	// The output of gosx build names the file that fits its runtime.
+	const ofBuild = "// the build's file"
+	assets := filepath.Join(dir, "assets", "runtime")
+	if err := os.MkdirAll(assets, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(dir, "build.json")
+	if err := os.WriteFile(manifest, []byte(`{"runtime":{"wasmExec":{"file":"wasm_exec.1.js"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := served(goOnly); !strings.Contains(got, "cannot resolve wasm_exec.js: the build has no wasm_exec.js") {
+		t.Errorf("with a build that lost its file: served %.300s", got)
+	}
+	if err := os.WriteFile(filepath.Join(assets, "wasm_exec.1.js"), []byte(ofBuild), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := served(goOnly); got != ofBuild {
+		t.Errorf("in a build with Go installed: served %.300s", got)
+	}
+	if err := os.Remove(manifest); err != nil {
+		t.Fatal(err)
 	}
 	if runtime.GOOS == "windows" {
 		return // the TinyGo below is a shell script

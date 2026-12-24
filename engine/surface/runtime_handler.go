@@ -5,6 +5,7 @@ package surface
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"go/build"
 	"net/http"
 	"os"
@@ -34,13 +35,19 @@ var (
 // finds none. Result is cached for the process lifetime. The file has to come
 // from the compiler that built the page's runtime.wasm:
 //
-//  1. The GOROOT variable or the SDK that built this binary. gosx dev builds
+//  1. The output of gosx build that this binary runs from. It holds the file
+//     of the right compiler.
+//  2. The GOROOT variable or the SDK that built this binary. gosx dev builds
 //     the runtime with standard Go.
-//  2. TinyGo. A binary that gosx build made (with -trimpath) knows no SDK, and
+//  3. TinyGo. A binary that gosx build made (with -trimpath) knows no SDK, and
 //     gosx build prefers TinyGo for the runtime.
-//  3. The Go command, which gosx build falls back to.
+//  4. The Go command, which gosx build falls back to.
 func resolveWasmExecJS() ([]byte, string) {
 	wasmExecOnce.Do(func() {
+		if data, reason, found := loadWasmExecFromBuild(); found {
+			wasmExecBytes, wasmExecErr = data, reason
+			return
+		}
 		var reasons []string
 		for _, load := range []func() ([]byte, string){
 			func() ([]byte, string) { return loadWasmExecFromGoroot(build.Default.GOROOT) },
@@ -57,6 +64,44 @@ func resolveWasmExecJS() ([]byte, string) {
 		wasmExecErr = strings.Join(reasons, "; ")
 	})
 	return wasmExecBytes, wasmExecErr
+}
+
+// loadWasmExecFromBuild reads the file that gosx build put beside runtime.wasm.
+// found is false when this binary does not run from a build. A build whose file
+// is missing is found, because the file of another compiler may not fit.
+func loadWasmExecFromBuild() (data []byte, reason string, found bool) {
+	if os.Getenv("GOSX_DEV") == "1" {
+		return nil, "", false
+	}
+	root := strings.TrimSpace(os.Getenv("GOSX_APP_ROOT"))
+	if root == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return nil, "", false
+		}
+		root = filepath.Dir(filepath.Dir(exe)) // the binary is server/app
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "build.json"))
+	if err != nil {
+		return nil, "", false
+	}
+	// The part of buildmanifest.Manifest that is needed here. This package is in
+	// a lower layer, so it cannot import that one.
+	var manifest struct {
+		Runtime struct {
+			WASMExec struct {
+				File string `json:"file"`
+			} `json:"wasmExec"`
+		} `json:"runtime"`
+	}
+	if json.Unmarshal(raw, &manifest) != nil || !filepath.IsLocal(manifest.Runtime.WASMExec.File) {
+		return nil, "", false
+	}
+	data, err = os.ReadFile(filepath.Join(root, "assets", "runtime", manifest.Runtime.WASMExec.File))
+	if err != nil {
+		return nil, "the build has no wasm_exec.js: " + err.Error(), true
+	}
+	return data, "", true
 }
 
 // loadWasmExecFromGoCommand reads the file from the SDK of the go command on
