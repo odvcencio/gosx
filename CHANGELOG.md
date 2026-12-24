@@ -13,6 +13,8 @@
   - Pages read their expressions from their own table again instead of a shared cache behind a lock. A page with 100 rows takes 25% less time when four processor cores render at once. `gosx dev` frees old versions of a page that uses a Go struct of its folder.
 - **Mood choices (`editor`):**
   - `Options.MoodChoices` works again: the mood is a dropdown with a preview of the icon and animation.
+- **Full match archive (`netplay`):**
+  - `Relay.HistoryError` reports an archive that is full. Before, the relay stopped recording without an error.
 
 ### Changed
 

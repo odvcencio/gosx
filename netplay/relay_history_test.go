@@ -124,6 +124,115 @@ func (f *failingArchive) WriteAt(p []byte, off int64) (int, error) {
 	return len(p), nil
 }
 
+// runWithArchive relays three seconds of a match over a perfect link, with room
+// for the given number of frames in the archive.
+func runWithArchive(t *testing.T, archive ReplayArchive, frames int64) *Relay[pad] {
+	t.Helper()
+	r := newBoundedRig(t, rigOpts{links: [2]NetConfig{{Seed: 7}, {Seed: 7}}}, RelayHistoryOptions{
+		MaxArchiveBytes: frames * archiveFrameBytes,
+		Archive:         archive,
+	})
+	r.run(3 * time.Second)
+	return r.relay
+}
+
+// archiveFrameBytes is what the archive holds per frame: each player's input,
+// both inputs together, and room for a checksum.
+var archiveFrameBytes = int64(4*padCodec{}.Size() + 12)
+
+func TestRelayHistoryReportsFailedWrite(t *testing.T) {
+	const frames = 1000
+	input := int64(padCodec{}.Size())
+	for _, tc := range []struct {
+		name string
+		at   int64
+	}{
+		{"input", 0},
+		{"confirmed pair", (2*frames + 2*50) * input},
+		{"checksum", 4 * frames * input},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			relay := runWithArchive(t, &failingArchive{failWriteAt: tc.at}, frames)
+			if err := relay.HistoryError(); !errors.Is(err, io.ErrShortWrite) {
+				t.Fatalf("HistoryError = %v, want io.ErrShortWrite", err)
+			}
+			if rp := relay.Replay(); rp != nil {
+				t.Errorf("Replay returned %d frames from a broken archive", rp.Frames)
+			}
+			var out bytes.Buffer
+			if err := relay.WriteReplay(&out); !errors.Is(err, io.ErrShortWrite) || out.Len() != 0 {
+				t.Errorf("WriteReplay = %v after %d bytes, want io.ErrShortWrite and none", err, out.Len())
+			}
+		})
+	}
+}
+
+func TestRelayHistoryReportsFailedRead(t *testing.T) {
+	export := map[string]func(*Relay[pad]) error{
+		"Replay": func(r *Relay[pad]) error {
+			if rp := r.Replay(); rp != nil {
+				t.Errorf("Replay returned %d frames from a broken archive", rp.Frames)
+			}
+			return r.HistoryError()
+		},
+		"WriteReplay": func(r *Relay[pad]) error { return r.WriteReplay(io.Discard) },
+	}
+	for name, run := range export {
+		t.Run(name, func(t *testing.T) {
+			relay := runWithArchive(t, &failingArchive{failWriteAt: 1 << 40, failRead: true}, 1000)
+			// The match itself plays from the hot window.
+			if err := relay.HistoryError(); err != nil || relay.SimFrame() < 100 {
+				t.Fatalf("before the export: HistoryError = %v at frame %d", err, relay.SimFrame())
+			}
+			if err := run(relay); !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("export = %v, want io.ErrUnexpectedEOF", err)
+			}
+			if err := relay.HistoryError(); !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("HistoryError = %v, want io.ErrUnexpectedEOF", err)
+			}
+		})
+	}
+}
+
+func TestRelayHistoryReportsFullArchive(t *testing.T) {
+	const frames = 300
+	arch, err := NewMemoryReplayArchive(frames * archiveFrameBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow := NetConfig{Seed: 7, Delay: [2]time.Duration{60 * time.Millisecond, 60 * time.Millisecond}}
+	r := newBoundedRig(t, rigOpts{links: [2]NetConfig{{Seed: 7}, slow}}, RelayHistoryOptions{
+		MaxArchiveBytes: frames * archiveFrameBytes,
+		Archive:         arch,
+	})
+	r.specNet = NewLossyNet(NetConfig{Seed: 5})
+	r.spec = NewSpectator(SpectatorConfig[pad]{Game: newFightGame(), Codec: padCodec{}, Transport: r.specNet.Endpoint(0)})
+	r.relay.AddSpectator(r.specNet.Endpoint(1))
+	r.run(15 * time.Second)
+
+	if n := r.relay.Report().ConfirmedFrames; n != frames {
+		t.Fatalf("%d confirmed frames, want the %d that fit", n, frames)
+	}
+	if r.relay.HistoryError() == nil {
+		t.Error("the relay stopped at the end of its archive and HistoryError is nil")
+	}
+	// The match up to there was recorded without an error, so nobody loses it.
+	rp := r.relay.Replay()
+	if rp == nil || rp.Frames != frames {
+		t.Fatalf("Replay = %+v, want %d frames", rp, frames)
+	}
+	if err := VerifyReplay(rp, [32]byte{}, func() Game[pad] { return newFightGame() }, padCodec{}); err != nil {
+		t.Errorf("VerifyReplay: %v", err)
+	}
+	var out bytes.Buffer
+	if err := r.relay.WriteReplay(&out); err != nil || !bytes.Equal(out.Bytes(), rp.Marshal()) {
+		t.Errorf("WriteReplay = %v with %d bytes, want the %d bytes of Replay", err, out.Len(), len(rp.Marshal()))
+	}
+	if n := r.spec.Frame(); n != frames {
+		t.Errorf("the spectator stopped at frame %d, want %d", n, frames)
+	}
+}
+
 func TestMemoryReplayArchiveBoundsAndShortIO(t *testing.T) {
 	if _, err := NewMemoryReplayArchive(-1); err == nil {
 		t.Fatal("expected error for negative archive size")
@@ -150,7 +259,11 @@ func TestMemoryReplayArchiveBoundsAndShortIO(t *testing.T) {
 	}
 
 	var id [32]byte
-	rc := RelayConfig[pad]{Identity: id, NewGame: func() Game[pad] { return newFightGame() }, Codec: padCodec{}}
+	link := NewLossyNet(NetConfig{})
+	rc := RelayConfig[pad]{Identity: id, NewGame: func() Game[pad] { return newFightGame() }, Codec: padCodec{}, Peers: [2]Transport{link.Endpoint(0), link.Endpoint(1)}}
+	if _, err := NewRelayWithHistory(rc, RelayHistoryOptions{MaxArchiveBytes: 1024, Archive: arch}); err != nil {
+		t.Fatalf("a valid configuration is refused: %v", err)
+	}
 	if _, err := NewRelayWithHistory(rc, RelayHistoryOptions{HotFrames: 16, MaxArchiveBytes: 1024}); err == nil {
 		t.Fatal("expected error when Archive is nil")
 	}

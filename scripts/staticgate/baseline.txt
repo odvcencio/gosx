@@ -123,12 +123,6 @@ island	U1000	func renderResolvedNode is unused
 lsp	U1000	func (*shadow).toShadow is unused
 lsp	U1000	type wsModule is unused
 lsp	U1000	var scene3DCommentRe is unused
-netplay	U1000	field events is unused
-netplay	U1000	field frames is unused
-netplay	U1000	field mutate is unused
-netplay	U1000	func (*failingArchive).ReadAt is unused
-netplay	U1000	func (*failingArchive).WriteAt is unused
-netplay	U1000	type failingArchive is unused
 perf/ouroboros	SA1019	archive/tar.TypeRegA has been deprecated since Go 1.11 and an alternative has been available since Go 1.1
 perf/wire	SA1019	runtime.GOROOT has been deprecated since Go 1.24
 perf/wire	SA1019	runtime.GOROOT has been deprecated since Go 1.24

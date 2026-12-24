@@ -21,7 +21,6 @@ type rig struct {
 	now      time.Duration
 	next     [3]time.Duration // p0, p1, relay
 	outcomes [2][]Outcome
-	mutate   func(i int, c *Config[pad])
 }
 
 type rigOpts struct {

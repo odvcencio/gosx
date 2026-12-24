@@ -29,7 +29,6 @@ type pairOpts struct {
 	period  [2]time.Duration // tick period per peer, default frameDur
 	offset  time.Duration    // peer 1 starts this much later
 	mutate  func(i int, c *Config[pad])
-	frames  int
 	scriptN int
 }
 

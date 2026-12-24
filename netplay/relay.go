@@ -314,8 +314,9 @@ type Relay[I any] struct {
 	checkN   int64
 	reported [2][relayCPSlots]relayRep
 
-	history    *relayHistory
-	historyErr error
+	history     *relayHistory
+	historyErr  error // a failed read or write: the relay stops
+	archiveFull bool  // the relay records no more, and still serves what it has
 
 	confirmedAt relayWindow
 	confN       int64
@@ -495,9 +496,11 @@ func (r *Relay[I]) checkOffset(n int64) int64 {
 	return base + checks
 }
 
+var errArchiveFull = errors.New("netplay: relay history archive exhausted")
+
 func (r *Relay[I]) writeArchive(off int64, b []byte) error {
 	if r.history == nil || off < 0 || int64(len(b)) > r.history.maxBytes-off {
-		return errors.New("netplay: relay history archive exhausted")
+		return errArchiveFull
 	}
 	n, err := r.history.archive.WriteAt(b, off)
 	if n != len(b) {
@@ -514,7 +517,7 @@ func (r *Relay[I]) writeArchive(off int64, b []byte) error {
 
 func (r *Relay[I]) readArchive(off int64, b []byte) error {
 	if r.history == nil || off < 0 || int64(len(b)) > r.history.maxBytes-off {
-		return errors.New("netplay: relay history archive exhausted")
+		return errArchiveFull
 	}
 	n, err := r.history.archive.ReadAt(b, off)
 	if n != len(b) {
@@ -561,10 +564,9 @@ func (r *Relay[I]) storeInput(p int, f int64, input []byte) error {
 	}
 	off, ok := r.inputOffset(p, f)
 	if !ok {
-		return errors.New("netplay: relay history archive exhausted")
+		return errArchiveFull
 	}
 	if err := r.writeArchive(off, input); err != nil {
-		r.setHistoryError(err)
 		return err
 	}
 	slot := int(f % int64(h.hotFrames))
@@ -593,7 +595,7 @@ func (r *Relay[I]) persistConfirmed(confirmed int64) error {
 		copy(h.replayPair[r.isz:], b)
 		off, ok := r.pairOffset(f)
 		if !ok {
-			return errors.New("netplay: relay history archive exhausted")
+			return errArchiveFull
 		}
 		if err := r.writeArchive(off, h.replayPair); err != nil {
 			return err
@@ -603,8 +605,16 @@ func (r *Relay[I]) persistConfirmed(confirmed int64) error {
 	return nil
 }
 
-// HistoryError reports the first archive failure encountered by a bounded relay.
-func (r *Relay[I]) HistoryError() error { return r.historyErr }
+// HistoryError reports why a bounded relay stopped recording: the first read or
+// write of its archive that failed, or an archive that is full. Replay and
+// WriteReplay still export the match up to a full archive, but nothing after a
+// failed read or write.
+func (r *Relay[I]) HistoryError() error {
+	if r.historyErr == nil && r.archiveFull {
+		return errArchiveFull
+	}
+	return r.historyErr
+}
 
 func (r *Relay[I]) setHistoryError(err error) {
 	if err != nil && r.historyErr == nil {
@@ -1049,6 +1059,11 @@ func (r *Relay[I]) logInputs(p int, pk *inputPkt) {
 		case f == r.logN[p]:
 			if r.history != nil {
 				if err := r.storeInput(p, f, raw); err != nil {
+					if err == errArchiveFull {
+						r.archiveFull = true
+					} else {
+						r.setHistoryError(err)
+					}
 					return
 				}
 			} else {
@@ -1172,7 +1187,7 @@ func (r *Relay[I]) saveCP(f int64) {
 		binary.LittleEndian.PutUint64(record[4:], sum)
 		off := r.checkOffset(r.checkN)
 		if off < 0 {
-			r.setHistoryError(errors.New("netplay: relay history archive exhausted"))
+			r.setHistoryError(errArchiveFull)
 			return
 		}
 		if err := r.writeArchive(off, record[:]); err != nil {
@@ -1534,16 +1549,15 @@ type SpectatorConfig[I any] struct {
 // Spectator plays a match from the relay's delayed stream of confirmed
 // inputs. It never predicts and never rolls back.
 type Spectator[I any] struct {
-	cfg    SpectatorConfig[I]
-	isz    int
-	tag    uint64
-	frame  int64
-	buf    []byte // received but unapplied frames, 2*isz bytes each, from base
-	base   int64
-	in     []I
-	pkt    [MaxPacketSize]byte
-	rbuf   [MaxPacketSize]byte
-	events []Event
+	cfg   SpectatorConfig[I]
+	isz   int
+	tag   uint64
+	frame int64
+	buf   []byte // received but unapplied frames, 2*isz bytes each, from base
+	base  int64
+	in    []I
+	pkt   [MaxPacketSize]byte
+	rbuf  [MaxPacketSize]byte
 }
 
 // NewSpectator returns a Spectator that starts at frame 0.
