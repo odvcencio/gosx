@@ -2,6 +2,15 @@
 
 package window
 
+import "fmt"
+
+func checkSize(width, height int) error {
+	if width <= 0 || height <= 0 {
+		return fmt.Errorf("window: size %dx%d must be positive", width, height)
+	}
+	return nil
+}
+
 // step runs the posted functions, then draws if a frame is due. It reports
 // whether Run should return.
 func (w *Window) step() (done bool, err error) {

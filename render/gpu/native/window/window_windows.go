@@ -99,8 +99,8 @@ var registerWindowClass = sync.OnceValue(func() error {
 
 // Open creates the window and shows it.
 func Open(options Options) (*Window, error) {
-	if options.Width <= 0 || options.Height <= 0 {
-		return nil, fmt.Errorf("window: size %dx%d must be positive", options.Width, options.Height)
+	if err := checkSize(options.Width, options.Height); err != nil {
+		return nil, err
 	}
 	if err := registerWindowClass(); err != nil {
 		return nil, err
@@ -137,6 +137,9 @@ func (w *Window) Target() native.SurfaceTarget { return native.Win32Target(w.ins
 
 // Resize sets the drawable size in physical pixels.
 func (w *Window) Resize(width, height int) error {
+	if err := checkSize(width, height); err != nil {
+		return err
+	}
 	var outer, client windowRect
 	if ok, _, err := getWindowRect.Call(w.handle, uintptr(unsafe.Pointer(&outer))); ok == 0 {
 		return fmt.Errorf("window: GetWindowRect: %w", err)

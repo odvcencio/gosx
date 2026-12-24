@@ -148,8 +148,8 @@ type platform struct {
 
 // Open creates the window and shows it. Call it on the main goroutine.
 func Open(options Options) (*Window, error) {
-	if options.Width <= 0 || options.Height <= 0 {
-		return nil, fmt.Errorf("window: size %dx%d must be positive", options.Width, options.Height)
+	if err := checkSize(options.Width, options.Height); err != nil {
+		return nil, err
 	}
 	rt, err := objc()
 	if err != nil {
@@ -215,6 +215,9 @@ func (w *Window) Target() native.SurfaceTarget { return native.MetalLayerTarget(
 
 // Resize sets the drawable size in physical pixels.
 func (w *Window) Resize(width, height int) error {
+	if err := checkSize(width, height); err != nil {
+		return err
+	}
 	w.updateScale()
 	content := w.rt.rect(w.view, "frame")
 	frame := w.rt.rect(w.window, "frame")
@@ -303,15 +306,15 @@ func (w *Window) pumpEvents() {
 
 // Close destroys the window. Destroy the Device that draws to it first.
 func (w *Window) Close() {
-	if w.window != 0 {
-		w.rt.pool(func() {
+	w.rt.pool(func() {
+		if w.window != 0 {
 			w.rt.call(w.window, "close")
 			w.rt.call(w.window, "release")
-		})
-		w.window, w.view = 0, 0
-	}
-	if w.layer != 0 {
-		w.rt.call(w.layer, "release")
-		w.layer = 0
-	}
+			w.window, w.view = 0, 0
+		}
+		if w.layer != 0 {
+			w.rt.call(w.layer, "release")
+			w.layer = 0
+		}
+	})
 }

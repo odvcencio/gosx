@@ -90,8 +90,8 @@ type platform struct {
 
 // Open creates the window and shows it.
 func Open(options Options) (_ *Window, err error) {
-	if options.Width <= 0 || options.Height <= 0 {
-		return nil, fmt.Errorf("window: size %dx%d must be positive", options.Width, options.Height)
+	if err := checkSize(options.Width, options.Height); err != nil {
+		return nil, err
 	}
 	w := &Window{options: options, dirty: true}
 	w.wakeRead, w.wakeWrite = -1, -1
@@ -166,6 +166,9 @@ func (w *Window) Target() native.SurfaceTarget { return native.XlibTarget(w.disp
 
 // Resize asks for a new drawable size in physical pixels.
 func (w *Window) Resize(width, height int) error {
+	if err := checkSize(width, height); err != nil {
+		return err
+	}
 	_, err := xcall("XResizeWindow", w.display, w.window, uintptr(width), uintptr(height))
 	return err
 }
@@ -194,7 +197,14 @@ func (w *Window) drawable() (width, height int, visible bool) { return w.width, 
 
 // wake makes the event loop look at the posted work. A full pipe already
 // holds a wake-up, so a failed write loses nothing.
-func (w *Window) wake() { unix.Write(w.wakeWrite, []byte{0}) }
+// After Close there is no pipe, and its number may belong to another file.
+func (w *Window) wake() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.wakeWrite >= 0 {
+		unix.Write(w.wakeWrite, []byte{0})
+	}
+}
 
 // Run handles window events until the user closes the window, RequestClose is
 // called or Draw fails.
@@ -273,6 +283,8 @@ func (w *Window) Close() {
 		xcall("XCloseDisplay", w.display)
 		w.display = 0
 	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	if w.wakeRead >= 0 {
 		unix.Close(w.wakeRead)
 		unix.Close(w.wakeWrite)
