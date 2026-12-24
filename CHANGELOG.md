@@ -136,6 +136,8 @@
   - When two deferred sections, or a section and the page body, registered engines, islands or scripts at the same moment, some were lost and never started in the browser. In versions built from `main` since the last release, this could also stop the server process. `PageRuntime` and `DeferredRegistry` can be used from several goroutines now.
 - **WebAssembly start (`client/runtime`):**
   - When the browser rejects streaming compilation, the runtime falls back to compiling the downloaded bytes.
+- **Baked image lighting (`scene`):**
+  - Lighting baked with `assetpipe/ibl` was ignored in the browser when a scene copied its texture formats, `rgba16float` and `rg16float`. Scenes now accept these names as well as `rgba16f` and `rg16f`.
 - **Navigation from a small page to an island page (`client/runtime/host`):**
   - The full runtime now replaces the small one, and sound settings, forms and actions carry over.
 - **Shadows of instanced meshes (`client/runtime/scene3d`):**
