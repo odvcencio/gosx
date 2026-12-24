@@ -2214,20 +2214,6 @@ func RenderResolvedHTML(prog *program.Program, resolved *vm.ResolvedTree) string
 	return b.String()
 }
 
-// renderResolvedNode walks a resolved VM tree and produces its HTML
-// representation. Writes directly into a shared builder to avoid the
-// per-node string allocation the old implementation incurred via
-// fmt.Sprintf for the open-tag attrs and close-tag.
-func renderResolvedNode(resolved *vm.ResolvedTree, nodeIdx int, path string) string {
-	if resolved == nil || nodeIdx < 0 || nodeIdx >= len(resolved.Nodes) {
-		return ""
-	}
-	var b strings.Builder
-	b.Grow(256)
-	renderResolvedNodeInto(&b, resolved, nodeIdx, path)
-	return b.String()
-}
-
 func isHTMLVoidElement(tag string) bool {
 	switch strings.ToLower(tag) {
 	case "area", "base", "br", "col", "embed", "hr", "img", "input",
@@ -2237,6 +2223,8 @@ func isHTMLVoidElement(tag string) bool {
 	return false
 }
 
+// renderResolvedNodeInto writes the HTML of a resolved VM tree, from the node at
+// nodeIdx down, into the caller's builder.
 func renderResolvedNodeInto(b *strings.Builder, resolved *vm.ResolvedTree, nodeIdx int, path string) {
 	if resolved == nil || nodeIdx < 0 || nodeIdx >= len(resolved.Nodes) {
 		return

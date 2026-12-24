@@ -1297,7 +1297,7 @@ func buildCompactedBundleWithMap(dir string, entry output, needMap bool) (builtB
 	return builtBundle{code: joined, m: m}, nil
 }
 
-// buildCompactedTypeScriptChunk builds a chunk whose sources are all
+// buildCompactedTypeScriptChunkWithMap builds a chunk whose sources are all
 // TypeScript by transpiling the CONCATENATED body once, then attributing
 // every surviving line back to the source that authored it.
 //
@@ -1309,10 +1309,8 @@ func buildCompactedBundleWithMap(dir string, entry output, needMap bool) (builtB
 // its own sources[]/sourcesContent[] entry; a compacted row resolves through
 // the chunk's erase map to a line in the joined body, and then through the
 // section offsets to (source, line within that source).
-func buildCompactedTypeScriptChunk(dir string, entry output) (builtBundle, error) {
-	return buildCompactedTypeScriptChunkWithMap(dir, entry, true)
-}
-
+//
+// Without needMap it returns the code alone.
 func buildCompactedTypeScriptChunkWithMap(dir string, entry output, needMap bool) (builtBundle, error) {
 	if module := sceneModuleEntry(entry.name); module != "" {
 		code, rawMap, err := bundleSceneModule(entry.name, module, needMap)
@@ -1339,7 +1337,7 @@ func buildCompactedTypeScriptChunkWithMap(dir string, entry output, needMap bool
 		// (a computed-member assignment inside a for-of, for one), so gating
 		// on it would fail the build on valid code. esbuild parses the
 		// assembled chunk below and its errors are attributed back to the
-		// authoring file and line by transpileChunkBody.
+		// authoring file and line by transpileChunkBodyWithMap.
 		labels = append(labels, src.label)
 		raws = append(raws, normalizeNewlines(string(data)))
 	}

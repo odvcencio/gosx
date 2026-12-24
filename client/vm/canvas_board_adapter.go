@@ -193,7 +193,7 @@ func (rt *CanvasBoardAdapter) RenderBundle(width, height int, timeSeconds float6
 	// nil here). Such a board carries its content in the runtime props JSON under
 	// props.nodes (the gosx.CanvasBoardNode shape). When there are no compiled
 	// EngineNodes, project those props.nodes into the same internal resolvedNode
-	// representation buildCanvasBoardRenderBundle consumes so rects/lines/labels/
+	// representation the bundle builder consumes so rects/lines/labels/
 	// sprites paint with their colors. Precedence is strict: if EngineNodes IS
 	// present (the compiled-.gsx path) snapshot() is non-empty and this fallback
 	// never fires — props.nodes is ignored and today's behavior is unchanged.
@@ -615,7 +615,7 @@ func canvasBoardNodesFromProps(props map[string]any) []resolvedNode {
 		if strings.TrimSpace(kind) == "" {
 			continue
 		}
-		// Copy the node's JSON fields straight into Props. buildCanvasBoardRenderBundle
+		// Copy the node's JSON fields straight into Props. The bundle builder
 		// and its helpers read Kind plus the same x/y/width/height/x1..y2/color/text/
 		// src/id keys, and numericProp already coerces the float64s json.Unmarshal
 		// produces. The full map is forwarded so future CanvasBoardNode fields flow
@@ -743,9 +743,10 @@ func canvasBoardDiffNode(index int, prev, next resolvedNode) []rootengine.Comman
 	return commands
 }
 
-// buildCanvasBoardRenderBundle assembles the 2D-mode RenderBundle for a board.
-// Pulls pan/zoom from props (under "pan.x", "pan.y", "zoom" or the nested
-// "board" key) and projects every node into an unlit instanced quad.
+// buildCanvasBoardRenderBundleWithCamera assembles the 2D-mode RenderBundle for
+// a board and projects every node into an unlit instanced quad. The caller
+// supplies the camera, because one that the host set (SetCamera) takes
+// precedence over the pan and zoom of the props.
 //
 // Node kinds recognized:
 //
@@ -756,17 +757,6 @@ func canvasBoardDiffNode(index int, prev, next resolvedNode) []rootengine.Comman
 //
 // Any other kind is silently dropped (forward-compat: future kinds can land
 // without breaking older runtimes).
-func buildCanvasBoardRenderBundle(props map[string]any, nodes []resolvedNode, width, height int, timeSeconds float64) rootengine.RenderBundle {
-	zoom, panX, panY := canvasBoardCameraFromProps(props)
-	return buildCanvasBoardRenderBundleWithCamera(props, nodes, zoom, panX, panY, width, height, timeSeconds)
-}
-
-// buildCanvasBoardRenderBundleWithCamera is buildCanvasBoardRenderBundle with
-// the camera supplied by the caller rather than derived from props. The adapter
-// uses it to inject the runtime camera override (SetCamera) so drag-pan /
-// wheel-zoom show up in the very next painted frame, while the props-derived
-// path (buildCanvasBoardRenderBundle above) stays the default for boards that
-// never receive an interaction event.
 func buildCanvasBoardRenderBundleWithCamera(props map[string]any, nodes []resolvedNode, zoom, panX, panY float64, width, height int, timeSeconds float64) rootengine.RenderBundle {
 	if width <= 0 {
 		width = 1280

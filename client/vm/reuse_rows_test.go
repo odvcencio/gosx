@@ -33,7 +33,6 @@ type rowOpts struct {
 	suffix    bool // each row also reads s.suffix
 	textRoot  bool // the body is bare text instead of an element
 	extraNode bool // the row's <li> holds a conditional <b>
-	byObject  bool // iterate s.rows as an object (keys decide)
 }
 
 // rowProgram is

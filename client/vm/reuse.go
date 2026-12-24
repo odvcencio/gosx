@@ -152,11 +152,10 @@ type rowPlan struct {
 
 // exprReuseInfo memoizes the analysis of one expression.
 type exprReuseInfo struct {
-	mask  uint64
-	pure  bool
-	done  bool
-	busy  bool
-	valid bool
+	mask uint64
+	pure bool
+	done bool
+	busy bool
 }
 
 // nodeSpan records where a program node's resolved subtree landed in a tree.

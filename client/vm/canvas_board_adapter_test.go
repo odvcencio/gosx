@@ -258,7 +258,7 @@ func TestCanvasBoardAdapterRenderBundleCarriesRectColorViaMaterials(t *testing.T
 // carries its nodes in the runtime props JSON under props.nodes (the
 // CanvasBoardNode shape) and hydrates with an EMPTY {} program (no compiled
 // EngineNodes). Before this fix, RenderBundle painted only the background +
-// camera because buildCanvasBoardRenderBundle was fed only the resolved
+// camera because the bundle builder was fed only the resolved
 // EngineNodes snapshot (nil here) and never read props.nodes. The adapter
 // must now project props.nodes through the same rect/line/label/sprite path,
 // emitting Objects (with a color-carrying material), Lines, and Labels.

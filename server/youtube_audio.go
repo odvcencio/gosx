@@ -1,9 +1,6 @@
 package server
 
-import (
-	_ "embed"
-	"net/http"
-)
+import _ "embed"
 
 // YouTubeAudioBridgePath is the runtime asset path that serves the YouTube
 // audio bridge. Any element with data-gosx-youtube-audio="<youtube url>"
@@ -20,11 +17,4 @@ var youtubeAudioBridgeJS []byte
 // YouTube audio bridge.
 func YouTubeAudioBridgeScriptTag() string {
 	return `<script defer src="` + YouTubeAudioBridgePath + `"></script>`
-}
-
-func serveYouTubeAudioBridge(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
-	MarkObservedRequest(r, "runtime", YouTubeAudioBridgePath)
-	w.Write(youtubeAudioBridgeJS)
 }

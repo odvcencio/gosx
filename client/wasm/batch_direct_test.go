@@ -77,6 +77,20 @@ func TestDirectBatchRefusesWhatTheFunctionRefuses(t *testing.T) {
 	}
 }
 
+func TestDirectBatchKeepsTheReasonOfARefusalForThePage(t *testing.T) {
+	d := &directBatch{bridge: bridge.New()}
+	send := func(text string) int32 { return d.applyForPage(copy(d.reserve(len(text)*3), text), false) }
+	for _, text := range []string{`{"$a":`, `[1]`} {
+		want := bridge.New().SetSharedSignalBatchJSON(text)
+		if status := send(text); status != 1 || want == nil || string(d.failure) != want.Error() {
+			t.Errorf("%q: status %d, reason %q; want 1 and %v", text, status, d.failure, want)
+		}
+	}
+	if status := send(`{"$a": 1}`); status != 0 {
+		t.Errorf("a good batch after a refused one: status %d, want 0", status)
+	}
+}
+
 func TestDirectBatchReserveGrowsByDoublingAndKeepsWhatItNeeds(t *testing.T) {
 	d := &directBatch{}
 	small := d.reserve(10)

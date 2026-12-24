@@ -165,10 +165,6 @@ func runSplatGenerationWithBin(ctx context.Context, eosBin, prompt, output strin
 	return output, nil
 }
 
-func runSplatGeneration(ctx context.Context, prompt, output string) (string, error) {
-	return runSplatGenerationWithBin(ctx, "", prompt, output)
-}
-
 func NewMicrocosmSplatHandler(cfg MicrocosmSplatHandlerConfig) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {

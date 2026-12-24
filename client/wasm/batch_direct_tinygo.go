@@ -26,11 +26,7 @@ func gosxBatchReserve(room int32) unsafe.Pointer {
 
 //export gosx_batch_apply
 func gosxBatchApply(length int32, changedOnly int32) int32 {
-	if err := direct.apply(int(length), changedOnly != 0); err != nil {
-		direct.failure = append(direct.failure[:0], err.Error()...)
-		return 1
-	}
-	return 0
+	return direct.applyForPage(int(length), changedOnly != 0)
 }
 
 //export gosx_batch_error

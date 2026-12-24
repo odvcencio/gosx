@@ -13,7 +13,7 @@ import (
 // loader followed its highest-ranked source's extension — the exact
 // whole-chunk promotion that reparsed a neighboring .js source as
 // TypeScript. Each source now transpiles with its own loader (see
-// transpileSource), so the only per-extension question left is
+// transpileSourceWithMap), so the only per-extension question left is
 // classification.
 func TestLanguageForSourceClassifiesByExtension(t *testing.T) {
 	tests := []struct {

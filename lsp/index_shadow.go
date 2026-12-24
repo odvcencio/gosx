@@ -51,21 +51,6 @@ func (s *shadow) toSource(gen, n int) (int, bool) {
 	return seg.src + (gen - seg.gen), true
 }
 
-// toShadow maps a source offset to its first copy in the shadow. An offset at
-// the end of a copied run maps to the end of the copy.
-func (s *shadow) toShadow(src int) (int, bool) {
-	end, found := 0, false
-	for _, seg := range s.segs {
-		if src >= seg.src && src < seg.src+seg.n {
-			return seg.gen + (src - seg.src), true
-		}
-		if src == seg.src+seg.n {
-			end, found = seg.gen+seg.n, true
-		}
-	}
-	return end, found
-}
-
 type shadowWriter struct {
 	out    strings.Builder
 	sh     *shadow
