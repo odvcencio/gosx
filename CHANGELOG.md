@@ -17,6 +17,7 @@
 
 - **Colors of native scenes without post effects (`render/bundle`, `scene/preview`):**
   - The native renderer tone mapped the background, so `#202830` came out as a light gray-blue. The background now shows as authored, and see-through and additive materials mix with the colors on screen, as in the browser. A scene with a post effect, `Environment.ToneMapping` included, keeps its look.
+  - Native previews (`gosx scene`, `scene/preview`, the CPU device in `render/gpu/headless`) drew color textures too bright, because they read the sRGB texels as linear light. A real GPU was right already.
 - **Seams in CPU-rendered see-through surfaces (`render/gpu/headless`):**
   - Two triangles that share an edge both drew the pixels on it, so a see-through face showed its diagonal. The CPU device now follows the top-left rule of a GPU.
 - **Bright colors in CPU-rendered 3D pictures (`render/gpu/headless`):**

@@ -236,7 +236,15 @@ func nativeGPUFixtures() []nativeGPUFixture {
 		scene.Mesh{ID: "one", Geometry: wall, Position: scene.Vec3(0.5, 1.2, 0), Rotation: scene.Euler{X: -math.Pi / 3}, Material: material, CastShadow: true},
 		scene.Mesh{ID: "glow", Geometry: scene.SphereGeometry{Radius: 0.6}, Position: scene.Vec3(2, 0.7, 1), Material: scene.StandardMaterial{Color: "#303030", Roughness: 0.8, Emissive: 0.7, EmissiveColor: &[3]float64{0.1, 0.6, 1}}},
 	)
-	return []nativeGPUFixture{{"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	// Four mid-tone sRGB texels, as a base color, an emissive map and a normal map.
+	const texels = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGM4Mc3GZtoJxjybaRo9RwAqIwXu7gJnSAAAAABJRU5ErkJggg=="
+	textured := base
+	textured.Graph = scene.NewGraph(light,
+		scene.Mesh{ID: "color", Geometry: scene.BoxGeometry{Width: 1.3, Height: 1.3, Depth: 1.3}, Position: scene.Vec3(-1.8, 0, 0), Rotation: scene.Euler{X: 0.25, Y: 0.45}, Material: scene.StandardMaterial{Color: "#ffffff", Roughness: 0.8, Texture: texels}},
+		scene.Mesh{ID: "glow", Geometry: scene.BoxGeometry{Width: 1.3, Height: 1.3, Depth: 1.3}, Rotation: scene.Euler{X: 0.25, Y: 0.45}, Material: scene.StandardMaterial{Color: "#404040", Roughness: 0.8, Emissive: 0.6, EmissiveMap: texels, EmissiveColor: &[3]float64{1, 0.6, 0.3}}},
+		scene.Mesh{ID: "relief", Geometry: scene.BoxGeometry{Width: 1.3, Height: 1.3, Depth: 1.3}, Position: scene.Vec3(1.8, 0, 0), Rotation: scene.Euler{X: 0.25, Y: 0.45}, Material: scene.StandardMaterial{Color: "#b87848", Roughness: 0.8, NormalMap: texels, NormalScale: scene.Float(0.4)}},
+	)
+	return []nativeGPUFixture{{"textured", textured}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {

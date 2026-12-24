@@ -4209,6 +4209,10 @@ func sampleTexturePixelRGB(t *Texture, layer, x, y int) [3]float32 {
 		return [3]float32{}
 	}
 	col := readTextureRGBA(t, layer, x, y)
+	if isSRGBFormat(t.format) {
+		// A GPU decodes each texel before it filters.
+		return [3]float32{srgbLinear[col.R], srgbLinear[col.G], srgbLinear[col.B]}
+	}
 	return [3]float32{
 		float32(col.R) / 255,
 		float32(col.G) / 255,
