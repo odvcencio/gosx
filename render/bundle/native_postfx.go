@@ -18,6 +18,7 @@ const (
 	nativePostFXDecals
 	nativePostFXContacts
 	nativePostFXRays
+	nativePostFXMotionBlur
 	nativePostFXCustom
 	nativePostFXReflections
 	nativePostFXOcclusion
@@ -632,6 +633,7 @@ func resolveNativePostFXEffects(b engine.RenderBundle) []nativePostFXEffect {
 	seenDecals := false
 	seenContacts := false
 	seenRays := false
+	seenMotionBlur := false
 	seenVignette := false
 	seenColorGrade := false
 	seenReflections := false
@@ -693,6 +695,12 @@ func resolveNativePostFXEffects(b engine.RenderBundle) []nativePostFXEffect {
 			}
 			seenRays = true
 			effects = append(effects, nativePostFXEffect{kind: nativePostFXRays})
+		case "motionblur":
+			if seenMotionBlur {
+				continue
+			}
+			seenMotionBlur = true
+			effects = append(effects, nativePostFXEffect{kind: nativePostFXMotionBlur})
 		case "vignette":
 			if seenVignette {
 				continue
@@ -874,6 +882,19 @@ func (r *Renderer) recordNativePostFXPasses(enc gpu.CommandEncoder, effects []na
 			var err error
 			label, pipeline = "bundle.postfx.godRays", r.rayPipelines[1]
 			if bg, err = r.recordRays(enc, source, sourceScratch); err != nil {
+				return nil, false, err
+			}
+		case nativePostFXMotionBlur:
+			if !r.blurReady {
+				continue
+			}
+			source := r.hdrView
+			if sourceScratch {
+				source = r.nativePostFX.view
+			}
+			var err error
+			label, pipeline = "bundle.postfx.motionBlur", r.blurPipelines[3]
+			if bg, err = r.recordMotionBlur(enc, source, sourceScratch); err != nil {
 				return nil, false, err
 			}
 		case nativePostFXReflections, nativePostFXOcclusion:

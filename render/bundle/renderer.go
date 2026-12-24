@@ -67,6 +67,7 @@ type Renderer struct {
 	worldLineLayer
 	wideLineLayer
 	temporalLayer
+	motionBlurLayer
 	skyLayer
 	pointLayer
 	spriteLayer
@@ -327,6 +328,9 @@ const (
 	postSlotSMAAEdges
 	postSlotSMAAWeights
 	postSlotRays
+	postSlotMotionBlur
+	postSlotMotionBlurTiles
+	postSlotMotionBlurNeighbors
 	postPassSlotCount
 )
 
@@ -800,6 +804,7 @@ func (r *Renderer) Destroy() {
 	r.destroyContacts()
 	r.destroySMAA()
 	r.destroyRays()
+	r.destroyMotionBlur()
 	r.destroyWeighted()
 	r.blended.destroy()
 	r.destroyReflections()
@@ -1107,6 +1112,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	}
 
 	if err := r.finishTemporal(b, viewProj); err != nil {
+		return err
+	}
+	if err := r.prepareMotionBlur(b, viewProj, depthView, width, height); err != nil {
 		return err
 	}
 

@@ -44,6 +44,8 @@
   - `scene.GodRays` runs in native scenes, previews and posters, with every setting of the browser, from the sun of a physical sky or the first directional light. Before, native scenes reported the effect and left it out.
 - **See-through surfaces without sorting in the native renderer (`render/bundle`):**
   - `scene.WBOIT` runs in native scenes, previews and posters, with every setting of the browser. See-through meshes that cross each other then blend. Picking still finds the nearest one. Before, native scenes reported the effect and left it out.
+- **Motion blur in the native renderer (`render/bundle`):**
+  - `scene.MotionBlur` runs in native scenes, with every setting of the browser. It blurs along the way of the camera and of each mesh that moved or changed its pose. Groups of instances follow the camera, unless `TAA.TrackInstances` is set. A single picture, such as a preview or a poster, shows no motion and stays sharp. Before, native scenes reported the effect and left it out.
 
 ### Fixed
 

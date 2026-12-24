@@ -502,6 +502,7 @@ var postEffectParameters = map[string]string{
 	"godrays":        "intensity decay density samples",
 	"smaa":           "threshold maxSearchSteps cornerRounding",
 	"wboit":          "weightPower depthScale opacity",
+	"motionblur":     "strength maxBlur samples tileSize",
 }
 
 // postEffectFieldDiagnostics reports the numeric parameters that a native pass

@@ -171,11 +171,13 @@ fn fs_main(@builtin(position) position : vec4<f32>) -> @location(0) vec4<f32> {
 }
 `
 
-// temporalLayer holds the TAA effect. All of it is built when a frame first asks
-// for the effect and released when a frame no longer does.
+// temporalLayer holds the TAA effect, and the motion that it shares with the
+// MotionBlur effect. All of it is built when a frame first asks for one of them and
+// released when a frame no longer does.
 type temporalLayer struct {
 	temporalActive  bool // this frame resolves
-	temporalReady   bool // the history of the last frame is usable
+	temporalFollows bool // this frame looks for motion, for TAA or for MotionBlur
+	temporalReady   bool // the last frame, and its history with TAA, is usable
 	temporalFrames  int  // frames in the history
 	temporalJitter  [2]float32
 	temporalCamera  temporalCamera // of the history
@@ -249,29 +251,35 @@ func (c temporalCamera) cutsHistory(next temporalCamera) bool {
 // them.
 func (r *Renderer) prepareTemporal(b engine.RenderBundle, viewProj mat4, width, height int, time float64) (mat4, error) {
 	_, asked := temporalEffect(b.PostEffects)
-	r.temporalActive = asked && r.hdrFormat == gpu.FormatRGBA16Float
-	if !r.temporalActive {
-		if r.temporalPipeline != nil {
-			r.destroyTemporal()
-		}
+	active := asked && r.hdrFormat == gpu.FormatRGBA16Float
+	follows := active || motionBlurEffect(b.PostEffects) != nil
+	if r.temporalPipeline != nil && !active || r.temporalFollows && !follows {
+		r.destroyTemporal()
+	}
+	r.temporalActive, r.temporalFollows = active, follows
+	if !follows {
 		return viewProj, nil
 	}
 	next := temporalCamera{record: b.Camera, matrix: viewProj, size: [2]int{width, height}, time: time}
 	r.temporalPending = next
+	r.blurReady = r.temporalCamera.blursTo(next)
 	if r.temporalCamera.size != next.size {
 		r.destroyTemporalTargets()
 	}
 	// A frame that failed left no picture, but its meshes were already taken as
 	// the last ones. The way back to the history is then unknown.
-	r.temporalReady = r.temporalHistory[0] != nil && !r.motionUnsent && !r.temporalCamera.cutsHistory(next)
+	r.temporalReady = (r.temporalHistory[0] != nil || !active) && !r.motionUnsent && !r.temporalCamera.cutsHistory(next)
 	if !r.temporalReady {
 		r.temporalFrames = 0
+	}
+	r.temporalJitter = [2]float32{}
+	if !active {
+		return viewProj, nil
 	}
 	if err := r.ensureTemporal(width, height); err != nil {
 		return viewProj, err
 	}
 	drawn := viewProj
-	r.temporalJitter = [2]float32{}
 	if r.temporalReady {
 		index := r.temporalFrames%8 + 1
 		x, y := (halton(index, 2)-0.5)*2/float32(width), (halton(index, 3)-0.5)*2/float32(height)
@@ -287,10 +295,10 @@ func (r *Renderer) prepareTemporal(b engine.RenderBundle, viewProj mat4, width, 
 // finishTemporal looks for meshes that moved and writes the numbers of the
 // effect, before the first pass that needs them.
 func (r *Renderer) finishTemporal(b engine.RenderBundle, drawn mat4) error {
-	if !r.temporalActive {
+	if !r.temporalFollows {
 		return nil
 	}
-	if err := r.prepareMotion(b, drawn); err != nil {
+	if err := r.prepareMotion(b, drawn); err != nil || !r.temporalActive {
 		return err
 	}
 	effect, _ := temporalEffect(b.PostEffects)
@@ -307,13 +315,12 @@ func halton(index, base int) float32 {
 	return float32(out)
 }
 
-func (r *Renderer) temporalUniforms(effect engine.RenderPostEffect, drawn mat4) []byte {
-	setting := func(name string, unset, low, high float64) float32 {
-		return postSetting(effect, name, unset, low, high)
-	}
+// motionRows holds what the shaders of TAA and MotionBlur share: the way of clip
+// space to the last frame, the distances, and the shift of this frame.
+func (r *Renderer) motionRows(drawn mat4) (values [temporalUniformSize / 4]float32) {
 	inverse := mat4Inverse(drawn)
 	previous := r.temporalCamera.matrix
-	if !r.temporalReady {
+	if !r.temporalReady && !r.blurReady {
 		previous = r.temporalPending.matrix
 	}
 	view := cameraViewMatrix(r.temporalCamera.record)
@@ -329,7 +336,6 @@ func (r *Renderer) temporalUniforms(effect engine.RenderPostEffect, drawn mat4) 
 		}
 		return out
 	}
-	var values [temporalUniformSize / 4]float32
 	for column := range 4 {
 		for line := range 4 {
 			sum := 0.0
@@ -347,6 +353,14 @@ func (r *Renderer) temporalUniforms(effect engine.RenderPostEffect, drawn mat4) 
 	if len(r.motionMovers) > 0 {
 		values[30] = 1
 	}
+	return values
+}
+
+func (r *Renderer) temporalUniforms(effect engine.RenderPostEffect, drawn mat4) []byte {
+	setting := func(name string, unset, low, high float64) float32 {
+		return postSetting(effect, name, unset, low, high)
+	}
+	values := r.motionRows(drawn)
 	// A young history weighs as much as the frames in it.
 	weight := min(setting("historyWeight", 0.9, 0, 0.95), float32(r.temporalFrames)/float32(r.temporalFrames+1))
 	ready := float32(0)
@@ -449,7 +463,7 @@ func (r *Renderer) recordTemporal(enc gpu.CommandEncoder, scene, depthView gpu.T
 
 // keepTemporal takes the camera of a submitted frame as that of the history.
 func (r *Renderer) keepTemporal() {
-	if r.temporalActive {
+	if r.temporalFollows {
 		r.temporalCamera = r.temporalPending
 		r.temporalFrames++
 	}

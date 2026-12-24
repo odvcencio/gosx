@@ -640,6 +640,9 @@ func (r *RenderPassEncoder) Draw(vertexCount, instanceCount, firstVertex, firstI
 				r.desc.Label == "bundle.occlusion.blend" && r.blendOcclusion(dst) ||
 				r.desc.Label == "bundle.smaa.edges" && r.markEdges(dst) ||
 				r.desc.Label == "bundle.smaa.weights" && r.weighEdges(dst) ||
+				r.desc.Label == "bundle.motionBlur.velocity" && r.blurVelocity(dst) ||
+				r.desc.Label == "bundle.motionBlur.tiles" && r.blurTiles(dst) ||
+				r.desc.Label == "bundle.motionBlur.neighbors" && r.blurNeighbors(dst) ||
 				r.desc.Label == "bundle.weighted.over" && r.layWeightedOver(dst) {
 				return
 			}
