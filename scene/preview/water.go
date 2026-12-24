@@ -69,7 +69,7 @@ func appendNativeWaterPreview(frame *engine.RenderBundle, materials map[string]i
 
 	frame.Diagnostics = append(frame.Diagnostics, engine.RenderDiagnostic{
 		Severity: "info", Code: "scene.preview.analytic_water", Backend: "headless", Target: water.ID,
-		Message: fmt.Sprintf("native analytic water preview: %dx%d heightfield; Selena artifacts certified separately", grid, grid),
+		Message: fmt.Sprintf("native analytic water preview: %dx%d heightfield; the authored water shaders and simulation do not run, and Selena artifacts are certified separately", grid, grid),
 	})
 }
 
