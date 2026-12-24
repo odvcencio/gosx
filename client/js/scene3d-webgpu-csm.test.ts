@@ -352,12 +352,16 @@ test("the one-map directional fit keeps the whole scene inside the light's clip 
   }
 });
 
+function loadAuthoredShadows(context: any) {
+  const source = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "webgpu-shadow-authored.ts"), "utf8");
+  vm.runInContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
+}
+
 test("a skinned surface caster casts its authored shape, from the skinned streams", () => {
   const bound: string[] = [], draws: number[] = [];
   const context: any = { Float32Array, Array, Object, Math };
   vm.createContext(context);
-  const source = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "webgpu-shadow-authored.ts"), "utf8");
-  vm.runInContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
+  loadAuthoredShadows(context);
   Object.assign(context, {
     webGPUObjectIsSkinned: () => true, sceneWebGPUObjectReflected: () => false, wgpuShadowArenaSet: () => {}, webGPUBindRetainedMeshIndexBuffer: () => 6,
     webGPUBindPBRObjectAttribute: (_state: unknown, _device: unknown, _pass: unknown, _buffers: unknown, attr: any) => { bound.push(attr.source); return true; },
@@ -368,4 +372,23 @@ test("a skinned surface caster casts its authored shape, from the skinned stream
   assert.equal(drawn, 1);
   assert.deepEqual(bound, ["positions", "normals", "uvs"]);
   assert.deepEqual(draws, [6]);
+});
+
+test("a cut-out surface caster makes new values for a new renderer, which frees them", () => {
+  const made: any[] = [];
+  const context: any = { Float32Array, Array, Object, Math, GPUBufferUsage: { UNIFORM: 64, COPY_DST: 8 }, SCENE_WEBGPU_SELENA_SURFACE_SLOTS: [] };
+  vm.createContext(context);
+  loadAuthoredShadows(context);
+  Object.assign(context, { clamp01: (v: number) => v, sceneNumber: (v: number) => v, sceneWebGPUSelenaSurfaceTextures() {}, wgpuWriteChangedFloats() {}, wgpuRetainFloatUpload: (data: Float32Array) => ({ data }) });
+  const material = { opacity: 1, alphaCutoff: 0.5 }, record = { values: {}, entries: [{}] };
+  const renderer = () => {
+    const device = { createBuffer: () => { const buffer = { device }; made.push(buffer); return buffer; }, createBindGroup: (desc: any) => desc };
+    const drawState = { gpuRes: {}, pipeState: { selenaSurfaces: { states: new Set<any>() } } };
+    return { device, states: drawState.pipeState.selenaSurfaces.states, draw: () => context.wgpuShadowAuthoredValues(drawState, device, material, record, true).entries[0].resource.buffer };
+  };
+  const before = renderer(), after = renderer();
+  assert.equal(before.draw(), before.draw(), "one buffer serves every frame");
+  assert.equal((after.draw() as any).device, after.device, "a restored context does not read the lost one's buffer");
+  assert.equal(made.length, 2);
+  assert.deepEqual([...after.states].map((state) => state.buffer), [made[1]]);
 });
