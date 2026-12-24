@@ -89,5 +89,11 @@ func Log2(x float64) float64 {
 	if frac == 0.5 {
 		return float64(exp - 1)
 	}
+	// Just above 1, exp is 1 and cancels the logarithm of frac, which leaves few
+	// correct digits. This is how math.Log2 does it since Go 1.28. x-1 is exact
+	// for x in [0.5, 2).
+	if x >= 0.5 && x < 2 {
+		return float64(log1p(x-1) * (1 / Ln2))
+	}
 	return float64(Log(frac)*(1/Ln2)) + float64(exp)
 }

@@ -57,6 +57,10 @@ func refToFloat(v *big.Float) float64 {
 	return f
 }
 
+func refLog2(x float64) float64 {
+	return refToFloat(new(big.Float).SetPrec(refPrec).Quo(refLog(x), refLog(2)))
+}
+
 func refPow(x, y float64) float64 {
 	return refToFloat(refExp(new(big.Float).SetPrec(refPrec).Mul(bf(y), refLog(x))))
 }

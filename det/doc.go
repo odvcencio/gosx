@@ -28,9 +28,10 @@
 // deterministic package needs to import only det.
 //
 // The results match [math] to within 1 unit in the last place on tested
-// inputs. They are not always bit-equal to [math], because the standard
-// library's own result depends on the platform. det results are the same on all
-// platforms. The golden tests in this package record exact bit patterns so any
+// inputs. Between 0.5 and 2, [Log2] follows Go 1.28, which just above 1 is more
+// accurate than math.Log2 of earlier versions. The results are not always
+// bit-equal to [math], because the standard library's own result depends on the
+// platform. det results are the same on all platforms. The golden tests in this package record exact bit patterns so any
 // platform can check them.
 //
 // # Writing deterministic code

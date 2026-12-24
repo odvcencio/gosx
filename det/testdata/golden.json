@@ -252,7 +252,7 @@
     ]
   },
   "Log2": {
-    "digest": "d6f2c53ceb4519286d816103357a98164171414926f47c551bc854db1058dad3",
+    "digest": "99f376d8443ef9674e0bed1bd099b3e17ca878f6c447a6261ca85af68b4bdf66",
     "samples": [
       {
         "x": "3fe041e3c0807aeb",
@@ -260,7 +260,7 @@
       },
       {
         "x": "3ff23d2bb18b1c3e",
-        "want": "3fc82f889af043e0"
+        "want": "3fc82f889af043de"
       },
       {
         "x": "412c32fa21e6e93e",
