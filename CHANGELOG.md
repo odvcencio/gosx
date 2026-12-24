@@ -108,6 +108,8 @@
   - The tone curve runs at its place among the effects. Effects behind it, such as `ColorGrade` and `Vignette`, work on the colors of the screen, and effects in front of it on light. Before, native scenes always applied the curve last, so a grade came out with other colors.
   - A `Background` keeps its authored color when an effect runs and the scene sets no tone curve. Before, `Bloom` or `Vignette` made it lighter. A curve from `Environment.ToneMapping`, `Environment.Exposure` or `scene.Tonemap` takes the background along, as in the browser.
   - Native scenes with post effects therefore change their look. Scenes without effects stay as they are. Previews no longer warn about `toneMapping.environment`.
+- **Default light of a scene in the native renderer (`scene/preview`):**
+  - Native scenes, previews and posters add no light of their own any more, so they are as dark as in the browser. Before, a scene without `SkyIntensity` or `GroundIntensity` got a full sky and ground light on top of its own. Now a scene that has lights, or sets any light in `Environment`, gets exactly that light, and a scene without either gets the soft sky of the browser. To brighten a scene, raise its `AmbientIntensity` or `SkyIntensity`. A program that fills `engine.RenderBundle` itself keeps the old light unless it sets the new `RenderEnvironment.NoDefaultLight`.
 - **Bright colors in CPU-rendered 3D pictures (`render/gpu/headless`):**
   - Posters, `gosx scene` and picture tests cut every color at full brightness before tone mapping, which shifted the hue of bright objects and weakened bloom. Half-float targets now keep the bright values, as a GPU does. GPU rendering is unchanged.
 - **Material changes on meshlet assets (`client/runtime/scene3d`):**

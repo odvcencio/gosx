@@ -310,7 +310,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 	frame := engine.RenderBundle{
 		Background:      opts.Background,
 		Camera:          renderCamera(opts),
-		Environment:     renderEnvironment(ir.Environment),
+		Environment:     lightEnvironment(ir.Environment, len(ir.Lights) > 0),
 		PostFXMaxPixels: ir.PostFXMaxPixels,
 		ShaderLib:       ir.ShaderLib,
 	}
@@ -567,6 +567,9 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 	}
 	frame.Diagnostics = append(frame.Diagnostics, textures.diagnostics()...)
 	frame.Diagnostics = append(frame.Diagnostics, bundle.MaterialDiagnostics(frame)...)
+	if diagnostic, ok := unlitDiagnostic(&frame); ok {
+		frame.Diagnostics = append(frame.Diagnostics, diagnostic)
+	}
 	frame.ObjectCount = len(ir.Objects) + len(ir.InstancedMeshes)
 	return frame
 }

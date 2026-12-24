@@ -108,11 +108,11 @@
     "materials": 1
   },
   "light-absent": {
-    "pixelSHA256": "766e7ff18140c79666dddfecd24ea8c5a76251e81ccedad54cd94ba159fa135e",
-    "coverage": 0.12939453125,
-    "uniqueColors": 488,
-    "luminanceVariance": 0.030655180259570744,
-    "edgeEnergy": 0.01211410462622556,
+    "pixelSHA256": "5457b8ec4b0c95784275f861adf8c525705535cbcceaae6d7af16613e388fd16",
+    "coverage": 0.12858072916666666,
+    "uniqueColors": 211,
+    "luminanceVariance": 0.02308858980715867,
+    "edgeEnergy": 0.010315021190768013,
     "batches": 1,
     "materials": 1
   },

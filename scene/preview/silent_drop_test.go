@@ -81,10 +81,11 @@ func TestEnvironmentFieldsThatChangeNothingAreReported(t *testing.T) {
 		"lights":[{"id":"sun","kind":"directional","directionX":-0.4,"directionY":-1,"directionZ":-0.3,"intensity":1.2}]`
 	render := func(t *testing.T, environment string) *preview.Result {
 		t.Helper()
-		document := base + `}`
+		document := base + `,"environment":{` + probeLight
 		if environment != "" {
-			document = base + `,"environment":` + environment + `}`
+			document += "," + strings.Trim(environment, "{}")
 		}
+		document += "}}"
 		result, err := preview.RenderJSON([]byte(document), preview.Options{
 			Width: matrixWidth, Height: matrixHeight, Background: "#000000",
 			Camera: cameraAt(0, 1, 5), DisableShadows: true, DisablePostFX: true,
@@ -219,7 +220,7 @@ func TestMaterialKindsDrawTheirLook(t *testing.T) {
 		t.Helper()
 		doc := `{"schema":"gosx.scene3d.ir.v1","objects":[{"id":"probe","kind":"sphere","radius":1.3,` +
 			`"materialKind":"` + kind + `","color":"#4488ff"}],` +
-			`"lights":[{"id":"sun","kind":"directional","directionX":-0.4,"directionY":-1,"directionZ":-0.3,"intensity":1.2}]}`
+			`"lights":[{"id":"sun","kind":"directional","directionX":-0.4,"directionY":-1,"directionZ":-0.3,"intensity":1.2}],"environment":{` + probeLight + `}}`
 		result, err := preview.RenderJSON([]byte(doc), preview.Options{
 			Width: matrixWidth, Height: matrixHeight, Background: "#000000",
 			Camera: cameraAt(0, 1, 5), DisableShadows: true, DisablePostFX: true,

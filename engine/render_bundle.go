@@ -157,6 +157,10 @@ type RenderEnvironment struct {
 	EnvRotation      float64 `json:"envRotation,omitempty"`
 	FogColor         string  `json:"fogColor,omitempty"`
 	FogDensity       float64 `json:"fogDensity,omitempty"`
+	// NoDefaultLight takes a color strength of zero as no light, and a frame without
+	// lights as unlit. Without it, the native renderer puts a soft sky and a lamp
+	// in their place.
+	NoDefaultLight bool `json:"noDefaultLight,omitempty"`
 	// IBL lights the scene in place of EnvMap and the ambient, sky and ground
 	// colors.
 	IBL RenderIBL `json:"ibl,omitzero"`

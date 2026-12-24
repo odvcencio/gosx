@@ -2666,7 +2666,10 @@ func resolveDirectionalLight(b engine.RenderBundle) (dir [3]float32, color [4]fl
 	}
 
 	env := b.Environment
-	if env.AmbientColor != "" || env.AmbientIntensity != 0 {
+	if env.NoDefaultLight {
+		ac := parseCSSColor(env.AmbientColor, [3]float32{1, 1, 1})
+		ambient = [4]float32{ac[0], ac[1], ac[2], float32(env.AmbientIntensity)}
+	} else if env.AmbientColor != "" || env.AmbientIntensity != 0 {
 		ac := parseCSSColor(env.AmbientColor, [3]float32{0.5, 0.5, 0.5})
 		intensity := float32(env.AmbientIntensity)
 		if intensity == 0 {
@@ -2683,6 +2686,10 @@ func resolveDirectionalLight(b engine.RenderBundle) (dir [3]float32, color [4]fl
 // with primitive geometry.
 func resolveHemisphereAmbient(b engine.RenderBundle) (sky [4]float32, ground [4]float32) {
 	env := b.Environment
+	if env.NoDefaultLight {
+		return scaledLight(env.SkyColor, [3]float32{0.88, 0.94, 1}, env.SkyIntensity),
+			scaledLight(env.GroundColor, [3]float32{0.12, 0.16, 0.22}, env.GroundIntensity)
+	}
 	skyRGB := parseCSSColor(env.SkyColor, [3]float32{0.80, 0.88, 1.00})
 	groundRGB := parseCSSColor(env.GroundColor, [3]float32{0.28, 0.24, 0.22})
 	skyI := float32(env.SkyIntensity)
@@ -2695,6 +2702,11 @@ func resolveHemisphereAmbient(b engine.RenderBundle) (sky [4]float32, ground [4]
 	}
 	return [4]float32{float32(skyRGB[0] * skyI), float32(skyRGB[1] * skyI), float32(skyRGB[2] * skyI), 1},
 		[4]float32{float32(groundRGB[0] * groundI), float32(groundRGB[1] * groundI), float32(groundRGB[2] * groundI), 1}
+}
+
+func scaledLight(color string, unset [3]float32, intensity float64) [4]float32 {
+	rgb, scale := parseCSSColor(color, unset), float32(intensity)
+	return [4]float32{float32(rgb[0] * scale), float32(rgb[1] * scale), float32(rgb[2] * scale), 1}
 }
 
 // The scene light array.
@@ -2841,6 +2853,9 @@ func resolveSceneLights(b engine.RenderBundle, out []packedLight) ([]packedLight
 		}
 
 		out = append(out, rec)
+	}
+	if len(out) == 0 && b.Environment.NoDefaultLight {
+		return out, -1
 	}
 	if len(out) == 0 {
 		out = append(out, fallbackKeyLight())
