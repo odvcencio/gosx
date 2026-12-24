@@ -437,10 +437,15 @@ func newExportLookup(ctx context.Context, dir string, generated map[string]strin
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, nil, ctxErr
 		}
-		if exitErr, ok := err.(*exec.ExitError); ok {
+		exitErr, ok := err.(*exec.ExitError)
+		if !ok {
+			return nil, nil, fmt.Errorf("go list -export: %w", err)
+		}
+		// Go 1.28 exits with status 1 when a listed package has a type error,
+		// also with -e, but still prints every package.
+		if exitErr.ExitCode() != 1 || len(out) == 0 {
 			return nil, nil, fmt.Errorf("go list -export: %w\n%s", err, strings.TrimSpace(string(exitErr.Stderr)))
 		}
-		return nil, nil, fmt.Errorf("go list -export: %w", err)
 	}
 	exports := make(map[string]string)
 	var selectedGoFiles []string

@@ -31,7 +31,7 @@ func TestAssetMeasureCanaries(t *testing.T) {
 		data              string
 		raw, gzip, brotli int64
 	}{
-		{"", 0, 23, 1}, {"hello world\n", 12, 36, 16},
+		{"", 0, gzipCanary(23, 20), 1}, {"hello world\n", 12, gzipCanary(36, 33), 16},
 	} {
 		data := []byte(test.data)
 		a, err := Measure(data, canonicalTestPin())

@@ -10,6 +10,14 @@
   - Just above 1 most digits of its result were wrong, and up to about 1.25 the last ones. Between 0.5 and 2 it now uses the method of Go 1.28's `math.Log2`, within 2 units in the last place.
   - Results in that range change, in the same way on every platform. Regenerate recorded values, such as replays or golden files, that depend on them.
 
+### Changed
+
+- **GoSX builds and checks projects with Go 1.27 and the Go 1.28 release candidate (`strictcheck`, `lsp`, `ir`, `hub`, `client/vm`):**
+  - With Go 1.28, one package with a type error made the editor lose the types of every other package, and `gosx check` could not resolve imported types. Both now skip only the broken package. `gosx check` shows the first type error of a package there, because Go 1.28 prints no more.
+  - Hub messages and island state write a byte that is not UTF-8 as `encoding/json` of the same Go version does: `\ufffd` up to Go 1.26, and the character itself since Go 1.27. JSON readers see the same text.
+  - Rebuild `gosx` after you upgrade Go. A copy built with Go 1.26 cannot read what Go 1.27 or 1.28 compiles.
+  - `gosx detlint` does not work with Go 1.27 or later yet. Run it with Go 1.26.
+
 ## v0.70.0
 
 ### Security

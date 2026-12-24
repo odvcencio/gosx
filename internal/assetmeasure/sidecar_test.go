@@ -70,7 +70,7 @@ func TestSidecarZopfliDoesNotDefineCanonicalSize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sizes.Gzip != 75 || len(encoded) != 71 {
+	if sizes.Gzip != gzipCanary(75, 72) || len(encoded) != 71 {
 		t.Fatal("canonical and release producers were conflated", sizes.Gzip, len(encoded))
 	}
 }

@@ -174,10 +174,10 @@ func AppendJSONString(out []byte, s string) []byte {
 		}
 		r, size := utf8.DecodeRuneInString(s[i:])
 		if r == utf8.RuneError && size == 1 {
-			// Invalid UTF-8 becomes an escaped replacement character, as
+			// Invalid UTF-8 becomes a replacement character, written as
 			// encoding/json does.
 			out = append(out, s[start:i]...)
-			out = append(out, `\ufffd`...)
+			out = append(out, jsonReplacement...)
 			i += size
 			start = i
 			continue

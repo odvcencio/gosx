@@ -2,6 +2,7 @@ package pagecaps
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -59,7 +60,9 @@ func TestPageCapsRenderedShapes(t *testing.T) {
 }
 
 func TestPageCapsRejectMalformedContracts(t *testing.T) {
-	if _, err := FromHTML([]byte(manifestHTML(`{"engines":[{"runtime":123}]}`))); err == nil || !strings.Contains(err.Error(), "engines.runtime") {
+	// Since Go 1.27, encoding/json also names the index: engines.0.runtime.
+	fieldPath := regexp.MustCompile(`\bengines(\.0)?\.runtime\b`)
+	if _, err := FromHTML([]byte(manifestHTML(`{"engines":[{"runtime":123}]}`))); err == nil || !fieldPath.MatchString(err.Error()) {
 		t.Fatalf("missing invalid field path in %v", err)
 	}
 	if _, err := FromHTML([]byte(manifestHTML(`{"engines":[{"runtime":"kernel","programRef":"app.wasm"}]}`))); err == nil {

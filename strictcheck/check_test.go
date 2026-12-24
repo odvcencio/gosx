@@ -101,6 +101,25 @@ var importedValue lib.Value = "Docs"
 	}
 }
 
+// Editors read the position from the start of a line. Go 1.28 puts "export: " in
+// front of it.
+func TestTypeErrorLineStartsWithItsPosition(t *testing.T) {
+	dir := newTestModule(t)
+	path := filepath.Join(dir, "page.gsx")
+	mustWrite(t, path, strictFixture(`<Link label={123} />`))
+	err := CheckFile(context.Background(), path)
+	if err == nil {
+		t.Fatal("CheckFile accepted a number as a label")
+	}
+	for _, line := range strings.Split(strings.TrimPrefix(err.Error(), "strict Go type check: "), "\n") {
+		file, _, _ := strings.Cut(line, ":")
+		if (file == path || file == "./page.gsx") && strings.Contains(line, "cannot use 123") {
+			return
+		}
+	}
+	t.Fatalf("no line starts with the position of the error in page.gsx:\n%s", err)
+}
+
 func TestCheckTreeChecksEachPackageClauseInOneDirectory(t *testing.T) {
 	dir := newTestModule(t)
 	mustWrite(t, filepath.Join(dir, "a.gsx"), `package legacy

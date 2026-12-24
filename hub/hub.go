@@ -939,6 +939,13 @@ func encodeMessage(event string, data any) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// jsonReplacement is what encoding/json writes for a byte that is not UTF-8:
+// an escape before Go 1.27, and the replacement character itself since then.
+var jsonReplacement = func() string {
+	quoted, _ := json.Marshal("\xff")
+	return string(bytes.Trim(quoted, `"`))
+}()
+
 // appendJSONString appends a string using encoding/json's default escaping.
 func appendJSONString(dst []byte, value string) []byte {
 	const hexDigits = "0123456789abcdef"
@@ -980,7 +987,7 @@ func appendJSONString(dst []byte, value string) []byte {
 		r, size := utf8.DecodeRuneInString(value[i:])
 		switch {
 		case r == utf8.RuneError && size == 1:
-			dst = append(dst, '\\', 'u', 'f', 'f', 'f', 'd')
+			dst = append(dst, jsonReplacement...)
 			i++
 		case r == 0x2028:
 			dst = append(dst, '\\', 'u', '2', '0', '2', '8')
