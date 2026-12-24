@@ -436,7 +436,7 @@
       copySceneColor: (encoder: any, input: any, output: any) =>
         copyPostTexture(encoder, getPipeline("blit", WGSL_POST_BLIT_FRAGMENT, getPostBlitLayout()), input, output),
       resolveSceneDepth: resolveSceneDepth,
-      wboitPass: wboitPass,
+      wboitPass: wboitPass, gtaoPost, ssrPost,
       volumetricsPost: volumetricsPost,
       renderGraphStats: function() { return postRG.stats(); },
       setSpecularSource: function(view: any) { specularSource = view; },

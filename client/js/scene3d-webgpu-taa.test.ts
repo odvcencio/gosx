@@ -13,6 +13,7 @@ const { checkGPUBindings } = require("./webgpu-binding-check.mts");
 type VMContext = import("node:vm").Context;
 type FakeGPUBindingResource = import("./runtime-test-harness.ts").FakeGPUBindingResource;
 type FakeGPUTextureView = import("./runtime-test-harness.ts").FakeGPUTextureView;
+interface PostStats extends Partial<import("./runtime-test-harness.ts").WebGPUFrameStats> { postSSAOPasses?: number; executedPasses?: string[] }
 // A stub keeps the descriptor that made it.
 interface StubDescriptor { label?: string; size?: number; usage?: number; format?: string; sampleCount?: number }
 interface StubResource<Descriptor = StubDescriptor> {
@@ -373,4 +374,65 @@ test("effects after the resolve read the depth of their own frame", async () => 
       assert.ok(depths.every((view) => view === depth), `frame ${i} reads the depth of another frame`);
     });
   } finally { h.renderer.dispose(); }
+});
+
+test("occlusion and reflections listed before TAA join its history, those after it do not", async () => {
+  const last = { ssao: "gosx-gtao-denoise", ssr: "gosx-ssr-resolve" };
+  for (const kinds of [["ssao", "ssr", "taa", "toneMapping"], ["ssr", "taa", "ssao", "toneMapping"], ["taa", "ssao", "ssr", "toneMapping"], ["toneMapping", "ssao", "taa"], ["ssao", "ssr", "toneMapping"]]) {
+    const h = await createBoardWebGPUHarness({ fresh: true, configureDevice(device) {
+      const create = device.createTexture.bind(device);
+      device.createTexture = (desc) => Object.assign(create(desc), { usage: desc.usage });
+    } });
+    const canvas = h.canvas.getContext("webgpu")!;
+    const acquire = canvas.getCurrentTexture.bind(canvas);
+    canvas.getCurrentTexture = () => Object.assign(acquire(), { usage: h.env.context.GPUTextureUsage.RENDER_ATTACHMENT });
+    try {
+      const bundle = makePointsBundle({ id: "p", count: 1, positions: [0, 0, 0] });
+      bundle.postEffects = kinds.map((kind) => ({ kind }));
+      let passes: typeof h.fake.state.renderPasses = [];
+      for (let i = 0; i < 4; i++) {
+        const start = h.fake.state.renderPasses.length;
+        h.renderer.render(bundle, { width: 320, height: 180 }, { nowMS: 1000 + i * 16 });
+        await flushAsyncWork();
+        passes = h.fake.state.renderPasses.slice(start);
+      }
+      const at = (label: string) => passes.findIndex((pass) => pass.descriptor.label === label);
+      const taa = kinds.indexOf("taa"), lead = kinds.findIndex((kind) => !(kind in last));
+      for (const [kind, label] of Object.entries(last)) {
+        assert.equal(passes.filter((pass) => pass.descriptor.label === label).length, kinds.includes(kind) ? 1 : 0, `${kinds}: ${kind} draws once`);
+        if (taa >= 0 && kinds.includes(kind)) assert.equal(at(label) < at("gosx-taa-resolve"), kinds.indexOf(kind) < lead, `${kinds}: ${kind} against TAA`);
+      }
+      if (taa > 0 && lead > 0) {
+        const drawn = passes[at(last[kinds[lead - 1] as keyof typeof last])].descriptor.colorAttachments[0].view;
+        const read = passes[at("gosx-taa-resolve")].bindGroups.flatMap((bound) => bound.group.desc.entries.map((entry) => entry.resource));
+        assert.ok(read.includes(drawn), `${kinds}: the resolve reads the picture with the effects`);
+      }
+      const stats: PostStats = h.mount.__gosxScene3DWebGPUStats!;
+      assert.equal(stats.postSSAOPasses, 1);
+      assert.equal(stats.postEffects, kinds.length - (taa < 0 ? 0 : 1), `${kinds}: TAA is counted on its own`);
+      for (const kind of kinds) assert.equal(stats.executedPasses!.filter((name) => name === (kind === "taa" ? "taa" : "post-" + kind)).length, 1, `${kinds}: ${kind} in the statistics`);
+    } finally { h.renderer.dispose(); }
+  }
+});
+
+test("an effect listed before and after TAA keeps its place, because its passes can't have two sizes in a frame", async () => {
+  for (const [kinds, label] of [[["ssao", "taa", "gtao", "toneMapping"], "gosx-gtao-denoise"], [["ssr", "taa", "ssr", "toneMapping"], "gosx-ssr-resolve"]] as const) {
+    const h = await createBoardWebGPUHarness({ fresh: true, configureDevice(device) {
+      const create = device.createTexture.bind(device);
+      device.createTexture = (desc) => Object.assign(create(desc), { usage: desc.usage });
+    } });
+    try {
+      const bundle = makePointsBundle({ id: "p", count: 1, positions: [0, 0, 0] });
+      bundle.postEffects = kinds.map((kind) => ({ kind }));
+      let labels: (string | undefined)[] = [];
+      for (let i = 0; i < 4; i++) {
+        const start = h.fake.state.renderPasses.length;
+        h.renderer.render(bundle, { width: 320, height: 180 }, { nowMS: 1000 + i * 16 });
+        await flushAsyncWork();
+        labels = h.fake.state.renderPasses.slice(start).map((pass) => pass.descriptor.label);
+      }
+      assert.ok(labels.includes("gosx-taa-resolve"));
+      assert.deepEqual(labels.filter((name) => name === label || name === "gosx-taa-resolve"), ["gosx-taa-resolve", label, label], String(kinds));
+    } finally { h.renderer.dispose(); }
+  }
 });

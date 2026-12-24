@@ -3072,7 +3072,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       var rdv = f.resolvedDepthView, dr = f.samples === 1 || rdv !== f.depthView;
       var hdrColor = wgpuCompositeFrameTransparency(pp, encoder, lazyColor, f);
       screenView = wgpuDeferredCanvasView(s.pipelineGuard, s.viewTarget || s.gpuCtx);
-      var effects = f.postEffects.filter((e: any) => e.kind !== "wboit");
+      var effects = f.postEffects.filter((e: any) => e.kind !== "wboit"); hdrColor = wgpuPostBeforeTAA(s, encoder, effects, hdrColor, f);
       var chain = ta.resolve(encoder, effects, { colorView: hdrColor, colorFormat: f.targetFormat, depthView: f.depthView, resolvedDepthView: dr ? rdv : null, samples: f.samples, objects: b.meshObjects, drawList: f.drawList, instancedDrawList: f.instancedDrawList, particles: f.particles, frameGroup: f.frameGroup, bundle: b, viewProjection: f.viewProj, view: f.viewMatrix, deformableHost: s.deformableHost });
       if (chain !== effects || ta.stats?.()?.taaActive) wgpuRecordPass(s.telemetryState, "taa");
       var rec = ta.reconstructedView();
@@ -3087,7 +3087,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       var postStats = pp.apply(encoder, chain, f.scaledW, f.scaledH, f.width, f.height, screenView, s.viewTarget ? f.cam : b.camera, { lights: b.lights, environment: b.environment, presentation: Object.assign({ edrHeadroom: b.environment?.optics?.edrHeadroom }, s.activePresentation), optics: typeof wgpuLazyOpticsStep === "function" ? wgpuLazyOpticsStep(s, b.environment) : null, camera: f.cam, proj: s.uniformState.scratchProjMatrix, viewMatrix: f.viewMatrix, viewProj: f.viewProj, depthView: rdv, depthResolved: dr, samples: f.samples, meta: f.meta, normalRoughnessView: f.normalRoughnessView, sceneColorView: hdrColor, shadowView: f.shadowView, shadowSampler: f.shadowSampler, shadowMatrix: f.shadowMatrix, shadowSlotData: s.uniformState._shadowUniformF, shadowAtlas: s.shadowAtlasBinding, skyTransmittanceLUT: sr?.transmittanceView?.(), skyViewLUT: sr?.skyViewLUT?.(), reconstructedColor: rec, reconstructedTexture: rec && ta.reconstructedTexture?.(), canvasTexture: s.pipelineGuard?.canvasTexture, motion: { velocityView: ta.velocityView() }, inlineTiming, computeBudgetScale: typeof b.computeBudgetScale === "number" ? b.computeBudgetScale : 1 });
       if (postStats && Array.isArray(postStats.postExecutedPasses)) {
         if (Array.isArray(s.telemetryState?.executedPasses)) Array.prototype.push.apply(s.telemetryState.executedPasses, postStats.postExecutedPasses);
-        delete postStats.postExecutedPasses;
+        delete postStats.postExecutedPasses; for (var k in f.early) postStats[k] += f.early[k];
       }
       Object.assign(s.telemetryState.frameStats, postStats, ta.stats(), s.autoExposure.stats());
     }

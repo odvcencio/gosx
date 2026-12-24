@@ -43,6 +43,8 @@ function loadDispatcherContext(globals: Context = {}) {
     // The forward-drawing half of virtual shadow maps has its own module.
     wgpuShadowCasterStamp: () => "",
     WGPU_SURFACE_SLOTS: [], wgpuFillMaterialTextures() {},
+    // No effect comes before TAA in these tests.
+    wgpuPostBeforeTAA: (_state: object, _encoder: object, _effects: object[], picture: object) => picture,
   };
   vm.createContext(ctx);
   vm.runInContext(transpileSource(readWebGPULazyDispatchSource(), "lazy-dispatch.ts"), ctx);

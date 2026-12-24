@@ -298,6 +298,16 @@ function wgpuPostfxRCASParams(effect: any, width: number, height: number): Float
 }
 var WGSL_POST_DOF_PASSTHROUGH = "@group(0) @binding(0) var inputTex: texture_2d<f32>;\n@group(0) @binding(1) var inputSamp: sampler;\n" +
   "@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f { return textureSampleLevel(inputTex, inputSamp, uv, 0.0); }";
+// Occlusion and reflections listed before TAA draw first, so that its history smooths their noise. f.early adds them to the chain's counts.
+// One that is listed after TAA too keeps its place: later is every kind that follows TAA (all of them without TAA), and a pass can't have two sizes in a frame.
+function wgpuPostBeforeTAA(s: any, encoder: any, effects: any[], view: any, f: any): any {
+  const later = effects.slice(effects.findIndex((e) => e.kind === "taa") + 1).map((e) => e.kind).join(), pp = s.postProcessor, early: any = f.early = { postEffects: 0, postSSAOPasses: 0 }, opts = { width: f.scaledW, height: f.scaledH, projMatrix: s.uniformState.scratchProjMatrix, viewMatrix: f.viewMatrix, normalRoughnessView: f.normalRoughnessView, environment: f.bundle.environment, outputFormat: f.targetFormat };
+  for (let effect; /^(gtao|ssao|ssr)$/.test((effect = effects[0])?.kind) && !later.includes(effect.kind.slice(-2));) {
+    const ssr = effect.kind === "ssr", out = pp.nextColorTarget(view, f.scaledW, f.scaledH); if (!(ssr ? pp.ssrPost : pp.gtaoPost).apply(encoder, view, out, f.resolvedDepthView, effect, f.cam, opts)) break;
+    effects.shift(); view = out; early.postEffects++; early.postSSAOPasses += ssr ? 0 : 1; s.telemetryState.executedPasses?.push("post-" + effect.kind);
+  }
+  return view;
+}
 function wgpuPostfxDOFFragment(): string { return (window as any).__gosx_scene3d_postfx_webgpu_api?.dofFragment || WGSL_POST_DOF_PASSTHROUGH; }
 function wgpuPostfxDOFParams(effect: any, camera: any, width: number, height: number): Float32Array {
   return (window as any).__gosx_scene3d_postfx_webgpu_api?.dofParams?.(effect, camera, width, height) ?? new Float32Array(8);

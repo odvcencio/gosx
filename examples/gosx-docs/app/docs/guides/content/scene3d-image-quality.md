@@ -305,16 +305,20 @@ PostFX: scene.PostFX{Effects: []scene.PostEffect{
 
 | Backend | What TAA does |
 |---|---|
-| WebGPU | Resolves the linear HDR image before the post chain. Static surfaces reproject through depth; moving retained meshes and skinned meshes draw motion vectors. Blended particles and pixels near an ocean or pool surface keep less history, because they move without depth. |
+| WebGPU | Resolves the linear HDR image before the post chain, except for ambient occlusion and reflections listed first. Static surfaces reproject through depth; moving retained meshes and skinned meshes draw motion vectors. Blended particles and pixels near an ocean or pool surface keep less history, because they move without depth. |
 | WebGL2 | Resolves inside the post chain. Static surfaces reproject through depth; moving retained meshes and skinned meshes draw motion vectors (skinned ones need 528 vertex uniform vectors, which most desktop GPUs have). Pixels near an ocean or pool surface keep less history. It has no particle mask and turns itself off over composited water. |
 
 Temporal history is owned by the anti-aliasing pass. Later effects such as
 bloom, colour grading and tone mapping read the resolved image but write to
 their own alternating intermediate targets; they never write into the
 history texture itself. WebGL2 accumulates effects placed before `taa`.
-WebGPU resolves temporal AA before the post chain regardless of where
-`taa` appears in the list. Place bloom, colour grading and tone mapping
-after `taa` for consistent results across backends.
+WebGPU does so for `ssao`, `gtao` and `ssr` when they come first in the list,
+and resolves temporal AA before all other effects wherever `taa` appears.
+Start the list with ambient occlusion and reflections, then `taa`, so that the
+history smooths their noise. An effect listed on both sides of `taa` draws after
+the resolve both times. In a scene with haze, volumetric fog or god rays,
+WebGPU still draws them after the resolve. Place bloom, colour grading and tone
+mapping after `taa` for consistent results across backends.
 
 Temporal upsampling only switches on when the post pipeline actually runs
 below canvas resolution, which the `MaxPixels` cap decides, and every
