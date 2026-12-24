@@ -416,11 +416,11 @@ JS_NODE_SCENE3D_ALL_TESTS := $(foreach ext,$(JS_NODE_TEST_EXTENSIONS),$(wildcard
 JS_NODE_SCENE3D_TESTS := $(foreach ext,$(JS_NODE_TEST_EXTENSIONS),$(wildcard client/js/scene3d-[a-k]*.test.$(ext)))
 JS_NODE_SCENE3D_B_TESTS := $(foreach ext,$(JS_NODE_TEST_EXTENSIONS),$(wildcard client/js/scene3d-[l-s]*.test.$(ext)))
 JS_NODE_SCENE3D_C_TESTS := $(filter-out $(JS_NODE_SCENE3D_TESTS) $(JS_NODE_SCENE3D_B_TESTS),$(JS_NODE_SCENE3D_ALL_TESTS))
-# This file measures elapsed frame tails across async waits. Run it alone so
-# unrelated Node files and their Go subprocesses cannot consume its CPU budget.
-JS_NODE_TIMING_TESTS := client/js/w1-gpu-wireup.test.mts
-JS_NODE_PARALLEL_TESTS := $(filter-out $(JS_NODE_TIMING_TESTS),$(JS_NODE_TESTS))
-JS_NODE_OTHER_TESTS := $(filter-out $(JS_NODE_RUNTIME_TESTS) $(JS_NODE_SCENE3D_ALL_TESTS) $(JS_NODE_TIMING_TESTS),$(JS_NODE_TESTS))
+# These files measure elapsed time. Each keeps its place in its group and shard,
+# but runs before the others and alone, so unrelated Node files and their Go
+# subprocesses cannot consume its CPU budget. scripts/provefix has the same list.
+JS_NODE_TIMING_TESTS := client/js/scene3d-meshopt.test.mts client/js/w1-gpu-wireup.test.mts
+JS_NODE_OTHER_TESTS := $(filter-out $(JS_NODE_RUNTIME_TESTS) $(JS_NODE_SCENE3D_ALL_TESTS),$(JS_NODE_TESTS))
 NODE_TEST_GROUP ?=
 NODE_TEST_SHARD ?=
 #
@@ -439,10 +439,9 @@ JS_TEST_NODE_OPTIONS ?= --max-old-space-size=2048 --heapsnapshot-near-heap-limit
 JS_BUILT_RUNTIME_ROOT = GOSX_BUILT_RUNTIME_ROOT="$$(GOWORK=off $(GO) run ./runtimetest/cmd/root)"
 JS_TEST_NODE = $(JS_BUILT_RUNTIME_ROOT) NODE_OPTIONS="$(JS_TEST_NODE_OPTIONS) $$NODE_OPTIONS" $(NODE)
 define run_js_node_files
-	@if [ -z "$(NODE_TEST_SHARD)" ]; then \
-		set -e; $(JS_TEST_NODE) --test $(1); \
-	else \
-		set -eu; \
+	@set -eu; \
+	files="$$(printf '%s\n' $(1) | LC_ALL=C sort)"; \
+	if [ -n "$(NODE_TEST_SHARD)" ]; then \
 		spec="$(NODE_TEST_SHARD)"; \
 		case "$$spec" in \
 			*[!0-9/]*|""|*/*/*|/*|*/) echo "NODE_TEST_SHARD must be <index>/<total> (0-based); got $$spec" >&2; exit 2 ;; \
@@ -451,19 +450,26 @@ define run_js_node_files
 		if [ "$$tot" -lt 1 ] || [ "$$idx" -ge "$$tot" ]; then \
 			echo "NODE_TEST_SHARD index must satisfy 0 <= index < total; got $$spec" >&2; exit 2; \
 		fi; \
-		files="$$(printf '%s\n' $(1) | LC_ALL=C sort | awk -v idx="$$idx" -v tot="$$tot" 'NF && ((NR-1)%tot)==idx')"; \
+		files="$$(printf '%s\n' "$$files" | awk -v idx="$$idx" -v tot="$$tot" 'NF && ((NR-1)%tot)==idx')"; \
 		if [ -z "$$files" ]; then \
 			echo "NODE_TEST_SHARD=$$spec selected 0 test files" >&2; exit 2; \
 		fi; \
 		echo "test-js-node: group=$(NODE_TEST_GROUP) shard=$$spec files=$$(printf '%s\n' "$$files" | wc -l | tr -d ' ')"; \
-		set +u; \
-		$(JS_TEST_NODE) --test $$files; \
-	fi
+	fi; \
+	alone=""; together=""; \
+	for file in $$files; do \
+		case " $(JS_NODE_TIMING_TESTS) " in \
+			*" $$file "*) alone="$$alone $$file" ;; \
+			*) together="$$together $$file" ;; \
+		esac; \
+	done; \
+	set +u; \
+	if [ -n "$$alone" ]; then $(JS_TEST_NODE) --test --test-concurrency=1 $$alone; fi; \
+	if [ -n "$$together" ]; then $(JS_TEST_NODE) --test $$together; fi
 endef
 test-js-node:
 ifeq ($(NODE_TEST_GROUP),)
-	$(JS_TEST_NODE) --test --test-concurrency=1 $(JS_NODE_TIMING_TESTS)
-	$(call run_js_node_files,$(JS_NODE_PARALLEL_TESTS))
+	$(call run_js_node_files,$(JS_NODE_TESTS))
 else ifeq ($(NODE_TEST_GROUP),runtime)
 	$(call run_js_node_files,$(JS_NODE_RUNTIME_TESTS))
 else ifeq ($(NODE_TEST_GROUP),scene3d)
@@ -473,7 +479,6 @@ else ifeq ($(NODE_TEST_GROUP),scene3d-b)
 else ifeq ($(NODE_TEST_GROUP),scene3d-c)
 	$(call run_js_node_files,$(JS_NODE_SCENE3D_C_TESTS))
 else ifeq ($(NODE_TEST_GROUP),other)
-	$(JS_TEST_NODE) --test --test-concurrency=1 $(JS_NODE_TIMING_TESTS)
 	$(call run_js_node_files,$(JS_NODE_OTHER_TESTS))
 else
 	$(error NODE_TEST_GROUP must be empty, runtime, scene3d, scene3d-b, scene3d-c or other; got $(NODE_TEST_GROUP))
