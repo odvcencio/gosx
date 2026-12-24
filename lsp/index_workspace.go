@@ -70,8 +70,6 @@ type wsIndex struct {
 	pending   map[string]bool // paths the editor or file system reported
 }
 
-type wsModule struct{ dir, path string }
-
 type wsFile struct {
 	path      string
 	text      string

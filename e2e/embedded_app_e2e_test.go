@@ -53,7 +53,10 @@ func TestEmbeddedAppUnderPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	app.SetPublicDir(public)
-	sessions := session.MustNew("embedded-browser-test-secret", session.Options{Path: prefix, SameSite: http.SameSiteNoneMode, Partitioned: true})
+	sessions, err := session.New("embedded-browser-test-secret", session.Options{Path: prefix, SameSite: http.SameSiteNoneMode, Partitioned: true})
+	if err != nil {
+		t.Fatal(err)
+	}
 	app.Use(sessions.Middleware)
 	room := hub.New("embedded-room")
 	room.RequireOrigin = true

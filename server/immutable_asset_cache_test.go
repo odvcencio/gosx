@@ -21,7 +21,7 @@ const immutableAssetCacheControl = "public, max-age=31536000, immutable"
 func immutableCacheApp(t *testing.T) (*App, *http.Cookie, []string) {
 	t.Helper()
 	root := t.TempDir()
-	m := session.MustNew("immutable-asset-test-secret", session.Options{})
+	m := newSessions(t, "immutable-asset-test-secret")
 	w := httptest.NewRecorder()
 	m.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		session.Current(r).Set("viewer", "signed-in")

@@ -1356,15 +1356,8 @@ func isIntLiteral(expr string) bool {
 	if strings.ContainsAny(normalized, ".eEpP") {
 		return false
 	}
-	if strings.HasPrefix(normalized, "+") {
-		normalized = normalized[1:]
-	}
-	if normalized == "" || normalized == "-" {
-		return false
-	}
-	if strings.HasPrefix(normalized, "-") {
-		normalized = normalized[1:]
-	}
+	normalized = strings.TrimPrefix(normalized, "+")
+	normalized = strings.TrimPrefix(normalized, "-")
 	if normalized == "" {
 		return false
 	}

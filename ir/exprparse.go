@@ -85,7 +85,6 @@ type exprParser struct {
 	tokens       []exprToken
 	pos          int
 	closureAlias map[string]string // parameter name → underlying magic prop (e.g. "_item")
-	chainDepth   int               // method-chain depth tracker for the cap
 	err          error
 	goName       *islandGoNameError // the first name of Go code that the source reads
 }

@@ -21,7 +21,6 @@ import (
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/examples/game-stress/stage"
 	"m31labs.dev/gosx/examples/game-stress/stress"
-	"m31labs.dev/gosx/game/audio/worklet"
 	"m31labs.dev/gosx/island"
 	"m31labs.dev/gosx/scene"
 )
@@ -218,10 +217,6 @@ func Handler(opts Options) (http.Handler, error) {
 	}
 	mux.HandleFunc("/assets/runner.glb", glb(runner))
 	mux.HandleFunc("/assets/fan.glb", glb(fan))
-	mux.HandleFunc("/audio/processor.js", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		_, _ = w.Write(worklet.Source())
-	})
 	mux.HandleFunc("/audio/silent.wasm", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/wasm")
 		_, _ = w.Write(kernel)

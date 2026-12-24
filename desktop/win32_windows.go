@@ -177,7 +177,7 @@ type wndClassEx struct {
 }
 
 var (
-	windowClassName    = syscall.StringToUTF16Ptr("GoSXDesktopWindow")
+	windowClassName, _ = syscall.UTF16PtrFromString("GoSXDesktopWindow")
 	windowProc         = syscall.NewCallback(desktopWndProc)
 	monitorEnumAreas   []screenRect
 	monitorEnumDetails []monitorArea

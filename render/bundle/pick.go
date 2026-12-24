@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"sync"
 
 	"m31labs.dev/gosx/det"
 	"m31labs.dev/gosx/engine"
@@ -767,23 +766,4 @@ func cross3(a, b [3]float32) [3]float32 {
 		float32(a[2]*b[0]) - float32(a[0]*b[2]),
 		float32(a[0]*b[1]) - float32(a[1]*b[0]),
 	}
-}
-
-// pickState holds synchronous access to the single in-flight pick request.
-type pickState struct {
-	mu          sync.Mutex
-	pendingPick *pickRequest
-}
-
-// describePick is a helper for diagnostics; kept public to the package so
-// test harnesses can inspect pending state without reaching into the mutex.
-func (r *Renderer) describePick() string {
-	r.pickMu.Lock()
-	defer r.pickMu.Unlock()
-	if r.pendingPick == nil {
-		return "none"
-	}
-	return fmt.Sprintf("pending@(%d,%d) submitted=%v inFlight=%v",
-		r.pendingPick.x, r.pendingPick.y,
-		r.pendingPick.submitFrame, r.pendingPick.inFlight)
 }

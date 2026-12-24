@@ -5,8 +5,6 @@ package audio
 import (
 	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -14,7 +12,7 @@ import (
 // jsDeps returns the GOOS=js GOARCH=wasm dependency set of pkgs.
 func jsDeps(t *testing.T, pkgs ...string) map[string]bool {
 	t.Helper()
-	cmd := exec.Command(filepath.Join(runtime.GOROOT(), "bin", "go"), append([]string{"list", "-deps"}, pkgs...)...)
+	cmd := exec.Command("go", append([]string{"list", "-deps"}, pkgs...)...)
 	for _, e := range os.Environ() {
 		if !strings.HasPrefix(e, "GOOS=") && !strings.HasPrefix(e, "GOARCH=") && !strings.HasPrefix(e, "GOWORK=") && !strings.HasPrefix(e, "CGO_ENABLED=") {
 			cmd.Env = append(cmd.Env, e)

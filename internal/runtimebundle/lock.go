@@ -38,10 +38,6 @@ type LockOutput struct {
 	BuildOnly bool `json:"buildOnly,omitempty"`
 }
 
-func bundleLock(dir string) ([]byte, error) {
-	return bundleLockWith(dir, "esbuild", os.Getenv("GOSX_BUNDLE_DEBUG") == "1", nil)
-}
-
 // bundleLockWith renders the lock. compiled holds bundles already built in
 // this run; a bundle missing from it is built here.
 func bundleLockWith(dir, minifier string, debugSourcemaps bool, compiled map[string]builtBundle) ([]byte, error) {
@@ -128,10 +124,6 @@ func bundleLockWith(dir, minifier string, debugSourcemaps bool, compiled map[str
 	sort.Slice(lock.Outputs, func(i, j int) bool { return lock.Outputs[i].Path < lock.Outputs[j].Path })
 	data, err := json.MarshalIndent(lock, "", "  ")
 	return append(data, '\n'), err
-}
-
-func updateBundleLock(dir string, check bool) error {
-	return updateBundleLockWith(dir, check, "esbuild", os.Getenv("GOSX_BUNDLE_DEBUG") == "1", nil)
 }
 
 func updateBundleLockWith(dir string, check bool, minifier string, debugSourcemaps bool, compiled map[string]builtBundle) error {

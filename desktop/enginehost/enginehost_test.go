@@ -20,7 +20,6 @@ type fakePage struct {
 	router   *bridge.Router
 	mu       sync.Mutex
 	envs     []bridge.Envelope
-	seen     int
 	nextID   int
 	sessions map[string]string
 }

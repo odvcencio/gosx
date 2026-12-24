@@ -47,7 +47,7 @@ type Value struct {
 	// ptr holds the single pointer payload. What it points to depends on
 	// the kind bits of tag:
 	//
-	//   kindScalar   nil
+	//   0 (scalar)   nil
 	//   kindString   the first byte of the string
 	//   kindArray    the first element of the array
 	//   kindMap      the map header word
@@ -93,9 +93,9 @@ type Value struct {
 type valueKind uint8
 
 const (
-	// kindScalar marks a Value with no pointer payload: the zero Value, a
+	// 0 marks a scalar, a Value with no pointer payload: the zero Value, a
 	// number, or a boolean.
-	kindScalar valueKind = iota
+	_ valueKind = iota
 	// kindString marks a text payload in ptr and n.
 	kindString
 	// kindArray marks an array payload in ptr and n.

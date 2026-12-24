@@ -9,8 +9,18 @@ import (
 	"m31labs.dev/gosx/session"
 )
 
+// newSessions returns a session manager with the default options.
+func newSessions(t testing.TB, secret string) *session.Manager {
+	t.Helper()
+	sessions, err := session.New(secret, session.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sessions
+}
+
 func TestRequireRedirectsAndLoadsCurrentUser(t *testing.T) {
-	sessions := session.MustNew("auth-test-secret-value", session.Options{})
+	sessions := newSessions(t, "auth-test-secret-value")
 	authn := New(sessions, Options{LoginPath: "/login"})
 
 	signIn := sessions.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

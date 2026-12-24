@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"unicode"
 
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/auth"
@@ -251,13 +252,21 @@ func docsDemoUser(value string) auth.User {
 	name := strings.ReplaceAll(local, ".", " ")
 	name = strings.ReplaceAll(name, "-", " ")
 	name = strings.TrimSpace(name)
+	inWord := false
+	name = strings.Map(func(r rune) rune {
+		if !inWord {
+			r = unicode.ToTitle(r)
+		}
+		inWord = unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
+		return r
+	}, name)
 	if name == "" {
 		name = "GoSX User"
 	}
 	return auth.User{
 		ID:    value,
 		Email: value,
-		Name:  strings.Title(name),
+		Name:  name,
 		Roles: []string{"docs"},
 		Meta: map[string]any{
 			"provider": "docs-demo",

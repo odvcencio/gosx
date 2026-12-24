@@ -47,15 +47,6 @@ func testRedis(t *testing.T) testServer {
 // prefix keeps one test's keys apart from every other's.
 func (s testServer) prefix(base string) string { return base + s.suffix }
 
-// advance moves key expiry forward by d.
-func (s testServer) advance(d time.Duration) {
-	if s.mini != nil {
-		s.mini.FastForward(d)
-		return
-	}
-	time.Sleep(d)
-}
-
 // needMini skips the rest of a test that only miniredis can drive.
 func (s testServer) needMini(t *testing.T, reason string) *miniredis.Miniredis {
 	t.Helper()

@@ -30,7 +30,7 @@ import (
 type directBatch struct {
 	bridge  *bridge.Bridge
 	staging []byte
-	failure []byte
+	failure []byte // the message of the last batch that was refused
 }
 
 var direct directBatch
@@ -80,4 +80,14 @@ func (d *directBatch) apply(n int, changedOnly bool) error {
 		return d.bridge.SetChangedSharedSignalBatchJSON(text)
 	}
 	return d.bridge.SetSharedSignalBatchJSON(text)
+}
+
+// applyForPage is apply for a caller that can receive only a number: 0 for a
+// batch that was applied, 1 for one that was refused, with the reason in failure.
+func (d *directBatch) applyForPage(n int, changedOnly bool) int32 {
+	if err := d.apply(n, changedOnly); err != nil {
+		d.failure = append(d.failure[:0], err.Error()...)
+		return 1
+	}
+	return 0
 }

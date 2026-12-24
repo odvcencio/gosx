@@ -14,7 +14,7 @@ import (
 )
 
 // sourceLanguage describes the syntax one source file uses. Each source
-// transpiles with its own loader (see transpileSource): a typed source in a
+// transpiles with its own loader (see transpileSourceWithMap): a typed source in a
 // chunk never promotes its JavaScript neighbors to the TypeScript parser.
 //
 // TSX is not a supported extension yet. The bootstrap runtime configures no
@@ -68,14 +68,11 @@ func outputIsAllTypeScript(entry output) (bool, error) {
 	return true, nil
 }
 
-// transpileChunkBody erases TypeScript types from one already-concatenated
+// transpileChunkBodyWithMap erases TypeScript types from one already-concatenated
 // chunk body and returns the erased code plus esbuild's mappings from the
 // erased text back to that concatenated body. Callers map a concatenated
-// line back to its (source, line) with chunkSectionOffsets.
-func transpileChunkBody(entry output, body string, labels []string, sectionStartLines []int) (code string, mappings string, err error) {
-	return transpileChunkBodyWithMap(entry, body, labels, sectionStartLines, true)
-}
-
+// line back to its (source, line) with chunkSectionOffsets. Without needMap the
+// mappings are empty.
 func transpileChunkBodyWithMap(entry output, body string, labels []string, sectionStartLines []int, needMap bool) (code string, mappings string, err error) {
 	sourcemap := esbuild.SourceMapNone
 	if needMap {
@@ -224,17 +221,13 @@ func firstSyntaxError(node *gotreesitter.Node) *gotreesitter.Node {
 	return nil
 }
 
-// transpileSource erases TypeScript types from one source with esbuild and
+// transpileSourceWithMap erases TypeScript types from one source with esbuild and
 // returns the erased code plus the "mappings" field of esbuild's own source
 // map from the erased code back to the given body. A JavaScript source
 // returns unchanged, with no mappings: its content never reaches the
 // TypeScript parser, so a JavaScript source beside a .ts source in the same
 // chunk parses exactly as authored, generic-looking comparison operators
-// included.
-func transpileSource(src source, body string) (code string, mappings string, err error) {
-	return transpileSourceWithMap(src, body, true)
-}
-
+// included. Without needMap the mappings are always empty.
 func transpileSourceWithMap(src source, body string, needMap bool) (code string, mappings string, err error) {
 	language, err := languageForSource(src)
 	if err != nil {

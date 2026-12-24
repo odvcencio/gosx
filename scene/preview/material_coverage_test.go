@@ -190,8 +190,6 @@ func TestPreviewAlphaCutoffReachesBothMeshKinds(t *testing.T) {
 	}
 }
 
-func greenRGBA() color.RGBA { return color.RGBA{R: 20, G: 220, B: 90, A: 255} }
-
 func hasGreenDominantPixel(img *image.RGBA) bool {
 	bounds := img.Bounds()
 	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {

@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -403,9 +402,13 @@ func readShippedJavaScript(t *testing.T, path string) []byte {
 	}
 	switch path {
 	case "toolchain/go/wasm_exec.js":
-		file = filepath.Join(runtime.GOROOT(), "lib/wasm/wasm_exec.js")
+		root, err := exec.Command("go", "env", "GOROOT").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		file = filepath.Join(strings.TrimSpace(string(root)), "lib/wasm/wasm_exec.js")
 		if _, err := os.Stat(file); os.IsNotExist(err) {
-			file = filepath.Join(runtime.GOROOT(), "misc/wasm/wasm_exec.js")
+			file = filepath.Join(strings.TrimSpace(string(root)), "misc/wasm/wasm_exec.js")
 		}
 	case "toolchain/tinygo/wasm_exec.js":
 		tool, err := exec.LookPath("tinygo")

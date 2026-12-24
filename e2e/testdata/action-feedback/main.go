@@ -17,7 +17,10 @@ import (
 func main() {
 	_, file, _, _ := runtime.Caller(0)
 	root := server.ResolveAppRoot(file)
-	sessions := session.MustNew("gosx-action-feedback-e2e-fixture-secret", session.Options{AllowInsecure: true})
+	sessions, err := session.New("gosx-action-feedback-e2e-fixture-secret", session.Options{AllowInsecure: true})
+	if err != nil {
+		log.Fatal(err)
+	}
 	actions := action.NewRegistry()
 	actions.Register("save", func(ctx *action.Context) error {
 		switch strings.TrimSpace(ctx.FormData["title"]) {

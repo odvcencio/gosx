@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -20,6 +21,17 @@ import (
 	"m31labs.dev/gosx/island/program"
 )
 
+// workletProcessor returns the audio processor that is built into the binary.
+func workletProcessor(t *testing.T) []byte {
+	t.Helper()
+	_, encoded, _ := strings.Cut(worklet.DataURL(), ";base64,")
+	source, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || len(source) == 0 {
+		t.Fatalf("the built-in audio processor: %d bytes, %v", len(source), err)
+	}
+	return source
+}
+
 // Existing rendering tests need a runtime root, but do not need a compiler.
 // The CLI integration test separately proves compilation, staging and serving.
 func newRuntimeTestApp(t *testing.T) *App {
@@ -35,7 +47,7 @@ func newRuntimeTestApp(t *testing.T) *App {
 		Source: []byte(runtimehost.NavigationRuntime), Gzip: runtimehost.NavigationRuntimeGzip, Brotli: runtimehost.NavigationRuntimeBrotli,
 	}, runtimehost.RuntimeAsset{Name: "devtools-inspector", Source: devtoolsInspectorJS},
 		runtimehost.RuntimeAsset{Name: "youtube-audio", Source: youtubeAudioBridgeJS},
-		runtimehost.RuntimeAsset{Name: "wasm-processor", Source: worklet.Source()})
+		runtimehost.RuntimeAsset{Name: "wasm-processor", Source: workletProcessor(t)})
 	manifest := buildmanifest.Manifest{Runtime: buildmanifest.RuntimeAssets{Scripts: map[string]buildmanifest.HashedAsset{}}}
 	for _, asset := range assets {
 		file := asset.Name + "." + buildmanifest.ContentHash(asset.Source) + ".js"

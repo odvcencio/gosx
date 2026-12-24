@@ -19,7 +19,7 @@ import (
 // delivery and the error.
 func issueMagicLink(t *testing.T, magic *MagicLinks, req *http.Request) (MagicLinkDelivery, error) {
 	t.Helper()
-	sessions := session.MustNew("magic-link-origin-secret", session.Options{})
+	sessions := newSessions(t, "magic-link-origin-secret")
 	var (
 		delivery MagicLinkDelivery
 		issueErr error
@@ -36,7 +36,7 @@ func issueMagicLink(t *testing.T, magic *MagicLinks, req *http.Request) (MagicLi
 // cannot move the sign-in token to another host. Before the fix the link
 // pointed at the attacker host.
 func TestMagicLinkIgnoresForwardedHostByDefault(t *testing.T) {
-	authn := New(session.MustNew("magic-link-origin-secret", session.Options{}), Options{})
+	authn := New(newSessions(t, "magic-link-origin-secret"), Options{})
 	magic := authn.MagicLinks(MagicLinkOptions{BaseURL: "https://app.example"})
 
 	req := httptest.NewRequest(http.MethodPost, "/auth/magic-link/request", nil)
@@ -59,7 +59,7 @@ func TestMagicLinkIgnoresForwardedHostByDefault(t *testing.T) {
 // TestMagicLinkRequiresBaseURL proves a token-bearing flow fails closed when
 // the application configures no origin.
 func TestMagicLinkRequiresBaseURL(t *testing.T) {
-	authn := New(session.MustNew("magic-link-origin-secret", session.Options{}), Options{})
+	authn := New(newSessions(t, "magic-link-origin-secret"), Options{})
 	magic := authn.MagicLinks(MagicLinkOptions{})
 
 	req := httptest.NewRequest(http.MethodPost, "/auth/magic-link/request", nil)
@@ -79,7 +79,7 @@ func TestMagicLinkRequiresBaseURL(t *testing.T) {
 // TestMagicLinkAllowedHostsRejectForgedHost proves the host allowlist accepts a
 // listed host and rejects every other host.
 func TestMagicLinkAllowedHostsRejectForgedHost(t *testing.T) {
-	authn := New(session.MustNew("magic-link-origin-secret", session.Options{}), Options{})
+	authn := New(newSessions(t, "magic-link-origin-secret"), Options{})
 	magic := authn.MagicLinks(MagicLinkOptions{
 		AllowedHosts: []string{"app.example"},
 	})
@@ -104,7 +104,7 @@ func TestMagicLinkAllowedHostsRejectForgedHost(t *testing.T) {
 // TestMagicLinkForwardedTrustNeedsBothProxyAndAllowlist proves the forwarded
 // headers count only for a request from a listed proxy.
 func TestMagicLinkForwardedTrustNeedsBothProxyAndAllowlist(t *testing.T) {
-	authn := New(session.MustNew("magic-link-origin-secret", session.Options{}), Options{})
+	authn := New(newSessions(t, "magic-link-origin-secret"), Options{})
 	magic := authn.MagicLinks(MagicLinkOptions{
 		AllowedHosts: []string{"app.example"},
 		ForwardedTrust: ForwardedTrust{
@@ -143,7 +143,7 @@ func TestMagicLinkForwardedTrustNeedsBothProxyAndAllowlist(t *testing.T) {
 // TestMagicLinkForwardedTrustRequiresProxyList proves the configuration fails
 // closed when it enables forwarded headers without naming a proxy.
 func TestMagicLinkForwardedTrustRequiresProxyList(t *testing.T) {
-	authn := New(session.MustNew("magic-link-origin-secret", session.Options{}), Options{})
+	authn := New(newSessions(t, "magic-link-origin-secret"), Options{})
 	magic := authn.MagicLinks(MagicLinkOptions{
 		AllowedHosts:   []string{"app.example"},
 		ForwardedTrust: ForwardedTrust{Enabled: true},
@@ -159,7 +159,7 @@ func TestMagicLinkForwardedTrustRequiresProxyList(t *testing.T) {
 // TestMagicLinkRequestHandlerReportsConfigurationFault proves the HTTP handler
 // reports a server fault, not a client fault, for a missing origin.
 func TestMagicLinkRequestHandlerReportsConfigurationFault(t *testing.T) {
-	sessions := session.MustNew("magic-link-origin-secret", session.Options{})
+	sessions := newSessions(t, "magic-link-origin-secret")
 	authn := New(sessions, Options{})
 	magic := authn.MagicLinks(MagicLinkOptions{
 		Resolver: MagicLinkResolverFunc(func(_ context.Context, email string) (User, error) {
@@ -181,7 +181,7 @@ func TestMagicLinkRequestHandlerReportsConfigurationFault(t *testing.T) {
 // WebAuthnOptions.Origin is empty. Before the fix the check fell back to the
 // request headers, so a forged X-Forwarded-Host satisfied it.
 func TestWebAuthnRequiresConfiguredOrigin(t *testing.T) {
-	sessions := session.MustNew("webauthn-origin-secret", session.Options{})
+	sessions := newSessions(t, "webauthn-origin-secret")
 	authn := New(sessions, Options{})
 	webauthn := authn.WebAuthn(WebAuthnOptions{RPName: "GoSX"})
 
@@ -222,7 +222,7 @@ func TestWebAuthnForgedForwardedHostFailsOriginCheck(t *testing.T) {
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			sessions := session.MustNew("webauthn-forged-secret", session.Options{})
+			sessions := newSessions(t, "webauthn-forged-secret")
 			authn := New(sessions, Options{})
 			store := NewMemoryWebAuthnStore()
 			webauthn := authn.WebAuthn(WebAuthnOptions{

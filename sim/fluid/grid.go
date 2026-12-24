@@ -301,11 +301,8 @@ func (f faceGrid) sample(axis int, p [3]float32) float32 {
 	return sample(f.now, f.size, p)
 }
 
-func (g *Grid) trace(p [3]float32, dt float32) [3]float32 {
-	return g.traceScaled(p, float64(dt)/float64(g.cellWidth))
-}
-
-// traceScaled is trace with the invariant dt/cellWidth already hoisted by Step.
+// traceScaled returns where the fluid at grid position p was one step earlier.
+// Step computes scale, its time step divided by the cell width, once per step.
 func (g *Grid) traceScaled(p [3]float32, scale float64) [3]float32 {
 	if g.size[2] == 1 {
 		return g.tracePlanar(p, scale)

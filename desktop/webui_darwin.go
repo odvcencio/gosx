@@ -9,8 +9,6 @@ package desktop
 //go:cgo_import_dynamic gosx_Block_release _Block_release "/usr/lib/libSystem.B.dylib"
 var fnBlockCopy, fnBlockRelease, fnBlockInvoke uintptr
 
-func webBlockInvoke()
-
 func invokeNativeBlock(block, result uintptr) {
 	if block != 0 {
 		syscall_syscall(fnBlockInvoke, block, result, 0)

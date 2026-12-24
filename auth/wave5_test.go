@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"testing"
 	"time"
-
-	"m31labs.dev/gosx/session"
 )
 
 func TestMagicLinksSendFailureDeletesOrphanTokenAndStoreCapsMemory(t *testing.T) {
@@ -29,7 +27,7 @@ func TestMagicLinksSendFailureDeletesOrphanTokenAndStoreCapsMemory(t *testing.T)
 		t.Fatalf("store grew to %d > cap %d", len(store.tokens), defaultMagicLinkStoreCapacity)
 	}
 
-	sessions := session.MustNew("auth-wave5-test-secret", session.Options{})
+	sessions := newSessions(t, "auth-wave5-test-secret")
 	authn := New(sessions, Options{LoginPath: "/login"})
 	links := NewMagicLinks(authn, MagicLinkOptions{
 		BaseURL: "https://app.example.com",
@@ -51,7 +49,7 @@ func TestMagicLinksSendFailureDeletesOrphanTokenAndStoreCapsMemory(t *testing.T)
 }
 
 func TestOAuthDefaultClientHasTimeout(t *testing.T) {
-	sessions := session.MustNew("auth-wave5-oauth-secret", session.Options{})
+	sessions := newSessions(t, "auth-wave5-oauth-secret")
 	authn := New(sessions, Options{LoginPath: "/login"})
 	oauth := NewOAuth(authn, OAuthOptions{})
 	if oauth.httpClient == nil || oauth.httpClient == http.DefaultClient || oauth.httpClient.Timeout <= 0 {

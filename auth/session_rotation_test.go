@@ -11,7 +11,7 @@ import (
 )
 
 func TestSignInRenewsSessionAndSignOutDestroysIt(t *testing.T) {
-	sessions := session.MustNew("auth-rotation-test-secret", session.Options{})
+	sessions := newSessions(t, "auth-rotation-test-secret")
 	authn := New(sessions, Options{})
 	var before, after string
 	w := httptest.NewRecorder()
@@ -62,7 +62,7 @@ func TestSignInRenewsSessionAndSignOutDestroysIt(t *testing.T) {
 }
 
 func TestJSONSignInReturnsRotatedTokenForNextMutation(t *testing.T) {
-	sessions := session.MustNew("json-signin-rotation-secret", session.Options{})
+	sessions := newSessions(t, "json-signin-rotation-secret")
 	authn := New(sessions, Options{})
 	w := httptest.NewRecorder()
 	var previous string
@@ -110,7 +110,7 @@ func TestJSONSignInReturnsRotatedTokenForNextMutation(t *testing.T) {
 }
 
 func TestSignOutPersistsNewNoticeAndNativeActionResult(t *testing.T) {
-	sessions := session.MustNew("signout-feedback-secret", session.Options{})
+	sessions := newSessions(t, "signout-feedback-secret")
 	authn := New(sessions, Options{})
 	w := httptest.NewRecorder()
 	var token string

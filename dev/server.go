@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -486,6 +487,22 @@ func serveFileUnderRoot(w http.ResponseWriter, r *http.Request, root, target str
 	return true
 }
 
+// keepForwardingHeaders puts back the forwarding headers of the request, which
+// ReverseProxy drops, and adds the sender to X-Forwarded-For. A header that the
+// request names in Connection is meant for this proxy only and stays out.
+func keepForwardingHeaders(pr *httputil.ProxyRequest) {
+	ours := strings.Split(strings.Join(pr.In.Header["Connection"], ","), ",")
+	for _, name := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"} {
+		values := pr.In.Header[name]
+		if len(values) > 0 && !slices.ContainsFunc(ours, func(o string) bool { return strings.EqualFold(strings.TrimSpace(o), name) }) {
+			pr.Out.Header[name] = values
+		}
+	}
+	if ip, _, err := net.SplitHostPort(pr.In.RemoteAddr); err == nil {
+		pr.Out.Header.Set("X-Forwarded-For", strings.Join(append(slices.Clone(pr.Out.Header["X-Forwarded-For"]), ip), ", "))
+	}
+}
+
 func (s *Server) serveProxy(w http.ResponseWriter, r *http.Request) {
 	s.refreshStaleApp(r)
 	targetURL, err := s.proxyURL()
@@ -496,14 +513,17 @@ func (s *Server) serveProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	proxy := httputil.NewSingleHostReverseProxy(targetURL)
-	director := proxy.Director
-	proxy.Director = func(req *http.Request) {
-		director(req)
+	proxy := &httputil.ReverseProxy{Rewrite: func(pr *httputil.ProxyRequest) {
+		// The app sees the request as the browser sent it. ReverseProxy has
+		// dropped what it can't parse of the query.
+		pr.Out.URL.RawQuery = pr.In.URL.RawQuery
+		pr.SetURL(targetURL)
+		keepForwardingHeaders(pr)
 		// Preserve the browser-facing Host so the app can compare it with
-		// Origin. The transport connects to targetURL through req.URL.Host.
-		req.Header.Del("Accept-Encoding")
-	}
+		// Origin. The transport connects to targetURL through Out.URL.Host.
+		pr.Out.Host = pr.In.Host
+		pr.Out.Header.Del("Accept-Encoding")
+	}}
 	proxy.ModifyResponse = func(resp *http.Response) error {
 		if !shouldInjectReloadScript(r, resp) {
 			return nil

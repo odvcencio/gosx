@@ -236,7 +236,7 @@ func TestIslandAOTNamedSlotGraphGuards(t *testing.T) {
 				want = fmt.Sprintf("invalid source node graph at %d", p.Nodes[call].Slots["A"])
 			}
 			if err == nil || !strings.Contains(err.Error(), want) {
-				t.Fatal(fmt.Sprintf("slot %s guard: %v; want %s", mode, err, want))
+				t.Fatalf("slot %s guard: %v; want %s", mode, err, want)
 			}
 		})
 	}

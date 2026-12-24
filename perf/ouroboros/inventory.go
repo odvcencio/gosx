@@ -1914,7 +1914,7 @@ func extractArchiveMember(root string, header *tar.Header, r io.Reader) error {
 		return nil
 	case tar.TypeDir:
 		return os.MkdirAll(target, 0o755)
-	case tar.TypeReg, tar.TypeRegA:
+	case tar.TypeReg:
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}

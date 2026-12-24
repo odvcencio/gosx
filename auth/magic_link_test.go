@@ -16,7 +16,7 @@ import (
 )
 
 func TestMagicLinkCallbackSignsIn(t *testing.T) {
-	sessions := session.MustNew("magic-link-test-secret", session.Options{})
+	sessions := newSessions(t, "magic-link-test-secret")
 	authn := New(sessions, Options{LoginPath: "/login"})
 
 	var delivered MagicLinkDelivery
@@ -83,7 +83,7 @@ func TestMagicLinkCallbackSignsIn(t *testing.T) {
 }
 
 func TestMagicLinkSanitizesRedirectTarget(t *testing.T) {
-	sessions := session.MustNew("magic-link-sanitize-secret", session.Options{})
+	sessions := newSessions(t, "magic-link-sanitize-secret")
 	authn := New(sessions, Options{})
 	magic := authn.MagicLinks(MagicLinkOptions{
 		BaseURL:     "https://app.example",
@@ -120,7 +120,7 @@ func TestMagicLinkSanitizesRedirectTarget(t *testing.T) {
 
 func TestMagicLinkRejectsExpiredToken(t *testing.T) {
 	now := time.Date(2026, 3, 26, 14, 0, 0, 0, time.UTC)
-	sessions := session.MustNew("magic-link-expired-secret", session.Options{})
+	sessions := newSessions(t, "magic-link-expired-secret")
 	authn := New(sessions, Options{})
 	magic := authn.MagicLinks(MagicLinkOptions{
 		BaseURL: "https://app.example",
@@ -156,7 +156,7 @@ func TestMagicLinkRejectsExpiredToken(t *testing.T) {
 }
 
 func TestMagicLinkRequestHandlerRejectsInvalidJSON(t *testing.T) {
-	sessions := session.MustNew("magic-link-json-secret", session.Options{})
+	sessions := newSessions(t, "magic-link-json-secret")
 	authn := New(sessions, Options{})
 	magic := authn.MagicLinks(MagicLinkOptions{})
 
@@ -180,7 +180,7 @@ func TestMagicLinkRequestHandlerRejectsInvalidJSON(t *testing.T) {
 func TestMagicLinkRequestWithoutSenderFailsClosed(t *testing.T) {
 	for _, contentType := range []string{"application/json", "application/x-www-form-urlencoded"} {
 		t.Run(contentType, func(t *testing.T) {
-			sessions := session.MustNew("magic-link-no-sender-secret", session.Options{})
+			sessions := newSessions(t, "magic-link-no-sender-secret")
 			authn := New(sessions, Options{})
 			store := NewMemoryMagicLinkStore()
 			magic := authn.MagicLinks(MagicLinkOptions{BaseURL: "https://app.example", Store: store})
@@ -218,7 +218,7 @@ func TestMagicLinkRequestNeverExposesDelivery(t *testing.T) {
 	for _, contentType := range []string{"application/json", "application/x-www-form-urlencoded"} {
 		for _, fail := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/fail=%v", contentType, fail), func(t *testing.T) {
-				sessions := session.MustNew("magic-link-delivery-secret", session.Options{})
+				sessions := newSessions(t, "magic-link-delivery-secret")
 				authn := New(sessions, Options{})
 				var delivered MagicLinkDelivery
 				magic := authn.MagicLinks(MagicLinkOptions{
@@ -272,7 +272,7 @@ func TestMagicLinkNilSenderFuncFailsBeforeIssuingToken(t *testing.T) {
 }
 
 func TestMagicLinkRequestRejectsOversizedJSONBody(t *testing.T) {
-	sessions := session.MustNew("magic-link-body-limit-secret", session.Options{})
+	sessions := newSessions(t, "magic-link-body-limit-secret")
 	authn := New(sessions, Options{})
 	sent := false
 	magic := authn.MagicLinks(MagicLinkOptions{

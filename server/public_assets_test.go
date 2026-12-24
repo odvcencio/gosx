@@ -28,7 +28,7 @@ func TestPublicAssetURLAndImmutableServing(t *testing.T) {
 	app := New()
 	app.SetRuntimeRoot(root)
 	app.SetPublicDir(public)
-	manager := session.MustNew("public-stylesheet-test-secret", session.Options{})
+	manager := newSessions(t, "public-stylesheet-test-secret")
 	app.Use(manager.Middleware)
 	app.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

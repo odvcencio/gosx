@@ -157,12 +157,12 @@ func TestSignalStaysWithinOneSizeClass(t *testing.T) {
 	// islandValue mirrors the layout of client/vm.Value: 32 bytes, one
 	// pointer, and an empty func array that makes it incomparable.
 	type islandValue struct {
-		noCompare [0]func()
-		ptr       unsafe.Pointer
-		n         int
-		num       float64
-		typ       uint16
-		tag       uint8
+		_ [0]func()
+		_ unsafe.Pointer // ptr
+		_ int            // n
+		_ float64        // num
+		_ uint16         // Type
+		_ uint8          // tag
 	}
 	if got := unsafe.Sizeof(islandValue{}); got != 32 {
 		t.Fatalf("the fixture is %d bytes, not 32; it no longer mirrors the island Value", got)

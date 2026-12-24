@@ -108,7 +108,6 @@ var (
 	elioKernelRe   = regexp.MustCompile(`\bkernel\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*\{`)
 
 	scene3DDirectiveRe = regexp.MustCompile(`@scene3d\s*\(([^)]*)\)`)
-	scene3DCommentRe   = regexp.MustCompile(`//\s*@scene3d\b(.*)$`)
 	elioRefLiteralRe   = regexp.MustCompile(`"gosx:elio:([^"]*)"`)
 	materialKVRe       = regexp.MustCompile(`(?:material|Material)\s*[:=]\s*"([A-Za-z_][A-Za-z0-9_]*)"`)
 )

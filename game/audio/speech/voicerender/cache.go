@@ -17,14 +17,6 @@ type cache struct{ dir string }
 
 func (c cache) path(key string) string { return filepath.Join(c.dir, key+".wav") }
 
-func (c cache) has(key string) bool {
-	if c.dir == "" {
-		return false
-	}
-	_, err := os.Stat(c.path(key))
-	return err == nil
-}
-
 func (c cache) get(key string) (loudness.Audio, bool) {
 	if c.dir == "" {
 		return loudness.Audio{}, false

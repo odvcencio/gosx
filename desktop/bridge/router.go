@@ -181,11 +181,10 @@ func (c *Context) isResolved() bool {
 type Router struct {
 	limit Limit
 
-	mu       sync.RWMutex
-	methods  map[string]MethodFunc
-	limiter  *limiter
-	sender   Sender
-	handlers uint64
+	mu      sync.RWMutex
+	methods map[string]MethodFunc
+	limiter *limiter
+	sender  Sender
 }
 
 // NewRouter builds a Router bound to a Sender. The Limit controls the

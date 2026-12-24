@@ -598,10 +598,7 @@ func localGoSourceSnapshot(dir string) (map[string]string, bool) {
 	addLocalPaths := func(file, base string, workspace bool) bool {
 		data, err := os.ReadFile(file)
 		if err != nil {
-			if os.IsNotExist(err) {
-				return true
-			}
-			return false
+			return os.IsNotExist(err)
 		}
 		inUse, inReplace := false, false
 		for _, line := range strings.Split(string(data), "\n") {

@@ -92,14 +92,12 @@ type stressEngine struct {
 	runCtx  context.Context
 	cancel  context.CancelFunc
 
-	anim    animator
-	ids     []string
-	poses   []scene.MeshInstanceIR
-	frame   scene.PoseFrame
-	rec     recorder
-	gc      gcReader
-	started float64
-	posted  float64
+	anim  animator
+	ids   []string
+	poses []scene.MeshInstanceIR
+	frame scene.PoseFrame
+	rec   recorder
+	gc    gcReader
 }
 
 func (e *stressEngine) stop() {
