@@ -693,6 +693,17 @@ test("renderPathTracerFrame uses BVH epochs for instance attenuation vs topology
   ptApi.disposePathTracerResources(owner);
 });
 
+test("no path tracer pass declares more storage buffers than the default WebGPU limit", () => {
+  const ptApi = loadDynamicContext().__gosx_scene3d_pathtracer_wgpu_api;
+  const passes = Object.entries(ptApi).filter((entry): entry is [string, string] =>
+    typeof entry[1] === "string" && entry[1].includes("@compute"));
+  assert.ok(passes.length >= 12, `found only ${passes.length} passes`);
+  for (const [name, code] of passes) {
+    const declared = code.match(/var<storage\b/g)?.length ?? 0;
+    assert.ok(declared <= 8, `${name} declares ${declared} storage buffers`);
+  }
+});
+
 test("WGSL shaders wire dynamicMeta attenuation, full reset, and per-instance GI masking", () => {
   const ptApi = loadDynamicContext().__gosx_scene3d_pathtracer_wgpu_api;
   assert.match(ptApi.WGSL_PT_TYPES, /dynamicMeta:\s*vec4f/);

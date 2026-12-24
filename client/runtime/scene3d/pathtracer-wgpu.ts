@@ -730,7 +730,10 @@ interface PathTracerController {
   ].join("\n");
 
   const WGSL_PT_RESTIR_DI_TEMPORAL = [
-    buildBVHPrefixWGSL("stackless"),
+    // This pass traces no ray, so it declares only the BVH's materials. All five
+    // BVH buffers would take it past the default limit of 8 storage buffers.
+    (window as any).__gosx_scene3d_bvh_wgpu_api?.WGSL_BVH_STRUCTS || "",
+    "@group(0) @binding(5) var<storage, read> bvhMaterials: array<BVHMaterial>;",
     WGSL_PT_TYPES,
     WGSL_PT_BSDF,
     "@group(1) @binding(0) var<uniform> ptParams: PTParams;",
