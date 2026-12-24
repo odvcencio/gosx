@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 
 	"m31labs.dev/gosx/assetpipe/hdrimage"
 	"m31labs.dev/gosx/engine"
@@ -25,6 +26,23 @@ const (
 	// rectLTCEntrySize is the size of a RectLTCFit in litWGSL.
 	rectLTCEntrySize = 32
 )
+
+// The shapes of an area light, in params.w of its record.
+const (
+	areaShapeOneSided = 0
+	areaShapeTwoSided = 1
+	areaShapeTube     = 2
+)
+
+func lightAreaShape(l engine.RenderLight) float32 {
+	if strings.EqualFold(strings.TrimSpace(l.Kind), "tube-area") {
+		return areaShapeTube
+	}
+	if l.TwoSided {
+		return areaShapeTwoSided
+	}
+	return areaShapeOneSided
+}
 
 // ensureRectTable gives litWGSL its table once a scene has a rectangular light.
 // Other scenes bind one empty entry, which the shader never reads.
@@ -66,7 +84,9 @@ func rectTableBytes() []byte {
 
 // rectLightEdges returns half of each edge of a rectangular light. Their cross
 // product points against the direction in which the light shines. It mirrors
-// sceneWebGPURectAreaBasis in the WebGPU renderer of the browser.
+// sceneWebGPURectAreaBasis in the WebGPU renderer of the browser, and for a light
+// with a Tangent gosxAreaLights in webgl-area-lights.ts. halfHeight of a tube is
+// its radius along X, because the strip that faces a point depends on the point.
 func rectLightEdges(l engine.RenderLight) (halfWidth, halfHeight [3]float32) {
 	unit := func(v, fallback [3]float64) [3]float64 {
 		length := math.Hypot(math.Hypot(v[0], v[1]), v[2])
@@ -84,8 +104,25 @@ func rectLightEdges(l engine.RenderLight) (halfWidth, halfHeight [3]float32) {
 		across = [3]float64{1, 0, 0}
 	}
 	right := unit(cross(across, n), [3]float64{1, 0, 0})
+	tube := lightAreaShape(l) == areaShapeTube
+	if l.Tangent != [3]float64{} {
+		along := l.Tangent
+		if !tube {
+			away := along[0]*n[0] + along[1]*n[1] + along[2]*n[2]
+			for i := range along {
+				along[i] -= n[i] * away
+			}
+		}
+		// A tangent along the direction names no axis.
+		if along[0]*along[0]+along[1]*along[1]+along[2]*along[2] >= 1e-6 {
+			right = unit(along, right)
+		}
+	}
 	up := cross(right, n)
 	width, height := math.Max(cmp.Or(l.Width, 1), 0)/2, math.Max(cmp.Or(l.Height, 1), 0)/2
+	if tube {
+		up, height = [3]float64{1, 0, 0}, 2*height
+	}
 	for i := range right {
 		halfWidth[i], halfHeight[i] = float32(right[i]*width), float32(up[i]*height)
 	}

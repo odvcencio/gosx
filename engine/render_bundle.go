@@ -121,9 +121,15 @@ type RenderLight struct {
 	// ShadowSoftness widens the edge of the shadow with the distance from the
 	// caster. Zero gives a hard edge.
 	ShadowSoftness float64 `json:"shadowSoftness,omitempty"`
-	// Width and Height are the edges of a "rect-area" light. Zero means 1.
+	// Width and Height are the edges of a "rect-area" light. Zero means 1. A
+	// "tube-area" light has the length Width and the radius Height.
 	Width  float64 `json:"width,omitempty"`
 	Height float64 `json:"height,omitempty"`
+	// Tangent is the width axis of a "rect-area" light or the axis of a
+	// "tube-area" light. Without one the renderer picks it from the direction.
+	Tangent [3]float64 `json:"tangent,omitzero"`
+	// TwoSided lights both sides of a "rect-area" light.
+	TwoSided bool `json:"twoSided,omitempty"`
 	// Coefficients are the spherical harmonics of a light probe, as nine linear
 	// RGB values in the order of scene.LightProbe.Coefficients. They take the
 	// place of its flat light.

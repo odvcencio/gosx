@@ -56,7 +56,7 @@ func localShadowMapCount(lights []engine.RenderLight, index, primary int) int {
 		return 0
 	}
 	switch lightKindCode(lights[index].Kind) {
-	case lightKindDirectional, lightKindSpot:
+	case lightKindDirectional, lightKindSpot, lightKindRectArea:
 		return 1
 	case lightKindPoint:
 		return len(cubeFaces)
@@ -116,6 +116,10 @@ func (r *Renderer) resolveLocalShadows(b engine.RenderBundle, primary int) error
 	return r.uploadLocalShadows(records, max(size, 128))
 }
 
+// areaShadowAngle is half the angle that the shadow of an area light covers,
+// seen from the center of the light, as in the browser.
+const areaShadowAngle = 1.35
+
 // localShadowMatrices returns the views of the maps of a light, with clip depth
 // from -w to w. A spot light whose cone does not fit in one view has none.
 func localShadowMatrices(light *engine.RenderLight, lo, hi [3]float32) []mat4 {
@@ -151,6 +155,9 @@ func localShadowMatrices(light *engine.RenderLight, lo, hi [3]float32) []mat4 {
 	angle := float32(light.Angle)
 	if angle <= 0 {
 		angle = math.Pi / 6
+	}
+	if lightKindCode(light.Kind) == lightKindRectArea {
+		angle = areaShadowAngle
 	}
 	if angle >= math.Pi/2 {
 		return nil

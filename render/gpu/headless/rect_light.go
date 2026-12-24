@@ -68,8 +68,24 @@ func (p *litProgram) rectAreaRadiance(light *sceneLight, world, normal, view, al
 	for i := range center {
 		center[i] -= float64(world[i])
 	}
+	if light.coneAngle == 2 {
+		across := cross64(halfWidth, center)
+		length := math.Sqrt(dot64(across, across))
+		if length <= float64(1e-5*math.Sqrt(dot64(halfWidth, halfWidth))) {
+			return out
+		}
+		radius := halfHeight[0]
+		for i := range across {
+			halfHeight[i] = float64(across[i] / length * radius)
+		}
+	}
 	if dot64(cross64(halfWidth, halfHeight), center) < 0 {
-		return out
+		if light.coneAngle == 0 {
+			return out
+		}
+		for i := range halfHeight {
+			halfHeight[i] = -halfHeight[i]
+		}
 	}
 	facing := dot64(N, V)
 	tangent := [3]float64{V[0] - float64(N[0]*facing), V[1] - float64(N[1]*facing), V[2] - float64(N[2]*facing)}
@@ -101,6 +117,9 @@ func (p *litProgram) rectAreaRadiance(light *sceneLight, world, normal, view, al
 
 	distance := math.Sqrt(dot64(center, center))
 	fade := det.Pow(math.Max(distance, 1), 2-float64(light.decay))
+	if light.firstMap > 0 {
+		fade = float64(fade * float64(p.lighting.sampleLocalShadow(light, world)))
+	}
 	if limit := float64(light.rangeLimit); limit > 0 {
 		ratio := math.Max(0, math.Min(1, 1-det.Pow(distance/limit, 4)))
 		fade = float64(fade * ratio * ratio)

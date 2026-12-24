@@ -2611,7 +2611,7 @@ func lightKindCode(kind string) float32 {
 		return lightKindSpot
 	case "hemisphere":
 		return lightKindHemisphere
-	case "rect-area", "rectarea", "area":
+	case "rect-area", "rectarea", "area", "tube-area":
 		return lightKindRectArea
 	default:
 		return lightKindPoint
@@ -2674,13 +2674,19 @@ func resolveSceneLights(b engine.RenderBundle, out []packedLight) ([]packedLight
 		bias := float32(l.ShadowBias)
 		if bias == 0 {
 			bias = 0.005
-			if rec[3] == lightKindSpot {
+			switch rec[3] {
+			case lightKindSpot:
 				bias = 0.00002
+			case lightKindRectArea:
+				bias = 0.0001
 			}
 		}
 		angle := float32(l.Angle)
 		if angle <= 0 && strings.EqualFold(l.Kind, "spot") {
 			angle = math.Pi / 6 // the cone the browser gives a spot light without one
+		}
+		if rec[3] == lightKindRectArea {
+			angle = lightAreaShape(l)
 		}
 		rec[12], rec[13], rec[14], rec[15] = decay, bias, 0, angle
 

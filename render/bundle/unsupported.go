@@ -42,7 +42,7 @@ func appendUnsupportedDiagnostics(out []engine.RenderDiagnostic, b engine.Render
 	for i := range b.Lights {
 		if b.Lights[i].CastShadow && i != primary && !localShadowFits(b.Lights, i, primary) {
 			out = append(out, nativeUnsupported("scene.native.unsupported_light-shadow", b.Lights[i].ID,
-				"this light casts no shadow: the native renderer draws the shadows of directional, spot and point lights, up to 64 maps, and a point light takes six"))
+				"this light casts no shadow: the native renderer draws the shadows of directional, spot, point and area lights, up to 64 maps, and a point light takes six"))
 		}
 	}
 	for i := range b.Points {

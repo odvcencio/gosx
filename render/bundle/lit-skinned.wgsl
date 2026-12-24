@@ -42,10 +42,10 @@ struct Light {
   position       : vec4<f32>, // xyz = world position, w = kind code
   direction      : vec4<f32>, // xyz = direction the light shines, w = intensity
   color          : vec4<f32>, // rgb = colour, or the sky colour, a = range
-  params         : vec4<f32>, // x = decay, y = shadow bias, z = 1 + the first map of localShadows or 0, w = cone angle
+  params         : vec4<f32>, // x = decay, y = shadow bias, z = 1 + the first map of localShadows or 0, w = cone angle, or the shape of an area light
   groundPenumbra : vec4<f32>, // rgb = hemisphere ground colour, a = spot penumbra
   areaHalfWidth  : vec4<f32>, // xyz = half of one edge of a rect-area light
-  areaHalfHeight : vec4<f32>, // xyz = half of the other edge
+  areaHalfHeight : vec4<f32>, // xyz = half of the other edge, or x = the radius of a tube
 };
 
 struct Scene {
@@ -498,9 +498,20 @@ fn rectAreaLightRadiance(light : Light, P : vec3<f32>, N : vec3<f32>, V : vec3<f
     roughness : f32, metalness : f32, F0 : vec3<f32>, F90 : f32, NdotV : f32) -> vec3<f32> {
   let center = light.position.xyz - P;
   let halfWidth = light.areaHalfWidth.xyz;
-  let halfHeight = light.areaHalfHeight.xyz;
-  // Behind the light there is none.
-  if (dot(cross(halfWidth, halfHeight), center) < 0.0) { return vec3<f32>(0.0); }
+  var halfHeight = light.areaHalfHeight.xyz;
+  // Shapes: 0 shines from one side, 1 from both, 2 is a tube, which lights a
+  // point as the strip that faces it.
+  let shape = light.params.w;
+  if (shape == 2.0) {
+    let across = cross(halfWidth, center);
+    if (dot(across, across) <= 1e-10 * dot(halfWidth, halfWidth)) { return vec3<f32>(0.0); }
+    halfHeight = normalize(across) * light.areaHalfHeight.x;
+  }
+  if (dot(cross(halfWidth, halfHeight), center) < 0.0) {
+    // Behind a light with one side there is none.
+    if (shape == 0.0) { return vec3<f32>(0.0); }
+    halfHeight = -halfHeight;
+  }
   var tangent = V - N * dot(N, V);
   if (dot(tangent, tangent) < 1e-8) {
     var other = vec3<f32>(0.0, 0.0, 1.0);
@@ -516,7 +527,9 @@ fn rectAreaLightRadiance(light : Light, P : vec3<f32>, N : vec3<f32>, V : vec3<f
   let lobe = mat3x3<f32>(vec3<f32>(k.x, 0.0, k.w), vec3<f32>(0.0, k.z, 0.0), vec3<f32>(k.y, 0.0, 1.0)) * basis;
   let highlight = (F0 * fit.amplitude.x + (vec3<f32>(F90) - F0) * fit.amplitude.y)
     * rectFormFactor(lobe * center, lobe * halfWidth, lobe * halfHeight);
-  return light.color.rgb * light.direction.w * rectAreaFade(length(center), light.color.a, light.params.x)
+  var shadow = 1.0;
+  if (light.params.z > 0.0) { shadow = sampleLocalShadow(light, P); }
+  return light.color.rgb * light.direction.w * shadow * rectAreaFade(length(center), light.color.a, light.params.x)
     * (albedo * (1.0 - metalness) * formFactor + highlight);
 }
 

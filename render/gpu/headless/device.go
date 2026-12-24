@@ -2704,12 +2704,12 @@ type sceneLight struct {
 	color       [3]float32 // colour, or the sky colour of a hemisphere light
 	rangeLimit  float32    // zero means no windowed falloff
 	decay       float32
-	firstMap    int // 1 + the first map of localShadows, or 0
-	coneAngle   float32
+	firstMap    int        // 1 + the first map of localShadows, or 0
+	coneAngle   float32    // or the shape of an area light
 	groundColor [3]float32 // hemisphere ground colour
 	penumbra    float32    // spot penumbra, zero to one
 	halfWidth   [3]float32 // half of one edge of a rect-area light
-	halfHeight  [3]float32 // half of the other edge
+	halfHeight  [3]float32 // half of the other edge, or the radius of a tube along X
 }
 
 // lightKind codes. These are the codes lightKindCode in render/bundle writes and

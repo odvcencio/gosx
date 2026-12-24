@@ -64,6 +64,7 @@ func TestLocalShadowsFallBehindTheirCasters(t *testing.T) {
 			{"spot", 2, func(l *engine.RenderLight) { l.ShadowSoftness = 0.3 }},
 			{"point", 2, func(l *engine.RenderLight) { l.Range = 30; l.ShadowSize = 1024 }},
 			{"directional", 1, nil},
+			{"rect-area", 2, func(l *engine.RenderLight) { l.Width, l.Height, l.Intensity = 0.2, 0.2, 400 }},
 		} {
 			brightness := func(casts bool, aside float64) uint8 {
 				eye := at(2.7, aside)

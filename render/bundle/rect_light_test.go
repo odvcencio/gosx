@@ -38,6 +38,9 @@ func TestRectLightEdges(t *testing.T) {
 		{engine.RenderLight{}, [3]float32{0.5, 0, 0}, [3]float32{0, 0, -0.5}},
 		{engine.RenderLight{DirectionZ: -3, Width: 4, Height: 2}, [3]float32{0, 2, 0}, [3]float32{-1, 0, 0}},
 		{engine.RenderLight{DirectionX: 1, Width: 4, Height: -2}, [3]float32{0, 2, 0}, [3]float32{}},
+		{engine.RenderLight{DirectionZ: -1, Tangent: [3]float64{2, 0, 5}, Width: 4, Height: 2}, [3]float32{2, 0, 0}, [3]float32{0, 1, 0}},
+		{engine.RenderLight{DirectionZ: -1, Tangent: [3]float64{0, 0, 5}, Width: 4, Height: 2}, [3]float32{0, 2, 0}, [3]float32{-1, 0, 0}},
+		{engine.RenderLight{Kind: "tube-area", DirectionZ: -1, Tangent: [3]float64{0, 0, 5}, Width: 4, Height: 0.3}, [3]float32{0, 0, 2}, [3]float32{0.3, 0, 0}},
 	} {
 		width, height := rectLightEdges(tc.light)
 		for i := range width {
