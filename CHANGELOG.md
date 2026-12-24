@@ -39,6 +39,8 @@
   - `Options.MoodChoices` works again: the mood is a dropdown with a preview of the icon and animation.
 - **Full match archive (`netplay`):**
   - `Relay.HistoryError` reports an archive that is full. Before, the relay stopped recording without an error.
+- **`wasm_exec.js` (`engine/surface`):**
+  - `RuntimeHandler` serves the file from the output of `gosx build`, so it fits the runtime and needs no compiler on the server. A program moved out of that folder asks TinyGo, then Go.
 
 ### Changed
 

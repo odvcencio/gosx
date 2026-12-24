@@ -94,7 +94,6 @@ editor	U1000	func (*Editor).renderPublishControls is unused
 editor	U1000	func (*Editor).renderToolbar is unused
 editor	U1000	func (*Editor).renderToolbarGroup is unused
 editor	U1000	func (*Editor).renderTopbar is unused
-engine/surface	SA1019	runtime.GOROOT has been deprecated since Go 1.24
 examples/game-stress/engine	U1000	field posted is unused
 examples/game-stress/engine	U1000	field started is unused
 examples/game-stress/web	SA1019	m31labs.dev/gosx/game/audio/worklet.Source is deprecated

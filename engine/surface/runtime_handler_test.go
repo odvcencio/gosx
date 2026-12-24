@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -53,6 +55,86 @@ func TestRuntimeHandlerServesWasmExecJS(t *testing.T) {
 		if w.Body.Len() == 0 {
 			t.Errorf("503 must include an explanatory body")
 		}
+	}
+}
+
+// TestRuntimeHandlerInTrimmedBinary runs the handler in a -trimpath binary, as
+// gosx build makes them. Such a binary does not know the SDK that built it, so
+// the handler has to ask the installed compilers, in the order in which gosx
+// build picks one for the runtime.
+func TestRuntimeHandlerInTrimmedBinary(t *testing.T) {
+	out, err := exec.Command("go", "env", "GOROOT").Output()
+	if err != nil {
+		t.Fatalf("go env GOROOT: %v", err)
+	}
+	goroot := strings.TrimSpace(string(out))
+	ofGo, err := os.ReadFile(filepath.Join(goroot, "lib", "wasm", "wasm_exec.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "server"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(dir, "server", "wasmexec.exe")
+	if out, err := exec.Command("go", "build", "-trimpath", "-o", exe, "./testdata/wasmexec").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	served := func(path string) string {
+		cmd := exec.Command(exe)
+		for _, kv := range os.Environ() {
+			if name, _, _ := strings.Cut(kv, "="); name != "GOROOT" && name != "GOSX_APP_ROOT" && name != "GOSX_DEV" && !strings.EqualFold(name, "PATH") {
+				cmd.Env = append(cmd.Env, kv)
+			}
+		}
+		cmd.Env = append(cmd.Env, "PATH="+path)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("run: %v", err)
+		}
+		return string(out)
+	}
+	goOnly := filepath.Join(goroot, "bin")
+	if got := served(goOnly); got != string(ofGo) {
+		t.Errorf("with Go installed: served %d bytes, want the %d bytes of Go's file: %.300s", len(got), len(ofGo), got)
+	}
+	// The output of gosx build names the file that fits its runtime.
+	const ofBuild = "// the build's file"
+	assets := filepath.Join(dir, "assets", "runtime")
+	if err := os.MkdirAll(assets, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(dir, "build.json")
+	if err := os.WriteFile(manifest, []byte(`{"runtime":{"wasmExec":{"file":"wasm_exec.1.js"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := served(goOnly); !strings.Contains(got, "cannot resolve wasm_exec.js: the build has no wasm_exec.js") {
+		t.Errorf("with a build that lost its file: served %.300s", got)
+	}
+	if err := os.WriteFile(filepath.Join(assets, "wasm_exec.1.js"), []byte(ofBuild), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := served(goOnly); got != ofBuild {
+		t.Errorf("in a build with Go installed: served %.300s", got)
+	}
+	if err := os.Remove(manifest); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		return // the TinyGo below is a shell script
+	}
+	const ofTinyGo = "// TinyGo's file"
+	if err := os.Mkdir(filepath.Join(dir, "targets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "targets", "wasm_exec.js"), []byte(ofTinyGo), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tinygo"), []byte("#!/bin/sh\necho '"+dir+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := served(goOnly + string(os.PathListSeparator) + dir); got != ofTinyGo {
+		t.Errorf("with Go and TinyGo installed: served %.300s", got)
 	}
 }
 
