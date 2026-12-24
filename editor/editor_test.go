@@ -120,6 +120,45 @@ func TestRender_ComputesContentStatsAndStatuses(t *testing.T) {
 	}
 }
 
+func TestRender_OffersMoodChoices(t *testing.T) {
+	choices := []MoodChoice{
+		{Key: "quixotic", Label: "Quixotic", Icon: "/moods/quixotic.svg", Anim: "mood-dream"},
+		{Key: "calm", Label: "Calm"},
+	}
+	const offered = `<option value="quixotic" data-icon="/moods/quixotic.svg" data-anim="mood-dream"`
+	for _, tc := range []struct {
+		name string
+		opts Options
+		want []string
+	}{
+		{"chosen", Options{MoodChoices: choices, Mood: "quixotic"}, []string{
+			`<select id="editor-mood" name="mood"><option value="">none</option>` + offered + ` selected>Quixotic</option><option value="calm">Calm</option></select>`,
+			`<img id="editor-mood-preview" class="editor-mood-preview mood-dream" alt="" src="/moods/quixotic.svg"`,
+		}},
+		{"from front matter", Options{MoodChoices: choices, Content: "---\nmood: calm\n---\n"}, []string{
+			offered + `>Quixotic</option><option value="calm" selected>Calm</option></select>`,
+			`<img id="editor-mood-preview" class="editor-mood-preview" alt="" hidden`,
+		}},
+		{"none", Options{MoodChoices: choices}, []string{`<option value="" selected>none</option>`}},
+		{"no longer offered", Options{MoodChoices: choices, Mood: "sleepy"}, []string{
+			`<option value="calm">Calm</option><option value="sleepy" selected>sleepy</option></select>`,
+		}},
+		{"read only", Options{MoodChoices: choices, Mood: "calm", ReadOnly: true}, []string{
+			`<select id="editor-mood" name="mood" disabled>`, `</select><input type="hidden" name="mood" value="calm"`,
+		}},
+		{"free text", Options{Mood: "calm"}, []string{`<input id="editor-mood" name="mood" type="text" value="calm"`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			html := gosx.RenderHTML(New("post", tc.opts).Render())
+			for _, want := range tc.want {
+				if !strings.Contains(html, want) {
+					t.Errorf("rendered html missing %s in %s", want, html)
+				}
+			}
+		})
+	}
+}
+
 func TestAssetHandlerServesNativeAssets(t *testing.T) {
 	handler := AssetHandler()
 	for _, path := range []string{"/editor.css", "/mdpp-diagrams.js", "/native-editor.js", "/collaborative-editor.js", "/code-intelligence.js"} {

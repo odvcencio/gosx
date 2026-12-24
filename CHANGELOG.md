@@ -22,6 +22,8 @@
   - Results in that range change, in the same way on every platform. Regenerate recorded values, such as replays or golden files, that depend on them.
 - **Page expressions (`route`):**
   - Pages read their expressions from their own table again instead of a shared cache behind a lock. A page with 100 rows takes 25% less time when four processor cores render at once. `gosx dev` frees old versions of a page that uses a Go struct of its folder.
+- **Mood choices (`editor`):**
+  - `Options.MoodChoices` works again: the mood is a dropdown with a preview of the icon and animation.
 
 ### Changed
 
