@@ -81,6 +81,7 @@ func (r *Renderer) environmentTexture(url string) (string, *textureResources, er
 		return "", nil, err
 	}
 	r.textureCache[key] = tex
+	r.notePlaceholder(url, "the native renderer does not load environment maps, so it lights the scene with colors made from the file name; register a KTX2 cube with RegisterKTX2Texture")
 	return key, tex, nil
 }
 
