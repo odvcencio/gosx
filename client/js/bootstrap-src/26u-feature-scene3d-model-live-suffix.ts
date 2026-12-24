@@ -3,8 +3,8 @@ window.__gosx_scene3d_model_live_api = {
   sceneAdvanceModelAnimations, sceneApplyModelLivePatch, sceneApplyModelLiveEvent, sceneStaticModelHydrationKey,
   sceneReusableStaticModelHydration, sceneRigidInstanceHydrationEligible, sceneRigidInstanceHydrationKey, sceneReusableRigidInstance,
   scenePrepareRigidInstancePatch, sceneCommitRigidInstancePatch, sceneUpdateRigidInstancePoses, sceneUpdateRigidInstanceMotion,
-  sceneRigidMembershipScopeKey, sceneRigidMembershipDescriptor, sceneReconcileRigidInstanceMembership,
-  sceneCrowdBatchPartition, sceneAppendCrowdBatchRecords, sceneCrowdBatchTouch, scenePrepareCrowdColors, sceneCommitCrowdPoseUpdates,
+  sceneRigidMembershipDescriptor, sceneReconcileRigidInstanceMembership,
+  sceneCrowdBatchPartition, sceneAppendCrowdBatchRecords, sceneCrowdBatchTouch, scenePrepareCrowdColors,
   sceneApplyStaticModelObjectTransform,
 };
 })();

@@ -571,8 +571,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-model-hydration.js",
-      "sha256": "9d0ce5971f7f27926b1c908fa071f6d342ba80c916d01bed0fc69b564836b252",
-      "size": 71895,
+      "sha256": "af34b94a5dfcbd504b729db0cf8b16d21c2605bea658290df5dddd24f0a1c732",
+      "size": 72174,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -971,8 +971,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d.js",
-      "sha256": "3e4e09108e13452d907fc6cbfa4eb3068f81923d82cddf6fd6ced3506fcea547",
-      "size": 646797,
+      "sha256": "faa4936b6147be593790f4b81550cb015cf42ffbb6cba2d81dfbae5480a5f094",
+      "size": 644174,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1043,7 +1043,7 @@
     },
     {
       "path": "client/js/bootstrap-src/chunks.json",
-      "sha256": "0c88f1693c67496f403fcffaa5995279c005345739e5065ce2edb5cf6520544f",
+      "sha256": "67a0cf2dc49025633320f856ad1d41f1d7a9350def7cdd0b468c39d4371bddda",
       "size": 49336,
       "gzipSize": 0,
       "brotliSize": 0
@@ -1291,7 +1291,7 @@
     "client/js/bootstrap-src/26d-feature-browser-services-suffix.ts": "a9e50eb4ca90f048abbf7a49399251190cbb205af1591d851ec0c385d0915f38",
     "client/js/bootstrap-src/26d-feature-scene3d-prefix.ts": "90f309563497f762905fa4c53d28be9a8d5f561003f07ddb800523dc9964d9c7",
     "client/js/bootstrap-src/26d-feature-scene3d-suffix.ts": "17cac47b921bdff0c960f859c4437183db794e8bec9805bd2c409df7154c333f",
-    "client/js/bootstrap-src/26d1-feature-scene3d-parts-bridge.ts": "5654aa6b827bf32b7bad582c24e372ca179a573ffe8b65f70aad7fc46acf4149",
+    "client/js/bootstrap-src/26d1-feature-scene3d-parts-bridge.ts": "cc3c8884814459f8cd16675b0307f25655c375cc8dc6d6ca816fb074d64b04ea",
     "client/js/bootstrap-src/26e-feature-scene3d-webgpu-prefix.ts": "9a66267bd8ece1768cc0c590d189df0a0d5b7e740d902ae01857c9883c76951a",
     "client/js/bootstrap-src/26e-feature-scene3d-webgpu-suffix.ts": "64054ada6013187c9af226931f17726a6a69173942162ff2dca9eef96110ba1c",
     "client/js/bootstrap-src/26e1-feature-scene3d-webgpu-compute-bridge.ts": "d76865ef7081b99c6681bd347b3fafb2c574201f77d6913e4bba768a35fa9095",
@@ -1331,8 +1331,8 @@
     "client/js/bootstrap-src/26t-feature-scene3d-overlays-suffix.ts": "d2742b5c769c5446af72b85abad3efc9132136a1ae981bf21bcc3b99a94e2934",
     "client/js/bootstrap-src/26t-feature-scene3d-shadows-prefix.ts": "56a5741ca5721f33084ddd9953df1839ec2ef38f0570b777cae86425d7ff44f7",
     "client/js/bootstrap-src/26t-feature-scene3d-shadows-suffix.ts": "49fac5a3039bbad287ac815d533cf3abd4b4217920cbe2c93bb34a6e30003142",
-    "client/js/bootstrap-src/26u-feature-scene3d-model-live-prefix.ts": "8b3dd8c2be503aa31753856ef00d000598078b4226ce8e76c66f8958c6bcff6a",
-    "client/js/bootstrap-src/26u-feature-scene3d-model-live-suffix.ts": "b06d9471ecffffb9129c51002cf5201ffe8b231c59ce21dbaa2be4fb24c680f1",
+    "client/js/bootstrap-src/26u-feature-scene3d-model-live-prefix.ts": "f4d0b55a70d30caabb69c243dad5da11304c5cee3018fd587bbd3c5f73945ae5",
+    "client/js/bootstrap-src/26u-feature-scene3d-model-live-suffix.ts": "8063d5c299a1fa224866f8da5a2f729d50007bd858b34368d78a838c235b4491",
     "client/js/bootstrap-src/26v-feature-scene3d-offscreen-host-prefix.ts": "a095e4856711b5484447e780aa4e9b43eed922a4eeeee8afcefca46ffa53a6a1",
     "client/js/bootstrap-src/26v-feature-scene3d-offscreen-host-suffix.ts": "9079e64e2e5e8c58b7af2b5df9d2bff944a329c8dad24fd27dd641997b95c51b",
     "client/js/bootstrap-src/26w-feature-scene3d-motion-prefix.ts": "a77eeb8f128ba64da0010eac145cdfd0c25ee47357bd7f2199783520b5830e8a",

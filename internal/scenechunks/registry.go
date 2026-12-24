@@ -285,6 +285,7 @@ func specs() []Spec {
 				"../runtime/scene3d/webgpu-crowd.ts"),
 			chunk("model-hydration", "__gosx_scene3d_model_hydration_api", "", "progressive GLTF models", 0, 3, true,
 				"bootstrap-src/26u-feature-scene3d-model-live-prefix.ts",
+				"../runtime/scene3d/model-pose-data.ts",
 				"../runtime/scene3d/mount-model-live.ts",
 				"bootstrap-src/17c-scene-crowd-batch.ts",
 				"bootstrap-src/26u-feature-scene3d-model-live-suffix.ts",

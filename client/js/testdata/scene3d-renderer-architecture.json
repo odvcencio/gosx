@@ -5,7 +5,7 @@
   "governanceBudgetRevision": {
     "originalAuthoredLineTarget": 600,
     "revisedGovernanceLineBudget": 3631,
-    "actualGovernanceLinesAtReview": 3598,
+    "actualGovernanceLinesAtReview": 3599,
     "reason": "The registry pins renderer source order, file roles, API names and complexity limits. Each approved direct reference occupies one row, including 63 renderer input digests in the generated runtime lock."
   },
   "rendererSourceNamingContract": [
@@ -141,7 +141,8 @@
     {"file": "client/js/scene3d-model-hydration-reuse.test.mts", "source": "model-pose-data.ts", "count": 1},
     {"file": "client/js/scene3d-pose-frame.test.mts", "source": "model-pose-data.ts", "count": 1},
     {"file": "client/runtime/bundle.lock.json", "source": "model-pose-data.ts", "count": 1},
-    {"file": "internal/runtimebundle/main.go", "source": "model-pose-data.ts", "count": 2},
+    {"file": "internal/runtimebundle/main.go", "source": "model-pose-data.ts", "count": 1},
+    {"file": "internal/scenechunks/registry.go", "source": "model-pose-data.ts", "count": 1},
     {"file": "client/js/19a-scene-animation.test.mts", "source": "mount-webgl.ts", "count": 3},
     {"file": "client/js/bootstrap-src/chunks.json", "source": "mount-webgl.ts", "count": 2},
     {"file": "client/js/runtime-24-scene-hdr-ibl.test.ts", "source": "mount-webgl.ts", "count": 1},
