@@ -51,6 +51,8 @@
   - An attachment on a joint that no skin of the model has gives the warning `scene.preview.model_joint_missing`.
 - **Points and lines of native models (`scene/preview`):**
   - Native previews and posters draw the points, lines, line loops and line strips of a glTF file, for `Model` and `InstancedGLBMesh`, with the colors and sizes per point and the settings in the `extras` of the file. `Fit` measures them too. Before, they left them out and said so in `scene.preview.model_partial`.
+- **Selected meshes in native previews (`scene/preview`):**
+  - A mesh with `Selected` glows a little, and with `OutlineColor` or `OutlineWidth` it gets lines on its edges, as in the browser. Before, native previews and posters left both out and reported it.
 
 ### Fixed
 

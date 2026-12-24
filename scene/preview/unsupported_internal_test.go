@@ -359,6 +359,10 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 					value.FieldByName("LineDash").Set(reflect.ValueOf(&on))
 					base = renderProbe(t, ir)
 				}
+				if strings.HasPrefix(name, "Outline") {
+					value.FieldByName("Selected").SetBool(true) // Only a selected mesh has an outline.
+					base = renderProbe(t, ir)
+				}
 				switch name {
 				case "Points":
 					field.Set(reflect.ValueOf([]scene.Vector3{scene.Vec3(0, 1, 0), scene.Vec3(0, -1, 0)}))
@@ -366,7 +370,7 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 					value.FieldByName("Points").Set(reflect.ValueOf([]scene.Vector3{scene.Vec3(-1, 0, 0), scene.Vec3(1, 0, 0), scene.Vec3(0, 1, 0)}))
 					base = renderProbe(t, ir)
 					field.Set(reflect.ValueOf([][2]int{{0, 1}}))
-				case "LineWidth", "DashSize", "GapSize":
+				case "LineWidth", "DashSize", "GapSize", "OutlineWidth":
 					field.SetFloat(7)
 				case "LineDash":
 					field.Set(reflect.ValueOf(new(bool)))

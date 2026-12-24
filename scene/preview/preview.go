@@ -389,11 +389,16 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			frame.Diagnostics = append(frame.Diagnostics, diagnostic)
 		}
 		material := textures.material(materialFromObject(object))
+		outline, outlined := selectionOutline(&object)
+		if object.Selected && !outlined && !isLines(object.Kind) && !boolValue(object.Wireframe) {
+			material.Emissive += selectedGlow
+			material = keyedMaterial(material)
+		}
 		if isLines(object.Kind) {
 			material = lineMaterial(material)
 		}
 		materialIndex := ensureMaterial(&frame, materialIndexes, material)
-		style := lineStyle{object.LineWidth, object.DashSize, object.GapSize, boolValue(object.LineDash)}
+		style := lineStyle{width: object.LineWidth, dash: object.DashSize, gap: object.GapSize, dashed: boolValue(object.LineDash)}
 		if isLines(object.Kind) {
 			path := linesPath(object.Points, object.LineSegments, [3]float64{object.Width, object.Height, object.Depth})
 			frame.Diagnostics = append(frame.Diagnostics, noLines(path, object.ID)...)
@@ -405,6 +410,8 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			if vertices == nil {
 				continue
 			}
+		} else if outlined {
+			appendOutline(&frame, materialIndexes, &object, vertices, outline, material)
 		}
 		frame.InstancedMeshes = append(frame.InstancedMeshes, engine.RenderInstancedMesh{
 			ID: object.ID, Kind: object.Kind, Size: object.Size,

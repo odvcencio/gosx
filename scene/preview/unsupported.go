@@ -89,8 +89,8 @@ var instanceMaterialFields = fieldTable{
 
 var objectFields = fieldTable{
 	drawn: shapeDrawn + "X Y Z RotationX RotationY RotationZ ScaleX ScaleY ScaleZ ParentMatrix CastShadow StaticShadow ReceiveShadow Vertices Points LineSegments " +
-		"Visible LODGroup LODLevel LODMinDistance LODMaxDistance",
-	ignored: "Selected OutlineColor OutlineWidth Overlay OverlayOrder PlanarReflection Detail " +
+		"Visible LODGroup LODLevel LODMinDistance LODMaxDistance Selected OutlineColor OutlineWidth",
+	ignored: "Overlay OverlayOrder PlanarReflection Detail " +
 		"SpinX SpinY SpinZ ShiftX ShiftY ShiftZ DriftSpeed DriftPhase " +
 		"Transition InState OutState Live",
 	// geometryDiagnostic names a mesh with referenced vertices.
