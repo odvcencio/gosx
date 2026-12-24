@@ -803,8 +803,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-terrain.js",
-      "sha256": "67bcd57c61e16fae53119008799fd7e07f757aba501d830b980ab0016996dfa0",
-      "size": 42460,
+      "sha256": "86bd1a08cefe51cf3770c2b49c44bf663bfb44a72c6f6487076283aa3b8919ec",
+      "size": 42475,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -939,8 +939,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-world-stream.js",
-      "sha256": "38405ce8b21a94617d2b282b5af5de224374f2f945e56ed1593000cf2f279c01",
-      "size": 44409,
+      "sha256": "0f0fec7acefa1f6b31ea87d84c3ffd85d45ee28e787db04eb54fcca609eb4019",
+      "size": 44571,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1594,7 +1594,7 @@
     "client/runtime/scene3d/terrain-glsl.ts": "bb38e80f3fc52be04e1aa3ee17f23ccc8ade860d3dcb8636c4775b3ce8656f8f",
     "client/runtime/scene3d/terrain-shadow.ts": "1f54cdf4c57a74452a2aaca8dff6aa679b95639823fde5e8d35e3841370e5613",
     "client/runtime/scene3d/terrain-wgsl.ts": "e0bf8f145697e8fe4e3951a6a5e02d9ac5cfca94444f4771dc63e05cb139a194",
-    "client/runtime/scene3d/terrain.ts": "ffd2e1e83a9800de776d0c80b9841ab93b4c18cb0ffdec45e0265e5c1bc4b33f",
+    "client/runtime/scene3d/terrain.ts": "ec09ecf599aeb322222b8bcd7a97b58540c5e5f6aeff8dcb431cb0e02155fe40",
     "client/runtime/scene3d/text-atlas.ts": "113eeaf7c8f1c8343101f9843283a0700ec25d851c06a58f83228d2a971bc17f",
     "client/runtime/scene3d/timeline.ts": "de6fc9b14120a5a7548e7ea1c08b7898681c7c3c4f2275d361b58f7f81c5da2e",
     "client/runtime/scene3d/vessel-cutaway.ts": "6f12ff4e020a046410a04a9b53e1006fc5e83b23467526acf0b08b10f56fd2f4",
@@ -1689,7 +1689,7 @@
     "client/runtime/scene3d/webgpu-vsm-forward.ts": "a1341568d2b469d56050051533e43328039810145478636ec035933722982872",
     "client/runtime/scene3d/webgpu-water.ts": "b8167173d1e982f2e16e8d19822b10b34a11e451fed37be7d5c0bdc8a2235604",
     "client/runtime/scene3d/webgpu.ts": "358fd737fa6e6927cfe7bb8bb7dbfc263869a8339ebf12682683697c34f2a74a",
-    "client/runtime/scene3d/world-host.ts": "a3fc546dd6d5d92ca985576adda3aee9f93ad0be1cac21e9e9c128fe457599fc",
+    "client/runtime/scene3d/world-host.ts": "c63e9ed5389f8ed84b8a3b54cc34317d60ceafa3d1bac5201e1c95f8c7a26b96",
     "client/runtime/scene3d/world-stream.ts": "b9a1f73fc78e5fcf0d49314d4fe90a6c908de2d67b990000fdd1cce94ecd88f5",
     "client/runtime/scene3d/xr-attach.ts": "8b0203a89cc9e55fc523d93f181bff812b6acdb24d223b9b8a34887bddc53789",
     "client/runtime/scene3d/xr-session.ts": "23ef6ae1cd4f10ab55a33d3417d91955f6fffc5e9cf1fb2008ec308dee63f823",

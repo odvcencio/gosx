@@ -641,7 +641,12 @@ test("the world host draws every kind of record relative to the floating origin"
     { name: "parent matrix", record: { parentMatrix: [...identity, far + 0.25, 0, 0, 1] }, at: (r) => r.parentMatrix[12] },
     { name: "instances", record: { transforms: [...identity, far + 0.25, 0, 0, 1] }, at: (r) => r._cachedTransforms[12] },
     { name: "LOD centre", record: { x: far + 0.25, _lodAt: [far + 0.25, 0, 0] }, at: (r) => r._lodAt[0] },
+    { name: "band centre", record: { x: far, lodCenter: [far + 0.25, 0, 0] }, at: (r) => r.lodCenter[0] },
+    { name: "band centre inside a group", record: { x: 0.25, parentNode: "g", lodCenter: [far + 0.25, 0, 0] }, at: (r) => r.lodCenter[0] },
+    { name: "band centre of instances inside a group", record: { x: far + 0.25, parentNode: "g", lodGroup: "g", transforms: [...identity, 0.25, 0, 0, 1] }, at: (r) => r.lodCenter[0] },
+    { name: "instances inside a group", record: { x: far, parentNode: "g", lodGroup: "g", transforms: [...identity, 0.25, 0, 0, 1] }, at: (r) => r.transforms[12], local: 0.25 },
     { name: "inside a group", record: { x: 0.25, parentNode: "g" }, at: (r) => r.x, local: 0.25 },
+    { name: "banded inside a group", record: { x: 0.25, parentNode: "g", lodCenter: [far, 0, 0] }, at: (r) => r.x, local: 0.25 },
     { name: "under an object", record: { x: 0.25, parentNode: "position" }, at: (r) => r.x, local: 0.25 },
     { name: "under no known parent", record: { x: far + 0.25, parentNode: "gone" }, at: (r) => r.x },
   ];

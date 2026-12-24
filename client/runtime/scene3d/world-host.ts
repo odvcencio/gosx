@@ -34,7 +34,7 @@
   const derived = [["positions", "_cachedPos"], ["sizes", "_cachedSizes"], ["colors", "_cachedColors"],
     ["colors", "_cachedInstanceColors"], ["transforms", "_cachedTransforms"]];
   // The fields that shift() rewrites.
-  const shifted = new Set(["x", "y", "z", "parentMatrix", "transforms", "_lodAt"]);
+  const shifted = new Set(["x", "y", "z", "parentMatrix", "transforms", "_lodAt", "lodCenter"]);
 
   // Brings a view up to date with its record. The view lives as long as the
   // record does, because the renderers keep GPU buffers on it. What they add
@@ -50,12 +50,20 @@
   }
 
   // A record drawn relative to the origin. A record inside a group, or under
-  // another object, is relative to that parent, which has moved already.
+  // another object, is relative to that parent, which has moved already. Its
+  // level-of-detail centre is in world coordinates all the same.
   function shift(host: Host, record: Item, d: Vec, isParent: (id: string) => boolean): Item {
-    if (!record || (record.parentNode && isParent(record.parentNode))) return record;
+    if (!record) return record;
+    const inParent = record.parentNode && isParent(record.parentNode);
+    // An instanced level keeps that centre in its own position, because its
+    // transforms place it (annotateLODRecords in scene/lod_band.go).
+    const center = record.lodCenter || (inParent && record.lodGroup && record.transforms ? [record.x || 0, record.y || 0, record.z || 0] : null);
+    if (inParent && !center) return record;
     let entry = host.views.get(record);
     if (!entry) host.views.set(record, entry = { view: {}, seen: {} });
     const view = mirror(entry, record);
+    if (center) view.lodCenter = center.map((v: number, i: number) => v + d[i]);
+    if (inParent) return view;
     if (record.transforms && record.transforms.length >= 16) {
       shiftTransforms(entry, record, d);
     } else if (record.parentMatrix) {

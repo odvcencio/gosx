@@ -46,6 +46,8 @@
   - `Relay.HistoryError` reports an archive that is full. Before, the relay stopped recording without an error.
 - **`wasm_exec.js` (`engine/surface`):**
   - `RuntimeHandler` serves the file from the output of `gosx build`, so it fits the runtime and needs no compiler on the server. A program moved out of that folder asks TinyGo, then Go.
+- **Levels of detail (`client/runtime/scene3d`):**
+  - Points, particles, lights, labels, sprites and instanced meshes in a `scene.LODGroup` pick their level by the camera's distance to the group. Before, the distance was measured from the origin of the world, so a group elsewhere showed the wrong level or none.
 
 ### Changed
 

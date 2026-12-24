@@ -513,8 +513,8 @@ function sceneTerrainBands(meshes: any[], camera: any): any[] {
   const cx = sceneTerrainNumber(camera && camera.x, 0), cy = sceneTerrainNumber(camera && camera.y, 0), cz = sceneTerrainNumber(camera && camera.z, 0);
   return meshes.filter(function(mesh: any) {
     if (!mesh || !mesh.lodGroup) return true;
-    const at = mesh.lodCenter || mesh;
-    const d = Math.hypot(sceneTerrainNumber(at.x, 0) - cx, sceneTerrainNumber(at.y, 0) - cy, sceneTerrainNumber(at.z, 0) - cz);
+    const at = mesh.lodCenter || [mesh.x, mesh.y, mesh.z]; // scene.LODBandIR sends an array
+    const d = Math.hypot(sceneTerrainNumber(at[0], 0) - cx, sceneTerrainNumber(at[1], 0) - cy, sceneTerrainNumber(at[2], 0) - cz);
     const far = sceneTerrainNumber(mesh.lodMaxDistance, 0);
     return d + 0.0001 >= sceneTerrainNumber(mesh.lodMinDistance, 0) && (!(far > 0) || d < far);
   });
