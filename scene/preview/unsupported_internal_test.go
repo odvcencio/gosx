@@ -314,7 +314,9 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 		// TestPointCloudsFollowTheirRecord covers these fields of a point cloud.
 		"Positions Sizes CompressedPositions CompressedSizes PositionStride Generator DepthWrite SpinX SpinY SpinZ " +
 		// TestSpritesFollowTheirRecord and the label tests of render/bundle cover these.
-		"Priority Occlude Collision")
+		"Priority Occlude Collision " +
+		// TestOneLevelOfDetailDraws covers these.
+		"LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter")
 	on, lineFields := true, strings.Fields("Points LineSegments LineWidth LineDash DashSize GapSize")
 	for _, record := range probedRecords {
 		if record.name == "scene" || record.name == "water" {
