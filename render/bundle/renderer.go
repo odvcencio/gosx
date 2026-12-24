@@ -1956,7 +1956,9 @@ func (r *Renderer) buildMaterialSampler() error {
 		AddressU:     gpu.AddressRepeat,
 		AddressV:     gpu.AddressRepeat,
 		AddressW:     gpu.AddressRepeat,
-		Label:        "bundle.material.sampler",
+		// The browser renderer's material samplers use the same value.
+		MaxAnisotropy: 8,
+		Label:         "bundle.material.sampler",
 	})
 	if err != nil {
 		return fmt.Errorf("bundle.buildMaterialSampler: %w", err)

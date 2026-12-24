@@ -20,7 +20,24 @@ var deadFunctionChunks = map[string]bool{
 
 var functionHead = regexp.MustCompile(`^([ \t]*)(?:async )?function ([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
 
-var codeWord = regexp.MustCompile(`[A-Za-z_$][A-Za-z0-9_$]*`)
+// eachCodeWord calls yield for every identifier-like word of row.
+func eachCodeWord(row string, yield func(string)) {
+	start := -1
+	for i := 0; i < len(row); i++ {
+		c := row[i]
+		letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == '$'
+		switch {
+		case start < 0 && letter:
+			start = i
+		case start >= 0 && !letter && (c < '0' || c > '9'):
+			yield(row[start:i])
+			start = -1
+		}
+	}
+	if start >= 0 {
+		yield(row[start:])
+	}
+}
 
 // dropDeadFunctions blanks each function declaration whose name occurs nowhere
 // else in code, repeating until nothing more falls away. Any other occurrence
@@ -33,9 +50,7 @@ func dropDeadFunctions(code string) string {
 			if strings.HasPrefix(strings.TrimSpace(row), "//") && !strings.Contains(row, "${") {
 				continue
 			}
-			for _, word := range codeWord.FindAllString(row, -1) {
-				into[word] += by
-			}
+			eachCodeWord(row, func(word string) { into[word] += by })
 		}
 	}
 	uses := map[string]int{}
@@ -45,6 +60,13 @@ func dropDeadFunctions(code string) string {
 		for i := 0; i < len(lines); i++ {
 			head := functionHead.FindStringSubmatch(lines[i])
 			if head == nil {
+				continue
+			}
+			// Parsing is slow, so first rule out the functions that are named
+			// outside the longest range the parse could accept.
+			widest := map[string]int{}
+			count(lines[i:max(i, closingLine(lines, i, head[1]))+1], widest, 1)
+			if uses[head[2]] > widest[head[2]] {
 				continue
 			}
 			end := functionEnd(lines, i, head[1])
@@ -76,12 +98,18 @@ func functionEnd(lines []string, first int, indent string) int {
 	if strings.HasSuffix(strings.TrimRight(lines[first], " \t"), "}") && whole(first) {
 		return first
 	}
+	if last := closingLine(lines, first, indent); last >= 0 && whole(last) {
+		return last
+	}
+	return -1
+}
+
+// closingLine returns the first line below first that holds only the closing
+// brace at the given indentation, or -1.
+func closingLine(lines []string, first int, indent string) int {
 	for last := first + 1; last < len(lines); last++ {
 		if strings.TrimRight(lines[last], " \t") == indent+"}" {
-			if whole(last) {
-				return last
-			}
-			return -1
+			return last
 		}
 	}
 	return -1
