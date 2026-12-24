@@ -3,6 +3,7 @@ package route
 import (
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -36,17 +37,25 @@ func TestScanDirKeepsEveryScannedField(t *testing.T) {
 }
 
 // encoding/json names the Go type in its errors. The scanner decodes into its own
-// types, and the error still has to show the names of this package.
+// types, and the error still has to show the names of this package. For a nested
+// field Go 1.28 names the outermost type and earlier versions the innermost one.
 func TestScanDirNamesPublicTypesInConfigErrors(t *testing.T) {
-	for _, tc := range []struct{ config, want string }{
-		{`{"cache":{"public":"yes"}}`, "Go struct field FileRouteCacheConfig.cache.public of type bool"},
-		{`{"cacheTags":"docs"}`, "Go struct field FileRouteConfig.cacheTags of type []string"},
+	for _, tc := range []struct {
+		config string
+		want   []string // one of these
+	}{
+		{`{"cache":{"public":"yes"}}`, []string{
+			"Go struct field FileRouteCacheConfig.cache.public of type bool",
+			"Go struct field FileRouteConfig.cache.public of type bool",
+		}},
+		{`{"cacheTags":"docs"}`, []string{"Go struct field FileRouteConfig.cacheTags of type []string"}},
 	} {
 		root := t.TempDir()
 		writeRouteFile(t, root, "page.gsx", "package app\n")
 		writeRouteFile(t, root, "route.config.json", tc.config)
-		if _, err := ScanDir(root); err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("ScanDir with %s: error %v, want %q in it", tc.config, err, tc.want)
+		_, err := ScanDir(root)
+		if err == nil || !slices.ContainsFunc(tc.want, func(text string) bool { return strings.Contains(err.Error(), text) }) {
+			t.Errorf("ScanDir with %s: error %v, want one of %q in it", tc.config, err, tc.want)
 		}
 	}
 }
