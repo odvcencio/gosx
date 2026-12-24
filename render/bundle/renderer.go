@@ -874,6 +874,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		lightParams:         [4]float32{float32(lightCount), float32(shadowLightIndex), shadowPCF, orthographic},
 		staticLightViewProj: static.matrix,
 		staticParams:        staticParams,
+		fogParams:           fogParams(b.Environment),
 	}))
 	for i := 0; i < cascadeCount; i++ {
 		putFloat32s(r.shadowUniformScratch[:], cascades.viewProjs[i][:])
@@ -2269,12 +2270,13 @@ func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, envTex *t
 
 // sceneUniformSize is the layout size of the Scene struct in WGSL. 4 mat4
 // (viewProj + 3 cascade lightViewProjs) = 256, plus 9 vec4 = 144 -> 400 bytes,
-// plus the static shadow layer: a mat4 at 400 and a vec4 at 464 -> 480 bytes.
+// plus the static shadow layer: a mat4 at 400 and a vec4 at 464 -> 480 bytes,
+// plus the fog vec4 at 480 -> 496 bytes.
 //
-// lightParams was appended at 384, and the static layer lanes at 400. Every
+// lightParams was appended at 384, the static layer lanes at 400 and fog at 480. Every
 // earlier offset stayed, so the CPU decode in render/gpu/headless/device.go
 // activeLighting needs one added read and no edit to an existing one.
-const sceneUniformSize = 480
+const sceneUniformSize = 496
 
 type sceneUniformBlock struct {
 	viewProj       mat4
@@ -2301,6 +2303,8 @@ type sceneUniformBlock struct {
 	// depth bias. Both stay zero without a static caster.
 	staticLightViewProj mat4
 	staticParams        [4]float32
+	// fogParams holds the fog color and, in w, its density. Zero density is no fog.
+	fogParams [4]float32
 }
 
 // sceneUniformBytes packs the scene uniform block into a Renderer-owned buffer
@@ -2325,7 +2329,18 @@ func (r *Renderer) sceneUniformBytes(s sceneUniformBlock) []byte {
 	putFloat32s(out[base+128:base+144], s.lightParams[:])
 	putFloat32s(out[base+144:base+208], s.staticLightViewProj[:])
 	putFloat32s(out[base+208:base+224], s.staticParams[:])
+	putFloat32s(out[base+224:base+240], s.fogParams[:])
 	return out
+}
+
+// fogParams packs the exponential-squared fog. A density without a color gives
+// gray fog, as in the browser.
+func fogParams(env engine.RenderEnvironment) [4]float32 {
+	if !(env.FogDensity > 0) {
+		return [4]float32{}
+	}
+	c := parseCSSColor(env.FogColor, [3]float32{0.5, 0.5, 0.5})
+	return [4]float32{c[0], c[1], c[2], float32(env.FogDensity)}
 }
 
 // primaryDirectionalIndex returns the index of the light the cascaded shadow map

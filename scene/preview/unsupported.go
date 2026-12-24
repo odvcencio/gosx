@@ -46,8 +46,8 @@ var sceneFields = fieldTable{
 
 var environmentFields = fieldTable{
 	drawn: "AmbientColor AmbientIntensity SkyColor SkyIntensity GroundColor GroundIntensity " +
-		"EnvMap EnvIntensity EnvRotation Exposure ToneMapping",
-	ignored: "FogColor FogDensity Haze VolumetricFog IBL StudioIBL Probes ClusteredLighting LightModel AreaLights " +
+		"EnvMap EnvIntensity EnvRotation Exposure ToneMapping FogColor FogDensity",
+	ignored: "Haze VolumetricFog IBL StudioIBL Probes ClusteredLighting LightModel AreaLights " +
 		"Sky Ocean WaterWakes Terrain Foliage Wind Crowds AutoExposure VisBuffer VSM GI PathTracer TAAU HairSSS " +
 		"ElioVFX ElioSynth WorldStream PlanarReflector SelenaEffect SelenaPostChain FloatingOrigin " +
 		"SWRaster RadianceCascades Optics GPUBVH Transition InState OutState Live",

@@ -259,6 +259,8 @@ func TestSceneUniformKeepsEveryOffsetBeforeLightParams(t *testing.T) {
 		cascadeSplits: [4]float32{23, 24, 25, 26},
 		envParams:     [4]float32{27, 28, 29, 30},
 		lightParams:   [4]float32{31, 32, 0, 0},
+		staticParams:  [4]float32{33, 34, 0, 0},
+		fogParams:     [4]float32{35, 36, 37, 38},
 	})
 	if len(packed) != sceneUniformSize {
 		t.Fatalf("scene uniform is %d bytes, want %d", len(packed), sceneUniformSize)
@@ -278,6 +280,9 @@ func TestSceneUniformKeepsEveryOffsetBeforeLightParams(t *testing.T) {
 		{"envParams.x", 368, 27},
 		{"lightParams.x", lightParamsOffset, 31},
 		{"lightParams.y", lightParamsOffset + 4, 32},
+		{"staticParams.x", 464, 33},
+		{"fogParams.r", 480, 35},
+		{"fogParams.w", 492, 38},
 	} {
 		if got := readFloat(packed, row.offset/4); got != row.want {
 			t.Errorf("%s sits at byte %d and reads %g, want %g. "+

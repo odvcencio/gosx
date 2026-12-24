@@ -79,9 +79,7 @@ func TestComputeParticlesNeedMoreThanOneFrameAndSayWhy(t *testing.T) {
 // TestEnvironmentFieldsThatChangeNothingAreReported covers the environment terms
 // the CPU path never reads, and the terms it reads and once did not.
 //
-// Fog is the only one left in the ignored list. No copy of the material carries
-// a fog term on the native side at all, so it is a material gap and not a pass
-// gap. Exposure, tone mapping and the environment map all reach a pixel now, so
+// Fog, exposure, tone mapping and the environment map all reach a pixel now, so
 // each has a case that proves it and states the direction of the change.
 func TestEnvironmentFieldsThatChangeNothingAreReported(t *testing.T) {
 	base := `{"schema":"gosx.scene3d.ir.v1","objects":[{"id":"probe","kind":"sphere","radius":1.3,"color":"#66ccff"}],
@@ -116,24 +114,27 @@ func TestEnvironmentFieldsThatChangeNothingAreReported(t *testing.T) {
 	// started running the present pass instead of copying it. Their cases moved
 	// below too.
 	//
-	// Fog is the one that remains, and it is not a post-pass problem. Neither
-	// litWGSL in render/bundle nor the CPU rasterizer carries a fog term at all.
-	// The browser applies fog inside its material shader, so closing this needs
-	// a material change on both sides, not a pass.
-	for _, tc := range []struct{ name, environment, field string }{
-		{"fog", `{"fogColor":"#ffffff","fogDensity":0.6}`, "fogDensity"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			result := render(t, tc.environment)
-			if hashPixels(result.Image) != baseHash {
-				t.Fatalf("%s now changes the frame; move it out of the ignored list and pin the new pixels", tc.name)
-			}
-			diagnostic, reported := findDiagnostic(result.Bundle.Diagnostics, "scene.preview.environment_fields_ignored")
-			if !reported || !strings.Contains(diagnostic.Message, tc.field) {
-				t.Fatalf("%s changed nothing and was not named: %+v", tc.name, result.Bundle.Diagnostics)
-			}
-		})
-	}
+	// Fog left it when the material shader gained a fog term. The sphere has to
+	// move toward the fog color with density, and the background keeps its own.
+	t.Run("fog-reaches-the-frame", func(t *testing.T) {
+		thin := render(t, `{"fogColor":"#ffffff","fogDensity":0.1}`)
+		thick := render(t, `{"fogColor":"#ffffff","fogDensity":0.6}`)
+		if !(meanChannel(baseline.Image) < meanChannel(thin.Image) && meanChannel(thin.Image) < meanChannel(thick.Image)) {
+			t.Errorf("white fog must brighten the sphere: none %.2f, thin %.2f, thick %.2f",
+				meanChannel(baseline.Image), meanChannel(thin.Image), meanChannel(thick.Image))
+		}
+		if corner := thick.Image.RGBAAt(0, 0); corner != baseline.Image.RGBAAt(0, 0) {
+			t.Errorf("fog changes the background to %v", corner)
+		}
+		// Fog without a color is gray, and a color without density is no fog.
+		gray, authored := render(t, `{"fogDensity":0.6}`), render(t, `{"fogColor":"#808080","fogDensity":0.6}`)
+		if difference := meanChannel(gray.Image) - meanChannel(authored.Image); difference > 1 || difference < -1 {
+			t.Errorf("the default fog color is not gray: mean differs by %.2f", difference)
+		}
+		if hashPixels(render(t, `{"fogColor":"#ffffff"}`).Image) != baseHash {
+			t.Error("a fog color without a density changes the frame")
+		}
+	})
 
 	// The present pass runs on the CPU path, so these two now shape the frame.
 	// A case states the direction as well as the fact, because a field that

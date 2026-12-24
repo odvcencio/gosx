@@ -27,7 +27,6 @@ var unsupportedCases = map[string]struct {
 	target string
 	bundle engine.RenderBundle
 }{
-	"fog":                 {"", engine.RenderBundle{Environment: engine.RenderEnvironment{FogDensity: 0.1}}},
 	"rect-area-light":     {"a", engine.RenderBundle{Lights: []engine.RenderLight{{ID: "a", Kind: "rect-area"}}}},
 	"light-probe-sh":      {"a", engine.RenderBundle{Lights: []engine.RenderLight{{ID: "a", Kind: "light-probe"}}}},
 	"light-shadow":        {"a", engine.RenderBundle{Lights: []engine.RenderLight{{ID: "a", Kind: "spot", CastShadow: true}}}},
@@ -49,6 +48,7 @@ var unsupportedCases = map[string]struct {
 	"particle-kernel":      {"a", engine.RenderBundle{ComputeParticles: []engine.RenderComputeParticles{{ID: "a", ComputeWGSL: "x"}}}},
 	"particle-emitter":     {"a", engine.RenderBundle{ComputeParticles: []engine.RenderComputeParticles{{ID: "a", Emitter: engine.RenderParticleEmitter{Kind: "spiral"}}}}},
 	"particle-blend":       {"a", engine.RenderBundle{ComputeParticles: []engine.RenderComputeParticles{{ID: "a", Material: engine.RenderParticleMaterial{BlendMode: "alpha"}}}}},
+	"particle-fog":         {"a", engine.RenderBundle{Environment: engine.RenderEnvironment{FogDensity: 0.1}, ComputeParticles: []engine.RenderComputeParticles{{ID: "a"}}}},
 	"particle-force":       {"a", engine.RenderBundle{ComputeParticles: []engine.RenderComputeParticles{{ID: "a", Forces: []engine.RenderParticleForce{{Kind: "tide"}}}}}},
 }
 
@@ -60,6 +60,7 @@ func TestUnsupportedDiagnosticsNamesEachFeature(t *testing.T) {
 		}
 	}
 	plain := engine.RenderBundle{
+		Environment:      engine.RenderEnvironment{FogColor: "#ffffff"},
 		Lights:           []engine.RenderLight{{Kind: "directional", DirectionY: -1, CastShadow: true}, {Kind: "point"}},
 		Materials:        []engine.RenderMaterial{{Kind: "standard", BlendMode: "alpha"}},
 		InstancedMeshes:  []engine.RenderInstancedMesh{unitBox("box")},

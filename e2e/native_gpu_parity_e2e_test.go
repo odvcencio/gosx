@@ -208,7 +208,9 @@ func nativeGPUFixtures() []nativeGPUFixture {
 	orthographic := shadowed
 	orthographic.OrthographicCamera = &scene.OrthographicCamera{Position: shadowed.Camera.Position, Rotation: shadowed.Camera.Rotation,
 		Left: -4, Right: 4, Top: 3, Bottom: -3, Near: 0.1, Far: 60}
-	return []nativeGPUFixture{{"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	fog := instanced
+	fog.Environment.FogColor, fog.Environment.FogDensity = "#c0d8ff", 0.12
+	return []nativeGPUFixture{{"fog", fog}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {

@@ -2623,6 +2623,8 @@ type sceneLighting struct {
 	// 400 bytes leaves both zero, which turns the layer off.
 	staticLightViewProj [16]float32
 	staticParams        [4]float32
+	// fogParams mirrors the lane at offset 480: the fog color and its density.
+	fogParams [4]float32
 }
 
 // sceneLight is one decoded record of the light storage buffer. Every field
@@ -2665,6 +2667,9 @@ const sceneUniformSize = 400
 // layer lanes are counted: a mat4 at 400 and a vec4 at 464. A buffer of exactly
 // sceneUniformSize bytes is still a valid scene uniform without them.
 const sceneUniformSizeWithStatic = 480
+
+// sceneUniformSizeWithFog adds the fog vec4 at 480. A shorter buffer has no fog.
+const sceneUniformSizeWithFog = 496
 
 // staticShadowLayer is the array layer of the shadow map that holds the static
 // layer. It follows the three cascade layers.
@@ -2751,6 +2756,9 @@ func (r *RenderPassEncoder) activeLighting() sceneLighting {
 			if offset+sceneUniformSizeWithStatic <= len(buf.data) {
 				state.staticLightViewProj = readMat4At(buf, offset+400)
 				state.staticParams = readVec4At(buf.data, offset+464)
+			}
+			if offset+sceneUniformSizeWithFog <= len(buf.data) {
+				state.fogParams = readVec4At(buf.data, offset+480)
 			}
 		case 5:
 			buf, ok := entry.Buffer.(*Buffer)
@@ -3344,6 +3352,17 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 		weight := float32(transmission * transmissionMixGain)
 		for i := 0; i < 3; i++ {
 			color[i] = mix(color[i], ambient[i]+float32(baseColor[i]*transmissionBaseGain), weight)
+		}
+	}
+
+	// Fog: fade the finished color toward the fog color with the square of the
+	// distance.
+	if density := l.fogParams[3]; density > 0 {
+		toCamera := subVec3(f.world, l.cameraPos)
+		squared := float64(float32(density*density) * dotVec3(toCamera, toCamera))
+		factor := clamp01f(float32(det.Exp(-squared)))
+		for i := 0; i < 3; i++ {
+			color[i] = mix(l.fogParams[i], color[i], factor)
 		}
 	}
 	return color

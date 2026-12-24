@@ -64,7 +64,7 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | Feature | Native | What happens |
 | --- | --- | --- |
 | clustered-lighting | unsupported | every light is shaded for every pixel, without light clusters |
-| compute-particles | partial | a program that renders many frames sees particles; a one-frame preview does not. Authored kernels, emitter shapes and alpha blending are ignored |
+| compute-particles | partial | a program that renders many frames sees particles; a one-frame preview does not. Authored kernels, emitter shapes, alpha blending and fog are ignored |
 | elio-vfx | unsupported | the particle fountain is not simulated or drawn |
 | environment-map | partial | the program must register a KTX2 cube; other sources are replaced by colors made from the file name |
 | environment-probes | unsupported | no probe data is loaded or blended |
@@ -92,7 +92,6 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | custom materials and shaders | unsupported | standard shading replaces the authored shader |
 | decals | unsupported | there is no decal pass |
 | deformable bodies | unsupported | there is no deformable solver |
-| fog | unsupported | the material shader has no fog term |
 | glTF models | unsupported | model files are not loaded |
 | inline and generated mesh geometry | unsupported | only the built-in shapes are drawn |
 | per-instance colors and attributes | unsupported | every instance has the same color |

@@ -31,6 +31,7 @@ struct Scene {
   lightParams      : vec4<f32>, // x = light count, y = shadowed light index, z = four-tap PCF, w = orthographic camera
   staticLightViewProj : mat4x4<f32>, // light view-projection of the static shadow layer
   staticParams     : vec4<f32>, // x = 1 when the static layer holds a map, y = depth bias
+  fogParams        : vec4<f32>, // rgb = fog color, w = density, zero for no fog
 };
 
 struct Material {
@@ -590,6 +591,13 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
   color = mix(color, color * (vec3<f32>(0.65) + iri * 0.7), iridescence * pow(1.0 - NdotV, 2.0));
   let transmission = clamp(material.physicalParams.z, 0.0, 1.0) * (1.0 - metalness);
   color = mix(color, ambient + baseColor * 0.1, transmission * 0.55);
+  // Fog: fade the finished color toward the fog color with the square of the
+  // distance, as both browser renderers do.
+  if (scene.fogParams.w > 0.0) {
+    let fogDist = length(in.worldPos - scene.cameraPos.xyz);
+    let fogFactor = exp(-scene.fogParams.w * scene.fogParams.w * fogDist * fogDist);
+    color = mix(scene.fogParams.rgb, color, clamp(fogFactor, 0.0, 1.0));
+  }
   var out : FSOut;
   out.color  = vec4<f32>(color, clamp(material.baseColor.a, 0.0, 1.0));
   out.pickId = in.pickId;
