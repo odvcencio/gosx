@@ -763,8 +763,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-splat.js",
-      "sha256": "0b49646ec29e2887e36d0fc0d90c2e0becd0f2c082f190918c8e0a358cdf05e2",
-      "size": 124404,
+      "sha256": "45f1e05237c2c598dba7f6cf7f2f338e666868acfe2dd7b2fdf327ba494368ae",
+      "size": 122897,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1564,9 +1564,9 @@
     "client/runtime/scene3d/splat-segments.ts": "5c5718cea50704edf25a9b4082f003dc5516618fea287c7f14e3c02a6fba1705",
     "client/runtime/scene3d/splat-settings.ts": "32fc1fadf9bb6d7ac5cd05b946e5b95bfb1a5731d905fa90eeb948e2598d3a2e",
     "client/runtime/scene3d/splat-slots.ts": "aa49adaefc503956b125c98fc646f23c50d4892d3e5c9f1035d7ec59824dc969",
-    "client/runtime/scene3d/splat-sort-wgsl.ts": "b2809e1b4e32c3de28f5d9dfe502c16332347467550752328928e033bb2bf1f7",
+    "client/runtime/scene3d/splat-sort-wgsl.ts": "bcc86b5aa4147ad0d102d73d806611ccc3265d6b498c944e9a5886608e5a4e95",
     "client/runtime/scene3d/splat-stream.ts": "871fd983dbc0161b03a4a6757dde71f7f555231d863014f560a3b7481eb79434",
-    "client/runtime/scene3d/splat-wgpu.ts": "17386668b410401a263a50c7428ce5ebe4754a2aa354e244bd093991b477b6b8",
+    "client/runtime/scene3d/splat-wgpu.ts": "581e9866884348a2373a199729de3b67af7fe96bcd74dcf2597dca3a5b5e5d36",
     "client/runtime/scene3d/splat-wgsl.ts": "f05c5647d18aaf127ccd99f2ddd6e415cd8ad3a086612f5d0b813fed16ed7afc",
     "client/runtime/scene3d/ssr-wgpu.ts": "601cc6599deef6092a3aefb02123ce3cb7edec828f251914642a69e705f48fda",
     "client/runtime/scene3d/studio-ibl-bridge.ts": "af58e450bff7221fa9db1a59a609ebc45f39f3c8573c53f650b994beaf03b715",

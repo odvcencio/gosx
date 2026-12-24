@@ -260,6 +260,9 @@
 - **Splat settings that did nothing (`scene`, `client/runtime/scene3d`):**
   - `Opacity`, `Tint`, `PointScale`, `SHDegree`, `ClipMin` and `ClipMax` now change the picture, and WebGL2 draws spherical harmonics as WebGPU does.
   - A splat follows its `ParentNode`, shows its `FallbackPosterURL` until it has loaded, and reacts to create, patch, transform and remove commands.
+- **Faster sorting of large splat clouds on WebGPU (`client/runtime/scene3d`):**
+  - A cloud of more than 4,096 splats is sorted again whenever the camera moves. Most of that time went into adding up counts in a single GPU workgroup. The work is now spread over the GPU, and the splats are drawn in exactly the same order.
+  - Such a cloud no longer needs a separate shader on a device with the optional `subgroups` feature. That shader did not compile, so sorting failed where a scene asked for the feature.
 - **Splats that drew twice (`client/runtime/scene3d`):**
   - On WebGPU, a splat outside the view could make the last splat of a cloud of up to 4,096 draw twice, too large and too bright.
 - **Sound settings that did nothing (`scene`, `client/js/bootstrap-src`):**
