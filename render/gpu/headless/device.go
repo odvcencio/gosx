@@ -2900,7 +2900,7 @@ func (p *litProgram) tint(solid [4]float32) [4]float32 {
 		solid[i] = float32(solid[i] * p.instanceColor[i])
 	}
 	if p.material.blended {
-		solid[3] *= p.instanceColor[3]
+		solid[3] = float32(solid[3] * p.instanceColor[3])
 	}
 	return solid
 }
