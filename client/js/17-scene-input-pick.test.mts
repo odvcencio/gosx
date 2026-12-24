@@ -168,6 +168,34 @@ test("a Points particle is pickable and reports the Go distance", () => {
   assert.equal(hit.inside, true);
 });
 
+test("a hit in a scene drawn from a floating origin is reported in world coordinates", () => {
+  const context = createContext();
+  const hit = pick(context, baseBundle({ points: [pointsLayer({})], worldOrigin: { x: 1024, y: 0, z: -512 } }));
+  assert.equal(hit.worldPosition.x, 1024);
+  assert.ok(Math.abs(hit.worldPosition.z - (-515 + POINT_THRESHOLD)) < 1e-9, `z ${hit.worldPosition.z}`);
+  assert.ok(Math.abs(hit.distance - (7 - POINT_THRESHOLD)) < 1e-9, "the distance does not change");
+  assert.deepEqual([hit.ray.origin.x, hit.ray.origin.y, hit.ray.origin.z], [1024, 0, -508], "and so is the ray");
+});
+
+test("a gizmo is grabbed where it stands in a scene drawn from a floating origin", () => {
+  const context = createContext();
+  const phases: string[] = [];
+  context.document = { addEventListener() {}, removeEventListener() {} };
+  let press: (event: object) => void = () => {};
+  context.__canvas = {
+    addEventListener(type: string, listener: (event: object) => void) { if (type === "pointerdown") press = listener; },
+    removeEventListener() {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 640, height: 360 }),
+  };
+  context.__bundle = baseBundle({ worldOrigin: { x: 1024, y: 0, z: -512 } });
+  // The x axis starts at the anchor; the pointer is just right of its foot.
+  context.__gizmo = () => ({ targetID: "cube", mode: "translate", anchor: { x: 1024, y: 0, z: -512 } });
+  context.__emit = (payload: { phase: string }) => phases.push(payload.phase);
+  vm.runInContext("setupSceneGizmoDragInteractions(__canvas, {}, () => ({cssWidth: 640, cssHeight: 360}), () => __bundle, __gizmo, __emit)", context);
+  press({ button: 0, pointerId: 1, clientX: 350, clientY: 180, preventDefault() {} });
+  assert.deepEqual(phases, ["start"]);
+});
+
 test("a Points hit names the layer, the kind and the particle", () => {
   const context = createContext();
   const bundle = baseBundle({

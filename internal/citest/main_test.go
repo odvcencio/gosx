@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -304,8 +305,8 @@ func TestBrowserShardsCoverRepositoryE2ETests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(shards) != 3 || len(night) != 2 {
-		t.Fatalf("got %d pull request and %d nightly browser shards, want 3 and 2", len(shards), len(night))
+	if len(shards) != 5 || len(night) != 2 {
+		t.Fatalf("got %d pull request and %d nightly browser shards, want 5 and 2", len(shards), len(night))
 	}
 	seen := make(map[string]int)
 	for _, shard := range append(shards, night...) {
@@ -347,6 +348,32 @@ func TestPinnedShardsSpreadHeavyTests(t *testing.T) {
 		if len(used) != layout.count() {
 			t.Errorf("%s pins use %d of %d shards: %v", layout.name, len(used), layout.count(), used)
 		}
+	}
+}
+
+// The first test of a job that starts the production docs builds them, which
+// takes 4 to 5.5 minutes in CI. In one shard they share that build.
+func TestProductionDocsTestsShareAShard(t *testing.T) {
+	files, err := filepath.Glob("../../e2e/*_test.go")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no browser tests: %v", err)
+	}
+	function := regexp.MustCompile(`(?ms)^func (Test\w+)\(.*?^}`)
+	shards := map[int][]string{}
+	for _, file := range files {
+		source, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, match := range function.FindAllSubmatch(source, -1) {
+			if bytes.Contains(match[0], []byte("startProductionDocsApp(t)")) {
+				shard := browserLayout.shardOf(string(match[1]))
+				shards[shard] = append(shards[shard], string(match[1]))
+			}
+		}
+	}
+	if len(shards) != 1 {
+		t.Errorf("tests of startProductionDocsApp are in %d shards, want 1 (pin them in browserLayout): %v", len(shards), shards)
 	}
 }
 

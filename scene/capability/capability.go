@@ -71,6 +71,18 @@ const (
 	FeatureManyLights      Feature = "many-lights"
 	FeatureTemporalUpscale Feature = "temporal-upscale"
 	FeatureMipStreaming    Feature = "mip-streaming"
+	// FeatureElioVFX is Environment.ElioVFX, which needs compute shaders.
+	FeatureElioVFX Feature = "elio-vfx"
+	// FeatureVirtualShadowMaps is Environment.VSM. Its page marking runs in
+	// compute shaders; WebGL2 draws ordinary shadow maps instead.
+	FeatureVirtualShadowMaps Feature = "virtual-shadow-maps"
+	// FeaturePathTracing is Environment.PathTracer, which runs in compute shaders.
+	FeaturePathTracing Feature = "path-tracing"
+	// FeatureGlobalIllumination is Environment.GI, which runs in compute shaders.
+	FeatureGlobalIllumination Feature = "global-illumination"
+	// FeatureGPUBVH is Environment.GPUBVH, the triangle tree that path tracing
+	// and global illumination share.
+	FeatureGPUBVH Feature = "gpu-bvh"
 )
 
 // LightKindFeatures returns the features a light of the given LightIR.Kind
@@ -155,6 +167,11 @@ var Matrix = map[Feature]map[Backend]bool{
 	// The ad hoc (1.0 - roughness * 0.65) legacy equirect-tap response —
 	// unrelated to this row — lives under FeatureEnvironmentMap below.
 	FeatureIBL: {BackendWebGPU: true, BackendWebGL: true},
+	// Ray tracing against a triangle tree needs storage buffers and compute.
+	// WebGL2 draws the rasterized scene.
+	FeaturePathTracing:        {BackendWebGPU: true, BackendWebGL: false},
+	FeatureGlobalIllumination: {BackendWebGPU: true, BackendWebGL: false},
+	FeatureGPUBVH:             {BackendWebGPU: true, BackendWebGL: false},
 	// Local PBR lighting uses WebGPU cubemap arrays. WebGL2 keeps its scene environment.
 	FeatureEnvironmentProbes: {BackendWebGPU: true, BackendWebGL: false},
 	// WebGPU uses per-view storage lists. WebGL2 evaluates its forward lights.
@@ -285,13 +302,15 @@ var Matrix = map[Feature]map[Backend]bool{
 	// against the shaded world-space normal, including the quadratic band.
 	FeatureLightProbeSH: {BackendWebGPU: true, BackendWebGL: true},
 	// Both GPU backends draw gradient and environment skies. Canvas2D degrades.
-	FeatureSkyEnvironment:  {BackendWebGPU: true, BackendWebGL: true},
-	FeatureSkyGradient:     {BackendWebGPU: true, BackendWebGL: true},
-	FeatureSkyPhysical:     {BackendWebGPU: true, BackendWebGL: true},
-	FeatureOcean:           {BackendWebGPU: true, BackendWebGL: true},
-	FeatureManyLights:      {BackendWebGPU: true, BackendWebGL: false},
-	FeatureTemporalUpscale: {BackendWebGPU: true, BackendWebGL: false},
-	FeatureMipStreaming:    {BackendWebGPU: true, BackendWebGL: false},
+	FeatureSkyEnvironment:    {BackendWebGPU: true, BackendWebGL: true},
+	FeatureSkyGradient:       {BackendWebGPU: true, BackendWebGL: true},
+	FeatureSkyPhysical:       {BackendWebGPU: true, BackendWebGL: true},
+	FeatureOcean:             {BackendWebGPU: true, BackendWebGL: true},
+	FeatureManyLights:        {BackendWebGPU: true, BackendWebGL: false},
+	FeatureTemporalUpscale:   {BackendWebGPU: true, BackendWebGL: false},
+	FeatureMipStreaming:      {BackendWebGPU: true, BackendWebGL: false},
+	FeatureVirtualShadowMaps: {BackendWebGPU: true, BackendWebGL: false},
+	FeatureElioVFX:           {BackendWebGPU: true, BackendWebGL: false},
 }
 
 func supports(b Backend, f Feature) bool {

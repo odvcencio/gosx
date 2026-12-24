@@ -64,8 +64,8 @@ func (move CameraTransition) Sample(elapsed time.Duration) (IRCamera, bool) {
 	return c, true
 }
 
-// completeCamera preserves zero-value resets in commands. IRCamera remains a
-// compact scene record; sparse maps remain sparse patches for timeline callers.
+// completeCamera preserves zero-value resets in commands. IRCamera writes only
+// its pose in full; sparse maps remain sparse patches for timeline callers.
 func completeCamera(c IRCamera) map[string]any {
 	if c.Kind == "" {
 		c.Kind = "perspective"

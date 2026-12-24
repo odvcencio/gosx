@@ -97,8 +97,8 @@ function setupWebGLRenderer() {
     "function sceneFiniteNumber(value, fallback) { const n = Number(value); return Number.isFinite(n) ? n : fallback; }",
     sliceBetween(readBootstrapSource("15a1-scene-texture-budget.ts"),
       "var SCENE_TEXTURE_UNIT_MATERIALS", "function sceneTextureMipBytes"),
-    sliceBetween(source, "function scenePBRSRGBChannelToLinear", "const SCENE_PBR_VERTEX_SOURCE"),
-    sliceBetween(source, "function scenePBRDielectricF0", "function scenePBRCacheBaseUniforms"),
+    source.slice(source.indexOf("function sceneSRGBChannelToLinear")),
+    sliceBetween(source, "function scenePBRTextureParameters", "function scenePBRCacheBaseUniforms"),
     sliceBetween(source, "function scenePBRTextureLive", "// scenePBRUploadKTX2Texture"),
     sliceBetween(source, "function scenePBRUploadImageTexture", "function scenePBRTextureDescriptor"),
     sliceBetween(source, "var sceneGLConstantCache", "function scenePBRHDRIBLAvailable"),
@@ -982,8 +982,8 @@ function setupWebGPURenderer() {
   const context = createSceneCoreContext();
   runFragment(context, [
     bufferDecls,
-    sliceBetween(source, "function sceneWebGPUSRGBChannelToLinear", "var WGSL_COMMON_CONSTANTS"),
-    sliceBetween(source, "function sceneWebGPUDielectricF0", "function webGPUObjectVertexCount"),
+    source.slice(source.indexOf("function sceneSRGBChannelToLinear")),
+    sliceBetween(source, "function wgpuIsNonNegRGB", "function webGPUObjectVertexCount"),
     sliceBetween(source, "function materialUniformData", "function wgpuCachedBindGroup"),
   ].join("\n"), "webgpu-specular-extract.js");
   return { source, context };
@@ -1294,8 +1294,8 @@ function setupWebGPUMaterialBinding() {
     sliceBetween(source, "const WGPU_SURFACE_SLOTS", "function wgpuEnsureRectLTC"),
     readBootstrapSource("16c-scene-shared-pbr.ts"),
     sliceBetween(source, "function wgpuTextureDescriptor", "function wgpuLoadTexture"),
-    sliceBetween(source, "function sceneWebGPUSRGBChannelToLinear", "var WGSL_COMMON_CONSTANTS"),
-    sliceBetween(source, "function sceneWebGPUDielectricF0", "function webGPUObjectVertexCount"),
+    source.slice(source.indexOf("function sceneSRGBChannelToLinear")),
+    sliceBetween(source, "function wgpuIsNonNegRGB", "function webGPUObjectVertexCount"),
     sliceBetween(source, "function materialUniformData", "function wgpuCachedBindGroup"),
     sliceBetween(source, "function wgpuCachedBindGroup", "function createMaterialBindGroup"),
     sliceBetween(source, "function createMaterialBindGroup", "function createFrameBindGroup"),

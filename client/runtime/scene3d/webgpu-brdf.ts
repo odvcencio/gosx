@@ -322,6 +322,13 @@ let u = clamp(dot(offset, wDir), -wLen, wLen);
 let v = clamp(dot(offset, hDir), -hLen, hLen);
 return center + wDir * u + hDir * v;
 }
+// Range and decay of a panel, by the distance to its centre. A decay of 2 is the
+// panel's own falloff; a range of 0 is no limit.
+fn rectAreaFade(distance: f32, range: f32, decay: f32) -> f32 {
+var fade = pow(max(distance, 1.0), 2.0 - decay);
+if (range > 0.0) { let ratio = clamp(1.0 - pow(distance / range, 4.0), 0.0, 1.0); fade *= ratio * ratio; }
+return fade;
+}
 fn rectAreaLightRadiance(light: Light, P: vec3f, N: vec3f, V: vec3f, albedo: vec3f, roughness: f32, metalness: f32, F0: vec3f, F90: f32, NoV: f32) -> vec3f {
 let center = light.position.xyz;
 let halfWidth = light.areaHalfWidth.xyz;
@@ -330,9 +337,9 @@ let formFactor = rectAreaFormFactor(N, P, halfWidth, halfHeight, center);
 if (formFactor <= 0.0) {
 return vec3f(0.0);
 }
-let radiance = light.color.rgb * light.direction.w;
+let radiance = light.color.rgb * light.direction.w * rectAreaFade(distance(center, P), light.color.a, light.params.x);
 var out = albedo * (1.0 - metalness) * radiance * formFactor;
-if (arrayLength(&rectLTCTable) == 4096u && gosxAnisoStrength <= 0.0001) {
+if (arrayLength(&rectLTCTable) >= 4096u && gosxAnisoStrength <= 0.0001) { // virtual shadow map records can follow the LTC data
 let spec = radiance * rectLTCSpecular(N, V, NoV, roughness, center - P, halfWidth, halfHeight, F0, vec3f(F90));
 gosxSpecularRadiance += spec;
 return out + spec;

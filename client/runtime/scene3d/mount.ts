@@ -110,7 +110,7 @@
       await applySceneCommands(sceneState, initialRuntimeCommands);
       if (!scene3DFactoryCurrent()) { retireSceneModelTextureVariantScopes(sceneState); return {}; }
     }
-    if (sceneUsesInput(props, sceneState)) await sceneLoadMountParts(props, sceneState); // focusable nodes
+    await sceneLoadMountParts(props, sceneState); // parts the state asks for: focusable nodes, motion
     if (!scene3DFactoryCurrent()) { retireSceneModelTextureVariantScopes(sceneState); return {}; }
 
     const sceneMountOwner = { m: mount };
@@ -123,6 +123,7 @@
     sceneState._modelOwner = scene3DFactoryOwned;
     sceneState._modelStatusMount = mount;
     sceneState._crowdWebGLRequested = sceneForcesWebGL(props) || sceneRequiresWebGL(props) || scenePrefersWebGPU(props);
+    sceneState._crowdWaiters = sceneState._crowdWebGLRequested ? [] : null; // crowds whose file arrives before the renderer
     // Parse the immutable inline shader manifest once per mount.
     const mountedWaterShaderSources = typeof window !== "undefined" &&
       window.__gosx_scene3d_water_shader_sources_by_id &&
@@ -246,7 +247,7 @@
       if (runtimeScene) {
         return { wants: true, reason: "runtime-program" };
       }
-      if (sceneState.animations?.some((clip: any) => clip.channels.some((channel: any) => channel.property === "translation" && (clip.duration > 0 || clockSeconds < channel.times.at(-1))))) {
+      if (sceneState.animations?.some((clip: any) => clip.channels.some((channel: any) => ["translation", "rotation", "scale"].includes(channel.property) && (clip.duration > 0 || clockSeconds < channel.times.at(-1))))) {
         return { wants: true, reason: "translation" };
       }
       const materialProgram = sceneMotionProgram("materialMotionProgram");
@@ -262,6 +263,7 @@
       if (renderer?.kind === "webgpu" && particles && particles.enabled === true && particles.speed !== 0) return { wants: true, reason: "selena-effect" };
       if (Array.isArray(sceneState.deformables) && sceneState.deformables.some((d: any) => d && d.enabled !== false)) return { wants: true, reason: "deformable" }; if (sceneState.environment && sceneState.environment.ocean) return { wants: true, reason: "ocean" };
       if (sceneState.environment?.crowds?.length) return { wants: true, reason: "crowd" }; // crowd fans animate on the scene clock (crowd*.ts)
+      if (renderer?.kind === "webgpu" && sceneState.environment?.elioVFX?.enabled) return { wants: true, reason: "elio-vfx" };
       if (Array.isArray(sceneState.waterSystems) && sceneState.waterSystems.length > 0) {
         if (sceneWaterSystemsPaused(sceneState)) {
           return { wants: false, reason: "water-paused" };
@@ -451,6 +453,7 @@
       return {};
     }
     mount.appendChild(canvas);
+    sceneShowSplatPoster(mount, sceneState.splats);
     scenePublishWaterShaderSourcesToMount(mount, canvas, mountedWaterShaderSources);
     setAttrValue(mount, sceneAttr("water-frame-seq"),
       Array.isArray(sceneState.waterSystems) && sceneState.waterSystems.length ? "0" : "");
@@ -593,6 +596,7 @@
     }
     let textureProfileApplyGeneration = 0;
     sceneState._crowdRenderer = renderer;
+    sceneReleaseCrowdWaiters(sceneState, true);
     settleSceneModelTextureVariantScope(
       sceneState._modelTextureVariantScope,
       sceneModelTextureVariantContextForRenderer(renderer, sceneState._textureDeliveryProfile)
@@ -693,7 +697,7 @@
         oceanTier: sceneLowHardware() ? "low" : "high", warmup: sceneShaderWarmupFrame(mount, props, renderer), textAtlases: sceneRegisterTextAtlases(props, mount),
         clockRevision: clockSubmission.requested,
         displayDeltaMS: displayDeltaMS,
-        active: active,
+        active: active, qualityOptions: sceneState.webglQualityOptions,
         qualityEnabled: qualityEnabled,
         qualityTier: adaptiveQuality.tier || "fixed",
         qualityRevision: Math.max(0, Math.floor(sceneNumber(adaptiveQuality.qualityRevision, 0))),
@@ -722,7 +726,7 @@
     }
 
     function renderSceneLayers(bundle: any = latestBundle) {
-      if (bundle?.splats?.length) { const a = (window as any).__gosx_scene3d_splat_api; if (a?.syncMount) a.syncMount(mount, canvas, renderer, bundle, () => scheduleRender("splat-ready")); else (window as any).ensureSceneGatedFeatureLoaded?.("splat", "gosxScene3dSplatUrl", "", true)?.then?.(() => scheduleRender("splat-chunk-loaded"))?.catch?.(() => {}); }
+      if (bundle?.splats) (window as any).__gosx_scene3d_splat_api?.syncMount?.(mount, canvas, renderer, bundle, () => scheduleRender("splat-ready"));
       syncSceneNodeFocusProxies.call(null, sceneFocusProxies, bundle, sceneState);
       overlay.render(bundle, viewport.cssWidth, viewport.cssHeight);
     }
@@ -1694,9 +1698,9 @@
 	      target.addEventListener("gosx:scene3d:resource-ready", onSceneResourceReady);
 	    }
 
-	    function onSceneResourceReady() {
+	    function onSceneResourceReady(event?: any) {
 	      if (!disposed) {
-	        scheduleRender("resource-ready");
+	        scheduleRender(event?.detail === "converging" ? "temporal-settle" : "resource-ready");
 	      }
 	    }
 
@@ -2125,7 +2129,7 @@
       // instanced mesh after the mount settled. Ask for the compute chunk
       // again here; ensureComputeFeatureLoaded caches, so a scene that already
       // has it, or never needs it, pays two array checks.
-      requestSceneComputeFeatureIfNeeded(sceneState, scheduleRender);
+      requestSceneComputeFeatureIfNeeded(sceneState, scheduleRender, latestBundle?.materials);
       if (frameDriver.active()) return; // the driver's next frame draws it
       if (initPending) {
         initReason = lastRenderReason;
@@ -2730,6 +2734,14 @@
     // onHubMessage — a cue redelivered on an unchanged seq is a no-op here.
     let lastSceneAudioSeq = 0;
     const sceneLoadEnvironmentChunks = sceneEnvironmentChunkLoader(sceneState, mount, () => { if (!disposed) scheduleRender("lazy-chunks"); });
+    const sceneDrawnEffects = () => inspectorOverlay ? inspectorOverlay.effects(sceneState.postEffects) : sceneState.postEffects, sceneAskForStillFrames = sceneStillFrames(sceneState, sceneDrawnEffects, () => !sceneAnimationState().wants, scheduleRender);
+    const sceneLoadScreenFX = sceneScreenFXLoader(sceneState, () => renderer, () => {
+      if (disposed) return;
+      // Both use one context: disposing the old renderer later would cancel the new one's shader links.
+      renderer.dispose(); renderer = sceneRendererLostStub;
+      const made = createSceneWebGLResult(canvas, props, capability, "");
+      if (made?.renderer ? swapRenderer(made.renderer, mount.getAttribute("data-gosx-scene3d-renderer-fallback") || "") : fallbackSceneRenderer("webgl-shader-failed")) scheduleRender("screen-fx");
+    });
 
     function applySceneHubEvent(eventName: any, data: any, reason: any) {
       const cameraChanged = sceneApplyCameraLiveEvent(sceneState, data);
@@ -2773,7 +2785,7 @@
         gosxAudio.play(clip, {
           volume: cue.volume,
           rate: cue.rate,
-          loop: Boolean(cue.loop),
+          loop: cue.loop,
           bus: cue.bus,
           pan: cue.pan,
           position: cue.position,
@@ -3064,13 +3076,10 @@
         if (c + width > count) break;
         i = c + width;
         if (meshId == null || uniformName == null) continue;
+        const value = width === 1 ? f[c] : Array.prototype.slice.call(f, c, c + width);
+        if (window.__gosx_scene3d_motion_api?.material(sceneState, String(meshId), uniformName, value)) continue;
         const uniforms = sceneResolveMaterialUniforms(sceneState, meshId);
-        if (!uniforms) continue;
-        if (width === 1) {
-          uniforms[uniformName] = f[c];
-        } else {
-          uniforms[uniformName] = Array.prototype.slice.call(f, c, c + width);
-        }
+        if (uniforms) uniforms[uniformName] = value;
       }
     }
     function publishReady() {
@@ -3138,6 +3147,7 @@
       performance.clearMarks(end);
     }
     function renderMountedFrame(bundle: any, now: number, frameStart: number, checkEmpty = false) {
+      bundle.stillFrames = sceneState._stillFrames;
       if (sceneWorkerRoute.ownsCanvas) {
         // DOM layers stay here; the worker draws the canvas.
         sceneWorkerRoute.sendFrame?.({ bundle, viewport, timestamp: now, meta: createSceneRenderFrameMeta(now) });
@@ -3248,7 +3258,7 @@
             applySceneMotionBindings(runtimeBundle, sceneState, sceneControlHandle),
             sceneFrameCamera(runtimeBundle.camera || sceneState.camera),
           );
-          effectiveBundle.splats = sceneState.splats; effectiveBundle.deformables = Array.isArray(sceneState.deformables) ? sceneState.deformables : []; effectiveBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); effectiveBundle.waterShaderSourcesByID = mountedWaterShaderSources; effectiveBundle.gpuDriven = sceneState.gpuDriven; effectiveBundle.simAlpha = frameOwner.alpha;
+          effectiveBundle.splats = sceneStateSplats(sceneState, timeSeconds); effectiveBundle.deformables = Array.isArray(sceneState.deformables) ? sceneState.deformables : []; effectiveBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); effectiveBundle.waterShaderSourcesByID = mountedWaterShaderSources; effectiveBundle.gpuDriven = sceneState.gpuDriven; effectiveBundle.simAlpha = frameOwner.alpha;
           sceneHydrateBundleWaterShaderSources(effectiveBundle, effectiveBundle.waterShaderSourcesByID);
           effectiveBundle.driverCamera = Boolean(frameDriver.camera());
           latestBundle = effectiveBundle;
@@ -3267,12 +3277,13 @@
       // the bundle build below, so the next createSceneRenderBundle (and the
       // selena per-frame re-pack) observes them.
       applyWasmMaterialMotionFrame(timeSeconds);
-      if (sceneAdvanceTransitions(sceneState, now)) sceneLoadEnvironmentChunks();
-      applySceneFrameLOD(props, sceneState, sceneControlHandle);
+      if (sceneAdvanceTransitions(sceneState, now)) sceneLoadEnvironmentChunks(); sceneLoadScreenFX(); sceneState._stillFrames = sceneAskForStillFrames(reason);
+      applySceneFrameLOD(props, sceneState, sceneControlHandle, timeSeconds);
+      const pose = sceneMotionPose(sceneState, timeSeconds);
       if (perfEnabled) performance.mark("scene3d-bundle-start");
       const activeCamera = frameDriver.camera() || sceneViewportCamera(sceneCurrentControlCamera(sceneControlHandle.controller, sceneState.camera, sceneState._scrollCamera), sceneState.camera, viewport), bundleSerial = frameOwner.serial; const audioMixer = window.__gosx && window.__gosx.audioMixer; if (audioMixer && audioMixer.updateCamera) audioMixer.updateCamera(activeCamera); const expensivePassCadence = sceneAdaptiveExpensivePassCadence(adaptiveQuality);
       if (sceneFrameOwnerCanReuse(frameOwner, latestBundle, renderer, viewport, activeCamera, () => sceneState._scrollCamera || sceneState._gosxMotionController?.active || sceneControlHandle?.advance || sceneOwnAnimationState().wants)) {
-        publishSceneFrameCamera(latestBundle.camera, reason);
+        publishSceneFrameCamera(latestBundle.sourceCamera || latestBundle.camera, reason);
         if (perfEnabled) finishScenePerfMeasure("scene3d-bundle");
         return renderMountedFrame(Object.assign(latestBundle, { timeSeconds, simAlpha: frameOwner.alpha, expensivePassCadence }), now, frameStart, true);
       }
@@ -3292,18 +3303,18 @@
         viewport.cssHeight,
         sceneState.background,
         activeCamera,
-        sceneFilterObjectsByQualityGroups(sceneMotionObjects.call(null, sceneStateObjectsWithMaterials(sceneState), sceneState, timeSeconds), sceneQualityLadderAdmittedGroups(adaptiveQuality)),
-        sceneStateLabels(sceneState),
-        sceneStateSprites(sceneState),
-        sceneStateHTML(sceneState),
-        sceneStateLights(sceneState),
+        sceneFilterObjectsByQualityGroups(sceneMotionObjects.call(null, sceneStateObjectsWithMaterials(sceneState), sceneState, timeSeconds, pose), sceneQualityLadderAdmittedGroups(adaptiveQuality)),
+        pose("label", sceneStateLabels(sceneState)),
+        pose("sprite", sceneStateSprites(sceneState)),
+        pose("html", sceneStateHTML(sceneState)),
+        pose("light", sceneStateLights(sceneState)),
         sceneState.environment,
         timeSeconds,
-        budgetedPoints,
-        sceneStateInstancedMeshesWithMaterials(sceneState),
-        qualityScaledComputeParticles,
+        pose("points", budgetedPoints),
+        pose("instanced", sceneStateInstancedMeshesWithMaterials(sceneState)),
+        pose("compute", qualityScaledComputeParticles),
         sceneState.waterSystems,
-        inspectorOverlay ? inspectorOverlay.effects(sceneState.postEffects) : sceneState.postEffects,
+        sceneDrawnEffects(),
         sceneState.postFXMaxPixels,
         sceneBool(props && Object.prototype.hasOwnProperty.call(props, "showGrid") ? props.showGrid : (props && props.debugGrid), false),
         {
@@ -3320,11 +3331,11 @@
         }, sceneState, frameOwner.arrays, sceneState.splats,
       ), sceneState, sceneControlHandle);
       sceneFrameOwnerRetain(frameOwner, bundleSerial, renderer, viewport, activeCamera);
-      latestBundle.ribbons = sceneStateRibbons(sceneState);
+      latestBundle.ribbons = sceneStateRibbons(sceneState); if (latestBundle.worldOrigin) latestBundle.ribbons = (window as any).__gosx_scene3d_world_stream_api.host.ribbons(sceneState, latestBundle.ribbons, latestBundle.worldOrigin);
       latestBundle.deformables = Array.isArray(sceneState.deformables) ? sceneState.deformables : [];
       latestBundle.simAlpha = frameOwner.alpha; latestBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); latestBundle.waterShaderSourcesByID = mountedWaterShaderSources; latestBundle.gpuDriven = sceneState.gpuDriven; latestBundle.computeBudgetScale = computeQualityScale; latestBundle.expensivePassCadence = expensivePassCadence; latestBundle.computeGraphs = Array.isArray(sceneState.computeGraphs) ? sceneState.computeGraphs : []; sceneHydrateBundleWaterShaderSources(latestBundle, latestBundle.waterShaderSourcesByID);
       latestBundle.driverCamera = Boolean(frameDriver.camera());
-      publishSceneFrameCamera(latestBundle.camera, reason);
+      publishSceneFrameCamera(latestBundle.sourceCamera || latestBundle.camera, reason);
       // Both renderers report point admission after the quality filter.
       const qualityPoints = Array.isArray(latestBundle.points) ? latestBundle.points : {};
       publishSceneFrameAttr(sceneAttr("point-quality-skipped"), String(qualityPoints.qualitySkippedCount || 0));
@@ -3700,7 +3711,7 @@
           executedPasses: gpu?.executedPasses?.slice() || [],
           shadersCreated: gpu?.shadersCreated || 0,
           pipelinesCreated: gpu?.pipelinesCreated || 0,
-          computeBudgetScale: sceneQualityLadderComputeBudgetScale(adaptiveQuality),
+          computeBudgetScale: sceneQualityLadderComputeBudgetScale(adaptiveQuality), expensivePassCadence: sceneAdaptiveExpensivePassCadence(adaptiveQuality),
         };
       },
       getTelemetry() {
@@ -3786,7 +3797,7 @@
             sceneState.postFXMaxPixels = nextPostFXMaxPixels;
             applyScenePostFXState(mount, sceneState);
           }
-        }
+        } if (Object.keys(partial).some(key => /^(autoQualityGovernor|adaptive(Severe)?CooldownMS)$/.test(key))) sceneApplyGovernorSettings(adaptiveQuality, props);
         const bindings = sceneDOMRegionBindings(partial);
         if (bindings !== undefined) domRegionTracker.configureBindings(bindings);
         if (Object.prototype.hasOwnProperty.call(partial, "qualityRung") && adaptiveQuality.mode === "ladder") {
@@ -3823,7 +3834,7 @@
     };
     if(experience){
       publishMetrics=experience.metrics(props.metricsSignal,()=>sceneRendererFrameTiming(renderer,renderTiming));
-      dayCycle=experience.cycle(props.dayCycle,sceneState,{light:hashLightContent,environment:hashEnvironmentContent});
+      dayCycle=experience.cycle(props.dayCycle,sceneState,{light:hashLightContent,environment:hashEnvironmentContent,color:sceneColorRGBA});
       exploration=experience.exploration(mount,props,sceneState,handle,scheduleRender,applySceneAudioCue,(commands: any)=>applySceneCommands(sceneState,commands));
     }
     (handle as any).setDayHour = (hour: number) => { if (dayCycle) {dayCycle.seek(hour);scheduleRender("day-cycle-seek");} };

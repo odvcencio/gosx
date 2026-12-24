@@ -227,8 +227,11 @@ func applyStageDiff(t *testing.T, browser *browserPage, revision int, previous, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	browser.eval(t, fmt.Sprintf(`(() => {const m=document.getElementById('stage');window.stageApplied=0;m.addEventListener('gosx:scene3d:commands-applied',e=>{window.stageApplied=e.detail.revision;});m.dispatchEvent(new CustomEvent('gosx:scene3d:commands',{detail:{revision:%d,commands:%s}}));return true})()`, revision, commands), nil)
+	browser.eval(t, fmt.Sprintf(`(() => {const m=document.getElementById('stage');window.stageApplied=0;m.addEventListener('gosx:scene3d:commands-applied',e=>{window.stageApplied=e.detail.revision;window.stageDrawn=m.__gosxScene3DHandle.getFrameStats().completeFrames;});m.dispatchEvent(new CustomEvent('gosx:scene3d:commands',{detail:{revision:%d,commands:%s}}));return true})()`, revision, commands), nil)
 	browser.waitFor(t, fmt.Sprintf(`window.stageApplied === %d`, revision), 20*time.Second, "the commands to apply")
+	// A software renderer pauses between frames, so the picture can stay the same
+	// for longer than three screenshots take. Wait for a frame of the new scene.
+	browser.waitFor(t, `(s => s.completeFrames > window.stageDrawn && !s.pendingResources)(document.getElementById('stage').__gosxScene3DHandle.getFrameStats())`, 20*time.Second, "a frame with the commands")
 }
 
 // differingPixels counts the pixels of two same-sized images whose largest

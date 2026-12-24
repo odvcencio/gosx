@@ -314,11 +314,15 @@ for (const castShadow of [false, true]) {
 test("backends without retained geometry and features that read mesh records keep per-object draws", async () => {
   const props = [0, 1].map((i) => authored(0, { id: "o" + i, x: i * 4 }));
   assert.equal((await mountScene(props, {})).frame().batches, 0);
-  for (const key of ["gi", "pathTracer", "gpuBVH", "vsm", "visBuffer", "swRaster", "ocean"]) {
+  for (const key of ["gi", "pathTracer", "vsm", "visBuffer", "swRaster", "ocean"]) {
     const scene = await mountScene(props);
     scene.state.environment = scene.api.normalizeSceneEnvironment({ [key]: { enabled: true } }, null);
     assert.equal(scene.frame().batches, 0, key);
   }
+  // GPUBVH only shares a tree between gi and pathTracer; on its own nothing reads one.
+  const tree = await mountScene(props);
+  tree.state.environment = tree.api.normalizeSceneEnvironment({ gpuBVH: { enabled: true } }, null);
+  assert.equal(tree.frame().batches, 1, "gpuBVH alone");
 });
 
 test("the WebGPU renderer uploads 64 bytes when one batched object moves", async () => {

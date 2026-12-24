@@ -1,7 +1,11 @@
 package scene
 
 import (
+	"bytes"
+	"log"
 	"math"
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -99,6 +103,18 @@ func TestDecalOrientationFacesNormal(t *testing.T) {
 }
 
 func TestDecalsLowerDropsUnknownMaterialAndDedupes(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	Decals{
+		Materials: []DecalMaterial{{Name: "twice"}, {Name: "twice"}, {Name: "wide", Columns: 64}},
+		Items:     []ProjectedDecal{{Material: "nowhere"}},
+	}.lower()
+	for _, want := range []string{`"twice" is declared twice`, `"wide" has 64 atlas columns`, `names material "nowhere"`} {
+		if !strings.Contains(logged.String(), want) {
+			t.Errorf("log lacks %s: %s", want, logged.String())
+		}
+	}
 	ir := Decals{
 		Materials: []DecalMaterial{{Name: "a"}, {Name: "a", Albedo: "/dup.png"}, {Name: "b", Columns: 4, Rows: 4}},
 		Items:     []ProjectedDecal{{Material: "b"}, {Material: "missing"}, {Material: "a", Tint: "#00ff00"}},

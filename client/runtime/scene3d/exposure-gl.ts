@@ -137,8 +137,8 @@ function createSceneWebGLAutoExposure(gl: any) {
       gl.uniform4f(uniforms.settings, settings.minExposure, settings.maxExposure, settings.key, settings.compensation);
       gl.uniform4f(uniforms.rates, settings.speedUp, settings.speedDown, dt, reset ? 1 : 0); gl.uniform1f(uniforms.level, 6); gl.uniform1f(uniforms.luminanceScale, calibrationScale);
       drawSceneFullscreenQuad(gl, quad.vao);
-      // Multiply only color attachment 0; the specular MRT target keeps its value.
-      gl.bindFramebuffer(gl.FRAMEBUFFER, renderTarget.framebuffer); gl.viewport(0, 0, w, h);
+      // Multiply only color attachment 0 of the resolved frame, which the post chain reads; the specular MRT target keeps its value.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, renderTarget.resolved || renderTarget.framebuffer); gl.viewport(0, 0, w, h);
       gl.useProgram(programs.apply.program);
       bindTexture(0, next.texture, uniforms.exposure);
       gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ZERO, gl.SRC_COLOR, gl.ZERO, gl.ONE);

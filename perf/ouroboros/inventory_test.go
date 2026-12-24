@@ -541,8 +541,9 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		"__gosx_scene3d_asset_ext",
 		// Opt-in stadium and arena crowds (Environment.Crowds) in the lazy crowd chunk.
 		"__gosx_scene3d_crowd_api",
-		"__gosx_scene3d_depthfx_api", // Decals and motion blur, in the on-demand depthfx chunk.
-		"__gosx_scene3d_smaa_api",    // SMAA, in the on-demand smaa chunk.
+		"__gosx_scene3d_depthfx_api",   // Decals and motion blur, in the on-demand depthfx chunk.
+		"__gosx_scene3d_smaa_api",      // SMAA, in the on-demand smaa chunk.
+		"__gosx_scene3d_screen_fx_api", // Occlusion, reflections and transparency on WebGL2, in the screen-fx chunk.
 		// TAA, depth of field and auto exposure, in the per-backend postfx chunks.
 		"__gosx_scene3d_postfx_webgl_api", "__gosx_scene3d_postfx_webgpu_api",
 		// Opt-in clustered lighting and local environment probes in their lazy Scene3D chunks.
@@ -577,8 +578,21 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		"__gosx_scene3d_splat_api",
 		// Parts split out of the core and WebGPU chunks: camera controls, pointer input, the WebGPU post chain and the GPU-driven host.
 		"__gosx_scene3d_controls_api", "__gosx_scene3d_input_api", "__gosx_scene3d_webgpu_post_api", "__gosx_scene3d_gpu_driven_host_api",
+		// Transitions, clip poses and animated materials after the first frame.
+		"__gosx_scene3d_motion_api",
+		// Area lights and hair, which the WebGL2 renderer calls too.
+		"__gosx_scene3d_hair_sss_wgpu_api",
+		// The shadow atlas planner both renderers call.
+		"__gosx_scene3d_shadows_api",
+		// The open ocean of each renderer, which bootstrap.js carries inline.
+		"__gosx_scene3d_webgl_ocean_api",
+		"__gosx_scene3d_webgpu_ocean_api",
 		// Frame graph reuse for Selena post chains, and the Selena effect chunk that draws them.
 		"__gosx_scene3d_frame_graph_api", "__gosx_scene3d_selena_effect_api",
+		// World streaming and floating origins, in the on-demand world-stream chunk; the core asks for it each frame.
+		"__gosx_scene3d_world_stream_api",
+		// Shader warm-up, in the on-demand warmup chunk, and the compiled-pipeline record it brings along.
+		"__gosx_scene3d_warmup_api", "__gosx_scene3d_pipeline_idb_cache_api",
 		// Host-set switches: false turns automatic batching of objects or rigid model instances off for a page.
 		"__gosx_scene3d_object_batches", "__gosx_scene3d_rigid_batches"))
 	if !equalStrings(audit.Reconciliation.MissingFromAnchor, wantReceiptOnly) {

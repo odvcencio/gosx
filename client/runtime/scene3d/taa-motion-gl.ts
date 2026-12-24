@@ -42,7 +42,8 @@ void main() {
     vec4 current = texture(u_texture, v_uv);
     float depth = texture(u_depthTexture, v_uv).r;
     vec2 texel = 1.0 / vec2(textureSize(u_texture, 0));
-    if (u_temporalParams.w < 0.5) { fragColor = current; return; }
+    if (u_temporalParams.w < 0.5) { fragColor = current; return; } // no history
+    if (u_temporalParams.w > 1.5) { fragColor = mix(current, texture(u_history, v_uv), 1.0 - 1.0 / u_temporalParams.w); return; } // still scene: every frame counts equally
     float nearDepth = depth, farDepth = depth;
     for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
         float d = texture(u_depthTexture, v_uv + vec2(x, y) * texel).r;
@@ -57,8 +58,7 @@ void main() {
     vec4 clip = u_previousProjection * previousPosition;
     if (clip.w <= 0.0) { fragColor = current; return; }
     vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
-    bool mover = false;
-    float maskReactive = 0.0;
+    bool mover = false; float maskReactive = 0.0;
     if (u_motion.x > 0.5) {
         vec4 velocity = texture(u_velocity, v_uv);
         if (velocity.a > 0.5 && velocity.a < 1.5 && abs(velocity.b + viewPosition.z) <= 0.02 * abs(viewPosition.z) + 0.02) { uv = v_uv + velocity.xy; mover = true; }
@@ -464,10 +464,10 @@ const SCENE_WEBGL_MOTION_IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0,
 // records of last frame's model matrix and joint palette. helpers comes from
 // the PBR renderer: { attribute, data, indices } bind an object's cached
 // direct streams and authored indices.
-function createSceneWebGLMotionVectors(gl: any) {
+function createSceneWebGLMotionVectors(gl: any, programs?: any) {
   var water = new Float32Array(20);
   var canDraw = Boolean(gl.getExtension("EXT_color_buffer_float"));
-  var st: any = { gl: gl, records: new Map(), instanced: new Map(), maskDrawn: false, track: false, untracked: 0, instancedVelocityDraws: 0, instancedMaskDraws: 0, lastHelpers: null, programs: {}, target: null, vao: null, width: 0, height: 0, frame: 0, active: false,
+  var st: any = { gl: gl, records: new Map(), instanced: new Map(), maskDrawn: false, track: false, untracked: 0, instancedVelocityDraws: 0, instancedMaskDraws: 0, lastHelpers: null, programs: programs || {}, target: null, vao: null, width: 0, height: 0, frame: 0, active: false,
     current: new Float32Array(16), previous: new Float32Array(16), currentVP: new Float32Array(16), previousVP: new Float32Array(16),
     water: water, ocean: water.subarray(0, 4), pools: water.subarray(4, 20) };
   return {

@@ -9,6 +9,10 @@
   const INST = 40;  // float32s per instance: model 16, inverse 16, uv rect 4, tint 4
   const MAX_DECALS = 8192;
   const MAT_FLOATS = 16;
+  const warned: Record<string, boolean> = {};
+  const warnOnce = (message: string): void => {
+    if (!warned[message]) { warned[message] = true; console.warn("[gosx] decals: " + message); }
+  };
 
   const lin = (c: number): number => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
 
@@ -61,7 +65,7 @@
     let instCenter = new Float32Array(0); // x, y, z, radius per sorted instance
     let total = 0;
     let setVersion = 0;
-    const poolSig = new Float64Array(16); // [count, revision] per pool name, up to 8 pools
+    const poolSig: number[] = []; // [count, revision] per pool name
     let lastPrepared = -1;
     let prepareCached = false;
     const lastVP = new Float32Array(16);
@@ -81,9 +85,9 @@
       effect = next;
       materials = (Array.isArray(next.materials) ? next.materials : []).map(normalizeMaterial);
       staticRecords = Array.isArray(next.records) ? Float32Array.from(next.records) : new Float32Array(0);
-      poolNames = Array.isArray(next.pools) ? next.pools.filter((n: any) => typeof n === "string").slice(0, 8) : [];
+      poolNames = Array.isArray(next.pools) ? next.pools.filter((n: any) => typeof n === "string") : [];
       maxDistance = typeof next.maxDistance === "number" && next.maxDistance > 0 ? next.maxDistance : 120;
-      poolSig.fill(-1);
+      poolSig.length = 0;
       setVersion++;
     }
 
@@ -117,6 +121,7 @@
         stores.push(store);
         if (store && store.data) n += Math.min(store.count | 0, (store.data.length / REC) | 0);
       }
+      if (n > MAX_DECALS) warnOnce("more than " + MAX_DECALS + " decals; the rest are not drawn");
       n = Math.min(n, MAX_DECALS);
       grow(n);
       let at = 0;

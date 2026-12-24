@@ -72,6 +72,50 @@ and shares the table across panels. The first panel uploads the table
 when it becomes available. Anisotropic highlights and frames rendered
 before the table loads use a representative point on the panel.
 
+`Range` fades a panel out at that distance from its centre; 0 means no limit.
+`Decay` changes how the panel dims beyond 1 unit: 2 (the default) is the
+falloff of the panel itself, and `scene.Zero` stops it from fading. Point and
+spot lights use `Decay` the same way with or without a `Range`; their default
+is 2 and their default `Range` is no limit.
+
+## Add disk and tube lights
+
+`Environment.AreaLights` takes up to 32 rect, disk and tube lights. Both
+browser renderers draw them; a WebGL2 device with fewer than 1024 fragment
+uniform vectors draws the first 8.
+
+```go
+scene.Environment{AreaLights: []scene.AreaLight{{
+    Shape: scene.AreaLightTube, Position: scene.Vec3(0, 2, 0),
+    Tangent: scene.Vec3(1, 0, 0), Width: 2, Radius: 0.08,
+    Color: "#ffd9a0", Intensity: 6, CastShadow: true,
+}}}
+```
+
+`Color` is a hex or `rgb()` colour. An unknown colour or shape is reported in
+the console. `CastShadow` casts from the centre of the light, within 77 degrees
+of where it faces, and takes one of the two shadow maps that directional and
+spot lights share. When those lights hold both, the area light casts no shadow
+and the console says so. Terrain and crowds receive area lights too.
+
+## Draw hair strands
+
+`HairSSSConfig.Strands` are ribbons shaded with a Marschner model and lit by
+the first directional light, on WebGPU and WebGL2.
+
+```go
+scene.Environment{HairSSS: &scene.HairSSSConfig{
+    Enabled: true,
+    Strands: []scene.HairStrand{{Points: []scene.Vector3{
+        scene.Vec3(0, 1.4, 0), scene.Vec3(0, 0.7, 0.2), scene.Vec3(0, 0, 0.3),
+    }}},
+    HairMaterial: &scene.HairMaterial{Melanin: 0.3},
+}}
+```
+
+Setting any of `HairMarschner`, `Subsurface` or `LTCAreaLights` runs only the
+ones set. With none of them, all three run. Subsurface scattering needs WebGPU.
+
 ## Add directional ambient light
 
 A probe can make surfaces facing positive X look warmer and surfaces facing
@@ -99,9 +143,21 @@ Clear the entire list for a flat ambient light.
 
 The built-in lit material shaders work in linear light. On a direct render, the material shader applies the tone curve and writes sRGB to the standard display target. With a tone-mapping post effect, the material shader writes linear radiance to the HDR target and the post pass applies the curve and the sRGB transfer. Both paths use the same transfer within each browser backend.
 
+`Environment.VolumetricFog` and `Environment.Haze` draw into the HDR target too. An effect does not change how bright lit objects are, also without a `scene.Tonemap` in `PostFX`:
+
+- `Vignette`, `ColorGrade`, `FXAA`, `SMAA`, `Sharpen`, `Grain`, `TAA` and `WBOIT` work on the display colors that the scene has without effects.
+- `Bloom`, fog, haze and the other effects work on linear light. When such an effect runs, GoSX adds the environment's tone curve and exposure after it, and before the effects of the first group at the end of the chain. A scene made only of points, particles, lines, ribbons or splats gets no added curve, because these write display colors. In a scene that mixes them with lit objects, the added curve makes them brighter.
+- On a background near white (above 230 of 255 in one channel) and without a sky, `Bloom`, `DOF`, `SSAO`, `GTAO`, `SSR`, `ContactShadows` and `MotionBlur` work on display colors too. Linear light for such a background is so bright that edges in front of it would lose their antialiasing.
+
+Put a `scene.Tonemap` in the chain to choose another curve, another exposure or another place. A chain with a `scene.CustomPost` gets no added curve: your shader receives linear light, so convert it there or add a `scene.Tonemap`.
+
 - Linear (`linear` or `none` on the environment), ACES and Reinhard use the piecewise sRGB transfer. The linear segment below `0.0031308` preserves levels just above black. Dark surfaces can look darker in scenes that were graded against the old gamma approximation.
 - The Hejl-Burgess-Dawson `filmic` curve already returns display values. GT applies the sRGB transfer in its tone-mapping pass and dithers the result by up to half an 8-bit code.
 - The renderer decodes the authored sRGB background when it inverts the tone curve for an implicit transmission pass. This keeps a flat background at its authored display values.
+
+`Props.WebGPUColorSpace: "display-p3"` configures a Display P3 canvas whenever the frame has a tone-mapping pass, which converts to it, so authored colors look the same. A frame without that pass holds only sRGB colors and keeps the sRGB canvas, so the setting adds no tone curve. `Props.WebGPUToneMapping: "extended"` uses a float canvas on a high-dynamic-range screen and lets light above 1 rise to `OpticsConfig.EDRHeadroom` times standard white (default 4); on a standard screen it changes nothing. An AgX atmosphere pass without Optics keeps standard range. WebGL2 draws sRGB and standard range. `Props.CanvasAlpha: scene.Bool(false)` makes the canvas opaque on both backends.
+
+A change to `Environment.ToneMapping` or `Environment.Exposure` while the scene runs updates the tone-mapping pass made from them. An authored `Tonemap` effect keeps its own values.
 
 DisplayWedge renders 60 opaque emissive patches with known linear RGB values, including samples on both sides of the sRGB breakpoint and highlights above white. It compares WebGL2 canvas pixels and WebGPU attachment readback to an independent reference within one 8-bit code per channel. It checks linear, ACES, Reinhard and filmic on both output paths, and GT in the HDR pass. The fixture checks the dispatched passes because GoSX promotes an authored environment tone curve to an HDR post effect when it lowers the scene. The test needs Chrome with SwiftShader and the current generated client bundles.
 
@@ -280,6 +336,22 @@ PostFX: scene.PostFX{
     },
 },
 ```
+
+A still scene keeps drawing for 40 frames after each change, about two thirds of
+a second at 60 frames per second, because TAA needs several shifted frames for
+its picture. The last 32 count equally, so the picture is smooth and ends the
+same every time. A slow device draws fewer: it stops at the first multiple of 8
+frames after two seconds, and after four seconds in any case. Then the scene stops
+drawing until the next change. With `Upscale` and TAAU the scene draws the same
+frames, but keeps the usual blend.
+
+`Environment.TAAU` is the compute upscaler (WebGPU only). `RenderScale` runs
+from 0.5 to 1, and zero means 1, which anti-aliases without upscaling. It needs a
+perspective camera; an orthographic scene draws at full size without it and the
+browser console says so.
+`ReactiveMask` also keeps less history where alpha-blended and additive meshes
+are drawn. `HistoryWeight` (default 0.92) and `Sharpness` (default 0.6) take
+`scene.Zero` to ask for none.
 
 History resets when the camera cuts (a jump of more than 2 world units or a
 turn of more than 60 degrees in one frame), when the field of view changes,

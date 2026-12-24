@@ -20,6 +20,9 @@ type QualityRungIR struct {
 	ComputeBudgetScale   float64  `json:"computeBudgetScale,omitempty"`
 	PointBudgetScale     float64  `json:"pointBudgetScale,omitempty"`
 	ExpensivePassCadence int      `json:"expensivePassCadence,omitempty"`
+	AuxiliaryScale       float64  `json:"auxiliaryScale,omitempty"`
+	MSAASampleCap        int      `json:"msaaSampleCap,omitempty"`
+	SelectiveSpecular    *bool    `json:"selectiveSpecular,omitempty"`
 }
 
 // QualityRung is one authored step of a Props.QualityLadder.
@@ -64,32 +67,50 @@ type QualityRung struct {
 
 	// ComputeBudgetScale scales particle/compute counts at this rung where
 	// the runtime supports it. Range [0, 1]; 1 = full authored budget,
-	// values are clamped at lowering time.
+	// values are clamped at lowering time. Zero means unset (full budget);
+	// use scene.Zero or a negative value to ask for none.
 	//
 	// The client runtime scales authored ComputeParticles counts before bundle
 	// creation, passes bundle.computeBudgetScale to scale VolumetricFog froxel
 	// dispatch dimensions, and forwards it to Elio scene compute graphs, in
 	// addition to publishing data-gosx-scene3d-quality-rung-compute-budget-scale.
+	// A graph reads it as a parameter named computeBudgetScale; its dispatch
+	// sizes are not scaled, and a budget of none stops the graphs.
 	ComputeBudgetScale float64
 
 	// PointBudgetScale scales Points draw counts at this rung. Range [0, 1];
 	// 1 = full authored point budget, values are clamped at lowering time.
 	// The runtime preserves every admitted point layer and draws a stable
 	// stratified sample for each layer, so demotion reduces work without
-	// dropping layer categories or reducing resolution.
+	// dropping layer categories or reducing resolution. Zero means unset (full
+	// budget); use scene.Zero or a negative value to draw no points.
 	PointBudgetScale float64
 
 	// ExpensivePassCadence: 1 = run every frame, N = run every Nth frame.
 	// This is a WORK reduction (allowed by the design law), not a
 	// resolution reduction. Values below 1 are clamped to 1 at lowering.
 	//
-	// The WebGPU renderer honors this value: the mount publishes the active
-	// rung's cadence on the render bundle (bundle.expensivePassCadence) and
-	// the shadow and normal/roughness (AO/SSR prepass) passes run only on
-	// frames where frameSeq % cadence == 0, reusing the previous frame's
-	// texture on skipped frames. See wgpuExpensivePassDue in the
-	// WebGPU passes module.
+	// The mount publishes the active rung's cadence on the render bundle. On
+	// frames where frameSeq % cadence != 0, both renderers keep the previous
+	// shadow maps, and WebGPU also keeps the previous normal/roughness
+	// (AO/SSR) prepass. The browser runs those passes at least every 8th
+	// frame, and a still scene draws on until a skipped shadow map is redrawn.
 	ExpensivePassCadence int
+
+	// AuxiliaryScale scales the size of auxiliary passes (ocean reflections)
+	// at this rung, in (0, 1]; below 1 the planar reflection pass is skipped.
+	// Zero means unset (full size). Used by the WebGL2 renderer.
+	AuxiliaryScale float64
+
+	// MSAASampleCap limits the samples per pixel of the antialiased post
+	// target at this rung; 1 turns that antialiasing off. Zero means no cap.
+	// Used by the WebGL2 renderer when the scene has post effects.
+	MSAASampleCap int
+
+	// SelectiveSpecular set to false makes specular-only bloom use the whole
+	// image at this rung, which skips a second render target. Nil keeps the
+	// scene's choice. Used by the WebGL2 renderer.
+	SelectiveSpecular *bool
 }
 
 // resolveQualityRung normalizes one authored QualityRung for IR emission:
@@ -109,7 +130,7 @@ func resolveQualityRung(r QualityRung, index int) QualityRungIR {
 	if scale == 0 {
 		scale = 1
 	} else if scale < 0 {
-		scale = 0
+		scale = Zero // a plain 0 would be left out and read as unset
 	} else if scale > 1 {
 		scale = 1
 	}
@@ -117,7 +138,7 @@ func resolveQualityRung(r QualityRung, index int) QualityRungIR {
 	if pointScale == 0 {
 		pointScale = 1
 	} else if pointScale < 0 {
-		pointScale = 0
+		pointScale = Zero
 	} else if pointScale > 1 {
 		pointScale = 1
 	}
@@ -147,6 +168,9 @@ func resolveQualityRung(r QualityRung, index int) QualityRungIR {
 		ComputeBudgetScale:   scale,
 		PointBudgetScale:     pointScale,
 		ExpensivePassCadence: cadence,
+		AuxiliaryScale:       math.Max(0, math.Min(1, r.AuxiliaryScale)),
+		MSAASampleCap:        max(0, r.MSAASampleCap),
+		SelectiveSpecular:    r.SelectiveSpecular,
 	}
 }
 
@@ -167,6 +191,9 @@ func (r QualityRungIR) legacyProps() map[string]any {
 	setNumeric(out, "computeBudgetScale", r.ComputeBudgetScale)
 	setNumeric(out, "pointBudgetScale", r.PointBudgetScale)
 	setInt(out, "expensivePassCadence", r.ExpensivePassCadence)
+	setNumeric(out, "auxiliaryScale", r.AuxiliaryScale)
+	setInt(out, "msaaSampleCap", r.MSAASampleCap)
+	setBool(out, "selectiveSpecular", r.SelectiveSpecular)
 	return out
 }
 
@@ -382,8 +409,23 @@ type AutoQualityGovernorIR struct {
 	PromoteThreshold float64 `json:"promoteThreshold,omitempty"`
 }
 
-func autoQualityGovernorSceneIR(g AutoQualityGovernor) *AutoQualityGovernorIR {
-	g = g.Resolve()
+// autoQualityGovernorSceneIR clamps the authored settings with Resolve. The
+// fields whose defaults differ in the browser are sent only when authored, so
+// that setting a cooldown alone does not change them.
+func autoQualityGovernorSceneIR(authored AutoQualityGovernor) *AutoQualityGovernorIR {
+	g := authored.Resolve()
+	if !(authored.TargetFrameMS > 0) {
+		g.TargetFrameMS = 0
+	}
+	if !(authored.SevereFrameMS > 0) {
+		g.SevereFrameMS = 0
+	}
+	if !(authored.PromoteFrames > 0) {
+		g.PromoteFrames = 0
+	}
+	if !(authored.PromoteThreshold > 0) {
+		g.PromoteThreshold = 0
+	}
 	return &AutoQualityGovernorIR{
 		TargetFrameMS: g.TargetFrameMS, SevereFrameMS: g.SevereFrameMS,
 		CooldownMS: g.CooldownMS, SevereCooldownMS: g.SevereCooldownMS,
@@ -412,7 +454,7 @@ func (p Props) autoQualityGovernorAuthored() bool {
 	return p.AutoQualityGovernor != nil || p.AdaptiveCooldownMS > 0 || p.AdaptiveSevereCooldownMS > 0
 }
 
-// autoQualityGovernorConfig resolves the effective governor for these
+// autoQualityGovernorConfig merges the authored governor settings of these
 // Props: an authored AutoQualityGovernor wins field by field over the
 // Adaptive* props, and AdaptiveTargetFrameMS supplies the target when the
 // governor itself does not set one.
@@ -430,7 +472,7 @@ func (p Props) autoQualityGovernorConfig() AutoQualityGovernor {
 	if g.SevereCooldownMS <= 0 && p.AdaptiveSevereCooldownMS > 0 {
 		g.SevereCooldownMS = p.AdaptiveSevereCooldownMS
 	}
-	return g.Resolve()
+	return g
 }
 
 // AutoQualityGovernorState is the deterministic governor state machine.

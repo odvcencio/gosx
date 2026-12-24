@@ -412,3 +412,19 @@ func TestPropsAudioManifestLowersUnderAudioKey(t *testing.T) {
 		t.Fatal("zero Props must not emit an audio key")
 	}
 }
+
+func TestAudioCuePropsLoop(t *testing.T) {
+	for _, c := range []struct {
+		cue  AudioCue
+		want any
+	}{
+		{AudioCue{}, nil},
+		{AudioCue{Loop: true}, true},
+		{AudioCue{NoLoop: true}, false},
+		{AudioCue{Loop: true, NoLoop: true}, false},
+	} {
+		if got := c.cue.Props()["loop"]; got != c.want {
+			t.Errorf("%+v: loop = %v, want %v", c.cue, got, c.want)
+		}
+	}
+}

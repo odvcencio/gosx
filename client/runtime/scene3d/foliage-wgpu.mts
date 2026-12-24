@@ -410,7 +410,7 @@ fn foliageVertex(@builtin(vertex_index) vertexIndex: u32, @builtin(instance_inde
 fn pointAttenuation(distance: f32, range: f32, decay: f32) -> f32 {
   if (range > 0.0) {
     let ratio = clamp(1.0 - pow(distance / range, 4.0), 0.0, 1.0);
-    return ratio * ratio / max(distance * distance, 0.0001);
+    return ratio * ratio / max(pow(distance, decay), 0.0001);
   }
   return 1.0 / max(pow(distance, decay), 0.0001);
 }

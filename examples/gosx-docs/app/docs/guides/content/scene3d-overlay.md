@@ -48,7 +48,6 @@ An unknown mode is dropped, and the object draws normally.
 
 ## Limits
 
-- A `scene.Mesh` with `scene.FlatMaterial` ignored `Overlay` in the GPU check on both backends. Use a lit material such as `scene.StandardMaterial` on meshes. An `InstancedMesh` with `FlatMaterial` works.
 - Skinned meshes that the engine draws as part of a crowd batch ignore `Overlay`.
 - A mesh that the runtime batches as an imported rigid cohort leaves the batch when it sets `Overlay`, and draws as an
   ordinary mesh.

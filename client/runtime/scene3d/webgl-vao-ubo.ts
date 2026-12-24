@@ -129,7 +129,7 @@ function sceneWebGLTurboNum(value: unknown, fallback: number): number {
 }
 
 function sceneWebGLTurboSRGBToLinear(value: number): number {
-  if (typeof scenePBRSRGBChannelToLinear === "function") return scenePBRSRGBChannelToLinear(value);
+  if (typeof sceneSRGBChannelToLinear === "function") return sceneSRGBChannelToLinear(value);
   return value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
 }
 

@@ -170,6 +170,9 @@ interface SceneTimelineContext {
         }
       }
       layers.set('timeline', entries);
+      for (const command of commands as { kind: number; objectId?: string; data: object }[]) {
+        if (command.kind !== 5) window.__gosx_scene3d_api.loadMotionFor?.(state, command.objectId, Object.keys(command.data))?.then(() => invalidate('timeline'));
+      }
       installed = entries;
       const result = apply(state, commands);
       if ((commands as { kind: number }[]).some(command => command.kind === 5)) applyCamera(controls, state.camera);

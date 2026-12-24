@@ -138,7 +138,7 @@ for (const kinds of lightPairs) {
     const renderer = harness.env.context.__gosx_scene3d_webgpu_api.createRenderer(harness.canvas, {});
     assert.ok(renderer);
     const frames = recordDeferredShadows(harness.fake.device);
-    const lights = [{ kind: "point", castShadow: true }, ...kinds.map((kind, index) => ({
+    const lights = [{ kind: "ambient", castShadow: true }, ...kinds.map((kind, index) => ({
       kind, castShadow: true, x: index ? 2 : -1, y: 4, z: index ? -2 : 2,
       directionX: index ? -0.3 : 0.2, directionY: -1, directionZ: index ? 0.2 : -0.3,
       angle: 0.65, range: 12, shadowSize: 256,

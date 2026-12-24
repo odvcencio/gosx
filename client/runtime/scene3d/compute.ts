@@ -78,9 +78,10 @@
     "",
     "fn emitPoint(index: u32, p: SimParams) -> Particle {",
     "    var out: Particle;",
-    "    out.posX = 0.0;",
-    "    out.posY = 0.0;",
-    "    out.posZ = 0.0;",
+    "    let spread = scatterOffset(index, p);",
+    "    out.posX = spread.x;",
+    "    out.posY = spread.y;",
+    "    out.posZ = spread.z;",
     "    out.velX = (hash2(index, 0u) - 0.5) * 0.1;",
     "    out.velY = (hash2(index, 1u) - 0.5) * 0.1;",
     "    out.velZ = (hash2(index, 2u) - 0.5) * 0.1;",
@@ -94,9 +95,10 @@
     "    let theta = hash2(index, 10u) * 6.283185;",
     "    let phi = acos(2.0 * hash2(index, 11u) - 1.0);",
     "    let r = p.emitterRadius * pow(hash2(index, 12u), 0.333);",
-    "    out.posX = r * sin(phi) * cos(theta);",
-    "    out.posY = r * cos(phi);",
-    "    out.posZ = r * sin(phi) * sin(theta);",
+    "    let spread = scatterOffset(index, p);",
+    "    out.posX = r * sin(phi) * cos(theta) + spread.x;",
+    "    out.posY = r * cos(phi) + spread.y;",
+    "    out.posZ = r * sin(phi) * sin(theta) + spread.z;",
     "    out.velX = 0.0; out.velY = 0.0; out.velZ = 0.0;",
     "    out.age = 0.0;",
     "    out.lifetime = particleLifetime(index, p);",
@@ -107,13 +109,19 @@
     "    var out: Particle;",
     "    let angle = hash2(index, 20u) * 6.283185;",
     "    let r = p.emitterRadius * sqrt(hash2(index, 21u));",
-    "    out.posX = r * cos(angle);",
-    "    out.posY = 0.0;",
-    "    out.posZ = r * sin(angle);",
+    "    let spread = scatterOffset(index, p);",
+    "    out.posX = r * cos(angle) + spread.x;",
+    "    out.posY = spread.y;",
+    "    out.posZ = r * sin(angle) + spread.z;",
     "    out.velX = 0.0; out.velY = 0.0; out.velZ = 0.0;",
     "    out.age = 0.0;",
     "    out.lifetime = particleLifetime(index, p);",
     "    return out;",
+    "}",
+    "",
+    "fn scatterOffset(index: u32, p: SimParams) -> vec3f {",
+    "    let reach = p.emitterScatter * select(1.0, abs(p.emitterRadius), p.emitterRadius != 0.0);",
+    "    return (vec3f(hash2(index, 31u), hash2(index, 32u), hash2(index, 33u)) - 0.5) * reach;",
     "}",
     "",
     "fn rotateEulerZYX(lx: f32, ly: f32, lz: f32, rx: f32, ry: f32, rz: f32) -> vec3<f32> {",
@@ -131,7 +139,7 @@
     "    var out: Particle;",
     "    let radius = hash2(index, 30u) * p.emitterRadius;",
     "    let arm = index % max(p.emitterArms, 1u);",
-    "    let armAngle = f32(arm) * 3.14159265 / f32(max(p.emitterArms / 2u, 1u));",
+    "    let armAngle = f32(arm) * 3.14159265 / max(f32(p.emitterArms) / 2.0, 1.0);",
     "    let spiralAngle = armAngle + (radius / max(abs(p.emitterRadius), 0.0001)) * p.emitterWind;",
     "    let scatter = (hash2(index, 31u) - 0.5) * radius * p.emitterScatter;",
     "    let lx = cos(spiralAngle) * radius + scatter;",
@@ -298,10 +306,13 @@
     "    p.posY += p.velY * params.deltaTime;",
     "    p.posZ += p.velZ * params.deltaTime;",
     "",
-    "    if (params.emitterOnce != 0u && params.bounds > 0.0 && length(vec3<f32>(p.posX, p.posY, p.posZ)) > params.bounds) {",
-    "        p = makeFinished(i);",
-    "        writeDormant(i, p);",
-    "        return;",
+    "    if (params.bounds > 0.0 && length(vec3<f32>(p.posX, p.posY, p.posZ)) > params.bounds) {",
+    "        if (params.emitterOnce != 0u) {",
+    "            p = makeFinished(i);",
+    "            writeDormant(i, p);",
+    "            return;",
+    "        }",
+    "        p = emitParticle(i, params);",
     "    }",
     "",
     "    particles[i] = p;",
@@ -338,7 +349,24 @@
     if (Object.prototype.hasOwnProperty.call(sceneParticleForceAliases, key)) {
       return sceneParticleForceAliases[key];
     }
+    if (kind) sceneParticleWarnOnce("unknown particle force kind " + JSON.stringify(kind) + " acts as gravity");
     return 0;
+  }
+
+  var sceneParticleWarnings: Record<string, boolean> = Object.create(null);
+
+  function sceneParticleWarnOnce(message: string) {
+    if (sceneParticleWarnings[message]) return;
+    sceneParticleWarnings[message] = true;
+    console.warn("[gosx] " + message);
+  }
+
+  var sceneParticleEmitterKinds: Record<string, number> = { point: 0, sphere: 1, disc: 2, spiral: 3 };
+
+  function sceneParticleEmitterKindCode(kind: any): number {
+    var code = sceneParticleEmitterKinds[kind || "point"];
+    if (code === undefined) sceneParticleWarnOnce("unknown particle emitter kind " + JSON.stringify(kind) + " acts as point");
+    return code || 0;
   }
 
   function registerSceneParticleForceKind(kind: any, targetKind: any) {
@@ -461,8 +489,7 @@
     var material = entry.material || {};
     var forces = entry.forces || [];
 
-    var kindMap: Record<string, number> = { point: 0, sphere: 1, disc: 2, spiral: 3 };
-    var emitterKind = kindMap[emitter.kind] || 0;
+    var emitterKind = sceneParticleEmitterKindCode(emitter.kind);
 
     var colorStart = sceneColorRGBA(material.color || "#ffffff", [1, 1, 1, 1]);
     var colorEnd = sceneColorRGBA(material.colorEnd || material.color || "#ffffff", [1, 1, 1, 1]);
@@ -877,6 +904,7 @@
   function createSceneCPUParticleSystem(entry: any) {
     var count = Math.min(entry.count || 0, 10000);
     if (count <= 0) return null;
+    if (entry.count > count) sceneParticleWarnOnce("computeParticles without WebGPU simulate at most 10000 particles; " + entry.count + " asked");
 
     // Particle state: same 8-float layout as GPU (posXYZ, velXYZ, age, lifetime).
     var particles = new Float32Array(count * 8);
@@ -907,8 +935,6 @@
       return hash(Math.imul(a >>> 0, 1597334677) + Math.imul(b >>> 0, 3812015801));
     }
 
-    // Emitter kind map.
-    var kindMap: Record<string, any> = { point: 0, sphere: 1, disc: 2, spiral: 3 };
 
     function currentEmitterConfig() {
       var emitter = entry && entry.emitter && typeof entry.emitter === "object" ? entry.emitter : {};
@@ -917,7 +943,7 @@
       // entry so the model matrix applies position + rotation + spin at draw time.
       // This matches how static Points work and gives us free galaxy spin.
       return {
-        kind: kindMap[emitter.kind] || 0,
+        kind: sceneParticleEmitterKindCode(emitter.kind),
         x: 0,
         y: 0,
         z: 0,
@@ -994,17 +1020,19 @@
 
     function emitParticle(index: any, base: any, emitterConfig: any) {
       var p = particles;
+      var reach = emitterConfig.scatter * (emitterConfig.radius !== 0 ? Math.abs(emitterConfig.radius) : 1);
+      var sx = (hash2(index, 31) - 0.5) * reach, sy = (hash2(index, 32) - 0.5) * reach, sz = (hash2(index, 33) - 0.5) * reach;
       switch (emitterConfig.kind) {
         case 1: {
           var theta = hash2(index, 10) * 6.283185, phi = Math.acos(2.0 * hash2(index, 11) - 1.0);
           var r = emitterConfig.radius * Math.pow(hash2(index, 12), 0.333);
-          p[base] = r * Math.sin(phi) * Math.cos(theta); p[base + 1] = r * Math.cos(phi); p[base + 2] = r * Math.sin(phi) * Math.sin(theta);
+          p[base] = r * Math.sin(phi) * Math.cos(theta) + sx; p[base + 1] = r * Math.cos(phi) + sy; p[base + 2] = r * Math.sin(phi) * Math.sin(theta) + sz;
           p[base + 3] = p[base + 4] = p[base + 5] = 0;
           break;
         }
         case 2: {
           var angle = hash2(index, 20) * 6.283185, dr = emitterConfig.radius * Math.sqrt(hash2(index, 21));
-          p[base] = dr * Math.cos(angle); p[base + 1] = p[base + 3] = p[base + 4] = p[base + 5] = 0; p[base + 2] = dr * Math.sin(angle);
+          p[base] = dr * Math.cos(angle) + sx; p[base + 1] = sy; p[base + 2] = dr * Math.sin(angle) + sz; p[base + 3] = p[base + 4] = p[base + 5] = 0;
           break;
         }
         case 3: {
@@ -1019,7 +1047,7 @@
           break;
         }
         default: {
-          p[base] = p[base + 1] = p[base + 2] = 0;
+          p[base] = sx; p[base + 1] = sy; p[base + 2] = sz;
           p[base + 3] = (hash2(index, 0) - 0.5) * 0.1; p[base + 4] = (hash2(index, 1) - 0.5) * 0.1; p[base + 5] = (hash2(index, 2) - 0.5) * 0.1;
           break;
         }
@@ -1149,8 +1177,13 @@
           }
 
           posX += velX * deltaTime; posY += velY * deltaTime; posZ += velZ * deltaTime;
-          if (emitterConfig.once && emitterConfig.bounds > 0 && (posX * posX + posY * posY + posZ * posZ) > emitterConfig.bounds * emitterConfig.bounds) {
-            makeFinished(base); writeDormantOutput(i); continue;
+          if (emitterConfig.bounds > 0 && (posX * posX + posY * posY + posZ * posZ) > emitterConfig.bounds * emitterConfig.bounds) {
+            if (emitterConfig.once) { makeFinished(base); writeDormantOutput(i); continue; }
+            // A looping particle that leaves the bound starts again.
+            emitParticle(i, base, emitterConfig);
+            posX = particles[base]; posY = particles[base + 1]; posZ = particles[base + 2];
+            velX = particles[base + 3]; velY = particles[base + 4]; velZ = particles[base + 5];
+            age = particles[base + 6]; lifetime = particles[base + 7];
           }
           particles[base] = posX; particles[base + 1] = posY; particles[base + 2] = posZ;
           particles[base + 3] = velX; particles[base + 4] = velY; particles[base + 5] = velZ;
@@ -1406,6 +1439,35 @@
     return true;
   }
 
+  // Every mesh the built-in matrix kernel culls can share one layout and one
+  // compiled pipeline; shader warm-up compiles it before the first such draw.
+  const sceneInstancedCullShared = new WeakMap<any, any>();
+  function sceneInstancedCullLayout(device: any, matrixInput: boolean) {
+    return device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
+        { binding: matrixInput ? 4 : 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+        { binding: matrixInput ? 5 : 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+      ],
+    });
+  }
+
+  function sceneWarmupInstancedCull(device: any) {
+    const key = device?.__gosxRawDevice || device;
+    if (!device || sceneInstancedCullShared.has(key)) return;
+    const shared: any = { bindGroupLayout: sceneInstancedCullLayout(device, true), pipeline: null };
+    sceneInstancedCullShared.set(key, shared);
+    const module = device.createShaderModule({ label: "gpu-cull-kernel", code: SCENE_INSTANCED_CULL_BUILTIN_WGSL });
+    const guard = device.__gosxPipelineGuard;
+    if (guard) { guard.pending++; guard.created++; }
+    const done = function() { if (guard && --guard.pending === guard.deferredCount) guard.changed?.(); };
+    sceneCompileComputePipeline(device, {
+      module,
+      descriptor: { layout: device.createPipelineLayout({ bindGroupLayouts: [shared.bindGroupLayout] }), compute: { module, entryPoint: "cullMatrices" } },
+    }, function(pipeline: any) { shared.pipeline = pipeline; done(); }, function() { sceneInstancedCullShared.delete(key); done(); });
+  }
+
   function createSceneInstancedCullSystem(device: any, mesh: any, options: any) {
     var createOptions = options || {};
     // Validate and extract cull parameters from the mesh entry.
@@ -1494,14 +1556,8 @@
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
       label: "gosx.cull.uniform",
     });
-    var bindGroupLayout = device.createBindGroupLayout({
-      entries: [
-        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
-        { binding: matrixInput ? 4 : 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-        { binding: matrixInput ? 5 : 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
-        { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
-      ],
-    });
+    var shared = matrixInput ? sceneInstancedCullShared.get(device.__gosxRawDevice || device) : null;
+    var bindGroupLayout = shared ? shared.bindGroupLayout : sceneInstancedCullLayout(device, matrixInput);
     var pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [bindGroupLayout] });
 
     function ensureBindGroup(liveCount: any) {
@@ -1527,15 +1583,18 @@
     // If validation fails, leave the system unready so the caller draws all
     // instances. Per-module diagnostics keep overlapping builds independent.
     var cullMeshID = (mesh && mesh.id) || "?";
-    var cullModule = device.createShaderModule({ label: "gpu-cull-kernel", code: cullWGSL });
-    sceneCompileComputePipeline(device, {
-      module: cullModule,
-      descriptor: { layout: pipelineLayout, compute: { module: cullModule, entryPoint: entryPoint } },
-    }, markReady, function(reason: any) {
-      if (disposed) return;
-      console.warn("[gosx] gpu-cull: kernel pipeline failed for mesh '" + cullMeshID + "':", reason);
-      sceneReportPipelineFailure("gpu-cull", cullMeshID, reason);
-    });
+    if (shared && shared.pipeline) markReady(shared.pipeline);
+    else {
+      var cullModule = device.createShaderModule({ label: "gpu-cull-kernel", code: cullWGSL });
+      sceneCompileComputePipeline(device, {
+        module: cullModule,
+        descriptor: { layout: pipelineLayout, compute: { module: cullModule, entryPoint: entryPoint } },
+      }, markReady, function(reason: any) {
+        if (disposed) return;
+        console.warn("[gosx] gpu-cull: kernel pipeline failed for mesh '" + cullMeshID + "':", reason);
+        sceneReportPipelineFailure("gpu-cull", cullMeshID, reason);
+      });
+    }
 
     return {
       inputBuf: inputBuf,
@@ -1725,6 +1784,7 @@
     Object.assign(window.__gosx_scene3d_api, {
       createSceneParticleSystem,
       sceneWarmupComputeParticleBuiltin,
+      sceneWarmupInstancedCull,
       createSceneInstancedCullSystem,
       sceneUploadInstancedStream,
       cullSystemSignature,

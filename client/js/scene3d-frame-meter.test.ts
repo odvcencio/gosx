@@ -104,7 +104,7 @@ test("the mount handle's getFrameStats counts the frames an engine hook drives",
     id: "gosx-engine-frame-meter", component: "GoSXScene3D", kind: "surface", mountId: "scene-frame-meter-root", jsExport: "GoSXScene3D",
     props: { width: 320, height: 200, autoRotate: false, scene: {
       points: [{ id: "still", count: 2, positions: [0, 0, 0, 1, 0, 0], sizes: [2, 2], color: "#ffffff" }],
-      qualityLadder: [{ name: "low", computeBudgetScale: 0.35 }, { name: "ultra", computeBudgetScale: 1 }],
+      qualityLadder: [{ name: "low", computeBudgetScale: 0.35, expensivePassCadence: 3 }, { name: "ultra", computeBudgetScale: 1 }],
     } },
     capabilities: ["canvas", "animation"],
   }] } });
@@ -134,6 +134,7 @@ test("the mount handle's getFrameStats counts the frames an engine hook drives",
     assert.equal(handle.getFrameStats().tier, name);
     assert.equal(handle.getFrameStats().governed, false);
     assert.equal(handle.getFrameDiagnostics().computeBudgetScale, scale);
+    assert.equal(handle.getFrameDiagnostics().expensivePassCadence, index === 0 ? 3 : 1);
   }
   handle.updateSceneProps({ qualityRung: -1 });
   assert.equal(handle.getFrameStats().governed, true);

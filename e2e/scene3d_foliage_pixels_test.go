@@ -112,8 +112,10 @@ func TestScene3DFoliagePixelsOnWebGPU(t *testing.T) {
 			if changed < 2000 {
 				t.Errorf("grass changed only %d pixels", changed)
 			}
-			if redBefore < 200 || redAfter != redBefore {
-				t.Errorf("the slab in front must cover the grass: %d red pixels before, %d after", redBefore, redAfter)
+			// With effects the slab's antialiased edge blends with the bright grass
+			// next to it, so only its inside must stay as it was.
+			if lost := lostInside(bare, grass, isRed); redBefore < 200 || lost != 0 || !post && redAfter != redBefore {
+				t.Errorf("the slab in front must cover the grass: %d red pixels before, %d after, %d lost inside", redBefore, redAfter, lost)
 			}
 			if blueAfter > blueBefore*9/10 || blueAfter == 0 {
 				t.Errorf("the grass must cover part of the wall behind it: %d blue pixels before, %d after", blueBefore, blueAfter)
@@ -226,6 +228,28 @@ func canvasImage(t *testing.T, browser *browserPage) image.Image {
 
 func isRed(r, g, b uint32) bool  { return r > 150 && g < 70 && b < 70 }
 func isBlue(r, g, b uint32) bool { return b > 150 && r < 70 && g < 70 }
+
+// lostInside counts the pixels that match in before with all their neighbours,
+// and no longer match in after.
+func lostInside(before, after image.Image, match func(r, g, b uint32) bool) int {
+	matches := func(img image.Image, x, y int) bool {
+		r, g, b, _ := img.At(x, y).RGBA()
+		return match(r>>8, g>>8, b>>8)
+	}
+	lost := 0
+	for y := before.Bounds().Min.Y; y < before.Bounds().Max.Y; y++ {
+		for x := before.Bounds().Min.X; x < before.Bounds().Max.X; x++ {
+			inside := true
+			for i := 0; i < 9 && inside; i++ {
+				inside = matches(before, x+i%3-1, y+i/3-1)
+			}
+			if inside && !matches(after, x, y) {
+				lost++
+			}
+		}
+	}
+	return lost
+}
 
 func countColour(img image.Image, match func(r, g, b uint32) bool) int {
 	count := 0

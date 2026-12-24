@@ -28,6 +28,8 @@ var wireMagicV2 = [4]byte{'M', 'O', 'T', '2'}
 // wireMagicV1 is the legacy magic with no per-key tangent fields.
 var wireMagicV1 = [4]byte{'M', 'O', 'T', '1'}
 
+const wireLoopBit = 0x80
+
 // ---------------------------------------------------------------------------
 // Encoder primitives
 // ---------------------------------------------------------------------------
@@ -191,7 +193,12 @@ func putTrack(b []byte, tr *Track) []byte {
 	}
 	// optional Gen (own presence byte)
 	b = putGenerator(b, tr.Gen)
-	b = putU8(b, uint8(tr.Interp))
+	// The interp byte's high bit carries Loop, so the layout stays MOT3.
+	interp := uint8(tr.Interp)
+	if tr.Loop {
+		interp |= wireLoopBit
+	}
+	b = putU8(b, interp)
 	b = putEase(b, tr.Ease)
 	b = putI32(b, tr.TargetID)
 	return putI32(b, tr.PropID)
@@ -506,7 +513,8 @@ func (r *reader) track() *Track {
 		}
 	}
 	tr.Gen = r.generator()
-	tr.Interp = Interp(r.u8("track.interp"))
+	interp := r.u8("track.interp")
+	tr.Interp, tr.Loop = Interp(interp&^wireLoopBit), interp&wireLoopBit != 0
 	tr.Ease = r.ease("track.ease")
 	tr.TargetID = r.i32("track.targetid")
 	tr.PropID = r.i32("track.propid")

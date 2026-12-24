@@ -12,6 +12,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { readBuilt } = require("./built-runtime.ts");
 
 const {
   bootstrapSource,
@@ -1270,4 +1271,17 @@ test("scenePBRSelenaSkinAugmentVertex renames position/normal, injects joint-ski
   assert.ok(positionOnlyResult);
   assert.equal(positionOnlyResult.hasNormal, false);
   assert.doesNotMatch(positionOnlyResult.source, /vec3 normal = /);
+});
+
+// bootstrap.js holds the animation source itself and never fetches the chunk,
+// so a function that only the chunk publishes is missing on its pages.
+test("bootstrap.js publishes the same animation API as the animation chunk", async () => {
+  const whole = createContext({});
+  runScript(bootstrapSource, whole.context, "bootstrap.js");
+  await flushAsyncWork();
+  const chunk = createContext({});
+  runScript(readBuilt("bootstrap-feature-scene3d-animation.js"), chunk.context, "bootstrap-feature-scene3d-animation.js");
+  const names = (env: any) => Object.keys(env.context.__gosx_scene3d_animation_api).sort();
+  assert.ok(names(chunk).includes("buildCrowdAtlas"));
+  assert.deepEqual(names(whole), names(chunk));
 });

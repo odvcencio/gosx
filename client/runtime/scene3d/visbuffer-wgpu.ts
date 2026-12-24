@@ -196,7 +196,7 @@ fn vbShade(worldPos: vec3f, N: vec3f, albedo: vec3f, metalness: f32, roughness: 
         } else {
             let toLight = light.position.xyz - worldPos; let dist = length(toLight);
             L = toLight / max(dist, 0.0001);
-            if (light.color.a > 0.0) { let ratio = clamp(1.0 - pow(dist / light.color.a, 4.0), 0.0, 1.0); attenuation = ratio * ratio / max(dist * dist, 0.0001); }
+            if (light.color.a > 0.0) { let ratio = clamp(1.0 - pow(dist / light.color.a, 4.0), 0.0, 1.0); attenuation = ratio * ratio / max(pow(dist, light.params.x), 0.0001); }
             else { attenuation = 1.0 / max(pow(dist, light.params.x), 0.0001); }
             if (kind == 3u) {
                 let outerCos = cos(light.params.w); let innerCos = cos(light.params.w * (1.0 - light.groundPenumbra.a));
@@ -1014,9 +1014,13 @@ function visBufferVSMEvalCS(vsmTranslateSnippet: string): string {
     "    let ndc = vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);",
     "    let wp4 = vsm.invViewProj * ndc;",
     "    let worldPos = wp4.xyz / max(abs(wp4.w), 1e-5);",
-    "    let vsmPageIdx = vsmComputePageIndex(vsm, 0u, worldPos);",
-    "    let vsmEntry = select(0u, pageTable[vsmPageIdx], vsmPageIdx != 0xffffffffu);",
-    "    let shadow = vsmSampleShadow(vsmEntry, poolTex, poolSamp, vsm, 0u, worldPos);",
+    "    var shadow = 1.0;",
+    "    for (var record = vsm.pageTableDims.z; record < vsm.pageTableDims.z + vsm.pageTableDims.w; record++) {",
+    "        let pageIdx = vsmComputePageIndex(vsm, record, worldPos);",
+    "        if (pageIdx == 0xffffffffu || (pageTable[pageIdx] & (VSM_VALID_BIT | VSM_DIRTY_BIT)) != VSM_VALID_BIT) { continue; }",
+    "        shadow = vsmSampleShadow(pageTable[pageIdx], poolTex, poolSamp, vsm, record, worldPos);",
+    "        break;",
+    "    }",
     "    textureStore(outShadowMask, px, vec4f(shadow, shadow, shadow, 1.0));",
     "}",
   ].join("\n");

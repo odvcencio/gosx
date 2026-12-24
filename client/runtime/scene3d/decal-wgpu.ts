@@ -73,9 +73,8 @@ struct FOut { @location(0) color: vec4f };
   let toEye = frame.eye.xyz - p;
   if (dot(n, toEye) < 0.0) { n = -n; }
   let axisX = normalize(inst.model[0].xyz); let axisY = normalize(inst.model[1].xyz); let axisZ = normalize(inst.model[2].xyz);
-  let localNormal = normalize((inst.inv * vec4f(n, 0.0)).xyz);
-  let angle = smoothstep(0.08, 0.35, abs(localNormal.z));
-  let e = max(mat.fade.z, 0.015);
+  let angle = smoothstep(mat.fade.y, mat.fade.x, dot(n, axisZ));
+  let e = max(mat.fade.z, 0.0001);
   let edge = (1.0 - smoothstep(0.5 - e, 0.5, abs(lp.x))) * (1.0 - smoothstep(0.5 - e, 0.5, abs(lp.y))) * (1.0 - smoothstep(0.5 - e, 0.5, abs(lp.z)));
   let inset = 0.5 / vec2f(textureDimensions(albedoTex, 0));
   let uv = clamp(vec2f(lp.x + 0.5, 0.5 - lp.y) * inst.rect.zw + inst.rect.xy, inst.rect.xy + inset, inst.rect.xy + inst.rect.zw - inset);
@@ -318,6 +317,9 @@ struct FOut { @location(0) color: vec4f };
 
     return {
       apply,
+      prepare(_effect: any, formats: string[]) {
+        decalPipeline(formats[0], false); decalPipeline(formats[0], true); blitPipeline(formats[0], blitPipelines);
+      },
       stats: () => ({ visible: set.visible, runs: set.runs }),
       dispose() {
         disposed = true;

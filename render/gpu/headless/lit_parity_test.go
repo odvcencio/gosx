@@ -209,7 +209,7 @@ var litSharedConstants = []litConstantRow{
 		id:      "attenuation-floor",
 		effect:  "A light at the surface divides by zero on one backend and clamps on the other.",
 		value:   attenuationFloor,
-		pattern: `max\(dist \* dist, ([0-9.]+)\)`,
+		pattern: `ratio / max\(pow\(dist, decay\), ([0-9.]+)\)`,
 	},
 	{
 		id:      "spot-cone-floor",
@@ -347,7 +347,7 @@ func TestLitProgramStructureMatchesTheShader(t *testing.T) {
 		{
 			id:     "point-light-windowed-falloff",
 			effect: "A ranged light stops fading to nothing at its range, so it lights the whole scene.",
-			needle: "return ratio * ratio / max(dist * dist, 0.0001);",
+			needle: "return ratio * ratio / max(pow(dist, decay), 0.0001);",
 		},
 		{
 			id:     "point-light-inverse-power-falloff",
@@ -490,8 +490,8 @@ func TestLitProgramConstantGuardsDetectMutation(t *testing.T) {
 		},
 		{
 			name:    "the shader raises the attenuation floor",
-			from:    "max(dist * dist, 0.0001)",
-			to:      "max(dist * dist, 0.01)",
+			from:    "ratio / max(pow(dist, decay), 0.0001)",
+			to:      "ratio / max(pow(dist, decay), 0.01)",
 			wantRow: "attenuation-floor",
 		},
 		{

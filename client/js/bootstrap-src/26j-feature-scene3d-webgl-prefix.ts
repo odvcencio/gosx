@@ -229,10 +229,7 @@
   var sceneSkyPhysicalParams = sceneApi.sceneSkyPhysicalParams;
   var sceneSkyPhysicalShaderSource = sceneApi.sceneSkyPhysicalShaderSource;
   var sceneAtmosphereQuality = sceneApi.sceneAtmosphereQuality;
-  var sceneOceanReflections = sceneApi.sceneOceanReflections;
   var sceneReflectDispose = sceneApi.sceneReflectDispose;
-  var sceneReflectOpaqueList = sceneApi.sceneReflectOpaqueList;
-  var sceneReflectionMatrices = sceneApi.sceneReflectionMatrices;
   var sceneSkyClouds = sceneApi.sceneSkyClouds;
   var sceneCloudDispose = sceneApi.sceneCloudDispose;
   var sceneCloudUniformData = sceneApi.sceneCloudUniformData;
@@ -241,7 +238,6 @@
   var sceneAtmospherePostUniforms = sceneApi.sceneAtmospherePostUniforms;
   var sceneAgXSource = sceneApi.sceneAgXSource;
   var sceneAtmospherePostKey = sceneApi.sceneAtmospherePostKey;
-  var sceneOceanUniformData = sceneApi.sceneOceanUniformData;
   var sceneSkyPhysicalSource = sceneApi.sceneSkyPhysicalSource || function(kind) { return typeof sceneSkyPhysicalShaderSource === "function" ? sceneSkyPhysicalShaderSource(kind) : ""; };
   var scenePBRProjectionMatrixForCamera = sceneApi.scenePBRProjectionMatrixForCamera;
   var sceneShadowLightSpaceMatrix = sceneApi.sceneShadowLightSpaceMatrix;
@@ -264,6 +260,7 @@
   var sceneTransmissionSettings = sceneApi.sceneTransmissionSettings;
   var sceneTransmissionVolume = sceneApi.sceneTransmissionVolume;
   var sceneTransmissionEffects = sceneApi.sceneTransmissionEffects;
+  var sceneFrameLinear = sceneApi.sceneFrameLinear;
   var sceneRenderBackground = sceneApi.sceneRenderBackground;
   var scenePBRDepthSort = sceneApi.scenePBRDepthSort;
   var generateInstancedGeometry = sceneApi.generateInstancedGeometry;

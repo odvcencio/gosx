@@ -7,7 +7,7 @@
 
   const CUBE = [1, 3, 7, 1, 7, 5, 0, 6, 2, 0, 4, 6, 2, 7, 3, 2, 6, 7, 0, 1, 5, 0, 5, 4, 4, 5, 7, 4, 7, 6, 0, 2, 3, 0, 3, 1];
 
-  const VERT = `#version 300 es
+  const GLSL_DECAL_VERT = `#version 300 es
 precision highp float;
 precision highp int;
 layout(location=0) in vec4 a_m0; layout(location=1) in vec4 a_m1; layout(location=2) in vec4 a_m2; layout(location=3) in vec4 a_m3;
@@ -27,7 +27,9 @@ void main() {
   v_ax = normalize(a_m0.xyz); v_ay = normalize(a_m1.xyz); v_az = normalize(a_m2.xyz);
 }`;
 
-  const FRAG = `#version 300 es
+  // Pick the closest valid surface before unprojecting. A clear texel
+  // represents sky and may unproject to infinity with a reversed camera.
+  const GLSL_DECAL_FRAG = `#version 300 es
 precision highp float;
 precision highp int;
 precision highp sampler2D;
@@ -48,8 +50,6 @@ vec3 worldAt(ivec2 t, float d) {
   vec4 w = u_invViewProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
   return w.xyz / w.w;
 }
-// Pick the closest valid surface before unprojecting. A clear texel
-// represents sky and may unproject to infinity with a reversed camera.
 vec3 decalGradient(ivec2 tc, ivec2 axis, vec3 p, float center) {
   ivec2 prev = tc - axis, next = tc + axis;
   ivec2 size = textureSize(u_depth, 0);
@@ -75,8 +75,8 @@ void main() {
   vec3 n = norm2 > 1e-16 ? gradient * inversesqrt(norm2) : normalize(u_eye - p);
   vec3 toEye = u_eye - p;
   if (dot(n, toEye) < 0.0) n = -n;
-  float facing = abs(dot(n, normalize(toEye)));
-  float angle = smoothstep(u_fade.y, u_fade.x, facing);
+  vec3 axis = normalize(vec3(inv[0][2], inv[1][2], inv[2][2]));
+  float angle = smoothstep(u_fade.y, u_fade.x, dot(n, axis));
   float e = max(u_fade.z, 1e-4);
   vec3 edgeDist = vec3(0.5) - abs(lp);
   float edge = smoothstep(0.0, e + fwidth(min(edgeDist.x, min(edgeDist.y, edgeDist.z))), min(edgeDist.x, min(edgeDist.y, edgeDist.z)));
@@ -109,10 +109,10 @@ void main() {
   fragColor = vec4((base * light + spec + emit) * alpha, alpha);
 }`;
 
-  const BLIT_VERT = `#version 300 es
+  const GLSL_DECAL_BLIT_VERT = `#version 300 es
 out vec2 v_uv;
 void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); v_uv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
-  const BLIT_FRAG = `#version 300 es
+  const GLSL_DECAL_BLIT_FRAG = `#version 300 es
 precision highp float;
 in vec2 v_uv; uniform sampler2D u_texture; out vec4 fragColor;
 void main() { fragColor = texture(u_texture, v_uv); }`;
@@ -181,9 +181,9 @@ void main() { fragColor = texture(u_texture, v_uv); }`;
     }
 
     function setup(): void {
-      program = compile(gl, VERT, FRAG);
+      program = compile(gl, GLSL_DECAL_VERT, GLSL_DECAL_FRAG);
       for (const name of ["u_viewProj", "u_invViewProj", "u_eye", "u_sunDir", "u_sunColor", "u_ambient", "u_size", "u_depth", "u_albedo", "u_normal", "u_rough", "u_emissive", "u_fade", "u_pbr", "u_emissiveColor", "u_color"]) uniforms[name] = gl.getUniformLocation(program, name);
-      blitProgram = compile(gl, BLIT_VERT, BLIT_FRAG);
+      blitProgram = compile(gl, GLSL_DECAL_BLIT_VERT, GLSL_DECAL_BLIT_FRAG);
       blitUniforms.texture = gl.getUniformLocation(blitProgram, "u_texture");
       emptyVAO = gl.createVertexArray();
       instanceBuffer = gl.createBuffer();
@@ -277,7 +277,7 @@ void main() { fragColor = texture(u_texture, v_uv); }`;
     }
 
     return {
-      apply,
+      apply, prepare() { if (!program) setup(); },
       stats: () => ({ visible: set.visible, runs: set.runs }),
       dispose() {
         disposed = true;

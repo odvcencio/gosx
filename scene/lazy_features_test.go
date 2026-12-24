@@ -1,9 +1,17 @@
 package scene
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
+	"math"
+	"os"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
+
+	"m31labs.dev/gosx/scene/capability"
 )
 
 func TestLazyFeaturesStandardScenesAreAllFalse(t *testing.T) {
@@ -610,5 +618,133 @@ func TestLazyFeatureFrontierChunkRequests(t *testing.T) {
 				t.Fatalf("requested keys = %v, want exactly %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// Settings of the effect features that a browser reads must survive lowering.
+func TestEffectSettingsReachTheSceneIR(t *testing.T) {
+	floor := 0.0
+	stone := SynthTexture("stone")
+	ir := Props{
+		Environment: Environment{
+			ElioVFX: &ElioVFXConfig{
+				Enabled: true, Position: Vec3(1, 2, 3), Radius: Zero, Rate: 120, Color: "tomato",
+				Gravity: Vec3(0, -1, 0), Floor: &floor, DepthCollision: true, SDFCollision: true,
+				RibbonTrails: true, XPBDCloth: true, Cloth: ElioCloth{Columns: 8, Color: "#123456"}, IndirectCulling: true,
+			},
+			ElioSynth: &ElioSynthConfig{Enabled: true, Resolution: 256, Format: "rgba16float", NormalMap: true, ORMMap: true},
+		},
+		Graph: NewGraph(
+			Mesh{ID: "dressed", Geometry: BoxGeometry{}, Material: StandardMaterial{Texture: stone, RoughnessMap: "/own.png"}},
+			Mesh{ID: "plain", Geometry: BoxGeometry{}, Material: StandardMaterial{Texture: "/wall.png"}},
+			ComputeParticles{ID: "sparks", Count: 4, Material: ParticleMaterial{}},
+			Decal{ID: "hidden", Opacity: Zero},
+			Decal{ID: "unset"},
+		),
+	}.SceneIR()
+	wire, err := json.Marshal(ir.Environment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`"position":{"x":1,"y":2,"z":3}`, `"radius":1e-30`, `"rate":120`, `"color":"tomato"`, `"gravity":{"y":-1}`, `"floor":0`,
+		`"depthCollision":true`, `"sdfCollision":true`, `"ribbonTrails":true`, `"xpbdCloth":true`, `"columns":8`, `"indirectCulling":true`,
+		`"resolution":256`, `"format":"rgba16float"`, `"generateMips":false`, `"normalMap":true`, `"ormMap":true`,
+	} {
+		if !strings.Contains(string(wire), want) {
+			t.Errorf("environment lacks %s: %s", want, wire)
+		}
+	}
+	dressed, plain := ir.Objects[0], ir.Objects[1]
+	if dressed.NormalMap != stone || dressed.MetalnessMap != stone || dressed.OcclusionMap != stone || dressed.RoughnessMap != "/own.png" {
+		t.Errorf("recipe maps = %q %q %q %q", dressed.NormalMap, dressed.RoughnessMap, dressed.MetalnessMap, dressed.OcclusionMap)
+	}
+	if plain.NormalMap != "" || plain.RoughnessMap != "" {
+		t.Errorf("a plain texture gained recipe maps: %+v", plain)
+	}
+	// scene.Zero hides a decal; an unset opacity stays opaque.
+	for i, want := range []float64{0, 1} {
+		if got := ir.Objects[2+i].Opacity; got == nil || math.Abs(*got-want) > 1e-6 {
+			t.Errorf("decal %s opacity = %v, want %g", ir.Objects[2+i].ID, got, want)
+		}
+	}
+	if ir.BackendCaps == nil || !slices.Contains(ir.BackendCaps.Degraded[capability.BackendWebGL], capability.FeatureElioVFX) {
+		t.Errorf("WebGL is not told about elio-vfx: %+v", ir.BackendCaps)
+	}
+}
+
+// A species too dense to place is left out, and the server says so.
+func TestScatterTooDenseSaysSo(t *testing.T) {
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	defer log.SetOutput(os.Stderr)
+	flat := &Terrain{Heightmap: &Heightmap{Columns: 2, Rows: 2, Data: []uint16{0, 0, 0, 0}}, Width: 1000}
+	s := Scatter{Terrain: flat, Species: []ScatterSpecies{{Name: "moss", Density: 100, LODs: []ScatterLOD{{Geometry: BoxGeometry{}}}}}}
+	if placed := len(s.Placements()); placed != 0 || !strings.Contains(out.String(), `"moss" is left out`) {
+		t.Fatalf("placed %d, logged %q", placed, out.String())
+	}
+}
+
+func TestBareElioSynthTurnsEveryMapOn(t *testing.T) {
+	cfg := ParseLazyFeatures(json.RawMessage(`{"scene":{"environment":{"elioSynth":true}}}`)).ElioSynth
+	if cfg == nil || !cfg.GenerateMips || !cfg.NormalMap || !cfg.ORMMap {
+		t.Fatalf("elioSynth: true = %+v", cfg)
+	}
+}
+
+func TestSynthTextureWithoutSynthSaysSo(t *testing.T) {
+	for name, config := range map[string]*ElioSynthConfig{"none": nil, "off": {}} {
+		var out bytes.Buffer
+		log.SetOutput(&out)
+		defer log.SetOutput(os.Stderr)
+		props := Props{
+			Environment: Environment{ElioSynth: config},
+			Graph:       NewGraph(Mesh{ID: name, Geometry: BoxGeometry{}, Material: StandardMaterial{NormalMap: SynthTexture("stone-" + name)}}),
+		}
+		props.SceneIR()
+		if !strings.Contains(out.String(), "elio-synth://stone-"+name) {
+			t.Errorf("synth %s: logged %q", name, out.String())
+		}
+	}
+}
+
+// A traced setting must reach the browser with the value the author gave, and
+// the scene must say which renderers go without it.
+func TestTracedSettingsArriveAndAreReported(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		env     Environment
+		want    []string // substrings of the lowered scene
+		feature capability.Feature
+	}{
+		{"path tracer switches off", Environment{PathTracer: &PathTracerConfig{Enabled: true, MaxFrames: -1}},
+			[]string{`"restirDI":false`, `"restirGI":false`, `"svgf":false`, `"maxFrames":-1`}, capability.FeaturePathTracing},
+		{"path tracer switches on", Environment{PathTracer: &PathTracerConfig{Enabled: true, ReSTIRDI: true, ReSTIRGI: true, SVGF: true}},
+			[]string{`"restirDI":true`, `"restirGI":true`, `"svgf":true`}, capability.FeaturePathTracing},
+		{"global illumination", Environment{GI: &GIConfig{Enabled: true, Mode: GIModeRadianceCascades, IndirectStrength: Zero, Hysteresis: Zero}},
+			[]string{`"mode":"radiance-cascades"`, `"indirectStrength":1e-30`, `"hysteresis":1e-30`}, capability.FeatureGlobalIllumination},
+		{"tree", Environment{GPUBVH: &GPUBVHConfig{Enabled: true, MaxTriangles: 10, RefitDynamic: true}},
+			[]string{`"maxTriangles":10`, `"refitDynamic":true`}, capability.FeatureGPUBVH},
+		{"sharpening off", Environment{TAAU: &TAAUConfig{Enabled: true, Sharpness: Zero}},
+			[]string{`"sharpness":1e-30`}, ""},
+	} {
+		props := Props{Environment: c.env, Graph: NewGraph(Mesh{ID: "box", Geometry: CubeGeometry{Size: 1}})}
+		raw, err := json.Marshal(props)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range c.want {
+			if !strings.Contains(string(raw), want) {
+				t.Errorf("%s: the scene lacks %s: %s", c.name, want, raw)
+			}
+		}
+		if c.feature == "" {
+			continue
+		}
+		caps := props.SceneIR().BackendCaps
+		if caps == nil || !slices.Contains(caps.Degraded[capability.BackendWebGL], c.feature) ||
+			slices.Contains(caps.Degraded[capability.BackendWebGPU], c.feature) {
+			t.Errorf("%s: want %s degraded on WebGL2 only, got %+v", c.name, c.feature, caps)
+		}
 	}
 }

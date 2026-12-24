@@ -488,7 +488,7 @@ func TestWhitespaceCheckUsesMergeCommitForPR(t *testing.T) {
 func TestHeavyLanesRunOnPushAndKeepChromeShards(t *testing.T) {
 	raw := read(t, ".github/workflows/ci.yml")
 	w := loadWorkflow(t, "ci.yml")
-	for i, job := range []string{"browser-tests", "browser-tests-b", "browser-tests-c"} {
+	for i, job := range []string{"browser-tests", "browser-tests-b", "browser-tests-c", "browser-tests-d", "browser-tests-e"} {
 		block := jobBlock(t, raw, job)
 		if !strings.Contains(block, "if: ${{ github.event_name != 'pull_request' }}") {
 			t.Errorf("%s must run on pushes and manual dispatches", job)
@@ -514,6 +514,8 @@ func TestHeavyLanesRunOnPushAndKeepChromeShards(t *testing.T) {
 		"browser-tests",
 		"browser-tests-b",
 		"browser-tests-c",
+		"browser-tests-d",
+		"browser-tests-e",
 	} {
 		if !strings.Contains(test, "- "+job) {
 			t.Errorf("test aggregate needs must retain push-only job %s", job)

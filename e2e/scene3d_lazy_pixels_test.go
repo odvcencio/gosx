@@ -430,7 +430,9 @@ SelenaSurface selenaSurface(SelenaSurfaceGeo selenaGeo) {
 // surfaces are drawn and must look like forward drawing.
 func TestScene3DLazyFeaturesOnWebGPU(t *testing.T) {
 	root := e2eRepoRoot(t)
-	shoot := func(t *testing.T, key, pass string, config any, init ...string) image.Image {
+	// ready says when the picture is worth comparing: particles need some frames
+	// to spread, and a slow machine draws few. The last picture counts.
+	shootUntil := func(t *testing.T, ready func(image.Image) bool, key, pass string, config any, init ...string) image.Image {
 		props := baseLazySceneProps(t, "webgpu")
 		sceneIR, environment := lazySceneEnvironment(t, props)
 		for _, other := range []string{"volumetricFog", "elioVFX", "hairSSS", "areaLights"} {
@@ -451,11 +453,18 @@ func TestScene3DLazyFeaturesOnWebGPU(t *testing.T) {
 			requirePass(t, browser, pass)
 		}
 		assertCanvasPixelsRendered(t, browser, "webgpu", "feature "+key)
-		img, err := png.Decode(bytes.NewReader(browser.screenshotElement(t, "canvas")))
-		if err != nil {
-			t.Fatal(err)
+		for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+			img, err := png.Decode(bytes.NewReader(browser.screenshotElement(t, "canvas")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ready(img) || time.Now().After(deadline) {
+				return img
+			}
 		}
-		return img
+	}
+	shoot := func(t *testing.T, key, pass string, config any, init ...string) image.Image {
+		return shootUntil(t, func(image.Image) bool { return true }, key, pass, config, init...)
 	}
 	plain := shoot(t, "", "", nil)
 	// The comparisons below need two loads of one scene to give the same picture.
@@ -483,7 +492,8 @@ func TestScene3DLazyFeaturesOnWebGPU(t *testing.T) {
 		{"virtual-shadow-maps", "vsm", "gosx-vsm-dirty-pages-raster", enabled, true},
 	} {
 		t.Run(feature.name, func(t *testing.T) {
-			changed := differingPixels(plain, shoot(t, feature.key, feature.pass, feature.config), 1)
+			changes := func(img image.Image) bool { return feature.same || differingPixels(plain, img, 1) >= 10 }
+			changed := differingPixels(plain, shootUntil(t, changes, feature.key, feature.pass, feature.config), 1)
 			t.Logf("%d pixels changed", changed)
 			// Two loads match exactly, so a few pixels already are a real change.
 			if visible := changed >= 10; visible == feature.same {

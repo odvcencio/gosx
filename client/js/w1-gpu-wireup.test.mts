@@ -176,6 +176,7 @@ function createWebGPURendererVM(opts = {}) {
     sceneNumber(v, fb) { const n = Number(v); return Number.isFinite(n) ? n : fb; },
     sceneBool(v, fb) { return v == null ? fb : !!v; },
     sceneClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); },
+    resolveShadowSize(size: number) { return size; },
     sceneMat4Identity() { const m = new Float32Array(16); m[0] = m[5] = m[10] = m[15] = 1; return m; },
     sceneMat4Invert(out, a) { out.set(a); return true; },
     sceneMat4MultiplyInto(out, a, b) { out.set(a); return out; },

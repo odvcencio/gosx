@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 
 const src = fs.readFileSync(new URL("../runtime/scene3d/decal-gl.ts", import.meta.url), "utf8");
-const frag = src.split("const FRAG = \`")[1].split("\`;")[0];
+const frag = src.split("const GLSL_DECAL_FRAG = \`")[1].split("\`;")[0];
 
 test("WebGL decals reject clear neighbors before unprojection and handle a missing gradient", () => {
   assert.match(frag, /a >= 0\.999999 && b >= 0\.999999/);

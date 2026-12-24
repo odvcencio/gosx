@@ -1535,9 +1535,10 @@ test("Scene3D gt tone mapping runs Uchimura's curve with its contrast, the exact
 test("Scene3D WebGPU bloom blur avoids sparse radius tap grids", () => {
   const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
-  assert.match(webgpu, /let radiusStep = clamp\(params\.radius \* 0\.35, 1\.0, 4\.0\)/);
-  assert.match(webgpu, /f32\(i \+ 1u\) \* radiusStep/);
-  assert.doesNotMatch(webgpu, /f32\(i \+ 1u\) \* params\.radius/);
+  // Each loop turn reads one pair of neighbouring pixels; sceneBloomBlur sets how many.
+  assert.match(webgpu, /let pairs = i32\(ceil\(params\.sigma \* 1\.25\)\)/);
+  assert.match(webgpu, /let at = f32\(2 \* i\) \+ vec2f\(1\.0, 2\.0\)/);
+  assert.doesNotMatch(webgpu, /params\.radius/);
 });
 
 test("Scene3D WebGPU SSAO uses a depth-backed post pass", () => {

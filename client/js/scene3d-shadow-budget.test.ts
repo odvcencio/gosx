@@ -19,6 +19,7 @@ function setup() {
   run(slice(source, "function createSceneShadowSlot", "// Compute per-cascade light-space matrices"));
   run(slice(source, "var _scenePBRCascadeMatScratch", "var SCENE_IBL_BRDF_MODEL"));
   run("function scenePBRBindTexture(gl, unit, texture, target) {gl.activeTexture(gl.TEXTURE0 + unit);gl.bindTexture(target, texture);}");
+  run("function sceneWebGLShadowAtlasBind() {}");
   return context;
 }
 

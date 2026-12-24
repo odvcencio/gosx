@@ -38,7 +38,7 @@ function harness(options={}) {
  runScript(bootstrapRuntimeSource,env.context,"bootstrap-runtime.js");
  let factory; const register=env.context.__gosx_register_engine_factory;
  env.context.__gosx_register_engine_factory=(name,value)=>{if(name==="GoSXScene3D") factory=value;register(name,value);};
- for(const name of ["scene3d","scene3d-webgl"]) runScript(freshFeatureBundleSource(name),env.context,name+".js");
+ for(const name of ["scene3d","scene3d-webgl","scene3d-webgl-ocean"]) runScript(freshFeatureBundleSource(name),env.context,name+".js");
  env.context.__gosx_scene3d_webgl_api.prepareScenePBRInitialRenderer=null;
  const mount=env.document.createElement("div"); env.document.body.appendChild(mount);
  let frame=0;

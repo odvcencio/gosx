@@ -62,7 +62,7 @@ test("a view skips temporal upscaling, so one eye's history never reaches the ot
   } });
   try {
     let resolves = 0;
-    h.env.context.__gosx_scene3d_taau_wgpu_api = { renderTAAUFrame() { resolves++; return null; } };
+    h.env.context.__gosx_scene3d_taau_wgpu_api = { createTAAUController: () => ({ beginFrame() { resolves++; return null; }, stats: () => ({ taaActive: 0, taauActive: 0 }), dispose() {} }) };
     const bundle = harness.bundleMeshScene(h.env.context.__gosx_scene3d_api,
       [{ id: "box", kind: "box", width: 1, height: 1, depth: 1, color: "#8de1ff", wireframe: false }]);
     bundle.environment = { taau: { enabled: true } };

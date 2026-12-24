@@ -50,8 +50,8 @@ var environmentFields = fieldTable{
 	ignored: "FogColor FogDensity Haze VolumetricFog IBL StudioIBL Probes ClusteredLighting LightModel AreaLights " +
 		"Sky Ocean WaterWakes Terrain Foliage Wind Crowds AutoExposure VisBuffer VSM GI PathTracer TAAU HairSSS " +
 		"ElioVFX ElioSynth WorldStream PlanarReflector SelenaEffect SelenaPostChain FloatingOrigin " +
-		"SWRaster RadianceCascades Optics Transition InState OutState Live",
-	inert: "PipelineIDBCache GPUBVH GPUDriven FrameGraph",
+		"SWRaster RadianceCascades Optics GPUBVH Transition InState OutState Live",
+	inert: "PipelineIDBCache GPUDriven FrameGraph",
 }
 
 // surfaceDrawn and surfaceIgnored hold the material fields that ObjectIR and
@@ -108,7 +108,7 @@ var instanceFields = fieldTable{
 var lightFields = fieldTable{
 	drawn: "ParentNode ID Kind Color GroundColor Intensity X Y Z DirectionX DirectionY DirectionZ Angle Penumbra Range Decay",
 	ignored: "Coefficients ShadowBias ShadowSize ShadowCascades ShadowSoftness ShadowDistance " +
-		"Transition InState OutState Live",
+		"LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter Transition InState OutState Live",
 	// lightDiagnostics reports a rect-area light as a whole. shadowlessLights
 	// reports CastShadow on a light that casts none.
 	elsewhere: "Width Height CastShadow",
@@ -136,7 +136,7 @@ var propsFields = fieldTable{
 	ignored: "OrthographicCamera Optics Presentation DayCycle XR MSAASamples " +
 		"AutoRotate ScrollCameraStart ScrollCameraEnd ScrollCameraOffset Physics CanvasAlpha",
 	elsewhere: "ComputeGraphs Deformables Splats VisBuffer VSM GI PathTracer TAAU HairSSS ElioVFX ElioSynth " +
-		"FloatingOrigin WorldStream AreaLights Compression SWRaster RadianceCascades",
+		"FloatingOrigin WorldStream AreaLights Compression SWRaster RadianceCascades GPUBVH",
 	inert: "ExperienceRef ProgramRef Capabilities RequiredCapabilities Width Height Label AriaLabel Walk Vessel " +
 		"Responsive FillHeight PreferWebGPU PreferWebGL ForceWebGL RequireWebGL PreferCanvas UnsupportedMessage " +
 		"DragToRotate PointerLock DeferPostFX DeferPostFXDelayMS DragSignalNamespace PickSignalNamespace " +
@@ -149,7 +149,7 @@ var propsFields = fieldTable{
 		"MaxPixels MinDevicePixelRatio AdaptiveQuality AdaptiveTargetFrameMS AdaptiveWarmupFrames AdaptivePostFX " +
 		"AdaptiveBudget AdaptiveCooldownMS AdaptiveSevereCooldownMS AutoQualityGovernor GeometryAssets " +
 		"WebGPUAlphaMode WebGPUColorSpace WebGPUToneMapping WebGPUPowerPreference Stats Inspector QualityLadder " +
-		"QualityStartRung PointQualityGroups Audio GPUDriven GPUBVH PipelineIDBCache OffscreenWorker",
+		"QualityStartRung PointQualityGroups Audio GPUDriven PipelineIDBCache OffscreenWorker",
 }
 
 // neutralValues holds the values that ask for what the native renderer already
@@ -162,7 +162,7 @@ var neutralValues = map[string]any{
 
 // reader is a table prepared for one struct type.
 type reader struct {
-	index []int
+	index [][]int
 	name  []string
 }
 
@@ -174,7 +174,7 @@ func newReader(sample any, table fieldTable) reader {
 		if !ok {
 			continue // TestEverySceneFieldIsClassified reports the stale name.
 		}
-		r.index = append(r.index, field.Index[0])
+		r.index = append(r.index, field.Index)
 		r.name = append(r.name, authoredName(field))
 	}
 	return r
@@ -197,7 +197,7 @@ func authoredName(field reflect.StructField) string {
 func (r reader) count(used map[string]int, record any) {
 	value := reflect.ValueOf(record).Elem()
 	for i, index := range r.index {
-		if fieldSet(value.Type().Field(index).Name, value.Field(index)) {
+		if fieldSet(value.Type().FieldByIndex(index).Name, value.FieldByIndex(index)) {
 			used[r.name[i]]++
 		}
 	}

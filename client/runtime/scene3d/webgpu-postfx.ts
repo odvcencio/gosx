@@ -46,20 +46,25 @@ function wgpuPostfxTemporalAA(resources: () => any) {
     stats: function() { return { taaActive: 0, taaHistoryValid: 0, taaMovers: 0, taaResets: 0 }; }, dispose: function() {} }, resources);
   const taau = wgpuPostfxTAAU(resources), plain = [{ kind: "motionBlur" }], tracked = [{ kind: "motionBlur", trackInstances: true }];
   const velocityOnly = (effects: any[]) => effects?.some(e => e?.kind === "taa" && e.trackInstances === true) ? tracked : plain;
-  let taauActive = false, motion = plain;
+  const masked = (list: any[], cfg: any) => cfg.reactiveMask === true ? list.map((e: any) => ({ ...e, reactiveMask: (window as any).__gosx_scene3d_taau_wgpu_api.drawReactiveMeshes })) : list;
+  let taauActive = false, motion = plain, warned = false;
   return {
     prepare: function(effects: any[], postProcessing: boolean, samples: number, upscale?: boolean, bundle?: any) {
-      const compute = postProcessing && wgpuPostfxFindTAAUConfig(effects, { bundle }) &&
+      const cfg = postProcessing && wgpuPostfxFindTAAUConfig(effects, { bundle }), compute = cfg &&
         (window as any).__gosx_scene3d_taau_wgpu_api && typeof resources()?.device?.createComputePipeline === "function";
-      legacy.prepare(compute ? velocityOnly(effects) : effects, postProcessing, samples, compute ? false : upscale);
+      legacy.prepare(compute ? masked(velocityOnly(effects), cfg) : effects, postProcessing, samples, compute ? false : upscale);
     },
     beginFrame: function(effects: any[], frame: any) {
-      const cfg = frame?.postProcessing && frame.perspective && wgpuPostfxFindTAAUConfig(effects, frame);
+      const cfg = !frame?.views && frame?.postProcessing && frame.perspective && wgpuPostfxFindTAAUConfig(effects, frame);
       const res = cfg && taau.beginFrame(frame, cfg);
+      if (!warned && frame?.postProcessing && !frame.perspective && !frame.views && wgpuPostfxFindTAAUConfig(effects, frame)) {
+        warned = true;
+        console.warn("[gosx] TAAU needs a perspective camera; this scene draws at full size without it");
+      }
       taauActive = !!res;
       if (!res) return legacy.beginFrame(effects, frame);
       // Match color jitter when rasterizing movers. Velocities stay in unjittered UV space.
-      motion = velocityOnly(effects);
+      motion = masked(velocityOnly(effects), cfg);
       legacy.beginFrame(motion, { ...frame, width: res.renderWidth, height: res.renderHeight,
         velocityJitter: res.jitter && [res.jitter[0] / 2, -res.jitter[1] / 2] });
       return true;
@@ -112,27 +117,12 @@ function wgpuClampColorVec3(raw: any, def: [number, number, number]): [number, n
   }
   return out;
 }
-function wgpuMapVolumetricLights(lights: any): any[] {
-  if (!Array.isArray(lights) || lights.length === 0) return [];
-  var out: any[] = [];
-  for (var i = 0; i < lights.length && out.length < 64; i++) {
-    var l = lights[i];
-    if (!l || typeof l !== "object") continue;
-    var kind = typeof l.kind === "string" ? l.kind.toLowerCase() : "point";
-    if (kind !== "point" && kind !== "spot" && kind !== "directional") continue;
-    out.push({ kind: kind, position: [sceneNumber(l.x, 0), sceneNumber(l.y, 0), sceneNumber(l.z, 0)],
-      direction: [sceneNumber(l.directionX, 0), sceneNumber(l.directionY, -1), sceneNumber(l.directionZ, 0)],
-      color: wgpuClampColorVec3(l.color, [1, 1, 1]), intensity: Math.min(1000, Math.max(0, sceneNumber(l.intensity, 1))),
-      range: Math.min(2000, Math.max(0.1, sceneNumber(l.range, 25))), spotAngle: Math.min(Math.PI, Math.max(0.05, sceneNumber(l.angle, Math.PI * 0.25))) });
-  }
-  return out;
-}
 function wgpuBuildVolumetricConfig(effect: any, ctx: any): Record<string, any> {
   var env = ctx?.environment, envVol = env?.volumetricFog || env?.volumetrics, effCfg = typeof effect?.config === "object" && effect.config ? effect.config : effect;
   var cfg: Record<string, any> = Object.assign({}, envVol || {}, effCfg || {});
   if (cfg.godRaysIntensity === undefined && typeof effect?.rays?.intensity === "number") cfg.godRaysIntensity = effect.rays.intensity;
   if (!cfg.sunDirection && Array.isArray(env?.sky?.sunDirection)) cfg.sunDirection = env.sky.sunDirection;
-  if (!cfg.lights && Array.isArray(ctx?.lights)) cfg.lights = wgpuMapVolumetricLights(ctx.lights);
+  cfg.lights = window.__gosx_scene3d_shadows_api?.sceneFogLights(cfg, ctx?.lights) || [];
   if (effect && (effect.kind === "volumetricClouds" || effect.clouds) && cfg.baseHeight === undefined) {
     var clouds = effect.clouds || env?.sky?.clouds;
     if (clouds && typeof clouds === "object") {
@@ -167,7 +157,7 @@ function wgpuPostfxVolumetrics(resources: () => any) {
       var updated = impl.update(encoder, { host: { inlineTiming }, config: wgpuBuildVolumetricConfig(effect, c),
         invViewProj: invVP || undefined, prevViewProj: (prevViewProj || vp) || undefined,
         shadowView: c.shadowView, shadowSampler: c.shadowSampler, shadowMatrix: c.shadowMatrix,
-        shadowLayer: c.shadowLayer, shadowBias: c.shadowBias, viewMatrix: c.viewMatrix, shadowSlotData: c.shadowSlotData,
+        shadowLayer: c.shadowLayer, shadowBias: c.shadowBias, viewMatrix: c.viewMatrix, shadowSlotData: c.shadowSlotData, shadowAtlas: c.shadowAtlas,
         skyTransmittanceLUT: c.skyTransmittanceLUT, skyViewLUT: c.skyViewLUT, skyLUTStrength: c.skyLUTStrength,
         cameraPos: camera ? [sceneNumber(camera.x, 0), sceneNumber(camera.y, 0), sceneNumber(camera.z, 0)] : [0, 0, 0] });
       if (vp) prevViewProj = vp;

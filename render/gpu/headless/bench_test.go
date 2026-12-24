@@ -330,7 +330,8 @@ func BenchmarkPostPass(b *testing.B) {
 	bloomParams := newBenchPostUniform(b, device, 0.4, 1, 0.5, 0)
 	presentParams := newBenchPostUniform(b, device, 1, 1.2, 0, 0)
 	gradeParams := newBenchPostUniform(b, device, 1.2, 1.3, 0.7, 0)
-	blurParams := newBenchPostUniform(b, device, 1.0/float32(width), 0, 0, 0)
+	// The spread and weight of the default bloom radius: nine reads.
+	blurParams := newBenchPostUniform(b, device, 1.0/float32(width), 0, 3.15, 0.1275)
 
 	cases := []struct {
 		name string

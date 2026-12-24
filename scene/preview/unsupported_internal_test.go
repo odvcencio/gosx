@@ -42,8 +42,11 @@ func TestEverySceneFieldIsClassified(t *testing.T) {
 				}
 			}
 		}
-		for i := range kind.NumField() {
-			name := kind.Field(i).Name
+		for _, field := range reflect.VisibleFields(kind) {
+			name := field.Name
+			if field.Anonymous {
+				continue // Its own fields follow.
+			}
 			if kind == reflect.TypeFor[scene.WaterSystemIR]() && waterShaderField.MatchString(name) {
 				continue
 			}

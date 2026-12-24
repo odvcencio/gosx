@@ -16,7 +16,10 @@ import (
 
 func TestMaterialFromSelenaMatchesCompiler(t *testing.T) {
 	for _, source := range []string{selenaDefaultsSource, `material ColorPass kind post { surface(pixel) -> color { return rgb(0.2, 0.4, 0.6) } }`} {
-		opts := SelenaMaterialOptions{Standard: StandardMaterial{Color: "#abcabc"}, Uniforms: map[string]any{"gain": float32(2)}, Targets: selena.AllTargets()}
+		opts := SelenaMaterialOptions{Standard: StandardMaterial{Color: "#abcabc"}, Targets: selena.AllTargets()}
+		if source == selenaDefaultsSource {
+			opts.Uniforms = map[string]any{"gain": float32(2)}
+		}
 		result, err := selena.Compile([]byte(source), selena.CompileOptions{Targets: selena.AllTargets()})
 		if err != nil {
 			t.Fatal(err)

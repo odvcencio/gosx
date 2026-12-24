@@ -28,6 +28,15 @@ interface AreaLightInput {
   color?: [number, number, number] | string;
   intensity?: number;
   twoSided?: boolean;
+  castShadow?: boolean;
+  id?: string;
+}
+
+// The shadow map of one area light: its slot in the list and the light's view.
+interface AreaShadow {
+  areaLight: number;
+  view: any;
+  matrix: ArrayLike<number>;
 }
 
 interface HairMaterialParams {
@@ -70,6 +79,7 @@ interface AreaLightPassInput {
   depthView: any;
   normalRoughnessView: any;
   albedoView?: any;
+  areaShadows?: AreaShadow[];
   outputColorView: any;
   width: number;
   height: number;
@@ -635,7 +645,6 @@ interface HairSSSIntegrationDescriptor {
     "        }",
     "    }",
     "    var res = select(max(-vsum.z, 0.0), abs(vsum.z), twoSided);",
-    "    if (behind && twoSided) { res = res * 0.5; }",
     "    return res;",
     "}",
     "",
@@ -934,6 +943,167 @@ interface HairSSSIntegrationDescriptor {
     "}",
   ].join("\n");
 
+  // WebGL2 draws the same ribbons with the same BSDF, straight into the scene.
+  const GLSL_HAIR_VERTEX = `#version 300 es
+  layout(location = 0) in vec3 a_position;
+  layout(location = 1) in vec4 a_tangentWidth;
+  uniform mat4 u_viewProj;
+  uniform vec3 u_eye;
+  out vec3 v_world;
+  out vec3 v_tangent;
+  void main() {
+    vec3 t = normalize(a_tangentWidth.xyz);
+    vec3 side = cross(t, normalize(u_eye - a_position));
+    if (dot(side, side) < 1e-6) side = vec3(1.0, 0.0, 0.0);
+    v_world = a_position + normalize(side) * a_tangentWidth.w;
+    v_tangent = t;
+    gl_Position = u_viewProj * vec4(v_world, 1.0);
+  }`;
+
+  const GLSL_HAIR_FRAGMENT = `#version 300 es
+  precision highp float;
+  in vec3 v_world;
+  in vec3 v_tangent;
+  uniform vec3 u_eye, u_sunDir, u_sunColor;
+  uniform vec4 u_absorption, u_roughness;
+  uniform float u_exposure;
+  uniform int u_toneMapMode, u_outputLinear;
+  layout(location = 0) out vec4 fragColor;
+  layout(location = 1) out vec4 fragSpecular;
+  const float PI = 3.14159265359, IOR = 1.55;
+  float gauss(float sigma, float x) {
+    float s = max(sigma, 0.015);
+    return exp(-(x * x) / (2.0 * s * s)) / (sqrt(2.0 * PI) * s);
+  }
+  vec3 marschner(vec3 T, vec3 V, vec3 L, vec3 sigmaA, float betaM, float betaN, float shift) {
+    float sinI = clamp(dot(T, L), -0.999, 0.999), sinO = clamp(dot(T, V), -0.999, 0.999);
+    float thetaH = (asin(sinI) + asin(sinO)) * 0.5;
+    float cosD = max(cos((asin(sinO) - asin(sinI)) * 0.5), 0.05);
+    float phi = acos(clamp(dot(normalize(V - T * sinO), normalize(L - T * sinI)), -1.0, 1.0));
+    float mR = gauss(betaM, thetaH - shift), mTT = gauss(betaM * 0.5, thetaH + shift * 0.5), mTRT = gauss(betaM * 2.0, thetaH + shift * 1.5);
+    float cosHalf = cos(phi * 0.5);
+    float base = pow((IOR - 1.0) / (IOR + 1.0), 2.0);
+    float f0 = base + (1.0 - base) * pow(clamp(1.0 - cosD * abs(cosHalf), 0.0, 1.0), 5.0);
+    float invCosT = 1.0 / max(sqrt(1.0 - (1.0 - cosD * cosD) / (IOR * IOR)), 0.1);
+    vec3 through = exp(-sigmaA * (2.0 * invCosT));
+    vec3 aTT = (1.0 - f0) * (1.0 - f0) * through, aTRT = aTT * f0 * through * (1.0 - f0);
+    float nR = 0.25 * abs(cosHalf), nTT = gauss(betaN * 0.75, phi - PI);
+    float nTRT = gauss(betaN * 1.25, phi - 0.15) + 0.35 * gauss(betaN * 0.35, phi - 0.65);
+    float invCos2 = 1.0 / max(cosD * cosD, 0.1);
+    vec3 single = (mR * nR * vec3(f0) + mTT * nTT * aTT + mTRT * nTRT * aTRT) * invCos2;
+    vec3 forward = exp(-sigmaA * 1.25) * (mTT * nTT * (1.0 - aTT) + mTRT * nTRT * (1.0 - aTRT)) * 0.18 * invCos2;
+    vec3 back = exp(-sigmaA * 2.0) * (mTT * nTT * aTT + mTRT * nTRT * aTRT) * 0.08 * invCos2;
+    return single + forward + back;
+  }
+  void main() {
+    vec3 V = normalize(u_eye - v_world), L = normalize(u_sunDir), T = normalize(v_tangent);
+    vec3 bsdf = marschner(T, V, L, u_absorption.rgb, u_roughness.x, u_roughness.y, u_absorption.w);
+    float depth = max(0.0, (1.0 - abs(dot(T, L))) * 0.45 + max(0.0, dot(vec3(0.0, 1.0, 0.0) - v_world, L)) * 0.35);
+    float occlusion = 0.25 * dot(vec4(greaterThan(vec4(depth), vec4(0.25, 0.5, 0.75, 1.0))), vec4(1.0));
+    vec3 color = bsdf * u_sunColor * exp(-occlusion * u_roughness.z * 2.5) * u_roughness.w + exp(-u_absorption.rgb) * 0.06;
+    if (u_outputLinear == 0) {
+      color *= u_exposure;
+      if (u_toneMapMode == 3) {
+        color = max(vec3(0.0), color - 0.004);
+        color = clamp((color * (6.2 * color + 0.5)) / (color * (6.2 * color + 1.7) + 0.06), 0.0, 1.0);
+      } else {
+        if (u_toneMapMode == 1) color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
+        if (u_toneMapMode == 2) color = color / (color + 1.0);
+        color = max(color, vec3(0.0));
+        color = mix(1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055, color * 12.92, vec3(lessThanEqual(color, vec3(0.0031308))));
+      }
+    }
+    fragColor = vec4(color, 1.0);
+    fragSpecular = vec4(0.0);
+  }`;
+
+  // The BSDF's inputs, with the defaults of scene.HairMaterial.
+  function hairMaterialValues(material: any): { absorption: number[]; roughness: number[] } {
+    const mat = material || {};
+    const sigmaA = hairMelaninToAbsorption(mat.melanin ?? 0.5, mat.melaninRedness ?? 0.25);
+    return {
+      absorption: [sigmaA[0], sigmaA[1], sigmaA[2], ((mat.cuticleShiftDeg ?? -2.5) * Math.PI) / 180],
+      roughness: [Math.max(0.05, mat.longitudinalRoughness ?? 0.25), Math.max(0.05, mat.azimuthalRoughness ?? 0.3),
+        Math.max(0, mat.opticalDensity ?? 0.8), Math.max(0, mat.specularScale ?? 1)],
+    };
+  }
+
+  const webglHair = new WeakMap<object, any>();
+
+  function createWebGLHair(gl: any): any {
+    const program = gl.createProgram();
+    for (const [type, source] of [[gl.VERTEX_SHADER, GLSL_HAIR_VERTEX], [gl.FRAGMENT_SHADER, GLSL_HAIR_FRAGMENT]]) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      gl.attachShader(program, shader);
+      gl.deleteShader(shader);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      console.warn("[gosx] scene3d hair shader failed: " + gl.getProgramInfoLog(program));
+      return { program: null };
+    }
+    const u: Record<string, any> = {};
+    for (const name of ["viewProj", "eye", "sunDir", "sunColor", "absorption", "roughness", "exposure", "toneMapMode", "outputLinear"]) {
+      u[name] = gl.getUniformLocation(program, "u_" + name);
+    }
+    return { program, u, strands: null, count: 0, vao: gl.createVertexArray(), buffers: [gl.createBuffer(), gl.createBuffer(), gl.createBuffer()] };
+  }
+
+  // The renderer calls this when it is disposed, also for a lost context, whose
+  // restored successor is the same gl object with none of these objects in it.
+  function disposeHairWebGL(gl: any): void {
+    const hair = webglHair.get(gl);
+    webglHair.delete(gl);
+    if (!hair?.program) return;
+    gl.deleteProgram(hair.program);
+    gl.deleteVertexArray(hair.vao);
+    hair.buffers.forEach((buffer: any) => gl.deleteBuffer(buffer));
+  }
+
+  function drawHairWebGL(gl: any, o: any): void {
+    const config = o.config;
+    if (!config || !config.enabled || config.hairMarschner === false || !config.strands?.length) return;
+    let hair = webglHair.get(gl);
+    if (!hair) webglHair.set(gl, hair = createWebGLHair(gl));
+    if (!hair.program) return;
+    gl.bindVertexArray(hair.vao);
+    if (hair.strands !== config.strands) {
+      const mesh = buildHairRibbonMesh(hairStrandList(config.strands));
+      [mesh.positions, mesh.tangents].forEach((data, slot) => {
+        gl.bindBuffer(gl.ARRAY_BUFFER, hair.buffers[slot]);
+        gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(slot);
+        gl.vertexAttribPointer(slot, slot ? 4 : 3, gl.FLOAT, false, 0, 0);
+      });
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, hair.buffers[2]);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
+      hair.strands = config.strands;
+      hair.count = mesh.indexCount;
+    }
+    const sun = hairSun({ lights: o.lights });
+    const mat = hairMaterialValues(config.hairMaterial);
+    gl.useProgram(hair.program);
+    gl.uniformMatrix4fv(hair.u.viewProj, false, o.viewProj);
+    gl.uniform3f(hair.u.eye, o.eye.x, o.eye.y, o.eye.z);
+    gl.uniform3fv(hair.u.sunDir, sun.sunDir || [0.4, 0.85, 0.35]);
+    gl.uniform3fv(hair.u.sunColor, sun.sunColor || [1, 0.96, 0.9]);
+    gl.uniform4fv(hair.u.absorption, mat.absorption);
+    gl.uniform4fv(hair.u.roughness, mat.roughness);
+    gl.uniform1f(hair.u.exposure, o.frame?.exposure || 1);
+    gl.uniform1i(hair.u.toneMapMode, o.frame?.toneMapMode || 0);
+    gl.uniform1i(hair.u.outputLinear, o.linear ? 1 : 0);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(true);
+    const culled = gl.isEnabled(gl.CULL_FACE);
+    gl.disable(gl.CULL_FACE);
+    gl.drawElements(gl.TRIANGLES, hair.count, gl.UNSIGNED_INT, 0);
+    if (culled) gl.enable(gl.CULL_FACE);
+    gl.bindVertexArray(null);
+    gl.useProgram(o.program);
+  }
+
   const MAX_AREA_LIGHTS = 32;
   const WGSL_LTC_AREA_LIGHT_PASS_CS = [
     WGSL_LTC_AREA_LIGHT_WGSL,
@@ -957,6 +1127,41 @@ interface HairSSSIntegrationDescriptor {
     "@group(0) @binding(6) var ltcTex: texture_2d_array<f32>;",
     "@group(0) @binding(7) var ltcSamp: sampler;",
     "@group(0) @binding(8) var outputColorTex: texture_storage_2d<rgba16float, write>;",
+    "@group(0) @binding(9) var shadowMap0: texture_depth_2d_array;",
+    "@group(0) @binding(10) var shadowMap1: texture_depth_2d_array;",
+    "@group(0) @binding(11) var shadowSamp: sampler_comparison;",
+    "@group(0) @binding(12) var<uniform> shadowMatrices: array<mat4x4f, 2>;",
+    // The filter of the forward pass's shadows at softness 0.5: a blocker search,
+    // then a penumbra that grows with the gap, so both renderers look alike.
+    "fn ltcShadowTap(uv: vec2f, size: vec2f, turn: f32, i: i32, radius: f32) -> vec2f {",
+    "    let a = turn + f32(i) * 2.39996323;",
+    "    return clamp(uv + vec2f(cos(a), sin(a)) * sqrt((f32(i) + 0.5) / 8.0) * radius / size, vec2f(0.0), vec2f(1.0));",
+    "}",
+    "fn ltcShadowMap(map: texture_depth_2d_array, uv: vec2f, receiver: f32) -> f32 {",
+    "    let size = vec2f(textureDimensions(map));",
+    "    let turn = fract(sin(dot(floor(uv * size), vec2f(12.9898, 78.233))) * 43758.5453) * 6.2831853;",
+    "    var blocker = 0.0; var blockers = 0.0;",
+    "    for (var i = 0; i < 8; i++) {",
+    "        let at = min(ltcShadowTap(uv, size, turn, i, 16.0) * size, size - vec2f(1.0));",
+    "        let d = textureLoad(map, vec2i(at), 0, 0);",
+    "        if (receiver > d) { blocker += d; blockers += 1.0; }",
+    "    }",
+    "    if (blockers < 1.0) { return 1.0; }",
+    "    let radius = clamp((receiver - blocker / blockers) * 64.0, 1.0, 48.0);",
+    "    var lit = 0.0;",
+    "    for (var i = 0; i < 8; i++) { lit += textureSampleCompareLevel(map, shadowSamp, ltcShadowTap(uv, size, turn, i, radius), 0, receiver); }",
+    "    return lit / 8.0;",
+    "}",
+    // Points outside the map are lit.
+    "fn ltcShadow(slot: u32, P: vec3f) -> f32 {",
+    "    let p = shadowMatrices[slot] * vec4f(P, 1.0);",
+    "    if (p.w <= 0.0) { return 1.0; }",
+    "    let ndc = p.xyz / p.w;",
+    "    let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);",
+    "    if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || ndc.z > 1.0) { return 1.0; }",
+    "    if (slot == 0u) { return ltcShadowMap(shadowMap0, uv, ndc.z - 0.0001); }",
+    "    return ltcShadowMap(shadowMap1, uv, ndc.z - 0.0001);",
+    "}",
     "fn ltcReconstructWorld(uv: vec2f, depth: f32, invVP: mat4x4f) -> vec3f {",
     "    let ndc = vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);",
     "    let wp = invVP * ndc;",
@@ -1009,22 +1214,32 @@ interface HairSSSIntegrationDescriptor {
     "    let N = normalize(nr.xyz * 2.0 - 1.0);",
     "    let roughness = clamp(select(nr.a, 0.35, nr.a <= 0.0001), 0.04, 1.0);",
     "    let V = normalize(params.cameraPos.xyz - P);",
-    "    let albedo = textureLoad(albedoTex, px, 0).rgb;",
-    "    let F0 = vec3f(0.04);",
+    // The prepass stores half the metalness in alpha: +2 marks a surface that
+    // takes no shadows, and exactly 1 one that is unlit.
+    "    let surface = textureLoad(albedoTex, px, 0);",
+    "    if (surface.a == 1.0) { textureStore(outputColorTex, px, baseCol); return; }",
+    "    let receives = surface.a < 1.5;",
+    "    let metalness = clamp(select(surface.a - 2.0, surface.a, receives) * 2.0, 0.0, 1.0);",
+    "    let base = surface.rgb / max(1.0 - metalness, 0.0039);",
+    "    let albedo = base * (1.0 - metalness);",
+    "    let F0 = mix(vec3f(0.04), base, metalness);",
     "    var total = vec3f(0.0);",
     "    for (var i = 0u; i < lightCount; i = i + 1u) {",
     "        let l = areaLights[i];",
     "        let center = l.posWidth.xyz;",
     "        let ln = normalize(l.normalHeight.xyz);",
-    "        var lt = l.tangentKind.xyz - ln * dot(l.tangentKind.xyz, ln);",
+    "        let kind = bitcast<u32>(l.tangentKind.w);",
+    // A tube lies along its tangent, wherever it faces.
+    "        var lt = l.tangentKind.xyz - ln * dot(l.tangentKind.xyz, ln) * select(1.0, 0.0, kind == 2u);",
     "        if (dot(lt, lt) < 1e-6) {",
     "            let up = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(ln.y) < 0.99);",
     "            lt = cross(up, ln);",
     "        }",
     "        lt = normalize(lt);",
     "        let lb = normalize(cross(ln, lt));",
-    "        let kind = bitcast<u32>(l.tangentKind.w);",
-    "        let twoSided = l.colorFlags.w > 0.5;",
+    "        let flags = u32(l.colorFlags.w);",
+    "        let twoSided = (flags & 1u) == 1u;",
+    "        let before = total;",
     "        let hw = max(l.posWidth.w, 0.02) * 0.5;",
     "        let hh = max(l.normalHeight.w, 0.02) * 0.5;",
     "        if (kind == 1u) {",
@@ -1038,39 +1253,41 @@ interface HairSSSIntegrationDescriptor {
     "            let p3 = center - lt * hw + lb * hh;",
     "            total += ltcEvaluateRectLight(N, V, P, roughness, F0, albedo, p0, p1, p2, p3, l.colorFlags.rgb, twoSided, ltcTex, ltcSamp);",
     "        }",
+    "        if (flags > 1u && receives) { total = before + (total - before) * ltcShadow((flags >> 1u) - 1u, P + (N + normalize(center - P)) * 0.02); }",
     "    }",
     "    textureStore(outputColorTex, px, vec4f(max(baseCol.rgb + total, vec3f(0.0)), baseCol.a));",
     "}",
   ].join("\n");
 
-  function areaLightKindCode(kind?: string): number {
-    switch (String(kind || "rect").trim().toLowerCase()) {
-      case "disk":
-      case "disc":
-        return 1;
-      case "tube":
-      case "line":
-      case "capsule":
-        return 2;
-      default:
-        return 0;
-    }
+  const AREA_SHAPES: Record<string, number> = { "": 0, rect: 0, "rect-area": 0, disk: 1, disc: 1, tube: 2, line: 2, capsule: 2 };
+  const areaWarned = new Set<string>();
+
+  function areaLightWarn(message: string): void {
+    if (areaWarned.has(message)) return;
+    areaWarned.add(message);
+    console.warn("[gosx] scene3d area light: " + message);
   }
 
+  function areaLightKindCode(light: AreaLightInput): number {
+    const name = String(light.kind || light.shape || "").trim().toLowerCase();
+    const code = AREA_SHAPES[name];
+    if (code === undefined) areaLightWarn(JSON.stringify(name) + " is not a shape, so " + (light.id || "a light") + " is drawn as a rectangle");
+    return code || 0;
+  }
+
+  // Arrays are linear already. CSS colours are the ones other fields accept.
   function parseAreaLightColor(c: any): [number, number, number] {
     if (Array.isArray(c) || ArrayBuffer.isView(c)) {
       const a = c as ArrayLike<number>;
       return [Number(a[0] ?? 1), Number(a[1] ?? 1), Number(a[2] ?? 1)];
     }
-    if (typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c)) {
-      const n = parseInt(c.slice(1), 16);
-      return [
-        Math.pow(((n >> 16) & 255) / 255, 2.2),
-        Math.pow(((n >> 8) & 255) / 255, 2.2),
-        Math.pow((n & 255) / 255, 2.2),
-      ];
+    if (typeof c !== "string" || !c.trim()) return [1, 1, 1];
+    const rgba = (window as any).__gosx_scene3d_api?.sceneColorRGBA?.(c, [-1, -1, -1, 1]);
+    if (!rgba || rgba[0] < 0) {
+      areaLightWarn(JSON.stringify(c) + " is not a hex or rgb() colour, so the light is white");
+      return [1, 1, 1];
     }
-    return [1, 1, 1];
+    return [Math.pow(rgba[0], 2.2), Math.pow(rgba[1], 2.2), Math.pow(rgba[2], 2.2)];
   }
 
   // Go leaves out zero components, so a missing one is 0 and only a missing vector gets the fallback.
@@ -1079,29 +1296,63 @@ interface HairSSSIntegrationDescriptor {
     return "length" in v ? v : [v.x ?? 0, v.y ?? 0, v.z ?? 0];
   }
 
+  // Sixteen floats a light: centre and width, facing and height (the radius of
+  // a tube), tangent (the axis of a tube) and shape, colour and flags. The flags
+  // hold twoSided in bit 0 and the shadow slot plus one above it.
   function packAreaLights(lights?: AreaLightInput[]): { buffer: Float32Array; count: number } {
-    const list = Array.isArray(lights) ? lights.slice(0, MAX_AREA_LIGHTS) : [];
+    const all = Array.isArray(lights) ? lights : [];
+    if (all.length > MAX_AREA_LIGHTS) areaLightWarn(all.length + " area lights declared; the first " + MAX_AREA_LIGHTS + " are drawn");
+    const list = all.slice(0, MAX_AREA_LIGHTS);
     const buf = new Float32Array(Math.max(1, list.length) * 16);
     const u32 = new Uint32Array(buf.buffer);
     for (let i = 0; i < list.length; i++) {
       const l = list[i] || {};
       const o = i * 16;
+      const kind = areaLightKindCode(l);
       const pos = areaLightVector(l.position, [0, 2, 0]);
       const norm = areaLightVector(l.normal || l.direction, [0, -1, 0]);
-      const tan = areaLightVector(l.tangent, [1, 0, 0]);
+      let tan = areaLightVector(l.tangent, [1, 0, 0]);
+      // A tube without a tangent lies along X, or along Z if it faces along X.
+      if (kind === 2 && !l.tangent && Math.abs(norm[0]!) > 0.99 * Math.hypot(norm[0]!, norm[1]!, norm[2]!)) tan = [0, 0, 1];
       const col = parseAreaLightColor(l.color);
       const intensity = l.intensity != null ? Math.max(0, l.intensity) : 1.0;
       const radius = l.radius != null ? Math.max(0.02, l.radius) : 0.25;
-      buf[o + 0] = pos[0] ?? 0; buf[o + 1] = pos[1] ?? 2; buf[o + 2] = pos[2] ?? 0;
-      buf[o + 3] = l.width != null ? Math.max(0.02, l.width) : radius * 2;
-      buf[o + 4] = norm[0] ?? 0; buf[o + 5] = norm[1] ?? -1; buf[o + 6] = norm[2] ?? 0;
-      buf[o + 7] = l.height != null ? Math.max(0.02, l.height) : radius * 2;
-      buf[o + 8] = tan[0] ?? 1; buf[o + 9] = tan[1] ?? 0; buf[o + 10] = tan[2] ?? 0;
-      u32[o + 11] = areaLightKindCode(l.kind || l.shape) >>> 0;
+      const size = (v: number | undefined): number => kind === 1 && l.radius != null ? radius * 2 : v != null ? Math.max(0.02, v) : radius * 2;
+      buf[o + 0] = pos[0] ?? 0; buf[o + 1] = pos[1] ?? 0; buf[o + 2] = pos[2] ?? 0;
+      buf[o + 3] = size(l.width);
+      buf[o + 4] = norm[0] ?? 0; buf[o + 5] = norm[1] ?? 0; buf[o + 6] = norm[2] ?? 0;
+      buf[o + 7] = kind !== 2 ? size(l.height) : l.radius == null && l.height != null ? Math.max(0.02, l.height) : radius;
+      buf[o + 8] = tan[0] ?? 0; buf[o + 9] = tan[1] ?? 0; buf[o + 10] = tan[2] ?? 0;
+      u32[o + 11] = kind;
       buf[o + 12] = col[0] * intensity; buf[o + 13] = col[1] * intensity; buf[o + 14] = col[2] * intensity;
-      buf[o + 15] = l.twoSided ? 1.0 : 0.0;
+      buf[o + 15] = l.twoSided ? 1 : 0;
     }
     return { buffer: buf, count: list.length };
+  }
+
+  // A shadow-casting area light borrows the renderer's spot shadow: a dark spot
+  // at its centre, which adds no light and so only fills a shadow map.
+  function areaShadowLights(lights: any[], areaLights?: AreaLightInput[]): any[] {
+    if (!Array.isArray(areaLights) || !areaLights.some((l) => l && l.castShadow)) return lights;
+    const out = lights.slice();
+    const packed = packAreaLights(areaLights);
+    for (let i = 0; i < packed.count; i++) {
+      if (!areaLights[i]!.castShadow) continue;
+      const b = packed.buffer.subarray(i * 16, i * 16 + 16);
+      out.push({ kind: "spot", id: "area-shadow:" + i, areaLight: i, name: areaLights[i]!.id || "area light " + i, x: b[0], y: b[1], z: b[2],
+        directionX: b[4], directionY: b[5], directionZ: b[6], angle: 1.35, intensity: 0, color: "#000000",
+        range: 0, decay: 2, castShadow: true, shadowSize: 1024, shadowSoftness: 0.5, shadowBias: 0.0001 });
+    }
+    return out;
+  }
+
+  // An area light in the shadow list that has no map while others do lost it to
+  // them. slots holds the light index of each shadow map, or -1.
+  function warnAreaShadows(lights: any[], slots: number[]): void {
+    if (!slots.some((index) => index >= 0)) return;
+    lights.forEach((light, index) => {
+      if (light?.areaLight >= 0 && !slots.includes(index)) areaLightWarn("CastShadow of " + light.name + " is dropped: other lights hold the shadow maps");
+    });
   }
 
   const ownerLTCCache = new WeakMap<object, { tex: any; view: any; samp: any }>();
@@ -1150,6 +1401,8 @@ interface HairSSSIntegrationDescriptor {
     let ltcPassPipeline: any = null;
     let fallbackAlbedoTex: any = null;
     let fallbackAlbedoView: any = null;
+    let shadowMatrixBuf: any = null, shadowMatrixRes: any = null, noShadowTex: any = null, noShadowView: any = null, noShadowSampler: any = null;
+    const shadowMatrices = new Float32Array(32);
     let fallbackAlbedoInit = false;
     let areaLightPassesRun = 0;
 
@@ -1271,6 +1524,12 @@ interface HairSSSIntegrationDescriptor {
         });
         fallbackAlbedoView = fallbackAlbedoTex.createView();
       }
+      if (!shadowMatrixBuf) {
+        shadowMatrixBuf = device.createBuffer({ label: labelPrefix + "ltc-shadow-matrices", size: 128, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        noShadowTex = device.createTexture({ label: labelPrefix + "ltc-no-shadow", size: { width: 1, height: 1, depthOrArrayLayers: 1 }, format: "depth24plus", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT });
+        noShadowView = noShadowTex.createView({ dimension: "2d-array" });
+        noShadowSampler = device.createSampler({ compare: "less-equal", magFilter: "linear", minFilter: "linear" });
+      }
       if (!ltcPassLayout && typeof device.createComputePipeline === "function") {
         ltcPassLayout = device.createBindGroupLayout({
           label: labelPrefix + "ltc-pass-bgl",
@@ -1284,6 +1543,10 @@ interface HairSSSIntegrationDescriptor {
             { binding: 6, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "float", viewDimension: "2d-array" } },
             { binding: 7, visibility: GPUShaderStage.COMPUTE, sampler: {} },
             { binding: 8, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "rgba16float" } },
+            { binding: 9, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "depth", viewDimension: "2d-array" } },
+            { binding: 10, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "depth", viewDimension: "2d-array" } },
+            { binding: 11, visibility: GPUShaderStage.COMPUTE, sampler: { type: "comparison" } },
+            { binding: 12, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
           ],
         });
         const mod = device.createShaderModule({ label: labelPrefix + "ltc-pass-wgsl", code: WGSL_LTC_AREA_LIGHT_PASS_CS });
@@ -1476,7 +1739,16 @@ interface HairSSSIntegrationDescriptor {
       if (!prepare(w, h) || !ltcPassPipeline) return false;
       const device = resolveDevice();
       const packed = packAreaLights(input.areaLights);
+      const shadowViews = [noShadowView, noShadowView];
+      (input.areaShadows || []).slice(0, 2).forEach((shadow, slot) => {
+        if (shadow.areaLight < 0 || shadow.areaLight >= packed.count) return;
+        packed.buffer[shadow.areaLight * 16 + 15]! += 2 * (slot + 1);
+        shadowViews[slot] = shadow.view;
+        shadowMatrices.set(shadow.matrix, slot * 16);
+      });
       device.queue.writeBuffer(ltcLightBuf, 0, packed.buffer);
+      device.queue.writeBuffer(shadowMatrixBuf, 0, shadowMatrices);
+      const smRes = shadowMatrixRes || (shadowMatrixRes = { buffer: shadowMatrixBuf });
 
       const u = ltcUniformScratch;
       for (let i = 0; i < 16; i++) u[i] = input.invViewProj[i] ?? (i % 5 === 0 ? 1 : 0);
@@ -1490,12 +1762,13 @@ interface HairSSSIntegrationDescriptor {
       u[23] = 1 / h;
       device.queue.writeBuffer(ltcPassParamBuf, 0, u);
 
-      if (!input.albedoView && !fallbackAlbedoInit && fallbackAlbedoTex) { fallbackAlbedoInit = true; device.queue?.writeTexture?.({ texture: fallbackAlbedoTex }, new Uint16Array([0x3c00, 0x3c00, 0x3c00, 0x3c00]), { bytesPerRow: 8 }, { width: 1, height: 1, depthOrArrayLayers: 1 }); }
+      if (!input.albedoView && !fallbackAlbedoInit && fallbackAlbedoTex) { fallbackAlbedoInit = true; device.queue?.writeTexture?.({ texture: fallbackAlbedoTex }, new Uint16Array([0x3c00, 0x3c00, 0x3c00, 0]), { bytesPerRow: 8 }, { width: 1, height: 1, depthOrArrayLayers: 1 }); }
       const lpRes = ltcParamRes || (ltcParamRes = { buffer: ltcPassParamBuf });
       const llRes = ltcLightRes || (ltcLightRes = { buffer: ltcLightBuf });
       const pass = beginCompute(encoder, "ltc-area-lights", input);
       pass.setPipeline(ltcPassPipeline);
-      pass.setBindGroup(0, getCachedBG("ltc-area", ltcPassLayout, [lpRes, llRes, input.inputColorView, input.depthView, input.normalRoughnessView, input.albedoView || fallbackAlbedoView, ltcView, ltcSamp, input.outputColorView]));
+      pass.setBindGroup(0, getCachedBG("ltc-area", ltcPassLayout, [lpRes, llRes, input.inputColorView, input.depthView, input.normalRoughnessView, input.albedoView || fallbackAlbedoView, ltcView, ltcSamp, input.outputColorView,
+        shadowViews[0], shadowViews[1], noShadowSampler, smRes]));
       pass.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8), 1);
       pass.end();
       areaLightPassesRun++;
@@ -1550,8 +1823,7 @@ interface HairSSSIntegrationDescriptor {
         hairMeshStamp = stamp;
       }
 
-      const mat = input.material || {};
-      const sigmaA = hairMelaninToAbsorption(mat.melanin ?? 0.5, mat.melaninRedness ?? 0.25);
+      const mat = hairMaterialValues(input.material);
       const u = new Float32Array(36);
       for (let i = 0; i < 16; i++) u[i] = input.viewProj[i] ?? (i % 5 === 0 ? 1 : 0);
       u[16] = input.eyePos[0] ?? 0; u[17] = input.eyePos[1] ?? 1.5; u[18] = input.eyePos[2] ?? 4; u[19] = 1;
@@ -1559,12 +1831,8 @@ interface HairSSSIntegrationDescriptor {
       u[20] = sunD[0] ?? 0.4; u[21] = sunD[1] ?? 0.85; u[22] = sunD[2] ?? 0.35; u[23] = 0;
       const sunC = input.sunColor || [1, 0.96, 0.9];
       u[24] = sunC[0] ?? 1; u[25] = sunC[1] ?? 0.96; u[26] = sunC[2] ?? 0.9; u[27] = 1;
-      u[28] = sigmaA[0]; u[29] = sigmaA[1]; u[30] = sigmaA[2];
-      u[31] = ((mat.cuticleShiftDeg ?? -2.5) * Math.PI) / 180;
-      u[32] = Math.max(0.05, mat.longitudinalRoughness ?? 0.25);
-      u[33] = Math.max(0.05, mat.azimuthalRoughness ?? 0.3);
-      u[34] = Math.max(0.0, mat.opticalDensity ?? 0.8);
-      u[35] = Math.max(0.0, mat.specularScale ?? 1.0);
+      u.set(mat.absorption, 28);
+      u.set(mat.roughness, 32);
       device.queue.writeBuffer(hairUniformBuf, 0, u);
 
       const passDesc: Record<string, unknown> = {
@@ -1629,6 +1897,9 @@ interface HairSSSIntegrationDescriptor {
         if (ltcLightBuf && typeof ltcLightBuf.destroy === "function") ltcLightBuf.destroy();
         if (hairUniformBuf && typeof hairUniformBuf.destroy === "function") hairUniformBuf.destroy();
         if (fallbackAlbedoTex && typeof fallbackAlbedoTex.destroy === "function") fallbackAlbedoTex.destroy();
+        shadowMatrixBuf?.destroy?.();
+        noShadowTex?.destroy?.();
+        shadowMatrixBuf = shadowMatrixRes = noShadowTex = noShadowView = noShadowSampler = null;
         ltcTex = ltcView = ltcSamp = sssParamBufH = sssParamBufV = ltcPassParamBuf = ltcLightBuf = hairUniformBuf = fallbackAlbedoTex = fallbackAlbedoView = hairPipelineObj = hairLayout = sssParamHRes = sssParamVRes = ltcParamRes = ltcLightRes = null;
         clearBGCache();
         fallbackAlbedoInit = false;
@@ -1656,31 +1927,27 @@ interface HairSSSIntegrationDescriptor {
 
   function extractAreaLights(ctx: any): AreaLightInput[] {
     const explicit = ctx.areaLights || (ctx.bundle && ctx.bundle.areaLights) || (ctx.bundle && ctx.bundle.environment && ctx.bundle.environment.areaLights) || (ctx.environment && ctx.environment.areaLights);
-    const out: AreaLightInput[] = Array.isArray(explicit) ? [...explicit] : [];
-    const rawLights = ctx.lights || (ctx.bundle && ctx.bundle.lights);
-    if (Array.isArray(rawLights)) {
-      for (let i = 0; i < rawLights.length; i++) {
-        const l = rawLights[i];
-        if (!l || typeof l !== "object") continue;
-        const k = String(l.kind || "").trim().toLowerCase();
-        if (k === "rect" || k === "rect-area" || k === "disk" || k === "disc" || k === "tube") {
-          out.push({
-            kind: k,
-            position: l.position || [l.x ?? 0, l.y ?? 2, l.z ?? 0],
-            direction: l.direction || [l.directionX ?? 0, l.directionY ?? -1, l.directionZ ?? 0],
-            normal: l.normal,
-            tangent: l.tangent,
-            width: l.width,
-            height: l.height,
-            radius: l.radius,
-            color: l.color,
-            intensity: l.intensity,
-            twoSided: Boolean(l.twoSided),
-          });
-        }
-      }
-    }
-    return out;
+    // Rect lights of the light list are left to the forward pass, which draws them.
+    return Array.isArray(explicit) ? explicit : [];
+  }
+
+  // Go sends points as {x, y, z}.
+  function hairStrandList(strands: any): HairStrandInput[] {
+    if (!Array.isArray(strands)) return [];
+    return strands.map((s: any) => ({ ...s, points: (s?.points || []).map((p: any) => areaLightVector(p, [0, 0, 0])) }));
+  }
+
+  // The first directional light is the hair's sun.
+  function hairSun(ctx: any): { sunDir?: any; sunColor?: any } {
+    const sky = ctx.environment?.sky;
+    const sun = (ctx.lights || ctx.bundle?.lights || []).find((l: any) => l?.kind === "directional");
+    if (ctx.sunDirection || !sun) return { sunDir: ctx.sunDirection || sky?.sunDirection, sunColor: ctx.sunColor || sky?.sunColor };
+    const color = parseAreaLightColor(sun.color);
+    const intensity = sun.intensity ?? 1;
+    return {
+      sunDir: [-(sun.directionX ?? 0), -(sun.directionY ?? -1), -(sun.directionZ ?? 0)],
+      sunColor: [color[0] * intensity, color[1] * intensity, color[2] * intensity],
+    };
   }
 
   function renderHairSSSFrame(ctx: any): Record<string, any> {
@@ -1733,9 +2000,7 @@ interface HairSSSIntegrationDescriptor {
     const inlineTiming = Boolean(ctx.inlineTiming || (ctx.host && ctx.host.inlineTiming));
     const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
     const areaLights = extractAreaLights(ctx);
-    const hairStrands: HairStrandInput[] = Array.isArray(ctx.hairStrands || ctx.strands || (ctx.bundle && ctx.bundle.hairStrands))
-      ? (ctx.hairStrands || ctx.strands || (ctx.bundle && ctx.bundle.hairStrands))
-      : [];
+    const hairStrands = hairStrandList(ctx.hairStrands || ctx.strands || (ctx.bundle && ctx.bundle.hairStrands) || cfg.strands);
 
     let ltcEvaluated = 0;
     if (cfg.ltcAreaLights !== false && areaLights.length > 0) {
@@ -1748,6 +2013,7 @@ interface HairSSSIntegrationDescriptor {
         depthView,
         normalRoughnessView: normalView,
         albedoView: ctx.albedoView,
+        areaShadows: ctx.areaShadows,
         outputColorView: ltcOut,
         width,
         height,
@@ -1778,8 +2044,7 @@ interface HairSSSIntegrationDescriptor {
       if (st.controller.renderHair(encoder, {
         viewProj: ctx.viewProj || identity,
         eyePos: ctx.cameraPos || ctx.eyePos || [0, 1.5, 4],
-        sunDir: ctx.sunDirection || (ctx.environment && ctx.environment.sky && ctx.environment.sky.sunDirection),
-        sunColor: ctx.sunColor || (ctx.environment && ctx.environment.sky && ctx.environment.sky.sunColor),
+        ...hairSun(ctx),
         strands: hairStrands,
         material: ctx.hairMaterial || cfg.hairMaterial,
         colorView: curColor,
@@ -1852,6 +2117,10 @@ interface HairSSSIntegrationDescriptor {
     hairMelaninToAbsorption,
     buildHairRibbonMesh,
     packAreaLights,
+    areaShadowLights,
+    warnAreaShadows,
+    drawHairWebGL,
+    disposeHairWebGL,
     createHairSSSController,
     renderHairSSSFrame,
     disposeHairSSSResources,

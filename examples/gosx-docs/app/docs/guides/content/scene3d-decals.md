@@ -75,6 +75,7 @@ signs and glowing marks. Multiply ignores emissive.
   those pixels.
 - Decals do not write into the depth buffer or the lighting inputs of other passes. Effects after `Decals` see the
   painted color; reflections and screen-space effects before it do not.
+- The browser draws at most 8192 decals in all: fixed ones first, then the pools in the order of `Pools`. It logs a warning when it drops any. An atlas has at most 32 columns and 32 rows.
 - One draw per run of consecutive decals that share a material. Sort order is layer, then spawn order. Keep material
   switches low by grouping decals on a layer.
 - A texture that finishes loading does not schedule a frame by itself. Scenes that render every frame (games) pick it

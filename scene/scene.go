@@ -46,6 +46,9 @@ type Euler struct {
 
 // PerspectiveCamera describes the current Scene3D camera contract.
 type PerspectiveCamera struct {
+	// Position is where the camera stands. A mounted camera without a position
+	// (all three zero) stands at Z 6; for one at the origin set Z to
+	// scene.Zero.
 	Position     Vector3
 	Rotation     Euler
 	FOV          float64
@@ -64,7 +67,9 @@ type PerspectiveCamera struct {
 // OrthographicCamera describes a non-perspective camera for CAD, editor, and
 // 2D-in-3D views. Left/Right/Top/Bottom are world-space view bounds before
 // Zoom. If all bounds are zero the runtime derives a 6-unit-tall view from the
-// current viewport aspect ratio.
+// current viewport aspect ratio. A Props.OrthographicCamera that is not nil
+// selects this camera, even with every field zero. As for PerspectiveCamera, a
+// mounted camera without a position stands at Z 6.
 type OrthographicCamera struct {
 	Position     Vector3
 	Rotation     Euler
@@ -80,7 +85,9 @@ type OrthographicCamera struct {
 
 // Environment describes scene-wide ambient, hemisphere, and image-based lighting.
 type Environment struct {
-	AmbientColor     string
+	AmbientColor string
+	// AmbientIntensity, SkyIntensity and GroundIntensity are the strengths of
+	// the three scene-wide lights, with no upper limit. Unset (0) is no light.
 	AmbientIntensity float64
 	SkyColor         string
 	SkyIntensity     float64
@@ -104,10 +111,14 @@ type Environment struct {
 	// Terrain is the heightmap ground surface. See terrain.go.
 	Terrain *Terrain
 	// Wind is the shared wind field vegetation sways under. See wind.go.
-	Wind         *Wind
+	Wind *Wind
+	// EnvIntensity scales image-based lighting, with no upper limit. Unset (0)
+	// means 1; scene.Zero switches it off.
 	EnvIntensity float64
 	EnvRotation  float64
-	Exposure     float64
+	// Exposure scales the picture before tone mapping, with no upper limit.
+	// Unset (0) means 1; scene.Zero is black.
+	Exposure float64
 	// AutoExposure adapts exposure to the scene's brightness over time. Nil
 	// keeps Exposure fixed. See exposure.go.
 	AutoExposure *AutoExposure
@@ -155,6 +166,16 @@ type Environment struct {
 
 // PipelineWarmupDescriptor carries one runtime pipeline warm-up request. The
 // descriptor remains open-ended because pipeline layouts are renderer-specific.
+//
+// Each backend compiles the entries written in its shader language:
+//
+//   - WebGPU: "wgsl" (one module for every stage) or "wgslSources" keyed by
+//     "vertex", "fragment" or "compute"; "descriptor", the GPU pipeline
+//     descriptor without its modules (layout defaults to "auto"); and "kind":
+//     "render-pipeline" (default), "compute-pipeline" or "shader-module".
+//   - WebGL2: "vertexGLSL" and "fragmentGLSL", one program.
+//
+// "label" names the entry in the console warning of one that fails to compile.
 type PipelineWarmupDescriptor map[string]any
 
 // Props is the typed Go-side Scene3D surface. It lowers into the current
@@ -184,8 +205,12 @@ type Props struct {
 	// OffscreenWorker draws the scene in a web worker. The page keeps controls,
 	// picking and DOM layers; scenes whose renderer needs the page, and browsers
 	// without OffscreenCanvas, draw on the main thread as before.
-	OffscreenWorker      *bool  `json:"offscreenWorker,omitempty"`
-	UnsupportedMessage   string `json:"unsupportedMessage,omitempty"`
+	OffscreenWorker    *bool  `json:"offscreenWorker,omitempty"`
+	UnsupportedMessage string `json:"unsupportedMessage,omitempty"`
+	// CanvasAlpha lets the page show through the canvas where the scene draws
+	// nothing. Bool(false) makes the canvas opaque on both backends. Nil (the
+	// default) is transparent on WebGPU, and on WebGL2 only when Background is
+	// "transparent".
 	CanvasAlpha          *bool  `json:"canvasAlpha,omitempty"`
 	DragToRotate         *bool  `json:"dragToRotate,omitempty"`
 	PointerLock          *bool  `json:"pointerLock,omitempty"`
@@ -281,7 +306,8 @@ type Props struct {
 	ShaderWarmup *ShaderWarmup `json:"-"`
 	// XR offers the scene in a WebXR headset. See XR.
 	XR *XR `json:"-"`
-	// PipelineWarmup describes renderer-specific pipeline variants to prepare.
+	// PipelineWarmup lists renderer-specific pipelines to compile with the
+	// first frame, for shaders the scene itself does not name. Default: none.
 	PipelineWarmup []PipelineWarmupDescriptor `json:"pipelineWarmup,omitempty"`
 	// TextAtlases are label textures (numbers, nameplates) drawn in the
 	// browser at mount. Materials use TextAtlas.Texture and TextAtlas.Region.
@@ -333,23 +359,22 @@ type Props struct {
 	// resolution and effects. Empty (default): the slower of CPU and GPU time.
 	AdaptiveBudget string `json:"adaptiveBudget,omitempty"`
 	// AdaptiveCooldownMS is the sustained-demotion/promotion cooldown for
-	// the auto quality governor, in milliseconds. Zero (the default)
-	// resolves to 1500 ms — the old hard 5000 ms floor is gone, so a scene
-	// running 47-70 ms GPU frames converges down the ladder in about a
-	// second per rung instead of five. Positive values are honored as
-	// authored (clamped by AutoQualityGovernor.Resolve), never raised to a
-	// floor. See AutoQualityGovernor in scene/quality_ladder.go.
+	// the auto quality governor, in milliseconds. Zero (the default) keeps
+	// the browser's default: 1500 ms with a QualityLadder. Positive values are
+	// clamped to 100..10000. See AutoQualityGovernor in scene/quality_ladder.go.
 	AdaptiveCooldownMS float64 `json:"adaptiveCooldownMS,omitempty"`
 	// AdaptiveSevereCooldownMS gates consecutive severe-miss demotions
-	// (frames over the severe threshold, 50 ms by default). Zero resolves
-	// to 750 ms. Severe demotions bypass AdaptiveCooldownMS entirely.
+	// (frames over the severe threshold, 50 ms by default). Zero keeps the
+	// browser's default of 750 ms, never above AdaptiveCooldownMS; positive
+	// values are clamped to 50..10000. Severe demotions bypass
+	// AdaptiveCooldownMS.
 	AdaptiveSevereCooldownMS float64 `json:"adaptiveSevereCooldownMS,omitempty"`
 	// AutoQualityGovernor optionally carries the full governor config
 	// (target, severe threshold, frame counts, promote threshold). Its
 	// fields override the Adaptive* props above field by field; a zero
-	// TargetFrameMS falls back to AdaptiveTargetFrameMS, then to the
-	// 33.3 ms Auto budget. Nil (the default) emits nothing on the wire and
-	// the client runtime's own defaults — the same values — apply.
+	// TargetFrameMS falls back to AdaptiveTargetFrameMS. Without a target,
+	// severe threshold, promote count or promote threshold, the browser's own
+	// default for that field applies.
 	AutoQualityGovernor *AutoQualityGovernor `json:"-"`
 	// GeometryAssets, when set, takes immutable mesh vertex data of at least
 	// GeometryAssetMinBytes out of the page: the scene carries a verticesURL
@@ -359,11 +384,23 @@ type Props struct {
 	// it serves under /gosx/geometry/. A scene made of large procedural meshes
 	// otherwise writes every vertex into the HTML.
 	GeometryAssets *GeometryAssets `json:"-"`
-	// MSAASamples selects the geometry sample count. One disables multisampling.
-	// Zero uses the backend's default.
-	MSAASamples           int    `json:"msaaSamples,omitempty"`
-	WebGPUAlphaMode       string `json:"webgpuAlphaMode,omitempty"`
-	WebGPUColorSpace      string `json:"webgpuColorSpace,omitempty"`
+	// MSAASamples selects the geometry sample count, with or without post
+	// effects. One disables multisampling. Zero (the default) multisamples on
+	// capable devices. WebGPU draws 4 samples for any larger value; WebGL2
+	// uses the value up to the GPU's limit.
+	MSAASamples int `json:"msaaSamples,omitempty"`
+	// WebGPUAlphaMode is "premultiplied" (the default) or "opaque", and
+	// overrides CanvasAlpha on WebGPU.
+	WebGPUAlphaMode string `json:"webgpuAlphaMode,omitempty"`
+	// WebGPUColorSpace is "srgb" (the default) or "display-p3", the color space
+	// of the WebGPU canvas. The tone-mapping pass converts to it, so authored
+	// colors look the same. A frame without that pass holds only sRGB colors and
+	// keeps the sRGB canvas, as WebGL2 does, which shows the same colors.
+	WebGPUColorSpace string `json:"webgpuColorSpace,omitempty"`
+	// WebGPUToneMapping is "standard" (the default) or "extended". Extended lets
+	// highlights pass above standard white on a high-dynamic-range screen (see
+	// OpticsConfig.EDRHeadroom). Standard-range screens and WebGL2 keep the
+	// standard picture.
 	WebGPUToneMapping     string `json:"webgpuToneMapping,omitempty"`
 	WebGPUPowerPreference string `json:"webgpuPowerPreference,omitempty"`
 	Camera                PerspectiveCamera
@@ -455,9 +492,11 @@ type Compression struct {
 	// during idle instead of competing with LCP and input setup.
 	ProgressiveDelayMS int `json:"progressiveDelayMS,omitempty"`
 
-	// LOD enables camera-distance-based level of detail. When true, the scene
-	// ships both preview and full resolution, and the client selects which to
-	// render based on each object's distance from the camera.
+	// LOD draws Points positions and InstancedMesh transforms at preview quality
+	// when their object, measured where it stands in the world (for an instanced
+	// mesh, the centre of its instances), is farther than LODThreshold, and at
+	// full quality when nearer. Point sizes and animation keys do not switch:
+	// they are preview only while a Progressive upgrade is waiting.
 	LOD          bool    `json:"lod,omitempty"`
 	LODThreshold float64 `json:"lodThreshold,omitempty"` // camera distance threshold; objects farther use preview. Default 20.
 }
@@ -521,16 +560,16 @@ type Shadows struct {
 	// light with MaxPixels=1_048_576 gets a 1024 shadow map; memory
 	// drops from 64 MB to 4 MB per light (depth24).
 	MaxPixels int
-	// Atlas opts shadow-casting lights into a single shared shadow atlas
-	// texture instead of one texture per light. PointLight shadows pack
-	// their six cube faces as tiles when Atlas is set.
+	// Atlas puts every shadow-casting light into one shared depth texture,
+	// which lifts the limit of two directional or spot shadows. It takes
+	// effect when more than two such lights cast. Default false. A casting
+	// PointLight uses the atlas for its six faces either way.
 	Atlas bool
-	// AtlasSize is the side length, in pixels, of the shared atlas
-	// texture. Zero leaves the size to the renderer default.
+	// AtlasSize is the side of the atlas in pixels, rounded down to a power
+	// of two from 128 to 8192 and to what the device holds. Zero means 4096.
 	AtlasSize int
-	// AtlasMaxPixels caps the aggregate pixels (summed over all atlas
-	// tiles) the atlas may allocate. Zero leaves the cap to the renderer
-	// default.
+	// AtlasMaxPixels caps the pixels of all atlas tiles together. Over the
+	// cap, every tile shrinks. Zero means the area of the atlas.
 	AtlasMaxPixels int
 }
 
@@ -544,7 +583,10 @@ type Node interface {
 	sceneNode()
 }
 
-// Group applies a transform to descendant nodes.
+// Group applies a transform to descendant nodes. A group that an AnimationClip
+// targets keeps its transform as a boundary that the clip moves. Compile accepts
+// such a target only for a group with Spin or one that FloatBehavior, Spin or
+// OrbitAround made.
 type Group struct {
 	ID       string
 	Position Vector3
@@ -557,6 +599,8 @@ type Group struct {
 	// It rotates descendants around this group's local origin.
 	Spin     Euler
 	Children []Node
+	// animated marks the groups the behavior helpers make for their clips.
+	animated bool
 }
 
 // Mesh lowers into one legacy scene object.
@@ -569,7 +613,8 @@ type Mesh struct {
 	// Scale is a leaf (non-hierarchical) scale applied to this mesh's own
 	// geometry. The zero value means unit scale so existing scenes are
 	// unaffected. Mesh scale does not propagate to Mesh.Children; Group.Scale
-	// is the hierarchical scale contract.
+	// is the hierarchical scale contract. The children of a mesh with an ID,
+	// or of one that moves by itself, move and turn with it.
 	Scale       Vector3
 	Pickable    *bool
 	Interactive bool
@@ -663,16 +708,16 @@ type Mesh struct {
 // len(Times)*Arity (the per-key components laid out contiguously). Arity selects
 // the component width: 1 (scalar, e.g. roughness/metalness), 3 (vec3, e.g. an
 // RGB color), or 4 (vec4/color, e.g. RGBA emissive). Interp is "LINEAR" (default)
-// or "STEP". Loop/Duration are advisory hints for the runtime player; the lowered
-// Track itself is keyframe-driven.
+// or "STEP". The uniform is a custom uniform of the node's own shader, or, for a
+// built-in material, one of color, emissive, roughness, metalness and opacity.
 type MaterialUniformAnim struct {
 	Uniform  string    // material uniform name (e.g. "emissive", "roughness")
 	Arity    int       // component width per key: 1, 3, or 4
 	Times    []float64 // keyframe times (seconds)
 	Values   []float64 // flat keyframe values, len == len(Times)*Arity
 	Interp   string    // "LINEAR" (default) or "STEP"
-	Loop     bool      // advisory: whether the runtime should loop this animation
-	Duration float64   // advisory: total clip duration (seconds)
+	Loop     bool      // start again after one pass; false holds the last value
+	Duration float64   // length of one pass in seconds; 0 ends at the last of Times
 
 	// Spring and Oscillator are optional procedural generators that REPLACE the
 	// keyframe (Times/Values) path when set. They lower to a motion.Generator
@@ -712,6 +757,8 @@ type MaterialOscillatorAnim struct {
 // minimum camera distance at which Node becomes active; the next level's
 // Distance becomes this level's maximum distance.
 type LODLevel struct {
+	// Distance is how far the camera is from the level's object, where it stands
+	// in the world, when this level starts. Less than 0 means 0, the default.
 	Distance float64
 	Node     Node
 }
@@ -914,11 +961,16 @@ type MeshInstance struct {
 
 // ComputeParticles declares a GPU-computed particle system.
 type ComputeParticles struct {
-	ID         string
-	Count      int
-	Emitter    ParticleEmitter
-	Forces     []ParticleForce
-	Material   ParticleMaterial
+	ID string
+	// Count is the number of particles. WebGPU simulates them on the GPU. The
+	// other backends simulate on the CPU and stop at 10000.
+	Count    int
+	Emitter  ParticleEmitter
+	Forces   []ParticleForce
+	Material ParticleMaterial
+	// Bounds is the farthest a particle may travel from the emitter, in world
+	// units. A particle that leaves it ends (Emitter.Once) or starts again.
+	// Zero, the default, sets no limit.
 	Bounds     float64
 	Transition Transition
 	InState    *ComputeParticlesProps
@@ -1006,42 +1058,44 @@ type WaterSystem struct {
 	Refraction                  bool
 	Paused                      bool
 	FollowCamera                bool
-	LightDirection              Vector3
-	ActiveObject                string
-	ObjectKind                  string
-	ObjectX                     float64
-	ObjectY                     float64
-	ObjectZ                     float64
-	ObjectPreviousSet           bool
-	ObjectPreviousX             float64
-	ObjectPreviousY             float64
-	ObjectPreviousZ             float64
-	ObjectRadius                float64
-	ObjectHalfSizeX             float64
-	ObjectHalfSizeY             float64
-	ObjectHalfSizeZ             float64
-	ObjectDriftX                float64
-	ObjectDriftY                float64
-	ObjectDriftZ                float64
-	ObjectBobAmplitude          float64
-	ObjectBobSpeed              float64
-	ObjectDisplacementScale     float64
-	ObjectDisplacementSpheres   []WaterDisplacementSphere
-	ObjectDisplacementEvents    []WaterObjectDisplacementEvent
-	ComputeBackend              string
-	MaterialBackend             string
-	ComputeSource               string
-	MaterialSource              string
-	ComputeSourceFiles          map[string]string
-	MaterialSourceFiles         map[string]string
-	SeedWGSL                    string
-	DropWGSL                    string
-	DisplacementWGSL            string
-	SimulationWGSL              string
-	NormalWGSL                  string
-	CausticsWGSL                string
-	PoolVertexWGSL              string
-	PoolFragmentWGSL            string
+	// LightDirection points from the water toward the light. The zero vector
+	// means (2, 3, -1).
+	LightDirection            Vector3
+	ActiveObject              string
+	ObjectKind                string
+	ObjectX                   float64
+	ObjectY                   float64
+	ObjectZ                   float64
+	ObjectPreviousSet         bool
+	ObjectPreviousX           float64
+	ObjectPreviousY           float64
+	ObjectPreviousZ           float64
+	ObjectRadius              float64
+	ObjectHalfSizeX           float64
+	ObjectHalfSizeY           float64
+	ObjectHalfSizeZ           float64
+	ObjectDriftX              float64
+	ObjectDriftY              float64
+	ObjectDriftZ              float64
+	ObjectBobAmplitude        float64
+	ObjectBobSpeed            float64
+	ObjectDisplacementScale   float64
+	ObjectDisplacementSpheres []WaterDisplacementSphere
+	ObjectDisplacementEvents  []WaterObjectDisplacementEvent
+	ComputeBackend            string
+	MaterialBackend           string
+	ComputeSource             string
+	MaterialSource            string
+	ComputeSourceFiles        map[string]string
+	MaterialSourceFiles       map[string]string
+	SeedWGSL                  string
+	DropWGSL                  string
+	DisplacementWGSL          string
+	SimulationWGSL            string
+	NormalWGSL                string
+	CausticsWGSL              string
+	PoolVertexWGSL            string
+	PoolFragmentWGSL          string
 	// PoolSelenaWGSL is the Selena-emitted combined vertex+fragment WGSL module
 	// for the pool render pass, compiled from the .selena source and consumed
 	// by the generic descriptor-driven Selena WebGPU render path. It is the
@@ -1197,31 +1251,47 @@ type WaterObjectDisplacementEvent struct {
 }
 
 type ParticleEmitter struct {
-	Kind     string // "point", "sphere", "disc", "spiral"
+	// Kind is "point" (the default), "sphere", "disc" or "spiral". The browser
+	// treats another word as "point" and logs a warning.
+	Kind     string
 	Position Vector3
 	Rotation Euler
 	Spin     Euler // procedural rotation (radians per second)
 	Radius   float64
 	Rate     float64
 	Lifetime float64
-	Arms     int
-	Wind     float64
-	Scatter  float64
-	Once     bool
+	// Arms is the number of spiral arms.
+	Arms int
+	// Wind twists the arms of a "spiral" emitter, in radians from centre to rim.
+	Wind float64
+	// Scatter jitters each birth position by up to half of Scatter times Radius
+	// on every axis (times 1 when Radius is zero). A "spiral" scales the jitter
+	// by the particle's own distance from the centre. Zero, the default, adds none.
+	Scatter float64
+	// Once lets each particle live a single time instead of starting again.
+	Once bool
 }
 
 type ParticleForce struct {
-	Kind      string // "gravity", "wind", "turbulence", "orbit", "drag", "radial"/"eject"
-	Strength  float64
+	// Kind is "gravity" (also the empty string), "wind", "turbulence", "orbit",
+	// "drag" or "radial"/"eject", or a kind registered in the browser. Another
+	// word acts as gravity and logs a warning.
+	Kind     string
+	Strength float64
+	// Direction of the force, scaled by Strength. A "gravity" force without a
+	// direction pulls toward -Y.
 	Direction Vector3
+	// Frequency sets how fine the "turbulence" pattern is. Zero means 1.
 	Frequency float64
 }
 
 type ParticleMaterial struct {
-	Color       string
-	ColorEnd    string
-	Style       PointStyle
-	Size        float64
+	Color    string
+	ColorEnd string
+	Style    PointStyle
+	Size     float64
+	// SizeEnd and OpacityEnd are the values at the end of a particle's life.
+	// Unset (0) keeps Size and Opacity; scene.Zero fades to 0.
 	SizeEnd     float64
 	Opacity     float64
 	OpacityEnd  float64
@@ -1250,35 +1320,42 @@ type ParticleMaterial struct {
 
 // Label lowers into one legacy scene label.
 type Label struct {
-	ID          string
-	Target      string
-	Text        string
-	ClassName   string
-	Position    Vector3
-	Priority    float64
-	Shift       Vector3
-	DriftSpeed  float64
-	DriftPhase  float64
-	MaxWidth    float64
-	MaxLines    int
-	Overflow    string
-	Font        string
+	ID         string
+	Target     string
+	Text       string
+	ClassName  string
+	Position   Vector3
+	Priority   float64
+	Shift      Vector3
+	DriftSpeed float64
+	DriftPhase float64
+	// MaxWidth wraps the text, in CSS pixels, at least 48. Unset (0) means 180.
+	MaxWidth float64
+	MaxLines int
+	Overflow string
+	Font     string
+	// LineHeight is in CSS pixels, at least 12. Unset (0) means 18.
 	LineHeight  float64
 	Color       string
 	Background  string
 	BorderColor string
 	OffsetX     float64
-	OffsetY     float64
-	AnchorX     float64
-	AnchorY     float64
-	Collision   string
-	Occlude     bool
-	WhiteSpace  string
-	TextAlign   string
-	Transition  Transition
-	InState     *LabelProps
-	OutState    *LabelProps
-	Live        []string
+	// OffsetY moves the label down, in CSS pixels. Unset (0) means -14, just
+	// above the point; scene.Zero is no offset.
+	OffsetY float64
+	// AnchorX and AnchorY choose the point of the label that sits on Position,
+	// from 0 (left, top) to 1 (right, bottom). Unset (0) means 0.5 and 1;
+	// scene.Zero asks for 0.
+	AnchorX    float64
+	AnchorY    float64
+	Collision  string
+	Occlude    bool
+	WhiteSpace string
+	TextAlign  string
+	Transition Transition
+	InState    *LabelProps
+	OutState   *LabelProps
+	Live       []string
 }
 
 // Sprite lowers into one projected image billboard overlay.
@@ -1295,9 +1372,13 @@ type Sprite struct {
 	Width      float64
 	Height     float64
 	Scale      float64
-	Opacity    float64
-	OffsetX    float64
-	OffsetY    float64
+	// Opacity runs from 0 to 1. Unset (0) means 1; scene.Zero hides it.
+	Opacity float64
+	OffsetX float64
+	OffsetY float64
+	// AnchorX and AnchorY choose the point of the box that sits on Position,
+	// from 0 (left, top) to 1 (right, bottom). Unset (0) means 0.5;
+	// scene.Zero asks for 0.
 	AnchorX    float64
 	AnchorY    float64
 	Occlude    bool
@@ -1347,17 +1428,21 @@ type HTML struct {
 	// and then the plane starts in the XY plane facing +Z.
 	Rotation Euler
 	// Spin adds constant angular velocity in radians per second.
-	Spin          Euler
-	Priority      float64
-	Shift         Vector3
-	DriftSpeed    float64
-	DriftPhase    float64
-	Width         float64
-	Height        float64
-	Scale         float64
-	Opacity       float64
-	OffsetX       float64
-	OffsetY       float64
+	Spin       Euler
+	Priority   float64
+	Shift      Vector3
+	DriftSpeed float64
+	DriftPhase float64
+	Width      float64
+	Height     float64
+	Scale      float64
+	// Opacity runs from 0 to 1. Unset (0) means 1; scene.Zero hides it.
+	Opacity float64
+	OffsetX float64
+	OffsetY float64
+	// AnchorX and AnchorY choose the point of the box that sits on Position,
+	// from 0 (left, top) to 1 (right, bottom). Unset (0) means 0.5;
+	// scene.Zero asks for 0.
 	AnchorX       float64
 	AnchorY       float64
 	Occlude       bool
@@ -1496,13 +1581,14 @@ type Model struct {
 // renderer surface is a thin alpha-blended plane so decals work across WebGL
 // and canvas fallbacks without introducing a geometry clipping pass.
 type Decal struct {
-	ID         string
-	Src        string
-	Color      string
-	Position   Vector3
-	Rotation   Euler
-	Width      float64
-	Height     float64
+	ID       string
+	Src      string
+	Color    string
+	Position Vector3
+	Rotation Euler
+	Width    float64
+	Height   float64
+	// Opacity is 0..1; zero means 1. scene.Zero hides the decal.
 	Opacity    float64
 	Pickable   *bool
 	DepthWrite *bool
@@ -1510,8 +1596,10 @@ type Decal struct {
 
 // AmbientLight adds untargeted scene illumination.
 type AmbientLight struct {
-	ID         string
-	Color      string
+	ID    string
+	Color string
+	// Intensity is the light's strength, with no upper limit. Unset (0) means
+	// 0.28; scene.Zero switches the light off.
 	Intensity  float64
 	Transition Transition
 	InState    *LightProps
@@ -1521,12 +1609,18 @@ type AmbientLight struct {
 
 // DirectionalLight adds a directional scene light.
 type DirectionalLight struct {
-	ID             string
-	Color          string
-	Intensity      float64
-	Direction      Vector3
-	CastShadow     bool
-	ShadowBias     float64
+	ID    string
+	Color string
+	// Intensity is the light's strength, with no upper limit. Unset (0) means
+	// 1; scene.Zero switches the light off.
+	Intensity  float64
+	Direction  Vector3
+	CastShadow bool
+	// ShadowBias is the depth offset against self-shadowing. Unset (0) means
+	// 0.005; scene.Zero turns the offset off.
+	ShadowBias float64
+	// ShadowSize is the side of the shadow map in texels, 256 to 4096. Unset
+	// (0) means 256, or 1024 in the shadow atlas (see Props.Shadows).
 	ShadowSize     int
 	ShadowCascades int
 	ShadowSoftness float64
@@ -1542,15 +1636,29 @@ type DirectionalLight struct {
 
 // PointLight adds a positioned scene light with optional range falloff.
 type PointLight struct {
-	ID             string
-	Color          string
-	Intensity      float64
-	Position       Vector3
-	Range          float64
-	Decay          float64
-	CastShadow     bool
-	ShadowBias     float64
-	ShadowSize     int
+	ID    string
+	Color string
+	// Intensity is the light's strength, with no upper limit. Unset (0) means
+	// 1.1; scene.Zero switches the light off.
+	Intensity float64
+	Position  Vector3
+	// Range is the distance at which the light fades out; 0 (the default) means
+	// no limit.
+	Range float64
+	// Decay is the exponent of the falloff with distance; 0 means 2, the inverse
+	// square law, and Zero keeps the light constant up to Range.
+	Decay float64
+	// CastShadow draws the casters around the light into six shadow atlas
+	// tiles. Default false.
+	CastShadow bool
+	// ShadowBias is the fraction of the distance to the light by which a
+	// point is moved toward it before the depth test. Zero means the
+	// renderer default, 0.005.
+	ShadowBias float64
+	// ShadowSize is the side of each of the six tiles in pixels. Zero means
+	// 256.
+	ShadowSize int
+	// ShadowSoftness widens the shadow edge, from 0 (hard, the default) to 1.
 	ShadowSoftness float64
 	Transition     Transition
 	InState        *LightProps
@@ -1560,17 +1668,30 @@ type PointLight struct {
 
 // SpotLight adds a positioned cone light with falloff.
 type SpotLight struct {
-	ID             string
-	Color          string
-	Intensity      float64
-	Position       Vector3
-	Direction      Vector3
-	Angle          float64 // outer cone angle in radians
-	Penumbra       float64 // 0 = hard edge, 1 = fully soft
-	Range          float64
-	Decay          float64
-	CastShadow     bool
-	ShadowBias     float64
+	ID    string
+	Color string
+	// Intensity is the light's strength, with no upper limit. Unset (0) means
+	// 1; scene.Zero switches the light off.
+	Intensity float64
+	Position  Vector3
+	Direction Vector3
+	// Angle is the angle in radians between the axis and the edge of the cone; 0
+	// means pi/6 (30 degrees).
+	Angle    float64
+	Penumbra float64 // 0 = hard edge, 1 = fully soft
+	// Range is the distance at which the light fades out; 0 (the default) means
+	// no limit.
+	Range float64
+	// Decay is the exponent of the falloff with distance; 0 means 2, the inverse
+	// square law, and Zero keeps the light constant up to Range.
+	Decay      float64
+	CastShadow bool
+	// ShadowBias is the depth offset against self-shadowing. Unset (0) means
+	// 0.00002; scene.Zero turns the offset off. This light's shadow depth is
+	// perspective, so an offset that suits a DirectionalLight loses the shadow.
+	ShadowBias float64
+	// ShadowSize is the side of the shadow map in texels, 256 to 4096. Unset (0)
+	// means 256, or 512 in the shadow atlas (see Props.Shadows).
 	ShadowSize     int
 	ShadowSoftness float64
 	Transition     Transition
@@ -1584,25 +1705,33 @@ type HemisphereLight struct {
 	ID          string
 	SkyColor    string
 	GroundColor string
-	Intensity   float64
-	Transition  Transition
-	InState     *LightProps
-	OutState    *LightProps
-	Live        []string
+	// Intensity is the light's strength, with no upper limit. Unset (0) means
+	// 1; scene.Zero switches the light off.
+	Intensity  float64
+	Transition Transition
+	InState    *LightProps
+	OutState   *LightProps
+	Live       []string
 }
 
-// RectAreaLight emits from one side, along Direction. WebGPU integrates
-// the rectangular diffuse footprint and uses fitted GGX tables for isotropic
-// highlights. WebGL2 approximates the panel with a point light.
+// RectAreaLight emits from one side, along Direction. WebGPU and WebGL2
+// integrate the rectangle for diffuse light and use fitted GGX tables for
+// isotropic highlights.
 type RectAreaLight struct {
-	ID         string
-	Color      string
-	Intensity  float64
-	Position   Vector3
-	Direction  Vector3
-	Width      float64
-	Height     float64
-	Range      float64
+	ID    string
+	Color string
+	// Intensity is the light's strength, with no upper limit. Unset (0) means
+	// 1.4; scene.Zero switches the light off.
+	Intensity float64
+	Position  Vector3
+	Direction Vector3
+	Width     float64
+	Height    float64
+	// Range is the distance from the centre at which the light fades out; 0 (the
+	// default) means no limit.
+	Range float64
+	// Decay is the exponent of the falloff beyond 1 unit from the centre; 0 means
+	// 2, the falloff of the panel itself, and Zero keeps it from fading.
 	Decay      float64
 	Transition Transition
 	InState    *LightProps
@@ -1615,8 +1744,10 @@ type RectAreaLight struct {
 // Y, Z, X, XY, YZ, 3Z²-1, XZ and X²-Y². Omitted bands contribute zero.
 // Without coefficients, Color and Intensity supply a flat ambient term.
 type LightProbe struct {
-	ID           string
-	Color        string
+	ID    string
+	Color string
+	// Intensity is the light's strength, with no upper limit. Unset (0) means
+	// 0.25; scene.Zero switches the light off.
 	Intensity    float64
 	Coefficients []Vector3
 	Transition   Transition
@@ -1823,8 +1954,18 @@ type LineDashedMaterial struct {
 	GapSize  float64
 }
 
-// CustomMaterial carries authored shader hooks and uniforms through Scene3D.
-// WebGL custom shaders use GLSL ES snippets; WebGPU custom shaders use WGSL.
+// CustomMaterial is a StandardMaterial with authored shaders on top: compiled
+// Selena programs (ShaderBackend "selena" with a ShaderLayout), or hand-written
+// hooks, GLSL for WebGL2 and WGSL for WebGPU. A hook is a function body or the
+// whole function:
+//
+//	void gosxApplyCustomVertex(inout vec3 position, inout vec3 normal, inout vec2 uv)
+//	void gosxApplyCustomFragment(inout vec3 color, inout float opacity, vec3 normal, vec3 worldPosition, vec2 uv)
+//	fn gosxApplyCustomVertex(position: ptr<function, vec3f>, normal: ptr<function, vec3f>, uv: ptr<function, vec2f>)
+//	fn gosxApplyCustomFragment(color: ptr<function, vec3f>, opacity: ptr<function, f32>, normal: vec3f, worldPosition: vec3f, uv: vec2f)
+//
+// Hooks read each entry of Uniforms by its name and draw on meshes. A nil
+// Wireframe means solid. Without shaders it draws as its StandardMaterial.
 type CustomMaterial struct {
 	StandardMaterial
 	ShaderBackend     string
@@ -1836,6 +1977,7 @@ type CustomMaterial struct {
 	VertexWGSL        string
 	FragmentWGSL      string
 	// SpecularFragment variants preserve coverage while writing color0/specular1.
+	// The WGSL one names its entry point fragmentMainSpecular.
 	SpecularFragmentGLSL string
 	SpecularFragmentWGSL string
 	Uniforms             map[string]any
@@ -1909,9 +2051,12 @@ type MatteMaterial MaterialStyle
 
 // StandardMaterial is a PBR material using the roughness/metalness workflow.
 type StandardMaterial struct {
-	Detail                *Detail
-	Color                 string
-	Texture               string
+	Detail  *Detail
+	Color   string
+	Texture string
+	// Roughness runs from 0, a mirror, to 1, matte. Unset (0) means 0.5, or the
+	// imported value on Model.Material; scene.Zero asks for 0. Metalness,
+	// Clearcoat: unset is 0, or the imported value; scene.Zero asks for 0.
 	Roughness             float64
 	Metalness             float64
 	Clearcoat             float64
@@ -2026,18 +2171,21 @@ type pendingLabel struct {
 	path   *graphPath
 	label  Label
 	parent worldTransform
+	band   LODBandIR
 }
 
 type pendingSprite struct {
 	path   *graphPath
 	sprite Sprite
 	parent worldTransform
+	band   LODBandIR
 }
 
 type pendingHTML struct {
 	path   *graphPath
 	html   HTML
 	parent worldTransform
+	band   LODBandIR
 }
 
 type graphLowerer struct {
@@ -2060,7 +2208,9 @@ type graphLowerer struct {
 	// write, which interleaves lights, points, clips, and other node kinds), so
 	// lowerAnimationClip resolves each TargetNode back to its stable node ID
 	// here instead of letting consumers guess from flattened renderable arrays.
-	rootNodes            []Node
+	rootNodes []Node
+	// targeted holds the node IDs that animation clips move.
+	targeted             map[string]bool
 	pending              []pendingLabel
 	pendingSprites       []pendingSprite
 	ribbons              []RibbonIR
@@ -2069,6 +2219,7 @@ type graphLowerer struct {
 	anchors              map[string]worldTransform
 	nextObjectID         int
 	nextLabelID          int
+	nextRibbonID         int
 	nextSpriteID         int
 	nextInteractiveOrder int
 	nextHTMLID           int
@@ -2437,11 +2588,11 @@ func (p Props) legacyBaseProps() map[string]any {
 	setBool(out, "adaptivePostFX", p.AdaptivePostFX)
 	setString(out, "adaptiveBudget", p.AdaptiveBudget)
 	if p.autoQualityGovernorAuthored() {
-		gov := p.autoQualityGovernorConfig()
+		gov := autoQualityGovernorSceneIR(p.autoQualityGovernorConfig())
 		setNumeric(out, "adaptiveCooldownMS", gov.CooldownMS)
 		setNumeric(out, "adaptiveSevereCooldownMS", gov.SevereCooldownMS)
 		setNumeric(out, "autoQualityTargetFrameMS", gov.TargetFrameMS)
-		out["autoQualityGovernor"] = autoQualityGovernorSceneIR(gov).legacyProps()
+		out["autoQualityGovernor"] = gov.legacyProps()
 	}
 	setInt(out, "msaaSamples", p.MSAASamples)
 	setString(out, "webgpuAlphaMode", p.WebGPUAlphaMode)
@@ -2645,15 +2796,7 @@ func (p Props) EngineConfig() engine.Config {
 
 func (c PerspectiveCamera) legacyProps() map[string]any {
 	out := map[string]any{}
-	if c.Position.X != 0 {
-		out["x"] = c.Position.X
-	}
-	if c.Position.Y != 0 {
-		out["y"] = c.Position.Y
-	}
-	if c.Position.Z != 0 {
-		out["z"] = c.Position.Z
-	}
+	setCameraPosition(out, c.Position)
 	if c.Rotation.X != 0 {
 		out["rotationX"] = c.Rotation.X
 	}
@@ -2687,15 +2830,7 @@ func (c PerspectiveCamera) isZero() bool {
 
 func (c OrthographicCamera) legacyProps() map[string]any {
 	out := map[string]any{"kind": "orthographic"}
-	if c.Position.X != 0 {
-		out["x"] = c.Position.X
-	}
-	if c.Position.Y != 0 {
-		out["y"] = c.Position.Y
-	}
-	if c.Position.Z != 0 {
-		out["z"] = c.Position.Z
-	}
+	setCameraPosition(out, c.Position)
 	if c.Rotation.X != 0 {
 		out["rotationX"] = c.Rotation.X
 	}
@@ -2732,12 +2867,16 @@ func (c OrthographicCamera) legacyProps() map[string]any {
 	return out
 }
 
-func (c OrthographicCamera) isZero() bool {
-	return c.Position == (Vector3{}) && c.Rotation == (Euler{}) && c.Left == 0 && c.Right == 0 && c.Top == 0 && c.Bottom == 0 && c.Zoom == 0 && c.Near == 0 && c.Far == 0 && c.TransitionMS == 0
+// setCameraPosition writes all three coordinates once one is set: a 0 beside
+// them is a place, not a gap for the browser to fill with its default distance.
+func setCameraPosition(out map[string]any, position Vector3) {
+	if position != (Vector3{}) {
+		out["x"], out["y"], out["z"] = position.X, position.Y, position.Z
+	}
 }
 
 func (p Props) cameraLegacyProps() map[string]any {
-	if p.OrthographicCamera != nil && !p.OrthographicCamera.isZero() {
+	if p.OrthographicCamera != nil {
 		return p.OrthographicCamera.legacyProps()
 	}
 	if !p.Camera.isZero() {
@@ -3022,7 +3161,7 @@ func retainedGroupID(raw string, next *int) string {
 }
 
 func (l *graphLowerer) lowerGroup(group Group, parent worldTransform) {
-	if group.Spin != (Euler{}) || parent.ParentNode != "" {
+	if group.Spin != (Euler{}) || parent.ParentNode != "" || l.targeted[strings.TrimSpace(group.ID)] {
 		group.ID = retainedGroupID(group.ID, &l.nextGroupID)
 		l.validation.record(l.path, group.ID, true)
 		l.lowerRetainedGroup(group, parent)
@@ -3066,8 +3205,7 @@ func (l *graphLowerer) lowerLODGroup(group LODGroup, parent worldTransform) {
 		if level.Node == nil {
 			continue
 		}
-		startObjects := len(l.objects)
-		startModels := len(l.models)
+		start := l.lodStarts()
 		l.lowerNode(level.Node, world)
 		minDistance := level.Distance
 		if minDistance < 0 {
@@ -3080,23 +3218,23 @@ func (l *graphLowerer) lowerLODGroup(group LODGroup, parent worldTransform) {
 				maxDistance = 0
 			}
 		}
-		l.annotateLODRecords(startObjects, startModels, id, index, minDistance, maxDistance)
+		center := l.worldPoint(world)
+		l.annotateLODRecords(start, LODBandIR{
+			LODGroup: id, LODLevel: index, LODMinDistance: minDistance, LODMaxDistance: maxDistance,
+			LODCenter: &[3]float64{center.X, center.Y, center.Z},
+		})
 	}
 }
 
-func (l *graphLowerer) annotateLODRecords(startObjects, startModels int, group string, level int, minDistance, maxDistance float64) {
-	for i := startObjects; i < len(l.objects); i++ {
-		l.objects[i].LODGroup = group
-		l.objects[i].LODLevel = level
-		l.objects[i].LODMinDistance = minDistance
-		l.objects[i].LODMaxDistance = maxDistance
+// worldPoint is where an anchor sits in the world as the scene is authored.
+// Under a retained boundary its own position is relative to that boundary.
+func (l *graphLowerer) worldPoint(anchor worldTransform) Vector3 {
+	if anchor.ParentNode != "" {
+		if matrices, err := GroupWorldMatrices(l.groups, 0); err == nil {
+			return affinePoint(matrices[anchor.ParentNode], anchor.Position)
+		}
 	}
-	for i := startModels; i < len(l.models); i++ {
-		l.models[i].LODGroup = group
-		l.models[i].LODLevel = level
-		l.models[i].LODMinDistance = minDistance
-		l.models[i].LODMaxDistance = maxDistance
-	}
+	return anchor.Position
 }
 
 func (l *graphLowerer) lowerDecal(decal Decal, parent worldTransform) {
@@ -3289,7 +3427,7 @@ func (l *graphLowerer) lowerTransformControls(control TransformControls, parent 
 	position := control.Position
 	if target := strings.TrimSpace(control.Target); target != "" {
 		if anchor, ok := l.anchors[target]; ok {
-			position = anchor.Position
+			position = l.worldPoint(anchor)
 		} else if l.validation != nil {
 			l.validation.err = fmt.Errorf("scene: unresolved reference %q at %s: target must name an anchored node that appears before the controls", target, l.path)
 			return
@@ -3479,6 +3617,13 @@ func (l *graphLowerer) lowerMesh(mesh Mesh, parent worldTransform) {
 	l.validation.record(l.path, id, true)
 	l.objects = append(l.objects, record)
 	l.anchors[id] = world
+	// A command or a tween can move any mesh that has an ID, at any time.
+	moves := strings.TrimSpace(mesh.ID) != "" || mesh.Spin != (Euler{}) || mesh.Drift != (Vector3{}) || mesh.RigidBody != nil ||
+		len(record.Live) > 0 || record.InState != nil || mesh.Transition != (Transition{}) || l.targeted[id]
+	if moves && len(mesh.Children) > 0 {
+		l.followChildren(mesh, id, parent, world)
+		return
+	}
 	for _, child := range mesh.Children {
 		l.lowerNode(child, world)
 	}
@@ -4234,7 +4379,7 @@ func (l *graphLowerer) lowerModel(model Model, parent worldTransform) {
 	record.Attachments = lowerAttachments(model.Attachments)
 	record.JointScales = positiveJointScales(model.JointScales)
 	l.materialTracks = append(l.materialTracks, materialMotionTracks(model.MaterialAnims, "model:"+id)...)
-	l.validation.record(l.path, id, false)
+	l.validation.record(l.path, id, true)
 	l.models = append(l.models, record)
 	l.anchors[id] = world
 }
@@ -4371,6 +4516,7 @@ func (l *graphLowerer) resolveLabels() []LabelIR {
 	out := make([]LabelIR, 0, len(l.pending))
 	for _, item := range l.pending {
 		if record, ok := l.resolveLabel(item); ok {
+			record.LODBandIR = item.band
 			l.validation.record(item.path, record.ID, false)
 			out = append(out, record)
 		}
@@ -4385,6 +4531,7 @@ func (l *graphLowerer) resolveSprites() []SpriteIR {
 	out := make([]SpriteIR, 0, len(l.pendingSprites))
 	for _, item := range l.pendingSprites {
 		if record, ok := l.resolveSprite(item); ok {
+			record.LODBandIR = item.band
 			l.validation.record(item.path, record.ID, false)
 			out = append(out, record)
 		}
@@ -4399,6 +4546,7 @@ func (l *graphLowerer) resolveHTML() []HTMLIR {
 	out := make([]HTMLIR, 0, len(l.pendingHTML))
 	for _, item := range l.pendingHTML {
 		if record, ok := l.resolveHTMLNode(item); ok {
+			record.LODBandIR = item.band
 			l.validation.record(item.path, record.ID, false)
 			out = append(out, record)
 		}
@@ -5298,14 +5446,15 @@ func standardMaterialWireframe(value *bool) *bool {
 	return Bool(false)
 }
 
-// Compiled Selena materials describe filled surfaces. Preserve that contract
-// even when the caller replaces the embedded StandardMaterial fallback after
-// compilation. Raw custom shaders retain their historical wireframe default.
-func customMaterialWireframe(material CustomMaterial) *bool {
-	if strings.TrimSpace(material.ShaderBackend) == "selena" {
-		return standardMaterialWireframe(material.Wireframe)
+// shaderBackend is the backend the shaders were written for. Compiled Selena
+// shaders come with a layout; without one they are hand-written hooks, whatever
+// the field says, and the renderers must compose them as hooks.
+func (m CustomMaterial) shaderBackend() string {
+	backend := strings.TrimSpace(m.ShaderBackend)
+	if backend == "selena" && len(m.ShaderLayout) == 0 {
+		return ""
 	}
-	return material.Wireframe
+	return backend
 }
 
 // applyMaterialToObjectIR writes typed material fields directly onto
@@ -5347,45 +5496,8 @@ func applyMaterialToObjectIR(record *ObjectIR, material Material) {
 		record.DashSize = m.DashSize
 		record.GapSize = m.GapSize
 	case CustomMaterial:
+		applyStandardMaterialToObjectIR(record, m.StandardMaterial)
 		record.MaterialKind = "custom"
-		record.Color = strings.TrimSpace(m.Color)
-		record.Texture = strings.TrimSpace(m.Texture)
-		record.Roughness = m.Roughness
-		record.Metalness = m.Metalness
-		applyStandardLobesToObjectIR(record, m.StandardMaterial)
-		record.NormalMap = strings.TrimSpace(m.NormalMap)
-		record.RoughnessMap = strings.TrimSpace(m.RoughnessMap)
-		record.MetalnessMap = strings.TrimSpace(m.MetalnessMap)
-		record.OcclusionMap = strings.TrimSpace(m.OcclusionMap)
-		record.ORMMap = strings.TrimSpace(m.ORMMap)
-		record.HeightMap = strings.TrimSpace(m.HeightMap)
-		record.SpecularIntensityMap = strings.TrimSpace(m.SpecularIntensityMap)
-		record.SpecularColorMap = strings.TrimSpace(m.SpecularColorMap)
-		record.DiffuseTransmission = clamp01(m.DiffuseTransmission)
-		record.DiffuseTransmissionColor = copySpecularColor(m.DiffuseTransmissionColor)
-		record.DiffuseTransmissionMap = strings.TrimSpace(m.DiffuseTransmissionMap)
-		record.DiffuseTransmissionColorMap = strings.TrimSpace(m.DiffuseTransmissionColorMap)
-
-		record.NeuralBRDF = strings.TrimSpace(m.NeuralBRDF)
-		record.ParallaxScale = materialParallaxScale(m.ParallaxScale)
-		record.EmissiveMap = strings.TrimSpace(m.EmissiveMap)
-		if m.Emissive != 0 {
-			record.Emissive = Float(m.Emissive)
-		}
-		if m.EmissiveColor != nil {
-			record.EmissiveColor = copySpecularColor(m.EmissiveColor)
-		}
-		record.NormalScale = m.NormalScale
-		record.OcclusionStrength = m.OcclusionStrength
-		if m.Opacity != nil {
-			record.Opacity = m.Opacity
-		}
-		if m.BlendMode != "" {
-			record.BlendMode = string(m.BlendMode)
-		}
-		record.Wireframe = customMaterialWireframe(m)
-		record.DoubleSided = m.DoubleSided
-		record.AlphaCutoff = m.AlphaCutoff
 		record.CustomVertex = strings.TrimSpace(m.VertexGLSL)
 		record.CustomFragment = strings.TrimSpace(m.FragmentGLSL)
 		record.CustomVertexWGSL = strings.TrimSpace(m.VertexWGSL)
@@ -5393,7 +5505,7 @@ func applyMaterialToObjectIR(record *ObjectIR, material Material) {
 		record.SpecularFragmentGLSL = strings.TrimSpace(m.SpecularFragmentGLSL)
 		record.SpecularFragmentWGSL = strings.TrimSpace(m.SpecularFragmentWGSL)
 		record.CustomUniforms = cloneSceneAnyMap(m.Uniforms)
-		record.ShaderBackend = strings.TrimSpace(m.ShaderBackend)
+		record.ShaderBackend = m.shaderBackend()
 		record.ShaderLayout = cloneSceneAnyMap(m.ShaderLayout)
 		record.ShaderSource = strings.TrimSpace(m.ShaderSource)
 		record.ShaderSourceFiles = cloneSceneStringMap(m.ShaderSourceFiles)
@@ -5511,9 +5623,20 @@ func applyMaterialStyleToObjectIR(record *ObjectIR, kind MaterialKind, style Mat
 	if style.RenderPass != "" {
 		record.RenderPass = string(style.RenderPass)
 	}
-	if style.Wireframe != nil {
-		record.Wireframe = style.Wireframe
+	record.Wireframe = styleWireframe(kind, style.Wireframe, record.Wireframe)
+}
+
+// styleWireframe makes the surface presets solid unless the author asks for
+// edges. Without the key the browser draws an untextured non-standard material
+// as edges, which is right only for the line materials.
+func styleWireframe(kind MaterialKind, asked, current *bool) *bool {
+	switch {
+	case asked != nil:
+		return asked
+	case kind == "line-basic" || kind == "line-dashed":
+		return current
 	}
+	return Bool(false)
 }
 
 // applyMaterialToPointsIR copies authored shader fields from a CustomMaterial
@@ -5542,6 +5665,8 @@ func applyMaterialToComputeParticlesIR(record *ComputeParticlesIR, m CustomMater
 	record.RenderFragment = strings.TrimSpace(m.FragmentGLSL)
 	record.RenderVertexWGSL = strings.TrimSpace(m.VertexWGSL)
 	record.RenderFragmentWGSL = strings.TrimSpace(m.FragmentWGSL)
+	record.RenderSpecularFragment = strings.TrimSpace(m.SpecularFragmentGLSL)
+	record.RenderSpecularFragmentWGSL = strings.TrimSpace(m.SpecularFragmentWGSL)
 	record.RenderUniforms = cloneSceneAnyMap(m.Uniforms)
 	record.RenderShaderBackend = strings.TrimSpace(m.ShaderBackend)
 	record.RenderShaderLayout = cloneSceneAnyMap(m.ShaderLayout)
@@ -5679,7 +5804,7 @@ func (m CustomMaterial) legacyMaterial() map[string]any {
 		out = map[string]any{}
 	}
 	out["materialKind"] = "custom"
-	setBool(out, "wireframe", customMaterialWireframe(m))
+	setBool(out, "wireframe", standardMaterialWireframe(m.Wireframe))
 	setBool(out, "doubleSided", m.DoubleSided)
 	setString(out, "customVertex", m.VertexGLSL)
 	setString(out, "customFragment", m.FragmentGLSL)
@@ -5690,7 +5815,7 @@ func (m CustomMaterial) legacyMaterial() map[string]any {
 	if len(m.Uniforms) > 0 {
 		out["customUniforms"] = cloneSceneAnyMap(m.Uniforms)
 	}
-	setString(out, "shaderBackend", m.ShaderBackend)
+	setString(out, "shaderBackend", m.shaderBackend())
 	if len(m.ShaderLayout) > 0 {
 		out["shaderLayout"] = cloneSceneAnyMap(m.ShaderLayout)
 	}
@@ -5710,7 +5835,7 @@ func legacySceneMaterial(kind MaterialKind, style MaterialStyle) map[string]any 
 	setNumericPtr(out, "emissive", style.Emissive)
 	setString(out, "blendMode", string(style.BlendMode))
 	setString(out, "renderPass", string(style.RenderPass))
-	setBool(out, "wireframe", style.Wireframe)
+	setBool(out, "wireframe", styleWireframe(kind, style.Wireframe, nil))
 	if len(out) == 0 {
 		return nil
 	}

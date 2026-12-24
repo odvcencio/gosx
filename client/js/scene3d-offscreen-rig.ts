@@ -143,7 +143,7 @@ async function mountWorkerScene(o: any) {
   };
   const log: any = { workers: [], to: [], from: [], imports: [], workerConsole: [], pageWarnings: [] };
   const fetchRoutes: any = { ...o.fetchRoutes };
-  for (const chunk of ["webgpu", "webgpu-post", "webgl", "depthfx", "gltf"]) {
+  for (const chunk of ["webgpu", "webgpu-post", "webgl", "webgpu-ocean", "webgl-ocean", "depthfx", "gltf"]) {
     fetchRoutes["/gosx/bootstrap-feature-scene3d-" + chunk + ".js"] = { text: readBuilt("bootstrap-feature-scene3d-" + chunk + ".js") };
   }
   const env = H.createContext({
@@ -164,7 +164,7 @@ async function mountWorkerScene(o: any) {
   // The server advertises each optional chunk on the runtime's script tag.
   const tag = env.context.document.createElement("script");
   tag.setAttribute("data-gosx-script", "bootstrap");
-  for (const chunk of ["depthfx", "gltf", "webgpu", "webgpu-post", "webgl"]) tag.setAttribute("data-gosx-scene3d-" + chunk + "-url", "/gosx/bootstrap-feature-scene3d-" + chunk + ".js");
+  for (const chunk of ["depthfx", "gltf", "webgpu", "webgpu-post", "webgl", "webgpu-ocean", "webgl-ocean"]) tag.setAttribute("data-gosx-scene3d-" + chunk + "-url", "/gosx/bootstrap-feature-scene3d-" + chunk + ".js");
   env.context.document.head.appendChild(tag);
   o.prepare?.(env, mount);
   H.runScript(H.bootstrapSource, env.context, "bootstrap.js");

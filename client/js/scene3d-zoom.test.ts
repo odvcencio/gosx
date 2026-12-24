@@ -244,3 +244,14 @@ test('opt-in navigation creates a fixed controller without enabling orbit drag',
  adapter.helpers.pan({x:2,y:0,z:1});assert.equal(adapter.helpers.read().x,2);assert.equal(adapter.helpers.read().rotationX,-.8);
  base.controller.applyCamera({...sourceCamera,x:0});assert.equal(adapter.helpers.read().x,0,'switching views resets the pan');
 });
+// Go leaves out zero components of a landmark's position.
+test('optics sight a landmark on either world axis', () => {
+  for (const [position, camera] of [[{ z: -200 }, { x: 0, z: 0 }], [{ x: 200 }, { x: 0, z: 0, rotationY: -Math.PI / 2 }], [{ x: 1, z: -200 }, { x: 0, z: 0 }]] as const) {
+    const input = '$optics', output = '$reading';
+    const h = harness('wheel', false, true, { optics: { inputSignal: input, outputSignal: output, landmarks: [{ id: 'mark', name: 'Mark', position }] } });
+    h.controller.applyCamera({ y: 0, fov: 75, ...camera });
+    h.setSignal(input, true);
+    h.controller.currentCamera(); // the reading goes out with the frame's camera
+    assert.equal(h.signals.get(output).LandmarkID, 'mark', JSON.stringify(position));
+  }
+});

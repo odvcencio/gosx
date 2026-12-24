@@ -95,7 +95,7 @@ function sceneCreateTransmissionWebGL(gl: any) {
         /** @param {*} target */
         capture: function(target: any) {
             if (!fbo) return;
-            gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.framebuffer);
+            gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.resolve ? target.resolve() : target.framebuffer);
             gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fbo);
             gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
             gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);

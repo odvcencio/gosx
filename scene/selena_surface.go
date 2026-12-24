@@ -3,6 +3,7 @@ package scene
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"m31labs.dev/selena/bindings"
@@ -197,6 +198,9 @@ func selenaSurfaceMaterial(res result.Result, opts SelenaMaterialOptions) (Custo
 			res.Layout.Material, len(res.Layout.Textures), len(hook.TextureNames), bindings.SurfaceMaxTextures)
 	}
 	uniforms := selenaUniforms(res.Layout, opts.Uniforms)
+	if err := checkSelenaUniformNames(res.Layout, opts.Uniforms); err != nil {
+		return CustomMaterial{}, err
+	}
 	textures := make([]map[string]any, len(res.Layout.Textures))
 	for i, texture := range res.Layout.Textures {
 		value := uniforms[texture.Name]
@@ -244,8 +248,15 @@ func selenaSurfaceMaterial(res result.Result, opts SelenaMaterialOptions) (Custo
 			uniforms[texture.Name] = binding.URL
 		}
 	}
+	wgsl.Source = selenaSurfaceStandardLobes(wgsl.Source, opts.Standard, true)
+	gles.Fragment = selenaSurfaceStandardLobes(gles.Fragment, opts.Standard, false)
 	layout := selenaWebGL2LayoutMap(res.Layout)
 	layout["surfaceTextures"] = textures
+	addSelenaPrograms(layout, res, opts)
+	if surfaceMap, ok := layout["surface"].(map[string]any); ok {
+		// The renderer draws the opaque scene behind a material that transmits.
+		surfaceMap["transmits"] = selenaSurfaceTransmits(wgsl.Source)
+	}
 	if hook.ABI == SelenaSurfaceABIv2 {
 		if surfaceMap, ok := layout["surface"].(map[string]any); ok {
 			surfaceMap["version"] = SelenaSurfaceV2Version
@@ -290,6 +301,13 @@ func selenaSurfaceMaterial(res result.Result, opts SelenaMaterialOptions) (Custo
 			return CustomMaterial{}, fmt.Errorf("selena surface material %q: Standard.%s is not sampled by a surface hook; declare a texture2d param and sample it", res.Layout.Material, slot.name)
 		}
 	}
+	// Both scale a standard map, which a surface material does not have.
+	if opts.Standard.NormalScale != nil {
+		return CustomMaterial{}, fmt.Errorf("selena surface material %q: Standard.NormalScale scales no map here; scale the normal in the material's code", res.Layout.Material)
+	}
+	if opts.Standard.OcclusionStrength != nil {
+		return CustomMaterial{}, fmt.Errorf("selena surface material %q: Standard.OcclusionStrength scales no map here; set the occlusion in the material's code", res.Layout.Material)
+	}
 	if opts.Standard.ParallaxScale != 0 {
 		return CustomMaterial{}, fmt.Errorf("selena surface material %q: Standard.ParallaxScale is not sampled by a surface hook; declare a texture2d param and sample it", res.Layout.Material)
 	}
@@ -301,6 +319,111 @@ func selenaSurfaceMaterial(res result.Result, opts SelenaMaterialOptions) (Custo
 
 func validateSelenaSurfaceUniforms(layout bindings.Layout, values map[string]any) error {
 	return validateSelenaLayoutUniforms(layout, values, true)
+}
+
+// selenaSurfaceStandardLobes gives each lobe the record leaves at its default the
+// factor of opts.Standard, so the standard settings still apply to a surface that
+// says nothing about them. It writes into the returned record, not into the
+// declarations: the compiler names one declaration for every field of equal value.
+func selenaSurfaceStandardLobes(source string, std StandardMaterial, wgsl bool) string {
+	head, args, tail, ok := selenaSurfaceReturn(source)
+	if !ok {
+		return source
+	}
+	set := func(field, unset, value string) {
+		if i := selenaSurfaceFieldIndex(field); i < len(args) && selenaSurfaceValue(source, args[i], wgsl) == unset {
+			args[i] = value
+		}
+	}
+	for _, lobe := range [...]struct {
+		field, unset string
+		value        float64
+	}{
+		{"transmission", "0.0", std.Transmission},
+		{"sheen", "0.0", std.Sheen},
+		{"clearcoatRoughness", "0.03", std.ClearcoatRoughness},
+		{"clearcoat", "0.0", std.Clearcoat},
+	} {
+		if lobe.value != 0 {
+			set(lobe.field, lobe.unset, selenaSurfaceFloatLiteral(lobe.value))
+		}
+	}
+	if std.Emissive != 0 {
+		vec, color := "vec3", args[0] // the base colour of the record
+		if wgsl {
+			vec = "vec3<f32>"
+		}
+		if c := std.EmissiveColor; c != nil {
+			color = vec + "(" + selenaSurfaceFloatLiteral(c[0]) + ", " + selenaSurfaceFloatLiteral(c[1]) + ", " + selenaSurfaceFloatLiteral(c[2]) + ")"
+		}
+		set("emissive", vec+"(0.0, 0.0, 0.0)", color+" * "+selenaSurfaceFloatLiteral(std.Emissive))
+	}
+	return head + strings.Join(args, ", ") + tail
+}
+
+// selenaSurfaceReturn splits a compiled hook around the fields of the record it
+// returns.
+func selenaSurfaceReturn(source string) (head string, args []string, tail string, ok bool) {
+	const marker = "return SelenaSurface("
+	at := strings.LastIndex(source, marker)
+	if at < 0 {
+		return "", nil, "", false
+	}
+	at += len(marker)
+	end := strings.Index(source[at:], ");")
+	if end < 0 {
+		return "", nil, "", false
+	}
+	return source[:at], splitSelenaSurfaceArgs(source[at : at+end]), source[at+end:], true
+}
+
+func selenaSurfaceFieldIndex(field string) int {
+	return slices.IndexFunc(SelenaSurfaceV2Fields(), func(f SelenaSurfaceField) bool { return f.Name == field })
+}
+
+func selenaSurfaceFloatLiteral(v float64) string {
+	out := strconv.FormatFloat(v, 'f', -1, 64)
+	if !strings.Contains(out, ".") {
+		out += ".0"
+	}
+	return out
+}
+
+// selenaSurfaceOutput returns the expression a compiled hook gives a record
+// field.
+func selenaSurfaceOutput(source, field string, wgsl bool) (string, bool) {
+	_, args, _, ok := selenaSurfaceReturn(source)
+	if i := selenaSurfaceFieldIndex(field); ok && i >= 0 && i < len(args) {
+		return selenaSurfaceValue(source, args[i], wgsl), true
+	}
+	return "", false
+}
+
+// selenaSurfaceValue follows an expression through the names the compiler shares
+// between equal values.
+func selenaSurfaceValue(source, expr string, wgsl bool) string {
+	for range 8 {
+		if !strings.HasPrefix(expr, "selenaOut_") || strings.ContainsAny(expr, " *+-/(") {
+			break
+		}
+		declaration := " " + expr + " = "
+		if wgsl {
+			declaration = "let " + expr + " = "
+		}
+		_, rest, found := strings.Cut(source, declaration)
+		if !found {
+			break
+		}
+		expr, _, _ = strings.Cut(rest, ";")
+	}
+	return expr
+}
+
+// selenaSurfaceTransmits reports whether the hook can return a transmission
+// above zero. An unknown shape keeps the capture pass rather than lose it.
+func selenaSurfaceTransmits(wgsl string) bool {
+	value, ok := selenaSurfaceOutput(wgsl, "transmission", true)
+	return !ok || strings.Trim(value, "0.") != ""
 }
 
 // selenaSurfaceTexture reads one texture binding from a uniform value.

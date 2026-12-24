@@ -20,20 +20,14 @@ type AllowedFinding struct {
 }
 
 // allowlistCeiling is the most entries the allowlist may hold.
-const allowlistCeiling = 2
+const allowlistCeiling = 1
 
 // Allowlist holds the violations that existed when the lint landed.
 var Allowlist = []AllowedFinding{
 	{
 		Key:   "storage-buffers|client/runtime/scene3d/pathtracer-wgpu.ts|WGSL_PT_RESTIR_DI_TEMPORAL|ptRestirDITemporal",
 		Added: "2026-12-05",
-		Reason: "The ReSTIR DI temporal pass declares 10 storage buffers: the 5 BVH buffers plus gbuffer, ptLights, curRes, prevRes and outRes. " +
+		Reason: "The ReSTIR DI temporal pass declares 9 storage buffers: the 5 BVH buffers plus gbuffer, curRes, prevRes and outRes. " +
 			"The default limit is 8. Fix: move the BVH buffers behind one packed buffer, or split the pass.",
-	},
-	{
-		Key:   "storage-buffers|client/runtime/scene3d/pathtracer-wgpu.ts|WGSL_PT_RESTIR_DI_SPATIAL|ptRestirDISpatial",
-		Added: "2026-12-05",
-		Reason: "The ReSTIR DI spatial pass declares 9 storage buffers: the 5 BVH buffers plus gbuffer, ptLights, inRes and outRes. " +
-			"The default limit is 8. Fix: same as the temporal pass.",
 	},
 }

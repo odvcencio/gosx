@@ -38,7 +38,7 @@
       // of the plain-2d wgpuLoadTexture/placeholderView path every other
       // Selena texture uses; this mirrors the hand-written
       // createWaterRenderBindGroup's cubeMap handling.
-      var record = url ? (isCube ? wgpuLoadCubeTexture(device, url, textureCache) : wgpuLoadTexture(device, url, textureCache, null, undefined, undefined)) : null;
+      var record = url ? (isCube ? wgpuLoadCubeTexture(device, url, textureCache) : wgpuLoadTexture(device, url, textureCache, null, undefined, (tex as any).colorSpace)) : null;
       var view = liveView || (record && record.view ? record.view : (isCube ? placeholderCubeView : placeholderView));
       var wgsl = tex.wgsl || {};
       entries.push({ binding: sceneNumber(wgsl.textureBinding, 1 + i * 2), resource: view });

@@ -123,8 +123,8 @@ func TestRibbonLowersIntoSceneIR(t *testing.T) {
 		TailAlpha: 0, Color: " #ff8800 ", Blend: "Additive",
 	}, Ribbon{ID: "  "}, Ribbon{ID: "plain"})
 	ir := g.SceneIR()
-	if len(ir.Ribbons) != 2 {
-		t.Fatalf("got %d ribbons, want 2 (the blank ID is dropped)", len(ir.Ribbons))
+	if len(ir.Ribbons) != 3 || ir.Ribbons[1].ID != "scene-ribbon-1" {
+		t.Fatalf("got %+v, want 3 ribbons, the one with a blank ID named scene-ribbon-1", ir.Ribbons)
 	}
 	r := ir.Ribbons[0]
 	if r.ID != "trail" || r.Capacity != 4 || r.Count != 4 || r.WidthMode != "screen" || r.Blend != "additive" || r.Color != "#ff8800" || r.HeadAlpha != 1 || r.TailAlpha != 0 {
@@ -134,12 +134,12 @@ func TestRibbonLowersIntoSceneIR(t *testing.T) {
 	if err != nil || len(points) != 4 || points[3].X != 4 {
 		t.Fatalf("points %v err %v", points, err)
 	}
-	if p := ir.Ribbons[1]; p.Capacity != RibbonDefaultCapacity || p.Count != 0 || p.Points != "" {
+	if p := ir.Ribbons[2]; p.Capacity != RibbonDefaultCapacity || p.Count != 0 || p.Points != "" {
 		t.Fatalf("defaults wrong: %+v", p)
 	}
 	legacy := ir.legacyProps()
 	list, _ := legacy["ribbons"].([]map[string]any)
-	if len(list) != 2 || list[0]["points"] != r.Points {
+	if len(list) != 3 || list[0]["points"] != r.Points {
 		t.Fatalf("legacy props missing ribbons: %v", legacy["ribbons"])
 	}
 }

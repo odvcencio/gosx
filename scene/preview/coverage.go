@@ -222,6 +222,9 @@ func environmentMapBackendDiagnostic(env scene.EnvironmentIR) (engine.RenderDiag
 // keeping one tells an author their authored value does nothing while it is
 // shading, which invites deleting work that functions.
 //
+// Optics glare is the exception to a field that changes nothing: a bloom stands in
+// for it, and the rest of Optics is not drawn.
+//
 // The environmentFields table lists the fields that remain. Fog is one of them,
 // and it is not a post-effect gap. Neither native copy has a
 // fog term at all: litWGSL carries none, and the browser applies fog inside its
@@ -237,7 +240,7 @@ func environmentDiagnostic(env scene.EnvironmentIR) (engine.RenderDiagnostic, bo
 	environmentReader.count(used, &env)
 	notes := fieldNote("warning", "environment",
 		"native preview shades the ambient, sky, ground and environment-map terms and runs the present pass; "+
-			"the following authored environment fields have no native CPU counterpart and did not change the frame: ", used, false)
+			"the following authored environment fields have no native CPU counterpart: ", used, false)
 	if len(notes) == 0 {
 		return engine.RenderDiagnostic{}, false
 	}
