@@ -971,8 +971,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d.js",
-      "sha256": "f6f2aa56d42b4fd5fa028d26cc0ac3674814d3b9451d1ea9d05d07dd26b10f21",
-      "size": 644426,
+      "sha256": "be5904518081ba76d067dc569ff5a4d1ad60ee63affa165ad727ea20afade266",
+      "size": 644515,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1050,8 +1050,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "3159099d911aaa53427f94ecd110135b39605eb6481fde49f0f998a966e705e9",
-      "size": 2592033,
+      "sha256": "18e051bf2629d8f04d45ac93d2b4321651ee5048b271c0a1ad2b67beaed332f7",
+      "size": 2592122,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1241,7 +1241,7 @@
     "client/js/bootstrap-src/05a-audio-mixer.ts": "13b613e13e041dae17813db02d74cf79e7dde3ca9a8c373b636d00e9704b8212",
     "client/js/bootstrap-src/06-motion-core.ts": "be8e7bbee70a886323bf7294de59b2be2009fe1cca89c46ad3dcf5292ee2090b",
     "client/js/bootstrap-src/10-runtime-primitives.ts": "bbc673fd3da6934ece7e0940a385b6f71c0abe76b197e62e96ee4c64f6effb61",
-    "client/js/bootstrap-src/10-runtime-scene-core.ts": "8dc1b4da42082b58f9896d3789e061a2d1b48b0a8d58f3451e06c3aaf4662a01",
+    "client/js/bootstrap-src/10-runtime-scene-core.ts": "b90d13b46ca4f6b25ce737eed4389ed44fcc784ba2402438d4aad7b76d422e56",
     "client/js/bootstrap-src/10-runtime-scene-utils.ts": "b7f7f1223eb3a6790997c7282bf44e4ad520e1c97f5a7c65958bb3cc259a9123",
     "client/js/bootstrap-src/11-scene-base64.ts": "49ea262182b7ba288a410cbd0d158b1264c1edd0b369202a767fc56015e5d70d",
     "client/js/bootstrap-src/11-scene-math.ts": "26b5ff5ef55bd120ef7531c33482543202425bfa3a9329753f89fa6d25080aa0",

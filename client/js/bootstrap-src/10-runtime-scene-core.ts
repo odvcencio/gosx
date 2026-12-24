@@ -2485,6 +2485,8 @@
       : (current.vertices || null);
     const kind = normalizeSceneKind(item.kind || current.kind);
     const size = Math.max(0.0001, sceneFallbackNumber(item, current, "size", 1.2));
+    // Lines are as large as their points, as a single line object is.
+    const box = kind === "lines" && sceneLineGeometryMetrics(sceneLinePoints(item.points || current.points)) || { width: size, height: size, depth: size };
     const radius = Math.max(0.0001, sceneNumber(item.radius, sceneNumber(current.radius, kind === "torus" ? 0.7 : (size * 0.5))));
     const segmentSource = sceneHasOwn(item, "segments") ? item.segments : current.segments;
     const radialSegmentSource = sceneHasOwn(item, "radialSegments") ? item.radialSegments : current.radialSegments;
@@ -2510,10 +2512,10 @@
         ? sceneCloneData(item.material)
         : (sceneHasOwn(current, "material") ? current.material : undefined),
       size,
-      width: Math.max(0.0001, sceneFallbackNumber(item, current, "width", size)),
-      height: Math.max(0.0001, sceneFallbackNumber(item, current, "height", size)),
+      width: Math.max(0.0001, sceneFallbackNumber(item, current, "width", box.width)),
+      height: Math.max(0.0001, sceneFallbackNumber(item, current, "height", box.height)),
       // A plane lies flat, so its height is its depth.
-      depth: Math.max(0.0001, sceneNumber(item.depth, kind === "plane" && sceneHasOwn(item, "height") ? sceneNumber(item.height, size) : sceneNumber(current.depth, size))),
+      depth: Math.max(0.0001, sceneNumber(item.depth, kind === "plane" && sceneHasOwn(item, "height") ? sceneNumber(item.height, size) : sceneNumber(current.depth, box.depth))),
       radius,
       radiusTop: Math.max(0, sceneFallbackNumber(item, current, "radiusTop", radius)),
       radiusBottom: Math.max(0, sceneFallbackNumber(item, current, "radiusBottom", radius)),

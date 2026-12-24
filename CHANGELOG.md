@@ -62,6 +62,8 @@
   - `updateSceneProps` with only `adaptiveTargetFrameMS` or `targetFrameMS` now changes the target of a running scene at once. Before, it did nothing.
 - **Night light in a day cycle (`client/runtime/scene3d`):**
   - `Environment.EnvIntensity` now scales the light at night as it scales the noon. Before, it had no effect at night, so a scene that sets it looks different there: brighter above 1, darker below.
+- **Lit line batches (`client/runtime/scene3d`):**
+  - An `InstancedMesh` of `LinesGeometry` is lit by the size of its points, as ordinary lines are. Before, each instance was lit as if it were 1.2 units large, so lit line batches can look different.
 
 ### Changed
 
