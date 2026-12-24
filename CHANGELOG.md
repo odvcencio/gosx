@@ -73,6 +73,10 @@
 
 ### Added
 
+- **The native renderer reports what it does not draw (`render/bundle`, `scene/preview`, `scene/capability`):**
+  - `bundle.FrameStats.Unsupported` and `bundle.UnsupportedDiagnostics` name each part of a frame that the Go renderer skips, and each texture or environment map that it replaces with a placeholder. A post effect without a native pass, such as `taa`, `ssr` or `decals`, now gives `scene.native.post_effect_unsupported`. It used to vanish without a message.
+  - `scene/preview` and `gosx scene` name every authored field that changes no pixel, for scenes, objects, materials, lights, water, environments, post effects and page settings. Splats, ribbons and deformable bodies count as dropped records, so a poster of a scene with one now fails its fidelity gate. `scene.preview.environment_fields_ignored` is now a warning.
+  - `docs/scene3d-renderers.md` has a Native column and a list of native gaps, from `capability.Native` and `capability.NativeGaps`. Tests render every row.
 - **Realtime across servers (`hub`, `hub/redis`, `room`, `room/redis`):**
   - Broadcasts, latched messages, shared state, presence and shared documents reach clients on every server that uses the same backplane. Players find, join and resume a room from any server. See `docs/hub-backplane.md` and `docs/rooms.md`.
 - **Editor (`lsp`, `editor/vscode`):**

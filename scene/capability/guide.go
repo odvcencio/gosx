@@ -15,7 +15,8 @@ func WriteSupportTable(w io.Writer) error {
 	var out strings.Builder
 	out.WriteString("## Renderer features\n\n")
 	out.WriteString("The table shows whether each renderer draws a feature. A supported feature can use an approximation. See the material table for shading details. Hardware certification is separate.\n\n")
-	out.WriteString("| Feature | WebGPU | WebGL2 | Canvas 2D |\n| --- | --- | --- | --- |\n")
+	out.WriteString("Native is the Go renderer in `render/bundle`, which draws `scene/preview` images. Its column is tested on the CPU device. No GPU result is claimed.\n\n")
+	out.WriteString("| Feature | WebGPU | WebGL2 | Canvas 2D | Native |\n| --- | --- | --- | --- | --- |\n")
 	features := make([]string, 0, len(Matrix))
 	for feature := range Matrix {
 		features = append(features, string(feature))
@@ -30,7 +31,18 @@ func WriteSupportTable(w io.Writer) error {
 				out.WriteString(" unsupported |")
 			}
 		}
-		out.WriteByte('\n')
+		fmt.Fprintf(&out, " %s |\n", Native[Feature(id)].Level)
+	}
+	out.WriteString("\n## Native renderer gaps\n\n")
+	out.WriteString("The native renderer reports each gap that a scene meets. Read `Result.Bundle.Diagnostics` from `scene/preview`, or `FrameStats` from `render/bundle`.\n\n")
+	out.WriteString("| Feature | Native | What happens |\n| --- | --- | --- |\n")
+	for _, id := range features {
+		if note := Native[Feature(id)]; note.Level != NativeSupported {
+			fmt.Fprintf(&out, "| %s | %s | %s |\n", markdownCell(id), note.Level, markdownCell(note.Why))
+		}
+	}
+	for _, name := range nativeGapNames() {
+		fmt.Fprintf(&out, "| %s | %s | %s |\n", markdownCell(name), NativeUnsupported, markdownCell(NativeGaps[name]))
 	}
 	out.WriteString("\n## Material fidelity\n\n")
 	out.WriteString("Exact means the shader evaluates the published model for the listed inputs. Approximate means it substitutes a simpler calculation or omits an input. Canvas 2D draws no shaded materials.\n\n")

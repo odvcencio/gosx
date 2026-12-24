@@ -125,6 +125,7 @@ func (r *Renderer) RegisterRGBATexture(key string, rgba []byte, width, height in
 // evictTextureCacheEntries destroys and drops every cached variant (color
 // and linear) stored under key.
 func (r *Renderer) evictTextureCacheEntries(key string) {
+	r.clearPlaceholder(key)
 	for _, k := range []string{key, materialTextureCacheKey(key, true)} {
 		if old := r.textureCache[k]; old != nil && old.tex != nil {
 			old.tex.Destroy()
@@ -540,6 +541,7 @@ func (r *Renderer) ensureMaterialTexture(url string, linear bool) (*textureResou
 		return nil, err
 	}
 	r.textureCache[cacheKey] = res
+	r.notePlaceholder(url, "the native renderer could not read this texture, so it draws a checkerboard; register the pixels with RegisterRGBATexture or RegisterKTX2Texture")
 	return res, nil
 }
 

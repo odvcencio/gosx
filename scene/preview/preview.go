@@ -152,6 +152,7 @@ func RenderJSON(data []byte, opts Options) (*Result, error) {
 		}
 	}
 	frame := BundleIR(ir, opts)
+	frame.Diagnostics = append(frame.Diagnostics, envelopeDiagnostics(data)...)
 	for _, raw := range rawPostEffects {
 		if effect, ok := renderPostEffectJSON(raw); ok {
 			frame.PostEffects = append(frame.PostEffects, effect)
@@ -206,7 +207,17 @@ func renderBundle(frame engine.RenderBundle, opts Options) (*Result, error) {
 	}
 	//gosx:allow wall-clock measures render duration for Result.Duration only; no output pixel reads it
 	elapsed := time.Since(started)
-	return &Result{Image: cloneRGBA(device.Framebuffer()), Bundle: frame, Stats: renderer.Stats(), Duration: elapsed}, nil
+	stats := renderer.Stats()
+	for _, diagnostic := range stats.Unsupported {
+		// textureResolver already named the sources that it rejected or missed.
+		if diagnostic.Code == "scene.native.texture_placeholder" && !strings.HasPrefix(diagnostic.Target, "gosx-html://") &&
+			!slices.ContainsFunc(frame.Diagnostics, func(d engine.RenderDiagnostic) bool {
+				return d.Code == "scene.preview.unresolved_texture" && d.Target == diagnostic.Target
+			}) {
+			frame.Diagnostics = append(frame.Diagnostics, diagnostic)
+		}
+	}
+	return &Result{Image: cloneRGBA(device.Framebuffer()), Bundle: frame, Stats: stats, Duration: elapsed}, nil
 }
 
 // withPostEffectDiagnostics returns the frame's diagnostics with the post
@@ -217,10 +228,11 @@ func renderBundle(frame engine.RenderBundle, opts Options) (*Result, error) {
 func withPostEffectDiagnostics(frame engine.RenderBundle) []engine.RenderDiagnostic {
 	out := make([]engine.RenderDiagnostic, 0, len(frame.Diagnostics))
 	for _, diagnostic := range frame.Diagnostics {
-		if !strings.HasPrefix(diagnostic.Code, "scene.native.custom_post_") && diagnostic.Code != "scene.native.specular_bloom_unsupported" {
+		if !strings.HasPrefix(diagnostic.Code, "scene.native.custom_post_") && !strings.HasPrefix(diagnostic.Code, "scene.native.post_effect_") && diagnostic.Code != "scene.native.specular_bloom_unsupported" && diagnostic.Code != "scene.preview.post_effect_fields_ignored" {
 			out = append(out, diagnostic)
 		}
 	}
+	out = append(out, postEffectFieldDiagnostics(frame.PostEffects)...)
 	return append(out, bundle.PostEffectDiagnostics(frame)...)
 }
 
@@ -234,7 +246,9 @@ func Bundle(props scene.Props, opts Options) engine.RenderBundle {
 		camera := resolveAuthoredCamera(props.Camera, props.Controls, props.ControlTarget)
 		opts.Camera = &camera
 	}
-	return BundleIR(props.SceneIR(), opts)
+	frame := BundleIR(props.SceneIR(), opts)
+	frame.Diagnostics = append(frame.Diagnostics, propsDiagnostics(props)...)
+	return frame
 }
 
 // resolveAuthoredCamera converts an authored camera into the view-space
@@ -318,6 +332,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 		frame.Diagnostics = append(frame.Diagnostics, diagnostic)
 	}
 	frame.Diagnostics = append(frame.Diagnostics, unsupportedRecordDiagnostics(ir)...)
+	frame.Diagnostics = append(frame.Diagnostics, ignoredFieldDiagnostics(ir)...)
 	textures := newTextureResolver(opts.AssetRoots)
 
 	materialIndexes := make(map[string]int)
