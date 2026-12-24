@@ -300,7 +300,7 @@ test("F6: instanced caster translation changes the shadow-atlas caster hash", ()
   // defined immediately before it; include both in the sliced source.
   const start = webgpu.indexOf("function wgpuShadowAtlasInstancedHash(");
   const end = webgpu.indexOf("function wgpuCompositeFrameTransparency", start);
-  const ctx = makeCtx({ sceneNumber });
+  const ctx = makeCtx({ sceneNumber, wgpuShadowAuthoredStamp: () => 0 });
   vm.runInContext(ts.transpileModule(webgpu.slice(start, end) + "\nglobalThis.__hash = wgpuShadowAtlasCastersHash;", { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, ctx);
   const transforms = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1]);
   const bundle = { meshObjects: [], instancedMeshes: [{ castShadow: true, count: 1, transforms }] };
