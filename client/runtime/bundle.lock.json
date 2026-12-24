@@ -843,8 +843,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-visbuffer.js",
-      "sha256": "7a2b1f96bdf39fe66ffc769e7829a45a18cb902044db8c6978c5a86de0ad8b0c",
-      "size": 192578,
+      "sha256": "193eff9962ddce0627f02491de79177c2879b5bbf7c88bcbefe6ed4ed6ef1646",
+      "size": 192822,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1477,7 +1477,7 @@
     "client/runtime/scene3d/gpu-driven-bridge.ts": "5ce3bcc504a86e28d06f42d1b4cfad0011216d827682c80f4bed00996721e2e0",
     "client/runtime/scene3d/gpu-driven-entry.ts": "05f6bf1b6e78ac75cd46b8d3b5434a9d684ecfeb9a1c1770341a5911d9306f34",
     "client/runtime/scene3d/gpu-driven-subgroups.mts": "b3e27470f832b9926a8a1eb14b587bc6209bbe3bcc3a610451c870a76329b2ee",
-    "client/runtime/scene3d/gpu-scene-wgpu.ts": "0e78cdabc1f15c7bcaa0e3a578e0e6337868c706888d182b24520826d3bf2c03",
+    "client/runtime/scene3d/gpu-scene-wgpu.ts": "9d7663e0e4c1e9c6ce588e8f1e9948a736d6af1a0e3e4447183662e55886076a",
     "client/runtime/scene3d/gtao-wgpu.ts": "296e6fd225c69a485c7236fc8b9012c6f8adc887d22d8302ee3af2f2ed7f741d",
     "client/runtime/scene3d/hair-sss-wgpu.ts": "37fe3ffeee5feac23bf06c7aa7fb52b2c474c038a7c2d2ea8981bf0a09f5cc8a",
     "client/runtime/scene3d/hierarchy.ts": "070d5119538de53b7c56519c509489a76d52fd934794acd1cbdf9e3ad65e0b0f",
@@ -1611,7 +1611,7 @@
     "client/runtime/scene3d/visbuffer-bridge.ts": "fd2159d6dffe936fbaa6f67ad540f47e91fca15c3b3c677ae0a733affa4673e3",
     "client/runtime/scene3d/visbuffer-tile-bridge.ts": "a4275bcf9cdcf2b8a6fae3addaf10f7ce968b3f5a07d85b22847218651227e56",
     "client/runtime/scene3d/visbuffer-tile-classify.mts": "d2d1981f58d82db3fcb7c4c8b1dd5d442951e701a60eb3613cad0da4b342364a",
-    "client/runtime/scene3d/visbuffer-wgpu.ts": "bfcef8ccf50c7b6c7436fa66173ddf60ff7107666abdbb7ea935f80022041d39",
+    "client/runtime/scene3d/visbuffer-wgpu.ts": "f905f8783fbc8bc41dada2c50a52aeca394835d12664a75d01a8d372c81884ce",
     "client/runtime/scene3d/volumetric-fog-gl.ts": "3fe9ed0c7824cd13ebe7b9056c9562fcb4489b27e580777295df153a3b179f2c",
     "client/runtime/scene3d/volumetrics-wgpu.ts": "4904379303b70c2d3152be2b642025a83118ff7ce95135f6495d7ac6ade37680",
     "client/runtime/scene3d/vsm-wgpu.ts": "db2cea6cd1dd60c26ecf6fa6f0aefb2963ce99cd24e59542a5e34268c9631cbe",

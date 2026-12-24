@@ -66,6 +66,8 @@
   - Meshes that move, change their pose or bend with a skeleton take their history along, so their edges stay smooth. Groups of instances do so with `TrackInstances`, as in the browser. Behind a moving see-through mesh the history counts less.
 - **Bright colors in CPU-rendered 3D pictures (`render/gpu/headless`):**
   - Posters, `gosx scene` and picture tests cut every color at full brightness before tone mapping, which shifted the hue of bright objects and weakened bloom. Half-float targets now keep the bright values, as a GPU does. GPU rendering is unchanged.
+- **Material changes on meshlet assets (`client/runtime/scene3d`):**
+  - The mesh of `VisBufferConfig.DAGURL` follows its material when a program changes the color, roughness or another value. Before, it kept the values from when its file was requested.
 - **Mirrored animated models (`client/runtime/scene3d`):**
   - A model with a skeleton that a negative scale mirrors now looks like its mirror image. Before, a double-sided one was too dark, because it was lit from behind, and a one-sided one showed its inside. This applied to both renderers, and in WebGL2 also to a crowd under a mirrored group.
 - **Moving objects in ray traced scenes (`client/runtime/scene3d`):**

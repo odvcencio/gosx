@@ -596,6 +596,31 @@ test("the renderer learns how far the copies reach and draws once more", async (
   assert.equal(owner.drawState.meshletBounds, null);
 });
 
+test("a material that changes later changes on the copies", async () => {
+  const { render, context, calls } = loadVisBuffer(FILES);
+  serve(context, hierarchyAsset([2, 3]));
+  const owner = {}, options = { dagURL: "/rock.gsd", placements: Array.from({ length: 1000 }, (_, i) => [i, 0, 0, 0, 0, 0, 1]).flat() };
+  let loaded = 0;
+  // What a frame sends to the buffer with the instances and the materials.
+  const frame = (color: string, placed: any = options) => {
+    calls.bufferWrites.length = 0;
+    render({ materials: [{ color, roughness: 0.5 }] }, placed, { owner, onDAGReady: () => { loaded++; } });
+    return calls.bufferWrites.filter((w) => w.label === "gosx-gpusecene-instances-materials").map((w) => w.data.length);
+  };
+  frame("#ff0000");
+  for (let i = 0; i < 100 && !loaded; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(frame("#ff0000").length, 1);
+  assert.deepEqual(frame("#ff0000"), []);
+  assert.deepEqual(frame("#0000ff"), [64], "only the material is sent");
+  const [r, , b] = new Float32Array(calls.bufferWrites.find((w) => w.data.length === 64)!.data.buffer);
+  assert.deepEqual([r, b], [0, 1]);
+  assert.deepEqual(frame("#0000ff"), []);
+  const single = { dagURL: "/rock.gsd" };
+  frame("#0000ff", single);
+  assert.deepEqual(frame("#00ff00", single), [64]);
+  assert.deepEqual(frame("#00ff00", single), []);
+});
+
 test("an empty list of placements draws nothing, and no list draws the mesh once", async () => {
   const { render, context, calls } = loadVisBuffer(FILES);
   serve(context, hierarchyAsset([2, 3]));

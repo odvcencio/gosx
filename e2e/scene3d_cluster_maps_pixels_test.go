@@ -4,6 +4,8 @@ package e2e
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -75,7 +77,7 @@ func TestScene3DClusterMapsMatchMeshes(t *testing.T) {
 	}
 	camera := scene.PerspectiveCamera{Position: scene.Vector3{Z: 6}, FOV: 45, Near: 0.1, Far: 100}
 	// With the detail that pages get, the maps must stay in place as well.
-	vis := &scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", Placements: &placements, }
+	vis := &scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", Placements: &placements}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			mesh := rock(rings)
@@ -100,5 +102,47 @@ func TestScene3DClusterMapsMatchMeshes(t *testing.T) {
 				t.Errorf("%d pixels differ from ordinary meshes", off)
 			}
 		})
+	}
+}
+
+// The copies must follow their material in a scene that is open.
+func TestScene3DClusterMaterialChangesLive(t *testing.T) {
+	root := e2eRepoRoot(t)
+	assets := map[string][]byte{
+		"/rock.gsd": rockAsset(t, 24, meshlet.WriteHierarchy),
+		"/color.png": paintMap(t, func(u, v float64) (float64, float64, float64) {
+			return 0.55 + 0.4*math.Sin(6*u), 0.55 + 0.4*math.Sin(5*v), 0.5
+		}),
+	}
+	camera := scene.PerspectiveCamera{Position: scene.Vector3{Z: 4}, FOV: 45, Near: 0.1, Far: 100}
+	vis := &scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", Placements: &scene.VisBufferPlacements{{}}}
+	materials := []scene.StandardMaterial{
+		{Color: "#d03020", Roughness: 0.9},
+		{Color: "#2040d0", Roughness: 0.3},
+		{Color: "#ffffff", Roughness: 0.3, Texture: "/color.png"},
+		{Color: "#d03020", Roughness: 0.9},
+	}
+	_, browser := openWebGPUSceneWithAssets(t, root, "material-live", materialScene(t, materials[0], camera, vis), assets, "gosx-visbuffer-deferred-pbr")
+	for i, material := range materials[1:] {
+		commands, err := json.Marshal(scene.DiffPropsCommands(materialProps(materials[i], camera, vis), materialProps(material, camera, vis)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var done bool
+		browser.eval(t, fmt.Sprintf(`(async () => {
+			const scene = document.getElementById("feature-shot").__gosxScene3DHandle;
+			await scene.applyCommands(%s);
+			for (let i = 0; i < 90; i++) await new Promise((r) => requestAnimationFrame(r));
+			await window.__wgpuDevice?.queue.onSubmittedWorkDone();
+			return true;
+		})()`, commands), &done)
+		got, err := png.Decode(bytes.NewReader(browser.screenshotElement(t, "canvas")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, _ := openWebGPUSceneWithAssets(t, root, fmt.Sprint("material-fresh-", i), materialScene(t, material, camera, vis), assets, "gosx-visbuffer-deferred-pbr")
+		if off := differingPixels(want, got, 14); off > 20 {
+			t.Errorf("change %d: %d pixels differ from a fresh scene\n%s", i+1, off, commands)
+		}
 	}
 }

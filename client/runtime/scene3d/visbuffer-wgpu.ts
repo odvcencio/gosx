@@ -2197,15 +2197,15 @@ interface VisDAGAsset {
   failure?: string;
 }
 
-function visBufferPlacedDAG(asset: VisDAGAsset, options: any, api: any): any {
+function visBufferPlacedDAG(asset: VisDAGAsset, options: any, api: any, palette?: any[]): any {
   const placements = options.placements || undefined, receives = Boolean(options.receiveShadow);
-  if (!placements && !receives) return asset.input;
+  if (!placements && !receives) return asset.input = api.repaintDAG(asset.input, palette);
   if (!asset.placed || asset.placements !== placements || asset.receives !== receives) {
     asset.placements = placements;
     asset.receives = receives;
     asset.placed = api.placeInstances(asset.input, placements, receives);
   }
-  return asset.placed;
+  return asset.placed = api.repaintDAG(asset.placed, palette);
 }
 
 // A pending load may predate the first GPU controller. Tie cancellation
@@ -2398,7 +2398,7 @@ function visBufferRenderFrame(ctx: any): Record<string, unknown> {
   if (dagURL && !ctx.uploadInput && device && neg.supported && gpuSceneApi?.fetchDAG) {
     const dag = visBufferOpenDAG(ctx, device, ownerKey, dagURL, gpuSceneApi);
     if (!dag.input) return visBufferFallbackResult(!dag.failure, "forward-fallback", dag.failure || "loading-dag", emptyFallback);
-    ctx = { ...ctx, uploadInput: visBufferPlacedDAG(dag, ctx.options, gpuSceneApi) };
+    ctx = { ...ctx, uploadInput: visBufferPlacedDAG(dag, ctx.options, gpuSceneApi, ctx.materials || ctx.bundle?.materials) };
     visBufferSetCasterBounds(ctx, gpuSceneApi);
   }
   const extracted = gpuSceneApi && typeof gpuSceneApi.extractSceneForVisBuffer === "function"

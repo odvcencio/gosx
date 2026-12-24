@@ -107,16 +107,7 @@ func rockScene(t *testing.T, camera scene.PerspectiveCamera, vis *scene.VisBuffe
 
 func materialScene(t *testing.T, material scene.Material, camera scene.PerspectiveCamera, vis *scene.VisBufferConfig, nodes ...scene.Node) map[string]any {
 	t.Helper()
-	yes, no := true, false
-	raw, err := json.Marshal(scene.Props{
-		Width: 320, Height: 240, Background: "#101418", AutoRotate: &no, PreferWebGPU: &yes, Camera: camera, VisBuffer: vis,
-		Environment: scene.Environment{AmbientColor: "#ffffff", AmbientIntensity: 0.3},
-		Graph: scene.NewGraph(append([]scene.Node{
-			scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 1.5, Direction: scene.Vector3{X: -0.5, Y: -1, Z: -0.6}},
-			// Takes slot 0 of the palette, which is the asset's material.
-			scene.Mesh{ID: "palette", Position: scene.Vector3{Y: -500}, Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}, Material: material},
-		}, nodes...)...),
-	})
+	raw, err := json.Marshal(materialProps(material, camera, vis, nodes...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,6 +116,19 @@ func materialScene(t *testing.T, material scene.Material, camera scene.Perspecti
 		t.Fatal(err)
 	}
 	return m
+}
+
+func materialProps(material scene.Material, camera scene.PerspectiveCamera, vis *scene.VisBufferConfig, nodes ...scene.Node) scene.Props {
+	yes, no := true, false
+	return scene.Props{
+		Width: 320, Height: 240, Background: "#101418", AutoRotate: &no, PreferWebGPU: &yes, Camera: camera, VisBuffer: vis,
+		Environment: scene.Environment{AmbientColor: "#ffffff", AmbientIntensity: 0.3},
+		Graph: scene.NewGraph(append([]scene.Node{
+			scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 1.5, Direction: scene.Vector3{X: -0.5, Y: -1, Z: -0.6}},
+			// Takes slot 0 of the palette, which is the asset's material.
+			scene.Mesh{ID: "palette", Position: scene.Vector3{Y: -500}, Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}, Material: material},
+		}, nodes...)...),
+	}
 }
 
 var rockMaterial = scene.StandardMaterial{Color: "#c08050", Roughness: 0.8}
