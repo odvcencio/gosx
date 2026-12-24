@@ -88,5 +88,6 @@ func TestMain(m *testing.M) {
 	vendorLockSource = func() (vendorlock.Lock, error) { return lock, nil }
 	code := m.Run()
 	testVendorServer.Close()
+	_ = os.RemoveAll(toolCacheDir)
 	os.Exit(code)
 }

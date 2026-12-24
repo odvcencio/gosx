@@ -159,12 +159,11 @@ var (
 func gosxDevBinary(t *testing.T, root string) string {
 	t.Helper()
 	gosxBinaryOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "gosx-e2e-bin-")
+		dir, err := toolDir()
 		if err != nil {
 			gosxBinaryErr = err
 			return
 		}
-		gosxBinaryDir = dir
 		path := filepath.Join(dir, "gosx")
 		started := time.Now()
 		build := exec.Command("go", "build", "-o", path, "./cmd/gosx")
@@ -182,14 +181,57 @@ func gosxDevBinary(t *testing.T, root string) string {
 	return gosxBinaryPath
 }
 
-var gosxBinaryDir string
+// toolDir is the folder of the programs that several tests share.
+var toolDir = sync.OnceValues(func() (string, error) { return os.MkdirTemp("", "gosx-e2e-bin-") })
 
 func TestMain(m *testing.M) {
 	code := m.Run()
-	if gosxBinaryDir != "" {
-		_ = os.RemoveAll(gosxBinaryDir)
+	if dir, err := toolDir(); err == nil {
+		_ = os.RemoveAll(dir)
 	}
 	os.Exit(code)
+}
+
+// toolCacheBin installs internal/toolcache once per test run and returns the
+// folder to put first on PATH. Its entries stay in GOSX_TOOL_CACHE when that is
+// set, and are deleted with the other programs otherwise.
+var toolCacheBin = sync.OnceValues(func() (string, error) {
+	dir, err := toolDir()
+	if err != nil {
+		return "", err
+	}
+	program := filepath.Join(dir, "toolcache")
+	if output, err := exec.Command("go", "build", "-o", program, "m31labs.dev/gosx/internal/toolcache").CombinedOutput(); err != nil {
+		return "", fmt.Errorf("build the tool cache: %w\n%s", err, output)
+	}
+	cache := os.Getenv("GOSX_TOOL_CACHE")
+	if cache == "" {
+		cache = filepath.Join(dir, "tools")
+	}
+	var stderr strings.Builder
+	install := exec.Command(program, "install", cache)
+	install.Stderr = &stderr
+	output, err := install.Output()
+	if err != nil {
+		return "", fmt.Errorf("install the tool cache: %w\n%s", err, stderr.String())
+	}
+	return strings.TrimSpace(string(output)), nil
+})
+
+// productionBuild prepares gosx build --prod with args, to run in dir. TinyGo
+// and wasm-opt make the same runtime for every app here, so the first build of a
+// test run compiles it and the others get the same bytes back. All other steps
+// run each time.
+func productionBuild(t *testing.T, dir string, args ...string) *exec.Cmd {
+	t.Helper()
+	tools, err := toolCacheBin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	build := exec.Command(gosxDevBinary(t, e2eRepoRoot(t)), append([]string{"build", "--prod"}, args...)...)
+	build.Dir = dir
+	build.Env = append(os.Environ(), "GOWORK=off", "PATH="+tools+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return build
 }
 
 func startDevApp(t *testing.T, appDir, baseURL string) *docsApp {
@@ -260,10 +302,9 @@ func startProductionDocsApp(t *testing.T) *docsApp {
 	root := e2eRepoRoot(t)
 	dist := os.Getenv("GOSX_E2E_DOCS_DIST")
 	if dist == "" {
+		build := productionBuild(t, root, "./examples/gosx-docs")
 		productionDocsBuild.once.Do(func() {
 			started := time.Now()
-			build := exec.Command("go", "run", "./cmd/gosx", "build", "--prod", "./examples/gosx-docs")
-			build.Dir = root
 			if output, err := build.CombinedOutput(); err != nil {
 				productionDocsBuild.err = fmt.Errorf("build production docs: %w\n%s", err, output)
 				return

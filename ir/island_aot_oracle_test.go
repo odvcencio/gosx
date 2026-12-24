@@ -17,6 +17,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"m31labs.dev/gosx/client/vm"
@@ -32,10 +33,23 @@ func TestIslandAOTGoTypesDifferential(t *testing.T) {
 	if len(corpus) < 500 {
 		t.Fatal("scalar corpus must contain at least 500 cases")
 	}
-	imports := &scalarOracleImporter{packages: make(map[string]*types.Package)}
-	admitted, disagreements, sourceRejected := 0, 0, 0
+	imports := newScalarOracleImporter(t)
+	var admitted, disagreements, sourceRejected atomic.Int64
+	// The cases run in parallel, so this runs after the last one.
+	t.Cleanup(func() {
+		t.Logf("corpus=%d admitted=%d source_rejected=%d disagreements=%d", len(corpus), admitted.Load(), sourceRejected.Load(), disagreements.Load())
+		if admitted.Load() < 100 {
+			t.Errorf("too few positive cases: %d", admitted.Load())
+		}
+	})
 	for _, tc := range corpus {
-		if !t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			t.Cleanup(func() {
+				if t.Failed() {
+					disagreements.Add(1)
+				}
+			})
 			gsx, goSource := tc.sources()
 			p, err := parse(t, []byte(gsx))
 			var u aot.Unit
@@ -45,7 +59,7 @@ func TestIslandAOTGoTypesDifferential(t *testing.T) {
 				if !errors.As(err, &diagnostic) {
 					t.Fatalf("invalid corpus syntax: %v\n%s", err, gsx)
 				}
-				sourceRejected++
+				sourceRejected.Add(1)
 			} else {
 				p.PackagePath = "example/components"
 				p.Dir = sourceDirectory
@@ -68,7 +82,7 @@ func TestIslandAOTGoTypesDifferential(t *testing.T) {
 			if admission != nil {
 				return
 			} // Conservative VM-only exclusions are permitted.
-			admitted++
+			admitted.Add(1)
 			if typeErr != nil {
 				t.Errorf("AOT admitted Go type error: %v", typeErr)
 				return
@@ -127,13 +141,7 @@ func TestIslandAOTGoTypesDifferential(t *testing.T) {
 				t.Errorf("AOT kind %s differs from Go kind %s (%v)", kind, wantKind, got.Type)
 			}
 			t.Run("VM-to-VM", func(t *testing.T) { oracleVMEquality(t, p, u, id, got, tc.typ) })
-		}) {
-			disagreements++
-		}
-	}
-	t.Logf("corpus=%d admitted=%d source_rejected=%d disagreements=%d", len(corpus), admitted, sourceRejected, disagreements)
-	if admitted < 100 {
-		t.Errorf("too few positive cases: %d", admitted)
+		})
 	}
 }
 
@@ -333,6 +341,19 @@ func oracleVMEquality(t *testing.T, source *ir.Program, unit aot.Unit, root int,
 // generic inference, constant conversions and scope resolution are go/types'
 // implementation, not an AOT-derived oracle or an external build tool.
 type scalarOracleImporter struct{ packages map[string]*types.Package }
+
+// newScalarOracleImporter checks every package now. After that Import only reads,
+// so cases that run at the same time can share it.
+func newScalarOracleImporter(t *testing.T) *scalarOracleImporter {
+	t.Helper()
+	imports := &scalarOracleImporter{packages: make(map[string]*types.Package)}
+	for _, path := range []string{"example.test/scalaroracle", "m31labs.dev/gosx/signal", "m31labs.dev/gosx"} {
+		if _, err := imports.Import(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return imports
+}
 
 func (i *scalarOracleImporter) Import(path string) (*types.Package, error) {
 	if p := i.packages[path]; p != nil {

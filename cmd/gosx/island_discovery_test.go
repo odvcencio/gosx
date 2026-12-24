@@ -1,10 +1,12 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -334,6 +336,68 @@ func TestLocalGoPackageMetadataBeforeModuleSync(t *testing.T) {
 	writeTempFile(t, root, "app/conflict.go", "package other\n")
 	if _, _, _, err := localGoPackageMetadata(filepath.Join(root, "app")); err == nil {
 		t.Fatal("mixed package names must fail discovery")
+	}
+}
+
+func TestListProjectAgreesWithTheCallForEachPackage(t *testing.T) {
+	t.Setenv("GOPROXY", "off")
+	root, err := canonicalExistingDir(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := filepath.Join(root, "app")
+	writeTempFile(t, root, "leaf/go.mod", "module corp/leaf\n\ngo 1.22\n")
+	writeTempFile(t, root, "leaf/leaf.go", "package leaf\n\nimport _ \"image/color\"\n")
+	writeTempFile(t, app, "go.mod", `module corp/app
+
+go 1.22
+
+require (
+	corp/leaf v0.0.0
+	corp/app/nested v0.0.0
+)
+replace corp/leaf => ../leaf
+replace corp/app/nested => ./nested
+`)
+	writeTempFile(t, app, "nested/go.mod", "module corp/app/nested\n\ngo 1.22\n")
+	writeTempFile(t, app, "nested/nested.go", "package nested\n")
+	writeTempFile(t, app, "main.go", "package main\n\nimport (\n\t_ \"corp/app/good\"\n\t_ \"corp/app/nested\"\n)\n\nfunc main() {}\n")
+	writeTempFile(t, app, "good/good.go", "package good\n\nimport (\n\t_ \"corp/leaf\"\n\t_ \"strings\"\n)\n")
+	writeTempFile(t, app, "good/good_js.go", "package good\n\nimport _ \"syscall/js\"\n")
+	writeTempFile(t, app, "excluded/file.go", "//go:build never\n\npackage excluded\n")
+	writeTempFile(t, app, "missing/missing.go", "package missing\n\nimport _ \"corp/missing\"\n")
+	writeTempFile(t, app, "syntax/syntax.go", "package\n")
+	writeTempFile(t, app, "tests/only_test.go", "package tests\n")
+	writeTempFile(t, app, "pages/[...slug]/page.go", "package slug\n")
+	writeTempFile(t, app, "pages/@modal/page.go", "package modal\n")
+
+	var dirs []string
+	for _, name := range []string{".", "excluded", "good", "missing", "nested", "pages/@modal", "pages/[...slug]", "syntax", "tests"} {
+		dirs = append(dirs, filepath.Join(app, name))
+	}
+	resolver := newIslandPackageResolver(app)
+	listed := resolver.listProject(dirs)
+	if want := []string{app, filepath.Join(app, "good")}; !slices.Equal(slices.Sorted(maps.Keys(listed)), want) {
+		t.Fatalf("listed %v, want the packages without an error %v", slices.Sorted(maps.Keys(listed)), want)
+	}
+	for dir, info := range listed {
+		files, name, imports, err := goPackageMetadata(dir, info)
+		wantFiles, wantName, wantImports, wantErr := localGoPackageMetadata(dir)
+		if err != nil || wantErr != nil || name != wantName || !slices.Equal(files, wantFiles) || !slices.Equal(imports, wantImports) {
+			t.Errorf("%s: %v %s %v %v, the call for this package alone: %v %s %v %v", dir, files, name, imports, err, wantFiles, wantName, wantImports, wantErr)
+		}
+	}
+	for _, path := range []string{"corp/app/good", "corp/app/nested", "corp/leaf", "image/color", "strings"} {
+		cached, ok := resolver.cache[path]
+		alone, err := goListPackageReadOnly(app, path)
+		if !ok || err != nil || !reflect.DeepEqual(cached.info, alone) {
+			t.Errorf("%s: kept %t %+v, the call for this package alone: %+v, %v", path, ok, cached.info, alone, err)
+		}
+	}
+	for _, path := range []string{"corp/app/missing", "corp/missing", "corp/app/syntax"} {
+		if entry, ok := resolver.cache[path]; ok {
+			t.Errorf("%s has an error and was kept: %+v", path, entry)
+		}
 	}
 }
 

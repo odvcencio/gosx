@@ -9,13 +9,17 @@ import (
 	"image/jpeg"
 	"image/png"
 	"math"
+	"sync"
 	"testing"
 
 	"m31labs.dev/gosx/assetpipe/gltfedit"
 )
 
+// The tests that only read the files share one run of the generator.
+var generated = sync.OnceValues(func() (map[string][]byte, error) { return Generate(generatorSeed) })
+
 func TestGenerateAssets(t *testing.T) {
-	first, err := Generate(0xB1AC6A55)
+	first, err := generated()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -510,8 +514,36 @@ func TestBathymetryEncodingRoundTripsNearSeaLevel(t *testing.T) {
 	}
 }
 
+// The mesh, the walk grid and the bathymetry are committed files, so the height
+// under them must not drift. The points cover sea, sand and both cliffs.
+func TestTerrainHeightAndOcclusionSamples(t *testing.T) {
+	n := newNoise(generatorSeed)
+	for _, sample := range []struct{ x, z, height, occlusion float64 }{
+		{0, -45, -5.422080809591363, 0.9392170727886205},
+		{0, 0, -0.0074134322824041185, 0.9729332493716858},
+		{4, 8, 0.47054942261199173, 0.9401617765296286},
+		{-20, 35, 3.179797305972255, 0.9093911714183448},
+		{-29.5, -20, -1.5989694842384758, 0.45},
+		{-31, 5, 7.43301683324155, 0.45},
+		{-34, -33, -3.233395884195302, 0.45},
+		{-60, 50, 18.584482849882406, 0.5600803342491435},
+		{36, -10, -1.6594984999148212, 0.45},
+		{39.5, 20, 13.766780199605549, 0.6601303898911066},
+		{60, 41, 12.896561752779004, 0.5543706966113471},
+	} {
+		height := terrainHeight(n, sample.x, sample.z)
+		if math.Abs(height-sample.height) > 1e-9 {
+			t.Errorf("height at (%g, %g): got %v, want %v", sample.x, sample.z, height, sample.height)
+		}
+		occlusion := newOcclusionLines(n, sample.z).ambientOcclusion(n, sample.x, height)
+		if math.Abs(occlusion-sample.occlusion) > 1e-9 {
+			t.Errorf("occlusion at (%g, %g): got %v, want %v", sample.x, sample.z, occlusion, sample.occlusion)
+		}
+	}
+}
+
 func TestAlbedoIsJPEG(t *testing.T) {
-	files, err := Generate(generatorSeed)
+	files, err := generated()
 	if err != nil {
 		t.Fatal(err)
 	}

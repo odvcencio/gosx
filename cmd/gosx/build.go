@@ -129,7 +129,7 @@ func writeHashedWithOptions(dir, name, ext string, data []byte, opts hashedWrite
 		return HashedAsset{}, err
 	}
 	if opts.CompressedSidecars {
-		if err := writeCompressedSidecarsIfSmaller(path, data); err != nil {
+		if err := writeSidecarsIfSmaller(path, data); err != nil {
 			return HashedAsset{}, err
 		}
 	}
@@ -169,9 +169,15 @@ func writeHashedWithoutCompressedSidecars(dir, name, ext string, data []byte) (H
 	}, nil
 }
 
+// The settings of the gzip and Brotli sidecars. sidecarCacheKey names them.
+const (
+	sidecarGzipLevel   = gzip.BestCompression
+	sidecarBrotliLevel = brotli.BestCompression
+)
+
 func writeGzipSidecarIfSmaller(path string, data []byte) error {
 	return writeCompressedSidecarIfSmaller(path+".gz", data, func(w io.Writer) (io.WriteCloser, error) {
-		zw, err := gzip.NewWriterLevel(w, gzip.BestCompression)
+		zw, err := gzip.NewWriterLevel(w, sidecarGzipLevel)
 		if err != nil {
 			return nil, err
 		}
@@ -181,7 +187,7 @@ func writeGzipSidecarIfSmaller(path string, data []byte) error {
 
 func writeBrotliSidecarIfSmaller(path string, data []byte) error {
 	return writeCompressedSidecarIfSmaller(path+".br", data, func(w io.Writer) (io.WriteCloser, error) {
-		return brotli.NewWriterLevel(w, brotli.BestCompression), nil
+		return brotli.NewWriterLevel(w, sidecarBrotliLevel), nil
 	})
 }
 

@@ -565,8 +565,8 @@ jobs:
       - name: Full repository race tests
         run: make test-race RACE_SHARD=${{ matrix.shard }}
 
-  # go-race-cli: the CLI package under the race detector, in five name shards. In
-  # one process it hit the 60-minute package alarm: compression in the tests is
+  # go-race-cli: the CLI package under the race detector, in three name shards.
+  # In one process it hit the 60-minute package alarm: compression in the tests is
   # about ten times slower under the race detector.
   # Pull requests run the focused test-race-pr suite, which leaves out cmd/gosx.
   go-race-cli:
@@ -576,7 +576,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4]
+        shard: [0, 1, 2]
 
     steps:
       - name: Check out repository
@@ -1737,7 +1737,7 @@ jobs:
           echo "All required test jobs passed."
 
   # browser-tests-b: the other shares of the e2e browser suite (`citest browser
-  # 1` to `7`). browser-tests runs share 0 plus the perf and media steps. Each
+  # 1` to `9`). browser-tests runs share 0 plus the perf and media steps. Each
   # share installs its own tools, so all of them run in parallel on separate
   # runners.
   browser-tests-b:
@@ -1747,7 +1747,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
 
     steps:
       - name: Check out repository

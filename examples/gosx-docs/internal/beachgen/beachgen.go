@@ -149,7 +149,24 @@ func leftCliffEdge(n noiseField, z float64) float64 {
 	return -31 + 3.6*n.value(z*.07, 17) + 2.1*n.value(z*.21, 9) + .65*n.value(z*.73, 31)
 }
 
-func terrainHeight(n noiseField, x, z float64) float64 {
+func terrainHeight(n noiseField, x, z float64) float64 { return newTerrainLine(n, z).height(n, x) }
+
+// terrainLine holds the parts of the terrain height that depend on z alone.
+// Loops over x at a fixed z share one.
+type terrainLine struct{ z, zGate, leftEdge, rightEdge float64 }
+
+func newTerrainLine(n noiseField, z float64) terrainLine {
+	line := terrainLine{z: z}
+	line.zGate = smoothstep(-40, -30, z)
+	// Spurs, coves and narrow drainage cuts change the outline at several
+	// scales. The same surface drives the mesh, walking and bathymetry.
+	line.leftEdge = leftCliffEdge(n, z)
+	line.rightEdge = 37 + 2.6*math.Sin(z*.16+1.3) + 1.1*math.Sin(z*.47)
+	return line
+}
+
+func (line terrainLine) height(n noiseField, x float64) float64 {
+	z, zGate := line.z, line.zGate
 	shore := shoreDistance(x, z)
 	var h float64
 	switch {
@@ -162,17 +179,15 @@ func terrainHeight(n noiseField, x, z float64) float64 {
 	}
 	sand := n.fbm(x*.17+19, z*.17-7, 4) * .08
 	h += sand
-	zGate := smoothstep(-40, -30, z)
-	// Spurs, coves and narrow drainage cuts change the outline at several
-	// scales. The same surface drives the mesh, walking and bathymetry.
-	leftEdge := leftCliffEdge(n, z)
-	rightEdge := 37 + 2.6*math.Sin(z*.16+1.3) + 1.1*math.Sin(z*.47)
-	depth := clamp((leftEdge+2-x)/6, 0, 1)
+	depth := clamp((line.leftEdge+2-x)/6, 0, 1)
 	// Faults drift across the face with height. Local shelves break up the
-	// silhouette without making continuous horizontal terraces.
-	depth = clamp(depth+.12*n.fbm(z*.17+11, depth*4.8, 3)*math.Sin(math.Pi*depth), 0, 1)
+	// silhouette without making continuous horizontal terraces. The sine is
+	// zero away from the face.
+	if depth > 0 {
+		depth = clamp(depth+.12*n.fbm(z*.17+11, depth*4.8, 3)*math.Sin(math.Pi*depth), 0, 1)
+	}
 	left := headlandProfile(depth) * zGate
-	right := headlandProfile(clamp((x-rightEdge+2)/6, 0, 1)) * zGate
+	right := headlandProfile(clamp((x-line.rightEdge+2)/6, 0, 1)) * zGate
 	if left > 0 {
 		base := h
 		cliff := n.fbm(x/7.2+47, z/6.2-11, 4)
@@ -263,14 +278,16 @@ func makeAlbedo(seed int64, n noiseField) ([]byte, error) {
 	img := image.NewNRGBA(image.Rect(0, 0, 1024, 1024))
 	for py := 0; py < 1024; py++ {
 		z := -40 + 90*float64(py)/1023
+		line, before, after := newTerrainLine(n, z), newTerrainLine(n, z-.5), newTerrainLine(n, z+.5)
+		around := newOcclusionLines(n, z)
 		for px := 0; px < 1024; px++ {
 			x := -60 + 120*float64(px)/1023
-			h := terrainHeight(n, x, z)
+			h := line.height(n, x)
 			shore := shoreDistance(x, z)
-			dx := terrainHeight(n, x+.5, z) - terrainHeight(n, x-.5, z)
-			dz := terrainHeight(n, x, z+.5) - terrainHeight(n, x, z-.5)
+			dx := line.height(n, x+.5) - line.height(n, x-.5)
+			dz := after.height(n, x) - before.height(n, x)
 			rock := math.Hypot(dx, dz) > .6 || (math.Abs(x) > 34 && h > 2)
-			ao := ambientOcclusion(n, x, z, h)
+			ao := around.ambientOcclusion(n, x, h)
 			factor := .7 + .3*ao
 			base := [3]float64{68, 70, 71}
 			foam := 0.0
@@ -316,12 +333,29 @@ func makeAlbedo(seed int64, n noiseField) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func ambientOcclusion(n noiseField, x, z, origin float64) float64 {
-	directions := [8][2]float64{{1, 0}, {.7071067811865476, .7071067811865476}, {0, 1}, {-.7071067811865476, .7071067811865476}, {-1, 0}, {-.7071067811865476, -.7071067811865476}, {0, -1}, {.7071067811865476, -.7071067811865476}}
+var (
+	occlusionDirections = [8][2]float64{{1, 0}, {.7071067811865476, .7071067811865476}, {0, 1}, {-.7071067811865476, .7071067811865476}, {-1, 0}, {-.7071067811865476, -.7071067811865476}, {0, -1}, {.7071067811865476, -.7071067811865476}}
+	occlusionDistances  = [3]float64{1.5, 3.5, 6}
+)
+
+// occlusionLines holds the terrain line of every occlusion sample around one z.
+type occlusionLines [len(occlusionDirections)][len(occlusionDistances)]terrainLine
+
+func newOcclusionLines(n noiseField, z float64) *occlusionLines {
+	var lines occlusionLines
+	for i, direction := range occlusionDirections {
+		for j, distance := range occlusionDistances {
+			lines[i][j] = newTerrainLine(n, z+direction[1]*distance)
+		}
+	}
+	return &lines
+}
+
+func (lines *occlusionLines) ambientOcclusion(n noiseField, x, origin float64) float64 {
 	maxAngle := 0.0
-	for _, direction := range directions {
-		for _, distance := range [...]float64{1.5, 3.5, 6} {
-			rise := terrainHeight(n, x+direction[0]*distance, z+direction[1]*distance) - origin
+	for i, direction := range occlusionDirections {
+		for j, distance := range occlusionDistances {
+			rise := lines[i][j].height(n, x+direction[0]*distance) - origin
 			angle := math.Atan2(rise, distance)
 			if angle > maxAngle {
 				maxAngle = angle
@@ -880,6 +914,10 @@ func makeBathymetry(n noiseField) ([]byte, error) {
 		footprints[i] = stackWaterline(stack)
 	}
 	boulders := boulderSpecs(seed)
+	tops := make([]float64, len(boulders))
+	for i, boulder := range boulders {
+		tops[i] = terrainHeight(n, boulder.x, boulder.z) + boulder.radius
+	}
 	for y := 0; y < BathymetrySize; y++ {
 		z := BathymetryMinZ + (float64(y)+0.5)/BathymetrySize*(BathymetryMaxZ-BathymetryMinZ)
 		for x := 0; x < BathymetrySize; x++ {
@@ -896,11 +934,10 @@ func makeBathymetry(n noiseField) ([]byte, error) {
 				rise := 1 - smoothstep(-.5, .65, d)
 				height = math.Max(height, lerp(height, stack.height, rise))
 			}
-			for _, boulder := range boulders {
+			for i, boulder := range boulders {
 				d := math.Hypot(wx-boulder.x, z-boulder.z)
 				rise := 1 - smoothstep(boulder.radius*.8, boulder.radius*1.15, d)
-				top := terrainHeight(n, boulder.x, boulder.z) + boulder.radius
-				height = math.Max(height, lerp(height, top, rise))
+				height = math.Max(height, lerp(height, tops[i], rise))
 			}
 			v := BathymetryEncode(height)
 			img.Pix[y*img.Stride+x] = uint8(math.Round(math.Max(0, math.Min(1, v)) * 255))

@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,4 +100,57 @@ func TestCompressionBuildSidecarExclusions(t *testing.T) {
 	if _, err := os.Stat(target + ".gz"); err != nil {
 		t.Fatal("allowed gzip variant is missing")
 	}
+}
+
+func TestCompressionOfManyFiles(t *testing.T) {
+	t.Setenv(runtimeCacheEnv, t.TempDir())
+	root, plain := t.TempDir(), t.TempDir()
+	for i := range 40 {
+		// Every tenth file is large enough for the kept sidecars.
+		body := bytes.Repeat(fmt.Appendf(nil, "file %d\n", i), 200+(i%10/9)*sidecarCacheMinimum/7)
+		for _, dir := range []string{root, plain} {
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%02d.txt", i)), body, 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := writeCompressedSidecarsIfSmaller(filepath.Join(plain, fmt.Sprintf("%02d.txt", i)), body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writeTextSidecars(root, bundlepolicy.Config{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := readTree(t, root), readTree(t, plain); len(got) != 120 || !maps.Equal(got, want) {
+		t.Fatalf("%d files, want the same %d files as one compression after the other", len(got), len(want))
+	}
+
+	// The first failure by name is reported, whichever file is done first.
+	for _, name := range []string{"07.txt.br", "31.txt.br"} {
+		if err := os.Remove(filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(root, name), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writeTextSidecars(root, bundlepolicy.Config{}); err == nil || !strings.Contains(err.Error(), "compress "+filepath.Join(root, "07.txt")) {
+		t.Fatalf("error = %v, want the one of 07.txt", err)
+	}
+}
+
+func readTree(t *testing.T, root string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		body, err := os.ReadFile(filepath.Join(root, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[entry.Name()] = string(body)
+	}
+	return files
 }

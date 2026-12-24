@@ -20,6 +20,8 @@
 #                                a reason in each raise map.
 #   WIRE_GATE_REUSE_DOCS=1       reuse an existing examples/gosx-docs/dist.
 #   WIRE_GATE_OUT=DIR            report directory (default build/wire-gate).
+#   GOSX_TOOL_CACHE=DIR          keep what TinyGo and wasm-opt wrote in DIR for
+#                                a later step (internal/toolcache).
 #
 # To estimate the size cost of a change to the WASM runtime before a hosted run,
 # without this gate: a docs route that loads the full runtime counts the Brotli
@@ -69,6 +71,10 @@ trap cleanup EXIT INT TERM
 
 GOWORK=off "$go_cmd" build -o "$gosx_bin" ./cmd/gosx
 GOWORK=off "$go_cmd" build -o "$wiregate_bin" ./perf/wire/cmd/wiregate
+# Both apps ship the same runtime: compile it for the first, reuse the bytes for
+# the second.
+tools_bin="$(GOWORK=off "$go_cmd" run ./internal/toolcache install "${GOSX_TOOL_CACHE:-$(dirname "$scaffold_dir")/tools}")"
+export PATH="$tools_bin:$PATH"
 
 "$gosx_bin" init "$scaffold_dir" --module example.com/wiregate >/dev/null
 # This gate measures the checked-out compiler and runtime together. A freshly

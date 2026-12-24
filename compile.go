@@ -80,10 +80,10 @@ func (c *gosxGrammarCache) language(embedded []byte) (*gotreesitter.Language, er
 			c.blob = embedded
 			c.lang, c.err = loadGSXLanguageBlob(embedded)
 		} else {
-			c.lang, _, c.err = GenerateLanguageAndBlob(GosxGrammar())
+			c.lang, c.err = generateGSXLanguage()
 		}
 		if c.err == nil && c.lang == nil {
-			c.lang, _, c.err = GenerateLanguageAndBlob(GosxGrammar())
+			c.lang, c.err = generateGSXLanguage()
 		}
 		if c.err == nil && c.lang != nil && c.lang.ExternalScanner == nil {
 			c.lang.ExternalScanner = newGSXScanner(c.lang)
@@ -148,14 +148,28 @@ func loadGSXLanguageBlob(data []byte) (*gotreesitter.Language, error) {
 			loadErr, grammarRegenEnvVar)
 	}
 
-	lang, _, genErr := GenerateLanguageAndBlob(GosxGrammar())
-	if genErr != nil {
-		return nil, genErr
-	}
-	if lang != nil {
-		lang.ExternalScanner = newGSXScanner(lang)
-	}
-	return lang, nil
+	return generateGSXLanguage()
+}
+
+// generateGSXLanguage builds the language from GosxGrammar. The result is
+// always the same and takes seconds to build, so a process builds it once. This
+// is a function and not a sync.OnceValues variable, which would make the linker
+// keep the grammar generator in every app.
+func generateGSXLanguage() (*gotreesitter.Language, error) {
+	generatedGSX.once.Do(func() {
+		lang, _, err := GenerateLanguageAndBlob(GosxGrammar())
+		if err == nil && lang != nil {
+			lang.ExternalScanner = newGSXScanner(lang)
+		}
+		generatedGSX.lang, generatedGSX.err = lang, err
+	})
+	return generatedGSX.lang, generatedGSX.err
+}
+
+var generatedGSX struct {
+	once sync.Once
+	lang *gotreesitter.Language
+	err  error
 }
 
 // ValidateGrammarBlob decodes data as a GSX grammar blob, binds the GSX

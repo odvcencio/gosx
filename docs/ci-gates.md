@@ -44,7 +44,7 @@ plus 32 B, with the measurement and the run recorded in the route's `raise` note
 | `go-nested-modules` | `test-nested-modules` | Every nested Go module (each `go.mod` below the root, found from the tree) passes `go vet` and `go test`. A module with no packages is skipped. |
 | `desktop-macos` (pushes only) | none (runs `go test` natively on macOS runners) | The macOS desktop backend works on arm64 and amd64. |
 | `go-race-tests` (pushes only) | `test-race RACE_SHARD=0\|1\|2\|3` | The whole repository except `cmd/gosx` under the race detector, in four shards by package. |
-| `go-race-cli` (pushes only) | `test-race-cli` (`CLI_SHARD`) | The `gosx` CLI tests under the race detector, in a matrix of 5 shards. `test-race` leaves `cmd/gosx` to this job. |
+| `go-race-cli` (pushes only) | `test-race-cli` (`CLI_SHARD`) | The `gosx` CLI tests under the race detector, in a matrix of 3 shards. `test-race` leaves `cmd/gosx` to this job. |
 | `go-cli-tests`, `-b`, `-c` (pushes only) | `test-cli CLI_SHARD=0\|1\|2`, `build-cli` | The `gosx` CLI, including production builds, split into three shards. The first shard also runs the documentation example tests and the first-app tutorial, and builds the documentation site with `gosx build --dev ./examples/gosx-docs`. |
 | `go-runtime-without-bundles` (pushes only) | `test-without-bundles` (`BUNDLE_PART=cli\|other`) | No browser bundle is committed, and the tests that read runtime output pass in a fresh copy of the tree. |
 | `js-tests`, `js-tests-b`, `js-tests-scene3d`, `js-tests-scene3d-b`, `js-tests-scene3d-c` | `test-js`, `test-js-node NODE_TEST_GROUP=...` (`NODE_TEST_SHARD`), `test-perf-graph` | The browser runtime under Node, the bundle freshness check, and the perf graph. The three `js-tests-scene3d*` jobs each run a 2-way `NODE_TEST_SHARD` matrix. |
@@ -53,7 +53,7 @@ plus 32 B, with the measurement and the run recorded in the route's `raise` note
 | `wasm-size-gates` (pushes only) | `wasm-size-budget`, `wasm-heap-gate` | The wasm size and heap budgets of the production runtimes. |
 | `wire-gates` (pushes only) | `wire-gate` (and `node perf/memory/run.mts --software`) | The wire-size budgets for pages and runtime chunks, and the page memory limits over repeated mounts. |
 | `scene3d-v1-browser-renderer-proof`, `scene3d-v1-adapter-proof` (pushes only) | none (inline steps) | The Scene3D v1 contract in [scene3d-v1-support.md](scene3d-v1-support.md) holds in a real browser renderer and in the adapters. |
-| `browser-tests`, `browser-tests-b` (pushes only) | `test-e2e` (`E2E_SHARD`), `test-perf-browser`, `perf-budget-ci` | End-to-end tests in Chrome against the docs app, browser perf tests and the perf budgets. The end-to-end tests run in 8 shards: `browser-tests` has shard 0 with the perf steps, and `browser-tests-b` is a matrix of the other 7. |
+| `browser-tests`, `browser-tests-b` (pushes only) | `test-e2e` (`E2E_SHARD`), `test-perf-browser`, `perf-budget-ci` | End-to-end tests in Chrome against the docs app, browser perf tests and the perf budgets. The end-to-end tests run in 10 shards: `browser-tests` has shard 0 with the perf steps, and `browser-tests-b` is a matrix of the other 9. |
 | `water-webgpu-certification` | none (runs `go test -tags e2e -run TestWater ./e2e`) | Water renders on a hardware WebGPU runner. Runs only on `main` or `master`, and only when the repository sets `WATER_WEBGPU_RUNNER`. |
 | `test` | none | The aggregate that branch protection requires. It passes when every job above has passed, or was skipped because it does not apply to the change. |
 

@@ -11,7 +11,6 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -36,9 +35,7 @@ func TestPrefixedProductionBuild(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fixture, "go.mod"), []byte(module), 0644); err != nil {
 		t.Fatal(err)
 	}
-	build := exec.Command("go", "run", "./cmd/gosx", "build", "--prod", fixture)
-	build.Dir = root
-	build.Env = append(os.Environ(), "GOWORK=off")
+	build := productionBuild(t, root, fixture)
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("production build: %v\n%s", err, output)
 	}

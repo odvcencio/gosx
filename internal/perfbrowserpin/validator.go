@@ -229,7 +229,7 @@ var jsShardJobs = []struct {
 // browserLayout in internal/citest; a test there compares the matrix with it.
 const (
 	browserShardJob = "browser-tests-b"
-	browserShards   = 8
+	browserShards   = 10
 	matrixShard     = "${{ matrix.shard }}"
 )
 

@@ -14,6 +14,7 @@ import (
 
 	runtimewasm "m31labs.dev/gosx/client/runtime/wasm"
 	"m31labs.dev/gosx/perf/ouroboros"
+	"m31labs.dev/gosx/runtimetest"
 )
 
 // fakeRuntimeArtifactFetcher is the "fake artifact store" resolution,
@@ -767,7 +768,7 @@ func TestRunBuildProdSucceedsWithoutTinyGoUsingPrebuiltRuntime(t *testing.T) {
 	originalFetcherFactory := newDefaultRuntimeArtifactFetcher
 	newDefaultRuntimeArtifactFetcher = func(string, string) runtimeArtifactFetcher { return fetcher }
 	t.Cleanup(func() { newDefaultRuntimeArtifactFetcher = originalFetcherFactory })
-	t.Setenv(runtimeCacheEnv, t.TempDir())
+	usePrivateRuntimeCache(t)
 
 	stripTinyGoFromPATH(t)
 
@@ -820,5 +821,26 @@ func useFakePrebuiltRuntime(t *testing.T) {
 	newDefaultRuntimeArtifactFetcher = func(string, string) runtimeArtifactFetcher { return fetcher }
 	t.Cleanup(func() { newDefaultRuntimeArtifactFetcher = previous })
 	t.Setenv(runtimeModeEnv, "prebuilt")
-	t.Setenv(runtimeCacheEnv, t.TempDir())
+	usePrivateRuntimeCache(t)
+}
+
+// sharedJavaScriptCache is the JavaScript part of the runtime cache as the
+// package starts, before a test points it elsewhere. runtimetest compiles into it.
+var sharedJavaScriptCache = func() string {
+	cache, _ := runtimeCacheRoot()
+	dir, _ := filepath.Abs(filepath.Join(cache, "javascript"))
+	return dir
+}()
+
+// usePrivateRuntimeCache gives a build an empty runtime cache for its fixture
+// release, except for the compiled runtime JavaScript, which it links to the
+// shared cache. TestRuntimeCacheMatchesEveryCommittedOutput does the cold
+// compile, which takes 20 seconds, or five minutes under the race detector.
+func usePrivateRuntimeCache(t *testing.T) {
+	t.Helper()
+	runtimetest.Root(t)
+	cache := t.TempDir()
+	// Without symlinks the build compiles a copy of its own.
+	_ = os.Symlink(sharedJavaScriptCache, filepath.Join(cache, "javascript"))
+	t.Setenv(runtimeCacheEnv, cache)
 }

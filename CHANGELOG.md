@@ -124,6 +124,10 @@
   - `DAGOptions.GroupSize` defaults to 16 instead of 4, and `MaxLevels` to 24.
 - **Faster page measurements (`gosx perf budget`, `internal/pagecaps`):**
   - Measuring the HTML of a page takes less than half the time, with the same numbers.
+- **Faster `gosx dev` and `gosx build` (`cmd/gosx`):**
+  - Finding the islands of an app asks the Go tool once instead of once for each package.
+  - Compressed copies of large assets are kept in the runtime cache and used again while the asset is the same. Text files are compressed in parallel.
+  - The second `gosx dev` start of the documentation site takes 14 seconds instead of 77.
 
 ## v0.70.0
 

@@ -1090,7 +1090,7 @@ Controls:
 | `GOSX_RUNTIME_MODE=tinygo` | Require TinyGo; never fall back to a prebuilt runtime. |
 | `GOSX_RUNTIME_MODE=prebuilt` | Skip the TinyGo probe; always resolve a prebuilt runtime. |
 | `GOSX_RUNTIME_MODE=auto` (default) | Prefer TinyGo, then a verified prebuilt runtime, then standard Go. |
-| `GOSX_RUNTIME_CACHE=<dir>` | Override the verified-runtime and compiler-workspace cache directory. |
+| `GOSX_RUNTIME_CACHE=<dir>` | Override the cache directory for verified runtimes, compiler workspaces and compressed copies of large assets. |
 | `GOSX_RUNTIME_RELEASE_REPO=<owner>/<repo>` | Resolve prebuilt runtimes from a fork's own releases. |
 | `gosx build --offline` | Disable the prebuilt *network fetch* and the vendored-file fetch (hls.js, and boytacean for apps that import `gameboy`); an already cached, verified copy still resolves, and a miss fails with the URL it needs. |
 
@@ -1116,6 +1116,10 @@ cache across rebuilds. Every build stages current source and dependency files;
 edited, added and deleted files take effect immediately. Workspaces are scoped
 to the GoSX source location and runtime tags and protected by process locks.
 Concurrent builds or unavailable cache storage use isolated temporary modules.
+
+`gosx build` and `gosx dev` also keep the gzip and Brotli copies of large
+assets, under `$GOSX_RUNTIME_CACHE/sidecars`. A kept copy is used only when it
+decodes to exactly the bytes of the asset being written.
 
 ## Performance Budgets
 

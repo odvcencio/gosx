@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -36,9 +35,7 @@ func TestProductionBuildHydratesStrictIsland(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	build := exec.Command("go", "run", "./cmd/gosx", "build", "--prod", fixture)
-	build.Dir = root
-	build.Env = append(os.Environ(), "GOWORK=off")
+	build := productionBuild(t, root, fixture)
 	output, err := build.CombinedOutput()
 	if err != nil {
 		t.Fatalf("gosx build --prod: %v\n%s", err, output)

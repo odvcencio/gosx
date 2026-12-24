@@ -22,6 +22,7 @@ func TestControllerInputAssetsAcrossBuildModes(t *testing.T) {
 	if raceDetectorEnabled {
 		t.Skip("compiler subprocesses are covered by the CLI partition")
 	}
+	reuseCompiledRuntime(t)
 	want, err := os.ReadFile(runtimetest.File(t, "bootstrap-controller-input.js"))
 	if err != nil {
 		t.Fatal(err)
