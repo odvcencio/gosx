@@ -2127,7 +2127,8 @@
       var mesh = meshes[i];
       if (!mesh || mesh.viewCulled) continue;
       if (instancedMeshCount(mesh) <= 0) continue;
-      if (!instancedMeshTransformData(drawState, device, mesh, instancedMeshCount(mesh))) continue;
+      // The GPU-driven host reads packed records directly; other paths expand them on first read.
+      if (!(mesh._quantizedTRS && !mesh.parentNode && mesh.cullBackend !== "cpu") && !instancedMeshTransformData(drawState, device, mesh, instancedMeshCount(mesh))) continue;
       if (mesh.cullBackend === "cpu" && !(mesh = wgpuCpuCulledMesh(mesh, instancedMeshTransformData(drawState, device, mesh, instancedMeshCount(mesh)), instancedMeshColorData(drawState, device, mesh, instancedMeshCount(mesh)), drawState.uniformState.scratchSelenaViewProjection, webGPUInstancedCullRadius(mesh)))) continue;
       var mat = instancedMeshMaterial(mesh, materials);
       var pass = scenePBRObjectRenderPass(mesh, mat);
@@ -2178,13 +2179,14 @@
     pass = wgpuCachePassBindings(pass);
     for (var i = 0; i < meshList.length; i++) {
       var mesh = meshList[i], instanceCount = instancedMeshCount(mesh);
-      var transformData = instancedMeshTransformData(drawState, device, mesh, instanceCount);
+      var packed = mesh._quantizedTRS && !mesh.parentNode && gpuDriven.owns(mesh);
+      var transformData: any = packed || instancedMeshTransformData(drawState, device, mesh, instanceCount), matrices = () => packed ? instancedMeshTransformData(drawState, device, mesh, instanceCount) : transformData;
       if (!transformData) continue;
       var geom = getInstancedGeometry(drawState, device, mesh);
       if (!geom || geom.vertexCount <= 0) continue;
       var mat = instancedMeshMaterial(mesh, materials), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, mat, true), surface = wgpuInstancedSurface(variant);
       var meshDepthWrite = sceneTransmissionDepthWrite(mesh, mat, depthWrite), meshDepthState = sceneOverlayDepthState(mesh, meshDepthWrite);
-      if (wgpuDrawInstancedAuthored(drawState, device, pass, mesh, geom, mat, { blend: blendMode, depth: meshDepthState, doubleSided: wgpuObjectIsDoubleSided(mesh, mat), count: instanceCount, transforms: transformData })) {
+      if (wgpuDrawInstancedAuthored(drawState, device, pass, mesh, geom, mat, { blend: blendMode, depth: meshDepthState, doubleSided: wgpuObjectIsDoubleSided(mesh, mat), count: instanceCount, get transforms() { return matrices(); } })) {
         boundFrame = boundMaterial = null; bindings.pipeline = null; bindings.instanceSlot = -1; continue;
       }
       var lean = !(meshDepthWrite && gpuDriven.owns(mesh)) && wgpuPBRUsesLean(drawState.pipeState, variant);
@@ -2197,6 +2199,7 @@
       wgpuBindInstancedSurfaceGroup(pass, device, drawState.pipeState.selenaSurfaces, mat, surface, drawState.selenaState.frame);
       if (gpuDriven.drawMesh(pass, mesh, meshDepthWrite, bindings)) continue;
       bindings.pipeline = null; bindings.instanceSlot = -1;
+      if (!(transformData = matrices())) continue;
       var meshId = (typeof mesh.id === "string" && mesh.id) ? mesh.id : ("mesh-" + i);
       var cullRecord = instancedMeshUsesCull(mesh) ? drawState.instancedCullSystems.get(meshId) : null;
       var cullSys = cullRecord && cullRecord.system;
@@ -2228,6 +2231,13 @@
       var mesh = meshes[i];
       if (!mesh || (mesh.shadowCulled !== undefined ? mesh.shadowCulled : mesh.viewCulled)) continue;
       var count = instancedMeshCount(mesh);
+      if (mesh._quantizedTRS && !mesh.parentNode && mesh._quantizedTRS.bounds) {
+        // Cell AABB padded by the local bounds at the largest scale: no CPU expansion.
+        var qb = mesh._quantizedTRS, lb = instancedLocalBounds(mesh), reach = Math.max(Math.abs(lb.minX), Math.abs(lb.maxX), Math.abs(lb.minY), Math.abs(lb.maxY), Math.abs(lb.minZ), Math.abs(lb.maxZ)) * 1.7320508075688772 * qb.maxScale;
+        bounds = expandBoundsPoint(bounds, qb.bounds.minX - reach, qb.bounds.minY - reach, qb.bounds.minZ - reach);
+        bounds = expandBoundsPoint(bounds, qb.bounds.maxX + reach, qb.bounds.maxY + reach, qb.bounds.maxZ + reach);
+        continue;
+      }
       var transforms = instancedMeshTransformData(drawState, device, mesh, count);
       if (!transforms) continue;
       bounds = expandInstancedBounds(bounds, mesh, transforms, count);

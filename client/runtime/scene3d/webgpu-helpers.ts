@@ -890,6 +890,8 @@
   function webGPUBuiltinCullEligible(mesh: any) {
     if (!mesh || mesh._gosxObjectBatch) return false; // View-culled already; its count changes with the view.
     if (typeof window !== "undefined" && window.__gosx_scene3d_webgpu_builtin_cull === false) return false;
+    // A quantized stream carries a color per instance in its packed words.
+    if (mesh._quantizedTRS) return false;
     var colors = mesh.colors;
     if (colors && typeof colors.length === "number" && colors.length > 0) return false;
     return instancedMeshCount(mesh) >= SCENE_WEBGPU_BUILTIN_CULL_MIN_INSTANCES;

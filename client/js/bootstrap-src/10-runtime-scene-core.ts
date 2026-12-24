@@ -7090,7 +7090,7 @@
     return Object.assign(part, {
       _cachedTransforms: part.transforms, _cachedInstanceColors: null,
       transformRevision: held.revision, colorRevision: held.revision, _instanceStreamRevision: held.revision,
-      _instanceStreamBuffer: null, _instanceStreamColorStorage: null, _gosxTransformChange: null, _gosxColorChange: null,
+      _quantizedTRS: null, _instanceStreamBuffer: null, _instanceStreamColorStorage: null, _gosxTransformChange: null, _gosxColorChange: null,
       _instanceDirtyRange: null, instanceDirtyRange: null, _dirtyStart: undefined, _dirtyEnd: undefined,
     });
   }
@@ -7098,6 +7098,8 @@
   // sceneInstancedMirrorParts returns the entries that draw a batch with
   // mirrored instances, or null for a batch without any.
   function sceneInstancedMirrorParts(owner, entry) {
+    // A quantized stream knows its signs: reading its matrices would expand it.
+    if (entry._quantizedTRS && !entry._quantizedTRS.mirrored && !entry.parentNode) return null;
     const transforms = entry._cachedTransforms || entry.transforms;
     const count = sceneInstancedCount(entry, transforms);
     if (!count) return null;
@@ -7146,6 +7148,10 @@
         renderPass: material.renderPass || mesh.renderPass,
         _renderPassDerived: (mesh && mesh._renderPassDerived) === true,
       };
+      // A quantized instance stream (InstanceStreamQuantizedTRS) keeps its packed
+      // words on the entry; transforms and colors expand lazily, and only a
+      // reader that is not the GPU-driven host pays for it.
+      if (mesh._quantizedTRS) window.__gosx_scene3d_quantized_attach(entry);
       if (typeof mesh.parentNode === "string" && mesh.parentNode !== "") {
         const retained = hierarchy && hierarchy.get(mesh.parentNode);
         const node = retained ? null : sceneCrowdBatchParentObject(objects, mesh.parentNode, mesh.id);

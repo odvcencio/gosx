@@ -69,7 +69,7 @@ const budgets = [
   { file: "bootstrap-feature-scene3d-compute.js", raw: 33305, gzip: 10551, brotli: 9745 },
   // Loaded only by scenes that turn GPU-driven drawing on: the host, then the
   // controller for environment.gpuDriven.
-  { file: "bootstrap-feature-scene3d-gpu-driven-host.js", raw: 34765, gzip: 11896, brotli: 11101 },
+  { file: "bootstrap-feature-scene3d-gpu-driven-host.js", raw: 38765, gzip: 12896, brotli: 12101 },
   { file: "bootstrap-feature-scene3d-gpu-driven.js", raw: 28017, gzip: 9438, brotli: 8770 },
   // Loaded only by scenes with an authored shader on an instanced mesh.
   { file: "bootstrap-feature-scene3d-instanced-shaders.js", raw: 5700, gzip: 2450, brotli: 2300 },

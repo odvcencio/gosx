@@ -92,6 +92,8 @@
   - An `InstancedMesh` now draws a Selena material or a custom mesh shader, once per instance, on WebGPU and WebGL2. The shader reads each `Attributes` stream by its name, and `Colors` as `instanceColor`.
   - A batch can hold lines: a `LinesGeometry` draws one set of lines per instance.
   - `CullBackend` takes `"webgpu"`, `"cpu"` or `"none"`. Validation reports any other name, and streams with more than 4 numbers per instance.
+- **Smaller instance streams (`scene`, `client/runtime/scene3d`):**
+  - `InstanceStreamFrame.SetQuantizedTRS` packs an instance into 20 bytes instead of 64 or 80: position, rotation, scale and colour, each rounded within a stated limit. On WebGPU with `GPUDriven`, the packed records also stay on the GPU. Other renderers unpack them on the CPU. See `docs/browser-services.md`.
 - **Dashed lines (`scene`):**
   - WebGPU and WebGL2 now draw `LineDashedMaterial` with its gaps. WebGL2 drew solid lines, and a scene with dashes could not use WebGPU.
 - **Material animations on scene tags (`route`, `scene`):**
