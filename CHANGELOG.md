@@ -127,6 +127,9 @@
   - If a page follows a character with an invisible picking box, the character
     itself can now be the nearer hit; set `pickable: false` on the character to
     keep the box's ID.
+- **Shadow cadence on WebGPU (`client/runtime/scene3d`, `scene`):**
+  - On WebGPU, `QualityRung.ExpensivePassCadence` now skips shadow maps, as documented. A rung with a cadence of 3 redraws them every third frame. Before, WebGPU redrew them in every frame.
+  - Automatic quality uses a cadence of 2 on its `balanced` tier and 3 on `survival`, so a shadow of a moving object can follow one or two frames late when a scene runs slowly. WebGL2 already did this.
 
 ### Changed
 

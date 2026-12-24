@@ -2883,9 +2883,12 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var staticBounds = wgpuStaticShadowBounds(frame, light);
     // The authored memory cap covers every layer of the light, the static layer too.
     size = resolveShadowSize(size, frame.maxPixels, cascades + (staticBounds ? 1 : 0));
-    var shadowSlot = drawState.shadowSlots[slot] = wgpuFitShadowSlot(wgpuEnsureShadowSlot(s.device, drawState.shadowSlots[slot], size, cascades, destroyRendererGPUResource, Boolean(staticBounds)), light, rawLightMatrix,
-      { view: uniformState.scratchViewMatrix, camera: frame.camera, aspect: frame.aspect, bounds: bounds });
-    var staticDrawn = 0;
+    var shadowSlot = drawState.shadowSlots[slot] = wgpuEnsureShadowSlot(s.device, drawState.shadowSlots[slot], size, cascades, destroyRendererGPUResource, Boolean(staticBounds));
+    frame.indices[slot] = lightIndex;
+    // A quality rung may keep the map, with the matrices it was drawn with.
+    if (wgpuHoldShadowSlot(s, shadowSlot, slot, light.id + ":" + lightIndex + JSON.stringify(frame.bundle.worldOrigin), frame)) return;
+    wgpuFitShadowSlot(shadowSlot, light, rawLightMatrix, { view: uniformState.scratchViewMatrix, camera: frame.camera, aspect: frame.aspect, bounds: bounds });
+    var staticDrawn = 0, casterDraws = 0;
     if (shadowSlot.hasStatic && wgpuFitStaticShadow(shadowSlot, light, rawLightMatrix, staticBounds)) {
       // Drawn again only when the light direction, the size or a static caster changes.
       var staticKey = (sceneShadowStaticKey(frame.bundle, light, size) ^ sceneShadowMaskKey(frame.bundle, uniformState.materialFrame?.textureRevision)) >>> 0;
@@ -2896,18 +2899,15 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
         shadowSlot.staticReady = draws! > 0;
         if (shadowSlot.staticReady) {
           staticDrawn = 1;
-          (frame.staticKeys ??= new Map()).set(shadowSlot, staticKey);
+          frame.submitted.push(() => { shadowSlot.staticKey = staticKey; });
         }
       }
     }
-    var lightMatrix = sceneWebGPUShadowDepthMatrix(rawLightMatrix);
-    frame.matrices[slot] = lightMatrix;
-    frame.indices[slot] = lightIndex;
+    var lightMatrix = frame.matrices[slot] = shadowSlot.sceneMatrix = sceneWebGPUShadowDepthMatrix(rawLightMatrix);
     // Both cullers write distinct view slots. Keep their work together on
     // the unstamped encoder submitted ahead of the shadow render passes.
     frame.gpuDriven.lightView(frame.crowdEncoder, lightMatrix, slot);
     frame.crowd.lightView(frame.crowdEncoder, lightMatrix, slot);
-    var casterDraws = 0;
     for (var c = 0; c < cascades; c++) {
       casterDraws += renderShadowPass(drawState, s.device, encoder, shadowSlot.cascades[c].lightMatrix, frame.bundle, { view: shadowSlot.layerViews[c], lightSlot: slot, arenaSlot: c * 2 + slot, arenaSlots: 10, skipStatic: shadowSlot.staticReady, bundleOwner: s }, frame.buffers)!;
     }
@@ -3561,7 +3561,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var webGPUCullTotals = webGPUSummarizeCullSystems(drawState, s.device);
 
     var lightArray = wgpuShadowLights(bundle), sceneBounds = null, shadowMaxPixels = (typeof bundle.shadowMaxPixels === "number") ? bundle.shadowMaxPixels : 0;
-    var shadowFrame = { staticKeys: null as Map<any, number> | null, bundle: bundle, camera: cam, maxPixels: shadowMaxPixels, gpuDriven: gpuDriven, crowd: crowd, crowdEncoder: crowdEncoder, aspect: scaledW / scaledH, height: scaledH, buffers: pbrSceneBuffers, matrices: shadowLightMatrices, indices: shadowLightIndices };
+    var shadowFrame = { submitted: [] as Array<() => void>, bundle: bundle, camera: cam, maxPixels: shadowMaxPixels, gpuDriven: gpuDriven, crowd: crowd, crowdEncoder: crowdEncoder, aspect: scaledW / scaledH, height: scaledH, buffers: pbrSceneBuffers, matrices: shadowLightMatrices, indices: shadowLightIndices };
     wgpuLazyCameraAfterJitter(lazyCamera);
     procedural?.prepare(encoder, { device: s.device, time: selenaState.frame.time, viewProjection: uniformState.scratchSelenaViewProjection, width: scaledW, height: scaledH });
     if (bundle.deformables?.length || s.deformableHost) (s.deformableHost || (window as any).__gosx_scene3d_deformable_api?.createDeformableHost?.({ s, createValidatedPipeline: wgpuCreateValidatedPipeline, requirePipeline: wgpuRequirePipeline, shadowInfo: () => ({ bgl: pipeState?.shadowBindGroupLayout }) }))?.syncAndStep(encoder, bundle, frameMeta); sceneBounds = wgpuRenderShadowAtlasTiles(s, drawState, encoder, bundle, cam, sceneBounds, { viewMatrix: uniformState.scratchViewMatrix, aspect: scaledW / scaledH, height: scaledH, pbrSceneBuffers });
@@ -3580,7 +3580,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       if (!rawLightMatrix) continue;
 
       renderLightShadowCascades(s, encoder, light, li, activeShadowCount, rawLightMatrix, sceneBounds, shadowFrame);
-      wgpuRecordShadowCasterPass(telemetryState, activeShadowCount);
+      wgpuRecordShadowCasterPass(telemetryState, drawState.shadowSlots[activeShadowCount].held);
       activeShadowCount++;
     }
     if (crowdEncoder !== encoder) { s.device.queue.submit([crowdEncoder.finish()]); crowdEncoder = encoder; }
@@ -3907,7 +3907,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     crowd.finishEncoding(encoder);
     if (crowdEncoder !== encoder) { s.device.queue.submit([crowdEncoder.finish()]); crowdEncoder = encoder; }
     s.device.queue.submit([encoder.finish()]);
-    shadowFrame.staticKeys?.forEach((key, slot) => { slot.staticKey = key; });
+    shadowFrame.submitted.forEach((done) => done());
     wgpuTrackInFlight(telemetryState, s.device);
     if (gpuRes.lobes) wgpuReleaseLobeStacks(gpuRes, bundle.materials || []);
     wgpuReleaseRetiredTextures(gpuRes.textureCache._gosxGeneration); if (gpuRes.neuralTables) wgpuReleaseBRDFTables(gpuRes, false, bundle.materials);
@@ -4003,7 +4003,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   function wgpuRecordPass(t: any, name: string) { if (t && Array.isArray(t.executedPasses)) t.executedPasses.push(name); }
   function wgpuRecordClusteredPass(t: any) { if (t && t.clusteredLightCount > 0) wgpuRecordPass(t, "clustered-lights"); }
   function wgpuRecordComputeParticlePass(t: any, s: any) { if (s && s.computeParticleDrawCalls > 0) wgpuRecordPass(t, "compute-particles"); }
-  function wgpuRecordShadowCasterPass(t: any, slot: number) { if (t) { t.shadowCasterCount += 1; if (slot === 0) wgpuRecordPass(t, "shadow"); } }
+  function wgpuRecordShadowCasterPass(t: any, held: boolean) { if (t) { t.shadowCasterCount += 1; if (!held && !t.executedPasses?.includes("shadow")) wgpuRecordPass(t, "shadow"); } }
   function wgpuBuildOceanOpts(s: any, b: any, cam: any, meta: any, aspect: number, linear: boolean, samples: number, fbg: any): any { if (!b.environment?.ocean) { queueWebGPUAttribute(s.telemetryState, "data-gosx-scene3d-ocean", "none"); return null; } var u = s.uniformState; return { publishAttribute: (n: any, v: any) => queueWebGPUAttribute(s.telemetryState, n, v), device: s.device, environment: b.environment, camera: cam, meta, view: u.scratchViewMatrix, aspect, viewProj: u.scratchSelenaViewProjection, timeSeconds: s.selenaState.frame.time, quality: meta?.oceanTier, linear, format: s.pipeState.targetFormat, samples, textureCache: s.gpuRes.textureCache, frameBindGroup: fbg, mount: s.canvas.parentNode, drawn: false, reflection: {} }; }
   function wgpuDrawActiveEnv(s: any, pass: any, b: any, cam: any, h: number, samples: number, fbg: any, stage?: any): void { var t = Boolean(b.environment?.terrain && window.__gosx_scene3d_terrain_api), c = window.__gosx_scene3d_crowd_api; if (!t && !c) return; var u = s.uniformState, g = s.gpuRes, p = s.pipeState, ctx = { device: s.device, environment: b.environment, camera: cam, viewProj: u.scratchSelenaViewProjection, height: h, frameGroup: fbg, frameLayout: g.frameBindGroupLayout, materialLayout: g.materialBindGroupLayout, fragment: WGSL_PBR_FRAGMENT, frameStructs: WGSL_FRAME_STRUCTS, material: (m: any, r: any) => { var d = materialUniformData(u, m, r); wgpuPackPBRMaterialExtra(u, m); return d; }, format: stage ? "rgba16float" : p.targetFormat, samples, specular: !stage && p.selectiveBloom, stage, create: wgpuCreateValidatedPipeline, validation: wgpuPipelineValidation }; if (t) wgpuDrawTerrain(s, pass, { ...ctx, attr: (n: any, v: any) => queueWebGPUAttribute(s.telemetryState, n, v) }); if (c) c.webgpu(pass, { ...ctx, owner: s, proj: u.scratchProjMatrix, time: b.timeSeconds, mount: s.canvas.parentNode }); }
   function wgpuOceanStep(r: any, pass: any, o: any, prep?: () => void): void { if (!o) return; if (prep) { if (!o.drawn) { prep(); wgpuOceanFrame(r, pass, o); } } else o.drawn = wgpuOceanFrame(r, pass, o); }

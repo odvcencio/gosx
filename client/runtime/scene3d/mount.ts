@@ -1553,7 +1553,7 @@
       if (disposed || frameDriver.active()) return;
       if (sceneWebGLFallbackOwner === false || sceneWebGLFallbackOwner === renderer) { cancelFrame(); return; }
       const animation = sceneAnimationState();
-      if (!animation.wants || !sceneCanRender()) { if (sceneFrameRegistration) sceneFrameRegistration.setActive(false); if (frameHandle === -1) frameHandle = 0; applySceneRenderLoopState(animation.reason); return; }
+      if (!animation.wants || !sceneCanRender()) { if (sceneFrameRegistration) sceneFrameRegistration.setActive(false); if (frameHandle === -1) frameHandle = 0; applySceneRenderLoopState(animation.reason); if (renderHandle == null && !animation.wants && sceneCanRender() && sceneFrameBehind(sceneState, adaptiveQuality, latestBundle)) scheduleRender("temporal-settle"); return; }
       if (frameHandle !== 0) return;
       if (sceneFrameRegistration) { frameHandle = -1; sceneFrameRegistration.setActive(true); applySceneRenderLoopState(animation.reason); return; }
       frameHandle = engineFrame(runSceneFrame);
@@ -3258,7 +3258,7 @@
             applySceneMotionBindings(runtimeBundle, sceneState, sceneControlHandle),
             sceneFrameCamera(runtimeBundle.camera || sceneState.camera),
           );
-          effectiveBundle.splats = sceneStateSplats(sceneState, timeSeconds); effectiveBundle.deformables = Array.isArray(sceneState.deformables) ? sceneState.deformables : []; effectiveBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); effectiveBundle.waterShaderSourcesByID = mountedWaterShaderSources; effectiveBundle.gpuDriven = sceneState.gpuDriven; effectiveBundle.simAlpha = frameOwner.alpha;
+          effectiveBundle.splats = sceneStateSplats(sceneState, timeSeconds); effectiveBundle.deformables = Array.isArray(sceneState.deformables) ? sceneState.deformables : []; effectiveBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); effectiveBundle.waterShaderSourcesByID = mountedWaterShaderSources; effectiveBundle.gpuDriven = sceneState.gpuDriven; effectiveBundle.simAlpha = frameOwner.alpha; sceneState._settling = reason === "temporal-settle"; effectiveBundle.expensivePassCadence = sceneFrameCadence(sceneState, adaptiveQuality);
           sceneHydrateBundleWaterShaderSources(effectiveBundle, effectiveBundle.waterShaderSourcesByID);
           effectiveBundle.driverCamera = Boolean(frameDriver.camera());
           latestBundle = effectiveBundle;
@@ -3281,7 +3281,7 @@
       applySceneFrameLOD(props, sceneState, sceneControlHandle, timeSeconds);
       const pose = sceneMotionPose(sceneState, timeSeconds);
       if (perfEnabled) performance.mark("scene3d-bundle-start");
-      const activeCamera = frameDriver.camera() || sceneViewportCamera(sceneCurrentControlCamera(sceneControlHandle.controller, sceneState.camera, sceneState._scrollCamera), sceneState.camera, viewport), bundleSerial = frameOwner.serial; const audioMixer = window.__gosx && window.__gosx.audioMixer; if (audioMixer && audioMixer.updateCamera) audioMixer.updateCamera(activeCamera); const expensivePassCadence = sceneAdaptiveExpensivePassCadence(adaptiveQuality);
+      const activeCamera = frameDriver.camera() || sceneViewportCamera(sceneCurrentControlCamera(sceneControlHandle.controller, sceneState.camera, sceneState._scrollCamera), sceneState.camera, viewport), bundleSerial = frameOwner.serial; const audioMixer = window.__gosx && window.__gosx.audioMixer; if (audioMixer && audioMixer.updateCamera) audioMixer.updateCamera(activeCamera); const expensivePassCadence = sceneFrameCadence(sceneState, adaptiveQuality);
       if (sceneFrameOwnerCanReuse(frameOwner, latestBundle, renderer, viewport, activeCamera, () => sceneState._scrollCamera || sceneState._gosxMotionController?.active || sceneControlHandle?.advance || sceneOwnAnimationState().wants)) {
         publishSceneFrameCamera(latestBundle.sourceCamera || latestBundle.camera, reason);
         if (perfEnabled) finishScenePerfMeasure("scene3d-bundle");

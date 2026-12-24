@@ -605,6 +605,21 @@ test("the copies are added to every cascade of every light's shadow map", () => 
   views.forEach((v, i) => assert.ok(Math.abs(v[62]! * -256 * [0.2, 0.1, 0.05][i]! - 1) < 1e-5));
 });
 
+test("a held shadow map gets no copies on top of the ones it has", () => {
+  const { gpuScene, render, calls, device } = loadVisBuffer(FILES);
+  const uploadInput = gpuScene.placeInstances(gpuScene.decodeDAG(hierarchyAsset([2, 3])), [0, 0, 0, 0, 0, 0, 1]);
+  const uniform = () => device.createBuffer({ label: "renderer", size: 4096, usage: 64 });
+  const lighting = { frameUniforms: uniform(), envUniforms: uniform(), fogUniforms: uniform(), shadowUniforms: uniform(), shadowViews: [{}, {}],
+    sampler: {}, shadowWGSL: "fn wgpuShadow() {}", shadowMaps: [{ ...shadowSlot("sun", [0.2, 0.1]), held: true }, shadowSlot("spot", [0.05])] };
+  const targets = () => {
+    assert.equal(render({}, { castShadow: true }, { uploadInput, lighting }).rendered, true);
+    return calls.depthTargets.map((t) => t.view).filter((view) => typeof view === "string");
+  };
+  assert.deepEqual(targets(), ["spot0"]);
+  lighting.shadowMaps = [{ ...shadowSlot("sun", [0.2, 0.1]), held: true }];
+  assert.deepEqual(targets(), []);
+});
+
 test("a map's rays start at its light", () => {
   const { gpuScene } = loadVisBuffer(FILES);
   // A sun straight above: depth grows as y falls.

@@ -8149,7 +8149,7 @@
           shadowSlots[candIdx] = sceneWebGLShadowSlot(gl, shadowSlots[candIdx], candidateSize, effectiveCascades, staticLayers);
 
           shadowLightIndices[candIdx] = candidate.lightIndex;
-          if (sceneWebGLShadowHeld(shadowSlots[candIdx], bundle.expensivePassCadence, canvas)) continue;
+          if (sceneWebGLShadowHeld(shadowSlots[candIdx], bundle.expensivePassCadence, candidate.light.id + ":" + candidate.lightIndex + JSON.stringify(bundle.worldOrigin))) continue;
 
           // Fit per-cascade matrices for the EFFECTIVE count: the full
           // camera range (near..far) is re-split into N ranges, and a single
@@ -9942,13 +9942,13 @@
   function sceneWebGLShadowSlot(gl: any, slot: any, size: number, cascades: number, staticLayers: number) {
     return slot || createSceneShadowSlot(gl, size, cascades, staticLayers === 1);
   }
-  // A quality rung may redraw shadow maps every Nth frame only. A kept map keeps the matrices it was drawn with.
-  // A still scene draws no further frame by itself, so ask for one until the map is due, or it stays behind its casters.
-  function sceneWebGLShadowHeld(slot: any, cadence: number, canvas: any) {
-    slot.frame = (slot.frame | 0) + 1;
-    const held = slot.frame > 1 && (slot.frame - 1) % Math.max(1, Math.min(8, Math.floor(cadence || 1))) !== 0;
-    if (held && canvas.parentNode?.getAttribute("data-gosx-scene3d-render-loop-wants-animation") === "false") canvas.dispatchEvent(new Event("gosx:scene3d:program-ready", { bubbles: true }));
-    return held;
+  // A quality rung may redraw shadow maps every Nth frame only. A kept map keeps the matrices it was drawn with,
+  // so it serves only its own light and floating origin (owner). The mount draws the last frame of a still scene in full.
+  function sceneWebGLShadowHeld(slot: any, cadence: number, owner: string) {
+    if (slot.owner === owner && ++slot.frames < Math.min(8, Math.floor(cadence || 1))) return true;
+    slot.owner = owner;
+    slot.frames = 0;
+    return false;
   }
   function scenePBRCanvasAntialias(props: any, capability: any, ignorePost = false) {
     const caps = capability || {};

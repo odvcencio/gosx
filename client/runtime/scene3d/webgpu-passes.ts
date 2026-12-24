@@ -1728,10 +1728,10 @@
     return 1;
   }
 
+  // renderShadowPass draws the casters into one map, or into one tile of the
+  // atlas, and returns the draws. Whether the map is due in this frame is the
+  // caller's decision (wgpuHoldShadowSlot).
   function renderShadowPass(drawState: any, device: any, encoder: any, lightMatrix: any, bundle: any, shadowResource: any, pbrBuffers: any) {
-    // GOSX-01 cadence gate: skipped frames return before encoding; the first-ever shadow draw always runs (typeof guards keep this pass safe when extracted standalone).
-    var cadence = typeof wgpuActiveExpensivePassCadence === "function" ? wgpuActiveExpensivePassCadence(drawState, bundle) : 1, frameSeq = drawState && drawState.timingState ? drawState.timingState.gpuTimingFrameSeq : 0;
-    if (!(typeof wgpuExpensivePassDue === "function" ? wgpuExpensivePassDue(frameSeq, cadence, !(drawState && drawState._expensiveShadowDrawn)) : true)) return 0;
     var shadowPassDescriptor: any = {
       colorAttachments: [],
       depthStencilAttachment: {

@@ -90,11 +90,13 @@ type QualityRung struct {
 	// This is a WORK reduction (allowed by the design law), not a
 	// resolution reduction. Values below 1 are clamped to 1 at lowering.
 	//
-	// The mount publishes the active rung's cadence on the render bundle. On
-	// frames where frameSeq % cadence != 0, both renderers keep the previous
-	// shadow maps, and WebGPU also keeps the previous normal/roughness
-	// (AO/SSR) prepass. The browser runs those passes at least every 8th
-	// frame, and a still scene draws on until a skipped shadow map is redrawn.
+	// The mount publishes the active rung's cadence on the render bundle. Both
+	// renderers then redraw a light's shadow map every Nth frame and keep it,
+	// with its matrices, in between. The tiles of a shadow atlas do not follow
+	// the cadence. WebGPU also keeps the normal/roughness (AO/SSR) prepass on
+	// frames where frameSeq % cadence != 0. The browser runs those passes at
+	// least every 8th frame, and draws the last frame of a scene that stops
+	// moving in full.
 	ExpensivePassCadence int
 
 	// AuxiliaryScale scales the size of auxiliary passes (ocean reflections)

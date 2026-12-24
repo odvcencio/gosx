@@ -12,7 +12,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const ts = require("../runtime/node_modules/typescript");
-const { FakeWebGLContext, FakeElement, createContext, runScript, bootstrapSource, flushAsyncWork, createBoardWebGPUHarness, shadowUniformState } = require("./runtime-test-harness.ts");
+const { FakeWebGLContext, FakeElement, createContext, runScript, bootstrapSource, flushAsyncWork, createBoardWebGPUHarness, shadowUniformState,
+  makeFakeGPUDevice, scene3dWebGLSplitManifest, installManualRAF, bootstrapRuntimeSource, bootstrapFeatureScene3DSource, flushSceneInitialFrameBoundary } = require("./runtime-test-harness.ts");
+const { readBuilt } = require("./built-runtime.ts");
 
 function loadHelpers() {
   const source = fs.readFileSync(path.join(__dirname, "bootstrap-src/16c-scene-shared-pbr.ts"), "utf8");
@@ -303,12 +305,103 @@ test("WebGPU retries a static layer interrupted by pending pipeline validation",
   });
   try {
     const bundle = staticBundle(h.env.context.__gosx_scene3d_api, [sun()]);
+    bundle.expensivePassCadence = 4; // an interrupted frame does not count as the frame that drew the map
     const render = () => h.renderer.render(bundle, { width: 64, height: 64 }, { nowMS: 0, active: true });
     assert.equal(render(), "pending");
     const start = h.fake.state.renderPasses.length;
     render();
     assert.deepEqual(shadowPasses(h, start).map(layerOf), [2, 0, 1]);
   } finally { h.renderer.dispose(); }
+});
+
+test("WebGPU holds a shadow map, and the matrices it was drawn with, between the frames that a rung redraws it in", async () => {
+  const h = await harness();
+  try {
+    const api = h.env.context.__gosx_scene3d_api;
+    const render = (lights: any[], cadence = 4, worldOrigin: any = null) => {
+      const bundle = staticBundle(api, lights), start = h.fake.state.renderPasses.length;
+      Object.assign(bundle, { expensivePassCadence: cadence, worldOrigin });
+      h.renderer.render(bundle, { width: 64, height: 64 }, { nowMS: 0, active: true });
+      return shadowPasses(h, start).map(layerOf);
+    };
+    const matrices = () => Array.from(shadowUniformState(h.fake).f.slice(0, 32));
+
+    // The light turns a little in every frame.
+    let drawn: unknown[] = [];
+    for (let frame = 0; frame < 9; frame++) {
+      const passes = render([sun({ directionX: 0.6 - frame * 0.02 })]);
+      if (frame % 4 === 0) {
+        assert.deepEqual(passes, [2, 0, 1], "frame " + frame + " redraws the static layer and both cascades");
+        assert.notDeepEqual(matrices(), drawn);
+        drawn = matrices();
+      } else {
+        assert.deepEqual(passes, [], "frame " + frame + " keeps the map");
+        assert.deepEqual(matrices(), drawn, "and reads it with the matrices it was drawn with");
+        assert.equal(h.mount.getAttribute("data-gosx-scene3d-webgpu-static-shadow-layers"), "1");
+      }
+    }
+
+    const spot = { id: "spot", kind: "spot", castShadow: true, x: 0, y: 12, z: 0, directionX: 0, directionY: -1, directionZ: 0, angle: 0.8, range: 40, shadowSize: 512 };
+    const lamp = { ...spot, id: "lamp", x: 3 };
+    assert.deepEqual(render([spot, lamp]), [0, 0], "new maps are drawn at once");
+    assert.deepEqual(render([spot, lamp]), []);
+    assert.deepEqual(render([lamp]), [0], "a light does not take over the map of another one");
+    assert.deepEqual(render([lamp]), []);
+    assert.deepEqual(render([lamp], 4, { x: 64, y: 0, z: 0 }), [0], "a map does not outlive the floating origin it was drawn for");
+    assert.deepEqual(render([lamp], 4, { x: 64, y: 0, z: 0 }), []);
+    assert.deepEqual(render([lamp], 1, { x: 64, y: 0, z: 0 }), [0], "a rung without a cadence draws every frame");
+  } finally { h.renderer.dispose(); }
+});
+
+// mountedFrames mounts a page with one box under a sun and a quality rung that
+// redraws shadows every fourth frame. It returns, for each of the next 120
+// animation frames, whether the picture and the shadow map were drawn.
+async function mountedFrames(box: any, postEffects: any[] = []) {
+  const mount = new FakeElement("div", null), fake = makeFakeGPUDevice({ renderBundles: true });
+  mount.id = "scene-cadence";
+  const chunks = Object.fromEntries(["engines", "scene3d-webgpu", "scene3d-postfx-webgpu", "scene3d-webgpu-post", "scene3d-compute", "scene3d-shadows"].map((name) =>
+    [`/gosx/bootstrap-feature-${name}.js`, { text: readBuilt(`bootstrap-feature-${name}.js`) }]));
+  const env = createContext({ elements: [mount], enableWebGPU: true, enableWebGL2: true, fetchRoutes: chunks,
+    navigatorGPU: { requestAdapter: async () => ({ features: new Set(), limits: {}, requestDevice: async () => fake.device }), getPreferredCanvasFormat: () => "rgba8unorm" },
+    createWebGPUContext: () => ({ configure() {}, unconfigure() {}, getCurrentTexture: () => ({ createView: () => ({}) }) }),
+    manifest: scene3dWebGLSplitManifest(mount.id, { preferWebGPU: true, autoRotate: false, capabilityTier: "full", camera: { x: 0, y: 1.5, z: 6, fov: 60 },
+      scene: { backendCaps: { capable: ["webgpu", "webgl"], degraded: {}, reasons: [] }, postEffects,
+        qualityLadder: [{ name: "only", expensivePassCadence: 4, postEffects: ["taa"] }],
+        lights: [{ id: "sun", kind: "directional", castShadow: true, directionX: 0.3, directionY: -1, shadowSize: 512 }],
+        objects: [{ id: "box", kind: "box", width: 1, height: 1, depth: 1, castShadow: true, receiveShadow: true, ...box }] } }) });
+  Object.assign(env.context, { GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
+    GPUBufferUsage: { MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, QUERY_RESOLVE: 512 },
+    GPUTextureUsage: { COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 } });
+  const raf = installManualRAF(env.context);
+  runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
+  runScript(bootstrapFeatureScene3DSource, env.context, "bootstrap-feature-scene3d.js");
+  await flushAsyncWork(); await flushSceneInitialFrameBoundary(raf); await flushAsyncWork();
+  const frames: { picture: boolean; shadow: boolean }[] = [];
+  for (let frame = 1; frame <= 120; frame++) {
+    const start = fake.state.renderPasses.length;
+    raf.flush(frame * 16); await flushAsyncWork();
+    const passes = fake.state.renderPasses.slice(start).map((pass: any) => pass.descriptor);
+    frames.push({ picture: passes.some((p: any) => p.colorAttachments.length > 0), shadow: passes.some((p: any) => p.colorAttachments.length === 0) });
+  }
+  assert.equal(mount.getAttribute("data-gosx-scene3d-render-loop"), "stopped");
+  return frames;
+}
+
+test("a scene that stops moving draws its shadows once more, whatever frame it stops in", async () => {
+  // One of the four durations ends in the frame that redraws the map anyway.
+  for (const duration of [400, 416, 432, 448]) {
+    const frames = await mountedFrames({ x: 3, transition: { in: { duration, easing: "linear" } }, inState: { x: -3 } });
+    const last = frames.findLastIndex((frame) => frame.picture);
+    assert.ok(last * 16 >= duration - 32, "the box moved for " + duration + " ms, the last picture is frame " + last);
+    assert.ok(frames.slice(0, last).some((frame) => frame.picture && !frame.shadow), "the rung keeps the map in some frames");
+    assert.equal(frames.findLastIndex((frame) => frame.shadow), last, "the last picture has a fresh map after " + duration + " ms");
+  }
+});
+
+test("a still scene with temporal anti-aliasing stops drawing when a rung keeps shadow maps", async () => {
+  const frames = await mountedFrames({}, [{ kind: "taa" }]);
+  const drawn = frames.filter((frame) => frame.picture).length;
+  assert.ok(drawn >= 32 && drawn <= 48, drawn + " pictures");
 });
 
 test("WebGPU spot lights have no static layer and shadow static casters through their one map", async () => {
