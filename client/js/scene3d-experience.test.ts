@@ -39,6 +39,11 @@ test('night lighting fades with the solar cycle and a held day avoids repeated G
  cycle.seek(0);cycle.advance(64);assert.equal(night.intensity,.28);assert.equal(h.records.at(-1).value.Hour,0);
  cycle.dispose();assert.equal(h.subscriptions.size,0);
 });
+test('an authored EnvIntensity scales the night as it scales the noon',()=>{
+ const at=(hour:number,envIntensity?:number)=>{const state={environment:{envIntensity},lights:new Map()};harness().api.cycle({initialHour:hour,sunLightId:'sun',nightEnvIntensity:.075},state).advance(0);return state.environment.envIntensity!;};
+ for(const hour of [0,5.9,12])assert.ok(Math.abs(at(hour,2)-2*at(hour))<1e-12,`at ${hour}:00, ${at(hour,2)} against ${at(hour)}`);
+ assert.equal(at(0,2),.15);
+});
 // --- presentation period races (deferred fetch / applyCommands) ---
 type PresentationCommand={period:string};
 type PresentationSignal={View?:string;Period?:string;Revision?:number};

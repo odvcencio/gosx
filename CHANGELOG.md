@@ -60,6 +60,8 @@
   - A static shadow follows its object after every move. Some moves between round positions, such as a box 2 units wide from (1, 0, 0) to (-1, 0, 0), left the shadow behind under some lights.
 - **Live frame time target (`client/runtime/scene3d`):**
   - `updateSceneProps` with only `adaptiveTargetFrameMS` or `targetFrameMS` now changes the target of a running scene at once. Before, it did nothing.
+- **Night light in a day cycle (`client/runtime/scene3d`):**
+  - `Environment.EnvIntensity` now scales the light at night as it scales the noon. Before, it had no effect at night, so a scene that sets it looks different there: brighter above 1, darker below.
 
 ### Changed
 

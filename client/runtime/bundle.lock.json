@@ -435,7 +435,7 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-experience.js",
-      "sha256": "31cd2e2645e7c44284a266d778ab3c5b11981fedebb34dfb2af15db6794c1805",
+      "sha256": "7fc7d551c5367927aa67ef6c2f53f51867517cc45d1a5a6ce4a5311dbe862d1b",
       "size": 12432,
       "gzipSize": 0,
       "brotliSize": 0,
@@ -1050,7 +1050,7 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "c8757a377bdde1d3554511f0d8f823386cadb5cbc21c5eb428b6189ae17efde7",
+      "sha256": "3159099d911aaa53427f94ecd110135b39605eb6481fde49f0f998a966e705e9",
       "size": 2592033,
       "gzipSize": 0,
       "brotliSize": 0,
@@ -1506,7 +1506,7 @@
     "client/runtime/scene3d/mount-offscreen.ts": "22cc292cd9e38d409fde4d95faa2ffada94a12acce0b94e0deff5e163a041be2",
     "client/runtime/scene3d/mount-pan.ts": "55e791ed1997fc03761db4fb7c4491952fd7a68ac909577e99d447244fc08554",
     "client/runtime/scene3d/mount-parts.ts": "f0ff2b97876ea325977dbc34deb309b7aa68b4b55f9e3758a8697c2cbd77d1be",
-    "client/runtime/scene3d/mount-presentation.ts": "1f7b3013e680d93d8df21b6eeea0847ac3a46a8b521b6ae05d89483beb22eb5e",
+    "client/runtime/scene3d/mount-presentation.ts": "4ffbb5b7c3f8c35b2e85a8d3e422632acaf97a737284fa88c62ff6f4e35a8ced",
     "client/runtime/scene3d/mount-quality.ts": "af7b6b29a957f3b13d6cd3da056e9658d4f75f67226c44ece83f422d98ff21c7",
     "client/runtime/scene3d/mount-scene-focus.ts": "c450961bf7d14a6d4ec2837dcc9f27e347de568ad45d462a29e1853dd3ef1c73",
     "client/runtime/scene3d/mount-telemetry.ts": "918aa4aed70c9f150112b75c1bcbe35f4fed0aa227a1ed162d567811686dccff",

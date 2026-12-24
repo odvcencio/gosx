@@ -218,7 +218,7 @@ function sceneCreateDayCycle(config: any, state: any, hashes?: { light: any; env
             follow(sky, 'turbidity', own => mix(3.2, 3.5, midday) * (own > 0 ? own / 3.5 : 1));
             follow(sky, 'rayleigh', own => mix(1.4, 1.2, midday) * (own > 0 ? own / 1.2 : 1));
         }
-        follow(env, 'envIntensity', own => mix(nightEnvironment, .85 * (own ?? 1), daytime));
+        follow(env, 'envIntensity', own => mix(nightEnvironment, .85, daytime) * (own ?? 1));
         follow(env, 'fogColor', own => color([9, 18, 36], rgb(own, [153, 179, 184]), daytime * (.65 + .35 * midday)));
         const weather = .5 + .32 * Math.sin(seconds / 170 + phase) + .12 * Math.sin(seconds / 61 + phase * 1.7);
         const coverage = Math.max(.18, Math.min(.88, weather));
