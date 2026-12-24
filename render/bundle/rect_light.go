@@ -85,7 +85,7 @@ func rectTableBytes() []byte {
 // rectLightEdges returns half of each edge of a rectangular light. Their cross
 // product points against the direction in which the light shines. It mirrors
 // sceneWebGPURectAreaBasis in the WebGPU renderer of the browser, and for a light
-// with a Tangent gosxAreaLights in webgl-area-lights.ts. halfHeight of a tube is
+// with a Tangent gosxAreaLights in the WebGL2 one. halfHeight of a tube is
 // its radius along X, because the strip that faces a point depends on the point.
 func rectLightEdges(l engine.RenderLight) (halfWidth, halfHeight [3]float32) {
 	unit := func(v, fallback [3]float64) [3]float64 {

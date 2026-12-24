@@ -82,7 +82,8 @@ is 2 and their default `Range` is no limit.
 
 `Environment.AreaLights` takes up to 32 rect, disk and tube lights. Both
 browser renderers draw them; a WebGL2 device with fewer than 1024 fragment
-uniform vectors draws the first 8.
+uniform vectors draws the first 8. The native renderer draws them all, and gives each
+`CastShadow` a shadow map of its own.
 
 ```go
 scene.Environment{AreaLights: []scene.AreaLight{{

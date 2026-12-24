@@ -63,8 +63,8 @@ Limits.
   bounding box. Outside it the layer lights the receiver, and only the cascades
   shade it. A receiver behind the box's far plane is still shaded where a caster
   covers it.
-- Spot lights have no static layer. A marked mesh still casts into a spot
-  light's map.
+- Spot and point lights have no static layer. A marked mesh still casts into
+  their maps.
 - Skinned meshes, crowds and instanced meshes ignore the flag.
 - If the layer cannot be fitted (no marked mesh in the frame, or a degenerate
   box), marked meshes cast into the cascades as usual.
