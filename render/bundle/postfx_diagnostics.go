@@ -23,8 +23,23 @@ type postExecutorLookup interface{ HasPostExecutor(label string) bool }
 // withPostEffectDiagnostics (scene/preview/preview.go), or the preview reports
 // it twice. TestWithPostEffectDiagnosticsReportsEachCodeOnce checks the filter.
 func appendPostEffectDiagnostics(out []engine.RenderDiagnostic, b engine.RenderBundle, post postExecutorLookup) []engine.RenderDiagnostic {
-	for _, effect := range b.PostEffects {
-		switch strings.ToLower(strings.TrimSpace(effect.Kind)) {
+	for i, effect := range b.PostEffects {
+		kind := nativePostEffectKind(effect.Kind)
+		if kind == "" {
+			out = append(out, engine.RenderDiagnostic{
+				Severity: "warning", Code: "scene.native.post_effect_unsupported", Backend: "native", Target: effect.Kind,
+				Message: "post effect \"" + effect.Kind + "\" has no native pass; skipped on the native renderer",
+			})
+			continue
+		}
+		if kind != "custompost" && kind != "fxaa" && postEffectRepeats(b.PostEffects[:i], effect) {
+			out = append(out, engine.RenderDiagnostic{
+				Severity: "warning", Code: "scene.native.post_effect_repeated", Backend: "native", Target: effect.Kind,
+				Message: "the native renderer runs post effect \"" + effect.Kind + "\" once per frame; this later entry is skipped",
+			})
+			continue
+		}
+		switch kind {
 		case "bloom":
 			if strings.EqualFold(strings.TrimSpace(effect.Source), "specular") {
 				out = append(out, engine.RenderDiagnostic{
@@ -54,4 +69,47 @@ func appendPostEffectDiagnostics(out []engine.RenderDiagnostic, b engine.RenderB
 		}
 	}
 	return out
+}
+
+// nativePostEffectKind returns the canonical name of a post effect that the
+// native renderer runs, or "" for an effect it has no pass for.
+// TestEveryPostEffectKindRunsOrIsReported checks it against the scene package.
+func nativePostEffectKind(kind string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "ssao":
+		return "ssao"
+	case "dof":
+		return "dof"
+	case "vignette":
+		return "vignette"
+	case "colorgrade", "color-grade":
+		return "colorgrade"
+	case "bloom":
+		return "bloom"
+	case "tonemapping", "tonemap", "tone-mapping":
+		return "tonemapping"
+	case "fxaa":
+		return "fxaa" // The last pass of every frame, asked for or not.
+	case "custompost":
+		return "custompost"
+	}
+	return ""
+}
+
+// postEffectRepeats reports whether an earlier effect already took the one slot
+// the renderer has for this kind. A specular bloom never takes the bloom slot.
+func postEffectRepeats(earlier []engine.RenderPostEffect, effect engine.RenderPostEffect) bool {
+	specular := func(e engine.RenderPostEffect) bool {
+		return strings.EqualFold(strings.TrimSpace(e.Source), "specular")
+	}
+	kind := nativePostEffectKind(effect.Kind)
+	if kind == "bloom" && specular(effect) {
+		return false
+	}
+	for _, e := range earlier {
+		if nativePostEffectKind(e.Kind) == kind && (kind != "bloom" || !specular(e)) {
+			return true
+		}
+	}
+	return false
 }
