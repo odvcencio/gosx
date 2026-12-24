@@ -7,7 +7,7 @@
 // factory lives in ./runtime-test-harness.ts.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const path = require("node:path");
 const vm = require("node:vm");
 
@@ -26,8 +26,16 @@ const {
   readSceneMountSrc,
 } = require("./runtime-test-harness.ts");
 
+type FakeMeasuredRenderer = import("./runtime-test-harness.ts").FakeMeasuredRenderer;
+type SandboxContext = import("./runtime-test-harness.ts").SandboxContext;
+type SceneAdaptiveQualityState = import("./runtime-test-harness.ts").SceneAdaptiveQualityState;
+type ScenePostEffect = import("./runtime-test-harness.ts").ScenePostEffect;
+
+type SuppressedPostFXAddsFXAA = (kept: boolean) => boolean;
+type ShedCase = [authored: ScenePostEffect[], left: string[]];
+
 // Runs the mount's real post-FX status publisher in the VM that holds the governor.
-function installRealPostFXPublisher(context) {
+function installRealPostFXPublisher(context: SandboxContext) {
   const source = readSceneMountSrc();
   const start = source.indexOf("function applyScenePostFXState(");
   assert.notEqual(start, -1);
@@ -60,9 +68,9 @@ for (const enabled of [false, true]) {
 
 // The chain is built inside the VM realm; Array.from returns a host array that
 // deepEqual can compare with a literal.
-const kinds = (chain) => Array.from(chain, (effect) => effect.kind);
+const kinds = (chain: ScenePostEffect[]) => Array.from(chain, (effect) => effect.kind);
 
-function primeSuppressed(effects) {
+function primeSuppressed(effects: ScenePostEffect[]) {
   const { api, context } = loadSceneAdaptiveQualityAPI();
   installRealPostFXPublisher(context);
   const state = api.createSceneAdaptiveQualityState({ adaptiveQuality: true, qualityTier: "survival" }, {}, { tier: "full" });
@@ -116,11 +124,11 @@ test("Scene3D adaptive post-FX suppression sheds the whole chain when no tone ma
   }
 });
 
-function suppressionHarness(effects) {
+function suppressionHarness(effects: ScenePostEffect[]) {
   const h = createAdaptiveQualityHarness({ qualityTier: "survival" });
   installRealPostFXPublisher(h.context);
-  const events = [];
-  h.context.gosxSceneEmit = (level, name, detail) => events.push({ level, name, detail });
+  const events: { level: string; name: string; detail: { reason: string } }[] = [];
+  h.context.gosxSceneEmit = (level: string, name: string, detail: { reason: string }) => events.push({ level, name, detail });
   h.sceneState._adaptiveSourcePostEffects = effects;
   h.sceneState.postEffects = effects;
   h.api.scenePrimeAdaptiveQuality(h.state, {}, h.mount, h.sceneState);
@@ -195,10 +203,10 @@ test("Scene3D adaptive controller still suppresses a chain that has no tone mapp
 const rendererAdds = () => true;
 const rendererAddsNothing = () => false;
 
-function overBudget(effects, suppressedPostFXAddsFXAA, drawn) {
+function overBudget(effects: ScenePostEffect[], suppressedPostFXAddsFXAA?: SuppressedPostFXAddsFXAA, drawn?: ScenePostEffect[] | string | null) {
   const h = suppressionHarness(effects);
   if (suppressedPostFXAddsFXAA) h.renderer.suppressedPostFXAddsFXAA = suppressedPostFXAddsFXAA;
-  if (drawn !== undefined) h.renderer.drawnPostEffects = () => drawn;
+  if (drawn !== undefined) h.renderer.drawnPostEffects = (() => drawn) as FakeMeasuredRenderer["drawnPostEffects"];
   const chain = kinds(h.sceneState.postEffects);
   const revision = h.state.qualityRevision;
   for (let i = 0; i < 80; i++) h.sample(20);
@@ -227,7 +235,7 @@ test("Scene3D adaptive controller does not trade single-pass color effects for t
 });
 
 test("Scene3D adaptive controller still sheds single-pass color effects when the renderer adds no FXAA", () => {
-  const cases = {
+  const cases: Record<string, ShedCase> = {
     "vignette and tone mapping": [[{ kind: "vignette" }, { kind: "toneMapping" }], ["toneMapping"]],
     "color grade and tone mapping": [[{ kind: "colorGrade" }, { kind: "toneMapping" }], ["toneMapping"]],
     "film grain and tone mapping": [[{ kind: "grain" }, { kind: "toneMapping" }], ["toneMapping"]],
@@ -244,7 +252,7 @@ test("Scene3D adaptive controller still sheds single-pass color effects when the
 });
 
 test("Scene3D adaptive controller still suppresses when the shed effect costs more than the FXAA pass the renderer adds", () => {
-  const cases = {
+  const cases: Record<string, ShedCase> = {
     "bloom and tone mapping": [[{ kind: "bloom" }, { kind: "toneMapping" }], ["toneMapping"]],
     "bloom, vignette and tone mapping": [[{ kind: "bloom" }, { kind: "vignette" }, { kind: "toneMapping" }], ["toneMapping"]],
     "depth of field and tone mapping": [[{ kind: "dof" }, { kind: "toneMapping" }], ["toneMapping"]],
@@ -278,9 +286,9 @@ test("Scene3D adaptive controller does not count an FXAA pass the chain already 
 });
 
 test("Scene3D adaptive controller tells the renderer whether the chain it keeps is empty", () => {
-  const asked = [];
-  const ask = (kept) => { asked.push(kept); return false; };
-  const run = (effects) => {
+  const asked: boolean[] = [];
+  const ask = (kept: boolean) => { asked.push(kept); return false; };
+  const run = (effects: ScenePostEffect[]) => {
     asked.length = 0;
     const h = suppressionHarness(effects);
     h.renderer.suppressedPostFXAddsFXAA = ask;
@@ -300,11 +308,11 @@ test("Scene3D adaptive controller tells the renderer whether the chain it keeps 
 // (drawnPostEffects), and the controller weighs that. Its fused "atmosphere"
 // effect carries the god rays, grain and AgX tone mapping the author asked for,
 // and the haze that the environment adds.
-const atmosphere = (fields) => ({ kind: "atmosphere", haze: null, rays: null, ...fields });
+const atmosphere = (fields: Record<string, unknown>) => ({ kind: "atmosphere", haze: null, rays: null, ...fields });
 const HAZE = { density: 0.002, heightFalloff: 0.04, sunScatter: 0.25 };
 const RAYS = { intensity: 0.18, decay: 0.96, density: 0.9, samples: 12 };
 
-function assertHolds(run, name) {
+function assertHolds(run: ReturnType<typeof overBudget>, name: string) {
   assert.equal(run.state.badFrames >= 20, true, `${name}: the frames keep missing the budget`);
   assert.equal(run.state.postFXSuppressed, false, `${name}: suppression would swap drawn passes for a pass that costs as much or more`);
   assert.equal(run.state.qualityRevision, run.revision, `${name}: no quality revision is spent`);
@@ -334,7 +342,7 @@ test("Scene3D adaptive controller weighs the chain the renderer drew, not the mo
 
 test("Scene3D adaptive controller weighs only what the author asked for in a fused atmosphere effect", () => {
   const vignette = { kind: "vignette" }, tone = { kind: "toneMapping" };
-  const cases = {
+  const cases: Record<string, [fused: ScenePostEffect, sheds: boolean]> = {
     // Haze comes from the environment and stays under suppression, so it weighs nothing here or after.
     "haze": [atmosphere({ haze: HAZE }), false],
     "grain, which ties with the FXAA pass that replaces three passes": [atmosphere({ grain: 0.02 }), false],
@@ -443,8 +451,8 @@ test("Scene3D adaptive controller asks about a chain that is not empty while a h
   // Haze comes from the environment, so suppression keeps its atmosphere pass even when it empties the author's chain.
   // A canvas with its own MSAA appends FXAA to a chain that is not empty, but draws an empty one straight to the canvas.
   const vignette = { kind: "vignette" };
-  const asked = [];
-  const ownMSAA = (kept) => { asked.push(kept); return kept; };
+  const asked: boolean[] = [];
+  const ownMSAA = (kept: boolean) => { asked.push(kept); return kept; };
   const hazy = overBudget([vignette], ownMSAA, [atmosphere({ haze: HAZE }), vignette]);
   assert.ok(asked.length > 0 && asked.every((kept) => kept === true), "the haze pass stays, so the kept chain is not empty");
   assertHolds(hazy, "a vignette beside haze: FXAA would follow the haze pass and cost more");
@@ -463,7 +471,7 @@ test("Scene3D adaptive controller asks about a chain that is not empty while a h
 test("Scene3D post-FX shed gate counts the tone mapping the renderer adds", () => {
   const { api } = loadSceneAdaptiveQualityAPI();
   const added = { kind: "toneMapping", implicit: true }, haze = { kind: "atmosphere", haze: {} };
-  const sheds = (source: any[], ...drawn: any[]) => api.sceneAdaptivePostFXSheds({ _adaptiveSourcePostEffects: source, postEffects: source }, { suppressedPostFXAddsFXAA: () => true, drawnPostEffects: () => drawn });
+  const sheds = (source: ScenePostEffect[], ...drawn: ScenePostEffect[]) => api.sceneAdaptivePostFXSheds({ _adaptiveSourcePostEffects: source, postEffects: source }, { suppressedPostFXAddsFXAA: () => true, drawnPostEffects: () => drawn });
   const vignette = { kind: "vignette" }, grade = { kind: "colorGrade" };
   assert.equal(sheds([vignette], vignette, added), false, "two small passes cost what the FXAA pass costs");
   assert.equal(sheds([vignette, grade], vignette, grade, added), true, "three cost more");
@@ -475,7 +483,7 @@ test("Scene3D post-FX shed gate counts the tone mapping the renderer adds", () =
 // string builders throw proves that it does neither.
 test("Scene3D post-FX shed gate builds no array and normalizes no string", () => {
   const { api, context } = loadSceneAdaptiveQualityAPI();
-  const effects = (...names) => names.map((kind) => ({ kind }));
+  const effects = (...names: string[]) => names.map((kind) => ({ kind }));
   const sceneState = { _adaptiveSourcePostEffects: effects("taa", "bloom", "vignette", "toneMapping"), postEffects: effects("bloom", "vignette", "toneMapping", "fxaa") };
   const drawn = [{ kind: "atmosphere", haze: null, rays: { samples: 12 } }, { kind: "vignette" }, { kind: "toneMapping" }, { kind: "sharpen" }];
   const renderer = { suppressedPostFXAddsFXAA: () => true, drawnPostEffects: () => drawn };
@@ -502,20 +510,20 @@ test("Scene3D post-FX shed gate builds no array and normalizes no string", () =>
 test("Scene3D post-FX shed gate sheds exactly when the frame it draws weighs less", () => {
   const { api } = loadSceneAdaptiveQualityAPI();
   const names = ["toneMapping", "fxaa", "taa", "bloom", "smallBloom", "vignette", "colorGrade", "grain", "ssao", "godRays", "sharpen"];
-  let chains = [[]];
+  let chains: string[][] = [[]];
   for (let length = 1; length <= 4; length++) {
     chains = chains.concat(chains.filter((chain) => chain.length === length - 1).flatMap((prefix) => names.map((name) => [...prefix, name])));
   }
   assert.equal(chains.length, 1 + 11 + 121 + 1331 + 14641);
-  const weight = { toneMapping: 1, vignette: 1, colorGrade: 1, grain: 1, fxaa: 2, smallBloom: 2, sharpen: 1 };
-  const cost = (chain) => chain.reduce((sum, kind) => sum + (kind in weight ? weight[kind] : 3), 0);
-  const effects = (chain) => chain.map((name) => (name === "smallBloom" ? { kind: "bloom", scale: 0.35 } : { kind: name }));
+  const weight: Record<string, number> = { toneMapping: 1, vignette: 1, colorGrade: 1, grain: 1, fxaa: 2, smallBloom: 2, sharpen: 1 };
+  const cost = (chain: string[]) => chain.reduce((sum, kind) => sum + (kind in weight ? weight[kind] : 3), 0);
+  const effects = (chain: string[]) => chain.map((name) => (name === "smallBloom" ? { kind: "bloom", scale: 0.35 } : { kind: name }));
   // What the survival tier leaves running: no SSAO, sharpening or TAA, and an FXAA for a denied TAA.
-  const survival = (chain) => {
+  const survival = (chain: string[]) => {
     const next = chain.filter((kind) => kind !== "ssao" && kind !== "sharpen" && kind !== "taa");
     return chain.includes("taa") && !next.includes("fxaa") ? [...next, "fxaa"] : next;
   };
-  const renderers = {
+  const renderers: Record<string, { adds?: SuppressedPostFXAddsFXAA; drops?: string[] }> = {
     fallback: { adds: () => true },
     msaa: { adds: (kept) => kept },
     plain: { adds: () => false },
@@ -524,7 +532,7 @@ test("Scene3D post-FX shed gate sheds exactly when the frame it draws weighs les
     "reports its chain, own MSAA": { adds: (kept) => kept, drops: ["godRays", "grain"] },
   };
   // What the renderer draws for a kept chain: an FXAA after it, unless it has one.
-  const drawnAfter = (kept, adds) => (adds && adds(kept.length > 0) && !kept.includes("fxaa") ? [...kept, "fxaa"] : kept);
+  const drawnAfter = (kept: string[], adds?: SuppressedPostFXAddsFXAA) => (adds && adds(kept.length > 0) && !kept.includes("fxaa") ? [...kept, "fxaa"] : kept);
   let sheds = 0, holds = 0, differs = 0;
   for (const source of chains) {
     const kept = Array.from(api.sceneAdaptivePostFXKept(effects(source)), (effect) => effect.kind);
@@ -622,8 +630,8 @@ test("Scene3D adapter status follows live render truth, stays text-only, and ski
 
 test("Scene3D status changes invalidate a keeper ledger texture once per changed value", () => {
   const { api, context } = loadSceneAdaptiveQualityAPI();
-  const invalidated = [];
-  context.window = { __gosx_scene3d_html: { invalidate: (id) => invalidated.push(id) } };
+  const invalidated: string[] = [];
+  context.window = { __gosx_scene3d_html: { invalidate: (id: string) => invalidated.push(id) } };
   const scope = new FakeElement("section", null);
   const mount = new FakeElement("div", null);
   const surface = new FakeElement("div", null);
@@ -658,7 +666,7 @@ test("Scene3D adaptive profiles start balanced and expose exact frame contract",
   });
   assert.equal(mount.getAttribute("data-gosx-scene3d-quality-requested"), "balanced");
   assert.equal(mount.getAttribute("data-gosx-scene3d-quality-active"), "balanced");
-  assert.equal(mount.__gosxScene3DQualityState.profile, state.activeProfile);
+  assert.equal(mount.__gosxScene3DQualityState!.profile, state.activeProfile);
   const mountSource = readSceneMountSrc();
   assert.match(mountSource, /qualityEnabled: qualityEnabled,[\s\S]{0,320}qualityProfile: qualityProfile,[\s\S]{0,320}performanceMeasurement: adaptiveQuality\.lastMeasurement/);
 });
@@ -727,14 +735,14 @@ test("Scene3D tier and rung governors shed sustained CPU work even with fast GPU
     const current = h.state.mode === "ladder" ? h.state.rungIndex : h.state.activeTier;
     assert.notEqual(current, initial, "CPU frame work must drive a downshift");
     assert.equal(h.state.measurement, "cpu-work+gpu-timestamp");
-    assert.equal(h.state.lastMeasurement.durationMS, 30);
-    assert.equal(h.state.lastMeasurement.rendererDurationMS, 2, "preserve the actual GPU measurement");
-    assert.equal(h.state.lastMeasurement.cpuDurationMS, 30);
+    assert.equal(h.state.lastMeasurement!.durationMS, 30);
+    assert.equal(h.state.lastMeasurement!.rendererDurationMS, 2, "preserve the actual GPU measurement");
+    assert.equal(h.state.lastMeasurement!.cpuDurationMS, 30);
     h.clock.now += 34;
     h.renderer.sample = { durationMS: 36, source: "gpu-timestamp" };
     h.api.sceneUpdateAdaptiveQuality(h.state, h.mount, h.sceneState, {}, h.clock.now - 3, h.clock.now, h.renderer);
-    assert.equal(h.state.lastMeasurement.durationMS, 36, "GPU-bound work still governs");
-    assert.equal(h.state.lastMeasurement.source, "gpu-timestamp");
+    assert.equal(h.state.lastMeasurement!.durationMS, 36, "GPU-bound work still governs");
+    assert.equal(h.state.lastMeasurement!.source, "gpu-timestamp");
   }
 });
 
@@ -752,7 +760,7 @@ test("Scene3D keeps its quality while a still picture settles", () => {
         h.api.sceneUpdateAdaptiveQuality(h.state, h.mount, h.sceneState, {}, h.clock.now - 3, h.clock.now, h.renderer);
       }
       assert.equal(level() === initial, settling, h.state.mode + (settling ? ": nothing moves, so slow frames cost nothing" : ": slow frames of a moving scene shed quality"));
-      assert.equal(h.state.rendererSample.durationMS, 120, "the frame meter still gets the measurement");
+      assert.equal(h.state.rendererSample!.durationMS, 120, "the frame meter still gets the measurement");
       assert.equal(h.state.frameCount === counted, settling, "settling does not use up the warm-up");
     }
   }
@@ -769,8 +777,8 @@ test("Scene3D adaptiveBudget gpu keeps quality on CPU-bound frames and still she
     }
     assert.equal(h.state.mode === "ladder" ? h.state.rungIndex : h.state.activeTier, initial, "30 ms of CPU work with 7 ms of GPU time keeps quality");
     assert.equal(h.state.measurement, "gpu-pass-timestamp");
-    assert.equal(h.state.lastMeasurement.durationMS, 7);
-    assert.equal(h.state.lastMeasurement.cpuDurationMS, 30, "the CPU time stays on the sample");
+    assert.equal(h.state.lastMeasurement!.durationMS, 7);
+    assert.equal(h.state.lastMeasurement!.cpuDurationMS, 30, "the CPU time stays on the sample");
     for (let i = 0; i < 24; i++) {
       h.clock.now += 16;
       h.renderer.sample = { source: "gpu-pass-timestamp", gpuMS: 36, atMS: h.clock.now };
@@ -856,8 +864,8 @@ test("Scene3D adaptive controller sheds postFX last and bounds DOM telemetry", (
   assert.equal(harness.state.activeTier, "survival");
   assert.equal(harness.state.postFXSuppressed, true);
   assert.ok(writes < 180, "quality attrs must publish at <=4Hz or transitions, got " + writes);
-  assert.equal(harness.mount.__gosxScene3DQualityState.validSamples, harness.state.validSamples);
-  assert.equal(harness.mount.__gosxScene3DQualityState.measurement, "gpu-test");
+  assert.equal(harness.mount.__gosxScene3DQualityState!.validSamples, harness.state.validSamples);
+  assert.equal(harness.mount.__gosxScene3DQualityState!.measurement, "gpu-test");
 });
 
 test("Scene3D QualityLadder: no ladder authored leaves mode=tier (back-compat)", () => {
@@ -1169,7 +1177,7 @@ test("Scene3D QualityLadder: PointBudgetScale keeps every admitted layer and sam
   assert.deepEqual(Array.from(scaled[0].positions), [
     1, 0, 0, 3, 0, 0, 5, 0, 0, 7, 0, 0,
   ], "bucket midpoint sampling must preserve spread, not take a prefix");
-  assert.deepEqual(Array.from(scaled[0].sizes), [2, 4, 6, 8]);
+  assert.deepEqual(Array.from(scaled[0].sizes!), [2, 4, 6, 8]);
   assert.equal(scaled.qualityPointBudgetScale, 0.5);
   assert.equal(scaled.qualityPointAuthoredInstances, 12);
   assert.equal(scaled.qualityPointDrawInstances, 6);
@@ -1207,9 +1215,9 @@ test("Scene3D QualityLadder: PointBudgetScale refreshes mutable typed-array samp
 
   assert.strictEqual(second.positions, firstPositions, "stable output buffer may be reused");
   assert.deepEqual(Array.from(second.positions), [10, 0, 0, 30, 0, 0], "same-source mutations must refresh sampled positions");
-  assert.deepEqual(Array.from(second.sizes), [20, 40], "same-source mutations must refresh sampled sizes");
-  assert.equal(second.colors[0], 10);
-  assert.equal(second.colors[4], 30);
+  assert.deepEqual(Array.from(second.sizes!), [20, 40], "same-source mutations must refresh sampled sizes");
+  assert.equal(second.colors![0], 10);
+  assert.equal(second.colors![4], 30);
 });
 
 test("Scene3D QualityLadder: QualityStartRung on a rung with empty/absent LayerGroups admits everything from frame one", () => {
@@ -1269,7 +1277,7 @@ test("Scene3D QualityLadder: QualityStartRung on a rung WITH explicit LayerGroup
 
 // --- adaptiveQuality+QualityLadder warning fix ---
 test("Scene3D adaptiveQuality+QualityLadder warning fires only for explicit tier config, silent on plain framework defaults", async () => {
-  async function mountWithProps(id, sceneProps, extraProps) {
+  async function mountWithProps(id: string, sceneProps: object, extraProps: object) {
     const mount = new FakeElement("div", null);
     mount.id = id;
     const env = createContext({
@@ -1290,7 +1298,7 @@ test("Scene3D adaptiveQuality+QualityLadder warning fires only for explicit tier
         ],
       },
     });
-    const warnLog = [];
+    const warnLog: string[] = [];
     const origWarn = env.context.console.warn;
     env.context.console.warn = function() {
       warnLog.push(Array.from(arguments).join(" "));
@@ -1301,7 +1309,7 @@ test("Scene3D adaptiveQuality+QualityLadder warning fires only for explicit tier
     return { env, mount, warnLog };
   }
 
-  function ladderWarnings(warnLog) {
+  function ladderWarnings(warnLog: string[]) {
     return warnLog.filter(function(w) { return w.indexOf("QualityLadder overrides adaptiveQuality") !== -1; });
   }
 
@@ -1357,7 +1365,7 @@ test("Scene3D publishes the renderer's image-lighting result for page checks", (
 
 test("Scene3D governor settings and rung budgets reach the quality state", () => {
   const { api } = loadSceneAdaptiveQualityAPI();
-  const cases: Array<[Record<string, unknown>, Record<string, unknown>]> = [
+  const cases: Array<[Record<string, unknown>, Partial<SceneAdaptiveQualityState>]> = [
     [{}, { targetFrameMS: 16.7, cooldownMS: 1500, severeCooldownMS: 750, badFramesNeeded: 20, severeFramesNeeded: 3, tierPromoteFrames: 300, rungPromoteFrames: 120, rungPromoteThreshold: 0.7 }],
     [{ autoQualityGovernor: { targetFrameMS: 100, severeFrameMS: 200, cooldownMS: 8000, severeCooldownMS: 60, badFrames: 7, severeFrames: 2, promoteFrames: 40, promoteThreshold: 0.5 } },
       { targetFrameMS: 100, severeFrameMS: 200, cooldownMS: 8000, severeCooldownMS: 60, badFramesNeeded: 7, severeFramesNeeded: 2, tierPromoteFrames: 40, rungPromoteFrames: 40, promoteThreshold: 0.5, rungPromoteThreshold: 0.5 }],
@@ -1365,7 +1373,7 @@ test("Scene3D governor settings and rung budgets reach the quality state", () =>
   ];
   for (const [props, want] of cases) {
     const state = api.createSceneAdaptiveQualityState(props, {}, { tier: "full" });
-    for (const key of Object.keys(want)) assert.equal(state[key], want[key], `${key} for ${JSON.stringify(props)}`);
+    for (const key of Object.keys(want) as (keyof SceneAdaptiveQualityState)[]) assert.equal(state[key], want[key], `${key} for ${JSON.stringify(props)}`);
   }
   const { ladder } = api.createSceneAdaptiveQualityState({ qualityLadder: [
     { computeBudgetScale: 1e-30, pointBudgetScale: 1e-30, auxiliaryScale: 0.5, msaaSampleCap: 2, selectiveSpecular: false }, {},
@@ -1375,7 +1383,7 @@ test("Scene3D governor settings and rung budgets reach the quality state", () =>
 });
 
 // Loads one top-level function of a runtime source into its own realm.
-function runtimeFunctions(text: string, names: string[], scope: Record<string, any>) {
+function runtimeFunctions(text: string, names: string[], scope: object) {
   const fs = require("node:fs"), ts = require("../runtime/node_modules/typescript");
   const source = ts.transpileModule(/\.ts$/.test(text) ? fs.readFileSync(path.join(__dirname, "..", text), "utf8") : text, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const context = vm.createContext(scope);
@@ -1384,7 +1392,7 @@ function runtimeFunctions(text: string, names: string[], scope: Record<string, a
     assert.ok(match, name);
     vm.runInContext(match![0], context);
   }
-  return context as any;
+  return context;
 }
 
 test("Scene3D quality, environment and curve settings act where they are read", () => {
@@ -1406,7 +1414,7 @@ test("Scene3D quality, environment and curve settings act where they are read", 
   assert.equal(webgl.sceneWebGLSpecularUnsupported(gl, { qualityOptions: { selectiveSpecular: false } }), true);
 
   const core = runtimeFunctions("js/bootstrap-src/10-runtime-scene-core.ts", ["sceneEnvironmentPostEffects"], { sceneNumber: (v: unknown, f: number) => Number.isFinite(Number(v)) && v != null ? Number(v) : f });
-  const passes = (effects: any[], environment: any, heldBack = false) => JSON.parse(JSON.stringify(core.sceneEnvironmentPostEffects(effects, environment, heldBack)));
+  const passes = (effects: ScenePostEffect[], environment: object, heldBack = false) => JSON.parse(JSON.stringify(core.sceneEnvironmentPostEffects(effects, environment, heldBack)));
   const lowered = { kind: "toneMapping", mode: "aces", exposure: 1, environment: true };
   assert.deepEqual(passes([lowered], { toneMapping: "reinhard", exposure: 2 }), [{ ...lowered, mode: "reinhard", exposure: 2 }]);
   assert.deepEqual(passes([{ kind: "toneMapping", mode: "aces" }], { toneMapping: "reinhard" }), [{ kind: "toneMapping", mode: "aces" }], "an authored pass keeps its values");

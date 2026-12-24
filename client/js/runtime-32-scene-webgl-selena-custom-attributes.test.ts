@@ -13,7 +13,7 @@
 // retained-cache telemetry on the mount.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const vm = require("node:vm");
 
 const {
@@ -25,6 +25,23 @@ const {
   flushAsyncWork,
 } = require("./runtime-test-harness.ts");
 
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type SceneBuiltBundle<Mesh extends SceneMeshRecord> = import("./runtime-test-harness.ts").SceneBuiltBundle<Mesh>;
+type SceneMeshRecord = import("./runtime-test-harness.ts").SceneMeshRecord;
+type SceneMeshVertices = import("./runtime-test-harness.ts").SceneMeshVertices;
+type SceneObjectRecord = import("./runtime-test-harness.ts").SceneObjectRecord;
+type WebGL2Canvas = import("./runtime-test-harness.ts").WebGL2Canvas;
+
+interface CustomAttribute { name: string; type: string; }
+interface CustomStream { data: ArrayLike<number>; itemSize: number; }
+interface MeshVertices extends SceneMeshVertices { attributes?: Record<string, CustomStream> | null; }
+interface SelenaObject extends SceneObjectRecord { vertices: MeshVertices; shaderLayout?: object; }
+interface SelenaObjectOptions { env?: { context: import("node:vm").Context }; omitAttributes?: boolean; objectOverrides?: object; }
+interface SelenaMesh extends SceneMeshRecord { vertices: MeshVertices; }
+// renderBundle passes {} as the lights and undefined as the environment. SceneBundleArgs
+// refuses both, so the arguments stay unchecked. The runtime reads both as absent.
+interface SelenaSceneAPI { createSceneRenderBundle(...frame: unknown[]): SceneBuiltBundle<SelenaMesh>; }
+
 function loadFreshSceneAPI() {
   const env = createContext({});
   runScript(bootstrapRuntimeSourceForTests(), env.context, "bootstrap-runtime.js");
@@ -32,7 +49,7 @@ function loadFreshSceneAPI() {
   return { env, api: env.context.__gosx_scene3d_api };
 }
 
-let cachedRuntimeSource = null;
+let cachedRuntimeSource: string | null = null;
 function bootstrapRuntimeSourceForTests() {
   if (cachedRuntimeSource === null) {
     cachedRuntimeSource = require("./built-runtime.ts").readBuilt("bootstrap-runtime.js");
@@ -40,7 +57,7 @@ function bootstrapRuntimeSourceForTests() {
   return cachedRuntimeSource;
 }
 
-let cachedFeatureSource = null;
+let cachedFeatureSource: string | null = null;
 function freshFeatureBundleSourceForTests() {
   if (cachedFeatureSource === null) {
     // Match runtime-test-harness.freshFeatureBundleSource semantics without
@@ -52,7 +69,7 @@ function freshFeatureBundleSourceForTests() {
 
 const SELena = "selena";
 
-function selenaMaterialVertexGLSL(customNames) {
+function selenaMaterialVertexGLSL(customNames: CustomAttribute[]) {
   const declarations = customNames.map((entry) =>
     `attribute ${entry.type} ${entry.name};`,
   );
@@ -76,7 +93,7 @@ const SELENA_CUSTOM_FRAGMENT_GLSL = [
   "}",
 ].join("\n");
 
-function selenaCustomAttributeLayout(customAttributes) {
+function selenaCustomAttributeLayout(customAttributes: CustomAttribute[]) {
   return {
     schemaVersion: "selena.descriptor.v1",
     languageVersion: "selena.lang.v1",
@@ -103,7 +120,7 @@ function selenaCustomAttributeLayout(customAttributes) {
   };
 }
 
-function selenaObjectWithCustomAttributes(options) {
+function selenaObjectWithCustomAttributes(options?: SelenaObjectOptions): SelenaObject {
   const opts = options || {};
   // Stream data must be allocated in the runtime's VM realm: the scene
   // runtime checks `data instanceof Float32Array` against its own context's
@@ -113,7 +130,7 @@ function selenaObjectWithCustomAttributes(options) {
   }
   const F32 = vm.runInContext("Float32Array", opts.env.context);
   const count = 4;
-  const vertices = {
+  const vertices: MeshVertices = {
     count,
     positions: new F32(count * 3),
     normals: new F32(count * 3),
@@ -179,7 +196,7 @@ function selenaObjectWithCustomAttributes(options) {
   return object;
 }
 
-function renderBundle(api, objects, timeSeconds) {
+function renderBundle(api: SelenaSceneAPI, objects: SceneObjectRecord[], timeSeconds?: number) {
   return api.createSceneRenderBundle(
     320,
     180,
@@ -189,11 +206,8 @@ function renderBundle(api, objects, timeSeconds) {
     [],
     [],
     [],
-    {},
-    // environment intentionally omitted; next slot is timeSeconds per the
-    // exact createSceneRenderBundle signature at
-    // bootstrap-src/10-runtime-scene-core.ts:4628.
-    undefined,
+    {}, // lights
+    undefined, // environment
     timeSeconds || 0,
     [],
     [],
@@ -212,9 +226,9 @@ function renderBundle(api, objects, timeSeconds) {
 // this canvas's fake GL context with a local deterministic map for the built-in
 // and custom attributes of this fixture, delegating all other names to the
 // original harness method so no shared harness behavior is weakened.
-function overrideCanvasAttribLocationMap(canvas) {
+function overrideCanvasAttribLocationMap(canvas: WebGL2Canvas) {
   const gl = canvas.getContext("webgl2");
-  const localAttribLocations = { position: 0, normal: 1, padGlow: 3, flowVec: 4 };
+  const localAttribLocations: Record<string, number> = { position: 0, normal: 1, padGlow: 3, flowVec: 4 };
   const originalGetAttribLocation = gl.getAttribLocation.bind(gl);
   gl.getAttribLocation = function (program, name) {
     if (Object.prototype.hasOwnProperty.call(localAttribLocations, name)) {
@@ -251,7 +265,7 @@ test("Scene3D revision rebuild republishes changed custom attribute streams", ()
   const object = selenaObjectWithCustomAttributes({ env });
 
   const first = renderBundle(api, [object], 0);
-  const firstFlow = Array.from(first.meshObjects[0].vertices.attributes.flowVec.data);
+  const firstFlow = Array.from(first.meshObjects[0].vertices.attributes!.flowVec.data);
 
   // Bump the snapshot revision and change one value: the immutable contract
   // says a new revision may republish streams, which the geometry hash (and
@@ -269,7 +283,7 @@ test("Scene3D revision rebuild republishes changed custom attribute streams", ()
 
   const second = renderBundle(api, [object], 0);
   assert.equal(second.meshObjects[0].geometryRevision, 1);
-  const secondFlow = Array.from(second.meshObjects[0].vertices.attributes.flowVec.data);
+  const secondFlow = Array.from(second.meshObjects[0].vertices.attributes!.flowVec.data);
   assert.notDeepEqual(secondFlow, firstFlow, "revision bump must be able to change stream values");
   assert.equal(secondFlow[11], 99);
 });
@@ -323,7 +337,7 @@ test("Scene3D WebGL retained Selena draw binds custom attributes by descriptor o
   renderer.render(bundle, viewport);
 
   const gl = canvas.getContext("webgl2");
-  const mount = canvas.parentNode;
+  const mount = canvas.parentNode as FakeElement;
 
   // Indexed Selena drawing stays correct: the quad has 6 authored indices.
   const elementDraws = gl.ops.filter((op) => op[0] === "drawElements");
@@ -389,7 +403,7 @@ test("Scene3D retained snapshots preserve JSON-parsed exotic own attribute keys"
 
   // JSON.parse is what makes "__proto__" an *own* enumerable key; a plain
   // object literal would rewrite the prototype instead of adding the key.
-  const raw = JSON.parse(
+  const raw: Record<string, CustomStream> = JSON.parse(
     '{"__proto__":{"itemSize":1,"data":[1,2,3,4]},' +
       '"constructor":{"itemSize":1,"data":[5,6,7,8]},' +
       '"toString":{"itemSize":1,"data":[9,10,11,12]}}'
@@ -409,12 +423,12 @@ test("Scene3D retained snapshots preserve JSON-parsed exotic own attribute keys"
   const attributes = meshObject.vertices.attributes;
   assert.ok(attributes, "retained snapshot must carry the normalized custom streams");
 
-  const expected = [
+  const expected: [string, number[]][] = [
     ["__proto__", [1, 2, 3, 4]],
     ["constructor", [5, 6, 7, 8]],
     ["toString", [9, 10, 11, 12]],
   ];
-  const assertStreams = (snapshot, label) => {
+  const assertStreams = (snapshot: Record<string, CustomStream>, label: string) => {
     assert.deepEqual(Object.keys(snapshot), ["__proto__", "constructor", "toString"],
       `${label} must keep every JSON-parsed exotic name as an own enumerable key`);
     assert.ok(Object.prototype.hasOwnProperty.call(snapshot, "__proto__"),
@@ -457,7 +471,7 @@ test("Scene3D retained snapshots preserve JSON-parsed exotic own attribute keys"
   assert.equal(second.meshObjects[0].retainedGeometry, true);
   assert.equal(second.meshObjects[0].geometryRevision, 1,
     "republishing the snapshot through a new fixture must honor the new revision");
-  const secondAttributes = second.meshObjects[0].vertices.attributes;
+  const secondAttributes = second.meshObjects[0].vertices.attributes!;
   assert.notEqual(secondAttributes, attributes,
     "each render must snapshot independently instead of aliasing the prior one");
   assertStreams(secondAttributes, "second render snapshot");

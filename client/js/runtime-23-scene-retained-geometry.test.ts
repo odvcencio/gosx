@@ -1,7 +1,7 @@
 "use strict";
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const vm = require("node:vm");
 
 const {
@@ -14,7 +14,48 @@ const {
   runScript,
 } = require("./runtime-test-harness.ts");
 
-function retainedTriangle(overrides, Float32Ctor) {
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type FakeGPU = import("./runtime-test-harness.ts").FakeGPU;
+type GPUUpload = import("./runtime-test-harness.ts").GPUUpload;
+type SceneBuiltBundle<Mesh extends SceneMeshRecord> = import("./runtime-test-harness.ts").SceneBuiltBundle<Mesh>;
+type SceneBundleArgs = import("./runtime-test-harness.ts").SceneBundleArgs;
+type SceneInstancedMesh = import("./runtime-test-harness.ts").SceneInstancedMesh;
+type SceneMeshRecord = import("./runtime-test-harness.ts").SceneMeshRecord;
+type SceneMeshVertices = import("./runtime-test-harness.ts").SceneMeshVertices;
+type SceneObjectRecord = import("./runtime-test-harness.ts").SceneObjectRecord;
+type WebGLOp = import("./runtime-test-harness.ts").WebGLOp;
+type BufferDataOp = Extract<WebGLOp, { 0: "bufferData" }>;
+
+interface TriangleVertices extends SceneMeshVertices { attributes?: Record<string, { itemSize: number; array: Float32Array }> }
+
+interface TriangleMesh extends SceneObjectRecord {
+  x: number; y: number; z: number;
+  scaleX: number; scaleY: number; scaleZ: number;
+  rotationZ: number; spinZ: number;
+  color: string; wireframe: boolean; castShadow: boolean; visible?: boolean;
+  vertices: TriangleVertices;
+  parentMatrix?: Float32Array;
+  customVertex?: string; customFragment?: string;
+  geometryDirty?: boolean; computedMorph?: { alpha: number };
+  skin?: { jointMatrices: Float32Array }; _morphAnim?: { skinned: boolean };
+}
+
+interface TriangleRecord extends SceneMeshRecord {
+  vertices: TriangleVertices;
+  // On a mesh whose world vertices the runtime keeps from frame to frame, until the renderer may let them go.
+  _worldBakedUpload?: { resident: boolean };
+}
+// Meshes that share their geometry and material draw as one of these.
+interface ObjectBatch extends SceneInstancedMesh { sourceObjectIds: ArrayLike<string>; transforms: ArrayLike<number> }
+interface TriangleBundle extends SceneBuiltBundle<TriangleRecord> { instancedMeshes: ObjectBatch[] }
+interface RetainedSceneAPI { createSceneRenderBundle(...frame: SceneBundleArgs): TriangleBundle }
+
+// One draw of a shadow map, with the geometry and the matrices that it used.
+interface ShadowDraw {
+  count: number; positions: number[]; model: number[]; lightMatrix: number[]; winding: number; buffer: number;
+}
+
+function retainedTriangle(overrides: Partial<TriangleMesh>, Float32Ctor?: Float32ArrayConstructor): TriangleMesh {
   const F32 = Float32Ctor || Float32Array;
   const vertices = {
     count: 3,
@@ -58,7 +99,7 @@ function retainedTriangle(overrides, Float32Ctor) {
   }, overrides || {});
 }
 
-function obliqueTriangle(overrides, Float32Ctor) {
+function obliqueTriangle(overrides: Partial<TriangleMesh>, Float32Ctor?: Float32ArrayConstructor) {
   const F32 = Float32Ctor || Float32Array;
   const invSqrt3 = 1 / Math.sqrt(3);
   const invSqrt2 = 1 / Math.sqrt(2);
@@ -92,26 +133,26 @@ function obliqueTriangle(overrides, Float32Ctor) {
   }, overrides || {}), F32);
 }
 
-function vec3At(values, index) {
+function vec3At(values: ArrayLike<number>, index: number) {
   const offset = index * 3;
   return [values[offset], values[offset + 1], values[offset + 2]];
 }
 
-function vec4At(values, index) {
+function vec4At(values: ArrayLike<number>, index: number) {
   const offset = index * 4;
   return [values[offset], values[offset + 1], values[offset + 2], values[offset + 3]];
 }
 
-function normalized(values) {
+function normalized(values: number[]) {
   const length = Math.hypot(values[0], values[1], values[2]);
   return values.map((value) => value / length);
 }
 
-function subtract(left, right) {
+function subtract(left: number[], right: number[]) {
   return [left[0] - right[0], left[1] - right[1], left[2] - right[2]];
 }
 
-function cross(left, right) {
+function cross(left: number[], right: number[]) {
   return [
     left[1] * right[2] - left[2] * right[1],
     left[2] * right[0] - left[0] * right[2],
@@ -119,11 +160,11 @@ function cross(left, right) {
   ];
 }
 
-function dot(left, right) {
+function dot(left: number[], right: number[]) {
   return left[0] * right[0] + left[1] * right[1] + left[2] * right[2];
 }
 
-function assertVectorClose(actual, expected, message) {
+function assertVectorClose(actual: number[], expected: number[], message?: string) {
   assert.equal(actual.length, expected.length, message);
   for (let index = 0; index < actual.length; index += 1) {
     assert.ok(
@@ -133,7 +174,10 @@ function assertVectorClose(actual, expected, message) {
   }
 }
 
-function renderBundle(api, object, timeSeconds, waterSystems, retainedGeometry, lights, worldBakedAttributeViews) {
+function renderBundle(
+  api: RetainedSceneAPI, object: SceneObjectRecord | SceneObjectRecord[], timeSeconds?: number, waterSystems?: object[],
+  retainedGeometry?: boolean, lights?: object[], worldBakedAttributeViews?: boolean,
+) {
   return api.createSceneRenderBundle(
     320,
     180,
@@ -157,7 +201,7 @@ function renderBundle(api, object, timeSeconds, waterSystems, retainedGeometry, 
   );
 }
 
-function latestPBRMaterialBuffer(fake) {
+function latestPBRMaterialBuffer(fake: FakeGPU) {
   for (let index = fake.state.bindGroups.length - 1; index >= 0; index -= 1) {
     const group = fake.state.bindGroups[index];
     // The material bind group now carries 17 entries to the frame group's
@@ -183,19 +227,19 @@ function loadFreshSceneAPI() {
   return { env, api: env.context.__gosx_scene3d_api };
 }
 
-function expandedIndexedMesh(object, F32) {
+function expandedIndexedMesh(object: TriangleMesh, F32: Float32ArrayConstructor) {
   const source = object.vertices;
-  const vertices = { count: source.indices.length, immutable: false };
-  for (const [key, width] of [["positions", 3], ["normals", 3], ["uvs", 2], ["tangents", 4]]) {
+  const vertices: Partial<TriangleVertices> & { count: number } = { count: source.indices!.length, immutable: false };
+  for (const [key, width] of [["positions", 3], ["normals", 3], ["uvs", 2], ["tangents", 4]] as const) {
     vertices[key] = new F32(vertices.count * width);
-    for (let i = 0; i < source.indices.length; i++) {
-      for (let j = 0; j < width; j++) vertices[key][i * width + j] = source[key][source.indices[i] * width + j];
+    for (let i = 0; i < source.indices!.length; i++) {
+      for (let j = 0; j < width; j++) vertices[key]![i * width + j] = source[key][source.indices![i] * width + j];
     }
   }
   return Object.assign({}, object, { vertices });
 }
 
-function bakedMeshSnapshot(bundle) {
+function bakedMeshSnapshot(bundle: TriangleBundle) {
   return {
     positions: Array.from(bundle.worldMeshPositions), normals: Array.from(bundle.worldMeshNormals),
     uvs: Array.from(bundle.worldMeshUVs), tangents: Array.from(bundle.worldMeshTangents),
@@ -227,7 +271,7 @@ for (const fresh of [true, false]) {
         object.vertices.normals[1] = 0.9;
         object.vertices.tangents[3] = -1;
         object.vertices.uvs[0] = 0.75;
-        object.vertices.indices.reverse();
+        object.vertices.indices!.reverse();
       }
       const objects = [object, other];
       const actual = renderBundle(api, objects, step, [], false, lights);
@@ -278,9 +322,9 @@ test("Scene3D retains eligible local mesh arrays and updates only compact transf
   const { env, api } = loadFreshSceneAPI();
   const object = retainedTriangle({}, vm.runInContext("Float32Array", env.context));
   const first = renderBundle(api, object, 0);
-  const firstMatrix = Array.from(first.meshObjects[0].modelMatrix);
+  const firstMatrix = Array.from(first.meshObjects[0].modelMatrix!);
   const second = renderBundle(api, object, 1);
-  const retained = second.meshObjects[0];
+  const retained = second.meshObjects[0] as TriangleRecord & { modelMatrix: Float32Array }; // a retained mesh has its matrix
 
   assert.equal(first.retainedMeshObjectCount, 1);
   assert.equal(first.retainedMeshVertexCount, 3);
@@ -321,8 +365,8 @@ test("Scene3D mixed baked meshes keep exact, independent frame payloads", () => 
   const saved = Array.from(first.worldMeshPositions);
   assert.equal(first.worldBakedMeshObjectCount, 2);
   assert.equal(first.retainedMeshObjectCount, 1);
-  for (const [name, stride] of [["Positions", 3], ["Colors", 4], ["Normals", 3], ["UVs", 2], ["Tangents", 4]]) {
-    assert.equal(first["worldMesh" + name].length, 6 * stride, name);
+  for (const [name, stride] of [["Positions", 3], ["Colors", 4], ["Normals", 3], ["UVs", 2], ["Tangents", 4]] as const) {
+    assert.equal(first["worldMesh" + name as `worldMesh${typeof name}`].length, 6 * stride, name);
   }
   moving.x = 1;
   wire.visible = false;
@@ -381,7 +425,7 @@ test("Scene3D immutable meshes complete missing attributes once and retain index
   const baked = renderBundle(api, object, 0, [], false);
   assert.equal(retained.retainedMeshObjectCount, 1);
   assert.equal(retained.worldMeshPositions.length, 0);
-  assert.deepEqual(Array.from(retained.meshObjects[0].vertices.indices), raw.vertices.indices);
+  assert.deepEqual(Array.from(retained.meshObjects[0].vertices.indices!), raw.vertices.indices);
   assert.deepEqual(Array.from(baked.worldMeshUVs), new Array(12).fill(0), "CPU fallback keeps the same defaults");
   const mutable = api.normalizeSceneObject({ ...raw, vertices: { ...raw.vertices, immutable: false } }, 0);
   assert.equal(mutable.vertices.uvs.length, 0, "mutable geometry keeps the live baked fallback");
@@ -577,7 +621,7 @@ test("Scene3D WebGL retained meshes upload static attributes once across animate
 
   assert.equal(secondStaticUploads, firstStaticUploads, "unchanged retained attributes must not re-upload");
   assert.ok(secondModelUploads > firstModelUploads, "animated retained draw must upload its compact model matrix");
-  assert.equal(harness.canvas.parentNode.getAttribute("data-gosx-scene3d-retained-mesh-objects"), "1");
+  assert.equal((harness.canvas.parentNode as FakeElement).getAttribute("data-gosx-scene3d-retained-mesh-objects"), "1");
 
   object.vertices.positions[0] = -2;
   object.vertices.revision = 1;
@@ -603,10 +647,10 @@ function worldUploadHarness(fresh = true) {
   const gl = h.canvas.getContext("webgl2");
   const viewport = { cssWidth: 320, cssHeight: 180, pixelWidth: 320, pixelHeight: 180, pixelRatio: 1 };
   h.env.document.body.appendChild(h.canvas);
-  return { ...h, api, object, gl, draw: b => h.renderer.render(b, viewport) };
+  return { ...h, api, object, gl, draw: (b: object) => h.renderer.render(b, viewport) };
 }
 
-function worldShadowUploadHarness(fresh, worldBakedAttributeViews) {
+function worldShadowUploadHarness(fresh: boolean, worldBakedAttributeViews?: boolean) {
   const h = worldUploadHarness(fresh);
   h.object.castShadow = true;
   h.object.scaleX = 2;
@@ -625,17 +669,17 @@ function worldShadowUploadHarness(fresh, worldBakedAttributeViews) {
     scaleX: 0.1, scaleY: 0.1, scaleZ: 0.1, castShadow: true },
     vm.runInContext("Float32Array", h.env.context));
   other.vertices.immutable = false;
-  const draws = [];
-  let positionBuffer, model, lightMatrix, winding = h.gl.CCW;
+  const draws: ShadowDraw[] = [];
+  let positionBuffer: number, model: number[], lightMatrix: number[], winding = h.gl.CCW;
   const pointer = h.gl.vertexAttribPointer;
   h.gl.vertexAttribPointer = function(location, ...args) {
-    if (location === 0) positionBuffer = this._boundArrayBuffer.id;
+    if (location === 0) positionBuffer = this._boundArrayBuffer!.id;
     return pointer.call(this, location, ...args);
   };
   const matrix = h.gl.uniformMatrix4fv;
   h.gl.uniformMatrix4fv = function(location, transpose, value) {
-    if (location.name === "u_modelMatrix") model = Array.from(value);
-    if (location.name === "u_lightViewProjection") lightMatrix = Array.from(value);
+    if (location!.name === "u_modelMatrix") model = Array.from(value);
+    if (location!.name === "u_lightViewProjection") lightMatrix = Array.from(value);
     return matrix.call(this, location, transpose, value);
   };
   const frontFace = h.gl.frontFace;
@@ -643,12 +687,12 @@ function worldShadowUploadHarness(fresh, worldBakedAttributeViews) {
   const drawArrays = h.gl.drawArrays;
   h.gl.drawArrays = function(mode, first, count) {
     if (count === 6 && /u_lightViewProjection\s*\*/.test(this.programShaderSources(this._activeProgram))) {
-      draws.push({ count, positions: this.bufferUploads.get(positionBuffer).slice(0, count * 3),
+      draws.push({ count, positions: this.bufferUploads.get(positionBuffer)!.slice(0, count * 3),
         model, lightMatrix, winding, buffer: positionBuffer });
     }
     return drawArrays.call(this, mode, first, count);
   };
-  return { ...h, draws, bundle(time) {
+  return { ...h, draws, bundle(time: number) {
     other.z = (time % 4) * 0.1;
     return renderBundle(h.api, [h.object, other], time, [], true, [light], worldBakedAttributeViews);
   } };
@@ -664,7 +708,7 @@ for (const fresh of [true, false]) {
     const cached = h.draws.slice(2); assert.equal(cached.length, 2);
     for (let i = 0; i < 2; i++) {
       assert.equal(cached[i].count, 6, "authored indices are expanded exactly once");
-      for (const key of ["positions", "model", "lightMatrix", "winding"]) assert.deepEqual(cached[i][key], cold[i][key], key);
+      for (const key of ["positions", "model", "lightMatrix", "winding"] as const) assert.deepEqual(cached[i][key], cold[i][key], key);
       assert.deepEqual(cached[i].positions, Array.from(warm.worldMeshPositions.subarray(0, 18)));
       assert.equal(cached[i].winding, h.gl.CCW, "mirrored world geometry already has corrected winding");
     }
@@ -682,18 +726,18 @@ for (const fresh of [true, false]) {
     const cold = h.bundle(0); h.draw(cold);
     const before = h.draws.slice();
     const warm = h.bundle(1), mesh = warm.meshObjects[0];
-    for (const [key, stride] of [["Positions", 3], ["Normals", 3], ["UVs", 2], ["Tangents", 4]]) {
-      assert.deepEqual(Array.from(mesh.vertices[key.toLowerCase()]), Array.from(cold["worldMesh" + key].subarray(0, 6 * stride)), key);
-      assert.equal(warm["worldMesh" + key].length, 3 * stride, "only the moving caster occupies frame streams");
+    for (const [key, stride] of [["Positions", 3], ["Normals", 3], ["UVs", 2], ["Tangents", 4]] as const) {
+      assert.deepEqual(Array.from(mesh.vertices[key.toLowerCase() as Lowercase<typeof key>]), Array.from(cold["worldMesh" + key as `worldMesh${typeof key}`].subarray(0, 6 * stride)), key);
+      assert.equal(warm["worldMesh" + key as `worldMesh${typeof key}`].length, 3 * stride, "only the moving caster occupies frame streams");
     }
     assert.equal(warm.worldMeshColors.length, 12, "settled color tuples are not rebuilt");
     assert.equal(warm.worldMeshVertexCount + warm.retainedMeshVertexCount,
       cold.worldMeshVertexCount + cold.retainedMeshVertexCount, "geometry accounting includes direct world snapshots");
     assert.equal(mesh.directVertices, true);
     assert.equal(mesh.vertexOffset, 0);
-    assert.deepEqual(Array.from(mesh.modelMatrix), [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    assert.deepEqual(Array.from(mesh.modelMatrix!), [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
     h.draw(warm);
-    for (let i = 0; i < 2; i++) for (const key of ["positions", "model", "lightMatrix", "winding"]) {
+    for (let i = 0; i < 2; i++) for (const key of ["positions", "model", "lightMatrix", "winding"] as const) {
       assert.deepEqual(h.draws[i + 2][key], before[i][key], key);
     }
     const next = h.bundle(2);
@@ -709,10 +753,10 @@ for (const fresh of [true, false]) {
     const moved = h.bundle(5); h.draw(moved);
     assert.equal(moved.meshObjects[0].directVertices, undefined, "a changing pose keeps the streaming path");
     assert.deepEqual(Array.from(mesh.vertices.positions), before[0].positions, "held frames retain their old world geometry");
-    assert.equal(mesh._worldBakedUpload.resident, false);
+    assert.equal(mesh._worldBakedUpload!.resident, false);
     h.draw(warm);
-    for (let i = 0; i < 2; i++) for (const key of ["positions", "model", "lightMatrix", "winding"]) {
-      assert.deepEqual(h.draws.at(-2 + i)[key], before[i][key], key);
+    for (let i = 0; i < 2; i++) for (const key of ["positions", "model", "lightMatrix", "winding"] as const) {
+      assert.deepEqual(h.draws.at(-2 + i)![key], before[i][key], key);
     }
     assert.equal(h.renderer.diagnostics().retainedGeometry.liveBytes, 0, "expired held frames stream instead of retaining GPU buffers");
   });
@@ -734,11 +778,11 @@ test("moving and mutable world casters keep their current shadow geometry", t =>
   h.object.x += 1;
   const moved = h.bundle(2); assert.equal(moved.meshObjects[0]._worldBakedUpload, undefined);
   h.draw(moved);
-  assert.deepEqual(h.draws.at(-1).positions, Array.from(moved.worldMeshPositions.subarray(0, 18)));
-  assert.notDeepEqual(h.draws.at(-1).positions, h.draws[0].positions);
+  assert.deepEqual(h.draws.at(-1)!.positions, Array.from(moved.worldMeshPositions.subarray(0, 18)));
+  assert.notDeepEqual(h.draws.at(-1)!.positions, h.draws[0].positions);
   h.object.vertices.immutable = false; h.object.vertices.positions[0] -= 0.5;
   const mutable = h.bundle(3); h.draw(mutable);
-  assert.deepEqual(h.draws.at(-1).positions, Array.from(mutable.worldMeshPositions.subarray(0, 18)));
+  assert.deepEqual(h.draws.at(-1)!.positions, Array.from(mutable.worldMeshPositions.subarray(0, 18)));
   assert.equal(h.renderer.diagnostics().retainedGeometry.liveBytes, 0);
 });
 
@@ -748,10 +792,10 @@ test("expired world snapshots preserve held-frame shadow geometry through stream
   const before = h.draws.slice();
   h.draw(h.bundle(2));
   for (let frame = 0; frame < 10; frame++) renderBundle(h.api, [], frame);
-  assert.equal(held.meshObjects[0]._worldBakedUpload.resident, false);
+  assert.equal(held.meshObjects[0]._worldBakedUpload!.resident, false);
   const at = h.draws.length;
   h.draw(held);
-  for (let i = 0; i < 2; i++) for (const key of ["positions", "model", "lightMatrix", "winding"]) {
+  for (let i = 0; i < 2; i++) for (const key of ["positions", "model", "lightMatrix", "winding"] as const) {
     assert.deepEqual(h.draws[i + at][key], before[i][key], key);
   }
   assert.equal(h.renderer.diagnostics().retainedGeometry.liveBytes, 0);
@@ -772,9 +816,9 @@ test("world-baked WebGL attributes upload once, stay private, and refresh on pos
   assert.equal(JSON.stringify(first).includes("_worldBakedUpload"), false);
   const at = h.gl.ops.length;
   h.draw(first);
-  const staticOps = h.gl.ops.slice(at).filter(op => op[0] === "bufferData" && op[4] === h.gl.STATIC_DRAW);
+  const staticOps = h.gl.ops.slice(at).filter((op): op is BufferDataOp => op[0] === "bufferData" && op[4] === h.gl.STATIC_DRAW);
   assert.ok(staticOps.length > 0);
-  assert.ok(staticOps.some(op => JSON.stringify(h.gl.bufferUploads.get(op[2])) === JSON.stringify(Array.from(first.worldMeshPositions))),
+  assert.ok(staticOps.some(op => JSON.stringify(h.gl.bufferUploads.get(op[2]!)) === JSON.stringify(Array.from(first.worldMeshPositions))),
     "the uploaded indexed triangle soup matches the ordinary world-space stream exactly");
   const initial = h.renderer.diagnostics().retainedGeometry;
   for (let frame = 2; frame < 15; frame++) h.draw(renderBundle(h.api, h.object, frame));
@@ -796,7 +840,7 @@ test("world-baked WebGL attributes upload once, stay private, and refresh on pos
   assert.ok(moved.retirements > initial.retirements);
   assert.equal(moved.liveBytes, initial.liveBytes, "old GPU attributes retire in the next submitted frame");
   h.object.vertices.positions[0] -= 0.25;
-  h.object.vertices.revision++;
+  h.object.vertices.revision!++;
   h.draw(renderBundle(h.api, h.object, 18));
   assert.equal(h.renderer.diagnostics().retainedGeometry.uploadCalls, moved.uploadCalls);
   h.draw(renderBundle(h.api, h.object, 19));
@@ -835,7 +879,7 @@ test("evicted world snapshots fall back safely when a held frame is rendered aga
   const h = worldUploadHarness(); t.after(() => h.renderer.dispose());
   renderBundle(h.api, h.object, 0);
   const held = renderBundle(h.api, h.object, 1); h.draw(held);
-  const upload = held.meshObjects[0]._worldBakedUpload;
+  const upload = held.meshObjects[0]._worldBakedUpload!;
   const initial = h.renderer.diagnostics().retainedGeometry.uploadCalls;
   for (let frame = 0; frame < 10; frame++) renderBundle(h.api, [], frame);
   assert.equal(upload.resident, false);
@@ -844,7 +888,7 @@ test("evicted world snapshots fall back safely when a held frame is rendered aga
   assert.equal(h.renderer.diagnostics().retainedGeometry.uploadCalls, initial, "an evicted snapshot uses ordinary streaming");
   assert.equal(h.renderer.diagnostics().retainedGeometry.liveBytes, 0);
   assert.ok(h.gl.ops.slice(start).some(op => op[0] === "bufferData" && op[4] === h.gl.DYNAMIC_DRAW &&
-    JSON.stringify(h.gl.bufferUploads.get(op[2])) === JSON.stringify(Array.from(held.worldMeshPositions))));
+    JSON.stringify(h.gl.bufferUploads.get(op[2]!)) === JSON.stringify(Array.from(held.worldMeshPositions))));
 });
 
 for (const fixture of [
@@ -870,7 +914,7 @@ for (const fixture of [
     });
     const secondRenderer = backend.create(secondCanvas, { background: "#000000" }, { tier: "full" });
 
-    const writes = [];
+    const writes: string[][] = [];
     const originalSetAttribute = mountA.setAttribute;
     mountA.setAttribute = function(name, value) {
       writes.push([name, String(value)]);
@@ -885,7 +929,7 @@ for (const fixture of [
     secondRenderer.render(renderBundle(api, retainedTriangle({ id: "world-baked" }, F32), 0, [], false), viewport);
     harness.renderer.render(retainedBundle, viewport);
 
-    const writesFor = (name) => writes.filter((entry) => entry[0] === name);
+    const writesFor = (name: string) => writes.filter((entry) => entry[0] === name);
     assert.equal(mountA.getAttribute("data-gosx-scene3d-planner-full-vertex-hash-scans"), "0");
     assert.equal(mountB.getAttribute("data-gosx-scene3d-planner-full-vertex-hash-scans"), "1");
     assert.equal(
@@ -971,14 +1015,14 @@ test(`Scene3D WebGPU ${fixture.label} retained meshes share materials independen
   assert.equal(secondWrites.some(call => call.buffer === firstMaterialBuffer), false,
     "steady frames reuse packed material fields");
   const arena = harness.fake.state.bindGroups.flatMap(group => group.desc.entries || [])
-    .find(entry => entry.binding === 19 && entry.resource && entry.resource.buffer && entry.resource.size > 0)?.resource.buffer;
+    .find(entry => entry.binding === 19 && entry.resource && entry.resource.buffer && entry.resource.size! > 0)?.resource.buffer;
   assert.ok(arena && secondWrites.some(call => call.buffer === arena), "model transforms upload through the frame arena");
   assert.equal(harness.mount.getAttribute("data-gosx-scene3d-retained-mesh-objects"), "1");
 
   object.vertices.positions[0] = -2;
   object.vertices.revision = 1;
   harness.renderer.render(renderBundle(api, object, 2), viewport);
-  const revisedMaterialBuffer = latestPBRMaterialBuffer(harness.fake);
+  const revisedMaterialBuffer = latestPBRMaterialBuffer(harness.fake)!;
   const dirtyRetainedStats = harness.renderer.diagnostics().retainedGeometry;
   assert.notEqual(firstMaterialBuffer.destroyed, true, "geometry revision preserves the shared material");
   assert.equal(revisedMaterialBuffer, firstMaterialBuffer);
@@ -988,7 +1032,7 @@ test(`Scene3D WebGPU ${fixture.label} retained meshes share materials independen
 
   const replacement = retainedTriangle({ id: "wgpu-replacement" }, vm.runInContext("Float32Array", harness.env.context));
   harness.renderer.render(renderBundle(api, replacement, 3), viewport);
-  const replacementMaterialBuffer = latestPBRMaterialBuffer(harness.fake);
+  const replacementMaterialBuffer = latestPBRMaterialBuffer(harness.fake)!;
   const replacedStats = harness.renderer.diagnostics().retainedGeometry;
   assert.notEqual(revisedMaterialBuffer.destroyed, true, "object replacement preserves the shared material");
   assert.equal(replacementMaterialBuffer, revisedMaterialBuffer);
@@ -1014,7 +1058,7 @@ for (const fresh of [true, false]) {
     const api = harness.env.context.__gosx_scene3d_api;
     const F32 = vm.runInContext('Float32Array', harness.env.context);
     const retained = retainedTriangle({ id: 'large-retained' }, F32);
-    for (const key of ['positions', 'normals', 'uvs', 'tangents']) {
+    for (const key of ['positions', 'normals', 'uvs', 'tangents'] as const) {
       retained.vertices[key] = new F32(Array.from(retained.vertices[key]).concat(...Array(3).fill(Array.from(retained.vertices[key]))));
     }
     retained.vertices.count = 12;
@@ -1026,7 +1070,7 @@ for (const fresh of [true, false]) {
       const bundle = renderBundle(api, objects, 0);
       assert.equal(bundle.retainedMeshObjectCount, 1);
       assert.equal(bundle.worldBakedMeshObjectCount, 1);
-      assert.ok(bundle.meshObjects.find(o => o.retainedGeometry).vertexCount > bundle.worldMeshVertexCount);
+      assert.ok(bundle.meshObjects.find((o) => o.retainedGeometry)!.vertexCount > bundle.worldMeshVertexCount);
       const start = harness.fake.state.renderPasses.length;
       harness.renderer.render(bundle, viewport);
       const bindings = harness.fake.state.renderPasses.slice(start).flatMap(pass => pass.vertexBuffers);
@@ -1034,7 +1078,7 @@ for (const fresh of [true, false]) {
         const binding = bindings.find(b => b.slot === slot && (b.offset || 0) === 0 && (b.size ?? b.buffer.size) === values.byteLength);
         assert.ok(binding, `baked attribute slot ${slot} must be bound`);
         const write = harness.fake.state.writeBufferCalls.filter(w => w.buffer === binding.buffer).at(-1);
-        const data = write ? write.data : new Float32Array(binding.buffer.getMappedRange());
+        const data = write ? write.data as GPUUpload : new Float32Array(binding.buffer.getMappedRange!()!);
         assert.deepEqual(Array.from(data), Array.from(values), `slot ${slot} must upload authored baked values, without retained-mesh padding/defaults`);
       }
     }
@@ -1045,7 +1089,7 @@ for (const fresh of [true, false]) {
 test("Scene3D keeps a skinned mesh's shadow-casting flag in the draw bundle", () => {
   const { env, api } = loadFreshSceneAPI();
   const F32 = vm.runInContext("Float32Array", env.context);
-  const skinned = (castShadow) => {
+  const skinned = (castShadow: boolean) => {
     const object = retainedTriangle({ id: "skinned-" + castShadow, castShadow }, F32);
     object.vertices = {
       ...object.vertices,
@@ -1080,7 +1124,7 @@ test("Scene3D never frustum-culls a skinned shadow caster, so players just off s
 test("Scene3D retains a skinned morph mesh whose snapshot is revisioned, and no other morph mesh", () => {
   const { env, api } = loadFreshSceneAPI();
   const F32 = vm.runInContext("Float32Array", env.context);
-  const morphed = (skinnedEntry) => {
+  const morphed = (skinnedEntry: boolean) => {
     const object = retainedTriangle({ id: "morphed-" + skinnedEntry }, F32);
     object.vertices = { ...object.vertices, joints: new F32(12), weights: new F32([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]) };
     object.skin = { jointMatrices: new F32([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) };
@@ -1120,21 +1164,21 @@ test("Scene3D generated solids share one immutable stream per shape within a sce
     const batches = bundle.instancedMeshes;
     assert.equal(bundle.meshObjects.length, 0);
     assert.equal(batches.length, 2);
-    assert.equal(new Set(Array.from(batches, (m: {vertices: unknown}) => m.vertices)).size, 1);
+    assert.equal(new Set(Array.from(batches, (m) => m.vertices)).size, 1);
     assert.equal(batches[0].transforms[12], -2);
     assert.equal(batches[1].transforms[16 + 12], 3);
     assert.equal(api.sceneRaycastPick(160, 90, 320, 180, bundle.camera, bundle).object.id, "tile-2");
     h.renderer.render(bundle, viewport);
     const counts = (start: number) => gl.ops.slice(start)
-      .filter((op: unknown[]) => op[0] === "drawArraysInstanced" && op[3] === 36)
-      .map((op: number[]) => op[4]).sort();
+      .filter((op) => op[0] === "drawArraysInstanced" && op[3] === 36)
+      .map((op) => op[4]).sort();
     assert.deepEqual(counts(0), [2, 2, 4, 4], "two materials each draw a color and a shadow batch");
 
     const start = gl.ops.length;
     items[2].x = 4;
     items[2].color = "#896431";
     const edited = renderBundle(api, items, 1, [], true, [], false);
-    const moved = Array.from(edited.instancedMeshes as Iterable<any>).find((m) => Array.from(m.sourceObjectIds).includes("tile-2"));
+    const moved = Array.from(edited.instancedMeshes).find((m) => Array.from(m.sourceObjectIds).includes("tile-2"))!;
     assert.equal(moved.transforms[Array.from(moved.sourceObjectIds).indexOf("tile-2") * 16 + 12], 4);
     assert.ok(!api.sceneRaycastPick(160, 90, 320, 180, edited.camera, edited));
     h.renderer.render(edited, viewport);

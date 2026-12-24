@@ -9,7 +9,7 @@ const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.t
 // factory lives in ./runtime-test-harness.ts.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { readBuilt } = require("./built-runtime.ts");
@@ -34,6 +34,14 @@ const {
   readBootstrapSrc,
 } = require("./runtime-test-harness.ts");
 
+type FakeWebGLOptions = import("./runtime-test-harness.ts").FakeWebGLOptions;
+type RuntimeTestEnv = import("./runtime-test-harness.ts").RuntimeTestEnv;
+type VertexData = import("./runtime-test-harness.ts").VertexData;
+
+interface ModelStatus { status: string; asset: string; cached: boolean }
+interface ClipOptions { loop?: boolean; speed?: number; weight?: number; fadeIn?: number; fadeOut?: number }
+type MixerCall = [action: "play" | "stop", clip: string, options?: ClipOptions];
+
 test("typed Scene3D host stages progressive model previews and publishes terminal lifecycle states", () => {
   const coreSource = readBootstrapSrc("10-runtime-scene-core.ts");
 
@@ -49,8 +57,8 @@ test("typed Scene3D host stages progressive model previews and publishes termina
 test("bootstrap loads declarative Scene3D model assets without authored JS", async () => {
   const mount = new FakeElement("div", null);
   mount.id = "scene-model-root";
-  const modelStatuses = [];
-  mount.addEventListener("gosx:scene3d:model-status", (event) => modelStatuses.push(event.detail));
+  const modelStatuses: ModelStatus[] = [];
+  mount.addEventListener("gosx:scene3d:model-status", (event: { detail: ModelStatus }) => modelStatuses.push(event.detail));
 
   const env = createContext({
     elements: [mount],
@@ -195,8 +203,8 @@ test("bootstrap loads declarative Scene3D model assets without authored JS", asy
   assert.equal(modelLabel.textContent, "Model asset");
   assert.ok(modelSprite);
   assert.equal(modelSprite.getAttribute("data-gosx-scene-sprite-fit"), "cover");
-  assert.equal(modelSprite.firstChild.getAttribute("src"), "http://localhost:3000/paper-card.png");
-  const ctx2d = mount.children[0].getContext("2d");
+  assert.equal(modelSprite.firstChild.getAttribute!("src"), "http://localhost:3000/paper-card.png");
+  const ctx2d = mount.children[0].getContext("2d")!;
   assert.ok(ctx2d.ops.some((entry) => entry[0] === "lineTo"));
   assert.equal(env.consoleLogs.error.length, 0);
 });
@@ -392,7 +400,7 @@ test("bootstrap hydrates Scene3D model POINTS from GLB assets", async () => {
 
   assert.equal(env.fetchCalls.some((call) => call.url === "/models/points-lines.glb"), true);
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgl");
-  const gl = mount.children[0].getContext("webgl2");
+  const gl = mount.children[0].getContext("webgl2")!;
   const sentinelIDs = mount.__gosxScene3DSentinels
     ? Array.from(mount.__gosxScene3DSentinels.keys())
     : [];
@@ -447,7 +455,7 @@ test("bootstrap restores GLB Scene3D point layers through the WebGL2 renderer", 
   await flushAsyncWork();
 
   const canvas = mount.children[0];
-  const initialGl = canvas.getContext("webgl2");
+  const initialGl = canvas.getContext("webgl2")!;
   assert.ok(
     initialGl.ops.some((entry) => entry[0] === "drawArrays" && entry[1] === initialGl.POINTS && entry[3] === 3),
     "initial WebGL2 renderer must draw GLB point layers",
@@ -459,7 +467,7 @@ test("bootstrap restores GLB Scene3D point layers through the WebGL2 renderer", 
   canvas.dispatchEvent({ type: "webglcontextrestored" });
   await flushAsyncWork();
 
-  const restoredGl = canvas.getContext("webgl2");
+  const restoredGl = canvas.getContext("webgl2")!;
   assert.notEqual(restoredGl, initialGl);
   assert.ok(
     restoredGl.ops.some((entry) => entry[0] === "getUniformLocation" && entry[1] === "u_defaultSize"),
@@ -514,10 +522,10 @@ test("bootstrap requests opaque WebGL canvas for opaque Scene3D backgrounds", as
   await flushAsyncWork();
 
   const canvas = mount.children[0];
-  const contextCall = canvas.contextCalls.find((call) => call.kind === "webgl2" && call.options && Object.prototype.hasOwnProperty.call(call.options, "alpha"));
+  const contextCall = canvas.contextCalls!.find((call) => call.kind === "webgl2" && call.options && Object.prototype.hasOwnProperty.call(call.options, "alpha"));
   assert.ok(contextCall);
-  assert.equal(contextCall.options.alpha, false);
-  assert.equal(contextCall.options.premultipliedAlpha, false);
+  assert.equal(contextCall.options!.alpha, false);
+  assert.equal(contextCall.options!.premultipliedAlpha, false);
 });
 
 test("bootstrap preserves transparent WebGL canvas when Scene3D asks for alpha", async () => {
@@ -561,10 +569,10 @@ test("bootstrap preserves transparent WebGL canvas when Scene3D asks for alpha",
   await flushAsyncWork();
 
   const canvas = mount.children[0];
-  const contextCall = canvas.contextCalls.find((call) => call.kind === "webgl2" && call.options && Object.prototype.hasOwnProperty.call(call.options, "alpha"));
+  const contextCall = canvas.contextCalls!.find((call) => call.kind === "webgl2" && call.options && Object.prototype.hasOwnProperty.call(call.options, "alpha"));
   assert.ok(contextCall);
-  assert.equal(contextCall.options.alpha, true);
-  assert.equal(contextCall.options.premultipliedAlpha, true);
+  assert.equal(contextCall.options!.alpha, true);
+  assert.equal(contextCall.options!.premultipliedAlpha, true);
 });
 
 test("bootstrap GLB loader extracts skin attributes and evaluates animation joint matrices", async () => {
@@ -601,7 +609,7 @@ test("bootstrap GLB loader extracts skin attributes and evaluates animation join
   mixer.play("bend", { loop: false, fadeIn: 0 });
 
   const animatedTransforms = new env.context.Map();
-  mixer.update(0.5, function(targetNode, property, value) {
+  mixer.update(0.5, function(targetNode: number, property: string, value: Float32Array) {
     animatedTransforms.set(targetNode, {
       [property]: Array.from(value),
     });
@@ -669,11 +677,11 @@ test("bootstrap starts Scene3D GLB model animation playback from model props", a
   runScript(bootstrapSource, env.context, "bootstrap.js");
   const animationApi = env.context.__gosx_scene3d_animation_api;
   const originalCreateMixer = animationApi.createMixer;
-  const calls = [];
-  animationApi.createMixer = function createObservedMixer(...args) {
+  const calls: MixerCall[] = [];
+  animationApi.createMixer = function createObservedMixer(...args: unknown[]) {
     const mixer = originalCreateMixer.apply(this, args);
     const originalPlay = mixer.play.bind(mixer);
-    mixer.play = function observedPlay(name, options) {
+    mixer.play = function observedPlay(name: string, options?: ClipOptions) {
       calls.push(["play", name, options && {
         loop: options.loop,
         speed: options.speed,
@@ -737,12 +745,12 @@ test("bootstrap replays Scene3D GLB model animations when live sequence changes"
   runScript(bootstrapSource, env.context, "bootstrap.js");
   const animationApi = env.context.__gosx_scene3d_animation_api;
   const originalCreateMixer = animationApi.createMixer;
-  const calls = [];
-  animationApi.createMixer = function createObservedMixer(...args) {
+  const calls: MixerCall[] = [];
+  animationApi.createMixer = function createObservedMixer(...args: unknown[]) {
     const mixer = originalCreateMixer.apply(this, args);
     const originalPlay = mixer.play.bind(mixer);
     const originalStop = mixer.stop.bind(mixer);
-    mixer.play = function observedPlay(name, options) {
+    mixer.play = function observedPlay(name: string, options?: ClipOptions) {
       calls.push(["play", name, options && {
         loop: options.loop,
         speed: options.speed,
@@ -751,7 +759,7 @@ test("bootstrap replays Scene3D GLB model animations when live sequence changes"
       }]);
       return originalPlay(name, options);
     };
-    mixer.stop = function observedStop(name, options) {
+    mixer.stop = function observedStop(name: string, options?: ClipOptions) {
       calls.push(["stop", name, options && {
         fadeOut: options.fadeOut,
       }]);
@@ -829,12 +837,12 @@ test("scene3d.live feeds the same Live path as a hub event without a document ev
   runScript(bootstrapSource, env.context, "bootstrap.js");
   const animationApi = env.context.__gosx_scene3d_animation_api;
   const originalCreateMixer = animationApi.createMixer;
-  const calls = [];
-  animationApi.createMixer = function createObservedMixer(...args) {
+  const calls: MixerCall[] = [];
+  animationApi.createMixer = function createObservedMixer(...args: unknown[]) {
     const mixer = originalCreateMixer.apply(this, args);
     const originalPlay = mixer.play.bind(mixer);
     const originalStop = mixer.stop.bind(mixer);
-    mixer.play = function observedPlay(name, options) {
+    mixer.play = function observedPlay(name: string, options?: ClipOptions) {
       calls.push(["play", name, options && {
         loop: options.loop,
         speed: options.speed,
@@ -843,7 +851,7 @@ test("scene3d.live feeds the same Live path as a hub event without a document ev
       }]);
       return originalPlay(name, options);
     };
-    mixer.stop = function observedStop(name, options) {
+    mixer.stop = function observedStop(name: string, options?: ClipOptions) {
       calls.push(["stop", name, options && {
         fadeOut: options.fadeOut,
       }]);
@@ -913,11 +921,11 @@ test("bootstrap starts rigged Scene3D GLB animation from a live event without in
   runScript(bootstrapSource, env.context, "bootstrap.js");
   const animationApi = env.context.__gosx_scene3d_animation_api;
   const originalCreateMixer = animationApi.createMixer;
-  const calls = [];
-  animationApi.createMixer = function createObservedMixer(...args) {
+  const calls: MixerCall[] = [];
+  animationApi.createMixer = function createObservedMixer(...args: unknown[]) {
     const mixer = originalCreateMixer.apply(this, args);
     const originalPlay = mixer.play.bind(mixer);
-    mixer.play = function observedPlay(name, options) {
+    mixer.play = function observedPlay(name: string, options?: ClipOptions) {
       calls.push(["play", name, options && {
         loop: options.loop,
         speed: options.speed,
@@ -991,7 +999,7 @@ test("bootstrap uploads skinned GLB joint matrices through WebGL PBR", async () 
   await flushAsyncWork();
 
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgl");
-  const gl = mount.children[0].getContext("webgl2");
+  const gl = mount.children[0].getContext("webgl2")!;
   assert.ok(gl.ops.some((entry) => entry[0] === "getAttribLocation" && entry[1] === "a_joints"));
   assert.ok(gl.ops.some((entry) => entry[0] === "getAttribLocation" && entry[1] === "a_weights"));
   assert.ok(gl.ops.some((entry) => entry[0] === "uniform1i" && entry[1] === "u_hasSkin" && entry[2] === 1));
@@ -1007,8 +1015,12 @@ test("bootstrap uploads skinned GLB joint matrices through WebGL PBR", async () 
 test("bootstrap uploads a 128-joint rig through the WebGL joint palette texture", async () => {
   const mount = new FakeElement("div", null);
   mount.id = "scene-model-skinned-128-root";
+  type PixelTexImageArgs = [target: GLenum, level: GLint, internalFormat: GLint, width: GLsizei, height: GLsizei,
+    border: GLint, format: GLenum, type: GLenum, pixels: VertexData | null];
   class PaletteGL extends FakeWebGLContext {
-    constructor(options) {
+    declare paletteUploads: { width: number; floats: number }[];
+
+    constructor(options?: FakeWebGLOptions) {
       super(options);
       this.MAX_COMBINED_TEXTURE_IMAGE_UNITS = 0x8B4D;
       this.MAX_TEXTURE_IMAGE_UNITS = 0x8872;
@@ -1017,18 +1029,18 @@ test("bootstrap uploads a 128-joint rig through the WebGL joint palette texture"
       this.UNPACK_FLIP_Y_WEBGL = 0x9240;
       this.paletteUploads = [];
     }
-    getParameter(param) {
+    getParameter(param: GLenum) {
       if (param === this.MAX_COMBINED_TEXTURE_IMAGE_UNITS) return 32;
       if (param === this.MAX_TEXTURE_IMAGE_UNITS) return 16;
       if (param === this.MAX_TEXTURE_SIZE) return 4096;
       return super.getParameter(param);
     }
     pixelStorei() {}
-    texImage2D(...args) {
+    texImage2D(...args: PixelTexImageArgs) {
       super.texImage2D(...args);
-      if (args[2] === this.RGBA32F && args[4] === 1) this.paletteUploads.push({ width: args[3], floats: args[8].length });
+      if (args[2] === this.RGBA32F && args[4] === 1) this.paletteUploads.push({ width: args[3], floats: args[8]!.length });
     }
-    texSubImage2D(target, level, x, y, width, height, format, type, data) {
+    texSubImage2D(target: GLenum, level: GLint, x: GLint, y: GLint, width: GLsizei, height: GLsizei, format: GLenum, type: GLenum, data: VertexData) {
       this.ops.push(["texSubImage2D", width, height]);
       this.paletteUploads.push({ width, floats: data.length });
     }
@@ -1056,9 +1068,9 @@ test("bootstrap uploads a 128-joint rig through the WebGL joint palette texture"
   await flushAsyncWork();
 
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgl");
-  const gl = mount.children[0].getContext("webgl2");
-  assert.ok(gl.paletteUploads.length > 0, "palette texture was uploaded");
-  assert.ok(gl.paletteUploads.every((u) => u.width === 128 * 4 && u.floats === 128 * 16));
+  const gl = mount.children[0].getContext("webgl2")!;
+  assert.ok(gl.paletteUploads!.length > 0, "palette texture was uploaded");
+  assert.ok(gl.paletteUploads!.every((u) => u.width === 128 * 4 && u.floats === 128 * 16));
   assert.ok(gl.ops.some((e) => e[0] === "uniform1i" && e[1] === "u_jointTexCount" && e[2] === 128));
   assert.ok(gl.ops.some((e) => e[0] === "uniform1i" && e[1] === "u_jointTexture" && e[2] === 31));
   assert.ok(!gl.ops.some((e) => e[0] === "uniformMatrix4fv" && e[1] === "u_jointMatrices[0]" && e[3] > 64 * 16));
@@ -1097,14 +1109,14 @@ test("bootstrap casts a skinned GLB's WebGL shadow through the joint palette", a
   await flushAsyncWork();
 
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgl");
-  const gl = mount.children[0].getContext("webgl2");
+  const gl = mount.children[0].getContext("webgl2")!;
   const shadowDraws = gl.ops.filter((e) => (e[0] === "drawArrays" || e[0] === "drawElements") && (() => {
-    const source = gl.programShaderSources(gl.programs.find((p) => p.id === e[e.length - 1]));
+    const source = gl.programShaderSources(gl.programs.find((p) => p.id === e[e.length - 1])!);
     return source.includes("u_lightViewProjection") && source.includes("a_joints");
   })());
   assert.ok(shadowDraws.length > 0, "the skinned model draws into the shadow map with a skinning depth program");
-  const depth = gl.programs.find((p) => /u_lightViewProjection/.test(gl.programShaderSources(p)) && /a_joints/.test(gl.programShaderSources(p)));
-  let active = null;
+  const depth = gl.programs.find((p) => /u_lightViewProjection/.test(gl.programShaderSources(p)) && /a_joints/.test(gl.programShaderSources(p)))!;
+  let active: number | null = null;
   const paletteInDepth = gl.ops.some((e) => {
     if (e[0] === "useProgram") active = e[1];
     return active === depth.id && e[0] === "uniformMatrix4fv" && e[1] === "u_jointMatrices[0]" && e[3] === 32;
@@ -1161,7 +1173,7 @@ test("bootstrap renders a skinned GLB through the Selena material (default flip 
   await flushAsyncWork();
 
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgl");
-  const gl = mount.children[0].getContext("webgl2");
+  const gl = mount.children[0].getContext("webgl2")!;
 
   // "rimGain" is only ever looked up by sceneSelenaUniformLocations, so its
   // presence proves the SKINNED Selena program actually compiled and bound —
@@ -1281,7 +1293,7 @@ test("bootstrap.js publishes the same animation API as the animation chunk", asy
   await flushAsyncWork();
   const chunk = createContext({});
   runScript(readBuilt("bootstrap-feature-scene3d-animation.js"), chunk.context, "bootstrap-feature-scene3d-animation.js");
-  const names = (env: any) => Object.keys(env.context.__gosx_scene3d_animation_api).sort();
+  const names = (env: Pick<RuntimeTestEnv, "context">) => Object.keys(env.context.__gosx_scene3d_animation_api).sort();
   assert.ok(names(chunk).includes("buildCrowdAtlas"));
   assert.deepEqual(names(whole), names(chunk));
 });

@@ -8,6 +8,10 @@ const assert = require("node:assert/strict");
 const { flushAsyncWork, bootstrapFeatureScene3DCommandSource, runScript } = require("./runtime-test-harness.ts");
 const { SET_CAMERA, mountScene, drag, distance, aimError } = require("./runtime-camera-test-helpers.ts");
 
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type MountedScene = import("./runtime-camera-test-helpers.ts").MountedScene;
+type Vector3 = import("./runtime-camera-test-helpers.ts").Vector3;
+
 test("orbit ignores a pointer gesture claimed by a pick, then accepts the next drag", async () => {
   const { mounted, canvas } = await mountScene({ controls: "orbit", controlTarget: { x: 0, y: 0, z: 0 } });
   mounted.handle.setCamera({ kind: "perspective", x: 0, y: 5, z: 30, fov: 60 });
@@ -38,7 +42,7 @@ test("a camera with an orbit target is aimed at it and orbits around it", async 
   assert.ok(Math.abs(after.x - before.x) > 0.1 || Math.abs(after.z - before.z) > 0.1, "drag did not orbit");
   assert.ok(Math.abs(distance(after, target) - radius) < 1e-6, "orbit left the new target's sphere");
   assert.ok(aimError(after, target) < 1e-6, "orbit lost the new target");
-  assert.equal(JSON.stringify(mounted.handle.getTelemetry().orbit.target), JSON.stringify(target));
+  assert.equal(JSON.stringify(mounted.handle.getTelemetry().orbit!.target), JSON.stringify(target));
 });
 
 test("orbit target survives a camera with no orbit and changes with the next one", async () => {
@@ -79,7 +83,7 @@ test("an orbit-only camera command keeps the pose and changes the target", async
   const before = mounted.handle.getCamera();
   await mounted.handle.applyCommands([{ kind: SET_CAMERA, data: Object.assign({}, before, { orbit: { target: { x: 5, y: 0, z: 0 } } }) }]);
   await flushAsyncWork();
-  assert.equal(JSON.stringify(mounted.handle.getTelemetry().orbit.target), JSON.stringify({ x: 5, y: 0, z: 0 }));
+  assert.equal(JSON.stringify(mounted.handle.getTelemetry().orbit!.target), JSON.stringify({ x: 5, y: 0, z: 0 }));
 });
 
 test("setOrbit keeps the camera position and turns it to the new target", async () => {
@@ -134,12 +138,12 @@ test("a zero limit in an orbit update leaves that limit as it is", async () => {
   assert.ok(Math.abs(Math.asin((camera.y - target.y) / distance(camera, target))) <= 0.3 + 1e-6, "pitch limit was reset by a zero");
 });
 
-const elevation = (camera, target) => Math.asin((camera.y - target.y) / distance(camera, target));
-async function dragDown(mounted, canvas, times = 4) { // the camera goes down when the pointer moves up
+const elevation = (camera: Vector3, target: Vector3) => Math.asin((camera.y - target.y) / distance(camera, target));
+async function dragDown(mounted: MountedScene, canvas: FakeElement, times = 4) { // the camera goes down when the pointer moves up
   for (let i = 0; i < times; i++) { drag(canvas, [320, 700], [320, 100]); await flushAsyncWork(); }
   return mounted.handle.getCamera();
 }
-async function dragUp(mounted, canvas, times = 4) {
+async function dragUp(mounted: MountedScene, canvas: FakeElement, times = 4) {
   for (let i = 0; i < times; i++) { drag(canvas, [320, 100], [320, 700]); await flushAsyncWork(); }
   return mounted.handle.getCamera();
 }
@@ -232,17 +236,15 @@ test("camera batches preserve earlier orbit updates when a later camera omits or
     { kind: SET_CAMERA, data: { ...camera, x: 12 } },
   ]);
   await flushAsyncWork();
-  assert.equal(JSON.stringify(mounted.handle.getTelemetry().orbit.target), JSON.stringify(target));
+  assert.equal(JSON.stringify(mounted.handle.getTelemetry().orbit!.target), JSON.stringify(target));
   assert.ok(aimError(mounted.handle.getCamera(), target) < 1e-6);
 });
 
 test("scoped orbit buttons honor camera bounds, ignore unknown actions and reset", async () => {
-  const { mount, mounted } = await mountScene({ controls: "orbit", controlMinDistance: 5.9 }, {}, (env: {
-    context: { document: { getElementById(id: string): { setAttribute(name: string, value: string): void } } };
-  }) => {
+  const { mount, mounted } = await mountScene({ controls: "orbit", controlMinDistance: 5.9 }, {}, (env) => {
     env.context.document.getElementById("scene-camera-commands").setAttribute("data-gosx-scene3d-control-scope", "");
   });
-  const button = mount.ownerDocument.createElement("button");
+  const button = mount.ownerDocument!.createElement("button");
   mount.appendChild(button);
   const press = async (action: string) => {
     button.setAttribute("data-gosx-scene3d-orbit", action);

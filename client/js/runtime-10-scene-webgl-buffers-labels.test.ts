@@ -10,7 +10,7 @@ const { sceneFactoryProbe } = require("./scene3d-test-source.ts");
 // factory lives in ./runtime-test-harness.ts.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -26,6 +26,12 @@ const {
   flushAsyncWork,
   CUSTOM_POST_TIME_LAYOUT_FIXTURE,
 } = require("./runtime-test-harness.ts");
+
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type FakeWebGLContext = import("./runtime-test-harness.ts").FakeWebGLContext;
+type SceneObjectRecord = import("./runtime-test-harness.ts").SceneObjectRecord;
+type ScenePointsRecord = import("./runtime-test-harness.ts").ScenePointsRecord;
+type Vector3 = import("./runtime-test-harness.ts").Vector3;
 
 test("bootstrap releases replaced static point WebGL buffers on live updates", async () => {
   const env = createContext({
@@ -51,7 +57,7 @@ test("bootstrap releases replaced static point WebGL buffers on live updates", a
   const renderer = backend.create(canvas, { background: "#000000" }, { tier: "full" });
   assert.equal(renderer && renderer.type, "webgl-pbr");
 
-  const point = {
+  const point: ScenePointsRecord = {
     id: "stars",
     count: 2,
     positions: [0, 0, 0, 1, 0, 0],
@@ -141,7 +147,7 @@ test("bootstrap reuses static point WebGL buffers across transient point records
   const nextColors = new Float32Array([1, 0.4, 0.5, 1, 0.4, 1, 0.9, 1]);
   const viewport = { cssWidth: 320, cssHeight: 180, pixelWidth: 320, pixelHeight: 180, pixelRatio: 1 };
 
-  function bundleWith(pointColors) {
+  function bundleWith(pointColors?: Float32Array) {
     return {
       bundleVersion: api.SCENE_RENDER_BUNDLE_VERSION,
       background: "#000000",
@@ -297,18 +303,18 @@ test("bootstrap reuses static opaque Scene3D buffers across dynamic-only runtime
   let rafCount = 0;
   // Allow four frame callbacks. Async shared-runtime mount setup can consume
   // the first wait before the first paint-boundary callback is queued.
-  env.context.requestAnimationFrame = (callback) => {
+  env.context.requestAnimationFrame = (callback: FrameRequestCallback) => {
     if (rafCount >= 4) return 0;
     rafCount += 1;
     return setTimeout(() => callback(rafCount * 16), 0);
   };
-  env.context.cancelAnimationFrame = (handle) => clearTimeout(handle);
+  env.context.cancelAnimationFrame = (handle: number) => clearTimeout(handle);
 
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
   await flushAsyncWork();
 
-  const gl = mount.children[0].getContext("webgl");
+  const gl = mount.children[0].getContext("webgl")!;
   assert.ok(env.engineRenderCalls.length >= 2);
   assert.equal(gl.ops.filter((entry) => entry[0] === "bufferData" && entry[2] === 4).length, 1);
 });
@@ -383,18 +389,18 @@ test("bootstrap invalidates static opaque Scene3D buffers when camera clip state
   let rafCount = 0;
   // Allow four frame callbacks. Async shared-runtime mount setup can consume
   // the first wait before the first paint-boundary callback is queued.
-  env.context.requestAnimationFrame = (callback) => {
+  env.context.requestAnimationFrame = (callback: FrameRequestCallback) => {
     if (rafCount >= 4) return 0;
     rafCount += 1;
     return setTimeout(() => callback(rafCount * 16), 0);
   };
-  env.context.cancelAnimationFrame = (handle) => clearTimeout(handle);
+  env.context.cancelAnimationFrame = (handle: number) => clearTimeout(handle);
 
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
   await flushAsyncWork();
 
-  const gl = mount.children[0].getContext("webgl");
+  const gl = mount.children[0].getContext("webgl")!;
   assert.ok(env.engineRenderCalls.length >= 2);
   assert.equal(gl.ops.filter((entry) => entry[0] === "bufferData" && entry[2] === 4).length, 2);
 });
@@ -469,18 +475,18 @@ test("bootstrap invalidates static opaque Scene3D buffers when shared-runtime li
   let rafCount = 0;
   // Allow four frame callbacks. Async shared-runtime mount setup can consume
   // the first wait before the first paint-boundary callback is queued.
-  env.context.requestAnimationFrame = (callback) => {
+  env.context.requestAnimationFrame = (callback: FrameRequestCallback) => {
     if (rafCount >= 4) return 0;
     rafCount += 1;
     return setTimeout(() => callback(rafCount * 16), 0);
   };
-  env.context.cancelAnimationFrame = (handle) => clearTimeout(handle);
+  env.context.cancelAnimationFrame = (handle: number) => clearTimeout(handle);
 
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
   await flushAsyncWork();
 
-  const gl = mount.children[0].getContext("webgl");
+  const gl = mount.children[0].getContext("webgl")!;
   assert.ok(env.engineRenderCalls.length >= 2);
   assert.equal(gl.ops.filter((entry) => entry[0] === "bufferData" && entry[2] === 4).length, 2);
 });
@@ -550,7 +556,7 @@ test("bootstrap prefers engine-batched Scene3D pass payloads when present", asyn
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
 
-  const gl = mount.children[0].getContext("webgl");
+  const gl = mount.children[0].getContext("webgl")!;
   assert.deepEqual(gl.bufferUploads.get(4), [1, 0, 0, 2, 0, 0]);
 });
 
@@ -640,18 +646,18 @@ test("bootstrap keeps static Scene3D bundle-pass caches isolated per pass", asyn
   let rafCount = 0;
   // Allow four frame callbacks. Async shared-runtime mount setup can consume
   // the first wait before the first paint-boundary callback is queued.
-  env.context.requestAnimationFrame = (callback) => {
+  env.context.requestAnimationFrame = (callback: FrameRequestCallback) => {
     if (rafCount >= 4) return 0;
     rafCount += 1;
     return setTimeout(() => callback(rafCount * 16), 0);
   };
-  env.context.cancelAnimationFrame = (handle) => clearTimeout(handle);
+  env.context.cancelAnimationFrame = (handle: number) => clearTimeout(handle);
 
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
   await flushAsyncWork();
 
-  const gl = mount.children[0].getContext("webgl");
+  const gl = mount.children[0].getContext("webgl")!;
   assert.ok(env.engineRenderCalls.length >= 2);
   assert.deepEqual(gl.bufferUploads.get(4), [1, 0, 0, 2, 0, 0]);
   assert.deepEqual(gl.bufferUploads.get(7), [-4, 0, 2, -3, 0, 2]);
@@ -721,7 +727,7 @@ test("bootstrap clamps engine-batched Scene3D pass vertex counts to uploaded geo
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
 
-  const gl = mount.children[0].getContext("webgl");
+  const gl = mount.children[0].getContext("webgl")!;
   assert.ok(gl.ops.some((entry) => entry[0] === "drawArrays" && entry[3] === 2));
   assert.ok(!gl.ops.some((entry) => entry[0] === "drawArrays" && entry[3] === 99));
 });
@@ -779,7 +785,7 @@ test("bootstrap reuses opaque Scene3D WebGL state transitions within a frame", a
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
 
-  const gl = mount.children[0].getContext("webgl");
+  const gl = mount.children[0].getContext("webgl")!;
   assert.equal(gl.ops.filter((entry) => entry[0] === "disable" && entry[1] === gl.BLEND).length, 1);
   assert.equal(gl.ops.filter((entry) => entry[0] === "enable" && entry[1] === gl.DEPTH_TEST).length, 1);
   assert.equal(gl.ops.filter((entry) => entry[0] === "depthMask" && entry[1] === true).length, 1);
@@ -841,7 +847,7 @@ test("bootstrap depth-sorts alpha Scene3D objects before upload", async () => {
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
 
-  const gl = mount.children[0].getContext("webgl");
+  const gl = mount.children[0].getContext("webgl")!;
   assert.deepEqual(gl.bufferUploads.get(7), [
     -4, 0, 2, -3, 0, 2,
     4, 0, -2, 3, 0, -2,
@@ -903,8 +909,8 @@ test("bootstrap uploads engine-clipped Scene3D segments directly", async () => {
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
 
-  const gl = mount.children[0].getContext("webgl");
-  const clipped = gl.bufferUploads.get(4);
+  const gl = mount.children[0].getContext("webgl")!;
+  const clipped = gl.bufferUploads.get(4)!;
   assert.equal(clipped.length, 6);
   assert.ok(Math.abs(clipped[0] + 1.475) < 0.001);
   assert.ok(Math.abs(clipped[1]) < 0.001);
@@ -966,7 +972,7 @@ test("bootstrap honors engine-side Scene3D view-cull metadata", async () => {
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
 
-  const gl = mount.children[0].getContext("webgl");
+  const gl = mount.children[0].getContext("webgl")!;
   assert.deepEqual(gl.bufferUploads.get(4) || [], []);
   assert.equal(gl.ops.some((entry) => entry[0] === "drawArrays"), false);
 });
@@ -1084,7 +1090,7 @@ test("bootstrap renders mixed native Scene3D primitives", async () => {
   const canvas = mount.firstElementChild;
   assert.equal(canvas.tagName, "CANVAS");
 
-  const ctx2d = canvas.getContext("2d");
+  const ctx2d = canvas.getContext("2d")!;
   const strokeCount = ctx2d.ops.filter((entry) => entry[0] === "stroke").length;
   const lineCount = ctx2d.ops.filter((entry) => entry[0] === "lineTo").length;
   const labelLayer = mount.children[1];
@@ -1273,11 +1279,11 @@ test("bootstrap routes native Scene3D material profiles through WebGL pass plann
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
 
-  const gl = mount.children[0].getContext("webgl");
+  const gl = mount.children[0].getContext("webgl")!;
   assert.ok(!gl.bufferUploads.has(1));
-  assert.ok(Array.isArray(gl.bufferUploads.get(4)) && gl.bufferUploads.get(4).length > 0);
-  assert.ok(Array.isArray(gl.bufferUploads.get(7)) && gl.bufferUploads.get(7).length > 0);
-  assert.ok(Array.isArray(gl.bufferUploads.get(10)) && gl.bufferUploads.get(10).length > 0);
+  assert.ok(Array.isArray(gl.bufferUploads.get(4)) && gl.bufferUploads.get(4)!.length > 0);
+  assert.ok(Array.isArray(gl.bufferUploads.get(7)) && gl.bufferUploads.get(7)!.length > 0);
+  assert.ok(Array.isArray(gl.bufferUploads.get(10)) && gl.bufferUploads.get(10)!.length > 0);
   assert.ok(gl.ops.some((entry) => entry[0] === "blendFunc" && entry[1] === gl.SRC_ALPHA && entry[2] === gl.ONE_MINUS_SRC_ALPHA));
   assert.ok(gl.ops.some((entry) => entry[0] === "blendFunc" && entry[1] === gl.SRC_ALPHA && entry[2] === gl.ONE));
   assert.ok(gl.ops.filter((entry) => entry[0] === "drawArrays" && entry[3] > 0).length >= 3);
@@ -1348,7 +1354,7 @@ test("bootstrap tints native Scene3D geometry with declarative lights and enviro
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
 
-  const gl = mount.children[0].getContext("webgl");
+  const gl = mount.children[0].getContext("webgl")!;
   const uploadedColors = gl.bufferUploads.get(5);
   assert.ok(Array.isArray(uploadedColors) && uploadedColors.length > 0);
   assert.ok(uploadedColors[0] > uploadedColors[2]);
@@ -1582,7 +1588,7 @@ test("a label, a sprite or HTML with occlude hides behind a filled mesh, and onl
   // A square of a character. The joint has moved it 3 to the right, and its object stands 1.5 to the right.
   const body = { id: "body", kind: "gltf-mesh", wireframe: false, color: "#d06030", x: 1.5, skin: { jointMatrices: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 3, 0, 0, 1] }, vertices: { count: 6,
     positions: [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0], normals: Array(6).fill([0, 0, 1]).flat(), uvs: Array(12).fill(0), joints: Array(24).fill(0), weights: Array(6).fill([1, 0, 0, 0]).flat() } };
-  const cases: Array<[string, any[], any, boolean]> = [
+  const cases: Array<[string, SceneObjectRecord[], Partial<Vector3> & { occlude?: boolean }, boolean]> = [
     ["behind the ball", [ball, floor], { z: -3 }, true],
     ["inside the ball", [ball, floor], {}, true],
     ["behind a ball that no pointer can pick", [{ ...ball, pickable: false }, floor], { z: -3 }, true],
@@ -1610,7 +1616,7 @@ test("a label, a sprite or HTML with occlude hides behind a filled mesh, and onl
     });
     runScript(bootstrapSource, env.context, "bootstrap.js");
     await flushAsyncWork();
-    const all = (element: any): any[] => [element, ...element.children.flatMap(all)];
+    const all = (element: FakeElement): FakeElement[] => [element, ...element.children.flatMap(all)];
     for (const kind of ["label", "sprite", "html"]) {
       const shown = all(mount).find((element) => element.getAttribute(`data-gosx-scene-${kind}`) === kind);
       assert.equal(shown?.getAttribute(`data-gosx-scene-${kind}-visibility`), hidden ? "hidden" : "visible", `${kind} ${name}`);
@@ -1651,7 +1657,7 @@ test("many labels behind a detailed mesh take turns, and all are right once the 
   const raf = installManualRAF(env.context);
   let now = 0;
   const frame = async () => { raf.flush(now += 16); await flushAsyncWork(); };
-  const all = (element: any): any[] => [element, ...element.children.flatMap(all)];
+  const all = (element: FakeElement): FakeElement[] => [element, ...element.children.flatMap(all)];
   const shown = () => all(mount).filter((element) => element.getAttribute("data-gosx-scene-label-visibility") === "visible").length;
   const settle = async () => {
     const counts = [];
@@ -1679,7 +1685,7 @@ test("many labels behind a detailed mesh take turns, and all are right once the 
   }
   await frame();
   await env.context.__gosx.scene3d.dispatchCommands(mount, [{ kind: 2, objectId: "pin", data: { x: 0.43 } }]);
-  const labelZero = all(mount).find((element) => element.getAttribute("data-gosx-scene-label") === "label0");
+  const labelZero = all(mount).find((element) => element.getAttribute("data-gosx-scene-label") === "label0")!;
   assert.equal((await settle()).at(-1), 23);
   assert.equal(labelZero.getAttribute("data-gosx-scene-label-visibility"), "hidden");
   assert.deepEqual(env.consoleLogs.error, []);
@@ -1725,7 +1731,7 @@ test("bootstrap prefers WebGL Scene3D rendering when available", async () => {
   assert.equal(canvas.tagName, "CANVAS");
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgl");
 
-  const gl = canvas.getContext("webgl");
+  const gl = canvas.getContext("webgl")!;
   assert.ok(gl.ops.some((entry) => entry[0] === "bufferData" && entry[3] > 0));
   assert.ok(gl.ops.some((entry) => entry[0] === "drawArrays" && entry[3] > 0));
   assert.equal(env.consoleLogs.warn.length, 0);
@@ -1785,7 +1791,7 @@ test("bootstrap prefers canvas Scene3D rendering on software WebGL backends", as
 test("bootstrap never queries WEBGL_debug_renderer_info when the plain gl.VENDOR/gl.RENDERER already return real strings", async () => {
   const mount = new FakeElement("div", null);
   mount.id = "scene-webgl-unmasked-renderer";
-  let glInstance = null;
+  let glInstance: FakeWebGLContext = null!;
 
   const env = createContext({
     elements: [mount],
@@ -1836,7 +1842,7 @@ test("bootstrap never queries WEBGL_debug_renderer_info when the plain gl.VENDOR
 test("bootstrap falls back to WEBGL_debug_renderer_info only when the plain query is masked, and uses its unmasked result", async () => {
   const mount = new FakeElement("div", null);
   mount.id = "scene-webgl-masked-renderer";
-  let glInstance = null;
+  let glInstance: FakeWebGLContext = null!;
 
   const env = createContext({
     elements: [mount],
@@ -2135,7 +2141,7 @@ test("WebGL customPost receives mounted scene time when paused and rewound", asy
 
   const gl = mount.children[0].getContext("webgl2") || mount.children[0].getContext("webgl");
   assert.ok(gl, "expected a fake WebGL context on the scene canvas");
-  const uniform1fValues = (name) => gl.ops
+  const uniform1fValues = (name: string) => gl.ops
     .filter((entry) => entry[0] === "uniform1f" && entry[1] === name)
     .map((entry) => entry[2]);
 
@@ -2143,7 +2149,7 @@ test("WebGL customPost receives mounted scene time when paused and rewound", asy
   assert.ok(firstTimes.length > 0,
     "the custom post pass must upload the reserved `time` uniform at least once");
   assert.ok(firstTimes.every(value => value === 0), "a mounted scene starts at zero, independently of wall time");
-  const handle = mount.__gosxScene3DHandle;
+  const handle = mount.__gosxScene3DHandle!;
   handle.setAnimationClock({timeSeconds: 4});
   await flushAsyncWork(); await flushAsyncWork();
   assert.equal(uniform1fValues("time").at(-1), 4, "the uploaded uniform must follow the mounted scene clock");
@@ -2324,7 +2330,7 @@ test("Scene3D SCENE_CMD_SET_POST_UNIFORMS patches named CustomPost uniforms non-
   assert.equal(state.postEffects.length, 1);
   const passBefore = state.postEffects[0];
   assert.equal(passBefore.name, "test-lens");
-  assert.equal(passBefore.uniforms.uIntensity, 0.25);
+  assert.equal(passBefore.uniforms!.uIntensity, 0.25);
   assert.equal(mount.getAttribute("data-gosx-scene3d-post-uniform-patches"), "0");
   assert.equal(mount.getAttribute("data-gosx-scene3d-post-uniform-patch-misses"), "0");
 
@@ -2339,8 +2345,8 @@ test("Scene3D SCENE_CMD_SET_POST_UNIFORMS patches named CustomPost uniforms non-
   // (a) same array, same pass object — non-destructive; only .uniforms changed.
   assert.equal(state.postEffects.length, 1, "no pass added/removed");
   assert.strictEqual(state.postEffects[0], passBefore, "pass object identity preserved (non-destructive patch)");
-  assert.equal(state.postEffects[0].uniforms.uIntensity, 0.9, "existing uniform patched");
-  assert.equal(state.postEffects[0].uniforms.uNew, 3, "new uniform key merged in");
+  assert.equal(state.postEffects[0].uniforms!.uIntensity, 0.9, "existing uniform patched");
+  assert.equal(state.postEffects[0].uniforms!.uNew, 3, "new uniform key merged in");
   assert.equal(state.postEffects[0].vertexGLSL, customVertexGLSL, "shader payload (vertexGLSL) untouched");
   assert.equal(state.postEffects[0].fragmentGLSL, customFragmentGLSL, "shader payload (fragmentGLSL) untouched");
   assert.equal(state.postEffects[0].stage, "beforeTonemap", "non-uniform field untouched");
@@ -2353,8 +2359,8 @@ test("Scene3D SCENE_CMD_SET_POST_UNIFORMS patches named CustomPost uniforms non-
   ]);
   assert.equal(state.postEffects.length, 1);
   assert.strictEqual(state.postEffects[0], passBefore, "unmatched patch must not touch the existing pass");
-  assert.equal(state.postEffects[0].uniforms.uIntensity, 0.9, "unmatched patch leaves prior uniforms alone");
-  assert.equal(state.postEffects[0].uniforms.x, undefined, "unmatched patch's uniforms never land anywhere");
+  assert.equal(state.postEffects[0].uniforms!.uIntensity, 0.9, "unmatched patch leaves prior uniforms alone");
+  assert.equal(state.postEffects[0].uniforms!.x, undefined, "unmatched patch's uniforms never land anywhere");
   assert.equal(mount.getAttribute("data-gosx-scene3d-post-uniform-patches"), "1", "applied counter unchanged on a miss");
   assert.equal(mount.getAttribute("data-gosx-scene3d-post-uniform-patch-misses"), "1", "miss counter bumped");
 });
@@ -2419,15 +2425,22 @@ const SELENA_LANDING_PAD_LAYOUT = {
   metal: { buffer: 0 },
 };
 
+interface LandingPadOptions {
+  withLines?: boolean;
+  renderTruth?: boolean;
+  incompleteSelena?: boolean;
+  rejectShaderSources?: string[];
+}
+
 // mountSelenaLandingPadScene mounts one Selena-material plane, optionally
 // alongside a LinesGeometry/GlowMaterial mesh. Everything else is held equal
 // so the lines mesh is the only variable between the two cases.
-async function mountSelenaLandingPadScene(options) {
+async function mountSelenaLandingPadScene(options?: LandingPadOptions) {
   const opts = options || {};
   const mount = new FakeElement("div", null);
   mount.id = "scene-selena-landing-pad-root";
 
-  const material = {
+  const material: { shaderLayout?: object; [field: string]: unknown } = {
     name: "landing-pad",
     kind: "custom",
     // The companion StandardMaterial color. When the renderer substitutes the
@@ -2448,8 +2461,8 @@ async function mountSelenaLandingPadScene(options) {
     delete material.shaderLayout;
   }
 
-  const materials = [material];
-  const objects = [
+  const materials: object[] = [material];
+  const objects: object[] = [
     {
       id: "landing-pad",
       kind: "plane",
@@ -2522,7 +2535,7 @@ async function mountSelenaLandingPadScene(options) {
 
 // selenaLandingPadDrawSummary splits the frame's triangle draws by the program
 // that was bound when each one was issued.
-function selenaLandingPadDrawSummary(gl) {
+function selenaLandingPadDrawSummary(gl: FakeWebGLContext) {
   const selenaProgram = gl.programMatching("landingPadTint");
   const triangleDraws = gl.ops.filter((entry) => entry[0] === "drawArrays" && entry[1] === gl.TRIANGLES);
   const selenaID = selenaProgram ? selenaProgram.id : null;
@@ -2581,7 +2594,7 @@ test("Scene3D WebGL reports a material fallback through render truth and the con
   const failedCount = Number(failed.mount.getAttribute("data-gosx-scene3d-render-mesh-material-fallback"));
   assert.ok(failedCount >= 1,
     "a Selena shader the driver rejected must raise the material-fallback counter, got " + failedCount);
-  assert.match(failed.mount.getAttribute("data-gosx-scene3d-render-mesh-material-fallback-detail"),
+  assert.match(failed.mount.getAttribute("data-gosx-scene3d-render-mesh-material-fallback-detail")!,
     /selena-compile@LandingPad/,
     "the detail attribute must name the reason and the material");
   assert.ok(failed.env.consoleLogs.warn.some((line) => String(line).includes("Selena shader compilation failed")),
@@ -2597,7 +2610,7 @@ test("Scene3D WebGL reports a material fallback through render truth and the con
   const incompleteCount = Number(incomplete.mount.getAttribute("data-gosx-scene3d-render-mesh-material-fallback"));
   assert.ok(incompleteCount >= 1,
     "an incomplete Selena envelope must raise the material-fallback counter, got " + incompleteCount);
-  assert.match(incomplete.mount.getAttribute("data-gosx-scene3d-render-mesh-material-fallback-detail"),
+  assert.match(incomplete.mount.getAttribute("data-gosx-scene3d-render-mesh-material-fallback-detail")!,
     /selena-not-usable/,
     "the detail attribute must distinguish an unusable envelope from a compile failure");
   assert.ok(incomplete.env.consoleLogs.warn.some((line) => String(line).includes("Selena material is incomplete")),

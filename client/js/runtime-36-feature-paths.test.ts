@@ -24,7 +24,10 @@ const {
 const ENGINES_URL = "/gosx/assets/runtime/bootstrap-feature-engines.7b56.js";
 const TEXTLAYOUT_URL = "/gosx/assets/runtime/bootstrap-feature-textlayout.c072.js";
 
-function sceneContext(props, routes) {
+type RuntimeTestEnv = import("./runtime-test-harness.ts").RuntimeTestEnv;
+type FetchRoute = import("./runtime-test-harness.ts").FetchRoute;
+
+function sceneContext(props: object, routes: Record<string, FetchRoute>) {
   const mount = new FakeElement("div", null);
   mount.id = "scene-root";
   const contract = new FakeElement("script", null);
@@ -63,7 +66,7 @@ function sceneContext(props, routes) {
   return { env, mount };
 }
 
-function fetchedURLs(env) {
+function fetchedURLs(env: RuntimeTestEnv) {
   return env.fetchCalls.map((call) => String(call.url));
 }
 

@@ -7,7 +7,7 @@
 // factory lives in ./runtime-test-harness.ts.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -32,6 +32,17 @@ const {
   scene3DCommandFetchRoutes,
 } = require("./runtime-test-harness.ts");
 
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type FakeGPUDeviceLoss = import("./runtime-test-harness.ts").FakeGPUDeviceLoss;
+type RuntimeTestEnv = import("./runtime-test-harness.ts").RuntimeTestEnv;
+
+interface BackendEntry { kind: string }
+type EmittedEvent = import("./runtime-test-harness.ts").EmittedEvent<{
+  reason?: string; to?: string;
+  deviceLostReason?: string; deviceLostMessage?: string;
+  adapterInfo?: { vendor: string };
+}>;
+
 test("bootstrap registers and selects Scene3D backends through registry", async () => {
   const env = createContext({});
   runScript(bootstrapSource, env.context, "bootstrap.js");
@@ -39,8 +50,8 @@ test("bootstrap registers and selects Scene3D backends through registry", async 
 
   const registry = env.context.__gosx_scene3d_api.sceneBackendRegistry;
   assert.equal(typeof registry.register, "function");
-  assert.ok(registry.list().some((entry) => entry.kind === "webgl"));
-  assert.ok(registry.list().some((entry) => entry.kind === "canvas2d"));
+  assert.ok(registry.list().some((entry: BackendEntry) => entry.kind === "webgl"));
+  assert.ok(registry.list().some((entry: BackendEntry) => entry.kind === "canvas2d"));
 
   const custom = registry.register("foo", {
     capabilities: ["foo"],
@@ -48,21 +59,21 @@ test("bootstrap registers and selects Scene3D backends through registry", async 
   });
   assert.equal(registry.select({ foo: true, canvas2d: false, canvas: false, webgl: false, webgpu: false }).kind, custom.kind);
   registry.dispose("foo");
-  assert.equal(registry.list().some((entry) => entry.kind === "foo"), false);
+  assert.equal(registry.list().some((entry: BackendEntry) => entry.kind === "foo"), false);
   assert.equal(registry.select({ canvas: false, canvas2d: false, webgl: false, webgl2: false, webgpu: false }), null);
 });
 
 test("selective Scene3D bootstrap prefers WebGPU before first renderer selection", async () => {
   const mount = new FakeElement("div", null);
   mount.id = "scene-webgpu-default";
-  let requestedAdapterOptions = null;
+  let requestedAdapterOptions: GPURequestAdapterOptions = null!;
   const env = createContext({
     elements: [mount],
     enableWebGPU: true,
     enableWebGL2: true,
     navigatorGPU: {
       requestAdapter: async (options) => {
-        requestedAdapterOptions = options;
+        requestedAdapterOptions = options!;
         return {
           requestDevice: async () => ({
             lost: new Promise(() => {}),
@@ -169,7 +180,7 @@ test("selective Scene3D bootstrap prefers WebGPU before first renderer selection
     fetchCalls: env.fetchCalls,
     hasWebGPUAPI: Boolean(env.context.__gosx_scene3d_webgpu_api),
     webgpuProbe: env.context.__gosx_scene3d_webgpu_probe && env.context.__gosx_scene3d_webgpu_probe(),
-    backends: env.context.__gosx_scene3d_api.sceneBackendRegistry.list().map((entry) => entry.kind),
+    backends: env.context.__gosx_scene3d_api.sceneBackendRegistry.list().map((entry: BackendEntry) => entry.kind),
   }));
   assert.equal(mount.getAttribute("data-gosx-scene3d-webgpu-features"), "timestamp-query,shader-f16");
   assert.equal(mount.getAttribute("data-gosx-scene3d-webgpu-required-features"), "shader-f16");
@@ -537,8 +548,8 @@ test("Scene3D WebGPU device loss falls back to WebGL on a replacement canvas", a
   const mount = new FakeElement("div", null);
   mount.id = "scene-webgpu-device-lost";
   let now = 0;
-  const events = [];
-  const env = createContext({
+  const events: EmittedEvent[] = [];
+  const env: RuntimeTestEnv = createContext({
     elements: [mount],
     enableWebGPU: true,
     enableWebGL2: true,
@@ -608,11 +619,11 @@ test("Scene3D WebGPU device loss falls back to WebGL on a replacement canvas", a
   });
   env.context.__testWebGPUDeviceLost = false;
   const originalCreateElement = env.document.createElement.bind(env.document);
-  env.document.createElement = function(tagName) {
+  env.document.createElement = function(tagName: string) {
     const element = originalCreateElement(tagName);
     if (String(tagName || "").toLowerCase() === "canvas") {
       const originalGetContext = element.getContext.bind(element);
-      element.getContext = function(kind, options) {
+      element.getContext = function(this: FakeElement, kind: string, options?: WebGLContextAttributes | null) {
         const contextKind = String(kind || "");
         if (
           this.__webgpuClaimed &&
@@ -623,7 +634,7 @@ test("Scene3D WebGPU device loss falls back to WebGL on a replacement canvas", a
           return null;
         }
         return originalGetContext(kind, options);
-      };
+      } as FakeElement["getContext"];
     }
     return element;
   };
@@ -632,7 +643,7 @@ test("Scene3D WebGPU device loss falls back to WebGL on a replacement canvas", a
   const raf = installManualRAF(env.context);
 
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
-  env.context.__gosx_emit = (level, cat, msg, fields) => {
+  env.context.__gosx_emit = (level: string, cat: string, msg: string, fields?: EmittedEvent["fields"]) => {
     events.push({ level, cat, msg, fields: fields || {} });
   };
   runScript(bootstrapFeatureScene3DSource, env.context, "bootstrap-feature-scene3d.js");
@@ -691,14 +702,14 @@ test("Scene3D WebGPU device loss falls back to WebGL on a replacement canvas", a
 // re-probe, a tick that landed first forced a WebGL step (and a 329 KB chunk
 // fetch) that a probe that finished first skipped. reprobe returns the second
 // adapter request, which the test settles.
-async function mountWebGPUSceneForDeviceLoss(reprobe) {
+async function mountWebGPUSceneForDeviceLoss(reprobe: (adapter: object) => Promise<object | null>) {
   const mount = new FakeElement("div", null);
   mount.id = "scene-webgpu-reprobe";
   let now = 0;
-  let resolveLost = null;
+  let resolveLost: (loss: FakeGPUDeviceLoss) => void = null!;
   let adapterRequests = 0;
-  const events = [];
-  const env = createContext({
+  const events: EmittedEvent[] = [];
+  const env: RuntimeTestEnv = createContext({
     elements: [mount],
     enableWebGPU: true,
     enableWebGL2: true,
@@ -707,7 +718,7 @@ async function mountWebGPUSceneForDeviceLoss(reprobe) {
       requestAdapter: () => {
         adapterRequests += 1;
         const device = {
-          lost: adapterRequests === 1 ? new Promise((resolve) => { resolveLost = resolve; }) : new Promise(() => {}),
+          lost: adapterRequests === 1 ? new Promise<FakeGPUDeviceLoss>((resolve) => { resolveLost = resolve; }) : new Promise(() => {}),
           features: new Set(),
           limits: {},
         };
@@ -751,21 +762,21 @@ async function mountWebGPUSceneForDeviceLoss(reprobe) {
     },
   });
   const originalCreateElement = env.document.createElement.bind(env.document);
-  env.document.createElement = function(tagName) {
+  env.document.createElement = function(tagName: string) {
     const element = originalCreateElement(tagName);
     if (String(tagName || "").toLowerCase() === "canvas") {
       const originalGetContext = element.getContext.bind(element);
-      element.getContext = function(kind, options) {
+      element.getContext = function(this: FakeElement, kind: string, options?: WebGLContextAttributes | null) {
         if (this.__webgpuClaimed && /^(2d|webgl|webgl2|experimental-webgl)$/.test(String(kind || ""))) return null;
         return originalGetContext(kind, options);
-      };
+      } as FakeElement["getContext"];
     }
     return element;
   };
   const timers = installManualTimers(env.context);
   const raf = installManualRAF(env.context);
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
-  env.context.__gosx_emit = (level, cat, msg, fields) => { events.push({ level, cat, msg, fields: fields || {} }); };
+  env.context.__gosx_emit = (level: string, cat: string, msg: string, fields?: EmittedEvent["fields"]) => { events.push({ level, cat, msg, fields: fields || {} }); };
   runScript(freshFeatureBundleSource("scene3d"), env.context, "bootstrap-feature-scene3d.js");
   timers.runDelay(0);
   await flushAsyncWork();
@@ -779,11 +790,11 @@ async function mountWebGPUSceneForDeviceLoss(reprobe) {
   await flushAsyncWork();
   assert.equal(adapterRequests, 2, "the probe re-probes after the loss");
   const webglFetches = () => env.fetchCalls.filter((call) => call.url === "/gosx/bootstrap-feature-scene3d-webgl.js").length;
-  return { env, mount, timers, raf, events, webglFetches, setNow: (ms) => { now = ms; } };
+  return { env, mount, timers, raf, events, webglFetches, setNow: (ms: number) => { now = ms; } };
 }
 
 test("Scene3D WebGPU device loss returns to WebGPU through the re-probe without fetching the WebGL chunk", async () => {
-  let settleReprobe = null;
+  let settleReprobe: () => void = null!;
   const page = await mountWebGPUSceneForDeviceLoss((adapter) => new Promise((resolve) => { settleReprobe = () => resolve(adapter); }));
   page.setNow(4000);
   assert.equal(page.timers.runInterval(2000), 1);
@@ -840,8 +851,8 @@ test("Scene3D WebGPU device loss falls back to WebGL by 3 s plus one watchdog ti
 test("Scene3D WebGPU probe-ready device loss forces typed device-lost fallback", async () => {
   const mount = new FakeElement("div", null);
   mount.id = "scene-webgpu-probe-ready-device-lost";
-  const events = [];
-  const env = createContext({
+  const events: EmittedEvent[] = [];
+  const env: RuntimeTestEnv = createContext({
     elements: [mount],
     enableWebGPU: true,
     enableWebGL2: true,
@@ -912,11 +923,11 @@ test("Scene3D WebGPU probe-ready device loss forces typed device-lost fallback",
     },
   });
   const originalCreateElement = env.document.createElement.bind(env.document);
-  env.document.createElement = function(tagName) {
+  env.document.createElement = function(tagName: string) {
     const element = originalCreateElement(tagName);
     if (String(tagName || "").toLowerCase() === "canvas") {
       const originalGetContext = element.getContext.bind(element);
-      element.getContext = function(kind, options) {
+      element.getContext = function(this: FakeElement, kind: string, options?: WebGLContextAttributes | null) {
         const contextKind = String(kind || "");
         if (
           this.__webgpuClaimed &&
@@ -927,7 +938,7 @@ test("Scene3D WebGPU probe-ready device loss forces typed device-lost fallback",
           return null;
         }
         return originalGetContext(kind, options);
-      };
+      } as FakeElement["getContext"];
     }
     return element;
   };
@@ -935,7 +946,7 @@ test("Scene3D WebGPU probe-ready device loss forces typed device-lost fallback",
   const raf = installManualRAF(env.context);
 
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
-  env.context.__gosx_emit = (level, cat, msg, fields) => {
+  env.context.__gosx_emit = (level: string, cat: string, msg: string, fields?: EmittedEvent["fields"]) => {
     events.push({ level, cat, msg, fields: fields || {} });
   };
   runScript(freshFeatureBundleSource("scene3d"), env.context, "bootstrap-feature-scene3d.js");
@@ -977,7 +988,7 @@ async function mountLostWaterWebGPU() {
   const mount = new FakeElement("div", null);
   mount.id = "scene-water-webgpu-device-lost-terminal";
   let now = 0;
-  const events = [];
+  const events: EmittedEvent[] = [];
   const env = createContext({
     elements: [mount],
     enableWebGPU: true,
@@ -1060,7 +1071,7 @@ async function mountLostWaterWebGPU() {
   env.context.console.info = function() {};
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
   env.context.__gosx_scene3d_perf = true;
-  env.context.__gosx_emit = (level, cat, msg, fields) => {
+  env.context.__gosx_emit = (level: string, cat: string, msg: string, fields?: EmittedEvent["fields"]) => {
     events.push({ level, cat, msg, fields: fields || {} });
   };
   runScript(freshFeatureBundleSource("scene3d"), env.context, "bootstrap-feature-scene3d.js");
@@ -1078,7 +1089,7 @@ async function mountLostWaterWebGPU() {
     mount,
     raf,
     timers,
-    setNow(value) { now = value; },
+    setNow(value: number) { now = value; },
   };
 }
 
@@ -1128,7 +1139,7 @@ test("Scene3D lost WebGPU water recovery becomes terminal after one unavailable 
   assert.equal(mount.getAttribute("data-gosx-scene3d-water-renderer"), "unsupported");
   assert.equal(mount.getAttribute("data-gosx-scene3d-water-unsupported-reason"), "water-webgl2-unavailable");
   assert.equal(mount.getAttribute("data-gosx-scene3d-ready"), "false");
-  const truth = JSON.parse(mount.getAttribute("data-gosx-scene3d-render-backend-truth"));
+  const truth = JSON.parse(mount.getAttribute("data-gosx-scene3d-render-backend-truth")!);
   assert.equal(truth.backend, "unsupported");
   assert.equal(truth.gpu, false);
   assert.equal(truth.fallbackReason, "water-webgl2-unavailable");
@@ -1163,7 +1174,7 @@ test("Scene3D lost WebGPU water recovery becomes terminal after one unavailable 
 test("Scene3D ignores probe-ready while the current lost generation awaits lazy WebGL", async () => {
   const harness = await mountLostWaterWebGPU();
   const { env, events, mount, timers, setNow } = harness;
-  let pendingWebGLScript = null;
+  let pendingWebGLScript: FakeElement = null!;
   env.document.scriptLoader = function(src, scriptElement) {
     assert.equal(src, "/gosx/bootstrap-feature-scene3d-webgl.js");
     env.fetchCalls.push({ url: src, init: {} });
@@ -1182,7 +1193,7 @@ test("Scene3D ignores probe-ready while the current lost generation awaits lazy 
   assert.equal(mount.getAttribute("data-gosx-scene3d-render-watchdog-reason"), "webgpu-device-lost");
 
   runScript(unusableWaterWebGLChunkSource, env.context, "bootstrap-feature-scene3d-webgl.js");
-  pendingWebGLScript.onload({});
+  pendingWebGLScript.onload!({});
   await flushAsyncWork();
 
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "unsupported");
@@ -1194,7 +1205,7 @@ test("Scene3D ignores probe-ready while the current lost generation awaits lazy 
 async function mountReownableWebGLFallback() {
   const mount = new FakeElement("div", null);
   mount.id = "scene-webgpu-double-loss";
-  const events = [];
+  const events: EmittedEvent[] = [];
   const env = createContext({
     elements: [mount],
     enableWebGPU: true,
@@ -1262,7 +1273,7 @@ async function mountReownableWebGLFallback() {
   env.context.console.info = function() {};
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
   env.context.__gosx_scene3d_perf = true;
-  env.context.__gosx_emit = (level, cat, msg, fields) => {
+  env.context.__gosx_emit = (level: string, cat: string, msg: string, fields?: EmittedEvent["fields"]) => {
     events.push({ level, cat, msg, fields: fields || {} });
   };
   runScript(freshFeatureBundleSource("scene3d"), env.context, "bootstrap-feature-scene3d.js");
@@ -1272,7 +1283,7 @@ async function mountReownableWebGLFallback() {
   raf.flush(48);
   await flushAsyncWork();
 
-  let pendingWebGLScript = null;
+  let pendingWebGLScript: FakeElement | null = null;
   env.document.scriptLoader = function(src, scriptElement) {
     assert.equal(src, "/gosx/bootstrap-feature-scene3d-webgl.js");
     env.fetchCalls.push({ url: src, init: {} });
@@ -1281,7 +1292,7 @@ async function mountReownableWebGLFallback() {
   return { env, events, mount, raf, timers, pendingWebGLScript: () => pendingWebGLScript };
 }
 
-async function driveDoubleLossToSharedWebGLWait(harness) {
+async function driveDoubleLossToSharedWebGLWait(harness: Awaited<ReturnType<typeof mountReownableWebGLFallback>>) {
   const { env, mount, raf } = harness;
   const instances = env.context.__testDoubleLossWebGPUInstances;
   const firstCanvas = mount.firstElementChild;
@@ -1326,7 +1337,7 @@ test("Scene3D remounted WebGPU generation re-owns one pending WebGL fetch after 
   const { firstCanvas, firstRenderCount, instances } = await driveDoubleLossToSharedWebGLWait(harness);
 
   runScript(bootstrapFeatureScene3DWebGLSource, env.context, "bootstrap-feature-scene3d-webgl.js");
-  harness.pendingWebGLScript().onload({});
+  harness.pendingWebGLScript()!.onload!({});
   await flushAsyncWork();
   raf.flush(80);
   await flushAsyncWork();
@@ -1339,7 +1350,7 @@ test("Scene3D remounted WebGPU generation re-owns one pending WebGL fetch after 
   assert.ok((mount.firstElementChild.contextCalls || []).some((call) => call.kind === "webgl2" || call.kind === "webgl"));
   assert.ok(mount.firstElementChild.children.some((child) => child.getAttribute("data-gosx-scene-node-layer") === "true"));
   assert.equal(events.filter((event) => event.msg === "renderer-swap" && event.fields.to === "webgl").length, 1);
-  assert.deepEqual(Array.from(instances, (instance) => instance.disposeCount), [1, 1]);
+  assert.deepEqual(Array.from(instances, (instance: { disposeCount: number }) => instance.disposeCount), [1, 1]);
   assert.equal(instances[0].renderCount, firstRenderCount, "A's stale continuation must be inert");
 });
 
@@ -1355,13 +1366,13 @@ test("Scene3D pending WebGL subscribers stay inert when generation B is explicit
   assert.equal(mount.__gosxScene3DHandle, undefined);
 
   runScript(bootstrapFeatureScene3DWebGLSource, env.context, "bootstrap-feature-scene3d-webgl.js");
-  harness.pendingWebGLScript().onload({});
+  harness.pendingWebGLScript()!.onload!({});
   await flushAsyncWork();
 
   assert.equal(mount.__gosxScene3DState, undefined);
   assert.equal(mount.__gosxScene3DHandle, undefined);
   assert.equal(instances.length, 2);
-  assert.deepEqual(Array.from(instances, (instance) => instance.disposeCount), [1, 1]);
+  assert.deepEqual(Array.from(instances, (instance: { disposeCount: number }) => instance.disposeCount), [1, 1]);
   assert.equal(
     env.fetchCalls.filter((call) => call.url === "/gosx/bootstrap-feature-scene3d-webgl.js").length,
     1,
@@ -1476,14 +1487,14 @@ test("Scene3D WebGPU page does not fetch the WebGL chunk at mount", async () => 
 test("Scene3D baseline texture-limit adapter preserves renderer fallback", async () => {
   const mount = new FakeElement("div", null);
   mount.id = "scene-webgpu-texture-limit";
-  let descriptor;
+  let descriptor!: GPUDeviceDescriptor | undefined;
   const env = createContext({
     elements: [mount], enableWebGPU: true,
     createWebGL2Context: () => new FakeWebGLContext({ vendor: "Google Inc.", renderer: "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))" }),
     navigatorGPU: {
       requestAdapter: async () => ({
         features: new Set(), limits: { maxSampledTexturesPerShaderStage: 16 },
-        requestDevice: async (requested) => {
+        requestDevice: async (requested?: GPUDeviceDescriptor) => {
           descriptor = requested;
           return { lost: new Promise(() => {}), features: new Set(), limits: { maxSampledTexturesPerShaderStage: 16 } };
         },
@@ -1517,14 +1528,14 @@ test("Scene3D baseline texture-limit adapter preserves renderer fallback", async
   assert.equal(descriptor?.requiredLimits?.maxSampledTexturesPerShaderStage, undefined);
   assert.equal(env.context.__testTextureLimit, 16);
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "canvas");
-  assert.ok(mount.children[0].contextCalls.some(call => call.kind === "2d"));
+  assert.ok(mount.children[0].contextCalls!.some(call => call.kind === "2d"));
 });
 
 test("Scene3D waits for a pending GPU probe before downloading its renderer", async () => {
   const mount = new FakeElement("div", null);
   mount.id = "scene-webgpu-pending-probe";
-  let resolveAdapter;
-  const adapterReady = new Promise(resolve => { resolveAdapter = resolve; });
+  let resolveAdapter!: (adapter: object) => void;
+  const adapterReady = new Promise<object>(resolve => { resolveAdapter = resolve; });
   const env = createContext({
     elements: [mount],
     enableWebGPU: true,
@@ -1643,7 +1654,7 @@ for (const failure of ["null adapter", "rejected device", "missing canvas contex
 test("Scene3D falls through to canvas2d when the lazy WebGL chunk publishes no API", async () => {
   const mount = new FakeElement("div", null);
   mount.id = "scene-webgl-broken-chunk";
-  const events = [];
+  const events: EmittedEvent[] = [];
   const env = createContext({
     elements: [mount],
     enableWebGL2: false,
@@ -1657,7 +1668,7 @@ test("Scene3D falls through to canvas2d when the lazy WebGL chunk publishes no A
   });
   const raf = installManualRAF(env.context);
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
-  env.context.__gosx_emit = (level, cat, msg, fields) => {
+  env.context.__gosx_emit = (level: string, cat: string, msg: string, fields?: EmittedEvent["fields"]) => {
     events.push({ level, cat, msg, fields: fields || {} });
   };
   runScript(bootstrapFeatureScene3DSource, env.context, "bootstrap-feature-scene3d.js");
@@ -1781,8 +1792,8 @@ test("Scene3D WebGPU persistent frame errors demote post-FX first, then fall bac
   const mount = new FakeElement("div", null);
   mount.id = "scene-webgpu-frame-error";
   let now = 0;
-  const events = [];
-  const env = createContext({
+  const events: EmittedEvent[] = [];
+  const env: RuntimeTestEnv = createContext({
     elements: [mount],
     enableWebGPU: true,
     enableWebGL2: true,
@@ -1862,11 +1873,11 @@ test("Scene3D WebGPU persistent frame errors demote post-FX first, then fall bac
     },
   });
   const originalCreateElement = env.document.createElement.bind(env.document);
-  env.document.createElement = function(tagName) {
+  env.document.createElement = function(tagName: string) {
     const element = originalCreateElement(tagName);
     if (String(tagName || "").toLowerCase() === "canvas") {
       const originalGetContext = element.getContext.bind(element);
-      element.getContext = function(kind, options) {
+      element.getContext = function(this: FakeElement, kind: string, options?: WebGLContextAttributes | null) {
         const contextKind = String(kind || "");
         if (
           this.__webgpuClaimed &&
@@ -1877,7 +1888,7 @@ test("Scene3D WebGPU persistent frame errors demote post-FX first, then fall bac
           return null;
         }
         return originalGetContext(kind, options);
-      };
+      } as FakeElement["getContext"];
     }
     return element;
   };
@@ -1886,7 +1897,7 @@ test("Scene3D WebGPU persistent frame errors demote post-FX first, then fall bac
   const raf = installManualRAF(env.context);
 
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
-  env.context.__gosx_emit = (level, cat, msg, fields) => {
+  env.context.__gosx_emit = (level: string, cat: string, msg: string, fields?: EmittedEvent["fields"]) => {
     events.push({ level, cat, msg, fields: fields || {} });
   };
   runScript(bootstrapFeatureScene3DSource, env.context, "bootstrap-feature-scene3d.js");
@@ -2092,8 +2103,8 @@ test("Scene3D device-lost WebGL fallback stays typed and command-capable until e
   const mount = new FakeElement("div", null);
   mount.id = "scene-webgpu-device-lost-recovery";
   let now = 0;
-  const events = [];
-  const env = createContext({
+  const events: EmittedEvent[] = [];
+  const env: RuntimeTestEnv = createContext({
     elements: [mount],
     enableWebGPU: true,
     enableWebGL2: true,
@@ -2176,11 +2187,11 @@ test("Scene3D device-lost WebGL fallback stays typed and command-capable until e
     },
   });
   const originalCreateElement = env.document.createElement.bind(env.document);
-  env.document.createElement = function(tagName) {
+  env.document.createElement = function(tagName: string) {
     const element = originalCreateElement(tagName);
     if (String(tagName || "").toLowerCase() === "canvas") {
       const originalGetContext = element.getContext.bind(element);
-      element.getContext = function(kind, options) {
+      element.getContext = function(this: FakeElement, kind: string, options?: WebGLContextAttributes | null) {
         const contextKind = String(kind || "");
         if (
           this.__webgpuClaimed &&
@@ -2191,7 +2202,7 @@ test("Scene3D device-lost WebGL fallback stays typed and command-capable until e
           return null;
         }
         return originalGetContext(kind, options);
-      };
+      } as FakeElement["getContext"];
     }
     return element;
   };
@@ -2200,7 +2211,7 @@ test("Scene3D device-lost WebGL fallback stays typed and command-capable until e
   const raf = installManualRAF(env.context);
 
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
-  env.context.__gosx_emit = (level, cat, msg, fields) => {
+  env.context.__gosx_emit = (level: string, cat: string, msg: string, fields?: EmittedEvent["fields"]) => {
     events.push({ level, cat, msg, fields: fields || {} });
   };
   runScript(bootstrapFeatureScene3DSource, env.context, "bootstrap-feature-scene3d.js");
@@ -2238,14 +2249,14 @@ test("Scene3D device-lost WebGL fallback stays typed and command-capable until e
   assert.equal(recoveryEvent.fields.deviceLostMessage, "Device was destroyed.");
   assert.equal(recoveryEvent.fields.adapterInfo && recoveryEvent.fields.adapterInfo.vendor, "test-vendor");
 
-  const stickyState = mount.__gosxScene3DState;
+  const stickyState = mount.__gosxScene3DState!;
   const stickyHandle = mount.__gosxScene3DHandle;
   env.document.dispatchEvent(new env.context.CustomEvent("gosx:hub:event", {
     detail: { event: "sticky-update", data: { x: 0.5 } },
   }));
   await flushAsyncWork();
   raf.flush(16);
-  assert.equal(stickyState.objects.get("sticky-box").x, 0.5, "hub event must remain live on typed fallback");
+  assert.equal(stickyState.objects.get("sticky-box")!.x, 0.5, "hub event must remain live on typed fallback");
 
   const command = await env.context.__gosx.scene3d.dispatchCommands(
     "gosx-engine-webgpu-device-lost-recovery",
@@ -2255,7 +2266,7 @@ test("Scene3D device-lost WebGL fallback stays typed and command-capable until e
   await flushAsyncWork();
   raf.flush(16);
   assert.equal(command.applied, true);
-  assert.equal(stickyState.objects.get("sticky-box").x, 1.25);
+  assert.equal(stickyState.objects.get("sticky-box")!.x, 1.25);
   const commandRevision = mount.getAttribute("data-gosx-scene3d-command-revision");
   assert.ok(commandRevision);
   assert.equal(mount.getAttribute("data-gosx-scene3d-command-applied-revision"), commandRevision);
@@ -2294,8 +2305,8 @@ test("Scene3D device-lost WebGL fallback stays typed and command-capable until e
 
 test("Scene3D WebGPU device loss counts once (not twice) against the probe's reprobe backoff, and the loss reason survives a later successful reprobe", async () => {
   const fake1 = makeFakeGPUDevice();
-  let resolveLost1 = null;
-  fake1.device.lost = new Promise((resolve) => { resolveLost1 = resolve; });
+  let resolveLost1: (loss: FakeGPUDeviceLoss) => void = null!;
+  fake1.device.lost = new Promise<FakeGPUDeviceLoss>((resolve) => { resolveLost1 = resolve; });
 
   const fake2 = makeFakeGPUDevice();
   // fake2.device.lost intentionally left as makeFakeGPUDevice's default
@@ -2330,7 +2341,7 @@ test("Scene3D WebGPU device loss counts once (not twice) against the probe's rep
     STORAGE_BINDING: 0x8, RENDER_ATTACHMENT: 0x10,
   };
   env.context.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 };
-  env.context.createImageBitmap = function(image) {
+  env.context.createImageBitmap = function(image?: { width?: number; height?: number }) {
     return Promise.resolve({ __kind: "imageBitmap", width: image && image.width || 1, height: image && image.height || 1, close() {} });
   };
 
@@ -2355,7 +2366,7 @@ test("Scene3D WebGPU device loss counts once (not twice) against the probe's rep
   const canvas = {
     width: 64, height: 64, isConnected: true, childNodes: [], parentNode: mount,
     getBoundingClientRect() { return { width: 64, height: 64 }; },
-    getContext(kind) { return kind === "webgpu" ? gpuCtx : null; },
+    getContext(kind: string) { return kind === "webgpu" ? gpuCtx : null; },
   };
   const renderer = api.createRenderer(canvas, {});
   assert.ok(renderer, "createRenderer must succeed against fake1 (probe device)");

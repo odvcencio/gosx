@@ -374,12 +374,12 @@ test("bootstrap 16a uploadFrameUniforms takes the ortho-2D branch before the 3D 
 test("uploadFrameUniforms never runs a 2D camera through the 3D normalizer, with or without a view", () => {
   const passes = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "webgpu-passes.ts"), "utf8");
   const source = passes.slice(passes.indexOf("function uploadFrameUniforms("), passes.indexOf("function ensureLightCapacity("));
-  const normalized: any[] = [];
+  const normalized: object[] = [];
   const upload = new Function("sceneRenderCamera", "sceneMat4Ortho2DView", "sceneMat4Ortho2DProj", "sceneMat4MultiplyInto", "sceneNumber",
     require("node:module").stripTypeScriptTypes(source) + "\nreturn uploadFrameUniforms;")(
-    (camera: any) => { normalized.push(camera); return { x: 0, y: 0, z: 6 }; },
+    (camera: object) => { normalized.push(camera); return { x: 0, y: 0, z: 6 }; },
     () => {}, () => {}, () => {},
-    (value: any, fallback: number) => Number.isFinite(value) ? value : fallback);
+    (value: unknown, fallback: number) => Number.isFinite(value) ? value : fallback);
   const state = { scratchViewMatrix: new Float32Array(16), scratchProjMatrix: new Float32Array(16), scratchSelenaViewProjection: new Float32Array(16),
     _frameUniformF: new Float32Array(40), _frameUniformU: new Uint32Array(40) };
   const device = { queue: { writeBuffer() {} } };

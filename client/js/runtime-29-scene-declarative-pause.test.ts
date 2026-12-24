@@ -30,7 +30,9 @@ const {
   flushAsyncWork,
 } = require("./runtime-test-harness.ts");
 
-function clockManifest(points) {
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+
+function clockManifest(points: object[]) {
   return {
     engines: [
       {
@@ -80,7 +82,7 @@ async function mountPausedHarness() {
           ? [toggle]
           : [];
       },
-    };
+    } as FakeElement;
   };
 
   const env = createContext({
@@ -139,7 +141,7 @@ test("declarative resume schedules rendering and continues from the frozen pose"
   raf.flush(48);
   await flushAsyncWork();
   assert.equal(mount.getAttribute("data-gosx-scene3d-render-loop"), "stopped");
-  const frozenClock = parseFloat(mount.getAttribute("data-gosx-scene3d-animation-clock"));
+  const frozenClock = parseFloat(mount.getAttribute("data-gosx-scene3d-animation-clock")!);
   assert.ok(Number.isFinite(frozenClock));
 
   // Resume through the same click path a keyboard activation produces.
@@ -153,7 +155,7 @@ test("declarative resume schedules rendering and continues from the frozen pose"
   // the paused gap is NOT credited to the clock.
   raf.flush(1000 * 60);
   await flushAsyncWork();
-  const resumedClock = parseFloat(mount.getAttribute("data-gosx-scene3d-animation-clock"));
+  const resumedClock = parseFloat(mount.getAttribute("data-gosx-scene3d-animation-clock")!);
   assert.equal(resumedClock, frozenClock, "the first resumed frame must not advance the frozen clock");
   assert.equal(mount.getAttribute("data-gosx-scene3d-render-loop"), "active");
   assert.equal(mount.getAttribute("data-gosx-scene3d-render-loop-wants-animation"), "true");
@@ -161,7 +163,7 @@ test("declarative resume schedules rendering and continues from the frozen pose"
   // From there the clock advances by played deltas only.
   raf.flush(1000 * 60 + 32);
   await flushAsyncWork();
-  const laterClock = parseFloat(mount.getAttribute("data-gosx-scene3d-animation-clock"));
+  const laterClock = parseFloat(mount.getAttribute("data-gosx-scene3d-animation-clock")!);
   assert.ok(laterClock > resumedClock, "the resumed clock advances again");
   assert.ok(laterClock - resumedClock <= 0.25, "played deltas stay inside the clamp");
 });
@@ -196,7 +198,7 @@ test("declarative pause state follows reduced-motion preference changes", async 
   raf.flush(1032);
   await flushAsyncWork();
   assert.ok(
-    parseFloat(mount.getAttribute("data-gosx-scene3d-animation-clock")) > parseFloat(playingClock),
+    parseFloat(mount.getAttribute("data-gosx-scene3d-animation-clock")!) > parseFloat(playingClock!),
     "the second frame after lifting reduced motion must advance the clock",
   );
 

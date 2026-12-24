@@ -9,7 +9,7 @@ const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.t
 // factory lives in ./runtime-test-harness.ts.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -23,6 +23,8 @@ const {
   readSceneMountSrc,
   freshFeatureBundleSource,
 } = require("./runtime-test-harness.ts");
+
+type FakeGPUDeviceLoss = import("./runtime-test-harness.ts").FakeGPUDeviceLoss;
 
 test("Scene3D animation loop supports foreground frame caps", () => {
   const mount = readSceneMountSrc();
@@ -162,8 +164,8 @@ test("Scene3D WebGPU supports tiered MSAA render targets", () => {
 });
 
 test("Scene3D WebGPU probe negotiates optional features and exposes diagnostics", async () => {
-  let requestedDescriptor = null;
-  let requestedAdapterOptions = null;
+  let requestedDescriptor: GPUDeviceDescriptor = null!;
+  let requestedAdapterOptions: GPURequestAdapterOptions = null!;
   const deviceFeatures = new Set();
   const adapterLimits = {
     maxTextureDimension2D: 8192,
@@ -194,7 +196,7 @@ test("Scene3D WebGPU probe negotiates optional features and exposes diagnostics"
       subgroupMinSize: 4,
       subgroupMaxSize: 32,
     },
-    requestDevice: async (descriptor = {}) => {
+    requestDevice: async (descriptor: GPUDeviceDescriptor = {}) => {
       requestedDescriptor = descriptor;
       for (const feature of descriptor.requiredFeatures || []) {
         deviceFeatures.add(feature);
@@ -215,7 +217,7 @@ test("Scene3D WebGPU probe negotiates optional features and exposes diagnostics"
     },
     navigatorGPU: {
       requestAdapter: async (options) => {
-        requestedAdapterOptions = options;
+        requestedAdapterOptions = options!;
         return adapter;
       },
       getPreferredCanvasFormat: () => "rgba8unorm",
@@ -259,7 +261,7 @@ test("Scene3D WebGPU probe negotiates optional features and exposes diagnostics"
   // requestDevice, so a texture-compression feature absent from this list means
   // every block-compressed upload throws on a device whose adapter supports it.
   assert.deepEqual(
-    Array.from(requestedDescriptor.requiredFeatures).slice().sort(),
+    Array.from(requestedDescriptor.requiredFeatures!).slice().sort(),
     [
       "future-rendering-mode",
       "indirect-first-instance",
@@ -272,8 +274,8 @@ test("Scene3D WebGPU probe negotiates optional features and exposes diagnostics"
       "timestamp-query",
     ],
   );
-  assert.equal(requestedDescriptor.requiredLimits.maxComputeWorkgroupSizeX, 128);
-  assert.equal(requestedDescriptor.requiredLimits.maxTextureDimension2D, 4096);
+  assert.equal(requestedDescriptor.requiredLimits!.maxComputeWorkgroupSizeX, 128);
+  assert.equal(requestedDescriptor.requiredLimits!.maxTextureDimension2D, 4096);
   const diagnostics = env.context.__gosx_scene3d_webgpu_diagnostics();
   assert.equal(diagnostics.ready, true);
   assert.equal(diagnostics.adapterAvailable, true);
@@ -339,7 +341,7 @@ for (const supported of [true, false]) {
 }
 
 test("Scene3D WebGPU probe keeps optional features opt-in for headless devices", async () => {
-  let requestedDescriptor = null;
+  let requestedDescriptor: GPUDeviceDescriptor = null!;
   const adapter = {
     features: new Set([
       "timestamp-query",
@@ -351,7 +353,7 @@ test("Scene3D WebGPU probe keeps optional features opt-in for headless devices",
       maxTextureDimension2D: 8192,
       maxComputeWorkgroupSizeX: 256,
     },
-    requestDevice: async (descriptor) => {
+    requestDevice: async (descriptor: GPUDeviceDescriptor) => {
       requestedDescriptor = descriptor;
       const requiredFeatures = descriptor && descriptor.requiredFeatures || [];
       return {
@@ -424,11 +426,11 @@ for (const { name, supported, required, expected } of [
   { name: "baseline adapter keeps its default texture limit", supported: 16, expected: undefined },
 ]) {
   test("Scene3D WebGPU " + name, async () => {
-    let descriptor;
+    let descriptor!: GPUDeviceDescriptor | undefined;
     const adapter = {
       features: new Set(),
       limits: { maxSampledTexturesPerShaderStage: supported },
-      requestDevice: async (requested) => {
+      requestDevice: async (requested?: GPUDeviceDescriptor) => {
         descriptor = requested;
         const textures = requested?.requiredLimits?.maxSampledTexturesPerShaderStage;
         assert.ok(textures == null || textures <= supported, "never request an unsupported automatic limit");
@@ -461,11 +463,11 @@ for (const { name, supported, required, expected } of [
 }
 
 test("Scene3D adaptive WebGPU requests only supported timestamp-query", async () => {
-  let descriptor = null;
+  let descriptor: GPUDeviceDescriptor = null!;
   const adapter = {
     features: new Set(["timestamp-query", "shader-f16", "subgroups"]),
     limits: {},
-    requestDevice: async (next) => {
+    requestDevice: async (next?: GPUDeviceDescriptor) => {
       descriptor = next || {};
       return { lost: new Promise(() => {}), features: new Set(descriptor.requiredFeatures || []), limits: {} };
     },
@@ -492,9 +494,9 @@ test("Scene3D WebGPU probe retries empty device acquisition with a fresh adapter
     limits: {
       maxTextureDimension2D: 8192,
     },
-    requestDevice: async (descriptor) => {
+    requestDevice: async (descriptor: GPUDeviceDescriptor) => {
       deviceRequests++;
-      assert.deepEqual(Array.from(descriptor.requiredFeatures), ["timestamp-query"]);
+      assert.deepEqual(Array.from(descriptor.requiredFeatures!), ["timestamp-query"]);
       throw new Error("A valid external Instance reference no longer exists.");
     },
   };
@@ -506,7 +508,7 @@ test("Scene3D WebGPU probe retries empty device acquisition with a fresh adapter
     info: {
       vendor: "retry-vendor",
     },
-    requestDevice: async (descriptor) => {
+    requestDevice: async (descriptor?: GPUDeviceDescriptor) => {
       deviceRequests++;
       assert.equal(descriptor, undefined, "retry keeps the default descriptor");
       return {
@@ -570,14 +572,15 @@ test("Scene3D WebGPU probe retries empty device acquisition with a fresh adapter
 // (no extra requirements) device than the exact same over-specified one.
 test("Scene3D WebGPU probe retries a memory failure with a MINIMAL descriptor even when the first attempt required features/limits", async () => {
   let deviceRequests = 0;
-  let firstDescriptor = "unset";
-  let retryDescriptor = "unset";
+  // Holds the text "unset" until the first request.
+  let firstDescriptor = "unset" as GPUDeviceDescriptor;
+  let retryDescriptor: GPUDeviceDescriptor | string | undefined = "unset";
   const adapterFeatures = new Set(["future-rendering-mode"]);
   const adapterLimits = { maxTextureDimension2D: 8192, maxComputeWorkgroupSizeX: 256 };
   const failingAdapter = {
     features: adapterFeatures,
     limits: adapterLimits,
-    requestDevice: async (descriptor) => {
+    requestDevice: async (descriptor: GPUDeviceDescriptor) => {
       deviceRequests++;
       firstDescriptor = descriptor;
       // Sanity: the first attempt DID carry the manifest's requirements —
@@ -589,7 +592,7 @@ test("Scene3D WebGPU probe retries a memory failure with a MINIMAL descriptor ev
     features: adapterFeatures,
     limits: adapterLimits,
     info: { vendor: "retry-vendor" },
-    requestDevice: async (descriptor) => {
+    requestDevice: async (descriptor?: GPUDeviceDescriptor) => {
       deviceRequests++;
       retryDescriptor = descriptor;
       return {
@@ -659,12 +662,12 @@ test("Scene3D WebGPU probe retries a memory failure with a MINIMAL descriptor ev
 test("Scene3D WebGPU probe invalidates lost device and reacquires a fresh device", async () => {
   let adapterRequests = 0;
   let deviceRequests = 0;
-  let resolveFirstLost = null;
-  function makeDevice(name) {
-    let resolveLost = null;
+  let resolveFirstLost: (loss: FakeGPUDeviceLoss) => void = null!;
+  function makeDevice(name: string) {
+    let resolveLost: (loss: FakeGPUDeviceLoss) => void = null!;
     const device = {
       name,
-      lost: new Promise((resolve) => {
+      lost: new Promise<FakeGPUDeviceLoss>((resolve) => {
         resolveLost = resolve;
       }),
       features: new Set(),
@@ -677,7 +680,7 @@ test("Scene3D WebGPU probe invalidates lost device and reacquires a fresh device
     }
     return device;
   }
-  function makeAdapter(name, vendor) {
+  function makeAdapter(name: string, vendor: string) {
     return {
       features: new Set(),
       limits: {
@@ -686,7 +689,7 @@ test("Scene3D WebGPU probe invalidates lost device and reacquires a fresh device
       info: {
         vendor,
       },
-      requestDevice: async (descriptor) => {
+      requestDevice: async (descriptor?: GPUDeviceDescriptor) => {
         deviceRequests++;
         assert.equal(descriptor, undefined);
         return makeDevice(name);
@@ -755,12 +758,12 @@ test("Scene3D WebGPU probe retries null adapter after lost-device reprobe", asyn
   let now = 0;
   let adapterRequests = 0;
   let deviceRequests = 0;
-  let resolveFirstLost = null;
-  function makeDevice(name) {
-    let resolveLost = null;
+  let resolveFirstLost: (loss: FakeGPUDeviceLoss) => void = null!;
+  function makeDevice(name: string) {
+    let resolveLost: (loss: FakeGPUDeviceLoss) => void = null!;
     const device = {
       name,
-      lost: new Promise((resolve) => {
+      lost: new Promise<FakeGPUDeviceLoss>((resolve) => {
         resolveLost = resolve;
       }),
       features: new Set(),
@@ -773,7 +776,7 @@ test("Scene3D WebGPU probe retries null adapter after lost-device reprobe", asyn
     }
     return device;
   }
-  function makeAdapter(name, vendor) {
+  function makeAdapter(name: string, vendor: string) {
     return {
       features: new Set(),
       limits: {
@@ -782,7 +785,7 @@ test("Scene3D WebGPU probe retries null adapter after lost-device reprobe", asyn
       info: {
         vendor,
       },
-      requestDevice: async (descriptor) => {
+      requestDevice: async (descriptor?: GPUDeviceDescriptor) => {
         deviceRequests++;
         assert.equal(descriptor, undefined);
         return makeDevice(name);

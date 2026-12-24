@@ -9,7 +9,7 @@ const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.t
 // factory lives in ./runtime-test-harness.ts.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
@@ -17,7 +17,7 @@ const ts = require("../runtime/node_modules/typescript");
 
 // The joined mount authorities contain authored TypeScript. Apply the same
 // syntax lowering as the runtime builder before evaluating telemetry in a VM.
-function runTelemetrySource(source, context) {
+function runTelemetrySource(source: string, context: Context) {
   vm.runInContext(ts.transpileModule(source, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText, context);
@@ -37,6 +37,21 @@ const {
   bundleInstancedMesh,
   loadCullFunctions,
 } = require("./runtime-test-harness.ts");
+
+type Context = import("node:vm").Context;
+type BoardWebGPUHarness = import("./runtime-test-harness.ts").BoardWebGPUHarness;
+type FakeGPUPass = import("./runtime-test-harness.ts").FakeGPUPass;
+type FrustumPlane = import("./runtime-test-harness.ts").FrustumPlane;
+type SceneBuiltBundle = import("./runtime-test-harness.ts").SceneBuiltBundle;
+type SceneInstancedMesh = import("./runtime-test-harness.ts").SceneInstancedMesh;
+
+// What the telemetry accessor reads from a mount, and what it reports about it.
+interface TelemetryMount {
+  id?: string;
+  getAttribute(name: string): string | null;
+  __gosxScene3DHandle?: { getTelemetry(): object };
+}
+interface TelemetryDiagnostic { code: string; data: { attribute: string; expected: string; producer: string } }
 
 // -------------------------------------------------------------------------
 // Task 1: source-string — new layout constant + pipeline accessor exist in 16a
@@ -119,7 +134,7 @@ test("mesh bundle cull keeps authored zero-opacity shaders and culls plain zero-
     },
   }, { tier: "full" });
 
-  const bundle = api.createSceneRenderBundle(
+  const bundle: SceneBuiltBundle = api.createSceneRenderBundle(
     64, 64, "#000000",
     { x: 0, y: 0, z: 4, fov: 60, near: 0.05, far: 128 },
     api.sceneStateObjectsWithMaterials(state), [], [], [], [], {}, 0, [], [], [], [], [], 0, false,
@@ -243,17 +258,17 @@ test("gpu pass timing: the shadow and main passes carry timestampWrites", async 
   const stamped = harness.fake.state.renderPasses.filter((p) => p.descriptor && p.descriptor.timestampWrites);
   assert.ok(stamped.length >= 2, "the shadow pass and the main pass must both be stamped");
   const indices = stamped.map((p) => [
-    p.descriptor.timestampWrites.beginningOfPassWriteIndex,
-    p.descriptor.timestampWrites.endOfPassWriteIndex,
+    p.descriptor.timestampWrites!.beginningOfPassWriteIndex,
+    p.descriptor.timestampWrites!.endOfPassWriteIndex,
   ]);
   // Ten stamps per ring entry: shadow begin/end at base+0/1, main begin/end
   // at base+2/3, the frame-end marker at base+4/5, skinning at base+6/7,
   // clustered lights begin/end at base+8/9. The base depends on which ring
   // slot the frame took.
-  const base = indices[0][0];
+  const base = indices[0][0]!;
   assert.equal(base % 10, 0, "the shadow pair must start on a ring boundary");
   assert.deepEqual(indices.slice(0, 2), [[base, base + 1], [base + 2, base + 3]]);
-  const querySets = new Set(stamped.map((p) => p.descriptor.timestampWrites.querySet));
+  const querySets = new Set(stamped.map((p) => p.descriptor.timestampWrites!.querySet));
   assert.equal(querySets.size, 1, "both passes must write into one query set");
   assert.equal(harness.mount.getAttribute("data-gosx-scene3d-webgpu-gpu-pass-timing"), "pending");
 });
@@ -287,7 +302,7 @@ test("gpu pass timing: a second shadow pass is not stamped over the first", asyn
 
   harness.renderer.render(bundle, { width: 64, height: 64 }, { nowMS: 0, active: true });
   const stamped = harness.fake.state.renderPasses.filter((p) => p.descriptor && p.descriptor.timestampWrites);
-  const shadowStamps = stamped.filter((p) => p.descriptor.timestampWrites.beginningOfPassWriteIndex % 4 === 0);
+  const shadowStamps = stamped.filter((p) => p.descriptor.timestampWrites!.beginningOfPassWriteIndex! % 4 === 0);
   assert.equal(shadowStamps.length, 1, "exactly one shadow pass may be stamped per frame");
 });
 
@@ -399,7 +414,7 @@ test("render bundles: a static mesh scene encodes once and replays after", async
   const bundleEncoder = harness.fake.state.renderBundleEncoders[0];
   assert.equal(bundleEncoder.draws.length, draws);
   const mainPass = harness.fake.state.renderPasses[harness.fake.state.renderPasses.length - 1];
-  assert.equal(mainPass.executedBundles.length, 1, "the main pass must replay the bundle");
+  assert.equal(mainPass.executedBundles!.length, 1, "the main pass must replay the bundle");
 
   for (let frame = 1; frame <= 3; frame += 1) {
     harness.renderer.render(bundle, { width: 64, height: 64 }, { nowMS: frame * 17, active: true });
@@ -510,7 +525,9 @@ test("render bundles: a device without createRenderBundleEncoder still renders",
 });
 
 test("gpu-driven draw: a large instanced mesh culls on the GPU and draws indirectly", async () => {
-  const harness = await createBoardWebGPUHarness({
+  // Render bundles and render passes both record indirect draws, and the test adds up the two lists.
+  type IndirectDraws = Pick<FakeGPUPass, "drawIndirects">[];
+  const harness: Omit<BoardWebGPUHarness, "fake"> & { fake: { state: { renderBundleEncoders: IndirectDraws; renderPasses: IndirectDraws } } } = await createBoardWebGPUHarness({
     fresh: true,
     fakeDeviceOptions: { renderBundles: true },
   });
@@ -584,7 +601,7 @@ test("gpu-driven draw: per-instance colours keep a mesh off the cull path", asyn
   // The compacted 80-byte record's last vec4 is pick data, not colour, so the
   // cull vertex shader hands the fragment shader white. A coloured mesh routed
   // through it would lose its colours, which is a silent wrong image.
-  const mesh = bundleInstancedMesh(512, 1);
+  const mesh: SceneInstancedMesh = bundleInstancedMesh(512, 1);
   mesh.colors = new Array(512 * 4).fill(0.5);
   const bundle = api.createSceneRenderBundle(
     64, 64, "#000000",
@@ -742,7 +759,7 @@ test("gpu-cull T2b4: an authored kernel gets the conservative radius bound", asy
   assert.ok(builtin.isReady());
   fake.state.writeBufferCalls.length = 0;
   builtin.update(fake.device, encoder, planes, 36, new Float32Array(20), 1, { maxInstanceScale: 5 });
-  const builtinUniform = fake.state.writeBufferCalls.filter((w) => w.buffer === builtin.cullUniformBuf).pop();
+  const builtinUniform = fake.state.writeBufferCalls.filter((w) => w.buffer === builtin.cullUniformBuf).pop()!;
   assert.equal(new Float32Array(builtinUniform.data)[25], 2, "the kernel owns the scale term");
 });
 
@@ -986,8 +1003,8 @@ test("gpu-cull T3-golden: extractFrustumPlanesJS matches native Go cull.go outpu
 
   assert.ok(Array.isArray(planes) && planes.length === 6, "must return 6 planes");
 
-  function approxEq(a, b, eps) { return Math.abs(a - b) < (eps || 1e-5); }
-  function planeOk(p, nx, ny, nz, d, label) {
+  function approxEq(a: number, b: number, eps?: number) { return Math.abs(a - b) < (eps || 1e-5); }
+  function planeOk(p: FrustumPlane, nx: number, ny: number, nz: number, d: number, label: string) {
     assert.ok(approxEq(p[0], nx) && approxEq(p[1], ny) && approxEq(p[2], nz) && approxEq(p[3], d),
       label + ": got [" + p.join(",") + "] expected [" + [nx,ny,nz,d].join(",") + "]");
   }
@@ -1015,7 +1032,7 @@ async function instancedDrawHarness(overrides: object) {
   function render(nowMS: number) {
     harness.fake.state.renderPasses.length = 0;
     harness.renderer.render(bundle, { width: 64, height: 64 }, { nowMS, active: true });
-    return harness.fake.state.renderPasses.at(-1);
+    return harness.fake.state.renderPasses.at(-1)!;
   }
   return { harness, render };
 }
@@ -1026,7 +1043,7 @@ test("gpu-cull T4a: without a cull system the PBR pass draws every instance dire
     const pass = render(0);
     assert.equal(pass.draws.length, 1);
     assert.equal(pass.draws[0].instanceCount, 8);
-    assert.equal(pass.draws[0].pipeline.desc.vertex.buffers.length, 6);
+    assert.equal(pass.draws[0].pipeline!.desc.vertex.buffers!.length, 6);
     assert.equal(pass.drawIndirects.length + pass.drawIndexedIndirects.length, 0);
   } finally {
     harness.renderer.dispose();
@@ -1050,7 +1067,7 @@ test("gpu-cull T4b: an authored cull draws all instances until its pipeline is r
     const pending = render(0);
     assert.equal(pending.drawIndexeds.length, 1);
     assert.equal(pending.drawIndexeds[0].instanceCount, 8);
-    assert.equal(pending.drawIndexeds[0].pipeline.desc.vertex.buffers.length, 6);
+    assert.equal(pending.drawIndexeds[0].pipeline!.desc.vertex.buffers!.length, 6);
     assert.equal(pending.drawIndirects.length + pending.drawIndexedIndirects.length, 0);
     await flushAsyncWork();
     const ready = render(17);
@@ -1113,7 +1130,7 @@ test("gpu-cull T5-drawIndirect: makePass records drawIndirect calls (harness ext
   // Verify that the fake pass now records drawIndirect.
   const { device, state } = makeFakeGPUDevice();
   const encoder = device.createCommandEncoder();
-  const renderPass = encoder.beginRenderPass({ colorAttachments: [{ view: {} }] });
+  const renderPass: { drawIndirect(buffer: object, offset: number): void; end(): void } = encoder.beginRenderPass({ colorAttachments: [{ view: {} }] });
   const fakeBuffer = { __kind: "buffer", size: 16 };
 
   renderPass.drawIndirect(fakeBuffer, 0);
@@ -1175,7 +1192,7 @@ test("cpu-cull S3-T1: instancePassesCullTest survivor parity vs hand-computed re
 
   // Build transforms for 6 instances (col-major mat4, 16 floats each).
   // Translation is at indices 12,13,14 of each 16-float block.
-  function makeTranslationMat4(x, y, z) {
+  function makeTranslationMat4(x: number, y: number, z: number) {
     return [
       1, 0, 0, 0,  // col 0
       0, 1, 0, 0,  // col 1
@@ -1225,7 +1242,7 @@ test("cpu-cull S3-T2: radius controls cull boundary (larger radius keeps more in
   // Instance at (4,0,0): right plane d=-3. Identity has Frobenius bound √3.
   // radius=1.5 → effective radius≈2.598 → CULLED.
   // radius=3   → effective radius≈5.196 → VISIBLE.
-  function makeTf(x, y, z) {
+  function makeTf(x: number, y: number, z: number) {
     const t = new Float32Array(16);
     t[0]=1; t[5]=1; t[10]=1; t[15]=1; // identity mat
     t[12]=x; t[13]=y; t[14]=z;
@@ -1251,7 +1268,7 @@ test("cpu-cull S3-T3: absent or zero cullRadius defaults to 2.0 (matches GPU-cul
 
   // Identity has Frobenius bound √3, so the default effective radius is 2√3.
   // At x=4 d=-3 and survives; at x=5 d=-4 and is culled.
-  function makeTf(x) {
+  function makeTf(x: number) {
     const t = new Float32Array(16);
     t[0]=1; t[5]=1; t[10]=1; t[15]=1;
     t[12]=x;
@@ -1353,26 +1370,26 @@ test("cpu-cull S3-T5c: WebGL instanced draw disables stale unowned vertex attrib
 
   const fnMatch = webgl.match(/function sceneDisableUnownedVertexAttribArrays\(allowed\s*\) \{[\s\S]*?\n    \}/);
   assert.ok(fnMatch, "reset helper source must be extractable");
-  const ops = [];
+  const ops: (["divisor", location: number, divisor: number] | ["disable", location: number])[] = [];
   const context = {
     gl: {
       MAX_VERTEX_ATTRIBS: 8,
-      getParameter(param) {
+      getParameter(param: number) {
         assert.equal(param, 8);
         return 8;
       },
-      vertexAttribDivisor(location, divisor) {
+      vertexAttribDivisor(location: number, divisor: number) {
         ops.push(["divisor", location, divisor]);
       },
-      disableVertexAttribArray(location) {
+      disableVertexAttribArray(location: number) {
         ops.push(["disable", location]);
       },
     },
-    sceneNumber(value, fallback) {
+    sceneNumber(value: unknown, fallback: number) {
       const n = Number(value);
       return Number.isFinite(n) ? n : fallback;
     },
-    sceneCachedGLParameter(gl, pname) {
+    sceneCachedGLParameter(gl: { getParameter(param: number): number }, pname: number) {
       return gl.getParameter(pname);
     },
   };
@@ -1431,8 +1448,8 @@ test("cpu-cull S3-T7: 11-scene-math.ts defines extractFrustumPlanesJS and instan
 // -------------------------------------------------------------------------
 test("telemetry T1: __gosx_scene3d_telemetry aggregates scene mount data attributes", () => {
   // Build a minimal fake DOM element that exposes getAttribute/setAttribute.
-  const attrs = {};
-  const mount = {
+  const attrs: Record<string, string> = {};
+  const mount: TelemetryMount & { setAttribute(name: string, value: string): void; removeAttribute(name: string): void } = {
     getAttribute(name) { return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null; },
     setAttribute(name, value) { attrs[name] = String(value); },
     removeAttribute(name) { delete attrs[name]; },
@@ -1478,10 +1495,10 @@ test("telemetry T1: __gosx_scene3d_telemetry aggregates scene mount data attribu
   assert.ok(fnEnd >= 0, "could not find end of telemetry function");
   const fnSource = mountSrc.slice(fnStart, fnEnd);
 
-  const ctx = vm.createContext({
+  const ctx: Context = vm.createContext({
     window: { __gosx_runtime_api: {} },
     document: {
-      querySelector(sel) { if (sel === "[data-gosx-scene3d-mounted]") return mount; return null; },
+      querySelector(sel: string) { if (sel === "[data-gosx-scene3d-mounted]") return mount; return null; },
     },
     JSON,
     parseFloat,
@@ -1527,7 +1544,7 @@ test("telemetry T2: __gosx_scene3d_telemetry(null) returns null when no mounted 
   const fnEnd = mountSrc.indexOf("\n  window.__gosx_register_engine_factory", fnStart);
   const fnSource = mountSrc.slice(fnStart, fnEnd);
 
-  const ctx = vm.createContext({
+  const ctx: Context = vm.createContext({
     window: { __gosx_runtime_api: {} },
     document: {
       querySelector() { return null; },
@@ -1542,8 +1559,8 @@ test("telemetry T2: __gosx_scene3d_telemetry(null) returns null when no mounted 
 });
 
 test("telemetry T2a: explicit page scope exposes every registered mount and standard diagnostics", () => {
-  function fakeMount(id, backend) {
-    const attrs = {
+  function fakeMount(id: string, backend: string): TelemetryMount {
+    const attrs: Record<string, string> = {
       "data-gosx-scene3d-backend": backend,
       "data-gosx-scene3d-renderer": backend,
       "data-gosx-scene3d-ready": "true",
@@ -1591,7 +1608,7 @@ test("telemetry T2a: explicit page scope exposes every registered mount and stan
   const fnStart = mountSrc.indexOf("window.__gosx_scene3d_telemetry = function sceneTelemSnapshot");
   const fnEnd = mountSrc.indexOf("\n  window.__gosx_register_engine_factory", fnStart);
   let webgpuProbeCalls = 0;
-  const ctx = vm.createContext({
+  const ctx: Context = vm.createContext({
     window: {
       __gosx_runtime_api: {},
       __gosx_scene3d_debug_registry: registry,
@@ -1646,7 +1663,7 @@ test("telemetry T2a: explicit page scope exposes every registered mount and stan
 });
 
 test("telemetry T2b: strict typed parsing surfaces invalid values and malformed JSON", () => {
-  const attrs = {
+  const attrs: Record<string, string> = {
     "data-gosx-scene3d-ready": "yes",
     "data-gosx-scene3d-mounted": "true",
     "data-gosx-scene3d-in-viewport": "1",
@@ -1654,7 +1671,7 @@ test("telemetry T2b: strict typed parsing surfaces invalid values and malformed 
     "data-gosx-scene3d-quality-frame-ms": "Infinity",
     "data-gosx-scene3d-cull-survivors": "{",
   };
-  const mount = {
+  const mount: TelemetryMount = {
     id: "invalid-scene",
     getAttribute(name) {
       return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null;
@@ -1663,7 +1680,7 @@ test("telemetry T2b: strict typed parsing surfaces invalid values and malformed 
   const mountSrc = readSceneMountSrc();
   const fnStart = mountSrc.indexOf("window.__gosx_scene3d_telemetry = function sceneTelemSnapshot");
   const fnEnd = mountSrc.indexOf("\n  window.__gosx_register_engine_factory", fnStart);
-  const ctx = vm.createContext({
+  const ctx: Context = vm.createContext({
     window: { __gosx_runtime_api: {} },
     document: {querySelector() { return mount; }},
     JSON,
@@ -1678,16 +1695,16 @@ test("telemetry T2b: strict typed parsing surfaces invalid values and malformed 
   assert.equal(snap.pixelRatio, null);
   assert.equal(snap.qualityFrameMs, null);
   assert.equal(snap.cullSurvivors, null);
-  assert.equal(snap.diagnostics.filter((entry) => entry.code === "scene.telemetry.invalid_attribute").length, 4);
-  assert.equal(snap.diagnostics.filter((entry) => entry.code === "scene.telemetry.parse_error").length, 1);
-  const pixelError = snap.diagnostics.find((entry) => entry.data.attribute === "data-gosx-scene3d-pixel-ratio");
+  assert.equal(snap.diagnostics.filter((entry: TelemetryDiagnostic) => entry.code === "scene.telemetry.invalid_attribute").length, 4);
+  assert.equal(snap.diagnostics.filter((entry: TelemetryDiagnostic) => entry.code === "scene.telemetry.parse_error").length, 1);
+  const pixelError = snap.diagnostics.find((entry: TelemetryDiagnostic) => entry.data.attribute === "data-gosx-scene3d-pixel-ratio");
   assert.equal(pixelError.data.value, "16ms");
   assert.equal(pixelError.data.expected, "finite-number");
 
   attrs["data-gosx-scene3d-cull-survivors"] = "[]";
   const wrongShape = ctx.window.__gosx_scene3d_telemetry(mount);
   assert.equal(wrongShape.cullSurvivors, null);
-  assert.ok(wrongShape.diagnostics.some((entry) =>
+  assert.ok(wrongShape.diagnostics.some((entry: TelemetryDiagnostic) =>
     entry.code === "scene.telemetry.invalid_attribute"
       && entry.data.attribute === "data-gosx-scene3d-cull-survivors"
       && entry.data.expected === "json-object"));
@@ -1713,7 +1730,7 @@ test("telemetry T2c: missing attributes stay quiet while producer failures are c
   const fnEnd = mountSrc.indexOf("\n  window.__gosx_register_engine_factory", fnStart);
   let webgpuProbeCalls = 0;
   let webgpuProbeFails = true;
-  const ctx = vm.createContext({
+  const ctx: Context = vm.createContext({
     window: {
       __gosx_runtime_api: {},
       __gosx_scene3d_debug_registry: registry,
@@ -1746,8 +1763,8 @@ test("telemetry T2c: missing attributes stay quiet while producer failures are c
   const failing = ctx.window.__gosx_scene3d_telemetry(failingMount);
   assert.equal(webgpuProbeCalls, 2, "each direct mount snapshot probes once");
   const producers = failing.diagnostics
-    .filter((entry) => entry.code === "scene.telemetry.snapshot_failed")
-    .map((entry) => entry.data.producer)
+    .filter((entry: TelemetryDiagnostic) => entry.code === "scene.telemetry.snapshot_failed")
+    .map((entry: TelemetryDiagnostic) => entry.data.producer)
     .sort();
   assert.deepEqual([...producers], ["debug-surface", "mount-handle", "webgpu-diagnostics"]);
   assert.equal(failing.camera, null);

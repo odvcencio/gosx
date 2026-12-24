@@ -27,7 +27,7 @@ test("current patch chunk accepts ABI-3 markers through the published runtime co
       assert.equal(env.context.__gosx.runtime.support.abiVersion, abiVersion);
     }
     runScript(patchSource, env.context, "patch.ts");
-    const apply = ops => env.context.__gosx_apply_patches("island", JSON.stringify(ops));
+    const apply = (ops: object[]) => env.context.__gosx_apply_patches("island", JSON.stringify(ops));
     for (const name of reserved) {
       apply([{ kind: 1, path: "", attrName: name, text: "edit" }]);
       assert.equal(button.getAttribute(name), abiVersion === 3 ? "edit" : null);

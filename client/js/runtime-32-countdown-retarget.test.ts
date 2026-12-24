@@ -3,7 +3,9 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { navigationSource, FakeElement, createContext, runScript, installManualClock, installManualTimers } = require("./runtime-test-harness.ts");
 
-function countdown(target, text) {
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+
+function countdown(target: string, text: string) {
   const el = new FakeElement("b", null);
   el.id = "clock";
   el.setAttribute("data-gosx-countdown", target);
@@ -11,20 +13,20 @@ function countdown(target, text) {
   el.textContent = text;
   return el;
 }
-const record = (el) => [{ target: el, type: "attributes", attributeName: "data-gosx-countdown" }];
+const record = (el: FakeElement) => [{ target: el, type: "attributes", attributeName: "data-gosx-countdown" }];
 // boot tracks every live 1000 ms interval handle by identity, the way
 // runtime-30-region-rescan.test.ts:283-299 does, so "the timer survived" is
 // a handle comparison, not a count.
-function boot(el) {
+function boot(el: FakeElement) {
   const env = createContext({ elements: [el] });
   const clock = installManualClock(env.context, 0);
   const timers = installManualTimers(env.context);
   const live = new Set();
   const originalSet = env.context.setInterval, originalClear = env.context.clearInterval;
-  env.context.setInterval = function(cb, delay) { const h = originalSet.apply(this, arguments); if (Number(delay) === 1000) live.add(h); return h; };
-  env.context.clearInterval = function(h) { live.delete(h); return originalClear.apply(this, arguments); };
+  env.context.setInterval = function(cb: () => void, delay: number) { const h = originalSet.apply(this, arguments); if (Number(delay) === 1000) live.add(h); return h; };
+  env.context.clearInterval = function(h: number) { live.delete(h); return originalClear.apply(this, arguments); };
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  const observer = env.mutationObservers.find((o) => o.targets.has(el));
+  const observer = env.mutationObservers.find((o) => o.targets.has(el))!;
   return { env, clock, timers, live, observer };
 }
 

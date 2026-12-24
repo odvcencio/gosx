@@ -47,7 +47,10 @@ function initialFramePacingState() {
 // advance the governor, and -- only on a tick that actually renders --
 // fold costMS into the running cost estimate. Takes and returns the full
 // state so a test can run a warm-up phase and then measure a settled tail.
-function runFramePacingTicks(api, state, { refreshHz, costMS, minIntervalMS = 0 }, ticks) {
+function runFramePacingTicks(
+  api: ReturnType<typeof loadSceneFramePacingAPI>["api"], state: ReturnType<typeof initialFramePacingState>,
+  { refreshHz, costMS, minIntervalMS = 0 }: { refreshHz: number; costMS: number; minIntervalMS?: number }, ticks: number,
+) {
   const tickDeltaMS = 1000 / refreshHz;
   const next = Object.assign({}, state);
   let renderedTicks = 0;
@@ -218,7 +221,7 @@ test("the default frame cap and opt-in divisor use separate gates", () => {
   assert.match(source, /const framePacingEnabled = framePacingMode === "vsync-divisor";/);
 });
 
-function framePacingManifest(extraProps) {
+function framePacingManifest(extraProps?: object) {
   return {
     engines: [
       {

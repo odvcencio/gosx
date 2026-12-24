@@ -7,7 +7,7 @@
 // factory lives in ./runtime-test-harness.ts.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -21,6 +21,19 @@ const {
   flushAsyncWork,
   installManualRAF,
 } = require("./runtime-test-harness.ts");
+
+type FakeSocket = import("./runtime-test-harness.ts").FakeSocket;
+type RuntimeTestOptions = import("./runtime-test-harness.ts").RuntimeTestOptions;
+
+interface HubSocket extends FakeSocket { closeCalled: boolean }
+// Only the "absolute" held mode numbers its samples.
+interface FightInput { player: number; slotToken: string; dir: number; btn: number; frame?: number }
+type HubMessage =
+  | { event: "ready"; data: Pick<FightInput, "player" | "slotToken"> }
+  | { event: "input"; data: FightInput };
+interface JoinMessage { event: string; data: { name: string; clientId: string } }
+interface Rumble { duration: number; strongMagnitude: number; weakMagnitude: number }
+interface FightInputOptions { player?: number; readyWhen?: string; heldMode?: string; disableEdgeSend?: boolean }
 
 test("bootstrap does not load engine JS via jsRef (eval escape-hatch removed)", async () => {
   const mount = new FakeElement("div", null);
@@ -51,7 +64,7 @@ test("bootstrap does not load engine JS via jsRef (eval escape-hatch removed)", 
 });
 
 test("bootstrap connects hubs and forwards events into shared signals", async () => {
-  function makeSocket(url) {
+  function makeSocket(url: string): HubSocket {
     return {
       url,
       closeCalled: false,
@@ -92,7 +105,7 @@ test("bootstrap connects hubs and forwards events into shared signals", async ()
   assert.equal(env.sockets.length, 1);
   assert.equal(env.sockets[0].url, "ws://localhost:3000/gosx/hub/presence");
 
-  env.sockets[0].onmessage({
+  env.sockets[0].onmessage!({
     data: JSON.stringify({ event: "snapshot", data: { count: 2 } }),
   });
 
@@ -101,14 +114,14 @@ test("bootstrap connects hubs and forwards events into shared signals", async ()
   ]);
   assert.equal(env.sockets[0].binaryType, "arraybuffer");
 
-  env.sockets[0].onmessage({
+  env.sockets[0].onmessage!({
     data: {
       text: async () => JSON.stringify({ event: "snapshot", data: { count: 3 } }),
     },
   });
   await flushAsyncWork();
 
-  env.sockets[0].onmessage({
+  env.sockets[0].onmessage!({
     data: new Uint8Array([1, 2, 3]).buffer,
   });
   await flushAsyncWork();
@@ -125,13 +138,13 @@ test("bootstrap connects hubs and forwards events into shared signals", async ()
 });
 
 test("bootstrap hub input sends fighting game snapshots", async () => {
-  const sent = [];
-  function makeSocket(url) {
+  const sent: HubMessage[] = [];
+  function makeSocket(url: string): HubSocket {
     return {
       url,
       readyState: 1,
       closeCalled: false,
-      send(raw) {
+      send(raw: string) {
         sent.push(JSON.parse(raw));
       },
       close() {
@@ -190,13 +203,13 @@ test("bootstrap hub input sends fighting game snapshots", async () => {
 });
 
 test("bootstrap hub input spectator mode readies without sending fighter inputs", async () => {
-  const sent = [];
-  function makeSocket(url) {
+  const sent: HubMessage[] = [];
+  function makeSocket(url: string): HubSocket {
     return {
       url,
       readyState: 1,
       closeCalled: false,
-      send(raw) {
+      send(raw: string) {
         sent.push(JSON.parse(raw));
       },
       close() {
@@ -249,18 +262,22 @@ test("bootstrap hub input spectator mode readies without sending fighter inputs"
 });
 
 test("bootstrap hub input turns fight events into bounded gamepad feedback", async () => {
-  const sent = [];
-  const effects = [];
+  const sent: HubMessage[] = [];
+  const effects: { type: string; options: Rumble }[] = [];
   let audioStarts = 0;
   let forcedStops = 0;
-  const panValues = [];
+  const panValues: number[] = [];
   class FakeAudioNode {
-    constructor(kind) {
+    declare kind: string; declare connections: FakeAudioNode[];
+    declare frequency?: { value: number }; declare gain?: { value: number }; declare pan?: { value?: number };
+    declare start?: () => void; declare stop?: (when: number) => void;
+
+    constructor(kind: string) {
       this.kind = kind;
       this.connections = [];
     }
 
-    connect(target) {
+    connect(target: FakeAudioNode) {
       this.connections.push(target);
       return target;
     }
@@ -268,6 +285,8 @@ test("bootstrap hub input turns fight events into bounded gamepad feedback", asy
     disconnect() {}
   }
   class FakeArcadeAudioContext {
+    declare currentTime: number; declare destination: FakeAudioNode;
+
     constructor() {
       this.currentTime = 0;
       this.destination = new FakeAudioNode("destination");
@@ -316,18 +335,18 @@ test("bootstrap hub input turns fight events into bounded gamepad feedback", asy
     axes: [0, 0, 0, 0],
     buttons: Array.from({ length: 16 }, () => ({ pressed: false, value: 0 })),
     vibrationActuator: {
-      playEffect(type, options) {
+      playEffect(type: string, options: Rumble) {
         effects.push({ type, options });
         return Promise.resolve();
       },
     },
   };
-  function makeSocket(url) {
+  function makeSocket(url: string): HubSocket {
     return {
       url,
       readyState: 1,
       closeCalled: false,
-      send(raw) {
+      send(raw: string) {
         sent.push(JSON.parse(raw));
       },
       close() {
@@ -367,7 +386,7 @@ test("bootstrap hub input turns fight events into bounded gamepad feedback", asy
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
 
-  env.sockets[0].onmessage({
+  env.sockets[0].onmessage!({
     data: JSON.stringify({
       event: "tick",
       data: {
@@ -386,7 +405,7 @@ test("bootstrap hub input turns fight events into bounded gamepad feedback", asy
   assert.ok(panValues.some((value) => Math.abs(value - 0.5) < 0.000001), "expected server-provided pan to drive audio");
   const startsAfterFirst = audioStarts;
 
-  env.sockets[0].onmessage({
+  env.sockets[0].onmessage!({
     data: JSON.stringify({
       event: "tick",
       data: {
@@ -399,7 +418,7 @@ test("bootstrap hub input turns fight events into bounded gamepad feedback", asy
   assert.equal(effects.length, 1, "same server event seq should not replay haptics");
   assert.equal(audioStarts, startsAfterFirst, "same server event seq should not replay audio");
 
-  env.sockets[0].onmessage({
+  env.sockets[0].onmessage!({
     data: JSON.stringify({ event: "tick", data: { event: { seq: 2, kind: "block", damage: 0, blocked: true } } }),
   });
   await flushAsyncWork();
@@ -407,7 +426,7 @@ test("bootstrap hub input turns fight events into bounded gamepad feedback", asy
   assert.ok(effects[1].options.weakMagnitude >= effects[1].options.strongMagnitude * 0.8);
 
   for (let seq = 3; seq < 18; seq += 1) {
-    env.sockets[0].onmessage({
+    env.sockets[0].onmessage!({
       data: JSON.stringify({
         event: "tick",
         data: {
@@ -425,13 +444,13 @@ test("bootstrap hub input turns fight events into bounded gamepad feedback", asy
 });
 
 test("bootstrap hub arcade-select owns lobby identity and menu state", async () => {
-  const sent = [];
-  function makeSocket(url) {
+  const sent: JoinMessage[] = [];
+  function makeSocket(url: string): HubSocket {
     return {
       url,
       readyState: 1,
       closeCalled: false,
-      send(raw) {
+      send(raw: string) {
         sent.push(JSON.parse(raw));
       },
       close() {
@@ -486,7 +505,7 @@ test("bootstrap hub arcade-select owns lobby identity and menu state", async () 
   assert.ok(env.sharedSignalCalls.some((call) => call[0] === "$landing" && call[1].includes("PICK A FIGHTER")));
   assert.ok(env.sharedSignalCalls.some((call) => call[0] === "$attract" && call[1].includes("title")));
 
-  env.sockets[0].onmessage({ data: JSON.stringify({ event: "queued", data: { queueSize: 2 } }) });
+  env.sockets[0].onmessage!({ data: JSON.stringify({ event: "queued", data: { queueSize: 2 } }) });
   await flushAsyncWork();
   assert.ok(env.sharedSignalCalls.some((call) => call[0] === "$landing" && call[1].includes("MATCHMAKING")));
   assert.ok(env.sharedSignalCalls.some((call) => call[0] === "$lobby" && call[1].includes('"size":2')));
@@ -559,7 +578,7 @@ test("bootstrap reconnects hubs whose sockets died while the page was frozen", a
   // then stays dead and every hub-bound signal stops updating until the
   // reader reloads by hand. pageshow must repair the connection from the
   // socket's actual state.
-  function makeSocket(url) {
+  function makeSocket(url: string): HubSocket {
     return {
       url,
       readyState: 1,
@@ -603,15 +622,15 @@ test("bootstrap reconnects hubs whose sockets died while the page was frozen", a
 
 // Fighting-mode input: key and touch edges send in the same event turn, and
 // the ready event can wait for the Scene3D mount.
-function createFightInputEnv(inputOverrides, extra) {
-  const sent = [];
-  const sockets = [];
-  function makeSocket(url) {
-    const socket = {
+function createFightInputEnv(inputOverrides: FightInputOptions, extra?: RuntimeTestOptions) {
+  const sent: HubMessage[] = [];
+  const sockets: HubSocket[] = [];
+  function makeSocket(url: string): HubSocket {
+    const socket: HubSocket = {
       url,
       readyState: 1,
       closeCalled: false,
-      send(raw) {
+      send(raw: string) {
         sent.push(JSON.parse(raw));
       },
       close() {
@@ -650,11 +669,11 @@ function createFightInputEnv(inputOverrides, extra) {
   return { env, sent, sockets };
 }
 
-function keyEvent(type, key, code, extra) {
+function keyEvent(type: string, key: string, code: string, extra?: { repeat?: boolean; target?: object }) {
   return Object.assign({ type, key, code, repeat: false, target: null, preventDefault() {} }, extra);
 }
 
-function inputsOf(sent) {
+function inputsOf(sent: HubMessage[]) {
   return sent.filter((message) => message.event === "input").map((message) => message.data);
 }
 
@@ -696,7 +715,7 @@ test("fighting input ignores edges that do not change the sent state and editabl
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
   const document = env.context.document;
-  const editable = { closest: (selector) => (/input/.test(selector) ? {} : null) };
+  const editable = { closest: (selector: string) => (/input/.test(selector) ? {} : null) };
 
   document.dispatchEvent(keyEvent("keydown", "d", "KeyD"));
   const after = inputsOf(sent).length;
@@ -825,7 +844,7 @@ test("fighting input readyWhen scene-committed drops ready when the scene unmoun
 
 // heldMode "absolute": screen-absolute direction bits, held buttons, one latch
 // rule per sampled frame, and a monotonically increasing sample frame number.
-async function createAbsoluteEnv(inputOverrides, extra) {
+async function createAbsoluteEnv(inputOverrides: FightInputOptions, extra?: RuntimeTestOptions) {
   const made = createFightInputEnv(Object.assign({ heldMode: "absolute" }, inputOverrides), extra);
   const raf = installManualRAF(made.env.context);
   runScript(bootstrapSource, made.env.context, "bootstrap.js");
@@ -871,7 +890,7 @@ test("absolute held mode ORs buttons and takes the last direction within a frame
   const next = inputs[inputs.length - 1];
   assert.equal(next.btn, 0, "the latch clears at the frame boundary");
   assert.equal(next.dir, 1, "a held direction carries into the next frame");
-  assert.equal(next.frame, closed.frame + 1);
+  assert.equal(next.frame, closed.frame! + 1);
   env.context.__gosx_disconnect_hub("gosx-hub-0");
 });
 
@@ -886,7 +905,7 @@ test("absolute held mode stamps strictly increasing sample frames and samples ga
     const inputs = inputsOf(sent);
     frames.push(inputs[inputs.length - 1]);
   }
-  for (let i = 1; i < frames.length; i += 1) assert.equal(frames[i].frame, frames[i - 1].frame + 1);
+  for (let i = 1; i < frames.length; i += 1) assert.equal(frames[i].frame, frames[i - 1].frame! + 1);
   // The release lands mid-frame, so that frame still latches the button.
   assert.deepEqual(frames.map((f) => f.btn), [0, 1, 1, 0]);
   env.context.__gosx_disconnect_hub("gosx-hub-0");
@@ -918,7 +937,7 @@ test("default fighting mode keeps client-side direction mapping", async () => {
 
 // Local sink: the fight controller runs without a hub socket and publishes each
 // absolute held sample to a shared signal that a Go WASM engine reads.
-async function createSinkEnv(inputOverrides) {
+async function createSinkEnv(inputOverrides: FightInputOptions) {
   const env = createContext({
     createWebSocket() { throw new Error("a local sink must not open a socket"); },
     fetchRoutes: { "/runtime.wasm": { bytes: [0, 97, 115, 109] } },
@@ -1002,6 +1021,6 @@ test("local sink implies absolute encoding and leaves hub input unchanged", asyn
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
   env.context.document.dispatchEvent(keyEvent("keydown", "d", "KeyD"));
-  assert.equal(inputsOf(sent).pop().dir, 7);
+  assert.equal(inputsOf(sent).pop()!.dir, 7);
   env.context.__gosx_disconnect_hub("gosx-hub-0");
 });

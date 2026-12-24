@@ -3,6 +3,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { navigationSource, FakeElement, createContext, runScript, installManualClock, installManualTimers, createFakeAudioContextHarness } = require("./runtime-test-harness.ts");
 
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+
 function cueCountdown() {
   const el = new FakeElement("span", null);
   el.setAttribute("data-gosx-countdown", "1970-01-01T00:00:05Z");
@@ -18,11 +20,11 @@ function toggleButton() {
   button.textContent = "Sound on";
   return button;
 }
-function fakeStorage(seed) {
-  const store = Object.assign({}, seed || {});
-  return { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, store };
+function fakeStorage(seed?: Record<string, string>) {
+  const store: Record<string, string> = Object.assign({}, seed || {});
+  return { getItem: (k: string) => (k in store ? store[k] : null), setItem: (k: string, v: unknown) => { store[k] = String(v); }, store };
 }
-function boot(elements, storage) {
+function boot(elements: FakeElement[], storage?: Pick<Storage, "getItem" | "setItem">) {
   const audio = createFakeAudioContextHarness();
   const env = createContext({ elements, AudioContext: audio.AudioContext });
   if (storage) env.context.window.localStorage = storage;
@@ -35,8 +37,8 @@ function boot(elements, storage) {
 test("a muted runtime skips a cue instead of queuing it; unmute plays only the next one", () => {
   const { audio, env, clock, timers, cues } = boot([cueCountdown()]);
   env.document.dispatchEvent({ type: "pointerdown" }); // primes the AudioContext (:3326)
-  const seen = [];
-  env.document.addEventListener("gosx:cue:muted", (event) => seen.push(event.detail.muted));
+  const seen: unknown[] = [];
+  env.document.addEventListener("gosx:cue:muted", (event) => seen.push(event.detail!.muted));
   cues.mute();
   assert.equal(cues.muted(), true);
   clock.advance(1000); timers.runInterval(1000); // remainder 4s: the 5s tier crosses now
@@ -137,8 +139,8 @@ test("gosx:cue:muted never fires for the boot-time restore of a stored choice", 
   env.context.window.localStorage = storage;
   installManualClock(env.context, 0);
   installManualTimers(env.context);
-  const seen = [];
-  env.document.addEventListener("gosx:cue:muted", (event) => seen.push(event.detail.muted));
+  const seen: unknown[] = [];
+  env.document.addEventListener("gosx:cue:muted", (event) => seen.push(event.detail!.muted));
   runScript(navigationSource, env.context, "navigation_runtime.js");
   assert.equal(env.context.__gosx.cues.muted(), true, "boot reads the stored state");
   assert.deepEqual(seen, [], "the boot-time restore of a stored choice never dispatches gosx:cue:muted");

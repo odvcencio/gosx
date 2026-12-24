@@ -24,7 +24,7 @@ import {
 test("first soft entry into preview evaluates relay before bootstrap probes it", async () => {
   const base = "http://localhost:3000";
   const relaySource = fs.readFileSync(new URL("../runtime/host/relay-managed.js", import.meta.url), "utf8");
-  const script = (role, src) => {
+  const script = (role: string, src: string) => {
     const node = new FakeElement("script", null);
     node.setAttribute("data-gosx-script", role);
     node.setAttribute("src", src);
@@ -40,7 +40,7 @@ test("first soft entry into preview evaluates relay before bootstrap probes it",
       bodyNodes: [manifest],
     }),
   });
-  const order = [];
+  const order: (string | boolean)[] = [];
   env.context.parent = { postMessage() {} };
   env.document.scriptLoader = (src, element) => {
     if (src === base + "/relay.js") {
@@ -58,7 +58,7 @@ test("first soft entry into preview evaluates relay before bootstrap probes it",
       order.push("bootstrap");
       runScript(bootstrapRuntimeSource, env.context, src, element);
     }
-    element.onload();
+    element.onload!();
   };
   runScript(navigationSource, env.context, "navigation.ts");
   assert.equal(await env.context.__gosx.navigation.navigate("/preview"), true);
@@ -66,7 +66,7 @@ test("first soft entry into preview evaluates relay before bootstrap probes it",
   assert.deepEqual(order.slice(0, 3), ["relay", "bootstrap", true]);
 });
 
-function navigationEvent(target, overrides = {}) {
+function navigationEvent(target: FakeElement, overrides = {}) {
   let prevented = false;
   const event = Object.assign({
     type: "click",
@@ -85,7 +85,7 @@ function navigationEvent(target, overrides = {}) {
   return { event, prevented: () => prevented };
 }
 
-function submitEvent(form, submitter = null) {
+function submitEvent(form: FakeElement, submitter: FakeElement | null = null) {
   return navigationEvent(form, {
     type: "submit",
     submitter,
@@ -227,7 +227,7 @@ test("soft navigation reconciles stable panels and forms in place while updating
   assert.equal(currentUntouched.getAttribute("value"), "3");
   assert.equal(currentUntouched.value, "3", "untouched control should accept the incoming server value");
 
-  const liveIsland = env.document.getElementById("computed-inspector");
+  const liveIsland = env.document.getElementById("computed-inspector")!;
   assert.notStrictEqual(liveIsland, currentIsland, "runtime-owned island root must follow replace/remount lifecycle");
   assert.equal(liveIsland.textContent, "fresh server fallback");
 });
@@ -262,7 +262,7 @@ test("plain same-origin anchors are managed and data-gosx-native opts out", asyn
   assert.equal(managed.getAttribute("data-gosx-link-state"), "idle");
   assert.equal(native.hasAttribute("data-gosx-link-state"), false);
 
-  const click = env.document.eventListeners.get("click").find((listener) => listener.name === "onClick");
+  const click = env.document.eventListeners.get("click")!.find((listener) => listener.name === "onClick")!;
   const nativeClick = navigationEvent(native);
   click(nativeClick.event);
   await flushAsyncWork();
@@ -274,7 +274,7 @@ test("plain same-origin anchors are managed and data-gosx-native opts out", asyn
   await flushAsyncWork();
   assert.equal(managedClick.prevented(), true);
   assert.equal(env.fetchCalls[0].url, "http://localhost:3000/next");
-  assert.equal(env.document.getElementById("next-page").textContent, "Next page");
+  assert.equal(env.document.getElementById("next-page")!.textContent, "Next page");
 });
 
 test("GET and framework action forms are automatic while other POST and native forms stay native", async () => {
@@ -327,7 +327,7 @@ test("GET and framework action forms are automatic while other POST and native f
   parsedDocs.set("__SEARCH__", buildNavigatedDocument({ title: "Search", bodyNodes: [results] }));
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
-  const submit = env.document.eventListeners.get("submit")[0];
+  const submit = env.document.eventListeners.get("submit")![0];
 
   const ordinaryEvent = submitEvent(ordinaryPost);
   submit(ordinaryEvent.event);
@@ -350,7 +350,7 @@ test("GET and framework action forms are automatic while other POST and native f
   await flushAsyncWork();
   assert.equal(searchEvent.prevented(), true);
   assert.equal(env.fetchCalls[1].url, "http://localhost:3000/search?q=mesh");
-  assert.equal(env.document.getElementById("results").textContent, "mesh results");
+  assert.equal(env.document.getElementById("results")!.textContent, "mesh results");
 });
 
 // A failed POST may already have committed server-side, so transport
@@ -379,7 +379,7 @@ test("automatic action transport failure does not resubmit a POST that may have 
   runScript(navigationSource, env.context, "navigation_runtime.js");
 
   const event = submitEvent(form);
-  env.document.eventListeners.get("submit")[0](event.event);
+  env.document.eventListeners.get("submit")![0](event.event);
   await flushAsyncWork();
 
   assert.equal(event.prevented(), true);
@@ -391,9 +391,9 @@ test("automatic action transport failure does not resubmit a POST that may have 
 test("a superseded navigation cannot dispose the new page after awaiting async engine reuse", async () => {
   const parsedDocs = new Map();
   let reuseCall = 0;
-  let releaseFirstReuse;
-  const firstReuse = new Promise((resolve) => { releaseFirstReuse = resolve; });
-  const disposeSets = [];
+  let releaseFirstReuse!: (engines: Set<string>) => void;
+  const firstReuse = new Promise<Set<string>>((resolve) => { releaseFirstReuse = resolve; });
+  const disposeSets: Set<string>[] = [];
   const env = createContext({
     elements: [],
     fetchRoutes: {
@@ -414,7 +414,7 @@ test("a superseded navigation cannot dispose the new page after awaiting async e
     reuseCall += 1;
     return reuseCall === 1 ? firstReuse : new env.context.Set();
   };
-  env.context.__gosx_dispose_page = async function(ids) { disposeSets.push(ids); };
+  env.context.__gosx_dispose_page = async function(ids: Set<string>) { disposeSets.push(ids); };
   env.context.__gosx_bootstrap_page = async function() {};
 
   runScript(navigationSource, env.context, "navigation_runtime.js");
@@ -430,7 +430,7 @@ test("a superseded navigation cannot dispose the new page after awaiting async e
 
   assert.equal(disposeSets.length, 1, "stale navigation must stop before disposal after its await");
   assert.equal(disposeSets[0].size, 0);
-  assert.equal(env.document.getElementById("page-two").textContent, "page-two");
+  assert.equal(env.document.getElementById("page-two")!.textContent, "page-two");
 });
 
 test("scene navigation reuse refuses an ID that moves between record collections", async () => {

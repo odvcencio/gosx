@@ -10,7 +10,7 @@ const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.t
 // pinned at the source-contract level, mirroring runtime-10's source asserts.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
@@ -24,14 +24,25 @@ const {
   runScript,
 } = require("./runtime-test-harness.ts");
 
-function loadFreshSceneAPI() {
+type FakeGPU = import("./runtime-test-harness.ts").FakeGPU;
+type SceneFrameAPI = import("./runtime-test-harness.ts").SceneFrameAPI;
+type SceneMeshVertices = import("./runtime-test-harness.ts").SceneMeshVertices;
+type SceneObjectRecord = import("./runtime-test-harness.ts").SceneObjectRecord;
+
+// What a test gives to normalizeSceneObject. A malformed index stream may be floats.
+interface AuthoredVertices extends Omit<SceneMeshVertices, "indices"> { indices?: Uint32Array | Float32Array }
+
+function loadFreshSceneAPI(): { env: ReturnType<typeof createContext>; api: SceneFrameAPI } {
   const env = createContext({});
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
   runScript(freshFeatureBundleSource("scene3d"), env.context, "bootstrap-feature-scene3d.js");
   return { env, api: env.context.__gosx_scene3d_api };
 }
 
-function renderBundle(api, object, timeSeconds, waterSystems, retainedGeometry, lights) {
+function renderBundle(
+  api: SceneFrameAPI, object: SceneObjectRecord | SceneObjectRecord[], timeSeconds?: number,
+  waterSystems?: object[], retainedGeometry?: boolean, lights?: object[],
+) {
   const objects = Array.isArray(object) ? object : [object];
   return api.createSceneRenderBundle(
     320,
@@ -58,10 +69,10 @@ function renderBundle(api, object, timeSeconds, waterSystems, retainedGeometry, 
 
 // A two-triangle quad lowered the way scene.BufferGeometry now ships it: FOUR
 // unique vertices plus SIX authored indices instead of six expanded corners.
-function indexedQuad(overrides, Float32Ctor, Uint32Ctor) {
+function indexedQuad(overrides?: object, Float32Ctor?: Float32ArrayConstructor, Uint32Ctor?: Uint32ArrayConstructor) {
   const F32 = Float32Ctor || Float32Array;
   const U32 = Uint32Ctor || Uint32Array;
-  const vertices = {
+  const vertices: AuthoredVertices = {
     count: 4,
     positions: new F32([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]),
     normals: new F32([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
@@ -91,7 +102,7 @@ function indexedQuad(overrides, Float32Ctor, Uint32Ctor) {
 }
 
 // The historical flat six-corner soup shape, for unindexed controls.
-function soupQuad(overrides, Float32Ctor, Uint32Ctor) {
+function soupQuad(overrides?: object, Float32Ctor?: Float32ArrayConstructor, Uint32Ctor?: Uint32ArrayConstructor) {
   const F32 = Float32Ctor || Float32Array;
   const base = indexedQuad(overrides, F32, Uint32Ctor);
   const vertices = Object.assign({}, base.vertices);
@@ -210,7 +221,7 @@ test("Scene3D shadow semantics retain indexed and expanded triangle casters", ()
   assert.equal(soupBundle.worldMeshPositions.length, 0);
 });
 
-function frameUint32IndexBindings(fake, startPass) {
+function frameUint32IndexBindings(fake: FakeGPU, startPass: number) {
   return fake.state.renderPasses.slice(startPass).flatMap((pass) =>
     pass.indexBuffers.filter((binding) => binding.format === "uint32")
   );
@@ -290,7 +301,7 @@ test("WebGPU indexed shadow casters bind distinct aligned matrix slots", async (
   let submittedWrites = 0;
   const queue = harness.fake.device.queue;
   const submit = queue.submit.bind(queue);
-  queue.submit = (...args: any[]) => {
+  queue.submit = (...args) => {
     submittedWrites = harness.fake.state.writeBufferCalls.length;
     return submit(...args);
   };
@@ -305,12 +316,12 @@ test("WebGPU indexed shadow casters bind distinct aligned matrix slots", async (
   assert.equal(new Set(casterOffsets).size, 2, "each caster receives an immutable uniform slot");
   assert.ok(casterOffsets.every((offset) => offset % 256 === 0), "dynamic offsets respect WebGPU alignment");
 
-  const shadowBuffer = shadowPass.bindGroups[0].group.desc.entries[0].resource.buffer;
+  const shadowBuffer = shadowPass.bindGroups[0].group.desc.entries[0].resource.buffer!;
   const uploaded = new Uint8Array(shadowBuffer.size);
   const covered = new Uint8Array(shadowBuffer.size);
   for (const call of harness.fake.state.writeBufferCalls.slice(0, submittedWrites)) {
     if (call.buffer !== shadowBuffer) continue;
-    const bytes = new Uint8Array(call.data.buffer, call.data.byteOffset, call.data.byteLength);
+    const bytes = new Uint8Array(call.data.buffer!, call.data.byteOffset, call.data.byteLength);
     uploaded.set(bytes, call.offset);
     covered.fill(1, call.offset, call.offset + bytes.byteLength);
   }
@@ -391,10 +402,10 @@ test("WebGL retained expanded caster draws its cached positions without an index
 // helpers 17-scene-input.ts expects from earlier bundle chunks.
 function createPickContext() {
   const srcDir = path.join(__dirname, "bootstrap-src");
-  function readSource(name) {
+  function readSource(name: string) {
     return fs.readFileSync(path.join(srcDir, name), "utf8");
   }
-  const sandbox = {
+  const sandbox: import("node:vm").Context = {
     console: { warn() {}, log() {}, error() {} },
     Math, JSON, Number, Object, Array, String, Boolean,
     Float32Array, Uint32Array, Uint8Array, ArrayBuffer, DataView, Promise, Error,
@@ -402,7 +413,7 @@ function createPickContext() {
   };
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
-  sandbox.setTimeout = (fn) => { fn(); return 0; };
+  sandbox.setTimeout = (fn: () => void) => { fn(); return 0; };
   sandbox.clearTimeout = () => {};
   const context = vm.createContext(sandbox);
   const prelude = `
@@ -461,7 +472,7 @@ function createPickContext() {
   return context;
 }
 
-function indexedPickBundle(Float32Ctor, Uint32Ctor) {
+function indexedPickBundle(Float32Ctor?: Float32ArrayConstructor, Uint32Ctor?: Uint32ArrayConstructor) {
   const F32 = Float32Ctor || Float32Array;
   const U32 = Uint32Ctor || Uint32Array;
   return {

@@ -29,6 +29,10 @@ const {
   flushSceneInitialFrameBoundary,
 } = require("./runtime-test-harness.ts");
 
+type SceneFrameAPI = import("./runtime-test-harness.ts").SceneFrameAPI;
+type SceneFrameHook = import("./runtime-test-harness.ts").SceneFrameHook;
+type SceneObjectRecord = import("./runtime-test-harness.ts").SceneObjectRecord;
+
 function staticManifest(props: object = {}) {
   return {
     engines: [
@@ -62,7 +66,7 @@ async function mountStaticScene(options: object = {}, props: object = {}) {
   await flushSceneInitialFrameBoundary(raf);
   raf.flush(48);
   await flushAsyncWork();
-  return { mount, raf, handle: mount.__gosxScene3DHandle };
+  return { mount, raf, handle: mount.__gosxScene3DHandle! };
 }
 
 test("a frame hook drives a static scene once per frame, before the draw", async () => {
@@ -70,7 +74,7 @@ test("a frame hook drives a static scene once per frame, before the draw", async
   assert.ok(handle && typeof handle.setFrameHook === "function", "the mount handle exposes setFrameHook");
   assert.equal(mount.getAttribute("data-gosx-scene3d-render-loop"), "stopped", "a static scene parks its loop");
 
-  const calls = [];
+  const calls: { now: number; delta: number; detached: boolean }[] = [];
   const remove = handle.setFrameHook(function(now, delta, detached) {
     calls.push({ now, delta, detached: detached === true });
     // A command from inside the hook must draw in this frame.
@@ -88,7 +92,7 @@ test("a frame hook drives a static scene once per frame, before the draw", async
   assert.ok(calls.every(c => !c.detached));
   assert.equal(mount.getAttribute("data-gosx-scene3d-render-loop"), "active");
   assert.equal(mount.getAttribute("data-gosx-scene3d-render-loop-reason"), "frame-hook");
-  assert.equal(handle.getTelemetry().frameHook.alpha, 0.25);
+  assert.equal(handle.getTelemetry().frameHook!.alpha, 0.25);
   assert.equal(mount.getAttribute("data-gosx-scene3d-animation-clock"), "3.000", "the hook's clock command drew in the hook's frame");
 
   remove();
@@ -139,14 +143,14 @@ test("a slow software frame pauses drawing, not the engine's frame hook", async 
 
 test("a replaced hook and a disposed mount release the hook", async () => {
   const { raf, handle } = await mountStaticScene();
-  const released = [];
+  const released: string[] = [];
   handle.setFrameHook(function(now, delta, detached) { if (detached) released.push("first"); return 0; });
   handle.setFrameHook(function(now, delta, detached) { if (detached) released.push("second"); return 1; });
   assert.deepEqual(released, ["first"], "replacing a hook lets the old one go");
   raf.flush(16);
   await flushAsyncWork();
-  assert.equal(handle.getTelemetry().frameHook.alpha, 1);
-  assert.throws(() => handle.setFrameHook(42), /function/);
+  assert.equal(handle.getTelemetry().frameHook!.alpha, 1);
+  assert.throws(() => handle.setFrameHook(42 as unknown as SceneFrameHook), /function/);
   handle.dispose();
   assert.deepEqual(released, ["first", "second"], "disposing the mount lets the hook go");
   assert.throws(() => handle.setFrameHook(function() {}), /disposed/);
@@ -168,7 +172,7 @@ test("a hook that throws does not stop the frame loop", async () => {
   }
   assert.equal(calls, 2);
   assert.equal(mount.getAttribute("data-gosx-scene3d-render-loop"), "active");
-  assert.equal(handle.getTelemetry().frameHook.alpha, 0);
+  assert.equal(handle.getTelemetry().frameHook!.alpha, 0);
 });
 
 test("hook frames that change nothing draw the retained bundle", async () => {
@@ -194,7 +198,7 @@ test("hook frames that change nothing draw the retained bundle", async () => {
   assert.equal(handle.getTelemetry().bundle.builds, idle.builds + 1, "a hook that changes the scene rebuilds the bundle");
 });
 
-function bakedScene(api, x) {
+function bakedScene(api: SceneFrameAPI, x: number) {
   const state = api.createSceneState({
     scene: {
       materials: [{ id: "m", color: "#8de1ff", roughness: 0.4, metalness: 0.1 }],
@@ -207,7 +211,7 @@ function bakedScene(api, x) {
   return api.sceneStateObjectsWithMaterials(state);
 }
 
-function buildBaked(api, objects, retention) {
+function buildBaked(api: SceneFrameAPI, objects: SceneObjectRecord[], retention?: object) {
   return api.createSceneRenderBundle(
     64, 64, "#000000",
     { x: 0, y: 0, z: 6, fov: 60, near: 0.05, far: 128 },
@@ -220,7 +224,7 @@ test("the bundle build reuses a typed array only when its values are unchanged",
   runScript(bootstrapSource, env.context, "bootstrap.js");
   await flushAsyncWork();
   const api = env.context.__gosx_scene3d_api;
-  const keys = ["worldPositions", "worldColors", "worldMeshPositions", "worldMeshNormals"];
+  const keys = ["worldPositions", "worldColors", "worldMeshPositions", "worldMeshNormals"] as const;
   const retention = {};
   const first = buildBaked(api, bakedScene(api, 0), retention);
   for (const key of keys) assert.ok(first[key].length > 0, key + " must hold data for this test");
@@ -241,7 +245,7 @@ test("the bundle build reuses a typed array only when its values are unchanged",
 
 test("camera pans reuse mounted static meshes and never swallow a coalesced update", async () => {
   const { mountScene } = require("./runtime-camera-test-helpers.ts");
-  let raf: any;
+  let raf!: ReturnType<typeof installManualRAF>;
   const mesh = {
     id: "fixed", kind: "mesh", static: true, wireframe: false, unlit: true, pickable: false,
     vertices: {
@@ -252,7 +256,7 @@ test("camera pans reuse mounted static meshes and never swallow a coalesced upda
   };
   const { mounted, env } = await mountScene({ scene: { objects: [mesh] } },
     { enableWebGL: false, enableWebGL2: true },
-    (runtime: any) => {
+    (runtime) => {
       // Let the mount recognize the recording context as WebGL2.
       runtime.context.WebGL2RenderingContext = runtime.context.document.createWebGL2Context().constructor;
       raf = installManualRAF(runtime.context);

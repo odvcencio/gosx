@@ -9,7 +9,7 @@ const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.t
 // factory lives in ./runtime-test-harness.ts.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -28,6 +28,12 @@ const {
   loadVideoSyncJSEngineFactory,
   readSceneMountSrc,
 } = require("./runtime-test-harness.ts");
+
+type CapabilityStatus = import("./runtime-test-harness.ts").CapabilityStatus;
+type EngineFactoryContext = import("./runtime-test-harness.ts").EngineFactoryContext;
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type FakeSocket = import("./runtime-test-harness.ts").FakeSocket;
+type SceneRenderBundle = import("./runtime-test-harness.ts").SceneRenderBundle;
 
 test("bootstrap decompresses compressedPositions for Scene3D points", async () => {
   const mount = new FakeElement("div", null);
@@ -250,7 +256,7 @@ test("shared-runtime engine render bundle normalizes camera/labels/html/surfaces
   const mount = new FakeElement("div", null);
   mount.id = "shared-surface-root";
 
-  const renderedBundles = [];
+  const renderedBundles: (SceneRenderBundle | null)[] = [];
 
   const env = createContext({
     elements: [mount],
@@ -312,8 +318,8 @@ test("shared-runtime engine render bundle normalizes camera/labels/html/surfaces
     }),
   });
 
-  const uncaughtErrors = [];
-  env.context.addEventListener("error", (event) => {
+  const uncaughtErrors: unknown[] = [];
+  env.context.addEventListener("error", (event: { error?: unknown }) => {
     uncaughtErrors.push(event && event.error ? event.error : event);
   });
 
@@ -343,8 +349,8 @@ test("shared-runtime engine render bundle normalizes camera/labels/html/surfaces
   assert.equal(bundle.html[0].mode, "texture");
   assert.equal(bundle.html[0].pointerEvents, "auto");
   assert.equal(bundle.html[0].opacity, 1, "clamp01 must clamp opacity to 1");
-  assert.equal(bundle.surfaces.length, 1);
-  assert.equal(bundle.surfaces[0].sourceKind, "video");
+  assert.equal(bundle.surfaces!.length, 1);
+  assert.equal(bundle.surfaces![0].sourceKind, "video");
 
   await env.context.__gosx_dispose_page();
 });
@@ -352,7 +358,7 @@ test("shared-runtime engine render bundle normalizes camera/labels/html/surfaces
 test("selective runtime mounts builtin video sync without the hub feature chunk", async () => {
   const mount = new FakeElement("div", null);
   mount.id = "video-runtime-root";
-  let socket = null;
+  let socket: FakeSocket & { sent: string[]; closeCalls: number } = null!; // set by createWebSocket
 
   const env = createContext({
     elements: [mount],
@@ -365,7 +371,7 @@ test("selective runtime mounts builtin video sync without the hub feature chunk"
         readyState: 1,
         sent: [],
         closeCalls: 0,
-        send(payload) {
+        send(payload: string) {
           this.sent.push(payload);
         },
         close() {
@@ -459,7 +465,7 @@ window.Hls.Events = {};`,
   const mounted = env.context.__gosx.engines.get("gosx-engine-video-hls");
   assert.ok(mounted);
   assert.equal(
-    mounted.handle.video.children.some((child) => child.tagName === "SOURCE" && String(child.getAttribute("src") || "").endsWith(".m3u8")),
+    mounted.handle.video.children.some((child: FakeElement) => child.tagName === "SOURCE" && String(child.getAttribute("src") || "").endsWith(".m3u8")),
     false,
   );
   assert.equal(
@@ -522,7 +528,7 @@ test(`bootstrap missing capability preserves ${fallbackKind} fallback semantics`
   if (usefulFallback) assert.ok(env.consoleLogs.warn.some(message => message.includes("missing required engine capabilities")));
 
   const issues = env.context.__gosx.listIssues();
-  const issue = issues.find(issue => issue.scope === "engine" && issue.type === "capability" && issue.source === "gosx-engine-strict");
+  const issue = issues.find((issue: { scope: string; type: string; source: string }) => issue.scope === "engine" && issue.type === "capability" && issue.source === "gosx-engine-strict");
   assert.ok(issue);
   assert.equal(issue.severity, usefulFallback ? "warning" : "error");
 });
@@ -532,7 +538,7 @@ test(`bootstrap missing capability preserves ${fallbackKind} fallback semantics`
 test("bootstrap exposes required capability status to mounted engines", async () => {
   const mount = new FakeElement("div", null);
   mount.id = "strict-ready-root";
-  const captured = {};
+  const captured: Partial<Pick<EngineFactoryContext, "requiredCapabilities" | "capabilityStatus">> = {};
 
   const env = createContext({
     elements: [mount],
@@ -566,16 +572,16 @@ test("bootstrap exposes required capability status to mounted engines", async ()
   assert.equal(mount.getAttribute("data-gosx-engine-capability-state"), "ready");
   assert.equal(mount.getAttribute("data-gosx-engine-supported-capabilities"), "webgl");
   assert.equal(mount.getAttribute("data-gosx-engine-missing-capabilities"), null);
-  assert.deepEqual(Array.from(captured.requiredCapabilities), ["webgl"]);
-  assert.deepEqual(Array.from(captured.capabilityStatus.required), ["webgl"]);
-  assert.deepEqual(Array.from(captured.capabilityStatus.missing), []);
+  assert.deepEqual(Array.from(captured.requiredCapabilities!), ["webgl"]);
+  assert.deepEqual(Array.from(captured.capabilityStatus!.required), ["webgl"]);
+  assert.deepEqual(Array.from(captured.capabilityStatus!.missing), []);
   assert.deepEqual(Array.from(env.context.__gosx.engines.get("gosx-engine-strict-ready").requiredCapabilities), ["webgl"]);
 });
 
 test("bootstrap gates engines on negotiated WebGPU feature capabilities", async () => {
   const mount = new FakeElement("div", null);
   mount.id = "webgpu-feature-root";
-  const captured = {};
+  const captured: { status?: CapabilityStatus } = {};
   const env = createContext({
     elements: [mount],
     enableWebGPU: true,
@@ -584,7 +590,7 @@ test("bootstrap gates engines on negotiated WebGPU feature capabilities", async 
       limits: {
         maxTextureDimension2D: 8192,
       },
-      requestDevice: async (descriptor = {}) => ({
+      requestDevice: async (descriptor: GPUDeviceDescriptor = {}) => ({
         lost: new Promise(() => {}),
         features: new Set(descriptor.requiredFeatures || []),
         limits: {
@@ -617,12 +623,12 @@ test("bootstrap gates engines on negotiated WebGPU feature capabilities", async 
   assert.equal(env.context.__gosx.engines.size, 1);
   assert.equal(mount.getAttribute("data-gosx-engine-capability-state"), "ready");
   assert.equal(mount.getAttribute("data-gosx-engine-supported-capabilities"), "webgpu webgpu:timestamp-query webgpu:limit:maxtexturedimension2d>=4096 webgpu:adapter-limit:maxtexturedimension2d>=8192");
-  assert.deepEqual(Array.from(captured.status.required), ["webgpu", "webgpu:timestamp-query", "webgpu:limit:maxtexturedimension2d>=4096", "webgpu:adapter-limit:maxtexturedimension2d>=8192"]);
-  assert.deepEqual(Array.from(captured.status.missing), []);
+  assert.deepEqual(Array.from(captured.status!.required), ["webgpu", "webgpu:timestamp-query", "webgpu:limit:maxtexturedimension2d>=4096", "webgpu:adapter-limit:maxtexturedimension2d>=8192"]);
+  assert.deepEqual(Array.from(captured.status!.missing), []);
 });
 
 test("selective runtime connects hubs without loading the shared wasm runtime", async () => {
-  const sockets = [];
+  const sockets: { url: string }[] = [];
   const fetchRoutes = {
     "/gosx/assets/runtime/bootstrap-feature-hubs.hashed.js": { text: bootstrapFeatureHubsSource },
   };
@@ -670,7 +676,7 @@ test("engine factory context does not receive window or document", async () => {
   const mount = new FakeElement("div", null);
   mount.id = "scope-test-root";
 
-  const capturedCtx = {};
+  const capturedCtx: { hasWindow?: boolean; hasDocument?: boolean; windowValue?: undefined; documentValue?: undefined } = {};
 
   const env = createContext({
     elements: [mount],
@@ -710,7 +716,7 @@ test("engine factory context does not receive activateInputProviders", async () 
   const mount = new FakeElement("div", null);
   mount.id = "input-scope-root";
 
-  const capturedCtx = {};
+  const capturedCtx: { hasActivateInputProviders?: boolean; hasReleaseInputProviders?: boolean } = {};
 
   const env = createContext({
     elements: [mount],
@@ -746,7 +752,7 @@ test("engine factory context does not receive activateInputProviders even with i
   const mount = new FakeElement("div", null);
   mount.id = "input-cap-root";
 
-  const capturedCtx = {};
+  const capturedCtx: { hasActivateInputProviders?: boolean; capabilities?: string[] } = {};
 
   const env = createContext({
     elements: [mount],

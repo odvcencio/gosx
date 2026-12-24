@@ -7,7 +7,7 @@
 // factory lives in ./runtime-test-harness.ts.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const path = require("node:path");
 
 const {
@@ -38,7 +38,7 @@ test("boardLabels transform parity: zoom 1 pan 0 maps world origin to viewport c
   // At world (0,0) with zoom 1, pan 0: screenX = 400, screenY = 300.
   // Font "20px monospace" → parseFontSizePx = 20, ascent fallback = 0.8 * 20 = 16.
   // Expected transform: translate(400px,284px)
-  assert.match(span.style.transform, /translate\(400px,284px\)/, "origin maps to center minus ascent");
+  assert.match(span.style.transform!, /translate\(400px,284px\)/, "origin maps to center minus ascent");
 });
 
 test("boardLabels transform parity: zoom 1 pan (10, 20) shifts labels left/down", () => {
@@ -53,12 +53,12 @@ test("boardLabels transform parity: zoom 1 pan (10, 20) shifts labels left/down"
   sync(host, [{ position: { x: 10, y: 20 }, text: "P", font, color: "#fff" }],
     camera, cssWidth, cssHeight);
 
-  const span = host.__gosxBoardLabelLayer.childNodes[0];
+  const span = host.__gosxBoardLabelLayer!.childNodes[0];
   // world (10, 20) with pan (10, 20) zoom 1:
   //   screenX = (10 - 10) * 1 + 400 = 400
   //   screenY = 300 - (20 - 20) * 1 = 300
   // translate(400px, 292px) after ascent subtraction (300 - 8 = 292)
-  assert.match(span.style.transform, /translate\(400px,292px\)/, "pan-aligned world point maps to center");
+  assert.match(span.style.transform!, /translate\(400px,292px\)/, "pan-aligned world point maps to center");
 });
 
 test("boardLabels transform parity: zoom 2 scales screen coordinates", () => {
@@ -73,11 +73,11 @@ test("boardLabels transform parity: zoom 2 scales screen coordinates", () => {
   sync(host, [{ position: { x: 50, y: 50 }, text: "Z", font, color: "#fff" }],
     camera, cssWidth, cssHeight);
 
-  const span = host.__gosxBoardLabelLayer.childNodes[0];
+  const span = host.__gosxBoardLabelLayer!.childNodes[0];
   // screenX = (50 - 0) * 2 + 400 = 500
   // screenY = 300 - (50 - 0) * 2 = 200
   // translate(500px, 192px) after ascent (200 - 8 = 192)
-  assert.match(span.style.transform, /translate\(500px,192px\)/, "zoom 2 scales position correctly");
+  assert.match(span.style.transform!, /translate\(500px,192px\)/, "zoom 2 scales position correctly");
 });
 
 test("boardLabels ascent fallback: 0.8 * parsedFontSizePx for a known font size", () => {
@@ -89,19 +89,19 @@ test("boardLabels ascent fallback: 0.8 * parsedFontSizePx for a known font size"
   sync(host, [{ position: { x: 0, y: 0 }, text: "A", font, color: "#fff" }],
     { mode: "ortho2d", x: 0, y: 0, z: 1 }, 800, 600);
 
-  const span = host.__gosxBoardLabelLayer.childNodes[0];
+  const span = host.__gosxBoardLabelLayer!.childNodes[0];
   // screenY = 300 - 0 = 300; ascent = 32; translateY = 300 - 32 = 268
-  assert.match(span.style.transform, /translate\(400px,268px\)/, "40px ascent fallback = 32");
+  assert.match(span.style.transform!, /translate\(400px,268px\)/, "40px ascent fallback = 32");
 });
 
 test("boardLabels reconciliation: 3 labels produce 3 spans; shrink to 2 removes 1", () => {
   const { sync } = loadBoardLabels();
   const host = makeBoardHost();
   const cam = { mode: "ortho2d", x: 0, y: 0, z: 1 };
-  const mk = (t) => ({ position: { x: 0, y: 0 }, text: t, font: "12px sans-serif", color: "#fff" });
+  const mk = (t: string) => ({ position: { x: 0, y: 0 }, text: t, font: "12px sans-serif", color: "#fff" });
 
   sync(host, [mk("A"), mk("B"), mk("C")], cam, 400, 300);
-  const layer = host.__gosxBoardLabelLayer;
+  const layer = host.__gosxBoardLabelLayer!;
   assert.equal(layer.childNodes.length, 3, "3 labels → 3 spans");
 
   sync(host, [mk("A"), mk("B")], cam, 400, 300);
@@ -116,7 +116,7 @@ test("boardLabels reconciliation: text/font/color changes propagate on re-sync",
   sync(host, [{ position: { x: 0, y: 0 }, text: "hello", font: "12px sans-serif", color: "#aaa" }],
     cam, 400, 300);
 
-  const span = host.__gosxBoardLabelLayer.childNodes[0];
+  const span = host.__gosxBoardLabelLayer!.childNodes[0];
   assert.equal(span._gosxText, "hello");
   assert.equal(span._gosxColor, "#aaa");
   assert.equal(span._gosxFont, "12px sans-serif");
@@ -136,7 +136,7 @@ test("boardLabels reconciliation: unchanged re-sync does not mutate span propert
   const label = { position: { x: 0, y: 0 }, text: "stable", font: "12px sans-serif", color: "#fff" };
 
   sync(host, [label], cam, 400, 300);
-  const span = host.__gosxBoardLabelLayer.childNodes[0];
+  const span = host.__gosxBoardLabelLayer!.childNodes[0];
 
   // Capture all tracked values after the first sync.
   const afterFirst = {
@@ -178,7 +178,7 @@ test("boardLabels culling: far-off label gets display:none; back in view becomes
   sync(host, [{ position: { x: 10000, y: 0 }, text: "far", font: "12px sans-serif", color: "#fff" }],
     cam, cssWidth, cssHeight);
 
-  const span = host.__gosxBoardLabelLayer.childNodes[0];
+  const span = host.__gosxBoardLabelLayer!.childNodes[0];
   assert.equal(span.style.display, "none", "culled label is display:none");
 
   // Move the camera to bring the label into view: pan to (10000, 0).
@@ -196,7 +196,7 @@ test("boardLabels defaults: missing font uses 14px system-ui; missing color uses
   sync(host, [{ position: { x: 0, y: 0 }, text: "default" }],
     { mode: "ortho2d", x: 0, y: 0, z: 1 }, 400, 300);
 
-  const span = host.__gosxBoardLabelLayer.childNodes[0];
+  const span = host.__gosxBoardLabelLayer!.childNodes[0];
   assert.equal(span._gosxFont, "14px system-ui, sans-serif", "default font");
   assert.equal(span._gosxColor, "#e6edf3", "default color — parity with 26b1 label fallback");
 });
@@ -288,7 +288,7 @@ test("boardHTML sync does not clobber a focused editable overlay", () => {
   };
 
   htmlSync(host, [entry], { mode: "ortho2d", x: 0, y: 0, z: 1 }, 400, 300);
-  const overlay = host.__gosxBoardHTMLLayer.childNodes[0];
+  const overlay = host.__gosxBoardHTMLLayer!.childNodes[0];
   const focusedHeading = doc.createElement("h1");
   focusedHeading.setAttribute("contenteditable", "");
   focusedHeading.textContent = "User edit";
@@ -359,8 +359,8 @@ test("board labels follow the same corner through clipping, device scaling and p
     await flushAsyncWork();
   }
   await frame();
-  const layer = gpu.labelLayer(), span = layer.childNodes[0];
-  assert.match(layer.style.cssText, /overflow:hidden/);
+  const layer = gpu.labelLayer()!, span = layer.childNodes[0];
+  assert.match(layer.style.cssText!, /overflow:hidden/);
   assert.equal(span.textContent, "Corner");
   assert.notEqual(layer.getAttribute("aria-hidden"), "true");
   assert.notEqual(span.getAttribute("aria-hidden"), "true");
@@ -388,13 +388,13 @@ test("board labels follow the same corner through clipping, device scaling and p
   assert.equal(gpu.canvas.height, 960);
   assert.equal(span.style.transform, "translate(344px,208px)");
   const uploads = gpu.fake.state.writeBufferCalls.slice(before);
-  const frameUniforms = uploads.find((call: any) => call.data?.length === 40)?.data;
+  const frameUniforms = uploads.find((call) => call.data?.length === 40)?.data;
   assert.ok(frameUniforms, "device scale change refreshes the frame uniforms");
   assert.deepEqual([frameUniforms[36], frameUniforms[37]], [1280, 960], "screen effects still use physical pixels");
-  const mvp = uploads.find((call: any) => call.data?.length === 32)?.data;
+  const mvp = uploads.find((call) => call.data?.length === 32)?.data;
   assert.ok(mvp, "BoardFill matrix uploaded");
-  const cornerX = Math.round(320 * (1 + mvp[0] * x + mvp[12]));
-  const cornerY = Math.round(240 * (1 - mvp[5] * y - mvp[13]));
+  const cornerX = Math.round(320 * (1 + mvp[0]! * x + mvp[12]!));
+  const cornerY = Math.round(240 * (1 - mvp[5]! * y - mvp[13]!));
   gpu.feature.disposePage();
   assert.equal(gpu.labelLayer(), null);
   assert.equal(gpu.mountParent.contains(span), false);

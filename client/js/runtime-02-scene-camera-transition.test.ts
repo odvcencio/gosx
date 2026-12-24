@@ -13,15 +13,22 @@ const path = require("node:path");
 const { flushAsyncWork, runScript, bootstrapFeatureScene3DCommandSource } = require("./runtime-test-harness.ts");
 const { SET_CAMERA, mountScene, drag, browserEvents } = require("./runtime-camera-test-helpers.ts");
 
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type MountedScene = import("./runtime-camera-test-helpers.ts").MountedScene;
+type SceneCamera = import("./runtime-camera-test-helpers.ts").SceneCamera;
+type Vector3 = import("./runtime-camera-test-helpers.ts").Vector3;
+type MountArgs = Parameters<typeof mountScene>;
+type Pose = Pick<SceneCamera, typeof FIELDS[number]>;
+
 const START = { kind: "perspective", x: 0, y: 0.2, z: 6, rotationX: -0.1, rotationY: 0, rotationZ: 0, fov: 72, near: 0.05, far: 512, zoom: 1 };
 const END = { kind: "perspective", x: 30, y: 12, z: 40, rotationX: -0.4, rotationY: 0.8, rotationZ: 0.2, fov: 50, near: 0.5, far: 400, zoom: 1 };
-const FIELDS = ["x", "y", "z", "rotationX", "rotationY", "rotationZ", "fov", "near", "far"];
+const FIELDS = ["x", "y", "z", "rotationX", "rotationY", "rotationZ", "fov", "near", "far"] as const;
 
 // scene.CameraTransition.Sample's pose for START -> END over 1000 ms (cubic-bezier
 // .4, 0, .2, 1), printed by Go and pinned in scene/camera_state_test.go
 // (TestCameraTransitionSampleGolden). The page and a Go loop that steps
 // SetCamera must produce the same move.
-const GO_SAMPLES = {
+const GO_SAMPLES: Record<number, Pose> = {
   250: { x: 7.097620814033, y: 2.99173085352, z: 14.043970255905, rotationX: -0.17097620814, rotationY: 0.189269888374, rotationZ: 0.047317472094, fov: 66.795078069709, near: 0.156464312211, far: 485.502215627608 },
   500: { x: 23.266839333486, y: 9.351623471171, z: 32.369084577951, rotationX: -0.332668393335, rotationY: 0.620449048893, rotationZ: 0.155112262223, fov: 54.937651155444, near: 0.399002590002, far: 425.137133154986 },
   750: { x: 28.781032102181, y: 11.520539293525, z: 38.618503049139, rotationX: -0.387810321022, rotationY: 0.767494189392, rotationZ: 0.191873547348, fov: 50.893909791734, near: 0.481715481533, far: 404.550813485190 },
@@ -29,16 +36,16 @@ const GO_SAMPLES = {
 
 // mountEased mounts a scene on a manual clock. at(ms) moves the clock to ms
 // after the mount and lets the page run its animation frames.
-async function mountEased(props, envOptions, prepare) {
+async function mountEased(props?: MountArgs[0], envOptions?: MountArgs[1], prepare?: MountArgs[2]) {
   const clock = { now: 5000 };
   const origin = clock.now;
   const scene = await mountScene(Object.assign({ camera: START }, props), Object.assign({ performanceNow: () => clock.now }, envOptions), prepare);
-  const at = async (ms) => { clock.now = origin + ms; await flushAsyncWork(); };
+  const at = async (ms: number) => { clock.now = origin + ms; await flushAsyncWork(); };
   const camera = () => scene.mounted.handle.getCamera();
   return Object.assign(scene, { clock, at, camera });
 }
 
-function assertPose(got, want, label, tolerance = 1e-5) {
+function assertPose(got: Pose, want: Pose, label: string, tolerance = 1e-5) {
   for (const field of FIELDS) {
     assert.ok(Math.abs(got[field] - want[field]) <= tolerance,
       `${label}: ${field} is ${got[field]}, want ${want[field]} (camera ${JSON.stringify(got)})`);
@@ -47,8 +54,8 @@ function assertPose(got, want, label, tolerance = 1e-5) {
 
 // Under orbit controls the camera always faces the orbit target, so a test that
 // moves the target compares where the camera is, not where it looks.
-function assertPosition(got, want, label, tolerance) {
-  for (const field of ["x", "y", "z"]) {
+function assertPosition(got: Vector3, want: Vector3, label: string, tolerance: number) {
+  for (const field of ["x", "y", "z"] as const) {
     assert.ok(Math.abs(got[field] - want[field]) <= tolerance,
       `${label}: ${field} is ${got[field]}, want ${want[field]} (camera ${JSON.stringify(got)})`);
   }
@@ -86,7 +93,7 @@ test("a camera command in a batch with other commands still eases, and the rest 
     { kind: SET_CAMERA, data: { ...END, transitionMS: 1000 } },
     { kind: 0, objectId: "marker", data: { kind: "mesh", props: { geometry: "box", x: 1 } } },
   ]);
-  assert.ok(mount.__gosxScene3DState.objects.has("marker"), "the rest of the batch applies before the move has run");
+  assert.ok(mount.__gosxScene3DState!.objects.has("marker"), "the rest of the batch applies before the move has run");
   assertPose(camera(), START, "the camera command did not cut");
   await at(500);
   assertPose(camera(), GO_SAMPLES[500], "500 ms into the move");
@@ -212,8 +219,8 @@ test("the public setCamera a Go engine calls returns at once and the move runs i
 
 // The orbit target the controls are using now, as a plain object of this realm
 // (the page runs in its own vm context, so deepEqual would see another prototype).
-const orbitTarget = (mounted) => {
-  const { x, y, z } = mounted.handle.getTelemetry().orbit.target;
+const orbitTarget = (mounted: MountedScene) => {
+  const { x, y, z } = mounted.handle.getTelemetry().orbit!.target;
   return { x, y, z };
 };
 
@@ -320,18 +327,18 @@ test("a Presentation view whose camera carries TransitionMS eases to it", async 
 // stopImmediatePropagation, so these tests ask for the order a browser uses.
 const zoomSource = readBuilt("bootstrap-feature-scene3d-zoom.js");
 const TARGET = { x: 0, y: 0.2, z: 0 };
-const between = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+const between = (a: Vector3, b: Vector3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
-async function mountZoomed(props) {
+async function mountZoomed(props: object) {
   const scene = await mountEased(Object.assign({ controlZoom: true }, props), {}, (env) => runScript(zoomSource, env.context, "bootstrap-feature-scene3d-zoom.js"));
   return Object.assign(scene, { restore: browserEvents(scene.env) });
 }
 
-const wheelStep = (canvas, deltaY) => canvas.dispatchEvent({ type: "wheel", deltaY, deltaMode: 0, clientX: 320, clientY: 180, preventDefault() {}, stopPropagation() {} });
+const wheelStep = (canvas: FakeElement, deltaY: number) => canvas.dispatchEvent({ type: "wheel", deltaY, deltaMode: 0, clientX: 320, clientY: 180, preventDefault() {}, stopPropagation() {} });
 
 // After the player navigates, the move neither pulls the camera nor finishes
 // it: the camera stops where the player left it.
-async function assertMoveEnded({ at, camera }, label) {
+async function assertMoveEnded({ at, camera }: { at(ms: number): Promise<void>; camera(): SceneCamera }, label: string) {
   await at(1000);
   const left = camera();
   await at(2500);
@@ -379,7 +386,8 @@ test("a pinch takes a fixed camera with ControlZoom from a move", async (t) => {
   scene.mounted.handle.setCamera({ ...END, transitionMS: 1000 });
   await scene.at(450);
   const fov = scene.camera().fov;
-  const touch = (type, pointerId, clientX) => scene.canvas.dispatchEvent({ type, pointerType: "touch", pointerId, clientX, clientY: 180, button: 0, preventDefault() {}, stopPropagation() {} });
+  const touch = (type: string, pointerId: number, clientX: number) =>
+    scene.canvas.dispatchEvent({ type, pointerType: "touch", pointerId, clientX, clientY: 180, button: 0, preventDefault() {}, stopPropagation() {} });
   touch("pointerdown", 1, 300);
   touch("pointerdown", 2, 340);
   touch("pointermove", 2, 380);
@@ -396,8 +404,8 @@ test("the mount stops listening for navigation when it is disposed", async () =>
 
 test("a move started from CameraInputSignal eases and leaves CameraOutputSignal alone", async () => {
   const { env, at, camera } = await mountEased({ cameraInputSignal: "$camin", cameraOutputSignal: "$camout" });
-  const published = [];
-  env.context.__gosx_subscribe_shared_signal("$camout", (value) => published.push(value), { immediate: false });
+  const published: SceneCamera[] = [];
+  env.context.__gosx_subscribe_shared_signal("$camout", (value: SceneCamera) => published.push(value), { immediate: false });
   await at(0);
   published.length = 0; // the mount's own first publish is not under test
   env.context.__gosx_notify_shared_signal("$camin", JSON.stringify({ camera: { ...END, transitionMS: 1000 } }));
@@ -423,14 +431,14 @@ test("one signal bound as input and output does not cancel a move its own input 
 
 test("a move started by handle.setCamera publishes the camera as it moves", async () => {
   const { env, mounted, at } = await mountEased({ cameraOutputSignal: "$camout" });
-  const published = [];
-  env.context.__gosx_subscribe_shared_signal("$camout", (value) => published.push(value), { immediate: false });
+  const published: SceneCamera[] = [];
+  env.context.__gosx_subscribe_shared_signal("$camout", (value: SceneCamera) => published.push(value), { immediate: false });
   await at(0);
   published.length = 0;
   mounted.handle.setCamera({ ...END, transitionMS: 1000 });
   for (const ms of [100, 300, 500, 700, 1000]) await at(ms);
   assert.ok(published.length >= 3, "the output signal follows a move the page started, as it follows a drag: " + published.length);
-  assertPose(published.at(-1), END, "the last published camera is the pose the move ended on", 1e-9);
+  assertPose(published.at(-1)!, END, "the last published camera is the pose the move ended on", 1e-9);
 });
 
 test("reduced motion turned on during a move completes it at once", async () => {
