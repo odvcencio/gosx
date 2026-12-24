@@ -1480,6 +1480,10 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 		r.rasterizeSprite(instanceCount, firstInstance)
 		return
 	}
+	if label == "bundle.decals" || label == "bundle.decals.multiply" {
+		r.rasterizeDecals(instanceCount, firstInstance)
+		return
+	}
 	if label == "bundle.points" {
 		r.rasterizePoints(instanceCount, firstInstance)
 		return
@@ -4226,7 +4230,12 @@ func quantizeColor(col [4]float32) [4]float32 {
 func blendRasterColor(dst, src [4]float32, blend gpu.BlendState) [4]float32 {
 	var out [4]float32
 	for i := 0; i < 3; i++ {
-		out[i] = blendComponent(src[i], dst[i], src[3], dst[3], blend.Color)
+		equation := blend.Color
+		source := src[i]
+		if equation.SrcFactor == gpu.BlendDst {
+			source, equation.SrcFactor = float32(source*dst[i]), gpu.BlendOne
+		}
+		out[i] = blendComponent(source, dst[i], src[3], dst[3], equation)
 	}
 	out[3] = blendComponent(src[3], dst[3], src[3], dst[3], blend.Alpha)
 	return out
@@ -4257,7 +4266,7 @@ func blendFactor(f gpu.BlendFactor, srcA, dstA float32) float32 {
 		return srcA
 	case gpu.BlendOneMinusSrcAlpha:
 		return 1 - srcA
-	case gpu.BlendDstAlpha:
+	case gpu.BlendDstAlpha, gpu.BlendDst: // blendRasterColor handles the colors of BlendDst
 		return dstA
 	case gpu.BlendOneMinusDstAlpha:
 		return 1 - dstA

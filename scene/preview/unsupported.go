@@ -496,6 +496,7 @@ var postEffectParameters = map[string]string{
 	"bloom":       "threshold intensity strength radius scale",
 	"tonemapping": "exposure contrast",
 	"taa":         "historyWeight clampGamma depthThreshold trackInstances",
+	"decals":      "maxDistance",
 }
 
 // postEffectFieldDiagnostics reports the numeric parameters that a native pass

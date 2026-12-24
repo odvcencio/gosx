@@ -15,6 +15,7 @@ const (
 	nativePostFXDOF
 	nativePostFXVignette
 	nativePostFXColorGrade
+	nativePostFXDecals
 	nativePostFXCustom
 	nativePostFXReflections
 	nativePostFXOcclusion
@@ -626,6 +627,7 @@ func resolveNativePostFXEffects(b engine.RenderBundle) []nativePostFXEffect {
 	effects := make([]nativePostFXEffect, 0, len(b.PostEffects))
 	seenSSAO := false
 	seenDOF := false
+	seenDecals := false
 	seenVignette := false
 	seenColorGrade := false
 	seenReflections := false
@@ -667,6 +669,14 @@ func resolveNativePostFXEffects(b engine.RenderBundle) []nativePostFXEffect {
 			}
 			seenOcclusion = true
 			effects = append(effects, nativePostFXEffect{kind: nativePostFXOcclusion})
+		case "decals":
+			if seenDecals {
+				continue
+			}
+			seenDecals = true
+			if len(effect.Records) > 0 {
+				effects = append(effects, nativePostFXEffect{kind: nativePostFXDecals})
+			}
 		case "vignette":
 			if seenVignette {
 				continue
@@ -819,6 +829,14 @@ func (r *Renderer) recordNativePostFXPasses(enc gpu.CommandEncoder, effects []na
 			} else {
 				bg = r.nativePostFX.colorGradeFromHDR
 			}
+		case nativePostFXDecals:
+			// The decals blend into the picture, so they need no second target.
+			source := r.hdrView
+			if sourceScratch {
+				source = r.nativePostFX.view
+			}
+			r.recordDecals(enc, source)
+			continue
 		case nativePostFXReflections, nativePostFXOcclusion:
 			source := r.hdrView
 			if sourceScratch {

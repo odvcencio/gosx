@@ -200,6 +200,7 @@ const (
 	BlendOneMinusSrcAlpha
 	BlendDstAlpha
 	BlendOneMinusDstAlpha
+	BlendDst // the color of the target
 )
 
 // BlendOp names a blend equation operator.

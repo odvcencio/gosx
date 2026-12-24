@@ -426,6 +426,34 @@ type RenderPostEffect struct {
 	ShaderBackend string         `json:"shaderBackend,omitempty"`
 	ShaderLayout  map[string]any `json:"shaderLayout,omitempty"`
 	Uniforms      map[string]any `json:"uniforms,omitempty"`
+	// Fields used by the "decals" kind only. Records holds
+	// scene.DecalRecordStride numbers for each decal, as in scene.DecalsIR. A
+	// native program appends the records of its own decal pools, because the
+	// renderer cannot look up a pool by its name in Pools.
+	Materials []RenderDecalMaterial `json:"materials,omitempty"`
+	Records   []float32             `json:"records,omitempty"`
+	Pools     []string              `json:"pools,omitempty"`
+}
+
+// RenderDecalMaterial is the look of a projected decal. The fields mean the same
+// as in scene.DecalMaterial.
+type RenderDecalMaterial struct {
+	Name              string  `json:"name"`
+	Albedo            string  `json:"albedo,omitempty"`
+	NormalMap         string  `json:"normalMap,omitempty"`
+	RoughnessMap      string  `json:"roughnessMap,omitempty"`
+	EmissiveMap       string  `json:"emissiveMap,omitempty"`
+	Columns           int     `json:"columns,omitempty"`
+	Rows              int     `json:"rows,omitempty"`
+	Color             string  `json:"color,omitempty"`
+	Roughness         float64 `json:"roughness,omitempty"`
+	EmissiveColor     string  `json:"emissiveColor,omitempty"`
+	EmissiveIntensity float64 `json:"emissiveIntensity,omitempty"`
+	NormalStrength    float64 `json:"normalStrength,omitempty"`
+	AngleFadeStart    float64 `json:"angleFadeStart,omitempty"`
+	AngleFadeEnd      float64 `json:"angleFadeEnd,omitempty"`
+	EdgeFade          float64 `json:"edgeFade,omitempty"`
+	Blend             string  `json:"blend,omitempty"`
 }
 
 // RenderDiagnostic describes an explicit renderer/backend decision surfaced to

@@ -4,7 +4,7 @@ A projected decal paints a texture onto whatever surface its box covers: a floor
 Bullet holes, footprints, scorch marks, blood, paint and ground markers all use the same mechanism.
 
 Decals run as a post effect. The pass reads the scene depth buffer, finds the surface under each pixel of the decal's
-box, and paints the decal there. It works on WebGPU and on the WebGL2 fallback, and it draws nothing for scenes that do
+box, and paints the decal there. It works on WebGPU, on the WebGL2 fallback and in the native renderer, and it draws nothing for scenes that do
 not declare it: the code lives in its own chunk, which the page downloads only when a scene lists `Decals` (or
 `MotionBlur`) in its post chain.
 
@@ -118,6 +118,17 @@ A full pool recycles the oldest decal immediately, without a fade. Size the pool
 camera or after the fade.
 
 Engine workers have no `window`; publish from the main thread.
+
+A program that draws with the native renderer (`render/bundle`) has no `window` either. It keeps the fixed records and
+appends those of the pool before each frame:
+
+```go
+fixed := bundle.PostEffects[i].Records // once, after building the bundle
+bundle.PostEffects[i].Pools = nil      // the renderer reports a pool that is only named
+
+// Once per frame:
+bundle.PostEffects[i].Records = append(fixed[:len(fixed):len(fixed)], impacts.Records()...)
+```
 
 ## Quality and cost
 

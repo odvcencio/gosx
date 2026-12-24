@@ -207,6 +207,9 @@ func bakedStudio(t *testing.T) scene.EnvironmentIBL {
 	}
 }
 
+// decalImage is an atlas of two cells with see-through parts.
+const decalImage = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAAUElEQVR4nGN4ZqPB8MxG4z8UM/y6o7FAo+LZfxjNwsDA8J8BAf7rzdnHcCnFaaHenH3xl1KcFjIxoAFkSb05++JZGBgYGJFMYdSbs+8/siIAYTIst3aQPsUAAAAASUVORK5CYII="
+
 func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 	no := false
 	base := scene.Props{
@@ -371,10 +374,22 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 		scene.Mesh{ID: "floor", Geometry: scene.BoxGeometry{Width: 18, Height: 0.2, Depth: 18}, Position: scene.Vector3{Y: -0.1}, Material: scene.StandardMaterial{Color: "#404850", Roughness: 0.15, Metalness: 1}},
 		mover("box", -1.4, 0.8, 0, material), mover("skinned-box", 0.2, 0.8, -1, scene.StandardMaterial{Color: "#40c0ff", Roughness: 0.8}),
 		mover("glow", 1.8, 0.8, 0.5, scene.FlatMaterial{Color: "#ff4040"}))
-	// The same objects close to the floor, so that they dim the ambient light there.
+	// The same objects close to the floor, so that they dim the ambient light there. Paint lies on the floor and on a box.
 	corners := polished
 	corners.Environment = scene.Environment{AmbientColor: "#c0d0ff", AmbientIntensity: 1}
-	corners.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.GTAO{Radius: 16, Intensity: 1.5}}}
+	corners.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.GTAO{Radius: 16, Intensity: 1.5}, scene.Decals{
+		Materials: []scene.DecalMaterial{
+			{Name: "sign", Albedo: decalImage, Columns: 2, Roughness: 0.3, EdgeFade: 0.02},
+			{Name: "dirt", Albedo: decalImage, Columns: 2, Blend: "multiply", Color: "#c0a080"},
+			{Name: "glow", Color: "#000000", EmissiveColor: "#20ff40", EmissiveIntensity: 0.8},
+		},
+		Items: []scene.ProjectedDecal{
+			{Material: "sign", Position: scene.Vector3{X: 0.2, Z: 1.6}, Size: scene.Vector3{X: 1.6, Y: 1.6, Z: 0.5}, Rotation: 0.4},
+			{Material: "dirt", Position: scene.Vector3{X: 0.9, Z: 1.4}, Size: scene.Vector3{X: 1.6, Y: 1.6, Z: 0.5}, Frame: 1},
+			{Material: "sign", Position: scene.Vector3{X: -1.4, Y: 0.55, Z: 0.5}, Normal: scene.Vector3{Z: 1}, Frame: 1, Size: scene.Vector3{X: 1, Y: 1, Z: 0.8}},
+			{Material: "glow", Position: scene.Vector3{X: 1.8, Z: 1.8}, Size: scene.Vector3{X: 0.7, Y: 0.7, Z: 0.4}, Opacity: 0.6},
+		},
+	}}}
 	corners.Graph = scene.NewGraph(light,
 		scene.Mesh{ID: "floor", Geometry: scene.BoxGeometry{Width: 18, Height: 0.2, Depth: 18}, Position: scene.Vector3{Y: -0.1}, Material: scene.StandardMaterial{Color: "#c0c0c0", Roughness: 0.9}},
 		mover("box", -1.4, 0.55, 0, material), mover("skinned-box", 0.2, 0.55, -1, scene.StandardMaterial{Color: "#40c0ff", Roughness: 0.4}),

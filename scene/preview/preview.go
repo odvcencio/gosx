@@ -252,7 +252,7 @@ func renderBundle(frame engine.RenderBundle, opts Options) (*Result, error) {
 func withPostEffectDiagnostics(frame engine.RenderBundle) []engine.RenderDiagnostic {
 	out := make([]engine.RenderDiagnostic, 0, len(frame.Diagnostics))
 	for _, diagnostic := range frame.Diagnostics {
-		if !strings.HasPrefix(diagnostic.Code, "scene.native.custom_post_") && !strings.HasPrefix(diagnostic.Code, "scene.native.post_effect_") && diagnostic.Code != "scene.native.specular_bloom_unsupported" && diagnostic.Code != "scene.preview.post_effect_fields_ignored" {
+		if !strings.HasPrefix(diagnostic.Code, "scene.native.custom_post_") && !strings.HasPrefix(diagnostic.Code, "scene.native.post_effect_") && diagnostic.Code != "scene.native.specular_bloom_unsupported" && diagnostic.Code != "scene.native.decal_pools_unread" && diagnostic.Code != "scene.preview.post_effect_fields_ignored" {
 			out = append(out, diagnostic)
 		}
 	}

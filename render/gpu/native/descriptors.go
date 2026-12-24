@@ -146,6 +146,7 @@ var blendFactors = map[gpu.BlendFactor]gputypes.BlendFactor{
 	gpu.BlendOneMinusSrcAlpha: gputypes.BlendFactorOneMinusSrcAlpha,
 	gpu.BlendDstAlpha:         gputypes.BlendFactorDstAlpha,
 	gpu.BlendOneMinusDstAlpha: gputypes.BlendFactorOneMinusDstAlpha,
+	gpu.BlendDst:              gputypes.BlendFactorDst,
 }
 
 var blendOps = map[gpu.BlendOp]gputypes.BlendOperation{

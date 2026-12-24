@@ -61,7 +61,7 @@ var Native = map[Feature]NativeNote{
 // renderer does not draw. Each value is the reason.
 var NativeGaps = map[string]string{
 	"custom materials and shaders": "standard shading replaces the authored shader",
-	"decals":                       "there is no decal pass",
+	"decal pools by name":          "fixed decals are drawn; a native program appends the records of a DecalPool to the effect itself",
 	"deformable bodies":            "there is no deformable solver",
 	"glTF model parts":             "a model draws its triangles, but not its points, lines, vertex colors or attachments; Draco and KTX2 files are not decoded",
 	"mesh geometry behind a URL":   "vertices that GeometryAssets serves are not loaded",

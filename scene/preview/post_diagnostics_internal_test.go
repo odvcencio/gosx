@@ -17,9 +17,10 @@ func TestWithPostEffectDiagnosticsReportsEachCodeOnce(t *testing.T) {
 		{Kind: "customPost", Name: "withShader", FragmentWGSL: "fn f() {}"},
 		{Kind: "customPost", Name: "noShader"},
 		{Kind: "bloom", Source: "specular"},
+		{Kind: "decals", Pools: []string{"impacts"}},
 	}}
 	fromRenderer := withPostEffectDiagnostics(frame)
-	if len(fromRenderer) != 3 {
+	if len(fromRenderer) != 4 {
 		t.Fatalf("diagnostics = %+v, want one per effect", fromRenderer)
 	}
 	// Simulate BundleIR having already added them.
@@ -33,6 +34,7 @@ func TestWithPostEffectDiagnosticsReportsEachCodeOnce(t *testing.T) {
 		"scene.native.custom_post_passthrough",
 		"scene.native.custom_post_skipped",
 		"scene.native.specular_bloom_unsupported",
+		"scene.native.decal_pools_unread",
 		"scene.preview.other",
 	} {
 		if counts[code] != 1 {
