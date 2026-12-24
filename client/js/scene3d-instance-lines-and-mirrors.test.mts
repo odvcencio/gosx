@@ -163,3 +163,33 @@ test("each instance of a line batch is placed by its whole matrix and keeps its 
   assert.equal(edges.length, 2 * 3 * 6);
   assert.deepEqual([...edges.slice(0, 6), ...edges.slice(18, 24)], want);
 });
+
+test("a line instance is lit like an ordinary line with the same matrix", () => {
+  const api = sceneAPI();
+  const line = { kind: "lines", points: [{ x: 0.2, y: 0.1, z: 0 }, { x: 1, y: 0.1, z: 0 }], lineSegments: [[0, 1]], color: "#808080", emissive: 0,
+    width: 0.8, height: 0.0001, depth: 0.0001 };
+  const lit = (scene: any, direction: number[]) => {
+    const [directionX, directionY, directionZ] = direction;
+    const state = sceneOf(api, { lights: [{ id: "sun", kind: "directional", color: "#ffffff", intensity: 1, directionX, directionY, directionZ }], ...scene });
+    const bundle = api.createSceneRenderBundle(320, 180, "#000000", CAMERA, api.sceneStateObjectsWithMaterials(state), [], [], [],
+      Array.from(state.lights.values()), { ambientIntensity: 0.0001 }, 0, [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false);
+    return plain(bundle.worldColors, (v) => Number(v).toFixed(4));
+  };
+  const c = Math.SQRT1_2, quarter = [c, c, 0, 0, -c, c, 0, 0, 0, 0, 1, 0, 0, 5, 0, 1];
+  const matrices: Record<string, number[]> = {
+    moved: placed(0, 5, 0),
+    turned: quarter,
+    "turned after an uneven scale": quarter.map((v, i) => (i < 4 ? 3 * v : v)),
+    "scaled unevenly after a turn": quarter.map((v, i) => (i % 4 === 0 ? 3 * v : v)),
+    mirrored: placed(0, 5, 0, -1),
+  };
+  const shades = new Set<string>();
+  for (const [name, matrix] of Object.entries(matrices)) {
+    for (const direction of [[-1, 0, 0], [0, -1, 0], [1, -1, 0]]) {
+      const ordinary = lit({ objects: [{ id: "line", ...line, parentMatrix: matrix }] }, direction);
+      assert.deepEqual(lit({ instancedMeshes: [{ id: "lines", count: 1, transforms: matrix, ...line }] }, direction), ordinary, `${name}, light along ${direction}`);
+      shades.add(ordinary.join());
+    }
+  }
+  assert.ok(shades.size > 3, "the light reaches the lines at different angles");
+});
