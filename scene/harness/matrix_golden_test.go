@@ -429,8 +429,12 @@ func sceneCases() []matrixCase {
 
 	return []matrixCase{
 		{
+			// Colored cubes are darker than the white ones this case drew while the
+			// native renderer ignored InstancedMesh.Colors, so the variance floor went
+			// from 0.006 to 0.004 and the color floor from 5 to 40. The frame measures
+			// 0.0048 and 64. TestInstanceColorsReachTheFrame checks the four colors.
 			name: "instanced-colors", props: matrixProps(instanced, keyLight()),
-			opts: matrixOptions(), floors: matrixFloors{0.04, 5, 0.006},
+			opts: matrixOptions(), floors: matrixFloors{0.04, 40, 0.004},
 		},
 		{
 			name: "shadow-on", props: shadowScene(0),
@@ -771,6 +775,39 @@ func TestDepthOrderPutsTheNearSurfaceInFront(t *testing.T) {
 	centre := result.Image.RGBAAt(bounds.Min.X+bounds.Dx()/2, bounds.Min.Y+bounds.Dy()/2)
 	if centre.R <= centre.G {
 		t.Fatalf("the far green cube won the overlap: %+v; the near red cube must win the depth test", centre)
+	}
+}
+
+// TestInstanceColorsReachTheFrame reads one pixel inside each cube of the
+// instanced case. It fails when the cubes draw white or swap their colors.
+func TestInstanceColorsReachTheFrame(t *testing.T) {
+	var target matrixCase
+	for _, tc := range matrixCases() {
+		if tc.name == "instanced-colors" {
+			target = tc
+		}
+	}
+	img, _ := renderMatrixImage(t, target)
+	for _, cube := range []struct {
+		name             string
+		x, y             int
+		red, green, blue bool
+	}{
+		{"red", 37, 40, true, false, false},
+		{"green", 59, 40, false, true, false},
+		{"blue", 37, 54, false, false, true},
+		{"yellow", 59, 54, true, true, false},
+	} {
+		c := img.RGBAAt(cube.x, cube.y)
+		for _, channel := range []struct {
+			value uint8
+			lit   bool
+		}{{c.R, cube.red}, {c.G, cube.green}, {c.B, cube.blue}} {
+			if channel.lit != (channel.value > 96) {
+				t.Errorf("the %s cube draws %v at (%d,%d)", cube.name, c, cube.x, cube.y)
+				break
+			}
+		}
 	}
 }
 

@@ -121,6 +121,9 @@ func runPostPass(dst postTarget, shade postFragment) {
 				continue
 			}
 			writeTextureRGBA(dst.tex, -1, x, y, out)
+			if dst.tex != nil && dst.tex.format == gpu.FormatRGBA16Float {
+				writeTextureHalf(dst.tex, -1, x, y, [4]float32{rgb[0], rgb[1], rgb[2], 1})
+			}
 		}
 	}
 }
@@ -269,7 +272,8 @@ func samplePostRGB(t *Texture, uv [2]float32) [3]float32 {
 
 // postTexelRGB fetches one texel with clamp-to-edge addressing.
 //
-// It reads the eight-bit mirror every non-depth texture carries, because that is
+// A half-float texture gives its stored value, which can be above one. Any other
+// format reads the eight-bit mirror every non-depth texture carries, because that is
 // the branch readTextureRGBA takes first for layer zero and a blur takes
 // seventy-two of these reads per output texel. The fallback covers a texture
 // with no mirror, so the two paths return the same value and only the cost
@@ -278,6 +282,10 @@ func samplePostRGB(t *Texture, uv [2]float32) [3]float32 {
 func postTexelRGB(t *Texture, x, y int) [3]float32 {
 	x = clampTextureIndex(x, t.width)
 	y = clampTextureIndex(y, t.height)
+	if t.format == gpu.FormatRGBA16Float {
+		c := readTextureHalf(t, 0, x, y)
+		return [3]float32{c[0], c[1], c[2]}
+	}
 	if off := (y*t.width + x) * 4; off+3 < len(t.rgba) {
 		return [3]float32{
 			float32(t.rgba[off+0]) / 255,
@@ -446,7 +454,8 @@ func newVignetteFragment(bg *BindGroup, dst postTarget) postFragment {
 
 // newColorGradeFragment mirrors colorGradeWGSL in
 // render/bundle/native_postfx.go: exposure, then contrast about mid grey, then
-// saturation about Rec.709 luma, then a clamp.
+// saturation about Rec.709 luma. Only negative values are cut, because the grade
+// runs before tone mapping.
 func newColorGradeFragment(bg *BindGroup, dst postTarget) postFragment {
 	source := postBindTexture(bg, 0)
 	if source == nil {
@@ -464,7 +473,7 @@ func newColorGradeFragment(bg *BindGroup, dst postTarget) postFragment {
 		}
 		gray := rec709Luma(c)
 		for i := range c {
-			c[i] = clamp01f(mix(gray, c[i], saturation))
+			c[i] = maxF(mix(gray, c[i], saturation), 0)
 		}
 		return c
 	}

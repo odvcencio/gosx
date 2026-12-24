@@ -46,8 +46,8 @@ var sceneFields = fieldTable{
 
 var environmentFields = fieldTable{
 	drawn: "AmbientColor AmbientIntensity SkyColor SkyIntensity GroundColor GroundIntensity " +
-		"EnvMap EnvIntensity EnvRotation Exposure ToneMapping",
-	ignored: "FogColor FogDensity Haze VolumetricFog IBL StudioIBL Probes ClusteredLighting LightModel AreaLights " +
+		"EnvMap EnvIntensity EnvRotation Exposure ToneMapping FogColor FogDensity",
+	ignored: "Haze VolumetricFog IBL StudioIBL Probes ClusteredLighting LightModel AreaLights " +
 		"Sky Ocean WaterWakes Terrain Foliage Wind Crowds AutoExposure VisBuffer VSM GI PathTracer TAAU HairSSS " +
 		"ElioVFX ElioSynth WorldStream PlanarReflector SelenaEffect SelenaPostChain FloatingOrigin " +
 		"SWRaster RadianceCascades Optics GPUBVH Transition InState OutState Live",
@@ -96,8 +96,8 @@ var objectFields = fieldTable{
 }
 
 var instanceFields = fieldTable{
-	drawn: shapeDrawn + "Count Transforms CompressedTransforms TransformStride CastShadow",
-	ignored: "Colors Attributes Wind Overlay OverlayOrder Detail LODGroup LODLevel LODMinDistance LODMaxDistance " +
+	drawn: shapeDrawn + "Count Transforms CompressedTransforms TransformStride CastShadow Colors",
+	ignored: "Attributes Wind Overlay OverlayOrder Detail LODGroup LODLevel LODMinDistance LODMaxDistance " +
 		"Transition InState OutState Live CullKernelWGSL",
 	// geometryDiagnostic names a batch of lines as a whole.
 	elsewhere: "Vertices VerticesURL ReceiveShadow Points LineSegments LineWidth LineDash DashSize GapSize",
@@ -133,8 +133,8 @@ var waterFields = fieldTable{
 // propsFields covers the page-level scene. Props.SceneIR lowers most of it, and
 // the tables above cover the result.
 var propsFields = fieldTable{
-	drawn: "Background Controls ControlTarget Camera Environment PostFX Shadows Graph",
-	ignored: "OrthographicCamera Optics Presentation DayCycle XR MSAASamples " +
+	drawn: "Background Controls ControlTarget Camera OrthographicCamera Environment PostFX Shadows Graph",
+	ignored: "Optics Presentation DayCycle XR MSAASamples " +
 		"AutoRotate ScrollCameraStart ScrollCameraEnd ScrollCameraOffset Physics CanvasAlpha",
 	elsewhere: "ComputeGraphs Deformables Splats VisBuffer VSM GI PathTracer TAAU HairSSS ElioVFX ElioSynth " +
 		"FloatingOrigin WorldStream AreaLights Compression SWRaster RadianceCascades GPUBVH",
@@ -379,7 +379,7 @@ func envelopeDiagnostics(data []byte) []engine.RenderDiagnostic {
 	used := map[string]int{}
 	for _, name := range propsReader.name {
 		var value any
-		if name == "orthographicCamera" || json.Unmarshal(document[name], &value) != nil {
+		if json.Unmarshal(document[name], &value) != nil {
 			continue
 		}
 		if settings, ok := value.(map[string]any); ok && settings["enabled"] == false {
@@ -390,16 +390,10 @@ func envelopeDiagnostics(data []byte) []engine.RenderDiagnostic {
 		}
 	}
 	var camera struct {
-		Kind        string  `json:"kind"`
 		PortraitFOV float64 `json:"portraitFOV"`
 	}
-	if json.Unmarshal(document["camera"], &camera) == nil {
-		if strings.EqualFold(camera.Kind, "orthographic") {
-			used["orthographicCamera"]++
-		}
-		if camera.PortraitFOV != 0 {
-			used["camera.portraitFOV"]++
-		}
+	if json.Unmarshal(document["camera"], &camera) == nil && camera.PortraitFOV != 0 {
+		used["camera.portraitFOV"]++
 	}
 	return fieldNote("warning", "props", propsNote, used, false)
 }

@@ -856,6 +856,10 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if r.shadowPCF {
 		shadowPCF = 1
 	}
+	var orthographic float32
+	if b.Camera.Mode == "orthographic" {
+		orthographic = 1
+	}
 	r.device.Queue().WriteBuffer(r.sceneUniformBuf, 0, r.sceneUniformBytes(sceneUniformBlock{
 		viewProj:            viewProj,
 		lightViewProjs:      cascades.viewProjs,
@@ -867,9 +871,10 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		groundColor:         groundColor,
 		cascadeSplits:       cascades.farSplits,
 		envParams:           environmentParams(b.Environment),
-		lightParams:         [4]float32{float32(lightCount), float32(shadowLightIndex), shadowPCF, 0},
+		lightParams:         [4]float32{float32(lightCount), float32(shadowLightIndex), shadowPCF, orthographic},
 		staticLightViewProj: static.matrix,
 		staticParams:        staticParams,
+		fogParams:           fogParams(b.Environment),
 	}))
 	for i := 0; i < cascadeCount; i++ {
 		putFloat32s(r.shadowUniformScratch[:], cascades.viewProjs[i][:])
@@ -1412,11 +1417,13 @@ func (r *Renderer) recordCullPass(enc gpu.CommandEncoder, b engine.RenderBundle,
 		drawable++
 		cull := st.cull
 		transforms := b.InstancedMeshes[i].Transforms
-		if !cull.holds(transforms, st.instanceCount, st.pickBase) {
+		colors := liveColors(b.InstancedMeshes[i].Colors, st.instanceCount)
+		if !cull.holds(transforms, colors, st.instanceCount, st.pickBase) {
 			records := r.instanceScratch(st.instanceCount * instanceRecordStride)
 			instanceRecordInto(records, transforms, st.instanceCount, st.pickBase)
+			instanceColorsInto(records, colors, st.instanceCount, r.srgbColors)
 			r.device.Queue().WriteBuffer(cull.inputBuf, 0, records)
-			cull.remember(transforms, st.instanceCount, st.pickBase)
+			cull.remember(transforms, colors, st.instanceCount, st.pickBase)
 		}
 		r.device.Queue().WriteBuffer(cull.drawArgsBuf, 0, r.drawArgsResetBytes(uint32(st.vertexCount)))
 		// Pass the live instance count so the kernel bounds its threads on
@@ -2265,12 +2272,13 @@ func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, envTex *t
 
 // sceneUniformSize is the layout size of the Scene struct in WGSL. 4 mat4
 // (viewProj + 3 cascade lightViewProjs) = 256, plus 9 vec4 = 144 -> 400 bytes,
-// plus the static shadow layer: a mat4 at 400 and a vec4 at 464 -> 480 bytes.
+// plus the static shadow layer: a mat4 at 400 and a vec4 at 464 -> 480 bytes,
+// plus the fog vec4 at 480 -> 496 bytes.
 //
-// lightParams was appended at 384, and the static layer lanes at 400. Every
+// lightParams was appended at 384, the static layer lanes at 400 and fog at 480. Every
 // earlier offset stayed, so the CPU decode in render/gpu/headless/device.go
 // activeLighting needs one added read and no edit to an existing one.
-const sceneUniformSize = 480
+const sceneUniformSize = 496
 
 type sceneUniformBlock struct {
 	viewProj       mat4
@@ -2289,13 +2297,16 @@ type sceneUniformBlock struct {
 	envParams [4]float32
 	// lightParams.x is how many records the light storage buffer holds this
 	// frame. lightParams.y is the index of the light the cascaded shadow map is
-	// fitted to, or -1 when no light reads it.
+	// fitted to, or -1 when no light reads it. z turns on four-tap shadows, and w
+	// is one for an orthographic camera.
 	lightParams [4]float32
 	// staticLightViewProj and staticParams describe the static shadow layer:
 	// staticParams.x is one when the layer holds a map this frame and y is its
 	// depth bias. Both stay zero without a static caster.
 	staticLightViewProj mat4
 	staticParams        [4]float32
+	// fogParams holds the fog color and, in w, its density. Zero density is no fog.
+	fogParams [4]float32
 }
 
 // sceneUniformBytes packs the scene uniform block into a Renderer-owned buffer
@@ -2320,7 +2331,18 @@ func (r *Renderer) sceneUniformBytes(s sceneUniformBlock) []byte {
 	putFloat32s(out[base+128:base+144], s.lightParams[:])
 	putFloat32s(out[base+144:base+208], s.staticLightViewProj[:])
 	putFloat32s(out[base+208:base+224], s.staticParams[:])
+	putFloat32s(out[base+224:base+240], s.fogParams[:])
 	return out
+}
+
+// fogParams packs the exponential-squared fog. A density without a color gives
+// gray fog, as in the browser.
+func fogParams(env engine.RenderEnvironment) [4]float32 {
+	if !(env.FogDensity > 0) {
+		return [4]float32{}
+	}
+	c := parseCSSColor(env.FogColor, [3]float32{0.5, 0.5, 0.5})
+	return [4]float32{c[0], c[1], c[2], float32(env.FogDensity)}
 }
 
 // primaryDirectionalIndex returns the index of the light the cascaded shadow map

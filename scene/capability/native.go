@@ -28,7 +28,7 @@ type NativeNote struct {
 // also checks that the renderer reports each gap.
 var Native = map[Feature]NativeNote{
 	FeatureClusteredLighting:         {NativeUnsupported, "every light is shaded for every pixel, without light clusters"},
-	FeatureComputeParts:              {NativePartial, "a program that renders many frames sees particles; a one-frame preview does not. Authored kernels, emitter shapes and alpha blending are ignored"},
+	FeatureComputeParts:              {NativePartial, "a program that renders many frames sees particles; a one-frame preview does not. Authored kernels, emitter shapes, alpha blending and fog are ignored"},
 	FeatureElioVFX:                   {NativeUnsupported, "the particle fountain is not simulated or drawn"},
 	FeatureEnvironmentMap:            {NativePartial, "the program must register a KTX2 cube; other sources are replaced by colors made from the file name"},
 	FeatureEnvironmentProbes:         {NativeUnsupported, "no probe data is loaded or blended"},
@@ -63,11 +63,9 @@ var NativeGaps = map[string]string{
 	"custom materials and shaders":        "standard shading replaces the authored shader",
 	"decals":                              "there is no decal pass",
 	"deformable bodies":                   "there is no deformable solver",
-	"fog":                                 "the material shader has no fog term",
 	"glTF models":                         "model files are not loaded",
 	"inline and generated mesh geometry":  "only the built-in shapes are drawn",
-	"orthographic camera in scene props":  "previews always use the perspective camera",
-	"per-instance colors and attributes":  "every instance has the same color",
+	"per-instance attributes":             "only custom shaders read them, and standard shading replaces those",
 	"point clouds":                        "there is no point pipeline",
 	"ribbons":                             "there is no ribbon pipeline",
 	"screen-space reflections":            "there is no SSR pass",

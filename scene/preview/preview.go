@@ -38,6 +38,9 @@ type Options struct {
 	Background string
 	// Camera overrides the authored camera using native view-space rotations.
 	Camera *scene.PerspectiveCamera
+	// OrthographicCamera does the same with a parallel projection. It wins over
+	// Camera when both are set.
+	OrthographicCamera *scene.OrthographicCamera
 	// DisableShadows skips CPU shadow-map rasterization. This is useful for
 	// quick editor thumbnails; leave false for fuller visual-regression parity.
 	DisableShadows bool
@@ -96,14 +99,8 @@ func RenderJSON(data []byte, opts Options) (*Result, error) {
 		Scene         json.RawMessage `json:"scene"`
 		Background    string          `json:"background"`
 		Controls      string          `json:"controls"`
-		ControlTarget struct {
-			X, Y, Z float64
-		} `json:"controlTarget"`
-		Camera struct {
-			X, Y, Z                         float64
-			RotationX, RotationY, RotationZ float64
-			FOV, Near, Far                  float64
-		} `json:"camera"`
+		ControlTarget scene.Vector3   `json:"controlTarget"`
+		Camera        authoredCamera  `json:"camera"`
 	}
 	if err := json.Unmarshal(data, &envelope); err != nil {
 		return nil, fmt.Errorf("scene preview: decode JSON: %w", err)
@@ -114,16 +111,9 @@ func RenderJSON(data []byte, opts Options) (*Result, error) {
 		if opts.Background == "" {
 			opts.Background = envelope.Background
 		}
-		if opts.Camera == nil && (envelope.Camera.X != 0 || envelope.Camera.Y != 0 || envelope.Camera.Z != 0 ||
-			envelope.Camera.RotationX != 0 || envelope.Camera.RotationY != 0 || envelope.Camera.RotationZ != 0 ||
-			envelope.Camera.FOV != 0 || envelope.Camera.Near != 0 || envelope.Camera.Far != 0 ||
-			envelope.Controls != "" || envelope.ControlTarget.X != 0 || envelope.ControlTarget.Y != 0 || envelope.ControlTarget.Z != 0) {
-			camera := resolveAuthoredCamera(scene.PerspectiveCamera{
-				Position: scene.Vec3(envelope.Camera.X, envelope.Camera.Y, envelope.Camera.Z),
-				Rotation: scene.Euler{X: envelope.Camera.RotationX, Y: envelope.Camera.RotationY, Z: envelope.Camera.RotationZ},
-				FOV:      envelope.Camera.FOV, Near: envelope.Camera.Near, Far: envelope.Camera.Far,
-			}, envelope.Controls, scene.Vec3(envelope.ControlTarget.X, envelope.ControlTarget.Y, envelope.ControlTarget.Z))
-			opts.Camera = &camera
+		if opts.Camera == nil && opts.OrthographicCamera == nil && (envelope.Camera != authoredCamera{} ||
+			envelope.Controls != "" || envelope.ControlTarget != scene.Vector3{}) {
+			envelope.Camera.apply(&opts, envelope.Controls, envelope.ControlTarget)
 		}
 	}
 	opts = normalizeOptions(opts)
@@ -159,6 +149,32 @@ func RenderJSON(data []byte, opts Options) (*Result, error) {
 		}
 	}
 	return renderBundle(frame, opts)
+}
+
+// authoredCamera is the camera record of serialized scene.Props.
+type authoredCamera struct {
+	Kind                            string
+	X, Y, Z                         float64
+	RotationX, RotationY, RotationZ float64
+	FOV, Near, Far                  float64
+	Left, Right, Top, Bottom, Zoom  float64
+}
+
+func (c authoredCamera) apply(opts *Options, controls string, target scene.Vector3) {
+	position := scene.Vec3(c.X, c.Y, c.Z)
+	rotation := authoredRotation(position, scene.Euler{X: c.RotationX, Y: c.RotationY, Z: c.RotationZ}, controls, target)
+	if orthographicKind(c.Kind) {
+		opts.OrthographicCamera = &scene.OrthographicCamera{Position: position, Rotation: rotation,
+			Left: c.Left, Right: c.Right, Top: c.Top, Bottom: c.Bottom, Zoom: c.Zoom, Near: c.Near, Far: c.Far}
+		return
+	}
+	opts.Camera = &scene.PerspectiveCamera{Position: position, Rotation: rotation, FOV: c.FOV, Near: c.Near, Far: c.Far}
+}
+
+// orthographicKind accepts the names that the browser runtime accepts.
+func orthographicKind(kind string) bool {
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	return kind == "orthographic" || kind == "ortho"
 }
 
 // WritePNG encodes a preview result without exposing the headless device.
@@ -242,25 +258,29 @@ func Bundle(props scene.Props, opts Options) engine.RenderBundle {
 	if opts.Background == "" {
 		opts.Background = props.Background
 	}
-	if opts.Camera == nil {
-		camera := resolveAuthoredCamera(props.Camera, props.Controls, props.ControlTarget)
+	if opts.Camera == nil && opts.OrthographicCamera == nil {
+		camera := props.Camera
+		camera.Rotation = authoredRotation(camera.Position, camera.Rotation, props.Controls, props.ControlTarget)
 		opts.Camera = &camera
+		if authored := props.OrthographicCamera; authored != nil {
+			ortho := *authored
+			ortho.Rotation = authoredRotation(ortho.Position, ortho.Rotation, props.Controls, props.ControlTarget)
+			opts.OrthographicCamera = &ortho
+		}
 	}
 	frame := BundleIR(props.SceneIR(), opts)
 	frame.Diagnostics = append(frame.Diagnostics, propsDiagnostics(props)...)
 	return frame
 }
 
-// resolveAuthoredCamera converts an authored camera into the view-space
-// rotation Options.Camera carries, deriving a look-at rotation
-// for an orbit camera with no explicit rotation.
-func resolveAuthoredCamera(camera scene.PerspectiveCamera, controls string, target scene.Vector3) scene.PerspectiveCamera {
-	if camera.Rotation == (scene.Euler{}) && strings.EqualFold(controls, scene.ControlOrbit) {
-		camera.Rotation = lookAtRotation(camera.Position, target)
-	} else {
-		camera.Rotation = viewRotation(camera.Rotation)
+// authoredRotation converts an authored camera rotation into the view-space
+// rotation that Options carries. An orbit camera with no explicit rotation looks
+// at its target.
+func authoredRotation(position scene.Vector3, rotation scene.Euler, controls string, target scene.Vector3) scene.Euler {
+	if rotation == (scene.Euler{}) && strings.EqualFold(controls, scene.ControlOrbit) {
+		return lookAtRotation(position, target)
 	}
-	return camera
+	return viewRotation(rotation)
 }
 
 func lookAtRotation(eye, target scene.Vector3) scene.Euler {
@@ -281,7 +301,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 	opts = normalizeOptions(opts)
 	frame := engine.RenderBundle{
 		Background:      opts.Background,
-		Camera:          renderCamera(*opts.Camera),
+		Camera:          renderCamera(opts),
 		Environment:     renderEnvironment(ir.Environment),
 		PostFXMaxPixels: ir.PostFXMaxPixels,
 		ShaderLib:       ir.ShaderLib,
@@ -378,7 +398,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			Tube: mesh.Tube, Segments: mesh.Segments,
 			RadialSegments: mesh.RadialSegments, TubularSegments: mesh.TubularSegments,
 			MaterialIndex: materialIndex, InstanceCount: count,
-			Transforms: append([]float64(nil), transforms...), Colors: colorsToFloats(mesh.Colors),
+			Transforms: append([]float64(nil), transforms...), Colors: instanceColors(mesh.Colors, count),
 			Attributes: cloneAttributes(mesh.Attributes), CastShadow: mesh.CastShadow, ReceiveShadow: mesh.ReceiveShadow,
 		})
 	}
@@ -524,7 +544,11 @@ func normalizeSize(opts Options) Options {
 	return opts
 }
 
-func renderCamera(camera scene.PerspectiveCamera) engine.RenderCamera {
+func renderCamera(opts Options) engine.RenderCamera {
+	if opts.OrthographicCamera != nil {
+		return renderOrthographicCamera(*opts.OrthographicCamera)
+	}
+	camera := *opts.Camera
 	fov := camera.FOV
 	if fov == 0 {
 		fov = 50
@@ -541,6 +565,23 @@ func renderCamera(camera scene.PerspectiveCamera) engine.RenderCamera {
 	return engine.RenderCamera{X: camera.Position.X, Y: camera.Position.Y, Z: camera.Position.Z,
 		RotationX: camera.Rotation.X, RotationY: camera.Rotation.Y, RotationZ: camera.Rotation.Z,
 		FOV: fov, Near: near, Far: far}
+}
+
+// renderOrthographicCamera fills in the browser runtime's clip planes. The
+// renderer resolves missing edges and a zoom of zero, because they depend on the
+// frame size.
+func renderOrthographicCamera(camera scene.OrthographicCamera) engine.RenderCamera {
+	near, far := camera.Near, camera.Far
+	if near == 0 {
+		near = 0.05
+	}
+	if far <= near {
+		far = max(128, near+1)
+	}
+	return engine.RenderCamera{Mode: "orthographic", X: camera.Position.X, Y: camera.Position.Y, Z: camera.Position.Z,
+		RotationX: camera.Rotation.X, RotationY: camera.Rotation.Y, RotationZ: camera.Rotation.Z,
+		Left: camera.Left, Right: camera.Right, Top: camera.Top, Bottom: camera.Bottom, Zoom: camera.Zoom,
+		Near: near, Far: far}
 }
 
 func renderEnvironment(env scene.EnvironmentIR) engine.RenderEnvironment {
@@ -776,6 +817,20 @@ func transformPointPositions(points scene.PointsIR) []float64 {
 		out[index] = float64(matrix[0]*x) + float64(matrix[4]*y) + float64(matrix[8]*z) + matrix[12]
 		out[index+1] = float64(matrix[1]*x) + float64(matrix[5]*y) + float64(matrix[9]*z) + matrix[13]
 		out[index+2] = float64(matrix[2]*x) + float64(matrix[6]*y) + float64(matrix[10]*z) + matrix[14]
+	}
+	return out
+}
+
+// instanceColors gives every instance a color. A short list repeats its last
+// color, as in the browser.
+func instanceColors(colors []string, count int) []float64 {
+	if len(colors) == 0 || count <= 0 {
+		return nil
+	}
+	out := colorsToFloats(colors[:min(len(colors), count)])
+	last := out[len(out)-4:]
+	for len(out) < count*4 {
+		out = append(out, last...)
 	}
 	return out
 }

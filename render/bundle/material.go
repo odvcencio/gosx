@@ -62,6 +62,9 @@ type materialFingerprint struct {
 	// as baseColor. Unlit-fallback legacy primitives (cube/plane/sphere)
 	// set this; explicit RenderMaterial entries clear it.
 	useVertexColor bool
+	// blended is set when the browser would draw the material in its alpha or
+	// additive pass. Only then does the alpha of an instance color show.
+	blended bool
 }
 
 // materialResources holds the GPU-side material record.
@@ -254,6 +257,7 @@ func materialFromRender(mat engine.RenderMaterial) materialFingerprint {
 		metalnessURL:     mat.MetalnessMap,
 		emissiveURL:      mat.EmissiveMap,
 		useVertexColor:   false,
+		blended:          opacity < 1 || explicitlyTransparent(mat),
 	}
 	if mat.ORMMap != "" {
 		fp.mapFlags |= litmaps.ORM
@@ -344,11 +348,15 @@ func specularTint(mat engine.RenderMaterial) [3]float64 {
 	return color
 }
 
-func materialOpacity(mat engine.RenderMaterial) float32 {
+// explicitlyTransparent reports whether the material names a transparent pass.
+func explicitlyTransparent(mat engine.RenderMaterial) bool {
 	mode := strings.ToLower(strings.TrimSpace(mat.BlendMode))
 	pass := strings.ToLower(strings.TrimSpace(mat.RenderPass))
-	explicitTransparentPass := mode == "alpha" || mode == "additive" || pass == "alpha" || pass == "additive"
-	if mat.Opacity <= 0 && !explicitTransparentPass {
+	return mode == "alpha" || mode == "additive" || pass == "alpha" || pass == "additive"
+}
+
+func materialOpacity(mat engine.RenderMaterial) float32 {
+	if mat.Opacity <= 0 && !explicitlyTransparent(mat) {
 		return 1
 	}
 	opacity := float32(mat.Opacity)
@@ -498,11 +506,14 @@ func (r *Renderer) createMaterialBindGroup(layout gpu.BindGroupLayout, buf gpu.B
 }
 
 func linearizeSRGB16(encoded uint16) uint16 {
-	value := dequantize(encoded)
+	return quantize(float32(linearizeSRGB(float64(dequantize(encoded)))))
+}
+
+func linearizeSRGB(value float64) float64 {
 	if value <= 0.04045 {
-		return quantize(value / 12.92)
+		return value / 12.92
 	}
-	return quantize(float32(math.Pow((float64(value)+0.055)/1.055, 2.4)))
+	return math.Pow((value+0.055)/1.055, 2.4)
 }
 
 // materialUniformBytes encodes the Material struct layout expected by
@@ -514,12 +525,16 @@ func linearizeSRGB16(encoded uint16) uint16 {
 //	48..64  textureParams vec4 (hasBaseColor, hasNormal, hasRoughMap, hasMetalMap)
 //	64..80  textureParams2 vec4 (hasEmissiveMap, alphaCutoff, mapFlags, parallaxScale)
 //	80..96  physicalParams vec4 (clearcoat, sheen, transmission, iridescence)
-//	96..112 physicalParams2 vec4 (anisotropy, dielectricF0, occlusionStrength, 0)
+//	96..112 physicalParams2 vec4 (anisotropy, dielectricF0, occlusionStrength, blended)
 //	112..128 specularParams vec4 (effective F0 rgb, F90)
 func materialUniformBytes(fp materialFingerprint) []byte {
 	useVertex := float32(0)
 	if fp.useVertexColor {
 		useVertex = 1
+	}
+	blended := float32(0)
+	if fp.blended {
+		blended = 1
 	}
 	flag := func(url string) float32 {
 		if url == "" {
@@ -544,8 +559,8 @@ func materialUniformBytes(fp materialFingerprint) []byte {
 		flag(fp.emissiveURL), fp.alphaCutoff, float32(fp.mapFlags), fp.parallaxScale,
 		// physicalParams (clearcoat, sheen, transmission, iridescence)
 		dequantize(fp.clearcoat), dequantize(fp.sheen), dequantize(fp.transmission), dequantize(fp.iridescence),
-		// physicalParams2 (anisotropy, dielectricF0, occlusionStrength, 0)
-		dequantizeSignedUnit(fp.anisotropy), fp.dielectricF0, fp.occlusionStrength, 0,
+		// physicalParams2 (anisotropy, dielectricF0, occlusionStrength, blended)
+		dequantizeSignedUnit(fp.anisotropy), fp.dielectricF0, fp.occlusionStrength, blended,
 		// specularParams (effective dielectric F0 rgb, F90)
 		fp.specF0R, fp.specF0G, fp.specF0B, fp.specF90,
 	}

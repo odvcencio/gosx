@@ -47,10 +47,15 @@ import (
 // and not on a hardware GPU.
 //
 // A ranged light takes its decay inside the range window, as in the browser.
+//
+// The lit hashes changed again for orthographic cameras: four-tap shadows pick
+// the cascade by distance there, because clip W is always one. They changed
+// again for fog, which adds one Scene member and one mix after the shading, and for instance
+// colors, which travel in unused lanes of the instance record.
 func TestGeneratedLitShadersPreserveMainBytes(t *testing.T) {
 	for _, shader := range []struct{ file, constant, embedded, hash string }{
-		{"lit.wgsl", "litWGSL", litWGSL, "109484c76baf6c5613e0ed9a8e271a134d379b1c81a6bfba8d5f99506fdfca52"},
-		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "eddc702b191e3e1587951d9dfa49e782b22e16727c92ea8a77be568f80db8724"},
+		{"lit.wgsl", "litWGSL", litWGSL, "b682d17d1a413ce425e0d0df7163a93cc8a4a56bebdb20c04da2e47a8a66032e"},
+		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "5ee3aa94f4ef7c90ee3a53f8e5d45f1cdf04b15bd8c638ec16d567e31c3a9451"},
 		{"shadow.wgsl", "shadowWGSL", shadowWGSL, "c38871c00209d28e3b290484cc607454af4c08a71f6f44ba80d5ce69817e080d"},
 		{"skinning.wgsl", "skinningWGSL / SkinningSource()", SkinningSource(), "ae3033817d6fbe0bf302a6133e512c4a06a34a419ecf4ea098a37f97ac4b633b"},
 	} {

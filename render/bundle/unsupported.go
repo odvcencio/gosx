@@ -38,10 +38,6 @@ func nativeUnsupported(feature, target, message string) engine.RenderDiagnostic 
 // TestEveryRenderBundleFieldIsDrawnOrReported fails for a field that is neither
 // drawn nor reported here.
 func appendUnsupportedDiagnostics(out []engine.RenderDiagnostic, b engine.RenderBundle) []engine.RenderDiagnostic {
-	if b.Environment.FogColor != "" || b.Environment.FogDensity != 0 {
-		out = append(out, nativeUnsupported("scene.native.unsupported_fog", "",
-			"the native material shader has no fog term, so distant surfaces keep their full color"))
-	}
 	for i := range b.Lights {
 		switch strings.ToLower(strings.TrimSpace(b.Lights[i].Kind)) {
 		case "rect-area", "rectarea", "area":
@@ -73,9 +69,9 @@ func appendUnsupportedDiagnostics(out []engine.RenderDiagnostic, b engine.Render
 			out = append(out, nativeUnsupported("scene.native.unsupported_geometry", mesh.ID,
 				"the native renderer builds no geometry for this mesh kind, so the mesh draws nothing"))
 		}
-		if len(mesh.Colors) > 0 || len(mesh.Attributes) > 0 {
+		if len(mesh.Attributes) > 0 {
 			out = append(out, nativeUnsupported("scene.native.unsupported_instance-attributes", mesh.ID,
-				"the native renderer reads no colors or attributes per instance, so every instance looks the same"))
+				"only a custom shader reads attributes per instance, and the native renderer runs none"))
 		}
 	}
 	for i := range b.MeshObjects {
@@ -88,6 +84,10 @@ func appendUnsupportedDiagnostics(out []engine.RenderDiagnostic, b engine.Render
 		out = appendUnsupportedMaterial(out, &b.Materials[i])
 	}
 	for i := range b.ComputeParticles {
+		if b.Environment.FogDensity > 0 {
+			out = append(out, nativeUnsupported("scene.native.unsupported_particle-fog", b.ComputeParticles[i].ID,
+				"the native particle shader has no fog term, so distant particles keep their full color"))
+		}
 		out = appendUnsupportedParticles(out, &b.ComputeParticles[i])
 	}
 	for i := range b.Animations {

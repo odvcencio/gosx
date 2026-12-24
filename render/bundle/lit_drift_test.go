@@ -86,6 +86,21 @@ type sharedTerm struct {
 // difference stays visible instead of hiding inside a passing test.
 var litSharedTerms = []sharedTerm{
 	{
+		id:     "instance-color",
+		effect: "Every instance of a batch takes the same color on one backend only.",
+		goPat:  `let baseColor = solid \* sampled\.rgb \* in\.instanceColor\.rgb;`,
+		jsPat:  `albedo = albedo \* in\.instanceColor\.rgb;`,
+	},
+	{
+		// The browser picks its pass from the material, so an instance alpha
+		// shows only on a blended one. The native shader has one pipeline and
+		// reads a flag instead.
+		id:     "instance-alpha",
+		effect: "An instance faded through the alpha of its color stays opaque on one backend only.",
+		goPat:  `let opacity = material\.baseColor\.a \* select\(1\.0, instanceAlpha, material\.physicalParams2\.w > 0\.5\);`,
+		jsPat:  `let finalOpacity = material\.opacity \* clamp\(in\.instanceColor\.a, 0\.0, 1\.0\);`,
+	},
+	{
 		id:     "dielectric-f0-authored",
 		effect: "Every non-metal highlight changes brightness.",
 		// The dielectric F0 is authored (derived from the optional IOR) and
@@ -843,18 +858,6 @@ var litDivergentTerms = []divergentTerm{
 		jsLine:  "if (iridescence > 0.0001) { F0 = mix(F0, gosxThinFilm(mix(1.0, 1.5, clamp(surfaceClearcoat, 0.0, 1.0)), material.iridescenceIOR, lobes.z, F0, NoV), iridescence); }",
 	},
 	{
-		// Not a shader defect. The native lit vertex format has no per instance
-		// colour to read. Locations 4 to 7 carry the model matrix, and location 8
-		// carries pickData as a vec4u. Closing this row needs a new instance
-		// attribute in the native vertex buffer layout, so it needs renderer.go
-		// and object_mesh.go, not this shader.
-		id:      "output-alpha-source",
-		effect:  "Per instance alpha is ignored under server side rendering, so an instance faded through instanceColor.a stays opaque.",
-		verdict: "The browser multiplies material opacity by the per instance alpha. Go writes only the material alpha. The native path carries no per instance colour at all, so this row waits on a vertex layout change rather than a shader edit.",
-		goLine:  "out.color = vec4f(color, clamp(material.baseColor.a, 0.0, 1.0));",
-		jsLine:  "let finalOpacity = material.opacity * clamp(in.instanceColor.a, 0.0, 1.0);",
-	},
-	{
 		// Browser WebGPU now consumes the generated assetpipe split-sum
 		// radiance/irradiance/LUT products. This row remains because the native
 		// renderer consumes the separate raw EnvironmentMap field and its
@@ -1039,6 +1042,20 @@ type litGuardMutation struct {
 
 // litSharedGuardMutations are edits that break agreement between the copies.
 var litSharedGuardMutations = []litGuardMutation{
+	{
+		name:    "native renderer drops the instance color",
+		side:    "go",
+		from:    "let baseColor = solid * sampled.rgb * in.instanceColor.rgb;",
+		to:      "let baseColor = solid * sampled.rgb;",
+		wantRow: "instance-color",
+	},
+	{
+		name:    "browser drops the instance alpha",
+		side:    "js",
+		from:    "let finalOpacity = material.opacity * clamp(in.instanceColor.a, 0.0, 1.0);",
+		to:      "let finalOpacity = material.opacity;",
+		wantRow: "instance-alpha",
+	},
 	{
 		name:    "native renderer replaces the authored F0 with the fixed default",
 		side:    "go",
@@ -1264,13 +1281,6 @@ var litDivergentGuardMutations = []litGuardMutation{
 		from:    "color = color + transmission * (vec3f(1.0) - Ft) * volumeTransmission(in.worldPos, N, V, roughness, volumePathLength);",
 		to:      "color = mix(color, ambient + albedo * 0.1, transmission * 0.55);",
 		wantRow: "volume-transmission",
-	},
-	{
-		name:    "native renderer folds a per instance alpha into the output without updating the ledger",
-		side:    "go",
-		from:    "out.color = vec4f(color, clamp(material.baseColor.a, 0.0, 1.0));",
-		to:      "out.color = vec4f(color, clamp(material.baseColor.a * in.instanceAlpha, 0.0, 1.0));",
-		wantRow: "output-alpha-source",
 	},
 	{
 		name:    "native renderer drops the environment-map tap to reach parity without updating the ledger",

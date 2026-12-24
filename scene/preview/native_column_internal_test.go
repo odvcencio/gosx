@@ -207,20 +207,15 @@ var nativeGaps = map[string][]columnCase{
 	"decals":                       {{gap: addPost(scene.DecalsIR{}), report: "post_effect_unsupported"}},
 	"deformable bodies": {{gap: func(ir *scene.SceneIR) { ir.Deformables = []scene.DeformableIR{{ID: "flag"}} },
 		report: "unsupported_deformable"}},
-	"fog": {{gap: func(ir *scene.SceneIR) { ir.Environment.FogDensity = 0.5 }, report: "fogDensity"}},
 	"glTF models": {{gap: func(ir *scene.SceneIR) {
 		ir.Models = []scene.ModelIR{{ObjectIR: scene.ObjectIR{ID: "tree"}, Src: "/tree.glb"}}
 	}, report: "unsupported_model"}},
 	"inline and generated mesh geometry": {{gap: func(ir *scene.SceneIR) {
 		ir.Objects = append(ir.Objects, scene.ObjectIR{ID: "ring", Kind: "gltf-mesh", Vertices: &scene.MeshVertices{}})
 	}, report: "unsupported_geometry"}},
-	"orthographic camera in scene props": {{props: func(p *scene.Props) {
-		p.OrthographicCamera = &scene.OrthographicCamera{Zoom: 4}
-	}, report: "orthographicCamera"}},
-	"per-instance colors and attributes": {
-		{gap: func(ir *scene.SceneIR) { ir.InstancedMeshes[0].Colors = []string{"#ff0000"} }, report: "colors"},
-		{gap: func(ir *scene.SceneIR) { ir.InstancedMeshes[0].Attributes = map[string][]float64{"heat": {1}} }, report: "attributes"},
-	},
+	"per-instance attributes": {{gap: func(ir *scene.SceneIR) {
+		ir.InstancedMeshes[0].Attributes = map[string][]float64{"heat": {1}}
+	}, report: "attributes"}},
 	"point clouds": {{gap: func(ir *scene.SceneIR) {
 		ir.Points = []scene.PointsIR{{ID: "stars", Count: 1, Size: 9, Positions: []float64{0, 0, 1}}}
 	}, report: "unsupported_points"}},

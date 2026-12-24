@@ -2,10 +2,13 @@ package bundle
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
 	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/internal/scenelens"
+	"m31labs.dev/gosx/render/gpu/headless"
 )
 
 // cascadeBoxRadius recovers the fitted orthographic half-extent of one cascade
@@ -357,8 +360,8 @@ func TestCascadeCountMatchesTheShaderAndTheUniformBlock(t *testing.T) {
 	}
 	// 4 mat4 (view-projection plus three cascades) + 9 vec4. The ninth vec4 is
 	// lightParams, appended when litWGSL gained the scene light array. The static
-	// shadow layer then added a mat4 and a vec4 after it.
-	if want := 4*64 + 9*16 + 64 + 16; sceneUniformSize != want {
+	// shadow layer then added a mat4 and a vec4 after it, and fog one more vec4.
+	if want := 4*64 + 9*16 + 64 + 16 + 16; sceneUniformSize != want {
 		t.Fatalf("sceneUniformSize is %d, want %d for %d cascades",
 			sceneUniformSize, want, cascadeCount)
 	}
@@ -369,5 +372,92 @@ func TestCascadeCountMatchesTheShaderAndTheUniformBlock(t *testing.T) {
 	}
 	if strings.Contains(litWGSL, "lightViewProj3") {
 		t.Error("litWGSL declares a fourth cascade that the renderer never writes")
+	}
+}
+
+// TestOrthographicCascadesCoverTheView walks the whole view box. The shader picks
+// a cascade from the straight-line distance to the camera, so each point must lie
+// inside the cascade of its own distance.
+func TestOrthographicCascadesCoverTheView(t *testing.T) {
+	light := normalize3(-0.4, -1, -0.3)
+	for name, cam := range map[string]engine.RenderCamera{
+		"centred":    {Y: 5, Z: 10, RotationX: 0.4, Left: -8, Right: 8, Bottom: -5, Top: 5, Near: 0.1, Far: 40},
+		"off centre": {X: 3, RotationY: 0.7, Left: 2, Right: 30, Bottom: -1, Top: 12, Near: 1, Far: 20},
+		"zoomed":     {Z: 20, Zoom: 4, Near: 0.05, Far: 128},
+		"behind":     {Left: -4, Right: 4, Bottom: -4, Top: 4, Near: -10, Far: 10},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cam.Mode = "orthographic"
+			const aspect = 1.5
+			cascades := computeCascades(cam, light, defaultCascadeLambda, aspect)
+			toWorld := cameraViewToWorldRotation(cam)
+			near, far := orthographicDepthRange(cam)
+			l, r, b, top := scenelens.OrthoBounds(cam.Left, cam.Right, cam.Bottom, cam.Top, cam.Zoom, aspect, 1)
+			const steps = 24
+			for i := 0; i <= steps; i++ {
+				for j := 0; j <= steps; j++ {
+					for k := 0; k <= steps; k++ {
+						// Stay a hair inside, away from rounding on the box faces.
+						at := func(lo, hi float32, n int) float32 { return lo + (hi-lo)*(0.0005+0.999*float32(n)/steps) }
+						view := [3]float32{at(float32(l), float32(r), i), at(float32(b), float32(top), j), -at(near, far, k)}
+						world := rotateVec3(toWorld, view)
+						world = [3]float32{world[0] + float32(cam.X), world[1] + float32(cam.Y), world[2] + float32(cam.Z)}
+						distance := float32(math.Sqrt(float64(view[0]*view[0] + view[1]*view[1] + view[2]*view[2])))
+						index := 0
+						for index < cascadeCount-1 && distance >= cascades.farSplits[index] {
+							index++
+						}
+						if distance >= cascades.farSplits[cascadeCount-1] || !insideCascade(cascades.viewProjs[index], world) {
+							t.Fatalf("view point %v at distance %v is outside cascade %d, splits %v", view, distance, index, cascades.farSplits)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestOrthographicShadowsAgreeAcrossFilters draws one shadow with each shadow
+// filter. The four-tap filter reads clip W as view depth, and W is always one in
+// an orthographic view, so it needs its own distance to find the right cascade.
+func TestOrthographicShadowsAgreeAcrossFilters(t *testing.T) {
+	const size = 96
+	draw := func(pcf, cast bool) []byte {
+		device, surface := headless.New(size, size)
+		r, err := New(Config{Device: device, Surface: surface, ShadowPCF: pcf})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Destroy()
+		frame := engine.RenderBundle{
+			Camera:      engine.RenderCamera{Mode: "orthographic", Y: 30, Z: 30, RotationX: math.Pi / 4, Left: -5, Right: 5, Bottom: -5, Top: 5, Near: 0.1, Far: 90},
+			Environment: engine.RenderEnvironment{AmbientColor: "#ffffff", AmbientIntensity: 0.1, SkyColor: "#000000", GroundColor: "#000000"},
+			Materials:   []engine.RenderMaterial{{Kind: "standard", Color: "#808080", Roughness: 1}},
+			Lights:      []engine.RenderLight{{Kind: "directional", Color: "#ffffff", Intensity: 2, DirectionX: 0.8, DirectionY: -1}},
+			InstancedMeshes: []engine.RenderInstancedMesh{
+				{ID: "box", Kind: "cube", Size: 1, InstanceCount: 1, Transforms: scaledTransform(2, 0, 2, 0), CastShadow: cast},
+				{ID: "floor", Kind: "cube", Size: 1, InstanceCount: 1, Transforms: []float64{20, 0, 0, 0, 0, 0.1, 0, 0, 0, 0, 20, 0, 0, 0, 0, 1}, ReceiveShadow: true},
+			},
+		}
+		if err := r.Frame(frame, size, size, 0); err != nil {
+			t.Fatal(err)
+		}
+		return slices.Clone(device.Framebuffer().Pix)
+	}
+	darker := func(pcf bool) int {
+		lit, shadowed, count := draw(pcf, false), draw(pcf, true), 0
+		for i := 0; i < len(lit); i += 4 {
+			if int(lit[i])-int(shadowed[i]) > 24 {
+				count++
+			}
+		}
+		return count
+	}
+	single, filtered := darker(false), darker(true)
+	if single < size*size/100 {
+		t.Fatalf("the box darkens %d pixels, want a visible shadow", single)
+	}
+	if difference := single - filtered; difference > single/5 || -difference > single/5 {
+		t.Errorf("four-tap shadow covers %d pixels and the single tap %d", filtered, single)
 	}
 }

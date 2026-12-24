@@ -993,6 +993,9 @@ func copyTextureToTexture(src, dst *Texture) {
 				col.B = srgbEncodeByte(col.B)
 			}
 			writeTextureRGBA(dst, -1, x, y, col)
+			if src.format == gpu.FormatRGBA16Float && dst.format == gpu.FormatRGBA16Float {
+				writeTextureHalf(dst, -1, x, y, readTextureHalf(src, 0, x, y))
+			}
 		}
 	}
 }
@@ -1567,6 +1570,10 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 		// both windings.
 		if shading != nil {
 			shading.orientation = 0
+			shading.instanceColor = [4]float32{1, 1, 1, 1}
+			if isLit {
+				shading.instanceColor = readInstanceColor(instanceBuf, inst, instanceStride)
+			}
 			if instanceBuf != nil {
 				basis = newAffineBasis(model)
 				shading.orientation = basis.orientation
@@ -1643,7 +1650,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 					// pixel as litWGSL does. Every map is sampled there, not here:
 					// sampling at the corners quantized a texture to the triangle
 					// and left a normal map with nothing to perturb.
-					tri[i].color = material.solidColor(readColor(colorBuf, vertex))
+					tri[i].color = shading.tint(material.solidColor(readColor(colorBuf, vertex)))
 					tri[i].uv = readUV(uvBuf, vertex)
 					normal := readNormal(normalBuf, vertex)
 					if hasSkinnedNormal {
@@ -1896,11 +1903,11 @@ func (r *RenderPassEncoder) rasterizeParticles(instanceCount, firstInstance int)
 			}
 		}
 		radiusSq := float64(float64(radius) * float64(radius))
-		col := color.RGBA{
-			R: clampByte(float32(mix(colorStart[0], colorEnd[0], t) * alpha)),
-			G: clampByte(float32(mix(colorStart[1], colorEnd[1], t) * alpha)),
-			B: clampByte(float32(mix(colorStart[2], colorEnd[2], t) * alpha)),
-			A: clampByte(alpha),
+		col := [4]float32{
+			float32(mix(colorStart[0], colorEnd[0], t) * alpha),
+			float32(mix(colorStart[1], colorEnd[1], t) * alpha),
+			float32(mix(colorStart[2], colorEnd[2], t) * alpha),
+			alpha,
 		}
 		cx := int(math.Round(float64(x)))
 		cy := int(math.Round(float64(y)))
@@ -2348,6 +2355,7 @@ func clampIndex(i, size int) int {
 // a lane there and add a field here, or the rasterizer shades a material the
 // shader would shade differently and no golden frame can see the difference.
 type materialState struct {
+	blended        bool
 	baseColor      [3]float32
 	opacity        float32
 	alphaCutoff    float32
@@ -2476,6 +2484,7 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 			state.transmission = readFloat32At(data, offset+88)
 			state.iridescence = readFloat32At(data, offset+92)
 			state.anisotropy = readFloat32At(data, offset+96)
+			state.blended = readFloat32At(data, offset+108) > 0.5
 			if f0, ok := materialDielectricF0(data, offset); ok {
 				state.dielectricF0 = f0
 			}
@@ -2620,6 +2629,8 @@ type sceneLighting struct {
 	// 400 bytes leaves both zero, which turns the layer off.
 	staticLightViewProj [16]float32
 	staticParams        [4]float32
+	// fogParams mirrors the lane at offset 480: the fog color and its density.
+	fogParams [4]float32
 }
 
 // sceneLight is one decoded record of the light storage buffer. Every field
@@ -2662,6 +2673,9 @@ const sceneUniformSize = 400
 // layer lanes are counted: a mat4 at 400 and a vec4 at 464. A buffer of exactly
 // sceneUniformSize bytes is still a valid scene uniform without them.
 const sceneUniformSizeWithStatic = 480
+
+// sceneUniformSizeWithFog adds the fog vec4 at 480. A shorter buffer has no fog.
+const sceneUniformSizeWithFog = 496
 
 // staticShadowLayer is the array layer of the shadow map that holds the static
 // layer. It follows the three cascade layers.
@@ -2748,6 +2762,9 @@ func (r *RenderPassEncoder) activeLighting() sceneLighting {
 			if offset+sceneUniformSizeWithStatic <= len(buf.data) {
 				state.staticLightViewProj = readMat4At(buf, offset+400)
 				state.staticParams = readVec4At(buf.data, offset+464)
+			}
+			if offset+sceneUniformSizeWithFog <= len(buf.data) {
+				state.fogParams = readVec4At(buf.data, offset+480)
 			}
 		case 5:
 			buf, ok := entry.Buffer.(*Buffer)
@@ -2857,8 +2874,10 @@ type litProgram struct {
 	// per instance by rasterizeDraw. Zero means no instance matrix, so no winding
 	// test.
 	orientation float32
-	lighting    sceneLighting
-	material    materialState
+	// instanceColor is the color of the current instance, white when it has none.
+	instanceColor [4]float32
+	lighting      sceneLighting
+	material      materialState
 
 	// light is the direction toward the primary light, which is the light the
 	// cascade fit uses. litWGSL keeps it as `let L = normalize(-scene.lightDir.xyz)`
@@ -2872,6 +2891,18 @@ type litProgram struct {
 	// cascaded shadow map, or -1 when no light does.
 	lights      []sceneLight
 	shadowLight int
+}
+
+// tint applies the instance color to the solid color of a vertex. Only a blended
+// material shows the instance alpha.
+func (p *litProgram) tint(solid [4]float32) [4]float32 {
+	for i := 0; i < 3; i++ {
+		solid[i] = float32(solid[i] * p.instanceColor[i])
+	}
+	if p.material.blended {
+		solid[3] = float32(solid[3] * p.instanceColor[3])
+	}
+	return solid
 }
 
 // newLitProgram binds one lighting state to one material and precomputes the
@@ -3343,6 +3374,17 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 			color[i] = mix(color[i], ambient[i]+float32(baseColor[i]*transmissionBaseGain), weight)
 		}
 	}
+
+	// Fog: fade the finished color toward the fog color with the square of the
+	// distance.
+	if density := l.fogParams[3]; density > 0 {
+		toCamera := subVec3(f.world, l.cameraPos)
+		squared := float64(float32(density*density) * dotVec3(toCamera, toCamera))
+		factor := clamp01f(float32(det.Exp(-squared)))
+		for i := 0; i < 3; i++ {
+			color[i] = mix(l.fogParams[i], color[i], factor)
+		}
+	}
 	return color
 }
 
@@ -3365,6 +3407,10 @@ func (l sceneLighting) sampleCascadeShadow(worldPos [3]float32) float32 {
 		return l.sampleCascadeTap(worldPos, l.pickCascade(worldPos))
 	}
 	viewZ := transformToClip(l.viewProj, worldPos)[3]
+	if l.lightParams[3] > 0 {
+		// The clip W of an orthographic camera is always one.
+		viewZ = length3(subVec3(worldPos, l.cameraPos))
+	}
 	idx := l.pickCascadeViewZ(viewZ)
 	if l.cascadeSplits[2] > 0 && viewZ >= l.cascadeSplits[2] {
 		return 1
@@ -3505,6 +3551,25 @@ func readInstancePickID(buf *Buffer, index, stride int) uint32 {
 		return 0
 	}
 	return binary.LittleEndian.Uint32(buf.data[offset : offset+4])
+}
+
+// readInstanceColor reads the color that follows the pick ID, the way
+// unpackInstanceColor in litWGSL does: four half floats stored XOR 1.0. A record
+// without room for it is white.
+func readInstanceColor(buf *Buffer, index, stride int) [4]float32 {
+	out := [4]float32{1, 1, 1, 1}
+	if buf == nil || index < 0 || stride < instanceRecordStride {
+		return out
+	}
+	offset := index*stride + 68
+	if offset < 0 || offset+8 > len(buf.data) {
+		return out
+	}
+	for i := range out {
+		out[i] = halfToFloat32(binary.LittleEndian.Uint16(buf.data[offset+i*2:]) ^ 0x3c00)
+	}
+	out[3] = clamp01f(out[3])
+	return out
 }
 
 func readMat4Stride(buf *Buffer, index, stride int) ([16]float32, bool) {
@@ -3670,7 +3735,7 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 						shading.displace(&frag)
 					}
 				}
-				if m := &shading.material; m.alphaCutoff > 0 && m.opacity*m.baseColorMap.sampleAlpha(frag.uv) < m.alphaCutoff {
+				if m := &shading.material; m.alphaCutoff > 0 && m.opacity*shading.instanceColor[3]*m.baseColorMap.sampleAlpha(frag.uv) < m.alphaCutoff {
 					continue
 				}
 				if shading.depthOnly {
@@ -3682,12 +3747,7 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 				lit := shading.shade(frag)
 				out[0], out[1], out[2] = lit[0], lit[1], lit[2]
 			}
-			writeRasterColor(target, x, y, color.RGBA{
-				R: clampByte(out[0]),
-				G: clampByte(out[1]),
-				B: clampByte(out[2]),
-				A: clampByte(out[3]),
-			})
+			writeRasterColor(target, x, y, out)
 			if target.id != nil {
 				writeTextureUint32(target.id, target.idLayer, x, y, target.pickID)
 			}
@@ -3829,37 +3889,55 @@ func writeDepth(t *Texture, layer, x, y int, depth float32) {
 	}
 }
 
-func writeRasterColor(target rasterTarget, x, y int, col color.RGBA) {
-	if target.blend != nil {
-		col = blendRasterColor(readRasterColor(target, x, y), col, *target.blend)
+// writeRasterColor blends one fragment into the color target. A float target
+// keeps values outside 0 to 1, as on a GPU, so tone mapping and bloom see them.
+func writeRasterColor(target rasterTarget, x, y int, col [4]float32) {
+	hdr := target.tex != nil && target.img == nil && target.tex.format == gpu.FormatRGBA16Float
+	if !hdr {
+		col = quantizeColor(col)
 	}
-	if target.writeMask == 0 {
-		target.writeMask = gpu.ColorWriteAll
+	mask := target.writeMask
+	if mask == 0 {
+		mask = gpu.ColorWriteAll
 	}
-	if target.writeMask != gpu.ColorWriteAll {
-		col = applyColorWriteMask(readRasterColor(target, x, y), col, target.writeMask)
+	if target.blend != nil || mask != gpu.ColorWriteAll {
+		dst := readRasterColor(target, hdr, x, y)
+		if target.blend != nil {
+			col = blendRasterColor(dst, col, *target.blend)
+		}
+		for i, channel := range [4]gpu.ColorWriteMask{gpu.ColorWriteRed, gpu.ColorWriteGreen, gpu.ColorWriteBlue, gpu.ColorWriteAlpha} {
+			if mask&channel == 0 {
+				col[i] = dst[i]
+			}
+		}
 	}
+	bytes := color.RGBA{R: clampByte(col[0]), G: clampByte(col[1]), B: clampByte(col[2]), A: clampByte(col[3])}
 	if target.img != nil {
 		bounds := target.img.Bounds()
-		target.img.SetRGBA(bounds.Min.X+x, bounds.Min.Y+y, col)
+		target.img.SetRGBA(bounds.Min.X+x, bounds.Min.Y+y, bytes)
 		return
 	}
-	writeTextureRGBA(target.tex, target.texLayer, x, y, col)
+	writeTextureRGBA(target.tex, target.texLayer, x, y, bytes)
+	if hdr {
+		writeTextureHalf(target.tex, target.texLayer, x, y, col)
+	}
 }
 
-func blendRasterColor(dst, src color.RGBA, blend gpu.BlendState) color.RGBA {
-	sr, sg, sb, sa := float32(src.R)/255, float32(src.G)/255, float32(src.B)/255, float32(src.A)/255
-	dr, dg, db, da := float32(dst.R)/255, float32(dst.G)/255, float32(dst.B)/255, float32(dst.A)/255
-	r := blendComponent(sr, dr, sa, da, blend.Color)
-	g := blendComponent(sg, dg, sa, da, blend.Color)
-	b := blendComponent(sb, db, sa, da, blend.Color)
-	a := blendComponent(sa, da, sa, da, blend.Alpha)
-	return color.RGBA{
-		R: clampByte(r),
-		G: clampByte(g),
-		B: clampByte(b),
-		A: clampByte(a),
+// quantizeColor rounds a color to what an 8-bit target stores.
+func quantizeColor(col [4]float32) [4]float32 {
+	for i, v := range col {
+		col[i] = float32(clampByte(v)) / 255
 	}
+	return col
+}
+
+func blendRasterColor(dst, src [4]float32, blend gpu.BlendState) [4]float32 {
+	var out [4]float32
+	for i := 0; i < 3; i++ {
+		out[i] = blendComponent(src[i], dst[i], src[3], dst[3], blend.Color)
+	}
+	out[3] = blendComponent(src[3], dst[3], src[3], dst[3], blend.Alpha)
+	return out
 }
 
 func blendComponent(src, dst, srcA, dstA float32, c gpu.BlendComponent) float32 {
@@ -3896,28 +3974,41 @@ func blendFactor(f gpu.BlendFactor, srcA, dstA float32) float32 {
 	}
 }
 
-func applyColorWriteMask(dst, src color.RGBA, mask gpu.ColorWriteMask) color.RGBA {
-	if mask&gpu.ColorWriteRed == 0 {
-		src.R = dst.R
+func readRasterColor(target rasterTarget, hdr bool, x, y int) [4]float32 {
+	if hdr {
+		return readTextureHalf(target.tex, target.texLayer, x, y)
 	}
-	if mask&gpu.ColorWriteGreen == 0 {
-		src.G = dst.G
-	}
-	if mask&gpu.ColorWriteBlue == 0 {
-		src.B = dst.B
-	}
-	if mask&gpu.ColorWriteAlpha == 0 {
-		src.A = dst.A
-	}
-	return src
-}
-
-func readRasterColor(target rasterTarget, x, y int) color.RGBA {
+	var c color.RGBA
 	if target.img != nil {
 		bounds := target.img.Bounds()
-		return target.img.RGBAAt(bounds.Min.X+x, bounds.Min.Y+y)
+		c = target.img.RGBAAt(bounds.Min.X+x, bounds.Min.Y+y)
+	} else {
+		c = readTextureRGBA(target.tex, target.texLayer, x, y)
 	}
-	return readTextureRGBA(target.tex, target.texLayer, x, y)
+	return [4]float32{float32(c.R) / 255, float32(c.G) / 255, float32(c.B) / 255, float32(c.A) / 255}
+}
+
+// readTextureHalf reads an RGBA16Float texel without clamping it.
+func readTextureHalf(t *Texture, layer, x, y int) [4]float32 {
+	var out [4]float32
+	off := texturePixelIndex(t, layer, x, y) * 8
+	if x < 0 || x >= t.width || y < 0 || y >= t.height || off < 0 || off+8 > len(t.data) {
+		return out
+	}
+	for i := range out {
+		out[i] = halfToFloat32(binary.LittleEndian.Uint16(t.data[off+i*2:]))
+	}
+	return out
+}
+
+func writeTextureHalf(t *Texture, layer, x, y int, col [4]float32) {
+	off := texturePixelIndex(t, layer, x, y) * 8
+	if x < 0 || x >= t.width || y < 0 || y >= t.height || off < 0 || off+8 > len(t.data) {
+		return
+	}
+	for i, v := range col {
+		binary.LittleEndian.PutUint16(t.data[off+i*2:], float32ToHalf(v))
+	}
 }
 
 // The cutout test uses the same repeat addressing, half-texel offset
@@ -4472,6 +4563,7 @@ func float32ToHalf(f float32) uint16 {
 	case exp >= 31:
 		return sign | 0x7c00
 	default:
-		return sign | uint16(exp<<10) | uint16((mant+0x1000)>>13)
+		// Add, so that a mantissa that rounds up to 1024 carries into the exponent.
+		return sign | uint16(uint32(exp)<<10+(mant+0x1000)>>13)
 	}
 }

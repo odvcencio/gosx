@@ -201,16 +201,22 @@ func computeMVP(cam engine.RenderCamera, width, height int) mat4 {
 func computeOrthographicMVP(cam engine.RenderCamera, width, height int) mat4 {
 	l, r, b, t := scenelens.OrthoBounds(float64(cam.Left), float64(cam.Right), float64(cam.Bottom), float64(cam.Top), float64(cam.Zoom), float64(width), float64(height))
 	left, right, bottom, top := float32(l), float32(r), float32(b), float32(t)
-	near := float32(cam.Near)
+	near, far := orthographicDepthRange(cam)
+	proj := mat4OrthographicAsym(left, right, bottom, top, near, far)
+	return mat4Mul(proj, cameraViewMatrix(cam))
+}
+
+// orthographicDepthRange returns the clip planes of an "orthographic" camera.
+// The near plane may be negative, which puts it behind the camera.
+func orthographicDepthRange(cam engine.RenderCamera) (near, far float32) {
+	near, far = float32(cam.Near), float32(cam.Far)
 	if near == 0 {
 		near = 0.1
 	}
-	far := float32(cam.Far)
 	if far == 0 {
 		far = 100
 	}
-	proj := mat4OrthographicAsym(left, right, bottom, top, near, far)
-	return mat4Mul(proj, cameraViewMatrix(cam))
+	return near, far
 }
 
 // cameraViewMatrix builds the world-to-view matrix for a 3D camera:
@@ -431,6 +437,9 @@ func computeCascades(cam engine.RenderCamera, lightDir [3]float32, lambda, aspec
 	if aspect <= 0 {
 		aspect = 1
 	}
+	if cam.Mode == "orthographic" {
+		return computeOrthographicCascades(cam, lightDir, lambda, aspect)
+	}
 	fov := float32(cam.FOV)
 	if fov <= 0 {
 		fov = float32(math.Pi / 3)
@@ -465,6 +474,40 @@ func computeCascades(cam engine.RenderCamera, lightDir [3]float32, lambda, aspec
 	return out
 }
 
+// computeOrthographicCascades fits the cascades to the box that an orthographic
+// camera sees. The lit shader still selects a cascade by straight-line distance
+// from the camera position, and in a box the sideways part of that distance does
+// not grow with depth. Each slice therefore reaches back to the depth where the
+// box edge is still inside the previous split, and the last split reaches the
+// far corners.
+func computeOrthographicCascades(cam engine.RenderCamera, lightDir [3]float32, lambda, aspect float32) cascadeData {
+	var out cascadeData
+	near32, far32 := orthographicDepthRange(cam)
+	near, far := float64(near32), float64(far32)
+	l, r, b, t := scenelens.OrthoBounds(cam.Left, cam.Right, cam.Bottom, cam.Top, cam.Zoom, float64(aspect), 1)
+	reach := det.Hypot(math.Max(math.Abs(l), math.Abs(r)), math.Max(math.Abs(b), math.Abs(t)))
+	deepest := math.Max(math.Abs(near), math.Abs(far))
+	splits := cascadeSplitDistances(near32, float32(det.Hypot(deepest, reach)), cascadeCount, lambda)
+	shape := cascadeShape{
+		toWorld:    cameraViewToWorldRotation(cam),
+		lightFrame: lightFrameMatrix(lightDir),
+		camPos:     [3]float32{float32(cam.X), float32(cam.Y), float32(cam.Z)},
+		box:        &[4]float32{float32(l), float32(r), float32(b), float32(t)},
+	}
+	for i := 0; i < cascadeCount; i++ {
+		inner, outer := float64(splits[i]), float64(splits[i+1])
+		sliceNear := math.Max(near, -outer)
+		if near >= 0 && inner > reach {
+			sliceNear = math.Max(near, math.Sqrt(float64(inner*inner)-float64(reach*reach)))
+		}
+		// A slice in front of the near plane holds no pixel. Keep its box valid.
+		sliceFar := math.Max(math.Min(far, outer), sliceNear+0.0001)
+		out.viewProjs[i] = buildCascadeMatrix(shape, float32(sliceNear), float32(sliceFar))
+		out.farSplits[i] = splits[i+1]
+	}
+	return out
+}
+
 // cascadeShape carries the parts of a cascade fit that do not change between
 // cascades. computeCascades builds it once per frame.
 type cascadeShape struct {
@@ -478,6 +521,9 @@ type cascadeShape struct {
 	camPos     [3]float32
 	tanHalf    float32
 	aspect     float32
+	// box holds the left, right, bottom and top edges of an orthographic view.
+	// It is nil for a perspective view, which uses tanHalf and aspect.
+	box *[4]float32
 }
 
 // lightFrameMatrix builds the light view rotation for a directional light,
@@ -527,6 +573,14 @@ func buildCascadeMatrix(shape cascadeShape, viewNear, viewFar float32) mat4 {
 		{float32(+tanHalf * viewFar * aspect), float32(-tanHalf * viewFar), -viewFar},
 		{float32(+tanHalf * viewFar * aspect), float32(+tanHalf * viewFar), -viewFar},
 		{float32(-tanHalf * viewFar * aspect), float32(+tanHalf * viewFar), -viewFar},
+	}
+	if box := shape.box; box != nil {
+		for i := range corners {
+			// Same corner order as above: x is low, high, high, low and y is
+			// low, low, high, high.
+			corners[i][0] = box[((i+1)>>1)&1]
+			corners[i][1] = box[2+((i>>1)&1)]
+		}
 	}
 	// Carry the corners back into world space through the true inverse of the
 	// camera view matrix: rotate by the transposed view rotation, then add the

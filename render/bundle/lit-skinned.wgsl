@@ -64,9 +64,10 @@ struct Scene {
   groundColor      : vec4<f32>,
   cascadeSplits    : vec4<f32>, // xyz = view-space far distances for cascades 0/1/2
   envParams        : vec4<f32>, // x = cubemap intensity, y = Y rotation, z = has cubemap
-  lightParams      : vec4<f32>, // x = light count, y = shadowed light index, z = four-tap PCF
+  lightParams      : vec4<f32>, // x = light count, y = shadowed light index, z = four-tap PCF, w = orthographic camera
   staticLightViewProj : mat4x4<f32>, // light view-projection of the static shadow layer
   staticParams     : vec4<f32>, // x = 1 when the static layer holds a map, y = depth bias
+  fogParams        : vec4<f32>, // rgb = fog color, w = density, zero for no fog
 };
 
 struct Material {
@@ -76,7 +77,7 @@ struct Material {
   textureParams : vec4<f32>, // x=hasBaseColor, y=hasNormal, z=hasRoughMap, w=hasMetalMap
   textureParams2: vec4<f32>, // x=hasEmissiveMap, y=alphaCutoff, z=map flags, w=parallax scale
   physicalParams : vec4<f32>, // x=clearcoat, y=sheen, z=transmission, w=iridescence
-  physicalParams2: vec4<f32>, // x=anisotropy, y=dielectricF0, z=occlusion strength
+  physicalParams2: vec4<f32>, // x=anisotropy, y=dielectricF0, z=occlusion strength, w=1 when blended
   specularParams : vec4<f32>, // xyz = effective dielectric F0, w = F90
 };
 
@@ -135,7 +136,15 @@ struct VSOut {
   @location(4) uv       : vec2<f32>,
   @location(5) @interpolate(flat) pickId : u32,
   @location(6) @interpolate(flat) orientation : f32,
+  @location(7) @interpolate(flat) instanceColor : vec4<f32>,
 };
+
+// The last two used lanes of an instance record hold its color as four half
+// floats. Each half is stored XOR 1.0, so the zeros that a compute pass without
+// colors writes mean opaque white.
+fn unpackInstanceColor(packed : vec2<u32>) -> vec4<f32> {
+  return vec4<f32>(unpack2x16float(packed.x ^ 0x3c003c00u), unpack2x16float(packed.y ^ 0x3c003c00u));
+}
 
 struct FSOut {
   @location(0) color  : vec4<f32>,
@@ -178,11 +187,13 @@ fn vs_main(
   out.worldNrm = worldNormal;
   out.color    = color;
   // Perspective clip W is view depth. The single-tap path still selects
-  // cascades by radial distance, while PCF uses the browser's view depth.
+  // cascades by radial distance, while PCF uses the browser's view depth. An
+  // orthographic clip W is always one, so that camera keeps the radial distance.
   let toCam = world.xyz - scene.cameraPos.xyz;
-  out.viewZ    = select(length(toCam), out.pos.w, scene.lightParams.z > 0.0);
+  out.viewZ    = select(length(toCam), out.pos.w, scene.lightParams.z > 0.0 && scene.lightParams.w <= 0.0);
   out.uv       = uv;
   out.pickId   = pickData.x;
+  out.instanceColor = unpackInstanceColor(pickData.yz);
   out.orientation = affine.orientation;
   return out;
 }
@@ -413,8 +424,9 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
   let useVertex = step(0.5, material.pbrParams.w);
   let solid = mix(material.baseColor.rgb, in.color, useVertex);
   let sampled = textureSample(baseColorTexture, baseColorSampler, in.uv);
-  if (sampled.a * material.baseColor.a < material.textureParams2.y) { discard; }
-  let baseColor = solid * sampled.rgb;
+  let instanceAlpha = clamp(in.instanceColor.a, 0.0, 1.0);
+  if (sampled.a * material.baseColor.a * instanceAlpha < material.textureParams2.y) { discard; }
+  let baseColor = solid * sampled.rgb * in.instanceColor.rgb;
 
   // Per-texel material inputs. glTF 2.0 packs roughness in green and metalness
   // in blue, and leaves red for the occlusion map that shares the texture. Read
@@ -634,8 +646,18 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
   color = mix(color, color * (vec3<f32>(0.65) + iri * 0.7), iridescence * pow(1.0 - NdotV, 2.0));
   let transmission = clamp(material.physicalParams.z, 0.0, 1.0) * (1.0 - metalness);
   color = mix(color, ambient + baseColor * 0.1, transmission * 0.55);
+  // Fog: fade the finished color toward the fog color with the square of the
+  // distance, as both browser renderers do.
+  if (scene.fogParams.w > 0.0) {
+    let fogDist = length(in.worldPos - scene.cameraPos.xyz);
+    let fogFactor = exp(-scene.fogParams.w * scene.fogParams.w * fogDist * fogDist);
+    color = mix(scene.fogParams.rgb, color, clamp(fogFactor, 0.0, 1.0));
+  }
   var out : FSOut;
-  out.color  = vec4<f32>(color, clamp(material.baseColor.a, 0.0, 1.0));
+  // Only a blended material shows the instance alpha. The browser draws every
+  // other material in its opaque pass, where alpha has no effect.
+  let opacity = material.baseColor.a * select(1.0, instanceAlpha, material.physicalParams2.w > 0.5);
+  out.color  = vec4<f32>(color, clamp(opacity, 0.0, 1.0));
   out.pickId = in.pickId;
   return out;
 }
