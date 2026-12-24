@@ -1154,16 +1154,15 @@
   // all of them. See 26k-feature-scene3d-compute-prefix.js.
 
   function ensureComputeFeatureLoaded() {
-    if (window.__gosx_scene3d_compute_api) {
-      return Promise.resolve(window.__gosx_scene3d_compute_api);
-    }
-    // bootstrap.js keeps 16b-scene-compute.js inline, so the API object
-    // already carries the factory and no fetch is needed.
-    if (window.__gosx_scene3d_api
-      && typeof window.__gosx_scene3d_api.createSceneParticleSystem === "function") {
-      return Promise.resolve(window.__gosx_scene3d_api);
-    }
-    return ensureSceneGatedFeatureLoaded("compute", "gosxScene3dComputeUrl", "");
+    const api = sceneComputeAPI();
+    return api ? Promise.resolve(api) : ensureSceneGatedFeatureLoaded("compute", "gosxScene3dComputeUrl", "");
+  }
+
+  // bootstrap.js keeps 16b-scene-compute.js inline, so there the API object
+  // already carries the factory and no fetch is needed.
+  function sceneComputeAPI(): any {
+    const inline = window.__gosx_scene3d_api;
+    return window.__gosx_scene3d_compute_api || (typeof inline?.createSceneParticleSystem === "function" ? inline : null);
   }
 
   // Expose the compute lazy-loader so a runtime program that adds particles
@@ -1191,7 +1190,7 @@
 
   // A scene command can add a wave spectrum after mount. Ask for the FFT chunk once; until it lands the renderer keeps
   // drawing Gerstner waves, and a failed fetch is not retried on every schedule.
-  var sceneOceanFFTRequested = false, sceneTerrainLoad: any = null; function sceneTerrainFeature(state: any) { /* terrain, wind and scatter bands (terrain.ts); one load per page, so a failed fetch is reported once and not retried on every schedule */ return (state?.environment?.terrain || state?.environment?.wind || ["instancedMeshes", "points", "computeParticles", "labels", "sprites", "html", "lights"].some((field: any): any => Array.from<any>(state?.[field]?.values?.() || []).some((record: any): any => record?.lodGroup))) && !window.__gosx_scene3d_terrain_api ? (sceneTerrainLoad = sceneTerrainLoad || ensureSceneGatedFeatureLoaded("terrain", "gosxScene3dTerrainUrl", "", true).catch((): any => null)) : null; }
+  var sceneOceanFFTLoad: any = null, sceneTerrainLoad: any = null; function sceneTerrainFeature(state: any) { /* terrain, wind and scatter bands (terrain.ts); one load per page, so a failed fetch is reported once and not retried on every schedule */ return (state?.environment?.terrain || state?.environment?.wind || ["instancedMeshes", "points", "computeParticles", "labels", "sprites", "html", "lights"].some((field: any): any => Array.from<any>(state?.[field]?.values?.() || []).some((record: any): any => record?.lodGroup))) && !window.__gosx_scene3d_terrain_api ? (sceneTerrainLoad = sceneTerrainLoad || ensureSceneGatedFeatureLoaded("terrain", "gosxScene3dTerrainUrl", "", true).catch((): any => null)) : null; }
   // Shadows beyond the renderers' own maps, and fog shafts. A sun or a spot over
   // plain meshes needs none of it; a point light, a shadow atlas, terrain and
   // materials that move their vertices do. One load per page, as for terrain.
@@ -1213,9 +1212,8 @@
   }
 
   function requestSceneOceanFFTIfNeeded(state: any) {
-    sceneTerrainFeature(state); if (sceneOceanFFTRequested || window.__gosx_scene3d_ocean_fft_api || (!state?.environment?.ocean?.spectrum && !state?.computeGraphs?.length)) return;
-    sceneOceanFFTRequested = true;
-    ensureSceneGatedFeatureLoaded("ocean-fft", "gosxScene3dOceanFftUrl", "").catch(function() {});
+    if (window.__gosx_scene3d_ocean_fft_api || (!state?.environment?.ocean?.spectrum && !state?.computeGraphs?.length)) return null;
+    return sceneOceanFFTLoad = sceneOceanFFTLoad || ensureSceneGatedFeatureLoaded("ocean-fft", "gosxScene3dOceanFftUrl", "").catch((): any => null);
   }
 
   // The GPU-driven host draws for both settings. One load per page: a failure is
@@ -1230,25 +1228,22 @@
   // A runtime program or a scene command can add a particle system after the
   // mount settled, and the renderer bridges return null until the chunk lands.
   // The scene then draws its particles one or two frames later instead of
-  // throwing.
-  function requestSceneComputeFeatureIfNeeded(state: any, redraw?: (reason: string) => void, materials?: any[]) {
-    requestSceneOceanFFTIfNeeded(state);
-    // A command can give a light a shadow after mount.
-    const atlas = sceneShadowsFeature(state, materials);
-    if (atlas && redraw && !state._gosxShadowsWait) {
-      state._gosxShadowsWait = true;
-      atlas.then(() => redraw("shadows-ready"));
-    }
-    // A still scene has to be asked for a frame once the host lands.
-    const host = sceneGPUDrivenHostFeature(state);
-    if (host && redraw && !state._gosxGPUDrivenHostWait) {
-      state._gosxGPUDrivenHostWait = true;
-      host.then(() => redraw("resource-ready"));
-    }
-    if (!sceneNeedsComputeFeature(state)) return;
-    try {
-      ensureComputeFeatureLoaded().catch(function() {});
-    } catch (_error) {}
+  // throwing. The same goes for terrain, a wave spectrum, a light's shadow and
+  // GPU-driven batches. A still scene draws no such later frame by itself, so
+  // it is asked for one when a file lands; asked remembers which were.
+  function requestSceneComputeFeatureIfNeeded(state: any, redraw?: (reason: string) => void, materials?: any[], asked: any = state) {
+    const redrawAfter = (load: any, reason: string) => {
+      const waits = load && redraw && (asked._gosxFileWaits ||= {});
+      if (!waits || waits[reason]) return;
+      waits[reason] = true;
+      load.then(() => redraw!(reason));
+    };
+    redrawAfter(sceneTerrainFeature(state), "terrain-ready");
+    redrawAfter(requestSceneOceanFFTIfNeeded(state), "ocean-fft-ready");
+    redrawAfter(sceneShadowsFeature(state, materials), "shadows-ready");
+    redrawAfter(sceneGPUDrivenHostFeature(state), "gpu-driven-host-ready");
+    if (!sceneNeedsComputeFeature(state) || sceneComputeAPI()) return;
+    redrawAfter(ensureComputeFeatureLoaded().catch((): any => null), "compute-ready");
   }
 
   // Props.shaderWarmup can list a compute particle variant the live scene does not draw yet; the
