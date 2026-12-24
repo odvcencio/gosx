@@ -58,5 +58,13 @@ if grep -F 'm31labs' "$script" | grep -v -F 'gosx.m31labs.dev' >/dev/null; then
 	echo "gosx docs deploy order test: stale m31labs namespace/path surfaced in deploy script" >&2
 	exit 1
 fi
+# A deploy of a release tag stands in the tag's checkout, whose own copies of the
+# live checks may be out of date.
+for check in wait-gosx-docs-release.sh smoke-gosx-docs.sh; do
+	if ! grep -F "\"\${script_dir}/${check}\"" "$script" >/dev/null; then
+		echo "gosx docs deploy order test: ${check} must run from beside the deploy script" >&2
+		exit 1
+	fi
+done
 
 echo "gosx docs deploy order test: source and identity gates precede deploy side effects"
