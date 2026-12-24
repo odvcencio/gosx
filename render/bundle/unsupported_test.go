@@ -29,7 +29,8 @@ var unsupportedCases = map[string]struct {
 }{
 	"light-shadow": {"a", engine.RenderBundle{Lights: append(
 		slices.Repeat([]engine.RenderLight{{Kind: "point", CastShadow: true}}, 10), engine.RenderLight{ID: "a", Kind: "point", CastShadow: true})}},
-	"points":              {"a", engine.RenderBundle{Points: []engine.RenderPoints{{ID: "a"}}}},
+	"points":              {"a", engine.RenderBundle{Points: []engine.RenderPoints{{ID: "a", Count: 2, Positions: []float64{0, 0, 0}}}}},
+	"point-shader":        {"a", engine.RenderBundle{Points: []engine.RenderPoints{{ID: "a", Count: 1, Positions: []float64{0, 0, 0}, CustomFragmentWGSL: "x"}}}},
 	"geometry":            {"a", engine.RenderBundle{InstancedMeshes: []engine.RenderInstancedMesh{{ID: "a", Kind: "gltf-mesh"}}}},
 	"mesh-stream":         {"a", engine.RenderBundle{MeshObjects: []engine.RenderObject{{ID: "a", VertexCount: 3}}}},
 	"instance-attributes": {"a", engine.RenderBundle{InstancedMeshes: []engine.RenderInstancedMesh{{ID: "a", Kind: "box", Attributes: map[string][]float64{"heat": {1}}}}}},
@@ -37,7 +38,6 @@ var unsupportedCases = map[string]struct {
 		Channels: []engine.RenderAnimationChannel{{TargetID: "a", Property: "weights"}}}}}},
 	"screen-lines":         {"", engine.RenderBundle{Lines: []engine.RenderLine{{}}}},
 	"label":                {"a", engine.RenderBundle{Labels: []engine.RenderLabel{{ID: "a"}}}},
-	"sprite":               {"a", engine.RenderBundle{Sprites: []engine.RenderSprite{{ID: "a"}}}},
 	"html":                 {"a", engine.RenderBundle{HTML: []engine.RenderHTML{{ID: "a"}}}},
 	"material-kind":        {"a", engine.RenderBundle{Materials: []engine.RenderMaterial{{Key: "a", Kind: "line-dashed"}}}},
 	"unlit-tone-mapping":   {"a", engine.RenderBundle{Environment: engine.RenderEnvironment{ToneMapping: "agx"}, Materials: []engine.RenderMaterial{{Key: "a", Unlit: true}}}},
@@ -62,6 +62,8 @@ func TestUnsupportedDiagnosticsNamesEachFeature(t *testing.T) {
 		Materials:        []engine.RenderMaterial{{Kind: "standard", BlendMode: "alpha"}, {Unlit: true}, {Kind: "glow"}, {BlendMode: "additive"}},
 		InstancedMeshes:  []engine.RenderInstancedMesh{unitBox("box")},
 		ComputeParticles: []engine.RenderComputeParticles{{Emitter: engine.RenderParticleEmitter{Kind: "point"}, Forces: []engine.RenderParticleForce{{Kind: "gravity"}}}},
+		Sprites:          []engine.RenderSprite{{ID: "flag", Src: "/flag.png"}},
+		Points:           []engine.RenderPoints{{Count: 1, Positions: []float64{0, 0, 0}}},
 		Animations:       []engine.RenderAnimation{{Channels: []engine.RenderAnimationChannel{{Property: "position"}}}},
 	}
 	if notes := UnsupportedDiagnostics(plain); len(notes) != 0 {
@@ -75,10 +77,10 @@ func TestUnsupportedDiagnosticsNamesEachFeature(t *testing.T) {
 func TestEveryRenderBundleFieldIsDrawnOrReported(t *testing.T) {
 	listed := strings.Fields(
 		// Drawn, with the parts that are not drawn reported.
-		"Background Camera Lights Environment Materials Objects InstancedMeshes ComputeParticles Surfaces Passes " +
+		"Background Camera Lights Environment Materials Objects InstancedMeshes Points Sprites ComputeParticles Surfaces Passes " +
 			"WorldPositions WorldColors WorldNormals WorldUVs Animations PostEffects " +
 			// Reported when present.
-			"Points Lines Labels Sprites HTML MeshObjects " +
+			"Lines Labels HTML MeshObjects " +
 			// Vertex data of Lines, MeshObjects and Objects.
 			"Positions Colors VertexCount WorldVertexCount WorldTangents WorldMeshPositions WorldMeshNormals " +
 			"WorldMeshUVs WorldMeshColors WorldMeshVertexCount " +
@@ -104,7 +106,7 @@ func TestStatsReportUnsupportedFeaturesOfTheLastFrame(t *testing.T) {
 	b := engine.RenderBundle{
 		InstancedMeshes: []engine.RenderInstancedMesh{unitBox("box")},
 		Materials:       []engine.RenderMaterial{{Kind: "standard", Color: "#ffffff", Opacity: 1, Texture: "/missing/wood.png"}},
-		Sprites:         []engine.RenderSprite{{ID: "flag"}},
+		Labels:          []engine.RenderLabel{{ID: "flag"}},
 	}
 	frame := func(b engine.RenderBundle) []string {
 		t.Helper()
@@ -117,7 +119,7 @@ func TestStatsReportUnsupportedFeaturesOfTheLastFrame(t *testing.T) {
 		}
 		return codes
 	}
-	want := []string{"scene.native.unsupported_sprite flag", "scene.native.texture_placeholder /missing/wood.png"}
+	want := []string{"scene.native.unsupported_label flag", "scene.native.texture_placeholder /missing/wood.png"}
 	for range 2 { // The texture cache must not hide the placeholder later.
 		if got := frame(b); !slices.Equal(got, want) {
 			t.Fatalf("unsupported = %q, want %q", got, want)
@@ -130,7 +132,7 @@ func TestStatsReportUnsupportedFeaturesOfTheLastFrame(t *testing.T) {
 	if err := r.RegisterRGBATexture("/missing/wood.png", []byte{255, 0, 0, 255}, 1, 1); err != nil {
 		t.Fatal(err)
 	}
-	b.Sprites = nil
+	b.Labels = nil
 	if got := frame(b); len(got) != 0 {
 		t.Errorf("unsupported = %q after the host supplied the texture, want none", got)
 	}

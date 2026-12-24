@@ -41,6 +41,9 @@ type RenderLabel struct {
 }
 
 // RenderSprite is a projected image overlay anchored to a scene position.
+// Position, Width, Height and the offsets are pixels of the frame. A zero
+// Opacity means 1, and a zero AnchorX or AnchorY means 0.5, as in the browser
+// runtime; scene.Zero asks for 0.
 type RenderSprite struct {
 	ID        string      `json:"id,omitempty"`
 	Src       string      `json:"src,omitempty"`
@@ -225,6 +228,11 @@ type RenderPoints struct {
 	BlendMode   string    `json:"blendMode,omitempty"`
 	DepthWrite  *bool     `json:"depthWrite,omitempty"`
 	Attenuation bool      `json:"attenuation,omitempty"`
+	// Style is "square", "focus" or "glow". The pixel sizes bound the drawn
+	// size of a point; zero means no bound.
+	Style        string  `json:"style,omitempty"`
+	MinPixelSize float64 `json:"minPixelSize,omitempty"`
+	MaxPixelSize float64 `json:"maxPixelSize,omitempty"`
 	// Optional authored shader fields forwarded from the scene payload.
 	CustomVertex       string         `json:"customVertex,omitempty"`
 	CustomFragment     string         `json:"customFragment,omitempty"`

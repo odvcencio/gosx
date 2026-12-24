@@ -928,6 +928,7 @@ func TestMainPassShadersRemapClipDepthForWebGPU(t *testing.T) {
 		"surface":   surfaceWGSL,
 		"worldLine": worldLineWGSL,
 		"particles": particleRenderWGSL,
+		"points":    pointsWGSL,
 	}
 	for name, src := range shaders {
 		if !strings.Contains(src, "(out.pos.z + out.pos.w) * 0.5") {

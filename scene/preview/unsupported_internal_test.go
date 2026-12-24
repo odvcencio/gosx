@@ -2,7 +2,11 @@ package preview
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"reflect"
 	"regexp"
 	"slices"
@@ -30,6 +34,8 @@ func TestEverySceneFieldIsClassified(t *testing.T) {
 		{scene.InstancedMeshIR{}, join(instanceFields, instanceMaterialFields)},
 		{scene.ModelIR{}, modelFields},
 		{scene.MeshInstanceIR{}, modelInstanceFields},
+		{scene.PointsIR{}, pointFields},
+		{scene.SpriteIR{}, spriteFields},
 		{scene.LightIR{}, lightFields},
 		{scene.WaterSystemIR{}, waterFields},
 		{scene.Props{}, propsFields},
@@ -68,7 +74,7 @@ var waterShaderField = regexp.MustCompile(`(WGSL|WGSLRef|GLSL|GLES|Source|Source
 // general value of setProbe does not.
 var probeValues = map[string]any{
 	"EnvMap": "/env/studio.hdr", "ToneMapping": "none", "MaterialKind": "glow", "BlendMode": "additive",
-	"RenderPass": "alpha", "Kind": "box", "Segments": 5, "Roughness": 0.95, "IOR": 2.2,
+	"RenderPass": "alpha", "Kind": "box", "Src": testImageURL(4, 8), "Fit": "cover", "AnchorX": 0.1, "AnchorY": 0.9, "OffsetX": 5.0, "OffsetY": 5.0, "Segments": 5, "Style": "glow", "MinPixelSize": 14, "Roughness": 0.95, "IOR": 2.2,
 	"SpecularAA": &scene.GeometricSpecularAA{Variance: 0.5, Threshold: 0.5},
 }
 
@@ -163,6 +169,39 @@ func probeScene() scene.SceneIR {
 	}
 }
 
+// probePoints is a point in front of the meshes.
+func probePoints() scene.PointsIR {
+	return scene.PointsIR{ID: "cloud", Count: 1, Positions: []float64{-0.4, 0.2, 0.5}, Z: 1.5, Size: 9, Color: "#40c0a0"}
+}
+
+// probeSprite is a picture that is twice as wide as high, half in front of the
+// ball.
+func probeSprite() scene.SpriteIR {
+	return scene.SpriteIR{ID: "flag", Src: testImageURL(8, 4), X: -0.4, Y: 0.2, Z: 0.5, Width: 1, Height: 1, ShiftX: 0.1, DriftPhase: 0.3}
+}
+
+// testImageURL returns a picture with a different color in each quarter.
+func testImageURL(width, height int) string {
+	img := image.NewNRGBA(image.Rect(0, 0, width, height))
+	for y := range height {
+		for x := range width {
+			c := color.NRGBA{R: 220, G: 60, B: 40, A: 255}
+			if x >= width/2 {
+				c.R, c.G = 40, 200
+			}
+			if y >= height/2 {
+				c.B = 230
+			}
+			img.SetNRGBA(x, y, c)
+		}
+	}
+	var out bytes.Buffer
+	if err := png.Encode(&out, img); err != nil {
+		panic(err)
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(out.Bytes())
+}
+
 func renderProbe(t *testing.T, ir scene.SceneIR) *Result {
 	t.Helper()
 	result, err := RenderIR(ir, Options{Width: 40, Height: 30, Time: 0.5, Background: "#101010",
@@ -187,6 +226,8 @@ var probedRecords = []struct {
 	{"instance-material", "material", instanceMaterialFields, func(ir *scene.SceneIR) reflect.Value {
 		return reflect.ValueOf(&ir.InstancedMeshes[0]).Elem()
 	}},
+	{"points", "points", pointFields, func(ir *scene.SceneIR) reflect.Value { return reflect.ValueOf(&ir.Points[0]).Elem() }},
+	{"sprite", "sprite", spriteFields, func(ir *scene.SceneIR) reflect.Value { return reflect.ValueOf(&ir.Sprites[0]).Elem() }},
 	{"light", "light", lightFields, func(ir *scene.SceneIR) reflect.Value { return reflect.ValueOf(&ir.Lights[0]).Elem() }},
 	{"water", "water", waterFields, func(ir *scene.SceneIR) reflect.Value { return reflect.ValueOf(&ir.WaterSystems[0]).Elem() }},
 	{"scene", "scene", sceneFields, func(ir *scene.SceneIR) reflect.Value { return reflect.ValueOf(ir).Elem() }},
@@ -212,11 +253,23 @@ func TestIgnoredFieldsChangeNoPixelAndAreReported(t *testing.T) {
 	pool := probeScene()
 	pool.WaterSystems = []scene.WaterSystemIR{{ID: "pool"}}
 	water := renderProbe(t, pool)
+	sky := probeScene()
+	sky.Points = []scene.PointsIR{probePoints()}
+	cloud := renderProbe(t, sky)
+	page := probeScene()
+	page.Sprites = []scene.SpriteIR{probeSprite()}
+	flag := renderProbe(t, page)
 	for _, record := range probedRecords {
 		for _, name := range strings.Fields(record.table.ignored) {
 			t.Run(record.name+"/"+name, func(t *testing.T) {
 				t.Parallel()
 				ir, base := probeScene(), base
+				if record.name == "points" {
+					ir.Points, base = []scene.PointsIR{probePoints()}, cloud
+				}
+				if record.name == "sprite" {
+					ir.Sprites, base = []scene.SpriteIR{probeSprite()}, flag
+				}
 				if record.name == "water" {
 					ir.WaterSystems = []scene.WaterSystemIR{{ID: "pool"}}
 					base = water
@@ -246,7 +299,11 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 	paired := strings.Fields("ID ParentNode Segments RadialSegments TubularSegments Size Width Height Depth RadiusTop " +
 		"RadiusBottom Tube StaticShadow RenderPass Count CompressedTransforms TransformStride ParentMatrix " +
 		"GroundColor Angle Penumbra Range Decay X Y Z OcclusionStrength MetalnessMap HeightMap ParallaxScale AlphaCutoff " +
-		"SpecularIntensityMap FogColor NormalScale DoubleSided Coefficients")
+		"SpecularIntensityMap FogColor NormalScale DoubleSided Coefficients " +
+		// TestPointCloudsFollowTheirRecord covers these fields of a point cloud.
+		"Positions Sizes CompressedPositions CompressedSizes PositionStride Generator DepthWrite SpinX SpinY SpinZ " +
+		// TestSpritesFollowTheirRecord covers these fields of a sprite.
+		"Priority Occlude")
 	for _, record := range probedRecords {
 		if record.name == "scene" || record.name == "water" {
 			continue
@@ -257,7 +314,15 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 			}
 			t.Run(record.name+"/"+name, func(t *testing.T) {
 				t.Parallel()
-				ir := probeScene()
+				ir, base := probeScene(), base
+				if record.name == "points" {
+					ir.Points = []scene.PointsIR{probePoints()}
+					base = renderProbe(t, ir)
+				}
+				if record.name == "sprite" {
+					ir.Sprites = []scene.SpriteIR{probeSprite()}
+					base = renderProbe(t, ir)
+				}
 				value := record.at(&ir)
 				if strings.HasPrefix(name, "EnvIntensity") || name == "EnvRotation" {
 					ir.Environment.EnvMap = "/env/studio.hdr"

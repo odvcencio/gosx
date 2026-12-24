@@ -107,11 +107,6 @@ func geometryDiagnostic(kind, id string) (engine.RenderDiagnostic, bool) {
 // for the backend or to change the scene.
 func unsupportedRecordDiagnostics(ir scene.SceneIR) []engine.RenderDiagnostic {
 	var out []engine.RenderDiagnostic
-	for _, points := range ir.Points {
-		out = append(out, unsupported("points", points.ID,
-			"render/bundle reads no RenderBundle.Points field, so this point cloud reaches no pipeline and draws nothing; "+
-				"closing this needs a point or billboard pipeline in render/bundle"))
-	}
 	for _, particles := range ir.ComputeParticles {
 		out = append(out, unsupported("compute-particles", particles.ID,
 			"a preview renders one frame on a fresh renderer, and a particle spawns with age zero and fades in over the first "+

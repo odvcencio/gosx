@@ -560,6 +560,7 @@ func (r *Renderer) recordParticleUpdates(enc gpu.CommandEncoder, b engine.Render
 		return nil
 	}
 
+	display := r.displayParams(b)
 	for _, cp := range b.ComputeParticles {
 		if cp.Count <= 0 {
 			continue
@@ -597,6 +598,10 @@ func (r *Renderer) recordParticleUpdates(enc gpu.CommandEncoder, b engine.Render
 		// warm-orange default so unset emitters still read visually.
 		colorStart := parseCSSColor(cp.Material.Color, [3]float32{1.0, 0.5, 0.15})
 		colorEnd := parseCSSColor(cp.Material.ColorEnd, [3]float32{0.9, 0.1, 0.02})
+		for i := range 3 {
+			colorStart[i] = float32(r.authoredColor(float64(colorStart[i]), display))
+			colorEnd[i] = float32(r.authoredColor(float64(colorEnd[i]), display))
+		}
 		intensityStart := float32(cp.Material.Opacity)
 		if intensityStart <= 0 {
 			intensityStart = 1.0

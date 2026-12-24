@@ -431,12 +431,18 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 	for _, points := range ir.Points {
 		points.Positions = decodedFloats(points.Positions, points.CompressedPositions, points.PositionStride)
 		points.Sizes = decodedFloats(points.Sizes, points.CompressedSizes, 0)
+		expandPoints(&points)
+		if points.Count > 0 && len(points.Positions)/3 < points.Count {
+			frame.Diagnostics = append(frame.Diagnostics, unsupported("points", points.ID,
+				"this point cloud has fewer positions than its count, so it draws nothing"))
+		}
 		points.ParentMatrix = parentMatrix(points.ParentNode, points.ParentMatrix)
 		frame.Points = append(frame.Points, engine.RenderPoints{
-			ID: points.ID, Count: points.Count, Positions: transformPointPositions(points),
+			ID: points.ID, Count: points.Count, Positions: transformPointPositions(points, opts.Time),
 			Sizes: append([]float64(nil), points.Sizes...), Colors: colorsToFloats(points.Colors),
 			Color: points.Color, Size: points.Size, Opacity: defaultOpacity(points.Opacity),
 			BlendMode: points.BlendMode, DepthWrite: points.DepthWrite, Attenuation: points.Attenuation,
+			Style: points.Style, MinPixelSize: points.MinPixelSize, MaxPixelSize: points.MaxPixelSize,
 			CustomVertex: points.CustomVertex, CustomFragment: points.CustomFragment,
 			CustomVertexWGSL:   resolveShader(points.CustomVertexWGSL, points.CustomVertexWGSLRef, ir.ShaderLib),
 			CustomFragmentWGSL: resolveShader(points.CustomFragmentWGSL, points.CustomFragmentWGSLRef, ir.ShaderLib),
@@ -508,7 +514,18 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 		frame.Diagnostics = append(frame.Diagnostics, unsupported("label", label.ID, "native PNG previews do not rasterize text overlays yet"))
 	}
 	for _, sprite := range ir.Sprites {
-		frame.Diagnostics = append(frame.Diagnostics, unsupported("sprite", sprite.ID, "native PNG previews do not load sprite assets yet"))
+		if strings.TrimSpace(sprite.Src) == "" {
+			frame.Diagnostics = append(frame.Diagnostics, unsupported("sprite", sprite.ID, "this sprite names no image, so it draws nothing"))
+			continue
+		}
+		var matrix *[16]float64
+		if m, ok := groupMatrices[sprite.ParentNode]; ok {
+			matrix = &m
+		}
+		if converted, ok := renderSprite(sprite, matrix, frame.Camera, opts); ok {
+			converted.Src = textures.resolve(sprite.Src)
+			frame.Sprites = append(frame.Sprites, converted)
+		}
 	}
 	for _, html := range ir.HTML {
 		frame.Diagnostics = append(frame.Diagnostics, unsupported("html", html.ID, "native PNG previews do not rasterize HTML surfaces yet"))
@@ -905,11 +922,42 @@ func trsMatrix(x, y, z, rx, ry, rz, sx, sy, sz float64) []float64 {
 	}
 }
 
-func transformPointPositions(points scene.PointsIR) []float64 {
+// maxGeneratedPoints is the budget of the browser runtime for a procedural cloud.
+const maxGeneratedPoints = 1000000
+
+// expandPoints fills what a record leaves out: the count, and the points of a
+// procedural cloud.
+func expandPoints(points *scene.PointsIR) {
+	if g := points.Generator; g != nil && len(points.Positions) == 0 && points.Count <= maxGeneratedPoints {
+		positions, sizes := scene.PointsGenerator{
+			Kind: g.Kind, Seed: g.Seed, Stride: g.Stride,
+			OffsetX: g.OffsetX, OffsetY: g.OffsetY, OffsetZ: g.OffsetZ, OffsetSize: g.OffsetSize,
+			Center: scene.Vec3(g.CenterX, g.CenterY, g.CenterZ), Extent: scene.Vec3(g.ExtentX, g.ExtentY, g.ExtentZ),
+			SizeMin: g.SizeMin, SizeMax: g.SizeMax, SizeExponent: g.SizeExp,
+		}.Generate(points.Count)
+		points.Positions = make([]float64, 0, len(positions)*3)
+		for _, p := range positions {
+			points.Positions = append(points.Positions, p.X, p.Y, p.Z)
+		}
+		if len(points.Sizes) == 0 {
+			points.Sizes = sizes
+		}
+	}
+	if points.Count == 0 {
+		points.Count = len(points.Positions) / 3
+	}
+}
+
+// transformPointPositions moves the points into the world. The spin turns the
+// cloud around its own axes before the other transforms.
+func transformPointPositions(points scene.PointsIR, seconds float64) []float64 {
 	if len(points.Positions) == 0 {
 		return nil
 	}
 	matrix := composeParentMatrix(points.ParentMatrix, trsMatrix(points.X, points.Y, points.Z, points.RotationX, points.RotationY, points.RotationZ, 1, 1, 1))
+	if points.SpinX != 0 || points.SpinY != 0 || points.SpinZ != 0 {
+		matrix = composeParentMatrix(matrix, trsMatrix(0, 0, 0, float64(points.SpinX*seconds), float64(points.SpinY*seconds), float64(points.SpinZ*seconds), 1, 1, 1))
+	}
 	out := make([]float64, len(points.Positions))
 	copy(out, points.Positions)
 	for index := 0; index+2 < len(out); index += 3 {

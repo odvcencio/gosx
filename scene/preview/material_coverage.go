@@ -227,7 +227,7 @@ func (r *textureResolver) diagnostics() []engine.RenderDiagnostic {
 			Code:     "scene.preview.unresolved_texture",
 			Backend:  "headless",
 			Target:   source,
-			Message: fmt.Sprintf("no asset root supplies %s, so the frame shows a placeholder checker instead of the image; roots searched: %s",
+			Message: fmt.Sprintf("no asset root supplies %s, so a surface shows a placeholder checker and a sprite draws nothing; roots searched: %s",
 				source, strings.Join(r.roots, ", ")),
 		})
 	}

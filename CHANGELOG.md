@@ -48,6 +48,12 @@
   - Native scenes and previews gave every light without an `Intensity` the strength 1, and a light without a `Color` plain white. They now take the defaults of the browser: 0.28 for an ambient light, 1.1 for a point light, 0.25 for a light probe, and the color `#f3fbff`. A `DirectionalLight` without a `Direction` shines from the side and casts its shadow. Pictures of such scenes change a little.
 - **Skies in the native renderer (`render/bundle`, `scene/preview`):**
   - `Environment.Sky` draws behind native scenes in the "gradient" and "environment" modes, with `Blur`, `Intensity` and the colors of the browser. The "physical" mode draws its daylight, sun disk, horizon tint, darkening and `Night` layer too, but not yet `Clouds` or the light of `NeuralIBL`. Before, native scenes had a background of one color. `engine.RenderEnvironment.Sky` carries it in a frame.
+- **Point clouds in the native renderer (`render/bundle`, `scene/preview`):**
+  - `Points` draws in native scenes, previews and posters: the square, focus and glow styles, sizes in pixels or by distance with `MinPixelSize` and `MaxPixelSize`, colors, blend modes, `DepthWrite`, spin, fog and procedural generators, by the formulas of the browser's WebGPU renderer. Before, a point cloud was only reported. `engine.RenderPoints` gains `Style`, `MinPixelSize` and `MaxPixelSize`. A cloud with an authored shader draws with the built-in look and is reported.
+- **Particle colors in the native renderer (`render/bundle`):**
+  - With `Config.SRGBColors` and a surface format that encodes sRGB itself, such as `bgra8unorm-srgb`, compute particles came out too bright. They now show their authored colors.
+- **Sprites in the native renderer (`render/bundle`, `scene/preview`):**
+  - `Sprite` draws in native scenes, previews and posters: PNG, JPEG and GIF images with size, scale, anchor, offset, opacity, priority, drift, `Fit` and `Occlude`, at the place and size of the browser. Before, native scenes left sprites out. An image that cannot be read draws nothing and is reported. The soft shadow that a page draws under a sprite is missing. `bundle.ProjectPoint` returns the pixel where a camera draws a position.
 - **Bright colors in CPU-rendered 3D pictures (`render/gpu/headless`):**
   - Posters, `gosx scene` and picture tests cut every color at full brightness before tone mapping, which shifted the hue of bright objects and weakened bloom. Half-float targets now keep the bright values, as a GPU does. GPU rendering is unchanged.
 - **Mirrored animated models (`client/runtime/scene3d`):**

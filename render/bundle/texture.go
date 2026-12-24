@@ -129,6 +129,7 @@ func (r *Renderer) RegisterRGBATexture(key string, rgba []byte, width, height in
 // and linear) stored under key.
 func (r *Renderer) evictTextureCacheEntries(key string) {
 	r.clearPlaceholder(key)
+	r.dropSpriteImage(key)
 	for _, k := range []string{key, materialTextureCacheKey(key, true)} {
 		if old := r.textureCache[k]; old != nil && old.tex != nil {
 			old.tex.Destroy()
@@ -213,30 +214,39 @@ func (r *Renderer) LoadImageTexture(data []byte, label string) (*textureResource
 }
 
 func (r *Renderer) loadImageTexture(data []byte, label string, format gpu.TextureFormat) (*textureResources, error) {
-	// The header comes first: a small damaged file can declare a size that no
-	// machine has the memory for.
-	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	rgba, width, height, err := decodeImageRGBA(data)
 	if err != nil {
-		return nil, fmt.Errorf("bundle.LoadImageTexture: decode: %w", err)
+		return nil, err
 	}
-	if config.Width > 0 && config.Height > hdrimage.MaxPixels/config.Width {
-		return nil, fmt.Errorf("bundle.LoadImageTexture: %w: %dx%d", hdrimage.ErrTooLarge, config.Width, config.Height)
-	}
-	img, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, fmt.Errorf("bundle.LoadImageTexture: decode: %w", err)
-	}
-	bounds := img.Bounds()
-	width, height := bounds.Dx(), bounds.Dy()
-	if width <= 0 || height <= 0 {
-		return nil, fmt.Errorf("bundle.LoadImageTexture: empty image %dx%d", width, height)
-	}
-	rgba := make([]byte, width*height*4)
-	copyDecodedImageRGBA(rgba, img, bounds)
 	if strings.TrimSpace(label) == "" {
 		label = "bundle.texture.image"
 	}
 	return r.createTextureFromRGBAFormat(rgba, width, height, label, format)
+}
+
+// decodeImageRGBA reads a PNG, JPEG or GIF file into straight-alpha RGBA8 rows.
+func decodeImageRGBA(data []byte) (rgba []byte, width, height int, err error) {
+	// The header comes first: a small damaged file can declare a size that no
+	// machine has the memory for.
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("bundle.LoadImageTexture: decode: %w", err)
+	}
+	if config.Width > 0 && config.Height > hdrimage.MaxPixels/config.Width {
+		return nil, 0, 0, fmt.Errorf("bundle.LoadImageTexture: %w: %dx%d", hdrimage.ErrTooLarge, config.Width, config.Height)
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("bundle.LoadImageTexture: decode: %w", err)
+	}
+	bounds := img.Bounds()
+	width, height = bounds.Dx(), bounds.Dy()
+	if width <= 0 || height <= 0 {
+		return nil, 0, 0, fmt.Errorf("bundle.LoadImageTexture: empty image %dx%d", width, height)
+	}
+	rgba = make([]byte, width*height*4)
+	copyDecodedImageRGBA(rgba, img, bounds)
+	return rgba, width, height, nil
 }
 
 // copyDecodedImageRGBA expands a decoded image into straight-alpha RGBA8 rows.

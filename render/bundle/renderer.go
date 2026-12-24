@@ -59,6 +59,8 @@ type Renderer struct {
 	blendedLayer
 	worldLineLayer
 	skyLayer
+	pointLayer
+	spriteLayer
 	unlitBGLayout            gpu.BindGroupLayout
 	litPipeline              gpu.RenderPipeline
 	litBGLayout              gpu.BindGroupLayout
@@ -784,6 +786,8 @@ func (r *Renderer) Destroy() {
 	r.surfaceBindGrps = nil
 	r.destroyWorldLineLayer()
 	r.destroySky()
+	r.destroyPoints()
+	r.destroySprites()
 	if r.worldLineBindGrp != nil {
 		r.worldLineBindGrp.Destroy()
 		r.worldLineBindGrp = nil
@@ -1027,6 +1031,12 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if err := r.prepareSky(b, env, display, width, height); err != nil {
 		return err
 	}
+	if err := r.preparePoints(b, viewProj, display, width, height); err != nil {
+		return err
+	}
+	if err := r.prepareSprites(b, width, height); err != nil {
+		return err
+	}
 
 	// External render-coupled compute that produces geometry/instance data
 	// (skinning, procedural meshing) consumed by the main pass.
@@ -1149,6 +1159,8 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		}
 	}
 
+	r.drawPoints(mainPass)
+
 	// Particles last in the main pass so they composite additively over the
 	// opaque lit geometry, with depth test but no depth write.
 	r.drawParticles(mainPass, b)
@@ -1191,6 +1203,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return fmt.Errorf("bundle.Frame: acquire surface view: %w", err)
 	}
 	r.recordFXAAPass(enc, surfaceView)
+	r.drawSprites(enc, surfaceView)
 
 	// Pass the command buffer through a reusable one-element array. A variadic
 	// call site would build a fresh slice, and Submit takes an interface, so

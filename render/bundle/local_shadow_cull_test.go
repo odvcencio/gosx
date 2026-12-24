@@ -95,3 +95,23 @@ func TestSceneIsMeasuredOnlyForLocalShadows(t *testing.T) {
 		}
 	}
 }
+
+// TestLocalShadowMapsKeepSkinnedCasters draws a mesh that lies out of the range
+// of the light by its own transform. Joints can carry it anywhere, so only the
+// one without a skin may be skipped.
+func TestLocalShadowMapsKeepSkinnedCasters(t *testing.T) {
+	b := engine.RenderBundle{
+		Camera:    engine.RenderCamera{Z: 5, FOV: 1, Near: 0.1, Far: 50},
+		Materials: []engine.RenderMaterial{{Color: "#ffffff"}},
+		Lights:    []engine.RenderLight{{Kind: "point", Intensity: 1, Range: 2, CastShadow: true}},
+		InstancedMeshes: []engine.RenderInstancedMesh{{ID: "dancer", Kind: "cube", Size: 0.5, InstanceCount: 1, CastShadow: true,
+			Transforms: []float64{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 9, 0, 0, 1}}},
+	}
+	if _, draws := localShadowDraws(t, b); draws != 0 {
+		t.Errorf("a mesh out of range draws %d times, want 0", draws)
+	}
+	b.InstancedMeshes[0].SkinID = "body"
+	if maps, draws := localShadowDraws(t, b); maps != 6 || draws != 6 {
+		t.Errorf("a skinned mesh draws %d times into %d maps, want 6 into 6", draws, maps)
+	}
+}
