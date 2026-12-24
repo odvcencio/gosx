@@ -2077,7 +2077,7 @@ async function visBufferReadRasterCounts(st: any): Promise<Record<string, number
   await staging.mapAsync(GPUMapMode.READ);
   const words = new Uint32Array(staging.getMappedRange());
   const counts: Record<string, number> = { hardwareTriangles: words[0]!, softwareTriangles: words[1]!, softwareMeshlets: words[2]! };
-  if (walk) Object.assign(counts, { nodesTested: words[4]!, clustersTested: words[5]!, clustersDropped: words[6]!, shadowTriangles: words[7]! });
+  if (walk) Object.assign(counts, { nodesTested: words[4]!, clustersTested: words[5]!, clustersDropped: words[6]!, shadowTriangles: words[7]! }, st.gpuScene.pageStats?.());
   staging.destroy();
   return counts;
 }
@@ -2162,7 +2162,9 @@ function visBufferControllerForOwner(ownerKey: any, device: any, opts?: VisBuffe
 
 interface VisDAGAsset {
   url: string;
+  cacheBytes: number;
   abort: AbortController;
+  redraw?: () => void;
   input?: any;
   placements?: ArrayLike<number>;
   receives?: boolean;
@@ -2204,17 +2206,24 @@ function visBufferReleaseDAG(owner?: object) {
 
 function visBufferOpenDAG(ctx: any, device: any, owner: object, url: string, api: any): VisDAGAsset {
   const previous = visDAGAssets.get(owner);
-  if (previous?.url === url) return previous;
+  const cacheBytes = ctx.options?.cacheBytes || 0;
+  if (previous?.url === url && previous.cacheBytes === cacheBytes) {
+    // Losing the device replaces the callback.
+    previous.redraw = ctx.onDAGReady;
+    return previous;
+  }
   visBufferReleaseDAG(owner);
-  const asset: VisDAGAsset = { url, abort: new AbortController() };
+  const asset: VisDAGAsset = { url, cacheBytes, abort: new AbortController(), redraw: ctx.onDAGReady };
   visDAGAssets.set(owner, asset);
   visDAGPending.add(asset);
   // A hierarchy asset is drawn from its first page on, and sharpens with each.
+  const redraw = () => { if (visDAGAssets.get(owner) === asset) asset.redraw?.(); };
   const show = (input?: any) => {
+    if (input?.hierarchy) input.hierarchy.changed = redraw;
     asset.input = input || asset.input;
-    if (visDAGAssets.get(owner) === asset) ctx.onDAGReady?.();
+    redraw();
   };
-  api.fetchDAG(url, ctx.materials || ctx.bundle?.materials, device?.limits, asset.abort.signal, show).then(
+  api.fetchDAG(url, ctx.materials || ctx.bundle?.materials, device?.limits, asset.abort.signal, show, cacheBytes).then(
     (input: any) => { if (asset.input !== input) show(input); },
     (err: any) => {
       if (asset.abort.signal.aborted) return;
@@ -2371,7 +2380,6 @@ function visBufferRenderFrame(ctx: any): Record<string, unknown> {
 
   const syncStats = ctrl.syncScene(extracted.uploadInput);
   if (syncStats?.ok === false) return visBufferFallbackResult(false, "forward-fallback", syncStats.reason || "upload-failed", extracted.fallbackDraws);
-  if (syncStats?.morePages) ctx.onDAGReady?.();
   const rendered = ctrl.render(ctx.encoder, visBufferFrameParams(ctx, ownerKey));
 
   return {

@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,7 +24,10 @@ import (
 )
 
 // rock is a closed lump with a texture seam, unlike itself from every side.
-func rock(rings int) meshlet.Mesh {
+func rock(rings int) meshlet.Mesh { return bumpyRock(rings, 0) }
+
+// bumpyRock is a rock with bumps of the given height, about 0.15 apart.
+func bumpyRock(rings int, bumps float64) meshlet.Mesh {
 	var m meshlet.Mesh
 	wide := 2*rings + 1
 	for j := 0; j <= rings; j++ {
@@ -33,7 +37,7 @@ func rock(rings int) meshlet.Mesh {
 			if j == 0 || j == rings {
 				x, y, z = 0, math.Copysign(1, y), 0
 			}
-			r := 1 + 0.25*x + 0.12*math.Sin(4*x+1)*math.Sin(5*y)*math.Cos(3*z)
+			r := 1 + 0.25*x + 0.12*math.Sin(4*x+1)*math.Sin(5*y)*math.Cos(3*z) + bumps*math.Sin(40*x)*math.Sin(40*y)*math.Sin(40*z+1)
 			m.Positions = append(m.Positions, float32(1.4*x*r), float32(y*r), float32(0.7*z*r))
 			m.UVs = append(m.UVs, float32(i)/float32(2*rings), float32(j)/float32(rings))
 			if j == rings || i == 2*rings {
@@ -80,7 +84,12 @@ func rock(rings int) meshlet.Mesh {
 
 func rockAsset(t *testing.T, rings int, write func(io.Writer, meshlet.DAGResult) error) []byte {
 	t.Helper()
-	dag, err := meshlet.BuildDAG(rock(rings), meshlet.DAGOptions{})
+	return meshAsset(t, rock(rings), write)
+}
+
+func meshAsset(t *testing.T, mesh meshlet.Mesh, write func(io.Writer, meshlet.DAGResult) error) []byte {
+	t.Helper()
+	dag, err := meshlet.BuildDAG(mesh, meshlet.DAGOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,6 +153,7 @@ func rockMeshes(rings int, placements scene.VisBufferPlacements) []scene.Node {
 
 type hierarchyCounts struct {
 	HardwareTriangles, NodesTested, ClustersTested, ClustersDropped, ShadowTriangles int
+	Pages, Resident, Slots                                                           int
 }
 
 func readHierarchyCounts(t *testing.T, browser *browserPage) hierarchyCounts {
@@ -359,6 +369,24 @@ func TestScene3DClusterHierarchyFieldShadows(t *testing.T) {
 	}
 }
 
+// openRock shows a scene whose /rock.gsd is served by asset.
+func openRock(t *testing.T, root string, props map[string]any, asset http.HandlerFunc) *browserPage {
+	t.Helper()
+	inner, err := url.Parse(renderUpgradeServerWithAssets(t, root, renderUpgradePage(t, "feature-shot", 320, 240, props), nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/", httputil.NewSingleHostReverseProxy(inner))
+	mux.HandleFunc("/rock.gsd", asset)
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	browser := renderUpgradeBrowser(t, "webgpu", 320, 240, recordWGPUErrors)
+	browser.navigate(t, server.URL+"/")
+	requirePass(t, browser, "gosx-visbuffer-deferred-pbr")
+	return browser
+}
+
 // The mesh must be whole from its first page on, and sharpen while the rest of
 // the file is on its way.
 func TestScene3DClusterHierarchySharpensAsItLoads(t *testing.T) {
@@ -370,16 +398,8 @@ func TestScene3DClusterHierarchySharpensAsItLoads(t *testing.T) {
 	want := shootWebGPUScene(t, root, "rock-load-meshes", rockScene(t, camera, nil, rockMeshes(rings, placements)...))
 
 	vis := &scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", Placements: &placements, LODErrorPixels: 0.01}
-	inner, err := url.Parse(renderUpgradeServerWithAssets(t, root, renderUpgradePage(t, "feature-shot", 320, 240, rockScene(t, camera, vis)), nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pages, rest := httputil.NewSingleHostReverseProxy(inner), make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/rock.gsd" {
-			pages.ServeHTTP(w, r)
-			return
-		}
+	rest := make(chan struct{})
+	browser := openRock(t, root, rockScene(t, camera, vis), func(w http.ResponseWriter, r *http.Request) {
 		first := firstPageEnd(asset)
 		_, _ = w.Write(asset[:first])
 		w.(http.Flusher).Flush()
@@ -388,12 +408,7 @@ func TestScene3DClusterHierarchySharpensAsItLoads(t *testing.T) {
 			_, _ = w.Write(asset[first:])
 		case <-r.Context().Done():
 		}
-	}))
-	t.Cleanup(server.Close)
-
-	browser := renderUpgradeBrowser(t, "webgpu", 320, 240, recordWGPUErrors)
-	browser.navigate(t, server.URL+"/")
-	requirePass(t, browser, "gosx-visbuffer-deferred-pbr")
+	})
 	early, coarse := shootWebGPUPage(t, browser, "rock-load-first"), readHierarchyCounts(t, browser)
 	close(rest)
 	fine := coarse
@@ -412,6 +427,119 @@ func TestScene3DClusterHierarchySharpensAsItLoads(t *testing.T) {
 	}
 	if off := differingPixels(want, late, 14); off > 150 {
 		t.Errorf("%d pixels differ from an ordinary mesh in the end", off)
+	}
+}
+
+// partServer serves an asset, or parts of it, and counts what it sends.
+type partServer struct {
+	asset       []byte
+	mu          sync.Mutex
+	parts, sent int
+	last        time.Time
+}
+
+func (p *partServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Slow enough for frames between a request and its answer.
+	time.Sleep(20 * time.Millisecond)
+	w.Header().Set("ETag", `"rock"`)
+	http.ServeContent(countWriter{w, p}, r, "rock.gsd", time.Time{}, bytes.NewReader(p.asset))
+}
+
+type countWriter struct {
+	http.ResponseWriter
+	server *partServer
+}
+
+func (w countWriter) WriteHeader(status int) {
+	w.server.mu.Lock()
+	defer w.server.mu.Unlock()
+	if status == http.StatusPartialContent {
+		w.server.parts++
+	}
+	w.server.last = time.Now()
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w countWriter) Write(b []byte) (int, error) {
+	// A connection to this machine would have the whole file on its way before
+	// the page can say that it has enough.
+	time.Sleep(time.Millisecond)
+	n, err := w.ResponseWriter.Write(b)
+	w.server.mu.Lock()
+	defer w.server.mu.Unlock()
+	w.server.sent += n
+	w.server.last = time.Now()
+	return n, err
+}
+
+// settle waits until nothing has been sent for a while.
+func (p *partServer) settle() (parts, sent int) {
+	for {
+		p.mu.Lock()
+		quiet, parts, sent := time.Since(p.last), p.parts, p.sent
+		p.mu.Unlock()
+		if quiet > 1500*time.Millisecond {
+			return parts, sent
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// A mesh that is too big for its memory must look like one that has room for
+// everything, wherever the camera goes, and load only what it shows.
+func TestScene3DClusterHierarchyStaysWithinItsMemory(t *testing.T) {
+	root := e2eRepoRoot(t)
+	asset := meshAsset(t, bumpyRock(224, 0.02), meshlet.WriteHierarchy)
+	page := func(cacheBytes int) map[string]any {
+		return rockScene(t, scene.PerspectiveCamera{Position: scene.Vector3{Z: 3.4}, FOV: 45, Near: 0.1, Far: 100},
+			&scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", CacheBytes: cacheBytes, CastShadow: true, ReceiveShadow: true},
+			scene.DirectionalLight{ID: "back", Color: "#ffffff", Intensity: 1.5, Direction: scene.Vector3{X: 0.5, Y: -0.7, Z: 1}, CastShadow: true, ShadowSize: 1024},
+			scene.Mesh{ID: "floor", Position: scene.Vector3{Y: -1.3}, ReceiveShadow: true,
+				Geometry: scene.BoxGeometry{Width: 6, Height: 0.2, Depth: 6}, Material: scene.StandardMaterial{Color: "#d8d2c4", Roughness: 0.8}})
+	}
+	whole := openRock(t, root, page(0), func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(asset) })
+	server := &partServer{asset: asset}
+	small := openRock(t, root, page(5<<20), server.ServeHTTP)
+	before, _ := server.settle()
+	for _, view := range []struct {
+		name, camera string
+		most         int // pixels that may differ
+	}{
+		{"front", `x: 0, y: 0, z: 3.4, rotationY: 0`, 30},
+		{"side", `x: 3.4, y: 0, z: 0, rotationY: Math.PI / 2`, 30},
+		{"back", `x: 0, y: 0, z: -3.4, rotationY: Math.PI`, 30},
+		// Needs more pages than there is room for.
+		{"near", `x: -0.6, y: 0.3, z: -1.5, rotationY: Math.PI`, 200},
+		{"front-again", `x: 0, y: 0, z: 3.4, rotationY: 0`, 30},
+	} {
+		move := func(browser *browserPage) {
+			var moved bool
+			browser.eval(t, `(() => { document.getElementById("feature-shot").__gosxScene3DHandle.setCamera({`+view.camera+`, fov: 45, near: 0.1, far: 100}); return true; })()`, &moved)
+		}
+		move(whole)
+		want := shootWebGPUPage(t, whole, "rock-memory-"+view.name+"-whole")
+		move(small)
+		early, err := png.Decode(bytes.NewReader(small.screenshotElement(t, "canvas")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts, sent := server.settle()
+		got := shootWebGPUPage(t, small, "rock-memory-"+view.name)
+		counts, off := readHierarchyCounts(t, small), differingPixels(want, got, 14)
+		t.Logf("%s: %d pixels differ, %d at first; %d parts loaded, %d kB of %d; %+v", view.name, off, differingPixels(want, early, 14), parts-before, sent>>10, len(asset)>>10, counts)
+		if off > view.most {
+			t.Errorf("%s: %d pixels differ from a mesh with room for everything", view.name, off)
+		}
+		if open := holes(want, early, 3); open > 0 {
+			t.Errorf("%s: %d pixels were open after the camera moved", view.name, open)
+		}
+		if counts.Resident > counts.Slots || counts.Slots*2 > counts.Pages {
+			t.Errorf("%s: %d of %d pages in %d places", view.name, counts.Resident, counts.Pages, counts.Slots)
+		}
+		if view.name == "front-again" && (parts == before || sent*4 > len(asset)*3) {
+			t.Errorf("%d parts loaded for a view that was left, %d of %d bytes in all", parts-before, sent, len(asset))
+		}
+		before = parts
 	}
 }
 

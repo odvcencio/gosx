@@ -18,6 +18,7 @@
   - `Document.DecodeCompressedViews` decompresses `EXT_meshopt_compression`, and `Document.BufferViewBytes` returns embedded images. `Parse` accepts a GLB without a binary chunk when its buffer is empty.
 - **Meshes with millions of triangles (`assetpipe/meshlet`, `scene`, `client/runtime/scene3d`):**
   - `meshlet.WriteHierarchy` writes a mesh at every level of detail with a tree over its pieces. With `VisBuffer` on WebGPU, the GPU picks the detail for each part of the mesh, skips what is off screen or hidden, and draws no more triangles than the picture needs. The mesh appears coarse and sharpens while the file loads. See `docs/scene3d-streaming.md`.
+  - Of a big file, the browser loads only the parts that the picture needs, with HTTP range requests. `VisBufferConfig.CacheBytes` limits the graphics memory for them, 256 MB by default.
   - `VisBufferConfig.Placements` draws thousands of copies of the mesh with two draw calls.
   - `VisBufferConfig.CastShadow` and `ReceiveShadow` give the mesh and its copies shadows. The GPU picks their detail for each shadow map as well.
 

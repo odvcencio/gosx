@@ -97,7 +97,7 @@ interface GPUSceneHostController {
   hizView: () => any;
   hizLevels: () => Array<{ x: number; y: number; w: number; h: number }>;
   counts: () => { instanceCount: number; meshletCount: number; materialCount: number; totalClusterDraws: number; maxDrawArgs: number; drawIndirectByteOffset: number; dispatchVec4Offset?: number; };
-  stats: () => Record<string, unknown>; walkCounters: () => any; castShadows: (encoder: any, maps: any[], rasterWGSL: () => string, lodErrorPixels?: number) => void; shadowTriangles: () => any; partitionSurvivingClusters: <T extends { screenExtentPx: number; triangleCount?: number }>(clusters: T[], thresholdPx?: number) => { hwClusters: T[]; swClusters: T[]; thresholdPx: number; swTriangleCount: number; indirectArgs: Uint32Array }; swIndirectArgsBuffer: () => any; dispatchSWRaster: (pass: any, controller: { dispatch: (pass: any, indirectBuffer?: any) => void; updateTriangleCount?: (count: number) => void }) => boolean;
+  stats: () => Record<string, unknown>; walkCounters: () => any; pageStats: () => { pages: number; resident: number; slots: number } | null; castShadows: (encoder: any, maps: any[], rasterWGSL: () => string, lodErrorPixels?: number) => void; shadowTriangles: () => any; partitionSurvivingClusters: <T extends { screenExtentPx: number; triangleCount?: number }>(clusters: T[], thresholdPx?: number) => { hwClusters: T[]; swClusters: T[]; thresholdPx: number; swTriangleCount: number; indirectArgs: Uint32Array }; swIndirectArgsBuffer: () => any; dispatchSWRaster: (pass: any, controller: { dispatch: (pass: any, indirectBuffer?: any) => void; updateTriangleCount?: (count: number) => void }) => boolean;
   dispose: () => void;
   isDisposed: () => boolean;
 }
@@ -938,7 +938,7 @@ interface GPUSceneHostController {
         swListByteOffset: (st.drawArgsU32Offset + st.maxDrawArgs * 10) * 4,
       }),
       stats: () => gpuSceneHostStats(st),
-      walkCounters: () => st.walk?.counters() ?? null,
+      walkCounters: () => st.walk?.counters() ?? null, pageStats: () => st.pages?.stats() ?? null,
       castShadows: (encoder: any, maps: any[], rasterWGSL: () => string, lodErrorPixels?: number) => gpuSceneCastShadows(st, encoder, maps, rasterWGSL, lodErrorPixels),
       shadowTriangles: () => st.shadows?.triangles() ?? null,
       dispose: () => gpuSceneDisposeHostState(st, host),
@@ -975,7 +975,7 @@ interface GPUSceneHostController {
   };
 })();
 
-interface GPUSceneHierarchyInput { tree: Uint8Array; clusters: number; nodes: number; depth: number; roomVertices: number; roomIndices: number; pages: any[] }
+interface GPUSceneHierarchyInput { tree: Uint8Array; clusters: number; nodes: number; depth: number; roomVertices: number; roomIndices: number; slots: number }
 
 interface GPUSceneSyncResult {
   ok: boolean;
@@ -983,7 +983,7 @@ interface GPUSceneSyncResult {
   geometryUploaded: boolean;
   instancesUploaded: boolean;
   materialsUploaded: boolean;
-  bytesUploaded: number; morePages?: boolean; // more of the hierarchy is ready for the next frame
+  bytesUploaded: number;
 }
 
 interface GPUSceneFallbackDraws {
@@ -1311,10 +1311,10 @@ function gpuSceneSyncGeometry(st: any, device: any, input: GPUSceneUploadInput):
     st.geometryCacheHits++;
     return { uploaded: false, bytes: 0 };
   }
-  // The pools of a hierarchy asset are filled page by page, as it loads.
+  // The pools of a hierarchy asset are filled page by page, as the picture needs them.
   const paged = input.hierarchy;
-  const vertexBytes = paged ? paged.pages.length * paged.roomVertices * 32 : vBytes.byteLength;
-  const indexBytes = paged ? paged.pages.length * paged.roomIndices * 4 : iBytes.byteLength;
+  const vertexBytes = paged ? paged.slots * paged.roomVertices * 32 : vBytes.byteLength;
+  const indexBytes = paged ? paged.slots * paged.roomIndices * 4 : iBytes.byteLength;
   st.vertexPoolBuf = gpuSceneEnsureStorageBuf(device, st.vertexPoolBuf, "gosx-gpusecene-vertex-pool", vertexBytes);
   st.indexPoolBuf = gpuSceneEnsureStorageBuf(device, st.indexPoolBuf, "gosx-gpusecene-index-pool", indexBytes, GPUBufferUsage.INDEX);
   st.meshletsBuf = gpuSceneEnsureStorageBuf(device, st.meshletsBuf, "gosx-gpusecene-meshlets", mBytes.byteLength);
@@ -1392,9 +1392,9 @@ function gpuSceneSyncBuffers(st: any, input: GPUSceneUploadInput): GPUSceneSyncR
   const empty = { ok: false, geometryUploaded: false, instancesUploaded: false, materialsUploaded: false, bytesUploaded: 0 };
   if (st.disposed || !input) return empty;
   if (input.hierarchy && input === st.walkInput && !input.force) {
-    const pages = gpuSceneSyncPages(st, input.hierarchy, false);
-    st.lastFrameUploadSkipped = !pages.bytes;
-    return { ...empty, ok: true, bytesUploaded: pages.bytes, morePages: pages.more };
+    st.lastFrameUploadSkipped = true;
+    st.pages.frame();
+    return { ...empty, ok: true };
   }
   // S3D-44: validate before resolving/preparing or allocating any GPU buffer.
   const invalidReason = gpuSceneValidateInstanceCounts(input.instances);
@@ -1425,22 +1425,30 @@ function gpuSceneSyncBuffers(st: any, input: GPUSceneUploadInput): GPUSceneSyncR
     st.lastTotalClusterDraws = st.totalClusterDraws;
   }
 
-  const pages = input.hierarchy ? gpuSceneSyncPages(st, input.hierarchy, g.uploaded) : { bytes: 0, more: false };
-  const bytesUploaded = g.bytes + im.bytes + pages.bytes;
+  gpuSceneSyncPages(st, device, input.hierarchy, g.uploaded);
+  const bytesUploaded = g.bytes + im.bytes;
   st.ssboBytesUploaded += bytesUploaded;
   st.lastFrameUploadSkipped = !g.uploaded && !im.instancesUploaded && !im.materialsUploaded;
   // Set last, so an upload that failed part way is tried again.
   st.walkInput = input.hierarchy ? input : null;
-  return { ok: true, geometryUploaded: g.uploaded, instancesUploaded: im.instancesUploaded, materialsUploaded: im.materialsUploaded, bytesUploaded, morePages: pages.more };
+  return { ok: true, geometryUploaded: g.uploaded, instancesUploaded: im.instancesUploaded, materialsUploaded: im.materialsUploaded, bytesUploaded };
 }
 
-// Sends the pages of a hierarchy asset that have arrived since the last frame.
-function gpuSceneSyncPages(st: any, hierarchy: GPUSceneHierarchyInput, restart: boolean): { bytes: number; more: boolean } {
-  // Not in one expression: tdewolff's minifier turns "new (f().C)()" into "new f().C".
-  const { ClusterPages } = gpuSceneHierarchyAPI();
-  st.pages ??= new ClusterPages();
-  return st.pages.send(gpuSceneResolveDevice(st).queue, hierarchy,
-    { vertices: st.vertexPoolBuf, indices: st.indexPoolBuf, meshlets: st.meshletsBuf, tree: st.walk.tree() }, restart);
+// The pages of a hierarchy asset start again when its clusters are uploaded.
+function gpuSceneSyncPages(st: any, device: any, hierarchy: GPUSceneHierarchyInput | undefined, uploaded: boolean): void {
+  if (!hierarchy || uploaded || st.pages?.data !== hierarchy) {
+    st.pages?.destroy();
+    st.pages = null;
+  }
+  if (!hierarchy) return;
+  if (!st.pages) {
+    const tree = st.walk.tree();
+    device.queue.writeBuffer(tree, 0, hierarchy.tree);
+    // Not in one expression: tdewolff's minifier turns "new (f().C)()" into "new f().C".
+    const { ClusterPages } = gpuSceneHierarchyAPI();
+    st.pages = new ClusterPages(device, hierarchy, { vertices: st.vertexPoolBuf, indices: st.indexPoolBuf, meshlets: st.meshletsBuf, tree });
+  }
+  st.pages.frame();
 }
 
 // A hierarchy asset lists no meshlets for each instance. The walk finds them,
@@ -1533,7 +1541,7 @@ function gpuSceneCastShadows(st: any, encoder: any, maps: any[], rasterWGSL: () 
   st.shadows ??= new (window as any).__gosx_scene3d_gpu_scene_wgpu_api.ClusterShadows(device, rasterWGSL());
   st.shadows.encode(encoder, st.walk, {
     meshlets: st.meshletsBuf, instances: st.instancesMaterialsBuf, vertices: st.vertexPoolBuf, indices: st.indexPoolBuf,
-    hiz: st.hizFullView, instanceCount: st.instanceCount, recordStart: st.drawArgsU32Offset * 4, viewBytes: st.VIEW_UNIFORM_BYTES,
+    notes: st.pages.notes, hiz: st.hizFullView, instanceCount: st.instanceCount, recordStart: st.drawArgsU32Offset * 4, viewBytes: st.VIEW_UNIFORM_BYTES,
     writeView: (map: any, eye: [number, number, number], buffer: any) => gpuSceneWriteViewUniforms(st,
       { viewProj: map.matrix, eye, viewportWidth: map.size, viewportHeight: map.size, compactRaster: true, lodErrorPixels: lodErrorPixels || 1 }, 2, buffer),
   }, maps);
@@ -1573,7 +1581,7 @@ function gpuSceneRunCullPhase(st: any, encoder: any, frame: GPUSceneCullFrameInp
   if (st.walk) {
     const pass = encoder.beginComputePass(passDesc);
     st.walk.encode(pass, { view: st.viewUniformBuf, viewLate: st.viewUniformBufLate, meshlets: st.meshletsBuf, instances: st.instancesMaterialsBuf,
-      drawArgs: st.drawArgsAndVisBuf, hiz: st.hizFullView, instanceCount: st.instanceCount }, frame.viewProj, phase);
+      drawArgs: st.drawArgsAndVisBuf, notes: st.pages.notes, hiz: st.hizFullView, instanceCount: st.instanceCount }, frame.viewProj, phase);
     pass.end();
     return true;
   }
@@ -1646,9 +1654,8 @@ function gpuSceneDisposeHostState(st: any, host: GPUSceneHostController): void {
   st.disposed = true;
   gpuSceneDestroyBuf(st.swIndirectArgsBuf);
   st.swIndirectArgsBuf = null;
-  st.walk?.destroy();
-  st.shadows?.destroy();
-  st.walk = st.shadows = st.walkInput = null;
+  for (const part of [st.walk, st.shadows, st.pages]) part?.destroy();
+  st.walk = st.shadows = st.pages = st.walkInput = null;
   for (const key of ["vertexPoolBuf", "indexPoolBuf", "meshletsBuf", "instancesMaterialsBuf", "drawArgsAndVisBuf", "viewUniformBuf", "viewUniformBufLate"]) {
     gpuSceneDestroyBuf(st[key]);
     st[key] = null;
@@ -2329,7 +2336,7 @@ function gpuSceneDAGBounds(view: DataView, start: number, count: number, indices
 function gpuSceneDecodeDAG(src: ArrayBuffer | Uint8Array, materials: GPUSceneMaterialInput[] = [{}], limits?: any): GPUSceneUploadInput {
   const bytes = src instanceof Uint8Array ? src : new Uint8Array(src);
   if (gpuSceneIsHierarchy(bytes)) {
-    const reader = gpuSceneHierarchyReader(materials, limits);
+    const reader = gpuSceneHierarchyReader(materials, { limits });
     reader.push(bytes);
     reader.end();
     return reader.input;
@@ -2374,9 +2381,9 @@ function gpuSceneIsHierarchy(bytes: Uint8Array): boolean {
   return bytes[0] === 0x47 && bytes[1] === 0x53 && bytes[2] === 0x44 && bytes[3] === 0x33;
 }
 
-function gpuSceneHierarchyReader(materials: GPUSceneMaterialInput[], limits?: any): any {
+function gpuSceneHierarchyReader(materials: GPUSceneMaterialInput[], options: any): any {
   const { HierarchyReader } = gpuSceneHierarchyAPI();
-  return new HierarchyReader(limits, (meshlets: Uint8Array, clusters: number, indices: number) =>
+  return new HierarchyReader(options, (meshlets: Uint8Array, clusters: number, indices: number) =>
     gpuSceneDAGInput(meshlets, clusters, indices, materials, true));
 }
 
@@ -2411,7 +2418,7 @@ function gpuScenePlaceInstances(input: GPUSceneUploadInput, placements?: ArrayLi
 // Allocate the exact uncompressed payload once, as soon as the header has
 // arrived. The transfer may be compressed or have no Content-Length header.
 // onPage gets a hierarchy asset each time that more of it can be drawn.
-async function gpuSceneFetchDAG(path: string, materialInputs: any[], limits: any, signal: AbortSignal, onPage?: (input: GPUSceneUploadInput) => void): Promise<GPUSceneUploadInput> {
+async function gpuSceneFetchDAG(path: string, materialInputs: any[], limits: any, signal: AbortSignal, onPage?: (input: GPUSceneUploadInput) => void, cacheBytes?: number): Promise<GPUSceneUploadInput> {
   const url = new URL(path, window.location.href);
   if (url.origin !== window.location.origin || !/^https?:$/.test(url.protocol) || url.username || url.password)
     throw new Error("Meshlet assets require a same-origin HTTP URL");
@@ -2432,7 +2439,7 @@ async function gpuSceneFetchDAG(path: string, materialInputs: any[], limits: any
         pos += at;
         if (pos < 48) continue;
         if (gpuSceneIsHierarchy(bytes)) {
-          paged = gpuSceneHierarchyReader(materials, limits);
+          paged = gpuSceneHierarchyReader(materials, { limits, cacheBytes, ranges: gpuSceneHierarchyAPI().rangeReader(url, response) });
           paged.push(bytes);
         } else {
           const payload = new Uint8Array(gpuSceneDAGLayout(bytes, limits).size);
@@ -2442,6 +2449,8 @@ async function gpuSceneFetchDAG(path: string, materialInputs: any[], limits: any
       }
       if (paged) {
         if (paged.push(value.subarray(at))) onPage?.(paged.input);
+        // The rest stays on the server until the picture needs it.
+        if (paged.stopped) return paged.input;
         continue;
       }
       if (pos + value.length - at > bytes.length) throw new Error("Excess meshlet data");

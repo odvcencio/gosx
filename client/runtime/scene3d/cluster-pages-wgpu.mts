@@ -1,5 +1,4 @@
-// Reads a GSD3 asset (assetpipe/meshlet.WriteHierarchy) and moves it to the GPU
-// a page at a time, while the rest of the file is still on its way.
+// Reads a GSD3 asset (assetpipe/meshlet.WriteHierarchy) while it loads.
 //
 // The start of the file has the tree and every cluster, without triangles. The
 // geometry follows in pages, the coarsest first. A leaf of the tree is closed
@@ -7,10 +6,10 @@
 // have an error of zero, so that the walk in cluster-hierarchy-wgpu.mts draws
 // them however close they are. The page opens the leaf and gives those clusters
 // their real error. A mesh with a few pages is coarse, but has no holes.
-
-interface PageBuffer { size: number; destroy?: () => void }
-
-interface PageQueue { writeBuffer(buffer: PageBuffer, offset: number, data: Uint8Array | Uint32Array | Float32Array): void }
+//
+// A small file is read to the end. Of a big one, the reader takes the first
+// pages and leaves the others to cluster-residency-wgpu.mts, which loads what
+// the picture needs, if the server lets it read parts of the file.
 
 export interface HierarchyLimits {
   maxStorageBufferBindingSize?: number;
@@ -28,7 +27,7 @@ export interface HierarchyLayout {
   // What each page has room for on the GPU.
   roomVertices: number;
   roomIndices: number;
-  // Where each block starts after the header, and where the pages do.
+  // Where each block starts after the header, and the list of pages.
   treeStart: number;
   nodeStart: number;
   sourceStart: number;
@@ -37,13 +36,21 @@ export interface HierarchyLayout {
 }
 
 export interface HierarchyPage {
+  // Its clusters.
+  first: number;
+  count: number;
   vertices: number;
   indices: number;
+  // Where its geometry starts in the file.
+  at: number;
   // The leaves that this page opens.
   leaves: number[];
   // The clusters that it gives their error back, and that error.
   raised: number[];
   errors: number[];
+  // The other pages that those clusters are in, and the pages that need this one.
+  needs: number[];
+  usedBy: number[];
 }
 
 export interface HierarchyData {
@@ -55,21 +62,43 @@ export interface HierarchyData {
   roomVertices: number;
   roomIndices: number;
   pages: HierarchyPage[];
-  // The geometry that has arrived, in page order.
+  // The clusters as the file has them, with indices counted from their page's first.
+  meshlets: Uint8Array;
+  // The pages that fit on the GPU at once.
+  slots: number;
+  // Whether the GPU has to say which pages it needs.
+  feedback: boolean;
+  // Whether most pages stay on the server until they are needed.
+  ranged: boolean;
+  // The geometry that came with the start of the file, in page order.
   loaded: Uint8Array[];
+  fetchPage: ((page: number, signal: AbortSignal) => Promise<Uint8Array>) | null;
+  // Called when a new frame would look different.
+  changed?: () => void;
 }
 
-export interface PageBuffers { vertices: PageBuffer; indices: PageBuffer; meshlets: PageBuffer; tree: PageBuffer }
+// Reads a part of the asset's file.
+export type RangeReader = (start: number, length: number, signal: AbortSignal) => Promise<Uint8Array>;
+
+export interface ReaderOptions {
+  limits?: HierarchyLimits;
+  ranges?: RangeReader | null;
+  // Graphics memory for geometry.
+  cacheBytes?: number;
+}
 
 export const HIERARCHY_MAGIC = 0x33445347; // "GSD3"
 export const HIERARCHY_HEADER_BYTES = 48;
 const PAGED_MAX_BYTES = 256 * 1024 * 1024;
 const PAGED_MAX_DEPTH = 24;
 const PAGED_LEAF = 0x80000000, PAGED_CLOSED = 0x80000000;
-const PAGED_VERTEX_BYTES = 32;
-// Geometry sent to the GPU in one frame, so that a fast connection does not
-// make the picture stutter.
-const PAGED_FRAME_BYTES = 8 * 1024 * 1024;
+export const PAGED_VERTEX_BYTES = 32;
+const PAGED_CACHE_BYTES = 256 * 1024 * 1024;
+// The pages that the GPU has room for at the least.
+const PAGED_MIN_SLOTS = 8;
+// The geometry that is read along with the start of a big file, and how much
+// more there must be to leave it on the server.
+const PAGED_START_BYTES = 1024 * 1024, PAGED_REST_BYTES = 4 * 1024 * 1024;
 
 export function largestBinding(limits?: HierarchyLimits): number {
   return Math.min(limits?.maxStorageBufferBindingSize || 134217728, limits?.maxBufferSize || 268435456);
@@ -83,7 +112,8 @@ export function hierarchyLayout(header: Uint8Array, limits?: HierarchyLimits): H
   const clusters = word(2), indices = word(3), nodes = word(4), depth = word(5), pages = word(6), roomVertices = word(7), roomIndices = word(8);
   const treeStart = clusters * 48, nodeStart = treeStart + clusters * 16;
   const sourceStart = nodeStart + nodes * 32, pageStart = sourceStart + clusters * 4, size = pageStart + pages * 16;
-  const largest = Math.max(treeStart, sourceStart - treeStart, pages * roomVertices * PAGED_VERTEX_BYTES, pages * roomIndices * 4);
+  const slots = Math.min(pages, PAGED_MIN_SLOTS);
+  const largest = Math.max(treeStart, sourceStart - treeStart, slots * roomVertices * PAGED_VERTEX_BYTES, slots * roomIndices * 4);
   const empty = !clusters || !indices || !nodes || !pages || !roomVertices || !roomIndices;
   if (empty || indices % 3 || depth < 2 || depth > PAGED_MAX_DEPTH || pages > clusters || roomVertices > 65536 ||
       size > PAGED_MAX_BYTES || largest > largestBinding(limits)) {
@@ -114,24 +144,25 @@ export function checkHierarchyTree(d: DataView, layout: HierarchyLayout): void {
   if (next !== layout.nodes || clusters !== layout.clusters || depth !== layout.depth) throw new Error("Cluster hierarchy tree mismatch");
 }
 
-// readPages reads the list of pages and gives every cluster its place on the GPU,
-// where each page has the same room.
+// readPages reads the list of pages. It makes each cluster count its indices from
+// the start of its page.
 function readPages(d: DataView, layout: HierarchyLayout): { pages: HierarchyPage[]; pageOf: Uint32Array } {
   const pages: HierarchyPage[] = [], pageOf = new Uint32Array(layout.clusters);
-  let cluster = 0, index = 0;
+  let cluster = 0, index = 0, start = HIERARCHY_HEADER_BYTES + layout.size;
   for (let i = 0; i < layout.pages; i++) {
     const [first, count, vertices, indices] = [0, 4, 8, 12].map((k) => d.getUint32(layout.pageStart + i * 16 + k, true)) as [number, number, number, number];
     if (first !== cluster || !count || first + count > layout.clusters || !vertices || vertices > layout.roomVertices || indices > layout.roomIndices) {
       throw new Error("Invalid cluster hierarchy page " + i);
     }
-    const start = index;
+    const before = index;
     for (; cluster < first + count; cluster++) {
-      d.setUint32(cluster * 48 + 24, i * layout.roomIndices + index - start, true);
+      d.setUint32(cluster * 48 + 24, index - before, true);
       index += 3 * d.getUint16(cluster * 48 + 28, true);
       pageOf[cluster] = i;
     }
-    if (index - start !== indices) throw new Error("Cluster hierarchy page " + i + " index range mismatch");
-    pages.push({ vertices, indices, leaves: [], raised: [], errors: [] });
+    if (index - before !== indices) throw new Error("Cluster hierarchy page " + i + " index range mismatch");
+    pages.push({ first, count, vertices, indices, at: start, leaves: [], raised: [], errors: [], needs: [], usedBy: [] });
+    start += pageBytes(pages[i]!);
   }
   if (cluster !== layout.clusters) throw new Error("Cluster hierarchy pages miss clusters");
   return { pages, pageOf };
@@ -159,6 +190,11 @@ function linkPages(d: DataView, layout: HierarchyLayout): HierarchyPage[] {
     if (page < pageOf[cluster]!) throw new Error("Cluster " + cluster + " comes after its finer version");
     pages[page]!.raised.push(cluster);
     pages[page]!.errors.push(d.getFloat32(layout.nodeStart + source * 32 + 16, true));
+    const coarser = pageOf[cluster]!;
+    if (coarser !== page && !pages[page]!.needs.includes(coarser)) {
+      pages[page]!.needs.push(coarser);
+      pages[coarser]!.usedBy.push(page);
+    }
   }
   return pages;
 }
@@ -173,7 +209,7 @@ function checkPage(bytes: Uint8Array, page: HierarchyPage): void {
   }
 }
 
-function pageIndices(bytes: Uint8Array, page: HierarchyPage): Uint16Array {
+export function pageIndices(bytes: Uint8Array, page: HierarchyPage): Uint16Array {
   return new Uint16Array(bytes.buffer, bytes.byteOffset + page.vertices * PAGED_VERTEX_BYTES, page.indices);
 }
 
@@ -185,7 +221,9 @@ function pageBytes(page: HierarchyPage): number {
 // returned for the clusters, from the moment that the first page is there.
 export class HierarchyReader<Input extends object> {
   input: (Input & { hierarchy: HierarchyData }) | null = null;
-  #limits: HierarchyLimits | undefined;
+  // Whether the rest of the file stays on the server.
+  stopped = false;
+  #options: ReaderOptions;
   #make: (meshlets: Uint8Array, clusters: number, indices: number) => Input;
   #layout: HierarchyLayout | null = null;
   #opened: (Input & { hierarchy: HierarchyData }) | null = null;
@@ -194,15 +232,15 @@ export class HierarchyReader<Input extends object> {
   #part: Uint8Array | null = new Uint8Array(HIERARCHY_HEADER_BYTES);
   #filled = 0;
 
-  constructor(limits: HierarchyLimits | undefined, make: (meshlets: Uint8Array, clusters: number, indices: number) => Input) {
-    this.#limits = limits;
+  constructor(options: ReaderOptions, make: (meshlets: Uint8Array, clusters: number, indices: number) => Input) {
+    this.#options = options;
     this.#make = make;
   }
 
   // push returns whether a page is complete.
   push(bytes: Uint8Array): boolean {
     let arrived = false;
-    for (let at = 0; at < bytes.length;) {
+    for (let at = 0; at < bytes.length && !this.stopped;) {
       if (!this.#part) throw new Error("Excess meshlet data");
       const taken = bytes.subarray(at, at + this.#part.length - this.#filled);
       this.#part.set(taken, this.#filled);
@@ -220,20 +258,29 @@ export class HierarchyReader<Input extends object> {
   #next(part: Uint8Array): boolean {
     this.#filled = 0;
     if (!this.#layout) {
-      this.#layout = hierarchyLayout(part, this.#limits);
+      this.#layout = hierarchyLayout(part, this.#options.limits);
       this.#part = new Uint8Array(this.#layout.size);
       return false;
     }
     const first = !this.#opened;
     this.#opened ??= this.#open(part, this.#layout);
-    const { pages, loaded } = this.#opened.hierarchy;
+    const data = this.#opened.hierarchy, { pages, loaded } = data;
     if (!first) {
       checkPage(part, pages[loaded.length]!);
       loaded.push(part);
       this.input = this.#opened;
     }
     const next = pages[loaded.length];
-    this.#part = next ? new Uint8Array(pageBytes(next)) : null;
+    this.stopped = data.ranged && next !== undefined && loaded.length > 0 && next.at - pages[0]!.at >= PAGED_START_BYTES;
+    this.#part = next && !this.stopped ? new Uint8Array(pageBytes(next)) : null;
+    if (this.stopped) {
+      const { ranges } = this.#options;
+      data.fetchPage = async (i, signal) => {
+        const bytes = await ranges!(pages[i]!.at, pageBytes(pages[i]!), signal);
+        checkPage(bytes, pages[i]!);
+        return bytes;
+      };
+    }
     return !first;
   }
 
@@ -243,40 +290,34 @@ export class HierarchyReader<Input extends object> {
     const meshlets = part.subarray(0, layout.treeStart);
     const input = this.#make(meshlets, layout.clusters, layout.indices);
     const pages = linkPages(d, layout);
-    if (pages.reduce((sum, page) => sum + pageBytes(page), layout.size) > PAGED_MAX_BYTES) throw new Error("Unsupported cluster hierarchy dimensions");
-    const { clusters, nodes, depth, roomVertices, roomIndices } = layout;
-    return { ...input, hierarchy: { tree: part.subarray(layout.treeStart, layout.sourceStart), clusters, nodes, depth, roomVertices, roomIndices, pages, loaded: [] } };
+    const last = pages[pages.length - 1]!, rest = last.at + pageBytes(last) - pages[0]!.at - PAGED_START_BYTES;
+    const ranged = Boolean(this.#options.ranges) && rest > PAGED_REST_BYTES;
+    if (!ranged && last.at + pageBytes(last) > PAGED_MAX_BYTES) throw new Error("A cluster hierarchy this big needs a server that answers range requests");
+    const { clusters, nodes, depth, roomVertices, roomIndices } = layout, largest = largestBinding(this.#options.limits);
+    const fits = Math.min(largest / (roomVertices * PAGED_VERTEX_BYTES), largest / (roomIndices * 4),
+      (this.#options.cacheBytes || PAGED_CACHE_BYTES) / (roomVertices * PAGED_VERTEX_BYTES + roomIndices * 4));
+    const slots = Math.min(pages.length, Math.max(PAGED_MIN_SLOTS, Math.floor(fits)));
+    return { ...input, hierarchy: { tree: part.subarray(layout.treeStart, layout.sourceStart), clusters, nodes, depth, roomVertices, roomIndices,
+      pages, meshlets, slots, ranged, feedback: ranged || slots < pages.length, loaded: [], fetchPage: null } };
   }
 }
 
-// ClusterPages remembers which pages one GPU scene has.
-export class ClusterPages {
-  #data: HierarchyData | null = null;
-  #sent = 0;
-
-  // send moves pages that have arrived to the GPU. restart says that the
-  // scene's clusters were just uploaded as the file has them. It returns the
-  // bytes sent and whether there is more for the next frame.
-  send(queue: PageQueue, data: HierarchyData, to: PageBuffers, restart: boolean): { bytes: number; more: boolean } {
-    if (restart || data !== this.#data) {
-      this.#data = data;
-      this.#sent = 0;
-      queue.writeBuffer(to.tree, 0, data.tree);
+// rangeReader reads parts of the file that response has. It is null if the
+// server does not say that it can send parts, or sends the file compressed.
+export function rangeReader(url: URL, response: Response): RangeReader | null {
+  const { headers } = response;
+  if (headers.get("accept-ranges") !== "bytes" || headers.get("content-encoding")) return null;
+  const tag = headers.get("etag") || "", version = (tag.startsWith("W/") ? "" : tag) || headers.get("last-modified") || "";
+  return async (start, length, signal) => {
+    const range: Record<string, string> = { Range: "bytes=" + start + "-" + (start + length - 1) };
+    if (version) range["If-Range"] = version;
+    const part = await fetch(url, { signal, headers: range, mode: "same-origin", redirect: "error" });
+    if (part.status !== 206 || !(part.headers.get("content-range") || "").startsWith("bytes " + start + "-")) {
+      void part.body?.cancel();
+      throw new Error(part.status === 200 ? "The meshlet asset changed on the server" : "Meshlet page request failed " + part.status);
     }
-    let bytes = 0;
-    for (; this.#sent < data.loaded.length && bytes < PAGED_FRAME_BYTES; this.#sent++) bytes += this.#sendPage(queue, data, to, this.#sent);
-    return { bytes, more: this.#sent < data.loaded.length };
-  }
-
-  #sendPage(queue: PageQueue, data: HierarchyData, to: PageBuffers, i: number): number {
-    const page = data.pages[i]!, geometry = data.loaded[i]!, base = i * data.roomVertices;
-    const vertices = geometry.subarray(0, page.vertices * PAGED_VERTEX_BYTES);
-    const local = pageIndices(geometry, page), indices = new Uint32Array(local.length);
-    for (let k = 0; k < local.length; k++) indices[k] = base + local[k]!;
-    queue.writeBuffer(to.vertices, base * PAGED_VERTEX_BYTES, vertices);
-    queue.writeBuffer(to.indices, i * data.roomIndices * 4, indices);
-    for (const leaf of page.leaves) queue.writeBuffer(to.tree, data.clusters * 16 + leaf * 32 + 28, new Uint32Array([i]));
-    page.raised.forEach((cluster, k) => queue.writeBuffer(to.meshlets, cluster * 48 + 32, new Float32Array([page.errors[k]!])));
-    return vertices.byteLength + indices.byteLength;
-  }
+    const bytes = new Uint8Array(await part.arrayBuffer());
+    if (bytes.length !== length) throw new Error("Truncated meshlet page");
+    return bytes;
+  };
 }

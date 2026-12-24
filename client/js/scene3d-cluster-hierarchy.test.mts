@@ -5,21 +5,33 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadVisBuffer } from "./scene3d-visbuffer-harness.mts";
 
-const FILES = ["gpu-scene-wgpu.ts", "cluster-pages-wgpu.mts", "cluster-hierarchy-wgpu.mts", "cluster-shadows-wgpu.mts", "sw-raster-wgpu.mts", "visbuffer-wgpu.ts"];
+const FILES = ["residency.ts", "gpu-scene-wgpu.ts", "cluster-pages-wgpu.mts", "cluster-hierarchy-wgpu.mts", "cluster-residency-wgpu.mts", "cluster-shadows-wgpu.mts", "sw-raster-wgpu.mts", "visbuffer-wgpu.ts"];
 const LEAF = 0x80000000;
 
 const CLOSED = 0x80000000;
 
-// hierarchyAsset packs one triangle for each cluster under a root with one leaf
-// for each entry of leaves, which says how many clusters it holds. Each leaf has
-// a page of its own. The clusters of a leaf were simplified from the next leaf,
-// where the error is 1 / its number.
-function hierarchyAsset(leaves: number[]): Uint8Array {
-  const clusters = leaves.reduce((sum, n) => sum + n, 0), nodes = leaves.length + 1;
+// How many nodes each level of a tree has, down to the leaves. No node has more
+// than eight children.
+function treeLevels(leaves: number): number[] {
+  const levels = [leaves];
+  do levels.unshift(Math.ceil(levels[0]! / 8)); while (levels[0]! > 1);
+  return levels;
+}
+
+const add = (list: number[]) => list.reduce((sum, n) => sum + n, 0);
+
+// hierarchyAsset packs one triangle for each cluster in a tree with one leaf for
+// each entry of leaves, which says how many clusters it holds. Each leaf has a
+// page of its own. The clusters of a leaf were simplified from the next leaf,
+// or from the leaf that finer gives for the cluster, or none if that is 0. The
+// error is 1 / the number of the leaf.
+function hierarchyAsset(leaves: number[], { finer, vertices = 3 }: { finer?: number[]; vertices?: number } = {}): Uint8Array {
+  const levels = treeLevels(leaves.length), inner = add(levels.slice(0, -1));
+  const clusters = add(leaves), nodes = inner + leaves.length;
   const parts = layoutOf(clusters, nodes, leaves.length);
-  const geometry = (count: number) => 3 * 32 + Math.ceil(count * 3 / 2) * 4;
-  const bytes = new Uint8Array(parts.geometry + leaves.reduce((sum, n) => sum + geometry(n), 0)), d = new DataView(bytes.buffer);
-  [0x33445347, 2, clusters, clusters * 3, nodes, 2, leaves.length, 8, 3 * Math.max(...leaves)].forEach((word, i) => d.setUint32(i * 4, word, true));
+  const geometry = (count: number) => vertices * 32 + Math.ceil(count * 3 / 2) * 4;
+  const bytes = new Uint8Array(parts.geometry + add(leaves.map(geometry))), d = new DataView(bytes.buffer);
+  [0x33445347, 2, clusters, clusters * 3, nodes, levels.length, leaves.length, Math.max(8, vertices), 3 * Math.max(...leaves)].forEach((word, i) => d.setUint32(i * 4, word, true));
   const sphere = (at: number) => d.setFloat32(at + 12, 2, true);
   const node = (i: number, first: number, count: number, error: number, page: number) => {
     const at = parts.nodes + i * 32;
@@ -27,12 +39,15 @@ function hierarchyAsset(leaves: number[]): Uint8Array {
     d.setFloat32(at + 16, error, true);
     [first, count, page].forEach((word, k) => d.setUint32(at + 20 + k * 4, word >>> 0, true));
   };
-  node(0, 1, leaves.length, 3e38, 0);
+  for (let i = 0, child = 1, level = 0; level < levels.length - 1; level++) {
+    for (let left = levels[level + 1]!; left > 0; left -= 8, child += 8) node(i++, child, Math.min(8, left), 3e38, 0);
+    child = i + levels[level + 1]!;
+  }
   let first = 0, page = parts.geometry;
   leaves.forEach((count, i) => {
     const error = i ? 1 / i : 3e38;
-    node(i + 1, first, LEAF | count, error, CLOSED | i);
-    [first, count, 3, count * 3].forEach((word, k) => d.setUint32(parts.pages + i * 16 + k * 4, word, true));
+    node(inner + i, first, LEAF | count, error, CLOSED | i);
+    [first, count, vertices, count * 3].forEach((word, k) => d.setUint32(parts.pages + i * 16 + k * 4, word, true));
     for (let c = first; c < first + count; c++) {
       const at = parts.clusters + c * 48;
       sphere(at);
@@ -40,8 +55,9 @@ function hierarchyAsset(leaves: number[]): Uint8Array {
       d.setUint32(at + 28, (3 << 16) | 1, true);
       d.setFloat32(at + 36, error, true);
       sphere(parts.bounds + c * 16);
-      d.setUint32(parts.sources + c * 4, i + 1 < leaves.length ? i + 2 : 0, true);
-      [0, 1, 2].forEach((v, k) => d.setUint16(page + 96 + ((c - first) * 3 + k) * 2, v, true));
+      const next = finer ? finer[c]! : (i + 1) % leaves.length;
+      d.setUint32(parts.sources + c * 4, next && inner + next, true);
+      [0, 1, 2].forEach((v, k) => d.setUint16(page + vertices * 32 + ((c - first) * 3 + k) * 2, v, true));
     }
     d.setFloat32(page + 32, 1, true);
     d.setFloat32(page + 64 + 4, 1, true);
@@ -90,6 +106,8 @@ test("damaged hierarchies are refused", () => {
   assert.throws(word(4, 1), /version 2/);
   assert.throws(word(20, 25), /dimensions/);
   assert.throws(word(20, 3), /tree mismatch/);
+  // Each page alone would fit into a buffer, but not the two together.
+  assert.throws(word(32, 134217728 / 8 + 1), /dimensions/);
   // A node that leads back to the root would keep the GPU busy forever.
   assert.throws(damaged((d) => { d.setUint32(at.nodes + 32 + 20, 0, true); d.setUint32(at.nodes + 32 + 24, 1, true); }), /node 1/);
   assert.throws(word(at.nodes + 64 + 24, LEAF + 4), /node 2/);
@@ -113,6 +131,11 @@ test("damaged hierarchies are refused", () => {
   assert.throws(() => gpuScene.decodeDAG(long), /Excess/);
 });
 
+// Lets everything that has been started finish.
+async function rest(): Promise<void> {
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+}
+
 test("a page opens its leaves and hands its clusters' parents their error", async () => {
   const { render, context, calls } = loadVisBuffer(FILES);
   const bytes = hierarchyAsset([1, 2, 3]), at = layoutOf(6, 4, 3);
@@ -120,48 +143,55 @@ test("a page opens its leaves and hands its clusters' parents their error", asyn
   Object.assign(context, { URL, AbortController, location: { href: "https://example.test/", origin: "https://example.test" },
     fetch: async () => new Response(new ReadableStream({ start(c) { more = (value) => value ? c.enqueue(value) : c.close(); } })) });
   const owner = {};
-  let asked = 0;
-  const frame = () => {
+  let asked = 0, rendered = false;
+  // frames draws until nothing asks for a new frame, and returns what was sent.
+  const frames = async () => {
     calls.bufferWrites.length = 0;
-    const vis = render({}, { dagURL: "/rock.gsd" }, { owner, onDAGReady: () => { asked++; } });
-    const writes = calls.bufferWrites.filter((w) => /pool|meshlets|tree/.test(w.label));
-    return { rendered: vis.rendered, writes, small: writes.filter((w) => w.data.length === 4).map((w) => [w.label, w.offset]) };
+    do {
+      asked = 0;
+      rendered = render({}, { dagURL: "/rock.gsd" }, { owner, onDAGReady: () => { asked++; } }).rendered as boolean;
+      await rest();
+    } while (asked);
+    return calls.bufferWrites.filter((w) => /pool|meshlets|tree/.test(w.label)).map((w) => ({ ...w, label: w.label.replace(/^gosx-(hierarchy|gpusecene)-/, "") }));
   };
   const send = async (from: number, to: number) => {
     asked = 0;
     more(bytes.slice(from, to));
-    for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 1));
+    await rest();
     return asked;
   };
-  const error = (w: { data: Uint8Array }) => new Float32Array(w.data.buffer)[0];
-  const ends = [96 + 8, 96 + 12, 96 + 20].map((_, i, sizes) => at.geometry + sizes.slice(0, i + 1).reduce((a, b) => a + b, 0));
-  frame();
-  await new Promise((r) => setTimeout(r, 5));
+  type Sent = Awaited<ReturnType<typeof frames>>;
+  const small = (writes: Sent) => writes.filter((w) => w.data.length === 4).map((w) => [w.label, w.offset]);
+  const ends = [96 + 8, 96 + 12, 96 + 20].map((_, i, sizes) => at.geometry + add(sizes.slice(0, i + 1)));
+  await frames();
   assert.equal(await send(0, 7), 0, "a header in two pieces");
   assert.equal(await send(7, at.geometry + 50), 0);
-  assert.equal(frame().rendered, false, "nothing can be drawn before the first page");
+  await frames();
+  assert.equal(rendered, false, "nothing can be drawn before the first page");
 
   assert.equal(await send(at.geometry + 50, ends[0]!), 1);
-  const first = frame();
-  assert.equal(first.rendered, true);
-  assert.deepEqual(first.small, [["gosx-hierarchy-tree", 6 * 16 + 32 + 28]]);
-  const tree = first.writes.find((w) => w.label === "gosx-hierarchy-tree" && w.data.length > 4)!;
+  const first = await frames();
+  assert.equal(rendered, true);
+  assert.deepEqual(small(first), [["tree", 6 * 16 + 32 + 28]]);
+  const tree = first.find((w) => w.label === "tree" && w.data.length > 4)!;
   assert.equal(new DataView(tree.data.buffer).getUint32(6 * 16 + 64 + 28, true), CLOSED + 1, "the second leaf starts closed");
-  assert.ok(first.writes.indexOf(tree) < first.writes.findIndex((w) => w.data.length === 4));
-  assert.deepEqual(frame().writes, [], "a still frame sends nothing");
+  assert.ok(first.indexOf(tree) < first.findIndex((w) => w.data.length === 4));
+  assert.deepEqual(await frames(), [], "a still frame sends nothing");
 
   // Two pages in one piece, and the start of nothing more.
   assert.equal(await send(ends[0]!, ends[2]!), 1);
-  const rest = frame();
-  assert.deepEqual(rest.small, [
-    ["gosx-hierarchy-tree", 6 * 16 + 64 + 28], ["gosx-gpusecene-meshlets", 32],
-    ["gosx-hierarchy-tree", 6 * 16 + 96 + 28], ["gosx-gpusecene-meshlets", 48 + 32], ["gosx-gpusecene-meshlets", 2 * 48 + 32],
+  const later = await frames();
+  assert.deepEqual(small(later), [
+    ["tree", 6 * 16 + 64 + 28], ["meshlets", 32],
+    ["tree", 6 * 16 + 96 + 28], ["meshlets", 48 + 32], ["meshlets", 2 * 48 + 32],
   ]);
-  assert.deepEqual(rest.writes.filter((w) => w.label === "gosx-gpusecene-meshlets").map(error), [1, 0.5, 0.5]);
+  assert.deepEqual(later.filter((w) => w.label === "meshlets" && w.data.length === 4).map((w) => new Float32Array(w.data.buffer)[0]), [1, 0.5, 0.5]);
   // The third page's triangles use the third page's vertices.
-  const pools = rest.writes.filter((w) => /pool/.test(w.label));
-  assert.deepEqual(pools.map((w) => [w.label.slice(15), w.offset]), [["vertex-pool", 8 * 32], ["index-pool", 9 * 4], ["vertex-pool", 16 * 32], ["index-pool", 18 * 4]]);
+  const pools = later.filter((w) => /pool/.test(w.label));
+  assert.deepEqual(pools.map((w) => [w.label, w.offset]), [["vertex-pool", 8 * 32], ["index-pool", 9 * 4], ["vertex-pool", 16 * 32], ["index-pool", 18 * 4]]);
   assert.deepEqual(Array.from(new Uint32Array(pools[3]!.data.buffer)), [16, 17, 18, 16, 17, 18, 16, 17, 18]);
+  const third = later.find((w) => w.label === "meshlets" && w.offset === 3 * 48)!;
+  assert.deepEqual([0, 1, 2].map((c) => new DataView(third.data.buffer).getUint32(c * 48 + 24, true)), [18, 21, 24]);
 });
 
 test("a load that breaks off keeps the detail that arrived", async () => {
@@ -177,7 +207,7 @@ test("a load that breaks off keeps the detail that arrived", async () => {
   assert.equal(frame().rendered, true);
 });
 
-test("a big asset reaches the GPU over several frames", () => {
+test("a big asset reaches the GPU over several frames", async () => {
   const { gpuScene, render, calls } = loadVisBuffer(FILES);
   const input = gpuScene.decodeDAG(hierarchyAsset(Array(8).fill(1)));
   const { hierarchy } = input, pageBytes = 65536 * 32;
@@ -186,19 +216,237 @@ test("a big asset reaches the GPU over several frames", () => {
     page.vertices = 65536;
     hierarchy.loaded[i] = new Uint8Array(pageBytes + 8);
   });
-  let asked = 0, frames = 0, bytes = 0;
+  let asked = 0, bytes = 0;
+  const sizes: number[] = [];
+  hierarchy.changed = () => { asked++; };
   do {
     asked = 0;
     calls.bufferWrites.length = 0;
-    render({}, {}, { uploadInput: input, onDAGReady: () => { asked++; } });
+    render({}, {}, { uploadInput: input });
     const sent = calls.bufferWrites.filter((w) => /pool/.test(w.label)).reduce((sum, w) => sum + w.data.length, 0);
-    assert.ok(sent < 9 * 1024 * 1024, sent + " bytes in one frame");
+    if (sent) sizes.push(Math.round(sent / pageBytes));
     assert.equal(calls.draws.length, 2, "the pages that are there are drawn");
     bytes += sent;
-    frames++;
+    await rest();
   } while (asked);
-  assert.equal(frames, 2);
+  assert.deepEqual(sizes, [1, 3, 3, 1]);
   assert.equal(bytes, 8 * (pageBytes + 3 * 4));
+});
+
+// family makes a mesh whose pages are the finer versions of one or two pages
+// that come before them, and tells which.
+function family(count: number, random: () => number) {
+  const children: number[][] = Array.from({ length: count }, () => []);
+  for (let page = 1; page < count; page++) {
+    for (let i = 0; i < 1 + (page % 3 ? 0 : 1); i++) children[Math.floor(random() * page)]!.push(page);
+  }
+  const finer = children.map((c) => c.length ? c : [0]);
+  return { leaves: finer.map((c) => c.length), finer: finer.flat() };
+}
+
+function randomNumbers(seed: number): () => number {
+  return () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+}
+
+test("whatever pages come and go, what is open can be drawn without holes", async () => {
+  const random = randomNumbers(7), count = 40, { leaves, finer } = family(count, random);
+  const { gpuScene, render, calls } = loadVisBuffer(FILES);
+  const bytes = hierarchyAsset(leaves, { finer }), clusters = finer.length, inner = add(treeLevels(count).slice(0, -1));
+  const at = layoutOf(clusters, inner + count, count);
+  // Room for eight pages, which arrive in any order.
+  const uploadInput = gpuScene.decodeDAG(bytes), { hierarchy } = uploadInput, pages = hierarchy.loaded.splice(1);
+  Object.assign(hierarchy, { slots: 8, feedback: true, changed: () => { asked++; }, fetchPage: async (page: number) => {
+    flying++;
+    for (let wait = random() * 4; wait > 1; wait--) await rest();
+    flying--;
+    return pages[page - 1];
+  } });
+  const gpu: Record<string, Uint8Array> = {};
+  let asked = 0, flying = 0;
+  const frames = async () => {
+    do {
+      asked = 0;
+      assert.equal(render({}, {}, { uploadInput }).rendered, true);
+      for (const w of calls.bufferWrites) (gpu[w.label] ??= new Uint8Array(1 << 16)).set(w.data, w.offset);
+      calls.bufferWrites.length = 0;
+      check();
+      await rest();
+    } while (asked || flying);
+  };
+  const file = new DataView(bytes.buffer), view = (label: string) => new DataView(gpu[label]!.buffer);
+  const firstOf = (page: number) => file.getUint32(at.pages + page * 16, true);
+  const open = () => leaves.map((_, page) => view("gosx-hierarchy-tree").getUint32(clusters * 16 + (inner + page) * 32 + 28, true) < CLOSED);
+  const seen = new Set<string>();
+  function check() {
+    const isOpen = open(), meshlets = view("gosx-gpusecene-meshlets"), indices = view("gosx-gpusecene-index-pool"), slots = new Set<number>();
+    assert.ok(isOpen[0], "the first page is always there");
+    leaves.forEach((n, page) => {
+      for (let c = firstOf(page); c < firstOf(page) + n; c++) {
+        const child = finer[c]!;
+        // A cluster gives way only to a finer version that can be drawn.
+        const error = meshlets.getFloat32(c * 48 + 32, true);
+        if (isOpen[page]) assert.equal(error, child && isOpen[child] ? Math.fround(1 / child) : 0, "cluster " + c);
+        if (child && isOpen[child]) assert.ok(isOpen[page], `page ${child} is open without page ${page}`);
+        if (!isOpen[page]) continue;
+        const index = meshlets.getUint32(c * 48 + 24, true), slot = Math.floor(index / (3 * Math.max(...leaves)));
+        assert.equal(indices.getUint32(index * 4, true), slot * 8, "cluster " + c + " uses its own page's vertices");
+        if (c === firstOf(page)) {
+          assert.ok(!slots.has(slot), "two open pages in one place");
+          slots.add(slot);
+        }
+      }
+    });
+    assert.ok(slots.size <= 8);
+    seen.add(isOpen.map(Number).join(""));
+  }
+  await frames();
+  for (let round = 0; round < 60; round++) {
+    calls.notes = Array.from({ length: count }, () => random() < 0.15 ? 1 + Math.floor(random() * 1000) : 0);
+    await frames();
+  }
+  assert.ok(seen.size > 30, "only " + seen.size + " different states");
+
+  // Every page can be reached, also when the pages it needs arrive after it.
+  const chain = (page: number, found = new Set<number>()): Set<number> => {
+    hierarchy.pages[page].needs.forEach((i: number) => chain(i, found));
+    return found.add(page);
+  };
+  for (let i = 0; i < count; i++) {
+    const page = i * 7 % count;
+    calls.notes = Array.from({ length: count }, (_, k) => Number(k === page));
+    await frames();
+    if (chain(page).size <= 8) assert.ok(open()[page], "page " + page + " did not open");
+  }
+});
+
+test("the pages that the picture misses most are loaded, and stay while they are asked for", async () => {
+  const { render, context, calls } = loadVisBuffer(FILES);
+  // The first page has a coarse version of all the others.
+  const finer = [...Array.from({ length: 11 }, (_, i) => i + 1), ...Array(11).fill(0)];
+  const bytes = hierarchyAsset([11, ...Array(11).fill(1)], { finer });
+  serve(context, bytes);
+  const owner = {};
+  let asked = 0;
+  // Which leaves were opened and closed until nothing changed any more.
+  const look = async (notes: Record<number, number>) => {
+    calls.notes = Array.from({ length: 12 }, (_, i) => notes[i] || 0);
+    calls.bufferWrites.length = 0;
+    let rendered = false;
+    do {
+      asked = 0;
+      rendered = render({}, { dagURL: "/rock.gsd", cacheBytes: 1 }, { owner, onDAGReady: () => { asked++; } }).rendered as boolean;
+      await rest();
+    } while (asked || !rendered);
+    const words = calls.bufferWrites.filter((w) => w.label === "gosx-hierarchy-tree" && w.data.length === 4).map((w) => new Uint32Array(w.data.buffer)[0]!);
+    const sorted = (list: number[]) => list.sort((a, b) => a - b);
+    return { opened: sorted(words.filter((w) => w < CLOSED)), closed: sorted(words.filter((w) => w >= CLOSED).map((w) => w - CLOSED)) };
+  };
+  assert.deepEqual(await look({}), { opened: [0, 1, 2, 3, 4, 5, 6, 7], closed: [] }, "until something is asked for, in the order of the file");
+  assert.deepEqual(await look({ 9: 100, 8: 100 }), { opened: [8, 9], closed: [1, 2] }, "the ones that were there first go first");
+  assert.deepEqual(await look({ 9: 100, 8: 100 }), { opened: [], closed: [] });
+  // Nine pages for seven places. The two that are missed least stay away.
+  const nine = { 1: 900, 2: 800, 3: 700, 4: 600, 5: 500, 6: 400, 7: 300, 10: 3, 11: 2 };
+  assert.deepEqual(await look(nine), { opened: [1, 2], closed: [8, 9] });
+  assert.deepEqual(await look({ ...nine, 10: 310 }), { opened: [], closed: [] }, "missed about as much as page 7, which is there");
+  assert.deepEqual(await look({ ...nine, 10: 3000 }), { opened: [10], closed: [7] });
+});
+
+test("only the start of a big file is loaded, and then what the picture needs", async () => {
+  const count = 120, leaves = [count - 1, ...Array(count - 1).fill(1)];
+  const finer = [...Array.from({ length: count - 1 }, (_, i) => i + 1), ...Array(count - 1).fill(0)];
+  const bytes = hierarchyAsset(leaves, { finer, vertices: 2048 }), at = layoutOf(finer.length, add(treeLevels(count)), count);
+  // Where page i is in the file: they all have as many vertices.
+  const firstPage = 2048 * 32 + Math.ceil((count - 1) * 3 / 2) * 4, laterPage = 2048 * 32 + 8;
+  const where = (i: number) => i ? at.geometry + firstPage + (i - 1) * laterPage : at.geometry;
+  const open = (answer: (range: string, version: string | null) => Response | null, headers: Record<string, string>) => {
+    const harness = loadVisBuffer(FILES), ranges: string[] = [], warnings: string[] = [];
+    let sent = 0, cancelled = false, asked = 0;
+    const body = () => new ReadableStream({
+      pull(c) {
+        if (sent >= bytes.length) return c.close();
+        c.enqueue(bytes.slice(sent, sent += 100000));
+      },
+      cancel() { cancelled = true; },
+    }, { highWaterMark: 0 });
+    Object.assign(harness.context, { URL, AbortController, location: { href: "https://example.test/", origin: "https://example.test" },
+      setTimeout: (run: () => void) => setImmediate(run), console: { warn: (...words: unknown[]) => warnings.push(words.join(" ")) },
+      fetch: async (_: URL, options: any) => {
+        const range = options.headers?.Range;
+        if (!range) return new Response(body(), { headers });
+        ranges.push(range);
+        const [from, to] = range.slice(6).split("-").map(Number);
+        return answer(range, options.headers["If-Range"] ?? null) ||
+          new Response(bytes.slice(from, to + 1), { status: 206, headers: { "Content-Range": `bytes ${from}-${to}/${bytes.length}` } });
+      } });
+    const owner = {};
+    const look = async (notes: Record<number, number>) => {
+      harness.calls.notes = Array.from({ length: count }, (_, i) => notes[i] || 0);
+      ranges.length = 0;
+      let rendered = false;
+      do {
+        asked = 0;
+        rendered = harness.render({}, { dagURL: "/rock.gsd" }, { owner, onDAGReady: () => { asked++; } }).rendered as boolean;
+        await rest();
+      } while (asked || !rendered);
+    };
+    return { look, ranges, warnings, sent: () => sent, cancelled: () => cancelled };
+  };
+  const rangeOf = (i: number) => `bytes=${where(i)}-${where(i) + laterPage - 1}`;
+  const headers = { "Accept-Ranges": "bytes", ETag: '"v1"' };
+
+  const versions = new Set<string | null>();
+  const rock = open((_, version) => { versions.add(version); return null; }, headers);
+  await rock.look({});
+  assert.ok(rock.sent() < 1.3 * 1024 * 1024, "read " + rock.sent() + " bytes of the start");
+  assert.equal(rock.cancelled(), true);
+  assert.deepEqual(rock.ranges, []);
+  await rock.look({ 3: 50, 100: 500, 60: 900 });
+  assert.deepEqual(rock.ranges, [rangeOf(60), rangeOf(100)], "page 3 came with the start");
+  assert.deepEqual([...versions], ['"v1"']);
+  await rock.look({ 3: 50, 100: 500, 60: 900 });
+  assert.deepEqual(rock.ranges, []);
+  assert.deepEqual(rock.warnings, []);
+
+  // A weak tag is no promise that the bytes are the same.
+  const weak = open((_, version) => { versions.add(version); return null; }, { ...headers, ETag: 'W/"v1"', "Last-Modified": "Thu, 24 Dec 2026 13:00:00 GMT" });
+  await weak.look({});
+  await weak.look({ 60: 900 });
+  assert.deepEqual([...versions], ['"v1"', "Thu, 24 Dec 2026 13:00:00 GMT"]);
+
+  // A request that fails is made again.
+  let failures = 2;
+  const flaky = open(() => failures-- > 0 ? new Response(null, { status: 503 }) : null, headers);
+  await flaky.look({});
+  await flaky.look({ 60: 900 });
+  assert.deepEqual(flaky.ranges, Array(3).fill(rangeOf(60)));
+  assert.deepEqual(flaky.warnings, []);
+
+  // After six tries it is left alone, until the picture has done without it.
+  failures = 6;
+  const broken = open(() => failures-- > 0 ? new Response(null, { status: 503 }) : null, headers);
+  await broken.look({});
+  await broken.look({ 60: 900 });
+  assert.deepEqual(broken.ranges, Array(6).fill(rangeOf(60)));
+  assert.match(broken.warnings.join(), /page 60 did not load.*503/);
+  await broken.look({ 60: 900 });
+  assert.deepEqual(broken.ranges, [], "asked for all the time");
+  await broken.look({});
+  await broken.look({ 60: 900 });
+  assert.deepEqual(broken.ranges, [rangeOf(60)], "the camera turned away and back");
+
+  // A new file under the same name must not be mixed with the old one.
+  const changed = open(() => new Response(bytes.slice(0, 10)), headers);
+  await changed.look({});
+  await changed.look({ 60: 900 });
+  assert.match(changed.warnings.join(), /page 60 did not load.*changed on the server/);
+
+  // Without parts, or with a compressed file, everything is read at once.
+  for (const plain of [{}, { ...headers, "Content-Encoding": "zstd" }]) {
+    const whole = open(() => null, plain);
+    await whole.look({});
+    await whole.look({ 60: 900 });
+    assert.deepEqual([whole.sent(), whole.ranges], [Math.ceil(bytes.length / 100000) * 100000, []]);
+  }
 });
 
 test("placements turn like scene.Euler: about X, then Y, then Z", () => {
@@ -229,7 +477,7 @@ test("the walk's buffers go when the scene has no hierarchy any more", () => {
   const { gpuScene, render, calls } = loadVisBuffer(FILES);
   const walk = () => calls.buffers.filter((b) => b.label.startsWith("gosx-hierarchy-") && !b.destroyed).length;
   render({}, {}, { uploadInput: gpuScene.decodeDAG(hierarchyAsset([2])) });
-  assert.equal(walk(), 6);
+  assert.equal(walk(), 7);
   render({}, {}, { uploadInput: { ...gpuScene.decodeDAG(hierarchyAsset([2])), hierarchy: undefined, geometryHash: "flat" } });
   assert.equal(walk(), 0);
 });

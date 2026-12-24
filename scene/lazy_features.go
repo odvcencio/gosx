@@ -103,7 +103,11 @@ type VisBufferConfig struct {
 	// within each copy. For a WriteDAG asset, which has one level at a time, zero
 	// draws the finest.
 	LODErrorPixels float64 `json:"lodErrorPixels,omitempty"`
-	HybridSW       bool    `json:"hybridSW,omitempty"`
+	// CacheBytes is the most graphics memory for the geometry of a
+	// WriteHierarchy asset. An asset that needs more is drawn with the parts that
+	// the picture needs most. Zero means 256 MB.
+	CacheBytes int  `json:"cacheBytes,omitempty"`
+	HybridSW   bool `json:"hybridSW,omitempty"`
 	// TileClassify shades in screen tiles sorted by material, which skips the
 	// background. It applies to scenes with at most eight materials.
 	TileClassify bool `json:"tileClassify,omitempty"`

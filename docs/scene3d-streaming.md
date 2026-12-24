@@ -1,6 +1,6 @@
 # Scene3D large-asset streaming
 
-Use a meshlet hierarchy when the GPU can hold the full geometry and you want its detail to vary with distance. For Gaussian splats, you can fetch visible pages as the camera moves. A separate WebGPU texture cache lets a custom shader request image tiles on demand.
+Use a meshlet hierarchy for meshes with more triangles than you want to draw, send or keep in graphics memory at once. For Gaussian splats, you can also fetch visible pages as the camera moves. A separate WebGPU texture cache lets a custom shader request image tiles on demand.
 
 ## Meshlet DAGs
 
@@ -27,7 +27,11 @@ props.VisBuffer = &scene.VisBufferConfig{
 }
 ```
 
-The file starts with the coarsest detail. The mesh appears as soon as that has arrived, whole but coarse, and sharpens while the rest loads. The full hierarchy stays on the GPU, up to 256 MB. The GPU walks it every frame and draws each part of the mesh with the detail it needs there. `LODErrorPixels` is how far the drawn surface may be from the original, one pixel by default. `Placements` draws a copy of the mesh for each entry, so an empty list draws nothing. When it is not set, the mesh is drawn once in world space.
+The file starts with the coarsest detail. The mesh appears as soon as that has arrived, whole but coarse, and sharpens while more of it loads. The GPU walks the hierarchy every frame and draws each part of the mesh with the detail it needs there. `LODErrorPixels` is how far the drawn surface may be from the original, one pixel by default. `Placements` draws a copy of the mesh for each entry, so an empty list draws nothing. When it is not set, the mesh is drawn once in world space.
+
+The geometry is stored in pages of up to 110 KB. The GPU reports which pages the picture and the shadow maps need, and the page loads the ones that are missing, the coarsest first. `CacheBytes` is the graphics memory for them, 256 MB by default. When it is full, the pages that have not been needed for longest make room. A picture that needs more than fits is drawn with coarser parts, without holes. The list of all pages and meshlets, about 4% of the file, always stays in memory.
+
+If there is more than 5 MB of geometry, the browser reads only the start of the file and then asks for single pages with HTTP range requests. The server must allow that: it sends `Accept-Ranges: bytes`, answers `206 Partial Content`, and does not compress the file. GoSX does this for files in `public`, and so do `http.ServeContent` and `http.FileServer`. From another server, the browser reads the whole file, which must then be smaller than 256 MB. A page that fails to load is asked for up to six times within about 16 seconds. After that, its part of the mesh stays coarse until the camera turns away and back. With an `ETag` or `Last-Modified` header, pages of two versions of the file are never mixed: a scene that is open keeps the detail it has when the file changes. Give a new version a new name to avoid that.
 
 `meshlet.WriteDAG` writes the older GSD1 asset, which draws each copy with one level of detail and is limited to smaller scenes, because the GPU looks at every meshlet of every copy. There a `LODErrorPixels` of zero draws the finest level.
 

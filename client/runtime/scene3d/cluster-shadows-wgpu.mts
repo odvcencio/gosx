@@ -132,7 +132,7 @@ export class ClusterShadows {
       if (i > 0) encoder.clearBuffer(records, SHADOW_DRAW_AT, 16);
       const find = encoder.beginComputePass({ label: "gosx-cluster-shadow-cull" });
       walk.encodeView(find, { view: uniforms, viewLate: uniforms, meshlets: scene.meshlets, instances: scene.instances, drawArgs: records,
-        hiz: scene.hiz, instanceCount: scene.instanceCount }, i);
+        notes: scene.notes, hiz: scene.hiz, instanceCount: scene.instanceCount }, i);
       find.end();
       const draw = encoder.beginRenderPass({ label: "gosx-cluster-shadow", colorAttachments: [],
         depthStencilAttachment: { view: map.view, depthLoadOp: "load", depthStoreOp: "store" } });

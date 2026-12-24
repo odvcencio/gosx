@@ -15,8 +15,10 @@
 // view.control.y says which phase it is: 0 or 1, or 2 for a shadow map, which
 // has no depth to test against and needs one phase.
 //
-// The geometry arrives in pages, which cluster-pages-wgpu.mts explains. A leaf
-// whose page is not there is closed, and its parents are drawn instead.
+// The geometry comes in pages, which cluster-pages-wgpu.mts explains. A leaf
+// whose page is not there is closed, and its parents are drawn instead. The walk
+// notes the pages of the leaves that it reaches, open or closed, and
+// cluster-residency-wgpu.mts loads them.
 import { largestBinding } from "./cluster-pages-wgpu.mts";
 import type { HierarchyData, HierarchyLimits } from "./cluster-pages-wgpu.mts";
 
@@ -47,6 +49,8 @@ export interface HierarchyScene {
   meshlets: HierarchyBuffer;
   instances: HierarchyBuffer;
   drawArgs: HierarchyBuffer;
+  // One word for each page of the asset.
+  notes: HierarchyBuffer;
   hiz: unknown;
   instanceCount: number;
 }
@@ -71,7 +75,7 @@ struct Walk {
     instances: u32,
     nodes: u32, // where the nodes start in the tree
     items: u32, // room in each work list
-    pad: u32,
+    feedback: u32, // whether to note the pages that are needed
 };
 @group(0) @binding(0) var<uniform> view: GPUSceneViewUniforms;
 @group(0) @binding(1) var<uniform> walk: Walk;
@@ -82,6 +86,7 @@ struct Walk {
 @group(0) @binding(6) var<storage, read_write> counters: array<atomic<u32>, 16>;
 @group(0) @binding(7) var<storage, read_write> drawArgsAndVis: array<atomic<u32>>;
 @group(0) @binding(8) var hizTex: texture_2d<f32>;
+@group(0) @binding(9) var<storage, read_write> notes: array<atomic<u32>>;
 `;
 
 // Five lists of (instance, node or cluster) share the work buffer: two that
@@ -125,12 +130,20 @@ fn worldSphere(p: Placement, sphere: vec4f) -> vec4f {
 // both sides of the edge get the same answer and no crack opens.
 fn goodEnough(error: f32, sphere: vec4f, scale: f32, slack: f32) -> bool {
     if (error > 1e30) { return false; }
+    return worldError(error, scale) <= allowedError(sphere) * slack;
+}
+
+fn worldError(error: f32, scale: f32) -> f32 {
+    return error * select(1.0, scale, view.viewportAndLod.z < 0.0);
+}
+
+fn allowedError(sphere: vec4f) -> f32 {
     let limit = view.viewportAndLod.z;
-    if (limit >= 0.0) { return error <= limit * slack; }
+    if (limit >= 0.0) { return limit; }
     let vp = view.viewProj;
     let row = vec3f(vp[0].w, vp[1].w, vp[2].w);
     let front = max(0.0, dot(row, sphere.xyz) + vp[3].w - length(row) * sphere.w);
-    return error * scale <= -limit * front * slack;
+    return -limit * front;
 }
 
 fn onScreen(sphere: vec4f) -> bool {
@@ -212,15 +225,22 @@ fn putClusters(instance: u32, first: u32, count: u32) {
     }
 }
 
-fn open(instance: u32, node: u32, info: vec4u) {
-    if (info.z >= HIDDEN) { putClusters(instance, info.y, info.z - HIDDEN); return; }
-    putNode(atomicLoad(&counters[WRITE_BASE]), WRITE_COUNT, vec2u(instance, node));
+fn open(instance: u32, node: u32, info: vec4u, sphere: vec4f, scale: f32) {
+    if (info.z < HIDDEN) {
+        putNode(atomicLoad(&counters[WRITE_BASE]), WRITE_COUNT, vec2u(instance, node));
+        return;
+    }
+    if (walk.feedback != 0u) {
+        // How many times too coarse the surface is without this leaf.
+        let error = worldError(min(bitcast<f32>(info.x), 1e30), scale);
+        atomicMax(&notes[info.w & ~CLOSED], u32(16.0 * error / max(allowedError(sphere), error * 1e-8)));
+    }
+    if (info.w < CLOSED) { putClusters(instance, info.y, info.z - HIDDEN); }
 }
 
 fn visit(instance: u32, node: u32, p: Placement) {
     let at = walk.nodes + node * 2u;
     let info = tree[at + 1u];
-    if (info.w >= CLOSED) { return; }
     let sphere = worldSphere(p, bitcast<vec4<f32>>(tree[at]));
     // Rounding must not end the walk above a leaf that would go on.
     let slack = select(0.9999, 1.0, info.z >= HIDDEN);
@@ -231,7 +251,7 @@ fn visit(instance: u32, node: u32, p: Placement) {
             return;
         }
     } else if (!inSight(view.viewProj, sphere)) { return; }
-    open(instance, node, info);
+    open(instance, node, info, sphere, p.scale);
 }
 
 // Only a whole copy may be too small to draw. Without a small cluster, the
@@ -263,8 +283,9 @@ fn expandNodes(@builtin(global_invocation_id) gid: vec3u) {
     if (item.y >= HIDDEN) {
         let sphere = worldSphere(p, bitcast<vec4<f32>>(tree[at]));
         if (!inSight(view.viewProj, sphere)) { return; }
+        // Other leaves were opened when they were found.
+        if (info.z >= HIDDEN) { open(item.x, node, info, sphere, p.scale); return; }
     }
-    if (info.z >= HIDDEN) { putClusters(item.x, info.y, info.z - HIDDEN); return; }
     for (var i = 0u; i < info.z; i = i + 1u) { visit(item.x, info.y + i, p); }
 }
 
@@ -379,7 +400,7 @@ export class ClusterHierarchy {
       type === "texture"
         ? { binding, visibility: COMPUTE, texture: { sampleType: "unfilterable-float" } }
         : { binding, visibility: COMPUTE, buffer: { type } })) });
-    this.#layout = bind("walk", ["uniform", "uniform", "read-only-storage", "read-only-storage", "read-only-storage", "storage", "storage", "storage", "texture"]);
+    this.#layout = bind("walk", ["uniform", "uniform", "read-only-storage", "read-only-storage", "read-only-storage", "storage", "storage", "storage", "texture", "storage"]);
     this.#stepLayout = bind("step", ["uniform", "storage", "storage"]);
     const compile = (label: string, layout: unknown, code: string, names: string[], into: Record<string, unknown>) => {
       const module = device.createShaderModule({ label: "gosx-hierarchy-" + label, code });
@@ -470,14 +491,14 @@ export class ClusterHierarchy {
     if (this.#hiz !== scene.hiz) this.#seen.set(viewProj);
     this.#hiz = scene.hiz;
     new Float32Array(this.#uniform).set(this.#seen);
-    new Uint32Array(this.#uniform).set([scene.instanceCount, data.clusters, this.#items, 0], 16);
+    new Uint32Array(this.#uniform).set([scene.instanceCount, data.clusters, this.#items, data.feedback ? 1 : 0], 16);
     this.#device.queue.writeBuffer(this.#walk, 0, new Uint8Array(this.#uniform));
     this.#seen.set(viewProj);
   }
 
   #group(scene: HierarchyScene, phase: number, counters: HierarchyBuffer): unknown {
     const bound = [phase === 1 ? scene.viewLate : scene.view, this.#walk, scene.meshlets, scene.instances, this.#tree,
-      this.#work, counters, scene.drawArgs, scene.hiz];
+      this.#work, counters, scene.drawArgs, scene.hiz, scene.notes];
     const cached = this.#groups[phase];
     if (cached && bound.every((value, i) => value === cached.bound[i])) return cached.group;
     const group = this.#device.createBindGroup({ label: "gosx-hierarchy-walk", layout: this.#layout,
