@@ -236,9 +236,7 @@ func layoutFindings(f *file) []Finding {
 		for j := 0; j+2 < len(args); j++ {
 			if args[j].val == "entries" && args[j+1].val == ":" && args[j+2].val == "[" {
 				close := matching(args, j+2)
-				for _, el := range splitTop(args[j+3:min(close, len(args))], ",") {
-					entries = append(entries, el)
-				}
+				entries = append(entries, splitTop(args[j+3:min(close, len(args))], ",")...)
 			}
 		}
 		buf := map[string]int{}
