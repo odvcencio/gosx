@@ -40,8 +40,24 @@ func TestWriteSupportTable(t *testing.T) {
 				want += " unsupported |"
 			}
 		}
+		note, ok := Native[f]
+		if !ok {
+			t.Errorf("Native has no row for %q", f)
+		}
+		want += " " + string(note.Level) + " |"
+		if (note.Level == NativeSupported) != (note.Why == "") {
+			t.Errorf("Native[%q] = %+v; a gap needs a reason and a supported feature has none", f, note)
+		}
 		if strings.Count(text, want+"\n") != 1 {
 			t.Errorf("missing renderer row %q", want)
+		}
+	}
+	if len(Native) != len(Matrix) {
+		t.Errorf("Native has %d rows and Matrix has %d", len(Native), len(Matrix))
+	}
+	for name, why := range NativeGaps {
+		if strings.Count(text, "\n| "+name+" | unsupported | "+why+" |\n") != 1 {
+			t.Errorf("missing native gap row %q", name)
 		}
 	}
 	for _, lobe := range AllLobes {
@@ -65,3 +81,16 @@ func TestWriteSupportTablePropagatesWriterError(t *testing.T) {
 }
 
 var _ io.Writer = failWriter{}
+
+// TestPublishedSupportTableIsCurrent fails when docs/scene3d-renderers.md is
+// older than the tables. Run go generate ./scene/capability to update it.
+func TestPublishedSupportTableIsCurrent(t *testing.T) {
+	var want strings.Builder
+	if err := WriteSupportTable(&want); err != nil {
+		t.Fatal(err)
+	}
+	page := mustRead(t, "../../docs/scene3d-renderers.md")
+	if !strings.Contains(page, want.String()) {
+		t.Error("docs/scene3d-renderers.md does not match the tables; run go generate ./scene/capability")
+	}
+}
