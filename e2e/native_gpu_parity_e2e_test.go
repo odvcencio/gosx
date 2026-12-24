@@ -225,7 +225,18 @@ func nativeGPUFixtures() []nativeGPUFixture {
 		scene.Mesh{ID: "glow", Geometry: scene.SphereGeometry{Radius: 0.7}, Material: scene.GlowMaterial{Color: "#ff4080"}, Position: scene.Vec3(0.5, 0, 0.5)},
 		scene.Mesh{ID: "ghost", Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}, Material: scene.GhostMaterial{Color: "#60ff90"}, Position: scene.Vec3(1.1, 0, -0.5)},
 	)
-	return []nativeGPUFixture{{"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	// A double-sided wall with its back to the camera and the light, over a floor
+	// that takes its shadow, beside a one-sided wall and two colored glows.
+	yes := true
+	wall := scene.ShapeGeometry(scene.Shape{Outline: []float64{-0.9, -0.9, 0.9, -0.9, 0.9, 0.9, -0.9, 0.9}}, 0)
+	surfaces := shadowed
+	surfaces.Graph = scene.NewGraph(shadowLight,
+		scene.Mesh{ID: "floor", Geometry: scene.BoxGeometry{Width: 18, Height: 0.2, Depth: 18}, Position: scene.Vector3{Y: -0.1}, Material: scene.StandardMaterial{Color: "#888888", Roughness: 1}, ReceiveShadow: true},
+		scene.Mesh{ID: "both", Geometry: wall, Position: scene.Vec3(-2, 1.2, 0), Rotation: scene.Euler{X: math.Pi / 3}, Material: scene.StandardMaterial{Color: "#b87848", Roughness: 0.8, DoubleSided: &yes}, CastShadow: true},
+		scene.Mesh{ID: "one", Geometry: wall, Position: scene.Vec3(0.5, 1.2, 0), Rotation: scene.Euler{X: -math.Pi / 3}, Material: material, CastShadow: true},
+		scene.Mesh{ID: "glow", Geometry: scene.SphereGeometry{Radius: 0.6}, Position: scene.Vec3(2, 0.7, 1), Material: scene.StandardMaterial{Color: "#303030", Roughness: 0.8, Emissive: 0.7, EmissiveColor: &[3]float64{0.1, 0.6, 1}}},
+	)
+	return []nativeGPUFixture{{"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {

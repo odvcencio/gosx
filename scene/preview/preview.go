@@ -616,6 +616,7 @@ func materialFromObject(o scene.ObjectIR) engine.RenderMaterial {
 		CustomVertex: o.CustomVertex, CustomFragment: o.CustomFragment, CustomVertexWGSL: o.CustomVertexWGSL,
 		CustomFragmentWGSL: o.CustomFragmentWGSL, CustomUniforms: o.CustomUniforms,
 		ShaderBackend: o.ShaderBackend, ShaderLayout: o.ShaderLayout,
+		DoubleSided: boolValue(o.DoubleSided), EmissiveColor: o.EmissiveColor, NormalScale: o.NormalScale,
 	}, o.Opacity, o.Emissive, o.AlphaCutoff)
 }
 
@@ -635,6 +636,7 @@ func materialFromInstance(m scene.InstancedMeshIR) engine.RenderMaterial {
 		CustomVertex: m.CustomVertex, CustomFragment: m.CustomFragment, CustomVertexWGSL: m.CustomVertexWGSL,
 		CustomFragmentWGSL: m.CustomFragmentWGSL, CustomUniforms: m.CustomUniforms,
 		ShaderBackend: m.ShaderBackend, ShaderLayout: m.ShaderLayout,
+		DoubleSided: boolValue(m.DoubleSided), EmissiveColor: m.EmissiveColor, NormalScale: m.NormalScale,
 	}, m.Opacity, m.Emissive, m.AlphaCutoff)
 }
 

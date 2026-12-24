@@ -51,12 +51,14 @@ import (
 // The lit hashes changed again for orthographic cameras: four-tap shadows pick
 // the cascade by distance there, because clip W is always one. They changed
 // again for fog, which adds one Scene member and one mix after the shading, and for instance
-// colors, which travel in unused lanes of the instance record.
+// colors, which travel in unused lanes of the instance record. Double-sided
+// materials, emissive colors and normal map strength added one Material member
+// to the lit shaders and a flag test to the masked shadow caster.
 func TestGeneratedLitShadersPreserveMainBytes(t *testing.T) {
 	for _, shader := range []struct{ file, constant, embedded, hash string }{
-		{"lit.wgsl", "litWGSL", litWGSL, "ddd5be71c00f14f6f92622b99a0e004ebb2f114d3dc9ad0a65090f3e36391af3"},
-		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "892dd2ce2653a71332f4c6b1d5029f12e4ccf6b14388dccbc9a6ca4f201abd4f"},
-		{"shadow.wgsl", "shadowWGSL", shadowWGSL, "c38871c00209d28e3b290484cc607454af4c08a71f6f44ba80d5ce69817e080d"},
+		{"lit.wgsl", "litWGSL", litWGSL, "bd51e6fd7316f3b5b231ae48121e28fe6d414563158ee8124cbbc5754dc8afe3"},
+		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "d804226a08efbb6ee6f5a50f72a27cff57484ac20242d1c6616abc19b54b94a0"},
+		{"shadow.wgsl", "shadowWGSL", shadowWGSL, "bc42134038ce7ced07f3e0a7be70b623896795bc4a006645e8cb598cc1cc8c7b"},
 		{"skinning.wgsl", "skinningWGSL / SkinningSource()", SkinningSource(), "ae3033817d6fbe0bf302a6133e512c4a06a34a419ecf4ea098a37f97ac4b633b"},
 	} {
 		t.Run(shader.file, func(t *testing.T) {

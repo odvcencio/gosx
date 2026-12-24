@@ -116,7 +116,7 @@ func (r *Renderer) staticShadowBounds(b engine.RenderBundle) (lo, hi [3]float32,
 		if !object.CastShadow || !object.StaticShadow || !nativeObjectDrawable(b, object) {
 			continue
 		}
-		if object.MaterialIndex >= 0 && object.MaterialIndex < len(b.Materials) && b.Materials[object.MaterialIndex].AlphaCutoff > 0 {
+		if object.MaterialIndex >= 0 && object.MaterialIndex < len(b.Materials) && (b.Materials[object.MaterialIndex].AlphaCutoff > 0 || b.Materials[object.MaterialIndex].DoubleSided) {
 			key = staticMaskKey(key, resolveObjectMaterialFingerprint(b, object))
 			if objectComponentRangeOK(b.WorldUVs, object, 2) {
 				start := object.VertexOffset * 2

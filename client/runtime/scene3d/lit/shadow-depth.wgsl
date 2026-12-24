@@ -54,6 +54,8 @@ struct MaskMaterial {
   baseColor : vec4<f32>,
   @size(48) reserved : vec4<f32>,
   textureParams2 : vec4<f32>,
+  physicalParams : vec4<f32>,
+  physicalParams2 : vec4<f32>, // w = look flags
 };
 @group(1) @binding(0) var<uniform> mask : MaskMaterial;
 @group(1) @binding(1) var colorMap : texture_2d<f32>;
@@ -81,5 +83,7 @@ fn vs_mask(
 @fragment
 fn fs_mask(in : MaskOut, @builtin(front_facing) frontFacing : bool) {
   let coverage = textureSample(colorMap, colorSampler, in.uv).a * mask.baseColor.a;
-  if (frontFacing != (in.orientation > 0.0) || coverage < mask.textureParams2.y) { discard; }
+  // Flag 8 is LOOK_DOUBLE_SIDED of the lit shader.
+  let bothSides = (u32(mask.physicalParams2.w) & 8u) != 0u;
+  if ((!bothSides && frontFacing != (in.orientation > 0.0)) || coverage < mask.textureParams2.y) { discard; }
 }

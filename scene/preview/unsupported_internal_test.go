@@ -241,7 +241,7 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 	paired := strings.Fields("ID ParentNode Segments RadialSegments TubularSegments Size Width Height Depth RadiusTop " +
 		"RadiusBottom Tube StaticShadow RenderPass Count CompressedTransforms TransformStride ParentMatrix " +
 		"GroundColor Angle Penumbra Range Decay X Y Z OcclusionStrength MetalnessMap HeightMap ParallaxScale AlphaCutoff " +
-		"SpecularIntensityMap FogColor")
+		"SpecularIntensityMap FogColor NormalScale DoubleSided")
 	for _, record := range probedRecords {
 		if record.name == "scene" || record.name == "water" {
 			continue

@@ -2363,6 +2363,7 @@ const (
 	lookBlended uint8 = 1 << iota
 	lookUnlit
 	lookAdditive
+	lookDoubleSided
 )
 
 // materialState is the CPU copy of the Material uniform litWGSL reads at group 1
@@ -2379,6 +2380,8 @@ type materialState struct {
 	metalness      float32
 	roughness      float32
 	emissiveScale  float32
+	emissionColor  [4]float32
+	normalScale    float32
 	useVertexColor bool
 	// A specular tint map uses Material.emissive.rgb for unclamped dielectric
 	// reflectance. Emission comes from the base colour or the emissive map.
@@ -2427,6 +2430,7 @@ func defaultMaterialState() materialState {
 		opacity:        1,
 		roughness:      0.6,
 		useVertexColor: true,
+		normalScale:    1,
 		dielectricF0:   dielectricF0,
 		specularF0:     [3]float32{dielectricF0, dielectricF0, dielectricF0},
 		specularF90:    1,
@@ -2486,6 +2490,11 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 			state.emissiveScale = readFloat32At(data, offset+24)
 			state.useVertexColor = readFloat32At(data, offset+28) >= 0.5
 			state.emissive = readVec3At(data, offset+32)
+			if len(data)-offset >= 144 {
+				state.normalScale = readFloat32At(data, offset+44)
+				color := readVec3At(data, offset+128)
+				state.emissionColor = [4]float32{color[0], color[1], color[2], readFloat32At(data, offset+140)}
+			}
 			state.hasNormalMap = readFloat32At(data, offset+52) >= 0.5
 			state.hasRoughMap = readFloat32At(data, offset+56) >= 0.5
 			state.hasMetalMap = readFloat32At(data, offset+60) >= 0.5
@@ -3084,12 +3093,12 @@ func triangleTangent(verts [3]rasterVertex) tangentFrame {
 // perturbNormal rotates the geometric normal by a tangent-space normal map
 // sample. It copies perturbNormal in litWGSL, including the Gram-Schmidt step
 // that squares the tangent against the normal.
-func perturbNormal(geomN [3]float32, frame tangentFrame, sample [3]float32) [3]float32 {
+func perturbNormal(geomN [3]float32, frame tangentFrame, sample [3]float32, tilt [2]float32) [3]float32 {
 	tangent, bitangent, ok := frame.axes(geomN)
 	if !ok {
 		return geomN
 	}
-	mapped := [3]float32{sample[0]*2 - 1, sample[1]*2 - 1, sample[2]*2 - 1}
+	mapped := [3]float32{float32((sample[0]*2 - 1) * tilt[0]), float32((sample[1]*2 - 1) * tilt[1]), sample[2]*2 - 1}
 	return normalize3([3]float32{
 		float32(tangent[0]*mapped[0]) + float32(bitangent[0]*mapped[1]) + float32(geomN[0]*mapped[2]),
 		float32(tangent[1]*mapped[0]) + float32(bitangent[1]*mapped[1]) + float32(geomN[1]*mapped[2]),
@@ -3305,7 +3314,11 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 	geomN := normalize3(f.normal)
 	N := geomN
 	if m.hasNormalMap {
-		N = perturbNormal(geomN, f.frame, m.normalMap.sampleRGB(f.uv))
+		tilt := [2]float32{m.normalScale, m.normalScale}
+		if p.backSide {
+			tilt[0] = -tilt[0]
+		}
+		N = perturbNormal(geomN, f.frame, m.normalMap.sampleRGB(f.uv), tilt)
 	}
 	if p.backSide {
 		N = scaleVec3(N, -1)
@@ -3327,12 +3340,21 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 		float32(f.base[2] * sample[2]),
 	}
 
-	// Emissive. The map replaces the emissive colour; it does not tint it.
+	// Emissive. The map replaces the base colour; it does not tint it. An
+	// authored emissive colour replaces it too, and tints the map.
 	var emissive [3]float32
 	if m.emissiveScale != 0 {
 		emissiveColor := baseColor
 		if m.hasEmissiveMap {
 			emissiveColor = m.emissiveMap.sampleRGB(f.uv)
+		}
+		if tint := m.emissionColor; tint[3] > 0 {
+			if !m.hasEmissiveMap {
+				emissiveColor = [3]float32{1, 1, 1}
+			}
+			for i := range emissiveColor {
+				emissiveColor[i] = float32(emissiveColor[i] * tint[i])
+			}
 		}
 		for i := range emissive {
 			emissive[i] = float32(emissiveColor[i] * m.emissiveScale)
@@ -3756,11 +3778,16 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 	// Winding convention, matching a GPU with FrontFaceCCW: edge() equals the
 	// cross product of the triangle in NDC (y up) because the screen y flip and
 	// edge()'s own sign cancel, so area > 0 means counter-clockwise, which is
-	// front facing. litWGSL keeps a back face only for a blended material, and
-	// turns its normal around.
+	// front facing. litWGSL keeps a back face only for a blended or
+	// double-sided material, and turns its normal around. The shadow map keeps
+	// one only for a double-sided material.
 	if shading != nil {
 		shading.backSide = shading.orientation != 0 && (area > 0) != (shading.orientation > 0)
-		if shading.backSide && (shading.depthOnly || shading.material.look&lookBlended == 0) {
+		keep := lookDoubleSided
+		if !shading.depthOnly {
+			keep |= lookBlended
+		}
+		if shading.backSide && shading.material.look&keep == 0 {
 			return
 		}
 	}

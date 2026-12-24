@@ -60,8 +60,8 @@ const (
 	surfaceDrawn = " Color Texture Opacity Emissive EmissiveMap OcclusionMap OcclusionStrength Roughness RoughnessMap " +
 		"Metalness MetalnessMap ORMMap NormalMap HeightMap ParallaxScale AlphaCutoff Clearcoat Sheen Transmission " +
 		"Iridescence Anisotropy IOR SpecularIntensity SpecularIntensityMap SpecularColor SpecularColorMap RenderPass " +
-		"MaterialKind BlendMode "
-	surfaceIgnored = " EmissiveColor NormalScale DoubleSided DepthWrite " +
+		"MaterialKind BlendMode EmissiveColor NormalScale DoubleSided "
+	surfaceIgnored = " DepthWrite " +
 		"SpecularFragmentGLSL SpecularFragmentWGSL ClearcoatRoughness ClearcoatRoughnessMap ClearcoatNormalMap " +
 		"ClearcoatNormalScale SheenColor SheenRoughness SheenColorMap SheenRoughnessMap TransmissionMap Dispersion " +
 		"Subsurface Thickness ThicknessMap AttenuationDistance AttenuationColor SpecularAA IridescenceIOR " +
@@ -160,8 +160,8 @@ var propsFields = fieldTable{
 // neutralValues holds the values that ask for what the native renderer already
 // does. A field that is absent here is neutral at its zero value only.
 var neutralValues = map[string]any{
-	"Visible": true, "DoubleSided": true, "DepthWrite": true, "PlanarReflection": false, "AutoRotate": false,
-	"Wireframe": false, "CanvasAlpha": false, "NormalScale": 1.0, "ClearcoatNormalScale": 1.0,
+	"Visible": true, "DepthWrite": true, "PlanarReflection": false, "AutoRotate": false,
+	"Wireframe": false, "CanvasAlpha": false, "ClearcoatNormalScale": 1.0,
 	"MSAASamples": 1,
 }
 
