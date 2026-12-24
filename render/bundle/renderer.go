@@ -69,6 +69,7 @@ type Renderer struct {
 	wideLineLayer
 	temporalLayer
 	motionBlurLayer
+	finishLayer
 	skyLayer
 	pointLayer
 	spriteLayer
@@ -806,6 +807,9 @@ func (r *Renderer) Destroy() {
 	r.destroySMAA()
 	r.destroyRays()
 	r.destroyMotionBlur()
+	r.finish[0].destroy()
+	r.finish[1].destroy()
+	r.earlyEdges.destroy()
 	r.destroyWeighted()
 	r.blended.destroy()
 	r.destroyReflections()
@@ -1062,7 +1066,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	r.configureBloom(bloom)
 	display := r.displayParams(b)
 	tone := r.planTone(b)
-	nativePostFX = tone.withToneCurve(nativePostFX)
+	nativePostFX = tone.withToneCurve(nativePostFX, b.PostEffects)
 	if err := r.prepareToneCurve(resolveToneMapConfig(b), tone); err != nil {
 		return err
 	}
@@ -1097,6 +1101,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return err
 	}
 	if err := r.prepareContacts(b, nativePostFX, viewProj, depthView); err != nil {
+		return err
+	}
+	if err := r.prepareFinish(b.PostEffects, nativePostFX); err != nil {
 		return err
 	}
 	if err := r.prepareRays(b, nativePostFX, viewProj, depthView, width, height); err != nil {

@@ -150,8 +150,10 @@ func effectsNeedLight(b engine.RenderBundle, effects []engine.RenderPostEffect) 
 	return onLight && (b.Environment.Sky != nil || max(background.R, background.G, background.B) < 0.9)
 }
 
-// withToneCurve puts the pass of the tone curve in its place among the effects.
-func (p tonePlan) withToneCurve(effects []nativePostFXEffect) []nativePostFXEffect {
+// withToneCurve puts the pass of the tone curve in its place among the effects, and
+// FXAA in front of sharpen and grain.
+func (p tonePlan) withToneCurve(effects []nativePostFXEffect, listed []engine.RenderPostEffect) []nativePostFXEffect {
+	effects = withEarlyEdges(effects, listed, p)
 	if !p.early {
 		return effects
 	}

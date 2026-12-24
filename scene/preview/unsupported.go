@@ -505,6 +505,8 @@ var postEffectParameters = map[string]string{
 	"smaa":           "threshold maxSearchSteps cornerRounding",
 	"wboit":          "weightPower depthScale opacity",
 	"motionblur":     "strength maxBlur samples tileSize",
+	"sharpen":        "strength clamp",
+	"grain":          "intensity",
 }
 
 // postEffectFieldDiagnostics reports the numeric parameters that a native pass

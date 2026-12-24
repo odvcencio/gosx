@@ -400,7 +400,7 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 	// The tone curve between effects that work on light and on the colors of the screen.
 	graded := settled
 	graded.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.Bloom{Threshold: 0.4, Strength: 0.8}, scene.Tonemap{Mode: scene.TonemapReinhard, Exposure: 1.5},
-		scene.ColorGrade{Exposure: 1, Contrast: 1.2, Saturation: 1.3}, scene.Vignette{Intensity: 1}}}
+		scene.ColorGrade{Exposure: 1, Contrast: 1.2, Saturation: 1.3}, scene.Vignette{Intensity: 1}, scene.FXAA{}, scene.Sharpen{Strength: 1}, scene.Grain{Intensity: 0.05}}}
 	return []nativeGPUFixture{{"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 

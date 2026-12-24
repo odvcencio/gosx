@@ -19,9 +19,12 @@ const (
 	nativePostFXContacts
 	nativePostFXRays
 	nativePostFXMotionBlur
+	nativePostFXSharpen
+	nativePostFXGrain
 	nativePostFXCustom
 	nativePostFXReflections
 	nativePostFXOcclusion
+	nativePostFXEdges     // FXAA in front of sharpen and grain, see finish.go
 	nativePostFXToneCurve // stands for the tone curve, see tone_order.go
 )
 
@@ -654,6 +657,10 @@ func nativePostEffectKind(kind string) string {
 		return "godrays"
 	case "motionblur":
 		return "motionblur"
+	case "sharpen":
+		return "sharpen"
+	case "grain":
+		return "grain"
 	case "smaa":
 		return "smaa" // Takes the place of FXAA in the last pass.
 	case "taa":
@@ -678,6 +685,8 @@ func resolveNativePostFXEffects(b engine.RenderBundle) []nativePostFXEffect {
 	seenContacts := false
 	seenRays := false
 	seenMotionBlur := false
+	seenSharpen := false
+	seenGrain := false
 	seenVignette := false
 	seenColorGrade := false
 	seenReflections := false
@@ -745,6 +754,18 @@ func resolveNativePostFXEffects(b engine.RenderBundle) []nativePostFXEffect {
 			}
 			seenMotionBlur = true
 			effects = append(effects, nativePostFXEffect{kind: nativePostFXMotionBlur})
+		case "sharpen":
+			if seenSharpen {
+				continue
+			}
+			seenSharpen = true
+			effects = append(effects, nativePostFXEffect{kind: nativePostFXSharpen})
+		case "grain":
+			if seenGrain {
+				continue
+			}
+			seenGrain = true
+			effects = append(effects, nativePostFXEffect{kind: nativePostFXGrain})
 		case "vignette":
 			if seenVignette {
 				continue
@@ -939,6 +960,22 @@ func (r *Renderer) recordNativePostFXPasses(enc gpu.CommandEncoder, effects []na
 			var err error
 			label, pipeline = "bundle.postfx.motionBlur", r.blurPipelines[3]
 			if bg, err = r.recordMotionBlur(enc, source, sourceScratch); err != nil {
+				return nil, false, err
+			}
+		case nativePostFXSharpen, nativePostFXGrain, nativePostFXEdges:
+			source, finish := r.hdrView, &r.finish[0]
+			if sourceScratch {
+				source = r.nativePostFX.view
+			}
+			label = "bundle.postfx.sharpen"
+			if effect.kind == nativePostFXGrain {
+				label, finish = "bundle.postfx.grain", &r.finish[1]
+			} else if effect.kind == nativePostFXEdges {
+				label, finish = "bundle.postfx.edges", &r.earlyEdges
+			}
+			var err error
+			pipeline = finish.pipeline
+			if bg, err = finish.group(r.device, r.presentSampler, source, sourceScratch); err != nil {
 				return nil, false, err
 			}
 		case nativePostFXReflections, nativePostFXOcclusion:
