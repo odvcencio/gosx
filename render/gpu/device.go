@@ -374,7 +374,11 @@ type SamplerDesc struct {
 	// Compare, when set to anything other than zero, makes this a comparison
 	// sampler (sampler2DShadow in WGSL). Used for shadow map PCF.
 	Compare CompareFunc
-	Label   string
+	// MaxAnisotropy above 1 samples along the direction in which a surface is
+	// foreshortened, which keeps its texture sharp. It needs all three filters
+	// to be FilterLinear. Backends that cannot filter this way ignore it.
+	MaxAnisotropy int
+	Label         string
 }
 
 // FilterMode selects sample filtering.

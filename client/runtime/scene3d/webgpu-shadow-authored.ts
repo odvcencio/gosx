@@ -100,10 +100,10 @@ function wgpuShadowAuthoredSurface(drawState: any, device: any, pass: any, mater
 // The cutout values and textures of a surface caster, or the empty group.
 function wgpuShadowAuthoredValues(drawState: any, device: any, material: any, record: any, cutout: boolean): any {
   if (!cutout) return record.empty ||= device.createBindGroup({ layout: record.values, entries: [] });
-  const gpuRes = drawState.gpuRes;
-  const state = material._gosxWGPUShadowValues ||= { buffer: device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), upload: wgpuRetainFloatUpload(new Float32Array(4)) };
-  state.upload.data.set([clamp01(sceneNumber(material.opacity, 1)), material.alphaCutoff]);
-  wgpuWriteChangedFloats(device, state.buffer, state.upload);
+  const gpuRes = drawState.gpuRes, surfaces = drawState.pipeState.selenaSurfaces;
+  let state = material._gosxWGPUShadowValues; // The material outlives the renderer, which destroys its buffers with its surfaces.
+  if (state?.surfaces !== surfaces) surfaces.states.add(state = material._gosxWGPUShadowValues = { surfaces, buffer: device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), upload: wgpuRetainFloatUpload(new Float32Array(4)) });
+  state.upload.data.set([clamp01(sceneNumber(material.opacity, 1)), material.alphaCutoff]); wgpuWriteChangedFloats(device, state.buffer, state.upload);
   sceneWebGPUSelenaSurfaceTextures(material);
   const entries: any[] = [{ binding: 0, resource: { buffer: state.buffer } }];
   for (let i = 0; 1 + i * 2 < record.entries.length; i++) {

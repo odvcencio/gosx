@@ -12,6 +12,9 @@ const SCENE_MOTION_PATHS: Record<string, string> = {
   "scale.x": "scaleX", "scale.y": "scaleY", "scale.z": "scaleZ",
 };
 const sceneMotionInstances = new WeakMap<any, Float32Array>();
+const sceneMotionViews = new WeakMap<any, { view: any; seen: any }>();
+// What the renderers build from a points layer's own arrays and keep on it.
+const SCENE_MOTION_DERIVED = [["positions", "_cachedPos"], ["sizes", "_cachedSizes"], ["colors", "_cachedColors"]];
 
 function sceneMotionReduced(): boolean {
   return Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
@@ -328,6 +331,20 @@ function sceneMotionGroups(state: any, poses: Map<string, any>): (id: string) =>
   };
 }
 
+// sceneMotionView returns the posed form of a points layer. It is the same
+// object every frame, because the renderers keep GPU buffers on it: a new object
+// each frame would allocate new buffers each frame.
+function sceneMotionView(record: any, values: any): any {
+  let held = sceneMotionViews.get(record);
+  if (!held) sceneMotionViews.set(record, held = { view: {}, seen: {} });
+  const { view, seen } = held, next = { ...record, ...values };
+  for (const key in seen) if (!(key in next)) delete view[key];
+  for (const [input, cache] of SCENE_MOTION_DERIVED) if (seen[input!] !== next[input!]) delete view[cache!];
+  for (const key in next) if (seen[key] !== next[key] || !(key in view)) view[key] = next[key];
+  held.seen = next;
+  return view;
+}
+
 // sceneMotionPoser prepares one frame and returns the function that poses a
 // record list. A list that nothing moves comes back unchanged.
 function sceneMotionPoser(state: any, seconds: number): (kind: string, list: any[]) => any[] {
@@ -354,8 +371,8 @@ function sceneMotionPoser(state: any, seconds: number): (kind: string, list: any
       if (opacity !== 1) values.opacity = (values.opacity ?? record.opacity ?? 1) * opacity;
       if (!Object.keys(values).length) continue;
       if (out === list) out = list.slice();
-      out[i] = { ...record, ...values };
-      if (values.opacity < 1 && (!record.blendMode || record.blendMode === "opaque")) out[i].blendMode = "alpha";
+      if (values.opacity < 1 && (!record.blendMode || record.blendMode === "opaque")) values.blendMode = "alpha";
+      out[i] = kind === "points" ? sceneMotionView(record, values) : { ...record, ...values };
     }
     return out;
   };
