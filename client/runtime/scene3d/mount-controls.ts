@@ -64,6 +64,7 @@
     return bundle;
   }
 
+  function motionSceneCameraProperty(property: string): string;
   function motionSceneCameraProperty() {
     const property = arguments[0];
     const parts = String(property || "").split("."), group = parts.length > 1 ? parts[0] : "", field = parts[parts.length - 1];
@@ -85,6 +86,7 @@
     return motion && typeof motion._sceneObjects === "function" ? motion._sceneObjects(objects, state) : objects;
   }
 
+  function applyMotionBindingsToRuntimeBundle(bundle: object | null, sceneState: object | null, controls: object | null): void;
   function applyMotionBindingsToRuntimeBundle() {
     const bundle = arguments[0], sceneState = arguments[1], controls = arguments[2];
     const layers = sceneState?._gosxMotionRuntimeBindings;
@@ -111,6 +113,7 @@
     if (cameraOverride) applySceneControlsCamera(controls, bundle.sourceCamera || bundle.camera);
   }
 
+  function attachSceneMotionBridge(mount: Element, sceneState: object, scheduleRender: (reason: string) => void): () => void;
   function attachSceneMotionBridge() {
     const mount = arguments[0], sceneState = arguments[1], scheduleRender = arguments[2];
     const motion = window.__gosx && window.__gosx.motion;
@@ -185,6 +188,7 @@
     });
   }
 
+  function sceneMotionRequestFrame(step: FrameRequestCallback): number;
   function sceneMotionRequestFrame() {
     const callback = arguments[0];
     const scheduler = window.__gosx && window.__gosx.motion && window.__gosx.motion.scheduler;

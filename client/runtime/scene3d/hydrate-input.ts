@@ -26,7 +26,7 @@
     }) ? fields : null;
   }
 
-  function scene3DHydrateFail() {
+  function scene3DHydrateFail(): never {
     throw new Error("invalid Scene3D hydrate envelope");
   }
 

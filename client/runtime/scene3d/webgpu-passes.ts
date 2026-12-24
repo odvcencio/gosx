@@ -1750,7 +1750,7 @@
       if (!shadowResource.bundleOwner || shadowResource.viewport) return draw(pass);
       let count = 0;
       const size = (bundle.meshObjects?.length || 0) + (bundle.instancedMeshes?.length || 0);
-      wgpuDrawOpaqueRun(shadowResource.bundleOwner, pass, "gosx-shadow-" + shadowResource.arenaSlot, size, "depth24plus", (target: any) => { count = draw(target); });
+      wgpuDrawOpaqueRun(shadowResource.bundleOwner, pass, "gosx-shadow-" + shadowResource.arenaSlot, size, "depth24plus", (target: any) => { count = draw(target)!; });
       return count;
     } finally {
       // A pending pipeline can submit the commands already recorded in this pass.
@@ -3434,7 +3434,7 @@
         reportWebGPUFrameError(telemetryState, message);
       });
     } catch (error) {
-      var message = error && error.message ? error.message : String(error);
+      var message = error && (error as Error).message ? (error as Error).message : String(error);
       if (isWebGPUErrorScopeLifecycleMessage(message)) return;
       reportWebGPUFrameError(telemetryState, message);
     }

@@ -441,10 +441,10 @@
       var img = new ImageCtor();
       img.onload = function() {
         try {
-          staged.ctx.clearRect(0, 0, w, h);
-          staged.ctx.drawImage(img, 0, 0, w, h);
+          staged!.ctx.clearRect(0, 0, w, h);
+          staged!.ctx.drawImage(img, 0, 0, w, h);
           resolve({
-            source: staged.canvas,
+            source: staged!.canvas,
             width: w,
             height: h,
             premultipliedAlpha: false,

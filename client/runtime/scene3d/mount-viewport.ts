@@ -54,8 +54,8 @@
         try {
           mountStyle = window.getComputedStyle(mount);
         } catch (_error) {}
-        const paddingTop = Math.max(0, sceneNumber(parseFloat(mountStyle && mountStyle.paddingTop), 0));
-        const paddingBottom = Math.max(0, sceneNumber(parseFloat(mountStyle && mountStyle.paddingBottom), 0));
+        const paddingTop = Math.max(0, sceneNumber(parseFloat((mountStyle && mountStyle.paddingTop)!), 0));
+        const paddingBottom = Math.max(0, sceneNumber(parseFloat((mountStyle && mountStyle.paddingBottom)!), 0));
         // clientHeight excludes borders; subtract padding to match the content box
         // used by the canvas's width:100% sizing.
         measuredMountHeight = Math.max(0, mountClientHeight - paddingTop - paddingBottom);

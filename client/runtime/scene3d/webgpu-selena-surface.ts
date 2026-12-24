@@ -187,7 +187,7 @@ function sceneWebGPUSelenaStageOptions(variant: any, stage: "fragment" | "vertex
   const mod = variant[stage];
   if (!mod) return null;
   const constStage: "fragment" | "vertex" = stage === "fragment" ? "fragment" : "vertex";
-  const baseConsts = variant.constants && variant.constants[constStage] ? variant.constants[constStage] : null;
+  const baseConsts: Record<string, number> | null = variant.constants && variant.constants[constStage] ? variant.constants[constStage] : null;
   let merged: Record<string, number> | undefined;
   if (baseConsts || extraConstants) {
     merged = Object.assign({}, baseConsts || {});

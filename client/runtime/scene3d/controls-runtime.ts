@@ -3,7 +3,7 @@
 // bootstrap-feature-scene3d-controls.js; mount-controls.ts keeps what a scene
 // without controls still runs.
 
-
+  function sceneMotionCancelFrame(handle: number): void;
   function sceneMotionCancelFrame() {
     const handle = arguments[0];
     const scheduler = window.__gosx && window.__gosx.motion && window.__gosx.motion.scheduler;
@@ -848,12 +848,12 @@
     }
 
     function onPointerLockChange(event: any) {
-      if (!flyMode || !controls.pointerLock) {
+      if (!flyMode || !controls!.pointerLock) {
         return;
       }
       const locked = scenePointerLockActive(canvas);
-      controls.pointerLocked = locked;
-      if (!locked && controls.active) {
+      controls!.pointerLocked = locked;
+      if (!locked && controls!.active) {
         sceneFlyFinishDrag(controls, canvas, detachDocumentListeners, event || { type: "pointerlockchange" });
       }
     }
@@ -911,7 +911,7 @@
         return;
       }
       if (flyMode) {
-        if (controls.active || !scenePointerCanStartDrag(controls, event)) return;
+        if (controls!.active || !scenePointerCanStartDrag(controls, event)) return;
         sceneFlyEnsureState(controls, readSourceCamera);
         startSceneDrag(controls, canvas, props, readViewport, attachDocumentListeners, event, true);
       } else {
@@ -920,7 +920,7 @@
       }
       // A drag takes the camera from a move in progress; a move's next step
       // would otherwise end the drag (applySceneControlsCamera clears active).
-      if (controls.active) sceneCameraMoveStop(sceneState);
+      if (controls!.active) sceneCameraMoveStop(sceneState);
     }
 
     function onPointerMove(event: any) {
@@ -947,7 +947,7 @@
     }
 
     function scheduleFlyMovement() {
-      if (!flyMode || flyFrame || controls.keys.size === 0) {
+      if (!flyMode || flyFrame || controls!.keys.size === 0) {
         return;
       }
       flyLastFrameMS = sceneNowMilliseconds();
@@ -960,7 +960,7 @@
         if (sceneFlyApplyMovement(controls, readSourceCamera, delta)) {
           scheduleRender("controls");
         }
-        if (controls.keys.size > 0) {
+        if (controls!.keys.size > 0) {
           flyFrame = sceneMotionRequestFrame.call(null, step);
         }
       };
@@ -990,7 +990,7 @@
     }
 
     function clearFlyKeys() {
-      controls.keys.clear();
+      controls!.keys.clear();
       if (flyFrame) {
         sceneMotionCancelFrame.call(null, flyFrame);
         flyFrame = 0;
@@ -1009,7 +1009,7 @@
         if (applyOrbitAction(sceneOrbitKeyCode(event))) event.preventDefault?.();
         return;
       }
-      if (document.activeElement !== canvas && !controls.touched) {
+      if (document.activeElement !== canvas && !controls!.touched) {
         return;
       }
       const key = sceneFlyKeyCode(event);
@@ -1017,7 +1017,7 @@
         return;
       }
       if (event && event.repeat) { event.preventDefault?.(); return; }
-      controls.keys.add(key);
+      controls!.keys.add(key);
       sceneCameraMoveStop(sceneState);
       sceneFlyApplyMovement(controls, readSourceCamera, 1 / 60);
       scheduleFlyMovement();
@@ -1033,7 +1033,7 @@
       if (!key) {
         return;
       }
-      controls.keys.delete(key);
+      controls!.keys.delete(key);
       event.preventDefault?.();
     }
 
@@ -1050,7 +1050,7 @@
       if (orbitScope) orbitScope[method]("click", onOrbitClick);
       if (flyMode) {
         document[method]("keyup", onKeyUp);
-        if (controls.pointerLock) {
+        if (controls!.pointerLock) {
           for (const type of ["pointerlockchange", "mozpointerlockchange", "webkitpointerlockchange"]) {
             document[method](type, onPointerLockChange);
           }

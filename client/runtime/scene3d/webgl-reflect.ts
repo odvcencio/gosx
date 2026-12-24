@@ -213,7 +213,7 @@ function sceneReflectWebGLDrawOpaque(gl: any, ctx: any, view: any, proj: any) {
   const originalView = new Float32Array(ctx.view), originalProj = new Float32Array(ctx.proj), cameraY = ctx.camera.y;
   // Frame uploads in skinned/rigid programs read these retained arrays. Use
   // the mirrored camera for every program, then restore before the ocean.
-  const maps = [ctx.visibility,ctx.batches].filter(Boolean), entries = maps.map(m => Array.from(m.entries()));
+  const maps: Map<unknown, unknown>[] = [ctx.visibility,ctx.batches].filter(Boolean), entries = maps.map(m => Array.from(m.entries()));
   maps.forEach(m => m.clear());
   ctx.view.set(view); ctx.proj.set(proj); ctx.camera.y = 2*level-cameraY;
   // UBO-backed programs read the frame from SceneFrameUBO, where the main

@@ -1548,6 +1548,7 @@ function createSceneOverlayDom(host: any) {
   // arguments[1] the four projected plane corners, with null entries behind the
   // camera. Read through arguments so the function adds no implicit-any
   // parameters and stays plain JavaScript for the test harnesses.
+  function sceneHTMLPerspectiveTransform(host: HTMLElement, corners: ({ x: number; y: number } | null)[]): string | null;
   function sceneHTMLPerspectiveTransform() {
     const element = arguments[0], corners = arguments[1];
     if (!Array.isArray(corners) || corners.length !== 4) return null;

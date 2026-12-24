@@ -65,7 +65,7 @@
               surfaceID: String(surfaceID || ""),
               dataURL: null,
               reason: "capture-failed",
-              error: err && err.message ? String(err.message) : String(err || ""),
+              error: err && (err as Error).message ? String((err as Error).message) : String(err || ""),
             };
           }
         },
@@ -144,7 +144,7 @@
         diagnostics: [{
           severity: "error",
           code: "scene.debug.snapshot_failed",
-          message: err && err.message ? String(err.message) : String(err || ""),
+          message: err && (err as Error).message ? String((err as Error).message) : String(err || ""),
         }],
       };
     }
@@ -298,7 +298,7 @@
     const memoized = script && memo && memo.element === script ? memo.value : null;
     if (!memoized && (!script || !script.textContent)) return out;
     try {
-      const manifest = memoized || JSON.parse(script.textContent);
+      const manifest = memoized || JSON.parse(script!.textContent);
       const engines = Array.isArray(manifest && manifest.engines) ? manifest.engines : [];
       for (let ei = 0; ei < engines.length; ei += 1) {
         const scene = engines[ei] && engines[ei].props && engines[ei].props.scene;
@@ -568,7 +568,7 @@
   function sceneDebugFeatureMatrix(bundle: any, state: any, rendererKind: any) {
     const features: Record<string, any> = {};
     sceneDebugAddFeature(features, sceneDebugKindFeature("backend", rendererKind, ""), 1);
-    const objects = []
+    const objects = ([] as { kind?: string }[])
       .concat(Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [])
       .concat(sceneDebugCollectionArray(state && state.objects));
     for (let i = 0; i < objects.length; i += 1) {

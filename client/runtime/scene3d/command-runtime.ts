@@ -389,7 +389,7 @@
       if (!timedPoses) {
         if (timedPoseLoad || !window.__gosx_scene3d_pose_interpolation) {
           timedPoseLoad ||= window.__gosx_load_pose_interp().then(initTimed).finally(() => { timedPoseLoad = undefined; });
-          return timedPoseLoad.then(() => dispatchPoseFrame(target, frame, opts));
+          return timedPoseLoad!.then(() => dispatchPoseFrame(target, frame, opts));
         }
         initTimed(window.__gosx_scene3d_pose_interpolation);
       }

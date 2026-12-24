@@ -189,7 +189,7 @@
     var view = asUint8Array(bytes);
     var batchId = pendingBatchID(view);
     var key = batchId === null ? "unparsed" : "id:" + batchId;
-    var kind = batchId === null ? -1 : view[5];
+    var kind = batchId === null ? -1 : view![5];
     var entry: any = { sceneState: sceneState, collection: sceneState.instancedMeshes, bytes: view ? view.slice() : bytes, scheduleRender: scheduleRender, kind: kind, result: null };
     var bucket = pendingFrames.get(mount);
     if (!bucket) {

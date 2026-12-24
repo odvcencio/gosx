@@ -191,7 +191,7 @@
     try {
       animationApi = await ensureAnimationFeatureLoaded();
     } catch (error) {
-      console.warn("[gosx] failed to load Scene3D animation support:", error && error.message ? error.message : error);
+      console.warn("[gosx] failed to load Scene3D animation support:", error && (error as Error).message ? (error as Error).message : error);
       return;
     }
     if (!animationApi || typeof animationApi.buildNodeTransforms !== "function" || typeof animationApi.computeJointMatrices !== "function"

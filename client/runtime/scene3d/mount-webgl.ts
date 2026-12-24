@@ -157,7 +157,7 @@
         isCurrent,
       });
     } catch (error) {
-      console.warn("[gosx] failed to prepare initial Scene3D shaders:", error && error.message ? error.message : error);
+      console.warn("[gosx] failed to prepare initial Scene3D shaders:", error && (error as Error).message ? (error as Error).message : error);
       return null;
     }
   }
@@ -939,7 +939,7 @@
       if (capability && (props.scene || props).waterSystems?.length) await sceneEnsureLazyChunkLoaded("webgpu-water");
       return sceneWebGPUAvailable();
     } catch (error) {
-      console.warn("[gosx] failed to prepare Scene3D WebGPU backend:", error && error.message ? error.message : error);
+      console.warn("[gosx] failed to prepare Scene3D WebGPU backend:", error && (error as Error).message ? (error as Error).message : error);
       return false;
     }
   }
@@ -1040,7 +1040,7 @@
     try {
       return !!(await ensureWebGLFeatureLoaded());
     } catch (error) {
-      console.warn("[gosx] failed to prepare Scene3D WebGL backend:", error && error.message ? error.message : error);
+      console.warn("[gosx] failed to prepare Scene3D WebGL backend:", error && (error as Error).message ? (error as Error).message : error);
       return false;
     }
   }
@@ -1126,10 +1126,10 @@
       }
       return ready;
     } catch (error) {
-      console.warn("[gosx] failed to prepare Scene3D IBL products:", error && error.message ? error.message : error);
+      console.warn("[gosx] failed to prepare Scene3D IBL products:", error && (error as Error).message ? (error as Error).message : error);
       gosxSceneEmit("warn", "ibl-loader-unavailable", {
         reason: "ktx2-feature-load-failed",
-        error: error && error.message ? String(error.message) : String(error),
+        error: error && (error as Error).message ? String((error as Error).message) : String(error),
       });
       return false;
     }
@@ -1281,7 +1281,7 @@
       return !!(await ensureComputeFeatureLoaded());
     } catch (error) {
       console.warn("[gosx] failed to prepare Scene3D compute systems:",
-        error && error.message ? error.message : error);
+        error && (error as Error).message ? (error as Error).message : error);
       return false;
     }
   }
@@ -1370,7 +1370,7 @@
       return !!(await ensureDecompressFeatureLoaded());
     } catch (error) {
       console.warn("[gosx] failed to prepare Scene3D compressed data:",
-        error && error.message ? error.message : error);
+        error && (error as Error).message ? (error as Error).message : error);
       return false;
     }
   }
@@ -1693,7 +1693,7 @@
         });
         return matched ? sceneFullModelFromProgressive(model) : model;
       });
-      const firstOK = results.find(function(result) { return result && result.ok; });
+      const firstOK = results.find(function(result) { return result && result.ok; })!;
       publishSceneProgressiveModelStatus(mount, "swap-issued", {
         modelID: firstOK.entry.model.id,
         modelIndex: firstOK.entry.index,
@@ -2020,7 +2020,7 @@
         currentGeneration: state._modelHydrationGeneration,
         committed: false,
         stage: "declarations",
-        error: error && error.message ? error.message : error,
+        error: error && (error as Error).message ? (error as Error).message : error,
         counts,
       });
       return sceneModelHydrationOutcome(counts, generation, "failed", false, false, "declarations");

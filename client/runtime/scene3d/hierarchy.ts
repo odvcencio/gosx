@@ -120,7 +120,7 @@
       // mesh's authored placement out again.
       if (group.rest) { sceneGroupMultiply(node.delta,local,group.rest,0); local=node.delta; }
       if (group.parentNode) {
-        const parent=frame.nodes.get(group.parentNode);
+        const parent=frame!.nodes.get(group.parentNode);
         if (!parent) throw new Error("Scene3D group has an unknown parent");
         sceneGroupMultiply(node.world,evaluate(parent),local,0);
       } else node.world.set(local);

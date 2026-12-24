@@ -2951,7 +2951,7 @@
 
   function createSceneWaterRendererWebGL(gl: any, canvas: any, entry: any) {
     if (!gl || !entry) return null;
-    var sim = createSceneWaterSimWebGL(gl, entry);
+    var sim = createSceneWaterSimWebGL(gl, entry)!; // the functions below run only past this null check
     if (!sim) return null;
 
     var descriptors = entry.shaderDescriptors && typeof entry.shaderDescriptors === "object"
@@ -3150,7 +3150,7 @@
       const arr = [0, 1, 2].map(() => sceneWaterRenderCreateColorDepthTarget(gl, size));
       if (arr.some(t => !t)) { arr.forEach(disposeWaterColorTarget); return null; }
       arr.forEach(t => {
-        gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo); gl.viewport(0, 0, t.size, t.size);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, t!.fbo); gl.viewport(0, 0, t!.size, t!.size);
         gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       });
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -5749,7 +5749,7 @@
         }
         try {
           for (const record of records) {
-            if (!gl.getProgramParameter(record.program, extension.COMPLETION_STATUS_KHR)) {
+            if (!gl.getProgramParameter(record!.program, extension.COMPLETION_STATUS_KHR)) {
               schedulePoll();
               return;
             }
@@ -5980,7 +5980,7 @@
     return state;
   }
 
-  function scenePBRProgramReady(gl: WebGL2RenderingContext, program: WebGLProgram) {
+  function scenePBRProgramReady(gl: WebGL2RenderingContext, program: WebGLProgram | null) {
     if (!program) return false;
     const record = scenePBRProgramStates.get(program);
     return !record || record.status === "ready";
@@ -6090,7 +6090,7 @@
     const compiled = scenePBRBuildProgram(gl, vertexSource, fragmentSource, label);
     if (!compiled) return null;
     function finishProgram() {
-      const info = initialize(compiled.program, compiled);
+      const info = initialize(compiled!.program, compiled!);
       return info ? Object.assign({}, compiled, info) : null;
     }
     return scenePBRDeferredProgramInfo(gl, compiled.program, finishProgram, compiled);
@@ -9474,7 +9474,7 @@
       if (!fs) { gl.deleteShader(vs); return failPointsAuthoredGLProgram(cacheKey, "fragment shader"); }
       var prog = scenePBRLinkProgram(gl, vs, fs, "Points authored '" + layerID + "'");
       if (!prog) return failPointsAuthoredGLProgram(cacheKey, "program link");
-      var deferred = scenePBRDeferredProgramInfo(gl, prog, () => scenePointsProgramInfo(gl, prog, vs, fs), { vertexShader: vs, fragmentShader: fs });
+      var deferred = scenePBRDeferredProgramInfo(gl, prog, () => scenePointsProgramInfo(gl, prog!, vs!, fs!), { vertexShader: vs, fragmentShader: fs });
       pointsAuthoredGLPrograms.set(cacheKey, deferred);
       return deferred;
     }

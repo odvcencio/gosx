@@ -89,7 +89,7 @@ function wgpuBuildShadowTileData(req: any, size: number, cam: any, viewMatrix: F
   if (req.kind === "directional") {
     const raw = typeof sceneShadowLightSpaceMatrix === "function" ? sceneShadowLightSpaceMatrix(req.light, bounds) : null;
     if (req.tileCount === 1 && raw) {
-      matrices.push(sceneWebGPUShadowDepthMatrix(raw));
+      matrices.push(sceneWebGPUShadowDepthMatrix(raw)!);
       splitFars.push(sceneNumber(cam.far, 100));
       biasScales.push(1);
     } else {
@@ -109,7 +109,7 @@ function wgpuBuildShadowTileData(req: any, size: number, cam: any, viewMatrix: F
     matrices.push(...window.__gosx_scene3d_shadows_api.sceneShadowAtlasPointMatrices(px, py, pz, window.__gosx_scene3d_shadows_api.sceneShadowAtlasPointRange(req.light, bounds)));
   } else {
     const rawSpot = typeof sceneShadowLightSpaceMatrix === "function" ? sceneShadowLightSpaceMatrix(req.light, bounds) : null;
-    matrices.push(rawSpot ? sceneWebGPUShadowDepthMatrix(rawSpot) : new Float32Array(16));
+    matrices.push(rawSpot ? sceneWebGPUShadowDepthMatrix(rawSpot)! : new Float32Array(16));
     splitFars.push(sceneNumber(req.light.range, 0) || 50);
     biasScales.push(1);
   }

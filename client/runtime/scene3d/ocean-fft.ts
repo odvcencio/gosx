@@ -214,7 +214,7 @@
   function probeSample(x: number, z: number, level: number, nowMs?: number): any {
     const k = probe.k++;
     if (probe.collect.length < MAX_POINTS) probe.collect.push({ x: x, z: z });
-    const now = Number.isFinite(nowMs) ? nowMs : (typeof performance !== "undefined" ? performance.now() : 0), last = probe.latest;
+    const now = Number.isFinite(nowMs) ? nowMs! : (typeof performance !== "undefined" ? performance.now() : 0), last = probe.latest;
     if (!last || k >= last.count || now - last.at > STALE_MS) return null;
     if (Math.abs(last.points[k].x - x) > 8 || Math.abs(last.points[k].z - z) > 8) return null; // the vessel jumped; the readback is for elsewhere
     const prev = probe.previous && probe.previous.count > k ? probe.previous : null;
@@ -372,7 +372,7 @@
           };
           meta.drop = function (): void { target.state = "free"; };
           issued(meta);
-        } catch (error) { hostProbe.failed = String(error && error.message || error); }
+        } catch (error) { hostProbe.failed = String(error && (error as Error).message || error); }
       },
       dispose: function (): void {
         for (const slot of hg.slots) { slot.state = "disposed"; slot.buffer.destroy(); }
@@ -582,7 +582,7 @@
         target.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush();
         target.state = "fenced"; target.meta = { n: n };
         issued(target.meta);
-      } catch (error) { hostProbe.failed = String(error && error.message || error); } finally { G.glState.restore(gl, saved); }
+      } catch (error) { hostProbe.failed = String(error && (error as Error).message || error); } finally { G.glState.restore(gl, saved); }
     }
     // bind attaches the cascade textures to units 4 to 12 and uploads the surface uniform; call it with the ocean program in use.
     function bind(g: any, program: any): void {

@@ -31,7 +31,7 @@
       document.dispatchEvent(new CustomEvent("gosx:scene3d:perf", { detail: sample }));
     }
   }
-
+  type WgpuFrameError = { pipelineValidation?: boolean; message?: string };
   function wgpuCreatePipelineGuard(canvas: any): any {
     // deferKey names the optional work (a post effect, exposure, warm-up) whose
     // pipelines are being requested. deferred counts the unfinished ones by that
@@ -61,8 +61,8 @@
         try { return render(bundle, viewport, frameMeta); }
         catch (error) {
           wgpuSubmitPendingFrame(guard, error);
-          if (!error || !error.pipelineValidation) fail("frame", String(error && error.message || error));
-          return error && error.pipelineValidation ? "pending" : "failed";
+          if (!error || !(error as WgpuFrameError).pipelineValidation) fail("frame", String(error && (error as WgpuFrameError).message || error));
+          return error && (error as WgpuFrameError).pipelineValidation ? "pending" : "failed";
         } finally { guard.frameEncoder = guard.framePass = guard.frameCleanup = guard.frameAbort = null; endFrame(); }
       };
     }
@@ -161,7 +161,7 @@
       if (guard.frameAbort) guard.frameAbort();
       if (guard.frameCleanup) guard.frameCleanup();
       guard.submit([guard.frameEncoder.finish()]);
-    } catch (failure) { guard.fail("frame", String(failure && failure.message || failure)); }
+    } catch (failure) { guard.fail("frame", String(failure && (failure as Error).message || failure)); }
     finally { device?.popErrorScope?.().catch(function() {}); }
   }
 
@@ -1329,7 +1329,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
         return error || new Error(message);
       });
     } catch (error) {
-      var message = error && error.message ? error.message : String(error);
+      var message = error && (error as Error).message ? (error as Error).message : String(error);
       if (wgpuIsErrorScopeLifecycleMessage(message)) {
         return Promise.resolve(null);
       }
@@ -1703,7 +1703,7 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
         return true;
       } catch (err) {
         initFailed = true;
-        stats.lastError = String(err && (err.message || err) || "pick-init-failed");
+        stats.lastError = String(err && ((err as Error).message || err) || "pick-init-failed");
         adapter.onError?.(stats.lastError);
         return false;
       }
@@ -1735,7 +1735,7 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
         idHeight = height;
         return true;
       } catch (err) {
-        stats.lastError = String(err && (err.message || err) || "pick-target-failed");
+        stats.lastError = String(err && ((err as Error).message || err) || "pick-target-failed");
         adapter.onError?.(stats.lastError);
         return false;
       }
@@ -1883,7 +1883,7 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
           usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
         });
       } catch (err) {
-        stats.lastError = String(err && (err.message || err) || "pick-staging-failed");
+        stats.lastError = String(err && ((err as Error).message || err) || "pick-staging-failed");
         failPending(request);
         return false;
       }
@@ -2015,7 +2015,7 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
         try {
           id = new Uint32Array(staging.getMappedRange(0, 4).slice(0))[0] >>> 0;
         } catch (err) {
-          stats.lastError = String(err && (err.message || err) || "pick-map-failed");
+          stats.lastError = String(err && ((err as Error).message || err) || "pick-map-failed");
         }
         try { staging.unmap(); } catch {}
         staging.destroy();
@@ -2893,7 +2893,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
         // Pipeline validation can submit an interrupted pass with only its clear.
         shadowSlot.staticKey = null;
         var draws = renderShadowPass(drawState, s.device, encoder, shadowSlot.staticMatrix, frame.bundle, { view: shadowSlot.staticView, lightSlot: slot, arenaSlot: 8, arenaSlots: 10, staticLayer: true }, frame.buffers);
-        shadowSlot.staticReady = draws > 0;
+        shadowSlot.staticReady = draws! > 0;
         if (shadowSlot.staticReady) {
           staticDrawn = 1;
           (frame.staticKeys ??= new Map()).set(shadowSlot, staticKey);
@@ -2909,7 +2909,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     frame.crowd.lightView(frame.crowdEncoder, lightMatrix, slot);
     var casterDraws = 0;
     for (var c = 0; c < cascades; c++) {
-      casterDraws += renderShadowPass(drawState, s.device, encoder, shadowSlot.cascades[c].lightMatrix, frame.bundle, { view: shadowSlot.layerViews[c], lightSlot: slot, arenaSlot: c * 2 + slot, arenaSlots: 10, skipStatic: shadowSlot.staticReady, bundleOwner: s }, frame.buffers);
+      casterDraws += renderShadowPass(drawState, s.device, encoder, shadowSlot.cascades[c].lightMatrix, frame.bundle, { view: shadowSlot.layerViews[c], lightSlot: slot, arenaSlot: c * 2 + slot, arenaSlots: 10, skipStatic: shadowSlot.staticReady, bundleOwner: s }, frame.buffers)!;
     }
     // Static layer passes drawn since mount (it is drawn only when its key changes), and the lights that hold one now.
     s.telemetryState.staticShadowPassesTotal = (s.telemetryState.staticShadowPassesTotal || 0) + staticDrawn;
@@ -3846,7 +3846,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
         mainPass = encoder.beginRenderPass(mainPassDescriptor);
       }
 
-      var wboitAlphaRes = encodeWebGPUWBOITAlphaDraws(s, { wboitEnabled, drawList, instancedDrawList, mainPass, mainPassDescriptor, mainColorAttachment, specularAttachment, mainDepthTargetView, encoder, scaledW, scaledH, sampleCount, postEffects, bundle, materials, frameBindGroup, pbrSceneBuffers, gpuDriven, crowd, frameRequest: frameMeta?.frameRequest });
+      var wboitAlphaRes: ReturnType<typeof encodeWebGPUWBOITAlphaDraws> | undefined = encodeWebGPUWBOITAlphaDraws(s, { wboitEnabled, drawList, instancedDrawList, mainPass, mainPassDescriptor, mainColorAttachment, specularAttachment, mainDepthTargetView, encoder, scaledW, scaledH, sampleCount, postEffects, bundle, materials, frameBindGroup, pbrSceneBuffers, gpuDriven, crowd, frameRequest: frameMeta?.frameRequest });
       if (wboitAlphaRes) mainPass = wboitAlphaRes.pass;
       if (!wboitAlphaRes || !wboitAlphaRes.handledPBRAlpha) {
         if (drawList.alpha.length > 0) drawPBRObjects(drawState, s.device, mainPass, drawList.alpha, bundle, materials, frameBindGroup, "alpha", false, pbrSceneBuffers, telemetryState.frameStats, frameMeta?.frameRequest);
@@ -4345,7 +4345,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
         // already called getContext("webgpu") above), so the mount
         // code can't fall back to WebGL — but at least we log loudly
         // and stop doing broken work.
-        s.initError = String(err && (err.message || err) || "unknown error");
+        s.initError = String(err && ((err as Error).message || err) || "unknown error");
         console.warn("[gosx] WebGPU sync init failed:", err);
         s.initFailed = true;
       }

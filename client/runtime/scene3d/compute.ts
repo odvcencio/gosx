@@ -1199,11 +1199,11 @@
       },
 
       dispose: function() {
-        particles = null;
-        positions = null;
-        sizes = null;
-        colors = null;
-        opacities = null;
+        particles = null!;
+        positions = null!;
+        sizes = null!;
+        colors = null!;
+        opacities = null!;
       },
     };
   }

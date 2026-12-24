@@ -1000,7 +1000,7 @@ interface ElioVFXLiveStepResult {
     const bgCache = new Map<string, { pipeline: any; views: any[]; group: any }>();
     function cachedBindGroup(key: string, pipeline: any, entries: any[], views: any[] = []): any {
       const cached = bgCache.get(key);
-      if (cached?.pipeline === pipeline && views.every((view, index) => view === cached.views[index])) return cached.group;
+      if (cached?.pipeline === pipeline && views.every((view, index) => view === cached!.views[index])) return cached!.group;
       const layout = pipeline.getBindGroupLayout ? pipeline.getBindGroupLayout(0) : undefined;
       const group = device.createBindGroup({ label: prefix + key, layout, entries });
       bgCache.set(key, { pipeline, views, group });

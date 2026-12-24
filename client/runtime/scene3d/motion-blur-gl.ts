@@ -149,7 +149,7 @@ void main() {
       }
       return p;
     }
-    function uniform(program: any, name: string): any { return locations.get(program)[name]; }
+    function uniform(program: any, name: string): any { return locations.get(program)![name]; }
     function makeTarget(width: number, height: number, internal: number, format: number): any {
       const texture = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, texture);
