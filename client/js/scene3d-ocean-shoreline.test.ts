@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 const { createBoardWebGPUHarness } = require("./runtime-test-harness.ts");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 
-function oceanRecord(bathymetry) {
+function oceanRecord(bathymetry: object) {
   return { level: 0, windDirection: 0, waveHeight: 0.8, waveLength: 18, choppiness: 0.6, speed: 1,
     deepColor: "#03141f", shallowColor: "#1f6f78", scatterColor: "#2fa58f", foamColor: "#e9eef0",
     clarity: 4, roughness: 0.06, foam: 0.6, surf: 0.5, extent: 4000, bathymetry };

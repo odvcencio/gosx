@@ -21,11 +21,11 @@ const {
   createWebGLRendererForPost,
 } = require("./runtime-test-harness.ts");
 
-function manifest(chunk, sources) {
+function manifest(chunk: string, sources: string[]) {
   return { chunks: [{ name: chunk, sources }] };
 }
 
-function sourceContract(backend, sources) {
+function sourceContract(backend: string, sources: string[]) {
   return {
     sourceSets: {
       [backend]: {
@@ -37,7 +37,7 @@ function sourceContract(backend, sources) {
   };
 }
 
-function gitInit(root) {
+function gitInit(root: string) {
   try {
     require("node:child_process").execFileSync("git", ["-C", root, "init", "-q"], { stdio: "ignore" });
     require("node:child_process").execFileSync("git", ["-C", root, "add", "."], { stdio: "ignore" });
@@ -47,7 +47,7 @@ function gitInit(root) {
   }
 }
 
-function clone(value) {
+function clone<Value>(value: Value): Value {
   return JSON.parse(JSON.stringify(value));
 }
 
@@ -69,7 +69,7 @@ test("renderer source sets are manifest-ordered and reject missing, reordered, d
   const sources = ["../runtime/scene3d/webgpu.ts", "bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts"];
   const contract = sourceContract(backend, sources);
   const chunk = contract.sourceSets[backend].chunk;
-  const resolve = (listed, available = sources) => rendererBackendSources(backend, {
+  const resolve = (listed: string[], available = sources) => rendererBackendSources(backend, {
     contract,
     manifest: manifest(chunk, listed),
     availableSources: available,
@@ -336,7 +336,7 @@ test("extra protected renderer sources receive full physical validation", () => 
         },
       },
     };
-    const run = (extraProtectedSources) => rendererBackendSources("webgpu", {
+    const run = (extraProtectedSources: string[]) => rendererBackendSources("webgpu", {
       root: clientRoot,
       contract: {
         ...baseContract,
@@ -480,7 +480,7 @@ test("governed renderer sources reject single listed hardlinks with out-of-roste
     try {
       fs.linkSync(outside, governed);
     } catch (err) {
-      t.skip(`hardlinks unavailable on this filesystem: ${err.message}`);
+      t.skip(`hardlinks unavailable on this filesystem: ${(err as Error).message}`);
     }
     const chunk = "bootstrap-feature-scene3d-webgpu.js";
     const sources = ["../runtime/scene3d/webgpu.ts"];
@@ -498,7 +498,7 @@ test("governed renderer sources reject single listed hardlinks with out-of-roste
   }
 });
 
-function physicalLines(source) {
+function physicalLines(source: string) {
   if (source.length === 0) return 0;
   return source.split("\n").length - (source.endsWith("\n") ? 1 : 0);
 }
@@ -528,13 +528,13 @@ test("governance line budget records the live authored governance surface", () =
   assert.ok(actual <= architecture.governanceBudgetRevision.revisedGovernanceLineBudget);
 });
 
-function rendererSetSizes(chunks) {
-  const sum = (suffix) => chunks.reduce((total, chunk) => total + fs.statSync(require("./built-runtime.ts").builtFile(chunk + suffix)).size, 0);
+function rendererSetSizes(chunks: string[]) {
+  const sum = (suffix: string) => chunks.reduce((total, chunk) => total + fs.statSync(require("./built-runtime.ts").builtFile(chunk + suffix)).size, 0);
   return { raw: sum(""), gzip: sum(".gz"), brotli: sum(".br") };
 }
 
-function assertAtOrBelow(actual, baseline, label, t) {
-  for (const metric of ["raw", "gzip", "brotli"]) {
+function assertAtOrBelow(actual: ReturnType<typeof rendererSetSizes>, baseline: typeof actual, label: string, t?: import("node:test").TestContext) {
+  for (const metric of ["raw", "gzip", "brotli"] as const) {
     const result = evaluateSizeBudget(actual[metric], baseline[metric], metric);
     if (result.warningExceeded && !result.hardLimitExceeded && t) {
       t.diagnostic(
@@ -560,7 +560,7 @@ test("renderer-set bytes cannot hide material growth between base and lazy chunk
   );
 });
 
-function assertRendererABI(renderer, backend) {
+function assertRendererABI(renderer: { [member: string]: unknown; texturePreparation: { load: unknown; generation: { disposed?: unknown } } }, backend: string) {
   const contract = architecture.rendererABI;
   assert.deepEqual(Object.keys(renderer).sort(), contract.implementations[backend]);
   assert.equal(renderer.kind, backend);
@@ -579,8 +579,8 @@ function assertRendererABI(renderer, backend) {
 }
 
 test("WebGL and WebGPU pin the mount-facing renderer ABI while queuePick stays experimental", async () => {
-  const webgl = createWebGLRendererForPost().renderer;
-  const webgpu = (await createBoardWebGPUHarness()).renderer;
+  const webgl: Omit<import("./runtime-test-harness.ts").WebGLSceneRenderer, never> = createWebGLRendererForPost().renderer; // Omit makes the members readable by any name
+  const webgpu: Omit<import("./runtime-test-harness.ts").WebGPUSceneRenderer, never> = (await createBoardWebGPUHarness()).renderer;
   try {
     assertRendererABI(webgl, "webgl");
     assertRendererABI(webgpu, "webgpu");

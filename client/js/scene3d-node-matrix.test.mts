@@ -26,12 +26,12 @@ const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("t
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
 
-function readSource(name) {
+function readSource(name: string) {
   return fs.readFileSync(name.startsWith("../") ? path.join(__dirname, name) : path.join(srcDir, name), "utf8");
 }
 
 function createMixerContext() {
-  const sandbox = {
+  const sandbox: import("node:vm").Context = {
     console: { warn: () => {}, error: () => {}, log: () => {} },
     Math,
     JSON,
@@ -52,7 +52,7 @@ function createMixerContext() {
   return { context, sandbox };
 }
 
-function run(context, expression) {
+function run(context: import("node:vm").Context, expression: string) {
   return JSON.parse(JSON.stringify(vm.runInContext(expression, context)));
 }
 

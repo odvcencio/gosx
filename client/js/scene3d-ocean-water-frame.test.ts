@@ -9,6 +9,31 @@ const ts = createRequire(path.join(__dirname, "..", "runtime", "package.json"))(
 const { makeFakeGPUDevice } = require("./runtime-test-harness.ts");
 const { RecordingGL, loadSources, floatCaps, runnerContext } = require("./elio-graph-test-support.ts");
 
+type RecordingGL = import("./elio-graph-test-support.ts").RecordingGL;
+type RecordedDraw = import("./elio-graph-test-support.ts").RecordedDraw;
+type RecordedFramebuffer = import("./elio-graph-test-support.ts").RecordedFramebuffer;
+type RecordedProgram = import("./elio-graph-test-support.ts").RecordedProgram;
+type UniformLocation = import("./elio-graph-test-support.ts").UniformLocation;
+type VMContext = import("./elio-graph-test-support.ts").VMContext;
+type FakeGPU = import("./runtime-test-harness.ts").FakeGPU;
+type FakeGPUBuffer = import("./runtime-test-harness.ts").FakeGPUBuffer;
+type FakeGPUComputePipeline = import("./runtime-test-harness.ts").FakeGPUComputePipeline;
+type FakeWebGLContext = import("./runtime-test-harness.ts").FakeWebGLContext;
+type Ocean = import("./elio-graph-test-support.ts").Ocean;
+type OceanAPI = import("./elio-graph-test-support.ts").OceanAPI;
+type OceanGLAPI = import("./elio-graph-test-support.ts").OceanGLAPI;
+type OceanGLHost = import("./elio-graph-test-support.ts").OceanGLHost;
+type OceanHost = import("./elio-graph-test-support.ts").OceanHost;
+type OceanResources<Engine extends WebGPUOceanEngine | WebGLOceanEngine> = import("./elio-graph-test-support.ts").OceanResources<Engine>;
+type PassFailure = import("./elio-graph-test-support.ts").PassFailure;
+type WebGLOceanEngine = import("./elio-graph-test-support.ts").WebGLOceanEngine;
+type WebGLPostHarness = import("./runtime-test-harness.ts").WebGLPostHarness;
+type WebGPUOceanEngine = import("./elio-graph-test-support.ts").WebGPUOceanEngine;
+
+type WaterSink = (record: Float64Array) => void;
+interface WaterMount { __gosxOceanWater?: Float64Array; __gosxOceanWaterSinks?: Set<WaterSink>; }
+type OceanMount = WaterMount & import("./elio-graph-test-support.ts").AttributeMount;
+
 const scene3d = path.join(__dirname, "..", "runtime", "scene3d");
 const backend = fs.readFileSync(path.join(scene3d, "mount-backend.ts"), "utf8");
 // recordSceneWaterFrame is what the mount calls after each drawn frame; it records the ocean first.
@@ -18,24 +43,29 @@ const CHUNK = ["ocean-fft-surface.ts", "ocean-fft-surface-gl.ts", "ocean-fft.ts"
 // Indices of the record: the oceanWater* constants in engine/wasm/scene_js.go.
 const SEQ = 0, TIME = 1, X = 2, Z = 3, SPECTRAL = 4, SCALE = 5, DRIFT_X = 6, DRIFT_Z = 7, AT = 8, GEN = 9;
 
-function page(options = {}) {
+interface PageOptions { chunk?: boolean; now?: () => number; }
+function page(options: PageOptions = {}) {
   const context = runnerContext({ Float64Array, performance: { timeOrigin: 1e12, now: () => options.now ? options.now() : 0 }, GPUBufferUsage: { MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, QUERY_RESOLVE: 512 }, GPUTextureUsage: { COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 }, GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 } });
   if (options.chunk !== false) loadSources(context, CHUNK);
   context.ensureSceneGatedFeatureLoaded = () => Promise.resolve({});
   vm.runInContext(ts.transpileModule(recordSource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText + "\nthis.recordFrame = recordSceneWaterFrame;", context);
   return context;
 }
-const ocean = (extra) => Object.assign({ level: 0, spectrum: { windSpeed: 9 }, graphParams: { windSpeed: 9, foamThreshold: 0.3, driftX: 2, driftZ: -1 }, graphTween: 0 }, extra);
-const bundle = (o) => ({ environment: { ocean: o } });
-const close = (a, b, why) => assert.ok(Math.abs(a - b) < 1e-5, why + ": " + a + " vs " + b);
+const ocean = (extra?: Partial<Ocean>): Ocean => Object.assign({ level: 0, spectrum: { windSpeed: 9 }, graphParams: { windSpeed: 9, foamThreshold: 0.3, driftX: 2, driftZ: -1 }, graphTween: 0 }, extra);
+const bundle = (o: Ocean) => ({ environment: { ocean: o } });
+const close = (a: number, b: number, why: string) => assert.ok(Math.abs(a - b) < 1e-5, why + ": " + a + " vs " + b);
 
+interface WebGLPage {
+  context: VMContext; gl: RecordingGL; mount: OceanMount; record: Float64Array; resources: OceanResources<WebGLOceanEngine>; fft: OceanAPI;
+  draw(o: Ocean, time: number, outcome?: string): WebGLOceanEngine | null;
+}
 // A mount whose host asked for the record (what handle.oceanWater() does), and a renderer frame on WebGL2.
-function webgl2(options) {
-  const context = page(options), gl = new RecordingGL(), mount = { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } };
-  const api = context.window.__gosx_scene3d_ocean_fft_gl_api, resources = {}, textureCache = { _sceneTextureEpoch: 0 };
+function webgl2(options?: PageOptions): WebGLPage {
+  const context = page(options), gl = new RecordingGL(), mount: OceanMount = { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } };
+  const api: OceanGLAPI = context.window.__gosx_scene3d_ocean_fft_gl_api, resources: OceanResources<WebGLOceanEngine> = {}, textureCache = { _sceneTextureEpoch: 0 };
   const record = new Float64Array(340); mount.__gosxOceanWater = record;
   // One rendered frame: what sceneOceanWebGLDraw and renderMountedFrame do, in that order.
-  const draw = (o, time) => {
+  const draw = (o: Ocean, time: number) => {
     const eng = o.spectrum ? api.run(resources, gl, { ocean: o, tier: "high", time, camera: { x: 0, y: 30, z: 0 }, textureCache, mount, caps: floatCaps }) : null;
     if (!eng && resources.fft) { resources.fft.dispose(); resources.fft = null; }
     context.recordFrame(mount, bundle(o), time, "submitted");
@@ -50,7 +80,7 @@ test("WebGL2: the record is the graph's water frame, follows a drift change, hol
   p.draw(o, 100);
   assert.deepEqual([p.record[SEQ], p.record[SPECTRAL], p.record[X], p.record[TIME]], [1, 1, 0, 0], "first frame: dt is 0, the water has not moved");
   for (let i = 1; i <= 60; i++) p.draw(o, 100 + i / 60);
-  const w = p.fft.water();
+  const w = p.fft.water()!;
   close(p.record[X], 2, "driftX 2 m/s for one second"); close(p.record[Z], -1, "driftZ -1 m/s");
   close(p.record[TIME], 1, "wave time follows presentation time at timeScale 1");
   assert.deepEqual([p.record[X], p.record[Z], p.record[TIME]], [w.x, w.z, w.time], "exactly the graph's own values, not a recomputation");
@@ -74,7 +104,7 @@ test("WebGL2: a graph that cannot run reports the Gerstner fallback: no drift, t
   const p = webgl2(), o = ocean();
   const eng = p.draw(o, 10); p.draw(o, 11);
   assert.equal(p.record[SPECTRAL], 1);
-  eng.fail("surface-compile"); // the renderer's route for a surface it could not build
+  eng!.fail("surface-compile"); // the renderer's route for a surface it could not build
   assert.equal(p.draw(o, 12), null, "the renderer now draws Gerstner");
   assert.deepEqual([p.record[SPECTRAL], p.record[X], p.record[Z], p.record[TIME], p.record[SCALE], p.record[DRIFT_X]], [0, 0, 0, 12, 1, 0]);
   assert.equal(p.fft.water(), null);
@@ -91,7 +121,7 @@ test("a plain Gerstner ocean (no spectrum, no ocean-fft chunk) reports the scene
 });
 
 test("nothing is recorded until a host asks, and not for a scene without an ocean", () => {
-  const context = page({ chunk: false }), mount = {};
+  const context = page({ chunk: false }), mount: WaterMount = {};
   context.recordFrame(mount, bundle({ level: 0 }), 1, "submitted");
   assert.equal(mount.__gosxOceanWater, undefined, "the record is made by the handle's oceanWater(), not by the render path");
   mount.__gosxOceanWater = new Float64Array(340);
@@ -102,7 +132,7 @@ test("nothing is recorded until a host asks, and not for a scene without an ocea
 
 test("latency: a reading taken before a frame is recorded is that of the frame before, a worker's sink gets each frame as it is recorded", () => {
   let now = 0;
-  const p = webgl2({ now: () => now }), o = ocean(), sunk = [];
+  const p = webgl2({ now: () => now }), o = ocean(), sunk: number[][] = [];
   p.mount.__gosxOceanWaterSinks = new Set([(w) => sunk.push(Array.from(w))]);
   for (let i = 0; i <= 10; i++) { now = 1000 * i / 60; p.draw(o, 50 + i / 60); }
   // The host reads (to place the pose that the next render draws) after frame 10 and before frame 11 is recorded.
@@ -120,12 +150,12 @@ test("latency: a reading taken before a frame is recorded is that of the frame b
 // --- WebGPU ------------------------------------------------------------------------------------------------------------
 
 function webgpu() {
-  const context = page(), fake = makeFakeGPUDevice(), validation = new Map(), mount = { __gosxOceanWater: new Float64Array(340) };
-  const api = context.window.__gosx_scene3d_ocean_fft_api, resources = {};
-  const host = { device: fake.device, validation, guard: { disabled: new Set(), failures: [], fail(label, message) { this.failures.push({ label, message }); this.disabled.add("oceanFFT"); } }, camera: { x: 0, y: 30, z: 0 }, tier: "high",
+  const context = page(), fake = makeFakeGPUDevice(), validation: OceanHost["validation"] = new Map(), mount = { __gosxOceanWater: new Float64Array(340) };
+  const api: OceanAPI = context.window.__gosx_scene3d_ocean_fft_api, resources: OceanResources<WebGPUOceanEngine> = {};
+  const host: OceanHost = { device: fake.device, validation, guard: { disabled: new Set(), failures: [], fail(label, message) { this.failures.push({ label, message }); this.disabled.add("oceanFFT"); } }, camera: { x: 0, y: 30, z: 0 }, tier: "high",
     create(device, kind, descriptor) { const handle = { label: descriptor.label }; validation.set(handle, { ready: false, label: descriptor.label }); return handle; } };
   const settle = () => { for (const state of validation.values()) state.ready = true; };
-  const draw = (o, time) => {
+  const draw = (o: Ocean, time: number) => {
     api.frame(resources, Object.assign({}, host, { environment: { ocean: o }, time, encoder: fake.device.createCommandEncoder() }));
     context.recordFrame(mount, bundle(o), time, "submitted");
   };
@@ -139,7 +169,7 @@ test("WebGPU: the record is the graph's water frame through a drift change and a
   assert.equal(p.record[SPECTRAL], 1);
   for (let i = 1; i <= 60; i++) p.draw(o, 100 + i / 60);
   close(p.record[X], 2, "driftX 2 m/s for one second"); close(p.record[Z], -1, "driftZ"); close(p.record[TIME], 1, "wave time");
-  const w = p.api.water();
+  const w = p.api.water()!;
   assert.deepEqual([p.record[X], p.record[Z], p.record[TIME]], [w.x, w.z, w.time]);
   const o2 = ocean({ graphParams: { windSpeed: 9, foamThreshold: 0.3, driftX: -3, driftZ: 0 } });
   for (let i = 1; i <= 30; i++) p.draw(o2, 101 + i / 60);
@@ -171,8 +201,8 @@ test("the water frame is one reused object: publishing a frame allocates nothing
 test("the command bridge makes the record on the mount once, keeps each sink in a set, and has none for a handle without its mount", () => {
   const source = fs.readFileSync(path.join(scene3d, "command-runtime.ts"), "utf8");
   const text = source.slice(source.indexOf("  var oceanWater ="), source.indexOf("  var whenReady ="));
-  const mount = {}, records = new Map([["ship", { handle: {}, mount }], ["bare", { handle: {}, mount: null }]]);
-  const context = vm.createContext({ Float64Array, Set, record: (target) => records.get(target) || null });
+  const mount: WaterMount = {}, records = new Map([["ship", { handle: {}, mount }], ["bare", { handle: {}, mount: null }]]);
+  const context = vm.createContext({ Float64Array, Set, record: (target: string) => records.get(target) || null });
   vm.runInContext(ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText + "\nthis.oceanWater = oceanWater;", context);
   const first = context.oceanWater("ship");
   assert.equal(first.length, 340);
@@ -181,14 +211,14 @@ test("the command bridge makes the record on the mount once, keeps each sink in 
   assert.equal(mount.__gosxOceanWaterSinks, undefined, "a read adds no sink");
   const a = () => {}, b = () => {};
   context.oceanWater("ship", a); context.oceanWater("ship", b); context.oceanWater("ship", a);
-  assert.deepEqual([...mount.__gosxOceanWaterSinks], [a, b], "two engines watching one mount keep both sinks");
+  assert.deepEqual([...mount.__gosxOceanWaterSinks!], [a, b], "two engines watching one mount keep both sinks");
   context.oceanWater("ship", a, true);
-  assert.deepEqual([...mount.__gosxOceanWaterSinks], [b], "stopping one leaves the other");
-  mount.__gosxOceanWater[10] = 5; // a worker host asked for a probe
+  assert.deepEqual([...mount.__gosxOceanWaterSinks!], [b], "stopping one leaves the other");
+  mount.__gosxOceanWater![10] = 5; // a worker host asked for a probe
   context.oceanWater("ship", a, true);
-  assert.equal(mount.__gosxOceanWater[10], 5, "another sink is still watching");
+  assert.equal(mount.__gosxOceanWater![10], 5, "another sink is still watching");
   context.oceanWater("ship", b, true);
-  assert.equal(mount.__gosxOceanWater[10], 0, "the last sink gone: no host is left, so the page stops probing");
+  assert.equal(mount.__gosxOceanWater![10], 0, "the last sink gone: no host is left, so the page stops probing");
   assert.equal(context.oceanWater("bare"), null);
   assert.equal(context.oceanWater("missing"), null);
 });
@@ -210,7 +240,7 @@ test("the generation changes when the graph is rebuilt, and Time restarts with i
   const t = p.record[TIME];
   p.draw(o, 12);
   assert.equal(p.record[GEN], gen, "the same graph keeps its generation");
-  p.resources.fft.dispose(); p.resources.fft = null; // what a lost context or a tier change does
+  p.resources.fft!.dispose(); p.resources.fft = null; // what a lost context or a tier change does
   p.draw(o, 13); p.draw(o, 14);
   assert.notEqual(p.record[GEN], gen);
   assert.ok(p.record[TIME] < t + 2, "the new graph's clock restarted");
@@ -231,28 +261,30 @@ test("WebGL2: a wave clock follows the scene clock across frames the renderer di
 // --- the real WebGL renderer's ocean draw ----------------------------------------------------------------------------------
 
 const { createWebGLRendererForPost, makePointsBundle } = require("./runtime-test-harness.ts");
+// The fake context lacks some methods that the ocean draw calls; the test adds those by name.
+interface PatchableGL extends FakeWebGLContext { [name: string]: unknown; }
 // The renderer's own sceneOceanWebGLDraw runs against its fake context; the graph glue is the real one, driven by the recording
 // WebGL2 double (the fake context cannot run gather passes). The wrapper only hands the renderer an engine whose bind does nothing.
-function realDrawRenderer() {
+function realDrawRenderer(): { h: WebGLPostHarness; mount: WaterMount; context: VMContext; fft: OceanAPI } {
   const h = createWebGLRendererForPost({ fresh: true });
   const mount = h.env.document.createElement("div"); mount.appendChild(h.canvas);
-  const gl = h.canvas.getContext("webgl2"), enabled = new Set([gl.CULL_FACE]);
+  const gl = h.canvas.getContext("webgl2") as PatchableGL, enabled = new Set([gl.CULL_FACE]);
   gl.isEnabled = (c) => enabled.has(c); gl.enable = (c) => enabled.add(c); gl.disable = (c) => enabled.delete(c);
   for (const [name, fn] of Object.entries({ createSampler: () => ({}), deleteSampler() {}, samplerParameteri() {}, bindSampler() {}, uniform4fv() {}, uniform1i() {}, blendFuncSeparate() {}, uniformMatrix4fv() {} })) if (!gl[name]) gl[name] = fn;
   const context = h.env.context;
   context.window = context.window || context;
-  for (const name of ["Float32Array", "Float64Array", "Uint32Array", "Uint8Array", "ArrayBuffer", "DataView", "Set", "Map", "Promise", "Error"]) if (!context[name]) context[name] = globalThis[name];
+  for (const name of ["Float32Array", "Float64Array", "Uint32Array", "Uint8Array", "ArrayBuffer", "DataView", "Set", "Map", "Promise", "Error"] as const) if (!context[name]) context[name] = globalThis[name];
   context.performance = context.performance || { timeOrigin: 1e12, now: () => 0 };
   loadSources(context, ["ocean-fft-kernels.ts", "elio-graph.ts", "elio-graph-gather.ts", "elio-graph-compute.ts", ...CHUNK]);
-  const recording = new RecordingGL(), real = context.window.__gosx_scene3d_ocean_fft_gl_api;
-  context.window.__gosx_scene3d_ocean_fft_gl_api = { run: (resources, g, host) => {
+  const recording = new RecordingGL(), real: OceanGLAPI = context.window.__gosx_scene3d_ocean_fft_gl_api;
+  context.window.__gosx_scene3d_ocean_fft_gl_api = { run: (resources: OceanResources<WebGLOceanEngine>, g: FakeWebGLContext, host: OceanGLHost) => {
     const eng = real.run(resources, recording, Object.assign({}, host, { caps: floatCaps }));
-    return eng ? { bind() {}, fail: (r) => eng.fail(r), dispose: () => eng.dispose() } : null;
+    return eng ? { bind() {}, fail: (r: string) => eng.fail(r), dispose: () => eng.dispose() } : null;
   } };
   vm.runInContext(ts.transpileModule(recordSource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText + "\nthis.recordFrame = recordSceneWaterFrame;", context);
   return { h, mount, context, fft: context.window.__gosx_scene3d_ocean_fft_api };
 }
-function seaBundle(spectrum) {
+function seaBundle(spectrum: Ocean["spectrum"] | null) {
   const b = makePointsBundle(null);
   b.points = [];
   b.environment.sky = { mode: "physical" };
@@ -264,7 +296,7 @@ function seaBundle(spectrum) {
 test("the real WebGL ocean draw: removing the spectrum clears the water frame, so the record reports Gerstner", () => {
   const r = realDrawRenderer(), record = new Float64Array(340);
   r.mount.__gosxOceanWater = record;
-  const frame = (bundle, time) => { r.h.renderer.render(bundle, { width: 320, height: 180 }, { sceneTime: time }); r.context.recordFrame(r.mount, bundle, time, "submitted"); };
+  const frame = (bundle: ReturnType<typeof seaBundle>, time: number) => { r.h.renderer.render(bundle, { width: 320, height: 180 }, { sceneTime: time }); r.context.recordFrame(r.mount, bundle, time, "submitted"); };
   frame(seaBundle({ windSpeed: 9 }), 1); frame(seaBundle({ windSpeed: 9 }), 1.5);
   assert.equal(record[SPECTRAL], 1, "a spectral frame is drawn");
   assert.ok(r.fft.water(), "the graph published its water");
@@ -287,29 +319,37 @@ test("the real WebGL renderer's teardown (a lost context) clears the water frame
 
 const COUNT = 10, P_SEQ = 11, P_GEN = 12, P_FLAGS = 13, P_N = 14, P_LAT = 15, P_AT = 16, P_TICK = 17, PTS = 18, OUT = 146, REQ = 338, ECHO = 339;
 const VALID = 1, GERSTNER = 2, UNAVAILABLE = 4;
-const askAt = (record, points) => { record[COUNT] = points.length; record[REQ]++; points.forEach(([x, z], i) => { record[PTS + 2 * i] = x; record[PTS + 2 * i + 1] = z; }); };
+const askAt = (record: Float64Array, points: Array<[x: number, z: number]>) => { record[COUNT] = points.length; record[REQ]++; points.forEach(([x, z], i) => { record[PTS + 2 * i] = x; record[PTS + 2 * i + 1] = z; }); };
 // What the shaders write: the height with the ocean level already in it (base is the level plus the swell's height).
-const pattern = (n, base = 0.5) => { const a = new Float32Array(64 * 4); for (let i = 0; i < n; i++) { a[i * 4] = base + i; a[i * 4 + 1] = 0.1; a[i * 4 + 2] = -0.2; a[i * 4 + 3] = 3; } return a; };
+const pattern = (n: number, base = 0.5) => { const a = new Float32Array(64 * 4); for (let i = 0; i < n; i++) { a[i * 4] = base + i; a[i * 4 + 1] = 0.1; a[i * 4 + 2] = -0.2; a[i * 4 + 3] = 3; } return a; };
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-const probeShaders = (gl) => gl.created.program.filter((x) => x.shaders.some((sh) => /uniform vec4 pts\[/.test(sh.source || "")));
+const probeShaders = (gl: RecordingGL) => gl.created.program.filter((x) => x.shaders.some((sh) => /uniform vec4 pts\[/.test(sh.source || "")));
 
+interface GPUProbe {
+  copies: Array<{ source: FakeGPUBuffer; destination: FakeGPUBuffer; size: number }>; heights: Float32Array;
+  mount: WaterMount; record: Float64Array; api: OceanAPI; resources: OceanResources<WebGPUOceanEngine>; context: VMContext; fake: FakeGPU; failures: PassFailure[];
+  settle(): void;
+  update(o: Ocean, time: number): WebGPUOceanEngine | null;
+  draw(o: Ocean, time: number, outcome?: string): void;
+}
 // WebGPU: the fake device's copyBufferToBuffer of the probe output (64 records of 16 bytes) writes a pattern the test controls.
 function gpuProbe(options = {}) {
-  const context = page(), fake = makeFakeGPUDevice({ timestampQuery: true }), validation = new Map(), mount = { __gosxOceanWater: new Float64Array(340) };
-  const api = context.window.__gosx_scene3d_ocean_fft_api, resources = {}, p = { copies: [], heights: pattern(8), mount, record: mount.__gosxOceanWater, api, resources, context, fake, failures: [] };
+  const context = page(), fake = makeFakeGPUDevice({ timestampQuery: true }), validation: OceanHost["validation"] = new Map(), mount = { __gosxOceanWater: new Float64Array(340) };
+  const api: OceanAPI = context.window.__gosx_scene3d_ocean_fft_api, resources: OceanResources<WebGPUOceanEngine> = {},
+    p: Partial<GPUProbe> & Pick<GPUProbe, "copies" | "heights" | "failures"> = { copies: [], heights: pattern(8), mount, record: mount.__gosxOceanWater, api, resources, context, fake, failures: [] };
   const create = fake.device.createCommandEncoder.bind(fake.device);
   fake.device.createCommandEncoder = () => {
     const encoder = create();
-    encoder.copyBufferToBuffer = (source, so, destination, doff, size) => { if (size !== 64 * 16) return; p.copies.push({ source, destination, size }); new Float32Array(destination._backing).set(p.heights); };
+    encoder.copyBufferToBuffer = (source, so, destination, doff, size) => { if (size !== 64 * 16) return; p.copies.push({ source, destination, size }); new Float32Array(destination._backing!).set(p.heights); };
     return encoder;
   };
-  const host = { device: fake.device, validation, guard: { disabled: new Set(), failures: p.failures, fail(label, message) { this.failures.push({ label, message }); this.disabled.add("oceanFFT"); } }, camera: { x: 0, y: 30, z: 0 }, tier: "high",
+  const host: OceanHost = { device: fake.device, validation, guard: { disabled: new Set(), failures: p.failures, fail(label, message) { this.failures.push({ label, message }); this.disabled.add("oceanFFT"); } }, camera: { x: 0, y: 30, z: 0 }, tier: "high",
     create(device, kind, descriptor) { const handle = { label: descriptor.label }; validation.set(handle, { ready: false, label: descriptor.label }); return handle; } };
   p.settle = () => { for (const state of validation.values()) state.ready = true; };
   p.update = (o, time) => api.frame(resources, Object.assign({}, host, { environment: { ocean: o }, time, encoder: fake.device.createCommandEncoder() }));
-  p.draw = (o, time, outcome = "submitted") => { p.update(o, time); context.recordFrame(mount, bundle(o), time, outcome); };
+  p.draw = (o, time, outcome = "submitted") => { p.update!(o, time); context.recordFrame(mount, bundle(o), time, outcome); };
   p.draw(ocean({ level: 2 }), 1); p.settle(); p.draw(ocean({ level: 2 }), 1.02);
-  return p;
+  return p as GPUProbe;
 }
 
 test("probe, WebGPU: a host that asks gets the shader's heights as written (level not added again), for the frame they were issued in, 1 frame after the issue", async () => {
@@ -354,7 +394,7 @@ test("probe, WebGPU: nothing is issued while no host asks, and stopping stops th
   for (let i = 0; i < 5; i++) p.draw(o, 1.04 + i * 0.02);
   await settle();
   assert.equal(p.copies.length, 0, "no probe copy without a host that asked");
-  assert.equal(p.resources.fft.runner.value("probeCount"), 0, "no points fed to the graph");
+  assert.equal(p.resources.fft!.runner.value("probeCount"), 0, "no points fed to the graph");
   askAt(p.record, [[1, 1]]); p.draw(o, 1.2); await settle(); p.draw(o, 1.21);
   assert.equal(p.copies.length, 1);
   p.record[COUNT] = 0; p.draw(o, 1.22); p.draw(o, 1.24);
@@ -368,7 +408,7 @@ test("probe, WebGPU: the pass samples the same textures as the surface, and a Go
   p.draw(o, 1.03); await settle();
   const before = p.copies.length;
   p.draw(o, 1.04);
-  assert.equal(p.resources.fft.runner.value("probeCount"), 1, "the vessel's point goes to the graph's probe");
+  assert.equal(p.resources.fft!.runner.value("probeCount"), 1, "the vessel's point goes to the graph's probe");
   assert.equal(p.copies.length - before, 2, "the vessel's readback and the host's are separate copies");
   const wgsl = (p.fake.state.shaderModules || []).map((m) => m.code || (m.descriptor && m.descriptor.code) || "").find((c) => /fn main\(@builtin/.test(c)) || "";
   assert.match(wgsl, /textureSampleLevel\(d0, smp, uv, 0.0\)/);
@@ -387,7 +427,7 @@ test("probe, WebGPU: the bind group is made once, and again only when a texture 
 
 test("probe, WebGPU: a pass that cannot be built tells the host once that it cannot answer, and leaves the ocean alone", async () => {
   const p = gpuProbe(), o = ocean({ level: 0 });
-  p.fake.device.createComputePipeline = (d) => { if (/gosx-probe-ocean/.test(d.label || "")) throw new Error("pipeline rejected"); return {}; };
+  p.fake.device.createComputePipeline = (d) => { if (/gosx-probe-ocean/.test(d.label || "")) throw new Error("pipeline rejected"); return {} as FakeGPUComputePipeline; };
   askAt(p.record, [[1, 2]]);
   p.draw(o, 1.03); await settle(); p.draw(o, 1.04);
   assert.deepEqual([p.record[P_FLAGS], p.record[P_N], p.record[P_TICK]], [UNAVAILABLE, 0, 1]);
@@ -418,7 +458,7 @@ test("probe: a torn-down graph forgets its probe: a later graph starts clean and
   const p = gpuProbe(), o = ocean({ level: 0 }), r = p.record;
   askAt(r, [[1, 1]]); p.draw(o, 1.03); await settle(); p.draw(o, 1.04); // issued, not yet delivered
   const oldGen = r[9], ticks = r[P_TICK];
-  p.resources.fft.dispose(); p.resources.fft = null;
+  p.resources.fft!.dispose(); p.resources.fft = null;
   p.update(o, 1.06); p.update(o, 1.08); // a new graph runs with no record: nothing is read back for a host that is no longer there
   assert.equal(p.copies.length, 1, "no probe issued without a record");
   await settle(); p.draw(o, 1.1);
@@ -426,8 +466,13 @@ test("probe: a torn-down graph forgets its probe: a later graph starts clean and
   assert.notEqual(r[9], oldGen, "the new graph has its own generation");
 });
 
+interface ProbeFence { id: number; deleted: boolean; }
 // WebGL2: a recording double with a pixel buffer and a fence the test controls.
 class ProbeGL extends RecordingGL {
+  declare SYNC_GPU_COMMANDS_COMPLETE: GLenum; declare ALREADY_SIGNALED: GLenum; declare CONDITION_SATISFIED: GLenum;
+  declare TIMEOUT_EXPIRED: GLenum; declare WAIT_FAILED: GLenum; declare STREAM_READ: GLenum;
+  declare fences: ProbeFence[]; declare reads: Float32Array[]; declare levels: number[]; declare waits: number;
+  declare signaled: boolean; declare status: GLenum | null; declare pattern: Float32Array;
   constructor() {
     super();
     Object.assign(this, { SYNC_GPU_COMMANDS_COMPLETE: 0x9117, ALREADY_SIGNALED: 0x911A, CONDITION_SATISFIED: 0x911C, TIMEOUT_EXPIRED: 0x911B, WAIT_FAILED: 0x911D, STREAM_READ: 0x88E1 });
@@ -435,16 +480,22 @@ class ProbeGL extends RecordingGL {
   }
   fenceSync() { const f = { id: this.fences.length, deleted: false }; this.fences.push(f); return f; }
   clientWaitSync() { this.waits++; return this.status !== null ? this.status : this.signaled ? this.ALREADY_SIGNALED : this.TIMEOUT_EXPIRED; }
-  deleteSync(f) { f.deleted = true; }
+  deleteSync(f: ProbeFence) { f.deleted = true; }
   flush() {}
-  getBufferSubData(target, offset, dst) { this.reads.push(dst); dst.set(this.pattern); }
-  uniform1f(loc, v) { if (loc && loc.name === "level") this.levels.push(v); }
+  getBufferSubData(target: GLenum, offset: number, dst: Float32Array) { this.reads.push(dst); dst.set(this.pattern); }
+  uniform1f(loc: UniformLocation | null, v: number) { if (loc && loc.name === "level") this.levels.push(v); }
+}
+interface ProbeDraw extends RecordedDraw { program: RecordedProgram; fbo: RecordedFramebuffer; }
+interface WebGLProbe extends WebGLPage {
+  gl: ProbeGL;
+  update(o: Ocean, time: number): WebGLOceanEngine | null;
+  probeDraws(): ProbeDraw[];
 }
 function probeWebGL() {
-  const context = page(), gl = new ProbeGL(), mount = { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } };
-  const api = context.window.__gosx_scene3d_ocean_fft_gl_api, resources = {}, textureCache = { _sceneTextureEpoch: 0 };
+  const context = page(), gl = new ProbeGL(), mount: OceanMount = { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } };
+  const api: OceanGLAPI = context.window.__gosx_scene3d_ocean_fft_gl_api, resources: OceanResources<WebGLOceanEngine> = {}, textureCache = { _sceneTextureEpoch: 0 };
   const record = new Float64Array(340); mount.__gosxOceanWater = record;
-  const p = { context, gl, mount, record, resources, fft: context.window.__gosx_scene3d_ocean_fft_api };
+  const p = { context, gl, mount, record, resources, fft: context.window.__gosx_scene3d_ocean_fft_api } as WebGLProbe;
   p.update = (o, time) => o.spectrum ? api.run(resources, gl, { ocean: o, tier: "high", time, camera: { x: 0, y: 30, z: 0 }, textureCache, mount, caps: floatCaps }) : null;
   p.draw = (o, time, outcome = "submitted") => {
     const eng = p.update(o, time);
@@ -452,7 +503,7 @@ function probeWebGL() {
     context.recordFrame(mount, bundle(o), time, outcome);
     return eng;
   };
-  p.probeDraws = () => gl.draws.filter((d) => d.kind === "draw" && d.program && d.program.shaders.some((sh) => /uniform vec4 pts\[/.test(sh.source || "")));
+  p.probeDraws = () => gl.draws.filter((d) => d.kind === "draw" && d.program && d.program.shaders.some((sh) => /uniform vec4 pts\[/.test(sh.source || ""))) as ProbeDraw[];
   return p;
 }
 
@@ -471,7 +522,7 @@ test("probe, WebGL2: a host that asks gets the shader's heights as written throu
   assert.match(sources, /precision highp sampler2D;/);
   assert.match(sources, /textureLod\(d0/); assert.match(sources, /textureLod\(s3/, "all four cascades' displacement and slope textures");
   assert.equal(p.probeDraws()[0].viewport[2], 4, "one texel per point");
-  assert.equal(p.probeDraws()[0].fbo.attachments[0].internal, p.gl.RGBA32F, "a float target");
+  assert.equal(p.probeDraws()[0].fbo.attachments[0]!.internal, p.gl.RGBA32F, "a float target");
   assert.ok(probeShaders(p.gl).length === 1 && probeShaders(p.gl)[0].shaders.every((x) => x.deleted), "the shader objects are deleted once the program is linked");
   askAt(r, []); // one read
   assert.equal(r[P_TICK], 0, "nothing yet in the frame that issued it");
@@ -527,7 +578,7 @@ test("probe, WebGL2: the draw leaves the GL state as the renderer had it, and a 
   assert.deepEqual([q.record[P_FLAGS], q.record[P_N], q.record[P_TICK]], [UNAVAILABLE, 0, 1]);
   q.draw(o, 1.06);
   assert.equal(q.record[P_TICK], 1, "told once");
-  const last = q.gl.created.program.at(-1);
+  const last = q.gl.created.program.at(-1)!;
   assert.ok(last.deleted, "the failed build's program is deleted");
   assert.ok(q.gl.created.shader.slice(-2).every((sh) => sh.deleted), "and so are its shaders");
 });
@@ -546,7 +597,7 @@ test("probe, WebGL2: a failure, a pending read and the host's record do not outl
   p.draw(o, 1); p.draw(o, 1.02);
   p.gl.status = p.gl.WAIT_FAILED; askAt(r, [[1, 1]]); p.draw(o, 1.04); p.draw(o, 1.06);
   assert.equal(r[P_FLAGS], UNAVAILABLE);
-  p.resources.fft.dispose(); p.resources.fft = null; p.gl.status = null;
+  p.resources.fft!.dispose(); p.resources.fft = null; p.gl.status = null;
   const draws = p.probeDraws().length;
   p.update(o, 1.08); p.update(o, 1.1); // the new graph runs with no record: nothing is asked of the GPU for a host that is gone
   assert.equal(p.probeDraws().length, draws, "the record is forgotten with the graph");

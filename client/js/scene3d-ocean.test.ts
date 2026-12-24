@@ -1,14 +1,14 @@
 "use strict";
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const {
   createBoardWebGPUHarness, createWebGLRendererForPost, makePointsBundle,
   createContext, FakeElement, runScript, freshFeatureBundleSource, flushAsyncWork, bootstrapRuntimeSource, installManualRAF, flushSceneInitialFrameBoundary,
 } = require("./runtime-test-harness.ts");
 
 // A normalized ocean record (normalizeSceneOcean applies these defaults).
-function oceanRecord(extra) {
+function oceanRecord(extra?: import("./runtime-test-harness.ts").SceneSettings) {
   return Object.assign({ level: 0, windDirection: 0, waveHeight: 0.8, waveLength: 18, choppiness: 0.6, speed: 1,
     deepColor: "#03141f", shallowColor: "#1f6f78", scatterColor: "#2fa58f", foamColor: "#e9eef0",
     clarity: 4, roughness: 0.06, foam: 0.6, surf: 0.5, extent: 4000, bathymetry: null }, extra || {});
@@ -62,17 +62,17 @@ test("WebGPU draws the ocean in the direct path with premultiplied alpha and res
   h.canvas.width = h.canvas.height = 64;
   h.renderer.render(bundle, { width: 64, height: 64 });
   assert.equal(h.mount.getAttribute("data-gosx-scene3d-ocean"), "surface");
-  const module = h.fake.state.shaderModules.find(m => m.label === "gosx-ocean");
+  const module = h.fake.state.shaderModules.find(m => m.label === "gosx-ocean")!;
   assert.match(module.code, /fn gosxPhysicalSky\(/);
   const draw = h.fake.state.renderPasses.flatMap(p => p.draws).find(d => d.pipeline?.desc?.label === "gosx-ocean");
   assert.ok(draw, "the ocean draws even with no meshes");
-  const target = draw.pipeline.desc.fragment.targets[0];
-  assert.equal(target.blend.color.srcFactor, "one");
-  assert.equal(target.blend.color.dstFactor, "one-minus-src-alpha");
-  assert.equal(draw.pipeline.desc.depthStencil.depthWriteEnabled, true);
+  const target = draw.pipeline!.desc.fragment!.targets[0];
+  assert.equal(target.blend!.color.srcFactor, "one");
+  assert.equal(target.blend!.color.dstFactor, "one-minus-src-alpha");
+  assert.equal(draw.pipeline!.desc.depthStencil!.depthWriteEnabled, true);
   bundle.environment.ocean = oceanRecord({ bathymetry: { src: "/missing.png", minX: 0, minZ: 0, maxX: 1, maxZ: 1, minHeight: 0, maxHeight: 1 } });
   h.renderer.render(bundle, { width: 64, height: 64 });
-  assert.match(h.mount.getAttribute("data-gosx-scene3d-ocean"), /^bathymetry-/);
+  assert.match(h.mount.getAttribute("data-gosx-scene3d-ocean")!, /^bathymetry-/);
   const passesBeforeRemoval = h.fake.state.renderPasses.length;
   bundle.environment.ocean = null;
   h.renderer.render(bundle, { width: 64, height: 64 });
@@ -91,7 +91,7 @@ test("WebGL draws the ocean after opaque geometry from the gl_VertexID grid", ()
   gl.createSampler = () => ({}); gl.deleteSampler = () => {}; gl.samplerParameteri = () => {}; gl.bindSampler = () => {};
   gl.uniform4fv = gl.uniform4fv || (() => {});
   gl.blendFuncSeparate = gl.blendFuncSeparate || (() => {});
-  const draws = [];
+  const draws: number[] = [];
   const drawArrays = gl.drawArrays.bind(gl);
   gl.drawArrays = (mode, first, count) => { draws.push(count); return drawArrays(mode, first, count); };
   const bundle = makePointsBundle(null); bundle.points = [];
@@ -105,7 +105,7 @@ test("WebGL draws the ocean after opaque geometry from the gl_VertexID grid", ()
   assert.equal(mount.getAttribute("data-gosx-scene3d-ocean"), "surface");
   assert.ok(draws.includes(192 * 256 * 6) || draws.includes(96 * 128 * 6), `grid draw, got ${draws}`);
   assert.equal(enabled.has(gl.CULL_FACE), true, "culling is restored");
-  const oceanProgram = gl.programMatching("u_ocean[35]");
+  const oceanProgram = gl.programMatching("u_ocean[35]")!;
   const meshDraw = gl.ops.find(op => op[0] === "drawArrays" && op[3] === 3);
   assert.ok(meshDraw, "translucent triangle draws after the ocean");
   assert.notEqual(meshDraw[4], oceanProgram.id, "translucent mesh uses its own shader");
@@ -177,9 +177,9 @@ test("ocean horizon fog leaves dry bathymetry uncovered in actual raster output"
  const api = h.env.context.__gosx_scene3d_api, gl = h.canvas.getContext("webgl2");
  const bundle = makePointsBundle(null);bundle.points=[];bundle.environment.ocean=oceanRecord();
  h.renderer.render(bundle,{width:64,height:64});
- const fragment = gl.programMatching("u_ocean[35]").attached.find(shader=>shader.type===gl.FRAGMENT_SHADER).source;
- const uniforms={};
- for(const [name,height] of [["dry",4],["wet",-4]]) uniforms[name]=Array.from(api.sceneOceanUniformData(oceanRecord({surf:0,extent:1000,bathymetry:{src:"/height.png",minX:-2,minZ:-2,maxX:2,maxZ:2,minHeight:height,maxHeight:height}}),{}, {x:0,y:4,z:900},0,false,"high"));
+ const fragment = gl.programMatching("u_ocean[35]")!.attached.find(shader=>shader.type===gl.FRAGMENT_SHADER)!.source;
+ const uniforms: Record<string, number[]>={};
+ for(const [name,height] of [["dry",4],["wet",-4]] as const) uniforms[name]=Array.from(api.sceneOceanUniformData(oceanRecord({surf:0,extent:1000,bathymetry:{src:"/height.png",minX:-2,minZ:-2,maxX:2,maxZ:2,minHeight:height,maxHeight:height}}),{}, {x:0,y:4,z:900},0,false,"high"));
  const python = require("node:fs").existsSync("/usr/bin/python3") ? "/usr/bin/python3" : "python3";
  const result = spawnSync(python,[path.join(__dirname,"testdata/scene3d-ocean-pixels.py")],{input:JSON.stringify({fragment,uniforms}),encoding:"utf8",timeout:30000,env:{...process.env,LIBGL_ALWAYS_SOFTWARE:"1",GALLIUM_DRIVER:"llvmpipe"}});
  if(result.error?.code === "ENOENT") return t.skip("Python is unavailable for the optional CPU raster test");
@@ -193,7 +193,7 @@ test("WebGPU applies shoreline coverage after horizon fog", async t => {
  const h=await createBoardWebGPUHarness({fresh:true});t.after(()=>h.renderer.dispose());
  const bundle=makePointsBundle(null);bundle.points=[];bundle.environment.ocean=oceanRecord();
  h.renderer.render(bundle,{width:64,height:64});
- const shader=h.fake.state.shaderModules.find(module=>module.label==="gosx-ocean").code;
+ const shader=h.fake.state.shaderModules.find(module=>module.label==="gosx-ocean")!.code;
  assert.ok(shader.indexOf("color *= sf; alpha *= sf;") > shader.indexOf("alpha = mix(alpha, 1.0, fog)"));
  assert.match(shader,/if \(sf <= 0.0\) \{ discard; \}/);
 });

@@ -6,6 +6,8 @@ const require = createRequire(import.meta.url);
 const { flushAsyncWork, FakeWebGLContext } = require("./runtime-test-harness.ts");
 const { mountScene } = require("./runtime-camera-test-helpers.ts");
 
+interface PickInput { type: string; targetID: string }
+
 const W = 640, H = 360;
 const box = (id: string, x: number, extra: Record<string, unknown> = {}) =>
   ({ id, kind: "box", size: 1.2, x, color: "#00ff00", wireframe: false, ...extra });
@@ -13,10 +15,10 @@ const box = (id: string, x: number, extra: Record<string, unknown> = {}) =>
 // A mounted scene that takes real pointer events on its canvas.
 async function start(props: Record<string, unknown>, objects: unknown[]) {
   const s = await mountScene({ width: W, height: H, forceWebGL: true, camera: { x: 0, y: 0, z: 6, fov: 60 }, ...props, scene: { objects } },
-    { enableWebGL2: true }, (env: any) => { env.context.WebGL2RenderingContext = FakeWebGLContext; });
+    { enableWebGL2: true }, (env) => { env.context.WebGL2RenderingContext = FakeWebGLContext; });
   for (let i = 0; i < 6; i++) await flushAsyncWork();
-  const inputs: any[] = [];
-  s.mount.addEventListener("gosx:scene3d:input", (event: any) => { if (event.detail?.input) inputs.push(event.detail.input); });
+  const inputs: PickInput[] = [];
+  s.mount.addEventListener("gosx:scene3d:input", (event: { detail?: { input?: PickInput } }) => { if (event.detail?.input) inputs.push(event.detail.input); });
   const send = async (type: string, x: number, y: number) => {
     s.canvas.dispatchEvent({ type, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 4, pointerType: "mouse", isPrimary: true,
       clientX: x, clientY: y, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
@@ -34,8 +36,8 @@ test("a click counts when an object leaves or joins a batch between press and re
     await s.mounted.handle.applyCommands([{ kind: 3, objectId: changed, data: { depthWrite: false } }]);
     for (let i = 0; i < 4; i++) await flushAsyncWork();
     await s.send("pointerup", W / 2, H / 2);
-    const clicked = s.inputs.filter((input: any) => input.type === "select").map((input: any) => input.targetID);
-    assert.deepEqual(clicked, ["a"], "changed " + changed + ": " + JSON.stringify(s.inputs.map((i: any) => [i.type, i.targetID])));
+    const clicked = s.inputs.filter((input) => input.type === "select").map((input) => input.targetID);
+    assert.deepEqual(clicked, ["a"], "changed " + changed + ": " + JSON.stringify(s.inputs.map((i) => [i.type, i.targetID])));
   }
 });
 
@@ -55,7 +57,7 @@ test("DragToRotate grabs a batched mesh", async () => {
 // Instances the last frame drew, out of 41 boxes in a row.
 async function drawnAfter(camera: Record<string, unknown>, next: Record<string, unknown>) {
   const s = await start({ camera }, Array.from({ length: 41 }, (_, i) => box("o" + i, (i - 20) * 3)));
-  const gl = s.canvas.getContext("webgl2");
+  const gl = s.canvas.getContext("webgl2")!;
   let drawn: number[] = [];
   const draw = gl.drawArraysInstanced.bind(gl);
   gl.drawArraysInstanced = (mode: number, first: number, count: number, instances: number) => { drawn.push(instances); return draw(mode, first, count, instances); };

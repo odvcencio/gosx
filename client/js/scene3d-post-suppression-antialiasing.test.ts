@@ -8,6 +8,17 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const H = require("./runtime-test-harness.ts");
+type FakeElement = InstanceType<typeof H.FakeElement>;
+type FakeWebGLContext = import("./runtime-test-harness.ts").FakeWebGLContext;
+type RuntimeTestEnv = import("./runtime-test-harness.ts").RuntimeTestEnv;
+type SceneEnvironment = import("./runtime-test-harness.ts").SceneEnvironment;
+type ScenePostEffect = import("./runtime-test-harness.ts").ScenePostEffect;
+
+interface SceneProps { antialias?: boolean; msaaSamples?: number; qualityTier?: string; capabilityTier?: string; }
+interface MountedScene {
+  mount: FakeElement; clock: number; canvas: FakeElement; gl: FakeWebGLContext; env: RuntimeTestEnv;
+  raf: ReturnType<typeof H.installManualRAF>; contextOptions: WebGLContextAttributes;
+}
 
 const triangle = {id: "triangle", kind: "gltf-mesh", materialKind: "standard", wireframe: false,
   vertices: {positions: [-1, -1, 0, 1, -1, 0, 0, 1, 0], normals: [0, 0, 1, 0, 0, 1, 0, 0, 1]}};
@@ -16,11 +27,11 @@ const triangle = {id: "triangle", kind: "gltf-mesh", materialKind: "standard", w
 Object.assign(H.FakeWebGLContext.prototype, {createSampler: () => ({}), deleteSampler() {}, samplerParameteri() {}, bindSampler() {}});
 const PHYSICAL_SKY = {sky: {mode: "physical", sunDirection: {x: 0, y: 0.3, z: -1}}};
 
-async function mountScene(postEffects, extra = {}, environment = null) {
+async function mountScene(postEffects: ScenePostEffect[], extra: SceneProps = {}, environment: SceneEnvironment | null = null) {
   const mount = new H.FakeElement("div", null);
   mount.id = "post-suppression";
   // The controller times its cooldown with performance.now(); drive it from the frame clock.
-  const scene = {mount, clock: 32};
+  const scene: Pick<MountedScene, "mount" | "clock"> & Partial<MountedScene> = {mount, clock: 32};
   const env = H.createContext({elements: [mount], enableWebGL2: true, disableCanvas2D: true, performanceNow: () => scene.clock,
     manifest: {engines: [{id: "post-engine", component: "GoSXScene3D", kind: "surface", mountId: mount.id,
       props: {width: 640, height: 360, adaptiveQuality: true, qualityTier: "survival", adaptivePostFX: true,
@@ -32,11 +43,11 @@ async function mountScene(postEffects, extra = {}, environment = null) {
   await H.flushSceneInitialFrameBoundary(raf);
   const canvas = mount.children[0];
   Object.assign(scene, {canvas, gl: canvas._webglContext, raf, env});
-  scene.contextOptions = canvas.contextCalls.filter(c => c.kind === "webgl2").at(-1).options;
-  return scene;
+  scene.contextOptions = canvas.contextCalls!.filter(c => c.kind === "webgl2").at(-1)!.options!;
+  return scene as MountedScene;
 }
 
-async function frames(scene, count, stepMS) {
+async function frames(scene: MountedScene, count: number, stepMS: number) {
   for (let i = 0; i < count; i++) {
     scene.clock += stepMS;
     scene.raf.flush(scene.clock);
@@ -47,10 +58,10 @@ async function frames(scene, count, stepMS) {
 // Frames 100 ms apart miss the 40 ms budget, so the controller runs out of
 // tiers (it starts at survival) and suppresses post effects. Frames 16 ms apart
 // stay well inside it, whatever the jitter of the fake frame loop.
-async function missFrames(scene, count = 40) { await frames(scene, count, 100); }
+async function missFrames(scene: MountedScene, count = 40) { await frames(scene, count, 100); }
 
-const attr = (scene, name) => scene.mount.getAttribute("data-gosx-scene3d-" + name);
-const chain = scene => Array.from(scene.mount.__gosxScene3DState.postEffects, effect => effect.kind).join(",");
+const attr = (scene: MountedScene, name: string) => scene.mount.getAttribute("data-gosx-scene3d-" + name);
+const chain = (scene: MountedScene) => Array.from(scene.mount.__gosxScene3DState!.postEffects, effect => effect.kind).join(",");
 
 // Draws per built-in post program in one rendered frame. The marker names a
 // line of that program's GLSL, so the lookup does not depend on creation order.
@@ -60,7 +71,7 @@ const POST_MARKERS = {tone: "vec3 filmic(vec3 x)", fxaa: "float greenLuma(vec3 c
 const PASS_MARKERS = {tone: ["vec3 filmic(vec3 x)"], fxaa: ["float greenLuma(vec3 c)"], vignette: ["smoothstep(0.3,0.7,length("],
   colorGrade: ["uniform float u_saturation"], bloom: ["uniform float u_threshold", "uniform vec2 u_direction", "uniform sampler2D u_bloomTexture"],
   atmosphere: ["float atmosphereHash"]};
-async function renderOneFrame(scene) {
+async function renderOneFrame(scene: MountedScene) {
   const first = scene.gl.ops.length;
   await frames(scene, 1, 100);
   const ops = scene.gl.ops.slice(first);
@@ -69,8 +80,8 @@ async function renderOneFrame(scene) {
   for (const [name, markers] of Object.entries(PASS_MARKERS)) for (const marker of markers) {
     for (const program of scene.gl.programs) if (scene.gl.programShaderSources(program).includes(marker)) passByProgram.set(program.id, name);
   }
-  const draws = {tone: 0, fxaa: 0};
-  const order = [], post = [];
+  const draws: Record<string, number> = {tone: 0, fxaa: 0};
+  const order: string[] = [], post: string[] = [];
   for (const op of ops) {
     if (op[0] !== "drawArrays") continue;
     for (const name of Object.keys(draws)) if (ids[name] !== undefined && op[4] === ids[name]) { draws[name]++; order.push(name); }
@@ -78,7 +89,7 @@ async function renderOneFrame(scene) {
   }
   // The renderer uploads this uniform when its value changes, so read the latest value in the whole log.
   const linear = scene.gl.ops.filter(op => op[0] === "uniform1i" && op[1] === "u_outputLinear");
-  return {draws, order, post, links: ops.filter(op => op[0] === "linkProgram").length, outputLinear: linear.length ? linear.at(-1)[2] : null};
+  return {draws, order, post, links: ops.filter(op => op[0] === "linkProgram").length, outputLinear: linear.length ? linear.at(-1)![2] : null};
 }
 
 test("suppression keeps FXAA after tone mapping on the canvas the private fallback antialiases", async () => {
@@ -183,7 +194,7 @@ test("recovery clears the suppressed state, so the unsuppressed chain draws no a
 // asks the renderer whether it will add the pass, and does not suppress unless
 // something heavier than a single-pass color effect leaves.
 const tone = {kind: "toneMapping", mode: "aces"};
-const CANVASES = {"private fallback": {}, "own MSAA": {msaaSamples: 4}, "no antialiasing": {antialias: false}};
+const CANVASES: Record<string, SceneProps> = {"private fallback": {}, "own MSAA": {msaaSamples: 4}, "no antialiasing": {antialias: false}};
 
 test("suppression does not trade a vignette or color grade for the FXAA pass the fallback adds", async () => {
   for (const effects of [[{kind: "vignette"}, tone], [{kind: "colorGrade"}, tone], [{kind: "vignette"}, {kind: "colorGrade"}, tone]]) {
@@ -219,7 +230,7 @@ test("suppression sheds a single-pass color effect on a canvas that gets no FXAA
 // Whatever the chain, whenever the controller takes the last step the frame must
 // draw fewer post passes than the survival frame did, and otherwise it must be
 // unchanged. Returns the outcomes reached, so a sweep can check that it reaches both.
-async function sweepFewerPasses(chains, environment) {
+async function sweepFewerPasses(chains: ScenePostEffect[][], environment?: SceneEnvironment) {
   const outcomes = new Set();
   for (const [name, extra] of Object.entries(CANVASES)) {
     for (const effects of chains) {
@@ -286,7 +297,7 @@ test("a canvas with its own MSAA compiles the FXAA program before suppression ne
 // controller spent its last step to trade the author's vignette for an FXAA
 // pass: a frame of vignette and tone mapping became tone mapping and FXAA. The
 // controller weighs the chain the renderer drew instead.
-const E = kind => ({kind});
+const E = (kind: string) => ({kind});
 const NEVER_DRAWN = {
   "god rays at the survival tier": {effects: [E("godRays"), E("vignette"), tone], sky: true, survival: ["vignette", "tone"]},
   "god rays beside tone mapping": {effects: [E("godRays"), tone], sky: true, survival: ["tone"]},
@@ -369,12 +380,12 @@ test("the renderer reports the chain it drew, after it dropped the effects it ca
     b.postEffects = [E("godRays"), E("vignette"), tone, E("sharpen")];
     return b;
   };
-  const kinds = () => Array.from(h.renderer.drawnPostEffects(), effect => effect.kind);
+  const kinds = () => Array.from(h.renderer.drawnPostEffects()!, effect => effect.kind);
   h.renderer.render(bundle(), {width: 320, height: 180}, {atmosphereTier: "survival"});
   assert.deepEqual(kinds(), ["vignette", "toneMapping", "sharpen"], "survival drops the god rays; a kind it does not know stays, and the mount weighs it as nothing");
   h.renderer.render(bundle(), {width: 320, height: 180}, {atmosphereTier: "full"});
   assert.deepEqual(kinds(), ["atmosphere", "vignette", "toneMapping", "sharpen"], "the full tier fuses the god rays into one atmosphere effect");
-  assert.ok(h.renderer.drawnPostEffects()[0].rays, "the atmosphere effect carries the rays");
+  assert.ok(h.renderer.drawnPostEffects()![0].rays, "the atmosphere effect carries the rays");
   h.renderer.dispose();
 });
 
