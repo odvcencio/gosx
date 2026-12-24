@@ -4,13 +4,28 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { readBuilt } from "./built-runtime.mts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const featureIslandsCode = readBuilt("bootstrap-feature-islands.js");
 
-function makeElement(id, attrs = {}) {
+interface FakeElement {
+  id: string; nodeType: number; childNodes: unknown[]; isConnected?: boolean;
+  getAttribute(k: string): string | null | undefined; setAttribute(k: string, v: unknown): void;
+  addEventListener(): void; removeEventListener(): void;
+}
+interface FakeObserver {
+  cb: (entries: Array<{ target: FakeElement; isIntersecting: boolean }>) => void;
+  options: IntersectionObserverInit; observed: FakeElement[]; disconnected: boolean;
+  trigger(isIntersecting?: boolean): void;
+}
+interface EnvOptions { hasIntersectionObserver?: boolean; hasRequestIdleCallback?: boolean; onFetch?(url: string): void; onAOTInstantiate?(): void; }
+interface IslandEntry { id: string; component: string; programRef: string; programFormat: string; hydrate?: string; }
+interface PageHost { hydration: { hydrateAll(manifest: { islands: IslandEntry[] }): Promise<void> }; islands: { dispose(id: string): void }; }
+
+function makeElement(id: string, attrs: Record<string, string> = {}): FakeElement {
   const map = new Map(Object.entries(attrs).map(([k, v]) => [k, String(v)]));
   if (id) map.set("id", id);
   return {
@@ -28,48 +43,48 @@ function makeElement(id, attrs = {}) {
   };
 }
 
-function createHydrationEnv(elementsById, opts = {}) {
-  const fetches = [];
-  const hydrates = [];
-  const ioObservers = [];
-  const idleCallbacks = [];
-  const cancelledIdles = [];
-  const timers = [];
-  const cancelledTimers = [];
+function createHydrationEnv(elementsById: Record<string, FakeElement>, opts: EnvOptions = {}) {
+  const fetches: string[] = [];
+  const hydrates: Array<{ id: string; component: string; propsJSON: string; data: string | ArrayBuffer; format: string }> = [];
+  const ioObservers: FakeObserver[] = [];
+  const idleCallbacks: Array<() => void> = [];
+  const cancelledIdles: number[] = [];
+  const timers: Array<{ fn: () => void; ms: number; cleared: boolean }> = [];
+  const cancelledTimers: number[] = [];
   const nodesList = Object.values(elementsById);
 
-  const features = Object.create(null);
-  const win = {
+  const features: Record<string, (api: object) => void> = Object.create(null);
+  const win: { __gosx: { reportIssue(): void; clearIssueState(): void; host?: PageHost }; [name: string]: unknown } = {
     __gosx: {
       reportIssue() {},
       clearIssueState() {},
     },
-    __gosx_register_bootstrap_feature(name, fn) {
+    __gosx_register_bootstrap_feature(name: string, fn: (api: object) => void) {
       features[name] = fn;
     },
-    __gosx_hydrate(id, component, propsJSON, data, format) {
+    __gosx_hydrate(id: string, component: string, propsJSON: string, data: string | ArrayBuffer, format: string) {
       hydrates.push({ id, component, propsJSON, data, format });
       return "";
     },
     location: { origin: "http://localhost" },
   };
 
-  const sandbox = {
+  const sandbox: Context = {
     window: win,
     globalThis: null,
     self: win,
     document: {
-      getElementById(id) {
+      getElementById(id: string) {
         return elementsById[id] || null;
       },
-      querySelectorAll(sel) {
+      querySelectorAll(sel: string) {
         if (sel === "[data-gosx-hydrate]") {
           return nodesList.filter((el) => el.getAttribute("data-gosx-hydrate") !== null);
         }
         return [];
       },
     },
-    fetch: async (url) => {
+    fetch: async (url: string) => {
       fetches.push(String(url));
       if (opts.onFetch) opts.onFetch(String(url));
       if (String(url).endsWith(".wasm")) {
@@ -131,11 +146,11 @@ function createHydrationEnv(elementsById, opts = {}) {
     Set,
     Uint8Array,
     ArrayBuffer,
-    setTimeout(fn, ms) {
+    setTimeout(fn: () => void, ms: number) {
       timers.push({ fn, ms, cleared: false });
       return timers.length;
     },
-    clearTimeout(id) {
+    clearTimeout(id: number) {
       cancelledTimers.push(id);
       if (timers[id - 1]) timers[id - 1].cleared = true;
     },
@@ -143,14 +158,18 @@ function createHydrationEnv(elementsById, opts = {}) {
 
   if (opts.hasIntersectionObserver !== false) {
     sandbox.IntersectionObserver = class IntersectionObserver {
-      constructor(cb, options) {
+      declare cb: FakeObserver["cb"];
+      declare options: IntersectionObserverInit;
+      declare observed: FakeElement[];
+      declare disconnected: boolean;
+      constructor(cb: FakeObserver["cb"], options: IntersectionObserverInit) {
         this.cb = cb;
         this.options = options;
         this.observed = [];
         this.disconnected = false;
         ioObservers.push(this);
       }
-      observe(el) {
+      observe(el: FakeElement) {
         this.observed.push(el);
       }
       disconnect() {
@@ -164,11 +183,11 @@ function createHydrationEnv(elementsById, opts = {}) {
   }
 
   if (opts.hasRequestIdleCallback !== false) {
-    sandbox.requestIdleCallback = (cb) => {
+    sandbox.requestIdleCallback = (cb: () => void) => {
       idleCallbacks.push(cb);
       return idleCallbacks.length;
     };
-    sandbox.cancelIdleCallback = (id) => {
+    sandbox.cancelIdleCallback = (id: number) => {
       cancelledIdles.push(id);
     };
     win.requestIdleCallback = sandbox.requestIdleCallback;
@@ -178,11 +197,11 @@ function createHydrationEnv(elementsById, opts = {}) {
   sandbox.globalThis = sandbox;
   vm.runInNewContext(hostProviderSource + "\n" + featureIslandsCode, sandbox);
   features.islands({
-    async fetchProgram(ref, fmt) {
+    async fetchProgram(ref: string, fmt: string) {
       const resp = await sandbox.fetch(ref);
       return fmt === "bin" ? resp.arrayBuffer() : resp.text();
     },
-    inferProgramFormat(entry) {
+    inferProgramFormat(entry: IslandEntry) {
       return entry.programFormat || "bin";
     },
     runtimeCapabilityStatus() { return { ok: true, missing: [] }; },
@@ -193,8 +212,8 @@ function createHydrationEnv(elementsById, opts = {}) {
     requiredCapabilityList() { return []; },
   });
   return {
-    hydration: win.__gosx.host.hydration,
-    islands: win.__gosx.host.islands,
+    hydration: win.__gosx.host!.hydration,
+    islands: win.__gosx.host!.islands,
     win,
     fetches,
     hydrates,

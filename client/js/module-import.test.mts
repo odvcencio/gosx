@@ -4,13 +4,13 @@ import { transpileRuntimeSource } from "./runtime-source.ts";
 import vm from 'node:vm';
 
 const source=transpileRuntimeSource('../runtime/host/modules.ts');
-function importer(load){
+function importer<M>(load: (url: string) => Promise<M>): (url: string) => Promise<M> {
  const context=vm.createContext({URL,Promise,Map,Error,document:{baseURI:'https://app.test/.proxy/'},window:{location:{href:'https://app.test/.proxy/room/demo'}},gosxRuntime:{}});
  vm.runInContext(source,context);
  return context.gosxModuleImporter(load);
 }
 test('native module imports resolve public URLs and share concurrent loads',async()=>{
- const calls=[],exports={SDK:class{}};
+ const calls: string[]=[],exports={SDK:class{}};
  const load=importer(async url=>{calls.push(url);return exports;});
  const a=load('./assets/sdk.js'),b=load('https://app.test/.proxy/assets/sdk.js');
  assert.equal(a,b);assert.equal(await a,exports);

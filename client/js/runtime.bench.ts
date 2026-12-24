@@ -36,10 +36,47 @@ const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 
+type BenchContext = import("node:vm").Context;
+interface BenchOptions { iterations: number; warmup: number; only: Set<string> | null; json: boolean; }
+
+interface Light extends Partial<Record<"x" | "y" | "z" | "directionX" | "directionY" | "directionZ" | "range" | "decay" | "_lightHash", number>> {
+  kind: string; color: string; intensity: number;
+}
+type Environment = Record<string, string | number | undefined> & { _envHash?: number };
+interface LightsFixture { lights: Light[]; environment: Environment; }
+type MockGL = ReturnType<typeof makeMockGl>;
+interface StubLocation { _loc: string; }
+interface UniformsStub {
+  [name: string]: StubLocation | StubLocation[] | number | undefined;
+  _lastLightsHash?: number; _lastExposure?: number; _lastToneMapMode?: number;
+}
+interface UploadFixture extends LightsFixture { gl: MockGL; uniforms: UniformsStub; hash?: number; }
+interface ExposureFixture { gl: MockGL; uniforms: UniformsStub; environment: Environment; }
+type ThickLineFixture = ReturnType<typeof makeThickLineFixture> & { scratch: object };
+interface FrameFixture extends LightsFixture, ThickLineFixture {
+  gl: MockGL; mainUniforms: UniformsStub; skinnedUniforms: UniformsStub; instancedUniforms: UniformsStub;
+}
+// A target takes the fixture that its own setup returns.
+interface Benchmark { key: string; setup(): object; target(fixture: object): void; }
+type BenchResult = ReturnType<typeof runBenchmark>;
+
+// What bootstrap.js publishes as window.__gosx_bench.
+interface SceneBench {
+  hashLightContent?(light: Light): number;
+  hashEnvironmentContent?(environment: Environment): number;
+  sceneRenderCamera(camera: object): object;
+  translateScenePointInto(out: object, x: number, y: number, z: number, object: object, timeSeconds: number): object;
+  scenePBRLightsHash(lights: Light[], environment: Environment): number;
+  scenePBRUploadLights(gl: MockGL, uniforms: UniformsStub, lights: Light[], environment: Environment, hash?: number): void;
+  scenePBRUploadExposure(gl: MockGL, uniforms: UniformsStub, environment: Environment, usePostProcessing: boolean): void;
+  createSceneThickLineScratch(): object;
+  expandSceneThickLineIntoScratch(scratch: object, positions: Float32Array, colors: Float32Array, widths: Float32Array, passes: Uint8Array, segmentCount: number): void;
+}
+
 // ---------- CLI parsing ------------------------------------------------
 
-function parseArgs(argv) {
-  const opts = {
+function parseArgs(argv: string[]) {
+  const opts: BenchOptions = {
     iterations: 50000,
     warmup: 1000,
     only: null,
@@ -76,11 +113,11 @@ function parseArgs(argv) {
 // here — we reach into window.__gosx_bench for the exported helpers.
 
 function createBenchContext() {
-  const listeners = new Map();
-  function addListener(target, type, fn) {
+  const listeners = new Map<string, EventListener[]>();
+  function addListener(target: string, type: string, fn: EventListener) {
     const key = target + "::" + type;
     if (!listeners.has(key)) listeners.set(key, []);
-    listeners.get(key).push(fn);
+    listeners.get(key)!.push(fn);
   }
 
   const documentStub = {
@@ -105,22 +142,22 @@ function createBenchContext() {
     getElementById() { return null; },
     querySelector() { return null; },
     querySelectorAll() { return []; },
-    addEventListener: (t, f) => addListener("document", t, f),
+    addEventListener: (t: string, f: EventListener) => addListener("document", t, f),
     removeEventListener() {},
   };
 
-  const windowStub = {
+  const windowStub: BenchContext = {
     AbortController,
     performance: { now: () => Number(process.hrtime.bigint()) / 1e6 },
     requestAnimationFrame() { return 0; },
     cancelAnimationFrame() {},
-    setTimeout: (fn) => setTimeout(fn, 0),
-    clearTimeout: (id) => clearTimeout(id),
-    addEventListener: (t, f) => addListener("window", t, f),
+    setTimeout: (fn: () => void) => setTimeout(fn, 0),
+    clearTimeout: (id: number) => clearTimeout(id),
+    addEventListener: (t: string, f: EventListener) => addListener("window", t, f),
     removeEventListener() {},
     __gosx_bench_exports: true,
     __gosx_engine_factories: Object.create(null),
-    __gosx_register_engine_factory(name, factory) {
+    __gosx_register_engine_factory(name: string, factory: unknown) {
       windowStub.__gosx_engine_factories[name] = factory;
     },
   };
@@ -136,7 +173,7 @@ function createBenchContext() {
   return context;
 }
 
-function loadBootstrapInto(context) {
+function loadBootstrapInto(context: BenchContext): SceneBench {
   const hostSource = fs.readFileSync(
     path.join(__dirname, "../runtime/host/host-compat.js"),
     "utf8",
@@ -152,7 +189,7 @@ function loadBootstrapInto(context) {
     // during the initial run-through. Swallow the post-load error.
     if (!context.__gosx_bench) {
       throw new Error(
-        "bench exports missing: " + err.message +
+        "bench exports missing: " + (err as Error).message +
         "\n(bootstrap.js failed before reaching the bench-exports hook)",
         { cause: err },
       );
@@ -169,7 +206,7 @@ function loadBootstrapInto(context) {
 
 // ---------- Statistics ----------------------------------------------
 
-function computeStats(samplesNs) {
+function computeStats(samplesNs: number[]) {
   const sorted = samplesNs.slice().sort((a, b) => a - b);
   const n = sorted.length;
   let sum = 0;
@@ -193,7 +230,7 @@ function computeStats(samplesNs) {
   };
 }
 
-function formatNs(ns) {
+function formatNs(ns: number) {
   if (ns < 1000) return ns.toFixed(1) + "ns";
   if (ns < 1e6) return (ns / 1000).toFixed(2) + "µs";
   if (ns < 1e9) return (ns / 1e6).toFixed(2) + "ms";
@@ -207,11 +244,11 @@ function formatNs(ns) {
 // ~100ns calls directly would be noisy. Batch size tuned so total call
 // duration is well above hrtime precision.
 
-function runBenchmark(name, setup, target, opts) {
+function runBenchmark(name: string, setup: Benchmark["setup"], target: Benchmark["target"], opts: BenchOptions) {
   const fixtures = setup();
   const batchSize = 1000;
   const batches = Math.max(1, Math.floor(opts.iterations / batchSize));
-  const samples = new Array(batches);
+  const samples: number[] = new Array(batches);
 
   // Warmup: call enough to let V8's tier-up kick in.
   for (let i = 0; i < opts.warmup; i++) target(fixtures);
@@ -241,7 +278,7 @@ function runBenchmark(name, setup, target, opts) {
 // env in full. Represents a caller that builds lights outside the
 // normalizeSceneLight pipeline (no production code path does this today,
 // but tests and the first-frame precompute path can).
-function makeLightsFixtureRaw() {
+function makeLightsFixtureRaw(): LightsFixture {
   return {
     lights: [
       { kind: "directional", x: 5, y: 10, z: 5, directionX: 0, directionY: -1, directionZ: 0, color: "#ffffff", intensity: 1.2, range: 0, decay: 2 },
@@ -266,7 +303,7 @@ function makeLightsFixtureRaw() {
 // the sub-hashes at mutation time. scenePBRLightsHash just combines the
 // cached numbers instead of walking every field. This is the real
 // dirty-tracking steady state for a scene that doesn't mutate lights.
-function makeLightsFixture(bench) {
+function makeLightsFixture(bench: SceneBench) {
   const fx = makeLightsFixtureRaw();
   // Mimic normalizeSceneLight / normalizeSceneEnvironment by stamping
   // the cached sub-hashes the bench would otherwise miss.
@@ -292,7 +329,7 @@ function makeObjectFixture() {
   };
 }
 
-function makeThickLineFixture(segmentCount) {
+function makeThickLineFixture(segmentCount: number) {
   const worldPositions = new Float32Array(segmentCount * 6);
   const worldColors = new Float32Array(segmentCount * 8);
   const worldLineWidths = new Float32Array(segmentCount);
@@ -330,7 +367,7 @@ function makeUniformsStub() {
   // ignore the location anyway. Real WebGL uniforms are integer handles
   // but the dirty-tracking code only checks `uniforms._lastLightsHash`
   // against a number, not the location objects themselves.
-  const stub = {};
+  const stub: UniformsStub = {};
   const names = [
     "lightCount", "ambientColor", "ambientIntensity", "skyColor", "skyIntensity",
     "groundColor", "groundIntensity", "fogColor", "fogDensity", "hasFog",
@@ -364,31 +401,31 @@ function makeUniformsStub() {
 
 // ---------- Benchmarks ---------------------------------------------
 
-function buildBenchmarks(bench, opts) {
-  const list = [];
+function buildBenchmarks(bench: SceneBench, opts: BenchOptions) {
+  const list: Benchmark[] = [];
 
   list.push({
     key: "sceneRenderCamera",
     setup: () => ({ camera: { x: 1, y: 2, z: 6, rotationX: 0.1, rotationY: 0.2, rotationZ: 0, fov: 60, near: 0.1, far: 100 } }),
-    target: (fx) => { bench.sceneRenderCamera(fx.camera); },
+    target: (fx: { camera: object }) => { bench.sceneRenderCamera(fx.camera); },
   });
 
   list.push({
     key: "translateScenePointInto (alloc-free)",
     setup: () => ({ out: { x: 0, y: 0, z: 0 }, object: makeObjectFixture() }),
-    target: (fx) => { bench.translateScenePointInto(fx.out, 1, 2, 3, fx.object, 0.5); },
+    target: (fx: { out: object; object: object }) => { bench.translateScenePointInto(fx.out, 1, 2, 3, fx.object, 0.5); },
   });
 
   list.push({
     key: "scenePBRLightsHash (cold, no stamps)",
     setup: makeLightsFixtureRaw,
-    target: (fx) => { bench.scenePBRLightsHash(fx.lights, fx.environment); },
+    target: (fx: LightsFixture) => { bench.scenePBRLightsHash(fx.lights, fx.environment); },
   });
 
   list.push({
     key: "scenePBRLightsHash (warm, normalized stamps)",
     setup: () => makeLightsFixture(bench),
-    target: (fx) => { bench.scenePBRLightsHash(fx.lights, fx.environment); },
+    target: (fx: LightsFixture) => { bench.scenePBRLightsHash(fx.lights, fx.environment); },
   });
 
   list.push({
@@ -402,7 +439,7 @@ function buildBenchmarks(bench, opts) {
         environment: base.environment,
       };
     },
-    target: (fx) => {
+    target: (fx: UploadFixture) => {
       // Reset the stamp each call so we exercise the full upload path.
       fx.uniforms._lastLightsHash = undefined;
       bench.scenePBRUploadLights(fx.gl, fx.uniforms, fx.lights, fx.environment);
@@ -423,7 +460,7 @@ function buildBenchmarks(bench, opts) {
       bench.scenePBRUploadLights(fx.gl, fx.uniforms, fx.lights, fx.environment);
       return fx;
     },
-    target: (fx) => {
+    target: (fx: UploadFixture) => {
       bench.scenePBRUploadLights(fx.gl, fx.uniforms, fx.lights, fx.environment);
     },
   });
@@ -443,7 +480,7 @@ function buildBenchmarks(bench, opts) {
       bench.scenePBRUploadLights(fx.gl, fx.uniforms, fx.lights, fx.environment, fx.hash);
       return fx;
     },
-    target: (fx) => {
+    target: (fx: UploadFixture) => {
       // Production path: render() hoists scenePBRLightsHash once per
       // frame and passes it to all 3 scenePBRUploadLights call sites.
       // This case measures just the comparison + early return — the
@@ -460,7 +497,7 @@ function buildBenchmarks(bench, opts) {
       uniforms: makeUniformsStub(),
       environment: { exposure: 1.2, toneMapping: "aces" },
     }),
-    target: (fx) => {
+    target: (fx: ExposureFixture) => {
       fx.uniforms._lastExposure = undefined;
       fx.uniforms._lastToneMapMode = undefined;
       bench.scenePBRUploadExposure(fx.gl, fx.uniforms, fx.environment, false);
@@ -478,7 +515,7 @@ function buildBenchmarks(bench, opts) {
       bench.scenePBRUploadExposure(fx.gl, fx.uniforms, fx.environment, false);
       return fx;
     },
-    target: (fx) => {
+    target: (fx: ExposureFixture) => {
       bench.scenePBRUploadExposure(fx.gl, fx.uniforms, fx.environment, false);
     },
   });
@@ -492,7 +529,7 @@ function buildBenchmarks(bench, opts) {
         ...lineFx,
       };
     },
-    target: (fx) => {
+    target: (fx: ThickLineFixture) => {
       bench.expandSceneThickLineIntoScratch(
         fx.scratch,
         fx.worldPositions,
@@ -549,7 +586,7 @@ function buildBenchmarks(bench, opts) {
         ...lineFx,
       };
     },
-    target: (fx) => {
+    target: (fx: FrameFixture) => {
       // 1. Hoisted hash (once per frame).
       const hash = bench.scenePBRLightsHash(fx.lights, fx.environment);
       // 2. Three exposure uploads (cache hit, 2 field comparisons each).
@@ -576,7 +613,7 @@ function buildBenchmarks(bench, opts) {
   // Filter by --only if the user asked for a subset.
   if (opts.only) {
     return list.filter((entry) => {
-      for (const token of opts.only) {
+      for (const token of opts.only!) {
         if (entry.key.toLowerCase().indexOf(token.toLowerCase()) !== -1) return true;
       }
       return false;
@@ -587,7 +624,7 @@ function buildBenchmarks(bench, opts) {
 
 // ---------- Reporting -----------------------------------------------
 
-function printTable(results) {
+function printTable(results: BenchResult[]) {
   const nameWidth = Math.max(
     32,
     results.reduce((max, r) => Math.max(max, r.name.length), 0) + 2,
@@ -618,7 +655,7 @@ function printTable(results) {
   process.stdout.write("\n");
 }
 
-function printJson(results) {
+function printJson(results: BenchResult[]) {
   const out = results.map((r) => ({
     name: r.name,
     iterations: r.iterations,

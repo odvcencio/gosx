@@ -3,28 +3,74 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { createContext, FakeTarget } from "./08-controllers.test.mts";
+import type { FakeEvent, GestureHooks } from "./08-controllers.test.mts";
 
 const source = transpileRuntimeSource("../runtime/host/controller-input.ts");
 
+type DetailEvent<D> = FakeEvent & { detail: D };
+interface InputTarget extends FakeTarget {
+  addEventListener<D>(type: string, listener: (event: DetailEvent<D>) => void): void;
+}
+interface InputElement extends InputTarget {
+  selector: string; parentElement: InputElement | null; children: InputElement[];
+  dataset: Record<string, string>; attrs: Record<string, string>;
+  tabIndex: number; inert: boolean; capture?: number | null;
+  contains(target: InputElement | null): boolean;
+  closest(query: string): InputElement | null;
+  querySelector(query: string): InputElement | null;
+  querySelectorAll(): InputElement[];
+  hasAttribute(key: string): boolean;
+  setAttribute(key: string, value: string): void;
+  removeAttribute(key: string): void;
+  getClientRects(): object[];
+  focus(): void;
+  setPointerCapture(id: number): void;
+  releasePointerCapture(): void;
+}
+interface InputDocument extends InputTarget {
+  baseURI: string; hidden: boolean; body: InputElement; activeElement?: InputElement;
+  elementFromPoint(): InputElement | null;
+  querySelector(selector: string): FakeTarget | null;
+}
+interface EmittedEvent extends FakeEvent {
+  prevented?: boolean; stopped?: boolean;
+  preventDefault(): void;
+  stopImmediatePropagation(): void;
+}
+interface EventBinding { project?: object; [option: string]: unknown }
+interface ControllerConfig {
+  inputs?: object[]; outputs?: object[]; events?: EventBinding[]; keys?: EventBinding[];
+  drags?: object[]; focus?: object[]; storage?: object[];
+}
+interface InputHarness extends Omit<ReturnType<typeof createContext>, "document"> {
+  document: InputDocument;
+  loaded?: string;
+  mount(config: ControllerConfig): Promise<void>;
+  dispose(): void;
+  tick(): void;
+  timeout(): void;
+  emit(target: FakeTarget, type: string, fields?: object): EmittedEvent;
+}
+
 function harness() {
-  const env = createContext(), frames = new Map(), timeouts = new Map();
-  let next = 0, physical = null;
+  const env = createContext() as InputHarness, frames = new Map<number, () => void>(), timeouts = new Map<number, () => void>();
+  let next = 0, physical: InputElement | null = null;
   const { context, document } = env;
-  context.window.requestAnimationFrame = fn => { const id = ++next; frames.set(id, fn); return id; };
-  context.window.cancelAnimationFrame = id => frames.delete(id);
-  context.setTimeout = fn => { const id = ++next; timeouts.set(id, fn); return id; };
-  context.clearTimeout = id => timeouts.delete(id);
+  context.window.requestAnimationFrame = (fn: () => void) => { const id = ++next; frames.set(id, fn); return id; };
+  context.window.cancelAnimationFrame = (id: number) => frames.delete(id);
+  context.setTimeout = (fn: () => void) => { const id = ++next; timeouts.set(id, fn); return id; };
+  context.clearTimeout = (id: number) => timeouts.delete(id);
   document.elementFromPoint = () => physical;
   document.hidden = false;
-  const elements = new Map();
+  const elements = new Map<string, InputElement>();
   document.querySelector = selector => selector === "#app" ? document : elements.get(selector) || null;
-  function element(selector, tag = "div", parent = null) {
-    const el = new FakeTarget(tag);
+  function element(selector: string, tag = "div", parent: InputElement | null = null) {
+    const el = new FakeTarget(tag) as InputElement;
     Object.assign(el, { selector, parentElement: parent, children: [], dataset: {}, attrs: {}, tabIndex: tag === "button" ? 0 : -1, inert: false });
     if (parent) parent.children.push(el);
     el.contains = target => { for (let p = target; p; p = p.parentElement) if (p === el) return true; return false; };
     el.closest = query => {
-      for (let p = el; p; p = p.parentElement) {
+      for (let p: InputElement | null = el; p; p = p.parentElement) {
         if (p.selector === query || p.tagName.toLowerCase() === query) return p;
         if (query === "[hidden],[inert]" && (p.inert || p.attrs.hidden != null)) return p;
       }
@@ -43,11 +89,11 @@ function harness() {
     return el;
   }
   const body = element("body"); document.body = body;
-  context.loadScriptTag = async url => { env.loaded = url; vm.runInContext(source, context); };
-  let currentConfig;
+  context.loadScriptTag = async (url: string) => { env.loaded = url; vm.runInContext(source, context); };
+  let currentConfig: ControllerConfig | undefined;
   context.window.__gosx.document = { get: () => ({ assets: { runtime: {
     bootstrapControllerInputPath: currentConfig && (currentConfig.drags?.length || currentConfig.focus?.length || currentConfig.storage ||
-      ["events", "keys"].some(key => (currentConfig[key] || []).some(binding => binding.project))) ? "/gosx/bootstrap-controller-input.js" : "",
+      (["events", "keys"] as const).some(key => (currentConfig![key] || []).some(binding => binding.project))) ? "/gosx/bootstrap-controller-input.js" : "",
   } } }) };
   env.mount = async config => {
     currentConfig = config;
@@ -57,10 +103,10 @@ function harness() {
   env.tick = () => { const pending = Array.from(frames.values()); frames.clear(); for (const fn of pending) fn(); };
   env.timeout = () => { const pending = Array.from(timeouts.values()); timeouts.clear(); for (const fn of pending) fn(); };
   env.emit = (target, type, fields = {}) => {
-    const event = { type, preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; }, ...fields };
+    const event: EmittedEvent = { type, preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; }, ...fields };
     target.dispatchEvent(event); return event;
   };
-  return Object.assign(env, { element, body, frames, timeouts, physical: value => { physical = value; } });
+  return Object.assign(env, { element, body, frames, timeouts, physical: (value: InputElement | null) => { physical = value; } });
 }
 
 test("input runtime loads only for configured contracts and uses the hashed asset URL", async () => {
@@ -72,9 +118,9 @@ test("input runtime loads only for configured contracts and uses the hashed asse
 });
 
 test("event and key projection produce typed intents and named DOM outputs", async () => {
-  const h = harness(), intents = [];
+  const h = harness(), intents: { kind: string; controllerId?: string }[] = [];
   h.sharedValues.set("$view", { revision: 8 });
-  h.document.addEventListener("app:intent", e => intents.push(e.detail));
+  h.document.addEventListener("app:intent", (e: DetailEvent<{ kind: string }>) => intents.push(e.detail));
   const project = { value: { kind: "play", tile: "", revision: 0 }, fields: { tile: "event.detail.input.targetID", revision: "inputs.view.revision" }, when: { "event.detail.kind": "pick", "event.detail.input.type": "select" } };
   await h.mount({ inputs: [{ name: "view", signal: "$view" }], outputs: [{ name: "intent", signal: "$intent", event: "app:intent" }],
     events: [{ type: "gosx:scene3d:input", output: "intent", project }],
@@ -92,7 +138,7 @@ test("event and key projection produce typed intents and named DOM outputs", asy
 test("projection rejects prototype paths and preserves false and zero payloads", async () => {
   const h = harness();
   await h.mount({ events: [{ type: "payload", output: "$intent", project: { fields: { value: "event.detail.value" } } }] });
-  for (const value of [false, 0]) { h.emit(h.document, "payload", { detail: { value } }); assert.equal(h.writes.at(-1).value.value, value); }
+  for (const value of [false, 0]) { h.emit(h.document, "payload", { detail: { value } }); assert.equal(h.writes.at(-1)!.value.value, value); }
   const before = h.writes.length;
   await h.mount({ events: [{ type: "payload", output: "$intent", project: { fields: { value: "event.detail.constructor.prototype" } } }] });
   h.emit(h.document, "payload", { detail: {} }); assert.equal(h.writes.length, before);
@@ -108,7 +154,7 @@ test("drag uses the physical target despite pointer capture and snapshots revisi
   h.context.setSharedSignalValue("$view", { revision: 4 });
   h.emit(h.document, "pointerup", { target: tile, pointerId: 8, clientX: 10, clientY: 10 }); assert.equal(h.writes.some(x => x.signal === "$intent"), false);
   h.emit(h.document, "pointerup", { target: tile, pointerId: 7, clientX: 10, clientY: 10 });
-  assert.deepEqual(JSON.parse(JSON.stringify(h.writes.at(-1).value)), { kind: "play", tile: "tile-1", revision: 3 }); assert.equal(tile.capture, null);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.writes.at(-1)!.value)), { kind: "play", tile: "tile-1", revision: 3 }); assert.equal(tile.capture, null);
   const before = h.writes.length;
   h.emit(h.document, "pointerdown", { target: tile, pointerId: 9, clientX: 0, clientY: 0 });
   h.emit(h.document, "pointerup", { target: tile, pointerId: 9, clientX: 1, clientY: 1 }); assert.equal(h.writes.length, before);
@@ -121,11 +167,11 @@ test("a tap ends its published drag phase without dropping", async () => {
   await h.mount({ drags: [{ source: ".tile", output: "$drop", startOutput: "$start", cancelOutput: "$cancel", targets: [{ target: ".end" }] }] });
   for (const pointerId of [1, 2]) {
     h.emit(h.document, "pointerdown", { target: tile, pointerId, clientX: 0, clientY: 0 });
-    assert.equal(h.writes.at(-1).value.drag.phase, "start");
+    assert.equal(h.writes.at(-1)!.value.drag!.phase, "start");
     h.emit(h.document, "pointerup", { target: tile, pointerId, clientX: 2, clientY: 1 });
-    assert.equal(h.writes.at(-1).signal, "$cancel");
-    assert.equal(h.writes.at(-1).value.drag.phase, "cancel");
-    assert.equal(h.writes.at(-1).value.drag.reason, "tap");
+    assert.equal(h.writes.at(-1)!.signal, "$cancel");
+    assert.equal(h.writes.at(-1)!.value.drag!.phase, "cancel");
+    assert.equal(h.writes.at(-1)!.value.drag!.reason, "tap");
     assert.equal(tile.capture, null);
   }
   assert.equal(h.writes.some(write => write.signal === "$drop"), false);
@@ -136,8 +182,8 @@ test("a tap ends its published drag phase without dropping", async () => {
 
 test("scene drag accepts correlated native hits and ignores stale, cancelled and timed-out results", async () => {
   const h = harness(), tile = h.element(".tile", "button", h.body), scene = h.element("#board", "div", h.body);
-  const requests = [];
-  scene.addEventListener("gosx:scene3d:pick-request", e => {
+  const requests: string[] = [];
+  scene.addEventListener("gosx:scene3d:pick-request", (e: DetailEvent<{ requestId: string }>) => {
     requests.push(e.detail.requestId);
     h.emit(h.document, "gosx:scene3d:input", { target: scene, detail: { kind: "ray", input: { requestId: e.detail.requestId,
       ray: { origin: { z: 4 }, direction: { z: -1 } }, hit: { id: "browser" } } } });
@@ -145,19 +191,19 @@ test("scene drag accepts correlated native hits and ignores stale, cancelled and
   h.physical(scene);
   const config = { drags: [{ source: ".tile", output: "$drop", cancelOutput: "$cancel", targets: [{ target: "#board", scene: true,
     requestOutput: "$ray", resultSignal: "$hit", hitIds: ["end"], timeoutMs: 50 }] }] };
-  const release = pointerId => { h.emit(h.document, "pointerdown", { target: tile, pointerId, clientX: 0, clientY: 0 }); h.emit(h.document, "pointerup", { target: tile, pointerId, clientX: 10, clientY: 10 }); };
+  const release = (pointerId: number) => { h.emit(h.document, "pointerdown", { target: tile, pointerId, clientX: 0, clientY: 0 }); h.emit(h.document, "pointerup", { target: tile, pointerId, clientX: 10, clientY: 10 }); };
   await h.mount(config); release(1);
-  assert.equal(h.writes.at(-1).signal, "$ray"); assert.equal(h.writes.at(-1).value.ray.direction.z, -1);
+  assert.equal(h.writes.at(-1)!.signal, "$ray"); assert.equal(h.writes.at(-1)!.value.ray!.direction.z, -1);
   h.context.setSharedSignalValue("$hit", { requestId: "stale", hit: { id: "end" } }); assert.equal(h.writes.some(x => x.signal === "$drop"), false);
   h.context.setSharedSignalValue("$hit", { requestId: requests[0], hit: { id: "end", distance: 3, point: { z: 1 } } });
-  assert.equal(h.writes.at(-1).value.drag.hit.id, "end"); assert.equal(h.timeouts.size, 0);
+  assert.equal(h.writes.at(-1)!.value.drag!.hit!.id, "end"); assert.equal(h.timeouts.size, 0);
   release(2); h.emit(h.context.window, "blur");
   h.context.setSharedSignalValue("$hit", { requestId: requests[1], hit: { id: "end" } });
   assert.equal(h.writes.filter(x => x.signal === "$drop").length, 1);
-  release(3); h.timeout(); assert.equal(h.writes.at(-1).value.drag.reason, "timeout");
+  release(3); h.timeout(); assert.equal(h.writes.at(-1)!.value.drag!.reason, "timeout");
   await h.mount(config); release(4); assert.notEqual(requests[3], requests[0]);
   h.context.setSharedSignalValue("$hit", { requestId: requests[0], hit: { id: "end" } }); assert.equal(h.writes.filter(x => x.signal === "$drop").length, 1);
-  h.context.setSharedSignalValue("$hit", { requestId: requests[3], hit: null }); assert.equal(h.writes.at(-1).value.drag.reason, "miss");
+  h.context.setSharedSignalValue("$hit", { requestId: requests[3], hit: null }); assert.equal(h.writes.at(-1)!.value.drag!.reason, "miss");
   h.dispose(); assert.equal(h.timeouts.size, 0); assert.equal((h.subscribers.get("$hit") || []).length, 0);
 });
 
@@ -211,10 +257,10 @@ test("nested focus owners restore the previous modal and cancelled opens never s
 test("shared pointerGesture captures, reports threshold, ends and cancels once", async () => {
   const h = harness(), el = h.element("[data-fader]");
   await h.mount({ drags: [{ source: "[data-fader]", output: "$drop" }] });
-  const gesture = h.context.window.__gosx.host.controllers.pointerGesture;
+  const gesture = h.context.window.__gosx.host.controllers.pointerGesture!;
   assert.equal(typeof gesture, "function");
-  const moves = [], ends = [], cancels = [];
-  const hooks = { thresholdPx: 4, escape: true,
+  const moves: [number, number, boolean][] = [], ends: boolean[] = [], cancels: string[] = [];
+  const hooks: GestureHooks = { thresholdPx: 4, escape: true,
     onMove: (_e, dx, dy, moved) => moves.push([dx, dy, moved]),
     onEnd: (_e, moved) => ends.push(moved), onCancel: reason => cancels.push(reason) };
   gesture(el, { pointerId: 9, clientX: 10, clientY: 10 }, hooks);

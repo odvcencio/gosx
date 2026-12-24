@@ -19,6 +19,41 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import type { Page } from "playwright-core";
+
+// Every counter that the page publishes is a number. A counter that is missing
+// reads as undefined, and then every comparison in an assertion is false.
+interface WaterCounters { [counter: `water${string}`]: number; }
+interface MountState { tagName: string; renderer: string; fallback: string; frameSeq: number; waterRenderer: string; waterFrameSeq: number; }
+interface BrowserReport {
+  executablePath: string; title: string; url: string; screenshot: string;
+  canvases: Array<{ width: number; height: number; clientWidth: number; clientHeight: number; webgpu: boolean; webgl: boolean }>;
+  scene3dMount: MountState | null;
+  waterTelemetry: (WaterCounters & { candidateProfile: string }) | null;
+  performance: Awaited<ReturnType<typeof sampleWaterFramePerformance>> | null;
+  pixels?: Awaited<ReturnType<typeof compositedPixelStats>>;
+  controls: Awaited<ReturnType<typeof exerciseWaterControls>> | null;
+  consoleErrors: Array<{ text: string; location: object }>;
+  failedRequests: Array<{ url: string; failure: string }>;
+  httpErrors: Array<{ url: string; status: number }>;
+  pageErrors: string[];
+}
+type AssetReport = ReturnType<typeof inspectScene3DAsset>;
+interface Report {
+  platform: string; node: string; cwd: string; url: string;
+  http: { status?: number; bytes?: number; scene3dBootstrap?: boolean; webgpuBootstrap?: boolean; modelMatrixUniform?: boolean; objectShadowRadiusWorld?: boolean };
+  assets: { webgl?: AssetReport; webgpu?: AssetReport };
+  browser: BrowserReport | null;
+}
+// What readWaterControlState collects from the settings form and from the mount.
+type WaterControlState = Record<"objectValue" | "status" | "open" | "controlsReady" | "physicsAvailable" | "densityOpen" | "roundedOpen" |
+  "fluidObject" | "maxCornerRadius" | "poolShapeValue" | "poolWidthValue" | "poolHeightValue" | "poolLengthValue" | "densityValue" |
+  "waterStatePoolShape" | "candidateProfile", string> &
+  Record<"gravityChecked" | "densityEnabledChecked" | "followCameraChecked" | "gravityDisabled" | "densityEnabledDisabled" | "densityDisabled", boolean> &
+  Record<"formCornerRadius" | "waterStateCornerRadius" | "waterStateRoundedSystems" | "frameSeq", number> &
+  { [counter: `waterObject${string}` | `waterLight${string}`]: number };
+interface ControlForm extends HTMLFormElement { elements: HTMLFormControlsCollection & Record<string, HTMLInputElement | undefined>; }
+declare const window: Window & { __gosxReadWaterControlProbeState?: () => WaterControlState };
 
 const DEFAULT_URL = "http://localhost:3000/demos/water?managed=1782462513988";
 const BROWSER_CANDIDATES = [
@@ -34,7 +69,7 @@ const runBrowser = args.has("--browser") || process.env.GOSX_SCENE3D_PROBE_BROWS
 const exerciseControls = args.has("--exercise-controls") || process.env.GOSX_SCENE3D_PROBE_EXERCISE_CONTROLS === "1";
 const screenshotPath = readArg("--screenshot") || process.env.GOSX_SCENE3D_PROBE_SCREENSHOT || "";
 
-const report = {
+const report: Report = {
   platform: process.platform,
   node: process.version,
   cwd: process.cwd(),
@@ -84,7 +119,7 @@ if (runBrowser) {
 
 console.log(JSON.stringify(report, null, 2));
 
-function readArg(name) {
+function readArg(name: string) {
   const prefix = `${name}=`;
   const inline = process.argv.find((arg) => arg.startsWith(prefix));
   if (inline) return inline.slice(prefix.length);
@@ -93,14 +128,14 @@ function readArg(name) {
   return "";
 }
 
-async function fetchText(targetURL) {
+async function fetchText(targetURL: string) {
   const response = await fetch(targetURL);
   const text = await response.text();
   return { status: response.status, text };
 }
 
-function assetURLsFromPage(html, pageURL) {
-  const urls = new Set();
+function assetURLsFromPage(html: string, pageURL: string) {
+  const urls = new Set<string>();
   const sourcePattern = /\b(?:src|href)=["']([^"']+)["']/g;
   for (const match of html.matchAll(sourcePattern)) {
     if (match[1].includes("bootstrap-feature-scene3d")) {
@@ -110,7 +145,7 @@ function assetURLsFromPage(html, pageURL) {
   return [...urls];
 }
 
-function inspectScene3DAsset(assetURL, text) {
+function inspectScene3DAsset(assetURL: string, text: string) {
   return {
     url: assetURL,
     bytes: text.length,
@@ -122,9 +157,9 @@ function inspectScene3DAsset(assetURL, text) {
   };
 }
 
-async function runBrowserProbe(targetURL, explicitScreenshotPath) {
+async function runBrowserProbe(targetURL: string, explicitScreenshotPath: string) {
   const executablePath = browserExecutablePath();
-  const { chromium } = await import(playwrightCoreURL());
+  const { chromium }: typeof import("playwright-core") = await import(playwrightCoreURL());
   const browser = await chromium.launch({
     executablePath,
     headless: true,
@@ -132,7 +167,7 @@ async function runBrowserProbe(targetURL, explicitScreenshotPath) {
   const context = await browser.newContext({
     viewport: { width: 1440, height: 960 },
   });
-  const browserReport = {
+  const browserReport: BrowserReport = {
     executablePath,
     title: "",
     url: "",
@@ -209,8 +244,8 @@ async function runBrowserProbe(targetURL, explicitScreenshotPath) {
     browserReport.waterTelemetry = await page.evaluate(() => {
       const mount = document.querySelector("[data-gosx-scene3d-webgpu-water-systems]");
       if (!mount) return null;
-      const numberAttr = (name) => Number(mount.getAttribute("data-gosx-scene3d-webgpu-" + name) || 0);
-      const stringAttr = (name) => mount.getAttribute("data-gosx-scene3d-webgpu-" + name) || "";
+      const numberAttr = (name: string) => Number(mount.getAttribute("data-gosx-scene3d-webgpu-" + name) || 0);
+      const stringAttr = (name: string) => mount.getAttribute("data-gosx-scene3d-webgpu-" + name) || "";
       return {
         waterSystems: numberAttr("water-systems"),
         waterCells: numberAttr("water-cells"),
@@ -291,7 +326,7 @@ async function runBrowserProbe(targetURL, explicitScreenshotPath) {
   return browserReport;
 }
 
-async function exerciseWaterControls(page) {
+async function exerciseWaterControls(page: Page) {
   const before = await readWaterControlState(page);
   assert(before.objectValue === "Sphere", "initial water object should be Sphere: " + JSON.stringify(before));
   assertAnalyticWaterObjectFastPath(before, "initial sphere");
@@ -327,7 +362,7 @@ async function exerciseWaterControls(page) {
   return { before, menu, pool, physics, followCamera, duck, restored };
 }
 
-async function exerciseWaterPoolControls(page) {
+async function exerciseWaterPoolControls(page: Page) {
   await setWaterControlValue(page, "poolShape", "Rounded Box");
   await setWaterControlValue(page, "poolWidth", "1.5");
   await setWaterControlValue(page, "poolHeight", "1.2");
@@ -357,7 +392,7 @@ async function exerciseWaterPoolControls(page) {
   return { rounded, restored: await readWaterControlState(page) };
 }
 
-async function exerciseWaterPhysicsControls(page) {
+async function exerciseWaterPhysicsControls(page: Page) {
   await setWaterControlChecked(page, "gravity", true);
   await setWaterControlChecked(page, "densityEnabled", true);
   await setWaterControlValue(page, "density", "1.35");
@@ -387,7 +422,7 @@ async function exerciseWaterPhysicsControls(page) {
   return { enabled, none, restored: await readWaterControlState(page) };
 }
 
-async function exerciseWaterFollowCamera(page) {
+async function exerciseWaterFollowCamera(page: Page) {
   const initial = await readWaterControlState(page);
   await setWaterControlChecked(page, "followCamera", true);
   await waitForWaterControlState(page, (state) => state.followCameraChecked);
@@ -410,7 +445,7 @@ async function exerciseWaterFollowCamera(page) {
   return { initial, followed, restored: await readWaterControlState(page) };
 }
 
-function assertAnalyticWaterObjectFastPath(state, label) {
+function assertAnalyticWaterObjectFastPath(state: WaterControlState, label: string) {
   assert(state.waterObjectTexturePasses === 0, label + " should skip projected object texture passes: " + JSON.stringify(state));
   assert(state.waterObjectTextureTargets === 0, label + " should skip projected object texture targets: " + JSON.stringify(state));
   assert(state.waterObjectTextureMeshPasses === 0, label + " should skip projected object texture mesh passes: " + JSON.stringify(state));
@@ -424,12 +459,12 @@ function assertAnalyticWaterObjectFastPath(state, label) {
   assert(state.waterObjectShadowFallbackPasses === 0, label + " should not fall back for projected object shadows: " + JSON.stringify(state));
 }
 
-async function waitForAnalyticWaterObjectFastPath(page, objectValue) {
+async function waitForAnalyticWaterObjectFastPath(page: Page, objectValue: string) {
   await page.waitForFunction((expected) => {
     const mount = document.querySelector("[data-gosx-scene3d-webgpu-water-systems]");
-    const form = document.querySelector("[data-gosx-scene3d-control-form=fluid-object]");
+    const form = document.querySelector<ControlForm>("[data-gosx-scene3d-control-form=fluid-object]");
     const field = form && form.elements ? form.elements.object : null;
-    const numberAttr = (name) => mount ? Number(mount.getAttribute("data-gosx-scene3d-webgpu-" + name) || 0) : -1;
+    const numberAttr = (name: string) => mount ? Number(mount.getAttribute("data-gosx-scene3d-webgpu-" + name) || 0) : -1;
     return !!(mount && field && field.value === expected)
       && numberAttr("water-object-texture-passes") === 0
       && numberAttr("water-object-texture-targets") === 0
@@ -440,14 +475,14 @@ async function waitForAnalyticWaterObjectFastPath(page, objectValue) {
   }, objectValue, { timeout: 8000 });
 }
 
-async function waitForWaterCandidateProfile(page, needle) {
+async function waitForWaterCandidateProfile(page: Page, needle: string) {
   await page.waitForFunction((value) => {
     const mount = document.querySelector("[data-gosx-scene3d-webgpu-water-object-texture-candidate-profile]");
     return !!(mount && (mount.getAttribute("data-gosx-scene3d-webgpu-water-object-texture-candidate-profile") || "").indexOf(value) >= 0);
   }, needle, { timeout: 8000 });
 }
 
-async function waitForWaterControlState(page, predicate) {
+async function waitForWaterControlState(page: Page, predicate: (state: WaterControlState) => boolean) {
   await page.waitForFunction((predicateSource) => {
     const fn = new Function("state", "return (" + predicateSource + ")(state);");
     const state = window.__gosxReadWaterControlProbeState && window.__gosxReadWaterControlProbeState();
@@ -455,9 +490,9 @@ async function waitForWaterControlState(page, predicate) {
   }, String(predicate), { timeout: 8000 });
 }
 
-async function setWaterControlValue(page, name, value) {
+async function setWaterControlValue(page: Page, name: string, value: string) {
   await page.evaluate(({ name, value }) => {
-    const form = document.querySelector("[data-gosx-scene3d-control-form=fluid-object]");
+    const form = document.querySelector<ControlForm>("[data-gosx-scene3d-control-form=fluid-object]");
     const field = form && form.elements ? form.elements[name] : null;
     if (!field) throw new Error("missing water control field " + name);
     field.value = String(value);
@@ -466,9 +501,9 @@ async function setWaterControlValue(page, name, value) {
   }, { name, value });
 }
 
-async function setWaterControlChecked(page, name, checked) {
+async function setWaterControlChecked(page: Page, name: string, checked: boolean) {
   await page.evaluate(({ name, checked }) => {
-    const form = document.querySelector("[data-gosx-scene3d-control-form=fluid-object]");
+    const form = document.querySelector<ControlForm>("[data-gosx-scene3d-control-form=fluid-object]");
     const field = form && form.elements ? form.elements[name] : null;
     if (!field) throw new Error("missing water control field " + name);
     field.checked = !!checked;
@@ -477,15 +512,15 @@ async function setWaterControlChecked(page, name, checked) {
   }, { name, checked });
 }
 
-async function readWaterControlState(page) {
+async function readWaterControlState(page: Page) {
   return page.evaluate(() => {
     window.__gosxReadWaterControlProbeState = function() {
     const mount = document.querySelector("[data-gosx-scene3d-webgpu-water-systems]");
-    const form = document.querySelector("[data-gosx-scene3d-control-form=fluid-object]");
-    const numberAttr = (name) => mount ? Number(mount.getAttribute("data-gosx-scene3d-webgpu-" + name) || 0) : 0;
-    const stringAttr = (name) => mount ? mount.getAttribute("data-gosx-scene3d-webgpu-" + name) || "" : "";
+    const form = document.querySelector<ControlForm>("[data-gosx-scene3d-control-form=fluid-object]");
+    const numberAttr = (name: string) => mount ? Number(mount.getAttribute("data-gosx-scene3d-webgpu-" + name) || 0) : 0;
+    const stringAttr = (name: string) => mount ? mount.getAttribute("data-gosx-scene3d-webgpu-" + name) || "" : "";
     const field = form && form.elements ? form.elements.object : null;
-    const formField = (name) => form && form.elements ? form.elements[name] : null;
+    const formField = (name: string) => form && form.elements ? form.elements[name] : null;
     const status = document.querySelector("[data-gosx-scene3d-control-status]");
     return {
       objectValue: field && field.value || "",
@@ -498,17 +533,17 @@ async function readWaterControlState(page) {
       fluidObject: form ? form.dataset.fluidObject || "" : "",
       maxCornerRadius: form ? form.dataset.maxCornerRadius || "" : "",
       formCornerRadius: form ? Number(form.dataset.cornerRadius || 0) : 0,
-      poolShapeValue: formField("poolShape") && formField("poolShape").value || "",
-      poolWidthValue: formField("poolWidth") && formField("poolWidth").value || "",
-      poolHeightValue: formField("poolHeight") && formField("poolHeight").value || "",
-      poolLengthValue: formField("poolLength") && formField("poolLength").value || "",
-      densityValue: formField("density") && formField("density").value || "",
-      gravityChecked: !!(formField("gravity") && formField("gravity").checked),
-      densityEnabledChecked: !!(formField("densityEnabled") && formField("densityEnabled").checked),
-      followCameraChecked: !!(formField("followCamera") && formField("followCamera").checked),
-      gravityDisabled: !!(formField("gravity") && formField("gravity").disabled),
-      densityEnabledDisabled: !!(formField("densityEnabled") && formField("densityEnabled").disabled),
-      densityDisabled: !!(formField("density") && formField("density").disabled),
+      poolShapeValue: formField("poolShape") && formField("poolShape")!.value || "",
+      poolWidthValue: formField("poolWidth") && formField("poolWidth")!.value || "",
+      poolHeightValue: formField("poolHeight") && formField("poolHeight")!.value || "",
+      poolLengthValue: formField("poolLength") && formField("poolLength")!.value || "",
+      densityValue: formField("density") && formField("density")!.value || "",
+      gravityChecked: !!(formField("gravity") && formField("gravity")!.checked),
+      densityEnabledChecked: !!(formField("densityEnabled") && formField("densityEnabled")!.checked),
+      followCameraChecked: !!(formField("followCamera") && formField("followCamera")!.checked),
+      gravityDisabled: !!(formField("gravity") && formField("gravity")!.disabled),
+      densityEnabledDisabled: !!(formField("densityEnabled") && formField("densityEnabled")!.disabled),
+      densityDisabled: !!(formField("density") && formField("density")!.disabled),
       waterStatePoolShape: mount ? mount.getAttribute("data-gosx-scene3d-water-state-pool-shape") || "" : "",
       waterStateCornerRadius: mount ? Number(mount.getAttribute("data-gosx-scene3d-water-state-corner-radius") || 0) : 0,
       waterStateRoundedSystems: mount ? Number(mount.getAttribute("data-gosx-scene3d-water-state-rounded-systems") || 0) : 0,
@@ -539,7 +574,7 @@ async function readWaterControlState(page) {
   });
 }
 
-async function sampleWaterFramePerformance(page) {
+async function sampleWaterFramePerformance(page: Page) {
   function readFrame() {
     const mount = document.querySelector("[data-gosx-scene3d-webgpu-frame-seq]");
     if (!mount) return { seq: 0, at: 0 };
@@ -562,12 +597,12 @@ async function sampleWaterFramePerformance(page) {
   };
 }
 
-function assertWaterTelemetry(browserReport) {
-  const mount = browserReport.scene3dMount || {};
-  const telemetry = browserReport.waterTelemetry || {};
+function assertWaterTelemetry(browserReport: BrowserReport) {
+  const mount: Partial<MountState> = browserReport.scene3dMount || {};
+  const telemetry: WaterCounters = browserReport.waterTelemetry || {};
   assert(mount.waterRenderer === "active", "common water renderer did not report active: " + JSON.stringify(mount));
-  assert(mount.waterFrameSeq > 0, "common water presentation telemetry did not advance: " + JSON.stringify(mount));
-  assert(mount.frameSeq > 0, "Scene3D WebGPU frame telemetry did not advance");
+  assert(mount.waterFrameSeq! > 0, "common water presentation telemetry did not advance: " + JSON.stringify(mount));
+  assert(mount.frameSeq! > 0, "Scene3D WebGPU frame telemetry did not advance");
   assert(telemetry.waterSystems > 0, "water telemetry missing water systems");
   assert(telemetry.waterCells >= 36864, "water simulation has too few cells: " + telemetry.waterCells);
   assert(telemetry.waterComputeDispatches > 0, "water compute dispatches did not run");
@@ -608,9 +643,9 @@ function assertWaterTelemetry(browserReport) {
   assert(telemetry.waterSkyCubeTextureFallbacks === 0, "water sky cubemap fell back");
 }
 
-function assertWaterPerformance(browserReport) {
-  const telemetry = browserReport.waterTelemetry || {};
-  const perf = browserReport.performance || {};
+function assertWaterPerformance(browserReport: BrowserReport) {
+  const telemetry: WaterCounters = browserReport.waterTelemetry || {};
+  const perf: Record<string, number> = browserReport.performance || {};
   const minimumFPS = Number(process.env.GOSX_WATER_MIN_FPS || 50);
   assert(telemetry.waterCells === 36864, "water cell budget changed: " + telemetry.waterCells);
   assert(telemetry.waterVertices <= 240000, "water vertex budget exceeded: " + telemetry.waterVertices);
@@ -627,19 +662,19 @@ function assertWaterPerformance(browserReport) {
   assert(telemetry.waterDrawVertices <= 800000, "water surface vertex budget exceeded: " + telemetry.waterDrawVertices);
   assert(perf.frames >= Math.floor(minimumFPS * 0.9), "water frame cadence too low: " + JSON.stringify(perf));
   assert(perf.fps >= minimumFPS, "water sampled fps below " + minimumFPS + ": " + JSON.stringify(perf));
-  const pixels = browserReport.pixels || {};
+  const pixels: Record<string, number> = browserReport.pixels || {};
   assert(pixels.quantizedColors >= 24, "water hardware image is visually flat: " + JSON.stringify(pixels));
   assert(pixels.luminanceRange >= 35, "water hardware image lacks tonal structure: " + JSON.stringify(pixels));
   assert(pixels.luminanceStdDev >= 10, "water hardware image resembles a blank fallback: " + JSON.stringify(pixels));
 }
 
-async function compositedPixelStats(page) {
+async function compositedPixelStats(page: Page) {
   const canvas = page.locator("canvas[data-gosx-scene3d-canvas]").first();
   const png = await canvas.screenshot({ type: "png" });
   return page.evaluate(async (bytes) => {
     const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: "image/png" }));
     const surface = new OffscreenCanvas(Math.min(160, bitmap.width), Math.min(100, bitmap.height));
-    const ctx = surface.getContext("2d", { willReadFrequently: true });
+    const ctx = surface.getContext("2d", { willReadFrequently: true })!;
     ctx.drawImage(bitmap, 0, 0, surface.width, surface.height);
     bitmap.close();
     const data = ctx.getImageData(0, 0, surface.width, surface.height).data;
@@ -684,9 +719,9 @@ function browserExecutablePath() {
   );
 }
 
-function assert(condition, message) {
+function assert(condition: unknown, message: string): asserts condition {
   if (!condition) {
-    const error = new Error(message);
+    const error: Error & { report?: Report } = new Error(message);
     error.report = report;
     throw error;
   }

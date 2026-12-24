@@ -8,6 +8,7 @@ import {
   installManualTimers, runScript, sharedSignalValue,
   VIDEO_PRIMITIVES_FAKE_HLS_SCRIPT,
 } from "./runtime-test-harness.ts";
+import type { FetchRoute } from "./runtime-test-harness.ts";
 
 const lazyVideoPath = "/runtime/bootstrap-feature-video.2a5d.js";
 const lazyHLSPath = "/runtime/hls.18c9.js";
@@ -22,11 +23,11 @@ type LazyVideoFixtureOptions = {
   hls?: boolean;
   props?: Record<string, unknown>;
   hlsScript?: string;
-  fetchRoutes?: Record<string, unknown>;
+  fetchRoutes?: Record<string, FetchRoute>;
   delayVendor?: boolean;
   fresh?: boolean;
 };
-function lazyVideoFixture(mode, options: LazyVideoFixtureOptions = {}) {
+function lazyVideoFixture(mode: string, options: LazyVideoFixtureOptions = {}) {
   const mount = new FakeElement("div", null);
   mount.id = "lazy-video";
   const fallback = new FakeElement("video", null);
@@ -66,8 +67,8 @@ function lazyVideoFixture(mode, options: LazyVideoFixtureOptions = {}) {
     },
   });
   appendManagedHead(env.document, [contract]);
-  const queued = [];
-  const vendorRequests = [];
+  const queued: FakeElement[] = [];
+  const vendorRequests: FakeElement[] = [];
   const originalLoader = env.document.scriptLoader;
   env.document.scriptLoader = (src, element) => {
     if (src === lazyVideoPath) {
@@ -77,7 +78,7 @@ function lazyVideoFixture(mode, options: LazyVideoFixtureOptions = {}) {
     } else if (options.delayVendor && src === lazyHLSPath) {
       vendorRequests.push(element);
     } else {
-      originalLoader(src, element);
+      originalLoader!(src, element);
     }
   };
   runScript(hostCompatibilityBundle, env.context, "host-compat.js");
@@ -86,7 +87,7 @@ function lazyVideoFixture(mode, options: LazyVideoFixtureOptions = {}) {
     env, queued, fallback, mount, vendorRequests,
     deliver() {
       runScript(options.fresh ? freshFeatureBundleSource("video") : playerScript, env.context, lazyVideoPath);
-      queued.at(-1).onload();
+      queued.at(-1)!.onload!();
     },
   };
 }
@@ -101,7 +102,7 @@ test("an HLS vendor download cannot attach after switching to MP4", async () => 
   env.context.__gosx_notify_shared_signal("$video.src", JSON.stringify("/video/replacement.mp4"));
   assert.equal(fallback.src, "/video/replacement.mp4");
   runScript(VIDEO_PRIMITIVES_FAKE_HLS_SCRIPT, env.context, lazyHLSPath);
-  vendorRequests[0].onload();
+  vendorRequests[0].onload!();
   await flushAsyncWork();
   assert.equal(env.context.__hlsInstances.length, 0);
   assert.equal(env.context.__gosx.engines.get("lazy-video")?.handle.video, fallback);
@@ -117,10 +118,10 @@ for (const outcome of ["vendor failure", "disposal while downloading"]) {
     assert.equal(vendorRequests.length, 1);
     const subscribers = env.context.__gosx.sharedSignals.subscribers;
     assert.ok(subscribers.has("$video.command"));
-    assert.ok(fallback.listeners.get("timeupdate").length > 0);
+    assert.ok(fallback.listeners.get("timeupdate")!.length > 0);
 
     if (outcome === "vendor failure") {
-      vendorRequests[0].onerror();
+      vendorRequests[0].onerror!();
       await flushAsyncWork();
     } else {
       await env.context.__gosx_dispose_page();
@@ -134,7 +135,7 @@ for (const outcome of ["vendor failure", "disposal while downloading"]) {
 
     if (outcome === "disposal while downloading") {
       runScript(VIDEO_PRIMITIVES_FAKE_HLS_SCRIPT, env.context, lazyHLSPath);
-      vendorRequests[0].onload();
+      vendorRequests[0].onload!();
       await flushAsyncWork();
       assert.equal(env.context.__hlsInstances.length, 0);
       assert.equal(env.context.__gosx.engines.size, 0);
@@ -165,7 +166,7 @@ for (const mode of ["selective", "monolithic"]) {
     const { env, queued, mount, fallback, deliver } = lazyVideoFixture(mode);
     await flushAsyncWork();
     assert.equal(queued.length, 1);
-    queued[0].onerror();
+    queued[0].onerror!();
     await flushAsyncWork();
     assert.equal(mount.children[0], fallback);
     assert.equal(queued[0].parentNode, null);

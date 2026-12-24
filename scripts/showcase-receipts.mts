@@ -5,16 +5,17 @@ import {
   hasRepresentativeDrawCadence,
   MIN_DRAW_CADENCE_SAMPLES,
 } from './showcase-gpu-cadence.mts';
+import type { CaptureRow } from './showcase-gpu-capture.mts';
 
 const [evidenceDir, distDir, outFile] = process.argv.slice(2);
 if (!evidenceDir || !distDir || !outFile) {
   throw new Error('usage: node scripts/showcase-receipts.mts <evidence-dir> <dist-dir> <output-json>');
 }
 
-const readJSON = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+const readJSON = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const meta = readJSON(path.join(evidenceDir, 'measurement-meta.json'));
-const slug = value => value.replace(/^\//, '').replaceAll('/', '_') || 'home';
-const median = values => {
+const slug = (value: string) => value.replace(/^\//, '').replaceAll('/', '_') || 'home';
+const median = (values: number[]) => {
   const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
@@ -80,7 +81,7 @@ for (const route of lighthousePaths) {
   userAgent ||= runFiles[0].userAgent || runFiles[0].environment?.networkUserAgent || 'unknown Chrome';
   const runs: Run[] = runFiles.map(report => {
     const categories = report.categories;
-    const value = id => Math.round(categories[id].score * 100);
+    const value = (id: string) => Math.round(categories[id].score * 100);
     const element = lcpElement(report);
     return {
       performance: value('performance'),
@@ -93,16 +94,18 @@ for (const route of lighthousePaths) {
     };
   });
   const keys = Object.keys(runs[0]).filter(key => key !== 'lcpElement');
-  const med: Record<string, number | LcpElement> = Object.fromEntries(keys.map(key => [key, Number(median(runs.map(run => run[key])).toFixed(4))]));
+  const med: Record<string, number | LcpElement> = Object.fromEntries(keys.map(key => [key, Number(median(runs.map(run => run[key] as number)).toFixed(4))]));
   // The element belongs to the run with median LCP, not a median of strings.
   const medianLCPRun = runs.find(run => run.lcpMs === med.lcpMs);
   if (medianLCPRun?.lcpElement) med.lcpElement = medianLCPRun.lcpElement;
   lhPages.push({ path: route, ...(route === '/counter/' ? { app: 'scaffold' } : {}), runs, median: med });
 }
 
-const gpuRows = readJSON(path.join(evidenceDir, 'gpu', 'gpu-showcase-receipts.json'));
+interface BackendTiming { backend: string; firstDrawMs: number; cadenceP50Ms: number; cadenceP95Ms: number; rafCpuP95Ms: number }
+
+const gpuRows: CaptureRow[] = readJSON(path.join(evidenceDir, 'gpu', 'gpu-showcase-receipts.json'));
 const desktopRows = gpuRows.filter(row => row.vp === 'd1440');
-const scenesByPath = new Map();
+const scenesByPath = new Map<string, { path: string; title: string; backends: BackendTiming[] }>();
 const titles = new Map([
   ['/demos/tabletop', 'Tabletop'], ['/demos/tabletop/', 'Tabletop'], ['/demos/showreel/', 'Showreel'],
   ['/demos/checkers/', 'Chinese Checkers'], ['/demos/beacon', 'Blackglass Coast'], ['/demos/orrery/', 'Lodestar Meridian'],
@@ -132,8 +135,8 @@ for (const row of desktopRows) {
   scene.backends.push({
     backend,
     firstDrawMs: Number(row.firstDrawMs.toFixed(2)),
-    cadenceP50Ms: Number(row.stats.drawCadence.p50.toFixed(2)),
-    cadenceP95Ms: Number(row.stats.drawCadence.p95.toFixed(2)),
+    cadenceP50Ms: Number(row.stats.drawCadence!.p50.toFixed(2)),
+    cadenceP95Ms: Number(row.stats.drawCadence!.p95.toFixed(2)),
     rafCpuP95Ms: Number(row.stats.rafCpu.p95.toFixed(2)),
   });
   scenesByPath.set(row.path, scene);
@@ -149,14 +152,14 @@ for (const scene of scenes) {
 const browserMeta = readJSON(path.join(evidenceDir, 'gpu', 'browser-version.json'));
 const browserVersion = browserMeta.Browser || browserMeta['User-Agent'] || 'Windows Chrome';
 
-function listFiles(dir) {
+function listFiles(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
     const full = path.join(dir, entry.name);
     return entry.isDirectory() ? listFiles(full) : [full];
   });
 }
 const files = listFiles(distDir);
-const runtimeAssetPath = file => {
+const runtimeAssetPath = (file: string) => {
   const relative = path.relative(distDir, file).split(path.sep).join('/');
   return /^(?:client\/js|assets\/runtime)\//i.test(relative);
 };

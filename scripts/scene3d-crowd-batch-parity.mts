@@ -38,11 +38,18 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { builtFile } from "../client/js/built-runtime.mts";
+import type { CrowdAtlas, CrowdMotion, PlacedObject, SceneBundle, SceneCamera, ScenePage, SceneRenderer } from "./scene3d-crowd-webgpu-parity.mts";
+
+interface Target { canvas: HTMLCanvasElement; renderer: SceneRenderer; }
+interface Comparison { label: string; legacy: string; batch: string; different: number; maxDelta: number; lit: number; records: number; parented: boolean; }
+// The page that this script serves: two canvases, and what the bundles add.
+declare const window: Window & ScenePage;
+declare const document: { getElementById(id: 'legacy' | 'batch'): HTMLCanvasElement } & Document;
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'client', 'js');
 const toolsDir = process.env.SCENE3D_TOOLS_DIR;
 if (!toolsDir) throw new Error('set SCENE3D_TOOLS_DIR to a directory that contains node_modules/playwright');
-const { chromium } = createRequire(import.meta.url)(path.join(toolsDir, 'node_modules/playwright'));
+const { chromium }: typeof import("playwright") = createRequire(import.meta.url)(path.join(toolsDir, 'node_modules/playwright'));
 const [mode = 'pose', appearance = 'uniform', shadowFlag = '', parentFlag = ''] = process.argv.slice(2);
 if (!['pose', 'motion'].includes(mode) || !['uniform', 'mixed'].includes(appearance)) {
   throw new Error('usage: scene3d-crowd-batch-parity.mts [pose|motion] [uniform|mixed] [shadows] [parent|parent-exact]');
@@ -67,15 +74,15 @@ const results = await page.evaluate(async ([mode, uniform, shadows, parentMode])
   const api = window.__gosx_scene3d_api;
   const anim = window.__gosx_scene3d_animation_api;
   const backend = api.sceneBackendRegistry.select({ webgl: true, webgl2: true, webgpu: false, canvas: false, canvas2d: false });
-  const make = id => {
+  const make = (id: 'legacy' | 'batch'): Target => {
     const canvas = document.getElementById(id);
     return { canvas, renderer: backend.create(canvas, { background: '#101820' }, { tier: 'full' }) };
   };
   const legacy = make('legacy'), batch = make('batch');
 
   // A tapered prism skinned to one joint.
-  const pos = [], nor = [], uv = [], tan = [], joints = [], weights = [];
-  const tri = (a, b, c, n) => {
+  const pos: number[] = [], nor: number[] = [], uv: number[] = [], tan: number[] = [], joints: number[] = [], weights: number[] = [];
+  const tri = (a: number[], b: number[], c: number[], n: number[]) => {
     for (const p of [a, b, c]) {
       pos.push(...p); nor.push(...n); uv.push(p[0], p[1]); tan.push(1, 0, 0, 1); joints.push(0, 0, 0, 0); weights.push(1, 0, 0, 0);
     }
@@ -96,11 +103,11 @@ const results = await page.evaluate(async ([mode, uniform, shadows, parentMode])
     data[o] = data[o + 5] = data[o + 10] = data[o + 15] = 1;
     data[o + 13] = row * 0.03;
   }
-  const atlas = { id: 'parity-atlas', width, height, data, clips: new Map([['Run', { start: 1, segments: 30, duration: 1 }]]), missingClips: new Set() };
+  const atlas: CrowdAtlas = { id: 'parity-atlas', width, height, data, clips: new Map([['Run', { start: 1, segments: 30, duration: 1 }]]), missingClips: new Set() };
   const bounds = { minX: -.3, minY: 0, minZ: -.3, maxX: .3, maxY: 1.2, maxZ: .3 };
 
   const count = 48;
-  const agents = [];
+  const agents: PlacedObject[] = [];
   for (let i = 0; i < count; i++) {
     const x = (i % 8 - 3.5) * 0.7, z = -Math.floor(i / 8) * 0.9 - 3;
     const agent = api.normalizeSceneObject({ id: `p/a${i}/0`, kind: 'mesh', vertices, materialKind: 'standard',
@@ -118,7 +125,7 @@ const results = await page.evaluate(async ([mode, uniform, shadows, parentMode])
     const clipTable = anim.crowdMotionClipTable(atlas);
     agents.forEach((agent, i) => {
       const x = agent.parentMatrix[12], z = agent.parentMatrix[14];
-      const motion = { atlas, clipTable, record: new Float32Array(anim.crowdMotionRecordFloats), dirty: true,
+      const motion: CrowdMotion = { atlas, clipTable, record: new Float32Array(anim.crowdMotionRecordFloats), dirty: true,
         localRadius: anim.crowdMotionLocalRadius(bounds),
         bounds: { minX: Infinity, minY: Infinity, minZ: Infinity, maxX: -Infinity, maxY: -Infinity, maxZ: -Infinity } };
       anim.crowdMotionWriteRecord(motion.record, { prevX: x, prevY: 0, prevZ: z, prevRotationX: 0, prevRotationY: i * .1, prevRotationZ: 0,
@@ -148,26 +155,26 @@ const results = await page.evaluate(async ([mode, uniform, shadows, parentMode])
     color: '#ffffff', castShadow: shadows, shadowSize: 1024 }];
   const viewport = { cssWidth: 320, cssHeight: 180, width: 320, height: 180 };
   const markDirty = () => { for (const agent of agents) if (agent._crowdMotion) agent._crowdMotion.dirty = true; };
-  const build = (camera, crowdBatches, list = objects) => {
+  const build = (camera: SceneCamera, crowdBatches: boolean, list = objects) => {
     markDirty();
     const bundle = api.createSceneRenderBundle(320, 180, '#101820', camera, list, [], [], [], [], {}, 0.4, [], [], [], [], [], 0, false,
       { retainedGeometry: true, worldBakedAttributeViews: true, rigidImportedBatches: true, crowdBatches });
     bundle.lights = lights;
     return bundle;
   };
-  async function draw(target, bundle) {
+  async function draw(target: Target, bundle: SceneBundle) {
     let status = '';
     for (let tries = 0; tries < 80; tries++) {
       status = target.renderer.render(bundle, viewport, { sceneTime: 0.5 });
       if (status !== 'pending') break;
       await new Promise(resolve => setTimeout(resolve, 25));
     }
-    const gl = target.canvas.getContext('webgl2');
+    const gl = target.canvas.getContext('webgl2')!;
     const pixels = new Uint8Array(320 * 180 * 4);
     gl.readPixels(0, 0, 320, 180, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     return { status, pixels };
   }
-  const compare = async (label, camera, legacyList = objects, batchList = objects) => {
+  const compare = async (label: string, camera: SceneCamera, legacyList = objects, batchList = objects): Promise<Comparison> => {
     const a = await draw(legacy, build(camera, false, legacyList));
     const b = await draw(batch, build(camera, true, batchList));
     let different = 0, maxDelta = 0, lit = 0;
@@ -191,36 +198,36 @@ const results = await page.evaluate(async ([mode, uniform, shadows, parentMode])
     const exact = parentMode === 'parent-exact';
     const specs = agents.map((agent, i) => ({ x: agent.parentMatrix[12], z: agent.parentMatrix[14], yaw: i * .1, dx: .2, row: (i * 3) % 28 }));
     // Column-major 4x4, R = Rz * Ry * Rx as in the crowd motion shader.
-    const pose = (tx, ty, tz, rx, ry, rz) => {
+    const pose = (tx: number, ty: number, tz: number, rx: number, ry: number, rz: number) => {
       const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry), cz = Math.cos(rz), sz = Math.sin(rz);
       return [cy * cz, cy * sz, -sy, 0, sx * sy * cz - cx * sz, sx * sy * sz + cx * cz, sx * cy, 0,
         cx * sy * cz + sx * sz, cx * sy * sz - sx * cz, cx * cy, 0, tx, ty, tz, 1];
     };
-    const shipAt = k => exact ? pose(k * .25, k * .125, k * .5, 0, 0, 0)
+    const shipAt = (k: number) => exact ? pose(k * .25, k * .125, k * .5, 0, 0, 0)
       : pose(k * .3, .05 * k, k * .4, .03 * k, .12 * k, .05 * Math.sin(k * 1.7));
-    const mul = (a, b) => {
-      const out = new Array(16).fill(0);
+    const mul = (a: ArrayLike<number>, b: ArrayLike<number>) => {
+      const out: number[] = new Array(16).fill(0);
       for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let n = 0; n < 4; n++) out[c * 4 + r] += a[n * 4 + r] * b[c * 4 + n];
       return out;
     };
-    const apply = (m, x, y, z) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
+    const apply = (m: number[], x: number, y: number, z: number) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
     // Euler angles of a rotation matrix in the shader's R = Rz * Ry * Rx convention.
-    const euler = m => [Math.atan2(m[6], m[10]), Math.asin(Math.max(-1, Math.min(1, -m[2]))), Math.atan2(m[1], m[0])];
+    const euler = (m: number[]) => [Math.atan2(m[6], m[10]), Math.asin(Math.max(-1, Math.min(1, -m[2]))), Math.atan2(m[1], m[0])];
     const ship = api.normalizeSceneObject({ id: 'ship/hull', kind: 'mesh', vertices, materialKind: 'standard', color: '#884422', pickable: false }, 998);
     Object.assign(ship, { x: 0, y: 0, z: 0, rotationX: 0, rotationY: 0, rotationZ: 0, spinX: 0, spinY: 0, spinZ: 0, shiftX: 0, shiftY: 0, shiftZ: 0,
       static: false, skin: null, visible: false, parentMatrix: new Float32Array(16) });
     let current = shipAt(0);
-    const setShip = k => { current = shipAt(k); ship.parentMatrix.set(current); };
-    const motionKey = (spec, world) => {
-      const prev = [spec.x, 0, spec.z], next = [spec.x + spec.dx, 0, spec.z];
+    const setShip = (k: number) => { current = shipAt(k); ship.parentMatrix.set(current); };
+    const motionKey = (spec: typeof specs[number], world: boolean) => {
+      const prev: [number, number, number] = [spec.x, 0, spec.z], next: [number, number, number] = [spec.x + spec.dx, 0, spec.z];
       const rot = [0, spec.yaw, 0];
       if (!world) return { prev, next, rot };
       const turned = euler(mul(current, pose(0, 0, 0, 0, spec.yaw, 0)));
       return { prev: apply(current, ...prev), next: apply(current, ...next), rot: turned };
     };
-    const writeMotion = (agent, spec, world) => {
+    const writeMotion = (agent: PlacedObject, spec: typeof specs[number], world: boolean) => {
       const key = motionKey(spec, world);
-      const motion = agent._crowdMotion;
+      const motion = agent._crowdMotion!;
       anim.crowdMotionWriteRecord(motion.record, { prevX: key.prev[0], prevY: key.prev[1], prevZ: key.prev[2],
         prevRotationX: key.rot[0], prevRotationY: key.rot[1], prevRotationZ: key.rot[2], prevScaleX: 1, prevScaleY: 1, prevScaleZ: 1, tPrev: 0,
         nextX: key.next[0], nextY: key.next[1], nextZ: key.next[2], nextRotationX: key.rot[0], nextRotationY: key.rot[1], nextRotationZ: key.rot[2],
@@ -234,10 +241,10 @@ const results = await page.evaluate(async ([mode, uniform, shadows, parentMode])
     const local = agents.slice();
     const world = agents.map((agent, i) => {
       const copy = Object.assign({}, agent, { id: agent.id.replace('p/', 'w/') });
-      copy._crowdSkin = { atlas, bounds, rows: new Float32Array(agent._crowdSkin.rows), poseRows: null, batchID: 'w', rev: 0, group: null, parent: '' };
+      copy._crowdSkin = { atlas, bounds, rows: new Float32Array(agent._crowdSkin!.rows), poseRows: null, batchID: 'w', rev: 0, group: null, parent: '' };
       return copy;
     });
-    local.forEach(agent => { agent._crowdSkin.parent = 'ship'; });
+    local.forEach(agent => { agent._crowdSkin!.parent = 'ship'; });
     if (mode === 'motion') {
       for (const list of [local, world]) {
         list.forEach(agent => {
@@ -265,8 +272,8 @@ const results = await page.evaluate(async ([mode, uniform, shadows, parentMode])
     };
     const extras = shadows ? [objects[0]] : [];
     const lists = () => ({ legacy: [...extras, ...world], batch: [...extras, ship, ...local] });
-    const out = [];
-    const step = async (label, camera) => {
+    const out: Comparison[] = [];
+    const step = async (label: string, camera: SceneCamera) => {
       const { legacy: a, batch: b } = lists();
       out.push(await compare(label, camera, a, b));
     };
@@ -281,7 +288,7 @@ const results = await page.evaluate(async ([mode, uniform, shadows, parentMode])
       if (mode === 'motion') { specs[i].dx += .3; }
       else {
         const rows = [(i * 5) % 27, (i * 5) % 27 + 1, .25];
-        for (const list of [local, world]) { list[i]._crowdSkin.rows.set(rows); list[i]._crowdSkin.rev += 1; }
+        for (const list of [local, world]) { list[i]._crowdSkin!.rows.set(rows); list[i]._crowdSkin!.rev += 1; }
       }
     }
     if (mode === 'pose') agents[7].parentMatrix = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, .5, -2, 1]);
@@ -298,15 +305,15 @@ const results = await page.evaluate(async ([mode, uniform, shadows, parentMode])
   const out = [await compare('first frame', cameraA), await compare('camera moved', cameraB)];
   if (mode === 'pose') {
     for (let i = 0; i < count; i += 3) {
-      agents[i]._crowdSkin.rows.set([(i * 5) % 27, (i * 5) % 27 + 1, .25]);
-      agents[i]._crowdSkin.rev += 1;
+      agents[i]._crowdSkin!.rows.set([(i * 5) % 27, (i * 5) % 27 + 1, .25]);
+      agents[i]._crowdSkin!.rev += 1;
     }
     out.push(await compare('pose rows changed', cameraB));
     agents[7].parentMatrix = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, .5, -2, 1]);
     out.push(await compare('matrix replaced', cameraB));
   } else {
     for (let i = 0; i < count; i += 4) {
-      const motion = agents[i]._crowdMotion;
+      const motion = agents[i]._crowdMotion!;
       motion.record[0] += .3;
       motion.record[10] += .3;
     }
@@ -315,7 +322,7 @@ const results = await page.evaluate(async ([mode, uniform, shadows, parentMode])
   objects.splice(objects.indexOf(agents[5]), 3);
   out.push(await compare('three agents removed', cameraB));
   return out;
-}, [mode, appearance === 'uniform', shadowFlag === 'shadows', parentFlag]);
+}, [mode, appearance === 'uniform', shadowFlag === 'shadows', parentFlag] satisfies [string, boolean, boolean, string]);
 await browser.close();
 
 let failed = false;

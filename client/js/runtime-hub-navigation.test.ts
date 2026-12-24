@@ -8,18 +8,22 @@ const {
   buildNavigatedDocument, installManualTimers, sharedSignalValue,
 } = require("./runtime-test-harness.ts");
 
+type FakeSocket = import("./runtime-test-harness.ts").FakeSocket;
+interface CountedSocket extends FakeSocket { closeCount: number }
+type HubEntry = ReturnType<typeof hub>;
+
 function hub(id = "hub-0", name = "live", path = "/hub/live", signal = "$old") {
   return { id, name, path, bindings: [{ event: "changed", signal }] };
 }
 
-async function mount(source, entries, state = 1) {
+async function mount(source: string, entries: HubEntry[], state = 1) {
   const env = createContext({
     manifest: { runtime: { path: "/runtime.wasm" }, hubs: entries },
     fetchRoutes: {
       "/runtime.wasm": { bytes: [0, 97, 115, 109] },
       "/gosx/bootstrap-feature-hubs.js": { text: bootstrapFeatureHubsSource },
     },
-    createWebSocket(url) {
+    createWebSocket(url): CountedSocket {
       return {
         url, readyState: state, closeCount: 0, send() {},
         close() {
@@ -43,15 +47,15 @@ async function mount(source, entries, state = 1) {
   runScript(source, env.context, "bootstrap.js");
   await flushAsyncWork();
   await flushAsyncWork();
-  for (const socket of env.sockets) if (state === 1) socket.onopen();
+  for (const socket of env.sockets) if (state === 1) socket.onopen!();
   assert.deepEqual(env.consoleLogs.error, []);
   return env;
 }
 
-async function navigate(env, entries) {
+async function navigate(env: Awaited<ReturnType<typeof mount>>, entries: HubEntry[] | null) {
   const nextDoc = buildNavigatedDocument({ bodyNodes: [] });
   if (entries !== null) {
-    const manifest = JSON.parse(env.document.getElementById("gosx-manifest").textContent);
+    const manifest = JSON.parse(env.document.getElementById("gosx-manifest")!.textContent);
     manifest.hubs = entries;
     const script = nextDoc.createElement("script");
     script.id = "gosx-manifest";
@@ -59,7 +63,7 @@ async function navigate(env, entries) {
     nextDoc.body.appendChild(script);
   }
   const fetch = env.context.fetch;
-  env.context.fetch = async function(url, options) {
+  env.context.fetch = async function(url: unknown, options: object) {
     if (String(url).endsWith("/next")) {
       return { ok: true, status: 200, url: String(url), headers: { get() { return null; } }, text: async () => "next-page" };
     }
@@ -83,7 +87,7 @@ for (const [bundle, source] of [["monolithic", bootstrapSource], ["selective", b
       assert.equal(socket.closeCount, 0);
       assert.equal(env.context.__gosx.hubs.get("hub-1").socket, socket);
       assert.equal(env.context.__gosx.hubs.has("hub-0"), false);
-      socket.onmessage({ data: JSON.stringify({ event: "changed", data: 7 }) });
+      socket.onmessage!({ data: JSON.stringify({ event: "changed", data: 7 }) });
       assert.ok(sharedSignalValue(env, "$new") === 7 || env.sharedSignalCalls.some(([signal, value]) => signal === "$new" && value === "7"));
       assert.ok(!env.sharedSignalCalls.some(([signal]) => signal === "$old"));
       assert.deepEqual(env.consoleLogs.error, []);
@@ -94,8 +98,8 @@ for (const [bundle, source] of [["monolithic", bootstrapSource], ["selective", b
     test(`${bundle} navigation closes an unwanted hub cleanly ${entries === null ? "without a manifest" : "with an empty hub list"}`, async () => {
       const env = await mount(source, [hub()], 0);
       const socket = env.sockets[0];
-      const lateClose = socket.onclose;
-      const lateError = socket.onerror;
+      const lateClose = socket.onclose!;
+      const lateError = socket.onerror!;
       await navigate(env, entries);
       const timers = installManualTimers(env.context);
       lateClose();
@@ -127,7 +131,7 @@ for (const [bundle, source] of [["monolithic", bootstrapSource], ["selective", b
     env.context.__gosx_disconnect_hub("hub-0");
     assert.equal(record.refCount, 1);
     assert.equal(env.sockets[0].closeCount, 0);
-    env.sockets[0].onmessage({ data: JSON.stringify({ event: "changed", data: 8 }) });
+    env.sockets[0].onmessage!({ data: JSON.stringify({ event: "changed", data: 8 }) });
     assert.ok(sharedSignalValue(env, "$second") === 8 || env.sharedSignalCalls.some(([signal, value]) => signal === "$second" && value === "8"));
     assert.ok(!env.sharedSignalCalls.some(([signal]) => signal === "$old"));
     env.context.__gosx_disconnect_hub("hub-1");

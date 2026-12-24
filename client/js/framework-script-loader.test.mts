@@ -18,14 +18,14 @@ test('framework scripts have one DOM factory; every exception has a different pu
     ['client/runtime/host/navigation.ts:replayInlineNavigationScripts', 'Replays author inline code without fetching a chunk.'],
   ]);
   const counts = new Map();
-  function scan(dir) {
+  function scan(dir: string) {
     for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
       if (entry.name === 'node_modules') continue;
       const file = dir + '/' + entry.name;
       if (entry.isDirectory()) { scan(file); continue; }
       if (!file.endsWith('.ts') || file.endsWith('.d.ts') || file.endsWith('.test.ts')) continue;
       const tree = ts.createSourceFile(file, fs.readFileSync(path.join(root, file), 'utf8'), ts.ScriptTarget.Latest, true);
-      function walk(node, owner = '') {
+      function walk(node: import('../runtime/node_modules/typescript/lib/typescript.js').Node, owner = '') {
         if (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) owner = node.name?.getText(tree) || owner;
         if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
           && node.expression.name.text === 'createElement' && node.arguments[0]
@@ -44,17 +44,28 @@ test('framework scripts have one DOM factory; every exception has a different pu
   for (const [key, reason] of allowed) assert.equal(counts.get(key), 1, key + ': ' + reason);
 });
 
+/** A script element as the loader leaves it when it attaches the element. */
+interface FakeScript {
+  src: string; nonce: string; async: boolean; parentNode: object | null;
+  attrs: Record<string, string>; setAttribute(k: string, v: string): void;
+  onload: (() => void) | null; onerror: (() => void) | null;
+}
+interface ScriptLoadOptions {
+  src: string; integrity?: string; async?: boolean; role?: string; timeoutMS?: number;
+  nonce?(script: FakeScript): void; ready?(): unknown; timeoutError?(): Error;
+}
+
 function page() {
-  const attached = [], timers = new Map();
+  const attached: FakeScript[] = [], timers = new Map<() => void, () => void>();
   const head = {
-    appendChild(script) { attached.push(script); script.parentNode = head; },
-    removeChild(script) { attached.splice(attached.indexOf(script), 1); script.parentNode = null; },
+    appendChild(script: FakeScript) { attached.push(script); script.parentNode = head; },
+    removeChild(script: FakeScript) { attached.splice(attached.indexOf(script), 1); script.parentNode = null; },
   };
-  const window = {};
-  const document = { head, createElement: () => ({ attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }) };
+  const window: { __gosx?: { host: { scripts: { load(options: ScriptLoadOptions): Promise<unknown> } } } } = {};
+  const document: { head: object; createElement(): Pick<FakeScript, 'attrs' | 'setAttribute'> } = { head, createElement: () => ({ attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }) };
   vm.runInNewContext(compatibility, { window, document,
-    setTimeout(fn) { timers.set(fn, fn); return fn; }, clearTimeout(id) { timers.delete(id); } });
-  return { loader: window.__gosx.host.scripts, attached, timers };
+    setTimeout(fn: () => void) { timers.set(fn, fn); return fn; }, clearTimeout(id: () => void) { timers.delete(id); } });
+  return { loader: window.__gosx!.host.scripts, attached, timers };
 }
 
 test('the core preserves URL, SRI, nonce, ordering and missing API failures', async () => {
@@ -69,7 +80,7 @@ test('the core preserves URL, SRI, nonce, ordering and missing API failures', as
   assert.equal(script.async, false);
   assert.equal(script.attrs.crossorigin, 'anonymous');
   assert.equal(script.attrs.referrerpolicy, 'no-referrer');
-  script.onload();
+  script.onload!();
   await assert.rejects(pending, /missing API/);
   assert.equal(attached.length, 0);
 });
@@ -85,7 +96,7 @@ test('timeout removes a failed attempt and releases handlers before a retry', as
   assert.equal(timers.size, 0);
   assert.equal(attached.length, 0);
   const retry = loader.load({ src: '/chunk.js', ready: () => 'API' });
-  attached[0].onload();
+  attached[0].onload!();
   assert.equal(await retry, 'API');
 });
 
@@ -93,7 +104,7 @@ test('a load without a timeout still releases its handlers once it settles', asy
   const { loader, attached } = page();
   const pending = loader.load({ src: '/chunk.js', ready: () => 'API' });
   const script = attached[0];
-  script.onload();
+  script.onload!();
   assert.equal(await pending, 'API');
   assert.equal(script.onload, null);
   assert.equal(script.onerror, null);

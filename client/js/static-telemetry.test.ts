@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { bootstrapRuntimeSource, createContext, runScript, flushAsyncWork } = require("./runtime-test-harness.ts");
 
-function addMeta(env, name, content) {
+function addMeta(env: import("./runtime-test-harness.ts").RuntimeTestEnv, name: string, content: string) {
  const meta = env.document.createElement("meta");
  meta.setAttribute("name", name);
  meta.setAttribute("content", content);

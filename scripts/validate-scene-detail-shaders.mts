@@ -10,7 +10,7 @@ const { readSceneRendererBackendSrc } = require("../client/js/scene3d-renderer-s
 const root = path.resolve(import.meta.dirname, "..");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scene-detail-shaders-"));
 let passed = 0;
-function validate(tool, args) {
+function validate(tool: string, args: string[]) {
   const result = spawnSync(tool, args, { encoding: "utf8" });
   if (result.error || result.status !== 0) throw new Error(result.error || result.stdout + result.stderr);
   passed++;
@@ -30,8 +30,8 @@ try {
       // The low-unit context excludes HDR IBL; validate that preprocessing too.
       fs.writeFileSync(fragment, fs.readFileSync(fragment, "utf8").replace("#define GOSX_HDR_IBL 1", "#define GOSX_HDR_IBL 0"));
       validate(process.env.GLSLANG_VALIDATOR || "/usr/bin/glslangValidator", ["-S", "frag", fragment]);
-      const bakeSources = [];
-      context.scenePBRCompileShader = (_, type, source) => (bakeSources.push(source), {});
+      const bakeSources: string[] = [];
+      context.scenePBRCompileShader = (_: object, type: GLenum, source: string) => (bakeSources.push(source), {});
       context.scenePBRLinkProgram = () => ({});
       context.scenePBRBindTexture = () => {};
       context.sceneWebGLDetailBakeResources({ createTexture() {}, texImage2D() {}, texParameteri() {}, createVertexArray() {}, createFramebuffer() {} }, {});
@@ -44,7 +44,7 @@ try {
         validate(process.env.NAGA || path.join(os.homedir(), ".cargo/bin/naga"), [file, file + ".spv"]);
       }
       let bakeSource = "";
-      context.sceneWebGPUDetailBakeResources({ createShaderModule: d => (bakeSource = d.code, {}), createRenderPipeline: () => ({}) }, {}, {});
+      context.sceneWebGPUDetailBakeResources({ createShaderModule: (d: GPUShaderModuleDescriptor) => (bakeSource = d.code, {}), createRenderPipeline: () => ({}) }, {}, {});
       const bake = path.join(dir, "bake.wgsl"); fs.writeFileSync(bake, bakeSource);
       validate(process.env.NAGA || path.join(os.homedir(), ".cargo/bin/naga"), [bake, bake + ".spv"]);
     }

@@ -8,6 +8,22 @@ import { readBuilt } from "./built-runtime.mts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+interface VideoCue { text: string; image: { src: string; w: number } }
+/** The internals that the video feature exposes when __gosx_bench_exports is set. */
+interface VideoBench {
+  parseVideoVTT(source: string): VideoCue[];
+  videoActiveCues(cues: VideoCue[], seconds: number, options: { gapBridgeMS?: number; offsetMS?: number; paintLeadMS?: number }): VideoCue[];
+  videoSubtitleOptions(props: object): { scale: string };
+  videoAudioSourceOptions(props: object): { queryParam: string };
+  videoNormalizeTrackInfo(track: object, index: number): { authKey?: string };
+  videoStableTrackIdentity(track: object, props: object): string;
+  videoSubtitleRefreshPayload(track: object, props: object, engineID?: string): object;
+}
+interface VideoWindow {
+  [name: string]: unknown;
+  __gosx_bootstrap_features?: { video(helpers: object): { bench: VideoBench } };
+}
+
 function loadBench() {
   const src = readBuilt("bootstrap-feature-video.js");
   const listeners = [];
@@ -15,12 +31,12 @@ function loadBench() {
     readyState: "loading",
     body: null,
     documentElement: null,
-    addEventListener(type, listener) {
+    addEventListener(type: string, listener: () => void) {
       listeners.push({ type, listener });
     },
     dispatchEvent() {},
   };
-  const window = {
+  const window: VideoWindow = {
     __gosx_bench_exports: true,
     __gosx: {
       islands: new Map(),
@@ -31,7 +47,7 @@ function loadBench() {
     location: { href: "https://example.test/watch", protocol: "https:", host: "example.test" },
     addEventListener() {},
   };
-  const context = {
+  const context: { [name: string]: unknown; window: VideoWindow } = {
     window,
     document,
     console,
@@ -51,17 +67,17 @@ function loadBench() {
   context.globalThis = context;
   vm.createContext(context);
   vm.runInContext(src, context);
-  return context.window.__gosx_bootstrap_features.video({
-    sceneNumber: (value, fallback) => value == null || !Number.isFinite(Number(value)) ? fallback : Number(value),
-    sceneBool: (value, fallback) => typeof value === "boolean" ? value : fallback,
+  return context.window.__gosx_bootstrap_features!.video({
+    sceneNumber: (value: unknown, fallback: number) => value == null || !Number.isFinite(Number(value)) ? fallback : Number(value),
+    sceneBool: (value: unknown, fallback: boolean) => typeof value === "boolean" ? value : fallback,
   }).bench;
 }
 
-function cueTexts(cues) {
+function cueTexts(cues: VideoCue[]) {
   return Array.from(cues, (cue) => cue.text);
 }
 
-function plain(value) {
+function plain(value: object) {
   return JSON.parse(JSON.stringify(value));
 }
 
