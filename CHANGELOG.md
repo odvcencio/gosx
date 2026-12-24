@@ -23,6 +23,8 @@
 
 ### Breaking
 
+- **The engine benchmark left the repository (`perf/scene3d_bench`):**
+  - The Go package, the browser runner that compared GoSX with other engines, and `docs/scene3d-benchmarks.md` are gone. The package was `internal-use` and has no replacement. For frame times of an app, read `scene.Surface.FrameStats`.
 - **Code before the final `return` of a `func` component is an error (`ir`, `route`, `strictcheck`):**
   - This applies to pages, layouts, error pages and components that the server renders from `.gsx`, and to islands, which may still declare signals, computed values and handlers there. `gosx build` lists every place in an app, and `gosx check` those of one folder. Neither knows what a page binds at run time.
   - Compute values in `Load` or pass them through `Bindings`, and choose between two pieces of markup with `<If when={...}>` inside one `return`. A local that repeats a bound value can be deleted.
@@ -479,9 +481,7 @@
   `Environment.AmbientColor` to `"#000000"` with zero ambient intensity.
 - [Optional Draco and Basis decoders](docs/scene3d-codecs.md) for the browser
   glTF loader. Serve the codec files with your application.
-- [GoSX Studio](docs/scene3d-studio.md) for editing scenes and materials,
-  and a [browser benchmark runner](docs/scene3d-benchmarks.md) that records
-  the selected backend and separates software and hardware runs.
+- [GoSX Studio](docs/scene3d-studio.md) for editing scenes and materials.
 
 - **Scene3D Gaussian Splatting & Soft-Body NeDO Cages (`scene`, `hub/scene3d`, `server`, `client/runtime/scene3d`):**
   - Declarative `scene.Props.Splats` (`scene.SplatIR`, `scene.SplatDeformConfig`, `scene.IRSplatNode`, `scene.LowerSplat`) with content-gated lazy loading (`bootstrap-feature-scene3d-splat.js` via `data-gosx-scene3d-splat-url`) so scenes without splats pay zero script bytes or GPU overhead.
