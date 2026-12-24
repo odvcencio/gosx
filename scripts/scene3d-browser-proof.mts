@@ -264,6 +264,17 @@ async function loadRoute(page: any, gpu: boolean, mode: Mode, evidence: any) {
       return group;
     };
   });
+  // Motion blur needs a previous frame no older than 250 ms, and a slow machine
+  // never has one. After stepClock(100) the page's clock runs for at most 100 ms,
+  // until the next call. stepClock() lets it run on, as the first step of a move
+  // does: software WebGL waits up to 800 ms after a slow frame.
+  if (passes) await page.addInitScript(() => {
+    const real = performance.now.bind(performance);
+    (window as any).stepClock = (most = Infinity) => {
+      const at = performance.now(), since = real();
+      performance.now = () => at + Math.min(real() - since, most);
+    };
+  });
   if (gpu && (passes || solar)) await page.addInitScript(() => {
     const w = window as any;
     const seen = w.capturedPasses = Object.create(null);
@@ -358,14 +369,16 @@ async function movingObject(page: any, gpu: boolean, evidence: any) {
           mount[key] = null;
           w[flag] = true;
         }
-        const drawn = h.getFrameStats().completeFrames, stepLimit = performance.now() + 4000;
+        const drawn = h.getFrameStats().completeFrames, stepLimit = Date.now() + 4000;
+        w.stepClock(i ? 100 : Infinity);
         await h.applyCommands([{ kind: 2, objectId: "target", data: { x } }]);
         // Software WebGL draws waiting commands as one frame after a slow one.
         // Velocity needs a frame for every step, so wait until this one is drawn.
-        do await next(); while (h.getFrameStats().completeFrames === drawn && performance.now() < stepLimit);
+        do await next(); while (h.getFrameStats().completeFrames === drawn && Date.now() < stepLimit);
       }
-      const limit = performance.now() + 4000;
-      while (!mount[key] && performance.now() < limit) await next();
+      w.stepClock();
+      const limit = Date.now() + 4000;
+      while (!mount[key] && Date.now() < limit) await next();
       const result = mount[key];
       if (!result) throw new Error("Missing velocity readback for " + key);
       const pixels = result.data;
@@ -829,8 +842,8 @@ async function surface(page: any, evidence: any, backend: string) {
       h.setCamera(cam);
       return w.capturedPasses;
     });
-    // Slow software rasterizers can exceed the motion history's 250 ms
-    // camera-cut window. Exercise the inspector by isolating motion blur.
+    // Exercise the inspector by isolating motion blur, one drawn frame for
+    // each step of the camera.
     evidence.isolated = await page.evaluate(async () => {
       const w = window as any, h = w.probe.h, cam = h.getCamera();
       const options = [...document.querySelectorAll<HTMLInputElement>('[aria-label="Scene3D inspector"] input[type="checkbox"]')];
@@ -838,9 +851,13 @@ async function surface(page: any, evidence: any, backend: string) {
       const others = options.filter((box, i) => box.checked && !names[i]?.includes("motionBlur"));
       for (const box of others) box.click();
       for (let i = 0; i < 10; ++i) {
+        const drawn = h.getFrameStats().completeFrames, limit = Date.now() + 4000;
+        w.stepClock(i ? 100 : Infinity);
         h.setCamera({ ...cam, x: -0.01 * i });
-        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+        do await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+        while (h.getFrameStats().completeFrames === drawn && Date.now() < limit);
       }
+      w.stepClock();
       const result = { names, labels: Object.keys(w.capturedPasses),
         stats: { ...w.__gosx_scene3d_depthfx_api?.stats?.motionBlur } };
       for (const box of others) box.click();
