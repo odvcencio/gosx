@@ -627,6 +627,11 @@ func renderSky(sky *scene.Sky) *engine.RenderSky {
 		out.MieCoefficient, out.MieDirectionalG = sky.MieCoefficient, sky.MieDirectionalG
 		out.SunDiskRadius, out.ZenithDarken = sky.SunDiskRadius, sky.ZenithDarken
 		out.HorizonTint, out.HorizonTintStrength = sky.HorizonTint, sky.HorizonTintStrength
+		if night := sky.Night; night != nil {
+			out.Night = &engine.RenderSkyNight{StarDensity: night.StarDensity, StarBrightness: night.StarBrightness, StarSeed: night.StarSeed,
+				MoonDirection: [3]float64{night.MoonDirection.X, night.MoonDirection.Y, night.MoonDirection.Z},
+				MoonPhase:     night.MoonPhase, MoonRadius: night.MoonRadius, MoonIntensity: night.MoonIntensity}
+		}
 	}
 	return out
 }

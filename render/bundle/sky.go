@@ -1,6 +1,7 @@
 package bundle
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -45,9 +46,45 @@ return rad;
 }
 `
 
+// nightSkyWGSL is WGSL_SCENE_SKY_NIGHT in client/runtime/scene3d/webgpu.ts: the
+// stars, and the moon with its phase and halo.
+const nightSkyWGSL = `fn gosxNightHash(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; return x ^ (x >> 16u); }
+fn gosxNightRand(x: u32) -> f32 { return f32(gosxNightHash(x) >> 8u) / 16777216.0; }
+fn gosxNightSky(ray: vec3f, moon: vec4f, star: vec4f, ph: vec4f, px: f32) -> vec3f {
+var c = vec3f(0.0); let ct = dot(ray, moon.xyz); var edge = 0.0;
+if (ph.z > 0.0 && ct > 0.0) {
+let sinR = sqrt(max(1.0 - moon.w * moon.w, 1e-8));
+let right = normalize(cross(moon.xyz, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-6, 0.0, 0.0));
+let d = vec2f(dot(ray, right), dot(ray, cross(right, moon.xyz))) / sinR;
+let r = length(d); let aa = max(px / sinR, 1e-4);
+edge = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, r);
+let lit = smoothstep(-0.03, 0.06, dot(vec3f(d, sqrt(max(1.0 - r * r, 0.0))), vec3f(ph.x, 0.0, -ph.y)));
+c += edge * ph.z * 1.5 * vec3f(1.0, 0.97, 0.9) * (0.82 + 0.18 * sin(d.x * 5.3 + d.y * 2.1) * sin(d.y * 4.7 - d.x * 1.3)) * (0.006 + 0.994 * lit);
+}
+let ang = sqrt(max(2.0 * (1.0 - ct), 0.0));
+c += ph.w * vec3f(0.5, 0.65, 1.0) * (0.5 * exp(-ang * 18.0) + 0.05 * exp(-ang * 4.0));
+if (star.x > 0.0) {
+let a = abs(ray);
+var uv = ray.xy / a.z; var fid = select(5.0, 4.0, ray.z > 0.0);
+if (a.x >= a.y && a.x >= a.z) { uv = ray.yz / a.x; fid = select(1.0, 0.0, ray.x > 0.0); }
+else if (a.y >= a.z) { uv = ray.xz / a.y; fid = select(3.0, 2.0, ray.y > 0.0); }
+let g = (uv * 0.5 + 0.5) * 64.0; let cell = clamp(floor(g), vec2f(0.0), vec2f(63.0)); let f = g - cell; let cc = (cell + 0.5) / 32.0 - 1.0;
+let k = 1.0 + dot(cc, cc);
+let key = u32(cell.x) + 64u * u32(cell.y) + 4096u * u32(fid) + 24576u * u32(star.z);
+if (gosxNightRand(key) < star.y / (k * sqrt(k))) {
+let pos = 0.2 + 0.6 * vec2f(gosxNightRand(key ^ 0x68bc21ebu), gosxNightRand(key ^ 0x02e5be93u));
+var mag = gosxNightRand(key ^ 0x9e3779b9u); mag *= mag; mag *= mag;
+let dist = length(f - pos) / (32.0 * k); let rad = px * (1.1 + 0.8 * mag);
+c += star.x * (1.0 - edge) * smoothstep(0.0, 0.1, ray.y) * exp(-1.5 * dist * dist / (rad * rad)) * (0.12 + 0.88 * mag) * mix(vec3f(1.0, 0.82, 0.66), vec3f(0.7, 0.82, 1.0), gosxNightRand(key ^ 0x85ebca6bu));
+}
+}
+return c + star.w * vec3f(0.004, 0.007, 0.014) * (1.2 - 0.6 * clamp(ray.y, 0.0, 1.0));
+}
+`
+
 // skyWGSL follows WGSL_SCENE_SKY in client/runtime/scene3d/webgpu.ts. drawSky in
 // render/gpu/headless/sky.go is its CPU copy.
-const skyWGSL = physicalSkyWGSL + `
+const skyWGSL = physicalSkyWGSL + nightSkyWGSL + `
 struct Sky {
   right   : vec4<f32>, // w = half width of the picture, one unit away
   up      : vec4<f32>, // w = half height
@@ -60,6 +97,9 @@ struct Sky {
   betaM   : vec4<f32>, // w = fade of the sun
   sun     : vec4<f32>, // w = cosine of the disk, 2 without one
   extra   : vec4<f32>, // x = g, y = packed tint, z = tint strength, w = darkening
+  moon    : vec4<f32>, // w = cosine of the disk, 2 without one
+  stars   : vec4<f32>, // x = light, y = density, z = seed, w = night
+  phase   : vec4<f32>, // x = sine, y = cosine, z = light of the disk, w = halo
 };
 
 @group(0) @binding(0) var<uniform> sky   : Sky;
@@ -93,6 +133,7 @@ fn encodeChannel(c : f32) -> f32 {
 @fragment
 fn fs_main(in : VSOut) -> FSOut {
   let ray = normalize(sky.forward.xyz + sky.right.xyz * in.ndc.x * sky.right.w + sky.up.xyz * in.ndc.y * sky.up.w);
+  let pixelAngle = length(dpdx(ray));
   var color = sky.horizon.rgb;
   if (sky.bottom.w == 0.0) {
     var pole = sky.bottom.rgb;
@@ -112,6 +153,9 @@ fn fs_main(in : VSOut) -> FSOut {
   }
   if (sky.bottom.w == 4.0) {
     color = gosxPhysicalSky(ray, sky.betaR, sky.betaM, sky.sun, sky.extra.x, sky.extra.yzw);
+    if (sky.stars.x > 0.0 || sky.stars.w > 0.0 || sky.phase.z > 0.0) {
+      color = color * (1.0 - 0.85 * sky.stars.w) + gosxNightSky(ray, sky.moon, sky.stars, sky.phase, pixelAngle) / max(sky.top.w, 0.001);
+    }
   }
   color = max(color * sky.top.w, vec3<f32>(0.0));
   if (sky.output.x > 0.5) {
@@ -133,7 +177,7 @@ const (
 	skyFromModel   = 4
 )
 
-const skyUniformSize = 11 * 16
+const skyUniformSize = 14 * 16
 
 // skyLayer draws behind the scene. It is built on first use.
 type skyLayer struct {
@@ -269,6 +313,9 @@ func (r *Renderer) skyUniform(b engine.RenderBundle, env environmentTextures, di
 	case "physical":
 		out[23] = skyFromModel
 		putPhysicalSky(out[28:], sky)
+		if sky.Night != nil {
+			putNightSky(out[44:], *sky.Night, [3]float64{float64(out[36]), float64(out[37]), float64(out[38])})
+		}
 	}
 	// Without SRGBColors the scene works with screen colors.
 	if display[2] > 0 || !r.srgbColors {
@@ -305,6 +352,50 @@ func putPhysicalSky(out []float32, sky *engine.RenderSky) {
 	out[12], out[14], out[15] = float32(terms.G), float32(terms.TintStrength), float32(terms.Darken)
 	// The color is one number, which a float32 holds exactly.
 	out[13] = float32(terms.Tint[0]<<16 | terms.Tint[1]<<8 | terms.Tint[2])
+}
+
+// putNightSky fills moon, stars and phase like sceneSkyNightParams in
+// 16c-scene-shared-pbr.ts, for a unit vector toward the sun.
+// The browser also dims the light by the cloud cover, but native draws no clouds.
+func putNightSky(out []float32, night engine.RenderSkyNight, sun [3]float64) {
+	const degree = math.Pi / 180
+	smooth := func(v float64) float64 {
+		v = math.Max(0, math.Min(1, v))
+		return v * v * (3 - 2*v)
+	}
+	moon := night.MoonDirection
+	length := math.Hypot(math.Hypot(moon[0], moon[1]), moon[2])
+	if !(length > 1e-9) || math.IsInf(length, 0) {
+		// 40 degrees above the horizon, opposite the sun.
+		bearing := [2]float64{0, 1}
+		if flat := math.Hypot(sun[0], sun[2]); flat > 1e-6 {
+			bearing = [2]float64{-sun[0] / flat, -sun[2] / flat}
+		}
+		moon, length = [3]float64{bearing[0] * math.Cos(40*degree), math.Sin(40 * degree), bearing[1] * math.Cos(40*degree)}, 1
+	}
+	for i := range moon {
+		moon[i] /= length
+		out[i] = float32(moon[i])
+	}
+	out[3] = 2
+
+	// The night is full when the sun is 18 degrees below the horizon.
+	dark := smooth((0.02 - sun[1]) / 0.33)
+	if night.StarDensity >= 0 && night.StarBrightness >= 0 {
+		out[4] = float32(dark * cmp.Or(night.StarBrightness, 1))
+	}
+	out[5], out[6], out[7] = float32(cmp.Or(night.StarDensity, 0.5)), float32(night.StarSeed%9973), float32(dark)
+
+	sin, cos := math.Sincos(2 * math.Pi * (night.MoonPhase - math.Floor(night.MoonPhase)))
+	out[8], out[9] = float32(sin), float32(cos)
+	if night.MoonRadius < 0 || night.MoonIntensity < 0 {
+		return
+	}
+	out[3] = float32(math.Cos(cmp.Or(night.MoonRadius, 0.9) * degree))
+	// The moon fades as it sets, and stays a pale disk by day.
+	light := cmp.Or(night.MoonIntensity, 1) * smooth((moon[1]+0.05)/0.15)
+	out[10] = float32(light * (0.3 + 0.7*dark))
+	out[11] = float32(light * math.Pow((1-cos)/2, 1.5) * dark)
 }
 
 // skySource returns the source of an environment sky and its mip level count. A

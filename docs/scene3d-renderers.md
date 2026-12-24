@@ -78,7 +78,7 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | rect-area-light | unsupported | the light adds nothing, because its width and height do not reach the renderer |
 | rect-area-specular | unsupported | the light adds nothing, because its width and height do not reach the renderer |
 | skinning | partial | a model plays its animation clip, but joint scales are ignored; a program can move the bones of its own mesh |
-| sky-physical | partial | clouds, the night layer and neural image light are not drawn |
+| sky-physical | partial | clouds and neural image light are not drawn |
 | temporal-upscale | unsupported | there is no temporal pass |
 | transmission | partial | the surface shading changes, but the scene behind is not refracted and transmissionMap is ignored |
 | virtual-shadow-maps | unsupported | one ordinary shadow map is drawn instead |

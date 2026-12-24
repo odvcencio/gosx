@@ -1,6 +1,7 @@
 package bundle
 
 import (
+	"bytes"
 	"cmp"
 	"image"
 	"math"
@@ -267,5 +268,94 @@ func TestPhysicalSkyShowsTheModel(t *testing.T) {
 				t.Errorf("%s at %v: %v, want %v", name, at, got, want)
 			}
 		}
+	}
+}
+
+func TestNightSkyShaderIsTheBrowsers(t *testing.T) {
+	if want := jsShaderSource(t, readJSWebGPURenderer(t), "WGSL_SCENE_SKY_NIGHT"); strings.TrimSpace(want) != strings.TrimSpace(nightSkyWGSL) {
+		t.Errorf("nightSkyWGSL is not the shader of the browser, which is:\n%s", want)
+	}
+}
+
+// TestNightSkyParametersMatchTheBrowser follows scene3d-sky-night.test.ts.
+func TestNightSkyParametersMatchTheBrowser(t *testing.T) {
+	night, noon := [3]float64{0.3, -0.35, -0.9}, [3]float64{0, 0.8, -0.6}
+	moon := [3]float64{0, 3, -4}
+	for name, tc := range map[string]struct {
+		sun  [3]float64
+		sky  engine.RenderSkyNight
+		want [12]float64
+	}{
+		"full moon": {night, engine.RenderSkyNight{MoonDirection: moon, MoonPhase: 0.5, StarSeed: 9973 + 9},
+			[12]float64{0, 0.6, -0.8, math.Cos(0.9 * math.Pi / 180), 1, 0.5, 9, 1, 0, -1, 1, 1}},
+		"last quarter": {night, engine.RenderSkyNight{MoonDirection: moon, MoonPhase: -0.25, MoonRadius: 2, MoonIntensity: 2, StarBrightness: 3, StarDensity: 0.2},
+			[12]float64{0, 0.6, -0.8, math.Cos(2 * math.Pi / 180), 3, 0.2, 0, 1, -1, 0, 2, 2 * math.Pow(0.5, 1.5)}},
+		"by day": {noon, engine.RenderSkyNight{MoonDirection: moon, MoonPhase: 0.5},
+			[12]float64{0, 0.6, -0.8, math.Cos(0.9 * math.Pi / 180), 0, 0.5, 0, 0, 0, -1, 0.3, 0}},
+		"hidden": {night, engine.RenderSkyNight{MoonDirection: moon, MoonPhase: 0.5, MoonRadius: -1, StarDensity: -1},
+			[12]float64{0, 0.6, -0.8, 2, 0, -1, 0, 1, 0, -1, 0, 0}},
+		"moon has set": {night, engine.RenderSkyNight{MoonDirection: [3]float64{0, -0.6, -0.8}, MoonPhase: 0.5},
+			[12]float64{0, -0.6, -0.8, math.Cos(0.9 * math.Pi / 180), 1, 0.5, 0, 1, 0, -1, 0, 0}},
+		"own moon": {night, engine.RenderSkyNight{MoonPhase: 0.5},
+			[12]float64{-math.Cos(40*math.Pi/180) / math.Sqrt(10), math.Sin(40 * math.Pi / 180), 3 * math.Cos(40*math.Pi/180) / math.Sqrt(10), math.Cos(0.9 * math.Pi / 180), 1, 0.5, 0, 1, 0, -1, 1, 1}},
+	} {
+		var got [12]float32
+		putNightSky(got[:], tc.sky, tc.sun)
+		for i, want := range tc.want {
+			if math.Abs(float64(got[i])-want) > 1e-6 {
+				t.Errorf("%s: value %d is %g, want %g", name, i, got[i], want)
+			}
+		}
+	}
+}
+
+func TestNightSkyShowsStarsAndMoon(t *testing.T) {
+	draw := func(sunHeight float64, night *engine.RenderSkyNight) *image.RGBA {
+		t.Helper()
+		sky := &engine.RenderSky{Mode: "physical", SunDirection: [3]float64{0.3, sunHeight, 0.9}, Night: night}
+		return drawSkyFrame(t, engine.RenderBundle{Environment: engine.RenderEnvironment{Sky: sky}}, Config{SRGBColors: true})
+	}
+	same := func(a, b *image.RGBA) bool { return bytes.Equal(a.Pix, b.Pix) }
+	bright := func(img *image.RGBA) (count int) {
+		for y := range 18 {
+			for x := range 40 {
+				if skyPixel(img, x, y)[1] > 60 {
+					count++
+				}
+			}
+		}
+		return count
+	}
+	// The moon stands in pixel 26, 14, which looks along (6.5, 5.5, -20).
+	moon := engine.RenderSkyNight{MoonDirection: [3]float64{6.5, 5.5, -20}, MoonRadius: 5, MoonPhase: 0.5, StarDensity: -1}
+	img := draw(-1, &moon)
+	if disk, far := skyPixel(img, 26, 14), skyPixel(img, 6, 4); disk[1] < 200 || far[1] > 60 {
+		t.Errorf("the full moon is %v, and the sky away from it %v", disk, far)
+	}
+	quarter := moon
+	quarter.MoonPhase = 0.25
+	img = draw(-1, &quarter)
+	if left, right := skyPixel(img, 25, 14), skyPixel(img, 27, 14); right[1] < 200 || left[1] > 100 {
+		t.Errorf("the first quarter is %v on the left and %v on the right, want only the right half lit", left, right)
+	}
+
+	stars := engine.RenderSkyNight{StarDensity: 1, StarBrightness: 4, MoonRadius: -1}
+	img = draw(-1, &stars)
+	if n := bright(img); n < 10 {
+		t.Errorf("%d bright pixels in a sky full of stars", n)
+	}
+	if !same(img, draw(-1, &stars)) {
+		t.Error("the same seed gives another sky")
+	}
+	reseeded := stars
+	reseeded.StarSeed = 7
+	if same(img, draw(-1, &reseeded)) {
+		t.Error("the seed changes nothing")
+	}
+	if n := bright(draw(-1, &engine.RenderSkyNight{StarDensity: -1, MoonRadius: -1})); n != 0 {
+		t.Errorf("%d bright pixels without stars and moon", n)
+	}
+	if !same(draw(1, &stars), draw(1, nil)) {
+		t.Error("stars show by day")
 	}
 }

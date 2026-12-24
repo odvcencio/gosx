@@ -97,12 +97,13 @@ var nativeColumn = map[capability.Feature]columnCase{
 	}},
 	capability.FeatureSkyPhysical: {
 		gap: func(ir *scene.SceneIR) {
-			ir.Environment.Sky = &scene.Sky{Mode: "physical", Clouds: &scene.SkyClouds{Coverage: 1}, Night: &scene.SkyNight{MoonPhase: 0.5}, NeuralIBL: "/sky.mll"}
+			ir.Environment.Sky = &scene.Sky{Mode: "physical", Clouds: &scene.SkyClouds{Coverage: 1}, NeuralIBL: "/sky.mll"}
 		},
 		report: "sky.clouds",
 		works: func(t *testing.T) {
 			skyWorks(t, probeScene(), scene.Sky{Mode: "Physical"}, scene.Sky{Mode: "physical", SunDirection: scene.Vec3(0, 1, 0)},
-				scene.Sky{Mode: "physical", SunDirection: scene.Vec3(0, 1, 0), HorizonTint: "#ff0000", HorizonTintStrength: 1})
+				scene.Sky{Mode: "physical", SunDirection: scene.Vec3(0, 1, 0), HorizonTint: "#ff0000", HorizonTintStrength: 1},
+				scene.Sky{Mode: "physical", SunDirection: scene.Vec3(0, -1, 0)}, scene.Sky{Mode: "physical", SunDirection: scene.Vec3(0, -1, 0), Night: &scene.SkyNight{}})
 		}},
 	capability.FeatureSkyGradient: {works: func(t *testing.T) {
 		skyWorks(t, probeScene(), scene.Sky{TopColor: "#0000ff"}, scene.Sky{Mode: "gradient", HorizonColor: "#0000ff"}, scene.Sky{Mode: "gradient", BottomColor: "#0000ff"})

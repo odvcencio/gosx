@@ -171,6 +171,20 @@ type RenderSky struct {
 	HorizonTint         string     `json:"horizonTint,omitempty"`
 	HorizonTintStrength float64    `json:"horizonTintStrength,omitempty"`
 	ZenithDarken        float64    `json:"zenithDarken,omitempty"`
+
+	Night *RenderSkyNight `json:"night,omitempty"`
+}
+
+// RenderSkyNight is the night layer of a physical sky. Its fields and their
+// defaults are those of scene.SkyNight.
+type RenderSkyNight struct {
+	StarDensity    float64    `json:"starDensity,omitempty"`
+	StarBrightness float64    `json:"starBrightness,omitempty"`
+	StarSeed       uint32     `json:"starSeed,omitempty"`
+	MoonDirection  [3]float64 `json:"moonDirection,omitzero"`
+	MoonPhase      float64    `json:"moonPhase,omitempty"`
+	MoonRadius     float64    `json:"moonRadius,omitempty"`
+	MoonIntensity  float64    `json:"moonIntensity,omitempty"`
 }
 
 // RenderIBL names the three KTX2 textures of baked image light, as

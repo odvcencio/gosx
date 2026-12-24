@@ -298,7 +298,11 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 	daylight := base
 	daylight.Graph = reflected.Graph
 	daylight.Environment.Sky = &scene.Sky{Mode: "physical", SunDirection: scene.Vec3(0.3, 0.2, -0.9), HorizonTint: "#ff8c68", HorizonTintStrength: 0.4, ZenithDarken: 0.2}
-	return []nativeGPUFixture{{"daylight", daylight}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	night := base
+	night.Graph = reflected.Graph
+	night.Environment.Sky = &scene.Sky{Mode: "physical", SunDirection: scene.Vec3(0.3, -0.5, -0.9), Night: &scene.SkyNight{
+		MoonPhase: 0.4, MoonDirection: scene.Vec3(0.1, 0.1, -1), MoonRadius: 4, StarDensity: 1, StarBrightness: 3}}
+	return []nativeGPUFixture{{"daylight", daylight}, {"night", night}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {

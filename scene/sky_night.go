@@ -22,9 +22,9 @@ import (
 // MoonRadius or MoonIntensity hides what it controls: the stars, or the moon
 // (disc, halo and sea light).
 //
-// Only the browser's WebGL2 and WebGPU sky passes draw Night. Canvas2D, the
-// native preview and PhysicalRadiance (and so IBL bakes) ignore it, and a Night
-// on a sky whose Mode is not "physical" is dropped when the scene is normalized.
+// The WebGL2, WebGPU and native sky passes draw Night. Canvas2D and
+// PhysicalRadiance (and so IBL bakes) ignore it, and a Night on a sky whose Mode
+// is not "physical" is dropped when the scene is normalized.
 type SkyNight struct {
 	// StarDensity is the share of star cells that hold a star, 0..1.
 	// Zero means 0.5. A negative value hides the stars.
