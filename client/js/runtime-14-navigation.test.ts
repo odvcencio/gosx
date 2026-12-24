@@ -15,6 +15,7 @@ const path = require("node:path");
 const {
   bootstrapSource,
   bootstrapRuntimeSource,
+  bootstrapLiteSource,
   bootstrapFeatureEnginesSource,
   bootstrapFeatureScene3DSource,
   bootstrapFeatureScene3DCommandSource,
@@ -7638,4 +7639,217 @@ test("navigation reuse decision honors a changed litSurface", async () => {
   assert.equal(changed.has("lit"), false, "a litSurface change must not reuse the 320-wide handle");
   const same = await env.context.__gosx_reusable_engines(nextDocFor(320));
   assert.equal(same.has("lit"), true, "identical configuration must still reuse");
+});
+
+// A fuller bootstrap must replace a smaller one: a soft navigation from a page
+// with bootstrap-lite to a page with islands needs the selective runtime.
+const documentListenerCount = (env: ReturnType<typeof createContext>, type: string) => (env.document.eventListeners.get(type) || []).length;
+
+function upgradeSite(start: string, options: Record<string, any> = {}) {
+  const origin = "http://localhost:3000";
+  const docs = new Map();
+  const pages = { "/lite": "lite", "/island": "full", "/island-two": "full" };
+  const routes: Record<string, any> = {
+    [origin + "/bootstrap-runtime.js"]: { text: "window.__fullLoads = (window.__fullLoads || 0) + 1;\n" + bootstrapRuntimeSource },
+    [origin + "/bootstrap-lite.js"]: { text: "window.__liteLoads = (window.__liteLoads || 0) + 1;\n" + bootstrapLiteSource },
+    [origin + "/gosx/bootstrap-feature-islands.js"]: { text: "window.__gosx_register_bootstrap_feature('islands', function() { return { runtimeReady(manifest) { (window.__hydrated ||= []).push(manifest.islands[0].id); }, disposePage() {} }; });" },
+  };
+  // The selective runtime asks for its feature by path.
+  routes["/gosx/bootstrap-feature-islands.js"] = routes[origin + "/gosx/bootstrap-feature-islands.js"];
+  for (const [path, mode] of Object.entries(pages)) routes[origin + path] = { text: path, url: origin + path };
+  routes[origin + "/gosx/nav.js"] = { text: "window.__runtimeLoads = (window.__runtimeLoads || 0) + 1;\n" + navigationSource };
+  const env = createContext({ ...options, fetchRoutes: routes, parseHTML: (html: string) => docs.get(html)() });
+  for (const [path, mode] of Object.entries(pages)) {
+    docs.set(path, () => {
+      const script = new FakeElement("script", null);
+      script.setAttribute("data-gosx-script", "bootstrap");
+      script.setAttribute("data-gosx-bootstrap-mode", mode);
+      script.setAttribute("src", mode === "full" ? "/bootstrap-runtime.js" : "/bootstrap-lite.js");
+      const main = new FakeElement("main", null);
+      main.id = path.slice(1) + "-page";
+      const body = [main];
+      if (mode === "full" && options.hover) body.push(options.hover);
+      if (options.extra) body.push(...options.extra(path));
+      if (mode === "lite") {
+        // The fake DOM keeps the id of a removed node registered, so the lite
+        // page carries an empty manifest to replace the island page's.
+        const manifest = new FakeElement("script", null);
+        manifest.id = "gosx-manifest";
+        manifest.setAttribute("type", "application/json");
+        manifest.textContent = '{"version":"0.1.0"}';
+        body.push(manifest);
+      }
+      if (mode === "full") {
+        const manifest = new FakeElement("script", null);
+        manifest.id = "gosx-manifest";
+        manifest.setAttribute("type", "application/json");
+        manifest.textContent = JSON.stringify({ version: "0.1.0", islands: [{ id: "gosx-island-0", component: "Counter", programRef: "/counter.wasm", programFormat: "aot" }] });
+        body.push(manifest);
+      }
+      return buildNavigatedDocument({ title: path, headNodes: [script], bodyNodes: body });
+    });
+  }
+  return {
+    env,
+    async go(path: string) {
+      assert.equal(await env.context.__gosx.navigation.navigate(origin + path), true);
+      await flushAsyncWork();
+      await flushAsyncWork();
+      assert.ok(env.document.getElementById(path.slice(1) + "-page"), "page swapped in");
+    },
+    async boot() {
+      if (start !== "none") runScript(start === "lite" ? bootstrapLiteSource : bootstrapRuntimeSource, env.context, "initial-bootstrap.js");
+      await flushAsyncWork();
+      if (!options.loader) return runScript(navigationSource, env.context, "navigation_runtime.js");
+      const tag = new FakeElement("script", env.document);
+      tag.setAttribute("data-gosx-navigation", "true");
+      tag.setAttribute("data-gosx-navigation-runtime-url", "/gosx/nav.js");
+      env.document.head.appendChild(tag);
+      runScript(fs.readFileSync(path.join(__dirname, "../runtime/host/host-compat.js"), "utf8"), env.context, "host-compat.js");
+      runScript(fs.readFileSync(path.join(__dirname, "../runtime/host/navigation-loader.js"), "utf8"), env.context, "navigation-loader.js");
+    },
+    hydrated: () => Array.from(env.context.__hydrated || []),
+    documentListeners: () => ["visibilitychange", "click", "submit", "gosx:navigate", "gosx:ready"]
+      .map((type) => [type, documentListenerCount(env, type)]),
+  };
+}
+
+test("a lite page upgrades to the selective runtime once and hydrates the island page", async () => {
+  const site = upgradeSite("lite");
+  await site.boot();
+  await site.go("/island");
+  assert.equal(site.env.context.__fullLoads, 1);
+  assert.deepEqual(site.hydrated(), ["gosx-island-0"]);
+});
+
+// The lite bundle's motion and audio systems must not outlive it beside the
+// full bundle's own.
+test("upgrading from lite leaves no more observers than starting full", async () => {
+  const live = async (start: "lite" | "full") => {
+    const site = upgradeSite(start);
+    await site.boot();
+    await site.go("/island");
+    return site.env.mutationObservers.filter((observer: any) => observer.targets.size > 0).length;
+  };
+  assert.equal(await live("lite"), await live("full"));
+});
+
+// Sound and motion outlive a page: the full bootstrap takes over what the lite
+// one set up instead of starting a second copy of each.
+for (const start of ["lite", "full"] as const) {
+  test("sound and motion survive the move from a " + start + " page to an island page", async () => {
+    const hover = new FakeElement("div", null);
+    hover.setAttribute("data-gosx-motion-program", JSON.stringify({ version: 1, id: "card", signals: [{ id: "over", source: { kind: "hover", selector: "#card" } }] }));
+    const card = new FakeElement("button", null);
+    card.id = "card";
+    hover.appendChild(card);
+    const site = upgradeSite(start, { hover, AudioContext: createFakeAudioContextHarness({}).AudioContext });
+    await site.boot();
+    const gosx = () => site.env.context.__gosx;
+    gosx().audioMixer.setMuted("master", true);
+    await gosx().audio.load("music", "/music.mp3");
+    await gosx().audio.play("music", { loop: true });
+    const scheduler = gosx().motion.scheduler;
+    await site.go("/island");
+    assert.equal(gosx().audioMixer.muted("master"), true, "the visitor's mute setting is kept");
+    assert.equal(gosx().audio.stop("music"), true, "the page can still stop what is playing");
+    assert.equal(gosx().motion.scheduler, scheduler, "one scheduler and one motion engine");
+    assert.equal(site.env.document.getElementById("card").listeners.get("pointerenter")?.length, 1, "the hover program is attached once");
+    const full = upgradeSite("full");
+    await full.boot();
+    await full.go("/island");
+    assert.equal(documentListenerCount(site.env, "gosx:navigate"), documentListenerCount(full.env, "gosx:navigate"));
+  });
+}
+
+test("back to the lite page and forward again keeps the one full runtime", async () => {
+  const site = upgradeSite("lite");
+  await site.boot();
+  await site.go("/island");
+  const afterUpgrade = site.documentListeners();
+  await site.go("/lite");
+  await site.go("/island-two");
+  assert.equal(site.env.context.__fullLoads, 1);
+  assert.equal(site.env.context.__liteLoads || 0, 0, "the full runtime serves a lite page");
+  assert.deepEqual(site.hydrated(), ["gosx-island-0", "gosx-island-0"]);
+  assert.deepEqual(site.documentListeners(), afterUpgrade, "no listener is added twice");
+});
+
+test("a full runtime is kept for lite and full pages", async () => {
+  const site = upgradeSite("full");
+  await site.boot();
+  await site.go("/lite");
+  await site.go("/island");
+  await site.go("/island-two");
+  assert.equal(site.env.context.__fullLoads || 0, 0);
+  assert.equal(site.env.context.__liteLoads || 0, 0);
+  assert.deepEqual(site.hydrated(), ["gosx-island-0", "gosx-island-0"]);
+});
+
+test("replacing the lite bootstrap removes its environment and document observers", async () => {
+  const count = (site: ReturnType<typeof upgradeSite>) => documentListenerCount(site.env, "visibilitychange") + documentListenerCount(site.env, "gosx:ready");
+  const full = upgradeSite("full");
+  await full.boot();
+  const upgraded = upgradeSite("lite");
+  await upgraded.boot();
+  await upgraded.go("/island");
+  assert.equal(count(upgraded), count(full), "an upgraded page listens like a page that booted full");
+});
+
+// A documentation page: the lite bootstrap, and the navigation runtime only
+// once the visitor navigates. The bootstrap alone serves its disclosures.
+function menu(id: string) {
+  const button = new FakeElement("button", null);
+  button.id = id + "-button";
+  button.setAttribute("data-gosx-disclosure-target", "#" + id);
+  const panel = new FakeElement("div", null);
+  panel.id = id;
+  panel.setAttribute("data-gosx-disclosure", "");
+  panel.setAttribute("hidden", "");
+  const close = new FakeElement("button", null);
+  close.id = id + "-close";
+  close.setAttribute("data-gosx-disclosure-close", "#" + id);
+  panel.appendChild(close);
+  return [button, panel];
+}
+
+function press(env: ReturnType<typeof createContext>, id: string) {
+  const target = env.document.getElementById(id);
+  env.document.dispatchEvent({ type: "click", target, button: 0, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
+  return env.document.getElementById(id.replace(/-(button|close)$/, "")).hasAttribute("hidden");
+}
+
+test("a disclosure works on a lite page with the loader, before and after the first navigation", async () => {
+  const site = upgradeSite("lite", { loader: true, extra: (path: string) => menu("menu-" + path.slice(1)) });
+  for (const node of menu("menu-start")) site.env.document.body.appendChild(node);
+  await site.boot();
+  assert.equal(press(site.env, "menu-start-button"), false, "opens at once");
+  assert.equal(press(site.env, "menu-start-close"), true, "and closes");
+  assert.equal(site.env.context.__runtimeLoads || 0, 0);
+  await site.go("/lite");
+  assert.equal(site.env.context.__runtimeLoads, 1);
+  assert.equal(press(site.env, "menu-lite-button"), false, "opens on the next page too");
+  assert.equal(press(site.env, "menu-lite-close"), true);
+});
+
+test("sound and motion survive the upgrade when the loader brought the runtime", async () => {
+  const hover = new FakeElement("div", null);
+  hover.setAttribute("data-gosx-motion-program", JSON.stringify({ version: 1, id: "card", signals: [{ id: "over", source: { kind: "hover", selector: "#card" } }] }));
+  const card = new FakeElement("button", null);
+  card.id = "card";
+  hover.appendChild(card);
+  const site = upgradeSite("lite", { loader: true, hover, AudioContext: createFakeAudioContextHarness({}).AudioContext });
+  await site.boot();
+  const gosx = () => site.env.context.__gosx;
+  gosx().audioMixer.setMuted("master", true);
+  await gosx().audio.load("music", "/music.mp3");
+  await gosx().audio.play("music", { loop: true });
+  const scheduler = gosx().motion.scheduler;
+  await site.go("/island");
+  assert.equal(site.env.context.__runtimeLoads, 1);
+  assert.equal(site.env.context.__fullLoads, 1);
+  assert.equal(gosx().audioMixer.muted("master"), true);
+  assert.equal(gosx().audio.stop("music"), true);
+  assert.equal(gosx().motion.scheduler, scheduler);
+  assert.equal(site.env.document.getElementById("card").listeners.get("pointerenter")?.length, 1);
 });

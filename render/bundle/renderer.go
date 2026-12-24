@@ -38,6 +38,8 @@ const cascadeCount = 3
 // Not safe for concurrent use.
 type Renderer struct {
 	materialDiagnostics materialDiagnosticsCache
+	unsupported         unsupportedDiagnostics
+	placeholders        []engine.RenderDiagnostic
 
 	device        gpu.Device
 	surface       gpu.Surface
@@ -1164,6 +1166,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		r.staticShadowPassCount++
 	}
 
+	// Publish after the passes, so an image replaced in this frame is listed.
+	r.stats.setUnsupported(r.unsupported.update(b, r.placeholders))
+
 	// After submission, kick off the async pick readback if one was queued.
 	// Runs in a goroutine — the frame completes immediately.
 	r.finishPickReadback()
@@ -1951,7 +1956,9 @@ func (r *Renderer) buildMaterialSampler() error {
 		AddressU:     gpu.AddressRepeat,
 		AddressV:     gpu.AddressRepeat,
 		AddressW:     gpu.AddressRepeat,
-		Label:        "bundle.material.sampler",
+		// The browser renderer's material samplers use the same value.
+		MaxAnisotropy: 8,
+		Label:         "bundle.material.sampler",
 	})
 	if err != nil {
 		return fmt.Errorf("bundle.buildMaterialSampler: %w", err)

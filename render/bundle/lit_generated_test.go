@@ -39,10 +39,16 @@ import (
 // opacity and the cutoff at byte 68. The opaque shadow entry point keeps
 // the original two-buffer layout. Lit materials also decode ORM, height,
 // occlusion and specular maps within the existing uniform footprint.
+//
+// The lit and skinned hashes then changed when the specular colour map's
+// vector select became one select per channel, which Direct3D 12's HLSL
+// needs. A scene with that map on every mesh drew byte-identical pictures
+// before and after through render/gpu/native, on Mesa's software Vulkan driver
+// and not on a hardware GPU.
 func TestGeneratedLitShadersPreserveMainBytes(t *testing.T) {
 	for _, shader := range []struct{ file, constant, embedded, hash string }{
-		{"lit.wgsl", "litWGSL", litWGSL, "b51b2a6d659aae7e575fa8d111339b2902434c47964685c3ca9afe1d03b8fd71"},
-		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "0bc46fa0be2056fc6f17f9ca50a5cc1fbe745286c3933940a283a71d93c407f4"},
+		{"lit.wgsl", "litWGSL", litWGSL, "48dfd58e643c59a2b9cde054617e01351492d1ea8b191203231ce9cb6dc03ea2"},
+		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "44fc6e5bc534c864650bbdc4181adbe6a120ad8045fb45fed10003169ebc95a7"},
 		{"shadow.wgsl", "shadowWGSL", shadowWGSL, "c38871c00209d28e3b290484cc607454af4c08a71f6f44ba80d5ce69817e080d"},
 		{"skinning.wgsl", "skinningWGSL / SkinningSource()", SkinningSource(), "ae3033817d6fbe0bf302a6133e512c4a06a34a419ecf4ea098a37f97ac4b633b"},
 	} {

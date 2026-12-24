@@ -237,7 +237,7 @@ func ApplyStagePreset(props *Props, preset StagePreset) {
 		DirectionalLight{ID: prefix + "key", Color: config.KeyColor, Intensity: config.KeyPower, Direction: config.KeyDirection, CastShadow: true, ShadowSize: 1024, ShadowSoftness: 0.72, ShadowDistance: 24},
 		PointLight{ID: prefix + "fill", Color: config.FillColor, Intensity: config.FillPower, Position: config.FillPosition, Range: 18, Decay: 2},
 		DirectionalLight{ID: prefix + "rim", Color: config.RimColor, Intensity: config.RimPower, Direction: config.RimDirection},
-		Mesh{ID: prefix + "ground", Geometry: PlaneGeometry{Width: config.GroundSize, Height: config.GroundSize}, Material: StandardMaterial{Color: config.GroundColor, Roughness: 0.92}, Position: Vec3(0, -0.08, 0), Rotation: Rotate(-1.5707963267948966, 0, 0), ReceiveShadow: true},
+		Mesh{ID: prefix + "ground", Geometry: PlaneGeometry{Width: config.GroundSize, Height: config.GroundSize}, Material: StandardMaterial{Color: config.GroundColor, Roughness: 0.92}, Position: Vec3(0, -0.08, 0), ReceiveShadow: true},
 	)
 	props.PostFX.Effects = []PostEffect{
 		Bloom{Threshold: 1.15, Strength: 0.14, Radius: 4},

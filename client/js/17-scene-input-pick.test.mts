@@ -95,6 +95,9 @@ function createContext() {
   vm.runInContext(fs.readFileSync(path.join(srcDir, "11-scene-math.ts"), "utf8"), context, {
     filename: "11-scene-math.ts",
   });
+  for (const name of ["17a-scene-pointer.ts", "17b-scene-input-interactions.ts"]) {
+    vm.runInContext(fs.readFileSync(path.join(srcDir, name), "utf8"), context, { filename: name });
+  }
   vm.runInContext(fs.readFileSync(path.join(srcDir, "17-scene-input.ts"), "utf8"), context, {
     filename: "17-scene-input.ts",
   });

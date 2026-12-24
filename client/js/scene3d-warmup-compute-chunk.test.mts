@@ -8,6 +8,7 @@ import test from "node:test";
 import vm from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+const { readSceneMountWebGLSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
 
 interface Fixture {
   settle: (state: object, props: object) => Promise<boolean>;
@@ -17,7 +18,7 @@ interface Fixture {
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const ts = createRequire(import.meta.url)("../runtime/node_modules/typescript");
-const source: string = fs.readFileSync(path.join(root, "client/runtime/scene3d/mount-webgl.ts"), "utf8");
+const source: string = readSceneMountWebGLSource();
 const begin = source.indexOf("  function sceneNeedsComputeFeature(");
 const end = source.indexOf("  // Cached promise for the decompress sub-feature chunk.");
 assert.ok(begin > 0 && end > begin);

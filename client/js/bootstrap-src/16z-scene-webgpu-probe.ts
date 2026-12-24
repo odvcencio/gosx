@@ -547,6 +547,14 @@
     return "";
   }
 
+  function sceneWebGPUManifestWantsXR() {
+    var manifest = sceneWebGPUManifest();
+    var engines = manifest && Array.isArray(manifest.engines) ? manifest.engines : [];
+    return engines.some(function(entry) {
+      return Boolean(entry && entry.component === "GoSXScene3D" && entry.props && entry.props.xr);
+    });
+  }
+
   function sceneWebGPUProbeOptionsFromManifest() {
     var manifest = sceneWebGPUManifest();
     var engines = manifest && Array.isArray(manifest.engines) ? manifest.engines : [];
@@ -966,6 +974,9 @@
     // already in the document before this deferred feature script runs.
     _webgpuProbeOptions = sceneWebGPUProbeOptionsFromManifest();
     var adapterRequest = _webgpuProbeOptions && _webgpuProbeOptions.powerPreference ? _webgpuProbeOptions : undefined;
+    // XRGPUBinding needs a device from an XR compatible adapter.
+    if (sceneWebGPUManifestWantsXR()) adapterRequest = Object.assign({}, adapterRequest, { xrCompatible: true });
+    try { performance.mark("scene3d-probe-start"); } catch (_e) {}
     _webgpuProbePromise = navigator.gpu.requestAdapter(adapterRequest).then(function(adapter) {
       if (!adapter) {
         _webgpuProbeError = "requestAdapter returned null";
@@ -1027,6 +1038,7 @@
     });
     _webgpuProbePromise = _webgpuProbePromise.then(function(result) {
       _webgpuProbeInFlight = false;
+      try { performance.mark("scene3d-probe-done", { detail: { ok: result === true } }); } catch (_e) {}
       return result;
     }, function(err) {
       _webgpuProbeInFlight = false;

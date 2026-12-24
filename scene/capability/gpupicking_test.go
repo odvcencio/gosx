@@ -72,7 +72,8 @@ func TestGPUPickingRendererEvidence(t *testing.T) {
 
 // TestGPUPickingWebGLEvidence records why the WebGL cell is true. Picking on
 // WebGL2 is not an ID-buffer read: setupScenePickInteractions in
-// 17-scene-input.ts raycasts the scene bundle on the CPU. That function takes no
+// 17b-scene-input-interactions.ts, which ships in the on-demand input chunk,
+// raycasts the scene bundle on the CPU. That function takes no
 // renderer argument, so it serves BOTH GPU backends identically. This test fails
 // if that shared, backend-neutral entry point disappears, because the WebGL cell
 // and the byte-for-byte parity claim both rest on it.
@@ -82,15 +83,21 @@ func TestGPUPickingRendererEvidence(t *testing.T) {
 // flipped to false — which would exclude WebGL2 from every interactive scene,
 // because gpu-picking is REQUIRED — silently removed this check.
 func TestGPUPickingWebGLEvidence(t *testing.T) {
-	const inputPath = "../../client/js/bootstrap-src/17-scene-input.ts"
-	data, err := os.ReadFile(inputPath)
-	if err != nil {
-		t.Fatalf("read scene input at %s: %v", inputPath, err)
+	const (
+		inputPath        = "../../client/js/bootstrap-src/17-scene-input.ts"
+		interactionsPath = "../../client/js/bootstrap-src/17b-scene-input-interactions.ts"
+	)
+	var source string
+	for _, path := range []string{inputPath, interactionsPath} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read scene input at %s: %v", path, err)
+		}
+		source += string(data)
 	}
-	source := string(data)
 
 	evidenceFor(t, FeatureGPUPicking, BackendWebGL).
-		needs(inputPath, source,
+		needs(inputPath+" and "+interactionsPath, source,
 			"function setupScenePickInteractions(canvas, props, readViewport, readSceneBundle, emitInteraction, interactiveEnabled, emitPointerPhase)",
 			"function sceneRaycastPick(",
 			"window.__gosx_scene3d_api.sceneRaycastPickGroup = sceneRaycastPickGroup",

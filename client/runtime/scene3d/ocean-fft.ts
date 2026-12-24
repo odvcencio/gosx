@@ -25,7 +25,8 @@
   const STATELESS_GAIN = 3.5, FOAM_RADIUS = 240;
   const WAKE_DEBUG_RANGE = 0.3; // metres of wake height at the ends of the debug colour ramp
   const crestAmplitude = function (windSpeed: number): number { return Math.max(0.3, 0.14 * windSpeed * windSpeed / 9.81); };
-  const SURFACE_FLOATS = 48; // c[4], f, m, w[4], k[2]: twelve vec4s, the layout both surface variants declare
+  const SURFACE_FLOATS = 52; // c[4], f, m, w[4], k[2], b (body wakes, WebGPU only)
+  const SURFACE_GL_FLOATS = 48; // the WebGL2 block is u_sp[12]: every vector but b
   const CASCADES = 4;
   let timingSource: any = null; // the running WebGPU graph, for timing()
   let lastWater: any = null; // the most recent running graph's water frame, for CPU queries (see water())
@@ -284,6 +285,14 @@
     return { sample: sample, probed: function (x: number, z: number): any { return probeSample(x, z, q.data[0]) || sample(x, z); }, begin: probeBegin };
   }
 
+  // bodyWakes is the field of the water-wake chunk (moving bodies, environment.waterWakes) on this device, or null.
+  function bodyWakes(device: any, environment: any): any {
+    const setting = environment && environment.waterWakes;
+    if (!setting || (setting !== true && setting.enabled !== true)) return null;
+    const api = (window as any).__gosx_scene3d_water_wakes_api;
+    return api && api.field ? api.field(device) : null;
+  }
+
   // --- WebGPU ------------------------------------------------------------------------------------------------------
 
   function createGPU(host: any): any {
@@ -293,6 +302,7 @@
       entries.push({ binding: SURFACE.SLOT.uniform, visibility: both, buffer: { type: "uniform" } }, { binding: SURFACE.SLOT.sampler, visibility: both, sampler: { type: "filtering" } });
       for (let i = 0; i < CASCADES; i++) entries.push({ binding: SURFACE.SLOT.disp + i, visibility: both, texture: { sampleType: "float" } }, { binding: SURFACE.SLOT.slope + i, visibility: both, texture: { sampleType: "float" } });
       entries.push({ binding: SURFACE.SLOT.foam, visibility: both, texture: { sampleType: "float" } }, { binding: SURFACE.SLOT.wake, visibility: both, texture: { sampleType: "float" } });
+      entries.push({ binding: SURFACE.SLOT.body, visibility: both, texture: { sampleType: "float" } });
       return entries;
     };
     const layout = device.createBindGroupLayout({ label: label + "surface", entries: surfaceEntries() });
@@ -384,7 +394,7 @@
       state.info = runner.graph ? describe(runner.graph) : null;
     }
     // bindGroup (re)builds the surface bind group when the graph's exported textures changed.
-    function bindGroup(): void {
+    function bindGroup(body: any): void {
       const runner = state.runner, views: any[] = [], entries: any[] = [{ binding: SURFACE.SLOT.uniform, resource: { buffer: uniform } }, { binding: SURFACE.SLOT.sampler, resource: sampler }];
       for (let i = 0; i < CASCADES; i++) {
         const d = runner.export("disp" + i), s = runner.export("slope" + i);
@@ -397,6 +407,8 @@
       const wake = runner.export("wake");
       entries.push({ binding: SURFACE.SLOT.wake, resource: wake ? wake.view : dummyView });
       views.push(wake ? wake.view : dummyView);
+      entries.push({ binding: SURFACE.SLOT.body, resource: body ? body.surfaceView : dummyView });
+      views.push(body ? body.surfaceView : dummyView);
       if (state.viewList && views.every(function (v: any, i: number) { return v === state.viewList[i]; })) return;
       state.viewList = views;
       engine.group = device.createBindGroup({ label: label + "surface", layout: layout, entries: entries });
@@ -420,8 +432,10 @@
       if (!ran) return engine.ready;
       const out = probing ? runner.export("probe") : null;
       if (out && out.buffer) ring.copy(frame.encoder, out.buffer, points);
-      bindGroup();
+      const body = bodyWakes(device, frame.environment);
+      bindGroup(body);
       surfaceData(runner, state.info, data, frame.ocean, frame.camera);
+      if (body && body.active) { data[48] = body.originX - body.worldSize / 2; data[49] = body.originZ - body.worldSize / 2; data[50] = body.worldSize; data[51] = 1; } else data[51] = 0;
       device.queue.writeBuffer(uniform, 0, data);
       publish(runner); timingSource = runner;
       hostGPU.update(frame, runner, state.info);
@@ -450,7 +464,7 @@
       return null;
     }
     if (!eng) eng = resources.fft = createGPU(host);
-    eng.update({ ocean: ocean, tier: host.tier, time: host.time, camera: host.camera, encoder: host.encoder });
+    eng.update({ ocean: ocean, environment: host.environment, tier: host.tier, time: host.time, camera: host.camera, encoder: host.encoder });
     return eng;
   }
 
@@ -499,7 +513,7 @@
   function createGL(gl: any, host: any): any {
     const state: any = { last: null };
     const runner = G.create({ module: MODULE, backend: "webgl2", tier: tierOf(host.tier), host: { gl: gl, caps: host.caps, textureCache: host.textureCache, profile: host.profile || diagnostics().profile, throttle: host.throttle || diagnostics().throttle || WAKE_THROTTLE, nodePose: function (id: string) { return waterRelative(nodePose(id), function () { return engine.runner; }); } } });
-    const data = new Float32Array(SURFACE_FLOATS), cache = new Map();
+    const data = new Float32Array(SURFACE_GL_FLOATS), cache = new Map();
     runner.waterGen = ++generation;
     const info = runner.graph ? describe(runner.graph) : null;
     const engine: any = { gl: gl, runner: runner, tier: tierOf(host.tier), disposed: false, update: update, bind: bind, dispose: dispose, fail: function (reason: string) { runner.fail(reason); }, exports: function () { return runner ? runner.exports() : null; } };

@@ -140,7 +140,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: citest verify | unit <0|1|2> | cli <0|1|2> | cli-race <0|1|2> | browser <0|1|2> | list <unit|cli|race|full-race> | test <unit|race|full-race|ouroboros-race>")
+		return errors.New("usage: citest verify | unit <0|1|2> | cli <0|1|2> | cli-race <0|1|2> | browser <0|1|2> | browser-nightly <0|1> | list <unit|cli|race|full-race> | test <unit|race|full-race|ouroboros-race>")
 	}
 
 	goBinary := os.Getenv("GOSX_CI_GO")
@@ -152,6 +152,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runCLIShard(args[1:], goBinary, stdout, stderr)
 	case "browser":
 		return runBrowserShard(args[1:], goBinary, stdout, stderr)
+	case "browser-nightly":
+		return runNightlyBrowserShard(args[1:], goBinary, stdout, stderr)
 	case "cli-race":
 		return runCLIRaceShard(args[1:], goBinary, stdout, stderr)
 	}
@@ -807,6 +809,31 @@ var browserLayout = shardLayout{name: "browser", cutoffs: []int{21, 61}, pins: m
 	"TestProductionBuildHydratesStrictIsland":             2, // 168s
 	"TestProductionBuildRunsMixedTinyGoAndStandardGoWASM": 2, // 182s
 	"TestPrefixedProductionBuild":                         2, // 148s
+
+	// The new picture tests, spread by browserPictureSeconds: about 2.5
+	// minutes of software rendering in each shard. Shard 2 is already the
+	// slowest (run of 22 December 2026: 1590s), so it takes the least.
+	"TestScene3DGPUDrivenPixels":       0,
+	"TestScene3DVisBufferMeshPixels":   0,
+	"TestScene3DVisBufferShadowPixels": 0,
+	"TestScene3DStudioProbePixels":     0,
+	"TestScene3DViewsPixels":           0,
+
+	"TestScene3DFoliagePixelsOnWebGPU": 1,
+	"TestScene3DOffscreenWorkerPixels": 1,
+	"TestScene3DObjectBatchPixels":     1,
+	"TestScene3DMirrorGlassPixels":     1,
+
+	"TestScene3DWaterWakesRoundedPool":          2,
+	"TestScene3DXRSkyPixels":                    2,
+	"TestScene3DRadianceCascadesLampPixels":     2,
+	"TestScene3DSelenaPostChainHighlightPixels": 2,
+	"TestScene3DSWRasterPixels":                 2,
+	"TestScene3DOpticsAgXPixels":                2,
+	"TestScene3DXRStereoPixels":                 2,
+	"TestScene3DSharpenPixels":                  2,
+	"TestScene3DSelenaParticlesOnlyPixels":      2,
+	"TestScene3DGPUDrivenControllerOnDevice":    2,
 }}
 
 const (
@@ -826,7 +853,8 @@ func shardIndex(args []string, layout shardLayout) (int, error) {
 	return index, nil
 }
 
-func runShard(layout shardLayout, index int, goBinary string, flags []string, pkg string, stdout, stderr io.Writer) error {
+// runShard runs shard index of what split makes of the discovered tests.
+func runShard(layout shardLayout, split func([]string) ([][]string, error), index int, goBinary string, flags []string, pkg string, stdout, stderr io.Writer) error {
 	listArgs := append(append([]string{"test"}, tagFlags(flags)...), "-list", ".", pkg)
 	list := exec.Command(goBinary, listArgs...)
 	list.Stderr = stderr
@@ -834,7 +862,7 @@ func runShard(layout shardLayout, index int, goBinary string, flags []string, pk
 	if err != nil {
 		return fmt.Errorf("discover %s tests: %w", layout.name, err)
 	}
-	shards, err := layout.split(discoveredTests(string(output)))
+	shards, err := split(discoveredTests(string(output)))
 	if err != nil {
 		return err
 	}
@@ -861,7 +889,7 @@ func runCLIShard(args []string, goBinary string, stdout, stderr io.Writer) error
 	if err != nil {
 		return err
 	}
-	return runShard(cliLayout, index, goBinary, []string{"-v", "-timeout", "25m"}, "./cmd/gosx", stdout, stderr)
+	return runShard(cliLayout, cliLayout.split, index, goBinary, []string{"-v", "-timeout", "25m"}, "./cmd/gosx", stdout, stderr)
 }
 
 // cliRaceTimeout bounds each race shard. A shard that hangs fails after this
@@ -877,21 +905,42 @@ func runCLIRaceShard(args []string, goBinary string, stdout, stderr io.Writer) e
 	if err != nil {
 		return err
 	}
-	return runShard(cliLayout, index, goBinary, []string{"-race", "-v", "-timeout", cliRaceTimeout}, "./"+cliRelativePath, stdout, stderr)
+	return runShard(cliLayout, cliLayout.split, index, goBinary, []string{"-race", "-v", "-timeout", cliRaceTimeout}, "./"+cliRelativePath, stdout, stderr)
 }
 
-// runBrowserShard runs one share of the e2e browser suite. -v prints each
-// test's duration so the layout can be rebalanced from a CI log.
+// runBrowserShard runs one share of the pull request part of the e2e browser
+// suite. -v prints each test's duration so the layout can be rebalanced from a
+// CI log.
 func runBrowserShard(args []string, goBinary string, stdout, stderr io.Writer) error {
 	index, err := shardIndex(args, browserLayout)
 	if err != nil {
 		return err
 	}
+	fmt.Fprintf(stderr, "citest: %d tests run only at night (citest browser-nightly <n>)\n", len(browserNightly))
+	return runBrowserPart(browserLayout, index, "30m", goBinary, stdout, stderr, func(names []string) ([][]string, error) {
+		pull, _, err := e2eSuite.split(names)
+		return pull, err
+	})
+}
+
+// runNightlyBrowserShard runs one share of the nightly part.
+func runNightlyBrowserShard(args []string, goBinary string, stdout, stderr io.Writer) error {
+	index, err := shardIndex(args, browserNightlyLayout)
+	if err != nil {
+		return err
+	}
+	return runBrowserPart(browserNightlyLayout, index, browserNightlyTimeout, goBinary, stdout, stderr, func(names []string) ([][]string, error) {
+		_, night, err := e2eSuite.split(names)
+		return night, err
+	})
+}
+
+func runBrowserPart(layout shardLayout, index int, timeout, goBinary string, stdout, stderr io.Writer, split func([]string) ([][]string, error)) error {
 	if err := warmBrowserBuildCache(goBinary, stderr); err != nil {
 		return err
 	}
-	return runShard(browserLayout, index, goBinary,
-		[]string{"-tags", browserBuildTag, "-v", "-timeout", "30m"}, "./"+browserRelativePath, stdout, stderr)
+	return runShard(layout, split, index, goBinary,
+		[]string{"-tags", browserBuildTag, "-v", "-timeout", timeout}, "./"+browserRelativePath, stdout, stderr)
 }
 
 // Docs readiness includes dev asset staging. Warm both native programs and
@@ -944,10 +993,6 @@ func discoveredTests(output string) []string {
 	return names
 }
 
-func splitBrowserTests(names []string) ([][]string, error) {
-	return browserLayout.split(names)
-}
-
 // verifyCLIShardPins checks that every CLI pin names a test in cmd/gosx. It
 // reads source rather than running `go test -list`, so it needs no compile.
 // Files with build tags are included, which is a superset of what any one run
@@ -968,23 +1013,16 @@ func verifyCLIShardPins(w io.Writer) error {
 	return nil
 }
 
-// verifyBrowserShards checks the browser layout against the e2e test source:
-// every Test function lands in exactly one shard and every pin is current.
+// verifyBrowserShards checks both parts of the browser suite against the e2e
+// test source: every Test function lands in exactly one shard of one part,
+// every nightly test has a pull request test for its feature, every pin is
+// current and both parts are balanced.
 func verifyBrowserShards(w io.Writer) error {
 	names, err := browserTestNames(browserRelativePath)
 	if err != nil {
 		return err
 	}
-	shards, err := splitBrowserTests(names)
-	if err != nil {
-		return err
-	}
-	sizes := make([]string, len(shards))
-	for i, shard := range shards {
-		sizes[i] = strconv.Itoa(len(shard))
-	}
-	fmt.Fprintf(w, "citest: browser shards verified tests=%d shards=%s\n", len(names), strings.Join(sizes, "/"))
-	return nil
+	return e2eSuite.verify(names, w)
 }
 
 // browserTestNames reads Test functions from the e2e package source. Every

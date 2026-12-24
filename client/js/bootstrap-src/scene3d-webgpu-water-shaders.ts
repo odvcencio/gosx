@@ -348,8 +348,8 @@ return 1.0 - smoothstep(rad, rad + max(rad * 1.2, 0.02), length((uv - cUV) * asp
 let uv = clamp(in.uv, vec2f(0.0), vec2f(1.0)); let tx = 1.0 / max(f32(params.resolution), 1.0);
 let c = sampleWaterInfo(uv); let conv = abs((sampleWaterInfo(uv + vec2f(tx, 0.0)).x + sampleWaterInfo(uv - vec2f(tx, 0.0)).x + sampleWaterInfo(uv + vec2f(0.0, tx)).x + sampleWaterInfo(uv - vec2f(0.0, tx)).x) - c.x * 4.0);
 let wn = normalize(vec3f(c.z * params.normalScale, 1.0, c.w * params.normalScale));
-let ref = refract(-normalize(params.lightDir.xyz), wn, 1.0 / 1.333);
-let sf = max(0.0, dot(normalize(vec3f(-ref.x, max(ref.y, 0.05), -ref.z)), wn));
+let refr = refract(-normalize(params.lightDir.xyz), wn, 1.0 / 1.333);
+let sf = max(0.0, dot(normalize(vec3f(-refr.x, max(refr.y, 0.05), -refr.z)), wn));
 let sh = 0.5 + 0.5 * sin((uv.x * 41.0 + uv.y * 37.0) + params.time * 2.4 + c.x * 180.0);
 var intensity = smoothstep(0.001, 0.028, conv * 0.72 + length(c.zw) * 0.035) * (0.52 + 0.48 * sh) * (0.58 + 0.42 * sf);
 intensity *= (1.0 - max(objectShadowMask(uv), textureSample(objectShadowTexture, objectShadowSampler, uv).r) * 0.82);

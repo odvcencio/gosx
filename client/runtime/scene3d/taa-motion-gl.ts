@@ -300,18 +300,18 @@ function sceneWebGLMotionCollectInstanced(st: any, bundle: any, helpers: any, tr
   for (var i = 0; i < meshes.length; i++) {
     var info = helpers && helpers.instanced ? sceneWebGLInstancedMotionInfo(helpers.instanced, st.gl, bundle, meshes[i], i) : null, id = meshes[i] && meshes[i].id || "index:" + i;
     if (!info) continue;
-    var seen = st.frame;
-    var record = st.instanced.get(id), count = info.count, current = info.matrices;
-    if (!record) { st.instanced.set(id, { data: new Float32Array(current.subarray(0, count * 16)), count, seen }); continue; }
+    var seen = st.frame, record = st.instanced.get(id), count = info.count, current = info.matrices, ids = meshes[i]._gosxObjectBatch ? meshes[i].sourceObjectIds : null;
+    if (!record) { st.instanced.set(id, { data: new Float32Array(current.subarray(0, count * 16)), count, seen, ids: ids && ids.slice() }); continue; }
     record.seen = seen;
+    if (ids) { record.data = taaAlignHistory(record.data, record.ids, current.subarray(0, count * 16), ids); record.count = count; record.ids = ids.slice(); record.spare = null; }
     var changed = record.count !== count;
     for (var k = 0, n = Math.min(record.count, count) * 16; !changed && k < n; k++) changed = record.data[k] !== current[k];
-    if (!changed) continue;
+    if (!changed) { if (ids) record.data.set(current.subarray(0, count * 16)); continue; }
     // Reuse both buffers for consecutive frames with the same instance count.
     var nFloats = count * 16, previous = record.data;
     var copy = record.spare?.length === nFloats ? record.spare : new Float32Array(nFloats);
     copy.set(current.length === nFloats ? current : current.subarray(0, nFloats));
-    if (track) {
+    if (track || ids) {
       if (previous.length !== nFloats) {
         var resized = copy.slice();
         resized.set(previous.subarray(0, Math.min(record.count, count) * 16));

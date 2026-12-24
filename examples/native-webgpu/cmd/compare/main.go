@@ -1,4 +1,5 @@
-// Command compare captures both Scene3D profiles on Windows and compares their pixels.
+// Command compare captures the native and browser Scene3D profiles and
+// compares their pixels.
 package main
 
 import (
@@ -23,7 +24,8 @@ import (
 )
 
 type config struct {
-	d3d12, webview2, root, out, fixture     string
+	native, browser, root, out, fixture     string
+	nativeArgs, browserArgs                 string
 	repeat, tolerance, maxChanged           int
 	shadowControl                           bool
 	maxMean                                 float64
@@ -53,8 +55,10 @@ var sceneDigest = regexp.MustCompile(`\bscene=([a-f0-9]{64})\b`)
 
 func main() {
 	var cfg config
-	flag.StringVar(&cfg.d3d12, "d3d12", "scene-d3d12.exe", "path to the native D3D12 profile")
-	flag.StringVar(&cfg.webview2, "webview2", "scene-webview2.exe", "path to the WebView2 profile")
+	flag.StringVar(&cfg.native, "native", "scene-native", "path to the native profile")
+	flag.StringVar(&cfg.browser, "browser", "scene-chrome", "path to the browser profile: Chrome or WebView2")
+	flag.StringVar(&cfg.nativeArgs, "native-args", "", "extra space-separated arguments for the native profile")
+	flag.StringVar(&cfg.browserArgs, "browser-args", "", "extra space-separated arguments for the browser profile")
 	flag.StringVar(&cfg.root, "root", "../..", "GoSX checkout or runtime asset root")
 	flag.StringVar(&cfg.out, "out", "comparison", "parent directory for this run's artifacts")
 	flag.StringVar(&cfg.fixture, "fixture", "basic", "scene fixture: basic or textured")
@@ -94,8 +98,8 @@ func run(cfg config) error {
 	}
 	fmt.Println("Artifacts:", dir)
 
-	native := renderer{"d3d12", cfg.d3d12, "first_scene_present_accepted_ms=", nil}
-	browser := renderer{"webview2", cfg.webview2, "backend=webgpu failed=0", []string{"-root", cfg.root}}
+	native := renderer{"native", cfg.native, "first_scene_present_accepted_ms=", strings.Fields(cfg.nativeArgs)}
+	browser := renderer{"browser", cfg.browser, "backend=webgpu failed=0", append([]string{"-root", cfg.root}, strings.Fields(cfg.browserArgs)...)}
 	results := report{Fixture: cfg.fixture, Repeatable: true}
 	var failures []error
 	for i := range cfg.repeat {
@@ -124,7 +128,7 @@ func run(cfg config) error {
 			results.Repeatable = results.Repeatable && nativeImage.digest == results.SceneDigest &&
 				diff.ReferenceSHA256 == first.ReferenceSHA256 && diff.CandidateSHA256 == first.CandidateSHA256
 		}
-		fmt.Printf("Run %d  %s\n", i+1, diff.Summary())
+		fmt.Printf("Run %d  %s, mean %.4f\n", i+1, diff.Summary(), diff.MeanChannelDelta)
 		results.Comparisons = append(results.Comparisons, diff)
 		if cfg.maxChanged >= 0 && diff.ChangedPixels > cfg.maxChanged {
 			failures = append(failures, fmt.Errorf("run %d changed %d pixels above the limit of %d", i+1, diff.ChangedPixels, cfg.maxChanged))
@@ -149,7 +153,7 @@ func capturePair(native, browser renderer, dir, fixture string, shadows bool) (c
 		return capture{}, capture{}, err
 	}
 	if nativeImage.digest != browserImage.digest {
-		return capture{}, capture{}, fmt.Errorf("fixture digest mismatch: D3D12 %s, WebView2 %s", nativeImage.digest, browserImage.digest)
+		return capture{}, capture{}, fmt.Errorf("fixture digest mismatch: native %s, browser %s", nativeImage.digest, browserImage.digest)
 	}
 	return nativeImage, browserImage, nil
 }
@@ -174,7 +178,7 @@ func (r renderer) capture(dir, fixture string, shadows bool) (capture, error) {
 		return capture{}, err
 	}
 	if runErr != nil {
-		return capture{}, fmt.Errorf("%s capture failed (%s): %w", r.name, logPath, errors.Join(runErr, ctx.Err()))
+		return capture{}, fmt.Errorf("%s capture failed (%s): %w\n%s", r.name, logPath, errors.Join(runErr, ctx.Err()), output)
 	}
 	digest := sceneDigest.FindSubmatch(output)
 	if len(digest) != 2 || !strings.Contains(string(output), r.readyMarker) {
@@ -217,17 +221,17 @@ func compareShadowControl(native, browser renderer, dir string, cfg config, nati
 	if nativeOff.digest == nativeOn.digest {
 		return nil, nil, errors.New("shadow control did not change the fixture digest")
 	}
-	nativeDiff, err := compare(dir, "d3d12-shadow-diff", nativeOff, nativeOn, cfg.tolerance)
+	nativeDiff, err := compare(dir, "native-shadow-diff", nativeOff, nativeOn, cfg.tolerance)
 	if err != nil {
 		return nil, nil, err
 	}
-	browserDiff, err := compare(dir, "webview2-shadow-diff", browserOff, browserOn, cfg.tolerance)
+	browserDiff, err := compare(dir, "browser-shadow-diff", browserOff, browserOn, cfg.tolerance)
 	if err != nil {
 		return nil, nil, err
 	}
-	results := map[string]imagediff.Result{"d3d12": nativeDiff, "webview2": browserDiff}
+	results := map[string]imagediff.Result{"native": nativeDiff, "browser": browserDiff}
 	if nativeDiff.ChangedPixels < cfg.minShadowChanged || browserDiff.ChangedPixels < cfg.minShadowChanged {
-		err = fmt.Errorf("shadow control changed %d D3D12 pixels and %d WebView2 pixels, below the minimum of %d per backend",
+		err = fmt.Errorf("shadow control changed %d native pixels and %d browser pixels, below the minimum of %d per backend",
 			nativeDiff.ChangedPixels, browserDiff.ChangedPixels, cfg.minShadowChanged)
 	}
 	disagreement := shadowDisagreement(nativeOff.frame, nativeOn.frame, browserOff.frame, browserOn.frame, cfg.tolerance)
