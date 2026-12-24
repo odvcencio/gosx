@@ -19,6 +19,9 @@
   // ---------------------------------------------------------------------------
 
   var _nodeTransforms = new Map();
+  // One world matrix per visited node, reused by the next traversal.
+  var _nodeMatrices: Float32Array[] = [];
+  var _nodeMatrixCount = 0;
   var _childSet = new Set();
   var _mixerResults = new Map();
   var _mixerResultPool: any[] = [];
@@ -29,47 +32,15 @@
   // rootTransform: optional model-instance transform prepended to root nodes.
   // jointScales: optional factor per node (the model's own joint scales,
   // scene.Model.JointScales; 1 for none) that scales its local frame evenly.
-  // Returns Map<nodeIndex, Float32Array(16)> of world transforms (reused map).
+  // Returns Map<nodeIndex, Float32Array(16)> of world transforms. The next call
+  // reuses the map and its matrices, so copy what must outlive it.
   function sceneAnimBuildNodeTransforms(nodes: any, animatedTransforms: any, rootTransform: any, rootNodes?: any, jointScales?: Float64Array | null) {
     _nodeTransforms.clear();
-
-    function walkNode(nodeIndex: any, parentWorld: any) {
-      var node = nodes[nodeIndex];
-      if (!node) return;
-      var anim = animatedTransforms ? animatedTransforms.get(nodeIndex) : null;
-
-      // A pose entry only overrides TRS when it animates translation, rotation,
-      // or scale. A weights-only morph pose is not a TRS override, so an
-      // authored glTF node matrix must survive it.
-      var animOverridesTRS = !!(anim && (anim.translation || anim.position || anim.rotation || anim.scale));
-
-      var local;
-      if (!animOverridesTRS && node.matrix && node.matrix.length === 16) {
-        // Authored matrices survive weights-only poses. Copy the asset buffer:
-        // traversal results are mutable and must never alias decoded node data.
-        local = new Float32Array(node.matrix);
-      } else {
-        // Animated and authored TRS use the same defaults and composition path.
-        local = sceneTRSToMat4(
-          anim && (anim.translation || anim.position) ? (anim.translation || anim.position) : (node.translation || [0, 0, 0]),
-          anim && anim.rotation ? anim.rotation : (node.rotation || [0, 0, 0, 1]),
-          anim && anim.scale ? anim.scale : (node.scale || [1, 1, 1])
-        );
-      }
-
-      if (jointScales && jointScales[nodeIndex] !== 1) sceneAnimScaleFrame(local, jointScales[nodeIndex]);
-      var world = parentWorld ? sceneMat4Multiply(parentWorld, local) : local;
-      _nodeTransforms.set(nodeIndex, world);
-
-      var children = node.children || [];
-      for (var i = 0; i < children.length; i++) {
-        walkNode(children[i], world);
-      }
-    }
+    _nodeMatrixCount = 0;
 
     if (Array.isArray(rootNodes) && rootNodes.length) {
       for (var ri = 0; ri < rootNodes.length; ri++) {
-        walkNode(rootNodes[ri], rootTransform || null);
+        sceneAnimWalkNode(nodes, rootNodes[ri], rootTransform || null, animatedTransforms, jointScales);
       }
     } else {
       // Find root nodes (not referenced as a child of any other node).
@@ -81,12 +52,52 @@
         }
       }
       for (var i = 0; i < nodes.length; i++) {
-        if (!_childSet.has(i)) walkNode(i, rootTransform || null);
+        if (!_childSet.has(i)) sceneAnimWalkNode(nodes, i, rootTransform || null, animatedTransforms, jointScales);
       }
     }
 
     return _nodeTransforms;
   }
+
+  // Stores the world transform of a node and of everything below it.
+  function sceneAnimWalkNode(nodes: any, nodeIndex: any, parentWorld: any, animatedTransforms: any, jointScales: any) {
+    var node = nodes[nodeIndex];
+    if (!node) return;
+    var anim = animatedTransforms ? animatedTransforms.get(nodeIndex) : null;
+
+    // A pose entry only overrides TRS when it animates translation, rotation,
+    // or scale. A weights-only morph pose is not a TRS override, so an
+    // authored glTF node matrix must survive it.
+    var animOverridesTRS = !!(anim && (anim.translation || anim.position || anim.rotation || anim.scale));
+
+    var world = _nodeMatrices[_nodeMatrixCount];
+    if (!world) world = _nodeMatrices[_nodeMatrixCount] = new Float32Array(16);
+    _nodeMatrixCount++;
+    var local = parentWorld ? _sceneMat4ScratchA : world;
+    if (!animOverridesTRS && node.matrix && node.matrix.length === 16) {
+      // Authored matrices survive weights-only poses. Copy the asset buffer:
+      // traversal results are mutable and must never alias decoded node data.
+      local.set(node.matrix);
+    } else {
+      // Animated and authored TRS use the same defaults and composition path.
+      sceneTRSToMat4Into(
+        local,
+        anim && (anim.translation || anim.position) || node.translation || SCENE_ANIM_ZERO,
+        anim && anim.rotation || node.rotation || SCENE_ANIM_NO_TURN,
+        anim && anim.scale || node.scale || SCENE_ANIM_ONE
+      );
+    }
+
+    if (jointScales && jointScales[nodeIndex] !== 1) sceneAnimScaleFrame(local, jointScales[nodeIndex]);
+    if (parentWorld) sceneMat4MultiplyInto(world, parentWorld, local);
+    _nodeTransforms.set(nodeIndex, world);
+
+    var children = node.children;
+    if (children) {
+      for (var i = 0; i < children.length; i++) sceneAnimWalkNode(nodes, children[i], world, animatedTransforms, jointScales);
+    }
+  }
+  var SCENE_ANIM_ZERO = [0, 0, 0], SCENE_ANIM_ONE = [1, 1, 1], SCENE_ANIM_NO_TURN = [0, 0, 0, 1];
 
   // Scales the three axis columns of a local matrix by f: the same as
   // multiplying the node's scale by f.
@@ -120,13 +131,9 @@
       var worldTransform = nodeTransforms && typeof nodeTransforms.get === "function"
         ? (nodeTransforms.get(jointNodeIndex) || SCENE_IDENTITY_MAT4)
         : SCENE_IDENTITY_MAT4;
-      var inverseBindOffset = i * 16;
-      var inverseBind = inverseBindMatrices && inverseBindOffset + 16 <= inverseBindMatrices.length
-        ? inverseBindMatrices.subarray(inverseBindOffset, inverseBindOffset + 16)
-        : SCENE_IDENTITY_MAT4;
-
-      sceneMat4MultiplyInto(_sceneMat4ScratchA, worldTransform, inverseBind);
-      matrices.set(_sceneMat4ScratchA, i * 16);
+      var offset = i * 16;
+      var bound = inverseBindMatrices && offset + 16 <= inverseBindMatrices.length;
+      sceneMat4MultiplyInto(matrices, worldTransform, bound ? inverseBindMatrices : SCENE_IDENTITY_MAT4, offset, bound ? offset : 0);
     }
 
     return matrices;
