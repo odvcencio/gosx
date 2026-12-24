@@ -498,11 +498,11 @@
               var rgBloom = rgActive ? postRG.bloomTargets(i) : null;
               if (!rgBloom) ensureBloomPingPong(halfW, halfH);
               var bloomA = rgBloom ? rgBloom.aView : pingPongAView, bloomB = rgBloom ? rgBloom.bView : pingPongBView;
-              var threshold = sceneNumber(effect.threshold, 0.8), radius = sceneNumber(effect.radius, 5.0), intensity = sceneNumber(effect.intensity, 0.5);
+              var threshold = sceneNumber(effect.threshold, 0.8), [step, sigma, weight] = sceneBloomBlur(effect.radius), intensity = sceneNumber(effect.intensity, 0.5);
               var blurSrc = postUsesF16 ? WGSL_POST_BLUR_FRAGMENT_F16 : WGSL_POST_BLUR_FRAGMENT;
               builtinSelenaPost.run(encoder, "bloomBright", WGSL_POST_BLOOM_BRIGHT_FRAGMENT, [threshold, 0, 0, 0], bloomSource, bloomA, undefined, "bloomBright:" + i);
-              runPostParamPass("blur", blurSrc, [1.0, 0.0, radius, 0], bloomA, bloomB, undefined, "bloomBlurH:" + i);
-              runPostParamPass("blur", blurSrc, [0.0, 1.0, radius, 0], bloomB, bloomA, undefined, "bloomBlurV:" + i);
+              runPostParamPass("blur", blurSrc, [step, 0, sigma, weight], bloomA, bloomB, undefined, "bloomBlurH:" + i);
+              runPostParamPass("blur", blurSrc, [0, step, sigma, weight], bloomB, bloomA, undefined, "bloomBlurV:" + i);
               var ck = "bloomComposite:" + i, bl = getBloomCompositeLayout(), compBuf = getParamBuffer(ck, 16);
               var compScratch = postParamScratch(ck, [intensity, 0, 0, 0]);
               device.queue.writeBuffer(compBuf, 0, compScratch);

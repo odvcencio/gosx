@@ -1709,16 +1709,53 @@ return rad;
     return { tier: tier, screen: !low, levels: tier === "balanced" || tier === "medium" ? 5 : 9 };
   }
 
-  /** @param {*} effects @param {*} environment */
-  function sceneTransmissionEffects(effects, environment) {
-    if (effects.length) return effects;
-    var env = environment || {};
-    return [{ kind: "toneMapping", mode: env.toneMapping || "aces", exposure: sceneNumber(env.exposure, 1), implicit: true }];
+  // A chain with one of these ends the linear light by itself: a tone curve, or
+  // an author's shader, which gets linear light by contract. In every other
+  // chain the frame draws display colors, as it does without effects.
+  /** @param {*} effects */
+  function sceneFrameLinear(effects) {
+    return effects.some(e => e.enabled !== false && (e.kind === "toneMapping" || e.kind === "customPost" || (e.kind === "atmosphere" && !!e.agx)));
+  }
+
+  // The effect chain with the environment's tone curve in it, when it has none
+  // of its own. The curve comes before the effects at the end that work on
+  // display colors. With a bundle, a chain gets it only if an effect in it needs
+  // linear light: sceneNeedsLight. Without one, the caller's pass needs it.
+  /** @param {*} effects @param {*} environment @param {*} [bundle] */
+  function sceneTransmissionEffects(effects, environment, bundle) {
+    if (sceneFrameLinear(effects)) return effects;
+    var env = environment || {}, at = effects.length;
+    while (at > 0 && (["fxaa", "smaa", "sharpen", "vignette", "colorGrade"].includes(effects[at - 1].kind) || effects[at - 1].grain)) at--;
+    if (bundle && !(effects.length && sceneNeedsLight(effects.slice(0, at), bundle))) return effects;
+    return effects.slice(0, at).concat({ kind: "toneMapping", mode: env.toneMapping || "aces", exposure: sceneNumber(env.exposure, 1), implicit: true }, effects.slice(at));
+  }
+
+  // Bloom and the effects like it work on light brighter than the screen can
+  // show. They need linear light only for lit content, and not on a background
+  // near white: its light value would be so high that the edges in front of it
+  // lose their antialiasing, and a glow hardly shows there.
+  /** @param {*} effects @param {*} bundle */
+  function sceneNeedsLight(effects, bundle) {
+    var env = bundle.environment || {}, optics = env.optics;
+    if (!sceneDrawsLight(bundle)) return false;
+    // Lens glare and automatic exposure read the light of the scene.
+    if (optics && optics.enabled === true && optics.glare === true || env.autoExposure && env.autoExposure.enabled !== false) return true;
+    var light = effects.filter(e => e.enabled !== false && e.kind !== "taa" && e.kind !== "wboit");
+    return light.some(e => !["bloom", "dof", "ssao", "gtao", "ssr", "contactShadows", "motionBlur"].includes(e.kind)) ||
+      light.length > 0 && (!!env.sky || Math.max.apply(null, sceneRenderBackground(bundle.background).slice(0, 3)) < 0.9);
+  }
+
+  // sceneDrawsLight reports whether the frame holds content that writes linear light.
+  /** @param {*} bundle */
+  function sceneDrawsLight(bundle) {
+    var env = bundle.environment || {};
+    return !!(bundle.meshObjects?.length || bundle.instancedMeshes?.length || bundle.waterSystems?.length || bundle.deformables?.length ||
+      env.sky || env.ocean || env.terrain || env.clouds || env.foliage || env.gpuDriven || env.planarReflector);
   }
 
   // The implicit output transform must leave an authored flat background
   // unchanged. Invert its curve for the clear value; keep alpha untouched.
-  /** @param {*} background @param {*} effect */
+  /** @param {*} background @param {*} [effect] */
   function sceneRenderBackground(background, effect) {
     var bg = typeof background === "string" && background.trim().toLowerCase() === "transparent" ? [0, 0, 0, 0] : sceneColorRGBA(background, [0.03, 0.08, 0.12, 1]);
     if (!effect) return bg;

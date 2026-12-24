@@ -9260,6 +9260,7 @@
     sceneSpecularBloomRequested: sceneSpecularBloomRequested,
     sceneSpecularBloomEffects: sceneSpecularBloomEffects,
     sceneTransmissionEffects: typeof sceneTransmissionEffects === "function" ? sceneTransmissionEffects : undefined,
+    sceneFrameLinear: typeof sceneFrameLinear === "function" ? sceneFrameLinear : undefined,
     scenePBRProjectionMatrix: typeof scenePBRProjectionMatrix === "function" ? scenePBRProjectionMatrix : undefined,
     scenePBRProjectionMatrixForCamera: typeof scenePBRProjectionMatrixForCamera === "function" ? scenePBRProjectionMatrixForCamera : undefined,
     scenePBRViewMatrix: typeof scenePBRViewMatrix === "function" ? scenePBRViewMatrix : undefined,

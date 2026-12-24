@@ -143,7 +143,13 @@ Clear the entire list for a flat ambient light.
 
 The built-in lit material shaders work in linear light. On a direct render, the material shader applies the tone curve and writes sRGB to the standard display target. With a tone-mapping post effect, the material shader writes linear radiance to the HDR target and the post pass applies the curve and the sRGB transfer. Both paths use the same transfer within each browser backend.
 
-`Environment.VolumetricFog` and `Environment.Haze` draw into the HDR target too. In a scene without `PostFX`, GoSX ends that pass with the environment's tone curve and exposure, so turning on fog does not change how bright the rest of the scene is. In a scene with `PostFX`, put a `scene.Tonemap` in the chain: a chain without one shows linear values, which look too dark.
+`Environment.VolumetricFog` and `Environment.Haze` draw into the HDR target too. An effect does not change how bright lit objects are, also without a `scene.Tonemap` in `PostFX`:
+
+- `Vignette`, `ColorGrade`, `FXAA`, `SMAA`, `Sharpen`, `Grain`, `TAA` and `WBOIT` work on the display colors that the scene has without effects.
+- `Bloom`, fog, haze and the other effects work on linear light. When such an effect runs, GoSX adds the environment's tone curve and exposure after it, and before the effects of the first group at the end of the chain. A scene made only of points, particles, lines, ribbons or splats gets no added curve, because these write display colors. In a scene that mixes them with lit objects, the added curve makes them brighter.
+- On a background near white (above 230 of 255 in one channel) and without a sky, `Bloom`, `DOF`, `SSAO`, `GTAO`, `SSR`, `ContactShadows` and `MotionBlur` work on display colors too. Linear light for such a background is so bright that edges in front of it would lose their antialiasing.
+
+Put a `scene.Tonemap` in the chain to choose another curve, another exposure or another place. A chain with a `scene.CustomPost` gets no added curve: your shader receives linear light, so convert it there or add a `scene.Tonemap`.
 
 - Linear (`linear` or `none` on the environment), ACES and Reinhard use the piecewise sRGB transfer. The linear segment below `0.0031308` preserves levels just above black. Dark surfaces can look darker in scenes that were graded against the old gamma approximation.
 - The Hejl-Burgess-Dawson `filmic` curve already returns display values. GT applies the sRGB transfer in its tone-mapping pass and dithers the result by up to half an 8-bit code.

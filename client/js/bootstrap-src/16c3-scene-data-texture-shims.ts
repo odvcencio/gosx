@@ -71,6 +71,18 @@ function sceneSelenaInsertAtMarker(source: string, marker: string, snippet: stri
   return source.slice(0, fallbackIdx) + snippet + source.slice(fallbackIdx);
 }
 
+// The Gaussian of Bloom's blur, the same on both backends. Radius 5, the default,
+// spreads by about 3 pixels of the bloom image. Both shaders read pairs of
+// neighbouring pixels up to 2.5 times the spread, so no pixel is left out. A
+// spread above 24 pixels would need over 60 reads, so it takes longer steps.
+// Returns the step, the spread in steps and the weight that makes the reads add up to 1.
+function sceneBloomBlur(radius: any): [number, number, number] {
+  const spread = Math.max(0.3, 0.63 * sceneNumber(radius, 5)), step = Math.max(1, spread / 24), sigma = Math.fround(spread / step);
+  let total = 1;
+  for (let i = 2 * Math.ceil(Math.fround(sigma * 1.25)); i > 0; i--) total += 2 * Math.exp(-i * i / (2 * sigma * sigma));
+  return [step, sigma, 1 / total];
+}
+
 // Linear-light color helpers shared with the postfx shader. The matrix rows
 // are normalized so neutral colors stay neutral despite rounded coefficients.
 function sceneLinearSRGBToDisplayP3(rgb: ArrayLike<number>): [number, number, number] {

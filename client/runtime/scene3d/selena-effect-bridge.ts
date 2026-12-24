@@ -137,7 +137,7 @@ function beginSelenaFrame(ctx: any): void {
   const view = ctx.owner.uniformState?.scratchViewMatrix;
   if (view && ctx.viewProjection) {
     entry.controller.setView(ctx.viewProjection, [view[0], view[4], view[8]], [view[1], view[5], view[9]],
-      selenaEffectColor(setting.color, ctx.frame?.usePostProcessing !== false));
+      selenaEffectColor(setting.color, ctx.frame?.linear !== false));
   }
   selenaStepEffect(entry, ctx);
 }
