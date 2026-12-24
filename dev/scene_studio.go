@@ -48,6 +48,8 @@ func (s *Server) registerSceneStudio(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+StudioCommitPath, serveStudioUI)
 	mux.HandleFunc("GET "+StudioCommitPath+"/{$}", serveStudioUI)
 	mux.HandleFunc("GET "+StudioCommitPath+"/{file}", serveStudioUI)
+	// Without this route, {file} takes the request and answers 404.
+	mux.HandleFunc("GET "+StudioCommitPath+"/origins", s.serveMotionOrigins)
 	mux.HandleFunc("GET /gosx/dev/studio/assets", s.serveSceneStudioAssets)
 	mux.HandleFunc("GET "+sceneStudioPacksPath, serveSceneStudioPacks)
 	mux.HandleFunc("POST "+sceneStudioMaterialPath, s.serveSceneStudioMaterial)
