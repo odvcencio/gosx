@@ -126,12 +126,6 @@
   // delta never mounts into a runtime that is still starting.
   let manifestDeltaTail = Promise.resolve();
 
-  async function waitForPageBoot() {
-    for (let i = 0; i < 400 && !(window.__gosx && window.__gosx.ready); i++) {
-      await new Promise(function(resolve) { setTimeout(resolve, 25); });
-    }
-  }
-
   function applyManifestDelta(delta) {
     manifestDeltaTail = manifestDeltaTail.then(function() {
       return mountManifestDelta(delta);
@@ -144,7 +138,9 @@
 
   async function mountManifestDelta(delta) {
     if (!delta || typeof delta !== "object") return;
-    await waitForPageBoot();
+    // No time limit: a slow runtime download must not let the delta replace
+    // the page's own pendingManifest.
+    while (!window.__gosx.ready) await new Promise(function(resolve) { setTimeout(resolve, 25); });
     inflateManifestShaderLibs(delta);
     if (manifestNeedsRuntime(delta) && !runtimeReady()) {
       // The page booted without the WASM runtime. Loading it fires

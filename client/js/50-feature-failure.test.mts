@@ -10,7 +10,7 @@ import { readBuilt } from "./built-runtime.mts";
 const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const H = require("./runtime-test-harness.ts");
-const { bootstrapRuntimeSource, createContext, runScript, flushAsyncWork, FakeElement } = H;
+const { bootstrapSource, bootstrapRuntimeSource, createContext, runScript, flushAsyncWork, FakeElement } = H;
 const deferredHelperSource = readBuilt("bootstrap-feature-deferred-engines.js");
 const chunkSource = (name) => readBuilt(`bootstrap-feature-${name}.js`);
 
@@ -432,6 +432,34 @@ test("a late section starts on a page with nothing else to start, before or afte
   assert.deepEqual(mounted, ["late-1", "late-2"]);
   assert.deepEqual(env.consoleLogs.error, []);
 });
+
+for (const [bundle, source] of [["bootstrap.js", bootstrapSource], ["bootstrap-runtime.js", bootstrapRuntimeSource]]) {
+  test(`a late section waits for a slow WASM runtime and leaves the page its own entries (${bundle})`, async () => {
+    const mount = new FakeElement("div", null); mount.id = "page";
+    const runtime = { path: "/runtime.wasm" };
+    const { env, mounted } = latePage({ manifest: { ...lateEngine("page", { runtime: "shared" }), runtime } });
+    env.document.body.appendChild(mount);
+    const context = env.context as any;
+    // The late section polls every 25 ms. Take the wait out of each poll and
+    // hold the runtime back until 500 of them, over 12 seconds, have passed.
+    let polls = 0, arrive = () => {};
+    const slow = new Promise<void>((resolve) => { arrive = resolve; });
+    const { setTimeout: timer, fetch: load } = context;
+    context.setTimeout = (callback: () => void, delay: number, ...args: unknown[]) => {
+      if (delay === 25 && ++polls === 500) arrive();
+      return timer(callback, delay === 25 ? 0 : delay, ...args);
+    };
+    context.fetch = async (target: any, ...args: unknown[]) => {
+      if (String(target.url || target).includes("/runtime.wasm")) await slow;
+      return load(target, ...args);
+    };
+    context.__gosx_manifest_deltas = [{ ...lateEngine("late-1", { runtime: "shared" }), runtime }];
+    runScript(source, context, bundle);
+    for (let i = 0; i < 100 && mounted.length < 2; i++) await settle(50);
+    assert.ok(polls >= 500, `${polls} polls`);
+    assert.deepEqual(mounted, ["page", "late-1"], env.consoleLogs.error.join("\n"));
+  });
+}
 
 test("a late section that needs the WASM runtime loads it and starts nothing twice", async () => {
   const mount = new FakeElement("div", null); mount.id = "page";
