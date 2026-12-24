@@ -9,9 +9,11 @@ import (
 	"testing"
 
 	"m31labs.dev/gosx/buildmanifest"
+	"m31labs.dev/gosx/runtimetest"
 )
 
 func TestDevRuntimeManifestBindsEveryStagedAsset(t *testing.T) {
+	runtimetest.Root(t) // Compiles the shared runtime JavaScript outside the race detector.
 	buildDir := t.TempDir()
 	var assets RuntimeAssets
 	if err := stageDevRuntimeJavaScript(filepath.Join("..", ".."), buildDir, &assets); err != nil {

@@ -425,6 +425,7 @@ func Page(props Props) gosx.Node {
 }
 
 func TestRunCheckAcceptsDocsAppPages(t *testing.T) {
+	t.Parallel()
 	root, err := filepath.Abs(filepath.Join("..", "..", "examples", "gosx-docs", "app"))
 	if err != nil {
 		t.Fatal(err)
