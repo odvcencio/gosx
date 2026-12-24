@@ -330,7 +330,9 @@ test("both renderers sway instanced batches from the shared wind without breakin
   // The crowd variant still finds its world-position anchor.
   assert.match(gl, /vec4 worldPos = a_instanceMatrix \* vec4\(a_position, 1\.0\); worldPos\.xyz \+= gosxWindOffset\(a_instanceMatrix, a_position\);/);
   assert.match(gl, /function sceneWebGLWindUpload\(gl[^)]*\)/);
-  assert.match(gl, /uploadPBRMaterial\(ip\.program, ip\.uniforms, mat, mesh\.materialIndex\); sceneWebGLWindUpload\(gl, ip, mesh\.wind\);/);
+  // Every instanced batch uploads its wind, with a built-in or a Selena material.
+  const bind = gl.slice(gl.indexOf("function sceneWebGLBindInstancedMaterial("));
+  assert.match(bind, /uploads\.pbr\(ip\.program, ip\.uniforms, mat, mesh\.materialIndex\);\s*\}\s*sceneWebGLWindUpload\(gl, ip, mesh\.wind\);/);
 });
 
 test("a live change to the look makes a new model and keeps the heights", () => {

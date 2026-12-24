@@ -332,21 +332,18 @@ fn gdDepthAt(p: vec2u) -> f32 {
   // sceneGPUDrivenReplace swaps one anchor and throws when it is missing, so a
   // renderer edit that moves an anchor fails loudly in tests instead of
   // shipping a shader that still reads the old instance inputs. An anchor is
-  // an exact string or a RegExp. The bundle build strips the indentation of the
-  // renderer's WGSL and renames its locals, so the anchors that start a line or
-  // name a local are RegExps that ignore indentation and capture the name.
+  // an exact string or a RegExp. The bundle build strips the spacing of the
+  // renderer's WGSL and renames its locals, so the anchors are RegExps that
+  // allow any spacing and capture the name of a local.
   function sceneGPUDrivenReplace(source: any, anchor: any, replacement: any, label: string) {
     var found = typeof source === "string" && (typeof anchor === "string" ? source.indexOf(anchor) >= 0 : anchor.test(source));
     if (!found) throw new Error("gpu-driven: vertex shader anchor missing: " + label);
     return source.replace(anchor, replacement);
   }
 
-  // sceneGPUDrivenInstanceInputs matches the renderer's instance-matrix (and,
-  // for the color pass, instance-color) vertex inputs, at any indentation.
-  function sceneGPUDrivenInstanceInputs(withColor: any) {
-    return new RegExp("[ \\t]*@location\\(4\\) instanceMatrix0: vec4f,\\s*@location\\(5\\) instanceMatrix1: vec4f,\\s*@location\\(6\\) instanceMatrix2: vec4f,\\s*@location\\(7\\) instanceMatrix3: vec4f," +
-      (withColor ? "\\s*@location\\(8\\) instanceColor: vec4f," : ""));
-  }
+  // The renderer's per-instance vertex inputs, at any indentation and spacing.
+  // The color pass also has a color; the shadow pass does not.
+  var SCENE_GPU_DRIVEN_INPUTS_ANCHOR = /[ \t]*@location\(4\)\s*instanceMatrix0\s*:\s*vec4f\s*,\s*@location\(5\)\s*instanceMatrix1\s*:\s*vec4f\s*,\s*@location\(6\)\s*instanceMatrix2\s*:\s*vec4f\s*,\s*@location\(7\)\s*instanceMatrix3\s*:\s*vec4f\s*,(?:\s*@location\(8\)\s*instanceColor\s*:\s*vec4f\s*,)?/;
 
   // The model-matrix declaration, at any indentation and spacing. Shader packing
   // may rename the local, so the name is captured; the four authored
@@ -354,21 +351,21 @@ fn gdDepthAt(p: vec2u) -> f32 {
   var SCENE_GPU_DRIVEN_MODEL_ANCHOR = /[ \t]*\blet\s+([A-Za-z_][A-Za-z_0-9]*)\s*=\s*mat4x4f\(\s*in\.instanceMatrix0\s*,\s*in\.instanceMatrix1\s*,\s*in\.instanceMatrix2\s*,\s*in\.instanceMatrix3\s*\)\s*;/;
 
   function sceneGPUDrivenPBRVertexWGSL(base: any, instanceGroup = 2) {
-    var s = sceneGPUDrivenReplace(base, sceneGPUDrivenInstanceInputs(true), "    @location(4) gdSlot: u32,", "pbr inputs");
-    s = sceneGPUDrivenReplace(s, "@group(0) @binding(0) var<uniform> frame: FrameUniforms;",
-      "@group(0) @binding(0) var<uniform> frame: FrameUniforms;\n" + SCENE_GPU_DRIVEN_INSTANCE_STRUCT_WGSL +
+    var s = sceneGPUDrivenReplace(base, SCENE_GPU_DRIVEN_INPUTS_ANCHOR, "    @location(4) gdSlot: u32,", "pbr inputs");
+    s = sceneGPUDrivenReplace(s, /@group\(0\)\s*@binding\(0\)\s*var<uniform>\s*frame\s*:\s*FrameUniforms\s*;/,
+      "$&\n" + SCENE_GPU_DRIVEN_INSTANCE_STRUCT_WGSL +
       "\n@group(" + instanceGroup + ") @binding(0) var<storage, read> gdInstances: array<GDInstance>;", "pbr binding");
     s = sceneGPUDrivenReplace(s, SCENE_GPU_DRIVEN_MODEL_ANCHOR,
       function(_match: any, name: any) { return "    let gdInstance = gdInstances[in.gdSlot];\n    let " + name + " = gdInstance.model;"; }, "pbr model");
-    s = sceneGPUDrivenReplace(s, /[ \t]*out\.instanceColor = in\.instanceColor;/,
+    s = sceneGPUDrivenReplace(s, /[ \t]*out\.instanceColor\s*=\s*in\.instanceColor\s*;/,
       "    out.instanceColor = gdInstance.color;", "pbr color");
     return s;
   }
 
   function sceneGPUDrivenShadowVertexWGSL(base: any) {
-    var s = sceneGPUDrivenReplace(base, sceneGPUDrivenInstanceInputs(false), "    @location(4) gdSlot: u32,", "shadow inputs");
-    s = sceneGPUDrivenReplace(s, "@group(0) @binding(0) var<uniform> shadowFrame: ShadowFrameUniforms;",
-      "@group(0) @binding(0) var<uniform> shadowFrame: ShadowFrameUniforms;\n" + SCENE_GPU_DRIVEN_INSTANCE_STRUCT_WGSL +
+    var s = sceneGPUDrivenReplace(base, SCENE_GPU_DRIVEN_INPUTS_ANCHOR, "    @location(4) gdSlot: u32,", "shadow inputs");
+    s = sceneGPUDrivenReplace(s, /@group\(0\)\s*@binding\(0\)\s*var<uniform>\s*shadowFrame\s*:\s*ShadowFrameUniforms\s*;/,
+      "$&\n" + SCENE_GPU_DRIVEN_INSTANCE_STRUCT_WGSL +
       "\n@group(1) @binding(0) var<storage, read> gdInstances: array<GDInstance>;", "shadow binding");
     s = sceneGPUDrivenReplace(s, SCENE_GPU_DRIVEN_MODEL_ANCHOR,
       function(_match: any, name: any) { return "    let " + name + " = gdInstances[in.gdSlot].model;"; }, "shadow model");
@@ -505,7 +502,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
   }
 
   var SCENE_GPU_DRIVEN_CULL_2D_WGSL = SCENE_GPU_DRIVEN_CULL_WGSL.replace(
-    /fn cull\(@builtin\(global_invocation_id\) gid : vec3<u32>\) \{\n[ \t]*let i = gid\.x;/,
+    /fn cull\(@builtin\(global_invocation_id\) ?gid ?: ?vec3<u32>\) ?\{\n[ \t]*let i ?= ?gid\.x;/,
     "fn cull(@builtin(workgroup_id) wgid : vec3<u32>, @builtin(local_invocation_id) lid : vec3<u32>, @builtin(num_workgroups) nwg : vec3<u32>) {\n  let i = (wgid.y * nwg.x + wgid.x) * 64u + lid.x;"
   );
 
@@ -713,7 +710,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
       var paramLayout = surface && surface.groupLayout;
       // A surface that moves vertices brings its own instanced vertex source.
       var displaced = surface?.instancedVertexSource || "";
-      var vertexKey = paramLayout ? "pbrSurfaceVertex" + (displaced ? surface.key : "") : "pbrVertex";
+      var vertexKey = (paramLayout ? "pbrSurfaceVertex" : "pbrVertex") + (displaced ? surface.key : "");
       if (!shaderModules[vertexKey]) {
         shaderModules[vertexKey] = device.createShaderModule({ label: paramLayout ? "gosx-gpu-driven-selena-vert" : "gosx-gpu-driven-pbr-vert",
           code: sceneGPUDrivenPBRVertexWGSL(displaced || hooks.pbrInstancedVertexWGSL, paramLayout ? 3 : 2) });
@@ -726,7 +723,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
         label: surface ? "gosx-gpu-driven-pbr-selena" : "gosx-gpu-driven-pbr",
         layout: device.createPipelineLayout({ bindGroupLayouts: paramLayout ? [l.frame, l.material, paramLayout, l.instances] : [l.frame, l.material, l.instances] }),
         vertex: { module: vertex, entryPoint: "vertexMain", constants: displaced && surface.constants?.vertex || undefined, buffers: hooks.pbrVertexLayout.concat([SCENE_GPU_DRIVEN_SLOT_LAYOUT]) },
-        fragment: normalStage || { module: fragment, constants: surface?.constants?.fragment, entryPoint: target.specular ? "fragmentMainSpecular" : "fragmentMain", targets: target.specular ? [{ format: target.format }, { format: "rgba16float" }] : [{ format: target.format }] },
+        fragment: normalStage || { module: fragment, constants: surface?.constants?.fragment, entryPoint: (target.specular ? "fragmentMainSpecular" : "fragmentMain") + (doubleSided && !surface ? "DoubleSided" : ""), targets: target.specular ? [{ format: target.format }, { format: "rgba16float" }] : [{ format: target.format }] },
         primitive: { topology: "triangle-list", cullMode },
         multisample: { count: normalStage ? 1 : target.sampleCount },
         depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less-equal" },

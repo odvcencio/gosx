@@ -5,7 +5,7 @@
   "clustered-lighting": false,
   "environment-map": true,
   "gpu-picking": true,
-  "line-dashed": false,
+  "line-dashed": true,
   "compute-particles": false,
   "gpu-cull": false,
   "water-simulation": true,

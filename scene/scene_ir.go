@@ -899,6 +899,14 @@ type InstancedMeshIR struct {
 	Z              float64 `json:"z,omitempty"`
 	// Wind sways the batch's vertices under Environment.Wind (scene/wind.go).
 	Wind *InstancedWindIR `json:"wind,omitempty"`
+
+	// Points, LineSegments and the line style draw a batch of kind "lines".
+	Points       []Vector3 `json:"points,omitempty"`
+	LineSegments [][2]int  `json:"lineSegments,omitempty"`
+	LineWidth    float64   `json:"lineWidth,omitempty"`
+	LineDash     *bool     `json:"lineDash,omitempty"`
+	DashSize     float64   `json:"dashSize,omitempty"`
+	GapSize      float64   `json:"gapSize,omitempty"`
 }
 
 // InstancedWindIR is the per-batch sway: Sway 0..1 scales the shared wind,
@@ -2713,6 +2721,15 @@ func (item ObjectIR) legacyProps() map[string]any {
 	setNumeric(record, "shiftZ", item.ShiftZ)
 	setNumeric(record, "driftSpeed", item.DriftSpeed)
 	setNumeric(record, "driftPhase", item.DriftPhase)
+	setString(record, "verticesURL", item.VerticesURL)
+	if item.Interactive {
+		record["interactive"] = true
+	}
+	setString(record, "label", item.Label)
+	setInt(record, "interactiveOrder", item.InteractiveOrder)
+	setColor3Ptr(record, "rimColor", item.RimColor)
+	setNumeric(record, "rimPower", item.RimPower)
+	setNumeric(record, "rimStrength", item.RimStrength)
 	applySceneLifecycleRecord(record, item.Transition, item.InState, item.OutState, item.Live)
 	setString(record, "parentNode", item.ParentNode)
 	return record
@@ -3044,6 +3061,34 @@ func (item InstancedMeshIR) legacyProps() map[string]any {
 	setInt(record, "segments", item.Segments)
 	setInt(record, "radialSegments", item.RadialSegments)
 	setInt(record, "tubularSegments", item.TubularSegments)
+	if len(item.Points) > 0 {
+		record["points"] = item.Points
+	}
+	if len(item.LineSegments) > 0 {
+		record["lineSegments"] = item.LineSegments
+	}
+	setNumeric(record, "lineWidth", item.LineWidth)
+	setBool(record, "lineDash", item.LineDash)
+	setNumeric(record, "dashSize", item.DashSize)
+	setNumeric(record, "gapSize", item.GapSize)
+	setString(record, "verticesURL", item.VerticesURL)
+	setString(record, "customVertex", item.CustomVertex)
+	setString(record, "customFragment", item.CustomFragment)
+	setString(record, "customVertexWGSL", item.CustomVertexWGSL)
+	setString(record, "customFragmentWGSL", item.CustomFragmentWGSL)
+	setString(record, "specularFragmentGLSL", item.SpecularFragmentGLSL)
+	setString(record, "specularFragmentWGSL", item.SpecularFragmentWGSL)
+	if len(item.CustomUniforms) > 0 {
+		record["customUniforms"] = cloneSceneAnyMap(item.CustomUniforms)
+	}
+	setString(record, "shaderBackend", item.ShaderBackend)
+	if len(item.ShaderLayout) > 0 {
+		record["shaderLayout"] = cloneSceneAnyMap(item.ShaderLayout)
+	}
+	setString(record, "shaderSource", item.ShaderSource)
+	if len(item.ShaderSourceFiles) > 0 {
+		record["shaderSourceFiles"] = cloneSceneStringMap(item.ShaderSourceFiles)
+	}
 	if vert := legacyMeshVertices(item.Vertices); vert != nil {
 		record["vertices"] = vert
 	}

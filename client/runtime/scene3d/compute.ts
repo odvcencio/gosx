@@ -1490,10 +1490,6 @@
     var cullRadius = (typeof mesh.cullRadius === "number" && mesh.cullRadius > 0)
       ? mesh.cullRadius
       : (sceneNumber(createOptions.fallbackRadius, 0) > 0 ? sceneNumber(createOptions.fallbackRadius, 0) : 2.0);
-    // Constrain cullBackend to known values.
-    var cullBackend = (typeof mesh.cullBackend === "string" && mesh.cullBackend.trim()) ? mesh.cullBackend.trim().toLowerCase() : "webgpu";
-    if (cullBackend !== "webgpu") cullBackend = "webgpu";
-
     if (!cullWGSL) return null;
 
     // Instanced count is serialized as `count` (legacyProps); `instanceCount`

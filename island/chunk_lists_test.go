@@ -10,7 +10,7 @@ import (
 func TestSceneChunkIndexHoldsChunksACommandCanNeed(t *testing.T) {
 	r := NewRenderer("chunks")
 	data := sceneChunkIndexData(t, r)
-	for _, key := range []string{"webgpu-post", "model-hydration", "controls", "input", "overlay-dom", "clustered-lights", "gpu-driven-host"} {
+	for _, key := range []string{"webgpu-post", "model-hydration", "controls", "input", "overlay-dom", "clustered-lights", "gpu-driven-host", "instanced-shaders"} {
 		if !strings.Contains(string(data), `"`+key+`":[`) {
 			t.Errorf("the chunk index lacks %q", key)
 		}

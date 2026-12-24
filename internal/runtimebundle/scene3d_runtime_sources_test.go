@@ -85,13 +85,16 @@ func TestWebGPUPointSpritePerPointVaryingsStayFlat(t *testing.T) {
 				}
 				src = string(raw)
 			}
+			// Bundles ship shaders without the spaces that mean nothing.
+			plain := func(code string) string { return strings.ReplaceAll(code, " ", "") }
+			src = plain(src)
 			for _, want := range []string{
 				"@location(0) @interpolate(flat) color: vec3f",
 				"@location(1) @interpolate(flat) fogFactor: f32",
 				"@location(2) @interpolate(flat) alpha: f32",
 				"@location(4) @interpolate(flat) pointSize: f32",
 			} {
-				if !strings.Contains(src, want) {
+				if !strings.Contains(src, plain(want)) {
 					t.Errorf("%s missing %q", path, want)
 				}
 			}
@@ -102,7 +105,7 @@ func TestWebGPUPointSpritePerPointVaryingsStayFlat(t *testing.T) {
 				"@location(4) pointSize: f32",
 				"@location(3) @interpolate(flat) pointCoord: vec2f",
 			} {
-				if strings.Contains(src, forbidden) {
+				if strings.Contains(src, plain(forbidden)) {
 					t.Errorf("%s contains forbidden point-sprite interpolation form %q", path, forbidden)
 				}
 			}

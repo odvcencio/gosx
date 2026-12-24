@@ -642,7 +642,7 @@ function worldShadowUploadHarness(fresh, worldBakedAttributeViews) {
   h.gl.frontFace = function(mode) { winding = mode; return frontFace.call(this, mode); };
   const drawArrays = h.gl.drawArrays;
   h.gl.drawArrays = function(mode, first, count) {
-    if (count === 6 && this.programShaderSources(this._activeProgram).includes("u_lightViewProjection *")) {
+    if (count === 6 && /u_lightViewProjection\s*\*/.test(this.programShaderSources(this._activeProgram))) {
       draws.push({ count, positions: this.bufferUploads.get(positionBuffer).slice(0, count * 3),
         model, lightMatrix, winding, buffer: positionBuffer });
     }

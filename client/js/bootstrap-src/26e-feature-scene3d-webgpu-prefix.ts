@@ -84,6 +84,7 @@
   // 16a's instanced GPU cull (updateInstancedCullSystems) calls it. Bridge it
   // into this chunk's scope — it is NOT defined in the webgpu chunk itself.
   var extractFrustumPlanesJS = sceneApi.extractFrustumPlanesJS;
+  var instancePassesCullTest = sceneApi.instancePassesCullTest;
   var createSceneWorldDrawScratch = sceneApi.createSceneWorldDrawScratch;
   var createSceneThickLineScratch = sceneApi.createSceneThickLineScratch;
   var expandSceneThickLineIntoScratch = sceneApi.expandSceneThickLineIntoScratch;

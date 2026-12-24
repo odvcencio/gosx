@@ -868,6 +868,11 @@ func validatePoints(report *Report, points scene.PointsIR, path string) {
 }
 
 func validateInstancedMesh(report *Report, mesh scene.InstancedMeshIR, path string) {
+	switch strings.ToLower(strings.TrimSpace(mesh.CullBackend)) {
+	case "", "webgpu", "elio", "cpu", "none":
+	default:
+		report.add(Error, "scene.instances.invalid_cull_backend", `Instanced mesh cull backend must be "webgpu", "cpu" or "none"`, path+".cullBackend", mesh.ID, map[string]any{"value": mesh.CullBackend})
+	}
 	if mesh.Count < 0 {
 		report.add(Error, "scene.instances.invalid_count", "Instanced mesh count must not be negative", path+".count", mesh.ID, nil)
 	}
@@ -892,6 +897,9 @@ func validateInstancedMesh(report *Report, mesh scene.InstancedMeshIR, path stri
 		}
 		if mesh.Count > 0 && len(values)%mesh.Count != 0 {
 			report.add(Error, "scene.instances.count_mismatch", "Instanced mesh attribute length is not aligned to instance count", path+".attributes."+name, mesh.ID, map[string]any{"count": mesh.Count, "values": len(values)})
+		}
+		if mesh.Count > 0 && len(values)%mesh.Count == 0 && len(values) > 4*mesh.Count {
+			report.add(Error, "scene.instances.invalid_attribute", "Instanced mesh attributes hold 1 to 4 numbers per instance", path+".attributes."+name, mesh.ID, map[string]any{"count": mesh.Count, "values": len(values)})
 		}
 	}
 	if total, ok := validateCompressedArrays(report, mesh.ID, path+".compressedTransforms", mesh.CompressedTransforms); ok && total > 0 && mesh.Count >= 0 && total != mesh.Count*16 {

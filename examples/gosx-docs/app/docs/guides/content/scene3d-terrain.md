@@ -162,7 +162,7 @@ Budget your counts. A density of 0.5 per square meter over a 512 m terrain is ab
 `wind.Sample(x, z, t)` returns the same field on the CPU. Other shaders can read it too:
 
 - **WebGPU:** the renderer writes `wind = (dirX, dirZ, speed, time)` and `windGust = (gust, gustScale, gustSpeed, frequency)` as two `vec4f` at byte 160 of the frame uniform buffer (group 0, binding 0). Append `wind: vec4f, windGust: vec4f` to a custom shader's `FrameUniforms` struct.
-- **WebGL2:** the instanced PBR program receives them as `uniform vec4 u_wind[3]`, followed by the batch's `(sway, height, 0, 0)`.
+- **WebGL2:** any mesh or instanced mesh program that declares `uniform vec4 u_wind[3]` (standard, `CustomMaterial` or Selena) receives them, followed by `(sway, height, 0, 0)`; `sway` is zero outside a swaying batch.
 
 ## Shorelines
 

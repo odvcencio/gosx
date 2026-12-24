@@ -389,9 +389,9 @@ function sceneWebGPUSelenaSurfaceVertex(source: string, material: any): string {
   }
 
   const entryAt = source.indexOf(entryMarker);
-  const outDecl = "var out: VertexOutput;";
+  const outDecl = /var out: ?VertexOutput;/.exec(source)?.[0] || "";
   const outAt = source.indexOf(outDecl, entryAt);
-  if (entryAt < 0 || outAt < 0) throw new Error("[gosx] PBR vertex lost a Selena displace anchor");
+  if (entryAt < 0 || !outDecl || outAt < 0) throw new Error("[gosx] PBR vertex lost a Selena displace anchor");
   const head = source.slice(0, entryAt);
   const mid = source.slice(entryAt, outAt + outDecl.length);
   const tail = source.slice(outAt + outDecl.length)

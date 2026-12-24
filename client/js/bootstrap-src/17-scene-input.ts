@@ -300,6 +300,7 @@
     var closest = sceneRaycastPickGroup(ray, bundle.meshObjects, bundle.worldMeshPositions, 0, bundle.worldMeshUVs);
     closest = sceneNearestRaycastHit(closest, sceneRaycastPickInstancedMeshes(ray, bundle.instancedMeshes, 0));
     closest = sceneNearestRaycastHit(closest, sceneRaycastPickGroup(ray, bundle.objects, bundle.worldPositions, 0, null));
+    closest = sceneNearestRaycastHit(closest, sceneRaycastPickLineDrawn(ray, bundle));
     closest = sceneNearestRaycastHit(closest, sceneRaycastPickPoints(ray, bundle));
     if (closest) closest.ray = ray;
     // A floating origin draws the scene relative to it; hits and their rays are
@@ -314,14 +315,23 @@
     return closest;
   }
 
+  // The nearest mesh or batch drawn as lines, hit on the surface its lines
+  // outline. Its index follows those of the filled ones.
+  function sceneRaycastPickLineDrawn(ray, bundle, allowObject) {
+    const hit = sceneRaycastPickGroup(ray, bundle.pickObjects, null, (bundle.meshObjects || []).length, null, allowObject);
+    if (allowObject) return hit;
+    return sceneNearestRaycastHit(hit, sceneRaycastPickInstancedMeshes(ray, bundle.pickMeshes, (bundle.instancedMeshes || []).length));
+  }
+
   // The nearest batched object the ray hits that allowObject accepts, judged by
   // the object's own kind and world bounds, as for a mesh drawn alone.
   function sceneRaycastPickBatches(ray, bundle, allowObject) {
     const batches = (bundle.instancedMeshes || []).filter(function(mesh) { return mesh && mesh._gosxObjectBatch === true; });
-    return sceneRaycastPickInstancedMeshes(ray, batches, (bundle.meshObjects || []).length, function(source, mesh, transforms, base) {
+    const batched = sceneRaycastPickInstancedMeshes(ray, batches, (bundle.meshObjects || []).length, function(source, mesh, transforms, base) {
       const local = sceneMeshLocalBounds(mesh.vertices, sceneMeshGeometryRevision(source, mesh.vertices));
       return allowObject({ kind: source.kind, bounds: sceneTransformMeshBounds(local, transforms.subarray(base, base + 16)) });
     });
+    return sceneNearestRaycastHit(batched, sceneRaycastPickLineDrawn(ray, bundle, allowObject));
   }
 
   function sceneNearestRaycastHit(current, candidate) {
@@ -342,6 +352,10 @@
       }
     }
     var kind = normalizeSceneKind(mesh && mesh.kind);
+    if (kind === "lines" && Array.isArray(mesh.points)) {
+      return mesh.points.reduce(function(far, point) { return Math.max(far, Math.hypot(sceneNumber(point.x, 0), sceneNumber(point.y, 0), sceneNumber(point.z, 0))); }, 0.0001);
+    }
+    if (kind === "torusknot") return Math.max(0.0001, (sceneNumber(mesh.radius, 0.7) + sceneNumber(mesh.tube, 0.3)) * 1.5);
     if (kind === "sphere") return Math.max(0.0001, sceneNumber(mesh.radius, sceneNumber(mesh.size, 1) * 0.5));
     if (kind === "torus") return Math.max(0.0001, sceneNumber(mesh.radius, 0.7) + sceneNumber(mesh.tube, 0.3));
     if (kind === "cylinder" || kind === "cone") {
@@ -417,7 +431,7 @@
         var sourceIndex = source && mesh.sourceObjectIndices ? mesh.sourceObjectIndices[instanceIndex] : -1;
         closest = {
           index: sourceIndex >= 0 ? sourceIndex : safeIndexOffset + meshIndex,
-          object: source || mesh,
+          object: source || mesh.sourceMesh || mesh,
           distance: distance,
           inside: true,
           depth: distance,
@@ -429,7 +443,7 @@
             y: oy + dy * localDistance,
             z: oz + dz * localDistance,
           },
-          instanceIndex: instanceIndex,
+          instanceIndex: mesh.sourceInstances ? mesh.sourceInstances[instanceIndex] : instanceIndex,
           primitiveIndex: triangle ? triangle.index : -1,
           triangleIndex: triangle ? triangle.index : -1,
         };
@@ -781,7 +795,7 @@
 
   function sceneBundlePointerPickTarget(bundle, point, width, height) {
     // Try raycast-based picking first when world positions are available.
-    if (bundle && bundle.camera && (bundle.worldMeshPositions || bundle.worldPositions || (bundle.instancedMeshes && bundle.instancedMeshes.length))) {
+    if (bundle && bundle.camera && (bundle.worldMeshPositions || bundle.worldPositions || (bundle.instancedMeshes && bundle.instancedMeshes.length) || (bundle.pickMeshes && bundle.pickMeshes.length))) {
       var rayHit = sceneRaycastPick(point.x, point.y, width, height, bundle.camera, bundle);
       if (rayHit) {
         return rayHit;
@@ -843,5 +857,6 @@
     window.__gosx_scene3d_api.sceneRaycastPick = sceneRaycastPick;
     window.__gosx_scene3d_api.sceneRaycastPickGroup = sceneRaycastPickGroup;
     window.__gosx_scene3d_api.sceneRaycastPickInstancedMeshes = sceneRaycastPickInstancedMeshes;
+    window.__gosx_scene3d_api.sceneRaycastPickLineDrawn = sceneRaycastPickLineDrawn;
   }
   window.__gosx_scene3d_raycast = sceneRaycastPick;

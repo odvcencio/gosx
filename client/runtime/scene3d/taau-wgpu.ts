@@ -427,9 +427,9 @@ let coverage = 1.0 - clamp(center.a, 0.0, 1.0);
 let reactive = clamp(max(max(auth, coverage), inst * 0.65) * params.settings.z, 0.0, 1.0);
 textureStore(outR, px, vec4f(reactive, auth, inst, confidence)); }`;
   const WGSL_TAAU_REACTIVE_MASK_BASE_CS = WGSL_TAAU_REACTIVE_MASK_CS
-    .replace(/@group\(0\) @binding\(11\)[^\n]*/, "")
-    .replace(/var water = 0\.0;\nvar particles = 0\.0;\nvar splats = 0\.0;\n/, "")
-    .replace(/if \(\(params\.flags\.z & 64u\)[^\n]*\nif \(\(params\.flags\.z & 128u\)[^\n]*\nif \(\(params\.flags\.z & 256u\)[^\n]*\n/, "")
+    .replace(/@group\(0\) ?@binding\(11\)[^\n]*/, "")
+    .replace(/var water ?= ?0\.0;\nvar particles ?= ?0\.0;\nvar splats ?= ?0\.0;\n/, "")
+    .replace(/if ?\(\(params\.flags\.z ?& ?64u\)[^\n]*\nif ?\(\(params\.flags\.z ?& ?128u\)[^\n]*\nif ?\(\(params\.flags\.z ?& ?256u\)[^\n]*\n/, "")
     .replace("let auth = clamp(max(max(max(transp * params.reactiveWeights.x, emis * params.reactiveWeights.y), max(fol * params.reactiveWeights.z, disocc * params.reactiveWeights.w)), max(max(water * params.reactiveWeights.x, particles * params.reactiveWeights.y), splats * params.reactiveWeights.z)), 0.0, 1.0);", "let auth = clamp(max(max(transp * params.reactiveWeights.x, emis * params.reactiveWeights.y), max(fol * params.reactiveWeights.z, disocc * params.reactiveWeights.w)), 0.0, 1.0);");
   const WGSL_TAAU_DILATE_VELOCITY_CS = `${WGSL_TAAU_PARAMS}\n@group(0) @binding(0) var<uniform> params: TAAUParams; @group(0) @binding(1) var depthTex: texture_depth_2d; @group(0) @binding(2) var velT: texture_2d<f32>; @group(0) @binding(3) var validityTex: texture_2d<f32>; @group(0) @binding(4) var outV: texture_storage_2d<rgba16float, write>;\n
 @compute @workgroup_size(8, 8, 1) fn dilateVelocity(@builtin(global_invocation_id) gid: vec3u) {

@@ -141,6 +141,9 @@ func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 			if props.WebGPU && props.NeedsGPUDrivenHost() {
 				add(r.requiredFeaturePath("scene3d-gpu-driven-host"), "script")
 			}
+			if props.NeedsInstancedShaders() {
+				add(r.requiredFeaturePath("scene3d-instanced-shaders"), "script")
+			}
 			if props.NeedsOffscreenWorker() {
 				add(r.requiredFeaturePath("scene3d-offscreen-host"), "script")
 			}

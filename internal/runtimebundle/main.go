@@ -215,6 +215,7 @@ var outputs = append([]output{
 			// chunk, which the monolith loads like any other page.
 			sourceFile("../runtime/scene3d/webgl-shadow-atlas.ts"),
 			sourceFile("../runtime/scene3d/webgl.ts"),
+			sourceFile("../runtime/scene3d/webgl-instanced-custom.ts"),
 			// The Environment.Ocean passes ship beside the renderer that calls them.
 			sourceFile("../runtime/scene3d/webgl-ocean-host.ts"),
 			sourceFile("../runtime/scene3d/webgl-ocean.ts"),
@@ -250,6 +251,7 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgpu-detail.ts"),
 			sourceFile("../runtime/scene3d/webgpu-selena-surface.ts"),
 			sourceFile("../runtime/scene3d/webgpu-material-hooks.ts"),
+			sourceFile("../runtime/scene3d/webgpu-instanced-custom.ts"),
 			sourceFile("../runtime/scene3d/pipeline-recovery.ts"),
 			sourceFile("../runtime/scene3d/webgpu-selena-textures.ts"),
 			sourceFile("../runtime/scene3d/webgpu-cutaway.ts"),

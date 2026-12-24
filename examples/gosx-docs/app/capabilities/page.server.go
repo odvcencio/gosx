@@ -104,8 +104,8 @@ var capabilityCellReasons = map[capability.Feature]map[capability.Backend]string
 		capability.BackendCanvas2D: "Canvas2D has no GPU ID pass or Scene3D mesh picker.",
 	},
 	capability.FeatureLineDashed: {
-		capability.BackendWebGPU:   "Dashed lines are refused instead of being drawn as solid lines.",
-		capability.BackendWebGL:    "The WebGL2 line shader has no dash pattern path.",
+		capability.BackendWebGPU:   "The thick-line shader discards the gaps along each segment.",
+		capability.BackendWebGL:    "The thick-line shader discards the gaps along each segment.",
 		capability.BackendCanvas2D: "Canvas2D applies the authored dash and gap with setLineDash.",
 	},
 	capability.FeatureComputeParts: {

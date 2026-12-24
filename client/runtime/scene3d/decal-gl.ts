@@ -264,7 +264,7 @@ void main() { fragColor = texture(u_texture, v_uv); }`;
         }
         for (let i = 0; i < 10; i++) gl.disableVertexAttribArray(i);
         gl.bindVertexArray(null);
-        gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
+        gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.cullFace(gl.BACK);
         for (let t = 5; t >= 1; t--) { gl.activeTexture(gl.TEXTURE0 + t); gl.bindTexture(gl.TEXTURE_2D, null); }
         gl.activeTexture(gl.TEXTURE0);
         fx.stats.decals.frames++; fx.stats.decals.visible = count;

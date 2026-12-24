@@ -364,6 +364,37 @@ func shaderIndentEdits(code []byte, literal *gotreesitter.Node, grammar *gotrees
 	return edits
 }
 
+// shaderGapIsIdle reports whether code means the same without the spaces from
+// start to end. They stay beside text that is not known here (a substitution or
+// an escape, masked as a space), between two words, and between two operators,
+// because "a - -b" and "a / *p" would become other tokens.
+func shaderGapIsIdle(code string, start, end int) bool {
+	if start == 0 || end >= len(code) {
+		return false
+	}
+	const brackets, operators = "(){}[],;:?", "+-*/%<>=&|^!~"
+	left, right := code[start-1], code[end]
+	if left == ' ' || right == ' ' || left == '\n' {
+		return false
+	}
+	if strings.IndexByte(brackets, left) >= 0 || strings.IndexByte(brackets, right) >= 0 {
+		return true
+	}
+	leftOperator, rightOperator := strings.IndexByte(operators, left) >= 0, strings.IndexByte(operators, right) >= 0
+	if leftOperator == rightOperator {
+		return false
+	}
+	if strings.IndexByte("eEpP", left) < 0 || right != '+' && right != '-' {
+		return true
+	}
+	// "0x1e - 3" must not turn into the exponent of a number.
+	word := start - 1
+	for word > 0 && (shaderIdentifierPart(code[word-1]) || code[word-1] == '.') {
+		word--
+	}
+	return shaderIdentifierStart(code[word])
+}
+
 func packBuiltinShaders(code string, wgsl bool) string {
 	marks := findCodeMarks(packMark, code)
 	if len(marks) == 0 {
@@ -568,6 +599,8 @@ func packBuiltinShaders(code string, wgsl bool) string {
 					}
 				}
 				if !(end < trail && bytes[end] == '#') {
+					// In a macro definition the space before a parenthesis counts.
+					macro := strings.IndexByte(piece.masked[end-piece.start:trail-piece.start], '#') >= 0
 					for pos := end; pos < trail; pos++ {
 						m := piece.masked[pos-piece.start]
 						if inBlockComment {
@@ -588,24 +621,21 @@ func packBuiltinShaders(code string, wgsl bool) string {
 								break
 							}
 						}
-						if m == ',' || m == ';' {
-							s := pos + 1
-							for s < trail && (bytes[s] == ' ' || bytes[s] == '\t') && piece.masked[s-piece.start] == bytes[s] {
-								s++
-							}
-							if s > pos+1 && s < trail && bytes[s] != '}' {
-								keepSep := false
-								for _, span := range protected {
-									if pos+1 < span.end && s > span.start {
-										keepSep = true
-										break
-									}
-								}
-								if !keepSep {
-									edits = append(edits, shaderEdit{pos + 1, s, ""})
-								}
-							}
+						if m != ' ' && m != '\t' || bytes[pos] != m {
+							continue
 						}
+						gap := pos
+						for pos < trail && (bytes[pos] == ' ' || bytes[pos] == '\t') {
+							pos++
+						}
+						kept := macro || pos == trail || !shaderGapIsIdle(piece.masked, gap-piece.start, pos-piece.start)
+						for _, span := range protected {
+							kept = kept || gap < span.end && pos > span.start
+						}
+						if !kept {
+							edits = append(edits, shaderEdit{gap, pos, ""})
+						}
+						pos--
 					}
 				}
 				row = next + 1

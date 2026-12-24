@@ -39,7 +39,7 @@ Native is the Go renderer in `render/bundle`, which draws `scene/preview` images
 | gpu-picking | supported | supported | unsupported | supported |
 | ibl | supported | supported | unsupported | unsupported |
 | light-probe-sh | supported | supported | unsupported | unsupported |
-| line-dashed | unsupported | unsupported | supported | unsupported |
+| line-dashed | supported | supported | supported | unsupported |
 | many-lights | supported | unsupported | unsupported | supported |
 | mip-streaming | supported | unsupported | unsupported | unsupported |
 | ocean | supported | supported | unsupported | unsupported |

@@ -242,13 +242,42 @@
       }
     }
 
-    return base;
+    // Names, hsl() and the other CSS forms go through the browser's own parser.
+    const css = trimmed && sceneCSSColorText(trimmed);
+    return css ? sceneColorRGBA(css, base) : base;
   }
 
   function sceneMixRGBA(left, right) {
     return [0.55, 0.88, 1, 1].map(function(fallback, index) {
       return (sceneNumber(left && left[index], fallback) + sceneNumber(right && right[index], fallback)) / 2;
     });
+  }
+
+  const sceneCSSColorTexts = new Map();
+  let sceneCSSColorContext;
+
+  // sceneCSSColorText rewrites a CSS colour as #rrggbb or rgba(); "" is not a
+  // colour. A canvas keeps the colour it has for text it cannot read, so two
+  // tries tell the two apart.
+  function sceneCSSColorText(value) {
+    let text = sceneCSSColorTexts.get(value);
+    if (text !== undefined) return text;
+    if (sceneCSSColorContext === undefined) {
+      const canvas = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(1, 1)
+        : typeof document === "object" && document && typeof document.createElement === "function" ? document.createElement("canvas") : null;
+      sceneCSSColorContext = canvas && typeof canvas.getContext === "function" && canvas.getContext("2d") || null;
+    }
+    const context = sceneCSSColorContext;
+    const read = function(before) {
+      context.fillStyle = before;
+      context.fillStyle = value;
+      return String(context.fillStyle);
+    };
+    text = context ? read("#000000") : "";
+    if (text === value || context && text !== read("#ffffff")) text = "";
+    if (sceneCSSColorTexts.size >= 512) sceneCSSColorTexts.clear();
+    sceneCSSColorTexts.set(value, text);
+    return text;
   }
 
   // ---------------------------------------------------------------------------
@@ -833,6 +862,19 @@
     return true;
   }
 
+  // sceneCullBackend reads InstancedMesh.CullBackend: "cpu", "none", or
+  // "webgpu" for the default ("elio" names the same compute path).
+  const sceneCullBackendsReported = new Set();
+  function sceneCullBackend(value) {
+    const name = typeof value === "string" ? value.trim().toLowerCase() : "";
+    if (name === "" || name === "cpu" || name === "none") return name;
+    if (name !== "webgpu" && name !== "elio" && !sceneCullBackendsReported.has(name)) {
+      sceneCullBackendsReported.add(name);
+      console.warn("[gosx] Scene3D: unknown cullBackend \"" + name + "\"; using webgpu");
+    }
+    return "webgpu";
+  }
+
   // Shared by WebGPU and WebGL. Pooled scratch for thick-line vertex expansion lives on the renderer
   // resources (resources.thickLineScratch) so it's reused across frames —
   // the previous implementation allocated 8 fresh typed arrays per frame
@@ -864,6 +906,10 @@
       sides: new Float32Array(0),
       endpoints: new Float32Array(0),
       widths: new Float32Array(0),
+      dashes: new Float32Array(0),
+      // Zeros, for a renderer that uploads dashes only when some segment has one.
+      solid: new Float32Array(0),
+      dashed: false,
       // Three pooled index buffers — one per render pass. Writing them
       // separately lets the draw path issue up to three drawElements
       // calls with different blend/depth states so additive thick lines
@@ -890,10 +936,14 @@
     scratch.sides = new Float32Array(totalVerts);
     scratch.endpoints = new Float32Array(totalVerts);
     scratch.widths = new Float32Array(totalVerts);
-    // Worst case: all segments belong to one pass. Sized for that.
-    scratch.opaqueIndices = new Uint16Array(nextCapacity * 6);
-    scratch.alphaIndices = new Uint16Array(nextCapacity * 6);
-    scratch.additiveIndices = new Uint16Array(nextCapacity * 6);
+    scratch.dashes = new Float32Array(totalVerts * 2);
+    scratch.solid = new Float32Array(totalVerts * 2);
+    // Worst case: all segments belong to one pass. Sized for that, with
+    // 32-bit indices only once 16 bits cannot name every vertex.
+    const Indices = totalVerts > 65536 ? Uint32Array : Uint16Array;
+    scratch.opaqueIndices = new Indices(nextCapacity * 6);
+    scratch.alphaIndices = new Indices(nextCapacity * 6);
+    scratch.additiveIndices = new Indices(nextCapacity * 6);
     scratch.segmentCapacity = nextCapacity;
   }
 
@@ -909,12 +959,13 @@
   // matching its render pass (0=opaque, 1=alpha, 2=additive). One linear
   // pass through worldPositions — no sorting, no allocations.
   //
-  // Returns the total segment count actually processed (may be less than
-  // the input when the 16384-segment Uint16 cap is hit; the overflow
-  // guard in the draw path routes those scenes back to gl.LINES).
-  function expandSceneThickLineIntoScratch(scratch, worldPositions, worldColors, worldLineWidths, worldLinePasses, segmentCount) {
-    const safeCount = Math.min(segmentCount, 16384);
-    ensureSceneThickLineScratchCapacity(scratch, safeCount);
+  // Returns the segment count. A dashed segment (bundle.worldLineDashes) gets
+  // its dash and gap in target pixels, dashScale per CSS pixel; an unset dash
+  // is 2.5 widths and an unset gap one dash. Solid segments get zeros.
+  function expandSceneThickLineIntoScratch(scratch, worldPositions, worldColors, worldLineWidths, worldLinePasses, segmentCount, bundle, dashScale) {
+    ensureSceneThickLineScratchCapacity(scratch, segmentCount);
+    const dashed = bundle && bundle.worldLineDashes;
+    scratch.dashed = false;
 
     const positionsA = scratch.positionsA;
     const positionsB = scratch.positionsB;
@@ -931,7 +982,7 @@
     let alphaIdx = 0;
     let additiveIdx = 0;
 
-    for (let seg = 0; seg < safeCount; seg += 1) {
+    for (let seg = 0; seg < segmentCount; seg += 1) {
       const posOffset = seg * 6;
       const colorOffset = seg * 8;
       const ax = worldPositions[posOffset];
@@ -949,6 +1000,14 @@
       const cbB = worldColors[colorOffset + 6];
       const cbA = worldColors[colorOffset + 7];
       const width = (worldLineWidths && worldLineWidths[seg] > 0) ? worldLineWidths[seg] : 1;
+
+      let dash = 0, gap = 0;
+      if (dashed && dashed[seg]) {
+        scratch.dashed = true;
+        const scale = dashScale > 0 ? dashScale : 1;
+        dash = (bundle.worldLineDashSizes[seg] > 0 ? bundle.worldLineDashSizes[seg] : width * 2.5) * scale;
+        gap = bundle.worldLineGapSizes[seg] > 0 ? bundle.worldLineGapSizes[seg] * scale : dash;
+      }
 
       for (let corner = 0; corner < 4; corner += 1) {
         const vi = seg * 4 + corner;
@@ -971,6 +1030,8 @@
         sides[vi] = _thickLineQuadSides[corner];
         endpoints[vi] = _thickLineQuadEndpoints[corner];
         widths[vi] = width;
+        scratch.dashes[vi * 2] = dash;
+        scratch.dashes[vi * 2 + 1] = gap;
       }
 
       const base = seg * 4;
@@ -1005,5 +1066,5 @@
     scratch.opaqueIndexCount = opaqueIdx;
     scratch.alphaIndexCount = alphaIdx;
     scratch.additiveIndexCount = additiveIdx;
-    return safeCount;
+    return segmentCount;
   }

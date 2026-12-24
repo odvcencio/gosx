@@ -453,20 +453,23 @@ test('a zero scale in a transform patch leaves the scale unset', async () => {
   near(cloud.scales, [1, 1, 1, 1, 1, 1], 'scale');
 });
 
-test('a tint the colour parser does not read goes through the browser CSS parser', async () => {
-  const runtime = globalThis as any, oldWindow = runtime.window, oldDocument = runtime.document;
-  runtime.window = { __gosx_scene3d_api: { sceneColorRGBA: (value: string, fallback: number[]) => value === '#0000ff' ? [0, 0, 1, 1] : fallback } };
+test('a tint may be any colour the shared scene parser reads', async () => {
+  const runtime = globalThis as any, oldWindow = runtime.window;
   // A canvas keeps its colour when the new one is not CSS.
   let fill = '#000000';
-  runtime.document = { createElement: () => ({ getContext: () => ({
+  const shared: any = vm.createContext({ document: { createElement: () => ({ getContext: () => ({
     get fillStyle() { return fill; },
     set fillStyle(value: string) { if (value === 'blue') fill = '#0000ff'; else if (value.startsWith('#')) fill = value; },
-  }) }) };
+  }) }) } });
+  for (const name of ['10-runtime-scene-utils.ts', '11-scene-math.ts']) {
+    vm.runInContext(fs.readFileSync(new URL('./bootstrap-src/' + name, import.meta.url), 'utf8'), shared, { filename: name });
+  }
+  runtime.window = { __gosx_scene3d_api: { sceneColorRGBA: shared.sceneColorRGBA } };
   try {
     const color = 0.5 + 0.28209479177387814;
     near((await preparedCloud({ tint: 'blue' })).colors, [0, 0, color, 0, 0, color], 'named colour');
     near((await preparedCloud({ tint: 'bleu' })).colors, Array(6).fill(color), 'not a colour');
-  } finally { runtime.window = oldWindow; runtime.document = oldDocument; }
+  } finally { runtime.window = oldWindow; }
 });
 
 // The scene core's command switch, with the splat chunk not yet loaded.

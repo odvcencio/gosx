@@ -17,8 +17,8 @@
         const nextStrokeStyle = color || "#8de1ff";
         const nextLineWidth = Math.max(0.1, sceneNumber(width, 1.8));
         const dashed = dash && dash.dashed;
-        const dashSize = Math.max(0.1, sceneNumber(dash && dash.dashSize, nextLineWidth * 2.5));
-        const gapSize = Math.max(0.1, sceneNumber(dash && dash.gapSize, dashSize));
+        const dashSize = Math.max(0.1, sceneNumber(dash && dash.dashSize, 0) || nextLineWidth * 2.5);
+        const gapSize = Math.max(0.1, sceneNumber(dash && dash.gapSize, 0) || dashSize);
         const nextDashKey = dashed ? (dashSize + ":" + gapSize) : "";
         if (!active || nextStrokeStyle !== strokeStyle || nextLineWidth !== lineWidth || nextDashKey !== lineDashKey) {
           flush();

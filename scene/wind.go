@@ -19,9 +19,10 @@ import (
 // vec4 at byte 160 of the frame uniform buffer (group 0, binding 0):
 // wind = (dirX, dirZ, speed, time) and windGust = (gust, gustScale,
 // gustSpeed, frequency); a custom WGSL shader appends `wind: vec4f, windGust:
-// vec4f` to its FrameUniforms struct to read them. On WebGL2 any program
-// that declares `uniform vec4 u_wind[3]` receives those two vec4 followed by
-// (sway, height, 0, 0) for the batch being drawn.
+// vec4f` to its FrameUniforms struct to read them. On WebGL2 any mesh or
+// instanced mesh program (standard, CustomMaterial or Selena) that declares
+// `uniform vec4 u_wind[3]` receives those two vec4 followed by (sway, height,
+// 0, 0), where sway is zero outside a swaying batch.
 type Wind struct {
 	// Direction is the direction the wind blows toward, in degrees: 0 toward
 	// +Z, positive values turn toward +X (the Ocean.WindDirection convention).

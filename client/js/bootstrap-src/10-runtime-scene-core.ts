@@ -1100,8 +1100,7 @@
       radiusBottom,
       tube: Math.max(0.0001, sceneFallbackNumber(item, current, "tube", 0.3)),
       segments: scenePrimitiveSegmentResolution(segmentSource, kind === "sphere" || kind === "cylinder" || kind === "cone" ? 32 : 12, 3, 256),
-      radialSegments: scenePrimitiveSegmentResolution(radialSegmentSource, 32, 3, 256),
-      tubularSegments: scenePrimitiveSegmentResolution(tubularSegmentSource, 16, 3, 128),
+      ...sceneTubeSegments(kind, radialSegmentSource, tubularSegmentSource),
       points,
       lineSegments: kind === "lines" ? sceneLineSegments(Array.isArray(item.lineSegments) ? item.lineSegments : (Array.isArray(current.lineSegments) ? current.lineSegments : item.segments), points.length) : [],
       vertices: vertices || current.vertices || null,
@@ -1161,6 +1160,10 @@
         sceneObjectMaterialHasValue(item, "wireframe") ? sceneObjectMaterialValue(item, "wireframe") : current.wireframe,
         materialKind !== "standard" && texture === "",
       ),
+      // wireframe above also defaults on for the unlit kinds; edgesOnly is
+      // the author asking for it.
+      edgesOnly: item.edgesOnly !== undefined ? item.edgesOnly : sceneBool(
+        sceneObjectMaterialHasValue(item, "wireframe") ? sceneObjectMaterialValue(item, "wireframe") : current.edgesOnly, false),
       interactive: sceneBoolFallback(item, current, "interactive", false),
       label: typeof item.label === "string" ? item.label.trim() : (typeof current.label === "string" ? current.label.trim() : ""),
       interactiveOrder: Math.max(0, Math.floor(sceneFallbackNumber(item, current, "interactiveOrder", 0))),
@@ -2456,6 +2459,15 @@
     });
   }
 
+  // A torus knot winds further than a torus, so it takes more steps along it.
+  function sceneTubeSegments(kind, radial, tubular) {
+    const knot = kind === "torusknot";
+    return {
+      radialSegments: scenePrimitiveSegmentResolution(radial, knot ? 16 : 32, 3, knot ? 64 : 256),
+      tubularSegments: scenePrimitiveSegmentResolution(tubular, knot ? 128 : 16, knot ? 8 : 3, knot ? 512 : 128),
+    };
+  }
+
   function normalizeSceneInstancedMeshEntry(entry, index, fallback) {
     const current = sceneIsPlainObject(fallback) ? fallback : {};
     const item = sceneIsPlainObject(entry) ? entry : {};
@@ -2500,14 +2512,14 @@
       size,
       width: Math.max(0.0001, sceneFallbackNumber(item, current, "width", size)),
       height: Math.max(0.0001, sceneFallbackNumber(item, current, "height", size)),
-      depth: Math.max(0.0001, sceneFallbackNumber(item, current, "depth", size)),
+      // A plane lies flat, so its height is its depth.
+      depth: Math.max(0.0001, sceneNumber(item.depth, kind === "plane" && sceneHasOwn(item, "height") ? sceneNumber(item.height, size) : sceneNumber(current.depth, size))),
       radius,
       radiusTop: Math.max(0, sceneFallbackNumber(item, current, "radiusTop", radius)),
       radiusBottom: Math.max(0, sceneFallbackNumber(item, current, "radiusBottom", radius)),
       tube: Math.max(0.0001, sceneFallbackNumber(item, current, "tube", 0.3)),
       segments: scenePrimitiveSegmentResolution(segmentSource, 32, 3, 256),
-      radialSegments: scenePrimitiveSegmentResolution(radialSegmentSource, 32, 3, 256),
-      tubularSegments: scenePrimitiveSegmentResolution(tubularSegmentSource, 16, 3, 128),
+      ...sceneTubeSegments(kind, radialSegmentSource, tubularSegmentSource),
       materialKind,
       color: typeof mv("color") === "string" && mv("color") ? mv("color") : (typeof current.color === "string" ? current.color : "#8de1ff"),
       texture: typeof mv("texture") === "string" ? mv("texture").trim() : (typeof current.texture === "string" ? current.texture : ""),
@@ -2552,6 +2564,10 @@
       depthWrite: mh("depthWrite") ? sceneBool(mv("depthWrite"), true) : current.depthWrite,
       overlay: sceneOverlayMode(sceneHasOwn(item, "overlay") ? item : current),
       overlayOrder: sceneFallbackNumber(item, current, "overlayOrder", 0),
+      // Lines geometry: the batch is drawn as one line set per instance.
+      points: item.points || current.points,
+      lineSegments: item.lineSegments || current.lineSegments,
+      lineWidth: sceneNumber(mv("lineWidth"), sceneNumber(current.lineWidth, 0)),
       lineDash: sceneBool(mh("lineDash") ? mv("lineDash") : current.lineDash, false),
       dashSize: sceneNumber(mv("dashSize"), sceneNumber(current.dashSize, 0)),
       gapSize: sceneNumber(mv("gapSize"), sceneNumber(current.gapSize, 0)),
@@ -2559,7 +2575,7 @@
       cullKernelWGSL: typeof mv("cullKernelWGSL") === "string" ? mv("cullKernelWGSL").trim() : (typeof current.cullKernelWGSL === "string" ? current.cullKernelWGSL : ""),
       cullKernelEntry: typeof mv("cullKernelEntry") === "string" ? mv("cullKernelEntry").trim() : (typeof current.cullKernelEntry === "string" ? current.cullKernelEntry : ""),
       cullRadius: sceneNumber(mv("cullRadius"), sceneNumber(current.cullRadius, 0)),
-      cullBackend: typeof mv("cullBackend") === "string" ? mv("cullBackend").trim().toLowerCase() : (typeof current.cullBackend === "string" ? current.cullBackend : ""),
+      cullBackend: sceneCullBackend(typeof mv("cullBackend") === "string" ? mv("cullBackend") : current.cullBackend),
       transforms,
       colors,
       attributes,
@@ -5734,6 +5750,9 @@
     // authored input creates another snapshot (and another GPU buffer set) on
     // every transform/state patch. Geometry changes still normalize explicitly.
     if (!Object.prototype.hasOwnProperty.call(props, "vertices")) delete merged.vertices;
+    // edgesOnly follows from an authored wireframe: a new wireframe value
+    // decides it again.
+    if (sceneObjectMaterialHasValue(props, "wireframe") && props.edgesOnly === undefined) delete merged.edgesOnly;
     merged.id = current.id || merged.id || ("scene-object-" + objectID);
     merged.kind = normalizeSceneKind(merged.kind || geometry);
     // Route provenance: a route value authored in the incoming props must
@@ -6353,6 +6372,10 @@
       // already happens in the draw plan.
       worldLinePasses: [],
       meshObjects: [],
+      // Meshes and batches drawn as lines. A pointer picks them by the surface
+      // that the lines outline.
+      pickObjects: [],
+      pickMeshes: [],
       worldMeshPositions: sceneCreateFloat32Builder(sceneRetentionSlot(retention, "worldMeshPositions")),
       worldMeshColors: sceneCreateFloat32Builder(sceneRetentionSlot(retention, "worldMeshColors")),
       worldMeshNormals: sceneCreateFloat32Builder(sceneRetentionSlot(retention, "worldMeshNormals")),
@@ -6452,7 +6475,8 @@
     for (const entry of html || []) {
       appendSceneHTMLToBundle(bundle, materialLookup, camera, width, height, entry, timeSeconds);
     }
-    appendSceneInstancedMeshesToBundle(bundle, materialLookup, (window.__gosx_scene3d_terrain_api?.bands(instancedMeshes, renderCamera) || instancedMeshes), objects, timeSeconds, hierarchy);
+    appendSceneInstancedMeshesToBundle(bundle, materialLookup, (window.__gosx_scene3d_terrain_api?.bands(instancedMeshes, renderCamera) || instancedMeshes), objects, timeSeconds, hierarchy,
+      { camera: renderCamera, width, height, lights: bundle.lights, environment: resolvedEnvironment });
     if (objectBatches) {
       for (const entry of objectBatches.entries) bundle.instancedMeshes.push(entry);
     }
@@ -6921,12 +6945,15 @@
   // sees the move.
   const sceneInstancedParentTransforms = new WeakMap();
 
+  // The instances of a batch that have a whole matrix.
+  function sceneInstancedCount(mesh, transforms) {
+    return Math.min(Math.max(0, Math.floor(sceneNumber(mesh.count, 0))), Math.floor((transforms && transforms.length || 0) / 16));
+  }
+
   function sceneInstancedMeshParentTransforms(mesh, parent, entry) {
     const local = mesh.transforms;
-    const count = Math.min(
-      Math.max(0, Math.floor(sceneNumber(mesh.count, 0))),
-      Math.floor((local && typeof local.length === "number" ? local.length : 0) / 16));
-    if (count <= 0) return null;
+    const count = sceneInstancedCount(mesh, local);
+    if (!count) return null;
     const owner = mesh.resourceOwner || mesh;
     let cache = sceneInstancedParentTransforms.get(owner);
     if (!cache || cache.buffers[0].length !== count * 16) {
@@ -6962,7 +6989,146 @@
     return cache.buffers[cache.current];
   }
 
-  function appendSceneInstancedMeshesToBundle(bundle, materialLookup, instancedMeshes, objects, timeSeconds, hierarchy) {
+  // ---- Mirrored instances --------------------------------------------------
+  //
+  // A matrix with a negative determinant turns the winding of a triangle round,
+  // and one draw has one winding. A batch that holds such instances becomes two
+  // entries: the plain instances, and the mirrored ones drawn from mirrored
+  // geometry with M * diag(-1, 1, 1). Every vertex lands where M puts it, and
+  // culling, shadows, normals and ray tracing need no rule of their own.
+  const sceneInstancedMirrorCaches = new WeakMap();
+  const sceneMirroredVertexCaches = new WeakMap();
+  const sceneMirroredKindVertices = new Map();
+  // Revisions are unique across batches, so a buffer never takes one batch's
+  // contents for another's.
+  let sceneInstancedMirrorSerial = 0;
+
+  function sceneMatrixMirrors(m, at) {
+    return m[at] * (m[at + 5] * m[at + 10] - m[at + 6] * m[at + 9]) -
+      m[at + 4] * (m[at + 1] * m[at + 10] - m[at + 2] * m[at + 9]) +
+      m[at + 8] * (m[at + 1] * m[at + 6] - m[at + 2] * m[at + 5]) < 0;
+  }
+
+  // sceneMirroredVertices returns the entry's geometry with X negated and its
+  // triangles turned round.
+  function sceneMirroredVertices(mesh) {
+    let source = mesh.vertices && mesh.vertices.positions && mesh.vertices.count > 0 ? mesh.vertices : null;
+    let key = "";
+    if (!source) {
+      key = [mesh.kind, mesh.size, mesh.width, mesh.height, mesh.depth, mesh.radius, mesh.radiusTop, mesh.radiusBottom,
+        mesh.tube, mesh.segments, mesh.radialSegments, mesh.tubularSegments].join("|");
+      const held = sceneMirroredKindVertices.get(key);
+      if (held) return held;
+      const made = generateInstancedGeometry(mesh.kind, mesh);
+      source = { positions: made.positions, normals: made.normals, uvs: made.uvs, tangents: made.tangents,
+        indices: made.indices || null, count: made.vertexCount, immutable: true, revision: 1 };
+    }
+    const kept = source.immutable === true && source.dynamic !== true && source.revision !== null;
+    const cached = kept ? sceneMirroredVertexCaches.get(source) : null;
+    if (cached && cached.revision === source.revision) return cached;
+    const negate = function(values, stride, lanes) {
+      const out = new Float32Array(values || 0);
+      for (let at = 0; at + stride <= out.length; at += stride) for (const lane of lanes) out[at + lane] = -out[at + lane];
+      return out;
+    };
+    const indexed = source.indices && source.indices.length >= 3;
+    const indices = new Uint32Array(indexed ? source.indices : source.count);
+    if (!indexed) for (let i = 0; i < indices.length; i += 1) indices[i] = i;
+    for (let i = 0; i + 2 < indices.length; i += 3) {
+      [indices[i + 1], indices[i + 2]] = [indices[i + 2], indices[i + 1]];
+    }
+    // The bitangent is rebuilt from w, so w changes sign with the mirror.
+    const out = Object.assign({}, source, { positions: negate(source.positions, 3, [0]), normals: negate(source.normals, 3, [0]),
+      tangents: negate(source.tangents, 4, [0, 3]), uvs: new Float32Array(source.uvs || 0), indices });
+    if (key) {
+      if (sceneMirroredKindVertices.size >= 64) sceneMirroredKindVertices.clear();
+      sceneMirroredKindVertices.set(key, out);
+    } else if (kept) sceneMirroredVertexCaches.set(source, out);
+    return out;
+  }
+
+  // sceneInstancedPackRows copies the picked rows of a stream into held[slot],
+  // which keeps its identity while its length does. held.changed says whether
+  // anything moved.
+  function sceneInstancedPackRows(held, slot, source, rows, stride, mirrored) {
+    const text = typeof source[0] === "string", length = rows.length * stride;
+    let out = held[slot];
+    if (!out || out.length !== length || Array.isArray(out) !== text) {
+      out = held[slot] = text ? new Array(length) : new Float32Array(length);
+      held.changed = true;
+    }
+    for (let row = 0, to = 0; row < rows.length; row += 1) {
+      for (let lane = 0; lane < stride; lane += 1, to += 1) {
+        let value = source[rows[row] * stride + lane];
+        if (text) value = value || source[source.length - 1];
+        else value = Math.fround(mirrored && lane < 3 ? -value : value);
+        if (out[to] === value) continue;
+        out[to] = value;
+        held.changed = true;
+      }
+    }
+    return out;
+  }
+
+  function sceneInstancedMirrorPart(entry, held, transforms, count, rows, mirrored) {
+    const total = Math.max(1, count), colors = entry.colors, streams = entry.attributes;
+    held.changed = false;
+    const part = Object.assign({}, entry, { count: rows.length, instanceCount: rows.length, sourceMesh: entry, sourceInstances: rows,
+      transforms: sceneInstancedPackRows(held, "transforms", transforms, rows, 16, mirrored) });
+    if (colors && colors.length) {
+      const stride = typeof colors[0] === "string" ? 1 : colors.length >= total * 4 ? 4 : 3;
+      part.colors = sceneInstancedPackRows(held, "colors", colors, rows, stride, false);
+    }
+    if (streams) {
+      part.attributes = {};
+      for (const name of Object.keys(streams)) {
+        part.attributes[name] = sceneInstancedPackRows(held, "attribute:" + name, streams[name], rows, Math.floor(streams[name].length / total), false);
+      }
+    }
+    if (held.changed || !held.revision) held.revision = sceneInstancedMirrorSerial += 1;
+    if (mirrored) part.vertices = sceneMirroredVertices(entry);
+    return Object.assign(part, {
+      _cachedTransforms: part.transforms, _cachedInstanceColors: null,
+      transformRevision: held.revision, colorRevision: held.revision, _instanceStreamRevision: held.revision,
+      _instanceStreamBuffer: null, _instanceStreamColorStorage: null, _gosxTransformChange: null, _gosxColorChange: null,
+      _instanceDirtyRange: null, instanceDirtyRange: null, _dirtyStart: undefined, _dirtyEnd: undefined,
+    });
+  }
+
+  // sceneInstancedMirrorParts returns the entries that draw a batch with
+  // mirrored instances, or null for a batch without any.
+  function sceneInstancedMirrorParts(owner, entry) {
+    const transforms = entry._cachedTransforms || entry.transforms;
+    const count = sceneInstancedCount(entry, transforms);
+    if (!count) return null;
+    // A revision that stands still vouches for the matrices. Without one they
+    // are read each frame, as the renderers read them.
+    const revision = Math.max(0, sceneNumber(entry.transformRevision, 0)) + Math.max(0, sceneNumber(entry._instanceStreamRevision, 0));
+    let held = sceneInstancedMirrorCaches.get(owner);
+    if (!held) sceneInstancedMirrorCaches.set(owner, held = { rows: [[], []], parts: [{}, {}] });
+    if (!(revision > 0 && held.source === transforms && held.revision === revision && held.count === count)) {
+      const rows = [[], []];
+      for (let i = 0; i < count; i += 1) if (sceneMatrixMirrors(transforms, i * 16)) rows[1].push(i);
+      if (rows[1].length) for (let i = 0, next = 0; i < count; i += 1) if (rows[1][next] === i) next += 1; else rows[0].push(i);
+      Object.assign(held, { source: transforms, revision, count, rows });
+    }
+    if (!held.rows[1].length) return null;
+    const parts = [];
+    for (let side = 0; side < 2; side += 1) {
+      if (held.rows[side].length) parts.push(sceneInstancedMirrorPart(entry, held.parts[side], transforms, count, held.rows[side], side === 1));
+    }
+    if (parts.length > 1) parts[1].id = entry.id + ":mirrored";
+    return parts;
+  }
+
+  // A transform ring writes instances by their place in the batch and may
+  // mirror one at any time, so its batch stays whole.
+  function sceneInstancedRingFed(bundle, id) {
+    const batches = bundle.environment && bundle.environment.gpuDriven && bundle.environment.gpuDriven.batches;
+    return Array.isArray(batches) && batches.some((batch) => batch && batch.name === id && batch.sabTransformRing === true);
+  }
+
+  function appendSceneInstancedMeshesToBundle(bundle, materialLookup, instancedMeshes, objects, timeSeconds, hierarchy, view) {
     const meshes = Array.isArray(instancedMeshes) ? instancedMeshes : [];
     for (let index = 0; index < meshes.length; index += 1) {
       const mesh = meshes[index];
@@ -6994,7 +7160,50 @@
           entry._gosxParentWorld = world;
         }
       }
-      bundle.instancedMeshes.push(entry);
+      if (entry.kind === "lines" || entry.wireframe) {
+        appendSceneInstancedLines(bundle, materialLookup, view, entry, timeSeconds);
+        bundle.pickMeshes.push(entry);
+        continue;
+      }
+      const parts = sceneInstancedRingFed(bundle, entry.id) ? null : sceneInstancedMirrorParts(mesh.resourceOwner || mesh, entry);
+      if (parts) bundle.instancedMeshes.push(...parts);
+      else bundle.instancedMeshes.push(entry);
+    }
+  }
+
+  // Line geometry and wireframes have no instanced draw: each instance joins
+  // the world lines, placed by its matrix and drawn in its colour.
+  function appendSceneInstancedLines(bundle, materialLookup, view, mesh, timeSeconds) {
+    const transforms = mesh._cachedTransforms || mesh.transforms;
+    const count = sceneInstancedCount(mesh, transforms);
+    let source = mesh.points, pairs = mesh.lineSegments;
+    if (mesh.kind !== "lines") {
+      if (mesh.vertices && mesh.vertices.positions) {
+        ({ points: source, lineSegments: pairs } = sceneWireframeStandIn(mesh));
+      } else {
+        source = [];
+        pairs = [];
+        for (const segment of sceneObjectSegments(mesh)) {
+          pairs.push([source.length, source.length + 1]);
+          source.push(segment[0], segment[1]);
+        }
+      }
+    }
+    if (!Array.isArray(source) || !Array.isArray(pairs)) return;
+    const colors = mesh.colors;
+    const textColors = Array.isArray(colors) && typeof colors[0] === "string";
+    const stride = !textColors && colors && colors.length >= count * 4 ? 4 : 3;
+    for (let i = 0; i < count; i += 1) {
+      let color = mesh.color;
+      if (textColors) color = colors[i] || color;
+      else if (colors && colors.length >= (i + 1) * stride) {
+        color = sceneRGBAString(Array.from(colors.slice(i * stride, (i + 1) * stride)));
+      }
+      appendSceneObjectToBundle(bundle, materialLookup, view.camera, view.width, view.height, Object.assign({}, mesh, {
+        id: mesh.id + ":" + i, kind: "lines", vertices: null, points: source, lineSegments: pairs, color, pickable: false,
+        x: 0, y: 0, z: 0, rotationX: 0, rotationY: 0, rotationZ: 0, spinX: 0, spinY: 0, spinZ: 0,
+        shiftX: 0, shiftY: 0, shiftZ: 0, scaleX: 1, scaleY: 1, scaleZ: 1, parentMatrix: transforms.slice(i * 16, i * 16 + 16),
+      }), view.lights, view.environment, timeSeconds);
     }
   }
 
@@ -7781,11 +7990,12 @@
       }
     }
     if (vertexCount > 0 || bounds) {
-      const depth = sceneBoundsDepthMetrics(bounds, camera, object);
+      const depth = sceneBoundsDepthMetrics(bounds, camera, object), solid = includeLineGeometry ? scenePickPrimitive(object) : null;
+      appendScenePickSolid(bundle, object, solid, timeSeconds);
       bundle.objects.push({
         id: object.id,
         kind: object.kind,
-        pickable: typeof object.pickable === "boolean" ? object.pickable : undefined,
+        pickable: solid ? false : typeof object.pickable === "boolean" ? object.pickable : undefined,
         materialIndex: materialIndex,
         renderPass: sceneWorldObjectRenderPass(object, material),
         _renderPassDerived: (object && object._renderPassDerived) === true,
@@ -8180,6 +8390,25 @@
       !sceneMeshObjectSupportsRetainedBackend(object, material, timeSeconds);
   }
 
+  // Lines have no surface for a pointer to hit. appendScenePickSolid lists the
+  // triangles that an object's lines outline, for picking alone.
+  function appendScenePickSolid(bundle, object, vertices, timeSeconds) {
+    if (!vertices || object.pickable === false) return;
+    const placed = new Float32Array(sceneObjectModelMatrix(object, timeSeconds));
+    bundle.pickObjects.push({ id: object.id, kind: object.kind, pickable: typeof object.pickable === "boolean" ? object.pickable : undefined,
+      bounds: sceneTransformMeshBounds(sceneMeshLocalBounds(vertices, sceneMeshGeometryRevision(object, vertices)), placed),
+      vertices, directVertices: true, modelMatrix: placed, vertexOffset: 0, vertexCount: vertices.count });
+  }
+
+  // The solids of wireframe shapes, by shape.
+  const scenePickPrimitives = new Map();
+
+  function scenePickPrimitive(object) {
+    if (object.kind === "lines" || typeof scenePrimitiveTriangleMesh !== "function") return null;
+    if (scenePickPrimitives.size >= 64) scenePickPrimitives.clear();
+    return scenePrimitiveTriangleMesh(object, scenePickPrimitives);
+  }
+
   function appendSceneMeshObjectToBundle(bundle, materialLookup, camera, width, height, object, lights, environment, timeSeconds) {
     // Explicit visibility wins even over selection. A hidden mesh needs
     // no material validation until it can contribute to the bundle again.
@@ -8205,6 +8434,15 @@
     const emitsSelectionEdges = hasAuthoredOutline || needsCustomShaderSelectionEdges;
     const material = sceneSelectedMaterialProfile(sourceMaterial, object, emitsSelectionEdges);
     if (sceneMeshObjectEffectivelyInvisible(object, material)) {
+      return;
+    }
+    // An authored wireframe draws the edges alone, whatever the geometry
+    // source or shader.
+    if (object.edgesOnly) {
+      const lines = sceneWireframeStandIn(object);
+      lines.pickable = false;
+      appendSceneObjectToBundle(bundle, materialLookup, camera, width, height, lines, lights, environment, timeSeconds);
+      appendScenePickSolid(bundle, object, vertices, timeSeconds);
       return;
     }
     const resourceOwner = object.resourceOwner || object;

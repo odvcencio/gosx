@@ -193,6 +193,7 @@ func (r *Renderer) perfSceneStartupGates() (map[string]bool, bool, error) {
 		gates["screen-fx"] = gates["screen-fx"] || p.NeedsScreenFX()
 		gates["crowd"] = gates["crowd"] || p.NeedsCrowds()
 		gates["gpu-driven-host"] = gates["gpu-driven-host"] || p.NeedsGPUDrivenHost()
+		gates["instanced-shaders"] = gates["instanced-shaders"] || p.NeedsInstancedShaders()
 		gates["splat"] = gates["splat"] || p.NeedsSplats()
 		gates["ribbon"] = gates["ribbon"] || p.NeedsRibbons()
 		gates["deformable"] = gates["deformable"] || p.NeedsDeformable()

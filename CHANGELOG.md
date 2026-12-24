@@ -88,6 +88,14 @@
 
 ### Added
 
+- **Instanced meshes with their own shaders (`scene`):**
+  - An `InstancedMesh` now draws a Selena material or a custom mesh shader, once per instance, on WebGPU and WebGL2. The shader reads each `Attributes` stream by its name, and `Colors` as `instanceColor`.
+  - A batch can hold lines: a `LinesGeometry` draws one set of lines per instance.
+  - `CullBackend` takes `"webgpu"`, `"cpu"` or `"none"`. Validation reports any other name, and streams with more than 4 numbers per instance.
+- **Dashed lines (`scene`):**
+  - WebGPU and WebGL2 now draw `LineDashedMaterial` with its gaps. WebGL2 drew solid lines, and a scene with dashes could not use WebGPU.
+- **Material animations on scene tags (`route`, `scene`):**
+  - `Mesh.SpreadProps` and `InstancedMesh.SpreadProps` keep `MaterialAnims`, so they play on a page. The record needs an `id`.
 - **Scene3D render checks (`internal/scene3dgate`, `internal/webgpulimits`):**
   - `make test-js` now fails when a shader or a bind group layout needs more than the WebGPU core limits allow, or when code uses an optional GPU feature without checking for it. Known cases sit on a list that can only shrink.
   - `TestScene3DReferenceGate` compares two renders of a scene on a real GPU: image difference, cracks, shimmer, frame time and WebGPU errors. See "Reference-render gates on a real GPU" in `docs/scene3d-image-quality.md`.
@@ -225,7 +233,9 @@
   - Camera controls, pointer input, WebGPU post effects, crowds, live model updates, the stats overlay, the worker host, the GPU-driven host and the XR session are files of their own now. The core 3D file is 14 KB smaller (Brotli).
   - The open ocean of each renderer is a file of its own too, `bootstrap-feature-scene3d-webgl-ocean.js` and `bootstrap-feature-scene3d-webgpu-ocean.js`. A scene without an ocean downloads 5 KB less (Brotli). A scene that gains an ocean later shows it as soon as the file has arrived.
   - A page lists only the files that its scene uses. A feature that starts later finds its file through `scene3d-chunks.<hash>.json`. Pages that GoSX renders need no change. If you write the script tags yourself, also serve that index and the new `bootstrap-feature-scene3d-*.js` files.
-  - `bootstrap.js` no longer holds everything: it loads `bootstrap-feature-scene3d-shadows.js`, `bootstrap-feature-scene3d-screen-fx.js` and `bootstrap-feature-scene3d-gpu-driven-host.js` when a scene needs them. Serve all three next to it.
+  - `bootstrap.js` no longer holds everything: it loads `bootstrap-feature-scene3d-shadows.js`, `bootstrap-feature-scene3d-screen-fx.js`, `bootstrap-feature-scene3d-gpu-driven-host.js` and `bootstrap-feature-scene3d-instanced-shaders.js` when a scene needs them. Serve all four next to it.
+- **Back faces on WebGL2 (`client/runtime/scene3d`):**
+  - A see-through mesh now hides its back faces unless the mesh or its material sets `DoubleSided`, as on WebGPU. Before, WebGL2 always drew both sides of it. Set `DoubleSided` on glass or foliage that should show its far side.
 - **Deformable splats (`client/runtime/scene3d`):**
   - `YoungsModulus`, `PoissonRatio` and `Density` now all change how a body moves, so a deformable splat moves differently than before. Changing them on a live scene starts the body again from rest.
 - **Elio VFX defaults (`scene`):**
@@ -233,6 +243,10 @@
 
 ### Fixed
 
+- **Instances and shapes (`scene`):**
+  - An instance with a negative scale draws with the right side out. Before, its faces were turned inside out.
+  - `Colors` of a batch takes any CSS colour, such as `red` or `hsl(120 100% 40%)`.
+  - A cylinder with a radius of 0 at one end is a cone, a plane takes its height from `Height`, and a torus knot uses the segment counts that you set.
 - **Post effects that darkened the scene (`scene`, `client/js/bootstrap-src`, `client/runtime/scene3d`):**
   - A `PostFX` chain without a `Tonemap`, for example only `Bloom` or `FXAA`, showed linear light, so lit objects turned dark. The scene now stays as bright as without effects: after an effect that works on light, such as `Bloom`, comes the tone curve and exposure of the environment, and effects such as `FXAA` work on the finished colors. Scenes made only of points, particles, lines, ribbons or splats are unchanged. If you brightened a scene to make up for this, take that out. Chains with a `CustomPost` are unchanged.
 - **Bloom that broke into a grid (`scene`, `client/runtime/scene3d`, `render`):**
@@ -242,6 +256,8 @@
 - **Fog that darkened the scene (`client/js/bootstrap-src`, `client/runtime/scene3d`):**
   `Environment.VolumetricFog` or `Environment.Haze` in a scene without `PostFX` showed the picture without its tone curve and sRGB conversion, so everything looked too dark: in a test scene with fog too thin to see, a wall went from 165 to 64 of 255. GoSX now ends such a scene with the environment's tone curve. A scene that was brightened to make up for this may need less light. A `PostFX` chain without a `scene.Tonemap` still shows linear values.
 
+- **Dark halves in WebGPU crowds (`client/runtime/scene3d`):**
+  - A crowd of a model with a double-sided material lights the back of its faces, as WebGL does. Before, those parts drew too dark on WebGPU.
 - **Crowds without their colours (`client/runtime/scene3d`):**
   - An animated `InstancedGLBMesh` always draws as one batch per body part and shows the `Color` of each instance. Before, each figure was drawn on its own, without its colour, on pages that load `bootstrap.js`, and on any page where the model file was ready before the renderer.
 - **Damaged compressed data (`scene`):**

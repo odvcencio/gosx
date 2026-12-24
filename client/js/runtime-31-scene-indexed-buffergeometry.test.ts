@@ -539,7 +539,7 @@ test("backends wire uint32 index buffers and indexed draws for indexed direct me
   const webgl = readSceneRendererBackendSrc("webgl");
   assert.match(webgl, /function bindScenePBRDirectIndexBuffer\(/);
   assert.match(webgl, /gl\.ELEMENT_ARRAY_BUFFER/);
-  assert.match(webgl, /sceneWebGLDrawSelenaTriangles\(gl, mat, sceneWebGLObjectReflected\(obj, selenaDirectVertices\), selenaIndexCount, selenaCount\)/);
+  assert.match(webgl, /sceneWebGLDrawSelenaTriangles\(gl, obj, mat, sceneWebGLObjectReflected\(obj, selenaDirectVertices\), selenaIndexCount, selenaCount\)/);
   assert.match(webgl, /function sceneWebGLDrawSelenaTriangles\([\s\S]*?gl\.drawElements\(gl\.TRIANGLES, idx, gl\.UNSIGNED_INT, 0\)/);
   assert.match(webgl, /gl\.drawElements\(gl\.TRIANGLES, (?:directIndexCount|idx), gl\.UNSIGNED_INT, 0\)/);
   assert.match(webgl, /gl\.drawElements\(gl\.TRIANGLES, casterDraw\.count, gl\.UNSIGNED_INT, 0\)/);

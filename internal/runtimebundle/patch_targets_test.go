@@ -34,6 +34,12 @@ func TestPackedShadersKeepPatchTargets(t *testing.T) {
 	}
 }
 
+// patchesOtherChunk names the sources that patch the shaders of a chunk they are
+// not part of. The renderer hands them its shipped text.
+var patchesOtherChunk = map[string]string{
+	"../runtime/scene3d/indirect-instancing.ts": "bootstrap-feature-scene3d-webgpu.js",
+}
+
 // vertexOutput matches the declaration of a value a vertex shader passes on.
 var vertexOutput = regexp.MustCompile(`\bout\s+(?:(?:highp|mediump|lowp)\s+)?\w+\s+(\w+)\s*(?:\[[^\]]*\])?\s*;`)
 
@@ -77,6 +83,62 @@ func TestVertexShadersWriteEveryOutput(t *testing.T) {
 	t.Logf("%d vertex shader outputs are written", checked)
 }
 
+// shaderTokenPattern matches one token of GLSL or WGSL, the longest that fits.
+var shaderTokenPattern = regexp.MustCompile(`//[^\n]*|(?s:/\*.*?\*/)|#[^\n]*|[A-Za-z_]\w*|0[xX][0-9a-fA-F]+[iu]?|(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?[a-zA-Z]*|<<=|>>=|->|\+\+|--|<<|>>|&&|\|\||\^\^|[-+*/%<>=!&|^]=|\S`)
+
+func shaderTokenList(shader string) []string {
+	var tokens []string
+	for _, token := range shaderTokenPattern.FindAllString(shader, -1) {
+		if !strings.HasPrefix(token, "//") {
+			tokens = append(tokens, token)
+		}
+	}
+	return tokens
+}
+
+// A shader and its packed form are the same program: the same tokens in the
+// same order, but for the names of locals.
+func TestPackedShadersKeepTheirTokens(t *testing.T) {
+	dir, err := findClientJS("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	word := regexp.MustCompile(`^[A-Za-z_]`)
+	compared, bytes, saved := 0, 0, 0
+	for _, entry := range outputs {
+		if !glslPackedChunks[entry.name] && !wgslPackedChunks[entry.name] {
+			continue
+		}
+		built, err := buildCompactedBundleWithMap(dir, entry, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, authored := shaderStrings(t, built.code)
+		_, shipped := shaderStrings(t, packChunkShaders(entry.name, built.code))
+		if len(authored) != len(shipped) {
+			t.Fatalf("%s: %d shader texts before packing, %d after", entry.name, len(authored), len(shipped))
+		}
+		for i := range authored {
+			before, after := shaderTokenList(authored[i]), shaderTokenList(shipped[i])
+			if len(before) != len(after) {
+				t.Errorf("%s: a shader has %d tokens, %d once packed: %.80q", entry.name, len(before), len(after), authored[i])
+				continue
+			}
+			for j := range before {
+				if before[j] != after[j] && !(word.MatchString(before[j]) && word.MatchString(after[j])) {
+					t.Errorf("%s: token %q became %q in %.80q", entry.name, before[j], after[j], authored[i])
+					break
+				}
+			}
+			compared, bytes, saved = compared+1, bytes+len(authored[i]), saved+len(authored[i])-len(shipped[i])
+		}
+	}
+	if compared < 500 {
+		t.Fatalf("compared only %d shader texts; the scan no longer finds them", compared)
+	}
+	t.Logf("%d shader texts keep their tokens; packing removes %d of %d bytes", compared, saved, bytes)
+}
+
 func lostPatchTargets(t *testing.T, dir string) []string {
 	t.Helper()
 	// authored and shipped hold the shaders of the packed chunks before and
@@ -89,7 +151,11 @@ func lostPatchTargets(t *testing.T, dir string) []string {
 			}
 		}
 	}
-	searches := map[string]string{}
+	// pairs holds each shader of a packed chunk with what became of it there.
+	type pair struct{ chunk, authored, shipped string }
+	pairs := map[pair]bool{}
+	searches, searchedIn := map[string]string{}, map[string]map[string]bool{}
+	chunksOf := map[string][]string{}
 	packed, sources := map[string]bool{}, map[string]bool{}
 	for _, entry := range outputs {
 		for _, src := range entry.sources {
@@ -102,10 +168,22 @@ func lostPatchTargets(t *testing.T, dir string) []string {
 		if err != nil {
 			t.Fatal(err)
 		}
+		_, before := shaderStrings(t, built.code)
 		_, values := shaderStrings(t, packChunkShaders(entry.name, built.code))
 		add(shipped, values)
+		for i := range before {
+			if len(before) == len(values) && len(before[i]) >= 80 {
+				pairs[pair{entry.name, before[i], values[i]}] = true
+			}
+		}
 		for _, src := range entry.sources {
 			packed[src.rel] = true
+			chunksOf[src.rel] = append(chunksOf[src.rel], entry.name)
+		}
+	}
+	for rel := range patchesOtherChunk {
+		if !sources[rel] {
+			t.Fatalf("%s is in no chunk; update patchesOtherChunk", rel)
 		}
 	}
 	for rel := range sources {
@@ -120,6 +198,15 @@ func lostPatchTargets(t *testing.T, dir string) []string {
 		}
 		for search, line := range found {
 			searches[search] = fmt.Sprintf("%s:%d", strings.TrimPrefix(rel, "../runtime/"), line)
+			if searchedIn[search] == nil {
+				searchedIn[search] = map[string]bool{}
+			}
+			for _, chunk := range chunksOf[rel] {
+				searchedIn[search][chunk] = true
+			}
+			if chunk := patchesOtherChunk[rel]; chunk != "" {
+				searchedIn[search][chunk] = true
+			}
 		}
 	}
 	var lost []string
@@ -143,6 +230,12 @@ func lostPatchTargets(t *testing.T, dir string) []string {
 		checked++
 		if !anyShader(shipped, matches) {
 			lost = append(lost, fmt.Sprintf("%s: %q matches authored shaders and no shipped one", where, search))
+			continue
+		}
+		for shader := range pairs {
+			if searchedIn[search][shader.chunk] && matches(shader.authored) && !matches(shader.shipped) {
+				lost = append(lost, fmt.Sprintf("%s: %q no longer matches a shader of %s: %.90q", where, search, shader.chunk, shader.authored))
+			}
 		}
 	}
 	if checked < 100 {

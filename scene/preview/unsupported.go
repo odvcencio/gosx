@@ -99,7 +99,8 @@ var instanceFields = fieldTable{
 	drawn: shapeDrawn + "Count Transforms CompressedTransforms TransformStride CastShadow",
 	ignored: "Colors Attributes Wind Overlay OverlayOrder Detail LODGroup LODLevel LODMinDistance LODMaxDistance " +
 		"Transition InState OutState Live CullKernelWGSL",
-	elsewhere: "Vertices VerticesURL ReceiveShadow",
+	// geometryDiagnostic names a batch of lines as a whole.
+	elsewhere: "Vertices VerticesURL ReceiveShadow Points LineSegments LineWidth LineDash DashSize GapSize",
 	// PreviewTransforms is an early copy of Transforms. X, Y and Z hold the
 	// centre that the LOD fields measure from.
 	inert: "Pickable PreviewTransforms CullKernelWGSLRef CullKernelEntry CullRadius CullBackend X Y Z",

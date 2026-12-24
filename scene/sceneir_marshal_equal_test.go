@@ -67,6 +67,9 @@ import (
 // ghost, glass, glow, matte) now write "wireframe":false when the pointer is
 // nil, and a camera with a position writes all of x, y and z. No other byte of
 // any case moved.
+//
+// Regenerated for dashed lines on both GPU backends: scenes with a dashed line
+// material drop the line-dashed degradation from their verdict.
 const sceneIRGoldenPath = "testdata/sceneir_marshal_golden.json"
 
 // sceneIRGoldenCases is the number of generated scenes in the corpus.
