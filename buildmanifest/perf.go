@@ -14,6 +14,10 @@ import (
 
 const maxPerfAssetBytes = 2 << 20
 
+// perfIndentGrowth bounds how many times longer indentation makes the compact
+// metadata: a line break and at most ten spaces beside one byte.
+const perfIndentGrowth = 12
+
 // PerfAssetUses describes versioned reachability evidence. A nil field in an
 // older manifest means unknown reachability, even when compatibility validation
 // succeeds. It never establishes a certified performance pass.
@@ -35,8 +39,6 @@ type PerfAssetUse struct {
 	Dependencies []string `json:"dependencies"`
 }
 
-var perfPathPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$`)
-var perfHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var perfAppPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,47}$`)
 
 // PerfAssetError contains only a fixed code and a location, never input values.
@@ -57,6 +59,9 @@ func (p PerfAssetUses) MarshalJSON() ([]byte, error) {
 	data, err := json.Marshal(plain(p))
 	if err != nil || len(data) > maxPerfAssetBytes {
 		return nil, perfError("")
+	}
+	if len(data) <= maxPerfAssetBytes/perfIndentGrowth {
+		return data, nil
 	}
 	var indented bytes.Buffer
 	if err := json.Indent(&indented, data, "  ", "  "); err != nil || indented.Len() > maxPerfAssetBytes {
@@ -158,12 +163,33 @@ func perfObject(data []byte, required []string) (map[string]json.RawMessage, err
 	return fields, nil
 }
 
+// perfPath reports whether value is one or more names of [A-Za-z0-9_.-] joined
+// by slashes, none of them "." or "..". Every graph check runs it on every URL
+// and dependency, so it does not use a regular expression.
 func perfPath(value string) bool {
-	if len(value) == 0 || len(value) > 240 || !perfPathPattern.MatchString(value) {
+	if len(value) > 240 {
 		return false
 	}
-	for _, part := range strings.Split(value, "/") {
-		if part == "." || part == ".." {
+	for part := range strings.SplitSeq(value, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+		for i := range len(part) {
+			c := part[i]
+			if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_' && c != '.' && c != '-' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func perfHash(value string) bool {
+	if len(value) != 64 {
+		return false
+	}
+	for i := range len(value) {
+		if c := value[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			return false
 		}
 	}
@@ -297,7 +323,7 @@ func validatePerfAssetUse(a PerfAssetUse, location string) error {
 		field string
 		valid bool
 	}{
-		{"id", perfPath(a.ID)}, {"sha256", perfHashPattern.MatchString(a.SHA256)}, {"url", perfURL(a.URL)},
+		{"id", perfPath(a.ID)}, {"sha256", perfHash(a.SHA256)}, {"url", perfURL(a.URL)},
 		{"owner", perfEnum(a.Owner, "framework", "app")},
 		{"kind", perfEnum(a.Kind, "html", "js", "wasm", "program", "css", "font", "image", "model", "video", "other")},
 		{"phase", perfEnum(a.Phase, "critical", "startup", "after-ready", "dormant")},

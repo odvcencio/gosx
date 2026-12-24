@@ -754,57 +754,55 @@ func splitUnitPackages(plan testPlan) ([][]string, error) {
 // raceHeavy lists, for each race shard, its slowest packages in the order they
 // start. A long package that starts last would run alone while the other CPUs
 // wait. perf/ouroboros, which has its own flags, and raceAlone run after the
-// others. Seconds are from main run 51560866131. Measure again from the log of a
-// full run before moving a package.
+// others. Seconds are means of ci runs 51603627753, 51611967592 and 51618260950,
+// less the repeated work that later changes removed. Measure again from the log
+// of a full run before moving a package.
 var raceHeavy = [][]string{
 	{ // shard 0
-		"perf/budget",                   // 1631s
-		"assetpipe/texture",             // 114s
-		"game/audio/speech/voicerender", // 107s
+		"perf/budget",                   // 643s
+		"route",                         // 184s
+		"examples/gosx-docs",            // 148s
+		"game/audio/speech/voicerender", // 115s
+		"assetpipe/texture",             // 87s
 		"scripts/apigate",               // 87s
-		"examples/gosx-docs",            // 74s
-		"buildmanifest",                 // 66s
-		"examples/dashboard",            // 58s
-		"physics",                       // 49s
+		"buildmanifest",                 // 85s
+		"physics",                       // 32s
 	},
 	{ // shard 1
-		"internal/runtimebundle",                // 1299s
-		"scripts/provefix",                      // 238s
-		"scripts/pkgmap",                        // 176s
-		"examples/gosx-docs/app/demos/eulerian", // 131s
-		"route",                                 // 111s
-		"netplay",                               // 103s
-		"scripts/staticgate",                    // 76s
-		"assetpipe",                             // 67s
-		"render/bundle",                         // 56s
-		"hub",                                   // 53s
+		"internal/runtimebundle",                // 549s
+		"scripts/provefix",                      // 236s
+		"scripts/pkgmap",                        // 141s
+		"scripts/staticgate",                    // 107s
+		"netplay",                               // 100s
+		"examples/gosx-docs/app/demos/eulerian", // 96s
+		"render/bundle",                         // 58s
+		"assetpipe",                             // 56s
+		"hub",                                   // 36s
 	},
 	{ // shard 2
-		"island",              // 481s
-		".",                   // 410s
-		"ir/golower",          // 337s
-		"scene",               // 246s
-		"scene/preview",       // 218s
-		"render/gpu/headless", // 118s
+		"island",              // 308s
+		"scene/preview",       // 228s
+		"scene",               // 166s
+		".",                   // 139s
+		"render/gpu/headless", // 131s
+		"internal/budgetci",   // 129s
 		"perf/ouroboros",      // 110s
-		"scene/harness",       // 73s
+		"telemetry",           // 99s
 		"internal/uirecipe",   // 60s
-		"internal/claimcheck", // 39s
-		"imagepipe",           // 37s
+		"scene/harness",       // 56s
+		"internal/claimcheck", // 48s
+		"imagepipe",           // 27s
 	},
 	{ // shard 3
-		"ir",                                   // 827s
-		"perf/wire",                            // 363s
-		"internal/webgpulimits",                // 258s
-		"examples/gosx-docs/internal/beachgen", // 224s
-		"internal/budgetci",                    // 126s
-		"assetpipe/texture/bc7",                // 113s
-		"dev",                                  // 90s
-		"telemetry",                            // 87s
-		"examples/gosx-docs/app/demos/beacon",  // 68s
-		"client/vm",                            // 60s
-		"scripts/depgate",                      // 41s
-		"hub/redis",                            // 138s next to other packages
+		"ir",                                   // 633s
+		"perf/wire",                            // 367s
+		"examples/gosx-docs/internal/beachgen", // 123s
+		"assetpipe/texture/bc7",                // 94s
+		"client/vm",                            // 70s
+		"examples/gosx-docs/app/demos/beacon",  // 64s
+		"internal/webgpulimits",                // 34s
+		"scripts/depgate",                      // 32s
+		"hub/redis",                            // 84s; runs alone
 	},
 }
 

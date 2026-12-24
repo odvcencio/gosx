@@ -5,6 +5,7 @@ package strictcheck
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -525,7 +526,7 @@ func strictGoCheckCacheKey(files []transpile.PackageFile, generated, sharedOverl
 		GOWORK       string
 		GOFLAGS      string
 		GoSources    map[string][]byte
-		LocalSources map[string][]byte
+		LocalSources map[string]string
 	}{
 		Generated:    generated,
 		Shared:       sharedOverlay,
@@ -533,7 +534,7 @@ func strictGoCheckCacheKey(files []transpile.PackageFile, generated, sharedOverl
 		GOWORK:       opts.GOWORK,
 		GOFLAGS:      opts.GOFLAGS,
 		GoSources:    make(map[string][]byte),
-		LocalSources: make(map[string][]byte),
+		LocalSources: make(map[string]string),
 	}
 	for _, file := range files {
 		inputs.Files = append(inputs.Files, sourceFile{Path: file.Path, Source: file.Source})
@@ -579,8 +580,8 @@ func strictGoCheckCacheKey(files []transpile.PackageFile, generated, sharedOverl
 // localGoSourceSnapshot fingerprints module and workspace sources, not just the
 // checked directory. The cache only stores successful type checks, so a local
 // package edit must invalidate a previous success even when the .gsx package is
-// unchanged.
-func localGoSourceSnapshot(dir string) (map[string][]byte, bool) {
+// unchanged. It keeps digests, because a module can hold tens of megabytes.
+func localGoSourceSnapshot(dir string) (map[string]string, bool) {
 	findModuleRoot := func(from string) string {
 		for cur := from; cur != ""; cur = filepath.Dir(cur) {
 			if _, err := os.Stat(filepath.Join(cur, "go.mod")); err == nil {
@@ -707,7 +708,7 @@ func localGoSourceSnapshot(dir string) (map[string][]byte, bool) {
 			}
 		}
 	}
-	sources := make(map[string][]byte)
+	sources := make(map[string]string)
 	for sourceRoot := range roots {
 		err := filepath.WalkDir(sourceRoot, func(path string, entry os.DirEntry, walkErr error) error {
 			if walkErr != nil {
@@ -727,7 +728,8 @@ func localGoSourceSnapshot(dir string) (map[string][]byte, bool) {
 			if err != nil {
 				return err
 			}
-			sources[filepath.Clean(path)] = data
+			sum := sha256.Sum256(data)
+			sources[filepath.Clean(path)] = hex.EncodeToString(sum[:])
 			return nil
 		})
 		if err != nil {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"m31labs.dev/gosx/internal/runtimetestroot"
@@ -33,12 +34,8 @@ func Root(tb testing.TB) string {
 func File(tb testing.TB, name string) string {
 	tb.Helper()
 	root := Root(tb)
-	data, err := os.ReadFile(filepath.Join(root, "runtime-test-files.json"))
+	files, err := fileList(root)
 	if err != nil {
-		tb.Fatal(err)
-	}
-	var files map[string]string
-	if err := json.Unmarshal(data, &files); err != nil {
 		tb.Fatal(err)
 	}
 	file, ok := files[name]
@@ -46,6 +43,26 @@ func File(tb testing.TB, name string) string {
 		tb.Fatalf("no built runtime output %q", name)
 	}
 	return filepath.Join(root, filepath.FromSlash(file))
+}
+
+// fileLists holds the decoded file list of each root. A root is named after
+// its contents, so its list cannot change.
+var fileLists sync.Map
+
+func fileList(root string) (map[string]string, error) {
+	if files, ok := fileLists.Load(root); ok {
+		return files.(map[string]string), nil
+	}
+	data, err := os.ReadFile(filepath.Join(root, "runtime-test-files.json"))
+	if err != nil {
+		return nil, err
+	}
+	var files map[string]string
+	if err := json.Unmarshal(data, &files); err != nil {
+		return nil, err
+	}
+	fileLists.Store(root, files)
+	return files, nil
 }
 
 // ReadFile reads a built script or sidecar and fails the test on error.

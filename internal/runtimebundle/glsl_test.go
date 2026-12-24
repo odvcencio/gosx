@@ -1,6 +1,10 @@
 package runtimebundle
 
 import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -319,6 +323,49 @@ func TestPackedShadersLoseOnlySpacesThatMeanNothing(t *testing.T) {
 		want := "const GLSL_T = `\n" + c.want + "\n`;\nconst patched = GLSL_T.replace(\"color = base * 2.0;\", \"\");\n"
 		if got := packBuiltinGLSL(source); got != want {
 			t.Errorf("%s: got %q, want %q", c.name, strings.Split(got, "\n")[1], c.want)
+		}
+	}
+}
+
+// The marks are those of a regular expression with the names as alternatives:
+// in the sources of a bundle with many shaders, and where names touch, repeat
+// or stop short.
+func TestCodeMarksMatchARegularExpression(t *testing.T) {
+	clientJS := shippedClientJS(t)
+	var shipped strings.Builder
+	for _, out := range outputs {
+		if out.name != "bootstrap-feature-scene3d-gi.js" {
+			continue
+		}
+		for _, src := range out.sources {
+			code, err := os.ReadFile(filepath.Join(clientJS, filepath.FromSlash(src.rel)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			shipped.Write(code)
+		}
+	}
+	for _, names := range [][]string{quoteMark, shaderNameMark, packMark} {
+		var alternatives []string
+		var touching strings.Builder
+		for _, a := range names {
+			alternatives = append(alternatives, regexp.QuoteMeta(a))
+			for _, b := range names {
+				touching.WriteString(a + b + b + " " + a + b[:len(b)-1] + "\n" + b[1:] + a)
+			}
+		}
+		pattern := regexp.MustCompile(strings.Join(alternatives, "|"))
+		for _, code := range []string{"", "no marks", names[0], touching.String(), shipped.String()} {
+			var want codeMarks
+			for _, match := range pattern.FindAllStringIndex(code, -1) {
+				want = append(want, match[0])
+			}
+			if code == shipped.String() && len(want) == 0 {
+				t.Errorf("no %q in the bundle's sources", names)
+			}
+			if got := findCodeMarks(names, code); !slices.Equal(got, want) {
+				t.Errorf("%q in %.40q: %d marks, want %d", names, code, len(got), len(want))
+			}
 		}
 	}
 }

@@ -5,11 +5,14 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"math/rand"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 
 	"m31labs.dev/gosx/client/vm"
+	"m31labs.dev/gosx/island/program"
 )
 
 func TestLowerASTFilesRejectsInvalidPackages(t *testing.T) {
@@ -112,5 +115,62 @@ func F() int { return a }`)
 	got := machine.EvalWithFrame(handler.Body[0])
 	if int(got.Number()) != 7 {
 		t.Errorf("F() = %d, want 7 (a must initialize from b regardless of declaration order)", int(got.Number()))
+	}
+}
+
+// Order random dependency graphs, cycles included, and compare each with a
+// plain search that always takes the first variable that is ready.
+func TestPackageSignalOrderTakesTheFirstReady(t *testing.T) {
+	random := rand.New(rand.NewSource(1))
+	for round := 0; round < 200; round++ {
+		n := 1 + random.Intn(12)
+		c := &lowerCtx{prog: &program.Program{}}
+		deps := make([]map[int]bool, n)
+		for i := range deps {
+			deps[i] = map[int]bool{}
+			sum := program.Expr{Op: program.OpAdd}
+			for range random.Intn(3) {
+				dep := random.Intn(n)
+				if dep != i {
+					deps[i][dep] = true
+				}
+				sum.Operands = append(sum.Operands, program.ExprID(len(c.exprs)))
+				c.exprs = append(c.exprs, program.Expr{Op: program.OpLocalGet, Value: "v" + strconv.Itoa(dep)})
+			}
+			c.prog.Signals = append(c.prog.Signals, program.SignalDef{Name: "v" + strconv.Itoa(i), Init: program.ExprID(len(c.exprs))})
+			c.exprs = append(c.exprs, sum)
+		}
+		var want []string
+		done := map[int]bool{}
+		for len(want) < n {
+			next := -1
+			for i := n - 1; i >= 0; i-- {
+				ready := !done[i]
+				for dep := range deps[i] {
+					ready = ready && done[dep]
+				}
+				if ready {
+					next = i
+				}
+			}
+			if next < 0 {
+				for i := range n {
+					if !done[i] {
+						want = append(want, "v"+strconv.Itoa(i))
+					}
+				}
+				break
+			}
+			done[next] = true
+			want = append(want, "v"+strconv.Itoa(next))
+		}
+		c.orderPackageSignals()
+		var got []string
+		for _, sig := range c.prog.Signals {
+			got = append(got, sig.Name)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("round %d: order = %v, want %v for %v", round, got, want, deps)
+		}
 	}
 }
