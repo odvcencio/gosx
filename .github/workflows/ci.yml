@@ -956,7 +956,7 @@ jobs:
       - name: Install runtime test dependencies
         run: cd client/runtime && npm ci
 
-      - name: Studio and browser benchmark tests
+      - name: Studio tests
         if: matrix.shard == 0
         run: node --test --test-concurrency=2 dev/studio_ui/*.test.mts
 
