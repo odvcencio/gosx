@@ -206,13 +206,13 @@ func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
 			scene.Points{ID: "stars", Count: 1, Positions: []scene.Vector3{{}}},
 			scene.Sprite{ID: "flag", Src: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGM4Mc3GZtoJxjybaRo9RwAqIwXu7gJnSAAAAABJRU5ErkJggg=="},
 		),
-		PostFX: scene.PostFX{Effects: []scene.PostEffect{scene.GTAO{}, scene.SSR{}, scene.TAA{}}},
+		PostFX: scene.PostFX{Effects: []scene.PostEffect{scene.GTAO{}, scene.SSR{}, scene.TAA{}, scene.Tonemap{}, scene.Vignette{}}},
 	}, preview.Options{})
 	record := scene.ProjectedDecal{}.Record(0, 0)
 	dirt := scene.ProjectedDecal{}.Record(1, 1)
 	frame.PostEffects = append(frame.PostEffects, engine.RenderPostEffect{Kind: "decals",
 		Materials: []engine.RenderDecalMaterial{{Name: "paint"}, {Name: "dirt", Blend: "multiply"}}, Records: append(record[:], dirt[:]...)})
-	frame.PostEffects = append(frame.PostEffects, engine.RenderPostEffect{Kind: "contactShadows"}, engine.RenderPostEffect{Kind: "godRays"}, engine.RenderPostEffect{Kind: "motionBlur"})
+	frame.PostEffects = append(frame.PostEffects, engine.RenderPostEffect{Kind: "contactShadows"}, engine.RenderPostEffect{Kind: "godRays"}, engine.RenderPostEffect{Kind: "motionBlur"}, engine.RenderPostEffect{Kind: "fxaa"}, engine.RenderPostEffect{Kind: "sharpen"}, engine.RenderPostEffect{Kind: "grain"})
 	// The box is see-through. Add the other three kinds of movers.
 	solid, bent, bentSolid := frame.InstancedMeshes[0], frame.InstancedMeshes[0], frame.InstancedMeshes[0]
 	frame.Materials = append(frame.Materials, engine.RenderMaterial{Kind: "standard", Color: "#ff2000"})
@@ -239,12 +239,12 @@ func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
 	if err := renderer.Frame(frame, 16, 16, 0); err != nil {
 		t.Fatal(err)
 	}
-	for _, label := range []string{"bundle.postfx.contacts", "bundle.motionBlur.velocity", "bundle.motionBlur.tiles", "bundle.motionBlur.neighbors", "bundle.postfx.motionBlur", "bundle.lit.weighted", "bundle.lit.skinned.weighted", "bundle.weighted.over", "bundle.godRays.trace", "bundle.postfx.godRays", "bundle.smaa.edges", "bundle.smaa.weights", "bundle.postfx.smaa",
+	for _, label := range []string{"bundle.postfx.contacts", "bundle.postfx.sharpen", "bundle.postfx.edges", "bundle.postfx.grain", "bundle.motionBlur.velocity", "bundle.motionBlur.tiles", "bundle.motionBlur.neighbors", "bundle.postfx.motionBlur", "bundle.lit.weighted", "bundle.lit.skinned.weighted", "bundle.weighted.over", "bundle.godRays.trace", "bundle.postfx.godRays", "bundle.smaa.edges", "bundle.smaa.weights", "bundle.postfx.smaa",
 		"bundle.decals", "bundle.decals.multiply", "bundle.sky", "bundle.points", "bundle.sprites", "bundle.wideLine.opaque",
 		"bundle.postfx.temporal", "bundle.postfx.temporalStore", "bundle.postfx.final",
 		"bundle.motion", "bundle.motion.mask", "bundle.motion.skinned", "bundle.motion.skinned.mask",
 		"bundle.lit.normals", "bundle.lit.skinned.normals", "bundle.reflections.trace", "bundle.postfx.reflections",
-		"bundle.occlusion.gather", "bundle.occlusion.blend", "bundle.postfx.occlusion"} {
+		"bundle.occlusion.gather", "bundle.occlusion.blend", "bundle.postfx.occlusion", "bundle.postfx.toneCurve"} {
 		if !device.built[label] {
 			t.Errorf("the frame builds no pipeline %s", label)
 		}

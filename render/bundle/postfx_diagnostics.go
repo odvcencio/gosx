@@ -78,49 +78,6 @@ func appendPostEffectDiagnostics(out []engine.RenderDiagnostic, b engine.RenderB
 	return out
 }
 
-// nativePostEffectKind returns the canonical name of a post effect that the
-// native renderer runs, or "" for an effect it has no pass for.
-// TestEveryPostEffectKindRunsOrIsReported checks it against the scene package.
-func nativePostEffectKind(kind string) string {
-	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case "ssao":
-		return "ssao"
-	case "dof":
-		return "dof"
-	case "decals":
-		return "decals"
-	case "contactshadows":
-		return "contactshadows"
-	case "vignette":
-		return "vignette"
-	case "colorgrade", "color-grade":
-		return "colorgrade"
-	case "bloom":
-		return "bloom"
-	case "tonemapping", "tonemap", "tone-mapping":
-		return "tonemapping"
-	case "fxaa":
-		return "fxaa" // The last pass of every frame, asked for or not.
-	case "godrays":
-		return "godrays"
-	case "motionblur":
-		return "motionblur"
-	case "smaa":
-		return "smaa" // Takes the place of FXAA in the last pass.
-	case "taa":
-		return "taa"
-	case "wboit":
-		return "wboit"
-	case "ssr":
-		return "ssr"
-	case "gtao":
-		return "gtao"
-	case "custompost":
-		return "custompost"
-	}
-	return ""
-}
-
 // postEffectRepeats reports whether an earlier effect already took the one slot
 // the renderer has for this kind. A specular bloom never takes the bloom slot.
 func postEffectRepeats(earlier []engine.RenderPostEffect, effect engine.RenderPostEffect) bool {

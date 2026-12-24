@@ -102,9 +102,10 @@ func cloneTestRGBA(src *image.RGBA) *image.RGBA {
 // halves matter: a shaded pass that changes nothing is a dead implementation,
 // and a copied pass that changes something means a stray write.
 func TestNativePostFXPassesKeepTheFrame(t *testing.T) {
-	// The baseline runs the present pass too. A frame with no post effect at all
-	// takes the other path, where the materials write screen color themselves.
-	baseline := renderPostFXProbe(t, postFXProbeScene(engine.RenderPostEffect{Kind: "tonemap", Mode: "aces"}))
+	// Every frame lists the tone curve, so they differ in the named effect alone. A
+	// frame that lists none runs the curve elsewhere and keeps the background.
+	curve := engine.RenderPostEffect{Kind: "tonemap", Mode: "aces"}
+	baseline := renderPostFXProbe(t, postFXProbeScene(curve))
 	baseColors, baseVariance := frameEvidence(baseline)
 	if baseColors < 8 || baseVariance < 0.002 {
 		t.Fatalf("the probe scene itself draws nothing: %d colours, variance %.6f", baseColors, baseVariance)
@@ -117,26 +118,26 @@ func TestNativePostFXPassesKeepTheFrame(t *testing.T) {
 	}{
 		// Bloom runs: the bright pass, both blurs and the compose add all
 		// execute on the CPU now.
-		{"bloom", true, []engine.RenderPostEffect{{Kind: "bloom", Threshold: 0.4, Intensity: 1.2, Radius: 6}}},
+		{"bloom", true, []engine.RenderPostEffect{{Kind: "bloom", Threshold: 0.4, Intensity: 1.2, Radius: 6}, curve}},
 		// A tone-map effect with no mode resolves to ACES, which the baseline
 		// frame already uses, so the frame does not move.
 		{"tonemap", false, []engine.RenderPostEffect{{Kind: "tonemap"}}},
-		{"vignette", true, []engine.RenderPostEffect{{Kind: "vignette", Intensity: 1}}},
+		{"vignette", true, []engine.RenderPostEffect{curve, {Kind: "vignette", Intensity: 1}}},
 		// A colour grade with no parameters resolves to exposure, contrast and
 		// saturation all one, which is the identity.
-		{"colorgrade", false, []engine.RenderPostEffect{{Kind: "colorgrade"}}},
-		{"colorgrade-desaturate", true, []engine.RenderPostEffect{
+		{"colorgrade", false, []engine.RenderPostEffect{{Kind: "colorgrade"}, curve}},
+		{"colorgrade-desaturate", true, []engine.RenderPostEffect{curve,
 			{Kind: "colorgrade", Params: map[string]float64{"saturation": 0.1}},
 		}},
-		{"ssao", true, []engine.RenderPostEffect{{Kind: "ssao", Radius: 4, Intensity: 1.2}}},
-		{"dof", true, []engine.RenderPostEffect{{Kind: "dof", Params: map[string]float64{"aperture": 1.2, "focusDistance": 0.5}}}},
+		{"ssao", true, []engine.RenderPostEffect{{Kind: "ssao", Radius: 4, Intensity: 1.2}, curve}},
+		{"dof", true, []engine.RenderPostEffect{{Kind: "dof", Params: map[string]float64{"aperture": 1.2, "focusDistance": 0.5}}, curve}},
 		{"chain", true, []engine.RenderPostEffect{
 			{Kind: "bloom", Intensity: 1.2}, {Kind: "ssao"}, {Kind: "dof"},
 			{Kind: "vignette", Intensity: 1}, {Kind: "colorgrade"}, {Kind: "tonemap"},
 		}},
 		// Two effects put the chain's scratch target back on the input side, so
 		// this case covers the ping-pong direction the single cases never reach.
-		{"pingpong", true, []engine.RenderPostEffect{{Kind: "vignette", Intensity: 1}, {Kind: "colorgrade"}}},
+		{"pingpong", true, []engine.RenderPostEffect{curve, {Kind: "vignette", Intensity: 1}, {Kind: "colorgrade"}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

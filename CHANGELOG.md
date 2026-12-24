@@ -99,8 +99,15 @@
 - **Projected decals in the native renderer (`render/bundle`):**
   - `scene.Decals` runs in native scenes, previews and posters, with every setting of the browser: atlas cells, lit and multiply materials, normal, roughness and emissive maps, layers and fades. Before, native scenes reported the effect and left it out. A native program adds the records of a `DecalPool` to `RenderPostEffect.Records` itself; a pool that is only named is reported.
   - `gpu.BlendDst` multiplies by the color of the target, on every backend.
+- **Sharpening and film grain in the native renderer (`render/bundle`):**
+  - `scene.Sharpen` and `scene.Grain` run in native scenes, previews and posters, with every setting of the browser. Before, native scenes reported both and left them out.
+  - FXAA then runs in front of them, so it doesn't smooth the grain away. A scene that lists `scene.FXAA` behind them keeps that order.
 - **Ambient occlusion with a horizon in the native renderer (`render/bundle`):**
   - `scene.GTAO` runs in native scenes, previews and posters, with every setting of the browser. Before, native scenes reported the effect and left it out. Corners and contacts lose part of their ambient light, direct light stays, and the noise is averaged over the frames. A flat floor seen at a flat angle keeps its light, which it does not in the browser yet.
+- **Post effects in the native renderer look as in the browser (`render/bundle`):**
+  - The tone curve runs at its place among the effects. Effects behind it, such as `ColorGrade` and `Vignette`, work on the colors of the screen, and effects in front of it on light. Before, native scenes always applied the curve last, so a grade came out with other colors.
+  - A `Background` keeps its authored color when an effect runs and the scene sets no tone curve. Before, `Bloom` or `Vignette` made it lighter. A curve from `Environment.ToneMapping`, `Environment.Exposure` or `scene.Tonemap` takes the background along, as in the browser.
+  - Native scenes with post effects therefore change their look. Scenes without effects stay as they are. Previews no longer warn about `toneMapping.environment`.
 - **Bright colors in CPU-rendered 3D pictures (`render/gpu/headless`):**
   - Posters, `gosx scene` and picture tests cut every color at full brightness before tone mapping, which shifted the hue of bright objects and weakened bloom. Half-float targets now keep the bright values, as a GPU does. GPU rendering is unchanged.
 - **Material changes on meshlet assets (`client/runtime/scene3d`):**

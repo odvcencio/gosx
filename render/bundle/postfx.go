@@ -50,12 +50,23 @@ func surfaceUsesHDR10(format gpu.TextureFormat) bool {
 // writes a display-linear LDR image into postFXFormat; the dedicated FXAA pass
 // then filters that image into the swap chain.
 func (r *Renderer) buildPresentPipeline() error {
+	pipeline, err := r.composePipeline("bundle.present", postFXFormat)
+	if err != nil {
+		return err
+	}
+	r.presentPipeline = pipeline
+	r.presentBGLayout = pipeline.GetBindGroupLayout(0)
+	return nil
+}
+
+// composePipeline adds bloom and applies the tone curve on the way to format.
+func (r *Renderer) composePipeline(label string, format gpu.TextureFormat) (gpu.RenderPipeline, error) {
 	shader, err := r.device.CreateShaderModule(gpu.ShaderDesc{
 		SourceWGSL: composePresentWGSL,
 		Label:      "bundle.present.compose",
 	})
 	if err != nil {
-		return fmt.Errorf("bundle.buildPresentPipeline: %w", err)
+		return nil, fmt.Errorf("bundle.composePipeline: %w", err)
 	}
 	pipeline, err := r.device.CreateRenderPipeline(gpu.RenderPipelineDesc{
 		Vertex: gpu.VertexStageDesc{
@@ -66,7 +77,7 @@ func (r *Renderer) buildPresentPipeline() error {
 			Module:     shader,
 			EntryPoint: "fragmentMain",
 			Targets: []gpu.ColorTargetState{
-				{Format: postFXFormat, WriteMask: gpu.ColorWriteAll},
+				{Format: format, WriteMask: gpu.ColorWriteAll},
 			},
 		},
 		Primitive: gpu.PrimitiveState{
@@ -75,14 +86,12 @@ func (r *Renderer) buildPresentPipeline() error {
 			FrontFace: gpu.FrontFaceCCW,
 		},
 		AutoLayout: true,
-		Label:      "bundle.present",
+		Label:      label,
 	})
 	if err != nil {
-		return fmt.Errorf("bundle.buildPresentPipeline: %w", err)
+		return nil, fmt.Errorf("bundle.composePipeline: %w", err)
 	}
-	r.presentPipeline = pipeline
-	r.presentBGLayout = pipeline.GetBindGroupLayout(0)
-	return nil
+	return pipeline, nil
 }
 
 func (r *Renderer) buildFXAAPipeline() error {

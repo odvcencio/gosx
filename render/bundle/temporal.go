@@ -511,7 +511,8 @@ func (r *Renderer) destroyTemporal() {
 
 // recordFinalPass writes the finished picture to the surface, through FXAA unless
 // the history already smoothed the edges. An FXAA effect in the chain still runs. An
-// SMAA effect takes the place of FXAA.
+// SMAA effect takes the place of FXAA. FXAA that ran in front of sharpen or grain
+// doesn't run again.
 func (r *Renderer) recordFinalPass(enc gpu.CommandEncoder, surfaceView gpu.TextureView, effects []engine.RenderPostEffect) error {
 	if i := smaaEffect(effects); i >= 0 {
 		if err := r.prepareSMAA(effects[i]); err != nil {
@@ -527,7 +528,7 @@ func (r *Renderer) recordFinalPass(enc gpu.CommandEncoder, surfaceView gpu.Textu
 	for i := range effects {
 		plain = plain && !isPostEffect(effects[i], "fxaa")
 	}
-	if !plain {
+	if !plain && r.earlyEdges.pipeline == nil {
 		r.recordFXAAPass(enc, surfaceView)
 		return nil
 	}

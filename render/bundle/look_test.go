@@ -110,7 +110,7 @@ func TestLitColorKeepsItsToneCurve(t *testing.T) {
 	for _, mode := range []string{"none", "aces", "reinhard", "filmic"} {
 		env := engine.RenderEnvironment{ToneMapping: mode, Exposure: 1.3, AmbientColor: "#ffffff", AmbientIntensity: 0.7}
 		direct := lookFrame(t, env, nil, material, lookBox("a", 0, 1, 0))
-		present := lookFrame(t, env, []engine.RenderPostEffect{{Kind: "colorgrade"}}, material, lookBox("a", 0, 1, 0))
+		present := lookFrame(t, env, []engine.RenderPostEffect{{Kind: "tonemap"}}, material, lookBox("a", 0, 1, 0))
 		if !near(direct, present, 1) || direct == [3]uint8{} {
 			t.Errorf("tone mapping %q: the material draws %v and the present pass %v", mode, direct, present)
 		}
@@ -119,7 +119,8 @@ func TestLitColorKeepsItsToneCurve(t *testing.T) {
 
 func TestDisplayParamsFollowTheOutput(t *testing.T) {
 	scene := engine.RenderBundle{Environment: engine.RenderEnvironment{Exposure: 2}}
-	effect := engine.RenderBundle{PostEffects: []engine.RenderPostEffect{{Kind: "vignette"}}}
+	effect := engine.RenderBundle{PostEffects: []engine.RenderPostEffect{{Kind: "tonemap"}}}
+	screen := engine.RenderBundle{PostEffects: []engine.RenderPostEffect{{Kind: "vignette"}}}
 	skipped := engine.RenderBundle{PostEffects: []engine.RenderPostEffect{{Kind: "taa"}}}
 	for name, tc := range map[string]struct {
 		srgb   bool
@@ -131,6 +132,7 @@ func TestDisplayParamsFollowTheOutput(t *testing.T) {
 		"hardware encoding": {true, gpu.FormatBGRA8UnormSRGB, scene, [4]float32{2, 2, 0, 0}},
 		"authored colors":   {false, gpu.FormatBGRA8Unorm, scene, [4]float32{2, 2, 0, 1}},
 		"post effect":       {true, gpu.FormatBGRA8Unorm, effect, [4]float32{}},
+		"screen effect":     {true, gpu.FormatBGRA8Unorm, screen, [4]float32{2, 1, 1, 0}},
 		"skipped effect":    {true, gpu.FormatBGRA8Unorm, skipped, [4]float32{2, 1, 1, 0}},
 	} {
 		r := &Renderer{srgbColors: tc.srgb, surfaceFormat: tc.format}

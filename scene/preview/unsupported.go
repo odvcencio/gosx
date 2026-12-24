@@ -488,14 +488,15 @@ func envelopeDiagnostics(data []byte) []engine.RenderDiagnostic {
 // postEffectParameters lists the numeric parameters that each native pass
 // reads. An effect that is absent has no pass, and its own diagnostic says so.
 var postEffectParameters = map[string]string{
-	"ssao":        "radius intensity strength bias",
-	"dof":         "focusDistance aperture maxBlur",
-	"gtao":        "radius intensity bias falloff slices steps bilateralBlur indirectStrength",
-	"ssr":         "maxDistance thickness roughnessLimit intensity maxSteps binarySteps edgeFade",
-	"vignette":    "intensity",
-	"colorgrade":  "exposure contrast saturation",
-	"bloom":       "threshold intensity strength radius scale",
-	"tonemapping": "exposure contrast",
+	"ssao":       "radius intensity strength bias",
+	"dof":        "focusDistance aperture maxBlur",
+	"gtao":       "radius intensity bias falloff slices steps bilateralBlur indirectStrength",
+	"ssr":        "maxDistance thickness roughnessLimit intensity maxSteps binarySteps edgeFade",
+	"vignette":   "intensity",
+	"colorgrade": "exposure contrast saturation",
+	"bloom":      "threshold intensity strength radius scale",
+	// environment marks the curve that comes from the environment.
+	"tonemapping": "exposure contrast environment",
 	"taa":         "historyWeight clampGamma depthThreshold trackInstances",
 	"decals":      "maxDistance",
 
@@ -504,6 +505,8 @@ var postEffectParameters = map[string]string{
 	"smaa":           "threshold maxSearchSteps cornerRounding",
 	"wboit":          "weightPower depthScale opacity",
 	"motionblur":     "strength maxBlur samples tileSize",
+	"sharpen":        "strength clamp",
+	"grain":          "intensity",
 }
 
 // postEffectFieldDiagnostics reports the numeric parameters that a native pass

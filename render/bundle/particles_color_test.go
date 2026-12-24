@@ -22,8 +22,8 @@ func TestParticleColorsFitTheSurfaceFormat(t *testing.T) {
 	}{
 		{"plain format", gpu.FormatBGRA8Unorm, nil, half},
 		{"format with encoding", gpu.FormatBGRA8UnormSRGB, nil, linearizeSRGB(half)},
-		// With a post effect the pass holds light, and the color goes in as before.
-		{"post effect", gpu.FormatBGRA8UnormSRGB, []engine.RenderPostEffect{{Kind: "vignette"}}, half},
+		// With a listed tone curve the pass holds light, and the color goes in as before.
+		{"tone curve", gpu.FormatBGRA8UnormSRGB, []engine.RenderPostEffect{{Kind: "tonemap"}}, half},
 	} {
 		device := newFakeDevice()
 		r, err := New(Config{Device: device, Surface: fakeSurface{}, SRGBColors: true})

@@ -71,11 +71,11 @@ func diagnosticCodes(diagnostics []engine.RenderDiagnostic) []string {
 // and the frame with the pass carries one diagnostic that names the pass.
 func TestHeadlessCustomPostIsReportedPassthrough(t *testing.T) {
 	custom := engine.RenderPostEffect{Kind: "customPost", Name: "GravLens", FragmentWGSL: customPostTestWGSL}
-	// Both frames run a neutral color grade. A frame with no post effect at all
-	// takes the other path, where the materials write screen color themselves.
-	neutral := engine.RenderPostEffect{Kind: "colorgrade"}
-	without, withoutDiagnostics := renderHeadlessFrame(t, customPostTestBundle(neutral))
-	with, diagnostics := renderHeadlessFrame(t, customPostTestBundle(neutral, custom))
+	// Both frames list the tone curve. A frame that lists no effect at all takes
+	// the other path, where the materials write screen color themselves.
+	curve := engine.RenderPostEffect{Kind: "tonemap"}
+	without, withoutDiagnostics := renderHeadlessFrame(t, customPostTestBundle(curve))
+	with, diagnostics := renderHeadlessFrame(t, customPostTestBundle(custom, curve))
 
 	if len(withoutDiagnostics) != 0 {
 		t.Fatalf("a frame with no custom pass reported %v", diagnosticCodes(withoutDiagnostics))
