@@ -193,6 +193,9 @@
   - The second `gosx dev` start of the documentation site takes 14 seconds instead of 77.
 - **`bootstrap.js` loads the open ocean on demand (`client/js`):**
   - It is 9 KB smaller (Brotli). An app that copies runtime files by hand needs `bootstrap-feature-scene3d-webgl-ocean.js` and `bootstrap-feature-scene3d-webgpu-ocean.js` beside it for scenes with `Environment.Ocean`.
+- **Faster releases (`.github/workflows`, `scripts`):**
+  - The release workflow leaves out the unit and CLI tests on a commit whose newest push or manual `ci` run passed, because that run covers them. Any other commit gets them in full.
+  - `scripts/check-release-ci.sh` no longer accepts a pull request run, which skips the slow jobs, as a passed `ci` run.
 
 ## v0.70.0
 
