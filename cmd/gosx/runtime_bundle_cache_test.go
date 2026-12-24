@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -190,6 +191,17 @@ func TestRuntimeCacheMatchesEveryCommittedOutput(t *testing.T) {
 	t.Logf("%d locked outputs matched; %d sidecars byte-identical; cold=%s warm=%s; selected module has no committed JavaScript", len(lock.Outputs), exactSidecars, cold, time.Since(start))
 }
 
+// workletProcessor returns the audio processor that is built into the binary.
+func workletProcessor(t *testing.T) []byte {
+	t.Helper()
+	_, encoded, _ := strings.Cut(worklet.DataURL(), ";base64,")
+	source, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || len(source) == 0 {
+		t.Fatalf("the built-in audio processor: %d bytes, %v", len(source), err)
+	}
+	return source
+}
+
 // Exercise the same standalone staging function used by gosx build and dev,
 // then compare HTTP responses with the still-embedded committed oracles.
 func proveServedRuntimeScripts(t *testing.T, cacheRoot, oracleRoot string) {
@@ -231,7 +243,7 @@ func proveServedRuntimeScripts(t *testing.T, cacheRoot, oracleRoot string) {
 				if name == "navigation" {
 					want = []byte(runtimehost.NavigationRuntime)
 				} else if name == "wasm-processor" {
-					want = worklet.Source()
+					want = workletProcessor(t)
 				} else {
 					for _, oracle := range runtimehost.ManagedRuntimeAssets() {
 						if oracle.Name == name {

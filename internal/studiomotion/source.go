@@ -33,7 +33,11 @@ type Source struct {
 	Motion    string
 	imports   map[string]string
 	offsets   []int
-	writes    map[*ast.Object]bool
+	// writes holds the declarations of the names that are assigned again or
+	// have their address taken. Names resolve to declarations syntactically, by
+	// ast.Ident.Obj: go/types gives up on parts of an expression whose types come
+	// from an import, and this package has only the one file.
+	writes map[token.Pos]bool
 }
 
 func Parse(name string, src []byte) (*Source, error) {
@@ -51,7 +55,7 @@ func Parse(name string, src []byte) (*Source, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Source{Bytes: src, File: file, Positions: fset.File(file.Pos()), offsets: offsets, imports: map[string]string{}, writes: map[*ast.Object]bool{}}
+	s := &Source{Bytes: src, File: file, Positions: fset.File(file.Pos()), offsets: offsets, imports: map[string]string{}, writes: map[token.Pos]bool{}}
 	for _, spec := range file.Imports {
 		path, _ := strconv.Unquote(spec.Path.Value)
 		alias := filepath.Base(path)
@@ -308,7 +312,7 @@ func Call(expr ast.Expr) (*ast.CallExpr, string, ast.Expr) {
 // Binding returns the initializer of a local binding with no observed writes.
 func (s *Source) Binding(expr ast.Expr) ast.Expr {
 	id, ok := expr.(*ast.Ident)
-	if !ok || id.Obj == nil || s.writes[id.Obj] {
+	if !ok || id.Obj == nil || s.writes[id.Obj.Pos()] {
 		return nil
 	}
 	switch decl := id.Obj.Decl.(type) {
@@ -389,12 +393,12 @@ func (s *Source) index() {
 		case *ast.AssignStmt:
 			for _, lhs := range e.Lhs {
 				if id, ok := lhs.(*ast.Ident); ok && id.Obj != nil && id.Obj.Decl != e {
-					s.writes[id.Obj] = true
+					s.writes[id.Obj.Pos()] = true
 				}
 			}
 		case *ast.UnaryExpr:
 			if id, ok := e.X.(*ast.Ident); ok && id.Obj != nil && e.Op == token.AND {
-				s.writes[id.Obj] = true
+				s.writes[id.Obj.Pos()] = true
 			}
 		}
 		return true

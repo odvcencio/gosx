@@ -10,8 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -91,9 +89,8 @@ func TestJSWasmImportsAvoidNetHTTP(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs go list")
 	}
-	gobin := filepath.Join(runtime.GOROOT(), "bin", "go")
 	list := func(args ...string) []string {
-		cmd := exec.Command(gobin, append([]string{"list"}, args...)...)
+		cmd := exec.Command("go", append([]string{"list"}, args...)...)
 		cmd.Env = append(cmd.Environ(), "GOOS=js", "GOARCH=wasm")
 		out, err := cmd.CombinedOutput()
 		if err != nil {

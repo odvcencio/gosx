@@ -1,5 +1,7 @@
 package web
 
+import "m31labs.dev/gosx/game/audio/worklet"
+
 // harnessJS runs before the GoSX bootstrap. It measures the page's main
 // thread frame by frame:
 //
@@ -214,7 +216,7 @@ S.collect = function(fromMS) {
 // AudioWorklet processor. Both play into the GoSX mixer's music bus
 // (window.__gosx.audioMixer, the mixer game/audio wraps). The kernel renders
 // on the AudioWorklet thread; the page only posts commands and reads state.
-const audioJS = `
+var audioJS = `
 (function(){
 "use strict";
 var S = window.__stress, mode = window.__stressRun.audio;
@@ -237,7 +239,7 @@ S.startAudio = async function() {
     }
     var ctx = mixer.context(fx ? { sampleRate: fx.rate } : {});
     await ctx.resume();
-    await ctx.audioWorklet.addModule("/audio/processor.js");
+    await ctx.audioWorklet.addModule("` + worklet.DataURL() + `");
     var module = await WebAssembly.compile(await (await fetch(wasmURL)).arrayBuffer());
     var opts = { m: module, r: "stress", l: 0, backend: backend, info: info };
     if (image) opts.i = image.buffer;

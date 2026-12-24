@@ -6,9 +6,7 @@ client/vm	U1000	field byObject is unused
 client/vm	U1000	field valid is unused
 client/vm	U1000	func buildCanvasBoardRenderBundle is unused
 client/wasm	U1000	field failure is unused
-cmd/gosx	SA1019	m31labs.dev/gosx/game/audio/worklet.Source is deprecated
 cmd/gosx/installerhost	U1000	var procPostQuitMessage is unused
-desktop	SA1019	syscall.StringToUTF16Ptr has been deprecated since Go 1.1
 desktop	U1000	func impApplicationShouldTerminate is unused
 desktop	U1000	func impMenuAction is unused
 desktop	U1000	func impNavigationFailed is unused
@@ -29,29 +27,17 @@ desktop	U1000	func msgSendZeroFP3 is unused
 desktop	U1000	func webBlockInvoke is unused
 desktop/bridge	U1000	field handlers is unused
 desktop/enginehost	U1000	field seen is unused
-dev	SA1019	(net/http/httputil.ReverseProxy).Director has been deprecated since Go 1.26 and an alternative has been available since Go 1.20
-dev	SA1019	(net/http/httputil.ReverseProxy).Director has been deprecated since Go 1.26 and an alternative has been available since Go 1.20
-dev	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
 examples/game-stress/engine	U1000	field posted is unused
 examples/game-stress/engine	U1000	field started is unused
-examples/game-stress/web	SA1019	m31labs.dev/gosx/game/audio/worklet.Source is deprecated
-examples/gosx-docs	SA1019	strings.Title has been deprecated since Go 1.18 and an alternative has been available since Go 1.0
 game/actions	U1000	field deadzone is unused
-game/audio	SA1019	runtime.GOROOT has been deprecated since Go 1.24
-game/audio/speech	SA1019	runtime.GOROOT has been deprecated since Go 1.24
-game/audio/speech	SA1019	runtime.GOROOT has been deprecated since Go 1.24
 game/audio/speech/voice	U1000	field dest is unused
 game/audio/speech/voicerender	U1000	func cache.has is unused
-game/audio/worklet	SA1019	runtime.GOROOT has been deprecated since Go 1.24
-game/netsync	SA1019	runtime.GOROOT has been deprecated since Go 1.24
 game/storage	U1000	func (*IndexedDBStore).settleQueuedWrite is unused
 internal/runtimebundle	U1000	func buildCompactedTypeScriptChunk is unused
 internal/runtimebundle	U1000	func bundleLock is unused
 internal/runtimebundle	U1000	func transpileChunkBody is unused
 internal/runtimebundle	U1000	func transpileSource is unused
 internal/runtimebundle	U1000	func updateBundleLock is unused
-internal/studiomotion	SA1019	go/ast.Object has been deprecated since Go 1.22 and an alternative has been available since Go 1.0
-internal/studiomotion	SA1019	go/ast.Object has been deprecated since Go 1.22 and an alternative has been available since Go 1.0
 ir	S1017	should replace this if statement with an unconditional strings.TrimPrefix
 ir	S1017	should replace this if statement with an unconditional strings.TrimPrefix
 ir	S1038	should use t.Fatalf(...) instead of t.Fatal(fmt.Sprintf(...))
@@ -60,9 +46,6 @@ island	U1000	func renderResolvedNode is unused
 lsp	U1000	func (*shadow).toShadow is unused
 lsp	U1000	type wsModule is unused
 lsp	U1000	var scene3DCommentRe is unused
-perf/ouroboros	SA1019	archive/tar.TypeRegA has been deprecated since Go 1.11 and an alternative has been available since Go 1.1
-perf/wire	SA1019	runtime.GOROOT has been deprecated since Go 1.24
-perf/wire	SA1019	runtime.GOROOT has been deprecated since Go 1.24
 physics	U1000	field queryOut is unused
 render/bundle	U1000	field initialized is unused
 render/bundle	U1000	func (*Renderer).describePick is unused
@@ -70,10 +53,6 @@ render/bundle	U1000	type pickState is unused
 render/bundle	U1000	type presentResources is unused
 room/store	U1000	field err is unused
 scene/preview	U1000	func greenRGBA is unused
-scene/vesseldeck	SA1019	m31labs.dev/gosx/scene.VesselDecksFromLayout is deprecated
-scene/vesseldeck	SA1019	m31labs.dev/gosx/scene.VesselDecksFromLayout is deprecated
-scene/vesseldeck	SA1019	m31labs.dev/gosx/scene.VesselDecksFromLayout is deprecated
-server	SA1019	m31labs.dev/gosx/game/audio/worklet.Source is deprecated
 server	U1000	func runSplatGeneration is unused
 server	U1000	func serveYouTubeAudioBridge is unused
 server/redis	U1000	func testServer.advance is unused

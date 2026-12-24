@@ -5,8 +5,6 @@ package speech
 import (
 	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -15,7 +13,7 @@ import (
 // js/wasm client imports (speech, speech/voice) do not pull in the render
 // tooling: no HTTP stack, no os/exec, no voicerender.
 func TestBrowserBuildLinksNoTooling(t *testing.T) {
-	cmd := exec.Command(filepath.Join(runtime.GOROOT(), "bin", "go"), "list", "-deps",
+	cmd := exec.Command("go", "list", "-deps",
 		"m31labs.dev/gosx/game/audio/speech", "m31labs.dev/gosx/game/audio/speech/voice")
 	for _, e := range os.Environ() {
 		if !strings.HasPrefix(e, "GOOS=") && !strings.HasPrefix(e, "GOARCH=") && !strings.HasPrefix(e, "GOWORK=") && !strings.HasPrefix(e, "CGO_ENABLED=") {
@@ -38,7 +36,7 @@ func TestBrowserBuildLinksNoTooling(t *testing.T) {
 	}
 	// net/http is allowed only if package game already brings it (C1 import diet pending).
 	if deps["net/http"] {
-		game := exec.Command(filepath.Join(runtime.GOROOT(), "bin", "go"), "list", "-deps", "m31labs.dev/gosx/game")
+		game := exec.Command("go", "list", "-deps", "m31labs.dev/gosx/game")
 		game.Env = cmd.Env
 		g, _ := game.CombinedOutput()
 		if !strings.Contains(string(g), "\nnet/http\n") {
