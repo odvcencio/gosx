@@ -1,9 +1,14 @@
 package route
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"m31labs.dev/gosx"
 )
 
 const (
@@ -70,6 +75,73 @@ func TestPreboundExprEvalConcurrentAndAllocationFree(t *testing.T) {
 	close(errs)
 	for err := range errs {
 		t.Error(err)
+	}
+}
+
+// TestRenderReadsExpressionsFromTheProgramTable renders after the process-wide
+// cache is emptied. An expression that a render reads from the table of its own
+// program puts nothing back into that cache.
+func TestRenderReadsExpressionsFromTheProgramTable(t *testing.T) {
+	dir := t.TempDir()
+	for name, source := range map[string]string{
+		"page.gsx": `package main
+
+func Card(props CardProps) Node {
+	return <p class={props.kind}>{props.text}{children}</p>
+}
+
+func Page() Node {
+	return <main title={data.title}>
+		<If when={data.show}>{data.title + "!"}</If>
+		<Each of={data.rows} as="row" index="i"><b id={i} {...data.rest}>{row * 2}</b></Each>
+		<Card kind="wide" text={data.title}>{data.rows[0]}</Card>
+		<Badge label="new" />
+		<ui.Mark />
+	</main>
+}
+`,
+		"badge.gsx": `package main
+
+type BadgeProps struct {
+	Label string
+}
+
+component Badge(props: BadgeProps) {
+	return <i>{props.Label + "?"}</i>
+}
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prog, err := LoadFileProgram(filepath.Join(dir, "page.gsx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(resetFileExprCache)
+	env := ProgramRenderEnv{Values: map[string]any{
+		"data": map[string]any{"title": "Rows", "show": true, "rows": []int{1, 2}, "rest": map[string]any{"lang": "en"}},
+		"ui":   map[string]any{"Mark": func() gosx.Node { return gosx.El("hr") }},
+	}}
+	for range 2 {
+		out, err := RenderProgramComponent(prog, "Page", env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const want = `<main title="Rows"> Rows! <b id="0" lang="en">2</b><b id="1" lang="en">4</b> <p class="wide">Rows1</p> <i>new?</i> <hr /> </main>`
+		if got := strings.Join(strings.Fields(out), " "); got != want {
+			t.Fatalf("rendered %s\nwant     %s", got, want)
+		}
+		resetFileExprCache()
+	}
+	if _, err := RenderProgramComponent(prog, "Page", env); err != nil {
+		t.Fatal(err)
+	}
+	fileExprCacheMu.RLock()
+	defer fileExprCacheMu.RUnlock()
+	for source := range fileExprCache {
+		t.Errorf("a render put %s into the process-wide cache", source)
 	}
 }
 

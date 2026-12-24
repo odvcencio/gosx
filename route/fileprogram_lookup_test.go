@@ -2,8 +2,13 @@ package route
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
+	"time"
+	"weak"
 
 	"m31labs.dev/gosx/ir"
 )
@@ -33,6 +38,50 @@ func TestFileProgramLookupEvictionAndRebuild(t *testing.T) {
 	if renderer.components["Page0"] == nil {
 		t.Fatal("evicted lookup did not rebuild")
 	}
+}
+
+// TestReplacedProgramIsFreed edits a page that reads a Go struct of its folder.
+// Nothing may hold the old program once its lookup has made room.
+func TestReplacedProgramIsFreed(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, source string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page := filepath.Join(dir, "page.gsx")
+	write("card.go", "package main\n\ntype CardProps struct {\n\tTitle string\n}\n")
+	load := func(text string) *ir.Program {
+		write("page.gsx", "package main\n\ncomponent Card(props: CardProps) {\n\treturn <b>{props.Title}</b>\n}\n\nfunc Page() Node {\n\treturn <p title={data.title}>"+text+"</p>\n}\n")
+		prog, err := loadCachedGSXProgram(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if prog.GoStructSchemas == nil {
+			t.Fatal("the page has no Go struct, so it takes the path of the compile cache")
+		}
+		newFileProgramRenderer(prog, fileRenderOptions{})
+		return prog
+	}
+	old := weak.Make(load("before"))
+	current := load("after the edit")
+	for range fileProgramLookupLimit {
+		newFileProgramRenderer(&ir.Program{}, fileRenderOptions{})
+	}
+	// The table goes a moment after the program, because the runtime removes it on
+	// another goroutine.
+	tableOfOld := func() bool { _, ok := fileProgramExprTables.Load(old); return ok }
+	for deadline := time.Now().Add(5 * time.Second); (old.Value() != nil || tableOfOld()) && time.Now().Before(deadline); {
+		runtime.GC()
+		time.Sleep(time.Millisecond)
+	}
+	if old.Value() != nil {
+		t.Error("the program of the replaced page is still in memory")
+	}
+	if tableOfOld() {
+		t.Error("the expression table of the replaced page is still in memory")
+	}
+	runtime.KeepAlive(current)
 }
 
 func TestFileProgramLookupConcurrentHits(t *testing.T) {

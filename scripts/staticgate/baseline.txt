@@ -140,8 +140,6 @@ render/bundle	U1000	type presentResources is unused
 room/store	U1000	field err is unused
 route	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
 route	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-route	U1000	func fileProgramExprTableFor is unused
-route	U1000	func fileRenderEnv.withProgramExprs is unused
 scene/preview	U1000	func greenRGBA is unused
 scene/vesseldeck	SA1019	m31labs.dev/gosx/scene.VesselDecksFromLayout is deprecated
 scene/vesseldeck	SA1019	m31labs.dev/gosx/scene.VesselDecksFromLayout is deprecated

@@ -40,6 +40,7 @@ import (
 
 type fileProgramRenderer struct {
 	goNames           *fileGoNames
+	fileExprs         *fileProgramExprTable
 	refuses           bool
 	prog              *ir.Program
 	components        map[string]*ir.Component
@@ -308,6 +309,7 @@ type fileProgramLookup struct {
 	indices    map[string]int
 	size       *atomic.Int64
 	goNames    *fileGoNames
+	fileExprs  *fileProgramExprTable
 	// refuses is set when the file declares something that must not render.
 	refuses bool
 }
@@ -315,6 +317,7 @@ type fileProgramLookup struct {
 func newFileProgramRenderer(prog *ir.Program, opts fileRenderOptions) *fileProgramRenderer {
 	lookup, ok := fileProgramLookups.Load(prog)
 	if !ok {
+		fileExprs := fileProgramExprTableFor(prog) // may parse, so not under the lock
 		fileProgramLookupCache.mu.Lock()
 		lookup, ok = fileProgramLookups.Load(prog)
 		if !ok {
@@ -323,6 +326,7 @@ func newFileProgramRenderer(prog *ir.Program, opts fileRenderOptions) *fileProgr
 				indices:    make(map[string]int, len(prog.Components)),
 				size:       new(atomic.Int64),
 				goNames:    newFileGoNames(prog),
+				fileExprs:  fileExprs,
 				refuses:    len(prog.Unrendered) > 0,
 			}
 			for i := range prog.Components {
@@ -350,6 +354,7 @@ func newFileProgramRenderer(prog *ir.Program, opts fileRenderOptions) *fileProgr
 		componentIndex: cached.indices,
 		size:           cached.size,
 		goNames:        cached.goNames,
+		fileExprs:      cached.fileExprs,
 		refuses:        cached.refuses,
 		islandPrograms: make(map[string]*islandprogram.Program),
 		opts:           opts,

@@ -1,8 +1,10 @@
 package route
 
 import (
+	"runtime"
 	"strings"
 	"sync"
+	"weak"
 
 	"m31labs.dev/gosx/internal/filepolicy"
 	"m31labs.dev/gosx/internal/gsxexpr"
@@ -41,13 +43,15 @@ var (
 	// A present entry with a nil value records a parse failure. Cache the
 	// failure so a malformed hole does not re-parse on every render.
 	fileExprCache = make(map[string]fileExprFunc, 128)
-	// fileProgramExprTables contains immutable, program-owned source-to-evaluator
-	// tables. The renderer fetches a table once when it establishes the root
-	// environment; expression evaluation then needs neither this sync.Map nor
-	// fileExprCacheMu, including inside loop bodies.
-	fileProgramExprTables = &sync.Map{}
+	// fileProgramExprTables holds the table of each program, keyed by a
+	// weak.Pointer[ir.Program], for as long as the program itself is in memory.
+	fileProgramExprTables sync.Map
 )
 
+// fileProgramExprTable maps the exact source of every expression of one program,
+// tags such as <ui.Card> included, to its evaluator. It never changes once built. A renderer fetches it once with
+// the program's other lookups (see newFileProgramRenderer), so evaluating an
+// expression takes no lock, inside loop bodies too.
 type fileProgramExprTable struct {
 	bySource map[string]fileExprFunc
 }
@@ -131,18 +135,25 @@ func lowerSupportedFileExpr(src string) fileExprFunc {
 // cache-fill time, not on the first request. After it returns, the render path
 // never calls go/parser for that program.
 func prewarmFileProgramExprs(prog *ir.Program) {
-	if prog == nil {
-		return
-	}
-	if _, ok := fileProgramExprTables.Load(prog); ok {
-		return
-	}
+	fileProgramExprTableFor(prog)
+}
 
+// fileProgramExprTableFor returns a program's expression table and builds it
+// the first time.
+func fileProgramExprTableFor(prog *ir.Program) *fileProgramExprTable {
+	key := weak.Make(prog)
+	if table, ok := fileProgramExprTables.Load(key); ok {
+		return table.(*fileProgramExprTable)
+	}
 	table := &fileProgramExprTable{bySource: make(map[string]fileExprFunc)}
 	for i := range prog.Nodes {
 		node := &prog.Nodes[i]
-		if node.Kind == ir.NodeExpr {
+		switch {
+		case node.Kind == ir.NodeExpr:
 			table.bySource[node.Text] = compiledFileExpr(node.Text)
+		case node.Kind == ir.NodeComponent && strings.Contains(node.Tag, "."):
+			// fileRenderEnv.component reads such a tag as an expression.
+			table.bySource[node.Tag] = compiledFileExpr(node.Tag)
 		}
 		for _, attr := range node.Attrs {
 			switch attr.Kind {
@@ -151,25 +162,11 @@ func prewarmFileProgramExprs(prog *ir.Program) {
 			}
 		}
 	}
-	// Another concurrent prewarm may have won. Both candidates are complete
-	// before publication and no table is mutated after LoadOrStore.
-	fileProgramExprTables.LoadOrStore(prog, table)
-}
-
-// fileProgramExprTableFor returns a program's immutable pre-bound evaluator
-// table, warming it if needed. The table is looked up once at render setup and
-// attached to the render environment; per-expression evaluation uses only a
-// local immutable map read.
-func fileProgramExprTableFor(prog *ir.Program) *fileProgramExprTable {
-	if prog == nil {
-		return nil
+	// Another goroutine may have won. Both tables are complete.
+	if _, exists := fileProgramExprTables.LoadOrStore(key, table); !exists {
+		runtime.AddCleanup(prog, func(key weak.Pointer[ir.Program]) { fileProgramExprTables.Delete(key) }, key)
 	}
-	if table, ok := fileProgramExprTables.Load(prog); ok {
-		return table.(*fileProgramExprTable)
-	}
-	prewarmFileProgramExprs(prog)
-	table, _ := fileProgramExprTables.Load(prog)
-	return table.(*fileProgramExprTable)
+	return table
 }
 
 // resetFileExprCache clears the cache. Tests use it to measure a cold lowering.
@@ -177,7 +174,7 @@ func resetFileExprCache() {
 	fileExprCacheMu.Lock()
 	fileExprCache = make(map[string]fileExprFunc, 128)
 	fileExprCacheMu.Unlock()
-	fileProgramExprTables = &sync.Map{}
+	fileProgramExprTables.Clear()
 }
 
 // fileExprCacheLen reports the current entry count. Tests use it to prove the

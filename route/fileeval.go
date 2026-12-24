@@ -44,7 +44,7 @@ type fileRenderEnv struct {
 	body  *ir.Component
 	depth int
 	// fileExprs is the immutable, pre-bound evaluator table for the current
-	// program. The root renderer installs it once, and scope copies retain it so
+	// program. Entering a component installs it, and scope copies retain it so
 	// loop iterations never consult the process-wide expression cache.
 	fileExprs *fileProgramExprTable
 	// scope holds the copy-on-write chain of loop and component bindings that
@@ -178,14 +178,6 @@ type fileScopeArena []fileRenderScope
 func (a *fileScopeArena) push(parent *fileRenderScope, name string, value any) *fileRenderScope {
 	*a = append(*a, fileRenderScope{parent: parent, name: name, value: value})
 	return &(*a)[len(*a)-1]
-}
-
-// withProgramExprs returns an env bound to one program's immutable expression
-// table. Call once at render setup; all derived loop/component scopes retain the
-// same table without further global cache access.
-func (env fileRenderEnv) withProgramExprs(prog *ir.Program) fileRenderEnv {
-	env.fileExprs = fileProgramExprTableFor(prog)
-	return env
 }
 
 // withScope returns an env whose shadowing chain ends at scope.
@@ -637,7 +629,7 @@ func (p unboundParam) message(name string) string {
 // Reading one of its Go parameters is reported unless the request or a binding
 // has a value of that name.
 func (env fileRenderEnv) enterPage(r *fileProgramRenderer, comp *ir.Component) fileRenderEnv {
-	env.renderer, env.goNames, env.body, env.frame = r, r.goNames, comp, env.scope
+	env.renderer, env.goNames, env.fileExprs, env.body, env.frame = r, r.goNames, r.fileExprs, comp, env.scope
 	for _, name := range comp.UnboundParams {
 		if !env.isBound(name) {
 			env = env.withValue(name, paramOfPage)
@@ -652,7 +644,7 @@ func (env fileRenderEnv) enterPage(r *fileProgramRenderer, comp *ir.Component) f
 // A Go parameter takes the attribute of its name. Without one it means what the
 // name means to the caller, and without that either, reading it is reported.
 func (env fileRenderEnv) enter(r *fileProgramRenderer, comp *ir.Component, props map[string]any, binding any) fileRenderEnv {
-	env.goNames, env.body, env.frame = r.goNames, comp, env.scope
+	env.goNames, env.fileExprs, env.body, env.frame = r.goNames, r.fileExprs, comp, env.scope
 	env.depth++
 	for _, name := range comp.UnboundParams {
 		value, set := lookupTemplatePropValue(props, name)

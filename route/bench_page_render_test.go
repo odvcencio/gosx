@@ -62,6 +62,24 @@ func BenchmarkPageEach100Rows(b *testing.B) {
 		map[string]any{"data": map[string]any{"rows": benchmarkRows(100)}})
 }
 
+// BenchmarkPageEach100RowsParallel shows what concurrent requests share.
+func BenchmarkPageEach100RowsParallel(b *testing.B) {
+	b.Setenv("GOSX_ENV", "production")
+	prog, err := gosx.Compile([]byte("package main\n\nfunc Page() Node {\n\treturn <table><Each of={data.rows} as=\"row\" index=\"i\"><tr id={i}><td>{row.name}</td><td>{row.score}</td></tr></Each></table>\n}\n"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	env := ProgramRenderEnv{Values: map[string]any{"data": map[string]any{"rows": benchmarkRows(100)}}}
+	b.ReportAllocs()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			if _, err := RenderProgramComponent(prog, "Page", env); err != nil {
+				b.Error(err)
+			}
+		}
+	})
+}
+
 const benchmarkPage = `package main
 
 func Page() Node {
