@@ -433,8 +433,8 @@ func packBuiltinShaders(code string, wgsl bool) string {
 			}
 			return
 		}
-		for i := 0; i < int(node.ChildCount()); i++ {
-			pinReplacement(node.Child(i))
+		for _, child := range node.Children() {
+			pinReplacement(child)
 		}
 	}
 	var edits []shaderEdit
@@ -477,8 +477,8 @@ func packBuiltinShaders(code string, wgsl bool) string {
 				}
 			}
 		}
-		for i := 0; i < int(node.ChildCount()); i++ {
-			walk(node.Child(i))
+		for _, child := range node.Children() {
+			walk(child)
 		}
 	}
 	walk(tree.RootNode())
@@ -521,8 +521,8 @@ func packBuiltinShaders(code string, wgsl bool) string {
 				joined.WriteByte('\n')
 				return
 			}
-			for i := 0; i < int(node.ChildCount()); i++ {
-				gather(node.Child(i))
+			for _, child := range node.Children() {
+				gather(child)
 			}
 		}
 		gather(constant)
@@ -689,8 +689,8 @@ func literalSourceLines(code string) map[int]bool {
 			}
 			return
 		}
-		for i := 0; i < int(node.ChildCount()); i++ {
-			walk(node.Child(i))
+		for _, child := range node.Children() {
+			walk(child)
 		}
 	}
 	walk(tree.RootNode())
@@ -864,8 +864,8 @@ func foldShaderArrayJoins(code string, wgsl bool) string {
 				}
 			}
 		}
-		for i := 0; i < int(node.ChildCount()); i++ {
-			walk(node.Child(i))
+		for _, child := range node.Children() {
+			walk(child)
 		}
 	}
 	walk(tree.RootNode())
@@ -888,17 +888,39 @@ func foldShaderArrayJoins(code string, wgsl bool) string {
 	return out.String()
 }
 
-// codeMarks holds the sorted offsets of every match of a pattern. A tree walk
+// codeMarks holds the sorted offsets of every match of some names. A tree walk
 // skips each node without a match, because large chunks are mostly code that
 // the walk has no use for.
 type codeMarks []int
 
-func findCodeMarks(pattern *regexp.Regexp, code string) codeMarks {
-	var marks codeMarks
-	for _, match := range pattern.FindAllStringIndex(code, -1) {
-		marks = append(marks, match[0])
+// findCodeMarks merges the matches of each name. A regular expression with the
+// same names as alternatives finds the same marks, but it steps through every
+// byte and took hundreds of times longer.
+func findCodeMarks(names []string, code string) codeMarks {
+	next := make([]int, len(names))
+	find := func(i, from int) {
+		next[i] = len(code)
+		if at := strings.Index(code[from:], names[i]); at >= 0 {
+			next[i] = from + at
+		}
 	}
-	return marks
+	for i := range names {
+		find(i, 0)
+	}
+	var marks codeMarks
+	for {
+		first := 0
+		for i := range next {
+			if next[i] < next[first] {
+				first = i
+			}
+		}
+		if next[first] == len(code) {
+			return marks
+		}
+		marks = append(marks, next[first])
+		find(first, next[first]+len(names[first]))
+	}
 }
 
 func (marks codeMarks) within(node *gotreesitter.Node) bool {
@@ -906,10 +928,10 @@ func (marks codeMarks) within(node *gotreesitter.Node) bool {
 	return next < len(marks) && marks[next] < int(node.EndByte())
 }
 
-// These patterns cover every name the walks below look for. A new name to look
-// for must match its pattern, or the walk never reaches it.
+// These lists cover every name the walks look for. A new name to look for must
+// be on its list, or the walk never reaches it.
 var (
-	quoteMark      = regexp.MustCompile("[\"'`]")
-	shaderNameMark = regexp.MustCompile(`GLSL|WGSL|SCENE_`)
-	packMark       = regexp.MustCompile(`GLSL|WGSL|SCENE_|wgsl|glsl|\.replace|SelenaReplace|SelenaInsert|materialBlock|normalBlock`)
+	quoteMark      = []string{`"`, "'", "`"}
+	shaderNameMark = []string{"GLSL", "WGSL", "SCENE_"}
+	packMark       = append([]string{"wgsl", "glsl", ".replace", "SelenaReplace", "SelenaInsert", "materialBlock", "normalBlock"}, shaderNameMark...)
 )

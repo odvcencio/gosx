@@ -1,6 +1,7 @@
 package gosx
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -62,6 +63,10 @@ func TestNoDocumentationUsesTheRepositoryPathAsAnImportPath(t *testing.T) {
 	checked, err := walkModulePathFiles(".", func(path string, data []byte) {
 		if reason, ok := allowedWrongPath[path]; ok {
 			t.Logf("skipping %s: %s", path, reason)
+			return
+		}
+		// Both patterns need this text, and few files have it.
+		if !bytes.Contains(data, []byte("github.com/odvcencio/gosx")) {
 			return
 		}
 		for number, line := range strings.Split(string(data), "\n") {

@@ -134,7 +134,11 @@ func ScanFiles(files []*file) Report {
 			out = append(out, moduleFindings(&stats, f, f.path, 1, f.src)...)
 		} else {
 			for _, d := range f.decls {
-				text := ev.evalDecl(d)
+				value := ev.evalDecl(d)
+				if !value.at {
+					continue
+				}
+				text := value.String()
 				if !reEntry.MatchString(text) {
 					continue
 				}
@@ -181,7 +185,7 @@ func inlineModules(stats *Report, f *file, ev *evaluator) []Finding {
 		for j := 0; j+1 < len(args); j++ {
 			if args[j].kind == tIdent && args[j].val == "code" && args[j+1].val == ":" {
 				stop := exprEnd(args, j+2)
-				text := ev.eval(f, args[j+2:stop])
+				text := ev.eval(f, args[j+2:stop]).String()
 				if reEntry.MatchString(text) {
 					out = append(out, moduleFindings(stats, f, "createShaderModule", toks[i].line, text)...)
 				}

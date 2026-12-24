@@ -1,6 +1,10 @@
 package runtimebundle
 
 import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -319,6 +323,35 @@ func TestPackedShadersLoseOnlySpacesThatMeanNothing(t *testing.T) {
 		want := "const GLSL_T = `\n" + c.want + "\n`;\nconst patched = GLSL_T.replace(\"color = base * 2.0;\", \"\");\n"
 		if got := packBuiltinGLSL(source); got != want {
 			t.Errorf("%s: got %q, want %q", c.name, strings.Split(got, "\n")[1], c.want)
+		}
+	}
+}
+
+// The marks are those of a regular expression with the names as alternatives:
+// in shipped code, and where names touch, repeat or stop short.
+func TestCodeMarksMatchARegularExpression(t *testing.T) {
+	shipped, err := os.ReadFile(filepath.Join(shippedClientJS(t), "../runtime/scene3d/webgl.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, names := range [][]string{quoteMark, shaderNameMark, packMark} {
+		var alternatives []string
+		var touching strings.Builder
+		for _, a := range names {
+			alternatives = append(alternatives, regexp.QuoteMeta(a))
+			for _, b := range names {
+				touching.WriteString(a + b + b + " " + a + b[:len(b)-1] + "\n" + b[1:] + a)
+			}
+		}
+		pattern := regexp.MustCompile(strings.Join(alternatives, "|"))
+		for _, code := range []string{"", "no marks", names[0], touching.String(), string(shipped)} {
+			var want codeMarks
+			for _, match := range pattern.FindAllStringIndex(code, -1) {
+				want = append(want, match[0])
+			}
+			if got := findCodeMarks(names, code); !slices.Equal(got, want) {
+				t.Errorf("%q in %.40q: %d marks, want %d", names, code, len(got), len(want))
+			}
 		}
 	}
 }

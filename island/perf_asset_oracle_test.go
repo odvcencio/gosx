@@ -146,10 +146,7 @@ func perfLoaderPage(t *testing.T, variant, base string, features []string) (stri
 		m.Runtime.Features = make(map[string]buildmanifest.HashedAsset)
 	}
 	const videoName = "bootstrap-feature-video.js"
-	video, err := os.ReadFile(runtimetest.File(t, videoName))
-	if err != nil {
-		t.Fatal(err)
-	}
+	video := readLoaderScript(t, videoName).body
 	videoHash := buildmanifest.ContentHash(video)
 	videoFile := "bootstrap-feature-video." + videoHash + ".js"
 	m.Runtime.Features["video"] = buildmanifest.HashedAsset{File: videoFile, Hash: videoHash, Size: int64(len(video))}
@@ -362,43 +359,62 @@ func perfLoaderPage(t *testing.T, variant, base string, features []string) (stri
 	return string(data), pair
 }
 
+// loaderScript is a built script with its digests.
+type loaderScript struct {
+	body []byte
+	sha  [sha256.Size]byte
+}
+
+// The corpus renders every page from the same built scripts, several megabytes
+// in all, so each is read and hashed once.
+var loaderScripts = map[string]loaderScript{}
+
+func readLoaderScript(t *testing.T, name string) loaderScript {
+	t.Helper()
+	script, ok := loaderScripts[name]
+	if !ok {
+		script.body = runtimetest.ReadFile(t, name)
+		script.sha = sha256.Sum256(script.body)
+		loaderScripts[name] = script
+	}
+	return script
+}
+
 func perfLoaderBodies(t *testing.T, m *buildmanifest.Manifest) (map[string][]byte, map[string]string) {
 	t.Helper()
 	bodies, sources, replacements := map[string][]byte{}, map[string]string{}, map[string]buildmanifest.HashedAsset{}
 	for i := range m.PerfAssetUses.Assets {
 		a := &m.PerfAssetUses.Assets[i]
 		name := strings.TrimPrefix(a.ID, "framework/runtime/")
-		body := []byte("\x00asm" + name)
+		script := loaderScript{body: []byte("\x00asm" + name)}
 		source := ""
 		if a.Kind == "js" && name != "wasm_exec.js" && name != "standard-go-wasm_exec.js" {
 			source = name
 			if name == "navigation.js" {
 				source = "../runtime/host/navigation-runtime.min.js"
 			}
-			var err error
 			if name == "hls.min.js" {
 				// hls.js is fetched from vendor.lock.json, not read from the
 				// module, so the fixture carries a small stand-in body inline.
-				body, source = []byte("window.Hls=function(){};\n"), ""
+				script.body, source = []byte("window.Hls=function(){};\n"), ""
 			} else {
-				body, err = os.ReadFile(runtimetest.File(t, filepath.Base(source)))
-			}
-			if err != nil {
-				t.Fatal(err)
+				script = readLoaderScript(t, filepath.Base(source))
 			}
 		} else if a.Kind == "program" {
-			body = []byte(`{"name":"Counter"}`)
+			script.body = []byte(`{"name":"Counter"}`)
 		}
 		if a.Kind == "js" && source == "" && name != "hls.min.js" {
-			body = []byte("// Native VM shim boundary.\n")
+			script.body = []byte("// Native VM shim boundary.\n")
 		}
+		body := script.body
 		bodies[a.ID], sources[a.ID] = body, source
-		sha := sha256.Sum256(body)
 		// A script's URL uses a hash of its name. With a hash of its contents,
 		// every runtime change would rewrite the whole corpus.
-		urlHash := buildmanifest.ContentHash(body)
+		var urlHash string
 		if source != "" {
 			urlHash = buildmanifest.ContentHash([]byte(name))
+		} else {
+			urlHash, script.sha = buildmanifest.ContentHash(body), sha256.Sum256(body)
 		}
 		oldFile := filepath.Base(a.URL)
 		ext := filepath.Ext(oldFile)
@@ -408,7 +424,7 @@ func perfLoaderBodies(t *testing.T, m *buildmanifest.Manifest) (map[string][]byt
 		stem := strings.Split(oldFile, ".")[0]
 		file := stem + "." + urlHash + ext
 		replacements[oldFile] = buildmanifest.HashedAsset{File: file, Hash: urlHash, Size: int64(len(body))}
-		a.SHA256, a.URL = hex.EncodeToString(sha[:]), strings.TrimSuffix(a.URL, oldFile)+file
+		a.SHA256, a.URL = hex.EncodeToString(script.sha[:]), strings.TrimSuffix(a.URL, oldFile)+file
 		if name == "navigation.js" {
 			a.URL = runtimehost.NavigationRuntimePath
 		}

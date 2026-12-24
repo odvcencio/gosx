@@ -208,9 +208,13 @@ func (c *lowerCtx) orderPackageSignals() {
 
 	ordered := make([]program.SignalDef, 0, len(signals))
 	done := make([]bool, len(signals))
+	first := 0 // every signal before first is done
 	for len(ordered) < len(signals) {
+		for done[first] {
+			first++
+		}
 		progress := false
-		for i, sig := range signals {
+		for i := first; i < len(signals); i++ {
 			if done[i] {
 				continue
 			}
@@ -222,7 +226,7 @@ func (c *lowerCtx) orderPackageSignals() {
 				}
 			}
 			if ready {
-				ordered = append(ordered, sig)
+				ordered = append(ordered, signals[i])
 				done[i] = true
 				progress = true
 				break

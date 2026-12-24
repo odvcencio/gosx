@@ -29,10 +29,6 @@ var (
 	parityBlobLangOnce sync.Once
 	parityBlobLang     *gotreesitter.Language
 	parityBlobLangErr  error
-
-	parityCodeLangOnce sync.Once
-	parityCodeLang     *gotreesitter.Language
-	parityCodeLangErr  error
 )
 
 // blobLanguage returns the language decoded from the embedded blob.
@@ -57,16 +53,11 @@ func blobLanguage(t testing.TB) *gotreesitter.Language {
 // codeLanguage returns the language generated from GosxGrammar().
 func codeLanguage(t testing.TB) *gotreesitter.Language {
 	t.Helper()
-	parityCodeLangOnce.Do(func() {
-		parityCodeLang, _, parityCodeLangErr = GenerateLanguageAndBlob(GosxGrammar())
-		if parityCodeLangErr == nil && parityCodeLang != nil {
-			parityCodeLang.ExternalScanner = newGSXScanner(parityCodeLang)
-		}
-	})
-	if parityCodeLangErr != nil {
-		t.Fatalf("generate language from GosxGrammar(): %v", parityCodeLangErr)
+	lang, err := generateGSXLanguage()
+	if err != nil {
+		t.Fatalf("generate language from GosxGrammar(): %v", err)
 	}
-	return parityCodeLang
+	return lang
 }
 
 // dumpCST writes a full tree description: node type, byte range, field name,

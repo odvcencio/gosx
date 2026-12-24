@@ -1,12 +1,15 @@
 package buildmanifest
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -315,6 +318,64 @@ func TestPerfAssetSizeBoundaryRoundTrip(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestPerfAssetNamesMatchTheirPatterns(t *testing.T) {
+	path := regexp.MustCompile(`^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$`)
+	hash := regexp.MustCompile(`^[0-9a-f]{64}$`)
+	validPath := func(value string) bool {
+		if len(value) > 240 || !path.MatchString(value) {
+			return false
+		}
+		for _, part := range strings.Split(value, "/") {
+			if part == "." || part == ".." {
+				return false
+			}
+		}
+		return true
+	}
+	check := func(value string) {
+		t.Helper()
+		if got, want := perfPath(value), validPath(value); got != want {
+			t.Errorf("path %q: got %t, want %t", value, got, want)
+		}
+		if got, want := perfHash(value), hash.MatchString(value); got != want {
+			t.Errorf("hash %q: got %t, want %t", value, got, want)
+		}
+	}
+	for _, value := range []string{"", ".", "..", "...", "/", "a/", "/a", "a//b", "a/./b", "../a", "a\n", "a/b\n", "\u00e9", "a\x00"} {
+		check(value)
+	}
+	for c := range 256 {
+		for _, rest := range []string{"", "a", strings.Repeat("a", 63), strings.Repeat("a", 239), strings.Repeat("a", 240)} {
+			check(string([]byte{byte(c)}) + rest)
+			check(rest + string([]byte{byte(c)}))
+		}
+	}
+	rng := rand.New(rand.NewSource(1))
+	for range 20000 {
+		value := make([]byte, rng.Intn(8))
+		for i := range value {
+			value[i] = "aZ09_.-/. @\n"[rng.Intn(12)]
+		}
+		check(string(value))
+	}
+}
+
+// MarshalJSON skips the indented size of a graph that is far below the limit.
+func TestPerfAssetIndentationGrowth(t *testing.T) {
+	graph := PerfAssetUses{Version: 1, Assets: []PerfAssetUse{{Dependencies: make([]string, 100000)}, {Dependencies: []string{}}}}
+	data, err := json.Marshal(graph)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, data, "  ", "  "); err != nil {
+		t.Fatal(err)
+	}
+	if indented.Len() > len(data)*perfIndentGrowth {
+		t.Fatalf("indentation made %d bytes %d", len(data), indented.Len())
 	}
 }
 

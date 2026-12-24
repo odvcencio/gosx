@@ -38,6 +38,43 @@ func TestStrictGoCheckCacheKeyIncludesAllCompilerInputs(t *testing.T) {
 	}
 }
 
+func TestStrictGoCheckCacheKeyIncludesOtherPackagesOfTheModule(t *testing.T) {
+	root := t.TempDir()
+	dir, other := filepath.Join(root, "app"), filepath.Join(root, "other")
+	for _, name := range []string{dir, other} {
+		if err := os.Mkdir(name, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.test/app\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	files := []transpile.PackageFile{{Path: filepath.Join(dir, "page.gsx"), Source: []byte("package app\n")}}
+	seen := map[[32]byte]string{}
+	for _, source := range []string{"", "package other\n", "package other\ntype Props struct{}\n"} {
+		if source != "" {
+			if err := os.WriteFile(filepath.Join(other, "props.go"), []byte(source), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var keys [2][32]byte
+		for i := range keys {
+			key, ok := strictGoCheckCacheKey(files, nil, nil, Options{})
+			if !ok {
+				t.Fatal("expected cacheable inputs")
+			}
+			keys[i] = key
+		}
+		if keys[0] != keys[1] {
+			t.Fatal("unchanged sources must keep the cache key")
+		}
+		if previous, ok := seen[keys[0]]; ok {
+			t.Fatalf("source %q must not share the cache key of %q", source, previous)
+		}
+		seen[keys[0]] = source
+	}
+}
+
 func TestStrictGoCheckCacheStoresSuccessfulKeys(t *testing.T) {
 	cache := strictGoCheckCacheType{entries: make(map[[32]byte]struct{})}
 	key := [32]byte{1}

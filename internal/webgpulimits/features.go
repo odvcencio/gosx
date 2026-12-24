@@ -59,8 +59,9 @@ func featureFindings(files []*file) []Finding {
 		}
 	}
 	for _, w := range writers {
-		if !reFirstInstGate.MatchString(codes[w.f]) && !usersCheck(codes, w.f, func(code string) (uses, checked bool) {
-			return wordIn(code, w.name), reFirstInstGate.MatchString(code)
+		if !reFirstInstGate.MatchString(codes[w.f]) && !usersCheck(codes, w.f, w.name, func(code string) (uses, checked bool) {
+			uses = wordIn(code, w.name)
+			return uses, uses && reFirstInstGate.MatchString(code)
 		}) {
 			out = append(out, Finding{Rule: RuleIndirectFirstInst, File: w.f.path, Line: w.line, Unit: w.name, Entry: "writes",
 				Detail: "a shader writes a nonzero first instance into indirect draw arguments, and neither this file nor every file that uses the buffer ends the path when the \"indirect-first-instance\" feature is missing"})
@@ -114,11 +115,12 @@ func hasFeatureCheck(code, feature string) bool {
 }
 
 // usersCheck reports whether at least one file other than owner uses the thing
-// that visit looks for, and every such file checks the feature.
-func usersCheck(codes map[*file]string, owner *file, visit func(code string) (uses, checked bool)) bool {
+// that visit looks for, and every such file checks the feature. A file without
+// the name cannot use it, so visit does not see that file.
+func usersCheck(codes map[*file]string, owner *file, name string, visit func(code string) (uses, checked bool)) bool {
 	found := false
 	for f, code := range codes {
-		if f == owner {
+		if f == owner || !strings.Contains(code, name) {
 			continue
 		}
 		uses, checked := visit(code)
@@ -147,14 +149,14 @@ func enableCheckedByUsers(codes map[*file]string, owner *file, at int, feature s
 	kind, name := decls[len(decls)-1][1], decls[len(decls)-1][2]
 	line := code[strings.LastIndexByte(code[:at], '\n')+1 : at]
 	optional := kind == "function" && strings.Contains(line, "?")
-	return usersCheck(codes, owner, func(code string) (uses, checked bool) {
+	return usersCheck(codes, owner, name, func(code string) (uses, checked bool) {
 		code = reImport.ReplaceAllString(code, "")
 		if optional {
 			uses = callPassesOptions(code, name)
 		} else {
 			uses = wordIn(code, name)
 		}
-		return uses, hasFeatureCheck(code, feature)
+		return uses, uses && hasFeatureCheck(code, feature)
 	})
 }
 

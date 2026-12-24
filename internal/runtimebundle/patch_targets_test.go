@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/odvcencio/gotreesitter"
@@ -25,14 +26,78 @@ import (
 // failure, search with a RegExp that allows both spellings, or shorten the
 // search to a part that packing keeps.
 func TestPackedShadersKeepPatchTargets(t *testing.T) {
-	dir, err := findClientJS("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, line := range lostPatchTargets(t, dir) {
+	for _, line := range lostPatchTargets(t) {
 		t.Error(line)
 	}
 }
+
+// packedChunk holds the shader texts of one packed chunk before and after
+// packing, in the same order.
+type packedChunk struct {
+	entry             output
+	authored, shipped []string
+}
+
+// The shipped tree is immutable for a test run, and one parse of a large chunk
+// takes seconds under the race detector. The tests below share these scans.
+var packedChunks = sync.OnceValues(func() ([]packedChunk, error) {
+	dir, err := findClientJS("")
+	if err != nil {
+		return nil, err
+	}
+	var chunks []packedChunk
+	for _, entry := range outputs {
+		if glslPackedChunks[entry.name] || wgslPackedChunks[entry.name] {
+			chunks = append(chunks, packedChunk{entry: entry})
+		}
+	}
+	return chunks, runWorkerPool(len(chunks), func(i int) error {
+		chunk := &chunks[i]
+		built, err := buildCompactedBundleWithMap(dir, chunk.entry, false)
+		if err != nil {
+			return err
+		}
+		if _, chunk.authored, err = shaderStrings(built.code); err != nil {
+			return err
+		}
+		_, chunk.shipped, err = shaderStrings(packChunkShaders(chunk.entry.name, built.code))
+		return err
+	})
+})
+
+// sourceShaders holds what shaderStrings finds in one source file.
+type sourceShaders struct {
+	rel      string
+	literals map[string]int
+	shaders  []string
+}
+
+// shippedSourceShaders scans every source of every chunk once.
+var shippedSourceShaders = sync.OnceValues(func() ([]sourceShaders, error) {
+	dir, err := findClientJS("")
+	if err != nil {
+		return nil, err
+	}
+	var sources []sourceShaders
+	seen := map[string]bool{}
+	for _, entry := range outputs {
+		for _, src := range entry.sources {
+			if !seen[src.rel] {
+				seen[src.rel] = true
+				sources = append(sources, sourceShaders{rel: src.rel})
+			}
+		}
+	}
+	return sources, runWorkerPool(len(sources), func(i int) error {
+		source := &sources[i]
+		raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(source.rel)))
+		if err != nil {
+			return err
+		}
+		source.literals, source.shaders, err = shaderStrings(normalizeNewlines(string(raw)))
+		return err
+	})
+})
 
 // patchesOtherChunk names the sources that patch the shaders of a chunk they are
 // not part of. The renderer hands them its shipped text.
@@ -47,32 +112,21 @@ var vertexOutput = regexp.MustCompile(`\bout\s+(?:(?:highp|mediump|lowp)\s+)?\w+
 // value is then undefined. The WebGL terrain shader lost its position that way
 // and drew nothing.
 func TestVertexShadersWriteEveryOutput(t *testing.T) {
-	dir, err := findClientJS("")
+	sources, err := shippedSourceShaders()
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen, checked := map[string]bool{}, 0
-	for _, entry := range outputs {
-		for _, src := range entry.sources {
-			if seen[src.rel] {
+	checked := 0
+	for _, src := range sources {
+		for _, shader := range src.shaders {
+			if !strings.Contains(shader, "gl_Position") {
 				continue
 			}
-			seen[src.rel] = true
-			raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(src.rel)))
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, shaders := shaderStrings(t, normalizeNewlines(string(raw)))
-			for _, shader := range shaders {
-				if !strings.Contains(shader, "gl_Position") {
-					continue
-				}
-				for _, match := range vertexOutput.FindAllStringSubmatch(shader, -1) {
-					checked++
-					written := regexp.MustCompile(`\b` + match[1] + `(?:\[[^\]]*\])?(?:\.\w+)?\s*=[^=]`)
-					if !written.MatchString(shader) {
-						t.Errorf("%s: a vertex shader declares %q and never writes it", src.rel, strings.TrimSpace(match[0]))
-					}
+			for _, match := range vertexOutput.FindAllStringSubmatch(shader, -1) {
+				checked++
+				written := regexp.MustCompile(`\b` + match[1] + `(?:\[[^\]]*\])?(?:\.\w+)?\s*=[^=]`)
+				if !written.MatchString(shader) {
+					t.Errorf("%s: a vertex shader declares %q and never writes it", src.rel, strings.TrimSpace(match[0]))
 				}
 			}
 		}
@@ -99,27 +153,29 @@ func shaderTokenList(shader string) []string {
 // A shader and its packed form are the same program: the same tokens in the
 // same order, but for the names of locals.
 func TestPackedShadersKeepTheirTokens(t *testing.T) {
-	dir, err := findClientJS("")
+	chunks, err := packedChunks()
 	if err != nil {
 		t.Fatal(err)
 	}
 	word := regexp.MustCompile(`^[A-Za-z_]`)
+	// Chunks repeat many shader texts, so each text is split once.
+	split := map[string][]string{}
+	tokensOf := func(shader string) []string {
+		tokens, ok := split[shader]
+		if !ok {
+			tokens = shaderTokenList(shader)
+			split[shader] = tokens
+		}
+		return tokens
+	}
 	compared, bytes, saved := 0, 0, 0
-	for _, entry := range outputs {
-		if !glslPackedChunks[entry.name] && !wgslPackedChunks[entry.name] {
-			continue
-		}
-		built, err := buildCompactedBundleWithMap(dir, entry, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, authored := shaderStrings(t, built.code)
-		_, shipped := shaderStrings(t, packChunkShaders(entry.name, built.code))
+	for _, chunk := range chunks {
+		entry, authored, shipped := chunk.entry, chunk.authored, chunk.shipped
 		if len(authored) != len(shipped) {
 			t.Fatalf("%s: %d shader texts before packing, %d after", entry.name, len(authored), len(shipped))
 		}
 		for i := range authored {
-			before, after := shaderTokenList(authored[i]), shaderTokenList(shipped[i])
+			before, after := tokensOf(authored[i]), tokensOf(shipped[i])
 			if len(before) != len(after) {
 				t.Errorf("%s: a shader has %d tokens, %d once packed: %.80q", entry.name, len(before), len(after), authored[i])
 				continue
@@ -139,8 +195,16 @@ func TestPackedShadersKeepTheirTokens(t *testing.T) {
 	t.Logf("%d shader texts keep their tokens; packing removes %d of %d bytes", compared, saved, bytes)
 }
 
-func lostPatchTargets(t *testing.T, dir string) []string {
+func lostPatchTargets(t *testing.T) []string {
 	t.Helper()
+	chunks, err := packedChunks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	scanned, err := shippedSourceShaders()
+	if err != nil {
+		t.Fatal(err)
+	}
 	// authored and shipped hold the shaders of the packed chunks before and
 	// after packing. A source in no packed chunk ships as authored.
 	authored, shipped := map[string]bool{}, map[string]bool{}
@@ -157,19 +221,11 @@ func lostPatchTargets(t *testing.T, dir string) []string {
 	searches, searchedIn := map[string]string{}, map[string]map[string]bool{}
 	chunksOf := map[string][]string{}
 	packed, sources := map[string]bool{}, map[string]bool{}
-	for _, entry := range outputs {
-		for _, src := range entry.sources {
-			sources[src.rel] = true
-		}
-		if !glslPackedChunks[entry.name] && !wgslPackedChunks[entry.name] {
-			continue
-		}
-		built, err := buildCompactedBundleWithMap(dir, entry, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, before := shaderStrings(t, built.code)
-		_, values := shaderStrings(t, packChunkShaders(entry.name, built.code))
+	for _, src := range scanned {
+		sources[src.rel] = true
+	}
+	for _, chunk := range chunks {
+		entry, before, values := chunk.entry, chunk.authored, chunk.shipped
 		add(shipped, values)
 		for i := range before {
 			if len(before) == len(values) && len(before[i]) >= 80 {
@@ -186,12 +242,8 @@ func lostPatchTargets(t *testing.T, dir string) []string {
 			t.Fatalf("%s is in no chunk; update patchesOtherChunk", rel)
 		}
 	}
-	for rel := range sources {
-		raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		found, values := shaderStrings(t, normalizeNewlines(string(raw)))
+	for _, src := range scanned {
+		rel, found, values := src.rel, src.literals, src.shaders
 		add(authored, values)
 		if !packed[rel] {
 			add(shipped, values)
@@ -276,12 +328,11 @@ func goRegexp(literal string) (*regexp.Regexp, error) {
 
 // shaderStrings returns the values of the shader constants in code, and every
 // other string literal and RegExp literal with its line.
-func shaderStrings(t *testing.T, code string) (literals map[string]int, shaders []string) {
-	t.Helper()
+func shaderStrings(code string) (literals map[string]int, shaders []string, err error) {
 	grammar := grammars.TypescriptLanguage()
 	tree, err := gotreesitter.NewParser(grammar).Parse([]byte(code))
 	if err != nil {
-		t.Fatal(err)
+		return nil, nil, err
 	}
 	defer tree.Release()
 	bytes, literals, constants := []byte(code), map[string]int{}, map[string]string{}
@@ -385,12 +436,12 @@ func shaderStrings(t *testing.T, code string) (literals map[string]int, shaders 
 			literals[regexMark+node.Text(bytes)] = int(node.StartPoint().Row) + 1
 			return
 		}
-		for i := 0; i < int(node.ChildCount()); i++ {
-			walk(node.Child(i))
+		for _, child := range node.Children() {
+			walk(child)
 		}
 	}
 	walk(tree.RootNode())
-	return literals, shaders
+	return literals, shaders, nil
 }
 
 // decodeJSString resolves the escapes in the text of a JavaScript literal.

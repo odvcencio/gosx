@@ -149,17 +149,63 @@ func newCorpus(files []*file) *corpus {
 	return c
 }
 
+// text is a string held as the parts it was joined from. A name can resolve to
+// hundreds of kilobytes through many calls, and copying them at each call was
+// most of the scan.
+type text struct {
+	s     string // the whole value when there are no parts
+	parts []text
+	n     int
+	at    bool // some part has an @, so it may hold a shader entry point
+}
+
+func (t *text) add(part text) {
+	if part.n > 0 {
+		t.parts = append(t.parts, part)
+		t.n += part.n
+		t.at = t.at || part.at
+	}
+}
+
+func (t *text) addString(s string) { t.add(textOf(s)) }
+
+func textOf(s string) text { return text{s: s, n: len(s), at: strings.Contains(s, "@")} }
+
+func (t text) String() string {
+	if t.parts == nil {
+		return t.s[:t.n]
+	}
+	out := make([]byte, 0, t.n)
+	return string(t.appendTo(out, t.n))
+}
+
+// appendTo appends at most limit bytes, because a cut value keeps its parts.
+func (t text) appendTo(out []byte, limit int) []byte {
+	limit = min(limit, t.n)
+	if t.parts == nil {
+		return append(out, t.s[:limit]...)
+	}
+	for _, part := range t.parts {
+		if limit <= 0 {
+			break
+		}
+		out = part.appendTo(out, limit)
+		limit -= part.n
+	}
+	return out
+}
+
 // evaluator resolves string-valued expressions as far as the source allows.
 // What it cannot resolve contributes nothing, so a count it reports is a floor.
 type evaluator struct {
 	c        *corpus
 	visiting map[*decl]bool
-	memo     map[*decl]string
+	memo     map[*decl]text
 	cycle    bool
 }
 
 func newEvaluator(c *corpus) *evaluator {
-	return &evaluator{c: c, visiting: map[*decl]bool{}, memo: map[*decl]string{}}
+	return &evaluator{c: c, visiting: map[*decl]bool{}, memo: map[*decl]text{}}
 }
 
 // A function larger than this is a renderer factory, not a shader builder, and
@@ -169,24 +215,22 @@ const (
 	maxTextBytes  = 256 << 10
 )
 
-func (e *evaluator) evalDecl(d *decl) string {
+func (e *evaluator) evalDecl(d *decl) text {
 	if s, ok := e.memo[d]; ok {
 		return s
 	}
 	if e.visiting[d] || len(e.visiting) > 24 {
 		e.cycle = true
-		return ""
+		return text{}
 	}
 	e.visiting[d] = true
 	outer := e.cycle
 	e.cycle = false
-	out := ""
+	var out text
 	if len(d.body) <= maxFuncTokens {
 		out = e.evalDeclBody(d)
 	}
-	if len(out) > maxTextBytes {
-		out = out[:maxTextBytes]
-	}
+	out.n = min(out.n, maxTextBytes)
 	delete(e.visiting, d)
 	// Cache even when a cycle cut the result short. A name that resolves to
 	// itself through a same-named local would otherwise expand without end.
@@ -195,41 +239,39 @@ func (e *evaluator) evalDecl(d *decl) string {
 	return out
 }
 
-func (e *evaluator) evalDeclBody(d *decl) string {
+func (e *evaluator) evalDeclBody(d *decl) text {
 	if !d.isFunc {
 		return e.eval(d.file, d.expr)
 	}
-	var b strings.Builder
+	var out text
 	body := d.body
 	for i := 0; i < len(body); i++ {
 		if body[i].kind == tIdent && body[i].val == "return" && (i == 0 || body[i-1].val != ".") {
 			end := exprEnd(body, i+1)
-			b.WriteString(e.eval(d.file, body[i+1:end]))
-			b.WriteByte('\n')
+			out.add(e.eval(d.file, body[i+1:end]))
+			out.addString("\n")
 		}
 	}
-	return b.String()
+	return out
 }
 
 // eval evaluates one expression. It joins the operands of +, ?:, || and &&,
 // because the scanner cannot tell which branch runs and a union is the safe
 // reading when counting declared bindings.
-func (e *evaluator) eval(f *file, toks []token) string {
+func (e *evaluator) eval(f *file, toks []token) text {
 	if len(toks) == 0 {
-		return ""
+		return text{}
 	}
 	for _, sep := range []string{"?", "||", "&&", "??", ":", "+"} {
 		if parts := splitTop(toks, sep); len(parts) > 1 {
-			var b strings.Builder
+			var out text
 			for _, p := range parts {
-				if sep == "+" {
-					b.WriteString(e.eval(f, p))
-				} else {
-					b.WriteString(e.eval(f, p))
-					b.WriteByte('\n')
+				out.add(e.eval(f, p))
+				if sep != "+" {
+					out.addString("\n")
 				}
 			}
-			return b.String()
+			return out
 		}
 	}
 	// Strip TS casts and non-null marks that do not change the value.
@@ -242,9 +284,9 @@ func (e *evaluator) eval(f *file, toks []token) string {
 	t := toks[0]
 	switch {
 	case t.kind == tString && len(toks) == 1:
-		return t.val
+		return textOf(t.val)
 	case t.kind == tTemplate && len(toks) == 1:
-		return e.evalTemplate(f, t.val)
+		return textOf(e.evalTemplate(f, t.val))
 	case t.kind == tPunct && t.val == "(":
 		end := matching(toks, 0)
 		inner := e.eval(f, toks[1:min(end, len(toks))])
@@ -255,7 +297,7 @@ func (e *evaluator) eval(f *file, toks []token) string {
 	case t.kind == tPunct && t.val == "[":
 		end := matching(toks, 0)
 		if end >= len(toks) {
-			return ""
+			return text{}
 		}
 		sep := "\n"
 		rest := toks[end+1:]
@@ -268,21 +310,24 @@ func (e *evaluator) eval(f *file, toks []token) string {
 			}
 		} else if len(rest) > 0 {
 			// An array used some other way, such as .map(...), is not text.
-			return ""
+			return text{}
 		}
-		var parts []string
-		for _, el := range splitTop(toks[1:end], ",") {
-			parts = append(parts, e.eval(f, el))
+		var out text
+		for i, el := range splitTop(toks[1:end], ",") {
+			if i > 0 {
+				out.addString(sep)
+			}
+			out.add(e.eval(f, el))
 		}
-		return strings.Join(parts, sep)
+		return out
 	case t.kind == tIdent:
 		return e.evalIdentChain(f, toks)
 	}
-	return ""
+	return text{}
 }
 
 // evalIdentChain handles NAME, a.b.NAME, NAME(args) and a.b.NAME(args).
-func (e *evaluator) evalIdentChain(f *file, toks []token) string {
+func (e *evaluator) evalIdentChain(f *file, toks []token) text {
 	i := 0
 	last := toks[0].val
 	for i+2 < len(toks) && toks[i+1].val == "." && toks[i+2].kind == tIdent {
@@ -290,34 +335,34 @@ func (e *evaluator) evalIdentChain(f *file, toks []token) string {
 		last = toks[i].val
 	}
 	if last == "join" || last == "trim" || last == "slice" {
-		return ""
+		return text{}
 	}
 	if i+1 < len(toks) && toks[i+1].val == "(" {
-		var out strings.Builder
+		var out text
 		if decls := e.c.global[last]; len(decls) > 0 {
 			for _, d := range decls {
-				out.WriteString(e.evalDecl(d))
-				out.WriteByte('\n')
+				out.add(e.evalDecl(d))
+				out.addString("\n")
 			}
 		}
 		// A call chain such as makeLines(...).join("\n") keeps the text.
-		return out.String()
+		return out
 	}
 	if i != 0 {
 		// A property read, such as limits.maxStorageBuffersPerShaderStage.
-		return ""
+		return text{}
 	}
 	if decls := f.byName[last]; len(decls) > 0 {
-		var out strings.Builder
+		var out text
 		for _, d := range decls {
 			if !d.isFunc {
-				out.WriteString(e.evalDecl(d))
-				out.WriteByte('\n')
+				out.add(e.evalDecl(d))
+				out.addString("\n")
 			}
 		}
-		return out.String()
+		return out
 	}
-	return ""
+	return text{}
 }
 
 func (e *evaluator) evalTemplate(f *file, raw string) string {
@@ -344,7 +389,7 @@ func (e *evaluator) evalTemplate(f *file, raw string) string {
 				}
 				j++
 			}
-			sub := e.eval(f, lex(raw[i+2:max(i+2, j-1)]))
+			sub := e.eval(f, lex(raw[i+2:max(i+2, j-1)])).String()
 			if strings.TrimSpace(sub) == "" || strings.ContainsAny(sub, "\n") && len(sub) > 80 && !strings.Contains(sub, "@") {
 				sub = "0"
 			}
