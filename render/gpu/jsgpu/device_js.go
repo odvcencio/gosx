@@ -241,6 +241,9 @@ func (d *Device) CreateSampler(desc gpu.SamplerDesc) (gpu.Sampler, error) {
 	if desc.Compare != gpu.CompareAlways {
 		dict["compare"] = encodeCompare(desc.Compare)
 	}
+	if desc.MaxAnisotropy > 1 {
+		dict["maxAnisotropy"] = desc.MaxAnisotropy
+	}
 	if desc.Label != "" {
 		dict["label"] = desc.Label
 	}

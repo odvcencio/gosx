@@ -63,6 +63,7 @@ plus 32 B, with the measurement and the run recorded in the route's `raise` note
 | `pull-request.yml` | Every pull request, and when its title, text or labels change | The template is filled in (check `description`). A red check does not block a merge until the repository requires it. |
 | `corpus.yml` | Pull requests that change Go or client files, or by hand | The public consumer games still build and pass against this checkout. See `scripts/corpus/README.md`. |
 | `determinism-arm64.yml` | When a deterministic package changes | The deterministic packages give the same results on arm64. |
+| `native-scene-parity.yml` | Pull requests that touch the native renderer or its example, or by hand | A typed scene opens in a native window on Vulkan, Metal and Direct3D 12, and its picture matches Chrome's WebGPU picture within fixed limits. Hosted runners have no graphics card, so Linux and Windows render in software. |
 | `windows-scene-parity.yml` | Pushes to `main` that touch rendering, desktop or client paths, or by hand | The Scene3D pictures match on a Windows GPU host. |
 | `release-governed.yml` | Manual (`ferrous-wheel run scripts/release.fw`) | Builds and publishes a release tag and release assets. A new tag needs a passing `ci` run on its commit and a passing newest `determinism-arm64` run on `main` (`scripts/check-release-ci.sh`). Fresh docs performance receipt verification is opt-in (`require_fresh_receipt`). |
 
@@ -71,8 +72,8 @@ plus 32 B, with the measurement and the run recorded in the route's `raise` note
 **`static-analysis`**
 
 - It does not analyze files behind the tags `race`, `ignore`, `forcedred`,
-  `gosx_devinspector`, `water_smoke`, `docs_tutorial`, `chrome` and
-  `scene_webview`. TinyGo and browser runtime tags are applied only to
+  `gosx_devinspector`, `water_smoke`, `docs_tutorial`, `chrome`,
+  `scene_webview` and `scene_chrome`. TinyGo and browser runtime tags are applied only to
   `client/wasm` and what it imports, and the Go type checker reads them, not
   TinyGo.
 - `//lint:file-ignore` is refused. Only the files in
