@@ -472,7 +472,9 @@ endif
 # joins by naming its validator, and a Go one needs Naga in its name too.
 SHADER_VALIDATORS := \bnaga\b|glslangValidator
 SHADER_NODE_TESTS = $(shell git grep -lE '$(SHADER_VALIDATORS)' -- 'client/js/*.test.*' 'client/runtime/*/*.test.*')
-SHADER_GO_PACKAGES = $(sort $(dir $(shell git grep -lE '$(SHADER_VALIDATORS)' -- '*_test.go')))
+# render/gpu/native is a module of its own: go test cannot reach it from here.
+# Its tests use the Go naga library, and native-scene-parity.yml runs them.
+SHADER_GO_PACKAGES = $(sort $(dir $(shell git grep -lE '$(SHADER_VALIDATORS)' -- '*_test.go' ':(exclude)render/gpu/native')))
 .PHONY: test-shaders
 test-shaders:
 	naga --version

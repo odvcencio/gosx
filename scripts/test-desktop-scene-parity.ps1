@@ -21,7 +21,7 @@ function Invoke-Checked([string] $Program, [string[]] $Arguments) {
     }
 }
 
-$profiles = @('scene-d3d12.exe', 'scene-webview2.exe', 'scene-compare.exe')
+$profiles = @('scene-native.exe', 'scene-webview2.exe', 'scene-compare.exe')
 if ($PrebuiltDirectory) {
     foreach ($profile in $profiles) {
         Copy-Item -LiteralPath (Join-Path $PrebuiltDirectory $profile) -Destination $bin.FullName -Force
@@ -80,8 +80,8 @@ if ((Get-FileHash -LiteralPath $loader -Algorithm SHA256).Hash -ne $loaderSHA) {
 }
 
 $compare = Join-Path $bin.FullName 'scene-compare.exe'
-$common = @('-d3d12', (Join-Path $bin.FullName $profiles[0]),
-            '-webview2', (Join-Path $bin.FullName $profiles[1]),
+$common = @('-native', (Join-Path $bin.FullName $profiles[0]),
+            '-browser', (Join-Path $bin.FullName $profiles[1]),
             '-root', $runtime, '-out', $captures, '-repeat', '2', '-tolerance', '2')
 
 # Both modes check repeatability and retain captures. -MeasureOnly skips numeric limits.
