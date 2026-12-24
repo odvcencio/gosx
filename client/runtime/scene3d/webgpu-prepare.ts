@@ -66,16 +66,16 @@
   }
   function prepareBundleInstancedPipeline(s: any, device: any, mesh: any, materials: any, shadows: boolean) {
     var material = instancedMeshMaterial(mesh, materials), meshBlend = scenePBRObjectBlendPass(mesh, material);
-    var meshDepth = sceneOverlayDepthState(mesh, sceneTransmissionDepthWrite(mesh, material, meshBlend === "opaque")), meshDetail = pbrVariant(s.pipeState, s.gpuRes, device, material);
+    var meshDepth = sceneOverlayDepthState(mesh, sceneTransmissionDepthWrite(mesh, material, meshBlend === "opaque")), meshDetail = pbrVariant(s.pipeState, s.gpuRes, device, material, true);
     var meshDS = Boolean((mesh && (mesh.doubleSided || mesh.kind === "sprite")) || (material && (material.doubleSided || material.kind === "sprite")));
+    if (shadows && mesh.castShadow) getShadowInstancedPipeline(s.pipeState, device);
+    if (wgpuInstancedAuthoredPipeline(s.pipeState, s.selenaState, device, material, meshBlend, meshDepth, meshDS)) return;
     const solid = wgpuSolidInstance(s.pipeState, mesh, material, meshDetail, meshBlend, meshDepth, meshDS);
-    if (solid)
-      wgpuSolidInstancePipeline(s.pipeState, device, wgpuPBRUsesLean(s.pipeState, meshDetail));
+    if (solid) wgpuSolidInstancePipeline(s.pipeState, device, wgpuPBRUsesLean(s.pipeState, meshDetail));
     else getPBRInstancedPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail, meshDS);
     // The built-in kernel draws lit meshes with the plain instanced pipeline.
     if (solid && instancedMeshUsesCull(mesh)) wgpuSolidInstancePipeline(s.pipeState, device, wgpuPBRUsesLean(s.pipeState, meshDetail), true);
     else if (typeof mesh.cullKernelWGSL === "string" && mesh.cullKernelWGSL.trim()) getPBRInstancedCullPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail, meshDS);
-    if (shadows && mesh.castShadow) getShadowInstancedPipeline(s.pipeState, device);
   }
   function wgpuAuthoredShaderModules(device: any, tag: string, vertWGSL: string, fragWGSL: string) {
     var v = device.createShaderModule({ label: tag + "vert", code: vertWGSL }); renderTruth().captureShaderInfo(v, tag + "vert");
@@ -101,7 +101,7 @@
     prepareBundlePointList(s, device, bundle.points, false); prepareBundlePointList(s, device, bundle.computeParticles, true);
     if (s.drawState.computeParticleSystems && bundle.computeParticles && bundle.computeParticles.length) syncComputeParticleSystems(s.drawState, device, bundle.computeParticles);
   }
-  function supportsBundle(bundle: any) { return !webGPUUnsupportedLineStyles(bundle) && webGPUCanUseThickWorldLines(bundle); }
+  function supportsBundle(bundle: any) { return webGPUCanUseThickWorldLines(bundle); }
 
 // wgpuOceanEnsure returns the renderer for the environment's ocean features,
 // rebuilding it when they change. null when it cannot be built.

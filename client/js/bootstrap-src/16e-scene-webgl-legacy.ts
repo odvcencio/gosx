@@ -266,15 +266,19 @@
     // and does not respect the draw plan's per-pass (opaque/alpha/additive)
     // blend separation — follow-up work can thread per-pass state through
     // if a production scene needs mixed-blend thick lines.
+    // Surfaces drawn so far say nothing about the lines: only the thick-line
+    // program having drawn them may skip the line passes.
+    let linesDrawn = false;
     if (sceneBundleNeedsThickLines(bundle) && resources.thickLineProgram) {
       const thickDrew = drawSceneThickLines(gl, bundle, canvas, resources);
       if (thickDrew) {
         gl.useProgram(resources.program);
         applySceneWebGLUniforms(gl, bundle, canvas, true, resources);
         drew = true;
+        linesDrawn = true;
       }
     }
-    if (!drew) {
+    if (!linesDrawn) {
       gl.useProgram(resources.program);
       applySceneWebGLUniforms(gl, bundle, canvas, true, resources);
       const usages = { staticDraw: resources.staticDraw, dynamicDraw: resources.dynamicDraw };
@@ -1030,8 +1034,11 @@
       "attribute float a_side;",
       "attribute float a_endpoint;",
       "attribute float a_width;",
+      "attribute vec2 a_dash;",
       "uniform vec2 u_viewport;",
       "varying vec4 v_color;",
+      // along / w: pixels from A, linear on screen.
+      "varying vec4 v_dash;",
       SCENE_LEGACY_VERT_COMMON,
       "void main() {",
       "vec4 clipA = projectLegacyPoint(a_positionA);",
@@ -1046,13 +1053,16 @@
       "vec2 clipOffset = (normal * (a_side * a_width * 0.5) / max(u_viewport * 0.5, vec2(0.0001))) * base.w;",
       "gl_Position = base + vec4(clipOffset, 0.0, 0.0);",
       "v_color = mix(a_colorA, a_colorB, a_endpoint);",
+      "v_dash = vec4(a_dash, len * a_endpoint * base.w, base.w);",
       "}",
     ].join("\n");
 
     const fragmentSource = [
       "precision mediump float;",
       "varying vec4 v_color;",
+      "varying vec4 v_dash;",
       "void main() {",
+      "if (v_dash.x > 0.0 && mod(v_dash.z / v_dash.w, v_dash.x + v_dash.y) > v_dash.x) discard;",
       "gl_FragColor = vec4(clamp(v_color.rgb, 0.0, 1.0), clamp(v_color.a, 0.0, 1.0));",
       "}",
     ].join("\n");
@@ -1070,6 +1080,7 @@
         sideLocation: gl.getAttribLocation(program, "a_side"),
         endpointLocation: gl.getAttribLocation(program, "a_endpoint"),
         widthLocation: gl.getAttribLocation(program, "a_width"),
+        dashLocation: gl.getAttribLocation(program, "a_dash"),
         cameraLocation: gl.getUniformLocation(program, "u_camera"),
         cameraRotationLocation: gl.getUniformLocation(program, "u_camera_rotation"),
         depthRangeLocation: gl.getUniformLocation(program, "u_depth_range"),
@@ -1085,18 +1096,18 @@
   }
 
   function createSceneThickLineBufferSet(gl) {
-    return createSceneWebGLBufferMap(gl, ["positionA", "positionB", "colorA", "colorB", "side", "endpoint", "width", "opaqueIndex", "alphaIndex", "additiveIndex"]);
+    return createSceneWebGLBufferMap(gl, ["positionA", "positionB", "colorA", "colorB", "side", "endpoint", "width", "dash", "opaqueIndex", "alphaIndex", "additiveIndex"]);
   }
 
   // Uploads the expanded vertex attributes once (shared across all passes)
   // and uploads each non-empty pass's index buffer. Index uploads are
   // clipped to the used length via subarray so a 16k-capacity scratch
-  // running 128 opaque segments only pushes 768 u16s to the GPU, not 96k.
+  // running 128 opaque segments only pushes 768 indices to the GPU.
   function uploadSceneThickLineBuffers(gl, resources, scratch, segmentCount) {
     const buffers = resources.thickLineBuffers, ab = resources.arrayBuffer;
     const eb = typeof gl.ELEMENT_ARRAY_BUFFER === "number" ? gl.ELEMENT_ARRAY_BUFFER : 0x8893;
     const usedVerts = segmentCount * 4;
-    for (const [bufKey, srcKey, stride] of [["positionA", "positionsA", 3], ["positionB", "positionsB", 3], ["colorA", "colorsA", 4], ["colorB", "colorsB", 4], ["side", "sides", 1], ["endpoint", "endpoints", 1], ["width", "widths", 1]]) {
+    for (const [bufKey, srcKey, stride] of [["positionA", "positionsA", 3], ["positionB", "positionsB", 3], ["colorA", "colorsA", 4], ["colorB", "colorsB", 4], ["side", "sides", 1], ["endpoint", "endpoints", 1], ["width", "widths", 1], ["dash", "dashes", 2]]) {
       gl.bindBuffer(ab, buffers[bufKey]);
       gl.bufferData(ab, scratch[srcKey].subarray(0, usedVerts * (stride as number)), resources.dynamicDraw);
     }
@@ -1121,16 +1132,11 @@
     if (segmentCount <= 0 || !bundle.worldPositions || !bundle.worldColors) {
       return false;
     }
-    // Overflow guard: Uint16 indices cap at 65535 → 16384 segments. Falling
-    // back to the legacy gl.LINES path lets enormous scenes (particle field
-    // fallback bundles) still render without a buffer overflow crash — they
-    // just won't honor per-segment width past that cutoff.
-    if (segmentCount > 16384) {
-      return false;
-    }
+    // A WebGL1 context needs the extension for 32-bit indices.
+    gl.getExtension?.("OES_element_index_uint");
 
     const scratch = resources.thickLineScratch;
-    const usedSegments = expandSceneThickLineIntoScratch(scratch, bundle.worldPositions, bundle.worldColors, widths, passes, segmentCount);
+    const usedSegments = expandSceneThickLineIntoScratch(scratch, bundle.worldPositions, bundle.worldColors, widths, passes, segmentCount, bundle, canvas.width / (canvas.clientWidth || canvas.width || 1));
     uploadSceneThickLineBuffers(gl, resources, scratch, usedSegments);
 
     gl.useProgram(thickProgram.program);
@@ -1143,29 +1149,31 @@
     const arrayBuffer = resources.arrayBuffer;
     const floatType = resources.floatType;
     const buffers = resources.thickLineBuffers;
-    for (const [bufKey, locKey, size] of [["positionA", "positionALocation", 3], ["positionB", "positionBLocation", 3], ["colorA", "colorALocation", 4], ["colorB", "colorBLocation", 4], ["side", "sideLocation", 1], ["endpoint", "endpointLocation", 1], ["width", "widthLocation", 1]]) {
+    for (const [bufKey, locKey, size] of [["positionA", "positionALocation", 3], ["positionB", "positionBLocation", 3], ["colorA", "colorALocation", 4], ["colorB", "colorBLocation", 4], ["side", "sideLocation", 1], ["endpoint", "endpointLocation", 1], ["width", "widthLocation", 1], ["dash", "dashLocation", 2]]) {
       gl.bindBuffer(arrayBuffer, buffers[bufKey]);
       gl.enableVertexAttribArray(thickProgram[locKey]);
       gl.vertexAttribPointer(thickProgram[locKey], size, floatType, false, 0, 0);
     }
     const elementArrayBuffer = typeof gl.ELEMENT_ARRAY_BUFFER === "number" ? gl.ELEMENT_ARRAY_BUFFER : 0x8893;
-    const unsignedShort = typeof gl.UNSIGNED_SHORT === "number" ? gl.UNSIGNED_SHORT : 0x1403;
+    const unsignedInt = typeof gl.UNSIGNED_INT === "number" ? gl.UNSIGNED_INT : 0x1405, unsignedShort = typeof gl.UNSIGNED_SHORT === "number" ? gl.UNSIGNED_SHORT : 0x1403;
     for (const [depth, blend, cntKey, bufKey] of [["opaque", "opaque", "opaqueIndexCount", "opaqueIndex"], ["translucent", "alpha", "alphaIndexCount", "alphaIndex"], ["translucent", "additive", "additiveIndexCount", "additiveIndex"]]) {
       if (scratch[cntKey] > 0) {
         applySceneWebGLDepth(gl, depth, resources.stateCache);
         applySceneWebGLBlend(gl, blend, resources.stateCache);
         gl.bindBuffer(elementArrayBuffer, buffers[bufKey]);
-        gl.drawElements(resources.trianglesMode, scratch[cntKey], unsignedShort, 0);
+        gl.drawElements(resources.trianglesMode, scratch[cntKey], scratch.opaqueIndices.BYTES_PER_ELEMENT === 4 ? unsignedInt : unsignedShort, 0);
       }
     }
     return true;
   }
 
   // sceneBundleNeedsThickLines returns true when any world line segment has
-  // an explicit width > 1 (LinesGeometry.Width was set on the Go side). False
+  // an explicit width > 1 (LinesGeometry.Width was set on the Go side) or is
+  // dashed, which gl.LINES cannot draw. False
   // preserves the legacy gl.LINES draw path so pre-v0.15.1 scenes render
   // unchanged on drivers that happily take hairline widths.
   function sceneBundleNeedsThickLines(bundle) {
+    if (bundle?.worldLineDashes?.indexOf(true) >= 0) return true;
     const widths = bundle && bundle.worldLineWidths;
     if (!widths || !widths.length) {
       return false;

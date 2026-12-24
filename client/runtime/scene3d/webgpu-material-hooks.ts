@@ -1,10 +1,10 @@
 // Returns the variant object that draws a material, true for the plain detail
-// pipeline, or false for standard PBR. CustomMaterial hooks are for meshes only.
-function sceneWebGPUMaterialVariant(pipeState: any, gpuRes: any, device: any, material: any, object: boolean): any {
+// pipeline, or false for standard PBR. instanced asks for the stages of a batch.
+function sceneWebGPUMaterialVariant(pipeState: any, gpuRes: any, device: any, material: any, instanced: boolean): any {
   if (!material) return false;
   const surface = sceneWebGPUSelenaSurfaceVariant(device, pipeState.selenaSurfaces, material, gpuRes.frameBindGroupLayout, gpuRes.materialBindGroupLayout, WGSL_PBR_FRAGMENT);
   if (surface) return material.detail ? sceneWebGPUDetailSurfaceVariant(pipeState, gpuRes, device, material, surface) || true : surface;
-  return object && sceneWebGPUHookVariant(pipeState, gpuRes, device, material) || Boolean(material.detail);
+  const hooked = sceneWebGPUHookVariant(pipeState, gpuRes, device, material); return (instanced ? wgpuInstancedHookVariant(pipeState, device, hooked) : hooked) || Boolean(material.detail);
 }
 
 // The detail atlas owns @group(2), so the surface params move to @group(3).
@@ -83,9 +83,8 @@ function sceneWebGPUHookFragment(source: string, hook: string, uniforms: { decl:
 
 function sceneWebGPUHookVertex(source: string, hook: string, uniforms: { decl: string; load: string }): string {
   const entry = source.indexOf("@vertex fn vertexMain(");
-  const out = "var out: VertexOutput;";
-  const at = source.indexOf(out, entry);
-  if (entry < 0 || at < 0) throw new Error("[gosx] PBR vertex lost a custom hook anchor");
+  const out = /var out: ?VertexOutput;/.exec(source)?.[0] || "", at = source.indexOf(out, entry);
+  if (entry < 0 || !out || at < 0) throw new Error("[gosx] PBR vertex lost a custom hook anchor");
   const call = "\n" + uniforms.load + "var gosxPos = in.position; var gosxNorm = in.normal; var gosxUV = in.uv; gosxApplyCustomVertex(&gosxPos, &gosxNorm, &gosxUV);";
   const tail = source.slice(at + out.length)
     .replace(/\bin\.position\b/g, "gosxPos").replace(/\bin\.normal\b/g, "gosxNorm").replace(/\bin\.uv\b/g, "gosxUV");
@@ -95,7 +94,7 @@ function sceneWebGPUHookVertex(source: string, hook: string, uniforms: { decl: s
 // sceneWebGPUSelenaWBOITSource gives a Selena mesh module a second entry point
 // that writes the accumulation targets, or "" when the module has another shape.
 function sceneWebGPUSelenaWBOITSource(source: string): string {
-  const entry = /@fragment\s+fn fragmentMain\(in : VertexOutput\) -> @location\(0\) vec4<f32>/;
+  const entry = /@fragment\s+fn fragmentMain\(in ?: ?VertexOutput\) ?-> ?@location\(0\) ?vec4<f32>/;
   if (!entry.test(source) || !source.includes("@builtin(position) position")) return "";
   // The PBR module owns the accumulation outputs and their weighting.
   const weighting = WGSL_PBR_FRAGMENT.slice(WGSL_PBR_FRAGMENT.indexOf("struct GosxWBOITOutput"), WGSL_PBR_FRAGMENT.indexOf("@fragment fn fragmentMainWBOIT("));
@@ -103,14 +102,14 @@ function sceneWebGPUSelenaWBOITSource(source: string): string {
     "@fragment fn fragmentMainWBOIT(in : VertexOutput) -> GosxWBOITOutput { return gosxWBOITAccumOut(gosxSelenaColor(in), 1.0 / in.position.w); }\n";
 }
 
-function sceneWebGPUHookCode(device: any, material: any, uniforms: any, detail: boolean): { fragment: string; vertex: string } {
+function sceneWebGPUHookCode(device: any, material: any, uniforms: any, detail: boolean): { fragment: string; vertex: string; hook: string } {
   const fragment = sceneWebGPUHookSource(material.customFragmentWGSL, "gosxApplyCustomFragment", SCENE_WEBGPU_FRAGMENT_HOOK, ["color", "opacity"]);
-  const vertex = sceneWebGPUHookSource(material.customVertexWGSL, "gosxApplyCustomVertex", SCENE_WEBGPU_VERTEX_HOOK, ["position", "normal", "uv"]);
+  const authored = sceneWebGPUHookSource(material.customVertexWGSL, "gosxApplyCustomVertex", SCENE_WEBGPU_VERTEX_HOOK, ["position", "normal", "uv"]);
   const rename = (code: string) => uniforms.fields.reduce((out: string, f: any) => out.replace(new RegExp("(?<![.\\w])" + f.name + "\\b", "g"), "gosxU_" + f.name), code);
-  const compact = (device.limits?.maxSampledTexturesPerShaderStage ?? 17) < 17;
-  return {
+  const compact = (device.limits?.maxSampledTexturesPerShaderStage ?? 17) < 17, hook = rename(authored);
+  return { hook,
     fragment: sceneWebGPUDetailFragment(sceneWebGPUHookFragment(WGSL_PBR_FRAGMENT, rename(fragment) || SCENE_WEBGPU_FRAGMENT_HOOK + " {}", uniforms), detail, compact),
-    vertex: vertex ? sceneWebGPUHookVertex(WGSL_PBR_VERTEX, rename(vertex), uniforms) : "",
+    vertex: hook ? sceneWebGPUHookVertex(WGSL_PBR_VERTEX, hook, uniforms) : "",
   };
 }
 
@@ -153,7 +152,7 @@ function sceneWebGPUBuildHookVariant(gpuRes: any, device: any, material: any, un
   const group = uniforms.fields.length ? device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } }] }) : null;
   const groups = [gpuRes.frameBindGroupLayout, (detail && gpuRes.detailPackedLayout) || gpuRes.materialBindGroupLayout, detail && detail.layout, group].filter(Boolean);
   const variant: any = {
-    key, ready: false, groupLayout: group, uniforms, paramsSlot: detail ? 3 : 2,
+    key, ready: false, hook: code.hook, groupLayout: group, uniforms, paramsSlot: detail ? 3 : 2,
     pipelineLayout: device.createPipelineLayout({ bindGroupLayouts: groups }),
     fragment: device.createShaderModule({ label: "gosx-custom-hooks-frag", code: code.fragment }),
     vertex: code.vertex ? device.createShaderModule({ label: "gosx-custom-hooks-vert", code: code.vertex }) : null,

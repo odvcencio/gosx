@@ -970,6 +970,9 @@ return rad;
         sceneNumber(dims && dims.segments, 32)
       );
     }
+    if (kind === "torusknot" && typeof torusKnotTriangleMesh === "function") {
+      return generateInstancedBufferGeometry(torusKnotTriangleMesh(dims));
+    }
     if (kind === "torus") {
       return generateInstancedTorusGeometry(
         sceneNumber(dims && dims.radius, 0.7),
@@ -1077,6 +1080,8 @@ return rad;
       indices: indices,
       vertexCount: count,
       indexCount: indices ? indices.length : 0,
+      // Authored per-vertex streams, for a custom shader.
+      attributes: vertices.attributes || null,
       bounds: { minX: minX, minY: minY, minZ: minZ, maxX: maxX, maxY: maxY, maxZ: maxZ },
     };
   }

@@ -37,7 +37,7 @@ The table shows whether each renderer draws a feature. A supported feature can u
 | gpu-picking | supported | supported | unsupported |
 | ibl | supported | supported | unsupported |
 | light-probe-sh | supported | supported | unsupported |
-| line-dashed | unsupported | unsupported | supported |
+| line-dashed | supported | supported | supported |
 | many-lights | supported | unsupported | unsupported |
 | mip-streaming | supported | unsupported | unsupported |
 | ocean | supported | supported | unsupported |

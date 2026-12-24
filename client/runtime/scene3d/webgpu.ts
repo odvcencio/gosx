@@ -760,16 +760,12 @@ sheenRoughness: f32, iridescenceIOR: f32, sheenColor: vec3f, iridescenceThicknes
     "out.clipPos = frame.projMatrix * frame.viewMatrix * world; return out; }",
   ].join("\n");
 
-  // Cull-path instanced vertex shader: location 8 = pickData (vec4u) instead
-  // of instanceColor (vec4f). The output struct drops instanceColor — material
-  // color is read from the per-material uniform in the fragment shader, so no
-  // per-instance color interpolation is needed on the cull path. VertexOutput
-  // is identical to the non-cull variant (same locations 0-4) so it is
-  // compatible with WGSL_PBR_FRAGMENT without modification. pickData is read
-  // in vertex but not forwarded to fragment (gpu picking consumes it natively).
+  // Cull-path instanced vertex shader: an authored kernel compacts 80-byte
+  // records, whose pickData lane carries each instance's colour (white without
+  // Colors), so location 8 reads that instead of a colour buffer.
   var WGSL_PBR_INSTANCED_CULL_VERTEX = WGSL_PBR_INSTANCED_VERTEX
     .replace("instanceColor: vec4f,", "pickData: vec4u,")
-    .replace("out.instanceColor = in.instanceColor;", "out.instanceColor = vec4f(1.0, 1.0, 1.0, 1.0);");
+    .replace("out.instanceColor = in.instanceColor;", "out.instanceColor = bitcast<vec4f>(in.pickData);");
 
   // PBR Fragment Shader (WGSL)
 
@@ -999,8 +995,8 @@ return vec4f(clamp(sc.rgb * material.albedo * (1.0 + max(material.emissive, 0.0)
 }`;
   var WGSL_THICK_LINE_VERTEX = [
     WGSL_FRAME_STRUCTS,
-    "struct ThickLineInput { @location(0) positionA: vec3f, @location(1) positionB: vec3f, @location(2) colorA: vec4f, @location(3) colorB: vec4f, @location(4) side: f32, @location(5) endpoint: f32, @location(6) width: f32, };",
-    "struct ThickLineOutput { @builtin(position) clipPos: vec4f, @location(0) color: vec4f, };",
+    "struct ThickLineInput { @location(0) positionA: vec3f, @location(1) positionB: vec3f, @location(2) colorA: vec4f, @location(3) colorB: vec4f, @location(4) side: f32, @location(5) endpoint: f32, @location(6) width: f32, @location(7) dash: vec2f, };",
+    "struct ThickLineOutput { @builtin(position) clipPos: vec4f, @location(0) color: vec4f, @location(1) dash: vec4f, };",
     "@group(0) @binding(0) var<uniform> frame: FrameUniforms;",
     "fn safeNDC(clip: vec4f) -> vec2f { return clip.xy / max(clip.w, 0.0001); }",
     "@vertex fn vertexMain(in: ThickLineInput) -> ThickLineOutput {",
@@ -1009,10 +1005,10 @@ return vec4f(clamp(sc.rgb * material.albedo * (1.0 + max(material.emissive, 0.0)
     "var dir = safeNDC(cB) * (vp * 0.5) - safeNDC(cA) * (vp * 0.5); let len = length(dir);",
     "dir = select(vec2f(1.0, 0.0), dir / max(len, 0.0001), len >= 0.0001);",
     "let ndcOff = (vec2f(-dir.y, dir.x) * (in.side * max(in.width, 1.0) * 0.5)) / max(vp * 0.5, vec2f(0.0001));",
-    "return ThickLineOutput(base + vec4f(ndcOff * base.w, 0.0, 0.0), mix(in.colorA, in.colorB, clamp(in.endpoint, 0.0, 1.0))); }",
+    "return ThickLineOutput(base + vec4f(ndcOff * base.w, 0.0, 0.0), mix(in.colorA, in.colorB, clamp(in.endpoint, 0.0, 1.0)), vec4f(in.dash, len * in.endpoint * base.w, base.w)); }",
   ].join("\n");
-  var WGSL_THICK_LINE_FRAGMENT = `struct ThickLineOutput { @builtin(position) clipPos: vec4f, @location(0) color: vec4f, };
-@fragment fn fragmentMain(in: ThickLineOutput) -> @location(0) vec4f { return vec4f(clamp(in.color.rgb, vec3f(0.0), vec3f(1.0)), clamp(in.color.a, 0.0, 1.0)); }`;
+  var WGSL_THICK_LINE_FRAGMENT = `struct ThickLineOutput { @builtin(position) clipPos: vec4f, @location(0) color: vec4f, @location(1) dash: vec4f, };
+@fragment fn fragmentMain(in: ThickLineOutput) -> @location(0) vec4f { if (in.dash.x > 0.0 && (in.dash.z / in.dash.w) % (in.dash.x + in.dash.y) > in.dash.x) { discard; } return vec4f(clamp(in.color.rgb, vec3f(0.0), vec3f(1.0)), clamp(in.color.a, 0.0, 1.0)); }`;
 
   // Post-processing shaders (WGSL)
 
@@ -1186,7 +1182,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
   var WGPU_SHADOW_INSTANCED_VERTEX_LAYOUT = WGPU_SHADOW_VERTEX_LAYOUT.concat([{ arrayStride: 64, stepMode: "instance", attributes: _wgpuMat4Attrs }]);
   var WGPU_SCENE_COLOR_VERTEX_LAYOUT = wgpuVBL([12, "float32x3"], [16, "float32x4"], [12, "float32x3"]);
   var WGPU_SURFACE_VERTEX_LAYOUT = wgpuVBL([12, "float32x3"], [8, "float32x2"]);
-  var WGPU_THICK_LINE_VERTEX_LAYOUT = wgpuVBL([12, "float32x3"], [12, "float32x3"], [16, "float32x4"], [16, "float32x4"], [4, "float32"], [4, "float32"], [4, "float32"]);
+  var WGPU_THICK_LINE_VERTEX_LAYOUT = wgpuVBL([12, "float32x3"], [12, "float32x3"], [16, "float32x4"], [16, "float32x4"], [4, "float32"], [4, "float32"], [4, "float32"], [8, "float32x2"]);
   var WGPU_POINTS_INSTANCE_VERTEX_LAYOUT = [
     { arrayStride: 32, stepMode: "instance", attributes: [{ format: "float32x3", offset: 0, shaderLocation: 0 }, { format: "float32", offset: 12, shaderLocation: 1 }, { format: "float32x4", offset: 16, shaderLocation: 2 }] },
   ];
@@ -1197,7 +1193,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
   }
   function wgpuPBRCullMode(blendMode: any, targetFormat: any): any {
     var ds = typeof targetFormat === "object" && targetFormat && targetFormat.doubleSided === true;
-    return blendMode === "opaque" && !ds ? "back" : "none";
+    return ds ? "none" : "back";
   }
   function wgpuPBRFragmentStage(fragmentModule: any, targetFormat: any, blendMode: any, cullMode: any) {
     if (typeof targetFormat === "object" && targetFormat) {
@@ -1563,6 +1559,8 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
     // An object batch maps each slot back to its source object.
     if (mesh.sourceObjects) clone.sourceObjects = [mesh.sourceObjects[instanceIndex]];
     if (mesh.sourceObjectIndices) clone.sourceObjectIndices = [mesh.sourceObjectIndices[instanceIndex]];
+    // Part of a batch with mirrored instances maps back to the whole batch.
+    if (mesh.sourceInstances) clone.sourceInstances = [mesh.sourceInstances[instanceIndex]];
     return clone;
   }
 
@@ -1600,7 +1598,7 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
     // clone the raycast ran against.
     // A batch hit already names the source object; keep it.
     if (hit.object === single) hit.object = mesh;
-    hit.instanceIndex = found.instanceIndex;
+    if (!mesh.sourceInstances) hit.instanceIndex = found.instanceIndex;
     return hit;
   }
 
@@ -1623,6 +1621,8 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
         raycastGroup(ray, bundle.objects, bundle.worldPositions, 0, null)
       );
     }
+    var raycastLines = sceneWebGPUPickSharedFn("sceneRaycastPickLineDrawn");
+    if (raycastLines) hit = sceneWebGPUPickNearestHit(hit, raycastLines(ray, bundle));
     if (hit) hit.ray = ray;
     return hit;
   }
@@ -2859,7 +2859,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     return { name: base, layout: plainLayout, fragment: pbrFragment(false) };
   }
   function wgpuBindInstancedSurfaceGroup(pass: any, device: any, resources: any, material: any, surface: any, frame: any) {
-    if (surface && surface.groupLayout) pass.setBindGroup(surface.paramsSlot || 2, sceneWebGPUSelenaSurfaceGroup(device, resources, material, surface, frame));
+    if (surface && surface.groupLayout) pass.setBindGroup(surface.paramsSlot || 2, sceneWebGPUMaterialParams(device, resources, material, surface, frame));
   }
   function wgpuInstancedCullReady(cullSys: any, _surface: any) { return Boolean(cullSys && cullSys.isReady()); }
 
@@ -3687,7 +3687,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var drawList = hasPBRData
       ? (preparedScene && preparedScene.pbrPasses ? preparedScene.pbrPasses : buildDrawList(bundle))
       : { opaque: [], alpha: [], additive: [] };
-    var thickLineRecord = hasWorldLines ? webGPUThickLineRecord(drawState, bundle) : null;
+    var thickLineRecord = hasWorldLines ? webGPUThickLineRecord(drawState, bundle, s.canvas) : null;
     var worldLineEntries = hasWorldLines && !thickLineRecord ? webGPUWorldLinePasses(drawState, bundle) : [];
     var pointStats = webGPUPlannedPointStats(bundle, computeParticleRecords);
     var customMaterialStats = webGPUCustomMaterialStats(materials);

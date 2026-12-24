@@ -86,6 +86,14 @@
 
 ### Added
 
+- **Instanced meshes with their own shaders (`scene`):**
+  - An `InstancedMesh` now draws a Selena material or a custom mesh shader, once per instance, on WebGPU and WebGL2. The shader reads each `Attributes` stream by its name, and `Colors` as `instanceColor`.
+  - A batch can hold lines: a `LinesGeometry` draws one set of lines per instance.
+  - `CullBackend` takes `"webgpu"`, `"cpu"` or `"none"`. Validation reports any other name, and streams with more than 4 numbers per instance.
+- **Dashed lines (`scene`):**
+  - WebGPU and WebGL2 now draw `LineDashedMaterial` with its gaps. WebGL2 drew solid lines, and a scene with dashes could not use WebGPU.
+- **Material animations on scene tags (`route`, `scene`):**
+  - `Mesh.SpreadProps` and `InstancedMesh.SpreadProps` keep `MaterialAnims`, so they play on a page. The record needs an `id`.
 - **Realtime across servers (`hub`, `hub/redis`, `room`, `room/redis`):**
   - Broadcasts, latched messages, shared state, presence and shared documents reach clients on every server that uses the same backplane. Players find, join and resume a room from any server. See `docs/hub-backplane.md` and `docs/rooms.md`.
 - **Editor (`lsp`, `editor/vscode`):**
@@ -218,6 +226,10 @@
 
 ### Fixed
 
+- **Instances and shapes (`scene`):**
+  - An instance with a negative scale draws with the right side out. Before, its faces were turned inside out.
+  - `Colors` of a batch takes any CSS colour, such as `red` or `hsl(120 100% 40%)`.
+  - A cylinder with a radius of 0 at one end is a cone, a plane takes its height from `Height`, and a torus knot uses the segment counts that you set.
 - **Post effects that darkened the scene (`scene`, `client/js/bootstrap-src`, `client/runtime/scene3d`):**
   - A `PostFX` chain without a `Tonemap`, for example only `Bloom` or `FXAA`, showed linear light, so lit objects turned dark. The scene now stays as bright as without effects: after an effect that works on light, such as `Bloom`, comes the tone curve and exposure of the environment, and effects such as `FXAA` work on the finished colors. Scenes made only of points, particles, lines, ribbons or splats are unchanged. If you brightened a scene to make up for this, take that out. Chains with a `CustomPost` are unchanged.
 - **Bloom that broke into a grid (`scene`, `client/runtime/scene3d`, `render`):**

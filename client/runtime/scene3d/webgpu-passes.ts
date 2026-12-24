@@ -1397,7 +1397,7 @@
     return wgpuPBRTarget(sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), doubleSided);
   }
 
-  function pbrVariant(pipeState: any, gpuRes: any, device: any, material: any, object = false) { return sceneWebGPUMaterialVariant(pipeState, gpuRes, device, material, object); }
+  function pbrVariant(pipeState: any, gpuRes: any, device: any, material: any, instanced = false) { return sceneWebGPUMaterialVariant(pipeState, gpuRes, device, material, instanced); }
   function wgpuObjectIsDoubleSided(obj: any, mat: any): boolean { return Boolean((obj && (obj.doubleSided || obj.kind === "sprite")) || (mat && (mat.doubleSided || mat.kind === "sprite"))); }
 
   function wgpuPBRUsesLean(pipeState: any, variant: any): boolean {
@@ -1520,7 +1520,7 @@
 
     for (var i = 0; i < instancedMeshes.length; i++) {
       var mesh = instancedMeshes[i];
-      if (!mesh || webGPUGPUDrivenHost(drawState, device).owns(mesh)) continue;
+      if (!mesh || mesh.cullBackend === "cpu" || mesh.cullBackend === "none" || webGPUGPUDrivenHost(drawState, device).owns(mesh)) continue;
       var wgsl = (typeof mesh.cullKernelWGSL === "string" && mesh.cullKernelWGSL.trim()) ? mesh.cullKernelWGSL.trim() : null;
       if (!createCullFn || (!wgsl && !webGPUBuiltinCullEligible(mesh))) continue;
 
@@ -1553,29 +1553,21 @@
       var fingerprint = meta.fingerprint;
       if (ownedRev !== null && existing.uploadedTransforms !== transforms) existing.generation = (existing.generation || 0) + 1;
       if (ownedRev !== null && existing === meta.prev) existing.generation = meta.gen;
-      var records: any = transformData;
+      var records: any = existing.recordScratch || transformData, recoloured = !sys.matrixInput && existing.uploadedColors !== mesh.colors;
       var contentsChanged = fingerprint !== null
         ? existing.uploadedFingerprint !== fingerprint
         : existing.uploadedTransforms !== transforms;
       // Unowned arrays mutated in place keep their identity, so meta.forceUpload re-sends them.
-      if (transforms && instanceCount > 0 && contentsChanged) {
+      if (transforms && instanceCount > 0 && (contentsChanged || recoloured)) {
         var tf = (transforms instanceof Float32Array) ? transforms : new Float32Array(transforms);
         var live = instanceCount * 16;
         if (sys.matrixInput && tf.length >= live) records = tf.length === live ? tf : tf.subarray(0, live);
-        else {
-          // Custom kernels keep the 80-byte shader ABI; never route these
-          // records through the compact 64-byte transform stream.
-          var stride = 20;
-          var recF = existing.recordScratch;
-          if (recF?.length !== instanceCount * stride) existing.recordScratch = recF = new Float32Array(instanceCount * stride);
-          if (tf.length < live) recF.fill(0, Math.floor(tf.length / 16) * stride);
-          for (var src = 0, dst = 0; src < Math.min(live, tf.length); src += 16, dst += stride) {
-            for (var k = 0; k < 16 && src + k < tf.length; k++) recF[dst + k] = tf[src + k];
-          }
-          records = recF;
-        }
+        else records = wgpuCullRecords(existing, tf, instanceCount, instancedMeshColorData(drawState, device, mesh, instanceCount));
         existing.uploadedTransforms = transforms;
         existing.uploadedFingerprint = fingerprint;
+        // New colours under the same transforms: the system must not skip the upload.
+        if (recoloured && existing.uploadedColors) fingerprint = null;
+        existing.uploadedColors = mesh.colors;
         existing.maxInstanceScale = !sys.usesBuiltinKernel && maxScaleFn && transforms ? maxScaleFn(transforms, instanceCount) : 1;
       }
 
@@ -1850,7 +1842,7 @@
       return webGPUBindPBRObjectAttribute(drawState.meshState, device, pass, pbrBuffers, attr, obj, offset, count);
     }
     function bindPBRPipeline(reflected: any, material = Object.create(null), uv1 = "") {
-      var hasDetail = Boolean(material && material.detail), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, material, true), surface = variant === true ? null : variant, ds = wgpuObjectIsDoubleSided(selenaObj, material);
+      var hasDetail = Boolean(material && material.detail), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, material), surface = variant === true ? null : variant, ds = wgpuObjectIsDoubleSided(selenaObj, material);
       var kind = hasDetail && !surface ? sceneDetailVariantKey(sceneWebGPUPipelineKind(reflected, "pbr"), true) : (surface ? surface.key + ":" : "") + sceneWebGPUPipelineKind(reflected, "pbr");
       kind += ":" + objectDepthWrite + uv1 + (ds ? ":ds" : "");
       if (surface && surface.groupLayout) pass.setBindGroup(surface.paramsSlot || 2, sceneWebGPUMaterialParams(device, drawState.pipeState.selenaSurfaces, material, surface, drawState.selenaState.frame));
@@ -2054,7 +2046,7 @@
       instancedMeshCount: instancedMeshCount,
       instancedMeshMaterial: instancedMeshMaterial,
       surfaceVariant: function(material: any) {
-        return wgpuInstancedSurface(pbrVariant(drawState.pipeState, drawState.gpuRes, device, material));
+        return wgpuInstancedSurface(pbrVariant(drawState.pipeState, drawState.gpuRes, device, material, true));
       },
       instancedMeshColorData: function(mesh: any, count: any) { return instancedMeshColorData(drawState, device, mesh, count); },
       getInstancedGeometry: function(mesh: any) { return getInstancedGeometry(drawState, device, mesh); }, unindexInstancedGeometry: function(geom: any) { return unindexInstancedGeometry(geom); },
@@ -2136,6 +2128,7 @@
       if (!mesh || mesh.viewCulled) continue;
       if (instancedMeshCount(mesh) <= 0) continue;
       if (!instancedMeshTransformData(drawState, device, mesh, instancedMeshCount(mesh))) continue;
+      if (mesh.cullBackend === "cpu" && !(mesh = wgpuCpuCulledMesh(mesh, instancedMeshTransformData(drawState, device, mesh, instancedMeshCount(mesh)), instancedMeshColorData(drawState, device, mesh, instancedMeshCount(mesh)), drawState.uniformState.scratchSelenaViewProjection, webGPUInstancedCullRadius(mesh)))) continue;
       var mat = instancedMeshMaterial(mesh, materials);
       var pass = scenePBRObjectRenderPass(mesh, mat);
       if (pass === "alpha") alpha.push(mesh);
@@ -2189,8 +2182,11 @@
       if (!transformData) continue;
       var geom = getInstancedGeometry(drawState, device, mesh);
       if (!geom || geom.vertexCount <= 0) continue;
-      var mat = instancedMeshMaterial(mesh, materials), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, mat), surface = wgpuInstancedSurface(variant);
+      var mat = instancedMeshMaterial(mesh, materials), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, mat, true), surface = wgpuInstancedSurface(variant);
       var meshDepthWrite = sceneTransmissionDepthWrite(mesh, mat, depthWrite), meshDepthState = sceneOverlayDepthState(mesh, meshDepthWrite);
+      if (wgpuDrawInstancedAuthored(drawState, device, pass, mesh, geom, mat, { blend: blendMode, depth: meshDepthState, doubleSided: wgpuObjectIsDoubleSided(mesh, mat), count: instanceCount, transforms: transformData })) {
+        boundFrame = boundMaterial = null; bindings.pipeline = null; bindings.instanceSlot = -1; continue;
+      }
       var lean = !(meshDepthWrite && gpuDriven.owns(mesh)) && wgpuPBRUsesLean(drawState.pipeState, variant);
       const frameGroup = lean ? drawState.uniformState._lfg : drawState.uniformState._ffg;
       const materialGroup = materialFor(mesh, mat, lean);
@@ -2545,7 +2541,7 @@
     return drew;
   }
 
-  function webGPUThickLineRecord(drawState: any, bundle: any) {
+  function webGPUThickLineRecord(drawState: any, bundle: any, canvas: any) {
     if (!webGPUHasThickWorldLines(bundle) || !webGPUCanUseThickWorldLines(bundle)) return null;
     if (!bundle.worldPositions || !bundle.worldColors) return null;
     if (!drawState.thickLineScratch && typeof createSceneThickLineScratch === "function") {
@@ -2553,14 +2549,14 @@
     }
     if (!drawState.thickLineScratch || typeof expandSceneThickLineIntoScratch !== "function") return null;
     var segmentCount = webGPUWorldLineSegmentCount(bundle);
-    if (segmentCount <= 0 || segmentCount > 16384) return null;
+    if (segmentCount <= 0) return null;
     var usedSegments = expandSceneThickLineIntoScratch(
       drawState.thickLineScratch,
       bundle.worldPositions,
       bundle.worldColors,
       bundle.worldLineWidths,
       bundle.worldLinePasses,
-      segmentCount
+      segmentCount, bundle, canvas.width / (canvas.clientWidth || canvas.width || 1)
     );
     if (usedSegments <= 0) return null;
     return {
@@ -2587,8 +2583,9 @@
     renderPass.setVertexBuffer(4, wgpuCachedTrackedBuffer(drawState.meshState, device, owner, "_gosxWGPUThickLineSide", scratch.sides.subarray(0, usedVerts), GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, true));
     renderPass.setVertexBuffer(5, wgpuCachedTrackedBuffer(drawState.meshState, device, owner, "_gosxWGPUThickLineEndpoint", scratch.endpoints.subarray(0, usedVerts), GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, true));
     renderPass.setVertexBuffer(6, wgpuCachedTrackedBuffer(drawState.meshState, device, owner, "_gosxWGPUThickLineWidth", scratch.widths.subarray(0, usedVerts), GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, true));
+    renderPass.setVertexBuffer(7, wgpuCachedTrackedBuffer(drawState.meshState, device, owner, scratch.dashed ? "_gosxWGPUThickLineDash" : "_gosxWGPUThickLineSolid", scratch.dashed ? scratch.dashes.subarray(0, usedVerts * 2) : scratch.solid, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, scratch.dashed));
     var indexBuffer = wgpuCachedTrackedBuffer(drawState.meshState, device, owner, indexData.slot, indexData.data, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST, true);
-    renderPass.setIndexBuffer(indexBuffer, "uint16");
+    renderPass.setIndexBuffer(indexBuffer, indexData.data.BYTES_PER_ELEMENT === 4 ? "uint32" : "uint16");
     renderPass.drawIndexed(indexData.count);
     return true;
   }

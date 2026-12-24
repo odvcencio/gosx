@@ -350,7 +350,8 @@
   //   - sceneRayIntersectsTriangle reports a hit on both faces;
   //   - the native Go renderer reads scene/geom and never reads this file.
   //
-  // FOUR browser draw paths DO cull. Read every one before you touch this file.
+  // Browser draw paths cull. Read every one before you touch this file.
+  //   - both main passes cull the back faces of every mesh that is not doubleSided;
   //   - the WebGL shadow pass enables CULL_FACE and calls cullFace(gl.FRONT);
   //   - the WebGPU gosx-shadow pipeline sets cullMode "front";
   //   - the WebGPU gosx-shadow-instanced pipeline sets cullMode "front";
@@ -426,8 +427,9 @@
 
   function sphereTriangleMesh(object) {
     const radius = scenePositiveNumber(object && object.radius, 0.5);
-    const segments = scenePrimitiveSegmentResolution(object && object.segments, 32, 6, 128);
-    const rings = Math.max(3, Math.floor(segments / 2));
+    // The same limits as an instanced sphere.
+    const segments = scenePrimitiveSegmentResolution(object && object.segments, 32, 3, 256);
+    const rings = Math.max(2, Math.floor(segments / 2));
     const out = scenePrimitiveMeshBuilder();
     function point(lat, lon) {
       const theta = Math.PI * lat / rings;
@@ -744,6 +746,63 @@
       out.push([knotCurve(t0), knotCurve(t1)]);
     }
     return out;
+  }
+
+  // sceneTriangleEdges lists the distinct edges of a triangle stream as index
+  // pairs. A wireframe draws these instead of the filled triangles.
+  function sceneTriangleEdges(vertices) {
+    const count = Math.max(0, Math.floor(sceneNumber(vertices && vertices.count, 0)));
+    const indices = vertices && vertices.indices && vertices.indices.length >= 3 ? vertices.indices : null;
+    const drawn = indices ? indices.length : count;
+    const seen = new Set();
+    const edges = [];
+    for (let first = 0; first + 2 < drawn; first += 3) {
+      for (let corner = 0; corner < 3; corner += 1) {
+        const a = indices ? indices[first + corner] : first + corner;
+        const b = indices ? indices[first + (corner + 1) % 3] : first + (corner + 1) % 3;
+        const key = a < b ? a * count + b : b * count + a;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        edges.push([a, b]);
+      }
+    }
+    return edges;
+  }
+
+  // sceneSkinnedPoint moves a bind-pose point by its four weighted joints, as
+  // the skinning shaders do.
+  function sceneSkinnedPoint(vertices, joints, index, x, y, z) {
+    let outX = 0, outY = 0, outZ = 0;
+    for (let lane = 0; lane < 4; lane += 1) {
+      const weight = vertices.weights[index * 4 + lane] || 0;
+      const m = (vertices.joints[index * 4 + lane] | 0) * 16;
+      if (!weight || m + 16 > joints.length) continue;
+      outX += weight * (joints[m] * x + joints[m + 4] * y + joints[m + 8] * z + joints[m + 12]);
+      outY += weight * (joints[m + 1] * x + joints[m + 5] * y + joints[m + 9] * z + joints[m + 13]);
+      outZ += weight * (joints[m + 2] * x + joints[m + 6] * y + joints[m + 10] * z + joints[m + 14]);
+    }
+    return { x: outX, y: outY, z: outZ };
+  }
+
+  const sceneWireframeStandIns = new WeakMap();
+
+  // sceneWireframeStandIn returns the line object that draws the triangle
+  // edges of a mesh object, in the mesh's own space.
+  function sceneWireframeStandIn(object) {
+    const vertices = object.vertices;
+    let held = sceneWireframeStandIns.get(object);
+    if (!held || held.indices !== vertices.indices || held.count !== vertices.count) {
+      held = { indices: vertices.indices, count: vertices.count, edges: sceneTriangleEdges(vertices), line: {} };
+      sceneWireframeStandIns.set(object, held);
+    }
+    const positions = vertices.positions;
+    const joints = object.skin && vertices.joints && vertices.weights && object.skin.jointMatrices;
+    const points = [];
+    for (let i = 0; i < vertices.count; i += 1) {
+      const x = positions[i * 3], y = positions[i * 3 + 1], z = positions[i * 3 + 2];
+      points.push(joints ? sceneSkinnedPoint(vertices, joints, i, x, y, z) : { x, y, z });
+    }
+    return Object.assign(held.line, object, { kind: "lines", vertices: null, edgesOnly: false, points, lineSegments: held.edges });
   }
 
   function sceneObjectSegments(object) {

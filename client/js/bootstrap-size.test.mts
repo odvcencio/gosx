@@ -56,7 +56,7 @@ const budgets = [
   { file: "bootstrap-feature-scene3d-postfx-webgl.js", raw: 28557, gzip: 9964, brotli: 9292 },
   { file: "bootstrap-feature-scene3d-vessel.js", raw: 42345, gzip: 15604, brotli: 14230 },
   // Wave 38: live NRC reservoir/cascade exchange WGSL, VSM feedback/mip, cloud transmittance, splat GPU counter & worker codecs.
-  { file: "bootstrap.js", raw: 2592000, gzip: 768000, brotli: 619000 },
+  { file: "bootstrap.js", raw: 2592000, gzip: 768000, brotli: 620000 },
   { file: "bootstrap-runtime.js", raw: 195094, gzip: 55702, brotli: 49864 },
   { file: "bootstrap-lite.js", raw: 155214, gzip: 43907, brotli: 39858 },
   { file: "bootstrap-feature-scene3d-webgl.js", raw: 386429, gzip: 123477, brotli: 106719 },

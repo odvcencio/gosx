@@ -5468,6 +5468,9 @@ func (r *fileProgramRenderer) applyScene3DComposableValues(props map[string]any,
 		sceneMap, err = scene3DMergeScene(value)
 	}
 	if err == nil {
+		err = gosxscene.MergeMaterialMotion(sceneMap, children.records)
+	}
+	if err == nil {
 		err = mergeScene3DSceneMap(sceneMap, &children)
 	}
 	if err != nil {

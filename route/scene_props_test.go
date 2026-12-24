@@ -12,6 +12,7 @@ import (
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/internal/sceneprobe"
+	"m31labs.dev/gosx/motion"
 	"m31labs.dev/gosx/scene"
 )
 
@@ -1064,5 +1065,34 @@ func Page() Node {
 		if err != nil || len(ir.Objects) != 1 || ir.Objects[0].ID != tc.want {
 			t.Errorf("%T: err=%v, expected mesh %q, got %d objects", value, err, tc.want, len(ir.Objects))
 		}
+	}
+}
+
+// A mesh spread into a template keeps its material animations: they reach the
+// scene's motion program beside those of the typed scene.
+func TestScene3DSpreadMeshKeepsMaterialAnims(t *testing.T) {
+	pulse := []scene.MaterialUniformAnim{{Uniform: "emissive", Arity: 1, Times: []float64{0, 1}, Values: []float64{0, 1}, Loop: true}}
+	box := scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}
+	got, err := renderScene3DManifest(t, `package docs
+func Page() Node {
+ return <Scene3D {...data.scene}>
+  <Mesh {...data.lamp} />
+  <InstancedMesh {...data.lamps} />
+ </Scene3D>
+}
+`, map[string]any{
+		"scene": scene.Props{Graph: scene.NewGraph(scene.Mesh{ID: "first", Geometry: box, MaterialAnims: pulse})},
+		"lamp":  scene.Mesh{ID: "lamp", Geometry: box, MaterialAnims: pulse}.SpreadProps(),
+		"lamps": scene.InstancedMesh{ID: "lamps", Count: 1, Geometry: box, MaterialAnims: pulse}.SpreadProps(),
+	}, FileModule{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, refs, _, err := motion.DecodeProgram(got.MaterialMotionProgram)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"first", "lamp", "instanced:lamps"}; !reflect.DeepEqual(refs, want) {
+		t.Errorf("animated records = %q, want %q", refs, want)
 	}
 }

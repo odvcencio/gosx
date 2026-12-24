@@ -7,7 +7,6 @@ import (
 	"image"
 	"slices"
 	"testing"
-	"time"
 
 	"m31labs.dev/gosx/scene"
 )
@@ -283,12 +282,20 @@ func TestScene3DOutputShadowCadence(t *testing.T) {
 			if _, err := studio.settled(t, false, func(image.Image) error { return nil }); err != nil {
 				t.Fatal(err)
 			}
-			studio.patience = 4 * time.Second // the map must follow at once, not when something else redraws the scene
+			studio.shots = 6 // the map must follow at once, not when something else redraws the scene
 			// Each move draws one frame. One in eight of them may be due by chance, so move several times.
 			for move := range 4 {
 				x := places[move%2]
-				var moved bool
-				studio.browser.eval(t, fmt.Sprintf(`(async () => { await document.getElementById("setting").__gosxScene3DHandle.applyCommands([{ kind: 2, objectId: "caster", data: { x: %g } }]); return true; })()`, x), &moved)
+				var drawn bool
+				studio.browser.eval(t, fmt.Sprintf(`(async () => {
+					const scene = document.getElementById("setting").__gosxScene3DHandle, before = scene.getFrameStats().completeFrames;
+					await scene.applyCommands([{ kind: 2, objectId: "caster", data: { x: %g } }]);
+					for (let i = 0; i < 600 && scene.getFrameStats().completeFrames === before; i++) await new Promise((r) => requestAnimationFrame(r));
+					return scene.getFrameStats().completeFrames > before;
+				})()`, x), &drawn)
+				if !drawn {
+					t.Fatalf("move %d draws no frame", move)
+				}
 				got, err := studio.settled(t, false, func(got image.Image) error {
 					if n := differingPixels(want[x], got, 12); n > 200 {
 						return fmt.Errorf("move %d: %d pixels differ from a fresh picture of the scene", move, n)

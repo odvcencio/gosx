@@ -889,63 +889,10 @@
     return "";
   }
 
-  function sceneWebGPUUnsupportedLineStyle(entry: any) {
-    if (!entry || typeof entry !== "object") {
-      return false;
-    }
-    const material = entry.material && typeof entry.material === "object" ? entry.material : null;
-    const materialKind = String(entry.materialKind || entry.kind || material && material.kind || "").toLowerCase();
-    return entry.lineDash === true ||
-      material && material.lineDash === true ||
-      materialKind === "line-dashed" ||
-      materialKind === "dashed";
-  }
-
-  function sceneWebGPUUnsupportedLineCollection(list: any) {
-    if (!Array.isArray(list)) {
-      return false;
-    }
-    for (let i = 0; i < list.length; i += 1) {
-      const entry = list[i];
-      if (!entry || typeof entry !== "object") {
-        continue;
-      }
-      if (sceneWebGPUUnsupportedLineStyle(entry)) {
-        return true;
-      }
-      if (Array.isArray(entry.children) && sceneWebGPUUnsupportedLineCollection(entry.children)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  function sceneWebGPUUnsupportedLineBundle(source: any) {
-    const dashes = source && source.worldLineDashes;
-    if (dashes && typeof dashes.length === "number") {
-      for (let i = 0; i < dashes.length; i += 1) {
-        if (dashes[i]) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
   function sceneWebGPUFeatureGap(source: any) {
     const bc = sceneBackendCapsOf(source);
     if (bc && Array.isArray(bc.capable)) {
       return bc.capable.some(function(b: any) { return String(b).toLowerCase() === "webgpu"; }) ? "" : "backendcaps-excluded";
-    }
-    const root = source && typeof source === "object" ? source : {};
-    const scene = root.scene && typeof root.scene === "object" ? root.scene : null;
-    const candidates = scene ? [root, scene] : [root];
-    if (sceneWebGPUUnsupportedLineBundle(root)) { return "line-styles"; }
-    for (let i = 0; i < candidates.length; i += 1) {
-      const item = candidates[i] || {};
-      if (sceneWebGPUUnsupportedLineCollection(item.lines) || sceneWebGPUUnsupportedLineCollection(item.objects)) {
-        return "line-styles";
-      }
     }
     return "";
   }

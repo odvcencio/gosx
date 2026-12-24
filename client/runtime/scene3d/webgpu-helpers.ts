@@ -987,31 +987,12 @@
     return new Float32Array(values);
   }
 
-  function webGPUUnsupportedLineStyles(bundle: any) {
-    var dashes = bundle && bundle.worldLineDashes;
-    if (dashes && typeof dashes.length === "number") {
-      for (var di = 0; di < dashes.length; di++) {
-        if (dashes[di]) return true;
-      }
-    }
-    var lines = Array.isArray(bundle && bundle.lines) ? bundle.lines : [];
-    for (var li = 0; li < lines.length; li++) {
-      var line = lines[li];
-      if (!line) continue;
-      if (line.lineDash) return true;
-      var material = line.material && typeof line.material === "object" ? line.material : null;
-      var materialKind = String(line.materialKind || line.kind || material && material.kind || "").toLowerCase();
-      if (material && material.lineDash) return true;
-      if (materialKind === "line-dashed" || materialKind === "dashed") return true;
-    }
-    return false;
-  }
-
   function webGPUWorldLineSegmentCount(bundle: any) {
     return Math.max(0, Math.floor(sceneNumber(bundle && bundle.worldVertexCount, 0) / 2));
   }
 
   function webGPUHasThickWorldLines(bundle: any) {
+    if (bundle?.worldLineDashes?.indexOf(true) >= 0) return true;
     var widths = bundle && bundle.worldLineWidths;
     if (widths && typeof widths.length === "number") {
       for (var i = 0; i < widths.length; i++) {
@@ -1029,13 +1010,12 @@
     if (!webGPUHasThickWorldLines(bundle)) return true;
     if (typeof createSceneThickLineScratch !== "function" || typeof expandSceneThickLineIntoScratch !== "function") return false;
     var segmentCount = webGPUWorldLineSegmentCount(bundle);
-    return segmentCount > 0 && segmentCount <= 16384;
+    return segmentCount > 0;
   }
 
   function hasWorldLineData(bundle: any) {
     return Boolean(
       bundle &&
-      !webGPUUnsupportedLineStyles(bundle) &&
       webGPUCanUseThickWorldLines(bundle) &&
       bundle.worldPositions &&
       bundle.worldColors &&
@@ -1047,7 +1027,6 @@
     return Boolean(
       bundle &&
       !hasWorldLineData(bundle) &&
-      !webGPUUnsupportedLineStyles(bundle) &&
       bundle.positions &&
       bundle.colors &&
       Number(bundle.vertexCount || 0) > 0

@@ -2054,6 +2054,7 @@ test("selective Scene3D bootstrap uses WebGL when WebGPU cannot cover scene feat
             height: 220,
             autoRotate: false,
             scene: {
+              backendCaps: { capable: ["webgl"] },
               objects: [
                 {
                   id: "wide-grid",

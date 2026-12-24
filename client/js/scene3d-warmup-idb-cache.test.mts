@@ -316,10 +316,11 @@ test("a warm-up batch waits for the file that draws its effects, and does withou
 });
 
 test("decal lighting reads the colours every scene field accepts", () => {
-  const math = fs.readFileSync(path.join(root, "client/js/bootstrap-src/11-scene-math.ts"), "utf8");
-  const parser = math.slice(math.indexOf("function sceneColorRGBA"), math.indexOf("function sceneMixRGBA"));
-  const sceneColorRGBA = vm.runInNewContext("(" + parser + ")", { clamp01: (v: number) => Math.min(1, Math.max(0, v)) });
-  const sandbox: any = { console, __gosx_scene3d_api: { sceneColorRGBA } };
+  const shared: any = vm.createContext({});
+  for (const name of ["10-runtime-scene-utils.ts", "11-scene-math.ts"]) {
+    vm.runInContext(fs.readFileSync(path.join(root, "client/js/bootstrap-src", name), "utf8"), shared, { filename: name });
+  }
+  const sandbox: any = { console, __gosx_scene3d_api: { sceneColorRGBA: shared.sceneColorRGBA } };
   runScript("client/runtime/scene3d/depthfx.ts", sandbox);
   for (const [text, want] of [
     ["rgb(255, 0, 0)", [1, 0, 0]], ["#f00", [1, 0, 0]], ["#ff000080", [1, 0, 0]], ["00ff00", [0, 1, 0]],

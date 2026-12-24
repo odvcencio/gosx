@@ -215,32 +215,10 @@ var Matrix = map[Feature]map[Backend]bool{
 	// derives every geometric field from the same shared CPU raycast helpers
 	// WebGL2 uses, so both backends report the same numbers.
 	FeatureGPUPicking: {BackendWebGPU: true, BackendWebGL: true},
-	// The WebGL2 cell read true and no code backed it. The true cell also sat on
-	// the wrong backend entirely.
-	//
-	// A dash pattern needs a per-fragment arc-length test or a setLineDash call.
-	// Count the evidence:
-	//
-	//	16-scene-webgl.js       "dash" appears 0 times, case-insensitive
-	//	16a-scene-webgpu.js     "lineDash" appears 3 times, all of them in
-	//	                        webGPUUnsupportedLineStyles, which REFUSES the draw
-	//	18-scene-canvas.ts      "dash" appears 16 times, and line 31 calls
-	//	                        ctx2d.setLineDash([dashSize, gapSize])
-	//
-	// So WebGL2 draws a dashed line as a SOLID line, WebGPU drops the line data
-	// (webGPUUnsupportedLineStyles gates hasWorldLineData), and Canvas2D is the
-	// only backend that draws the dashes. The row now says exactly that, and the
-	// canvas2d key is the one earned exception to the blanket rule above.
-	//
-	// The runtime already knew. sceneWebGPUFeatureGap in 20a-scene-mount-backend.js
-	// returns "line-styles" for a dashed scene and routes to WebGL2 — but only
-	// when the scene carries NO backendCaps, because that function returns early
-	// on a present verdict. So the wrong cell overrode the runtime's own guess and
-	// sent dashed scenes to the backend that drops them.
-	//
-	// See linedashed_test.go. This is a degraded image, not a different scene: a
-	// solid line still occupies the same pixels, so the feature stays droppable.
-	FeatureLineDashed: {BackendWebGPU: false, BackendWebGL: false, BackendCanvas2D: true},
+	// A dash pattern is a test along the segment: the thick-line shaders of both
+	// GPU backends discard the gaps and Canvas2D calls setLineDash. Canvas2D
+	// drawing it is the one earned exception to the blanket rule above.
+	FeatureLineDashed: {BackendWebGPU: true, BackendWebGL: true, BackendCanvas2D: true},
 	// compute-particles means the simulation advances in a GPU compute pass.
 	//
 	// WebGPU: createSceneComputeParticleSystem in 16b-scene-compute.js owns the

@@ -783,13 +783,13 @@ func (m Mesh) SpreadProps() map[string]any {
 	if len(l.objects) == 0 {
 		return nil
 	}
-	return l.objects[0].legacyProps()
+	return withMaterialAnims(l.objects[0].legacyProps(), m.MaterialAnims)
 }
 
 // Points renders a particle system using GL_POINTS.
 type Points struct {
 	ID    string
-	Count int // number of particles
+	Count int // number of particles; 0 takes the length of Positions
 	// Generator replaces Positions/Sizes with a procedural recipe. When set
 	// and Positions is empty, the scene ships the descriptor instead of the
 	// arrays and the client expands it at mount into bit-identical values —
@@ -842,14 +842,23 @@ type Points struct {
 
 // InstancedMesh renders N copies of one geometry with per-instance transforms.
 type InstancedMesh struct {
-	ID            string
-	Count         int
-	Geometry      Geometry
-	Material      Material
-	Positions     []Vector3
-	Rotations     []Euler
-	Scales        []Vector3
-	Colors        []string
+	ID string
+	// Count is the number of instances. 0 takes the length of Positions.
+	Count    int
+	Geometry Geometry
+	// Material may be any material. A custom or Selena mesh material draws with
+	// its own shaders, once per instance.
+	Material  Material
+	Positions []Vector3
+	Rotations []Euler
+	Scales    []Vector3
+	// Colors gives instance i the colour Colors[i], in any CSS colour. A
+	// standard material multiplies it in, lines and wireframes draw in it, and a
+	// full custom shader reads it as the instance attribute instanceColor.
+	Colors []string
+	// Attributes holds named per-instance numbers for a custom shader: Count
+	// values times 1 to 4 components each. A shader reads the stream as the
+	// instance attribute of the same name.
 	Attributes    map[string][]float64
 	Pickable      *bool
 	CastShadow    bool
@@ -879,8 +888,15 @@ type InstancedMesh struct {
 	// ⇒ byte-identical payload (pure additive).
 	CullKernelWGSL  string
 	CullKernelEntry string
-	CullRadius      float64
-	CullBackend     string
+	// CullRadius is the radius of one instance, before its scale, that culling
+	// tests against the view. 0 takes it from the geometry.
+	CullRadius float64
+	// CullBackend chooses where instances are culled: "webgpu" or "elio" (the default: a
+	// compute pass on WebGPU; WebGL2 culls on the CPU only a batch with a
+	// CullKernelWGSL), "cpu" (on the CPU on both; the authored kernel does not
+	// run) or "none" (every instance is drawn). Validation reports any other
+	// name. Props.GPUDriven batches are culled by the GPU-driven path.
+	CullBackend string
 	// MaterialAnims animates this instanced mesh's material uniforms over
 	// time. See Mesh.MaterialAnims.
 	MaterialAnims []MaterialUniformAnim
@@ -899,7 +915,7 @@ func (im InstancedMesh) SpreadProps() map[string]any {
 	if len(l.instancedMeshes) == 0 {
 		return nil
 	}
-	return l.instancedMeshes[0].legacyProps()
+	return withMaterialAnims(l.instancedMeshes[0].legacyProps(), im.MaterialAnims)
 }
 
 // InstancedGLBMesh renders N copies of a GLB model via a single instanced draw
@@ -1947,6 +1963,9 @@ type LineBasicMaterial struct {
 }
 
 // LineDashedMaterial styles line geometry with a repeating dash pattern.
+// DashSize and GapSize are CSS pixels measured on screen along each segment,
+// and the pattern starts anew at every segment. A zero DashSize is 2.5 times
+// the line width; a zero GapSize equals the dash.
 type LineDashedMaterial struct {
 	MaterialStyle
 	Width    float64
@@ -2004,21 +2023,26 @@ type PyramidGeometry struct {
 	Depth  float64
 }
 
+// SphereGeometry is a UV sphere.
 type SphereGeometry struct {
-	Radius   float64
+	Radius float64
+	// Segments is the number of steps around the sphere, with half as many from
+	// pole to pole: 3 to 256, clamped. 0 means 32.
 	Segments int
 }
 
 type LinesGeometry struct {
 	Points   []Vector3
 	Segments [][2]int
-	// Width is the stroke width in CSS pixels for line segments. Zero value
-	// means the renderer's default (1.8px on the Canvas 2D fallback; hairline
-	// on the legacy WebGL path until the thick-line shader ships). Non-zero
-	// values flow through to renderers that honor per-line widths.
+	// Width is the stroke width in CSS pixels for line segments. Zero means
+	// the renderer's default: hairline on WebGPU and WebGL2, 1.8px on the
+	// Canvas 2D fallback.
 	Width float64
 }
 
+// CylinderGeometry is a cylinder around the Y axis. When neither radius is set,
+// both take the renderer's default of half the size. When one is set, the other
+// is taken as given, so RadiusTop 0 with a RadiusBottom makes a cone.
 type CylinderGeometry struct {
 	RadiusTop    float64
 	RadiusBottom float64
@@ -2037,9 +2061,11 @@ type TorusGeometry struct {
 // tube along the parametric center curve used by the water shader SDF.
 // TubularSegments controls path smoothness; RadialSegments controls cross-section.
 type TorusKnotGeometry struct {
-	Radius          float64
-	Tube            float64
-	RadialSegments  int
+	Radius float64
+	Tube   float64
+	// RadialSegments is 3 to 64, clamped; 0 means 16.
+	RadialSegments int
+	// TubularSegments is 8 to 512, clamped; 0 means 128.
 	TubularSegments int
 }
 
@@ -3636,6 +3662,9 @@ func (l *graphLowerer) lowerPoints(pts Points, parent worldTransform) {
 		l.nextPointsID += 1
 		id = "scene-points-" + intString(l.nextPointsID)
 	}
+	if pts.Count == 0 {
+		pts.Count = len(pts.Positions)
+	}
 	record := PointsIR{
 		ID:           id,
 		Count:        pts.Count,
@@ -3693,6 +3722,9 @@ func (l *graphLowerer) lowerPoints(pts Points, parent worldTransform) {
 }
 
 func (l *graphLowerer) lowerInstancedMesh(im InstancedMesh, parent worldTransform) {
+	if im.Count == 0 {
+		im.Count = len(im.Positions)
+	}
 	if im.Count < 0 || im.Count > (int(^uint(0)>>1))/16 {
 		return // Rejected geometry fails closed; SpreadProps returns nil.
 	}
@@ -3761,8 +3793,21 @@ func (l *graphLowerer) lowerInstancedMesh(im InstancedMesh, parent worldTransfor
 		record.RadialSegments = mapInt(geometryProps["radialSegments"])
 		record.TubularSegments = mapInt(geometryProps["tubularSegments"])
 	}
+	if g, ok := im.Geometry.(LinesGeometry); ok {
+		record.Points = slices.Clone(g.Points)
+		record.LineSegments = slices.Clone(g.Segments)
+		record.LineWidth = max(g.Width, 0)
+	}
 	// Apply material kind.
 	if materialProps != nil {
+		if width := mapFloat64(materialProps["lineWidth"]); width > 0 {
+			record.LineWidth = width
+		}
+		if dashed, ok := mapBool(materialProps["lineDash"]); ok {
+			record.LineDash = Bool(dashed)
+		}
+		record.DashSize = mapFloat64(materialProps["dashSize"])
+		record.GapSize = mapFloat64(materialProps["gapSize"])
 		if mk, ok := mapStringValue(materialProps["materialKind"]); ok {
 			record.MaterialKind = mk
 		}
@@ -5201,8 +5246,7 @@ func applyGeometryToObjectIR(record *ObjectIR, geometry Geometry) string {
 		}
 		return "lines"
 	case CylinderGeometry:
-		record.RadiusTop = g.RadiusTop
-		record.RadiusBottom = g.RadiusBottom
+		record.RadiusTop, record.RadiusBottom = g.wireRadii()
 		record.Height = g.Height
 		if g.Segments > 0 {
 			record.Segments = g.Segments
@@ -5359,8 +5403,9 @@ func (g LinesGeometry) legacyGeometry() (string, map[string]any) {
 
 func (g CylinderGeometry) legacyGeometry() (string, map[string]any) {
 	out := map[string]any{}
-	setNumeric(out, "radiusTop", g.RadiusTop)
-	setNumeric(out, "radiusBottom", g.RadiusBottom)
+	top, bottom := g.wireRadii()
+	setNumeric(out, "radiusTop", top)
+	setNumeric(out, "radiusBottom", bottom)
 	setNumeric(out, "height", g.Height)
 	if g.Segments > 0 {
 		out["segments"] = g.Segments
@@ -5369,6 +5414,19 @@ func (g CylinderGeometry) legacyGeometry() (string, map[string]any) {
 		return "cylinder", nil
 	}
 	return "cylinder", out
+}
+
+// wireRadii sends the 0 of a pointed end as Zero: the browser fills in its
+// default radius for a missing one.
+func (g CylinderGeometry) wireRadii() (top, bottom float64) {
+	top, bottom = g.RadiusTop, g.RadiusBottom
+	if top == 0 && bottom > 0 {
+		top = Zero
+	}
+	if bottom == 0 && top > 0 {
+		bottom = Zero
+	}
+	return top, bottom
 }
 
 func (g TorusGeometry) legacyGeometry() (string, map[string]any) {

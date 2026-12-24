@@ -414,3 +414,34 @@ func TestValidateJSONRejectsTrailingData(t *testing.T) {
 		t.Fatalf("object with trailing whitespace rejected: %+v", report.Diagnostics)
 	}
 }
+
+func TestValidateInstancedSettings(t *testing.T) {
+	cases := []struct {
+		name string
+		mesh string
+		code string // empty when the batch is valid
+	}{
+		{"culling in WebGPU", `"cullBackend":"webgpu"`, ""},
+		{"culling on the CPU", `"cullBackend":"CPU"`, ""},
+		{"no culling", `"cullBackend":"none"`, ""},
+		{"an Elio kernel", `"cullBackend":"elio"`, ""},
+		{"an unknown culling backend", `"cullBackend":"gpu"`, "scene.instances.invalid_cull_backend"},
+		{"an attribute of three numbers each", `"attributes":{"tint":[1,0,0,0,1,0]}`, ""},
+		{"an attribute of five numbers each", `"attributes":{"tint":[1,0,0,0,1,0,0,0,1,0]}`, "scene.instances.invalid_attribute"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			report := ValidateJSON([]byte(`{"version":1,"instancedMeshes":[{"id":"a","count":2,"kind":"box","transforms":[`+
+				strings.TrimSuffix(strings.Repeat("1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1,", 2), ",")+`],`+tc.mesh+`}]}`), Options{})
+			var codes []string
+			for _, diagnostic := range report.Diagnostics {
+				if strings.HasPrefix(diagnostic.Code, "scene.instances.") {
+					codes = append(codes, diagnostic.Code)
+				}
+			}
+			if got := strings.Join(codes, ","); got != tc.code {
+				t.Fatalf("diagnostics = %q, want %q", got, tc.code)
+			}
+		})
+	}
+}

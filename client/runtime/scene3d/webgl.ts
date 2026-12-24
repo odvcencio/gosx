@@ -899,7 +899,7 @@
   // --- Shadow Depth Shader Sources ---
 
   // Cutaway planes are off when every value is zero.
-  const SCENE_NO_CUT = new Float32Array(12); function sceneWebGLWindUpload(gl: any, ip: any, wind: any) { if (ip.uniforms.wind === undefined) ip.uniforms.wind = gl.getUniformLocation(ip.program, "u_wind[0]"); if (ip.uniforms.wind) gl.uniform4fv(ip.uniforms.wind, wind && window.__gosx_scene3d_terrain_api ? window.__gosx_scene3d_terrain_api.windFor(wind) : SCENE_NO_CUT); } // Environment.Wind sway for instanced batches (terrain.ts sceneWindFor)
+  const SCENE_NO_CUT = new Float32Array(12); function sceneWebGLWindUpload(gl: any, ip: any, wind: any) { if (ip.uniforms.wind === undefined) ip.uniforms.wind = gl.getUniformLocation(ip.program, "u_wind[0]"); if (ip.uniforms.wind) gl.uniform4fv(ip.uniforms.wind, window.__gosx_scene3d_terrain_api ? window.__gosx_scene3d_terrain_api.windFor(wind) : SCENE_NO_CUT); } // Environment.Wind for any program that declares u_wind; wind is the batch sway (terrain.ts sceneWindFor)
   const SCENE_SHADOW_VERTEX_SOURCE = [
     "#version 300 es",
     "precision highp float;",
@@ -3803,7 +3803,7 @@
           cornerRadius: livePoolCornerRadius, poolShape: livePoolShapeRounded ? 1 : 0,
         });
         gl.drawArrays(gl.TRIANGLES, 0, livePoolVertexCount);
-        gl.disable(gl.CULL_FACE);
+        gl.disable(gl.CULL_FACE); gl.cullFace(gl.BACK);
       }
 
       if (isMeshObject && meshData && scenePBRProgramReady(gl, meshProgram) && (meshUpload as any) && (meshUpload as any).count) {
@@ -4963,7 +4963,7 @@
   function sceneWebGLClusteredPBRFragment(source: any) {
     if (typeof gosxWebGLClusteredLightingGLSL !== "function") return "";
     var fragment = gosxWebGLClusteredLightingGLSL(String(source || "").replace("#define GOSX_HDR_IBL 1", "#define GOSX_HDR_IBL 2")); // frees two units for the light data
-    const loop = /for \(int i ?= ?0; i < 8; i\+\+\) \{\n[ \t]*if \(i >= ?u_lightCount\) break;/; // bundling drops spaces
+    const loop = /for ?\(int i ?= ?0; ?i ?< ?8; ?i\+\+\) ?\{\n[ \t]*if ?\(i ?>= ?u_lightCount\) ?break;/; // bundling drops spaces
     const clusteredLoop = "int clusterId = sceneClusterId(ivec3(0));\n    for (int clusterOrdinal = 0; clusterOrdinal < sceneClusterLightCount(clusterId); clusterOrdinal++) {\n        int i = sceneClusterLightIndex(clusterId, clusterOrdinal);\n        if (i < 0) continue;";
     if (!loop.test(fragment)) return "";
     fragment = fragment.replace(loop, clusteredLoop)
@@ -8064,7 +8064,7 @@
       prepareRigidMeshBatches(bundle);
       // Shader and crowd time follow the scene; stateful compute retains wall time.
       sceneSelenaFrameTime = frameMeta?.sceneTime ?? performance.now() / 1000;
-      sceneSelenaFrameProximity = Math.max(0, Math.min(1, sceneNumber(bundle.cameraProximity, 0)));
+      sceneSelenaFrameProximity = Math.max(0, Math.min(1, sceneNumber(bundle.cameraProximity, 0))); window.__gosx_scene3d_terrain_api?.windUpdate(bundle.environment, sceneSelenaFrameTime);
       const batchPrograms = scenePBRPrepareBatchPrograms(gl, rigidObjectBatches, {
         crowdProgram: crowdProgram as any, crowdShadowProgram: crowdShadowProgram as any, rigidShadowProgram, rigidShadowProgramFailed,
         prepareCrowdMotionShaders, ensureInstancedProgram });
@@ -8309,7 +8309,7 @@
       } // end if (hasPBRData)
       const extraCfg = { environment: bundle.environment, camera: cam, viewProj: viewProjMatrix, height: renderH, uniforms: scenePBRCacheBaseUniforms, fragment: () => scenePBRFragmentSourceForContext(gl, SCENE_PBR_FRAGMENT_SOURCE), program, mount: canvas.parentNode, textureCache, prepare: (u: any, m: any) => { uploadSceneFrameTo(u, bundle, viewMatrix, projMatrix); uploadMaterial(u, m); } };
       drawInstancedMeshes(gl, bundle, viewMatrix, projMatrix, "opaque"); window.__gosx_scene3d_terrain_api?.webgl(terrainResources, gl, Object.assign({ time: sceneSelenaFrameTime, load: scenePBRLoadTexture }, extraCfg)); screenSurfaces(usePostProcessing && !views, postEffects, renderW, renderH, { drawList, bundle, materials, view: viewMatrix, projection: projMatrix });
-      const oceanReflection = views ? null : sceneOceanWebGLCapture(oceanResources, gl, { environment: bundle.environment, meta: frameMeta, width: renderW, height: renderH, view: viewMatrix, proj: projMatrix, linear: frameLinear, resolve: renderTarget.resolve, draw: (v = viewMatrix,p = projMatrix) => sceneOceanWebGLLoaded().drawOpaque(gl, { program, uniforms, bundle, materials, camera: cam, linear: frameLinear, view: viewMatrix, proj: projMatrix, list: drawList || {opaque: []}, visibility: meshColorVisibility, batches: rigidObjectBatches, draw: (list: any[] = []) => drawPBRObjectList(list, bundle, materials) }, v, p) });
+      const oceanReflection = views ? null : sceneOceanWebGLCapture(oceanResources, gl, { environment: bundle.environment, meta: frameMeta, width: renderW, height: renderH, view: viewMatrix, proj: projMatrix, linear: frameLinear, resolve: renderTarget.resolve, draw: (v = viewMatrix,p = projMatrix) => sceneOceanWebGLLoaded().drawOpaque(gl, { program, uniforms, bundle, materials, camera: cam, linear: frameLinear, view: viewMatrix, proj: projMatrix, list: drawList || {opaque: []}, visibility: meshColorVisibility, batches: rigidObjectBatches, draw: (list: any[] = []) => { sceneWebGLCullOff = true; drawPBRObjectList(list, bundle, materials); sceneWebGLCullOff = false; } }, v, p) });
       sceneWebGLSyncEngineTextures(textureCache, oceanReflection, null);
       sceneOceanWebGLFrame(oceanResources, gl, { reflection: oceanReflection, environment: bundle.environment, camera: cam, view: viewMatrix, proj: projMatrix, timeSeconds: sceneSelenaFrameTime, quality: frameMeta?.oceanTier,
         meta: frameMeta, aspect, linear: frameLinear, reuseSimulation: viewIndex > 0, textureCache: textureCache, placeholder: selenaPlaceholderTexture, mount: canvas.parentNode });
@@ -9121,7 +9121,7 @@
           if (size === 4) gl.vertexAttrib4f(location, fallback[0], fallback[1], fallback[2], fallback[3]);
         }
       }
-      bindAndDrawRigidBatch(batch, ip, allowed);
+      sceneWebGLWithDoubleSided(gl, obj, mat, () => bindAndDrawRigidBatch(batch, ip, allowed));
       if (frameRequest) for (const object of batch.members || batch.objects) frameRequest.record(object.id);
       rigidFrameDraws++;
       rigidFrameInstances += batch.count;
@@ -9257,6 +9257,7 @@
           }
 
           uploadSelenaUniforms(gl, selenaProgram, mat, obj);
+          sceneWebGLWindUpload(gl, selenaProgram, null);
           sceneWebGLBindSelenaTextures(gl, selenaProgram, mat, textureCache, selenaPlaceholderTexture);
 
           if (selenaProgram.skinned && obj.skin) {
@@ -9284,7 +9285,7 @@
             continue;
           }
           const selenaIndexCount = bindScenePBRDirectIndexBuffer(selenaDirectVertices ? obj : null);
-          sceneWebGLDrawSelenaTriangles(gl, mat, sceneWebGLObjectReflected(obj, selenaDirectVertices), selenaIndexCount, selenaCount);
+          sceneWebGLDrawSelenaTriangles(gl, obj, mat, sceneWebGLObjectReflected(obj, selenaDirectVertices), selenaIndexCount, selenaCount);
           webglRenderTruthStats.meshDrawn += 1;
           if (frameRequest) frameRequest.record(obj.id);
 
@@ -9308,6 +9309,7 @@
         // Switch to skinned program if this object has skin data.
         if (customProgram) {
           switchPBRProgram(customProgram, true);
+          sceneWebGLWindUpload(gl, customProgram, null);
         } else if (mat && (mat.detail || sceneWebGLMaterialHasPBRLobeMaps(mat))) {
           var dp = selectDetailLobeProgram(mat, isSkinned);
           if (!dp || !scenePBRProgramReady(gl, dp.program)) continue;
@@ -9693,7 +9695,7 @@
 
       function uploadInstancedFrame(ip: any) { if (!ip.uniforms._hasFrameUBO) gl.uniform3f(ip.uniforms.cameraPosition, _frameCam.x, _frameCam.y, _frameCam.z); uploadSceneFrameTo(ip.uniforms, bundle, viewMatrix, projMatrix); }
       var materials = Array.isArray(bundle.materials) ? bundle.materials : [];
-
+      const uploads = { viewProjection: scratchSelenaViewProjection, selena: uploadSelenaUniforms, pbr: uploadPBRMaterial, custom: uploadCustomUniforms, value: selenaUniformValue, textureCache, placeholder: selenaPlaceholderTexture, detail: detailResources, detailEnabled };
       for (var i = 0; i < meshes.length; i++) {
         var mesh = meshes[i];
         if (!mesh.transforms || mesh.viewCulled) continue;
@@ -9706,14 +9708,13 @@
         if (!sceneInstancedPassMatches(mesh, mat, renderPass, overlayOnly)) continue;
         var surfaceIP = sceneWebGLSelenaSurfaceProgram(gl, selenaSurfacePrograms, mat, "instanced");
         if (surfaceIP === false) continue;
-        ip = surfaceIP || selectInstancedDetailLobeProgram(mat);
+        var authored = surfaceIP ? null : sceneWebGLInstancedAuthoredProgram(gl, selenaProgramCache, mat, selectiveBloom);
+        if (authored === false) continue;
+        ip = authored || surfaceIP || selectInstancedDetailLobeProgram(mat);
         if (!ip) continue;
-        useInstancedProgram(ip.program); uploadInstancedFrame(ip); sceneWebGLSafeBindProgramUBOs(gl, ip.program);
-        gl.depthMask(sceneTransmissionDepthWrite(mesh, mat, renderPass === "opaque"));
-        uploadPBRMaterial(ip.program, ip.uniforms, mat, mesh.materialIndex); sceneWebGLWindUpload(gl, ip, mesh.wind);
-        sceneWebGLUploadSelenaSurface(gl, surfaceIP, mat, selenaUniformValue);
-        if (mat && mat.detail) sceneWebGLUploadDetail(gl, detailResources, ip.uniforms, mat, detailEnabled);
-        gl.uniform1i(ip.uniforms.receiveShadow, mesh.receiveShadow ? 1 : 0);
+        useInstancedProgram(ip.program);
+        if (!ip.selena) uploadInstancedFrame(ip);
+        sceneWebGLBindInstancedMaterial(gl, ip, surfaceIP, mesh, mat, renderPass, uploads);
 
         const vaoState = typeof sceneWebGLGetTurboState === "function" ? sceneWebGLGetTurboState(gl) : null;
         if (vaoState && typeof sceneWebGLResetVAOBinding === "function") sceneWebGLResetVAOBinding(gl, vaoState.vaoCache);
@@ -9733,14 +9734,12 @@
         var transformData = prep.transformData;
         instanceCount = Math.min(prep.instanceCount, instanceCount);
         instanceCount = Math.min(instanceCount, sceneInstancedAttributeCapacity(transformData, 16));
-        var hasCullConfig = typeof mesh.cullKernelWGSL === "string" && mesh.cullKernelWGSL.trim().length > 0;
+        var hasCullConfig = sceneWebGLInstancedCpuCulls(mesh);
         var instanceColorData = sceneInstancedColorBuffer(mesh, instanceCount, preparationOwner);
         if (hasCullConfig) {
-          if (typeof instancePassesCullTest === "function" && typeof extractFrustumPlanesJS === "function") {
-            const culled = sceneWebGLCpuCullSurvivors(mesh, transformData, instanceColorData, instanceCount, extractFrustumPlanesJS(scratchSelenaViewProjection, true));
-            if (culled.skip) continue;
-            instanceCount = culled.instanceCount; transformData = culled.transformData; instanceColorData = culled.instanceColorData;
-          }
+          const culled = sceneWebGLCpuCullSurvivors(mesh, transformData, instanceColorData, instanceCount, extractFrustumPlanesJS(scratchSelenaViewProjection, true), sceneWebGLInstancedCullRadius(mesh, geom));
+          if (culled.skip) continue;
+          instanceCount = culled.instanceCount; transformData = culled.transformData; instanceColorData = culled.instanceColorData;
         }
 
         var hasInstanceColor = !!(instanceColorData && ip.attributes.instanceColor >= 0);
@@ -9757,15 +9756,20 @@
         bindInstanceMatrixAttributes(baseLoc, bindings, matrixBuffer, instanceCount * 64);
         const colorBuffer = hasInstanceColor ? uploadInstancedStream(mesh, i, "colors", instanceColorData, instanceCount * 4) : null;
         if (hasInstanceColor) bindInstanceColors(ip, colorBuffer, bindings);
+        const streams = sceneWebGLBindInstancedStreams(gl, authored, mesh, geom, instanceCount, bindInstancedVertexAttribute, bindings);
+        if (!streams) { finishRigidBatchMatrices(ip.attributes); continue; }
         if (vaoState) vaoState.instancedDrawInfo = { program: ip.program, bindings };
         try {
-          sceneWebGLWithDoubleSided(gl, mesh, mat, () => sceneWebGLDrawInstancedMeshGeometry(gl, staticMeshArrayVBOs, pointsEntryBuffers, geom, drawVertexCount, instanceCount, sceneCachedBuffer));
+          sceneWebGLWithDoubleSided(gl, mesh, mat, () => {
+            sceneWebGLDrawInstancedMeshGeometry(gl, staticMeshArrayVBOs, pointsEntryBuffers, geom, drawVertexCount, instanceCount, sceneCachedBuffer);
+            if (vaoState && typeof sceneWebGLResetVAOBinding === "function") sceneWebGLResetVAOBinding(gl, vaoState.vaoCache);
+          });
         } finally {
           if (vaoState) vaoState.instancedDrawInfo = null;
         }
-        if (vaoState && typeof sceneWebGLResetVAOBinding === "function") sceneWebGLResetVAOBinding(gl, vaoState.vaoCache);
         if (hasInstanceColor) finishCrowdBatchColors(ip);
         finishRigidBatchMatrices(ip.attributes);
+        sceneWebGLReleaseInstancedStreams(gl, streams);
       }
       useInstancedProgram(program);
       if (renderPass === "additive") retireInstancedStreams();
@@ -10101,8 +10105,12 @@
   function sceneWebGLDirectAttrKey(n: any) { return n === "position" ? "positions" : n === "normal" ? "normals" : n === "uv" ? "uvs" : n === "tangent" ? "tangents" : ""; }
   function sceneWebGLBindTangents(n: any, b: any, dv: any, run: any) { if (n !== "tangent" || !b.worldMeshTangents || dv) return false; run(); return true; }
   function sceneWebGLSetDefaultSelenaAttr(gl: any, loc: any, n: any) { if (n === "uv") gl.vertexAttrib2f(loc, 0, 0); else if (n === "tangent") gl.vertexAttrib4f(loc, 1, 0, 0, 1); else gl.vertexAttrib3f(loc, 0, 0, n === "normal" ? 1 : 0); }
-  function sceneWebGLDrawSelenaTriangles(gl: any, mat: any, ref: any, idx: any, cnt: any) { var rc = Boolean(mat && mat.doubleSided && gl.isEnabled(gl.CULL_FACE)); if (rc) gl.disable(gl.CULL_FACE); sceneWebGLBeginReflectedFrontFace(gl, ref); if (idx > 0) gl.drawElements(gl.TRIANGLES, idx, gl.UNSIGNED_INT, 0); else gl.drawArrays(gl.TRIANGLES, 0, cnt); sceneWebGLEndReflectedFrontFace(gl, ref); if (rc) gl.enable(gl.CULL_FACE); }
-  function sceneWebGLWithDoubleSided(gl: WebGL2RenderingContext, mesh: any, mat: any, run: () => void) { var off = Boolean((mesh?.doubleSided || mat?.doubleSided) && gl.isEnabled(gl.CULL_FACE)); if (off) gl.disable(gl.CULL_FACE); try { run(); } finally { if (off) gl.enable(gl.CULL_FACE); } }
+  function sceneWebGLDrawSelenaTriangles(gl: any, obj: any, mat: any, ref: any, idx: any, cnt: any) { sceneWebGLWithDoubleSided(gl, obj, mat, () => { sceneWebGLBeginReflectedFrontFace(gl, ref); if (idx > 0) gl.drawElements(gl.TRIANGLES, idx, gl.UNSIGNED_INT, 0); else gl.drawArrays(gl.TRIANGLES, 0, cnt); sceneWebGLEndReflectedFrontFace(gl, ref); }); }
+  // Back faces are culled for each mesh draw unless the mesh, its material or a
+  // sprite asks for both. The mirrored reflection pass flips every winding, so it
+  // culls nothing.
+  var sceneWebGLCullOff = false;
+  function sceneWebGLWithDoubleSided(gl: WebGL2RenderingContext, mesh: any, mat: any, run: () => void) { var cull = !(sceneWebGLCullOff || mesh?.doubleSided || mat?.doubleSided || mesh?.kind === "sprite" || mat?.kind === "sprite"); var restore = cull && !gl.isEnabled?.(gl.CULL_FACE); if (cull) gl.enable(gl.CULL_FACE); try { run(); } finally { if (restore) gl.disable(gl.CULL_FACE); } }
   function sceneWebGLDrawPBRMesh(gl: WebGL2RenderingContext, obj: any, mat: any, draw: any) { var ref = draw[0], idx = draw[1], cnt = draw[2]; sceneWebGLWithDoubleSided(gl, obj, mat, () => { sceneWebGLBeginReflectedFrontFace(gl, ref); if (idx > 0) gl.drawElements(gl.TRIANGLES, idx, gl.UNSIGNED_INT, 0); else gl.drawArrays(gl.TRIANGLES, 0, cnt); sceneWebGLEndReflectedFrontFace(gl, ref); }); }
   function sceneWebGLInitPostProcessor(gl: WebGL2RenderingContext, hooks: any, create: any) { hooks.resolveUniform._bindPostTextures = (p: any, layout: any, mat: any) => sceneWebGLBindSelenaTextures(gl, { program: p, layout }, mat, hooks.textureCache, hooks.placeholder); return create(gl, hooks.resolveUniform); }
   function sceneWebGLSelenaDecodeHexColor(value: any): number[] | null { var fn: any = sceneWebGLSelenaDecodeHexColor; var cache: Map<string, number[]> = fn._cache || (fn._cache = new Map<string, number[]>());
@@ -10264,15 +10272,6 @@
     for (let i = 0; i < count; i++) if (!Number.isInteger(indices[i]) || indices[i] < 0 || indices[i] >= vertexCount) { ok = false; break; }
     if (geom) geom._webglValidIdx = { indices, count, vertexCount, rev, ok };
     return ok;
-  }
-  function sceneWebGLCpuCullSurvivors(mesh: any, transformData: any, instanceColorData: any, instanceCount: number, planes: any) {
-    var r = (typeof mesh.cullRadius === "number" && mesh.cullRadius > 0) ? mesh.cullRadius : 2.0, nT = instanceCount * 16, nC = instanceCount * 4;
-    if (!mesh._cpuCullScratchTransforms || mesh._cpuCullScratchTransforms.length < nT) mesh._cpuCullScratchTransforms = new Float32Array(nT);
-    var sT = mesh._cpuCullScratchTransforms, sC = null;
-    if (instanceColorData) { if (!mesh._cpuCullScratchColors || mesh._cpuCullScratchColors.length < nC) mesh._cpuCullScratchColors = new Float32Array(nC); sC = mesh._cpuCullScratchColors; }
-    var k = 0; for (var ci = 0; ci < instanceCount; ci++) { if (!instancePassesCullTest(transformData, ci, planes, r)) continue; sT.set(transformData.subarray(ci * 16, ci * 16 + 16), k * 16); if (sC) sC.set(instanceColorData.subarray(ci * 4, ci * 4 + 4), k * 4); k++; }
-    if (k === 0 && !mesh.castShadow && !mesh._taaTrackInstances) return { skip: true, instanceCount, transformData, instanceColorData };
-    return (k > 0 && k < instanceCount) ? { skip: false, instanceCount: k, transformData: sT.subarray(0, k * 16), instanceColorData: sC ? sC.subarray(0, k * 4) : null } : { skip: false, instanceCount, transformData, instanceColorData };
   }
   function sceneWebGLStreamSubData(gl: any, byteOffset: number, data: any, sourceOffset: number, length: number) { if (length <= 0) return; if (gl.bufferSubData.length >= 5) gl.bufferSubData(gl.ARRAY_BUFFER, byteOffset, data, sourceOffset, length); else gl.bufferSubData(gl.ARRAY_BUFFER, byteOffset, sourceOffset === 0 && length === data.length ? data : data.subarray(sourceOffset, sourceOffset + length)); }
   function sceneWebGLUploadStreamImpl(gl: any, stream: any, data: any, activeLength: any, dirtyRanges: any, ownedRev: any, uploadChangedFn: any, sourceOpt?: any): any {

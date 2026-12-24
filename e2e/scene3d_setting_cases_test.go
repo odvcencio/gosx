@@ -79,6 +79,7 @@ type settingStudio struct {
 	browser  *browserPage
 	pictures map[string]image.Image // by the scene's JSON
 	patience time.Duration          // how long a picture may take to become right
+	shots    int                    // how many shots it may take; 0 leaves it to patience
 	mounts   int
 	broken   bool
 }
@@ -184,8 +185,8 @@ func (s *settingStudio) shoot(t *testing.T) image.Image {
 // for three shots, or the last one and what is wrong with it.
 func (s *settingStudio) settled(t *testing.T, moving bool, check func(image.Image) error) (image.Image, error) {
 	t.Helper()
-	last, same := s.shoot(t), 0
-	for deadline := time.Now().Add(s.patience); ; {
+	last, same, shots := s.shoot(t), 0, 1
+	for deadline := time.Now().Add(s.patience); ; shots++ {
 		err := check(last)
 		if oneColour(last) {
 			err = errors.New("the picture is one flat colour: nothing is drawn, or the scene needs an object that always shows")
@@ -193,7 +194,7 @@ func (s *settingStudio) settled(t *testing.T, moving bool, check func(image.Imag
 		if err == nil && (moving || same >= 2) {
 			return last, nil
 		}
-		if time.Now().After(deadline) {
+		if time.Now().After(deadline) || s.shots > 0 && shots >= s.shots {
 			if err == nil {
 				err = errors.New("the picture keeps changing; set moving if the scene is meant to move")
 			}

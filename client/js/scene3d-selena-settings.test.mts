@@ -174,3 +174,83 @@ test("a frame that stops in the middle for a new pipeline keeps the scene on Web
     assert.equal(scopes.length, 0, "every scope is closed");
   }
 });
+
+test("a batch draws a CustomMaterial's WGSL vertex hook once its instanced stages have compiled", async () => {
+  const hook = "fn gosxApplyCustomVertex(position: ptr<function, vec3f>) { (*position).y += lift; }";
+  const compiled: string[] = [];
+  let frames = 0, broken = false;
+  const context = load("webgpu", ["wgpuInstancedHookVariant", "sceneWebGPUHookVertex", "sceneWebGPUHookUniforms", "sceneWebGPUWhenCompiled"], {
+    WGSL_PBR_INSTANCED_VERTEX: "@vertex fn vertexMain(in: VertexInput) -> VertexOutput { var out: VertexOutput; out.p = m * in.position; out.c = in.instanceColor; return out; }",
+    WGSL_PBR_INSTANCED_CULL_VERTEX: "@vertex fn vertexMain(in: VertexInput) -> VertexOutput { var out: VertexOutput; out.p = m * in.position; out.c = in.pickData; return out; }",
+    console: { warn() {} },
+  });
+  const device = {
+    createShaderModule: ({ code }: { code: string }) => {
+      compiled.push(code);
+      return { getCompilationInfo: async () => ({ messages: broken ? [{ type: "error", message: "no" }] : [] }) };
+    },
+    __gosxPipelineGuard: { changed: () => { frames++; } },
+  };
+  const pipeState: any = {};
+  const uniforms = context.sceneWebGPUHookUniforms({ lift: 1 }, 2);
+  const variant: any = { hook, uniforms };
+  assert.equal(context.wgpuInstancedHookVariant(pipeState, device, variant), null, "the standard material draws until then");
+  assert.equal(compiled.length, 2);
+  for (const code of compiled) {
+    assert.match(code, /out\.p = m \* gosxPos;/, "the hook moves the corner before the instance matrix does");
+    assert.match(code, /gosxU_lift = gosxCustom\.gosxU_lift;/);
+  }
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(frames, 1, "a still scene draws the hook");
+  assert.equal(pipeState.hooksReady, 1, "its pipelines are made before that frame");
+  assert.equal(context.wgpuInstancedHookVariant(pipeState, device, variant), variant);
+  assert.equal(variant.instancedVertexSource, compiled[0], "the GPU-driven draws build theirs from the source");
+  assert.equal(compiled.length, 2, "one compile for all batches");
+
+  broken = true;
+  const wrong = { hook, uniforms };
+  context.wgpuInstancedHookVariant(pipeState, device, wrong);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(context.wgpuInstancedHookVariant(pipeState, device, wrong), null, "a hook that does not compile keeps the standard material");
+  const plain = { hook: "", uniforms };
+  assert.equal(context.wgpuInstancedHookVariant(pipeState, device, plain), plain, "a fragment hook alone needs no vertex stage");
+});
+
+test("a GLSL hook that declares the wind itself still compiles on instances", () => {
+  const context = load("webgl", ["sceneWebGLInstancedHookVertex"], {
+    SCENE_PBR_INSTANCED_VERTEX_SOURCE: "uniform vec4 u_wind[3];\nvoid main() { vec4 worldPos = m * vec4(a_position, 1.0); }",
+    scenePBRCustomUniformDeclarations: () => "",
+    scenePBRCustomHookSource: (source: string) => source,
+  });
+  for (const declaration of ["uniform vec4 u_wind[3];", "uniform highp vec4 u_wind [ 3 ] ;"]) {
+    const code = context.sceneWebGLInstancedHookVertex({ customVertex: declaration + "\nvoid gosxApplyCustomVertex(inout vec3 position, inout vec3 normal, inout vec2 uv) { position.x += u_wind[0].x; }" });
+    assert.equal(code.match(/uniform[^;]*u_wind/g).length, 1, declaration);
+    assert.match(code, /position\.x \+= u_wind\[0\]\.x;/);
+  }
+});
+
+test("every CSS colour the browser knows is a scene colour", () => {
+  const known: Record<string, string> = { red: "#ff0000", "hsl(240 100% 50%)": "#0000ff", "#00ff0080": "rgba(0, 255, 0, 0.5)", "#000000": "#000000", "#ffffff": "#ffffff" };
+  let reads = 0;
+  const canvas = { getContext: () => ({
+    style: "#000000",
+    get fillStyle() { return this.style; },
+    // A canvas ignores a colour it cannot read.
+    set fillStyle(value: string) { reads++; if (known[value]) this.style = known[value]; },
+  }) };
+  const names = ["sceneColorRGBA", "sceneCSSColorText"];
+  const globals = { sceneCSSColorTexts: new Map(), sceneCSSColorContext: undefined, clamp01: (v: number) => Math.min(1, Math.max(0, v)) };
+  const context = load("bootstrap-src/11-scene-math.ts", names, { ...globals, document: { createElement: () => canvas } });
+  const read = (value: string) => Array.from(context.sceneColorRGBA(value, [1, 1, 1, 0]) as number[]);
+  assert.deepEqual(read("red"), [1, 0, 0, 1]);
+  assert.deepEqual(read("hsl(240 100% 50%)"), [0, 0, 1, 1]);
+  assert.deepEqual(read("#00ff0080"), [0, 1, 0, 0.5]);
+  assert.deepEqual(read("no colour"), [1, 1, 1, 0], "text that is no colour keeps the fallback");
+  const before = reads;
+  read("red");
+  read("#123456");
+  assert.equal(reads, before, "a colour is read once, and plain hex never asks the canvas");
+  // Without a canvas, as in a server-side test, names keep the fallback.
+  const bare = load("bootstrap-src/11-scene-math.ts", names, { ...globals, sceneCSSColorTexts: new Map() });
+  assert.deepEqual(Array.from(bare.sceneColorRGBA("red", [1, 1, 1, 0]) as number[]), [1, 1, 1, 0]);
+});
