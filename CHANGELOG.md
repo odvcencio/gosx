@@ -46,6 +46,9 @@
   - `scene.WBOIT` runs in native scenes, previews and posters, with every setting of the browser. See-through meshes that cross each other then blend. Picking still finds the nearest one. Before, native scenes reported the effect and left it out.
 - **Motion blur in the native renderer (`render/bundle`):**
   - `scene.MotionBlur` runs in native scenes, with every setting of the browser. It blurs along the way of the camera and of each mesh that moved or changed its pose. Groups of instances follow the camera, unless `TAA.TrackInstances` is set. A single picture, such as a preview or a poster, shows no motion and stays sharp. Before, native scenes reported the effect and left it out.
+- **Joint scales and gear on native models (`scene/preview`):**
+  - Native previews and posters draw `Model.JointScales` and `Model.Attachments`, in the pose of the animation clip, with the material and shadow rules of the browser. Before, they reported both as ignored.
+  - An attachment on a joint that no skin of the model has gives the warning `scene.preview.model_joint_missing`.
 
 ### Fixed
 
@@ -54,6 +57,9 @@
 - **Colors of native scenes without post effects (`render/bundle`, `scene/preview`):**
   - The native renderer tone mapped the background, so `#202830` came out as a light gray-blue. The background now shows as authored, and see-through and additive materials mix with the colors on screen, as in the browser. See-through surfaces look weaker for it: unlit white with `Opacity: 0.5` over black is 128 of 255, where v0.70.0 showed 157. A scene with a post effect, `Environment.ToneMapping` included, keeps its look.
   - Native previews (`gosx scene`, `scene/preview`, the CPU device in `render/gpu/headless`) drew color textures too bright, because they read the sRGB texels as linear light. A real GPU was right already.
+- **Hidden objects and levels of detail in native previews (`scene/preview`):**
+  - `scene/preview`, `gosx scene` and posters leave out meshes and models with `Visible: false`. Before, they drew them.
+  - Of a `LODGroup` they draw the level for the distance to the camera, as in the browser. Before, they drew all levels on top of each other.
 - **Seams in CPU-rendered see-through surfaces (`render/gpu/headless`):**
   - Two triangles that share an edge both drew the pixels on it, so a see-through face showed its diagonal. The CPU device now follows the top-left rule of a GPU.
 - **Rough metals in the native renderer (`render/bundle`, `render/gpu/headless`):**

@@ -322,6 +322,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 		frame.Diagnostics = append(frame.Diagnostics, engine.RenderDiagnostic{Severity: "error", Code: "scene-group-invalid", Backend: "native", Message: groupError.Error()})
 		return frame
 	}
+	ir = drawnRecords(ir, groupMatrices, frame.Camera)
 	lights, unknownLights := lightsWithDefaults(ir.Lights)
 	ir.Lights = lights
 	frame.Diagnostics = append(frame.Diagnostics, unknownLights...)

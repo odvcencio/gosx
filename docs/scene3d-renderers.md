@@ -46,7 +46,7 @@ Native is the Go renderer in `render/bundle`, which draws `scene/preview` images
 | path-tracing | supported | unsupported | unsupported | unsupported |
 | rect-area-light | supported | supported | unsupported | supported |
 | rect-area-specular | supported | supported | unsupported | supported |
-| skinning | supported | supported | unsupported | partial |
+| skinning | supported | supported | unsupported | supported |
 | sky-environment | supported | supported | unsupported | supported |
 | sky-gradient | supported | supported | unsupported | supported |
 | sky-physical | supported | supported | unsupported | partial |
@@ -74,7 +74,6 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | mip-streaming | unsupported | surface textures of custom materials are not loaded |
 | ocean | unsupported | no ocean surface is drawn |
 | path-tracing | unsupported | the scene is always rasterized |
-| skinning | partial | a model plays its animation clip, but joint scales are ignored; a program can move the bones of its own mesh |
 | sky-physical | partial | clouds and neural image light are not drawn |
 | temporal-upscale | unsupported | temporal anti-aliasing runs, but at full resolution |
 | transmission | partial | the surface shading changes, but the scene behind is not refracted and transmissionMap is ignored |
@@ -86,7 +85,7 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | custom materials and shaders | unsupported | standard shading replaces the authored shader |
 | decal pools by name | unsupported | fixed decals are drawn; a native program appends the records of a DecalPool to the effect itself |
 | deformable bodies | unsupported | there is no deformable solver |
-| glTF model parts | unsupported | a model draws its triangles, but not its points, lines, vertex colors or attachments; Draco and KTX2 files are not decoded |
+| glTF model parts | unsupported | a model draws its triangles, but not its points, lines or vertex colors; Draco and KTX2 files are not decoded |
 | mesh geometry behind a URL | unsupported | vertices that GeometryAssets serves are not loaded |
 | per-instance attributes | unsupported | only custom shaders read them, and standard shading replaces those |
 | ribbons | unsupported | there is no ribbon pipeline |
