@@ -186,17 +186,19 @@ func (s *settingStudio) shoot(t *testing.T) image.Image {
 // for three shots, or the last one and what is wrong with it.
 func (s *settingStudio) settled(t *testing.T, moving bool, check func(image.Image) error) (image.Image, error) {
 	t.Helper()
-	last, same, shots, due := s.shoot(t), 0, 1, false
+	last, same, shots, state := s.shoot(t), 0, 1, ""
 	for deadline := time.Now().Add(s.patience); ; shots++ {
 		err := check(last)
 		if oneColour(last) {
 			err = errors.New("the picture is one flat colour: nothing is drawn, or the scene needs an object that always shows")
 		}
-		if err == nil && (moving || same >= 2) {
+		if err == nil && state != "missing" && (moving || same >= 2) {
 			return last, nil
 		}
 		if time.Now().After(deadline) || s.shots > 0 && shots >= s.shots {
-			if err == nil && due {
+			if state == "missing" {
+				err = errors.New("the page has no Scene3D scene: no element has data-gosx-scene3d-render-loop")
+			} else if err == nil && state == "due" {
 				err = errors.New("the scene has asked for a frame that it does not draw")
 			} else if err == nil {
 				err = errors.New("the picture keeps changing; set moving if the scene is meant to move")
@@ -207,7 +209,7 @@ func (s *settingStudio) settled(t *testing.T, moving bool, check func(image.Imag
 		// A slow renderer can show one old frame in several shots. So the picture
 		// of a still scene doesn't count while a frame that was asked for is due.
 		// frames stops at 120, and completeFrames leaves out frames with parts missing.
-		var state string
+		// A scene that still mounts may have no mount yet, so that waits too.
 		s.browser.eval(t, `(async () => {
 			for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
 			const mount = document.querySelector("[data-gosx-scene3d-render-loop]"), stats = mount?.__gosxScene3DHandle?.getFrameStats?.();
@@ -218,12 +220,8 @@ func (s *settingStudio) settled(t *testing.T, moving bool, check func(image.Imag
 			window.settingFrames = frames;
 			return due ? "due" : "";
 		})()`, &state)
-		if state == "missing" {
-			return last, errors.New("the page has no Scene3D scene: no element has data-gosx-scene3d-render-loop")
-		}
-		due = state == "due"
 		next := s.shoot(t)
-		if !due && differingPixels(last, next, 1) == 0 {
+		if state == "" && differingPixels(last, next, 1) == 0 {
 			same++
 		} else {
 			same = 0
@@ -360,11 +358,25 @@ func TestScene3DSettingCasesReportAMissingFrame(t *testing.T) {
 	}
 }
 
+// A scene that mounts late must be waited for.
+func TestScene3DSettingCasesWaitForALateScene(t *testing.T) {
+	s := openSettingStudio(t, "webgl")
+	s.browser.eval(t, `(() => {
+		const mount = document.getElementById("setting"), attribute = "data-gosx-scene3d-render-loop", state = mount.getAttribute(attribute);
+		mount.removeAttribute(attribute);
+		setTimeout(() => mount.setAttribute(attribute, state), 2000);
+	})()`, nil)
+	if _, err := s.settled(t, false, func(image.Image) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Without a scene on the page, the pictures show nothing that a setting could change.
 func TestScene3DSettingCasesReportAMissingScene(t *testing.T) {
 	s := openSettingStudio(t, "webgl")
 	s.browser.eval(t, `document.querySelectorAll("[data-gosx-scene3d-render-loop]").forEach((mount) => mount.replaceWith(...mount.querySelectorAll("canvas")))`, nil)
-	_, err := s.settled(t, false, func(image.Image) error { return errors.New("not yet") })
+	s.patience = 2 * time.Second
+	_, err := s.settled(t, false, func(image.Image) error { return nil })
 	if err == nil || !strings.Contains(err.Error(), "no Scene3D scene") {
 		t.Fatalf("got %v, want an error about the missing scene", err)
 	}
