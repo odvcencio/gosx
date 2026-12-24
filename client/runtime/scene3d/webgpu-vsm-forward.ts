@@ -38,6 +38,6 @@ var WGSL_VSM_FORWARD = [
 // arriving, and an authored shape that moves every frame.
 function wgpuShadowCasterStamp(drawState: any, device: any, bundle: any): string {
   let authored = 0;
-  for (const object of bundle.meshObjects || []) if (object?.castShadow) authored += wgpuShadowAuthoredStamp(bundle.materials?.[object.materialIndex | 0]);
+  for (const object of [...bundle.meshObjects || [], ...bundle.instancedMeshes || []]) if (object?.castShadow) authored += wgpuShadowAuthoredStamp(bundle.materials?.[object.materialIndex | 0]);
   return (wgpuShadowGround(drawState, device, bundle)?.key || 0) + ":" + authored;
 }
