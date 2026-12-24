@@ -1,4 +1,3 @@
 # Accepted staticcheck findings: folder, check, message and an optional note, tab separated.
 # Do not add lines. `make test-static-update` removes the ones you fix.
 # staticcheck v0.8.2
-strictcheck	S1008	should use 'return os.IsNotExist(err)' instead of 'if os.IsNotExist(err) { return true }; return false'
