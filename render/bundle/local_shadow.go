@@ -84,7 +84,12 @@ func localShadowFits(lights []engine.RenderLight, index, primary int) bool {
 // first map of each light, plus one, into its record.
 func (r *Renderer) resolveLocalShadows(b engine.RenderBundle, primary int) error {
 	r.local.matrix = r.local.matrix[:0]
-	if len(b.Lights) > len(r.lightRecords) || !r.anyCaster(b) {
+	// Most scenes stop here: the box of the scene costs time for every instance.
+	wanted := false
+	for i := range b.Lights {
+		wanted = wanted || localShadowMapCount(b.Lights, i, primary) > 0
+	}
+	if !wanted || len(b.Lights) > len(r.lightRecords) || !r.anyCaster(b) {
 		return r.uploadLocalShadows(nil, localShadowSize)
 	}
 	lo, hi := r.sceneBounds(b)

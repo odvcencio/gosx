@@ -69,3 +69,29 @@ func TestLocalShadowMapsSkipCastersTheyCannotSee(t *testing.T) {
 		}
 	}
 }
+
+// TestSceneIsMeasuredOnlyForLocalShadows keeps the walk over all instances out
+// of frames whose lights need no map of their own.
+func TestSceneIsMeasuredOnlyForLocalShadows(t *testing.T) {
+	r, err := New(Config{Device: newFakeDevice(), Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Destroy()
+	b := engine.RenderBundle{
+		Camera:    engine.RenderCamera{Z: 5, FOV: 1, Near: 0.1, Far: 50},
+		Materials: []engine.RenderMaterial{{Color: "#ffffff"}},
+		Lights:    []engine.RenderLight{{Kind: "directional", DirectionY: -1, Intensity: 1, CastShadow: true}, {Kind: "point", Intensity: 1}},
+		InstancedMeshes: []engine.RenderInstancedMesh{{Kind: "cube", Size: 1, InstanceCount: 1, CastShadow: true,
+			Transforms: []float64{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}}},
+	}
+	for _, cast := range []bool{false, true} {
+		b.Lights[1].CastShadow = cast
+		if err := r.Frame(b, 64, 64, 0); err != nil {
+			t.Fatal(err)
+		}
+		if measured := len(r.local.meshes) > 0; measured != cast {
+			t.Errorf("point light with CastShadow %v: scene measured = %v", cast, measured)
+		}
+	}
+}
