@@ -2733,8 +2733,15 @@
     // mirroring the fight demo's own lastFeedbackSeq check in 30-tail.js's
     // onHubMessage — a cue redelivered on an unchanged seq is a no-op here.
     let lastSceneAudioSeq = 0;
-    const sceneRedrawForLateContent = sceneLateContentRedraw(sceneState, (reason) => { if (!disposed) scheduleRender(reason); });
     const sceneLoadEnvironmentChunks = sceneEnvironmentChunkLoader(sceneState, mount, () => { if (!disposed) scheduleRender("lazy-chunks"); });
+    const sceneDrawnEffects = () => inspectorOverlay ? inspectorOverlay.effects(sceneState.postEffects) : sceneState.postEffects, sceneAskForStillFrames = sceneStillFrames(sceneState, sceneDrawnEffects, () => !sceneAnimationState().wants, scheduleRender);
+    const sceneLoadScreenFX = sceneScreenFXLoader(sceneState, () => renderer, () => {
+      if (disposed) return;
+      // Both use one context: disposing the old renderer later would cancel the new one's shader links.
+      renderer.dispose(); renderer = sceneRendererLostStub;
+      const made = createSceneWebGLResult(canvas, props, capability, "");
+      if (made?.renderer ? swapRenderer(made.renderer, mount.getAttribute("data-gosx-scene3d-renderer-fallback") || "") : fallbackSceneRenderer("webgl-shader-failed")) scheduleRender("screen-fx");
+    });
 
     function applySceneHubEvent(eventName: any, data: any, reason: any) {
       const cameraChanged = sceneApplyCameraLiveEvent(sceneState, data);
@@ -3140,6 +3147,7 @@
       performance.clearMarks(end);
     }
     function renderMountedFrame(bundle: any, now: number, frameStart: number, checkEmpty = false) {
+      bundle.stillFrames = sceneState._stillFrames;
       if (sceneWorkerRoute.ownsCanvas) {
         // DOM layers stay here; the worker draws the canvas.
         sceneWorkerRoute.sendFrame?.({ bundle, viewport, timestamp: now, meta: createSceneRenderFrameMeta(now) });
@@ -3269,7 +3277,7 @@
       // the bundle build below, so the next createSceneRenderBundle (and the
       // selena per-frame re-pack) observes them.
       applyWasmMaterialMotionFrame(timeSeconds);
-      if (sceneAdvanceTransitions(sceneState, now)) sceneLoadEnvironmentChunks(); sceneRedrawForLateContent();
+      if (sceneAdvanceTransitions(sceneState, now)) sceneLoadEnvironmentChunks(); sceneLoadScreenFX(); sceneState._stillFrames = sceneAskForStillFrames(reason);
       applySceneFrameLOD(props, sceneState, sceneControlHandle, timeSeconds);
       const pose = sceneMotionPose(sceneState, timeSeconds);
       if (perfEnabled) performance.mark("scene3d-bundle-start");
@@ -3306,7 +3314,7 @@
         pose("instanced", sceneStateInstancedMeshesWithMaterials(sceneState)),
         pose("compute", qualityScaledComputeParticles),
         sceneState.waterSystems,
-        inspectorOverlay ? inspectorOverlay.effects(sceneState.postEffects) : sceneState.postEffects,
+        sceneDrawnEffects(),
         sceneState.postFXMaxPixels,
         sceneBool(props && Object.prototype.hasOwnProperty.call(props, "showGrid") ? props.showGrid : (props && props.debugGrid), false),
         {

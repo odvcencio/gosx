@@ -190,6 +190,7 @@ func (r *Renderer) perfSceneStartupGates() (map[string]bool, bool, error) {
 		gates["shadows"] = gates["shadows"] || p.NeedsShadowAtlas()
 		gates["webgl-ocean"] = gates["webgl-ocean"] || p.NeedsOcean()
 		gates["webgpu-ocean"] = gates["webgl-ocean"]
+		gates["screen-fx"] = gates["screen-fx"] || p.NeedsScreenFX()
 		gates["crowd"] = gates["crowd"] || p.NeedsCrowds()
 		gates["gpu-driven-host"] = gates["gpu-driven-host"] || p.NeedsGPUDrivenHost()
 		gates["splat"] = gates["splat"] || p.NeedsSplats()

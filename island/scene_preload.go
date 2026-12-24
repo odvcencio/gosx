@@ -135,6 +135,9 @@ func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 					add(r.requiredFeaturePath("scene3d-webgl-ocean"), "script")
 				}
 			}
+			if gl && !gpu && props.NeedsScreenFX() {
+				add(r.requiredFeaturePath("scene3d-screen-fx"), "script")
+			}
 			if props.WebGPU && props.NeedsGPUDrivenHost() {
 				add(r.requiredFeaturePath("scene3d-gpu-driven-host"), "script")
 			}

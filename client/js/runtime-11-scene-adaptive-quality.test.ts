@@ -367,14 +367,44 @@ test("Scene3D adaptive controller falls back to the mount's chain when the rende
   assertHolds(overBudget(bloom, rendererAdds, []), "an empty drawn chain");
 });
 
+test("Scene3D adaptive quality counts every costly post effect", () => {
+  const tone = { kind: "toneMapping" };
+  for (const kind of ["gtao", "ssr", "wboit", "sharpen", "volumetricFog"]) {
+    // Alone beside tone mapping, so that only this kind's own weight can shed it.
+    assert.deepEqual(kinds(overBudget([{ kind }, tone], undefined, undefined).sceneState.postEffects), ["toneMapping"], `${kind} sheds under suppression`);
+    const effects = [{ kind }, { kind: "vignette" }, tone];
+    const { api, context } = loadSceneAdaptiveQualityAPI();
+    installRealPostFXPublisher(context);
+    const state = api.createSceneAdaptiveQualityState({ adaptiveQuality: true, qualityTier: "balanced" }, {}, { tier: "full" });
+    const sceneState = { postEffects: effects, _adaptiveSourcePostEffects: effects };
+    api.scenePrimeAdaptiveQuality(state, {}, new FakeElement("div", null), sceneState);
+    assert.deepEqual(kinds(sceneState.postEffects), ["vignette", "toneMapping"], `${kind} is left out on a balanced tier`);
+  }
+});
+
+// Glare is no entry of the chain: the renderers add it from the environment.
+test("Scene3D adaptive quality sheds lens glare", () => {
+  const cases = [
+    { optics: { enabled: true, glare: true }, want: true },
+    { optics: { enabled: true }, want: false },
+    { optics: { enabled: false, glare: true }, want: false },
+  ];
+  for (const { optics, want } of cases) {
+    const h = suppressionHarness([{ kind: "toneMapping" }]);
+    h.sceneState.environment = { optics };
+    for (let i = 0; i < 80; i++) h.sample(20);
+    assert.equal(h.state.postFXSuppressed, want, JSON.stringify(optics));
+  }
+});
+
 test("Scene3D adaptive controller weighs a kind no renderer draws as nothing", () => {
   const tone = { kind: "toneMapping" };
   // A renderer without the method (WebGPU) leaves the mount's chain, where the unknown kind never draws.
-  assertHolds(overBudget([{ kind: "sharpen" }, tone]), "an unknown kind beside tone mapping");
-  assertHolds(overBudget([{ kind: "sharpen" }, { kind: "vignette" }, tone], rendererAdds), "an unknown kind beside a vignette, where FXAA would be added");
-  const plain = overBudget([{ kind: "sharpen" }, { kind: "vignette" }, tone], rendererAddsNothing);
+  assertHolds(overBudget([{ kind: "paint" }, tone]), "an unknown kind beside tone mapping");
+  assertHolds(overBudget([{ kind: "paint" }, { kind: "vignette" }, tone], rendererAdds), "an unknown kind beside a vignette, where FXAA would be added");
+  const plain = overBudget([{ kind: "paint" }, { kind: "vignette" }, tone], rendererAddsNothing);
   assert.equal(plain.state.postFXSuppressed, true, "where nothing is added the vignette is a pass saved");
-  const shed = overBudget([{ kind: "sharpen" }, { kind: "vignette" }, { kind: "bloom" }, tone]);
+  const shed = overBudget([{ kind: "paint" }, { kind: "vignette" }, { kind: "bloom" }, tone]);
   assert.equal(shed.state.postFXSuppressed, true, "bloom still sheds beside the unknown kind");
   assert.deepEqual(kinds(shed.sceneState.postEffects), ["toneMapping"]);
 });
@@ -465,12 +495,12 @@ test("Scene3D post-FX shed gate sheds exactly when the frame it draws weighs les
     chains = chains.concat(chains.filter((chain) => chain.length === length - 1).flatMap((prefix) => names.map((name) => [...prefix, name])));
   }
   assert.equal(chains.length, 1 + 11 + 121 + 1331 + 14641);
-  const weight = { toneMapping: 1, vignette: 1, colorGrade: 1, grain: 1, fxaa: 2, smallBloom: 2, sharpen: 0 };
+  const weight = { toneMapping: 1, vignette: 1, colorGrade: 1, grain: 1, fxaa: 2, smallBloom: 2, sharpen: 1 };
   const cost = (chain) => chain.reduce((sum, kind) => sum + (kind in weight ? weight[kind] : 3), 0);
   const effects = (chain) => chain.map((name) => (name === "smallBloom" ? { kind: "bloom", scale: 0.35 } : { kind: name }));
-  // What the survival tier leaves running: no SSAO or TAA, and an FXAA for a denied TAA.
+  // What the survival tier leaves running: no SSAO, sharpening or TAA, and an FXAA for a denied TAA.
   const survival = (chain) => {
-    const next = chain.filter((kind) => kind !== "ssao" && kind !== "taa");
+    const next = chain.filter((kind) => kind !== "ssao" && kind !== "sharpen" && kind !== "taa");
     return chain.includes("taa") && !next.includes("fxaa") ? [...next, "fxaa"] : next;
   };
   const renderers = {
@@ -693,6 +723,26 @@ test("Scene3D tier and rung governors shed sustained CPU work even with fast GPU
     h.api.sceneUpdateAdaptiveQuality(h.state, h.mount, h.sceneState, {}, h.clock.now - 3, h.clock.now, h.renderer);
     assert.equal(h.state.lastMeasurement.durationMS, 36, "GPU-bound work still governs");
     assert.equal(h.state.lastMeasurement.source, "gpu-timestamp");
+  }
+});
+
+test("Scene3D keeps its quality while a still picture settles", () => {
+  for (const make of [() => createAdaptiveQualityHarness({ qualityTier: "full" }),
+    () => createQualityLadderHarness(THREE_RUNG_LADDER, { qualityStartRung: 2 })]) {
+    for (const settling of [true, false]) {
+      const h = make();
+      const level = () => h.state.mode === "ladder" ? h.state.rungIndex : h.state.activeTier;
+      const initial = level(), counted = h.state.frameCount;
+      h.sceneState._settling = settling;
+      for (let i = 0; i < 80; i++) {
+        h.clock.now += 120;
+        h.renderer.sample = { source: "gpu-timestamp", durationMS: 120, atMS: h.clock.now };
+        h.api.sceneUpdateAdaptiveQuality(h.state, h.mount, h.sceneState, {}, h.clock.now - 3, h.clock.now, h.renderer);
+      }
+      assert.equal(level() === initial, settling, h.state.mode + (settling ? ": nothing moves, so slow frames cost nothing" : ": slow frames of a moving scene shed quality"));
+      assert.equal(h.state.rendererSample.durationMS, 120, "the frame meter still gets the measurement");
+      assert.equal(h.state.frameCount === counted, settling, "settling does not use up the warm-up");
+    }
   }
 });
 

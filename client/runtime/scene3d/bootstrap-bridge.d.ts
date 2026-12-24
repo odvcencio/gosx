@@ -334,7 +334,7 @@ declare function sceneCloudWebGPUDraw(resources: any, device: any, pass: any, op
 declare function sceneCloudDispose(resources: any): void;
 
 declare function sceneAtmosphereBundle(bundle: any, meta: any): any;
-declare function sceneAtmosphereEffects(effects: any, env: any, meta: any): any;
+declare function sceneAtmosphereEffects(effects: any, env: any, meta: any, lights?: any): any;
 declare function sceneAtmosphereInverse(m: any): Float32Array;
 declare function createSceneAtmospherePostWebGL(host: any): any;
 declare function createSceneAtmospherePostWebGPU(host: any): any;

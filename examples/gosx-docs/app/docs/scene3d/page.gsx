@@ -806,7 +806,7 @@ func Page() Node {
 				</li>
 				<li>
 					<span class="inline-code">GTAO</span> and <span class="inline-code">SSAO</span>
-					— horizon-based ground-truth ambient occlusion (<span class="inline-code">Slices</span>, <span class="inline-code">Steps</span>, <span class="inline-code">Falloff</span>, <span class="inline-code">IndirectStrength</span>, <span class="inline-code">BilateralBlur</span>; <span class="inline-code">SSAO</span> runs Jimenez 2016 GTAO on WebGPU).
+					— horizon-based ground-truth ambient occlusion (<span class="inline-code">Slices</span>, <span class="inline-code">Steps</span>, <span class="inline-code">Falloff</span>, <span class="inline-code">IndirectStrength</span>, <span class="inline-code">BilateralBlur</span>; <span class="inline-code">SSAO</span> and <span class="inline-code">GTAO</span> both run horizon-based occlusion on WebGPU and WebGL2, on the share of each pixel that the ambient light lit).
 				</li>
 				<li>
 					<span class="inline-code">SSR</span>
@@ -822,7 +822,11 @@ func Page() Node {
 				</li>
 				<li>
 					<span class="inline-code">ContactShadows</span>, <span class="inline-code">GodRays</span>, <span class="inline-code">DOF</span>, <span class="inline-code">MotionBlur</span>, and <span class="inline-code">Decals</span>
-					— depth-driven screen-space contact shadows, radial sun scattering, depth of field, motion blur, and projected decals.
+					— depth-driven screen-space contact shadows, radial light shafts (from the physical sky's sun, or else the first directional light), depth of field, motion blur, and projected decals.
+				</li>
+				<li>
+					<span class="inline-code">Environment.Optics.Glare</span>
+					— lens glare around surfaces brighter than paper white, on WebGPU and WebGL2 (<span class="inline-code">GlareStrength</span>, <span class="inline-code">ChromaticGlare</span>, <span class="inline-code">AnamorphicGlare</span>). Adaptive quality drops it with the post effects, and the native Go renderer draws a bloom in its place.
 				</li>
 				<li>
 					<span class="inline-code">ColorGrade</span>, <span class="inline-code">Vignette</span>, <span class="inline-code">Grain</span>, and <span class="inline-code">CustomPost</span>
@@ -838,7 +842,7 @@ func Page() Node {
 					Post-processing preserves WebGPU MSAA and supports spatial or temporal upscaling.
 				</p>
 				<p>
-					WebGPU retains four-sample color rendering, resolves the nearest covered depth sample before depth-dependent effects, and supports motion-vector <span class="inline-code">TAA</span> (plus <span class="inline-code">TAA.Upscale</span>). WebGL2 provides parity passes for <span class="inline-code">GTAO</span>, <span class="inline-code">SSR</span>, <span class="inline-code">Sharpen</span> (RCAS), and <span class="inline-code">WBOIT</span>, alongside <span class="inline-code">SMAA</span>/<span class="inline-code">TAA</span>/<span class="inline-code">FXAA</span>. Expensive screen-space passes (<span class="inline-code">SSAO</span>, <span class="inline-code">GTAO</span>, <span class="inline-code">SSR</span>, <span class="inline-code">ContactShadows</span>, <span class="inline-code">TAA</span>) remain off on balanced, low, and mobile tiers unless a quality ladder explicitly admits them.
+					WebGPU retains four-sample color rendering, resolves the nearest covered depth sample before depth-dependent effects, and supports motion-vector <span class="inline-code">TAA</span> (plus <span class="inline-code">TAA.Upscale</span>). WebGL2 provides parity passes for <span class="inline-code">GTAO</span>, <span class="inline-code">SSR</span>, <span class="inline-code">Sharpen</span> (RCAS), and <span class="inline-code">WBOIT</span>, alongside <span class="inline-code">SMAA</span>/<span class="inline-code">TAA</span>/<span class="inline-code">FXAA</span>. Expensive screen-space passes (<span class="inline-code">SSAO</span>, <span class="inline-code">GTAO</span>, <span class="inline-code">SSR</span>, <span class="inline-code">ContactShadows</span>, <span class="inline-code">TAA</span>, <span class="inline-code">SMAA</span>, <span class="inline-code">WBOIT</span>, <span class="inline-code">Sharpen</span>, volumetric fog) remain off on balanced, low, and mobile tiers unless a quality ladder explicitly admits them; <span class="inline-code">TAA</span> and <span class="inline-code">SMAA</span> become <span class="inline-code">FXAA</span> there.
 				</p>
 			</div>
 			{CodeBlock("go", data.sample020)}

@@ -969,7 +969,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "createScenePostProcessor@4047:3",
+      "name": "createScenePostProcessor@4059:3",
       "lines": 574,
       "cyclomatic": 159,
       "cognitive": 224,
@@ -978,7 +978,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "anonymous@4431:14",
+      "name": "anonymous@4443:14",
       "lines": 153,
       "cyclomatic": 40,
       "cognitive": 87,
@@ -987,7 +987,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "scenePBRUploadEnvironmentMap@6495:3",
+      "name": "scenePBRUploadEnvironmentMap@6513:3",
       "lines": 125,
       "cyclomatic": 52,
       "cognitive": 98,
@@ -996,7 +996,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "createScenePBRRenderer@6829:3",
+      "name": "createScenePBRRenderer@6847:3",
       "lines": 3308,
       "cyclomatic": 1101,
       "cognitive": 1673,
@@ -1005,7 +1005,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "uploadCustomUniforms@7800:5",
+      "name": "uploadCustomUniforms@7818:5",
       "lines": 24,
       "cyclomatic": 21,
       "cognitive": 31,
@@ -1014,7 +1014,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "renderFrame@7994:5",
+      "name": "renderFrame@8028:5",
       "lines": 346,
       "cyclomatic": 119,
       "cognitive": 170,
@@ -1023,7 +1023,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "prepareRigidMeshBatches@8795:5",
+      "name": "prepareRigidMeshBatches@8829:5",
       "lines": 148,
       "cyclomatic": 86,
       "cognitive": 198,
@@ -1032,7 +1032,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "drawPBRObjectList@9162:5",
+      "name": "drawPBRObjectList@9196:5",
       "lines": 258,
       "cyclomatic": 88,
       "cognitive": 207,
@@ -1041,7 +1041,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "drawPointsEntries@9473:5",
+      "name": "drawPointsEntries@9507:5",
       "lines": 187,
       "cyclomatic": 59,
       "cognitive": 120,
@@ -1050,7 +1050,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "drawInstancedMeshes@9648:5",
+      "name": "drawInstancedMeshes@9682:5",
       "lines": 171,
       "cyclomatic": 55,
       "cognitive": 109,
@@ -1088,7 +1088,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-post.ts",
-      "name": "anonymous@446:14",
+      "name": "anonymous@448:14",
       "lines": 288,
       "cyclomatic": 41,
       "cognitive": 96,
@@ -1162,7 +1162,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "drawPointsEntries@2638:3",
+      "name": "drawPointsEntries@2647:3",
       "lines": 158,
       "cyclomatic": 51,
       "cognitive": 86,
@@ -1171,7 +1171,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "drawBoardLabels@2996:3",
+      "name": "drawBoardLabels@3005:3",
       "lines": 117,
       "cyclomatic": 39,
       "cognitive": 76,
@@ -1530,11 +1530,11 @@
   },
   "rendererABI": {
     "required": ["kind", "render", "dispose"],
-    "optional": ["supportsRetainedGeometry", "getFailureReason", "supportsRigidImportedBatches", "prepareCrowdAtlas", "supportsBundle", "setLifecycle", "diagnostics", "iblStatus", "textureVariantContext", "getStats", "pollPerformanceSample", "getPerformanceTimingStatus", "disablePostProcessing", "enablePostProcessing", "prepareCrowdMotionShaders", "renderSurfaces", "getFrameTiming", "texturePreparation", "textureReadiness", "getFrameProgress", "supportsWorldBakedAttributeViews", "suppressedPostFXAddsFXAA", "drawnPostEffects", "shaderPrograms", "startTextureRefinements", "getGPUPassTiming", "prepareFirstFrame"],
+    "optional": ["supportsRetainedGeometry", "getFailureReason", "supportsRigidImportedBatches", "screenFX", "prepareCrowdAtlas", "supportsBundle", "setLifecycle", "diagnostics", "iblStatus", "textureVariantContext", "getStats", "pollPerformanceSample", "getPerformanceTimingStatus", "disablePostProcessing", "enablePostProcessing", "prepareCrowdMotionShaders", "renderSurfaces", "getFrameTiming", "texturePreparation", "textureReadiness", "getFrameProgress", "supportsWorldBakedAttributeViews", "suppressedPostFXAddsFXAA", "drawnPostEffects", "shaderPrograms", "startTextureRefinements", "getGPUPassTiming", "prepareFirstFrame"],
     "experimental": ["queuePick"],
     "implementationDetail": ["type"],
     "implementations": {
-      "webgl": ["diagnostics", "dispose", "drawnPostEffects", "getFailureReason", "getFrameTiming", "getPerformanceTimingStatus", "iblStatus", "kind", "pollPerformanceSample", "prepareCrowdAtlas", "prepareCrowdMotionShaders", "render", "renderSurfaces", "shaderPrograms", "supportsRetainedGeometry", "supportsRigidImportedBatches", "supportsWorldBakedAttributeViews", "suppressedPostFXAddsFXAA", "texturePreparation", "textureReadiness", "textureVariantContext", "type"],
+      "webgl": ["diagnostics", "dispose", "drawnPostEffects", "getFailureReason", "getFrameTiming", "getPerformanceTimingStatus", "iblStatus", "kind", "pollPerformanceSample", "prepareCrowdAtlas", "prepareCrowdMotionShaders", "render", "renderSurfaces", "screenFX", "shaderPrograms", "supportsRetainedGeometry", "supportsRigidImportedBatches", "supportsWorldBakedAttributeViews", "suppressedPostFXAddsFXAA", "texturePreparation", "textureReadiness", "textureVariantContext", "type"],
       "webgpu": ["diagnostics", "disablePostProcessing", "dispose", "enablePostProcessing", "getFailureReason", "getFrameProgress", "getFrameTiming", "getGPUPassTiming", "getPerformanceTimingStatus", "iblStatus", "kind", "pollPerformanceSample", "prepareCrowdAtlas", "prepareCrowdMotionShaders", "prepareFirstFrame", "queuePick", "render", "setLifecycle", "shaderPrograms", "startTextureRefinements", "supportsBundle", "supportsRetainedGeometry", "texturePreparation", "textureReadiness", "textureVariantContext", "type"]
     }
   },

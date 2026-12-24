@@ -1,13 +1,13 @@
 // Keep two snapshots per controller. Only a completed resolve promotes the
 // pending snapshot to the camera that actually produced the history texture.
 function sceneTemporalCameraState() {
-  return { view: new Float32Array(16), projection: new Float32Array(16), at: NaN, buffer: null as Float32Array | null, rendered: new Float32Array(16) };
+  return { view: new Float32Array(16), projection: new Float32Array(16), at: NaN, still: false, buffer: null as Float32Array | null, rendered: new Float32Array(16) };
 }
 
 type TemporalCameraState = ReturnType<typeof sceneTemporalCameraState>;
 
 function sceneTemporalCameraSnapshot(next: TemporalCameraState, view: ArrayLike<number>, projection: ArrayLike<number>, offset: number, now: number) {
-  next.at = now;
+  next.at = now; next.still = false;
   for (let i = 0; i < 16; ++i) {
     next.view[i] = view[i]!;
     next.projection[i] = projection[offset + i]!;
@@ -57,7 +57,8 @@ function sceneTemporalCameraResetReason(prev: TemporalCameraState, next: Tempora
   for (let i = 0; i < 16; ++i) {
     if (Math.abs(prev.projection[i]! - next.projection[i]!) > 1e-5) return "projection-change";
   }
-  return next.at - prev.at > 250 ? "gap" : "";
+  // A still scene waits as long as it likes between two frames.
+  return !prev.still && next.at - prev.at > 250 ? "gap" : "";
 }
 
 // An automatic batch stands for ordinary meshes, and its slots move as objects

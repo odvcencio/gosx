@@ -1274,8 +1274,8 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
   function wgpuCreateThickLinePipeline(device: any, pipelineLayout: any, vertexModule: any, fragmentModule: any, blendMode: any, depthWrite: any, targetFormat: any, sampleCount: any) {
     return wgpuRenderPipe(device, "gosx-thick-line-" + blendMode, pipelineLayout, wgpuVertexStage(vertexModule, WGPU_THICK_LINE_VERTEX_LAYOUT), wgpuSimpleFragment(fragmentModule, targetFormat, blendMode), { topology: "triangle-list", cullMode: "none" }, depthWrite, sampleCount || 1);
   }
-  function wgpuCreatePointsPipeline(device: any, pipelineLayout: any, vertexModule: any, fragmentModule: any, blendMode: any, depthWrite: any, targetFormat: any, sampleCount: any) {
-    return wgpuRenderPipe(device, "gosx-points-" + blendMode, pipelineLayout, wgpuVertexStage(vertexModule, []), wgpuSimpleFragment(fragmentModule, targetFormat, blendMode), { topology: "triangle-list" }, depthWrite, sampleCount || 1);
+  function wgpuCreatePointsPipeline(device: any, pipelineLayout: any, vertexModule: any, fragmentModule: any, blendMode: any, depthWrite: any, targets: any[], sampleCount: any) {
+    return wgpuRenderPipe(device, "gosx-points-" + blendMode, pipelineLayout, wgpuVertexStage(vertexModule, []), { module: fragmentModule, entryPoint: "fragmentMain", targets }, { topology: "triangle-list" }, depthWrite, sampleCount || 1);
   }
   function wgpuCreatePointsVertexPipeline(device: any, pipelineLayout: any, vertexModule: any, fragmentModule: any, blendMode: any, depthWrite: any, targetFormat: any, sampleCount: any) {
     return wgpuRenderPipe(device, "gosx-points-vertex-" + blendMode, pipelineLayout, wgpuVertexStage(vertexModule, WGPU_POINTS_INSTANCE_VERTEX_LAYOUT), wgpuSimpleFragment(fragmentModule, targetFormat, blendMode), { topology: "triangle-list" }, depthWrite, sampleCount || 1);
@@ -3002,7 +3002,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var wantSSS = wgpuLazyFlag(env?.hairSSS) && env.hairSSS.subsurface !== false;
     var view = f.meta?.inspectBuffer?.view, inspect = view === "normal" || view === "rough" || view === "albedo" || view === "sss";
     var wantAlb = view === "albedo" || wgpuLazyFlag(env?.gi) || Boolean(env?.areaLights?.length);
-    var needNR = inspect || f.postEffects.some((e: any) => e && (e.kind === "gtao" || e.kind === "ssr")) ||
+    var needNR = inspect || f.postEffects.some((e: any) => /^(gtao|ssao|ssr)$/.test(e?.kind)) ||
       wgpuHasEnvAny(env, ["gi", "hairSSS"]) || Boolean(env?.areaLights?.length);
     if (!needNR || (!f.drawList?.opaque.length && !f.instancedDrawList?.opaque?.length && !wgpuPrepassDraws(s, f.bundle, wantAlb))) { f.normalRoughnessView = null; f.diffuseAlbedoView = null; return; }
     wgpuEnsureNormalTargets(s, f, ps, wantSSS, wantAlb);
@@ -4154,7 +4154,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     s.autoExposure = wgpuPostfxAutoExposure(function() { return { device: s.device }; });
     s.softParticles = wgpuCreateSoftParticles(function() {
       return { device: s.device, frame: gpuRes.frameBindGroupLayout, material: gpuRes.materialBindGroupLayout, points: drawState.pointsBindGroupLayout, vertex: pipeState.pointsVertexModule,
-        scratchF: drawState.pointsUniformScratchF, scratchU: drawState.pointsUniformScratchU, format: pipeState.targetFormat, samples: pipeState.activeSampleCount, bindGroup: function(owner: any, slot: string, layout: any, entries: any) { return wgpuCachedBindGroup(s.device, owner, slot, layout, entries); },
+        scratchF: drawState.pointsUniformScratchF, scratchU: drawState.pointsUniformScratchU, format: pipeState.targetFormat, specular: pipeState.selectiveBloom, samples: pipeState.activeSampleCount, bindGroup: function(owner: any, slot: string, layout: any, entries: any) { return wgpuCachedBindGroup(s.device, owner, slot, layout, entries); },
         buffer: function(owner: any, data: Float32Array) { return wgpuCachedTrackedBuffer(meshState, s.device, owner, "_gosxWGPUSoftPointsUniformBuffer", data, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, true); },
         materialGroup: function() { return createMaterialBindGroup(uniformState, gpuRes, meshState, s.device, null, false, gpuRes.defaultMaterialOwner); } };
     });

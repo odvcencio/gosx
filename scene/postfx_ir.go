@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"strconv"
 	"strings"
@@ -774,10 +775,10 @@ func (pfx PostFX) sceneIR() []PostEffectIR {
 				ir.Falloff = clampAtmosphereParam(float64(ev.Falloff), 0.05, 32)
 			}
 			if ev.IndirectStrength > 0 {
-				ir.IndirectStrength = clampAtmosphereParam(float64(ev.IndirectStrength), 0.01, 1)
+				ir.IndirectStrength = clampAtmosphereParam(float64(ev.IndirectStrength), 0, 1)
 			}
 			if ev.BilateralBlur > 0 {
-				ir.BilateralBlur = clampAtmosphereParam(float64(ev.BilateralBlur), 0.01, 2)
+				ir.BilateralBlur = clampAtmosphereParam(float64(ev.BilateralBlur), 0, 2)
 			}
 			out = append(out, ir)
 		case GTAO:
@@ -851,10 +852,26 @@ func (pfx PostFX) sceneIR() []PostEffectIR {
 	return out
 }
 
+func errCustomPostMaterial(name string) error {
+	return fmt.Errorf("CustomPost %q: it has no Material", name)
+}
+
+// validatePostFX rejects effects that would be dropped from the chain.
+func validatePostFX(effects []PostEffect) error {
+	for i, effect := range effects {
+		if cp, ok := effect.(CustomPost); ok && cp.Material == nil {
+			return fmt.Errorf("scene: PostFX.Effects[%d]: %w", i, errCustomPostMaterial(cp.Name))
+		}
+	}
+	return nil
+}
+
 // lowerCustomPost lowers a CustomPost scene value to a CustomPostIR. Returns
 // nil when the material is absent (nothing to lower) so the caller can skip it.
 func lowerCustomPost(cp CustomPost) *CustomPostIR {
 	if cp.Material == nil {
+		// Compile returns this as an error; the unchecked spread can only say it.
+		log.Printf("gosx: scene leaves out %v", errCustomPostMaterial(cp.Name))
 		return nil
 	}
 	stage := string(cp.Stage)
@@ -1074,7 +1091,7 @@ func (g GTAO) lower() GTAOIR {
 		ir.Radius = clampAtmosphereParam(float64(g.Radius), 1, 64)
 	}
 	if g.Intensity > 0 {
-		ir.Intensity = clampAtmosphereParam(float64(g.Intensity), 0.01, 2)
+		ir.Intensity = clampAtmosphereParam(float64(g.Intensity), 0, 2)
 	}
 	if g.Bias > 0 {
 		ir.Bias = clampAtmosphereParam(float64(g.Bias), 0.0001, 0.5)
@@ -1089,10 +1106,10 @@ func (g GTAO) lower() GTAOIR {
 		ir.Falloff = clampAtmosphereParam(float64(g.Falloff), 0.05, 32)
 	}
 	if g.IndirectStrength > 0 {
-		ir.IndirectStrength = clampAtmosphereParam(float64(g.IndirectStrength), 0.01, 1)
+		ir.IndirectStrength = clampAtmosphereParam(float64(g.IndirectStrength), 0, 1)
 	}
 	if g.BilateralBlur > 0 {
-		ir.BilateralBlur = clampAtmosphereParam(float64(g.BilateralBlur), 0.01, 2)
+		ir.BilateralBlur = clampAtmosphereParam(float64(g.BilateralBlur), 0, 2)
 	}
 	return ir
 }
@@ -1143,7 +1160,7 @@ func (s SSR) lower() SSRIR {
 		ir.RoughnessLimit = clampAtmosphereParam(float64(s.RoughnessLimit), 0.01, 1)
 	}
 	if s.Intensity > 0 {
-		ir.Intensity = clampAtmosphereParam(float64(s.Intensity), 0.01, 2)
+		ir.Intensity = clampAtmosphereParam(float64(s.Intensity), 0, 2)
 	}
 	if s.MaxSteps > 0 {
 		ir.MaxSteps = max(4, min(64, s.MaxSteps))
@@ -1152,7 +1169,7 @@ func (s SSR) lower() SSRIR {
 		ir.BinarySteps = max(1, min(12, s.BinarySteps))
 	}
 	if s.EdgeFade > 0 {
-		ir.EdgeFade = clampAtmosphereParam(float64(s.EdgeFade), 0.01, 0.5)
+		ir.EdgeFade = clampAtmosphereParam(float64(s.EdgeFade), 0, 0.5)
 	}
 	return ir
 }
@@ -1184,10 +1201,10 @@ func (s Sharpen) lower() SharpenIR {
 		Clamp:    0.25,
 	}
 	if s.Strength > 0 {
-		ir.Strength = clampAtmosphereParam(float64(s.Strength), 0.01, 1)
+		ir.Strength = clampAtmosphereParam(float64(s.Strength), 0, 1)
 	}
 	if s.Clamp > 0 {
-		ir.Clamp = clampAtmosphereParam(float64(s.Clamp), 0.01, 1)
+		ir.Clamp = clampAtmosphereParam(float64(s.Clamp), 0, 1)
 	}
 	return ir
 }
@@ -1227,7 +1244,7 @@ func (w WBOIT) lower() WBOITIR {
 		ir.DepthScale = clampAtmosphereParam(float64(w.DepthScale), 0.01, 100)
 	}
 	if w.Opacity > 0 {
-		ir.Opacity = clampAtmosphereParam(float64(w.Opacity), 0.01, 1)
+		ir.Opacity = clampAtmosphereParam(float64(w.Opacity), 0, 1)
 	}
 	return ir
 }

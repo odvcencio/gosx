@@ -135,3 +135,27 @@ func TestNewFlagshipShowroomDeterministicAndComplete(t *testing.T) {
 		}
 	}
 }
+
+// The glare settings reach the optics pipeline, which then carries the glare in
+// place of bloom.
+func TestFlagshipGlareSettings(t *testing.T) {
+	props := New().WithFlagshipPipeline(WithFlagshipGlare(0.4, 0.5, 1)).Props()
+	want := OpticsConfig{Enabled: true, ToneMapping: "agx", Glare: true, GlareStrength: 0.4, ChromaticGlare: 0.5, AnamorphicGlare: 4}
+	if got := props.Environment.Optics; got == nil || *got != want {
+		t.Errorf("optics = %+v, want %+v", got, want)
+	}
+	blooms := func(props Props) (n int) {
+		for _, effect := range props.PostFX.Effects {
+			if _, ok := effect.(Bloom); ok {
+				n++
+			}
+		}
+		return n
+	}
+	if n := blooms(props); n != 0 {
+		t.Errorf("%d bloom effects beside the lens glare, want 0", n)
+	}
+	if n := blooms(New().WithFlagshipPipeline(WithFlagshipEDR(0)).Props()); n != 1 {
+		t.Errorf("%d bloom effects without optics, want 1", n)
+	}
+}

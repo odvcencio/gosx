@@ -104,7 +104,9 @@ type Environment struct {
 	// Terrain is the heightmap ground surface. See terrain.go.
 	Terrain *Terrain
 	// Wind is the shared wind field vegetation sways under. See wind.go.
-	Wind         *Wind
+	Wind *Wind
+	// EnvIntensity scales image-based lighting, 0..8 (default 1; scene.Zero
+	// turns it off).
 	EnvIntensity float64
 	EnvRotation  float64
 	Exposure     float64

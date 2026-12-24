@@ -28,7 +28,7 @@
   function wgpuPostfxExtendedOrDepthPass(ext: any, effect: any, i: number, encoder: any, currentTexView: any, outputView: any, opts: any) {
     var ac = opts.atmosphereContext || {};
     var applyOpts = { width: opts.scaledW, height: opts.scaledH, projMatrix: (opts.lights && opts.lights.proj) || ac.proj, viewMatrix: ac.viewMatrix, normalRoughnessView: ac.normalRoughnessView, environment: ac.environment, outputFormat: opts.outputFormat };
-    if (effect.kind === "gtao") {
+    if (effect.kind === "gtao" || effect.kind === SCENE_POST_SSAO) {
       return wgpuPostfxApplySSAOOrGTAO(ext, effect, encoder, currentTexView, outputView, opts.depthTexView, opts);
     }
     if (effect.kind === "ssr") {
@@ -399,6 +399,8 @@
     }
     function prepareEffect(effect: any, pb: any, pp: any, sl: any) {
         if (wgpuIsVolumetricEffect(effect)) volumetricsPost.prepare(targetFormat);
+        // Built here so that a pass still compiling sits the frame out.
+        if (effect.kind === "gtao" || effect.kind === SCENE_POST_SSAO) gtaoPost?.prepare?.(); else if (effect.kind === "ssr") ssrPost?.prepare?.();
         if (effect.kind === "wboit") wboitPass.prepare(0, 0, targetFormat);
         if (effect.kind === SCENE_POST_BLOOM) {
           if (effect.mode === "mip") mipBloom.preparePipelines();
@@ -508,9 +510,6 @@
               currentTexView = outputView;
               break;
             }
-            case SCENE_POST_SSAO:
-              runPostDepthPass("ssao", WGSL_POST_SSAO_FRAGMENT, sceneWebGPUSSAOUniforms(effect, camera, scaledW, scaledH), outputView, "ssao:" + activePostIndex, 96);
-              stats.postSSAOPasses += 1; break;
             case "contactShadows":
               runPostDepthPass("contactShadows", WGSL_POST_CONTACT_SHADOWS_FRAGMENT, sceneWebGPUContactUniforms(effect, camera, canvasW, canvasH, lights), outputView, "contactShadows:" + activePostIndex, 96);
               break;
@@ -565,6 +564,7 @@
               currentTexView = outputView;
               break;
             }
+            case SCENE_POST_SSAO: // drawn by the GTAO passes
             default: currentTexView = wgpuPostfxExtendedOrDepthPass(extPost, effect, i, encoder, currentTexView, outputView, { scaledW, scaledH, camera, lights, outputFormat, stats, depthTexView, getPipeline, getParamBuffer, getSSAOLayout, getPostParamsLayout, postCachedBindGroup, bindGroupOwner: postEffectBindGroupOwner(effect, i), linearSampler, fullscreenPass, device, depthFx, atmosphereContext, postChain, index: i }); break;
           }
           wgpuTrackPostPassEffect(stats, currentTexView !== beforeTexView, effect.kind);

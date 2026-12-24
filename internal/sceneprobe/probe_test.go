@@ -465,3 +465,24 @@ func TestNeedsOcean(t *testing.T) {
 		}
 	}
 }
+
+func TestProbeNeedsScreenFX(t *testing.T) {
+	for raw, want := range map[string]bool{
+		`{"postEffects":[{"kind":"ssao"}]}`:                        true,
+		`{"scene":{"postEffects":[{"kind":"gtao"}]}}`:              true,
+		`{"postFX":[{"kind":"ssr"}]}`:                              true,
+		`{"postEffects":[{"kind":"wboit"}]}`:                       true,
+		`{"environment":{"optics":{"enabled":true,"glare":true}}}`: true,
+		`{"environment":{"optics":{"glare":true}}}`:                false, // optics are off
+		`{"environment":{"optics":{"enabled":true}}}`:              false,
+		`{"postEffects":[{"kind":"bloom"}]}`:                       false,
+	} {
+		p := Decode(json.RawMessage(raw))
+		if p.Err != nil {
+			t.Fatalf("%s: decode: %v", raw, p.Err)
+		}
+		if got := p.NeedsScreenFX(); got != want {
+			t.Errorf("%s: NeedsScreenFX = %v, want %v", raw, got, want)
+		}
+	}
+}

@@ -145,6 +145,9 @@ func compileScene(p Props, composition *Composition, retainWire bool) (CompiledS
 	if err := validateFiniteReflect("props", outsideGraph); err != nil {
 		return CompiledScene{}, nil, err
 	}
+	if err := validatePostFX(p.PostFX.Effects); err != nil {
+		return CompiledScene{}, nil, err
+	}
 	ir := p.Graph.lowerScene(validation.counts, validation)
 	if validation.err != nil {
 		return CompiledScene{}, nil, validation.err

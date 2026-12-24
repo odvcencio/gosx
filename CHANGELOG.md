@@ -63,6 +63,8 @@
   - In a transition state, a `Position`, `Rotation`, `Spin` or `Drift` that you set now replaces all three components. Before, a zero component kept the node's value. In `Scale`, zero still keeps it.
   - `scene.Spin` with a `Speed` and no `Period` now loops after one full turn instead of after 4 seconds.
   - Rotation tracks of animation clips are written with four quaternion values per key. Three Euler values are still read.
+- **Post effects (`scene`):**
+  - `scene.CustomPost` without a `Material` is a validation error now. Before, it drew nothing.
 - **Lights and hair (`scene`):**
   - `scene.HairSSSConfig` holds a slice now, so values cannot be compared with `==`. When you set one of its effects, only the effects you set run.
   - `scene.AreaLight` always writes `position`, also at the origin.
@@ -102,6 +104,8 @@
 - **Material animation that repeats (`motion`, `scene`):**
   - `motion.Track.Loop` repeats one track. `scene.MaterialUniformAnim.Loop` and `Duration`, which had no effect, use it, and material animation now works on built-in materials: color, glow, roughness, metalness and opacity.
 
+- **Lens glare (`scene`):**
+  - `OpticsConfig.Glare` puts light around surfaces brighter than paper white, on WebGPU and WebGL2. `GlareStrength`, `ChromaticGlare` and `AnamorphicGlare` set how strong, how coloured and how wide it is.
 - **Hair strands (`scene`):**
   - `HairSSSConfig.Strands` and `HairMaterial` draw hair on WebGPU and WebGL2.
 
@@ -144,6 +148,14 @@
   - `Environment.VSM` changes ordinary drawing on WebGPU and uses all its fields. A `ShadowSoftness` of 0 is a hard edge. Without `StaticPageCache` the visible pages are drawn again every frame.
   - `Environment.VolumetricFog` draws on WebGL2 too, and `VolumetricLight.CastShadow` cuts shafts into the lit air.
   - Scenes that use these load one more file, `bootstrap-feature-scene3d-shadows.js`. A sun or a spot light over plain meshes does not need it.
+- **Post effect settings that did nothing (`scene`, `client/runtime/scene3d`):**
+  - `GTAO`, `SSR` and `WBOIT` draw on WebGL2 too, and `SSAO` there is the same horizon-based occlusion as on WebGPU. Its `Slices`, `Steps`, `Falloff`, `IndirectStrength` and `BilateralBlur` work on both.
+  - `GTAO` no longer darkens open flat surfaces. `SSR` on WebGPU reflects in the right direction, without stripes and at the `Intensity` you set, so it is easier to see than before.
+  - `GodRays` without a physical sky come from the first directional light. `TAA` stays on in WebGL2 scenes that draw lines.
+  - `TAA` finishes its picture in a still scene: the scene draws 40 more frames after each change and averages the last 32. A slow device stops earlier, four seconds after the change at the latest. Before, it stopped after one frame and could keep the FXAA picture.
+  - Adaptive quality counts every costly effect, so a slow device can drop more of them than before.
+  - The flagship preset draws lens glare instead of `Bloom` when its optics are on.
+  - WebGL2 scenes that use these effects load one more file, `bootstrap-feature-scene3d-screen-fx.js`.
 - **Fewer draw calls (`client/js/bootstrap-src`, `client/runtime/scene3d`):**
   - Meshes that share geometry and material draw as one batch, and each keeps its own events, picking and commands. A test scene with 10,000 boxes in 8 looks makes 8 batches, and moving one box uploads 64 bytes.
   - A moving camera no longer scans every instance of a large batch on the CPU.
@@ -152,7 +164,7 @@
   - Camera controls, pointer input, WebGPU post effects, crowds, live model updates, the stats overlay, the worker host, the GPU-driven host and the XR session are files of their own now. The core 3D file is 14 KB smaller (Brotli).
   - The open ocean of each renderer is a file of its own too, `bootstrap-feature-scene3d-webgl-ocean.js` and `bootstrap-feature-scene3d-webgpu-ocean.js`. A scene without an ocean downloads 5 KB less (Brotli). A scene that gains an ocean later shows it as soon as the file has arrived.
   - A page lists only the files that its scene uses. A feature that starts later finds its file through `scene3d-chunks.<hash>.json`. Pages that GoSX renders need no change. If you write the script tags yourself, also serve that index and the new `bootstrap-feature-scene3d-*.js` files.
-  - `bootstrap.js` no longer holds everything: it loads `bootstrap-feature-scene3d-shadows.js` and `bootstrap-feature-scene3d-gpu-driven-host.js` when a scene needs them. Serve both next to it.
+  - `bootstrap.js` no longer holds everything: it loads `bootstrap-feature-scene3d-shadows.js`, `bootstrap-feature-scene3d-screen-fx.js` and `bootstrap-feature-scene3d-gpu-driven-host.js` when a scene needs them. Serve all three next to it.
 - **Deformable splats (`client/runtime/scene3d`):**
   - `YoungsModulus`, `PoissonRatio` and `Density` now all change how a body moves, so a deformable splat moves differently than before. Changing them on a live scene starts the body again from rest.
 - **Elio VFX defaults (`scene`):**
@@ -201,6 +213,10 @@
   - On WebGL2, particles and points that have faded out no longer draw. Without a blend mode, a burst that had ended left a dot at its emitter.
   - Decals: angle fade and hard edges are right on WebGPU. A pool, decal or material name that is left out is logged.
   - Terrain: changes of its look apply to a live scene. Ribbons without an ID get one, and scatter species that are too dense are logged.
+- **Post effect defaults (`scene`):**
+  - A post effect field that you leave out uses its documented default. Before, many reached the browser as 0: `TonemapGT` without a `Contrast` drew an almost grey picture. Use `scene.Zero` for a real 0.
+- **Specular bloom beside particles (`client/runtime/scene3d`):**
+  - On WebGPU, `Bloom` with `BloomSourceSpecular` stopped working when a scene had particles with their own shaders.
 - **Large worlds (`scene`, `client/runtime/scene3d`):**
   - `Environment.WorldStream` streams the world that `ManifestURI` names: full models near the camera, simple stand-ins farther away and flat pictures beyond them. Turning it off on a live scene removes the models.
   - `Environment.FloatingOrigin` and `WorldStream.FloatingOrigin` draw relative to an origin that follows the camera, so a scene thousands of kilometres wide keeps its precision. Positions that the scene reports stay in world coordinates.

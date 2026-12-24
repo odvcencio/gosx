@@ -541,8 +541,9 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		"__gosx_scene3d_asset_ext",
 		// Opt-in stadium and arena crowds (Environment.Crowds) in the lazy crowd chunk.
 		"__gosx_scene3d_crowd_api",
-		"__gosx_scene3d_depthfx_api", // Decals and motion blur, in the on-demand depthfx chunk.
-		"__gosx_scene3d_smaa_api",    // SMAA, in the on-demand smaa chunk.
+		"__gosx_scene3d_depthfx_api",   // Decals and motion blur, in the on-demand depthfx chunk.
+		"__gosx_scene3d_smaa_api",      // SMAA, in the on-demand smaa chunk.
+		"__gosx_scene3d_screen_fx_api", // Occlusion, reflections and transparency on WebGL2, in the screen-fx chunk.
 		// TAA, depth of field and auto exposure, in the per-backend postfx chunks.
 		"__gosx_scene3d_postfx_webgl_api", "__gosx_scene3d_postfx_webgpu_api",
 		// Opt-in clustered lighting and local environment probes in their lazy Scene3D chunks.

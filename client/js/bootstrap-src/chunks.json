@@ -760,6 +760,15 @@
       ]
     },
     {
+      "name": "bootstrap-feature-scene3d-screen-fx.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "../runtime/scene3d/screen-fx.ts",
+        "../runtime/scene3d/screen-fx-gl.ts",
+        "../runtime/scene3d/screen-fx-mesh-gl.ts"
+      ]
+    },
+    {
       "name": "bootstrap-feature-scene3d-visbuffer.js",
       "sourceMap": "debug-only",
       "sources": [

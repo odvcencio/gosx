@@ -137,6 +137,19 @@ func (c *RadianceCascadesConfig) IsEnabled() bool {
 type OpticsConfig struct {
 	Enabled     bool   `json:"enabled,omitempty"`
 	ToneMapping string `json:"toneMapping,omitempty"`
+	// Glare spreads the light of surfaces brighter than paper white, on WebGPU
+	// and WebGL2. It is off by default. The native Go renderer draws a bloom of
+	// the same strength in its place, without tint or stretch.
+	Glare bool `json:"glare,omitempty"`
+	// GlareStrength scales the glare (default 0.16; scene.Zero adds none).
+	GlareStrength float64 `json:"glareStrength,omitempty"`
+	// ChromaticGlare blends the glare from grey (0, the default) to the colour
+	// of its source (1).
+	ChromaticGlare float64 `json:"chromaticGlare,omitempty"`
+	// AnamorphicGlare is the width of the glare as a multiple of its height
+	// (default 1, round); larger values give horizontal streaks. Values above 16
+	// draw as 16.
+	AnamorphicGlare float64 `json:"anamorphicGlare,omitempty"`
 }
 
 // IsEnabled reports whether c explicitly opts into the optics pipeline.

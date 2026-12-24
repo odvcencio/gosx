@@ -4031,8 +4031,20 @@
     return typeof window !== "undefined" && window && window.__gosx_scene3d_render_truth_api || SCENE_WEBGL_RENDER_TRUTH_NOOP;
   }
 
-  function sceneWebGLDepthFxPass(state: any, effect: any, i: number, ...rest: any[]) { var api = effect.kind === "smaa" ? window.__gosx_scene3d_smaa_api : window.__gosx_scene3d_depthfx_api; return api ? api.webglRun(state, effect, i, ...rest) : rest[0]; } // decals, motion blur (depthfx.ts) and SMAA (smaa.ts)
-  function sceneWebGLDepthFxDispose(state: any) { window.__gosx_scene3d_smaa_api?.dispose(state); window.__gosx_scene3d_depthfx_api?.dispose(state); }
+  // screen-fx.ts: occlusion, reflections, transparency and glare; absent until a scene uses one.
+  function sceneWebGLScreenFX() { return typeof window !== "undefined" ? (window as any).__gosx_scene3d_screen_fx_api : undefined; }
+  function sceneWebGLDepthFxPass(state: any, effect: any, i: number, ...rest: any[]) { var api = effect.kind === "smaa" ? window.__gosx_scene3d_smaa_api : window.__gosx_scene3d_depthfx_api; var screen = sceneWebGLScreenFX(); if (screen?.handles(effect.kind)) api = screen; return api ? api.webglRun(state, effect, i, ...rest) : rest[0]; } // decals, motion blur (depthfx.ts) and SMAA (smaa.ts)
+  // Weighted transparency while the alpha meshes draw; null when it is off.
+  function sceneWebGLScreenOIT(gl: any, on: boolean, views: any, effects: any[], target: any, w: number, h: number) { return on && !views ? sceneWebGLScreenFX()?.oit(gl, effects, target, w, h) : null; }
+  // TAA jitters the projection; the line pass needs the same shift in clip space.
+  function sceneWebGLPrepareTemporal(post: any, effects: any[], projection: Float32Array, view: Float32Array, canJitter: boolean, lights: any, clipJitter: number[]) {
+    const x = projection[12]! - projection[8]!, y = projection[13]! - projection[9]!;
+    const active = post.prepareTemporal(effects, projection, view, canJitter, lights);
+    clipJitter[0] = projection[12]! - projection[8]! - x; clipJitter[1] = projection[13]! - projection[9]! - y;
+    return active;
+  }
+  function sceneWebGLScreenChain(effects: any[], environment: any): any[] { return sceneWebGLScreenFX()?.chain(effects, environment) ?? effects; }
+  function sceneWebGLDepthFxDispose(state: any) { window.__gosx_scene3d_smaa_api?.dispose(state); sceneWebGLScreenFX()?.dispose(state); window.__gosx_scene3d_depthfx_api?.dispose(state); }
   // The WebGL2 post chain's tone mapping name to u_toneMapMode (no closure state).
   function scenePostToneMapMode(mode: any) {
     if (typeof mode === "string") {
@@ -4057,7 +4069,7 @@
     var mipBloom = createSceneWebGLMipBloom({ gl: gl, quad: quad, getProgram: getProgram, beginPostPass: beginPostPass, compositeSource: SCENE_POST_BLOOM_COMPOSITE_SOURCE });
     function postFrameContext(projection: any, view: any, lights: any) { return projection && projection.projection ? projection : { projection: projection, view: view, lights: lights }; }
     var currentLinearInput = true;
-    var currentWidth = 0, depthFx: any = { gl: gl };
+    var currentWidth = 0, depthFx: any = { gl: gl, viewGLSL: SCENE_POST_VIEW_POSITION_GLSL };
     var currentHeight = 0;
     var hdrDegradationReported = false;
     // Lazily compiled shader programs, keyed by effect name.
@@ -4502,7 +4514,7 @@
               break;
             case SCENE_POST_SSAO:
               projection = projection || scenePBRProjectionMatrixForCamera(camera, canvasW / Math.max(1, canvasH));
-              currentTexture = applySSAO(currentTexture, effect, targetFBO, passW, passH, projection);
+              currentTexture = sceneWebGLScreenFX() ? sceneWebGLDepthFxPass(depthFx, effect, i, currentTexture, targetFBO, passW, passH, sceneFBO.depthTex, atmosphereContext) : applySSAO(currentTexture, effect, targetFBO, passW, passH, projection);
               break;
             case "contactShadows":
               currentTexture = applyContactShadows(currentTexture, effect, targetFBO, passW, passH, { projection: projection, view: view, lights: lights });
@@ -5533,7 +5545,8 @@
       fragmentShader = gl.createShader(gl.FRAGMENT_SHADER);
       if (!vertexShader || !fragmentShader) throw new Error("shader allocation failed");
       gl.shaderSource(vertexShader, vertexSource);
-      gl.shaderSource(fragmentShader, fragmentSource);
+      const screen = (globalThis as any).__gosx_scene3d_screen_fx_api;
+      gl.shaderSource(fragmentShader, screen?.source(fragmentSource) ?? fragmentSource);
       gl.compileShader(vertexShader);
       gl.compileShader(fragmentShader);
       program = gl.createProgram();
@@ -5541,7 +5554,8 @@
       gl.attachShader(program, vertexShader);
       gl.attachShader(program, fragmentShader);
       gl.linkProgram(program);
-      return { program, vertexShader, fragmentShader, label, disposed: false };
+      screen?.track(gl, program);
+      return { program, vertexShader, fragmentShader, label, disposed: false, screen };
     } catch (_error) {
       if (program) gl.deleteProgram(program);
       if (vertexShader) gl.deleteShader(vertexShader);
@@ -5590,6 +5604,8 @@
     const record = state[key];
     state[key] = null;
     if (!state.base && !state.crowd) scenePBRInitialPrograms.delete(gl);
+    // screen-fx.ts arrived after this program was built: build one with its outputs.
+    if (record.screen !== (globalThis as any).__gosx_scene3d_screen_fx_api) { scenePBRDisposeInitialProgram(gl, record); return null; }
     return record;
   }
 
@@ -5844,8 +5860,10 @@
   };
 
   function scenePBRPreparationBundle(bundle: any, frameMeta: any, mount: any) {
-    if (!sceneTransmissionSettings(frameMeta, mount).screen || !sceneTransmissionPresent(bundle)) return bundle;
-    return Object.assign({}, bundle, { postEffects: sceneTransmissionEffects(bundle.postEffects || [], bundle.environment) });
+    // The chain the frame will draw: screen transmission and lens glare add passes the scene does not list.
+    const authored = bundle.postEffects || [], transmits = sceneTransmissionSettings(frameMeta, mount).screen && sceneTransmissionPresent(bundle);
+    const effects = sceneWebGLScreenChain(transmits ? sceneTransmissionEffects(authored, bundle.environment) : authored, bundle.environment);
+    return effects === authored ? bundle : Object.assign({}, bundle, { postEffects: effects });
   }
 
   function scenePBRPrepareBundlePrograms(gl: WebGL2RenderingContext, bundle: any, hooks: any) {
@@ -6091,7 +6109,7 @@
 
   function scenePBRCompileShader(gl: WebGL2RenderingContext, type: number, source: string) {
     const shader = gl.createShader(type);
-    gl.shaderSource(shader, source);
+    gl.shaderSource(shader, type === gl.FRAGMENT_SHADER ? (globalThis as any).__gosx_scene3d_screen_fx_api?.source(source) ?? source : source);
     gl.compileShader(shader);
     if (!scenePBRCompileContext(gl).extension && !gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
       const label = type === gl.VERTEX_SHADER ? "vertex" : "fragment";
@@ -6108,7 +6126,7 @@
     var program = gl.createProgram();
     gl.attachShader(program, vertexShader);
     gl.attachShader(program, fragmentShader);
-    gl.linkProgram(program);
+    gl.linkProgram(program); (globalThis as any).__gosx_scene3d_screen_fx_api?.track(gl, program);
     const queue = scenePBRCompileContext(gl); queue.total++; // shaderPrograms() counts every link
     if (queue.extension) {
       const record = { program, vertexShader, fragmentShader, label, status: "pending", programInitializers: [] as Array<() => void> };
@@ -7845,8 +7863,24 @@
       uploadCustomUniforms(gl, uniforms, mat.customUniforms);
     }
 
+    var screenOIT: any = null; // order-independent transparency while the alpha meshes draw
+    function endScreenOIT(pass: string, effects: any[]) {
+      if (pass !== "additive" || !screenOIT) return effects;
+      const chain = screenOIT.end(effects);
+      screenOIT = null;
+      return chain;
+    }
+    // The roughness picture reflections read: the opaque meshes drawn once more.
+    function screenSurfaces(on: boolean, effects: any[], w: number, h: number, frame: any) {
+      if (on) sceneWebGLScreenFX()?.surfaces(gl, effects, w, h, () => {
+        gl.useProgram(program);
+        if (frame.drawList) drawPBRObjectList(frame.drawList.opaque, frame.bundle, frame.materials);
+        drawInstancedMeshes(gl, frame.bundle, frame.view, frame.projection, "opaque");
+      });
+    }
     function applyBlendMode(gl: any, renderPass: any) {
       if (renderPass === "overlay") return; // drawOverlayPass owns blend and depth state
+      if (renderPass === "alpha" && screenOIT) return screenOIT.blend();
       if (renderPass === "alpha") {
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -8009,7 +8043,7 @@
       );
       const hasPointsData = (Array.isArray(bundle.points) && bundle.points.length > 0) ||
         (Array.isArray(bundle.computeParticles) && bundle.computeParticles.length > 0) || bundle.ribbons?.length > 0;
-      const hasInstancedData = Array.isArray(bundle.instancedMeshes) && bundle.instancedMeshes.length > 0;
+      const hasInstancedData = Array.isArray(bundle.instancedMeshes) && bundle.instancedMeshes.length > 0, clipJitter = [0, 0];
       const hasLineData = bundle.worldVertexCount > 0 ||
         (Array.isArray(bundle.surfaces) && bundle.surfaces.some(function(surface: any) {
           return surface && !(surface.sourceKind === "html" && !surface.textureReady);
@@ -8159,11 +8193,11 @@
       postEffects = sceneSpecularBloomEffects(bundle, postEffects, "webgl", hasLineData || bundle.points?.length > 0 || !!(bundle.waterSystems && bundle.waterSystems.length) || !!(bundle.environment && (bundle.environment.ocean || bundle.environment.clouds)) || !gl.getExtension("EXT_color_buffer_float"), canvas.parentNode);
       var hasTransmission = sceneTransmissionPresent(bundle);
       var transmissionSettings = sceneTransmissionSettings(frameMeta, canvas.parentNode);
-      if (views) postEffects = sceneViewsKeepPost(canvas, bundle, postEffects, hasTransmission && transmissionSettings.screen);
+      if (views) postEffects = sceneViewsKeepPost(canvas, bundle, sceneWebGLScreenChain(postEffects, bundle.environment), hasTransmission && transmissionSettings.screen);
       lastPostEffects = postEffects; selectiveBloom = sceneSpecularBloomRequested(postEffects);
       var postFXMaxPixels = typeof bundle.postFXMaxPixels === "number" ? bundle.postFXMaxPixels : 0;
       transmissionSettings.screen = transmissionSettings.screen && hasTransmission && !views;
-      postEffects = scenePBRSuppressedEdgeEffects(gl, frameMeta, transmissionSettings.screen ? sceneTransmissionEffects(postEffects, bundle.environment) : postEffects);
+      postEffects = scenePBRSuppressedEdgeEffects(gl, frameMeta, transmissionSettings.screen ? sceneTransmissionEffects(postEffects, bundle.environment) : postEffects); if (!views) postEffects = sceneWebGLScreenChain(postEffects, bundle.environment);
       const canvasFXAAFallback = !views && scenePBRPostCanvasAntialiasFallback.has(gl) && postEffects.length === 0;
       if (canvasFXAAFallback) {
         postEffects = scenePBRCanvasFXAAEffects;
@@ -8190,7 +8224,7 @@
         var temporalRequested = requestedPostAA.temporalRequested, spatialRequested = requestedPostAA.spatialRequested;
         var temporalActive = false;
         if (temporalRequested || requestedPostAA.motionRequested) {
-          temporalActive = postProcessor.prepareTemporal(postEffects, projMatrix, viewMatrix, !hasLineData && (frameMeta?.compositeOverWater !== true), bundle.lights);
+          temporalActive = sceneWebGLPrepareTemporal(postProcessor, postEffects, projMatrix, viewMatrix, frameMeta?.compositeOverWater !== true, bundle.lights, clipJitter);
           if (temporalActive) sceneMat4MultiplyInto(scratchSelenaViewProjection, projMatrix, viewMatrix);
         } else postProcessor.resetTemporal();
         var antialiasing = temporalActive ? "taa" : temporalRequested || spatialRequested ? "fxaa" : "none";
@@ -8282,7 +8316,7 @@
       drawPBRObjectList(drawList.opaque, bundle, materials, frameMeta?.frameRequest, true);
       } // end if (hasPBRData)
       const extraCfg = { environment: bundle.environment, camera: cam, viewProj: viewProjMatrix, height: renderH, uniforms: scenePBRCacheBaseUniforms, fragment: () => scenePBRFragmentSourceForContext(gl, SCENE_PBR_FRAGMENT_SOURCE), program, mount: canvas.parentNode, textureCache, prepare: (u: any, m: any) => { uploadSceneFrameTo(u, bundle, viewMatrix, projMatrix); uploadMaterial(u, m); } };
-      drawInstancedMeshes(gl, bundle, viewMatrix, projMatrix, "opaque"); window.__gosx_scene3d_terrain_api?.webgl(terrainResources, gl, Object.assign({ time: sceneSelenaFrameTime, load: scenePBRLoadTexture }, extraCfg));
+      drawInstancedMeshes(gl, bundle, viewMatrix, projMatrix, "opaque"); window.__gosx_scene3d_terrain_api?.webgl(terrainResources, gl, Object.assign({ time: sceneSelenaFrameTime, load: scenePBRLoadTexture }, extraCfg)); screenSurfaces(usePostProcessing && !views, postEffects, renderW, renderH, { drawList, bundle, materials, view: viewMatrix, projection: projMatrix });
       const oceanReflection = views ? null : sceneOceanWebGLCapture(oceanResources, gl, { environment: bundle.environment, meta: frameMeta, width: renderW, height: renderH, view: viewMatrix, proj: projMatrix, linear: frameLinear, draw: (v = viewMatrix,p = projMatrix) => sceneOceanWebGLLoaded().drawOpaque(gl, { program, uniforms, bundle, materials, camera: cam, linear: frameLinear, view: viewMatrix, proj: projMatrix, list: drawList || {opaque: []}, visibility: meshColorVisibility, batches: rigidObjectBatches, draw: (list: any[] = []) => drawPBRObjectList(list, bundle, materials) }, v, p) });
       sceneWebGLSyncEngineTextures(textureCache, oceanReflection, null);
       sceneOceanWebGLFrame(oceanResources, gl, { reflection: oceanReflection, environment: bundle.environment, camera: cam, view: viewMatrix, proj: projMatrix, timeSeconds: sceneSelenaFrameTime, quality: frameMeta?.oceanTier,
@@ -8297,8 +8331,8 @@
       if (transmissionSettings.screen) { transmissionResources.capture(renderTarget); sceneWebGLSyncEngineTextures(textureCache, null, transmissionResources); }
       sceneTransmissionPublish(canvas.parentNode, hasTransmission ? transmissionSettings.screen ? "screen" : "environment" : "none");
 
-      for (const pass of ["alpha", "additive"]) {
-        if (drawList && drawList[pass].length > 0) {
+      screenOIT = sceneWebGLScreenOIT(gl, usePostProcessing, views, postEffects, renderTarget, renderW, renderH); for (const pass of ["alpha", "additive"]) {
+        postEffects = endScreenOIT(pass, postEffects); if (drawList && drawList[pass].length > 0) {
           applyBlendMode(gl, pass); applyDepthMode(gl, pass);
           drawPBRObjectList(drawList[pass], bundle, materials, frameMeta?.frameRequest);
         }
@@ -8317,7 +8351,7 @@
         lineResources.stateCache.depthMode = "";
         // The legacy line and surface programs project from a camera too.
         const lineBundle = scenePBRLineBundle(bundle, renderTarget, frameMeta);
-        sceneViewsDrawLines(gl, renderTarget, renderW, renderH, lineBundle, lineResources);
+        sceneViewsDrawLines(gl, Object.assign(renderTarget, { clipJitter }), renderW, renderH, lineBundle, lineResources);
       }
 
       // Draw points entries (after meshes, before post-processing).
@@ -9832,7 +9866,7 @@
       for (const r of textureCache.values()) { if (r?.failed) failedTextures++; if (r?.loaded && !r.placeholder) loadedTextures++; }
       return {
         renderer: "webgl", crowdPaletteUploads, crowdPaletteBytes, crowdPaletteTextures: crowdAtlasTextures.size,
-        fragmentTextureUnits: gl.getParameter ? sceneNumber(gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS), 0) : 0,
+        fragmentTextureUnits: sceneNumber(sceneCachedGLParameter(gl, gl.MAX_TEXTURE_IMAGE_UNITS), 0),
         textureCacheEntries: textureCache.size, loadedTextures, failedTextures,
         ibl: Object.assign({ requested: false, active: false, state: "not-requested", reason: "", radianceMipLevels: 0 }, uniforms._gosxIBLDiagnostics || {}),
         textureVariantContext: { backend: textureVariantContext.backend, uploadReady: textureVariantContext.uploadReady, tokens: textureVariantContext.tokens.slice() },
@@ -9873,7 +9907,7 @@
       getFrameTiming: frameTimer.snapshot,
       pollPerformanceSample: frameTimer.sample,
       getPerformanceTimingStatus: frameTimer.timingStatus,
-      suppressedPostFXAddsFXAA: function(kept: boolean) { return scenePBRSuppressedFXAA(gl, kept === true); },
+      suppressedPostFXAddsFXAA: function(kept: boolean) { return scenePBRSuppressedFXAA(gl, kept === true); }, screenFX: Boolean((globalThis as any).__gosx_scene3d_screen_fx_api), // whether the mesh shaders were built with its outputs
       // The chain the last frame drew from the author's effects, after the atmosphere tier and the draw path dropped what they cannot run.
       // The mount weighs it, not its own chain, to decide whether suppression takes work off the frame. Null before the first frame.
       drawnPostEffects: function() { return lastPostEffects; },

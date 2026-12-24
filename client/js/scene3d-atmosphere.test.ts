@@ -12,6 +12,8 @@ test("haze/post contracts keep browser defaults, replace flat fog, fuse shafts a
  const zero=a.sceneAtmosphereEffects([{kind:"godRays",intensity:0},{kind:"grain",intensity:0}],{sky:{mode:"physical"},haze:{density:0}},{});assert.equal(zero.length,0);
  const clamped=a.sceneAtmosphereEffects([{kind:"godRays",intensity:3,decay:2,density:3,samples:128},{kind:"grain",intensity:1}],{sky:{mode:"physical"},haze:{}},{});assert.deepEqual([clamped[0].rays.intensity,clamped[0].rays.decay,clamped[0].rays.density,clamped[0].rays.samples,clamped[1].grain],[2,1,2,64,0.1]);assert.deepEqual([clamped[0].haze.density,clamped[0].haze.heightFalloff,clamped[0].haze.sunScatter],[0.0015,0.04,0.25]);
  const old=makePointsBundle(null);assert.equal(a.sceneAtmosphereBundle(old,{}),old);
+ old.environment={optics:{enabled:true,glare:true}};assert.equal(a.sceneAtmosphereBundle(old,{}),old);
+ assert.equal(a.sceneAtmosphereBundle(old,{postFXSuppressed:true}).environment.optics.glare,false,"suppression drops lens glare");assert.equal(old.environment.optics.glare,true);
  const state=a.createSceneState({scene:{environment:{haze:{density:0.003}}}});assert.equal(state.environment.haze.density,0.003);h.renderer.dispose();
 });
 test("fog and haze end with the environment's tone curve, unless the author wrote a chain",async()=>{
@@ -42,6 +44,20 @@ test("sky lighting stays finite through all three sun periods and shuts shafts b
  const h=await createBoardWebGPUHarness({fresh:true}),a=h.env.context.__gosx_scene3d_api;
  const identity=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);
  for(const el of [6,50,-2]){const b=bundle(),r=el*Math.PI/180;b.environment.sky.sunDirection={x:0,y:Math.sin(r),z:-Math.cos(r)};const effect=a.sceneAtmosphereEffects(b.postEffects,b.environment,{})[0],out=new Float32Array(60);a.sceneAtmospherePostUniforms(effect,{environment:b.environment,camera:{x:0,y:1.7,z:0},viewProj:identity,meta:{}},false,out);assert.ok(Array.from(out).every(Number.isFinite));if(el<0)assert.equal(out[42],0);}
+ h.renderer.dispose();
+});
+
+test("god rays without a physical sky come from the first directional light",async()=>{
+ const h=await createBoardWebGPUHarness({fresh:true}),a=h.env.context.__gosx_scene3d_api;
+ const lights=[{kind:"point"},{kind:"directional",color:"#ff8000",intensity:2,directionX:0,directionY:0,directionZ:1}];
+ for(const sky of [undefined,{mode:"gradient"}]){
+  const [effect]=a.sceneAtmosphereEffects([{kind:"godRays"}],{sky},{},lights),out=new Float32Array(60);
+  a.sceneAtmospherePostUniforms(effect,{environment:{sky},camera:{x:0,y:0,z:0},viewProj:new Float32Array([1,0,0,0,0,1,0,0,0,0,-1,-1,0,0,0,0]),meta:{}},false,out);
+  assert.deepEqual([out[32],out[33],out[34]].map(v=>v||0),[0,0,-1],"the sun is where the light comes from");
+  assert.deepEqual([out[40],out[41],out[42]],[0.5,0.5,1],"it is visible in the middle of the picture");
+  assert.ok(out[56]===2 && out[57]>0.9 && out[57]<1.1 && out[58]===0,"the shafts take the light's colour and intensity");
+ }
+ assert.equal(a.sceneAtmosphereEffects([{kind:"godRays"}],{},{},[{kind:"point"}]).length,0,"no sun, no shafts");
  h.renderer.dispose();
 });
 

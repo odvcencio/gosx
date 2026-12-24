@@ -1019,6 +1019,26 @@ function chooseSceneBackend(backendCaps: any, prefs: any, availability: any) {
     return { backend: null, fallbackReason: exclusionReason || "no-capable-backend", degraded: [] };
   }
 
+// The WebGL2 renderer draws these effects and lens glare from screen-fx.ts,
+// which a page lists only for a scene that declares them. That chunk adds
+// outputs to the mesh shaders as they compile, so a renderer built without it
+// is replaced once the chunk has arrived.
+function sceneScreenFXLoader(sceneState: any, current: () => any, replace: () => void) {
+  let tried: any = null;
+  return function() {
+    const renderer = current();
+    if (renderer === tried || renderer?.kind !== "webgl" || renderer.screenFX) return;
+    const optics = sceneState.environment?.optics;
+    if (!(optics?.glare === true && optics.enabled === true) && !sceneState.postEffects?.some((e: any) => /^(ssao|gtao|ssr|wboit)$/.test(e?.kind))) return;
+    tried = renderer;
+    ensureSceneGatedFeatureLoaded("screen-fx", "gosxScene3dScreenFxUrl", "/gosx/bootstrap-feature-scene3d-screen-fx.js", true).then(function() {
+      if (current() !== renderer) return;
+      replace();
+      tried = current();
+    }, function() {}); // the loader has reported it
+  };
+}
+
 // A frame drawn before one of these files is there lacks the ribbons, crowds or splats,
 // and a still scene draws no other frame. Ask for one when the file arrives.
 // The mount calls the result every frame; each file is looked at once.
@@ -1033,6 +1053,33 @@ function sceneLateContentRedraw(sceneState: any, redraw: (reason: string) => voi
     if (sceneState.ribbons?.size > 0 && !settled.has("ribbon")) need("ribbon", "gosxScene3dRibbonUrl");
     if (sceneState.environment?.crowds?.length > 0 && !settled.has("crowd")) need("crowd", "gosxScene3dCrowdUrl");
     if (sceneState.splats?.length > 0 && !settled.has("splat")) need("splat", "gosxScene3dSplatUrl");
+  };
+}
+
+// Temporal anti-aliasing builds its picture from several shifted frames. The first
+// 8 after a change clear away what moved. The next 32, four rounds of the shortest
+// jitter sequence, count equally, so the picture ends the same every time. A slow
+// device stops at the end of the first round after 2 seconds, and after 4 in any case.
+const SCENE_TEMPORAL_CLEAR_FRAMES = 8, SCENE_TEMPORAL_FRAMES = 40, SCENE_TEMPORAL_MS = 2000;
+
+// A still scene draws only when something changed. The mount calls the result with
+// each frame's reason. It asks for another frame when content arrived late or the
+// anti-aliasing is unfinished, and returns how many equal frames are in the history.
+// Nothing moves in those frames, so they never lower the quality (_settling).
+function sceneStillFrames(sceneState: any, effects: () => any[] | undefined, still: () => boolean, redraw: (reason: string) => void) {
+  const redrawForLateContent = sceneLateContentRedraw(sceneState, redraw);
+  let drawn = 0, since = 0;
+  return function(reason: any): number {
+    redrawForLateContent();
+    sceneState._settling = reason === "temporal-settle";
+    drawn = sceneState._settling ? drawn + 1 : 0;
+    if (!drawn) since = sceneNowMilliseconds();
+    const temporal = sceneState.environment?.taau?.enabled || effects()?.some((e: any) => e.kind === "taa" || e.kind === "taau");
+    if (!temporal || !still()) return 0;
+    const spent = (sceneNowMilliseconds() - since) / SCENE_TEMPORAL_MS;
+    const late = spent > 2 || (spent > 1 && drawn > SCENE_TEMPORAL_CLEAR_FRAMES && drawn % 8 === 0);
+    if (drawn < SCENE_TEMPORAL_FRAMES && !late) redraw("temporal-settle");
+    return Math.max(0, drawn - SCENE_TEMPORAL_CLEAR_FRAMES);
   };
 }
 
