@@ -29,7 +29,7 @@
     s.warmPipelineKey = "";
     var passes = prepared && prepared.pbrPasses || buildDrawList(bundle);
     var shadows = Array.isArray(bundle.lights) && bundle.lights.some(function(light: any) { return light.castShadow; });
-    s.pipeState.pbrShadowsActive = shadows && bundle.lights.some(bundle.shadowAtlas ? wgpuShadowCasterIncludesPoint : wgpuShadowCaster);
+    s.pipeState.pbrShadowsActive = shadows && bundle.lights.some(function(light: any) { return wgpuShadowCaster(light) || light.castShadow && light.kind === "point"; });
     if (shadows) getShadowPipeline(s.pipeState, device, false);
     for (var blend of ["opaque", "alpha", "additive", "overlay"]) {
       var objects = passes[blend] || [];

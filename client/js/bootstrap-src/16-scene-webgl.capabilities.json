@@ -22,5 +22,6 @@
   "many-lights": false,
   "temporal-upscale": false,
   "mip-streaming": false,
-  "elio-vfx": false
+  "elio-vfx": false,
+  "virtual-shadow-maps": false
 }

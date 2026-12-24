@@ -423,3 +423,28 @@ func TestNeedsWebGPUCrowdRequiresWebGPU(t *testing.T) {
 		t.Fatal("WebGPU-enabled environment crowd must request WebGPU crowd chunk")
 	}
 }
+
+func TestNeedsShadowAtlas(t *testing.T) {
+	for _, tc := range []struct {
+		props string
+		want  bool
+	}{
+		{`{"scene":{"lights":[{"kind":"directional","castShadow":true}],"objects":[{"id":"box","color":"#fff"}]}}`, false},
+		{`{"scene":{"lights":[{"kind":"spot","castShadow":true}],"environment":{"terrain":{"size":10}}}}`, true},
+		{`{"scene":{"lights":[{"kind":"directional","castShadow":true}],"objects":[{"id":"flag","customVertex":"p.y += 1.0;"}]}}`, true},
+		{`{"scene":{"lights":[{"kind":"directional","castShadow":true}],"materials":[{"shaderLayout":{}}]}}`, true},
+		{`{"lights":[{"kind":"directional","castShadow":true}],"scene":{"models":[{"materialOverride":{"customVertex":"p.y += 1.0;"}}]}}`, true},
+		{`{"scene":{"objects":[{"id":"flag","customVertex":"p.y += 1.0;"}]}}`, false},
+		{`{"scene":{"lights":[{"kind":"point"}]}}`, false},
+		{`{"scene":{"lights":[{"kind":"point","castShadow":true}]}}`, true},
+		{`{"shadowAtlas":true}`, true},
+		{`{"scene":{"environment":{"volumetricFog":{"density":0.1}}}}`, true},
+		{`{"scene":{"postEffects":[{"kind":"volumetric"}]}}`, true},
+		{`{}`, false},
+	} {
+		p := Decode(json.RawMessage(tc.props))
+		if p.Err != nil || p.NeedsShadowAtlas() != tc.want {
+			t.Errorf("%s: NeedsShadowAtlas = %v (err %v), want %v", tc.props, p.NeedsShadowAtlas(), p.Err, tc.want)
+		}
+	}
+}

@@ -272,7 +272,7 @@ func TestRectAreaSpecularUsesLTCOnWebGPU(t *testing.T) {
 		t.Fatal("rect-area specular requires the WebGPU lookup buffer")
 	}
 	source := readRenderer(t, webgpuRendererPath)
-	for _, marker := range []string{"fn rectLTCSpecular(", "rectLTCTable: array<vec4u>", "api.generateLTCLUTData(64)", "wgpuEnsureRectLTC(uniformState, gpuRes, device)", "arrayLength(&rectLTCTable) == 4096u"} {
+	for _, marker := range []string{"fn rectLTCSpecular(", "rectLTCTable: array<vec4u>", "api.generateLTCLUTData(64)", "wgpuEnsureRectLTC(uniformState, gpuRes, device)", "arrayLength(&rectLTCTable) >= 4096u"} {
 		if !strings.Contains(source, marker) {
 			t.Errorf("missing rect-area LTC integration %q", marker)
 		}

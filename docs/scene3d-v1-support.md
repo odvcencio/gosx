@@ -336,9 +336,10 @@ The v1 release checks do not require the following features.
 - Advanced TAA, SSR or motion blur.
 - Full visual parity among native renderers on macOS and Linux.
 - General mobile touch, pinch and gamepad controls.
-- SH light probes, custom vertex attributes and point shadows.
+- SH light probes and custom vertex attributes.
 - Alpha-mask-aware shadows across every caster path. WebGPU and WebGL2 apply a
-  material's cutoff on supported meshes with UVs and a ready base texture.
+  material's cutoff on static, instanced, skinned and morphed meshes with UVs
+  and a ready base texture.
   Native and headless bundle shadows also test texture alpha. Paths without the
   required texture or coordinates can still cast a closed silhouette.
 

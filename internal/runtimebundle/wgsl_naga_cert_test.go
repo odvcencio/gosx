@@ -198,7 +198,7 @@ function captureShaderDeclarations(source, file) {
         : name === "wgpuVisBufferShadeCS"
           ? [["", name]]
           : name === "visBufferVSMEvalCS"
-            ? [[JSON.stringify("struct VSMUniforms { dims: vec4u, invViewProj: mat4x4f, };\nfn vsmComputePageIndex(vsm: VSMUniforms, cascade: u32, worldPos: vec3f) -> u32 { return 0u; }\nfn vsmSampleShadow(entry: u32, poolTex: texture_depth_2d, poolSamp: sampler_comparison, vsm: VSMUniforms, cascade: u32, worldPos: vec3f) -> f32 { return 1.0; }") , name]]
+            ? [[JSON.stringify("struct VSMUniforms { dims: vec4u, pageTableDims: vec4u, invViewProj: mat4x4f, };\nconst VSM_VALID_BIT : u32 = 0x80000000u;\nconst VSM_DIRTY_BIT : u32 = 0x40000000u;\nfn vsmComputePageIndex(vsm: VSMUniforms, cascade: u32, worldPos: vec3f) -> u32 { return 0u; }\nfn vsmSampleShadow(entry: u32, poolTex: texture_depth_2d, poolSamp: sampler_comparison, vsm: VSMUniforms, cascade: u32, worldPos: vec3f) -> f32 { return 1.0; }") , name]]
             : [];
       for (const [args, label] of calls) {
         insertions.push({

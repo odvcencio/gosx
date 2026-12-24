@@ -2689,6 +2689,7 @@ func (r *Renderer) scene3DChunkRefs() []scene3DChunkRef {
 		{"ocean-fft", r.bootstrapFeatureScene3dOceanFFTPath, r.scene3DNeedsOceanFFTChunk()},
 		// Terrain and crowds ship as runtime feature chunks (build.json runtime.features).
 		{"terrain", r.requiredFeaturePath("scene3d-terrain"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTerrain)},
+		{"shadows", r.requiredFeaturePath("scene3d-shadows"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsShadowAtlas)},
 		{"crowd", r.requiredFeaturePath("scene3d-crowd"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsCrowds)},
 		{"splat", r.requiredFeaturePath("scene3d-splat"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSplats)},
 		{"ribbon", r.requiredFeaturePath("scene3d-ribbon"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsRibbons)},
@@ -3742,6 +3743,7 @@ func (r *Renderer) Scene3DChunkGates() map[string]bool {
 		"ocean-query":        r.scene3DNeedsVesselChunk(),
 		"ocean-fft":          r.scene3DNeedsOceanFFTChunk(),
 		"terrain":            r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTerrain),
+		"shadows":            r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsShadowAtlas),
 		"crowd":              r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsCrowds),
 		"webgpu-post":        r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWebGPUPost),
 		"webgpu-water":       r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWaterSystems),

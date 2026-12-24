@@ -1557,6 +1557,7 @@ jobs:
       - browser-tests
       - browser-tests-b
       - browser-tests-c
+      - browser-tests-d
       - water-webgpu-certification
     timeout-minutes: 5
 
@@ -1596,6 +1597,7 @@ jobs:
           BROWSER_TESTS_RESULT: ${{ needs.browser-tests.result }}
           BROWSER_TESTS_B_RESULT: ${{ needs.browser-tests-b.result }}
           BROWSER_TESTS_C_RESULT: ${{ needs.browser-tests-c.result }}
+          BROWSER_TESTS_D_RESULT: ${{ needs.browser-tests-d.result }}
           WATER_WEBGPU_CERTIFICATION_RESULT: ${{ needs.water-webgpu-certification.result }}
           WATER_WEBGPU_RUNNER_ENABLED: ${{ vars.WATER_WEBGPU_RUNNER != '' }}
           REF: ${{ github.ref }}
@@ -1642,6 +1644,7 @@ jobs:
             "browser-tests=$BROWSER_TESTS_RESULT" \
             "browser-tests-b=$BROWSER_TESTS_B_RESULT" \
             "browser-tests-c=$BROWSER_TESTS_C_RESULT" \
+            "browser-tests-d=$BROWSER_TESTS_D_RESULT" \
             "water-webgpu-certification=$WATER_WEBGPU_CERTIFICATION_RESULT"
           do
             case "$result" in
@@ -1652,7 +1655,7 @@ jobs:
                     js-tests|js-tests-b) [ "$JS_CLIENT" = false ] && continue ;;
                     js-tests-scene3d|js-tests-scene3d-b|shader-validation) [ "$SCENE3D" = false ] && continue ;;
                     go-nested-modules) [ "$NESTED_MODS" = false ] && continue ;;
-                    go-desktop-fuzz|desktop-macos|go-race-tests|go-race-cli|go-cli-tests|go-cli-tests-b|go-cli-tests-c|go-runtime-without-bundles|wasm-tests|wire-gates|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof|browser-tests|browser-tests-b|browser-tests-c|water-webgpu-certification) continue ;;
+                    go-desktop-fuzz|desktop-macos|go-race-tests|go-race-cli|go-cli-tests|go-cli-tests-b|go-cli-tests-c|go-runtime-without-bundles|wasm-tests|wire-gates|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof|browser-tests|browser-tests-b|browser-tests-c|browser-tests-d|water-webgpu-certification) continue ;;
                   esac
                 fi
                 if [ "${result%=*}" = water-webgpu-certification ]; then
@@ -1671,10 +1674,10 @@ jobs:
           done
           echo "All required test jobs passed."
 
-  # browser-tests-b and browser-tests-c: the other two shares of the e2e browser
-  # suite (`citest browser 1` and `citest browser 2`). browser-tests runs share 0
-  # plus the perf and media steps. Each share installs its own tools, so the
-  # three run in parallel on separate runners.
+  # browser-tests-b, browser-tests-c and browser-tests-d: the other three shares
+  # of the e2e browser suite (`citest browser 1`, `2` and `3`). browser-tests runs
+  # share 0 plus the perf and media steps. Each share installs its own tools, so
+  # the four run in parallel on separate runners.
   browser-tests-b:
     if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
@@ -1751,6 +1754,46 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gosx-browser-proof-${{ github.run_id }}-${{ github.run_attempt }}-2
+          path: ${{ runner.temp }}/gosx-e2e-proof
+          if-no-files-found: ignore
+          retention-days: 14
+
+  browser-tests-d:
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Chrome
+        id: chrome
+        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1.7.3
+
+      - name: Install TinyGo
+        env:
+          TINYGO_VERSION: 0.41.1
+        run: scripts/install-ci-tinygo.sh
+
+      - name: Browser docs E2E gate
+        env:
+          GOSX_E2E_CHROME: ${{ steps.chrome.outputs.chrome-path }}
+          GOSX_E2E_PROOF_DIR: ${{ runner.temp }}/gosx-e2e-proof
+          GOSX_REQUIRE_CHROME: "1"
+        run: make test-e2e E2E_SHARD=3
+
+      - name: Retain browser behavior evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gosx-browser-proof-${{ github.run_id }}-${{ github.run_attempt }}-3
           path: ${{ runner.temp }}/gosx-e2e-proof
           if-no-files-found: ignore
           retention-days: 14

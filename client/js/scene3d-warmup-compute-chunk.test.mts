@@ -30,7 +30,7 @@ assert.ok(specStart > 0);
 
 function fixture(): Fixture {
   const calls = { loads: 0 };
-  const context = vm.createContext({ console, Array, Promise });
+  const context = vm.createContext({ console, Array, Promise, window: {} });
   context.sceneTerrainFeature = () => null;
   context.ensureComputeFeatureLoaded = () => { calls.loads++; return Promise.resolve(true); };
   vm.runInContext(ts.transpileModule(specSource + "\n" + source.slice(begin, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText + "\nthis.settle = settleSceneComputeFeature; this.spec = sceneShaderWarmupSpec;", context);

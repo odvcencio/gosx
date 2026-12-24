@@ -73,6 +73,9 @@ const (
 	FeatureMipStreaming    Feature = "mip-streaming"
 	// FeatureElioVFX is Environment.ElioVFX, which needs compute shaders.
 	FeatureElioVFX Feature = "elio-vfx"
+	// FeatureVirtualShadowMaps is Environment.VSM. Its page marking runs in
+	// compute shaders; WebGL2 draws ordinary shadow maps instead.
+	FeatureVirtualShadowMaps Feature = "virtual-shadow-maps"
 )
 
 // LightKindFeatures returns the features a light of the given LightIR.Kind
@@ -287,14 +290,15 @@ var Matrix = map[Feature]map[Backend]bool{
 	// against the shaded world-space normal, including the quadratic band.
 	FeatureLightProbeSH: {BackendWebGPU: true, BackendWebGL: true},
 	// Both GPU backends draw gradient and environment skies. Canvas2D degrades.
-	FeatureSkyEnvironment:  {BackendWebGPU: true, BackendWebGL: true},
-	FeatureSkyGradient:     {BackendWebGPU: true, BackendWebGL: true},
-	FeatureSkyPhysical:     {BackendWebGPU: true, BackendWebGL: true},
-	FeatureOcean:           {BackendWebGPU: true, BackendWebGL: true},
-	FeatureManyLights:      {BackendWebGPU: true, BackendWebGL: false},
-	FeatureTemporalUpscale: {BackendWebGPU: true, BackendWebGL: false},
-	FeatureMipStreaming:    {BackendWebGPU: true, BackendWebGL: false},
-	FeatureElioVFX:         {BackendWebGPU: true, BackendWebGL: false},
+	FeatureSkyEnvironment:    {BackendWebGPU: true, BackendWebGL: true},
+	FeatureSkyGradient:       {BackendWebGPU: true, BackendWebGL: true},
+	FeatureSkyPhysical:       {BackendWebGPU: true, BackendWebGL: true},
+	FeatureOcean:             {BackendWebGPU: true, BackendWebGL: true},
+	FeatureManyLights:        {BackendWebGPU: true, BackendWebGL: false},
+	FeatureTemporalUpscale:   {BackendWebGPU: true, BackendWebGL: false},
+	FeatureMipStreaming:      {BackendWebGPU: true, BackendWebGL: false},
+	FeatureVirtualShadowMaps: {BackendWebGPU: true, BackendWebGL: false},
+	FeatureElioVFX:           {BackendWebGPU: true, BackendWebGL: false},
 }
 
 func supports(b Backend, f Feature) bool {

@@ -14,7 +14,7 @@ WebGPU is the preferred browser backend when available; the renderer can fall ba
 | HDR / EDR | Output-path and display dependent; no general hardware claim here | Output-path and display dependent; no general hardware claim here | Not a separately certified browser backend here |
 | DAG | No parity claim in this reference | No parity claim in this reference | No separate renderer parity claim |
 | DDGI | Not listed in the feature matrix below | Not listed in the feature matrix below | No separate renderer parity claim |
-| VSM | Not listed in the feature matrix below | Not listed in the feature matrix below | No separate renderer parity claim |
+| VSM | See `virtual-shadow-maps` in the feature matrix below | See `virtual-shadow-maps` in the feature matrix below | No separate renderer parity claim |
 | Splats | See [Gaussian splats](scene3d-splats.md); no backend parity claim here | See [Gaussian splats](scene3d-splats.md); no backend parity claim here | No separate renderer parity claim |
 | Water wakes | Spectral ocean and water-system pools; see [water wakes](scene3d-water-wakes.md) | Not supported: the simulation is a WebGPU compute pass | No parity claim |
 | Lit2D | Separate 2D renderer; see [Lit 2D reference](lit2d-oracle.md) | Separate 2D renderer; see [Lit 2D reference](lit2d-oracle.md) | No Scene3D parity claim |
@@ -49,6 +49,7 @@ Native is the Go renderer in `render/bundle`, which draws `scene/preview` images
 | sky-physical | supported | supported | unsupported | unsupported |
 | temporal-upscale | supported | unsupported | unsupported | unsupported |
 | transmission | supported | supported | unsupported | partial |
+| virtual-shadow-maps | supported | unsupported | unsupported | unsupported |
 | water-object-mesh-shadow-pass | supported | unsupported | unsupported | unsupported |
 | water-object-texture-pass | supported | supported | unsupported | unsupported |
 | water-simulation | supported | supported | unsupported | partial |
@@ -78,6 +79,7 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | sky-physical | unsupported | the background is one color |
 | temporal-upscale | unsupported | there is no temporal pass |
 | transmission | partial | the surface shading changes, but the scene behind is not refracted and transmissionMap is ignored |
+| virtual-shadow-maps | unsupported | one ordinary shadow map is drawn instead |
 | water-object-mesh-shadow-pass | unsupported | objects cast no shadow into the water |
 | water-object-texture-pass | unsupported | objects are not refracted or reflected by the water |
 | water-simulation | partial | a fixed wave formula replaces the simulation, so drops and objects do not move the water |

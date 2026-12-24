@@ -340,6 +340,7 @@ interface Window {
   __gosx_scene3d_elio_ocean: any;
   __gosx_scene3d_ocean_fft_surface: any;
   __gosx_scene3d_ocean_fft_api: any;
+  __gosx_scene3d_shadows_api: any;
   __gosx_scene3d_terrain_api: any;
   __gosx_scene3d_crowd_api: any;
   __gosx_scene3d_hair_sss_wgpu_api: any;
@@ -394,3 +395,5 @@ interface GPUDevice {
   createBindGroupLayout(desc: GPUBindGroupLayoutDescriptor): GPUBindGroupLayout;
   createPipelineLayout(desc: GPUPipelineLayoutDescriptor): GPUPipelineLayout;
 }
+
+declare function sceneFogLights(config: any, lights: any): any[];

@@ -415,8 +415,8 @@ function sceneTerrainModelFor(res: any, ir: any): any {
 
 // sceneTerrainFrame runs the per-frame CPU work shared by both backends: the
 // level ranges for this viewport, frustum planes and the patch selection.
-function sceneTerrainFrame(res: any, model: any, camera: any, viewProj: ArrayLike<number>, viewportHeight: number, pixelScale: number): number {
-  const patchBudget = sceneTerrainPatchBudget(model);
+function sceneTerrainFrame(res: any, model: any, camera: any, viewProj: ArrayLike<number> | null, viewportHeight: number, pixelScale: number, budgetScale: number = 1): number {
+  const patchBudget = Math.min(SCENE_TERRAIN_PATCH_MEMORY_CAP, sceneTerrainPatchBudget(model) * budgetScale);
   if (!res.patches || res.patchCapacity !== patchBudget) {
     res.patches = new Float32Array(patchBudget * 4);
     res.patchCapacity = patchBudget;

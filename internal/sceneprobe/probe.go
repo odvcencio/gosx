@@ -68,6 +68,9 @@ type Record struct {
 	// LODGroup marks a record in a level-of-detail band, which the terrain chunk
 	// selects.
 	LODGroup Presence `json:"lodGroup"`
+	// CastShadow of a light and CustomVertex of a material gate the shadows chunk.
+	CastShadow   Presence `json:"castShadow"`
+	CustomVertex string   `json:"customVertex"`
 
 	Generator            Presence `json:"generator"`
 	CompressedPositions  Presence `json:"compressedPositions"`
@@ -244,7 +247,8 @@ type Probe struct {
 	XR                                                                                                                                                       Presence // Props.XR gates the WebXR chunk
 	Materials, Groups, ComputeParticles, InstancedMeshes, Points, Models, InstancedGLBMeshes, Objects, Sprites, Ribbons, Splats, WaterSystems, Nodes, Labels []Record
 
-	Lights []Record
+	Lights      []Record
+	ShadowAtlas bool
 
 	ComputeGraphs []struct{ Enabled *bool }
 	Deformables   []struct{ Enabled *bool }
@@ -463,7 +467,8 @@ func (p *Probe) NeedsPostFX() bool {
 
 // NeedsWebGPUPostFX adds motionBlur and volumetricFog to NeedsPostFX: WebGPU
 // motion blur reads the velocity pass and froxel volumetrics run in the WebGPU
-// post-effects chunk. WebGL2 ignores volumetrics and keeps motion blur camera-only.
+// post-effects chunk. WebGL2 marches volumetric fog in its own renderer chunk
+// and keeps motion blur camera-only.
 func (p *Probe) NeedsWebGPUPostFX() bool {
 	return p != nil && (p.NeedsPostFX() || p.Environment.VolumetricFog.Active() || p.hasPostEffect("gtao", "ssr", "taau", "wboit", "motionBlur", "volumetric", "volumetrics", "volumetricFog", "volumetricClouds") || p.Scene.NeedsWebGPUPostFX())
 }
@@ -521,6 +526,42 @@ func (p *Probe) hasPostEffect(kinds ...string) bool {
 		}
 	}
 	return false
+}
+
+// NeedsShadowAtlas reports whether the scene reaches
+// bootstrap-feature-scene3d-shadows.js: a shadow atlas, volumetric fog, a point
+// light that casts, or any casting light over terrain or over a material that
+// can move its vertices. A sun or a spot over plain meshes does not.
+func (p *Probe) NeedsShadowAtlas() bool {
+	casts, moves := p.shadowNeeds()
+	return casts && moves
+}
+
+// shadowNeeds reports whether a light casts, and whether what it falls on or how
+// it shines needs the shadows chunk. The two can be in different props shapes.
+func (p *Probe) shadowNeeds() (casts, moves bool) {
+	if p == nil {
+		return false, false
+	}
+	if p.ShadowAtlas || p.Environment.VolumetricFog.Active() || p.hasPostEffect("volumetric", "volumetrics", "volumetricFog") {
+		return true, true
+	}
+	casts, moves = p.Scene.shadowNeeds()
+	for _, light := range p.Lights {
+		if light.CastShadow.Truthy {
+			casts = true
+			moves = moves || strings.EqualFold(light.Kind, "point")
+		}
+	}
+	moves = moves || p.Environment.Terrain.Truthy
+	for _, records := range [][]Record{p.Objects, p.InstancedMeshes, p.InstancedGLBMeshes, p.Models, p.Materials} {
+		moves = moves || slices.ContainsFunc(records, Record.movesVertices)
+	}
+	return casts, moves
+}
+
+func (r Record) movesVertices() bool {
+	return r.ShaderLayout != nil || strings.TrimSpace(r.CustomVertex) != "" || (r.MaterialOverride != nil && r.MaterialOverride.movesVertices())
 }
 
 // NeedsTerrain reports whether the scene reaches

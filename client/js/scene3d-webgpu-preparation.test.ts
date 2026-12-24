@@ -408,7 +408,8 @@ test("enabling the point atlas prepares the shadowed variant before the first dr
   const prepared = { shadowPassHash: "fixed-lights", pbrPasses: {} };
   const prepare = () => api.prepareBundlePipelines(s, {}, bundle, prepared, [], false);
   prepare();
-  assert.equal(s.pipeState.pbrShadowsActive, false);
+  // A casting point light turns the atlas on by itself.
+  assert.equal(s.pipeState.pbrShadowsActive, true);
   s.warmPipelineKey = s.preparedPipelineKey;
   bundle.shadowAtlas = true;
   prepare();

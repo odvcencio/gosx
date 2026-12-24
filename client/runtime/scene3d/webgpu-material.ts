@@ -254,7 +254,7 @@ function wgpuEnsureRectLTC(state: any, gpuRes: any, device: any): boolean {
     packed[i * 8 + 4] = data.ltc2Half[i * 4];
     packed[i * 8 + 5] = data.ltc2Half[i * 4 + 1];
   }
-  const buffer = device.createBuffer({ label: "gosx-rect-ltc", size: packed.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const buffer = device.createBuffer({ label: "gosx-rect-ltc", size: packed.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
   try { device.queue.writeBuffer(buffer, 0, packed); }
   catch (err) { buffer.destroy(); throw err; }
   gpuRes.rectLTCBuffer = buffer;

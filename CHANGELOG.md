@@ -137,6 +137,13 @@
   - `Range` and `Decay` work on point, spot and rect-area lights. Ranges above 256 are kept.
   - A rect-area light no longer counts twice when a scene also uses `HairSSS` or area lights.
   - Scene validation and the browser console report unknown area-light shapes and more than 32 area lights.
+- **3D shadow settings that did nothing (`scene`, `client/runtime/scene3d`):**
+  - A `PointLight` with `CastShadow` casts shadows on WebGPU and WebGL2. Terrain casts too, unless you set `Terrain.CastShadow` to false. Scenes that already set these look different.
+  - Materials that move their vertices cast the shadow of the moved shape: Selena surfaces and shaders on both renderers, `CustomMaterial.VertexGLSL` on WebGL2. Cut-out materials cast shadows with holes, also when they are instanced, skinned or morphed.
+  - `Shadows.Atlas`, `AtlasSize` and `AtlasMaxPixels` work on WebGL2, so more than two directional or spot lights can cast. Without `AtlasMaxPixels`, the tiles may fill the whole atlas.
+  - `Environment.VSM` changes ordinary drawing on WebGPU and uses all its fields. A `ShadowSoftness` of 0 is a hard edge. Without `StaticPageCache` the visible pages are drawn again every frame.
+  - `Environment.VolumetricFog` draws on WebGL2 too, and `VolumetricLight.CastShadow` cuts shafts into the lit air.
+  - Scenes that use these load one more file, `bootstrap-feature-scene3d-shadows.js`. A sun or a spot light over plain meshes does not need it.
 - **Fewer draw calls (`client/js/bootstrap-src`, `client/runtime/scene3d`):**
   - Meshes that share geometry and material draw as one batch, and each keeps its own events, picking and commands. A test scene with 10,000 boxes in 8 looks makes 8 batches, and moving one box uploads 64 bytes.
   - A moving camera no longer scans every instance of a large batch on the CPU.
@@ -144,12 +151,16 @@
   - A page with a 3D scene preloads the renderer it will use, so `EnableScene3DBackendPreload` has no effect any more.
   - Camera controls, pointer input, WebGPU post effects, crowds, live model updates, the stats overlay, the worker host, the GPU-driven host and the XR session are files of their own now. The core 3D file is 14 KB smaller (Brotli).
   - A page lists only the files that its scene uses. A feature that starts later finds its file through `scene3d-chunks.<hash>.json`. Pages that GoSX renders need no change. If you write the script tags yourself, also serve that index and the new `bootstrap-feature-scene3d-*.js` files.
+  - `bootstrap.js` no longer holds everything: it loads `bootstrap-feature-scene3d-shadows.js` and `bootstrap-feature-scene3d-gpu-driven-host.js` when a scene needs them. Serve both next to it.
 - **Deformable splats (`client/runtime/scene3d`):**
   - `YoungsModulus`, `PoissonRatio` and `Density` now all change how a body moves, so a deformable splat moves differently than before. Changing them on a live scene starts the body again from rest.
 - **Elio VFX defaults (`scene`):**
   - Ribbons, cloth, depth collision and the floor at y = 0 ran even when a scene did not ask for them. They are off now unless you set them.
 
 ### Fixed
+
+- **Fog that darkened the scene (`client/js/bootstrap-src`, `client/runtime/scene3d`):**
+  `Environment.VolumetricFog` or `Environment.Haze` in a scene without `PostFX` showed the picture without its tone curve and sRGB conversion, so everything looked too dark: in a test scene with fog too thin to see, a wall went from 165 to 64 of 255. GoSX now ends such a scene with the environment's tone curve. A scene that was brightened to make up for this may need less light. A `PostFX` chain without a `scene.Tonemap` still shows linear values.
 
 - **Crowds without their colours (`client/runtime/scene3d`):**
   - An animated `InstancedGLBMesh` always draws as one batch per body part and shows the `Color` of each instance. Before, each figure was drawn on its own, without its colour, on pages that load `bootstrap.js`, and on any page where the model file was ready before the renderer.

@@ -775,6 +775,7 @@ sheenRoughness: f32, iridescenceIOR: f32, sheenColor: vec3f, iridescenceThicknes
   // PBR Fragment Shader (WGSL)
 
   var WGSL_PBR_FRAGMENT = [
+    WGSL_VSM_FORWARD,
     "var<private> gosxSpecularRadiance: vec3f;",
     "var<private> gosxFrontFacing: bool = true;",
     "var<private> gosxLastNR: vec4f = vec4f(0.5, 0.5, 1.0, 0.5);",
@@ -883,6 +884,7 @@ sheenRoughness: f32, iridescenceIOR: f32, sheenColor: vec3f, iridescenceThicknes
     "if (material.receiveShadow != 0u && i32(i) == shadow.lightIndex.x) { shadowAtten = shadowSlotFactor(shadowMap0, shadowSampler0, shadow.slot0, in.worldPos); }",
     "if (material.receiveShadow != 0u && i32(i) == shadow.lightIndex.y) { shadowAtten = shadowSlotFactor(shadowMap1, shadowSampler1, shadow.slot1, in.worldPos); }",
     "var atlasAtten: f32 = 1.0;",
+    "if (material.receiveShadow != 0u) { let covered = gosxVSMShadow(u32(i), in.worldPos); if (covered >= 0.0) { shadowAtten = covered; atlasAtten = 1.0; } }",
     "if (material.receiveShadow != 0u && shadowAtlas.lightCount > 0u) { atlasAtten = gosxSampleShadowAtlas(i32(i), in.worldPos); }",
     "shadowAtten = min(shadowAtten, atlasAtten); if (shadowAtten == 0.0) { continue; }",
     "if (NdotL <= 0.0) { Lo += back * lightColor * intensity * attenuation * shadowAtten * (-NdotL / PI); continue; }",
@@ -2883,7 +2885,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   // and renders every cascade layer. Casters cull once per light against its
   // full-scene fit, a superset of every cascade; each cascade writes its own
   // shadow-matrix arena slot, so no pass overwrites another's matrix.
-  function renderLightShadowCascades(s: any, encoder: any, light: any, lightIndex: number, slot: number, rawLightMatrix: any, bounds: any, frame: any) { var uniformState = s.uniformState, drawState = s.drawState;
+  function renderLightShadowCascades(s: any, encoder: any, light: any, lightIndex: number, slot: number, rawLightMatrix: any, bounds: any, frame: any) { var uniformState = s.uniformState, drawState = s.drawState; drawState.terrainResources = s.terrainResources; drawState.terrainView = { camera: frame.camera, height: frame.height };
     var cascades = sceneWebGPUShadowCascadeCount(light, frame.camera);
     var size = Math.max(256, Math.min(4096, sceneNumber(light.shadowSize, 1024)));
     // A directional light with static casters gets one more layer for them.
@@ -3029,7 +3031,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   }
   function wgpuShadowAtlasInstancedHash(bundle: any, mix: any, sc: number, dc: number, sh: number, dh: number) {
     var j = 0;
-    for (var m of bundle?.instancedMeshes || []) { j++; if (!m?.castShadow) continue;
+    for (var m of bundle?.instancedMeshes || []) { j++; if (!m?.castShadow) continue; sh = mix(sh, wgpuShadowAuthoredStamp(bundle.materials?.[m.materialIndex | 0])); // An authored shape may move.
       var rev = m._instanceStreamRevision;
       if (typeof rev === "number" && Number.isFinite(rev)) { sc++; sh = mix(sh, (j + 12) * 2654435761 ^ Math.imul(rev | 0, 40503)); continue; }
       if ((m._cachedTransforms || m.transforms) && typeof (m._cachedTransforms || m.transforms).length === "number") {
@@ -3046,6 +3048,10 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var mix = (h: number, v: number) => ((h ^ v) * 16777619) >>> 0, sc = 0, dc = 0, sh = 0, dh = 0;
     for (var o of bundle?.meshObjects || []) if (o?.castShadow) {
       var h = (o.id ? String(o.id).length : 1) + (o.vertexOffset | 0) * 31 + (o.vertexCount | 0) * 7;
+      h += wgpuShadowAuthoredStamp(bundle.materials?.[o.materialIndex | 0]);
+      // A moved caster keeps its id and counts, so its place joins the hash.
+      for (var k = 0; k < 16; k++) h = mix(h, Math.round(sceneNumber(o.modelMatrix?.[k], 0) * 10000) | 0);
+      h = mix(mix(h, Math.round(sceneNumber(o.depthNear, 0) * 10000) | 0), Math.round(sceneNumber(o.depthFar, 0) * 10000) | 0);
       if (o.isDynamic || o.skin || o.computedMorph || o.dynamic || o._crowdBatch) { dc++; dh = mix(dh, h); } else { sc++; sh = mix(sh, h); }
     }
     var inst = wgpuShadowAtlasInstancedHash(bundle, mix, sc, dc, sh, dh);
@@ -3084,7 +3090,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
         if (expT.outputColorView) rec = expT.outputColorView;
       }
       var inlineTiming = Boolean(s.timingState?.gpuTiming && !s.timingState.gpuFrameTimerUnusable), sr = s.skyResources?.renderer;
-      var postStats = pp.apply(encoder, chain, f.scaledW, f.scaledH, f.width, f.height, screenView, s.viewTarget ? f.cam : b.camera, { lights: b.lights, environment: b.environment, optics: typeof wgpuLazyOpticsStep === "function" ? wgpuLazyOpticsStep(s, b.environment) : null, camera: f.cam, proj: s.uniformState.scratchProjMatrix, viewMatrix: f.viewMatrix, viewProj: f.viewProj, depthView: rdv, depthResolved: dr, samples: f.samples, meta: f.meta, normalRoughnessView: f.normalRoughnessView, sceneColorView: hdrColor, shadowView: f.shadowView, shadowSampler: f.shadowSampler, shadowMatrix: f.shadowMatrix, shadowSlotData: s.uniformState._shadowUniformF, skyTransmittanceLUT: sr?.transmittanceView?.(), skyViewLUT: sr?.skyViewLUT?.(), reconstructedColor: rec, reconstructedTexture: rec && ta.reconstructedTexture?.(), canvasTexture: s.pipelineGuard?.canvasTexture, motion: { velocityView: ta.velocityView() }, inlineTiming, computeBudgetScale: typeof b.computeBudgetScale === "number" ? b.computeBudgetScale : 1 });
+      var postStats = pp.apply(encoder, chain, f.scaledW, f.scaledH, f.width, f.height, screenView, s.viewTarget ? f.cam : b.camera, { lights: b.lights, environment: b.environment, optics: typeof wgpuLazyOpticsStep === "function" ? wgpuLazyOpticsStep(s, b.environment) : null, camera: f.cam, proj: s.uniformState.scratchProjMatrix, viewMatrix: f.viewMatrix, viewProj: f.viewProj, depthView: rdv, depthResolved: dr, samples: f.samples, meta: f.meta, normalRoughnessView: f.normalRoughnessView, sceneColorView: hdrColor, shadowView: f.shadowView, shadowSampler: f.shadowSampler, shadowMatrix: f.shadowMatrix, shadowSlotData: s.uniformState._shadowUniformF, shadowAtlas: s.shadowAtlasBinding, skyTransmittanceLUT: sr?.transmittanceView?.(), skyViewLUT: sr?.skyViewLUT?.(), reconstructedColor: rec, reconstructedTexture: rec && ta.reconstructedTexture?.(), canvasTexture: s.pipelineGuard?.canvasTexture, motion: { velocityView: ta.velocityView() }, inlineTiming, computeBudgetScale: typeof b.computeBudgetScale === "number" ? b.computeBudgetScale : 1 });
       if (postStats && Array.isArray(postStats.postExecutedPasses)) {
         if (Array.isArray(s.telemetryState?.executedPasses)) Array.prototype.push.apply(s.telemetryState.executedPasses, postStats.postExecutedPasses);
         delete postStats.postExecutedPasses;
@@ -3139,23 +3145,25 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     };
   }
   function wgpuRenderShadowAtlasTiles(s: any, drawState: any, encoder: any, bundle: any, cam: any, sceneBounds: any, opts: any) {
+    drawState.terrainResources = s.terrainResources; drawState.terrainView = { camera: cam, height: opts.height };
     const us = s.uniformState; s.shadowAtlasActive = false; s.shadowSlotLimit = 2; s.shadowAtlasBinding = null; s.shadowAtlasOwnedLights = new Set();
     if (us) us.shadowAtlasView = us.shadowAtlasUniformBuffer = null;
-    var lightArray = Array.isArray(bundle.lights) ? bundle.lights : [];
-    if (!bundle?.shadowAtlas || !wgpuShadowNeedsAtlas(lightArray)) return sceneBounds;
+    var lightArray = window.__gosx_scene3d_shadows_api?.sceneShadowAtlasLights(bundle);
+    if (!lightArray) return sceneBounds;
     if (!sceneBounds) sceneBounds = wgpuSceneShadowBounds(drawState, s.device, bundle);
-    var shadowAtlasSize = wgpuNormalizeShadowAtlasSize(sceneNumber(bundle.shadowAtlasSize, 4096));
+    var shadowAtlasSize = window.__gosx_scene3d_shadows_api.sceneShadowAtlasSize(bundle.shadowAtlasSize || 4096);
     if (!s.shadowAtlas) s.shadowAtlas = wgpuCreateShadowAtlasRenderer(s.device, shadowAtlasSize);
-    var atlasPlan = wgpuPlanShadowAtlas(lightArray, cam, opts.viewMatrix, sceneBounds, opts.aspect, shadowAtlasSize, (typeof bundle.shadowAtlasMaxPixels === "number" && bundle.shadowAtlasMaxPixels > 0) ? bundle.shadowAtlasMaxPixels : (typeof bundle.shadowMaxPixels === "number" ? bundle.shadowMaxPixels : 0));
+    var atlasPlan = wgpuPlanShadowAtlas(lightArray, cam, opts.viewMatrix, sceneBounds, opts.aspect, shadowAtlasSize, sceneNumber(bundle.shadowAtlasMaxPixels, 0), sceneNumber(bundle.shadowMaxPixels, 0));
     const casters = wgpuShadowAtlasCastersHash(bundle);
     const masks = sceneShadowMaskKey(bundle, us?.materialFrame?.textureRevision);
     if (masks) { casters.staticHash += ":" + masks; casters.dynamicHash += ":" + masks; }
+    casters.staticHash += ":" + (wgpuShadowGround(drawState, s.device, bundle)?.key || 0);
     casters.hasDynamicCasters ||= typeof drawState.proceduralGeometry?.drawShadow === "function";
     s.shadowAtlas.renderTiles(encoder, atlasPlan, (tile: any, atlasView: any, idx: number) => renderShadowPass(drawState, s.device, encoder, tile.matrix, bundle, { view: atlasView, viewport: { x: tile.x, y: tile.y, width: tile.size, height: tile.size, loadOp: "load" }, arenaSlot: 10 + idx, arenaSlots: 10 + atlasPlan.tiles.length }, opts.pbrSceneBuffers), casters);
     if (atlasPlan?.tiles?.length) {
       s.shadowAtlasOwnedLights = new Set((atlasPlan?.lights || []).map((l: any) => l.lightIndex));
       s.shadowAtlasActive = true; s.shadowSlotLimit = 1; s.shadowAtlasBinding = s.shadowAtlas;
-      wgpuRecordPass(s.telemetryState, "shadow-atlas");
+      wgpuRecordPass(s.telemetryState, "shadows");
       if (s.telemetryState) s.telemetryState.shadowCasterCount = (s.telemetryState.shadowCasterCount || 0) + atlasPlan.tiles.length;
       if (us) { us.shadowAtlasView = s.shadowAtlas.atlasView?.() || null; us.shadowAtlasUniformBuffer = s.shadowAtlas.uniformBuffer?.() || null; }
     }
@@ -3444,7 +3452,6 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     bundle = sceneAtmosphereBundle(bundle, frameMeta);
     var postEffects = (Array.isArray(bundle.postEffects) ? bundle.postEffects : []).filter(function(effect: any) { return !pipelineGuard.disabled.has(effect.kind); });
     postEffects = sceneSpecularBloomEffects(bundle, postEffects, "webgpu", hasWorldLines || hasScreenLines || hasSurfaces || bundle.points?.length > 0 || hasWaterData || !!(bundle.environment && bundle.environment.ocean) || sceneWebGPUCloudsEnabled(bundle.environment, frameMeta), s.canvas.parentNode);
-    var authoredPostEffects = postEffects.length > 0;
     var hasTransmission = sceneTransmissionPresent(bundle);
     var transmissionSettings = sceneTransmissionSettings(frameMeta, s.canvas.parentNode);
     transmissionSettings.screen = transmissionSettings.screen && hasTransmission && !s.postFXForceDisabled && !pipelineGuard.disabled.has("post");
@@ -3481,7 +3488,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var startPipeCount = pipelineGuard.pipelinesCreated;
     pipelineGuard.framePipelinesReady = wgpuFrameReady(
       s, drawState, pipelineGuard, bundle, postEffects,
-      bundle.shadowAtlas || hasInstancedData || hasWorldLines || hasScreenLines || hasSurfaces || hasLabels || hasWaterData || hasTransmission || wboitEnabled,
+      !!window.__gosx_scene3d_shadows_api?.sceneShadowAtlasLights(bundle) || hasInstancedData || hasWorldLines || hasScreenLines || hasSurfaces || hasLabels || hasWaterData || hasTransmission || wboitEnabled,
       hasPointsData, startPipeCount) && !pipelineGuard.pending;
 
     // The render target sizes point sprites. The board projection shares
@@ -3558,13 +3565,13 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var webGPUCullTotals = webGPUSummarizeCullSystems(drawState, s.device);
 
     var lightArray = wgpuShadowLights(bundle), sceneBounds = null, shadowMaxPixels = (typeof bundle.shadowMaxPixels === "number") ? bundle.shadowMaxPixels : 0;
-    var shadowFrame = { staticKeys: null as Map<any, number> | null, bundle: bundle, camera: cam, maxPixels: shadowMaxPixels, gpuDriven: gpuDriven, crowd: crowd, crowdEncoder: crowdEncoder, aspect: scaledW / scaledH, buffers: pbrSceneBuffers, matrices: shadowLightMatrices, indices: shadowLightIndices };
+    var shadowFrame = { staticKeys: null as Map<any, number> | null, bundle: bundle, camera: cam, maxPixels: shadowMaxPixels, gpuDriven: gpuDriven, crowd: crowd, crowdEncoder: crowdEncoder, aspect: scaledW / scaledH, height: scaledH, buffers: pbrSceneBuffers, matrices: shadowLightMatrices, indices: shadowLightIndices };
     wgpuLazyCameraAfterJitter(lazyCamera);
     procedural?.prepare(encoder, { device: s.device, time: selenaState.frame.time, viewProjection: uniformState.scratchSelenaViewProjection, width: scaledW, height: scaledH });
-    if (bundle.deformables?.length || s.deformableHost) (s.deformableHost || (window as any).__gosx_scene3d_deformable_api?.createDeformableHost?.({ s, createValidatedPipeline: wgpuCreateValidatedPipeline, requirePipeline: wgpuRequirePipeline, shadowInfo: () => ({ bgl: pipeState?.shadowBindGroupLayout }) }))?.syncAndStep(encoder, bundle, frameMeta); sceneBounds = wgpuRenderShadowAtlasTiles(s, drawState, encoder, bundle, cam, sceneBounds, { viewMatrix: uniformState.scratchViewMatrix, aspect: scaledW / scaledH, pbrSceneBuffers });
+    if (bundle.deformables?.length || s.deformableHost) (s.deformableHost || (window as any).__gosx_scene3d_deformable_api?.createDeformableHost?.({ s, createValidatedPipeline: wgpuCreateValidatedPipeline, requirePipeline: wgpuRequirePipeline, shadowInfo: () => ({ bgl: pipeState?.shadowBindGroupLayout }) }))?.syncAndStep(encoder, bundle, frameMeta); sceneBounds = wgpuRenderShadowAtlasTiles(s, drawState, encoder, bundle, cam, sceneBounds, { viewMatrix: uniformState.scratchViewMatrix, aspect: scaledW / scaledH, height: scaledH, pbrSceneBuffers });
 
     for (var li = 0; li < lightArray.length && activeShadowCount < s.shadowSlotLimit; li++) {
-      if (s.shadowAtlasOwnedLights && s.shadowAtlasOwnedLights.has(li)) continue;
+      if (s.shadowAtlasOwnedLights && s.shadowAtlasOwnedLights.has(li) && !(lightArray[li].areaLight >= 0)) continue;
       var light = lightArray[li];
       if (!wgpuShadowCaster(light)) continue;
 
@@ -3641,7 +3648,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     if (s.viewTarget) s.viewTarget.depth = { view: mainDepthTargetView, samples: sampleCount };
 
     // Clear color.
-    var toneStep = usePostProcessing && !authoredPostEffects ? postEffects[0] : null;
+    var toneStep = usePostProcessing && postEffects.find((effect: any) => effect.implicit);
     var bg = (typeof wgpuLazyOpticsClear === "function" && wgpuLazyOpticsClear(s, bundle, usePostProcessing ? postEffects : [])) || sceneRenderBackground(bundle.background, toneStep);
 
 

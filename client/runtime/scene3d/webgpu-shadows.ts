@@ -340,7 +340,7 @@ function wgpuShadowCaster(light: any): boolean {
 // SwiftShader runs both sides of a branch, so the untaken shadow code still
 // cost every pixel: it doubled the renderer proof's textured-scene frame time.
 function wgpuUnshadowedPBRFragment(code: string): string {
-  return code.replace(/^.*= (?:shadowSlotFactor|gosxSampleShadowAtlas)\(.*\n/gm, "").replace("var atlasAtten", "let atlasAtten");
+  return code.replace(/^.*= (?:shadowSlotFactor|gosxSampleShadowAtlas|gosxVSMShadow)\(.*\n/gm, "").replace("var atlasAtten", "let atlasAtten");
 }
 
 // wgpuPackShadowUniforms writes ShadowUniforms for both slots and returns the
@@ -397,11 +397,15 @@ const WGSL_SHADOW_ALPHA_CUTOUT_VERTEX = [
   "struct ShadowFrameUniforms { lightViewProjection: mat4x4f };",
   "@group(0) @binding(0) var<uniform> shadowFrame: ShadowFrameUniforms;",
   "struct ShadowAlphaVertexOut { @builtin(position) clipPos: vec4f, @location(0) uv: vec2f };",
-  "@vertex fn vertexMain(@location(0) position: vec3f, @location(1) uv: vec2f) -> ShadowAlphaVertexOut {",
+  "fn shadowAlphaOut(position: vec3f, uv: vec2f) -> ShadowAlphaVertexOut {",
   "    var out: ShadowAlphaVertexOut;",
   "    out.clipPos = shadowFrame.lightViewProjection * vec4f(position, 1.0);",
   "    out.uv = uv;",
   "    return out;",
+  "}",
+  "@vertex fn vertexMain(@location(0) position: vec3f, @location(1) uv: vec2f) -> ShadowAlphaVertexOut { return shadowAlphaOut(position, uv); }",
+  "@vertex fn vertexInstanced(@location(0) position: vec3f, @location(1) uv: vec2f, @location(4) m0: vec4f, @location(5) m1: vec4f, @location(6) m2: vec4f, @location(7) m3: vec4f) -> ShadowAlphaVertexOut {",
+  "    return shadowAlphaOut((mat4x4f(m0, m1, m2, m3) * vec4f(position, 1.0)).xyz, uv);",
   "}",
 ].join("\n");
 
@@ -415,27 +419,18 @@ const WGSL_SHADOW_ALPHA_CUTOUT_FRAGMENT = [
   "}",
 ].join("\n");
 
-function wgpuShadowCasterIncludesPoint(light: any): boolean {
-  var kind = light && typeof light.kind === "string" ? light.kind.toLowerCase() : "";
-  return Boolean(light && light.castShadow) && (kind === "directional" || kind === "spot" || kind === "point");
-}
-
 function wgpuShadowMaterialAlphaCutoff(mat: any): number {
   if (!mat || typeof sceneNormalizeMaterialAlphaCutoff !== "function") return 0;
   var cutoff = sceneNormalizeMaterialAlphaCutoff(mat.alphaCutoff, null);
   return (typeof cutoff === "number" && Number.isFinite(cutoff) && cutoff > 0 && cutoff <= 1) ? cutoff : 0;
 }
-
-function wgpuShadowNeedsAtlas(lights: any[]): boolean {
-  if (!Array.isArray(lights)) return false;
-  var count = 0;
-  for (var i = 0; i < lights.length; i++) {
-    var l = lights[i];
-    if (!wgpuShadowCasterIncludesPoint(l)) continue;
-    var kind = typeof l.kind === "string" ? l.kind.toLowerCase() : "";
-    if (kind === "point") return true;
-    count++;
-    if (count > 2) return true;
-  }
-  return false;
+// A vertex stage may move a caster toward a sun, past the depth fitted to the meshes where they stand: an orthographic map (clip w is 1)
+// keeps it at the near plane. WGSL cannot call an entry point, so the shader's own becomes a plain function.
+function wgpuShadowPancake(source: string): string {
+  const entry = /@vertex\s+fn\s+vertexMain\s*\(([^{]*)\)\s*->\s*(\w+)\s*\{/.exec(source), position = /@builtin\(position\)\s+(\w+)/.exec(source);
+  if (!entry || !position) return source;
+  const [head, params, out] = entry, plain = params.replace(/@\w+(\([^)]*\))?\s*/g, ""), at = "shaped." + position[1];
+  const names = Array.from(plain.matchAll(/(\w+)\s*:/g), (match) => match[1]).join(", ");
+  return source.replace(head, "fn gosxShapedVertex(" + plain + ") -> " + out + " {") + "\n@vertex fn vertexMain(" + params + ") -> " + out + " {\n" +
+    "var shaped = gosxShapedVertex(" + names + ");\nif (" + at + ".w == 1.0) { " + at + ".z = max(" + at + ".z, 0.0); }\nreturn shaped;\n}\n";
 }

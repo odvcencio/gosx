@@ -262,6 +262,7 @@ function sceneTerrainGLDispose(res: any): void {
   const gl = res.gl;
   sceneTerrainGLDisposeModel(res, gl);
   if (res.program) gl.deleteProgram(res.program.program);
+  res.depth?.dispose(); res.depth = null;
   if (res.vao) gl.deleteVertexArray(res.vao);
   for (const key of ["patchBuffer", "indexBuffer"]) if (res[key]) gl.deleteBuffer(res[key]);
   if (res.white) gl.deleteTexture(res.white);
@@ -334,6 +335,7 @@ function sceneTerrainGLDraw(res: any, gl: any, o: any): string {
       const nRecord = layer.normal && typeof o.load === "function" ? o.load(gl, layer.normal, o.textureCache, null, "normal", "linear") : null;
       if (nRecord && nRecord.loaded && !nRecord.failed && nRecord.texture) { normalTextures[i] = nRecord.texture; flags[i] |= 2; }
     }
+    res.viewHeight = o.height;
     const count = sceneTerrainFrame(res, model, o.camera, o.viewProj, o.height, SCENE_TERRAIN_GL_PIXEL_SCALE);
     sceneTerrainUniforms(model, res.ranges, flags, sceneTerrainTint(), res.uniformData);
     state = "ready";
@@ -387,6 +389,10 @@ if (typeof window !== "undefined") {
   (window as any).__gosx_scene3d_terrain_api = {
     webgpu: sceneTerrainGPUDraw,
     webgl: sceneTerrainGLDraw,
+    // What the shadows chunk draws the ground's depth with (terrain-shadow.ts).
+    parts: [sceneTerrainGLStatic, sceneTerrainGLModel, sceneTerrainGLShader, SCENE_TERRAIN_VERTEX_GLSL, SCENE_TERRAIN_GL_PIXEL_SCALE,
+      sceneTerrainModelFor, sceneTerrainFrame, sceneTerrainUniforms, SCENE_TERRAIN_VEC4S, sceneTerrainNumber,
+      sceneTerrainGPUStatic, sceneTerrainGPUModel, sceneTerrainVertexWGSL],
     build: sceneTerrainBuild,
     height: sceneTerrainHeightAt,
     select: sceneTerrainSelect,

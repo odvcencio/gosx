@@ -53,4 +53,5 @@ var corroborationIndex = map[Feature]corroborationEntry{
 	FeatureTemporalUpscale:           {"temporal_upscale_test.go", "FeatureTemporalUpscale"},
 	FeatureMipStreaming:              {"mipstreaming_test.go", "FeatureMipStreaming"},
 	FeatureElioVFX:                   {"elio_vfx_test.go", "FeatureElioVFX"},
+	FeatureVirtualShadowMaps:         {"virtualshadows_test.go", "FeatureVirtualShadowMaps"},
 }

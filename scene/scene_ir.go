@@ -4219,6 +4219,7 @@ var collectFeatureOrder = []capability.Feature{
 	capability.FeatureManyLights,
 	capability.FeatureTemporalUpscale,
 	capability.FeatureElioVFX,
+	capability.FeatureVirtualShadowMaps,
 	capability.FeatureRectAreaLight,
 	capability.FeatureRectAreaSpecular,
 	capability.FeatureLightProbeSH,
@@ -4458,6 +4459,9 @@ func collectFeatures(ir SceneIR) []capability.Feature {
 	}
 	if ir.Environment.ElioVFX != nil {
 		seen[capability.FeatureElioVFX] = true
+	}
+	if ir.Environment.VSM.IsEnabled() {
+		seen[capability.FeatureVirtualShadowMaps] = true
 	}
 	if sceneIRUsesMipStreaming(ir) {
 		seen[capability.FeatureMipStreaming] = true

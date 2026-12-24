@@ -49,6 +49,7 @@ var capabilityFeatureLabels = map[capability.Feature]string{
 	capability.FeatureTemporalUpscale:           "Temporal upscaling",
 	capability.FeatureMipStreaming:              "BC7 mip streaming",
 	capability.FeatureElioVFX:                   "Elio VFX particles",
+	capability.FeatureVirtualShadowMaps:         "Virtual shadow maps",
 }
 
 // These reasons summarize the implementation recorded in capability.Matrix
@@ -173,6 +174,11 @@ var capabilityCellReasons = map[capability.Feature]map[capability.Backend]string
 		capability.BackendWebGPU:   "Compute passes spawn, move, collide and cull the particles and solve the cloth.",
 		capability.BackendWebGL:    "WebGL2 has no compute shaders, so ElioVFXConfig draws nothing.",
 		capability.BackendCanvas2D: "Canvas2D has no compute shaders.",
+	},
+	capability.FeatureVirtualShadowMaps: {
+		capability.BackendWebGPU:   "Compute shaders mark the shadow pages the frame reads, and only those pages are drawn.",
+		capability.BackendWebGL:    "WebGL2 has no compute shaders; Environment.VSM draws ordinary shadow maps.",
+		capability.BackendCanvas2D: "Canvas2D draws no shadows.",
 	},
 }
 

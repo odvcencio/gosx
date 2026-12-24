@@ -456,6 +456,8 @@
     "    }",
     "    return lit;",
     "}",
+    "vec2 gosxHardTap(int i) { return kShadowHard4[i % 4]; }",
+    SCENE_WEBGL_SHADOW_ATLAS_GLSL,
     "",
     "vec3 rotateEnvY(vec3 dir, float radians) {",
     "    float c = cos(radians);",
@@ -732,7 +734,11 @@
     "                shadow = shadowFactorSlot0(viewDepth);",
     "            } else if (u_hasShadow1 && i == u_shadowLightIndex1) {",
     "                shadow = shadowFactorSlot1(viewDepth);",
+    "            } else {",
+    "                shadow = gosxShadowAtlas(i, viewDepth);",
     "            }",
+    "        } else if (u_receiveShadow) {",
+    "            shadow = gosxShadowAtlas(i, viewDepth);",
     "        }",
     "        if (NdotL <= 0.0) { Lo += back * lightColor * intensity * attenuation * shadow * (-NdotL / PI); continue; }",
     "        vec3 specular;",
@@ -1182,7 +1188,7 @@
   }
 
   function disposeShadowSlot(gl: any, slot: any) {
-    if (!slot) return;
+    if (!slot || slot.external) return; // The atlas helper owns its own texture.
     for (var i = 0; i < slot.cascades.length; i++) {
       gl.deleteFramebuffer(slot.cascades[i].framebuffer);
     }
@@ -1580,13 +1586,15 @@
     const passHash = staticLayer ? shadowResources.staticKey :
       sceneShadowLayerKey(shadowState, shadowResources, lightMatrix, objects, bundle.instancedMeshes);
     shadowState.pendingMask = false;
+    const ground = staticLayer ? null : shadowState.authored?.ground(bundle.environment);
+    if (shadowResources._ground !== ground?.key) { shadowResources._ground = ground?.key; shadowResources._lastPassHash = null; }
     if (shadowResources._lastPassHash === passHash) {
       return;
     }
     shadowResources._lastPassHash = staticLayer ? null : passHash;
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, shadowResources.framebuffer);
-    gl.viewport(0, 0, shadowResources.size, shadowResources.size);
+    gl.viewport(shadowResources.x || 0, shadowResources.y || 0, shadowResources.size, shadowResources.size);
     gl.depthMask(true); // Before the clear: it obeys the mask, and a frame that ends on a blended draw leaves writes off, so the map would keep every earlier caster.
     gl.clearDepth(1);
     gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -1616,6 +1624,8 @@
         if (!obj.castShadow) continue;
         if (skipStatic && sceneShadowIsStaticCaster(obj)) continue;
       }
+      // An authored shape may move every frame, so its map is never reused.
+      if (shadowState.authored?.object(obj, bundle, lightMatrix)) { shadowState.pendingMask = true; gl.useProgram(shadowProgram.program); continue; }
       if (shadowState.maskKey && sceneDrawShadowCutout(gl, shadowState, obj, bundle, lightMatrix, shadowProgram, bindDirectCaster)) continue;
       if (objectIsSkinned(obj) && drawSceneSkinnedShadowCaster(gl, shadowState, obj, lightMatrix, shadowProgram)) continue;
       if (typeof drawInstancedCaster === "function" && drawInstancedCaster(obj, lightMatrix)) continue;
@@ -1666,6 +1676,7 @@
     }
 
     if (!staticLayer) sceneDrawInstancedShadowCasters(shadowResources, shadowState, bundle, lightMatrix);
+    ground?.draw(lightMatrix);
 
     // Restore cull state.
     gl.cullFace(gl.BACK);
@@ -4476,6 +4487,7 @@
           switch (effect.kind) {
             //
             case "atmosphere": currentTexture = atmospherePost.apply({input: currentTexture, effect, target: targetFBO, width: scaledW, height: scaledH, passWidth: passW, passHeight: passH, depth: sceneFBO.depthTex, context: atmosphereContext}); break;
+            case "volumetricFog": case "volumetrics": case "volumetric": case "volumetricClouds": currentTexture = atmospherePost.fog({input: currentTexture, effect, target: targetFBO, width: passW, height: passH, depth: sceneFBO.depthTex, context: atmosphereContext}); break;
             case SCENE_POST_TONE_MAPPING:
               currentTexture = applyToneMapping(currentTexture, effect, targetFBO, passW, passH);
               break;
@@ -4726,6 +4738,7 @@
     const sh = (s: number) => "shadowMap shadowLightIndex shadowCascades hasShadow shadowSoftness lightSpaceMatrices shadowCascadeSplits shadowBias staticShadowMatrix staticShadow".replace(/\S+/g, k => k + s);
     const lt = "*lightTypes *lightPositions *lightDirections *lightColors *lightIntensities *lightRanges *lightDecays *lightAngles *lightPenumbras *lightGroundColors";
     var uniforms: any = scenePBRTagUBOs(gl, program, scenePBRProgramLocations(gl, program, "viewMatrix projectionMatrix modelMatrix cameraPosition relief diffuseTransmission albedo roughness specularAA thicknessMap hasThicknessMap metalness clearcoat clearcoatRoughness clearcoatNormalScale sheen sheenColor sheenRoughness transmission volume attenuationColor transmissionScene transmissionCapture iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax anisotropy anisotropyRotation dispersion pbrLobeMaps pbrLobeMapMask emissive emissiveColor hasEmissiveColor normalScale normalUVScale occlusionStrength rimColor rimPower rimStrength opacity unlit albedoMap normalMap roughnessMap metalnessMap occlusionMap emissiveMap hasAlbedoMap hasNormalMap hasRoughnessMap hasMetalnessMap hasOcclusionMap hasEmissiveMap lightCount lightModel probeSH ambientColor ambientIntensity skyColor skyIntensity groundColor groundIntensity envMap hasEnvMap envMapMaxLod iblIrradiance iblRadiance iblBRDFLUT hasIBL iblRadianceMaxLod envIntensity envRotation receiveShadow exposure toneMapMode outputLinear hasFog fogDensity fogColor cut alphaCutoff specularF0 specularF90 specularColorLog specularIntensityMap hasSpecularIntensityMap specularColorMap hasSpecularColorMap areaCount area " + sh(0) + " " + sh(1) + " " + lt));
+    sceneWebGLShadowAtlasBlock(gl, program);
     return uniforms;
   }
 
@@ -5271,7 +5284,7 @@
       skinInfo = scenePBRSelenaSkinAugmentVertex(vertexSource);
       if (!skinInfo) return null;
       vertexSource = skinInfo.source;
-    }
+    } if (material.shadowVertex) vertexSource = material.shadowVertex(vertexSource);
     return scenePBRCreateShaderProgram(gl, vertexSource, fragmentSource, skinned ? "Selena shader (skinned)" : "Selena shader", function(program: any, vertexShader: any, fragmentShader: any) {
       var attrs: any = {};
       var layoutAttrs = Array.isArray(layout.attributes) ? layout.attributes : [];
@@ -6336,6 +6349,7 @@
     var layout = scenePBRTextureLayoutForFrame(shadowSlots, shadowLightIndices, environment,
       scenePBRMaxTextureUnits(gl));
     var placeholder = scenePBRPlaceholderShadow(gl, textureCache);
+    sceneWebGLShadowAtlasBind(gl);
     for (var i = 0; i < 2; i++) {
       var slot = shadowSlots[i];
       var texture = slot ? slot.depthTexture : placeholder;
@@ -6845,6 +6859,7 @@
     // Shadow resources — up to 2 directional light shadow maps.
     // Created lazily on first use, reused across frames.
     var shadowSlots: any[] = [null, null];
+    var shadowAtlas = createSceneWebGLShadowAtlas(gl);
     // Static shadow layer passes drawn since mount: the layer is drawn only when its key changes.
     var shadowStaticPassCount = 0;
 
@@ -7718,6 +7733,18 @@
         bindAndDrawRigidBatch(batch, shader, allowed); rigidFrameShadowDraws++;
       },
     };
+    var shadowHost = {
+      pending() { shadowState.pendingMask = true; },
+      textures: textureCache, terrain: terrainResources, view: () => ({ camera: _frameCam, height: canvas.height }), dispose: disposeOwnedProgram, attribute: bindScenePBRDirectAttribute, data: scenePBRDirectAttribute, indices: bindScenePBRDirectIndexBuffer,
+      surfaceValue: selenaUniformValue, isSelena: sceneSelenaIsMaterial, hasHooks: scenePBRHasCustomHooks, customVertex: scenePBRBuildCustomVertexSource,
+      customUniforms(info: any, material: any) {
+        info.custom ||= scenePBRCustomUniformLocations(gl, info.program, material.customUniforms);
+        uploadCustomUniforms(gl, { customUniforms: info.custom }, material.customUniforms);
+      },
+      selenaProgram: (material: any, skinned: boolean) => createSceneSelenaProgram(gl, material, skinned),
+      // In the order sceneWebGLShadowSelenaBind (shadow-authored-gl.ts) reads.
+      selena: () => [scratchSelenaViewProjection, uploadSelenaUniforms, sceneWebGLBindSelenaTextures, selenaPlaceholderTexture, uploadSelenaSkinUniforms, bindSelenaMeshAttribute, bindSelenaSkinAttributes, bindSelenaCustomAttributes],
+    };
 
 	    // Pre-allocated scratch buffers for view/projection matrices (Fix 8).
 	    var scratchViewMatrix = new Float32Array(16);
@@ -8027,17 +8054,16 @@
         var lightArray = sceneWebGLShadowLights(bundle);
         var sceneBounds = null;
         var shadowMaxPixels = (typeof bundle.shadowMaxPixels === "number") ? bundle.shadowMaxPixels : 0;
+        shadowState.authored ||= window.__gosx_scene3d_shadows_api?.createSceneWebGLAuthoredShadows(gl, shadowHost, sceneWebGLAuthoredShadowKit());
 
         // Collect eligible lights (max 2) first, then negotiate effective
         // cascade counts against the shared texture budget BEFORE creating
         // slots, fitting matrices, or rendering depth passes. Authored lights
         // are never modified; light.shadowCascades is only a request.
-        var shadowCandidates = [];
-        for (var li = 0; li < lightArray.length && shadowCandidates.length < 2; li++) {
-          var light = lightArray[li];
-          if (!light || !light.castShadow) continue;
-          var kind = typeof light.kind === "string" ? light.kind.toLowerCase() : "";
-          var isSpot = kind === "spot";
+        var shadowCandidates = [], atlasLights = window.__gosx_scene3d_shadows_api?.sceneShadowAtlasLights(bundle) || null;
+        for (var li = 0; li < lightArray.length && shadowCandidates.length < sceneWebGLShadowSlotCount(atlasLights); li++) {
+          var light = lightArray[li]; if (!sceneWebGLOwnsShadowSlot(light, atlasLights, li)) continue;
+          var kind = typeof light.kind === "string" ? light.kind.toLowerCase() : "", isSpot = kind === "spot";
           if (kind !== "directional" && !isSpot) continue;
 
           // Validate a spot's one-map projection before it can consume either
@@ -8061,7 +8087,7 @@
           });
         }
 
-        shadowState.maskKey = sceneShadowMaskKey(bundle, textureCache._gosxGeneration.shadowRevision, shadowCandidates.length > 0);
+        shadowState.maskKey = sceneShadowMaskKey(bundle, textureCache._gosxGeneration.shadowRevision, shadowCandidates.length + Number(!!atlasLights) > 0);
         var negotiatedCounts = shadowCandidates.length > 0
           ? scenePBRNegotiateShadowCascades(
               shadowCandidates.map(function (c) { return c.requestedCascades; }),
@@ -8124,6 +8150,7 @@
           }
           shadowLightIndices[staleSlot] = -1;
         }
+        shadowAtlas.pass(atlasLights, shadowSlots, bundle, shadowMaxPixels, { camera: cam, view: viewMatrix, aspect, bounds: sceneBounds, spotMatrix: sceneShadowLightSpaceMatrix, cascadeMatrices: computeShadowSlotCascadeMatrices }, function (record: any, matrix: any) { renderSceneShadowPass(gl, shadowProgram, record, matrix, bundle, shadowState, bindScenePBRDirectShadowCaster, drawRigidShadowBatch); });
       }
 
       // --- Main Render Pass ---
@@ -8134,7 +8161,6 @@
       var transmissionSettings = sceneTransmissionSettings(frameMeta, canvas.parentNode);
       if (views) postEffects = sceneViewsKeepPost(canvas, bundle, postEffects, hasTransmission && transmissionSettings.screen);
       lastPostEffects = postEffects; selectiveBloom = sceneSpecularBloomRequested(postEffects);
-      var authoredPostEffects = postEffects.length > 0;
       var postFXMaxPixels = typeof bundle.postFXMaxPixels === "number" ? bundle.postFXMaxPixels : 0;
       transmissionSettings.screen = transmissionSettings.screen && hasTransmission && !views;
       postEffects = scenePBRSuppressedEdgeEffects(gl, frameMeta, transmissionSettings.screen ? sceneTransmissionEffects(postEffects, bundle.environment) : postEffects);
@@ -8211,12 +8237,12 @@
       gl.bindFramebuffer(gl.FRAMEBUFFER, renderTarget.framebuffer); sceneViewsSetRect(gl, renderTarget, renderW, renderH);
 
       // Clear — "transparent" clears to fully transparent for alpha compositing.
-      var implicitOutput = frameLinear && !authoredPostEffects;
-      var bg = sceneRenderBackground(bundle.background, implicitOutput && renderTarget.hdrSupported ? postEffects[0] : null);
+      const implicitOutput = frameLinear && postEffects.find((effect: any) => effect.implicit);
+      var bg = sceneRenderBackground(bundle.background, renderTarget.hdrSupported ? implicitOutput : null);
       // RGBA8 cannot store the inverse HDR clear. Mark untouched pixels with
       // zero alpha and restore the authored background in the output pass.
       if (implicitOutput && !renderTarget.hdrSupported) {
-        postEffects[0].background = bg.slice();
+        implicitOutput.background = bg.slice();
         bg[3] = 0;
       }
 
@@ -8311,7 +8337,7 @@
       if (usePostProcessing && postProcessor) {
         var velocityView = postProcessor.temporalMotion(bundle, motionHelpers);
         exposureGL.apply(renderTarget, renderW, renderH, bundle.environment, cam);
-        var postResult = postProcessor.apply(postEffects, renderW, renderH, canvas.width, canvas.height, cam, { projection: projMatrix, view: viewMatrix, lights: bundle.lights, environment: bundle.environment, camera: cam, viewProj: scratchSelenaViewProjection, meta: frameMeta, velocityView });
+        var postResult = postProcessor.apply(postEffects, renderW, renderH, canvas.width, canvas.height, cam, { projection: projMatrix, view: viewMatrix, lights: bundle.lights, environment: bundle.environment, camera: cam, viewProj: scratchSelenaViewProjection, meta: frameMeta, velocityView, ...window.__gosx_scene3d_shadows_api?.sceneWebGLFogShadows(shadowSlots, shadowLightIndices, bundle) });
         // Post passes replace material texture bindings, including unit zero.
         textureCache._sceneTextureEpoch++;
         if (postResult && postResult.postChain) {
@@ -8997,9 +9023,11 @@
           rigidShadowProgram = createSceneShadowProgram(gl, true, false);
           if (!rigidShadowProgram || rigidShadowProgram.attributes.instanceMatrix < 0) { rigidShadowProgramFailed = true; continue; }
         }
-        const mask = shadowState.maskKey ? sceneShadowCutout(gl, shadowState, bundle.materials?.[mesh.materialIndex || 0], "instanced") : null;
+        const material = bundle.materials?.[mesh.materialIndex || 0];
+        const authored = shadowState.authored?.instanced(material);
+        const mask = !authored && shadowState.maskKey ? sceneShadowCutout(gl, shadowState, material, "instanced") : null;
         if (mask === false) continue;
-        const ip = mask ? mask.shader : rigidShadowProgram;
+        const ip = authored || (mask ? mask.shader : rigidShadowProgram);
         if (!scenePBRPassReady(gl, ip)) { complete = false; continue; }
         const prep = prepareInstancedTransformsClamped(mesh, i, instanceCount);
         if (!prep) continue;
@@ -9016,6 +9044,9 @@
           if (colors) allowed[ip.attributes.instanceColor] = true;
           else { gl.disableVertexAttribArray(ip.attributes.instanceColor); gl.vertexAttrib4f(ip.attributes.instanceColor, 1, 1, 1, 1); }
           sceneBindShadowCutout(gl, shadowState, mask, lightMatrix);
+        } else if (authored) {
+          shadowState.authored.use(authored, material, lightMatrix, geom, bindInstancedVertexAttribute, allowed);
+          shadowState.pendingMask = true;
         } else {
           gl.useProgram(ip.program);
           gl.uniformMatrix4fv(ip.uniforms.lightViewProjection, false, lightMatrix);
@@ -9028,7 +9059,7 @@
         sceneWebGLDrawInstancedMeshGeometry(gl, staticMeshArrayVBOs, pointsEntryBuffers, geom, Math.min(geom.vertexCount, positionCapacity), instanceCount, sceneCachedBuffer);
         if (colors) finishCrowdBatchColors(ip);
         finishRigidBatchMatrices(ip.attributes);
-        if (mask) gl.enable(gl.CULL_FACE);
+        if (mask || authored?.cutout) gl.enable(gl.CULL_FACE);
       }
       if (bound) gl.useProgram(shadowProgram.program);
       return complete;
@@ -9759,6 +9790,7 @@
       for (const p of Object.values(shadowState.masks || {})) disposeOwnedProgram(p);
       shadowState.masks = shadowState.skinnedProgram = null;
       for (var si = 0; si < shadowSlots.length; si++) { disposeShadowSlot(gl, shadowSlots[si]); shadowSlots[si] = null; }
+      shadowAtlas.dispose(); shadowState.authored?.dispose();
       if (postProcessor) { postProcessor.dispose(); postProcessor = null; }
       for (const p of [rigidShadowProgram, shadowProgram, skinnedProgram, pointsProgram, instancedProgram]) disposeOwnedProgram(p);
       skinnedProgram = pointsProgram = instancedProgram = null;

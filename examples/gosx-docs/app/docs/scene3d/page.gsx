@@ -327,11 +327,18 @@ func Page() Node {
 							<td>no</td>
 							<td>no</td>
 						</tr>
+						<tr>
+							<th scope="row">virtual-shadow-maps</th>
+							<td>yes</td>
+							<td>no</td>
+							<td>no</td>
+							<td>no</td>
+						</tr>
 					</tbody>
 				</table>
 			</div>
 			<p>
-				Read the table plainly. The legacy environment-map path is present on both GPU backends. Prepared split-sum IBL is supported on both GPU backends. WebGL2 stores shadow cascades in depth texture arrays so that the PBR shader fits the minimum 16 fragment texture units, and the renderer adds a VAO/UBO turbo path plus parity passes for Extended PBR, GTAO, SSR, Shadow Atlas, RCAS, and WBOIT. <span class="inline-code">many-lights</span>, <span class="inline-code">temporal-upscale</span> (<span class="inline-code">TAA.Upscale</span>), and <span class="inline-code">mip-streaming</span> (<span class="inline-code">GoSXMipChain</span> BC7 mip streaming) are WebGPU-only capabilities, and so is <span class="inline-code">elio-vfx</span> (<span class="inline-code">Environment.ElioVFX</span>, which needs compute shaders). Compute particles degrade to a CPU mirror on WebGL2. Dashed-line styling is not faithful on either GPU backend; Canvas2D is the backend that implements the dash pattern. Skinning, water simulation, and GPU picking exclude Canvas2D.
+				Read the table plainly. The legacy environment-map path is present on both GPU backends. Prepared split-sum IBL is supported on both GPU backends. WebGL2 stores shadow cascades in depth texture arrays so that the PBR shader fits the minimum 16 fragment texture units, and the renderer adds a VAO/UBO turbo path plus parity passes for Extended PBR, GTAO, SSR, Shadow Atlas, RCAS, and WBOIT. <span class="inline-code">many-lights</span>, <span class="inline-code">temporal-upscale</span> (<span class="inline-code">TAA.Upscale</span>), and <span class="inline-code">mip-streaming</span> (<span class="inline-code">GoSXMipChain</span> BC7 mip streaming) are WebGPU-only capabilities, and so are <span class="inline-code">elio-vfx</span> (<span class="inline-code">Environment.ElioVFX</span>, which needs compute shaders) and <span class="inline-code">virtual-shadow-maps</span> (WebGL2 draws ordinary shadow maps). Compute particles degrade to a CPU mirror on WebGL2. Dashed-line styling is not faithful on either GPU backend; Canvas2D is the backend that implements the dash pattern. Skinning, water simulation, and GPU picking exclude Canvas2D.
 			</p>
 			<h3>Gate a scene to WebGPU on purpose</h3>
 			<p>
@@ -746,16 +753,14 @@ func Page() Node {
 			<div class="scene3d-warning" role="note">
 				<p class="scene3d-warning__title">Two authored-order shadow-light slots.</p>
 				<p>
-					Both GPU backends admit at most two valid shadow-casting directional or spot lights, in scene order. A spot consumes one perspective map; a directional light uses the backend's supported cascade count and shared texture-unit budget. An unsupported spot cone half-angle of pi/2 or wider, or more than one requested spot cascade, fails validation instead of consuming a slot. A third otherwise eligible light is ignored. Point-light shadows remain unsupported.
+					Without the atlas, both GPU backends admit at most two shadow-casting directional or spot lights, in scene order. A spot consumes one perspective map; a directional light uses the backend's supported cascade count and shared texture-unit budget. An unsupported spot cone half-angle of pi/2 or wider, or more than one requested spot cascade, fails validation instead of consuming a slot. A third eligible light is ignored unless <span class="inline-code">Shadows.Atlas</span> is set.
 				</p>
 				<p>
-					Alpha cutoff currently affects the visible PBR surface, but both depth-only shadow passes still cast the mesh's closed geometry silhouette. Set
-					<span class="inline-code">CastShadow</span>
-					to false or use an opaque proxy caster when a cutout-accurate silhouette is required.
+					Alpha cutoff also cuts the shadow: a mesh with UVs and a ready base texture, and a Selena surface material that lowers its alpha, cast the shape that is visible.
 				</p>
 			</div>
 			<p>
-				For multi-light shadow tiling on WebGPU and WebGL2 parity passes, <span class="inline-code">ShadowAtlasAllocator</span> (<span class="inline-code">ShadowAtlasDefaultSize = 4096</span>, minimum tile <span class="inline-code">128</span>) packs directional, spot, and omnidirectional point shadows (<span class="inline-code">ShadowAtlasPointCube6</span> or <span class="inline-code">ShadowAtlasPointParaboloid</span>) into a single quadtree 2D atlas.
+				The shadow atlas is one depth texture that holds a tile for every shadow it serves, on WebGPU and WebGL2. A casting <span class="inline-code">PointLight</span> takes six tiles of 256 pixels (<span class="inline-code">ShadowSize</span> changes that), and <span class="inline-code">Shadows.Atlas</span> moves every casting light into it once more than two directional or spot lights cast. <span class="inline-code">Shadows.AtlasSize</span> (default 4096) sets its side and <span class="inline-code">Shadows.AtlasMaxPixels</span> (default: its area) caps the pixels of all tiles together.
 			</p>
 		</section>
 		<section id="render-graph">

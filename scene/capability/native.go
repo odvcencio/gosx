@@ -48,6 +48,7 @@ var Native = map[Feature]NativeNote{
 	FeatureSkyPhysical:               {NativeUnsupported, "the background is one color"},
 	FeatureTemporalUpscale:           {NativeUnsupported, "there is no temporal pass"},
 	FeatureTransmission:              {NativePartial, "the surface shading changes, but the scene behind is not refracted and transmissionMap is ignored"},
+	FeatureVirtualShadowMaps:         {NativeUnsupported, "one ordinary shadow map is drawn instead"},
 	FeatureWaterObjectMeshShadowPass: {NativeUnsupported, "objects cast no shadow into the water"},
 	FeatureWaterObjectTexturePass:    {NativeUnsupported, "objects are not refracted or reflected by the water"},
 	FeatureWaterSim:                  {NativePartial, "a fixed wave formula replaces the simulation, so drops and objects do not move the water"},
