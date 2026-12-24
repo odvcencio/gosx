@@ -1,0 +1,217 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"image"
+	"io"
+	"math"
+	"testing"
+
+	"m31labs.dev/gosx/assetpipe/meshlet"
+	"m31labs.dev/gosx/scene"
+)
+
+// rock is a closed lump with a texture seam, unlike itself from every side.
+func rock(rings int) meshlet.Mesh {
+	var m meshlet.Mesh
+	wide := 2*rings + 1
+	for j := 0; j <= rings; j++ {
+		for i := 0; i < wide; i++ {
+			theta, phi := math.Pi*float64(j)/float64(rings), math.Pi*float64(i%(2*rings))/float64(rings)
+			x, y, z := math.Sin(theta)*math.Cos(phi), math.Cos(theta), math.Sin(theta)*math.Sin(phi)
+			if j == 0 || j == rings {
+				x, y, z = 0, math.Copysign(1, y), 0
+			}
+			r := 1 + 0.25*x + 0.12*math.Sin(4*x+1)*math.Sin(5*y)*math.Cos(3*z)
+			m.Positions = append(m.Positions, float32(1.4*x*r), float32(y*r), float32(0.7*z*r))
+			m.UVs = append(m.UVs, float32(i)/float32(2*rings), float32(j)/float32(rings))
+			if j == rings || i == 2*rings {
+				continue
+			}
+			a, b := uint32(j*wide+i), uint32((j+1)*wide+i)
+			if j > 0 {
+				m.Indices = append(m.Indices, a, a+1, b)
+			}
+			if j < rings-1 {
+				m.Indices = append(m.Indices, a+1, b+1, b)
+			}
+		}
+	}
+	// Normals are smooth across the seam, for both renderers alike.
+	normals := make([][3]float64, len(m.Positions)/3)
+	same := func(v uint32) int { // the first vertex at the position of v
+		row, col := int(v)/wide, int(v)%wide
+		if row == 0 || row == rings {
+			return row * wide
+		}
+		return row*wide + col%(2*rings)
+	}
+	at := func(v uint32) [3]float64 {
+		return [3]float64{float64(m.Positions[v*3]), float64(m.Positions[v*3+1]), float64(m.Positions[v*3+2])}
+	}
+	for i := 0; i < len(m.Indices); i += 3 {
+		a, b, c := at(m.Indices[i]), at(m.Indices[i+1]), at(m.Indices[i+2])
+		u, v := [3]float64{b[0] - a[0], b[1] - a[1], b[2] - a[2]}, [3]float64{c[0] - a[0], c[1] - a[1], c[2] - a[2]}
+		n := [3]float64{u[1]*v[2] - u[2]*v[1], u[2]*v[0] - u[0]*v[2], u[0]*v[1] - u[1]*v[0]}
+		for _, k := range m.Indices[i : i+3] {
+			for d := range n {
+				normals[same(k)][d] += n[d]
+			}
+		}
+	}
+	for v := range normals {
+		n := normals[same(uint32(v))]
+		l := math.Sqrt(n[0]*n[0] + n[1]*n[1] + n[2]*n[2])
+		m.Normals = append(m.Normals, float32(n[0]/l), float32(n[1]/l), float32(n[2]/l))
+	}
+	return m
+}
+
+func rockAsset(t *testing.T, rings int, write func(io.Writer, meshlet.DAGResult) error) []byte {
+	t.Helper()
+	dag, err := meshlet.BuildDAG(rock(rings), meshlet.DAGOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := write(&out, dag); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+func rockScene(t *testing.T, camera scene.PerspectiveCamera, vis *scene.VisBufferConfig, nodes ...scene.Node) map[string]any {
+	t.Helper()
+	yes, no := true, false
+	raw, err := json.Marshal(scene.Props{
+		Width: 320, Height: 240, Background: "#101418", AutoRotate: &no, PreferWebGPU: &yes, Camera: camera, VisBuffer: vis,
+		Environment: scene.Environment{AmbientColor: "#ffffff", AmbientIntensity: 0.3},
+		Graph: scene.NewGraph(append([]scene.Node{
+			scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 1.5, Direction: scene.Vector3{X: -0.5, Y: -1, Z: -0.6}},
+			// Takes slot 0 of the palette, which is the asset's material.
+			scene.Mesh{ID: "palette", Position: scene.Vector3{Y: -500}, Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}, Material: rockMaterial},
+		}, nodes...)...),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+var rockMaterial = scene.StandardMaterial{Color: "#c08050", Roughness: 0.8}
+
+type hierarchyCounts struct {
+	HardwareTriangles, NodesTested, ClustersTested, ClustersDropped int
+}
+
+func readHierarchyCounts(t *testing.T, browser *browserPage) hierarchyCounts {
+	t.Helper()
+	var counts []hierarchyCounts
+	browser.eval(t, `window.__gosx_scene3d_visbuffer_wgpu_api.rasterCounts()`, &counts)
+	if len(counts) != 1 {
+		t.Fatalf("raster counts = %+v", counts)
+	}
+	return counts[0]
+}
+
+// Copies of a hierarchy must be where, as big and as bright as ordinary meshes
+// with the same position, rotation and scale.
+func TestScene3DClusterHierarchyMatchesMeshes(t *testing.T) {
+	root := e2eRepoRoot(t)
+	const rings = 24
+	mesh := rock(rings)
+	geometry := scene.BufferGeometry{}
+	for _, v := range mesh.Positions {
+		geometry.Positions = append(geometry.Positions, float64(v))
+	}
+	for _, v := range mesh.Normals {
+		geometry.Normals = append(geometry.Normals, float64(v))
+	}
+	for _, v := range mesh.UVs {
+		geometry.UVs = append(geometry.UVs, float64(v))
+	}
+	for _, v := range mesh.Indices {
+		geometry.Indices = append(geometry.Indices, int(v))
+	}
+	placements := scene.VisBufferPlacements{
+		{Position: scene.Vector3{X: -2.6, Y: 0.3}, Rotation: scene.Euler{X: 0.4, Y: 1.1, Z: -0.7}},
+		{Position: scene.Vector3{X: 0.8, Y: 1.1, Z: -3}, Rotation: scene.Euler{Z: 1.4}, Scale: 1.5},
+		{Position: scene.Vector3{X: 2.2, Y: -0.9, Z: 1}, Rotation: scene.Euler{X: -1, Y: 0.3}, Scale: 0.7},
+	}
+	camera := scene.PerspectiveCamera{Position: scene.Vector3{Z: 9}, FOV: 45, Near: 0.1, Far: 100}
+	var nodes []scene.Node
+	for i, p := range placements {
+		if p.Scale == 0 {
+			p.Scale = 1
+		}
+		nodes = append(nodes, scene.Mesh{ID: fmt.Sprintf("rock-%d", i), Geometry: geometry, Material: rockMaterial,
+			Position: p.Position, Rotation: p.Rotation, Scale: scene.Vector3{X: p.Scale, Y: p.Scale, Z: p.Scale}})
+	}
+	want := shootWebGPUScene(t, root, "rock-meshes", rockScene(t, camera, nil, nodes...))
+	if drawn := differingPixels(want, shootWebGPUScene(t, root, "rock-none", rockScene(t, camera, nil)), 14); drawn < 9000 {
+		t.Fatalf("the meshes cover %d pixels", drawn)
+	}
+	for name, write := range map[string]func(io.Writer, meshlet.DAGResult) error{"hierarchy": meshlet.WriteHierarchy, "dag": meshlet.WriteDAG} {
+		t.Run(name, func(t *testing.T) {
+			vis := &scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", Placements: &placements}
+			assets := map[string][]byte{"/rock.gsd": rockAsset(t, rings, write)}
+			got, _ := openWebGPUSceneWithAssets(t, root, "rock-"+name, rockScene(t, camera, vis), assets, "gosx-visbuffer-deferred-pbr")
+			if off := differingPixels(want, got, 14); off > 150 {
+				t.Errorf("%d pixels differ from ordinary meshes", off)
+			}
+		})
+	}
+}
+
+// A field of copies must look like its finest level and cost a small part of it.
+func TestScene3DClusterHierarchyManyCopies(t *testing.T) {
+	root := e2eRepoRoot(t)
+	const rings = 64
+	assets := map[string][]byte{"/rock.gsd": rockAsset(t, rings, meshlet.WriteHierarchy)}
+	shoot := func(name string, side int, pixels float64) (image.Image, hierarchyCounts, int) {
+		var copies scene.VisBufferPlacements
+		for z := range side {
+			for x := range side {
+				copies = append(copies, scene.VisBufferPlacement{
+					Position: scene.Vector3{X: 2.6 * float64(x-side/2), Y: math.Sin(float64(x)*1.7) * math.Cos(float64(z)*0.9), Z: -2.6 * float64(z)},
+					Rotation: scene.Euler{Y: float64(x*7+z*13) * 0.61}, Scale: 0.7 + 0.05*float64((x*31+z*17)%10),
+				})
+			}
+		}
+		camera := scene.PerspectiveCamera{Position: scene.Vector3{Y: 3, Z: 7}, Rotation: scene.Euler{X: -0.2}, FOV: 50, Near: 0.1, Far: 400}
+		vis := &scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", Placements: &copies, LODErrorPixels: pixels}
+		img, browser := openWebGPUSceneWithAssets(t, root, name, rockScene(t, camera, vis), assets, "gosx-visbuffer-deferred-pbr")
+		counts := readHierarchyCounts(t, browser)
+		total := len(copies) * rock(rings).TriangleCount()
+		t.Logf("%s: %d triangles in the scene, %+v", name, total, counts)
+		if counts.ClustersDropped != 0 {
+			t.Errorf("%s: %d clusters did not fit", name, counts.ClustersDropped)
+		}
+		return img, counts, total
+	}
+
+	finest, all, _ := shoot("rocks-finest", 12, 1e-6)
+	chosen, fewer, _ := shoot("rocks-chosen", 12, 0)
+	if off := differingPixels(finest, chosen, 20); off > 320*240/200 {
+		t.Errorf("%d pixels differ from the finest level", off)
+	}
+	if fewer.HardwareTriangles*2 > all.HardwareTriangles {
+		t.Errorf("%d triangles drawn, %d at the finest level", fewer.HardwareTriangles, all.HardwareTriangles)
+	}
+
+	_, many, total := shoot("rocks-many", 70, 0)
+	if many.HardwareTriangles*50 > total {
+		t.Errorf("%d of %d triangles drawn", many.HardwareTriangles, total)
+	}
+	if many.ClustersTested > 100_000 {
+		t.Errorf("%d clusters tested for a scene of %d", many.ClustersTested, total/80)
+	}
+}

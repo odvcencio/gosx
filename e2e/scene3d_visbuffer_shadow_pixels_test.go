@@ -67,6 +67,7 @@ const recordWGPUErrors = recordPassLabels + `
 		const request = GPUAdapter.prototype.requestDevice;
 		GPUAdapter.prototype.requestDevice = async function(...args) {
 			const device = await request.apply(this, args);
+			window.__wgpuDevice = device;
 			device.addEventListener("uncapturederror", (ev) => window.__wgpuErrors.push(String(ev.error && ev.error.message)));
 			return device;
 		};
@@ -84,6 +85,11 @@ func shootWebGPUScene(t *testing.T, root, name string, props map[string]any, pas
 // openWebGPUScene is shootWebGPUScene that also returns the live page.
 func openWebGPUScene(t *testing.T, root, name string, props map[string]any, passes ...string) (image.Image, *browserPage) {
 	t.Helper()
+	return openWebGPUSceneWithAssets(t, root, name, props, nil, passes...)
+}
+
+func openWebGPUSceneWithAssets(t *testing.T, root, name string, props map[string]any, assets map[string][]byte, passes ...string) (image.Image, *browserPage) {
+	t.Helper()
 	width, height := 320, 240
 	if w, ok := props["width"].(float64); ok {
 		width, height = int(w), int(props["height"].(float64))
@@ -94,7 +100,7 @@ func openWebGPUScene(t *testing.T, root, name string, props map[string]any, pass
 			t.Fatal(err)
 		}
 	}
-	browser.navigate(t, renderUpgradeServer(t, root, renderUpgradePage(t, "feature-shot", width, height, props))+"/")
+	browser.navigate(t, renderUpgradeServerWithAssets(t, root, renderUpgradePage(t, "feature-shot", width, height, props), assets)+"/")
 	for _, pass := range passes {
 		requirePass(t, browser, pass)
 	}
@@ -104,6 +110,9 @@ func openWebGPUScene(t *testing.T, root, name string, props map[string]any, pass
 		const until = performance.now() + 60000;
 		while (!document.querySelector('[data-gosx-scene3d-mounted][data-gosx-scene3d-backend]') && performance.now() < until) await new Promise((r) => setTimeout(r, 50));
 		for (let i = 0; i < 40; i++) await new Promise((r) => requestAnimationFrame(r));
+		// Animation frames go on while a slow GPU is still at the first picture.
+		await window.__wgpuDevice?.queue.onSubmittedWorkDone();
+		for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(r));
 		return true;
 	})()`, &settled)
 	var backend string

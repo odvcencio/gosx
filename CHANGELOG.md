@@ -16,6 +16,9 @@
   - Models play the clip that `Animation` names, at `preview.Options.Time`, with their `AnimationSpeed` and `Loop`. Clips move nodes, skins and morph weights, and an instance of an `InstancedGLBMesh` stands at its own `AnimationTime`. A clip that the file does not hold gives `scene.preview.model_clip_missing`.
 - **Reading compressed GLB files in Go (`assetpipe/gltfedit`):**
   - `Document.DecodeCompressedViews` decompresses `EXT_meshopt_compression`, and `Document.BufferViewBytes` returns embedded images. `Parse` accepts a GLB without a binary chunk when its buffer is empty.
+- **Meshes with millions of triangles (`assetpipe/meshlet`, `scene`, `client/runtime/scene3d`):**
+  - `meshlet.WriteHierarchy` writes a mesh at every level of detail with a tree over its pieces. With `VisBuffer` on WebGPU, the GPU picks the detail for each part of the mesh, skips what is off screen or hidden, and draws no more triangles than the picture needs. See `docs/scene3d-streaming.md`.
+  - `VisBufferConfig.Placements` draws thousands of copies of the mesh with two draw calls.
 
 ### Fixed
 
@@ -53,6 +56,9 @@
   - Hub messages and island state write a byte that is not UTF-8 as `encoding/json` of the same Go version does: `\ufffd` up to Go 1.26, and the character itself since Go 1.27. JSON readers see the same text.
   - Rebuild `gosx` after you upgrade Go. A copy built with Go 1.26 cannot read what Go 1.27 or 1.28 compiles.
   - `gosx detlint` does not work with Go 1.27 or later yet. Run it with Go 1.26.
+- **Mesh levels of detail (`assetpipe/meshlet`):**
+  - `BuildDAG` makes coarser levels until one meshlet is left, without cracks between levels or at texture seams. Before, it stopped after a few levels. `LODError` is now a distance in the units of the mesh. Build assets for `WriteDAG` again to get this.
+  - `DAGOptions.GroupSize` defaults to 16 instead of 4, and `MaxLevels` to 24.
 
 ## v0.70.0
 

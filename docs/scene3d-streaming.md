@@ -4,7 +4,7 @@ Use a meshlet hierarchy when the GPU can hold the full geometry and you want its
 
 ## Meshlet DAGs
 
-Build a hierarchy from a world-space triangle mesh and write a GSD1 asset.
+Build a hierarchy from a triangle mesh and write it as an asset.
 
 ```go
 func writeMesh(w io.Writer, mesh meshlet.Mesh) error {
@@ -12,7 +12,7 @@ func writeMesh(w io.Writer, mesh meshlet.Mesh) error {
     if err != nil {
         return err
     }
-    return meshlet.WriteDAG(w, dag)
+    return meshlet.WriteHierarchy(w, dag)
 }
 ```
 
@@ -24,11 +24,14 @@ Serve the file from your origin and enable the visibility buffer on the scene.
 props.VisBuffer = &scene.VisBufferConfig{
     Enabled: true,
     DAGURL: "/meshes/hall.gsd",
-    LODErrorPixels: 1,
 }
 ```
 
-The runtime validates and uploads the full hierarchy. `LODErrorPixels` controls the projected error for each instance. Set it to zero for the finest level. Keep ordinary geometry in the scene so it can render while the asset loads and on devices that use forward rendering.
+The runtime validates and uploads the full hierarchy, up to 256 MB. The GPU walks it every frame and draws each part of the mesh with the detail it needs there. `LODErrorPixels` is how far the drawn surface may be from the original, one pixel by default. `Placements` draws a copy of the mesh for each entry, so an empty list draws nothing. When it is not set, the mesh is drawn once in world space.
+
+`meshlet.WriteDAG` writes the older GSD1 asset, which draws each copy with one level of detail and is limited to smaller scenes, because the GPU looks at every meshlet of every copy. There a `LODErrorPixels` of zero draws the finest level.
+
+Keep ordinary geometry in the scene so it can render while the asset loads and on devices that use forward rendering.
 
 ## Gaussian splat range streaming
 

@@ -67,6 +67,9 @@ export function loadVisBuffer(files = ["gpu-scene-wgpu.ts", "sw-raster-wgpu.mts"
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
     }).outputText, context, { filename: file });
   }
+  if (files.includes("cluster-hierarchy-wgpu.mts")) {
+    vm.runInContext("Object.assign(window.__gosx_scene3d_gpu_scene_wgpu_api, { ClusterHierarchy, hierarchyData, hierarchyLayout, hierarchyWalkWGSL });", context);
+  }
   if (files.includes("sw-raster-wgpu.mts")) {
     vm.runInContext("window.__gosx_scene3d_sw_raster_wgpu_api = { createSWRasterWGPUController, generateSWRasterWGSL };", context);
   }

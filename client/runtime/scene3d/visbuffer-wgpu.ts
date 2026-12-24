@@ -2065,14 +2065,17 @@ function visBufferDestroySW(st: any): void {
 async function visBufferReadRasterCounts(st: any): Promise<Record<string, number> | null> {
   const device = visBufferResolveDevice(st), buffers = st.gpuScene?.buffers?.();
   if (st.disposed || !device || !buffers?.drawArgsAndVis) return null;
-  const staging = device.createBuffer({ label: st.labelPrefix + "raster-counts", size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  const walk = st.gpuScene.walkCounters?.();
+  const staging = device.createBuffer({ label: st.labelPrefix + "raster-counts", size: 32, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
   const encoder = device.createCommandEncoder();
   encoder.copyBufferToBuffer(buffers.drawArgsAndVis, 48, staging, 0, 8);
   encoder.copyBufferToBuffer(buffers.drawArgsAndVis, st.gpuScene.counts().swListByteOffset, staging, 8, 4);
+  if (walk) encoder.copyBufferToBuffer(walk, 32, staging, 16, 12);
   device.queue.submit([encoder.finish()]);
   await staging.mapAsync(GPUMapMode.READ);
   const words = new Uint32Array(staging.getMappedRange());
-  const counts = { hardwareTriangles: words[0]!, softwareTriangles: words[1]!, softwareMeshlets: words[2]! };
+  const counts: Record<string, number> = { hardwareTriangles: words[0]!, softwareTriangles: words[1]!, softwareMeshlets: words[2]! };
+  if (walk) Object.assign(counts, { nodesTested: words[4]!, clustersTested: words[5]!, clustersDropped: words[6]! });
   staging.destroy();
   return counts;
 }
@@ -2159,7 +2162,18 @@ interface VisDAGAsset {
   url: string;
   abort: AbortController;
   input?: any;
+  placements?: ArrayLike<number>;
+  placed?: any;
   failure?: string;
+}
+
+function visBufferPlacedDAG(asset: VisDAGAsset, placements: ArrayLike<number> | undefined, api: any): any {
+  if (!placements) return asset.input;
+  if (asset.placements !== placements) {
+    asset.placements = placements;
+    asset.placed = api.placeInstances(asset.input, placements);
+  }
+  return asset.placed;
 }
 
 // A pending load may predate the first GPU controller. Tie cancellation
@@ -2315,7 +2329,7 @@ function visBufferRenderFrame(ctx: any): Record<string, unknown> {
   if (dagURL && !ctx.uploadInput && device && neg.supported && gpuSceneApi?.fetchDAG) {
     const dag = visBufferOpenDAG(ctx, device, ownerKey, dagURL, gpuSceneApi);
     if (!dag.input) return visBufferFallbackResult(!dag.failure, "forward-fallback", dag.failure || "loading-dag", emptyFallback);
-    ctx = { ...ctx, uploadInput: dag.input };
+    ctx = { ...ctx, uploadInput: visBufferPlacedDAG(dag, ctx.options.placements, gpuSceneApi) };
   }
   const extracted = gpuSceneApi && typeof gpuSceneApi.extractSceneForVisBuffer === "function"
     ? gpuSceneApi.extractSceneForVisBuffer(ctx)
