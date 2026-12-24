@@ -10,6 +10,9 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const require = createRequire(import.meta.url);
 const ts = require(path.join(ROOT, "client/runtime/node_modules/typescript"));
 
+// The view is a fake texture's, or the name that a test gives to a shadow map.
+interface DepthTarget extends Omit<GPURenderPassDepthStencilAttachment, "view"> { view: object | string }
+
 export function loadVisBuffer(files = ["gpu-scene-wgpu.ts", "sw-raster-wgpu.mts", "visbuffer-wgpu.ts"]) {
   const calls = {
     bufferWrites: [] as Array<{ label: string; offset: number; data: Uint8Array }>,
@@ -17,7 +20,7 @@ export function loadVisBuffer(files = ["gpu-scene-wgpu.ts", "sw-raster-wgpu.mts"
     textures: [] as any[],
     passes: [] as string[],
     draws: [] as string[],
-    depthTargets: [] as any[],
+    depthTargets: [] as DepthTarget[],
     // What the cluster walk notes for each page in every frame.
     notes: [] as number[],
   };

@@ -14,4 +14,9 @@ var gosxHostCompatibility = gosxHost.compatibility;
 var gosxRuntime = window.__gosx.runtime;
 `;
 
-module.exports = { hostProviderSource, hostFragmentScope };
+const shared = module.exports = { hostProviderSource, hostFragmentScope };
+export type Exports = typeof shared;
+// What an ES module can import from this CommonJS file by name.
+declare module "./host-test-source.ts" {
+  export const hostProviderSource: string, hostFragmentScope: string;
+}

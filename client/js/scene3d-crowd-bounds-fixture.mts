@@ -2,13 +2,27 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
+import type { Context } from 'node:vm';
 
 const ts = createRequire(new URL('../runtime/package.json', import.meta.url))('typescript');
 
-export function crowdContext({ decode = false, baseline = false } = {}) {
+/** The bind streams of one decoded, skinned primitive. */
+export interface SkinnedStreams { count: number; positions: Float32Array; joints: Float32Array; weights: Float32Array }
+/** What sceneBuildCrowdAtlas reads of a decoded model asset. */
+export interface CrowdAsset {
+  nodes: { translation: number[]; children?: number[] }[];
+  skins: { joints: number[]; inverseBindMatrices: Float32Array; _jointMatricesBuffer?: Float32Array }[];
+  animations: { name: string; duration: number; channels: {
+    targetNode: number; property: string; times: Float32Array; values: Float32Array; interpolation: string;
+  }[] }[];
+  objects: { skinIndex: number; vertices: SkinnedStreams }[];
+}
+
+export function crowdContext({ decode = false, baseline = false }: { decode?: boolean; baseline?: boolean | string } = {}) {
   let allocations = 0;
   class TrackedFloat32Array extends Float32Array {
-    constructor(...args) { super(...args); allocations++; }
+    // The chunks also pass arrays and buffers; a spread can name only one of the overloads.
+    constructor(...args: [length: number]) { super(...args); allocations++; }
   }
   const context = vm.createContext({ console, ArrayBuffer, Float32Array: TrackedFloat32Array, TextDecoder, URL, Blob });
   for (const name of ['bootstrap-src/11-scene-math.ts', ...(decode ? ['../runtime/scene3d/gltf.ts'] : []), '../runtime/scene3d/animation.ts']) {
@@ -21,18 +35,18 @@ export function crowdContext({ decode = false, baseline = false } = {}) {
   return { context, allocations: () => allocations };
 }
 
-export function decodedGLB(context, path) {
+export function decodedGLB(context: Context, path: string) {
   const bytes = fs.readFileSync(path);
   const parsed = context.sceneParseGLB(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
   return context.gltfSceneToModelAsset(context.gltfExtractScene(parsed.json, parsed.binaryBuffer), path);
 }
 
-export function syntheticRig({ jointCount = 4, vertexCount = 128, primitiveCount = 1, duration = 1, clipCount = 2 } = {}) {
+export function syntheticRig({ jointCount = 4, vertexCount = 128, primitiveCount = 1, duration = 1, clipCount = 2 } = {}): CrowdAsset {
   const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-  const nodes = [{ translation: [3, -2, 5], children: [] }];
+  const nodes: CrowdAsset['nodes'] = [{ translation: [3, -2, 5], children: [] }];
   const inverseBindMatrices = new Float32Array(jointCount * 16);
   for (let j = 0; j < jointCount; j++) {
-    nodes[0].children.push(j + 1);
+    nodes[0].children!.push(j + 1);
     nodes.push({ translation: [j * .1, j * .2, -j * .1] });
     inverseBindMatrices.set(identity, j * 16);
   }

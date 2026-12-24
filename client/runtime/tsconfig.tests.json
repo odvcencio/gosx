@@ -18,6 +18,8 @@
   },
   "include": [
     "tests/node.d.ts",
+    "tests/webgpu.d.ts",
+    "tests/helpers.d.ts",
     "../js/**/*.test.ts",
     "../js/**/*.test.mts",
     "../js/*.ts",

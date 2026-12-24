@@ -15,4 +15,5 @@ function webGLInstancedStreamSource(source: string): string {
   return owner + "\n" + section("sceneWebGLStreamSubData", "sceneWebGLDrawInstancedMeshGeometry");
 }
 
-module.exports = { webGLInstancedStreamSource };
+const shared = module.exports = { webGLInstancedStreamSource };
+export type Exports = typeof shared;

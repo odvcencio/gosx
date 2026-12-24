@@ -19,20 +19,25 @@ const SIZE_BUDGET_POLICY = Object.freeze({
   }),
 });
 
-function requireSizeBudgetBytes(value, label) {
+function requireSizeBudgetBytes(value: unknown, label: string): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
     throw new TypeError(`${label} must be a non-negative safe integer byte count`);
   }
   return value;
 }
 
-function sizeBudgetAllowance(target, metric, severity) {
+interface SizeBudgetTier {
+  minimumBytes: Readonly<Record<string, number>>;
+  maximumBytes: Readonly<Record<string, number>>;
+}
+
+function sizeBudgetAllowance(target: unknown, metric: string, severity: string): number {
   const baseline = requireSizeBudgetBytes(target, "size-budget target");
   if (severity !== "warning" && severity !== "error") {
     throw new TypeError(`unknown size-budget severity ${String(severity)}`);
   }
   const tierName = severity;
-  const tier = SIZE_BUDGET_POLICY[tierName];
+  const tier: SizeBudgetTier = SIZE_BUDGET_POLICY[tierName];
   const fraction = SIZE_BUDGET_POLICY[`${tierName}Fraction`];
   const minimum = tier.minimumBytes[metric];
   const maximum = tier.maximumBytes[metric];
@@ -45,7 +50,7 @@ function sizeBudgetAllowance(target, metric, severity) {
   return Math.max(minimum, Math.min(maximum, Math.ceil(baseline * fraction)));
 }
 
-function evaluateSizeBudget(actual, target, metric) {
+function evaluateSizeBudget(actual: unknown, target: unknown, metric: string) {
   const measured = requireSizeBudgetBytes(actual, "measured size");
   const baseline = requireSizeBudgetBytes(target, "size-budget target");
   const warningAllowance = sizeBudgetAllowance(baseline, metric, "warning");
@@ -65,8 +70,15 @@ function evaluateSizeBudget(actual, target, metric) {
   };
 }
 
-module.exports = {
+const shared = module.exports = {
   SIZE_BUDGET_POLICY,
   evaluateSizeBudget,
   sizeBudgetAllowance,
 };
+export type Exports = typeof shared;
+// What an ES module can import from this CommonJS file by name.
+declare module "./size-budget-policy.ts" {
+  export const SIZE_BUDGET_POLICY: Exports["SIZE_BUDGET_POLICY"];
+  export const evaluateSizeBudget: Exports["evaluateSizeBudget"];
+  export const sizeBudgetAllowance: Exports["sizeBudgetAllowance"];
+}

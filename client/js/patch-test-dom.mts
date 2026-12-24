@@ -27,26 +27,56 @@ export const patchAuthoritySource = [
   transpileRuntimeSource("../runtime/host/patch.ts"),
 ].join("\n");
 
-function nextSiblingOf(node) {
+type FakeNode = FakeElement | FakeText;
+type FakeParent = FakeElement | FakeFragment;
+interface FakeDocument {
+  activeElement: FakeElement | null;
+  getElementById(id: string): FakeElement | null;
+  createElement(tag: string): FakeElement;
+  createElementNS(ns: string | null, tag: string): FakeElement;
+  createTextNode(data: string): FakeText;
+  createDocumentFragment(): FakeFragment;
+  // Makes getElementById find the element by the id it has now.
+  register(element: FakeElement): void;
+  body?: FakeElement;
+  documentElement?: FakeElement;
+}
+// One patch as the runtime sends it. Which members it needs depends on kind.
+interface PatchOp { kind: number; path: string; tag?: string; text?: string; attrName?: string; children?: number[]; }
+interface PatchScene { doc: FakeDocument; root: FakeElement; warnings: string[]; apply(ops: PatchOp[]): void; }
+export type { FakeNode, FakeParent, FakeDocument, FakeFragment, PatchOp, PatchScene };
+
+function nextSiblingOf(node: FakeNode): FakeNode | null {
   const siblings = node.parentNode ? node.parentNode.childNodes : [];
   const at = siblings.indexOf(node);
   return at >= 0 && at + 1 < siblings.length ? siblings[at + 1] : null;
 }
 
-function previousSiblingOf(node) {
+function previousSiblingOf(node: FakeNode): FakeNode | null {
   const siblings = node.parentNode ? node.parentNode.childNodes : [];
   const at = siblings.indexOf(node);
   return at > 0 ? siblings[at - 1] : null;
 }
 
 export class FakeText {
+  declare readonly nodeType: typeof TEXT_NODE;
+  declare data: string;
+  declare parentNode: FakeParent | null;
+  declare childNodes: FakeNode[];
+  // A text node has no name and no attributes. Saying so lets a reader of a
+  // child list, which can hold both kinds of node, ask for them.
+  declare readonly namespaceURI?: undefined;
+  declare readonly localName?: undefined;
+  declare readonly hasAttribute?: undefined;
+  declare readonly getAttribute?: undefined;
+  declare readonly getAttributeNamespace?: undefined;
   get nextSibling() {
     return nextSiblingOf(this);
   }
   get previousSibling() {
     return previousSiblingOf(this);
   }
-  constructor(data) {
+  constructor(data: string) {
     this.nodeType = TEXT_NODE;
     this.data = String(data);
     this.parentNode = null;
@@ -55,15 +85,24 @@ export class FakeText {
   get textContent() {
     return this.data;
   }
-  set textContent(value) {
+  set textContent(value: string | null) {
     this.data = value == null ? "" : String(value);
   }
 }
 
 export class FakeElement {
+  declare readonly nodeType: typeof ELEMENT_NODE;
+  declare namespaceURI: string;
+  declare localName: string;
+  declare tagName: string;
+  declare childNodes: FakeNode[];
+  declare attrNodes: Map<string, { value: string; namespaceURI: string | null }>;
+  declare parentNode: FakeParent | null;
+  declare ownerDocument: FakeDocument;
+  declare id: string;
   // Like the DOM: createElement lowercases and puts the element in the HTML
   // namespace; createElementNS keeps the name as given.
-  constructor(namespaceURI, qualifiedName, doc) {
+  constructor(namespaceURI: string, qualifiedName: string, doc: FakeDocument) {
     this.nodeType = ELEMENT_NODE;
     this.namespaceURI = namespaceURI;
     this.localName = namespaceURI === HTML_NS ? String(qualifiedName).toLowerCase() : String(qualifiedName);
@@ -92,7 +131,7 @@ export class FakeElement {
   get firstElementChild() {
     return this.children[0] || null;
   }
-  appendChild(node) {
+  appendChild<T extends FakeNode | FakeFragment>(node: T): T {
     if (node.nodeType === FRAGMENT_NODE) {
       for (const kid of node.childNodes.slice()) this.appendChild(kid);
       node.childNodes.length = 0;
@@ -103,7 +142,7 @@ export class FakeElement {
     this.childNodes.push(node);
     return node;
   }
-  insertBefore(node, before) {
+  insertBefore<T extends FakeNode>(node: T, before: FakeNode | null): T {
     if (before == null) return this.appendChild(node);
     detach(node);
     const at = this.childNodes.indexOf(before);
@@ -112,7 +151,7 @@ export class FakeElement {
     this.childNodes.splice(at, 0, node);
     return node;
   }
-  removeChild(node) {
+  removeChild<T extends FakeNode>(node: T): T {
     const at = this.childNodes.indexOf(node);
     if (at >= 0) {
       this.childNodes.splice(at, 1);
@@ -120,7 +159,7 @@ export class FakeElement {
     }
     return node;
   }
-  replaceChild(next, current) {
+  replaceChild<T extends FakeNode>(next: FakeNode, current: T): T {
     const at = this.childNodes.indexOf(current);
     if (at < 0) return current;
     detach(next);
@@ -129,40 +168,40 @@ export class FakeElement {
     current.parentNode = null;
     return current;
   }
-  setAttribute(name, value) {
+  setAttribute(name: string, value: string) {
     // HTML elements lowercase attribute names; foreign elements keep case.
     const key = this.namespaceURI === HTML_NS ? String(name).toLowerCase() : String(name);
     this.attrNodes.set(key, { value: String(value), namespaceURI: null });
     if (key === "id") this.id = String(value);
   }
-  setAttributeNS(namespaceURI, qualifiedName, value) {
+  setAttributeNS(namespaceURI: string | null, qualifiedName: string, value: string) {
     this.attrNodes.set(String(qualifiedName), { value: String(value), namespaceURI });
   }
-  getAttribute(name) {
+  getAttribute(name: string) {
     const key = this.namespaceURI === HTML_NS ? String(name).toLowerCase() : String(name);
-    return this.attrNodes.has(key) ? this.attrNodes.get(key).value : null;
+    return this.attrNodes.has(key) ? this.attrNodes.get(key)!.value : null;
   }
-  getAttributeNamespace(name) {
-    return this.attrNodes.has(name) ? this.attrNodes.get(name).namespaceURI : undefined;
+  getAttributeNamespace(name: string) {
+    return this.attrNodes.has(name) ? this.attrNodes.get(name)!.namespaceURI : undefined;
   }
-  hasAttribute(name) {
+  hasAttribute(name: string) {
     return this.getAttribute(name) !== null;
   }
-  removeAttribute(name) {
+  removeAttribute(name: string) {
     this.attrNodes.delete(this.namespaceURI === HTML_NS ? String(name).toLowerCase() : String(name));
     if (name === "id") this.id = "";
   }
-  contains(node) {
-    for (let walk = node; walk; walk = walk.parentNode) if (walk === this) return true;
+  contains(node: FakeNode | null) {
+    for (let walk: FakeNode | FakeFragment | null | undefined = node; walk; walk = walk.parentNode) if (walk === this) return true;
     return false;
   }
   focus() {}
-  get textContent() {
+  get textContent(): string {
     let out = "";
     for (const kid of this.childNodes) out += kid.textContent;
     return out;
   }
-  set textContent(value) {
+  set textContent(value: string | null) {
     for (const kid of this.childNodes) kid.parentNode = null;
     this.childNodes.length = 0;
     const text = value == null ? "" : String(value);
@@ -171,11 +210,15 @@ export class FakeElement {
 }
 
 class FakeFragment {
+  declare readonly nodeType: typeof FRAGMENT_NODE;
+  declare childNodes: FakeNode[];
+  declare readonly parentNode?: undefined;
+  declare readonly removeChild?: undefined;
   constructor() {
     this.nodeType = FRAGMENT_NODE;
     this.childNodes = [];
   }
-  appendChild(node) {
+  appendChild<T extends FakeNode>(node: T): T {
     detach(node);
     node.parentNode = this;
     this.childNodes.push(node);
@@ -183,16 +226,16 @@ class FakeFragment {
   }
 }
 
-function detach(node) {
+function detach(node: FakeNode) {
   if (node.parentNode && typeof node.parentNode.removeChild === "function") {
     node.parentNode.removeChild(node);
   }
   node.parentNode = null;
 }
 
-export function makeDocument() {
-  const byID = new Map();
-  const doc = {
+export function makeDocument(): FakeDocument {
+  const byID = new Map<string, FakeElement>();
+  const doc: FakeDocument = {
     activeElement: null,
     getElementById: (id) => byID.get(id) || null,
     createElement: (tag) => new FakeElement(HTML_NS, tag, doc),
@@ -207,7 +250,7 @@ export function makeDocument() {
 }
 
 // el builds a tree: el("svg", {ns: SVG_NS}, el("g", {ns: SVG_NS}), "text").
-export function el(doc, tag, options = {}, ...kids) {
+export function el(doc: FakeDocument, tag: string, options: { ns?: string; attrs?: Record<string, string> } = {}, ...kids: Array<FakeNode | string>) {
   const node = new FakeElement(options.ns || HTML_NS, tag, doc);
   for (const [name, value] of Object.entries(options.attrs || {})) node.setAttribute(name, value);
   for (const kid of kids) node.appendChild(typeof kid === "string" ? new FakeText(kid) : kid);
@@ -216,16 +259,16 @@ export function el(doc, tag, options = {}, ...kids) {
 
 // loadApplier runs a patch applier source in a fresh context and returns a
 // scene: the island wrapper, the component root, and apply(ops).
-export function loadScene(source, populate) {
+export function loadScene(source: string, populate: (root: FakeElement, doc: FakeDocument) => void): PatchScene {
   const doc = makeDocument();
-  const warnings = [];
-  const sandbox = {
+  const warnings: string[] = [];
+  const sandbox: import("node:vm").Context = {
     document: doc,
     Node: { ELEMENT_NODE, TEXT_NODE, COMMENT_NODE: 8, DOCUMENT_FRAGMENT_NODE: FRAGMENT_NODE },
     Map, Set, Array, Math, JSON, String, Number, parseInt, isNaN,
     console: {
-      warn: (...args) => warnings.push(args.join(" ")),
-      error: (...args) => warnings.push(args.join(" ")),
+      warn: (...args: unknown[]) => warnings.push(args.join(" ")),
+      error: (...args: unknown[]) => warnings.push(args.join(" ")),
     },
   };
   sandbox.window = sandbox;
@@ -247,7 +290,7 @@ export function loadScene(source, populate) {
 }
 
 // describe prints a tree as "ns:tag[attr]" lines for readable assertions.
-export function describe(node) {
+export function describe(node: FakeNode): string {
   if (node.nodeType === TEXT_NODE) return JSON.stringify(node.data);
   const kids = node.childNodes.map(describe).join(",");
   return `${node.localName}${kids ? "(" + kids + ")" : ""}`;

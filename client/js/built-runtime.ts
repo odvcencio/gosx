@@ -53,7 +53,9 @@ function builtFile(name: string): string {
 }
 
 // readBuilt returns the output as text; pass a second argument of null for bytes.
-function readBuilt(name: string, encoding: string | null = "utf8") {
+function readBuilt(name: string, encoding?: NodeEncoding): string;
+function readBuilt(name: string, encoding: null): NodeBuffer;
+function readBuilt(name: string, encoding: NodeEncoding | null = "utf8") {
   return encoding === null ? fs.readFileSync(builtFile(name)) : fs.readFileSync(builtFile(name), encoding);
 }
 
@@ -63,4 +65,5 @@ function builtRoot(): string {
   return root;
 }
 
-module.exports = { builtPath, hasBuilt, builtFile, readBuilt, builtRoot };
+const shared = module.exports = { builtPath, hasBuilt, builtFile, readBuilt, builtRoot };
+export type Exports = typeof shared;

@@ -31,4 +31,5 @@ function rendererConstants(names: string[]): (name: string) => string {
   return (name: string): string => vm.runInContext(name, context);
 }
 
-module.exports = { rendererConstants };
+const shared = module.exports = { rendererConstants };
+export type Exports = typeof shared;

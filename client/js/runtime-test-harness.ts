@@ -18,7 +18,7 @@
 // is registered once per process.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const { readBuilt } = require("./built-runtime.ts");
 const path = require("node:path");
@@ -30,60 +30,65 @@ const { createRequire } = require("node:module");
 const { checkGPUBindings } = require("./webgpu-binding-check.mts");
 const runtimeTypescript = createRequire(path.join(__dirname, "..", "runtime", "package.json"))("typescript");
 
-const bootstrapSource = readBuilt("bootstrap.js");
-const bootstrapLiteSource = readBuilt("bootstrap-lite.js");
-const bootstrapRuntimeSource = readBuilt("bootstrap-runtime.js");
-const bootstrapFeatureTextLayoutSource = readBuilt("bootstrap-feature-textlayout.js");
-const bootstrapFeatureIslandsSource = readBuilt("bootstrap-feature-islands.js");
-const bootstrapFeatureVideoSource = readBuilt("bootstrap-feature-video.js");
-const bootstrapFeatureEnginesSource = readBuilt("bootstrap-feature-engines.js");
-const bootstrapFeatureHubsSource = readBuilt("bootstrap-feature-hubs.js");
-const bootstrapFeatureScene3DSource = readBuilt("bootstrap-feature-scene3d.js");
-const bootstrapFeatureScene3DCommandSource = readBuilt("bootstrap-feature-scene3d-command.js");
-const bootstrapFeatureScene3DHydrateSource = readBuilt("bootstrap-feature-scene3d-hydrate.js");
-const bootstrapFeatureScene3DComputeSource = readBuilt("bootstrap-feature-scene3d-compute.js");
-const bootstrapFeatureScene3DDecompressSource = readBuilt("bootstrap-feature-scene3d-decompress.js");
-const bootstrapFeatureScene3DWebGLSource = readBuilt("bootstrap-feature-scene3d-webgl.js");
-const bootstrapFeatureScene3DWebGPUSource = readBuilt("bootstrap-feature-scene3d-webgpu.js");
+// Code in a sandbox adds globals to it, so a sandbox has open members.
+type SandboxContext = import("node:vm").Context;
+
+// ": string" breaks a cycle: the types of require() include this file's own exports.
+const bootstrapSource: string = readBuilt("bootstrap.js");
+const bootstrapLiteSource: string = readBuilt("bootstrap-lite.js");
+const bootstrapRuntimeSource: string = readBuilt("bootstrap-runtime.js");
+const bootstrapFeatureTextLayoutSource: string = readBuilt("bootstrap-feature-textlayout.js");
+const bootstrapFeatureIslandsSource: string = readBuilt("bootstrap-feature-islands.js");
+const bootstrapFeatureVideoSource: string = readBuilt("bootstrap-feature-video.js");
+const bootstrapFeatureEnginesSource: string = readBuilt("bootstrap-feature-engines.js");
+const bootstrapFeatureHubsSource: string = readBuilt("bootstrap-feature-hubs.js");
+const bootstrapFeatureScene3DSource: string = readBuilt("bootstrap-feature-scene3d.js");
+const bootstrapFeatureScene3DCommandSource: string = readBuilt("bootstrap-feature-scene3d-command.js");
+const bootstrapFeatureScene3DHydrateSource: string = readBuilt("bootstrap-feature-scene3d-hydrate.js");
+const bootstrapFeatureScene3DComputeSource: string = readBuilt("bootstrap-feature-scene3d-compute.js");
+const bootstrapFeatureScene3DDecompressSource: string = readBuilt("bootstrap-feature-scene3d-decompress.js");
+const bootstrapFeatureScene3DWebGLSource: string = readBuilt("bootstrap-feature-scene3d-webgl.js");
+const bootstrapFeatureScene3DWebGPUSource: string = readBuilt("bootstrap-feature-scene3d-webgpu.js");
 // TAA, depth of field and auto exposure ship per backend in on-demand chunks
 // (bootstrap-feature-scene3d-postfx-<backend>.js). The board harnesses load the
 // WebGPU one with the renderer, as a page that declares those effects would.
-const bootstrapFeatureScene3DPostFXWebGPUSource = readBuilt("bootstrap-feature-scene3d-postfx-webgpu.js");
-const bootstrapFeatureScene3DPostFXWebGLSource = readBuilt("bootstrap-feature-scene3d-postfx-webgl.js");
-const scene3DWebGPUBackendSource = readSceneRendererBackendSrc("webgpu");
+const bootstrapFeatureScene3DPostFXWebGPUSource: string = readBuilt("bootstrap-feature-scene3d-postfx-webgpu.js");
+const bootstrapFeatureScene3DPostFXWebGLSource: string = readBuilt("bootstrap-feature-scene3d-postfx-webgl.js");
+const scene3DWebGPUBackendSource: string = readSceneRendererBackendSrc("webgpu");
 const bootstrapScene3DInputSourceFile = fs.readFileSync(path.join(__dirname, "bootstrap-src", "17-scene-input.ts"), "utf8");
 // Erasing the types takes about a second, and many tests read the same text.
-const erasedMountSources = new Map();
+const erasedMountSources = new Map<string, string>();
 const bootstrapScene3DMountSourceFile = readSceneMountSrc();
 const runtimeContractSource = fs.readFileSync(path.join(__dirname, "..", "runtime", "generated", "runtime-abi.ts"), "utf8");
 const runtimeManifestHashMatch = runtimeContractSource.match(/manifestHash:\s*"([a-f0-9]{64})"/);
 assert.ok(runtimeManifestHashMatch, "generated runtime ABI must publish a manifest hash");
 const runtimeManifestHash = runtimeManifestHashMatch[1];
-const hostCompatibilitySource = transpileRuntimeSource("../runtime/host/compatibility.ts");
-const patchSource = [
+const hostCompatibilitySource: string = transpileRuntimeSource("../runtime/host/compatibility.ts");
+const patchSource: string = [
   hostCompatibilitySource,
   transpileRuntimeSource("../runtime/host/patch.ts"),
 ].join("\n");
-const stripeBridgeSource = [
+const stripeBridgeSource: string = [
   hostCompatibilitySource,
   transpileRuntimeSource("../runtime/host/stripe-bridge.ts"),
 ].join("\n");
 const hostDir = path.join(__dirname, "..", "runtime", "host");
 const hostCompatibilityBundle = fs.readFileSync(path.join(hostDir, "host-compat.js"), "utf8");
-const navigationSource = transpileRuntimeSource("../runtime/host/navigation.ts",
+const navigationSource: string = transpileRuntimeSource("../runtime/host/navigation.ts",
   ["compatibility.ts", "disclosure.ts", "navigation.ts", "navigation-page-services.ts"]
     .map((name) => fs.readFileSync(path.join(hostDir, name), "utf8")).join("\n"));
 const navigationManagedSource = fs.readFileSync(path.join(hostDir, "navigation-managed.js"), "utf8");
 const navigationRuntimeMinifiedSource = fs.readFileSync(path.join(hostDir, "navigation-runtime.min.js"), "utf8");
-const navigationCompanionSources = Object.fromEntries(["countdown", "cues", "reorder", "transfer"].map((name) => [
+type CompanionMode = "readable" | "emitted";
+const navigationCompanionSources: Record<string, Record<CompanionMode, string>> = Object.fromEntries(["countdown", "cues", "reorder", "transfer"].map((name) => [
   name, {
     readable: transpileRuntimeSource("../runtime/host/navigation-" + name + ".ts"),
     emitted: fs.readFileSync(path.join(hostDir, "navigation-" + name + ".js"), "utf8"),
   },
 ]));
 
-function bootstrapSourceMapSource(mapName, sourceName) {
-  const sourceMap = JSON.parse(readBuilt(mapName));
+function bootstrapSourceMapSource(mapName: string, sourceName: string) {
+  const sourceMap: { sources: string[]; sourcesContent: string[] } = JSON.parse(readBuilt(mapName));
   const index = sourceMap.sources.indexOf(sourceName);
   assert.notEqual(index, -1, `${sourceName} missing from ${mapName}`);
   return String(sourceMap.sourcesContent[index] || "");
@@ -92,9 +97,16 @@ function bootstrapSourceMapSource(mapName, sourceName) {
 const ELEMENT_NODE = 1;
 const TEXT_NODE = 3;
 const DOCUMENT_FRAGMENT_NODE = 11;
-const activeTestContexts = new Set();
 
-function scene3DCommandFetchRoutes(extra = {}) {
+// The nodes of the fake tree. nodeType tells the classes apart. A fragment
+// never sits inside a parent, because appendChild moves its children instead.
+type FakeChildNode = FakeElement | FakeTextNode;
+type FakeNode = FakeChildNode | FakeDocumentFragment;
+type FakeParentNode = FakeElement | FakeDocumentFragment;
+
+const activeTestContexts = new Set<RuntimeTestEnv>();
+
+function scene3DCommandFetchRoutes(extra: Record<string, FetchRoute> = {}): Record<string, FetchRoute> {
   return Object.assign({
     "/gosx/bootstrap-feature-scene3d-command.js": { text: bootstrapFeatureScene3DCommandSource },
   }, extra);
@@ -108,7 +120,7 @@ test.afterEach(async () => {
   }
 });
 
-async function disposeRuntimeTestContext(env) {
+async function disposeRuntimeTestContext(env: { context?: SandboxContext } | null | undefined) {
   const context = env && env.context;
   if (!context) {
     return;
@@ -124,19 +136,29 @@ async function disposeRuntimeTestContext(env) {
   }
 }
 
+// createContext adopts the elements that a test makes without a document.
+type OwnerDocument = FakeDocument | null | undefined;
+
 class FakeTextNode {
-  constructor(text, ownerDocument) {
+  declare readonly nodeType: typeof TEXT_NODE;
+  // Only an element has these, so a test can tell a child by them.
+  declare readonly tagName?: undefined; declare readonly getAttribute?: undefined;
+  declare parentNode: FakeParentNode | null;
+  declare ownerDocument: OwnerDocument;
+  declare _text: string;
+
+  constructor(text: string | null | undefined, ownerDocument: OwnerDocument) {
     this.nodeType = TEXT_NODE;
     this.parentNode = null;
     this.ownerDocument = ownerDocument;
     this._text = String(text == null ? "" : text);
   }
 
-  get textContent() {
+  get textContent(): string {
     return this._text;
   }
 
-  set textContent(value) {
+  set textContent(value: string | null | undefined) {
     this._text = String(value == null ? "" : value);
   }
 
@@ -146,7 +168,12 @@ class FakeTextNode {
 }
 
 class FakeDocumentFragment {
-  constructor(ownerDocument) {
+  declare readonly nodeType: typeof DOCUMENT_FRAGMENT_NODE;
+  declare ownerDocument: OwnerDocument;
+  declare parentNode: FakeParentNode | null;
+  declare childNodes: FakeChildNode[];
+
+  constructor(ownerDocument: OwnerDocument) {
     this.nodeType = DOCUMENT_FRAGMENT_NODE;
     this.ownerDocument = ownerDocument;
     this.parentNode = null;
@@ -157,7 +184,7 @@ class FakeDocumentFragment {
     return this.childNodes[0] || null;
   }
 
-  appendChild(node) {
+  appendChild<T extends FakeChildNode>(node: T): T {
     if (node.parentNode) {
       node.parentNode.removeChild(node);
     }
@@ -166,7 +193,7 @@ class FakeDocumentFragment {
     return node;
   }
 
-  removeChild(node) {
+  removeChild<T extends FakeChildNode>(node: T): T {
     const idx = this.childNodes.indexOf(node);
     if (idx >= 0) {
       this.childNodes.splice(idx, 1);
@@ -175,7 +202,7 @@ class FakeDocumentFragment {
     return node;
   }
 
-  cloneNode(deep) {
+  cloneNode(deep?: boolean) {
     const clone = new FakeDocumentFragment(this.ownerDocument);
     if (deep) {
       for (const child of this.childNodes) {
@@ -186,7 +213,7 @@ class FakeDocumentFragment {
   }
 }
 
-function fakeHTMLText(value) {
+function fakeHTMLText(value: string | null | undefined) {
   return String(value == null ? "" : value)
     .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
     .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, "")
@@ -199,8 +226,51 @@ function fakeHTMLText(value) {
     .replace(/&#39;/g, "'");
 }
 
+// A recorded call is a tuple: the call's name, then what the harness kept of its
+// arguments. entry[0] === "clear" narrows an entry to that call. Reading past
+// the end of an entry gives undefined.
+type RecordedCall<Calls extends Record<keyof Calls, unknown[]>> = {
+  [Name in keyof Calls]: [name: Name, ...args: Calls[Name], ...past: undefined[]];
+}[keyof Calls];
+
+interface Canvas2DCalls {
+  arc: [x: number, y: number, radius: number, startAngle: number, endAngle: number];
+  beginPath: [];
+  clearRect: [x: number, y: number, width: number, height: number];
+  closePath: [];
+  createImageData: [width: number, height: number];
+  fill: [];
+  fillRect: [x: number, y: number, width: number, height: number];
+  lineTo: [x: number, y: number];
+  measureText: [font: string, text: string];
+  moveTo: [x: number, y: number];
+  putImageData: [x: number, y: number, width: number, height: number];
+  restore: [];
+  save: [];
+  scale: [x: number, y: number];
+  stroke: [];
+  translate: [x: number, y: number];
+}
+type Canvas2DOp = RecordedCall<Canvas2DCalls>;
+
+// A method of a fake, called with the arguments that its replacement received.
+interface Forward<Method extends (...args: never[]) => unknown> {
+  apply(self: unknown, args: ArrayLike<unknown>): ReturnType<Method>;
+}
+
+interface FakeImageData { width: number; height: number; data: Uint8ClampedArray }
+
 class FakeCanvasContext2D {
-  constructor(ownerDocument) {
+  declare ownerDocument: OwnerDocument;
+  declare font: string;
+  declare fillStyle: string;
+  declare strokeStyle: string;
+  declare lineWidth: number;
+  declare imageSmoothingEnabled: boolean;
+  declare lastImageData: FakeImageData & { x: number; y: number } | null;
+  declare ops: Canvas2DOp[];
+
+  constructor(ownerDocument: OwnerDocument) {
     this.ownerDocument = ownerDocument;
     this.font = "10px sans-serif";
     this.fillStyle = "";
@@ -212,27 +282,27 @@ class FakeCanvasContext2D {
   }
 
   beginPath() { this.ops.push(["beginPath"]); }
-  arc(x, y, radius, startAngle, endAngle) {
+  arc(x: number, y: number, radius: number, startAngle: number, endAngle: number) {
     this.ops.push(["arc", x, y, radius, startAngle, endAngle]);
   }
-  clearRect(x, y, width, height) { this.ops.push(["clearRect", x, y, width, height]); }
+  clearRect(x: number, y: number, width: number, height: number) { this.ops.push(["clearRect", x, y, width, height]); }
   closePath() { this.ops.push(["closePath"]); }
   fill() { this.ops.push(["fill"]); }
-  fillRect(x, y, width, height) { this.ops.push(["fillRect", x, y, width, height]); }
-  lineTo(x, y) { this.ops.push(["lineTo", x, y]); }
-  moveTo(x, y) { this.ops.push(["moveTo", x, y]); }
+  fillRect(x: number, y: number, width: number, height: number) { this.ops.push(["fillRect", x, y, width, height]); }
+  lineTo(x: number, y: number) { this.ops.push(["lineTo", x, y]); }
+  moveTo(x: number, y: number) { this.ops.push(["moveTo", x, y]); }
   restore() { this.ops.push(["restore"]); }
   save() { this.ops.push(["save"]); }
-  scale(x, y) { this.ops.push(["scale", x, y]); }
+  scale(x: number, y: number) { this.ops.push(["scale", x, y]); }
   stroke() { this.ops.push(["stroke"]); }
-  translate(x, y) { this.ops.push(["translate", x, y]); }
-  createImageData(width, height) {
+  translate(x: number, y: number) { this.ops.push(["translate", x, y]); }
+  createImageData(width: number, height: number) {
     const data = new Uint8ClampedArray(Math.max(0, width * height * 4));
     const imageData = { width, height, data };
     this.ops.push(["createImageData", width, height]);
     return imageData;
   }
-  putImageData(imageData, x, y) {
+  putImageData(imageData: FakeImageData, x: number, y: number) {
     this.lastImageData = {
       width: imageData && imageData.width,
       height: imageData && imageData.height,
@@ -242,7 +312,7 @@ class FakeCanvasContext2D {
     };
     this.ops.push(["putImageData", x, y, this.lastImageData.width, this.lastImageData.height]);
   }
-  measureText(text) {
+  measureText(text: string) {
     const value = String(text == null ? "" : text);
     this.ops.push(["measureText", this.font, value]);
     if (this.ownerDocument && typeof this.ownerDocument.measureText === "function") {
@@ -252,8 +322,213 @@ class FakeCanvasContext2D {
   }
 }
 
+interface FakeShader { type: GLenum; source?: string; compiled?: boolean }
+interface FakeProgram {
+  id: number; attached: FakeShader[]; linked?: boolean;
+  // The last value of each uniform, kept by a test's own context.
+  _uniformValues?: Record<string, number | Float32Array>;
+}
+interface FakeBuffer { id: number }
+interface FakeTexture { id: number }
+interface FakeFramebuffer { id: string }
+interface FakeRenderbuffer { id: string }
+interface FakeVertexArray { id: string }
+interface FakeUniformLocation { name: string }
+
+// Marks that tests put between the calls.
+interface TestMarks {
+  atmosphereUniform: [uniform: string, values: number[]];
+  cloudUniform: [uniform: string, values: number[]];
+  composite: [];
+  "water-composite": [];
+}
+// An object is recorded as its id, and a uniform location as its name.
+interface WebGLCalls {
+  activeTexture: [unit: GLenum];
+  attachShader: [type: GLenum];
+  beginQuery: [target: GLenum, query: number];
+  bindBuffer: [target: GLenum, buffer: number | null];
+  bindFramebuffer: [target: GLenum, framebuffer: string | null];
+  bindRenderbuffer: [target: GLenum, renderbuffer: string | null];
+  bindSampler: [unit: GLuint, sampler: object | null];
+  bindTexture: [target: GLenum, texture: number | null];
+  bindVertexArray: [vertexArray: string | null];
+  blendFunc: [src: GLenum, dst: GLenum];
+  blendFuncSeparate: [srcRGB: GLenum, dstRGB: GLenum, srcAlpha: GLenum, dstAlpha: GLenum];
+  blitFramebuffer: [mask: GLbitfield];
+  bufferData: [target: GLenum, buffer: number | null, length: number, usage: GLenum];
+  bufferSubData: [target: GLenum, buffer: number | null, offset: GLintptr, length: number];
+  checkFramebufferStatus: [target: GLenum];
+  clear: [mask: GLbitfield];
+  clearBufferfv: [buffer: GLenum, drawBuffer: GLint, values: ArrayLike<number>];
+  clearColor: [r: GLclampf, g: GLclampf, b: GLclampf, a: GLclampf];
+  clearDepth: [value: GLclampf];
+  compileShader: [type: GLenum];
+  createBuffer: [buffer: number];
+  createFramebuffer: [framebuffer: string];
+  createProgram: [program: number];
+  createRenderbuffer: [renderbuffer: string];
+  createShader: [type: GLenum];
+  createTexture: [texture: number];
+  createVertexArray: [vertexArray: string];
+  cullFace: [face: GLenum];
+  deleteBuffer: [buffer: number | null];
+  deleteFramebuffer: [framebuffer: string | null];
+  deleteProgram: [];
+  deleteQuery: [query: number | null];
+  deleteRenderbuffer: [renderbuffer: unknown];
+  deleteShader: [type: GLenum | null];
+  deleteTexture: [texture: number | null];
+  deleteVertexArray: [vertexArray: string | null];
+  depthFunc: [func: GLenum];
+  depthMask: [flag: GLboolean];
+  disable: [capability: GLenum];
+  disableVertexAttribArray: [location: GLint];
+  drawArrays: [mode: GLenum, first: GLint, count: GLsizei, program: number | null];
+  drawArraysInstanced: [mode: GLenum, first: GLint, count: GLsizei, instances: GLsizei];
+  drawBuffers: [count: number];
+  drawElements: [mode: GLenum, count: GLsizei, type: GLenum, offset: GLintptr, program?: number | null];
+  drawElementsInstanced: [mode: GLenum, count: GLsizei, type: GLenum, offset: GLintptr, instances: GLsizei];
+  enable: [capability: GLenum];
+  enableVertexAttribArray: [location: GLint];
+  endQuery: [target: GLenum];
+  framebufferRenderbuffer: [target: GLenum, attachment: GLenum, renderbufferTarget: GLenum, renderbuffer: string | null];
+  framebufferTexture2D: [target: GLenum, attachment: GLenum, textureTarget: GLenum, texture: number | null, level: GLint];
+  framebufferTextureLayer: [target: GLenum, attachment: GLenum, texture: number | null, level: GLint, layer: GLint];
+  frontFace: [mode: GLenum];
+  generateMipmap: [target: GLenum];
+  getAttribLocation: [name: string];
+  getProgramInfoLog: [];
+  getShaderInfoLog: [];
+  getUniformLocation: [name: string];
+  linkProgram: [shaders: number];
+  loseContext: [];
+  pixelStorei: [name: GLenum, param: GLint | boolean];
+  polygonOffset: [factor: GLfloat, units: GLfloat];
+  readBuffer: [source: GLenum];
+  readPixels: [];
+  renderbufferStorage: [target: GLenum, internalFormat: GLenum, width: GLsizei, height: GLsizei];
+  renderbufferStorageMultisample: [target: GLenum, samples: GLsizei, internalFormat: GLenum, width: GLsizei, height: GLsizei];
+  samplerParameteri: [sampler: object, name: GLenum, param: GLint];
+  shaderSource: [type: GLenum, length: number];
+  texImage2D: [texture: number | null, argumentCount: number];
+  texImage3D: [target: GLenum, level: GLint, internalFormat: GLint, width: GLsizei, height: GLsizei, depth: GLsizei];
+  texParameteri: [target: GLenum, name: GLenum, param: GLint];
+  texSubImage2D: [width: GLsizei, height: GLsizei];
+  texStorage2D: [target: GLenum, levels: GLsizei, internalFormat: GLenum, width: GLsizei, height: GLsizei];
+  texStorage3D: [target: GLenum, levels: GLsizei, internalFormat: GLenum, width: GLsizei, height: GLsizei, depth: GLsizei];
+  uniform1f: [uniform: string | null, value: GLfloat];
+  uniform1fv: [uniform: string | null, length: number, firstFour: number[]];
+  uniform1i: [uniform: string | null, value: GLint];
+  uniform2f: [uniform: string | null, x: GLfloat, y: GLfloat];
+  uniform3f: [uniform: string | null, x: GLfloat, y: GLfloat, z: GLfloat];
+  uniform3fv: [uniform: string | null, values: number[]];
+  uniform4f: [uniform: string | null, x: GLfloat, y: GLfloat, z: GLfloat, w: GLfloat];
+  uniform4fv: [uniform: string | null, values: number[]];
+  uniformMatrix3fv: [uniform: string | null, transpose: boolean, length: number];
+  uniformMatrix4fv: [uniform: string | null, transpose: boolean, length: number];
+  useProgram: [program: number | null];
+  vertexAttrib1f: [location: GLint, x: GLfloat];
+  vertexAttrib2f: [location: GLint, x: GLfloat, y: GLfloat];
+  vertexAttrib4f: [location: GLint, x: GLfloat, y: GLfloat, z: GLfloat, w: GLfloat];
+  vertexAttribDivisor: [location: GLint, divisor: GLuint];
+  vertexAttribIPointer: [location: GLint, size: GLint, type: GLenum, stride: GLsizei, offset: GLintptr];
+  vertexAttribPointer: [location: GLint, size: GLint, type: GLenum, normalized: GLboolean, stride: GLsizei, offset: GLintptr];
+  viewport: [x: GLint, y: GLint, width: GLsizei, height: GLsizei];
+}
+type WebGLOp = RecordedCall<WebGLCalls & TestMarks>;
+
+// What the renderer uploads: typed arrays of numbers.
+type VertexData = ArrayBufferView & ArrayLike<number>;
+
+interface FakeWebGLOptions {
+  debugRendererInfo?: boolean;
+  rejectShaderSources?: string[];
+  renderer?: string;
+  unmaskedRenderer?: string;
+  unmaskedVendor?: string;
+  vendor?: string;
+}
+
+// An extension's constants and calls. The renderer asks only whether most exist.
+interface FakeWebGLExtension { loseContext?(): void; [member: string]: unknown }
+
+type TexImageArgs = [target: GLenum, level: GLint, internalFormat: GLint, format: GLenum, type: GLenum, source: object]
+  | [target: GLenum, level: GLint, internalFormat: GLint, width: GLsizei, height: GLsizei, border: GLint, format: GLenum,
+    type: GLenum, pixels: ArrayBufferView | null];
+
+type AddedGLConstant = "ACTIVE_TEXTURE" | "ELEMENT_ARRAY_BUFFER" | "FRAMEBUFFER_BINDING" | "HALF_FLOAT" | "LINEAR_MIPMAP_LINEAR" | "MAX"
+  | "MAX_COMBINED_TEXTURE_IMAGE_UNITS" | "MAX_TEXTURE_IMAGE_UNITS" | "MAX_TEXTURE_SIZE" | "MAX_VERTEX_TEXTURE_IMAGE_UNITS"
+  | "MAX_VERTEX_UNIFORM_VECTORS" | "NO_ERROR" | "QUERY_RESULT" | "QUERY_RESULT_AVAILABLE" | "R16F" | "SCISSOR_BOX"
+  | "SCISSOR_TEST" | "SRC_COLOR" | "TEXTURE1" | "UNPACK_FLIP_Y_WEBGL"
+  | "ZERO";
+
+// The fake leaves these out. A test whose scene needs one adds it.
+interface FakeWebGLContext extends Partial<Record<AddedGLConstant, GLenum>> {
+  canvas?: object;
+  beginQuery?(target: GLenum, query: { id: number }): void;
+  bindSampler?(unit: GLuint, sampler: object | null): void;
+  blendEquationSeparate?(modeRGB: GLenum, modeAlpha: GLenum): void;
+  clearBufferfv?(buffer: GLenum, drawBuffer: GLint, values: ArrayLike<number>): void;
+  createQuery?(): { id: number };
+  createSampler?(): object;
+  deleteQuery?(query: { id: number } | null): void;
+  deleteRenderbuffer?(renderbuffer: FakeRenderbuffer): void;
+  deleteSampler?(sampler: object | null): void;
+  endQuery?(target: GLenum): void;
+  getError?(): GLenum | undefined;
+  getQueryParameter?(query: { id: number }, name: GLenum): unknown;
+  isContextLost?(): boolean;
+  makeXRCompatible?(): Promise<unknown>;
+  pixelStorei?(name: GLenum, param: GLint | boolean): void;
+  readPixels?(x: GLint, y: GLint, width: GLsizei, height: GLsizei, format: GLenum, type: GLenum, pixels: ArrayBufferView | GLintptr | null): void;
+  samplerParameteri?(sampler: object, name: GLenum, param: GLint): void;
+  scissor?(x: GLint, y: GLint, width: GLsizei, height: GLsizei): void;
+
+  // Records that a test's own context keeps.
+  textureSizes?: number[][];
+  paletteUploads?: { width: number; floats: number }[];
+  depthTargets?: Map<string, string>;
+}
+
 class FakeWebGLContext {
-  constructor(options = {}) {
+  declare ops: WebGLOp[];
+  declare programs: FakeProgram[];
+  declare bufferUploads: Map<number, number[]>;
+  declare bufferByteSizes: Map<number, number>;
+  declare textureUploads: Map<number | null, number>;
+  declare _nextBufferID: number; declare _nextTextureID: number; declare _nextProgramID: number;
+  declare _boundArrayBuffer: FakeBuffer | null;
+  declare _boundTexture: FakeTexture | null;
+  declare _activeProgram: FakeProgram | null;
+  declare _enabledCapabilities: Set<GLenum>;
+  declare _rejectShaderSources: string[];
+  declare _vendor: string; declare _renderer: string;
+  declare _unmaskedVendor: string; declare _unmaskedRenderer: string;
+  declare _disableDebugRendererInfo: boolean;
+  declare debugRendererInfoRequests: number;
+  declare _viewport: number[];
+  declare POINTS: GLenum; declare ARRAY_BUFFER: GLenum; declare STATIC_DRAW: GLenum;
+  declare DYNAMIC_DRAW: GLenum; declare FLOAT: GLenum; declare LINES: GLenum; declare TRIANGLES: GLenum;
+  declare COLOR_BUFFER_BIT: GLenum; declare DEPTH_BUFFER_BIT: GLenum; declare BLEND: GLenum;
+  declare DEPTH_TEST: GLenum; declare CULL_FACE: GLenum; declare LEQUAL: GLenum; declare FRONT: GLenum;
+  declare BACK: GLenum; declare CW: GLenum; declare CCW: GLenum; declare ONE: GLenum; declare SRC_ALPHA: GLenum;
+  declare ONE_MINUS_SRC_ALPHA: GLenum; declare VIEWPORT: GLenum; declare TEXTURE_2D: GLenum;
+  declare TEXTURE_2D_ARRAY: GLenum; declare NONE: GLenum; declare TEXTURE0: GLenum;
+  declare TEXTURE_MIN_FILTER: GLenum; declare TEXTURE_MAG_FILTER: GLenum; declare TEXTURE_MAX_LEVEL: GLenum;
+  declare TEXTURE_WRAP_S: GLenum; declare TEXTURE_WRAP_T: GLenum; declare CLAMP_TO_EDGE: GLenum;
+  declare LINEAR: GLenum; declare RGBA: GLenum; declare UNSIGNED_BYTE: GLenum; declare UNSIGNED_INT: GLenum;
+  declare FRAMEBUFFER: GLenum; declare FRAMEBUFFER_COMPLETE: GLenum; declare DEPTH_ATTACHMENT: GLenum;
+  declare DEPTH_COMPONENT: GLenum; declare DEPTH_COMPONENT24: GLenum; declare VERTEX_SHADER: GLenum;
+  declare FRAGMENT_SHADER: GLenum; declare COMPILE_STATUS: GLenum; declare LINK_STATUS: GLenum;
+  declare VENDOR: GLenum; declare RENDERER: GLenum; declare RENDERBUFFER: GLenum;
+  declare COLOR_ATTACHMENT0: GLenum; declare RGBA16F: GLenum; declare RGBA8: GLenum; declare NEAREST: GLenum;
+  declare TRIANGLE_STRIP: GLenum; declare RED: GLenum; declare R32F: GLenum; declare RGBA32F: GLenum;
+  declare TEXTURE_CUBE_MAP: GLenum; declare DEPTH_COMPONENT16: GLenum; declare UNSIGNED_SHORT: GLenum;
+  declare INT: GLenum; declare COLOR_ATTACHMENT1: GLenum; declare DRAW_FRAMEBUFFER: GLenum;
+  declare READ_FRAMEBUFFER: GLenum; declare COLOR: GLenum; declare BUFFER_SIZE: GLenum;
+
+  constructor(options: FakeWebGLOptions = {}) {
     this.ops = [];
     this.programs = [];
     this.bufferUploads = new Map();
@@ -347,18 +622,18 @@ class FakeWebGLContext {
     this.BUFFER_SIZE = 0x8764;
   }
 
-  createShader(type) {
-    const shader = { type };
+  createShader(type: GLenum) {
+    const shader: FakeShader = { type };
     this.ops.push(["createShader", type]);
     return shader;
   }
 
-  shaderSource(shader, source) {
+  shaderSource(shader: FakeShader, source: string) {
     shader.source = source;
     this.ops.push(["shaderSource", shader.type, source.length]);
   }
 
-  compileShader(shader) {
+  compileShader(shader: FakeShader) {
     shader.compiled = true;
     this.ops.push(["compileShader", shader.type]);
   }
@@ -366,7 +641,7 @@ class FakeWebGLContext {
   // rejectShaderSources lets a test drive the REAL compile-failure path: any
   // shader whose source contains one of the listed substrings reports a failed
   // compile, exactly as a driver that rejects the GLSL would.
-  getShaderParameter(shader, param) {
+  getShaderParameter(shader: FakeShader | null, param: GLenum) {
     if (param !== this.COMPILE_STATUS) {
       return false;
     }
@@ -380,7 +655,7 @@ class FakeWebGLContext {
   }
 
   createProgram() {
-    const program = { id: this._nextProgramID++, attached: [] };
+    const program: FakeProgram = { id: this._nextProgramID++, attached: [] };
     this.programs.push(program);
     this.ops.push(["createProgram", program.id]);
     return program;
@@ -390,7 +665,7 @@ class FakeWebGLContext {
   // attached to `program`. Tests use it to name a program by what it draws
   // ("the one carrying the Selena fragment body") rather than by creation
   // order, which shifts whenever the renderer gains another built-in program.
-  programShaderSources(program) {
+  programShaderSources(program: FakeProgram | null) {
     if (!program || !Array.isArray(program.attached)) {
       return "";
     }
@@ -399,30 +674,30 @@ class FakeWebGLContext {
 
   // programMatching finds the single created program whose attached shader
   // sources contain `needle`.
-  programMatching(needle) {
+  programMatching(needle: string) {
     return this.programs.find((program) => this.programShaderSources(program).includes(needle)) || null;
   }
 
-  attachShader(program, shader) {
+  attachShader(program: FakeProgram, shader: FakeShader) {
     program.attached.push(shader);
     this.ops.push(["attachShader", shader.type]);
   }
 
-  linkProgram(program) {
+  linkProgram(program: FakeProgram) {
     program.linked = true;
     this.ops.push(["linkProgram", program.attached.length]);
   }
 
-  getProgramParameter(_program, param) {
+  getProgramParameter(_program: FakeProgram | null, param: GLenum) {
     return param === this.LINK_STATUS;
   }
 
-  getProgramInfoLog(_program) {
+  getProgramInfoLog(_program: FakeProgram | null) {
     this.ops.push(["getProgramInfoLog"]);
     return "";
   }
 
-  getShaderInfoLog(_shader) {
+  getShaderInfoLog(_shader: FakeShader | null) {
     this.ops.push(["getShaderInfoLog"]);
     return "";
   }
@@ -445,7 +720,7 @@ class FakeWebGLContext {
     return framebuffer;
   }
 
-  getAttribLocation(_program, name) {
+  getAttribLocation(_program: FakeProgram | null, name: string): GLint {
     this.ops.push(["getAttribLocation", name]);
     if (name === "a_position") return 0;
     if (name === "a_color") return 1;
@@ -460,70 +735,70 @@ class FakeWebGLContext {
     return -1;
   }
 
-  getUniformLocation(_program, name) {
+  getUniformLocation(_program: FakeProgram | null, name: string): FakeUniformLocation | null {
     this.ops.push(["getUniformLocation", name]);
     return { name };
   }
 
-  viewport(x, y, width, height) {
+  viewport(x: GLint, y: GLint, width: GLsizei, height: GLsizei) {
     this._viewport = [x,y,width,height];
     this.ops.push(["viewport", x, y, width, height]);
   }
 
-  clearColor(r, g, b, a) {
+  clearColor(r: GLclampf, g: GLclampf, b: GLclampf, a: GLclampf) {
     this.ops.push(["clearColor", r, g, b, a]);
   }
 
-  clear(mask) {
+  clear(mask: GLbitfield) {
     this.ops.push(["clear", mask]);
   }
 
-  clearDepth(value) {
+  clearDepth(value: GLclampf) {
     this.ops.push(["clearDepth", value]);
   }
 
-  useProgram(program) {
+  useProgram(program: FakeProgram | null) {
     this._activeProgram = program || null;
     this.ops.push(["useProgram", program && program.id]);
   }
 
-  bindBuffer(target, buffer) {
+  bindBuffer(target: GLenum, buffer: FakeBuffer | null) {
     if (target === this.ARRAY_BUFFER) {
       this._boundArrayBuffer = buffer || null;
     }
     this.ops.push(["bindBuffer", target, buffer && buffer.id]);
   }
 
-  bindTexture(target, texture) {
+  bindTexture(target: GLenum, texture: FakeTexture | null) {
     if (target === this.TEXTURE_2D) {
       this._boundTexture = texture || null;
     }
     this.ops.push(["bindTexture", target, texture && texture.id]);
   }
 
-  bindFramebuffer(target, framebuffer) {
+  bindFramebuffer(target: GLenum, framebuffer: FakeFramebuffer | null) {
     this.ops.push(["bindFramebuffer", target, framebuffer && framebuffer.id]);
   }
 
-  framebufferTexture2D(target, attachment, textarget, texture, level) {
+  framebufferTexture2D(target: GLenum, attachment: GLenum, textarget: GLenum, texture: FakeTexture | null, level: GLint) {
     this.ops.push(["framebufferTexture2D", target, attachment, textarget, texture && texture.id, level]);
   }
 
-  framebufferTextureLayer(target, attachment, texture, level, layer) {
+  framebufferTextureLayer(target: GLenum, attachment: GLenum, texture: FakeTexture | null, level: GLint, layer: GLint) {
     this.ops.push(["framebufferTextureLayer", target, attachment, texture && texture.id, level, layer]);
   }
 
-  texImage3D(target, level, format, width, height, layers) {
+  texImage3D(target: GLenum, level: GLint, format: GLint, width: GLsizei, height: GLsizei, layers: GLsizei) {
     this.ops.push(["texImage3D", target, level, format, width, height, layers]);
   }
 
-  readBuffer(value) { this.ops.push(["readBuffer", value]); }
+  readBuffer(value: GLenum) { this.ops.push(["readBuffer", value]); }
 
-  activeTexture(unit) {
+  activeTexture(unit: GLenum) {
     this.ops.push(["activeTexture", unit]);
   }
 
-  bufferData(target, data, usage) {
+  bufferData(target: GLenum, data: VertexData, usage: GLenum) {
     const bufferID = this._boundArrayBuffer && this._boundArrayBuffer.id;
     if (bufferID != null) {
       this.bufferUploads.set(bufferID, Array.from(data || []));
@@ -532,7 +807,7 @@ class FakeWebGLContext {
     this.ops.push(["bufferData", target, bufferID, data.length, usage]);
   }
 
-  getBufferParameter(target, param) {
+  getBufferParameter(target: GLenum, param: GLenum) {
     if (target === this.ARRAY_BUFFER && param === this.BUFFER_SIZE) {
       const bufferID = this._boundArrayBuffer && this._boundArrayBuffer.id;
       return bufferID == null ? 0 : this.bufferByteSizes.get(bufferID) || 0;
@@ -540,50 +815,50 @@ class FakeWebGLContext {
     return 0;
   }
 
-  bufferSubData(target, offset, data) {
+  bufferSubData(target: GLenum, offset: GLintptr, data: VertexData) {
     const bufferID = this._boundArrayBuffer && this._boundArrayBuffer.id;
     this.ops.push(["bufferSubData", target, bufferID, offset, data && data.length]);
   }
 
-  texParameteri(target, pname, param) {
+  texParameteri(target: GLenum, pname: GLenum, param: GLint) {
     this.ops.push(["texParameteri", target, pname, param]);
   }
 
-  generateMipmap(target) {
+  generateMipmap(target: GLenum) {
     this.ops.push(["generateMipmap", target]);
   }
 
-  texImage2D(...args) {
+  texImage2D(...args: TexImageArgs) {
     const textureID = this._boundTexture && this._boundTexture.id;
     this.textureUploads.set(textureID, args.length);
     this.ops.push(["texImage2D", textureID, args.length]);
   }
 
-  enableVertexAttribArray(location) {
+  enableVertexAttribArray(location: GLint) {
     this.ops.push(["enableVertexAttribArray", location]);
   }
 
-  vertexAttribPointer(location, size, type, normalized, stride, offset) {
+  vertexAttribPointer(location: GLint, size: GLint, type: GLenum, normalized: GLboolean, stride: GLsizei, offset: GLintptr) {
     this.ops.push(["vertexAttribPointer", location, size, type, normalized, stride, offset]);
   }
 
-  disableVertexAttribArray(location) {
+  disableVertexAttribArray(location: GLint) {
     this.ops.push(["disableVertexAttribArray", location]);
   }
 
-  vertexAttrib2f(location, x, y) {
+  vertexAttrib2f(location: GLint, x: GLfloat, y: GLfloat) {
     this.ops.push(["vertexAttrib2f", location, x, y]);
   }
 
-  vertexAttrib1f(location, x) {
+  vertexAttrib1f(location: GLint, x: GLfloat) {
     this.ops.push(["vertexAttrib1f", location, x]);
   }
 
-  vertexAttrib4f(location, x, y, z, w) {
+  vertexAttrib4f(location: GLint, x: GLfloat, y: GLfloat, z: GLfloat, w: GLfloat) {
     this.ops.push(["vertexAttrib4f", location, x, y, z, w]);
   }
 
-  drawArrays(mode, first, count) {
+  drawArrays(mode: GLenum, first: GLint, count: GLsizei) {
     // Element 4 records WHICH program was bound at draw time. Without it a
     // test can only prove that a draw happened, not that the intended shader
     // ran -- the exact blind spot that let a Selena mesh draw through the
@@ -595,106 +870,106 @@ class FakeWebGLContext {
   // renderSceneWebGLWorldBundle) issues indexed draws. Without this method any
   // scene carrying a LinesGeometry with an explicit width > 1 threw here
   // instead of rendering, so no test could cover a mixed lines+mesh frame.
-  drawElements(mode, count, type, offset) {
+  drawElements(mode: GLenum, count: GLsizei, type: GLenum, offset: GLintptr) {
     this.ops.push(["drawElements", mode, count, type, offset, this._activeProgram && this._activeProgram.id]);
   }
 
-  uniform4f(location, x, y, z, w) {
+  uniform4f(location: FakeUniformLocation | null, x: GLfloat, y: GLfloat, z: GLfloat, w: GLfloat) {
     this.ops.push(["uniform4f", location && location.name, x, y, z, w]);
   }
 
-  uniform3f(location, x, y, z) {
+  uniform3f(location: FakeUniformLocation | null, x: GLfloat, y: GLfloat, z: GLfloat) {
     this.ops.push(["uniform3f", location && location.name, x, y, z]);
   }
 
-  uniform1f(location, value) {
+  uniform1f(location: FakeUniformLocation | null, value: GLfloat) {
     this.ops.push(["uniform1f", location && location.name, value]);
   }
 
-  uniform1i(location, value) {
+  uniform1i(location: FakeUniformLocation | null, value: GLint) {
     this.ops.push(["uniform1i", location && location.name, value]);
   }
 
-  uniform3fv(location, values) { this.ops.push(["uniform3fv", location && location.name, Array.from(values)]); }
-  uniform4fv(location, values) { this.ops.push(["uniform4fv", location && location.name, Array.from(values)]); }
+  uniform3fv(location: FakeUniformLocation | null, values: ArrayLike<number>) { this.ops.push(["uniform3fv", location && location.name, Array.from(values)]); }
+  uniform4fv(location: FakeUniformLocation | null, values: ArrayLike<number>) { this.ops.push(["uniform4fv", location && location.name, Array.from(values)]); }
 
-  uniform2f(location, x, y) {
+  uniform2f(location: FakeUniformLocation | null, x: GLfloat, y: GLfloat) {
     this.ops.push(["uniform2f", location && location.name, x, y]);
   }
 
-  uniform1fv(location, value) {
+  uniform1fv(location: FakeUniformLocation | null, value: ArrayLike<number>) {
     this.ops.push(["uniform1fv", location && location.name, value && value.length, value && Array.from(value).slice(0, 4)]);
   }
 
-  uniformMatrix4fv(location, transpose, value) {
+  uniformMatrix4fv(location: FakeUniformLocation | null, transpose: GLboolean, value: ArrayLike<number>) {
     this.ops.push(["uniformMatrix4fv", location && location.name, Boolean(transpose), value && value.length]);
   }
 
-  uniformMatrix3fv(location, transpose, value) {
+  uniformMatrix3fv(location: FakeUniformLocation | null, transpose: GLboolean, value: ArrayLike<number>) {
     this.ops.push(["uniformMatrix3fv", location && location.name, Boolean(transpose), value && value.length]);
   }
 
-  enable(capability) {
+  enable(capability: GLenum) {
     this._enabledCapabilities.add(capability);
     this.ops.push(["enable", capability]);
   }
 
-  disable(capability) {
+  disable(capability: GLenum) {
     this._enabledCapabilities.delete(capability);
     this.ops.push(["disable", capability]);
   }
 
-  isEnabled(capability) {
+  isEnabled(capability: GLenum) {
     return this._enabledCapabilities.has(capability);
   }
 
-  blendFunc(src, dst) {
+  blendFunc(src: GLenum, dst: GLenum) {
     this.ops.push(["blendFunc", src, dst]);
   }
-  blendFuncSeparate(srcRGB, dstRGB, srcAlpha, dstAlpha) {
+  blendFuncSeparate(srcRGB: GLenum, dstRGB: GLenum, srcAlpha: GLenum, dstAlpha: GLenum) {
     this.ops.push(["blendFuncSeparate", srcRGB, dstRGB, srcAlpha, dstAlpha]);
   }
 
-  depthFunc(mode) {
+  depthFunc(mode: GLenum) {
     this.ops.push(["depthFunc", mode]);
   }
 
-  depthMask(flag) {
+  depthMask(flag: GLboolean) {
     this.ops.push(["depthMask", flag]);
   }
 
-  cullFace(face) {
+  cullFace(face: GLenum) {
     this.ops.push(["cullFace", face]);
   }
 
-  frontFace(mode) {
+  frontFace(mode: GLenum) {
     this.ops.push(["frontFace", mode]);
   }
 
-  deleteBuffer(buffer) {
+  deleteBuffer(buffer: FakeBuffer | null) {
     if (buffer && buffer.id != null) {
       this.bufferUploads.delete(buffer.id);
     }
     this.ops.push(["deleteBuffer", buffer && buffer.id]);
   }
 
-  deleteProgram(_program) {
+  deleteProgram(_program: FakeProgram | null) {
     this.ops.push(["deleteProgram"]);
   }
 
-  deleteShader(shader) {
+  deleteShader(shader: FakeShader | null) {
     this.ops.push(["deleteShader", shader && shader.type]);
   }
 
-  deleteFramebuffer(framebuffer) {
+  deleteFramebuffer(framebuffer: FakeFramebuffer | null) {
     this.ops.push(["deleteFramebuffer", framebuffer && framebuffer.id]);
   }
 
-  deleteTexture(texture) {
+  deleteTexture(texture: FakeTexture | null) {
     this.ops.push(["deleteTexture", texture && texture.id]);
   }
 
-  getExtension(name) {
+  getExtension(name: string): FakeWebGLExtension | null {
     if (name === "WEBGL_debug_renderer_info") {
       // Track every request regardless of availability — real browsers
       // (Firefox) log the deprecation warning on the mere getExtension()
@@ -720,7 +995,7 @@ class FakeWebGLContext {
     return null;
   }
 
-  getParameter(param) {
+  getParameter(param: GLenum): unknown {
     if (param === this.VIEWPORT) return this._viewport.slice();
     if (param === 0x9245) {
       return this._unmaskedVendor;
@@ -743,10 +1018,10 @@ class FakeWebGLContext {
     this.ops.push(["createVertexArray", vao.id]);
     return vao;
   }
-  bindVertexArray(vao) {
+  bindVertexArray(vao: FakeVertexArray | null) {
     this.ops.push(["bindVertexArray", vao && vao.id]);
   }
-  deleteVertexArray(vao) {
+  deleteVertexArray(vao: FakeVertexArray | null) {
     this.ops.push(["deleteVertexArray", vao && vao.id]);
   }
 
@@ -756,51 +1031,51 @@ class FakeWebGLContext {
     this.ops.push(["createRenderbuffer", rb.id]);
     return rb;
   }
-  bindRenderbuffer(target, rb) {
+  bindRenderbuffer(target: GLenum, rb: FakeRenderbuffer | null) {
     this.ops.push(["bindRenderbuffer", target, rb && rb.id]);
   }
-  renderbufferStorage(target, internalFormat, width, height) {
+  renderbufferStorage(target: GLenum, internalFormat: GLenum, width: GLsizei, height: GLsizei) {
     this.ops.push(["renderbufferStorage", target, internalFormat, width, height]);
   }
-  framebufferRenderbuffer(target, attachment, rbTarget, rb) {
+  framebufferRenderbuffer(target: GLenum, attachment: GLenum, rbTarget: GLenum, rb: FakeRenderbuffer | null) {
     this.ops.push(["framebufferRenderbuffer", target, attachment, rbTarget, rb && rb.id]);
   }
 
   // WebGL2 instancing (used by instanced mesh path)
-  vertexAttribDivisor(location, divisor) {
+  vertexAttribDivisor(location: GLint, divisor: GLuint) {
     this.ops.push(["vertexAttribDivisor", location, divisor]);
   }
-  drawArraysInstanced(mode, first, count, instances) {
+  drawArraysInstanced(mode: GLenum, first: GLint, count: GLsizei, instances: GLsizei) {
     this.ops.push(["drawArraysInstanced", mode, first, count, instances]);
   }
-  drawElementsInstanced(mode, count, type, offset, instances) {
+  drawElementsInstanced(mode: GLenum, count: GLsizei, type: GLenum, offset: GLintptr, instances: GLsizei) {
     this.ops.push(["drawElementsInstanced", mode, count, type, offset, instances]);
   }
 
   // WebGL2 draw buffers
-  drawBuffers(buffers) {
+  drawBuffers(buffers: GLenum[]) {
     this.ops.push(["drawBuffers", buffers && buffers.length]);
   }
 
   // WebGL2 additional methods
-  renderbufferStorageMultisample(target, samples, internalFormat, width, height) {
+  renderbufferStorageMultisample(target: GLenum, samples: GLsizei, internalFormat: GLenum, width: GLsizei, height: GLsizei) {
     this.ops.push(["renderbufferStorageMultisample", target, samples, internalFormat, width, height]);
   }
-  blitFramebuffer(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, mask, filter) {
+  blitFramebuffer(sx0: GLint, sy0: GLint, sx1: GLint, sy1: GLint, dx0: GLint, dy0: GLint, dx1: GLint, dy1: GLint, mask: GLbitfield, filter: GLenum) {
     this.ops.push(["blitFramebuffer", mask]);
   }
-  checkFramebufferStatus(target) {
+  checkFramebufferStatus(target: GLenum) {
     this.ops.push(["checkFramebufferStatus", target]);
     return this.FRAMEBUFFER_COMPLETE;
   }
-  vertexAttribIPointer(location, size, type, stride, offset) {
+  vertexAttribIPointer(location: GLint, size: GLint, type: GLenum, stride: GLsizei, offset: GLintptr) {
     this.ops.push(["vertexAttribIPointer", location, size, type, stride, offset]);
   }
-  texStorage3D(target, levels, internalFormat, width, height, depth) {
+  texStorage3D(target: GLenum, levels: GLsizei, internalFormat: GLenum, width: GLsizei, height: GLsizei, depth: GLsizei) {
     this.ops.push(["texStorage3D", target, levels, internalFormat, width, height, depth]);
   }
 
-  texStorage2D(target, levels, internalFormat, width, height) {
+  texStorage2D(target: GLenum, levels: GLsizei, internalFormat: GLenum, width: GLsizei, height: GLsizei) {
     this.ops.push(["texStorage2D", target, levels, internalFormat, width, height]);
   }
 }
@@ -811,12 +1086,15 @@ class FakeWebGLContext {
 // WebGPU renderer (16a-scene-webgpu.js) call on a canvas context: configure(),
 // getCurrentTexture()/createView(), and unconfigure().
 class FakeWebGPUCanvasContext {
+  declare ops: RecordedCall<{ configure: [descriptor: GPUCanvasConfiguration | null]; unconfigure: []; getCurrentTexture: [] }>[];
+  declare configured: GPUCanvasConfiguration | null;
+
   constructor() {
     this.ops = [];
     this.configured = null;
   }
 
-  configure(descriptor) {
+  configure(descriptor?: GPUCanvasConfiguration | null) {
     this.configured = descriptor || null;
     this.ops.push(["configure", descriptor || null]);
   }
@@ -826,7 +1104,7 @@ class FakeWebGPUCanvasContext {
     this.ops.push(["unconfigure"]);
   }
 
-  getCurrentTexture() {
+  getCurrentTexture(): { createView(): object } {
     this.ops.push(["getCurrentTexture"]);
     return {
       createView() {
@@ -836,7 +1114,7 @@ class FakeWebGPUCanvasContext {
   }
 }
 
-function fakeElementMatchesSelector(element, selector) {
+function fakeElementMatchesSelector(element: FakeNode | null | undefined, selector: string): boolean {
   if (!element || element.nodeType !== ELEMENT_NODE) {
     return false;
   }
@@ -844,13 +1122,13 @@ function fakeElementMatchesSelector(element, selector) {
   return groups.some((group) => fakeElementMatchesSelectorGroup(element, group));
 }
 
-function fakeElementMatchesSelectorGroup(element, selector) {
+function fakeElementMatchesSelectorGroup(element: FakeElement, selector: string): boolean {
   let source = String(selector || "").trim();
   if (!source) {
     return false;
   }
   let rejectedByNot = false;
-  source = source.replace(/:not\(([^()]*)\)/g, (_match, inner) => {
+  source = source.replace(/:not\(([^()]*)\)/g, (_match, inner: string) => {
     if (fakeElementMatchesSelectorGroup(element, inner)) {
       rejectedByNot = true;
     }
@@ -889,9 +1167,9 @@ function fakeElementMatchesSelectorGroup(element, selector) {
   return true;
 }
 
-function fakeElementQuerySelectorAll(root, selector, includeSelf = false) {
-  const matches = [];
-  const visit = (node, includeNode) => {
+function fakeElementQuerySelectorAll(root: FakeNode | null | undefined, selector: string, includeSelf = false) {
+  const matches: FakeElement[] = [];
+  const visit = (node: FakeNode | null | undefined, includeNode: boolean) => {
     if (!node || node.nodeType !== ELEMENT_NODE) {
       return;
     }
@@ -906,13 +1184,279 @@ function fakeElementQuerySelectorAll(root, selector, includeSelf = false) {
   return matches;
 }
 
+type ListenerOptions = boolean | AddEventListenerOptions | null;
+
 // DOM semantics: an options object contributes only its capture flag.
-function listenerCaptureFlag(options) {
+function listenerCaptureFlag(options: ListenerOptions | undefined) {
   return options !== null && typeof options === "object" ? Boolean(options.capture) : Boolean(options);
 }
 
+// What a listener receives. Tests and the runtime dispatch plain objects, so
+// only the type is sure. A listener that reads more says what it expects:
+// (event: { detail: { reason: string } }) => ...
+interface FakeEvent { type: string; detail?: Record<string, unknown>; [field: string]: unknown }
+// A method's parameter also accepts a narrower type, as the DOM's listeners do.
+type FakeListener<Expected = FakeEvent> = { handle(event: Expected & FakeEvent): unknown }["handle"];
+interface FakeListenerEntry { listener: FakeListener; capture: boolean; once: boolean }
+
+interface FakeContextCall { kind: string; options: WebGLContextAttributes | null; blockedByWebGPU?: boolean }
+
+interface FakeAnimation {
+  keyframes: Keyframe[] | PropertyIndexedKeyframes | null;
+  options: number | KeyframeAnimationOptions | undefined;
+  cancelled: boolean;
+  cancel(): void;
+  finished: Promise<void>;
+}
+
+// What the runtime's Scene3D code leaves on a mount. The runtime declares no
+// types for these records, so each one lists the fields that tests read.
+interface SceneObjectRecord {
+  id: string;
+  kind: string;
+  materialKind?: string; texture?: string; renderPass?: string;
+  wireframe?: boolean; depthWrite?: boolean;
+  opacity?: number; roughness?: number; metalness?: number;
+  vertices?: { positions: ArrayLike<number>; indices?: Uint16Array | Uint32Array | null };
+  points?: { x: number; y: number; z: number }[];
+  parentMatrix?: ArrayLike<number>;
+  cutaway?: Float32Array | null; cutawayCrowd?: Float32Array | null;
+  customUniforms?: Record<string, unknown>;
+  [field: string]: unknown;
+}
+interface SceneLightRecord {
+  id: string;
+  kind: string;
+  castShadow?: boolean; shadowCascades?: number;
+  [field: string]: unknown;
+}
+interface ScenePointsRecord { id: string; positions: ArrayLike<number>; [field: string]: unknown }
+interface ScenePostEffect { kind: string; name?: string; uniforms?: Record<string, unknown>; [field: string]: unknown }
+interface SceneModelRecord { id: string; animation: string; mixer?: object | null }
+
+interface SceneState {
+  objects: Map<string, SceneObjectRecord>;
+  lights: Map<string, SceneLightRecord>;
+  points: ScenePointsRecord[];
+  postEffects: ScenePostEffect[];
+  postFXMaxPixels: number;
+  computeGraphs: { module?: { sha256?: string }; params?: Record<string, number> }[];
+  waterSystems: object[];
+  _transitions: { startTime: number; duration: number; entry: object; delta: object; target: object }[];
+  _hydratedModelRecords?: { objects: string[] } | null;
+  _modelAnimations?: SceneModelRecord[]; _modelSkins?: SceneModelRecord[];
+  _modelHydrationGeneration?: number; _modelHydrationPromise?: Promise<unknown> | null;
+  _modelHydrationFailed?: boolean; _modelHydrationUncommitted?: boolean;
+  _gosxMotionController?: { active: boolean };
+}
+
+interface Vector3 { x: number; y: number; z: number }
+interface Pose extends Vector3 { heading: number; pitch: number; roll: number }
+// The camera that the page reports.
+interface SceneCamera extends Vector3 {
+  kind: string;
+  rotationX: number; rotationY: number; rotationZ: number;
+  fov: number; near: number; far: number; zoom: number;
+  left: number; right: number; top: number; bottom: number;
+}
+interface SceneOrbitRequest {
+  target?: Vector3;
+  minDistance?: number; maxDistance?: number;
+  pitchLimit?: number; minPitch?: number; maxPitch?: number;
+  minHeight?: number;
+}
+// The page keeps each field that a request leaves out.
+interface SceneCameraRequest extends Partial<SceneCamera> { transitionMS?: number; orbit?: SceneOrbitRequest }
+interface SceneCommand { kind: number; objectId?: string | number; data?: object }
+
+// Called before each draw. It returns how far the frame is between two steps.
+type SceneFrameHook = (nowMS: number, deltaMS: number, detached?: boolean) => number | void;
+interface SceneFrameDriver {
+  requestFrame(callback: (nowMS: number, info?: { views: unknown[] }) => void): number;
+  cancelFrame(handle: number): void;
+  onEnd?(listener: () => void): () => void;
+  released?(reason: string): void;
+}
+
+interface SceneHandle {
+  __gosxScene3DCommandReady: boolean;
+  __gosxMotionFrameStats?: { rejected: Record<string, number> };
+  applyCommands(commands: SceneCommand[]): Promise<{ applied: boolean }>;
+  applyLive(event: string, data: object): Promise<{ applied: boolean }>;
+  applyMotionFrame(batches: object[]): unknown;
+  updateSceneProps(props: Record<string, unknown>): void;
+  getAnimationClock(): { timeSeconds: number; paused: boolean; pending: boolean };
+  setAnimationClock(clock: { timeSeconds: unknown; paused?: unknown }): void;
+  setFrameHook(hook: SceneFrameHook | null): () => void;
+  setFrameDriver(driver: SceneFrameDriver | null): () => void;
+  getCamera(): SceneCamera;
+  setCamera(camera: SceneCameraRequest): boolean;
+  resetCamera(): boolean;
+  setOrbit(orbit: SceneOrbitRequest): boolean;
+  getFrameStats(): { frames: number; completeFrames: number; tier: string; governed: boolean; [reading: string]: unknown };
+  getFrameDiagnostics(): { computeBudgetScale: number; expensivePassCadence: number; executedPasses: string[] };
+  getTelemetry(): SceneTelemetry;
+  useWebGL(reason: string): Promise<boolean>;
+  dispose(): Promise<void>;
+}
+// A test that needs no scene uses a handle with only the calls it expects.
+// The command queue waits for applyCommands and ignores the result.
+type StubSceneHandle = Partial<Omit<SceneHandle, "applyCommands">> & { applyCommands?(commands: SceneCommand[]): Promise<unknown> };
+interface SceneTelemetry {
+  camera: SceneCamera;
+  // null when the scene has no orbit controls.
+  orbit: { target: Vector3; radius: number; yaw: number; pitch: number } | null;
+  selectionID: string;
+  lastPick: object | null;
+  rendererStats: object | null;
+  frameHook: { alpha: number } | null;
+  bundle: { builds: number; reuses: number };
+}
+
+interface SceneQualityState {
+  enabled: boolean;
+  mode?: "ladder";
+  reason: string;
+  validSamples: number;
+  measurement: string;
+  profile?: object;
+}
+
+interface SceneBackendTruth {
+  backend: string;
+  adapter?: string;
+  adapterInfo?: { vendor?: string; architecture?: string; device?: string; description?: string };
+}
+
+type WaterFrameCount = "ActiveCausticsResolution" | "ActiveObjectShadowResolution" | "CausticsResolution" | "DrawVertices"
+  | "DropDispatches" | "DroppedTicksThisFrame" | "LastDropEventID" | "LastObjectDisplacementEventID"
+  | "ManifestShaderSystems" | "NormalDispatches" | "ObjectShadowResolution" | "QualityRevision" | "SampledStateCopies"
+  | "SampledStateSyncSeq" | "SimulationCatchUpCap" | "SimulationTickSeq" | "SimulationTicks" | "SolverSubsteps"
+  | "SurfaceAboveDrawCalls" | "SurfaceBelowDrawCalls" | "SurfaceResolution" | "Vertices";
+// The renderer clears the readings before each frame, and sets those that apply.
+interface WebGPUFrameStats extends Partial<Record<`water${WaterFrameCount}`, number>> {
+  frameSeq: number;
+  bundleState?: string;
+  computeParticleDrawCalls?: number; computeParticleSoftDrawCalls?: number;
+  crowdAgents?: number; crowdBatches?: number; crowdCulling?: boolean; crowdOcclusion?: boolean;
+  meshDrawCalls?: number; shadowCasterDraws?: number;
+  postChain?: string; postEffects?: number;
+  sampleCount?: number;
+  taaActive?: number; taaHistoryValid?: number;
+  waterQualityTier?: string;
+}
+
+interface FluidObjectState {
+  pointerMode: string;
+  objects: Record<string, { velocity: { x: number; y: number; z: number } }>;
+}
+
+// The DOM that lies over a canvas board. An item keeps what it last wrote, so
+// that a frame without a change writes nothing.
+interface FakeBoardItem extends FakeElement {
+  _gosxText?: string; _gosxMarkup?: string;
+  _gosxColor?: string; _gosxFont?: string; _gosxTransform?: string;
+}
+interface FakeBoardLayer extends FakeElement { childNodes: FakeBoardItem[] }
+
+interface FakeElement {
+  __gosxScene3DState?: SceneState;
+  get __gosxScene3DHandle(): SceneHandle | undefined;
+  set __gosxScene3DHandle(handle: StubSceneHandle | undefined);
+  __gosxScene3DOwner?: object;
+  __gosxScene3DSentinels?: Map<string, FakeElement>;
+  __gosxScene3DCSSRevision?: number;
+  __gosxScene3DScheduleCounts?: Record<string, number>;
+  __gosxScene3DQualityState?: SceneQualityState;
+  __gosxScene3DRenderBackendTruth?: SceneBackendTruth;
+  __gosxScene3DWebGPUStats?: WebGPUFrameStats;
+  __gosxScene3DWebGPUProof?: { frameSeq: number };
+  __gosxScene3DWebGLStats?: { softDrawCalls: number };
+  __gosxScene3DRetainedGeometryStats?: { hits: number; misses: number; uploadCalls: number; cacheEntries: number };
+  __gosxScene3DWebGLTAAReadback?: { read: string; format: string; channels: Record<"r" | "g" | "b" | "a", string> };
+  __gosxScene3DFluidObjectState?: FluidObjectState;
+  __gosxScene3DFluidObjectControls?: object;
+  __gosxBoardLabelLayer?: FakeBoardLayer;
+  __gosxBoardHTMLLayer?: FakeBoardLayer;
+  __gosxResizeObserver?: FakeResizeObserver;
+  __gosxOceanWater?: Float64Array;
+  __gosxOceanWaterSinks?: Set<(water: Float64Array) => void>;
+  // On a form while the navigation script submits it.
+  __gosxSubmitPromise?: Promise<unknown>;
+  // The fake tree does not compute it. A test sets it for code that reads it.
+  isConnected?: boolean;
+}
+
+// A plain object. A test of the setProperty calls gives an element a style that has them.
+type StyleName = { [Name in keyof CSSStyleDeclaration]: CSSStyleDeclaration[Name] extends string ? Name : never }[keyof CSSStyleDeclaration];
+interface FakeStyle extends Partial<Record<Extract<StyleName, string>, string>> {
+  [customProperty: `--${string}`]: string;
+  setProperty?(name: string, value: string, priority?: string): unknown;
+  removeProperty?(name: string): unknown;
+}
+
 class FakeElement {
-  constructor(tagName, ownerDocument) {
+  declare readonly nodeType: typeof ELEMENT_NODE;
+  declare tagName: string;
+  declare ownerDocument: OwnerDocument;
+  declare parentNode: FakeParentNode | null;
+  declare childNodes: FakeChildNode[];
+  declare attributes: Map<string, string>;
+  declare dataset: DOMStringMap;
+  declare listeners: Map<string, FakeListenerEntry[]>;
+  declare value: string;
+  declare selectionStart: number; declare selectionEnd: number; declare selectionDirection?: string;
+  declare setSelectionRange?: (start: number, end: number, direction?: string) => void;
+  declare width: number; declare height: number;
+  declare style: FakeStyle;
+  declare _canvasContext: FakeCanvasContext2D | null;
+  declare _webglContext: FakeWebGLContext | null;
+  declare _webgpuContext?: Partial<FakeWebGPUCanvasContext> | null;
+  declare _capturedPointerID: number | null;
+  declare focusCalls: [options?: FocusOptions][];
+  declare scrollIntoViewCalls: [options: ScrollIntoViewOptions][];
+  declare requestSubmitCalls: [submitter: FakeElement | null][];
+  declare pointerLockCalls: [options: PointerLockOptions | null][];
+  declare clickCalls: [][]; declare submitCalls: [][]; declare loadCalls: [][]; declare playCalls: [][];
+  declare pauseCalls: [][]; declare fullscreenCalls: [][];
+  declare animateCalls: FakeAnimation[];
+  declare _innerHTML: string | null;
+  // Media elements only.
+  declare paused: boolean; declare ended: boolean; declare muted: boolean;
+  declare volume: number; declare playbackRate: number; declare currentTime: number; declare duration: number;
+  declare readyState: number;
+  declare error: { code?: number; message?: string } | null;
+  declare buffered: TimeRanges;
+  declare _canPlayTypes: Record<string, string>;
+  // Set by getContext.
+  declare lastContextKind?: string;
+  declare lastContextOptions?: WebGLContextAttributes | null;
+  declare contextCalls?: FakeContextCall[];
+  // Set by the tests and the runtime on the tags that use them.
+  declare src?: string; declare type?: string; declare nonce?: string;
+  declare content?: string | FakeDocumentFragment;
+  declare form?: FakeElement | null; declare formAction?: string; declare formMethod?: string;
+  declare checked?: boolean; declare disabled?: boolean; declare readOnly?: boolean; declare selectedIndex?: number;
+  declare files?: FakeFile[];
+  declare open?: boolean; declare hidden?: boolean;
+  declare clientWidth?: number; declare clientHeight?: number;
+  declare scrollTop?: number; declare scrollLeft?: number; declare scrollWidth?: number; declare scrollHeight?: number;
+  declare sheet?: object | null;
+  declare computedStyle?: ComputedStyleFixture;
+  declare classList?: { add(name: string): void; remove(name: string): void; contains(name: string): boolean };
+  declare showPopover?: () => void;
+  declare seekable?: TimeRanges;
+  declare requestPictureInPicture?: () => Promise<unknown>; declare requestPictureInPictureCalls?: number;
+  // The runtime's own handlers read no event, so a test may fire them without one.
+  declare onload?: { handle(event?: object): void }["handle"] | null;
+  declare onerror?: ((error?: unknown) => void) | null;
+  declare append?: (...nodes: FakeNode[]) => void;
+  declare transferControlToOffscreen?: () => object;
+  // Notes that the tests keep on an element.
+  declare __corpusKey?: string; declare __handle?: FakeElement; declare __webgpuClaimed?: boolean;
+  declare properties?: Map<string, string>;
+
+  constructor(tagName: string, ownerDocument?: OwnerDocument) {
     this.nodeType = ELEMENT_NODE;
     this.tagName = String(tagName || "div").toUpperCase();
     this.ownerDocument = ownerDocument;
@@ -963,20 +1507,20 @@ class FakeElement {
     this._canPlayTypes = Object.create(null);
   }
 
-  get id() {
+  get id(): string {
     return this.getAttribute("id") || "";
   }
 
-  set id(value) {
+  set id(value: string) {
     this.setAttribute("id", value);
   }
 
-  get parentElement() {
+  get parentElement(): FakeElement | null {
     return this.parentNode && this.parentNode.nodeType === ELEMENT_NODE ? this.parentNode : null;
   }
 
-  closest(selector) {
-    for (let element = this; element; element = element.parentElement) {
+  closest(selector: string): FakeElement | null {
+    for (let element: FakeElement | null = this; element; element = element.parentElement) {
       if (fakeElementMatchesSelector(element, selector)) return element;
     }
     return null;
@@ -998,11 +1542,11 @@ class FakeElement {
     return this.children[0] || null;
   }
 
-  get textContent() {
+  get textContent(): string {
     return this.childNodes.map((child) => child.textContent).join("");
   }
 
-  set textContent(value) {
+  set textContent(value: string | null | undefined) {
     this._innerHTML = null;
     this.childNodes = [];
     const textNode = new FakeTextNode(value, this.ownerDocument);
@@ -1010,14 +1554,14 @@ class FakeElement {
     this.childNodes.push(textNode);
   }
 
-  get innerHTML() {
+  get innerHTML(): string {
     if (this._innerHTML != null) {
       return this._innerHTML;
     }
     return this.childNodes.map((child) => child.textContent).join("");
   }
 
-  set innerHTML(value) {
+  set innerHTML(value: string | null | undefined) {
     this._innerHTML = String(value == null ? "" : value);
     this.childNodes = [];
     const text = fakeHTMLText(this._innerHTML);
@@ -1028,7 +1572,7 @@ class FakeElement {
     }
   }
 
-  appendChild(node) {
+  appendChild<T extends FakeNode>(node: T): T {
     if (node.nodeType === DOCUMENT_FRAGMENT_NODE) {
       while (node.firstChild) {
         this.appendChild(node.firstChild);
@@ -1078,7 +1622,7 @@ class FakeElement {
     return node;
   }
 
-  removeChild(node) {
+  removeChild<T extends FakeChildNode>(node: T): T {
     const idx = this.childNodes.indexOf(node);
     if (idx >= 0) {
       this.childNodes.splice(idx, 1);
@@ -1088,7 +1632,7 @@ class FakeElement {
     return node;
   }
 
-  insertBefore(node, before) {
+  insertBefore<T extends FakeChildNode>(node: T, before?: FakeChildNode | null): T {
     if (!before) {
       return this.appendChild(node);
     }
@@ -1121,12 +1665,12 @@ class FakeElement {
     return node;
   }
 
-  setAttribute(name, value) {
+  setAttribute(name: string, value: unknown) {
     this.attributes.set(name, String(value));
     if (String(name).startsWith("data-")) {
       const datasetKey = String(name)
         .slice(5)
-        .replace(/-([a-z])/g, (_match, letter) => letter.toUpperCase());
+        .replace(/-([a-z])/g, (_match, letter: string) => letter.toUpperCase());
       this.dataset[datasetKey] = String(value);
     }
     if (name === "id" && this.ownerDocument) {
@@ -1134,42 +1678,42 @@ class FakeElement {
     }
   }
 
-  getAttribute(name) {
-    return this.attributes.has(name) ? this.attributes.get(name) : null;
+  getAttribute(name: string): string | null {
+    return this.attributes.has(name) ? this.attributes.get(name)! : null;
   }
 
-  hasAttribute(name) {
+  hasAttribute(name: string) {
     return this.attributes.has(name);
   }
 
-  matches(selector) {
+  matches(selector: string) {
     return fakeElementMatchesSelector(this, selector);
   }
 
-  querySelectorAll(selector) {
+  querySelectorAll(selector: string) {
     return fakeElementQuerySelectorAll(this, selector, false);
   }
 
-  querySelector(selector) {
+  querySelector(selector: string) {
     return this.querySelectorAll(selector)[0] || null;
   }
 
-  removeAttribute(name) {
+  removeAttribute(name: string) {
     this.attributes.delete(name);
   }
 
-  addEventListener(type, listener, capture) {
+  addEventListener<E = FakeEvent>(type: string, listener: FakeListener<E>, capture?: ListenerOptions) {
     if (!this.listeners.has(type)) {
       this.listeners.set(type, []);
     }
-    this.listeners.get(type).push({
+    this.listeners.get(type)!.push({
       listener,
       capture: listenerCaptureFlag(capture),
       once: Boolean(capture !== null && typeof capture === "object" && capture.once),
     });
   }
 
-  removeEventListener(type, listener, capture) {
+  removeEventListener<E = FakeEvent>(type: string, listener: FakeListener<E>, capture?: ListenerOptions) {
     const current = this.listeners.get(type) || [];
     this.listeners.set(
       type,
@@ -1177,11 +1721,11 @@ class FakeElement {
     );
   }
 
-  listenerCount(type) {
+  listenerCount(type: string) {
     return (this.listeners.get(type) || []).length;
   }
 
-  contains(node) {
+  contains(node: FakeNode | null | undefined) {
     let current = node;
     while (current) {
       if (current === this) {
@@ -1192,16 +1736,16 @@ class FakeElement {
     return false;
   }
 
-  focus(...args) {
+  focus(...args: [options?: FocusOptions]) {
     this.focusCalls.push(args);
-    this.ownerDocument.activeElement = this;
+    this.ownerDocument!.activeElement = this;
   }
 
-  scrollIntoView(...args) {
+  scrollIntoView(...args: [options: ScrollIntoViewOptions]) {
     this.scrollIntoViewCalls.push(args);
   }
 
-  getBoundingClientRect() {
+  getBoundingClientRect(): FakeRect {
     return {
       left: 0,
       top: 0,
@@ -1212,7 +1756,11 @@ class FakeElement {
     };
   }
 
-  getContext(kind, options) {
+  getContext(kind: "2d", options?: object | null): FakeCanvasContext2D | null;
+  getContext(kind: "webgl" | "experimental-webgl" | "webgl2", options?: WebGLContextAttributes | null): FakeWebGLContext | null;
+  getContext(kind: "webgpu", options?: object | null): Partial<FakeWebGPUCanvasContext> | null;
+  getContext(kind: string, options?: WebGLContextAttributes | null): FakeCanvasContext2D | FakeWebGLContext | Partial<FakeWebGPUCanvasContext> | null;
+  getContext(kind: string, options?: WebGLContextAttributes | null) {
     if (this.tagName !== "CANVAS") {
       return null;
     }
@@ -1250,21 +1798,21 @@ class FakeElement {
     return null;
   }
 
-  setPointerCapture(pointerID) {
+  setPointerCapture(pointerID: number) {
     this._capturedPointerID = pointerID;
   }
 
-  hasPointerCapture(pointerID) {
+  hasPointerCapture(pointerID: number) {
     return this._capturedPointerID === pointerID;
   }
 
-  releasePointerCapture(pointerID) {
+  releasePointerCapture(pointerID: number) {
     if (this._capturedPointerID === pointerID) {
       this._capturedPointerID = null;
     }
   }
 
-  dispatchEvent(event) {
+  dispatchEvent<E extends FakeEvent>(event: E) {
     const listeners = (this.listeners.get(event.type) || []).slice();
     for (const entry of listeners) {
       if (entry.once) this.removeEventListener(event.type, entry.listener, entry.capture);
@@ -1277,7 +1825,7 @@ class FakeElement {
     this.clickCalls.push([]);
   }
 
-  requestSubmit(submitter) {
+  requestSubmit(submitter?: FakeElement | null) {
     this.requestSubmitCalls.push([submitter || null]);
   }
 
@@ -1300,8 +1848,8 @@ class FakeElement {
     this.paused = true;
   }
 
-  animate(keyframes, options) {
-    const animation = {
+  animate(keyframes: FakeAnimation["keyframes"], options?: FakeAnimation["options"]) {
+    const animation: FakeAnimation = {
       keyframes,
       options,
       cancelled: false,
@@ -1314,11 +1862,11 @@ class FakeElement {
     return animation;
   }
 
-  canPlayType(type) {
+  canPlayType(type: string) {
     return this._canPlayTypes[String(type)] || "";
   }
 
-  setCanPlayType(type, value) {
+  setCanPlayType(type: string, value: string | null) {
     this._canPlayTypes[String(type)] = String(value == null ? "" : value);
   }
 
@@ -1331,7 +1879,7 @@ class FakeElement {
     return Promise.resolve();
   }
 
-  requestPointerLock(options) {
+  requestPointerLock(options?: PointerLockOptions | null): Promise<void> | undefined {
     this.pointerLockCalls.push([options || null]);
     if (this.ownerDocument) {
       this.ownerDocument.pointerLockElement = this;
@@ -1340,7 +1888,7 @@ class FakeElement {
     return undefined;
   }
 
-  cloneNode(deep) {
+  cloneNode(deep?: boolean): FakeElement {
     const clone = new FakeElement(this.tagName.toLowerCase(), this.ownerDocument);
     for (const [name, value] of this.attributes.entries()) {
       clone.setAttribute(name, value);
@@ -1368,7 +1916,7 @@ class FakeElement {
   }
 }
 
-function adoptNode(node, ownerDocument) {
+function adoptNode(node: FakeNode, ownerDocument: FakeDocument) {
   node.ownerDocument = ownerDocument;
   if (node.nodeType === ELEMENT_NODE) {
     for (const child of node.childNodes) {
@@ -1378,6 +1926,34 @@ function adoptNode(node, ownerDocument) {
 }
 
 class FakeDocument {
+  declare readyState: string;
+  declare visibilityState: string;
+  declare byID: Map<string, FakeElement>;
+  declare eventListeners: Map<string, FakeListener[]>;
+  declare dispatchedEvents: FakeEvent[];
+  declare documentElement: FakeElement;
+  declare head: FakeElement;
+  declare body: FakeElement;
+  declare activeElement: FakeElement | null;
+  declare fullscreenElement: FakeElement | null;
+  declare pointerLockElement: FakeElement | null;
+  declare title: string;
+  declare disableCanvas2D: boolean;
+  declare createWebGLContext: (() => FakeWebGLContext | null) | null;
+  declare createWebGL2Context?: () => FakeWebGLContext | null;
+  declare createWebGPUContext?: () => Partial<FakeWebGPUCanvasContext> | null;
+  declare scriptLoader: ((src: string, script: FakeElement) => void) | null;
+  declare inlineScriptLoader?: (script: FakeElement) => void;
+  declare measureText?: (text: string, font: string) => number;
+  declare fonts?: FakeFontSet;
+  // Set by the tests that need them.
+  declare hidden?: boolean; declare baseURI?: string;
+  declare currentScript?: FakeElement | null; declare scripts?: FakeElement[];
+  declare styleSheets?: object[];
+  declare pictureInPictureElement?: FakeElement | null; declare pictureInPictureEnabled?: boolean;
+  declare exitPictureInPicture?: () => Promise<unknown>;
+  declare startViewTransition?: (commit: () => unknown) => object;
+
   constructor() {
     this.readyState = "complete";
     this.visibilityState = "visible";
@@ -1399,11 +1975,11 @@ class FakeDocument {
     this.scriptLoader = null;
   }
 
-  createElement(tagName) {
+  createElement(tagName: string) {
     return new FakeElement(tagName, this);
   }
 
-  createTextNode(text) {
+  createTextNode(text: string) {
     return new FakeTextNode(text, this);
   }
 
@@ -1411,26 +1987,26 @@ class FakeDocument {
     return new FakeDocumentFragment(this);
   }
 
-  getElementById(id) {
+  getElementById(id: string) {
     return this.byID.get(id) || null;
   }
 
-  querySelectorAll(selector) {
+  querySelectorAll(selector: string) {
     return fakeElementQuerySelectorAll(this.documentElement, selector, true);
   }
 
-  querySelector(selector) {
+  querySelector(selector: string) {
     return this.querySelectorAll(selector)[0] || null;
   }
 
-  addEventListener(type, listener) {
+  addEventListener<E = FakeEvent>(type: string, listener: FakeListener<E>) {
     if (!this.eventListeners.has(type)) {
       this.eventListeners.set(type, []);
     }
-    this.eventListeners.get(type).push(listener);
+    this.eventListeners.get(type)!.push(listener);
   }
 
-  removeEventListener(type, listener) {
+  removeEventListener<E = FakeEvent>(type: string, listener: FakeListener<E>) {
     const current = this.eventListeners.get(type) || [];
     this.eventListeners.set(
       type,
@@ -1438,7 +2014,7 @@ class FakeDocument {
     );
   }
 
-  dispatchEvent(event) {
+  dispatchEvent<E extends FakeEvent>(event: E) {
     this.dispatchedEvents.push(event);
     const listeners = this.eventListeners.get(event.type) || [];
     for (const listener of listeners) {
@@ -1458,7 +2034,7 @@ class FakeDocument {
     this.dispatchEvent({ type: "pointerlockchange", target: this });
   }
 
-  indexNode(node) {
+  indexNode(node: FakeNode) {
     if (node.nodeType !== ELEMENT_NODE) {
       return;
     }
@@ -1472,19 +2048,22 @@ class FakeDocument {
 }
 
 class FakeFontSet {
+  declare listeners: Map<string, FakeListener[]>;
+  declare ready: Promise<unknown> | null;
+
   constructor() {
     this.listeners = new Map();
     this.ready = null;
   }
 
-  addEventListener(type, listener) {
+  addEventListener<E = FakeEvent>(type: string, listener: FakeListener<E>) {
     if (!this.listeners.has(type)) {
       this.listeners.set(type, []);
     }
-    this.listeners.get(type).push(listener);
+    this.listeners.get(type)!.push(listener);
   }
 
-  dispatch(type) {
+  dispatch(type: string) {
     const listeners = this.listeners.get(type) || [];
     for (const listener of listeners) {
       listener({ type });
@@ -1492,17 +2071,23 @@ class FakeFontSet {
   }
 }
 
+interface FakeRect { left?: number; top?: number; width?: number; height?: number; right?: number; bottom?: number }
+interface FakeResizeEntry { target: FakeElement; contentRect: FakeRect }
+
 class FakeResizeObserver {
-  constructor(callback) {
+  declare callback: (entries: FakeResizeEntry[]) => void;
+  declare targets: Set<FakeElement>;
+
+  constructor(callback: (entries: FakeResizeEntry[]) => void) {
     this.callback = callback;
     this.targets = new Set();
   }
 
-  observe(target) {
+  observe(target: FakeElement) {
     this.targets.add(target);
   }
 
-  unobserve(target) {
+  unobserve(target: FakeElement) {
     this.targets.delete(target);
   }
 
@@ -1510,7 +2095,7 @@ class FakeResizeObserver {
     this.targets.clear();
   }
 
-  trigger(targets) {
+  trigger(targets?: FakeElement[]) {
     const list = Array.isArray(targets) && targets.length > 0 ? targets : Array.from(this.targets);
     this.callback(list.map((target) => ({
       target,
@@ -1521,14 +2106,20 @@ class FakeResizeObserver {
   }
 }
 
+interface FakeIntersectionEntry { target: object; isIntersecting: boolean; intersectionRatio?: number }
+
 class FakeIntersectionObserver {
-  constructor(callback, options = {}) {
+  declare callback: (entries: FakeIntersectionEntry[]) => void;
+  declare options: IntersectionObserverInit;
+  declare targets: Set<FakeElement>;
+
+  constructor(callback: (entries: FakeIntersectionEntry[]) => void, options: IntersectionObserverInit = {}) {
     this.callback = callback;
     this.options = options;
     this.targets = new Set();
   }
 
-  observe(target) {
+  observe(target: FakeElement) {
     this.targets.add(target);
   }
 
@@ -1536,7 +2127,7 @@ class FakeIntersectionObserver {
     this.targets.clear();
   }
 
-  trigger(entries) {
+  trigger(entries?: FakeIntersectionEntry[]) {
     let list = entries;
     if (!Array.isArray(list) || list.length === 0) {
       list = Array.from(this.targets).map((target) => ({
@@ -1555,14 +2146,20 @@ class FakeIntersectionObserver {
   }
 }
 
+interface FakeMutationRecord { target?: FakeNode; type: string; attributeName?: string; removedNodes?: FakeNode[] }
+
 class FakeMutationObserver {
-  constructor(callback) {
+  declare callback: (records: FakeMutationRecord[]) => void;
+  declare targets: Set<FakeNode>;
+  declare options: { target: FakeNode; options: MutationObserverInit }[];
+
+  constructor(callback: (records: FakeMutationRecord[]) => void) {
     this.callback = callback;
     this.targets = new Set();
     this.options = [];
   }
 
-  observe(target, options = {}) {
+  observe(target: FakeNode, options: MutationObserverInit = {}) {
     this.targets.add(target);
     this.options.push({ target, options });
   }
@@ -1572,7 +2169,7 @@ class FakeMutationObserver {
     this.options = [];
   }
 
-  trigger(records) {
+  trigger(records?: FakeMutationRecord[]) {
     const list = Array.isArray(records) && records.length > 0 ? records : Array.from(this.targets).map((target) => ({
       target,
       type: "attributes",
@@ -1583,18 +2180,20 @@ class FakeMutationObserver {
 }
 
 class FakeListenerTarget {
+  declare listeners: Map<string, FakeListener[]>;
+
   constructor() {
     this.listeners = new Map();
   }
 
-  addEventListener(type, listener) {
+  addEventListener<E = FakeEvent>(type: string, listener: FakeListener<E>) {
     if (!this.listeners.has(type)) {
       this.listeners.set(type, []);
     }
-    this.listeners.get(type).push(listener);
+    this.listeners.get(type)!.push(listener);
   }
 
-  removeEventListener(type, listener) {
+  removeEventListener<E = FakeEvent>(type: string, listener: FakeListener<E>) {
     const current = this.listeners.get(type) || [];
     this.listeners.set(
       type,
@@ -1602,7 +2201,7 @@ class FakeListenerTarget {
     );
   }
 
-  dispatchEvent(event) {
+  dispatchEvent<E extends FakeEvent>(event: E) {
     const current = this.listeners.get(event.type) || [];
     for (const listener of current) {
       listener(event);
@@ -1610,27 +2209,30 @@ class FakeListenerTarget {
     return true;
   }
 
-  listenerCount(type) {
+  listenerCount(type: string) {
     return (this.listeners.get(type) || []).length;
   }
 }
 
 class FakeMediaQueryList extends FakeListenerTarget {
-  constructor(query, matches) {
+  declare media: string;
+  declare matches: boolean;
+
+  constructor(query: string, matches: boolean) {
     super();
     this.media = String(query);
     this.matches = Boolean(matches);
   }
 
-  addListener(listener) {
+  addListener<E = FakeEvent>(listener: FakeListener<E>) {
     this.addEventListener("change", listener);
   }
 
-  removeListener(listener) {
+  removeListener<E = FakeEvent>(listener: FakeListener<E>) {
     this.removeEventListener("change", listener);
   }
 
-  dispatch(matches) {
+  dispatch(matches?: boolean) {
     if (typeof matches === "boolean") {
       this.matches = matches;
     }
@@ -1642,18 +2244,51 @@ class FakeMediaQueryList extends FakeListenerTarget {
   }
 }
 
+interface FakeResponseInit {
+  ok?: boolean;
+  status?: number;
+  text?: string;
+  bytes?: number[] | Uint8Array;
+  url?: string;
+  headers?: Record<string, string>;
+}
+
+// What a route answers a fetch with. A handler computes its answer. Being a
+// function, it has no text or status for the <script src> loader to read.
+interface FetchReply extends FakeResponseInit { delayMs?: number }
+type FetchAnswer = FetchReply | null | undefined;
+type FetchHandler = { answer(url: string, init: FakeFetchInit, callCount: number): FetchAnswer | Promise<FetchAnswer> }["answer"]
+  & { text?: undefined; status?: undefined; delayMs?: undefined };
+type FetchRoute = FetchReply | FetchHandler;
+
+// A test that reads the bodies names the kind that its page sends:
+// createContext<unknown, FakeFormData>({ ... }).
+type FetchBody = string | FakeFormData | URLSearchParams | null;
+interface FakeFetchInit<Body extends FetchBody = FetchBody> extends Omit<RequestInit, "body" | "headers"> {
+  headers?: Record<string, string>;
+  body?: Body;
+}
+
 class FakeResponse {
-  constructor(options) {
+  declare ok: boolean;
+  declare status: number;
+  declare url: string;
+  declare headers: { get(name: string): string | null };
+  declare _text: string;
+  declare _bytes: number[] | Uint8Array;
+  declare _headers: Record<string, string>;
+
+  constructor(options: FakeResponseInit) {
     this.ok = options.ok !== false;
     this.status = options.status || 200;
     this._text = options.text || "";
     this._bytes = options.bytes || [];
     this.url = options.url || "";
-    const headerEntries = Object.entries(options.headers || {}).map(([key, value]) => [String(key).toLowerCase(), String(value)]);
+    const headerEntries = Object.entries(options.headers || {}).map(([key, value]): [string, string] => [String(key).toLowerCase(), String(value)]);
     const headerMap = new Map(headerEntries);
     this._headers = Object.fromEntries(headerEntries);
     this.headers = {
-      get(name) {
+      get(name: string) {
         return headerMap.get(String(name || "").toLowerCase()) || null;
       },
     };
@@ -1688,7 +2323,7 @@ class FakeResponse {
 // client/runtime/wasm/loader.ts computes from the real fetched artifact. This
 // keeps the fixture hash honest instead of pinning it to a constant that
 // would pass regardless of which bytes the route serves.
-function runtimeAssetHashForRoute(route) {
+function runtimeAssetHashForRoute(route: FetchRoute | undefined) {
   const bytes = route && typeof route !== "function" && Array.isArray(route.bytes) ? route.bytes : [];
   return nodeCrypto.createHash("sha256").update(Buffer.from(Uint8Array.from(bytes))).digest("hex").slice(0, 16);
 }
@@ -1780,9 +2415,11 @@ function buildMinimalGLBBytes() {
   return Array.from(glb);
 }
 
+interface GLTFBufferView { buffer: number; byteOffset: number; byteLength: number; target?: number }
+
 function buildPointLineGLBBytes() {
-  const chunks = [];
-  const bufferViews = [];
+  const chunks: Buffer[] = [];
+  const bufferViews: GLTFBufferView[] = [];
   let byteOffset = 0;
 
   function alignBuffer() {
@@ -1793,10 +2430,10 @@ function buildPointLineGLBBytes() {
     }
   }
 
-  function appendTypedArray(typed, target) {
+  function appendTypedArray(typed: ArrayBufferView, target?: number) {
     alignBuffer();
     const bytes = Buffer.from(typed.buffer, typed.byteOffset, typed.byteLength);
-    const view = { buffer: 0, byteOffset, byteLength: bytes.length };
+    const view: GLTFBufferView = { buffer: 0, byteOffset, byteLength: bytes.length };
     if (target) {
       view.target = target;
     }
@@ -1910,10 +2547,10 @@ function buildPointLineGLBBytes() {
   return Array.from(glb);
 }
 
-function buildSkinnedGLBBytes(options = {}) {
+function buildSkinnedGLBBytes(options: { jointCount?: number } = {}) {
   const jointCount = Math.max(2, Math.floor(options.jointCount || 2));
-  const chunks = [];
-  const bufferViews = [];
+  const chunks: Buffer[] = [];
+  const bufferViews: GLTFBufferView[] = [];
   let byteOffset = 0;
 
   function alignBuffer() {
@@ -1924,11 +2561,11 @@ function buildSkinnedGLBBytes(options = {}) {
     }
   }
 
-  function appendTypedArray(typed, target) {
+  function appendTypedArray(typed: ArrayBufferView, target?: number) {
     alignBuffer();
     const viewIndex = bufferViews.length;
     const bytes = Buffer.from(typed.buffer, typed.byteOffset, typed.byteLength);
-    const view = { buffer: 0, byteOffset, byteLength: bytes.length };
+    const view: GLTFBufferView = { buffer: 0, byteOffset, byteLength: bytes.length };
     if (target) {
       view.target = target;
     }
@@ -2072,7 +2709,13 @@ function buildSkinnedGLBBytes(options = {}) {
 // MIME type, and byte size — never real bytes, since the fake fetch layer
 // never reads a request body.
 class FakeFile {
-  constructor(name, type, size) {
+  declare name: string;
+  declare type: string;
+  declare size: number;
+  declare lastModified: number;
+  declare readonly __isFakeFile: true;
+
+  constructor(name: string, type: string, size: number) {
     this.name = String(name || "");
     this.type = String(type || "");
     this.size = Number.isFinite(size) ? size : 0;
@@ -2088,9 +2731,9 @@ type FakeFormSubmitter = {
 };
 
 class FakeFormData {
-  values: [string, unknown][];
+  values: [name: string, value: string | FakeFile][];
 
-  constructor(form: { getAttribute(name: string): string | null; hasAttribute(name: string): boolean } | null | undefined, submitter?: FakeFormSubmitter | null) {
+  constructor(form: FakeElement | null | undefined, submitter?: FakeFormSubmitter | null) {
     this.values = [];
     if (form) {
       this._collect(form);
@@ -2109,7 +2752,7 @@ class FakeFormData {
     return this.values.filter((entry) => entry[0] === name).map((entry) => entry[1]);
   }
 
-  append(name, value) {
+  append(name: string | null, value: string | FakeFile | null) {
     if (value && typeof value === "object" && value.__isFakeFile) {
       this.values.push([String(name), value]);
       return;
@@ -2117,22 +2760,22 @@ class FakeFormData {
     this.values.push([String(name), String(value == null ? "" : value)]);
   }
 
-  has(name) {
+  has(name: string) {
     return this.values.some((entry) => entry[0] === name);
   }
 
-  get(name) {
+  get(name: string) {
     const found = this.values.find((entry) => entry[0] === name);
     return found ? found[1] : null;
   }
 
-  forEach(callback, thisArg) {
+  forEach(callback: (value: string | FakeFile, name: string, form: FakeFormData) => void, thisArg?: unknown) {
     for (const [name, value] of this.values) {
       callback.call(thisArg, value, name, this);
     }
   }
 
-  _collect(node) {
+  _collect(node: FakeElement) {
     if (!node || node.nodeType !== ELEMENT_NODE) {
       return;
     }
@@ -2152,38 +2795,242 @@ class FakeFormData {
 }
 
 function createConsoleSpy() {
-  const logs = { error: [], warn: [], log: [] };
+  const logs: Record<"error" | "warn" | "log", string[]> = { error: [], warn: [], log: [] };
   return {
     logs,
     console: {
-      error: (...args) => logs.error.push(args.map(String).join(" ")),
-      warn: (...args) => logs.warn.push(args.map(String).join(" ")),
-      log: (...args) => logs.log.push(args.map(String).join(" ")),
+      error: (...args: unknown[]) => logs.error.push(args.map(String).join(" ")),
+      warn: (...args: unknown[]) => logs.warn.push(args.map(String).join(" ")),
+      log: (...args: unknown[]) => logs.log.push(args.map(String).join(" ")),
     },
   };
 }
 
-function numberOr(value, fallback) {
+function numberOr(value: unknown, fallback: number) {
   const num = Number(value);
   return Number.isFinite(num) ? num : fallback;
 }
 
-function createComputedStyleSnapshot(element, options) {
+// A property of the style by its name, in camel case or as CSS spells it.
+interface ComputedStyleFixture { getPropertyValue?(name: string): unknown; [property: string]: unknown }
+
+function createComputedStyleSnapshot(
+  element: FakeElement | null,
+  options: Pick<RuntimeTestOptions, "getComputedStyle">,
+) {
   const fromOption = typeof options.getComputedStyle === "function" ? options.getComputedStyle(element) : null;
-  const source = Object.assign({}, element && element.computedStyle ? element.computedStyle : {}, fromOption || {});
+  const source: ComputedStyleFixture = Object.assign({}, element && element.computedStyle ? element.computedStyle : {}, fromOption || {});
   if (typeof source.getPropertyValue !== "function") {
-    source.getPropertyValue = function getPropertyValue(name) {
+    source.getPropertyValue = function getPropertyValue(name: string) {
       if (Object.prototype.hasOwnProperty.call(source, name)) {
         return source[name];
       }
-      const camel = String(name || "").replace(/-([a-z])/g, (_match, letter) => String(letter || "").toUpperCase());
+      const camel = String(name || "").replace(/-([a-z])/g, (_match, letter: string) => String(letter || "").toUpperCase());
       return Object.prototype.hasOwnProperty.call(source, camel) ? source[camel] : "";
     };
   }
   return source;
 }
 
-function createContext(options) {
+// How the page hydrates an island: __gosx_hydrate(id, component, props, program,
+// format). A shared engine puts the surface kind in front of the same values.
+type HydrateArgs = [id: string, component: string, propsJSON: string, program: string | Uint8Array, format: string];
+type HydrateCall = HydrateArgs | [surface: "scene3d", ...engine: HydrateArgs];
+type EngineHydrateCall = (string | Uint8Array)[];
+type RenderEngineArgs = [id: string, timeSeconds: number, width: number, height: number];
+
+// The pixels that a "pixel-surface" engine draws into.
+interface EnginePixelSurface {
+  id: string;
+  width: number;
+  height: number;
+  stride: number;
+  scaling: string;
+  clearColor: number[];
+  vsync: boolean;
+  pixels: Uint8ClampedArray;
+  readonly mount: FakeElement;
+  readonly canvas: FakeElement | null;
+  readonly context: FakeCanvasContext2D | null;
+  clear(): EnginePixelSurface;
+  layout(): unknown;
+  present(): EnginePixelSurface;
+  toPixel(windowX: number, windowY: number): { x: number; y: number; inside: boolean };
+  dispose(): void;
+}
+
+interface SceneRenderBundle {
+  camera: Record<string, unknown>;
+  labels: Record<string, unknown>[];
+  html: Record<string, unknown>[];
+  surfaces?: Record<string, unknown>[];
+}
+
+interface EngineRuntime {
+  mode: string;
+  available(): boolean;
+  hydrateFromProgramRef(): Promise<unknown>;
+  tick(): unknown;
+  renderFrame(timeSeconds: number, width: number, height: number): SceneRenderBundle | null;
+  frame(): EnginePixelSurface | null;
+  pixelSurface(): EnginePixelSurface | null;
+  dispose(): void;
+}
+
+interface CapabilityStatus { ok: boolean; requested: string[]; required: string[]; supported: string[]; missing: string[] }
+
+// What the runtime passes to an engine factory.
+interface EngineFactoryContext {
+  id: string;
+  kind: string;
+  component: string;
+  mount: FakeElement;
+  props: Record<string, unknown>;
+  capabilities: string[];
+  requiredCapabilities: string[];
+  capabilityStatus: CapabilityStatus;
+  programRef: string;
+  runtimeMode: string;
+  runtime: EngineRuntime;
+  // The runtime leaves these out: an engine gets no access to the page.
+  window?: undefined; document?: undefined;
+}
+type EngineFactory = { create(context: EngineFactoryContext): unknown }["create"];
+
+interface PageManifest {
+  runtime?: { path?: string; hash?: string; manifestHash?: string; variant?: string; featureMask?: number };
+  [section: string]: unknown;
+}
+
+interface FakeVisualViewport extends FakeListenerTarget { offsetLeft?: number; offsetTop?: number; width?: number; height?: number }
+
+// What a test chooses about the page. The on... functions stand for the shared
+// WASM runtime's exports, and what they return goes back to the page.
+interface RuntimeTestOptions<Socket = unknown> extends FakeWebGLOptions {
+  elements?: FakeNode[];
+  manifest?: PageManifest;
+  fetchRoutes?: Record<string, FetchRoute>;
+  parseHTML?: (html: string) => unknown;
+  engineFactories?: Record<string, EngineFactory>;
+  hostCompatibility?: boolean;
+  navigationCompanionMode?: CompanionMode;
+  scene3DLazyChunks?: boolean;
+
+  disableCanvas2D?: boolean;
+  enableWebGL?: boolean;
+  enableWebGL2?: boolean;
+  enableWebGPU?: boolean;
+  createWebGLContext?: () => FakeWebGLContext | null;
+  createWebGL2Context?: () => FakeWebGLContext | null;
+  // A test may give a double that has only the calls its scene makes.
+  createWebGPUContext?: () => Partial<FakeWebGPUCanvasContext> | null;
+  navigatorGPU?: { requestAdapter(options?: GPURequestAdapterOptions): Promise<object | null>; getPreferredCanvasFormat?(): string };
+  webgpuAdapter?: object;
+  webgpuDevice?: object;
+
+  devicePixelRatio?: number;
+  deviceMemory?: number;
+  hardwareConcurrency?: number;
+  maxTouchPoints?: number;
+  userAgent?: string;
+  visibilityState?: string;
+  prefersReducedMotion?: boolean;
+  matchMedia?: Record<string, boolean>;
+  visualViewport?: false;
+  visualViewportOffsetLeft?: number;
+  visualViewportOffsetTop?: number;
+  visualViewportWidth?: number;
+  visualViewportHeight?: number;
+  fonts?: FakeFontSet;
+  measureText?: (text: string, font: string) => number;
+  getComputedStyle?: (element: FakeElement | null) => ComputedStyleFixture | null | undefined;
+  getGamepads?: () => (object | null)[];
+  performanceNow?: () => number;
+  createWebSocket?: (url: string) => Socket;
+  AudioContext?: new (options?: AudioContextOptions) => object;
+  webkitAudioContext?: new (options?: AudioContextOptions) => object;
+
+  onHydrate?: (...args: HydrateCall) => unknown;
+  onHydrateCompute?: (...args: HydrateArgs) => unknown;
+  onHydrateEngine?: (...args: EngineHydrateCall) => unknown;
+  onAction?: (id: string, handler: string, eventJSON: string) => unknown;
+  onDispose?: (id: string) => unknown;
+  onTickEngine?: (id: string) => unknown;
+  onRenderEngine?: (...args: RenderEngineArgs) => unknown;
+  onDisposeEngine?: (id: string) => unknown;
+  onSetSharedSignal?: (name: string, valueJSON: string) => unknown;
+  onSetInputBatch?: (batchJSON: string) => unknown;
+}
+
+// The page under test, and a record of what it did.
+interface RuntimeTestEnv<Socket = unknown, Body extends FetchBody = FetchBody> {
+  context: SandboxContext;
+  document: FakeDocument;
+  consoleLogs: ReturnType<typeof createConsoleSpy>["logs"];
+  fetchCalls: { url: string; init: FakeFetchInit<Body> }[];
+  imageLoads: string[];
+  scrollCalls: [options: ScrollToOptions][];
+  sockets: Socket[];
+  windowListeners: Map<string, FakeListener[]>;
+  visualViewport: FakeVisualViewport | null;
+  mediaQueries: Map<string, FakeMediaQueryList>;
+  matchMedia(query: string): FakeMediaQueryList;
+  resizeObservers: FakeResizeObserver[];
+  intersectionObservers: FakeIntersectionObserver[];
+  mutationObservers: FakeMutationObserver[];
+
+  hydrateCalls: HydrateCall[];
+  computeHydrateCalls: HydrateArgs[];
+  actionCalls: [id: string, handler: string, eventJSON: string][];
+  disposeCalls: [id: string][];
+  engineHydrateCalls: EngineHydrateCall[];
+  engineTickCalls: [id: string][];
+  engineRenderCalls: RenderEngineArgs[];
+  engineDisposeCalls: [id: string][];
+  sharedSignalCalls: [name: string, valueJSON: string][];
+  inputBatchCalls: [batchJSON: string][];
+  // For a test's own engine factories to fill.
+  engineMounts: unknown[];
+  engineDisposals: unknown[];
+}
+
+// What createWebSocket gives the page, for a hub or a synced video. The page sets
+// binaryType and the handlers, and it sets the handlers to null when it lets go of the socket.
+interface FakeSocket {
+  url: string; readyState?: number; binaryType?: string;
+  send?(payload: string | ArrayBuffer): void;
+  close(): void;
+  onopen?: (() => void) | null; onclose?: (() => void) | null;
+  onerror?: ((error?: Error) => void) | null; onmessage?: ((event: { data: unknown }) => void) | null;
+}
+
+// With enableWebGL2, each canvas that the page makes has a WebGL 2 context.
+interface WebGL2Canvas extends FakeElement {
+  getContext: ((kind: "webgl2", options?: WebGLContextAttributes | null) => FakeWebGLContext) & FakeElement["getContext"];
+}
+interface WebGL2Document extends FakeDocument {
+  createElement: ((tagName: "canvas") => WebGL2Canvas) & FakeDocument["createElement"];
+}
+interface WebGL2TestEnv<Socket = unknown, Body extends FetchBody = FetchBody> extends RuntimeTestEnv<Socket, Body> {
+  document: WebGL2Document;
+}
+
+interface FakeAbortSignal {
+  aborted: boolean;
+  addEventListener(type: string, listener: FakeListener): void;
+  removeEventListener(type: string, listener: FakeListener): void;
+  _listeners: Set<FakeListener>;
+}
+
+function createContext<Socket = unknown, Body extends FetchBody = FetchBody>(
+  options: RuntimeTestOptions<Socket> & { enableWebGL2: true; createWebGL2Context?: undefined },
+): WebGL2TestEnv<Socket, Body>;
+function createContext<Socket = unknown, Body extends FetchBody = FetchBody>(
+  options: RuntimeTestOptions<Socket>,
+): RuntimeTestEnv<Socket, Body>;
+function createContext<Socket = unknown, Body extends FetchBody = FetchBody>(
+  options: RuntimeTestOptions<Socket>,
+): RuntimeTestEnv<Socket, Body> {
   const document = new FakeDocument();
   if (options.visibilityState) {
     document.visibilityState = String(options.visibilityState);
@@ -2211,29 +3058,29 @@ function createContext(options) {
     document.createWebGPUContext = () => new FakeWebGPUCanvasContext();
   }
   const consoleSpy = createConsoleSpy();
-  const hydrateCalls = [];
-  const computeHydrateCalls = [];
-  const actionCalls = [];
-  const disposeCalls = [];
-  const engineHydrateCalls = [];
-  const engineRenderCalls = [];
-  const engineTickCalls = [];
-  const engineDisposeCalls = [];
-  const engineMounts = [];
-  const engineDisposals = [];
-  const sharedSignalCalls = [];
-  const inputBatchCalls = [];
-  const sockets = [];
-  const fetchCalls = [];
-  const imageLoads = [];
-  const scrollCalls = [];
-  const windowListeners = new Map();
-  const resizeObservers = [];
-  const intersectionObservers = [];
-  const mutationObservers = [];
-  const mediaQueries = new Map();
+  const hydrateCalls: RuntimeTestEnv<Socket>["hydrateCalls"] = [];
+  const computeHydrateCalls: RuntimeTestEnv<Socket>["computeHydrateCalls"] = [];
+  const actionCalls: RuntimeTestEnv<Socket>["actionCalls"] = [];
+  const disposeCalls: RuntimeTestEnv<Socket>["disposeCalls"] = [];
+  const engineHydrateCalls: RuntimeTestEnv<Socket>["engineHydrateCalls"] = [];
+  const engineRenderCalls: RuntimeTestEnv<Socket>["engineRenderCalls"] = [];
+  const engineTickCalls: RuntimeTestEnv<Socket>["engineTickCalls"] = [];
+  const engineDisposeCalls: RuntimeTestEnv<Socket>["engineDisposeCalls"] = [];
+  const engineMounts: RuntimeTestEnv<Socket>["engineMounts"] = [];
+  const engineDisposals: RuntimeTestEnv<Socket>["engineDisposals"] = [];
+  const sharedSignalCalls: RuntimeTestEnv<Socket>["sharedSignalCalls"] = [];
+  const inputBatchCalls: RuntimeTestEnv<Socket>["inputBatchCalls"] = [];
+  const sockets: RuntimeTestEnv<Socket>["sockets"] = [];
+  const fetchCalls: RuntimeTestEnv<Socket, Body>["fetchCalls"] = [];
+  const imageLoads: RuntimeTestEnv<Socket>["imageLoads"] = [];
+  const scrollCalls: RuntimeTestEnv<Socket>["scrollCalls"] = [];
+  const windowListeners = new Map<string, FakeListener[]>();
+  const resizeObservers: RuntimeTestEnv<Socket>["resizeObservers"] = [];
+  const intersectionObservers: RuntimeTestEnv<Socket>["intersectionObservers"] = [];
+  const mutationObservers: RuntimeTestEnv<Socket>["mutationObservers"] = [];
+  const mediaQueries = new Map<string, FakeMediaQueryList>();
   let cryptoWord = 1;
-  const visualViewport = options.visualViewport === false ? null : new FakeListenerTarget();
+  const visualViewport: FakeVisualViewport | null = options.visualViewport === false ? null : new FakeListenerTarget();
   if (visualViewport) {
     visualViewport.offsetLeft = numberOr(options.visualViewportOffsetLeft, 0);
     visualViewport.offsetTop = numberOr(options.visualViewportOffsetTop, 0);
@@ -2241,7 +3088,7 @@ function createContext(options) {
     visualViewport.height = numberOr(options.visualViewportHeight, 0);
   }
 
-  const routes = new Map();
+  const routes = new Map<string, FetchRoute>();
   if (options.scene3DLazyChunks) {
     const tag = document.createElement("script");
     tag.setAttribute("data-gosx-script", "feature-scene3d");
@@ -2273,7 +3120,7 @@ function createContext(options) {
     routes.set(url, response);
   }
 
-  const context = {
+  const context: SandboxContext = {
     Array,
     ArrayBuffer,
     DataView,
@@ -2286,8 +3133,10 @@ function createContext(options) {
     Uint8ClampedArray,
     Uint32Array,
     AbortController: class AbortController {
+      declare signal: FakeAbortSignal;
+
       constructor() {
-        const listeners = new Set();
+        const listeners = new Set<FakeListener>();
         this.signal = {
           aborted: false,
           addEventListener(type, listener) {
@@ -2311,14 +3160,14 @@ function createContext(options) {
     clearInterval,
     console: consoleSpy.console,
     crypto: {
-      getRandomValues(words) {
+      getRandomValues(words: Uint8Array | Uint32Array) {
         for (let i = 0; i < words.length; i += 1) {
           words[i] = cryptoWord++;
         }
         return words;
       },
       subtle: {
-        async digest(algorithm, bytes) {
+        async digest(algorithm: string | { name: string }, bytes: BufferSource) {
           const algoName = typeof algorithm === "string" ? algorithm : algorithm && algorithm.name;
           const nodeAlgo = { "SHA-1": "sha1", "SHA-256": "sha256", "SHA-384": "sha384", "SHA-512": "sha512" }[algoName] || "sha256";
           const view = ArrayBuffer.isView(bytes) ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new Uint8Array(bytes);
@@ -2328,7 +3177,10 @@ function createContext(options) {
       },
     },
     CustomEvent: class CustomEvent {
-      constructor(type, init = {}) {
+      declare type: string;
+      declare detail: unknown;
+
+      constructor(type: string, init: { detail?: unknown } = {}) {
         this.type = type;
         this.detail = init.detail;
       }
@@ -2336,6 +3188,13 @@ function createContext(options) {
     document,
     FormData: FakeFormData,
     Image: class FakeImage {
+      declare onload: ((event: { type: string; target: object }) => void) | null;
+      declare onerror: ((event: { type: string; target: object }) => void) | null;
+      declare complete: boolean;
+      declare width: number; declare height: number;
+      declare naturalWidth: number; declare naturalHeight: number;
+      declare _src: string;
+
       constructor() {
         this.onload = null;
         this.onerror = null;
@@ -2345,7 +3204,7 @@ function createContext(options) {
         this._src = "";
       }
 
-      set src(value) {
+      set src(value: string | null | undefined) {
         this._src = String(value == null ? "" : value);
         this.complete = true;
         imageLoads.push(this._src);
@@ -2356,11 +3215,11 @@ function createContext(options) {
         }, 0);
       }
 
-      get src() {
+      get src(): string {
         return this._src;
       }
     },
-    fetch: async (url, init = {}) => {
+    fetch: async (url: string, init: FakeFetchInit<Body> = {}) => {
       fetchCalls.push({ url, init });
       // Match same-origin normalized requests to their server route path.
       const resolved = new URL(url, context.location.href);
@@ -2372,7 +3231,7 @@ function createContext(options) {
       const response = typeof route === "function" ? await route(url, init, fetchCalls.length) : route;
       return new FakeResponse(Object.assign({ url }, response || {}));
     },
-    getComputedStyle(element) {
+    getComputedStyle(element: FakeElement | null) {
       return createComputedStyleSnapshot(element, options);
     },
     location: {
@@ -2394,7 +3253,7 @@ function createContext(options) {
       measure() {},
       clearMarks() {},
     },
-    matchMedia(query) {
+    matchMedia(query: string) {
       const key = String(query);
       if (!mediaQueries.has(key)) {
         const matches = key === "(prefers-reduced-motion: reduce)"
@@ -2406,41 +3265,41 @@ function createContext(options) {
     },
     devicePixelRatio: numberOr(options.devicePixelRatio, 1),
     history: {
-      pushState(_state, _title, url) {
+      pushState(_state: unknown, _title: string, url: string | URL) {
         context.location.href = String(url);
       },
-      replaceState(_state, _title, url) {
+      replaceState(_state: unknown, _title: string, url: string | URL) {
         context.location.href = String(url);
       },
     },
-    requestAnimationFrame(callback) {
+    requestAnimationFrame(callback: FrameRequestCallback) {
       return setTimeout(() => callback(Date.now()), 0);
     },
-    cancelAnimationFrame(handle) {
+    cancelAnimationFrame(handle: number) {
       clearTimeout(handle);
     },
     ResizeObserver: class ResizeObserver extends FakeResizeObserver {
-      constructor(callback) {
+      constructor(callback: FakeResizeObserver["callback"]) {
         super(callback);
         resizeObservers.push(this);
       }
     },
     MutationObserver: class MutationObserver extends FakeMutationObserver {
-      constructor(callback) {
+      constructor(callback: FakeMutationObserver["callback"]) {
         super(callback);
         mutationObservers.push(this);
       }
     },
     IntersectionObserver: class IntersectionObserver extends FakeIntersectionObserver {
-      constructor(callback, observerOptions) {
+      constructor(callback: FakeIntersectionObserver["callback"], observerOptions?: IntersectionObserverInit) {
         super(callback, observerOptions);
         intersectionObservers.push(this);
       }
     },
-    Go: function Go() {
+    Go: function Go(this: { importObject: object; run: () => void }) {
       this.importObject = {};
       this.run = () => {
-        context.__gosx_hydrate = (...args) => {
+        context.__gosx_hydrate = (...args: HydrateCall) => {
           hydrateCalls.push(args);
           if (typeof options.onHydrate === "function") {
             return options.onHydrate(...args);
@@ -2463,63 +3322,63 @@ function createContext(options) {
           }
           return null;
         };
-        context.__gosx_hydrate_compute = (...args) => {
+        context.__gosx_hydrate_compute = (...args: HydrateArgs) => {
           computeHydrateCalls.push(args);
           if (typeof options.onHydrateCompute === "function") {
             return options.onHydrateCompute(...args);
           }
           return null;
         };
-        context.__gosx_action = (...args) => {
+        context.__gosx_action = (...args: [id: string, handler: string, eventJSON: string]) => {
           actionCalls.push(args);
           if (typeof options.onAction === "function") {
             return options.onAction(...args);
           }
           return 0;
         };
-        context.__gosx_dispose = (...args) => {
+        context.__gosx_dispose = (...args: [id: string]) => {
           disposeCalls.push(args);
           if (typeof options.onDispose === "function") {
             return options.onDispose(...args);
           }
           return null;
         };
-        context.__gosx_hydrate_engine = (...args) => {
+        context.__gosx_hydrate_engine = (...args: EngineHydrateCall) => {
           engineHydrateCalls.push(args);
           if (typeof options.onHydrateEngine === "function") {
             return options.onHydrateEngine(...args);
           }
           return "[]";
         };
-        context.__gosx_tick_engine = (...args) => {
+        context.__gosx_tick_engine = (...args: [id: string]) => {
           engineTickCalls.push(args);
           if (typeof options.onTickEngine === "function") {
             return options.onTickEngine(...args);
           }
           return "[]";
         };
-        context.__gosx_render_engine = (...args) => {
+        context.__gosx_render_engine = (...args: RenderEngineArgs) => {
           engineRenderCalls.push(args);
           if (typeof options.onRenderEngine === "function") {
             return options.onRenderEngine(...args);
           }
           return "";
         };
-        context.__gosx_engine_dispose = (...args) => {
+        context.__gosx_engine_dispose = (...args: [id: string]) => {
           engineDisposeCalls.push(args);
           if (typeof options.onDisposeEngine === "function") {
             return options.onDisposeEngine(...args);
           }
           return null;
         };
-        context.__gosx_set_shared_signal = (...args) => {
+        context.__gosx_set_shared_signal = (...args: [name: string, valueJSON: string]) => {
           sharedSignalCalls.push(args);
           if (typeof options.onSetSharedSignal === "function") {
             return options.onSetSharedSignal(...args);
           }
           return null;
         };
-        context.__gosx_set_input_batch = (...args) => {
+        context.__gosx_set_input_batch = (...args: [batchJSON: string]) => {
           inputBatchCalls.push(args);
           if (typeof options.onSetInputBatch === "function") {
             return options.onSetInputBatch(...args);
@@ -2537,27 +3396,27 @@ function createContext(options) {
     },
     URL,
     URLSearchParams,
-    addEventListener(type, listener) {
+    addEventListener(type: string, listener: FakeListener) {
       if (!windowListeners.has(type)) {
         windowListeners.set(type, []);
       }
-      windowListeners.get(type).push(listener);
+      windowListeners.get(type)!.push(listener);
     },
-    removeEventListener(type, listener) {
+    removeEventListener(type: string, listener: FakeListener) {
       const current = windowListeners.get(type) || [];
       windowListeners.set(
         type,
         current.filter((entry) => entry !== listener),
       );
     },
-    dispatchEvent(event) {
+    dispatchEvent(event: FakeEvent) {
       const listeners = windowListeners.get(event.type) || [];
       for (const listener of listeners) {
         listener(event);
       }
       return true;
     },
-    scrollTo(...args) {
+    scrollTo(...args: [options: ScrollToOptions]) {
       scrollCalls.push(args);
     },
     queueMicrotask,
@@ -2599,15 +3458,15 @@ function createContext(options) {
 
   if (typeof options.parseHTML === "function") {
     context.DOMParser = class DOMParser {
-      parseFromString(html) {
-        return options.parseHTML(html);
+      parseFromString(html: string) {
+        return options.parseHTML!(html);
       }
     };
   }
 
   if (typeof options.createWebSocket === "function") {
-    context.WebSocket = function WebSocket(url) {
-      const socket = options.createWebSocket(url);
+    context.WebSocket = function WebSocket(url: string) {
+      const socket = options.createWebSocket!(url);
       sockets.push(socket);
       return socket;
     };
@@ -2638,7 +3497,7 @@ function createContext(options) {
     vm.runInContext(hostCompatibilityBundle, context, { filename: "host-compat.js" });
   }
 
-  document.scriptLoader = function(src, scriptElement) {
+  document.scriptLoader = function(src: string, scriptElement: FakeElement) {
     fetchCalls.push({ url: src, init: {} });
     const pathname = new URL(src, context.location.href).pathname;
     const companionName = /\/navigation-(countdown|cues|reorder|transfer)(?:\.[0-9a-f]+)?\.js$/.exec(pathname)?.[1];
@@ -2648,7 +3507,7 @@ function createContext(options) {
     const source = route?.text ?? (pathname.endsWith("/bootstrap-feature-video.js") ? bootstrapFeatureVideoSource : testSource);
     const deliver = function() {
       try {
-        if (route?.status >= 400 || source == null) {
+        if (route?.status! >= 400 || source == null) {
           scriptElement.onerror?.(new Error("script not found: " + src));
           return;
         }
@@ -2702,7 +3561,7 @@ function createContext(options) {
     imageLoads,
     inputBatchCalls,
     intersectionObservers,
-    matchMedia(query) {
+    matchMedia(query: string) {
       return context.matchMedia(query);
     },
     mediaQueries,
@@ -2718,22 +3577,22 @@ function createContext(options) {
   return env;
 }
 
-function installManualRAF(context) {
+function installManualRAF(context: SandboxContext) {
   let nextHandle = 1;
-  const callbacks = new Map();
-  context.requestAnimationFrame = (callback) => {
+  const callbacks = new Map<number, FrameRequestCallback>();
+  context.requestAnimationFrame = (callback: FrameRequestCallback) => {
     const handle = nextHandle++;
     callbacks.set(handle, callback);
     return handle;
   };
-  context.cancelAnimationFrame = (handle) => {
+  context.cancelAnimationFrame = (handle: number) => {
     callbacks.delete(handle);
   };
   return {
     count() {
       return callbacks.size;
     },
-    flush(time) {
+    flush(time?: number) {
       const entries = Array.from(callbacks.entries());
       callbacks.clear();
       for (const [, callback] of entries) {
@@ -2743,18 +3602,20 @@ function installManualRAF(context) {
   };
 }
 
-async function flushSceneInitialFrameBoundary(raf, firstTime = 16, secondTime = 32) {
+async function flushSceneInitialFrameBoundary(raf: { flush(time?: number): void }, firstTime = 16, secondTime = 32) {
   raf.flush(firstTime);
   await flushAsyncWork();
   raf.flush(secondTime);
   await flushAsyncWork();
 }
 
-function installManualTimers(context) {
+interface ManualTimer { callback: (...args: unknown[]) => void; delay: number; args: unknown[] }
+
+function installManualTimers(context: SandboxContext) {
   let nextHandle = 1;
-  const timers = new Map();
-  const intervals = new Map();
-  context.setTimeout = (callback, delay, ...args) => {
+  const timers = new Map<number, ManualTimer>();
+  const intervals = new Map<number, ManualTimer>();
+  context.setTimeout = (callback: ManualTimer["callback"], delay?: number, ...args: unknown[]) => {
     const handle = nextHandle++;
     timers.set(handle, {
       callback,
@@ -2763,10 +3624,10 @@ function installManualTimers(context) {
     });
     return handle;
   };
-  context.clearTimeout = (handle) => {
+  context.clearTimeout = (handle: number) => {
     timers.delete(handle);
   };
-  context.setInterval = (callback, delay, ...args) => {
+  context.setInterval = (callback: ManualTimer["callback"], delay?: number, ...args: unknown[]) => {
     const handle = nextHandle++;
     intervals.set(handle, {
       callback,
@@ -2775,14 +3636,14 @@ function installManualTimers(context) {
     });
     return handle;
   };
-  context.clearInterval = (handle) => {
+  context.clearInterval = (handle: number) => {
     intervals.delete(handle);
   };
   return {
     count() {
       return timers.size + intervals.size;
     },
-    runDelay(delay) {
+    runDelay(delay?: number) {
       const targetDelay = Number(delay || 0);
       const entries = Array.from(timers.entries())
         .filter(([, timer]) => timer.delay === targetDelay);
@@ -2795,7 +3656,7 @@ function installManualTimers(context) {
       }
       return entries.length;
     },
-    runInterval(delay) {
+    runInterval(delay?: number) {
       const targetDelay = Number(delay || 0);
       const entries = Array.from(intervals.entries())
         .filter(([, timer]) => timer.delay === targetDelay);
@@ -2814,7 +3675,7 @@ function installManualTimers(context) {
 // only Date.now() — the one clock entry point server/navigation_runtime.js
 // reads (see PAGE_CACHE_TTL_MS). A test advances it explicitly instead of
 // waiting on the real clock.
-function installManualClock(context, startAt) {
+function installManualClock(context: SandboxContext, startAt?: number) {
   let current = typeof startAt === "number" ? startAt : Date.now();
   context.Date = {
     now() {
@@ -2825,7 +3686,7 @@ function installManualClock(context, startAt) {
     now() {
       return current;
     },
-    advance(ms) {
+    advance(ms: number) {
       current += Number(ms) || 0;
       return current;
     },
@@ -2847,40 +3708,50 @@ function installManualClock(context, startAt) {
 // browser gosx targets. Pass { state: "suspended" } to model the rarer
 // case (for example a backgrounded tab) a test wants to exercise
 // resumeAudioCueContextIfSuspended against.
-function createFakeAudioContextHarness(options) {
+function createFakeAudioContextHarness(options?: { state?: AudioContextState }) {
   const opts = options || {};
-  const instances = [];
+  const instances: FakeCueAudioContext[] = [];
 
   class FakeCueAudioParam {
-    constructor(initial) {
+    declare value: number;
+    declare calls: { method: string; value: number; time: number }[];
+
+    constructor(initial: number) {
       this.value = initial;
       this.calls = [];
     }
 
-    setValueAtTime(value, time) {
+    setValueAtTime(value: number, time: number) {
       this.value = value;
       this.calls.push({ method: "setValueAtTime", value, time });
     }
 
-    linearRampToValueAtTime(value, time) {
+    linearRampToValueAtTime(value: number, time: number) {
       this.value = value;
       this.calls.push({ method: "linearRampToValueAtTime", value, time });
     }
   }
 
   class FakeCueAudioNode {
-    constructor(kind) {
+    declare kind: string;
+    declare connections: object[];
+
+    constructor(kind: string) {
       this.kind = kind;
       this.connections = [];
     }
 
-    connect(target) {
+    connect<Target extends object>(target: Target) {
       this.connections.push(target);
       return target;
     }
   }
 
   class FakeCueOscillator extends FakeCueAudioNode {
+    declare type: string;
+    declare frequency: FakeCueAudioParam;
+    declare startCalls: number[]; declare stopCalls: number[];
+
     constructor() {
       super("oscillator");
       this.type = "";
@@ -2889,16 +3760,18 @@ function createFakeAudioContextHarness(options) {
       this.stopCalls = [];
     }
 
-    start(at) {
+    start(at: number) {
       this.startCalls.push(at);
     }
 
-    stop(at) {
+    stop(at: number) {
       this.stopCalls.push(at);
     }
   }
 
   class FakeCueGain extends FakeCueAudioNode {
+    declare gain: FakeCueAudioParam;
+
     constructor() {
       super("gain");
       this.gain = new FakeCueAudioParam(1);
@@ -2906,6 +3779,12 @@ function createFakeAudioContextHarness(options) {
   }
 
   class FakeCueAudioContext {
+    declare state: AudioContextState;
+    declare currentTime: number;
+    declare destination: FakeCueAudioNode;
+    declare oscillators: FakeCueOscillator[];
+    declare resumeCalls: number;
+
     constructor() {
       this.state = opts.state || "running";
       this.currentTime = 0;
@@ -2935,7 +3814,7 @@ function createFakeAudioContextHarness(options) {
   return { AudioContext: FakeCueAudioContext, instances: instances };
 }
 
-function runScript(source, context, filename, scriptElement) {
+function runScript(source: string, context: SandboxContext, filename?: string, scriptElement?: FakeElement | null) {
   if (!scriptElement) return vm.runInContext(source, context, { filename });
   const previous = context.document.currentScript;
   context.document.currentScript = scriptElement;
@@ -2952,7 +3831,7 @@ async function flushAsyncWork() {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-function sharedSignalValue(env, name) {
+function sharedSignalValue(env: { context: SandboxContext }, name: string) {
   const store = env && env.context && env.context.__gosx && env.context.__gosx.sharedSignals;
   if (!store || !store.values || typeof store.values.get !== "function") {
     return undefined;
@@ -2960,7 +3839,7 @@ function sharedSignalValue(env, name) {
   return store.values.get(name);
 }
 
-function appendManagedHead(document, nodes) {
+function appendManagedHead(document: FakeDocument, nodes: FakeNode[]) {
   const start = document.createElement("meta");
   start.setAttribute("name", "gosx-head-start");
   start.setAttribute("content", "");
@@ -2999,7 +3878,7 @@ function theatrePing(timestamp = 0) {
   return buffer;
 }
 
-function buildNavigatedDocument(options) {
+function buildNavigatedDocument(options: { title?: string; headNodes?: FakeNode[]; bodyNodes?: FakeNode[] }) {
   const doc = new FakeDocument();
   doc.title = options.title || "";
   appendManagedHead(doc, options.headNodes || []);
@@ -3009,11 +3888,15 @@ function buildNavigatedDocument(options) {
   return doc;
 }
 
+// The motion runtime writes its packed records into out and returns how many
+// numbers it wrote.
+type MotionTick = (handle: number, timeSeconds: number, reduced: boolean, out: Uint8Array) => number;
+
 // Mounts a shared-runtime Scene3D whose program creates a long box ("cube") and
 // drives one frame. The scene IR carries a motionProgram so the P2.4b WASM
 // motion seam (applyWasmMotionFrame) can lazy-load + tick + decode. Returns the
 // FakeWebGLContext so the caller can read uploaded world-mesh positions.
-async function mountMotionSeamScene(motionFlag, tickFn) {
+async function mountMotionSeamScene(motionFlag: boolean, tickFn: MotionTick) {
   const mount = new FakeElement("div", null);
   mount.id = "scene-motion-seam-root";
   const env = createContext({
@@ -3097,7 +3980,7 @@ async function mountMotionSeamScene(motionFlag, tickFn) {
 // and the peak extent is 1.5. That signature uniquely identifies the position
 // buffer and excludes normals (unit), colors (0..1), and the lit-mesh buffer
 // (which carries view-space / non-axis-aligned values).
-function motionMeshExtents(gl) {
+function motionMeshExtents(gl: FakeWebGLContext | null) {
   let best = null;
   if (!gl || !gl.bufferUploads) return { maxAbsX: 0, maxAbsZ: 0 };
   for (const data of gl.bufferUploads.values()) {
@@ -3127,15 +4010,16 @@ function motionMeshExtents(gl) {
 // color into the mesh's customUniforms so selena's per-frame re-pack sees it.
 // The legacy transform flag is optional; declared material programs run
 // independently. Counters expose program ownership for lifecycle assertions.
-async function mountMaterialMotionScene(motionFlag, options = {}) {
+async function mountMaterialMotionScene(
+  motionFlag: boolean, options: { refs?: { target: string[]; prop: string[] } | null } = {}) {
   const mount = new FakeElement("div", null);
   mount.id = "scene-material-motion-root";
   let tickCalls = 0;
   let loadCalls = 0;
-  const unloadCalls = [];
+  const unloadCalls: number[] = [];
   // The decoded color the stub emits (r,g,b,a). arity 5 (Color) → width 4.
   const color = [0.2, 0.6, 0.9, 1.0];
-  const tick = (handle, t, reduced, outU8) => {
+  const tick: MotionTick = (handle, t, reduced, outU8) => {
     tickCalls += 1;
     const f = new Float64Array(outU8.buffer, outU8.byteOffset, outU8.byteLength / 8);
     // packed: [targetID 0, propID 0, arity 5 (Color), r, g, b, a]
@@ -3203,7 +4087,7 @@ async function mountMaterialMotionScene(motionFlag, options = {}) {
   env.context.__gosx_motion_load = () => ++loadCalls;
   env.context.__gosx_motion_refs = () => options.refs === undefined ? { target: ["1"], prop: ["emissive"] } : options.refs;
   env.context.__gosx_motion_tick = tick;
-  env.context.__gosx_motion_unload = handle => unloadCalls.push(handle);
+  env.context.__gosx_motion_unload = (handle: number) => unloadCalls.push(handle);
 
   const raf = installManualRAF(env.context);
   runScript(bootstrapSource, env.context, "bootstrap.js");
@@ -3297,7 +4181,23 @@ const SELENA_SKINNABLE_SHADER_LAYOUT_FIXTURE = {
   metal: { buffer: 0 },
 };
 
-function loadSceneWaterClockAPI() {
+// The counters of a water clock. A clock that never ran is an empty object.
+interface SceneWaterClock {
+  lastNowMS?: number; accumulatorMS?: number; anchored?: boolean; active?: boolean; paused?: boolean; reset?: boolean;
+  ticks?: number; substeps?: number; dropped?: number; deltaSeconds?: number;
+  tickSeq?: number; solverSubstepSeq?: number; droppedTicks?: number;
+  simulationHz?: number; maxCatchUpTicks?: number; solverSubstepsPerTick?: number; tickMS?: number; tickSeconds?: number;
+}
+// Only an advance sets these. A reset leaves them as they were.
+type SceneWaterClockRate = "simulationHz" | "maxCatchUpTicks" | "solverSubstepsPerTick" | "tickMS" | "tickSeconds";
+interface SceneWaterClockAPI {
+  sceneWaterAdvanceClock(clock: SceneWaterClock, nowMS: number, active: boolean, paused: boolean,
+    options?: { simulationHz?: number; maxCatchUpTicks?: number; solverSubsteps?: number }): Required<SceneWaterClock>;
+  sceneWaterResetClock(clock: SceneWaterClock, nowMS: number, active: boolean, paused: boolean):
+    SceneWaterClock & Required<Omit<SceneWaterClock, SceneWaterClockRate>>;
+}
+
+function loadSceneWaterClockAPI(): SceneWaterClockAPI {
   // sceneNumber sits in the runtime-utils file and the water clock sits in the
   // scene core file. The bundles load them next to each other, so join them.
   const core = readBootstrapSrc("10-runtime-scene-utils.ts", "10-runtime-scene-core.ts");
@@ -3305,7 +4205,7 @@ function loadSceneWaterClockAPI() {
   const end = core.indexOf("function sceneNumberOrCSSVar", start);
   assert.notEqual(start, -1, "sceneNumber anchor missing from scene core");
   assert.notEqual(end, -1, "sceneNumberOrCSSVar anchor missing from scene core");
-  const context = {};
+  const context: SandboxContext = {};
   vm.runInNewContext(
     '"use strict";\n' + core.slice(start, end) +
       "\nglobalThis.clockAPI = { sceneWaterAdvanceClock, sceneWaterResetClock };",
@@ -3324,7 +4224,7 @@ function loadSceneWaterClockAPI() {
 //   3. A page that cannot reach the chunk keeps walking the ladder to canvas2d
 //      instead of stalling on a dead renderer.
 
-function scene3dWebGLSplitManifest(mountID, props) {
+function scene3dWebGLSplitManifest(mountID: string, props?: Record<string, unknown>) {
   return {
     runtime: { path: "/gosx/runtime.wasm" },
     engines: [
@@ -3391,7 +4291,7 @@ const CUSTOM_POST_TIME_LAYOUT_FIXTURE = {
 // into the adaptive-quality VM harness below, instead of stubbing them out,
 // so ladder-driven harness tests exercise the exact same normalization the
 // full bootstrap bundle runs.
-function sceneCoreSourceRange(startAnchor, endAnchor) {
+function sceneCoreSourceRange(startAnchor: string, endAnchor: string) {
   const source = fs.readFileSync(path.join(__dirname, "bootstrap-src", "10-runtime-scene-core.ts"), "utf8");
   const start = source.indexOf(startAnchor);
   const end = source.indexOf(endAnchor, start);
@@ -3400,7 +4300,101 @@ function sceneCoreSourceRange(startAnchor, endAnchor) {
   return source.slice(start, end);
 }
 
-function loadSceneAdaptiveQualityAPI() {
+// The device tier that the runtime found, and the tiers that it may run.
+interface SceneCapability { tier?: string; lowPower?: boolean; reducedData?: boolean }
+interface SceneQualityProfile {
+  tier: string; detail: boolean; dprCap: number; expensivePassCadence: number;
+  surfaceResolution: number; causticsResolution: number; objectShadowResolution: number;
+  objectTextureMaxSide: number; objectTexturePixelBudget: number;
+}
+interface SceneQualityRung {
+  name?: string;
+  postEffects?: string[]; layerGroups?: string[];
+  pointBudgetScale?: number; computeBudgetScale?: number; auxiliaryScale?: number;
+  msaaSampleCap?: number; selectiveSpecular?: boolean; expensivePassCadence?: number; detail?: boolean;
+}
+type SceneQualityLadder = [SceneQualityRung, ...SceneQualityRung[]];
+interface SceneLadderState { mode?: string; ladder?: SceneQualityRung[]; rungIndex?: number }
+interface SceneAdaptiveQualityState extends SceneLadderState {
+  enabled: boolean; mode: string;
+  requestedTier: string; activeTier: string; tier: string;
+  activeProfile: SceneQualityProfile; profiles: Record<string, SceneQualityProfile>;
+  adaptivePostFX: boolean; postFXMobile: boolean; postFXSuppressed: boolean;
+  gpuBudget: boolean; targetFrameMS: number; defaultTargetFrameMS: number; frameCapMS: number; severeFrameMS: number;
+  cpuRAFBudgetMS: number; vsyncIntervalMS: number; rafTickIntervalMS: number; lastRAFNowMS: number | null; lastTickNowMS: number | null;
+  warmupFrames: number; frameCount: number; validSamples: number; missingRendererSamples: number;
+  badFrames: number; goodFrames: number; severeFrames: number;
+  badFramesNeeded: number; severeFramesNeeded: number; tierPromoteFrames: number; rungPromoteFrames: number;
+  promoteThreshold: number; rungPromoteThreshold: number; promotionBackoff: number;
+  ewmaFrameMS: number; p95FrameMS: number; lastFrameMS: number;
+  measurement: string; lastMeasurement: (SceneFrameSample & { durationMS: number }) | null; rendererSample?: SceneFrameSample | null;
+  sampleWindow: number[]; sampleCursor: number; resumePending: boolean;
+  cooldownMS: number; severeCooldownMS: number; cooldownUntilMS: number; severeCooldownUntilMS: number;
+  transitionReason: string; qualityRevision: number;
+  minDevicePixelRatio: number; currentMaxDevicePixelRatio: number; renderDevicePixelRatio: number;
+}
+// A ladder with at least one rung puts the controller in mode "ladder".
+interface SceneLadderQualityState extends SceneAdaptiveQualityState {
+  ladder: SceneQualityRung[]; rungIndex: number; rungRevision: number; rungReason: string; rungPromoteRule: string;
+}
+// The part of a scene state that the quality controller changes.
+interface SceneEffectState {
+  _adaptiveSourcePostEffects: ScenePostEffect[]; postEffects: ScenePostEffect[];
+  environment?: object; _scrollCamera?: { start?: number; end?: number; _activeInputUntil?: number };
+  _settling?: boolean; postToneMappingDenied?: boolean;
+}
+interface SceneFrameSample {
+  source: string; scope?: string; gpuMS?: number; durationMS?: number; atMS?: number; frameSeq?: number;
+  rendererDurationMS?: number; cpuDurationMS?: number;
+}
+// What the controller asks a renderer. Each backend answers what it can.
+interface SceneMeasuredRenderer {
+  pollPerformanceSample?(): SceneFrameSample | null;
+  getPerformanceTimingStatus?(): { available: boolean; active: boolean; pending: boolean; source: string };
+  suppressedPostFXAddsFXAA?(kept: boolean): boolean;
+  drawnPostEffects?(): ScenePostEffect[] | null;
+  iblStatus?(): { state: string; reason: string; active: boolean; requested?: boolean; radianceMipLevels?: number };
+}
+interface SceneGraphicsRecovery { resets: number; active: boolean; lossReason: string; returns: number[]; reprobeSince: number }
+interface SceneQualityTagged { id: string; qualityGroup?: string; material?: string }
+interface SceneSampledPoints extends SceneQualityTagged {
+  count: number; positions: Float32Array; sizes?: Float32Array; colors?: Float32Array;
+}
+interface SceneAdaptiveQualityAPI {
+  createSceneAdaptiveQualityState(
+    props: Record<string, unknown> & ({ qualityLadder: SceneQualityLadder } | { scene: { qualityLadder: SceneQualityLadder } }),
+    base: { explicitMaxDevicePixelRatio?: number }, capability: SceneCapability): SceneLadderQualityState;
+  createSceneAdaptiveQualityState(props: Record<string, unknown>, base: { explicitMaxDevicePixelRatio?: number },
+    capability: SceneCapability): SceneAdaptiveQualityState;
+  applySceneAdaptiveQualityState(mount: FakeElement, state: SceneAdaptiveQualityState, nowMS: number, force?: boolean): void;
+  scenePrimeAdaptiveQuality(state: SceneAdaptiveQualityState, viewport: object, mount: FakeElement, sceneState: SceneEffectState): void;
+  sceneUpdateAdaptiveQuality(state: SceneAdaptiveQualityState, mount: FakeElement, sceneState: SceneEffectState, viewport: object,
+    frameStart: number, frameNowMS: number, renderer: SceneMeasuredRenderer | null, onDemand?: boolean): boolean;
+  sceneObserveAdaptiveQualityRAF(state: SceneAdaptiveQualityState, nowMS: number): void;
+  sceneAdaptiveResumeSampling(state: SceneAdaptiveQualityState): void;
+  createSceneGraphicsRecovery(): SceneGraphicsRecovery;
+  sceneWebGPULossReturnAllowed(recovery: SceneGraphicsRecovery, nowMS: number, reason?: string): boolean;
+  sceneDispatchGraphicsReset(mount: { dispatchEvent(event: FakeEvent): unknown }, recovery: SceneGraphicsRecovery,
+    phase: string, backend: string, reason: string, lossReason?: string): void;
+  sceneGraphicsResetSwap(mount: { dispatchEvent(event: FakeEvent): unknown }, recovery: SceneGraphicsRecovery,
+    kind: string, reason: string): void;
+  sceneApplyQualityLadderRung(sceneState: SceneEffectState, ladderState: SceneLadderState): boolean;
+  sceneQualityLadderAdmittedGroups(state: SceneLadderState): string[] | null;
+  sceneQualityLadderPointBudgetScale(state: SceneLadderState | null): number;
+  sceneFilterObjectsByQualityGroups<Tagged extends SceneQualityTagged>(objects: Tagged[], admitted: string[] | null): Tagged[];
+  sceneEffectivePointQualityGroup(point: SceneQualityTagged, pointQualityGroups: Map<string, string>): string;
+  sceneFilterPointsByQualityGroups<Tagged extends SceneQualityTagged>(points: Tagged[], admitted: string[] | null,
+    pointQualityGroups: Map<string, string>): Tagged[] & { qualitySkippedCount: number };
+  sceneApplyPointBudgetScale(points: SceneSampledPoints[], scale: number): SceneSampledPoints[] & {
+    qualityPointBudgetScale: number; qualityPointAuthoredInstances: number;
+    qualityPointDrawInstances: number; qualityPointBudgetScaledEntries: number;
+  };
+  sceneSyncStatusBindings(mount: FakeElement): void;
+  sceneAdaptivePostFXKept(source: ScenePostEffect[]): ScenePostEffect[];
+  sceneAdaptivePostFXSheds(sceneState: SceneEffectState, renderer?: SceneMeasuredRenderer | null): boolean;
+}
+
+function loadSceneAdaptiveQualityAPI(): { api: SceneAdaptiveQualityAPI; clock: { now: number }; context: SandboxContext } {
   const source = readSceneMountSrc();
   const start = source.indexOf("function sceneStatusBindingLabel");
   const end = source.indexOf("function applyScenePostFXState", start);
@@ -3416,7 +4410,7 @@ function loadSceneAdaptiveQualityAPI() {
     "function sceneCamera(props)",
   );
   const clock = { now: 0 };
-  const context = { __clock: clock };
+  const context: SandboxContext = { __clock: clock };
   // The mount sources carry TypeScript annotations; run only their JavaScript.
   vm.runInNewContext(runtimeTypescript.transpileModule(`
     function sceneNumber(value, fallback) { const n = Number(value); return Number.isFinite(n) ? n : fallback; }
@@ -3441,6 +4435,21 @@ function loadSceneAdaptiveQualityAPI() {
   return { api: context.adaptiveAPI, clock, context };
 }
 
+interface SceneFramePacingPending { pendingK: number; pendingStreak: number }
+interface SceneFramePacingAPI {
+  sceneFramePacingMedianOf3(a?: number, b?: number, c?: number): number;
+  sceneFramePacingBlendVsync(estimateMS?: number, sampleMS?: number): number;
+  sceneFramePacingBlendCost(estimateMS?: number, sampleMS?: number): number;
+  sceneFramePacingCandidateK(vsyncEstimateMS?: number, costEstimateMS?: number): number;
+  sceneFramePacingMinKForInterval(vsyncEstimateMS?: number, minIntervalMS?: number): number;
+  sceneFramePacingObserveCandidate(pendingK?: number, pendingStreak?: number, candidateK?: number): SceneFramePacingPending;
+  sceneFramePacingCommitK(activeK?: number, pendingK?: number, pendingStreak?: number, commitStreak?: number): number;
+  sceneFramePacingObserveTickGate(ticksSinceRender?: number, activeK?: number): { ticksSinceRender: number; shouldRender: boolean };
+  sceneFramePacingAdvanceOnTick(vsyncSampleMS?: number, vsyncEstimateMS?: number, costEstimateMS?: number, activeK?: number,
+    pendingK?: number, pendingStreak?: number, ticksSinceRender?: number, minIntervalMS?: number, commitStreak?: number):
+    SceneFramePacingPending & { vsyncEstimateMS: number; activeK: number; ticksSinceRender: number; shouldRender: boolean };
+}
+
 // loadSceneFramePacingAPI exposes mount.ts's sceneFramePacing* pure decision
 // helpers (the "vsync-divisor" adaptive frame pacing governor) for direct,
 // no-DOM unit testing. Every helper is a pure function of primitive
@@ -3449,11 +4458,11 @@ function loadSceneAdaptiveQualityAPI() {
 // the trailing section of mount.ts where they live and republishes them by
 // name, exactly like loadSceneAdaptiveQualityAPI does for the quality
 // ladder governor above.
-function loadSceneFramePacingAPI() {
+function loadSceneFramePacingAPI(): { api: SceneFramePacingAPI } {
   const source = readSceneMountSrc();
   const start = source.indexOf("function sceneFramePacingMedianOf3");
   assert.notEqual(start, -1, "frame pacing helpers start anchor missing");
-  const context = {};
+  const context: SandboxContext = {};
   vm.runInNewContext(runtimeTypescript.transpileModule(source.slice(start), { compilerOptions: { target: runtimeTypescript.ScriptTarget.ES2022 } }).outputText + `
     globalThis.framePacingAPI = {
       sceneFramePacingMedianOf3, sceneFramePacingBlendVsync, sceneFramePacingBlendCost,
@@ -3465,7 +4474,33 @@ function loadSceneFramePacingAPI() {
   return { api: context.framePacingAPI };
 }
 
-function loadSceneViewportAPI(options = {}) {
+interface SceneViewportBase {
+  baseWidth: number; baseHeight: number; aspectRatio: number; responsive: boolean; explicitMaxDevicePixelRatio: number;
+}
+interface SceneViewport { cssWidth: number; cssHeight: number; devicePixelRatio: number; pixelWidth: number; pixelHeight: number }
+// What the layout code reads from an element. A test gives what its case needs.
+interface SceneViewportElement {
+  getBoundingClientRect?(): { width: number; height: number; left: number; top: number };
+  clientWidth?: number; clientHeight?: number; width?: number; height?: number;
+  offsetParent?: object | null; offsetLeft?: number; offsetTop?: number;
+  style?: Record<string, string>; computedStyle?: Record<string, string>;
+  setAttribute?(name: string, value: string): void;
+}
+interface SceneViewportAPI {
+  sceneViewportBase(props: Record<string, unknown>): SceneViewportBase;
+  sceneViewportDevicePixelRatio(props: Record<string, unknown>, maximum: number, minimum?: number): number;
+  sceneViewportFromMount(mount: SceneViewportElement, props: Record<string, unknown>, base: SceneViewportBase,
+    canvas: SceneViewportElement | null, capability: SceneCapability, adaptiveQuality: object | null): SceneViewport;
+  applySceneViewport(mount: SceneViewportElement, canvas: SceneViewportElement, labelLayer: SceneViewportElement | null,
+    viewport: SceneViewport, base: SceneViewportBase): SceneViewport;
+}
+interface SceneViewportOptions { devicePixelRatio?: number; environment?: Record<string, unknown> }
+interface SceneViewportCase extends SceneViewportOptions {
+  measuredWidth?: number; measuredHeight?: number; canvasMeasuredWidth?: number; canvasMeasuredHeight?: number;
+  base?: Partial<SceneViewportBase>; capability?: SceneCapability; adaptiveQuality?: object;
+}
+
+function loadSceneViewportAPI(options: SceneViewportOptions = {}): SceneViewportAPI {
   const mountSource = readSceneMountSrc();
   const start = mountSource.indexOf("function scenePhoneDevicePixelRatioCap");
   const end = mountSource.indexOf("function observeSceneViewport", start);
@@ -3479,10 +4514,10 @@ function loadSceneViewportAPI(options = {}) {
     ? Number(options.devicePixelRatio)
     : 1;
   const environment = Object.assign({ devicePixelRatio }, options.environment || {});
-  const context = {
+  const context: SandboxContext = {
     window: {
       devicePixelRatio,
-      getComputedStyle(element) {
+      getComputedStyle(element: SceneViewportElement | null) {
         return element && element.computedStyle || { paddingTop: "0px", paddingBottom: "0px" };
       },
     },
@@ -3520,7 +4555,7 @@ function loadSceneViewportAPI(options = {}) {
   return context.viewportAPI;
 }
 
-function resolveSceneViewportForTest(props, options = {}) {
+function resolveSceneViewportForTest(props: Record<string, unknown>, options: SceneViewportCase = {}) {
   const api = loadSceneViewportAPI(options);
   const width = Number.isFinite(Number(options.measuredWidth))
     ? Number(options.measuredWidth)
@@ -3550,12 +4585,15 @@ function resolveSceneViewportForTest(props, options = {}) {
   );
 }
 
-function sceneNumberForTest(value, fallback) {
+function sceneNumberForTest(value: unknown, fallback: number) {
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 }
 
-function createAdaptiveQualityHarness(extraProps) {
+// The renderer hands out the sample that the test put in, once.
+type FakeMeasuredRenderer = SceneMeasuredRenderer & { sample: SceneFrameSample | null };
+
+function createAdaptiveQualityHarness(extraProps?: Record<string, unknown>) {
   const loaded = loadSceneAdaptiveQualityAPI();
   const props = Object.assign({
     adaptiveQuality: true,
@@ -3569,13 +4607,13 @@ function createAdaptiveQualityHarness(extraProps) {
   const state = loaded.api.createSceneAdaptiveQualityState(props, { explicitMaxDevicePixelRatio: 1.6 }, { tier: "full" });
   const mount = new FakeElement("div", null);
   const bloom = { kind: "bloom" };
-  const sceneState = { _adaptiveSourcePostEffects: [bloom], postEffects: [bloom] };
-  const renderer = {
+  const sceneState: SceneEffectState = { _adaptiveSourcePostEffects: [bloom], postEffects: [bloom] };
+  const renderer: FakeMeasuredRenderer = {
     sample: null,
     pollPerformanceSample() { const sample = this.sample; this.sample = null; return sample; },
   };
   let frameNowMS = 0;
-  function sample(durationMS, advanceMS) {
+  function sample(durationMS: number, advanceMS?: number | null) {
     const advance = advanceMS == null ? 16 : advanceMS;
     loaded.clock.now += advance;
     frameNowMS += advance;
@@ -3596,7 +4634,7 @@ function createAdaptiveQualityHarness(extraProps) {
 // sceneQualityLadder normalizer from 10-runtime-scene-core.js (not a stub),
 // so this exercises the exact same rung normalization the full bootstrap
 // bundle runs.
-function createQualityLadderHarness(qualityLadder, extraProps) {
+function createQualityLadderHarness(qualityLadder: SceneQualityLadder, extraProps?: Record<string, unknown>) {
   const loaded = loadSceneAdaptiveQualityAPI();
   const props = Object.assign({
     scene: { qualityLadder },
@@ -3611,13 +4649,13 @@ function createQualityLadderHarness(qualityLadder, extraProps) {
   const tonemap = { kind: "toneMapping" };
   const customLens = { kind: "customPost", name: "test-lens", vertexGLSL: "attribute vec2 a;", fragmentGLSL: "void main(){}" };
   const sourceEffects = [bloom, tonemap, customLens];
-  const sceneState = { _adaptiveSourcePostEffects: sourceEffects, postEffects: sourceEffects.slice() };
-  const renderer = {
+  const sceneState: SceneEffectState = { _adaptiveSourcePostEffects: sourceEffects, postEffects: sourceEffects.slice() };
+  const renderer: FakeMeasuredRenderer = {
     sample: null,
     pollPerformanceSample() { const sample = this.sample; this.sample = null; return sample; },
   };
   let frameNowMS = 0;
-  function sample(durationMS, advanceMS) {
+  function sample(durationMS: number, advanceMS?: number | null) {
     const advance = advanceMS == null ? 16 : advanceMS;
     loaded.clock.now += advance;
     frameNowMS += advance;
@@ -3629,7 +4667,7 @@ function createQualityLadderHarness(qualityLadder, extraProps) {
   return { ...loaded, state, mount, sceneState, renderer, sample, bloom, tonemap, customLens, sourceEffects };
 }
 
-const THREE_RUNG_LADDER = [
+const THREE_RUNG_LADDER: SceneQualityLadder = [
   { name: "raw" },
   { name: "glow", postEffects: ["bloom"], layerGroups: ["particles"], pointBudgetScale: 0.5 },
   { name: "full", postEffects: ["bloom", "toneMapping", "test-lens"], layerGroups: ["particles", "far-decor"] },
@@ -3643,7 +4681,7 @@ const THREE_RUNG_LADDER = [
 // like a real un-timed browser session. sample(intervalMS) drives both the
 // wall clock and the rAF timestamp by the same amount, so a constant
 // intervalMS simulates a steady vsync-locked frame cadence.
-function createQualityLadderRAFHarness(qualityLadder, extraProps) {
+function createQualityLadderRAFHarness(qualityLadder: SceneQualityLadder, extraProps?: Record<string, unknown>) {
   const loaded = loadSceneAdaptiveQualityAPI();
   const props = Object.assign({
     scene: { qualityLadder },
@@ -3654,12 +4692,12 @@ function createQualityLadderRAFHarness(qualityLadder, extraProps) {
   }, extraProps || {});
   const state = loaded.api.createSceneAdaptiveQualityState(props, { explicitMaxDevicePixelRatio: 1.6 }, { tier: "full" });
   const mount = new FakeElement("div", null);
-  const sceneState = { _adaptiveSourcePostEffects: [], postEffects: [] };
-  const renderer = {
+  const sceneState: SceneEffectState = { _adaptiveSourcePostEffects: [], postEffects: [] };
+  const renderer: SceneMeasuredRenderer = {
     pollPerformanceSample() { return null; }, // no GPU timing available
   };
   let frameNowMS = 0;
-  function sample(intervalMS) {
+  function sample(intervalMS?: number | null) {
     const advance = intervalMS == null ? 16.7 : intervalMS;
     loaded.clock.now += advance;
     frameNowMS += advance;
@@ -3684,20 +4722,32 @@ function createQualityLadderRAFHarness(qualityLadder, extraProps) {
 // entries still passed — so a scene whose QualityStartRung pointed straight
 // at an empty-LayerGroups rung lost every tagged mesh/points entry from the
 // very first frame, before any promotion/demotion had a chance to run.
-const RAW_TO_GLOW_LADDER = [
+const RAW_TO_GLOW_LADDER: SceneQualityLadder = [
   { name: "raw" }, // no LayerGroups authored -> must admit everything
   { name: "glow", layerGroups: ["particles"] },
 ];
 
-function telemetryPostBodies(env) {
+interface TelemetryEvent {
+  cat: string; msg: string; lvl?: string; ts?: number; fields?: Record<string, unknown>; [field: string]: unknown;
+}
+interface TelemetryBatch { sid?: string; events?: TelemetryEvent[]; [field: string]: unknown }
+// What a test's own __gosx_emit records of a call.
+interface EmittedEvent<Fields extends object = Record<string, unknown>> {
+  level: string; cat: string; msg: string; fields: Fields;
+}
+// The same call, in the tests that write the names out.
+interface TelemetryRecord<Fields = unknown> { level: string; category: string; message: string; fields: Fields }
+
+function telemetryPostBodies(env: Pick<RuntimeTestEnv, "context" | "fetchCalls">): TelemetryBatch[] {
   return env.fetchCalls
-    .filter((call) => (call.url === "/_gosx/client-events" || call.url === env.context.location.origin + "/_gosx/client-events") && call.init && call.init.method === "POST")
-    .map((call) => JSON.parse(call.init.body));
+    .filter((call) => (call.url === "/_gosx/client-events" || call.url === env.context.location.origin + "/_gosx/client-events")
+      && call.init && call.init.method === "POST")
+    .map((call) => JSON.parse(call.init.body as string));
 }
 
-function telemetryEvents(env) {
+function telemetryEvents(env: Pick<RuntimeTestEnv, "context" | "fetchCalls">) {
   const bodies = telemetryPostBodies(env);
-  const events = [];
+  const events: TelemetryEvent[] = [];
   for (const body of bodies) {
     if (body && Array.isArray(body.events)) {
       for (const event of body.events) {
@@ -3750,6 +4800,17 @@ window.Hls.Events = {
   LEVEL_LOADED: "hlsLevelLoaded",
 };`;
 
+interface VideoSyncDecision {
+  kind: string; reason: string; rate: number; seekTo: number; actualRate: number; resetRate: boolean;
+  preloadPhase: string; ready: boolean; stalled: boolean;
+}
+interface VideoSyncEngine {
+  ingest(serverTimeMs: number, position: number, playing: boolean, receivedPerfMs: number): void;
+  rtt(rttMs: number): void;
+  tick(currentTime: number, perfNowMs: number, bufferedAhead: number, paused: boolean): VideoSyncDecision;
+  onPlaybackStart(perfNowMs: number): void;
+}
+
 // ---------------------------------------------------------------------------
 // Video drift engine: JS fallback ↔ Go golden parity.
 //
@@ -3760,7 +4821,7 @@ window.Hls.Events = {
 // actualRate within 1e-3. If this diverges, the JS port is wrong (the Go side
 // is the source of truth) — do NOT edit the golden to fit the JS.
 // ---------------------------------------------------------------------------
-function loadVideoSyncJSEngineFactory() {
+function loadVideoSyncJSEngineFactory(): (config: Record<string, unknown>) => VideoSyncEngine {
   // Extract the factory from the UNMINIFIED 28- source (mirrors how the other
   // source-extraction tests read bootstrap-src/*.js directly), eval it in an
   // isolated context whose only global is `window`, and pull the factory off.
@@ -3768,7 +4829,7 @@ function loadVideoSyncJSEngineFactory() {
     path.join(__dirname, "bootstrap-src", "28-video-sync-fallback.ts"),
     "utf8",
   );
-  const sandbox = { window: {} };
+  const sandbox: SandboxContext = { window: {} };
   vm.createContext(sandbox);
   vm.runInContext(source, sandbox, { filename: "28-video-sync-fallback.ts" });
   const factory = sandbox.window.__gosx_video_sync_js_create;
@@ -3796,14 +4857,43 @@ function loadVideoSyncJSEngineFactory() {
 // draw call and assert the resulting screen coordinates.
 // -----------------------------------------------------------------------------
 
+interface CanvasPaintOps {
+  clearRect: { x: number; y: number; w: number; h: number };
+  fillRect: { x: number; y: number; w: number; h: number; fillStyle: string };
+  moveTo: { x: number; y: number };
+  lineTo: { x: number; y: number };
+  stroke: { strokeStyle: string; lineWidth: number };
+  fillText: { text: string; x: number; y: number; fillStyle: string; font: string };
+  setTransform: { a: number; b: number; c: number; d: number; e: number; f: number };
+  scale: { x: number; y: number };
+  beginPath: {}; save: {}; restore: {};
+}
+type CanvasPaintOp = { [Op in keyof CanvasPaintOps]: { op: Op } & CanvasPaintOps[Op] }[keyof CanvasPaintOps];
+interface FakePaintContext {
+  fillStyle: string; strokeStyle: string; lineWidth: number; font: string; textBaseline: string; textAlign: string;
+  calls: CanvasPaintOp[];
+  clearRect?(x: number, y: number, w: number, h: number): void;
+  fillRect?(x: number, y: number, w: number, h: number): void;
+  beginPath?(): void;
+  moveTo?(x: number, y: number): void;
+  lineTo?(x: number, y: number): void;
+  stroke?(): void;
+  fillText?(text: string, x: number, y: number): void;
+  save?(): void;
+  restore?(): void;
+  setTransform?(a: number, b: number, c: number, d: number, e: number, f: number): void;
+  scale?(x: number, y: number): void;
+}
+type CanvasPainter = (ctx: FakePaintContext, bundle: object, cssWidth: number, cssHeight: number, dpr: number) => void;
+
 // loadCanvasPainter evaluates the standalone painter fragment in an isolated
 // sandbox and returns the exposed window.__gosx_paint_canvas_bundle function.
-function loadCanvasPainter() {
+function loadCanvasPainter(): CanvasPainter {
   const source = fs.readFileSync(
     path.join(__dirname, "bootstrap-src", "26b1-canvas2d-painter.ts"),
     "utf8",
   );
-  const sandbox = {};
+  const sandbox: SandboxContext = {};
   sandbox.window = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(source, sandbox, { filename: "26b1-canvas2d-painter.ts" });
@@ -3816,7 +4906,7 @@ function loadCanvasPainter() {
 // fillStyle/strokeStyle/lineWidth/font assignments and records each draw call
 // (with the style in effect at call time) into a flat `calls` array.
 function makeFakeContext2D() {
-  const ctx = {
+  const ctx: FakePaintContext = {
     fillStyle: "",
     strokeStyle: "",
     lineWidth: 1,
@@ -3843,15 +4933,15 @@ function makeFakeContext2D() {
   return ctx;
 }
 
-function callsOfType(ctx, op) {
-  return ctx.calls.filter((c) => c.op === op);
+function callsOfType<Op extends keyof CanvasPaintOps>(ctx: FakePaintContext, op: Op) {
+  return ctx.calls.filter((c): c is Extract<CanvasPaintOp, { op: Op }> => c.op === op);
 }
 
 // nodeFillRects returns fillRect calls that are NOT the full-viewport background
 // fill (which the painter emits at the origin in CSS-logical pixels; the caller
 // pre-scales the context for the device pixel ratio, so dpr does not change the
 // logical fill region).
-function nodeFillRects(ctx, cssWidth, cssHeight) {
+function nodeFillRects(ctx: FakePaintContext, cssWidth: number, cssHeight: number) {
   return callsOfType(ctx, "fillRect").filter(
     (c) => !(c.x === 0 && c.y === 0 && c.w === cssWidth && c.h === cssHeight),
   );
@@ -3884,7 +4974,7 @@ async function loadScene3DApiContext() {
   return api;
 }
 
-function assertMat4Approx(out, expectations, label) {
+function assertMat4Approx(out: ArrayLike<number>, expectations: Iterable<[index: number, want: number]>, label: string) {
   for (const [index, want] of expectations) {
     const got = out[index];
     assert.ok(
@@ -3919,7 +5009,7 @@ function assertMat4Approx(out, expectations, label) {
 // have worldPositions but no worldColors) as world-line records and threw.
 // -----------------------------------------------------------------------------
 
-function readBoardFixture(name) {
+function readBoardFixture(name: string) {
   return fs.readFileSync(
     path.join(__dirname, "..", "..", "render", "bundle2d", "testdata", name),
     "utf8",
@@ -3961,6 +5051,8 @@ const goBoardBundleMixedWithHTMLJSON = JSON.stringify(Object.assign(
   },
 ));
 
+type BindingKind = "uniform" | "storage-read" | "storage-read_write" | "texture" | "sampler";
+
 // parseWGSLBindingKinds extracts every `@group(G) @binding(B) var ...`
 // declaration from a WGSL source string into a Map keyed "G:B" -> kind, where
 // kind is one of "uniform", "storage-read", "storage-read_write", "texture",
@@ -3968,8 +5060,8 @@ const goBoardBundleMixedWithHTMLJSON = JSON.stringify(Object.assign(
 // regexes the Go host-binding-descriptor test uses --
 // examples/gosx-docs/.../water/selena_wgsl_binding_test.go -- not a full WGSL
 // parser), used ONLY by makeFakeGPUDevice's opt-in `validateBindings` mode.
-function parseWGSLBindingKinds(source) {
-  const kinds = new Map();
+function parseWGSLBindingKinds(source?: string) {
+  const kinds = new Map<string, BindingKind>();
   const src = typeof source === "string" ? source : "";
   const textureOrSamplerRE = /@group\(\s*(\d+)\s*\)\s*@binding\(\s*(\d+)\s*\)\s*var\s+\w+\s*:\s*(texture_\w+(?:<[^>]*>)?|sampler)\s*;/g;
   const storageRE = /@group\(\s*(\d+)\s*\)\s*@binding\(\s*(\d+)\s*\)\s*var<storage,\s*(read_write|read)>\s*\w+\s*:/g;
@@ -3990,7 +5082,7 @@ function parseWGSLBindingKinds(source) {
 // gpuBindGroupLayoutEntryKind classifies one GPUBindGroupLayoutEntry the same
 // way parseWGSLBindingKinds classifies a WGSL declaration, so the two can be
 // compared directly by makeFakeGPUDevice's validator.
-function gpuBindGroupLayoutEntryKind(entry) {
+function gpuBindGroupLayoutEntryKind(entry?: GPUBindGroupLayoutEntry | null): BindingKind | null {
   if (!entry) return null;
   if (entry.texture) return "texture";
   if (entry.sampler) return "sampler";
@@ -4001,6 +5093,231 @@ function gpuBindGroupLayoutEntryKind(entry) {
   }
   return null;
 }
+
+interface FakeGPUDeviceOptions {
+  validateBindings?: boolean;
+  timestampQuery?: boolean; timestampEncoder?: boolean; writeTimestamp?: boolean;
+  zeroFrameStamps?: boolean; passStampsMS?: number[] | null;
+  renderBundles?: boolean;
+  lost?: Promise<FakeGPUDeviceLoss>;
+}
+interface FakeGPUDeviceLoss { reason?: string; message?: string }
+
+// The objects of the recording device. Each keeps the descriptor that it was
+// made from, so that a test can walk from a draw to its pipeline and layouts.
+interface FakeGPUBuffer {
+  __kind: "buffer"; size: number; usage: number; destroyed?: boolean;
+  destroy(): void;
+  // The fake keeps no label. A test that wants one, or a record of the destroy calls, wraps createBuffer.
+  label?: string; destroyCalls?: number; _destroyed?: boolean;
+  _backing?: ArrayBuffer;
+  mapAsync?(): Promise<void>;
+  getMappedRange?(): ArrayBuffer | undefined;
+  unmap?(): void;
+}
+// Most passes give an array, and a few give the named form.
+interface FakeGPUExtent extends Array<number> { width?: number; height?: number; depthOrArrayLayers?: number }
+interface FakeGPUTextureDescriptor extends Omit<GPUTextureDescriptor, "size"> { size: FakeGPUExtent }
+interface FakeGPUTexture {
+  __kind: "texture"; id: number; desc: FakeGPUTextureDescriptor; destroyed?: boolean;
+  createView(desc?: GPUTextureViewDescriptor): FakeGPUTextureView;
+  destroy(): void;
+}
+// What a bind group entry can hold. The fake views do not name their texture,
+// so a test that needs it replaces createView and gives a view of its own.
+interface FakeGPUTextureView {
+  __kind?: "textureView" | "canvasTextureView"; textureId?: number;
+  texture?: FakeGPUTexture; desc?: GPUTextureViewDescriptor;
+  buffer?: undefined; offset?: undefined; size?: undefined;
+}
+interface FakeGPUSampler {
+  __kind: "sampler"; desc?: GPUSamplerDescriptor;
+  textureId?: undefined; texture?: undefined; buffer?: undefined; offset?: undefined; size?: undefined;
+}
+interface FakeGPUBufferBinding {
+  buffer: FakeGPUBuffer; offset?: number; size?: number;
+  __kind?: undefined; textureId?: undefined; texture?: undefined; desc?: undefined;
+}
+type FakeGPUBindingResource = FakeGPUBufferBinding | FakeGPUTextureView | FakeGPUSampler;
+interface FakeGPUBindGroupEntry { binding: number; resource: FakeGPUBindingResource }
+
+interface FakeGPUBindGroupLayoutDescriptor { label?: string; entries: GPUBindGroupLayoutEntry[] }
+interface FakeGPUBindGroupLayout { __kind: "bindGroupLayout"; desc: FakeGPUBindGroupLayoutDescriptor }
+interface FakeGPUBindGroupDescriptor { label?: string; layout: FakeGPUBindGroupLayout; entries: FakeGPUBindGroupEntry[] }
+interface FakeGPUBindGroup { __kind: "bindGroup"; desc: FakeGPUBindGroupDescriptor }
+interface FakeGPUPipelineLayoutDescriptor { label?: string; bindGroupLayouts: FakeGPUBindGroupLayout[] }
+interface FakeGPUPipelineLayout { __kind: "pipelineLayout"; desc: FakeGPUPipelineLayoutDescriptor }
+type FakeGPUAutoLayout = "auto" & { desc?: undefined };
+
+interface FakeGPUCompilationMessage { type: string; message: string; lineNum?: number; linePos?: number }
+interface FakeGPUShaderModule {
+  __kind: "shaderModule"; label?: string; code: string;
+  getCompilationInfo?(): Promise<{ messages: FakeGPUCompilationMessage[] }>;
+}
+interface FakeGPUShaderStage { module: FakeGPUShaderModule; entryPoint?: string; constants?: Record<string, number> }
+interface FakeGPUComputePipelineDescriptor {
+  label?: string; layout: FakeGPUPipelineLayout | FakeGPUAutoLayout; compute: FakeGPUShaderStage;
+}
+interface FakeGPUComputePipeline { __kind: "computePipeline"; label?: string; desc: FakeGPUComputePipelineDescriptor }
+interface FakeGPUVertexLayout extends Omit<GPUVertexBufferLayout, "attributes"> { attributes: GPUVertexAttribute[] }
+interface FakeGPURenderPipelineDescriptor {
+  label?: string; layout: FakeGPUPipelineLayout | FakeGPUAutoLayout;
+  vertex: FakeGPUShaderStage & { buffers?: FakeGPUVertexLayout[] };
+  fragment?: FakeGPUShaderStage & { targets: GPUColorTargetState[] };
+  primitive?: GPUPrimitiveState; depthStencil?: GPUDepthStencilState; multisample?: GPUMultisampleState;
+}
+interface FakeGPURenderPipeline {
+  __kind: "renderPipeline"; label?: string; desc: FakeGPURenderPipelineDescriptor;
+  getBindGroupLayout(index: number): FakeGPUBindGroupLayout;
+}
+
+interface FakeGPUTimestampWrites { querySet: object; beginningOfPassWriteIndex?: number; endOfPassWriteIndex?: number }
+interface FakeGPUColorAttachment extends Partial<Omit<GPURenderPassColorAttachment, "view" | "resolveTarget" | "clearValue">> {
+  view: FakeGPUTextureView; resolveTarget?: FakeGPUTextureView; clearValue?: GPUColorDict;
+}
+interface FakeGPUDepthAttachment extends Omit<GPURenderPassDepthStencilAttachment, "view"> { view: FakeGPUTextureView }
+interface FakeGPURenderPassDescriptor {
+  label?: string;
+  colorAttachments: FakeGPUColorAttachment[]; depthStencilAttachment?: FakeGPUDepthAttachment;
+  timestampWrites?: FakeGPUTimestampWrites;
+}
+interface FakeGPUComputePassDescriptor { label?: string; timestampWrites?: FakeGPUTimestampWrites }
+
+interface RecordedBindGroup { slot: number; group: FakeGPUBindGroup; dynamicOffsets?: number[] }
+interface RecordedVertexBuffer { slot: number; buffer: FakeGPUBuffer; offset?: number; size?: number }
+interface RecordedIndexBuffer { buffer: FakeGPUBuffer; format: GPUIndexFormat; offset?: number; size?: number }
+interface RecordedDraw<Pipeline = FakeGPURenderPipeline> { vertexCount: number; instanceCount: number; pipeline: Pipeline | null }
+interface RecordedIndexedDraw<Pipeline = FakeGPURenderPipeline> {
+  indexCount: number; instanceCount: number; firstIndex: number; baseVertex: number; firstInstance: number;
+  pipeline: Pipeline | null;
+}
+interface RecordedIndirectDraw<Pipeline = FakeGPURenderPipeline> {
+  buffer: FakeGPUBuffer; offset: number; pipeline: Pipeline | null; materialBinding?: RecordedBindGroup;
+}
+interface RecordedIndexedIndirectDraw<Pipeline = FakeGPURenderPipeline> extends RecordedIndirectDraw<Pipeline> {
+  indexBuffer: RecordedIndexBuffer | null;
+}
+type RecordedDispatch<Pipeline = FakeGPUComputePipeline> = {
+  workgroupCountX: number; workgroupCountY: number; workgroupCountZ: number; pipeline: Pipeline | null;
+  indirect?: undefined; offset?: undefined;
+} | {
+  indirect: FakeGPUBuffer; offset: number; pipeline: Pipeline | null;
+  workgroupCountX?: undefined; workgroupCountY?: undefined; workgroupCountZ?: undefined;
+};
+
+// One pass, or one render bundle, with the calls that it received.
+interface FakeGPUPass<Descriptor = FakeGPURenderPassDescriptor, Pipeline = FakeGPURenderPipeline> {
+  kind: "render" | "compute" | "bundle";
+  descriptor: Descriptor;
+  draws: RecordedDraw<Pipeline>[]; drawIndexeds: RecordedIndexedDraw<Pipeline>[];
+  drawIndirects: RecordedIndirectDraw<Pipeline>[]; drawIndexedIndirects: RecordedIndexedIndirectDraw<Pipeline>[];
+  dispatches: RecordedDispatch<Pipeline>[];
+  pipelines: Pipeline[]; bindGroups: RecordedBindGroup[];
+  vertexBuffers: RecordedVertexBuffer[]; indexBuffers: RecordedIndexBuffer[];
+  executedBundles?: FakeGPURenderBundle[];
+  ended: boolean;
+  setPipeline(pipeline: Pipeline): void;
+  setBindGroup(slot: number, group: FakeGPUBindGroup, dynamicOffsets?: ArrayLike<number>): void;
+  setVertexBuffer(slot: number, buffer: FakeGPUBuffer, offset?: number, size?: number): void;
+  setIndexBuffer(buffer: FakeGPUBuffer, format: GPUIndexFormat, offset?: number, size?: number): void;
+  draw(vertexCount: number, instanceCount?: number, firstVertex?: number, firstInstance?: number): void;
+  drawIndexed(indexCount: number, instanceCount?: number, firstIndex?: number, baseVertex?: number, firstInstance?: number): void;
+  drawIndirect(buffer: FakeGPUBuffer, offset?: number): void;
+  drawIndexedIndirect(buffer: FakeGPUBuffer, offset?: number): void;
+  dispatchWorkgroups(x: number, y?: number, z?: number): void;
+  dispatchWorkgroupsIndirect(buffer: FakeGPUBuffer, offset?: number): void;
+  executeBundles(bundles: FakeGPURenderBundle | FakeGPURenderBundle[]): void;
+  end(): void;
+  finish?(desc?: GPURenderBundleDescriptor): FakeGPURenderBundle;
+}
+type FakeGPUComputePass = FakeGPUPass<FakeGPUComputePassDescriptor, FakeGPUComputePipeline>;
+type FakeGPURenderBundleEncoder = FakeGPUPass<GPURenderBundleEncoderDescriptor>;
+interface FakeGPURenderBundle {
+  __kind: "renderBundle"; label: string; descriptor: GPURenderBundleEncoderDescriptor; recorded: FakeGPURenderBundleEncoder;
+}
+
+// The numbers of an upload, in a copy of the array that the renderer gave.
+interface GPUUpload extends ArrayBufferView, ArrayLike<number> {
+  readonly BYTES_PER_ELEMENT: number;
+  every(test: (value: number, index: number) => unknown): boolean;
+  slice(start?: number, end?: number): GPUUpload;
+  subarray(start?: number, end?: number): GPUUpload;
+}
+// The instance cull path uploads a plain ArrayBuffer, which has none of a view's own members.
+interface PlainUpload extends ArrayBuffer, Partial<Record<Exclude<keyof GPUUpload, keyof ArrayBuffer>, undefined>> {
+  slice(start?: number, end?: number): PlainUpload;
+}
+type UploadedData = GPUUpload | PlainUpload;
+interface RecordedBufferWrite { buffer: FakeGPUBuffer; offset: number; data: UploadedData }
+interface RecordedTextureWrite { texture: FakeGPUTexture; data: GPUUpload; size: FakeGPUExtent }
+interface RecordedImageCopy { source: object; texture: FakeGPUTexture; copySize: FakeGPUExtent }
+interface FakeGPUImageDestination { texture: FakeGPUTexture; mipLevel?: number; origin?: number[] }
+interface RecordedTextureCopy { source: { buffer: FakeGPUBuffer; offset?: number }; destination: FakeGPUImageDestination; size: FakeGPUExtent }
+
+interface FakeGPUQueue {
+  writeBuffer(buffer: FakeGPUBuffer, offset: number, data: UploadedData, dataOffset?: number, size?: number): void;
+  writeTexture(destination: FakeGPUImageDestination, data: GPUUpload, layout: GPUTexelCopyBufferLayout, size: FakeGPUExtent): void;
+  copyExternalImageToTexture(source: { source: object }, destination: FakeGPUImageDestination, copySize: FakeGPUExtent): void;
+  submit(commands: FakeGPUCommandBuffer[]): void;
+  onSubmittedWorkDone?(): Promise<void>;
+}
+// The fake's encoder and command buffer keep no record. A test wraps createCommandEncoder to add one.
+interface FakeGPUCommandBuffer { __kind?: "commandBuffer"; encoder?: { label?: string } }
+interface FakeGPUCommandEncoder {
+  label?: string; passes?: FakeGPUComputePass[]; cPasses?: FakeGPUComputePass[];
+  writeTimestamp?(querySet: object, index: number): void;
+  resolveQuerySet?(querySet: object, first: number, count: number, destination: FakeGPUBuffer, offset: number): void;
+  copyBufferToBuffer?(source: FakeGPUBuffer, sourceOffset: number, destination: FakeGPUBuffer, destinationOffset?: number, size?: number): void;
+  copyBufferToTexture(source: RecordedTextureCopy["source"], destination: FakeGPUImageDestination, size: FakeGPUExtent): void;
+  beginRenderPass(descriptor: FakeGPURenderPassDescriptor): FakeGPUPass;
+  beginComputePass(descriptor: FakeGPUComputePassDescriptor): FakeGPUComputePass;
+  finish(): FakeGPUCommandBuffer;
+}
+interface FakeGPUErrorScope {
+  then(resolve: (error: object | null) => unknown): Promise<unknown>;
+  catch(): Promise<unknown>;
+}
+type FakeGPULimits = Partial<Record<keyof GPUSupportedLimits | "timestampPeriod", number>>;
+
+// The members are writable, because tests replace them. The async builders may
+// answer with a stand-in pipeline that carries only what the test looks for.
+interface FakeGPUDevice {
+  lost: Promise<FakeGPUDeviceLoss>;
+  features: Set<string>;
+  limits: FakeGPULimits;
+  queue: FakeGPUQueue;
+  createBindGroupLayout(desc: FakeGPUBindGroupLayoutDescriptor): FakeGPUBindGroupLayout;
+  createPipelineLayout(desc: FakeGPUPipelineLayoutDescriptor): FakeGPUPipelineLayout;
+  createShaderModule(desc: GPUShaderModuleDescriptor): FakeGPUShaderModule;
+  createComputePipeline(desc: FakeGPUComputePipelineDescriptor): FakeGPUComputePipeline;
+  createComputePipelineAsync?(desc: FakeGPUComputePipelineDescriptor): Promise<object>;
+  createRenderPipeline(desc: FakeGPURenderPipelineDescriptor): FakeGPURenderPipeline;
+  createRenderPipelineAsync?(desc: FakeGPURenderPipelineDescriptor): Promise<object>;
+  createBindGroup(desc: FakeGPUBindGroupDescriptor): FakeGPUBindGroup;
+  createSampler(desc?: GPUSamplerDescriptor): FakeGPUSampler;
+  createQuerySet(desc: GPUQuerySetDescriptor): object;
+  createTexture(desc: FakeGPUTextureDescriptor): FakeGPUTexture;
+  createBuffer(desc: GPUBufferDescriptor): FakeGPUBuffer;
+  createCommandEncoder(desc?: GPUCommandEncoderDescriptor): FakeGPUCommandEncoder;
+  createRenderBundleEncoder?(desc: GPURenderBundleEncoderDescriptor): FakeGPURenderBundleEncoder;
+  pushErrorScope(filter?: GPUErrorFilter): void;
+  popErrorScope(): FakeGPUErrorScope;
+  addEventListener?(type: string, listener: (event: { error: { message: string } }) => void): void;
+  removeEventListener?(type: string, listener: (event: { error: { message: string } }) => void): void;
+  destroy?(): void;
+}
+interface FakeGPUState {
+  writeBufferCalls: RecordedBufferWrite[];
+  submitCount: number;
+  renderPasses: FakeGPUPass[]; computePasses: FakeGPUComputePass[];
+  renderPipelines: FakeGPURenderPipeline[]; computePipelines: FakeGPUComputePipeline[];
+  shaderModules: FakeGPUShaderModule[];
+  bindGroups: FakeGPUBindGroup[];
+  buffers: FakeGPUBuffer[]; textures: FakeGPUTexture[];
+  writeTextureCalls: RecordedTextureWrite[]; copyExternalCalls: RecordedImageCopy[]; copyBufferToTextureCalls: RecordedTextureCopy[];
+  renderBundleEncoders: FakeGPURenderBundleEncoder[]; renderBundles: FakeGPURenderBundle[];
+}
+interface FakeGPU { device: FakeGPUDevice; state: FakeGPUState }
 
 // makeFakeGPUDevice builds a recording GPUDevice double that satisfies every
 // device call 16a's synchronous init + render() issue on the board path:
@@ -4022,7 +5339,7 @@ function gpuBindGroupLayoutEntryKind(entry) {
 // createSelenaBindGroup would produce). Every check throws loudly on mismatch.
 // Defaulting to false/undefined keeps every existing makeFakeGPUDevice() call
 // site (there are hundreds across this file) byte-for-byte unaffected.
-function makeFakeGPUDevice(options) {
+function makeFakeGPUDevice(options?: FakeGPUDeviceOptions): FakeGPU {
   const validateBindings = Boolean(options && options.validateBindings);
   const timestampQuery = Boolean(options && options.timestampQuery);
   const timestampEncoder = !options || options.timestampEncoder !== false;
@@ -4036,7 +5353,7 @@ function makeFakeGPUDevice(options) {
   // passStampsMS replaces the per-pass ramp below: six stamps in ms (shadow
   // begin and end, main begin and end, frame-end marker begin and end).
   const passStampsMS = options && Array.isArray(options.passStampsMS) ? options.passStampsMS : null;
-  function validateBindGroupLayoutDesc(desc) {
+  function validateBindGroupLayoutDesc(desc: FakeGPUBindGroupLayoutDescriptor) {
     if (!validateBindings) return;
     const entries = (desc && desc.entries) || [];
     for (const entry of entries) {
@@ -4051,7 +5368,7 @@ function makeFakeGPUDevice(options) {
       }
     }
   }
-  function validateRenderPipelineDesc(desc) {
+  function validateRenderPipelineDesc(desc: FakeGPURenderPipelineDescriptor) {
     if (!validateBindings) return;
     // Scope the strict "every layout entry must be declared in the WGSL"
     // check to the generic Selena material path ONLY (its pipelines are
@@ -4105,7 +5422,7 @@ function makeFakeGPUDevice(options) {
   // this renderer -- elioSkin, computedMorph, the hardcoded water
   // seed/drop/displacement/step/normal kernels -- keeps its wide, reusable
   // bind group layout unchecked here).
-  function validateComputePipelineDesc(desc) {
+  function validateComputePipelineDesc(desc: FakeGPUComputePipelineDescriptor) {
     if (!validateBindings) return;
     if (typeof desc.label !== "string" || desc.label.indexOf("gosx-selena-") !== 0) return;
     const code = desc && desc.compute && desc.compute.module && desc.compute.module.code;
@@ -4135,7 +5452,7 @@ function makeFakeGPUDevice(options) {
       }
     }
   }
-  function validateBindGroupDesc(desc) {
+  function validateBindGroupDesc(desc: FakeGPUBindGroupDescriptor) {
     if (!validateBindings) return;
     const layoutDesc = desc && desc.layout && desc.layout.desc;
     if (!layoutDesc || !Array.isArray(layoutDesc.entries)) return; // nothing to cross-check against.
@@ -4166,7 +5483,7 @@ function makeFakeGPUDevice(options) {
       );
     }
   }
-  const state = {
+  const state: FakeGPUState = {
     writeBufferCalls: [],
     submitCount: 0,
     renderPasses: [],
@@ -4189,14 +5506,14 @@ function makeFakeGPUDevice(options) {
     renderBundles: [],
   };
   var textureSeq = 0;
-  function makePass(descriptor, kind) {
-    const pass = {
+  function makePass<Descriptor, Pipeline = FakeGPURenderPipeline>(descriptor: Descriptor, kind: FakeGPUPass["kind"]) {
+    const pass: FakeGPUPass<Descriptor, Pipeline> = {
       kind,
       descriptor,
       draws: [],
       dispatches: [],
       drawIndirects: [],
-      drawIndexedIndirects: [] as any[],
+      drawIndexedIndirects: [],
       drawIndexeds: [],
       indexBuffers: [],
       pipelines: [],
@@ -4207,7 +5524,7 @@ function makeFakeGPUDevice(options) {
         pass.pipelines.push(pipeline);
       },
       setBindGroup(slot, group, dynamicOffsets) {
-        const record = { slot, group };
+        const record: RecordedBindGroup = { slot, group };
         if (dynamicOffsets && typeof dynamicOffsets.length === "number") {
           record.dynamicOffsets = Array.from(dynamicOffsets);
         }
@@ -4230,7 +5547,7 @@ function makeFakeGPUDevice(options) {
         });
       },
       draw(vertexCount, instanceCount, firstVertex, firstInstance) {
-        const values = [
+        const values: [name: string, value: number][] = [
           ["vertexCount", vertexCount],
           ["instanceCount", instanceCount == null ? 1 : instanceCount],
           ["firstVertex", firstVertex == null ? 0 : firstVertex],
@@ -4260,13 +5577,13 @@ function makeFakeGPUDevice(options) {
           materialBinding: pass.bindGroups.findLast(binding => binding.slot === 1),
         });
       },
-      drawIndexedIndirect(buffer: any, offset?: any) {
+      drawIndexedIndirect(buffer, offset) {
         pass.drawIndexedIndirects.push({
           buffer,
           offset: offset == null ? 0 : offset,
           pipeline: pass.pipelines.length ? pass.pipelines[pass.pipelines.length - 1] : null,
           indexBuffer: pass.indexBuffers.length ? pass.indexBuffers[pass.indexBuffers.length - 1] : null,
-          materialBinding: (pass.bindGroups as any[]).findLast((binding: any) => binding.slot === 1),
+          materialBinding: pass.bindGroups.findLast((binding) => binding.slot === 1),
         });
       },
       // dispatchWorkgroups: mirrors draw() recording for the compute path.
@@ -4290,7 +5607,7 @@ function makeFakeGPUDevice(options) {
       // executedBundles to prove the renderer replayed rather than re-encoded.
       executeBundles(bundles) {
         const list = Array.isArray(bundles) ? bundles : [bundles];
-        for (const item of list) pass.executedBundles.push(item);
+        for (const item of list) pass.executedBundles!.push(item);
       },
       end() {
         pass.ended = true;
@@ -4299,7 +5616,7 @@ function makeFakeGPUDevice(options) {
     pass.executedBundles = [];
     return pass;
   }
-  const device = checkGPUBindings({
+  const device: FakeGPUDevice = checkGPUBindings({
     lost: options && options.lost ? options.lost : new Promise(() => {}),
     features: new Set(timestampQuery ? ["timestamp-query"] : []),
     limits: timestampQuery ? { timestampPeriod: 1 } : {},
@@ -4337,13 +5654,13 @@ function makeFakeGPUDevice(options) {
       return { __kind: "pipelineLayout", desc };
     },
     createShaderModule(desc) {
-      const module = { __kind: "shaderModule", label: desc && desc.label, code: desc && desc.code };
+      const module: FakeGPUShaderModule = { __kind: "shaderModule", label: desc && desc.label, code: desc && desc.code };
       state.shaderModules.push(module);
       return module;
     },
     createComputePipeline(desc) {
       validateComputePipelineDesc(desc);
-      const pipeline = { __kind: "computePipeline", label: desc && desc.label, desc };
+      const pipeline: FakeGPUComputePipeline = { __kind: "computePipeline", label: desc && desc.label, desc };
       state.computePipelines.push(pipeline);
       return pipeline;
     },
@@ -4352,14 +5669,14 @@ function makeFakeGPUDevice(options) {
     },
     createRenderPipeline(desc) {
       validateRenderPipelineDesc(desc);
-      const pipeline = { __kind: "renderPipeline", desc, getBindGroupLayout(index) {
+      const pipeline: FakeGPURenderPipeline = { __kind: "renderPipeline", desc, getBindGroupLayout(index) {
         if (desc.layout !== "auto") return desc.layout.desc.bindGroupLayouts[index];
         const declarations = parseWGSLBindingKinds([desc.vertex?.module?.code, desc.fragment?.module?.code].join("\n"));
-        const entries = [];
+        const entries: GPUBindGroupLayoutEntry[] = [];
         for (const [key, kind] of declarations) {
           const [group, binding] = key.split(":").map(Number);
           if (group !== index) continue;
-          const entry = { binding, visibility: 3 };
+          const entry: GPUBindGroupLayoutEntry = { binding, visibility: 3 };
           if (kind === "texture") entry.texture = {};
           else if (kind === "sampler") entry.sampler = {};
           else entry.buffer = { type: kind === "uniform" ? "uniform" : kind === "storage-read" ? "read-only-storage" : "storage" };
@@ -4372,7 +5689,7 @@ function makeFakeGPUDevice(options) {
     },
     createBindGroup(desc) {
       validateBindGroupDesc(desc);
-      const bindGroup = { __kind: "bindGroup", desc };
+      const bindGroup: FakeGPUBindGroup = { __kind: "bindGroup", desc };
       state.bindGroups.push(bindGroup);
       return bindGroup;
     },
@@ -4385,7 +5702,7 @@ function makeFakeGPUDevice(options) {
     },
     createTexture(desc) {
       textureSeq += 1;
-      const texture = {
+      const texture: FakeGPUTexture = {
         __kind: "texture",
         id: textureSeq,
         desc,
@@ -4398,7 +5715,7 @@ function makeFakeGPUDevice(options) {
       return texture;
     },
     createBuffer(desc) {
-      const buffer = {
+      const buffer: FakeGPUBuffer = {
         __kind: "buffer",
         size: desc && desc.size || 0,
         usage: desc && desc.usage,
@@ -4419,7 +5736,7 @@ function makeFakeGPUDevice(options) {
       return buffer;
     },
     createCommandEncoder() {
-      const encoder = {
+      const encoder: FakeGPUCommandEncoder = {
         writeTimestamp() {},
         resolveQuerySet() {},
         copyBufferToBuffer(_source, _sourceOffset, destination) {
@@ -4454,7 +5771,7 @@ function makeFakeGPUDevice(options) {
           return pass;
         },
         beginComputePass(descriptor) {
-          const pass = makePass(descriptor, "compute");
+          const pass = makePass<FakeGPUComputePassDescriptor, FakeGPUComputePipeline>(descriptor, "compute");
           state.computePasses.push(pass);
           return pass;
         },
@@ -4485,7 +5802,7 @@ function makeFakeGPUDevice(options) {
       const bundleEncoder = makePass(descriptor, "bundle");
       state.renderBundleEncoders.push(bundleEncoder);
       bundleEncoder.finish = function(finishDescriptor) {
-        const bundle = {
+        const bundle: FakeGPURenderBundle = {
           __kind: "renderBundle",
           label: (finishDescriptor && finishDescriptor.label) || (descriptor && descriptor.label) || "",
           descriptor,
@@ -4506,13 +5823,13 @@ function makeFakeGPUDevice(options) {
 // file used to repeat those lists by hand, so a manifest edit silently made
 // the fresh-bundle helper below build a different bundle from the one that
 // ships. `go run ./cmd/buildbootstrap --check` fails when chunks.json is stale.
-const bootstrapChunkManifest = JSON.parse(
+const bootstrapChunkManifest: { chunks: { name: string; sources: string[] }[] } = JSON.parse(
   fs.readFileSync(path.join(__dirname, "bootstrap-src", "chunks.json"), "utf8"),
 );
 
 // bootstrapChunkSources returns the bootstrap-src paths for one bundle, in
 // build order. The paths in chunks.json are relative to client/js.
-function bootstrapChunkSources(bundleName) {
+function bootstrapChunkSources(bundleName: string) {
   const chunk = bootstrapChunkManifest.chunks.find((c) => c.name === bundleName);
   if (!chunk) {
     throw new Error("bootstrapChunkSources: unknown bundle " + bundleName);
@@ -4522,7 +5839,7 @@ function bootstrapChunkSources(bundleName) {
 
 // readBootstrapSrc joins the named bootstrap-src files in the given order. Use
 // it when a test inspects source text that one file no longer holds alone.
-function readBootstrapSrc(...names) {
+function readBootstrapSrc(...names: string[]) {
   return names
     .map((name) => fs.readFileSync(
       name.startsWith("../") ? path.join(__dirname, name) : path.join(__dirname, "bootstrap-src", name.replace(/^bootstrap-src\//, "")),
@@ -4535,7 +5852,7 @@ function readBootstrapSrc(...names) {
 // old single 20-scene-mount.js was 10_127 lines and 43 percent of the base
 // Scene3D chunk; its mount path plus lazy initial-hydrate boundary is split into
 // governed sources. A source assertion about that path must read them all.
-function readSceneMountSrc(options = {}) {
+function readSceneMountSrc(options: { leaves?: string[] } = {}): string {
   const core = [
     "../runtime/scene3d/mount-backend.ts",
     "../runtime/scene3d/mount-model-live.ts",
@@ -4551,12 +5868,12 @@ function readSceneMountSrc(options = {}) {
     "../runtime/scene3d/mount-lifecycle.ts",
     "../runtime/scene3d/mount.ts",
   ];
-  const sources = options.leaves ? require("./scene3d-renderer-source-set.ts").orderedSceneSources(core, options.leaves) : core;
+  const sources: string[] = options.leaves ? require("./scene3d-renderer-source-set.ts").orderedSceneSources(core, options.leaves) : core;
   const source = readBootstrapSrc(...sources);
   if (!erasedMountSources.has(source)) {
     erasedMountSources.set(source, require("./scene3d-renderer-source-set.ts").eraseTypeScriptAnnotations(source));
   }
-  return erasedMountSources.get(source);
+  return erasedMountSources.get(source)!;
 }
 
 // readBootstrapTailSrc joins every 30x-tail-*.js file in build order. The old
@@ -4580,11 +5897,11 @@ function readBootstrapTailSrc() {
 // exercise a bootstrap-src edit BEFORE the bundles are regenerated (for
 // example this file's pool-pass Selena-routing test) can opt into a bundle
 // built fresh from bootstrap-src via this helper.
-const freshFeatureTranspilationCache = new Map();
-function freshFeatureBundleSource(name, options) {
+const freshFeatureTranspilationCache = new Map<string, { source: string; output: string }>();
+function freshFeatureBundleSource(name: string, options?: { exportWaterRendererForTest?: boolean }): string {
   const clientJS = __dirname;
   const opts = options || {};
-  function read(rel) {
+  function read(rel: string): string {
     const source = fs.readFileSync(path.join(clientJS, rel), "utf8");
     if (!rel.startsWith("../runtime/") || !rel.endsWith(".ts")) return source;
     // The live source path now includes typed post-effect modules. Use the
@@ -4605,10 +5922,84 @@ function freshFeatureBundleSource(name, options) {
   const cacheKey = name + ":" + Boolean(opts.exportWaterRendererForTest);
   const cached = freshFeatureTranspilationCache.get(cacheKey);
   if (cached && cached.source === source) return cached.output;
-  const output = transpileRuntimeSource("bootstrap-feature-" + name + ".ts", source);
+  const output: string = transpileRuntimeSource("bootstrap-feature-" + name + ".ts", source);
   freshFeatureTranspilationCache.set(cacheKey, { source, output });
   return output;
 }
+
+interface FakeGPUCanvasContext { configure(config: object): void; getCurrentTexture(): { createView(): FakeGPUTextureView } }
+// The canvas that the WebGPU renderer draws on. A test may add the optional parts.
+interface FakeGPUCanvas {
+  width: number; height: number; isConnected: boolean; childNodes: readonly []; parentNode: FakeElement;
+  getBoundingClientRect(): { width: number; height: number };
+  getContext(kind: string): FakeGPUCanvasContext | null;
+  clientWidth?: number; clientHeight?: number;
+  dispatchEvent?(event: FakeEvent): unknown;
+}
+interface BoardHarnessOptions extends Pick<RuntimeTestOptions, "performanceNow" | "fetchRoutes"> {
+  fresh?: boolean; modelChunk?: boolean; rendererLeaves?: string[]; verboseTelemetry?: boolean;
+  fakeDeviceOptions?: FakeGPUDeviceOptions;
+  configureDevice?(device: FakeGPUDevice, state: FakeGPUState, env: RuntimeTestEnv): void;
+}
+
+interface SceneViewportSize {
+  width?: number; height?: number; cssWidth?: number; cssHeight?: number;
+  pixelWidth?: number; pixelHeight?: number; pixelRatio?: number;
+}
+interface SceneFrameMeta {
+  nowMS?: number; displayDeltaMS?: number; sceneTime?: number;
+  active?: boolean; paused?: boolean;
+  qualityEnabled?: boolean; qualityTier?: string; qualityRevision?: number; qualityProfile?: Partial<SceneQualityProfile> | null;
+  [setting: string]: unknown;
+}
+interface SceneFrameTiming { status: string; gpuMS: number | null; frameSeq: number | null; [reading: string]: unknown }
+interface SceneGeometryUse {
+  hits: number; misses: number; retirements: number; uploadCalls: number; liveBytes: number; allocations: number;
+  cacheEntries: number; revisionInvalidations: number;
+  // WebGL only.
+  idleBytes?: number;
+  [reading: string]: unknown;
+}
+interface SceneRendererDiagnostics { retainedGeometry: SceneGeometryUse; [reading: string]: unknown }
+interface SceneTextureRecord { loaded: boolean; failed: boolean; promise?: Promise<unknown>; [field: string]: unknown }
+
+// What both renderers give to the mount. A frame may be any part of a bundle,
+// because the renderer skips the lists that it lacks.
+interface SceneRenderer extends Required<Omit<SceneMeasuredRenderer, "suppressedPostFXAddsFXAA" | "drawnPostEffects" | "iblStatus">> {
+  kind: string; type: string;
+  supportsRetainedGeometry: boolean; supportsRigidImportedBatches?: boolean;
+  render(bundle: object, viewport?: SceneViewportSize, frame?: SceneFrameMeta): string | undefined;
+  dispose(): void;
+  getFailureReason(): string;
+  getFrameTiming(): SceneFrameTiming;
+  diagnostics(): SceneRendererDiagnostics;
+  iblStatus(): { state: string; reason: string; active: boolean; requested: boolean; radianceMipLevels: number } | null;
+  textureReadiness(): { pending: number; failed: number };
+  shaderPrograms(): { total: number; pending: number; failed: number; shaders?: number; pipelines?: number };
+  prepareCrowdAtlas(atlas: object, ownsRenderer?: () => boolean): unknown;
+  prepareCrowdMotionShaders(): unknown;
+  texturePreparation: {
+    generation: object;
+    load(url: string, descriptor: object | null, role: string, colorSpace: string, retryFailed?: boolean): SceneTextureRecord;
+  };
+}
+interface WebGPUSceneRenderer extends SceneRenderer {
+  diagnostics(): WebGPURendererDiagnostics;
+  supportsBundle(bundle: object): boolean;
+  setLifecycle(state: { nowMS: number; active: boolean; paused: boolean }): void;
+  getFrameProgress(): { frameSeq: number; frameAt: number; inFlight: number; inFlightAt: number; waterDPRCap: number };
+  queuePick(x: number, y: number, width: number, height: number, callback: (pick: object | null) => void): boolean;
+  prepareFirstFrame(bundle: object, viewport?: SceneViewportSize, frame?: SceneFrameMeta): string | undefined;
+  enablePostProcessing(): void; disablePostProcessing(): void;
+}
+interface WebGPURendererDiagnostics extends SceneRendererDiagnostics {
+  frameSeq: number; lastError: string; pipelineCoreError: string; initialPipelinesReady: boolean;
+  pipelineFailures: { label: string; message?: string; [field: string]: unknown }[]; disabledPipelinePasses: string[]; pipelinePending: number;
+  requestedFeatures: string[]; deviceLimits: Record<string, number>; deviceLostInfo: FakeGPUDeviceLoss | null;
+}
+interface WebGLSceneRenderer extends SceneRenderer, Required<Pick<SceneMeasuredRenderer, "suppressedPostFXAddsFXAA" | "drawnPostEffects">> {}
+
+type BoardWebGPUHarness = Awaited<ReturnType<typeof createBoardWebGPUHarness>>;
 
 // createBoardWebGPUHarness boots the runtime + scene3d + scene3d-webgpu chunks
 // (the production load order for 16a), points the 16z probe bridge at a ready
@@ -4621,7 +6012,7 @@ function freshFeatureBundleSource(name, options) {
 // harness exercises the CURRENT bootstrap-src source. Defaults to false
 // (every existing call site keeps reading the committed bundles unchanged).
 // options.fakeDeviceOptions is forwarded to makeFakeGPUDevice().
-async function createBoardWebGPUHarness(options) {
+async function createBoardWebGPUHarness(options?: BoardHarnessOptions) {
   const opts = options || {};
   const env = createContext({ enableWebGPU: true, performanceNow: opts.performanceNow, fetchRoutes: opts.fetchRoutes });
   // Most renderer harnesses assert the complete diagnostic attribute surface.
@@ -4645,7 +6036,7 @@ async function createBoardWebGPUHarness(options) {
   // a minimal resolver that hands back a bitmap double carrying the source size
   // (1×1 per FakeImage) — without it wgpuLoadTexture marks the record failed
   // and never uploads.
-  env.context.createImageBitmap = function(image) {
+  env.context.createImageBitmap = function(image: { width?: number; height?: number } | null) {
     return Promise.resolve({ __kind: "imageBitmap", width: image && image.width || 1, height: image && image.height || 1, close() {} });
   };
 
@@ -4655,7 +6046,7 @@ async function createBoardWebGPUHarness(options) {
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
   runScript(scene3DSource, env.context, "bootstrap-feature-scene3d.js");
   runScript(opts.fresh ? freshFeatureBundleSource("scene3d-shadows", undefined) : readBuilt("bootstrap-feature-scene3d-shadows.js"), env.context, "bootstrap-feature-scene3d-shadows.js", undefined);
-  if ((opts as any).modelChunk) runScript(opts.fresh ? freshFeatureBundleSource("scene3d-model-hydration", undefined) : readBuilt("bootstrap-feature-scene3d-model-hydration.js"), env.context, "bootstrap-feature-scene3d-model-hydration.js", undefined);
+  if (opts.modelChunk) runScript(opts.fresh ? freshFeatureBundleSource("scene3d-model-hydration", undefined) : readBuilt("bootstrap-feature-scene3d-model-hydration.js"), env.context, "bootstrap-feature-scene3d-model-hydration.js", undefined);
   // The GPU instanced cull moved to bootstrap-feature-scene3d-compute.js. Any
   // board scene here carries instanced meshes, so the mount would fetch the
   // chunk in a browser. Load it the same way.
@@ -4702,9 +6093,9 @@ async function createBoardWebGPUHarness(options) {
   assert.ok(api && typeof api.createRenderer === "function", "webgpu chunk must publish createRenderer");
 
   const mount = new FakeElement("div", null);
-  const configureCalls = [];
-  const gpuCtx = {
-    configure(config) {
+  const configureCalls: GPUCanvasConfiguration[] = [];
+  const gpuCtx: FakeGPUCanvasContext = {
+    configure(config: GPUCanvasConfiguration) {
       configureCalls.push(config);
     },
     getCurrentTexture() {
@@ -4715,7 +6106,7 @@ async function createBoardWebGPUHarness(options) {
       };
     },
   };
-  const canvas = {
+  const canvas: FakeGPUCanvas = {
     width: 640,
     height: 480,
     isConnected: true,
@@ -4724,30 +6115,47 @@ async function createBoardWebGPUHarness(options) {
     getBoundingClientRect() {
       return { width: 640, height: 480 };
     },
-    getContext(kind) {
+    getContext(kind: string) {
       return kind === "webgpu" ? gpuCtx : null;
     },
   };
 
-  const renderer = api.createRenderer(canvas, {});
+  const renderer: WebGPUSceneRenderer = api.createRenderer(canvas, {});
   assert.ok(renderer, "createRenderer must succeed against the fake device (got factory failure: " + String(env.context.__gosx_scene3d_webgpu_factory_error || "") + ")");
   return { env, renderer, fake, mount, canvas, configureCalls };
 }
 
 // mainRenderPasses filters out the init-time dummy-shadow clear pass (which
 // has no color attachments) leaving the frame's main passes.
-function mainRenderPasses(fake) {
+function mainRenderPasses(fake: { state: Pick<FakeGPUState, "renderPasses"> }) {
   return fake.state.renderPasses.filter(
     (pass) => pass.descriptor && Array.isArray(pass.descriptor.colorAttachments) && pass.descriptor.colorAttachments.length > 0,
   );
 }
+
+interface SelenaTextureSlot { name: string; dimension: string; wgsl: { group: number; textureBinding: number; samplerBinding: number } }
+interface SelenaStateSlot { name: string; wgsl: { group: number; inBinding: number; outBinding: number; inKind: string } }
+interface SelenaLayout {
+  schemaVersion: string; languageVersion: string; material: string; kind: string;
+  entryPoints: { vertex: string; fragment: string; compute?: string };
+  uniformBlock: {
+    size: number;
+    fields: { name: string; type: string; offset: number; size: number }[];
+    defaults?: { name: string; type: string; values: number[] }[];
+  };
+  attributes: { location: number; name: string; type: string }[];
+  textures: SelenaTextureSlot[]; states?: SelenaStateSlot[];
+  wgsl: { group: number; binding: number }; grid?: { wgsl: { group: number; binding: number } };
+  context?: string[];
+}
+interface SelenaFixture { wgsl: string; layout: SelenaLayout }
 
 // waterPoolSelenaFixture is the REAL Selena-compiled pool.sel WGSL + host
 // binding descriptor (bindings.Layout), generated once via
 // `selena.Compile(pool.sel, {Targets:[selena.TargetWGSL]})` -- the exact call
 // examples/gosx-docs/.../water/selena_glsl.go's waterPoolSelenaWGSLData makes.
 // See client/js/testdata/water-pool-selena.json for regeneration instructions.
-const waterPoolSelenaFixture = JSON.parse(
+const waterPoolSelenaFixture: SelenaFixture = JSON.parse(
   fs.readFileSync(path.join(__dirname, "testdata", "water-pool-selena.json"), "utf8"),
 );
 
@@ -4758,7 +6166,7 @@ const waterPoolSelenaFixture = JSON.parse(
 // Each fixture is generated the same way: `selena.Compile(<file>, {Targets:
 // [selena.TargetWGSL]})`, the exact call waterSelenaRenderWGSLData
 // (selena_glsl.go) makes for every non-compute entry in waterSelenaShaders.
-function waterSelenaFixture(slug) {
+function waterSelenaFixture(slug: string): SelenaFixture {
   return JSON.parse(fs.readFileSync(path.join(__dirname, "testdata", "water-" + slug + "-selena.json"), "utf8"));
 }
 const waterSurfaceSelenaFixture = waterSelenaFixture("surface");
@@ -4781,12 +6189,21 @@ const waterDisplacementSelenaFixture = waterSelenaFixture("displacement");
 const waterSimulationSelenaFixture = waterSelenaFixture("simulation");
 const waterNormalSelenaFixture = waterSelenaFixture("normal");
 
+interface WaterSystemEntry {
+  id: string; resolution: number;
+  lightDirectionX: number; lightDirectionY: number; lightDirectionZ: number;
+  shaderDescriptors: Record<string, SelenaLayout>;
+  seedSelenaWGSL?: string; dropSelenaWGSL?: string; displacementSelenaWGSL?: string;
+  simulationSelenaWGSL?: string; normalSelenaWGSL?: string;
+  [setting: string]: unknown;
+}
+
 // waterSelenaFrameEntry builds a minimal <WaterSystem>-entry-shaped object
 // (mirroring the pool test's waterEntry) carrying every additive
 // "<pass>SelenaWGSL" slot + shaderDescriptors key this task wires, so any
 // combination of the newly-migrated passes can be exercised without repeating
 // the whole field list per test.
-function waterSelenaFrameEntry(overrides) {
+function waterSelenaFrameEntry(overrides?: Record<string, unknown>): WaterSystemEntry {
   return Object.assign({
     id: "water-main",
     resolution: 4,
@@ -4830,7 +6247,8 @@ function waterSelenaFrameEntry(overrides) {
 // assertions below address fields by NAME (matching the .sel source) instead
 // of hand-computed/hardcoded byte offsets, so they stay correct if the
 // compiled layout ever shifts.
-function waterSelenaFieldFloats(layout, floats, fieldName, count) {
+function waterSelenaFieldFloats(
+  layout: Pick<SelenaLayout, "uniformBlock">, floats: GPUUpload, fieldName: string, count: number) {
   const field = layout.uniformBlock.fields.find((f) => f.name === fieldName);
   assert.ok(field, "expected a uniformBlock field named " + fieldName);
   const base = field.offset / 4;
@@ -4841,13 +6259,13 @@ function waterSelenaFieldFloats(layout, floats, fieldName, count) {
 // device recorded against the uniform buffer bound at binding 0 of
 // `bindGroup` -- the actual bytes the renderer sent the GPU for this
 // material's draw this frame.
-function waterSelenaLastUniformWrite(fake, bindGroup) {
+function waterSelenaLastUniformWrite(fake: { state: FakeGPUState }, bindGroup: FakeGPUBindGroup): GPUUpload {
   const uniformEntry = bindGroup.desc.entries.find((e) => e.binding === 0);
   assert.ok(uniformEntry, "expected a binding-0 (uniform block) entry in the bind group");
   const buffer = uniformEntry.resource.buffer;
   const writes = fake.state.writeBufferCalls.filter((c) => c.buffer === buffer);
   assert.ok(writes.length > 0, "expected at least one writeBuffer call against the uniform buffer");
-  return writes[writes.length - 1].data;
+  return writes[writes.length - 1].data as GPUUpload; // a uniform block is a view
 }
 
 // waterPerfShapeEntry builds a full <WaterSystem> entry (every render-pass
@@ -4864,7 +6282,7 @@ function waterSelenaLastUniformWrite(fake, bindGroup) {
 // false` (kind 1, Sphere) exercises the cheaper projected-sphere shadow path
 // instead, so diffing the two isolates the passes the task says the duck adds
 // from any incidental per-frame churn shared by both.
-function waterPerfShapeEntry(duck) {
+function waterPerfShapeEntry(duck: boolean) {
   const entry = waterSelenaFrameEntry({
     activeObject: duck ? "Rubber Duck" : "Sphere",
     objectKind: duck ? "compound" : "sphere",
@@ -4896,14 +6314,123 @@ function waterPerfShapeEntry(duck) {
   return entry;
 }
 
+// The calls of window.__gosx_scene3d_api that build a frame.
+type SceneBundleArgs = [
+  width: number, height: number, background: string | null, camera: SceneBundleCamera,
+  objects: SceneObjectRecord[], labels: object[], sprites: object[], html: object[], lights: object[],
+  environment: object, timeSeconds: number,
+  points: object[], instancedMeshes: object[], computeParticles: object[], waterSystems: object[],
+  postEffects: object[], postFXMaxPixels: number, showDebugGrid: boolean,
+  rendererCapabilities?: SceneRendererCapabilities, hierarchyState?: object | null, retention?: object | null, splats?: object[],
+];
+interface SceneRendererCapabilities { retainedGeometry?: boolean; worldBakedAttributeViews?: boolean; [capability: string]: unknown }
+interface SceneFrameAPI<State = SceneState> {
+  createSceneState(props: { scene: object }, capability?: SceneCapability): State;
+  sceneStateObjects(state: State): SceneObjectRecord[];
+  sceneStateObjectsWithMaterials(state: State): SceneObjectRecord[];
+  sceneStateLights(state: State): SceneLightRecord[];
+  sceneStateInstancedMeshesWithMaterials(state: State): SceneInstancedMesh[];
+  normalizeSceneObject(raw: object, index: number, previous?: object | null): SceneObjectRecord;
+  createSceneRenderBundle(...frame: SceneBundleArgs): SceneBuiltBundle;
+}
+
+// A frame for the renderers. The makers below give a nearly empty one, and a
+// test adds what its case needs, so its records are open.
+interface SceneBundleCamera {
+  x: number; y: number; z: number; kind?: string; mode?: string; fov?: number; near?: number; far?: number;
+  [setting: string]: unknown;
+}
+interface SceneBundleRecord { id?: string; kind?: string; [field: string]: unknown }
+interface SceneMeshObject extends SceneBundleRecord {
+  materialIndex?: number; vertexOffset?: number; vertexCount?: number; castShadow?: boolean; receiveShadow?: boolean;
+}
+interface SceneInstancedMesh extends SceneBundleRecord { instanceCount?: number; transforms?: ArrayLike<number> }
+type SceneBundleStream = "positions" | "colors" | "worldPositions" | "worldColors" | "worldLineWidths"
+  | "worldMeshPositions" | "worldMeshColors" | "worldMeshNormals" | "worldMeshUVs" | "worldMeshTangents";
+interface SceneSettings { [setting: string]: unknown }
+interface SceneEnvironment extends SceneSettings {
+  sky?: SceneSettings | null; ocean?: SceneSettings | null; haze?: SceneSettings | null;
+  volumetricFog?: SceneSettings | null; optics?: SceneSettings | null;
+}
+interface SceneDrawBundle<Points extends SceneBundleRecord | null = SceneBundleRecord> extends Record<SceneBundleStream, ArrayLike<number>> {
+  bundleVersion?: number; background?: string; timeSeconds?: number;
+  camera: SceneBundleCamera; environment: SceneEnvironment;
+  objects: SceneBundleRecord[]; meshObjects: SceneMeshObject[]; materials: SceneBundleRecord[];
+  points: Points[]; instancedMeshes: SceneInstancedMesh[]; computeParticles: SceneBundleRecord[];
+  labels: SceneBundleRecord[]; sprites: SceneBundleRecord[]; lights: SceneBundleRecord[];
+  postEffects: ScenePostEffect[]; postFXMaxPixels?: number; msaaSamples?: number;
+  computeBudgetScale?: number; expensivePassCadence?: number;
+  ribbons?: object[]; waterSystems?: object[]; surfaces?: SceneBundleRecord[]; html?: SceneBundleRecord[]; lines?: SceneBundleRecord[];
+  vertexCount: number; worldVertexCount: number;
+}
+
+// What the runtime adds to a frame that it builds: the meshes that it left to
+// the GPU, and those whose vertices it wrote in world coordinates.
+interface SceneMeshCounters {
+  worldMeshVertexCount: number;
+  retainedMeshObjectCount: number; retainedMeshVertexCount: number;
+  worldBakedMeshObjectCount: number; worldBakedMeshVertexCount: number;
+}
+
+type Bounds = Record<"minX" | "minY" | "minZ" | "maxX" | "maxY" | "maxZ", number>;
+// The vertices of a mesh, as normalizeSceneObject returns them. A test that
+// makes its own leaves out the streams that its mesh lacks.
+interface SceneMeshVertices extends Record<"positions" | "normals" | "uvs" | "tangents", Float32Array> {
+  count: number;
+  indices?: Uint32Array | null;
+  uvs1?: Float32Array | null; joints?: Float32Array; weights?: Float32Array;
+  immutable: boolean; revision: number | null; dynamic: boolean;
+}
+// A mesh of a frame that the runtime builds, or a batch of equal meshes. Its
+// modelMatrix is missing when the frame's streams hold its vertices in world coordinates.
+interface SceneMeshRecord extends SceneMeshObject {
+  id: string; vertices: SceneMeshVertices; bounds: Bounds; viewCulled: boolean;
+  materialIndex: number; vertexOffset: number; vertexCount: number;
+  modelMatrix?: Float32Array; directVertices?: boolean; retainedGeometry?: boolean; geometryRevision?: number;
+}
+interface SceneBuiltBundle<Mesh extends SceneMeshObject = SceneMeshRecord>
+  extends Omit<SceneDrawBundle, SceneBundleStream | "meshObjects">, Record<SceneBundleStream, Float32Array>, SceneMeshCounters {
+  meshObjects: Mesh[];
+}
+
+// The poses of a model, baked into a texture. A test that does not draw them gives only the id.
+interface CrowdAtlas {
+  id: string; width?: number; height?: number; data?: Float32Array;
+  clips?: Map<string, { start: number; segments: number; duration: number }>; missingClips?: Set<unknown>;
+}
+// What hydration leaves on each object of a crowd's agent.
+interface CrowdSkin {
+  atlas: CrowdAtlas; bounds: Bounds;
+  // Two rows of the atlas, and how far the pose is between them.
+  rows: Float32Array;
+  // Writes the rows of a pose. A test that never changes a pose gives null.
+  poseRows: ((atlas: CrowdAtlas, pose: object, out?: Float32Array) => Float32Array) | null;
+  batchID: string; parent?: string; tint?: Float32Array | null;
+  rev: number; group: object | null;
+  // Set by the hierarchy on the skins that it derives each frame.
+  derived?: boolean;
+}
+// What an agent has too when the GPU moves it.
+interface CrowdMotion {
+  atlas: CrowdAtlas; clipTable: { count: number; data?: Float32Array };
+  record: Float32Array; localRadius?: number; bounds: Bounds; dirty: boolean;
+}
+// A mesh of an agent. A test that skips hydration adds the skin and the motion to a normalized object.
+interface CrowdObject extends SceneObjectRecord {
+  vertices?: SceneObjectRecord["vertices"] & Partial<Pick<SceneMeshVertices, "immutable" | "revision">>;
+  _crowdSkin?: CrowdSkin; _crowdMotion?: CrowdMotion;
+}
+
+interface WaterPerfState { waterSystems: WaterSystemEntry[] }
+
 // waterPerfShapeScene builds the material + object list for one perf-shape
 // scenario against a caller-supplied `api` (from a fresh harness), mirroring
 // the object-material/duck-material test above but parameterized on `duck`.
-function waterPerfShapeScene(api, duck, resolution) {
+function waterPerfShapeScene(api: SceneFrameAPI<WaterPerfState>, duck: boolean, resolution?: number) {
   const materialName = duck ? "water-duck-material" : "water-object-material";
   const fixture = duck ? waterDuckMaterialSelenaFixture : waterObjectMaterialSelenaFixture;
   const objectID = duck ? "float-duck" : "float-sphere";
-  const customUniforms = {
+  const customUniforms: Record<string, number | string | number[]> = {
     poolHeight: 1,
     baseColor: duck ? [1, 1, 1, 1] : [0.5, 0.5, 0.5, 1],
     isTexturePass: 0,
@@ -4936,12 +6463,14 @@ function waterPerfShapeScene(api, duck, resolution) {
   return { state, objects };
 }
 
+type DeviceCallCounts = ReturnType<typeof deviceCallSnapshot>;
+
 // deviceCallSnapshot captures the cumulative device-call counters the fake
 // GPUDevice records that a steady-state (post-warmup) frame must NOT keep
 // growing: pipeline/shader-module compiles (memoized, should be 0 after frame
 // 1), bind groups (pooled, should plateau), and queue.writeBuffer call count +
 // total byte volume (uniforms only once warm -- no per-frame mesh re-upload).
-function deviceCallSnapshot(fake) {
+function deviceCallSnapshot(fake: { state: FakeGPUState }) {
   const bytes = fake.state.writeBufferCalls.reduce((sum, c) => sum + (c.data && c.data.byteLength || 0), 0);
   return {
     renderPipelines: fake.state.renderPipelines.length,
@@ -4955,7 +6484,7 @@ function deviceCallSnapshot(fake) {
   };
 }
 
-function deviceCallDelta(before, after) {
+function deviceCallDelta(before: DeviceCallCounts, after: DeviceCallCounts): DeviceCallCounts {
   return {
     renderPipelines: after.renderPipelines - before.renderPipelines,
     computePipelines: after.computePipelines - before.computePipelines,
@@ -4973,10 +6502,10 @@ function deviceCallDelta(before, after) {
 // shadowUniformState rebuilds the WebGPU ShadowUniforms buffer (816 bytes)
 // from every queue.writeBuffer to it, because a frame uploads only the span
 // that changed (wgpuPackShadowUniforms).
-function shadowUniformState(fake) {
+function shadowUniformState(fake: { state: Pick<FakeGPUState, "writeBufferCalls"> }) {
   const writes = fake.state.writeBufferCalls.filter((call) => call.buffer && call.buffer.size === 816 && call.data);
   assert.ok(writes.length > 0, "expected a ShadowUniforms upload");
-  const target = writes.at(-1).buffer;
+  const target = writes.at(-1)!.buffer;
   const bytes = new Uint8Array(816);
   for (const call of writes) {
     if (call.buffer !== target) continue;
@@ -4986,7 +6515,7 @@ function shadowUniformState(fake) {
   return { f: new Float32Array(bytes.buffer), i32: new Int32Array(bytes.buffer) };
 }
 
-async function renderPreparedFrame(renderer, ...args) {
+async function renderPreparedFrame(renderer: Pick<SceneRenderer, "render">, ...args: Parameters<SceneRenderer["render"]>) {
   for (let attempt = 0; attempt < 20; attempt++) {
     const result = renderer.render(...args);
     if (result !== "pending") return result;
@@ -5006,17 +6535,17 @@ async function renderPreparedFrame(renderer, ...args) {
 // per-frame object identity rather than a stable owner (the WaterSystem
 // instance, the material) will show up here as non-zero createBindGroup/
 // createBuffer(writeBuffer) growth on every single frame, not just frame 1.
-async function renderWaterPerfShapeFrames(duck, frameCount, resolution) {
+async function renderWaterPerfShapeFrames(duck: boolean, frameCount: number, resolution?: number) {
   const harness = await createBoardWebGPUHarness({
     fresh: true,
     fakeDeviceOptions: { validateBindings: true },
   });
-  const api = harness.env.context.__gosx_scene3d_api;
+  const api: SceneFrameAPI<WaterPerfState> = harness.env.context.__gosx_scene3d_api;
   const { state, objects } = waterPerfShapeScene(api, duck, resolution);
   harness.canvas.width = 64;
   harness.canvas.height = 64;
 
-  const deltas = [];
+  const deltas: DeviceCallCounts[] = [];
   for (let frame = 0; frame < frameCount; frame += 1) {
     const bundle = api.createSceneRenderBundle(
       64, 64, "#000000",
@@ -5043,7 +6572,7 @@ async function renderWaterPerfShapeFrames(duck, frameCount, resolution) {
 // waterComputeKernelPipeline finds the compiled gosx-selena-compute-<Material>
 // pipeline for one feedback kernel among every createComputePipeline call the
 // fake device recorded this test.
-function waterComputeKernelPipeline(fake, materialName) {
+function waterComputeKernelPipeline(fake: { state: FakeGPUState }, materialName: string) {
   return fake.state.computePipelines.find(
     (p) => p.label && String(p.label).indexOf("gosx-selena-compute-" + materialName) >= 0,
   );
@@ -5054,10 +6583,10 @@ function waterComputeKernelPipeline(fake, materialName) {
 // wantBindings, and that a bind group was actually built against that exact
 // layout with the same binding set -- the compute analogue of the render
 // tests' pool/caustics/object-material bind-group corroboration above.
-function assertWaterComputeKernelBindings(fake, materialName, wantBindings) {
+function assertWaterComputeKernelBindings(fake: { state: FakeGPUState }, materialName: string, wantBindings: number[]) {
   const pipeline = waterComputeKernelPipeline(fake, materialName);
   assert.ok(pipeline, "expected a compiled gosx-selena-compute-" + materialName + " pipeline");
-  const bgl = pipeline.desc.layout.desc.bindGroupLayouts[0];
+  const bgl = pipeline.desc.layout.desc!.bindGroupLayouts[0];
   const bindings = Array.from(bgl.desc.entries, (e) => e.binding).sort((a, b) => a - b);
   assert.deepEqual(bindings, wantBindings, materialName + " compute bind group layout bindings");
   const boundGroup = fake.state.bindGroups.find((bg) => bg.desc && bg.desc.layout === bgl);
@@ -5082,16 +6611,30 @@ function assertWaterComputeKernelBindings(fake, materialName, wantBindings) {
 // 0.8 * fontSize ascent approximation, which is what the assertions target.
 // -----------------------------------------------------------------------------
 
+interface BoardBundleLabel { position: { x: number; y: number }; text: string; font?: string; color?: string }
+interface BoardBundleHTML {
+  id: string; markup: string; width?: number; height?: number; pointerEvents?: string;
+  // The runtime reads x and y first, then the position.
+  x?: number; y?: number; position?: { x: number; y: number };
+}
+type BoardOverlaySync<Item> = (host: FakeElement, items: Item[] | null | undefined, camera: SceneBundleCamera | null | undefined,
+  cssWidth: number, cssHeight: number) => void;
+interface BoardOverlays {
+  sync: BoardOverlaySync<BoardBundleLabel>; dispose(host: FakeElement): void;
+  htmlSync: BoardOverlaySync<BoardBundleHTML>; htmlDispose(host: FakeElement): void;
+  doc: FakeDocument;
+}
+
 // loadBoardLabels evaluates 26b2 in an isolated sandbox and returns the exposed
 // globals. The sandbox wires a FakeDocument for createElement so overlay
 // elements can be created.
-function loadBoardLabels() {
+function loadBoardLabels(): BoardOverlays {
   const source = fs.readFileSync(
     path.join(__dirname, "bootstrap-src", "26b2-canvas-board-labels.ts"),
     "utf8",
   );
   const fakeDoc = new FakeDocument();
-  const sandbox = {
+  const sandbox: SandboxContext = {
     document: fakeDoc,
   };
   sandbox.window = sandbox;
@@ -5121,7 +6664,7 @@ function makeBoardHost(doc = new FakeDocument()) {
   return host;
 }
 
-function layer_childCount(host) {
+function layer_childCount(host: FakeElement) {
   return host.__gosxBoardLabelLayer ? host.__gosxBoardLabelLayer.childNodes.length : 0;
 }
 
@@ -5138,6 +6681,11 @@ function layer_childCount(host) {
 // fallback (flag on but no navigator.gpu → painter path + one warn).
 // -----------------------------------------------------------------------------
 
+interface BoardRenderRequest { id: string; w: number; h: number; t: number }
+type BoardRenderSource = string | ((request: BoardRenderRequest) => string);
+interface BoardRoutingOptions { flag?: boolean; webgpuUnavailable?: boolean; renderJSON?: BoardRenderSource }
+interface BoardFeature { runtimeReady(status: object): Promise<unknown>; disposePage(): void }
+
 // createCanvasBoardRoutingHarness loads runtime + scene3d + scene3d-webgpu +
 // engines into one context, wires a fake GPU device + 16z probe so the 16a
 // factory is live, fakes the four WASM canvas globals, installs manual RAF, and
@@ -5145,7 +6693,7 @@ function layer_childCount(host) {
 // __gosx_render_canvas double returns a caller-supplied bundle JSON (so a test
 // controls the skip-frame string), records every call, and the set-backend
 // double records (id, backend) so a test asserts the routing handshake.
-async function createCanvasBoardRoutingHarness(options = {}) {
+async function createCanvasBoardRoutingHarness(options: BoardRoutingOptions = {}) {
   const env = createContext({ enableWebGPU: true });
   env.context.GPUBufferUsage = {
     MAP_READ: 0x1, MAP_WRITE: 0x2, COPY_SRC: 0x4, COPY_DST: 0x8,
@@ -5157,7 +6705,7 @@ async function createCanvasBoardRoutingHarness(options = {}) {
     STORAGE_BINDING: 0x8, RENDER_ATTACHMENT: 0x10,
   };
   env.context.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 };
-  env.context.createImageBitmap = function(image) {
+  env.context.createImageBitmap = function(image: { width?: number; height?: number } | null) {
     return Promise.resolve({ __kind: "imageBitmap", width: image && image.width || 1, height: image && image.height || 1, close() {} });
   };
 
@@ -5195,27 +6743,27 @@ async function createCanvasBoardRoutingHarness(options = {}) {
   // minimal stub API suffices to construct the feature (mountEngineSurface etc.
   // are never reached in this flow). engineFactories is the one field read at
   // construction time (assigned to a local), so provide an empty object.
-  const feature = enginesFactory({
+  const feature: BoardFeature = enginesFactory({
     engineFactories: {},
-    sceneNumber: (v, d) => (typeof v === "number" ? v : d),
-    sceneBool: (v, d) => (typeof v === "boolean" ? v : d),
+    sceneNumber: (v: unknown, d: number) => (typeof v === "number" ? v : d),
+    sceneBool: (v: unknown, d: boolean) => (typeof v === "boolean" ? v : d),
   });
   assert.ok(feature && typeof feature.runtimeReady === "function", "engines feature must expose runtimeReady");
 
   // Fake the four WASM canvas globals. render returns the controllable bundle
   // JSON; tick/set_backend/dispose record calls.
-  const renderCalls = [];
-  const setBackendCalls = [];
-  const tickCalls = [];
-  const disposeCalls = [];
-  let renderJSONProvider = options.renderJSON || (() => goBoardBundleMixedWithHTMLJSON);
-  env.context.__gosx_render_canvas = function(id, w, h, t) {
+  const renderCalls: BoardRenderRequest[] = [];
+  const setBackendCalls: { id: string; backend: string }[] = [];
+  const tickCalls: string[] = [];
+  const disposeCalls: string[] = [];
+  let renderJSONProvider: BoardRenderSource = options.renderJSON || (() => goBoardBundleMixedWithHTMLJSON);
+  env.context.__gosx_render_canvas = function(id: string, w: number, h: number, t: number) {
     renderCalls.push({ id, w, h, t });
     return typeof renderJSONProvider === "function" ? renderJSONProvider({ id, w, h, t }) : renderJSONProvider;
   };
-  env.context.__gosx_tick_canvas = function(id) { tickCalls.push(id); return null; };
-  env.context.__gosx_canvas_set_backend = function(id, backend) { setBackendCalls.push({ id, backend }); return null; };
-  env.context.__gosx_dispose_canvas = function(id) { disposeCalls.push(id); return null; };
+  env.context.__gosx_tick_canvas = function(id: string) { tickCalls.push(id); return null; };
+  env.context.__gosx_canvas_set_backend = function(id: string, backend: string) { setBackendCalls.push({ id, backend }); return null; };
+  env.context.__gosx_dispose_canvas = function(id: string) { disposeCalls.push(id); return null; };
   // The WASM hydrate global the surface-kind mount calls before the paint loop —
   // a board with no program; return "" (success).
   env.context.__gosx_hydrate = function() { return ""; };
@@ -5224,7 +6772,7 @@ async function createCanvasBoardRoutingHarness(options = {}) {
   // backend opt-in. getContext("webgpu") returns a configurable context double;
   // getContext("2d") returns a painter context double (used only on fallback).
   const mountParent = new FakeElement("div", env.context.document);
-  const ctx2dCalls = [];
+  const ctx2dCalls: string[] = [];
   const ctx2d = makeFakeContext2D();
   const gpuCtx = {
     configure() {},
@@ -5243,11 +6791,11 @@ async function createCanvasBoardRoutingHarness(options = {}) {
   canvas.clientHeight = 480;
   canvas.isConnected = true;
   canvas.getBoundingClientRect = () => ({ width: 640, height: 480, left: 0, top: 0 });
-  canvas.getContext = (kind) => {
+  canvas.getContext = ((kind: string) => {
     if (kind === "webgpu") return gpuCtx;
     if (kind === "2d") { ctx2dCalls.push("2d"); return ctx2d; }
     return null;
-  };
+  }) as FakeElement["getContext"];
   canvas.focus = () => {};
   mountParent.appendChild(canvas);
   env.context.document.body.appendChild(mountParent);
@@ -5256,7 +6804,7 @@ async function createCanvasBoardRoutingHarness(options = {}) {
   // FakeDocument has none; install a one-off matcher on THIS document instance
   // (zero risk to other tests) that returns our canvas for the surface-kind
   // query and nothing for the bytecode query.
-  env.context.document.querySelectorAll = function(selector) {
+  env.context.document.querySelectorAll = function(selector: string) {
     if (selector === "[data-gosx-surface-kind]:not([data-gosx-engine-bytecode])") {
       return canvas.hasAttribute("data-gosx-engine-bytecode") ? [] : [canvas];
     }
@@ -5266,7 +6814,7 @@ async function createCanvasBoardRoutingHarness(options = {}) {
   return {
     env, fake, feature, raf, canvas, mountParent, ctx2d, ctx2dCalls,
     renderCalls, setBackendCalls, tickCalls, disposeCalls,
-    setRenderJSON(fn) { renderJSONProvider = fn; },
+    setRenderJSON(fn: BoardRenderSource) { renderJSONProvider = fn; },
     async mount() {
       await feature.runtimeReady({});
       await flushAsyncWork();
@@ -5289,17 +6837,25 @@ async function createCanvasBoardRoutingHarness(options = {}) {
 // of key-builds and hundreds.
 // -----------------------------------------------------------------------------
 
+interface BoardMaterial {
+  kind: string; color: string; shaderBackend: string;
+  customVertexWGSL: string; customFragmentWGSL: string; shaderLayout: SelenaLayout;
+  customUniforms: { baseColor: number[] };
+  // What the renderer resolved for the material, kept between frames.
+  _gosxWGPUSelenaResource?: { resource: { pipeline: object } | null; failed: boolean };
+}
+
 // boardBundleManyObjectsOneMaterial builds a GPU board bundle where N rect
 // objects all reference materials[0] (one BoardFill Selena material) — the
 // shape AttachBoardGPUGeometry produces when N same-color rects dedupe onto one
 // material. Each object points at its own 6-vertex quad in the shared World*
 // streams. Mirrors the fixture wire shape (camera ortho2d, flat+Selena material).
-function boardBundleManyObjectsOneMaterial(n) {
-  const selena = JSON.parse(goBoardBundleRectsJSON).materials[0]; // a real BoardFill Selena material (WGSL + layout)
+function boardBundleManyObjectsOneMaterial(n: number) {
+  const selena: BoardMaterial = JSON.parse(goBoardBundleRectsJSON).materials[0]; // a real BoardFill Selena material (WGSL + layout)
   const objects = [];
-  const positions = [];
-  const normals = [];
-  const uvs = [];
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
   for (let i = 0; i < n; i++) {
     const x0 = i * 12, y0 = 0, x1 = x0 + 10, y1 = 10;
     objects.push({ kind: "rect", materialIndex: 0, vertexOffset: i * 6, vertexCount: 6, bounds: { minX: x0, minY: y0, maxX: x1, maxY: y1 } });
@@ -5319,6 +6875,14 @@ function boardBundleManyObjectsOneMaterial(n) {
   };
 }
 
+interface FakePipelineDeviceOptions<Descriptor> {
+  pipelineAsyncBehavior?(desc: Descriptor): Promise<object>;
+  errorScopeBehavior?(): FakeGPUErrorScope;
+}
+interface FakeComputeDeviceOptions extends FakePipelineDeviceOptions<FakeGPUComputePipelineDescriptor> {
+  compilationInfoBehavior?(desc: GPUShaderModuleDescriptor): FakeGPUCompilationMessage[] | null | undefined;
+}
+
 // makeFakeGPUDeviceForCompute extends the board fake with controllable async
 // pipeline behaviour, per-module compilation info, and error-scope control,
 // needed for the payload-kernel validation tests.  pipelineAsyncBehavior is a
@@ -5334,12 +6898,12 @@ function boardBundleManyObjectsOneMaterial(n) {
 // attributed one build's error to another. Per-pipeline verdicts come from
 // create*PipelineAsync and per-module reasons from getCompilationInfo, both of
 // which are keyed to the object they describe.
-function makeFakeGPUDeviceForCompute(options) {
+function makeFakeGPUDeviceForCompute(options?: FakeComputeDeviceOptions) {
   const base = makeFakeGPUDevice();
   const device = base.device;
   const opts = options || {};
-  const pendingScopes = [];
-  const computePipelineAsyncCalls = [];
+  const pendingScopes: (GPUErrorFilter | undefined)[] = [];
+  const computePipelineAsyncCalls: FakeGPUComputePipelineDescriptor[] = [];
   const innerCreateShaderModule = device.createShaderModule;
   device.createShaderModule = function(desc) {
     const module = innerCreateShaderModule.call(device, desc);
@@ -5374,7 +6938,7 @@ function makeFakeGPUDeviceForCompute(options) {
 // createComputeParticleHarness boots the same chunk stack as
 // createBoardWebGPUHarness but injects a caller-supplied fake device instead
 // of the default makeFakeGPUDevice(), enabling per-test async pipeline control.
-async function createComputeParticleHarness(fakeDevice, options) {
+async function createComputeParticleHarness(fakeDevice: FakeGPUDevice, options?: Pick<RuntimeTestOptions, "performanceNow">) {
   // Callers inject authored-shader failures. Builtin parallel preparation has
   // its own coverage in scene3d-webgpu-first-frame.test.ts.
   const authoredRenderAsync = fakeDevice.createRenderPipelineAsync;
@@ -5397,7 +6961,7 @@ async function createComputeParticleHarness(fakeDevice, options) {
     STORAGE_BINDING: 0x8, RENDER_ATTACHMENT: 0x10,
   };
   env.context.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 };
-  env.context.createImageBitmap = function(image) {
+  env.context.createImageBitmap = function(image: { width?: number; height?: number } | null) {
     return Promise.resolve({ __kind: "imageBitmap", width: image && image.width || 1, height: image && image.height || 1, close() {} });
   };
 
@@ -5430,23 +6994,23 @@ async function createComputeParticleHarness(fakeDevice, options) {
     width: 640, height: 480, isConnected: true, childNodes: [],
     parentNode: mount,
     getBoundingClientRect() { return { width: 640, height: 480 }; },
-    getContext(kind) { return kind === "webgpu" ? gpuCtx : null; },
+    getContext(kind: string) { return kind === "webgpu" ? gpuCtx : null; },
   };
 
   // Capture console.warn calls for assertion.
-  const warnLog = [];
+  const warnLog: string[] = [];
   const origWarn = env.context.console.warn;
   env.context.console.warn = function() {
     warnLog.push(Array.from(arguments).join(" "));
     if (typeof origWarn === "function") origWarn.apply(env.context.console, arguments);
   };
 
-  const renderer = api.createRenderer(canvas, {});
+  const renderer: WebGPUSceneRenderer = api.createRenderer(canvas, {});
   return { env, renderer, warnLog };
 }
 
 // Minimal valid Scene3D bundle with one compute particle entry.
-function makeComputeParticleBundle(particleEntry) {
+function makeComputeParticleBundle(particleEntry: SceneBundleRecord): SceneDrawBundle {
   return {
     camera: { x: 0, y: 0, z: 5, fov: 72, near: 0.05, far: 128 },
     environment: {},
@@ -5469,12 +7033,12 @@ function makeComputeParticleBundle(particleEntry) {
 
 // makeFakeGPUDeviceForPoints extends makeFakeGPUDevice with a controllable
 // createRenderPipelineAsync — needed for points authored-pipeline tests.
-function makeFakeGPUDeviceForPoints(options) {
+function makeFakeGPUDeviceForPoints(options?: FakePipelineDeviceOptions<FakeGPURenderPipelineDescriptor>) {
   const base = makeFakeGPUDevice();
   const device = base.device;
   const opts = options || {};
-  const pendingScopes = [];
-  const renderPipelineAsyncCalls = [];
+  const pendingScopes: (GPUErrorFilter | undefined)[] = [];
+  const renderPipelineAsyncCalls: FakeGPURenderPipelineDescriptor[] = [];
   device.pushErrorScope = function(filter) {
     pendingScopes.push(filter);
   };
@@ -5499,7 +7063,9 @@ function makeFakeGPUDeviceForPoints(options) {
 }
 
 // Minimal valid bundle with one points entry (no positions — count-only path).
-function makePointsBundle(pointsEntry) {
+function makePointsBundle(pointsEntry: SceneBundleRecord): SceneDrawBundle;
+function makePointsBundle(pointsEntry: SceneBundleRecord | null): SceneDrawBundle<SceneBundleRecord | null>;
+function makePointsBundle(pointsEntry: SceneBundleRecord | null): SceneDrawBundle<SceneBundleRecord | null> {
   return {
     camera: { x: 0, y: 0, z: 5, fov: 72, near: 0.05, far: 128 },
     environment: {},
@@ -5522,7 +7088,7 @@ function makePointsBundle(pointsEntry) {
 // -------------------------------------------------------------------------
 
 // Minimal valid bundle with one compute particle entry using an authored render.
-function makeComputeParticleBundleWithRender(particleEntry) {
+function makeComputeParticleBundleWithRender(particleEntry: SceneBundleRecord) {
   return makeComputeParticleBundle(particleEntry);
 }
 
@@ -5530,8 +7096,10 @@ function makeComputeParticleBundleWithRender(particleEntry) {
 // shaderLib hydrate: inflate refs back to inline fields before WASM hydration
 // -------------------------------------------------------------------------
 
+type ShaderLib = Record<string, string>;
+
 // Build a minimal manifest entry with a shaderLib-deduplicated scene.
-function makeShaderLibManifestEntry(lib, computeParticles) {
+function makeShaderLibManifestEntry(lib: ShaderLib, computeParticles: object[]) {
   return {
     islands: [
       {
@@ -5558,7 +7126,7 @@ function makeShaderLibManifestEntry(lib, computeParticles) {
 // -------------------------------------------------------------------------
 
 // Build a minimal manifest entry with a shaderLib containing points entries.
-function makeShaderLibManifestEntryForPoints(lib, points) {
+function makeShaderLibManifestEntryForPoints(lib: ShaderLib, points: object[]) {
   return {
     islands: [
       {
@@ -5581,7 +7149,7 @@ function makeShaderLibManifestEntryForPoints(lib, points) {
 }
 
 // Build a manifest with computeParticles having renderVertexWGSLRef fields.
-function makeShaderLibManifestEntryForParticleRender(lib, computeParticles) {
+function makeShaderLibManifestEntryForParticleRender(lib: ShaderLib, computeParticles: object[]) {
   return {
     islands: [
       {
@@ -5608,7 +7176,7 @@ function makeShaderLibManifestEntryForParticleRender(lib, computeParticles) {
 // -------------------------------------------------------------------------
 
 // Build a minimal manifest entry with an instancedMeshes scene using a shaderLib.
-function makeShaderLibManifestEntryForInstancedMeshes(lib, instancedMeshes) {
+function makeShaderLibManifestEntryForInstancedMeshes(lib: ShaderLib, instancedMeshes: object[]) {
   return {
     islands: [
       {
@@ -5643,7 +7211,7 @@ function makeShaderLibManifestEntryForInstancedMeshes(lib, instancedMeshes) {
 // renderable geometry — does not fire before reaching the post-processing code.
 // The particle has no renderVertexWGSL, so it will NOT trigger a second
 // createRenderPipelineAsync call; only the custom post effect triggers one.
-function makeBundleWithCustomPost(options) {
+function makeBundleWithCustomPost(options?: Record<string, unknown>): SceneDrawBundle {
   const effect = Object.assign({ kind: "customPost", name: "test-lens" }, options || {});
   return {
     camera: { x: 0, y: 0, z: 5, fov: 72, near: 0.05, far: 128 },
@@ -5668,9 +7236,17 @@ function makeBundleWithCustomPost(options) {
 // Custom post-effect — WebGL2 path (16)
 // -------------------------------------------------------------------------
 
+interface WebGLHarnessOptions extends Pick<RuntimeTestOptions, "rejectShaderSources" | "fetchRoutes"> {
+  fresh?: boolean; modelChunk?: boolean; oceanChunk?: boolean; props?: Record<string, unknown>;
+}
+
+type WebGLPostHarness = ReturnType<typeof createWebGLRendererForPost>;
+// Either backend. Only the WebGPU harness has a fake device.
+type EitherRendererHarness = (WebGLPostHarness & { fake?: undefined }) | BoardWebGPUHarness;
+
 // createWebGLRendererForPost: helper that boots the WebGL2 backend (same
 // pattern as other WebGL2 renderer tests in this file).
-function createWebGLRendererForPost(options) {
+function createWebGLRendererForPost(options?: WebGLHarnessOptions) {
   const opts = options || {};
   const env = createContext({ enableWebGL2: true, disableCanvas2D: true,
     rejectShaderSources: opts.rejectShaderSources, fetchRoutes: opts.fetchRoutes });
@@ -5679,7 +7255,7 @@ function createWebGLRendererForPost(options) {
     runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
     runScript(freshFeatureBundleSource("scene3d"), env.context, "bootstrap-feature-scene3d.js");
     // Crowd agents come from hydration, which loads this chunk first.
-    if ((opts as any).modelChunk) runScript(freshFeatureBundleSource("scene3d-model-hydration", undefined), env.context, "bootstrap-feature-scene3d-model-hydration.js", undefined);
+    if (opts.modelChunk) runScript(freshFeatureBundleSource("scene3d-model-hydration", undefined), env.context, "bootstrap-feature-scene3d-model-hydration.js", undefined);
     runScript(freshFeatureBundleSource("scene3d-compute"), env.context, "bootstrap-feature-scene3d-compute.js");
     runScript(freshFeatureBundleSource("scene3d-webgl"), env.context, "bootstrap-feature-scene3d-webgl.js");
     runScript(freshFeatureBundleSource("scene3d-postfx-webgl"), env.context, "bootstrap-feature-scene3d-postfx-webgl.js");
@@ -5689,7 +7265,7 @@ function createWebGLRendererForPost(options) {
     runScript(bootstrapFeatureScene3DPostFXWebGLSource, env.context, "bootstrap-feature-scene3d-postfx-webgl.js");
   }
   // Loader tests opt out of the ocean chunk, which the mount fetches for a scene with an ocean.
-  if ((opts as any).oceanChunk !== false) runScript(opts.fresh ? freshFeatureBundleSource("scene3d-webgl-ocean", undefined) : readBuilt("bootstrap-feature-scene3d-webgl-ocean.js"), env.context, "bootstrap-feature-scene3d-webgl-ocean.js", undefined);
+  if (opts.oceanChunk !== false) runScript(opts.fresh ? freshFeatureBundleSource("scene3d-webgl-ocean", undefined) : readBuilt("bootstrap-feature-scene3d-webgl-ocean.js"), env.context, "bootstrap-feature-scene3d-webgl-ocean.js", undefined);
   // The mount fetches this chunk for an authored shader on an instanced mesh.
   runScript(opts.fresh ? freshFeatureBundleSource("scene3d-instanced-shaders", undefined) : readBuilt("bootstrap-feature-scene3d-instanced-shaders.js"), env.context, "bootstrap-feature-scene3d-instanced-shaders.js", undefined);
   const api = env.context.__gosx_scene3d_api;
@@ -5698,8 +7274,8 @@ function createWebGLRendererForPost(options) {
   const canvas = env.document.createElement("canvas");
   canvas.width = 320;
   canvas.height = 180;
-  const renderer = backend.create(canvas, opts.props || { background: "#000000" }, { tier: "full" });
-  const warnLog = [];
+  const renderer: WebGLSceneRenderer = backend.create(canvas, opts.props || { background: "#000000" }, { tier: "full" });
+  const warnLog: string[] = [];
   const orig = env.context.console.warn;
   env.context.console.warn = function() {
     warnLog.push(Array.from(arguments).join(" "));
@@ -5708,7 +7284,7 @@ function createWebGLRendererForPost(options) {
   return { env, renderer, canvas, warnLog };
 }
 
-function makeWebGLBundleWithCustomPost(overrides) {
+function makeWebGLBundleWithCustomPost(overrides?: Record<string, unknown>): SceneDrawBundle {
   const effect = Object.assign({ kind: "customPost", name: "gl-lens" }, overrides || {});
   return {
     bundleVersion: 1,
@@ -5734,8 +7310,8 @@ function makeWebGLBundleWithCustomPost(overrides) {
 // countDefaultFramebufferDraws counts fullscreen draws issued while the DEFAULT
 // framebuffer (id undefined) is bound — i.e. draws that actually land on the
 // canvas the user sees.
-function countDefaultFramebufferDraws(gl) {
-  let bound = "initial";
+function countDefaultFramebufferDraws(gl: Pick<FakeWebGLContext, "ops">) {
+  let bound: string | null = "initial";
   let count = 0;
   for (const op of gl.ops) {
     if (op[0] === "bindFramebuffer") {
@@ -5784,7 +7360,7 @@ const MINIMAL_CULL_WGSL = [
 
 // Helper: create a compute particle harness (reused from existing helper) but
 // return the __gosx_scene3d_api so we can call createSceneInstancedCullSystem.
-async function createCullSystemHarness(fakeDevice) {
+async function createCullSystemHarness(fakeDevice: FakeGPUDevice) {
   const env = createContext({ enableWebGPU: true });
   env.context.GPUBufferUsage = {
     MAP_READ: 0x1, MAP_WRITE: 0x2, COPY_SRC: 0x4, COPY_DST: 0x8,
@@ -5796,7 +7372,7 @@ async function createCullSystemHarness(fakeDevice) {
     STORAGE_BINDING: 0x8, RENDER_ATTACHMENT: 0x10,
   };
   env.context.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 };
-  env.context.createImageBitmap = function(image) {
+  env.context.createImageBitmap = function(image: { width?: number; height?: number } | null) {
     return Promise.resolve({ __kind: "imageBitmap", width: image && image.width || 1, height: image && image.height || 1, close() {} });
   };
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
@@ -5829,7 +7405,7 @@ async function createCullSystemHarness(fakeDevice) {
 
 // bundleMeshScene builds a mesh-only scene. Mesh-only matters: water, points,
 // labels, screen lines, surfaces and world lines all keep the direct path.
-function bundleMeshScene(api, objects, rendererCapabilities) {
+function bundleMeshScene(api: SceneFrameAPI, objects: object[], rendererCapabilities?: SceneRendererCapabilities) {
   const state = api.createSceneState({
     scene: {
       materials: [{ id: "m", color: "#8de1ff", roughness: 0.4, metalness: 0.1 }],
@@ -5844,7 +7420,7 @@ function bundleMeshScene(api, objects, rendererCapabilities) {
   );
 }
 
-function bundleBoxes(count, scale) {
+function bundleBoxes(count: number, scale: number) {
   const out = [];
   for (let i = 0; i < count; i += 1) {
     out.push({ id: "box-" + i, kind: "box", width: scale, height: scale, depth: scale, x: i * 0.5, y: 0, z: 0, material: "m", wireframe: false });
@@ -5861,8 +7437,8 @@ function bundleBoxes(count, scale) {
 // Array.isArray works across realms, so a plain Array is the correct shape for a
 // vm-hosted harness. A real page hands over a Float32Array from its own realm and
 // takes the other branch.
-function bundleInstancedMesh(count, scale) {
-  const transforms = new Array(count * 16).fill(0);
+function bundleInstancedMesh(count: number, scale: number) {
+  const transforms: number[] = new Array(count * 16).fill(0);
   for (let i = 0; i < count; i += 1) {
     const b = i * 16;
     transforms[b + 0] = scale;
@@ -5892,7 +7468,7 @@ function bundleInstancedMesh(count, scale) {
 // -------------------------------------------------------------------------
 
 // Minimal instanced mesh bundle for render() testing.
-function makeInstancedBundle(meshOverrides) {
+function makeInstancedBundle(meshOverrides?: SceneInstancedMesh): SceneDrawBundle {
   const identity16 = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
   return {
     camera: { x: 0, y: 0, z: 5, fov: 72, near: 0.05, far: 128 },
@@ -5920,6 +7496,10 @@ function makeInstancedBundle(meshOverrides) {
 // Slice 3: WebGL2 CPU-cull fallback tests
 // =========================================================================
 
+type FrustumPlane = [x: number, y: number, z: number, distance: number];
+type ExtractFrustumPlanes = (viewProjection: ArrayLike<number>, glClipDepth?: boolean) => FrustumPlane[];
+type InstancePassesCull = (transforms: ArrayLike<number>, instanceIndex: number, planes: FrustumPlane[], radius?: number) => boolean;
+
 // Helper: extract and compile extractFrustumPlanesJS + instancePassesCullTest
 // from 11-scene-math.ts for headless unit testing.
 function loadCullFunctions() {
@@ -5930,14 +7510,14 @@ function loadCullFunctions() {
   const extractMatch = mathSrc.match(
     /function extractFrustumPlanesJS\(vp[^)]*\)\s*\{([\s\S]*?)\n  \}/);
   assert.ok(extractMatch, "extractFrustumPlanesJS must be extractable from 11-scene-math.ts");
-  const extractFn = new Function(
+  const extractFn: ExtractFrustumPlanes = new Function(
     "return (function extractFrustumPlanesJS(vp, glClipDepth) {" + extractMatch[1] + "\n  })")();
 
   // Extract instancePassesCullTest (indented 2 spaces).
   const passMatch = mathSrc.match(
     /function instancePassesCullTest\(transforms, instanceIndex, planes, radius\)\s*\{([\s\S]*?)\n  \}/);
   assert.ok(passMatch, "instancePassesCullTest must be extractable from 11-scene-math.ts");
-  const passFn = new Function(
+  const passFn: InstancePassesCull = new Function(
     "return (function instancePassesCullTest(transforms, instanceIndex, planes, radius) {" +
     passMatch[1] + "\n  })")();
 
@@ -5948,33 +7528,42 @@ function loadCullFunctions() {
 // (behind window.__gosx_motion_wasm; JS mixer stays the default).
 // -------------------------------------------------------------------------
 
+interface MotionMixerCalls {
+  create: number; update: number; isPlaying: number;
+  addClip: { handle: number; name: string; clipJSON: string }[];
+  play: { handle: number; name: string; fadeIn: number; loop: boolean; speed: number; weight: number }[];
+  stop: { handle: number; name: string; fadeOut: number }[];
+  destroy: number[];
+}
+
 // Installs a deterministic WASM motion-mixer stub onto the sandbox context and
 // records every interaction so a test can assert the bridge wiring. The update
 // stub writes one packed rotation TRS for `rotationNode` so the decode →
 // animatedTransforms → skinning path can be verified through the renderer.
-function installWasmMotionMixerStub(context, rotationNode, quat) {
-  const calls = { create: 0, addClip: [], play: [], stop: [], update: 0, isPlaying: 0, destroy: [] };
+function installWasmMotionMixerStub(context: SandboxContext, rotationNode: number, quat: number[]) {
+  const calls: MotionMixerCalls = { create: 0, addClip: [], play: [], stop: [], update: 0, isPlaying: 0, destroy: [] };
   let nextHandle = 1;
   context.__gosx_motion_wasm = true;
   context.__gosx_motion_mixer_create = () => {
     calls.create += 1;
     return nextHandle++;
   };
-  context.__gosx_motion_mixer_add_clip = (handle, name, clipJSON) => {
+  context.__gosx_motion_mixer_add_clip = (handle: number, name: string, clipJSON: string) => {
     calls.addClip.push({ handle, name, clipJSON });
     return true;
   };
-  context.__gosx_motion_mixer_play = (handle, name, fadeIn, loop, speed, weight) => {
+  context.__gosx_motion_mixer_play = (
+    handle: number, name: string, fadeIn: number, loop: boolean, speed: number, weight: number) => {
     calls.play.push({ handle, name, fadeIn, loop, speed, weight });
   };
-  context.__gosx_motion_mixer_stop = (handle, name, fadeOut) => {
+  context.__gosx_motion_mixer_stop = (handle: number, name: string, fadeOut: number) => {
     calls.stop.push({ handle, name, fadeOut });
   };
   context.__gosx_motion_mixer_is_playing = () => {
     calls.isPlaying += 1;
     return true;
   };
-  context.__gosx_motion_mixer_update = (handle, dt, reduced, outU8) => {
+  context.__gosx_motion_mixer_update = (handle: number, dt: number, reduced: boolean, outU8: Uint8Array) => {
     calls.update += 1;
     // packed: [targetID, propID=1(rotation), arity=4, qx, qy, qz, qw]
     const f = new Float64Array(outU8.buffer, outU8.byteOffset, Math.floor(outU8.byteLength / 8));
@@ -5987,13 +7576,13 @@ function installWasmMotionMixerStub(context, rotationNode, quat) {
     f[6] = quat[3];
     return 7;
   };
-  context.__gosx_motion_mixer_destroy = (handle) => {
+  context.__gosx_motion_mixer_destroy = (handle: number) => {
     calls.destroy.push(handle);
   };
   return calls;
 }
 
-module.exports = {
+const shared = module.exports = {
   bootstrapSource,
   bootstrapLiteSource,
   bootstrapRuntimeSource,
@@ -6165,3 +7754,72 @@ module.exports = {
   loadCullFunctions,
   installWasmMotionMixerStub,
 };
+export type Exports = typeof shared;
+export type {
+  BindingKind, BoardBundleHTML, BoardBundleLabel, BoardHarnessOptions, BoardMaterial, BoardOverlays, BoardRenderRequest,
+  BoardRenderSource, BoardRoutingOptions, BoardWebGPUHarness, Bounds, Canvas2DCalls, Canvas2DOp, CanvasPainter,
+  CanvasPaintOp, CapabilityStatus, CompanionMode, ComputedStyleFixture, CrowdAtlas, CrowdMotion, CrowdObject, CrowdSkin,
+  DeviceCallCounts, EitherRendererHarness, EmittedEvent, EngineFactory, EngineFactoryContext, EngineHydrateCall,
+  EnginePixelSurface, EngineRuntime, FakeAbortSignal, FakeAnimation, FakeBoardItem, FakeBoardLayer, FakeBuffer,
+  FakeCanvasContext2D, FakeChildNode, FakeComputeDeviceOptions, FakeContextCall, FakeDocument, FakeDocumentFragment,
+  FakeEvent, FakeFetchInit, FakeFile, FakeFontSet, FakeFormData, FakeFormSubmitter, FakeFramebuffer, FakeGPU,
+  FakeGPUAutoLayout, FakeGPUBindGroup, FakeGPUBindGroupDescriptor, FakeGPUBindGroupEntry, FakeGPUBindGroupLayout,
+  FakeGPUBindGroupLayoutDescriptor, FakeGPUBindingResource, FakeGPUBuffer, FakeGPUBufferBinding, FakeGPUCanvas,
+  FakeGPUCanvasContext, FakeGPUColorAttachment, FakeGPUCommandBuffer, FakeGPUCommandEncoder, FakeGPUCompilationMessage,
+  FakeGPUComputePass, FakeGPUComputePassDescriptor, FakeGPUComputePipeline, FakeGPUComputePipelineDescriptor,
+  FakeGPUDepthAttachment, FakeGPUDevice, FakeGPUDeviceLoss, FakeGPUDeviceOptions, FakeGPUErrorScope, FakeGPUExtent,
+  FakeGPUImageDestination, FakeGPULimits, FakeGPUPass, FakeGPUPipelineLayout, FakeGPUPipelineLayoutDescriptor,
+  FakeGPUQueue, FakeGPURenderBundle, FakeGPURenderBundleEncoder, FakeGPURenderPassDescriptor, FakeGPURenderPipeline,
+  FakeGPURenderPipelineDescriptor, FakeGPUSampler, FakeGPUShaderModule, FakeGPUShaderStage, FakeGPUState,
+  FakeGPUTexture, FakeGPUTextureDescriptor, FakeGPUTextureView, FakeGPUTimestampWrites, FakeGPUVertexLayout,
+  FakeImageData, FakeIntersectionEntry, FakeIntersectionObserver, FakeListener, FakeListenerEntry, FakeListenerTarget,
+  FakeMeasuredRenderer, FakeMediaQueryList, FakeMutationObserver, FakeMutationRecord, FakeNode, FakePaintContext,
+  FakeParentNode, FakePipelineDeviceOptions, FakeProgram, FakeRect, FakeRenderbuffer, FakeResizeEntry,
+  FakeResizeObserver, FakeResponse, FakeResponseInit, FakeShader, FakeSocket, FakeStyle, FakeTextNode, FakeTexture,
+  FakeUniformLocation, FakeVertexArray, FakeVisualViewport, FakeWebGLContext, FakeWebGLExtension, FakeWebGLOptions,
+  FakeWebGPUCanvasContext, FetchAnswer, FetchBody, FetchHandler, FetchReply, FetchRoute, FluidObjectState, Forward,
+  FrustumPlane, GLTFBufferView, GPUUpload, HydrateArgs, HydrateCall, ListenerOptions, ManualTimer, MotionMixerCalls,
+  MotionTick, OwnerDocument, PageManifest, PlainUpload, Pose, RecordedBindGroup, RecordedBufferWrite, RecordedCall,
+  RecordedDispatch, RecordedDraw, RecordedImageCopy, RecordedIndexBuffer, RecordedIndexedDraw,
+  RecordedIndexedIndirectDraw, RecordedIndirectDraw, RecordedTextureCopy, RecordedTextureWrite, RecordedVertexBuffer,
+  RenderEngineArgs, RuntimeTestEnv, RuntimeTestOptions, SandboxContext, SceneAdaptiveQualityAPI,
+  SceneAdaptiveQualityState, SceneBackendTruth, SceneBuiltBundle, SceneBundleArgs, SceneBundleCamera, SceneBundleRecord,
+  SceneBundleStream, SceneCamera, SceneCameraRequest, SceneCapability, SceneCommand, SceneDrawBundle, SceneEffectState,
+  SceneEnvironment, SceneFrameAPI, SceneFrameDriver, SceneFrameHook, SceneFrameMeta, SceneFramePacingAPI,
+  SceneFrameSample, SceneFrameTiming, SceneGeometryUse, SceneGraphicsRecovery, SceneHandle, SceneInstancedMesh,
+  SceneLadderQualityState, SceneLadderState, SceneLightRecord, SceneMeshCounters, SceneMeshObject, SceneMeshRecord,
+  SceneMeshVertices, SceneModelRecord, SceneObjectRecord, SceneOrbitRequest, ScenePointsRecord, ScenePostEffect,
+  SceneQualityLadder, SceneQualityProfile, SceneQualityRung, SceneQualityState, SceneQualityTagged, SceneRenderBundle,
+  SceneRenderer, SceneRendererCapabilities, SceneRendererDiagnostics, SceneSampledPoints, SceneSettings, SceneState,
+  SceneTelemetry, SceneTextureRecord, SceneViewport, SceneViewportAPI, SceneViewportBase, SceneViewportElement,
+  SceneViewportOptions, SceneViewportSize, SceneWaterClock, SceneWaterClockAPI, SelenaFixture, SelenaLayout,
+  SelenaStateSlot, SelenaTextureSlot, ShaderLib, StubSceneHandle, TelemetryBatch, TelemetryEvent, TelemetryRecord,
+  TestMarks, TexImageArgs, UploadedData, Vector3, VertexData, VideoSyncDecision, VideoSyncEngine, WaterFrameCount,
+  WaterPerfState, WaterSystemEntry, WebGL2Canvas, WebGL2Document, WebGL2TestEnv, WebGLCalls, WebGLHarnessOptions,
+  WebGLOp, WebGLPostHarness, WebGLSceneRenderer, WebGPUFrameStats, WebGPURendererDiagnostics, WebGPUSceneRenderer,
+};
+// What an ES module can import from this CommonJS file by name.
+declare module "./runtime-test-harness.ts" {
+  export const FakeElement: Exports["FakeElement"];
+  export type FakeElement = InstanceType<Exports["FakeElement"]>;
+  export const appendManagedHead: Exports["appendManagedHead"];
+  export const bootstrapFeatureEnginesSource: Exports["bootstrapFeatureEnginesSource"];
+  export const bootstrapRuntimeSource: Exports["bootstrapRuntimeSource"];
+  export const bootstrapSource: Exports["bootstrapSource"];
+  export const buildNavigatedDocument: Exports["buildNavigatedDocument"];
+  export const createBoardWebGPUHarness: Exports["createBoardWebGPUHarness"];
+  export const createContext: Exports["createContext"];
+  export const createFakeAudioContextHarness: Exports["createFakeAudioContextHarness"];
+  export const flushAsyncWork: Exports["flushAsyncWork"];
+  export const freshFeatureBundleSource: Exports["freshFeatureBundleSource"];
+  export const hostCompatibilityBundle: Exports["hostCompatibilityBundle"];
+  export const installManualClock: Exports["installManualClock"];
+  export const installManualTimers: Exports["installManualTimers"];
+  export const navigationCompanionSources: Exports["navigationCompanionSources"];
+  export const navigationManagedSource: Exports["navigationManagedSource"];
+  export const navigationRuntimeMinifiedSource: Exports["navigationRuntimeMinifiedSource"];
+  export const navigationSource: Exports["navigationSource"];
+  export const runScript: Exports["runScript"];
+  export const sharedSignalValue: Exports["sharedSignalValue"];
+  export const VIDEO_PRIMITIVES_FAKE_HLS_SCRIPT: Exports["VIDEO_PRIMITIVES_FAKE_HLS_SCRIPT"];
+}
