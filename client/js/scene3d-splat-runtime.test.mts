@@ -515,6 +515,30 @@ test('a frame without a parented splat does not walk the scene for parents', () 
   assert.equal(core.run('state.splats = [{ id: "a", transform: {} }]; sceneStateSplats(state, 0).length'), 1);
 });
 
+test('a drawn splat takes its own poster away, whatever its ID holds', () => {
+  for (const id of ['plain', 'say "hi"', 'back\\slash', 'a]b']) {
+    const gone: string[] = [];
+    const poster = (name: string) => ({ getAttribute: () => name, remove() { gone.push(name); } });
+    const posters = [poster('other'), poster(id)], element = {
+      id: 'drawn-' + id,
+      // As in a browser: a quote ends the value, and a backslash takes the next character as it is.
+      querySelector(selector: string) {
+        if (!selector.includes('=')) return posters[0];
+        const value = /^\[[\w-]+="((?:[^"\\]|\\.)*)"\]$/.exec(selector)?.[1];
+        if (value === undefined) throw new SyntaxError(selector + ' is not a valid selector');
+        return posters.find((item) => item.getAttribute() === value.replace(/\\(.)/g, '$1')) || null;
+      },
+      querySelectorAll: () => posters,
+    };
+    const controller = new Scene3DSplatController({ fetchFn: async () => response() });
+    createSplatMountBridge({ controller, ownerKey: element.id, sceneId: element.id });
+    gosxScene3DSplatAPI.syncMount(element, null, null, { splats: ['other', id].map((id) => ({ id, src: '/a.ply' })) }, () => {});
+    controller.onDrawn!(id);
+    assert.deepEqual(gone, [id]);
+    gosxScene3DSplatAPI.dispose(element.id);
+  }
+});
+
 test('the poster goes when its splat is removed or hidden before it is drawn', () => {
   for (const splats of [[], [{ id: 'a', src: '/a.ply', visible: false }]]) {
     let removed = 0;

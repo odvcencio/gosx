@@ -21,6 +21,8 @@
   - Of a big file, the browser loads only the parts that the picture needs, with HTTP range requests. `VisBufferConfig.CacheBytes` limits the graphics memory for them, 256 MB by default.
   - `VisBufferConfig.Placements` draws thousands of copies of the mesh with two draw calls.
   - `VisBufferConfig.CastShadow` and `ReceiveShadow` give the mesh and its copies shadows. The GPU picks their detail for each shadow map as well.
+- **Preset materials that draw both sides (`scene`):**
+  - `scene.MaterialStyle` has `DoubleSided`. Glass, ghost, glow, flat and matte meshes draw the front only, and `DoubleSided: scene.Bool(true)` brings the far side back.
 
 ### Fixed
 
@@ -53,6 +55,31 @@
   - `Relay.HistoryError` reports an archive that is full. Before, the relay stopped recording without an error.
 - **`wasm_exec.js` (`engine/surface`):**
   - `RuntimeHandler` serves the file from the output of `gosx build`, so it fits the runtime and needs no compiler on the server. A program moved out of that folder asks TinyGo, then Go.
+- **Levels of detail (`client/runtime/scene3d`):**
+  - Points, particles, lights, labels, sprites and instanced meshes in a `scene.LODGroup` pick their level by the camera's distance to the group. Before, the distance was measured from the origin of the world, so a group elsewhere showed the wrong level or none.
+- **Floating origin (`client/runtime/scene3d`):**
+  - With `Environment.FloatingOrigin`, terrain, the grass on it, crowds, area lights and reflection probes move with the origin like the rest of the scene. Before, they stayed behind and vanished far from the origin.
+- **Volumetric fog (`client/runtime/scene3d`):**
+  - WebGPU fog keeps its history when the camera's near and far distances differ from the fog's, so it is smoother.
+- **Shared IDs (`scene`):**
+  - A scene with two meshes or two groups that share an ID mounts again. Children stand where they were authored, and a log line asks for separate IDs. The browser draws the last mesh of an ID and moves its children with it, unless an earlier mesh with the same ID has children too: then the last mesh's children stay where they are, as the log line says.
+- **Static shadows (`client/runtime/scene3d`):**
+  - A static shadow follows its object after every move. Some moves between round positions, such as a box 2 units wide from (1, 0, 0) to (-1, 0, 0), left the shadow behind under some lights.
+- **Live frame time target (`client/runtime/scene3d`):**
+  - `updateSceneProps` with only `adaptiveTargetFrameMS` or `targetFrameMS` now changes the target of a running scene at once. Before, it did nothing.
+- **Night light in a day cycle (`client/runtime/scene3d`):**
+  - `Environment.EnvIntensity` now scales the light at night as it scales the noon. Before, it had no effect at night, so a scene that sets it looks different there: brighter above 1, darker below.
+- **Lit line batches (`client/runtime/scene3d`):**
+  - An `InstancedMesh` of `LinesGeometry` is lit by the size of its points, as ordinary lines are. Before, each instance was lit as if it were 1.2 units large, so lit line batches can look different.
+- **Splat posters (`client/runtime/scene3d`):**
+  - The poster picture of a splat goes away when the splat is ready, also when its ID holds a quote or a backslash.
+- **WebGL2 transparency (`client/runtime/scene3d`):**
+  - A resize with `scene.WBOIT` no longer leaves a vertex array object behind.
+- **Effects with TAA (`client/runtime/scene3d`):**
+  - On WebGPU with `scene.TAA` and `MSAASamples: 1`, effects that read depth, such as ambient occlusion, reflections and depth of field, no longer use the last frame's depth on every second frame.
+  - A still scene with TAA is smoothed also when its tab was hidden while it loaded, or when a shader took long to compile. Before, it could stay without anti-aliasing until something moved.
+- **Shaders that fail on WebGL2 (`client/runtime/scene3d`):**
+  - A detail or layer shader that fails to compile leaves the plain material instead of stopping the frame, also in browsers without `KHR_parallel_shader_compile`, such as Firefox.
 
 ### Changed
 

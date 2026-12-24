@@ -120,6 +120,102 @@ func TestFollowBoundaryMovesChildrenWithTheirMesh(t *testing.T) {
 	}
 }
 
+// objectPlace is where the browser draws an object, given the group matrices.
+func objectPlace(object ObjectIR, matrices map[string][16]float64) Vector3 {
+	placed := worldAffine(identityTransform())
+	if object.ParentNode != "" {
+		placed = affineMatrix(matrices[object.ParentNode])
+	}
+	if len(object.ParentMatrix) == 16 {
+		placed = multiplyAffine(placed, affineMatrix(object.ParentMatrix))
+	}
+	return affinePoint(placed, Vector3{X: object.X, Y: object.Y, Z: object.Z})
+}
+
+// Two meshes with one ID, such as a prefab used twice, must not stop the scene:
+// the browser refuses two groups with one ID, and draws one mesh per ID. The
+// children of both stand where they were authored.
+func TestMeshesThatShareAnIDKeepTheirChildrenInPlace(t *testing.T) {
+	cube := BoxGeometry{Width: 1, Height: 1, Depth: 1}
+	lamp := func(x float64, children ...Node) Mesh {
+		return Mesh{ID: "lamp", Geometry: cube, Position: Vector3{X: x}, Rotation: Euler{Y: math.Pi / 2}, Children: children}
+	}
+	bulb := func(id string) Node { return Mesh{ID: id, Geometry: cube, Position: Vector3{Z: 1}} }
+	for name, nodes := range map[string][]Node{
+		"both have children":     {lamp(2, bulb("one")), lamp(8, bulb("two"))},
+		"only the first has any": {lamp(2, bulb("one")), lamp(8)},
+		"only the last has any":  {lamp(2), lamp(8, bulb("two"))},
+		"in a spinning group":    {Group{ID: "ring", Spin: Euler{Z: 1}, Children: []Node{lamp(2, bulb("one")), lamp(8, bulb("two"))}}},
+	} {
+		ir := Props{Graph: NewGraph(nodes...)}.SceneIR()
+		// The browser's rule for an ID that several meshes have: the last one.
+		drawn := map[string]ObjectIR{}
+		for _, object := range ir.Objects {
+			drawn[object.ID] = object
+		}
+		for _, group := range ir.Groups {
+			if group.Follow != "" && drawn[group.Follow].X != group.X {
+				t.Errorf("%s: a boundary made for the mesh at x %v follows the one at x %v", name, group.X, drawn[group.Follow].X)
+			}
+		}
+		matrices, err := GroupWorldMatrices(ir.Groups, 0)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		for id, want := range map[string]Vector3{"one": {X: 3}, "two": {X: 9}} {
+			child, ok := drawn[id]
+			if !ok {
+				continue
+			}
+			if got := objectPlace(child, matrices); !vectorClose(got, want, 1e-9) {
+				t.Errorf("%s: %s is at %v, want %v", name, id, got, want)
+			}
+		}
+	}
+}
+
+// The browser draws the last mesh of an ID, so the children of that one move with it.
+func TestChildrenFollowTheLastMeshOfAnID(t *testing.T) {
+	cube := BoxGeometry{Width: 1, Height: 1, Depth: 1}
+	ir := Props{Graph: NewGraph(
+		Mesh{ID: "lamp", Geometry: cube, Position: Vector3{X: 2}},
+		Mesh{ID: "lamp", Geometry: cube, Position: Vector3{X: 8}, Spin: Euler{Y: 1}, Children: []Node{Mesh{ID: "bulb", Geometry: cube, Position: Vector3{X: 1}}}},
+	)}.SceneIR()
+	matrices, err := GroupWorldMatrices(ir.Groups, 1.5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, want := objectPlace(ir.Objects[len(ir.Objects)-1], matrices), Vector3{X: 8 + math.Cos(1.5), Z: -math.Sin(1.5)}
+	if !vectorClose(got, want, 1e-9) {
+		t.Errorf("the child of the last lamp is at %v after 1.5 s, want %v", got, want)
+	}
+}
+
+// A prefab can hold a group with an ID. Used twice, it must not stop the scene.
+func TestGroupsThatShareAnIDMount(t *testing.T) {
+	cube := BoxGeometry{Width: 1, Height: 1, Depth: 1}
+	lamp := func(bulb string) Node {
+		return Mesh{ID: "lamp", Geometry: cube, Children: []Node{
+			Group{ID: "shade", Position: Vector3{Y: 1}, Children: []Node{Mesh{ID: bulb, Geometry: cube, Position: Vector3{X: 1}}}},
+		}}
+	}
+	ir := Props{Graph: NewGraph(
+		Mesh{ID: "post-1", Geometry: cube, Position: Vector3{X: 2}, Children: []Node{lamp("one")}},
+		Mesh{ID: "post-2", Geometry: cube, Position: Vector3{X: 8}, Children: []Node{lamp("two")}},
+	)}.SceneIR()
+	matrices, err := GroupWorldMatrices(ir.Groups, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, object := range ir.Objects {
+		want, ok := map[string]Vector3{"one": {X: 3, Y: 1}, "two": {X: 9, Y: 1}}[object.ID]
+		if got := objectPlace(object, matrices); ok && !vectorClose(got, want, 1e-9) {
+			t.Errorf("%s is at %v, want %v", object.ID, got, want)
+		}
+	}
+}
+
 func TestClipRotationTakesQuaternions(t *testing.T) {
 	clip := AnimationClipIR{Name: "turn", Duration: 1, Channels: []AnimationChannelIR{{
 		TargetID: "mesh", Property: "rotation", Times: []float64{0, 1},

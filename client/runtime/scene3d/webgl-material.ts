@@ -90,24 +90,11 @@ function gosxSelectWebGLLightingMode(lights: readonly any[], capabilities: any =
   // Keep small scenes byte-for-byte on the original uniform path: no filtering,
   // normalization, or reordering is applied to their light records.
   if (lights.length <= 8) return { mode: "legacy", lights: Array.from(lights) };
-  const shadowed = lights.map(function(light: any, sourceIndex: number) { return { light, sourceIndex }; })
-    .filter(function(entry: any) { return !!entry.light?.castsShadow; })
-    .sort(function(a: any, b: any) {
-      const ap = Number.isFinite(a.light.shadowPriority) ? a.light.shadowPriority : 0;
-      const bp = Number.isFinite(b.light.shadowPriority) ? b.light.shadowPriority : 0;
-      return bp - ap || a.sourceIndex - b.sourceIndex;
-    });
-  const nonShadowed = lights.map(function(light: any, sourceIndex: number) { return { light, sourceIndex }; })
-    .filter(function(entry: any) { return !entry.light?.castsShadow; });
-  const selected = shadowed.concat(nonShadowed);
+  // Shadow maps name their light by its place in the scene's list, so keep that order.
   if (!forceLegacy && webgl2 && rgba32f && maxTextureSize >= 4) {
-    const clusterShadowSlots = selected.map(function(entry: any, index: number) {
-      return entry.light?.castsShadow && index < 64 ? index : -1;
-    });
-    return { mode: "clustered", lights: selected.map(function(entry: any) { return entry.light; }),
-      lightTextureFormat: "RGBA32F", clusterShadowSlots };
+    return { mode: "clustered", lights: Array.from(lights), lightTextureFormat: "RGBA32F" };
   }
-  return { mode: "legacy", lights: selected.slice(0, 8).map(function(entry: any) { return entry.light; }) };
+  return { mode: "legacy", lights: lights.slice(0, 8) };
 }
 
 function sceneWebGLMaterialHasPBRLobeMaps(mat: any): boolean {
@@ -133,7 +120,7 @@ function sceneWebGLPBRLobeBakeResources(gl: any, res: any): any {
   const vs = scenePBRCompileShader(gl, gl.VERTEX_SHADER, vsSrc);
   const fs = scenePBRCompileShader(gl, gl.FRAGMENT_SHADER, fsSrc);
   const program = scenePBRLinkProgram(gl, vs, fs, "pbr lobe atlas");
-  res.bake = { program, vs, fs, vao: gl.createVertexArray(), fbo: gl.createFramebuffer(), srcLoc: gl.getUniformLocation(program, "src") };
+  res.bake = { program, vs, fs, vao: gl.createVertexArray(), fbo: gl.createFramebuffer(), srcLoc: program && gl.getUniformLocation(program, "src") };
   return res.bake;
 }
 
@@ -221,7 +208,7 @@ function sceneWebGLPreparePBRLobeAtlas(gl: any, res: any, mat: any, textureCache
     if (rec && !rec.loaded && !rec.failed) readyOut.ready = false;
     if (rec && rec.texture && rec.loaded && !rec.failed) mask |= (1 << i);
   }
-  if (mask === 0) return { texture: sceneWebGLPBRLobePlaceholder(gl, res), mask: 0 };
+  if (mask === 0 || !sceneWebGLPBRLobeBakeResources(gl, res).program) return { texture: sceneWebGLPBRLobePlaceholder(gl, res), mask: 0 };
   const key = JSON.stringify(urls);
   let atlas = res.atlases.get(key);
   if (!atlas) {

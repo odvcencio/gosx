@@ -68,20 +68,28 @@ function sceneTerrainColor(text: any): number[] {
 function sceneTerrainBuild(ir: any, samples: Uint16Array): any {
   const columns = Math.floor(ir.columns), rows = Math.floor(ir.rows);
   const sizeX = sceneTerrainNumber(ir.sizeX, 256), sizeZ = sceneTerrainNumber(ir.sizeZ, sizeX);
-  const scale = sceneTerrainNumber(ir.heightScale, 32), baseY = sceneTerrainNumber(ir.baseY, 0);
+  const scale = sceneTerrainNumber(ir.heightScale, 32);
   const levels = Math.max(1, Math.min(SCENE_TERRAIN_MAX_LEVELS, Math.floor(sceneTerrainNumber(ir.levels, 1))));
   const spacing = sceneTerrainNumber(ir.spacing, Math.max(sizeX, sizeZ) / (SCENE_TERRAIN_NODE_QUADS * Math.pow(2, levels - 1)));
   const heights = new Float32Array(columns * rows);
   for (let i = 0; i < heights.length; i++) heights[i] = samples[i] / 65535;
   const model: any = {
-    ir, columns, rows, sizeX, sizeZ, scale, baseY, levels, spacing, heights,
-    minX: sceneTerrainNumber(ir.minX, -sizeX / 2), minZ: sceneTerrainNumber(ir.minZ, -sizeZ / 2),
+    ir, columns, rows, sizeX, sizeZ, scale, levels, spacing, heights,
     texelX: sizeX / (columns - 1), texelZ: sizeZ / (rows - 1),
     nodeSize: [], nodeCount: [], nodeMin: [], nodeMax: [], nodeDiag: [],
   };
   model.normals = sceneTerrainNormalMips(model);
   sceneTerrainBounds(model);
+  sceneTerrainPlace(model, ir);
   return model;
+}
+
+// sceneTerrainPlace puts the model where ir says. A floating origin moves the
+// ground while the camera travels, and that must not rebuild anything.
+function sceneTerrainPlace(model: any, ir: any): void {
+  const minX = sceneTerrainNumber(ir.minX, -model.sizeX / 2), minZ = sceneTerrainNumber(ir.minZ, -model.sizeZ / 2), baseY = sceneTerrainNumber(ir.baseY, 0);
+  if (model.minX === minX && model.minZ === minZ && model.baseY === baseY) return;
+  Object.assign(model, { minX, minZ, baseY, shadowID: 0 }); // the shadow map belongs to the old place
 }
 
 function sceneTerrainTexel(model: any, column: number, row: number): number {
@@ -162,7 +170,7 @@ function sceneTerrainNormalMips(model: any): any[] {
 
 // sceneTerrainBounds builds the min/max height pyramid. A level-0 node covers
 // every sample that touches its square, edges included, so its box always
-// encloses the surface drawn inside it.
+// encloses the surface drawn inside it. The heights are above baseY.
 function sceneTerrainBounds(model: any): void {
   for (let level = 0; level < model.levels; level++) {
     const count = 1 << (model.levels - 1 - level);
@@ -187,8 +195,8 @@ function sceneTerrainBounds(model: any): void {
           if (h > high) high = h;
         }
       }
-      model.nodeMin[0][b * count0 + a] = model.baseY + low * model.scale;
-      model.nodeMax[0][b * count0 + a] = model.baseY + high * model.scale;
+      model.nodeMin[0][b * count0 + a] = low * model.scale;
+      model.nodeMax[0][b * count0 + a] = high * model.scale;
     }
   }
   for (let level = 1; level < model.levels; level++) {
@@ -288,7 +296,7 @@ function sceneTerrainSelectNode(state: any, level: number, a: number, b: number)
   const model = state.model, size = model.nodeSize[level], count = model.nodeCount[level];
   const x0 = model.minX + a * size, z0 = model.minZ + b * size;
   if (a * size >= model.sizeX || b * size >= model.sizeZ) return true;
-  const index = b * count + a, y0 = model.nodeMin[level][index], y1 = model.nodeMax[level][index];
+  const index = b * count + a, y0 = model.baseY + model.nodeMin[level][index], y1 = model.baseY + model.nodeMax[level][index];
   const x1 = x0 + size, z1 = z0 + size;
   if (level < model.levels - 1 && !sceneTerrainSphereBox(state.eye, state.ranges[level], x0, y0, z0, x1, y1, z1)) return false;
   if (!sceneTerrainBoxVisible(state.planes, x0, y0, z0, x1, y1, z1)) return true;
@@ -360,7 +368,7 @@ function sceneTerrainSplat(ir: any): any {
 }
 
 function sceneTerrainKey(ir: any): string {
-  return [ir.id, ir.columns, ir.rows, ir.src || "", ir.heights ? ir.heights.length : 0, ir.minX, ir.minZ, ir.sizeX, ir.sizeZ, ir.baseY, ir.heightScale, ir.levels, ir.spacing].join("|");
+  return [ir.id, ir.columns, ir.rows, ir.src || "", ir.heights ? ir.heights.length : 0, ir.sizeX, ir.sizeZ, ir.heightScale, ir.levels, ir.spacing].join("|");
 }
 
 function sceneTerrainLook(ir: any): string {
@@ -382,6 +390,7 @@ function sceneTerrainModelFor(res: any, ir: any): any {
       if (sceneTerrainLook(res.model.ir) !== sceneTerrainLook(ir)) res.model = Object.assign({}, res.model, { ir });
       else res.model.ir = ir;
     }
+    if (res.model) sceneTerrainPlace(res.model, ir);
     return res.model;
   }
   {
@@ -513,8 +522,8 @@ function sceneTerrainBands(meshes: any[], camera: any): any[] {
   const cx = sceneTerrainNumber(camera && camera.x, 0), cy = sceneTerrainNumber(camera && camera.y, 0), cz = sceneTerrainNumber(camera && camera.z, 0);
   return meshes.filter(function(mesh: any) {
     if (!mesh || !mesh.lodGroup) return true;
-    const at = mesh.lodCenter || mesh;
-    const d = Math.hypot(sceneTerrainNumber(at.x, 0) - cx, sceneTerrainNumber(at.y, 0) - cy, sceneTerrainNumber(at.z, 0) - cz);
+    const at = mesh.lodCenter || [mesh.x, mesh.y, mesh.z]; // scene.LODBandIR sends an array
+    const d = Math.hypot(sceneTerrainNumber(at[0], 0) - cx, sceneTerrainNumber(at[1], 0) - cy, sceneTerrainNumber(at[2], 0) - cz);
     const far = sceneTerrainNumber(mesh.lodMaxDistance, 0);
     return d + 0.0001 >= sceneTerrainNumber(mesh.lodMinDistance, 0) && (!(far > 0) || d < far);
   });

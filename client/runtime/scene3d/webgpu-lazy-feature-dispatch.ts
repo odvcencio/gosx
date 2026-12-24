@@ -26,38 +26,11 @@ function wgpuPrepareWarmupSets(s: any, device: any, warmup: any, live: any, effe
 }
 
 function wgpuLazyWarmIDB(s: any, env: any): void {
-  const setting = env.pipelineIDBCache;
-  if (s._gosxLazyIDBWarmed || !wgpuLazyFlag(setting)) return;
+  if (s._gosxLazyIDBWarmed || !wgpuLazyFlag(env.pipelineIDBCache)) return;
   const api = wgpuLazyGlobal("pipeline_idb_cache_api");
-  if (!api || typeof api.warmFromCache !== "function") return;
+  if (!api) return;
   s._gosxLazyIDBWarmed = true;
-  const configured = setting && typeof setting === "object" ? setting : {};
-  // Each page stores its own set, so one does not replace another's.
-  const path = typeof location === "object" && location.pathname.length > 1 ? location.pathname : "";
-  const cacheKey = String(configured.cacheKey || "").trim() || "gosx-scene3d-default" + path;
-  const publish = (result: any) => {
-    const telemetry = {
-      key: result?.key || cacheKey,
-      hit: result?.manifestHit === true || result?.cacheHit === true,
-      miss: result?.manifestMiss === true || result?.found === false,
-      warmed: Number(result?.warmed) || 0, backend: result?.backend || "noop",
-    };
-    s._gosxPipelineIDBCacheTelemetry = telemetry;
-    if (typeof window !== "undefined" && typeof CustomEvent === "function") {
-      window.dispatchEvent(new CustomEvent("gosx:scene3d:pipeline-cache", { detail: telemetry }));
-    }
-  };
-  const fail = () => {
-    s._gosxPipelineIDBCacheTelemetry = { key: cacheKey, hit: false, miss: true, warmed: 0, backend: "error" };
-  };
-  try {
-    const cache = api.watch?.(s.rawDevice, configured, cacheKey);
-    api.warmFromCache(s.device, cacheKey, { owner: s, cache })
-      .then(publish)
-      .catch(fail);
-  } catch (_error) {
-    fail();
-  }
+  api.warmScene?.(s, s.rawDevice, env.pipelineIDBCache);
 }
 function wgpuLazyWorldOrigin(s: any, bundle: any, env: any, frame: any): void {
   if (!wgpuLazyFlag(env.floatingOrigin) && !wgpuLazyFlag(env.worldStream)) return;
@@ -150,55 +123,24 @@ function wgpuLazyCtx(s: any, encoder: any, env: any, f: any, colorView: any, ext
   }, extra);
 }
 function wgpuLazyVisBufferTileShade(s: any, encoder: any, bundle: any, env: any, frame: any, vis: any): any {
-  if (!vis || !wgpuLazyFlag(env?.visBuffer?.tileClassify)) return vis;
-  const api = wgpuLazyGlobal("visbuffer_tile_api");
-  const resources = frame?.visBufferTile || bundle?.visBufferTile || env?.visBuffer?.tileResources || {};
-  const context = Object.assign(wgpuLazyCtx(s, encoder, env, frame, vis.outputView || vis.colorView || null), resources, { visBuffer: vis });
-  if (typeof api?.shadeVisBufferTiles === "function") {
-    try { vis.tileClassification = api.shadeVisBufferTiles(context); } catch (_error) {}
-    return vis;
-  }
-  if (typeof api?.encodeVisBufferTileClassifiedPass !== "function") return vis;
+  const api = vis && wgpuLazyFlag(env?.visBuffer?.tileClassify) && wgpuLazyGlobal("visbuffer_tile_api");
+  if (!api?.shadeVisBufferTiles) return vis;
+  const resources = frame?.visBufferTile || bundle?.visBufferTile || env.visBuffer.tileResources || {};
   try {
-    vis.tileClassification = api.encodeVisBufferTileClassifiedPass({
-      device: s.device, encoder, sceneStructsWGSL: context.sceneStructsWGSL, label: context.label || "visbuffer",
-      cacheOwner: s, registry: context.registry || s.visBufferTileRegistry,
-      viewUniforms: context.viewUniforms, visTexture: context.visTexture || vis.visTexture,
-      meshlets: context.meshlets, instancesMaterials: context.instancesMaterials,
-      width: context.width, height: context.height, materialCount: context.materialCount, samples: vis.samples,
-    });
+    vis.tileClassification = api.shadeVisBufferTiles(Object.assign(wgpuLazyCtx(s, encoder, env, frame, vis.outputView || vis.colorView || null), resources, { visBuffer: vis }));
   } catch (_error) {}
   return vis;
 }
 function wgpuLazyRadianceCascades(s: any, encoder: any, f: any, env: any, sourceView: any): any {
-  const setting = wgpuLazyFlag(env?.radianceCascades) ? env.radianceCascades : env?.gi?.radianceCascades;
-  if (!wgpuLazyFlag(env?.radianceCascades) && !wgpuLazyFlag(env?.gi?.radianceCascades)) {
+  const setting = [env?.radianceCascades, env?.gi?.radianceCascades].find(wgpuLazyFlag);
+  if (!setting) { // turned off
     s._gosxRadianceCascadesController?.controller.dispose?.();
     s._gosxRadianceCascadesController = null;
     return null;
   }
-  const api = wgpuLazyGlobal("radiance_cascades_api");
-  const config = Object.assign({}, setting && typeof setting === "object" ? setting : {}, { enabled: true,
-    width: setting?.width || f.scaledW || f.width, height: setting?.height || f.scaledH || f.height });
-  config.cascadeCount ||= env.gi?.cascadeCount;
-  // Ray intervals in pixels: the default four cascades reach an eighth of the width.
-  config.baseProbeSpacing = setting?.baseProbeSpacing || Math.max(1, config.width / 64);
-  const context = wgpuLazyCtx(s, encoder, env, f, sourceView, { config, sourceView });
-  if (typeof api?.renderRadianceCascadesFrame === "function") {
-    try { const result = api.renderRadianceCascadesFrame(context); return result?.outputView || result?.colorView || result || null; } catch (_error) { return null; }
-  }
-  if (!api?.createRadianceCascadesController || !sourceView || !encoder?.beginComputePass) return null;
   try {
-    let cached = s._gosxRadianceCascadesController;
-    // A changed setting or size changes the ray ranges, so it needs a new controller.
-    const key = JSON.stringify([setting, config.width, config.height, config.cascadeCount]);
-    if (cached && cached.key !== key) { cached.controller.dispose?.(); cached = s._gosxRadianceCascadesController = null; }
-    if (!cached) {
-      cached = { controller: api.createRadianceCascadesController(s.device, { config }), key };
-      s._gosxRadianceCascadesController = cached;
-    }
-    if (!cached.controller.render(encoder, { sourceView })) return null;
-    return cached.controller.outputView() || null;
+    const result = wgpuLazyGlobal("radiance_cascades_api")?.renderRadianceCascadesFrame?.(wgpuLazyCtx(s, encoder, env, f, sourceView, { setting, sourceView }));
+    return result?.outputView || result?.colorView || result || null;
   } catch (_error) { return null; }
 }
 function wgpuLazyFrameGraphTelemetry(s: any, f: any, env: any): void {

@@ -432,9 +432,11 @@ func ssimWindow(a, b []float64, stride, x0, y0, ww, wh int, c1, c2 float64) floa
 			cov += da * db
 		}
 	}
-	va /= n - 1
-	vb /= n - 1
-	cov /= n - 1
+	if n > 1 { // a single pixel does not vary
+		va /= n - 1
+		vb /= n - 1
+		cov /= n - 1
+	}
 	num := (2*ma*mb + c1) * (2*cov + c2)
 	den := (ma*ma + mb*mb + c1) * (va + vb + c2)
 	return num / den

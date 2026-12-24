@@ -448,8 +448,7 @@
       apply: function(encoder: any, effects: any, scaledW: any, scaledH: any, canvasW: any, canvasH: any, finalView: any, camera: any, lights: any) {
         var atmosphereContext = sceneWebGPUPostFrameContext(lights); lights = atmosphereContext.lights; atmospherePost.begin(effects);
         ensureFBOs(scaledW, scaledH);
-        var didDepthResolve = !atmosphereContext.depthResolved && Boolean(resolveSceneDepth(encoder, atmosphereContext.depthView, effects, atmosphereContext.samples));
-
+        const [sceneDepth, didDepthResolve] = wgpuPostSceneDepth(atmosphereContext, depthTexView, () => resolveSceneDepth(encoder, atmosphereContext.depthView, effects, atmosphereContext.samples));
         var currentTexView = atmosphereContext.reconstructedColor || atmosphereContext.sceneColorView || sceneTexView;
         if (atmosphereContext.reconstructedColor) { scaledW = canvasW; scaledH = canvasH; }
         var rgActive = preparePostGraph(effects, scaledW, scaledH, canvasW, canvasH, atmosphereContext, currentTexView, finalView);
@@ -466,7 +465,7 @@
         const runPostDepthPass = (name: string, src: string, data: any, outV: any, key = name + ":" + activePostIndex, sz = 32) => {
           var sl = getSSAOLayout(), buf = getParamBuffer(key, Math.max(sz, data?.byteLength || 0));
           device.queue.writeBuffer(buf, 0, postParamScratch(key, data));
-          fullscreenPass(encoder, getPipeline(name, src, sl), postCachedBindGroup(postKeyOwner("depth:" + key), sl, [{ binding: 0, resource: currentTexView }, { binding: 1, resource: linearSampler }, { binding: 2, resource: depthTexView }, { binding: 3, resource: { buffer: buf } }]), outV, null);
+          fullscreenPass(encoder, getPipeline(name, src, sl), postCachedBindGroup(postKeyOwner("depth:" + key), sl, [{ binding: 0, resource: currentTexView }, { binding: 1, resource: linearSampler }, { binding: 2, resource: sceneDepth }, { binding: 3, resource: { buffer: buf } }]), outV, null);
           currentTexView = outV;
         };
 
@@ -481,9 +480,9 @@
             case "atmosphere":
               // Optics replaces the built-in AgX curve too.
               if (effect.agx && atmosphereContext.optics?.(encoder, currentTexView, outputView, outputFormat, effect)) { currentTexView = outputView; break; }
-              currentTexView = wgpuPostAtmosphereVolumetrics(atmospherePost, volumetricsPost, postRG, nextColorTarget, encoder, currentTexView, depthTexView, outputView, effect, scaledW, scaledH, atmosphereContext, outputFormat, rgActive); wgpuTrackVolumetricDims(stats, effect, atmosphereContext.environment, volumetricsPost); break;
+              currentTexView = wgpuPostAtmosphereVolumetrics(atmospherePost, volumetricsPost, postRG, nextColorTarget, encoder, currentTexView, sceneDepth, outputView, effect, scaledW, scaledH, atmosphereContext, outputFormat, rgActive); wgpuTrackVolumetricDims(stats, effect, atmosphereContext.environment, volumetricsPost); break;
             case "volumetrics": case "volumetricFog": case "volumetricClouds": case "volumetric":
-              if (volumetricsPost.apply(encoder, currentTexView, depthTexView, outputView, effect, camera, atmosphereContext, outputFormat)) { currentTexView = outputView; stats.volumetricGridDims = volumetricsPost.gridSize(); }
+              if (volumetricsPost.apply(encoder, currentTexView, sceneDepth, outputView, effect, camera, atmosphereContext, outputFormat)) { currentTexView = outputView; stats.volumetricGridDims = volumetricsPost.gridSize(); }
               break;
             case SCENE_POST_TONE_MAPPING:
               if (!atmosphereContext.optics?.(encoder, currentTexView, outputView, outputFormat, effect)) builtinSelenaPost.run(encoder, "toneMapping", WGSL_POST_TONEMAPPING_FRAGMENT, wgpuPostfxPresent([0, 0, 0, 0, sceneWebGPUToneMapMode(effect.mode), sceneNumber(effect.exposure, 1.0), sceneNumber(effect.contrast, 1.0), 0, 1, 0, 0, 0], effect, atmosphereContext.presentation), currentTexView, outputView, outputFormat, "toneMapping:" + i);
@@ -552,7 +551,7 @@
                 if (postChain) truth.mark(postChain, i, "skipped", 0);
                 break;
               }
-              var cpBG = postCachedBindGroup(postEffectBindGroupOwner(effect, i), cpRes.bgl, wgpuBuildSelenaPostEntries([{ binding: 0, resource: currentTexView }, { binding: 1, resource: linearSampler }, { binding: 2, resource: depthTexView }, { binding: 3, resource: getDepthSampler() }, { binding: 4, resource: { buffer: cpUniformBuf } }], effect, packSelenaUniforms));
+              var cpBG = postCachedBindGroup(postEffectBindGroupOwner(effect, i), cpRes.bgl, wgpuBuildSelenaPostEntries([{ binding: 0, resource: currentTexView }, { binding: 1, resource: linearSampler }, { binding: 2, resource: sceneDepth }, { binding: 3, resource: getDepthSampler() }, { binding: 4, resource: { buffer: cpUniformBuf } }], effect, packSelenaUniforms));
               if (roi.mode === "union") {
                 copyPostTexture(encoder, blitPipeline, currentTexView, outputView);
                 fullscreenPass(encoder, cpRes.pipeline, cpBG, outputView, { loadOp: "load", scissor: roi.bounds });
@@ -565,7 +564,7 @@
               break;
             }
             case SCENE_POST_SSAO: // drawn by the GTAO passes
-            default: currentTexView = wgpuPostfxExtendedOrDepthPass(extPost, effect, i, encoder, currentTexView, outputView, { scaledW, scaledH, camera, lights, outputFormat, stats, depthTexView, getPipeline, getParamBuffer, getSSAOLayout, getPostParamsLayout, postCachedBindGroup, bindGroupOwner: postEffectBindGroupOwner(effect, i), linearSampler, fullscreenPass, device, depthFx, atmosphereContext, postChain, index: i }); break;
+            default: currentTexView = wgpuPostfxExtendedOrDepthPass(extPost, effect, i, encoder, currentTexView, outputView, { scaledW, scaledH, camera, lights, outputFormat, stats, depthTexView: sceneDepth, getPipeline, getParamBuffer, getSSAOLayout, getPostParamsLayout, postCachedBindGroup, bindGroupOwner: postEffectBindGroupOwner(effect, i), linearSampler, fullscreenPass, device, depthFx, atmosphereContext, postChain, index: i }); break;
           }
           wgpuTrackPostPassEffect(stats, currentTexView !== beforeTexView, effect.kind);
         }
@@ -596,3 +595,4 @@
       },
     };
   }
+  function wgpuPostSceneDepth(ctx: any, own: any, resolve: () => any): [any, boolean] { return ctx.depthResolved ? [ctx.depthView || own, false] : [own, Boolean(resolve())]; } // TAA draws into two depth targets in turn

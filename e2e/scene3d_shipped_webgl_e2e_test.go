@@ -200,34 +200,41 @@ func manyLightsProps(extra ...scene.Node) scene.Props {
 		Background: "#000000", AutoRotate: scene.Bool(false), Graph: scene.NewGraph(append(nodes, extra...)...)}
 }
 
+// settledWebGLShot mounts props on WebGL2 and returns the picture once a
+// program that contains marker has drawn and two pictures in a row are equal.
+func settledWebGLShot(t *testing.T, name, marker string, props scene.Props) image.Image {
+	t.Helper()
+	browser := shippedWebGLPage(t, props, uv1Fixture{})
+	report := waitForWebGLProgram(t, browser, marker)
+	var previous image.Image
+	for range 20 {
+		time.Sleep(250 * time.Millisecond)
+		raw := browser.screenshotElement(t, "#scene canvas")
+		current, err := png.Decode(bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		middle := current.Bounds().Dx() / 2
+		if previous != nil && differingPixels(previous, current, 0) == 0 && pixel8(current, middle, current.Bounds().Dy()/2) != [3]int{} {
+			if out := os.Getenv("GOSX_MANY_LIGHTS_OUT"); out != "" {
+				_ = os.WriteFile(filepath.Join(out, name+".png"), raw, 0o644)
+			}
+			t.Logf("%s: %d draws from %d matching programs", name, report.Draws, report.Matches)
+			return current
+		}
+		previous = current
+	}
+	t.Fatalf("%s: the picture never settled", name)
+	return nil
+}
+
 // More than eight lights switch WebGL2 to a program that reads the lights from
 // a texture. A black ninth light adds nothing, so it must not change the
 // picture; a lit one must.
 func TestWebGLManyLightsMatchTheEightLightProgram(t *testing.T) {
 	const manyLights = "sceneClusterLightCount(clusterId)"
 	shot := func(name, marker string, props scene.Props) image.Image {
-		browser := shippedWebGLPage(t, props, uv1Fixture{})
-		report := waitForWebGLProgram(t, browser, marker)
-		var previous image.Image
-		for range 20 {
-			time.Sleep(250 * time.Millisecond)
-			raw := browser.screenshotElement(t, "#scene canvas")
-			current, err := png.Decode(bytes.NewReader(raw))
-			if err != nil {
-				t.Fatal(err)
-			}
-			middle := current.Bounds().Dx() / 2
-			if previous != nil && differingPixels(previous, current, 0) == 0 && pixel8(current, middle, current.Bounds().Dy()/2) != [3]int{} {
-				if out := os.Getenv("GOSX_MANY_LIGHTS_OUT"); out != "" {
-					_ = os.WriteFile(filepath.Join(out, name+".png"), raw, 0o644)
-				}
-				t.Logf("%s: %d draws from %d matching programs", name, report.Draws, report.Matches)
-				return current
-			}
-			previous = current
-		}
-		t.Fatalf("%s: the picture never settled", name)
-		return nil
+		return settledWebGLShot(t, name, marker, props)
 	}
 	light := func(color string) scene.Node {
 		return scene.PointLight{ID: "ninth", Color: color, Intensity: 3, Range: 9, Position: scene.Vector3{X: -1.5, Y: 2.5, Z: 2.5}}
@@ -242,5 +249,44 @@ func TestWebGLManyLightsMatchTheEightLightProgram(t *testing.T) {
 	}
 	if brighter < 2000 {
 		t.Errorf("the ninth light reached only %d pixels", brighter)
+	}
+}
+
+// Shadows find their light by its place in the scene's list, so the many-lights
+// program must keep that order. A black light in front moves every caster one
+// place on, the last one past the eighth, and must not change the picture.
+func TestWebGLManyLightsKeepTheirShadows(t *testing.T) {
+	const manyLights = "sceneClusterLightCount(clusterId)"
+	props := func(shadows bool, first ...scene.Node) scene.Props {
+		props := manyLightsProps()
+		for i, node := range props.Graph.Nodes {
+			switch node := node.(type) {
+			case scene.Mesh:
+				node.CastShadow, node.ReceiveShadow = true, true
+				props.Graph.Nodes[i] = node
+			case scene.DirectionalLight:
+				node.CastShadow, node.Intensity = shadows, 1.5
+				props.Graph.Nodes[i] = node
+			case scene.SpotLight:
+				node.CastShadow = shadows
+				props.Graph.Nodes[i] = node
+			case scene.PointLight:
+				if node.ID == "point-5" {
+					node.CastShadow, node.Intensity = shadows, 6
+					props.Graph.Nodes[i] = node
+				}
+			}
+		}
+		props.Graph.Nodes = append(first, props.Graph.Nodes...)
+		return props
+	}
+	plain := settledWebGLShot(t, "no-shadows", "u_transmissionScene", props(false))
+	eight := settledWebGLShot(t, "shadows-eight", "u_transmissionScene", props(true))
+	nine := settledWebGLShot(t, "shadows-nine", manyLights, props(true, scene.PointLight{ID: "black", Color: "#000000", Intensity: 3, Range: 9}))
+	if shadowed := differingPixels(plain, eight, 8); shadowed < 2000 {
+		t.Errorf("the shadows reached only %d pixels", shadowed)
+	}
+	if changed := differingPixels(eight, nine, 2); changed > 20 {
+		t.Errorf("a black light changed the shadows in %d pixels", changed)
 	}
 }

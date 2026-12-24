@@ -262,7 +262,7 @@ function sceneCrowdGPUCrowd(res: any, device: any, ir: any, store: any, o: any):
     if (gpu) sceneCrowdGPUDisposeCrowd(gpu);
     const packed = sceneCrowdPack(ir);
     if (packed.error) throw new Error(packed.error);
-    gpu = { ir, packed, shade: Number(ir.shadeVariation) > 0, model: sceneCrowdModel(ir), version: -1, uniforms: new Float32Array(SCENE_CROWD_UNIFORM_VEC4S * 4) };
+    gpu = { ir, packed, shade: Number(ir.shadeVariation) > 0, version: -1, uniforms: new Float32Array(SCENE_CROWD_UNIFORM_VEC4S * 4) };
     gpu.instances = device.createBuffer({ label: "c-f", size: Math.max(32, packed.records.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(gpu.instances, 0, packed.records);
     gpu.propInstances = device.createBuffer({ label: "c-pr", size: Math.max(32, packed.propRecords.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });

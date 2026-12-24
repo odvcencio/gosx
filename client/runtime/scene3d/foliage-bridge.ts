@@ -147,6 +147,8 @@ function renderFoliageFrame(ctx: any): any {
   const terrain = ctx.environment.terrain ? owner.terrainResources?.model || null : null;
   state.ready = !ctx.environment.terrain || Boolean(terrain);
   if (!state.ready) return { rendered: false, stats: state.controller.stats() };
+  // The ground draws later in the frame and moves the model then. The grass must not be one frame late.
+  if (terrain) (window as any).__gosx_scene3d_terrain_api?.place?.(terrain, ctx.environment.terrain);
   state.controller.setTerrain(terrain);
   foliageClock(state, ctx);
   foliageTrample(state, ctx.bundle, terrain);

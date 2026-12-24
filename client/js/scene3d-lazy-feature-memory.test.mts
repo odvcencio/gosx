@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 const { readWebGPULazyDispatchSource } = createRequire(import.meta.url)("./scene3d-lazy-dispatch-source.ts");
 import { loadVisBuffer, gridBundle } from "./scene3d-visbuffer-harness.mts";
-import { createRadianceCascadesController } from "../runtime/scene3d/radiance-cascades-wgpu.mts";
+import * as cascades from "../runtime/scene3d/radiance-cascades-wgpu.mts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ts = createRequire(import.meta.url)(path.join(HERE, "../runtime/node_modules/typescript"));
@@ -18,8 +18,10 @@ const ON = { enabled: true };
 function renderer() {
   const harness = loadVisBuffer();
   const context: any = harness.context;
-  context.__gosx_scene3d_radiance_cascades_api = { createRadianceCascadesController };
-  vm.runInContext(ts.transpileModule(readWebGPULazyDispatchSource(), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
+  Object.assign(context, cascades);
+  for (const source of [readWebGPULazyDispatchSource(), fs.readFileSync(path.join(HERE, "../runtime/scene3d/radiance-cascades-bridge.ts"), "utf8")]) {
+    vm.runInContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
+  }
   const pass = (label: string) => { harness.calls.passes.push(label); return new Proxy({}, { get: () => () => {} }); };
   const encoder = { clearBuffer() {}, copyTextureToTexture() {}, copyBufferToBuffer() {},
     beginComputePass: (d: any) => pass(d.label), beginRenderPass: (d: any) => pass(d.label) };

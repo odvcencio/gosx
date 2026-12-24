@@ -286,7 +286,7 @@ function sceneCrowdPlanes(m: any, out: Float64Array): Float64Array {
 // fan counts.
 function sceneCrowdSelect(gpu: any, packed: any, ir: any, o: any): any {
   const lod = ir.lod || {};
-  const blocks = packed.blocks, spheres = packed.spheres, model = gpu.model;
+  const blocks = packed.blocks, spheres = packed.spheres, model = gpu.model = sceneCrowdModel(ir); // a floating origin moves it
   const nBlocks = blocks.length / 3;
   if (!gpu.select || gpu.select.tiers.length !== nBlocks) gpu.select = { tiers: new Int8Array(nBlocks), dist: new Float32Array(nBlocks), order: [], planes: new Float64Array(24) };
   const sel = gpu.select, planes = sceneCrowdPlanes(o.viewProj, sel.planes);

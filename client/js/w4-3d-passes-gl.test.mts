@@ -29,6 +29,30 @@ function transpileTS(source, fileName) {
   }).outputText;
 }
 
+test("a WebGL2 transparency pass that is resized leaves no GPU object behind", () => {
+  const context: any = vm.createContext({ window: {}, console });
+  for (const name of ["screen-fx.ts", "screen-fx-mesh-gl.ts"]) vm.runInContext(transpileTS(fs.readFileSync(path.join(scene3DDir, name), "utf8"), name), context);
+  const alive: Record<string, number> = {};
+  // Every call succeeds; createX and deleteX count the objects alive.
+  const gl: any = new Proxy({}, { get: (_, name: string) => {
+    if (/^[A-Z]/.test(name)) return name;
+    return (...args: any[]) => {
+      const [, verb, kind] = /^(create|delete)(.+)$/.exec(name) || [];
+      if (verb && (verb === "create" || args[0])) alive[kind!] = (alive[kind!] || 0) + (verb === "create" ? 1 : -1);
+      return name === "getError" ? 0 : { name };
+    };
+  } });
+  const { oit, release } = context.window.__gosx_scene3d_screen_fx_api;
+  const draw = (width: number, height: number) => assert.ok(oit(gl, [{ kind: "wboit" }], { framebuffer: {} }, width, height));
+  draw(320, 180);
+  const first = { ...alive };
+  assert.ok(first.VertexArray === 1 && first.Texture === 2 && first.Framebuffer === 1, JSON.stringify(first));
+  for (const width of [640, 800, 320]) draw(width, 180);
+  assert.deepEqual(alive, first, "alive after three resizes");
+  release(gl);
+  for (const [kind, count] of Object.entries(alive)) if (kind !== "Shader") assert.equal(count, 0, kind);
+});
+
 test("retained WebGL2 VAOs use the uploaded index count and rebuild on a revision change", () => {
   const { env, renderer, canvas } = createWebGLRendererForPost({ fresh: true });
   const F32 = vm.runInContext("Float32Array", env.context);

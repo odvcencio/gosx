@@ -1729,7 +1729,7 @@ interface VSMController {
 
   const vsmHashNumberView = new DataView(new ArrayBuffer(8));
   function vsmHashWord(hash: number, word: number): number {
-    return Math.imul(hash ^ word, 16777619) >>> 0;
+    return Math.imul((hash << 13 | hash >>> 19) ^ word, 16777619) >>> 0; // turned as in sceneShadowHashNumber
   }
   function vsmHashNumber(hash: number, value: number): number {
     vsmHashNumberView.setFloat64(0, value === 0 ? 0 : value, true);

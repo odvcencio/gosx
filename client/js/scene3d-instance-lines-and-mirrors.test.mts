@@ -166,8 +166,8 @@ test("each instance of a line batch is placed by its whole matrix and keeps its 
 
 test("a line instance is lit like an ordinary line with the same matrix", () => {
   const api = sceneAPI();
-  const line = { kind: "lines", points: [{ x: 0.2, y: 0.1, z: 0 }, { x: 1, y: 0.1, z: 0 }], lineSegments: [[0, 1]], color: "#808080", emissive: 0,
-    width: 0.8, height: 0.0001, depth: 0.0001 };
+  // scene.LinesGeometry sends no size, so the points give it.
+  const line = { kind: "lines", points: [{ x: 0.2, y: 0.1, z: 0 }, { x: 1, y: 0.1, z: 0 }], lineSegments: [[0, 1]], color: "#808080", emissive: 0 };
   const lit = (scene: any, direction: number[]) => {
     const [directionX, directionY, directionZ] = direction;
     const state = sceneOf(api, { lights: [{ id: "sun", kind: "directional", color: "#ffffff", intensity: 1, directionX, directionY, directionZ }], ...scene });
@@ -186,9 +186,11 @@ test("a line instance is lit like an ordinary line with the same matrix", () => 
   const shades = new Set<string>();
   for (const [name, matrix] of Object.entries(matrices)) {
     for (const direction of [[-1, 0, 0], [0, -1, 0], [1, -1, 0]]) {
-      const ordinary = lit({ objects: [{ id: "line", ...line, parentMatrix: matrix }] }, direction);
-      assert.deepEqual(lit({ instancedMeshes: [{ id: "lines", count: 1, transforms: matrix, ...line }] }, direction), ordinary, `${name}, light along ${direction}`);
-      shades.add(ordinary.join());
+      for (const size of [{}, { width: 0.8, height: 0.0001, depth: 0.0001 }, { width: 2, height: 3, depth: 4 }]) {
+        const ordinary = lit({ objects: [{ id: "line", ...line, ...size, parentMatrix: matrix }] }, direction);
+        assert.deepEqual(lit({ instancedMeshes: [{ id: "lines", count: 1, transforms: matrix, ...line, ...size }] }, direction), ordinary, `${name}, light along ${direction}, size ${JSON.stringify(size)}`);
+        shades.add(ordinary.join());
+      }
     }
   }
   assert.ok(shades.size > 3, "the light reaches the lines at different angles");

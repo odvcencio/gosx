@@ -356,6 +356,38 @@ test("WebGL2 renders material with PBR lobe uniforms, dispersion, and 7-layer lo
   }
 });
 
+// Firefox has no KHR_parallel_shader_compile, so there a shader that fails to compile comes back as null.
+for (const [name, mat, reject] of [
+  ["material atlas", { clearcoat: 1, clearcoatRoughnessMap: "/coat-r.png" }, "void main(){color=texture(src,uv);}"],
+  ["detail atlas", { detail: { ground: { albedo: "/sand.png", scale: 3 }, fadeStart: 5, fadeEnd: 12 } }, "uniform bool normalPass;"],
+] as Array<[string, any, string]>) {
+  for (const lost of [false, true]) {
+    test(lost ? `WebGL2 finishes the frame when the context is lost before the ${name}` : `WebGL2 draws a mesh without its ${name} when the atlas shader fails to compile`, async () => {
+      const h = createWebGLRendererForPost({ fresh: true, rejectShaderSources: lost ? [] : [reject] });
+      try {
+        const api = h.env.context.__gosx_scene3d_api, gl = h.canvas.getContext("webgl2");
+        const frame = (material: any) => {
+          const bundle = api.createSceneRenderBundle(64, 64, "#000000", { x: 0, y: 0, z: 5, fov: 60, near: 0.1, far: 100 }, [buildMeshObj(api, "mesh", material)], [], [], [], [], {}, 0, [], [], [], [], [], 0, false);
+          Object.assign(bundle.materials[0], material);
+          gl.ops.length = 0;
+          h.renderer.render(bundle, { width: 64, height: 64 });
+        };
+        const plain = { color: "#ffffff", roughness: 0.4, metalness: 0 };
+        frame(plain);
+        if (lost) gl.createShader = () => null;
+        frame({ ...plain, ...mat });
+        await flushAsyncWork();
+        frame({ ...plain, ...mat });
+        if (lost) return; // the frame must only not throw, because nothing shows until the context is back
+        assert.ok(gl.ops.some((op: any) => op[0] === "drawArrays" || op[0] === "drawElements"), "the mesh is drawn");
+        const masks = mat.detail ? gl.ops.filter((op: any) => op[0] === "uniform4fv" && op[1] === "u_detail[0]").map((op: any) => op[2][16])
+          : gl.ops.filter((op: any) => op[0] === "uniform1i" && op[1] === "u_pbrLobeMapMask").map((op: any) => op[2]);
+        assert.ok(masks.length > 0 && masks.every((mask: number) => mask === 0), `the shader must not read the empty atlas: ${masks}`);
+      } finally { h.renderer.dispose(); }
+    });
+  }
+}
+
 test("WebGPU render pass uploads 84-word PBR lobe uniforms to GPU buffer", async () => {
   const h = await createBoardWebGPUHarness({ fresh: true });
   try {

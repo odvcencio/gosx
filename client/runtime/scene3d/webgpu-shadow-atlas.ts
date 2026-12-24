@@ -151,7 +151,7 @@ function wgpuCreateShadowAtlasRenderer(device: any, maxSize: number = 4096) {
     uploadPlan: function(plan: any) {
       window.__gosx_scene3d_shadows_api.sceneShadowAtlasPack(plan, scratchU);
       let h = 2166136261;
-      for (let i = 0; i < 1668; i++) h = Math.imul(h ^ scratchU32[i], 16777619);
+      for (let i = 0; i < 1668; i++) h = Math.imul((h << 13 | h >>> 19) ^ scratchU32[i], 16777619); // turned as in sceneShadowHashNumber
       if (lastUHash === h) return;
       lastUHash = h; device.queue.writeBuffer(this.uniformBuffer(), 0, scratchU);
     },

@@ -394,6 +394,7 @@ if (typeof window !== "undefined") {
       sceneTerrainModelFor, sceneTerrainFrame, sceneTerrainUniforms, SCENE_TERRAIN_VEC4S, sceneTerrainNumber,
       sceneTerrainGPUStatic, sceneTerrainGPUModel, sceneTerrainVertexWGSL],
     build: sceneTerrainBuild,
+    place: sceneTerrainPlace,
     height: sceneTerrainHeightAt,
     select: sceneTerrainSelect,
     ranges: sceneTerrainRanges,

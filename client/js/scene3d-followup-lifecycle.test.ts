@@ -191,6 +191,33 @@ test("pending renderer frames do not promote the adaptive quality ladder", async
  assert.equal(h.mount.getAttribute("data-gosx-scene3d-quality-rung"), "1", "the next submitted frame promotes the quality ladder");
 });
 
+// scene.Props copies its target into the governor's settings once a cooldown is set too.
+for (const authored of [{}, { adaptiveTargetFrameMS: 16.7, autoQualityGovernor: { targetFrameMS: 16.7, cooldownMS: 100 } }]) for (const key of ["adaptiveTargetFrameMS", "targetFrameMS"]) {
+ test(`a live ${key} alone changes what the quality ladder aims at${"autoQualityGovernor" in authored ? ", over the governor's own" : ""}`, async (t: { after: (fn: () => void) => void }) => {
+  const h=harness();
+  let now = 64;
+  h.env.context.performance = { now: () => now };
+  h.env.context.__gosx_scene3d_api.sceneBackendRegistry.register("webgl", {
+   capabilities: ["webgl", "webgl2"],
+   create: () => ({ backend: "webgl", render: () => "submitted", resize() {}, dispose() {}, setLifecycle() {}, supportsBundle: () => true }),
+  });
+  const pending = (h.factory as unknown as (o: unknown) => Promise<any>)({ mount: h.mount, emit() {}, props: {
+   forceWebGL: true, width: 320, height: 180, autoRotate: true, adaptiveWarmupFrames: 0, qualityLadderPromoteFrames: 6,
+   qualityLadder: [{ name: "low", postEffects: [] }, { name: "high", postEffects: [] }], scene: { objects: [] }, ...authored,
+  } });
+  await h.advance(4);
+  const c = await pending;
+  t.after(() => c.dispose());
+  const rung = async (frames: number) => {
+   for (let i = 0; i < frames; i++) { now += 40; h.raf.flush(now); await flushAsyncWork(); }
+   return h.mount.getAttribute("data-gosx-scene3d-quality-rung");
+  };
+  assert.equal(await rung(60), "0", "frames 40 ms apart miss the default target");
+  c.updateSceneProps({ [key]: 200 });
+  assert.equal(await rung(60), "1", "the same frames are well within 200 ms");
+ });
+}
+
 test("hub-motion events honor maxFrameRate on animated mounts and stay silent while paused", async (t: { after: (fn: () => void) => void }) => {
  const h=harness();
  let renderCalls = 0;

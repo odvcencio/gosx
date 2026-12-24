@@ -1009,6 +1009,8 @@ function sceneLateContentRedraw(sceneState: any, redraw: (reason: string) => voi
 // 8 after a change clear away what moved. The next 32, four rounds of the shortest
 // jitter sequence, count equally, so the picture ends the same every time. A slow
 // device stops at the end of the first round after 2 seconds, and after 4 in any case.
+// The longest wait between two frames counts for one second at most: a hidden page
+// draws nothing, and the first use of a shader can hold up a frame for long.
 const SCENE_TEMPORAL_CLEAR_FRAMES = 8, SCENE_TEMPORAL_FRAMES = 40, SCENE_TEMPORAL_MS = 2000;
 
 // A still scene draws only when something changed. The mount calls the result with
@@ -1018,15 +1020,18 @@ const SCENE_TEMPORAL_CLEAR_FRAMES = 8, SCENE_TEMPORAL_FRAMES = 40, SCENE_TEMPORA
 // Nothing moves in those frames, so they never lower the quality (_settling).
 function sceneStillFrames(sceneState: any, effects: () => any[] | undefined, still: () => boolean, redraw: (reason: string) => void) {
   const redrawForLateContent = sceneLateContentRedraw(sceneState, redraw);
-  let drawn = 0, since = 0;
+  let drawn = 0, since = 0, last = 0, stall = 0;
   return function(reason: any): number {
     redrawForLateContent();
     sceneState._settling = reason === "temporal-settle" && still();
     drawn = sceneState._settling ? drawn + 1 : 0;
-    if (!drawn) since = sceneNowMilliseconds();
+    const now = sceneNowMilliseconds();
+    stall = drawn ? Math.max(stall, now - last - 1000) : 0;
+    if (!drawn) since = now;
+    last = now;
     const temporal = sceneState.environment?.taau?.enabled || effects()?.some((e: any) => e.kind === "taa" || e.kind === "taau");
     if (!temporal || !still()) return 0;
-    const spent = (sceneNowMilliseconds() - since) / SCENE_TEMPORAL_MS;
+    const spent = (now - since - stall) / SCENE_TEMPORAL_MS;
     const late = spent > 2 || (spent > 1 && drawn > SCENE_TEMPORAL_CLEAR_FRAMES && drawn % 8 === 0);
     if (drawn < SCENE_TEMPORAL_FRAMES && !late) redraw("temporal-settle");
     return Math.max(0, drawn - SCENE_TEMPORAL_CLEAR_FRAMES);

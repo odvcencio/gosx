@@ -3797,7 +3797,7 @@
             sceneState.postFXMaxPixels = nextPostFXMaxPixels;
             applyScenePostFXState(mount, sceneState);
           }
-        } if (Object.keys(partial).some(key => /^(autoQualityGovernor|adaptive(Severe)?CooldownMS)$/.test(key))) sceneApplyGovernorSettings(adaptiveQuality, props);
+        } sceneUpdateGovernorSettings(adaptiveQuality, props, partial);
         const bindings = sceneDOMRegionBindings(partial);
         if (bindings !== undefined) domRegionTracker.configureBindings(bindings);
         if (Object.prototype.hasOwnProperty.call(partial, "qualityRung") && adaptiveQuality.mode === "ladder") {

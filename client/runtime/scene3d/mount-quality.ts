@@ -921,6 +921,14 @@
     state.rungPromoteThreshold = Math.max(0.05, Math.min(0.95, pick(g.promoteThreshold, pick(props && props.qualityLadderPromoteThreshold, 0.7))));
   }
 
+  // A live update. A target on its own replaces the one in the governor's
+  // settings, where scene.Props puts a copy of it.
+  function sceneUpdateGovernorSettings(state: any, props: any, partial: any) {
+    const target = partial.autoQualityGovernor ? undefined : partial.adaptiveTargetFrameMS ?? partial.targetFrameMS;
+    if (target !== undefined) Object.assign(props, { adaptiveTargetFrameMS: target, autoQualityGovernor: { ...props.autoQualityGovernor, targetFrameMS: 0 } });
+    if (/autoQualityGovernor|adaptive(Severe)?CooldownMS|argetFrameMS/.test(Object.keys(partial).join())) sceneApplyGovernorSettings(state, props);
+  }
+
   // A severe miss is a frame at twice the target or over SevereFrameMS (50 ms).
   function sceneAdaptiveSevereMiss(state: any, frameMS: number, target: number): boolean {
     if (!state.severeFrameMS) return frameMS > target * 2 || (target < 50 && frameMS >= 50);

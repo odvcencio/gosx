@@ -134,7 +134,10 @@ function signature(splats: SplatNodeSnapshot[]): string {
 }
 
 function removePoster(mount: Mount, id: string): void {
-  mount.element?.querySelector?.(`[data-gosx-scene3d-splat-poster="${id}"]`)?.remove();
+  const attr = 'data-gosx-scene3d-splat-poster';
+  for (const poster of mount.element?.querySelectorAll?.(`[${attr}]`) || []) {
+    if (poster.getAttribute(attr) === id) poster.remove();
+  }
 }
 
 // The bundle gives a splat its parent's matrix. A parent that loads late, as a

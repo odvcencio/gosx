@@ -1954,6 +1954,10 @@ type MaterialStyle struct {
 	BlendMode  MaterialBlendMode
 	RenderPass MaterialRenderPass
 	Wireframe  *bool
+	// DoubleSided draws the back of a surface too, such as the far side of a
+	// glass ball. Nil draws the front only. Lines have no back. It has no
+	// effect on Model.Material and InstancedGLBMesh.Material.
+	DoubleSided *bool
 }
 
 // LineBasicMaterial styles line and helper geometry.
@@ -2220,6 +2224,8 @@ type graphLowerer struct {
 	validation         *graphValidation
 	path               *graphPath
 	groups             []GroupIR
+	retained           map[string]bool // the IDs of the retained groups
+	followed           map[string]followBoundary
 	nextGroupID        int
 	objects            []ObjectIR
 	models             []ModelIR
@@ -5682,6 +5688,9 @@ func applyMaterialStyleToObjectIR(record *ObjectIR, kind MaterialKind, style Mat
 		record.RenderPass = string(style.RenderPass)
 	}
 	record.Wireframe = styleWireframe(kind, style.Wireframe, record.Wireframe)
+	if style.DoubleSided != nil {
+		record.DoubleSided = style.DoubleSided
+	}
 }
 
 // styleWireframe makes the surface presets solid unless the author asks for
@@ -5894,6 +5903,7 @@ func legacySceneMaterial(kind MaterialKind, style MaterialStyle) map[string]any 
 	setString(out, "blendMode", string(style.BlendMode))
 	setString(out, "renderPass", string(style.RenderPass))
 	setBool(out, "wireframe", styleWireframe(kind, style.Wireframe, nil))
+	setBool(out, "doubleSided", style.DoubleSided)
 	if len(out) == 0 {
 		return nil
 	}

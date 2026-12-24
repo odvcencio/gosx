@@ -4981,7 +4981,7 @@
 
   function sceneWebGLSelectClusterLights(gl: any, lights: any, environment: any = null) {
     if (!Array.isArray(lights) || lights.length <= 8 || environment?.ibl || typeof gosxSelectWebGLLightingMode !== "function") return null;
-    if (lights.some(function(light: any) { const kind = String(light && light.kind || "point").toLowerCase(); return !["point", "spot", "directional"].includes(kind) || !!(light && light.castsShadow); })) return null;
+    if (lights.some(function(light: any) { const kind = String(light && light.kind || "point").toLowerCase(); return !["point", "spot", "directional"].includes(kind); })) return null;
     const selection = gosxSelectWebGLLightingMode(lights, { gl });
     if (selection.mode !== "clustered") return null;
     const maxTextureSize = gl && typeof gl.getParameter === "function" ? gl.getParameter(gl.MAX_TEXTURE_SIZE) : 0;
@@ -6097,7 +6097,7 @@
   }
 
   function scenePBRCompileShader(gl: WebGL2RenderingContext, type: number, source: string) {
-    const shader = gl.createShader(type);
+    const shader = gl.createShader(type); if (!shader) return null; // the context is lost
     gl.shaderSource(shader, type === gl.FRAGMENT_SHADER ? (globalThis as any).__gosx_scene3d_screen_fx_api?.source(source) ?? source : source);
     gl.compileShader(shader);
     if (!scenePBRCompileContext(gl).extension && !gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
@@ -6111,8 +6111,8 @@
 
   // Link a vertex and fragment shader into a program, with error logging.
   // Returns the linked program or null on failure (cleans up shaders on error).
-  function scenePBRLinkProgram(gl: WebGL2RenderingContext, vertexShader: WebGLShader, fragmentShader: WebGLShader, label: string) {
-    var program = gl.createProgram();
+  function scenePBRLinkProgram(gl: WebGL2RenderingContext, vertexShader: WebGLShader | null, fragmentShader: WebGLShader | null, label: string) {
+    const program = vertexShader && fragmentShader && gl.createProgram(); if (!program) return null;
     gl.attachShader(program, vertexShader);
     gl.attachShader(program, fragmentShader);
     gl.linkProgram(program); (globalThis as any).__gosx_scene3d_screen_fx_api?.track(gl, program);

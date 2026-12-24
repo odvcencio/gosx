@@ -1502,7 +1502,36 @@ interface PipelineIDBCache {
     }
   }
 
-  (window as any).__gosx_scene3d_pipeline_idb_cache_api = {
+  // warmScene fills a renderer's pipeline cache from what an earlier visit to
+  // this page stored, and tells the page how that went. The cache goes on
+  // watching device, the browser's own device. It runs once for each renderer.
+  function warmScene(renderer: any, device: any, setting: any): void {
+    const configured = setting && typeof setting === "object" ? setting : {};
+    // Each page stores its own set, so one does not replace another's.
+    const path = typeof location === "object" && location.pathname.length > 1 ? location.pathname : "";
+    const cacheKey = String(configured.cacheKey || "").trim() || "gosx-scene3d-default" + path;
+    const publish = (result: any) => {
+      const telemetry = {
+        key: result?.key || cacheKey,
+        hit: result?.manifestHit === true || result?.cacheHit === true,
+        miss: result?.manifestMiss === true || result?.found === false,
+        warmed: Number(result?.warmed) || 0, backend: result?.backend || "noop",
+      };
+      renderer._gosxPipelineIDBCacheTelemetry = telemetry;
+      if (typeof CustomEvent === "function") window.dispatchEvent(new CustomEvent("gosx:scene3d:pipeline-cache", { detail: telemetry }));
+    };
+    const fail = () => {
+      renderer._gosxPipelineIDBCacheTelemetry = { key: cacheKey, hit: false, miss: true, warmed: 0, backend: "error" };
+    };
+    try {
+      const cache = api.watch(device, configured, cacheKey);
+      api.warmFromCache(renderer.device, cacheKey, { owner: renderer, cache }).then(publish).catch(fail);
+    } catch (_error) {
+      fail();
+    }
+  }
+
+  const api: any = {
     schemaVersion: PIPELINE_IDB_SCHEMA_VERSION,
     manifestVersion: PIPELINE_MANIFEST_VERSION,
     DEFAULT_DB_NAME,
@@ -1519,8 +1548,10 @@ interface PipelineIDBCache {
     prewarmKey: pipelineManifestPrewarmKey,
     recordPrewarmManifest,
     warmFromCache,
+    warmScene,
     watch,
     watchGL,
     dispose,
   };
+  (window as any).__gosx_scene3d_pipeline_idb_cache_api = api;
 })();

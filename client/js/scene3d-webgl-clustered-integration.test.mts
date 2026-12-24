@@ -42,13 +42,13 @@ test("WebGL material clustered-light GLSL stays byte-synchronized with the packe
 test("lighting selector preserves the legacy eight-light path and gates larger scenes by WebGL capabilities", () => {
   const lights = Array.from({ length: 10 }, (_, index) => light(index));
   materialContext.__lights = lights;
-  const shadowLights = lights.map((entry, index) => index === 2 ? light(index, { castsShadow: true, shadowPriority: 1 }) :
-    index === 7 ? light(index, { castsShadow: true, shadowPriority: 9 }) : entry);
+  const shadowLights = lights.map((entry, index) => index === 2 ? { ...light(index), castShadow: true } :
+    index === 7 ? { ...light(index), castShadow: true } : entry);
   materialContext.__lights = shadowLights;
   const legacy = evalMaterial("gosxSelectWebGLLightingMode(globalThis.__lights, { webgl2: false, rgba32f: false })") as any;
   assert.equal(legacy.mode, "legacy");
   assert.equal(legacy.lights.length, 8);
-  assert.deepEqual(Array.from(legacy.lights, (entry: WebGLClusterLight) => entry.position[0]), [7, 2, 0, 1, 3, 4, 5, 6]);
+  assert.deepEqual(Array.from(legacy.lights, (entry: WebGLClusterLight) => entry.position[0]), [0, 1, 2, 3, 4, 5, 6, 7]);
 
   materialContext.__lights = lights.slice(0, 8);
   const eight = evalMaterial("gosxSelectWebGLLightingMode(globalThis.__lights, { webgl2: true, rgba32f: true })") as any;
@@ -60,8 +60,7 @@ test("lighting selector preserves the legacy eight-light path and gates larger s
   assert.equal(clustered.mode, "clustered");
   assert.equal(clustered.lightTextureFormat, "RGBA32F");
   assert.equal(clustered.lights.length, lights.length);
-  assert.deepEqual(Array.from(clustered.lights, (entry: WebGLClusterLight) => entry.position[0]), [7, 2, 0, 1, 3, 4, 5, 6, 8, 9]);
-  assert.deepEqual(Array.from(clustered.clusterShadowSlots), [0, 1, -1, -1, -1, -1, -1, -1, -1, -1]);
+  assert.deepEqual(Array.from(clustered.lights, (entry: WebGLClusterLight) => entry.position[0]), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], "shadows find their light by its place");
   assert.equal(evalMaterial("gosxSelectWebGLLightingMode(globalThis.__lights, { webgl2: true, rgba32f: true }, true)").mode, "legacy");
 
   const packed = prepareWebGLLighting(lights, { grid: [1, 1, 1], bounds: { min: [-1, -1, -1], max: [20, 20, 20] } });

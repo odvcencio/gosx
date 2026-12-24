@@ -641,7 +641,12 @@ test("the world host draws every kind of record relative to the floating origin"
     { name: "parent matrix", record: { parentMatrix: [...identity, far + 0.25, 0, 0, 1] }, at: (r) => r.parentMatrix[12] },
     { name: "instances", record: { transforms: [...identity, far + 0.25, 0, 0, 1] }, at: (r) => r._cachedTransforms[12] },
     { name: "LOD centre", record: { x: far + 0.25, _lodAt: [far + 0.25, 0, 0] }, at: (r) => r._lodAt[0] },
+    { name: "band centre", record: { x: far, lodCenter: [far + 0.25, 0, 0] }, at: (r) => r.lodCenter[0] },
+    { name: "band centre inside a group", record: { x: 0.25, parentNode: "g", lodCenter: [far + 0.25, 0, 0] }, at: (r) => r.lodCenter[0] },
+    { name: "band centre of instances inside a group", record: { x: far + 0.25, parentNode: "g", lodGroup: "g", transforms: [...identity, 0.25, 0, 0, 1] }, at: (r) => r.lodCenter[0] },
+    { name: "instances inside a group", record: { x: far, parentNode: "g", lodGroup: "g", transforms: [...identity, 0.25, 0, 0, 1] }, at: (r) => r.transforms[12], local: 0.25 },
     { name: "inside a group", record: { x: 0.25, parentNode: "g" }, at: (r) => r.x, local: 0.25 },
+    { name: "banded inside a group", record: { x: 0.25, parentNode: "g", lodCenter: [far, 0, 0] }, at: (r) => r.x, local: 0.25 },
     { name: "under an object", record: { x: 0.25, parentNode: "position" }, at: (r) => r.x, local: 0.25 },
     { name: "under no known parent", record: { x: far + 0.25, parentNode: "gone" }, at: (r) => r.x },
   ];
@@ -658,6 +663,47 @@ test("the world host draws every kind of record relative to the floating origin"
     assert.equal(c.at(placed.lists.objects[i]), c.local ?? local + 0.25, c.name);
   });
   assert.equal(cases[0].record.x, far + 0.25, "the scene's own record keeps world coordinates");
+});
+
+test("the world host moves every environment feature that has a place", () => {
+  const api = loadWorldHost();
+  const state = {}, far = originFar;
+  const at = (x: number, y = 0, z = 0) => ({ x, y, z });
+  const environment: any = {
+    ...rebasing, fogDensity: 0.1,
+    terrain: { minX: far - 8, minZ: -8, baseY: -2, minHeight: -2, maxHeight: 6, layers: [{ color: "#fff", minHeight: 3, maxHeight: 1e6 }] },
+    crowds: [{ id: "stand", x: far, seats: 3 }],
+    areaLights: [{ id: "key", position: at(far + 1, 2, 3), direction: at(0, -1), intensity: 4 }, { position: [far + 1, 2, 3] }, { id: "default" }],
+    probes: [{ id: "room", position: at(far), influence: { min: at(far - 4, -4, -4), max: at(far + 4, 4, 4) }, projection: { min: at(far - 5), max: at(far + 5, 1, 1) } }],
+    haze: { center: [far, 0, 0] },
+  };
+  const before = JSON.stringify(environment);
+  const place = (x: number, y = 0) => { const placed = api.frame(state, environment, { x, y, z: 0 }, {}, null); return { ...placed.environment, origin: placed.origin }; };
+  const home = api.frame(state, environment, at(0), {}, null).environment;
+  assert.deepEqual([home.crowds[0].x, home.terrain.minX], [far, far - 8]);
+  const env = place(far), local = far - env.origin.x;
+  assert.equal(env.crowds[0], home.crowds[0], "a crowd keeps its live colours and its buffers when the origin leaves zero");
+  assert.deepEqual([env.terrain.minX, env.terrain.minZ, env.terrain.baseY], [local - 8, -8 - env.origin.z, -2]);
+  assert.equal(env.crowds[0].x, local);
+  assert.deepEqual({ ...env.areaLights[0].position }, at(local + 1, 2, 3 - env.origin.z));
+  assert.equal(env.areaLights[0].intensity, 4);
+  assert.deepEqual([...env.areaLights[1].position], [local + 1, 2, 3 - env.origin.z]);
+  assert.deepEqual([...env.areaLights[2].position], [-env.origin.x, 2, 0 - env.origin.z]);
+  const [probe] = env.probes;
+  assert.deepEqual([probe.position.x, probe.influence.min.x, probe.influence.max.x, probe.projection.min.x, probe.projection.max.x], [local, local - 4, local + 4, local - 5, local + 5]);
+  assert.equal(env.haze.center[0], local);
+  assert.equal(env.fogDensity, 0.1);
+
+  // The renderers rebuild a terrain or a crowd that is a new object.
+  const next = place(far + 4096, 4096);
+  assert.notEqual(next.origin.x, env.origin.x, "the origin moved on");
+  assert.equal(next.terrain, env.terrain);
+  assert.equal(next.crowds[0], env.crowds[0]);
+  assert.deepEqual([next.terrain.minX, next.crowds[0].x], [far - 8 - next.origin.x, far - next.origin.x]);
+  const { y } = next.origin;
+  assert.ok(y > 0);
+  assert.deepEqual([next.terrain.baseY, next.terrain.minHeight, next.terrain.maxHeight, next.terrain.layers[0].minHeight], [-2 - y, -2 - y, 6 - y, 3 - y]);
+  assert.equal(JSON.stringify(environment), before, "the scene's own environment keeps world coordinates");
 });
 
 test("a rebased record keeps its view, and the view keeps what still holds", () => {

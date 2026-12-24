@@ -96,7 +96,7 @@ test("the real PBR fragment compiles with every light and stays within 16 sample
   }
 });
 
-test("cluster selection keeps small, unsupported, and shadow-caster scenes on the legacy path", () => {
+test("cluster selection keeps small and unsupported scenes on the legacy path, and every light of a scene with shadows", () => {
   const context: Record<string, any> = {};
   installWebGLHelpers(context, "sceneWebGLSelectClusterLights");
   context.gl = {
@@ -115,8 +115,10 @@ test("cluster selection keeps small, unsupported, and shadow-caster scenes on th
   context.lights = context.lights.slice(0, 8);
   assert.equal(vm.runInNewContext("sceneWebGLSelectClusterLights(globalThis.gl, globalThis.lights)", context), null);
   context.lights = Array.from({ length: 9 }, (_, index) => light(index));
-  (context.lights[0] as Record<string, unknown>).castsShadow = true;
-  assert.equal(vm.runInNewContext("sceneWebGLSelectClusterLights(globalThis.gl, globalThis.lights)", context), null);
+  // A shadow names its light by its place in this list, so the order must stay.
+  (context.lights[4] as Record<string, unknown>).castShadow = true;
+  const kept = vm.runInNewContext("sceneWebGLSelectClusterLights(globalThis.gl, globalThis.lights).lights", context);
+  assert.ok(kept.length === 9 && kept.every((entry: unknown, index: number) => entry === context.lights[index]));
 });
 
 test("cluster light records and one-cell index texture pack every selected direct light", () => {

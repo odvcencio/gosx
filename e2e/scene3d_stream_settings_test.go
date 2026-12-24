@@ -305,6 +305,56 @@ func trail(at scene.Vector3, config func(*scene.Environment)) scene.Props {
 	return p
 }
 
+// surroundings is a mark in front of one environment feature that at places:
+// a hilly terrain, a stand of fans, or a board under a panel light.
+func surroundings(feature string, at scene.Vector3, config func(*scene.Environment)) scene.Props {
+	p := streamScene(config, solid("mark", "#ffffff", 0.3, scene.Vector3{X: at.X - 2.4, Y: at.Y + 1.8, Z: at.Z}))
+	p.Camera = scene.PerspectiveCamera{Position: scene.Vector3{X: at.X, Y: at.Y, Z: at.Z + 6}, FOV: 50, Near: 0.1, Far: 100}
+	low := scene.Vector3{X: at.X, Y: at.Y - 2, Z: at.Z}
+	switch feature {
+	case "terrain":
+		hills, err := scene.HeightmapFromFunc(65, 65, func(u, v float64) float64 { return 0.5 + 0.5*math.Sin(u*17)*math.Cos(v*13) })
+		if err != nil {
+			panic(err)
+		}
+		p.Environment.Terrain = &scene.Terrain{Heightmap: hills, Position: low, Width: 24, HeightScale: 2, Layers: []scene.TerrainLayer{
+			{Color: "#3f8f3a"}, {Color: "#e0d0a0", MinHeight: scene.Float(low.Y + 1), HeightBlend: 0.2}}}
+	case "crowd":
+		p.Environment.Crowds = []scene.Crowd{{ID: "stand", Seed: 3, Position: low, Stands: []scene.CrowdStand{
+			{ID: "bank", Shape: scene.CrowdShapeLine, Start: scene.Vector3{X: -3}, End: scene.Vector3{X: 3}, Facing: scene.Vector3{Z: 1}, Rows: 4,
+				Sections: []scene.CrowdSection{{ID: "home", Colors: []scene.CrowdColor{{Color: "#ff3020"}}}}}}}}
+	case "area-light":
+		p.Environment.AmbientIntensity = 0.05
+		p.Environment.AreaLights = []scene.AreaLight{{ID: "panel", Position: scene.Vector3{X: at.X, Y: at.Y + 1.5, Z: at.Z}, Width: 1.5, Height: 1.5, Color: "#40a0ff", Intensity: 8}}
+		p.Graph.Nodes = append(p.Graph.Nodes, scene.Mesh{ID: "board", Geometry: scene.BoxGeometry{Width: 6, Height: 0.1, Depth: 6}, Material: scene.StandardMaterial{Color: "#ffffff", Roughness: 0.8}, Position: low})
+	}
+	return p
+}
+
+// redShirts is the middle of the fans' shirts and how many pixels they cover.
+func redShirts(img image.Image) (x, y float64, n int) {
+	return centreOf(img, func(p [3]int) bool { return p[0] > 150 && p[1] < 80 && p[2] < 80 })
+}
+
+// fansStand waits for the crowd, whose files load after the first frame.
+func fansStand(img image.Image) error {
+	if _, _, n := redShirts(img); n < 2000 {
+		return fmt.Errorf("the fans cover only %d pixels", n)
+	}
+	return nil
+}
+
+// sameStand wants the fans in the same place. They fidget, so no two pictures
+// of them are the same.
+func sameStand(without, with image.Image) error {
+	ax, ay, a := redShirts(without)
+	bx, by, b := redShirts(with)
+	if math.Hypot(bx-ax, by-ay) > 1 || math.Abs(float64(b-a)) > 0.05*float64(a) {
+		return fmt.Errorf("the fans' %d pixels around (%.1f, %.1f) became %d around (%.1f, %.1f)", a, ax, ay, b, bx, by)
+	}
+	return nil
+}
+
 // TestScene3DStreamSettings covers world streaming, the floating origin,
 // compression LOD and the distance of LOD levels.
 func TestScene3DStreamSettings(t *testing.T) {
@@ -363,6 +413,9 @@ func TestScene3DStreamSettings(t *testing.T) {
 		{name: "origin-carried-child", without: carried(scene.Vector3{}, true, nil), with: carried(far, true, rebased), check: looksLike(20)},
 		{name: "origin-ribbon", without: trail(scene.Vector3{}, nil), with: trail(mid, rebased), check: looksLike(40)},
 		{name: "origin-instances-and-points", without: placedInstances(scene.Vector3{}, nil), with: placedInstances(far, rebased), check: looksLike(20)},
+		{name: "origin-terrain", without: surroundings("terrain", scene.Vector3{}, nil), with: surroundings("terrain", far, rebased), check: looksLike(20)},
+		{name: "origin-crowd", without: surroundings("crowd", scene.Vector3{}, nil), with: surroundings("crowd", far, rebased), moving: true, started: fansStand, check: sameStand},
+		{name: "origin-area-light", without: surroundings("area-light", scene.Vector3{}, nil), with: surroundings("area-light", far, rebased), check: looksLike(20)},
 		{name: "lod-compression-near", without: truth, with: instances(&scene.Compression{BitWidth: 8, LOD: true, LODThreshold: 100}), check: looksLike(60)},
 		{name: "lod-compression-far", without: truth, with: instances(&scene.Compression{BitWidth: 8, LOD: true, LODThreshold: 1}), check: changesPixels(200, 48)},
 		{name: "lod-model-distance", without: origin, with: seenFrom(atFar, levels(atFar, 1.5, nil)), check: looksLike(20)},

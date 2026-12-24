@@ -1756,6 +1756,7 @@ func (g Graph) lowerScene(counts graphNodeCounts, validation *graphValidation) S
 	for _, node := range nodes {
 		lowerer.lowerNode(node, identityTransform())
 	}
+	lowerer.settleSharedIDs()
 	ir := SceneIR{
 		Groups:             lowerer.groups,
 		Objects:            lowerer.objects,

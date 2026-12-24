@@ -741,8 +741,10 @@ return rad;
   var _sceneShadowHashU32 = new Uint32Array(_sceneShadowHashF64.buffer);
   function sceneShadowHashNumber(h, v) {
     _sceneShadowHashF64[0] = typeof v === "number" ? v : 0;
-    h = Math.imul(h ^ _sceneShadowHashU32[0], 16777619);
-    return Math.imul(h ^ _sceneShadowHashU32[1], 16777619) >>> 0;
+    // Round numbers and signs differ only in the top bits, where the differences
+    // of two numbers can cancel, because a product carries upwards. So turn h.
+    h = Math.imul((h << 13 | h >>> 19) ^ _sceneShadowHashU32[0], 16777619);
+    return Math.imul((h << 13 | h >>> 19) ^ _sceneShadowHashU32[1], 16777619) >>> 0;
   }
 
   const sceneShadowRetainedHashes = new WeakMap();

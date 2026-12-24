@@ -45,3 +45,32 @@ test("scatter batches keep their wind sway and band fields through normalization
   assert.equal(near.lodMaxDistance, 40);
   assert.equal(near.x, 10);
 });
+
+// scene.LODGroup sends the centre of its band as an array, in world coordinates.
+const banded = (id: string, min: number, max: number) => ({ id, x: 100, y: 5, z: 0, lodGroup: "lod", lodLevel: min ? 1 : 0, lodMinDistance: min, lodMaxDistance: max, lodCenter: [100, 5, 0] });
+const levels = (extra: object = {}) => [Object.assign(banded("near", 0, 10), extra), Object.assign(banded("far", 10, 40), extra)];
+
+test("a level-of-detail group far from the world origin picks its level by the camera's distance to the group", async () => {
+  const env = createContext({});
+  runScript(bootstrapSource, env.context, "bootstrap.js");
+  for (const name of ["terrain", "world-stream", "hierarchy"]) runScript(readBuilt("bootstrap-feature-scene3d-" + name + ".js"), env.context, name + ".js");
+  await flushAsyncWork();
+  const api = env.context.__gosx_scene3d_api;
+  const state = api.createSceneState({ scene: {
+    lights: levels({ kind: "point", intensity: 1 }), labels: levels({ text: "sign" }), sprites: levels({ src: "/s.png", width: 1, height: 1 }),
+    // A record in a group sits relative to it; the centre of its band does not.
+    groups: [{ id: "yard", x: 60, y: 0, z: 0 }], points: levels({ count: 1, positions: [0, 0, 0], parentNode: "yard", x: 40 }), computeParticles: levels({ count: 1, emitter: { kind: "point" } }),
+  } }, null);
+  const list = (table: Map<string, any>) => Array.from(table.values());
+  for (const floatingOrigin of [undefined, { enabled: true, cellSize: 16, shiftThreshold: 16, hysteresis: 1 }]) {
+    for (const [x, want] of [[101, ["near"]], [120, ["far"]], [0, []]]) {
+      const environment = Object.assign({}, state.environment, { floatingOrigin });
+      const bundle = api.createSceneRenderBundle(320, 180, "#000000", api.sceneRenderCamera({ x, y: 5, z: 6, fov: 60, far: 500 }), [], list(state.labels), list(state.sprites), [], list(state.lights),
+        environment, 0, list(state.points), [], list(state.computeParticles), [], [], 0, false, {}, state);
+      for (const kind of ["lights", "points", "computeParticles"]) {
+        assert.deepEqual(Array.from(bundle[kind], (record: any) => record.id), want, kind + " seen from x " + x + ", floating origin " + Boolean(floatingOrigin));
+      }
+      if (x === 101) for (const kind of ["labels", "sprites"]) assert.deepEqual(Array.from(bundle[kind], (record: any) => record.id), want, kind);
+    }
+  }
+});
