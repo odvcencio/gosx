@@ -80,7 +80,7 @@ func appendUnsupportedDiagnostics(out []engine.RenderDiagnostic, b engine.Render
 				"the native renderer reads no worldMesh vertex stream, so this mesh draws nothing"))
 		}
 	}
-	unlitTakesToneCurve := len(b.PostEffects) == 0 && !undoableToneCurve(toneMapModeCode(resolveToneMapConfig(b).mode))
+	unlitTakesToneCurve := !postEffectsNeedLight(b) && !materialToneCurve(toneMapModeCode(resolveToneMapConfig(b).mode))
 	for i := range b.Materials {
 		out = appendUnsupportedMaterial(out, &b.Materials[i], unlitTakesToneCurve)
 	}
@@ -127,7 +127,7 @@ func appendUnsupportedMaterial(out []engine.RenderDiagnostic, m *engine.RenderMa
 	}
 	if unlitTakesToneCurve && materialLook(*m, 1)&lookUnlit != 0 {
 		out = append(out, nativeUnsupported("scene.native.unsupported_unlit-tone-mapping", m.Key,
-			"the native renderer cannot undo this tone mapping, so it changes the flat color; use none, aces, reinhard or filmic"))
+			"the native renderer applies this tone mapping to the whole picture, so it changes the flat color; use none, aces, reinhard or filmic"))
 	}
 	if m.DiffuseTransmission != 0 {
 		out = append(out, nativeUnsupported("scene.native.unsupported_diffuse-transmission", m.Key,

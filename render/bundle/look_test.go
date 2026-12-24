@@ -4,12 +4,18 @@ import (
 	"testing"
 
 	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/render/gpu"
 	"m31labs.dev/gosx/render/gpu/headless"
 )
 
 // lookFrame draws boxes from an orthographic camera at +Z and returns the
 // color at the middle. sRGB output is what a page shows.
 func lookFrame(t *testing.T, env engine.RenderEnvironment, effects []engine.RenderPostEffect, materials []engine.RenderMaterial, meshes ...engine.RenderInstancedMesh) [3]uint8 {
+	t.Helper()
+	return lookFrameOn(t, "#000000", env, effects, materials, meshes...)
+}
+
+func lookFrameOn(t *testing.T, background string, env engine.RenderEnvironment, effects []engine.RenderPostEffect, materials []engine.RenderMaterial, meshes ...engine.RenderInstancedMesh) [3]uint8 {
 	t.Helper()
 	const size = 32
 	device, surface := headless.New(size, size)
@@ -20,7 +26,7 @@ func lookFrame(t *testing.T, env engine.RenderEnvironment, effects []engine.Rend
 	defer r.Destroy()
 	for range 2 {
 		if err := r.Frame(engine.RenderBundle{
-			Background:  "#000000",
+			Background:  background,
 			Camera:      engine.RenderCamera{Mode: "orthographic", Z: 5, Left: -2, Right: 2, Bottom: -2, Top: 2, Near: 0.1, Far: 10},
 			Environment: env, PostEffects: effects, Materials: materials, InstancedMeshes: meshes,
 		}, size, size, 0); err != nil {
@@ -65,6 +71,75 @@ func TestUnlitColorComesOutAsAuthored(t *testing.T) {
 	effects := []engine.RenderPostEffect{{Kind: "tonemap", Mode: "aces"}}
 	if got := lookFrame(t, engine.RenderEnvironment{}, effects, white, lookBox("a", 0, 1, 0)); got[0] > 240 {
 		t.Errorf("with a tone mapping effect unlit white draws %v, want it mapped", got)
+	}
+}
+
+// TestSceneWithoutPostEffectsMixesScreenColors: the browser tone maps each lit
+// surface in its own shader, so the background stays as authored and see-through
+// surfaces mix with the colors on screen.
+func TestSceneWithoutPostEffectsMixesScreenColors(t *testing.T) {
+	for _, mode := range []string{"", "none", "aces", "reinhard", "filmic"} {
+		env := engine.RenderEnvironment{ToneMapping: mode, Exposure: 1.7}
+		if got := lookFrameOn(t, "#202830", env, nil, nil); got != [3]uint8{0x20, 0x28, 0x30} {
+			t.Errorf("tone mapping %q draws the background as %v", mode, got)
+		}
+		for _, tc := range []struct {
+			material engine.RenderMaterial
+			want     [3]uint8 // the front and the back face over the background
+		}{
+			{engine.RenderMaterial{Kind: "flat", Color: "#f08018", Opacity: 0.5}, [3]uint8{188, 106, 30}},
+			{engine.RenderMaterial{Kind: "flat", Color: "#404040", Opacity: 1, BlendMode: "additive"}, [3]uint8{160, 168, 176}},
+		} {
+			got := lookFrameOn(t, "#202830", env, nil, []engine.RenderMaterial{tc.material}, lookBox("a", 0, 1, 0))
+			if !near(got, tc.want, 1) {
+				t.Errorf("tone mapping %q, %s %s draws %v, want %v", mode, tc.material.Color, tc.material.BlendMode, got, tc.want)
+			}
+		}
+	}
+	effects := []engine.RenderPostEffect{{Kind: "tonemap", Mode: "aces"}}
+	if got := lookFrameOn(t, "#202830", engine.RenderEnvironment{}, effects, nil); near(got, [3]uint8{0x20, 0x28, 0x30}, 8) {
+		t.Errorf("a tone mapping effect leaves the background at %v", got)
+	}
+}
+
+// TestLitColorKeepsItsToneCurve compares the two places where the curve can run.
+func TestLitColorKeepsItsToneCurve(t *testing.T) {
+	material := []engine.RenderMaterial{{Kind: "standard", Color: "#b06030", Roughness: 0.8}}
+	for _, mode := range []string{"none", "aces", "reinhard", "filmic"} {
+		env := engine.RenderEnvironment{ToneMapping: mode, Exposure: 1.3, AmbientColor: "#ffffff", AmbientIntensity: 0.7}
+		direct := lookFrame(t, env, nil, material, lookBox("a", 0, 1, 0))
+		present := lookFrame(t, env, []engine.RenderPostEffect{{Kind: "colorgrade"}}, material, lookBox("a", 0, 1, 0))
+		if !near(direct, present, 1) || direct == [3]uint8{} {
+			t.Errorf("tone mapping %q: the material draws %v and the present pass %v", mode, direct, present)
+		}
+	}
+}
+
+func TestDisplayParamsFollowTheOutput(t *testing.T) {
+	scene := engine.RenderBundle{Environment: engine.RenderEnvironment{Exposure: 2}}
+	effect := engine.RenderBundle{PostEffects: []engine.RenderPostEffect{{Kind: "vignette"}}}
+	skipped := engine.RenderBundle{PostEffects: []engine.RenderPostEffect{{Kind: "taa"}}}
+	for name, tc := range map[string]struct {
+		srgb   bool
+		format gpu.TextureFormat
+		bundle engine.RenderBundle
+		want   [4]float32
+	}{
+		"software encoding": {true, gpu.FormatBGRA8Unorm, scene, [4]float32{2, 2, 1, 0}},
+		"hardware encoding": {true, gpu.FormatBGRA8UnormSRGB, scene, [4]float32{2, 2, 0, 0}},
+		"authored colors":   {false, gpu.FormatBGRA8Unorm, scene, [4]float32{2, 2, 0, 1}},
+		"post effect":       {true, gpu.FormatBGRA8Unorm, effect, [4]float32{}},
+		"skipped effect":    {true, gpu.FormatBGRA8Unorm, skipped, [4]float32{2, 1, 1, 0}},
+	} {
+		r := &Renderer{srgbColors: tc.srgb, surfaceFormat: tc.format}
+		if got := r.displayParams(tc.bundle); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+	// An sRGB surface encodes on store, so an authored color goes in decoded.
+	r := &Renderer{srgbColors: true, surfaceFormat: gpu.FormatBGRA8UnormSRGB}
+	if got, want := r.authoredColor(0.5, r.displayParams(scene)), linearizeSRGB(0.5); got != want {
+		t.Errorf("authored 0.5 goes in as %v, want %v", got, want)
 	}
 }
 

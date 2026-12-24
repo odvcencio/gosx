@@ -33,6 +33,9 @@ func toneProbeScene(background, toneMapping string, exposure float64) engine.Ren
 			ToneMapping: toneMapping,
 			Exposure:    exposure,
 		},
+		// A neutral post effect keeps the tone curve in the present pass. Without
+		// one the background reaches the screen as authored.
+		PostEffects: []engine.RenderPostEffect{{Kind: "colorgrade"}},
 	}
 }
 

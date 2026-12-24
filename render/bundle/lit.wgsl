@@ -32,7 +32,7 @@ struct Scene {
   staticLightViewProj : mat4x4<f32>, // light view-projection of the static shadow layer
   staticParams     : vec4<f32>, // x = 1 when the static layer holds a map, y = depth bias
   fogParams        : vec4<f32>, // rgb = fog color, w = density, zero for no fog
-  displayParams    : vec4<f32>, // x = 1 + tone curve that unlit colors undo, or 0, y = exposure, z = undo sRGB encoding too
+  displayParams    : vec4<f32>, // x = 1 + tone curve to apply here, or 0, y = exposure, z = encode sRGB
 };
 
 struct Material {
@@ -341,29 +341,38 @@ const LOOK_BLENDED : u32 = 1u;
 const LOOK_UNLIT : u32 = 2u;
 const LOOK_ADDITIVE : u32 = 4u;
 
-// undoToneCurve returns the light that the present pass turns back into color,
-// so an unlit surface keeps its authored color.
-fn undoToneCurve(color : vec3<f32>) -> vec3<f32> {
+// encodeDisplay applies the sRGB transfer when the renderer decoded the authored
+// colors.
+fn encodeDisplay(color : vec3<f32>) -> vec3<f32> {
+  let c = max(color, vec3<f32>(0.0));
+  // One channel at a time: Direct3D 12's HLSL has no select for a vector condition.
+  let encoded = vec3<f32>(encodeChannel(c.r), encodeChannel(c.g), encodeChannel(c.b));
+  return select(c, encoded, scene.displayParams.z > 0.5);
+}
+
+fn encodeChannel(c : f32) -> f32 {
+  return select(1.055 * pow(c, 1.0 / 2.4) - 0.055, c * 12.92, c <= 0.0031308);
+}
+
+// toDisplay turns light into screen color. Without post effects the browser does
+// this in the material shader too, so see-through surfaces blend screen colors.
+// With post effects the present pass does it, and the light passes unchanged.
+fn toDisplay(light : vec3<f32>) -> vec3<f32> {
   let curve = i32(scene.displayParams.x);
-  if (curve == 0) { return color; }
-  let y = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
-  var x = y;
-  if (curve == 2) {
-    let b = 0.03 - 0.59 * y;
-    let a = 2.51 - 2.43 * y;
-    x = (sqrt(b * b + 0.56 * a * y) - b) / (2.0 * a);
-  } else if (curve == 3) {
-    let v = min(y, vec3<f32>(0.9985));
-    x = v / (1.0 - v);
-  } else if (curve == 4) {
-    // The filmic curve ends in display encoding, so the color goes in encoded.
-    let encoded = select(1.055 * pow(y, vec3<f32>(1.0 / 2.4)) - 0.055, y * 12.92, y <= vec3<f32>(0.0031308));
-    let v = min(select(y, encoded, scene.displayParams.z > 0.5), vec3<f32>(0.9985));
-    let b = 0.5 - 1.7 * v;
-    let a = 6.2 * (1.0 - v);
-    x = (sqrt(b * b + 0.24 * a * v) - b) / (2.0 * a) + 0.004;
+  if (curve == 0) { return light; }
+  let x = max(light * scene.displayParams.y, vec3<f32>(0.0));
+  if (curve == 4) {
+    // The filmic curve holds the display encoding.
+    let c = max(x - 0.004, vec3<f32>(0.0));
+    return clamp((c * (6.2 * c + 0.5)) / (c * (6.2 * c + 1.7) + 0.06), vec3<f32>(0.0), vec3<f32>(1.0));
   }
-  return x / scene.displayParams.y;
+  var y = x;
+  if (curve == 2) {
+    y = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+  } else if (curve == 3) {
+    y = x / (1.0 + x);
+  }
+  return encodeDisplay(clamp(y, vec3<f32>(0.0), vec3<f32>(1.0)));
 }
 
 // finish turns a shaded color into the fragment output. A blended pipeline adds
@@ -443,7 +452,9 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
 
   // Unlit: no light, no fog and no tone mapping, as in the browser.
   if ((look & LOOK_UNLIT) != 0u) {
-    return finish(undoToneCurve(baseColor + emissive), opacity, look, in.pickId);
+    var shown = baseColor + emissive;
+    if (scene.displayParams.x > 0.0) { shown = encodeDisplay(shown); }
+    return finish(shown, opacity, look, in.pickId);
   }
 
   // Per-texel material inputs. glTF 2.0 packs roughness in green and metalness
@@ -663,5 +674,5 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
     let fogFactor = exp(-scene.fogParams.w * scene.fogParams.w * fogDist * fogDist);
     color = mix(scene.fogParams.rgb, color, clamp(fogFactor, 0.0, 1.0));
   }
-  return finish(color, opacity, look, in.pickId);
+  return finish(toDisplay(color), opacity, look, in.pickId);
 }

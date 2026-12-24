@@ -102,7 +102,9 @@ func cloneTestRGBA(src *image.RGBA) *image.RGBA {
 // halves matter: a shaded pass that changes nothing is a dead implementation,
 // and a copied pass that changes something means a stray write.
 func TestNativePostFXPassesKeepTheFrame(t *testing.T) {
-	baseline := renderPostFXProbe(t, postFXProbeScene())
+	// The baseline runs the present pass too. A frame with no post effect at all
+	// takes the other path, where the materials write screen color themselves.
+	baseline := renderPostFXProbe(t, postFXProbeScene(engine.RenderPostEffect{Kind: "tonemap", Mode: "aces"}))
 	baseColors, baseVariance := frameEvidence(baseline)
 	if baseColors < 8 || baseVariance < 0.002 {
 		t.Fatalf("the probe scene itself draws nothing: %d colours, variance %.6f", baseColors, baseVariance)

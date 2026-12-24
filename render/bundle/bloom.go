@@ -443,6 +443,14 @@ func bloomEffectNumber(effect engine.RenderPostEffect, name string, fallback flo
 	return fallback
 }
 
+func isToneMapEffect(effect engine.RenderPostEffect) bool {
+	switch strings.ToLower(strings.TrimSpace(effect.Kind)) {
+	case "tonemapping", "tonemap", "tone-mapping":
+		return true
+	}
+	return false
+}
+
 func resolveToneMapConfig(b engine.RenderBundle) toneMapConfig {
 	cfg := toneMapConfig{
 		mode:     strings.TrimSpace(b.Environment.ToneMapping),
@@ -456,8 +464,7 @@ func resolveToneMapConfig(b engine.RenderBundle) toneMapConfig {
 		cfg.exposure = 1
 	}
 	for _, effect := range b.PostEffects {
-		kind := strings.ToLower(strings.TrimSpace(effect.Kind))
-		if kind != "tonemapping" && kind != "tonemap" && kind != "tone-mapping" {
+		if !isToneMapEffect(effect) {
 			continue
 		}
 		if strings.TrimSpace(effect.Mode) != "" {
@@ -511,7 +518,9 @@ func (r *Renderer) encodesSRGB() bool {
 	return r.srgbColors && (r.surfaceFormat == gpu.FormatBGRA8Unorm || r.surfaceFormat == gpu.FormatRGBA8Unorm)
 }
 
-func (r *Renderer) configureToneMap(cfg toneMapConfig) {
+// configureToneMap sets up the present pass. It copies the image when the
+// materials already wrote screen color.
+func (r *Renderer) configureToneMap(cfg toneMapConfig, done bool) {
 	if r.bloom == nil || r.bloom.presentUniform == nil {
 		return
 	}
@@ -525,8 +534,11 @@ func (r *Renderer) configureToneMap(cfg toneMapConfig) {
 	}
 	bloom := r.bloom.paramsCache.value
 	var encodeSRGB float32
-	if r.encodesSRGB() {
+	if r.encodesSRGB() && !done {
 		encodeSRGB = 1
+	}
+	if done {
+		cfg.mode, exposure = "none", 1
 	}
 	next := [12]float32{bloom[0], bloom[1], bloom[2], bloom[3],
 		toneMapModeCode(cfg.mode), float32(exposure), float32(contrast), 0,

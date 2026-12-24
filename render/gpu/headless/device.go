@@ -2649,7 +2649,8 @@ type sceneLighting struct {
 	// fogParams mirrors the lane at offset 480: the fog color and its density.
 	fogParams [4]float32
 	// displayParams mirrors the lane at offset 496: one more than the tone curve
-	// that unlit colors undo, or zero, and the exposure.
+	// that the materials apply, or zero, the exposure, whether to encode sRGB, and
+	// a flag for textured surfaces.
 	displayParams [4]float32
 }
 
@@ -2946,38 +2947,29 @@ func (p *litProgram) finish(color [3]float32, opacity float32) [4]float32 {
 	return out
 }
 
-// undoToneCurve mirrors undoToneCurve in litWGSL.
-func (l *sceneLighting) undoToneCurve(color [3]float32) [3]float32 {
-	curve := int(l.displayParams[0])
-	if curve == 0 {
-		return color
-	}
+// encodeDisplay mirrors encodeDisplay in litWGSL.
+func (l *sceneLighting) encodeDisplay(color [3]float32) [3]float32 {
 	for i, v := range color {
-		y := clamp01f(v)
-		x := y
-		switch curve {
-		case 2:
-			b := 0.03 - float32(0.59*y)
-			a := 2.51 - float32(2.43*y)
-			x = (sqrt32(float32(b*b)+float32(0.56*a*y)) - b) / (2 * a)
-		case 3:
-			y = minF(y, 0.9985)
-			x = y / (1 - y)
-		case 4:
-			if l.displayParams[2] > 0.5 {
-				y = encodeSRGBChannel(y)
-			}
-			y = minF(y, 0.9985)
-			b := 0.5 - float32(1.7*y)
-			a := float32(6.2 * (1 - y))
-			x = (sqrt32(float32(b*b)+float32(0.24*a*y))-b)/(2*a) + 0.004
+		color[i] = maxF(v, 0)
+		if l.displayParams[2] > 0.5 {
+			color[i] = encodeSRGBChannel(color[i])
 		}
-		color[i] = x / l.displayParams[1]
 	}
 	return color
 }
 
-func sqrt32(v float32) float32 { return float32(math.Sqrt(float64(v))) }
+// toDisplay mirrors toDisplay in litWGSL.
+func (l *sceneLighting) toDisplay(light [3]float32) [3]float32 {
+	curve := l.displayParams[0]
+	if curve == 0 {
+		return light
+	}
+	color := applyToneMap(light, curve-1, l.displayParams[1])
+	if curve == 4 {
+		return color
+	}
+	return l.encodeDisplay(color)
+}
 
 // newLitProgram binds one lighting state to one material and precomputes the
 // per-draw constants.
@@ -3347,7 +3339,10 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 		}
 	}
 	if m.look&lookUnlit != 0 {
-		return l.undoToneCurve(add3(baseColor, emissive))
+		if l.displayParams[0] > 0 {
+			return l.encodeDisplay(add3(baseColor, emissive))
+		}
+		return add3(baseColor, emissive)
 	}
 
 	// glTF 2.0 packs roughness in green and metalness in blue. Read the same two
@@ -3468,7 +3463,7 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 			color[i] = mix(l.fogParams[i], color[i], factor)
 		}
 	}
-	return color
+	return l.toDisplay(color)
 }
 
 // sampleShadow combines the cascaded map and the static layer with min, so

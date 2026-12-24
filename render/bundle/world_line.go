@@ -167,7 +167,7 @@ func (r *Renderer) destroyWorldLineLayer() {
 // uploadWorldLines fills the line buffers for the frame and records the vertex
 // range of each pass.
 func (r *Renderer) uploadWorldLines(b engine.RenderBundle) error {
-	positions, colors, ranges := worldLineBufferBytes(b, r.displayParams(b), r.srgbColors)
+	positions, colors, ranges := r.worldLineBufferBytes(b)
 	r.worldLineRanges = ranges
 	if len(positions) == 0 {
 		destroyWorldLineResources(r.worldLineCache)
@@ -198,7 +198,7 @@ func (r *Renderer) drawWorldLines(pass gpu.RenderPassEncoder, mode string) error
 
 // worldLineBufferBytes returns the vertex streams of all lines, sorted by pass.
 // A bundle without objects holds one stream with an alpha of its own.
-func worldLineBufferBytes(b engine.RenderBundle, display [4]float32, srgb bool) ([]byte, []byte, [3]worldLineRange) {
+func (r *Renderer) worldLineBufferBytes(b engine.RenderBundle) ([]byte, []byte, [3]worldLineRange) {
 	var ranges [3]worldLineRange
 	if len(b.Objects) == 0 {
 		vertexCount := worldLineVertexCount(b)
@@ -208,6 +208,7 @@ func worldLineBufferBytes(b engine.RenderBundle, display [4]float32, srgb bool) 
 		ranges[1].count = vertexCount
 		return float64sToFloat32Bytes(b.WorldPositions[:vertexCount*3]), worldLineColorBytes(b.WorldColors, vertexCount), ranges
 	}
+	display := r.displayParams(b)
 	var positions, colors []float64
 	for pass, mode := range worldLinePasses {
 		ranges[pass].first = len(positions) / 3
@@ -225,12 +226,12 @@ func worldLineBufferBytes(b engine.RenderBundle, display [4]float32, srgb bool) 
 			positions = append(positions, b.WorldPositions[start*3:(start+count)*3]...)
 			if objectComponentRangeOK(b.WorldColors, object, 4) {
 				for i := start * 4; i < (start+count)*4; i += 4 {
-					rgba := authoredLineColor(look.shade([4]float64(b.WorldColors[i:i+4])), display, srgb)
+					rgba := look.shade([4]float64(b.WorldColors[i : i+4]))
 					colors = append(colors, rgba[:]...)
 				}
 			} else {
 				for range count {
-					rgba := authoredLineColor(look.shade([4]float64{1, 1, 1, 1}), display, srgb)
+					rgba := look.shade([4]float64{1, 1, 1, 1})
 					colors = append(colors, rgba[:]...)
 				}
 			}
@@ -239,6 +240,11 @@ func worldLineBufferBytes(b engine.RenderBundle, display [4]float32, srgb bool) 
 	}
 	if len(positions) == 0 {
 		return nil, nil, ranges
+	}
+	for i := range colors {
+		if i%4 != 3 {
+			colors[i] = r.authoredColor(colors[i], display)
+		}
 	}
 	return float64sToFloat32Bytes(positions), float64sToFloat32Bytes(colors), ranges
 }
@@ -296,35 +302,6 @@ func (l worldLineLook) shade(c [4]float64) [4]float64 {
 		c[i] = math.Min(math.Max(c[i]*gain, 0), 1)
 	}
 	c[3] = math.Min(math.Max(c[3], 0), 1)
-	return c
-}
-
-// authoredLineColor returns the light that the present pass turns back into the
-// given color. It does the work of undoToneCurve in litWGSL. The browser runtime
-// shows line colors as they are unless the scene has post effects.
-func authoredLineColor(c [4]float64, display [4]float32, srgb bool) [4]float64 {
-	if display[0] == 0 {
-		return c
-	}
-	for i, v := range c[:3] {
-		// With display[2] set, the filmic curve holds the encoding itself.
-		if srgb && display[2] == 0 {
-			v = linearizeSRGB(v)
-		}
-		switch display[0] {
-		case 2:
-			b, a := 0.03-0.59*v, 2.51-2.43*v
-			v = (math.Sqrt(b*b+0.56*a*v) - b) / (2 * a)
-		case 3:
-			v = math.Min(v, 0.9985)
-			v /= 1 - v
-		case 4:
-			v = math.Min(v, 0.9985)
-			b, a := 0.5-1.7*v, 6.2*(1-v)
-			v = (math.Sqrt(b*b+0.24*a*v)-b)/(2*a) + 0.004
-		}
-		c[i] = v / float64(display[1])
-	}
 	return c
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 
@@ -972,7 +973,8 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return err
 	}
 	r.configureBloom(bloom)
-	r.configureToneMap(resolveToneMapConfig(b))
+	display := r.displayParams(b)
+	r.configureToneMap(resolveToneMapConfig(b), display[0] > 0)
 	if err := r.ensurePostFX(width, height); err != nil {
 		return err
 	}
@@ -994,11 +996,15 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 
 	// 3) Main pass — lit scene rendered to the HDR intermediate with depth,
 	// plus the GPU picking id buffer as a second color attachment.
+	background := parseBackground(b.Background)
+	background.R = r.authoredColor(background.R, display)
+	background.G = r.authoredColor(background.G, display)
+	background.B = r.authoredColor(background.B, display)
 	r.mainColorAttachments[0] = gpu.RenderPassColorAttachment{
 		View:       r.hdrView,
 		LoadOp:     gpu.LoadOpClear,
 		StoreOp:    gpu.StoreOpStore,
-		ClearValue: parseBackground(b.Background),
+		ClearValue: background,
 	}
 	// pick ID = 0 means "background / not a pickable surface".
 	r.mainColorAttachments[1] = gpu.RenderPassColorAttachment{
@@ -2305,9 +2311,10 @@ type sceneUniformBlock struct {
 	staticParams        [4]float32
 	// fogParams holds the fog color and, in w, its density. Zero density is no fog.
 	fogParams [4]float32
-	// displayParams.x is one more than the mode of the tone curve that an unlit
-	// material undoes, or zero to undo nothing. y is the exposure. z is 1
-	// when the filmic curve replaces the sRGB encoding of the present pass.
+	// displayParams.x is one more than the mode of the tone curve that the
+	// materials apply, or zero when the present pass applies it. y is the
+	// exposure. z is 1 when the materials encode sRGB. w is 1 when textured
+	// surfaces do so for their texture alone.
 	displayParams [4]float32
 }
 
@@ -2348,27 +2355,49 @@ func fogParams(env engine.RenderEnvironment) [4]float32 {
 	return [4]float32{c[0], c[1], c[2], float32(env.FogDensity)}
 }
 
-// displayParams tells the shader how to keep an unlit color out of the tone
-// curve, which the native renderer applies to the whole frame. The browser tone
-// maps an unlit color only when the scene has post effects, so undo nothing then.
+// displayParams tells the materials to write screen color instead of light. The
+// browser runtime does this in every scene without post effects, so the
+// background, unlit colors and lines stay as authored and see-through surfaces
+// blend screen colors. A post effect or an external pass needs the light.
 func (r *Renderer) displayParams(b engine.RenderBundle) [4]float32 {
-	if len(b.PostEffects) > 0 {
+	if postEffectsNeedLight(b) || slices.ContainsFunc(r.externalPasses, func(p compute.ExternalComputePass) bool {
+		return p.Phase() == compute.PhaseBeforePostFX
+	}) {
 		return [4]float32{}
 	}
 	cfg := resolveToneMapConfig(b)
 	mode := toneMapModeCode(cfg.mode)
-	if !undoableToneCurve(mode) {
+	if !materialToneCurve(mode) {
 		return [4]float32{}
 	}
-	var filmicEncodes float32
-	if mode == 3 && r.encodesSRGB() {
-		filmicEncodes = 1
+	out := [4]float32{mode + 1, float32(cfg.exposure)}
+	if r.encodesSRGB() {
+		out[2] = 1
+	} else if !r.srgbColors {
+		out[3] = 1
 	}
-	return [4]float32{mode + 1, float32(cfg.exposure), filmicEncodes}
+	return out
 }
 
-// undoableToneCurve reports whether the shader holds the inverse of a tone curve.
-func undoableToneCurve(mode float32) bool { return mode <= 3 }
+// postEffectsNeedLight reports whether the frame runs a post effect. Effects that
+// the native renderer skips do not count, so skipping one leaves the frame alone.
+// FXAA does not count either: it runs on the finished picture of every frame.
+func postEffectsNeedLight(b engine.RenderBundle) bool {
+	return resolveBloomConfig(b).enabled || len(resolveNativePostFXEffects(b)) > 0 ||
+		slices.ContainsFunc(b.PostEffects, isToneMapEffect)
+}
+
+// materialToneCurve reports whether the material shader holds a tone curve.
+func materialToneCurve(mode float32) bool { return mode <= 3 }
+
+// authoredColor prepares a color that must reach the screen as authored. Only a
+// surface format that encodes sRGB itself needs it decoded.
+func (r *Renderer) authoredColor(value float64, display [4]float32) float64 {
+	if display[0] > 0 && display[2] == 0 && r.srgbColors {
+		return linearizeSRGB(value)
+	}
+	return value
+}
 
 // primaryDirectionalIndex returns the index of the light the cascaded shadow map
 // is fitted to, or -1 when no authored light qualifies.

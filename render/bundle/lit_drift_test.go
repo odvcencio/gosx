@@ -100,7 +100,7 @@ var litSharedTerms = []sharedTerm{
 	{
 		id:     "unlit-color",
 		effect: "An unlit material takes light, or loses its glow, on one backend only.",
-		goPat:  `if \(\(look & LOOK_UNLIT\) != 0u\) \{\s*return finish\(undoToneCurve\(baseColor \+ emissive\)`,
+		goPat:  `if \(\(look & LOOK_UNLIT\) != 0u\) \{\s*var shown = baseColor \+ emissive;`,
 		jsPat:  `if \(material\.unlit != 0u\) \{[^}]*?var color = albedo \+ emissiveColor \* emissiveStrength;`,
 	},
 	{
@@ -1062,8 +1062,8 @@ var litSharedGuardMutations = []litGuardMutation{
 	{
 		name:    "native renderer drops the emission of an unlit material",
 		side:    "go",
-		from:    "undoToneCurve(baseColor + emissive)",
-		to:      "undoToneCurve(baseColor)",
+		from:    "var shown = baseColor + emissive;",
+		to:      "var shown = baseColor;",
 		wantRow: "unlit-color",
 	},
 	{

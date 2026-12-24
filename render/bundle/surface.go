@@ -12,7 +12,9 @@ import (
 
 const surfaceWGSL = `
 struct Scene {
-  viewProj : mat4x4<f32>,
+  viewProj      : mat4x4<f32>,
+  unused        : array<vec4<f32>, 27>,
+  displayParams : vec4<f32>, // at 496, see sceneUniformBlock
 };
 
 struct Material {
@@ -62,13 +64,25 @@ fn vs_main(
   return out;
 }
 
+fn encodeSRGB(c : vec3<f32>) -> vec3<f32> {
+  // One channel at a time: Direct3D 12's HLSL has no select for a vector condition.
+  return vec3<f32>(encodeChannel(c.r), encodeChannel(c.g), encodeChannel(c.b));
+}
+
+fn encodeChannel(c : f32) -> f32 {
+  return select(1.055 * pow(c, 1.0 / 2.4) - 0.055, c * 12.92, c <= 0.0031308);
+}
+
 @fragment
 fn fs_main(in : VSOut) -> FSOut {
   let sampled = textureSample(baseColorTexture, baseColorSampler, in.uv);
   let emissiveBoost = 1.0 + max(material.pbrParams.z, 0.0) * 0.5;
+  // The sampler decodes the texture. Encode it again when no later pass does.
+  let texel = select(sampled.rgb, encodeSRGB(sampled.rgb), scene.displayParams.w > 0.5);
+  let rgb = clamp(texel * material.baseColor.rgb * emissiveBoost, vec3<f32>(0.0), vec3<f32>(1.0));
   var out : FSOut;
   out.color = vec4<f32>(
-    clamp(sampled.rgb * material.baseColor.rgb * emissiveBoost, vec3<f32>(0.0), vec3<f32>(1.0)),
+    select(rgb, encodeSRGB(rgb), scene.displayParams.z > 0.5),
     clamp(sampled.a * material.baseColor.a, 0.0, 1.0),
   );
   out.pickId = in.pickId;
