@@ -1697,7 +1697,7 @@
     });
     if (bound) {
       var indexCount = shadowState.indices(obj);
-      gl.frontFace(sceneAffineDeterminant(obj.modelMatrix, 0) < 0 ? gl.CW : gl.CCW);
+      gl.frontFace(sceneWebGLObjectReflected(obj, true) ? gl.CW : gl.CCW);
       if (indexCount > 0) gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_INT, 0);
       else gl.drawArrays(gl.TRIANGLES, 0, count);
       gl.frontFace(gl.CCW);
@@ -6633,7 +6633,7 @@
 
   function sceneWebGLObjectReflected(obj: any, directVertices: any) {
     var reflectedDirect = directVertices && sceneAffineDeterminant(obj.modelMatrix, 0) < 0;
-    return reflectedDirect;
+    return directVertices && obj.skin && sceneAffineDeterminant(obj.skin.jointMatrices, 0) < 0 ? !reflectedDirect : reflectedDirect; // joints carry a skinned model's transform
   }
 
   function sceneWebGLBeginReflectedFrontFace(gl: any, reflectedDirect: any) {
@@ -8992,7 +8992,7 @@
       else { allowMat4(allowed, ip.attributes.instanceMatrix); bindCrowdBatch(batch, ip, allowed); }
       sceneDisableUnownedVertexAttribArrays(allowed);
       if (!batch.motion) bindRigidBatchMatrices(batch, ip.attributes);
-      drawRigidBatchGeometry(batch);
+      const reflected = batch.parent && sceneAffineDeterminant(batch.parent, 0) < 0; if (reflected) gl.frontFace(gl.CW); drawRigidBatchGeometry(batch); if (reflected) gl.frontFace(gl.CCW);
       if (!batch.motion) finishRigidBatchMatrices(ip.attributes);
       if (batch.motion) finishCrowdMotionBatch(batch, ip); else finishCrowdBatch(batch, ip);
     }

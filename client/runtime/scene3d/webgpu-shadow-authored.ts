@@ -154,7 +154,7 @@ function wgpuDrawAuthoredShadowCaster(drawState: any, device: any, pass: any, ma
       if (!webGPUBindPBRObjectAttribute(drawState.meshState, device, pass, opts.pbrBuffers, attr, obj, obj.vertexOffset, obj.vertexCount)) return 0;
     }
   } else {
-    if (!wgpuShadowAuthoredSurface(drawState, device, pass, material, false, !skinned && sceneWebGPUObjectReflected(obj))) return -1;
+    if (!wgpuShadowAuthoredSurface(drawState, device, pass, material, false, sceneWebGPUObjectReflected(obj))) return -1;
     let matrix = opts.lightMatrix;
     // Skinned positions are already in the world.
     if (retained && !skinned && obj.modelMatrix) {

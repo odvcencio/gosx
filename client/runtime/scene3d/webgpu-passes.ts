@@ -1648,9 +1648,9 @@
 
   // Return the number of skin or morph shadow draws, or -1 for other objects.
   function drawSharedBufferShadowCaster(drawState: any, device: any, pass: any, shadowBG: any, baseMatrixOffset: any, sp: any, shadowState: any, obj: any) {
-    var skinnedBuffer = null, morphRecord = null;
+    var skinnedBuffer = null, morphRecord = null, reflected = false;
     if (webGPUObjectIsSkinned(obj)) {
-      skinnedBuffer = obj._gosxWGPUElioSkinOutputBuffer;
+      skinnedBuffer = obj._gosxWGPUElioSkinOutputBuffer; reflected = sceneWebGPUObjectReflected(obj);
       if (!skinnedBuffer) return 0;
     } else {
       morphRecord = webGPUObjectComputedMorphDrawRecord(obj);
@@ -1659,9 +1659,9 @@
     var casterMat = shadowState.materials?.[sceneNumber(obj.materialIndex, 0)];
     var cutoff = drawState.gpuRes ? wgpuShadowMaterialAlphaCutoff(casterMat) : 0;
     var alphaPipe = cutoff > 0 && webGPUBindPBRObjectAttribute(drawState.meshState, device, pass, shadowState.pbrBuffers, { slot: 1, source: "uvs", components: 2 }, obj, obj.vertexOffset, obj.vertexCount)
-      ? getShadowAlphaCutoutPipeline(drawState.pipeState, device, false) : null;
+      ? getShadowAlphaCutoutPipeline(drawState.pipeState, device, reflected) : null;
     var alphaBG = alphaPipe ? wgpuShadowAlphaCutoutBindGroup(drawState, device, casterMat, cutoff) : null;
-    bindShadowCasterPipeline(drawState, device, pass, shadowState, alphaBG ? "shadow-alpha" : "static", alphaBG ? alphaPipe : sp, alphaBG);
+    bindShadowCasterPipeline(drawState, device, pass, shadowState, sceneWebGPUPipelineKind(reflected, alphaBG ? "shadow-alpha" : "static"), alphaBG ? alphaPipe : reflected ? getShadowPipeline(drawState.pipeState, device, true) : sp, alphaBG);
     pass.setBindGroup(0, shadowBG, [baseMatrixOffset]);
     if (skinnedBuffer) pass.setVertexBuffer(0, skinnedBuffer);
     else if (!webGPUBindComputedMorphBuffer(pass, 0, morphRecord.positionBuffer, obj.vertexCount, 3)) return 0;

@@ -578,6 +578,8 @@ test("skinned and morphed casters cut their shadows by the material's alpha cuto
     { name: "morphed cutout", skinned: false, cutoff: 0.5, want: "cutout" },
     { name: "skinned solid", skinned: true, cutoff: 0, want: "static" },
     { name: "morphed solid", skinned: false, cutoff: 0, want: "static" },
+    { name: "mirrored skinned cutout", skinned: true, mirrored: true, cutoff: 0.5, want: "cutout-cw" },
+    { name: "mirrored skinned solid", skinned: true, mirrored: true, cutoff: 0, want: "static-cw" },
   ];
   for (const want of cases) {
     let drawn = "";
@@ -587,7 +589,10 @@ test("skinned and morphed casters cut their shadows by the material's alpha cuto
       sceneNumber: (value: unknown, fallback: number) => typeof value === "number" ? value : fallback,
       wgpuShadowMaterialAlphaCutoff: (material: { alphaCutoff: number }) => material.alphaCutoff,
       webGPUBindPBRObjectAttribute: () => true,
-      getShadowAlphaCutoutPipeline: () => "cutout",
+      sceneWebGPUObjectReflected: () => want.mirrored === true,
+      sceneWebGPUPipelineKind: (reflected: boolean, base: string) => reflected ? base + "-cw" : base,
+      getShadowPipeline: (_state: unknown, _device: unknown, reflected: boolean) => reflected ? "static-cw" : "static",
+      getShadowAlphaCutoutPipeline: (_state: unknown, _device: unknown, reflected: boolean) => reflected ? "cutout-cw" : "cutout",
       wgpuShadowAlphaCutoutBindGroup: () => ({}),
       bindShadowCasterPipeline: (...args: unknown[]) => { drawn = args[5] as string; },
       webGPUBindComputedMorphBuffer: () => true,

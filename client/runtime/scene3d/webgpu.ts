@@ -2579,7 +2579,7 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
   function sceneWebGPUObjectReflected(obj: any) {
     if (!obj.directVertices) return obj.directVertices;
     if (obj._gosxWGPUReflectSerial === webGPUReflectSerial && obj._gosxWGPUReflectMatrix === obj.modelMatrix) return obj._gosxWGPUReflectValue;
-    var reflectedDirect = sceneAffineDeterminant(obj.modelMatrix, 0) < 0;
+    var reflectedDirect = sceneAffineDeterminant(obj.modelMatrix, 0) < 0; if (obj.skin && sceneAffineDeterminant(obj.skin.jointMatrices, 0) < 0) reflectedDirect = !reflectedDirect; // joints carry a skinned model's transform
     obj._gosxWGPUReflectSerial = webGPUReflectSerial; obj._gosxWGPUReflectMatrix = obj.modelMatrix; obj._gosxWGPUReflectValue = reflectedDirect;
     return reflectedDirect;
   }
