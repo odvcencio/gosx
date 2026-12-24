@@ -70,6 +70,7 @@
   - A resize with `scene.WBOIT` no longer leaves a vertex array object behind.
 - **Effects with TAA (`client/runtime/scene3d`):**
   - On WebGPU with `scene.TAA` and `MSAASamples: 1`, effects that read depth, such as ambient occlusion, reflections and depth of field, no longer use the last frame's depth on every second frame.
+  - A still scene with TAA is smoothed also when its tab was hidden while it loaded, or when a shader took long to compile. Before, it could stay without anti-aliasing until something moved.
 - **Shaders that fail on WebGL2 (`client/runtime/scene3d`):**
   - A detail or layer shader that fails to compile leaves the plain material instead of stopping the frame, also in browsers without `KHR_parallel_shader_compile`, such as Firefox.
 

@@ -432,12 +432,16 @@ test("a still scene draws the frames TAA needs after each change, and then stops
     { name: "no effects", state: {}, want: 0 },
     { name: "a scene that moves by itself", state: taa, moves: true, want: 0 },
     { name: "taa switched off in the inspector", state: taa, drawn: [{ kind: "tonemap" }], want: 0 },
+    // One long wait may be a hidden page or a shader that compiles, so only a second one counts.
+    { name: "taa on a page that is hidden for a minute after the change", state: taa, stall: [1, 60000], want: 40 },
+    { name: "taa on a page that is hidden for a minute in the middle", state: taa, stall: [20, 60000], want: 40 },
+    { name: "taa at 70 ms a frame with a shader that takes 10 s", state: taa, frameMS: 70, stall: [1, 10000], want: 16 },
     // A slow device stops once a round is complete after 2 seconds, and after 4 seconds in any case.
     { name: "taa at 40 ms a frame", state: taa, frameMS: 40, want: 40 },
     { name: "taa at 70 ms a frame", state: taa, frameMS: 70, want: 32 },
     { name: "taa at 250 ms a frame", state: taa, frameMS: 250, want: 16 },
     { name: "taa at 1 s a frame", state: taa, frameMS: 1000, want: 5 },
-    { name: "taa at 5 s a frame", state: taa, frameMS: 5000, want: 1 },
+    { name: "taa at 5 s a frame", state: taa, frameMS: 5000, want: 2 },
   ];
   for (const c of cases) {
     const ctx = sceneCore();
@@ -450,7 +454,7 @@ test("a still scene draws the frames TAA needs after each change, and then stops
     // Draws a frame for a change, then every frame that was asked for.
     const drawn = (reason: string) => {
       const equal: number[] = [];
-      for (next = reason; next && equal.length < 500;) { const now = next; next = ""; equal.push(ask(now)); clock += c.frameMS || 16; assert.equal(c.state._settling, now === "temporal-settle"); }
+      for (next = reason; next && equal.length < 500;) { const now = next; next = ""; equal.push(ask(now)); clock += c.stall?.[0] === equal.length ? c.stall[1] : c.frameMS || 16; assert.equal(c.state._settling, now === "temporal-settle"); }
       return equal;
     };
     for (const change of ["camera", "resize"]) {
