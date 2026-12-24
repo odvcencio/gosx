@@ -57,6 +57,18 @@ func (l *graphLowerer) lowerRetainedGroup(group Group, parent worldTransform) {
 		l.nextGroupID++
 		id = "scene-group-" + intString(l.nextGroupID)
 	}
+	named := id
+	for l.retained[id] {
+		l.nextGroupID++
+		id = "scene-group-" + intString(l.nextGroupID)
+	}
+	if id != named {
+		logOnce("gosx: several groups in a scene have the ID %q. Clips and other targets reach the first one only. Give each group its own ID", named)
+	}
+	if l.retained == nil {
+		l.retained = map[string]bool{}
+	}
+	l.retained[id] = true
 	record := GroupIR{
 		ID: id, ParentNode: parent.ParentNode,
 		X: group.Position.X, Y: group.Position.Y, Z: group.Position.Z,
@@ -125,6 +137,12 @@ func (l *graphLowerer) lowerGroupChild(node Node, parent worldTransform) {
 // that moves with it. They are lowered where they stand; the boundary's matrix
 // is how far the mesh is from where it was authored, without its scale.
 func (l *graphLowerer) followChildren(mesh Mesh, id string, parent, world worldTransform) {
+	if _, shared := l.followed[id]; shared {
+		for _, child := range mesh.Children {
+			l.lowerNode(child, world)
+		}
+		return // settleSharedIDs reports it
+	}
 	group := GroupIR{
 		ID: "scene-follow-" + id, Follow: id, ParentNode: parent.ParentNode,
 		X: mesh.Position.X, Y: mesh.Position.Y, Z: mesh.Position.Z,
@@ -137,12 +155,40 @@ func (l *graphLowerer) followChildren(mesh Mesh, id string, parent, world worldT
 	if rest, ok := inverseAffine(worldAffine(world)); ok {
 		group.Rest = affineSlice(rest)
 	}
+	if l.followed == nil {
+		l.followed = map[string]followBoundary{}
+	}
+	l.followed[id] = followBoundary{group: len(l.groups), object: len(l.objects) - 1}
 	l.groups = append(l.groups, group)
 	world.ParentNode = group.ID
 	for _, child := range mesh.Children {
 		l.lowerGroupChild(child, world)
 	}
 }
+
+// settleSharedIDs keeps children where they were authored when several meshes
+// have the ID of their parent. The browser knows the last mesh for an ID, so a
+// boundary made for an earlier one would carry its children to another mesh.
+func (l *graphLowerer) settleSharedIDs() {
+	if len(l.followed) == 0 {
+		return
+	}
+	last := map[string]int{}
+	for i, object := range l.objects {
+		last[object.ID] = i
+	}
+	for id, at := range l.followed {
+		if last[id] == at.object {
+			continue
+		}
+		l.groups[at.group] = GroupIR{ID: l.groups[at.group].ID, ParentNode: l.groups[at.group].ParentNode}
+		logOnce("gosx: several meshes in a scene have the ID %q. The browser draws the last one, and their children do not move with it. Give each mesh its own ID", id)
+	}
+}
+
+// followBoundary is where the lowered scene holds the boundary that follows a
+// mesh, and that mesh.
+type followBoundary struct{ group, object int }
 
 // GroupWorldMatrices evaluates retained parent transforms at scene-clock time.
 // The spin orientation uses the same motion generator convention as Mesh.Spin:

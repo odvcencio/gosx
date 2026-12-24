@@ -2220,6 +2220,8 @@ type graphLowerer struct {
 	validation         *graphValidation
 	path               *graphPath
 	groups             []GroupIR
+	retained           map[string]bool // the IDs of the retained groups
+	followed           map[string]followBoundary
 	nextGroupID        int
 	objects            []ObjectIR
 	models             []ModelIR

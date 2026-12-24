@@ -52,6 +52,8 @@
   - With `Environment.FloatingOrigin`, terrain, the grass on it, crowds, area lights and reflection probes move with the origin like the rest of the scene. Before, they stayed behind and vanished far from the origin.
 - **Volumetric fog (`client/runtime/scene3d`):**
   - WebGPU fog keeps its history when the camera's near and far distances differ from the fog's, so it is smoother.
+- **Shared IDs (`scene`):**
+  - A scene with two meshes or two groups that share an ID mounts again. Children stand where they were authored, and a log line asks for separate IDs. The browser draws the last mesh of an ID and moves its children with it, unless an earlier mesh with the same ID has children too: then the last mesh's children stay where they are, as the log line says.
 
 ### Changed
 

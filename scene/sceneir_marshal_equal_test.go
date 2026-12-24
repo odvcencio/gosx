@@ -70,6 +70,9 @@ import (
 //
 // Regenerated for dashed lines on both GPU backends: scenes with a dashed line
 // material drop the line-dashed degradation from their verdict.
+//
+// Regenerated for meshes that share an ID. One case moved: its two meshes named
+// "mesh-9" no longer write a group that follows the wrong one of them.
 const sceneIRGoldenPath = "testdata/sceneir_marshal_golden.json"
 
 // sceneIRGoldenCases is the number of generated scenes in the corpus.
