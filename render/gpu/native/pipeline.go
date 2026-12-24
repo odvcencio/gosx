@@ -1,4 +1,4 @@
-package d3d12gpu
+package native
 
 import (
 	"fmt"
@@ -8,6 +8,7 @@ import (
 
 	"github.com/gogpu/gputypes"
 	"github.com/gogpu/naga/ir"
+	"github.com/gogpu/naga/valid"
 	"github.com/gogpu/naga/wgsl"
 	"github.com/gogpu/wgpu"
 	"m31labs.dev/gosx/render/gpu"
@@ -16,6 +17,7 @@ import (
 type shader struct {
 	native *wgpu.ShaderModule
 	module *ir.Module
+	usage  valid.ModuleInfo
 }
 
 func (s *shader) Destroy() {
@@ -25,18 +27,33 @@ func (s *shader) Destroy() {
 	}
 }
 
+// nativeSource adds an unused override for Direct3D 12. GoGPU's HLSL holds every
+// resource that a module declares, and Direct3D 12 refuses those that the
+// pipeline layout leaves out. GoGPU removes what an entry point does not use
+// only from a module that has an override.
+func nativeSource(backend Backend, source string) string {
+	if backend != BackendD3D12 {
+		return source
+	}
+	return source + "\noverride gosx_keep_used_resources : bool = true;\n"
+}
+
 func (d *Device) CreateShaderModule(desc gpu.ShaderDesc) (gpu.ShaderModule, error) {
 	module, _, err := wgsl.Parse(desc.SourceWGSL, wgsl.ParseOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("parse shader %q: %w", desc.Label, err)
 	}
+	usage, err := valid.Validate(module, valid.Options{})
+	if err != nil {
+		return nil, fmt.Errorf("validate shader %q: %w", desc.Label, err)
+	}
 	native, err := d.device.CreateShaderModule(&wgpu.ShaderModuleDescriptor{
-		Label: desc.Label, WGSL: desc.SourceWGSL,
+		Label: desc.Label, WGSL: nativeSource(d.backend, desc.SourceWGSL),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create shader %q: %w", desc.Label, err)
 	}
-	return &shader{native: native, module: module}, nil
+	return &shader{native: native, module: module, usage: usage}, nil
 }
 
 type shaderStage struct {
@@ -69,55 +86,117 @@ func (p *pipelineLayout) release() {
 	p.groups = nil
 }
 
-// GoGPU's D3D12 compiler needs a concrete pipeline layout to translate
-// WGSL bindings to HLSL registers. Include every declared resource because
-// the HLSL writer emits binding declarations even for unused globals.
-func (d *Device) createLayout(label string, stages ...shaderStage) (_ pipelineLayout, err error) {
-	groups := make(map[uint32]map[uint32]gputypes.BindGroupLayoutEntry)
-	var numGroups uint32
+// layoutEntries lists the bindings of a pipeline's groups, which GoGPU does not
+// derive. As WebGPU defines "auto" layout, it holds the resources that these
+// entry points use and leaves out others that the module declares: a bind
+// group made for the layout supplies exactly those.
+func layoutEntries(stages ...shaderStage) ([]map[uint32]gputypes.BindGroupLayoutEntry, error) {
+	var groups []map[uint32]gputypes.BindGroupLayoutEntry
 	for _, stage := range stages {
-		entryIndex := slices.IndexFunc(stage.shader.module.EntryPoints, func(entry ir.EntryPoint) bool {
+		module := stage.shader.module
+		entryIndex := slices.IndexFunc(module.EntryPoints, func(entry ir.EntryPoint) bool {
 			return entry.Name == stage.entry && entry.Stage == stage.stage
 		})
 		if entryIndex < 0 {
-			return pipelineLayout{}, fmt.Errorf("shader entry %q: %w", stage.entry, gpu.ErrInvalidDesc)
+			return nil, fmt.Errorf("shader entry %q: %w", stage.entry, gpu.ErrInvalidDesc)
 		}
-		for _, global := range stage.shader.module.GlobalVariables {
-			if global.Binding == nil {
+		uses := stage.shader.usage.EntryPoints[entryIndex].GlobalUses
+		for handle, global := range module.GlobalVariables {
+			if global.Binding == nil || uses[handle] == 0 {
 				continue
 			}
-			entry, err := describeBinding(stage.shader.module, global)
+			entry, err := describeBinding(module, global)
 			if err != nil {
-				return pipelineLayout{}, err
+				return nil, err
 			}
-			groupIndex := global.Binding.Group
+			groupIndex := int(global.Binding.Group)
 			if groupIndex >= 4 {
-				return pipelineLayout{}, fmt.Errorf("bind group %d: %w", groupIndex, gpu.ErrUnsupported)
+				return nil, fmt.Errorf("bind group %d: %w", groupIndex, gpu.ErrUnsupported)
 			}
-			numGroups = max(numGroups, groupIndex+1)
+			for len(groups) <= groupIndex {
+				groups = append(groups, make(map[uint32]gputypes.BindGroupLayoutEntry))
+			}
 			group := groups[groupIndex]
-			if group == nil {
-				group = make(map[uint32]gputypes.BindGroupLayoutEntry)
-				groups[groupIndex] = group
-			}
 			if other, ok := group[entry.Binding]; ok {
 				entry.Visibility = other.Visibility
 				if !reflect.DeepEqual(entry, other) {
-					return pipelineLayout{}, fmt.Errorf("inconsistent binding %d in group %d: %w", entry.Binding, groupIndex, gpu.ErrInvalidDesc)
+					return nil, fmt.Errorf("inconsistent binding %d in group %d: %w", entry.Binding, groupIndex, gpu.ErrInvalidDesc)
 				}
 			}
 			entry.Visibility |= stage.visibility
 			group[entry.Binding] = entry
 		}
 	}
-	layout := pipelineLayout{groups: make([]*wgpu.BindGroupLayout, 0, numGroups)}
+	return groups, nil
+}
+
+// reserveMetalSizes widens a layout for a defect in GoGPU's Metal backend up to
+// v0.35.7. It refuses a stage when the shader module declares a runtime-sized
+// array for another stage and this one sees no storage buffer, although the
+// stage does not need the array's size. Showing the stage a read-only buffer
+// that the pipeline already binds satisfies it. GoGPU v0.35.8 fixes this
+// (gogpu/wgpu#477) but needs Go 1.27; remove this function with that update.
+func reserveMetalSizes(groups []map[uint32]gputypes.BindGroupLayoutEntry, stages ...shaderStage) error {
+	for _, stage := range stages {
+		module := stage.shader.module
+		if !slices.ContainsFunc(module.GlobalVariables, func(global ir.GlobalVariable) bool {
+			return holdsRuntimeArray(module, global.Type)
+		}) {
+			continue
+		}
+		seen, spare := false, (*gputypes.BindGroupLayoutEntry)(nil)
+		spareGroup := 0
+		for index, group := range groups {
+			for _, key := range slices.Sorted(maps.Keys(group)) {
+				entry := group[key]
+				if entry.Buffer == nil || entry.Buffer.Type == gputypes.BufferBindingTypeUniform {
+					continue
+				}
+				seen = seen || entry.Visibility&stage.visibility != 0
+				if spare == nil && entry.Buffer.Type == gputypes.BufferBindingTypeReadOnlyStorage {
+					spare, spareGroup = &entry, index
+				}
+			}
+		}
+		if seen {
+			continue
+		}
+		if spare == nil {
+			return fmt.Errorf("entry %q uses no storage buffer, but its module declares a runtime-sized array: %w", stage.entry, gpu.ErrUnsupported)
+		}
+		spare.Visibility |= stage.visibility
+		groups[spareGroup][spare.Binding] = *spare
+	}
+	return nil
+}
+
+func holdsRuntimeArray(module *ir.Module, handle ir.TypeHandle) bool {
+	switch inner := module.Types[handle].Inner.(type) {
+	case ir.ArrayType:
+		return inner.Size.IsRuntimeSized()
+	case ir.StructType:
+		return len(inner.Members) > 0 && holdsRuntimeArray(module, inner.Members[len(inner.Members)-1].Type)
+	}
+	return false
+}
+
+func (d *Device) createLayout(label string, stages ...shaderStage) (_ pipelineLayout, err error) {
+	groups, err := layoutEntries(stages...)
+	if err != nil {
+		return pipelineLayout{}, err
+	}
+	if d.backend == BackendMetal {
+		if err := reserveMetalSizes(groups, stages...); err != nil {
+			return pipelineLayout{}, err
+		}
+	}
+	layout := pipelineLayout{groups: make([]*wgpu.BindGroupLayout, 0, len(groups))}
 	defer func() {
 		if err != nil {
 			layout.release()
 		}
 	}()
-	for groupIndex := range numGroups {
-		group := groups[groupIndex]
+	for groupIndex, group := range groups {
 		entries := make([]gputypes.BindGroupLayoutEntry, 0, len(group))
 		for _, key := range slices.Sorted(maps.Keys(group)) {
 			entries = append(entries, group[key])
