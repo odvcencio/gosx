@@ -1232,7 +1232,8 @@ function postFixture() {
   });
   loadInto(ctx, "client/runtime/scene3d/rendergraph-wgpu.ts");
   const roster = JSON.parse(fs.readFileSync(path.join(here, "testdata/scene3d-renderer-architecture.json"), "utf8"));
-  vm.runInContext(roster.sourceSets.webgpu.sources.map((source: string) => transpile(path.join("client/js", source))).join("\n"), ctx);
+  const sources = [...new Set<string>([...roster.sourceSets.webgpu.sources, "../runtime/scene3d/webgpu-post.ts"])]; // the post chain
+  vm.runInContext(sources.map((source: string) => transpile(path.join("client/js", source))).join("\n"), ctx);
   ctx.wgpuCreateValidatedPipeline = (_device: any, _kind: string, pipeline: any) => pipeline;
   device.__gosxPipelineGuard = { disabled: new Set() };
   const encoder = device.createCommandEncoder({});

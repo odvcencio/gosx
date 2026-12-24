@@ -86,7 +86,7 @@ function bundleOf(api, objects, extra = {}) {
 }
 
 async function setup(options = {}) {
-  const harness = await createBoardWebGPUHarness({ fresh: true, fakeDeviceOptions: Object.assign({ renderBundles: true }, options.device || {}) });
+  const harness = await createBoardWebGPUHarness({ modelChunk: true, fresh: true, fakeDeviceOptions: Object.assign({ renderBundles: true }, options.device || {}) });
   // The fake device keeps no labels and drops writeBuffer's data offset and
   // size; record both so a test can find a buffer and see what a write carried.
   harness.writes = [];
@@ -516,7 +516,7 @@ test("the batch buffers are released when the batch leaves and when the renderer
 // locals. The shipped chunks must still build the crowd pipelines and the
 // GPU-driven instancing pipelines from that text.
 test("the shipped chunks build crowd and GPU-driven instancing pipelines", async () => {
-  const harness = await createBoardWebGPUHarness({ fresh: false, fakeDeviceOptions: { renderBundles: true } });
+  const harness = await createBoardWebGPUHarness({ modelChunk: true, fresh: false, fakeDeviceOptions: { renderBundles: true } });
   harness.canvas.width = 64;
   harness.canvas.height = 64;
   F32 = vm.runInContext("Float32Array", harness.env.context);

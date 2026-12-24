@@ -243,7 +243,7 @@ func ContactShadow(opts ContactShadowOptions) Mesh {
 	return Mesh{
 		ID: id, Geometry: PlaneGeometry{Width: width, Height: depth},
 		Material: StandardMaterial{Color: "#000000", Roughness: 1, Opacity: creativeFloatPtr(opacity), BlendMode: BlendAlpha},
-		Position: opts.Position, Rotation: Rotate(-math.Pi/2, 0, 0), ReceiveShadow: true,
+		Position: opts.Position, ReceiveShadow: true,
 	}
 }
 
@@ -263,19 +263,24 @@ func MirrorFloor(opts MirrorFloorOptions) Mesh {
 	return Mesh{
 		ID: id, Geometry: PlaneGeometry{Width: width, Height: depth},
 		Material: StandardMaterial{Color: color, Roughness: roughness, Metalness: .98, Clearcoat: .8, ClearcoatRoughness: .04},
-		Position: opts.Position, Rotation: Rotate(-math.Pi/2, 0, 0), ReceiveShadow: true,
+		Position: opts.Position, ReceiveShadow: true,
 	}
 }
 
-// EnableMirrorFloor enables the planar-reflector chunk and returns the floor mesh.
+// EnableMirrorFloor enables the planar-reflector chunk and returns the floor
+// mesh, which it names as the mirror unless the props already name one.
 func EnableMirrorFloor(props *Props, opts MirrorFloorOptions) Mesh {
+	floor := MirrorFloor(opts)
 	if props != nil {
 		if props.Environment.PlanarReflector == nil {
 			props.Environment.PlanarReflector = &PlanarReflectorConfig{}
 		}
 		props.Environment.PlanarReflector.Enabled = true
+		if props.Environment.PlanarReflector.MirrorNode == "" {
+			props.Environment.PlanarReflector.MirrorNode = floor.ID
+		}
 	}
-	return MirrorFloor(opts)
+	return floor
 }
 
 // LightRig returns a balanced three-light arrangement for a named art direction.

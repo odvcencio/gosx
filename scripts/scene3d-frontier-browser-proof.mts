@@ -77,8 +77,8 @@ function frontierShaders(): ShaderSource[] {
     { label: "sw-raster", code: generateSWRasterWGSL(), kind: "compute", entryPoint: "rasterize" },
     { label: "visbuffer-tile-classify", code: visBufferTileClassifyWGSL(gpuScene.WGSL_GPU_SCENE_STRUCTS), kind: "compute", entryPoint: "classifyVisBufferTiles" },
     { label: "visbuffer-tile-dispatch-args", code: visBufferTileDispatchArgsWGSL(), kind: "compute", entryPoint: "writeMaterialDispatchArgs" },
-    { label: "radiance-cascade-trace", code: buildRadianceCascadeTraceWGSL(intervals[0]!, config.skyColor), kind: "compute", entryPoint: "main" },
-    { label: "radiance-cascade-merge", code: buildRadianceCascadeMergeWGSL(true, config.skyColor), kind: "compute", entryPoint: "main" },
+    { label: "radiance-cascade-trace", code: buildRadianceCascadeTraceWGSL(intervals[0]!), kind: "compute", entryPoint: "main" },
+    { label: "radiance-cascade-merge", code: buildRadianceCascadeMergeWGSL(true), kind: "compute", entryPoint: "main" },
   ];
   for (const shader of opts) assert.ok(shader.code.trim(), shader.label + " has live WGSL source");
   return opts;

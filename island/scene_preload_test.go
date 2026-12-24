@@ -20,7 +20,6 @@ func TestScene3DBackendPreload(t *testing.T) {
 
 	for _, tc := range []struct {
 		name        string
-		optIn       bool
 		props       string
 		extraProps  string
 		deferOpen   bool
@@ -29,13 +28,13 @@ func TestScene3DBackendPreload(t *testing.T) {
 		wantHint    bool
 		wantGLAttr  string
 	}{
-		{name: "default keeps head budget", props: dual},
-		{name: "opt in for eager dual backend", optIn: true, props: dual, extraProps: dual, wantHint: true, wantGLAttr: `data-gosx-scene3d-webgl-url="/gosx/scene-webgl.js?a=&#34;&amp;b=&lt;c&gt;"`},
-		{name: "avoid an existing static hint", optIn: true, props: dual, extraProps: webgl, wantHint: true, wantGLAttr: `data-gosx-scene3d-webgl-url=""`},
-		{name: "single backend uses static hint", optIn: true, props: webgl},
-		{name: "disclosure mount stays deferred", optIn: true, props: dual, deferOpen: true},
-		{name: "visible mount stays deferred", optIn: true, props: dual, visible: true},
-		{name: "skip invalid script URL", optIn: true, props: dual, invalidPath: true},
+		{name: "hinted by default", props: dual, extraProps: dual, wantHint: true, wantGLAttr: `data-gosx-scene3d-webgl-url="/gosx/scene-webgl.js?a=&#34;&amp;b=&lt;c&gt;"`},
+		{name: "a worker scene loads no renderer on the page", props: `{"offscreenWorker":true}`},
+		{name: "avoid an existing static hint", props: dual, extraProps: webgl, wantHint: true, wantGLAttr: `<link rel="preload" href="/gosx/scene-webgl.js`},
+		{name: "single backend uses static hint", props: webgl},
+		{name: "disclosure mount stays deferred", props: dual, deferOpen: true},
+		{name: "visible mount stays deferred", props: dual, visible: true},
+		{name: "skip invalid script URL", props: dual, invalidPath: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := NewRenderer("main")
@@ -46,9 +45,6 @@ func TestScene3DBackendPreload(t *testing.T) {
 			if tc.invalidPath {
 				r.bootstrapFeatureScene3dWebGLPath = "data:text/plain,invalid"
 			}
-			if tc.optIn {
-				r.EnableScene3DBackendPreload()
-			}
 			cfg := engine.Config{Name: "GoSXScene3D", Kind: engine.KindSurface, Props: json.RawMessage(tc.props), DeferUntilOpen: tc.deferOpen}
 			if tc.visible {
 				cfg.DeferUntil = "visible"
@@ -58,7 +54,7 @@ func TestScene3DBackendPreload(t *testing.T) {
 				cfg.Props = json.RawMessage(tc.extraProps)
 				r.RenderEngine(cfg, gosx.Text(""))
 			}
-			hints := gosx.RenderHTML(r.PreloadHintsWithNonce(`x"<&`))
+			hints := gosx.RenderHTML(gosx.Fragment(r.PreloadHintsWithNonce(`x"<&`), r.BootstrapScriptWithNonce(`x"<&`)))
 			if !tc.wantHint {
 				if strings.Contains(hints, marker) {
 					t.Fatalf("unexpected Scene3D backend hint: %s", hints)
@@ -183,10 +179,9 @@ func TestScene3DBackendPreloadIntegrity(t *testing.T) {
 			if err := r.ApplyBuildManifest(manifest, "/gosx/assets"); err != nil {
 				t.Fatal(err)
 			}
-			r.EnableScene3DBackendPreload()
 			cfg := engine.Config{Name: "GoSXScene3D", Kind: engine.KindSurface, Props: json.RawMessage(`{"scene":{}}`)}
 			r.RenderEngine(cfg, gosx.Text(""))
-			hints := gosx.RenderHTML(r.PreloadHintsWithNonce("test-nonce"))
+			hints := gosx.RenderHTML(gosx.Fragment(r.PreloadHintsWithNonce("test-nonce"), r.BootstrapScriptWithNonce("test-nonce")))
 
 			gpuPath := r.bootstrapFeatureScene3dWebGPUPath
 			glPath := r.bootstrapFeatureScene3dWebGLPath
@@ -196,30 +191,52 @@ func TestScene3DBackendPreloadIntegrity(t *testing.T) {
 			if strings.Count(hints, marker) != 1 {
 				t.Fatalf("expected one backend hint: %s", hints)
 			}
-			if !strings.Contains(hints, "link.integrity = integrity") {
-				t.Errorf("backend preload script does not apply integrity: %s", hints)
+			// The hint repeats no URL: it reads them from the tag before it.
+			start := strings.Index(hints, `<script `+marker+` nonce="test-nonce">`)
+			if start < 0 || start < strings.Index(hints, `data-gosx-script="feature-scene3d"`) {
+				t.Fatalf("backend hint must carry the nonce and follow the scene tag: %s", hints)
 			}
-			for _, want := range []string{
-				`data-gosx-scene3d-webgpu-url="` + gpuPath + `"`,
-				`data-gosx-scene3d-webgl-url="` + glPath + `"`,
-			} {
-				if !strings.Contains(hints, want) {
-					t.Errorf("backend hint does not contain %q: %s", want, hints)
-				}
+			script := hints[start : start+strings.Index(hints[start:], "</script>")]
+			if len(script) > 850 || strings.Contains(script, gpuPath) || !strings.Contains(script, "integrity") {
+				t.Errorf("unexpected backend hint (%d bytes): %s", len(script), script)
 			}
-			gpuIntegrity := `data-gosx-scene3d-webgpu-integrity="` + sriIntegrity(tc.webGPUHash) + `"`
-			glIntegrity := `data-gosx-scene3d-webgl-integrity="` + sriIntegrity(tc.webGLHash) + `"`
-			if tc.wantIntegrity {
-				if want := gpuIntegrity + " " + glIntegrity + ` nonce="test-nonce">`; !strings.Contains(hints, want) {
-					t.Errorf("backend hint does not contain %q: %s", want, hints)
+			for _, want := range []struct{ backend, path, hash string }{{"webgpu", gpuPath, tc.webGPUHash}, {"webgl", glPath, tc.webGLHash}} {
+				if attr := `data-gosx-scene3d-` + want.backend + `-url="` + want.path + `"`; !strings.Contains(hints, attr) {
+					t.Errorf("scene tag does not contain %q: %s", attr, hints)
 				}
-			} else {
-				for _, unwanted := range []string{`data-gosx-scene3d-webgpu-integrity=`, `data-gosx-scene3d-webgl-integrity=`} {
-					if strings.Contains(hints, unwanted) {
-						t.Errorf("short compatibility hashes must omit backend integrity %q: %s", unwanted, hints)
-					}
+				attr := `data-gosx-scene3d-` + want.backend + `-integrity="`
+				if tc.wantIntegrity && !strings.Contains(hints, attr+sriIntegrity(want.hash)+`"`) {
+					t.Errorf("scene tag does not carry %s integrity: %s", want.backend, hints)
+				}
+				if !tc.wantIntegrity && strings.Contains(hints, attr) {
+					t.Errorf("short compatibility hashes must omit %s integrity: %s", want.backend, hints)
 				}
 			}
 		})
+	}
+}
+
+// The hint script skips the WebGPU chunk on constrained devices unless the
+// scene asks for WebGPU, which only the server can tell it.
+func TestScene3DBackendPreloadMarksAWebGPUPreference(t *testing.T) {
+	for _, tc := range []struct {
+		props string
+		want  bool
+	}{
+		{`{"scene":{}}`, false},
+		{`{"preferWebGPU":true,"scene":{}}`, true},
+		{`{"deformables":[{}],"scene":{}}`, true},
+		{`{"preferWebGPU":false,"deformables":[{}],"scene":{}}`, false},
+	} {
+		r := NewRenderer("main")
+		r.bootstrapRuntimePath = "/gosx/bootstrap-runtime.js"
+		r.bootstrapFeatureScene3dPath = "/gosx/scene.js"
+		r.bootstrapFeatureScene3dWebGPUPath = "/gosx/scene-webgpu.js"
+		r.bootstrapFeatureScene3dWebGLPath = "/gosx/scene-webgl.js"
+		r.RenderEngine(engine.Config{Name: "GoSXScene3D", Kind: engine.KindSurface, Props: json.RawMessage(tc.props)}, gosx.Text(""))
+		html := gosx.RenderHTML(r.BootstrapScript())
+		if got := strings.Contains(html, `data-gosx-script="scene3d-backend-preload" data-webgpu="prefer"`); got != tc.want {
+			t.Errorf("%s: prefer mark = %v, want %v", tc.props, got, tc.want)
+		}
 	}
 }

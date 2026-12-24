@@ -7,6 +7,7 @@ type VisBufferTextureTableMode = "none" | "array" | "bindless";
 type VisBufferMDIMode = "multi-draw-indirect" | "indexed-indirect-loop" | "compact-indirect";
 
 interface VisBufferShadeOptions {
+  samples?: number;
   textureTable?: boolean;
   bindlessTextures?: boolean;
   textureTableMode?: VisBufferTextureTableMode;
@@ -62,7 +63,8 @@ interface VisBufferCreateOptions {
   forceDisableMDI?: boolean;
   maxDrawsPerMDIBatch?: number;
   gpuScene?: any;
-  hybridSW?: boolean | any; swRaster?: any; swRasterController?: any;
+  hybridSW?: boolean | any; swRaster?: any;
+  tileClassify?: boolean; meshletMaxVertices?: number; meshletMaxTriangles?: number;
   onForwardFallback?: (encoder: any, frame: any) => boolean;
   labelPrefix?: string;
   halfResShadow?: boolean;
@@ -88,10 +90,163 @@ interface VisBufferFrameInput {
   textureTableViews?: any[];
   materials?: any[];
   halfResShadow?: boolean;
+  samples?: number; // of the main pass; the visibility targets match it
+  onReady?: () => void; // asks for another frame
   inlineTiming?: boolean;
   timestampWrites?: Record<string, unknown>;
-  survivingClusters?: Array<{ screenExtentPx: number; triangleCount?: number }>; swRaster?: any; swRasterController?: any; hybridSW?: any;
+  swRaster?: any; hybridSW?: any;
 }
+
+const VB_MAX_LIGHTS = 256; // the forward renderer's limit, which reports "light-cap" above it
+const VB_LIGHT_FLOATS = 28;
+
+// The forward renderer's lights, environment and fog, without maps: same light
+// types, BRDF, hemisphere ambient and fog, so a surface matches either path.
+const WGSL_VISBUFFER_LIGHTING = `
+struct VBLight { position: vec4f, direction: vec4f, color: vec4f, params: vec4f, groundPenumbra: vec4f, areaHalfWidth: vec4f, areaHalfHeight: vec4f };
+struct VBLights { counts: vec4u, items: array<VBLight, ${VB_MAX_LIGHTS}> };
+struct VBEnv { ambientColor: vec3f, ambientIntensity: f32, skyColor: vec3f, skyIntensity: f32, groundColor: vec3f, groundIntensity: f32, envIntensity: f32, envRotation: f32, hasIBL: u32, radianceMipLevels: u32, hasEnvMap: u32, envMapMaxLod: f32, lightModel: u32, probeCount: u32 };
+struct VBFog { color: vec3f, density: f32, enabled: u32, pad0: u32, pad1: u32, pad2: u32 };
+@group(0) @binding(12) var<uniform> vbLights: VBLights;
+@group(0) @binding(13) var<uniform> vbEnv: VBEnv;
+@group(0) @binding(14) var<uniform> vbFog: VBFog;
+@group(0) @binding(15) var cascadeMaskTex: texture_2d<f32>;
+
+// Set where a pixel holds more than one triangle.
+var<private> vbEdgePixel: bool = false;
+// The mask holds one surface per pixel, the one in front. At an edge a surface
+// behind it takes the texel of a neighbour at its own depth, or its samples
+// would be lit as the front surface is. A half resolution mask always takes the
+// texel closest in depth.
+fn vbMaskTexel(px: vec2i, uvScreen: vec2f, dim: vec2u, surfaceDepth: f32) -> vec2i {
+    let maskDim = textureDimensions(cascadeMaskTex);
+    if (all(maskDim == dim)) {
+        var own = px;
+        if (vbEdgePixel) {
+            var closest = abs(textureLoad(depthTex, px, 0) - surfaceDepth);
+            for (var i = 0; i < 9; i++) {
+                let near = clamp(px + vec2i(i % 3 - 1, i / 3 - 1), vec2i(0), vec2i(dim) - vec2i(1));
+                let delta = abs(textureLoad(depthTex, near, 0) - surfaceDepth);
+                if (delta < closest) { closest = delta; own = near; }
+            }
+        }
+        return own;
+    }
+    let base = vec2i(floor(uvScreen * vec2f(maskDim) - vec2f(0.5)));
+    let depthDim = textureDimensions(depthTex);
+    var best = 1.0;
+    var texel = clamp(base, vec2i(0), vec2i(maskDim) - vec2i(1));
+    for (var i = 0; i < 4; i++) {
+        let candidate = clamp(base + vec2i(i & 1, i >> 1), vec2i(0), vec2i(maskDim) - vec2i(1));
+        let candidateUV = (vec2f(candidate) + vec2f(0.5)) / vec2f(maskDim);
+        let delta = abs(textureLoad(depthTex, clamp(vec2i(candidateUV * vec2f(depthDim)), vec2i(0), vec2i(depthDim) - vec2i(1)), 0) - surfaceDepth);
+        if (delta < best) { best = delta; texel = candidate; }
+    }
+    return texel;
+}
+fn vbGGXVis(N: vec3f, H: vec3f, NoV: f32, NoL: f32, roughness: f32) -> f32 {
+    let a = max(roughness * roughness, 0.0016); let a2 = a * a;
+    let NoH = clamp(dot(N, H), 0.0, 1.0);
+    let d = (1.0 - NoH * NoH) + NoH * NoH * a2;
+    let s = roughness * roughness; let s2 = s * s;
+    let lv = NoL * sqrt(NoV * NoV * (1.0 - s2) + s2);
+    let ll = NoV * sqrt(NoL * NoL * (1.0 - s2) + s2);
+    return a2 / (VB_PI * d * d) * 0.5 / max(lv + ll, 0.00001);
+}
+fn vbFresnel(cosTheta: f32, F0: vec3f, F90: f32) -> vec3f {
+    return F0 + (vec3f(F90) - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+}
+fn vbDFG(NoV: f32, roughness: f32) -> vec2f {
+    let r = roughness * vec4f(-1.0, -0.0275, -0.572, 0.022) + vec4f(1.0, 0.0425, 1.04, -0.04);
+    let a004 = min(r.x * r.x, exp2(-9.28 * NoV)) * r.x + r.y;
+    return vec2f(-1.04, 1.04) * a004 + r.zw;
+}
+fn vbShade(worldPos: vec3f, N: vec3f, albedo: vec3f, metalness: f32, roughness: f32, ior: f32, coat: f32, coatRoughness: f32, emission: vec3f, receives: bool, px: vec2i, uvScreen: vec2f, dim: vec2u) -> vec3f {
+    let t = (ior - 1.0) / (ior + 1.0);
+    let specF0 = vec3f(t * t);
+    let F0 = mix(specF0, albedo, metalness);
+    let V = normalize(view.eyeAndMaxDist.xyz - worldPos);
+    let NoV = max(dot(N, V), 0.0);
+    let dfg = vbDFG(NoV, roughness);
+    let energy = vec3f(1.0) + F0 * (1.0 / max(dfg.x + dfg.y, 0.05) - 1.0);
+    let clip = view.viewProj * vec4f(worldPos, 1.0);
+    let maskTexel = vbMaskTexel(px, uvScreen, dim, clip.z / clip.w);
+    let cascade = textureLoad(cascadeMaskTex, maskTexel, 0);
+    let virtualDim = textureDimensions(shadowMaskTex);
+    var virtualShadow = 1.0;
+    if (all(virtualDim == textureDimensions(cascadeMaskTex))) { virtualShadow = textureLoad(shadowMaskTex, maskTexel, 0).r; }
+    var Lo = vec3f(0.0);
+    var indirect = vec3f(0.0);
+    for (var i = 0u; i < min(vbLights.counts.x, ${VB_MAX_LIGHTS}u); i++) {
+        let light = vbLights.items[i];
+        let kind = u32(light.position.w);
+        let color = light.color.rgb;
+        let intensity = light.direction.w;
+        if (kind == 0u || kind == 4u) {
+            if (kind == 0u && light.areaHalfWidth.w != 0.0) { continue; }
+            var fill = color;
+            if (kind == 4u) { fill = mix(light.groundPenumbra.rgb, color, N.y * 0.5 + 0.5); }
+            if (vbEnv.lightModel == 1u) { indirect += fill * intensity; } else { Lo += albedo * fill * intensity; }
+            continue;
+        }
+        if (kind == 5u) { continue; }
+        var L = vec3f(0.0); var attenuation = 1.0;
+        if (kind == 1u) {
+            L = normalize(-light.direction.xyz);
+        } else {
+            let toLight = light.position.xyz - worldPos; let dist = length(toLight);
+            L = toLight / max(dist, 0.0001);
+            if (light.color.a > 0.0) { let ratio = clamp(1.0 - pow(dist / light.color.a, 4.0), 0.0, 1.0); attenuation = ratio * ratio / max(dist * dist, 0.0001); }
+            else { attenuation = 1.0 / max(pow(dist, light.params.x), 0.0001); }
+            if (kind == 3u) {
+                let outerCos = cos(light.params.w); let innerCos = cos(light.params.w * (1.0 - light.groundPenumbra.a));
+                attenuation *= clamp((dot(L, -normalize(light.direction.xyz)) - outerCos) / max(innerCos - outerCos, 0.001), 0.0, 1.0);
+            }
+        }
+        let NoL = max(dot(N, L), 0.0);
+        if (attenuation == 0.0 || NoL <= 0.0) { continue; }
+        var shadowValue = 1.0;
+        if (receives) {
+            if (i == vbLights.counts.y) { shadowValue = virtualShadow; }
+            else if (i32(cascade.b) == i32(i)) { shadowValue = cascade.r; }
+            else if (i32(cascade.a) == i32(i)) { shadowValue = cascade.g; }
+        }
+        let H = vbHalfVector(N, V, L);
+        let VdotH = clamp(dot(V, H), 0.0, 1.0);
+        let specular = vbGGXVis(N, H, NoV, NoL, roughness) * vbFresnel(VdotH, F0, 1.0) * energy;
+        let Fd = vbFresnel(VdotH, specF0, 1.0);
+        var brdf = (1.0 - max(Fd.x, max(Fd.y, Fd.z))) * (1.0 - metalness) * albedo / VB_PI + specular;
+        if (coat > 0.0) {
+            let Fc = (0.04 + 0.96 * pow(1.0 - VdotH, 5.0)) * coat;
+            let lobe = vbGGXVis(N, H, NoV, NoL, max(coatRoughness, 0.06)) * Fc;
+            brdf = brdf * (1.0 - Fc) + min(vec3f(lobe), vec3f(64.0));
+        }
+        Lo += brdf * color * intensity * attenuation * NoL * shadowValue;
+    }
+    let eA = vbEnv.ambientColor * vbEnv.ambientIntensity;
+    let eS = vbEnv.skyColor * vbEnv.skyIntensity;
+    let eG = vbEnv.groundColor * vbEnv.groundIntensity;
+    let envDiffuse = eA + mix(eG, eS, N.y * 0.5 + 0.5);
+    var envSpecular = vec3f(0.0);
+    if (vbEnv.lightModel == 1u) {
+        let fresnel = F0 + (max(vec3f(1.0 - roughness), F0) - F0) * pow(1.0 - NoV, 5.0);
+        envSpecular = (eA + mix(eG, eS, clamp(reflect(-V, N).y * 0.5 + 0.5, 0.0, 1.0))) * fresnel * (1.0 - roughness * 0.65);
+    }
+    var ambient = envDiffuse * albedo * select(1.0, 1.0 - metalness, vbEnv.lightModel == 1u) + envSpecular;
+    if (coat > 0.0) {
+        let coatDFG = vbDFG(NoV, clamp(coatRoughness, 0.04, 1.0));
+        let Ec = (0.04 * coatDFG.x + coatDFG.y) * coat;
+        ambient = ambient * (1.0 - Ec) + envDiffuse * Ec;
+    }
+    if (vbEnv.lightModel == 1u) { ambient += indirect * albedo * (1.0 - metalness); }
+    var color = ambient + Lo + emission;
+    if (vbFog.enabled != 0u) {
+        let distance = length(worldPos - view.eyeAndMaxDist.xyz);
+        color = mix(vbFog.color, color, clamp(exp(-vbFog.density * vbFog.density * distance * distance), 0.0, 1.0));
+    }
+    return color;
+}
+`;
 
 interface VisBufferController {
   negotiate: () => VisBufferNegotiation;
@@ -101,9 +256,11 @@ interface VisBufferController {
   syncScene: (input: any) => any;
   render: (encoder: any, frame: VisBufferFrameInput) => boolean;
   colorView: () => any; depthView: () => any; visView: () => any;
+  sampleDepthView: () => any; samples: () => number;
   normalRoughnessView: () => any; shadowMaskView: () => any;
   gpuScene: () => any;
   stats: () => Record<string, unknown>;
+  rasterCounts: () => Promise<Record<string, number> | null>;
   dispose: () => void;
   isDisposed: () => boolean;
 }
@@ -273,7 +430,7 @@ interface VisBufferController {
       "}",
       "",
       fsSig,
-      "    return vec4u(in.clusterSlot, primId, 0u, 1u);",
+      "    return vec4u(in.clusterSlot & 0xffffu, in.clusterSlot >> 16u, primId, 1u);",
       "}",
     ].join("\n");
   }
@@ -355,6 +512,7 @@ interface VisBufferController {
     const texMode = visBufferResolveShadeTextureTableMode(opts);
     const bindlessCount = Math.max(1, Math.floor(opts?.textureTableSize || 64));
     const tex = visBufferShadeTextureSnippets(texMode, bindlessCount);
+    const samples = opts?.samples === 4 ? 4 : 1;
     return [
       buildStructsWGSL(),
       "@group(0) @binding(0) var<uniform> view: GPUSceneViewUniforms;",
@@ -362,33 +520,31 @@ interface VisBufferController {
       "@group(0) @binding(2) var<storage, read> indexPool: array<u32>;",
       "@group(0) @binding(3) var<storage, read> meshlets: array<GPUMeshletDesc>;",
       "@group(0) @binding(4) var<storage, read> instancesMaterials: array<vec4u>;",
-      "@group(0) @binding(5) var visTex: texture_2d<u32>;",
+      `@group(0) @binding(5) var visTex: ${samples > 1 ? "texture_multisampled_2d" : "texture_2d"}<u32>;`,
       "@group(0) @binding(6) var depthTex: texture_depth_2d;",
-      "@group(0) @binding(7) var outColor: texture_storage_2d<rgba16float, write>;",
+      "@group(0) @binding(7) var outColor: texture_storage_2d_array<rgba16float, write>;",
       "@group(0) @binding(8) var outNormalRoughness: texture_storage_2d<rgba16float, write>;",
       "@group(0) @binding(9) var shadowMaskTex: texture_2d<f32>;",
+      WGSL_VISBUFFER_LIGHTING,
       ...tex.texBindings,
       "const VB_PI : f32 = 3.14159265359;",
       ...tex.texHelpers,
       shadeHelpersWGSL(),
-      "@compute @workgroup_size(8, 8, 1)",
-      "fn shadeVisBuffer(@builtin(global_invocation_id) gid: vec3u) {",
-      "    let dim = textureDimensions(visTex);",
-      "    if (gid.x >= dim.x || gid.y >= dim.y) { return; }",
-      "    let px = vec2i(gid.xy);",
-      "    let vis = textureLoad(visTex, px, 0);",
-      "    if (vis.x == 0xffffffffu) {",
-      "        textureStore(outColor, px, vec4f(mix(view.groundColor.rgb, view.skyColor.rgb, 0.5) * view.ambientColor.rgb * 0.35, 0.0));",
-      "        textureStore(outNormalRoughness, px, vec4f(0.0, 1.0, 0.0, 1.0));",
-      "        return;",
+      "struct VBSurface { color: vec4f, normalRoughness: vec4f };",
+      "fn vbCluster(vis: vec4u) -> u32 { return vis.x | (vis.y << 16u); }",
+      "fn shadeSurface(vis: vec4u, pixel: vec2u, dim: vec2u) -> VBSurface {",
+      "    let px = vec2i(pixel);",
+      "    let cluster = vbCluster(vis);",
+      "    if (cluster == 0xffffffffu) {",
+      "        return VBSurface(vec4f(mix(view.groundColor.rgb, view.skyColor.rgb, 0.5) * view.ambientColor.rgb * 0.35, 0.0), vec4f(0.0, 1.0, 0.0, 1.0));",
       "    }",
-      "    let instId = vis.x >> 14u;",
-      "    let localMeshlet = vis.x & 0x3fffu;",
+      "    let instId = cluster >> 14u;",
+      "    let localMeshlet = cluster & 0x3fffu;",
       "    let instBase = view.offsets.x + instId * 8u;",
       "    let model = mat4x4f(bitcast<vec4f>(instancesMaterials[instBase]), bitcast<vec4f>(instancesMaterials[instBase + 1u]), bitcast<vec4f>(instancesMaterials[instBase + 2u]), bitcast<vec4f>(instancesMaterials[instBase + 3u]));",
       "    let instMeta = instancesMaterials[instBase + 5u];",
       "    let m = meshlets[instMeta.x + localMeshlet];",
-      "    let triId = min(vis.y, max(m.counts & 0xffffu, 1u) - 1u);",
+      "    let triId = min(vis.z, max(m.counts & 0xffffu, 1u) - 1u);",
       "    let i0 = indexPool[m.indexOffset + triId * 3u + 0u];",
       "    let i1 = indexPool[m.indexOffset + triId * 3u + 1u];",
       "    let i2 = indexPool[m.indexOffset + triId * 3u + 2u];",
@@ -400,7 +556,7 @@ interface VisBufferController {
       "    let c1 = view.viewProj * vec4f(wp1, 1.0);",
       "    let c2 = view.viewProj * vec4f(wp2, 1.0);",
       "    let invDim = 1.0 / vec2f(f32(dim.x), f32(dim.y));",
-      "    let uvScreen = (vec2f(gid.xy) + vec2f(0.5)) * invDim;",
+      "    let uvScreen = (vec2f(pixel) + vec2f(0.5)) * invDim;",
       "    let pixelNdc = vec2f(uvScreen.x * 2.0 - 1.0, 1.0 - uvScreen.y * 2.0);",
       "    let bary = computeBarycentrics(c0, c1, c2, pixelNdc, invDim);",
       "    let worldPos = wp0 * bary.lambda.x + wp1 * bary.lambda.y + wp2 * bary.lambda.z;",
@@ -419,61 +575,47 @@ interface VisBufferController {
       "    let uv = uv0 * bary.lambda.x + uv1 * bary.lambda.y + uv2 * bary.lambda.z;",
       "    let duvdx = uv0 * bary.ddx.x + uv1 * bary.ddx.y + uv2 * bary.ddx.z;",
       "    let duvdy = uv0 * bary.ddy.x + uv1 * bary.ddy.y + uv2 * bary.ddy.z;",
-      "    let matBase = view.offsets.y + m.materialId * 4u;",
+      "    let matBase = view.offsets.y + select(m.materialId, instMeta.z, m.materialId == 0xffffffffu) * 4u;",
       "    let mat0 = bitcast<vec4f>(instancesMaterials[matBase + 0u]);",
       "    let mat1 = bitcast<vec4f>(instancesMaterials[matBase + 1u]);",
       "    let mat2 = bitcast<vec4f>(instancesMaterials[matBase + 2u]);",
       ...tex.materialLines,
       "    let clearcoat = clamp(mat2.z, 0.0, 1.0); let clearcoatRoughness = clamp(mat2.w, 0.06, 1.0);",
-      "    let iorR = (ior - 1.0) / (ior + 1.0); let dielectricF0 = iorR * iorR;",
-      "    let F0 = mix(vec3f(dielectricF0), baseColor, metallic);",
-      "    let V = normalize(view.eyeAndMaxDist.xyz - worldPos);",
-      "    let L = normalize(view.sunDir.xyz); let H = vbHalfVector(N, V, L);",
-      "    let NdotV = max(dot(N, V), 1e-4); let NdotL = max(dot(N, L), 0.0);",
-      "    let NdotH = max(dot(N, H), 0.0); let VdotH = clamp(dot(V, H), 0.0, 1.0);",
-      "    let f1v = 1.0 - VdotH; let f2v = f1v * f1v; let f5v = f2v * f2v * f1v;",
-      "    let f1n = 1.0 - NdotV; let f2n = f1n * f1n; let f5n = f2n * f2n * f1n;",
-      "    let D = vbDGGX(NdotH, roughness); let G = vbSmith(NdotV, max(NdotL, 1e-4), roughness);",
-      "    let F = F0 + (vec3f(1.0) - F0) * f5v;",
-      "    let spec = (D * G * F) / max(4.0 * NdotV * max(NdotL, 1e-4), 1e-4);",
-      "    let diff = (vec3f(1.0) - F) * (1.0 - metallic) * baseColor / VB_PI;",
-      "    let coatD = vbDGGX(NdotH, clearcoatRoughness); let coatF = 0.04 + 0.96 * f5v;",
-      "    let coatSpec = min(clearcoat * coatD * coatF * 0.25, 64.0);",
-      "    let shadowDim = textureDimensions(shadowMaskTex);",
-      "    var shadowValue = 1.0;",
-      "    if (all(shadowDim == dim)) {",
-      "        shadowValue = textureLoad(shadowMaskTex, px, 0).r;",
-      "    } else {",
-      "        let shadowPos = uvScreen * vec2f(shadowDim) - vec2f(0.5);",
-      "        let shadowBase = vec2i(floor(shadowPos));",
-      "        let depthCenter = textureLoad(depthTex, px, 0);",
-      "        var bestDepthDelta = 1.0;",
-      "        for (var sy = 0; sy < 2; sy++) {",
-      "            for (var sx = 0; sx < 2; sx++) {",
-      "                let candidate = clamp(shadowBase + vec2i(sx, sy), vec2i(0), vec2i(shadowDim) - vec2i(1));",
-      "                let candidateUV = (vec2f(candidate) + vec2f(0.5)) / vec2f(shadowDim);",
-      "                let depthDim = textureDimensions(depthTex);",
-      "                let depthPx = clamp(vec2i(candidateUV * vec2f(depthDim)), vec2i(0), vec2i(depthDim) - vec2i(1));",
-      "                let depthDelta = abs(textureLoad(depthTex, depthPx, 0) - depthCenter);",
-      "                if (depthDelta < bestDepthDelta) {",
-      "                    bestDepthDelta = depthDelta;",
-      "                    shadowValue = textureLoad(shadowMaskTex, candidate, 0).r;",
-      "                }",
-      "            }",
+      "    let receives = (instMeta.w & 0x80000000u) != 0u;",
+      "    var hdr = vbShade(worldPos, N, baseColor, metallic, roughness, ior, clearcoat, clearcoatRoughness, emissive, receives, px, uvScreen, dim);",
+      "    if ((instancesMaterials[matBase + 3u].w & 1u) != 0u) { hdr = baseColor + emissive; }",
+      "    return VBSurface(vec4f(hdr, 1.0), vec4f(N * 0.5 + 0.5, roughness));",
+      "}",
+      // As multisampled drawing does: each triangle in a pixel is shaded once,
+      // at the pixel centre, and fills the samples it covers.
+      "fn shadePixel(gid: vec3u) {",
+      "    let px = vec2i(gid.xy);",
+      `    var seen: array<vec4u, ${samples}>;`,
+      `    var colors: array<vec4f, ${samples}>;`,
+      "    var normalRoughness = vec4f(0.0, 1.0, 0.0, 1.0);",
+      "    var described = false;",
+      `    for (var s = 1; s < ${samples}; s++) { if (any(textureLoad(visTex, px, s) != textureLoad(visTex, px, 0))) { vbEdgePixel = true; } }`,
+      `    for (var s = 0; s < ${samples}; s++) {`,
+      "        let vis = textureLoad(visTex, px, s);",
+      "        var found = -1;",
+      "        for (var t = 0; t < s; t++) { if (all(seen[t] == vis)) { found = t; } }",
+      "        if (found >= 0) {",
+      "            colors[s] = colors[found];",
+      "        } else {",
+      "            let surface = shadeSurface(vis, gid.xy, textureDimensions(visTex));",
+      "            colors[s] = surface.color;",
+      "            if (!described && vbCluster(vis) != 0xffffffffu) { normalRoughness = surface.normalRoughness; described = true; }",
       "        }",
+      "        seen[s] = vis;",
+      "        textureStore(outColor, px, s, colors[s]);",
       "    }",
-      "    let shadowFactor = mix(1.0, shadowValue, clamp(view.shadowParams.y, 0.0, 1.0));",
-      "    let direct = (diff + spec + vec3f(coatSpec)) * view.sunColor.rgb * NdotL * shadowFactor;",
-      "    let R = reflect(-V, N); let iblStr = max(view.skyColor.w, 0.0); let envInt = max(view.groundColor.w, 0.0);",
-      "    let F_ibl = F0 + (max(vec3f(1.0 - roughness), F0) - F0) * f5n;",
-      "    let irradiance = mix(view.groundColor.rgb, view.skyColor.rgb, N.y * 0.5 + 0.5) * view.ambientColor.rgb;",
-      "    let envSpecCol = vbEnvIBL(R, roughness, view.skyColor.rgb, view.groundColor.rgb, L, view.sunColor.rgb);",
-      "    let iblDiffuse = (vec3f(1.0) - F_ibl) * (1.0 - metallic) * baseColor * irradiance * iblStr;",
-      "    let iblSpecular = F_ibl * envSpecCol * (1.0 - roughness * 0.65) * envInt;",
-      "    let coatIBL = clearcoat * (0.04 + 0.96 * f5n) * envSpecCol * (1.0 - clearcoatRoughness * 0.6) * envInt;",
-      "    let hdr = direct + iblDiffuse + iblSpecular + vec3f(coatIBL) + emissive;",
-      "    textureStore(outColor, px, vec4f(hdr, 1.0));",
-      "    textureStore(outNormalRoughness, px, vec4f(N * 0.5 + 0.5, roughness));",
+      "    textureStore(outNormalRoughness, px, normalRoughness);",
+      "}",
+      "@compute @workgroup_size(8, 8, 1)",
+      "fn shadeVisBuffer(@builtin(global_invocation_id) gid: vec3u) {",
+      "    let dim = textureDimensions(visTex);",
+      "    if (gid.x >= dim.x || gid.y >= dim.y) { return; }",
+      "    shadePixel(gid);",
       "}",
     ].join("\n");
   }
@@ -487,11 +629,12 @@ interface VisBufferController {
       rasterLayout: null, rasterPipeline: null, shadeLayout: null, shadePipeline: null,
       shadeTexLayout: null, shadeTexPipeline: null, shadeTexMode: "none" as VisBufferTextureTableMode,
       shadeTexTableSize: 0, materialTexSampler: null, cachedShadeTexBG: null,
-      swRasterController: null, swRasterControllerOwned: false, swRasterControllerKey: null,
+      sw: null,
       residentTableMode: "none", residentTableSource: null, residentTableViews: [], residentTableView: null,
       residentTableTexture: null, residentTableSize: 0, residentTableBuilds: 0, residentTableCacheHits: 0,
       vsmEvalLayout: null, vsmEvalPipeline: null, vsmCompSampler: null, fallbackShadowTex: null, fallbackShadowView: null,
-      visTex: null, visViewObj: null, depthTex: null, depthViewObj: null,
+      samples: 1, visTex: null, visViewObj: null, depthTex: null, depthViewObj: null,
+      sampleDepthTex: null, sampleDepthViewObj: null, depthResolve: null,
       colorTex: null, colorViewObj: null, normalRoughTex: null, normalRoughViewObj: null,
       shadowMaskTex: null, shadowMaskViewObj: null,
       halfResShadow: Boolean(opts && opts.halfResShadow), curShadowW: 0, curShadowH: 0,
@@ -528,10 +671,13 @@ interface VisBufferController {
       colorView: () => st.colorViewObj,
       depthView: () => st.depthViewObj,
       visView: () => st.visViewObj,
+      sampleDepthView: () => st.sampleDepthViewObj,
+      samples: () => st.samples,
       normalRoughnessView: () => st.normalRoughViewObj,
       shadowMaskView: () => st.shadowMaskViewObj,
       gpuScene: () => st.gpuScene,
       stats: () => visBufferControllerStats(st, negotiate),
+      rasterCounts: () => visBufferReadRasterCounts(st),
       dispose: () => visBufferDisposeController(st, ctrl, visBufferResolveOwnerKey(st.resources, resolveDevice())),
       isDisposed: () => st.disposed,
     };
@@ -556,8 +702,7 @@ interface VisBufferController {
 })();
 
 interface VisBufferFrameInput {
-  tileClassified?: boolean;
-  selenaVisBufferRegistry?: unknown;
+  tileClassify?: boolean;
 }
 
 const VISBUFFER_DRAW_INDIRECT_RECORD_BYTES = 20;
@@ -877,6 +1022,175 @@ function visBufferVSMEvalCS(vsmTranslateSnippet: string): string {
   ].join("\n");
 }
 
+function visBufferLightingLayoutEntries(): any[] {
+  const uniform = (binding: number) => ({ binding, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } });
+  return [uniform(12), uniform(13), uniform(14), { binding: 15, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } }];
+}
+
+function visBufferShadeLayoutEntries(samples: number): any[] {
+  return [
+    { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
+    { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+    { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+    { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+    { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+    { binding: 5, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "uint", multisampled: samples > 1 } },
+    { binding: 6, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "depth" } },
+    { binding: 7, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "rgba16float", viewDimension: "2d-array" } },
+    { binding: 8, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "rgba16float" } },
+    { binding: 9, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } },
+    ...visBufferLightingLayoutEntries(),
+  ];
+}
+
+// visBufferCascadeShadowCS writes each pixel's shadow factor for the two
+// cascade slots, with the forward renderer's own sampling functions. b and a
+// hold the index of the light each slot belongs to.
+function visBufferCascadeShadowCS(shadowWGSL: string): string {
+  return [
+    "struct VBFrameView { viewMatrix: mat4x4f };",
+    "struct VBMaskView { viewProj: mat4x4f, invViewProj: mat4x4f };",
+    "@group(0) @binding(0) var<uniform> frame: VBFrameView;",
+    shadowWGSL,
+    "@group(0) @binding(1) var<uniform> shadow: ShadowUniforms;",
+    "@group(0) @binding(2) var shadowMap0: texture_depth_2d_array;",
+    "@group(0) @binding(3) var shadowMap1: texture_depth_2d_array;",
+    "@group(0) @binding(4) var shadowSampler: sampler_comparison;",
+    "@group(0) @binding(5) var sceneDepth: texture_depth_2d;",
+    "@group(0) @binding(6) var outMask: texture_storage_2d<rgba16float, write>;",
+    "@group(0) @binding(7) var<uniform> maskView: VBMaskView;",
+    "@compute @workgroup_size(8, 8, 1)",
+    "fn evalCascadeShadowMask(@builtin(global_invocation_id) gid: vec3u) {",
+    "    let dim = textureDimensions(outMask);",
+    "    if (gid.x >= dim.x || gid.y >= dim.y) { return; }",
+    "    let uv = (vec2f(gid.xy) + vec2f(0.5)) / vec2f(dim);",
+    "    let depthDim = textureDimensions(sceneDepth);",
+    "    let depth = textureLoad(sceneDepth, clamp(vec2i(uv * vec2f(depthDim)), vec2i(0), vec2i(depthDim) - vec2i(1)), 0);",
+    "    var mask = vec4f(1.0, 1.0, f32(shadow.lightIndex.x), f32(shadow.lightIndex.y));",
+    "    if (depth < 1.0) {",
+    "        let clip = maskView.invViewProj * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);",
+    "        let worldPos = clip.xyz / clip.w;",
+    "        if (shadow.lightIndex.x >= 0) { mask.r = shadowSlotFactor(shadowMap0, shadowSampler, shadow.slot0, worldPos); }",
+    "        if (shadow.lightIndex.y >= 0) { mask.g = shadowSlotFactor(shadowMap1, shadowSampler, shadow.slot1, worldPos); }",
+    "    }",
+    "    textureStore(outMask, vec2i(gid.xy), mask);",
+    "}",
+  ].join("\n");
+}
+
+// visBufferPackLights fills the lights uniform. Without a renderer there is
+// only the frame's sun.
+function visBufferPackLights(st: any, frame: any, hasVSM: boolean): Float32Array {
+  const data = st.lightData || (st.lightData = new Float32Array(4 + VB_MAX_LIGHTS * VB_LIGHT_FLOATS));
+  const header = st.lightHeader || (st.lightHeader = new Uint32Array(data.buffer, 0, 4));
+  data.fill(0);
+  const pack = (window as any).__gosx_scene3d_api?.sceneWebGPUPackLights;
+  const lights: any[] = Array.isArray(frame.lights) ? frame.lights : [];
+  let count = 1, virtualLight = hasVSM ? 0 : 0xffffffff;
+  if (frame.lighting && pack) {
+    count = Math.min(lights.length, VB_MAX_LIGHTS);
+    pack(lights, count, data.subarray(4), st.lightColors || (st.lightColors = {}), frame.lighting.physical);
+    if (hasVSM) {
+      const sun = lights.findIndex(light => light?.castShadow && String(light.kind || "").toLowerCase() === "directional");
+      virtualLight = sun < 0 ? 0xffffffff : sun;
+    }
+  } else {
+    const d = frame.sunDir || [0.5, 0.8, 0.3], c = frame.sunColor || [3, 2.85, 2.6];
+    data.set([0, 0, 0, 1, -d[0], -d[1], -d[2], 1, c[0], c[1], c[2], 0], 4);
+  }
+  header[0] = count;
+  header[1] = virtualLight;
+  return data;
+}
+
+function visBufferUniform(st: any, device: any, key: string, data: Float32Array): any {
+  st[key] ||= device.createBuffer({ label: st.labelPrefix + key, size: data.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(st[key], 0, data);
+  return st[key];
+}
+
+// visBufferPrepareLighting uploads the shading inputs and fills the cascaded
+// shadow mask from the frame's shadow maps.
+function visBufferPrepareLighting(st: any, device: any, encoder: any, bufs: any, frame: any, hasVSM: boolean): void {
+  const renderer = frame.lighting;
+  const lights = visBufferUniform(st, device, "lightsUniform", visBufferPackLights(st, frame, hasVSM));
+  let env = renderer?.envUniforms, fog = renderer?.fogUniforms;
+  if (!env) {
+    const sky = frame.skyColor || [0.42, 0.62, 0.92], ground = frame.groundColor || [0.14, 0.12, 0.1];
+    const ambient = frame.ambientColor || [0.18, 0.22, 0.28], strength = frame.iblStrength ?? 1;
+    const data = new Float32Array(20);
+    data.set([0, 0, 0, 0, sky[0] * ambient[0], sky[1] * ambient[1], sky[2] * ambient[2], strength,
+      ground[0] * ambient[0], ground[1] * ambient[1], ground[2] * ambient[2], strength]);
+    env = visBufferUniform(st, device, "envUniform", data);
+  }
+  if (!fog) fog = visBufferUniform(st, device, "fogUniform", st.noFog || (st.noFog = new Float32Array(8)));
+
+  let mask = st.fallbackShadowView;
+  if (renderer?.shadowWGSL && (renderer.shadowViews[0] || renderer.shadowViews[1])) mask = visBufferEncodeCascadePass(st, device, encoder, bufs, renderer);
+  const bound = st.lightingBound || [];
+  if (bound[0] !== lights || bound[1] !== env || bound[2] !== fog || bound[3] !== mask) {
+    st.lightingBound = [lights, env, fog, mask];
+    st.lightingRevision = (st.lightingRevision || 0) + 1;
+    st.lightingBindings = [
+      { binding: 12, resource: { buffer: lights } },
+      { binding: 13, resource: { buffer: env } },
+      { binding: 14, resource: { buffer: fog } },
+      { binding: 15, resource: mask },
+    ];
+  }
+}
+
+function visBufferEncodeCascadePass(st: any, device: any, encoder: any, bufs: any, renderer: any): any {
+  if (!st.cascadePipeline) {
+    const entry = (binding: number, type: any) => ({ binding, visibility: GPUShaderStage.COMPUTE, ...type });
+    const depthArray = { texture: { sampleType: "depth", viewDimension: "2d-array" } };
+    st.cascadeLayout = device.createBindGroupLayout({ label: st.labelPrefix + "cascade-bgl", entries: [
+      entry(0, { buffer: { type: "uniform" } }), entry(1, { buffer: { type: "uniform" } }), entry(2, depthArray), entry(3, depthArray),
+      entry(4, { sampler: { type: "comparison" } }), entry(5, { texture: { sampleType: "depth" } }),
+      entry(6, { storageTexture: { access: "write-only", format: "rgba16float" } }), entry(7, { buffer: { type: "uniform" } }),
+    ] });
+    const module = device.createShaderModule({ label: st.labelPrefix + "cascade-wgsl", code: visBufferCascadeShadowCS(renderer.shadowWGSL) });
+    st.cascadePipeline = device.createComputePipeline({ label: st.labelPrefix + "cascade-pipe",
+      layout: device.createPipelineLayout({ bindGroupLayouts: [st.cascadeLayout] }), compute: { module, entryPoint: "evalCascadeShadowMask" } });
+  }
+  if (!st.cascadeMaskTex) {
+    st.cascadeMaskTex = device.createTexture({ label: st.labelPrefix + "cascade-mask",
+      size: { width: st.curShadowW, height: st.curShadowH, depthOrArrayLayers: 1 }, format: "rgba16float",
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
+    st.cascadeMaskView = st.cascadeMaskTex.createView();
+  }
+  // A slot without a light still needs a depth array to bind.
+  if (!st.noShadowTex && (!renderer.shadowViews[0] || !renderer.shadowViews[1])) {
+    st.noShadowTex = device.createTexture({ label: st.labelPrefix + "cascade-none", size: { width: 1, height: 1, depthOrArrayLayers: 1 },
+      format: "depth32float", usage: GPUTextureUsage.TEXTURE_BINDING });
+    st.noShadowView = st.noShadowTex.createView({ dimension: "2d-array" });
+  }
+  const group = device.createBindGroup({ label: st.labelPrefix + "cascade-bg", layout: st.cascadeLayout, entries: [
+    { binding: 0, resource: { buffer: renderer.frameUniforms } },
+    { binding: 1, resource: { buffer: renderer.shadowUniforms } },
+    { binding: 2, resource: renderer.shadowViews[0] || st.noShadowView },
+    { binding: 3, resource: renderer.shadowViews[1] || st.noShadowView },
+    { binding: 4, resource: renderer.sampler },
+    { binding: 5, resource: st.depthViewObj },
+    { binding: 6, resource: st.cascadeMaskView },
+    { binding: 7, resource: { buffer: bufs.viewUniforms } },
+  ] });
+  const pass = encoder.beginComputePass({ label: st.labelPrefix + "cascade-shadow" });
+  pass.setPipeline(st.cascadePipeline);
+  pass.setBindGroup(0, group);
+  pass.dispatchWorkgroups(Math.ceil(st.curShadowW / 8), Math.ceil(st.curShadowH / 8), 1);
+  pass.end();
+  return st.cascadeMaskView;
+}
+
+function visBufferDestroyLighting(st: any): void {
+  for (const key of ["lightsUniform", "envUniform", "fogUniform", "noShadowTex"]) {
+    visBufferDestroyTex(st[key]);
+    st[key] = null;
+  }
+  st.cascadePipeline = st.cascadeLayout = st.noShadowView = st.lightingBindings = st.lightingBound = null;
+}
+
 function visBufferDestroyTex(t: any): void {
   if (t && typeof t.destroy === "function") {
     try {
@@ -888,11 +1202,15 @@ function visBufferDestroyTex(t: any): void {
 function visBufferDestroyTargets(st: any): void {
   visBufferDestroyTex(st.visTex);
   visBufferDestroyTex(st.depthTex);
+  if (st.sampleDepthTex !== st.depthTex) visBufferDestroyTex(st.sampleDepthTex);
   visBufferDestroyTex(st.colorTex);
   visBufferDestroyTex(st.normalRoughTex);
   visBufferDestroyTex(st.shadowMaskTex);
+  visBufferDestroyTex(st.cascadeMaskTex);
+  st.cascadeMaskTex = st.cascadeMaskView = null;
   st.visTex = st.depthTex = st.colorTex = st.normalRoughTex = st.shadowMaskTex = null;
   st.visViewObj = st.depthViewObj = st.colorViewObj = st.normalRoughViewObj = st.shadowMaskViewObj = null;
+  st.sampleDepthTex = st.sampleDepthViewObj = null;
   st.curW = st.curH = st.curShadowW = st.curShadowH = 0;
 }
 
@@ -909,9 +1227,10 @@ function visBufferEnsureTargets(st: any, device: any, width: number, height: num
   st.curShadowH = shadowH;
   st.halfResShadow = halfResShadow;
   st.visTex = device.createTexture({
-    label: st.labelPrefix + "vis-rg32uint",
+    label: st.labelPrefix + "vis",
     size: { width: w, height: h, depthOrArrayLayers: 1 },
-    format: "rg32uint",
+    format: "rgba16uint", // the meshlet in two halves, then the triangle; 32-bit formats cannot be multisampled
+    sampleCount: st.samples,
     usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
   });
   st.visViewObj = st.visTex.createView();
@@ -922,13 +1241,27 @@ function visBufferEnsureTargets(st: any, device: any, width: number, height: num
     usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
   });
   st.depthViewObj = st.depthTex.createView();
+  // Rasterization draws into the multisampled depth; everything that reads one
+  // depth per pixel reads the resolve of it.
+  st.sampleDepthTex = st.depthTex;
+  st.sampleDepthViewObj = st.depthViewObj;
+  if (st.samples > 1) {
+    st.sampleDepthTex = device.createTexture({
+      label: st.labelPrefix + "sample-depth",
+      size: { width: w, height: h, depthOrArrayLayers: 1 },
+      format: "depth32float",
+      sampleCount: st.samples,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    st.sampleDepthViewObj = st.sampleDepthTex.createView();
+  }
   st.colorTex = device.createTexture({
     label: st.labelPrefix + "hdr-color",
-    size: { width: w, height: h, depthOrArrayLayers: 1 },
+    size: { width: w, height: h, depthOrArrayLayers: st.samples },
     format: "rgba16float",
     usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
   });
-  st.colorViewObj = st.colorTex.createView();
+  st.colorViewObj = st.colorTex.createView({ dimension: "2d-array" });
   st.normalRoughTex = device.createTexture({
     label: st.labelPrefix + "normal-roughness",
     size: { width: w, height: h, depthOrArrayLayers: 1 },
@@ -976,50 +1309,115 @@ function visBufferEnsurePipelines(st: any, device: any, neg: VisBufferNegotiatio
         { binding: 3, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } },
       ],
     });
-    // At most two CPU draw calls for large scenes. Small meshes can use
-    // the hardware index cache when both optional features are present.
-    st.compactRaster = !neg.usePrimitiveIndex || !neg.indirectFirstInstance ||
-      (!st.opts?.requirePrimitiveIndex && (st.opts?.compactRaster ?? (st.gpuScene.counts?.().totalClusterDraws >= 64)));
-    const mod = device.createShaderModule({ label: st.labelPrefix + "raster-wgsl",
-      code: api.wgpuVisBufferRasterWGSL(neg.usePrimitiveIndex, st.compactRaster) });
-    st.rasterPipeline = device.createRenderPipeline({
-      label: st.labelPrefix + "raster-pipe",
-      layout: device.createPipelineLayout({ bindGroupLayouts: [st.rasterLayout] }),
-      vertex: { module: mod, entryPoint: "vertexMain", buffers: st.compactRaster ? [
-        { arrayStride: 20, stepMode: "instance", attributes: [
-          { shaderLocation: 0, offset: 0, format: "uint32" },
-          { shaderLocation: 1, offset: 8, format: "uint32" },
-          { shaderLocation: 2, offset: 16, format: "uint32" },
-        ] },
-      ] : [] },
-      fragment: { module: mod, entryPoint: "fragmentMain", targets: [{ format: "rg32uint" }] },
-      primitive: { topology: "triangle-list", cullMode: "back", frontFace: "ccw" },
-      depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "less" },
-    });
   }
   if (!st.shadeLayout) {
     st.shadeLayout = device.createBindGroupLayout({
       label: st.labelPrefix + "shade-bgl",
-      entries: [
-        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
-        { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-        { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-        { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-        { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-        { binding: 5, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "uint" } },
-        { binding: 6, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "depth" } },
-        { binding: 7, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "rgba16float" } },
-        { binding: 8, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "rgba16float" } },
-        { binding: 9, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } },
-      ],
+      entries: visBufferShadeLayoutEntries(st.samples),
     });
-    const mod = device.createShaderModule({ label: st.labelPrefix + "shade-wgsl", code: api.wgpuVisBufferShadeCS() });
+    const mod = device.createShaderModule({ label: st.labelPrefix + "shade-wgsl", code: api.wgpuVisBufferShadeCS({ samples: st.samples }) });
     st.shadePipeline = device.createComputePipeline({
       label: st.labelPrefix + "shade-pipe",
       layout: device.createPipelineLayout({ bindGroupLayouts: [st.shadeLayout] }),
       compute: { module: mod, entryPoint: "shadeVisBuffer" },
     });
   }
+}
+
+// At most two CPU draw calls for large scenes. Small meshes can use the hardware
+// index cache when both optional features are present. The meshlet count changes
+// with the scene, so the choice is made again every frame.
+function visBufferEnsureRasterPipeline(st: any, device: any, neg: VisBufferNegotiation, api: any): void {
+  const compact = !neg.usePrimitiveIndex || !neg.indirectFirstInstance ||
+    (!st.opts?.requirePrimitiveIndex && (st.opts?.compactRaster ?? (st.gpuScene.counts?.().totalClusterDraws >= 64)));
+  if (st.rasterPipeline && st.compactRaster === compact) return;
+  st.compactRaster = compact;
+  const mod = device.createShaderModule({ label: st.labelPrefix + "raster-wgsl",
+    code: api.wgpuVisBufferRasterWGSL(neg.usePrimitiveIndex, compact) });
+  st.rasterPipeline = device.createRenderPipeline({
+    label: st.labelPrefix + "raster-pipe",
+    layout: device.createPipelineLayout({ bindGroupLayouts: [st.rasterLayout] }),
+    vertex: { module: mod, entryPoint: "vertexMain", buffers: compact ? [
+      { arrayStride: 20, stepMode: "instance", attributes: [
+        { shaderLocation: 0, offset: 0, format: "uint32" },
+        { shaderLocation: 1, offset: 8, format: "uint32" },
+        { shaderLocation: 2, offset: 16, format: "uint32" },
+      ] },
+    ] : [] },
+    fragment: { module: mod, entryPoint: "fragmentMain", targets: [{ format: "rgba16uint" }] },
+    primitive: { topology: "triangle-list", cullMode: "back", frontFace: "ccw" },
+    depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "less" },
+    multisample: { count: st.samples },
+  });
+}
+
+// The pipelines are built for one sample count; drop them when it changes.
+function visBufferSetSamples(st: any, samples: number): void {
+  if (st.samples === samples) return;
+  st.samples = samples;
+  visBufferDestroyTargets(st);
+  visBufferDestroySW(st);
+  st.rasterPipeline = st.shadeLayout = st.shadePipeline = st.shadeTexLayout = st.shadeTexPipeline = st.tilePipelines = null;
+  st.cachedShadeBG = st.cachedShadeTexBG = null;
+}
+
+// One depth per pixel from the samples. Occlusion culling needs the farthest.
+// Shading needs the surface in front: the mean of the samples where one triangle
+// covers them all, which is its depth at the pixel centre, else the nearest.
+function visBufferResolveDepth(st: any, device: any, encoder: any, mode: "farthest" | "nearest"): void {
+  if (st.samples <= 1) return;
+  if (!st.depthResolve) {
+    const module = device.createShaderModule({ label: st.labelPrefix + "depth-resolve-wgsl", code: visBufferDepthResolveWGSL() });
+    const layout = device.createBindGroupLayout({ label: st.labelPrefix + "depth-resolve-bgl", entries: [
+      { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth", multisampled: true } },
+      { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "uint", multisampled: true } },
+    ] });
+    const pipeline = (entryPoint: string) => device.createRenderPipeline({
+      label: st.labelPrefix + "depth-resolve-" + entryPoint,
+      layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+      vertex: { module, entryPoint: "vertexMain" },
+      fragment: { module, entryPoint, targets: [] },
+      primitive: { topology: "triangle-list" },
+      depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "always" },
+    });
+    st.depthResolve = { layout, farthest: pipeline("farthest"), nearest: pipeline("nearest"), bound: null, group: null };
+  }
+  const resolve = st.depthResolve;
+  if (resolve.bound !== st.sampleDepthViewObj) {
+    resolve.bound = st.sampleDepthViewObj;
+    resolve.group = device.createBindGroup({ layout: resolve.layout, entries: [
+      { binding: 0, resource: st.sampleDepthViewObj }, { binding: 1, resource: st.visViewObj },
+    ] });
+  }
+  const pass = encoder.beginRenderPass({
+    label: st.labelPrefix + "depth-resolve-" + mode,
+    colorAttachments: [],
+    depthStencilAttachment: { view: st.depthViewObj, depthLoadOp: "clear", depthClearValue: 1.0, depthStoreOp: "store" },
+  });
+  pass.setPipeline(resolve[mode]);
+  pass.setBindGroup(0, resolve.group);
+  pass.draw(3);
+  pass.end();
+}
+
+function visBufferDepthResolveWGSL(): string {
+  return [
+    "@group(0) @binding(0) var depth: texture_depth_multisampled_2d;",
+    "@group(0) @binding(1) var vis: texture_multisampled_2d<u32>;",
+    "@vertex fn vertexMain(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(array<vec2f, 3>(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3))[i], 0, 1); }",
+    "fn samples(px: vec2i) -> vec4f { return vec4f(textureLoad(depth, px, 0), textureLoad(depth, px, 1), textureLoad(depth, px, 2), textureLoad(depth, px, 3)); }",
+    "@fragment fn farthest(@builtin(position) pos: vec4f) -> @builtin(frag_depth) f32 {",
+    "  let z = samples(vec2i(pos.xy));",
+    "  return max(max(z.x, z.y), max(z.z, z.w));",
+    "}",
+    "@fragment fn nearest(@builtin(position) pos: vec4f) -> @builtin(frag_depth) f32 {",
+    "  let px = vec2i(pos.xy); let z = samples(px); let first = textureLoad(vis, px, 0);",
+    "  if (all(textureLoad(vis, px, 1) == first) && all(textureLoad(vis, px, 2) == first) && all(textureLoad(vis, px, 3) == first)) {",
+    "    return dot(z, vec4f(0.25));",
+    "  }",
+    "  return min(min(z.x, z.y), min(z.z, z.w));",
+    "}",
+  ].join("\n");
 }
 
 function visBufferEnsureVSMEvalPipeline(st: any, device: any): boolean {
@@ -1068,6 +1466,7 @@ function visBufferPrepareController(st: any, negotiate: () => VisBufferNegotiati
   st.gpuScene.preparePipelines();
   st.gpuScene.ensureHiZ(width, height);
   visBufferEnsurePipelines(st, device, neg, api);
+  visBufferEnsureRasterPipeline(st, device, neg, api);
   visBufferEnsureTargets(st, device, width, height, Boolean(st.halfResShadow));
   return true;
 }
@@ -1108,17 +1507,8 @@ function visBufferEnsureShadeTexPipeline(
     });
   }
   if (!st.materialTexSampler) return false;
-  const entries: any[] = [
-    { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
-    { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-    { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-    { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-    { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-    { binding: 5, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "uint" } },
-    { binding: 6, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "depth" } },
-    { binding: 7, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "rgba16float" } },
-    { binding: 8, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "rgba16float" } },
-    { binding: 9, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } },
+  const entries = visBufferShadeLayoutEntries(st.samples);
+  entries.splice(10, 0,
     {
       binding: 10,
       visibility: GPUShaderStage.COMPUTE,
@@ -1128,7 +1518,7 @@ function visBufferEnsureShadeTexPipeline(
         : { sampleType: "float", viewDimension: "2d" },
     },
     { binding: 11, visibility: GPUShaderStage.COMPUTE, sampler: { type: "filtering" } },
-  ];
+  );
   st.shadeTexLayout = device.createBindGroupLayout({
     label: st.labelPrefix + "shade-tex-bgl",
     entries,
@@ -1139,6 +1529,7 @@ function visBufferEnsureShadeTexPipeline(
       textureTable: true,
       textureTableMode: texMode,
       textureTableSize: normalizedSize,
+      samples: st.samples,
     }),
   });
   st.shadeTexPipeline = device.createComputePipeline({
@@ -1165,8 +1556,8 @@ function visBufferEncodeRasterPhase(opts: {
   const { st, encoder, bufs, rasterBG, byteOffset, maxDraws, late, multiDrawIndirect } = opts;
   const loadOp = late ? "load" : "clear";
   const colorAttach: Record<string, any> = { view: st.visViewObj, loadOp, storeOp: "store" };
-  if (!late) colorAttach.clearValue = { r: 0xffffffff, g: 0xffffffff, b: 0, a: 1 };
-  const depthAttach: Record<string, any> = { view: st.depthViewObj, depthLoadOp: loadOp, depthStoreOp: "store" };
+  if (!late) colorAttach.clearValue = { r: 0xffff, g: 0xffff, b: 0, a: 1 };
+  const depthAttach: Record<string, any> = { view: st.sampleDepthViewObj, depthLoadOp: loadOp, depthStoreOp: "store" };
   if (!late) depthAttach.depthClearValue = 1.0;
 
   const pass = encoder.beginRenderPass({
@@ -1342,71 +1733,17 @@ function visBufferEncodeShadePass(opts: {
   api: any;
 }): void {
   const { st, device, encoder, bufs, activeShadowView, frame, textureTableMode, api } = opts;
-  const explicitTexView = frame.textureTableView ?? st.opts?.textureTableView ?? null;
-  const activeTable = textureTableMode === "none" ? null : visBufferBuildResidentMaterialTextureTable(st, device, frame, textureTableMode, encoder);
-  const activeTexView = explicitTexView ?? activeTable?.view ?? null;
-  const activeTexSampler = frame.textureTableSampler ?? st.opts?.textureTableSampler ?? activeTable?.sampler ?? null;
-  const useTexTable = Boolean(
-    textureTableMode !== "none" &&
-    activeTexView &&
-    visBufferEnsureShadeTexPipeline(
-      st,
-      device,
-      api,
-      textureTableMode,
-      activeTable?.size || st.opts?.textureTableSize || 64
-    )
-  );
+  const entries = () => visBufferShadeEntries(st, bufs, activeShadowView);
+  const table = visBufferShadeTextureTable(st, device, encoder, frame, textureTableMode, api);
   let shadePipeline = st.shadePipeline;
   let shadeBG: any;
-  if (useTexTable) {
-    const resolvedSampler = activeTexSampler || st.materialTexSampler;
+  if (table) {
     shadePipeline = st.shadeTexPipeline;
-    shadeBG = st.cachedShadeTexBG;
-    if (!shadeBG || st.cachedShadeTexLayout !== st.shadeTexLayout || st.cachedShadeTexViewU !== bufs.viewUniforms || st.cachedShadeTexVP !== bufs.vertexPool || st.cachedShadeTexIP !== bufs.indexPool || st.cachedShadeTexM !== bufs.meshlets || st.cachedShadeTexIM !== bufs.instancesMaterials || st.cachedShadeTexVis !== st.visViewObj || st.cachedShadeTexDepth !== st.depthViewObj || st.cachedShadeTexColor !== st.colorViewObj || st.cachedShadeTexNR !== st.normalRoughViewObj || st.cachedShadeTexShadow !== activeShadowView || st.cachedShadeTexTable !== activeTexView || st.cachedShadeTexSampler !== resolvedSampler) {
-      shadeBG = device.createBindGroup({
-        label: st.labelPrefix + "shade-tex-bg",
-        layout: st.shadeTexLayout,
-        entries: [
-          { binding: 0, resource: { buffer: bufs.viewUniforms } },
-          { binding: 1, resource: { buffer: bufs.vertexPool } },
-          { binding: 2, resource: { buffer: bufs.indexPool } },
-          { binding: 3, resource: { buffer: bufs.meshlets } },
-          { binding: 4, resource: { buffer: bufs.instancesMaterials } },
-          { binding: 5, resource: st.visViewObj },
-          { binding: 6, resource: st.depthViewObj },
-          { binding: 7, resource: st.colorViewObj },
-          { binding: 8, resource: st.normalRoughViewObj },
-          { binding: 9, resource: activeShadowView },
-          { binding: 10, resource: activeTexView },
-          { binding: 11, resource: resolvedSampler },
-        ],
-      });
-      st.cachedShadeTexBG = shadeBG; st.cachedShadeTexLayout = st.shadeTexLayout; st.cachedShadeTexViewU = bufs.viewUniforms; st.cachedShadeTexVP = bufs.vertexPool; st.cachedShadeTexIP = bufs.indexPool; st.cachedShadeTexM = bufs.meshlets; st.cachedShadeTexIM = bufs.instancesMaterials; st.cachedShadeTexVis = st.visViewObj; st.cachedShadeTexDepth = st.depthViewObj; st.cachedShadeTexColor = st.colorViewObj; st.cachedShadeTexNR = st.normalRoughViewObj; st.cachedShadeTexShadow = activeShadowView; st.cachedShadeTexTable = activeTexView; st.cachedShadeTexSampler = resolvedSampler;
-    }
+    shadeBG = visBufferTexturedShadeBindGroup(st, device, bufs, activeShadowView, table, entries);
     st.textureTableActive = true;
     st.textureTableMode = textureTableMode;
   } else {
-    shadeBG = st.cachedShadeBG;
-    if (!shadeBG || st.cachedShadeLayout !== st.shadeLayout || st.cachedShadeViewU !== bufs.viewUniforms || st.cachedShadeVP !== bufs.vertexPool || st.cachedShadeIP !== bufs.indexPool || st.cachedShadeM !== bufs.meshlets || st.cachedShadeIM !== bufs.instancesMaterials || st.cachedShadeVis !== st.visViewObj || st.cachedShadeDepth !== st.depthViewObj || st.cachedShadeColor !== st.colorViewObj || st.cachedShadeNR !== st.normalRoughViewObj || st.cachedShadeShadow !== activeShadowView) {
-      shadeBG = device.createBindGroup({
-        label: st.labelPrefix + "shade-bg",
-        layout: st.shadeLayout,
-        entries: [
-          { binding: 0, resource: { buffer: bufs.viewUniforms } },
-          { binding: 1, resource: { buffer: bufs.vertexPool } },
-          { binding: 2, resource: { buffer: bufs.indexPool } },
-          { binding: 3, resource: { buffer: bufs.meshlets } },
-          { binding: 4, resource: { buffer: bufs.instancesMaterials } },
-          { binding: 5, resource: st.visViewObj },
-          { binding: 6, resource: st.depthViewObj },
-          { binding: 7, resource: st.colorViewObj },
-          { binding: 8, resource: st.normalRoughViewObj },
-          { binding: 9, resource: activeShadowView },
-        ],
-      });
-      st.cachedShadeBG = shadeBG; st.cachedShadeLayout = st.shadeLayout; st.cachedShadeViewU = bufs.viewUniforms; st.cachedShadeVP = bufs.vertexPool; st.cachedShadeIP = bufs.indexPool; st.cachedShadeM = bufs.meshlets; st.cachedShadeIM = bufs.instancesMaterials; st.cachedShadeVis = st.visViewObj; st.cachedShadeDepth = st.depthViewObj; st.cachedShadeColor = st.colorViewObj; st.cachedShadeNR = st.normalRoughViewObj; st.cachedShadeShadow = activeShadowView;
-    }
+    shadeBG = visBufferPlainShadeBindGroup(st, device, bufs, activeShadowView, entries);
     st.textureTableActive = false;
     st.textureTableMode = "none";
     if (textureTableMode !== "none") st.textureTableFallbackFrames++;
@@ -1414,48 +1751,164 @@ function visBufferEncodeShadePass(opts: {
   const shadeDesc: Record<string, unknown> = { label: st.labelPrefix + "deferred-pbr" };
   if (frame.timestampWrites && !frame.inlineTiming) shadeDesc.timestampWrites = frame.timestampWrites;
   const shadePass = encoder.beginComputePass(shadeDesc);
-  shadePass.setPipeline(shadePipeline);
-  shadePass.setBindGroup(0, shadeBG);
+  st.classifiedMaterials = st.classifiedTiles = st.indirectMaterialPasses = 0;
+  const tiled = table ? null : visBufferTileShading(st, device, frame, entries);
+  shadePass.setPipeline(tiled ? tiled.background : shadePipeline);
+  shadePass.setBindGroup(0, tiled ? tiled.bindGroup() : shadeBG);
   shadePass.dispatchWorkgroups(Math.ceil(st.curW / 8), Math.ceil(st.curH / 8), 1);
   shadePass.end();
-  visBufferEncodeTileClassifiedShadePass(st, device, encoder, bufs, frame);
+  if (tiled) tiled.shade(encoder, bufs);
 }
 
-function visBufferEncodeTileClassifiedShadePass(st: any, device: any, encoder: any, bufs: any, frame: VisBufferFrameInput): void {
-  st.classifiedMaterials = 0;
-  st.classifiedTiles = 0;
-  st.indirectMaterialPasses = 0;
-  const input = frame as any;
-  const tileApi = (window as any).__gosx_scene3d_visbuffer_tile_classify_api;
-  const registry = input.tileClassified === true ? input.selenaVisBufferRegistry : null;
-  if (!tileApi || typeof tileApi.encodeVisBufferTileClassifiedPass !== "function" || !registry) return;
-  const sceneApi = (window as any).__gosx_scene3d_gpu_scene_wgpu_api;
-  try {
-    const result = tileApi.encodeVisBufferTileClassifiedPass({
-      device,
-      encoder,
-      sceneStructsWGSL: sceneApi?.WGSL_GPU_SCENE_STRUCTS || "",
-      label: st.labelPrefix + "tile-classified",
-      cacheOwner: st,
-      registry,
-      viewUniforms: bufs.viewUniforms,
-      visTexture: st.visViewObj,
-      meshlets: bufs.meshlets,
-      instancesMaterials: bufs.instancesMaterials,
-      width: st.curW,
-      height: st.curH,
-      materialCount: st.gpuScene.counts().materialCount,
+// The resident material textures for this frame, or null to shade without them.
+function visBufferShadeTextureTable(st: any, device: any, encoder: any, frame: VisBufferFrameInput, mode: VisBufferTextureTableMode, api: any) {
+  if (mode === "none") return null;
+  const built = visBufferBuildResidentMaterialTextureTable(st, device, frame, mode, encoder);
+  const view = frame.textureTableView ?? st.opts?.textureTableView ?? built?.view ?? null;
+  const sampler = frame.textureTableSampler ?? st.opts?.textureTableSampler ?? built?.sampler ?? null;
+  if (!view || !visBufferEnsureShadeTexPipeline(st, device, api, mode, built?.size || st.opts?.textureTableSize || 64)) return null;
+  return { view, sampler: sampler || st.materialTexSampler };
+}
+
+// Bindings 0..9 and the lighting, which every shading pipeline shares.
+function visBufferShadeEntries(st: any, bufs: any, activeShadowView: any): any[] {
+  return [
+    { binding: 0, resource: { buffer: bufs.viewUniforms } },
+    { binding: 1, resource: { buffer: bufs.vertexPool } },
+    { binding: 2, resource: { buffer: bufs.indexPool } },
+    { binding: 3, resource: { buffer: bufs.meshlets } },
+    { binding: 4, resource: { buffer: bufs.instancesMaterials } },
+    { binding: 5, resource: st.visViewObj },
+    { binding: 6, resource: st.depthViewObj },
+    { binding: 7, resource: st.colorViewObj },
+    { binding: 8, resource: st.normalRoughViewObj },
+    { binding: 9, resource: activeShadowView },
+    ...st.lightingBindings,
+  ];
+}
+
+// The resources a shading bind group was made from. It is made again when one changes.
+function visBufferShadeResources(st: any, bufs: any, activeShadowView: any): unknown[] {
+  return [bufs.viewUniforms, bufs.vertexPool, bufs.indexPool, bufs.meshlets, bufs.instancesMaterials,
+    st.visViewObj, st.depthViewObj, st.colorViewObj, st.normalRoughViewObj, activeShadowView, st.lightingRevision];
+}
+
+function visBufferCachedBindGroup(cached: { resources: unknown[]; group: any } | null, resources: unknown[], create: () => any) {
+  if (cached && cached.resources.length === resources.length && resources.every((value, i) => value === cached.resources[i])) return cached;
+  return { resources, group: create() };
+}
+
+function visBufferPlainShadeBindGroup(st: any, device: any, bufs: any, activeShadowView: any, entries: () => any[]): any {
+  st.cachedShadeBG = visBufferCachedBindGroup(st.cachedShadeBG,
+    [st.shadeLayout, ...visBufferShadeResources(st, bufs, activeShadowView)],
+    () => device.createBindGroup({ label: st.labelPrefix + "shade-bg", layout: st.shadeLayout, entries: entries() }));
+  return st.cachedShadeBG.group;
+}
+
+function visBufferTexturedShadeBindGroup(st: any, device: any, bufs: any, activeShadowView: any, table: { view: any; sampler: any }, entries: () => any[]): any {
+  st.cachedShadeTexBG = visBufferCachedBindGroup(st.cachedShadeTexBG,
+    [st.shadeTexLayout, table.view, table.sampler, ...visBufferShadeResources(st, bufs, activeShadowView)],
+    () => {
+      const list = entries();
+      list.splice(10, 0, { binding: 10, resource: table.view }, { binding: 11, resource: table.sampler });
+      return device.createBindGroup({ label: st.labelPrefix + "shade-tex-bg", layout: st.shadeTexLayout, entries: list });
     });
-    if (result) {
-      st.classifiedMaterials = result.classifiedMaterials;
-      st.classifiedTiles = result.classifiedTiles;
-      st.indirectMaterialPasses = result.indirectMaterialPasses;
-    }
-  } catch {
-    st.classifiedMaterials = 0;
-    st.classifiedTiles = 0;
-    st.indirectMaterialPasses = 0;
+  return st.cachedShadeTexBG.group;
+}
+
+// TileClassify shades in 8x8 tiles sorted by material: a full-screen pass clears
+// the background, then each material shades only the tiles that hold it. A tile
+// lists eight materials, so a scene with more is shaded in one full pass.
+function visBufferTileShading(st: any, device: any, frame: any, shadeEntries: () => any[]) {
+  const tileApi = (window as any).__gosx_scene3d_visbuffer_tile_classify_api;
+  const sceneApi = (window as any).__gosx_scene3d_gpu_scene_wgpu_api;
+  const materialCount = st.gpuScene.counts().materialCount;
+  if (!(frame.tileClassify ?? st.opts?.tileClassify) || !tileApi?.encodeVisBufferTileClassifiedPass ||
+    !(materialCount >= 1 && materialCount <= tileApi.VISBUFFER_MAX_UNIQUE_MATERIALS_PER_TILE)) return null;
+  let pipelines = st.tilePipelines;
+  if (!pipelines) {
+    const COMPUTE = GPUShaderStage.COMPUTE;
+    const layout = device.createBindGroupLayout({ label: st.labelPrefix + "tile-shade-bgl", entries: [
+      ...visBufferShadeLayoutEntries(st.samples),
+    ] });
+    const tileLayout = device.createBindGroupLayout({ label: st.labelPrefix + "tile-list-bgl", entries: [
+      { binding: 0, visibility: COMPUTE, buffer: { type: "uniform" } },
+      { binding: 1, visibility: COMPUTE, buffer: { type: "read-only-storage" } },
+      { binding: 2, visibility: COMPUTE, buffer: { type: "read-only-storage" } },
+    ] });
+    const api = (window as any).__gosx_scene3d_visbuffer_wgpu_api;
+    const mod = device.createShaderModule({ label: st.labelPrefix + "tile-shade-wgsl", code: visBufferTileShadeWGSL(api.wgpuVisBufferShadeCS({ samples: st.samples }), st.samples) });
+    const pipeline = (entryPoint: string, groups: any[]) => device.createComputePipeline({
+      label: st.labelPrefix + entryPoint, layout: device.createPipelineLayout({ bindGroupLayouts: groups }), compute: { module: mod, entryPoint },
+    });
+    pipelines = st.tilePipelines = { layout, tileLayout, background: pipeline("shadeBackground", [layout]), tiles: pipeline("shadeTiles", [layout, tileLayout]), params: [] as any[] };
   }
+  const bindGroup = () => device.createBindGroup({ label: st.labelPrefix + "tile-shade-bg", layout: pipelines.layout, entries: shadeEntries() });
+  const shade = (encoder: any, bufs: any) => {
+    const registry = new tileApi.SelenaVisBufferShaderRegistry();
+    for (let materialId = 0; materialId < materialCount; materialId++) {
+      registry.register({
+        materialId,
+        pipeline: pipelines.tiles,
+        createBindGroup: () => bindGroup(),
+        createTileBindGroup: (resources: any) => {
+          const params = pipelines.params[materialId] ||= device.createBuffer({ label: st.labelPrefix + "tile-material", size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+          device.queue.writeBuffer(params, 0, new Uint32Array([materialId, Math.ceil(resources.width / 8), resources.materialOffsetWordBase + materialId, 0]));
+          return device.createBindGroup({ layout: pipelines.tileLayout, entries: [
+            { binding: 0, resource: { buffer: params } },
+            { binding: 1, resource: { buffer: resources.materialTiles } },
+            { binding: 2, resource: { buffer: resources.dispatchArgs } },
+          ] });
+        },
+      });
+    }
+    const result = tileApi.encodeVisBufferTileClassifiedPass({
+      device, encoder, registry, materialCount, cacheOwner: st, label: st.labelPrefix + "tile-classified",
+      sceneStructsWGSL: sceneApi.WGSL_GPU_SCENE_STRUCTS, viewUniforms: bufs.viewUniforms, visTexture: st.visViewObj,
+      meshlets: bufs.meshlets, instancesMaterials: bufs.instancesMaterials, width: st.curW, height: st.curH, samples: st.samples,
+    });
+    if (!result) return;
+    st.classifiedMaterials = result.classifiedMaterials;
+    st.classifiedTiles = result.classifiedTiles;
+    st.indirectMaterialPasses = result.indirectMaterialPasses;
+  };
+  return { background: pipelines.background, bindGroup, shade };
+}
+
+// The shading shader with two more entry points, for tiled shading. A pixel is
+// in the tile list of the material of its first covered sample.
+function visBufferTileShadeWGSL(shadeWGSL: string, samples: number): string {
+  return shadeWGSL + `
+struct VBTileMaterial { materialId: u32, tilesWide: u32, offsetWord: u32, pad: u32 };
+@group(1) @binding(0) var<uniform> tileMaterial: VBTileMaterial;
+@group(1) @binding(1) var<storage, read> materialTiles: array<u32>;
+@group(1) @binding(2) var<storage, read> tileArgs: array<u32>;
+fn materialAt(cluster: u32) -> u32 {
+  let info = instancesMaterials[view.offsets.x + (cluster >> 14u) * 8u + 5u];
+  let id = meshlets[info.x + (cluster & 0x3fffu)].materialId;
+  return select(id, info.z, id == 0xffffffffu);
+}
+fn firstCluster(px: vec2i) -> u32 {
+  var cluster = 0xffffffffu;
+  for (var s = 0; s < ${samples} && cluster == 0xffffffffu; s++) { cluster = vbCluster(textureLoad(visTex, px, s)); }
+  return cluster;
+}
+@compute @workgroup_size(8, 8, 1)
+fn shadeBackground(@builtin(global_invocation_id) gid: vec3u) {
+  let dim = textureDimensions(visTex);
+  if (gid.x >= dim.x || gid.y >= dim.y) { return; }
+  if (firstCluster(vec2i(gid.xy)) == 0xffffffffu) { shadePixel(gid); }
+}
+@compute @workgroup_size(8, 8, 1)
+fn shadeTiles(@builtin(workgroup_id) cell: vec3u, @builtin(local_invocation_id) local: vec3u) {
+  let tile = materialTiles[tileArgs[tileMaterial.offsetWord] + cell.x];
+  let pixel = vec2u(tile % tileMaterial.tilesWide, tile / tileMaterial.tilesWide) * 8u + local.xy;
+  let dim = textureDimensions(visTex);
+  if (pixel.x >= dim.x || pixel.y >= dim.y) { return; }
+  let cluster = firstCluster(vec2i(pixel));
+  if (cluster != 0xffffffffu && materialAt(cluster) == tileMaterial.materialId) { shadePixel(vec3u(pixel, 0u)); }
+}
+`;
 }
 
 function visBufferEnsureRasterBindGroup(st: any, device: any, bufs: any, rasterIndices: any): any {
@@ -1507,6 +1960,7 @@ function visBufferRenderFrameInternal(
   if (counts.totalClusterDraws <= 0) return false;
 
   st.halfResShadow = Boolean(frame.halfResShadow ?? st.opts?.halfResShadow);
+  visBufferSetSamples(st, frame.samples === 4 ? 4 : 1);
   prepare(frame.width, frame.height);
   const bufs = st.gpuScene.buffers();
   if (!bufs.vertexPool || !bufs.indexPool || !bufs.meshlets || !bufs.instancesMaterials || !bufs.drawArgsAndVis) {
@@ -1517,113 +1971,106 @@ function visBufferRenderFrameInternal(
 
   const vsmBindings = frame.vsm && frame.vsm.vsmPageTableView ? frame.vsm : null;
   const hasVSM = Boolean(vsmBindings && vsmBindings.vsmPageTableView && vsmBindings.vsmPhysicalPoolView && vsmBindings.vsmUniformBuffer && st.shadowMaskViewObj);
-  const cullArgs = visBufferBuildCullArgs(frame, hasVSM, st.compactRaster);
+  const cullArgs: any = visBufferBuildCullArgs(frame, hasVSM, st.compactRaster);
   const baseOffset = counts.drawIndirectByteOffset;
   const strideDraws = counts.maxDrawArgs || Math.max(64, counts.totalClusterDraws);
   const maxDraws = Math.min(counts.totalClusterDraws, strideDraws);
 
   const api = (window as any).__gosx_scene3d_visbuffer_wgpu_api;
+  const sw = visBufferSWConfig(st, device, frame, maxDraws);
+  if (sw) {
+    cullArgs.swThresholdPx = sw.thresholdPx;
+    cullArgs.swCapacity = sw.capacity;
+  } else visBufferDestroySW(st);
   st.gpuScene.dispatchEarlyCull(encoder, cullArgs);
   visBufferEncodeRasterPhase({ st, encoder, bufs, rasterBG, byteOffset: baseOffset, maxDraws, late: false, multiDrawIndirect: neg.multiDrawIndirect });
+  visBufferResolveDepth(st, device, encoder, "farthest");
   st.gpuScene.buildHiZ(encoder, st.depthViewObj, frame.width, frame.height, Boolean(frame.inlineTiming));
   st.gpuScene.dispatchLateCull(encoder, cullArgs);
   visBufferEncodeRasterPhase({ st, encoder, bufs, rasterBG, byteOffset: baseOffset + strideDraws * 20, maxDraws, late: true, multiDrawIndirect: neg.multiDrawIndirect });
-  visBufferExecuteHybridSWRaster(st, device, encoder, frame);
+  if (sw) visBufferEncodeSWRaster(st, device, encoder, bufs, sw, counts.swListByteOffset, frame.onReady);
+  visBufferResolveDepth(st, device, encoder, "nearest");
 
   const activeShadowView = hasVSM ? visBufferEncodeVSMPass(st, device, encoder, vsmBindings) : st.fallbackShadowView;
+  visBufferPrepareLighting(st, device, encoder, bufs, frame, hasVSM);
   visBufferEncodeShadePass({ st, device, encoder, bufs, activeShadowView, frame, textureTableMode: visBufferResolveEffectiveTexMode(frame, neg), api });
   st.renderedFrames++;
   return true;
 }
 
-function visBufferFirstDefined<T>(values: T[]): T | null {
-  for (let i = 0; i < values.length; i++) if (values[i]) return values[i]!;
-  return null;
+// Software raster for small triangles needs the sw-raster chunk and six
+// compute storage buffers. Without them every meshlet stays in hardware.
+function visBufferSWConfig(st: any, device: any, frame: any, meshletDraws: number): { thresholdPx: number; capacity: number } | null {
+  // The frame carries the current settings; the controller's options are the
+  // first frame's, for callers that drive it directly.
+  const own = frame.swRaster === undefined && frame.hybridSW === undefined ? st.opts : frame;
+  const setting = own?.swRaster || own?.hybridSW;
+  const api = (window as any).__gosx_scene3d_sw_raster_wgpu_api;
+  const limits = device.limits || {};
+  if (!setting || !api?.createSWRasterWGPUController || (limits.maxStorageBuffersPerShaderStage || 0) < 6) return null;
+  const threshold = Number(setting.thresholdPx);
+  // 64 triangles of 64 bytes per listed meshlet.
+  const largest = Math.min(limits.maxStorageBufferBindingSize || 134217728, limits.maxBufferSize || 268435456);
+  // Depth and IDs take one word per sample each. The hardware draws the same picture when they do not fit.
+  if (st.curW * st.curH * st.samples * 4 > largest) return null;
+  return {
+    thresholdPx: Number.isFinite(threshold) && threshold > 0 ? threshold : 4,
+    capacity: Math.min(meshletDraws, Math.floor(largest / 4096), 65535),
+  };
 }
 
-function visBufferResolveHybridSW(st: any, frame: VisBufferFrameInput): any {
-  const configured = st.opts?.hybridSW;
-  if (configured !== true && (!configured || typeof configured !== "object")) return null;
-  const scene = st.gpuScene;
-  if (!scene || typeof scene.partitionSurvivingClusters !== "function" || typeof scene.dispatchSWRaster !== "function") return null;
-  const config: any = configured === true ? {} : configured;
-  const frameHybrid: any = frame.hybridSW && typeof frame.hybridSW === "object" ? frame.hybridSW : {};
-  const frameRaster: any = visBufferFirstDefined([
-    frame.swRaster,
-    frameHybrid.swRaster,
-    config.swRaster,
-    st.opts?.swRaster,
-    frameHybrid.triangleBuffer || frameHybrid.controller ? frameHybrid : null,
-    config.triangleBuffer ? config : null,
-  ]);
-  const source: any = visBufferFirstDefined([frameRaster?.options, frameRaster, config.options, st.opts?.swRaster, config]);
-  const clusters: Array<{ screenExtentPx: number; triangleCount?: number }> | null = visBufferFirstDefined([
-    frame.survivingClusters,
-    frameHybrid.survivingClusters,
-    frameHybrid.clusters,
-    frameRaster?.survivingClusters,
-    config.survivingClusters,
-    source?.survivingClusters,
-  ]);
-  if (!Array.isArray(clusters)) return null;
-  const api = visBufferFirstDefined([
-    frameHybrid.api,
-    frameRaster?.api,
-    config.api,
-    typeof window !== "undefined" ? (window as any).__gosx_scene3d_sw_raster_wgpu_api : null,
-  ]);
-  const controller = visBufferFirstDefined([
-    frame.swRasterController,
-    frameHybrid.controller,
-    frameRaster?.controller,
-    source?.controller,
-    config.controller,
-    st.opts?.swRasterController,
-  ]);
-  const canCreate = typeof api?.createSWRasterWGPUController === "function" && Boolean(source?.triangleBuffer) && Boolean(source?.visBuffer);
-  if (!controller && !canCreate) return null;
-  return { scene, config, source, clusters, api, controller };
-}
-
-function visBufferAcquireHybridSWController(st: any, device: any, encoder: any, frame: VisBufferFrameInput, ctx: any, swTriangleCount: number): any {
-  if (ctx.controller) return ctx.controller;
-  const indirectArgsBuffer = ctx.scene.swIndirectArgsBuffer?.();
-  if (!indirectArgsBuffer || typeof encoder.beginComputePass !== "function") return null;
-  const width = Number.isFinite(ctx.source.width) ? ctx.source.width : frame.width;
-  const height = Number.isFinite(ctx.source.height) ? ctx.source.height : frame.height;
-  if (!(width > 0) || !(height > 0)) return null;
-  const previous = st.swRasterControllerCache;
-  if (previous && previous.source === ctx.source && previous.device === device && previous.width === width && previous.height === height) {
-    return previous.controller;
+function visBufferEncodeSWRaster(st: any, device: any, encoder: any, bufs: any, sw: { capacity: number }, listByteOffset: number, onReady?: () => void): void {
+  const buffer = (label: string, size: number) => device.createBuffer({ label: st.labelPrefix + label, size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const bound = [bufs.vertexPool, bufs.indexPool, bufs.meshlets, bufs.instancesMaterials, bufs.drawArgsAndVis, bufs.viewUniforms, listByteOffset];
+  let state = st.sw;
+  if (!state || state.width !== st.curW || state.height !== st.curH || state.capacity < sw.capacity || bound.some((value, i) => value !== state.bound[i])) {
+    visBufferDestroySW(st);
+    const words = st.curW * st.curH * st.samples;
+    const triangles = buffer("sw-triangles", sw.capacity * 4096), depth = buffer("sw-depth", words * 4), ids = buffer("sw-ids", words * 4);
+    const controller = (window as any).__gosx_scene3d_sw_raster_wgpu_api.createSWRasterWGPUController(device, {
+      triangleBuffer: triangles, depthBuffer: depth, visBuffer: ids, indirectArgsBuffer: bufs.drawArgsAndVis, indirectOffset: listByteOffset,
+      width: st.curW, height: st.curH, samples: st.samples, triangleCount: sw.capacity * 64, onChange: onReady,
+      setup: { structsWGSL: (window as any).__gosx_scene3d_gpu_scene_wgpu_api.WGSL_GPU_SCENE_STRUCTS, view: bufs.viewUniforms,
+        vertexPool: bufs.vertexPool, indexPool: bufs.indexPool, meshlets: bufs.meshlets, instancesMaterials: bufs.instancesMaterials },
+    });
+    state = st.sw = { width: st.curW, height: st.curH, capacity: sw.capacity, bound, triangles, depth, ids, controller };
   }
-  if (previous?.controller && typeof previous.controller.destroy === "function") previous.controller.destroy();
-  const controller = ctx.api.createSWRasterWGPUController(device, {
-    ...ctx.source,
-    width,
-    height,
-    triangleCount: swTriangleCount,
-    indirectArgsBuffer,
+  encoder.clearBuffer(state.depth);
+  encoder.clearBuffer(state.ids);
+  const raster = encoder.beginComputePass({ label: st.labelPrefix + "sw-raster" });
+  state.controller.dispatch(raster);
+  raster.end();
+  const merge = encoder.beginRenderPass({
+    label: st.labelPrefix + "sw-merge",
+    colorAttachments: [{ view: st.visViewObj, loadOp: "load", storeOp: "store" }],
+    depthStencilAttachment: { view: st.sampleDepthViewObj, depthLoadOp: "load", depthStoreOp: "store" },
   });
-  st.swRasterControllerCache = { source: ctx.source, device, width, height, controller };
-  st.swRasterController = controller;
-  st.swRasterControllerOwned = true;
-  return controller;
+  state.controller.merge(merge);
+  merge.end();
 }
 
-function visBufferExecuteHybridSWRaster(st: any, device: any, encoder: any, frame: VisBufferFrameInput): boolean {
-  const ctx = visBufferResolveHybridSW(st, frame);
-  if (!ctx) return false;
-  const threshold = Number.isFinite(ctx.config.thresholdPx) ? ctx.config.thresholdPx : 4;
-  const partition = ctx.scene.partitionSurvivingClusters(ctx.clusters, threshold);
-  if (!partition || partition.swTriangleCount <= 0) return false;
-  const controller = visBufferAcquireHybridSWController(st, device, encoder, frame, ctx, partition.swTriangleCount);
-  if (typeof controller?.dispatch !== "function" || typeof encoder.beginComputePass !== "function") return false;
-  const pass = encoder.beginComputePass({ label: "gosx-visbuffer-hybrid-sw-raster" });
-  try {
-    return ctx.scene.dispatchSWRaster(pass, controller);
-  } finally {
-    if (typeof pass?.end === "function") pass.end();
-  }
+function visBufferDestroySW(st: any): void {
+  if (!st.sw) return;
+  st.sw.controller.destroy();
+  for (const buffer of [st.sw.triangles, st.sw.depth, st.sw.ids]) visBufferDestroyTex(buffer);
+  st.sw = null;
+}
+
+// visBufferReadRasterCounts copies the last frame's cull counters back. It is
+// for diagnostics and tests; the renderer never waits on it.
+async function visBufferReadRasterCounts(st: any): Promise<Record<string, number> | null> {
+  const device = visBufferResolveDevice(st), buffers = st.gpuScene?.buffers?.();
+  if (st.disposed || !device || !buffers?.drawArgsAndVis) return null;
+  const staging = device.createBuffer({ label: st.labelPrefix + "raster-counts", size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  const encoder = device.createCommandEncoder();
+  encoder.copyBufferToBuffer(buffers.drawArgsAndVis, 48, staging, 0, 8);
+  encoder.copyBufferToBuffer(buffers.drawArgsAndVis, st.gpuScene.counts().swListByteOffset, staging, 8, 4);
+  device.queue.submit([encoder.finish()]);
+  await staging.mapAsync(GPUMapMode.READ);
+  const words = new Uint32Array(staging.getMappedRange());
+  const counts = { hardwareTriangles: words[0]!, softwareTriangles: words[1]!, softwareMeshlets: words[2]! };
+  staging.destroy();
+  return counts;
 }
 
 function visBufferControllerStats(st: any, negotiate: () => VisBufferNegotiation): Record<string, unknown> {
@@ -1661,17 +2108,18 @@ function visBufferDisposeController(st: any, ctrl: VisBufferController, dev: any
   st.disposed = true;
   const tileApi = (window as any).__gosx_scene3d_visbuffer_tile_classify_api;
   if (tileApi && typeof tileApi.releaseVisBufferTileBuffers === "function") tileApi.releaseVisBufferTileBuffers(st);
-  if (st.swRasterControllerOwned && st.swRasterController && typeof st.swRasterController.destroy === "function") st.swRasterController.destroy();
-  st.swRasterController = st.swRasterControllerCache = null;
-  st.swRasterControllerOwned = false;
+  visBufferDestroySW(st);
+  for (const buffer of st.tilePipelines?.params || []) buffer?.destroy?.();
+  st.tilePipelines = null;
   visBufferDestroyTargets(st);
+  visBufferDestroyLighting(st);
   visBufferDestroyTex(st.fallbackShadowTex);
   visBufferDestroyTex(st.residentTableTexture);
   st.residentTableTexture = st.residentTableView = st.residentTableSource = null;
   st.residentTableViews = [];
   st.fallbackShadowTex = st.fallbackShadowView = st.vsmCompSampler = st.materialTexSampler = null;
   st.rasterLayout = st.rasterPipeline = st.shadeLayout = st.shadePipeline = st.shadeTexLayout = st.shadeTexPipeline = st.vsmEvalLayout = st.vsmEvalPipeline = null;
-  st.shadeTexMode = "none"; st.shadeTexTableSize = 0;
+  st.shadeTexMode = "none"; st.shadeTexTableSize = 0; st.depthResolve = null;
   st.cachedVsmBG = st.cachedShadeBG = st.cachedShadeTexBG = st.cachedRasterBG = null;
   if (st.gpuScene && typeof st.gpuScene.dispose === "function") st.gpuScene.dispose();
   visAllControllers.delete(ctrl);
@@ -1800,7 +2248,12 @@ function visBufferExtractLighting(ctx: any) {
   };
 }
 
+const visBufferReported = new Set<string>();
 function visBufferFallbackResult(ok: boolean, mode: string, reason: string, fallbackDraws: any): Record<string, unknown> {
+  if (!ok && !visBufferReported.has(reason)) {
+    visBufferReported.add(reason);
+    console.warn("Scene3D visibility buffer is not drawing: " + reason);
+  }
   return {
     ok,
     rendered: false,
@@ -1835,10 +2288,13 @@ function visBufferFrameParams(ctx: any, ownerKey: any) {
     envIntensity: ctx.envIntensity, vsm: vsmBindings, inlineTiming: Boolean(ctx.inlineTiming), timestampWrites: ctx.timestampWrites,
     materialTextureViews: ctx.materialTextureViews ?? ctx.textureTableViews ?? ctx.textureViews,
     materials: ctx.materials,
-    hybridSW: ctx.hybridSW,
-    swRaster: ctx.swRaster,
-    swRasterController: ctx.swRasterController,
-    survivingClusters: ctx.survivingClusters ?? ctx.swRaster?.survivingClusters ?? ctx.hybridSW?.survivingClusters,
+    samples: ctx.samples,
+    onReady: ctx.onDAGReady,
+    lights: ctx.lights || ctx.bundle?.lights,
+    lighting: ctx.lighting,
+    hybridSW: ctx.hybridSW || ctx.options?.hybridSW || false,
+    tileClassify: Boolean(ctx.options?.tileClassify),
+    swRaster: ctx.swRaster || ctx.options?.swRaster || false,
   };
 }
 
@@ -1882,6 +2338,8 @@ function visBufferRenderFrame(ctx: any): Record<string, unknown> {
     visView: ctrl.visView(),
     normalRoughnessView: ctrl.normalRoughnessView(),
     shadowMaskView: ctrl.shadowMaskView(),
+    sampleDepthView: ctrl.sampleDepthView(),
+    samples: ctrl.samples(),
     fallbackDraws: extracted.fallbackDraws,
     syncStats,
     stats: ctrl.stats(),
@@ -1900,11 +2358,13 @@ const visForwardResources = new WeakMap<object, any>();
 
 function visBufferSeedForwardPass(ctx: any): void {
   const { owner, device, pass, vis, samples, specular } = ctx;
+  // The visibility targets have the main pass's samples, so each sample of the
+  // pass takes its own colour and depth.
   let cache = visForwardResources.get(owner);
-  if (!cache) {
-    cache = { pipelines: new Map(), layout: device.createBindGroupLayout({ entries: [
-      { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
-      { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth" } },
+  if (!cache || cache.samples !== samples) {
+    cache = { samples, pipelines: new Map(), layout: device.createBindGroupLayout({ entries: [
+      { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float", viewDimension: "2d-array" } },
+      { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth", multisampled: samples > 1 } },
     ] }) };
     visForwardResources.set(owner, cache);
   }
@@ -1915,13 +2375,13 @@ function visBufferSeedForwardPass(ctx: any): void {
     const specularValue = specular ? ", vec4f(0)" : "";
     const module = device.createShaderModule({ label: "gosx-visbuffer-seed", code: [
       "@vertex fn vertexMain(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(array<vec2f, 3>(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3))[i], 0, 1); }",
-      " @group(0) @binding(0) var color: texture_2d<f32>;",
-      " @group(0) @binding(1) var depth: texture_depth_2d;",
+      " @group(0) @binding(0) var color: texture_2d_array<f32>;",
+      ` @group(0) @binding(1) var depth: ${samples > 1 ? "texture_depth_multisampled_2d" : "texture_depth_2d"};`,
       " struct VisSeed { @location(0) color: vec4f, @builtin(frag_depth) depth: f32" + specularField + " };",
-      " @fragment fn seed(@builtin(position) pos: vec4f) -> VisSeed {",
-      "   let px = vec2i(pos.xy); let z = textureLoad(depth, px, 0);",
+      " @fragment fn seed(@builtin(position) pos: vec4f, @builtin(sample_index) s: u32) -> VisSeed {",
+      "   let px = vec2i(pos.xy); let z = textureLoad(depth, px, s);",
       "   if (z >= 1.0) { discard; }",
-      "   return VisSeed(textureLoad(color, px, 0), z" + specularValue + ");",
+      "   return VisSeed(textureLoad(color, px, s, 0), z" + specularValue + ");",
       " }",
     ].join("\n") });
     pipeline = ctx.createPipeline(device, "render", { label: "gosx-visbuffer-seed",
@@ -1935,10 +2395,11 @@ function visBufferSeedForwardPass(ctx: any): void {
     cache.pipelines.set(key, pipeline);
   }
   const cView = vis.outputView || vis.colorView;
-  if (!cache.bg || cache.bgColor !== cView || cache.bgDepth !== vis.depthView) {
-    cache.bgColor = cView; cache.bgDepth = vis.depthView;
+  const depthView = vis.sampleDepthView;
+  if (!cache.bg || cache.bgColor !== cView || cache.bgDepth !== depthView) {
+    cache.bgColor = cView; cache.bgDepth = depthView;
     cache.bg = device.createBindGroup({ layout: cache.layout, entries: [
-      { binding: 0, resource: cView }, { binding: 1, resource: vis.depthView },
+      { binding: 0, resource: cView }, { binding: 1, resource: depthView },
     ] });
   }
   pass.setPipeline(ctx.requirePipeline(pipeline));
@@ -1948,12 +2409,12 @@ function visBufferSeedForwardPass(ctx: any): void {
 
 Object.assign((window as any).__gosx_scene3d_visbuffer_wgpu_api, {
   wgpuVisBufferVSMEvalCS: visBufferVSMEvalCS,
+  rasterCounts: () => Promise.all(Array.from(visAllControllers, (c: any) => c.rasterCounts())),
   getController: visBufferGetController,
   releaseDAG: visBufferReleaseDAG,
   seedForwardPass: visBufferSeedForwardPass,
   forwardOpaque: visBufferForwardOpaque,
   renderVisBufferFrame: visBufferRenderFrame,
   buildResidentMaterialTextureTable: visBufferBuildResidentMaterialTextureTable,
-  encodeTileClassifiedShadePass: visBufferEncodeTileClassifiedShadePass,
   dispose: visBufferDisposeAll,
 });

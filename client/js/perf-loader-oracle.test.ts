@@ -136,6 +136,9 @@ async function visit(pair, page) {
 
   env.raf = installManualRAF(env.context);
   env.context.self = env.context;
+  if (!env.document.scripts) Object.defineProperty(env.document, "scripts", {get: () => env.document.querySelectorAll("script")});
+  // The fake DOM has appendChild only; inline head scripts use append.
+  env.document.head.append ||= (...nodes: any[]) => { for (const node of nodes) env.document.head.appendChild(node); };
   env.document.readyState = "loading";
   const {scripts, initial} = materialize(page, env);
   const manifest = JSON.parse(env.document.getElementById("gosx-manifest")?.textContent || "{}");

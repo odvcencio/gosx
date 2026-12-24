@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
+const { readWebGPULazyDispatchSource } = require("./scene3d-lazy-dispatch-source.ts");
 const stripTypeScriptTypes = (require("node:module") as any).stripTypeScriptTypes;
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -24,7 +25,7 @@ function loadDetector(): (bundle: any) => string[] {
 
 function loadDispatch(window: any): any {
   const context = vm.createContext({ window });
-  runSource(context, "client/runtime/scene3d/webgpu-lazy-feature-dispatch.ts");
+  vm.runInContext(stripTypeScriptTypes(readWebGPULazyDispatchSource(), { mode: "strip" }), context);
   return context;
 }
 
@@ -112,9 +113,10 @@ test("beauty W46 hooks match the live lazy feature dispatch", () => {
   const dispatch = loadDispatch(window);
   const bundle = { environment: { gpuDriven: true, foliage: true, waterWakes: true } };
   const hdr = { id: "hdr" };
+  dispatch.wgpuLazyWaterWakes({ device: {} }, {}, bundle, 0, 0, null); // runs before the preframe
   dispatch.wgpuLazyPreFrame({ device: {} }, {}, bundle, { bundle });
   dispatch.wgpuLazyPostFrame({ device: {} }, {}, { bundle, postTarget: { colorView: hdr } });
-  assert.deepEqual(calls, ["gpu-driven", "foliage", "water-wakes"]);
+  assert.deepEqual(calls, ["water-wakes", "gpu-driven", "foliage"]);
   dispatch.wgpuLazyDispose({ device: {} });
-  assert.deepEqual(calls, ["gpu-driven", "foliage", "water-wakes", "gpu-driven:dispose", "foliage:dispose", "water-wakes:dispose"]);
+  assert.deepEqual(calls, ["water-wakes", "gpu-driven", "foliage", "gpu-driven:dispose", "foliage:dispose", "water-wakes:dispose"]);
 });

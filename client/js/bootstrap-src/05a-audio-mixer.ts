@@ -12,7 +12,7 @@
   // first, so settings applied before the first user gesture survive until the
   // context exists.
   const GOSX_MIXER_STANDARD_BUSES = ["music", "sfx", "voice", "ui"];
-  const gosxMixerState = {
+  const gosxMixerState = (window.__gosx || (window.__gosx = {})).audioMixerState || (window.__gosx.audioMixerState = {
     context: null,
     master: null,
     compressor: null,
@@ -25,7 +25,7 @@
     reverb: { duration: 1.8, decay: 2.5, wet: 0.35, inNode: null, convolver: null, wetNode: null },
     impulseCache: new Map(),
     impulseCacheLimit: 4,
-  };
+  });
 
   function gosxMixerBusID(id) {
     return String(id || "master").trim() || "master";

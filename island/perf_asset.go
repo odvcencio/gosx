@@ -43,12 +43,16 @@ var DefaultPerfHeadScanner func(head string) ([]PerfHeadRef, error)
 // Model contents and video source/browser state require a non-nil
 // RuntimeFetches trace, including an empty trace proving no additional loads.
 type PerfAssetOptions struct {
-	Backend         string
-	Navigation      bool
-	NavigatorGPU    *bool
-	WebGPUAttempted *bool
-	TextLayout      bool
-	RuntimeFetches  []PerfRuntimeFetch
+	Backend    string
+	Navigation bool
+	// NavigationOnDemand says the finished document serves the loader in place
+	// of the navigation runtime (ShapeDocumentScripts), which then loads only
+	// when the visitor acts. The renderer never sees the body, so the caller says.
+	NavigationOnDemand bool
+	NavigatorGPU       *bool
+	WebGPUAttempted    *bool
+	TextLayout         bool
+	RuntimeFetches     []PerfRuntimeFetch
 	// HeadScanner lists the script and link tags in the rendered head. It
 	// defaults to DefaultPerfHeadScanner.
 	HeadScanner func(head string) ([]PerfHeadRef, error)
@@ -349,8 +353,10 @@ func (r *Renderer) PerfAssetUses(opts PerfAssetOptions) (*buildmanifest.PerfAsse
 				{"clustered-lights", r.requiredFeaturePath("scene3d-clustered-lights")},
 				{"gltf", r.bootstrapFeatureScene3dGLTFPath},
 				{"model-hydration", r.requiredFeaturePath("scene3d-model-hydration")},
+				{"offscreen-host", r.requiredFeaturePath("scene3d-offscreen-host")}, {"overlays", r.requiredFeaturePath("scene3d-overlays")}, {"controls", r.requiredFeaturePath("scene3d-controls")}, {"input", r.requiredFeaturePath("scene3d-input")}, {"webgpu-post", r.requiredFeaturePath("scene3d-webgpu-post")},
+				{"gpu-driven-host", r.requiredFeaturePath("scene3d-gpu-driven-host")},
 			} {
-				if gates[entry.name] {
+				if gates[entry.name] && (entry.name != "webgpu-post" && entry.name != "gpu-driven-host" || backend == "webgpu") {
 					if err := mark(public(entry.path), "startup", "always", base); err != nil {
 						return nil, err
 					}
@@ -457,7 +463,11 @@ func (r *Renderer) PerfAssetUses(opts PerfAssetOptions) (*buildmanifest.PerfAsse
 		}
 	}
 	if opts.Navigation {
-		if err := mark(public(runtimehost.ManagedNavigationAsset.Path), "startup", "always", public(runtimehost.HostCompatibilityAsset.Path)); err != nil {
+		asset := runtimehost.ManagedNavigationAsset
+		if opts.NavigationOnDemand {
+			asset = runtimehost.NavigationLoaderAsset
+		}
+		if err := mark(public(asset.Path), "startup", "always", public(runtimehost.HostCompatibilityAsset.Path)); err != nil {
 			return nil, err
 		}
 	}

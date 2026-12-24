@@ -93,7 +93,7 @@ function collectLazyFlagsFromSource(src: any, flags: Record<string, boolean>): v
     ["planarReflector", "planar-reflector"],
   ] as const) if (on(k)) flags[f] = true;
   const visBuffer = src.visBuffer;
-  if (on("swRaster") || sceneLazyEnabled(visBuffer?.hybridSW)) flags["sw-raster"] = true;
+  if (on("swRaster") || sceneLazyEnabled(visBuffer?.hybridSW)) flags["sw-raster"] = flags.visbuffer = true;
   if (sceneLazyEnabled(visBuffer?.tileClassify)) flags["visbuffer-tile"] = true;
   if (on("radianceCascades") || sceneLazyEnabled(src.gi?.radianceCascades)) flags["radiance-cascades"] = true;
   if (on("optics") || src.toneMapping === "agx" || src.toneMapping === "pbr-neutral") flags["optics"] = true;
@@ -158,10 +158,16 @@ function resolveLazyChunkMeta(spec: SceneLazyChunkSpec, opts?: SceneLazyLoadOpti
     if (tag) {
       const url = tag.dataset?.[spec.datasetKey] || tag.getAttribute?.(spec.urlAttr) || "";
       const integrity = tag.dataset?.[spec.integrityKey] || tag.getAttribute?.(spec.integrityAttr) || "";
-      return { url: String(url).trim(), integrity: String(integrity).trim() };
+      if (url) return { url: String(url).trim(), integrity: String(integrity).trim() };
     }
   } catch (_e) {}
-  return { url: "", integrity: "" };
+  // The post chain was part of the WebGPU chunk, so it has a default address
+  // like that chunk: a page that writes its own script tags keeps its effects.
+  return { url: spec.key === "webgpu-post" && !sceneHasChunkIndex() ? "/gosx/bootstrap-feature-scene3d-webgpu-post.js" : "", integrity: "" };
+}
+
+function sceneHasChunkIndex(): boolean {
+  return typeof resolveSceneSubFeatureURL === "function" && Boolean(resolveSceneSubFeatureURL("gosxScene3dChunksUrl", ""));
 }
 
 function reportLazyChunkIssue(key: string, url: string, error: any): void {
@@ -203,8 +209,8 @@ function sceneEnsureLazyChunkLoaded(key: string, opts?: SceneLazyLoadOptions): P
     return inflight;
   }
 
-  const meta = resolveLazyChunkMeta(spec, opts);
-  if (!meta.url) {
+  let meta = resolveLazyChunkMeta(spec, opts);
+  if (!meta.url && (opts?.resolveChunk || !sceneHasChunkIndex())) {
     const missingErr = new Error("scene3d-" + key + " chunk URL was not advertised");
     tel(key, "missing-url", { integrity: meta.integrity, error: missingErr.message });
     reportLazyChunkIssue(key, "", missingErr);
@@ -232,7 +238,12 @@ function sceneEnsureLazyChunkLoaded(key: string, opts?: SceneLazyLoadOptions): P
   }
 
   async function load() {
-    const retries = ["webgpu-water", "webgpu-crowd", "control-forms", "overlay-dom", "dom-regions", "text-atlas"].includes(key) ? 2 : 0;
+    if (!meta.url) {
+      const found = await sceneChunkAddress(key);
+      if (!found) throw new Error("scene3d-" + key + " chunk URL was not advertised");
+      meta = found;
+    }
+    const retries = ["webgpu-water", "webgpu-post", "webgpu-crowd", "control-forms", "overlay-dom", "dom-regions", "text-atlas"].includes(key) ? 2 : 0;
     for (let n = 0; ; n++) {
       try { return await attempt(); }
       catch (error) {
@@ -311,7 +322,29 @@ function sceneShaderWarmupSettle(meta: any, outcome: any): any {
 // sceneReleaseTextAtlases releases the atlas revisions a mount currently
 // holds; the chunk forgets a revision when its last mount lets go.
 function sceneReleaseTextAtlases(mount: any): void {
+  sceneDropTextAtlases(mount);
+  sceneReleaseXR(mount); // the mount's disposal path
+}
+
+function sceneDropTextAtlases(mount: any): void {
   (window as any).__gosx_scene3d_text_atlas_api?.release?.(mount);
+}
+
+// sceneRegisterXR gives a mount with props.xr its enter control, from the gated
+// XR chunk. It runs with every frame's metadata and attaches once per mount;
+// sceneReleaseXR removes the control when the mount is disposed.
+function sceneRegisterXR(props: any, mount: any): void {
+  if (!props?.xr || !mount || mount.__gosxScene3DXRRequested) return;
+  mount.__gosxScene3DXRRequested = true;
+  ensureSceneGatedFeatureLoaded("xr", "gosxScene3dXrUrl", "", true).then(function(api: any) {
+    if (mount.__gosxScene3DXRRequested) api.attach(mount, props);
+  }, function() {});
+}
+
+function sceneReleaseXR(mount: any): void {
+  if (!mount) return;
+  mount.__gosxScene3DXRRequested = false;
+  (window as any).__gosx_scene3d_xr_api?.detach?.(mount);
 }
 
 // sceneRegisterTextAtlases draws the scene's atlases. Atlases that arrive in a
@@ -319,8 +352,9 @@ function sceneReleaseTextAtlases(mount: any): void {
 // The mount is forwarded so the chunk can refcount revisions per mount, and
 // dropping the list releases the mount's revisions.
 function sceneRegisterTextAtlases(props: any, mount: any): void {
+  sceneRegisterXR(props, mount);
   const list = props && props.textAtlases;
-  if (!Array.isArray(list) || !list.length) { sceneReleaseTextAtlases(mount); return; }
+  if (!Array.isArray(list) || !list.length) { sceneDropTextAtlases(mount); return; }
   const api: any = (window as any).__gosx_scene3d_text_atlas_api;
   if (api) return api.register(list, mount);
   ensureSceneGatedFeatureLoaded("text-atlas", "gosxScene3dTextAtlasUrl", "").then(function() {

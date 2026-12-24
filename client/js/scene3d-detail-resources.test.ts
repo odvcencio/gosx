@@ -34,7 +34,7 @@ function detailRenderer() {
   c.sceneWebGPUBakeDetailAtlas = () => {};
   c.wgpuLoadTexture = () => null;
   const start = renderer.indexOf("    pipeState.detailResources = sceneWebGPUPrepareDetailFrame");
-  const end = renderer.indexOf("    var frameNowMS", start);
+  const end = renderer.indexOf("    const { frameNowMS", start);
   assert.ok(start >= 0 && end > start);
   const prepare = renderer.indexOf("    pipeState.detailResources = sceneWebGPUEnsureDetailResources");
   const prepareEnd = renderer.indexOf("\n", prepare);

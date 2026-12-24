@@ -102,7 +102,7 @@ async function recordingHarness(vendor = "") {
       this.events.length = 0;
     },
   };
-  const harness = await createBoardWebGPUHarness({
+  const harness = await createBoardWebGPUHarness({ modelChunk: true,
     fresh: true,
     fakeDeviceOptions: { renderBundles: true, timestampQuery: true },
     configureDevice(device: any) {

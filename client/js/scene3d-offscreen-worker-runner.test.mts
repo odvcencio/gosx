@@ -140,8 +140,8 @@ test("transport supports init, error callbacks and releases its one-frame window
 });
 
 test("mount worker routing retains main-thread fallback for unavailable and throwing offscreen APIs", () => {
-  const source = fs.readFileSync(path.join(__dirname, "../runtime/scene3d/mount.ts"), "utf8");
-  assert.match(source, /function sceneCreateOffscreenWorkerRoute\(canvas: any, selectedBackend: any\)/);
+  const source = fs.readFileSync(path.join(__dirname, "../runtime/scene3d/mount-offscreen.ts"), "utf8");
+  assert.match(source, /function sceneCreateOffscreenWorkerRoute\(canvas: any, selectedBackend: any,/);
   assert.match(source, /typeof Worker === "undefined"/);
   assert.match(source, /typeof transfer !== "function"/);
   assert.match(source, /transfer\.call\(canvas\)/);

@@ -7,6 +7,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+const { readSceneCoreSource, readSceneMountWebGLSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
 
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -25,10 +26,10 @@ function hydrationFixture() {
   for (const name of ["10-runtime-primitives.ts", "10-runtime-scene-utils.ts", "11-scene-math.ts", "12-scene-geometry.ts", "13-scene-material.ts", "14-scene-lighting.ts", "15-scene-draw-plan.ts"]) {
     vm.runInContext(read("bootstrap-src", name), c, { filename: name });
   }
-  const core = read("bootstrap-src", "10-runtime-scene-core.ts");
+  const core = readSceneCoreSource();
   vm.runInContext(core.slice(0, core.indexOf("// Scene3D shared API")), c, { filename: "10-runtime-scene-core.ts" });
   vm.runInContext("Object.assign(window.__gosx_scene3d_api,{sceneNormalizeParentMatrix,sceneNormalizeDirection});", c);
-  for (const name of ["model-pose-data.ts", "mount-webgl.ts", "gltf.ts", "animation.ts"]) vm.runInContext(transpile(read("..", "runtime", "scene3d", name)), c, { filename: name });
+  for (const name of ["model-pose-data.ts", "mount-webgl.ts", "gltf.ts", "animation.ts"]) vm.runInContext(transpile(name === "mount-webgl.ts" ? readSceneMountWebGLSource() : read("..", "runtime", "scene3d", name)), c, { filename: name });
   c.gosxSceneEmit = () => {};
   // The feature chunks are already on the page: a gated feature resolves to its published API.
   c.ensureSceneGatedFeatureLoaded = (kind: string) => Promise.resolve(c.window["__gosx_scene3d_" + kind + "_api"]);

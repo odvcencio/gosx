@@ -108,6 +108,8 @@ The runtime requests each optional WebGPU feature when the scene uses it.
 | `scene3d-splat` | `[]scene.SplatIR` (`Props.Splats`) | `data-gosx-scene3d-splat-url` (`bootstrap-feature-scene3d-splat.js`) |
 
 - **Detection & Resolution**: `scene.DetectLazyFeatures(propsJSON)` and `scene.ParseLazyFeatures(propsJSON)` scan `Scene3D` props; `island.Renderer.ResolveLazyChunks` emits `<key>-url` and `<key>-integrity` attributes only for enabled keys (plus `data-gosx-scene3d-gpu-bvh-url` when `gi` or `pathtracer` is active).
+- **Chunks switched on later**: a page lists the addresses of the chunks its scene uses when it is served. Its scene script also names `scene3d-chunks.<hash>.json`, an index of every chunk, which the browser fetches once if a command, island, Go program or hub switches on a setting that needs another chunk. `gosx build` and the static export write the index beside the chunks. A program that serves the runtime files itself, instead of through `server.App`, can serve the index with `island.SceneChunkIndexFile(name)`; if it does not, the browser takes each chunk under its source name, such as `bootstrap-feature-scene3d-controls.js`, from the folder of the scene script.
+- **Content-Security-Policy**: GoSX sends no `connect-src` limit by default; if your policy sets `connect-src` (or only `default-src`), allow the origin that serves the runtime assets, or later settings cannot load their chunks.
 - **Geometry & Acceleration Baking**: `assetpipe/meshlet` (`Build`, `BuildDAG`, `SelectDAGCut`) builds deterministic 64-vertex / 124-triangle meshlets and QEM LOD DAGs; `scene/gpu_bvh_pack.go` builds 16-byte-aligned `"GBVH"` v1 SAH BVH packs.
 
 ### Use a trained lighting model
@@ -182,7 +184,148 @@ The renderer selects a level using the projected error in pixels. Zero uses
 the finest level. Keep ordinary geometry available while the hierarchy loads
 and for devices that use forward rendering.
 
+### Shadows, small triangles and radiance cascades
+
+The visibility buffer receives the same shadows as forward drawing: the
+cascaded shadow maps, or virtual shadow maps when `VSM` is on. It does not
+apply image-based lighting, light probes, rect area lights or the shadows of
+point and extra spot lights.
+
+It draws static, opaque, back-face-culled meshes whose material uses only
+color, emissive, roughness, metalness, IOR, clearcoat and unlit. The forward
+pass draws everything else in the same picture: double-sided, mirrored, cut
+away, overlay, skinned, morphing and dynamic meshes, and materials with any
+other setting, such as a texture or a map. `MeshletMaxVertices` and
+`MeshletMaxTriangles` (at most 64) size its meshlets. `TileClassify` shades in
+screen tiles by material, for scenes with at most eight materials.
+
+Its edges are antialiased like ordinary drawing: with `MSAASamples` or
+`Antialias` giving four samples, the visibility targets have four samples too,
+and each triangle in a pixel is shaded once. That costs about 64 more bytes of
+GPU memory per pixel than one sample (about 130 MB at 1920x1080). The samples are
+resolved before tone mapping, so an edge against a very bright background looks
+harder than one against a darker background.
+
+`SWRaster`, or `VisBufferConfig.HybridSW`, rasterizes meshlets whose triangles
+are only a few pixels wide in a compute pass. `SWRaster` turns the visibility
+buffer on. It uses 4 KiB of GPU memory per visible meshlet and 8 bytes per
+sample, so 32 bytes per pixel with four samples. It covers samples by the
+hardware's rules, so meshlets drawn by both meet without gaps; a meshlet more
+than 90 pixels across stays in hardware. Every triangle stays in hardware on a
+device with fewer than six storage buffers per shader stage, and in a picture
+whose samples do not fit in one storage buffer: with four samples, above 8.4
+million pixels at the usual limit of 128 MiB.
+
+`RadianceCascades` adds screen-space bounce light from the bright parts of the
+image to the scene color, with or without `GI`.
+
 ---
+
+### Grass
+
+`Environment.Foliage` draws a WebGPU grass field centred on the origin. With
+`Terrain`, the field is centred on the terrain and is never larger than it. A
+plain `Enabled` uses the defaults. To set the field, start from `NewFoliageField`:
+
+```go
+field := scene.NewFoliageField(
+	scene.WithFoliageWind(0.35, 1.2),
+	scene.WithFoliageColors("#143d0a", "#57951f"),
+	scene.WithFoliageTrampleNodes("player"),
+)
+field.BladeCount = 200_000
+props.Environment.Foliage = &scene.FoliageConfig{Enabled: true, Field: &field}
+```
+
+The grass is lit by the scene's ambient, hemisphere, directional, point and spot
+lights, by its image-based light or environment map, and by fog. It receives the
+directional shadow map. It follows terrain height. Named meshes and posed nodes
+press it down as they move. Settings can change while the scene runs; a new
+`BladeCount` rebuilds the field.
+
+Limits: grass casts no shadows. It does not receive point or spot light shadows.
+Rect-area lights do not reach it. Image-based light adds diffuse light only, with
+no specular reflection. If the device's buffer limits cannot
+hold `BladeCount`, the browser draws as many as fit and reports
+`foliage-blade-count`.
+
+### Studio lighting, mirrors and tone mapping
+
+Three `scene.Environment` settings change how a scene looks. All three need the
+WebGPU renderer. On the WebGL2 fallback the scene draws without them.
+
+```go
+scene.Environment{
+	StudioIBL:       &scene.StudioIBLConfig{Enabled: true, Preset: "sunset"},
+	PlanarReflector: &scene.PlanarReflectorConfig{Enabled: true, MirrorNode: "floor", Roughness: 0.2},
+	Optics:          &scene.OpticsConfig{Enabled: true, ToneMapping: "agx"},
+}
+```
+
+`StudioIBL` generates studio lights and uses them as the environment map of
+every PBR material. Presets: `studio` (default), `sunset`, `dawn`, `midnight`,
+`cyber-neon`, `gallery`, `product-softbox`, `showroom`, `dramatic-rim` and
+`golden-hour`. The maps are generated once per preset. An authored environment
+map (`IBL`, `EnvironmentMap` or a neural sky) wins: the studio is then ignored,
+the console warns once, and the mount reports
+`data-gosx-scene3d-studio-ibl="ignored-authored-environment"`. The maps light
+the materials only; they are not drawn as a background. With `Probes`, the
+studio lights everything outside the probe boxes, and its maps are generated at
+the probes' size.
+
+`PlanarReflector` renders the scene a second time from the mirrored camera and
+draws it on one flat mesh.
+
+| Field | Meaning | Default |
+| --- | --- | --- |
+| `MirrorNode` | ID of the flat mesh that reflects | the first plane mesh |
+| `Reflectivity` | share of the reflection in the surface colour, 0 to 1 | 0.8 |
+| `Roughness` | blur width, 0 (sharp) to 1 | 0 |
+| `BlurPasses` | blur repeats, 1 to 4; needs `Roughness` above 0 | 1 |
+
+Limits: one mirror, which must be flat. The reflection shows opaque meshes and
+instances with built-in materials. It leaves out transparent objects, the sky,
+clouds, custom-shader materials, particles, water and lines. It does not run
+compute passes again, so GPU-culled objects outside the main view may be
+missing from it. The second pass roughly doubles the draw calls for the objects
+it shows. The mount reports `data-gosx-scene3d-planar-reflector` as `active`,
+`no-mirror`, `mirror-not-flat`, `behind-mirror`, `mirror-edge-on`, `out-of-view`
+or `pending`. No second pass runs while the mirror is outside the view.
+
+`Optics` replaces the renderer's tone mapping with `agx` (default) or
+`pbr-neutral`; the image is tone mapped once. Setting
+`Environment.ToneMapping` to one of those two names turns it on as well, for
+tone-mapping steps that ask for AgX or Neutral. An authored ACES or Filmic
+`Tonemap` keeps its curve unless `Optics` is enabled. A flat background colour
+shows as authored, and a transparent canvas stays transparent. It uses the
+post-processing path, with the memory that costs.
+
+### Selena particles, post chain and frame graph
+
+These three settings work on WebGPU only. A page on the WebGL2 fallback shows the scene without them.
+
+```go
+props.Environment.SelenaEffect = &scene.SelenaEffectConfig{
+	Enabled: true, ParticleCount: 1500,
+	Center: &scene.Vector3{Y: 1.5}, Radius: 0.5, Color: "#40ff60",
+}
+props.Environment.SelenaPostChain = &scene.SelenaPostChainConfig{
+	Enabled: true,
+	Passes: []scene.SelenaPostPass{
+		{Params: map[string]float64{"bloomStrength": 0.8, "vignetteStrength": 0}},
+		{Params: map[string]float64{"exposure": 0.9, "bloomStrength": 0}},
+	},
+}
+props.Environment.FrameGraph = &scene.FrameGraphConfig{Enabled: true}
+```
+
+**Particles.** They follow a curl-noise flow inside a sphere, glow additively (where many overlap, the sum turns white, as bright light does; use fewer or smaller particles to keep the colour), and are hidden by opaque objects in front of them. They draw after water and glass, and move once per frame, however many views the frame has. `Speed` scales the flow, up to 20; `0` holds them still. A live change to colour, centre, radius, size or speed applies to the running particles; a new `ParticleCount` restarts them. Limits: at most 262144 particles; they cast and receive no shadows; they add their light on top of transparent objects in front of them.
+
+**Post chain.** The passes run in order on the finished linear HDR image, transparent objects included, before tone mapping and before any `PostFX`. The scene is tone mapped once. Every pass is the built-in cinematic pass, so a pass with no settings applies bloom, a colour fringe, a vignette and grain again. Bloom is a soft glow with a horizontal streak, taken from light above 1: the streak is a thin line beside a small highlight and soft light without hard edges beside a large one. `bloomStrength` scales both, and `0` draws neither. The colour fringe is zero at the centre of the picture and grows outwards: `chromaticAberration` is the shift in pixels at the left and right edges (the top and bottom of a tall picture). Use `PassCount` for passes with default settings, or `Passes` to set each one; at most 8. The passes of `PassCount` share the default `bloomStrength`, so that more of them do not mean more glow; a pass listed in `Passes` has the strength it asks for. To run your own Selena shader, use a `CustomPost` post effect.
+
+**Frame graph.** It plans the post chain's textures and reuses the scene image as one of them: two or more passes then need one extra full-size texture instead of two, and an even number of passes needs no copy back. The picture is the same. It changes nothing without a post chain.
+
+A chain with bloom also holds one set of small glow and streak textures, shared by its passes, with or without the frame graph: together less than half the size of one full-size texture.
 
 ## 6. 64-Bit Floating Origin, World Streaming, Physics, Motion & 3D NavMesh
 ## 6. 64-Bit Floating Origin, World Streaming, Physics, Motion & 3D NavMesh

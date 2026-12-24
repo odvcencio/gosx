@@ -114,7 +114,7 @@ fn studioRadiance(dir: vec3f) -> vec3f {
     color = color + vec3f(0.03, 1.0, 0.68) * studioSoftbox(dir, vec3f(-0.9, 0.0, 0.22), vec3f(0.23, 0.0, 0.97), vec2f(0.12, 0.52), 0.05, vec3f(0.03, 1.0, 0.68), 8.0);
     color = color + vec3f(1.0, 0.025, 0.48) * studioSoftbox(dir, vec3f(0.9, -0.05, -0.3), vec3f(0.32, 0.0, 0.95), vec2f(0.12, 0.48), 0.05, vec3f(1.0, 0.025, 0.48), 9.0);
   }
-  return max(color * params.control.x, vec3f(0.0));
+  return max(color * params.control.y, vec3f(0.0));
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -228,9 +228,9 @@ fn diffuseColor(normal: vec3f, count: u32) -> vec3f {
     let tangent = normalize(cross(helper, normal));
     let bitangent = cross(normal, tangent);
     let lightDir = normalize(tangent * localDir.x + bitangent * localDir.y + normal * localDir.z);
-    let lightWeight = max(dot(normal, lightDir), 0.0);
-    sum = sum + readCube(lightDir) * lightWeight;
-    weight = weight + lightWeight;
+    // The samples already follow the cosine lobe, so each counts once.
+    sum = sum + readCube(lightDir);
+    weight = weight + 1.0;
     index = index + 1u;
   }
   return sum / max(weight, 0.001);
@@ -243,12 +243,13 @@ fn prefilterStudioCube(@builtin(global_invocation_id) gid: vec3u) {
   let uv = (vec2f(gid.xy) + vec2f(0.5)) / f32(size);
   let normal = cubeDir(gid.z, uv);
   let count = max(params.dimensions.w, 1u);
-  let color = prefilteredColor(normal, params.control.x, count) * params.control.y;
+  // The radiance cube already carries the preset intensity.
+  let color = prefilteredColor(normal, params.control.x, count);
   textureStore(outputCube, vec2i(gid.xy), i32(gid.z), vec4f(color, 1.0));
   if (params.dimensions.y == 0u && gid.x < u32(params.control.z) && gid.y < u32(params.control.z)) {
     let diffuseUV = (vec2f(gid.xy) + vec2f(0.5)) / params.control.z;
     let diffuseNormal = cubeDir(gid.z, diffuseUV);
-    let diffuse = diffuseColor(diffuseNormal, count) * params.control.y;
+    let diffuse = diffuseColor(diffuseNormal, count);
     textureStore(irradianceCube, vec2i(gid.xy), i32(gid.z), vec4f(diffuse, 1.0));
   }
 }
@@ -313,11 +314,24 @@ interface StudioIBLDevice {
   }): unknown;
 }
 
+export interface StudioIBLShape {
+  readonly radianceTexture: unknown;
+  readonly irradianceTexture: unknown;
+  readonly size: number;
+  readonly irradianceSize: number;
+}
+
 export interface StudioIBLController {
   generate(encoder: StudioIBLEncoder, preset?: StudioIBLPresetName): void;
   cubemapView(): StudioIBLTextureView;
   prefilteredView(): StudioIBLTextureView;
   irradianceView(): StudioIBLTextureView;
+  // The same maps as one-layer cube arrays, the shape the PBR shader samples.
+  prefilteredArrayView(): StudioIBLTextureView;
+  irradianceArrayView(): StudioIBLTextureView;
+  mipLevelCount(): number;
+  // The textures behind the two array views, and their edge lengths.
+  shape(): StudioIBLShape;
   preset(): StudioIBLPresetName;
   dispose(): void;
 }
@@ -325,6 +339,7 @@ export interface StudioIBLController {
 const PRESET_NAMES: readonly StudioIBLPresetName[] = [
   "studio", "sunset", "dawn", "midnight", "cyber-neon", "gallery", "product-softbox", "showroom", "dramatic-rim", "golden-hour",
 ];
+const COPY_SOURCE = 0x01;
 const TEXTURE_BINDING = 0x04;
 const STORAGE_BINDING = 0x08;
 const BUFFER_COPY_DST = 0x08;
@@ -368,18 +383,19 @@ export function createStudioIBLController(device: StudioIBLDevice, opts: StudioI
     format: "rgba16float",
     usage: TEXTURE_BINDING | STORAGE_BINDING,
   });
+  // COPY_SRC: environment probes copy these two maps into their own arrays.
   const prefilteredTexture = device.createTexture({
     label: "studio-ibl-prefiltered",
     size: { width: size, height: size, depthOrArrayLayers: 6 },
     mipLevelCount: mipLevels,
     format: "rgba16float",
-    usage: TEXTURE_BINDING | STORAGE_BINDING,
+    usage: COPY_SOURCE | TEXTURE_BINDING | STORAGE_BINDING,
   });
   const irradianceTexture = device.createTexture({
     label: "studio-ibl-irradiance",
     size: { width: irradianceSize, height: irradianceSize, depthOrArrayLayers: 6 },
     format: "rgba16float",
-    usage: TEXTURE_BINDING | STORAGE_BINDING,
+    usage: COPY_SOURCE | TEXTURE_BINDING | STORAGE_BINDING,
   });
   const cubeView = cubeTexture.createView({ dimension: "cube", baseArrayLayer: 0, arrayLayerCount: 6, mipLevelCount: 1 });
   const prefilteredView = prefilteredTexture.createView({ dimension: "cube", baseArrayLayer: 0, arrayLayerCount: 6, mipLevelCount: mipLevels });
@@ -401,6 +417,7 @@ export function createStudioIBLController(device: StudioIBLDevice, opts: StudioI
   const prefilterLayout = prefilterPipeline.getBindGroupLayout(0);
   const uniformBuffers: StudioIBLBuffer[] = [];
   let activePreset: StudioIBLPresetName = "studio";
+  let prefilteredArray: StudioIBLTextureView | null = null, irradianceArray: StudioIBLTextureView | null = null;
   let disposed = false;
 
   function makeUniform(label: string, data: Uint8Array): StudioIBLBuffer {
@@ -420,6 +437,8 @@ export function createStudioIBLController(device: StudioIBLDevice, opts: StudioI
     const choice = STUDIO_IBL_PRESETS[activePreset];
     const selectedIndex = presetIndex(activePreset);
     const intensityScale = intensity * choice.intensity;
+    // Only the buffers of the last generation stay alive.
+    for (const buffer of uniformBuffers.splice(0)) buffer.destroy();
     const generateBuffer = makeUniform("studio-ibl-generate-params", makeParams(size, selectedIndex, size, sampleCount, 0, intensityScale));
     const generateGroup = device.createBindGroup({
       label: "studio-ibl-generate-bindings",
@@ -471,7 +490,54 @@ export function createStudioIBLController(device: StudioIBLDevice, opts: StudioI
     cubemapView: () => cubeView,
     prefilteredView: () => prefilteredView,
     irradianceView: () => irradianceView,
+    prefilteredArrayView: () => prefilteredArray ||= prefilteredTexture.createView({ dimension: "cube-array", arrayLayerCount: 6, mipLevelCount: mipLevels }),
+    irradianceArrayView: () => irradianceArray ||= irradianceTexture.createView({ dimension: "cube-array", arrayLayerCount: 6, mipLevelCount: 1 }),
+    mipLevelCount: () => mipLevels,
+    shape: () => ({ radianceTexture: prefilteredTexture, irradianceTexture, size, irradianceSize }),
     preset: () => activePreset,
     dispose,
   };
+}
+
+// ---- Binding into the forward renderer's image-based lighting slots ----
+
+
+export function studioIBLAuthoredEnvironment(env: any): boolean {
+  if (!env) return false;
+  if (env.ibl && typeof env.ibl === "object") return true;
+  if (typeof env.envMap === "string" && env.envMap.trim()) return true;
+  return Boolean(env.sky && env.sky.mode === "physical" && env.sky.neuralIBL);
+}
+
+export function studioIBLReport(owner: any, status: string): void {
+  const mount = owner?.canvas?.parentNode;
+  if (typeof mount?.setAttribute === "function") mount.setAttribute("data-gosx-scene3d-studio-ibl", status);
+  if (owner._gosxStudioIBLStatus === status) return;
+  owner._gosxStudioIBLStatus = status;
+  if (status === "ignored-authored-environment" && typeof console !== "undefined") {
+    console.warn("[gosx] Scene3D studioIBL is ignored: the scene has an authored environment map");
+  }
+}
+
+// studioIBLBind hands the maps to the forward renderer through the host the
+// renderer's chunk provides. That chunk's build shortens its own property
+// names, so this chunk never reads renderer state directly.
+export function studioIBLBind(host: any, state: any): boolean {
+  const controller = state.controller;
+  if (!host || !controller.prefilteredArrayView || !controller.irradianceArrayView) return false;
+  state.host = host;
+  state.maps ||= {
+    radianceView: controller.prefilteredView(), radianceArrayView: controller.prefilteredArrayView(),
+    irradianceView: controller.irradianceView(), irradianceArrayView: controller.irradianceArrayView(),
+    mipLevels: controller.mipLevelCount?.() ?? 1,
+    ...controller.shape?.(),
+  };
+  return host.bindStudioMaps(state.maps);
+}
+
+// studioIBLUnbind takes the maps out of the renderer again.
+export function studioIBLUnbind(owner: any, state: any): void {
+  state.host?.clearStudioMaps();
+  delete owner._gosxStudioIBLStatus;
+  owner?.canvas?.parentNode?.removeAttribute?.("data-gosx-scene3d-studio-ibl");
 }

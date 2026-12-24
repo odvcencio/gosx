@@ -6,6 +6,8 @@ import vm from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import rendererSourceSet from "./scene3d-renderer-source-set.ts";
+const { readSceneMountWebGLSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
+const { readSceneCoreSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
 
 const { readSceneRendererBackendSrc } = rendererSourceSet;
 
@@ -16,10 +18,12 @@ const srcDir = path.join(__dirname, "bootstrap-src");
 const runtimeDir = path.join(__dirname, "..", "runtime", "scene3d");
 
 function readSource(name) {
+  if (name === "10-runtime-scene-core.ts") return readSceneCoreSource();
   return fs.readFileSync(path.join(srcDir, name), "utf8");
 }
 
 function readRuntime(name) {
+  if (name.endsWith("mount-webgl.ts")) return readSceneMountWebGLSource();
   return fs.readFileSync(path.join(runtimeDir, name), "utf8");
 }
 
