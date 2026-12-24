@@ -971,8 +971,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d.js",
-      "sha256": "c2c7f07017700ff0e5639039d971646a376c4387531879edb92facdcdafa9e49",
-      "size": 644651,
+      "sha256": "2317687f63fb5fe2dca76f4f04396925d023e49faf1bc93df37cd6fefb654e6a",
+      "size": 644677,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1050,8 +1050,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "6c310aa159c33517d8ef3235e81629731dd37fdd7e4b98475acbc5701e807270",
-      "size": 2556222,
+      "sha256": "2ecc0a04b4c4716821f2927300e259cd02511f669f750c99a2b6557d136a76f7",
+      "size": 2556248,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1499,7 +1499,7 @@
     "client/runtime/scene3d/motion-blur-wgpu.ts": "b98a6813935eab582b060aa88e38d62aef3baf2ef772d399d15315b7057c4b7e",
     "client/runtime/scene3d/motion-blur.ts": "5f6061f9033a52e0c555d29c3a12fb28f418b05160f3432505c092fc244ed48f",
     "client/runtime/scene3d/mount-backend.ts": "79c7a0f651eb60211e16a5f8138083ee28604e86d6b2c6477ed5d35df7a03bc4",
-    "client/runtime/scene3d/mount-controls.ts": "b465ba9490ab7d9f3232169d97f9fe92e4bdc7c3146c935c88ffca0968d5fa34",
+    "client/runtime/scene3d/mount-controls.ts": "45c3be759480cc0ba374504870d421861a1cc1b1a02b432571f3ba81b392a04d",
     "client/runtime/scene3d/mount-frame-driver.ts": "fcdc41170db161ea9a9aeeb3e32796745f71b1275b91edbe28da1b89c49ba655",
     "client/runtime/scene3d/mount-input.ts": "a517b57ebfec2a1e71510a327523c1ae179924e3ecdcef93b094bac889713e5b",
     "client/runtime/scene3d/mount-lifecycle.ts": "f85a74b302e7bca59b98257ff34e553666782bf1d6eb5d79a7c899ff81470a24",
@@ -1516,7 +1516,7 @@
     "client/runtime/scene3d/mount-walk.ts": "aded70793cf8bcb440b67250d9d3d8dc2b904990ba33236850f240bb9d524f7e",
     "client/runtime/scene3d/mount-webgl.ts": "0bd4f5b3a1210b72b3dee62a688ef75052386c8e65ab794c6f2c0a791fc9952e",
     "client/runtime/scene3d/mount-zoom.ts": "d7a5f59b45c9a0b67c719949ebe075d2e9cd75701d252bb72a343c678c20e1df",
-    "client/runtime/scene3d/mount.ts": "91d1befcf45a9aa9cbe4af541635762b083d9d852ca74e34118f08bba9d1c587",
+    "client/runtime/scene3d/mount.ts": "57aab2d9e866efa9eee815155793a643ecba3b91653b66ded77816729d92a343",
     "client/runtime/scene3d/neural-brdf-wgpu.ts": "6fb30b9b8eb1b30fcc4bb843955b00f6364ce3b802bc808e47a035cbcb28652f",
     "client/runtime/scene3d/neural-denoise-wgpu.ts": "aab61c60dcf6a3969f20e428222ad78ac59b303f393110e762962a3172605d33",
     "client/runtime/scene3d/neural-ibl-wgpu.ts": "f5b8617cad267435740deb53155514b82b3d398aab5dda78a524ab550c08c189",

@@ -110,6 +110,7 @@
         }
       }
     }
+    bundle.cameraBound = cameraOverride;
     if (cameraOverride) applySceneControlsCamera(controls, bundle.sourceCamera || bundle.camera);
   }
 

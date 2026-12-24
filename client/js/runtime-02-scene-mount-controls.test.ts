@@ -423,6 +423,9 @@ test("Scene3D scroll camera offset moves camera by absolute scroll pixels", asyn
   assert.equal(mounted.handle.getCamera().y, -10);
   assert.equal(mounted.handle.getCamera().x, 1);
   assert.equal(mounted.handle.getCamera().z, 520);
+  raf.flush(48);
+  await Promise.resolve();
+  assert.equal(mounted.handle.getCamera().y, -10, "a drawn frame does not add the offset again");
 });
 
 test("Scene3D disposal cancels pending initial render before frame two", async () => {

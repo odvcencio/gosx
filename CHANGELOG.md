@@ -130,6 +130,9 @@
 - **Shadow cadence on WebGPU (`client/runtime/scene3d`, `scene`):**
   - On WebGPU, `QualityRung.ExpensivePassCadence` now skips shadow maps, as documented. A rung with a cadence of 3 redraws them every third frame. Before, WebGPU redrew them in every frame.
   - Automatic quality uses a cadence of 2 on its `balanced` tier and 3 on `survival`, so a shadow of a moving object can follow one or two frames late when a scene runs slowly. WebGL2 already did this.
+- **Optics lens and scroll offset (`client/runtime/scene3d`):**
+  - The optics lens magnifies once. In a moving scene the view zoomed in further with every frame and stayed there after the lens was off.
+  - `getCamera()` counts `scrollCameraOffset` once.
 
 ### Changed
 

@@ -2361,8 +2361,8 @@
       };
     }
     function readSceneSourceCamera() {
-      if (latestBundle && latestBundle.driverCamera) {
-        return sceneState.camera; // the driver's camera is not the page's
+      if (latestBundle && latestBundle.pageCamera) {
+        return sceneState.camera; // the bundle's camera has the controls, the lens and the scroll in it, or is a driver's
       }
       if (latestBundle && latestBundle.sourceCamera) {
         return latestBundle.sourceCamera;
@@ -3260,7 +3260,7 @@
           );
           effectiveBundle.splats = sceneStateSplats(sceneState, timeSeconds); effectiveBundle.deformables = Array.isArray(sceneState.deformables) ? sceneState.deformables : []; effectiveBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); effectiveBundle.waterShaderSourcesByID = mountedWaterShaderSources; effectiveBundle.gpuDriven = sceneState.gpuDriven; effectiveBundle.simAlpha = frameOwner.alpha; sceneState._settling = reason === "temporal-settle"; effectiveBundle.expensivePassCadence = sceneFrameCadence(sceneState, adaptiveQuality);
           sceneHydrateBundleWaterShaderSources(effectiveBundle, effectiveBundle.waterShaderSourcesByID);
-          effectiveBundle.driverCamera = Boolean(frameDriver.camera());
+          effectiveBundle.pageCamera = Boolean(frameDriver.camera());
           latestBundle = effectiveBundle;
           publishSceneFrameCamera(effectiveBundle.camera, reason);
           renderMountedFrame(effectiveBundle, now, frameStart);
@@ -3334,7 +3334,7 @@
       latestBundle.ribbons = sceneStateRibbons(sceneState); if (latestBundle.worldOrigin) latestBundle.ribbons = (window as any).__gosx_scene3d_world_stream_api.host.ribbons(sceneState, latestBundle.ribbons, latestBundle.worldOrigin);
       latestBundle.deformables = Array.isArray(sceneState.deformables) ? sceneState.deformables : [];
       latestBundle.simAlpha = frameOwner.alpha; latestBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); latestBundle.waterShaderSourcesByID = mountedWaterShaderSources; latestBundle.gpuDriven = sceneState.gpuDriven; latestBundle.computeBudgetScale = computeQualityScale; latestBundle.expensivePassCadence = expensivePassCadence; latestBundle.computeGraphs = Array.isArray(sceneState.computeGraphs) ? sceneState.computeGraphs : []; sceneHydrateBundleWaterShaderSources(latestBundle, latestBundle.waterShaderSourcesByID);
-      latestBundle.driverCamera = Boolean(frameDriver.camera());
+      latestBundle.pageCamera = !latestBundle.cameraBound || Boolean(frameDriver.camera());
       publishSceneFrameCamera(latestBundle.sourceCamera || latestBundle.camera, reason);
       // Both renderers report point admission after the quality filter.
       const qualityPoints = Array.isArray(latestBundle.points) ? latestBundle.points : {};
