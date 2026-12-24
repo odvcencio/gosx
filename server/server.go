@@ -33,6 +33,7 @@ import (
 	"m31labs.dev/gosx/internal/bundlepolicy"
 	"m31labs.dev/gosx/internal/httpcache"
 	"m31labs.dev/gosx/internal/mediatype"
+	"m31labs.dev/gosx/island"
 	"m31labs.dev/gosx/scheduled"
 )
 
@@ -932,6 +933,8 @@ func renderDocumentHTML(doc *DocumentContext) string {
 		headHTML += documentCompanionScripts(bodyAttrs, body, bodyHTML, doc.Nonce)
 	}
 
+	headHTML = island.ShapeDocumentScripts(headHTML, htmlAttrs, bodyAttrs, bodyHTML)
+
 	// Pre-size the builder to roughly the static template size plus
 	// the dynamic chunks. Avoids 2-3 grow doublings on a typical page.
 	var b strings.Builder
@@ -1130,7 +1133,7 @@ func (a *App) renderPageNode(ctx *Context, pattern string, body gosx.Node, defau
 
 func renderLegacyLayout(document, extraHead gosx.Node) gosx.Node {
 	rendered := gosx.RenderHTML(document)
-	head := gosx.RenderHTML(extraHead)
+	head := island.ShapeDocumentScripts(gosx.RenderHTML(extraHead), "", "", rendered)
 	if strings.TrimSpace(head) == "" {
 		return gosx.RawHTML(rendered)
 	}

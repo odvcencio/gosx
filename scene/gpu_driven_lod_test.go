@@ -124,17 +124,26 @@ func TestGPUDrivenBatchOptionsAndValidation(t *testing.T) {
 		t.Fatalf("options did not configure batch as expected: %+v", batch)
 	}
 
+	// A batch may leave out its levels, or a level its vertex range.
+	for name, valid := range map[string]GPUDrivenBatch{
+		"no lods":          {Name: "b", MaxInstances: 1},
+		"zero index count": {Name: "b", MaxInstances: 1, LODs: []GPUDrivenLODLevel{{MeshID: "m"}}},
+	} {
+		if err := valid.Validate(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
 	invalid := []struct {
 		name  string
 		batch GPUDrivenBatch
 	}{
 		{name: "empty name", batch: GPUDrivenBatch{LODs: []GPUDrivenLODLevel{{MeshID: "m", IndexCount: 3}}, MaxInstances: 1}},
 		{name: "zero capacity", batch: GPUDrivenBatch{Name: "b", LODs: []GPUDrivenLODLevel{{MeshID: "m", IndexCount: 3}}}},
-		{name: "no lods", batch: GPUDrivenBatch{Name: "b", MaxInstances: 1}},
 		{name: "missing mesh", batch: GPUDrivenBatch{Name: "b", MaxInstances: 1, LODs: []GPUDrivenLODLevel{{IndexCount: 3}}}},
-		{name: "zero index count", batch: GPUDrivenBatch{Name: "b", MaxInstances: 1, LODs: []GPUDrivenLODLevel{{MeshID: "m"}}}},
 		{name: "negative max distance", batch: GPUDrivenBatch{Name: "b", MaxInstances: 1, LODs: []GPUDrivenLODLevel{{MeshID: "m", MaxDistance: -1, IndexCount: 3}}}},
 		{name: "infinite radius", batch: GPUDrivenBatch{Name: "b", MaxInstances: 1, LODs: []GPUDrivenLODLevel{{MeshID: "m", MinScreenRadius: float32(math.Inf(1)), IndexCount: 3}}}},
+		{name: "five lods", batch: GPUDrivenBatch{Name: "b", MaxInstances: 1, LODs: []GPUDrivenLODLevel{{MeshID: "a"}, {MeshID: "b"}, {MeshID: "c"}, {MeshID: "d"}, {MeshID: "e"}}}},
 		{name: "increasing radius threshold", batch: GPUDrivenBatch{Name: "b", MaxInstances: 1, LODs: []GPUDrivenLODLevel{{MeshID: "high", MinScreenRadius: 0.1, IndexCount: 3}, {MeshID: "low", MinScreenRadius: 0.2, IndexCount: 3}}}},
 	}
 	for _, test := range invalid {

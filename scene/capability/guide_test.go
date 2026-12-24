@@ -90,7 +90,7 @@ func TestPublishedSupportTableIsCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := mustRead(t, "../../docs/scene3d-renderers.md")
-	if !strings.HasSuffix(page, want.String()) {
+	if !strings.Contains(page, want.String()) {
 		t.Error("docs/scene3d-renderers.md does not match the tables; run go generate ./scene/capability")
 	}
 }

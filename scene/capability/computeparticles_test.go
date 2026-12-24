@@ -117,9 +117,10 @@ func TestComputeParticlesWebGLSubstitutesACPUMirror(t *testing.T) {
 	// empty and the cell would have to exclude.
 	webgl := readRenderer(t, webglRendererPath)
 	for _, symbol := range []string{
-		"function syncComputeParticleSystems(entries: any) {",
+		"function sceneWebGLSyncComputeParticles(state: any, entries: any) {",
 		"system: createSceneParticleSystem(null, entry),",
-		"buildComputePointsEntries(bundle.computeParticles, frameTimeSeconds)",
+		"system.update(deltaTime, currentTime);",
+		"sceneWebGLComputePointsEntries(computeParticles, bundle.computeParticles, frameTimeSeconds)",
 	} {
 		if !strings.Contains(webgl, symbol) {
 			t.Errorf("expected %q in %s: WebGL2 must run the CPU mirror, or compute-particles has to "+

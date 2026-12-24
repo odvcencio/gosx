@@ -5,6 +5,8 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+const { readSceneMountWebGLSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
+const { readSceneCoreSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
 
 const ts = createRequire(new URL('../runtime/package.json', import.meta.url))('typescript');
 const transpile = (source: string) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -216,7 +218,7 @@ test("one decoder serves a dense frame and reordered membership falls back witho
 
 test("legacy retained pose application reaches the existing crowd animation rows", () => {
   const { context, bridge } = runtime();
-  const rendererSource = fs.readFileSync(path.join(directory, "..", "runtime", "scene3d", "mount-webgl.ts"), "utf8");
+  const rendererSource = readSceneMountWebGLSource();
   const start = rendererSource.indexOf("function scenePrepareRigidInstancePatch(");
   const end = rendererSource.indexOf("function sceneRigidMembershipModelID(", start);
   assert.ok(start > 0 && end > start);
@@ -236,7 +238,7 @@ test("legacy retained pose application reaches the existing crowd animation rows
     context.sceneInstancedGLBHydrationTemplates.set(model, 'hero-template');
     return model;
   });
-  const crowdSource = fs.readFileSync(path.join(directory, "bootstrap-src", "10-runtime-scene-core.ts"), "utf8");
+  const crowdSource = readSceneCoreSource();
   vm.runInContext(transpile(crowdSource.slice(crowdSource.indexOf("  function sceneCommitCrowdPoseUpdates("), crowdSource.indexOf("  // ---- Batch parent"))), context);
   vm.runInContext(transpile(fs.readFileSync(path.join(directory, "..", "runtime", "scene3d", "model-pose-data.ts"), "utf8")), context);
   // Older cached command chunks lack the optional fast path. Keep this
@@ -298,12 +300,12 @@ test("retained poses reuse only unchanged scalar declarations", () => {
 
 test("rigid pose staging samples shared atlas rows once without sharing committed storage", () => {
   const { context } = runtime();
-  const src = fs.readFileSync(path.join(directory, "..", "runtime", "scene3d", "mount-webgl.ts"), "utf8");
+  const src = readSceneMountWebGLSource();
   context.sceneInstancedGLBTints = new WeakMap();
   context.sceneInstancedGLBHydrationTemplates = new WeakMap();
   context.sceneReusableRigidInstance = () => true;
   vm.runInContext(transpile(src.slice(src.indexOf("function scenePrepareRigidInstancePatch("), src.indexOf("function sceneCommitRigidInstancePatch("))), context);
-  const core = fs.readFileSync(path.join(directory, "bootstrap-src", "10-runtime-scene-core.ts"), "utf8");
+  const core = readSceneCoreSource();
   vm.runInContext(transpile(core.slice(core.indexOf("  function sceneCommitCrowdPoseUpdates("), core.indexOf("  // ---- Batch parent"))), context);
   let calls = 0;
   const sample = (atlas: any, pose: any, out: Float32Array) => {

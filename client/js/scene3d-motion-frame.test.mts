@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+const { readSceneMountWebGLSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
 
 const ts = createRequire(new URL('../runtime/package.json', import.meta.url))('typescript');
 const transpile = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -250,7 +251,7 @@ test("applyMountedMotionFrame rejects when updateRigidMotion cannot retain, and 
 
 test("applyMountedMotionFrame reaches sceneUpdateRigidInstanceMotion and writes a GPU motion record", () => {
   const { context, bridge } = runtime();
-  const rendererSource = fs.readFileSync(path.join(directory, "..", "runtime", "scene3d", "mount-webgl.ts"), "utf8");
+  const rendererSource = readSceneMountWebGLSource();
   const start = rendererSource.indexOf("function sceneUpdateRigidInstanceMotion(");
   const end = rendererSource.indexOf("function sceneRigidMembershipModelID(", start);
   assert.ok(start > 0 && end > start);
@@ -304,7 +305,7 @@ test("applyMountedMotionFrame reaches sceneUpdateRigidInstanceMotion and writes 
 
 test("sceneUpdateRigidInstanceMotion fails closed when the backend has no GPU-motion crowd path", () => {
   const { context, bridge } = runtime();
-  const rendererSource = fs.readFileSync(path.join(directory, "..", "runtime", "scene3d", "mount-webgl.ts"), "utf8");
+  const rendererSource = readSceneMountWebGLSource();
   const start = rendererSource.indexOf("function sceneUpdateRigidInstanceMotion(");
   const end = rendererSource.indexOf("function sceneRigidMembershipModelID(", start);
   vm.runInContext(transpile(rendererSource.slice(start, end)), context);

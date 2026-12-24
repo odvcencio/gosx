@@ -261,7 +261,7 @@ test("settling WebGPU has no extra animation-frame boundary", async () => {
   const api = sourceSection("../runtime/scene3d/mount-webgl.ts", "  async function ensurePreferredWebGPUBackend", "  function ensureWebGLFeatureLoaded", vm.createContext({
     window: { __gosx_scene3d_webgpu_probe_ready: async () => { preparation.push("probe"); return true; } },
     sceneCapabilityWebGPUPreference: () => "prefer",
-    sceneNeedsWebGLForWebGPUCoverage: () => false,
+    sceneNeedsWebGLForWebGPUCoverage: () => false, sceneNeedsWebGPUPost: () => false,
     ensureWebGPUFeatureLoaded: async () => { preparation.push("load"); },
     sceneWebGPUAvailable: () => true, sceneNextFrame: async () => { frames++; },
   }));

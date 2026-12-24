@@ -1,20 +1,8 @@
-(function () {
-  const script = document.currentScript;
-  if (!(script instanceof HTMLScriptElement)) return;
-
-  const gpu = "gpu" in navigator ? navigator.gpu : null;
-  const hasWebGPU = !!gpu && typeof gpu === "object" && "requestAdapter" in gpu && typeof gpu.requestAdapter === "function";
-  const href = hasWebGPU ? script.dataset.gosxScene3dWebgpuUrl : script.dataset.gosxScene3dWebglUrl;
-  const integrity = hasWebGPU ? script.dataset.gosxScene3dWebgpuIntegrity : script.dataset.gosxScene3dWebglIntegrity;
-  if (!href) return;
-
-  const link = document.createElement("link");
-  link.rel = "preload";
-  link.as = "script";
-  link.crossOrigin = "anonymous";
-  link.referrerPolicy = "no-referrer";
-  link.href = href;
-  if (integrity) link.integrity = integrity;
-  if (script.nonce) link.nonce = script.nonce;
-  document.head.append(link);
+(() => {
+const t = Array.from(document.scripts).find(s => s.dataset.gosxScene3dWebgpuUrl), n = Object(navigator), d = n.deviceMemory, c = n.hardwareConcurrency, x = document.currentScript,
+low = !x?.dataset.webgpu && (n.connection?.saveData || matchMedia("(prefers-reduced-data:reduce)").matches ||
+!matchMedia("(pointer:fine)").matches && matchMedia("(any-pointer:coarse)").matches && (!d || d <= 4 && c > 0 && c <= 4)),
+k = "gosxScene3d" + (n.gpu?.requestAdapter && !low ? "Webgpu" : "Webgl"), href = t?.dataset[k + "Url"];
+if (!href) return;
+document.head.append(Object.assign(document.createElement("link"), {rel:"preload",as:"script",crossOrigin:"anonymous",referrerPolicy:"no-referrer",href,integrity:t.dataset[k+"Integrity"]||"",nonce:x?.nonce||""}));
 })();

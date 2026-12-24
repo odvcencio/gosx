@@ -51,6 +51,11 @@
   - `hub.ClientInfo` and `room.Config` have new fields, so unkeyed literals no longer compile.
   - Room resume tokens now have the form `CODE.hex`. A token from an older server is refused, and the player joins as new.
   - A room renews its lease in the background, also with a custom `OwnershipStore`. With a shared store, `Room.Close` can return before the lease is released.
+- **Scene settings that hold slices (`scene`):**
+  - `scene.FoliageField`, `scene.GPUDriven`, `scene.GPUDrivenConfig`, `scene.SelenaPostChainConfig` and `scene.WaterWakesConfig` now hold slices, so `==` and map keys no longer compile. Compare with `reflect.DeepEqual`.
+- **Scene settings written as JSON (`scene`):**
+  - `scene.GPUDrivenBatch`, `scene.GPUDrivenLODLevel`, `scene.WaterCaustics`, `scene.WaterWakeConfig` and `scene.WaterWakeEmitter` now encode to lowerCamel JSON keys and leave out most zero values. Code that reads the old Go field names from this JSON must use the new keys. Decoding old JSON still works.
+  - `scene.VisBufferConfig` no longer writes or reads `hiZOcclusion` and `forwardFallback`, which have no effect.
 
 ### Added
 
@@ -72,6 +77,12 @@
 - **Pull request checks (`.github`, `scripts`):**
   - CI now refuses a pull request with an unexplained break of the exported API, a dependency without a reason, a new known vulnerability, new dead code, a commit that does not build, or a fix without a test that failed before.
   - There is a pull request template, and forms for bug and rendering reports. `CONTRIBUTING.md` has the setup and first steps, and `SECURITY.md` says how to report a vulnerability in private.
+- **WebXR (`scene`, `client/runtime/scene3d`):**
+  - `scene.XR` adds a button that starts a VR or AR session, with controller and hand select events. Both renderers draw one view per eye. It is tested with simulated devices only, not yet with a headset. See `docs/scene3d-xr.md`.
+- **Scenes in a web worker (`scene`, `client/runtime/scene3d`):**
+  - `Props.OffscreenWorker` draws a scene in a worker. Scenes with splats, text atlases, water, deformables, HTML textures or DOM-region effects stay on the main thread.
+- **External frame loops (`client/runtime/scene3d`):**
+  - `handle.setFrameDriver` lets a host drive the frames of a mounted scene. See `docs/engine-frame-loop.md`.
 
 ### Changed
 
@@ -88,6 +99,19 @@
   - Hand-written browser scripts are TypeScript now, and a test rejects new hand-written `.js` files.
 - **Scene3D frames (`client/runtime/scene3d`):**
   - Scenes repeat less work between frames. After a slow frame with software rendering, drawing pauses so that input and game steps keep running.
+- **Smaller pages (`server`, `island`, `client/runtime/host`):**
+  - The navigation runtime loads with the first in-page navigation, and pages with only ahead-of-time compiled islands load a small island runtime. The starter home page falls from 28,727 to 6,047 bytes. Pages with an application script, an analytics snippet or an inline event handler load the full runtime as before, unless the script carries `data-gosx-standalone`: your word that it calls no GoSX API.
+- **3D settings that did nothing (`scene`, `client/js/bootstrap-src`):**
+  - The browser dropped eleven scene settings without a message: `Foliage`, `WaterWakes`, `GPUDriven`, `SWRaster`, `RadianceCascades`, `Optics`, `StudioIBL`, `PlanarReflector`, `SelenaEffect`, `SelenaPostChain` and `FrameGraph`. They now take effect, on WebGPU only; a page that falls back to WebGL2 draws the scene without them. A scene that already sets one of them can look different.
+  - `GPUDriven.Batches` now sets level of detail, occlusion and moving transforms per batch. An invalid batch is logged and left out. A device that cannot draw this way keeps the ordinary path.
+  - The visibility buffer (`VisBuffer`, `SWRaster`) smooths edges like ordinary drawing, and small triangles leave no holes. With four samples it takes about 64 more bytes of GPU memory per pixel, about 130 MB at 1920x1080.
+- **Fewer draw calls (`client/js/bootstrap-src`, `client/runtime/scene3d`):**
+  - Meshes that share geometry and material draw as one batch, and each keeps its own events, picking and commands. A test scene with 10,000 boxes in 8 looks makes 8 batches, and moving one box uploads 64 bytes.
+  - A moving camera no longer scans every instance of a large batch on the CPU.
+- **3D start-up (`island`, `client/runtime/scene3d`):**
+  - A page with a 3D scene preloads the renderer it will use, so `EnableScene3DBackendPreload` has no effect any more.
+  - Camera controls, pointer input, WebGPU post effects, crowds, live model updates, the stats overlay, the worker host, the GPU-driven host and the XR session are files of their own now. The core 3D file is 14 KB smaller (Brotli).
+  - A page lists only the files that its scene uses. A feature that starts later finds its file through `scene3d-chunks.<hash>.json`. Pages that GoSX renders need no change. If you write the script tags yourself, also serve that index and the new `bootstrap-feature-scene3d-*.js` files.
 
 ### Fixed
 
@@ -103,6 +127,16 @@
   - When two deferred sections, or a section and the page body, registered engines, islands or scripts at the same moment, some were lost and never started in the browser. In versions built from `main` since the last release, this could also stop the server process. `PageRuntime` and `DeferredRegistry` can be used from several goroutines now.
 - **WebAssembly start (`client/runtime`):**
   - When the browser rejects streaming compilation, the runtime falls back to compiling the downloaded bytes.
+- **Baked image lighting (`scene`):**
+  - Lighting baked with `assetpipe/ibl` was ignored in the browser when a scene copied its texture formats, `rgba16float` and `rg16float`. Scenes now accept these names as well as `rgba16f` and `rg16f`.
+- **Navigation from a small page to an island page (`client/runtime/host`):**
+  - The full runtime now replaces the small one, and sound settings, forms and actions carry over.
+- **Shadows of instanced meshes (`client/runtime/scene3d`):**
+  - On WebGPU, instanced meshes cast the same shadows as single meshes and as WebGL2 now, so existing scenes can look slightly different. A double-sided flat sheet that faces the light no longer casts a shadow when it is instanced.
+- **Neural splats (`client/runtime/scene3d`):**
+  - The browser looked for the neural-splat file under a misspelled name, so it never used the address in the page.
+- **Shadowed instance batches (`client/runtime/scene3d`):**
+  - On WebGPU, a batch of 4,096 or more instances that casts shadows skipped its culling step and could draw old data.
 - **Glass on WebGPU (`client/runtime/scene3d`):**
   - A `StandardMaterial` with `Transmission` showed only the light around it, so clear glass in front of a red wall was white. It now shows the scene behind it, as on WebGL2.
 

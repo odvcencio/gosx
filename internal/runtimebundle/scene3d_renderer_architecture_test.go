@@ -288,7 +288,7 @@ func TestScene3DGovernedModulesAreLazy(t *testing.T) {
 		for _, output := range outputs {
 			for _, source := range output.sources {
 				for _, expected := range module.Sources {
-					if source.rel != expected || output.name == module.Chunk {
+					if source.rel != expected || output.name == module.Chunk || (name == "webgpu-post" && output.name == "bootstrap.js") { // the monolith carries the renderer and its post chain
 						continue
 					}
 					if expected == residentPagesSource && allowedResidentPagesChunk(output.name) {

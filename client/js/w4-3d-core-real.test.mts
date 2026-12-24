@@ -364,7 +364,7 @@ test("VSM keeps unrendered pages dirty and isolates VisBuffer, VSM and WBOIT on 
         assert.equal(frame.vsm.vsmPageTableBuffer, bindingsByOwner.get(owner));
         return true;
       },
-      depthView() {}, visView() {}, normalRoughnessView() {}, shadowMaskView() {}, stats() {},
+      depthView() {}, sampleDepthView() {}, samples: () => 1, visView() {}, normalRoughnessView() {}, shadowMaskView() {}, stats() {},
       colorView: () => color, isDisposed: () => disposed, dispose: () => { disposed = true; },
     };
   };

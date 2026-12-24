@@ -151,7 +151,7 @@ func Page() Node {
 		</p>
 		<h2 id="lsp">LSP boundary</h2>
 		<p>
-			The GoSX LSP provides context-free syntax diagnostics, document symbols, completion, hover, formatting, and semantic tokens. It does not currently replace package-aware CLI validation for strict prop types or cross-file build context.
+			The GoSX LSP provides context-free syntax diagnostics, document symbols, completion, hover, formatting, semantic tokens, and go to definition. Find references, rename and workspace symbols work across <span class="inline-code">.go</span> and <span class="inline-code">.gsx</span> files, and rename refuses when it cannot prove the result. It does not currently replace package-aware CLI validation for strict prop types or cross-file build context.
 		</p>
 	</article>
 }

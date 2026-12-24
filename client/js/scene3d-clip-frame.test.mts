@@ -11,6 +11,7 @@ import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+const { readSceneMountWebGLSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
@@ -179,7 +180,7 @@ test("the sampler never reads a clock and does not mutate clip data", () => {
 
 function mountFixture() {
   const { sandbox, context, api } = animationContext();
-  const source = read("..", "runtime", "scene3d", "mount-webgl.ts");
+  const source = readSceneMountWebGLSource();
   const slice = (first, last) => source.slice(source.indexOf(`  function ${first}(`), source.indexOf(`  function ${last}(`));
   const code = [
     slice("sceneApplyModelSkinPose", "sceneOwns"),

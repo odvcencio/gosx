@@ -5,7 +5,8 @@ export interface WaterWakeEmitter {
   /** Unit heading in the water plane; the wake trails opposite this direction. */
   directionX: number;
   directionZ: number;
-  speed: number;
+  /** Phase of the emitted waves in radians. It grows by 1.4 times the distance travelled. */
+  phase: number;
   strength: number;
   /** Half-width of the wake at its origin, in world units. */
   width: number;
@@ -33,9 +34,22 @@ export interface WaterWakeConfig {
   caustics: WaterCausticsConfig;
 }
 
+/** World-space centre of the simulation window. */
+export interface WaterWakeWindow {
+  x: number;
+  z: number;
+  /** Drop the simulated state (a new window, or a long idle). */
+  reset?: boolean;
+}
+
 export interface WaterWakeController {
-  step(encoder: object, dt: number, emitters?: readonly WaterWakeEmitter[]): void;
+  /** Emitter positions are relative to the window centre; origin is that centre. */
+  step(encoder: object, dt: number, emitters?: readonly WaterWakeEmitter[], origin?: WaterWakeWindow): void;
   causticsView(): unknown;
+  /** rgba16float: height, dHeight/dx, dHeight/dz, foam. */
+  surfaceView(): unknown;
+  readonly resolution: number;
+  readonly worldSize: number;
   dispose(): void;
 }
 
@@ -67,7 +81,10 @@ const TEXTURE_BINDING = 0x0004;
 const TEXTURE_COPY_DST = 0x0002;
 const TEXTURE_STORAGE_BINDING = 0x0008;
 
-const SIMULATION_UNIFORM_FLOATS = 12;
+const SIMULATION_UNIFORM_FLOATS = 16;
+const MAX_SUBSTEPS = 32;
+// A frame of 1/30 s fits in the substeps; a slower display slows the wake.
+const SLOWEST_FULL_SPEED_HZ = 30;
 const CAUSTICS_UNIFORM_FLOATS = 16;
 const EMITTER_FLOATS = 8;
 const EMITTER_BYTES = EMITTER_FLOATS * Float32Array.BYTES_PER_ELEMENT;
@@ -140,11 +157,11 @@ export function packWakeEmitters(emitters: readonly WaterWakeEmitter[], maxEmitt
     const directionZ = finiteRange(emitter.directionZ, `emitters[${index}].directionZ`, -Number.MAX_VALUE, Number.MAX_VALUE);
     const directionLength = Math.hypot(directionX, directionZ);
     if (directionLength === 0) throw new RangeError(`emitter ${index} direction must not be zero`);
-    const speed = finiteRange(emitter.speed, `emitters[${index}].speed`, 0);
+    const phase = finiteRange(emitter.phase, `emitters[${index}].phase`, 0);
     const strength = finiteRange(emitter.strength, `emitters[${index}].strength`, -Number.MAX_VALUE, Number.MAX_VALUE);
     const width = finiteRange(emitter.width, `emitters[${index}].width`, Number.MIN_VALUE);
     const foam = finiteRange(emitter.foam, `emitters[${index}].foam`, 0);
-    packed.set([x, z, directionX / directionLength, directionZ / directionLength, speed, strength, width, foam], index * EMITTER_FLOATS);
+    packed.set([x, z, directionX / directionLength, directionZ / directionLength, phase, strength, width, foam], index * EMITTER_FLOATS);
   }
   return packed;
 }
@@ -160,6 +177,8 @@ struct WakeUniforms {
   gridAndCount: vec4<f32>,
   step: vec4<f32>,
   dynamics: vec4<f32>,
+  // xy = cells the window moved since the source state was written.
+  window: vec4<f32>,
 };
 
 @group(0) @binding(0) var sourceState: texture_2d<f32>;
@@ -171,15 +190,24 @@ fn clampCell(cell: vec2<i32>, dimensions: vec2<i32>) -> vec2<i32> {
   return clamp(cell, vec2<i32>(0), dimensions - vec2<i32>(1));
 }
 
-fn kelvinWake(world: vec2<f32>, emitter: WakeEmitter, time: f32, cellSize: f32) -> vec2<f32> {
+// The source state at a cell of the current window: still water outside the old window.
+fn previousState(cell: vec2<i32>, dimensions: vec2<i32>) -> vec4<f32> {
+  let moved = clampCell(cell, dimensions) + vec2<i32>(uniforms.window.xy);
+  if (any(moved < vec2<i32>(0)) || any(moved >= dimensions)) { return vec4<f32>(0.0); }
+  return textureLoad(sourceState, moved, 0);
+}
+
+fn kelvinWake(world: vec2<f32>, emitter: WakeEmitter, cellSize: f32) -> vec2<f32> {
   let relative = world - emitter.position;
   let along = dot(relative, emitter.direction);
   let across = emitter.direction.x * relative.y - emitter.direction.y * relative.x;
   let behind = max(-along, 0.0);
   let width = max(emitter.motion.z + behind * 0.42, cellSize);
+  // Wavelength and decay follow the emitter's width, so a small pool and an open sea both show a wake.
+  let scale = 1.0 / max(emitter.motion.z, 0.05);
   let trailing = smoothstep(0.0, cellSize * 2.0, behind);
-  let envelope = exp(-behind * 0.085) * exp(-(across * across) / (2.0 * width * width)) * trailing;
-  let phase = behind * 2.2 - abs(across) * 0.8 - time * emitter.motion.x * 1.4;
+  let envelope = exp(-behind * 0.085 * scale) * exp(-(across * across) / (2.0 * width * width)) * trailing;
+  let phase = (behind * 2.2 - abs(across) * 0.8) * scale - emitter.motion.x;
   let crest = sin(phase);
   let impulse = crest * envelope * emitter.motion.y;
   let foamStamp = abs(crest) * envelope * emitter.motion.w * abs(emitter.motion.y);
@@ -192,11 +220,11 @@ fn simulateWaterWakes(@builtin(global_invocation_id) id: vec3<u32>) {
   if (id.x >= resolution.x || id.y >= resolution.y) { return; }
   let dimensions = vec2<i32>(resolution);
   let cell = vec2<i32>(id.xy);
-  let left = textureLoad(sourceState, clampCell(cell + vec2<i32>(-1, 0), dimensions), 0).x;
-  let right = textureLoad(sourceState, clampCell(cell + vec2<i32>(1, 0), dimensions), 0).x;
-  let up = textureLoad(sourceState, clampCell(cell + vec2<i32>(0, -1), dimensions), 0).x;
-  let down = textureLoad(sourceState, clampCell(cell + vec2<i32>(0, 1), dimensions), 0).x;
-  let state = textureLoad(sourceState, cell, 0);
+  let left = previousState(cell + vec2<i32>(-1, 0), dimensions).x;
+  let right = previousState(cell + vec2<i32>(1, 0), dimensions).x;
+  let up = previousState(cell + vec2<i32>(0, -1), dimensions).x;
+  let down = previousState(cell + vec2<i32>(0, 1), dimensions).x;
+  let state = previousState(cell, dimensions);
   let dt = uniforms.step.x;
   let cellSize = uniforms.step.y;
   let waveSpeed = uniforms.step.z;
@@ -208,7 +236,7 @@ fn simulateWaterWakes(@builtin(global_invocation_id) id: vec3<u32>) {
   let emitterCount = u32(uniforms.gridAndCount.z);
   var foamSource = 0.0;
   for (var index = 0u; index < emitterCount; index = index + 1u) {
-    let stamp = kelvinWake(world, wakeEmitters[index], uniforms.dynamics.w, cellSize);
+    let stamp = kelvinWake(world, wakeEmitters[index], cellSize);
     velocity = velocity + stamp.x * dt * 5.0;
     foamSource = foamSource + stamp.y;
   }
@@ -218,9 +246,10 @@ fn simulateWaterWakes(@builtin(global_invocation_id) id: vec3<u32>) {
   let flow = -gradient * waveSpeed;
   let backtrace = vec2<f32>(id.xy) - flow * (dt / cellSize);
   let foamCell = clampCell(vec2<i32>(round(backtrace)), dimensions);
-  let advectedFoam = textureLoad(sourceState, foamCell, 0).z;
+  let advectedFoam = previousState(foamCell, dimensions).z;
   let foamDecay = uniforms.dynamics.x;
-  var foam = advectedFoam * exp(-foamDecay * dt) + foamSource;
+  // At the default decay the foam settles below 1 a few widths behind the body, so that the waves in it still show.
+  var foam = advectedFoam * exp(-foamDecay * dt) + foamSource * dt * 2.0;
 
   let edge = min(min(f32(id.x), f32(id.y)), min(f32(resolution.x - 1u - id.x), f32(resolution.y - 1u - id.y)));
   let spongeWidth = max(f32(min(resolution.x, resolution.y)) * 0.08, 1.0);
@@ -243,6 +272,7 @@ struct CausticsUniforms {
 @group(0) @binding(0) var surfaceState: texture_2d<f32>;
 @group(0) @binding(1) var causticsOutput: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(2) var<uniform> uniforms: CausticsUniforms;
+@group(0) @binding(3) var surfaceOutput: texture_storage_2d<rgba16float, write>;
 
 fn clampSurfaceCell(cell: vec2<i32>, dimensions: vec2<i32>) -> vec2<i32> {
   return clamp(cell, vec2<i32>(0), dimensions - vec2<i32>(1));
@@ -268,7 +298,8 @@ fn refractedProjection(cell: vec2<i32>, dimensions: vec2<i32>, wavelengthIOR: f3
   return surfacePosition + refracted.xz * travel;
 }
 
-fn convergenceIntensity(cell: vec2<i32>, dimensions: vec2<i32>, wavelengthIOR: f32) -> f32 {
+// Area convergence of the refracted light: 1 under flat water.
+fn convergenceFocus(cell: vec2<i32>, dimensions: vec2<i32>, wavelengthIOR: f32) -> f32 {
   let xStep = vec2<i32>(1, 0);
   let zStep = vec2<i32>(0, 1);
   let cellSize = uniforms.optics.y;
@@ -279,8 +310,17 @@ fn convergenceIntensity(cell: vec2<i32>, dimensions: vec2<i32>, wavelengthIOR: f
   let derivativeX = (projectedRight - projectedLeft) / (2.0 * cellSize);
   let derivativeZ = (projectedDown - projectedUp) / (2.0 * cellSize);
   let jacobian = derivativeX.x * derivativeZ.y - derivativeZ.x * derivativeX.y;
-  let focus = 1.0 / max(abs(jacobian), 0.025);
-  return clamp((focus - 0.45) * uniforms.optics.z, 0.0, uniforms.optics.w);
+  return 1.0 / max(abs(jacobian), 0.025);
+}
+
+// The floor light relative to flat water, per colour: exactly 1 where the water
+// is flat. intensity scales the contrast, maxIntensity caps the bright lines and
+// absorption takes the contrast of a colour away with depth.
+fn causticLight(focus: vec3<f32>) -> vec3<f32> {
+  let intensity = uniforms.optics.z;
+  let beam = min(focus * intensity, vec3<f32>(uniforms.optics.w));
+  let beerLambert = exp(-uniforms.absorption.xyz * uniforms.optics.x);
+  return max(vec3<f32>(0.0), vec3<f32>(1.0) + (beam - vec3<f32>(intensity)) * beerLambert);
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -289,13 +329,17 @@ fn computeWaterCaustics(@builtin(global_invocation_id) id: vec3<u32>) {
   if (id.x >= resolution.x || id.y >= resolution.y) { return; }
   let dimensions = vec2<i32>(resolution);
   let cell = vec2<i32>(id.xy);
-  let redFocus = convergenceIntensity(cell, dimensions, uniforms.ior.x);
-  let greenFocus = convergenceIntensity(cell, dimensions, uniforms.ior.y);
-  let blueFocus = convergenceIntensity(cell, dimensions, uniforms.ior.z);
-  let depth = uniforms.optics.x;
-  let beerLambert = exp(-uniforms.absorption.xyz * depth);
-  let chromaticCaustics = vec3<f32>(redFocus, greenFocus, blueFocus) * beerLambert;
-  textureStore(causticsOutput, cell, vec4<f32>(chromaticCaustics, 1.0));
+  let red = convergenceFocus(cell, dimensions, uniforms.ior.x);
+  let green = convergenceFocus(cell, dimensions, uniforms.ior.y);
+  let focus = vec3<f32>(red, green, convergenceFocus(cell, dimensions, uniforms.ior.z));
+  textureStore(causticsOutput, cell, vec4<f32>(causticLight(focus), min(green, 4.0)));
+  let cellSize = uniforms.optics.y;
+  let slope = vec2<f32>(
+    surfaceHeight(cell + vec2<i32>(1, 0), dimensions) - surfaceHeight(cell + vec2<i32>(-1, 0), dimensions),
+    surfaceHeight(cell + vec2<i32>(0, 1), dimensions) - surfaceHeight(cell + vec2<i32>(0, -1), dimensions),
+  ) / (2.0 * cellSize);
+  let state = textureLoad(surfaceState, cell, 0);
+  textureStore(surfaceOutput, cell, vec4<f32>(state.x, slope, state.z));
 }
 `;
 
@@ -320,7 +364,7 @@ type GPUComputePassLike = {
   dispatchWorkgroups(x: number, y: number, z?: number): void;
   end(): void;
 };
-type GPUCommandEncoderLike = { beginComputePass(): GPUComputePassLike };
+type GPUCommandEncoderLike = { beginComputePass(descriptor?: { label: string }): GPUComputePassLike };
 
 function initializeTexture(gpu: GPUDeviceLike, texture: GPUTextureLike, resolution: number): void {
   const zeroPixels = new Uint16Array(resolution * resolution * 4);
@@ -352,11 +396,20 @@ export function createWaterWakeController(
     format: "rgba16float",
     usage: TEXTURE_BINDING | TEXTURE_COPY_DST | TEXTURE_STORAGE_BINDING,
   });
-  for (const texture of [...stateTextures, causticsTexture]) initializeTexture(gpu, texture, resolution);
+  const surfaceTexture = gpu.createTexture({
+    label: `${label}-surface`,
+    size: { width: resolution, height: resolution, depthOrArrayLayers: 1 },
+    format: "rgba16float",
+    usage: TEXTURE_BINDING | TEXTURE_COPY_DST | TEXTURE_STORAGE_BINDING,
+  });
+  for (const texture of [...stateTextures, causticsTexture, surfaceTexture]) initializeTexture(gpu, texture, resolution);
   const stateViews = stateTextures.map((texture) => texture.createView());
   const causticsView = causticsTexture.createView();
+  const surfaceView = surfaceTexture.createView();
   const emitterBuffer = gpu.createBuffer({ label: `${label}-emitters`, size: settings.maxEmitters * EMITTER_BYTES, usage: BUFFER_STORAGE | BUFFER_COPY_DST });
   const simulationUniformBuffer = gpu.createBuffer({ label: `${label}-simulation-uniforms`, size: SIMULATION_UNIFORM_FLOATS * 4, usage: BUFFER_UNIFORM | BUFFER_COPY_DST });
+  // Substeps after the first read the already-moved window.
+  const restUniformBuffer = gpu.createBuffer({ label: `${label}-substep-uniforms`, size: SIMULATION_UNIFORM_FLOATS * 4, usage: BUFFER_UNIFORM | BUFFER_COPY_DST });
   const causticsUniformBuffer = gpu.createBuffer({ label: `${label}-caustics-uniforms`, size: CAUSTICS_UNIFORM_FLOATS * 4, usage: BUFFER_UNIFORM | BUFFER_COPY_DST });
   const initialEmitters = new Float32Array(settings.maxEmitters * EMITTER_FLOATS);
   gpu.queue.writeBuffer(emitterBuffer, 0, initialEmitters);
@@ -381,28 +434,39 @@ export function createWaterWakeController(
     layout: "auto",
     compute: { module: causticsModule, entryPoint: "computeWaterCaustics" },
   });
-  const simulationBindGroups = stateViews.map((sourceView, index) => gpu.createBindGroup({
-    label: `${label}-simulation-bind-group-${index}`,
+  const simulationGroups = (uniformBuffer: GPUBufferLike, suffix: string) => stateViews.map((sourceView, index) => gpu.createBindGroup({
+    label: `${label}-simulation-bind-group-${index}${suffix}`,
     layout: simulationPipeline.getBindGroupLayout(0),
     entries: [
       { binding: 0, resource: sourceView },
       { binding: 1, resource: stateViews[1 - index] },
       { binding: 2, resource: { buffer: emitterBuffer } },
-      { binding: 3, resource: { buffer: simulationUniformBuffer } },
+      { binding: 3, resource: { buffer: uniformBuffer } },
     ],
   }));
-  const causticsBindGroups = stateViews.map((surfaceView, index) => gpu.createBindGroup({
+  const simulationBindGroups = simulationGroups(simulationUniformBuffer, "");
+  const substepBindGroups = simulationGroups(restUniformBuffer, "-substep");
+  const causticsBindGroups = stateViews.map((stateView, index) => gpu.createBindGroup({
     label: `${label}-caustics-bind-group-${index}`,
     layout: causticsPipeline.getBindGroupLayout(0),
     entries: [
-      { binding: 0, resource: surfaceView },
+      { binding: 0, resource: stateView },
       { binding: 1, resource: causticsView },
       { binding: 2, resource: { buffer: causticsUniformBuffer } },
+      { binding: 3, resource: surfaceView },
     ],
   }));
 
-  const allTextures = [...stateTextures, causticsTexture];
-  const allBuffers = [emitterBuffer, simulationUniformBuffer, causticsUniformBuffer];
+  const allTextures = [...stateTextures, causticsTexture, surfaceTexture];
+  const allBuffers = [emitterBuffer, simulationUniformBuffer, restUniformBuffer, causticsUniformBuffer];
+  const cellSize = settings.worldSize / resolution;
+  // The explicit wave step is stable below 0.7 cells per step. A wave speed that
+  // needs more substeps than there are is lowered to one that every display runs.
+  const fastest = 0.5 * cellSize * MAX_SUBSTEPS * SLOWEST_FULL_SPEED_HZ;
+  const waveSpeed = Math.min(settings.waveSpeed, fastest);
+  if (waveSpeed < settings.waveSpeed) console.warn(`[gosx] water wake speed lowered to ${waveSpeed} m/s: this window and resolution cannot run a faster one`);
+  const maxStep = 0.5 * cellSize / Math.max(waveSpeed, 1e-6);
+  let origin: { x: number; z: number } | null = null;
   let currentState = 0;
   let simulationTime = 0;
   let disposed = false;
@@ -411,28 +475,44 @@ export function createWaterWakeController(
   };
 
   return {
-    step(encoder: object, dt: number, emitters: readonly WaterWakeEmitter[] = []): void {
+    resolution,
+    worldSize: settings.worldSize,
+    step(encoder: object, dt: number, emitters: readonly WaterWakeEmitter[] = [], center: WaterWakeWindow = { x: 0, z: 0 }): void {
       assertLive();
       finiteRange(dt, "dt", 0);
       const packedEmitters = packWakeEmitters(emitters, settings.maxEmitters);
-      simulationTime += dt;
+      const substeps = Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(dt / maxStep)));
+      const stepSeconds = Math.min(dt / substeps, maxStep);
+      simulationTime += stepSeconds * substeps;
       const emitterCount = Math.min(emitters.length, settings.maxEmitters);
-      gpu.queue.writeBuffer(emitterBuffer, 0, packedEmitters);
+      let shiftX = origin ? Math.round((center.x - origin.x) / cellSize) : 0;
+      let shiftZ = origin ? Math.round((center.z - origin.z) / cellSize) : 0;
+      // A shift of more than the grid reads every cell as still water.
+      if (center.reset) { shiftX = resolution * 2; shiftZ = resolution * 2; }
+      origin = { x: center.x, z: center.z };
+      gpu.queue.writeBuffer(emitterBuffer, 0, packedEmitters.subarray(0, emitterCount * EMITTER_FLOATS));
       simulationUniforms.set([resolution, resolution, emitterCount, 0], 0);
-      simulationUniforms.set([dt, settings.worldSize / resolution, settings.waveSpeed, settings.damping], 4);
+      simulationUniforms.set([stepSeconds, cellSize, waveSpeed, settings.damping], 4);
       simulationUniforms.set([settings.foamDecay, settings.boundaryDamping, settings.worldSize, simulationTime], 8);
+      simulationUniforms.set([shiftX, shiftZ, 0, 0], 12);
       gpu.queue.writeBuffer(simulationUniformBuffer, 0, simulationUniforms);
+      if (substeps > 1) {
+        simulationUniforms.set([0, 0, 0, 0], 12);
+        gpu.queue.writeBuffer(restUniformBuffer, 0, simulationUniforms);
+      }
 
       const commandEncoder = encoder as GPUCommandEncoderLike;
-      const simulationPass = commandEncoder.beginComputePass();
-      simulationPass.setPipeline(simulationPipeline);
-      simulationPass.setBindGroup(0, simulationBindGroups[currentState]);
       const workgroups = Math.ceil(resolution / 8);
-      simulationPass.dispatchWorkgroups(workgroups, workgroups, 1);
-      simulationPass.end();
+      for (let step = 0; step < substeps; step++) {
+        const simulationPass = commandEncoder.beginComputePass({ label: "gosx-water-wake-sim" });
+        simulationPass.setPipeline(simulationPipeline);
+        simulationPass.setBindGroup(0, (step === 0 ? simulationBindGroups : substepBindGroups)[currentState]);
+        simulationPass.dispatchWorkgroups(workgroups, workgroups, 1);
+        simulationPass.end();
+        currentState = 1 - currentState;
+      }
 
-      currentState = 1 - currentState;
-      const causticsPass = commandEncoder.beginComputePass();
+      const causticsPass = commandEncoder.beginComputePass({ label: "gosx-water-wake-caustics" });
       causticsPass.setPipeline(causticsPipeline);
       causticsPass.setBindGroup(0, causticsBindGroups[currentState]);
       causticsPass.dispatchWorkgroups(workgroups, workgroups, 1);
@@ -441,6 +521,10 @@ export function createWaterWakeController(
     causticsView(): unknown {
       assertLive();
       return causticsView;
+    },
+    surfaceView(): unknown {
+      assertLive();
+      return surfaceView;
     },
     dispose(): void {
       if (disposed) return;

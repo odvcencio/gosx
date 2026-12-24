@@ -29,6 +29,8 @@ export interface SelenaVisBufferMaterialShader {
   readonly materialId: number;
   readonly pipeline: unknown;
   readonly createBindGroup: (resources: VisBufferTileClassifierResources) => unknown;
+  /** Group 1, for a shader that keeps its tile list apart. */
+  readonly createTileBindGroup?: (resources: VisBufferTileClassifierResources) => unknown;
 }
 
 export interface SelenaVisBufferComputePass {
@@ -38,11 +40,11 @@ export interface SelenaVisBufferComputePass {
 }
 
 /** Build an 8x8 workgroup ballot and compact up to eight unique materials per tile. */
-export function visBufferTileClassifyWGSL(sceneStructsWGSL: string): string {
+export function visBufferTileClassifyWGSL(sceneStructsWGSL: string, samples = 1): string {
   return `${sceneStructsWGSL}
 struct TileClassifyParams { width: u32, height: u32, materialCount: u32, tilesPerMaterial: u32 };
 @group(0) @binding(0) var<uniform> view: GPUSceneViewUniforms;
-@group(0) @binding(1) var visTex: texture_2d<u32>;
+@group(0) @binding(1) var visTex: ${samples > 1 ? "texture_multisampled_2d" : "texture_2d"}<u32>;
 @group(0) @binding(2) var<storage, read> meshlets: array<GPUMeshletDesc>;
 @group(0) @binding(3) var<storage, read> instancesMaterials: array<vec4u>;
 @group(0) @binding(4) var<storage, read_write> materialCounts: array<atomic<u32>>;
@@ -68,13 +70,19 @@ fn classifyVisBufferTiles(
   }
   var materialId = 0xffffffffu;
   if (pixel.x < params.width && pixel.y < params.height) {
-    let vis = textureLoad(visTex, vec2i(pixel), 0);
-    if (vis.x != 0xffffffffu) {
-      let instanceId = vis.x >> 14u;
-      let localMeshlet = vis.x & 0x3fffu;
+    // The material of the first covered sample.
+    var cluster = 0xffffffffu;
+    for (var s = 0; s < ${samples} && cluster == 0xffffffffu; s++) {
+      let vis = textureLoad(visTex, vec2i(pixel), s);
+      cluster = vis.x | (vis.y << 16u);
+    }
+    if (cluster != 0xffffffffu) {
+      let instanceId = cluster >> 14u;
+      let localMeshlet = cluster & 0x3fffu;
       let instanceBase = view.offsets.x + instanceId * 8u;
       let instanceMeta = instancesMaterials[instanceBase + 5u];
       materialId = meshlets[instanceMeta.x + localMeshlet].materialId;
+      if (materialId == 0xffffffffu) { materialId = instanceMeta.z; }
       if (materialId >= params.materialCount) { materialId = 0xffffffffu; }
     }
   }
@@ -178,6 +186,7 @@ export class SelenaVisBufferShaderRegistry {
       if (shader.materialId >= resources.materialCount) continue;
       pass.setPipeline(shader.pipeline);
       pass.setBindGroup(0, shader.createBindGroup(resources));
+      if (shader.createTileBindGroup) pass.setBindGroup(1, shader.createTileBindGroup(resources));
       pass.dispatchWorkgroupsIndirect(resources.dispatchArgs, shader.materialId * VISBUFFER_INDIRECT_DISPATCH_BYTES);
       dispatched++;
     }
@@ -219,7 +228,7 @@ function ensureTileBuffers(device: any, owner: object, materialCount: number, ti
     materialCounts: device.createBuffer({ size: (materialCount + entryCapacity * 2) * 4, usage: 128 | 8, label: `${label}-material-counts` }),
     // One bounded compact tile-ID slot for each of up to eight unique materials per tile.
     materialTiles: device.createBuffer({ size: entryCapacity * 4, usage: 128, label: `${label}-material-tiles` }),
-    dispatchArgs: device.createBuffer({ size: materialCount * 16, usage: 128 | 256, label: `${label}-material-dispatch-args` }),
+    dispatchArgs: device.createBuffer({ size: materialCount * 16, usage: 128 | 256 | 8, label: `${label}-material-dispatch-args` }),
     params: device.createBuffer({ size: 16, usage: 64 | 8, label: `${label}-tile-params` }),
   };
   tileBufferCaches.set(owner, next);
@@ -239,18 +248,19 @@ export function releaseVisBufferTileBuffers(owner: object): boolean {
 
 const tilePipelineCaches = new WeakMap<object, Map<string, TilePipelineCache>>();
 
-function cachedTilePipelines(device: any, sceneStructsWGSL: string, label: string): TilePipelineCache {
+function cachedTilePipelines(device: any, sceneStructsWGSL: string, label: string, samples: number): TilePipelineCache {
   let cache = tilePipelineCaches.get(device as object);
   if (!cache) {
     cache = new Map<string, TilePipelineCache>();
     tilePipelineCaches.set(device as object, cache);
   }
-  const cached = cache.get(sceneStructsWGSL);
+  const key = samples + sceneStructsWGSL;
+  const cached = cache.get(key);
   if (cached) return cached;
   const computeVisibility = 4;
   const classifierLayout = device.createBindGroupLayout({ label: `${label}-classify-layout`, entries: [
     { binding: 0, visibility: computeVisibility, buffer: { type: "uniform" } },
-    { binding: 1, visibility: computeVisibility, texture: { sampleType: "uint" } },
+    { binding: 1, visibility: computeVisibility, texture: { sampleType: "uint", multisampled: samples > 1 } },
     { binding: 2, visibility: computeVisibility, buffer: { type: "read-only-storage" } },
     { binding: 3, visibility: computeVisibility, buffer: { type: "read-only-storage" } },
     { binding: 4, visibility: computeVisibility, buffer: { type: "storage" } },
@@ -263,7 +273,7 @@ function cachedTilePipelines(device: any, sceneStructsWGSL: string, label: strin
     { binding: 2, visibility: computeVisibility, buffer: { type: "uniform" } },
     { binding: 3, visibility: computeVisibility, buffer: { type: "storage" } },
   ] });
-  const classifierModule = device.createShaderModule({ code: visBufferTileClassifyWGSL(sceneStructsWGSL) });
+  const classifierModule = device.createShaderModule({ code: visBufferTileClassifyWGSL(sceneStructsWGSL, samples) });
   const argsModule = device.createShaderModule({ code: visBufferTileDispatchArgsWGSL() });
   const result: TilePipelineCache = {
     classifierLayout,
@@ -279,7 +289,7 @@ function cachedTilePipelines(device: any, sceneStructsWGSL: string, label: strin
       compute: { module: argsModule, entryPoint: "writeMaterialDispatchArgs" },
     }),
   };
-  cache.set(sceneStructsWGSL, result);
+  cache.set(key, result);
   return result;
 }
 
@@ -304,6 +314,8 @@ export interface VisBufferTileDispatchOptions {
   readonly width: number;
   readonly height: number;
   readonly materialCount: number;
+  /** Samples per pixel of visTexture: 1 or 4. */
+  readonly samples?: number;
 }
 
 /** Encode classify, indirect-argument generation, then each registered material pass. */
@@ -327,7 +339,7 @@ export function encodeVisBufferTileClassifiedPass(options: VisBufferTileDispatch
   device.queue.writeBuffer(params, 0, paramsWords);
   device.queue.writeBuffer(materialCounts, 0, new Uint32Array(materialCount));
   device.queue.writeBuffer(dispatchArgs, 0, new Uint32Array(materialCount * 3));
-  const pipelines = cachedTilePipelines(device, options.sceneStructsWGSL, label);
+  const pipelines = cachedTilePipelines(device, options.sceneStructsWGSL, label, options.samples ?? 1);
   const resources: VisBufferTileClassifierResources = {
     viewUniforms: options.viewUniforms,
     visTexture: options.visTexture,

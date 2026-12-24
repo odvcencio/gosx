@@ -98,15 +98,11 @@ func (r *PageRuntime) EnableIslandProgramPreload() {
 	}
 }
 
-// EnableScene3DBackendPreload opts eager dual-backend scenes on this page
-// into an early renderer chunk hint.
-func (r *PageRuntime) EnableScene3DBackendPreload() {
-	if r != nil && r.renderer != nil {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		r.renderer.EnableScene3DBackendPreload()
-	}
-}
+// EnableScene3DBackendPreload has no effect: a page with a scene for both
+// backends always hints the renderer chunk that its browser needs.
+//
+// Deprecated: remove the call.
+func (r *PageRuntime) EnableScene3DBackendPreload() {}
 
 // RequireFeature asks the browser loader to fetch the opt-in runtime chunk
 // bootstrap-feature-<name>.js (for example "engine-bridge") on this page. It

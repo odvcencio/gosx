@@ -87,7 +87,7 @@ function fakeFrame() {
 }
 
 test("XR adapter preserves WebGL2 framebuffer behavior", async () => {
-  const xrModule = await loadModule("../runtime/scene3d/xr-session.ts");
+  const xrModule = await import("../runtime/scene3d/xr-session.ts");
   const { gl, calls } = fakeGL(), session = fakeSession(), rendered: any[] = [];
   const layer = { framebuffer: "xr-fb", getViewport: () => ({ x: 0, y: 0, width: 400, height: 600 }) };
   await xrModule.startSceneXR({ gl, xr: { requestSession: async () => session }, layerFactory: () => layer, renderView: (view: any) => rendered.push(view) });
@@ -100,7 +100,7 @@ test("XR adapter preserves WebGL2 framebuffer behavior", async () => {
 });
 
 test("XR adapter projects WebGPU subimages without requiring a GL context", async () => {
-  const xrModule = await loadModule("../runtime/scene3d/xr-session.ts");
+  const xrModule = await import("../runtime/scene3d/xr-session.ts");
   const session = fakeSession(), rendered: any[] = [], device = {};
   const subImage = { viewport: { x: 0, y: 0, width: 512, height: 512 }, colorTexture: "color", depthStencilTexture: "depth" };
   let received: unknown;

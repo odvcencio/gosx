@@ -288,6 +288,8 @@ func sceneModuleEntry(name string) string {
 	case "bootstrap-feature-scene3d-splat.js":
 		return "splat-mount-bridge.ts"
 	case "bootstrap-feature-scene3d-xr.js":
+		return "xr-attach.ts"
+	case "bootstrap-feature-scene3d-xr-session.js":
 		return "xr-session.ts"
 	case "bootstrap-feature-scene3d-visbuffer.js":
 		return "visbuffer-bridge.ts"

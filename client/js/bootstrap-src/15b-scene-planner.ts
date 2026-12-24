@@ -1114,27 +1114,31 @@
       if (!sceneIsPlainObject(record)) {
         continue;
       }
-      const element = sceneCSSRecordElement(css, record);
-      const color = sceneCSSReadFirstProperty(css, element, ["--mesh-color"]);
-      const roughness = sceneCSSReadFirstProperty(css, element, ["--mesh-roughness"]);
-      const metalness = sceneCSSReadFirstProperty(css, element, ["--mesh-metalness"]);
-      const opacity = sceneCSSReadFirstProperty(css, element, ["--mesh-opacity", "--material-opacity"]);
-      if (color != null || roughness != null || metalness != null || opacity != null) {
-        const material = sceneCSSMutableMaterialForRecord(state, record);
-        if (material) {
-          const materialIndex = sceneCSSMaterialIndexForRecord(record);
-          if (color != null) sceneCSSSetRecordKey(state, "materials", materialIndex, "color", color);
-          if (roughness != null) sceneCSSSetRecordKey(state, "materials", materialIndex, "roughness", sceneCSSCoerceValue(roughness));
-          if (metalness != null) sceneCSSSetRecordKey(state, "materials", materialIndex, "metalness", sceneCSSCoerceValue(metalness));
-          if (opacity != null) sceneCSSSetRecordKey(state, "materials", materialIndex, "opacity", sceneCSSCoerceValue(opacity));
-        } else {
-          if (color != null) sceneCSSSetRecordKey(state, collectionKey, index, "color", color);
-          if (roughness != null) sceneCSSSetRecordKey(state, collectionKey, index, "roughness", sceneCSSCoerceValue(roughness));
-          if (metalness != null) sceneCSSSetRecordKey(state, collectionKey, index, "metalness", sceneCSSCoerceValue(metalness));
-          if (opacity != null) sceneCSSSetRecordKey(state, collectionKey, index, "opacity", sceneCSSCoerceValue(opacity));
-        }
-        state.dynamic = true;
+      sceneCSSApplyMeshDefaults(state, css, collectionKey, index, record);
+    }
+  }
+
+  function sceneCSSApplyMeshDefaults(state, css, collectionKey, index, record) {
+    const element = sceneCSSRecordElement(css, record);
+    const color = sceneCSSReadFirstProperty(css, element, ["--mesh-color"]);
+    const roughness = sceneCSSReadFirstProperty(css, element, ["--mesh-roughness"]);
+    const metalness = sceneCSSReadFirstProperty(css, element, ["--mesh-metalness"]);
+    const opacity = sceneCSSReadFirstProperty(css, element, ["--mesh-opacity", "--material-opacity"]);
+    if (color != null || roughness != null || metalness != null || opacity != null) {
+      const material = sceneCSSMutableMaterialForRecord(state, record);
+      if (material) {
+        const materialIndex = sceneCSSMaterialIndexForRecord(record);
+        if (color != null) sceneCSSSetRecordKey(state, "materials", materialIndex, "color", color);
+        if (roughness != null) sceneCSSSetRecordKey(state, "materials", materialIndex, "roughness", sceneCSSCoerceValue(roughness));
+        if (metalness != null) sceneCSSSetRecordKey(state, "materials", materialIndex, "metalness", sceneCSSCoerceValue(metalness));
+        if (opacity != null) sceneCSSSetRecordKey(state, "materials", materialIndex, "opacity", sceneCSSCoerceValue(opacity));
+      } else {
+        if (color != null) sceneCSSSetRecordKey(state, collectionKey, index, "color", color);
+        if (roughness != null) sceneCSSSetRecordKey(state, collectionKey, index, "roughness", sceneCSSCoerceValue(roughness));
+        if (metalness != null) sceneCSSSetRecordKey(state, collectionKey, index, "metalness", sceneCSSCoerceValue(metalness));
+        if (opacity != null) sceneCSSSetRecordKey(state, collectionKey, index, "opacity", sceneCSSCoerceValue(opacity));
       }
+      state.dynamic = true;
     }
   }
 
@@ -1175,6 +1179,11 @@
     for (let index = 0; index < collection.length; index += 1) {
       const record = collection[index];
       if (!sceneIsPlainObject(record)) {
+        continue;
+      }
+      // Batched meshes take the same defaults as meshes drawn one by one.
+      if (record._gosxObjectBatch) {
+        sceneCSSApplyMeshDefaults(state, css, "instancedMeshes", index, record);
         continue;
       }
       const element = sceneCSSRecordElement(css, record);
@@ -1985,16 +1994,23 @@
   }
 
   // A retained record is rebuilt every frame, but most of its signature is the
-  // same as last frame's: its own fields and matrix change only when the scene
-  // object moves or is edited. Fold one digest per record into the rolling
-  // hash instead of re-hashing every field, and keep that digest with the
-  // record's resource owner. The digest depends only on the fields kept in the
-  // entry, and each use compares them first, so an edit cannot reuse a stale
-  // digest. The planner calls this twice per frame for shadow casters (the
-  // plan signature and the shadow hash) and the second call hits.
+  // same as last frame's. Fold one digest per record into the rolling hash
+  // instead of re-hashing every field, and keep that digest with the record's
+  // resource owner. The digest depends only on the fields kept in the entry,
+  // and each use compares them first, so an edit cannot reuse a stale digest.
+  // The planner calls this twice per frame for shadow casters (the plan
+  // signature and the shadow hash) and the second call hits.
   const scenePlannerMeshDigests = new WeakMap();
 
-  function scenePlannerMeshDigestFresh(entry, object, matrix) {
+  // A retained mesh's model matrix reaches the passes only through the sign of
+  // its determinant (mirrored meshes flip their winding), so a move reuses the
+  // plan. A cache hit re-sorts the depth-ordered buckets from current records.
+  function scenePlannerMeshMirrored(object) {
+    const matrix = object.modelMatrix;
+    return matrix && matrix.length >= 16 && sceneAffineDeterminant(matrix, 0) < 0 ? 1 : 0;
+  }
+
+  function scenePlannerMeshDigestFresh(entry, object) {
     return entry.id === object.id && entry.kind === object.kind &&
       entry.materialIndex === object.materialIndex && entry.vertexOffset === object.vertexOffset &&
       entry.vertexCount === object.vertexCount && entry.viewCulled === object.viewCulled &&
@@ -2005,32 +2021,22 @@
       entry.geometryRevision === object.geometryRevision && entry.rigid === object._rigidImportedBatch &&
       entry.crowd === object._crowdBatch && entry.crowdMotion === object.crowdMotion &&
       entry.instanceCount === object.instanceCount && entry.retained === object.retainedGeometry &&
-      scenePlannerSameMatrix16(entry.matrix, matrix);
-  }
-
-  function scenePlannerSameMatrix16(held, matrix) {
-    for (let i = 0; i < 16; i += 1) {
-      if (held[i] !== matrix[i]) return false;
-    }
-    return true;
+      entry.mirrored === scenePlannerMeshMirrored(object);
   }
 
   function scenePlannerMeshDigest(object) {
     const owner = object.resourceOwner;
-    const matrix = object.modelMatrix;
-    // Only a plain 16-element matrix is cached. NaN never equals itself, so a
-    // matrix holding one recomputes each time, as before.
-    if (!owner || typeof owner !== "object" || !matrix || matrix.length !== 16) {
+    if (!owner || typeof owner !== "object") {
       return scenePlannerHashMeshObjectFields(2166136261 >>> 0, object);
     }
     let entry = scenePlannerMeshDigests.get(owner);
-    if (entry !== undefined && scenePlannerMeshDigestFresh(entry, object, matrix)) {
+    if (entry !== undefined && scenePlannerMeshDigestFresh(entry, object)) {
       scenePlannerTelemetryState.retainedHashFastPaths += 1;
       return entry.digest;
     }
     const digest = scenePlannerHashMeshObjectFields(2166136261 >>> 0, object);
     if (entry === undefined) {
-      entry = { matrix: new Float64Array(16) };
+      entry = {};
       scenePlannerMeshDigests.set(owner, entry);
     }
     entry.id = object.id; entry.kind = object.kind; entry.materialIndex = object.materialIndex;
@@ -2043,7 +2049,7 @@
     entry.rigid = object._rigidImportedBatch; entry.crowd = object._crowdBatch;
     entry.crowdMotion = object.crowdMotion; entry.instanceCount = object.instanceCount;
     entry.retained = object.retainedGeometry;
-    for (let i = 0; i < 16; i += 1) entry.matrix[i] = matrix[i];
+    entry.mirrored = scenePlannerMeshMirrored(object);
     entry.digest = digest;
     return digest;
   }
@@ -2095,9 +2101,9 @@
       }
       // Retained geometry is immutable between explicit revisions, so hashing
       // every position/normal/UV on every animated frame would recreate the
-      // exact O(vertices) cost the retained path removes. The compact model
-      // matrix is the only per-frame geometry state the pass planner needs.
-      return scenePlannerHashFloatArray(hash, object.modelMatrix, 16);
+      // exact O(vertices) cost the retained path removes. Whether the model
+      // matrix mirrors the mesh is the only geometry state the passes use.
+      return scenePlannerHashNumber(hash, scenePlannerMeshMirrored(object));
     }
     return scenePlannerHashMeshVertices(hash, object && object.vertices);
   }

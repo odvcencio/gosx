@@ -16,6 +16,7 @@ WebGPU is the preferred browser backend when available; the renderer can fall ba
 | DDGI | Not listed in the feature matrix below | Not listed in the feature matrix below | No separate renderer parity claim |
 | VSM | Not listed in the feature matrix below | Not listed in the feature matrix below | No separate renderer parity claim |
 | Splats | See [Gaussian splats](scene3d-splats.md); no backend parity claim here | See [Gaussian splats](scene3d-splats.md); no backend parity claim here | No separate renderer parity claim |
+| Water wakes | Spectral ocean and water-system pools; see [water wakes](scene3d-water-wakes.md) | Not supported: the simulation is a WebGPU compute pass | No parity claim |
 | Lit2D | Separate 2D renderer; see [Lit 2D reference](lit2d-oracle.md) | Separate 2D renderer; see [Lit 2D reference](lit2d-oracle.md) | No Scene3D parity claim |
 | Hardware evidence | Consult the v1 support contract; no blanket certification implied | Consult the v1 support contract; no blanket certification implied | No standalone browser hardware certification implied |
 
@@ -121,3 +122,21 @@ Exact means the shader evaluates the published model for the listed inputs. Appr
 | subsurface | webgl | unsupported | no scene input and no shader path: skin and wax shade as opaque surfaces |
 | transmission | webgpu | approximate | refracts a screen-space copy of the opaque scene with object-scaled path length (volumeThicknessScale); glass does not refract other glass |
 | transmission | webgl | approximate | refracts a screen-space copy of the opaque scene with object-scaled path length (volumeThicknessScale) and transmissionMap; glass does not refract other glass |
+
+## Draw in a web worker
+
+Set `Props.OffscreenWorker` to run the renderer in a worker on a transferred
+canvas. The page keeps the scene, controls, picking and DOM layers, and sends
+the worker what changed in each frame.
+
+```go
+yes := true
+props := scene.Props{OffscreenWorker: &yes}
+```
+
+The mount sets `data-gosx-scene3d-offscreen="worker"` when the worker draws.
+Otherwise the page draws as usual and
+`data-gosx-scene3d-offscreen-fallback` says why: the browser has no
+OffscreenCanvas, the scene's renderer needs the page (splats, text atlases,
+water, deformables, HTML textures, DOM region effects), or the worker failed.
+A worker scene cannot use `setFrameDriver`.

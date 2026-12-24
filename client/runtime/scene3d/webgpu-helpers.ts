@@ -929,7 +929,7 @@
   //   3. The instance count is high enough that one compute dispatch and one
   //      indirect draw beat a plain draw-all.
   function webGPUBuiltinCullEligible(mesh: any) {
-    if (!mesh) return false;
+    if (!mesh || mesh._gosxObjectBatch) return false; // View-culled already; its count changes with the view.
     if (typeof window !== "undefined" && window.__gosx_scene3d_webgpu_builtin_cull === false) return false;
     var colors = mesh.colors;
     if (colors && typeof colors.length === "number" && colors.length > 0) return false;

@@ -5,10 +5,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+const { readSceneMountWebGLSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const mountFile = 'client/runtime/scene3d/mount-webgl.ts';
-const source = fs.readFileSync(path.join(root, mountFile), 'utf8');
+const source = readSceneMountWebGLSource();
 const hydrationFile = 'client/runtime/scene3d/model-hydration.ts';
 const hydrationSource = fs.readFileSync(path.join(root, hydrationFile), 'utf8');
 function functions(first: any, next: any) {

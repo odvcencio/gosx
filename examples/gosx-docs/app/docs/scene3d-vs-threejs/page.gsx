@@ -64,14 +64,14 @@ func Page() Node {
 							<th scope="row">Lights &amp; shadows</th>
 							<td>7 light types, <span class="inline-code">FeatureManyLights</span> clustered lighting, <span class="inline-code">ShadowAtlasAllocator</span></td>
 							<td>
-								<span class="inline-code">RectAreaLight</span> specular uses a representative-point lobe instead of LTC tables; <span class="inline-code">LightProbe</span> folds to flat ambient without SH coefficients.
+								<span class="inline-code">RectAreaLight</span> specular uses fitted LTC tables on WebGPU and WebGL2 (anisotropic highlights use a representative point); <span class="inline-code">LightProbe</span> shades up to nine spherical harmonic coefficients.
 							</td>
 						</tr>
 						<tr>
 							<th scope="row">Materials &amp; shaders</th>
 							<td>Extended PBR (dispersion, anisotropy, iridescence, clearcoat, sheen, transmission) + Selena Surface v2 &amp; <span class="inline-code">selenaDisplace</span></td>
 							<td>
-								One <span class="inline-code">.sel</span> source compiles to WGSL and GLSL at build time; no interactive visual node-graph shader editor comparable to three.js TSL.
+								One <span class="inline-code">.sel</span> source compiles to WGSL and GLSL at build time; Studio has a small material node graph for previews, but Scene3D has no node material system comparable to three.js TSL.
 							</td>
 						</tr>
 						<tr>
@@ -106,7 +106,7 @@ func Page() Node {
 							<th scope="row">Loaders &amp; streaming</th>
 							<td>glTF 2.0 / GLB (indexed geometry, <span class="inline-code">EXT_meshopt_compression</span>, worker decode, Wave B <span class="inline-code">KHR_materials_*</span>) + <span class="inline-code">GoSXMipChain</span> BC7 mip streaming</td>
 							<td>
-								glTF-only in core (no FBX/OBJ/USDZ/PLY); no <span class="inline-code">KHR_draco_mesh_compression</span>; <span class="inline-code">KHR_texture_basisu</span> inside glTF warns rather than transcodes inline.
+								glTF is the only mesh format (no FBX, OBJ or USDZ loader; PLY is read for Gaussian splats). <span class="inline-code">KHR_draco_mesh_compression</span> and <span class="inline-code">KHR_texture_basisu</span> work when the page supplies decoder files through <span class="inline-code">__gosx_scene3d_gltf_codecs</span>.
 							</td>
 						</tr>
 						<tr>
@@ -125,9 +125,9 @@ func Page() Node {
 						</tr>
 						<tr>
 							<th scope="row">Path tracing &amp; WebXR</th>
-							<td>0% (no browser GPU path tracer; no WebXR session path)</td>
+							<td>Opt-in WebGPU path tracer (<span class="inline-code">scene.PathTracerConfig</span>) and <span class="inline-code">scene.XR</span> VR/AR sessions</td>
 							<td>
-								three.js offers <span class="inline-code">three-gpu-pathtracer</span> and full WebXR controller/hand-tracking support.
+								The GoSX path tracer does not sample texture maps, and <span class="inline-code">scene.XR</span> is tested with simulated devices, not yet with a headset. three.js offers <span class="inline-code">three-gpu-pathtracer</span> and full WebXR controller/hand-tracking support.
 							</td>
 						</tr>
 					</tbody>
@@ -202,7 +202,7 @@ func Page() Node {
 				</li>
 				<li>
 					<strong>A path tracer through addons.</strong>
-					Projects such as <span class="inline-code">three-gpu-pathtracer</span> add interactive progressive path tracing in the browser. Scene3D focuses on real-time raster and compute pipelines plus pure-Go headless reference frames through <span class="inline-code">scene/preview</span>, and it has no interactive browser path tracer.
+					Projects such as <span class="inline-code">three-gpu-pathtracer</span> add interactive progressive path tracing in the browser. Scene3D has its own opt-in path tracer (<span class="inline-code">scene.PathTracerConfig</span>), with narrower limits: WebGPU only, flat material values without texture maps, at most 64 lights, and a browser test that checks only that it changes the picture.
 				</li>
 				<li>
 					<strong>Visual and programmatic node-graph shader authoring (TSL).</strong>
@@ -213,8 +213,8 @@ func Page() Node {
 					three.js works from a single HTML file with an import map or <span class="inline-code">npm install three</span>. Scene3D is built around the Go compiler and <span class="inline-code">gosx</span> CLI workflow.
 				</li>
 				<li>
-					<strong>Non-glTF formats, Draco and WebXR.</strong>
-					three.js reads formats beyond glTF depending on the loader you choose, and it supports WebXR sessions. Scene3D reads glTF 2.0 and GLB with <span class="inline-code">EXT_meshopt_compression</span> and worker decode, but it has no Draco decoder and no WebXR session path.
+					<strong>Non-glTF formats and headset-tested WebXR.</strong>
+					three.js reads formats beyond glTF depending on the loader you choose, and it supports WebXR sessions. Scene3D reads glTF 2.0 and GLB, including meshopt, Draco and KTX2 compression (the last two need decoder files that you serve), but it has no FBX, OBJ or USDZ mesh loader. Its <span class="inline-code">scene.XR</span> sessions are tested with simulated devices, not yet with a headset.
 				</li>
 			</ul>
 		</section>
@@ -229,7 +229,7 @@ func Page() Node {
 					You depend on <span class="inline-code">three/addons</span>, <span class="inline-code">three-mesh-bvh</span>, <span class="inline-code">three-gpu-pathtracer</span>, <span class="inline-code">react-three-fiber</span>, or TSL node-graph shader tooling.
 				</li>
 				<li>
-					You need WebXR, <span class="inline-code">KHR_draco_mesh_compression</span>, or non-glTF asset loaders (FBX, OBJ, USDZ).
+					You need WebXR that is proven on headsets, or non-glTF mesh loaders (FBX, OBJ, USDZ).
 				</li>
 				<li>
 					The 3D canvas is an isolated widget on an otherwise static page and raw standalone bundle size decides.
@@ -241,7 +241,7 @@ func Page() Node {
 					Your application already runs on Go and you want server-authored SSR, WASM islands, hubs, and deterministic physics/animation in one typed language.
 				</li>
 				<li>
-					You want a declarative WebGPU <span class="inline-code">RenderGraph</span>, 3D froxel volumetrics, clustered lights, GPU-driven culling, <span class="inline-code">GoSXMipChain</span> streaming, Elio <span class="inline-code">ComputeGraph</span>, and Selena Surface v2 shaders out of the box with WebGL2 parity fallback.
+					You want a declarative WebGPU <span class="inline-code">RenderGraph</span>, 3D froxel volumetrics, clustered lights, GPU-driven culling, <span class="inline-code">GoSXMipChain</span> streaming, Elio <span class="inline-code">ComputeGraph</span>, and Selena Surface v2 shaders out of the box, with a WebGL2 fallback for part of that list.
 				</li>
 				<li>
 					You drive real-time worker simulations over a zero-copy <span class="inline-code">CommandRing</span> or bind scene state to CSS custom properties and signals.

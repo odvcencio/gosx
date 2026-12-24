@@ -1635,6 +1635,10 @@ func stageStaticBuildAssets(distDir string, manifest *BuildManifest, outputDir s
 }
 
 func stageManifestCompatibilityRuntime(distDir string, manifest *BuildManifest, outputDir string, refs []string) error {
+	refs, err := stageSceneChunkIndex(manifest, outputDir, refs)
+	if err != nil {
+		return err
+	}
 	for _, ref := range refs {
 		src, ok := manifestRuntimeRefSourcePath(distDir, manifest, ref)
 		if !ok {

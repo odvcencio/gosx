@@ -121,6 +121,9 @@ func (a *App) serveRuntimeAsset(w http.ResponseWriter, r *http.Request) {
 	}
 
 	root := a.effectiveRuntimeRoot()
+	if a.serveSceneChunkIndex(w, r, root, name) {
+		return
+	}
 	if a.serveBuiltRuntimeScript(w, r, root, name) {
 		return
 	}
