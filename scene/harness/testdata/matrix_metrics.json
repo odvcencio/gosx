@@ -18,11 +18,11 @@
     "materials": 1
   },
   "geom-box": {
-    "pixelSHA256": "a8b0c1f1a3f54165973a657de2461dc428f7270b33ee5723a9979ee63a2eef2e",
+    "pixelSHA256": "4907dea765b58c80117f817612e8c17f490fedba0be081263bf77bc2e582fa1f",
     "coverage": 0.09895833333333333,
-    "uniqueColors": 14,
-    "luminanceVariance": 0.015938909510935555,
-    "edgeEnergy": 0.007977698631535945,
+    "uniqueColors": 15,
+    "luminanceVariance": 0.015884722480900754,
+    "edgeEnergy": 0.00791406709558823,
     "batches": 1,
     "materials": 1
   },

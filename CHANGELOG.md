@@ -13,6 +13,8 @@
 
 ### Fixed
 
+- **Seams in CPU-rendered see-through surfaces (`render/gpu/headless`):**
+  - Two triangles that share an edge both drew the pixels on it, so a see-through face showed its diagonal. The CPU device now follows the top-left rule of a GPU.
 - **Bright colors in CPU-rendered 3D pictures (`render/gpu/headless`):**
   - Posters, `gosx scene` and picture tests cut every color at full brightness before tone mapping, which shifted the hue of bright objects and weakened bloom. Half-float targets now keep the bright values, as a GPU does. GPU rendering is unchanged.
 - **Mirrored animated models (`client/runtime/scene3d`):**

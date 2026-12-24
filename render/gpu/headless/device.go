@@ -3782,7 +3782,7 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 			w0 := edge(pts[1], pts[2], p)
 			w1 := edge(pts[2], pts[0], p)
 			w2 := edge(pts[0], pts[1], p)
-			if !sameSign(w0, area) || !sameSign(w1, area) || !sameSign(w2, area) {
+			if !covers(pts[1], pts[2], p, area) || !covers(pts[2], pts[0], p, area) || !covers(pts[0], pts[1], p, area) {
 				continue
 			}
 			w0 /= area
@@ -4357,11 +4357,18 @@ func edge(a, b, c [2]float32) float32 {
 	return float32((c[0]-a[0])*(b[1]-a[1])) - float32((c[1]-a[1])*(b[0]-a[0]))
 }
 
-func sameSign(v, ref float32) bool {
-	if ref < 0 {
-		return v <= 0
+// covers reports whether p lies on the inner side of the edge from a to b, for a
+// triangle with this signed area. A point right on the edge belongs to the
+// triangle only when that is its top or left edge, as on a GPU, so two triangles
+// that share the edge draw the pixel once. A see-through surface would show it
+// twice. The arithmetic is in float64, so both triangles agree on the side.
+func covers(a, b, p [2]float32, area float32) bool {
+	dx, dy := float64(b[0])-float64(a[0]), float64(b[1])-float64(a[1])
+	side := float64((float64(p[0])-float64(a[0]))*dy) - float64((float64(p[1])-float64(a[1]))*dx)
+	if area < 0 {
+		dx, dy, side = -dx, -dy, -side
 	}
-	return v >= 0
+	return side > 0 || side == 0 && (dy > 0 || dy == 0 && dx < 0)
 }
 
 func pointOutsideClip(depth float32) bool {
