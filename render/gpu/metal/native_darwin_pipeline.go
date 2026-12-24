@@ -554,6 +554,8 @@ func metalBlendFactor(f gpu.BlendFactor) (uintptr, bool) {
 		return 4, true
 	case gpu.BlendOneMinusSrcAlpha:
 		return 5, true
+	case gpu.BlendDst:
+		return 6, true
 	case gpu.BlendDstAlpha:
 		return 8, true
 	case gpu.BlendOneMinusDstAlpha:

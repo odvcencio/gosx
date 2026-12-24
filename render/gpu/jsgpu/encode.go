@@ -239,6 +239,8 @@ func encodeBlendFactor(f gpu.BlendFactor) string {
 		return "dst-alpha"
 	case gpu.BlendOneMinusDstAlpha:
 		return "one-minus-dst-alpha"
+	case gpu.BlendDst:
+		return "dst"
 	}
 	return "zero"
 }

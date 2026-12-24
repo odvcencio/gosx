@@ -285,7 +285,7 @@ var nativeColumn = map[capability.Feature]columnCase{
 // nativeGaps proves the rows for features that capability.Matrix does not list.
 var nativeGaps = map[string][]columnCase{
 	"custom materials and shaders": {{gap: customObject, report: "custom_material_fallback"}},
-	"decals":                       {{gap: addPost(scene.DecalsIR{}), report: "post_effect_unsupported"}},
+	"decal pools by name":          {{gap: addPost(scene.DecalsIR{Pools: []string{"impacts"}}), report: "decal_pools_unread"}},
 	"deformable bodies": {{gap: func(ir *scene.SceneIR) { ir.Deformables = []scene.DeformableIR{{ID: "flag"}} },
 		report: "unsupported_deformable"}},
 	"glTF model parts": {

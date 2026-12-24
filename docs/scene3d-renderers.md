@@ -84,7 +84,7 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | water-simulation | partial | a fixed wave formula replaces the simulation, so drops and objects do not move the water |
 | HTML surfaces | unsupported | the renderer draws no page elements over the scene |
 | custom materials and shaders | unsupported | standard shading replaces the authored shader |
-| decals | unsupported | there is no decal pass |
+| decal pools by name | unsupported | fixed decals are drawn; a native program appends the records of a DecalPool to the effect itself |
 | deformable bodies | unsupported | there is no deformable solver |
 | glTF model parts | unsupported | a model draws its triangles, but not its points, lines, vertex colors or attachments; Draco and KTX2 files are not decoded |
 | mesh geometry behind a URL | unsupported | vertices that GeometryAssets serves are not loaded |

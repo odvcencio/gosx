@@ -56,6 +56,7 @@ type Renderer struct {
 
 	// Pipelines created once and reused across frames.
 	unlitPipeline gpu.RenderPipeline
+	decalLayer
 	blendedLayer
 	reflectionLayer
 	occlusionLayer
@@ -313,6 +314,7 @@ const (
 	postSlotPresentCompose
 	postSlotFXAA
 	postSlotNativeEffect
+	postSlotDecals
 	postSlotTemporal
 	postSlotTemporalStore
 	postSlotReflectionHits
@@ -787,6 +789,7 @@ func (r *Renderer) Destroy() {
 	if r.skinnedLitPipeline != nil {
 		r.skinnedLitPipeline.Destroy()
 	}
+	r.destroyDecals()
 	r.blended.destroy()
 	r.destroyReflections()
 	r.destroyOcclusion()
@@ -1060,6 +1063,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return err
 	}
 	if err := r.prepareReflections(b, nativePostFX, viewProj, depthView, width, height); err != nil {
+		return err
+	}
+	if err := r.prepareDecals(b, nativePostFX, viewProj, depthView); err != nil {
 		return err
 	}
 	if err := r.prepareSky(b, env, display, width, height); err != nil {

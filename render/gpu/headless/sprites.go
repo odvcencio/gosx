@@ -84,6 +84,9 @@ func sampleSpriteLevel(image *Texture, u, v float32, level int) [4]float32 {
 	tx, ty := x-float32(x0), y-float32(y0)
 	texel := func(dx, dy int) [4]float32 {
 		c, _ := image.SampleTexelFloat32(level, 0, clampIndex(int(x0)+dx, width), clampIndex(int(y0)+dy, height))
+		if isSRGBFormat(image.format) {
+			c[0], c[1], c[2] = decodeSRGBChannel(c[0]), decodeSRGBChannel(c[1]), decodeSRGBChannel(c[2])
+		}
 		return c
 	}
 	c00, c10, c01, c11 := texel(0, 0), texel(1, 0), texel(0, 1), texel(1, 1)

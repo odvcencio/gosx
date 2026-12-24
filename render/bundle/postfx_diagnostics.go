@@ -47,6 +47,13 @@ func appendPostEffectDiagnostics(out []engine.RenderDiagnostic, b engine.RenderB
 					Message: "specular bloom requires a separate radiance attachment; skipped on the native renderer",
 				})
 			}
+		case "decals":
+			if len(effect.Pools) > 0 {
+				out = append(out, engine.RenderDiagnostic{
+					Severity: "warning", Code: "scene.native.decal_pools_unread", Backend: "native", Target: strings.Join(effect.Pools, ","),
+					Message: "the native renderer cannot look up a decal pool by its name; append DecalPool.Records() to RenderPostEffect.Records, clear Pools, and pass the bundle to the renderer",
+				})
+			}
 		case "custompost":
 			name := effect.Name
 			if name == "" {
@@ -80,6 +87,8 @@ func nativePostEffectKind(kind string) string {
 		return "ssao"
 	case "dof":
 		return "dof"
+	case "decals":
+		return "decals"
 	case "vignette":
 		return "vignette"
 	case "colorgrade", "color-grade":
