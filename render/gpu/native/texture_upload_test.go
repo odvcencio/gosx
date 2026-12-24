@@ -1,4 +1,4 @@
-package d3d12gpu
+package native
 
 import (
 	"math"
