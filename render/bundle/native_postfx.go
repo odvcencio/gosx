@@ -17,6 +17,7 @@ const (
 	nativePostFXColorGrade
 	nativePostFXDecals
 	nativePostFXContacts
+	nativePostFXRays
 	nativePostFXCustom
 	nativePostFXReflections
 	nativePostFXOcclusion
@@ -630,6 +631,7 @@ func resolveNativePostFXEffects(b engine.RenderBundle) []nativePostFXEffect {
 	seenDOF := false
 	seenDecals := false
 	seenContacts := false
+	seenRays := false
 	seenVignette := false
 	seenColorGrade := false
 	seenReflections := false
@@ -685,6 +687,12 @@ func resolveNativePostFXEffects(b engine.RenderBundle) []nativePostFXEffect {
 			}
 			seenContacts = true
 			effects = append(effects, nativePostFXEffect{kind: nativePostFXContacts})
+		case "godrays":
+			if seenRays {
+				continue
+			}
+			seenRays = true
+			effects = append(effects, nativePostFXEffect{kind: nativePostFXRays})
 		case "vignette":
 			if seenVignette {
 				continue
@@ -853,6 +861,19 @@ func (r *Renderer) recordNativePostFXPasses(enc gpu.CommandEncoder, effects []na
 			var err error
 			label, pipeline = "bundle.postfx.contacts", r.contactPipeline
 			if bg, err = r.contactGroup(source, sourceScratch); err != nil {
+				return nil, false, err
+			}
+		case nativePostFXRays:
+			if !r.rayVisible {
+				continue
+			}
+			source := r.hdrView
+			if sourceScratch {
+				source = r.nativePostFX.view
+			}
+			var err error
+			label, pipeline = "bundle.postfx.godRays", r.rayPipelines[1]
+			if bg, err = r.recordRays(enc, source, sourceScratch); err != nil {
 				return nil, false, err
 			}
 		case nativePostFXReflections, nativePostFXOcclusion:

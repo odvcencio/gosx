@@ -99,6 +99,17 @@ func New(s Params) Terms {
 	return p
 }
 
+// SunLight returns the light of the sun at sea level, in the units of Radiance.
+func (p Terms) SunLight() (light [3]float64) {
+	zenith := det.Acos(math.Max(0, math.Min(1, p.Sun[1])))
+	inverse := 1 / (det.Cos(zenith) + float64(0.15*det.Pow(93.885-zenith*180/math.Pi, -1.253)))
+	for i := range light {
+		depth := float64(p.BetaR[i]*rayleighZenith*inverse) + float64(p.BetaM[i]*mieZenith*inverse)
+		light[i] = float64(det.Exp(-depth) * p.SunE * 0.012)
+	}
+	return light
+}
+
 // Radiance returns the linear radiance along a unit direction. The result is
 // display-referred for the ACES tone mapper at exposure about 0.5 to 1.
 func (p Terms) Radiance(dir [3]float64) [3]float64 {

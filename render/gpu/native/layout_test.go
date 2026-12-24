@@ -197,7 +197,7 @@ func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
 	// The renderer builds these pipelines when a frame first needs them.
 	frame := preview.Bundle(scene.Props{
 		Width: 16, Height: 16, Camera: scene.PerspectiveCamera{Position: scene.Vector3{Z: 4}, FOV: 45, Near: 0.1, Far: 20},
-		Environment: scene.Environment{Sky: &scene.Sky{Mode: "physical", SunDirection: scene.Vector3{Y: 1}}},
+		Environment: scene.Environment{Sky: &scene.Sky{Mode: "physical", SunDirection: scene.Vector3{Y: 1, Z: -1}}},
 		Graph: scene.NewGraph(
 			scene.Mesh{ID: "box", Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}, Material: scene.StandardMaterial{Color: "#ff2000", Opacity: new(0.5)}, CastShadow: true},
 			scene.Mesh{ID: "wire", Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}, Material: scene.StandardMaterial{Color: "#ff2000", Wireframe: new(true)}},
@@ -212,7 +212,7 @@ func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
 	dirt := scene.ProjectedDecal{}.Record(1, 1)
 	frame.PostEffects = append(frame.PostEffects, engine.RenderPostEffect{Kind: "decals",
 		Materials: []engine.RenderDecalMaterial{{Name: "paint"}, {Name: "dirt", Blend: "multiply"}}, Records: append(record[:], dirt[:]...)})
-	frame.PostEffects = append(frame.PostEffects, engine.RenderPostEffect{Kind: "contactShadows"})
+	frame.PostEffects = append(frame.PostEffects, engine.RenderPostEffect{Kind: "contactShadows"}, engine.RenderPostEffect{Kind: "godRays"})
 	// The box is see-through. Add the other three kinds of movers.
 	solid, bent, bentSolid := frame.InstancedMeshes[0], frame.InstancedMeshes[0], frame.InstancedMeshes[0]
 	frame.Materials = append(frame.Materials, engine.RenderMaterial{Kind: "standard", Color: "#ff2000"})
@@ -231,7 +231,12 @@ func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, label := range []string{"bundle.postfx.contacts", "bundle.decals", "bundle.decals.multiply", "bundle.sky", "bundle.points", "bundle.sprites", "bundle.wideLine.opaque",
+	frame.PostEffects = append(frame.PostEffects, engine.RenderPostEffect{Kind: "smaa"}) // takes the place of the final pass
+	if err := renderer.Frame(frame, 16, 16, 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, label := range []string{"bundle.postfx.contacts", "bundle.godRays.trace", "bundle.postfx.godRays", "bundle.smaa.edges", "bundle.smaa.weights", "bundle.postfx.smaa",
+		"bundle.decals", "bundle.decals.multiply", "bundle.sky", "bundle.points", "bundle.sprites", "bundle.wideLine.opaque",
 		"bundle.postfx.temporal", "bundle.postfx.temporalStore", "bundle.postfx.final",
 		"bundle.motion", "bundle.motion.mask", "bundle.motion.skinned", "bundle.motion.skinned.mask",
 		"bundle.lit.normals", "bundle.lit.skinned.normals", "bundle.reflections.trace", "bundle.postfx.reflections",

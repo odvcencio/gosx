@@ -327,6 +327,17 @@ func (r *Renderer) skyUniform(b engine.RenderBundle, env environmentTextures, di
 // putPhysicalSky fills betaR to extra like sceneSkyPhysicalParams in
 // 16c-scene-shared-pbr.ts.
 func putPhysicalSky(out []float32, sky *engine.RenderSky) {
+	terms := physicalSkyTerms(sky)
+	for i := range 3 {
+		out[i], out[4+i], out[8+i] = float32(terms.BetaR[i]), float32(terms.BetaM[i]), float32(terms.Sun[i])
+	}
+	out[3], out[7], out[11] = float32(terms.SunE), float32(terms.SunFade), float32(terms.DiskCos)
+	out[12], out[14], out[15] = float32(terms.G), float32(terms.TintStrength), float32(terms.Darken)
+	// The color is one number, which a float32 holds exactly.
+	out[13] = float32(terms.Tint[0]<<16 | terms.Tint[1]<<8 | terms.Tint[2])
+}
+
+func physicalSkyTerms(sky *engine.RenderSky) skymodel.Terms {
 	sun := sky.SunDirection
 	length := math.Hypot(math.Hypot(sun[0], sun[1]), sun[2])
 	if !(length > 1e-9) || math.IsInf(length, 0) {
@@ -344,14 +355,13 @@ func putPhysicalSky(out []float32, sky *engine.RenderSky) {
 			params.Tint[i] = int(math.Round(float64(v) * 255))
 		}
 	}
-	terms := skymodel.New(params)
-	for i := range 3 {
-		out[i], out[4+i], out[8+i] = float32(terms.BetaR[i]), float32(terms.BetaM[i]), float32(terms.Sun[i])
-	}
-	out[3], out[7], out[11] = float32(terms.SunE), float32(terms.SunFade), float32(terms.DiskCos)
-	out[12], out[14], out[15] = float32(terms.G), float32(terms.TintStrength), float32(terms.Darken)
-	// The color is one number, which a float32 holds exactly.
-	out[13] = float32(terms.Tint[0]<<16 | terms.Tint[1]<<8 | terms.Tint[2])
+	return skymodel.New(params)
+}
+
+// nightDarkness is 1 when the sun is 18 degrees below the horizon.
+func nightDarkness(sunHeight float64) float64 {
+	v := math.Max(0, math.Min(1, (0.02-sunHeight)/0.33))
+	return v * v * (3 - 2*v)
 }
 
 // putNightSky fills moon, stars and phase like sceneSkyNightParams in
@@ -379,8 +389,7 @@ func putNightSky(out []float32, night engine.RenderSkyNight, sun [3]float64) {
 	}
 	out[3] = 2
 
-	// The night is full when the sun is 18 degrees below the horizon.
-	dark := smooth((0.02 - sun[1]) / 0.33)
+	dark := nightDarkness(sun[1])
 	if night.StarDensity >= 0 && night.StarBrightness >= 0 {
 		out[4] = float32(dark * cmp.Or(night.StarBrightness, 1))
 	}

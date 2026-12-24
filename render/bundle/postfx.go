@@ -2,7 +2,6 @@ package bundle
 
 import (
 	"fmt"
-	"strings"
 
 	"m31labs.dev/gosx/render/gpu"
 )
@@ -260,8 +259,6 @@ func (r *Renderer) recordFXAAPass(enc gpu.CommandEncoder, surfaceView gpu.Textur
 }
 
 const fxaa311WGSLTemplate = `
-const useHDR10 : bool = {{HDR10}};
-
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) uv : vec2<f32>,
@@ -294,23 +291,6 @@ fn greenLuma(c : vec3<f32>) -> f32 {
 
 fn sampleRGB(uv : vec2<f32>) -> vec3<f32> {
   return textureSample(srcTexture, srcSampler, uv).rgb;
-}
-
-fn pqEncodeChannel(v : f32) -> f32 {
-  let m1 = 2610.0 / 16384.0;
-  let m2 = 2523.0 / 32.0;
-  let c1 = 3424.0 / 4096.0;
-  let c2 = 2413.0 / 128.0;
-  let c3 = 2392.0 / 128.0;
-  let vp = pow(clamp(v, 0.0, 1.0), m1);
-  return pow((c1 + c2 * vp) / (1.0 + c3 * vp), m2);
-}
-
-fn encodeOutput(c : vec3<f32>) -> vec3<f32> {
-  if (useHDR10) {
-    return vec3<f32>(pqEncodeChannel(c.r), pqEncodeChannel(c.g), pqEncodeChannel(c.b));
-  }
-  return c;
 }
 
 // Edges that the history already smoothed need no second filter.
@@ -365,10 +345,28 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
 }
 `
 
+// surfaceEncodingWGSL is encodeOutput, the last step before the surface.
+func surfaceEncodingWGSL(hdr10 bool) string {
+	return fmt.Sprintf("const useHDR10 : bool = %t;\n", hdr10) + `
+fn pqEncodeChannel(v : f32) -> f32 {
+  let m1 = 2610.0 / 16384.0;
+  let m2 = 2523.0 / 32.0;
+  let c1 = 3424.0 / 4096.0;
+  let c2 = 2413.0 / 128.0;
+  let c3 = 2392.0 / 128.0;
+  let vp = pow(clamp(v, 0.0, 1.0), m1);
+  return pow((c1 + c2 * vp) / (1.0 + c3 * vp), m2);
+}
+
+fn encodeOutput(c : vec3<f32>) -> vec3<f32> {
+  if (useHDR10) {
+    return vec3<f32>(pqEncodeChannel(c.r), pqEncodeChannel(c.g), pqEncodeChannel(c.b));
+  }
+  return c;
+}
+`
+}
+
 func fxaa311WGSL(hdr10 bool) string {
-	value := "false"
-	if hdr10 {
-		value = "true"
-	}
-	return strings.Replace(fxaa311WGSLTemplate, "{{HDR10}}", value, 1)
+	return surfaceEncodingWGSL(hdr10) + fxaa311WGSLTemplate
 }
