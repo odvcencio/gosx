@@ -207,15 +207,21 @@ func (s *settingStudio) settled(t *testing.T, moving bool, check func(image.Imag
 		// A slow renderer can show one old frame in several shots. So the picture
 		// of a still scene doesn't count while a frame that was asked for is due.
 		// frames stops at 120, and completeFrames leaves out frames with parts missing.
+		var state string
 		s.browser.eval(t, `(async () => {
 			for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
-			const mount = document.getElementById("setting"), stats = mount.__gosxScene3DHandle?.getFrameStats?.();
+			const mount = document.querySelector("[data-gosx-scene3d-render-loop]"), stats = mount?.__gosxScene3DHandle?.getFrameStats?.();
+			if (!mount) return "missing";
 			const frames = stats?.frames + "/" + stats?.completeFrames;
 			const due = frames === window.settingFrames && mount.getAttribute("data-gosx-scene3d-render-loop") === "active"
 				&& mount.getAttribute("data-gosx-scene3d-render-loop-wants-animation") === "false";
 			window.settingFrames = frames;
-			return due;
-		})()`, &due)
+			return due ? "due" : "";
+		})()`, &state)
+		if state == "missing" {
+			return last, errors.New("the page has no Scene3D scene: no element has data-gosx-scene3d-render-loop")
+		}
+		due = state == "due"
 		next := s.shoot(t)
 		if !due && differingPixels(last, next, 1) == 0 {
 			same++
@@ -351,5 +357,15 @@ func TestScene3DSettingCasesReportAMissingFrame(t *testing.T) {
 	_, err := s.settled(t, false, func(image.Image) error { return nil })
 	if err == nil || !strings.Contains(err.Error(), "asked for a frame") {
 		t.Fatalf("got %v, want an error about the missing frame", err)
+	}
+}
+
+// Without a scene on the page, the pictures show nothing that a setting could change.
+func TestScene3DSettingCasesReportAMissingScene(t *testing.T) {
+	s := openSettingStudio(t, "webgl")
+	s.browser.eval(t, `document.querySelectorAll("[data-gosx-scene3d-render-loop]").forEach((mount) => mount.replaceWith(...mount.querySelectorAll("canvas")))`, nil)
+	_, err := s.settled(t, false, func(image.Image) error { return errors.New("not yet") })
+	if err == nil || !strings.Contains(err.Error(), "no Scene3D scene") {
+		t.Fatalf("got %v, want an error about the missing scene", err)
 	}
 }
