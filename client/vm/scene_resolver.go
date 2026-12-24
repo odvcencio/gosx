@@ -201,6 +201,7 @@ type sceneLight struct {
 	DirectionZ float64
 	Range      float64
 	Decay      float64
+	CastShadow bool
 }
 
 type sceneEnvironment struct {
@@ -780,6 +781,7 @@ func normalizeSceneLightMap(raw map[string]any, fallbackID string, fallback scen
 		DirectionZ: numberFromAny(propValue(raw, "directionZ"), fallback.DirectionZ),
 		Range:      clamp(numberFromAny(propValue(raw, "range"), rangeFallback), 0, 256),
 		Decay:      clamp(numberFromAny(propValue(raw, "decay"), decayFallback), 0.1, 8),
+		CastShadow: boolFromAny(propValue(raw, "castShadow"), fallback.CastShadow),
 	}
 	if kind == "directional" && light.DirectionX == 0 && light.DirectionY == 0 && light.DirectionZ == 0 {
 		light.DirectionX = 0.35
@@ -834,6 +836,7 @@ func renderSceneLights(lights []sceneLight) []rootengine.RenderLight {
 			DirectionZ: light.DirectionZ,
 			Range:      light.Range,
 			Decay:      light.Decay,
+			CastShadow: light.CastShadow,
 		})
 	}
 	return out

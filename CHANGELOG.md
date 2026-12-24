@@ -71,6 +71,8 @@
   - `LightProbe.Coefficients` and `Environment.IBL.SphericalHarmonics` light native scenes from the direction they describe, with the formula of the browser renderers. Before, a probe gave flat light and the harmonics of an environment did nothing. `engine.RenderLight.Coefficients` and `engine.RenderIBL.SphericalHarmonics` carry them in a frame.
 - **Shadows of every light in the native renderer (`render/bundle`, `scene/preview`):**
   - Spot lights, point lights and further directional lights with `CastShadow` cast shadows in native scenes, with their `ShadowBias`, `ShadowSize` and `ShadowSoftness`. Before, only the first directional light did. The lights share up to 64 shadow maps, and a point light takes six. A light past that limit is reported. `engine.RenderLight` gains `ShadowSoftness`.
+- **Lights without `CastShadow` in the native renderer (`render/bundle`):**
+  - The first directional light cast a shadow in native scenes even without `CastShadow`. It now casts none, as in the browser. If a later directional light has `CastShadow`, that light takes the shadow cascades. A program that fills `engine.RenderBundle` itself and wants the shadow must set `CastShadow` on the light. A bundle without lights keeps the shadow of its built-in light. Scenes of shared engine programs (`client/vm`) now pass `castShadow` of their lights on.
 - **Rectangular lights in the native renderer (`render/bundle`, `scene/preview`):**
   - `RectAreaLight` lights native scenes from its shape, with highlights, `Range` and `Decay`, by the formula of the browser. Before, it added no light. `engine.RenderLight` gains `Width` and `Height`.
 - **Area lights of the environment in the native renderer (`render/bundle`, `scene/preview`):**

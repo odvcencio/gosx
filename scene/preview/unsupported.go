@@ -382,8 +382,8 @@ func ignoredFieldDiagnostics(ir scene.SceneIR) []engine.RenderDiagnostic {
 }
 
 // countShadowRequests counts what lights ask of their shadows in vain. The first
-// directional light casts into cascades, which have a fixed size and bias. The
-// other directional lights, spot lights and point lights have maps of their own.
+// directional light with CastShadow casts into cascades, which have a fixed size
+// and bias. The other directional lights, spot lights and point lights have maps of their own.
 func countShadowRequests(used map[string]int, lights []scene.LightIR) {
 	first := true
 	for i := range lights {
@@ -392,7 +392,7 @@ func countShadowRequests(used map[string]int, lights []scene.LightIR) {
 		case "point", "spot":
 			continue
 		case "directional":
-			if !first {
+			if !first || !light.CastShadow {
 				continue
 			}
 			first = false

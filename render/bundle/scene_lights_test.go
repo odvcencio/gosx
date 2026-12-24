@@ -98,7 +98,7 @@ const lightParamsOffset = 384
 func TestFrameUploadsEveryAuthoredLight(t *testing.T) {
 	lights, scene := renderLightFrame(t, lightsBundle(
 		engine.RenderLight{Kind: "ambient", Color: "#804020", Intensity: 0.5},
-		engine.RenderLight{Kind: "directional", Color: "#ffffff", Intensity: 1.2,
+		engine.RenderLight{Kind: "directional", CastShadow: true, Color: "#ffffff", Intensity: 1.2,
 			DirectionX: 0, DirectionY: -1, DirectionZ: 0},
 		engine.RenderLight{Kind: "point", Color: "#00ff00", Intensity: 2,
 			X: 1, Y: 2, Z: 3, Range: 12, Decay: 1.5},
@@ -210,7 +210,7 @@ func TestMovingAPointLightMovesTheUpload(t *testing.T) {
 // that light.
 func TestOneDirectionalLightPacksWhatTheOldSingleLightPathUploaded(t *testing.T) {
 	b := lightsBundle(engine.RenderLight{
-		Kind: "directional", Color: "#ffeecc", Intensity: 1.2,
+		Kind: "directional", CastShadow: true, Color: "#ffeecc", Intensity: 1.2,
 		DirectionX: 1, DirectionY: -0.2, DirectionZ: 0.5,
 	})
 	lights, scene := renderLightFrame(t, b)
@@ -418,10 +418,23 @@ func TestShadowIndexNamesTheLightTheCascadesFollow(t *testing.T) {
 			name: "the first directional light wins",
 			lights: []engine.RenderLight{
 				{Kind: "point", Color: "#ffffff", Intensity: 1},
-				{Kind: "directional", Color: "#ffffff", Intensity: 1, DirectionY: -1},
-				{Kind: "directional", Color: "#ffffff", Intensity: 1, DirectionX: 1},
+				{Kind: "directional", CastShadow: true, Color: "#ffffff", Intensity: 1, DirectionY: -1},
+				{Kind: "directional", CastShadow: true, Color: "#ffffff", Intensity: 1, DirectionX: 1},
 			},
 			want: 1,
+		},
+		{
+			name: "a directional light with a shadow wins over an earlier one without",
+			lights: []engine.RenderLight{
+				{Kind: "directional", Color: "#ffffff", Intensity: 1, DirectionY: -1},
+				{Kind: "directional", CastShadow: true, Color: "#ffffff", Intensity: 1, DirectionX: 1},
+			},
+			want: 1,
+		},
+		{
+			name:   "a light that asks for no shadow reads none",
+			lights: []engine.RenderLight{{Kind: "directional", Color: "#ffffff", Intensity: 1, DirectionY: -1}},
+			want:   -1,
 		},
 		{
 			name: "no directional light means no shadowed light",
@@ -437,7 +450,7 @@ func TestShadowIndexNamesTheLightTheCascadesFollow(t *testing.T) {
 			// authored light matches the cascade fit, so none reads the map.
 			name: "a directional light with no direction disqualifies itself",
 			lights: []engine.RenderLight{
-				{Kind: "directional", Color: "#ffffff", Intensity: 1},
+				{Kind: "directional", CastShadow: true, Color: "#ffffff", Intensity: 1},
 			},
 			want: -1,
 		},

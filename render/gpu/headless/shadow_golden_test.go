@@ -87,7 +87,7 @@ func shadowScene(headingRadians float64) engine.RenderBundle {
 			GroundColor: "#483c38", GroundIntensity: 0.10,
 		},
 		Lights: []engine.RenderLight{{
-			Kind: "directional", Color: "#ffffff", Intensity: 1,
+			Kind: "directional", CastShadow: true, Color: "#ffffff", Intensity: 1,
 			DirectionX: 0, DirectionY: -1, DirectionZ: 0,
 		}},
 		InstancedMeshes: []engine.RenderInstancedMesh{

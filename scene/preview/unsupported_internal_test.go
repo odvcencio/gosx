@@ -473,7 +473,7 @@ func TestShadowRequestsThatChangeNothingAreReported(t *testing.T) {
 func TestLocalShadowSettingsShade(t *testing.T) {
 	for _, kind := range []string{"point", "spot", "directional"} {
 		ir := probeScene()
-		ir.Lights[0].CastShadow = false
+		ir.Lights[0].CastShadow = kind == "directional" // it takes the cascades
 		ir.Lights = append(ir.Lights, scene.LightIR{ID: "lamp", Kind: kind, Color: "#ffffff", Intensity: 9, X: -4, Y: 0.5, DirectionX: 1, DirectionY: -0.1})
 		last := renderProbe(t, ir)
 		lamp := &ir.Lights[1]

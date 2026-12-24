@@ -80,7 +80,7 @@ func TestLocalShadowsFallBehindTheirCasters(t *testing.T) {
 					Camera:    engine.RenderCamera{X: eye[0], Y: eye[1], Z: eye[2], RotationX: view.pitch, RotationY: view.heading, FOV: 0.5, Near: 0.05, Far: 50},
 					Materials: []engine.RenderMaterial{{Color: "#ffffff", Roughness: 1}},
 					// The first directional light takes the cascades. It shines away.
-					Lights: []engine.RenderLight{{Kind: "directional", Intensity: 1, DirectionX: -view.along[0], DirectionY: -view.along[1], DirectionZ: -view.along[2]}, light},
+					Lights: []engine.RenderLight{{Kind: "directional", CastShadow: true, Intensity: 1, DirectionX: -view.along[0], DirectionY: -view.along[1], DirectionZ: -view.along[2]}, light},
 					InstancedMeshes: []engine.RenderInstancedMesh{
 						boxAt("caster", 0.6, at(2, 1), true), boxAt("wall", 10, at(9, 0), false),
 					},

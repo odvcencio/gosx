@@ -434,7 +434,7 @@ func TestOrthographicShadowsAgreeAcrossFilters(t *testing.T) {
 			Camera:      engine.RenderCamera{Mode: "orthographic", Y: 30, Z: 30, RotationX: math.Pi / 4, Left: -5, Right: 5, Bottom: -5, Top: 5, Near: 0.1, Far: 90},
 			Environment: engine.RenderEnvironment{AmbientColor: "#ffffff", AmbientIntensity: 0.1, SkyColor: "#000000", GroundColor: "#000000"},
 			Materials:   []engine.RenderMaterial{{Kind: "standard", Color: "#808080", Roughness: 1}},
-			Lights:      []engine.RenderLight{{Kind: "directional", Color: "#ffffff", Intensity: 2, DirectionX: 0.8, DirectionY: -1}},
+			Lights:      []engine.RenderLight{{Kind: "directional", CastShadow: true, Color: "#ffffff", Intensity: 2, DirectionX: 0.8, DirectionY: -1}},
 			InstancedMeshes: []engine.RenderInstancedMesh{
 				{ID: "box", Kind: "cube", Size: 1, InstanceCount: 1, Transforms: scaledTransform(2, 0, 2, 0), CastShadow: cast},
 				{ID: "floor", Kind: "cube", Size: 1, InstanceCount: 1, Transforms: []float64{20, 0, 0, 0, 0, 0.1, 0, 0, 0, 0, 20, 0, 0, 0, 0, 1}, ReceiveShadow: true},

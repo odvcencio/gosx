@@ -19,7 +19,7 @@ import (
 func staticShadowScene(casterAt [3]float64, castShadow, staticShadow bool) engine.RenderBundle {
 	b := shadowScene(0)
 	b.Lights = []engine.RenderLight{{
-		Kind: "directional", Color: "#ffffff", Intensity: 1,
+		Kind: "directional", CastShadow: true, Color: "#ffffff", Intensity: 1,
 		DirectionX: 0.6, DirectionY: -0.8, DirectionZ: 0,
 	}}
 	b.InstancedMeshes = []engine.RenderInstancedMesh{
