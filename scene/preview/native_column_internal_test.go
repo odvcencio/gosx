@@ -63,12 +63,14 @@ var nativeColumn = map[capability.Feature]columnCase{
 	capability.FeaturePathTracing: {
 		gap: func(ir *scene.SceneIR) { ir.Environment.PathTracer = &scene.PathTracerConfig{Enabled: true} }, report: "pathTracer"},
 	capability.FeatureIBL: {
-		gap: func(ir *scene.SceneIR) { ir.Environment.IBL.SphericalHarmonics = make([][3]float64, 9) }, report: "ibl",
 		works: func(t *testing.T) {
-			ir := probeScene()
-			ir.Environment.IBL = bakedGreen(t)
-			if same(renderProbe(t, ir), renderProbe(t, probeScene())) {
-				t.Error("baked image light changes no pixel")
+			baked, harmonics := probeScene(), probeScene()
+			baked.Environment.IBL = bakedGreen(t)
+			harmonics.Environment.IBL.SphericalHarmonics = [][3]float64{8: {}, 0: {0, 3, 0}}
+			for name, ir := range map[string]scene.SceneIR{"baked image light": baked, "harmonics alone": harmonics} {
+				if same(renderProbe(t, ir), renderProbe(t, probeScene())) {
+					t.Errorf("%s changes no pixel", name)
+				}
 			}
 		}},
 	capability.FeatureOcean: {
@@ -85,9 +87,24 @@ var nativeColumn = map[capability.Feature]columnCase{
 			dashed := true
 			ir.Objects = append(ir.Objects, scene.ObjectIR{ID: "path", Kind: "lines", LineDash: &dashed, LineSegments: [][2]int{{0, 1}}})
 		}, report: "unsupported_geometry"},
-	capability.FeatureLightProbeSH: {
-		// The probe itself adds flat light, so the gap is the coefficients.
-		gap: func(ir *scene.SceneIR) { ir.Lights[0].Coefficients = make([]scene.Vector3, 9) }, report: "coefficients"},
+	capability.FeatureLightProbeSH: {works: func(t *testing.T) {
+		probe := func(coefficients ...scene.Vector3) *Result {
+			ir := probeScene()
+			ir.Lights = []scene.LightIR{{ID: "probe", Kind: "light-probe", Color: "#ffffff", Intensity: 0.5, Coefficients: coefficients}}
+			result := renderProbe(t, ir)
+			for _, d := range result.Bundle.Diagnostics {
+				if d.Target == "probe" || strings.Contains(d.Message, "coefficients") {
+					t.Errorf("the probe is reported: %+v", d)
+				}
+			}
+			return result
+		}
+		// The third coefficient is light from +Z.
+		flat, lit, turned := probe(), probe(scene.Vec3(1, 1, 1)), probe(scene.Vec3(1, 1, 1), scene.Vector3{}, scene.Vec3(1, 0, 0))
+		if same(flat, lit) || same(lit, turned) {
+			t.Error("the coefficients change no pixel")
+		}
+	}},
 	capability.FeatureTransmission: {
 		gap: func(ir *scene.SceneIR) { ir.Objects[0].TransmissionMap = "/glass.png" }, report: "transmissionMap",
 		works: func(t *testing.T) {
@@ -367,17 +384,10 @@ func TestNativeColumnMatchesTheRenderer(t *testing.T) {
 				t.Fatalf("the row says %s, but its case has gap=%t works=%t", note.Level, hasGap, works)
 			}
 			base := probeScene
-			switch {
-			case strings.HasPrefix(string(feature), "water-"):
+			if strings.HasPrefix(string(feature), "water-") {
 				base = func() scene.SceneIR {
 					ir := probeScene()
 					ir.WaterSystems = []scene.WaterSystemIR{{ID: "pool"}}
-					return ir
-				}
-			case feature == capability.FeatureLightProbeSH:
-				base = func() scene.SceneIR {
-					ir := probeScene()
-					ir.Lights = []scene.LightIR{{ID: "probe", Kind: "light-probe", Color: "#ffffff", Intensity: 0.5}}
 					return ir
 				}
 			}

@@ -37,8 +37,8 @@ Native is the Go renderer in `render/bundle`, which draws `scene/preview` images
 | gpu-bvh | supported | unsupported | unsupported | unsupported |
 | gpu-cull | supported | unsupported | unsupported | partial |
 | gpu-picking | supported | supported | unsupported | supported |
-| ibl | supported | supported | unsupported | partial |
-| light-probe-sh | supported | supported | unsupported | unsupported |
+| ibl | supported | supported | unsupported | supported |
+| light-probe-sh | supported | supported | unsupported | supported |
 | line-dashed | supported | supported | supported | unsupported |
 | many-lights | supported | unsupported | unsupported | supported |
 | mip-streaming | supported | unsupported | unsupported | unsupported |
@@ -71,8 +71,6 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | global-illumination | unsupported | surfaces get no light from other surfaces |
 | gpu-bvh | unsupported | no triangle tree is built, because nothing traces rays |
 | gpu-cull | partial | a built-in kernel culls instances; an authored kernel is ignored |
-| ibl | partial | radiance, irradiance and BRDF textures light the scene together; spherical harmonics alone do not |
-| light-probe-sh | unsupported | a light probe is shaded as flat ambient light without its coefficients |
 | line-dashed | unsupported | line objects draw nothing |
 | mip-streaming | unsupported | surface textures of custom materials are not loaded |
 | ocean | unsupported | no ocean surface is drawn |

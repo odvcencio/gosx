@@ -65,10 +65,13 @@ import (
 //
 // Baked image light changed them again: one cube of irradiance and the split-sum
 // functions. The "baked" scene joined the ten scenes on that adapter.
+//
+// Light probes changed them again: seven Scene vectors of spherical harmonics and
+// the function that reads them. The "probes" scene joined on that adapter.
 func TestGeneratedLitShadersPreserveMainBytes(t *testing.T) {
 	for _, shader := range []struct{ file, constant, embedded, hash string }{
-		{"lit.wgsl", "litWGSL", litWGSL, "5cab90a642253f04d5c8009a77dfd8cb1d823cf7cf5167a2a493c8d1a364fae6"},
-		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "560cb6330c43b9da1fc604895b4bf5d56220caa3f75f2755f810c11c42dc149c"},
+		{"lit.wgsl", "litWGSL", litWGSL, "93861b1bf3ddaadc4af5812fe7939109855d5d1116e37a89ec9691e10f4464c9"},
+		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "c0c2fe90e8f8af2e5acd59f100e704d9dcb7dd698c2dd25f51864f84633b0b6e"},
 		{"shadow.wgsl", "shadowWGSL", shadowWGSL, "bc42134038ce7ced07f3e0a7be70b623896795bc4a006645e8cb598cc1cc8c7b"},
 		{"skinning.wgsl", "skinningWGSL / SkinningSource()", SkinningSource(), "ae3033817d6fbe0bf302a6133e512c4a06a34a419ecf4ea098a37f97ac4b633b"},
 	} {

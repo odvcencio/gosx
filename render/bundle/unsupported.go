@@ -43,9 +43,6 @@ func appendUnsupportedDiagnostics(out []engine.RenderDiagnostic, b engine.Render
 		case "rect-area", "rectarea", "area":
 			out = append(out, nativeUnsupported("scene.native.unsupported_rect-area-light", b.Lights[i].ID,
 				"engine.RenderLight has no width or height, so a rectangular light adds no light"))
-		case "light-probe":
-			out = append(out, nativeUnsupported("scene.native.unsupported_light-probe-sh", b.Lights[i].ID,
-				"the native renderer reads no probe coefficients and shades a light probe as flat ambient light"))
 		}
 	}
 	primary := primaryDirectionalIndex(b.Lights)

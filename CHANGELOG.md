@@ -29,6 +29,8 @@
 - **Environment images in the native renderer (`render/bundle`, `scene/preview`):**
   - `Environment.EnvironmentMap` now lights native scenes and previews with a PNG, JPEG, Radiance HDR or KTX2 image, with the formula of the browser renderers. Before, native lit the scene with colors made from the file name. `EnvRotation` also turns a registered cube in the same direction as the browser now.
   - `Environment.IBL` lights native scenes too: the radiance and irradiance cubes and the BRDF table, as `assetpipe/ibl` bakes them. `engine.RenderEnvironment.IBL` names them in a frame.
+- **Light probes in the native renderer (`render/bundle`, `scene/preview`):**
+  - `LightProbe.Coefficients` and `Environment.IBL.SphericalHarmonics` light native scenes from the direction they describe, with the formula of the browser renderers. Before, a probe gave flat light and the harmonics of an environment did nothing. `engine.RenderLight.Coefficients` and `engine.RenderIBL.SphericalHarmonics` carry them in a frame.
 - **Bright colors in CPU-rendered 3D pictures (`render/gpu/headless`):**
   - Posters, `gosx scene` and picture tests cut every color at full brightness before tone mapping, which shifted the hue of bright objects and weakened bloom. Half-float targets now keep the bright values, as a GPU does. GPU rendering is unchanged.
 - **Mirrored animated models (`client/runtime/scene3d`):**

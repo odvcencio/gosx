@@ -2645,6 +2645,7 @@ type sceneLighting struct {
 	// is negative, envCube holds the radiance and panorama the BRDF table.
 	panorama    textureBinding
 	irradiance  textureBinding
+	probeSH     [7][4]float32
 	shadow      *Texture
 	shadowLayer int
 
@@ -2721,6 +2722,9 @@ const sceneUniformSizeWithFog = 496
 // sceneUniformSizeWithDisplay adds the display vec4 at 496. Without it an unlit
 // color goes through the tone curve.
 const sceneUniformSizeWithDisplay = 512
+
+// sceneUniformSizeWithProbes adds the seven vec4 of the light probes at 512.
+const sceneUniformSizeWithProbes = 624
 
 // staticShadowLayer is the array layer of the shadow map that holds the static
 // layer. It follows the three cascade layers.
@@ -2815,6 +2819,11 @@ func (r *RenderPassEncoder) activeLighting() sceneLighting {
 			}
 			if offset+sceneUniformSizeWithDisplay <= len(buf.data) {
 				state.displayParams = readVec4At(buf.data, offset+496)
+			}
+			if offset+sceneUniformSizeWithProbes <= len(buf.data) {
+				for i := range state.probeSH {
+					state.probeSH[i] = readVec4At(buf.data, offset+512+i*16)
+				}
 			}
 		case 5:
 			buf, ok := entry.Buffer.(*Buffer)
@@ -3274,6 +3283,12 @@ func (p *litProgram) directLight(
 ) [3]float32 {
 	const invPi = float32(1 / math.Pi)
 	var sum [3]float32
+	if p.lighting.probeSH[6][3] > 0 {
+		sum = p.lighting.probeDiffuse(N)
+		for i := range sum {
+			sum[i] = float32(sum[i] * baseColor[i] * f.ao)
+		}
+	}
 	for index := range p.lights {
 		light := &p.lights[index]
 		switch light.kind {

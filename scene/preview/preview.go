@@ -345,6 +345,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			DirectionX: light.DirectionX, DirectionY: light.DirectionY, DirectionZ: light.DirectionZ,
 			Angle: light.Angle, Penumbra: light.Penumbra, Range: light.Range, Decay: light.Decay,
 			CastShadow: light.CastShadow, ShadowBias: light.ShadowBias, ShadowSize: light.ShadowSize,
+			Coefficients: probeCoefficients(light.Coefficients),
 		})
 	}
 
@@ -360,9 +361,13 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 
 	materialIndexes := make(map[string]int)
 	frame.Environment.EnvMap = textures.resolve(frame.Environment.EnvMap)
+	if own := ir.Environment.IBL.SphericalHarmonics; len(own) >= 9 {
+		frame.Environment.IBL.SphericalHarmonics = (*[9][3]float64)(own)
+	}
 	if baked, ok := bakedLight(ir.Environment.IBL); ok {
 		frame.Environment.IBL = engine.RenderIBL{
 			Radiance: textures.resolve(baked.Radiance), Irradiance: textures.resolve(baked.Irradiance), BRDFLUT: textures.resolve(baked.BRDFLUT),
+			SphericalHarmonics: frame.Environment.IBL.SphericalHarmonics,
 		}
 	}
 	for _, object := range ir.Objects {
@@ -601,6 +606,31 @@ func renderEnvironment(env scene.EnvironmentIR) engine.RenderEnvironment {
 		GroundIntensity: env.GroundIntensity, Exposure: env.Exposure, ToneMapping: env.ToneMapping,
 		EnvMap: env.EnvMap, EnvIntensity: env.EnvIntensity, EnvRotation: env.EnvRotation,
 		FogColor: env.FogColor, FogDensity: env.FogDensity}
+}
+
+// probeCoefficients fills missing bands with zero, as the browser does.
+func probeCoefficients(authored []scene.Vector3) *[9][3]float64 {
+	if len(authored) == 0 {
+		return nil
+	}
+	var out [9][3]float64
+	for i, c := range authored[:min(len(authored), len(out))] {
+		out[i] = [3]float64{c.X, c.Y, c.Z}
+	}
+	return &out
+}
+
+// ignoresBakedLight reports authored baked light that lights nothing: textures
+// that bakedLight refuses, or harmonics without all nine coefficients.
+func ignoresBakedLight(light scene.EnvironmentIBL) bool {
+	if light.IsZero() {
+		return false
+	}
+	if light.Radiance.IsZero() && light.Irradiance.IsZero() && light.BRDFLUT.IsZero() {
+		return len(light.SphericalHarmonics) < 9
+	}
+	_, ok := bakedLight(light)
+	return !ok
 }
 
 // bakedLight returns the three textures of baked image light. Like the browser it

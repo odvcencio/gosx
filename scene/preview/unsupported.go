@@ -51,7 +51,7 @@ var environmentFields = fieldTable{
 		"Sky Ocean WaterWakes Terrain Foliage Wind Crowds AutoExposure VisBuffer VSM GI PathTracer TAAU HairSSS " +
 		"ElioVFX ElioSynth WorldStream PlanarReflector SelenaEffect SelenaPostChain FloatingOrigin " +
 		"SWRaster RadianceCascades Optics GPUBVH Transition InState OutState Live",
-	// environmentDiagnostic reports an IBL that bakedLight refuses.
+	// environmentDiagnostic reports an IBL that lights nothing.
 	elsewhere: "IBL",
 	inert:     "PipelineIDBCache GPUDriven FrameGraph",
 }
@@ -138,8 +138,8 @@ var modelInstanceFields = fieldTable{
 }
 
 var lightFields = fieldTable{
-	drawn: "ParentNode ID Kind Color GroundColor Intensity X Y Z DirectionX DirectionY DirectionZ Angle Penumbra Range Decay",
-	ignored: "Coefficients ShadowBias ShadowSize ShadowCascades ShadowSoftness ShadowDistance " +
+	drawn: "ParentNode ID Kind Color GroundColor Intensity X Y Z DirectionX DirectionY DirectionZ Angle Penumbra Range Decay Coefficients",
+	ignored: "ShadowBias ShadowSize ShadowCascades ShadowSoftness ShadowDistance " +
 		"LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter Transition InState OutState Live",
 	// lightDiagnostics reports a rect-area light as a whole. shadowlessLights
 	// reports CastShadow on a light that casts none.

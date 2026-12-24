@@ -89,3 +89,17 @@ func (t *Texture) cubeNeighbor(face, level, size, x, y int) [3]float32 {
 	}
 	return t.levelTexel(level, face, x, y)
 }
+
+// probeDiffuse is the CPU copy of probeDiffuse in litWGSL.
+func (l *sceneLighting) probeDiffuse(N [3]float32) [3]float32 {
+	xy, yz, zz, zx := float32(N[0]*N[1]), float32(N[1]*N[2]), float32(N[2]*N[2]), float32(N[2]*N[0])
+	difference := float32(N[0]*N[0]) - float32(N[1]*N[1])
+	var out [3]float32
+	for i := range out {
+		a, b := &l.probeSH[i], &l.probeSH[3+i]
+		light := float32(a[0]*N[0]) + float32(a[1]*N[1]) + float32(a[2]*N[2]) + a[3]
+		light += float32(b[0]*xy) + float32(b[1]*yz) + float32(b[2]*zz) + float32(b[3]*zx)
+		out[i] = max(0, light+float32(l.probeSH[6][i]*difference))
+	}
+	return out
+}

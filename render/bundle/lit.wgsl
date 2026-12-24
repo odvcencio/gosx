@@ -33,6 +33,7 @@ struct Scene {
   staticParams     : vec4<f32>, // x = 1 when the static layer holds a map, y = depth bias
   fogParams        : vec4<f32>, // rgb = fog color, w = density, zero for no fog
   displayParams    : vec4<f32>, // x = 1 + tone curve to apply here, or 0, y = exposure, z = encode sRGB
+  probeSH          : array<vec4<f32>, 7>, // spherical harmonics, see probeLight in probe_light.go
 };
 
 struct Material {
@@ -261,6 +262,15 @@ fn approximateDFG(NdotV : f32, roughness : f32) -> vec2<f32> {
   let r = roughness * vec4<f32>(-1.0, -0.0275, -0.572, 0.022) + vec4<f32>(1.0, 0.0425, 1.04, -0.04);
   let a004 = min(r.x * r.x, exp2(-9.28 * NdotV)) * r.x + r.y;
   return vec2<f32>(-1.04, 1.04) * a004 + r.zw;
+}
+
+// probeDiffuse is the light of the probes and harmonics on a surface.
+fn probeDiffuse(N : vec3<f32>) -> vec3<f32> {
+  let linearSH = vec4<f32>(N, 1.0);
+  let quadraticSH = N.xyzz * N.yzzx;
+  return max(vec3<f32>(0.0), vec3<f32>(dot(scene.probeSH[0], linearSH), dot(scene.probeSH[1], linearSH), dot(scene.probeSH[2], linearSH))
+    + vec3<f32>(dot(scene.probeSH[3], quadraticSH), dot(scene.probeSH[4], quadraticSH), dot(scene.probeSH[5], quadraticSH))
+    + scene.probeSH[6].rgb * (N.x * N.x - N.y * N.y));
 }
 
 // bakedDFG reads the BRDF table at texel centers, because panoramaSampler wraps.
@@ -628,6 +638,7 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
   // Every texture read stays outside this loop on purpose. textureSample needs
   // uniform control flow, and a loop over a per-pixel count is not uniform.
   var directSum = vec3<f32>(0.0);
+  if (scene.probeSH[6].w > 0.0) { directSum = baseColor * probeDiffuse(N) * ao; }
   let lightCount = min(u32(max(scene.lightParams.x, 0.0)), arrayLength(&lights));
   let shadowLightIndex = i32(scene.lightParams.y);
   for (var i = 0u; i < lightCount; i = i + 1u) {

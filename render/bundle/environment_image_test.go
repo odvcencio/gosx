@@ -48,6 +48,11 @@ func flatHDR(r, g, b, exponent byte) string {
 // returns the color at the centre.
 func drawWall(t *testing.T, env engine.RenderEnvironment, material engine.RenderMaterial, setup func(*Renderer)) [3]uint8 {
 	t.Helper()
+	return drawLitWall(t, env, material, setup)
+}
+
+func drawLitWall(t *testing.T, env engine.RenderEnvironment, material engine.RenderMaterial, setup func(*Renderer), lights ...engine.RenderLight) [3]uint8 {
+	t.Helper()
 	const size = 32
 	device, surface := headless.New(size, size)
 	r, err := New(Config{Device: device, Surface: surface, SRGBColors: true})
@@ -62,7 +67,7 @@ func drawWall(t *testing.T, env engine.RenderEnvironment, material engine.Render
 		Background: "#000000", Environment: env, Materials: []engine.RenderMaterial{material},
 		Camera: engine.RenderCamera{Mode: "orthographic", Z: 5, Left: -1, Right: 1, Bottom: -1, Top: 1, Near: 0.1, Far: 10},
 		// This light shines on the back. Without any light the renderer adds one.
-		Lights:          []engine.RenderLight{{Kind: "directional", DirectionZ: 1, Intensity: 1}},
+		Lights:          append(lights, engine.RenderLight{Kind: "directional", DirectionZ: 1, Intensity: 1}),
 		InstancedMeshes: []engine.RenderInstancedMesh{{ID: "wall", Kind: "cube", Size: 3, InstanceCount: 1, Transforms: scaledTransform(1, 0, 0, 0)}},
 	}, size, size, 0); err != nil {
 		t.Fatal(err)

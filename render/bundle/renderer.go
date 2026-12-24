@@ -897,6 +897,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		staticParams:        staticParams,
 		fogParams:           fogParams(b.Environment),
 		displayParams:       r.displayParams(b),
+		probes:              resolveProbeLight(b, env.levels != 0 || strings.TrimSpace(b.Environment.EnvMap) != ""),
 	}))
 	for i := 0; i < cascadeCount; i++ {
 		putFloat32s(r.shadowUniformScratch[:], cascades.viewProjs[i][:])
@@ -2313,13 +2314,13 @@ func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, env envir
 // sceneUniformSize is the layout size of the Scene struct in WGSL. 4 mat4
 // (viewProj + 3 cascade lightViewProjs) = 256, plus 9 vec4 = 144 -> 400 bytes,
 // plus the static shadow layer: a mat4 at 400 and a vec4 at 464 -> 480 bytes,
-// plus the fog vec4 at 480 and the display vec4 at 496 -> 512 bytes.
+// plus the fog vec4 at 480 and the display vec4 at 496 -> 512 bytes, plus the
+// seven vec4 of the light probes at 512 -> 624 bytes.
 //
-// lightParams was appended at 384, the static layer lanes at 400, fog at 480 and
-// displayParams at 496. Every
-// earlier offset stayed, so the CPU decode in render/gpu/headless/device.go
+// lightParams was appended at 384, the static layer lanes at 400, fog at 480,
+// displayParams at 496 and the probes at 512. Every earlier offset stayed, so the CPU decode in render/gpu/headless/device.go
 // activeLighting needs one added read and no edit to an existing one.
-const sceneUniformSize = 512
+const sceneUniformSize = 624
 
 type sceneUniformBlock struct {
 	viewProj       mat4
@@ -2354,6 +2355,7 @@ type sceneUniformBlock struct {
 	// exposure. z is 1 when the materials encode sRGB. w is 1 when textured
 	// surfaces do so for their texture alone.
 	displayParams [4]float32
+	probes        probeLight
 }
 
 // sceneUniformBytes packs the scene uniform block into a Renderer-owned buffer
@@ -2380,6 +2382,7 @@ func (r *Renderer) sceneUniformBytes(s sceneUniformBlock) []byte {
 	putFloat32s(out[base+208:base+224], s.staticParams[:])
 	putFloat32s(out[base+224:base+240], s.fogParams[:])
 	putFloat32s(out[base+240:base+256], s.displayParams[:])
+	putFloat32s(out[base+256:base+368], s.probes[:])
 	return out
 }
 
@@ -2553,9 +2556,8 @@ type packedLight [lightFloats]float32
 //
 // A light probe maps to ambient, not to point. A probe carries no position, so
 // a point code would invent a distance falloff the author never asked for. Both
-// browser renderers make the same choice. Neither backend reads
-// LightProbe.Coefficients; see the light-probe-sh cell in
-// scene/capability/capability.go.
+// browser renderers make the same choice. resolveProbeLight takes a probe with
+// coefficients instead.
 //
 // An unknown kind maps to point, which is what both browser renderers do.
 func lightKindCode(kind string) float32 {
@@ -2612,6 +2614,9 @@ func resolveSceneLights(b engine.RenderBundle, out []packedLight) ([]packedLight
 		intensity := float32(l.Intensity)
 		if intensity == 0 {
 			intensity = 1
+		}
+		if lightHasHarmonics(&l) {
+			intensity = 0 // resolveProbeLight adds its light
 		}
 		rec[4], rec[5], rec[6], rec[7] = dx, dy, dz, intensity
 

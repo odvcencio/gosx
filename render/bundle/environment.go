@@ -72,11 +72,11 @@ func (r *Renderer) fallbackEnvironment() (environmentTextures, error) {
 
 // environment prefers baked light to an environment map, as the browser does.
 func (r *Renderer) environment(env engine.RenderEnvironment) (environmentTextures, error) {
-	if env.IBL != (engine.RenderIBL{}) {
+	if first := cmp.Or(env.IBL.Radiance, env.IBL.Irradiance, env.IBL.BRDFLUT); first != "" {
 		if textures, ok := r.bakedEnvironment(env.IBL); ok {
 			return textures, nil
 		}
-		r.notePlaceholder(cmp.Or(env.IBL.Radiance, env.IBL.Irradiance, env.IBL.BRDFLUT), "the native renderer could not read the baked image light, so it uses the environment map or the ambient colors; it needs a radiance cube, an irradiance cube and a BRDF table, as KTX2 files")
+		r.notePlaceholder(first, "the native renderer could not read the baked image light, so it uses the environment map or the ambient colors; it needs a radiance cube, an irradiance cube and a BRDF table, as KTX2 files")
 	}
 	return r.environmentTexture(env.EnvMap)
 }

@@ -332,6 +332,19 @@ var litSharedTerms = []sharedTerm{
 		jsPat:  `let specular = radiance \* FssEss \+ irradiance \* gosxMultiscatter\(FssEss, F0, dfg\);`,
 	},
 	{
+		id:     "light-probe-harmonics",
+		effect: "Light probes and environment harmonics light diffuse surfaces from another direction on one backend.",
+		goPat:  `dot\(scene\.probeSH\[5\], quadraticSH\)\)\s*\+ scene\.probeSH\[6\]\.rgb \* \(N\.x \* N\.x - N\.y \* N\.y\)`,
+		jsPat:  `dot\(env\.probeSH\[5\], quadraticSH\)\) \+ env\.probeSH\[6\]\.rgb \* \(N\.x \* N\.x - N\.y \* N\.y\)`,
+	},
+	{
+		id:     "light-probe-quadratic-terms",
+		effect: "The terms that are quadratic in the normal no longer meet their coefficients.",
+		goPat:  `let quadraticSH = (N\.xyzz \* N\.yzzx);`,
+		jsPat:  `let quadraticSH = (N\.xyzz \* N\.yzzx);`,
+		want:   "N.xyzz * N.yzzx",
+	},
+	{
 		id:     "brdf-fit",
 		effect: "The fit of the BRDF table changes, so rough metals differ between backends.",
 		goPat:  `let r = roughness \* vec4f\((.*)\) \+ vec4f\((.*)\);`,
