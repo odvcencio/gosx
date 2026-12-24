@@ -53,6 +53,14 @@ var nativeColumn = map[capability.Feature]columnCase{
 		gap: func(ir *scene.SceneIR) { ir.Environment.Probes = []scene.EnvironmentProbe{{ID: "room"}} }, report: "probes"},
 	capability.FeatureElioVFX: {
 		gap: func(ir *scene.SceneIR) { ir.Environment.ElioVFX = &scene.ElioVFXConfig{Enabled: true} }, report: "elioVFX"},
+	capability.FeatureVirtualShadowMaps: {
+		gap: func(ir *scene.SceneIR) { ir.Environment.VSM = &scene.VSMConfig{Enabled: true} }, report: "vsm"},
+	capability.FeatureGlobalIllumination: {
+		gap: func(ir *scene.SceneIR) { ir.Environment.GI = &scene.GIConfig{Enabled: true} }, report: "gi"},
+	capability.FeatureGPUBVH: {
+		gap: func(ir *scene.SceneIR) { ir.Environment.GPUBVH = &scene.GPUBVHConfig{Enabled: true} }, report: "gpuBVH"},
+	capability.FeaturePathTracing: {
+		gap: func(ir *scene.SceneIR) { ir.Environment.PathTracer = &scene.PathTracerConfig{Enabled: true} }, report: "pathTracer"},
 	capability.FeatureIBL: {
 		gap: func(ir *scene.SceneIR) { ir.Environment.IBL.Radiance.URI = "/ibl/radiance.ktx2" }, report: "ibl"},
 	capability.FeatureOcean: {

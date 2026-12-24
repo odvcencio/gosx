@@ -1415,10 +1415,10 @@ func (p Props) completeSceneIR(ir SceneIR, composition *Composition) SceneIR {
 		ir.QualityStartRung = resolveQualityStartRung(p.QualityLadder, p.QualityStartRung)
 	}
 	if p.autoQualityGovernorAuthored() {
-		gov := p.autoQualityGovernorConfig()
+		gov := autoQualityGovernorSceneIR(p.autoQualityGovernorConfig())
 		ir.AdaptiveCooldownMS = gov.CooldownMS
 		ir.AdaptiveSevereCooldownMS = gov.SevereCooldownMS
-		ir.AutoQualityGovernor = autoQualityGovernorSceneIR(gov)
+		ir.AutoQualityGovernor = gov
 	}
 	if len(p.PointQualityGroups) > 0 {
 		groups := make(map[string]string, len(p.PointQualityGroups))
@@ -4138,7 +4138,7 @@ func (environment Environment) sceneIR() EnvironmentIR {
 		Sky:               normalizeSky(environment.Sky),
 		Ocean:             shorelineOcean(normalizeOcean(environment.Ocean), environment.Terrain),
 		Haze:              normalizeHaze(environment.Haze),
-		VolumetricFog:     normalizeEnvironmentVolumetricFog(environment.VolumetricFog),
+		VolumetricFog:     normalizeEnvironmentVolumetricFog(environment.VolumetricFog, normalizeSky(environment.Sky)),
 		AutoExposure:      normalizeAutoExposure(environment.AutoExposure),
 		Terrain:           environment.Terrain.SceneIR(),
 		Wind:              environment.Wind.SceneIR(),
@@ -4219,9 +4219,13 @@ var collectFeatureOrder = []capability.Feature{
 	capability.FeatureManyLights,
 	capability.FeatureTemporalUpscale,
 	capability.FeatureElioVFX,
+	capability.FeatureVirtualShadowMaps,
 	capability.FeatureRectAreaLight,
 	capability.FeatureRectAreaSpecular,
 	capability.FeatureLightProbeSH,
+	capability.FeaturePathTracing,
+	capability.FeatureGlobalIllumination,
+	capability.FeatureGPUBVH,
 }
 
 func waterSystemUsesObjectTexturePass(w WaterSystemIR) bool {
@@ -4322,6 +4326,15 @@ func collectFeatures(ir SceneIR) []capability.Feature {
 	}
 	if ir.Environment.ClusteredLighting {
 		seen[capability.FeatureClusteredLighting] = true
+	}
+	if ir.Environment.PathTracer.IsEnabled() {
+		seen[capability.FeaturePathTracing] = true
+	}
+	if ir.Environment.GI.IsEnabled() {
+		seen[capability.FeatureGlobalIllumination] = true
+	}
+	if ir.Environment.GPUBVH.IsEnabled() {
+		seen[capability.FeatureGPUBVH] = true
 	}
 
 	if skyRaisesEnvironmentFeature(ir.Environment.Sky) {
@@ -4458,6 +4471,12 @@ func collectFeatures(ir SceneIR) []capability.Feature {
 	}
 	if ir.Environment.ElioVFX != nil {
 		seen[capability.FeatureElioVFX] = true
+	}
+	if ir.Environment.VSM.IsEnabled() {
+		seen[capability.FeatureVirtualShadowMaps] = true
+	}
+	if ir.Environment.TAAU.IsEnabled() {
+		seen[capability.FeatureTemporalUpscale] = true
 	}
 	if sceneIRUsesMipStreaming(ir) {
 		seen[capability.FeatureMipStreaming] = true

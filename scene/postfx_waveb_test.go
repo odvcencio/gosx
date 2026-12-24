@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -117,5 +118,44 @@ func TestWaveBPostEffectsDefaultsAndClamping(t *testing.T) {
 	}
 	if !reflect.DeepEqual(decoded.PostEffects, clamped) {
 		t.Errorf("round-trip mismatch:\n got %#v\nwant %#v", decoded.PostEffects, clamped)
+	}
+}
+
+// Zero asks for none where a field's range starts at 0, and a setting the
+// scene cannot lower is an error.
+func TestPostEffectZeroAndDropped(t *testing.T) {
+	ir := PostFX{Effects: []PostEffect{
+		GTAO{Intensity: Zero, IndirectStrength: Zero, BilateralBlur: Zero},
+		SSR{Intensity: Zero, EdgeFade: Zero},
+		WBOIT{Opacity: Zero},
+		Vignette{Intensity: Zero},
+		ColorGrade{Saturation: Zero, Contrast: Zero},
+		Bloom{Threshold: Zero, Strength: Zero},
+	}}.sceneIR()
+	raw, err := json.Marshal(ir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var effects []map[string]any
+	if err := json.Unmarshal(raw, &effects); err != nil {
+		t.Fatal(err)
+	}
+	for i, keys := range [][]string{
+		{"intensity", "indirectStrength", "bilateralBlur"},
+		{"intensity", "edgeFade"},
+		{"opacity"},
+		{"intensity"},
+		{"saturation", "contrast"},
+		{"threshold", "intensity"},
+	} {
+		for _, key := range keys {
+			if got, ok := effects[i][key].(float64); !ok || got < 0 || got > 1e-9 {
+				t.Errorf("%v %s = %v, want the value that asks for 0", effects[i]["kind"], key, effects[i][key])
+			}
+		}
+	}
+	bare := Props{PostFX: PostFX{Effects: []PostEffect{CustomPost{Name: "glow"}}}}
+	if _, err := bare.CheckedSpreadProps(); err == nil || !strings.Contains(err.Error(), `CustomPost "glow"`) {
+		t.Errorf("a CustomPost without a Material: err = %v, want one that names it", err)
 	}
 }

@@ -600,9 +600,8 @@ func SurfaceHookMetadata(base map[string]any, outputs []string, displace bool, o
 	}
 	out["abi"] = SurfaceABIv3
 	out["version"] = SurfaceV3Version
-	if len(outputs) > 0 {
-		out["outputs"] = slices.Clone(outputs)
-	}
+	// Always a list: without one a renderer takes the record to have every lobe.
+	out["outputs"] = append([]string{}, outputs...)
 	if displace {
 		out["displace"] = true
 	}

@@ -339,7 +339,7 @@ return vec3f(0.0);
 }
 let radiance = light.color.rgb * light.direction.w * rectAreaFade(distance(center, P), light.color.a, light.params.x);
 var out = albedo * (1.0 - metalness) * radiance * formFactor;
-if (arrayLength(&rectLTCTable) == 4096u && gosxAnisoStrength <= 0.0001) {
+if (arrayLength(&rectLTCTable) >= 4096u && gosxAnisoStrength <= 0.0001) { // virtual shadow map records can follow the LTC data
 let spec = radiance * rectLTCSpecular(N, V, NoV, roughness, center - P, halfWidth, halfHeight, F0, vec3f(F90));
 gosxSpecularRadiance += spec;
 return out + spec;

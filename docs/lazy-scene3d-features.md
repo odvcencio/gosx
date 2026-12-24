@@ -201,6 +201,41 @@ model type and layer sizes and rejects models larger than 1 MiB. The
 relighting pass writes a separate color buffer so deformation can keep
 reading the original cloud.
 
+### Global illumination and path tracing
+
+Both trace the scene that the rasterizer draws: every mesh, instance and area
+light where it is this frame, skinned meshes in their pose, the lights, sun,
+ambient and hemisphere colours, sky, environment map and material colours. Both
+need WebGPU. WebGL2 draws the rasterized scene, and the scene's `backendCaps`
+list `global-illumination`, `path-tracing` or `gpu-bvh` as degraded. Both use
+the first 64 lights that have a place or a direction; the browser console says
+how many more a scene has.
+
+```go
+props := scene.Props{
+    GI:     &scene.GIConfig{Enabled: true, Mode: scene.GIModeDDGI},
+    GPUBVH: &scene.GPUBVHConfig{Enabled: true, MaxTriangles: 200000, RefitDynamic: true},
+}
+reference := &scene.PathTracerConfig{Enabled: true, MaxFrames: 512}
+```
+
+`GIConfig` adds bounced light to the rasterized picture. Its modes are
+`GIModeHybrid` (the default), `GIModeDDGI` and `GIModeRadianceCascades`. The
+probe grid is centred on the world origin, so put the lit part of a scene there
+or raise `ProbeSpacing`. A ray that leaves the scene adds nothing: the
+rasterizer already lights surfaces from the sky.
+
+`PathTracerConfig` draws the whole picture. It starts again when the camera,
+meshes or lights change, and stops after `MaxFrames` samples per pixel (0 means
+64, a negative value never stops). `ReSTIRDI`, `ReSTIRGI` and `SVGF` are off
+unless set: they make an interactive picture less noisy. Leave them off for a
+reference picture.
+
+`GPUBVHConfig` shares one triangle tree between them; on its own it builds
+nothing. The tracers do not use texture maps, opacity or fog. Lines, points,
+sprites and splats stay visible beside the meshes of a path-traced scene; in
+front of a mesh, the traced picture covers them.
+
 ### Stream a meshlet hierarchy
 
 Build a hierarchy from a triangle mesh with world-space vertices. The
@@ -221,6 +256,24 @@ to `&scene.VisBufferConfig{Enabled: true, DAGURL: "/meshes/hall.gsd", LODErrorPi
 The renderer selects a level using the projected error in pixels. Zero uses
 the finest level. Keep ordinary geometry available while the hierarchy loads
 and for devices that use forward rendering.
+
+### Virtual shadow maps
+
+`Environment.VSM` replaces the shadow maps of up to four casting directional
+and spot lights with pages drawn where the camera looks. Forward drawing and
+the visibility buffer both sample them. Point lights and WebGL2 keep their
+ordinary maps.
+
+| Field | Zero means | Effect |
+| --- | --- | --- |
+| `VirtualResolution` | the pages in the pool | side of each light's map in texels |
+| `PageSize` | 128 | side of a page, a power of two from 32 to 1024 |
+| `PhysicalPages` | a 4096 by 4096 pool | pages the pool holds |
+| `StaticPageCache` | false: redraw every frame | keep pages while no caster changes |
+| `ClipmapLevels` | one level | finer maps around the camera for directional lights |
+
+A part of the scene for which the pool has no page is lit. Raise
+`PhysicalPages` or lower `VirtualResolution` if distant shadows go missing.
 
 ### Shadows, small triangles and radiance cascades
 
@@ -336,7 +389,11 @@ or `pending`. No second pass runs while the mirror is outside the view.
 tone-mapping steps that ask for AgX or Neutral. An authored ACES or Filmic
 `Tonemap` keeps its curve unless `Optics` is enabled. A flat background colour
 shows as authored, and a transparent canvas stays transparent. It uses the
-post-processing path, with the memory that costs.
+post-processing path, with the memory that costs. The constants are
+`scene.OpticsAgX` and `scene.OpticsPBRNeutral`; any other name draws AgX and is
+reported once in the console. `EDRHeadroom` sets how far highlights may pass
+standard white when `Props.WebGPUToneMapping` is `"extended"` on a
+high-dynamic-range screen (zero means 4).
 
 ### Selena particles, post chain and frame graph
 

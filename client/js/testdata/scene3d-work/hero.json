@@ -4,6 +4,7 @@
     "far": 1000,
     "fov": 55,
     "near": 0.1,
+    "x": 0,
     "y": 1.8,
     "z": 8.5
   },
@@ -171,7 +172,8 @@
       {
         "kind": "toneMapping",
         "exposure": 1.2,
-        "mode": "aces"
+        "mode": "aces",
+        "environment": true
       }
     ],
     "postFXMaxPixels": 2073600,

@@ -711,10 +711,12 @@ fn gdDepthAt(p: vec2u) -> f32 {
       if (renderPipelines.has(key)) return renderPipelines.get(key);
       var l = ensureLayouts();
       var paramLayout = surface && surface.groupLayout;
-      var vertexKey = paramLayout ? "pbrSurfaceVertex" : "pbrVertex";
+      // A surface that moves vertices brings its own instanced vertex source.
+      var displaced = surface?.instancedVertexSource || "";
+      var vertexKey = paramLayout ? "pbrSurfaceVertex" + (displaced ? surface.key : "") : "pbrVertex";
       if (!shaderModules[vertexKey]) {
         shaderModules[vertexKey] = device.createShaderModule({ label: paramLayout ? "gosx-gpu-driven-selena-vert" : "gosx-gpu-driven-pbr-vert",
-          code: sceneGPUDrivenPBRVertexWGSL(hooks.pbrInstancedVertexWGSL, paramLayout ? 3 : 2) });
+          code: sceneGPUDrivenPBRVertexWGSL(displaced || hooks.pbrInstancedVertexWGSL, paramLayout ? 3 : 2) });
       }
       if (!surface && !shaderModules.pbrFragment) {
         shaderModules.pbrFragment = device.createShaderModule({ label: "gosx-gpu-driven-pbr-frag", code: hooks.pbrFragmentWGSL });
@@ -723,8 +725,8 @@ fn gdDepthAt(p: vec2u) -> f32 {
       startRender(key, {
         label: surface ? "gosx-gpu-driven-pbr-selena" : "gosx-gpu-driven-pbr",
         layout: device.createPipelineLayout({ bindGroupLayouts: paramLayout ? [l.frame, l.material, paramLayout, l.instances] : [l.frame, l.material, l.instances] }),
-        vertex: { module: vertex, entryPoint: "vertexMain", buffers: hooks.pbrVertexLayout.concat([SCENE_GPU_DRIVEN_SLOT_LAYOUT]) },
-        fragment: normalStage || { module: fragment, entryPoint: target.specular ? "fragmentMainSpecular" : "fragmentMain", targets: target.specular ? [{ format: target.format }, { format: "rgba16float" }] : [{ format: target.format }] },
+        vertex: { module: vertex, entryPoint: "vertexMain", constants: displaced && surface.constants?.vertex || undefined, buffers: hooks.pbrVertexLayout.concat([SCENE_GPU_DRIVEN_SLOT_LAYOUT]) },
+        fragment: normalStage || { module: fragment, constants: surface?.constants?.fragment, entryPoint: target.specular ? "fragmentMainSpecular" : "fragmentMain", targets: target.specular ? [{ format: target.format }, { format: "rgba16float" }] : [{ format: target.format }] },
         primitive: { topology: "triangle-list", cullMode },
         multisample: { count: normalStage ? 1 : target.sampleCount },
         depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less-equal" },

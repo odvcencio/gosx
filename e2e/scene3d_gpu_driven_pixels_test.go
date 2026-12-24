@@ -118,13 +118,26 @@ func renderGPUDrivenShot(t *testing.T, root string, mode *scene.GPUDriven, shado
 		t.Fatal(err)
 	}
 	assertCanvasPixelsRendered(t, browser, "webgpu", "gpu-driven pixel scene")
-	// The culling readback trails the frames it counts.
 	time.Sleep(3 * time.Second)
 
 	var shot gpuDrivenShot
 	var raw []byte
-	if err := chromedp.Run(browser.ctx, chromedp.Screenshot("canvas", &raw, chromedp.ByQuery)); err != nil {
-		t.Fatal(err)
+	// The culling count trails the frame it counts and reads 0 until the first
+	// answer. The first frame hides nothing, and a still scene draws no more
+	// frames by itself; a screenshot makes it draw. The caller checks what the
+	// wall hides in the end.
+	for hidden, end := mode == nil, time.Now().Add(20*time.Second); ; time.Sleep(200 * time.Millisecond) {
+		if err := chromedp.Run(browser.ctx, chromedp.Screenshot("canvas", &raw, chromedp.ByQuery)); err != nil {
+			t.Fatal(err)
+		}
+		if hidden || time.Now().After(end) {
+			break
+		}
+		browser.eval(t, `(() => {
+			const root = document.getElementById("scene3d-root"), count = (name) => Number(root.getAttribute("data-gosx-scene3d-webgpu-gpu-driven-" + name));
+			const drawn = count("camera-visible") + count("late-visible");
+			return drawn > 0 && drawn < count("instances");
+		})()`, &hidden)
 	}
 	img, err := png.Decode(bytes.NewReader(raw))
 	if err != nil {

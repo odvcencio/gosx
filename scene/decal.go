@@ -122,9 +122,9 @@ type Decals struct {
 	Materials []DecalMaterial
 	// Items are the fixed decals declared with the scene.
 	Items []ProjectedDecal
-	// Pools names DecalPool streams to draw. Pools fill from Go at run time. The
-	// browser draws the first 8 names and at most 8192 decals in all, fixed ones
-	// first, and logs a warning when it drops any.
+	// Pools names DecalPool streams to draw. Pools fill from Go at run time.
+	// The browser draws at most 8192 decals, fixed ones first and then the
+	// pools in this order, and logs a warning when it drops any.
 	Pools []string
 	// MaxDistance skips decals beyond this distance from the camera, in world
 	// units. Default 120.

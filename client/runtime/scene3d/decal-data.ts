@@ -9,7 +9,6 @@
   const INST = 40;  // float32s per instance: model 16, inverse 16, uv rect 4, tint 4
   const MAX_DECALS = 8192;
   const MAT_FLOATS = 16;
-  const MAX_POOLS = 8;
   const warned: Record<string, boolean> = {};
   const warnOnce = (message: string): void => {
     if (!warned[message]) { warned[message] = true; console.warn("[gosx] decals: " + message); }
@@ -66,7 +65,7 @@
     let instCenter = new Float32Array(0); // x, y, z, radius per sorted instance
     let total = 0;
     let setVersion = 0;
-    const poolSig = new Float64Array(MAX_POOLS * 2); // [count, revision] per pool name
+    const poolSig: number[] = []; // [count, revision] per pool name
     let lastPrepared = -1;
     let prepareCached = false;
     const lastVP = new Float32Array(16);
@@ -87,12 +86,8 @@
       materials = (Array.isArray(next.materials) ? next.materials : []).map(normalizeMaterial);
       staticRecords = Array.isArray(next.records) ? Float32Array.from(next.records) : new Float32Array(0);
       poolNames = Array.isArray(next.pools) ? next.pools.filter((n: any) => typeof n === "string") : [];
-      if (poolNames.length > MAX_POOLS) {
-        warnOnce("only the first " + MAX_POOLS + " pools draw; ignored: " + poolNames.slice(MAX_POOLS).join(", "));
-        poolNames = poolNames.slice(0, MAX_POOLS);
-      }
       maxDistance = typeof next.maxDistance === "number" && next.maxDistance > 0 ? next.maxDistance : 120;
-      poolSig.fill(-1);
+      poolSig.length = 0;
       setVersion++;
     }
 

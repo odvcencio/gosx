@@ -37,6 +37,9 @@ function loadDispatcherContext(globals = {}) {
     Boolean,
     Promise,
     Object,
+    CustomEvent,
+    // The forward-drawing half of virtual shadow maps has its own module.
+    wgpuShadowCasterStamp: () => "",
   };
   vm.createContext(ctx);
   vm.runInContext(transpileSource(readWebGPULazyDispatchSource(), "lazy-dispatch.ts"), ctx);
@@ -430,4 +433,21 @@ test("native TAA and upscaled TAA keep producer history read-only through exposu
     });
     assert.deepEqual(events, ["copy", "elio", "taa", "exposure", "present"]);
   }
+});
+
+test("radiance cascades take GI's cascade count, and an unfinished trace asks for the next frame", () => {
+  let cascades: unknown = 0, asked = 0, converged = false;
+  const ctx: any = loadDispatcherContext({
+    __gosx_scene3d_radiance_cascades_api: { renderRadianceCascadesFrame: (c: any) => { cascades = c.config.cascadeCount; return null; } },
+    __gosx_scene3d_pathtracer_wgpu_api: { renderPathTracerFrame: () => ({ rendered: true, converged }) },
+  });
+  const state = { device: {}, canvas: { dispatchEvent(event: any) { assert.equal(event.detail, "converging"); asked++; } } };
+  const environment = { gi: { enabled: true, radianceCascades: true, cascadeCount: 6 }, pathTracer: { enabled: true } };
+  const frame = () => ctx.wgpuLazyPostFrame(state, {}, { bundle: { environment }, postTarget: { colorView: {} }, scaledW: 64, scaledH: 48 });
+  frame();
+  assert.equal(cascades, 6);
+  assert.equal(asked, 1);
+  converged = true;
+  frame();
+  assert.equal(asked, 1);
 });

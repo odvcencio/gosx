@@ -176,7 +176,7 @@ function parallelRendererHarness(extension = true, compiled = false) {
   env.context.WebGL2RenderingContext = FakeWebGLContext;
   const raf = installManualRAF(env.context);
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
-  for (const name of ["scene3d", "scene3d-compute", "scene3d-webgl"]) {
+  for (const name of ["scene3d", "scene3d-compute", "scene3d-webgl", "scene3d-webgl-ocean"]) {
     const source = compiled
       ? readBuilt(`bootstrap-feature-${name}.js`)
       : freshFeatureBundleSource(name);
@@ -456,18 +456,19 @@ for (const extension of [false, true]) {
   });
 }
 
-test("a rejected asynchronous base shader recovers through the mounted legacy fallback", async t => {
-  let complete = false;
-  const contexts = [];
+// A scene mounted on a driver that links shaders in the background. Programs
+// stay pending until `complete` is set.
+async function mountWithBackgroundLinking(t: any, programLinks: (sources: string) => boolean) {
+  const driver = { complete: false };
+  const contexts: any[] = [];
   const env = createContext({ disableCanvas2D: true, createWebGL2Context() {
     const gl = new FakeWebGLContext();
     contexts.push(gl);
     const getExtension = gl.getExtension.bind(gl);
     const getProgramParameter = gl.getProgramParameter.bind(gl);
     gl.getExtension = name => name === "KHR_parallel_shader_compile" ? { COMPLETION_STATUS_KHR: 91 } : getExtension(name);
-    gl.getProgramParameter = (program, parameter) => parameter === 91 ? complete
-      : (parameter === gl.LINK_STATUS && gl.programShaderSources(program).includes("u_normalUVScale")
-        && !gl.programShaderSources(program).includes("a_instanceMatrix") ? false : getProgramParameter(program, parameter));
+    gl.getProgramParameter = (program, parameter) => parameter === 91 ? driver.complete
+      : (parameter === gl.LINK_STATUS && !programLinks(gl.programShaderSources(program)) ? false : getProgramParameter(program, parameter));
     return gl;
   } });
   env.context.WebGL2RenderingContext = FakeWebGLContext;
@@ -501,24 +502,54 @@ test("a rejected asynchronous base shader recovers through the mounted legacy fa
   };
   for (const name of ["scene3d", "scene3d-webgl"]) runScript(freshFeatureBundleSource(name), env.context, name + ".js");
   // Exercise the cold factory path also used for registry creation and restoration.
-  env.context.__gosx_scene3d_webgl_api.prepareScenePBRInitialRenderer = null;
+  const webglAPI = env.context.__gosx_scene3d_webgl_api;
+  webglAPI.prepareScenePBRInitialRenderer = null;
+  // A page runs one copy of the renderer. The test page's loader would add the built one, with a link queue of its own.
+  Object.defineProperty(env.context, "__gosx_scene3d_webgl_api", { get: () => webglAPI, set() {} });
   const mount = env.document.createElement("div");
   env.document.body.appendChild(mount);
-  const pending = factory({ mount, props: { width: 320, height: 180, forceWebGL: true,
+  const pending = factory({ mount, emit() {}, props: { width: 320, height: 180, forceWebGL: true,
     objects: [{ id: "fallback-box", kind: "box", width: 1, height: 1, depth: 1, color: "#ffffff" }] } });
   for (let frame = 0; frame < 8; frame++) { await flushAsyncWork(); raf.flush(16 + frame * 16); }
   const controller = await pending;
   t.after(() => controller.dispose());
+  let now = 160;
+  async function frames(count: number) { for (; count > 0; count--, now += 16) { raf.flush(now); await flushAsyncWork(); } }
+  return { env, contexts, mount, driver, frames };
+}
+
+test("a rejected asynchronous base shader recovers through the mounted legacy fallback", async t => {
+  const { contexts, mount, driver, frames } = await mountWithBackgroundLinking(t, sources => !sources.includes("u_normalUVScale") || sources.includes("a_instanceMatrix"));
   const initial = contexts.find(gl => gl.programMatching("u_normalUVScale"));
   assert.ok(initial, "the cold renderer submitted its base PBR program");
   assert.equal(initial.ops.filter(op => op[0] === "drawArrays").length, 0, "the pending base program does not draw");
-  complete = true;
-  for (let frame = 0; frame < 8; frame++) { raf.flush(160 + frame * 16); await flushAsyncWork(); }
+  driver.complete = true;
+  await frames(8);
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer-fallback"), "webgl-shader-failed", "required-program failure reaches the mount fallback ladder");
   const fallback = contexts.find(gl => gl !== initial && gl.programs.length > 0);
   assert.ok(fallback, "legacy fallback owns a fresh canvas/context");
   assert.ok(fallback.ops.some(op => op[0] === "drawArrays" || op[0] === "drawElements"), "fallback renders after its own programs complete");
   assert.ok(initial.ops.some(op => op[0] === "deleteBuffer"), "failed PBR resources are released");
+});
+
+// The renderer is replaced on its own context once the effect's chunk is there.
+test("an effect switched on later draws when the driver links shaders in the background", async (t: any) => {
+  const { env, contexts, mount, driver, frames } = await mountWithBackgroundLinking(t, () => true);
+  const gl = contexts.find((candidate: any) => candidate.programMatching("u_normalUVScale"));
+  driver.complete = true;
+  await frames(8);
+  const draws = () => gl.ops.filter((op: any) => op[0] === "drawArrays" || op[0] === "drawElements").length;
+  assert.ok(draws() > 0, "the scene draws before the effect");
+  driver.complete = false;
+  gl.getFramebufferAttachmentParameter = () => gl.NONE;
+  runScript(freshFeatureBundleSource("scene3d-screen-fx"), env.context, "scene3d-screen-fx.js");
+  mount.dispatchEvent(new env.context.CustomEvent("gosx:scene3d:commands", { detail: { revision: 1, commands: [{ kind: 7, data: { postEffects: [{ kind: "wboit" }, { kind: "toneMapping" }] } }] } }));
+  await frames(8);
+  const before = draws();
+  driver.complete = true;
+  await frames(8);
+  assert.equal(mount.getAttribute("data-gosx-scene3d-renderer-fallback") || "", "", "the new renderer stays");
+  assert.ok(draws() > before, "the new renderer draws");
 });
 
 test("authored compute-particle shaders prepare before readiness and never draw while pending", () => {

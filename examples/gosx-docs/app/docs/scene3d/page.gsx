@@ -70,7 +70,7 @@ func Page() Node {
 			<h2>Interactive Experiences</h2>
 			<p>Author controls in GoSX islands with typed shared signals. Scene3D owns the camera, simulation, environmental clock, and input lifecycle. Selecting a view or changing the light preserves the mounted world.</p>
 			{CodeBlock("go", data.sample051)}
-			<p><span class="inline-code">DayCycle</span> advances a physical sky over 18 minutes by default. It pauses with the scene clock. Its seeded weather changes cloud coverage and haze; it does not simulate rain or rebuild the environment map. The cloud scattering source is Selena and compiles for both WebGPU and WebGL.</p>
+			<p><span class="inline-code">DayCycle</span> advances a physical sky over 18 minutes by default. It pauses with the scene clock. It keeps what the scene authored: sky turbidity, Rayleigh, fog colour, the sun light's colour and the volumetric fog's sun are the noon values, and sky and environment intensity multiply the day's curve. Without a physical sky it still moves the lights. Its seeded weather changes cloud coverage and haze; it does not simulate rain or rebuild the environment map. The cloud scattering source is Selena and compiles for both WebGPU and WebGL.</p>
 			<p>Set <span class="inline-code">NightLightID</span> to an existing directional light to illuminate the world after sunset. Scene3D moves it opposite the sun and fades its intensity at dawn; its color and shadows remain authored in Go. <span class="inline-code">NightEnvIntensity</span> sets the ambient floor so paths and controls remain readable.</p>
 			<p><span class="inline-code">Optics</span> publishes bearings and surveyed landmarks. <span class="inline-code">Presentation</span> accepts typed viewpoint and lighting requests. <span class="inline-code">Exploration</span> records discoveries, plays authored synth cues, and can retain a pocket surface when it is put away.</p>
 			<p>For a larger world, serve <span class="inline-code">scene.Experience.GoSXProps()</span> as same-origin JSON and set <span class="inline-code">ExperienceRef</span>. The descriptor loads before controls mount and is limited to 128 KiB. The experience runtime loads only when a scene requests these constructs.</p>
@@ -209,6 +209,27 @@ func Page() Node {
 							<td>no</td>
 						</tr>
 						<tr>
+							<th scope="row">path-tracing</th>
+							<td>yes</td>
+							<td>no</td>
+							<td>no</td>
+							<td>no</td>
+						</tr>
+						<tr>
+							<th scope="row">global-illumination</th>
+							<td>yes</td>
+							<td>no</td>
+							<td>no</td>
+							<td>no</td>
+						</tr>
+						<tr>
+							<th scope="row">gpu-bvh</th>
+							<td>yes</td>
+							<td>no</td>
+							<td>no</td>
+							<td>no</td>
+						</tr>
+						<tr>
 							<th scope="row">environment-map</th>
 							<td>yes</td>
 							<td>yes</td>
@@ -327,11 +348,18 @@ func Page() Node {
 							<td>no</td>
 							<td>no</td>
 						</tr>
+						<tr>
+							<th scope="row">virtual-shadow-maps</th>
+							<td>yes</td>
+							<td>no</td>
+							<td>no</td>
+							<td>no</td>
+						</tr>
 					</tbody>
 				</table>
 			</div>
 			<p>
-				Read the table plainly. The legacy environment-map path is present on both GPU backends. Prepared split-sum IBL is supported on both GPU backends. WebGL2 stores shadow cascades in depth texture arrays so that the PBR shader fits the minimum 16 fragment texture units, and the renderer adds a VAO/UBO turbo path plus parity passes for Extended PBR, GTAO, SSR, Shadow Atlas, RCAS, and WBOIT. <span class="inline-code">many-lights</span>, <span class="inline-code">temporal-upscale</span> (<span class="inline-code">TAA.Upscale</span>), and <span class="inline-code">mip-streaming</span> (<span class="inline-code">GoSXMipChain</span> BC7 mip streaming) are WebGPU-only capabilities, and so is <span class="inline-code">elio-vfx</span> (<span class="inline-code">Environment.ElioVFX</span>, which needs compute shaders). Compute particles degrade to a CPU mirror on WebGL2. Dashed-line styling is not faithful on either GPU backend; Canvas2D is the backend that implements the dash pattern. Skinning, water simulation, and GPU picking exclude Canvas2D.
+				Read the table plainly. The legacy environment-map path is present on both GPU backends. Prepared split-sum IBL is supported on both GPU backends. WebGL2 stores shadow cascades in depth texture arrays so that the PBR shader fits the minimum 16 fragment texture units, and the renderer adds a VAO/UBO turbo path plus parity passes for Extended PBR, GTAO, SSR, Shadow Atlas, RCAS, and WBOIT. <span class="inline-code">many-lights</span>, <span class="inline-code">temporal-upscale</span> (<span class="inline-code">TAA.Upscale</span>), and <span class="inline-code">mip-streaming</span> (<span class="inline-code">GoSXMipChain</span> BC7 mip streaming) are WebGPU-only capabilities, and so are <span class="inline-code">elio-vfx</span> (<span class="inline-code">Environment.ElioVFX</span>, which needs compute shaders) and <span class="inline-code">virtual-shadow-maps</span> (WebGL2 draws ordinary shadow maps). Compute particles degrade to a CPU mirror on WebGL2. Dashed-line styling is not faithful on either GPU backend; Canvas2D is the backend that implements the dash pattern. Skinning, water simulation, and GPU picking exclude Canvas2D.
 			</p>
 			<h3>Gate a scene to WebGPU on purpose</h3>
 			<p>
@@ -369,7 +397,7 @@ func Page() Node {
 				<span class="inline-code">scene.PerspectiveCamera</span>
 				sets the initial view.
 				<span class="inline-code">Props.OrthographicCamera</span>
-				replaces it for computer-aided design (CAD), editor, and flat views. Set
+				replaces it for computer-aided design (CAD), editor, and flat views. A camera without a position stands at Z 6. Set
 				<span class="inline-code">TransitionMS</span>
 				above zero on a camera you update later and the page eases to the new pose over that many milliseconds instead of cutting.
 				A newer camera replaces a move in progress, starting from the pose on screen, and the viewer's drag, wheel, key, pinch or pan ends it. Viewers who ask for reduced motion get a cut,
@@ -664,7 +692,7 @@ func Page() Node {
 				<span class="inline-code">scene.CustomMaterial</span>
 				is the transport underneath. It embeds
 				<span class="inline-code">StandardMaterial</span>
-				and adds the shader payload, so you can hand-write WGSL and GLSL when you do not want Selena.
+				and adds the shader payload, so you can hand-write WGSL and GLSL hooks when you do not want Selena. A hook changes the position, normal and UV of a vertex, or the color and opacity of a pixel, on top of the standard material. The Selena guide lists the four function signatures.
 			</p>
 			{CodeBlock("go", data.sample017)}
 			<p>
@@ -746,16 +774,14 @@ func Page() Node {
 			<div class="scene3d-warning" role="note">
 				<p class="scene3d-warning__title">Two authored-order shadow-light slots.</p>
 				<p>
-					Both GPU backends admit at most two valid shadow-casting directional or spot lights, in scene order. A spot consumes one perspective map; a directional light uses the backend's supported cascade count and shared texture-unit budget. An unsupported spot cone half-angle of pi/2 or wider, or more than one requested spot cascade, fails validation instead of consuming a slot. A third otherwise eligible light is ignored. Point-light shadows remain unsupported.
+					Without the atlas, both GPU backends admit at most two shadow-casting directional or spot lights, in scene order. A spot consumes one perspective map; a directional light uses the backend's supported cascade count and shared texture-unit budget. An unsupported spot cone half-angle of pi/2 or wider, or more than one requested spot cascade, fails validation instead of consuming a slot. A third eligible light is ignored unless <span class="inline-code">Shadows.Atlas</span> is set.
 				</p>
 				<p>
-					Alpha cutoff currently affects the visible PBR surface, but both depth-only shadow passes still cast the mesh's closed geometry silhouette. Set
-					<span class="inline-code">CastShadow</span>
-					to false or use an opaque proxy caster when a cutout-accurate silhouette is required.
+					Alpha cutoff also cuts the shadow: a mesh with UVs and a ready base texture, and a Selena surface material that lowers its alpha, cast the shape that is visible.
 				</p>
 			</div>
 			<p>
-				For multi-light shadow tiling on WebGPU and WebGL2 parity passes, <span class="inline-code">ShadowAtlasAllocator</span> (<span class="inline-code">ShadowAtlasDefaultSize = 4096</span>, minimum tile <span class="inline-code">128</span>) packs directional, spot, and omnidirectional point shadows (<span class="inline-code">ShadowAtlasPointCube6</span> or <span class="inline-code">ShadowAtlasPointParaboloid</span>) into a single quadtree 2D atlas.
+				The shadow atlas is one depth texture that holds a tile for every shadow it serves, on WebGPU and WebGL2. A casting <span class="inline-code">PointLight</span> takes six tiles of 256 pixels (<span class="inline-code">ShadowSize</span> changes that), and <span class="inline-code">Shadows.Atlas</span> moves every casting light into it once more than two directional or spot lights cast. <span class="inline-code">Shadows.AtlasSize</span> (default 4096) sets its side and <span class="inline-code">Shadows.AtlasMaxPixels</span> (default: its area) caps the pixels of all tiles together.
 			</p>
 		</section>
 		<section id="render-graph">
@@ -801,7 +827,7 @@ func Page() Node {
 				</li>
 				<li>
 					<span class="inline-code">GTAO</span> and <span class="inline-code">SSAO</span>
-					— horizon-based ground-truth ambient occlusion (<span class="inline-code">Slices</span>, <span class="inline-code">Steps</span>, <span class="inline-code">Falloff</span>, <span class="inline-code">IndirectStrength</span>, <span class="inline-code">BilateralBlur</span>; <span class="inline-code">SSAO</span> runs Jimenez 2016 GTAO on WebGPU).
+					— horizon-based ground-truth ambient occlusion (<span class="inline-code">Slices</span>, <span class="inline-code">Steps</span>, <span class="inline-code">Falloff</span>, <span class="inline-code">IndirectStrength</span>, <span class="inline-code">BilateralBlur</span>; <span class="inline-code">SSAO</span> and <span class="inline-code">GTAO</span> both run horizon-based occlusion on WebGPU and WebGL2, on the share of each pixel that the ambient light lit).
 				</li>
 				<li>
 					<span class="inline-code">SSR</span>
@@ -817,7 +843,11 @@ func Page() Node {
 				</li>
 				<li>
 					<span class="inline-code">ContactShadows</span>, <span class="inline-code">GodRays</span>, <span class="inline-code">DOF</span>, <span class="inline-code">MotionBlur</span>, and <span class="inline-code">Decals</span>
-					— depth-driven screen-space contact shadows, radial sun scattering, depth of field, motion blur, and projected decals.
+					— depth-driven screen-space contact shadows, radial light shafts (from the physical sky's sun, or else the first directional light), depth of field, motion blur, and projected decals.
+				</li>
+				<li>
+					<span class="inline-code">Environment.Optics.Glare</span>
+					— lens glare around surfaces brighter than paper white, on WebGPU and WebGL2 (<span class="inline-code">GlareStrength</span>, <span class="inline-code">ChromaticGlare</span>, <span class="inline-code">AnamorphicGlare</span>). Adaptive quality drops it with the post effects, and the native Go renderer draws a bloom in its place.
 				</li>
 				<li>
 					<span class="inline-code">ColorGrade</span>, <span class="inline-code">Vignette</span>, <span class="inline-code">Grain</span>, and <span class="inline-code">CustomPost</span>
@@ -830,10 +860,10 @@ func Page() Node {
 			</ul>
 			<div class="scene3d-warning" role="note">
 				<p class="scene3d-warning__title">
-					Post-processing preserves WebGPU MSAA and supports spatial or temporal upscaling.
+					Post-processing keeps multisampling and supports spatial or temporal upscaling.
 				</p>
 				<p>
-					WebGPU retains four-sample color rendering, resolves the nearest covered depth sample before depth-dependent effects, and supports motion-vector <span class="inline-code">TAA</span> (plus <span class="inline-code">TAA.Upscale</span>). WebGL2 provides parity passes for <span class="inline-code">GTAO</span>, <span class="inline-code">SSR</span>, <span class="inline-code">Sharpen</span> (RCAS), and <span class="inline-code">WBOIT</span>, alongside <span class="inline-code">SMAA</span>/<span class="inline-code">TAA</span>/<span class="inline-code">FXAA</span>. Expensive screen-space passes (<span class="inline-code">SSAO</span>, <span class="inline-code">GTAO</span>, <span class="inline-code">SSR</span>, <span class="inline-code">ContactShadows</span>, <span class="inline-code">TAA</span>) remain off on balanced, low, and mobile tiers unless a quality ladder explicitly admits them.
+					WebGL2 draws the scene into multisampled buffers and resolves them before the post passes. WebGPU retains four-sample color rendering, resolves the nearest covered depth sample before depth-dependent effects, and supports motion-vector <span class="inline-code">TAA</span> (plus <span class="inline-code">TAA.Upscale</span>). WebGL2 provides parity passes for <span class="inline-code">GTAO</span>, <span class="inline-code">SSR</span>, <span class="inline-code">Sharpen</span> (RCAS), and <span class="inline-code">WBOIT</span>, alongside <span class="inline-code">SMAA</span>/<span class="inline-code">TAA</span>/<span class="inline-code">FXAA</span>. Expensive screen-space passes (<span class="inline-code">SSAO</span>, <span class="inline-code">GTAO</span>, <span class="inline-code">SSR</span>, <span class="inline-code">ContactShadows</span>, <span class="inline-code">TAA</span>, <span class="inline-code">SMAA</span>, <span class="inline-code">WBOIT</span>, <span class="inline-code">Sharpen</span>, volumetric fog) remain off on balanced, low, and mobile tiers unless a quality ladder explicitly admits them; <span class="inline-code">TAA</span> and <span class="inline-code">SMAA</span> become <span class="inline-code">FXAA</span> there.
 				</p>
 			</div>
 			{CodeBlock("go", data.sample020)}
@@ -1108,6 +1138,7 @@ func Page() Node {
 				, and
 				<span class="inline-code">radial</span>
 				.
+				A <span class="inline-code">gravity</span> force without a <span class="inline-code">Direction</span> pulls down.
 			</p>
 			<p>
 				Replace the built-in kernel with
@@ -1581,7 +1612,7 @@ func Page() Node {
 				</li>
 				<li>
 					<span class="inline-code">Props.MSAASamples</span>
-					— request hardware multisampling. It has no effect once a post-effect chain exists.
+					— samples per pixel, with or without post effects. 1 turns multisampling off. WebGPU draws 4 samples for any larger value; WebGL2 uses the value up to the GPU limit.
 				</li>
 				<li>
 					<span class="inline-code">MaxFrameRate</span>
@@ -1619,11 +1650,10 @@ func Page() Node {
 			</p>
 			{CodeBlock("go", data.sample045)}
 			<p>
-				Two rung fields are pass-through today, and the docs will not pretend otherwise.
 				<span class="inline-code">ComputeBudgetScale</span>
-				and
+				scales particle counts, and a compute graph can read it as a parameter named computeBudgetScale.
 				<span class="inline-code">ExpensivePassCadence</span>
-				reach the rung telemetry and the mount attributes, but nothing scales a compute dispatch or skips a pass yet. Read the attribute and drive your own particle counts if you need real work reduction now.
+				redraws shadow maps (and, on WebGPU, the normal prepass) every Nth frame, at least every 8th, and a still scene draws on until a skipped map is redrawn. Use scene.Zero to ask a budget for nothing; a plain 0 keeps the full budget.
 			</p>
 		</section>
 		<section id="streaming">

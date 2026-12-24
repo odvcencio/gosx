@@ -112,7 +112,8 @@ test("Surface hook materials qualify for retainedGeometry, selective bloom, tran
     null
   );
   assert.equal(bloomFiltered.length, 1, "Surface hook must NOT disable selective bloom");
-  assert.equal(ctx.sceneSpecularBloomEffects({ materials: [], computeParticles: [{ renderShaderBackend: "selena" }] }, [{ kind: "bloom", source: "specular" }], "webgpu", false, null).length, 0, "WebGPU selective bloom should gate authored compute particles");
+  assert.equal(ctx.sceneSpecularBloomEffects({ materials: [], computeParticles: [{ renderShaderBackend: "selena" }] }, [{ kind: "bloom", source: "specular" }], "webgpu", false, null).length, 1, "particles leave the specular target empty, so bloom stays on");
+  assert.equal(ctx.sceneSpecularBloomEffects({ materials: [], computeParticles: [{}] }, [{ kind: "bloom", source: "specular" }], "webgpu", false, null).length, 1, "built-in particles leave the specular target empty too");
 
   assert.equal(ctx.sceneTransmissionMaterial(surfaceMat), true, "Surface hook with transmission must trigger transmission pass");
   assert.equal(ctx.sceneTransmissionMaterial(fullMeshMat), false, "Full Selena mesh stays out of standard transmission pass");

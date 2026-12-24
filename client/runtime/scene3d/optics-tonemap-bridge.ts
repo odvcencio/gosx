@@ -29,6 +29,15 @@ function disposeOpticsBridgeState(state: any): void {
   }
 }
 
+const unknownOpticsCurves = new Set();
+// An authored OpticsConfig.ToneMapping that names no curve draws AgX; say so once.
+function reportUnknownOpticsCurve(value: any) {
+  const name = String(value || "").toLowerCase().replace("_", "-");
+  if (!name || name === "agx" || name === "pbr-neutral" || unknownOpticsCurves.has(name)) return;
+  unknownOpticsCurves.add(name);
+  console.warn(`[gosx] Optics has no tone mapping "${name}"; it draws AgX. Use "agx" or "pbr-neutral".`);
+}
+
 function renderOpticsTonemapFrame(ctx: any): any {
   const owner = ctx?.owner;
   const device = ctx?.device;
@@ -41,6 +50,7 @@ function renderOpticsTonemapFrame(ctx: any): any {
   const rawConfig = suppliedConfig && typeof suppliedConfig === "object" ? suppliedConfig : {};
   const named = String(rawConfig.mapper ?? rawConfig.toneMapping ?? "agx").toLowerCase().replace("_", "-");
   const mapper = named === "pbr-neutral" ? "pbr-neutral" : "agx";
+  reportUnknownOpticsCurve(rawConfig.toneMapping);
   const encode = rawConfig.encode === true;
   const gamut = rawConfig.gamut === "srgb" ? "srgb" : "display-p3";
   const requestedLook = rawConfig.look;

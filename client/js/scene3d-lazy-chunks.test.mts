@@ -366,23 +366,23 @@ test("optional-chunks reports missing URLs and failed loads cleanly and allows r
   assert.equal(h.api.getLazyChunkTelemetry().entries["visbuffer"].status, "loaded");
 });
 
-// The post chain was part of the WebGPU chunk, which has a default address, so a
-// page that writes its own script tags must keep its post effects.
-test("a page that lists no address for the WebGPU post chain loads it from the default path", async () => {
-  const listed: Record<string, string> = { "data-gosx-scene3d-webgpu-post-url": "/assets/post.js", "data-gosx-scene3d-webgpu-post-integrity": "sha384-post" };
+// The post chain and the ocean were part of the renderer chunks, which have a
+// default address, so a page that writes its own script tags must keep them.
+for (const [key, name] of [["webgpu-post", "the WebGPU post chain"], ["webgl-ocean", "the WebGL2 ocean"], ["webgpu-ocean", "the WebGPU ocean"]]) test(`a page that lists no address for ${name} loads it from the default path`, async () => {
+  const listed: Record<string, string> = { [`data-gosx-scene3d-${key}-url`]: "/assets/part.js", [`data-gosx-scene3d-${key}-integrity`]: "sha384-part" };
   for (const [name, tag, url, integrity] of [
-    ["no tag", null, "/gosx/bootstrap-feature-scene3d-webgpu-post.js", ""],
-    ["tag without the address", { dataset: {}, attrs: {} }, "/gosx/bootstrap-feature-scene3d-webgpu-post.js", ""],
-    ["tag with the address", { dataset: {}, attrs: listed }, "/assets/post.js", "sha384-post"],
+    ["no tag", null, `/gosx/bootstrap-feature-scene3d-${key}.js`, ""],
+    ["tag without the address", { dataset: {}, attrs: {} }, `/gosx/bootstrap-feature-scene3d-${key}.js`, ""],
+    ["tag with the address", { dataset: {}, attrs: listed }, "/assets/part.js", "sha384-part"],
   ] as const) {
     const h = createHarness(tag, {
       onAppend(script, win) {
-        win.__gosx_scene3d_webgpu_post_api = { ready: true };
+        win[`__gosx_scene3d_${key.replace("-", "_")}_api`] = { ready: true };
         script.onload();
       },
     });
     const api = h.api as { ensureLazyChunkLoaded(key: string): Promise<{ status: string; url: string; integrity: string }> };
-    const result = await api.ensureLazyChunkLoaded("webgpu-post");
+    const result = await api.ensureLazyChunkLoaded(key);
     assert.equal(result.status, "loaded", name);
     assert.equal(result.url, url, name);
     assert.equal(result.integrity, integrity, name);

@@ -28,7 +28,7 @@
   function wgpuPostfxExtendedOrDepthPass(ext: any, effect: any, i: number, encoder: any, currentTexView: any, outputView: any, opts: any) {
     var ac = opts.atmosphereContext || {};
     var applyOpts = { width: opts.scaledW, height: opts.scaledH, projMatrix: (opts.lights && opts.lights.proj) || ac.proj, viewMatrix: ac.viewMatrix, normalRoughnessView: ac.normalRoughnessView, environment: ac.environment, outputFormat: opts.outputFormat };
-    if (effect.kind === "gtao") {
+    if (effect.kind === "gtao" || effect.kind === SCENE_POST_SSAO) {
       return wgpuPostfxApplySSAOOrGTAO(ext, effect, encoder, currentTexView, outputView, opts.depthTexView, opts);
     }
     if (effect.kind === "ssr") {
@@ -395,11 +395,13 @@
       for (const n of ["blit", "present"]) getPipeline(n, WGSL_POST_BLIT_FRAGMENT, pb);
       // Tone mapping (also the AgX atmosphere pass) is part of the picture, so
       // the first frame waits for it; every other effect may arrive later.
-      for (var effect of effects) wgpuDeferPipelines(device.__gosxPipelineGuard, effect.kind === SCENE_POST_TONE_MAPPING || (effect.kind === "atmosphere" && effect.agx) ? "" : effect.kind === "taa" ? "fxaa" : effect.kind, () => prepareEffect(effect, pb, pp, sl));
+      for (var effect of effects) wgpuDeferPipelines(device.__gosxPipelineGuard, effect.kind === SCENE_POST_TONE_MAPPING || (effect.kind === "atmosphere" && effect.agx) ? "" : effect.kind === "taa" ? "fxaa" : effect.kind, () => prepareEffect(effect, pb, pp, sl, wgpuNeedsDepthResolve(effects, samples) ? 1 : samples));
     }
-    function prepareEffect(effect: any, pb: any, pp: any, sl: any) {
+    function prepareEffect(effect: any, pb: any, pp: any, sl: any, depthSamples: number) { for (var fx of [window.__gosx_scene3d_smaa_api, window.__gosx_scene3d_depthfx_api]) fx?.prepare?.(depthFx, effect, [targetFormat, presentationFormat]);
         if (wgpuIsVolumetricEffect(effect)) volumetricsPost.prepare(targetFormat);
-        if (effect.kind === "wboit") wboitPass.prepare(0, 0, targetFormat);
+        // Built here so that a pass still compiling sits the frame out.
+        if (effect.kind === "gtao" || effect.kind === SCENE_POST_SSAO) gtaoPost?.prepare?.(); else if (effect.kind === "ssr") ssrPost?.prepare?.();
+        if (effect.kind === "wboit") wboitPass.prepare(0, 0, targetFormat); if (effect.kind === "atmosphere") atmospherePost.prepare?.(effect, depthSamples);
         if (effect.kind === SCENE_POST_BLOOM) {
           if (effect.mode === "mip") mipBloom.preparePipelines();
           else { getPipeline("bloomBright", WGSL_POST_BLOOM_BRIGHT_FRAGMENT, builtinSelenaPost.layout(false)); getPipeline("blur", postUsesF16 ? WGSL_POST_BLUR_FRAGMENT_F16 : WGSL_POST_BLUR_FRAGMENT, pp); getPipeline("bloomComposite", WGSL_POST_BLOOM_COMPOSITE_FRAGMENT, getBloomCompositeLayout()); }
@@ -484,7 +486,7 @@
               if (volumetricsPost.apply(encoder, currentTexView, depthTexView, outputView, effect, camera, atmosphereContext, outputFormat)) { currentTexView = outputView; stats.volumetricGridDims = volumetricsPost.gridSize(); }
               break;
             case SCENE_POST_TONE_MAPPING:
-              if (!atmosphereContext.optics?.(encoder, currentTexView, outputView, outputFormat, effect)) builtinSelenaPost.run(encoder, "toneMapping", WGSL_POST_TONEMAPPING_FRAGMENT, [0, 0, 0, 0, sceneWebGPUToneMapMode(effect.mode), sceneNumber(effect.exposure, 1.0), sceneNumber(effect.contrast, 1.0), 0, 1, 0, 0, 0], currentTexView, outputView, outputFormat, "toneMapping:" + i);
+              if (!atmosphereContext.optics?.(encoder, currentTexView, outputView, outputFormat, effect)) builtinSelenaPost.run(encoder, "toneMapping", WGSL_POST_TONEMAPPING_FRAGMENT, wgpuPostfxPresent([0, 0, 0, 0, sceneWebGPUToneMapMode(effect.mode), sceneNumber(effect.exposure, 1.0), sceneNumber(effect.contrast, 1.0), 0, 1, 0, 0, 0], effect, atmosphereContext.presentation), currentTexView, outputView, outputFormat, "toneMapping:" + i);
               currentTexView = outputView;
               break;
             case SCENE_POST_BLOOM: {
@@ -496,11 +498,11 @@
               var rgBloom = rgActive ? postRG.bloomTargets(i) : null;
               if (!rgBloom) ensureBloomPingPong(halfW, halfH);
               var bloomA = rgBloom ? rgBloom.aView : pingPongAView, bloomB = rgBloom ? rgBloom.bView : pingPongBView;
-              var threshold = sceneNumber(effect.threshold, 0.8), radius = sceneNumber(effect.radius, 5.0), intensity = sceneNumber(effect.intensity, 0.5);
+              var threshold = sceneNumber(effect.threshold, 0.8), [step, sigma, weight] = sceneBloomBlur(effect.radius), intensity = sceneNumber(effect.intensity, 0.5);
               var blurSrc = postUsesF16 ? WGSL_POST_BLUR_FRAGMENT_F16 : WGSL_POST_BLUR_FRAGMENT;
               builtinSelenaPost.run(encoder, "bloomBright", WGSL_POST_BLOOM_BRIGHT_FRAGMENT, [threshold, 0, 0, 0], bloomSource, bloomA, undefined, "bloomBright:" + i);
-              runPostParamPass("blur", blurSrc, [1.0, 0.0, radius, 0], bloomA, bloomB, undefined, "bloomBlurH:" + i);
-              runPostParamPass("blur", blurSrc, [0.0, 1.0, radius, 0], bloomB, bloomA, undefined, "bloomBlurV:" + i);
+              runPostParamPass("blur", blurSrc, [step, 0, sigma, weight], bloomA, bloomB, undefined, "bloomBlurH:" + i);
+              runPostParamPass("blur", blurSrc, [0, step, sigma, weight], bloomB, bloomA, undefined, "bloomBlurV:" + i);
               var ck = "bloomComposite:" + i, bl = getBloomCompositeLayout(), compBuf = getParamBuffer(ck, 16);
               var compScratch = postParamScratch(ck, [intensity, 0, 0, 0]);
               device.queue.writeBuffer(compBuf, 0, compScratch);
@@ -508,9 +510,6 @@
               currentTexView = outputView;
               break;
             }
-            case SCENE_POST_SSAO:
-              runPostDepthPass("ssao", WGSL_POST_SSAO_FRAGMENT, sceneWebGPUSSAOUniforms(effect, camera, scaledW, scaledH), outputView, "ssao:" + activePostIndex, 96);
-              stats.postSSAOPasses += 1; break;
             case "contactShadows":
               runPostDepthPass("contactShadows", WGSL_POST_CONTACT_SHADOWS_FRAGMENT, sceneWebGPUContactUniforms(effect, camera, canvasW, canvasH, lights), outputView, "contactShadows:" + activePostIndex, 96);
               break;
@@ -565,6 +564,7 @@
               currentTexView = outputView;
               break;
             }
+            case SCENE_POST_SSAO: // drawn by the GTAO passes
             default: currentTexView = wgpuPostfxExtendedOrDepthPass(extPost, effect, i, encoder, currentTexView, outputView, { scaledW, scaledH, camera, lights, outputFormat, stats, depthTexView, getPipeline, getParamBuffer, getSSAOLayout, getPostParamsLayout, postCachedBindGroup, bindGroupOwner: postEffectBindGroupOwner(effect, i), linearSampler, fullscreenPass, device, depthFx, atmosphereContext, postChain, index: i }); break;
           }
           wgpuTrackPostPassEffect(stats, currentTexView !== beforeTexView, effect.kind);

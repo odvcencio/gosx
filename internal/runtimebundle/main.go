@@ -211,10 +211,17 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgl-textures.ts"),
 			sourceFile("../runtime/scene3d/webgl-views.ts"),
 			sourceFile("../runtime/scene3d/webgl-frame.ts"),
+			// The atlas planner, authored casters and fog ship only in the shadows
+			// chunk, which the monolith loads like any other page.
+			sourceFile("../runtime/scene3d/webgl-shadow-atlas.ts"),
 			sourceFile("../runtime/scene3d/webgl.ts"),
 			// The Environment.Ocean passes ship beside the renderer that calls them.
+			sourceFile("../runtime/scene3d/webgl-ocean-host.ts"),
 			sourceFile("../runtime/scene3d/webgl-ocean.ts"),
 			sourceFile("../runtime/scene3d/webgl-reflect.ts"),
+			sourceFile("bootstrap-src/26x-feature-scene3d-webgl-ocean-api.ts"),
+			sourceFile("../runtime/scene3d/webgl-volumetric-fog.ts"),
+			sourceFile("../runtime/scene3d/webgl-warmup.ts"),
 			sourceFile("../runtime/scene3d/webgl-atmosphere.ts"),
 			sourceFile("../runtime/scene3d/webgl-specular-bloom.ts"),
 			sourceFile("../runtime/scene3d/webgl-bloom.ts"),
@@ -242,12 +249,16 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgpu-transmission.ts"),
 			sourceFile("../runtime/scene3d/webgpu-detail.ts"),
 			sourceFile("../runtime/scene3d/webgpu-selena-surface.ts"),
+			sourceFile("../runtime/scene3d/webgpu-material-hooks.ts"),
 			sourceFile("../runtime/scene3d/pipeline-recovery.ts"),
 			sourceFile("../runtime/scene3d/webgpu-selena-textures.ts"),
 			sourceFile("../runtime/scene3d/webgpu-cutaway.ts"),
 			sourceFile("../runtime/scene3d/webgpu-shadows.ts"),
+			sourceFile("../runtime/scene3d/webgpu-shadow-authored.ts"),
+			sourceFile("../runtime/scene3d/webgpu-vsm-forward.ts"),
 			sourceFile("../runtime/scene3d/webgpu-shadow-atlas.ts"),
 			sourceFile("../runtime/scene3d/webgpu-helpers.ts"),
+			sourceFile("../runtime/scene3d/webgpu-present.ts"),
 			sourceFile("bootstrap-src/scene3d-webgpu-water-shaders.ts"),
 			sourceFile("../runtime/scene3d/webgpu-water.ts"),
 			sourceFile("../runtime/scene3d/webgpu-inspector.ts"),
@@ -264,8 +275,10 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgpu.ts"),
 			sourceFile("../runtime/scene3d/webgpu-post.ts"),
 			sourceFile("bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts"),
+			sourceFile("../runtime/scene3d/webgpu-ocean-host.ts"),
 			sourceFile("../runtime/scene3d/webgpu-ocean.ts"),
 			sourceFile("../runtime/scene3d/webgpu-reflect.ts"),
+			sourceFile("bootstrap-src/26x-feature-scene3d-webgpu-ocean-api.ts"),
 			sourceFile("../runtime/scene3d/webgpu-atmosphere.ts"),
 			sourceFile("../runtime/scene3d/webgpu-specular-bloom.ts"),
 			sourceFile("../runtime/scene3d/webgpu-bloom.ts"),
@@ -276,7 +289,6 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgpu-crowd.ts"),
 			sourceFile("../runtime/scene3d/instanced-cull-kernel.ts"),
 			sourceFile("../runtime/scene3d/compute.ts"),
-			sourceFile("../runtime/scene3d/indirect-instancing.ts"),
 			sourceFile("bootstrap-src/17-scene-input.ts"),
 			sourceFile("bootstrap-src/17a-scene-pointer.ts"),
 			sourceFile("bootstrap-src/17b-scene-input-interactions.ts"),
@@ -1400,13 +1412,21 @@ func minifyESBuild(entry output, built builtBundle) (builtBundle, error) {
 // glslPackedChunks and wgslPackedChunks name the chunks whose built-in shaders
 // ship shortened. The other chunks ship shader text as authored.
 var glslPackedChunks = map[string]bool{
+	// bootstrap.js carries the shaders of both backends.
+	"bootstrap.js":                              true,
 	"bootstrap-feature-scene3d-webgl.js":        true,
 	"bootstrap-feature-scene3d-postfx-webgl.js": true,
+	"bootstrap-feature-scene3d-screen-fx.js":    true,
 	"bootstrap-feature-scene3d-crowd.js":        true,
 	"bootstrap-feature-scene3d-terrain.js":      true,
+	"bootstrap-feature-scene3d-shadows.js":      true,
+	"bootstrap-feature-scene3d-webgl-ocean.js":  true,
+	// Its passes draw on both backends.
+	"bootstrap-feature-scene3d-depthfx.js": true,
 }
 
 var wgslPackedChunks = map[string]bool{
+	"bootstrap.js":                                  true,
 	"bootstrap-feature-scene3d-webgpu.js":           true,
 	"bootstrap-feature-scene3d-webgpu-water.js":     true,
 	"bootstrap-feature-scene3d-webgpu-post.js":      true,
@@ -1416,6 +1436,7 @@ var wgslPackedChunks = map[string]bool{
 	"bootstrap-feature-scene3d-visbuffer.js":        true,
 	"bootstrap-feature-scene3d-vsm.js":              true,
 	"bootstrap-feature-scene3d-webgpu-crowd.js":     true,
+	"bootstrap-feature-scene3d-webgpu-ocean.js":     true,
 	"bootstrap-feature-scene3d-gi.js":               true,
 	"bootstrap-feature-scene3d-taau.js":             true,
 	"bootstrap-feature-scene3d-hair-sss.js":         true,
@@ -1436,10 +1457,10 @@ var wgslPackedChunks = map[string]bool{
 // TestPackedShadersKeepPatchTargets checks that.
 func packChunkShaders(chunk, code string) string {
 	if glslPackedChunks[chunk] {
-		return packBuiltinGLSL(code)
+		code = packBuiltinGLSL(code)
 	}
 	if wgslPackedChunks[chunk] {
-		return packBuiltinWGSL(code)
+		code = packBuiltinWGSL(code)
 	}
 	return code
 }

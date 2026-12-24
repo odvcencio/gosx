@@ -2,6 +2,11 @@
 // and GPURenderPipeline descriptor keys with SHA-256 content addressing,
 // schema versioning, LRU quota pruning, and graceful in-memory fallback.
 // Exposed via window.__gosx_scene3d_pipeline_idb_cache_api.
+//
+// The chunk loads before the renderer exists, so it can watch the device and
+// context prototypes: it remembers what the renderer creates, stores that after
+// the scene settles, and compiles the stored set in the background on the next
+// visit.
 
 type PipelineCacheEntryKind = "wgsl" | "shader-module" | "render-pipeline" | "compute-pipeline";
 
@@ -290,20 +295,28 @@ interface PipelineIDBCache {
   const bindGroupLayoutDescriptors = new WeakMap<object, GPUBindGroupLayoutDescriptor>();
   const pipelineLayoutDescriptors = new WeakMap<object, { bindGroupLayouts: (GPUBindGroupLayoutDescriptor | null)[] }>();
 
+  function rememberBindGroupLayout(layout: GPUBindGroupLayout, descriptor: GPUBindGroupLayoutDescriptor): void {
+    bindGroupLayoutDescriptors.set(layout, JSON.parse(canonicalizeDescriptor(descriptor)));
+  }
+
+  function rememberPipelineLayout(layout: GPUPipelineLayout, groups: (GPUBindGroupLayout | null)[]): void {
+    const entries = groups.map(group => group === null ? null : bindGroupLayoutDescriptors.get(group));
+    if (entries.every(entry => entry !== undefined)) {
+      pipelineLayoutDescriptors.set(layout, { bindGroupLayouts: entries as (GPUBindGroupLayoutDescriptor | null)[] });
+    }
+  }
+
   function createCachedBindGroupLayout(device: GPUDevice, descriptor: GPUBindGroupLayoutDescriptor): GPUBindGroupLayout {
     const snapshot = { ...descriptor, entries: Array.from(descriptor.entries) };
     const layout = device.createBindGroupLayout(snapshot);
-    bindGroupLayoutDescriptors.set(layout, JSON.parse(canonicalizeDescriptor(snapshot)));
+    rememberBindGroupLayout(layout, snapshot);
     return layout;
   }
 
   function createCachedPipelineLayout(device: GPUDevice, descriptor: GPUPipelineLayoutDescriptor): GPUPipelineLayout {
     const layouts = Array.from(descriptor.bindGroupLayouts);
     const layout = device.createPipelineLayout({ ...descriptor, bindGroupLayouts: layouts });
-    const entries = layouts.map(group => group === null ? null : bindGroupLayoutDescriptors.get(group));
-    if (entries.every(entry => entry !== undefined)) {
-      pipelineLayoutDescriptors.set(layout, { bindGroupLayouts: entries as (GPUBindGroupLayoutDescriptor | null)[] });
-    }
+    rememberPipelineLayout(layout, layouts);
     return layout;
   }
 
@@ -971,7 +984,7 @@ interface PipelineIDBCache {
       const ownerKey = resolveOwnerKey(optsObj.owner, device);
       const isCurrent = stillCurrent || ownerIsCurrent(ownerKey);
       const useAsync = optsObj.async !== false && typeof device.createRenderPipelineAsync === "function";
-      const create = () => useAsync ? device.createRenderPipelineAsync(desc) : device.createRenderPipeline(desc);
+      const create = () => (warming.add(desc), useAsync ? device.createRenderPipelineAsync(desc) : device.createRenderPipeline(desc));
       const cacheDesc = serializablePipelineDescriptor(desc);
       if (!cacheDesc) {
         const pipeline = isCurrent() ? await create() : null;
@@ -1169,6 +1182,7 @@ interface PipelineIDBCache {
             const livePipes = ownerMap(livePipelinesByOwner, ownerObj);
             let pipe = livePipes.get(pipeKey);
             if (!pipe) {
+              warming.add(descClone);
               pipe = useAsync && typeof device.createComputePipelineAsync === "function"
                 ? await device.createComputePipelineAsync(descClone)
                 : device.createComputePipeline(descClone);
@@ -1263,6 +1277,165 @@ interface PipelineIDBCache {
     };
   }
 
+  // --- Watching the renderer ---
+
+  // One table per device or context. made shares one pipeline between equal
+  // requests, whether the warm-up or the renderer asks first; used is what the
+  // renderer asked for, which is what gets stored.
+  interface PipelineWatch { made: Map<string, any>; used: Map<string, any>; shared: Map<string, any> | null; save: (() => unknown) | null; timer: any; }
+  const watches = new WeakMap<object, PipelineWatch>();
+  const warming = new WeakSet<object>();
+  const sourceIDs = new Map<string, number>();
+  // One list per stored set: scenes on one page add to it instead of replacing
+  // each other's.
+  const sharedLists = new Map<string, Map<string, any>>();
+
+  function watchOf(target: object): PipelineWatch {
+    let watched = watches.get(target);
+    if (!watched) watches.set(target, watched = { made: new Map(), used: new Map(), shared: null, save: null, timer: 0 });
+    return watched;
+  }
+
+  // Stored a second after the last new pipeline, when the scene has settled.
+  function scheduleSave(watched: PipelineWatch): void {
+    if (!watched.save) return;
+    clearTimeout(watched.timer);
+    watched.timer = setTimeout(() => watched.save!(), 1000);
+  }
+
+  function use(watched: PipelineWatch, key: string, value: unknown): void {
+    if (watched.used.has(key)) return;
+    watched.used.set(key, value);
+    watched.shared?.set(key, value);
+    scheduleSave(watched);
+  }
+
+  // share joins watched to the set stored as name and returns how to read it.
+  function share(watched: PipelineWatch, name: string, maxEntries: number): () => any[] {
+    let list = sharedLists.get(name);
+    if (!list) sharedLists.set(name, list = new Map());
+    for (const [key, value] of watched.used) list.set(key, value);
+    watched.shared = list;
+    const limit = maxEntries > 0 ? maxEntries : DEFAULT_MAX_ENTRIES;
+    return () => Array.from(list!.values()).slice(0, limit);
+  }
+
+  // Equal pipelines have equal shapes: the same WGSL, layout entries and state.
+  function pipelineShape(desc: any): string | null {
+    const shape = serializablePipelineDescriptor(desc);
+    if (!shape) return null;
+    const out = Object.assign({}, shape, { label: undefined });
+    for (const name of ["vertex", "fragment", "compute"]) {
+      if (!out[name]) continue;
+      const source = out[name].module && moduleSourceMeta.get(out[name].module);
+      if (!source) return null;
+      let id = sourceIDs.get(source.code);
+      if (id === undefined) sourceIDs.set(source.code, id = sourceIDs.size);
+      out[name] = Object.assign({}, out[name], { module: id });
+    }
+    return canonicalizeDescriptor(out);
+  }
+
+  function wrap(proto: any, name: string, make: (original: any) => any): void {
+    const original = proto[name];
+    if (typeof original === "function") proto[name] = make(original);
+  }
+
+  const GPUDeviceClass = (globalThis as any).GPUDevice, WebGL2Class = (globalThis as any).WebGL2RenderingContext;
+  if (typeof GPUDeviceClass === "function") {
+    const proto = GPUDeviceClass.prototype;
+    wrap(proto, "createShaderModule", (original) => function (this: any, desc: any) {
+      const module = original.call(this, desc);
+      moduleSourceMeta.set(module, { key: "watched", code: desc.code, label: desc.label || "" });
+      return module;
+    });
+    wrap(proto, "createBindGroupLayout", (original) => function (this: any, desc: any) {
+      const layout = original.call(this, desc);
+      rememberBindGroupLayout(layout, desc);
+      return layout;
+    });
+    wrap(proto, "createPipelineLayout", (original) => function (this: any, desc: any) {
+      const layout = original.call(this, desc);
+      rememberPipelineLayout(layout, Array.from(desc.bindGroupLayouts));
+      return layout;
+    });
+    for (const name of ["createRenderPipeline", "createRenderPipelineAsync", "createComputePipeline", "createComputePipelineAsync"]) {
+      wrap(proto, name, (original) => function (this: any, desc: any) {
+        const shape = pipelineShape(desc);
+        if (shape === null) return original.call(this, desc);
+        const watched = watchOf(this), key = (name.indexOf("Compute") > 0 ? "c" : "r") + shape;
+        if (!warming.has(desc)) use(watched, key, desc);
+        let made = watched.made.get(key);
+        if (!made) watched.made.set(key, made = {});
+        if (!name.endsWith("Async")) return made.pipeline || (made.pipeline = original.call(this, desc));
+        return made.promise || (made.promise = made.pipeline ? Promise.resolve(made.pipeline) : original.call(this, desc).then(
+          (pipeline: unknown) => (made.pipeline = pipeline),
+          (error: unknown) => { watched.made.delete(key); throw error; },
+        ));
+      });
+    }
+  }
+
+  // WebGL2 has no pipeline descriptor: the GLSL pair of each program is stored.
+  let linkingStored = false;
+  if (typeof WebGL2Class === "function") {
+    wrap(WebGL2Class.prototype, "linkProgram", (original) => function (this: any, program: any) {
+      original.call(this, program);
+      if (linkingStored) return;
+      const pair = ["", ""];
+      for (const shader of this.getAttachedShaders(program) || []) {
+        pair[this.getShaderParameter(shader, this.SHADER_TYPE) === this.VERTEX_SHADER ? 0 : 1] = this.getShaderSource(shader);
+      }
+      if (pair[0] && pair[1]) use(watchOf(this), pair.join("\u0000"), pair);
+    });
+  }
+
+  function watchedCache(setting: any): PipelineIDBCache {
+    return createCache({ dbName: setting.dbName, maxEntries: setting.maxEntries });
+  }
+
+  // watch stores what device creates under key, at most maxEntries pipelines,
+  // and returns the cache that holds them.
+  function watch(device: object, setting: any, key: string): PipelineIDBCache {
+    const cache = watchedCache(setting), watched = watchOf(device);
+    const list = share(watched, (setting.dbName || "") + " " + key, setting.maxEntries);
+    watched.save = () => cache.recordPipelines(key, list());
+    scheduleSave(watched);
+    return cache;
+  }
+
+  const watchedContexts = new WeakSet<object>();
+
+  // watchGL is watch for a WebGL2 context, and links the stored programs. The
+  // browser then finds them compiled when the renderer links the same source.
+  function watchGL(gl: any, setting: any): PipelineIDBCache | undefined {
+    if (!setting || !(setting === true || setting.enabled) || watchedContexts.has(gl)) return;
+    watchedContexts.add(gl);
+    const cache = watchedCache(setting), watched = watchOf(gl);
+    const path = typeof location === "object" && location.pathname || "";
+    const key = "gosx-scene3d-glsl" + path;
+    const list = share(watched, (setting.dbName || "") + " " + key, setting.maxEntries);
+    watched.save = () => cache.set({ key, kind: "wgsl", label: key, descriptor: list() });
+    scheduleSave(watched);
+    void cache.get(key).then((record) => {
+      for (const pair of record ? JSON.parse(record.descriptorJson) : []) {
+        if (watched.used.has(pair.join("\u0000")) || gl.isContextLost()) continue;
+        const program = gl.createProgram();
+        [gl.VERTEX_SHADER, gl.FRAGMENT_SHADER].forEach((type: number, i: number) => {
+          const shader = gl.createShader(type);
+          gl.shaderSource(shader, pair[i]);
+          gl.compileShader(shader);
+          gl.attachShader(program, shader);
+        });
+        linkingStored = true;
+        gl.linkProgram(program);
+        linkingStored = false;
+        watched.made.set(pair.join("\u0000"), program);
+      }
+    });
+    return cache;
+  }
+
   let defaultCache: PipelineIDBCache | null = null;
   function getDefaultCache(): PipelineIDBCache {
     if (!defaultCache) {
@@ -1346,6 +1519,8 @@ interface PipelineIDBCache {
     prewarmKey: pipelineManifestPrewarmKey,
     recordPrewarmManifest,
     warmFromCache,
+    watch,
+    watchGL,
     dispose,
   };
 })();

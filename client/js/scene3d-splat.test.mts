@@ -165,6 +165,35 @@ test('allocates and disposes radix buffers only above the count threshold', () =
   }
 });
 
+// Naga cannot read `enable subgroups;`, so the shader checks skip such a shader.
+// This looks for names that WGSL does not have, which no browser compiles.
+test('a device with subgroups sorts a large cloud with shaders that use only names WGSL has', () => {
+  const wgslFunctions = new Set(['Add', 'ExclusiveAdd', 'InclusiveAdd', 'All', 'And', 'Any', 'Ballot', 'Broadcast', 'BroadcastFirst', 'Elect',
+    'Max', 'Min', 'Mul', 'ExclusiveMul', 'InclusiveMul', 'Or', 'Shuffle', 'ShuffleDown', 'ShuffleUp', 'ShuffleXor', 'Xor'].map((name) => `subgroup${name}`));
+  const count = 4097, data = new Float32Array(count * 4), sorts: string[] = [];
+  const create = (descriptor: any) => descriptor;
+  const device = checkGPUBindings({
+    features: new Set(['subgroups']),
+    queue: { writeBuffer() {} },
+    createBuffer: (descriptor: any) => ({ ...descriptor, destroy() {} }),
+    createShaderModule(descriptor: any) { if (descriptor.label.includes('sort')) sorts.push(descriptor.code); return descriptor; },
+    createBindGroup: create, createBindGroupLayout: create, createPipelineLayout: create, createRenderPipeline: create, createComputePipeline: create,
+  });
+  createWebGPUSplatPass(device, 'bgra8unorm', { count, positions: data, scales: data, quats: data, colors: data, opacities: data,
+    shRest: null, shBands: 0, center: [0, 0, 0], radius: 0 }).dispose();
+  assert.ok(sorts.length >= 2, 'the key shader and the sort were built');
+  for (const code of sorts) {
+    const unknown = (code.match(/\bsubgroup[A-Z]\w*(?=\s*\()/g) ?? []).filter((name) => !wgslFunctions.has(name));
+    assert.deepEqual(unknown, [], 'calls to functions that WGSL does not have');
+    for (const name of ['subgroup_invocation_id', 'subgroup_size']) {
+      // The name of a built-in value is not a variable. A shader declares one: @builtin(subgroup_size) size: u32.
+      const uses = code.replaceAll(`@builtin(${name})`, '').match(new RegExp(`\\b${name}\\b`, 'g')) ?? [];
+      const declared = new RegExp(`\\b${name}\\s*:`).test(code);
+      assert.ok(uses.length === 0 || declared, `${name} is used and not declared`);
+    }
+  }
+});
+
 test('splat buffer reuse, non-power-of-two radix capacity and lower SH bands', () => {
   const n = 4097, data = new Float32Array(n * 4), groups: any[] = [], buffers: any[] = [];
   const writes = new Map<string, any>();

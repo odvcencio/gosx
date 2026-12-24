@@ -1439,6 +1439,35 @@
     return true;
   }
 
+  // Every mesh the built-in matrix kernel culls can share one layout and one
+  // compiled pipeline; shader warm-up compiles it before the first such draw.
+  const sceneInstancedCullShared = new WeakMap<any, any>();
+  function sceneInstancedCullLayout(device: any, matrixInput: boolean) {
+    return device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
+        { binding: matrixInput ? 4 : 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+        { binding: matrixInput ? 5 : 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+      ],
+    });
+  }
+
+  function sceneWarmupInstancedCull(device: any) {
+    const key = device?.__gosxRawDevice || device;
+    if (!device || sceneInstancedCullShared.has(key)) return;
+    const shared: any = { bindGroupLayout: sceneInstancedCullLayout(device, true), pipeline: null };
+    sceneInstancedCullShared.set(key, shared);
+    const module = device.createShaderModule({ label: "gpu-cull-kernel", code: SCENE_INSTANCED_CULL_BUILTIN_WGSL });
+    const guard = device.__gosxPipelineGuard;
+    if (guard) { guard.pending++; guard.created++; }
+    const done = function() { if (guard && --guard.pending === guard.deferredCount) guard.changed?.(); };
+    sceneCompileComputePipeline(device, {
+      module,
+      descriptor: { layout: device.createPipelineLayout({ bindGroupLayouts: [shared.bindGroupLayout] }), compute: { module, entryPoint: "cullMatrices" } },
+    }, function(pipeline: any) { shared.pipeline = pipeline; done(); }, function() { sceneInstancedCullShared.delete(key); done(); });
+  }
+
   function createSceneInstancedCullSystem(device: any, mesh: any, options: any) {
     var createOptions = options || {};
     // Validate and extract cull parameters from the mesh entry.
@@ -1527,14 +1556,8 @@
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
       label: "gosx.cull.uniform",
     });
-    var bindGroupLayout = device.createBindGroupLayout({
-      entries: [
-        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
-        { binding: matrixInput ? 4 : 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-        { binding: matrixInput ? 5 : 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
-        { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
-      ],
-    });
+    var shared = matrixInput ? sceneInstancedCullShared.get(device.__gosxRawDevice || device) : null;
+    var bindGroupLayout = shared ? shared.bindGroupLayout : sceneInstancedCullLayout(device, matrixInput);
     var pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [bindGroupLayout] });
 
     function ensureBindGroup(liveCount: any) {
@@ -1560,15 +1583,18 @@
     // If validation fails, leave the system unready so the caller draws all
     // instances. Per-module diagnostics keep overlapping builds independent.
     var cullMeshID = (mesh && mesh.id) || "?";
-    var cullModule = device.createShaderModule({ label: "gpu-cull-kernel", code: cullWGSL });
-    sceneCompileComputePipeline(device, {
-      module: cullModule,
-      descriptor: { layout: pipelineLayout, compute: { module: cullModule, entryPoint: entryPoint } },
-    }, markReady, function(reason: any) {
-      if (disposed) return;
-      console.warn("[gosx] gpu-cull: kernel pipeline failed for mesh '" + cullMeshID + "':", reason);
-      sceneReportPipelineFailure("gpu-cull", cullMeshID, reason);
-    });
+    if (shared && shared.pipeline) markReady(shared.pipeline);
+    else {
+      var cullModule = device.createShaderModule({ label: "gpu-cull-kernel", code: cullWGSL });
+      sceneCompileComputePipeline(device, {
+        module: cullModule,
+        descriptor: { layout: pipelineLayout, compute: { module: cullModule, entryPoint: entryPoint } },
+      }, markReady, function(reason: any) {
+        if (disposed) return;
+        console.warn("[gosx] gpu-cull: kernel pipeline failed for mesh '" + cullMeshID + "':", reason);
+        sceneReportPipelineFailure("gpu-cull", cullMeshID, reason);
+      });
+    }
 
     return {
       inputBuf: inputBuf,
@@ -1758,6 +1784,7 @@
     Object.assign(window.__gosx_scene3d_api, {
       createSceneParticleSystem,
       sceneWarmupComputeParticleBuiltin,
+      sceneWarmupInstancedCull,
       createSceneInstancedCullSystem,
       sceneUploadInstancedStream,
       cullSystemSignature,

@@ -1,20 +1,21 @@
 // Requests the pipelines a bundle needs before its frame is encoded.
   function prepareBundlePipelines(s: any, device: any, bundle: any, prepared: any, effects: any[], post: boolean, warmup?: any) {
-    if (typeof wgpuRecordPipelinePrewarmManifest === "function") wgpuRecordPipelinePrewarmManifest(s, bundle, warmup);
     // The frame's own pipelines go first, so warm-up never claims one of them.
     prepareBundleSet(s, device, bundle, prepared, effects, post);
-    if (warmup) wgpuDeferPipelines(s.pipelineGuard, "warmup", () => prepareWarmupPipelines(s, device, warmup));
+    if (warmup) wgpuDeferPipelines(s.pipelineGuard, "warmup", () => prepareWarmupPipelines(s, device, warmup, bundle, effects, post));
   }
   // Warm-up variants compile beside the frame and leave its prepared state alone.
-  function prepareWarmupPipelines(s: any, device: any, warmup: any) {
-    var frame = { lean: s.pipeState._lp, shadows: s.pipeState.pbrShadowsActive, key: s.preparedPipelineKey, warm: s.warmPipelineKey };
-    var wfx = Array.isArray(warmup.postEffects) ? warmup.postEffects : [];
+  function prepareWarmupPipelines(s: any, device: any, warmup: any, live: any, effects: any[], post: boolean) {
+    var wfx = wgpuWarmupEffects(s, warmup, live.environment);
+    warmup.taken = Boolean(wfx); if (!wfx) return; // the next frame asks again
+    var pipe = s.pipeState, keys = [s.preparedPipelineKey, s.warmPipelineKey];
+    var frame = { _lp: pipe._lp, pbrShadowsActive: pipe.pbrShadowsActive, targetFormat: pipe.targetFormat, selectiveBloom: pipe.selectiveBloom };
+    window.__gosx_scene3d_warmup_api?.pipelines?.(device, warmup.pipelines);
     s.preparedPipelineKey = s.warmupPipelineKey || "";
-    prepareBundleSet(s, device, warmup, warmup.prepared, wfx, wfx.length > 0);
-    wgpuPrewarmParticles(s, device, warmup.warmupParticles, wfx);
+    wgpuPrepareWarmupSets(s, device, warmup, live, effects, post, wfx);
     if (wfx.length && s.temporalAA) s.temporalAA.prepare(wfx, true, s.pipeState.activeSampleCount, false, Array.isArray(warmup.warmupParticles) && warmup.warmupParticles.some((p: any) => p && p.particleMask));
     s.warmupPipelineKey = s.preparedPipelineKey;
-    s.pipeState._lp = frame.lean; s.pipeState.pbrShadowsActive = frame.shadows; s.preparedPipelineKey = frame.key; s.warmPipelineKey = frame.warm;
+    Object.assign(pipe, frame); s.preparedPipelineKey = keys[0]; s.warmPipelineKey = keys[1];
   }
   function prepareBundleSet(s: any, device: any, bundle: any, prepared: any, effects: any[], post: boolean) {
     s.pipeState._lp = !wgpuBundleNeedsFullLayouts(bundle, s.pipeState);
@@ -24,12 +25,12 @@
       var material = instancedMeshMaterial(mesh, materials), blend = scenePBRObjectRenderPass(mesh, material);
       return [blend, sceneTransmissionDepthWrite(mesh, material, blend === "opaque"), Boolean(material && material.detail), typeof mesh.cullKernelWGSL === "string" && !!mesh.cullKernelWGSL.trim(), isDS(mesh, material)].join(":");
     }).sort().join(",");
-    var key = prepared ? [prepared.pipelineVariantHash, prepared.materialsHash, prepared.shadowPassHash, bundle.shadowAtlas, bundle.shadowAtlasSize, bundle.shadowAtlasMaxPixels, bundle.shadowMaxPixels, instancedVariants, (bundle.instancedMeshes || []).length, wgpuPointVariantKey(bundle.points, false), wgpuPointVariantKey(bundle.computeParticles, true), (bundle.waterSystems || []).length, s.pipeState.targetFormat, s.pipeState.activeSampleCount, s.pipeState._lp, s.pipeState.selectiveBloom, post, effects.map(function(effect: any) { return effect.kind + ":" + effect.mode; }).join(",")].join("|") : "";
+    var key = prepared ? [prepared.pipelineVariantHash, prepared.materialsHash, prepared.shadowPassHash, bundle.shadowAtlas, bundle.shadowAtlasSize, bundle.shadowAtlasMaxPixels, bundle.shadowMaxPixels, instancedVariants, (bundle.instancedMeshes || []).length, wgpuPointVariantKey(bundle.points, false), wgpuPointVariantKey(bundle.computeParticles, true), (bundle.waterSystems || []).length, s.pipeState.targetFormat, s.pipeState.activeSampleCount, s.pipeState._lp, s.pipeState.hooksReady, s.pipeState.selectiveBloom, post, effects.map(function(effect: any) { return effect.kind + ":" + effect.mode; }).join(",")].join("|") : "";
     if (key && key === s.preparedPipelineKey) return;
     s.warmPipelineKey = "";
     var passes = prepared && prepared.pbrPasses || buildDrawList(bundle);
     var shadows = Array.isArray(bundle.lights) && bundle.lights.some(function(light: any) { return light.castShadow; });
-    s.pipeState.pbrShadowsActive = shadows && bundle.lights.some(bundle.shadowAtlas ? wgpuShadowCasterIncludesPoint : wgpuShadowCaster);
+    s.pipeState.pbrShadowsActive = shadows && bundle.lights.some(function(light: any) { return wgpuShadowCaster(light) || light.castShadow && light.kind === "point"; });
     if (shadows) getShadowPipeline(s.pipeState, device, false);
     for (var blend of ["opaque", "alpha", "additive", "overlay"]) {
       var objects = passes[blend] || [];
@@ -43,7 +44,7 @@
       if (!s.postProcessor) s.postProcessor = wgpuCreatePostChain(device, s.telemetryState.presentationFormat, function(message: any) { reportWebGPUFrameError(s.telemetryState, message); }, function(material: any, owner: any, context: any) {
         return sceneSelenaUniformData(material, owner, context, s.selenaState.frame);
       });
-      s.postProcessor.preparePipelines(effects, s.pipeState.activeSampleCount);
+      s.postProcessor.preparePipelines(effects, s.pipeState.activeSampleCount); prepareNormalPrepass(s, device, bundle, materials, passes, effects);
     }
     s.initialPipelinesPrepared = true;
     s.preparedPipelineKey = key;
@@ -71,10 +72,9 @@
     if (solid)
       wgpuSolidInstancePipeline(s.pipeState, device, wgpuPBRUsesLean(s.pipeState, meshDetail));
     else getPBRInstancedPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail, meshDS);
-    if (typeof mesh.cullKernelWGSL === "string" && mesh.cullKernelWGSL.trim()) {
-      if (solid) wgpuSolidInstancePipeline(s.pipeState, device, wgpuPBRUsesLean(s.pipeState, meshDetail), true);
-      else getPBRInstancedCullPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail, meshDS);
-    }
+    // The built-in kernel draws lit meshes with the plain instanced pipeline.
+    if (solid && instancedMeshUsesCull(mesh)) wgpuSolidInstancePipeline(s.pipeState, device, wgpuPBRUsesLean(s.pipeState, meshDetail), true);
+    else if (typeof mesh.cullKernelWGSL === "string" && mesh.cullKernelWGSL.trim()) getPBRInstancedCullPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail, meshDS);
     if (shadows && mesh.castShadow) getShadowInstancedPipeline(s.pipeState, device);
   }
   function wgpuAuthoredShaderModules(device: any, tag: string, vertWGSL: string, fragWGSL: string) {
@@ -110,7 +110,7 @@ function wgpuOceanEnsure(resources: any, device: any, env: any, textureCache: an
   if ((resources.renderer || resources.failed) && resources.featureKey !== featureKey) { if (resources.renderer) resources.renderer.dispose(); resources.renderer = null; resources.failed = false; }
   if (!resources.renderer && !resources.failed) {
     resources.featureKey = featureKey;
-    resources.renderer = wgpuOceanCreate(resources, { device, textureCache }, featureKey);
+    resources.renderer = wgpuOceanLoaded().createRenderer(resources, { device, textureCache }, featureKey);
     resources.failed = !resources.renderer;
   }
   return resources.renderer;
@@ -118,7 +118,7 @@ function wgpuOceanEnsure(resources: any, device: any, env: any, textureCache: an
 
 // wgpuOceanPrepare requests the ocean pipeline before the first draw.
 function wgpuOceanPrepare(resources: any, device: any, opts: any) {
-  if (opts.environment?.ocean) wgpuOceanEnsure(resources, device, opts.environment, opts.textureCache)?.prepare(opts);
+  if (opts.environment?.ocean && wgpuOceanLoaded()) wgpuOceanEnsure(resources, device, opts.environment, opts.textureCache)?.prepare(opts);
 }
 
 // sceneCloudWebGPUPrepare requests the cloud pipeline before the first draw.

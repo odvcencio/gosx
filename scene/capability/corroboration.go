@@ -38,6 +38,9 @@ var corroborationIndex = map[Feature]corroborationEntry{
 	FeatureLineDashed:                {"linedashed_test.go", "FeatureLineDashed"},
 	FeatureComputeParts:              {"computeparticles_test.go", "FeatureComputeParts"},
 	FeatureGPUCull:                   {"gpucull_test.go", "FeatureGPUCull"},
+	FeaturePathTracing:               {"traced_test.go", "FeaturePathTracing"},
+	FeatureGlobalIllumination:        {"traced_test.go", "FeatureGlobalIllumination"},
+	FeatureGPUBVH:                    {"traced_test.go", "FeatureGPUBVH"},
 	FeatureWaterSim:                  {"watersim_test.go", "FeatureWaterSim"},
 	FeatureWaterObjectTexturePass:    {"water_shadow_test.go", "FeatureWaterObjectTexturePass"},
 	FeatureWaterObjectMeshShadowPass: {"water_shadow_test.go", "FeatureWaterObjectMeshShadowPass"},
@@ -53,4 +56,5 @@ var corroborationIndex = map[Feature]corroborationEntry{
 	FeatureTemporalUpscale:           {"temporal_upscale_test.go", "FeatureTemporalUpscale"},
 	FeatureMipStreaming:              {"mipstreaming_test.go", "FeatureMipStreaming"},
 	FeatureElioVFX:                   {"elio_vfx_test.go", "FeatureElioVFX"},
+	FeatureVirtualShadowMaps:         {"virtualshadows_test.go", "FeatureVirtualShadowMaps"},
 }

@@ -204,9 +204,60 @@ Textures:
   the six standard material map slots, so they cost no extra texture units.
 
 `opts.Standard` still supplies the state the record does not: blend mode,
-alpha cutoff, opacity, IOR and specular factors, rim light, wireframe. Its map
-fields (`Texture`, `NormalMap`, ...) are rejected; declare `texture2d` params
-instead.
+alpha cutoff, opacity, IOR and specular factors, rim light, wireframe, detail
+layers and the lobe maps (`SheenColorMap`, `ClearcoatNormalMap`, ...). Its
+`Clearcoat`, `ClearcoatRoughness`, `Sheen`, `Transmission`, `Emissive` and
+`EmissiveColor` apply where the record leaves that field at zero (roughness of
+the coat: at 0.03); a value the material gives wins. `Color`, `Roughness` and
+`Metalness` are always written by the record, so here they only describe what
+draws when the surface shader cannot, and the color of wireframe lines.
+
+Some settings are errors: the standard maps (`Texture`, `NormalMap`, ...; use
+`texture2d` params), `NormalScale`, `OcclusionStrength` and `ParallaxScale`,
+which scale those maps, and a name in `Uniforms` that the material does not
+declare.
+
+A surface whose record transmits (`withTransmission`) shows the opaque scene
+behind it.
+
+### Adding code to a compiled surface
+
+`scene.SelenaSurfaceV3Options.Hooks` adds shader code without editing the
+`.sel` source. A key may end in `.glsl` or `.wgsl`; a bare key goes to both, so
+its code must be valid in both languages.
+
+| Key | Code | It can use |
+|---|---|---|
+| `fragOverrides`, `fragDecls` | module declarations | |
+| `fragDerivatives`, `fragMaterialBegin` | statements before the surface runs | `geo` |
+| `fragMaterialEnd`, `fragNormalBegin`, `fragNormalEnd`, `fragSurfaceOverride` | statements after it, in this order | `s`, the record; `geo` |
+| `vertOverrides`, `vertDecls` | vertex declarations | |
+| `vertDisplace` | statements that move the vertex (not with `Displace`) | `gosxPos`, `gosxNorm`, `gosxUV`, `time` |
+
+```go
+Hooks: map[string]string{
+	"fragSurfaceOverride.glsl": "s.baseColor = mix(s.baseColor, vec3(0.0, 1.0, 0.0), 0.5);",
+	"fragSurfaceOverride.wgsl": "s.baseColor = mix(s.baseColor, vec3<f32>(0.0, 1.0, 0.0), 0.5);",
+},
+```
+
+## Hand-written hooks on CustomMaterial
+
+Without Selena, `scene.CustomMaterial` takes a vertex and a fragment hook for
+each backend. Give a function body, or the whole function under its name.
+
+| Field | Function |
+|---|---|
+| `VertexGLSL` | `void gosxApplyCustomVertex(inout vec3 position, inout vec3 normal, inout vec2 uv)` |
+| `FragmentGLSL` | `void gosxApplyCustomFragment(inout vec3 color, inout float opacity, vec3 normal, vec3 worldPosition, vec2 uv)` |
+| `VertexWGSL` | `fn gosxApplyCustomVertex(position: ptr<function, vec3f>, normal: ptr<function, vec3f>, uv: ptr<function, vec2f>)` |
+| `FragmentWGSL` | `fn gosxApplyCustomFragment(color: ptr<function, vec3f>, opacity: ptr<function, f32>, normal: vec3f, worldPosition: vec3f, uv: vec2f)` |
+
+In a body, `position`, `normal`, `uv`, `color` and `opacity` are variables in
+both languages. Each entry of `Uniforms` is a variable of its own name: a number
+is a float, a list of 2, 3 or 4 numbers is a vector. Detail layers and lobe maps
+still apply. A WGSL hook that does not compile draws the standard material and
+logs one warning. Hooks draw on `scene.Mesh`, not on instanced meshes.
 
 Limits today:
 
@@ -219,6 +270,10 @@ Limits today:
   `displace(pos, norm)` using `geo.position`, `geo.normal`, `geo.uv` and
   `geo.time`. Authoring vertex displacement promotes the material to
   `selena.surface.v2` even when only displacement is authored.
+- Shadows follow the material: the shadow passes run its vertex displacement,
+  and its surface alpha cuts the shadow where the material discards. On WebGL2 a
+  `CustomMaterial.VertexGLSL` hook moves the shadow too, for meshes without
+  skinning, morphing or instancing.
 - `selena.surface.v2` adds expanded PBR lobes plus `surface` and `cinema`
   material-library helpers, including `mlIridescentCoat`,
   `mlAnisotropicMetal`, `mlVelvetSheen`, `mlStylizedBands`, `mlWaveDisplace`,
@@ -657,13 +712,20 @@ props := scene.Props{
 ```
 
 Each entry is one material in one variant; a material drawn both static and
-skinned needs two entries. Materials already on visible objects compile for
+skinned needs two entries. An entry compiles the colour program, the extra
+program its `Detail` or lobe maps need, and, with `CastShadow` in a scene with
+a shadow-casting light, its depth programs. Materials already on visible objects compile for
 the first frame anyway, so list what is not on screen at boot: spawned and
 hidden objects, material swaps, and the skinned, double-sided, shadow-casting
 or instanced copies of a material that already shows.
 
+`PostEffects` and `PostEffectVariants` compile the passes of effects the chain
+gets later. A scene without effects then also compiles its own draws for the
+effects' render target. `Particles` compiles the point and compute-particle
+programs.
+
 The warm-up code ships in its own small script, which a page fetches only when
-a scene sets `ShaderWarmup`. The mount loads it before the first frame, so
+a scene sets `ShaderWarmup` or `PipelineWarmup`. The mount loads it before the first frame, so
 pages without a warm-up download nothing extra.
 
 The mount reports progress while it compiles, for a loading screen:
@@ -706,6 +768,39 @@ props.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.Tonemap{Mode: scen
 A scene without `ShaderWarmup` pays one property read per frame and publishes
 nothing. If the renderer is replaced (a WebGPU device loss, or a fallback to
 WebGL2), the warm-up runs again on the new renderer.
+
+### Your own pipelines: `PipelineWarmup`
+
+`Props.PipelineWarmup` compiles shaders the scene itself does not name, such
+as those of your own pass. Each backend takes the entries in its language:
+
+```go
+props.PipelineWarmup = []scene.PipelineWarmupDescriptor{
+    {"label": "trail", "vertexGLSL": trailVertex, "fragmentGLSL": trailFragment}, // WebGL2
+    {"label": "trail", "wgsl": trailWGSL, "descriptor": map[string]any{ // WebGPU
+        "vertex":   map[string]any{"entryPoint": "vs"},
+        "fragment": map[string]any{"entryPoint": "fs", "targets": []any{map[string]any{"format": "rgba16float"}}},
+    }},
+}
+```
+
+A WebGPU entry may instead be a `"compute-pipeline"` or `"shader-module"`
+(`"kind"`), with one source per stage in `"wgslSources"`. An entry that does
+not compile is reported in the browser console with its label; the scene draws
+on.
+
+### Remember what a page compiled
+
+```go
+props.Environment.PipelineIDBCache = &scene.PipelineIDBCacheConfig{Enabled: true}
+```
+
+The browser then stores in IndexedDB what the renderer compiled for the page,
+including what appeared long after the first frame, and compiles it in the
+background on the next visit. WebGPU stores pipelines and shares each with the
+renderer. WebGL2 stores program sources; the renderer still links its own
+program, which the browser finds in its shader cache. It needs no list, but it
+helps only from the second visit on.
 
 ## Hot reload in gosx dev
 

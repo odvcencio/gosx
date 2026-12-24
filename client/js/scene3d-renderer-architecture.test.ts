@@ -270,7 +270,7 @@ test("repo-wide renderer references scan Git-tracked text without suffix escape 
       "probe.yml",
     ]);
     const generated = [...generatedBootstrapArtifactPaths()];
-    assert.equal(generated.length, 408); // Includes motion, offscreen host, overlays, GPU-driven host, controls, input, WebGPU post, WebXR, Wave 37 frontier (4), Wave 41 beauty (3), and Wave 46 wired (3) lazy chunks (4 artifacts each).
+    assert.equal(generated.length, 424); // Includes screen-fx, motion, shadows, ocean (2), offscreen host, overlays, GPU-driven host, controls, input, WebGPU post, WebXR, Wave 37 frontier (4), Wave 41 beauty (3), and Wave 46 wired (3) lazy chunks (4 artifacts each).
     for (const chunk of ["scene3d-deformable", "scene3d-neural-ml", "scene3d-splat", "scene3d-xr", "scene3d-xr-session", "opengame", "opengame-sdk"]) {
       assert.ok(["", ".map", ".gz", ".br"].every(suffix => generated.includes("client/js/bootstrap-feature-" + chunk + ".js" + suffix)));
     }
@@ -568,7 +568,7 @@ function assertRendererABI(renderer, backend) {
   assert.equal(typeof renderer.dispose, "function");
   for (const key of contract.optional) {
     if (!(key in renderer)) continue;
-    if (key === "supportsRetainedGeometry" || key === "supportsRigidImportedBatches" || key === "supportsWorldBakedAttributeViews") assert.equal(typeof renderer[key], "boolean");
+    if (key === "supportsRetainedGeometry" || key === "screenFX" || key === "supportsRigidImportedBatches" || key === "supportsWorldBakedAttributeViews") assert.equal(typeof renderer[key], "boolean");
     else if (key === "texturePreparation") {
       assert.equal(typeof renderer[key].load, "function");
       assert.equal(typeof renderer[key].generation.disposed, "boolean");

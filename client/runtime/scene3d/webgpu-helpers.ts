@@ -45,30 +45,6 @@
     return 4;
   }
 
-  function sceneWebGPULinearSRGBToDisplayP3(rgb: ArrayLike<number>): [number, number, number] {
-    var r = Number.isFinite(Number(rgb[0])) ? Number(rgb[0]) : 0;
-    var g = Number.isFinite(Number(rgb[1])) ? Number(rgb[1]) : 0;
-    var b = Number.isFinite(Number(rgb[2])) ? Number(rgb[2]) : 0;
-    return [
-      (0.82259287 * r + 0.17753395 * g) / 1.00012682,
-      (0.03319951 * r + 0.96678350 * g) / 0.99998301,
-      (0.01708535 * r + 0.07239572 * g + 0.91030148 * b) / 0.99978255,
-    ];
-  }
-
-  function sceneWebGPULinearDisplayP3ToSRGB(rgb: ArrayLike<number>): [number, number, number] {
-    var p3r = Number.isFinite(Number(rgb[0])) ? Number(rgb[0]) : 0;
-    var p3g = Number.isFinite(Number(rgb[1])) ? Number(rgb[1]) : 0;
-    var p3b = Number.isFinite(Number(rgb[2])) ? Number(rgb[2]) : 0;
-    var a = 0.82259287 / 1.00012682, b = 0.17753395 / 1.00012682;
-    var c = 0.03319951 / 0.99998301, d = 0.96678350 / 0.99998301;
-    var e = 0.01708535 / 0.99978255, f = 0.07239572 / 0.99978255, g = 0.91030148 / 0.99978255;
-    var determinant = a * d - b * c;
-    var r = (d * p3r - b * p3g) / determinant;
-    var green = (a * p3g - c * p3r) / determinant;
-    return [r, green, (p3b - e * r - f * green) / g];
-  }
-
   function sceneWebGPUMapLinearDisplayP3Gamut(rgb: ArrayLike<number>, edrHeadroom: number = 1): [number, number, number] {
     var r = Number.isFinite(Number(rgb[0])) ? Number(rgb[0]) : 0;
     var g = Number.isFinite(Number(rgb[1])) ? Number(rgb[1]) : 0;
@@ -103,7 +79,7 @@
         Number.isFinite(Number(rgb[2])) ? Number(rgb[2]) : 0,
       ];
     }
-    return sceneWebGPUMapLinearDisplayP3Gamut(sceneWebGPULinearSRGBToDisplayP3(rgb), edrHeadroom);
+    return sceneWebGPUMapLinearDisplayP3Gamut(sceneLinearSRGBToDisplayP3(rgb), edrHeadroom);
   }
 
   function sceneWebGPUCanvasPowerPreference(value: any) {
@@ -272,9 +248,9 @@
     if (typeof value === "string" && value.trim() && !value.trim().startsWith("gosx:") && !sceneSelenaParseResourceRef(value)) {
       return value.trim();
     }
-    if (material && name && typeof material[name] === "string" && material[name].trim()) {
-      return material[name].trim();
-    }
+    // A texture map entry under the name binds the param too.
+    const own = (material && name && typeof material[name] === "string" && material[name].trim()) || material?.textureDescriptors?.data?.[name]?.uri;
+    if (own) return own.trim();
     if (index === 0 && material && typeof material.texture === "string" && material.texture.trim()) {
       return material.texture.trim();
     }
@@ -457,26 +433,6 @@
     return true;
   }
 
-  // Normal-incidence dielectric Fresnel for an authored material IOR:
-  // F0 = ((ior-1)/(ior+1))^2. Total function — missing, null, invalid,
-  // non-finite, negative and 0<ior<1 inputs fall back to the default ior
-  // 1.5 (F0 0.04); the glTF explicit-zero compatibility mode maps to a
-  // Fresnel of exactly 1. The (ior-1)/(ior+1) form stays stable for huge
-  // finite inputs and the result always fits float32 for upload.
-  function sceneWebGPUDielectricF0(ior: any) {
-    var value = typeof ior === "number"
-      ? ior
-      : (typeof ior === "string" && ior.trim() !== "" ? Number(ior) : NaN);
-    if (!(Number.isFinite(value) && (value >= 1 || value === 0))) {
-      value = 1.5;
-    }
-    if (value === 0) {
-      return 1;
-    }
-    var t = (value - 1) / (value + 1);
-    return t * t;
-  }
-
   // Effective dielectric specular factors from the authored KHR-style
   // specularIntensity / specularColor factors. The intensity contract is a
   // finite number in [0, 1] — an explicit 0 is valid, an omitted value
@@ -498,12 +454,12 @@
     var mat = material || {}, intensity = mat.specularIntensity;
     if (!(typeof intensity === "number" && Number.isFinite(intensity) && intensity >= 0 && intensity <= 1)) intensity = 1;
     var color = wgpuIsNonNegRGB(mat.specularColor) ? mat.specularColor : [1, 1, 1];
-    var iorF0 = sceneWebGPUDielectricF0(mat.ior);
+    var iorF0 = sceneDielectricF0(mat.ior);
     return { f0: [Math.min(iorF0 * color[0], 1) * intensity, Math.min(iorF0 * color[1], 1) * intensity, Math.min(iorF0 * color[2], 1) * intensity], f90: intensity };
   }
   function sceneWebGPUSpecularColorLogs(material: any) {
     var mat = material || {}, color = wgpuIsNonNegRGB(mat.specularColor) ? mat.specularColor : null;
-    var iorF0 = sceneWebGPUDielectricF0(mat.ior), out = [0, 0, 0];
+    var iorF0 = sceneDielectricF0(mat.ior), out = [0, 0, 0];
     for (var j = 0; j < 3; j++) { var c = color ? color[j] : 1; out[j] = (iorF0 > 0 && c > 0) ? Math.log2(iorF0) + Math.log2(c) : -1e30; }
     return out;
   }
@@ -645,16 +601,19 @@
     }
   }
 
+  var _webGPUBoneModel = new Float64Array(16);
   function webGPUElioBoneData(obj: any, jointCount: any) {
     var skin = obj && obj.skin, jm = skin && skin.jointMatrices;
     if (!skin || !jm || typeof jm.length !== "number" || jointCount <= 0) return null;
     var total = jointCount * 16, data = skin._gosxWGPUElioBoneData, inputs = skin._gosxWGPUElioBoneInputs, model = webGPUObjectModelMatrix(obj);
     var same = !!data && !!inputs && data.length === total && inputs.length === total + 16; // same: model and joints equal last frame's
     if (!same) { skin._gosxWGPUElioBoneData = data = new Float32Array(total); skin._gosxWGPUElioBoneInputs = inputs = new Float32Array(total + 16); }
-    for (var m = 0; same && m < total + 16; m++) if (inputs[m] !== (m < 16 ? model[m] : jm[m - 16])) same = false;
+    for (var m = 0; same && m < 16; m++) if (inputs[m] !== model[m]) same = false;
+    for (var j = 0; same && j < total; j++) if (inputs[j + 16] !== jm[j]) same = false;
     if (!(skin._gosxWGPUElioBoneChanged = !same)) return data;
-    for (var c = 0; c < total + 16; c++) inputs[c] = c < 16 ? model[c] : jm[c - 16];
-    var modelValues = webGPUMat4Sanitized(new Float64Array(16), model);
+    for (var c = 0; c < 16; c++) inputs[c] = model[c];
+    for (var k = 0; k < total; k++) inputs[k + 16] = jm[k];
+    var modelValues = webGPUMat4Sanitized(_webGPUBoneModel, model);
     for (var i = 0; i < jointCount; i++) webGPUMat4MultiplyInto(data, i * 16, modelValues, jm, i * 16);
     return data;
   }

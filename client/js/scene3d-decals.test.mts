@@ -143,17 +143,21 @@ test('pool streams join the static set and rebuild only when their revision chan
   assert.equal(set.prepare(orthoVP(), false, new Float32Array(3)), 3);
 });
 
-test('pools and decals past the limits are said once', (t: any) => {
+test('every named pool is drawn, and the 8192 decal limit is reported once', (t: any) => {
   const fx = load(['depthfx', 'decal-data']);
-  const said: string[] = [];
-  t.mock.method(console, 'warn', (message: string) => said.push(message));
+  const warned: string[] = [];
+  t.mock.method(console, 'warn', (text: string) => warned.push(text));
+  const names = Array.from({ length: 10 }, (_: unknown, i: number) => 'pool' + i);
+  window_pools(fx, Object.fromEntries(names.map((name: string) => [name, { data: Float32Array.from(record({})), count: 1, revision: 1 }])));
   const set = fx.createDecalSet();
-  const names = Array.from({ length: 10 }, (_, i) => 'pool' + i);
-  window_pools(fx, { pool0: { data: new Float32Array(REC * 9000), count: 9000, revision: 1 } });
-  set.update({ materials: [material()], records: [], pools: names });
-  set.update({ materials: [material()], records: [], pools: names });
-  assert.equal(said.filter((line) => line.includes('pool8, pool9')).length, 1, said.join(' | '));
-  assert.equal(said.filter((line) => line.includes('8192')).length, 1, said.join(' | '));
+  set.update({ materials: [material()], pools: names });
+  assert.equal(set.prepare(orthoVP(), false, new Float32Array(3)), 10);
+  const many = new Float32Array(REC * 8200);
+  for (let i = 0; i < 8200; i++) many.set(record({}), i * REC);
+  set.update({ materials: [material()], records: Array.from(many) });
+  set.prepare(orthoVP(), false, new Float32Array(3));
+  assert.equal(warned.length, 1);
+  assert.match(warned[0], /more than 8192/);
 });
 
 function window_pools(_fx, pools) {
@@ -326,4 +330,13 @@ test('the WebGPU hook marks the render-truth chain only when a pass drew', () =>
   assert.equal(fx.webgpuRun(state, { kind: 'decals' }, 3, 0, input, output, '', 0, 1, 1, {}, chain), input);
   assert.equal(marks.length, 1, 'a pass that drew nothing stays unmarked');
   assert.equal(fx.webgpuRun(state, { kind: 'decals' }, 3, 0, input, output, '', 0, 1, 1, {}, null), input);
+});
+
+test('preparing a WebGL decal pass that already drew compiles nothing again', () => {
+  const fx = load();
+  const { gl, calls } = mockGL();
+  const pass = fx.webgl.decals(gl);
+  pass.prepare();
+  pass.prepare();
+  assert.equal(calls.filter((call: any) => call[0] === 'createProgram').length, 2);
 });

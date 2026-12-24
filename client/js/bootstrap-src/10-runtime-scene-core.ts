@@ -1033,6 +1033,15 @@
   // Provenance for the color-only fast path; eligibility is checked at patch time.
   const sceneColorPatchProvenance = new WeakSet();
 
+  // FlatMaterial draws its colour unlit. A mesh without a material normalizes to
+  // kind "flat" too and stays lit, so only an authored kind counts.
+  function sceneMaterialUnlit(item, current) {
+    const kind = sceneObjectMaterialKindValue(item);
+    const flat = Boolean(kind) && normalizeSceneMaterialKind(kind) === "flat";
+    const kept = sceneBool(current.unlit, false) && !(kind && current.materialKind === "flat");
+    return sceneBool(sceneObjectMaterialValue(item, "unlit"), flat || kept);
+  }
+
   function normalizeSceneObject(object, index, fallback, primitives) {
     const current = sceneIsPlainObject(fallback) ? fallback : {};
     const item = sceneIsPlainObject(object) ? object : {};
@@ -1048,7 +1057,7 @@
     const materialColor = sceneObjectMaterialHasValue(item, "color") ? sceneObjectMaterialValue(item, "color") : current.color;
     const textureValue = sceneObjectMaterialHasValue(item, "texture") ? sceneObjectMaterialValue(item, "texture") : current.texture;
     const texture = typeof textureValue === "string" ? textureValue.trim() : "";
-    const unlit = sceneBool(sceneObjectMaterialValue(item, "unlit"), sceneBool(current.unlit, false));
+    const unlit = sceneMaterialUnlit(item, current);
     const opacity = sceneClampNumberOrCSSVar(sceneObjectMaterialValue(item, "opacity"), sceneNumber(current.opacity, sceneDefaultMaterialOpacity(materialKind)), 0, 1);
     const numericOpacity = sceneNumber(opacity, sceneNumber(current.opacity, sceneDefaultMaterialOpacity(materialKind)));
     const maskCutoff = sceneNormalizeMaterialAlphaCutoff(
@@ -1302,7 +1311,7 @@
       kind,
       color: typeof item.color === "string" && item.color ? item.color : (typeof current.color === "string" && current.color ? current.color : "#f3fbff"),
       groundColor: typeof item.groundColor === "string" && item.groundColor ? item.groundColor : (typeof current.groundColor === "string" ? current.groundColor : ""),
-      intensity: sceneClampNumberOrCSSVar(item.intensity, sceneNumber(current.intensity, sceneDefaultLightIntensity(kind)), 0, 6),
+      intensity: sceneClampNumberOrCSSVar(item.intensity, sceneNumber(current.intensity, sceneDefaultLightIntensity(kind)), 0, Infinity),
       x: sceneFallbackNumber(item, current, "x", 0),
       y: sceneFallbackNumber(item, current, "y", 0),
       z: sceneFallbackNumber(item, current, "z", 0),
@@ -1319,7 +1328,11 @@
       height: Math.max(0, sceneFallbackNumber(item, current, "height", kind === "rect-area" ? 1 : 0)),
       coefficients: Array.isArray(item.coefficients) ? item.coefficients.slice() : (Array.isArray(current.coefficients) ? current.coefficients.slice() : []),
       castShadow: sceneBoolFallback(item, current, "castShadow", false),
-      shadowBias: sceneFallbackNumber(item, current, "shadowBias", 0),
+      // Go leaves out an unset bias, so 0 asks for the default here:
+      // the renderers cannot tell it from an authored value. A spot light's map
+      // has perspective depth, where 0.005 spans metres and loses the shadow. The
+      // renderers choose the size, which depends on where the map is stored.
+      shadowBias: sceneFallbackNumber(item, current, "shadowBias", 0) || (kind === "spot" ? 0.00002 : 0.005),
       shadowSize: Math.max(0, Math.floor(sceneFallbackNumber(item, current, "shadowSize", 0))),
       shadowCascades: kind === "directional"
         ? Math.max(0, Math.min(4, Math.floor(sceneFallbackNumber(item, current, "shadowCascades", 0))))
@@ -2467,7 +2480,7 @@
     const mv = (k) => sceneObjectMaterialValue(item, k), mh = (k) => sceneObjectMaterialHasValue(item, k);
     const materialKind = normalizeSceneMaterialKind(sceneObjectMaterialKindValue(item) || current.materialKind);
     const opacity = sceneClampNumberOrCSSVar(mv("opacity"), sceneNumber(current.opacity, sceneDefaultMaterialOpacity(materialKind)), 0, 1);
-    const unlit = sceneBool(mv("unlit"), sceneBool(current.unlit, false));
+    const unlit = sceneMaterialUnlit(item, current);
     const numericOpacity = sceneNumber(opacity, sceneNumber(current.opacity, sceneDefaultMaterialOpacity(materialKind)));
     const maskCutoff = sceneNormalizeMaterialAlphaCutoff(mv("alphaCutoff"), current.alphaCutoff);
     const maskOpaque = sceneMaterialMaskActive(maskCutoff) && !sceneMaterialHasDirectAuthoredShaderValues(sceneEffectiveShaderValues(item, current, false));
@@ -2604,7 +2617,7 @@
   function normalizeSceneComputeForce(raw, index, fallback) {
     const current = sceneIsPlainObject(fallback) ? fallback : {};
     const item = sceneIsPlainObject(raw) ? raw : {};
-    return {
+    const force = {
       kind: typeof item.kind === "string" && item.kind ? item.kind : (typeof current.kind === "string" ? current.kind : ""),
       strength: sceneFallbackNumber(item, current, "strength", 0),
       x: sceneFallbackNumber(item, current, "x", 0),
@@ -2613,19 +2626,28 @@
       frequency: sceneFallbackNumber(item, current, "frequency", 1),
       id: current.id || ("scene-force-" + index),
     };
+    // Gravity without a direction pulls down.
+    if (force.kind === "gravity" && !force.x && !force.y && !force.z) force.y = -1;
+    return force;
   }
 
   function normalizeSceneComputeMaterial(raw, fallback) {
     const current = sceneIsPlainObject(fallback) ? fallback : {};
     const item = sceneIsPlainObject(raw) ? raw : {};
+    const size = sceneClampNumberOrCSSVar(item.size, sceneNumber(current.size, 1), 0, Number.POSITIVE_INFINITY);
+    const opacity = sceneClampNumberOrCSSVar(item.opacity, sceneNumber(current.opacity, 1), 0, 1);
+    // An unset end value follows the start value, also when a live update
+    // changes it. An end value of its own stays until it is set again.
+    const sizeEnd = item.sizeEnd ?? (current.sizeEnd === current.size ? size : current.sizeEnd ?? size);
+    const opacityEnd = item.opacityEnd ?? (current.opacityEnd === current.opacity ? opacity : current.opacityEnd ?? opacity);
     return {
       color: typeof item.color === "string" && item.color ? item.color : (typeof current.color === "string" ? current.color : "#ffffff"),
       colorEnd: typeof item.colorEnd === "string" && item.colorEnd ? item.colorEnd : (typeof current.colorEnd === "string" ? current.colorEnd : ""),
       style: normalizeScenePointStyle(item.style, current.style),
-      size: sceneClampNumberOrCSSVar(item.size, sceneNumber(current.size, 1), 0, Number.POSITIVE_INFINITY),
-      sizeEnd: sceneClampNumberOrCSSVar(item.sizeEnd, sceneNumber(current.sizeEnd, sceneNumber(current.size, 1)), 0, Number.POSITIVE_INFINITY),
-      opacity: sceneClampNumberOrCSSVar(item.opacity, sceneNumber(current.opacity, 1), 0, 1),
-      opacityEnd: sceneClampNumberOrCSSVar(item.opacityEnd, sceneNumber(current.opacityEnd, sceneNumber(current.opacity, 1)), 0, 1),
+      size,
+      sizeEnd: sceneClampNumberOrCSSVar(sizeEnd, 1, 0, Number.POSITIVE_INFINITY),
+      opacity,
+      opacityEnd: sceneClampNumberOrCSSVar(opacityEnd, 1, 0, 1),
       blendMode: normalizeSceneMaterialBlendMode(item.blendMode || current.blendMode, "flat", sceneFallbackNumber(item, current, "opacity", 1)),
       attenuation: sceneBoolFallback(item, current, "attenuation", false),
       minPixelSize: sceneClampNumberOrCSSVar(item.minPixelSize, sceneNumber(current.minPixelSize, 0), 0, Number.POSITIVE_INFINITY),
@@ -2742,6 +2764,18 @@
     window.__gosx_scene3d_water_shader_sources_by_id = published;
   }
 
+  // The light direction is one vector. Go leaves out its zero components, so
+  // once any is given the others are 0; only a wholly missing one is kept.
+  function sceneWaterLightDirection(item, current) {
+    const given = ["lightDirectionX", "lightDirectionY", "lightDirectionZ"].some(key => sceneHasOwn(item, key));
+    const base = given ? {} : current;
+    return {
+      lightDirectionX: sceneFallbackNumber(item, base, "lightDirectionX", given ? 0 : 2),
+      lightDirectionY: sceneFallbackNumber(item, base, "lightDirectionY", given ? 0 : 3),
+      lightDirectionZ: sceneFallbackNumber(item, base, "lightDirectionZ", given ? 0 : -1),
+    };
+  }
+
   function normalizeSceneWaterSystemEntry(entry, index, fallback) {
     const current = sceneIsPlainObject(fallback) ? fallback : {};
     const item = sceneIsPlainObject(entry) ? entry : {};
@@ -2791,9 +2825,7 @@
       refraction: sceneBoolFallback(item, current, "refraction", true),
       paused: sceneBoolFallback(item, current, "paused", false),
       followCamera: sceneBoolFallback(item, current, "followCamera", false),
-      lightDirectionX: sceneFallbackNumber(item, current, "lightDirectionX", 2),
-      lightDirectionY: sceneFallbackNumber(item, current, "lightDirectionY", 3),
-      lightDirectionZ: sceneFallbackNumber(item, current, "lightDirectionZ", -1),
+      ...sceneWaterLightDirection(item, current),
       activeObject: sceneFallbackString(item, current, "activeObject"),
       objectKind: sceneFallbackString(item, current, "objectKind"),
       objectX: sceneFallbackNumber(item, current, "objectX", 0),
@@ -2909,6 +2941,15 @@
     });
   }
 
+  // IRMaterial.Albedo is linear RGB; material colors are sRGB.
+  function sceneAlbedoColor(albedo) {
+    if (!Array.isArray(albedo) || albedo.length < 3) return "";
+    return "#" + albedo.slice(0, 3).map((value) => {
+      const c = Math.min(1, Math.max(0, sceneNumber(value, 0)));
+      return Math.round(255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055)).toString(16).padStart(2, "0");
+    }).join("");
+  }
+
   function normalizeSceneMaterialRecord(raw, index, fallback) {
     const current = sceneIsPlainObject(fallback) ? fallback : {};
     const item = sceneIsPlainObject(raw) ? raw : {};
@@ -2947,7 +2988,7 @@
       id: typeof item.id === "string" && item.id ? item.id : (typeof current.id === "string" ? current.id : ""),
       name: typeof item.name === "string" && item.name ? item.name : (typeof current.name === "string" ? current.name : ("scene-material-" + index)),
       kind,
-      color: typeof item.color === "string" && item.color ? item.color : (typeof current.color === "string" ? current.color : "#8de1ff"),
+      color: typeof item.color === "string" && item.color ? item.color : sceneAlbedoColor(item.albedo) || (typeof current.color === "string" ? current.color : "#8de1ff"),
       texture: typeof item.texture === "string" ? item.texture.trim() : (typeof current.texture === "string" ? current.texture : ""),
       opacity,
       emissive: sceneNonnegativeNumberOrCSSVar(
@@ -3104,8 +3145,9 @@
     // with no shader and rendered nothing. Preserve everything the caller
     // supplied, then overlay the normalized built-in knobs.
     const normalized = { kind };
+    // A missing key stays missing: the renderers have their own defaults, and 0 is a value.
     for (const key of "threshold intensity radius scale bias saturation contrast exposure focusDistance aperture maxBlur".split(" ")) {
-      Reflect.set(normalized, key, sceneNumberOrCSSVar(item[key], sceneNumber(current[key], 0)));
+      if (item[key] !== undefined || current[key] !== undefined) Reflect.set(normalized, key, sceneNumberOrCSSVar(item[key], sceneNumber(current[key], 0)));
     }
     Object.assign(normalized, {
       mode: sceneFallbackString(item, current, "mode"),
@@ -3153,6 +3195,10 @@
     return props && props.qualityStartRung;
   }
 
+  function sceneQualityBudget(value) {
+    return Math.max(0, Math.min(1, sceneNumber(value, 1) || 1));
+  }
+
   function normalizeSceneQualityRung(raw, index) {
     const item = sceneIsPlainObject(raw) ? raw : {};
     const strings = key => Array.isArray(item[key])
@@ -3163,20 +3209,13 @@
       name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : ("rung-" + index),
       postEffects: postEffects,
       layerGroups: layerGroups,
-      // Zero/unset means the full authored budget (1.0) — the same "zero
-      // means unset, gets the sane default" idiom the Go IR uses (see
-      // resolveQualityRung in scene/quality_ladder.go).
-      computeBudgetScale: (function() {
-        const scale = sceneNumber(item.computeBudgetScale, 0);
-        if (scale === 0) return 1;
-        return Math.max(0, Math.min(1, scale));
-      })(),
+      // A missing budget is the full one. scene.Zero arrives as 1e-30 and asks for none.
+      computeBudgetScale: sceneQualityBudget(item.computeBudgetScale),
       detail: item.detail == null ? undefined : sceneBool(item.detail, true),
-      pointBudgetScale: (function() {
-        const scale = sceneNumber(item.pointBudgetScale, 0);
-        if (scale === 0) return 1;
-        return Math.max(0, Math.min(1, scale));
-      })(),
+      pointBudgetScale: sceneQualityBudget(item.pointBudgetScale),
+      auxiliaryScale: sceneQualityBudget(item.auxiliaryScale),
+      msaaSampleCap: item.msaaSampleCap > 0 ? item.msaaSampleCap : undefined,
+      selectiveSpecular: item.selectiveSpecular,
       expensivePassCadence: Math.max(1, Math.floor(sceneNumber(item.expensivePassCadence, 1))),
     };
   }
@@ -3375,7 +3414,7 @@
         ? sceneCloneData(source.sphericalHarmonics)
         : [],
     };
-    return out.radiance || out.irradiance || out.brdfLUT || out.source ? out : null;
+    return out.radiance || out.irradiance || out.brdfLUT || out.source || out.sphericalHarmonics.length ? out : null;
   }
 
   function normalizeSceneSky(raw) {
@@ -3492,22 +3531,22 @@
     const base = sceneIsPlainObject(fallback) ? fallback : {}, src = sceneIsPlainObject(raw) ? raw : {};
     const has = k => Object.prototype.hasOwnProperty.call(src, k), pick = k => has(k) ? src[k] : base[k];
     const text = k => sceneEnvironmentText(src, k) || sceneEnvironmentText(base, k);
-    const scalar = (k, mn, mx) => sceneClampNumberOrCSSVar(src[k], sceneNumber(base[k], 0), mn, mx);
+    const scalar = (k, mn = 0) => sceneClampNumberOrCSSVar(src[k], sceneNumber(base[k], 0), mn, Infinity);
     const hz = pick("haze"), ae = pick("autoExposure"), vf = pick("volumetricFog");
     const env = {
-      ambientColor: text("ambientColor"), ambientIntensity: scalar("ambientIntensity", 0, 4),
-      skyColor: text("skyColor"), skyIntensity: scalar("skyIntensity", 0, 4),
-      groundColor: text("groundColor"), groundIntensity: scalar("groundIntensity", 0, 4),
+      ambientColor: text("ambientColor"), ambientIntensity: scalar("ambientIntensity"),
+      skyColor: text("skyColor"), skyIntensity: scalar("skyIntensity"),
+      groundColor: text("groundColor"), groundIntensity: scalar("groundIntensity"),
       envMap: text("envMap"), ibl: normalizeSceneEnvironmentIBL(src.ibl, base.ibl),
       probes: pick("probes"), clusteredLighting: pick("clusteredLighting") === true,
       sky: normalizeSceneSky(pick("sky")), ocean: has("ocean") ? normalizeSceneOcean(src.ocean) : (base.ocean || null),
       terrain: pick("terrain") || null, wind: pick("wind") || null,
       haze: sceneIsPlainObject(hz) ? sceneHaze(hz) : null, volumetricFog: vf && typeof vf === "object" && vf.enabled !== false ? vf : null,
-      envIntensity: sceneClampNumberOrCSSVar(src.envIntensity, sceneNumber(base.envIntensity, 1) || 1, 0, 8),
-      envRotation: scalar("envRotation", -Infinity, Infinity),
-      exposure: sceneClampNumberOrCSSVar(src.exposure, sceneNumber(base.exposure, 1) || 1, 0.05, 4),
+      envIntensity: sceneClampNumberOrCSSVar(src.envIntensity, sceneNumber(base.envIntensity, 1) || 1, 0, Infinity),
+      envRotation: scalar("envRotation", -Infinity),
+      exposure: sceneClampNumberOrCSSVar(src.exposure, sceneNumber(base.exposure, 1) || 1, 0, Infinity),
       autoExposure: ae && typeof ae === "object" ? ae : null, toneMapping: text("toneMapping"), lightModel: text("lightModel"),
-      fogColor: text("fogColor"), fogDensity: scalar("fogDensity", 0, Infinity),
+      fogColor: text("fogColor"), fogDensity: scalar("fogDensity"),
       crowds: sceneEnvironmentCrowds(pick("crowds")), ...sceneNormalizeLifecycle(src, base), specified: false,
     };
     for (const k of LAZY_ENV_KEYS) {
@@ -6223,6 +6262,18 @@
     return true;
   }
 
+  // The tone mapping Go makes from Environment.ToneMapping and Exposure follows them when they change live.
+  // Only that pass draws the gt and agx curves, so a change to either adds it, unless the chain is being held back.
+  function sceneEnvironmentPostEffects(effects, environment, heldBack) {
+    const mode = String(environment?.toneMapping || "").trim().toLowerCase();
+    const exposure = sceneNumber(environment?.exposure, 0);
+    if (!heldBack && (mode === "gt" || mode === "agx") && !effects.some(e => e.kind === "toneMapping" || e.kind === "atmosphere")) {
+      return effects.concat({ kind: "toneMapping", mode, exposure: exposure > 0 ? exposure : 1 });
+    }
+    return effects.map(e => e.environment === true
+      ? Object.assign({}, e, { mode: mode || e.mode, exposure: exposure > 0 ? exposure : e.exposure }) : e);
+  }
+
   function createSceneRenderBundle(width, height, background, camera, objects, labels, sprites, html, lights, environment, timeSeconds, points, instancedMeshes, computeParticles, waterSystems, postEffects, postFXMaxPixels, showDebugGrid, rendererCapabilities, hierarchyState, retention, splats) {
     const bundleBuildStartedAt = typeof performance !== "undefined" && typeof performance.now === "function"
       ? performance.now()
@@ -6266,7 +6317,8 @@
       camera: renderCamera,
       lights: Array.isArray(lights) ? lights.slice() : [],
       environment: resolvedEnvironment,
-      postEffects: Array.isArray(postEffects) ? postEffects.slice() : [],
+      postEffects: sceneEnvironmentPostEffects(Array.isArray(postEffects) ? postEffects : [], environment,
+        hierarchyState?.postToneMappingDenied || hierarchyState?._deferredPostEffects?.length > 0),
       materials: [],
       objects: [],
       surfaces: [],
@@ -6450,7 +6502,7 @@
 
   // These read per-object mesh records (or ray structures built from them), so
   // a scene using one keeps a draw per object.
-  const sceneObjectBatchBlockers = ["gi", "pathTracer", "gpuBVH", "vsm", "visBuffer", "swRaster", "ocean"];
+  const sceneObjectBatchBlockers = ["gi", "pathTracer", "vsm", "visBuffer", "swRaster", "ocean"];
 
   function sceneObjectBatchingAllowed(bundle, hierarchyState, environment) {
     if (!bundle.retainedGeometryEnabled || !bundle.objectBatchesEnabled || bundle.meshWireframeFallback || bundle.waterSystems.length) return false;
@@ -7058,7 +7110,7 @@
       }
       const sourceMaterial = sceneObjectMaterialProfile(object);
       if (sceneMeshObjectEffectivelyInvisible(object, sourceMaterial) ||
-          sceneMaterialUsesAuthoredMeshShader(sourceMaterial) ||
+          sceneMaterialUsesAuthoredMeshShader(sourceMaterial) || sceneMaterialIsSelenaSurface(sourceMaterial) ||
           sceneWorldObjectRenderPass(object, sourceMaterial) !== "opaque" || sceneOverlayMode(object) ||
           (!sceneMaterialSuppressesGeneratedWireSegments(sourceMaterial) && sourceMaterial.wireframe)) return null;
       const revision = currentRevision;
@@ -9240,6 +9292,7 @@
     sceneSpecularBloomRequested: sceneSpecularBloomRequested,
     sceneSpecularBloomEffects: sceneSpecularBloomEffects,
     sceneTransmissionEffects: typeof sceneTransmissionEffects === "function" ? sceneTransmissionEffects : undefined,
+    sceneFrameLinear: typeof sceneFrameLinear === "function" ? sceneFrameLinear : undefined,
     scenePBRProjectionMatrix: typeof scenePBRProjectionMatrix === "function" ? scenePBRProjectionMatrix : undefined,
     scenePBRProjectionMatrixForCamera: typeof scenePBRProjectionMatrixForCamera === "function" ? scenePBRProjectionMatrixForCamera : undefined,
     scenePBRViewMatrix: typeof scenePBRViewMatrix === "function" ? scenePBRViewMatrix : undefined,

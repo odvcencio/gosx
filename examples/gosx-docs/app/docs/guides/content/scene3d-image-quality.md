@@ -143,9 +143,21 @@ Clear the entire list for a flat ambient light.
 
 The built-in lit material shaders work in linear light. On a direct render, the material shader applies the tone curve and writes sRGB to the standard display target. With a tone-mapping post effect, the material shader writes linear radiance to the HDR target and the post pass applies the curve and the sRGB transfer. Both paths use the same transfer within each browser backend.
 
+`Environment.VolumetricFog` and `Environment.Haze` draw into the HDR target too. An effect does not change how bright lit objects are, also without a `scene.Tonemap` in `PostFX`:
+
+- `Vignette`, `ColorGrade`, `FXAA`, `SMAA`, `Sharpen`, `Grain`, `TAA` and `WBOIT` work on the display colors that the scene has without effects.
+- `Bloom`, fog, haze and the other effects work on linear light. When such an effect runs, GoSX adds the environment's tone curve and exposure after it, and before the effects of the first group at the end of the chain. A scene made only of points, particles, lines, ribbons or splats gets no added curve, because these write display colors. In a scene that mixes them with lit objects, the added curve makes them brighter.
+- On a background near white (above 230 of 255 in one channel) and without a sky, `Bloom`, `DOF`, `SSAO`, `GTAO`, `SSR`, `ContactShadows` and `MotionBlur` work on display colors too. Linear light for such a background is so bright that edges in front of it would lose their antialiasing.
+
+Put a `scene.Tonemap` in the chain to choose another curve, another exposure or another place. A chain with a `scene.CustomPost` gets no added curve: your shader receives linear light, so convert it there or add a `scene.Tonemap`.
+
 - Linear (`linear` or `none` on the environment), ACES and Reinhard use the piecewise sRGB transfer. The linear segment below `0.0031308` preserves levels just above black. Dark surfaces can look darker in scenes that were graded against the old gamma approximation.
 - The Hejl-Burgess-Dawson `filmic` curve already returns display values. GT applies the sRGB transfer in its tone-mapping pass and dithers the result by up to half an 8-bit code.
 - The renderer decodes the authored sRGB background when it inverts the tone curve for an implicit transmission pass. This keeps a flat background at its authored display values.
+
+`Props.WebGPUColorSpace: "display-p3"` configures a Display P3 canvas whenever the frame has a tone-mapping pass, which converts to it, so authored colors look the same. A frame without that pass holds only sRGB colors and keeps the sRGB canvas, so the setting adds no tone curve. `Props.WebGPUToneMapping: "extended"` uses a float canvas on a high-dynamic-range screen and lets light above 1 rise to `OpticsConfig.EDRHeadroom` times standard white (default 4); on a standard screen it changes nothing. An AgX atmosphere pass without Optics keeps standard range. WebGL2 draws sRGB and standard range. `Props.CanvasAlpha: scene.Bool(false)` makes the canvas opaque on both backends.
+
+A change to `Environment.ToneMapping` or `Environment.Exposure` while the scene runs updates the tone-mapping pass made from them. An authored `Tonemap` effect keeps its own values.
 
 DisplayWedge renders 60 opaque emissive patches with known linear RGB values, including samples on both sides of the sRGB breakpoint and highlights above white. It compares WebGL2 canvas pixels and WebGPU attachment readback to an independent reference within one 8-bit code per channel. It checks linear, ACES, Reinhard and filmic on both output paths, and GT in the HDR pass. The fixture checks the dispatched passes because GoSX promotes an authored environment tone curve to an HDR post effect when it lowers the scene. The test needs Chrome with SwiftShader and the current generated client bundles.
 
@@ -324,6 +336,22 @@ PostFX: scene.PostFX{
     },
 },
 ```
+
+A still scene keeps drawing for 40 frames after each change, about two thirds of
+a second at 60 frames per second, because TAA needs several shifted frames for
+its picture. The last 32 count equally, so the picture is smooth and ends the
+same every time. A slow device draws fewer: it stops at the first multiple of 8
+frames after two seconds, and after four seconds in any case. Then the scene stops
+drawing until the next change. With `Upscale` and TAAU the scene draws the same
+frames, but keeps the usual blend.
+
+`Environment.TAAU` is the compute upscaler (WebGPU only). `RenderScale` runs
+from 0.5 to 1, and zero means 1, which anti-aliases without upscaling. It needs a
+perspective camera; an orthographic scene draws at full size without it and the
+browser console says so.
+`ReactiveMask` also keeps less history where alpha-blended and additive meshes
+are drawn. `HistoryWeight` (default 0.92) and `Sharpness` (default 0.6) take
+`scene.Zero` to ask for none.
 
 History resets when the camera cuts (a jump of more than 2 world units or a
 turn of more than 60 degrees in one frame), when the field of view changes,
@@ -507,6 +535,94 @@ Use `-movie` on a quality capture to save the stress shots, including the pan
 when enabled, on Chrome with H.264 WebCodecs encoding. Add `--stills` to the Python command
 to export matched 1920×1080 RGBA stills. Use `-preview` for a quick repeat of
 the inspection stills.
+
+## Reference-render gates on a real GPU
+
+A change to the renderer is kept only if a measurement on a real GPU says it is
+good. `internal/scene3dgate` measures a candidate render against a reference
+render of the same scene, camera and size, and prints a table of gates.
+
+For a candidate and a reference, `scene3dgate.Compare` returns:
+
+- pooled PSNR (RGB, in dB; `+Inf` when the images are identical) and mean SSIM
+  (luma, 8 by 8 windows);
+- interior cracks: pixels where the reference covers the scene, at least 2
+  pixels inside its silhouette edge, and the candidate shows the background.
+  The edge margin keeps anti-aliasing out of the count.
+
+`scene3dgate.Shimmer` returns the RMS luma change, in 8-bit levels, between
+consecutive frames of a still camera. The page probe `scene3dgate.ProbeScript`
+records, without changing what the page draws:
+
+- WebGPU validation errors, from an `uncapturederror` listener on every device,
+  the result of every `popErrorScope` the page makes, and its own error scope
+  around `queue.submit` and each `create*` call;
+- lost devices;
+- frame time: the GPU frame time that the runtime reads from timestamp queries
+  when the device has `timestamp-query`, else the CPU frame interval.
+
+The probe adds error scopes of its own, so an error it catches does not reach
+the page's error handling. Install it in tests only. A static scene redraws
+only when something changes, so measure frame time on an animated run of the
+scene.
+
+`scene3dgate.Evaluate(report, thresholds)` builds the gate table and
+`Table.Print` writes it:
+
+```text
+metric                    threshold      measured    result
+psnr                      >= 60 dB       23.13 dB    FAIL
+interior_cracks           <= 0 px        3192 px     FAIL
+gpu_frame_p95             <= 100 ms      0.01254 ms  PASS
+webgpu_validation_errors  <= 0           0           PASS
+gates: FAIL (psnr, interior_cracks)
+```
+
+`TestScene3DReferenceGate` in `e2e/scene3d_reference_gate_e2e_test.go` shows the
+use. It renders four lit boxes three times. The same scene again must match the
+reference exactly with no cracks and no errors. The same scene with one box
+dropped must fail the crack gate. A second test injects two WebGPU errors and
+checks that the probe counts them. Run them with a Chrome that has a
+real GPU:
+
+```sh
+GOWORK=off go test -tags e2e -timeout 20m -run 'TestScene3DReferenceGate|TestScene3DGateProbe' ./e2e/
+```
+
+Without a GPU browser the tests skip. A mock device is not evidence.
+
+### Stay inside the WebGPU core limits
+
+A device that asks for nothing extra has at most 8 storage buffers and 4 storage
+textures per shader stage, and no optional features. `go test
+./internal/webgpulimits` (part of `make test-js`) reads the runtime TypeScript
+and WGSL sources and fails when:
+
+- a WGSL entry point sees more than 8 storage buffers or 4 storage textures.
+  A module with one stage kind counts every storage binding it declares. A
+  module that mixes vertex and fragment entries counts what each entry reaches;
+- a `createBindGroupLayout` literal gives one stage more than 8 storage buffers
+  or 4 storage textures;
+- a shader writes a nonzero first instance into indirect draw arguments, or a
+  file draws from such arguments, and the file never ends the path when the
+  `indirect-first-instance` feature is missing;
+- a file uses `primitive_index`, an `enable` directive (`f16`, `subgroups`,
+  `clip_distances`, `dual_source_blending`) or a timestamp query set without a
+  `features.has` check.
+
+When one file declares a shader that other files use, the check may sit in
+those files instead, but then every one of them needs it.
+
+The lint reads source text. It resolves string constants, array joins, template
+strings and calls to named functions, and drops what it cannot resolve. A
+violation it reports is real; a clean run does not prove a layout built by a
+loop or helper is within limits. Check those on a device.
+
+Known violations sit on a dated allowlist in
+`internal/webgpulimits/allowlist.go`, each with its reason. The list can only
+shrink: a new finding fails the test, an entry whose violation is gone fails the
+test until you delete it, and a ceiling fails the test if the list grows. Fix
+the code rather than adding an entry.
 
 ## Auto exposure
 

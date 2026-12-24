@@ -53,7 +53,7 @@ const SCENE_POINTS_SOFT_FRAGMENT_SOURCE = [
 function createSceneWebGLSoftParticles(gl: any) {
   var program: any = null, failed = false;
   var copy: any = null, width = 0, height = 0;
-  var framebuffer: any = null, frameW = 0, frameH = 0, captured = false, used = false;
+  var framebuffer: any = null, frameW = 0, frameH = 0, captured = false, used = false, resolve: (() => any) | null = null;
   var unit = 0;
   function releaseCopy() {
     if (copy) { gl.deleteFramebuffer(copy.fbo); gl.deleteTexture(copy.depthTex); }
@@ -82,7 +82,7 @@ function createSceneWebGLSoftParticles(gl: any) {
     if (captured) return copy;
     var target = ensureCopy(frameW, frameH);
     if (!target) return null;
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, framebuffer);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, resolve ? resolve() : framebuffer);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, target.fbo);
     gl.blitFramebuffer(0, 0, frameW, frameH, 0, 0, frameW, frameH, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
@@ -105,7 +105,7 @@ function createSceneWebGLSoftParticles(gl: any) {
   return {
     // beginFrame records the target the compute sprites draw into this frame.
     beginFrame: function(target: any, w: number, h: number) {
-      framebuffer = target && target.framebuffer || null; frameW = w; frameH = h; captured = false; used = false;
+      framebuffer = target && target.framebuffer || null; resolve = target && target.resolve; frameW = w; frameH = h; captured = false; used = false;
     },
     // program returns the soft program for an eligible entry, or null so the
     // caller draws the hard builtin sprite.
@@ -127,7 +127,7 @@ function createSceneWebGLSoftParticles(gl: any) {
       gl.activeTexture(gl.TEXTURE0);
       used = true;
     },
-    used: function() { return used; },
+    used: function() { return used; }, prepare: ensureProgram,
     available: function() { return !!framebuffer && !failed; },
     dispose: function() {
       releaseCopy();

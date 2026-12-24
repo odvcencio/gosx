@@ -16,7 +16,7 @@ function installSceneWorkerRealm(scope: any, options: any) {
 
   scope.window = scope;
   scope.devicePixelRatio = Number(options.devicePixelRatio) || 1;
-  scope.matchMedia = function(query: string) { return { matches: false, media: query, addListener() {}, removeListener() {}, ...listeners }; };
+  scope.matchMedia = function(query: string) { return { matches: options.highDynamicRange === true && query === "(dynamic-range: high)", media: query, addListener() {}, removeListener() {}, ...listeners }; };
   const pageFetch = scope.fetch.bind(scope);
   scope.fetch = function(input: any, init?: any) { return pageFetch(typeof input === "string" ? absolute(input) : input, init); };
 

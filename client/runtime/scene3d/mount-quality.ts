@@ -44,7 +44,7 @@
     const rafNow = Number.isFinite(Number(frameNowMS)) ? Number(frameNowMS) : now;
     const cpuDurationMS = Math.max(0, now - sceneNumber(frameStart, now));
     const rafIntervalMS = sceneAdaptiveCadence(state, rafNow, cpuDurationMS);
-    state.frameCount += 1;
+    if (!sceneState._settling) state.frameCount += 1; // warm-up is for frames that count
     const timingStatus = sceneAdaptiveRendererTimingStatus(renderer);
     const rendererTimingLocked = Boolean(timingStatus && (timingStatus.available === true || timingStatus.active === true));
     let sample = state.rendererSample = sceneAdaptiveRendererSample(renderer, now, cpuDurationMS, state.gpuBudget === true); // the frame meter takes it (frame-owner.ts)
@@ -63,7 +63,7 @@
         cpuDurationMS,
       };
     }
-    if (state.resumePending || state.frameCount <= state.warmupFrames || !sample) {
+    if (sceneState._settling || state.resumePending || state.frameCount <= state.warmupFrames || !sample) {
       state.resumePending = false;
       applySceneAdaptiveQualityState(mount, state, now, false);
       return false;
@@ -107,7 +107,7 @@
     const missesBudget = state.ewmaFrameMS > target * 1.15 || state.p95FrameMS > target * 1.35;
     // Severe (GOSX-01): a >2x-budget frame OR an absolute >50 ms stall.
     // At a 33.3 ms Auto target the 50 ms arm fires well before 2x (66 ms).
-    const severeMiss = frameMS > target * 2 || (target < 50 && frameMS >= 50);
+    const severeMiss = sceneAdaptiveSevereMiss(state, frameMS, target);
     // rungPromoteRule: which promotion rule this frame's measurement source
     // uses — published on data-gosx-scene3d-quality-promote-rule below.
     state.rungPromoteRule = isRAFMeasured ? "raf-cadence" : "gpu-headroom";
@@ -147,8 +147,8 @@
     // own 750 ms clock and bypass that cooldown, and an egregious miss
     // (>=50 ms while the EWMA already exceeds 1.6x target) drops two
     // rungs at once. Promotion below keeps its long hysteresis untouched.
-    const severeReady = state.severeFrames >= 3 && now >= sceneNumber(state.severeCooldownUntilMS, 0);
-    const sustainedReady = state.badFrames >= 20 && now >= state.cooldownUntilMS;
+    const severeReady = state.severeFrames >= state.severeFramesNeeded && now >= sceneNumber(state.severeCooldownUntilMS, 0);
+    const sustainedReady = state.badFrames >= state.badFramesNeeded && now >= state.cooldownUntilMS;
     if (severeReady || sustainedReady) {
       const steps = severeReady && frameMS >= 50 && state.ewmaFrameMS > target * 1.6 ? 2 : 1;
       changed = sceneQualityLadderSetRung(state, state.rungIndex - steps, severeReady ? "severe" : "sustained", now);
@@ -197,8 +197,8 @@
   // sustained cooldown (default 1500 ms, authored props.adaptiveCooldownMS
   // wins — never a hard 5000 ms floor, GOSX-01).
   function sceneAdaptiveTransitionCooldownMS(state: any, reason: any) {
-    if (reason === "severe") return Math.max(100, sceneNumber(state && state.severeCooldownMS, 750));
-    return Math.max(250, sceneNumber(state && state.cooldownMS, 1500));
+    if (reason === "severe") return sceneNumber(state && state.severeCooldownMS, 750);
+    return sceneNumber(state && state.cooldownMS, 1500);
   }
 
   function sceneQualityLadderSetRung(state: any, nextIndexRaw: any, reason: any, nowMS: any) {
@@ -211,7 +211,7 @@
     state.rungRevision += 1;
     state.rungReason = reason;
     state.cooldownUntilMS = nowMS + sceneAdaptiveTransitionCooldownMS(state, reason);
-    state.severeCooldownUntilMS = nowMS + Math.max(100, sceneNumber(state.severeCooldownMS, 750));
+    state.severeCooldownUntilMS = nowMS + sceneNumber(state.severeCooldownMS, 750);
     state.badFrames = 0;
     state.goodFrames = 0;
     state.severeFrames = 0;
@@ -247,6 +247,7 @@
       msaaSampleCap: rung.msaaSampleCap,
       selectiveSpecular: rung.selectiveSpecular,
     });
+    sceneState.postToneMappingDenied = !sceneQualityLadderEffectAdmitted({ kind: "toneMapping" }, rung.postEffects);
     const source = sceneAdaptivePostFXSource(sceneState);
     const admitted = source.length > 0 && Array.isArray(rung.postEffects) && rung.postEffects.length > 0
       ? source.filter(function(effect: any) { return sceneQualityLadderEffectAdmitted(effect, rung.postEffects); })
@@ -287,8 +288,8 @@
   // chain is linear light that only the tone-mapping pass maps to the display,
   // so an HDR sky clips to white without it. The chain draws into a
   // single-sample target, so FXAA keeps the edges the canvas would have had.
-  // With no tone mapping nothing needs the chain, and it empties: FXAA alone
-  // would leave the frame in linear light. A denied TAA or SMAA becomes FXAA, like the
+  // With no tone mapping nothing needs the chain, and it empties: the scene then
+  // draws straight to the canvas in display colors. A denied TAA or SMAA becomes FXAA, like the
   // survival tier and the chunk-load fallback of SMAA. The kinds compared here are the ones normalizeScenePostEffect
   // writes and both renderers dispatch on with ===.
   function sceneAdaptivePostFXKept(source: any[]): any[] {
@@ -316,8 +317,10 @@
   // times the FXAA pass, so it weighs three. Below that the small passes shrink:
   // at 0.35 it measured about 0.9 times the FXAA pass, so it weighs two, and
   // swapping it for FXAA saves nothing. Mip bloom ignores the scale and weighs
-  // three. SSAO, depth of field and contact shadows take many samples, god rays
-  // march a ray, and a custom pass is unknown, so each weighs three.
+  // three. Occlusion, reflections, depth of field and contact shadows take many
+  // samples, god rays and volumetric fog march a ray, weighted transparency adds
+  // targets and a resolve, and a custom pass is unknown, so each weighs three.
+  // Sharpening is one small pass, and SMAA three. Lens glare weighs three.
   // A kind the renderers do not dispatch on is never drawn, so it weighs nothing.
   // The WebGL2 renderer fuses haze, god rays, grain and AgX tone mapping into one
   // "atmosphere" effect. Haze comes from the environment and stays under
@@ -326,9 +329,10 @@
     const kind = effect && effect.kind;
     if (kind === "toneMapping" || kind === "vignette" || kind === "colorGrade" || kind === "grain") return 1;
     if (kind === "fxaa") return 2;
+    if (kind === "sharpen") return 1;
     if (kind === "bloom") return effect.mode !== "mip" && effect.scale > 0 && effect.scale < 0.5 ? 2 : 3;
     if (kind === "atmosphere") return (effect.rays ? 3 : 0) + (effect.grain > 0 ? 1 : 0) + (effect.agx ? 1 : 0);
-    return kind === "ssao" || kind === "contactShadows" || kind === "dof" || kind === "godRays" || kind === "taa" || kind === "customPost" || kind === "motionBlur" ? 3 : 0;
+    return /^(ssao|gtao|ssr|contactShadows|dof|godRays|taa|smaa|wboit|customPost|motionBlur|volumetric\w*)$/.test(kind) ? 3 : 0;
   }
 
   const sceneAdaptiveFXAAEffect = { kind: "fxaa" };
@@ -358,11 +362,15 @@
     const drawn = !!renderer && typeof renderer.drawnPostEffects === "function" ? renderer.drawnPostEffects() : null;
     const running = Array.isArray(drawn) ? drawn : sceneState && sceneState.postEffects;
     const count = Array.isArray(running) ? running.length : 0;
-    let before = 0, haze = false;
+    let before = 0, haze = false, added = 0;
     for (let i = 0; i < count; i += 1) {
       before += sceneAdaptivePostFXCost(running[i]);
       if (running[i] && running[i].kind === "atmosphere" && running[i].haze) haze = true;
+      if (running[i] && running[i].implicit) added = 1; // the renderer's own tone mapping, for a chain without one
     }
+    // Suppression also drops lens glare, which the renderers add from the environment.
+    const optics = sceneState?.environment?.optics;
+    if (optics?.glare === true && optics.enabled === true) before += 3;
     const source = sceneAdaptivePostFXSource(sceneState);
     let tone = false, fxaa = false, taa = false, smaa = false, after = 0;
     for (let i = 0; i < source.length; i += 1) {
@@ -375,7 +383,7 @@
     }
     // What the frame draws after suppression: the kept chain (see
     // sceneAdaptivePostFXKept), plus an FXAA pass if the renderer appends one.
-    if (!tone) after = 0;
+    if (!tone) after = haze ? added : 0;
     else if ((taa || smaa) && !fxaa) after += sceneAdaptivePostFXCost(sceneAdaptiveFXAAEffect);
     const keptFXAA = tone && (fxaa || taa || smaa);
     // The haze pass stays under suppression, so the renderer's chain is not empty even when the kept chain is.
@@ -506,8 +514,7 @@
   function sceneQualityLadderAuxiliaryScale(adaptiveQuality: any): number {
     if (!adaptiveQuality || adaptiveQuality.mode !== "ladder" || !Array.isArray(adaptiveQuality.ladder)) return 1;
     const rung = adaptiveQuality.ladder[adaptiveQuality.rungIndex];
-    const scale = sceneNumber(rung && rung.auxiliaryScale, 0);
-    return scale === 0 ? 1 : Math.max(0, Math.min(1, scale));
+    return Math.max(0, Math.min(1, sceneNumber(rung && rung.auxiliaryScale, 1)));
   }
 
   function sceneQualityLadderPointBudgetScale(adaptiveQuality: any) {
@@ -515,11 +522,7 @@
       return 1;
     }
     const rung = adaptiveQuality.ladder[adaptiveQuality.rungIndex];
-    const scale = sceneNumber(rung && rung.pointBudgetScale, 0);
-    if (scale === 0) {
-      return 1;
-    }
-    return Math.max(0, Math.min(1, scale));
+    return Math.max(0, Math.min(1, sceneNumber(rung && rung.pointBudgetScale, 1)));
   }
 
   function scenePointSampleOutput(raw: any, length: any, previous: any) {
@@ -562,8 +565,11 @@
   }
 
   function sceneScalePointEntryBudget(entry: any, drawCount: any, scale: any, index: any) {
-    if (!entry || drawCount <= 0 || scale >= 1) {
+    if (!entry || scale >= 1) {
       return entry;
+    }
+    if (drawCount <= 0) {
+      return Object.assign({}, entry, { count: 0 });
     }
     const authoredCount = Math.max(0, Math.floor(sceneNumber(entry.count, 0)));
     const rawPositions = entry._cachedPos || entry.positions;
@@ -632,7 +638,7 @@
       authoredInstances += authored;
       let drawCount = authored;
       if (pointScale < 1 && authored > 0) {
-        drawCount = Math.max(1, Math.floor(authored * pointScale));
+        drawCount = pointScale < 1e-9 ? 0 : Math.max(1, Math.floor(authored * pointScale));
       }
       drawInstances += drawCount;
       if (drawCount !== authored) {
@@ -782,8 +788,8 @@
     setAttrValue(mount, "data-gosx-scene3d-quality-frame-ms", state.lastFrameMS > 0 ? state.lastFrameMS.toFixed(1) : "");
     setAttrValue(mount, "data-gosx-scene3d-quality-ewma-ms", state.ewmaFrameMS > 0 ? state.ewmaFrameMS.toFixed(2) : "");
     setAttrValue(mount, "data-gosx-scene3d-quality-p95-ms", state.p95FrameMS > 0 ? state.p95FrameMS.toFixed(2) : "");
-    // ExpensivePassCadence remains published-only. ComputeBudgetScale also
-    // drives compute-particle count scaling before bundle creation.
+    // ExpensivePassCadence and ComputeBudgetScale also reach the renderers on
+    // the render bundle.
     setAttrValue(mount, "data-gosx-scene3d-quality-rung-compute-budget-scale", rung ? String(rung.computeBudgetScale) : "");
     setAttrValue(mount, "data-gosx-scene3d-quality-rung-point-budget-scale", rung ? String(rung.pointBudgetScale) : "");
     setAttrValue(mount, "data-gosx-scene3d-quality-rung-cadence", rung ? String(rung.expensivePassCadence) : "");
@@ -832,7 +838,7 @@
     state.qualityRevision += 1;
     state.transitionReason = reason;
     state.cooldownUntilMS = nowMS + sceneAdaptiveTransitionCooldownMS(state, reason);
-    state.severeCooldownUntilMS = nowMS + Math.max(100, sceneNumber(state.severeCooldownMS, 750));
+    state.severeCooldownUntilMS = nowMS + sceneNumber(state.severeCooldownMS, 750);
     state.badFrames = 0;
     state.goodFrames = 0;
     state.severeFrames = 0;
@@ -895,8 +901,35 @@
   }
 
   // sceneAdaptiveTarget is the budget both governors judge a sample against.
+  // Writes Props.AutoQualityGovernor and the Adaptive* cooldowns into a running
+  // governor, at mount and on a live update. A missing or zero value keeps the
+  // default. The limits are those of AutoQualityGovernor.Resolve in Go.
+  function sceneApplyGovernorSettings(state: any, props: any) {
+    const g = (props && props.autoQualityGovernor) || {};
+    const pick = (value: unknown, fallback: number) => sceneNumber(value, 0) > 0 ? sceneNumber(value, 0) : fallback;
+    state.cooldownMS = Math.max(100, Math.min(10000, pick(props && props.adaptiveCooldownMS, pick(g.cooldownMS, 1500))));
+    state.severeCooldownMS = Math.min(state.cooldownMS, Math.max(50, pick(props && props.adaptiveSevereCooldownMS, pick(g.severeCooldownMS, 750))));
+    const target = pick(g.targetFrameMS, pick(props && (props.adaptiveTargetFrameMS ?? props.targetFrameMS), 0));
+    state.targetFrameMS = target > 0 ? Math.max(1, Math.min(1000, target)) : state.defaultTargetFrameMS || 16.7;
+    state.cpuRAFBudgetMS = Math.max(state.targetFrameMS, state.frameCapMS || 1000 / 60);
+    state.severeFrameMS = pick(g.severeFrameMS, 0);
+    state.badFramesNeeded = Math.max(1, Math.floor(pick(g.badFrames, 20)));
+    state.severeFramesNeeded = Math.max(1, Math.floor(pick(g.severeFrames, 3)));
+    state.tierPromoteFrames = Math.max(1, Math.floor(pick(g.promoteFrames, 300)));
+    state.rungPromoteFrames = Math.max(1, Math.floor(pick(g.promoteFrames, pick(props && props.qualityLadderPromoteFrames, 120))));
+    state.promoteThreshold = Math.min(0.95, pick(g.promoteThreshold, 0));
+    state.rungPromoteThreshold = Math.max(0.05, Math.min(0.95, pick(g.promoteThreshold, pick(props && props.qualityLadderPromoteThreshold, 0.7))));
+  }
+
+  // A severe miss is a frame at twice the target or over SevereFrameMS (50 ms).
+  function sceneAdaptiveSevereMiss(state: any, frameMS: number, target: number): boolean {
+    if (!state.severeFrameMS) return frameMS > target * 2 || (target < 50 && frameMS >= 50);
+    const limit = Math.min(state.severeFrameMS, target * 2);
+    return frameMS >= (limit > target ? limit : target * 1.5);
+  }
+
   function sceneAdaptiveTarget(state: any, cpuMeasured: boolean): number {
-    return Math.max(8, sceneNumber(cpuMeasured ? state.cpuRAFBudgetMS : state.targetFrameMS, 16.7), sceneNumber(state.vsyncIntervalMS, 0));
+    return Math.max(1, sceneNumber(cpuMeasured ? state.cpuRAFBudgetMS : state.targetFrameMS, 16.7), sceneNumber(state.vsyncIntervalMS, 0));
   }
 
   // sceneAdaptiveStallSample drops a rAF-measured stall frame. It returns true

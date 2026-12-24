@@ -66,7 +66,17 @@ type SelenaSurfaceV3Options struct {
 	SelenaSurfaceV2Options
 	Overrides      []shadergraph.OverrideSpec
 	OverrideValues map[string]any
-	Hooks          map[string]string
+	// Hooks adds code to the shaders, keyed by place. Before the surface
+	// function runs: fragOverrides and fragDecls (module declarations),
+	// fragDerivatives and fragMaterialBegin (statements that see and may change
+	// geo). After it: fragMaterialEnd, fragNormalBegin, fragNormalEnd and
+	// fragSurfaceOverride (statements that may change the record s, in that
+	// order). In the vertex shader: vertOverrides and vertDecls (declarations)
+	// and vertDisplace (statements that move gosxPos; not with Displace). A
+	// name may end in .glsl or .wgsl to give code for one backend; a bare name
+	// is used by both, so its code must be valid in both languages. Other names
+	// are an error. The default is no code.
+	Hooks map[string]string
 }
 
 // CompileSelenaSurfaceV3 compiles a surface-kind Selena .sel source and upgrades
@@ -156,11 +166,10 @@ func ApplySelenaSurfaceV3(mat CustomMaterial, opts SelenaSurfaceV3Options) (Cust
 		"vertDecls":           shadergraph.MarkerVertDecls,
 		"vertDisplace":        shadergraph.MarkerVertDisplace,
 	}
-	//gosx:allow map-range keys are copied cleanly into hooks; SurfaceHookMetadata sorts keys deterministically
-	for k, v := range opts.Hooks {
-		if strings.TrimSpace(k) != "" && strings.TrimSpace(v) != "" {
-			hooks[k] = v
-		}
+	if added, err := applySelenaSurfaceHooks(&mat, opts.Hooks); err != nil {
+		return CustomMaterial{}, err
+	} else if added {
+		displace = true
 	}
 
 	layoutCopy := make(map[string]any, len(mat.ShaderLayout))
@@ -168,7 +177,11 @@ func ApplySelenaSurfaceV3(mat CustomMaterial, opts SelenaSurfaceV3Options) (Cust
 	for k, v := range mat.ShaderLayout {
 		layoutCopy[k] = v
 	}
-	layoutCopy["surface"] = shadergraph.SurfaceHookMetadata(surfaceRaw, outputs, displace, opts.Overrides, stageConstants, hooks)
+	surface := shadergraph.SurfaceHookMetadata(surfaceRaw, outputs, displace, opts.Overrides, stageConstants, hooks)
+	if selenaSurfaceHooksTransmit(opts.Hooks) {
+		surface["transmits"] = true
+	}
+	layoutCopy["surface"] = surface
 	mat.ShaderLayout = layoutCopy
 	return mat, nil
 }

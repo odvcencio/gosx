@@ -190,8 +190,8 @@
     var sceneDoc = props?.scene || props;
     var environment = sceneDoc?.environment || props?.environment;
     var waterOnly = !(Array.isArray(sceneDoc?.models) && sceneDoc.models.length || environment && (environment.sky || environment.ocean));
-    var gl = initialAPI.createContext ? initialAPI.createContext(canvas, props, capability, false, waterOnly) : typeof canvas.getContext === "function" ? canvas.getContext("webgl2", {
-      alpha: false, premultipliedAlpha: false, antialias: sceneWebGLAntialias(props, capability, waterOnly), depth: true,
+    var gl = initialAPI.createContext ? initialAPI.createContext(canvas, props, capability, props?.canvasAlpha === true, waterOnly) : typeof canvas.getContext === "function" ? canvas.getContext("webgl2", {
+      alpha: props?.canvasAlpha === true, premultipliedAlpha: props?.canvasAlpha === true, antialias: sceneWebGLAntialias(props, capability, waterOnly), depth: true,
       powerPreference: capability && (capability.lowPower || capability.tier === "constrained") ? "low-power" : "high-performance",
     }) : null;
     if (!gl) return null;
@@ -217,7 +217,7 @@
       Object.assign(waterRenderer, {
         pollPerformanceSample: worldRenderer.pollPerformanceSample, getPerformanceTimingStatus: worldRenderer.getPerformanceTimingStatus,
         getFrameTiming: worldRenderer.getFrameTiming, suppressedPostFXAddsFXAA: worldRenderer.suppressedPostFXAddsFXAA,
-        drawnPostEffects: worldRenderer.drawnPostEffects,
+        drawnPostEffects: worldRenderer.drawnPostEffects, screenFX: worldRenderer.screenFX,
       });
     }
     if (Array.isArray(sceneDoc?.models) && sceneDoc.models.length || environment && (environment.sky || environment.ocean)) ensureWorld();
@@ -857,7 +857,7 @@
       return Promise.resolve(null);
     }
     sceneMarkRendererChunk("requested", "webgpu");
-    return sceneWithPostFXChunk(ensureSceneGatedFeatureLoaded("webgpu", "gosxScene3dWebgpuUrl", "/gosx/bootstrap-feature-scene3d-webgpu.js"), "postfx-webgpu", "gosxScene3dPostfxWebgpuUrl")
+    return sceneWithRendererParts(ensureSceneGatedFeatureLoaded("webgpu", "gosxScene3dWebgpuUrl", "/gosx/bootstrap-feature-scene3d-webgpu.js"), "webgpu")
       .then(function(api: any) { sceneMarkRendererChunk("ready", "webgpu"); return api; });
   }
 
@@ -897,10 +897,13 @@
   }
 
   // TAA, depth of field and auto exposure ship per backend in a chunk the page
-  // advertises only for scenes that declare them. It loads with the renderer
-  // chunk; with no URL it settles at once and the renderer skips those passes.
-  function sceneWithPostFXChunk(renderer: Promise<any>, kind: string, key: string) {
-    return Promise.all([renderer, ensureSceneGatedFeatureLoaded(kind, key, "", false, true).catch((): any => null), ensureSceneGatedFeatureLoaded("smaa", "gosxScene3dSmaaUrl", "", false, true).catch((): any => null)]).then((loaded: any[]) => loaded[0]); // SMAA: advertised only when a scene lists it
+  // advertises only for scenes that declare them, and so does the open ocean.
+  // Both load with the renderer chunk; with no URL they settle at once.
+  function sceneWithRendererParts(renderer: Promise<any>, backend: "webgl" | "webgpu") {
+    const name = backend === "webgl" ? "Webgl" : "Webgpu";
+    const listed = (kind: string, key: string) => ensureSceneGatedFeatureLoaded(kind, key, "", false, true).catch((): any => null);
+    return Promise.all([renderer, listed("postfx-" + backend, "gosxScene3dPostfx" + name + "Url"), listed(backend + "-ocean", "gosxScene3d" + name + "OceanUrl"),
+      listed("smaa", "gosxScene3dSmaaUrl"), backend === "webgl" ? listed("screen-fx", "gosxScene3dScreenFxUrl") : null]).then((loaded: any[]) => loaded[0]); // SMAA and screen-fx: advertised only when a scene uses one
   }
 
   // sceneNeedsWebGPUPost mirrors sceneprobe's NeedsWebGPUPost for the mount.
@@ -957,7 +960,7 @@
     if (!ready && window.__gosx_scene3d_webgl_feature_promise) {
       return window.__gosx_scene3d_webgl_feature_promise;
     }
-    const promise = sceneWithPostFXChunk(ready ? Promise.resolve(ready) : ensureSceneGatedFeatureLoaded("webgl", "gosxScene3dWebglUrl", "/gosx/bootstrap-feature-scene3d-webgl.js"), "postfx-webgl", "gosxScene3dPostfxWebglUrl");
+    const promise = sceneWithRendererParts(ready ? Promise.resolve(ready) : ensureSceneGatedFeatureLoaded("webgl", "gosxScene3dWebglUrl", "/gosx/bootstrap-feature-scene3d-webgl.js"), "webgl");
     if (ready) return promise;
     sceneMarkRendererChunk("requested", "webgl");
     return window.__gosx_scene3d_webgl_feature_promise = promise.then(function(api: any) { sceneMarkRendererChunk("ready", "webgl"); return api; });
@@ -1151,16 +1154,15 @@
   // all of them. See 26k-feature-scene3d-compute-prefix.js.
 
   function ensureComputeFeatureLoaded() {
-    if (window.__gosx_scene3d_compute_api) {
-      return Promise.resolve(window.__gosx_scene3d_compute_api);
-    }
-    // bootstrap.js keeps 16b-scene-compute.js inline, so the API object
-    // already carries the factory and no fetch is needed.
-    if (window.__gosx_scene3d_api
-      && typeof window.__gosx_scene3d_api.createSceneParticleSystem === "function") {
-      return Promise.resolve(window.__gosx_scene3d_api);
-    }
-    return ensureSceneGatedFeatureLoaded("compute", "gosxScene3dComputeUrl", "");
+    const api = sceneComputeAPI();
+    return api ? Promise.resolve(api) : ensureSceneGatedFeatureLoaded("compute", "gosxScene3dComputeUrl", "");
+  }
+
+  // bootstrap.js keeps 16b-scene-compute.js inline, so there the API object
+  // already carries the factory and no fetch is needed.
+  function sceneComputeAPI(): any {
+    const inline = window.__gosx_scene3d_api;
+    return window.__gosx_scene3d_compute_api || (typeof inline?.createSceneParticleSystem === "function" ? inline : null);
   }
 
   // Expose the compute lazy-loader so a runtime program that adds particles
@@ -1188,11 +1190,30 @@
 
   // A scene command can add a wave spectrum after mount. Ask for the FFT chunk once; until it lands the renderer keeps
   // drawing Gerstner waves, and a failed fetch is not retried on every schedule.
-  var sceneOceanFFTRequested = false, sceneTerrainLoad: any = null; function sceneTerrainFeature(state: any) { /* terrain, wind and scatter bands (terrain.ts); one load per page, so a failed fetch is reported once and not retried on every schedule */ return (state?.environment?.terrain || state?.environment?.wind || ["instancedMeshes", "points", "computeParticles", "labels", "sprites", "html", "lights"].some((field: any): any => Array.from<any>(state?.[field]?.values?.() || []).some((record: any): any => record?.lodGroup))) && !window.__gosx_scene3d_terrain_api ? (sceneTerrainLoad = sceneTerrainLoad || ensureSceneGatedFeatureLoaded("terrain", "gosxScene3dTerrainUrl", "", true).catch((): any => null)) : null; }
+  var sceneOceanFFTLoad: any = null, sceneTerrainLoad: any = null; function sceneTerrainFeature(state: any) { /* terrain, wind and scatter bands (terrain.ts); one load per page, so a failed fetch is reported once and not retried on every schedule */ return (state?.environment?.terrain || state?.environment?.wind || ["instancedMeshes", "points", "computeParticles", "labels", "sprites", "html", "lights"].some((field: any): any => Array.from<any>(state?.[field]?.values?.() || []).some((record: any): any => record?.lodGroup))) && !window.__gosx_scene3d_terrain_api ? (sceneTerrainLoad = sceneTerrainLoad || ensureSceneGatedFeatureLoaded("terrain", "gosxScene3dTerrainUrl", "", true).catch((): any => null)) : null; }
+  // Shadows beyond the renderers' own maps, and fog shafts. A sun or a spot over
+  // plain meshes needs none of it; a point light, a shadow atlas, terrain and
+  // materials that move their vertices do. One load per page, as for terrain.
+  var sceneShadowsLoad: any = null;
+  function sceneShadowsFeature(state: any, materials?: any[]) {
+    if (window.__gosx_scene3d_shadows_api || !state) return null;
+    const effects = state._adaptiveSourcePostEffects || state.postEffects, list = (table: any): any[] => Array.from(table?.values?.() || []);
+    if (!state.shadowAtlas && !state.environment?.volumetricFog && !effects?.some((effect: any) => /volumetric/i.test(effect?.kind))) {
+      const casting = list(state.lights).filter((light: any) => light?.castShadow);
+      if (!casting.length || !(state.environment?.terrain || casting.some((light: any) => light.kind === "point") ||
+        (materials || [state.objects, state.instancedMeshes, state.models, state.materials].flatMap(list)).some(sceneMovesVertices))) return null;
+    }
+    return sceneShadowsLoad = sceneShadowsLoad || ensureSceneGatedFeatureLoaded("shadows", "gosxScene3dShadowsUrl", "/gosx/bootstrap-feature-scene3d-shadows.js", true).catch((): any => null);
+  }
+
+  // A Selena shader or a custom vertex hook can move vertices.
+  function sceneMovesVertices(record: any): boolean {
+    return Boolean(record && (record.shaderLayout || String(record.customVertex || "").trim() || sceneMovesVertices(record.materialOverride)));
+  }
+
   function requestSceneOceanFFTIfNeeded(state: any) {
-    sceneTerrainFeature(state); if (sceneOceanFFTRequested || window.__gosx_scene3d_ocean_fft_api || (!state?.environment?.ocean?.spectrum && !state?.computeGraphs?.length)) return;
-    sceneOceanFFTRequested = true;
-    ensureSceneGatedFeatureLoaded("ocean-fft", "gosxScene3dOceanFftUrl", "").catch(function() {});
+    if (window.__gosx_scene3d_ocean_fft_api || (!state?.environment?.ocean?.spectrum && !state?.computeGraphs?.length)) return null;
+    return sceneOceanFFTLoad = sceneOceanFFTLoad || ensureSceneGatedFeatureLoaded("ocean-fft", "gosxScene3dOceanFftUrl", "").catch((): any => null);
   }
 
   // The GPU-driven host draws for both settings. One load per page: a failure is
@@ -1207,19 +1228,22 @@
   // A runtime program or a scene command can add a particle system after the
   // mount settled, and the renderer bridges return null until the chunk lands.
   // The scene then draws its particles one or two frames later instead of
-  // throwing.
-  function requestSceneComputeFeatureIfNeeded(state: any, redraw?: (reason: string) => void) {
-    requestSceneOceanFFTIfNeeded(state);
-    // A still scene has to be asked for a frame once the host lands.
-    const host = sceneGPUDrivenHostFeature(state);
-    if (host && redraw && !state._gosxGPUDrivenHostWait) {
-      state._gosxGPUDrivenHostWait = true;
-      host.then(() => redraw("resource-ready"));
-    }
-    if (!sceneNeedsComputeFeature(state)) return;
-    try {
-      ensureComputeFeatureLoaded().catch(function() {});
-    } catch (_error) {}
+  // throwing. The same goes for terrain, a wave spectrum, a light's shadow and
+  // GPU-driven batches. A still scene draws no such later frame by itself, so
+  // it is asked for one when a file lands; asked remembers which were.
+  function requestSceneComputeFeatureIfNeeded(state: any, redraw?: (reason: string) => void, materials?: any[], asked: any = state) {
+    const redrawAfter = (load: any, reason: string) => {
+      const waits = load && redraw && (asked._gosxFileWaits ||= {});
+      if (!waits || waits[reason]) return;
+      waits[reason] = true;
+      load.then(() => redraw!(reason));
+    };
+    redrawAfter(sceneTerrainFeature(state), "terrain-ready");
+    redrawAfter(requestSceneOceanFFTIfNeeded(state), "ocean-fft-ready");
+    redrawAfter(sceneShadowsFeature(state, materials), "shadows-ready");
+    redrawAfter(sceneGPUDrivenHostFeature(state), "gpu-driven-host-ready");
+    if (!sceneNeedsComputeFeature(state) || sceneComputeAPI()) return;
+    redrawAfter(ensureComputeFeatureLoaded().catch((): any => null), "compute-ready");
   }
 
   // Props.shaderWarmup can list a compute particle variant the live scene does not draw yet; the
@@ -1227,13 +1251,14 @@
   function warmupNeedsComputeFeature(props: Parameters<typeof sceneShaderWarmupSpec>[0]) {
     const spec = sceneShaderWarmupSpec(props);
     const particles = spec?.particles;
-    return Array.isArray(particles) && particles.some((p) => Boolean(p && p.compute));
+    // 256: SCENE_WEBGPU_BUILTIN_CULL_MIN_INSTANCES, from where the cull kernel runs.
+    return (Array.isArray(particles) && particles.some((p) => Boolean(p && p.compute))) || Boolean(spec?.materials?.some?.((m: any) => m && m.instances >= 256));
   }
 
   // settleSceneComputeFeature awaits the compute chunk before the first
   // render when the scene needs it. Await it next to settlePreferredWebGLBackend
   // so the first frame draws the particles instead of skipping them.
-  async function settleSceneComputeFeature(state: any, props: Parameters<typeof warmupNeedsComputeFeature>[0]) { const host = sceneGPUDrivenHostFeature(state); await sceneTerrainFeature(state); await host;
+  async function settleSceneComputeFeature(state: any, props: Parameters<typeof warmupNeedsComputeFeature>[0]) { const host = sceneGPUDrivenHostFeature(state); await sceneTerrainFeature(state); await sceneShadowsFeature(state); await host;
     if (!sceneNeedsComputeFeature(state) && !warmupNeedsComputeFeature(props)) {
       return false;
     }
@@ -2585,10 +2610,6 @@
     const enabled = adaptiveValue && typeof adaptiveValue === "object"
       ? adaptiveValue.enabled !== false
       : sceneBool(adaptiveValue, true);
-    const targetFrameMS = Math.max(8, Math.min(50, sceneNumber(
-      props && (props.adaptiveTargetFrameMS != null ? props.adaptiveTargetFrameMS : props.targetFrameMS),
-      capability && capability.tier === "constrained" ? 20 : 16.7,
-    )));
     const minProp = props && (props.minDevicePixelRatio != null ? props.minDevicePixelRatio : props.minPixelRatio);
     const minDevicePixelRatio = Math.max(1, Math.min(2, sceneNumber(minProp, 1)));
     const warmupFrames = Math.max(0, Math.floor(sceneNumber(props && props.adaptiveWarmupFrames, 24)));
@@ -2608,9 +2629,7 @@
       props && (props.maxFrameRate != null ? props.maxFrameRate : props.maxFPS),
       0,
     ));
-    const cpuRAFBudgetMS = Math.max(targetFrameMS, authoredFrameIntervalMS > 0
-      ? authoredFrameIntervalMS
-      : (authoredMaxFPS > 0 ? 1000 / authoredMaxFPS : 1000 / 60));
+    const frameCapMS = authoredFrameIntervalMS > 0 ? authoredFrameIntervalMS : (authoredMaxFPS > 0 ? 1000 / authoredMaxFPS : 1000 / 60);
     const profileOverrides = (props && (props.qualityProfiles || props.adaptiveQualityProfiles)) || adaptiveConfig.profiles || {};
     const defaults: Record<string, any> = {
       full: { dprCap: defaultSceneMaxDevicePixelRatio(capability), surfaceResolution: 160, causticsResolution: 512, objectShadowResolution: 512, objectTextureMaxSide: 512, objectTexturePixelBudget: 786432, expensivePassCadence: 1 },
@@ -2665,8 +2684,8 @@
     }
     const state: any = {
       enabled: tierEnabled,
-      targetFrameMS,
-      cpuRAFBudgetMS, gpuBudget,
+      defaultTargetFrameMS: capability && capability.tier === "constrained" ? 20 : 16.7,
+      frameCapMS, gpuBudget,
       minDevicePixelRatio,
       warmupFrames,
       adaptivePostFX,
@@ -2695,14 +2714,6 @@
       missingRendererSamples: 0,
       rendererTimingFallbackFrames: Math.max(2, Math.floor(sceneNumber(props && props.adaptiveRendererTimingFallbackFrames, 8))),
       resumePending: true,
-      // GOSX-01: the sustained cooldown defaults to 1500 ms and severe
-      // demotions run on a separate 750 ms clock. Authored
-      // props.adaptiveCooldownMS / adaptiveSevereCooldownMS (or the Go
-      // autoQualityGovernor object) are honored as written, clamped to
-      // sane ranges — the old Math.max(5000, ...) floor trapped a
-      // 12-19 fps scene above its fitting rung for >10 s.
-      cooldownMS: Math.max(250, Math.min(5000, sceneNumber(props && props.adaptiveCooldownMS, sceneNumber(props && props.autoQualityGovernor && props.autoQualityGovernor.cooldownMS, 1500)) || 1500)),
-      severeCooldownMS: Math.max(100, Math.min(5000, sceneNumber(props && props.adaptiveSevereCooldownMS, sceneNumber(props && props.autoQualityGovernor && props.autoQualityGovernor.severeCooldownMS, 750)) || 750)),
       cooldownUntilMS: 0,
       severeCooldownUntilMS: 0,
       transitionReason: tierEnabled ? "initial" : "disabled",
@@ -2725,16 +2736,18 @@
       // promoteThreshold (default 0.7) × the frame budget. DEMOTE reuses the
       // dprCap-tier governor's sustained-miss condition verbatim (badFrames
       // >= 20 || severeFrames >= 3) — see sceneUpdateQualityLadder.
-      state.rungPromoteFrames = Math.max(1, Math.floor(sceneNumber(props && props.qualityLadderPromoteFrames, 120)));
-      state.rungPromoteThreshold = Math.max(0.05, Math.min(0.95, sceneNumber(props && props.qualityLadderPromoteThreshold, 0.7)));
       // rungPromoteRule: which promotion rule the last measurement used —
       // "gpu-headroom" (real GPU timing) or "raf-cadence" (cpu-raf fallback,
       // no timestamp-query support). Set fresh every sampled frame in
       // sceneUpdateQualityLadder; this is just the pre-first-sample default.
       state.rungPromoteRule = "gpu-headroom";
     }
+    sceneApplyGovernorSettings(state, props);
     return state;
   }
+
+  // Post effects a reduced or mobile tier leaves out. TAA and SMAA become FXAA.
+  const SCENE_REDUCED_TIER_SKIPS = /^(ssao|gtao|ssr|contactShadows|taa|smaa|wboit|sharpen|volumetric\w*)$/;
 
   function sceneAdaptivePostFXSource(sceneState: any) {
     const source = sceneState && sceneState._adaptiveSourcePostEffects;
@@ -2829,8 +2842,8 @@
     const suppress = adaptiveQuality.adaptivePostFX && adaptiveQuality.postFXSuppressed && source.length > 0;
     const limited = adaptiveQuality.postFXMobile || adaptiveQuality.activeTier !== "full";
     // Suppression keeps tone mapping and FXAA, so the sky does not clip to white and edges stay smooth. A denied TAA never enters history. See sceneAdaptivePostFXKept.
-    const next = suppress ? sceneAdaptivePostFXKept(source) : limited ? source.filter(function(effect) { return effect.kind !== "ssao" && effect.kind !== "contactShadows" && effect.kind !== "taa"; }) : source;
-    if (limited && !suppress && source.some(function(effect) { return effect.kind === "taa"; }) && !next.some(function(effect) { return effect.kind === "fxaa"; })) next.push({ kind: "fxaa" });
+    const next = suppress ? sceneAdaptivePostFXKept(source) : limited ? source.filter(function(effect) { return !SCENE_REDUCED_TIER_SKIPS.test(effect.kind); }) : source;
+    if (limited && !suppress && source.some(function(effect) { return effect.kind === "taa" || effect.kind === "smaa"; }) && !next.some(function(effect) { return effect.kind === "fxaa"; })) next.push({ kind: "fxaa" });
     const current = Array.isArray(sceneState.postEffects) ? sceneState.postEffects : [];
     if (current.length === next.length && current.every(function(effect: any, index: any) { return effect === next[index]; })) {
       return false;
@@ -2921,7 +2934,7 @@
     const rafNow = Number.isFinite(Number(frameNowMS)) ? Number(frameNowMS) : now;
     const cpuDurationMS = Math.max(0, now - sceneNumber(frameStart, now));
     const rafIntervalMS = sceneAdaptiveCadence(state, rafNow, cpuDurationMS);
-    state.frameCount += 1;
+    if (!sceneState._settling) state.frameCount += 1; // warm-up is for frames that count
     const timingStatus = sceneAdaptiveRendererTimingStatus(renderer);
     const rendererTimingLocked = Boolean(timingStatus && (timingStatus.available === true || timingStatus.active === true));
     let sample = state.rendererSample = sceneAdaptiveRendererSample(renderer, now, cpuDurationMS, state.gpuBudget === true); // the frame meter takes it (frame-owner.ts)
@@ -2939,7 +2952,7 @@
         cpuDurationMS,
       };
     }
-    if (state.resumePending || state.frameCount <= state.warmupFrames || !sample) {
+    if (sceneState._settling || state.resumePending || state.frameCount <= state.warmupFrames || !sample) {
       state.resumePending = false;
       applySceneAdaptiveQualityState(mount, state, now, false);
       return false;
@@ -2964,13 +2977,13 @@
     const cpuMeasured = isRAFMeasured || sample.source.indexOf("cpu-work+") === 0;
     const target = sceneAdaptiveTarget(state, cpuMeasured);
     const missesBudget = state.ewmaFrameMS > target * 1.15 || state.p95FrameMS > target * 1.35;
-    const severeMiss = frameMS > target * 2 || (target < 50 && frameMS >= 50);
+    const severeMiss = sceneAdaptiveSevereMiss(state, frameMS, target);
     if (missesBudget) {
       state.badFrames += 1;
       state.goodFrames = 0;
     // rAF timing has a display-cadence floor, so it cannot show GPU headroom.
     // Match the ladder governor: recover after sustained clean cadence.
-    } else if (isRAFMeasured ? sceneAdaptiveHealthyRAFCadence(state, target) : frameMS < target * 0.72) {
+    } else if (isRAFMeasured ? sceneAdaptiveHealthyRAFCadence(state, target) : frameMS < target * (state.promoteThreshold || 0.72)) {
       state.goodFrames += 1;
       state.badFrames = 0;
     } else {
@@ -2987,8 +3000,8 @@
     // sustained cooldown; severe misses bypass it on the 750 ms severe
     // clock, and an egregious miss drops two tiers at once. Promotion
     // keeps its 300-frame + cooldown hysteresis.
-    const severeReady = state.severeFrames >= 3 && now >= sceneNumber(state.severeCooldownUntilMS, 0);
-    const sustainedReady = state.badFrames >= 20 && now >= state.cooldownUntilMS;
+    const severeReady = state.severeFrames >= state.severeFramesNeeded && now >= sceneNumber(state.severeCooldownUntilMS, 0);
+    const sustainedReady = state.badFrames >= state.badFramesNeeded && now >= state.cooldownUntilMS;
     if (severeReady || sustainedReady) {
       if (activeIndex < order.length - 1) {
         const steps = severeReady && frameMS >= 50 && state.ewmaFrameMS > target * 1.6 ? 2 : 1;
@@ -3003,10 +3016,10 @@
         state.qualityRevision += 1;
         state.transitionReason = "postfx";
         state.cooldownUntilMS = now + sceneAdaptiveTransitionCooldownMS(state, severeReady ? "severe" : "sustained");
-        state.severeCooldownUntilMS = now + Math.max(100, sceneNumber(state.severeCooldownMS, 750));
+        state.severeCooldownUntilMS = now + state.severeCooldownMS;
         changed = true;
       }
-    } else if (now >= state.cooldownUntilMS && state.validSamples >= sceneAdaptivePromotionFrames(state, 300) && state.goodFrames >= sceneAdaptivePromotionFrames(state, 300)) {
+    } else if (now >= state.cooldownUntilMS && state.validSamples >= sceneAdaptivePromotionFrames(state, state.tierPromoteFrames) && state.goodFrames >= sceneAdaptivePromotionFrames(state, state.tierPromoteFrames)) {
       if (state.postFXSuppressed) {
         state.postFXSuppressed = false;
         state.badFrames = 0;
@@ -3016,13 +3029,13 @@
         state.qualityRevision += 1;
         state.transitionReason = "postfx-restore";
         state.cooldownUntilMS = now + state.cooldownMS;
-        state.severeCooldownUntilMS = now + Math.max(100, sceneNumber(state.severeCooldownMS, 750));
+        state.severeCooldownUntilMS = now + state.severeCooldownMS;
         changed = true;
       } else if (activeIndex > requestedIndex) {
         changed = sceneAdaptiveSetTier(state, order[activeIndex - 1], "recovered", now);
       }
     }
-    if (!changed && activeIndex <= requestedIndex && state.goodFrames >= 300) state.promotionBackoff = 1;
+    if (!changed && activeIndex <= requestedIndex && state.goodFrames >= state.tierPromoteFrames) state.promotionBackoff = 1;
     if (changed) {
       sceneApplyAdaptivePostFX(sceneState, state);
       applyScenePostFXState(mount, sceneState);

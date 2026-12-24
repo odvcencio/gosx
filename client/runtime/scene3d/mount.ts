@@ -697,7 +697,7 @@
         oceanTier: sceneLowHardware() ? "low" : "high", warmup: sceneShaderWarmupFrame(mount, props, renderer), textAtlases: sceneRegisterTextAtlases(props, mount),
         clockRevision: clockSubmission.requested,
         displayDeltaMS: displayDeltaMS,
-        active: active,
+        active: active, qualityOptions: sceneState.webglQualityOptions,
         qualityEnabled: qualityEnabled,
         qualityTier: adaptiveQuality.tier || "fixed",
         qualityRevision: Math.max(0, Math.floor(sceneNumber(adaptiveQuality.qualityRevision, 0))),
@@ -726,7 +726,7 @@
     }
 
     function renderSceneLayers(bundle: any = latestBundle) {
-      if (bundle?.splats) { const a = (window as any).__gosx_scene3d_splat_api; if (a?.syncMount) a.syncMount(mount, canvas, renderer, bundle, () => scheduleRender("splat-ready")); else if (bundle.splats.length) (window as any).ensureSceneGatedFeatureLoaded?.("splat", "gosxScene3dSplatUrl", "", true)?.then?.(() => scheduleRender("splat-chunk-loaded"))?.catch?.(() => {}); }
+      if (bundle?.splats) (window as any).__gosx_scene3d_splat_api?.syncMount?.(mount, canvas, renderer, bundle, () => scheduleRender("splat-ready"));
       syncSceneNodeFocusProxies.call(null, sceneFocusProxies, bundle, sceneState);
       overlay.render(bundle, viewport.cssWidth, viewport.cssHeight);
     }
@@ -1698,9 +1698,9 @@
 	      target.addEventListener("gosx:scene3d:resource-ready", onSceneResourceReady);
 	    }
 
-	    function onSceneResourceReady() {
+	    function onSceneResourceReady(event?: any) {
 	      if (!disposed) {
-	        scheduleRender("resource-ready");
+	        scheduleRender(event?.detail === "converging" ? "temporal-settle" : "resource-ready");
 	      }
 	    }
 
@@ -2129,7 +2129,7 @@
       // instanced mesh after the mount settled. Ask for the compute chunk
       // again here; ensureComputeFeatureLoaded caches, so a scene that already
       // has it, or never needs it, pays two array checks.
-      requestSceneComputeFeatureIfNeeded(sceneState, scheduleRender);
+      requestSceneComputeFeatureIfNeeded(sceneState, scheduleRender, latestBundle?.materials);
       if (frameDriver.active()) return; // the driver's next frame draws it
       if (initPending) {
         initReason = lastRenderReason;
@@ -2734,6 +2734,14 @@
     // onHubMessage — a cue redelivered on an unchanged seq is a no-op here.
     let lastSceneAudioSeq = 0;
     const sceneLoadEnvironmentChunks = sceneEnvironmentChunkLoader(sceneState, mount, () => { if (!disposed) scheduleRender("lazy-chunks"); });
+    const sceneDrawnEffects = () => inspectorOverlay ? inspectorOverlay.effects(sceneState.postEffects) : sceneState.postEffects, sceneAskForStillFrames = sceneStillFrames(sceneState, sceneDrawnEffects, () => !sceneAnimationState().wants, scheduleRender);
+    const sceneLoadScreenFX = sceneScreenFXLoader(sceneState, () => renderer, () => {
+      if (disposed) return;
+      // Both use one context: disposing the old renderer later would cancel the new one's shader links.
+      renderer.dispose(); renderer = sceneRendererLostStub;
+      const made = createSceneWebGLResult(canvas, props, capability, "");
+      if (made?.renderer ? swapRenderer(made.renderer, mount.getAttribute("data-gosx-scene3d-renderer-fallback") || "") : fallbackSceneRenderer("webgl-shader-failed")) scheduleRender("screen-fx");
+    });
 
     function applySceneHubEvent(eventName: any, data: any, reason: any) {
       const cameraChanged = sceneApplyCameraLiveEvent(sceneState, data);
@@ -3139,6 +3147,7 @@
       performance.clearMarks(end);
     }
     function renderMountedFrame(bundle: any, now: number, frameStart: number, checkEmpty = false) {
+      bundle.stillFrames = sceneState._stillFrames;
       if (sceneWorkerRoute.ownsCanvas) {
         // DOM layers stay here; the worker draws the canvas.
         sceneWorkerRoute.sendFrame?.({ bundle, viewport, timestamp: now, meta: createSceneRenderFrameMeta(now) });
@@ -3268,7 +3277,7 @@
       // the bundle build below, so the next createSceneRenderBundle (and the
       // selena per-frame re-pack) observes them.
       applyWasmMaterialMotionFrame(timeSeconds);
-      if (sceneAdvanceTransitions(sceneState, now)) sceneLoadEnvironmentChunks();
+      if (sceneAdvanceTransitions(sceneState, now)) sceneLoadEnvironmentChunks(); sceneLoadScreenFX(); sceneState._stillFrames = sceneAskForStillFrames(reason);
       applySceneFrameLOD(props, sceneState, sceneControlHandle, timeSeconds);
       const pose = sceneMotionPose(sceneState, timeSeconds);
       if (perfEnabled) performance.mark("scene3d-bundle-start");
@@ -3305,7 +3314,7 @@
         pose("instanced", sceneStateInstancedMeshesWithMaterials(sceneState)),
         pose("compute", qualityScaledComputeParticles),
         sceneState.waterSystems,
-        inspectorOverlay ? inspectorOverlay.effects(sceneState.postEffects) : sceneState.postEffects,
+        sceneDrawnEffects(),
         sceneState.postFXMaxPixels,
         sceneBool(props && Object.prototype.hasOwnProperty.call(props, "showGrid") ? props.showGrid : (props && props.debugGrid), false),
         {
@@ -3702,7 +3711,7 @@
           executedPasses: gpu?.executedPasses?.slice() || [],
           shadersCreated: gpu?.shadersCreated || 0,
           pipelinesCreated: gpu?.pipelinesCreated || 0,
-          computeBudgetScale: sceneQualityLadderComputeBudgetScale(adaptiveQuality),
+          computeBudgetScale: sceneQualityLadderComputeBudgetScale(adaptiveQuality), expensivePassCadence: sceneAdaptiveExpensivePassCadence(adaptiveQuality),
         };
       },
       getTelemetry() {
@@ -3788,7 +3797,7 @@
             sceneState.postFXMaxPixels = nextPostFXMaxPixels;
             applyScenePostFXState(mount, sceneState);
           }
-        }
+        } if (Object.keys(partial).some(key => /^(autoQualityGovernor|adaptive(Severe)?CooldownMS)$/.test(key))) sceneApplyGovernorSettings(adaptiveQuality, props);
         const bindings = sceneDOMRegionBindings(partial);
         if (bindings !== undefined) domRegionTracker.configureBindings(bindings);
         if (Object.prototype.hasOwnProperty.call(partial, "qualityRung") && adaptiveQuality.mode === "ladder") {
@@ -3825,7 +3834,7 @@
     };
     if(experience){
       publishMetrics=experience.metrics(props.metricsSignal,()=>sceneRendererFrameTiming(renderer,renderTiming));
-      dayCycle=experience.cycle(props.dayCycle,sceneState,{light:hashLightContent,environment:hashEnvironmentContent});
+      dayCycle=experience.cycle(props.dayCycle,sceneState,{light:hashLightContent,environment:hashEnvironmentContent,color:sceneColorRGBA});
       exploration=experience.exploration(mount,props,sceneState,handle,scheduleRender,applySceneAudioCue,(commands: any)=>applySceneCommands(sceneState,commands));
     }
     (handle as any).setDayHour = (hour: number) => { if (dayCycle) {dayCycle.seek(hour);scheduleRender("day-cycle-seek");} };

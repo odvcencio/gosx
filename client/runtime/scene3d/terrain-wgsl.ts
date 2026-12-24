@@ -263,7 +263,8 @@ function sceneTerrainGPUDispose(res: any): void {
   if (!res || res.kind !== "webgpu") return;
   sceneTerrainGPUDisposeModel(res);
   for (const key of ["index", "patchBuffer", "uniform", "material", "slot", "white"]) { if (res[key]) res[key].destroy(); res[key] = null; }
-  res.pipelines = null; res.kind = ""; res.model = null; res.modelKey = "";
+  res.depth?.dispose();
+  res.pipelines = res.depth = null; res.kind = ""; res.model = null; res.modelKey = "";
   res.stageConstsKey = ""; res.materialData = null; res.materialKey = null;
 }
 
