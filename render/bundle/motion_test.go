@@ -3,10 +3,12 @@
 package bundle
 
 import (
+	"errors"
 	"math"
 	"testing"
 
 	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/render/gpu"
 	"m31labs.dev/gosx/render/gpu/headless"
 )
 
@@ -179,6 +181,49 @@ func TestMotionVectorsSmoothAFastMover(t *testing.T) {
 		if got > fxaa {
 			t.Errorf("%g pixels per frame: the box is %.2f from 64 samples, FXAA %.2f", pixels, got, fxaa)
 		}
+	}
+}
+
+// lostSurface is a device whose window has nothing to draw on for a while.
+type lostSurface struct {
+	*headless.Device
+	lost bool
+}
+
+func (d *lostSurface) AcquireSurfaceView(surface gpu.Surface) (gpu.TextureView, error) {
+	if d.lost {
+		return nil, errors.New("no surface")
+	}
+	return d.Device.AcquireSurfaceView(surface)
+}
+
+// TestFailedFrameLeavesNoGhost moves a box while the window has no surface. The
+// next picture must not mix in the box from where the last picture had it.
+func TestFailedFrameLeavesNoGhost(t *testing.T) {
+	b := temporalScene(true)
+	at := func(x float64) engine.RenderBundle {
+		b.InstancedMeshes[0].Transforms = trs(x, 0.17, 0, 0.35, 0.2)
+		return b
+	}
+	rig := newTemporalRig(t, 96, Config{})
+	device := &lostSurface{Device: rig.device}
+	rig.renderer.device = device
+	for i := range 4 {
+		rig.frame(at(-0.4 + 0.01*float64(i)))
+	}
+	device.lost = true
+	if err := rig.renderer.Frame(at(0.3), 96, 96, rig.time); err == nil {
+		t.Fatal("a frame without a surface succeeded")
+	}
+	device.lost = false
+	got := rig.frame(at(0.31))
+	want := newTemporalRig(t, 96, Config{}).frame(at(0.31))
+	if d := apart(got, want); d > 0.01 {
+		t.Errorf("the frame after a failed one is %.2f from a first frame", d)
+	}
+	rig.frame(at(0.32))
+	if !rig.renderer.temporalReady || len(rig.renderer.motionMovers) != 1 {
+		t.Error("the history did not come back")
 	}
 }
 
