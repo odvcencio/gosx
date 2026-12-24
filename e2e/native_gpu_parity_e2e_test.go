@@ -290,7 +290,12 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 	probes.Graph = scene.NewGraph(append(slices.Clone(reflected.Graph.Nodes), scene.LightProbe{Color: "#ffeedd", Intensity: 0.8, Coefficients: []scene.Vector3{
 		scene.Vec3(1, 1, 1), scene.Vec3(0.5, 0, 0), scene.Vec3(0, 0.4, 0), scene.Vec3(0, 0, 0.6), scene.Vec3(0.2, 0, 0), scene.Vec3(0, 0.2, 0), scene.Vec3(0, 0, 0.2), scene.Vec3(0.2, 0.2, 0), scene.Vec3(-0.2, 0, 0.2),
 	}})...)
-	return []nativeGPUFixture{{"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	// A gradient, and a blurred environment image, behind the balls.
+	gradient, backdrop := base, reflected
+	gradient.Graph = reflected.Graph
+	gradient.Environment.Sky = &scene.Sky{Mode: "gradient", TopColor: "#2040a0", HorizonColor: "#f0c8a0", BottomColor: "#304030"}
+	backdrop.Environment.Sky = &scene.Sky{Mode: "environment", Blur: 0.3, Intensity: 0.8}
+	return []nativeGPUFixture{{"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {

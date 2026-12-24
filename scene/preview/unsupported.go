@@ -48,11 +48,11 @@ var environmentFields = fieldTable{
 	drawn: "AmbientColor AmbientIntensity SkyColor SkyIntensity GroundColor GroundIntensity " +
 		"EnvMap EnvIntensity EnvRotation Exposure ToneMapping FogColor FogDensity",
 	ignored: "Haze VolumetricFog StudioIBL Probes ClusteredLighting LightModel AreaLights " +
-		"Sky Ocean WaterWakes Terrain Foliage Wind Crowds AutoExposure VisBuffer VSM GI PathTracer TAAU HairSSS " +
+		"Ocean WaterWakes Terrain Foliage Wind Crowds AutoExposure VisBuffer VSM GI PathTracer TAAU HairSSS " +
 		"ElioVFX ElioSynth WorldStream PlanarReflector SelenaEffect SelenaPostChain FloatingOrigin " +
 		"SWRaster RadianceCascades Optics GPUBVH Transition InState OutState Live",
-	// environmentDiagnostic reports an IBL that lights nothing.
-	elsewhere: "IBL",
+	// environmentDiagnostic reports an IBL that lights nothing and a physical sky.
+	elsewhere: "IBL Sky",
 	inert:     "PipelineIDBCache GPUDriven FrameGraph",
 }
 

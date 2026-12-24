@@ -31,6 +31,8 @@
   - `Environment.IBL` lights native scenes too: the radiance and irradiance cubes and the BRDF table, as `assetpipe/ibl` bakes them. `engine.RenderEnvironment.IBL` names them in a frame.
 - **Light probes in the native renderer (`render/bundle`, `scene/preview`):**
   - `LightProbe.Coefficients` and `Environment.IBL.SphericalHarmonics` light native scenes from the direction they describe, with the formula of the browser renderers. Before, a probe gave flat light and the harmonics of an environment did nothing. `engine.RenderLight.Coefficients` and `engine.RenderIBL.SphericalHarmonics` carry them in a frame.
+- **Skies in the native renderer (`render/bundle`, `scene/preview`):**
+  - `Environment.Sky` draws behind native scenes in the "gradient" and "environment" modes, with `Blur`, `Intensity` and the colors of the browser. Before, native scenes had a background of one color. `engine.RenderEnvironment.Sky` carries it in a frame.
 - **Bright colors in CPU-rendered 3D pictures (`render/gpu/headless`):**
   - Posters, `gosx scene` and picture tests cut every color at full brightness before tone mapping, which shifted the hue of bright objects and weakened bloom. Half-float targets now keep the bright values, as a GPU does. GPU rendering is unchanged.
 - **Mirrored animated models (`client/runtime/scene3d`):**

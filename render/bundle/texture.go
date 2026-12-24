@@ -202,7 +202,7 @@ func (r *Renderer) invalidateMaterialCacheForTexture(key string) {
 			r.meshStates[i].haveFP = false
 		}
 	}
-	r.envBindGroupKey = ""
+	r.envBindGroupKey, r.skyKey = "", ""
 }
 
 // LoadImageTexture decodes PNG/JPEG/GIF bytes through Go's image package and

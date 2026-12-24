@@ -47,8 +47,8 @@ Native is the Go renderer in `render/bundle`, which draws `scene/preview` images
 | rect-area-light | supported | supported | unsupported | unsupported |
 | rect-area-specular | supported | supported | unsupported | unsupported |
 | skinning | supported | supported | unsupported | partial |
-| sky-environment | supported | supported | unsupported | unsupported |
-| sky-gradient | supported | supported | unsupported | unsupported |
+| sky-environment | supported | supported | unsupported | supported |
+| sky-gradient | supported | supported | unsupported | supported |
 | sky-physical | supported | supported | unsupported | unsupported |
 | temporal-upscale | supported | unsupported | unsupported | unsupported |
 | transmission | supported | supported | unsupported | partial |
@@ -78,8 +78,6 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | rect-area-light | unsupported | the light adds nothing, because its width and height do not reach the renderer |
 | rect-area-specular | unsupported | the light adds nothing, because its width and height do not reach the renderer |
 | skinning | partial | a model plays its animation clip, but joint scales are ignored; a program can move the bones of its own mesh |
-| sky-environment | unsupported | the background is one color |
-| sky-gradient | unsupported | the background is one color |
 | sky-physical | unsupported | the background is one color |
 | temporal-upscale | unsupported | there is no temporal pass |
 | transmission | partial | the surface shading changes, but the scene behind is not refracted and transmissionMap is ignored |

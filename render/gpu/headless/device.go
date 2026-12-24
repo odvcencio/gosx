@@ -1455,6 +1455,10 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	if vertexCount < 3 {
 		return
 	}
+	if label == "bundle.sky" {
+		r.drawSky()
+		return
+	}
 	if label == "bundle.particles.render" {
 		r.rasterizeParticles(instanceCount, firstInstance)
 		return
@@ -2448,18 +2452,19 @@ func defaultMaterialState() materialState {
 	}
 }
 
+func boundTexture(entry gpu.BindGroupEntry) textureBinding {
+	view, ok := entry.TextureView.(*TextureView)
+	if !ok || view == nil {
+		return textureBinding{layer: -1}
+	}
+	return textureBinding{tex: view.owner, layer: view.layer}
+}
+
 func (r *RenderPassEncoder) activeMaterial() materialState {
 	state := defaultMaterialState()
 	bg := r.bindGroups[1]
 	if bg == nil {
 		return state
-	}
-	bind := func(entry gpu.BindGroupEntry) textureBinding {
-		view, ok := entry.TextureView.(*TextureView)
-		if !ok || view == nil {
-			return textureBinding{layer: -1}
-		}
-		return textureBinding{tex: view.owner, layer: view.layer}
 	}
 	for _, entry := range bg.desc.Entries {
 		switch entry.Binding {
@@ -2533,23 +2538,23 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 				state.specularF90 = 1
 			}
 		case 1:
-			state.baseColorMap = bind(entry)
+			state.baseColorMap = boundTexture(entry)
 		case 3:
-			state.normalMap = bind(entry)
+			state.normalMap = boundTexture(entry)
 		case 5:
-			state.roughMap = bind(entry)
+			state.roughMap = boundTexture(entry)
 		case 6:
-			state.metalMap = bind(entry)
+			state.metalMap = boundTexture(entry)
 		case 7:
-			state.emissiveMap = bind(entry)
+			state.emissiveMap = boundTexture(entry)
 		case 8:
-			state.occlusionMap = bind(entry)
+			state.occlusionMap = boundTexture(entry)
 		case 9:
-			state.heightMap = bind(entry)
+			state.heightMap = boundTexture(entry)
 		case 10:
-			state.specIntensityMap = bind(entry)
+			state.specIntensityMap = boundTexture(entry)
 		case 11:
-			state.specColorMap = bind(entry)
+			state.specColorMap = boundTexture(entry)
 		}
 	}
 	return state

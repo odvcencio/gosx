@@ -142,6 +142,23 @@ type RenderEnvironment struct {
 	// IBL lights the scene in place of EnvMap and the ambient, sky and ground
 	// colors.
 	IBL RenderIBL `json:"ibl,omitzero"`
+	// Sky replaces the background color.
+	Sky *RenderSky `json:"sky,omitempty"`
+}
+
+// RenderSky is the background of a scene. In "gradient" mode it blends the three
+// colors by height. In "environment" mode it shows the radiance of IBL or else
+// EnvMap, or HorizonColor when there is neither. Any other mode draws nothing.
+type RenderSky struct {
+	Mode         string `json:"mode"`
+	TopColor     string `json:"topColor,omitempty"`
+	HorizonColor string `json:"horizonColor,omitempty"`
+	BottomColor  string `json:"bottomColor,omitempty"`
+	// Blur picks a mip level of the environment, from 0 for the first to 1 for
+	// the last.
+	Blur float64 `json:"blur,omitempty"`
+	// Intensity scales the light of the sky. Zero means 1.
+	Intensity float64 `json:"intensity,omitempty"`
 }
 
 // RenderIBL names the three KTX2 textures of baked image light, as

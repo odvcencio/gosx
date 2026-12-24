@@ -605,7 +605,22 @@ func renderEnvironment(env scene.EnvironmentIR) engine.RenderEnvironment {
 		SkyColor: env.SkyColor, SkyIntensity: env.SkyIntensity, GroundColor: env.GroundColor,
 		GroundIntensity: env.GroundIntensity, Exposure: env.Exposure, ToneMapping: env.ToneMapping,
 		EnvMap: env.EnvMap, EnvIntensity: env.EnvIntensity, EnvRotation: env.EnvRotation,
-		FogColor: env.FogColor, FogDensity: env.FogDensity}
+		FogColor: env.FogColor, FogDensity: env.FogDensity, Sky: renderSky(env.Sky)}
+}
+
+func renderSky(sky *scene.Sky) *engine.RenderSky {
+	if sky == nil {
+		return nil
+	}
+	mode := strings.ToLower(strings.TrimSpace(sky.Mode))
+	if mode == "" && sky.TopColor+sky.HorizonColor+sky.BottomColor != "" {
+		mode = "gradient"
+	}
+	if mode != "gradient" && mode != "environment" {
+		return nil
+	}
+	return &engine.RenderSky{Mode: mode, TopColor: sky.TopColor, HorizonColor: sky.HorizonColor, BottomColor: sky.BottomColor,
+		Blur: sky.Blur, Intensity: sky.Intensity}
 }
 
 // probeCoefficients fills missing bands with zero, as the browser does.

@@ -37,6 +37,25 @@ func setSky(sky scene.Sky) func(*scene.SceneIR) {
 	return func(ir *scene.SceneIR) { ir.Environment.Sky = &sky }
 }
 
+// skyWorks draws the skies in turn. Each picture must differ from the one before.
+func skyWorks(t *testing.T, ir scene.SceneIR, skies ...scene.Sky) {
+	t.Helper()
+	before := renderProbe(t, ir)
+	for _, sky := range skies {
+		ir.Environment.Sky = &sky
+		after := renderProbe(t, ir)
+		if same(before, after) {
+			t.Errorf("%+v changes no pixel", sky)
+		}
+		for _, d := range after.Bundle.Diagnostics {
+			if strings.HasSuffix(d.Code, "_fields_ignored") {
+				t.Errorf("%+v is reported: %s", sky, d.Message)
+			}
+		}
+		before = after
+	}
+}
+
 func addPost(effect scene.PostEffectIR) func(*scene.SceneIR) {
 	return func(ir *scene.SceneIR) { ir.PostEffects = []scene.PostEffectIR{effect} }
 }
@@ -75,8 +94,14 @@ var nativeColumn = map[capability.Feature]columnCase{
 		}},
 	capability.FeatureOcean: {
 		gap: func(ir *scene.SceneIR) { ir.Environment.Ocean = &scene.Ocean{} }, report: "ocean"},
-	capability.FeatureSkyEnvironment:   {gap: setSky(scene.Sky{Mode: "environment"}), report: "sky"},
-	capability.FeatureSkyGradient:      {gap: setSky(scene.Sky{Mode: "gradient", TopColor: "#0000ff"}), report: "sky"},
+	capability.FeatureSkyEnvironment: {works: func(t *testing.T) {
+		ir := probeScene()
+		ir.Environment.IBL = bakedGreen(t)
+		skyWorks(t, ir, scene.Sky{Mode: " Environment "}, scene.Sky{Mode: "environment", Intensity: 0.5})
+	}},
+	capability.FeatureSkyGradient: {works: func(t *testing.T) {
+		skyWorks(t, probeScene(), scene.Sky{TopColor: "#0000ff"}, scene.Sky{Mode: "gradient", HorizonColor: "#0000ff"}, scene.Sky{Mode: "gradient", BottomColor: "#0000ff"})
+	}},
 	capability.FeatureSkyPhysical:      {gap: setSky(scene.Sky{Mode: "physical"}), report: "sky"},
 	capability.FeatureRectAreaLight:    {gap: addLight(scene.LightIR{ID: "panel", Kind: "rect-area", Intensity: 9, Z: 3, Width: 4, Height: 4}), report: "unsupported_light"},
 	capability.FeatureRectAreaSpecular: {gap: addLight(scene.LightIR{ID: "panel", Kind: "rect-area", Intensity: 9, Z: 3, Width: 4, Height: 4}), report: "unsupported_light"},

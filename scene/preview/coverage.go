@@ -224,7 +224,7 @@ func environmentMapBackendDiagnostic(env scene.EnvironmentIR) (engine.RenderDiag
 // for it, and the rest of Optics is not drawn.
 //
 // The environmentFields table lists the fields that remain. An IBL counts too when
-// ignoresBakedLight says so.
+// ignoresBakedLight says so, and a sky when it is physical.
 //
 // This function reports only what THIS device drops. It says nothing about the
 // browser, and dropping envMap from the list above created a second problem it
@@ -235,6 +235,9 @@ func environmentDiagnostic(env scene.EnvironmentIR) (engine.RenderDiagnostic, bo
 	environmentReader.count(used, &env)
 	if ignoresBakedLight(env.IBL) {
 		used["ibl"] = 1
+	}
+	if env.Sky != nil && strings.EqualFold(strings.TrimSpace(env.Sky.Mode), "physical") {
+		used["sky"] = 1
 	}
 	notes := fieldNote("warning", "environment",
 		"native preview shades the ambient, sky, ground, environment-map and baked image light and runs the present pass; "+
