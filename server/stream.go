@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -106,16 +108,13 @@ func WriteHTML(w http.ResponseWriter, res HTMLResponse) {
 	}
 
 	basePath := basepath.FromRequest(res.Request)
-	streaming := res.Deferred != nil && res.Deferred.HasDeferred()
-	if streaming {
-		disableCompressedBodyCache(w)
-	}
+	placed := newPlacement(res.Deferred, basePath, 0)
 	cacheShouldApply, sharedCacheable := false, false
 	if res.Cache != nil {
 		cacheShouldApply = res.Cache.shouldApply()
 		sharedCacheable = res.Cache.SharedCacheable()
 	}
-	if !streaming && basePath == "" && !cacheShouldApply && !sharedCacheable {
+	if placed == nil && basePath == "" && !cacheShouldApply && !sharedCacheable {
 		copyHeaders(w.Header(), res.Headers)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(status)
@@ -134,6 +133,17 @@ func WriteHTML(w http.ResponseWriter, res HTMLResponse) {
 		// policy header with the now nonce-free body.
 		applySharedCacheSecurityHeaders(w, res.Request)
 		res.Nonce = ""
+	}
+
+	streaming, held := false, ""
+	if placed != nil {
+		placed.see(html)
+		streaming = placed.open > 0
+		if streaming {
+			disableCompressedBodyCache(w)
+			html, held = placed.hold(html)
+		}
+		html = placed.clean(html)
 	}
 
 	// Run before copyHeaders, which snapshots res.Headers, and before the
@@ -173,10 +183,14 @@ func WriteHTML(w http.ResponseWriter, res HTMLResponse) {
 	}
 
 	ctx := res.streamContext()
-	blocks := res.Deferred.snapshot()
-	drainDeferredChunks(ctx, w, flusher, res.Nonce, basePath, startDeferredBlocks(ctx, blocks), nil, len(blocks))
-	if marked && ctx.Err() == nil {
-		io.WriteString(w, suffix)
+	res.Deferred.seal()
+	placed.start(ctx, false)
+	placed.stream(ctx, w, flusher, res.Nonce)
+	if ctx.Err() == nil {
+		io.WriteString(w, placed.clean(held))
+		if marked {
+			io.WriteString(w, suffix)
+		}
 	}
 }
 
@@ -189,7 +203,12 @@ func (res HTMLResponse) streamContext() context.Context {
 
 type deferredChunk struct {
 	slotID string
+	index  int
 	html   string
+	// delta is the manifest of what a DeferredStateResolver registered.
+	delta string
+	// scripts are the tags that delta needs and the page does not have.
+	scripts string
 }
 
 // StreamShell writes and flushes <head> and shell HTML immediately without
@@ -256,26 +275,47 @@ func StreamShell(w http.ResponseWriter, res HTMLResponse) {
 		}
 		return out, nil
 	}
+	placed := newPlacement(res.Deferred, bpPrefix, maxDeferredBlocks)
+	held := ""
+	// writePart holds back what it cannot decide yet: later parts can still
+	// bring the element of an island or engine.
 	writePart := func(node gosx.Node) error {
 		if node.IsZero() {
 			return nil
 		}
-		if bpPrefix == "" && !sharedCacheable {
+		if placed == nil && bpPrefix == "" && !sharedCacheable {
 			return markup.RenderHTMLTo(w, node)
 		}
 		out, err := renderPart(node)
 		if err != nil {
 			return err
 		}
+		if placed != nil {
+			if res.BodyFunc != nil && strings.Contains(out, manifestScriptOpen) {
+				placed.addEntries(res.Deferred)
+			}
+			placed.see(out)
+			rest, scripts := placed.hold(out)
+			held += scripts
+			out = placed.clean(rest)
+		}
 		_, err = io.WriteString(w, out)
 		return err
+	}
+	flush := func() {
+		if flusher != nil {
+			flusher.Flush()
+		}
 	}
 
 	// Structured Head/Shell/BodyFunc streaming: flush <head> + shell first so
 	// stylesheets, preloads, and chrome arrive before BodyFunc or deferred work.
 	if !res.Head.IsZero() || !res.Shell.IsZero() || res.BodyFunc != nil {
-		shellBlocks := limitDeferredBlocks(res.Deferred.snapshot())
-		shellChunks := startDeferredBlocks(ctx, shellBlocks)
+		// A slow BodyFunc must not delay the sections, so all of them run
+		// already. The body decides which ones are sent.
+		if placed != nil {
+			placed.start(ctx, res.BodyFunc != nil)
+		}
 
 		w.WriteHeader(status)
 
@@ -287,72 +327,66 @@ func StreamShell(w http.ResponseWriter, res HTMLResponse) {
 		if err := writePart(res.Shell); err != nil {
 			return
 		}
-		if flusher != nil {
-			flusher.Flush()
-		}
+		flush()
 
 		if ctx.Err() != nil {
 			return
 		}
+		body := res.Node
 		if res.BodyFunc != nil {
-			bodyNode := res.BodyFunc()
+			body = res.BodyFunc()
 			if ctx.Err() != nil {
 				return
 			}
-			if err := writePart(bodyNode); err != nil {
-				return
-			}
-			if !bodyNode.IsZero() && flusher != nil {
-				flusher.Flush()
-			}
-		} else if !res.Node.IsZero() {
-			if err := writePart(res.Node); err != nil {
-				return
-			}
-			if flusher != nil {
-				flusher.Flush()
+			// The body may have registered more.
+			if placed == nil {
+				placed = newPlacement(res.Deferred, bpPrefix, maxDeferredBlocks)
+			} else {
+				placed.addSections(res.Deferred)
 			}
 		}
-
-		allBlocks := limitDeferredBlocks(res.Deferred.snapshot())
-		var bodyChunks <-chan deferredChunk
-		bodyCount := 0
-		if len(allBlocks) > len(shellBlocks) {
-			extra := allBlocks[len(shellBlocks):]
-			bodyCount = len(extra)
-			bodyChunks = startDeferredBlocks(ctx, extra)
+		if err := writePart(body); err != nil {
+			return
+		}
+		if !body.IsZero() {
+			flush()
 		}
 
-		drainDeferredChunks(ctx, w, flusher, res.Nonce, bpPrefix, shellChunks, bodyChunks, len(shellBlocks)+bodyCount)
+		if placed != nil {
+			res.Deferred.seal()
+			placed.start(ctx, false)
+			placed.stream(ctx, w, flusher, res.Nonce)
+		}
 		if ctx.Err() != nil {
 			return
 		}
+		io.WriteString(w, placed.clean(held))
 		io.WriteString(w, "\n</body>\n</html>")
-		if flusher != nil {
-			flusher.Flush()
-		}
+		flush()
 		return
 	}
 
-	// Node-based early shell streaming: launch already-registered deferred
-	// goroutines immediately while rendering/flushing the shell prefix.
-	blocks := limitDeferredBlocks(res.Deferred.snapshot())
-	chunks := startDeferredBlocks(ctx, blocks)
-
-	if len(blocks) == 0 && bpPrefix == "" && !sharedCacheable {
+	if placed == nil && bpPrefix == "" && !sharedCacheable {
 		w.WriteHeader(status)
 		if err := markup.RenderHTMLTo(w, res.Node); err != nil {
 			return
 		}
-		if flusher != nil {
-			flusher.Flush()
-		}
+		flush()
 		return
 	}
 
 	html, err := renderPart(res.Node)
 	if err != nil {
 		return
+	}
+	if placed != nil {
+		placed.see(html)
+		res.Deferred.seal()
+		placed.start(ctx, false)
+		if placed.open > 0 {
+			html, held = placed.hold(html)
+		}
+		html = placed.clean(html)
 	}
 	prefix, suffix, marked := splitStreamTail(html)
 
@@ -362,17 +396,17 @@ func StreamShell(w http.ResponseWriter, res HTMLResponse) {
 	} else {
 		io.WriteString(w, html)
 	}
-	if flusher != nil {
-		flusher.Flush()
+	flush()
+
+	if placed != nil {
+		placed.stream(ctx, w, flusher, res.Nonce)
 	}
-
-	drainDeferredChunks(ctx, w, flusher, res.Nonce, bpPrefix, chunks, nil, len(blocks))
-
-	if marked && ctx.Err() == nil {
-		io.WriteString(w, suffix)
-		if flusher != nil {
-			flusher.Flush()
+	if ctx.Err() == nil && (marked || held != "") {
+		io.WriteString(w, placed.clean(held))
+		if marked {
+			io.WriteString(w, suffix)
 		}
+		flush()
 	}
 }
 
@@ -417,16 +451,21 @@ func splitStreamTail(html string) (string, string, bool) {
 	return before, after, true
 }
 
-func limitDeferredBlocks(blocks []deferredBlock) []deferredBlock {
-	if len(blocks) > maxDeferredBlocks {
-		return blocks[:maxDeferredBlocks]
-	}
-	return blocks
-}
-
+// startDeferredBlocks sends exactly one result per block and leaves the channel
+// open.
 func startDeferredBlocks(ctx context.Context, blocks []deferredBlock) <-chan deferredChunk {
 	if len(blocks) == 0 || ctx.Err() != nil {
 		return nil
+	}
+	// Fork here: the page goes on changing while the sections run.
+	var states map[int]*PageState
+	for _, block := range blocks {
+		if block.resolveState != nil {
+			if states == nil {
+				states = make(map[int]*PageState)
+			}
+			states[block.index] = block.registry.fork(block.index)
+		}
 	}
 	workerLimit := min(len(blocks), maxDeferredWorkers)
 	workerCount := 0
@@ -450,7 +489,7 @@ launchWorkers:
 			}
 			defer func() { <-globalDeferredWorkerSlots }()
 			for _, block := range blocks {
-				chunk := deferredChunk{slotID: block.id, html: resolveDeferredHTML(block)}
+				chunk := resolveDeferred(block, states[block.index])
 				select {
 				case chunks <- chunk:
 				case <-ctx.Done():
@@ -471,7 +510,7 @@ launchWorkers:
 					return
 				}
 				block := blocks[index]
-				chunk := deferredChunk{slotID: block.id, html: resolveDeferredHTML(block)}
+				chunk := resolveDeferred(block, states[block.index])
 				select {
 				case chunks <- chunk:
 				case <-ctx.Done():
@@ -483,54 +522,30 @@ launchWorkers:
 	return chunks
 }
 
-// Each source sends exactly one result per block and stays open. A nil
-// source disables its select arm when only the shell has deferred work.
-func drainDeferredChunks(ctx context.Context, w http.ResponseWriter, flusher http.Flusher, nonce, prefix string, a, b <-chan deferredChunk, remaining int) {
-	for remaining > 0 && ctx.Err() == nil {
-		var chunk deferredChunk
-		select {
-		case <-ctx.Done():
-			return
-		case chunk = <-a:
-		case chunk = <-b:
-		}
-		// Flush a burst together without waiting for another resolver.
-		for ctx.Err() == nil {
-			io.WriteString(w, renderDeferredChunk(chunk.slotID, basepath.HTML(prefix, chunk.html), nonce))
-			remaining--
-			if remaining == 0 {
-				break
-			}
-			select {
-			case chunk = <-a:
-			case chunk = <-b:
-			default:
-				goto flush
-			}
-		}
-	flush:
-		if flusher != nil && ctx.Err() == nil {
-			flusher.Flush()
-		}
+// resolveDeferred runs a section and renders it. A section with a
+// DeferredStateResolver gets state. One that fails has no manifest.
+func resolveDeferred(block deferredBlock, state *PageState) deferredChunk {
+	chunk := deferredChunk{slotID: block.id, index: block.index}
+	resolve := block.resolve
+	if block.resolveState != nil {
+		resolve = func() (gosx.Node, error) { return block.resolveState(state) }
 	}
-}
-
-func resolveDeferredHTML(block deferredBlock) string {
-	if block.resolve == nil {
-		return ""
+	if resolve == nil {
+		return chunk
 	}
 
 	var node gosx.Node
+	failed := false
 	func() {
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				node = defaultDeferredError(panicError(recovered))
+				node, failed = defaultDeferredError(panicError(recovered)), true
 			}
 		}()
 
-		resolved, err := block.resolve()
+		resolved, err := resolve()
 		if err != nil {
-			node = defaultDeferredError(err)
+			node, failed = defaultDeferredError(err), true
 			return
 		}
 		node = resolved
@@ -538,9 +553,15 @@ func resolveDeferredHTML(block deferredBlock) string {
 
 	var html strings.Builder
 	if err := markup.RenderHTMLTo(&html, node); err != nil {
-		return ""
+		return chunk
 	}
-	return html.String()
+	chunk.html = html.String()
+	if !failed && state != nil {
+		if chunk.delta = state.manifestDelta(chunk.html); chunk.delta != "" {
+			chunk.scripts = state.lateScripts()
+		}
+	}
+	return chunk
 }
 
 // jsString encodes s as a JSON string literal safe to embed in an inline
@@ -549,6 +570,21 @@ func resolveDeferredHTML(block deferredBlock) string {
 func jsString(s string) string {
 	encoded, _ := json.Marshal(s)
 	return string(encoded)
+}
+
+// renderManifestDelta hands the manifest of a section to the browser runtime.
+// It follows the fragment, so the elements that it names exist. A runtime that
+// has not started yet finds it in window.__gosx_manifest_deltas. A GoSX link
+// copies the page in without running its inline scripts, so this one is marked
+// to run once the page is in place.
+func renderManifestDelta(slotID, delta, nonce string) string {
+	if delta == "" {
+		return ""
+	}
+	id, scriptNonce := slotID+"-manifest", nonceAttr(nonce)
+	return `<script type="application/json"` + gosx.RenderAttrs(gosx.Attrs(gosx.Attr("id", id), gosx.BoolAttr("data-gosx-manifest-delta"))) + scriptNonce + `>` +
+		strings.ReplaceAll(delta, "<", `\u003c`) + `</script><script data-gosx-navigation-replay` + scriptNonce + `>(function(){var el=document.getElementById(` + jsString(id) +
+		`);if(!el){return;}var delta;try{delta=JSON.parse(el.textContent);}catch(e){return;}el.remove();var g=window.__gosx;if(g&&typeof g.applyManifestDelta==="function"){g.applyManifestDelta(delta);return;}(window.__gosx_manifest_deltas=window.__gosx_manifest_deltas||[]).push(delta);})();</script>`
 }
 
 func renderDeferredChunk(slotID, html, nonce string) string {
@@ -578,10 +614,23 @@ func renderDeferredChunk(slotID, html, nonce string) string {
 	return b.String()
 }
 
+// PublicError is an error whose text is not fit for a visitor. A streamed
+// section shows PublicMessage in its place outside development.
+type PublicError interface {
+	error
+	PublicMessage() string
+}
+
 func defaultDeferredError(err error) gosx.Node {
 	message := "The server could not finish this section."
-	if err != nil && err.Error() != "" {
-		message = err.Error()
+	if err != nil {
+		log.Printf("[gosx] deferred section error: %v", err)
+		var public PublicError
+		if !developmentErrorsEnabled() && errors.As(err, &public) {
+			message = public.PublicMessage()
+		} else if err.Error() != "" {
+			message = err.Error()
+		}
 	}
 	return gosx.El("div",
 		gosx.Attrs(

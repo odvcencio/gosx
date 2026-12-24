@@ -30,7 +30,7 @@ const WGSL_POST_GTAO_FRAGMENT = [
   "let V = normalize(-vp); let slices = i32(clamp(params.settings1.x, 1.0, 8.0)); let steps = i32(clamp(params.settings1.y, 2.0, 12.0));",
   "let fo = max(params.settings0.w, 0.05); let bs = max(params.settings0.z, 0.0001); let sr = clamp(clamp(params.settings0.x, 1.0, 64.0) * 4.0, 4.0, 96.0);",
   "let vr = max(0.15, abs(vp.z) * sr * params.settings1.w / max(abs(params.proj[1][1]), 0.1));",
-  "let p0 = gtaoIGN(pos.xy, params.settings2.z) * PI; let sj = gtaoIGN(pos.xy + vec2f(17.0, 31.0), params.settings2.z); var vs = 0.0; var bent = vn; var horizonConfidence = 0.0;",
+  "let p0 = gtaoIGN(pos.xy, params.settings2.z) * PI; let sj = gtaoIGN(pos.xy + vec2f(17.0, 31.0), params.settings2.z); var vs = 0.0; var vw = 0.0; var bent = vn; var horizonConfidence = 0.0;",
   "for (var s = 0; s < slices; s = s + 1) { let phi = p0 + (f32(s) / f32(slices)) * PI; let om = vec2f(cos(phi), sin(phi));",
   "let ar = cross(vec3f(om.x, -om.y, 0.0), V); let al = length(ar); let av = select(vec3f(0.0, 1.0, 0.0), ar / max(al, 1e-5), al > 1e-5);",
   "let projNorm = vn - av * dot(vn, av); let pl = length(projNorm);",
@@ -40,8 +40,8 @@ const WGSL_POST_GTAO_FRAGMENT = [
   "m1 = gtaoTap(uv, so, dims, vp, V, bs, vr, fo, m1); m2 = gtaoTap(uv, -so, dims, vp, V, bs, vr, fo, m2); }",
   "let h1 = na + max(-acos(clamp(m2, -1.0, 1.0)) - na, -HP); let h2 = na + min(acos(clamp(m1, -1.0, 1.0)) - na, HP);",
   "let uo = gtaoIntegrateArc(na - HP, na) + gtaoIntegrateArc(na + HP, na);",
-  "let accessibility = clamp((gtaoIntegrateArc(h1, na) + gtaoIntegrateArc(h2, na)) / max(uo, 1e-4), 0.0, 1.0); vs = vs + accessibility * pl; horizonConfidence = horizonConfidence + accessibility; let hb = (h1 + h2) * 0.5; bent = bent + normalize(V * cos(hb) + normalize(cross(V, av)) * sin(hb)) * accessibility; }",
-  "let ao = clamp(1.0 - (1.0 - clamp(vs / f32(slices), 0.0, 1.0)) * clamp(params.settings0.y, 0.0, 2.0), 0.04, 1.0); let horizonWeight = clamp(horizonConfidence / f32(slices), 0.0, 1.0); let bentOct = gtaoEncodeOct(normalize(mix(vn, normalize(bent), horizonWeight))); return vec4f(ao, bentOct, -vp.z); }",
+  "let accessibility = clamp((gtaoIntegrateArc(h1, na) + gtaoIntegrateArc(h2, na)) / max(uo, 1e-4), 0.0, 1.0); vs = vs + accessibility * pl; vw = vw + pl; horizonConfidence = horizonConfidence + accessibility; let hb = (h1 + h2) * 0.5; bent = bent + normalize(V * cos(hb) + normalize(cross(V, av)) * sin(hb)) * accessibility; }",
+  "let ao = clamp(1.0 - (1.0 - clamp(vs / max(vw, 1e-4), 0.0, 1.0)) * clamp(params.settings0.y, 0.0, 2.0), 0.04, 1.0); let horizonWeight = clamp(horizonConfidence / f32(slices), 0.0, 1.0); let bentOct = gtaoEncodeOct(normalize(mix(vn, normalize(bent), horizonWeight))); return vec4f(ao, bentOct, -vp.z); }",
 ].join("\n");
 
 const WGSL_POST_GTAO_TEMPORAL_FRAGMENT = [
@@ -158,8 +158,9 @@ function wgpuCreateGTAO(resources: () => any, helpers?: any) {
       const tbg = wgpuPostCachedBG(bgs, "t", device, tl, [av, hv[hi], ls, { buffer: tb }]);
       const dbg = wgpuPostCachedBG(bgs, "d", device, dl, [hv[historyOut], inputView, ls, { buffer: db }, nr]);
       const runPass = (label: string, pipe: any, bg: any, view: any) => {
+        const ready = reqPipe(pipe); // may throw, which an open pass would not survive
         const pass = encoder.beginRenderPass({ label, colorAttachments: [{ view, loadOp: "clear", storeOp: "store" }] });
-        pass.setPipeline(reqPipe(pipe)); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
+        pass.setPipeline(ready); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
       };
       runPass("gosx-gtao-integrate", ip, ibg, av);
       runPass("gosx-gtao-temporal", tp, tbg, hv[historyOut]);
@@ -188,7 +189,11 @@ function wgpuGTAOPackIntegrateParams(paramFloats: Float32Array, invProj: Float32
 }
 
 function wgpuGTAOPackDenoiseParams(denoiseFloats: Float32Array, effect: any, opts: any, w: number, h: number): void {
-  const sn = sceneNumber, env = opts?.environment || {}, defAmb = [0.22, 0.25, 0.30], ambRgb = Array.isArray(env.ambientColor) ? env.ambientColor : defAmb;
+  const sn = sceneNumber, env = opts?.environment || {}, defAmb = [0.22, 0.25, 0.30];
+  const rgb = typeof env.ambientColor === "string" && env.ambientColor ? sceneColorRGBA(env.ambientColor, [1, 1, 1, 1]) : null;
+  // The light model decides whether the mesh shaders read the colour as sRGB.
+  const physical = String(env.lightModel || "").trim().toLowerCase() === "physical";
+  const ambRgb = rgb ? rgb.map((v: number) => physical ? (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)) : v) : defAmb;
   const ambScale = Math.max(0.05, sn(env.ambientIntensity, 0.35) + sn(env.envIntensity, sn(env.iblIntensity, 0.35)) * 0.5);
   denoiseFloats[0] = 1 / w; denoiseFloats[1] = 1 / h;
   denoiseFloats[2] = sn(effect?.bilateralBlur, 1.0); denoiseFloats[3] = sn(effect?.indirectStrength, 1.0);

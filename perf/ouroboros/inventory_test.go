@@ -497,7 +497,7 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 	// __gosx_stripe left this list when client/js/stripe-bridge.js stopped being
 	// committed: the audit scans client/js/bootstrap-src and client/wasm, and
 	// the bridge's source is client/runtime/host/stripe-bridge.ts.
-	wantFullOnly := []string{"__gosx_bench_exports", "__gosx_current_event", "__gosx_current_handler", "__gosx_loaded_scripts", "__gosx_manifest", "__gosx_mount_late_engine_factory", "__gosx_page_cache", "__gosx_relay_enabled", "__gosx_relay_register_peer", "__gosx_scene3d_apply_instance_stream_frame", "__gosx_scene3d_assets", "__gosx_scene3d_html", "__gosx_scene3d_instance_stream_apply", "__gosx_scene3d_instance_stream_bridge", "__gosx_scene3d_walk_api", "__gosx_stop_island_fanout", "__gosx_submit_action", "__gosx_surface_discover"}
+	wantFullOnly := []string{"__gosx_bench_exports", "__gosx_current_event", "__gosx_current_handler", "__gosx_loaded_scripts", "__gosx_manifest", "__gosx_mount_late_engine_factory", "__gosx_page_cache", "__gosx_relay_enabled", "__gosx_relay_register_peer", "__gosx_scene3d_apply_instance_stream_frame", "__gosx_scene3d_assets", "__gosx_scene3d_html", "__gosx_scene3d_instance_stream_apply", "__gosx_scene3d_instance_stream_bridge", "__gosx_scene3d_offscreen_host_api", "__gosx_scene3d_walk_api", "__gosx_stop_island_fanout", "__gosx_submit_action", "__gosx_surface_discover"}
 	// The shared wave packer and optional query, vessel and walk-surface
 	// authorities extend the full source inventory. Keep the pinned historical
 	// receipt unchanged and explicitly reconcile every added authority name.
@@ -506,6 +506,8 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 	wantFullOnly = uniqueStrings(append(wantFullOnly,
 		"__gosx_scene3d_hierarchy_api",         // Opt-in shared parent-transform evaluation for animated groups.
 		"__gosx_scene3d_model_preparation_api", // Opt-in mounted model/material preparation authority.
+		"__gosx_scene3d_model_live_api",        // Live patches, poses and crowd batches of hydrated models, in the model chunk.
+		"__gosx_scene3d_overlays_api",          // Stats overlay and inspector, loaded only by scenes that show one.
 		"__gosx_scene3d_neural_mll_api",        // Lazy Q8 inference shared by material, sky, path tracing and splat passes.
 		"__gosx_scene3d_webgpu_pass_timing",    // Opt-in per-pass GPU timestamp diagnostics.
 		"__gosx_scene3d_webgl_taa_readback",    // Test-only velocity readback, gated by render truth.
@@ -539,8 +541,9 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		"__gosx_scene3d_asset_ext",
 		// Opt-in stadium and arena crowds (Environment.Crowds) in the lazy crowd chunk.
 		"__gosx_scene3d_crowd_api",
-		"__gosx_scene3d_depthfx_api", // Decals and motion blur, in the on-demand depthfx chunk.
-		"__gosx_scene3d_smaa_api",    // SMAA, in the on-demand smaa chunk.
+		"__gosx_scene3d_depthfx_api",   // Decals and motion blur, in the on-demand depthfx chunk.
+		"__gosx_scene3d_smaa_api",      // SMAA, in the on-demand smaa chunk.
+		"__gosx_scene3d_screen_fx_api", // Occlusion, reflections and transparency on WebGL2, in the screen-fx chunk.
 		// TAA, depth of field and auto exposure, in the per-backend postfx chunks.
 		"__gosx_scene3d_postfx_webgl_api", "__gosx_scene3d_postfx_webgpu_api",
 		// Opt-in clustered lighting and local environment probes in their lazy Scene3D chunks.
@@ -572,7 +575,33 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		// bootstrap.js retains it inline, so it is full-anchor-only.
 		"__gosx_scene3d_hdr_api",
 		// Lazy Scene3D Gaussian Splatting chunk (bootstrap-feature-scene3d-splat.js).
-		"__gosx_scene3d_splat_api"))
+		"__gosx_scene3d_splat_api",
+		// Manifests of streamed sections that arrive before the page runtime
+		// starts (server/stream.go fills it, the runtime empties it).
+		"__gosx_manifest_deltas",
+		// Parts split out of the core and WebGPU chunks: camera controls, pointer input, the WebGPU post chain and the GPU-driven host.
+		"__gosx_scene3d_controls_api", "__gosx_scene3d_input_api", "__gosx_scene3d_webgpu_post_api", "__gosx_scene3d_gpu_driven_host_api",
+		// Transitions, clip poses and animated materials after the first frame.
+		"__gosx_scene3d_motion_api",
+		// Area lights and hair, which the WebGL2 renderer calls too.
+		"__gosx_scene3d_hair_sss_wgpu_api",
+		// The shadow atlas planner both renderers call.
+		"__gosx_scene3d_shadows_api",
+		// The open ocean of each renderer, which bootstrap.js carries inline.
+		"__gosx_scene3d_webgl_ocean_api",
+		"__gosx_scene3d_webgpu_ocean_api",
+		// Authored shaders on instanced meshes, in the on-demand instanced-shaders chunk.
+		"__gosx_scene3d_instanced_shaders_api",
+		// Frame graph reuse for Selena post chains, and the Selena effect chunk that draws them.
+		"__gosx_scene3d_frame_graph_api", "__gosx_scene3d_selena_effect_api",
+		// World streaming and floating origins, in the on-demand world-stream chunk; the core asks for it each frame.
+		"__gosx_scene3d_world_stream_api",
+		// Shader warm-up, in the on-demand warmup chunk, and the compiled-pipeline record it brings along.
+		"__gosx_scene3d_warmup_api", "__gosx_scene3d_pipeline_idb_cache_api",
+		// Reads matrices out of packed instance streams. The core calls it when a live packed batch is copied.
+		"__gosx_scene3d_quantized_attach",
+		// Host-set switches: false turns automatic batching of objects or rigid model instances off for a page.
+		"__gosx_scene3d_object_batches", "__gosx_scene3d_rigid_batches"))
 	if !equalStrings(audit.Reconciliation.MissingFromAnchor, wantReceiptOnly) {
 		t.Fatalf("receipt-only names = %+v, want %+v", audit.Reconciliation.MissingFromAnchor, wantReceiptOnly)
 	}

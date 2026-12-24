@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import test from 'node:test';
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const ts = createRequire(new URL('../runtime/package.json', import.meta.url))('typescript');
 const read = path => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -10,7 +11,7 @@ const read = path => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
 function load(files = ['depthfx', 'motion-blur', 'motion-blur-wgpu', 'motion-blur-gl']) {
   const window = { console };
   const context = vm.createContext({ window, console, Float32Array, Int32Array, Math, Object, Array, Map, WeakMap, performance: { now: () => clock }, Date,
-    GPUBufferUsage: { UNIFORM: 1, COPY_DST: 2, STORAGE: 4 }, GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 }, GPUTextureUsage: { TEXTURE_BINDING: 1, COPY_DST: 2, RENDER_ATTACHMENT: 4 } });
+    GPUBufferUsage: { UNIFORM: 1, COPY_DST: 2, STORAGE: 4 }, GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 }, GPUTextureUsage: { TEXTURE_BINDING: 0x4, COPY_DST: 0x2, RENDER_ATTACHMENT: 0x10 } });
   for (const name of files) {
     vm.runInContext(ts.transpileModule(read('../runtime/scene3d/' + name + '.ts'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
   }
@@ -158,13 +159,13 @@ function mockDevice() {
   const log = [];
   const resource = (kind, extra = {}) => ({ kind, destroy() {}, createView() { return { view: kind }; }, ...extra });
   const pass = { setPipeline: p => log.push(['pipeline', p.label]), setBindGroup: () => {}, draw: n => log.push(['draw', n]), end: () => {} };
-  const device = {
+  const device = checkGPUBindings({
     queue: { writeBuffer: (_b, _o, data) => log.push(['write', data.length]) },
     createBuffer: d => resource('buffer', d), createTexture: d => resource('texture', d), createShaderModule: d => resource('module', d),
     createBindGroupLayout: () => resource('bgl'), createPipelineLayout: () => resource('pl'), createBindGroup: d => resource('group', d),
     createRenderPipeline: d => ({ label: d.label, targets: d.fragment.targets }),
     createCommandEncoder: () => ({ beginRenderPass: d => { log.push(['pass', d.label]); return pass; } }),
-  };
+  });
   return { device, log };
 }
 

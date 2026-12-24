@@ -2,7 +2,7 @@
 
 A Go-native web platform. Declare `.gsx` components with the strict, typed `component Name(props: Type)` form. GoSX compiles through a real compiler pipeline. It renders on the server by default and hydrates interactive islands with WebAssembly. It needs no app-side JavaScript toolchain and no CGo, and it keeps a small dependency budget.
 
-Current release: **v0.69.0**. Pre-1.0; breaking changes are documented in [CHANGELOG.md](./CHANGELOG.md).
+Current release: **v0.70.0**. Pre-1.0; breaking changes are documented in [CHANGELOG.md](./CHANGELOG.md).
 
 Desktop hosts can discover late native-engine registrations with
 `window.gosxDesktop.refreshMethods()`, force selected components onto the WASM
@@ -186,8 +186,9 @@ component declaration, in two forms:
   a type declared elsewhere (`props any` is the common case). Nothing about
   its props can be checked.
 
-Both forms still compile, check, and render today, so existing code keeps
-working. `gosx check` now warns on a `func Name(props any) Node`
+Both forms render when the body is a single `return` of an element or
+fragment. The page renderer cannot run other statements, so it refuses a body
+that has them. `gosx check` now warns on a `func Name(props any) Node`
 declaration. This untyped legacy form is deprecated, and GoSX removes it
 before v1.0. A typed legacy component gets no warning yet, but new code
 should not add either form; declare `component Name(props: Type)` instead.
@@ -264,7 +265,7 @@ small-package boundaries and buffer ownership contracts.
 Install Go 1.26 or newer and the CLI for the release you want to use:
 
 ```bash
-go install m31labs.dev/gosx/cmd/gosx@v0.69.0
+go install m31labs.dev/gosx/cmd/gosx@v0.70.0
 ```
 
 Make sure your Go binary directory is on `PATH`, then create an app:
@@ -285,7 +286,7 @@ go run .
 
 To verify a published release end to end from a GoSX checkout, run
 `python3 scripts/smoke-published-starter.py <tag>`, where `<tag>` is a published
-release such as `v0.69.0`. This installs the tagged CLI, creates a fresh app
+release such as `v0.70.0`. This installs the tagged CLI, creates a fresh app
 with the public module, and checks development and production serving. To test a downloaded release binary instead, add
 `--cli /absolute/path/to/gosx`. The script retains its evidence directory.
 
@@ -816,7 +817,11 @@ separate release-pinned hardware certification obligation in that contract.
   `MaterialFallbacks` in frame stats and `scene.native.custom_material_fallback`
   in preview diagnostics. `MaterialFallbacks` also carries the post-effect
   findings: `scene.native.custom_post_passthrough`,
-  `scene.native.custom_post_skipped` and `scene.native.specular_bloom_unsupported`.
+  `scene.native.custom_post_skipped`, `scene.native.specular_bloom_unsupported`,
+  `scene.native.post_effect_unsupported` and `scene.native.post_effect_repeated`.
+  `Unsupported` in the same stats lists everything else that the native renderer
+  did not draw. The [renderer reference](docs/scene3d-renderers.md) has the full
+  list of native gaps.
 
 - **Lights** — `AmbientLight`, `DirectionalLight`, `PointLight`, `SpotLight`, `HemisphereLight`, `RectAreaLight`, `LightProbe`; shadow maps on directional lights, with per-light `ShadowSize` and a scene-wide `Shadows.MaxPixels` cap; spot lights render their cone and penumbra but do not yet cast shadows on either browser backend
 - **Cameras** — perspective and orthographic cameras with orbit, first-person, fly, drag, pointer-lock, and transition hints plus picking and projection-aware sprites/labels
@@ -1033,6 +1038,24 @@ is `false`, preserving the normal Go debug information. This setting applies
 to the native server produced by `gosx build`, not the shared runtime or
 configured `build.goWASM` browser modules.
 
+Set `build.pages.compile` to `true` to have `gosx build` turn file-routed `.gsx`
+pages and layouts into Go functions that write HTML directly:
+
+```json
+{"build":{"pages":{"compile":true}}}
+```
+
+The default is `false`. The output is the same HTML, byte for byte. The build
+prints how many files compiled, which parts of them are still interpreted
+(builtins such as `<Scene3D>` and `<Image>`, bound Go components, components
+from other files, islands), and which files stay interpreted and why. A
+generated function runs only while its source file is unchanged; an edited file
+is interpreted again. The server logs each such page once when the router is
+built, with the reason, and `gosx build` prints a warning if the program it built
+would not use a page it compiled. `gosx build --dev`, `gosx dev` and a plain `go build`
+always interpret. At run time, `GOSX_COMPILED_PAGES=off` turns the functions off
+and `GOSX_COMPILED_PAGES=log` logs each page they serve.
+
 Install the CLI at the version required by your project's `go.mod`, using
 `go install m31labs.dev/gosx/cmd/gosx@<version>`. The version guard reads the
 binary's compiled module version, so matching pseudo-versions work as well as
@@ -1155,22 +1178,27 @@ Production builds and static exports also write route capability metadata into `
 
 `make wasm-size-budget` (script: `scripts/check-wasm-size.sh`) builds the
 production TinyGo runtimes with `gosx build-runtime` and asserts they stay
-within budget. CI runs the gate on every PR. Measured 2026-12-05 (TinyGo
+within budget. CI runs the gate on every PR. Measured 2026-12-21 (TinyGo
 0.41.1, wasm-opt -Oz):
 
 | Flavor  | Build tags                    | Measured | Budget   |
 |---------|-------------------------------|----------|----------|
-| full    | `gosx_runtime_full`           | 1,721 KiB | 1,850 KiB |
-| engine  | `gosx_tiny_runtime gosx_runtime_engine` | 1,197 KiB (381 KiB brotli) | 1,290 KiB (410 KiB brotli) |
-| core    | `gosx_tiny_runtime gosx_runtime_core`   | 638 KiB (212 KiB brotli) | 685 KiB (228 KiB brotli) |
-| tiny    | `gosx_tiny_islands_only`      | 638 KiB  | 685 KiB  |
+| full    | `gosx_runtime_full`           | 1,793 KiB | 1,850 KiB |
+| engine  | `gosx_tiny_runtime gosx_runtime_engine` | 1,263 KiB (398 KiB brotli) | 1,290 KiB (410 KiB brotli) |
+| collab  | `gosx_runtime_collab`         | 956 KiB  | 1,020 KiB |
+| core    | `gosx_tiny_runtime gosx_runtime_core`   | 666 KiB (219 KiB brotli) | 685 KiB (228 KiB brotli) |
+| tiny    | `gosx_tiny_islands_only`      | 666 KiB  | 685 KiB  |
+
+The gate also fails when a runtime carries Go's Unicode tables. Nothing reads
+them, but a change in package import order can make TinyGo keep them, which adds
+about 80 KiB.
 
 The first-party Go GPU render path (`__gosx_render_engine_to_canvas` and the
 pick and texture exports) is off by default; add `-tags gosx_native_render` to
 build it in.
 
 Override the budget for a planned-growth slice by exporting
-`WASM_FULL_BUDGET_KB`, `WASM_ENGINE_BUDGET_KB`, `WASM_CORE_BUDGET_KB` and/or `WASM_TINY_BUDGET_KB`. The gate fires on
+`WASM_FULL_BUDGET_KB`, `WASM_ENGINE_BUDGET_KB`, `WASM_COLLAB_BUDGET_KB`, `WASM_CORE_BUDGET_KB` and/or `WASM_TINY_BUDGET_KB`. The gate fires on
 incidental regressions so they get caught at the PR boundary instead of
 slipping into a release.
 
@@ -1559,7 +1587,7 @@ The same compiler infrastructure powers [Arbiter](https://github.com/odvcencio/a
 
 ## Status
 
-GoSX is pre-1.0. The current release is **v0.69.0**. The five primitives (Server, Action, Island, Engine, Hub) are stable in shape — we do not expect their top-level API to change before 1.0. `scene` is stable for the contract in [docs/scene3d-v1-support.md](docs/scene3d-v1-support.md); newer Scene3D features may change. Subsystems like `ir`, `desktop`, `field`, and `sim`, and the newer game, room, netplay, animation-graph and telemetry packages, are still under active development and may take breaking changes ([stability tiers](docs/STABILITY.md)); each such change is called out explicitly in [CHANGELOG.md](./CHANGELOG.md) with a migration path.
+GoSX is pre-1.0. The current release is **v0.70.0**. The five primitives (Server, Action, Island, Engine, Hub) are stable in shape — we do not expect their top-level API to change before 1.0. `scene` is stable for the contract in [docs/scene3d-v1-support.md](docs/scene3d-v1-support.md); newer Scene3D features may change. Subsystems like `ir`, `desktop`, `field`, and `sim`, and the newer game, room, netplay, animation-graph and telemetry packages, are still under active development and may take breaking changes ([stability tiers](docs/STABILITY.md)); each such change is called out explicitly in [CHANGELOG.md](./CHANGELOG.md) with a migration path.
 
 If you're evaluating GoSX for production work, the server + island + route + engine + scene stack has been used in production. The sim layer has production users but is newer.
 

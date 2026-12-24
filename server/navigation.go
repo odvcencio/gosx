@@ -4,10 +4,11 @@ import (
 	"html"
 	"strings"
 
-	xhtml "golang.org/x/net/html"
-
 	"m31labs.dev/gosx"
 	runtimehost "m31labs.dev/gosx/client/runtime/host"
+	"m31labs.dev/gosx/internal/companion"
+	"m31labs.dev/gosx/internal/companion/scan"
+	"m31labs.dev/gosx/markup"
 )
 
 // navigationScriptWithNonce renders the framework-owned page-navigation
@@ -37,50 +38,38 @@ func nonceAttr(nonce string) string {
 
 // Discover real body attributes, including a feature on <body> itself.
 func navigationCompanionScripts(body, nonce string) string {
-	if !strings.Contains(strings.ToLower(body), "data-gosx-") {
-		return ""
+	return companionScriptTags(scan.Document(body), nonce)
+}
+
+// documentCompanionScripts uses the markers recorded while body was written.
+// It scans the rendered bodyHTML only when raw HTML of unknown origin can
+// change how the rest parses.
+func documentCompanionScripts(bodyAttrs string, body gosx.Node, bodyHTML, nonce string) string {
+	open := "<body" + bodyAttrs + ">"
+	marked, exact := markup.CompanionMarks(body, scan.Fragment)
+	if !exact {
+		return navigationCompanionScripts(open+bodyHTML, nonce)
 	}
-	marked := map[string]bool{}
-	tokens := xhtml.NewTokenizer(strings.NewReader(body))
-	templateDepth := 0
-	for kind := tokens.Next(); kind != xhtml.ErrorToken; kind = tokens.Next() {
-		switch kind {
-		case xhtml.StartTagToken, xhtml.SelfClosingTagToken:
-			token := tokens.Token()
-			if token.Data == "template" && kind == xhtml.StartTagToken {
-				templateDepth++
-			}
-			if templateDepth > 0 {
-				continue
-			}
-			for _, attr := range token.Attr {
-				switch attr.Key {
-				case "data-gosx-reorder", "data-gosx-transfer":
-					if strings.ToLower(strings.TrimSpace(attr.Val)) != "false" {
-						marked[strings.TrimPrefix(attr.Key, "data-gosx-")] = true
-					}
-				case "data-gosx-countdown":
-					marked["countdown"] = true
-				case "data-gosx-countdown-cue":
-					marked["cues"] = true
-				case "data-gosx-watch-effect":
-					for _, effect := range strings.Split(attr.Val, ",") {
-						if strings.HasPrefix(strings.TrimSpace(effect), "cue:") {
-							marked["cues"] = true
-						}
-					}
-				}
-			}
-		case xhtml.EndTagToken:
-			if name, _ := tokens.TagName(); string(name) == "template" && templateDepth > 0 {
-				templateDepth--
-			}
-		}
+	return companionScriptTags(marked|scan.Document(open), nonce)
+}
+
+// recordedBody keeps body's markers on its rendered form.
+func recordedBody(body gosx.Node, bodyHTML string) gosx.Node {
+	marked, exact := markup.CompanionMarks(body, scan.Fragment)
+	if !exact {
+		return gosx.RawHTML(bodyHTML)
+	}
+	return markup.MarkedHTML(bodyHTML, marked, markup.KnownBalanced(body))
+}
+
+func companionScriptTags(marked companion.Set, nonce string) string {
+	if marked == 0 {
+		return ""
 	}
 	var tags strings.Builder
 	for _, asset := range runtimehost.NavigationCompanionAssets() {
 		name := strings.TrimPrefix(asset.Name, "navigation-")
-		if marked[name] {
+		if marked.Has(name) {
 			tags.WriteString(`<script defer data-gosx-navigation-companion="` + name + `" crossorigin="anonymous" referrerpolicy="no-referrer" src="` + asset.Path + `"` + nonceAttr(nonce) + `></script>`)
 		}
 	}

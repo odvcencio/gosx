@@ -37,7 +37,10 @@ SESSION_SECRET="$local_secret" \
 	"$server_bin_dir/gosx" dev ./examples/gosx-docs >"$log" 2>&1 &
 server_pid=$!
 
-deadline=$(( $(date +%s) + 45 ))
+# A cold dev start builds the runtime wasm and compiles the app. On a hosted
+# runner that has taken 43 s, so allow what the browser tests allow
+# (devReadyTimeout in e2e). The budget below does not measure this start.
+deadline=$(( $(date +%s) + 120 ))
 ready=""
 while [ "$(date +%s)" -lt "$deadline" ]; do
 	if curl -fsS "${base_url}/readyz" >/dev/null 2>&1; then

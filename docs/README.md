@@ -26,7 +26,7 @@ The hosted docs site is gosx.m31labs.dev.
 - [GoSX in the browser](browser-runtime.md), [Browser controllers](controllers.md), [Island events](island-events.md), [Page commands](commands.md)
 - [Browser services for Go/WASM engines](browser-services.md), [Engine workers](engine-worker.md), [Loops in a Go WASM engine](engine-frame-loop.md)
 - [Embed GoSX apps in iframes](embedded-apps.md), [Cross-frame shared signals](cross-frame-signals.md)
-- [Hub observers](hub-observers.md), [Hub snapshots](hub-snapshots.md), [Coordinated shutdown](shutdown-hooks.md)
+- [Hub observers](hub-observers.md), [Hub snapshots](hub-snapshots.md), [Hubs across servers](hub-backplane.md), [Coordinated shutdown](shutdown-hooks.md)
 - [Expression language](expressions.md), [Expression support matrix](expression-support-matrix.md)
 - [Source-owned UI recipes](ui-recipes.md), [Workbench controls](workbench.md), [Immutable asset caching](immutable-asset-caching.md)
 
@@ -34,12 +34,12 @@ The hosted docs site is gosx.m31labs.dev.
 
 - [Simulate smoke in Scene3D](scene3d-smoke.md), [Compare cloth, soft bodies and contact](scene3d-deformables.md)
 - [Edit a scene in Studio](scene3d-studio.md), [Load compressed glTF assets](scene3d-codecs.md), [Start a WebXR session](scene3d-xr.md)
-- [Stream geometry and textures](scene3d-streaming.md), [Stream splats](scene3d-splat-streaming.md), [Compare renderers](scene3d-renderers.md), [Run benchmarks](scene3d-benchmarks.md)
+- [Stream geometry and textures](scene3d-streaming.md), [Stream splats](scene3d-splat-streaming.md), [Compare renderers](scene3d-renderers.md)
 - [v1 support contract](scene3d-v1-support.md), [Selena materials](scene3d-selena.md), [Shadows](scene3d-shadows.md), [Image quality: TAA, auto exposure, depth of field](scene3d-image-quality.md), [Decals](scene3d-decals.md), [Overlays](scene3d-overlay.md), [Text](scene3d-text.md)
 - [Terrain, scatter, wind and shorelines](scene3d-terrain.md), [Crowds](scene3d-crowd.md), [Crowds on a moving parent](scene3d-crowd-motion.md), [Particle bursts](scene3d-particle-bursts.md), [Ribbons](scene3d-ribbons.md), [Deformable physics](scene3d-deformable.md), [Gaussian splats](scene3d-splats.md)
 - [Character animation](scene3d-animation.md), [Clip frames](scene3d-clip-frames.md), [Post effect parameters](scene3d-post-effect-params.md), [Readiness](scene3d-readiness.md), [Timelines](scene3d-timeline.md), [Hierarchical spin](scene3d-group-spin.md), [Shared motion and shader surfaces](motion-transport.md)
 - [Prepare selected models](scene3d-model-preparation.md), [Graphics recovery and adaptive quality](scene3d-graphics-recovery.md)
-- [Powered vessels, decks and cutaway](scene3d-powered-vessels.md), [Sail a model](scene3d-vessel.md), [Query the ocean surface](scene3d-ocean-query.md)
+- [Powered vessels, decks and cutaway](scene3d-powered-vessels.md), [Sail a model](scene3d-vessel.md), [Query the ocean surface](scene3d-ocean-query.md), [Water wakes](scene3d-water-wakes.md)
 
 ### Games and simulation
 

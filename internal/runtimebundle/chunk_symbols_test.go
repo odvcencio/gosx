@@ -282,6 +282,7 @@ func TestNoUnexpectedSourceFileShipsInTwoLazyChunks(t *testing.T) {
 		"bootstrap-src/30h-tail-capability-probe.ts":     "the islands chunk and the engines chunk both call entryRequiresAsyncWebGPUProbe, and either can load without the other",
 		"bootstrap-src/30c2-tail-arcade-audio.ts":        "the hubs chunk's fight controller calls the synth as in-scope functions, and a page without hubs (a Go WASM engine playing arcade cues) requires the standalone arcade-audio chunk instead; the chunk keeps an already published synth, and a page needing both is rare and pays 8 KB",
 		"bootstrap-src/16c3-scene-data-texture-shims.ts": "both renderer chunks request the data-texture chunk and bind its textures through the same 0.6 KB shim; a page loads both backends only after a WebGPU device loss, and the upload code itself ships once in the data-texture chunk",
+		"../runtime/scene3d/webgl-views.ts":              "the multi-view camera math is shared by the WebGL2 renderer and the WebXR chunk, which a WebGPU page loads without the renderer; it is about 100 lines of pure functions",
 	}
 	current := filesInMoreThanOneLazyChunk()
 	// The temporal resolves load independently. Pin the precise sharing

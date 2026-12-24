@@ -55,20 +55,20 @@ func TestSharedSignalBatchArgsUseStackAndStayReentrant(t *testing.T) {
 		{Name: "g", JSON: "7"},
 		{Name: "h", JSON: "8"},
 	}
-	var outerStorage [16]any
+	var outerStorage [16]string
 	outer := sharedSignalBatchArgs(updates, outerStorage[:0])
 	if len(outer) != 16 || &outer[0] != &outerStorage[0] || outer[0] != "a" || outer[15] != "8" {
 		t.Fatalf("small batch arguments = %#v, want ordered values in stack storage", outer)
 	}
 
-	var innerStorage [16]any
+	var innerStorage [16]string
 	inner := sharedSignalBatchArgs(updates[:1], innerStorage[:0])
 	if &inner[0] == &outer[0] || outer[0] != "a" || outer[15] != "8" {
 		t.Fatal("nested batch reused or changed the outer invocation's arguments")
 	}
 
 	allocs := testing.AllocsPerRun(100, func() {
-		var storage [16]any
+		var storage [16]string
 		args := sharedSignalBatchArgs(updates, storage[:0])
 		if len(args) != 16 {
 			panic("wrong batch argument count")
@@ -78,7 +78,7 @@ func TestSharedSignalBatchArgsUseStackAndStayReentrant(t *testing.T) {
 		t.Fatalf("small shared-signal batch allocated %v times", allocs)
 	}
 
-	var storage [16]any
+	var storage [16]string
 	large := sharedSignalBatchArgs(append(updates, bridge.SignalUpdate{Name: "i", JSON: "9"}), storage[:0])
 	if len(large) != 18 || cap(large) < 18 || &large[0] == &storage[0] {
 		t.Fatal("large batch did not fall back to independent heap storage")

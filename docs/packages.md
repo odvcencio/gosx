@@ -110,7 +110,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `render/gpu/metal` | experimental | yes | Adapts native Metal devices to render/gpu.Device. |
 | `render/gpu/scenehost` | experimental | yes | Adapts SceneIR and Selena material bindings to the backend-neutral render/gpu interfaces. |
 | `render/gpu/stub` | experimental | no | Provides a non-WASM implementation of gpu.Device that returns ErrUnsupported from every constructor. |
-| `render/gpu/vulkan` | experimental | yes | Provides a pure-Go, cgo-free Vulkan backend model for render/gpu. |
+| `render/gpu/vulkan` | experimental | yes | Provides a pure-Go, cgo-free deterministic command recorder for render/gpu. |
 | `render/lit2d` | experimental | yes | Defines the scene contract for a lit pixel-art renderer with depth, parallax, sunlight, global illumination, and palette presentation. |
 | `render/lit2d/ref` | experimental | yes | The CPU reference ("oracle") of the lit2d G-buffer pass and the unlit path (mode D). |
 | `render/palette` | experimental | yes | Snaps sRGB framebuffers to a caller-supplied palette, with ordered dither anchored to world pixels. |
@@ -140,6 +140,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `content` | stable | yes | Loads Markdown, MDX and Markdown++ collections with typed metadata and sanitized rendering. |
 | `hub` | stable | yes | Provides long-lived server-side stateful coordinators for realtime features: chat, presence, multiplayer, subscriptions, fanout. |
 | `hub/presence` | stable | yes | Coordinates race-free collaborator presence and document revision watermarks on top of a GoSX realtime Hub. |
+| `hub/redis` | experimental | yes | Connects GoSX hubs on several servers through Redis. |
 | `hub/scene3d` | stable | yes | Replicates one Scene3D scene across peers through a single CRDT document, and keeps the server authoritative over every write. |
 | `hydrate` | internal-use | yes | Defines the hydration manifest and island metadata that connects server-rendered HTML to client-side WASM islands. |
 | `imagepipe` | internal-use | yes | Probes, resizes, and encodes the responsive image variants gosx build writes to buildmanifest.Manifest.Images. |
@@ -216,6 +217,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `room/group` | experimental | yes | Keeps named persistent groups (a league, a clan, a season) and their members in a room/store. |
 | `room/identity` | experimental | yes | Gives players a lightweight identity without accounts. |
 | `room/mode` | experimental | yes | Describes a playable game mode for package room (server) and package game/netsync (client): how many seats it has, how to build its simulation, and how a bot plays a seat. |
+| `room/redis` | experimental | yes | Keeps room ownership leases and listings in Redis, so several servers agree on which of them runs each room. |
 | `room/roomtest` | experimental | yes | A tiny generic game for testing and demonstrating package room and package game/netsync: every seat steers one body around a bounded arena, and optional props drift and bounce. |
 | `room/store` | experimental | yes | A small durable key-value and append-log store built on the Go standard library. |
 | `room/transport` | experimental | yes | Provides the room-facing WebTransport link contract without depending on any particular network transport implementation. |
@@ -267,16 +269,20 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `perf/budget` | internal-use | yes | Loads the versioned inputs for performance allocations. |
 | `perf/ouroboros` | internal-use | yes | Browser and build-size evidence tooling for performance gates. |
 | `perf/perftest` | internal-use | yes | Provides testing.T-integrated browser profiling helpers for use in .dmj test blocks and Go test functions. |
-| `perf/scene3d_bench` | internal-use | yes | Provides a head-to-head benchmark harness comparing GoSX Scene3D against a Three.js reference harness across five canonical 3D workloads: |
 | `perf/wire` | internal-use | yes | Measures what a page costs over the network before any script runs: the document, every resource the HTML asks the browser to load, and every runtime asset the GoSX manifest tells the bootstrap to fetch. |
 | `perf/wire/cmd/wiregate` | internal-use | yes | Measures GoSX routes over the network and checks them against perf/budgets/wire.json. |
 | `runtimetest` | experimental | yes | Builds GoSX runtime assets for tests, including tests in consumer modules. |
 | `runtimetest/cmd/root` | experimental | yes | Prints the same built runtime root used by Go tests. |
 | `scripts` | internal-use | yes | Verifies that no client bundle listed in client/js/bootstrap-src/chunks.json is committed. |
+| `scripts/apigate` | internal-use | yes | Compares the exported Go API of this module with the latest stable release tag and fails on changes that nobody has explained. |
 | `scripts/ciscope` | internal-use | yes | Prints the lists that CI gates derive from the source tree. |
 | `scripts/corpus/receipt` | internal-use | yes | Validates a consumer-corpus release receipt written by scripts/corpus/run.sh -T. It exits 0 only when the receipt is complete evidence for the release commit and tag. |
+| `scripts/depgate` | internal-use | yes | Checks the dependencies of every Go module in the repository. |
 | `scripts/pkgmap` | internal-use | yes | Writes docs/packages.md, the map of every importable GoSX package: its layer, its stability tier, what it does and whether it has Go files for js/wasm (the js/wasm column does not prove the package builds there; the build-wasm-all gate does). |
+| `scripts/provefix` | internal-use | yes | Checks that a fix has a test that failed before it. |
+| `scripts/prtext` | internal-use | yes | Checks the text of a pull request against the template. |
 | `scripts/scene3d-temporal-reference` | internal-use | yes | Records matched, fixed-step WebGPU frames from the Scene3D benchmark museum. |
+| `scripts/staticgate` | internal-use | yes | Runs a pinned staticcheck over every module in the repository and compares the findings with baseline.txt. |
 | `test/desktop/installer-smoke` | internal-use | yes | Smoke test program for the desktop installer. |
 | `test/desktop/update-check-fixture` | internal-use | yes | Update-feed fixture server for desktop update tests. |
 | `test/desktop/update-check-smoke` | internal-use | yes | Smoke test program for the desktop update check. |

@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -13,8 +14,6 @@ const ROOT = path.join(__dirname, "../..");
 function loadTypeScript(): any {
   const localPath = path.join(ROOT, "client/runtime/node_modules/typescript");
   if (fs.existsSync(localPath)) return require(localPath);
-  const fallback = "/home/draco/work/gosx/client/runtime/node_modules/typescript";
-  if (fs.existsSync(fallback)) return require(fallback);
   return require("typescript");
 }
 
@@ -58,7 +57,7 @@ function loadGPUSceneAPI(): { api: any; window: any } {
 function makeMockDevice() {
   const writes: Array<{ buf: any; offset: number; data: Uint8Array }> = [];
   const createBuf = (desc: any) => ({ label: desc.label, size: desc.size, usage: desc.usage, destroyed: false, destroy() { this.destroyed = true; } });
-  const device = {
+  const device = checkGPUBindings({
     limits: {
       maxStorageBuffersPerShaderStage: 8,
       maxStorageBuffersInVertexStage: 4,
@@ -85,7 +84,7 @@ function makeMockDevice() {
         writes.push({ buf, offset, data: src.slice() });
       },
     },
-  };
+  });
   return { device, writes };
 }
 

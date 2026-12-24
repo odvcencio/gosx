@@ -56,7 +56,7 @@ test("WebGPU draws soft sprites in a read-only depth continuation pass", async (
 });
 
 test("the shipped WebGPU chunk keeps the soft shader coherent after shader packing", async () => {
-  // The bundle packer renames shader locals and strips indentation. The soft
+  // The bundle packer renames shader locals and strips spacing. The soft
   // entry point must still declare the extended uniforms and call the shared
   // shading function it was packed beside.
   const h = await renderWebGPU([particles({ blendMode: "alpha", softDistance: 0.5 })], 4, false);
@@ -65,11 +65,11 @@ test("the shipped WebGPU chunk keeps the soft shader coherent after shader packi
     const hard = h.fake.state.shaderModules.find((m) => m.label === "points-frag");
     assert.ok(soft && hard, "both points fragment modules compile from the shipped chunk");
     for (const code of [soft.code, hard.code]) {
-      assert.match(code, /fn pointsShade\(in: PointsInput\) -> vec4f/);
+      assert.match(code, /fn pointsShade\(in:\s*PointsInput\)\s*->\s*vec4f/);
       assert.match(code, /return pointsShade\(in\)|pointsShade\(in\);/);
     }
-    assert.match(soft.code, /struct PointsUniforms \{[^}]*soft: vec4f,?\s*\}/);
-    assert.doesNotMatch(hard.code, /soft: vec4f/);
+    assert.match(soft.code, /struct PointsUniforms\s*\{[^}]*soft:\s*vec4f,?\s*\}/);
+    assert.doesNotMatch(hard.code, /soft:\s*vec4f/);
   } finally { h.renderer.dispose(); }
 });
 
@@ -141,4 +141,18 @@ test("WebGL2 draws hard sprites when the scene renders straight to the canvas", 
     assert.equal(h.sources.some((source) => source.includes("softParticleFade")), false);
     assert.equal(h.gl.ops.some((op) => op[0] === "blitFramebuffer"), false);
   } finally { h.renderer.dispose(); }
+});
+
+// Particles that wait or have ended keep a place in the draw, with no opacity.
+// Without blending they would show as full-colour dots.
+test("both backends skip a point that has faded out", async () => {
+  const gl = webglHarness([]);
+  const gpu = await renderWebGPU([particles({ color: "#ffffff", size: 4 })]);
+  try {
+    gl.frame(); await flushAsyncWork(); gl.frame();
+    const glsl = gl.sources.find((source: string) => source.includes("vec4 pointsShade()"));
+    assert.match(glsl, /alpha \*= v_color\.a \* u_opacity;[^}]*if \(alpha <= 0\.003\) discard;/);
+    const wgsl = gpu.fake.state.shaderModules.map((module: any) => module.code || module.desc?.code || "").find((code: string) => code.includes("fn pointsShade("));
+    assert.match(wgsl, /if \(alpha <= 0\.003\) \{\s*discard;/);
+  } finally { gl.renderer.dispose(); gpu.renderer.dispose(); }
 });

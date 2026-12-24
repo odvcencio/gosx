@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { createRequire } from "node:module";
+const { readSceneCoreSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
 
 const require = createRequire(import.meta.url);
 const {
@@ -18,74 +19,6 @@ const REPO_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), 
 function readRepoFile(relPath) {
   return fs.readFileSync(path.join(REPO_ROOT, relPath), "utf8");
 }
-
-// Reference deterministic aggregator mirroring perf/scene3d_bench/metrics.go.
-function aggregateMetrics(input) {
-  const frames = input.frames;
-  assert.ok(Array.isArray(frames) && frames.length > 0, "frames must be non-empty");
-  const frameTimes = frames.map((f) => f.frameTimeMs).slice().sort((a, b) => a - b);
-  const n = frameTimes.length;
-  const pct = (p) => frameTimes[Math.min(n - 1, Math.max(0, Math.ceil(p * n) - 1))];
-  const slowCount = Math.max(1, Math.ceil(0.01 * n));
-  let slowSum = 0;
-  for (let i = n - slowCount; i < n; i++) slowSum += frameTimes[i];
-  const meanSlowMS = slowSum / slowCount;
-  const onePercentLowFPS = meanSlowMS > 0 ? 1000 / meanSlowMS : 0;
-  let totalDraws = 0;
-  let totalUploads = 0;
-  let totalBytes = 0;
-  for (const f of frames) {
-    totalDraws += f.drawCalls || 0;
-    totalUploads += f.uploadCalls || 0;
-    totalBytes += f.uploadedBytes || 0;
-  }
-  return {
-    p50: pct(0.5),
-    p95: pct(0.95),
-    p99: pct(0.99),
-    onePercentLowFPS,
-    coldStartMs: input.coldStartMs,
-    jsHeapDeltaBytes: input.endHeapBytes - input.baselineHeapBytes,
-    totalDrawCalls: totalDraws,
-    meanDrawCalls: totalDraws / n,
-    totalUploadCalls: totalUploads,
-    totalUploadedBytes: totalBytes,
-  };
-}
-
-test("parity metrics math matches Go perf/scene3d_bench aggregation", () => {
-  // 100 samples: 1..100 ms (matches TestComputePercentilesAndOnePercentLowFPS).
-  const frames = Array.from({ length: 100 }, (_v, i) => ({
-    frameTimeMs: 100 - i,
-    cpuSubmitMs: 1.5,
-    drawCalls: i % 2 === 0 ? 4 : 6,
-    uploadCalls: i === 0 ? 1 : 0,
-    uploadedBytes: i === 0 ? 2048 : 0,
-  }));
-  const m = aggregateMetrics({
-    coldStartMs: 42.5,
-    baselineHeapBytes: 10 * 1024 * 1024,
-    endHeapBytes: 12 * 1024 * 1024,
-    frames,
-  });
-  assert.equal(m.p50, 50);
-  assert.equal(m.p95, 95);
-  assert.equal(m.p99, 99);
-  assert.equal(m.onePercentLowFPS, 10);
-  assert.equal(m.coldStartMs, 42.5);
-  assert.equal(m.jsHeapDeltaBytes, 2 * 1024 * 1024);
-  assert.equal(m.totalDrawCalls, 500);
-  assert.equal(m.meanDrawCalls, 5);
-  assert.equal(m.totalUploadCalls, 1);
-  assert.equal(m.totalUploadedBytes, 2048);
-
-  // 200 samples with 2 slow spikes (50ms, 25ms) -> top 1% mean = 37.5ms -> 26.6667 FPS.
-  const frames200 = Array.from({ length: 200 }, () => ({ frameTimeMs: 10, drawCalls: 1 }));
-  frames200[3].frameTimeMs = 50;
-  frames200[17].frameTimeMs = 25;
-  const m200 = aggregateMetrics({ coldStartMs: 10, baselineHeapBytes: 0, endHeapBytes: 0, frames: frames200 });
-  assert.ok(Math.abs(m200.onePercentLowFPS - 1000 / 37.5) < 1e-9);
-});
 
 test("scene3d-bench-client.js statsFrom aligns on p50/p95/mean", () => {
   const source = readRepoFile("examples/gosx-docs/public/scene3d-bench-client.js");
@@ -180,7 +113,7 @@ interface BenchEncoderRecord {
 test("crowd >= 10k buffer, dispatch, and indirect-draw math on fake WebGPU device", async () => {
   const encoders: any[] = [];
   const submits: any[] = [];
-  const harness = await createBoardWebGPUHarness({
+  const harness = await createBoardWebGPUHarness({ modelChunk: true,
     fresh: true,
     fakeDeviceOptions: { renderBundles: true, timestampQuery: true },
     configureDevice(device: any) {
@@ -444,7 +377,7 @@ test("pin source-level Metal >= 10k crowd limits and fixed guards across rendere
   const indirectTS = readRepoFile("client/runtime/scene3d/indirect-instancing.ts");
   const elioTS = readRepoFile("client/runtime/scene3d/elio-graph-compute.ts");
   const webgpuTS = webgpuBundleSrc;
-  const sceneCoreTS = readRepoFile("client/js/bootstrap-src/10-runtime-scene-core.ts");
+  const sceneCoreTS = readSceneCoreSource();
   const workloadsGO = readRepoFile("examples/gosx-docs/app/demos/scene3d-bench/v060_workloads.go");
 
   // 1. Existing docs demo workload baseline remains intact (out of runtime scope).

@@ -133,6 +133,8 @@ func TestNeedsShaderWarmupAndTextAtlasesReadBothShapes(t *testing.T) {
 		`{"shaderWarmup":{"materials":[]}}`:                            {true, false},
 		`{"scene":{"textAtlases":[{"id":"numbers"}]}}`:                 {false, true},
 		`{"shaderWarmup":{"materials":[]},"textAtlases":[{"id":"a"}]}`: {true, true},
+		`{"pipelineWarmup":[{"wgsl":""}]}`:                             {true, false},
+		`{"scene":{"pipelineWarmup":[{"wgsl":""}]}}`:                   {true, false},
 	} {
 		probe := Decode(json.RawMessage(raw))
 		if got := [2]bool{probe.NeedsShaderWarmup(), probe.NeedsTextAtlases()}; got != want {
@@ -267,11 +269,22 @@ func TestNeedsComputeForWarmupOfComputeParticle(t *testing.T) {
 		`{"shaderWarmup":{"particles":[{"soft":true},{"compute":true}]}}`: true,
 		`{"shaderWarmup":{"particles":[{"soft":true,"compute":false}]}}`:  false,
 		`{"shaderWarmup":{"materials":[]}}`:                               false,
+		`{"shaderWarmup":{"materials":[{"instances":256}]}}`:              true,
+		`{"shaderWarmup":{"materials":[{"instances":8}]}}`:                false,
 	} {
 		p := Decode(json.RawMessage(raw))
 		if p.ComputeChunk != want {
 			t.Errorf("%s: ComputeChunk = %v, want %v", raw, p.ComputeChunk, want)
 		}
+	}
+}
+
+// An entry's instance count must not hide the rest of its material from the
+// chunk gates.
+func TestWarmupKeepsInstancedMaterialRecords(t *testing.T) {
+	p := Decode(json.RawMessage(`{"shaderWarmup":{"materials":[{"instances":4,"shaderBackend":"selena"}]}}`))
+	if got := len(p.ShaderWarmup.Materials); got != 1 {
+		t.Fatalf("decoded %d warm-up materials, want 1", got)
 	}
 }
 
@@ -384,6 +397,9 @@ func TestProbeDetectsNewEnvironmentLazyChunks(t *testing.T) {
 		{`{"environment":{"selenaEffect":{"enabled":true}}}`, scenechunks.SelenaEffect},
 		{`{"environment":{"selenaPostChain":{"enabled":true}}}`, scenechunks.SelenaEffect},
 		{`{"environment":{"frameGraph":{"enabled":true}}}`, scenechunks.SelenaEffect},
+		{`{"environment":{"gpuDriven":{"enabled":true}}}`, scenechunks.GPUDriven},
+		{`{"environment":{"foliage":{"enabled":true}}}`, scenechunks.Foliage},
+		{`{"environment":{"waterWakes":{"enabled":true}}}`, scenechunks.WaterWakes},
 	} {
 		p := Decode(json.RawMessage(tc.raw))
 		if p.Err != nil {
@@ -397,6 +413,7 @@ func TestProbeDetectsNewEnvironmentLazyChunks(t *testing.T) {
 		`{"environment":{"studioIBL":{"enabled":false}}}`,
 		`{"environment":{"planarReflector":{"enabled":false}}}`,
 		`{"environment":{"selenaEffect":{"enabled":false},"selenaPostChain":null,"frameGraph":{}}}`,
+		`{"environment":{"gpuDriven":{"enabled":false},"foliage":false,"waterWakes":{}}}`,
 	} {
 		if flags := Decode(json.RawMessage(raw)).LazyChunkFlags(); len(flags) != 0 {
 			t.Errorf("%s: disabled chunk got flags %v", raw, flags)
@@ -417,5 +434,68 @@ func TestNeedsWebGPUCrowdRequiresWebGPU(t *testing.T) {
 	p.WebGPU = true
 	if !p.NeedsWebGPUCrowd() {
 		t.Fatal("WebGPU-enabled environment crowd must request WebGPU crowd chunk")
+	}
+}
+
+func TestNeedsShadowAtlas(t *testing.T) {
+	for _, tc := range []struct {
+		props string
+		want  bool
+	}{
+		{`{"scene":{"lights":[{"kind":"directional","castShadow":true}],"objects":[{"id":"box","color":"#fff"}]}}`, false},
+		{`{"scene":{"lights":[{"kind":"spot","castShadow":true}],"environment":{"terrain":{"size":10}}}}`, true},
+		{`{"scene":{"lights":[{"kind":"directional","castShadow":true}],"objects":[{"id":"flag","customVertex":"p.y += 1.0;"}]}}`, true},
+		{`{"scene":{"lights":[{"kind":"directional","castShadow":true}],"materials":[{"shaderLayout":{}}]}}`, true},
+		{`{"lights":[{"kind":"directional","castShadow":true}],"scene":{"models":[{"materialOverride":{"customVertex":"p.y += 1.0;"}}]}}`, true},
+		{`{"scene":{"objects":[{"id":"flag","customVertex":"p.y += 1.0;"}]}}`, false},
+		{`{"scene":{"lights":[{"kind":"point"}]}}`, false},
+		{`{"scene":{"lights":[{"kind":"point","castShadow":true}]}}`, true},
+		{`{"shadowAtlas":true}`, true},
+		{`{"scene":{"environment":{"volumetricFog":{"density":0.1}}}}`, true},
+		{`{"scene":{"postEffects":[{"kind":"volumetric"}]}}`, true},
+		{`{}`, false},
+	} {
+		p := Decode(json.RawMessage(tc.props))
+		if p.Err != nil || p.NeedsShadowAtlas() != tc.want {
+			t.Errorf("%s: NeedsShadowAtlas = %v (err %v), want %v", tc.props, p.NeedsShadowAtlas(), p.Err, tc.want)
+		}
+	}
+}
+
+func TestNeedsOcean(t *testing.T) {
+	for props, want := range map[string]bool{
+		`{"scene":{"environment":{"ocean":{}}}}`:                                   true,
+		`{"environment":{"ocean":{"waveHeight":1}}}`:                               true,
+		`{"scene":{"objects":7,"environment":{"ocean":{}}}}`:                       true, // a malformed field elsewhere
+		`{"scene":{"environment":{"ocean":null}}}`:                                 false,
+		`{"scene":{"environment":{"ocean":true}}}`:                                 false,
+		`{"scene":{"objects":[{"id":"ocean"}],"environment":{"sky":{}}}}`:          false,
+		`{"scene":{"environment":{"terrain":{"size":10}},"nodes":[{"ocean":{}}]}}`: false,
+		`{}`: false,
+	} {
+		if got := Decode(json.RawMessage(props)).NeedsOcean(); got != want {
+			t.Errorf("%s: NeedsOcean = %v, want %v", props, got, want)
+		}
+	}
+}
+
+func TestProbeNeedsScreenFX(t *testing.T) {
+	for raw, want := range map[string]bool{
+		`{"postEffects":[{"kind":"ssao"}]}`:                        true,
+		`{"scene":{"postEffects":[{"kind":"gtao"}]}}`:              true,
+		`{"postFX":[{"kind":"ssr"}]}`:                              true,
+		`{"postEffects":[{"kind":"wboit"}]}`:                       true,
+		`{"environment":{"optics":{"enabled":true,"glare":true}}}`: true,
+		`{"environment":{"optics":{"glare":true}}}`:                false, // optics are off
+		`{"environment":{"optics":{"enabled":true}}}`:              false,
+		`{"postEffects":[{"kind":"bloom"}]}`:                       false,
+	} {
+		p := Decode(json.RawMessage(raw))
+		if p.Err != nil {
+			t.Fatalf("%s: decode: %v", raw, p.Err)
+		}
+		if got := p.NeedsScreenFX(); got != want {
+			t.Errorf("%s: NeedsScreenFX = %v, want %v", raw, got, want)
+		}
 	}
 }

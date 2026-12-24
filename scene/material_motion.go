@@ -1,6 +1,9 @@
 package scene
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"strings"
 
 	"m31labs.dev/gosx/motion"
@@ -113,7 +116,7 @@ func materialMotionTracks(anims []MaterialUniformAnim, ref string) []motion.Trac
 			}
 		}
 
-		out = append(out, motion.Track{
+		track := motion.Track{
 			Target: motion.Target{
 				Kind: motion.TargetMaterial,
 				Ref:  ref,
@@ -121,12 +124,41 @@ func materialMotionTracks(anims []MaterialUniformAnim, ref string) []motion.Trac
 			Prop:   uniform,
 			Keys:   keys,
 			Interp: interpFromString(a.Interp),
-		})
+			Loop:   a.Loop,
+		}
+		setTrackDuration(&track, a.Duration)
+		out = append(out, track)
 	}
 	if len(out) == 0 {
 		return nil
 	}
 	return out
+}
+
+// setTrackDuration makes the last key's time the length of one pass: it holds
+// the last value up to duration, or cuts the keys that lie past it.
+func setTrackDuration(track *motion.Track, duration float64) {
+	keys := track.Keys
+	if duration <= 0 || duration == keys[len(keys)-1].T {
+		return
+	}
+	n := len(keys)
+	for n > 0 && keys[n-1].T >= duration {
+		n--
+	}
+	end := keys[min(n, len(keys)-1)]
+	if n > 0 && n < len(keys) {
+		from := keys[n-1]
+		alpha := (duration - from.T) / (end.T - from.T)
+		if track.Interp == motion.InterpStep {
+			alpha = 0
+		}
+		for c := range end.Value.F {
+			end.Value.F[c] = from.Value.F[c] + float64(alpha*(end.Value.F[c]-from.Value.F[c]))
+		}
+	}
+	end.T = duration
+	track.Keys = append(keys[:n], end)
 }
 
 // materialSpringTrack lowers a MaterialUniformAnim with a Spring spec into a
@@ -233,7 +265,132 @@ func (ir SceneIR) MaterialMotionTimeline() *motion.Timeline {
 	}
 	return &motion.Timeline{
 		Children: children,
-		Loop:     -1, // infinite; runtime player honours per-anim Loop hints
+		Loop:     -1, // the timeline runs for ever; each track says whether it repeats
 		Autoplay: true,
 	}
+}
+
+// materialAnimsKey is the key under which one record of a page's scene carries
+// its own animations. MergeMaterialMotion moves them into the scene's program.
+const materialAnimsKey = "materialAnims"
+
+func withMaterialAnims(record map[string]any, anims []MaterialUniformAnim) map[string]any {
+	if record != nil && len(anims) > 0 {
+		record[materialAnimsKey] = anims
+	}
+	return record
+}
+
+// materialMotionRefs gives the name a material track uses for a record of each
+// scene list, as the graph lowering does.
+var materialMotionRefs = []struct{ list, prefix string }{
+	{"objects", ""}, {"points", "points:"}, {"instancedMeshes", "instanced:"},
+	{"computeParticles", "particles:"}, {"models", "model:"},
+}
+
+// MergeMaterialMotion moves the material animations of the given records, keyed
+// by scene list as in the scene's JSON, into the scene's motion program, which
+// is what the browser plays. It changes the records in place. A record carries
+// its animations under "materialAnims": Mesh.SpreadProps and
+// InstancedMesh.SpreadProps write that key, and a template can set it on a
+// <Mesh>, <InstancedMesh>, <Points>, <ComputeParticles> or <Model> tag. The
+// scene's own animations stay. A record without an id is an error, because a
+// track names its record by id.
+func MergeMaterialMotion(scene, records map[string]any) error {
+	var tracks []motion.Track
+	for _, ref := range materialMotionRefs {
+		for i, record := range sceneRecordMaps(records[ref.list]) {
+			value, ok := record[materialAnimsKey]
+			if !ok {
+				continue
+			}
+			delete(record, materialAnimsKey)
+			anims, err := materialAnimsOf(value)
+			if err != nil {
+				return fmt.Errorf("%s[%d].%s: %w", ref.list, i, materialAnimsKey, err)
+			}
+			if len(anims) == 0 {
+				continue
+			}
+			id, _ := record["id"].(string)
+			if id = strings.TrimSpace(id); id == "" {
+				return fmt.Errorf("%s[%d].%s: the record needs an id", ref.list, i, materialAnimsKey)
+			}
+			tracks = append(tracks, materialMotionTracks(anims, ref.prefix+id)...)
+		}
+	}
+	if len(tracks) == 0 {
+		return nil
+	}
+	ir := SceneIR{MaterialTracks: tracks}
+	timeline := ir.MaterialMotionTimeline()
+	existing, err := materialMotionProgramOf(scene["materialMotionProgram"])
+	if err != nil {
+		return fmt.Errorf("materialMotionProgram: %w", err)
+	}
+	if existing != nil {
+		existing.Children = append(existing.Children, timeline.Children...)
+		timeline = existing
+	}
+	targets, props := motion.NewInterner(), motion.NewInterner()
+	motion.PrepareTracks(timeline, targets, props)
+	scene["materialMotionProgram"] = base64.StdEncoding.EncodeToString(motion.EncodeProgram(timeline, targets.Refs(), props.Refs()))
+	return nil
+}
+
+// sceneRecordMaps returns the records of a list that a page built.
+func sceneRecordMaps(list any) []map[string]any {
+	switch records := list.(type) {
+	case []map[string]any:
+		return records
+	case []any:
+		out := make([]map[string]any, 0, len(records))
+		for _, record := range records {
+			if m, ok := record.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func materialAnimsOf(value any) ([]MaterialUniformAnim, error) {
+	if anims, ok := value.([]MaterialUniformAnim); ok {
+		return anims, nil
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	var anims []MaterialUniformAnim
+	err = json.Unmarshal(raw, &anims)
+	return anims, err
+}
+
+func materialMotionProgramOf(value any) (*motion.Timeline, error) {
+	var encoded string
+	switch program := value.(type) {
+	case nil:
+		return nil, nil
+	case string:
+		encoded = program
+	case []byte:
+		encoded = base64.StdEncoding.EncodeToString(program)
+	case json.RawMessage:
+		if err := json.Unmarshal(program, &encoded); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, fmt.Errorf("unexpected type %T", value)
+	}
+	if strings.TrimSpace(encoded) == "" {
+		return nil, nil
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
+	if err != nil {
+		return nil, err
+	}
+	timeline, _, _, err := motion.DecodeProgram(raw)
+	return timeline, err
 }

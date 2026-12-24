@@ -1,21 +1,43 @@
 // Thin WebGPU frame hooks for opt-in Lazy passes.
 function wgpuLazyFlag(val: any): boolean { return val === true || Boolean(val && typeof val === "object" && val.enabled === true); }
 function wgpuLazyGlobal(name: string): any { return typeof window !== "undefined" ? (window as any)["__gosx_scene3d_" + name] : null; }
-function wgpuLazyWarmIDB(s: any, env: any, manifest?: any[]): void {
+// The passes that draw a warm-up batch's listed effects, with the tone curve
+// that a chain without one gets. Null while the file that draws them loads.
+function wgpuWarmupEffects(s: any, warmup: any, env: any): any[] | null {
+  const fuse = (window as any).__gosx_scene3d_api?.sceneAtmosphereEffects;
+  const effects = fuse ? fuse(warmup.postEffects || [], env) : warmup.postEffects || [];
+  if (!effects.length) return effects;
+  if (s.postProcessor || wgpuPostChainReady()) return sceneTransmissionEffects(effects, env);
+  if (s.postChainMissing) return [];
+  sceneWebGPURequestLeaf(s, "webgpu-post", () => { s.postChainMissing = true; });
+  return null;
+}
+
+// Prepares a warm-up batch for the target the scene draws into now and, when a
+// listed effect brings another, for that one too.
+function wgpuPrepareWarmupSets(s: any, device: any, warmup: any, live: any, effects: any[], post: boolean, wfx: any[]): void {
+  const specular = sceneSpecularBloomRequested(wfx), moves = wfx.length > 0 && (!post || (specular && !s.pipeState.selectiveBloom));
+  for (const moved of moves ? [false, true] : [false]) {
+    if (moved) Object.assign(s.pipeState, { targetFormat: "rgba16float", selectiveBloom: specular });
+    const chain = post || moved;
+    for (const set of wgpuWarmupSets(s, live, warmup, moved)) prepareBundleSet(s, device, set, set.prepared, chain && wfx.length ? wfx : effects, chain);
+    wgpuPrewarmParticles(s, device, warmup.warmupParticles, wfx);
+  }
+}
+
+function wgpuLazyWarmIDB(s: any, env: any): void {
   const setting = env.pipelineIDBCache;
   if (s._gosxLazyIDBWarmed || !wgpuLazyFlag(setting)) return;
   const api = wgpuLazyGlobal("pipeline_idb_cache_api");
   if (!api || typeof api.warmFromCache !== "function") return;
   s._gosxLazyIDBWarmed = true;
   const configured = setting && typeof setting === "object" ? setting : {};
-  const descriptors = Array.isArray(manifest) ? manifest : Array.isArray(configured.manifest) ? configured.manifest : [];
-  const cacheKey = typeof configured.cacheKey === "string" && configured.cacheKey.trim()
-    ? configured.cacheKey
-    : descriptors.length > 0 ? undefined : "gosx-scene3d-default";
-  const needsKey = typeof api.prewarmKey === "function" && !cacheKey;
+  // Each page stores its own set, so one does not replace another's.
+  const path = typeof location === "object" && location.pathname.length > 1 ? location.pathname : "";
+  const cacheKey = String(configured.cacheKey || "").trim() || "gosx-scene3d-default" + path;
   const publish = (result: any) => {
     const telemetry = {
-      key: result?.key || cacheKey || "gosx-scene3d-default",
+      key: result?.key || cacheKey,
       hit: result?.manifestHit === true || result?.cacheHit === true,
       miss: result?.manifestMiss === true || result?.found === false,
       warmed: Number(result?.warmed) || 0, backend: result?.backend || "noop",
@@ -26,17 +48,11 @@ function wgpuLazyWarmIDB(s: any, env: any, manifest?: any[]): void {
     }
   };
   const fail = () => {
-    s._gosxPipelineIDBCacheTelemetry = { key: cacheKey || "gosx-scene3d-default", hit: false, miss: true, warmed: 0, backend: "error" };
+    s._gosxPipelineIDBCacheTelemetry = { key: cacheKey, hit: false, miss: true, warmed: 0, backend: "error" };
   };
   try {
-    if (needsKey) {
-      Promise.resolve(api.prewarmKey(cacheKey, descriptors, configured.adapterTag))
-        .then((key: string) => api.warmFromCache(s.device, key, { owner: s }))
-        .then(publish)
-        .catch(fail);
-      return;
-    }
-    api.warmFromCache(s.device, cacheKey || "gosx-scene3d-default", { owner: s })
+    const cache = api.watch?.(s.rawDevice, configured, cacheKey);
+    api.warmFromCache(s.device, cacheKey, { owner: s, cache })
       .then(publish)
       .catch(fail);
   } catch (_error) {
@@ -51,14 +67,22 @@ function wgpuLazyWorldOrigin(s: any, bundle: any, env: any, frame: any): void {
 }
 function wgpuLazySynth(s: any, encoder: any, bundle: any, env: any): void {
   if (!wgpuLazyFlag(env.elioSynth)) return;
-  wgpuLazyGlobal("elio_synth_api")?.ensureSynthesizedMaterials?.({ owner: s, device: s.device, encoder, bundle, environment: env, config: env.elioSynth });
+  wgpuLazyGlobal("elio_synth_api")?.ensureSynthesizedMaterials?.({ owner: s, device: s.device, encoder, bundle, environment: env, config: env.elioSynth, textureCache: s.gpuRes?.textureCache });
 }
 
 function wgpuLazyVisVSM(s: any, encoder: any, bundle: any, env: any, frame: any): any {
-  const wantVSM = wgpuLazyFlag(env.vsm), wantVis = wgpuLazyFlag(env.visBuffer);
-  if (!wantVis && s.dagActive) {
-    wgpuLazyGlobal("visbuffer_wgpu_api")?.releaseDAG?.(s);
-    s.dagActive = false;
+  const wantVSM = wgpuLazyFlag(env.vsm), wantSW = wgpuLazyFlag(env.swRaster) || wgpuLazyFlag(env.visBuffer?.hybridSW);
+  // The software rasterizer fills the visibility buffer, so it turns it on.
+  const wantVis = wantSW || wgpuLazyFlag(env.visBuffer);
+  // A feature that is off gives its GPU memory back.
+  if (!wantVis && s.visActive) {
+    wgpuLazyGlobal("visbuffer_wgpu_api")?.dispose?.(s);
+    s.visActive = false;
+  }
+  if (!wantVSM && s.vsmActive) {
+    wgpuLazyGlobal("vsm_wgpu_api")?.dispose?.(s);
+    s.vsmActive = false;
+    if (s.uniformState) s.uniformState.vsmForward = null;
   }
   if (!wantVSM && !wantVis) return null;
   const base = wgpuLazyCtx(s, encoder, env, frame, null, { bundle, lights: bundle.lights });
@@ -70,55 +94,60 @@ function wgpuLazyVisVSM(s: any, encoder: any, bundle: any, env: any, frame: any)
         computeBounds: webGPUShadowComputeBounds, castsShadow: wgpuShadowCaster, fitLight: sceneShadowLightSpaceMatrix,
         depthMatrix: sceneWebGPUShadowDepthMatrix, drawCasters: wgpuDrawShadowCasters,
         flushCasters: (state: any) => wgpuShadowArenaFlush(state, s.device),
+        casterStamp: (scene: any) => wgpuShadowCasterStamp(s.drawState, s.device, scene),
       });
       // Wait for an eligible light so the controller uses the renderer's depth24plus pools.
       if (Array.isArray(shadow?.vsmLights) && shadow.vsmLights.length === 0) {
         vsmBindings = vsmApi.getBindings?.(s);
-      } else vsmApi.renderVSMFrame({
+      } else s.vsmActive = true, vsmApi.renderVSMFrame({
         ...base, ...shadow, options: shadow?.options || env.vsm,
         visiblePages: shadow?.bounds && ((lights: any, stats: any) => vsmApi.visiblePageRequests(base.invViewProj, shadow.bounds, lights, stats)),
       });
       vsmBindings = vsmApi.getBindings?.(s);
+      vsmApi.forward?.(s, encoder, shadow?.vsmLights?.length ? vsmApi.forwardData?.(s) : null, shadow?.vsmLights);
     }
   }
   if (!wantVis || frame.usePostProcessing === false) return null;
-  s.dagActive = Boolean(env.visBuffer?.dagURL);
-  const vb = wgpuLazyGlobal("visbuffer_wgpu_api")?.renderVisBufferFrame?.({ ...base, options: env.visBuffer, vsm: vsmBindings,
+  s.visActive = true;
+  const vb = wgpuLazyGlobal("visbuffer_wgpu_api")?.renderVisBufferFrame?.({ ...base, options: env.visBuffer, vsm: vsmBindings, lighting: wgpuLazyLighting(s),
+    swRaster: wantSW ? env.swRaster || true : null, samples: frame.samples,
     onDAGReady: s.gpuRes?.textureCache?._gosxGeneration?.onResourceReady });
   return vb && vb.rendered !== false && (vb.outputView || vb.colorView) && vb.depthView ? vb : null;
 }
 
+// The forward renderer's own lighting buffers and shadow maps, so a feature
+// that shades for itself matches it. Call after the shadow passes are encoded.
+function wgpuLazyLighting(s: any): any {
+  const res = s?.gpuRes, slots = s?.drawState?.shadowSlots || [];
+  if (!res?.envUniformBuffer || !res.shadowUniformBuffer) return null;
+  return {
+    frameUniforms: res.frameUniformBuffer, envUniforms: res.envUniformBuffer, fogUniforms: res.fogUniformBuffer,
+    shadowUniforms: res.shadowUniformBuffer, shadowViews: [slots[0]?.view || null, slots[1]?.view || null],
+    sampler: res.comparisonSampler, physical: Boolean(s.uniformState?._envUniformU?.[18]),
+    shadowWGSL: typeof WGSL_SHADOW_CASCADE_FNS === "string" ? WGSL_SHADOW_UNIFORMS_STRUCT + "\n" + WGSL_SHADOW_CASCADE_FNS : "",
+  };
+}
+// The image light the forward pass bound this frame: global IBL, else the environment map.
+function wgpuLazyImageLight(s: any): any {
+  const u = s?.uniformState, deps = u?._frameBindGroupCache?.deps, kind = u?.iblResources?.active ? "ibl" : u?.envMapResources?.active ? "map" : "";
+  return kind && deps ? { kind, view: deps[kind === "ibl" ? 5 : 8], radiance: deps[6], sampler: deps[kind === "ibl" ? 2 : 3] } : null;
+}
+function wgpuLazyMainPass(s: any, pass: any, f: any, target: any): void { // C2: in the main scene pass, after opaque draws; target = { colorFormats, depthFormat, sampleCount }.
+  const env = f?.bundle?.environment; if (s?.device && pass && env && target) for (const [k, g, m] of [["planarReflector", "planar_reflector", "PlanarReflector"], ["foliage", "foliage", "Foliage"], ["waterWakes", "water_wakes", "WaterWakes"]]) if (wgpuLazyFlag(env[k])) wgpuLazyGlobal(g + "_api")?.["draw" + m + "MainPass"]?.(wgpuLazyCtx(s, null, env, f, null, { pass, target, frameUniforms: s.gpuRes?.frameUniformBuffer, lighting: wgpuLazyLighting(s), lightBuffer: s.gpuRes?.lightStorageBuffer, imageLight: wgpuLazyImageLight(s) }));
+}
+function wgpuLazyParticlePass(s: any, pass: any, f: any, target: any): void { // Late in the main pass, after everything that writes depth or blends over.
+  const env = f?.bundle?.environment; // Materials drawn above may have asked for recipe textures.
+  if (s?.device && pass && wgpuLazyFlag(env?.elioSynth)) wgpuLazyGlobal("elio_synth_api")?.fillTextures?.(s.device, s.gpuRes?.textureCache, env.elioSynth);
+  if (s?.device && pass && wgpuLazyFlag(env?.selenaEffect)) wgpuLazyGlobal("selena_effect_api")?.drawSelenaEffectMainPass?.(wgpuLazyCtx(s, null, env, f, null, { pass, target }));
+}
 function wgpuLazyCtx(s: any, encoder: any, env: any, f: any, colorView: any, extra?: any): any {
-  return Object.assign({
+  return Object.assign(wgpuLazyView(s, f), {
     owner: s, device: s.device, encoder, bundle: f.bundle, environment: env, camera: f.cam,
     lights: f.bundle?.lights, width: f.scaledW || f.width, height: f.scaledH || f.height,
     depthView: f.resolvedDepthView || f.depthView, normalRoughnessView: f.normalRoughnessView, sssMaskView: f.sssMaskView, albedoView: f.diffuseAlbedoView || null,
     viewProj: f.viewProj, invViewProj: f.invViewProj, viewProjInv: f.invViewProj, cameraPos: f.cameraPos, colorView,
-    hdrOutputView: f.hdrOutputView || f.outputView || f.postTarget?.colorView || colorView,
-    outputView: f.outputView || f.postTarget?.colorView || colorView,
     pbrBuffers: f.pbrBuffers, frame: f,
   }, extra);
-}
-function wgpuLazySWRasterPreFrame(s: any, encoder: any, bundle: any, env: any, frame: any): any {
-  const enabled = wgpuLazyFlag(env?.visBuffer?.hybridSW) || wgpuLazyFlag(env?.swRaster);
-  if (!enabled) return null;
-  const api = wgpuLazyGlobal("sw_raster_wgpu_api");
-  const supplied = frame?.swRaster || bundle?.swRaster || env?.swRaster || env?.visBuffer?.hybridSW;
-  const options = supplied?.options || supplied;
-  const context = wgpuLazyCtx(s, encoder, env, frame, null, { config: env.swRaster, hybrid: env.visBuffer?.hybridSW, options });
-  if (typeof api?.renderSWRasterFrame === "function") return api.renderSWRasterFrame(context);
-  if (!api?.createSWRasterWGPUController || !options?.triangleBuffer || !options?.visBuffer || !options?.indirectArgsBuffer || !encoder?.beginComputePass) return null;
-  try {
-    const cached = s._gosxSWRasterController;
-    const changed = !cached || cached.triangleBuffer !== options.triangleBuffer || cached.visBuffer !== options.visBuffer || cached.indirectArgsBuffer !== options.indirectArgsBuffer || cached.width !== options.width || cached.height !== options.height;
-    const controller = changed ? api.createSWRasterWGPUController(s.device, options) : cached.controller;
-    if (changed) s._gosxSWRasterController = { controller, triangleBuffer: options.triangleBuffer, visBuffer: options.visBuffer, indirectArgsBuffer: options.indirectArgsBuffer, width: options.width, height: options.height };
-    controller.updateTriangleCount?.(options.triangleCount);
-    const pass = encoder.beginComputePass({ label: "gosx-sw-raster" });
-    controller.dispatch(pass, options.indirectArgsBuffer);
-    pass.end();
-    return { rendered: true, visBuffer: options.visBuffer, outputView: options.outputView || null };
-  } catch (_error) { return null; }
 }
 function wgpuLazyVisBufferTileShade(s: any, encoder: any, bundle: any, env: any, frame: any, vis: any): any {
   if (!vis || !wgpuLazyFlag(env?.visBuffer?.tileClassify)) return vis;
@@ -136,17 +165,24 @@ function wgpuLazyVisBufferTileShade(s: any, encoder: any, bundle: any, env: any,
       cacheOwner: s, registry: context.registry || s.visBufferTileRegistry,
       viewUniforms: context.viewUniforms, visTexture: context.visTexture || vis.visTexture,
       meshlets: context.meshlets, instancesMaterials: context.instancesMaterials,
-      width: context.width, height: context.height, materialCount: context.materialCount,
+      width: context.width, height: context.height, materialCount: context.materialCount, samples: vis.samples,
     });
   } catch (_error) {}
   return vis;
 }
 function wgpuLazyRadianceCascades(s: any, encoder: any, f: any, env: any, sourceView: any): any {
   const setting = wgpuLazyFlag(env?.radianceCascades) ? env.radianceCascades : env?.gi?.radianceCascades;
-  if (!wgpuLazyFlag(env?.radianceCascades) && !wgpuLazyFlag(env?.gi?.radianceCascades)) return null;
+  if (!wgpuLazyFlag(env?.radianceCascades) && !wgpuLazyFlag(env?.gi?.radianceCascades)) {
+    s._gosxRadianceCascadesController?.controller.dispose?.();
+    s._gosxRadianceCascadesController = null;
+    return null;
+  }
   const api = wgpuLazyGlobal("radiance_cascades_api");
   const config = Object.assign({}, setting && typeof setting === "object" ? setting : {}, { enabled: true,
     width: setting?.width || f.scaledW || f.width, height: setting?.height || f.scaledH || f.height });
+  config.cascadeCount ||= env.gi?.cascadeCount;
+  // Ray intervals in pixels: the default four cascades reach an eighth of the width.
+  config.baseProbeSpacing = setting?.baseProbeSpacing || Math.max(1, config.width / 64);
   const context = wgpuLazyCtx(s, encoder, env, f, sourceView, { config, sourceView });
   if (typeof api?.renderRadianceCascadesFrame === "function") {
     try { const result = api.renderRadianceCascadesFrame(context); return result?.outputView || result?.colorView || result || null; } catch (_error) { return null; }
@@ -154,62 +190,15 @@ function wgpuLazyRadianceCascades(s: any, encoder: any, f: any, env: any, source
   if (!api?.createRadianceCascadesController || !sourceView || !encoder?.beginComputePass) return null;
   try {
     let cached = s._gosxRadianceCascadesController;
+    // A changed setting or size changes the ray ranges, so it needs a new controller.
+    const key = JSON.stringify([setting, config.width, config.height, config.cascadeCount]);
+    if (cached && cached.key !== key) { cached.controller.dispose?.(); cached = s._gosxRadianceCascadesController = null; }
     if (!cached) {
-      cached = { controller: api.createRadianceCascadesController(s.device, { config }), width: config.width, height: config.height };
+      cached = { controller: api.createRadianceCascadesController(s.device, { config }), key };
       s._gosxRadianceCascadesController = cached;
-    } else if (cached.width !== config.width || cached.height !== config.height) {
-      cached.controller.resize(config.width, config.height);
-      cached.width = config.width; cached.height = config.height;
     }
     if (!cached.controller.render(encoder, { sourceView })) return null;
     return cached.controller.outputView() || null;
-  } catch (_error) { return null; }
-}
-function wgpuLazyOpticsPipeline(s: any, api: any, config: any, format: string): any {
-  const mapper = config.mapper === "pbr-neutral" ? "pbr-neutral" : "agx";
-  const gamut = config.gamut === "srgb" ? "srgb" : "display-p3";
-  const key = mapper + ":" + gamut + ":" + format;
-  if (s._gosxOpticsTonemapPipeline?.key === key) return s._gosxOpticsTonemapPipeline;
-  try { s._gosxOpticsTonemapPipeline?.uniforms?.destroy?.(); } catch (_error) {}
-  const device = s.device;
-  const fragment = device.createShaderModule({ label: "gosx-optics-tonemap", code: api.createOpticsTonemapWGSL({ mapper, gamut }) });
-  const vertex = device.createShaderModule({ label: "gosx-optics-fullscreen", code: "struct VertexOut { @builtin(position) position: vec4f, @location(0) uv: vec2f }; @vertex fn vertexMain(@builtin(vertex_index) i: u32) -> VertexOut { var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0)); var uv = array<vec2f, 3>(vec2f(0.0, 1.0), vec2f(2.0, 1.0), vec2f(0.0, -1.0)); var out: VertexOut; out.position = vec4f(p[i], 0.0, 1.0); out.uv = uv[i]; return out; }" });
-  const pipeline = device.createRenderPipeline({ layout: "auto", vertex: { module: vertex, entryPoint: "vertexMain" },
-    fragment: { module: fragment, entryPoint: "fragmentMain", targets: [{ format }] }, primitive: { topology: "triangle-list" } });
-  const result = { key, pipeline, sampler: device.createSampler({ magFilter: "linear", minFilter: "linear" }),
-    uniforms: device.createBuffer({ size: 32, usage: 64 | 8 }) };
-  s._gosxOpticsTonemapPipeline = result;
-  return result;
-}
-function wgpuLazyOpticsTonemap(s: any, encoder: any, f: any, sourceView: any, outputView: any): any {
-  const env = f?.bundle?.environment;
-  const setting = env?.optics;
-  const toneMapping = env?.toneMapping;
-  if (!wgpuLazyFlag(setting) && toneMapping !== "agx" && toneMapping !== "pbr-neutral") return null;
-  const api = wgpuLazyGlobal("optics_tonemap_api");
-  const config = Object.assign({}, setting && typeof setting === "object" ? setting : {}, {
-    mapper: toneMapping === "pbr-neutral" ? "pbr-neutral" : toneMapping === "agx" ? "agx" : setting?.mapper,
-  });
-  const context = wgpuLazyCtx(s, encoder, env, f, sourceView, { config, sourceView, outputView });
-  if (typeof api?.renderOpticsTonemapFrame === "function") {
-    try { const result = api.renderOpticsTonemapFrame(context); return result?.outputView || result?.colorView || result || null; } catch (_error) { return null; }
-  }
-  if (!api?.createOpticsTonemapWGSL || !api?.opticsTonemapParams || !sourceView || !outputView || sourceView === outputView || !encoder?.beginRenderPass) return null;
-  try {
-    const format = f.opticsTargetFormat || f.canvasFormat || f.targetFormat;
-    const cached = wgpuLazyOpticsPipeline(s, api, config, format);
-    const params = api.opticsTonemapParams(config);
-    s.device.queue.writeBuffer(cached.uniforms, 0, params);
-    let group = cached.sourceView === sourceView ? cached.bindGroup : null;
-    if (!group) {
-      group = s.device.createBindGroup({ layout: cached.pipeline.getBindGroupLayout(0), entries: [
-        { binding: 0, resource: sourceView }, { binding: 1, resource: cached.sampler }, { binding: 2, resource: { buffer: cached.uniforms } },
-      ] });
-      cached.sourceView = sourceView; cached.bindGroup = group;
-    }
-    const pass = encoder.beginRenderPass({ label: "gosx-optics-tonemap", colorAttachments: [{ view: outputView, loadOp: "clear", storeOp: "store" }] });
-    pass.setPipeline(cached.pipeline); pass.setBindGroup(0, group); pass.draw(3); pass.end();
-    return outputView;
   } catch (_error) { return null; }
 }
 function wgpuLazyFrameGraphTelemetry(s: any, f: any, env: any): void {
@@ -222,11 +211,24 @@ function wgpuLazyFrameGraphTelemetry(s: any, f: any, env: any): void {
     window.dispatchEvent(new CustomEvent("gosx:scene3d:frame-graph", { detail: telemetry }));
   }
 }
+// The wake step. It runs before anything that reads its textures and its window:
+// the ocean and the pools.
+function wgpuLazyWaterWakes(s: any, encoder: any, bundle: any, time: number, deltaSeconds: number, camera: any): void {
+  const env = bundle && bundle.environment, api = wgpuLazyGlobal("water_wakes_api");
+  if (wgpuLazyFlag(env?.waterWakes)) api?.renderWaterWakesFrame?.({ owner: s, device: s.device, encoder, bundle, environment: env, camera, time, deltaSeconds });
+  else if (s._gosxWaterWakesState) api?.disposeWaterWakes?.(s); // turned off
+}
 function wgpuLazyPreFrame(s: any, encoder: any, bundle: any, frame: any): any {
   const env = bundle && bundle.environment;
   if (!s || !s.device || !env) return null;
-  wgpuLazyWarmIDB(s, env, frame?.pipelineManifest || bundle?.pipelineWarmupManifest || env?.pipelineIDBCache?.manifest || s._gosxPipelineManifestForWarmup); wgpuLazyWorldOrigin(s, bundle, env, frame); wgpuLazySynth(s, encoder, bundle, env);
-  wgpuLazySWRasterPreFrame(s, encoder, bundle, env, frame); if (wgpuLazyFlag(env.studioIBL)) wgpuLazyGlobal("studio_ibl_api")?.renderStudioIBLFrame?.(wgpuLazyCtx(s, encoder, env, frame, null)); if (wgpuLazyFlag(env.planarReflector)) wgpuLazyGlobal("planar_reflector_api")?.renderPlanarReflectorFrame?.(wgpuLazyCtx(s, encoder, env, frame, null));
+  wgpuLazyWarmIDB(s, env); wgpuLazyWorldOrigin(s, bundle, env, frame); wgpuLazySynth(s, encoder, bundle, env);
+  if (s._gosxElioVFX && !wgpuLazyFlag(env.elioVFX)) { s._gosxElioVFX = false; wgpuLazyGlobal("elio_vfx_api")?.disposeDevice?.(s); } // turned off
+  for (const [k, g, m] of [["studioIBL", "studio_ibl", "StudioIBL"], ["planarReflector", "planar_reflector", "PlanarReflector"], ["gpuDriven", "gpu_driven", "GPUDriven"], ["foliage", "foliage", "Foliage"]]) // simulations run before what reads them is drawn
+    if (wgpuLazyFlag(env[k])) wgpuLazyGlobal(g + "_api")?.["render" + m + "Frame"]?.(wgpuLazyFeatureCtx(s, k, frame, wgpuLazyCtx(s, encoder, env, frame, null)));
+    else if ((k === "studioIBL" && s._gosxStudioIBL) || (k === "planarReflector" && s._gosxPlanarReflector) || (k === "foliage" && s._gosxFoliageState) || (k === "gpuDriven" && s._gosxGPUDrivenState)) wgpuLazyGlobal(g + "_api")?.["dispose" + m]?.(s); // turned off
+  const selena = wgpuLazyGlobal("selena_effect_api"); // Also frees what a setting switched off.
+  if (selena?.beginSelenaFrame) selena.beginSelenaFrame(wgpuLazyCtx(s, encoder, env, frame, null));
+  s._gosxSharedBVH = wgpuLazyGlobal("bvh_wgpu_api")?.frame?.(s, bundle)?.handle;
   const vis = wgpuLazyVisVSM(s, encoder, bundle, env, frame);
   return wgpuLazyVisBufferTileShade(s, encoder, bundle, env, frame, vis);
 }
@@ -242,9 +244,9 @@ function wgpuLazyGISharedHiZ(s: any, f: any, radianceCascadeView: any): any {
     sharedHiZHeight: info?.height || f?.sharedHiZHeight || dims?.hizDims?.()?.[1],
   };
 }
-function wgpuLazyElioVFX(s: any, encoder: any, f: any, env: any, hdr: any, active: any): void {
-  if (active !== hdr) s.postProcessor.copySceneColor(encoder, active, hdr);
+function wgpuLazyElioVFX(s: any, encoder: any, f: any, env: any, hdr: any): void {
   const depth = f.samples <= 1 ? f.depthView : f.resolvedDepthView !== f.depthView ? f.resolvedDepthView : null;
+  s._gosxElioVFX = true;
   wgpuLazyGlobal("elio_vfx_api")?.stepAndRenderVFX?.(wgpuLazyCtx(s, encoder, env, f, hdr, {
     config: env.elioVFX, dt: f.dt, time: f.time, targetFormat: f.targetFormat, sampleCount: 1,
     depthView: depth, depthAttachmentView: depth,
@@ -254,36 +256,35 @@ function wgpuLazyPostFrame(s: any, encoder: any, f: any): any {
   const env = f && f.bundle && f.bundle.environment;
   const hdr = f?.postTarget?.colorView;
   if (!s || !s.device || !env || !hdr) return null;
-  let active = hdr;
-  const radianceCascadeView = wgpuLazyRadianceCascades(s, encoder, f, env, active);
+  const radianceCascadeView = wgpuLazyRadianceCascades(s, encoder, f, env, hdr);
   if (radianceCascadeView) f.radianceCascadeView = radianceCascadeView;
+  let active = (radianceCascadeView && s._gosxRadianceCascadesController?.controller.composite?.(encoder, hdr)) || hdr;
   const step = (g: string, m: string, extra?: any) => {
     const r = wgpuLazyGlobal(g)?.[m]?.(wgpuLazyCtx(s, encoder, env, f, active, Object.assign({ radianceCascadeView }, extra)));
     if (r?.irradianceAtlasView && f.meta?.inspectBuffer?.view === "ddgi") f.irradianceView = r.irradianceAtlasView;
-    if (r && r.rendered !== false && (r.outputView || r.colorView)) active = r.outputView || r.colorView;
+    if (r && r.rendered !== false) active = r.outputView || r.colorView || active;
+    // A still scene draws once, so a feature that builds up over frames asks for the next one.
+    if (r?.rendered && r.converged === false) s.canvas?.dispatchEvent?.(new CustomEvent("gosx:scene3d:resource-ready", { detail: "converging" }));
   };
   if ((wgpuLazyFlag(env.wboit) || f.bundle.wboit === true) && !s.postProcessor?.wboitPass) step("wboit_wgpu_api", "renderTransparentPass");
-  if (wgpuLazyFlag(env.hairSSS) || (env.areaLights && env.areaLights.length)) step("hair_sss_wgpu_api", "renderHairSSSFrame", { config: env.hairSSS, areaLights: env.areaLights });
-  if (wgpuLazyFlag(env.gi)) step("gi_wgpu_api", "renderGIFrame", Object.assign({ config: env.gi }, wgpuLazyGISharedHiZ(s, f, radianceCascadeView)));
-  if (wgpuLazyFlag(env.pathTracer)) step("pathtracer_wgpu_api", "renderPathTracerFrame", { config: env.pathTracer, radianceCascadeView, historyViewProj: f.historyViewProj });
-  const elioVFX = wgpuLazyFlag(env.elioVFX);
-  if (elioVFX) wgpuLazyElioVFX(s, encoder, f, env, hdr, active);
+  if (wgpuLazyFlag(env.hairSSS) || (env.areaLights && env.areaLights.length)) step("hair_sss_wgpu_api", "renderHairSSSFrame", { config: env.hairSSS, areaLights: env.areaLights, areaShadows: f.areaShadows });
+  if (wgpuLazyFlag(env.gi)) step("gi_wgpu_api", "renderGIFrame", Object.assign({ config: env.gi, bvh: s._gosxSharedBVH, probeSH: s.uniformState?._probeSH?.data }, wgpuLazyGISharedHiZ(s, f, radianceCascadeView)));
+  if (wgpuLazyFlag(env.pathTracer)) step("pathtracer_wgpu_api", "renderPathTracerFrame", { config: env.pathTracer, bvh: s._gosxSharedBVH, probeSH: s.uniformState?._probeSH?.data, imageLight: wgpuLazyImageLight(s), radianceCascadeView, historyViewProj: f.historyViewProj });
+  // Later passes draw into the scene target and check its texture identity, so copy a feature's own output back.
+  if (active !== hdr) { s.postProcessor.copySceneColor(encoder, active, hdr); active = hdr; }
+  if (wgpuLazyFlag(env.elioVFX)) wgpuLazyElioVFX(s, encoder, f, env, hdr);
   const opticsOutput = f.opticsOutputView ? wgpuLazyOpticsTonemap(s, encoder, f, active, f.opticsOutputView) : null;
   if (opticsOutput) active = opticsOutput;
-  if (wgpuLazyFlag(env.selenaEffect) || wgpuLazyFlag(env.selenaPostChain)) wgpuLazyGlobal("selena_effect_api")?.renderSelenaFrame?.(wgpuLazyCtx(s, encoder, env, f, active)); if (wgpuLazyFlag(env.frameGraph)) wgpuLazyGlobal("frame_graph_api")?.runAliasedFrame?.(wgpuLazyCtx(s, encoder, env, f, active)); wgpuLazyFrameGraphTelemetry(s, f, env);
-  return elioVFX ? (opticsOutput || hdr) : active;
-}
-function wgpuLazyTAAUFrame(s: any, encoder: any, f: any, colorView: any, velocityView: any): any {
-  const env = f?.bundle?.environment;
-  if (!wgpuLazyFlag(env?.taau)) return null;
-  const api = wgpuLazyGlobal("taau_wgpu_api");
-  if (!api || typeof api.renderTAAUFrame !== "function") return null;
-  try {
-    return api.renderTAAUFrame(wgpuLazyCtx(s, encoder, env, f, colorView, {
-      config: env.taau, renderWidth: f.scaledW || f.width, renderHeight: f.scaledH || f.height,
-      outputWidth: f.width, outputHeight: f.height, velocityView, applyJitter: false,
-    }));
-  } catch (_err) { return null; }
+  if (f.compositeTransparency && wgpuLazyFlag(env.selenaPostChain)) {
+    const composited = f.compositeTransparency(hdr);
+    if (composited !== hdr) s.postProcessor.copySceneColor(encoder, composited, hdr);
+  }
+  const filtered = wgpuLazyFlag(env.selenaEffect) || wgpuLazyFlag(env.selenaPostChain) ? wgpuLazyGlobal("selena_effect_api")?.renderSelenaFrame?.(wgpuLazyCtx(s, encoder, env, f, active))?.outputView : null;
+  // The chain's image becomes the scene image that is tone mapped and shown.
+  if (filtered && filtered !== active) s.postProcessor.copySceneColor(encoder, filtered, active);
+  if (wgpuLazyFlag(env.frameGraph)) wgpuLazyGlobal("frame_graph_api")?.runAliasedFrame?.(wgpuLazyCtx(s, encoder, env, f, active));
+  wgpuLazyFrameGraphTelemetry(s, f, env);
+  return active;
 }
 function wgpuLazyCameraBeforeJitter(env: any, uniforms: any): any {
   if (!env || !(wgpuEnvUsesHDR(env) || wgpuLazyFlag(env.vsm))) return null;
@@ -298,15 +299,14 @@ function wgpuLazyCameraAfterJitter(camera: any): void {
 function wgpuLazyDispose(owner: any): void {
   if (!owner) return;
   const call = (sub: string, m: string, a: any) => { try { wgpuLazyGlobal(sub)?.[m]?.(a); } catch (_e) {} };
-  for (const s of ["visbuffer", "vsm", "wboit"]) call(s + "_wgpu_api", "dispose", owner);
-  for (const [s, m] of [["gi", "GI"], ["pathtracer", "PathTracer"]]) call(s + "_wgpu_api", "dispose" + m + "Resources", owner);
-  call("taau_wgpu_api", "disposeTAAUResources", owner); call("hair_sss_wgpu_api", "disposeHairSSSResources", owner);
-  call("pipeline_idb_cache_api", "dispose", owner); call("studio_ibl_api", "disposeStudioIBL", owner); call("planar_reflector_api", "disposePlanarReflector", owner); call("selena_effect_api", "disposeSelenaEffect", owner);
-  for (const [s, m] of [["elio_vfx_api", "disposeDevice"], ["elio_synth_api", "disposeDevice"]]) call(s, m, owner);
+  for (const [s, m] of [["visbuffer_wgpu", ""], ["vsm_wgpu", ""], ["wboit_wgpu", ""], ["gi_wgpu", "GIResources"], ["pathtracer_wgpu", "PathTracerResources"], ["taau_wgpu", "TAAUResources"], ["hair_sss_wgpu", "HairSSSResources"], ["pipeline_idb_cache", ""], ["studio_ibl", "StudioIBL"], ["planar_reflector", "PlanarReflector"], ["selena_effect", "SelenaEffect"], ["gpu_driven", "GPUDriven"], ["foliage", "Foliage"], ["water_wakes", "WaterWakes"], ["elio_vfx", "Device"], ["elio_synth", "Device"]]) call(s + "_api", "dispose" + m, owner);
+  call("bvh_wgpu_api", "dispose", owner);
   call("floating_origin_api", "rebaseFrame", { owner, dispose: true }); call("world_stream_api", "disposeOwner", owner);
-  for (const f of ["_gosxSWRasterController", "_gosxRadianceCascadesController"]) {
+  if (owner._gosxOpticsBridgeState) call("optics_tonemap_api", "disposeOpticsTonemap", owner);
+  owner._gosxMirrorGroups = null;
+  for (const f of ["_gosxRadianceCascadesController"]) {
     const c = owner[f]?.controller;
-    try { (f === "_gosxSWRasterController" ? c?.destroy || c?.dispose : c?.dispose || c?.destroy)?.call(c); } catch (_e) {}
+    try { (c?.dispose || c?.destroy)?.call(c); } catch (_e) {}
     owner[f] = null;
   }
   try { owner._gosxOpticsTonemapPipeline?.uniforms?.destroy?.(); } catch (_e) {}

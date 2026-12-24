@@ -4,20 +4,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alicebob/miniredis/v2"
 	goredis "github.com/redis/go-redis/v9"
 	"m31labs.dev/gosx/server"
 )
 
 func TestISRStorePersistsArtifactsAndStateAcrossClients(t *testing.T) {
-	mini := miniredis.RunT(t)
-	clientA := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
+	rs := testRedis(t)
+	clientA := goredis.NewClient(&goredis.Options{Addr: rs.addr})
 	defer clientA.Close()
-	clientB := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
+	clientB := goredis.NewClient(&goredis.Options{Addr: rs.addr})
 	defer clientB.Close()
 
-	storeA := NewISRStore(clientA, Options{Prefix: "gosx:test"})
-	storeB := NewISRStore(clientB, Options{Prefix: "gosx:test"})
+	storeA := NewISRStore(clientA, Options{Prefix: rs.prefix("gosx:test")})
+	storeB := NewISRStore(clientB, Options{Prefix: rs.prefix("gosx:test")})
 
 	info, err := storeA.WriteArtifact("/app/dist/static", "/docs", "docs/index.html", []byte("<html>cached</html>"))
 	if err != nil {
@@ -68,14 +67,14 @@ func TestISRStorePersistsArtifactsAndStateAcrossClients(t *testing.T) {
 }
 
 func TestISRStoreRefreshLeaseIsDistributed(t *testing.T) {
-	mini := miniredis.RunT(t)
-	clientA := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
+	rs := testRedis(t)
+	clientA := goredis.NewClient(&goredis.Options{Addr: rs.addr})
 	defer clientA.Close()
-	clientB := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
+	clientB := goredis.NewClient(&goredis.Options{Addr: rs.addr})
 	defer clientB.Close()
 
-	storeA := NewISRStore(clientA, Options{Prefix: "gosx:test"})
-	storeB := NewISRStore(clientB, Options{Prefix: "gosx:test"})
+	storeA := NewISRStore(clientA, Options{Prefix: rs.prefix("gosx:test")})
+	storeB := NewISRStore(clientB, Options{Prefix: rs.prefix("gosx:test")})
 
 	leaseA, acquired, err := storeA.AcquireRefresh("/app/dist", "/docs")
 	if err != nil {
@@ -110,18 +109,18 @@ func TestISRStoreRefreshLeaseIsDistributed(t *testing.T) {
 }
 
 func TestISRStoreMissingArtifactReturnsNotFound(t *testing.T) {
-	mini := miniredis.RunT(t)
-	client := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
+	rs := testRedis(t)
+	client := goredis.NewClient(&goredis.Options{Addr: rs.addr})
 	defer client.Close()
 
-	store := NewISRStore(client, Options{Prefix: "gosx:test"})
+	store := NewISRStore(client, Options{Prefix: rs.prefix("gosx:test")})
 	if _, err := store.ReadArtifact("/app/dist/static", "/docs", "docs/index.html"); err != server.ErrISRArtifactNotFound {
 		t.Fatalf("expected not found error, got %v", err)
 	}
 }
 
 func TestISRPublishRejectsExpiredWriter(t *testing.T) {
-	mini := miniredis.RunT(t)
+	mini := testRedis(t).needMini(t, "moves the clock past the lock and artifact TTLs and reads keys directly")
 	client := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
 	defer client.Close()
 	opts := Options{Prefix: "refresh", LockTTL: time.Second, ArtifactTTL: time.Minute, StateTTL: 2 * time.Minute}

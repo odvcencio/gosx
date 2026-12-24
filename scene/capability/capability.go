@@ -71,6 +71,18 @@ const (
 	FeatureManyLights      Feature = "many-lights"
 	FeatureTemporalUpscale Feature = "temporal-upscale"
 	FeatureMipStreaming    Feature = "mip-streaming"
+	// FeatureElioVFX is Environment.ElioVFX, which needs compute shaders.
+	FeatureElioVFX Feature = "elio-vfx"
+	// FeatureVirtualShadowMaps is Environment.VSM. Its page marking runs in
+	// compute shaders; WebGL2 draws ordinary shadow maps instead.
+	FeatureVirtualShadowMaps Feature = "virtual-shadow-maps"
+	// FeaturePathTracing is Environment.PathTracer, which runs in compute shaders.
+	FeaturePathTracing Feature = "path-tracing"
+	// FeatureGlobalIllumination is Environment.GI, which runs in compute shaders.
+	FeatureGlobalIllumination Feature = "global-illumination"
+	// FeatureGPUBVH is Environment.GPUBVH, the triangle tree that path tracing
+	// and global illumination share.
+	FeatureGPUBVH Feature = "gpu-bvh"
 )
 
 // LightKindFeatures returns the features a light of the given LightIR.Kind
@@ -155,6 +167,11 @@ var Matrix = map[Feature]map[Backend]bool{
 	// The ad hoc (1.0 - roughness * 0.65) legacy equirect-tap response —
 	// unrelated to this row — lives under FeatureEnvironmentMap below.
 	FeatureIBL: {BackendWebGPU: true, BackendWebGL: true},
+	// Ray tracing against a triangle tree needs storage buffers and compute.
+	// WebGL2 draws the rasterized scene.
+	FeaturePathTracing:        {BackendWebGPU: true, BackendWebGL: false},
+	FeatureGlobalIllumination: {BackendWebGPU: true, BackendWebGL: false},
+	FeatureGPUBVH:             {BackendWebGPU: true, BackendWebGL: false},
 	// Local PBR lighting uses WebGPU cubemap arrays. WebGL2 keeps its scene environment.
 	FeatureEnvironmentProbes: {BackendWebGPU: true, BackendWebGL: false},
 	// WebGPU uses per-view storage lists. WebGL2 evaluates its forward lights.
@@ -185,7 +202,8 @@ var Matrix = map[Feature]map[Backend]bool{
 	//
 	// The pick CONTRACT — the gosx:scene3d:input events, the pick/drag/event
 	// signal namespaces, and every hit field including the world-space ray — is
-	// produced by setupScenePickInteractions in 17-scene-input.ts. That function
+	// produced by setupScenePickInteractions in 17b-scene-input-interactions.ts,
+	// which ships in the on-demand input chunk. That function
 	// takes no renderer argument and has no backend branch, so a page returns
 	// identical pick results whichever GPU backend draws it.
 	//
@@ -197,32 +215,10 @@ var Matrix = map[Feature]map[Backend]bool{
 	// derives every geometric field from the same shared CPU raycast helpers
 	// WebGL2 uses, so both backends report the same numbers.
 	FeatureGPUPicking: {BackendWebGPU: true, BackendWebGL: true},
-	// The WebGL2 cell read true and no code backed it. The true cell also sat on
-	// the wrong backend entirely.
-	//
-	// A dash pattern needs a per-fragment arc-length test or a setLineDash call.
-	// Count the evidence:
-	//
-	//	16-scene-webgl.js       "dash" appears 0 times, case-insensitive
-	//	16a-scene-webgpu.js     "lineDash" appears 3 times, all of them in
-	//	                        webGPUUnsupportedLineStyles, which REFUSES the draw
-	//	18-scene-canvas.ts      "dash" appears 16 times, and line 31 calls
-	//	                        ctx2d.setLineDash([dashSize, gapSize])
-	//
-	// So WebGL2 draws a dashed line as a SOLID line, WebGPU drops the line data
-	// (webGPUUnsupportedLineStyles gates hasWorldLineData), and Canvas2D is the
-	// only backend that draws the dashes. The row now says exactly that, and the
-	// canvas2d key is the one earned exception to the blanket rule above.
-	//
-	// The runtime already knew. sceneWebGPUFeatureGap in 20a-scene-mount-backend.js
-	// returns "line-styles" for a dashed scene and routes to WebGL2 — but only
-	// when the scene carries NO backendCaps, because that function returns early
-	// on a present verdict. So the wrong cell overrode the runtime's own guess and
-	// sent dashed scenes to the backend that drops them.
-	//
-	// See linedashed_test.go. This is a degraded image, not a different scene: a
-	// solid line still occupies the same pixels, so the feature stays droppable.
-	FeatureLineDashed: {BackendWebGPU: false, BackendWebGL: false, BackendCanvas2D: true},
+	// A dash pattern is a test along the segment: the thick-line shaders of both
+	// GPU backends discard the gaps and Canvas2D calls setLineDash. Canvas2D
+	// drawing it is the one earned exception to the blanket rule above.
+	FeatureLineDashed: {BackendWebGPU: true, BackendWebGL: true, BackendCanvas2D: true},
 	// compute-particles means the simulation advances in a GPU compute pass.
 	//
 	// WebGPU: createSceneComputeParticleSystem in 16b-scene-compute.js owns the
@@ -284,13 +280,15 @@ var Matrix = map[Feature]map[Backend]bool{
 	// against the shaded world-space normal, including the quadratic band.
 	FeatureLightProbeSH: {BackendWebGPU: true, BackendWebGL: true},
 	// Both GPU backends draw gradient and environment skies. Canvas2D degrades.
-	FeatureSkyEnvironment:  {BackendWebGPU: true, BackendWebGL: true},
-	FeatureSkyGradient:     {BackendWebGPU: true, BackendWebGL: true},
-	FeatureSkyPhysical:     {BackendWebGPU: true, BackendWebGL: true},
-	FeatureOcean:           {BackendWebGPU: true, BackendWebGL: true},
-	FeatureManyLights:      {BackendWebGPU: true, BackendWebGL: false},
-	FeatureTemporalUpscale: {BackendWebGPU: true, BackendWebGL: false},
-	FeatureMipStreaming:    {BackendWebGPU: true, BackendWebGL: false},
+	FeatureSkyEnvironment:    {BackendWebGPU: true, BackendWebGL: true},
+	FeatureSkyGradient:       {BackendWebGPU: true, BackendWebGL: true},
+	FeatureSkyPhysical:       {BackendWebGPU: true, BackendWebGL: true},
+	FeatureOcean:             {BackendWebGPU: true, BackendWebGL: true},
+	FeatureManyLights:        {BackendWebGPU: true, BackendWebGL: false},
+	FeatureTemporalUpscale:   {BackendWebGPU: true, BackendWebGL: false},
+	FeatureMipStreaming:      {BackendWebGPU: true, BackendWebGL: false},
+	FeatureVirtualShadowMaps: {BackendWebGPU: true, BackendWebGL: false},
+	FeatureElioVFX:           {BackendWebGPU: true, BackendWebGL: false},
 }
 
 func supports(b Backend, f Feature) bool {

@@ -6,6 +6,7 @@ import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import rendererSourceSet from "./scene3d-renderer-source-set.ts";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -54,7 +55,7 @@ function makeWireupMockGPUDevice() {
     draws: [],
   };
   let nextId = 1;
-  const device = {
+  const device = checkGPUBindings({
     limits: { maxTextureDimension2D: 4096, maxTextureDimension3D: 2048, minUniformBufferOffsetAlignment: 256 },
     features: new Set(["timestamp-query"]),
     __gosxPipelineGuard: { canvasView: null as unknown, disabled: new Set(), failures: [], disposed: false, coreError: "", changed() {} },
@@ -157,7 +158,7 @@ function makeWireupMockGPUDevice() {
         finish() { return { id: nextId++ }; },
       };
     },
-  };
+  });
   return { device, calls };
 }
 
@@ -175,6 +176,7 @@ function createWebGPURendererVM(opts = {}) {
     sceneNumber(v, fb) { const n = Number(v); return Number.isFinite(n) ? n : fb; },
     sceneBool(v, fb) { return v == null ? fb : !!v; },
     sceneClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); },
+    resolveShadowSize(size: number) { return size; },
     sceneMat4Identity() { const m = new Float32Array(16); m[0] = m[5] = m[10] = m[15] = 1; return m; },
     sceneMat4Invert(out, a) { out.set(a); return true; },
     sceneMat4MultiplyInto(out, a, b) { out.set(a); return out; },

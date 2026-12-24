@@ -65,6 +65,18 @@ type server struct {
 	projectCheckSeq     map[string]uint64
 	projectCheckResults chan projectCheckResult
 	projectAnalyzer     func(context.Context, string) []Diagnostic
+	// The workspace index answers references, rename and friends on other
+	// goroutines; their replies return here to be written in turn.
+	index        *wsIndex
+	watchFiles   bool
+	indexResults chan func() error
+	indexDone    chan struct{}
+	indexPending int
+	indexCancels map[string]context.CancelFunc
+	// Progress is reported for requests that outlast progressDelay.
+	workDoneProgress bool
+	progressDelay    time.Duration
+	progressSeq      int
 }
 
 type projectCheckResult struct {
@@ -189,7 +201,10 @@ func Serve(stdin io.Reader, stdout io.Writer) error {
 		projectCheckCancels: make(map[string]context.CancelFunc),
 		projectCheckSeq:     make(map[string]uint64),
 		projectCheckResults: make(chan projectCheckResult, 16),
+		indexResults:        make(chan func() error),
+		indexDone:           make(chan struct{}),
 	}
+	defer close(s.indexDone)
 
 	type message struct {
 		payload []byte
@@ -227,7 +242,7 @@ func Serve(stdin io.Reader, stdout io.Writer) error {
 		select {
 		case update := <-requests:
 			if update.err == io.EOF {
-				return nil
+				return s.waitIndexRequests()
 			}
 			if update.err != nil {
 				return update.err
@@ -240,6 +255,10 @@ func Serve(stdin io.Reader, stdout io.Writer) error {
 			}
 			if !s.exited {
 				nextRequest <- struct{}{}
+			}
+		case reply := <-s.indexResults:
+			if err := reply(); err != nil {
+				return err
 			}
 		case result := <-s.projectCheckResults:
 			if err := s.publishProjectCheckResult(result); err != nil {
@@ -271,7 +290,12 @@ func (s *server) handle(req request) error {
 		return s.respondError(req.ID, -32600, "server is shutting down")
 	}
 	switch req.Method {
+	case "":
+		return nil // the client's answer to one of our requests
+	case "$/cancelRequest":
+		return s.cancelRequest(req.Params)
 	case "initialize":
+		s.initializeWorkspace(req.Params)
 		return s.respond(req.ID, map[string]any{
 			"capabilities": map[string]any{
 				// An object, not the bare TextDocumentSyncKind int this used
@@ -297,18 +321,33 @@ func (s *server) handle(req request) error {
 				"hoverProvider":              true,
 				"definitionProvider":         true,
 				// Completion answers for .sel and .gsx documents.
-				"completionProvider": map[string]any{"triggerCharacters": []string{".", ":", "<", "-", " "}},
+				"completionProvider":        map[string]any{"triggerCharacters": []string{".", ":", "<", "-", " "}},
+				"referencesProvider":        true,
+				"documentHighlightProvider": true,
+				"workspaceSymbolProvider":   true,
+				"renameProvider":            map[string]any{"prepareProvider": true},
+				"signatureHelpProvider":     map[string]any{"triggerCharacters": []string{"(", ","}},
+				"codeActionProvider":        map[string]any{"codeActionKinds": []string{"quickfix"}},
 			},
 			"serverInfo": map[string]any{
 				"name":    "gosx-lsp",
 				"version": gosx.Version,
 			},
 		})
-	case "initialized", "$/setTrace", "workspace/didChangeConfiguration":
+	case "initialized":
+		return s.startIndexing()
+	case "$/setTrace", "workspace/didChangeConfiguration":
 		return nil
+	case "textDocument/references", "textDocument/documentHighlight", "textDocument/signatureHelp",
+		"textDocument/prepareRename", "textDocument/rename", "textDocument/codeAction",
+		"workspace/symbol", "workspace/didChangeWatchedFiles":
+		return s.handleWorkspace(req)
 	case "shutdown":
 		s.shutdownRequested = true
 		if err := s.waitProjectChecks(); err != nil {
+			return err
+		}
+		if err := s.waitIndexRequests(); err != nil {
 			return err
 		}
 		return s.respond(req.ID, nil)
@@ -334,6 +373,9 @@ func (s *server) handle(req request) error {
 			return nil
 		}
 		s.docs[uri] = params.TextDocument.Text
+		if isGoURI(uri) {
+			return nil
+		}
 		s.openSchemaDir(uri)
 		return s.publishDiagnostics(uri)
 	case "textDocument/didChange":
@@ -363,6 +405,9 @@ func (s *server) handle(req request) error {
 			return nil
 		}
 		s.docs[uri] = text
+		if isGoURI(uri) {
+			return nil
+		}
 		return s.publishDiagnostics(uri)
 	case "textDocument/didSave":
 		var params didSaveParams
@@ -372,8 +417,12 @@ func (s *server) handle(req request) error {
 		if sellsp.IsSelena(params.TextDocument.URI) {
 			return nil // didChange already published the compiler's diagnostics
 		}
+		s.touchIndex(params.TextDocument.URI)
 		if path, ok := goDocumentPath(params.TextDocument.URI); ok {
 			return s.updateGoFile(path)
+		}
+		if isGoURI(params.TextDocument.URI) {
+			return nil
 		}
 		return s.scheduleProjectDiagnostics(params.TextDocument.URI)
 	case "textDocument/didClose":
@@ -382,6 +431,7 @@ func (s *server) handle(req request) error {
 			return s.respondError(req.ID, -32602, err.Error())
 		}
 		s.cancelProjectDiagnostic(params.TextDocument.URI)
+		s.touchIndex(params.TextDocument.URI)
 		if path, ok := goDocumentPath(params.TextDocument.URI); ok {
 			if err := s.updateGoFile(path); err != nil {
 				return err
@@ -462,7 +512,11 @@ func (s *server) handle(req request) error {
 		}
 		idx, _ := s.indexDocument(params.TextDocument.URI, source)
 		uri := params.TextDocument.URI
-		return s.respond(req.ID, idx.definitionAt(uri, URIToPath(uri), []byte(source), params.Position))
+		location := idx.definitionAt(uri, URIToPath(uri), []byte(source), params.Position)
+		if routedPath(URIToPath(uri)) {
+			return s.routedDefinition(req, URIToPath(uri), params.Position, location)
+		}
+		return s.respond(req.ID, location)
 	case "textDocument/completion":
 		var params textDocumentPositionParams
 		if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -769,3 +823,5 @@ func writeMessage(w io.Writer, payload any) error {
 	_, err = w.Write(data)
 	return err
 }
+
+func isGoURI(uri string) bool { return strings.HasSuffix(uri, ".go") }

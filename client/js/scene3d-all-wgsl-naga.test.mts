@@ -7,6 +7,7 @@ import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -68,8 +69,7 @@ function makeMockWGPUDevice(collected, origin) {
     createView: fakeView,
     destroy: noop,
   });
-  const fakeBGL = { __bgl: true };
-  const fakePipeline = { getBindGroupLayout: () => fakeBGL };
+  const fakePipeline = () => ({ getBindGroupLayout: () => ({}) });
   const fakePass = {
     setPipeline: noop,
     setBindGroup: noop,
@@ -85,7 +85,7 @@ function makeMockWGPUDevice(collected, origin) {
     dispatchWorkgroupsIndirect: noop,
     end: noop,
   };
-  return {
+  return checkGPUBindings({
     features: new Set(["timestamp-query", "shader-f16", "texture-compression-bc", "rg11b10ufloat-renderable"]),
     limits: {
       maxStorageBuffersPerShaderStage: 8,
@@ -125,13 +125,13 @@ function makeMockWGPUDevice(collected, origin) {
     createBuffer: fakeBuffer,
     createTexture: fakeTex,
     createSampler: () => ({}),
-    createBindGroupLayout: () => fakeBGL,
+    createBindGroupLayout: () => ({}),
     createPipelineLayout: () => ({}),
     createBindGroup: () => ({}),
-    createRenderPipeline: () => fakePipeline,
-    createRenderPipelineAsync: async () => fakePipeline,
-    createComputePipeline: () => fakePipeline,
-    createComputePipelineAsync: async () => fakePipeline,
+    createRenderPipeline: fakePipeline,
+    createRenderPipelineAsync: async () => fakePipeline(),
+    createComputePipeline: fakePipeline,
+    createComputePipelineAsync: async () => fakePipeline(),
     createQuerySet: () => ({ destroy: noop }),
     createCommandEncoder: () => ({
       beginRenderPass: () => fakePass,
@@ -146,7 +146,7 @@ function makeMockWGPUDevice(collected, origin) {
     pushErrorScope: noop,
     popErrorScope: async () => null,
     destroy: noop,
-  };
+  });
 }
 
 function makeSandbox(collected, origin) {
@@ -392,6 +392,7 @@ function collectStandaloneAndModuleShaders(collected) {
       tryCall("window.__gosx_scene3d_visbuffer_wgpu_api.wgpuVisBufferRasterWGSL(true)", "visbuffer-raster-pi");
       tryCall("window.__gosx_scene3d_visbuffer_wgpu_api.wgpuVisBufferRasterWGSL(false, true)", "visbuffer-raster-indirect");
       tryCall("window.__gosx_scene3d_visbuffer_wgpu_api.wgpuVisBufferShadeCS()", "visbuffer-shade");
+      tryCall("window.__gosx_scene3d_visbuffer_wgpu_api.wgpuVisBufferShadeCS({ samples: 4 })", "visbuffer-shade-4x");
     }
     if (file === "crowd-wgsl.ts") {
       const frame = "struct FrameUniforms { viewMatrix: mat4x4f, projMatrix: mat4x4f, cameraPos: vec3f, lightCount: u32, viewportWidth: f32, viewportHeight: f32, toneMap: u32, clusteredLighting: u32, };";
@@ -463,9 +464,9 @@ function collectStandaloneAndModuleShaders(collected) {
       const vb = api.getController?.(dev, "rgba16float");
       vb?.prepare?.();
       vb?.dispose?.();
-      for (const specular of [false, true]) {
+      for (const [specular, samples] of [[false, 1], [true, 1], [false, 4]] as const) {
         api.seedForwardPass({ owner: {}, device: dev, pass: dev.createCommandEncoder().beginRenderPass({}),
-          vis: {}, samples: 1, specular, createPipeline: (device, _kind, desc) => device.createRenderPipeline(desc),
+          vis: {}, samples, specular, createPipeline: (device, _kind, desc) => device.createRenderPipeline(desc),
           requirePipeline: pipeline => pipeline });
       }
     });

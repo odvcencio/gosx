@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import ts from "../runtime/node_modules/typescript/lib/typescript.js";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 function transpileTS(source: string, fileName: string): string {
   return ts.transpileModule(source, {
@@ -41,7 +42,7 @@ function createMockWebGPUDevice() {
   const writes: RecordedWrite[] = [];
 
   const makeView = (tex: any) => ({ tex });
-  const device: any = {
+  const device: any = checkGPUBindings({
     limits: {
       maxStorageBuffersPerShaderStage: 16,
       maxTextureDimension2D: 8192,
@@ -122,7 +123,7 @@ function createMockWebGPUDevice() {
         finish() { return {}; },
       };
     },
-  };
+  });
 
   return { device, createdBuffers, createdTextures, createdShaders, recordedPasses, writes };
 }

@@ -4,10 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { readFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { readSceneRendererBackendSrc } from "./scene3d-renderer-source-set.ts";
 
@@ -52,7 +49,7 @@ function streamFixture(webgl2 = true) {
     const record = context.instancedStreamOwner(mesh, 0);
     if (!record[slot]) record[slot] = { buffer: gl.createBuffer(), bytes: 0, epoch: 0 };
     return context.webglUploadInstancedStream(gl, record[slot], data, length, null, null, context.uploadChangedInstancedStream,
-      { sourceChange: slot === "transforms" ? mesh._gosxTransformChange : mesh._gosxColorChange, sourceIdentity: slot === "transforms" ? mesh.transforms : mesh.colors });
+      { sourceChange: slot === "transforms" ? mesh._gosxTransformChange : mesh._gosxColorChange, sourceIdentity: slot === "transforms" ? mesh.transforms : mesh.colors, stride: slot === "colors" ? 4 : 16 });
   };
   return { context, gl, calls, storage, upload };
 }
@@ -86,32 +83,43 @@ function vaoFixture() {
 }
 
 test("revisioned stream ranges upload only from the matching base revision for each buffer consumer", () => {
-  const h = streamFixture(), data = new Float32Array(16), mesh: any = { id: "batch", transforms: data };
+  // A change names instance rows, 16 floats each, as every producer writes it.
+  const h = streamFixture(), data = new Float32Array(16 * 10), mesh: any = { id: "batch", transforms: data };
   mesh._gosxTransformChange = { baseRevision: 0, revision: 1, ranges: [], full: true };
   const first = h.upload(mesh, data);
   assert.equal(h.calls.length, 0, "first allocation initializes full storage");
-  data[4] = 9;
+  data[4 * 16] = 9;
   mesh._gosxTransformChange = { baseRevision: 1, revision: 2, ranges: [4, 5], full: false };
   h.upload(mesh, data);
-  assert.deepEqual(h.calls.map(({ offset, length }) => [offset, length]), [[16, 1]]);
-  data[8] = 12;
+  assert.deepEqual(h.calls.map(({ offset, length }) => [offset, length]), [[256, 16]]);
+  data[8 * 16] = 12;
   mesh._gosxTransformChange = { baseRevision: 2, revision: 3, ranges: [8, 9], full: false };
   h.upload(mesh, data);
-  assert.deepEqual(h.calls.map(({ offset, length }) => [offset, length]), [[16, 1], [32, 1]]);
+  assert.deepEqual(h.calls.map(({ offset, length }) => [offset, length]), [[256, 16], [512, 16]]);
   const other = streamFixture();
   other.upload(mesh, data);
   assert.equal(other.calls.length, 0, "new consumer gets full initialized storage");
   assert.notEqual(first, null);
 });
 
+test("a colour change names rows of 4 floats", () => {
+  const h = streamFixture(), data = new Float32Array(4 * 8), mesh: any = { id: "batch", colors: data };
+  mesh._gosxColorChange = { baseRevision: 0, revision: 1, ranges: [], full: true };
+  h.upload(mesh, data, "colors");
+  mesh._gosxColorChange = { baseRevision: 1, revision: 2, ranges: [5, 7], full: false };
+  h.upload(mesh, data, "colors");
+  assert.deepEqual(h.calls.map(({ offset, length }) => [offset, length]), [[80, 8]]);
+});
+
 test("WebGL2 revision ranges use source-offset bufferSubData overload without subarray views", () => {
-  const h = streamFixture(), data = new Float32Array(16), mesh: any = { id: "batch", transforms: data };
+  const h = streamFixture(), data = new Float32Array(16 * 4), mesh: any = { id: "batch", transforms: data };
   mesh._gosxTransformChange = { baseRevision: 0, revision: 1, ranges: [], full: true };
   h.upload(mesh, data);
-  data[3] = 7;
+  data[3 * 16] = 7;
   mesh._gosxTransformChange = { baseRevision: 1, revision: 2, ranges: [3, 4], full: false };
   h.upload(mesh, data);
   assert.equal(h.calls[0].overload, 5);
+  assert.deepEqual([h.calls[0].offset, h.calls[0].length], [192, 16]);
   assert.equal(h.context.gl.bufferSubDataCalls, 1);
 });
 
@@ -158,31 +166,4 @@ test("untrusted or shadow-casting offscreen batches are never discarded by metad
   mesh._taaTrackInstances = false;
   mesh.cullKernelWGSL = "not executable CPU bounds";
   assert.equal(typeof mesh.trustedFrustumBounds, "undefined");
-});
-
-test("Wave 17 reader compares baseline and Wave 17 report directories without changing reports", async () => {
-  const root = mkdtempSync(path.join(tmpdir(), "wave17-compare-"));
-  const baseline = path.join(root, "baseline"), wave17 = path.join(root, "wave17");
-  mkdirSync(baseline); mkdirSync(wave17);
-  const trial = (engine: string, value: number, quality = "unlit-noaa", round = 0) => ({
-    engine, backend: "webgl2", workload: "100k-instances", mode: "uncapped", status: "ok", matched: true, hardware: true, software: false,
-    selectedBackend: "webgl2", device: "webgl2:GPU", browserVersion: "browser", browser: "browser", platform: "test", version: "v1", inputHash: "same-input",
-    fixtureHash: "same-fixture", frames: 60, warmup: 3, round, width: 640, height: 480, quality, animationHash: "clock",
-    cpu: { p50: value, p95: value * 2 }, gpu: { p50: value, p95: value * 2 }, frame: { p50: value, p95: value * 2 }, visualMatch: true,
-    frameHashes: ["same-frame-hash"],
-  });
-  const baselineReport = { trials: [trial("gosx", 10, "unlit-noaa", 0), trial("gosx", 12, "unlit-noaa", 1), trial("gosx", 11, "unlit-noaa", 2), trial("three", 20, "unlit-noaa", 0), trial("three", 22, "unlit-noaa", 1), trial("three", 21, "unlit-noaa", 2)] };
-  const waveReport = { trials: [trial("gosx", 8, "unlit-noaa", 0), trial("gosx", 10, "unlit-noaa", 1), trial("gosx", 9, "unlit-noaa", 2), trial("three", 18, "unlit-noaa", 0), trial("three", 20, "unlit-noaa", 1), trial("three", 19, "unlit-noaa", 2)] };
-  writeFileSync(path.join(baseline, "report.json"), JSON.stringify(baselineReport));
-  writeFileSync(path.join(wave17, "report.json"), JSON.stringify(waveReport));
-  try {
-    const mod = await import(pathToFileURL(path.resolve("perf/scene3d_bench/browser/wave17-compare.mts")).href);
-    const result = await mod.compareDirectories(baseline, wave17);
-    assert.ok(result.cases.length > 0);
-    assert.equal(result.cases[0].baseline.median, 11);
-    assert.equal(result.cases[0].wave17.p95, 10);
-    assert.equal(result.cases[0].geomeanRatio, 9 / 11);
-    assert.equal(result.cases[0].qualityComparable, true);
-    assert.equal(result.cases.find((row: any) => row.metric === "cpu.p50").baseline.median, 11);
-  } finally { rmSync(root, { recursive: true, force: true }); }
 });

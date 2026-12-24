@@ -11,7 +11,7 @@ uniform float u_dispersion;
 uniform mat4 u_projectionMatrix;
 vec3 transmissionEnvironment(vec3 ray, float roughness) {
 vec3 d = rotateEnvY(ray, u_envRotation);
-#if GOSX_HDR_IBL
+#if GOSX_HDR_IBL == 1
 if (u_hasIBL) return textureLod(u_iblRadiance, d, roughness * u_iblRadianceMaxLod).rgb * u_envIntensity;
 #endif
 if (u_hasEnvMap) return textureLod(u_envMap, envEquirectUV(d), roughness * u_envMapMaxLod).rgb * u_envIntensity;
@@ -95,7 +95,7 @@ function sceneCreateTransmissionWebGL(gl: any) {
         /** @param {*} target */
         capture: function(target: any) {
             if (!fbo) return;
-            gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.framebuffer);
+            gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.resolve ? target.resolve() : target.framebuffer);
             gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fbo);
             gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
             gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);

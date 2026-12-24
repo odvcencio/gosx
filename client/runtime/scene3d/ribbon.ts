@@ -178,13 +178,18 @@ function sceneRibbonCapacity(ribbon: any): number {
 // the camera changed, and returns the CPU state. st.dirty says the vertices need
 // an upload.
 function sceneRibbonPrepare(st: any, ribbon: any, view: ArrayLike<number>, proj: ArrayLike<number>, height: number): any {
+  if (String(st.offset) !== String(ribbon.offset)) { st.offset = ribbon.offset; st.rev = -1; }
   let moved = st.rev !== ribbon.rev || st.height !== height || st.widthMode !== ribbon.widthMode ||
     st.headWidth !== ribbon.headWidth || st.tailWidth !== ribbon.tailWidth || st.headAlpha !== ribbon.headAlpha || st.tailAlpha !== ribbon.tailAlpha;
   if (!moved) {
     for (let i = 0; i < 16; i++) if (st.view[i] !== view[i] || st.proj[i] !== proj[i]) { moved = true; break; }
   }
   if (!moved) { sceneRibbonStats.skippedBuilds++; st.dirty = false; return st; }
-  if (st.rev !== ribbon.rev) st.n = sceneRibbonDecodePoints(ribbon.points, ribbon.count, st.capacity, st.points, st.bytes);
+  if (st.rev !== ribbon.rev) {
+    st.n = sceneRibbonDecodePoints(ribbon.points, ribbon.count, st.capacity, st.points, st.bytes);
+    // A floating origin moves the scene; a new one decodes the points again.
+    if (ribbon.offset) for (let i = 0; i < st.n * 3; i++) st.points[i] += ribbon.offset[i % 3];
+  }
   st.rev = ribbon.rev; st.height = height; st.widthMode = ribbon.widthMode;
   st.headWidth = ribbon.headWidth; st.tailWidth = ribbon.tailWidth; st.headAlpha = ribbon.headAlpha; st.tailAlpha = ribbon.tailAlpha;
   for (let i = 0; i < 16; i++) { st.view[i] = view[i]; st.proj[i] = proj[i]; }
@@ -428,7 +433,10 @@ function sceneRibbonGPUDraw(pass: any, o: any): void {
     item.uniform[16] = st.color[0]; item.uniform[17] = st.color[1]; item.uniform[18] = st.color[2]; item.uniform[19] = st.color[3];
     device.queue.writeBuffer(item.ubuf, 0, item.uniform);
     // The renderer creates pipelines through a validator; require() hands back the live pipeline or throws while it is still compiling.
-    pass.setPipeline(typeof o.require === "function" ? o.require(pipeline) : pipeline);
+    // That must not leave here: the pass is open, and the renderer draws again when the pipeline is ready.
+    let ready = pipeline;
+    try { if (typeof o.require === "function") ready = o.require(pipeline); } catch (_pending) { continue; }
+    pass.setPipeline(ready);
     pass.setBindGroup(0, item.bindGroup);
     pass.setVertexBuffer(0, item.vbuf, 0, st.vertexCount * SCENE_RIBBON_VERTEX_BYTES);
     pass.setIndexBuffer(item.ibuf, "uint16");

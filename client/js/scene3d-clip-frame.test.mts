@@ -11,6 +11,7 @@ import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+const { readSceneMountWebGLSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
@@ -179,7 +180,7 @@ test("the sampler never reads a clock and does not mutate clip data", () => {
 
 function mountFixture() {
   const { sandbox, context, api } = animationContext();
-  const source = read("..", "runtime", "scene3d", "mount-webgl.ts");
+  const source = readSceneMountWebGLSource();
   const slice = (first, last) => source.slice(source.indexOf(`  function ${first}(`), source.indexOf(`  function ${last}(`));
   const code = [
     slice("sceneApplyModelSkinPose", "sceneOwns"),
@@ -454,8 +455,9 @@ test("applying clip frames allocates (almost) nothing in steady state", () => {
   const out = execFileSync(process.execPath, ["--expose-gc", "--min-semi-space-size=64", "--max-semi-space-size=64", probe], { encoding: "utf8", timeout: 120000 });
   const { applyBytes, controlBytes, frames } = JSON.parse(out.trim().split("\n").pop());
   assert.equal(frames, 5000);
-  assert.ok(controlBytes > 50 * 1024 * frames / 10, `probe sanity: the general path allocated only ${controlBytes} bytes`);
-  // Budget: 1 KiB per frame (two models), against about 28 KiB for the general path.
+  // The general path must clearly exceed the budget below, or the probe measures nothing.
+  assert.ok(controlBytes > 2 * 1024 * frames, `probe sanity: the general path allocated only ${controlBytes} bytes`);
+  // Budget: 1 KiB per frame (two models), against about 4 KiB for the general path (one model).
   assert.ok(applyBytes < 1024 * frames, `steady-state apply allocated ${applyBytes} bytes over ${frames} frames (control: ${controlBytes})`);
 });
 

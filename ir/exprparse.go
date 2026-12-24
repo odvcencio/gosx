@@ -16,6 +16,7 @@ type ExprScope struct {
 	Handlers      map[string]bool   // handler names
 	EventFields   map[string]bool   // current event payload fields available inside handlers
 	Browser       bool              // reserved browser host receiver is available (handler scope only)
+	goNames       map[string]string // names that are Go code here, with what each one is
 	rowCapture    func(string) (int, bool)
 }
 
@@ -54,6 +55,10 @@ func parseIslandExpr(source string, scope *ExprScope, htmlAttr bool) ([]program.
 	if p.peek().kind != tokenEOF {
 		return nil, 0, fmt.Errorf("unexpected token %q", p.peek().text)
 	}
+	// Last, so that an expression that does not parse says why first.
+	if p.goName != nil {
+		return nil, 0, p.goName
+	}
 	if htmlAttr && p.exprs[rootID].Op == program.OpCond && strings.Contains(source, "nil") {
 		lowerAttributeOmissionArms(p.exprs, rootID)
 	}
@@ -82,6 +87,7 @@ type exprParser struct {
 	closureAlias map[string]string // parameter name → underlying magic prop (e.g. "_item")
 	chainDepth   int               // method-chain depth tracker for the cap
 	err          error
+	goName       *islandGoNameError // the first name of Go code that the source reads
 }
 
 // maxMethodChainDepth is the sanity cap on chained .foo().bar()... calls
@@ -609,19 +615,16 @@ func (p *exprParser) parseClosureExpr() (program.ExprID, error) {
 
 	// Alias the parameter name to the iteration magic prop `_item` so the
 	// body lowers identically to the bare-expression form `xs.map(_item * 2)`.
-	prev, hadPrev := "", false
-	if p.closureAlias == nil {
-		p.closureAlias = map[string]string{}
-	} else if v, ok := p.closureAlias[paramTok.text]; ok {
-		prev, hadPrev = v, true
+	// Every level iterates through the one "_item", so an outer parameter
+	// would read the inner element. It is mapped to "" and reported on use.
+	outer := p.closureAlias
+	p.closureAlias = make(map[string]string, len(outer)+1)
+	for name := range outer {
+		p.closureAlias[name] = ""
 	}
 	p.closureAlias[paramTok.text] = "_item"
 	bodyID, err := p.parseConditional()
-	if hadPrev {
-		p.closureAlias[paramTok.text] = prev
-	} else {
-		delete(p.closureAlias, paramTok.text)
-	}
+	p.closureAlias = outer
 	if err != nil {
 		return 0, fmt.Errorf("closure body: %w", err)
 	}
@@ -921,6 +924,9 @@ func (p *exprParser) resolveIdent(name string) (program.ExprID, error) {
 	// PropGet on the underlying iteration magic (`_item`) regardless of the
 	// parameter name the author chose.
 	if aliased, ok := p.closureAlias[name]; ok {
+		if aliased == "" {
+			return 0, fmt.Errorf("an inner closure cannot read %q, the parameter of an outer closure; an island would read the inner element instead", name)
+		}
 		return p.addExpr(program.Expr{
 			Op:    program.OpPropGet,
 			Value: aliased,
@@ -966,11 +972,22 @@ func (p *exprParser) resolveIdent(name string) (program.ExprID, error) {
 			Type:  eventFieldType(name),
 		}), nil
 	}
+	// Any other name reads the prop of that name. A name of Go code has none, so
+	// it would be nil and a condition on it would open.
+	if p.goName == nil && p.scope != nil && p.scope.goNames[name] != "" && !p.scope.Handlers[name] && !(name == "browser" && p.scope.Browser) {
+		p.goName = &islandGoNameError{name: name, what: p.scope.goNames[name]}
+	}
 	return p.addExpr(program.Expr{
 		Op:    program.OpPropGet,
 		Value: name,
 		Type:  program.TypeAny,
 	}), nil
+}
+
+type islandGoNameError struct{ name, what string }
+
+func (e *islandGoNameError) Error() string {
+	return fmt.Sprintf("an island cannot read %q, which is %s", e.name, e.what)
 }
 
 // eventFieldType gives omitted compact event payload fields useful zero

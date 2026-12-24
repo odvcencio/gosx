@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "../runtime/node_modules/typescript/lib/typescript.js";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const here: string = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot: string = path.join(here, "..", "..");
@@ -45,7 +46,7 @@ function makeMockGpu(): MockGpu {
     dispatchWorkgroups(): void { rec.dispatches = (rec.dispatches ?? 0) + 1; },
     end(): void { rec.ended = true; },
   });
-  const device: any = {
+  const device: any = checkGPUBindings({
     queue: {
       writeBuffer(buffer: any, _offset: number, data: ArrayBuffer | Float32Array): void {
         buffer.upload = new Float32Array(data).slice();
@@ -95,7 +96,7 @@ function makeMockGpu(): MockGpu {
       };
       return encoder;
     },
-  };
+  });
   return { device, createdTextures, recordedPasses };
 }
 
@@ -1231,7 +1232,9 @@ function postFixture() {
   });
   loadInto(ctx, "client/runtime/scene3d/rendergraph-wgpu.ts");
   const roster = JSON.parse(fs.readFileSync(path.join(here, "testdata/scene3d-renderer-architecture.json"), "utf8"));
-  vm.runInContext(roster.sourceSets.webgpu.sources.map((source: string) => transpile(path.join("client/js", source))).join("\n"), ctx);
+  // With the post chain, and the backend shim that holds the shared helpers.
+  const sources = [...new Set<string>(["bootstrap-src/16c3-scene-data-texture-shims.ts", ...roster.sourceSets.webgpu.sources, "../runtime/scene3d/webgpu-post.ts"])];
+  vm.runInContext(sources.map((source: string) => transpile(path.join("client/js", source))).join("\n"), ctx);
   ctx.wgpuCreateValidatedPipeline = (_device: any, _kind: string, pipeline: any) => pipeline;
   device.__gosxPipelineGuard = { disabled: new Set() };
   const encoder = device.createCommandEncoder({});

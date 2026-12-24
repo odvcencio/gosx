@@ -427,6 +427,21 @@ func validateDocument(report *Report, doc Document, opts Options) {
 	}
 }
 
+// validateAreaLights warns about area lights that the browser draws differently
+// from what was asked.
+func validateAreaLights(report *Report, lights []scene.AreaLight) {
+	for i, light := range lights {
+		switch strings.ToLower(strings.TrimSpace(string(light.Shape))) {
+		case "", "rect", "disk", "disc", "tube", "line", "capsule":
+		default:
+			report.add(Warn, "scene.area_light.unknown_shape", fmt.Sprintf("area light shape %q is unknown and draws as a rectangle; use rect, disk or tube", light.Shape), fmt.Sprintf("environment.areaLights[%d].shape", i), light.ID, nil)
+		}
+	}
+	if len(lights) > scene.MaxAreaLights {
+		report.add(Warn, "scene.area_light.limit", fmt.Sprintf("%d area lights declared; the first %d are drawn", len(lights), scene.MaxAreaLights), "environment.areaLights", "", nil)
+	}
+}
+
 func validateEnvironment(report *Report, env scene.EnvironmentIR) {
 	validateNumericFields(report, "", "environment", map[string]float64{
 		"ambientIntensity": env.AmbientIntensity,
@@ -437,6 +452,7 @@ func validateEnvironment(report *Report, env scene.EnvironmentIR) {
 		"exposure":         env.Exposure,
 		"fogDensity":       env.FogDensity,
 	})
+	validateAreaLights(report, env.AreaLights)
 	for _, msg := range scene.ValidateEnvironmentIBL(env.IBL, "environment.ibl") {
 		report.add(Error, "scene.environment.invalid_ibl", msg, "environment.ibl", "", nil)
 	}
@@ -855,6 +871,11 @@ func validatePoints(report *Report, points scene.PointsIR, path string) {
 }
 
 func validateInstancedMesh(report *Report, mesh scene.InstancedMeshIR, path string) {
+	switch strings.ToLower(strings.TrimSpace(mesh.CullBackend)) {
+	case "", "webgpu", "elio", "cpu", "none":
+	default:
+		report.add(Error, "scene.instances.invalid_cull_backend", `Instanced mesh cull backend must be "webgpu", "cpu" or "none"`, path+".cullBackend", mesh.ID, map[string]any{"value": mesh.CullBackend})
+	}
 	if mesh.Count < 0 {
 		report.add(Error, "scene.instances.invalid_count", "Instanced mesh count must not be negative", path+".count", mesh.ID, nil)
 	}
@@ -879,6 +900,9 @@ func validateInstancedMesh(report *Report, mesh scene.InstancedMeshIR, path stri
 		}
 		if mesh.Count > 0 && len(values)%mesh.Count != 0 {
 			report.add(Error, "scene.instances.count_mismatch", "Instanced mesh attribute length is not aligned to instance count", path+".attributes."+name, mesh.ID, map[string]any{"count": mesh.Count, "values": len(values)})
+		}
+		if mesh.Count > 0 && len(values)%mesh.Count == 0 && len(values) > 4*mesh.Count {
+			report.add(Error, "scene.instances.invalid_attribute", "Instanced mesh attributes hold 1 to 4 numbers per instance", path+".attributes."+name, mesh.ID, map[string]any{"count": mesh.Count, "values": len(values)})
 		}
 	}
 	if total, ok := validateCompressedArrays(report, mesh.ID, path+".compressedTransforms", mesh.CompressedTransforms); ok && total > 0 && mesh.Count >= 0 && total != mesh.Count*16 {

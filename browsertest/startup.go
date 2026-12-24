@@ -41,6 +41,8 @@ var defaultChromeArgs = []string{
 	"--disable-backgrounding-occluded-windows",
 	"--disable-breakpad",
 	"--disable-client-side-phishing-detection",
+	// Otherwise a new profile fetches up to 560 MB of optional components.
+	"--disable-component-update",
 	"--disable-default-apps",
 	"--disable-dev-shm-usage",
 	"--disable-extensions",

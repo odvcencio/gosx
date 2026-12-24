@@ -8,9 +8,10 @@ package scene
 // KHR_parallel_shader_compile, WebGPU through createRenderPipelineAsync), but
 // a frame still waits for every program it needs, so an object that spawns
 // mid-game with a new material freezes the scene while its program links.
-// Listing that material here moves the work to boot: the first frame waits
-// until every listed variant is compiled, and later first uses find the
-// program in the renderer's cache.
+// Listing that material here moves the work to boot, and later first uses find
+// the program in the renderer's cache. On WebGL2 the first frame waits until
+// every listed variant is compiled. WebGPU draws while they compile, so hold a
+// loading screen on the progress below if nothing may stall.
 //
 // Materials already on visible objects compile for the first frame anyway.
 // List what is not on screen at boot: spawned objects, hidden objects,
@@ -50,6 +51,7 @@ type WarmupParticles struct {
 	// Compute compiles the compute-particle-builtin simulation pipeline.
 	Compute bool
 	// ParticleMask compiles the TAA particle-mask pipeline when TAA is active.
+	// Only WebGPU draws a particle mask.
 	ParticleMask bool
 }
 
@@ -61,9 +63,11 @@ type WarmupMaterial struct {
 	Material Material
 	// Skinned compiles the skinned-mesh variant (glTF skins, Elio rigs).
 	Skinned bool
-	// DoubleSided compiles the variant without back-face culling.
+	// DoubleSided compiles the variant without back-face culling. A material
+	// with its own DoubleSided set needs no flag here.
 	DoubleSided bool
-	// CastShadow also compiles the shadow-pass variant for this material.
+	// CastShadow also compiles the shadow-pass variant for this material, when
+	// the scene has a light that casts shadows.
 	CastShadow bool
 	// Instances, when above zero, compiles the instanced-mesh variant for an
 	// InstancedMesh of that many instances. Large counts can select a GPU
@@ -83,7 +87,7 @@ func (w *ShaderWarmup) legacyProps() map[string]any {
 			continue
 		}
 		record := map[string]any{}
-		if fields := entry.Material.legacyMaterial(); len(fields) > 0 {
+		if fields := legacyMaterial(entry.Material); len(fields) > 0 {
 			record["material"] = fields
 		} else {
 			record["material"] = map[string]any{}

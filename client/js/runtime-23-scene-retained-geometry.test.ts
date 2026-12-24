@@ -642,7 +642,7 @@ function worldShadowUploadHarness(fresh, worldBakedAttributeViews) {
   h.gl.frontFace = function(mode) { winding = mode; return frontFace.call(this, mode); };
   const drawArrays = h.gl.drawArrays;
   h.gl.drawArrays = function(mode, first, count) {
-    if (count === 6 && this.programShaderSources(this._activeProgram).includes("u_lightViewProjection *")) {
+    if (count === 6 && /u_lightViewProjection\s*\*/.test(this.programShaderSources(this._activeProgram))) {
       draws.push({ count, positions: this.bufferUploads.get(positionBuffer).slice(0, count * 3),
         model, lightMatrix, winding, buffer: positionBuffer });
     }
@@ -1117,11 +1117,12 @@ test("Scene3D generated solids share one immutable stream per shape within a sce
     const state = api.createSceneState({ scene: { objects } });
     const items = api.sceneStateObjectsWithMaterials(state);
     const bundle = renderBundle(api, items, 0, [], true, [light], false);
-    const draws = bundle.meshObjects;
-    assert.equal(draws.length, objects.length);
-    assert.equal(new Set(draws.map((m: {vertices: unknown}) => m.vertices)).size, 1);
-    assert.equal(draws[0].modelMatrix[12], -2);
-    assert.equal(draws[5].modelMatrix[12], 3);
+    const batches = bundle.instancedMeshes;
+    assert.equal(bundle.meshObjects.length, 0);
+    assert.equal(batches.length, 2);
+    assert.equal(new Set(Array.from(batches, (m: {vertices: unknown}) => m.vertices)).size, 1);
+    assert.equal(batches[0].transforms[12], -2);
+    assert.equal(batches[1].transforms[16 + 12], 3);
     assert.equal(api.sceneRaycastPick(160, 90, 320, 180, bundle.camera, bundle).object.id, "tile-2");
     h.renderer.render(bundle, viewport);
     const counts = (start: number) => gl.ops.slice(start)
@@ -1133,10 +1134,11 @@ test("Scene3D generated solids share one immutable stream per shape within a sce
     items[2].x = 4;
     items[2].color = "#896431";
     const edited = renderBundle(api, items, 1, [], true, [], false);
-    assert.equal(edited.meshObjects[2].modelMatrix[12], 4);
+    const moved = Array.from(edited.instancedMeshes as Iterable<any>).find((m) => Array.from(m.sourceObjectIds).includes("tile-2"));
+    assert.equal(moved.transforms[Array.from(moved.sourceObjectIds).indexOf("tile-2") * 16 + 12], 4);
     assert.ok(!api.sceneRaycastPick(160, 90, 320, 180, edited.camera, edited));
     h.renderer.render(edited, viewport);
-    assert.deepEqual(counts(start), [3, 3], "a changed material rejoins the right batch");
+    assert.deepEqual(counts(start), [3, 3], "a changed material rejoins the right batch; its old batch closes the gap");
     assert.notEqual(api.sceneStateObjects(api.createSceneState({ scene: { objects } }))[0].vertices, items[0].vertices);
   } finally {
     h.renderer.dispose();

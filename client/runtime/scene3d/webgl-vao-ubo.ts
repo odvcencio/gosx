@@ -28,6 +28,8 @@ interface SceneWebGLVAOBufferMeta {
   id: number;
   generation: number;
   byteLength: number;
+  attributeKeys?: { generation: number; bytes: number; size: number; type: number;
+    normalized: boolean; stride: number; offset: number; divisor: number; integer: boolean; key: string }[];
 }
 
 interface SceneWebGLVAORecord {
@@ -127,7 +129,7 @@ function sceneWebGLTurboNum(value: unknown, fallback: number): number {
 }
 
 function sceneWebGLTurboSRGBToLinear(value: number): number {
-  if (typeof scenePBRSRGBChannelToLinear === "function") return scenePBRSRGBChannelToLinear(value);
+  if (typeof sceneSRGBChannelToLinear === "function") return sceneSRGBChannelToLinear(value);
   return value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
 }
 
@@ -206,7 +208,23 @@ function sceneWebGLBuildVAOKey(cache: SceneWebGLVAOCache, sortedAttrs: SceneWebG
   };
   for (const a of sortedAttrs) {
     const m = pushBuf(a.buffer as object, a.byteLength);
-    parts.push([a.location, m.id, m.generation, m.byteLength, a.size, a.type ?? 5126, +!!a.normalized, a.stride || 0, a.offset || 0, a.divisor || 0, +!!a.integer].join(":"));
+    // Instancing repeats the same interleaved buffer at several locations.
+    // Snapshot values per location. Callers may mutate a layout in place.
+    const loc = a.location, type = a.type ?? 5126, normalized = !!a.normalized;
+    const stride = a.stride || 0, offset = a.offset || 0, divisor = a.divisor || 0, integer = !!a.integer;
+    const prev = m.attributeKeys?.[loc];
+    if (prev && prev.generation === m.generation && prev.bytes === m.byteLength &&
+        prev.size === a.size && prev.type === type && prev.normalized === normalized &&
+        prev.stride === stride && prev.offset === offset && prev.divisor === divisor && prev.integer === integer) {
+      parts.push(prev.key);
+      continue;
+    }
+    const key = [loc, m.id, m.generation, m.byteLength, a.size, type, +normalized, stride, offset, divisor, +integer].join(":");
+    if (Number.isInteger(loc) && loc >= 0 && loc < 32) {
+      (m.attributeKeys ??= [])[loc] = { generation: m.generation, bytes: m.byteLength, size: a.size,
+        type, normalized, stride, offset, divisor, integer, key };
+    }
+    parts.push(key);
   }
   const im = indexBuffer ? pushBuf(indexBuffer, indexByteLength) : null;
   parts.push(im ? `I:${im.id}:${im.generation}:${im.byteLength}` : "I:0");
@@ -456,12 +474,12 @@ function sceneWebGLPackStd140MaterialUBO(scratch: SceneWebGLStd140Scratch, mater
   f[4] = n(em[0], 0); f[5] = n(em[1], 0); f[6] = n(em[2], 0); f[7] = n(m.metalness, 0);
   f[8] = n(sf.f0[0], 0); f[9] = n(sf.f0[1], 0); f[10] = n(sf.f0[2], 0); f[11] = n(sf.f90, 1);
   f[12] = n(sl[0], 0); f[13] = n(sl[1], 0); f[14] = n(sl[2], 0); f[15] = n(m.emissive, 0);
-  const sheen = sceneWebGLTurboColorRGBA(m.sheenColor, [1, 1, 1, 1]);
+  const sheen = typeof sceneWebGLSheenFactors === "function" ? sceneWebGLSheenFactors(m) : [0, 0, 0, 0.5];
   f[16] = n(sheen[0], 0); f[17] = n(sheen[1], 0); f[18] = n(sheen[2], 0); f[19] = c(m.sheen);
   f[20] = n(rm[0], 0); f[21] = n(rm[1], 0); f[22] = n(rm[2], 0); f[23] = Math.max(1e-4, n(m.rimPower, 2));
-  f[24] = c(m.clearcoat); f[25] = c(m.clearcoatRoughness); f[26] = n(m.clearcoatNormalScale, 1); f[27] = c(m.sheenRoughness);
-  f[28] = c(m.transmission); f[29] = c(m.iridescence); f[30] = Math.max(1, n(m.iridescenceIOR, 1.3)); f[31] = n(m.iridescenceThicknessMin, 100);
-  f[32] = n(m.iridescenceThicknessMax, 400); f[33] = Math.max(-1, Math.min(1, n(m.anisotropy, 0))); f[34] = n(m.anisotropyRotation, 0); f[35] = n(m.normalScale, 1);
+  f[24] = c(m.clearcoat); f[25] = c(m.clearcoatRoughness); f[26] = n(m.clearcoatNormalScale, 1); f[27] = n(sheen[3], 0.5);
+  f[28] = c(m.transmission); f[29] = c(m.iridescence); f[30] = Math.max(1, n(m.iridescenceIOR, 1.3)); f[31] = Math.max(0, n(m.iridescenceThicknessMin, 100));
+  f[32] = Math.max(0, n(m.iridescenceThicknessMax, 400)); f[33] = Math.max(-1, Math.min(1, n(m.anisotropy, 0))); f[34] = n(m.anisotropyRotation, 0); f[35] = n(m.normalScale, 1);
   f[36] = uv ? n(uv[0], 1) : 1; f[37] = uv ? n(uv[1], 1) : 1; f[38] = c(aa.variance); f[39] = c(aa.threshold);
   f[40] = c(m.occlusionStrength ?? 1); f[41] = Math.max(0, n(m.rimStrength, 0)); f[42] = c(m.opacity ?? 1); f[43] = n(sceneWebGLResolveMaterialAlphaCutoff(m), 0);
   const hasE = typeof scenePBRHasEmissiveColor === "function" ? scenePBRHasEmissiveColor(m) : Boolean(m.emissiveColor), tm = typeof textureMask === "number" ? textureMask : sceneWebGLMaterialTextureMask(m);
@@ -712,7 +730,7 @@ function sceneWebGLTurboDrawInstancedMesh(gl: any, cacheOwner: WeakMap<object, a
   const st = gl && vertexCount > 0 && instanceCount > 0 ? sceneWebGLGetTurboState(gl) : null;
   if (!st) return false;
   const multi = Array.isArray(geom?.multiDrawItems) && geom.multiDrawItems.length ? geom.multiDrawItems : null;
-  let attrs: SceneWebGLVAOAttributeSpec[] = Array.isArray(geom?._vaoAttributes) ? geom._vaoAttributes : [];
+  const attrs: SceneWebGLVAOAttributeSpec[] = st.instancedDrawInfo?.bindings ?? (Array.isArray(geom?._vaoAttributes) ? geom._vaoAttributes : []);
   if (!attrs.length && gl.getVertexAttrib) for (let l = 0, n = Number(gl.getParameter?.(gl.MAX_VERTEX_ATTRIBS)) || 0; l < n; l++) { const b = gl.getVertexAttrib(l, gl.VERTEX_ATTRIB_ARRAY_ENABLED) ? gl.getVertexAttrib(l, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING) : null; if (b) attrs.push({ location: l, buffer: b, size: gl.getVertexAttrib(l, gl.VERTEX_ATTRIB_ARRAY_SIZE), type: gl.getVertexAttrib(l, gl.VERTEX_ATTRIB_ARRAY_TYPE), normalized: gl.getVertexAttrib(l, gl.VERTEX_ATTRIB_ARRAY_NORMALIZED), stride: gl.getVertexAttrib(l, gl.VERTEX_ATTRIB_ARRAY_STRIDE), offset: gl.getVertexAttribOffset(l, gl.VERTEX_ATTRIB_ARRAY_POINTER), divisor: gl.getVertexAttrib(l, gl.VERTEX_ATTRIB_ARRAY_DIVISOR) }); }
   if (geom?.indices && geom.indexCount > 0) {
     if (vertexCount < geom.vertexCount || (typeof sceneWebGLInstancedIndicesValid === "function" && !sceneWebGLInstancedIndicesValid(geom.indices, geom.indexCount, vertexCount))) return true;

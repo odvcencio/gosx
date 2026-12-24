@@ -303,6 +303,7 @@ func dialHubMetadataTestClient(t *testing.T, server *httptest.Server, path strin
 
 func TestConnectionMetadataIsNotInJSON(t *testing.T) {
 	client := &Client{metadata: ConnectionMetadata{"actor": "alice", "role": "editor"}}
+	//lint:ignore SA1026 Hub is nil here, and nil encodes as null
 	encoded, err := json.Marshal(client)
 	if err != nil {
 		t.Fatalf("marshal client: %v", err)

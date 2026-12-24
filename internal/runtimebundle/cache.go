@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
+	"time"
 )
 
 // Hash the implementation into the builder version so editing the builder
@@ -187,6 +188,7 @@ func CompileCached(moduleRoot, cacheRoot string) (CachedRuntime, error) {
 	root := filepath.Join(parent, key)
 	result := CachedRuntime{Root: root, LockDigest: lockDigest}
 	if validRuntimeCache(root, key, lockDigest) {
+		touchCacheEntry(root)
 		result.Hit = true
 		return result, nil
 	}
@@ -328,7 +330,42 @@ func CompileCached(moduleRoot, cacheRoot string) (CachedRuntime, error) {
 		}
 	}
 	rememberRuntimeBuild(parent, key, data)
+	KeepCacheEntry(root)
 	return result, nil
+}
+
+// cacheMaxAge is how long an unused cache entry stays. Each change to a runtime
+// source stores a new entry, which in an active GoSX checkout adds gigabytes a
+// day.
+const cacheMaxAge = 48 * time.Hour
+
+// KeepCacheEntry marks entry as used and removes the folders beside it that
+// nothing has used for cacheMaxAge. A removed entry is rebuilt when next needed.
+func KeepCacheEntry(entry string) {
+	touchCacheEntry(entry)
+	parent := filepath.Dir(entry)
+	siblings, err := os.ReadDir(parent)
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-cacheMaxAge)
+	for _, sibling := range siblings {
+		info, err := sibling.Info()
+		if err != nil || !info.IsDir() || info.ModTime().After(cutoff) {
+			continue
+		}
+		// Rename first, so no process reads a half-deleted entry.
+		old := filepath.Join(parent, sibling.Name())
+		if doomed := old + ".old"; os.Rename(old, doomed) == nil {
+			_ = os.RemoveAll(doomed)
+		}
+	}
+}
+
+// touchCacheEntry records a use in the folder's modification time.
+func touchCacheEntry(entry string) {
+	now := time.Now()
+	_ = os.Chtimes(entry, now, now)
 }
 
 // WriteCompressedSidecars uses the runtime builder's zopfli and Brotli settings.

@@ -4,6 +4,7 @@ package sceneprobe
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -65,9 +66,14 @@ type Record struct {
 	RenderShaderLayout *ShaderLayout              `json:"renderShaderLayout"`
 	RenderUniforms     map[string]json.RawMessage `json:"renderUniforms"`
 	CustomPost         *Record                    `json:"customPost"`
-	// LODGroup marks an instanced mesh in a scatter level-of-detail band,
-	// which the terrain chunk selects.
+	// LODGroup marks a record in a level-of-detail band, which the terrain chunk
+	// selects.
 	LODGroup Presence `json:"lodGroup"`
+	// CastShadow of a light and CustomVertex of a material gate the shadows chunk.
+	// CustomFragment also gates the instanced-shaders chunk.
+	CastShadow     Presence `json:"castShadow"`
+	CustomVertex   string   `json:"customVertex"`
+	CustomFragment string   `json:"customFragment"`
 
 	Generator            Presence `json:"generator"`
 	CompressedPositions  Presence `json:"compressedPositions"`
@@ -121,7 +127,7 @@ func (p *Probe) NeedsCompute() bool {
 	if p == nil {
 		return false
 	}
-	if p.ParticleBursts || len(p.ComputeParticles) > 0 || len(p.InstancedMeshes) > 0 || p.ShaderWarmup.WarmsComputeParticle() {
+	if p.ParticleBursts || len(p.ComputeParticles) > 0 || len(p.InstancedMeshes) > 0 || p.ShaderWarmup.WarmsCompute() {
 		return true
 	}
 	return p.Scene.NeedsCompute()
@@ -205,6 +211,9 @@ type LazyFields struct {
 	SWRasterKebab         json.RawMessage `json:"sw-raster"`
 	RadianceCascades      json.RawMessage `json:"radianceCascades"`
 	RadianceCascadesKebab json.RawMessage `json:"radiance-cascades"`
+	GPUDriven             json.RawMessage `json:"gpuDriven"`
+	Foliage               json.RawMessage `json:"foliage"`
+	WaterWakes            json.RawMessage `json:"waterWakes"`
 	ToneMapping           string          `json:"toneMapping"`
 }
 
@@ -213,30 +222,42 @@ type Probe struct {
 	LazyFields
 	ComputeChunk, DecompressChunk, WebGPU, WebGL bool            `json:"-"`
 	MaterialMotion                               bool            `json:"-"`
-	wboit, htmlSurface, domRegions               bool            `json:"-"`
+	wboit, htmlSurface, domRegions, ocean        bool            `json:"-"`
 	lazyFlags                                    map[string]bool `json:"-"`
 	MaterialMotionProgram                        json.RawMessage `json:"materialMotionProgram,omitempty"`
 
-	Controls string
+	Controls  string
+	Stats     Presence `json:"stats"`
+	Inspector Presence `json:"inspector"`
 
-	Scene                                                                                                                                            *Probe
-	ParticleBursts, Timelines, ControlZoom, ModelPreparation                                                                                         bool
-	PostEffects, PostFX                                                                                                                              json.RawMessage
-	HTML                                                                                                                                             json.RawMessage `json:"html"`
-	Scene3DRules                                                                                                                                     json.RawMessage `json:"scene3dRules"`
-	Scene3DBindings                                                                                                                                  json.RawMessage `json:"scene3dBindings"`
-	CSSUniforms                                                                                                                                      json.RawMessage `json:"cssUniforms"`
-	ForceWebGL, RequireWebGL, PreferCanvas                                                                                                           bool
-	PreferWebGL                                                                                                                                      *bool
-	BackendCaps                                                                                                                                      *struct{ Capable []string }
-	Compression                                                                                                                                      Presence
-	ShaderWarmup                                                                                                                                     WarmupProbe // gate the opt-in warm-up and text atlas chunks
-	TextAtlases                                                                                                                                      Presence
-	Materials, Groups, ComputeParticles, InstancedMeshes, Points, Models, InstancedGLBMeshes, Objects, Sprites, Ribbons, Splats, WaterSystems, Nodes []Record
-	ComputeGraphs                                                                                                                                    []struct{ Enabled *bool }
-	Deformables                                                                                                                                      []struct{ Enabled *bool }
-	Animations                                                                                                                                       []Clip
-	Environment                                                                                                                                      struct {
+	DragToRotate                                                                                          bool
+	PickSignalNamespace, EventSignalNamespace, CursorOutputSignal, SelectionInputSignal, GizmoInputSignal string
+
+	Scene                                                                                                                                                    *Probe
+	ParticleBursts, Timelines, ControlZoom, ModelPreparation                                                                                                 bool
+	PostEffects, PostFX                                                                                                                                      json.RawMessage
+	HTML                                                                                                                                                     json.RawMessage `json:"html"`
+	Scene3DRules                                                                                                                                             json.RawMessage `json:"scene3dRules"`
+	Scene3DBindings                                                                                                                                          json.RawMessage `json:"scene3dBindings"`
+	CSSUniforms                                                                                                                                              json.RawMessage `json:"cssUniforms"`
+	ForceWebGL, RequireWebGL, PreferCanvas                                                                                                                   bool
+	OffscreenWorker                                                                                                                                          bool
+	PreferWebGL                                                                                                                                              *bool
+	BackendCaps                                                                                                                                              *struct{ Capable []string }
+	Compression                                                                                                                                              Presence
+	ShaderWarmup                                                                                                                                             WarmupProbe // gate the opt-in warm-up and text atlas chunks
+	TextAtlases                                                                                                                                              Presence
+	PipelineWarmup                                                                                                                                           Presence // Props.PipelineWarmup travels with the warm-up chunk
+	XR                                                                                                                                                       Presence // Props.XR gates the WebXR chunk
+	Materials, Groups, ComputeParticles, InstancedMeshes, Points, Models, InstancedGLBMeshes, Objects, Sprites, Ribbons, Splats, WaterSystems, Nodes, Labels []Record
+
+	Lights      []Record
+	ShadowAtlas bool
+
+	ComputeGraphs []struct{ Enabled *bool }
+	Deformables   []struct{ Enabled *bool }
+	Animations    []Clip
+	Environment   struct {
 		LazyFields
 		Optics            json.RawMessage `json:"optics"`
 		StudioIBL         json.RawMessage `json:"studioIBL"`
@@ -415,16 +436,22 @@ func (l *ShaderLayout) readsSelenaLighting() bool {
 	return false
 }
 
-// NeedsShaderWarmup reports whether the scene sets Props.ShaderWarmup, which
-// bootstrap-feature-scene3d-warmup.js serves.
+// NeedsShaderWarmup reports whether the scene sets Props.ShaderWarmup or
+// Props.PipelineWarmup, which bootstrap-feature-scene3d-warmup.js serves.
 func (p *Probe) NeedsShaderWarmup() bool {
-	return p != nil && (p.ShaderWarmup.Truthy || p.Scene.NeedsShaderWarmup())
+	return p != nil && (p.ShaderWarmup.Truthy || p.PipelineWarmup.Truthy || p.Scene.NeedsShaderWarmup())
 }
 
 // NeedsTextAtlases reports whether the scene declares Props.TextAtlases, which
 // bootstrap-feature-scene3d-text-atlas.js draws.
 func (p *Probe) NeedsTextAtlases() bool {
 	return p != nil && (p.TextAtlases.Truthy || p.Scene.NeedsTextAtlases())
+}
+
+// NeedsXR reports whether the scene sets Props.XR, which
+// bootstrap-feature-scene3d-xr.js serves.
+func (p *Probe) NeedsXR() bool {
+	return p != nil && (p.XR.Truthy || p.Scene.NeedsXR())
 }
 
 // NeedsDepthFX reports whether the scene declares a decals or motionBlur post
@@ -444,9 +471,36 @@ func (p *Probe) NeedsPostFX() bool {
 
 // NeedsWebGPUPostFX adds motionBlur and volumetricFog to NeedsPostFX: WebGPU
 // motion blur reads the velocity pass and froxel volumetrics run in the WebGPU
-// post-effects chunk. WebGL2 ignores volumetrics and keeps motion blur camera-only.
+// post-effects chunk. WebGL2 marches volumetric fog in its own renderer chunk
+// and keeps motion blur camera-only.
 func (p *Probe) NeedsWebGPUPostFX() bool {
-	return p != nil && (p.NeedsPostFX() || p.Environment.VolumetricFog.Active() || p.hasPostEffect("gtao", "ssr", "taau", "wboit", "motionBlur", "volumetric", "volumetrics", "volumetricFog", "volumetricClouds") || p.Scene.NeedsWebGPUPostFX())
+	return p != nil && (p.NeedsPostFX() || p.Environment.VolumetricFog.Active() || p.hasPostEffect("ssao", "gtao", "ssr", "taau", "wboit", "motionBlur", "volumetric", "volumetrics", "volumetricFog", "volumetricClouds") || p.Scene.NeedsWebGPUPostFX())
+}
+
+// NeedsWebGPUPost reports whether the WebGPU renderer draws the scene through
+// its post chain, which ships in bootstrap-feature-scene3d-webgpu-post.js: a
+// declared post effect, or a feature that renders in HDR (wgpuEnvUsesHDR).
+func (p *Probe) NeedsWebGPUPost() bool {
+	if p == nil {
+		return false
+	}
+	flags := p.LazyChunkFlags()
+	for _, key := range []string{scenechunks.TAAU, "gi", "pathtracer", scenechunks.HairSSS, "elio-vfx", "wboit", scenechunks.VisBuffer, scenechunks.SWRaster, "radiance-cascades", scenechunks.SelenaEffect, "optics"} {
+		if flags[key] {
+			return true
+		}
+	}
+	return p.NeedsWebGPUPostFX() || p.NeedsDepthFX() || p.NeedsSMAA() || p.hasAnyPostEffect() || p.Scene.NeedsWebGPUPost()
+}
+
+func (p *Probe) hasAnyPostEffect() bool {
+	for _, field := range []json.RawMessage{p.PostEffects, p.PostFX, p.ShaderWarmup.PostEffects} {
+		var list []json.RawMessage
+		if json.Unmarshal(field, &list) == nil && len(list) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // NeedsSMAA reports whether the scene declares an smaa post effect in either
@@ -454,6 +508,19 @@ func (p *Probe) NeedsWebGPUPostFX() bool {
 // bootstrap-feature-scene3d-smaa.js; no other scene fetches it.
 func (p *Probe) NeedsSMAA() bool {
 	return p != nil && (p.hasPostEffect("smaa") || p.Scene.NeedsSMAA())
+}
+
+// NeedsScreenFX reports whether the scene declares an ssao, gtao, ssr or wboit
+// post effect, or lens glare in environment.optics. The WebGL2 renderer draws
+// those from bootstrap-feature-scene3d-screen-fx.js; no other scene fetches it.
+func (p *Probe) NeedsScreenFX() bool {
+	return p != nil && (p.hasPostEffect("ssao", "gtao", "ssr", "wboit") || hasGlare(p.Environment.Optics) || p.Scene.NeedsScreenFX())
+}
+
+// hasGlare reports whether the environment's optics settings ask for lens glare.
+func hasGlare(optics json.RawMessage) bool {
+	var setting struct{ Enabled, Glare bool }
+	return json.Unmarshal(optics, &setting) == nil && setting.Enabled && setting.Glare
 }
 
 // hasPostEffect reports whether the live chain or shader warmup declares an
@@ -478,10 +545,46 @@ func (p *Probe) hasPostEffect(kinds ...string) bool {
 	return false
 }
 
+// NeedsShadowAtlas reports whether the scene reaches
+// bootstrap-feature-scene3d-shadows.js: a shadow atlas, volumetric fog, a point
+// light that casts, or any casting light over terrain or over a material that
+// can move its vertices. A sun or a spot over plain meshes does not.
+func (p *Probe) NeedsShadowAtlas() bool {
+	casts, moves := p.shadowNeeds()
+	return casts && moves
+}
+
+// shadowNeeds reports whether a light casts, and whether what it falls on or how
+// it shines needs the shadows chunk. The two can be in different props shapes.
+func (p *Probe) shadowNeeds() (casts, moves bool) {
+	if p == nil {
+		return false, false
+	}
+	if p.ShadowAtlas || p.Environment.VolumetricFog.Active() || p.hasPostEffect("volumetric", "volumetrics", "volumetricFog") {
+		return true, true
+	}
+	casts, moves = p.Scene.shadowNeeds()
+	for _, light := range p.Lights {
+		if light.CastShadow.Truthy {
+			casts = true
+			moves = moves || strings.EqualFold(light.Kind, "point")
+		}
+	}
+	moves = moves || p.Environment.Terrain.Truthy
+	for _, records := range [][]Record{p.Objects, p.InstancedMeshes, p.InstancedGLBMeshes, p.Models, p.Materials} {
+		moves = moves || slices.ContainsFunc(records, Record.movesVertices)
+	}
+	return casts, moves
+}
+
+func (r Record) movesVertices() bool {
+	return r.ShaderLayout != nil || strings.TrimSpace(r.CustomVertex) != "" || (r.MaterialOverride != nil && r.MaterialOverride.movesVertices())
+}
+
 // NeedsTerrain reports whether the scene reaches
 // bootstrap-feature-scene3d-terrain.js, in either accepted props shape. The
 // mount fetches that chunk for Environment.Terrain, for Environment.Wind, and
-// for an instanced mesh in a scatter level-of-detail band (lodGroup).
+// for a level-of-detail band (lodGroup) on anything but a mesh or a model.
 func (p *Probe) NeedsTerrain() bool {
 	if p == nil {
 		return false
@@ -489,8 +592,12 @@ func (p *Probe) NeedsTerrain() bool {
 	if p.Environment.Terrain.Truthy || p.Environment.Wind.Truthy {
 		return true
 	}
-	for i := range p.InstancedMeshes {
-		if p.InstancedMeshes[i].LODGroup.Truthy {
+	// Malformed HTML entries are not bands; the browser drops them too.
+	var html []Record
+	_ = json.Unmarshal(p.HTML, &html)
+	banded := func(record Record) bool { return record.LODGroup.Truthy }
+	for _, records := range [][]Record{p.InstancedMeshes, p.Points, p.ComputeParticles, p.Labels, p.Sprites, p.Lights, html} {
+		if slices.ContainsFunc(records, banded) {
 			return true
 		}
 	}
@@ -501,6 +608,36 @@ func (p *Probe) NeedsTerrain() bool {
 // Environment.Crowds entry, in either accepted props shape.
 func (p *Probe) NeedsCrowds() bool {
 	return p != nil && (p.Environment.Crowds.Any || p.Scene.NeedsCrowds())
+}
+
+// NeedsGPUDrivenHost reports whether the scene turns GPU-driven drawing on:
+// a gpuDriven object (Props.GPUDriven) or environment.gpuDriven.enabled.
+func (p *Probe) NeedsGPUDrivenHost() bool {
+	if p == nil {
+		return false
+	}
+	object := func(raw json.RawMessage) bool {
+		trimmed := bytes.TrimSpace(raw)
+		return len(trimmed) > 0 && trimmed[0] == '{'
+	}
+	return p.lazyFlags[scenechunks.GPUDriven] || object(p.LazyFields.GPUDriven) ||
+		p.Scene != nil && object(p.Scene.LazyFields.GPUDriven)
+}
+
+// NeedsInstancedShaders reports whether a scene with an instanced mesh has an
+// authored shader, which bootstrap-feature-scene3d-instanced-shaders.js rewrites
+// to read the instances. Like the mount, it does not match materials to meshes.
+func (p *Probe) NeedsInstancedShaders() bool {
+	if p == nil {
+		return false
+	}
+	return len(p.InstancedMeshes) > 0 && (slices.ContainsFunc(p.InstancedMeshes, Record.authorsShader) || slices.ContainsFunc(p.Materials, Record.authorsShader)) ||
+		p.Scene.NeedsInstancedShaders()
+}
+
+func (r Record) authorsShader() bool {
+	return r.ShaderLayout != nil || strings.TrimSpace(r.CustomVertex) != "" || strings.TrimSpace(r.CustomFragment) != "" ||
+		len(r.CustomUniforms) > 0 || (r.MaterialOverride != nil && r.MaterialOverride.authorsShader())
 }
 
 // NeedsWebGPUCrowd also covers animated GLB instances. Model hydration
@@ -532,6 +669,11 @@ func (p *Probe) NeedsWebGPUCrowd() bool {
 // bootstrap-feature-scene3d-control-forms.js.
 func (p *Probe) NeedsWaterSystems() bool {
 	return p != nil && (len(p.WaterSystems) > 0 || p.Scene.NeedsWaterSystems())
+}
+
+// NeedsOffscreenWorker reports whether the scene asks to render in a worker.
+func (p *Probe) NeedsOffscreenWorker() bool {
+	return p != nil && (p.OffscreenWorker || p.Scene.NeedsOffscreenWorker())
 }
 
 // NeedsRibbons reports whether the scene declares at least one ribbon, in
@@ -628,6 +770,30 @@ func (p *Probe) NeedsClusteredLighting() bool {
 	return p != nil && (p.Environment.ClusteredLighting || p.Scene.NeedsClusteredLighting())
 }
 
+// NeedsOcean reports whether the scene declares an open ocean, which ships in
+// bootstrap-feature-scene3d-webgl-ocean.js and -webgpu-ocean.js.
+func (p *Probe) NeedsOcean() bool { return p != nil && p.ocean }
+
+// declaresOcean reports whether environment.ocean is an object, in either
+// accepted props shape; the browser ignores anything else. The byte search keeps
+// a scene without an ocean from being read a second time.
+func declaresOcean(raw json.RawMessage) bool {
+	if !bytes.Contains(raw, []byte(`"ocean"`)) {
+		return false
+	}
+	type props struct {
+		Environment struct{ Ocean json.RawMessage }
+	}
+	var shapes struct {
+		props
+		Scene props
+	}
+	// A field of the wrong type stops nothing: the rest is still decoded.
+	_ = json.Unmarshal(raw, &shapes)
+	isObject := func(v json.RawMessage) bool { return bytes.HasPrefix(bytes.TrimSpace(v), []byte("{")) }
+	return isObject(shapes.Environment.Ocean) || isObject(shapes.Scene.Environment.Ocean)
+}
+
 // NeedsOceanFFT reports whether the scene's ocean carries an active wave
 // spectrum, in either accepted props shape. Falsy spectrum placeholders (such
 // as false or 0) do not opt into spectral simulation.
@@ -669,6 +835,7 @@ func Decode(raw json.RawMessage) *Probe {
 	if len(raw) > 0 {
 		p.Err = json.Unmarshal(raw, p)
 	}
+	p.ocean = declaresOcean(raw)
 	if p.Err != nil {
 		return decodeFallback(raw, p)
 	}
@@ -781,6 +948,10 @@ func (p *Probe) finalizeDerived() {
 		if probeLazyFieldTwo(lf.SWRaster, lf.SWRasterKebab) {
 			addLazy(scenechunks.SWRaster)
 		}
+		// The software rasterizer fills the visibility buffer.
+		if p.lazyFlags[scenechunks.SWRaster] {
+			addLazy(scenechunks.VisBuffer)
+		}
 		if probeLazyFieldEnabled(lf.VSM) {
 			addLazy(scenechunks.VSM)
 		}
@@ -818,6 +989,15 @@ func (p *Probe) finalizeDerived() {
 		}
 		if probeLazyFieldTwo(lf.PipelineIDBCache, lf.PipelineIDBCacheKebab) {
 			addLazy(scenechunks.PipelineIDBCache)
+		}
+		if probeLazyFieldEnabled(lf.GPUDriven) {
+			addLazy(scenechunks.GPUDriven)
+		}
+		if probeLazyFieldEnabled(lf.Foliage) {
+			addLazy(scenechunks.Foliage)
+		}
+		if probeLazyFieldEnabled(lf.WaterWakes) {
+			addLazy(scenechunks.WaterWakes)
 		}
 	}
 	scanLazy(&p.LazyFields)
@@ -1013,10 +1193,23 @@ type WarmupProbe struct {
 	Particles   []struct {
 		Compute bool `json:"compute"`
 	} `json:"particles"`
+	// Culled is set by an entry with enough instances for the GPU cull kernel.
+	Culled bool `json:"-"`
+}
+
+// warmupCullMinInstances is SCENE_WEBGPU_BUILTIN_CULL_MIN_INSTANCES in the
+// WebGPU renderer.
+const warmupCullMinInstances = 256
+
+// WarmsCompute reports whether the warmup lists a compute particle variant or a
+// GPU-culled instanced draw, which the WebGPU renderer builds from the compute
+// chunk.
+func (w *WarmupProbe) WarmsCompute() bool {
+	return w.Culled || w.WarmsComputeParticle()
 }
 
 // WarmsComputeParticle reports whether the warmup lists a compute particle
-// variant, which the WebGPU renderer builds from the compute chunk.
+// variant.
 func (w *WarmupProbe) WarmsComputeParticle() bool {
 	for _, particle := range w.Particles {
 		if particle.Compute {
@@ -1044,8 +1237,15 @@ func (w *WarmupProbe) UnmarshalJSON(raw []byte) error {
 	if json.Unmarshal(fields["materials"], &materials) == nil {
 		for _, item := range materials {
 			var record Record
-			if json.Unmarshal(item, &record) == nil {
+			// A field of another type (instances is a count here) leaves the
+			// rest of the record readable.
+			var typed *json.UnmarshalTypeError
+			if err := json.Unmarshal(item, &record); err == nil || errors.As(err, &typed) {
 				w.Materials = append(w.Materials, record)
+			}
+			var draw struct{ Instances float64 }
+			if json.Unmarshal(item, &draw) == nil && draw.Instances >= warmupCullMinInstances {
+				w.Culled = true
 			}
 		}
 	}
@@ -1074,4 +1274,29 @@ func (i *Items) UnmarshalJSON(raw []byte) error {
 	raw = bytes.TrimSpace(raw)
 	i.Any = len(raw) > 2 && raw[0] == '[' && len(bytes.TrimSpace(raw[1:len(raw)-1])) > 0
 	return nil
+}
+
+// NeedsSceneControls reports whether the scene mounts a camera controller. It
+// matches sceneUsesControls in client/runtime/scene3d/mount-parts.ts.
+func (p *Probe) NeedsSceneControls() bool {
+	if p == nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(p.Controls)) {
+	case "orbit", "first-person", "firstperson", "fps", "fly", "free", "free-camera":
+		return true
+	}
+	return p.ControlZoom || p.HasOptics() || p.Vessel != nil && p.Vessel.NodeID != ""
+}
+
+// NeedsSceneOverlays matches sceneUsesOverlays in mount-parts.ts.
+func (p *Probe) NeedsSceneOverlays() bool {
+	return p != nil && (p.Stats.Truthy || p.Inspector.Truthy)
+}
+
+// NeedsSceneInput reports whether the props ask for picking, object drag or a
+// gizmo. A scene whose nodes alone are focusable loads the chunk from the mount.
+func (p *Probe) NeedsSceneInput() bool {
+	return p != nil && (p.DragToRotate || p.PickSignalNamespace != "" || p.EventSignalNamespace != "" ||
+		p.CursorOutputSignal != "" || p.SelectionInputSignal != "" || p.GizmoInputSignal != "")
 }

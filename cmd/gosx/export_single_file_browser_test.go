@@ -27,6 +27,7 @@ func openPacked(t *testing.T, chrome, url string, blockNetwork bool) (title stri
 	allocOpts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.ExecPath(chrome),
 		chromedp.Flag("headless", true),
+		chromedp.Flag("disable-component-update", true),
 		chromedp.Flag("no-sandbox", true),
 		chromedp.Flag("autoplay-policy", "no-user-gesture-required"),
 	)
@@ -240,7 +241,7 @@ func TestSingleFileRunsFromDiskAndOverHTTPInChrome(t *testing.T) {
 			t.Fatal(err)
 		}
 		allocCtx, cancel := chromedp.NewExecAllocator(context.Background(), append(chromedp.DefaultExecAllocatorOptions[:],
-			chromedp.ExecPath(chrome), chromedp.Flag("headless", true), chromedp.Flag("no-sandbox", true))...)
+			chromedp.ExecPath(chrome), chromedp.Flag("headless", true), chromedp.Flag("disable-component-update", true), chromedp.Flag("no-sandbox", true))...)
 		defer cancel()
 		ctx, cancelCtx := chromedp.NewContext(allocCtx)
 		defer cancelCtx()

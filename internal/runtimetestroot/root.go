@@ -304,11 +304,11 @@ func build() (string, error) {
 			}
 			return nil
 		})
-		if checkErr == nil {
-			return final, nil
+		if checkErr != nil {
+			return "", err
 		}
-		return "", err
 	}
+	runtimebundle.KeepCacheEntry(final)
 	return final, nil
 }
 

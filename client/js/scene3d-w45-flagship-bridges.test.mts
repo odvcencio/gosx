@@ -1,7 +1,11 @@
+import { createRequire } from "node:module";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
+const require = createRequire(import.meta.url);
+const { readWebGPULazyDispatchSource } = require("./scene3d-lazy-dispatch-source.ts");
 
 const read = (path: string) => fs.readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -203,7 +207,7 @@ function opticsHarness() {
   const writes: any[] = [];
   const shaderConfigs: any[] = [];
   const encoder = mockEncoder();
-  const device = {
+  const device = checkGPUBindings({
     queue: { writeBuffer(buffer: any, offset: any, data: any) { writes.push({ buffer, offset, data }); } },
     createShaderModule(descriptor: any) {
       const module = { descriptor, destroyCount: 0, destroy() { this.destroyCount++; } };
@@ -222,7 +226,7 @@ function opticsHarness() {
       return buffer;
     },
     createBindGroup(descriptor: any) { const group = { descriptor }; bindGroups.push(group); return group; },
-  };
+  });
   const window = evaluateBridge("optics-tonemap-bridge.ts", {
     OPTICS_HDR_FORMAT: "rgba16float",
     OPTICS_DISPLAY_GAMUT: "display-p3",
@@ -313,9 +317,10 @@ test("optics tonemap renders, caches by mapper/look/gamut/format, and disposes r
 });
 
 test("single-argument APIs match the lazy dispatcher call shapes", () => {
-  const dispatch = read("../runtime/scene3d/webgpu-lazy-feature-dispatch.ts");
-  assert.match(dispatch, /renderStudioIBLFrame\?\.\(wgpuLazyCtx\(s, encoder, env, frame, null\)\)/);
-  assert.match(dispatch, /renderPlanarReflectorFrame\?\.\(wgpuLazyCtx\(s, encoder, env, frame, null\)\)/);
+  const dispatch = readWebGPULazyDispatchSource();
+  assert.match(dispatch, /\["studioIBL", "studio_ibl", "StudioIBL"\]/);
+  assert.match(dispatch, /\["planarReflector", "planar_reflector", "PlanarReflector"\]/);
+  assert.match(dispatch, /"render" \+ m \+ "Frame".*wgpuLazyCtx\(s, encoder, env, frame, null\)/);
   assert.match(dispatch, /renderSelenaFrame\?\.\(wgpuLazyCtx\(s, encoder, env, f, active\)\)/);
   assert.match(dispatch, /renderOpticsTonemapFrame\(context\)/);
 });

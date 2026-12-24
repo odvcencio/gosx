@@ -5,12 +5,14 @@ import path from 'node:path';
 import vm from 'node:vm';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
+const { readSceneMountWebGLSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
+const { readSceneCoreSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const ts = createRequire(import.meta.url)('../runtime/node_modules/typescript');
 const {readSceneRendererBackendSrc} = createRequire(import.meta.url)('./scene3d-renderer-source-set.ts');
 const {webGLInstancedStreamSource} = createRequire(import.meta.url)('./scene3d-webgl-stream-source.ts');
-const source = fs.readFileSync(path.join(root, 'client/runtime/scene3d/mount-webgl.ts'), 'utf8');
+const source = readSceneMountWebGLSource();
 function functions(first, next) {
   return ts.transpileModule(source.slice(source.indexOf('  function '+first+'('), source.indexOf('  function '+next+'(')), {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
 }
@@ -21,7 +23,7 @@ function fixture() {
   c.sceneModelTransformMatrix = m => new Float32Array([m.scaleX,0,0,0,0,m.scaleY,0,0,0,0,m.scaleZ,0,m.x,0,0,1]);
   c.sceneHydrationModels = s => s.models;
   c.sceneApplyModelSkinPose = r => {r.sampledPose=r.model._crowdPose;};
-  { const core=fs.readFileSync(path.join(root,'client/js/bootstrap-src/10-runtime-scene-core.ts'),'utf8'); vm.runInContext(core.slice(core.indexOf('  function sceneCommitCrowdPoseUpdates('),core.indexOf('  // ---- Batch parent')),c); }
+  { const core=readSceneCoreSource(); vm.runInContext(core.slice(core.indexOf('  function sceneCommitCrowdPoseUpdates('),core.indexOf('  // ---- Batch parent')),c); }
   vm.runInContext(ts.transpileModule(fs.readFileSync(path.join(root,'client/runtime/scene3d/model-pose-data.ts'),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,c);
   vm.runInContext(functions('sceneStaticModelHydrationKey','sceneCommitRigidInstancePatch')+
     functions('sceneCommitRigidInstancePatch','sceneUpdateRigidInstanceMotion')+
@@ -112,11 +114,11 @@ function packedFixture() {
     Uint8Array,ArrayBuffer,DataView,Date,Promise,setTimeout});
   for (const name of ['10-runtime-primitives.ts','10-runtime-scene-utils.ts',
     '11-scene-math.ts','12-scene-geometry.ts','13-scene-material.ts','10-runtime-scene-core.ts']) {
-    let text = fs.readFileSync(path.join(root,'client/js/bootstrap-src',name),'utf8');
+    let text = name === '10-runtime-scene-core.ts' ? readSceneCoreSource() : fs.readFileSync(path.join(root,'client/js/bootstrap-src',name),'utf8');
     if (name === '10-runtime-scene-core.ts') text = text.slice(0,text.indexOf('// Scene3D shared API'));
     vm.runInContext(text,c,{filename:name});
   }
-  { const core=fs.readFileSync(path.join(root,'client/js/bootstrap-src/10-runtime-scene-core.ts'),'utf8'); vm.runInContext(core.slice(core.indexOf('  function sceneCommitCrowdPoseUpdates('),core.indexOf('  // ---- Batch parent')),c); }
+  { const core=readSceneCoreSource(); vm.runInContext(core.slice(core.indexOf('  function sceneCommitCrowdPoseUpdates('),core.indexOf('  // ---- Batch parent')),c); }
   vm.runInContext(ts.transpileModule(fs.readFileSync(path.join(root,'client/runtime/scene3d/model-pose-data.ts'),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,c);
   vm.runInContext(functions('sceneStaticModelHydrationKey','sceneCommitRigidInstancePatch')+
     functions('sceneCommitRigidInstancePatch','sceneUpdateRigidInstanceMotion')+
@@ -171,7 +173,7 @@ test('packed actor poses leave a thousand props, effects and ordinary models une
   const untouched=run("Array.from(records.rigidInstances.values()).filter(s=>!s.model.id.startsWith('actors/')).map(s=>({staged:s,model:s.model,matrix:s.objects[0].parentMatrix,revision:s._poseRevision}))");
   for(let frame=0;frame<30;frame++)assert.equal(run('submit([poseBatch()]).applied'),true);
   assert.equal(fullExpansions(),0);
-  assert.equal(expanded.length,30);
+  assert.equal(expanded.length,1,'one normalized declaration across 30 changing poses');
   assert.ok(expanded.every(b=>b.id==='actors'&&b.instances===1));
   for(const prior of untouched) {
     assert.equal(prior.staged.model,prior.model);
@@ -469,7 +471,7 @@ test('live affine group parents keep the broader hierarchy path and fresh world 
 
 test('moving model ParentNode affine poses remain live after local binary poses', () => {
   const {c,run,expanded}=packedFixture();
-  const core=fs.readFileSync(path.join(root,'client/js/bootstrap-src/10-runtime-scene-core.ts'),'utf8');
+  const core=readSceneCoreSource();
   vm.runInContext(core.slice(core.indexOf('  function sceneCrowdBatchParentObject('),core.indexOf('  // Copies the agents\' union')),c);
   run(`actors.parentNode='platform';const parent=normalizeSceneObject({id:'platform',kind:'box'},0);
     const parentGroup={parentMatrix:null};const parentSource=[];`);
@@ -640,4 +642,55 @@ test('generation reuse syncs _crowdSkin.tint and marks the batch dirty when stag
   assert.equal(run('object._crowdSkin.tint[0]'), run('gold[0]'));
   assert.equal(touched.length, 1);
   assert.equal(touched[0], run('object'));
+});
+
+test('packed pose workspaces stay private to one actor and never alias live rows', () => {
+  const {run}=packedFixture();
+  addGenericSkinPrimitives(run);
+  run('submit([poseBatch()])');
+  const entries=run('state._retainedBinaryPoseCache.batches.get(actors)');
+  const rows=entries[0].patch.crowdRows, sample=rows[0].rows;
+  assert.notEqual(sample,rows[1].rows);
+  assert.notEqual(sample,entries[1].patch.crowdRows[0].rows);
+  assert.notEqual(sample,rows[0].object._crowdSkin.rows);
+  run('submit([poseBatch()])');
+  assert.equal(entries[0].patch.crowdRows,rows);
+  assert.equal(rows[0].rows,sample);
+  // A primitive that loses its skin must not be committed again.
+  run("delete records.rigidInstancesByID.get('actors/a').staged.objects[1]._crowdSkin");
+  assert.equal(run('submit([poseBatch()]).applied'),true);
+  assert.equal(rows.length,1);
+});
+
+test('a moving crowd keeps its matrix identity and rejects later invalid actors atomically', () => {
+  const {run} = packedFixture();
+  run(`for (const id of ['actors/a','actors/b']) {
+    const part = records.rigidInstancesByID.get(id).staged.objects[0];
+    part._crowdSkin = {atlas:{}, rows:new Float32Array(3), rev:0, poseRows:(_a,_p,out)=>out};
+  }
+  const agent = records.rigidInstancesByID.get('actors/a').staged.objects[0];
+  submit([poseBatch()]);`);
+  const live = run('agent.parentMatrix');
+  const x = live[12];
+  run('submit([poseBatch()])');
+  assert.equal(run('agent.parentMatrix'),live);
+  assert.equal(live[12],x+10);
+  assert.equal(run('agent._crowdSkin.rev'),2);
+  run("records.rigidInstancesByID.get('actors/b').staged.objects[0]._crowdSkin.poseRows=()=>null");
+  assert.throws(()=>run('submit([poseBatch()])'),/retained-pose-unavailable/);
+  assert.equal(live[12],x+10);
+  assert.equal(run('agent._crowdSkin.rev'),2);
+});
+
+test("equivalent replacement declarations keep a single pair of actor pose wrappers", () => {
+  const {run} = packedFixture();
+  const wrappers = new Set();
+  for (let i = 0; i < 12; i++) {
+    run("state.instancedGLBMeshes = [{...actors},scenery,effects]");
+    assert.equal(run("submit([poseBatch()]).applied"),true);
+    wrappers.add(run("records.rigidInstancesByID.get('actors/a').staged.model"));
+  }
+  assert.equal(wrappers.size,2);
+  run("state.instancedGLBMeshes[0].src='changed.glb'");
+  assert.throws(()=>run("submit([poseBatch()])"),/retained-pose-unavailable/);
 });

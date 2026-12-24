@@ -348,11 +348,6 @@ func freeE2EPort(t *testing.T) int {
 	return port
 }
 
-func netListen(t *testing.T) (net.Listener, error) {
-	t.Helper()
-	return net.Listen("tcp", "127.0.0.1:0")
-}
-
 // browserPage is a chromedp tab with console/pageerror/request capture.
 type browserPage struct {
 	ctx        context.Context

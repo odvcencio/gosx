@@ -1,3 +1,5 @@
+//go:build !js || !wasm
+
 // End-to-end proof: a VM dispatches OpHostCall("c.StartLoop", [closure])
 // through CanvasHostReceiver, and the receiver-installed step fn
 // drives the closure via the same path canvas_js.go's TickFrame uses

@@ -5,6 +5,7 @@ const fs = require("node:fs"), path = require("node:path"), vm = require("node:v
 const ts = require("../runtime/node_modules/typescript");
 const { createContext, createWebGLRendererForPost } = require("./runtime-test-harness.ts");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
+const { checkGPUBindings } = require("./webgpu-binding-check.mts");
 
 function detailRenderer() {
   const buffers = [], textures = [], writes = [];
@@ -12,16 +13,16 @@ function detailRenderer() {
     const value = { descriptor, destroyed: false, destroy() { assert.equal(this.destroyed, false); this.destroyed = true; }, createView: () => ({}) };
     list.push(value); return value;
   };
-  const device = {
+  const device = checkGPUBindings({
     createBuffer: d => resource(buffers, d), createTexture: d => resource(textures, d),
     createBindGroup: d => d, createBindGroupLayout: d => d, createPipelineLayout: d => d,
     createShaderModule: d => d, createSampler: d => d,
     queue: { writeBuffer: (buffer, offset, data) => writes.push({ buffer, data: Array.from(data) }) },
-  };
+  });
   const c = createContext({}).context;
   Object.assign(c, { device, frameMeta: {}, bundle: {}, textureCache: {}, placeholderView: {},
     frameBindGroupLayout: {}, materialBindGroupLayout: {}, WGSL_PBR_FRAGMENT: "",
-    GPUShaderStage: { FRAGMENT: 2 }, GPUTextureUsage: { TEXTURE_BINDING: 1, RENDER_ATTACHMENT: 2 },
+    GPUShaderStage: { FRAGMENT: 2 }, GPUTextureUsage: { TEXTURE_BINDING: 0x4, RENDER_ATTACHMENT: 0x10 },
     GPUBufferUsage: { UNIFORM: 1, COPY_DST: 2 }, wgpuLoadTexture: () => null });
   c.s = { device }; c.pipeState = { detailResources: undefined, detailEnabled: true };
   c.gpuRes = { textureCache: c.textureCache, placeholderView: c.placeholderView, frameBindGroupLayout: c.frameBindGroupLayout, materialBindGroupLayout: c.materialBindGroupLayout };
@@ -33,7 +34,7 @@ function detailRenderer() {
   c.sceneWebGPUBakeDetailAtlas = () => {};
   c.wgpuLoadTexture = () => null;
   const start = renderer.indexOf("    pipeState.detailResources = sceneWebGPUPrepareDetailFrame");
-  const end = renderer.indexOf("    var frameNowMS", start);
+  const end = renderer.indexOf("    const { frameNowMS", start);
   assert.ok(start >= 0 && end > start);
   const prepare = renderer.indexOf("    pipeState.detailResources = sceneWebGPUEnsureDetailResources");
   const prepareEnd = renderer.indexOf("\n", prepare);

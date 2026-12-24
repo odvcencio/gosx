@@ -1,11 +1,11 @@
 package version
 
 // Current is the canonical GoSX release tag.
-const Current = "v0.69.0"
+const Current = "v0.70.0"
 
 // Number is Current without the leading tag prefix. Keep this constant in sync
 // with Current so packages that historically expose bare semver remain stable.
-const Number = "0.69.0"
+const Number = "0.70.0"
 
 // MinGo is the lowest Go toolchain release that can build GoSX. It must equal
 // the go directive in the repository go.mod.
@@ -18,4 +18,4 @@ const Number = "0.69.0"
 // emitting 1.25.1.
 //
 // TestMinGoMatchesGoModDirective reads go.mod and fails if they part company.
-const MinGo = "1.26"
+const MinGo = "1.26.0"

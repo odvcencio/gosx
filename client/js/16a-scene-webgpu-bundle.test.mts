@@ -83,7 +83,7 @@ function createContext() {
     isFinite,
     performance: { now: () => 0 },
     GPUBufferUsage: { UNIFORM: 1, COPY_DST: 2, MAP_READ: 4, VERTEX: 8, STORAGE: 16, COPY_SRC: 32, INDIRECT: 64 },
-    GPUTextureUsage: { RENDER_ATTACHMENT: 1, COPY_SRC: 2, TEXTURE_BINDING: 4, COPY_DST: 8, STORAGE_BINDING: 16 },
+    GPUTextureUsage: { RENDER_ATTACHMENT: 0x10, COPY_SRC: 0x1, TEXTURE_BINDING: 0x4, COPY_DST: 0x2, STORAGE_BINDING: 0x8 },
     GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
     GPUMapMode: { READ: 1, WRITE: 2 },
   };
@@ -466,10 +466,10 @@ test("every excluded draw path names itself", () => {
     ["disabled", "disabled"],
     ["hasWater", "water"],
     ["hasPoints", "points"],
-    ["hasLabels", "labels"],
-    ["hasScreenLines", "screen-lines"],
+    ["hasLabels", ""],
+    ["hasScreenLines", ""],
     ["hasSurfaces", "surfaces"],
-    ["hasWorldLines", "world-lines"],
+    ["hasWorldLines", ""],
     ["hasDynamicMeshes", "dynamic-meshes"],
   ];
   for (const [flag, reason] of cases) {

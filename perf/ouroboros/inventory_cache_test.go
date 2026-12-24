@@ -55,3 +55,49 @@ func TestCollectCacheReturnsMutationIsolatedInventory(t *testing.T) {
 		t.Fatalf("caller mutations escaped into cached nested data: overlay=%+v pixels=%+v", second.Overlay, second.Pixels)
 	}
 }
+
+// Git deletes its own lock files while a walk is running: "git commit" starts
+// maintenance in the background.
+func TestInventoryStampIgnoresVanishingAndObjectFiles(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "main.go", "package main\n")
+	writeFile(t, root, ".git/HEAD", "ref: refs/heads/main\n")
+	writeFile(t, root, ".git/objects/ab/one", "object\n")
+	stamp := func() string {
+		t.Helper()
+		s, err := repositoryInventoryStamp(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	before := stamp()
+	writeFile(t, root, ".git/objects/cd/two", "object\n")
+	if stamp() != before {
+		t.Error("a new git object changed the stamp")
+	}
+	writeFile(t, root, ".git/refs/heads/main", "0123\n")
+	if stamp() == before {
+		t.Error("a new commit on the branch did not change the stamp")
+	}
+
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		lock := filepath.Join(root, ".git", "index.lock")
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = os.WriteFile(lock, nil, 0o600)
+				_ = os.Remove(lock)
+			}
+		}
+	}()
+	defer func() { close(stop); <-done }()
+	for range 2000 {
+		stamp()
+	}
+}

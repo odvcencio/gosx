@@ -1,6 +1,8 @@
 module m31labs.dev/gosx/netplay/webrtc
 
-go 1.26
+go 1.26.0
+
+toolchain go1.26.12
 
 require (
 	github.com/gorilla/websocket v1.5.3
@@ -10,7 +12,7 @@ require (
 )
 
 require (
-	github.com/andybalholm/brotli v1.2.2 // indirect
+	github.com/andybalholm/brotli v1.2.7 // indirect
 	github.com/evanw/esbuild v0.28.1 // indirect
 	github.com/foobaz/go-zopfli v0.0.0-20260611111302-2b73a4c8c2e9 // indirect
 	github.com/google/uuid v1.6.0 // indirect
@@ -33,13 +35,13 @@ require (
 	github.com/tdewolff/minify/v2 v2.24.13 // indirect
 	github.com/tdewolff/parse/v2 v2.8.12 // indirect
 	github.com/wlynxg/anet v0.0.5 // indirect
-	golang.org/x/crypto v0.49.0 // indirect
-	golang.org/x/net v0.52.0 // indirect
-	golang.org/x/sys v0.43.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/time v0.14.0 // indirect
 	m31labs.dev/elio v0.6.1-0.20261203104104-6e60fc0d34de // indirect
 	m31labs.dev/prism v0.1.3 // indirect
-	m31labs.dev/selena v0.10.1-0.20261221023211-92bc2cf30711 // indirect
+	m31labs.dev/selena v0.10.1-0.20261221173005-13b0713d329d // indirect
 	m31labs.dev/turboquant v0.2.1 // indirect
 )
 

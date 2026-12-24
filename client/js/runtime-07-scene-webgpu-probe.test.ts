@@ -44,7 +44,7 @@ test("Scene3D resource readiness is canvas-scoped and detach-safe", () => {
 
   assert.match(mount, /target\.addEventListener\("gosx:scene3d:resource-ready", onSceneResourceReady\)/);
   assert.match(mount, /target\.removeEventListener\("gosx:scene3d:resource-ready", onSceneResourceReady\)/);
-  assert.match(mount, /function onSceneResourceReady\(\)[\s\S]{0,120}!disposed[\s\S]{0,120}scheduleRender\("resource-ready"\)/);
+  assert.match(mount, /function onSceneResourceReady\(event\s*\)[\s\S]{0,60}!disposed[\s\S]{0,60}scheduleRender\([^\n]{0,60}"resource-ready"\)/);
   assert.match(webgl, /new CustomEvent\("gosx:scene3d:resource-ready"\)/);
   assert.match(webgpu, /new CustomEvent\("gosx:scene3d:resource-ready"\)/);
 });
@@ -66,11 +66,11 @@ test("Scene3D instanced meshes are WebGPU-native", () => {
   assert.doesNotMatch(mount, /instanced-meshes/);
 });
 
-test("Scene3D WebGPU PBR meshes cull opaque backfaces while keeping doubleSided GLB surfaces unculled", () => {
+test("Scene3D WebGPU PBR meshes cull backfaces of every blend mode while keeping doubleSided GLB surfaces unculled", () => {
   const webgpu = readSceneRendererBackendSrc("webgpu");
 
   assert.match(webgpu, /function wgpuPBRCullMode/);
-  assert.match(webgpu, /blendMode === "opaque" && !ds \? "back" : "none"/);
+  assert.match(webgpu, /return ds \? "none" : "back";/);
   assert.match(webgpu, /function wgpuCreatePBRPipeline/);
   assert.match(webgpu, /label: "gosx-pbr-" \+ \(instance \? instance \+ "-" : ""\) \+ blendMode[\s\S]*primitive: \{ topology: "triangle-list", cullMode: cullMode, frontFace: signedSampleCount < 0 \? "cw" : "ccw" \}/);
   assert.match(webgpu, /multisample: \{ count: Math\.max\(1, Math\.floor\(Math\.abs\(signedSampleCount\) \|\| 1\)\) \}/);
@@ -120,7 +120,7 @@ test("Scene3D world lines and textured surfaces are WebGPU-native", () => {
   assert.match(webgpu, /function drawSurfaceEntries\(drawState\s*, device\s*, renderPass\s*, bundle\s*, materials\s*, passName\s*, frameBindGroup\s*\)/);
   assert.match(webgpu, /buildSceneWorldDrawPlan\(bundle, drawState\.worldDrawScratch\)/);
   assert.match(webgpu, /expandSceneThickLineIntoScratch\(/);
-  assert.match(webgpu, /setIndexBuffer\(indexBuffer, "uint16"\)/);
+  assert.match(webgpu, /setIndexBuffer\(indexBuffer, indexData\.data\.BYTES_PER_ELEMENT === 4 \? "uint32" : "uint16"\)/);
   assert.match(webgpu, /getSceneColorPipeline\(drawState\.pipeState, drawState\.gpuRes, device, entry\.space === "clip" \? "clip" : "world", topology, blend, depthWrite\)/);
   assert.doesNotMatch(webgpu, /Array\.isArray\(bundle && bundle\.surfaces\)[\s\S]{0,120}return false/);
   assert.doesNotMatch(webgpu, /Array\.isArray\(bundle && bundle\.lines\)[\s\S]{0,120}return false/);
@@ -128,7 +128,7 @@ test("Scene3D world lines and textured surfaces are WebGPU-native", () => {
   assert.doesNotMatch(mount, /source && source\.worldLineWidths/);
   assert.doesNotMatch(mount, /return "surfaces"/);
   assert.doesNotMatch(mount, /return "lines"/);
-  assert.match(mount, /return "line-styles"/);
+  assert.doesNotMatch(mount, /line-styles/);
 });
 
 test("Scene3D WebGPU supports tiered MSAA render targets", () => {

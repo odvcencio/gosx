@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const ts: any = require("../runtime/node_modules/typescript");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
+const { readWebGPULazyDispatchSource } = require("./scene3d-lazy-dispatch-source.ts");
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 function transpile(source: string, fileName: string): string {
@@ -60,9 +61,10 @@ test("lazy GI and path tracer outputs are handed through transparency and post p
     },
   };
   const context = vm.createContext({ window, Array, Boolean, Object, Promise });
-  const dispatchSource = findRendererModule((source) => source.includes("function wgpuLazyPostFrame"));
+  const dispatchSource = readWebGPULazyDispatchSource();
   vm.runInContext(transpile(dispatchSource, "renderer-dispatch.ts"), context);
-  const state = { device: {}, postProcessor: {} };
+  const copies: unknown[][] = [];
+  const state = { device: {}, postProcessor: { copySceneColor(_encoder: unknown, from: unknown, to: unknown) { copies.push([from, to]); } } };
   const frame = {
     bundle: { environment: { gi: true, pathTracer: true }, lights: [] },
     postTarget: { colorView: hdrView },
@@ -70,12 +72,10 @@ test("lazy GI and path tracer outputs are handed through transparency and post p
 
   const output = (context as any).wgpuLazyPostFrame(state, {}, frame);
   assert.equal(calls.gi?.colorView, hdrView);
-  assert.equal(calls.gi?.hdrOutputView, hdrView);
-  assert.equal(calls.gi?.outputView, hdrView);
   assert.equal(calls.pathTracer?.colorView, giView);
-  assert.equal(calls.pathTracer?.hdrOutputView, hdrView);
-  assert.equal(calls.pathTracer?.outputView, hdrView);
-  assert.equal(output, pathView);
+  for (const call of [calls.gi, calls.pathTracer]) assert.equal(call?.hdrOutputView ?? call?.outputView, undefined, "a compute pass cannot write the texture it reads");
+  assert.deepEqual(copies, [[pathView, hdrView]], "the last output goes back into the scene target");
+  assert.equal(output, hdrView);
 
   const renderer = readSceneRendererBackendSrc("webgpu");
   assert.match(renderer, /var lazyColor = wgpuLazyPostFrame\(s, encoder, f\) \|\| f\.postTarget\.colorView/);

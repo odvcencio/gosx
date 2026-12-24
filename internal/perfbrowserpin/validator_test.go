@@ -28,8 +28,8 @@ func TestStructuralMutationsFailClosed(t *testing.T) {
 		{
 			name: "go-tests timeout regression",
 			mutate: replace(
-				"  go-tests:\n    runs-on: ubuntu-latest\n    timeout-minutes: 25",
-				"  go-tests:\n    runs-on: ubuntu-latest\n    timeout-minutes: 20",
+				"  go-tests:\n    runs-on: ubuntu-latest\n    timeout-minutes: 15",
+				"  go-tests:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10",
 			),
 			want: "go-tests job.timeout-minutes",
 		},
@@ -76,8 +76,8 @@ func TestStructuralMutationsFailClosed(t *testing.T) {
 		{
 			name: "browser checkout redirects to main",
 			mutate: replaceBrowserOnce(
-				"      - name: Check out repository\n        uses: actions/checkout@v4\n",
-				"      - name: Check out repository\n        uses: actions/checkout@v4\n        with:\n          ref: main\n",
+				"      - name: Check out repository\n        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n",
+				"      - name: Check out repository\n        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n        with:\n          ref: main\n",
 			),
 			want: "repository checkout: unexpected field \"with\"",
 		},
@@ -113,14 +113,14 @@ func TestStructuralMutationsFailClosed(t *testing.T) {
 		{
 			name: "pinned action prefix",
 			mutate: replace(
-				"      - name: Set up pinned Chromium for perf budget\n        id: perf-chrome\n        uses: browser-actions/setup-chrome@v2",
+				"      - name: Set up pinned Chromium for perf budget\n        id: perf-chrome\n        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0",
 				"      - name: Set up pinned Chromium for perf budget\n        id: perf-chrome\n        uses: browser-actions/setup-chrome@v20",
 			),
 			want: "pinned perf browser setup.uses",
 		},
 		{
 			name:   "latest action prefix",
-			mutate: replaceBrowserOnce("        uses: browser-actions/setup-chrome@v1", "        uses: browser-actions/setup-chrome@v10"),
+			mutate: replaceBrowserOnce("        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1.7.3", "        uses: browser-actions/setup-chrome@v10"),
 			want:   "latest browser setup.uses",
 		},
 		{
@@ -221,24 +221,24 @@ func TestStructuralMutationsFailClosed(t *testing.T) {
 		{
 			name: "browser job skipped",
 			mutate: replace(
-				"  browser-tests:\n    needs: changes\n    if: "+changedLaneIf("browser_e2e", true)+"\n",
-				"  browser-tests:\n    needs: changes\n    if: false\n",
+				"  browser-tests:\n    if: "+pushOnlyIf+"\n",
+				"  browser-tests:\n    if: false\n",
 			),
 			want: "browser-tests job.if",
 		},
 		{
-			name: "browser job reverts to pushes only",
+			name: "browser job weakens push-only condition",
 			mutate: replace(
-				"  browser-tests:\n    needs: changes\n    if: "+changedLaneIf("browser_e2e", true)+"\n",
-				"  browser-tests:\n    needs: changes\n    if: "+"${{ !cancelled() && github.event_name != 'pull_request' }}"+"\n",
+				"  browser-tests:\n    if: "+pushOnlyIf+"\n",
+				"  browser-tests:\n    if: ${{ github.event_name == 'workflow_dispatch' }}\n",
 			),
 			want: "browser-tests job.if",
 		},
 		{
-			name: "browser job draft gate omitted",
+			name: "browser job if omitted",
 			mutate: replace(
-				"  browser-tests:\n    needs: changes\n    if: "+changedLaneIf("browser_e2e", true)+"\n",
-				"  browser-tests:\n    needs: changes\n",
+				"  browser-tests:\n    if: "+pushOnlyIf+"\n",
+				"  browser-tests:\n",
 			),
 			want: "browser-tests job: missing field \"if\"",
 		},
@@ -373,8 +373,8 @@ func TestStructuralMutationsFailClosed(t *testing.T) {
 		{
 			name: "aggregate needs reordered",
 			mutate: replace(
-				"      - go-tests\n      - go-desktop-fuzz\n",
-				"      - go-desktop-fuzz\n      - go-tests\n",
+				"      - go-tests\n      - go-tests-b\n",
+				"      - go-tests-b\n      - go-tests\n",
 			),
 			want: "aggregate test job.needs",
 		},
@@ -448,12 +448,12 @@ func TestStructuralMutationsFailClosed(t *testing.T) {
 			want: "aggregate dependency assertion.env.DRAFT_PULL_REQUEST",
 		},
 		{
-			name: "aggregate fuzz binding omitted",
+			name: "aggregate scene3d binding omitted",
 			mutate: replace(
-				"          FUZZ: ${{ needs.changes.outputs.fuzz }}\n",
+				"          SCENE3D: ${{ needs.changes.outputs.scene3d }}\n",
 				"",
 			),
-			want: "aggregate dependency assertion.env: missing field \"FUZZ\"",
+			want: "aggregate dependency assertion.env: missing field \"SCENE3D\"",
 		},
 		{
 			name: "aggregate water runner binding omitted",
@@ -474,8 +474,8 @@ func TestStructuralMutationsFailClosed(t *testing.T) {
 		{
 			name: "aggregate assertion reordered",
 			mutate: replace(
-				"            \"go-tests=$GO_TESTS_RESULT\" \\\n            \"go-desktop-fuzz=$GO_DESKTOP_FUZZ_RESULT\" \\\n",
-				"            \"go-desktop-fuzz=$GO_DESKTOP_FUZZ_RESULT\" \\\n            \"go-tests=$GO_TESTS_RESULT\" \\\n",
+				"            \"go-tests=$GO_TESTS_RESULT\" \\\n            \"go-tests-b=$GO_TESTS_B_RESULT\" \\\n",
+				"            \"go-tests-b=$GO_TESTS_B_RESULT\" \\\n            \"go-tests=$GO_TESTS_RESULT\" \\\n",
 			),
 			want: "aggregate dependency assertion.run",
 		},
@@ -580,24 +580,24 @@ func TestStableRendererProofComposition(t *testing.T) {
 		{
 			name: "stable job skipped",
 			mutate: replace(
-				"  scene3d-v1-browser-renderer-proof:\n    needs: changes\n    if: "+changedLaneIf("scene3d", true)+"\n",
-				"  scene3d-v1-browser-renderer-proof:\n    needs: changes\n    if: false\n",
+				"  scene3d-v1-browser-renderer-proof:\n    if: "+pushOnlyIf+"\n",
+				"  scene3d-v1-browser-renderer-proof:\n    if: false\n",
 			),
 			want: "stable Scene3D renderer proof job.if",
 		},
 		{
-			name: "stable job draft gate omitted",
+			name: "stable job if omitted",
 			mutate: replace(
-				"  scene3d-v1-browser-renderer-proof:\n    needs: changes\n    if: "+changedLaneIf("scene3d", true)+"\n",
-				"  scene3d-v1-browser-renderer-proof:\n    needs: changes\n",
+				"  scene3d-v1-browser-renderer-proof:\n    if: "+pushOnlyIf+"\n",
+				"  scene3d-v1-browser-renderer-proof:\n",
 			),
 			want: "stable Scene3D renderer proof job: missing field \"if\"",
 		},
 		{
 			name: "stable checkout redirects to main",
 			mutate: replaceStableOnce(
-				"      - name: Check out repository\n        uses: actions/checkout@v4\n",
-				"      - name: Check out repository\n        uses: actions/checkout@v4\n        with:\n          ref: main\n",
+				"      - name: Check out repository\n        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n",
+				"      - name: Check out repository\n        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n        with:\n          ref: main\n",
 			),
 			want: "repository checkout: unexpected field \"with\"",
 		},
@@ -705,8 +705,8 @@ func TestAdapterProofComposition(t *testing.T) {
 		{
 			name: "adapter setup action regresses",
 			mutate: replaceAdapterOnce(
-				"        uses: browser-actions/setup-chrome@v2",
-				"        uses: browser-actions/setup-chrome@v1",
+				"        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0",
+				"        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1.7.3",
 			),
 			want: "Scene3D adapter proof browser setup.uses",
 		},
@@ -721,24 +721,24 @@ func TestAdapterProofComposition(t *testing.T) {
 		{
 			name: "adapter job skipped",
 			mutate: replace(
-				"  scene3d-v1-adapter-proof:\n    needs: changes\n    if: "+changedLaneIf("scene3d", true)+"\n",
-				"  scene3d-v1-adapter-proof:\n    needs: changes\n    if: false\n",
+				"  scene3d-v1-adapter-proof:\n    if: "+pushOnlyIf+"\n",
+				"  scene3d-v1-adapter-proof:\n    if: false\n",
 			),
 			want: "Scene3D adapter proof job.if",
 		},
 		{
-			name: "adapter job draft gate omitted",
+			name: "adapter job if omitted",
 			mutate: replace(
-				"  scene3d-v1-adapter-proof:\n    needs: changes\n    if: "+changedLaneIf("scene3d", true)+"\n",
-				"  scene3d-v1-adapter-proof:\n    needs: changes\n",
+				"  scene3d-v1-adapter-proof:\n    if: "+pushOnlyIf+"\n",
+				"  scene3d-v1-adapter-proof:\n",
 			),
 			want: "Scene3D adapter proof job: missing field \"if\"",
 		},
 		{
 			name: "adapter checkout redirects to main",
 			mutate: replaceAdapterOnce(
-				"      - name: Check out repository\n        uses: actions/checkout@v4\n",
-				"      - name: Check out repository\n        uses: actions/checkout@v4\n        with:\n          ref: main\n",
+				"      - name: Check out repository\n        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n",
+				"      - name: Check out repository\n        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n        with:\n          ref: main\n",
 			),
 			want: "repository checkout: unexpected field \"with\"",
 		},
@@ -886,18 +886,15 @@ func TestAggregateDomainSkips(t *testing.T) {
 		job     string
 		domains []string
 	}{
-		{"go-desktop-fuzz", []string{"DESKTOP", "FUZZ"}}, {"desktop-macos", []string{"DESKTOP"}},
 		{"js-tests", []string{"JS_CLIENT"}}, {"js-tests-b", []string{"JS_CLIENT"}},
 		{"js-tests-scene3d", []string{"SCENE3D"}}, {"js-tests-scene3d-b", []string{"SCENE3D"}},
-		{"scene3d-v1-browser-renderer-proof", []string{"SCENE3D"}}, {"scene3d-v1-adapter-proof", []string{"SCENE3D"}},
-		{"wasm-tests", []string{"WASM"}}, {"wire-gates", []string{"JS_CLIENT", "WASM", "BROWSER"}},
+		{"js-tests-scene3d-c", []string{"SCENE3D"}},
+		{"shader-validation", []string{"SCENE3D"}},
 		{"go-nested-modules", []string{"NESTED_MODS"}},
-		{"browser-tests", []string{"BROWSER_E2E"}}, {"browser-tests-b", []string{"BROWSER_E2E"}},
-		{"browser-tests-c", []string{"BROWSER_E2E"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.job, func(t *testing.T) {
-			disabled := []string{"EVENT_NAME=pull_request", "DESKTOP=false", "FUZZ=false", "JS_CLIENT=false", "SCENE3D=false", "WASM=false", "BROWSER=false", "BROWSER_E2E=false", "NESTED_MODS=false"}
+			disabled := []string{"EVENT_NAME=pull_request", "JS_CLIENT=false", "SCENE3D=false", "NESTED_MODS=false"}
 			if output, err := runAggregateWithEnv(t, needs, false, tc.job, "skipped", disabled); err != nil {
 				t.Fatalf("disabled domain skip rejected: %v\n%s", err, output)
 			}
@@ -914,19 +911,40 @@ func TestAggregateDomainSkips(t *testing.T) {
 			}
 		})
 	}
-	if output, err := runAggregateWithEnv(t, needs, false, "go-tests", "skipped", []string{"EVENT_NAME=pull_request"}); err == nil {
-		t.Fatalf("unconditional job skip accepted: %s", output)
+	for _, job := range []string{"go-tests", "go-tests-b", "go-tests-c"} {
+		if output, err := runAggregateWithEnv(t, needs, false, job, "skipped", []string{"EVENT_NAME=pull_request"}); err == nil {
+			t.Fatalf("unconditional job %s skip accepted: %s", job, output)
+		}
 	}
 }
 
 func TestAggregateAcceptsMainOnlyJobSkipOnPullRequest(t *testing.T) {
 	needs := aggregateNeeds(true)
-	const job = "go-runtime-without-bundles"
-	if output, err := runAggregateWithEnv(t, needs, false, job, "skipped", []string{"EVENT_NAME=pull_request"}); err != nil {
-		t.Fatalf("pull request skip rejected: %v\n%s", err, output)
-	}
-	if output, err := runAggregateWithEnv(t, needs, false, job, "skipped", []string{"EVENT_NAME=push"}); err == nil {
-		t.Fatalf("push skip accepted: %s", output)
+	for _, job := range []string{
+		"go-desktop-fuzz",
+		"desktop-macos",
+		"go-race-tests",
+		"go-race-cli",
+		"go-cli-tests",
+		"go-cli-tests-b",
+		"go-cli-tests-c",
+		"go-runtime-without-bundles",
+		"wasm-tests",
+		"wire-gates",
+		"scene3d-v1-browser-renderer-proof",
+		"scene3d-v1-adapter-proof",
+		"browser-tests",
+		"browser-tests-b",
+		"browser-tests-c",
+	} {
+		t.Run(job, func(t *testing.T) {
+			if output, err := runAggregateWithEnv(t, needs, false, job, "skipped", []string{"EVENT_NAME=pull_request"}); err != nil {
+				t.Fatalf("pull request skip rejected: %v\n%s", err, output)
+			}
+			if output, err := runAggregateWithEnv(t, needs, false, job, "skipped", []string{"EVENT_NAME=push"}); err == nil {
+				t.Fatalf("push skip accepted: %s", output)
+			}
+		})
 	}
 }
 
@@ -1089,10 +1107,10 @@ func shadowLatestSetup(t *testing.T, source string) string {
 		"    steps:\n" +
 		"      - name: Set up Chrome\n" +
 		"        id: chrome\n" +
-		"        uses: browser-actions/setup-chrome@v1\n\n"
+		"        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1.7.3\n\n"
 	source = replaceOnce(t, source, "  browser-tests:\n", shadow+"  browser-tests:\n")
 	return replaceBrowserOnce(
-		"        uses: browser-actions/setup-chrome@v1",
+		"        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1.7.3",
 		"        uses: browser-actions/setup-chrome@v10",
 	)(t, source)
 }
@@ -1178,16 +1196,16 @@ func ensureStableProof(t *testing.T, source string) string {
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up stable Chrome for Testing
         id: chrome
-        uses: browser-actions/setup-chrome@v2
+        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
         with:
           chrome-version: stable
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22.23.4'
 
@@ -1237,7 +1255,7 @@ func ensureStableProof(t *testing.T, source string) string {
 
       - name: Upload Scene3D proof diagnostics
         if: ${{ failure() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: scene3d-v1-cubic-proof-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gosx-cubic-proof
@@ -1260,20 +1278,19 @@ func ensureStableProof(t *testing.T, source string) string {
 // shard that loses its draft gate, its timeout, its shard number, or its slot
 // in the aggregate would drop tests from CI without a failing check.
 func TestShardLaneMutationsFailClosed(t *testing.T) {
-	const draftGate = "    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}\n"
 	tests := []struct {
 		name   string
 		mutate func(*testing.T, string) string
 		want   string
 	}{
 		{
-			name:   "browser-tests-b draft gate removed",
-			mutate: replaceJobOnce("browser-tests-b", "    if: "+changedLaneIf("browser_e2e", true)+"\n", ""),
+			name:   "browser-tests-b if removed",
+			mutate: replaceJobOnce("browser-tests-b", "    if: "+pushOnlyIf+"\n", ""),
 			want:   "browser-tests-b job: missing field \"if\"",
 		},
 		{
-			name:   "browser-tests-c uses the wrong domain",
-			mutate: replaceJobOnce("browser-tests-c", changedLaneIf("browser_e2e", true), changedLaneIf("browser", true)),
+			name:   "browser-tests-c weakens push-only condition",
+			mutate: replaceJobOnce("browser-tests-c", pushOnlyIf, "${{ github.event_name == 'workflow_dispatch' }}"),
 			want:   "browser-tests-c job.if",
 		},
 		{
@@ -1332,6 +1349,26 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 			want:   "browser-tests-c job is missing",
 		},
 		{
+			name:   "browser-tests-d repeats shard 2",
+			mutate: replaceJobOnce("browser-tests-d", "E2E_SHARD=3", "E2E_SHARD=2"),
+			want:   "browser docs E2E gate.run",
+		},
+		{
+			name:   "browser-tests-d job removed",
+			mutate: removeJobAndSlot("browser-tests-d", "BROWSER_TESTS_D_RESULT"),
+			want:   "browser-tests-d job is missing",
+		},
+		{
+			name:   "browser-tests-e repeats shard 3",
+			mutate: replaceJobOnce("browser-tests-e", "E2E_SHARD=4", "E2E_SHARD=3"),
+			want:   "browser docs E2E gate.run",
+		},
+		{
+			name:   "browser-tests-e job removed",
+			mutate: removeJobAndSlot("browser-tests-e", "BROWSER_TESTS_E_RESULT"),
+			want:   "browser-tests-e job is missing",
+		},
+		{
 			name:   "js-tests-b repeats the runtime group",
 			mutate: replaceJobOnce("js-tests-b", "NODE_TEST_GROUP=other", "NODE_TEST_GROUP=runtime"),
 			want:   "js-tests-b job shard step.run",
@@ -1370,6 +1407,11 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 			name:   "js-tests-scene3d repeats the runtime group",
 			mutate: replaceJobOnce("js-tests-scene3d", "NODE_TEST_GROUP=scene3d", "NODE_TEST_GROUP=runtime"),
 			want:   "js-tests-scene3d job shard step.run",
+		},
+		{
+			name:   "js-tests-scene3d shard env pinned to shard 0",
+			mutate: replaceJobOnce("js-tests-scene3d", "NODE_TEST_SHARD: ${{ matrix.shard }}/2", "NODE_TEST_SHARD: 0/2"),
+			want:   "js-tests-scene3d job shard step.env.NODE_TEST_SHARD",
 		},
 		{
 			name:   "js-tests-scene3d shard step ignores failure",
@@ -1427,6 +1469,21 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 			want:   "aggregate test job.needs",
 		},
 		{
+			name:   "js-tests-scene3d-c repeats the second scene3d group",
+			mutate: replaceJobOnce("js-tests-scene3d-c", "NODE_TEST_GROUP=scene3d-c", "NODE_TEST_GROUP=scene3d-b"),
+			want:   "js-tests-scene3d-c job shard step.run",
+		},
+		{
+			name:   "js-tests-scene3d-c job removed",
+			mutate: removeJobAndSlot("js-tests-scene3d-c", "JS_TESTS_SCENE3D_C_RESULT"),
+			want:   "js-tests-scene3d-c job is missing",
+		},
+		{
+			name:   "aggregate drops js-tests-scene3d-c",
+			mutate: removeAggregateSlot("js-tests-scene3d-c", "JS_TESTS_SCENE3D_C_RESULT"),
+			want:   "aggregate test job.needs",
+		},
+		{
 			name:   "js-tests-scene3d-b repeats the first scene3d group",
 			mutate: replaceJobOnce("js-tests-scene3d-b", "NODE_TEST_GROUP=scene3d-b", "NODE_TEST_GROUP=scene3d"),
 			want:   "js-tests-scene3d-b job shard step.run",
@@ -1437,13 +1494,13 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 			want:   "js-tests-scene3d job shard step.run",
 		},
 		{
-			name:   "go-cli-tests-c draft gate removed",
-			mutate: replaceJobOnce("go-cli-tests-c", draftGate, ""),
+			name:   "go-cli-tests-c if removed",
+			mutate: replaceJobOnce("go-cli-tests-c", "    if: "+pushOnlyIf+"\n", ""),
 			want:   "go-cli-tests-c job: missing field \"if\"",
 		},
 		{
-			name:   "go-cli-tests-b draft gate weakened",
-			mutate: replaceJobOnce("go-cli-tests-b", "!github.event.pull_request.draft }}", "github.event.pull_request.draft }}"),
+			name:   "go-cli-tests-b push-only condition weakened",
+			mutate: replaceJobOnce("go-cli-tests-b", "!= 'pull_request' }}", "== 'workflow_dispatch' }}"),
 			want:   "go-cli-tests-b job.if",
 		},
 		{
@@ -1474,6 +1531,16 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 		{
 			name:   "aggregate drops browser-tests-c",
 			mutate: removeAggregateSlot("browser-tests-c", "BROWSER_TESTS_C_RESULT"),
+			want:   "aggregate test job.needs",
+		},
+		{
+			name:   "aggregate drops browser-tests-d",
+			mutate: removeAggregateSlot("browser-tests-d", "BROWSER_TESTS_D_RESULT"),
+			want:   "aggregate test job.needs",
+		},
+		{
+			name:   "aggregate drops browser-tests-e",
+			mutate: removeAggregateSlot("browser-tests-e", "BROWSER_TESTS_E_RESULT"),
 			want:   "aggregate test job.needs",
 		},
 		{
@@ -1601,7 +1668,7 @@ func TestBrowserEvidenceMutationsFailClosed(t *testing.T) {
 				{"browser requirement dropped", "          GOSX_REQUIRE_CHROME: \"1\"\n", "", "browser docs E2E gate.env"},
 				{"browser requirement weakened", "GOSX_REQUIRE_CHROME: \"1\"", "GOSX_REQUIRE_CHROME: \"0\"", "browser docs E2E gate.env.GOSX_REQUIRE_CHROME"},
 				{"upload skips successful evidence", "        if: always()", "        if: failure()", "browser behavior evidence upload.if"},
-				{"upload action changed", "if: always()\n        uses: actions/upload-artifact@v4", "if: always()\n        uses: actions/upload-artifact@v5", "browser behavior evidence upload.uses"},
+				{"upload action changed", "if: always()\n        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2", "if: always()\n        uses: actions/upload-artifact@v5", "browser behavior evidence upload.uses"},
 				{"artifact shard changed", "name: " + artifactName, "name: wrong-shard", "browser behavior evidence upload.with.name"},
 				{"upload directory redirected", "path: ${{ runner.temp }}/gosx-e2e-proof", "path: /other-proof", "browser behavior evidence upload.with.path"},
 				{"retention changed", "retention-days: 14", "retention-days: 15", "browser behavior evidence upload.with.retention-days"},

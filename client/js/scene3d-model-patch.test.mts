@@ -10,10 +10,11 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+const { readSceneMountWebGLSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const ts = createRequire(import.meta.url)('../runtime/node_modules/typescript');
-const mount = fs.readFileSync(path.join(root, 'client/runtime/scene3d/mount-webgl.ts'), 'utf8');
+const mount = readSceneMountWebGLSource();
 const looks = ts.transpileModule(fs.readFileSync(path.join(root, 'client/runtime/scene3d/model-looks.ts'), 'utf8'),
   { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 function functions(first: any, next: any) {

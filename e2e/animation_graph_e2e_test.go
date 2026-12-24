@@ -266,6 +266,7 @@ func runAnimationScript(t *testing.T, ctx context.Context, backend string, heroP
   if (!window.__animRigs) { window.__animRigs = true; for (const [h, j] of %s) api.defineAnimationRig(h, j); }
   const bytes = Uint8Array.from(atob(%q), c => c.charCodeAt(0));
   const result = api.dispatchAnimationFrame("anim-root", bytes);
+  window.__animDrawn = el.__gosxScene3DHandle?.getFrameStats().completeFrames;
   const out = {}, buf = new Float64Array(80);
   for (const id of ["hero", "twin"]) { const n = api.animationFeedback("anim-root", id, buf); out[id] = Array.from(buf.subarray(0, n)); }
   return JSON.stringify({ready: true, result, feedback: out, backend});
@@ -318,6 +319,17 @@ func runAnimationScript(t *testing.T, ctx context.Context, backend string, heroP
 	}
 	if !matched {
 		t.Fatalf("twin never matched the hero pose: hero %+v twin %+v", feedback[heroIn], feedback[twinIn])
+	}
+	// Models pose before the renderer can draw them: on a GPU the first WebGL
+	// programs take seconds to link, and until then the canvas is empty.
+	var complete bool
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`(async () => {
+  const until = performance.now() + 60000;
+  const frames = () => document.getElementById("anim-root").__gosxScene3DHandle?.getFrameStats().completeFrames || 0;
+  while (!frames() && performance.now() < until) await new Promise(r => setTimeout(r, 50));
+  return frames() > 0;
+})()`, &complete, func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams { return p.WithAwaitPromise(true) })); err != nil || !complete {
+		t.Fatalf("the renderer drew no complete frame: %v", err)
 	}
 
 	var evalHero, evalTwin []float64
@@ -487,7 +499,15 @@ func animScreenshot(t *testing.T, ctx context.Context) []byte {
 	for attempt := 0; attempt < 5; attempt++ {
 		var ok bool
 		if err := chromedp.Run(ctx,
-			chromedp.Evaluate(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`, &ok, func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams { return p.WithAwaitPromise(true) }),
+			// After a slow frame, software WebGL draws the waiting poses together,
+			// so wait until the last pose that was sent is drawn.
+			chromedp.Evaluate(`(async () => {
+  const handle = document.getElementById("anim-root").__gosxScene3DHandle, limit = performance.now() + 10000;
+  const next = () => new Promise(r => requestAnimationFrame(r));
+  while (handle?.getFrameStats().completeFrames <= window.__animDrawn && performance.now() < limit) await next();
+  await next(); await next();
+  return true;
+})()`, &ok, func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams { return p.WithAwaitPromise(true) }),
 			chromedp.Screenshot("#anim-root", &shot, chromedp.ByQuery),
 		); err != nil {
 			t.Fatal(err)

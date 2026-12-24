@@ -35,16 +35,21 @@ test("WGSL selects either mapper and carries optional chromatic/anamorphic EDR g
   assert.match(agx, /anamorphicGlare/);
   assert.match(agx, /edrHeadroom/);
   assert.match(neutral, /opticsPbrNeutral/);
-  assert.match(neutral, /return vec4f\(edr, 1\.0\)/);
+  // The source alpha passes through, plus the share of an uncovered flat background.
+  assert.match(neutral, /return vec4f\(max\(edr \+ correction, vec3f\(0\.0\)\), clamp\(texel\.a, 0\.0, 1\.0\) \+ optics\.background\.a \* uncovered\)/);
   assert.equal(opticsTonemapParams({ mapper: "pbr-neutral", edrHeadroom: 4 }).length, 8);
 });
 
 test("optics glare has a soft-knee eight-tap radial kernel and anamorphic horizontal streak", () => {
   const glare = createOpticsTonemapWGSL({ glare: true });
-  assert.equal((glare.match(/let tap[1-8] = opticsGlareTap/g) ?? []).length, 8);
+  assert.equal((glare.match(/opticsGlareTap\(uv, /g) ?? []).length, 8 + 6, "eight taps, or six per step of a stretched streak");
   assert.match(glare, /let knee = max\(threshold \* 0\.5, 1e-4\)/);
   assert.match(glare, /let soft = clamp\(\(luma - threshold \+ knee\) \/ \(2\.0 \* knee\)/);
-  assert.match(glare, /let spread = texelSize \* vec2f\(max\(anamorphic, 0\.05\), 1\.0\) \* 3\.0/);
+  // The width stretches the streak along one axis only.
+  assert.match(glare, /let width = clamp\(anamorphic, 0\.05, 16\.0\)/);
+  assert.match(glare, /let spread = texelSize \* vec2f\(width, 1\.0\) \* 3\.0/);
+  // Two texels per step, read between them: no texel of a streak is skipped.
+  assert.match(glare, /let x = texelSize\.x \* \(f32\(i\) \* 2\.0 \+ 1\.5\)/);
   assert.match(glare, /spread \* vec2f\(2\.0, 0\.0\)/);
   assert.match(glare, /let spectral = mix\(vec3f\(luma\), safe, clamp\(chromatic, 0\.0, 1\.0\)\)/);
 });

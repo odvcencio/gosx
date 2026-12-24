@@ -170,17 +170,10 @@ function sceneWebGPUCrowdColorVertexWGSL(motion: boolean): string {
     "    @location(5) joints: vec4f,",
     "    @location(6) weights: vec4f,",
     "};",
-    "struct VertexOutput {",
-    "    @builtin(position) clipPos: vec4f,",
-    "    @location(0) worldPos: vec3f,",
-    "    @location(1) normal: vec3f,",
-    "    @location(2) uv: vec2f,",
-    "    @location(3) tangent: vec3f,",
-    "    @location(4) bitangent: vec3f,",
-    "    @location(5) @interpolate(flat) instanceColor: vec4f,",
-    "};",
+    "struct VertexOutput { @builtin(position) clipPos: vec4f, @location(0) worldPos: vec3f, @location(1) normal: vec3f, @location(2) uv: vec2f, @location(3) tangent: vec3f, @location(4) bitangent: vec3f, @location(5) @interpolate(flat) instanceColor: vec4f, };",
     "@group(0) @binding(0) var<uniform> frame: FrameUniforms;",
     sceneWebGPUCrowdBlock(2, motion, true),
+    "override GOSX_CROWD_DOUBLE_SIDED: bool = false;",
     "@vertex fn vertexMain(in: VertexInput) -> VertexOutput {",
     "    var out: VertexOutput;",
     "    let agentModel = crowdModel(in.crowdSlot, in.joints, in.weights);",
@@ -188,7 +181,9 @@ function sceneWebGPUCrowdColorVertexWGSL(motion: boolean): string {
     "    let world = agentModel * vec4f(in.position, 1.0);",
     "    out.worldPos = world.xyz;",
     "    let an = gosxAffineNormal(agentModel, in.normal);",
-    "    out.normal = an.xyz;",
+    // A double-sided fragment turns the normal of a back face around. A mirrored
+    // agent shows its outside as back faces, so its normal turns here as well.
+    "    out.normal = an.xyz * select(1.0, an.w, GOSX_CROWD_DOUBLE_SIDED);",
     "    out.uv = in.uv;",
     "    let rawT = (agentModel * vec4f(in.tangent.xyz, 0.0)).xyz;",
     "    let N = out.normal;",
@@ -211,13 +206,8 @@ function sceneWebGPUCrowdColorVertexWGSL(motion: boolean): string {
 function sceneWebGPUCrowdShadowVertexWGSL(motion: boolean): string {
   return [
     WGSL_AFFINE_NORMAL,
-    "struct ShadowFrameUniforms {",
-    "    lightViewProjection: mat4x4f,",
-    "};",
-    "struct VertexOutput {",
-    "    @builtin(position) clipPos: vec4f,",
-    "    @location(0) @interpolate(flat) orientation: f32,",
-    "};",
+    "struct ShadowFrameUniforms { lightViewProjection: mat4x4f, };",
+    "struct VertexOutput { @builtin(position) clipPos: vec4f, @location(0) @interpolate(flat) orientation: f32, };",
     "struct VertexInput {",
     "    @location(0) position: vec3f,",
     "    @location(4) crowdSlot: u32,",
@@ -517,22 +507,29 @@ function sceneWebGPUCrowdMirrored(rows: any, at: number, motion: boolean): boole
 }
 
 // Color and shadow share layout lifetime, topology and depth policy. Color
-// draws skip back faces, as the other mesh paths do, unless bothSides is set.
-function sceneWebGPUCrowdRenderPipeline(device: any, target: any, l: any, pipelines: any, module: (name: string, code: string) => any, motion: boolean, shadow: boolean, blendMode?: string, bothSides?: boolean): any {
+// draws skip back faces unless the material or instance transform needs both.
+function sceneWebGPUCrowdRenderPipeline(device: any, target: any, l: any, pipelines: any, module: (name: string, code: string) => any, motion: boolean, shadow: boolean, blendMode?: string, bothSides?: boolean, doubleSided?: boolean, mirrored?: boolean): any {
   const mode = !shadow && (blendMode === "alpha" || blendMode === "additive") ? blendMode : "opaque";
-  const name = (shadow ? "shadow-" : "color-") + (motion ? "motion" : "pose") + (mode !== "opaque" ? "-" + mode : "");
-  const key = shadow ? name : name + "|" + target.format + "|" + target.sampleCount + "|" + (target.specular ? 1 : 0) + (bothSides ? "|ds" : "");
+  const name = (shadow ? "shadow-" : "color-") + (motion ? "motion" : "pose") + (mode !== "opaque" ? "-" + mode : "") + (doubleSided ? "-double" : "");
+  const key = shadow ? name : name + "|" + target.format + "|" + target.sampleCount + "|" + (target.specular ? 1 : 0) + "|" + (target.stage?.entryPoint || "") + (bothSides ? "|both" : "") + (doubleSided || mirrored ? "|normal" : "");
   if (pipelines[key]) return pipelines[key];
+  let fragment: any;
+  if (shadow) fragment = { module: module("shadow-fragment", WGSL_SHADOW_FRAGMENT), entryPoint: "fragmentMain", targets: [] };
+  else {
+    const color = module("color-fragment", WGSL_PBR_FRAGMENT);
+    fragment = target.stage ? { ...target.stage, module: color } : sceneWebGPUColorFragment(color, sceneWebGPUColorTarget(target.format, target.specular), wgpuBlendState(mode));
+    if (doubleSided) fragment.entryPoint += "DoubleSided";
+  }
   return pipelines[key] = wgpuCreateValidatedPipeline(device, "render", {
     label: "gosx-crowd-" + name,
     layout: device.createPipelineLayout({ bindGroupLayouts: shadow ? [l.shadow, l.crowd] : [l.frame, l.material, l.crowd] }),
     vertex: {
-      module: module(name, shadow ? sceneWebGPUCrowdShadowVertexWGSL(motion) : sceneWebGPUCrowdColorVertexWGSL(motion)),
+      module: module((shadow ? "shadow-" : "color-") + (motion ? "motion" : "pose"), shadow ? sceneWebGPUCrowdShadowVertexWGSL(motion) : sceneWebGPUCrowdColorVertexWGSL(motion)),
       entryPoint: "vertexMain",
+      constants: !shadow && (doubleSided || mirrored) ? { GOSX_CROWD_DOUBLE_SIDED: 1 } : undefined,
       buffers: (shadow ? [WGPU_SHADOW_VERTEX_LAYOUT[0]] : WGPU_PBR_VERTEX_LAYOUT).concat(sceneWebGPUCrowdSlotLayouts()),
     },
-    fragment: shadow ? { module: module("shadow-fragment", WGSL_SHADOW_FRAGMENT), entryPoint: "fragmentMain", targets: [] }
-      : sceneWebGPUColorFragment(module("color-fragment", WGSL_PBR_FRAGMENT), sceneWebGPUColorTarget(target.format, target.specular), wgpuBlendState(mode)),
+    fragment,
     primitive: { topology: "triangle-list", cullMode: shadow || bothSides ? "none" : "back", frontFace: "ccw" },
     multisample: { count: shadow ? 1 : Math.max(1, target.sampleCount) },
     depthStencil: { format: "depth24plus", depthWriteEnabled: shadow || mode === "opaque", depthCompare: "less-equal" },
@@ -930,11 +927,12 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
 
   // bind: which list of survivors a draw reads. Slot 0 is the early camera
   // list, 1 the late camera list, 2 and 3 the two shadow lights.
-  function drawBatch(pass: any, state: any, slot: number, shadow: boolean, bothSides?: boolean): boolean {
+  function drawBatch(pass: any, state: any, slot: number, shadow: boolean, stage?: any, bothSides?: boolean, doubleSided?: boolean, mirrored?: boolean): boolean {
     const record = state.record;
     const motion = state.motion;
     const indexed = record.vertices && record.vertices.indices instanceof Uint32Array && record.vertices.indices.length >= 3;
-    const pipeline = wgpuRequirePipeline(sceneWebGPUCrowdRenderPipeline(device, target, ensureLayouts(), pipelines, module, motion, shadow, record.renderPass, bothSides));
+    const pipelineTarget = stage ? { format: "rgba16float", sampleCount: 1, stage } : target;
+    const pipeline = wgpuRequirePipeline(sceneWebGPUCrowdRenderPipeline(device, pipelineTarget, ensureLayouts(), pipelines, module, motion, shadow, record.renderPass, bothSides, doubleSided, mirrored));
     pass.setPipeline(pipeline);
     pass.setBindGroup(shadow ? 1 : 2, state.group);
     const attributes = shadow ? [["positions", 3, 0]] : [["positions", 3, 0], ["normals", 3, 1], ["uvs", 2, 2], ["tangents", 4, 3]];
@@ -956,17 +954,20 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
     return true;
   }
 
-  function drawColor(pass: any, frameBindGroup: any, materials: any, slot: number): number {
+  function drawColor(pass: any, frameBindGroup: any, materials: any, slot: number, stage?: any): number {
     if (!frameBatches.length) return 0;
     pass.setBindGroup(0, frameBindGroup);
     let drawn = 0;
     for (let i = 0; i < frameBatches.length; i++) {
       const state = frameBatches[i];
       if (state.hidden) continue;
-      pass.setBindGroup(1, hooks.materialGroup(state.record, materials), [0]);
-      const parent = state.record.crowdParentMatrix;
-      const bothSides = state.mirrored || Boolean(parent && sceneWebGPUCrowdMirrored(parent, 0, false)) || hooks.doubleSided(state.record, materials);
-      if (drawBatch(pass, state, slot, false, bothSides)) { drawn += 1; counters.draws += 1; }
+      const record = state.record;
+      pass.setBindGroup(1, hooks.materialGroup(record, materials), [0]);
+      const parent = record.crowdParentMatrix;
+      const mirrored = state.mirrored || Boolean(parent && sceneWebGPUCrowdMirrored(parent, 0, false));
+      const doubleSided = hooks.doubleSided(record, materials) || Boolean(record.doubleSided || materials?.[record.materialIndex]?.doubleSided);
+      const bothSides = mirrored || doubleSided;
+      if (drawBatch(pass, state, slot, false, stage, bothSides, doubleSided, mirrored)) { drawn += 1; counters.draws += 1; }
     }
     return drawn;
   }
@@ -1025,9 +1026,9 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
       return true;
     },
 
-    // drawColor draws the early (or only) camera list into the main pass.
-    drawColor: function(pass: any, frameBindGroup: any, materials: any): number {
-      return drawColor(pass, frameBindGroup, materials, 0);
+    // drawColor draws the early (or only) camera list; a stage selects the normal and albedo pass.
+    drawColor: function(pass: any, frameBindGroup: any, materials: any, stage?: any): number {
+      return drawColor(pass, frameBindGroup, materials, 0, stage);
     },
 
     // drawShadow draws every shadow-casting batch into one light's pass. The

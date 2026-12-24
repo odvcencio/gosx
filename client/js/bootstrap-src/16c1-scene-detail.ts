@@ -53,7 +53,7 @@ function sceneDetailShaderFunction(language, name, args, result, body) {
     const parts = arg.split(" "); return "var " + parts[1] + ": " + parts[0] + " = " + parts[1] + "In;";
   }).join("\n") + "\n" + body;
   body = body.replace(/\b(vec[234]|mat2|float|int|DetailTap|DetailResult)\s+(\w+)\s*=/g, "var $2: $1 =")
-    .replace(/for \(int (\w+) =/g, "for (var $1: int =");
+    .replace(/for ?\(int (\w+) ?=/g, "for (var $1: int =");
   return ("fn " + name + "(" + params + ") -> " + result + " {\n" + body + "\n}\n")
     .replace(/\bvec([234])\b/g, "vec$1f").replace(/\bmat2\b/g, "mat2x2f")
     .replace(/\bfloat\b/g, "f32").replace(/\bint\b/g, "i32");

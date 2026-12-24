@@ -8,6 +8,7 @@ import {
   WGSL_WATER_WAKE_SIM_COMPUTE,
   type WaterWakeEmitter,
 } from "../runtime/scene3d/water-wakes-wgpu.mts";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 function assertBalancedBraces(source: string, label: string): void {
   let depth = 0;
@@ -40,7 +41,7 @@ test("water wake defaults and emitter packing normalize headings and pad the fix
   assert.equal(defaults.resolution, 256);
   assert.notEqual(defaults.caustics.iorRed, defaults.caustics.iorBlue);
   const emitters: WaterWakeEmitter[] = [
-    { x: 3, z: -2, directionX: 3, directionZ: 4, speed: 6, strength: 0.7, width: 2, foam: 0.4 },
+    { x: 3, z: -2, directionX: 3, directionZ: 4, phase: 6, strength: 0.7, width: 2, foam: 0.4 },
   ];
   const packed = packWakeEmitters(emitters, 2);
   assert.equal(packed.length, 16);
@@ -58,7 +59,7 @@ test("water wake controller records ping-pong simulation and caustics passes and
   const textureWrites: unknown[] = [];
   const dispatches: Array<[number, number]> = [];
   const boundGroups: string[] = [];
-  const device = {
+  const device = checkGPUBindings({
     queue: {
       writeBuffer(buffer: unknown, _offset: number, data: ArrayBufferView) { writes.push({ buffer, bytes: data.byteLength }); },
       writeTexture(destination: unknown) { textureWrites.push(destination); },
@@ -86,7 +87,7 @@ test("water wake controller records ping-pong simulation and caustics passes and
       bindGroups.push(descriptor);
       return descriptor;
     },
-  };
+  });
   const encoder = {
     beginComputePass() {
       return {
@@ -99,7 +100,7 @@ test("water wake controller records ping-pong simulation and caustics passes and
   };
   const controller = createWaterWakeController(device, { resolution: 16, maxEmitters: 2 });
   const firstCausticsView = controller.causticsView();
-  controller.step(encoder, 1 / 60, [{ x: 0, z: 1, directionX: 1, directionZ: 0, speed: 3, strength: 0.6, width: 1.5, foam: 0.5 }]);
+  controller.step(encoder, 1 / 60, [{ x: 0, z: 1, directionX: 1, directionZ: 0, phase: 3, strength: 0.6, width: 1.5, foam: 0.5 }]);
   controller.step(encoder, 1 / 30);
   assert.equal(controller.causticsView(), firstCausticsView);
   assert.deepEqual(boundGroups, [
@@ -109,8 +110,8 @@ test("water wake controller records ping-pong simulation and caustics passes and
     "water-wakes-caustics-bind-group-0",
   ]);
   assert.deepEqual(dispatches, [[2, 2], [2, 2], [2, 2], [2, 2]]);
-  assert.equal(textures.length, 3);
-  assert.equal(textureWrites.length, 3);
+  assert.equal(textures.length, 4);
+  assert.equal(textureWrites.length, 4);
   assert.equal(writes.length, 6);
 
   controller.dispose();

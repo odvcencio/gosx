@@ -1868,6 +1868,22 @@ test("bootstrap applies Scene3D post-effect diff commands", async () => {
   assert.deepEqual(state._adaptiveSourcePostEffects, state.postEffects);
 });
 
+// A renderer reads a missing number as its own default and 0 as 0, so the
+// normalizer must not turn the one into the other.
+test("Scene3D post-effect settings that are not set stay missing", async () => {
+  const env = createContext({});
+  runScript(bootstrapSource, env.context, "bootstrap.js");
+  await flushAsyncWork();
+  const api = env.context.__gosx_scene3d_api;
+  const keys = ["threshold", "intensity", "radius", "scale", "bias", "saturation", "contrast", "exposure", "focusDistance", "aperture", "maxBlur"];
+  for (const kind of ["toneMapping", "ssao", "colorGrade", "bloom", "dof"]) {
+    const [bare] = api.createSceneState({ scene: { postEffects: [{ kind }] } }).postEffects;
+    assert.deepEqual(keys.filter((key) => key in bare), [], `${kind} gains no setting`);
+  }
+  const [set] = api.createSceneState({ scene: { postEffects: [{ kind: "colorGrade", saturation: 0, contrast: 1e-30 }] } }).postEffects;
+  assert.deepEqual([set.saturation, set.contrast, "exposure" in set], [0, 1e-30, false]);
+});
+
 // Regression pin: normalizeScenePostEffect must hand the render backends the
 // EXACT kind spelling their `switch (effect.kind)` chains compare against.
 // It used to lowercase kind, which rewrote the three camelCase kinds

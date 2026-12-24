@@ -361,16 +361,16 @@ func (s *PageState) Head() gosx.Node {
 			hostProvided = true
 		}
 	}
-	if s.runtime != nil && !s.runtimeDisabled {
-		if runtimeHead := s.runtime.headWithNonce(s.nonce, hostProvided); !runtimeHead.IsZero() {
+	if runtime := s.RuntimeState(); runtime != nil && !s.runtimeDisabled {
+		if runtimeHead := runtime.headWithNonce(s.nonce, hostProvided); !runtimeHead.IsZero() {
 			nodes = append(nodes, runtimeHead)
 		}
-	} else if s.runtime != nil {
-		if developmentErrorsEnabled() && s.runtime.active {
+	} else if runtime != nil {
+		if developmentErrorsEnabled() && runtime.Active() {
 			safeRoot := strings.ReplaceAll(s.runtimeRoot, "--", "- -")
 			nodes = append(nodes, gosx.RawHTML(`<!-- gosx: no runtime build under `+safeRoot+`; islands, engines, Scene3D, soft navigation and runtime scripts are off. Run "gosx dev" or "gosx build-runtime build", or call SetRuntimeRoot. -->`))
 		}
-		if unbuiltHead := s.runtime.unbuiltHeadWithNonce(s.nonce); !unbuiltHead.IsZero() {
+		if unbuiltHead := runtime.unbuiltHeadWithNonce(s.nonce); !unbuiltHead.IsZero() {
 			nodes = append(nodes, unbuiltHead)
 		}
 	}
@@ -396,9 +396,14 @@ func (s *PageState) Runtime() *PageRuntime {
 	if s == nil {
 		return nil
 	}
+	if s.deferred != nil {
+		s.deferred.mu.Lock()
+		defer s.deferred.mu.Unlock()
+	}
 	if s.runtime == nil {
 		s.runtime = NewPageRuntime()
 		s.runtime.renderer.SetBasePath(s.basePath)
+		s.runtime.sealed = s.deferred != nil && s.deferred.sealed
 	}
 	return s.runtime
 }
@@ -407,6 +412,10 @@ func (s *PageState) Runtime() *PageRuntime {
 func (s *PageState) RuntimeState() *PageRuntime {
 	if s == nil {
 		return nil
+	}
+	if s.deferred != nil {
+		s.deferred.mu.Lock()
+		defer s.deferred.mu.Unlock()
 	}
 	return s.runtime
 }
@@ -491,6 +500,88 @@ func (s *PageState) DeferWithOptions(opts DeferredOptions, fallback gosx.Node, r
 	return s.DeferredRegistry().DeferWithOptions(opts, fallback, resolve)
 }
 
+// DeferState is Defer for a resolver that registers islands, engines, hubs,
+// controllers or commands. The resolver registers them on the PageState that it
+// receives, and they start in the browser after its fragment is in the page.
+// DeferState loads the runtime for that. See DeferredStateResolver.
+func (s *PageState) DeferState(fallback gosx.Node, resolve DeferredStateResolver) gosx.Node {
+	return s.DeferStateWithOptions(DeferredOptions{}, fallback, resolve)
+}
+
+// SuspenseState is Suspense for a resolver that registers islands, engines,
+// hubs, controllers or commands. See DeferState.
+func (s *PageState) SuspenseState(fallback gosx.Node, resolve DeferredStateResolver) gosx.Node {
+	return s.SuspenseStateWithOptions(DeferredOptions{}, fallback, resolve)
+}
+
+// SuspenseStateWithOptions is SuspenseState with explicit placeholder options.
+func (s *PageState) SuspenseStateWithOptions(opts DeferredOptions, fallback gosx.Node, resolve DeferredStateResolver) gosx.Node {
+	if opts.Boundary == "" {
+		opts.Boundary = "component"
+	}
+	return s.DeferStateWithOptions(opts, fallback, resolve)
+}
+
+// DeferStateWithOptions is DeferState with explicit placeholder options.
+func (s *PageState) DeferStateWithOptions(opts DeferredOptions, fallback gosx.Node, resolve DeferredStateResolver) gosx.Node {
+	if s == nil || resolve == nil {
+		return fallback
+	}
+	registry := s.DeferredRegistry()
+	s.Runtime().enableLateSections()
+	return registry.section(opts, fallback, deferredBlock{resolveState: resolve, registry: registry})
+}
+
+// fork returns a state for one section: the settings of the page, and a runtime
+// that is empty and gives out IDs with scope in them.
+func (s *PageState) fork(scope string) *PageState {
+	child := &PageState{
+		basePath:        s.basePath,
+		requestPath:     s.requestPath,
+		nonce:           s.nonce,
+		language:        s.language,
+		runtimeDisabled: s.runtimeDisabled,
+		runtimeRoot:     s.runtimeRoot,
+	}
+	parent := s.Runtime()
+	parent.mu.Lock()
+	defer parent.mu.Unlock()
+	child.runtime = &PageRuntime{renderer: parent.renderer.Fork(scope)}
+	return child
+}
+
+// lateScripts returns the script tags that the manifest of a section needs and
+// the page does not load.
+func (s *PageState) lateScripts() string {
+	s.runtime.mu.Lock()
+	defer s.runtime.mu.Unlock()
+	return s.runtime.renderer.ForkScriptsWithNonce(s.nonce)
+}
+
+// manifestDelta returns the manifest of what a section registered on its own
+// state, or "" when that is nothing. As on the page, an island or engine whose
+// element is not in the markup of the section is left out.
+func (s *PageState) manifestDelta(html string) string {
+	if s == nil || s.runtimeDisabled || !s.runtime.Active() {
+		return ""
+	}
+	placed := newPlacement(s.DeferredRegistry(), "", 0)
+	s.runtime.mu.Lock()
+	defer s.runtime.mu.Unlock()
+	if !s.runtime.renderer.HasManifestEntries() {
+		return ""
+	}
+	delta, err := s.runtime.renderer.ManifestJSON()
+	if err != nil {
+		return ""
+	}
+	if placed == nil {
+		return delta
+	}
+	placed.see(html)
+	return placed.cleanDelta(delta)
+}
+
 // DeferredRegistry returns the page-scoped deferred fragment registry.
 func (s *PageState) DeferredRegistry() *DeferredRegistry {
 	if s == nil {
@@ -499,7 +590,22 @@ func (s *PageState) DeferredRegistry() *DeferredRegistry {
 	if s.deferred == nil {
 		s.deferred = NewDeferredRegistry()
 	}
+	// Contexts copy the state, so note the one in use now.
+	s.deferred.mu.Lock()
+	defer s.deferred.mu.Unlock()
+	if s.deferred.page != s {
+		s.deferred.page = s
+	}
 	return s.deferred
+}
+
+// responseDeferred is the registry for the response, or nil when the page has
+// neither sections nor a runtime.
+func (s *PageState) responseDeferred() *DeferredRegistry {
+	if s.deferred == nil && s.RuntimeState() == nil {
+		return nil
+	}
+	return s.DeferredRegistry()
 }
 
 // CacheState returns the page-scoped cache state.

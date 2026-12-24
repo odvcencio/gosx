@@ -17,6 +17,9 @@ import (
 type fixture struct {
 	Name  string `json:"name"`
 	Bytes string `json:"bytes"`
+	// Decoded is the Go reference decode of a quantized frame, which the JS
+	// decoder and the GPU expansion must match.
+	Decoded []scene.InstanceTRS `json:"decoded,omitempty"`
 }
 
 func main() {
@@ -75,6 +78,26 @@ func main() {
 		}{fmt.Sprintf("tinted-%d", i+1), frame})
 	}
 
+	quantizedInputs := []scene.InstanceTRS{
+		{Position: [3]float32{-12.5, 3, 40}, Rotation: [4]float32{0, 0.7071068, 0, 0.7071068}, Scale: [3]float32{1, 2, 0.5}, Color: [4]float32{1, 0.5, 0.25, 1}},
+		{Position: [3]float32{100, -7.25, 0.125}, Rotation: [4]float32{0.5, -0.5, 0.5, 0.5}, Scale: [3]float32{0.25, 0.25, 0.25}, Color: [4]float32{0, 0, 0, 0.5}},
+		{Position: [3]float32{0, 0, 0}, Rotation: [4]float32{0.3, 0.1, -0.9, 0.3}, Scale: [3]float32{3, 3, 3}, Color: [4]float32{0.1, 0.9, 0.3, 1}},
+	}
+	quantized := scene.InstanceStreamFrame{BatchID: "swarm", Revision: 4}
+	if err := quantized.SetQuantizedTRS(quantizedInputs); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	decoded, err := quantized.QuantizedTRS()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	frames = append(frames, struct {
+		name  string
+		frame scene.InstanceStreamFrame
+	}{"quantized-trs", quantized})
+
 	out := make([]fixture, 0, len(frames))
 	for _, f := range frames {
 		encoded, err := f.frame.Encode()
@@ -82,7 +105,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		out = append(out, fixture{Name: f.name, Bytes: base64.StdEncoding.EncodeToString(encoded)})
+		entry := fixture{Name: f.name, Bytes: base64.StdEncoding.EncodeToString(encoded)}
+		if f.name == "quantized-trs" {
+			entry.Decoded = decoded
+		}
+		out = append(out, entry)
 	}
 
 	if err := json.NewEncoder(os.Stdout).Encode(out); err != nil {

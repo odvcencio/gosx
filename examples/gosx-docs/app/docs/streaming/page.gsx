@@ -31,6 +31,19 @@ func Page() Node {
 		<p>
 			Options can choose a stable ID, placeholder tag, class, and boundary label. IDs must remain unique in the rendered document.
 		</p>
+		<h2 id="islands-in-sections">Islands in a streamed section</h2>
+		<p>
+			The page manifest, which tells the browser what to start, is sent with the shell. A section that adds islands, engines, hubs or controllers therefore needs
+			<span class="inline-code">ctx.DeferState</span>
+			or
+			<span class="inline-code">ctx.SuspenseState</span>
+			. Its resolver receives a
+			<span class="inline-code">*server.PageState</span>
+			of its own. Register on
+			<span class="inline-code">state.Runtime()</span>
+			, and the section sends its own manifest after its HTML.
+		</p>
+		<CodeBlock lang="go" source={data.stateSample} />
 		<h2 id="fallback-content">Fallback content</h2>
 		<p>
 			The fallback is real server-rendered HTML, not an empty client-only marker. Make it useful and accessible: reserve layout space, label loading state, and avoid hiding content required to understand the page.
@@ -40,6 +53,9 @@ func Page() Node {
 			When the response writer supports
 			<span class="inline-code">http.Flusher</span>
 			, GoSX writes and flushes the initial shell, runs registered resolvers in separate goroutines, and writes each chunk in completion order. A slow region does not hold a faster sibling behind it.
+		</p>
+		<p>
+			On an ordinary page, a resolver runs only when its placeholder is in the document that is sent. A component receives its children already rendered and may leave them out. A section that it leaves out never runs, and an island or engine that it leaves out is not listed in the runtime manifest. If something was left out while other sections are pending, the manifest follows after the last section, and the islands of the page start then.
 		</p>
 		<p>
 			Each chunk contains a template and a small replacement script. The runtime facade performs the managed fragment replacement when available, with a native DOM replacement fallback. Go's HTTP server and middleware determine the actual transfer framing; applications should not depend on a hard-coded

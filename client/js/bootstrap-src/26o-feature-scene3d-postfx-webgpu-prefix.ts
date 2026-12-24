@@ -19,6 +19,7 @@
   }
   var sceneNumber = sceneApi.sceneNumber || function(v, d) { var n = Number(v); return Number.isFinite(n) ? n : d; };
   var sceneMat4MultiplyInto = sceneApi.sceneMat4MultiplyInto;
+  var sceneColorRGBA = sceneApi.sceneColorRGBA;
   var wgpuCreateValidatedPipeline, wgpuRequirePipeline, WGSL_FRAME_STRUCTS, WGSL_POINTS_SHADE, WGSL_POINTS_UNIFORM_FIELDS;
   function postfxBind(h) {
     if (!h) return;

@@ -2,6 +2,7 @@ package scene
 
 import (
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -22,11 +23,17 @@ const (
 // FlagshipPipelineConfig describes the lighting, reflection, and post stack for
 // the Wave 44 flagship showroom.
 type FlagshipPipelineConfig struct {
-	IBLPreset              string
-	AgXLook                FlagshipAgXLook
-	EDRHeadroom            float64
-	GlareStrength          float64
-	ChromaticGlare         float64
+	IBLPreset   string
+	AgXLook     FlagshipAgXLook
+	EDRHeadroom float64
+	// GlareStrength is the lens glare of the optics pipeline, or the bloom
+	// strength when EDRHeadroom 0 leaves optics off, 0..2 (default 0.16).
+	GlareStrength float64
+	// ChromaticGlare tints the lens glare with its source colour, 0..1
+	// (default 0.015). It needs optics.
+	ChromaticGlare float64
+	// AnamorphicGlare stretches the lens glare sideways, from round (0) to four
+	// times as wide as high (1); default 0.24. It needs optics.
 	AnamorphicGlare        float64
 	EnableVSM              bool
 	EnableGTAO             bool
@@ -129,7 +136,16 @@ func (b *Builder) WithFlagshipPipeline(opts ...FlagshipOption) *Builder {
 	props.Environment.Exposure = config.Exposure
 	props.Environment.StudioIBL = &StudioIBLConfig{Enabled: true, Preset: config.IBLPreset}
 	if config.EDRHeadroom > 0 {
-		props.Environment.Optics = &OpticsConfig{Enabled: true, ToneMapping: "agx"}
+		props.Environment.Optics = &OpticsConfig{Enabled: true, ToneMapping: OpticsAgX, EDRHeadroom: config.EDRHeadroom}
+		if config.GlareStrength > 0 {
+			props.Environment.Optics.Glare = true
+			props.Environment.Optics.GlareStrength = config.GlareStrength
+			props.Environment.Optics.ChromaticGlare = config.ChromaticGlare
+			props.Environment.Optics.AnamorphicGlare = 1 + float64(3*config.AnamorphicGlare)
+		}
+		if props.WebGPUToneMapping == "" {
+			props.WebGPUToneMapping = "extended"
+		}
 	} else {
 		props.Environment.Optics = nil
 	}
@@ -139,7 +155,7 @@ func (b *Builder) WithFlagshipPipeline(opts ...FlagshipOption) *Builder {
 		props.Environment.VSM = nil
 	}
 	if config.EnablePlanarMirror {
-		props.Environment.PlanarReflector = &PlanarReflectorConfig{Enabled: true, BlurPasses: 2, Roughness: 0.08}
+		props.Environment.PlanarReflector = &PlanarReflectorConfig{Enabled: true, MirrorNode: "__gosx_flagship_mirror_floor", BlurPasses: 2, Roughness: 0.08}
 	} else {
 		props.Environment.PlanarReflector = nil
 	}
@@ -149,7 +165,10 @@ func (b *Builder) WithFlagshipPipeline(opts ...FlagshipOption) *Builder {
 		props.Environment.RadianceCascades = nil
 	}
 	if config.EnableSelenaPost {
-		props.Environment.SelenaPostChain = &SelenaPostChainConfig{Enabled: true, PassCount: 4}
+		// The preset has its own bloom and colour grade, so its pass only adds a light vignette.
+		props.Environment.SelenaPostChain = &SelenaPostChainConfig{Enabled: true, Passes: []SelenaPostPass{{Params: map[string]float64{
+			"bloomStrength": 0, "chromaticAberration": 0, "vignetteStrength": 0.12, "grainStrength": 0,
+		}}}}
 	} else {
 		props.Environment.SelenaPostChain = nil
 	}
@@ -181,6 +200,10 @@ func (b *Builder) WithFlagshipPipeline(opts ...FlagshipOption) *Builder {
 	case FlagshipLookNoir:
 		grade.Contrast, grade.Saturation = 1.1, 0.28
 	}
+	// The lens glare replaces the bloom, so GlareStrength is not applied twice.
+	if props.Environment.Optics != nil && props.Environment.Optics.Glare {
+		effects = slices.DeleteFunc(effects, func(effect PostEffect) bool { _, bloom := effect.(Bloom); return bloom })
+	}
 	props.PostFX.Effects = append(effects, grade)
 
 	if config.EnableCyclorama {
@@ -197,8 +220,8 @@ func (b *Builder) WithFlagshipPipeline(opts ...FlagshipOption) *Builder {
 		props.Graph.Nodes = removeFlagshipMirror(props.Graph.Nodes)
 		props.Graph.Nodes = append(props.Graph.Nodes, Mesh{
 			ID: "__gosx_flagship_mirror_floor", Geometry: PlaneGeometry{Width: 8, Height: 8},
-			Material: StandardMaterial{Color: "#AEB8C5", Roughness: 0.08, Metalness: 0.78, Clearcoat: 0.9, ClearcoatRoughness: 0.04},
-			Position: Vec3(0, 0.003, 0), Rotation: Rotate(-math.Pi/2, 0, 0),
+			Material:      StandardMaterial{Color: "#AEB8C5", Roughness: 0.08, Metalness: 0.78, Clearcoat: 0.9, ClearcoatRoughness: 0.04},
+			Position:      Vec3(0, 0.003, 0),
 			ReceiveShadow: true, PlanarReflection: Bool(true),
 		})
 	} else {

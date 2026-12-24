@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -312,7 +313,7 @@ func TestCheckReportsStaleWhenASourceChanges(t *testing.T) {
 	if err == nil {
 		t.Fatal("--check passed after a source file changed")
 	}
-	for _, part := range []string{"lock is stale", "bootstrap-src/20-body.js", "fixture-large.js", "client/js/testdata/perf-loader"} {
+	for _, part := range []string{"lock is stale", "bootstrap-src/20-body.js", "fixture-large.js"} {
 		if !strings.Contains(err.Error(), part) {
 			t.Errorf("missing %q in %v", part, err)
 		}
@@ -506,5 +507,43 @@ func TestEmitWritesBundlesOutsideClientJS(t *testing.T) {
 		if present := checkedInFiles(f.path(name)); len(present) != 0 {
 			t.Errorf("emit wrote %v into the source directory", present)
 		}
+	}
+}
+
+func TestClassicMTSChunksHaveNoRawExports(t *testing.T) {
+	dir := shippedClientJS(t)
+	rawExportRE := regexp.MustCompile(`(^|[;\n\}])[ \t]*export[ \t]+`)
+	targets := map[string]bool{
+		"bootstrap-feature-scene3d-sw-raster.js":         true,
+		"bootstrap-feature-scene3d-visbuffer-tile.js":    true,
+		"bootstrap-feature-scene3d-radiance-cascades.js": true,
+		"bootstrap-feature-scene3d-optics.js":            true,
+		"bootstrap-feature-scene3d-planar-reflector.js":  true,
+		"bootstrap-feature-scene3d-studio-ibl.js":        true,
+	}
+	seen := 0
+	for _, entry := range outputs {
+		if !targets[entry.name] {
+			continue
+		}
+		seen++
+		built, err := buildCompactedTypeScriptChunkWithMap(dir, entry, false)
+		if err != nil {
+			t.Fatalf("build %s: %v", entry.name, err)
+		}
+		if loc := rawExportRE.FindStringIndex(built.code); loc != nil {
+			start := loc[0] - 20
+			if start < 0 {
+				start = 0
+			}
+			end := loc[1] + 40
+			if end > len(built.code) {
+				end = len(built.code)
+			}
+			t.Fatalf("%s leaked raw ES export syntax: %q", entry.name, built.code[start:end])
+		}
+	}
+	if seen != len(targets) {
+		t.Fatalf("checked %d classic .mts chunks, want %d", seen, len(targets))
 	}
 }

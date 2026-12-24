@@ -33,6 +33,7 @@ import (
 	"m31labs.dev/gosx/internal/bundlepolicy"
 	"m31labs.dev/gosx/internal/httpcache"
 	"m31labs.dev/gosx/internal/mediatype"
+	"m31labs.dev/gosx/island"
 	"m31labs.dev/gosx/scheduled"
 )
 
@@ -929,8 +930,10 @@ func renderDocumentHTML(doc *DocumentContext) string {
 	headHTML := gosx.RenderHTML(HeadOutlet(head))
 	bodyHTML := gosx.RenderHTML(body)
 	if doc.Navigation && strings.Contains(headHTML, `data-gosx-navigation="true"`) {
-		headHTML += navigationCompanionScripts("<body"+bodyAttrs+">"+bodyHTML, doc.Nonce)
+		headHTML += documentCompanionScripts(bodyAttrs, body, bodyHTML, doc.Nonce)
 	}
+
+	headHTML = island.ShapeDocumentScripts(headHTML, htmlAttrs, bodyAttrs, bodyHTML)
 
 	// Pre-size the builder to roughly the static template size plus
 	// the dynamic chunks. Avoids 2-3 grow doublings on a typical page.
@@ -1021,7 +1024,7 @@ func (a *App) renderPage(w http.ResponseWriter, ctx *Context, pattern string, bo
 		Status:             ctx.status,
 		Headers:            ctx.Header(),
 		Node:               renderedPage,
-		Deferred:           ctx.deferred,
+		Deferred:           ctx.responseDeferred(),
 		Request:            ctx.Request,
 		Cache:              ctx.cache,
 		Revalidator:        a.Revalidator(),
@@ -1109,6 +1112,10 @@ func (a *App) renderPageNode(ctx *Context, pattern string, body gosx.Node, defau
 	bodyHTML := gosx.RenderHTML(body)
 	renderedBody := gosx.RawHTML(bodyHTML)
 	a.decoratePageContext(ctx)
+	// Markers matter only when navigation is emitted, which needs a runtime.
+	if a.navigation && !ctx.runtimeDisabled {
+		renderedBody = recordedBody(body, bodyHTML)
+	}
 	doc := ctx.documentContext(pattern, defaultTitle, renderedBody, a.navigation)
 	switch {
 	case a.document != nil:
@@ -1116,7 +1123,7 @@ func (a *App) renderPageNode(ctx *Context, pattern string, body gosx.Node, defau
 	case a.layout != nil:
 		head := doc.Head
 		if a.navigation && !ctx.runtimeDisabled {
-			head = gosx.Fragment(head, gosx.RawHTML(navigationCompanionScripts(bodyHTML, ctx.Nonce())))
+			head = gosx.Fragment(head, gosx.RawHTML(documentCompanionScripts("", renderedBody, bodyHTML, ctx.Nonce())))
 		}
 		return renderLegacyLayout(a.layout(pageTitle(ctx, pattern, defaultTitle), renderedBody), head)
 	default:
@@ -1126,7 +1133,7 @@ func (a *App) renderPageNode(ctx *Context, pattern string, body gosx.Node, defau
 
 func renderLegacyLayout(document, extraHead gosx.Node) gosx.Node {
 	rendered := gosx.RenderHTML(document)
-	head := gosx.RenderHTML(extraHead)
+	head := island.ShapeDocumentScripts(gosx.RenderHTML(extraHead), "", "", rendered)
 	if strings.TrimSpace(head) == "" {
 		return gosx.RawHTML(rendered)
 	}

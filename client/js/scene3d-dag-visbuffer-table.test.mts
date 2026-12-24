@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, "../..");
@@ -22,7 +23,7 @@ function makeDevice() {
   const writes: Array<{ buffer: any; offset: number; words: number[] }> = [];
   const copies: any[] = [];
   let id = 0;
-  const device: any = {
+  const device: any = checkGPUBindings({
     limits: { maxStorageBuffersPerShaderStage: 8, maxStorageBuffersInVertexStage: 4, maxStorageBufferBindingSize: 134217728, maxBufferSize: 268435456, maxTextureDimension2D: 8192 },
     features: new Set(["indirect-first-instance", "primitive-index"]),
     queue: {
@@ -42,7 +43,7 @@ function makeDevice() {
     createComputePipeline(desc: any) { return desc; },
     createBindGroup(desc: any) { return desc; },
     createCommandEncoder() { return { copyTextureToTexture(...args: any[]) { copies.push(args); } }; },
-  };
+  });
   return { device, writes, copies };
 }
 

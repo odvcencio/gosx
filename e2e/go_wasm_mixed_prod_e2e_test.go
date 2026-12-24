@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/chromedp/chromedp"
+	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/internal/localapp"
 )
 
@@ -51,7 +52,7 @@ func TestProductionBuildRunsMixedTinyGoAndStandardGoWASM(t *testing.T) {
 	fixture := filepath.Join(t.TempDir(), "mixed")
 	copyFixtureTree(t, filepath.Join(root, "e2e", "testdata", "go-wasm-mixed"), fixture)
 
-	module := fmt.Sprintf("module example.com/gosx-mixed\n\ngo 1.26\n\nrequire m31labs.dev/gosx v0.0.0\n\nreplace m31labs.dev/gosx => %s\n", filepath.ToSlash(root))
+	module := fmt.Sprintf("module example.com/gosx-mixed\n\ngo %s\n\nrequire m31labs.dev/gosx v0.0.0\n\nreplace m31labs.dev/gosx => %s\n", gosx.MinGoVersion, filepath.ToSlash(root))
 	if err := os.WriteFile(filepath.Join(fixture, "go.mod"), []byte(module), 0644); err != nil {
 		t.Fatal(err)
 	}

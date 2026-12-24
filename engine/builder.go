@@ -459,8 +459,5 @@ func handlesToChildren(handles []Handle) []int {
 }
 
 func remapExprID(id islandprogram.ExprID, offset islandprogram.ExprID) islandprogram.ExprID {
-	if id < 0 {
-		return id
-	}
 	return id + offset
 }

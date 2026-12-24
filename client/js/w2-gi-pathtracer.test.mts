@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "../runtime/node_modules/typescript/lib/typescript.js";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const scene3dDir = path.join(__dirname, "..", "runtime", "scene3d");
@@ -23,7 +24,7 @@ function createMockWebGPUDevice(limitsOverride = {}) {
   const writes = [];
   let idSeq = 1;
 
-  const device = {
+  const device = checkGPUBindings({
     limits: {
       maxStorageBuffersPerShaderStage: 8,
       maxComputeInvocationsPerWorkgroup: 256,
@@ -31,7 +32,7 @@ function createMockWebGPUDevice(limitsOverride = {}) {
     },
     queue: {
       writeBuffer(buffer, offset, data, dataOffset, size) {
-        writes.push({ buffer, offset, byteLength: data?.byteLength ?? 0, dataOffset, size });
+        writes.push({ buffer, offset, byteLength: data?.byteLength ?? 0, dataOffset, size, data: data?.slice?.(0) });
       },
       submit() {},
     },
@@ -128,7 +129,7 @@ function createMockWebGPUDevice(limitsOverride = {}) {
         finish() { return { _encoder: true }; },
       };
     },
-  };
+  });
 
   return {
     device,
@@ -166,7 +167,7 @@ function loadWave2Context(ml = false) {
     Set,
     TextDecoder, AbortController,
     GPUBufferUsage: { UNIFORM: 1, COPY_DST: 2, MAP_READ: 4, VERTEX: 8, STORAGE: 16, COPY_SRC: 32, INDIRECT: 64 },
-    GPUTextureUsage: { RENDER_ATTACHMENT: 1, COPY_SRC: 2, TEXTURE_BINDING: 4, COPY_DST: 8, STORAGE_BINDING: 16 },
+    GPUTextureUsage: { RENDER_ATTACHMENT: 0x10, COPY_SRC: 0x1, TEXTURE_BINDING: 0x4, COPY_DST: 0x2, STORAGE_BINDING: 0x8 },
     GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
     GPUMapMode: { READ: 1, WRITE: 2 },
   };
@@ -595,4 +596,181 @@ test("DDGI bounds the largest probe atlases, classifies from the trace and batch
   gi.dispose();
   assert.equal(metadata?.destroyed, true);
   bvh.dispose();
+});
+
+// The traced passes must see what the rasterizer draws.
+const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+const moved = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 0, 0, 1];
+const corner = [0, 0, 0, 1, 0, 0, 0, 1, 0];
+const facing = [0, 0, 1, 0, 0, 1, 0, 0, 1];
+const near = (got: ArrayLike<number>, want: number[], name: string) =>
+  want.forEach((w, i) => assert.ok(Math.abs(got[i]! - w) < 1e-5, `${name}: got ${Array.from(got)}, want ${want}`));
+
+test("the traced tree holds each mesh where and how the rasterizer draws it", () => {
+  const win: any = loadWave2Context();
+  const api = win.__gosx_scene3d_bvh_wgpu_api;
+  const tri = { id: "a", positions: corner, normals: facing };
+  for (const c of [
+    { name: "a normal with no y component keeps it", bundle: { meshObjects: [tri] }, v0: [0, 0, 0], n0: [0, 0, 1], tris: 1 },
+    { name: "a model matrix places the mesh", bundle: { meshObjects: [{ ...tri, modelMatrix: moved }] }, v0: [5, 0, 0], tris: 1 },
+    { name: "a world-baked mesh is read from the world streams", tris: 1, v0: [5, 0, 0], bundle: {
+      worldMeshPositions: new Float32Array([5, 0, 0, 6, 0, 0, 5, 1, 0]),
+      meshObjects: [{ id: "a", vertexOffset: 0, vertexCount: 3, _worldBakedMatrix: moved }] } },
+    { name: "a skinned mesh is posed", tris: 1, v0: [5, 0, 0], bundle: { meshObjects: [{
+      id: "a", vertices: { positions: corner, normals: facing, joints: new Array(12).fill(0), weights: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0] },
+      skin: { jointMatrices: new Float32Array(moved) } }] } },
+    { name: "every instance is in the tree", tris: 2, v0: [0, 0, 0], bundle: {
+      instancedMeshes: [{ id: "i", positions: corner, normals: facing, count: 2, transforms: [...identity, ...moved] }] } },
+    { name: "MaxTriangles leaves whole meshes out", tris: 1, v0: [0, 0, 0], options: { maxTriangles: 1 }, dropped: 1,
+      bundle: { meshObjects: [tri, { ...tri, id: "b", modelMatrix: moved }] } },
+  ] as any[]) {
+    const sync = api.createSceneSync(createMockWebGPUDevice().device, c.options || {});
+    const result = sync.sync(c.bundle);
+    const pack = result.handle.getPack();
+    assert.equal(pack.triCount, c.tris, c.name);
+    assert.equal(result.droppedInstances || 0, c.dropped || 0, c.name);
+    near(pack.triangles.slice(0, 3), c.v0, c.name);
+    if (c.n0) near(pack.shading.slice(0, 3), c.n0, c.name);
+    sync.dispose();
+  }
+});
+
+test("RefitDynamic moves the bounds of the tree instead of building it again", () => {
+  const api = (loadWave2Context() as any).__gosx_scene3d_bvh_wgpu_api;
+  const scene = (matrix: number[]) => ({ meshObjects: [{ id: "a", positions: corner, modelMatrix: matrix }] });
+  for (const refitDynamic of [false, true]) {
+    const sync = api.createSceneSync(createMockWebGPUDevice().device, { refitDynamic });
+    sync.sync(scene(identity));
+    const result = sync.sync(scene(moved));
+    assert.equal(result.tlasRebuilt, refitDynamic ? 0 : 1);
+    near(result.handle.getPack().triangles.slice(0, 3), [5, 0, 0], `refit ${refitDynamic}`);
+    near(result.handle.getPack().worldMin, [5, 0, 0], `refit ${refitDynamic}`);
+  }
+});
+
+test("the traced lights carry the authored colours, cones and sizes", () => {
+  const api = (loadWave2Context() as any).__gosx_scene3d_bvh_wgpu_api;
+  // Float offsets of the uniform: count 0, ambient sky 4, light records from 48.
+  const { data, count } = api.scene({ environment: { areaLights: [{ color: "#0000ff", intensity: 2, width: 2, height: 4, position: { x: 1 } }] } }, [
+    { kind: "ambient", color: "#ff0000", intensity: 0.5 },
+    { kind: "spot", color: "#00ff00", intensity: 3, x: 1, y: 2, z: 3, angle: 0.5, penumbra: 0.2, decay: 1.35 },
+  ]);
+  assert.equal(count, 2);
+  near(data.slice(4, 7), [0.5, 0, 0], "ambient");
+  near(data.slice(48, 52), [1, 2, 3, 3], "spot position and kind");
+  near(data.slice(56, 60), [0, 3, 0, 1.35], "spot colour and decay");
+  near(data.slice(60, 62), [Math.cos(0.5), Math.cos(0.4)], "spot cone");
+  near(data.slice(72, 76), [1, 0, 0, 4], "area light");
+  near(data.slice(80, 83), [0, 0, 2], "area colour");
+});
+
+test("lights past the 64th are reported once, and any change of the lights changes their hash", (t: any) => {
+  const warned: string[] = [];
+  t.mock.method(console, "warn", (text: string) => warned.push(text));
+  const api = (loadWave2Context() as any).__gosx_scene3d_bvh_wgpu_api;
+  const lights = Array.from({ length: 70 }, (_, i) => ({ kind: "point", x: i, intensity: 1 }));
+  assert.equal(api.scene({}, lights).count, 64);
+  assert.equal(api.scene({}, lights).count, 64);
+  assert.equal(warned.length, 1);
+  assert.match(warned[0]!, /first 64 lights; 6 are left out/);
+  const few = lights.slice(0, 3), hash = api.scene({}, few).hash;
+  assert.equal(api.scene({}, few).hash, hash);
+  for (const change of [{ x: 0.001 }, { intensity: 1.0001 }, { color: "#fffffe" }]) {
+    assert.notEqual(api.scene({}, [{ ...few[0], ...change }, few[1], few[2]]).hash, hash, JSON.stringify(change));
+  }
+});
+
+test("the traced lights have the shapes, fades and probe light of the forward pass", () => {
+  const api = (loadWave2Context() as any).__gosx_scene3d_bvh_wgpu_api;
+  const areaLights = [
+    { kind: "disk", radius: 0.5, width: 8, height: 8 }, // a radius wins over the sizes
+    { kind: "tube", width: 3, radius: 0.1, height: 9, normal: { x: 1 } },
+    { kind: "tube", width: 3, height: 0.2 }, // the height of a tube is its radius
+    { kind: "rect", color: "#808080" },
+  ];
+  const probe = Float32Array.from({ length: 28 }, (_, i) => i);
+  const { data, count } = api.scene({ environment: { areaLights } }, [], probe);
+  assert.equal(count, 4);
+  const record = (i: number, at: number) => Array.from(data.slice(48 + i * 24 + at, 51 + i * 24 + at)) as number[];
+  near([Math.hypot(...record(0, 16)), Math.hypot(...record(0, 20))], [0.5, 0.5], "disk radius");
+  near([...record(1, 16).map(Math.abs), Math.hypot(...record(1, 20))], [0, 0, 1.5, 0.1], "a tube that faces along X lies along Z");
+  near([...record(2, 16), Math.hypot(...record(2, 20))], [1.5, 0, 0, 0.2], "tube without a radius");
+  near(record(3, 8), Array(3).fill(Math.pow(128 / 255, 2.2)), "an area light's CSS colour is sRGB in every light model");
+  near(Array.from(data.slice(20, 48)) as number[], Array.from(probe), "probe light");
+  // A range shortens the authored decay, it does not replace it.
+  assert.match(api.SCENE_WGSL, /atten \*= ratio \* ratio;/);
+  assert.match(api.SCENE_WGSL, /pow\(max\(centre, 1\.0\), 2\.0 - l\.colorDecay\.w\)/);
+});
+
+test("GI knows its mode names, warns once about others and follows a live Hysteresis", () => {
+  const win: any = loadWave2Context();
+  const warned: string[] = [];
+  win.console = { ...console, warn: (m: string) => warned.push(m) };
+  const api = win.__gosx_scene3d_gi_wgpu_api;
+  const mock = createMockWebGPUDevice();
+  for (const [mode, want] of [["", "hybrid"], ["ddgi", "ddgi"], ["radiance-cascades", "rc"], ["radiance-cascades+ddgi", "hybrid"], ["probes", "hybrid"], ["probes", "hybrid"]]) {
+    const gi = api.createController(mock.device, { config: { enabled: true, mode } });
+    assert.equal(gi.getConfig().mode, want, mode);
+    gi.dispose();
+  }
+  assert.equal(warned.length, 1, warned.join("\n"));
+
+  const frame = (hysteresis: number) => {
+    mock.writes.length = 0;
+    api.renderGIFrame({ device: mock.device, width: 32, height: 24, gi: { enabled: true, hysteresis } });
+    const params = mock.writes.find(w => w.data?.byteLength >= 224 && /gi/.test(w.buffer.label) && /params|uniform/.test(w.buffer.label));
+    assert.ok(params, mock.writes.map(w => w.buffer.label).join());
+    return new Float32Array(params.data.buffer || params.data)[39];
+  };
+  near([frame(0.5)!], [0.5], "first frame");
+  near([frame(0.9)!], [0.9], "after a live change");
+});
+
+test("NeuralDenoise without a model says so once", () => {
+  const win: any = loadWave2Context();
+  const warned: string[] = [];
+  win.console = { ...console, warn: (m: string) => warned.push(m) };
+  const mock = createMockWebGPUDevice();
+  const pt = win.__gosx_scene3d_pathtracer_wgpu_api.createController(mock.device, { config: { enabled: true, width: 8, height: 8, neuralDenoise: true } });
+  pt.render(mock.device.createCommandEncoder({}));
+  pt.render(mock.device.createCommandEncoder({}));
+  assert.equal(warned.length, 1, warned.join("\n"));
+  assert.match(warned[0]!, /DenoiseModel/);
+  assert.match(pt.getStats().neuralError, /DenoiseModel/);
+});
+
+test("the traced sheen has the strength the rasterizer gives it", () => {
+  const api = (loadWave2Context() as any).__gosx_scene3d_bvh_wgpu_api;
+  for (const c of [
+    { material: { sheen: 0.25, sheenColor: [1, 0.5, 0] }, want: [0.25, 0.125, 0] },
+    { material: { sheenColor: [1, 0.5, 0] }, want: [1, 0.5, 0] },
+    { material: { sheen: 0.25 }, want: [0.25, 0.25, 0.25] },
+    { material: { sheen: 0.8, sheenColor: [0, 0, 0] }, want: [0, 0, 0] },
+    { material: {}, want: [0, 0, 0] },
+  ]) {
+    const sync = api.createSceneSync(createMockWebGPUDevice().device, {});
+    const pack = sync.sync({ materials: [c.material], meshObjects: [{ id: "a", positions: corner }] }).handle.getPack();
+    near(pack.materials.slice(16, 19), c.want, JSON.stringify(c.material));
+    sync.dispose();
+  }
+});
+
+test("a disposed path tracer leaves no texture behind", () => {
+  const win: any = loadWave2Context();
+  const mock = createMockWebGPUDevice();
+  const pt = win.__gosx_scene3d_pathtracer_wgpu_api.createController(mock.device, { config: { enabled: true, width: 8, height: 8 } });
+  pt.render(mock.device.createCommandEncoder({}));
+  pt.dispose();
+  assert.deepEqual(mock.createdTextures.filter((t: any) => !t.destroyed).map((t: any) => t.label), []);
+});
+
+test("the shared tree is kept only while a traced feature reads it", () => {
+  const api = (loadWave2Context() as any).__gosx_scene3d_bvh_wgpu_api;
+  const owner = { device: createMockWebGPUDevice().device };
+  const bundle = (environment: object) => ({ environment, meshObjects: [{ id: "a", positions: corner }] });
+  const tree = { enabled: true };
+  assert.equal(api.frame(owner, bundle({ gpuBVH: tree })), null, "nothing traces");
+  assert.equal(api.frame(owner, bundle({ gpuBVH: tree, gi: { enabled: true } })).triCount, 1, "gi");
+  assert.equal(api.frame(owner, bundle({ gpuBVH: tree, pathTracer: { enabled: true } })).triCount, 1, "path tracer");
+  assert.equal(api.frame(owner, bundle({ gpuBVH: tree, gi: { enabled: false } })), null, "gi off again");
 });

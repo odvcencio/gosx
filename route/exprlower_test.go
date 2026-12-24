@@ -288,20 +288,22 @@ func TestLoweredExprShadowsBindingsPerScope(t *testing.T) {
 	}
 }
 
+// A source that cannot be parsed is cached like any other. It renders nothing
+// on a bare environment; a page render reports it (internal/pageexpr).
 func TestCompiledFileExprCachesParseFailure(t *testing.T) {
 	resetFileExprCache()
 	const bad = "data.((("
-	if got := compiledFileExpr(bad); got != nil {
-		t.Fatalf("expected nil for malformed expression, got %#v", got)
-	}
-	if fileExprCacheLen() != 1 {
-		t.Fatalf("expected the failure to be cached, cache len = %d", fileExprCacheLen())
-	}
-	if got := compiledFileExpr(bad); got != nil {
-		t.Fatalf("expected nil on the second call, got %#v", got)
-	}
-	if fileExprCacheLen() != 1 {
-		t.Fatalf("cache grew on a repeat failure, len = %d", fileExprCacheLen())
+	for range 2 {
+		lowered := compiledFileExpr(bad)
+		if lowered == nil {
+			t.Fatal("expected a reporting expression for malformed source")
+		}
+		if got := lowered(fileRenderEnv{}); got != nil {
+			t.Fatalf("malformed expression = %#v, want nil", got)
+		}
+		if fileExprCacheLen() != 1 {
+			t.Fatalf("expected one cache entry, cache len = %d", fileExprCacheLen())
+		}
 	}
 }
 

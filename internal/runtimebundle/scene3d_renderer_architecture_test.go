@@ -225,6 +225,7 @@ func rendererChunkRoleAuthorities(backend string, governedSources []string) map[
 			},
 			"shared-scene-support": {
 				"bootstrap-src/15a1-scene-texture-budget.ts",
+				"bootstrap-src/15a2-scene-shadow-atlas-plan.ts",
 			},
 			"backend-support": {
 				"bootstrap-src/16e-scene-webgl-legacy.ts",
@@ -235,6 +236,10 @@ func rendererChunkRoleAuthorities(backend string, governedSources []string) map[
 			"chunk-wrapper": {
 				"bootstrap-src/26e-feature-scene3d-webgpu-prefix.ts",
 				"bootstrap-src/26e-feature-scene3d-webgpu-suffix.ts",
+			},
+			// The shadow atlas planner serves both renderer chunks.
+			"shared-scene-support": {
+				"bootstrap-src/15a2-scene-shadow-atlas-plan.ts",
 			},
 			"backend-support": {
 				"bootstrap-src/26e1-feature-scene3d-webgpu-compute-bridge.ts",
@@ -288,7 +293,7 @@ func TestScene3DGovernedModulesAreLazy(t *testing.T) {
 		for _, output := range outputs {
 			for _, source := range output.sources {
 				for _, expected := range module.Sources {
-					if source.rel != expected || output.name == module.Chunk {
+					if source.rel != expected || output.name == module.Chunk || (name == "webgpu-post" && output.name == "bootstrap.js") { // the monolith carries the renderer and its post chain
 						continue
 					}
 					if expected == residentPagesSource && allowedResidentPagesChunk(output.name) {

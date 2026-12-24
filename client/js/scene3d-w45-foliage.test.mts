@@ -7,6 +7,7 @@ import {
   WGSL_FOLIAGE_RENDER,
   WGSL_FOLIAGE_SIM_COMPUTE,
 } from "../runtime/scene3d/foliage-wgpu.mts";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 function assertBalancedBraces(source: string, label: string): void {
   let depth = 0;
@@ -37,13 +38,13 @@ test("foliage WGSL exposes simulation, rendering, wind, trample, and translucenc
 test("foliage defaults and config validation normalize inputs and reject invalid settings", () => {
   const defaults = defaultFoliageConfig();
   assert.ok(defaults.bladeCount >= 1_000_000);
-  const config = validateFoliageConfig({ bladeCount: 32, baseColor: "#284", tipColor: [0.3, 0.6, 0.1] });
+  const config = validateFoliageConfig({ bladeCount: 32, baseColor: [0.1, 0.2, 0.3], tipColor: [0.3, 0.6, 0.1] });
   assert.equal(config.bladeCount, 32);
-  assert.deepEqual(config.baseColor, [0x22 / 255, 0x88 / 255, 0x44 / 255]);
+  assert.deepEqual(config.baseColor, [0.1, 0.2, 0.3]);
   assert.deepEqual(config.tipColor, [0.3, 0.6, 0.1]);
   assert.throws(() => validateFoliageConfig({ bladeCount: 0 }), RangeError);
   assert.throws(() => validateFoliageConfig({ windSpeed: Number.NaN }), RangeError);
-  assert.throws(() => validateFoliageConfig({ baseColor: "chartreuse" }), TypeError);
+  assert.throws(() => validateFoliageConfig({ baseColor: "#284" as never }), TypeError);
 });
 
 test("foliage controller stamps, records indirect simulation and draw, and disposes GPU resources", () => {
@@ -51,7 +52,7 @@ test("foliage controller stamps, records indirect simulation and draw, and dispo
   const writes: Array<{ buffer: unknown; offset: number; bytes: number }> = [];
   const passCalls: string[] = [];
   const dispatches: number[] = [];
-  const device = {
+  const device = checkGPUBindings({
     queue: {
       writeBuffer(buffer: unknown, offset: number, data: ArrayBufferView) {
         writes.push({ buffer, offset, bytes: data.byteLength });
@@ -75,7 +76,7 @@ test("foliage controller stamps, records indirect simulation and draw, and dispo
       return { getBindGroupLayout(index: number) { return { index, kind: "render" }; } };
     },
     createBindGroup(descriptor: { label: string; layout: unknown; entries: readonly { binding: number; resource: unknown }[] }) { return descriptor; },
-  };
+  });
 
   const controller = createFoliageController(device, { bladeCount: 128 });
   assert.equal(controller.stats().bladeCount, 128);
@@ -97,7 +98,8 @@ test("foliage controller stamps, records indirect simulation and draw, and dispo
     setBindGroup() { passCalls.push("render-bind-group"); },
     drawIndirect(_buffer: unknown, offset: number) { assert.equal(offset, 0); passCalls.push("draw-indirect"); },
   };
-  controller.recordDraw(renderPass);
+  controller.recordDraw(renderPass, { colorFormats: ["rgba16float"], depthFormat: "depth24plus", sampleCount: 4 },
+    { frame: {}, lights: {}, fog: {}, environment: {} });
   assert.deepEqual(dispatches, [2]);
   assert.ok(passCalls.includes("draw-indirect"));
   assert.equal(controller.stats().frameCount, 1);
@@ -106,7 +108,7 @@ test("foliage controller stamps, records indirect simulation and draw, and dispo
   controller.dispose();
   controller.dispose();
   assert.equal(controller.stats().disposed, true);
-  assert.equal(buffers.length, 4);
+  assert.equal(buffers.length, 5);
   assert.ok(buffers.every((buffer) => buffer.destroyed === 1));
   assert.throws(() => controller.stampTrample(0, 0), /disposed/);
 });

@@ -21,7 +21,7 @@ const blackglassBeachModelRoot = "/models/blackglass/"
 // Raster assets are cached longer than models. Fingerprint changed content
 // so returning visitors get the new preview and matching ocean depth field.
 const blackglassBeachPosterSrc = "/demos/posters/beacon.webp?v=03f3c71ad727"
-const blackglassBeachHeightSrc = blackglassBeachModelRoot + "beach-v2-height.png?v=df420d015fd8"
+
 const blackglassOffshoreHeightSrc = blackglassBeachModelRoot + "offshore-depth.png?v=0d4d5ed24b44"
 
 type blackglassBeachPeriod struct {

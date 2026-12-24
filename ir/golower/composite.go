@@ -245,11 +245,10 @@ func (c *lowerCtx) zeroForCompositeType(t ast.Expr) program.ExprID {
 	if id, ok := c.zeroInitForType(t); ok {
 		return id
 	}
-	switch t.(type) {
+	switch at := t.(type) {
 	case *ast.MapType:
 		return c.addExpr(program.Expr{Op: program.OpMake, Value: "map"})
 	case *ast.ArrayType:
-		at := t.(*ast.ArrayType)
 		if at.Len == nil {
 			zero := c.addExpr(program.Expr{Op: program.OpLitInt, Value: "0", Type: program.TypeInt})
 			return c.addExpr(program.Expr{Op: program.OpMake, Value: "slice", Operands: []program.ExprID{zero}})

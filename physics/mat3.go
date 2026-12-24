@@ -41,11 +41,6 @@ func (m mat3) isZero() bool {
 	return m.x.Len2() == 0 && m.y.Len2() == 0 && m.z.Len2() == 0
 }
 
-// determinant returns the scalar determinant of the matrix.
-func (m mat3) determinant() float64 {
-	return m.x.Dot(m.y.Cross(m.z))
-}
-
 // inverse returns the matrix inverse. It reports false when the matrix is
 // singular, which tells the caller to treat the body as unable to rotate.
 func (m mat3) inverse() (mat3, bool) {
@@ -74,14 +69,4 @@ func outerProduct(v Vec3) mat3 {
 // space. The solver calls this once per dynamic body per step.
 func rotateTensor(r mat3, t mat3) mat3 {
 	return r.mulMat(t).mulMat(r.transpose())
-}
-
-// solveSymmetric3 solves m * x = b for a symmetric positive definite m. It
-// reports false when m is singular.
-func solveSymmetric3(m mat3, b Vec3) (Vec3, bool) {
-	inv, ok := m.inverse()
-	if !ok {
-		return Vec3{}, false
-	}
-	return inv.mul(b), true
 }

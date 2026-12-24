@@ -95,6 +95,11 @@ type Manifest struct {
 	basePath       string
 	basePathSource *Manifest
 
+	// idScope, when set, is inserted into every position-derived entry ID
+	// ("gosx-island-<scope>-<n>") so a manifest built apart from the page
+	// manifest, such as a streamed deferred block's, never reuses an ID.
+	idScope string
+
 	// Version of the manifest format.
 	Version string `json:"version"`
 
@@ -169,6 +174,14 @@ type ManifestVariantRef struct {
 type EngineEntry struct {
 	// Scene3DProbe holds server decisions for this immutable props snapshot.
 	Scene3DProbe *sceneprobe.Probe `json:"-"`
+
+	// InMarkup says that a tag of the page declared this engine, so the server
+	// sends the entry only when that markup is part of the answer.
+	InMarkup bool `json:"-"`
+
+	// Copies counts the earlier engines with the same ID. Their elements
+	// differ by this number.
+	Copies int `json:"-"`
 
 	// ID is the DOM anchor ID (e.g., "gosx-engine-0").
 	ID string `json:"id"`
@@ -586,7 +599,7 @@ func (m *Manifest) AddIsland(component string, bundleID string, props any) (stri
 	if err != nil {
 		return "", err
 	}
-	id := islandID(len(m.Islands))
+	id := m.scopedID(islandID(len(m.Islands)), len(m.Islands))
 	entry := IslandEntry{
 		ID:        id,
 		Component: component,
@@ -605,7 +618,7 @@ func (m *Manifest) AddComputeIsland(component string, bundleID string, props any
 	if err != nil {
 		return "", err
 	}
-	id := computeIslandID(len(m.ComputeIslands))
+	id := m.scopedID(computeIslandID(len(m.ComputeIslands)), len(m.ComputeIslands))
 	entry := ComputeIslandEntry{
 		ID:                   id,
 		Component:            component,
@@ -652,7 +665,7 @@ func (m *Manifest) AddEngineWithRuntimeRequirements(component, kind, programRef,
 	if err != nil {
 		return "", err
 	}
-	id := engineID(len(m.Engines), mountID)
+	id := m.scopedEngineID(len(m.Engines), mountID)
 	entry := EngineEntry{
 		ID:                   id,
 		Component:            component,
@@ -677,7 +690,7 @@ func (m *Manifest) AddHub(name, path string, bindings []HubBinding) string {
 // AddHubWithInput registers a realtime hub connection with optional
 // bootstrap-owned browser input forwarding.
 func (m *Manifest) AddHubWithInput(name, path string, bindings []HubBinding, input *HubInputConfig) string {
-	id := hubID(len(m.Hubs))
+	id := m.scopedID(hubID(len(m.Hubs)), len(m.Hubs))
 	m.Hubs = append(m.Hubs, HubEntry{
 		ID:       id,
 		Name:     name,
@@ -735,7 +748,7 @@ func (m *Manifest) AddHubWithRoundTrip(name, path string, bindings []HubBinding,
 // AddController registers a declarative headless controller and returns the
 // assigned stable manifest ID.
 func (m *Manifest) AddController(config controller.Config) string {
-	id := controllerID(len(m.Controllers))
+	id := m.scopedID(controllerID(len(m.Controllers)), len(m.Controllers))
 	m.Controllers = append(m.Controllers, ControllerEntry{
 		ID:     id,
 		Config: config,
@@ -805,6 +818,54 @@ func (m *Manifest) SetTextureVariants(manifest assetpipe.VariantManifest) {
 		return
 	}
 	m.TextureVariants = out
+}
+
+// SetIDScope makes every position-derived ID this manifest assigns from now on
+// carry scope, for example "gosx-island-d1-0" instead of "gosx-island-0". Use
+// it on a manifest that is built apart from the page manifest and later merged
+// by the browser, so the two never assign the same ID.
+func (m *Manifest) SetIDScope(scope string) {
+	if m != nil {
+		m.idScope = scope
+	}
+}
+
+// HasEntries reports whether the manifest lists anything for the browser to
+// start or load.
+func (m *Manifest) HasEntries() bool {
+	return m != nil && len(m.Islands)+len(m.ComputeIslands)+len(m.Engines)+len(m.Hubs)+len(m.Controllers)+len(m.Commands)+len(m.Features) > 0
+}
+
+// IDScope returns the scope set by SetIDScope.
+func (m *Manifest) IDScope() string {
+	if m == nil {
+		return ""
+	}
+	return m.idScope
+}
+
+// AutoMountID returns the placeholder DOM mount ID for the next engine whose
+// caller named no mount ID. It carries the manifest's ID scope.
+func (m *Manifest) AutoMountID() string {
+	if m.idScope == "" {
+		return autoMountIDPrefix + itoa(len(m.Engines))
+	}
+	return autoMountIDPrefix + m.idScope + "-" + itoa(len(m.Engines))
+}
+
+// scopedID turns the unscoped positional ID base+n into base+scope+n.
+func (m *Manifest) scopedID(unscoped string, n int) string {
+	if m.idScope == "" {
+		return unscoped
+	}
+	return strings.TrimSuffix(unscoped, itoa(n)) + m.idScope + "-" + itoa(n)
+}
+
+func (m *Manifest) scopedEngineID(n int, mountID string) string {
+	if mountID != "" && !strings.HasPrefix(mountID, autoMountIDPrefix) {
+		return engineID(n, mountID)
+	}
+	return m.scopedID(engineID(n, ""), n)
 }
 
 func controllerID(n int) string {

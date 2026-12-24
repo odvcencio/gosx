@@ -1535,9 +1535,10 @@ test("Scene3D gt tone mapping runs Uchimura's curve with its contrast, the exact
 test("Scene3D WebGPU bloom blur avoids sparse radius tap grids", () => {
   const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
-  assert.match(webgpu, /let radiusStep = clamp\(params\.radius \* 0\.35, 1\.0, 4\.0\)/);
-  assert.match(webgpu, /f32\(i \+ 1u\) \* radiusStep/);
-  assert.doesNotMatch(webgpu, /f32\(i \+ 1u\) \* params\.radius/);
+  // Each loop turn reads one pair of neighbouring pixels; sceneBloomBlur sets how many.
+  assert.match(webgpu, /let pairs = i32\(ceil\(params\.sigma \* 1\.25\)\)/);
+  assert.match(webgpu, /let at = f32\(2 \* i\) \+ vec2f\(1\.0, 2\.0\)/);
+  assert.doesNotMatch(webgpu, /params\.radius/);
 });
 
 test("Scene3D WebGPU SSAO uses a depth-backed post pass", () => {
@@ -1939,7 +1940,7 @@ test("Scene3D fixed-clock backend contracts skip zero-tick work and retain event
     return mount.slice(start, end);
   }
   const sharedFrame = frameSeam("renderMountedFrame", "renderFrame");
-  assert.match(sharedFrame, /const frameMeta = createSceneRenderFrameMeta\(now\);\s*const frameOutcome = sceneRenderWithTiming\(renderer, bundle, viewport, frameMeta, renderTiming\);/,
+  assert.match(sharedFrame, /const frameMeta = createSceneRenderFrameMeta\(now\);\s*(?:if \(!readySent\) renderer\.prepareFirstFrame\?\.\(bundle, viewport, frameMeta\);[^\n]*\s*)?const frameOutcome = sceneRenderWithTiming\(renderer, bundle, viewport, frameMeta, renderTiming\);/,
     "shared completion captures current owning metadata for the exact bundle renderer attempt");
   assert.match(sharedFrame, /finishSceneSubmission\(frameOutcome, frameMeta\)/,
     "submission admission uses the same renderer outcome and captured metadata");
@@ -1949,7 +1950,7 @@ test("Scene3D fixed-clock backend contracts skip zero-tick work and retain event
   assert.match(normalFrame, /renderMountedFrame\(latestBundle, now, frameStart, true\);/,
     "ordinary frames pass their latest bundle and retain the native empty-frame diagnostic");
   const restoredFrame = frameSeam("renderLatestSceneBundle", "emitRendererWarmup");
-  assert.match(restoredFrame, /const frameMeta = createSceneRenderFrameMeta\(null\);\s*const frameOutcome = sceneRenderWithTiming\(renderer, latestBundle, viewport, frameMeta, renderTiming\);\s*finishSceneSubmission\(frameOutcome, frameMeta\);/,
+  assert.match(restoredFrame, /const frameMeta = createSceneRenderFrameMeta\(null\);\s*(?:if \(!readySent\) renderer\.prepareFirstFrame\?\.\(latestBundle, viewport, frameMeta\);[^\n]*\s*)?const frameOutcome = sceneRenderWithTiming\(renderer, latestBundle, viewport, frameMeta, renderTiming\);\s*finishSceneSubmission\(frameOutcome, frameMeta\);/,
     "restore captures independent owning metadata before rendering and admitting its retained bundle");
   assert.match(fs.readFileSync(path.join(__dirname, "../runtime/scene3d/mount-telemetry.ts"), "utf8"), /renderer\.render\(bundle, viewport, meta\)/);
   assert.match(mount, /renderer\.setLifecycle\(\{\s*nowMS:[\s\S]*active:[\s\S]*paused:[\s\S]*disposed:[\s\S]*reason:/);

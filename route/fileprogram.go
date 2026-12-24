@@ -1,7 +1,9 @@
 package route
 
 import (
+	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/constant"
@@ -15,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"m31labs.dev/gosx/internal/sceneprobe"
 
@@ -25,15 +28,19 @@ import (
 	"m31labs.dev/gosx/internal/exprvalue"
 	"m31labs.dev/gosx/internal/htmlattr"
 	"m31labs.dev/gosx/internal/islandartifact"
+	"m31labs.dev/gosx/internal/pageexpr"
 	"m31labs.dev/gosx/internal/strictcomponent"
 	"m31labs.dev/gosx/ir"
 	islandprogram "m31labs.dev/gosx/island/program"
+	"m31labs.dev/gosx/markup"
 	gosxscene "m31labs.dev/gosx/scene"
 	"m31labs.dev/gosx/server"
 	"m31labs.dev/gosx/textlayout"
 )
 
 type fileProgramRenderer struct {
+	goNames           *fileGoNames
+	refuses           bool
 	prog              *ir.Program
 	components        map[string]*ir.Component
 	componentIndex    map[string]int
@@ -44,14 +51,45 @@ type fileProgramRenderer struct {
 	err               error
 	currentSpan       ir.Span
 	currentExpression string
+	// currentTag names the node when it has no expression; see expression.
+	currentTag string
+	// size remembers the program's last output length.
+	size *atomic.Int64
+
+	// record tracks the builder being written. Renderers of other files that
+	// write into the same builder share it.
+	record *htmlRecord
+	// overlayEngines collects the comments of the workers inside the <Html> of
+	// the scene being rendered.
+	overlayEngines string
+	// ownRecord and root are the storage of a render's entry renderer, so that
+	// recording costs no allocation of its own.
+	ownRecord htmlRecord
+	root      strings.Builder
 
 	// siblings holds the components of the other .gsx files in this file's
 	// directory, loaded on the first unresolved tag of one render.
 	siblings       map[string]sharedComponentTarget
+	siblingsErr    error
 	siblingsLoaded bool
+	// siblingErrs keeps siblingRefusal's answers for this render.
+	siblingErrs map[siblingTag]error
+	// siblingDecls holds the names those files declare, loaded with the first
+	// built-in tag.
+	siblingDecls       map[string]siblingKind
+	siblingDeclsErr    error
+	siblingDeclsLoaded bool
 }
 
-func renderFileProgramHTML(prog *ir.Program, component string, opts fileRenderOptions) (output string, replaced bool, renderErr error) {
+func renderFileProgramHTML(prog *ir.Program, component string, opts fileRenderOptions) (string, bool, error) {
+	node, replaced, err := renderFileProgram(prog, component, opts)
+	if err != nil {
+		return "", replaced, err
+	}
+	return gosx.RenderHTML(node), replaced, nil
+}
+
+func renderFileProgram(prog *ir.Program, component string, opts fileRenderOptions) (output gosx.Node, replaced bool, renderErr error) {
 	// gosx#185: a render profile's validation pass runs before anything is
 	// written, over the whole compiled program, not just the component
 	// being rendered. A non-empty diagnostic list aborts the render here —
@@ -64,16 +102,19 @@ func renderFileProgramHTML(prog *ir.Program, component string, opts fileRenderOp
 	if opts.Profile != nil && opts.Profile.Validate != nil {
 		diags, err := runProfileValidate(opts.Profile.Validate, prog)
 		if err != nil {
-			return "", false, err
+			return gosx.Node{}, false, err
 		}
 		if len(diags) > 0 {
-			return "", false, &RenderProfileError{Diagnostics: diags}
+			return gosx.Node{}, false, &RenderProfileError{Diagnostics: diags}
 		}
 	}
 	renderer := newFileProgramRenderer(prog, opts)
 	comp, ok := renderer.components[component]
 	if !ok {
-		return "", false, fmt.Errorf("component %q not found", component)
+		return gosx.Node{}, false, fmt.Errorf("component %q not found", component)
+	}
+	if err := componentUnexecutedBodyError(comp, opts.SourceFile); err != nil {
+		return gosx.Node{}, false, err
 	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
@@ -83,8 +124,8 @@ func renderFileProgramHTML(prog *ir.Program, component string, opts fileRenderOp
 			} else {
 				err = fmt.Errorf("%v", recovered)
 			}
-			renderErr = locateRenderError(err, renderer.currentSpan, renderer.currentExpression)
-			output = ""
+			renderErr = locateRenderError(err, renderer.currentSpan, renderer.expression())
+			output = gosx.Node{}
 			replaced = renderer.replaced
 		}
 		renderErr = locateRenderError(renderErr, comp.Span, component)
@@ -92,7 +133,7 @@ func renderFileProgramHTML(prog *ir.Program, component string, opts fileRenderOp
 			renderErr = renderErrorFile(renderErr, opts.SourceFile)
 		}
 	}()
-	entryEnv := opts.EvalEnv
+	entryEnv := opts.EvalEnv.enterPage(renderer, comp)
 	if comp.Syntax == ir.ComponentSyntaxStrict && strings.TrimSpace(comp.PropsType) != "" {
 		// gosx#226: a strict component rendered as the render entry (not as a
 		// nested <Component/> call inside some other component's body) has no
@@ -104,7 +145,7 @@ func renderFileProgramHTML(prog *ir.Program, component string, opts fileRenderOp
 		// required a props binding, and until a caller supplies one there is
 		// still none to prove.
 		if opts.EntryProps == nil {
-			return "", false, fmt.Errorf("strict render entry %s accepts props %s, but the file renderer has no root props binding; use a zero-props Page/Layout entry", comp.Name, comp.PropsType)
+			return gosx.Node{}, false, fmt.Errorf("strict render entry %s accepts props %s, but the file renderer has no root props binding; use a zero-props Page/Layout entry", comp.Name, comp.PropsType)
 		}
 		// gosx#248: a file-routed Load hook returns `any`, and every
 		// existing app returns map[string]any from it — the shape
@@ -117,7 +158,7 @@ func renderFileProgramHTML(prog *ir.Program, component string, opts fileRenderOp
 		// this branch (see comp.Syntax above), so a legacy Load hook
 		// returning map[string]any keeps rendering unchanged.
 		if rv, ok := indirectReflectValue(reflect.ValueOf(opts.EntryProps)); ok && rv.Kind() == reflect.Map {
-			return "", false, fmt.Errorf("strict render entry %s accepts props %s, but Load returned %s; return a %s value (a struct or *%s) instead of a map — the strict boundary proves declared struct fields, which a map cannot provide", comp.Name, comp.PropsType, rv.Type(), comp.PropsType, comp.PropsType)
+			return gosx.Node{}, false, fmt.Errorf("strict render entry %s accepts props %s, but Load returned %s; return a %s value (a struct or *%s) instead of a map — the strict boundary proves declared struct fields, which a map cannot provide", comp.Name, comp.PropsType, rv.Type(), comp.PropsType, comp.PropsType)
 		}
 		// strictSpreadProps is the exact same boundary proof a nested
 		// <Component {...props}/> call re-runs on every render (see
@@ -128,9 +169,11 @@ func renderFileProgramHTML(prog *ir.Program, component string, opts fileRenderOp
 		// never around it.
 		props, err := strictSpreadProps(comp, opts.EntryProps)
 		if err != nil {
-			return "", false, locateEntryRenderError(fmt.Errorf("render strict entry %s (props %s): %w", comp.Name, comp.PropsType, err), prog, comp)
+			return gosx.Node{}, false, locateEntryRenderError(fmt.Errorf("render strict entry %s (props %s): %w", comp.Name, comp.PropsType, err), prog, comp)
 		}
 		entryEnv = entryEnv.withValue("props", props)
+	} else if comp.Syntax != ir.ComponentSyntaxStrict && opts.CallerProps && opts.EntryProps != nil {
+		entryEnv = entryEnv.withValue("props", opts.EntryProps)
 	}
 	// gosx#226, gosx#246: a strict component rendered as the render entry has
 	// no caller-side <Component>...</Component> children for writeLocalComponent
@@ -149,7 +192,7 @@ func renderFileProgramHTML(prog *ir.Program, component string, opts fileRenderOp
 	if !opts.EntryChildren.IsZero() {
 		if comp.Syntax != ir.ComponentSyntaxStrict {
 			if len(opts.ComponentReplacements) == 0 {
-				return "", false, fmt.Errorf("render entry %s is not a strict component; children only bind to a strict render entry (see RenderProgramComponent)", comp.Name)
+				return gosx.Node{}, false, fmt.Errorf("render entry %s is not a strict component; children only bind to a strict render entry (see RenderProgramComponent)", comp.Name)
 			}
 		} else {
 			entryEnv = entryEnv.withValue("children", opts.EntryChildren)
@@ -172,7 +215,7 @@ func renderFileProgramHTML(prog *ir.Program, component string, opts fileRenderOp
 	// caller-side children supply the callee cannot place.
 	if len(opts.EntrySlots) > 0 {
 		if comp.Syntax != ir.ComponentSyntaxStrict {
-			return "", false, fmt.Errorf("render entry %s is not a strict component; slots only bind to a strict render entry (see RenderProgramComponent)", comp.Name)
+			return gosx.Node{}, false, fmt.Errorf("render entry %s is not a strict component; slots only bind to a strict render entry (see RenderProgramComponent)", comp.Name)
 		}
 		names := make([]string, 0, len(opts.EntrySlots))
 		for name := range opts.EntrySlots {
@@ -181,7 +224,7 @@ func renderFileProgramHTML(prog *ir.Program, component string, opts fileRenderOp
 		sort.Strings(names)
 		for _, name := range names {
 			if !comp.AcceptsSlot(name) {
-				return "", false, fmt.Errorf("render entry %s declares no slot named %q; declare {%s} in its body or remove this slot from ProgramRenderEnv.Slots", comp.Name, name, strictcomponent.SlotBindingName(name))
+				return gosx.Node{}, false, fmt.Errorf("render entry %s declares no slot named %q; declare {%s} in its body or remove this slot from ProgramRenderEnv.Slots", comp.Name, name, strictcomponent.SlotBindingName(name))
 			}
 			entryEnv = entryEnv.withValue(strictcomponent.SlotBindingName(name), opts.EntrySlots[name])
 		}
@@ -190,13 +233,24 @@ func renderFileProgramHTML(prog *ir.Program, component string, opts fileRenderOp
 	// fresh strings.Builder per element and let the parent copy the child's
 	// string, which cost O(nodes x depth) byte traffic — a depth-100 page
 	// allocated 1,085,241 B to emit 5,556 bytes.
-	var b strings.Builder
-	b.Grow(fileProgramRenderSizeHint(prog))
-	renderer.writeNode(&b, comp.Root, entryEnv)
-	if renderer.err != nil {
-		return "", renderer.replaced, renderer.err
+	b := &renderer.root
+	// The last render's length avoids growing the buffer in steps. The node
+	// count covers the first render.
+	if last := int(renderer.size.Load()); last > 0 {
+		b.Grow(last + last/16)
+	} else {
+		b.Grow(fileProgramRenderSizeHint(prog))
 	}
-	return b.String(), renderer.replaced, nil
+	renderer.record.start(b, opts.ScopeID)
+	renderer.writeNode(b, comp.Root, entryEnv)
+	if renderer.err != nil {
+		return gosx.Node{}, renderer.replaced, renderer.err
+	}
+	// One very large render must not size every small one after it.
+	if b.Len() <= compiledSizeKeep {
+		renderer.size.Store(int64(b.Len()))
+	}
+	return renderer.record.finish(), renderer.replaced, nil
 }
 
 // runProfileValidate calls validate and recovers a panic instead of letting
@@ -252,6 +306,10 @@ var fileProgramLookupCache struct {
 type fileProgramLookup struct {
 	components map[string]*ir.Component
 	indices    map[string]int
+	size       *atomic.Int64
+	goNames    *fileGoNames
+	// refuses is set when the file declares something that must not render.
+	refuses bool
 }
 
 func newFileProgramRenderer(prog *ir.Program, opts fileRenderOptions) *fileProgramRenderer {
@@ -263,10 +321,14 @@ func newFileProgramRenderer(prog *ir.Program, opts fileRenderOptions) *fileProgr
 			created := fileProgramLookup{
 				components: make(map[string]*ir.Component, len(prog.Components)),
 				indices:    make(map[string]int, len(prog.Components)),
+				size:       new(atomic.Int64),
+				goNames:    newFileGoNames(prog),
+				refuses:    len(prog.Unrendered) > 0,
 			}
 			for i := range prog.Components {
 				created.components[prog.Components[i].Name] = &prog.Components[i]
 				created.indices[prog.Components[i].Name] = i
+				created.refuses = created.refuses || len(prog.Components[i].UnexecutedBody) > 0
 			}
 			if fileProgramLookupCache.count == fileProgramLookupLimit {
 				oldest := fileProgramLookupCache.fifo[fileProgramLookupCache.next]
@@ -282,13 +344,27 @@ func newFileProgramRenderer(prog *ir.Program, opts fileRenderOptions) *fileProgr
 		fileProgramLookupCache.mu.Unlock()
 	}
 	cached := lookup.(fileProgramLookup)
-	return &fileProgramRenderer{
+	r := &fileProgramRenderer{
 		prog:           prog,
 		components:     cached.components,
 		componentIndex: cached.indices,
+		size:           cached.size,
+		goNames:        cached.goNames,
+		refuses:        cached.refuses,
 		islandPrograms: make(map[string]*islandprogram.Program),
 		opts:           opts,
 	}
+	r.record = &r.ownRecord
+	return r
+}
+
+// expression names the source being rendered, for errors. It is built only
+// when there is an error: most nodes are elements with no expression text.
+func (r *fileProgramRenderer) expression() string {
+	if r.currentExpression == "" && r.currentTag != "" {
+		return "<" + r.currentTag + ">"
+	}
+	return r.currentExpression
 }
 
 // writeNode appends one IR node's HTML to b.
@@ -299,15 +375,13 @@ func newFileProgramRenderer(prog *ir.Program, opts fileRenderOptions) *fileProgr
 // allocates its own builder.
 func (r *fileProgramRenderer) writeNode(b *strings.Builder, nodeID ir.NodeID, env fileRenderEnv) {
 	node := r.prog.NodeAt(nodeID)
-	if node == nil {
-		return
+	if node == nil || r.err != nil {
+		return // nothing is shown of a failed render
 	}
 	span := node.Span
 	span.File = r.opts.SourceFile
-	r.currentSpan, r.currentExpression = span, node.Text
-	if r.currentExpression == "" && node.Tag != "" {
-		r.currentExpression = "<" + node.Tag + ">"
-	}
+	r.currentSpan, r.currentExpression, r.currentTag = span, node.Text, node.Tag
+	env.shown = node.Kind == ir.NodeExpr
 	switch node.Kind {
 	case ir.NodeElement:
 		r.writeElement(b, node, env)
@@ -316,14 +390,14 @@ func (r *fileProgramRenderer) writeNode(b *strings.Builder, nodeID ir.NodeID, en
 	case ir.NodeText:
 		appendHTMLEscaped(b, node.Text)
 	case ir.NodeExpr:
-		b.WriteString(renderFileEvaluatedExpr(evalFileExpr(node.Text, env)))
+		r.writeValue(b, evalFileExpr(node.Text, env))
 	case ir.NodeFragment:
 		r.writeChildren(b, node.Children, env)
 	case ir.NodeRawHTML:
-		b.WriteString(node.Text)
+		r.writeHTML(b, node.Text)
 	}
 	if r.err != nil {
-		r.err = locateRenderError(r.err, span, r.currentExpression)
+		r.err = locateRenderError(r.err, span, r.expression())
 	}
 }
 
@@ -362,6 +436,7 @@ func (r *fileProgramRenderer) writeElement(b *strings.Builder, node *ir.Node, en
 	if !htmlattr.ValidTag(node.Tag) {
 		return
 	}
+	env.shown = true // the attributes; writeNode resets it for the children
 	tag := html.EscapeString(node.Tag)
 	isForm := strings.EqualFold(node.Tag, "form")
 	formContract := fileAutoManagedFormContract(node.Attrs, env, isForm)
@@ -377,6 +452,7 @@ func (r *fileProgramRenderer) writeElement(b *strings.Builder, node *ir.Node, en
 	if shorthandManaged {
 		formContract.Managed = true
 	}
+	start := b.Len()
 	b.WriteByte('<')
 	b.WriteString(tag)
 	attrs := node.Attrs
@@ -417,14 +493,12 @@ func (r *fileProgramRenderer) writeElement(b *strings.Builder, node *ir.Node, en
 	// Match node.go's renderNodeHTML: only self-close a void element that has
 	// no children. The old branch dropped children silently.
 	if ir.VoidElements[node.Tag] && len(node.Children) == 0 {
-		b.WriteString(" />")
+		r.openTag(b, start, node.Tag, " />")
 		return
 	}
-	b.WriteByte('>')
+	r.openTag(b, start, node.Tag, ">")
 	r.writeChildren(b, node.Children, env)
-	b.WriteString("</")
-	b.WriteString(tag)
-	b.WriteByte('>')
+	r.closeTag(b, node.Tag)
 }
 
 func (r *fileProgramRenderer) writeComponent(b *strings.Builder, node *ir.Node, env fileRenderEnv) {
@@ -436,30 +510,26 @@ func (r *fileProgramRenderer) writeComponent(b *strings.Builder, node *ir.Node, 
 		return
 	}
 
-	// Strict calls are type-checked as calls to the same-file declaration. Keep
-	// that declaration authoritative even when its name collides with a layout
-	// replacement or one of the legacy renderer builtins; otherwise generated Go
-	// and file rendering would execute different components.
-	//
-	// A strict ISLAND is excluded here on purpose. Its call site still owns
-	// the same-file declaration, but rendering it inline through
-	// writeLocalComponent would emit its body as ordinary server HTML and
-	// skip env.island entirely — no hydration script, no client VM program,
-	// no props payload. The switch below routes IsIsland to
-	// renderLocalIsland instead, which builds the proven props map through
-	// the same localComponentProps boundary and hands it to env.island.
-	if comp, ok := r.components[node.Tag]; ok && comp.Syntax == ir.ComponentSyntaxStrict && !comp.IsIsland && !comp.IsEngine {
-		r.writeLocalComponent(b, comp, node, env)
+	if r.writeDeclaredComponent(b, node, env) {
 		return
 	}
 
 	if replacement, ok := r.opts.ComponentReplacements[node.Tag]; ok {
 		r.replaced = true
+		if slot := r.opts.SlotContent; markup.HasHTML(slot) {
+			r.writeNodeValue(b, slot)
+			return
+		}
 		if replacement != "" {
-			b.WriteString(replacement)
+			r.writeHTML(b, replacement)
 			return
 		}
 		r.writeChildren(b, node.Children, env)
+		return
+	}
+
+	if err := r.descendantRefusal(node, env); err != nil {
+		r.renderError(err)
 		return
 	}
 
@@ -471,19 +541,7 @@ func (r *fileProgramRenderer) writeComponent(b *strings.Builder, node *ir.Node, 
 		return
 	}
 
-	if comp, ok := r.components[node.Tag]; ok {
-		switch {
-		case comp.IsIsland:
-			b.WriteString(r.renderLocalIsland(node.Tag, node, env))
-			return
-		case !comp.IsEngine:
-			r.writeLocalComponent(b, comp, node, env)
-			return
-		}
-	}
-
-	if handled, out := r.renderBoundComponent(node, env); handled {
-		b.WriteString(out)
+	if r.writeBoundComponent(b, node, env) {
 		return
 	}
 
@@ -491,10 +549,74 @@ func (r *fileProgramRenderer) writeComponent(b *strings.Builder, node *ir.Node, 
 		return
 	}
 
-	b.WriteString(defaultRenderedComponent(node.Tag, r.componentHTMLAttrs(node.Attrs, env), r.renderChildren(node.Children, env)))
+	// The placeholder shows the children. An engine, a component of the file's Go
+	// code or one of another package may guard them, so those need a binding.
+	if len(node.Children) > 0 || len(node.Slots) > 0 {
+		if strings.Contains(node.Tag, ".") || r.components[node.Tag] != nil || env.goNames.declares(node.Tag) || env.goNames.kind(node.Tag) != 0 {
+			r.renderError(refusedRender{fmt.Errorf("render component %s: no binding provides it, so its children cannot be shown; bind it through route.FileModuleOptions.Bindings", node.Tag)})
+			return
+		}
+		unknown := env.locate(fmt.Errorf("nothing declares or binds component %s, so a placeholder shows its children to everyone", node.Tag))
+		logOnce(fmt.Sprint(r.opts.SourceFile, unknown), unknown)
+	}
+
+	env.shown = true
+	r.writeHTML(b, defaultRenderedComponent(node.Tag, r.componentHTMLAttrs(node.Attrs, env), r.renderChildren(node.Children, env)))
 }
 
+// writeDeclaredComponent renders a tag that the page's file declares, or, for the
+// name of a built-in, another file of the folder. That declaration comes before
+// the layout tags, the built-ins and the bindings, as it does in the Go that gosx
+// compile writes. Otherwise file rendering would run another component, and a
+// guard could be replaced by markup that shows its children.
+//
+// It reports false for a tag that the package does not declare.
+func (r *fileProgramRenderer) writeDeclaredComponent(b *strings.Builder, node *ir.Node, env fileRenderEnv) bool {
+	var refusal error
+	_, replaced := r.opts.ComponentReplacements[node.Tag]
+	builtin := pageexpr.Builtin(node.Tag)
+	if comp := r.components[node.Tag]; comp != nil {
+		switch {
+		case comp.IsEngine, env.wrapsBuiltin(comp):
+			return false
+		case len(comp.UnexecutedBody) > 0:
+			refusal = componentUnexecutedBodyError(comp, r.opts.SourceFile)
+		case replaced && (comp.IsIsland || comp.Syntax != ir.ComponentSyntaxStrict):
+			return false // the <Slot> of a layout
+		case comp.IsIsland:
+			// An island must not go through writeLocalComponent, which would
+			// write its body as ordinary server HTML and skip env.island: no
+			// hydration script, no client VM program, no props payload.
+			r.writeHTML(b, r.renderLocalIsland(node.Tag, node, env))
+			return true
+		default:
+			r.writeLocalComponent(b, comp, node, env)
+			return true
+		}
+	} else if replaced {
+		return false
+	} else if decl, ok := r.prog.UnrenderedByName(node.Tag); ok {
+		refusal = unrenderedError(decl, r.opts.SourceFile)
+	} else if builtin {
+		switch kind, err := r.siblingDeclares(node.Tag); {
+		case err != nil:
+			refusal = err
+		case kind == siblingRuns:
+			return r.writeSiblingComponent(b, node, env)
+		case kind == siblingCannotRun:
+			refusal = r.siblingRefusal(node, true)
+		}
+	}
+	// A binding of the name is that declaration, compiled to Go.
+	if refusal != nil && !r.writeBoundComponent(b, node, env) {
+		r.renderError(refusal)
+	}
+	return refusal != nil
+}
+
+// writeBuiltinComponent renders the tags that pageexpr.Builtin names.
 func (r *fileProgramRenderer) writeBuiltinComponent(b *strings.Builder, node *ir.Node, env fileRenderEnv) bool {
+	env.shown = true // all but conditions, which env.condition evaluates
 	switch node.Tag {
 	case "If", "Show", "When":
 		r.writeConditional(b, node, env)
@@ -510,21 +632,21 @@ func (r *fileProgramRenderer) writeBuiltinComponent(b *strings.Builder, node *ir
 			defaultAction: fileRenderActionPath(env, stringValue(attrValue(node.Attrs, env, "actionName"))),
 		})
 	case "Image":
-		b.WriteString(r.renderImage(node, env))
+		r.writeHTML(b, r.renderImage(node, env))
 	case "Motion":
-		b.WriteString(r.renderMotion(node, env))
+		r.writeHTML(b, r.renderMotion(node, env))
 	case "Video":
-		b.WriteString(r.renderVideo(node, env))
+		r.writeHTML(b, r.renderVideo(node, env))
 	case "TextBlock":
-		b.WriteString(r.renderTextBlock(node, env))
+		r.writeHTML(b, r.renderTextBlock(node, env))
 	case "Stylesheet":
-		b.WriteString(r.renderStylesheet(node, env))
+		r.writeHTML(b, r.renderStylesheet(node, env))
 	case "Surface":
-		b.WriteString(r.renderSurface(node, env))
+		r.writeHTML(b, r.renderSurface(node, env))
 	case "Worker":
-		b.WriteString(r.renderWorker(node, env))
+		r.writeHTML(b, r.renderWorker(node, env))
 	case "Scene3D":
-		b.WriteString(r.renderScene3D(node, env))
+		r.writeHTML(b, r.renderScene3D(node, env))
 	default:
 		return false
 	}
@@ -532,13 +654,36 @@ func (r *fileProgramRenderer) writeBuiltinComponent(b *strings.Builder, node *ir
 }
 
 func (r *fileProgramRenderer) writeConditional(b *strings.Builder, node *ir.Node, env fileRenderEnv) {
-	condition := attrValue(node.Attrs, env, "when", "if", "cond", "test")
-	if truthy(condition) {
+	if env.condition(node.Attrs) {
 		r.writeChildren(b, node.Children, env)
 		return
 	}
+	env.shown = true
 	fallback := attrValue(node.Attrs, env, "fallback", "else")
-	b.WriteString(renderFileEvaluatedExpr(fallback))
+	r.writeValue(b, fallback)
+}
+
+// condition evaluates the test of an <If>, <Show> or <When>. It decides what is
+// shown, so it is never merely shown itself.
+func (env fileRenderEnv) condition(attrs []ir.Attr) bool {
+	env.shown = false
+	value := attrValue(attrs, env, conditionAttrs...)
+	_, failed := value.(error)
+	return truthy(env.answer(value, failed && conditionCalls(attrs)))
+}
+
+var conditionAttrs = []string{"when", "if", "cond", "test"}
+
+// conditionCalls reports whether the test comes straight from a call.
+func conditionCalls(attrs []ir.Attr) bool {
+	for _, name := range conditionAttrs {
+		for i := range attrs {
+			if attrs[i].Name == name {
+				return attrs[i].Kind == ir.AttrExpr && isCallSource(attrs[i].Expr)
+			}
+		}
+	}
+	return false
 }
 
 func (r *fileProgramRenderer) writeEach(b *strings.Builder, node *ir.Node, env fileRenderEnv) {
@@ -556,7 +701,7 @@ func (r *fileProgramRenderer) writeEach(b *strings.Builder, node *ir.Node, env f
 	items := fileEachEntries(collection)
 	if len(items) == 0 {
 		fallback := attrValue(node.Attrs, env, "fallback", "empty")
-		b.WriteString(renderFileEvaluatedExpr(fallback))
+		r.writeValue(b, fallback)
 		return
 	}
 
@@ -590,13 +735,14 @@ func fileEachBindingsPerItem(items []fileEachEntry, indexName string) int {
 }
 
 func (r *fileProgramRenderer) writeLink(b *strings.Builder, node *ir.Node, env fileRenderEnv) {
+	start := b.Len()
 	b.WriteString("<a")
 	contract := fileManagedLinkContractForAttrs(node.Attrs, env)
 	r.renderLinkAttrs(b, node.Attrs, env)
 	r.writeManagedLinkContract(b, node.Attrs, env, contract)
-	b.WriteByte('>')
+	r.openTag(b, start, "a", ">")
 	r.writeChildren(b, node.Children, env)
-	b.WriteString("</a>")
+	r.closeTag(b, "a")
 }
 
 func (r *fileProgramRenderer) renderLinkAttrs(b *strings.Builder, attrs []ir.Attr, env fileRenderEnv) {
@@ -778,6 +924,7 @@ type fileManagedFormPresence struct {
 
 func (r *fileProgramRenderer) writeManagedForm(b *strings.Builder, node *ir.Node, env fileRenderEnv, opts managedFormOptions) {
 	contract := fileBuiltinManagedFormContract(node.Attrs, env, opts.defaultMethod)
+	start := b.Len()
 	b.WriteString("<form")
 	if method := strings.TrimSpace(opts.defaultMethod); method != "" && attrValue(node.Attrs, env, "method") == nil {
 		fmt.Fprintf(b, ` method="%s"`, html.EscapeString(method))
@@ -793,9 +940,9 @@ func (r *fileProgramRenderer) writeManagedForm(b *strings.Builder, node *ir.Node
 	attrs := stripManagedFormShorthandAttr(node.Attrs)
 	r.renderAttrs(b, managedFormAttrs(attrs, contract.Mode), env, gosx.ManagedFormShorthandAttr)
 	r.writeManagedFormContract(b, node.Attrs, env, contract)
-	b.WriteByte('>')
+	r.openTag(b, start, "form", ">")
 	r.writeChildren(b, node.Children, env)
-	b.WriteString("</form>")
+	r.closeTag(b, "form")
 }
 
 // renderImage renders the <Image> builtin tag. It emits a manifest-backed
@@ -959,7 +1106,7 @@ func (r *fileProgramRenderer) renderVideo(node *ir.Node, env fileRenderEnv) stri
 		args = append(args, gosx.RawHTML(childrenHTML))
 	}
 	fallback := server.Video(props, args...)
-	return gosx.RenderHTML(env.engine(server.VideoEngineConfig(props), fallback))
+	return gosx.RenderHTML(env.engine(engineInMarkup(server.VideoEngineConfig(props)), fallback))
 }
 
 func (r *fileProgramRenderer) renderTextBlock(node *ir.Node, env fileRenderEnv) string {
@@ -1068,11 +1215,39 @@ func (r *fileProgramRenderer) renderScene3D(node *ir.Node, env fileRenderEnv) st
 }
 
 func (r *fileProgramRenderer) renderEngineComponent(node *ir.Node, env fileRenderEnv, kind engine.Kind, defaults fileEngineDefaults) string {
+	outer := r.overlayEngines
+	r.overlayEngines = ""
+	defer func() { r.overlayEngines = outer }()
 	cfg, fallback := r.engineComponentConfig(node, env, kind, defaults)
 	if r.err != nil {
 		return ""
 	}
-	return gosx.RenderHTML(env.engine(cfg, fallback))
+	return gosx.RenderHTML(env.engine(engineInMarkup(cfg), fallback)) + r.overlayEngines
+}
+
+// engineInMarkup says that a tag of the page declared the engine. The server
+// then sends it only with the markup in which the tag stands.
+func engineInMarkup(cfg engine.Config) engine.Config {
+	if cfg.MountAttrs == nil {
+		cfg.MountAttrs = make(map[string]any, 1)
+	}
+	cfg.MountAttrs[htmlattr.EngineInMarkup] = true
+	return cfg
+}
+
+// takeOverlayEngines moves the comments of the workers inside a scene's <Html>
+// next to the scene's element. The overlay travels in the scene's props, where
+// the server does not look for them.
+func (r *fileProgramRenderer) takeOverlayEngines(overlay string) string {
+	for {
+		before, rest, ok := strings.Cut(overlay, htmlattr.EngineMark)
+		if !ok {
+			return overlay
+		}
+		number, after, _ := strings.Cut(rest, "-->")
+		r.overlayEngines += htmlattr.EngineMark + number + "-->"
+		overlay = before + after
+	}
 }
 
 func normalizeScene3DScalarValues(props map[string]any) {
@@ -1237,13 +1412,12 @@ func (r *fileProgramRenderer) writeScene3DFallbackChildren(b *strings.Builder, c
 }
 
 func (r *fileProgramRenderer) writeScene3DFallbackConditional(b *strings.Builder, node *ir.Node, env fileRenderEnv) {
-	condition := attrValue(node.Attrs, env, "when", "if", "cond", "test")
-	if truthy(condition) {
+	if env.condition(node.Attrs) {
 		r.writeScene3DFallbackChildren(b, node.Children, env)
 		return
 	}
 	fallback := attrValue(node.Attrs, env, "fallback", "else")
-	b.WriteString(renderFileEvaluatedExpr(fallback))
+	r.writeValue(b, fallback)
 }
 
 func (r *fileProgramRenderer) writeScene3DFallbackEach(b *strings.Builder, node *ir.Node, env fileRenderEnv) {
@@ -1261,7 +1435,7 @@ func (r *fileProgramRenderer) writeScene3DFallbackEach(b *strings.Builder, node 
 	items := fileEachEntries(collection)
 	if len(items) == 0 {
 		fallback := attrValue(node.Attrs, env, "fallback", "empty")
-		b.WriteString(renderFileEvaluatedExpr(fallback))
+		r.writeValue(b, fallback)
 		return
 	}
 
@@ -1368,17 +1542,22 @@ func deleteTemplatePropValue(props map[string]any, name string) {
 	}
 }
 
-func (r *fileProgramRenderer) renderBoundComponent(node *ir.Node, env fileRenderEnv) (bool, string) {
+// writeBoundComponent renders a tag that the page's module or a file module
+// binds to a Go component. It reports false when nothing binds the tag.
+func (r *fileProgramRenderer) writeBoundComponent(b *strings.Builder, node *ir.Node, env fileRenderEnv) bool {
 	component, ok := env.component(node.Tag)
-	if !ok {
-		return false, ""
+	if ok {
+		r.writeHTML(b, r.renderBoundComponent(component, node, env))
 	}
+	return ok
+}
 
+func (r *fileProgramRenderer) renderBoundComponent(component any, node *ir.Node, env fileRenderEnv) string {
 	childrenHTML := r.renderChildren(node.Children, env)
 	childrenNode := gosx.RawHTML(childrenHTML)
 	props, err := componentProps(node.Attrs, env, childrenNode)
 	if err != nil || r.err != nil {
-		return true, r.renderError(err)
+		return r.renderError(err)
 	}
 	candidates := [][]any{
 		componentCallArgs(node.Attrs, env),
@@ -1398,10 +1577,11 @@ func (r *fileProgramRenderer) renderBoundComponent(node *ir.Node, env fileRender
 		}
 	}
 
-	if rendered, ok := renderBoundComponentValue(component, candidates); ok {
-		return true, rendered
+	rendered, err := renderBoundComponentValue(component, candidates)
+	if err != nil {
+		return r.renderError(fmt.Errorf("render component %s: %w", node.Tag, err))
 	}
-	return true, defaultRenderedComponent(node.Tag, r.componentHTMLAttrs(node.Attrs, env), childrenHTML)
+	return rendered
 }
 
 // writeLocalComponent renders a strict component whose BODY and whose CALL
@@ -1424,7 +1604,7 @@ func (r *fileProgramRenderer) renderBoundComponent(node *ir.Node, env fileRender
 func (r *fileProgramRenderer) writeLocalComponent(b *strings.Builder, comp *ir.Component, node *ir.Node, env fileRenderEnv) {
 	// Children render into their own string because the component body may
 	// reference them through the `children` binding.
-	childrenNode := gosx.RawHTML(r.renderChildren(node.Children, env))
+	childrenNode := r.renderChildrenNode(node.Children, env)
 	// gosx#249's caller-side supply: each named slot the lowerer
 	// partitioned out of node.Children (a static slot="Name" attribute on
 	// a direct child — ir/lower.go's partitionCallSlots) renders here too,
@@ -1434,6 +1614,11 @@ func (r *fileProgramRenderer) writeLocalComponent(b *strings.Builder, comp *ir.C
 	// r (bound to that program at this call) can resolve it; the callee's
 	// own renderer, in the cross-program case, cannot.
 	slotNodes := r.renderCallSlots(node.Slots, env)
+	// Rendering the children moved the error position; the call's own
+	// attributes are evaluated next.
+	span := node.Span
+	span.File = r.opts.SourceFile
+	r.currentSpan, r.currentExpression, r.currentTag = span, node.Text, node.Tag
 	r.writeLocalComponentWithChildren(b, comp, node, env, childrenNode, slotNodes)
 }
 
@@ -1448,9 +1633,87 @@ func (r *fileProgramRenderer) renderCallSlots(slots map[string]ir.NodeID, env fi
 	}
 	out := make(map[string]gosx.Node, len(slots))
 	for name, childID := range slots {
-		out[name] = gosx.RawHTML(r.renderChildren([]ir.NodeID{childID}, env))
+		out[name] = r.renderChildrenNode([]ir.NodeID{childID}, env)
 	}
 	return out
+}
+
+// componentUnexecutedBodyError reports the first statement in comp's body that
+// this renderer would skip. Skipping it could show markup that the source
+// guards, so the caller must fail instead of rendering.
+func componentUnexecutedBodyError(comp *ir.Component, sourceFile string) error {
+	if comp == nil || len(comp.UnexecutedBody) == 0 {
+		return nil
+	}
+	diag := comp.UnexecutedBody[0]
+	msg := diag.Message
+	if diag.Hint != "" {
+		msg += " (" + diag.Hint + ")"
+	}
+	return refusalError(msg, diag.Span, comp.Name, sourceFile)
+}
+
+// refusedRender is a render this package will not perform. Its text names
+// source files, so a response outside development shows PublicMessage.
+type refusedRender struct{ error }
+
+func (refusedRender) PublicMessage() string { return "The server could not finish this section." }
+
+func (e refusedRender) Unwrap() error { return e.error }
+
+// fileError keeps the source files that err names from visitors, as
+// refusedRender does. A RenderProfileError keeps its type.
+func fileError(err error) error {
+	var public server.PublicError
+	var profile *RenderProfileError
+	if err == nil || errors.As(err, &public) || errors.As(err, &profile) {
+		return err
+	}
+	return refusedRender{err}
+}
+
+func refusalError(msg string, span ir.Span, component, sourceFile string) error {
+	err := locateRenderError(refusedRender{errors.New(msg)}, span, component)
+	if sourceFile != "" {
+		err = renderErrorFile(err, sourceFile)
+	}
+	return err
+}
+
+func unrenderedError(decl ir.UnrenderedDecl, sourceFile string) error {
+	return refusalError(decl.Diagnostic.Message+" ("+decl.Diagnostic.Hint+")", decl.Diagnostic.Span, decl.Name, sourceFile)
+}
+
+// descendantRefusal reports a declaration of this file that cannot render and
+// that a tag inside node, a Scene3D or a Surface, names. Those two read their
+// descendants' tags themselves.
+func (r *fileProgramRenderer) descendantRefusal(node *ir.Node, env fileRenderEnv) error {
+	if !r.refuses || node.Tag != "Scene3D" && node.Tag != "Surface" {
+		return nil
+	}
+	pending := append([]ir.NodeID(nil), node.Children...)
+	for len(pending) > 0 {
+		child := r.prog.NodeAt(pending[len(pending)-1])
+		pending = append(pending[:len(pending)-1], child.Children...)
+		if child.Kind != ir.NodeComponent {
+			continue
+		}
+		var err error
+		if comp := r.components[child.Tag]; comp != nil {
+			err = componentUnexecutedBodyError(comp, r.opts.SourceFile)
+		} else if decl, ok := r.prog.UnrenderedByName(child.Tag); ok {
+			err = unrenderedError(decl, r.opts.SourceFile)
+		}
+		if err == nil {
+			continue
+		}
+		// Those two never look a tag of their own up among the bindings.
+		own := pageexpr.Builtin(child.Tag) || isScene3DComposableTag(child.Tag)
+		if _, bound := env.component(child.Tag); own || !bound {
+			return err
+		}
+	}
+	return nil
 }
 
 // writeLocalComponentWithChildren renders comp's body with childrenNode
@@ -1465,8 +1728,16 @@ func (r *fileProgramRenderer) renderCallSlots(slots map[string]ir.NodeID, env fi
 // named-plural counterpart, keyed by slot name ("Title", not "slotTitle"):
 // each entry is one opaque gosx.Node the caller already rendered, bound the
 // same way and proved nothing about, the same way.
+
 func (r *fileProgramRenderer) writeLocalComponentWithChildren(b *strings.Builder, comp *ir.Component, node *ir.Node, env fileRenderEnv, childrenNode gosx.Node, slotNodes map[string]gosx.Node) {
+	if err := cmp.Or(componentUnexecutedBodyError(comp, r.opts.SourceFile), env.depthError(comp)); err != nil {
+		r.renderError(err)
+		return
+	}
+	env.renderer = r
 	env = env.withSpreadFrame()
+	// The call's attributes belong to the calling file, so its Go names count
+	// until the body is entered.
 	props, rawSource, err := localComponentProps(comp, node.Attrs, env, childrenNode)
 	if r.err != nil {
 		return
@@ -1485,7 +1756,7 @@ func (r *fileProgramRenderer) writeLocalComponentWithChildren(b *strings.Builder
 	if frame := env.sceneFrame(props); err == nil && frame.composition != nil {
 		binding = &scenePropsBinding{props: props, frame: *frame}
 	}
-	scope := env.withValue("props", binding)
+	scope := env.enter(r, comp, props, binding)
 	scope.spreadFrame = nil
 	scope = scope.withValue("children", childrenNode)
 	// gosx#249: each caller-supplied named slot, bound beside children.
@@ -1538,6 +1809,11 @@ func (r *fileProgramRenderer) writeLocalComponentWithChildren(b *strings.Builder
 }
 
 func (r *fileProgramRenderer) renderLocalIsland(name string, node *ir.Node, env fileRenderEnv) string {
+	if comp := r.components[name]; comp != nil {
+		if err := componentUnexecutedBodyError(comp, r.opts.SourceFile); err != nil {
+			return r.renderError(err)
+		}
+	}
 	if env.renderIsland == nil {
 		return defaultRenderedComponent(node.Tag, r.componentHTMLAttrs(node.Attrs, env), r.renderChildren(node.Children, env))
 	}
@@ -1626,6 +1902,10 @@ func (r *fileProgramRenderer) renderChildren(children []ir.NodeID, env fileRende
 // it was only supplied through a spread instead of written directly.
 func (r *fileProgramRenderer) renderAttrs(b *strings.Builder, attrs []ir.Attr, env fileRenderEnv, excludeSpreadKey string) {
 	for _, attr := range attrs {
+		if attr.Span.StartLine != 0 {
+			r.currentSpan, r.currentExpression = attr.Span, attr.Expr
+			r.currentSpan.File = r.opts.SourceFile
+		}
 		renderFileAttr(b, attr, env, excludeSpreadKey)
 	}
 }
@@ -2044,15 +2324,38 @@ func renderFileEvaluatedExpr(value any) string {
 			b.WriteString(gosx.RenderHTML(node))
 		}
 		return b.String()
-	case []string:
-		return html.EscapeString(strings.Join(v, ""))
 	case fmt.Stringer:
 		return html.EscapeString(v.String())
 	}
 	if text, ok := fileScalarText(value); ok {
 		return html.EscapeString(text)
 	}
+	if text, ok := listText(value, renderFileEvaluatedExpr); ok {
+		return text
+	}
 	return html.EscapeString(exprvalue.Format(value))
+}
+
+// listText is a list in a text position. A list of nodes renders its nodes. Any
+// other list prints as islands and ToString() print it, "[a, b]". A nil list is
+// missing data and renders nothing.
+func listText(value any, render func(any) string) (string, bool) {
+	list, ok := listValue(value)
+	if !ok {
+		return "", false
+	}
+	if isNilFileValue(value) {
+		return "", true
+	}
+	if items, ok := value.([]any); ok && holdsNode(items) {
+		var b strings.Builder
+		for _, item := range items {
+			b.WriteString(render(item))
+		}
+		return b.String(), true
+	}
+	text := methodString(list.Interface(), 0)
+	return render(text), true
 }
 
 func plainTextFileEvaluatedExpr(value any) string {
@@ -2072,11 +2375,12 @@ func plainTextFileEvaluatedExpr(value any) string {
 			b.WriteString(gosx.PlainText(node))
 		}
 		return b.String()
-	case []string:
-		return strings.Join(v, "")
 	case fmt.Stringer:
 		return v.String()
 	default:
+		if text, ok := listText(value, plainTextFileEvaluatedExpr); ok {
+			return text
+		}
 		return exprvalue.Format(v)
 	}
 }
@@ -3230,29 +3534,89 @@ func singleComponentPropValue(props map[string]any) (any, bool) {
 	return nil, false
 }
 
-func renderBoundComponentValue(component any, candidates [][]any) (string, bool) {
+// renderBoundComponentValue calls a bound component with the first argument
+// list that fits it. The component's own error, and no fitting list, both fail
+// the render: a placeholder would show the children it was asked to guard.
+func renderBoundComponentValue(component any, candidates [][]any) (string, error) {
 	switch component.(type) {
 	case gosx.Node, *gosx.Node, []gosx.Node, string, fmt.Stringer:
-		return renderFileEvaluatedExpr(component), true
+		return renderFileEvaluatedExpr(component), nil
 	}
 
-	rv := reflect.ValueOf(component)
-	if !rv.IsValid() || rv.Kind() != reflect.Func {
-		return "", false
+	rv, ok := callableValue(component)
+	if !ok {
+		return "", fmt.Errorf("bound value of type %T is not a component", component)
 	}
 
-	seen := make(map[string]struct{}, len(candidates))
 	for _, candidate := range candidates {
-		key := fmt.Sprintf("%#v", candidate)
-		if _, ok := seen[key]; ok {
+		if opensScalar(rv.Type(), candidate) {
 			continue
 		}
-		seen[key] = struct{}{}
-		if value, ok := tryCallValue(component, candidate); ok {
-			return renderFileEvaluatedExpr(value), true
+		callArgs, ok := buildCallArgs(rv.Type(), candidate)
+		if !ok {
+			continue
+		}
+		results := rv.Call(callArgs)
+		if len(results) == 2 {
+			if err, ok := results[1].Interface().(error); ok && err != nil {
+				return "", err
+			}
+		}
+		value, _ := unwrapCallResults(results)
+		return renderFileEvaluatedExpr(value), nil
+	}
+	return "", fmt.Errorf("no argument list from this tag fits %s; pass the attributes it needs", rv.Type())
+}
+
+// opensScalar reports whether args would give a bool, a number or a string a
+// value made from something else. Attributes are matched by position, so a role
+// such as "guest" can land on a bool, and conversion would make it true.
+func opensScalar(typ reflect.Type, args []any) bool {
+	for i, arg := range args {
+		var param reflect.Type
+		switch {
+		case typ.IsVariadic() && i >= typ.NumIn()-1:
+			param = typ.In(typ.NumIn() - 1).Elem()
+		case i < typ.NumIn():
+			param = typ.In(i)
+		default:
+			return false
+		}
+		for param.Kind() == reflect.Pointer {
+			param = param.Elem()
+		}
+		value, ok := indirectValueOf(arg)
+		if !ok {
+			continue // a missing value converts to the zero value
+		}
+		switch kind := param.Kind(); {
+		case kind == reflect.Bool && !boolLike(value),
+			kind > reflect.Bool && kind <= reflect.Complex128 && !numberLike(value),
+			kind == reflect.String && value.Kind() == reflect.Map:
+			return true
 		}
 	}
-	return "", false
+	return false
+}
+
+func boolLike(value reflect.Value) bool {
+	if value.Kind() != reflect.String {
+		return value.Kind() == reflect.Bool
+	}
+	switch strings.TrimSpace(value.String()) {
+	case "", "true", "false", "1", "0":
+		return true
+	}
+	return false
+}
+
+func numberLike(value reflect.Value) bool {
+	if value.Kind() != reflect.String {
+		return value.CanInt() || value.CanUint() || value.CanFloat()
+	}
+	text := strings.TrimSpace(value.String())
+	_, err := strconv.ParseFloat(text, 64)
+	return text == "" || err == nil
 }
 
 func setComponentProp(props map[string]any, name string, value any) {
@@ -3436,11 +3800,12 @@ func mergeComponentProps(env fileRenderEnv, props map[string]any, value any) err
 
 func fileRenderActionPath(env fileRenderEnv, name string) string {
 	name = strings.TrimSpace(name)
-	if name == "" || env.funcs == nil {
-		return ""
-	}
-	actionPath, ok := env.funcs["actionPath"].(func(string) string)
+	bound, ok := env.funcs["actionPath"]
 	if !ok {
+		bound = pageFuncs["actionPath"]
+	}
+	actionPath, ok := bound.(func(string) string)
+	if !ok || name == "" {
 		return ""
 	}
 	return actionPath(name)
@@ -3884,6 +4249,7 @@ func (r *fileProgramRenderer) textContentChildren(children []ir.NodeID, env file
 
 func (r *fileProgramRenderer) textContentNode(nodeID ir.NodeID, env fileRenderEnv) string {
 	node := r.prog.NodeAt(nodeID)
+	env.shown = node.Kind == ir.NodeExpr
 	switch node.Kind {
 	case ir.NodeText:
 		return node.Text
@@ -3893,15 +4259,18 @@ func (r *fileProgramRenderer) textContentNode(nodeID ir.NodeID, env fileRenderEn
 		return r.textContentChildren(node.Children, env)
 	case ir.NodeComponent:
 		if node.IsSyntheticConditional() {
-			condition := attrValue(node.Attrs, env, "when", "if", "cond", "test")
-			if truthy(condition) {
+			if env.condition(node.Attrs) {
 				return r.textContentChildren(node.Children, env)
 			}
+			env.shown = true
 			return plainTextFileEvaluatedExpr(attrValue(node.Attrs, env, "fallback", "else"))
 		}
 		comp, ok := r.components[node.Tag]
-		if !ok || comp.IsIsland || comp.IsEngine {
+		if !ok || comp.IsIsland || comp.IsEngine || env.wrapsBuiltin(comp) {
 			return ""
+		}
+		if err := cmp.Or(componentUnexecutedBodyError(comp, r.opts.SourceFile), env.depthError(comp)); err != nil {
+			return r.renderError(err)
 		}
 		childrenHTML := r.renderChildren(node.Children, env)
 		childrenNode := gosx.RawHTML(childrenHTML)
@@ -3909,8 +4278,7 @@ func (r *fileProgramRenderer) textContentNode(nodeID ir.NodeID, env fileRenderEn
 		if err != nil || r.err != nil {
 			return r.renderError(err)
 		}
-		scope := env.withValue("props", props)
-		scope = scope.withValue("children", childrenNode)
+		scope := env.enter(r, comp, props, props).withValue("children", childrenNode)
 		return r.textContentNode(comp.Root, scope)
 	default:
 		return ""
@@ -5100,6 +5468,9 @@ func (r *fileProgramRenderer) applyScene3DComposableValues(props map[string]any,
 		sceneMap, err = scene3DMergeScene(value)
 	}
 	if err == nil {
+		err = gosxscene.MergeMaterialMotion(sceneMap, children.records)
+	}
+	if err == nil {
 		err = mergeScene3DSceneMap(sceneMap, &children)
 	}
 	if err != nil {
@@ -5277,8 +5648,7 @@ func (r *fileProgramRenderer) lowerScene3DChildList(children []ir.NodeID, env fi
 				r.lowerScene3DEach(child, env, dst)
 				continue
 			case "If", "Show", "When":
-				condition := attrValue(child.Attrs, env, "when", "if", "cond", "test")
-				if truthy(condition) {
+				if env.condition(child.Attrs) {
 					r.lowerScene3DChildList(child.Children, env, dst)
 				}
 				continue
@@ -5360,7 +5730,7 @@ func (r *fileProgramRenderer) lowerScene3DComposableNode(child *ir.Node, env fil
 		if _, ok := attrs["html"]; !ok {
 			if _, ok := attrs["markup"]; !ok {
 				if _, ok := attrs["content"]; !ok {
-					if childrenHTML := strings.TrimSpace(r.renderChildren(child.Children, env)); childrenHTML != "" {
+					if childrenHTML := strings.TrimSpace(r.takeOverlayEngines(r.renderChildren(child.Children, env))); childrenHTML != "" {
 						attrs["html"] = childrenHTML
 					}
 				}

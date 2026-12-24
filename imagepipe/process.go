@@ -159,7 +159,10 @@ func processEachWithOptions(path string, widths []int, formats []Format, opts En
 		done   *sync.WaitGroup
 	}
 	const window = 2
-	maxWorkers := min(budget.Limit(), len(formats)*min(window, len(widths)))
+	// The caller encodes the first format itself, so workers only get the
+	// others. A slot reserved beyond that would sit idle and keep another
+	// image waiting.
+	maxWorkers := min(budget.Limit(), 1+(len(formats)-1)*min(window, len(widths)))
 	var workerReleases []func()
 	for range max(0, maxWorkers-1) {
 		release, ok := budget.tryAcquire()

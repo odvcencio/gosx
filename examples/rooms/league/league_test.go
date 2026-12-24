@@ -149,7 +149,8 @@ func TestJoinKeyedByTrustedProxyClient(t *testing.T) {
 func TestLeagueEndToEnd(t *testing.T) {
 	dir, clk := t.TempDir(), &fakeClock{}
 	clk.ns.Store(time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC).UnixNano())
-	l, c, stop := boot(t, dir, clk)
+	var l *League
+	_, c, stop := boot(t, dir, clk)
 
 	if code := c.do("POST", "/groups", "", map[string]any{"id": "spring", "name": "Spring", "seats": []string{"red", "blue"}}, nil); code != 401 {
 		t.Fatalf("create without organiser token = %d", code)

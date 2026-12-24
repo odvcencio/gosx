@@ -896,7 +896,9 @@ func TestWaterAtRestGatingEmitsStatsAttr(t *testing.T) {
 		// wherever runWaterSim is assigned -- see 16a's comment at that gate).
 		"var runWaterSim = !system.waterAtRest;",
 		"if (runWaterSim) {",
-		"if ((hasSimulationTick && runWaterSim) || system.stateTextureSyncSeq === 0) {",
+		"if ((hasSimulationTick && runWaterSim) || sampledStateStale(system, wakeChanged)) {",
+		// wakeChanged is true only while moving-body wakes are laid over the pool;
+		// client/js/scene3d-water-at-rest.test.mts runs the skip with and without them.
 		// Any disturbance (seed/drop/queued object event/continuous drag, all
 		// folded into waterStateDirty) must wake the system instantly.
 		"if (waterStateDirty) {\n          system.waterRestEnergy = 1.0;\n          system.waterLastDisturbanceMS = currentNowMS;\n          system.waterAtRest = false;\n        }",

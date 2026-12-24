@@ -444,7 +444,8 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 	if err := runSelenaBuildStep(dir, cfg.Build.Selena, os.Stdout); err != nil {
 		return err
 	}
-	islandProgs, gsxFiles := discovery.Programs, discovery.GSXFiles
+	// Excluded folders reach neither the binary nor the public assets.
+	islandProgs, gsxFiles := withoutExcluded(dir, cfg.Build.Bundle.Exclude, discovery.Programs, discovery.GSXFiles)
 	backend := opts.IslandsBackend
 	if backend == "" {
 		backend = cfg.Build.Islands.resolvedBackend()
@@ -547,7 +548,7 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 
 	for _, gsxFile := range gsxFiles {
 		cssFile := strings.TrimSuffix(gsxFile, ".gsx") + ".css"
-		if !isPathWithin(cssFile, dir) {
+		if !isPathWithin(cssFile, dir) || excludedFromBundle(dir, cssFile, cfg.Build.Bundle.Exclude) {
 			continue
 		}
 		data, err := os.ReadFile(cssFile)
@@ -948,12 +949,30 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 
 	// Build the application binary when the target directory is a runnable app.
 	serverBinaryPath := filepath.Join(distDir, "server", "app"+targetExecutableExt())
-	builtServer, err := buildServerBinaryWithOptions(dir, serverBinaryPath, cfg.Build.Server)
+	serverOptions := cfg.Build.Server
+	if cfg.Build.Pages.Compile && !opts.Dev {
+		workDir, err := os.MkdirTemp("", "gosx-compiled-pages-")
+		if err != nil {
+			return fmt.Errorf("create compiled pages directory: %w", err)
+		}
+		defer os.RemoveAll(workDir)
+		if serverOptions.overlay, err = prepareCompiledPages(dir, workDir, cfg.Build.Bundle, os.Stdout); err != nil {
+			return fmt.Errorf("compile pages: %w", err)
+		}
+	}
+	builtServer, err := buildServerBinaryWithOptions(dir, serverBinaryPath, serverOptions)
 	if err != nil {
 		return fmt.Errorf("build server binary: %w", err)
 	}
 	if err := stageDeploymentBundleWithPolicy(dir, distDir, &manifest, builtServer, serverBinaryPath, cfg.Build.Bundle); err != nil {
 		return fmt.Errorf("stage deployment bundle: %w", err)
+	}
+	if serverOptions.overlay != "" && builtServer {
+		root := dir
+		if info, err := os.Stat(filepath.Join(distDir, "app")); err == nil && info.IsDir() {
+			root = distDir
+		}
+		verifyCompiledPages(dir, root, serverOptions.overlay, os.Stdout)
 	}
 	if !opts.Dev {
 		if err := writeTextSidecars(filepath.Join(distDir, "public"), cfg.Build.Bundle); err != nil {
@@ -1526,10 +1545,42 @@ func goServerBuildArgs(outputPath string) []string {
 	return goServerBuildArgsWithOptions(outputPath, projectBuildServer{})
 }
 
+// excludedFromBundle reports whether build.bundle.exclude names path.
+func excludedFromBundle(dir, path string, exclude []string) bool {
+	if len(exclude) == 0 {
+		return false
+	}
+	if canonical, err := canonicalExistingDir(dir); err == nil && !isPathWithin(path, dir) {
+		dir = canonical
+	}
+	relative, err := filepath.Rel(dir, path)
+	return err == nil && bundlepolicy.IsExcluded(filepath.ToSlash(relative), exclude)
+}
+
+// withoutExcluded drops the islands and sources of excluded folders.
+func withoutExcluded(dir string, exclude []string, programs []*IslandProgramSource, files []string) ([]*IslandProgramSource, []string) {
+	var keptPrograms []*IslandProgramSource
+	for _, program := range programs {
+		if !excludedFromBundle(dir, program.SourceFile, exclude) {
+			keptPrograms = append(keptPrograms, program)
+		}
+	}
+	var keptFiles []string
+	for _, file := range files {
+		if !excludedFromBundle(dir, file, exclude) {
+			keptFiles = append(keptFiles, file)
+		}
+	}
+	return keptPrograms, keptFiles
+}
+
 func goServerBuildArgsWithOptions(outputPath string, options projectBuildServer) []string {
 	args := []string{"build", "-trimpath"}
 	if options.Strip {
 		args = append(args, "-ldflags=-s -w")
+	}
+	if options.overlay != "" {
+		args = append(args, "-overlay="+options.overlay)
 	}
 	return append(args, "-o", outputPath, ".")
 }
@@ -1605,6 +1656,10 @@ func stageStaticBuildAssets(distDir string, manifest *BuildManifest, outputDir s
 }
 
 func stageManifestCompatibilityRuntime(distDir string, manifest *BuildManifest, outputDir string, refs []string) error {
+	refs, err := stageSceneChunkIndex(manifest, outputDir, refs)
+	if err != nil {
+		return err
+	}
 	for _, ref := range refs {
 		src, ok := manifestRuntimeRefSourcePath(distDir, manifest, ref)
 		if !ok {

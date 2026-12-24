@@ -202,11 +202,6 @@ func ribbonNavigate(t *testing.T, ctx context.Context, url, backend string) {
 	t.Fatal("scene did not mount")
 }
 
-type ribbonStats struct {
-	BufferCreates, Uploads, UploadBytes, Draws int
-	Loaded                                     bool
-}
-
 func TestRibbonTrailOnTheGPU(t *testing.T) {
 	if !waterRequireWebGPU() {
 		t.Skip("needs a real GPU: set GOSX_WATER_E2E_REQUIRE_WEBGPU=1 on a GPU runner (go test -tags e2e -run TestRibbon ./e2e)")

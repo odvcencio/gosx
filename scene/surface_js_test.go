@@ -143,6 +143,7 @@ func TestStreamWriterPreloadCancellationAndRetry(t *testing.T) {
 	f.Call("deferLoad")
 	w := NewStreamWriter("stage")
 	t.Cleanup(w.Dispose)
+	//lint:ignore SA4000 the second call must not start a second load
 	if w.Prepare() || w.Prepare() || f.Get("loads").Int() != 1 {
 		t.Fatal("loading codec reported ready or started duplicate loads")
 	}

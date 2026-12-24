@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -13,8 +14,6 @@ const ROOT = path.join(__dirname, "../..");
 function loadTypeScript() {
   const localPath = path.join(ROOT, "client/runtime/node_modules/typescript");
   if (fs.existsSync(localPath)) return require(localPath);
-  const fallback = "/home/draco/work/gosx/client/runtime/node_modules/typescript";
-  if (fs.existsSync(fallback)) return require(fallback);
   return require("typescript");
 }
 
@@ -48,7 +47,7 @@ function makeMockWebGPUDevice(opts = {}) {
   };
   let nextId = 1;
   const featureSet = new Set(opts.features || ["timestamp-query", "indirect-first-instance", "primitive-index"]);
-  const device = {
+  const device = checkGPUBindings({
     limits: {
       maxTextureDimension2D: 8192,
       maxTextureDimension3D: 2048,
@@ -189,7 +188,7 @@ function makeMockWebGPUDevice(opts = {}) {
         },
       };
     },
-  };
+  });
   return { device, calls };
 }
 
@@ -478,7 +477,7 @@ test("VisBuffer WebGPU feature negotiation triggers clean zero-allocation forwar
     for (const arg of [true, false]) {
       const wgsl = vb.wgpuVisBufferRasterWGSL(arg);
       assert.match(wgsl, /@builtin\(primitive_index\) primId/);
-      assert.match(wgsl, /vec4u\(in\.clusterSlot, primId, 0u, 1u\)/);
+      assert.match(wgsl, /vec4u\(in\.clusterSlot & 0xffffu, in\.clusterSlot >> 16u, primId, 1u\)/);
       assert.match(wgsl, /vertexPool\[vid\]/, "vid only indexes the vertex pool");
       assert.doesNotMatch(wgsl, /triHint|= vid;|primId = in\./);
     }
@@ -987,14 +986,14 @@ test('VSM page-table packing scales with light count and includes requested page
 
   for (const k of [1, 4, 16, 1]) {
     const packed = alloc.packPageTable(k);
-    assert.equal(packed.byteLength, k * 8 * 8 * 4);
+    assert.equal(packed.byteLength, k * 8 * 8 * 4 * 4);
     assert.equal(alloc.packPageTable(k), packed);
   }
 
   alloc.requestPage(3, 0, 1, 1, 1);
-  assert.notEqual(alloc.packPageTable(4)[3 * 64 + 9], 0);
+  assert.notEqual(alloc.packPageTable(4)[3 * 4 * 64 + 9], 0);
   for (const [request, count] of [[-1, 0], [NaN, 0], [3.75, 3], [17, 16], [Infinity, 16]] as const) {
-    assert.equal(alloc.packPageTable(request).length, count * 64);
+    assert.equal(alloc.packPageTable(request).length, count * 8 * 8 * 4);
   }
 });
 

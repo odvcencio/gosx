@@ -60,6 +60,16 @@ import (
 // primitives become filled surfaces while raw SceneIR that omits the field
 // keeps the browser runtime's historical compatibility default.
 // Regenerated for WebGL2 IBL support: remove the ibl degradation from GPU scenes.
+// Regenerated for the live environment tonemap: the pass made from
+// Environment.ToneMapping and Exposure now carries "environment":true.
+//
+// REGENERATED for two deliberate wire changes. The surface presets (flat,
+// ghost, glass, glow, matte) now write "wireframe":false when the pointer is
+// nil, and a camera with a position writes all of x, y and z. No other byte of
+// any case moved.
+//
+// Regenerated for dashed lines on both GPU backends: scenes with a dashed line
+// material drop the line-dashed degradation from their verdict.
 const sceneIRGoldenPath = "testdata/sceneir_marshal_golden.json"
 
 // sceneIRGoldenCases is the number of generated scenes in the corpus.

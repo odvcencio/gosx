@@ -5,6 +5,7 @@ import { SPLAT_RENDER_WGSL, SPLAT_RENDER_SPECULAR_WGSL } from '../runtime/scene3
 import { SPLAT_GL_VERT, SPLAT_GL_FRAG } from '../runtime/scene3d/splat-gl.ts';
 import { SPLAT_SORT_KEYS_WGSL, SPLAT_BITONIC_SORT_WGSL } from '../runtime/scene3d/splat-sort-wgsl.ts';
 import { createWebGPUSplatPass } from '../runtime/scene3d/splat-wgpu.ts';
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 function plyBuffer(header: string, rows: number[][]): ArrayBuffer {
   const body = rows.map((row) => row.join(' ')).join('\n');
@@ -72,7 +73,7 @@ test('exports Gaussian splat WGSL and WebGL2 shader sources', () => {
   assert.match(SPLAT_GL_VERT, /vConic/);
   assert.match(SPLAT_GL_FRAG, /exp\(-0\.5\*q\)/);
   assert.match(SPLAT_RENDER_WGSL, /var<storage, read> order: array<u32>/);
-  assert.match(SPLAT_RENDER_WGSL, /shRest: array<vec4f>/);
+  assert.match(SPLAT_RENDER_WGSL, /shRest: array<f32>/);
   assert.match(SPLAT_RENDER_WGSL, /camera.shBands/);
   assert.match(SPLAT_RENDER_SPECULAR_WGSL, /@location\(1\) specular: vec4f/);
   assert.match(SPLAT_RENDER_SPECULAR_WGSL, /out.specular = vec4f\(0\.0\)/);
@@ -89,13 +90,13 @@ test('async parser accepts byte arrays in headless runtimes', async () => {
 
 test('WebGPU pass supports shared depth, external storage, and compute-sort dispatch', () => {
   const buffers: any[] = [], descriptors: any[] = [];
-  const device: any = {
+  const device: any = checkGPUBindings({
     queue: { writeBuffer() {} },
     createBuffer: (descriptor: any) => { const buffer = { descriptor, destroyed: false, destroy() { this.destroyed = true; } }; buffers.push(buffer); return buffer; },
     createShaderModule: (descriptor: any) => descriptor, createBindGroupLayout: (descriptor: any) => descriptor,
     createPipelineLayout: (descriptor: any) => descriptor, createRenderPipeline: (descriptor: any) => { descriptors.push(descriptor); return descriptor; },
     createBindGroup: (descriptor: any) => descriptor, createComputePipeline: (descriptor: any) => descriptor,
-  };
+  });
   const cloud = { count: 1, positions: new Float32Array([0,0,0]), scales: new Float32Array([1,1,1]), quats: new Float32Array([1,0,0,0]), colors: new Float32Array([1,1,1]), opacities: new Float32Array([1]), shRest: null, shBands: 0, center: [0,0,0] as [number,number,number], radius: 0 };
   const pass = createWebGPUSplatPass(device, 'bgra8unorm', cloud, 'depth24plus');
   const external = { destroy() {}, destroyed: false };
@@ -134,7 +135,7 @@ test('allocates and disposes radix buffers only above the count threshold', () =
       radius: 0,
     };
     const buffers: { label: string; destroyCount: number; destroy(): void }[] = [];
-    const device = {
+    const device = checkGPUBindings({
       queue: { writeBuffer: () => {} },
       createBuffer: (descriptor: any) => {
         const buffer = {
@@ -151,7 +152,7 @@ test('allocates and disposes radix buffers only above the count threshold', () =
       createPipelineLayout: (descriptor: any) => descriptor,
       createRenderPipeline: (descriptor: any) => descriptor,
       createComputePipeline: (descriptor: any) => descriptor,
-    };
+    });
 
     const pass = createWebGPUSplatPass(device, 'bgra8unorm', cloud);
     assert.equal(buffers.filter((b) => b.label.includes('radix')).length, count > 4096 ? 8 : 0);
@@ -164,16 +165,45 @@ test('allocates and disposes radix buffers only above the count threshold', () =
   }
 });
 
+// Naga cannot read `enable subgroups;`, so the shader checks skip such a shader.
+// This looks for names that WGSL does not have, which no browser compiles.
+test('a device with subgroups sorts a large cloud with shaders that use only names WGSL has', () => {
+  const wgslFunctions = new Set(['Add', 'ExclusiveAdd', 'InclusiveAdd', 'All', 'And', 'Any', 'Ballot', 'Broadcast', 'BroadcastFirst', 'Elect',
+    'Max', 'Min', 'Mul', 'ExclusiveMul', 'InclusiveMul', 'Or', 'Shuffle', 'ShuffleDown', 'ShuffleUp', 'ShuffleXor', 'Xor'].map((name) => `subgroup${name}`));
+  const count = 4097, data = new Float32Array(count * 4), sorts: string[] = [];
+  const create = (descriptor: any) => descriptor;
+  const device = checkGPUBindings({
+    features: new Set(['subgroups']),
+    queue: { writeBuffer() {} },
+    createBuffer: (descriptor: any) => ({ ...descriptor, destroy() {} }),
+    createShaderModule(descriptor: any) { if (descriptor.label.includes('sort')) sorts.push(descriptor.code); return descriptor; },
+    createBindGroup: create, createBindGroupLayout: create, createPipelineLayout: create, createRenderPipeline: create, createComputePipeline: create,
+  });
+  createWebGPUSplatPass(device, 'bgra8unorm', { count, positions: data, scales: data, quats: data, colors: data, opacities: data,
+    shRest: null, shBands: 0, center: [0, 0, 0], radius: 0 }).dispose();
+  assert.ok(sorts.length >= 2, 'the key shader and the sort were built');
+  for (const code of sorts) {
+    const unknown = (code.match(/\bsubgroup[A-Z]\w*(?=\s*\()/g) ?? []).filter((name) => !wgslFunctions.has(name));
+    assert.deepEqual(unknown, [], 'calls to functions that WGSL does not have');
+    for (const name of ['subgroup_invocation_id', 'subgroup_size']) {
+      // The name of a built-in value is not a variable. A shader declares one: @builtin(subgroup_size) size: u32.
+      const uses = code.replaceAll(`@builtin(${name})`, '').match(new RegExp(`\\b${name}\\b`, 'g')) ?? [];
+      const declared = new RegExp(`\\b${name}\\s*:`).test(code);
+      assert.ok(uses.length === 0 || declared, `${name} is used and not declared`);
+    }
+  }
+});
+
 test('splat buffer reuse, non-power-of-two radix capacity and lower SH bands', () => {
   const n = 4097, data = new Float32Array(n * 4), groups: any[] = [], buffers: any[] = [];
   const writes = new Map<string, any>();
   const create = (descriptor: any) => descriptor;
-  const device = {
+  const device = checkGPUBindings({
     createBuffer(descriptor: any) { buffers.push(descriptor); return { ...descriptor, destroy() {} }; },
     createBindGroup(descriptor: any) { assert.ok(descriptor.layout); groups.push(descriptor); return {}; },
     createBindGroupLayout: create, createPipelineLayout: create, createShaderModule: create, createComputePipeline: create,
     queue: { writeBuffer(buf: any, _: number, source: any) { writes.set(buf.label, source); } },
-  };
+  });
   const cloud = { count: n, positions: data, scales: data, quats: data, opacities: data, colors: data,
     center: [0,0,0] as [number,number,number], radius: 1, shBands: 0, shRest: null };
   const pass = createWebGPUSplatPass(device, 'rgba8unorm', cloud);
@@ -194,6 +224,6 @@ test('splat buffer reuse, non-power-of-two radix capacity and lower SH bands', (
   shRest.set([1,2,3,4,5,6,7,8,9]);
   pass.updateCloud({ ...cloud, shRest, shBands: 1 });
   assert.equal(pass.getSHBands(), 1);
-  assert.deepEqual(Array.from(writes.get('gaussian-splat-sh-rest').slice(0, 12)), [1,4,7,0,2,5,8,0,3,6,9,0]);
+  assert.deepEqual(Array.from(writes.get('gaussian-splat-sh-rest').slice(0, 9)), [1,4,7,2,5,8,3,6,9]);
   pass.dispose();
 });

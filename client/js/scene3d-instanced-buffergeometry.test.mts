@@ -290,9 +290,14 @@ test("WebGL2 unbinds ELEMENT_ARRAY_BUFFER after drawElementsInstanced and delete
   const drawIdx = gl.ops.findIndex((op) => op[0] === "drawElementsInstanced");
   assert.ok(drawIdx >= 0, "expected drawElementsInstanced");
   const unbindOp = gl.ops[drawIdx + 1];
-  assert.equal(unbindOp[0], "bindBuffer", "expected bindBuffer unbind immediately after drawElementsInstanced");
-  assert.equal(unbindOp[1], gl.ELEMENT_ARRAY_BUFFER, "expected unbind target to equal gl.ELEMENT_ARRAY_BUFFER");
-  assert.equal(unbindOp[2], null, "expected ELEMENT_ARRAY_BUFFER unbound to null immediately after drawElementsInstanced");
+  if (unbindOp[0] === "bindVertexArray") {
+    // VAO-backed instanced draws unbind the VAO itself so the cached VAO keeps its EBO binding.
+    assert.equal(unbindOp[1], null, "expected VAO unbound to null immediately after drawElementsInstanced");
+  } else {
+    assert.equal(unbindOp[0], "bindBuffer", "expected bindBuffer unbind immediately after drawElementsInstanced");
+    assert.equal(unbindOp[1], gl.ELEMENT_ARRAY_BUFFER, "expected unbind target to equal gl.ELEMENT_ARRAY_BUFFER");
+    assert.equal(unbindOp[2], null, "expected ELEMENT_ARRAY_BUFFER unbound to null immediately after drawElementsInstanced");
+  }
 
   gl.ops.length = 0;
   h.renderer.render(makeBundle([0, 1, 2, 0, 2, 3, 0, 1, 3], 2), { cssWidth: 320, cssHeight: 180, width: 320, height: 180 });
@@ -456,4 +461,79 @@ test("safe handling of empty and out-of-bounds instanced index arrays across Web
     2,
   );
   assert.deepEqual(oobDrawCalls, [], "out-of-bounds indices must skip drawIndexed without panicking or drawing OOB");
+});
+
+test("instanced and shape settings reach the normalized records and the geometry", () => {
+  const h = createWebGLRendererForPost({ fresh: true });
+  const api = h.env.context.__gosx_scene3d_api;
+  const warnings: string[] = [];
+  h.env.context.console.warn = (message: string) => warnings.push(String(message));
+  const batch = (entry: any) => api.normalizeSceneInstancedMeshEntry({ id: "batch", count: 1, ...entry }, 0, null);
+  const object = (entry: any) => api.createSceneState({ scene: { objects: [{ id: "o", ...entry }] } }).objects.values().next().value;
+  const points = [{ x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }];
+  const cases: [string, () => unknown, unknown][] = [
+    ["default cull backend", () => batch({ kind: "box" }).cullBackend, ""],
+    ["cpu cull backend", () => batch({ kind: "box", cullBackend: " CPU " }).cullBackend, "cpu"],
+    ["no culling", () => batch({ kind: "box", cullBackend: "none" }).cullBackend, "none"],
+    ["elio names the compute path", () => batch({ kind: "box", cullBackend: "elio" }).cullBackend, "webgpu"],
+    ["unknown cull backend", () => batch({ kind: "box", cullBackend: "quantum" }).cullBackend, "webgpu"],
+    ["instanced plane height", () => batch({ kind: "plane", width: 4, height: 2 }).depth, 2],
+    ["instanced line data", () => JSON.stringify(batch({ kind: "lines", points, lineSegments: [[0, 1]], lineWidth: 3 }).lineSegments), "[[0,1]]"],
+    ["knot path steps by default", () => object({ kind: "torusknot" }).tubularSegments, 128],
+    ["knot path steps authored", () => object({ kind: "torusknot", tubularSegments: 300, radialSegments: 48 }).tubularSegments, 300],
+    ["instanced knot is no box", () => api.generateInstancedGeometry("torusknot", { tubularSegments: 32, radialSegments: 8 }).vertexCount > 36, true],
+    ["sphere segments under 6", () => api.generateInstancedGeometry("sphere", { segments: 4 }).vertexCount < api.generateInstancedGeometry("sphere", { segments: 6 }).vertexCount, true],
+    ["instanced custom streams", () => Object.keys(api.generateInstancedGeometry("gltf-mesh", { vertices: {
+      count: 3, positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], attributes: { lift: { itemSize: 1, data: [1, 2, 3] } }, immutable: true, revision: 1,
+    } }).attributes || {}).join(), "lift"],
+  ];
+  for (const [name, got, want] of cases) assert.equal(got(), want, name);
+  assert.deepEqual(warnings.filter((message) => message.includes("cullBackend")), ['[gosx] Scene3D: unknown cullBackend "quantum"; using webgpu']);
+  h.renderer.dispose();
+});
+
+test("WebGL2 culls instances where CullBackend says, with the radius of the geometry", () => {
+  const h = createWebGLRendererForPost({ fresh: true });
+  const api = h.env.context.__gosx_scene3d_api;
+  // Seen from z=8 at 60 degrees, x=60 is far outside. A sphere of radius 3 at
+  // x=10 reaches into view although its centre is more than 2 units outside.
+  const at = (x: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1];
+  const drawn = (entry: any) => {
+    const state = api.createSceneState({ scene: { instancedMeshes: [{ id: "batch", kind: "sphere", radius: 3, ...entry }] } });
+    const bundle = api.createSceneRenderBundle(320, 180, "#000000", { x: 0, y: 0, z: 8, fov: 60, near: 0.1, far: 100 },
+      [], [], [], [], state.lights, state.environment, 0, [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false);
+    const gl = h.canvas.getContext("webgl2");
+    gl.ops.length = 0;
+    h.renderer.render(bundle, { cssWidth: 320, cssHeight: 180, width: 320, height: 180 });
+    return gl.ops.filter((op: any[]) => op[0] === "drawArraysInstanced" || op[0] === "drawElementsInstanced").map((op: any[]) => op[op.length - 1]).join();
+  };
+  const pair = { count: 2, transforms: at(0).concat(at(60)) };
+  const cases: [string, any, string][] = [
+    ["no kernel, default backend", pair, "2"],
+    ["cpu", { ...pair, cullBackend: "cpu" }, "1"],
+    ["kernel", { ...pair, cullKernelWGSL: "cull" }, "1"],
+    ["kernel with no culling", { ...pair, cullKernelWGSL: "cull", cullBackend: "none" }, "2"],
+    ["large geometry at the edge", { count: 1, transforms: at(10), cullBackend: "cpu" }, "1"],
+    ["authored radius", { count: 1, transforms: at(10), cullBackend: "cpu", cullRadius: 0.5 }, ""],
+  ];
+  for (const [name, entry, want] of cases) assert.equal(drawn(entry), want, name);
+  h.renderer.dispose();
+});
+
+test("the fallback WebGL renderer draws hairlines beside a drawn surface", () => {
+  const h = createWebGLRendererForPost({ fresh: true });
+  const api = h.env.context.__gosx_scene3d_api;
+  const state = api.createSceneState({ scene: { objects: [
+    { id: "box", kind: "box", size: 1, wireframe: false },
+    { id: "line", kind: "lines", points: [{ x: -2, y: 0, z: 0 }, { x: 2, y: 0, z: 0 }], lineSegments: [[0, 1]] },
+  ] } });
+  const bundle = api.createSceneRenderBundle(320, 180, "#000000", { x: 0, y: 0, z: 8, fov: 60, near: 0.1, far: 100 },
+    Array.from(state.objects.values()), [], [], [], [], {}, 0, [], [], [], [], [], 0, false);
+  const gl = h.canvas.getContext("webgl2");
+  const resources = api.createSceneWebGLResources(gl, api.createSceneWebGLProgram(gl));
+  gl.ops.length = 0;
+  api.renderSceneWebGLWorldBundle(gl, bundle, h.canvas, resources);
+  const lines = gl.ops.filter((op: any[]) => op[0] === "drawArrays" && op[1] === gl.LINES);
+  assert.ok(lines.length > 0, `no line draw in ${JSON.stringify(gl.ops.filter((op: any[]) => String(op[0]).startsWith("draw")))}`);
+  h.renderer.dispose();
 });

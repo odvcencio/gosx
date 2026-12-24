@@ -279,7 +279,8 @@ new PerformanceObserver(list => { for (const e of list.getEntries()) if (e.name 
 		return run
 	}
 
-	// Let the boot settle, then add one object per step and watch 1.5 s.
+	// Let the boot settle, then add one object per step and watch 1.5 s, or
+	// longer until a frame draws: a software renderer can need more than that.
 	stepJS := `(async (index) => {
   const steps = JSON.parse(document.getElementById('hitch-steps').textContent);
   const mount = document.getElementById('warmup-root');
@@ -287,6 +288,7 @@ new PerformanceObserver(list => { for (const e of list.getEntries()) if (e.name 
   const t0 = performance.now();
   await window.__gosx.scene3d.dispatchCommands(mount, steps[index]);
   await new Promise(resolve => setTimeout(resolve, 1500));
+  while (performance.now() < t0 + 20000 && !h.frames.some(x => x > t0)) await new Promise(resolve => setTimeout(resolve, 50));
   const t1 = performance.now();
   const gap = (list) => { let last = list.filter(x => x <= t0).pop() || t0, worst = 0, n = 0; for (const x of list) { if (x <= t0 || x > t1) continue; worst = Math.max(worst, x - last); last = x; n++; } return { worst: Math.max(worst, n ? 0 : t1 - t0), n }; };
   const frames = gap(h.frames), raf = gap(h.raf);
@@ -303,7 +305,7 @@ new PerformanceObserver(list => { for (const e of list.getEntries()) if (e.name 
 		if s.FramesAfter == 0 {
 			var diag string
 			browser.eval(t, `(() => { const e = document.getElementById('warmup-root'); return JSON.stringify({ outcome: e.getAttribute('data-gosx-scene3d-render-outcome'), truth: e.getAttribute('data-gosx-scene3d-render-backend-truth'), fallback: e.getAttribute('data-gosx-scene3d-render-mesh-material-fallback'), mountError: window.mountError || '' }); })()`, &diag)
-			t.Errorf("%s: no frame drew in 1.5 s after adding %s; mount %s; console %s", backend, label, diag, browser.Console())
+			t.Errorf("%s: no frame drew in 20 s after adding %s; mount %s; console %s", backend, label, diag, browser.Console())
 		}
 	}
 	if errs := browser.PageErrors(); len(errs) != 0 {

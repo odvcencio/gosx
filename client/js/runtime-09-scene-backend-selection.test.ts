@@ -1843,6 +1843,28 @@ test("Scene3D spot lights get a usable default cone when the author omits Angle"
   }
 });
 
+test("Scene3D lights keep the reach and falloff the author asked for", () => {
+  const env = createContext({});
+  runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
+  runScript(bootstrapFeatureScene3DSource, env.context, "bootstrap-feature-scene3d.js");
+  const api = env.context.__gosx_scene3d_api;
+
+  for (const kind of ["point", "spot", "rect-area"]) {
+    for (const [authored, range, decay] of [
+      [{}, 0, 2], // no range is no limit, and the decay is the inverse square
+      [{ range: 1000, decay: 12 }, 1000, 12], // nothing is cut off
+      [{ range: 1e-30, decay: 1e-30 }, 0, 1e-30], // scene.Zero
+      [{ range: 4, decay: 0.05 }, 4, 0.05],
+    ] as const) {
+      const light = api.normalizeSceneLight({ kind, ...authored }, 0, null);
+      assert.deepEqual([light.range, light.decay], [range, decay], `${kind} ${JSON.stringify(authored)}`);
+      // Canvas2D has its own falloff for a light without a Decay, live updates included.
+      const again = api.normalizeSceneLight({ kind }, 0, light);
+      assert.deepEqual([light.decaySet, again.decaySet], ["decay" in authored, "decay" in authored], `${kind} ${JSON.stringify(authored)}`);
+    }
+  }
+});
+
 test("16c-scene-shared-pbr.ts stays free of WebGL context calls", () => {
   const shared = fs.readFileSync(path.join(__dirname, "bootstrap-src", "16c-scene-shared-pbr.ts"), "utf8");
   // Strip line comments so prose about WebGL cannot trip the scan.
@@ -2134,6 +2156,7 @@ test("selective Scene3D bootstrap uses WebGL when WebGPU cannot cover scene feat
             height: 220,
             autoRotate: false,
             scene: {
+              backendCaps: { capable: ["webgl"] },
               objects: [
                 {
                   id: "wide-grid",

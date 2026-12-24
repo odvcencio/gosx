@@ -3,6 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { transpileRuntimeSource } = require("./runtime-source.ts");
+const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 const { createBoardWebGPUHarness, bundleBoxes, flushAsyncWork, deviceCallSnapshot, bundleMeshScene } = require("./runtime-test-harness.ts");
 
 /** @param {{ zeroFrameStamps?: boolean, post?: boolean, timing?: boolean, optIn?: boolean, asyncScopes?: boolean, perf?: boolean, mesh?: boolean, postTail?: string, passStampsMS?: number[] | null }} [options] */
@@ -426,13 +427,23 @@ test("On a tile GPU the governor sheds quality for a GPU-bound post chain and ke
 
 test("WebGPU deformable ticks publish reserved compute-pass durations", () => {
   const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
-  const source = fs.readFileSync(path.join(__dirname, "../runtime/scene3d/webgpu-timing.ts"), "utf8");
+  let timingModuleSource = "";
+  const readSource = sourcePath => {
+    const moduleSource = fs.readFileSync(path.join(__dirname, sourcePath), "utf8");
+    if (moduleSource.includes("const SCENE_WEBGPU_PASS_STAMPS")) {
+      timingModuleSource = moduleSource;
+      return moduleSource;
+    }
+    return "";
+  };
+  const source = readSceneRendererBackendSrc("webgpu", { readSource });
+  assert.ok(timingModuleSource.includes("function beginGPUPassTimingFrame"), "the selected timing module defines frame setup");
   const context = vm.createContext({
     window: { __gosx_scene3d_webgpu_pass_timing: true },
     performance: { now: () => 123 },
     wgpuEmitGPUTiming() {},
   });
-  vm.runInContext(transpileRuntimeSource("../runtime/scene3d/webgpu-timing.ts", source), context);
+  vm.runInContext(transpileRuntimeSource("pass-counters.ts", source), context);
 
   const attrs = new Map();
   const reservationsStayedUncounted = [];

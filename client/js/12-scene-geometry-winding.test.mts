@@ -386,10 +386,8 @@ test("scenePlaneSurfacePositions keeps its recorded triangle order", () => {
 // ball. Compare the count of real triangles and the mean dot product, never the
 // buffer contents.
 //
-// torusknot stays out of the list. generateInstancedGeometry has no torusknot
-// case and returns a box, so a comparison there would measure a box against a
-// knot. scene/geom/geom_test.go covers the Go torus knot, and the generator table
-// above covers the browser one.
+// Go builds the torus knot from its own code, so it has no Go figure here;
+// scene/geom/geom_test.go covers that one.
 test("both browser geometry paths wind the same shape the same way", () => {
   const context = loadGeometryModule(true);
   const dims = { radius: 0.5, width: 1, height: 1, depth: 1, size: 1, tube: 0.3, segments: 12 };
@@ -398,7 +396,7 @@ test("both browser geometry paths wind the same shape the same way", () => {
   // one number by construction; Go builds them from its own code and lands on a
   // different segment count, so it is left out of the comparison for those three.
   const goMean = { box: 1.0, cube: 1.0, plane: 1.0, sphere: 0.99369, torus: 0.997526 };
-  for (const kind of ["box", "cube", "plane", "sphere", "torus", "cylinder", "cone", "pyramid"]) {
+  for (const kind of ["box", "cube", "plane", "sphere", "torus", "torusknot", "cylinder", "cone", "pyramid"]) {
     const object = Object.assign({ kind }, dims);
     const direct = vm.runInContext(`scenePrimitiveTriangleMesh(${JSON.stringify(object)})`, context);
     const instanced = vm.runInContext(

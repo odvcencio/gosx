@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import test from 'node:test';
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const ts = createRequire(new URL('../runtime/package.json', import.meta.url))('typescript');
 const read = path => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -39,20 +40,20 @@ test('both renderers send smaa to the SMAA chunk through the depth-effect hook a
     assert.match(line, /return api \? .* : rest\[[01]\]/, file + ': without the chunk the chain continues from its input');
     assert.match(source, /window\.__gosx_scene3d_smaa_api\?\.dispose\(state\)/, file + ': the post processor releases SMAA targets');
   }
-  assert.match(read('../runtime/scene3d/mount-webgl.ts'), /ensureSceneGatedFeatureLoaded\("smaa", "gosxScene3dSmaaUrl", ""\)\.catch/, 'the mount fetches the chunk with the renderer, and only when advertised');
+  assert.match(read('../runtime/scene3d/mount-webgl.ts'), /ensureSceneGatedFeatureLoaded\(kind, key, "", false, true\)\.catch[\s\S]{0,300}listed\("smaa", "gosxScene3dSmaaUrl"\)/, 'the mount fetches the chunk with the renderer, and only when advertised');
 });
 
 test('WebGPU encodes edges, weights and blend into RG8, RGBA8 and the chain target, and reuses its targets', () => {
   const api = load();
   const log = { textures: [], passes: [], writes: 0, groups: 0, pipelines: [] };
-  const device = {
+  const device = checkGPUBindings({
     createBindGroupLayout: d => ({ label: d.label }), createPipelineLayout: d => d, createShaderModule: d => d,
     createBuffer: d => ({ size: d.size, destroy() {} }),
     createRenderPipeline: d => { log.pipelines.push(d.fragment.targets[0].format); return { label: d.label, code: d.fragment.module.code }; },
     createBindGroup: d => { log.groups++; return d; },
     createTexture: d => { const t = { format: d.format, size: d.size, destroyed: false, createView: () => ({ texture: t }), destroy() { t.destroyed = true; } }; log.textures.push(t); return t; },
     queue: { writeBuffer: () => { log.writes++; } },
-  };
+  });
   const encoder = { beginRenderPass: d => ({ setPipeline: p => log.passes.push({ label: p.label, view: d.colorAttachments[0].view }), setBindGroup() {}, draw: n => assert.equal(n, 3), end() {} }) };
   const state = { device };
   const input = { name: 'chain' }, output = { name: 'next' };

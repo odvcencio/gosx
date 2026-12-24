@@ -373,32 +373,29 @@ func TestChangedDomainFlagsCoverOwningJobs(t *testing.T) {
 		{"hub/webtransport/transport_test.go", "nested_mods"},
 		{"client/js/scene3d-readiness.test.ts", "scene3d"},
 		{"dev/studio_ui/bridge.mts", "scene3d"},
-		{"perf/scene3d_bench/browser/report.mts", "scene3d"},
-		{"physics/parity_test.go", "wasm"},
-		{"session/session.go", "fuzz"},
-		{"server/server.go", "fuzz"},
-		{"telemetry/telemetry.go", "fuzz"},
-		{"crdt/doc.go", "fuzz"},
-		{"route/route.go", "fuzz"},
-		{"client/vm/vm.go", "fuzz"},
-		{"motion/eval.go", "wasm"},
+		{"client/runtime/scene3d/foliage-wgpu.mts", "scene3d"},
+		{"render/bundle/lit.wgsl", "scene3d"},
+		{"internal/runtimebundle/wgsl_naga_cert_test.go", "scene3d"},
+		{"client/runtime/host/events.ts", "js_client"},
+		{"scripts/provefix/prove.go", "pr_gates"},
+		{"scripts/prtext/main.go", "pr_gates"},
+		{"scripts/check-commits-build.sh", "pr_gates"},
+		{"scripts/check-commits-build-test.sh", "pr_gates"},
+		{".github/scripts/helper.sh", "pr_gates"},
 	}
 	for _, c := range cases {
 		if !domainCovers(emitFlagTokens(t, script, c.domain), c.file) {
 			t.Errorf("emit_flag %s does not cover %s", c.domain, c.file)
 		}
 	}
-	for _, domain := range []string{"nested_mods", "scene3d", "wasm", "fuzz", "desktop"} {
+	for _, domain := range []string{"nested_mods", "scene3d", "js_client", "pr_gates"} {
 		if domainCovers(emitFlagTokens(t, script, domain), "docs/unrelated.md") {
 			t.Errorf("emit_flag %s unexpectedly covers docs/unrelated.md", domain)
 		}
 	}
 	raw := read(t, ".github/workflows/ci.yml")
-	if !strings.Contains(jobBlock(t, raw, "go-desktop-fuzz"), "needs.changes.outputs.fuzz") {
-		t.Error("go-desktop-fuzz must run when the fuzz domain changes, independent of desktop")
-	}
-	if !strings.Contains(jobBlock(t, raw, "test"), "FUZZ") {
-		t.Error("test aggregate must gate go-desktop-fuzz skips on the fuzz flag")
+	if !strings.Contains(jobBlock(t, raw, "commits-build"), "needs.changes.outputs.pr_gates") {
+		t.Error("commits-build must gate make test-pr-gates on needs.changes.outputs.pr_gates")
 	}
 }
 
@@ -425,6 +422,25 @@ func TestReleaseVetFailsWhenPackageDiscoveryFails(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		t.Errorf("vet step succeeded despite go list failure; output:\n%s\nscript:\n%s", out, script)
+	}
+}
+
+// A new tag needs passing CI, checked before any other release job starts.
+func TestReleaseRequiresPassingCI(t *testing.T) {
+	raw := read(t, ".github/workflows/release-governed.yml")
+	prepare := jobBlock(t, raw, "prepare")
+	for _, want := range []string{
+		"scripts/check-release-ci.sh",
+		"if: steps.prepare.outputs.mode == 'create'",
+		`--commit "${{ steps.prepare.outputs.commit }}"`,
+		"actions: read",
+	} {
+		if !strings.Contains(prepare, want) {
+			t.Errorf("the release prepare job must contain %q:\n%s", want, prepare)
+		}
+	}
+	if !strings.Contains(jobBlock(t, raw, "publish"), "needs: [prepare,") {
+		t.Error("the publish job must wait for prepare")
 	}
 }
 
@@ -468,38 +484,41 @@ func TestWhitespaceCheckUsesMergeCommitForPR(t *testing.T) {
 	}
 }
 
-func TestBrowserShardsGateRendererChanges(t *testing.T) {
+func TestHeavyLanesRunOnPushAndKeepChromeShards(t *testing.T) {
 	raw := read(t, ".github/workflows/ci.yml")
 	w := loadWorkflow(t, "ci.yml")
-	paths := emitFlagTokens(t, stepRun(t, w, "changes", "Detect changed domains"), "browser_e2e")
-	for _, file := range []string{
-		"client/runtime/scene3d/new-pass.ts", "client/runtime/scene3d/shaders/new.glsl",
-		"client/runtime/host/events.ts", "client/js/bootstrap-src/15b-scene-planner.ts",
-		"internal/runtimebundle/glsl.go", "internal/citest/main.go", "e2e/selena_surface_e2e_test.go",
-		"scene/scene.go", "examples/game-stress/web/page.go", "examples/gosx-docs/app/demos/playground/compile_handler.go",
-		"examples/gosx-docs/public/playground-editor.js",
-	} {
-		if !domainCovers(paths, file) {
-			t.Errorf("%s must trigger Chrome on a ready PR", file)
-		}
-	}
-	if domainCovers(paths, "docs/intro.md") {
-		t.Error("guide edits should not require the full browser suite")
-	}
-	for i, job := range []string{"browser-tests", "browser-tests-b", "browser-tests-c"} {
+	for i, job := range []string{"browser-tests", "browser-tests-b", "browser-tests-c", "browser-tests-d", "browser-tests-e"} {
 		block := jobBlock(t, raw, job)
-		if !strings.Contains(block, "github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.browser_e2e == 'true')") {
-			t.Errorf("%s must run on pushes and relevant ready PRs", job)
+		if !strings.Contains(block, "if: ${{ github.event_name != 'pull_request' }}") {
+			t.Errorf("%s must run on pushes and manual dispatches", job)
 		}
 		if !anyContains(w.runs(job), "make test-e2e E2E_SHARD="+strconv.Itoa(i)) || !strings.Contains(block, `GOSX_REQUIRE_CHROME: "1"`) {
 			t.Errorf("%s must require Chrome and run shard %d", job, i)
 		}
 	}
 	test := jobBlock(t, raw, "test")
-	if !strings.Contains(test, "BROWSER_E2E: ${{ needs.changes.outputs.browser_e2e }}") ||
-		!strings.Contains(test, `browser-tests|browser-tests-b|browser-tests-c) [ "$BROWSER_E2E" = false ] && continue ;;`) ||
-		!strings.Contains(jobBlock(t, raw, "changes"), "browser_e2e: ${{ steps.paths.outputs.browser_e2e }}") {
-		t.Error("the test aggregate must treat a skipped required Chrome shard as a failure")
+	for _, job := range []string{
+		"go-desktop-fuzz",
+		"desktop-macos",
+		"go-race-tests",
+		"go-race-cli",
+		"go-cli-tests",
+		"go-cli-tests-b",
+		"go-cli-tests-c",
+		"go-runtime-without-bundles",
+		"wasm-tests",
+		"wire-gates",
+		"scene3d-v1-browser-renderer-proof",
+		"scene3d-v1-adapter-proof",
+		"browser-tests",
+		"browser-tests-b",
+		"browser-tests-c",
+		"browser-tests-d",
+		"browser-tests-e",
+	} {
+		if !strings.Contains(test, "- "+job) {
+			t.Errorf("test aggregate needs must retain push-only job %s", job)
+		}
 	}
 }
 

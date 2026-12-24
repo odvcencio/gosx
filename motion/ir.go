@@ -98,14 +98,17 @@ type Generator struct {
 
 // Track is one animation channel: either a keyframe sequence or a procedural generator.
 type Track struct {
-	Target   Target
-	Prop     string
-	Keys     []Key      // keyframe track; OR
-	Gen      *Generator // generator track (if non-nil, Keys ignored)
-	Interp   Interp
-	Ease     Ease // track-level default ease
-	TargetID int  // resolved numeric target id (set by string interning, Task 1.12a)
-	PropID   int  // resolved numeric prop id (set by string interning, Task 1.12a)
+	Target Target
+	Prop   string
+	Keys   []Key      // keyframe track; OR
+	Gen    *Generator // generator track (if non-nil, Keys ignored)
+	Interp Interp
+	Ease   Ease // track-level default ease
+	// Loop repeats the keys of a keyframe track from time 0 to the last key's
+	// time. Without it the track holds its last key.
+	Loop     bool
+	TargetID int // resolved numeric target id (set by string interning, Task 1.12a)
+	PropID   int // resolved numeric prop id (set by string interning, Task 1.12a)
 }
 
 // PositionKind selects how a Positioned child's start time is resolved.

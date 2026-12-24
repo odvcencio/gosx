@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
 const { readSceneRendererBackendSrc } = createRequire(import.meta.url)("./scene3d-renderer-source-set.ts");
+const { rendererConstants } = createRequire(import.meta.url)("./scene3d-shader-constants.ts");
 const read = (name) => fs.readFileSync(new URL("../runtime/scene3d/" + name, import.meta.url), "utf8");
 const transpile = (source) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const code = ["terrain.ts", "terrain-wgsl.ts", "terrain-glsl.ts"].map((name) => transpile(read(name))).join("\n");
@@ -208,17 +209,30 @@ test("fragment patches insert the terrain surface into the renderer's PBR fragme
   assert.match(patched, /let terrainDx = dpdx\(in.worldPos\)/);
   assert.ok(patched.indexOf("struct TerrainBlock") < patched.indexOf("@fragment fn fragmentMain"));
   assert.throws(() => t.sceneTerrainFragmentWGSL("fn other() {}"), /anchor missing/);
-  const glsl = "void main() {\n    vec3 V = normalize(u_cameraPosition - v_worldPosition);\n}";
+  const glsl = "uniform sampler2D u_transmissionScene;\nuniform sampler2D u_thicknessMap;\nvoid main() {\n    vec3 V = normalize(u_cameraPosition - v_worldPosition);\n}";
   assert.match(t.sceneTerrainFragmentGLSL(glsl), /terrainSurfaceAt\(terrainDx, terrainDy, terrainUx, terrainUy, albedo, N, roughness\)/);
   assert.match(t.SCENE_TERRAIN_VERTEX_GLSL, /texelFetch\(u_terrainHeights/);
   assert.match(t.sceneTerrainVertexWGSL("struct FrameUniforms { cameraPos: vec3f };"), /@vertex fn vertexMain\(in: TerrainIn\)/);
+});
+
+// A program with more fragment samplers than the device has units does not link,
+// and WebGL2 guarantees 16.
+test("the WebGL terrain fragment declares at most 16 samplers", () => {
+  const { t } = runtime();
+  const source = rendererConstants(["SCENE_PBR_FRAGMENT_SOURCE"])("SCENE_PBR_FRAGMENT_SOURCE");
+  const samplers = (text: string) => new Set([...text.matchAll(/^\s*uniform\s+(?:\w+\s+)?i?sampler\w+\s+(\w+)/gm)].map((m) => m[1]));
+  assert.equal(samplers(source).size, 16);
+  const terrain = samplers(t.sceneTerrainFragmentGLSL(source));
+  assert.ok(terrain.has("u_terrainNormal3"));
+  assert.ok(terrain.size <= 16, terrain.size + " samplers: " + [...terrain].join(", "));
 });
 
 test("the shipped renderer fragments still carry every patch anchor", () => {
   const gpu = readSceneRendererBackendSrc("webgpu"), gl = readSceneRendererBackendSrc("webgl");
   for (const anchor of ["@fragment fn fragmentMain(in: VertexOutput)", "fn gosxPBRColor(in: VertexOutput) -> vec4f {", "    let V = normalize(frame.cameraPos - in.worldPos);"]) assert.ok(gpu.includes(anchor), anchor);
   for (const anchor of ["void main() {", "    vec3 V = normalize(u_cameraPosition - v_worldPosition);"]) assert.ok(gl.includes(anchor), anchor);
-  assert.match(gpu, /wgpuDrawTerrain\(s, mainPass, /);
+  assert.match(gpu, /wgpuDrawActiveEnv\(s, mainPass,/);
+  assert.match(gpu, /function wgpuDrawActiveEnv\([^)]*\)[\s\S]*?wgpuDrawTerrain\(s, pass, /);
   assert.match(gpu, /function wgpuDrawTerrain\([^)]*\)[\s\S]*?window\.__gosx_scene3d_terrain_api[\s\S]*?terrain\.webgpu\(s\.terrainResources, pass, o\)/);
   assert.match(gl, /window\.__gosx_scene3d_terrain_api\?\.webgl\(terrainResources, gl/);
 });
@@ -316,5 +330,19 @@ test("both renderers sway instanced batches from the shared wind without breakin
   // The crowd variant still finds its world-position anchor.
   assert.match(gl, /vec4 worldPos = a_instanceMatrix \* vec4\(a_position, 1\.0\); worldPos\.xyz \+= gosxWindOffset\(a_instanceMatrix, a_position\);/);
   assert.match(gl, /function sceneWebGLWindUpload\(gl[^)]*\)/);
-  assert.match(gl, /uploadPBRMaterial\(ip\.program, ip\.uniforms, mat, mesh\.materialIndex\); sceneWebGLWindUpload\(gl, ip, mesh\.wind\);/);
+  // Every instanced batch uploads its wind, with a built-in or a Selena material.
+  const bind = gl.slice(gl.indexOf("function sceneWebGLBindInstancedMaterial("));
+  assert.match(bind, /uploads\.pbr\(ip\.program, ip\.uniforms, mat, mesh\.materialIndex\);\s*\}\s*sceneWebGLWindUpload\(gl, ip, mesh\.wind\);/);
+});
+
+test("a live change to the look makes a new model and keeps the heights", () => {
+  const { t } = runtime();
+  const res = {};
+  const first = t.sceneTerrainModelFor(res, fixture.terrain);
+  assert.equal(t.sceneTerrainModelFor(res, { ...fixture.terrain }), first, "an equal copy keeps the model");
+  for (const change of [{ pixelError: 4 }, { triplanarSlope: 70 }, { layers: [] }, { splat: { columns: 1, rows: 1, data: "/////w==" } }]) {
+    const next = t.sceneTerrainModelFor(res, { ...fixture.terrain, ...change });
+    assert.notEqual(next, first, JSON.stringify(change));
+    assert.equal(next.heights, first.heights);
+  }
 });

@@ -130,17 +130,6 @@ function sceneCloudClamp(v: unknown, lo: number, hi: number, def: number): numbe
   if (!Number.isFinite(n)) return def;
   return Math.min(hi, Math.max(lo, n));
 }
-function sceneCloudHalton(index: number, base: number): number {
-  let f = 1;
-  let r = 0;
-  let i = Math.max(1, Math.floor(index) + 1);
-  while (i > 0) {
-    f /= base;
-    r += f * (i % base);
-    i = Math.floor(i / base);
-  }
-  return r;
-}
 function sceneCloudBayerJitter(frameIndex: number): [number, number] {
   const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
   const i = Math.max(0, Math.floor(Number.isFinite(frameIndex) ? frameIndex : 0)) % 16;
@@ -415,21 +404,22 @@ function createSceneCloudWebGPU(device: any, temporalOpts?: SceneCloudTemporalOp
  const pipelineLayout=device.createPipelineLayout({bindGroupLayouts:[layout]});
  const module=device.createShaderModule({label:"gosx-clouds",code:SCENE_CLOUD_SHADER_WGSL.replace("//SKY",sceneSkyPhysicalSource("wgsl")).replace("//CLOUD",SCENE_CLOUD_WGSL)});
  const group=device.createBindGroup({layout,entries:[{binding:0,resource:{buffer}}]}),pipelines=new Map();
- const temporal=createSceneCloudTemporalState(temporalOpts);
- let shadowMeta: SceneCloudShadowMetadata | null = null;
- return {draw:function(pass: any,opts: any){
+ const temporal=createSceneCloudTemporalState(temporalOpts); let shadowMeta: SceneCloudShadowMetadata | null = null;
+ function pipelineFor(opts: any){
+   const key=opts.format+":"+opts.samples;let pipeline=pipelines.get(key);
+   if(!pipeline){const blend={srcFactor:"one",dstFactor:"one-minus-src-alpha",operation:"add"};pipeline=wgpuCreateValidatedPipeline(device, "render", {label:"gosx-clouds",layout:pipelineLayout,vertex:{module,entryPoint:"vertexMain"},
+       fragment:{module,entryPoint:"fragmentMain",targets:[{format:opts.format,blend:{color:blend,alpha:blend}}]},
+       multisample:{count:opts.samples},depthStencil:{format:"depth24plus",depthWriteEnabled:false,depthCompare:"always"}});pipelines.set(key,pipeline);}
+   return pipeline;
+ }
+ return {prepare:function(opts: any){pipelineFor(opts);},draw:function(pass: any,opts: any){
    sceneCloudTemporalUpdate(temporal,opts);
    shadowMeta=sceneCloudShadowMetadata(opts,temporal);
    sceneCloudUniformData(opts,data);
    const jitter=sceneCloudBayerJitter(temporal.frameIndex);
    data[25]=jitter[0];data[26]=jitter[1];data[27]=temporal.historyWeight;
    device.queue.writeBuffer(buffer,0,data);
-   const key=opts.format+":"+opts.samples;let pipeline=pipelines.get(key);
-   if(!pipeline){const blend={srcFactor:"one",dstFactor:"one-minus-src-alpha",operation:"add"};
-     pipeline=wgpuCreateValidatedPipeline(device, "render", {label:"gosx-clouds",layout:pipelineLayout,vertex:{module,entryPoint:"vertexMain"},
-       fragment:{module,entryPoint:"fragmentMain",targets:[{format:opts.format,blend:{color:blend,alpha:blend}}]},
-       multisample:{count:opts.samples},depthStencil:{format:"depth24plus",depthWriteEnabled:false,depthCompare:"always"}});pipelines.set(key,pipeline);}
-   pass.setPipeline(wgpuRequirePipeline(pipeline));pass.setBindGroup(0,group);pass.draw(3);
+   pass.setPipeline(wgpuRequirePipeline(pipelineFor(opts)));pass.setBindGroup(0,group);pass.draw(3);
  },temporalState:function(){return temporal;},shadowMetadata:function(){return shadowMeta;},
  shadowTransmittance:function(worldXZ: [number, number] | { x: number; z: number }){return gosxCloudShadowTransmittance(worldXZ,shadowMeta);},
  resetHistory:function(reason?: SceneCloudTemporalResetReason){return sceneCloudTemporalReset(temporal,reason);},
@@ -536,13 +526,13 @@ function createSceneAtmospherePostWebGPU(host: any) {
    if(composite)entries.push({binding:4,visibility:F,texture:{sampleType:"float"}});
    const result=device.createBindGroupLayout({entries});layouts.set(key,result);return result;
  }
+ function variant(effect: any,samples: number,rayOnly: any) {
+   const depth=rayOnly || effect.haze,depthSamples=depth?samples:1,key="atmosphere:"+(rayOnly?"rays":sceneAtmospherePostKey(effect))+":"+depthSamples,bgl=layout(key,depth,depthSamples,!rayOnly && effect.rays);
+   return {key,depth,bgl,pipeline:host.getPipeline(key,wgslCache[key]||(wgslCache[key]=sceneAtmospherePostWGSL(effect,depthSamples,rayOnly)),bgl)};
+ }
  function pass(args: any,effect: any,target: any,rayOnly: any) {
-   // A resolved depth view is single-sampled even when the frame rendered
-   // MSAA; derive the depth sample count from the view actually bound.
-   const depth=rayOnly || effect.haze,depthSamples=depth?(args.context.depthResolved?1:args.context.samples):1;
-   const key="atmosphere:"+(rayOnly?"rays":sceneAtmospherePostKey(effect))+":"+depthSamples;
-   const bgl=layout(key,depth,depthSamples,!rayOnly && effect.rays);
-   const pipeline=host.getPipeline(key,wgslCache[key]||(wgslCache[key]=sceneAtmospherePostWGSL(effect,depthSamples,rayOnly)),bgl);
+   // A resolved depth view is single-sampled even when the frame rendered MSAA.
+   const {key,depth,bgl,pipeline}=variant(effect,args.context.depthResolved?1:args.context.samples,rayOnly);
    const buffer=host.getParamBuffer(key,256);device.queue.writeBuffer(buffer,0,data);
    const entries: any[]=[{binding:0,resource:args.input},{binding:1,resource:host.sampler},{binding:2,resource:{buffer}}];
    if(depth)entries.push({binding:3,resource:args.context.depthView});
@@ -550,7 +540,7 @@ function createSceneAtmospherePostWebGPU(host: any) {
    const g=typeof wgpuCachedBindGroup==="function"?wgpuCachedBindGroup(device,bgCache,key,bgl,entries):device.createBindGroup({layout:bgl,entries});
    host.fullscreenPass(args.encoder,pipeline,g,target);
  }
- return {begin:function(effects: any){if(!effects.some((e: any)=>e.rays))release();},
+ return {begin:function(effects: any){if(!effects.some((e: any)=>e.rays))release();}, prepare:function(effect: any,samples: number){if(effect.rays)variant({rays:effect.rays},samples,true);variant(effect,samples,false);},
    apply:function(args: any){
      sceneAtmospherePostUniforms(args.effect,args.context,true,data);
      if(args.effect.rays){

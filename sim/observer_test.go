@@ -241,6 +241,9 @@ func BenchmarkRunnerTick(b *testing.B) {
 }
 
 func TestTickObserverAddsNoWarmAllocations(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector makes sync.Pool drop items at random, so two equal paths allocate different amounts")
+	}
 	newRunner := func() *Runner {
 		h := hub.New("test")
 		h.Latch("sim:tick")

@@ -90,15 +90,20 @@ func uv1GLB(t *testing.T, f uv1Fixture) []byte {
 		{"bufferView": view(raw(idx), 34963), "componentType": 5123, "count": 6, "type": "SCALAR"},
 	}
 	image := view(uv1HalfPNG(t, f.left, f.right), 0)
+	white := color.RGBA{255, 255, 255, 255}
+	baseImage := view(uv1HalfPNG(t, white, white), 0)
+	// The white base colour map keeps TEXCOORD_0 the primary set. Without it the
+	// loader makes TEXCOORD_1 primary and no map reads a second set.
+	base := map[string]any{"index": 1, "texCoord": 0}
 	material := map[string]any{"doubleSided": true}
 	tex := map[string]any{"index": 0, "texCoord": f.texCoord}
 	switch f.kind {
 	case "emissive":
-		material["pbrMetallicRoughness"] = map[string]any{"baseColorFactor": []float32{0, 0, 0, 1}, "metallicFactor": 0, "roughnessFactor": 1}
+		material["pbrMetallicRoughness"] = map[string]any{"baseColorFactor": []float32{0, 0, 0, 1}, "baseColorTexture": base, "metallicFactor": 0, "roughnessFactor": 1}
 		material["emissiveFactor"] = []float32{1, 1, 1}
 		material["emissiveTexture"] = tex
 	default:
-		material["pbrMetallicRoughness"] = map[string]any{"baseColorFactor": []float32{1, 1, 1, 1}, "metallicFactor": 0, "roughnessFactor": 1}
+		material["pbrMetallicRoughness"] = map[string]any{"baseColorFactor": []float32{1, 1, 1, 1}, "baseColorTexture": base, "metallicFactor": 0, "roughnessFactor": 1}
 		tex["strength"] = 1
 		material["occlusionTexture"] = tex
 	}
@@ -111,8 +116,8 @@ func uv1GLB(t *testing.T, f uv1Fixture) []byte {
 			"attributes": map[string]int{"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2, "TEXCOORD_1": 3}, "indices": 4, "material": 0,
 		}}}},
 		"materials":   []map[string]any{material},
-		"textures":    []map[string]any{{"source": 0}},
-		"images":      []map[string]any{{"bufferView": image, "mimeType": "image/png"}},
+		"textures":    []map[string]any{{"source": 0}, {"source": 1}},
+		"images":      []map[string]any{{"bufferView": image, "mimeType": "image/png"}, {"bufferView": baseImage, "mimeType": "image/png"}},
 		"accessors":   accessors,
 		"bufferViews": views,
 		"buffers":     []map[string]any{{"byteLength": bin.Len()}},

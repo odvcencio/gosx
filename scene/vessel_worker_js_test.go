@@ -28,7 +28,7 @@ g.postMessage = (msg, transfer) => posted.push({ msg, transfer: transfer || [] }
 // Declaring "window" as a parameter shadows any global, so the script takes its worker branch.
 new Function('window', source)(undefined);
 return { posted, restore() { for (const [n, d] of saved) { if (d) Object.defineProperty(g, n, d); else delete g[n]; } } };
-`).Invoke(string(source))
+`).Invoke(js.Global().Call("require", "node:module").Call("stripTypeScriptTypes", string(source)))
 	t.Cleanup(func() { fixture.Call("restore") })
 	return fixture
 }

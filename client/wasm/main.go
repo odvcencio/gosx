@@ -3,6 +3,11 @@
 package main
 
 import (
+	// TinyGo evaluates package initializers at build time, in import order, and
+	// drops tables nothing reads. When bytes comes after syscall/js it keeps
+	// every table of the unicode package instead: 81 KiB more in the core
+	// runtime. scripts/check-wasm-size.sh fails if the tables come back.
+	_ "bytes"
 	"errors"
 	"fmt"
 	"syscall/js"
@@ -75,9 +80,9 @@ func notifySharedSignalBatch(updates []bridge.SignalUpdate) {
 		return
 	}
 	if batch := notify.Get("batch"); batch.Type() == js.TypeFunction {
-		var stackArgs [16]any
+		var stackArgs [16]string
 		args := sharedSignalBatchArgs(updates, stackArgs[:0])
-		batch.Invoke(args...)
+		invokeSharedSignalBatch(batch, args)
 		return
 	}
 	for _, update := range updates {
@@ -85,9 +90,9 @@ func notifySharedSignalBatch(updates []bridge.SignalUpdate) {
 	}
 }
 
-func sharedSignalBatchArgs(updates []bridge.SignalUpdate, stack []any) []any {
+func sharedSignalBatchArgs(updates []bridge.SignalUpdate, stack []string) []string {
 	if 2*len(updates) > cap(stack) {
-		stack = make([]any, 0, 2*len(updates))
+		stack = make([]string, 0, 2*len(updates))
 	} else {
 		stack = stack[:0]
 	}
@@ -95,6 +100,40 @@ func sharedSignalBatchArgs(updates []bridge.SignalUpdate, stack []any) []any {
 		stack = append(stack, updates[i].Name, updates[i].JSON)
 	}
 	return stack
+}
+
+// invokeSharedSignalBatch keeps the common batch sizes on the direct variadic
+// path. Building []any first would box every string into an escaping interface
+// value, allocating even when the argument slice itself used stack storage.
+// Each direct invocation consumes its arguments synchronously, so reentrant
+// batches keep independent stack frames and do not share mutable scratch.
+func invokeSharedSignalBatch(batch js.Value, args []string) {
+	switch len(args) {
+	case 0:
+		batch.Invoke()
+	case 2:
+		batch.Invoke(args[0], args[1])
+	case 4:
+		batch.Invoke(args[0], args[1], args[2], args[3])
+	case 6:
+		batch.Invoke(args[0], args[1], args[2], args[3], args[4], args[5])
+	case 8:
+		batch.Invoke(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7])
+	case 10:
+		batch.Invoke(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9])
+	case 12:
+		batch.Invoke(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9], args[10], args[11])
+	case 14:
+		batch.Invoke(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9], args[10], args[11], args[12], args[13])
+	case 16:
+		batch.Invoke(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9], args[10], args[11], args[12], args[13], args[14], args[15])
+	default:
+		boxed := make([]any, len(args))
+		for i := range args {
+			boxed[i] = args[i]
+		}
+		batch.Invoke(boxed...)
+	}
 }
 
 // hydrateRuntimeFunc returns the unified __gosx_hydrate dispatcher.

@@ -39,7 +39,7 @@ func Page() Node {
 		<CodeBlock lang="gosx" source={data.strictSample} />
 		<CodeBlock lang="gosx" source={data.legacySample} />
 		<p>
-			The two spellings lower into the same component and node representation. Existing legacy source remains valid, but new code should declare
+			The two spellings lower into the same component and node representation. Legacy source with one return remains valid, but new code should declare
 			<span class="inline-code">component Name(props: Type)</span>
 			instead. Strict callers use named fields checked against the Go props type. A legacy caller may pass one typed spread source, which the renderer checks at that boundary.
 		</p>
@@ -151,7 +151,7 @@ func Page() Node {
 		</p>
 		<h2 id="lsp">LSP boundary</h2>
 		<p>
-			The GoSX LSP provides context-free syntax diagnostics, document symbols, completion, hover, formatting, and semantic tokens. It does not currently replace package-aware CLI validation for strict prop types or cross-file build context.
+			The GoSX LSP provides context-free syntax diagnostics, document symbols, completion, hover, formatting, semantic tokens, and go to definition. Find references, rename and workspace symbols work across <span class="inline-code">.go</span> and <span class="inline-code">.gsx</span> files, and rename refuses when it cannot prove the result. It does not currently replace package-aware CLI validation for strict prop types or cross-file build context.
 		</p>
 	</article>
 }

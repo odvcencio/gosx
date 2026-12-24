@@ -7,24 +7,6 @@ import (
 	"m31labs.dev/gosx/island/program"
 )
 
-func hydrateAndDispatch(t *testing.T, prog *program.Program, handler string) []byte {
-	t.Helper()
-	data, err := program.EncodeJSON(prog)
-	if err != nil {
-		t.Fatalf("encode: %v", err)
-	}
-	b := bridge.New()
-	if err := b.HydrateIsland("test-0", prog.Name, `{}`, data, "json"); err != nil {
-		t.Fatalf("hydrate %s: %v", prog.Name, err)
-	}
-	patches, err := b.DispatchAction("test-0", handler, "{}")
-	if err != nil {
-		t.Fatalf("dispatch %s.%s: %v", prog.Name, handler, err)
-	}
-	patchJSON, _ := bridge.MarshalPatches(patches)
-	return []byte(patchJSON)
-}
-
 func TestSPATabsSwitching(t *testing.T) {
 	prog := program.TabsProgram()
 	data, _ := program.EncodeJSON(prog)

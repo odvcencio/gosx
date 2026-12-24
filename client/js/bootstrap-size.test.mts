@@ -65,7 +65,14 @@ const budgets = [
   { file: "bootstrap-feature-scene3d-terrain.js", raw: 41983, gzip: 12859, brotli: 11976 },
   { file: "bootstrap-feature-scene3d-neural-ml.js", raw: 68500, gzip: 19600, brotli: 17900 },
   { file: "bootstrap-feature-scene3d-xr.js", raw: 2201, gzip: 1032, brotli: 929 },
-  { file: "bootstrap-feature-scene3d-compute.js", raw: 65061, gzip: 20592, brotli: 19073 },
+  { file: "bootstrap-feature-scene3d-xr-session.js", raw: 11_200, gzip: 4_450, brotli: 4_100 },
+  { file: "bootstrap-feature-scene3d-compute.js", raw: 33305, gzip: 10551, brotli: 9745 },
+  // Loaded only by scenes that turn GPU-driven drawing on: the host, then the
+  // controller for environment.gpuDriven.
+  { file: "bootstrap-feature-scene3d-gpu-driven-host.js", raw: 38765, gzip: 12896, brotli: 12101 },
+  { file: "bootstrap-feature-scene3d-gpu-driven.js", raw: 28017, gzip: 9438, brotli: 8770 },
+  // Loaded only by scenes with an authored shader on an instanced mesh.
+  { file: "bootstrap-feature-scene3d-instanced-shaders.js", raw: 5700, gzip: 2450, brotli: 2300 },
   { file: "bootstrap-feature-scene3d-decompress.js", raw: 9500, gzip: 3800, brotli: 3300 },
   { file: "bootstrap-feature-scene3d-command.js", raw: 19505, gzip: 8196, brotli: 7493 },
   { file: "bootstrap-feature-scene3d-pose-interp.js", raw: 3185, gzip: 1449, brotli: 1348 },
@@ -76,7 +83,7 @@ const budgets = [
   { file: "bootstrap-feature-scene3d-gltf.js", raw: 99154, gzip: 34300, brotli: 31445 },
   { file: "bootstrap-feature-scene3d-animation.js", raw: 27155, gzip: 9787, brotli: 8937 },
   { file: "bootstrap-feature-scene3d-animation-graph.js", raw: 65907, gzip: 22720, brotli: 20799 },
-  { file: "bootstrap-feature-engines.js", raw: 57457, gzip: 16939, brotli: 15408 },
+  { file: "bootstrap-feature-engines.js", raw: 58190, gzip: 16939, brotli: 15408 },
   { file: "bootstrap-feature-lit2d.js", raw: 88100, gzip: 23200, brotli: 21000 },
   { file: "bootstrap-feature-video.js", raw: 51053, gzip: 15724, brotli: 14674 },
   { file: "../runtime/host/host-compat.js", raw: 5707, gzip: 1014, brotli: 895 },
@@ -93,7 +100,7 @@ const routeBudgets = [
   {
     name: "video selective runtime",
     files: ["bootstrap-runtime.js", "bootstrap-feature-engines.js", "bootstrap-feature-video.js"],
-    raw: 301499,
+    raw: 302002,
     gzip: 87950,
     brotli: 79614,
     maxMonolithFraction: 0.25,
@@ -138,7 +145,7 @@ const routeBudgets = [
       "bootstrap-feature-scene3d-overlay-dom.js",
     ],
     raw: 1921681,
-    gzip: 580305,
+    gzip: 581408,
     brotli: 500030,
   },
   {

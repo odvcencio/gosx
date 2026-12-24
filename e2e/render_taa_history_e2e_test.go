@@ -14,7 +14,6 @@ import (
 var taaHistoryTestScript string
 
 func TestWebGPUTAAReconstructsSubpixelDetail(t *testing.T) {
-	requireRenderGPU(t)
 	props := scene.Props{
 		Width: 320, Height: 180, Background: "#202020",
 		RequiredCapabilities: scene.RequireWebGPU(), PreferWebGPU: scene.Bool(true),

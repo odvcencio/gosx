@@ -492,6 +492,7 @@ func switchFluidObject(ctx context.Context, name string, timeoutMS int) (selecte
 func newCtx(parent context.Context) (context.Context, context.CancelFunc) {
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.Flag("headless", "new"),
+		chromedp.Flag("disable-component-update", true),
 		chromedp.Flag("no-sandbox", true),
 		chromedp.Flag("disable-dev-shm-usage", true),
 		chromedp.Flag("enable-unsafe-webgpu", true),

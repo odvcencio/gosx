@@ -116,6 +116,7 @@ func newDriverWithGPUFlags(gpuFlags []string, opts ...Option) (*Driver, error) {
 		allocOpts = append(allocOpts,
 			chromedp.ExecPath(selection.ChromePath),
 			chromedp.Flag("headless", false),
+			chromedp.Flag("disable-component-update", true),
 		)
 		allocOpts = append(allocOpts, execAllocatorFlags(gpuFlags)...)
 		if d.noSandbox {

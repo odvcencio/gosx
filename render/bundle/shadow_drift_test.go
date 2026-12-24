@@ -443,12 +443,19 @@ func checkBrowserShadowCullSites(sites []shadowCullSite, webgpu, webglShadowPass
 // strategies. Retained casters select a CW/CCW static pipeline per draw;
 // instanced casters disable fixed culling and classify front_facing in the
 // depth-only fragment because one batch may contain both determinant signs.
+//
+// Both must keep the same face, the unlit one (see WHICH FACE FILLS THE SHADOW
+// MAP above). The instanced classifier therefore discards a fragment whose
+// winding AGREES with the determinant. It used to discard the ones that
+// disagreed, which kept the lit face: turning automatic batching on then changed
+// the shadows of the same meshes. The native shader in affine_shader_test.go
+// keeps the lit face on purpose, so its classifier reads the other way.
 func checkBrowserReflectionFrontFaceContract(webgpu, webgl string) []string {
 	requirements := []struct{ id, where, source, needle string }{
 		{"webgpu-static-front-face-option", jsWebGPURendererFile, webgpu, `{ topology: "triangle-list", cullMode: "front", frontFace: frontFace || "ccw" }`},
 		{"webgpu-reflected-static-cw", jsWebGPURendererFile, webgpu, `pipeState.shadowReflectedPipeline = wgpuCreateShadowPipeline(device, pipeState.shadowBindGroupLayout, pipeState.shadowVertexModule, "cw")`},
 		{"webgpu-instanced-orientation", jsWebGPURendererFile, webgpu, `return VertexOutput(shadowFrame.lightViewProjection * model * vec4f(in.position, 1.0), gosxAffineNormal(model, vec3f(0.0,0.0,1.0)).w);`},
-		{"webgpu-instanced-fragment-classifier", jsWebGPURendererFile, webgpu, `if (frontFacing != (in.orientation > 0.0)) { discard; }`},
+		{"webgpu-instanced-fragment-classifier", jsWebGPURendererFile, webgpu, `if (frontFacing == (in.orientation > 0.0)) { discard; }`},
 		{"webgl-reflected-static-front-face", jsWebGLRendererFile, webgl, `gl.frontFace(obj.directVertices && sceneAffineDeterminant(obj.modelMatrix, 0) < 0 ? gl.CW : gl.CCW);`},
 		{"webgl-front-face-restore", jsWebGLRendererFile, webgl, `gl.frontFace(gl.CCW);`},
 	}

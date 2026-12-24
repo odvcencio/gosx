@@ -1,0 +1,12 @@
+return gosx.El("main",
+	ctx.SuspenseState(
+		gosx.El("p", gosx.Text("Loading chart...")),
+		func(state *server.PageState) (gosx.Node, error) {
+			points, err := loadPoints(ctx.Request.Context())
+			if err != nil {
+				return gosx.Node{}, err
+			}
+			return state.Runtime().Island(chartProgram, points), nil
+		},
+	),
+)

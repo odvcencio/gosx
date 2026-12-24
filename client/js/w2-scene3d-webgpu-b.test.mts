@@ -6,6 +6,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -101,7 +102,7 @@ function makeCtx(extra: Record<string, unknown> = {}): TestContext {
 function mockDevice(opts: { maxStorageBufferBindingSize?: number; limits?: Record<string, number> } = {}): { device: MockDevice; calls: MockCalls } {
   const calls: MockCalls = { buffers: [], textures: [], bindGroups: [], writes: [], destroyed: [], renderPasses: [], computePasses: [] };
   let nextId = 1;
-  const device: MockDevice = {
+  const device: MockDevice = checkGPUBindings({
     limits: { maxTextureDimension2D: 8192, maxBufferSize: 268435456, maxStorageBufferBindingSize: opts.maxStorageBufferBindingSize ?? 134217728, ...(opts.limits || {}) },
     queue: {
       writeBuffer(buf: MockBuffer, offset: number, data: MockWriteData) {
@@ -138,7 +139,7 @@ function mockDevice(opts: { maxStorageBufferBindingSize?: number; limits?: Recor
       };
       function rec_clear(buf: MockBuffer, off?: number, size?: number) { calls.writes.push({ buf, offset: off || 0, clearSize: size }); }
     },
-  };
+  });
   return { device, calls };
 }
 const IDENTITY: number[] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -190,6 +191,28 @@ test("F8: Go VSM wire settings (physicalPages/virtualResolution) reach the contr
   const inputs = vsmFrameInputs(api, device, { config: { enabled: true, physicalPages: 64, pageSize: 128, virtualResolution: 8192 } });
   assert.equal(inputs.options.physicalPoolSize, 1024, "64 pages of 128px = 1024px pool");
   assert.equal(inputs.options.virtualPagesPerAxis, 64, "8192px virtual / 128px pages = 64 per axis");
+});
+
+test("VSM page size, clipmap levels, softness and static cache reach the frame inputs", () => {
+  type Record = { lightIndex: number; softness: number; sun: boolean };
+  type Frame = { options: { pageSize: number; maxLights: number }; vsmLights: Record[]; invalidateCasters: boolean };
+  const sun = [{ kind: "directional", shadowSoftness: 0.5 }, { kind: "spot" }];
+  const cases = [
+    { config: {}, pageSize: 128, records: 2, invalidate: true },
+    { config: { pageSize: 256, staticPageCache: true }, pageSize: 256, records: 2, invalidate: false },
+    { config: { pageSize: 300, clipmapLevels: 3 }, pageSize: 256, records: 4, invalidate: true },
+    { config: { pageSize: 8, clipmapLevels: 99 }, pageSize: 32, records: 9, invalidate: true },
+  ];
+  for (const want of cases) {
+    const { api, device } = loadVSM();
+    const frame = vsmFrameInputs(api, device, { lights: sun, config: want.config }) as unknown as Frame;
+    const name = JSON.stringify(want.config);
+    assert.equal(frame.options.pageSize, want.pageSize, name);
+    assert.equal(frame.vsmLights.length, want.records, name);
+    assert.equal(frame.options.maxLights, want.records, name);
+    assert.equal(frame.invalidateCasters, want.invalidate, name);
+    assert.deepEqual([frame.vsmLights[0]!.softness, frame.vsmLights[0]!.sun, frame.vsmLights.at(-1)!.lightIndex], [0.5, true, 1], name);
+  }
 });
 
 test("F4: VSM with no lights first does not cache an incompatible depth format", () => {
@@ -277,7 +300,7 @@ test("F6: instanced caster translation changes the shadow-atlas caster hash", ()
   // defined immediately before it; include both in the sliced source.
   const start = webgpu.indexOf("function wgpuShadowAtlasInstancedHash(");
   const end = webgpu.indexOf("function wgpuCompositeFrameTransparency", start);
-  const ctx = makeCtx({ sceneNumber });
+  const ctx = makeCtx({ sceneNumber, wgpuShadowAuthoredStamp: () => 0 });
   vm.runInContext(ts.transpileModule(webgpu.slice(start, end) + "\nglobalThis.__hash = wgpuShadowAtlasCastersHash;", { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, ctx);
   const transforms = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1]);
   const bundle = { meshObjects: [], instancedMeshes: [{ castShadow: true, count: 1, transforms }] };
@@ -301,6 +324,7 @@ test("F7: paraboloid point lights get six usable cube-face tiles, not zero matri
   const ctx = makeCtx({ sceneNumber, sceneMat4MultiplyInto: mat4MultiplyInto,
     sceneWebGPUShadowCascadeCount: () => 1, sceneShadowLightSpaceMatrix: () => IDENTITY.slice(),
     sceneWebGPUShadowDepthMatrix: (matrix: number[]) => matrix, wgpuFitShadowSlot: () => {} });
+  vm.runInContext(transpile("client/js/bootstrap-src/15a2-scene-shadow-atlas-plan.ts"), ctx);
   vm.runInContext(transpile("client/runtime/scene3d/webgpu-shadow-atlas.ts"), ctx);
   const plan = ctx.wgpuPlanShadowAtlas(
     [{ kind: "point", castShadow: true, shadowPointMode: "paraboloid", shadowSize: 256, x: 1, y: 2, z: 3, range: 20, intensity: 2 }],
@@ -355,8 +379,8 @@ test("F10: repeated built-in tone-mapping uploads use distinct parameter buffers
   vm.runInContext(transpile("client/runtime/scene3d/webgpu-selena-post.ts"), ctx);
   const buffers = new Map<string, { key: string; size: number }>(), writes: Array<{ buf: unknown; data: number[] }> = [], passes: Array<{ desc: MockDesc }> = [];
   const host = { sampler: {},
-    device: { createBindGroupLayout: (desc: MockDesc) => ({ desc }), createBindGroup: (desc: MockDesc) => ({ desc }),
-      queue: { writeBuffer(buf: unknown, off: number, data: ArrayLike<number>) { writes.push({ buf, data: Array.from(data) }); } } },
+    device: checkGPUBindings({ createBindGroupLayout: (desc: MockDesc) => ({ desc }), createBindGroup: (desc: MockDesc) => ({ desc }),
+      queue: { writeBuffer(buf: unknown, off: number, data: ArrayLike<number>) { writes.push({ buf, data: Array.from(data) }); } } }),
     getParamBuffer(key: string, size: number) { if (!buffers.has(key)) buffers.set(key, { key, size }); return buffers.get(key); },
     getPipeline: (name: string) => ({ name }),
     fullscreenPass(enc: unknown, pipe: unknown, bg: { desc: MockDesc }) { passes.push(bg); } };
@@ -367,7 +391,7 @@ test("F10: repeated built-in tone-mapping uploads use distinct parameter buffers
   assert.notEqual(used[0], used[1], "each occurrence binds its own parameter buffer");
   assert.equal(writes.find((w) => w.buf === used[0])!.data[0], 1);
   assert.equal(writes.find((w) => w.buf === used[1])!.data[0], 2);
-  const webgpu = srcOf("client/runtime/scene3d/webgpu.ts");
+  const webgpu = createRequire(import.meta.url)("./scene3d-renderer-source-set.ts").readSceneRendererBackendSrc("webgpu");
   assert.match(webgpu, /"vignette:"\s*\+\s*i/);
   assert.match(webgpu, /"colorGrade:"\s*\+\s*i/);
   assert.match(webgpu, /"bloomComposite:"\s*\+\s*i/);

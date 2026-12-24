@@ -113,10 +113,11 @@ func shippedJavaScriptFilesAt(t *testing.T, root string) []string {
 		}
 		if entry.IsDir() {
 			switch entry.Name() {
-			case ".git", ".canopy", ".worktrees", "node_modules", "testdata", "examples", "build", "dist", "tmp", "vendor":
+			case "node_modules", "testdata", "examples", "build", "dist", "tmp", "vendor":
 				return filepath.SkipDir
 			}
-			if rel == "cmd" {
+			// Hidden folders hold tool caches and ignored checkouts of other commits.
+			if rel == "cmd" || rel != "." && strings.HasPrefix(entry.Name(), ".") {
 				return filepath.SkipDir
 			}
 			return nil
@@ -172,7 +173,7 @@ func shippedJavaScriptFilesAt(t *testing.T, root string) []string {
 	return result
 }
 
-func TestShippedJavaScriptDiscoverySkipsRetainedWorktrees(t *testing.T) {
+func TestShippedJavaScriptDiscoverySkipsHiddenFolders(t *testing.T) {
 	root := t.TempDir()
 	files := map[string]string{
 		"internal/runtimebundle/main.go": "package runtimebundle\nvar chunks = []struct{name string}{{name: \"bootstrap.js\"}}\n",
@@ -180,6 +181,8 @@ func TestShippedJavaScriptDiscoverySkipsRetainedWorktrees(t *testing.T) {
 		"server/current.js":              "// current\n",
 		".worktrees/old/server/embed.go": "package server\n//go:embed old.js\nvar old string\n",
 		".worktrees/old/server/old.js":   "// old\n",
+		".old-checkout/server/embed.go":  "package server\n//go:embed old.js\nvar old string\n",
+		".old-checkout/server/old.js":    "// old\n",
 	}
 	for name, body := range files {
 		path := filepath.Join(root, name)

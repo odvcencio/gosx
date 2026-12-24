@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -287,11 +288,19 @@ func sceneModuleEntry(name string) string {
 	case "bootstrap-feature-scene3d-splat.js":
 		return "splat-mount-bridge.ts"
 	case "bootstrap-feature-scene3d-xr.js":
+		return "xr-attach.ts"
+	case "bootstrap-feature-scene3d-xr-session.js":
 		return "xr-session.ts"
 	case "bootstrap-feature-scene3d-visbuffer.js":
 		return "visbuffer-bridge.ts"
 	case "bootstrap-feature-scene3d-selena-effect.js":
 		return "selena-effect-entry.ts"
+	case "bootstrap-feature-scene3d-gpu-driven.js":
+		return "gpu-driven-entry.ts"
+	case "bootstrap-feature-scene3d-foliage.js":
+		return "foliage-entry.ts"
+	case "bootstrap-feature-scene3d-water-wakes.js":
+		return "water-wakes-entry.ts"
 	}
 	return ""
 }
@@ -360,6 +369,44 @@ func bundleLit2DRendererModule() (string, error) {
 	return strings.TrimRight(string(result.OutputFiles[0].Contents), "\r\n"), nil
 }
 
+var (
+	classicMTSExportDeclRE  = regexp.MustCompile(`^([ \t]*)export[ \t]+((?:async[ \t]+)?function|abstract[ \t]+class|const|let|var|class|type|interface|enum|declare)[ \t]+`)
+	classicMTSExportBraceRE = regexp.MustCompile(`^([ \t]*)export[ \t]+\{([^}]*)\}[ \t]*;?[ \t]*$`)
+)
+
+// stripClassicMTSExports removes module-level ES export keywords from .mts
+// sources that are concatenated into classic browser scripts (chunks with no
+// sceneModuleEntry). It preserves the exact line count so sourcemaps remain
+// aligned with the authoring source.
+func stripClassicMTSExports(raw string) string {
+	lines := strings.Split(raw, "\n")
+	for i, line := range lines {
+		if classicMTSExportDeclRE.MatchString(line) {
+			lines[i] = classicMTSExportDeclRE.ReplaceAllString(line, "${1}${2} ")
+			continue
+		}
+		if match := classicMTSExportBraceRE.FindStringSubmatch(line); match != nil {
+			indent := match[1]
+			var aliases []string
+			for _, part := range strings.Split(match[2], ",") {
+				item := strings.TrimSpace(part)
+				if item == "" {
+					continue
+				}
+				if fields := strings.Fields(item); len(fields) == 3 && fields[1] == "as" {
+					aliases = append(aliases, "const "+fields[2]+" = "+fields[0]+";")
+				}
+			}
+			if len(aliases) > 0 {
+				lines[i] = indent + strings.Join(aliases, " ")
+			} else {
+				lines[i] = ""
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 func transpileTypedChunk(entry output, sourceBodies []string) (string, error) {
 	if module := sceneModuleEntry(entry.name); module != "" {
 		code, _, err := bundleSceneModule(entry.name, module, false)
@@ -376,19 +423,19 @@ func transpileTypedChunk(entry output, sourceBodies []string) (string, error) {
 		return "", err
 	}
 	if allTypeScript {
-		if entry.name == "bootstrap-feature-lit2d.js" {
-			copied := append([]string(nil), sourceBodies...)
-			for i, src := range entry.sources {
-				if src.rel == "../runtime/lit2d/renderer-wgpu-bundle.ts" {
-					bundled, err := bundleLit2DRendererModule()
-					if err != nil {
-						return "", err
-					}
-					copied[i] = bundled
+		copied := append([]string(nil), sourceBodies...)
+		for i, src := range entry.sources {
+			if src.rel == "../runtime/lit2d/renderer-wgpu-bundle.ts" {
+				bundled, err := bundleLit2DRendererModule()
+				if err != nil {
+					return "", err
 				}
+				copied[i] = bundled
+			} else if strings.HasSuffix(strings.ToLower(src.rel), ".mts") {
+				copied[i] = stripClassicMTSExports(copied[i])
 			}
-			sourceBodies = copied
 		}
+		sourceBodies = copied
 		joined, starts := joinChunkSources(sourceBodies)
 		labels := make([]string, 0, len(entry.sources))
 		for _, src := range entry.sources {

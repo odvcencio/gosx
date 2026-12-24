@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const require = createRequire(import.meta.url);
 const ts = require("../runtime/node_modules/typescript/lib/typescript.js");
@@ -171,7 +172,7 @@ test("WebGPU surface variant exposes GPUProgrammableStage.constants and shares G
   const wgpu = rendererContext("webgpu");
   wgpu.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2 };
   let shaderModulesCreated = 0;
-  const device = {
+  const device = checkGPUBindings({
     createBuffer: (d) => ({ d, destroy() {} }),
     createBindGroupLayout: (d) => ({ d }),
     createPipelineLayout: (d) => ({ d }),
@@ -180,7 +181,7 @@ test("WebGPU surface variant exposes GPUProgrammableStage.constants and shares G
       return { d };
     },
     createBindGroup: (d) => ({ d }),
-  };
+  });
   const resources = wgpu.sceneWebGPUSelenaSurfaceResources();
   const baseFrag = vm.runInContext("WGSL_PBR_FRAGMENT", wgpu);
   const baseVert = vm.runInContext("WGSL_PBR_VERTEX", wgpu);

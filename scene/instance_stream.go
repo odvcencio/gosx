@@ -44,6 +44,16 @@ const (
 	// and the retained model-instance pose tracker's membership bookkeeping.
 	// A caller streaming skinned poses uses PoseFrame, not this kind.
 	InstanceStreamSkinnedPose
+	// InstanceStreamQuantizedTRS carries a quantized translate/rotate/scale
+	// record plus an RGBA color (20 bytes, 5 words) per instance, for massive
+	// instancing where the wire and GPU upload size matter. Positions are
+	// 16-bit fixed point inside a stream-level cell (origin and per-axis step
+	// in the frame), rotations are smallest-three quaternions (10 bits per
+	// component), scales are float16 and colors are RGBA8. The record is
+	// built by InstanceStreamFrame.SetQuantizedTRS and read back by
+	// InstanceStreamFrame.QuantizedTRS; see instance_stream_quant.go. Count
+	// semantics match InstanceStreamTransformColor (replace, may be zero).
+	InstanceStreamQuantizedTRS
 )
 
 // String names the kind for diagnostics.
@@ -55,13 +65,16 @@ func (k InstanceStreamKind) String() string {
 		return "transform-color"
 	case InstanceStreamSkinnedPose:
 		return "skinned-pose"
+	case InstanceStreamQuantizedTRS:
+		return "quantized-trs"
 	default:
 		return fmt.Sprintf("instance-stream-kind(%d)", uint8(k))
 	}
 }
 
-// Stride reports the float32 count of one instance's record for the kind, or
-// 0 for an unrecognized kind.
+// Stride reports the 32-bit word count of one instance's record for the kind
+// (float32s for the matrix kinds, packed words for InstanceStreamQuantizedTRS),
+// or 0 for an unrecognized kind.
 func (k InstanceStreamKind) Stride() int {
 	switch k {
 	case InstanceStreamTransform:
@@ -70,6 +83,8 @@ func (k InstanceStreamKind) Stride() int {
 		return 20
 	case InstanceStreamSkinnedPose:
 		return 18
+	case InstanceStreamQuantizedTRS:
+		return quantizedTRSWords
 	default:
 		return 0
 	}
@@ -108,8 +123,14 @@ type InstanceStreamFrame struct {
 	// len(Data) / Kind.Stride(). Transform-only frames require the mounted
 	// count; TransformColor frames replace it, including zero.
 	Count int
-	// Data is Count*Kind.Stride() float32s. See the type doc for layout.
+	// Data is Count*Kind.Stride() float32s. See the type doc for layout. It
+	// must be empty for InstanceStreamQuantizedTRS.
 	Data []float32
+	// Cell and Packed carry InstanceStreamQuantizedTRS frames: Cell is the
+	// stream-level position lattice and Packed holds Count*5 words (see
+	// SetQuantizedTRS). Both must be zero for the other kinds.
+	Cell   InstanceCell
+	Packed []uint32
 }
 
 // InstanceTransformColor is one local column-major matrix and normalized RGBA.
@@ -125,6 +146,7 @@ type InstanceTransformColor struct {
 func (f *InstanceStreamFrame) SetTransformColors(instances []InstanceTransformColor) {
 	f.Kind = InstanceStreamTransformColor
 	f.Count = len(instances)
+	f.Cell, f.Packed = InstanceCell{}, f.Packed[:0]
 	needed := len(instances) * 20
 	if cap(f.Data) < needed {
 		f.Data = make([]float32, needed)
@@ -152,6 +174,10 @@ func (f *InstanceStreamFrame) SetTransformColors(instances []InstanceTransformCo
 //	24      idLen BatchID bytes (UTF-8)
 //	...     pad   zero bytes up to the next 4-byte boundary
 //	pad     N     Count*Kind.Stride() float32s, little-endian
+//
+// InstanceStreamQuantizedTRS frames put a 24-byte cell before the payload
+// (origin x, y, z then step x, y, z, each a float32 LE) and carry Count*5
+// little-endian uint32 words instead of float32s.
 //
 // The id is padded so the float32 payload always starts 4-byte aligned,
 // which lets the browser runtime view it as a Float32Array with zero copy.
@@ -186,8 +212,24 @@ func (f InstanceStreamFrame) EncodeInto(dst []byte) ([]byte, error) {
 	if uint64(f.Count) > uint64((int(^uint(0)>>1)-payloadOffset)/(stride*4)) || uint64(f.Count) > math.MaxUint32 {
 		return nil, errors.New("scene: instance stream count exceeds the wire or host limit")
 	}
-	if len(f.Data) != f.Count*stride {
-		return nil, fmt.Errorf("scene: instance stream data length %d does not match count %d * stride %d", len(f.Data), f.Count, stride)
+	quantized := f.Kind == InstanceStreamQuantizedTRS
+	if quantized {
+		if len(f.Data) != 0 {
+			return nil, errors.New("scene: quantized instance stream carries Packed words, not Data")
+		}
+		if len(f.Packed) != f.Count*stride {
+			return nil, fmt.Errorf("scene: instance stream packed length %d does not match count %d * stride %d", len(f.Packed), f.Count, stride)
+		}
+		if err := f.Cell.validate(); err != nil {
+			return nil, err
+		}
+	} else {
+		if len(f.Packed) != 0 || f.Cell != (InstanceCell{}) {
+			return nil, errors.New("scene: instance stream cell and packed words belong to the quantized kind")
+		}
+		if len(f.Data) != f.Count*stride {
+			return nil, fmt.Errorf("scene: instance stream data length %d does not match count %d * stride %d", len(f.Data), f.Count, stride)
+		}
 	}
 	if f.Kind == InstanceStreamTransformColor {
 		for _, v := range f.Data {
@@ -198,12 +240,16 @@ func (f InstanceStreamFrame) EncodeInto(dst []byte) ([]byte, error) {
 	}
 
 	payloadBytes := len(f.Data) * 4
+	if quantized {
+		payloadOffset += instanceCellBytes
+		payloadBytes = len(f.Packed) * 4
+	}
 	total := payloadOffset + payloadBytes
 
 	var buf []byte
 	if cap(dst) >= total {
 		buf = dst[:total]
-		clear(buf[:instanceStreamHeaderBytes+idPadded])
+		clear(buf[:payloadOffset])
 	} else {
 		buf = make([]byte, total)
 	}
@@ -218,6 +264,17 @@ func (f InstanceStreamFrame) EncodeInto(dst []byte) ([]byte, error) {
 	copy(buf[24:24+idLen], f.BatchID)
 	// buf[24+idLen : instanceStreamHeaderBytes+idPadded] is the zero pad.
 
+	if quantized {
+		cellAt := payloadOffset - instanceCellBytes
+		for axis := 0; axis < 3; axis++ {
+			binary.LittleEndian.PutUint32(buf[cellAt+axis*4:], math.Float32bits(f.Cell.Origin[axis]))
+			binary.LittleEndian.PutUint32(buf[cellAt+12+axis*4:], math.Float32bits(f.Cell.Step[axis]))
+		}
+		for i, v := range f.Packed {
+			binary.LittleEndian.PutUint32(buf[payloadOffset+i*4:payloadOffset+i*4+4], v)
+		}
+		return buf, nil
+	}
 	for i, v := range f.Data {
 		binary.LittleEndian.PutUint32(buf[payloadOffset+i*4:payloadOffset+i*4+4], math.Float32bits(v))
 	}
@@ -256,6 +313,25 @@ func DecodeInstanceStreamFrame(b []byte) (InstanceStreamFrame, error) {
 	id := string(b[instanceStreamHeaderBytes:idEnd])
 	payloadOffset := instanceStreamHeaderBytes + align4(idLen)
 	// Compare in uint64 so a huge wire count cannot wrap host int on 32-bit.
+	if kind == InstanceStreamQuantizedTRS {
+		wantBytes := uint64(payloadOffset) + instanceCellBytes + uint64(count)*uint64(stride)*4
+		if wantBytes != uint64(len(b)) {
+			return InstanceStreamFrame{}, fmt.Errorf("scene: instance stream frame length %d does not match header (want %d)", len(b), wantBytes)
+		}
+		var cell InstanceCell
+		for axis := 0; axis < 3; axis++ {
+			cell.Origin[axis] = math.Float32frombits(binary.LittleEndian.Uint32(b[payloadOffset+axis*4:]))
+			cell.Step[axis] = math.Float32frombits(binary.LittleEndian.Uint32(b[payloadOffset+12+axis*4:]))
+		}
+		if err := cell.validate(); err != nil {
+			return InstanceStreamFrame{}, err
+		}
+		packed := make([]uint32, int(count)*stride)
+		for i := range packed {
+			packed[i] = binary.LittleEndian.Uint32(b[payloadOffset+instanceCellBytes+i*4:])
+		}
+		return InstanceStreamFrame{BatchID: id, Revision: revision, Kind: kind, Count: int(count), Cell: cell, Packed: packed}, nil
+	}
 	wantBytes64 := uint64(payloadOffset) + uint64(count)*uint64(stride)*4
 	if wantBytes64 != uint64(len(b)) {
 		return InstanceStreamFrame{}, fmt.Errorf("scene: instance stream frame length %d does not match header (want %d)", len(b), wantBytes64)

@@ -713,3 +713,87 @@ test("built-in culling falls back before allocating buffers beyond device limits
   exact.dispose();
   harness.renderer.dispose();
 });
+
+test("gpu-driven: a quantized stream keeps 24-byte records on the GPU and never expands on the CPU", async () => {
+  const { harness, api } = await gpuDrivenHarness({ device: { renderBundles: true } });
+  let reads = 0;
+  // Stand-in for instance-stream.ts's accessors: count every CPU read.
+  harness.env.context.__gosx_scene3d_quantized_attach = (entry: any) => Object.defineProperty(entry, "transforms", {
+    configurable: true, enumerable: false, get() { reads++; return new Float32Array(entry.count * 16); },
+  });
+  const state = sceneState(api, {}, { light: true });
+  const crates = state.instancedMeshes[0];
+  const words = new Uint32Array(30 * 5);
+  for (let i = 0; i < words.length; i++) words[i] = (i * 2654435761) >>> 0;
+  for (let i = 0; i < 30; i++) { words[i * 5 + 1] &= 0x3bffffff | 0x0000ffff; words[i * 5 + 2] = 0x3c003c00; }
+  crates._quantizedTRS = {
+    words, count: 30, origin: new Float32Array([-5, 0, -3]), step: new Float32Array([1e-3, 1e-3, 1e-3]), revision: 1, maxScale: 1,
+    bounds: { minX: -5, minY: 0, minZ: -3, maxX: 60, maxY: 65, maxZ: 62 },
+  };
+  crates._instanceStreamRevision = 1;
+  Object.defineProperty(crates, "transforms", { configurable: true, enumerable: false, get() { reads++; return null; } });
+  await renderFrames(harness, api, state, 4);
+  const get = (name: any) => harness.mount.getAttribute("data-gosx-scene3d-webgpu-gpu-driven-" + name);
+  assert.equal(get("active"), "true");
+  assert.equal(get("quantized"), "true");
+  // While pipelines warm up the batch draws classically, which expands it once; that is the fallback.
+  reads = 0;
+  assert.equal(get("meshes"), "1", "the float meshes keep the classic path while a quantized layout owns the buffers");
+  assert.equal(get("instances"), "30");
+  const code = (name: any) => harness.fake.state.shaderModules.find((m: any) => m.label === name).code;
+  for (const name of ["gosx-gpu-driven-pbr-vert", "gosx-gpu-driven-shadow-vert"]) {
+    assert.ok(code(name).includes("gdQLoad(in.gdSlot)"), name);
+    assert.ok(code(name).includes("array<u32>"), name);
+  }
+  const instances = harness.fake.state.buffers.find((b: any) => b.label === "gosx.gpu-driven.instances");
+  assert.equal(instances.size, 64 * 24, "24 bytes per record, 64-record minimum capacity");
+  const writes = harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.gpu-driven.instances");
+  assert.equal(writes.length, 1, "an unchanged revision uploads once");
+  assert.equal(writes[0].data.byteLength, 64 * 24, "the staging copy holds 24-byte records (the fake records the whole staging buffer, not the range)");
+  // A new revision uploads again, without any CPU read of the matrices.
+  crates._quantizedTRS.revision = 2;
+  crates._instanceStreamRevision = 2;
+  await renderFrames(harness, api, state, 1);
+  assert.equal(harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.gpu-driven.instances").length, 2);
+  const qmeshWrites = harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.gpu-driven.meshes");
+  assert.ok(qmeshWrites.length >= 4, "the mesh rows carry the stream cell, so they are rewritten every frame");
+  assert.equal(reads, 0, "no CPU expansion of an owned quantized batch");
+});
+
+test("gpu-driven: a quantized stream with mirrored instances or a transform ring draws from matrices", async () => {
+  const { harness, api } = await gpuDrivenHarness({});
+  const matrices = new Float32Array(transformsFor(30));
+  matrices[16] = -matrices[16]; // instance 1 is mirrored
+  harness.env.context.__gosx_scene3d_quantized_attach = (entry: any) => { entry.transforms = matrices; };
+  const words = new Uint32Array(30 * 5);
+  const stream = (mirrored: boolean) => ({ words, count: 30, origin: new Float32Array(3), step: new Float32Array([1, 1, 1]), revision: 1, maxScale: 1, mirrored,
+    bounds: { minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 1, maxZ: 1 } });
+  const batches = (packed: any, extra = {}) => {
+    const state = sceneState(api, {}, {});
+    Object.assign(state.instancedMeshes[0], { _quantizedTRS: packed, _instanceStreamRevision: 1 }, extra);
+    return state;
+  };
+  const bundleOf = (state: any) => api.createSceneRenderBundle(64, 64, "#000000", { x: 0, y: 2, z: 20, fov: 60, near: 0.05, far: 200 },
+    [], [], [], [], [], {}, 0, [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false).instancedMeshes.filter((m: any) => m.id.startsWith("crates"));
+
+  assert.deepEqual(Array.from(bundleOf(batches(stream(false))), (m: any) => [m.id, m.count, !!m._quantizedTRS]), [["crates", 30, true]],
+    "a stream without mirrored instances stays whole and packed");
+  assert.deepEqual(Array.from(bundleOf(batches(stream(true))), (m: any) => [m.id, m.count, !!m._quantizedTRS]),
+    [["crates", 29, false], ["crates:mirrored", 1, false]], "the two parts draw from matrices");
+
+  const state = batches(stream(false), { transformRing: { consume() {} } });
+  await renderFrames(harness, api, state, 4);
+  const get = (name: any) => harness.mount.getAttribute("data-gosx-scene3d-webgpu-gpu-driven-" + name);
+  assert.equal(get("active"), "true");
+  assert.equal(get("quantized"), "false", "a transform ring writes matrices, so its batch keeps them");
+  harness.renderer.dispose();
+});
+
+test("gpu-driven: derivations for quantized records name the same inputs as the float ones", async () => {
+  const api = await apiOnly();
+  const cull = api.SCENE_GPU_DRIVEN_CULL_Q_WGSL;
+  assert.ok(cull.includes("gdInstances : array<u32>") && cull.includes("gdQLoad(i)") && cull.includes("cellOrigin"));
+  assert.equal(api.sceneGPUDrivenMeshEligible({ id: "q", _quantizedTRS: { words: new Uint32Array(10), count: 2 } }, 2), true);
+  assert.equal(api.sceneGPUDrivenMeshEligible({ id: "q", _quantizedTRS: { words: new Uint32Array(10), count: 2 } }, 3), false);
+  assert.equal(api.sceneGPUDrivenQuantizedMesh({ id: "q", parentNode: "ship", _quantizedTRS: { words: new Uint32Array(10), count: 2 } }, 2), false);
+});

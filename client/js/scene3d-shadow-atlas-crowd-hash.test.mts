@@ -9,12 +9,12 @@ const { readSceneRendererBackendSrc } = createRequire(import.meta.url)("./scene3
 // of the governed source and run it alone. A crowd batch record has skin null
 // but its agents animate every frame, so it must not enter the cached static
 // shadow tiles.
-function loadHash() {
+function loadHash(stamp: (material: any) => number = () => 0) {
   const src = readSceneRendererBackendSrc("webgpu");
   const start = src.indexOf("function wgpuShadowAtlasInstancedHash");
   const end = src.indexOf("function wgpuCompositeFrameTransparency", start);
   assert.ok(start >= 0 && end > start, "hash function located");
-  const ctx = vm.createContext({});
+  const ctx = vm.createContext({ sceneNumber: (v: unknown, d: number) => Number.isFinite(v) ? v : d, wgpuShadowAuthoredStamp: stamp });
   vm.runInContext(src.slice(start, end), ctx);
   return vm.runInContext("wgpuShadowAtlasCastersHash", ctx);
 }
@@ -48,4 +48,12 @@ test("WebGPU shadow atlas computes view depth only for a matched directional cas
   // The assembled renderer includes the atlas module's factor/PCF path and calls it above.
   assert.match(src, /fn shadowAtlasFactor\([^)]*viewDepth: f32/);
   assert.match(src, /return shadowAtlasPCF4\(atlas, samp, bUV, tile, atlasTexel, 1\.0, receiver\);/);
+});
+
+test("an instanced caster whose material moves its vertices redraws the atlas tiles every frame", () => {
+  let frame = 0;
+  const hash = loadHash((material) => material?.moves ? ++frame : 0);
+  const bundle = (moves: boolean) => ({ materials: [{ moves }], instancedMeshes: [{ castShadow: true, materialIndex: 0, count: 1, _instanceStreamRevision: 1 }] });
+  assert.notEqual(hash(bundle(true)).staticHash, hash(bundle(true)).staticHash);
+  assert.equal(hash(bundle(false)).staticHash, hash(bundle(false)).staticHash, "a plain batch keeps its tiles");
 });

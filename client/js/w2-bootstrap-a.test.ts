@@ -204,6 +204,36 @@ test("w2-F8: point LOD arrays survive normalization and sceneApplyLOD switches b
   assert.deepEqual([...entry.positions], [0, 85, 0], "far camera switches back to preview positions");
 });
 
+test("compression LOD without progressive switches instances and keeps sizes and clip keys full", () => {
+  const { api } = bootScene();
+  // Two instances whose x the preview rounds; lanes are [m0[i], m1[i], ...].
+  const lanes = (x0: number, x1: number): number[] => Array.from({ length: 32 }, (_, i) => (i === 24 ? x0 : i === 25 ? x1 : 0));
+  const props = {
+    compression: { lod: true, lodThreshold: 20 },
+    points: [{ id: "pts", count: 1, previewPositions: chunk([0, 1, 0], 2), compressedPositions: chunk([0, 200, 0]), previewSizes: chunk([1, 2], 2), compressedSizes: chunk([7, 8]) }],
+    instancedMeshes: [{ id: "m", count: 2, transformStride: 16, previewTransforms: chunk(lanes(0, 85)), compressedTransforms: chunk(lanes(10, 70)) }],
+    animations: [{ name: "a", channels: [{ compressedTimes: chunk([0, 9]), compressedValues: chunk([5, 6]), previewTimes: chunk([0, 1], 2), previewValues: chunk([0, 1], 2) }] }],
+  };
+  const state = api.createSceneState(props);
+  const channel = state.animations[0].channels[0];
+  assert.deepEqual([...state.points[0].sizes], [7, 8], "point sizes");
+  assert.deepEqual([[...channel.times], [...channel.values]], [[0, 9], [5, 6]], "clip keys");
+
+  const mesh = state.instancedMeshes[0];
+  const xs = () => [mesh.transforms[12], mesh.transforms[28]];
+  const cases: Array<{ camera: number; parent?: number[]; want: number[] }> = [
+    { camera: 40, want: [10, 70] },
+    { camera: 100, want: [0, 85] },
+    // The centre of the batch, 40, stands at 140 inside this group.
+    { camera: 140, parent: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 100, 0, 0, 1], want: [10, 70] },
+  ];
+  for (const c of cases) {
+    mesh._cachedTransforms = new Float32Array(32);
+    api.sceneApplyLOD(mesh, c.camera, 0, 0, c.parent);
+    assert.deepEqual(xs(), c.want, "camera at " + c.camera);
+  }
+});
+
 function bootTextLayout() {
   const env = createContext({});
   runScript(bootstrapSource, env.context, "bootstrap.js");

@@ -101,6 +101,18 @@ func TestBuiltinShaderPackingPreservesIndentedReplacementTargets(t *testing.T) {
 	}
 }
 
+func TestBuiltinShaderPackingPreservesNamesInRegExpReplacements(t *testing.T) {
+	source := "const SCENE_TEST_SOURCE = [\"void main() {\", \"    float searchedName = 1.0;\", \"    float localName = searchedName;\", \"}\"].join(\"\\n\");\n" +
+		"SCENE_TEST_SOURCE.replace(/\\bfloat\\s+searchedName ?= ?1\\.0?;/, \"detail();\");\n"
+	packed := packBuiltinGLSL(source)
+	if !strings.Contains(packed, "float searchedName=1.0;") {
+		t.Fatalf("packing renamed a local that a RegExp searches for: %s", packed)
+	}
+	if strings.Contains(packed, "float localName") {
+		t.Fatal("unprotected shader locals were not packed")
+	}
+}
+
 func TestBuiltinShaderPackingSkipsWGSLBodyInterpolation(t *testing.T) {
 	const unsafe = "const WGSL_TEST = `  fn f(longValue: f32) -> f32 { return ${expr}; }`;"
 	const safe = "const WGSL_OTHER = `${header}\n  fn g(longValue: f32) -> f32 { return longValue; }`;"
@@ -118,7 +130,7 @@ func TestWGSLPackingKeepsInterfacesHooksAndJavaScript(t *testing.T) {
 	packed := packBuiltinWGSL(source)
 	for _, text := range []string{
 		"const userShader = `fn shade(userValue: f32) -> f32 { return userValue; }`;",
-		"struct Input { position: vec4f, };", "@fragment fn main(", "@location(0) vec4f", ".position * _a", "let _a = 1.0;",
+		"struct Input{position:vec4f,};", "@fragment fn main(", "@location(0)vec4f", ".position*_a", "let _a=1.0;",
 		"    let protectedValue = scaledPosition;", "    let protectedValue = scaledPosition * 2.0;", "1e-6",
 	} {
 		if !strings.Contains(packed, text) {
@@ -197,7 +209,7 @@ func TestPackBuiltinShadersFoldsMultilineArraysPreservingLines(t *testing.T) {
 	if strings.Contains(gotPure, ".join(") {
 		t.Fatalf("expected pure multiline array to fold .join: %q", gotPure)
 	}
-	if !strings.Contains(gotPure, "fn sampleOne() -> f32") {
+	if !strings.Contains(gotPure, "fn sampleOne()->f32") {
 		t.Fatalf("lost function body: %q", gotPure)
 	}
 	if strings.Count(gotPure, "\n") != strings.Count(pure, "\n") {
@@ -209,7 +221,7 @@ func TestPackBuiltinShadersFoldsMultilineArraysPreservingLines(t *testing.T) {
 	if !strings.Contains(gotMixed, "HEADER") || !strings.Contains(gotMixed, "FOOTER") || !strings.Contains(gotMixed, `.join("\n")`) {
 		t.Fatalf("expected mixed array to preserve HEADER/FOOTER/.join: %q", gotMixed)
 	}
-	if !strings.Contains(gotMixed, "`let x = 1.0;\nlet y = 2.0;`") {
+	if !strings.Contains(gotMixed, "`let x=1.0;\nlet y=2.0;`") {
 		t.Fatalf("expected inner string pair to fold into template literal: %q", gotMixed)
 	}
 	if strings.Count(gotMixed, "\n") != strings.Count(mixed, "\n") {
@@ -262,5 +274,51 @@ func TestGLSLPackingPreservesLocalsReadByExternalFragments(t *testing.T) {
 	packed := packBuiltinGLSL(body + "\n" + header)
 	if !strings.HasPrefix(packed, body+"\n") || strings.Contains(packed, "g(float intensity)") || !strings.Contains(packed, "${common}") {
 		t.Fatalf("only module-level includes allow local renaming: %s", packed)
+	}
+}
+
+// A one-character argument of some JavaScript replace, such as a RegExp flag,
+// is no shader patch target: comment lines that contain it still go.
+func TestPackedGLSLDropsCommentsDespiteShortReplaceArguments(t *testing.T) {
+	source := "const flags = name.replace(pattern, \"g\");\n" +
+		"const patched = GLSL_OTHER.replace(\"// keep this line\", \"\");\n" +
+		"const GLSL_A = `\n// integrate the edges\n// keep this line\nuniform float amount;\n`;\n"
+	packed := packBuiltinGLSL(source)
+	if strings.Contains(packed, "integrate the edges") {
+		t.Errorf("comment kept: %s", packed)
+	}
+	if !strings.Contains(packed, "\n// keep this line\n") {
+		t.Errorf("a patch target was removed: %s", packed)
+	}
+}
+
+// Generated kernel sets hold their shaders in properties, not in named
+// constants. Their names stay as generated; only the indentation goes.
+func TestPackedKernelPropertiesLoseOnlyIndentation(t *testing.T) {
+	source := "const set = { step: { wgsl: `fn main() {\n    let value = 1.0;\n\n\tif (value > 0.0) {\n      return;\n    }\n}`, glsl: `#version 300 es\n  void main() {}` }, note: `  keep\n    this`, wgslPatch: `a\n  ${b}` };\n"
+	want := "const set = { step: { wgsl: `fn main() {\nlet value = 1.0;\n\nif (value > 0.0) {\nreturn;\n}\n}`, glsl: `#version 300 es\nvoid main() {}` }, note: `  keep\n    this`, wgslPatch: `a\n  ${b}` };\n"
+	if got := packBuiltinWGSL(source); got != want {
+		t.Fatalf("packed kernel set:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestPackedShadersLoseOnlySpacesThatMeanNothing(t *testing.T) {
+	for _, c := range []struct{ name, in, want string }{
+		{"operators and brackets", "a = b * ( c + d ) ;", "a=b*(c+d);"},
+		{"words", "return x; else discard;", "return x;else discard;"},
+		{"two operators", "a - -b / *p + +c;", "a- -b/ *p+ +c;"},
+		{"a generic before an assignment", "array<vec2f, 4> = t;", "array<vec2f,4> =t;"},
+		{"a number that ends in e", "0x1e - 3 + 2.0;", "0x1e -3+2.0;"},
+		{"a macro", "#define F (x + 1)", "#define F (x + 1)"},
+		{"a macro after other text", "int a; #define F (x + 1)", "int a; #define F (x + 1)"},
+		{"a substitution", "a + ${b} - c;", "a+ ${b} -c;"},
+		{"a comment in a line", "a = b; // c = d", "a=b;// c = d"},
+		{"a text that code replaces", "color = base * 2.0; tone = base * 3.0;", "color = base * 2.0;tone=base*3.0;"},
+	} {
+		source := "const GLSL_T = `\n" + c.in + "\n`;\nconst patched = GLSL_T.replace(\"color = base * 2.0;\", \"\");\n"
+		want := "const GLSL_T = `\n" + c.want + "\n`;\nconst patched = GLSL_T.replace(\"color = base * 2.0;\", \"\");\n"
+		if got := packBuiltinGLSL(source); got != want {
+			t.Errorf("%s: got %q, want %q", c.name, strings.Split(got, "\n")[1], c.want)
+		}
 	}
 }

@@ -11,6 +11,12 @@ interface VSMVirtualLight {
   lightId: number;
   kind?: "directional" | "spot" | "point";
   mipLevel?: number;
+  // The bundle light this record shadows, and whether it is the sun.
+  lightIndex?: number;
+  sun?: boolean;
+  // Wider clipmap levels go first, so the whole scene has a page before any
+  // part of it has a fine one.
+  priority?: number;
   viewProj: ArrayLike<number>;
   bias?: number;
   softness?: number;
@@ -138,6 +144,7 @@ interface VSMController {
   writeFrameUniforms: (invViewProj: ArrayLike<number>, lights: VSMVirtualLight[]) => void;
   feedbackRequests: () => { requests: VSMPageRequest[]; ready: boolean };
   getBindings: () => VSMBindings;
+  forwardData: () => any;
   pageTableBuffer: () => any;
   physicalPoolView: () => any;
   uniformBuffer: () => any;
@@ -156,11 +163,17 @@ interface VSMController {
   const PAGE_DIRTY_BIT = 0x40000000;
   const PAGE_STATIC_CACHED_BIT = 0x20000000;
 
-  function normalizePoolSize(poolSize?: number): number {
+  // VSMConfig.PageSize: a power of two from 32 to 1024, else the next one below.
+  function vsmPageSize(value?: number): number {
+    const size = Math.floor(Number(value) || 0);
+    return size > 0 ? Math.max(32, Math.min(1024, 2 ** Math.floor(Math.log2(size)))) : VSM_PAGE_SIZE;
+  }
+
+  function normalizePoolSize(poolSize?: number, pageSize: number = VSM_PAGE_SIZE): number {
     let s = Math.floor(poolSize || VSM_DEFAULT_POOL_SIZE);
-    if (s < VSM_PAGE_SIZE * 4) s = VSM_PAGE_SIZE * 4;
+    if (s < pageSize * 4) s = pageSize * 4;
     if (s > 8192) s = 8192;
-    return Math.floor(s / VSM_PAGE_SIZE) * VSM_PAGE_SIZE;
+    return Math.floor(s / pageSize) * pageSize;
   }
 
   const VSM_MAX_VIRTUAL_PAGES = 1 << 20; // CPU budget: virtual pages across all lights
@@ -287,10 +300,11 @@ interface VSMController {
   function createVSMPageAllocator(
     poolSize = VSM_DEFAULT_POOL_SIZE,
     virtualPagesPerAxis = VSM_VIRTUAL_PAGES_PER_AXIS,
-    policy?: VSMResidencyPolicy
+    policy?: VSMResidencyPolicy,
+    pageSize: number = VSM_PAGE_SIZE
   ) {
-    const normPool = normalizePoolSize(poolSize);
-    const poolPagesPerAxis = Math.max(1, Math.floor(normPool / VSM_PAGE_SIZE));
+    const normPool = normalizePoolSize(poolSize, pageSize);
+    const poolPagesPerAxis = Math.max(1, Math.floor(normPool / pageSize));
     const totalPhysicalPages = poolPagesPerAxis * poolPagesPerAxis;
     const vPagesAxis = clampVSMVirtualAxis(virtualPagesPerAxis, 1, undefined);
     const residencyPolicy = resolveResidencyPolicy(policy);
@@ -1026,7 +1040,7 @@ interface VSMController {
     "}",
   ].join("\n");
 
-  const activeVSMByOwner = new WeakMap<object, { controller: VSMController; staticHash: string | number; lightHashes: Map<number, string>; frameSeq: number }>();
+  const activeVSMByOwner = new WeakMap<object, { controller: VSMController; key?: string; staticHash: string | number; lightHashes: Map<number, string>; frameSeq: number }>();
   const allVSMControllers = new Set<VSMController>();
 
   function resolveVSMOwnerKey(ownerOrCtx: any, deviceHint?: any): object | null {
@@ -1048,11 +1062,12 @@ interface VSMController {
       return resolveVSMOwnerKey(r, resolveDevice()) || resolveDevice();
     };
     const labelPrefix = (opts && opts.labelPrefix) || "gosx-vsm-";
-    const poolSize = normalizePoolSize(opts?.physicalPoolSize);
+    const pageSize = vsmPageSize(opts?.pageSize);
+    const poolSize = normalizePoolSize(opts?.physicalPoolSize, pageSize);
     const depthFormat = opts?.depthFormat || "depth32float";
     const maxLights = Math.max(1, vsmLightCount(opts?.maxLights || VSM_MAX_LIGHTS));
     const virtualPagesPerAxis = clampVSMVirtualAxis((opts && opts.virtualPagesPerAxis) || VSM_VIRTUAL_PAGES_PER_AXIS, maxLights, resolveDevice());
-    const alloc = createVSMPageAllocator(poolSize, virtualPagesPerAxis, opts?.residencyPolicy);
+    const alloc = createVSMPageAllocator(poolSize, virtualPagesPerAxis, opts?.residencyPolicy, pageSize);
 
     let disposed = false;
     let poolTex: any = null;
@@ -1130,7 +1145,7 @@ interface VSMController {
         pageTableBuf = device.createBuffer({
           label: labelPrefix + "page-table",
           size: tableBytes,
-          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
         });
       }
       if (!requestMaskBuf) {
@@ -1286,13 +1301,16 @@ interface VSMController {
         f32[i] = invViewProj[i] ?? (i % 5 === 0 ? 1 : 0);
       }
       const lCount = Math.min(maxLights, lights.length);
-      const poolPagesPerAxis = Math.floor(poolSize / VSM_PAGE_SIZE);
+      const poolPagesPerAxis = Math.floor(poolSize / pageSize);
       u32[16] = lCount >>> 0;
       u32[17] = virtualPagesPerAxis >>> 0;
       u32[18] = poolPagesPerAxis >>> 0;
-      u32[19] = VSM_PAGE_SIZE >>> 0;
+      u32[19] = pageSize >>> 0;
       u32[20] = vsmMipCount(virtualPagesPerAxis) >>> 0;
       u32[21] = maxLights >>> 0;
+      // The records of the sun, finest clipmap level first, for passes that shade it alone.
+      u32[22] = Math.max(0, lights.findIndex((light) => light.sun)) >>> 0;
+      u32[23] = Math.max(1, lights.filter((light) => light.sun).length) >>> 0;
       for (let i = 0; i < lCount; i++) {
         const l = lights[i]!;
         const base = 24 + i * 20;
@@ -1457,10 +1475,10 @@ interface VSMController {
         const slot = dirtyPages[i]!;
         const light = lightById.get(slot.lightId);
         if (!light) continue;
-        const px = slot.physX * VSM_PAGE_SIZE;
-        const py = slot.physY * VSM_PAGE_SIZE;
-        if (typeof pass.setViewport === "function") pass.setViewport(px, py, VSM_PAGE_SIZE, VSM_PAGE_SIZE, 0, 1);
-        if (typeof pass.setScissorRect === "function") pass.setScissorRect(px, py, VSM_PAGE_SIZE, VSM_PAGE_SIZE);
+        const px = slot.physX * pageSize;
+        const py = slot.physY * pageSize;
+        if (typeof pass.setViewport === "function") pass.setViewport(px, py, pageSize, pageSize, 0, 1);
+        if (typeof pass.setScissorRect === "function") pass.setScissorRect(px, py, pageSize, pageSize);
 
         pass.setPipeline(clearPipeline);
         pass.draw(3);
@@ -1514,6 +1532,10 @@ interface VSMController {
     }
 
     const ctrl: VSMController = {
+      // What the forward pass needs to read the pages.
+      forwardData: () => poolView && pageTableBuf ? { view: poolTex.createView({ dimension: "2d-array" }), pool: poolTex, pageTable: pageTableBuf,
+        tableBytes: maxLights * vsmMipCount(virtualPagesPerAxis) * virtualPagesPerAxis * virtualPagesPerAxis * 4,
+        axis: virtualPagesPerAxis, poolPages: Math.floor(poolSize / pageSize), pageSize, mipCount: vsmMipCount(virtualPagesPerAxis) } : null,
       prepare,
       allocator: () => alloc,
       markPages,
@@ -1671,6 +1693,9 @@ interface VSMController {
         bias: l.bias,
         softness: l.softness,
         splitFar: l.splitFar,
+        lightIndex: l.lightIndex,
+        sun: l.sun,
+        priority: l.priority,
       });
     }
     return out;
@@ -1756,48 +1781,100 @@ interface VSMController {
         for (let j = 0; j < matrix.length; j++) hash = vsmHashScalar(hash, matrix[j]);
       } else hash = vsmHashWord(hash, 10);
     }
+    for (const mesh of bundle.instancedMeshes || []) {
+      if (!mesh?.castShadow) continue;
+      casterCount++;
+      hash = vsmHashScalar(hash, mesh.id);
+      hash = vsmHashScalar(hash, mesh.instanceCount ?? mesh.count);
+      const transforms = mesh.transforms || [];
+      for (let j = 0; j < transforms.length; j++) hash = vsmHashScalar(hash, transforms[j]);
+    }
     return vsmHashWord(hash, casterCount);
+  }
+
+  // The shadow records of a frame. A directional light gets one record per
+  // clipmap level: level 0 covers the neighbourhood of the camera most finely,
+  // the last one the whole scene. Point lights keep their ordinary maps.
+  function vsmRecords(bundle: any, bounds: any, camera: any, config: any, host: any): VSMVirtualLight[] {
+    const casters: any[] = [];
+    for (let i = 0; i < (bundle.lights || []).length; i++) {
+      const light = bundle.lights[i];
+      if (!host.castsShadow(light) || light.kind === "point" || casters.length >= vsmLightCount(config.maxLights || 4)) continue;
+      const matrix = host.fitLight(light, bounds);
+      if (matrix) casters.push({ light, index: i, matrix: host.depthMatrix(matrix) });
+    }
+    const wanted = Math.max(1, Math.min(8, Math.floor(config.clipmapLevels) || 1));
+    const records: VSMVirtualLight[] = [];
+    let sun = -1;
+    for (let c = 0; c < casters.length; c++) {
+      const { light, index, matrix } = casters[c];
+      const directional = light.kind === "directional";
+      if (directional && sun < 0) sun = index;
+      const room = VSM_MAX_LIGHTS - records.length - (casters.length - c - 1);
+      const levels = directional ? Math.min(wanted, room) : 1;
+      for (let level = 0; level < levels; level++) {
+        records.push({ lightId: records.length, kind: light.kind, viewProj: vsmClipmapMatrix(matrix, camera, levels - 1 - level),
+          bias: light.shadowBias || undefined, softness: light.shadowSoftness || 0, lightIndex: index, sun: index === sun, priority: level * 1000 });
+      }
+    }
+    return records;
+  }
+
+  // The light's matrix zoomed 2^octave times about the camera. Depth is left
+  // alone, so no caster drops out.
+  function vsmClipmapMatrix(matrix: ArrayLike<number>, camera: any, octave: number): Float32Array {
+    const out = Float32Array.from(matrix);
+    if (octave <= 0) return out;
+    const scale = 2 ** octave, limit = 1 - 1 / scale;
+    const at = projectWorldPoint(matrix, Number(camera?.x) || 0, Number(camera?.y) || 0, Number(camera?.z) || 0);
+    for (let axis = 0; axis < 2; axis++) {
+      const centre = Math.max(-limit, Math.min(limit, at[axis]! / (at[3] || 1)));
+      for (let column = 0; column < 4; column++) out[column * 4 + axis] = scale * (out[column * 4 + axis]! - centre * out[column * 4 + 3]!);
+    }
+    return out;
   }
 
   function vsmRendererFrameInputs(ctx: any, buffers: any, host: any): any {
     const { bundle, device, owner } = ctx;
     const config = ctx.environment.vsm;
     const bounds = host.computeBounds(owner.drawState, device, bundle);
-    const vsmLights: VSMVirtualLight[] = [];
-    const maxLights = vsmLightCount(config.maxLights || 4);
-    for (const light of bundle.lights || []) {
-      if (!host.castsShadow(light) || vsmLights.length >= maxLights) continue;
-      const matrix = host.fitLight(light, bounds);
-      if (matrix) vsmLights.push({ lightId: vsmLights.length, kind: light.kind, viewProj: host.depthMatrix(matrix), bias: light.shadowBias });
-    }
+    const pageSize = vsmPageSize(config.pageSize);
+    const vsmLights = vsmRecords(bundle, bounds, ctx.cam, config, host);
     // Go-authored wire settings arrive as physicalPages/virtualResolution;
     // translate them to the controller's pool-size/axis units. The empty-light
     // path carries the same options so a controller created before the first
     // light exists still uses the renderer's depth24plus format.
     const authoredPoolSize = config.physicalPages > 0
-      ? Math.ceil(Math.sqrt(config.physicalPages)) * VSM_PAGE_SIZE
+      ? Math.ceil(Math.sqrt(config.physicalPages)) * pageSize
       : (config.physicalPoolSize || VSM_DEFAULT_POOL_SIZE);
-    const poolSize = normalizePoolSize(Math.min(device?.limits?.maxTextureDimension2D || 8192, authoredPoolSize));
-    const authoredAxis = config.virtualPagesPerAxis || (config.virtualResolution > 0 ? Math.floor(config.virtualResolution / VSM_PAGE_SIZE) : 0);
+    const poolSize = normalizePoolSize(Math.min(device?.limits?.maxTextureDimension2D || 8192, authoredPoolSize), pageSize);
+    const authoredAxis = config.virtualPagesPerAxis || (config.virtualResolution > 0 ? Math.floor(config.virtualResolution / pageSize) : 0);
     if (vsmLights.length === 0) return {
       vsmLights, requests: [],
-      options: { ...config, depthFormat: "depth24plus", physicalPoolSize: poolSize, virtualPagesPerAxis: authoredAxis || Math.max(4, Math.floor(poolSize / VSM_PAGE_SIZE)) },
+      options: { ...config, pageSize, depthFormat: "depth24plus", physicalPoolSize: poolSize, virtualPagesPerAxis: authoredAxis || Math.max(4, Math.floor(poolSize / pageSize)) },
     };
     const state = owner.vsmCasterState ||= Object.assign(Object.create(owner.drawState), {
       shadowFrameBuffer: null, shadowFrameBufferCapacity: 0, shadowFrameBindGroups: [],
     });
     // Constrain the default virtual grid to the available physical pages.
-    const axis = Math.max(4, Math.floor(poolSize / VSM_PAGE_SIZE / Math.sqrt(vsmLights.length)));
+    const axis = Math.max(4, Math.floor(poolSize / pageSize / Math.sqrt(vsmLights.length)));
+    const granted = clampVSMVirtualAxis(authoredAxis || axis, vsmLights.length, device);
+    if (authoredAxis > granted && owner.vsmClampedAxis !== granted) {
+      owner.vsmClampedAxis = granted;
+      console.warn("[gosx] VSM VirtualResolution " + authoredAxis * pageSize + " is over what this device holds for " + vsmLights.length + " shadow records; using " + granted * pageSize);
+    }
     const movedAABBs: VSMAABB[] = Array.isArray(bundle.movedAABBs)
       ? bundle.movedAABBs
       : (Array.isArray(bundle.movedShadowAABBs)
         ? bundle.movedShadowAABBs
         : (Array.isArray(bundle.dynamicAABBs) ? bundle.dynamicAABBs : []));
     const inputs = {
-      vsmLights, options: { ...config, depthFormat: "depth24plus", physicalPoolSize: poolSize, virtualPagesPerAxis: authoredAxis || axis },
+      vsmLights, options: { ...config, pageSize, maxLights: vsmLights.length, depthFormat: "depth24plus", physicalPoolSize: poolSize, virtualPagesPerAxis: authoredAxis || axis },
       bounds: { min: [bounds.minX, bounds.minY, bounds.minZ], max: [bounds.maxX, bounds.maxY, bounds.maxZ] },
-      staticGeometryHash: vsmCasterHash(bundle),
-      invalidateCasters: Boolean(bundle.invalidateShadowCasters),
+      staticGeometryHash: vsmCasterHash(bundle) + ":" + (host.casterStamp?.(bundle) || 0),
+      // Pages are kept between frames only with StaticPageCache, and never
+      // while a caster changes its shape.
+      invalidateCasters: !config.staticPageCache || Boolean(bundle.invalidateShadowCasters) || (bundle.meshObjects || []).some((object: any) => object?.castShadow && isVSMDynamicCaster(object)),
       movedAABBs,
       drawTileCasters: (pass: any, slot: VSMPhysicalSlot, light: VSMVirtualLight, tile: {
         axis: number;
@@ -1932,7 +2009,7 @@ interface VSMController {
       candidate.distance = distance; candidate.screenCoverage = screenCoverage; candidate.clipmapLevel = clipmapLevel;
       candidate.isDirectional = isDirectional; candidate.order = scratch.order++;
       scratch.priorityInput.screenCoverage = screenCoverage; scratch.priorityInput.distance = distance;
-      scratch.priorityInput.clipmapLevel = clipmapLevel; scratch.priorityInput.isDirectional = isDirectional;
+      scratch.priorityInput.clipmapLevel = clipmapLevel; scratch.priorityInput.isDirectional = isDirectional; (scratch.priorityInput as any).explicitPriority = light.priority || 0;
       candidate.priority = computeVSMPagePriority(scratch.priorityInput);
       vsmOfferPageCandidate(scratch, candidate, capacity);
     }
@@ -1975,9 +2052,16 @@ interface VSMController {
 
   function getVSMState(ownerKey: object, device: any, opts?: VSMCreateOptions) {
     if (!ownerKey || !device || typeof device !== "object") return null;
+    // A live change of any sizing option needs new textures and tables.
+    const key = [opts?.pageSize, opts?.physicalPoolSize, opts?.virtualPagesPerAxis, opts?.maxLights].join(":");
     let state = activeVSMByOwner.get(ownerKey);
+    if (state && opts && state.key !== key) {
+      state.controller.dispose();
+      state = undefined;
+    }
     if (!state || state.controller.isDisposed()) {
       state = {
+        key,
         controller: createVSMController({ device, owner: ownerKey }, opts),
         staticHash: "",
         lightHashes: new Map<number, string>(),
@@ -2038,11 +2122,11 @@ interface VSMController {
       const light = lights[i]!;
       const fallbackThreshold = resolveVSMShadowLODThreshold({
         light,
-        pageSize: VSM_PAGE_SIZE,
+        pageSize: vsmPageSize(ctx.options?.pageSize),
         virtualPagesPerAxis: ctx.options?.virtualPagesPerAxis || VSM_VIRTUAL_PAGES_PER_AXIS,
       });
       const hookedThreshold = typeof dagThresholdHook === "function"
-        ? dagThresholdHook(light, fallbackThreshold, VSM_PAGE_SIZE)
+        ? dagThresholdHook(light, fallbackThreshold, vsmPageSize(ctx.options?.pageSize))
         : dagThresholdHook;
       shadowDAGLODThresholds[light.lightId] = typeof hookedThreshold === "number" && Number.isFinite(hookedThreshold)
         ? Math.max(0, hookedThreshold)
@@ -2140,6 +2224,41 @@ interface VSMController {
     };
   }
 
+  // The block that WGSL_VSM_FORWARD reads. Words of the block after the 4096 texels of the LTC table: a header, a record
+  // range per scene light, then 16 records and the page table.
+  const WGPU_VSM_MAGIC = 0x56534d31;
+  const WGPU_VSM_LTC_BYTES = 65536;
+  const WGPU_VSM_LIGHTS = 8, WGPU_VSM_RECORDS = 72, WGPU_VSM_TABLE = 584;
+
+  // Publishes this frame's pages to the forward bind groups, or withdraws them.
+  function wgpuVSMForward(s: any, encoder: any, data: any, records?: any[]): void {
+    const uniforms = s.uniformState;
+    if (!uniforms) return;
+    if (!data) { uniforms.vsmForward = null; return; }
+    const device = s.device, ltc = s.gpuRes?.rectLTCBuffer;
+    const size = WGPU_VSM_LTC_BYTES + WGPU_VSM_TABLE * 4 + Math.ceil(data.tableBytes / 16) * 16;
+    let state = s.vsmForwardState;
+    if (!state || state.device !== device || state.size !== size) {
+      state?.buffer.destroy();
+      state = s.vsmForwardState = { device, size, ltc: null, words: new Uint32Array(WGPU_VSM_TABLE),
+        buffer: device.createBuffer({ label: "gosx-vsm-forward", size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }) };
+    }
+    const words: Uint32Array = state.words.fill(0), floats = new Float32Array(words.buffer);
+    words.set([WGPU_VSM_MAGIC, data.axis, data.poolPages, data.pageSize, data.mipCount]);
+    (records || []).forEach(function(record: any, i: number) {
+      const light = WGPU_VSM_LIGHTS + record.lightIndex; if (light < WGPU_VSM_RECORDS) words[light] = words[light] ? words[light]! + 256 : 256 + i + 1;
+      const at = WGPU_VSM_RECORDS + i * 32; floats.set(record.viewProj, at); floats[at + 16] = record.bias ?? 0.001; floats[at + 17] = record.softness;
+    });
+    device.queue.writeBuffer(state.buffer, WGPU_VSM_LTC_BYTES, words);
+    encoder.copyBufferToBuffer(data.pageTable, 0, state.buffer, WGPU_VSM_LTC_BYTES + WGPU_VSM_TABLE * 4, data.tableBytes);
+    if (ltc && state.ltc !== ltc) {
+      encoder.copyBufferToBuffer(ltc, 0, state.buffer, 0, WGPU_VSM_LTC_BYTES); state.ltc = ltc;
+    }
+    if (uniforms.vsmForward?.buffer !== state.buffer || uniforms.vsmForward.pool !== data.pool) {
+      uniforms.vsmForward = { buffer: state.buffer, view: data.view, pool: data.pool };
+    }
+  }
+
   (window as any).__gosx_scene3d_vsm_wgpu_api = {
     VSM_PAGE_SIZE,
     VSM_VIRTUAL_PAGES_PER_AXIS,
@@ -2165,6 +2284,8 @@ interface VSMController {
     renderVSMFrame,
     visiblePageRequests,
     rendererFrameInputs: vsmRendererFrameInputs,
+    forwardData: (owner: any) => activeVSMByOwner.get(owner)?.controller.forwardData() || null,
+    forward: wgpuVSMForward,
     vsmCasterHash,
     dispose: disposeVSM,
   };

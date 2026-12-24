@@ -81,7 +81,6 @@ func postFXChunkPage(t *testing.T, props scene.Props) ([]byte, map[string]bool) 
 }
 
 func TestPostFXChunkLoadsOnlyForScenesThatDeclareIt(t *testing.T) {
-	requireRenderGPU(t)
 	root := e2eRepoRoot(t)
 	for _, backend := range renderUpgradeBackends() {
 		other := map[string]string{"webgl": "webgpu", "webgpu": "webgl"}[backend]

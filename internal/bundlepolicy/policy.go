@@ -170,7 +170,7 @@ func DecodePolicyFile(data []byte) (PolicyFile, error) {
 		}
 		return PolicyFile{}, err
 	}
-	if d := ValidateConfig(Config{Allow: policy.Allow, AllowPublic: policy.AllowPublic, Exclude: policy.Exclude}); !d.Empty() {
+	if d := ValidateConfig(Config(policy)); !d.Empty() {
 		return PolicyFile{}, errors.New(d.Error())
 	}
 	return policy, nil

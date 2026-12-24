@@ -5,6 +5,7 @@ package presence
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"strings"
 	"sync"
 
@@ -37,6 +38,9 @@ type Config struct {
 type Tracker struct {
 	hub *hub.Hub
 	cfg Config
+
+	// sendMu orders building a snapshot with sending it, on a shared hub.
+	sendMu sync.Mutex
 
 	mu       sync.Mutex
 	revision int
@@ -81,6 +85,7 @@ func New(h *hub.Hub, cfg Config) *Tracker {
 				Focus:  focus,
 			}
 			t.mu.Unlock()
+			t.share(ctx.Client.ID)
 		}
 		t.BroadcastPresence("", "")
 	})
@@ -120,9 +125,76 @@ func New(h *hub.Hub, cfg Config) *Tracker {
 		t.peers[ctx.Client.ID] = entry
 		actor := entry.Name
 		t.mu.Unlock()
+		t.share(ctx.Client.ID)
 		t.BroadcastPresence(actor, focus)
 	})
+	// A change on another node: tell this node's clients only.
+	h.OnPresenceChange(func() { t.send(cfg.PresenceEvent, "", "") })
+	h.OnStateChange(func(key string) {
+		if key != t.revisionKey() {
+			return
+		}
+		note := t.shared()
+		t.send(cfg.UpdateEvent, note.Actor, note.Focus)
+	})
 	return t
+}
+
+// revisionNote is the revision watermark the nodes of a hub share.
+type revisionNote struct {
+	Revision int    `json:"revision"`
+	Actor    string `json:"actor,omitempty"`
+	Focus    string `json:"focus,omitempty"`
+}
+
+func (t *Tracker) revisionKey() string { return "gosx.presence.revision:" + t.cfg.DocumentID }
+
+func (t *Tracker) clustered() bool { return t.hub.NodeID() != "" }
+
+// shared reads the cluster's watermark and raises the local one to it.
+func (t *Tracker) shared() revisionNote {
+	var note revisionNote
+	if !t.clustered() || !t.hub.GetStateInto(t.revisionKey(), &note) {
+		return revisionNote{}
+	}
+	t.mu.Lock()
+	t.revision = max(t.revision, note.Revision)
+	t.mu.Unlock()
+	return note
+}
+
+// send broadcasts a snapshot. With a backplane it goes to this node's clients
+// only: a node's list can lag another's, so each node builds its own.
+func (t *Tracker) send(event, actor, focus string) {
+	if !t.clustered() {
+		t.hub.Broadcast(event, t.Snapshot(actor, focus))
+		return
+	}
+	t.sendMu.Lock()
+	defer t.sendMu.Unlock()
+	t.hub.BroadcastWhere(event, t.Snapshot(actor, focus), func(*hub.Client) bool { return true })
+}
+
+// share publishes one local peer's identity, so other nodes' snapshots list it.
+func (t *Tracker) share(clientID string) {
+	if !t.clustered() {
+		return
+	}
+	t.mu.Lock()
+	peer, ok := t.peers[clientID]
+	t.mu.Unlock()
+	if !ok {
+		return
+	}
+	// Keep what the application put there with SetPresenceMeta.
+	meta := map[string]string{}
+	for _, info := range t.hub.Presence().List() {
+		if info.ID == clientID {
+			maps.Copy(meta, info.Meta)
+		}
+	}
+	meta["name"], meta["user_id"], meta["role"], meta[t.cfg.FocusMetaKey] = peer.Name, peer.UserID, peer.Role, peer.Focus
+	t.hub.SetPresenceMeta(clientID, meta)
 }
 
 // Hub returns the underlying GoSX Hub.
@@ -131,6 +203,7 @@ func (t *Tracker) Hub() *hub.Hub { return t.hub }
 // Snapshot returns the current presence payload. Peers whose concurrent join
 // callback has not yet populated identity metadata are skipped until ready.
 func (t *Tracker) Snapshot(actor, focus string) map[string]any {
+	t.shared()
 	clients := t.hub.Presence().List()
 	t.mu.Lock()
 	rev := t.revision
@@ -174,20 +247,27 @@ func (t *Tracker) ActivePeers() []Peer {
 	return peers
 }
 
-// BroadcastPresence broadcasts the current presence snapshot to all peers.
+// BroadcastPresence broadcasts the current presence snapshot to all peers. On
+// a hub with a backplane it reaches this node's clients; other nodes send their
+// own snapshot when presence changes, without actor and focus.
 func (t *Tracker) BroadcastPresence(actor, focus string) {
-	t.hub.Broadcast(t.cfg.PresenceEvent, t.Snapshot(actor, focus))
+	t.send(t.cfg.PresenceEvent, actor, focus)
 }
 
 // PublishRevision advances the monotonic revision watermark and broadcasts an
-// update event to connected peers.
+// update event to connected peers on every node.
 func (t *Tracker) PublishRevision(revision int, actor, focus string) {
+	t.shared()
 	t.mu.Lock()
 	if revision > t.revision {
 		t.revision = revision
 	}
+	revision = t.revision
 	t.mu.Unlock()
-	t.hub.Broadcast(t.cfg.UpdateEvent, t.Snapshot(actor, focus))
+	if t.clustered() {
+		t.hub.SetState(t.revisionKey(), revisionNote{Revision: revision, Actor: actor, Focus: focus})
+	}
+	t.send(t.cfg.UpdateEvent, actor, focus)
 }
 
 // Close shuts down the underlying Hub cleanly.

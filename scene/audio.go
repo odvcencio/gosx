@@ -95,16 +95,19 @@ type AudioClip struct {
 	// Src is the clip's URL. Required — clips without a Src are dropped
 	// by the client.
 	Src string
-	// ContentType is an optional MIME type hint (e.g. "audio/mpeg").
+	// ContentType is an optional MIME type hint (e.g. "audio/mpeg"). A clip
+	// whose type the browser says it cannot play is not fetched or played, and
+	// the console says so.
 	ContentType string
 	// Bus names the AudioBus this clip's volume is composited against.
 	// Defaults to "master" when empty.
 	Bus string
-	// Preload hints the client to fetch/decode this clip immediately
-	// rather than lazily on first play.
+	// Preload fetches the clip when it is registered rather than on first
+	// play. It is decoded then too if audio is already running, else when a
+	// user gesture has started it.
 	Preload bool
 	// Loop makes playback repeat until explicitly stopped, unless
-	// overridden per-play by an AudioCue's Loop field.
+	// overridden per-play by an AudioCue's Loop or NoLoop field.
 	Loop bool
 	// Volume is this clip's own linear gain in [0,1], multiplied with the
 	// bus volume and any per-play volume at playback time. nil defaults
@@ -253,15 +256,13 @@ const (
 )
 
 // ADSR shapes a synth layer's gain envelope: linear ramp up over Attack,
-// down to a Sustain level over Decay, held, then down to silence over
-// Release. Attack/Decay/Release are seconds; Sustain is a level in [0,1]
-// relative to the layer's peak gain.
+// down to a Sustain level over Decay, held until the layer's Duration ends,
+// then down to silence over Release. Attack/Decay/Release are seconds;
+// Sustain is a level in [0,1] relative to the layer's peak gain.
 //
-// A zero field falls back to a musically-sensible client-side default
-// (see arcadeEnvelopeADSR in 30-tail.js) rather than a literal zero — a
-// WebAudio gain ramp can't target exactly 0 (it floors at 0.0001), so
-// there is no meaningful difference between "unset" and "as fast/low as
-// the engine allows" here, unlike Volume/Gain elsewhere in this file.
+// A zero field means not set: Attack 0.006 s, Decay 0.05 s, Sustain 1,
+// Release 0.04 s. Use scene.Zero for a Sustain of silence or for a stage that
+// takes no time.
 type ADSR struct {
 	Attack  float64
 	Decay   float64
@@ -269,7 +270,7 @@ type ADSR struct {
 	Release float64
 }
 
-// Props lowers e to the map arcadeEnvelopeADSR expects, or nil for the
+// Props lowers e to the map arcadeEnvelope expects, or nil for the
 // zero value (equivalent to "no envelope" — callers should leave the
 // containing layer's Envelope field nil instead of using a zero ADSR).
 func (e ADSR) Props() map[string]any {
@@ -307,9 +308,8 @@ type ToneLayer struct {
 	// DelayMS delays this layer's start relative to the patch's fire
 	// time, additive with the firing AudioCue's own delay.
 	DelayMS float64
-	// Rate multiplies Frequency (0 or unset leaves Frequency unscaled;
-	// this mirrors arcadeSoundOptions.rate, which independently scales
-	// playback speed for rhythm/pitch effects).
+	// Rate multiplies Frequency, from 0.05 to 4; values outside are cut off.
+	// 0 means not set: the cue's Rate, or 1. A layer's Rate replaces the cue's.
 	Rate float64
 }
 
@@ -346,7 +346,8 @@ type SweepLayer struct {
 	Gain     *float64
 	Pan      *float64
 	DelayMS  float64
-	Rate     float64
+	// Rate multiplies both frequencies; see ToneLayer.Rate.
+	Rate float64
 }
 
 // Props lowers s to the map arcadePlayPatch expects for one sweeps[] entry.
@@ -500,9 +501,9 @@ type AudioCue struct {
 	// Pan is stereo pan in [-1, 1] (negative = left), clamped client-
 	// side.
 	Pan float64
-	// Depth is a synthetic front/back cue in [-0.75, 0.75] arcadeAudio
-	// uses to bias playback (no direct WebAudio parameter; purely a
-	// gameplay-computed hint), clamped client-side.
+	// Depth places a synth sound nearer (positive, louder) or farther
+	// (negative, quieter and duller), in [-0.75, 0.75]; values outside are
+	// cut off. 0 changes nothing. Clip playback uses Position instead.
 	Depth float64
 	// Bus optionally names a mixer bus (master, music, sfx, voice, ui, or a
 	// manifest bus). Clips default to master; synth cues default to sfx.
@@ -527,11 +528,16 @@ type AudioCue struct {
 	// client-side. Ignored by arcadeAudio synth playback (use Intensity).
 	Volume *float64
 	// Rate overrides playback rate (1 = normal). For Clip playback, 0
-	// leaves the clip's own default rate; for arcadeAudio playback, 0
-	// leaves oscillator frequencies unscaled.
+	// leaves the clip's own default rate (at least 0.05); for arcadeAudio
+	// playback, 0 leaves oscillator frequencies unscaled and other values are
+	// cut off to 0.05..4.
 	Rate float64
-	// Loop repeats Clip playback until stopped. Ignored by arcadeAudio.
+	// Loop repeats Clip playback until stopped. false keeps the clip's own
+	// Loop. Ignored by arcadeAudio.
 	Loop bool
+	// NoLoop plays a looping Clip once. It wins over Loop. Ignored by
+	// arcadeAudio.
+	NoLoop bool
 	// Handle optionally names this playback instance so a later call can
 	// stop it by ID via window.__gosx.audio.stop(handle). Ignored by
 	// arcadeAudio, which has no per-instance stop.
@@ -565,8 +571,8 @@ func (c AudioCue) Props() map[string]any {
 	}
 	setNumericPtr(out, "volume", c.Volume)
 	setNumeric(out, "rate", c.Rate)
-	if c.Loop {
-		out["loop"] = true
+	if c.Loop || c.NoLoop {
+		out["loop"] = !c.NoLoop
 	}
 	setString(out, "handle", c.Handle)
 	return out

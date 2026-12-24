@@ -16,12 +16,11 @@
     for (let index = 0; index < patches.length; index += 1) {
       const patch = patches[index];
       if (!sceneIsPlainObject(patch) || typeof patch.id !== "string" || !patch.id) continue;
+      // Before the declaration takes the patch: a new record copies it.
+      const records = sceneModelRecords(state, patch.id);
       const declared = scenePatchDeclaredModel(state, patch);
       if (!declared) continue;
-      const records = state && Array.isArray(state._modelSkins) ? state._modelSkins : [];
-      for (let r = 0; r < records.length; r += 1) {
-        const record = records[r];
-        if (!record || record.id !== patch.id || !record.model) continue;
+      for (const record of records) {
         let repose = false;
         let inPlace = true;
         let retainedModelWeights: any = null;
@@ -44,6 +43,29 @@
       }
     }
     return reload && !state._modelHydrationPromise ? sceneRehydrateModelsAfterCommand(state) : null;
+  }
+
+  // sceneModelRecords lists the mounted records of a model. A static model gets
+  // one the first time something changes it.
+  function sceneModelRecords(state: any, id: string): any[] {
+    if (!state) return [];
+    const all: any[] = Array.isArray(state._modelSkins) ? state._modelSkins : [];
+    const found = all.filter(function(record: any) { return record && record.id === id && record.model; });
+    if (found.length) return found;
+    const declared = (state.models || []).find(function(model: any) { return model && model.id === id; });
+    const objectIDs = Array.from(state.objects?.keys?.() || []).filter(function(key: any) { return String(key).startsWith(id + "/"); });
+    if (!declared || !objectIDs.length) return [];
+    const record = { id, model: Object.assign({}, declared), live: [] as string[], objectIDs, rootTransform: sceneModelTransformMatrix(declared),
+      animation: "", animationSeq: "", poseDirty: false, staticModel: true };
+    state._modelSkins = all.concat(record);
+    return [record];
+  }
+
+  // A rigid instance shares its geometry and takes the pose as a matrix.
+  function sceneApplyRigidModelPose(object: any, model: any, matrix: any): boolean {
+    object.parentMatrix = new Float32Array(matrix);
+    sceneApplyModelObjectHiddenState(object, model);
+    return true;
   }
 
   // scenePatchDeclaredModel writes a patch into state.models and returns the

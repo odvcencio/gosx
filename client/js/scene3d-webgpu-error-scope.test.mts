@@ -38,6 +38,7 @@ import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import rendererSourceSet from "./scene3d-renderer-source-set.ts";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const { readSceneRendererBackendSrc } = rendererSourceSet;
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
@@ -129,7 +130,7 @@ function createFakeDevice(options = {}) {
     });
   }
 
-  const device = {
+  const device = checkGPUBindings({
     __trace: trace,
     limits: {},
     features: new Set(),
@@ -155,7 +156,7 @@ function createFakeDevice(options = {}) {
       writeBuffer() {},
       submit() {},
     },
-  };
+  });
   return device;
 }
 

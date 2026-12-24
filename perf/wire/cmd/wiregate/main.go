@@ -216,7 +216,7 @@ func runRatchet(args []string, stdout io.Writer) error {
 	if len(findings) > 0 {
 		return fmt.Errorf("%w: %d loosened limits or policies without a reason", errGate, len(findings))
 	}
-	fmt.Fprintln(stdout, "wiregate: budget only tightened")
+	fmt.Fprintln(stdout, "wiregate: nothing loosened without a new reason")
 	return nil
 }
 

@@ -12,10 +12,9 @@ import { fileURLToPath } from "node:url";
 // still exceed it, the lowest-priority requests are dropped.
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const atlasSource = fs.readFileSync(
-  path.join(repoRoot, "client/runtime/scene3d/webgpu-shadow-atlas.ts"),
-  "utf8",
-);
+const atlasSource = ["client/js/bootstrap-src/15a2-scene-shadow-atlas-plan.ts", "client/runtime/scene3d/webgpu-shadow-atlas.ts"]
+  .map((name) => fs.readFileSync(path.join(repoRoot, name), "utf8"))
+  .join("\n");
 // Same transpile the shared runtime harness uses (runtime-source.ts):
 // erase the runtime TypeScript types, then evaluate the plain script.
 const ts = createRequire(path.join(repoRoot, "client/runtime/package.json"))("typescript") as any;
@@ -45,6 +44,7 @@ function sceneMat4MultiplyInto(out: Float32Array, a: Float32Array, b: Float32Arr
 }
 
 const context = vm.createContext({
+  window: {},
   console,
   sceneNumber,
   sceneMat4MultiplyInto,

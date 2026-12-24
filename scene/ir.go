@@ -85,15 +85,17 @@ type IRConstraint struct {
 	Softness float64   `json:"softness,omitempty"`
 }
 
-// IRCamera describes the camera used to prepare a scene.
+// IRCamera describes the camera used to prepare a scene. Its position and
+// rotation are always written, so a 0 moves or turns a camera back. To change
+// one value of a mounted camera, send a map with only that key.
 type IRCamera struct {
 	Kind         string  `json:"kind,omitempty"`
-	X            float64 `json:"x,omitempty"`
-	Y            float64 `json:"y,omitempty"`
-	Z            float64 `json:"z,omitempty"`
-	RotationX    float64 `json:"rotationX,omitempty"`
-	RotationY    float64 `json:"rotationY,omitempty"`
-	RotationZ    float64 `json:"rotationZ,omitempty"`
+	X            float64 `json:"x"`
+	Y            float64 `json:"y"`
+	Z            float64 `json:"z"`
+	RotationX    float64 `json:"rotationX"`
+	RotationY    float64 `json:"rotationY"`
+	RotationZ    float64 `json:"rotationZ"`
 	FOV          float64 `json:"fov,omitempty"`
 	PortraitFOV  float64 `json:"portraitFOV,omitempty"`
 	Left         float64 `json:"left,omitempty"`
@@ -1094,7 +1096,7 @@ func (p Props) cameraToIR() IRCamera {
 }
 
 func (p Props) lensToIR() IRCamera {
-	if p.OrthographicCamera != nil && !p.OrthographicCamera.isZero() {
+	if p.OrthographicCamera != nil {
 		camera := p.OrthographicCamera
 		return IRCamera{
 			Kind:         "orthographic",
@@ -1132,7 +1134,7 @@ func environmentToIR(background string, environment EnvironmentIR) IREnvironment
 		Sky:               normalizeSky(environment.Sky),
 		Ocean:             normalizeOcean(environment.Ocean),
 		Haze:              normalizeHaze(environment.Haze),
-		VolumetricFog:     normalizeEnvironmentVolumetricFog(environment.VolumetricFog),
+		VolumetricFog:     normalizeEnvironmentVolumetricFog(environment.VolumetricFog, normalizeSky(environment.Sky)),
 		AutoExposure:      normalizeAutoExposure(environment.AutoExposure),
 		EnvIntensity:      environment.EnvIntensity,
 		EnvRotation:       environment.EnvRotation,
@@ -1674,31 +1676,13 @@ func vector3ListToIR(points []Vector3) []IRVector3 {
 	}
 	out := make([]IRVector3, 0, len(points))
 	for _, point := range points {
-		out = append(out, IRVector3{X: point.X, Y: point.Y, Z: point.Z})
+		out = append(out, IRVector3(point))
 	}
 	return out
 }
 
 func emitterToIR(emitter ParticleEmitterIR) IRParticleEmitter {
-	return IRParticleEmitter{
-		Kind:      emitter.Kind,
-		X:         emitter.X,
-		Y:         emitter.Y,
-		Z:         emitter.Z,
-		RotationX: emitter.RotationX,
-		RotationY: emitter.RotationY,
-		RotationZ: emitter.RotationZ,
-		SpinX:     emitter.SpinX,
-		SpinY:     emitter.SpinY,
-		SpinZ:     emitter.SpinZ,
-		Radius:    emitter.Radius,
-		Rate:      emitter.Rate,
-		Lifetime:  emitter.Lifetime,
-		Arms:      emitter.Arms,
-		Wind:      emitter.Wind,
-		Scatter:   emitter.Scatter,
-		Once:      emitter.Once,
-	}
+	return IRParticleEmitter(emitter)
 }
 
 func forcesToIR(forces []ParticleForceIR) []IRParticleForce {
@@ -1707,33 +1691,13 @@ func forcesToIR(forces []ParticleForceIR) []IRParticleForce {
 	}
 	out := make([]IRParticleForce, 0, len(forces))
 	for _, force := range forces {
-		out = append(out, IRParticleForce{
-			Kind:      force.Kind,
-			Strength:  force.Strength,
-			X:         force.X,
-			Y:         force.Y,
-			Z:         force.Z,
-			Frequency: force.Frequency,
-		})
+		out = append(out, IRParticleForce(force))
 	}
 	return out
 }
 
 func particleMaterialToIR(material ParticleMaterialIR) IRParticleMaterial {
-	return IRParticleMaterial{
-		Color:        material.Color,
-		ColorEnd:     material.ColorEnd,
-		Style:        material.Style,
-		Size:         material.Size,
-		SizeEnd:      material.SizeEnd,
-		Opacity:      material.Opacity,
-		OpacityEnd:   material.OpacityEnd,
-		BlendMode:    material.BlendMode,
-		Attenuation:  material.Attenuation,
-		MinPixelSize: material.MinPixelSize,
-		MaxPixelSize: material.MaxPixelSize,
-		SoftDistance: material.SoftDistance,
-	}
+	return IRParticleMaterial(material)
 }
 
 func derefFloat64(value *float64) float64 {

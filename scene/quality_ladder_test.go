@@ -150,10 +150,10 @@ func TestQualityRungClampsOutOfRangeValues(t *testing.T) {
 	if ir.QualityLadder[0].ExpensivePassCadence != 1 {
 		t.Errorf("negative ExpensivePassCadence = %v, want clamped to 1", ir.QualityLadder[0].ExpensivePassCadence)
 	}
-	if ir.QualityLadder[1].ComputeBudgetScale != 0 {
+	if ir.QualityLadder[1].ComputeBudgetScale != Zero {
 		t.Errorf("under-range ComputeBudgetScale = %v, want clamped to 0", ir.QualityLadder[1].ComputeBudgetScale)
 	}
-	if ir.QualityLadder[1].PointBudgetScale != 0 {
+	if ir.QualityLadder[1].PointBudgetScale != Zero {
 		t.Errorf("under-range PointBudgetScale = %v, want clamped to 0", ir.QualityLadder[1].PointBudgetScale)
 	}
 	if ir.QualityLadder[1].ExpensivePassCadence != 1 {
@@ -580,5 +580,57 @@ func TestPropsAutoQualityGovernorRoundTrip(t *testing.T) {
 	plain := Props{}.SceneIR()
 	if plain.AdaptiveCooldownMS != 0 || plain.AutoQualityGovernor != nil {
 		t.Errorf("unauthored Props must not emit governor state: %+v", plain.AutoQualityGovernor)
+	}
+}
+
+// Settings the browser reads by these names must reach the scene as authored.
+func TestOutputAndQualitySettingsArrive(t *testing.T) {
+	yes, no := true, false
+	cases := []struct {
+		name    string
+		props   Props
+		want    []string
+		missing []string
+	}{
+		{name: "governor sends only what is set",
+			props:   Props{AutoQualityGovernor: &AutoQualityGovernor{CooldownMS: 8000}},
+			want:    []string{`"cooldownMS":8000`, `"adaptiveCooldownMS":8000`},
+			missing: []string{"targetFrameMS", "autoQualityTargetFrameMS", "severeFrameMS", "promoteFrames", "promoteThreshold"}},
+		{name: "governor fields",
+			props: Props{AutoQualityGovernor: &AutoQualityGovernor{TargetFrameMS: 100, SevereFrameMS: 200, SevereCooldownMS: 60, BadFrames: 7, SevereFrames: 2, PromoteFrames: 40, PromoteThreshold: 0.5}},
+			want:  []string{`"targetFrameMS":100`, `"severeFrameMS":200`, `"severeCooldownMS":60`, `"badFrames":7`, `"severeFrames":2`, `"promoteFrames":40`, `"promoteThreshold":0.5`}},
+		{name: "rung zero budgets and caps",
+			props: Props{QualityLadder: []QualityRung{{ComputeBudgetScale: Zero, PointBudgetScale: -1, AuxiliaryScale: 0.5, MSAASampleCap: 2, SelectiveSpecular: &no}}},
+			want:  []string{`"computeBudgetScale":1e-30`, `"pointBudgetScale":1e-30`, `"auxiliaryScale":0.5`, `"msaaSampleCap":2`, `"selectiveSpecular":false`}},
+		{name: "canvas and upscaling",
+			props: Props{CanvasAlpha: &no, Environment: Environment{ToneMapping: "agx",
+				TAAU:   &TAAUConfig{Enabled: yes, ReactiveMask: yes, HistoryWeight: Zero, Sharpness: Zero},
+				Optics: &OpticsConfig{Enabled: yes, ToneMapping: OpticsPBRNeutral, EDRHeadroom: 2.5}}},
+			want: []string{`"canvasAlpha":false`, `"reactiveMask":true`, `"historyWeight":1e-30`, `"sharpness":1e-30`, `"edrHeadroom":2.5`, `"toneMapping":"pbr-neutral"`, `"environment":true`, `"temporal-upscale"`}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			raw, err := json.Marshal(c.props)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range c.want {
+				if !strings.Contains(string(raw), want) {
+					t.Errorf("missing %s in %s", want, raw)
+				}
+			}
+			for _, key := range c.missing {
+				if strings.Contains(string(raw), key) {
+					t.Errorf("%s is sent without being set: %s", key, raw)
+				}
+			}
+		})
+	}
+}
+
+func TestFlagshipSendsItsHighlightHeadroom(t *testing.T) {
+	props := New().WithFlagshipPipeline(nil, WithFlagshipEDR(3)).Props()
+	if props.Environment.Optics == nil || props.Environment.Optics.EDRHeadroom != 3 || props.WebGPUToneMapping != "extended" {
+		t.Fatalf("optics %+v, tone mapping %q", props.Environment.Optics, props.WebGPUToneMapping)
 	}
 }

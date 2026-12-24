@@ -108,6 +108,10 @@ const (
 	// code panicked, so the server closed that room. It is retryable: a
 	// resume finds no room and a quick match starts a new one.
 	CloseInternalError = 1011
+	// CloseUnavailable (1013, the standard "try again later" code): the server
+	// could not read or write the room store. It is
+	// retryable, and a resume token stays valid.
+	CloseUnavailable = 1013
 )
 
 // Retryable reports whether a client should try to reconnect after code.

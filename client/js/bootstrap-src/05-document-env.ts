@@ -764,12 +764,13 @@
     }
   }
 
-  window.__gosx.motion = {
+  // Keep the object: the motion core and its scheduler live on it too.
+  window.__gosx.motion = Object.assign(window.__gosx.motion || {}, {
     mountAll: mountManagedMotion,
     observe: observeManagedMotion,
     dispose: disposeManagedMotionElement,
     disposeAll: disposeManagedMotion,
-  };
+  });
 
   function gosxMediaQueryList(query) {
     if (!query || typeof window.matchMedia !== "function") {
@@ -800,12 +801,14 @@
     return Number.isFinite(number) ? number : fallback;
   }
 
-  const gosxAudioState = {
+  // A fuller bootstrap that replaces the lite one runs this file again; it takes
+  // over the sound state, so clips keep playing under the visitor's settings.
+  const gosxAudioState = (window.__gosx || (window.__gosx = {})).audioState || (window.__gosx.audioState = {
     clips: new Map(),
     buses: new Map([["master", { id: "master", volume: 1, muted: false }]]),
     handles: new Map(),
     nextHandle: 0,
-  };
+  });
 
   function gosxAudioClamp01(value, fallback) {
     return Math.max(0, Math.min(1, gosxNumber(value, fallback)));
@@ -835,16 +838,17 @@
 
   function gosxAudioNormalizeClip(raw, index) {
     const item = raw && typeof raw === "object" ? raw : {};
-    const id = String(item.id || item.name || ("clip-" + index)).trim();
-    const src = String(item.uri || item.src || item.url || "").trim();
+    const text = (value) => String(value || "").trim();
+    const id = text(item.id || item.name || ("clip-" + index));
+    const src = text(item.uri || item.src || item.url);
     if (!id || !src) {
       return null;
     }
     return {
       id,
       src,
-      contentType: String(item.contentType || item.type || "").trim(),
-      bus: String(item.bus || "master").trim() || "master",
+      contentType: text(item.contentType || item.type),
+      bus: text(item.bus) || "master",
       preload: Boolean(item.preload),
       loop: Boolean(item.loop),
       volume: gosxAudioClamp01(item.volume, 1),
@@ -865,6 +869,10 @@
     const mixerBus = typeof gosxMixerRegisterBus === "function"
       ? gosxMixerRegisterBus(bus.id, bus.parent || "master")
       : gosxMixerBus(bus.id, bus.parent || "master");
+    // A scene mounts again with the same manifest; what it leaves out stays as
+    // the player set it.
+    if (raw.volume == null) bus.volume = mixerBus.volume;
+    if (raw.muted == null) bus.muted = mixerBus.muted;
     mixerBus.volume = bus.volume;
     mixerBus.muted = bus.muted;
     gosxMixerApply(mixerBus);
@@ -878,11 +886,35 @@
       return null;
     }
     const previous = gosxAudioState.clips.get(clip.id);
-    if (previous && previous._bufferPromise && previous.src === clip.src) {
+    if (previous && previous.src === clip.src) {
       clip._bufferPromise = previous._bufferPromise;
+      clip._bytesPromise = previous._bytesPromise;
     }
     gosxAudioState.clips.set(clip.id, clip);
+    // A preload clip is fetched at once. It is decoded now only if the
+    // AudioContext exists: one created before a user gesture stays suspended.
+    if (clip.preload && typeof fetch === "function" && gosxAudioSupported(clip)) {
+      (gosxMixerState.context ? gosxAudioLoadBuffer : gosxAudioFetch)(clip).catch(function() { clip._bytesPromise = null; });
+    }
     return clip;
+  }
+
+  // A clip whose content type the browser cannot play is left alone.
+  function gosxAudioSupported(clip) {
+    if (!clip.contentType || document.createElement?.("audio")?.canPlayType?.(clip.contentType) !== "") {
+      return true;
+    }
+    clip._warned ||= !console.warn("[gosx] cannot play " + clip.contentType);
+    return false;
+  }
+
+  function gosxAudioFetch(clip) {
+    return clip._bytesPromise || (clip._bytesPromise = fetch(clip.src).then(function(response) {
+      if (!response || !response.ok) {
+        throw new Error("audio fetch failed: " + clip.src);
+      }
+      return response.arrayBuffer();
+    }));
   }
 
   function gosxAudioRegisterManifest(manifest) {
@@ -891,7 +923,7 @@
       raw.buses.forEach(gosxAudioRegisterBus);
     }
     if (Object.prototype.hasOwnProperty.call(raw, "masterVolume")) {
-      gosxAudioRegisterBus({ id: "master", volume: raw.masterVolume, muted: Boolean(raw.muted) });
+      gosxAudioRegisterBus({ id: "master", volume: raw.masterVolume, muted: raw.muted });
     }
     if (Array.isArray(raw.clips)) {
       raw.clips.forEach(gosxAudioRegisterClip);
@@ -916,8 +948,7 @@
   // gosxAudioBusName names the bus a playback uses. The mixer applies that
   // bus's volume, mute and duck state; playbacks only carry their own gain.
   function gosxAudioBusName(clip, options) {
-    const opts = options && typeof options === "object" ? options : {};
-    return gosxMixerBusID(opts.bus || (clip && clip.bus) || "master");
+    return gosxMixerBusID(options?.bus || clip?.bus || "master");
   }
 
   // gosxAudioBusVolume is the effective bus gain, for playbacks that cannot
@@ -940,21 +971,11 @@
   }
 
   function gosxAudioVector3(raw) {
-    if (Array.isArray(raw)) {
-      return {
-        x: gosxNumber(raw[0], 0),
-        y: gosxNumber(raw[1], 0),
-        z: gosxNumber(raw[2], 0),
-      };
+    if (!raw || typeof raw !== "object") {
+      return null;
     }
-    if (raw && typeof raw === "object") {
-      return {
-        x: gosxNumber(raw.x, 0),
-        y: gosxNumber(raw.y, 0),
-        z: gosxNumber(raw.z, 0),
-      };
-    }
-    return null;
+    const [x, y, z] = Array.isArray(raw) ? raw : [raw.x, raw.y, raw.z];
+    return { x: gosxNumber(x, 0), y: gosxNumber(y, 0), z: gosxNumber(z, 0) };
   }
 
   function gosxAudioSetParam(param, value) {
@@ -999,7 +1020,7 @@
   }
 
   function gosxAudioLoadBuffer(clip) {
-    if (!clip) {
+    if (!clip || !gosxAudioSupported(clip)) {
       return Promise.resolve(null);
     }
     const audioContext = gosxAudioEnsureContext();
@@ -1007,23 +1028,16 @@
       return Promise.resolve(null);
     }
     if (!clip._bufferPromise) {
-      const attempt = fetch(clip.src)
-        .then(function(response) {
-          if (!response || !response.ok) {
-            throw new Error("audio fetch failed: " + clip.src);
-          }
-          return response.arrayBuffer();
-        })
-        .then(function(data) {
-          return audioContext.decodeAudioData(data);
-        });
+      const attempt = gosxAudioFetch(clip).then(function(data) {
+        return audioContext.decodeAudioData(data);
+      });
       clip._bufferPromise = attempt;
       // A failed fetch/decode must not poison later retries: clear the
       // cached attempt so the next play/preload fetches again, while the
       // rejection still propagates to this caller.
       attempt.then(null, function() {
         if (clip._bufferPromise === attempt) {
-          clip._bufferPromise = null;
+          clip._bufferPromise = clip._bytesPromise = null;
         }
       });
     }
@@ -1044,14 +1058,14 @@
       }
       const source = audioContext.createBufferSource();
       source.buffer = buffer;
-      source.loop = Boolean((options && options.loop) || clip.loop);
+      source.loop = Boolean(options?.loop ?? clip.loop);
       source.playbackRate.value = Math.max(0.05, gosxNumber(options && options.rate, clip.rate || 1));
-      const gain = typeof audioContext.createGain === "function" ? audioContext.createGain() : null;
-      if (gain && gain.gain) {
+      const gain = audioContext.createGain?.() || null;
+      if (gain?.gain) {
         gain.gain.value = gosxAudioPlaybackVolume(clip, options);
       }
-      if (gain && typeof source.connect === "function") {
-        source.connect(gain);
+      if (gain) {
+        source.connect?.(gain);
       }
       let tail = gain || source;
       const spatialPanner = gosxAudioCreateSpatialPanner(audioContext, options || {});
@@ -1080,19 +1094,18 @@
     }
     const audio = document.createElement("audio");
     audio.src = clip.src;
-    audio.loop = Boolean((options && options.loop) || clip.loop);
-    const routed = gosxMixerRouteElement(audio, gosxAudioBusName(clip, options));
-    audio.volume = routed ? gosxAudioPlaybackVolume(clip, options) : gosxAudioPlaybackVolume(clip, options) * gosxAudioBusVolume(gosxAudioBusName(clip, options));
+    audio.loop = Boolean(options?.loop ?? clip.loop);
+    const busName = gosxAudioBusName(clip, options);
+    const routed = gosxMixerRouteElement(audio, busName);
+    audio.volume = gosxAudioPlaybackVolume(clip, options) * (routed ? 1 : gosxAudioBusVolume(busName));
     audio.playbackRate = Math.max(0.05, gosxNumber(options && options.rate, clip.rate || 1));
     audio.preload = "auto";
     gosxAudioState.handles.set(handleID, { kind: "element", clip: clip.id, element: audio, routed, options: Object.assign({}, options || {}) });
-    if (typeof audio.addEventListener === "function") {
-      audio.addEventListener("ended", function() {
-        gosxAudioState.handles.delete(handleID);
-      });
-    }
-    const result = typeof audio.play === "function" ? audio.play() : null;
-    if (result && typeof result.then === "function") {
+    audio.addEventListener?.("ended", function() {
+      gosxAudioState.handles.delete(handleID);
+    });
+    const result = audio.play?.();
+    if (typeof result?.then === "function") {
       return result.then(
         function() {
           return handleID;
@@ -1109,7 +1122,7 @@
 
   function gosxAudioPlay(idOrSrc, options) {
     const clip = gosxAudioResolveClip(idOrSrc, options);
-    if (!clip) {
+    if (!clip || !gosxAudioSupported(clip)) {
       return Promise.resolve("");
     }
     const handleID = String(options && options.handle ? options.handle : "audio-" + (++gosxAudioState.nextHandle));
@@ -1134,9 +1147,7 @@
           handle.source.stop(0);
         } catch (_error) {}
       }
-      if (handle.element && typeof handle.element.pause === "function") {
-        handle.element.pause();
-      }
+      handle.element?.pause?.();
       gosxAudioState.handles.delete(handleID);
       stopped = true;
     }
@@ -1181,10 +1192,7 @@
 
   function gosxAudioUnlock() {
     const audioContext = gosxAudioEnsureContext();
-    if (audioContext && typeof audioContext.resume === "function") {
-      return audioContext.resume();
-    }
-    return Promise.resolve();
+    return audioContext?.resume?.() || Promise.resolve();
   }
 
   const gosxAudioAPI = {
@@ -1393,6 +1401,21 @@
     });
   }
 
+  // Teardowns for the environment and document observers, so that a bootstrap
+  // being replaced can release them.
+  const gosxStateTeardowns = [];
+
+  function gosxObserveState(target, type, listener, options) {
+    target.addEventListener(type, listener, options);
+    gosxStateTeardowns.push(function() { target.removeEventListener?.(type, listener, options); });
+  }
+
+  function disposeGosxStateObservers() {
+    for (const teardown of gosxStateTeardowns.splice(0)) teardown();
+    gosxEnvironmentObserversInstalled = false;
+    gosxDocumentObserversInstalled = false;
+  }
+
   function installGosxEnvironmentObservers() {
     if (gosxEnvironmentObserversInstalled) {
       return;
@@ -1404,7 +1427,7 @@
     };
 
     if (document && typeof document.addEventListener === "function") {
-      document.addEventListener("visibilitychange", function() {
+      gosxObserveState(document, "visibilitychange", function() {
         refresh("visibility");
       });
     }
@@ -1416,21 +1439,21 @@
     // from the hint since it lets the compositor skip extra coordination.
     const passive = { passive: true };
     if (typeof window.addEventListener === "function") {
-      window.addEventListener("resize", function() {
+      gosxObserveState(window, "resize", function() {
         refresh("viewport");
       }, passive);
-      window.addEventListener("orientationchange", function() {
+      gosxObserveState(window, "orientationchange", function() {
         refresh("viewport");
       }, passive);
-      window.addEventListener("pageshow", function() {
+      gosxObserveState(window, "pageshow", function() {
         refresh("pageshow");
       }, passive);
     }
     if (window.visualViewport && typeof window.visualViewport.addEventListener === "function") {
-      window.visualViewport.addEventListener("resize", function() {
+      gosxObserveState(window.visualViewport, "resize", function() {
         refresh("visual-viewport");
       }, passive);
-      window.visualViewport.addEventListener("scroll", function() {
+      gosxObserveState(window.visualViewport, "scroll", function() {
         refresh("visual-viewport");
       }, passive);
     }
@@ -1457,15 +1480,16 @@
         refresh("media");
       };
       if (typeof media.addEventListener === "function") {
-        media.addEventListener("change", onChange);
+        gosxObserveState(media, "change", onChange);
       } else if (typeof media.addListener === "function") {
         media.addListener(onChange);
+        gosxStateTeardowns.push(function() { media.removeListener?.(onChange); });
       }
     }
 
     const connection = gosxNavigatorConnection();
     if (connection && typeof connection.addEventListener === "function") {
-      connection.addEventListener("change", function() {
+      gosxObserveState(connection, "change", function() {
         refresh("connection");
       });
     }
@@ -2129,16 +2153,16 @@
     }
     gosxDocumentObserversInstalled = true;
     if (document && typeof document.addEventListener === "function") {
-      document.addEventListener("gosx:navigate", function() {
+      gosxObserveState(document, "gosx:navigate", function() {
         scheduleGosxDocumentRefresh("navigate");
         scheduleGosxEnvironmentRefresh("navigate");
       });
-      document.addEventListener("gosx:ready", function() {
+      gosxObserveState(document, "gosx:ready", function() {
         scheduleGosxDocumentRefresh("ready");
       });
     }
     if (typeof window.addEventListener === "function") {
-      window.addEventListener("pageshow", function() {
+      gosxObserveState(window, "pageshow", function() {
         scheduleGosxDocumentRefresh("pageshow");
       });
     }
@@ -2147,6 +2171,7 @@
         scheduleGosxDocumentRefresh("head-mutation");
       });
       if (typeof headObserver.observe === "function") {
+        gosxStateTeardowns.push(function() { headObserver.disconnect?.(); });
         headObserver.observe(document.head, {
           subtree: true,
           childList: true,

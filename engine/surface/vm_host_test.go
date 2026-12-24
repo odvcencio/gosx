@@ -1,3 +1,5 @@
+//go:build !js || !wasm
+
 // Slice v0.22.1 — VM-side canvas host receiver tests.
 //
 // These tests pin the contract for NewCanvasHostReceiver: the bridge

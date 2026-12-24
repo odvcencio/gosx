@@ -1,13 +1,13 @@
 // Keep two snapshots per controller. Only a completed resolve promotes the
 // pending snapshot to the camera that actually produced the history texture.
 function sceneTemporalCameraState() {
-  return { view: new Float32Array(16), projection: new Float32Array(16), at: NaN, buffer: null as Float32Array | null, rendered: new Float32Array(16) };
+  return { view: new Float32Array(16), projection: new Float32Array(16), at: NaN, still: false, buffer: null as Float32Array | null, rendered: new Float32Array(16) };
 }
 
 type TemporalCameraState = ReturnType<typeof sceneTemporalCameraState>;
 
 function sceneTemporalCameraSnapshot(next: TemporalCameraState, view: ArrayLike<number>, projection: ArrayLike<number>, offset: number, now: number) {
-  next.at = now;
+  next.at = now; next.still = false;
   for (let i = 0; i < 16; ++i) {
     next.view[i] = view[i]!;
     next.projection[i] = projection[offset + i]!;
@@ -57,5 +57,19 @@ function sceneTemporalCameraResetReason(prev: TemporalCameraState, next: Tempora
   for (let i = 0; i < 16; ++i) {
     if (Math.abs(prev.projection[i]! - next.projection[i]!) > 1e-5) return "projection-change";
   }
-  return next.at - prev.at > 250 ? "gap" : "";
+  // A still scene waits as long as it likes between two frames.
+  return !prev.still && next.at - prev.at > 250 ? "gap" : "";
+}
+
+// An automatic batch stands for ordinary meshes, and its slots move as objects
+// enter and leave the view. This reorders the previous matrices to this frame's
+// slots by object id; a new object keeps its current matrix.
+function taaAlignHistory(history: Float32Array, heldIds: string[] | undefined, current: Float32Array, ids: string[]): Float32Array {
+  const held = new Map<string, number>(heldIds?.map((id, at) => [id, at]));
+  const aligned = current.slice();
+  ids.forEach((id, i) => {
+    const from = held.get(id);
+    if (from !== undefined) aligned.set(history.subarray(from * 16, from * 16 + 16), i * 16);
+  });
+  return aligned;
 }

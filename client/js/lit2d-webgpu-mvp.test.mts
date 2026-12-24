@@ -14,6 +14,7 @@ import {
   planDrawBatches,
   type LitGPUBuffer,
 } from "../runtime/lit2d/renderer-wgpu.mts";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const fixtureBytes = readFileSync(new URL("../../render/lit2d/testdata/frame-v1.bin", import.meta.url));
 const emptyBytes = readFileSync(new URL("../../render/lit2d/testdata/empty-v1.bin", import.meta.url));
@@ -180,7 +181,7 @@ function createMockWebGPU(opts: { maxTextureDimension2D?: number; format?: strin
   let resolveLost!: (info: { message: string }) => void;
   const lost = new Promise<{ message: string }>((resolve) => { resolveLost = resolve; });
 
-  const device = {
+  const device = checkGPUBindings({
     features: new Set<string>(["rg11b10ufloat-renderable"]),
     limits: {
       maxTextureDimension2D: opts.maxTextureDimension2D ?? 4096,
@@ -260,7 +261,7 @@ function createMockWebGPU(opts: { maxTextureDimension2D?: number; format?: strin
       };
     },
     destroy() { deviceDestroyed++; },
-  };
+  });
 
   const canvas = {
     width: 320,

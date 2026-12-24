@@ -103,6 +103,8 @@ func nightSkyShotAt(t *testing.T, name string, width, height int, night *scene.S
 		page.eval(t, `Array.from(document.getElementById('scene').attributes).filter(a => /renderer|fallback/.test(a.name)).map(a => a.name + '=' + a.value).join(' ')`, &attrs)
 		t.Fatalf("renderer is not %q: %s\n%s", want, attrs, page.Console())
 	}
+	// This page lists no ocean file, so the first frame can come before the sea.
+	page.waitFor(t, `(() => { const s = document.getElementById('scene').__gosxScene3DHandle?.getFrameStats?.(); return s?.completeFrames > 0 && !s.pendingResources; })()`, 60*time.Second, "a frame with everything loaded")
 	time.Sleep(1500 * time.Millisecond)
 	if os.Getenv("GOSX_NIGHT_SKY_SHOTS") != "" {
 		t.Logf("%s: median GPU frame time %s", name, nightGPUMedian(t, page))

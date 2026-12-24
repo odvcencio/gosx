@@ -26,9 +26,8 @@ import {
   type RadianceCascadeTexture,
 } from "../runtime/scene3d/radiance-cascades-wgpu.mts";
 import {
-  SPLAT_RADIX_HISTOGRAM_WGSL,
-  SPLAT_RADIX_PREFIX_WGSL,
-  SPLAT_RADIX_SCATTER_SUBGROUP_WGSL,
+  SPLAT_RADIX_SORT_WGSL,
+  SPLAT_RADIX_STAGES,
   SPLAT_SORT_KEYS_WGSL,
 } from "../runtime/scene3d/splat-sort-wgsl.ts";
 import { WebGPUFrameGraph } from "../runtime/scene3d/webgpu-frame-graph.mts";
@@ -38,6 +37,7 @@ import {
   createOpticsTonemapWGSL,
   opticsTonemapParams,
 } from "../runtime/scene3d/optics-tonemap-wgpu.mts";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const repoRoot: string = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -136,7 +136,7 @@ class FakeTexture implements RadianceCascadeTexture {
 }
 
 function makeRadianceDevice(): RadianceCascadeDevice {
-  return {
+  return checkGPUBindings({
     createTexture(_descriptor: { label: string; size: [number, number, number]; format: string; usage: number }): RadianceCascadeTexture {
       return new FakeTexture();
     },
@@ -150,7 +150,7 @@ function makeRadianceDevice(): RadianceCascadeDevice {
     createBindGroup(descriptor: { layout: unknown; entries: readonly { binding: number; resource: unknown }[] }): unknown {
       return descriptor;
     },
-  };
+  });
 }
 
 interface CullCandidate {
@@ -281,6 +281,7 @@ test("mocked WebGPU carries the Scene3D frontier through hybrid visibility, cach
   const raster = createSWRasterWGPUController(device, {
     triangleBuffer: new FakeBuffer(),
     visBuffer: new FakeBuffer(),
+    depthBuffer: new FakeBuffer(),
     indirectArgsBuffer,
     width: 16,
     height: 16,
@@ -290,7 +291,8 @@ test("mocked WebGPU carries the Scene3D frontier through hybrid visibility, cach
   const rasterPass: FakeComputePass = new FakeComputePass("sw-raster");
   assert.equal(sceneHost.dispatchSWRaster(rasterPass, raster), true);
   assert.equal(rasterPass.indirectBuffer, indirectArgsBuffer);
-  assert.match(raster.shader, /fn rasterize\(/);
+  assert.match(raster.shader, /fn rasterizeDepth\(/);
+  assert.match(raster.shader, /fn rasterizeID\(/);
   assert.deepEqual(Array.from(device.writes.at(-1) ?? []), [16, 16, 129, 0]);
 
   // Classify the resulting visibility buffer into 8x8 material tiles and indirect draws.
@@ -359,7 +361,7 @@ test("mocked WebGPU carries the Scene3D frontier through hybrid visibility, cach
   assert.equal(giHandoff.radianceSecondaryVertices, secondaryVertices);
   assert.equal(giHandoff.radianceCascadeView, cascadeView);
 
-  // Mock 2DGS surfels receive the cascade/reservoir relight, then feed radix-key and subgroup passes.
+  // Mock 2DGS surfels receive the cascade/reservoir relight, then feed the radix sort.
   const surfels: readonly { record: number; depth: number; baseRadiance: readonly [number, number, number] }[] = [
     { record: 1, depth: 3, baseRadiance: [0.2, 0.3, 0.4] },
     { record: 0, depth: 1, baseRadiance: [0.1, 0.2, 0.3] },
@@ -374,9 +376,7 @@ test("mocked WebGPU carries the Scene3D frontier through hybrid visibility, cach
   const sortedSurfels = [...relitSurfels].sort((left, right) => left.depth - right.depth);
   assert.deepEqual(sortedSurfels.map((surfel) => surfel.record), [0, 1]);
   assert.match(SPLAT_SORT_KEYS_WGSL, /fn splatCenter\(record: u32\)/);
-  assert.match(SPLAT_RADIX_HISTOGRAM_WGSL, /localCounts/);
-  assert.match(SPLAT_RADIX_PREFIX_WGSL, /bucketBase/);
-  assert.match(SPLAT_RADIX_SCATTER_SUBGROUP_WGSL, /subgroupBallot/);
+  for (const stage of SPLAT_RADIX_STAGES) assert.ok(SPLAT_RADIX_SORT_WGSL.includes(`fn ${stage}(`), stage);
 
   // Whole-frame planning culls an unreachable pass and aliases non-overlapping transients.
   const graph = new WebGPUFrameGraph();

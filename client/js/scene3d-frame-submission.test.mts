@@ -18,8 +18,9 @@ function harness() {
   let sets = 0;
   class CountingSet extends Set { constructor(...args) { super(...args); sets++; } }
   const context = vm.createContext({ Set: CountingSet, state, sceneState: state, renderer, mount, disposed: false,
-    ctx:{emit(type,detail){lifecycleEvents.push({type,detail});}},viewport:{cssWidth:320,cssHeight:200},props:{},
+    ctx:{emit(type,detail){lifecycleEvents.push({type,detail});}},viewport:{cssWidth:320,cssHeight:200},props:{},sceneWorkerRoute:{ownsCanvas:false},
     readyAttr:'ready',mountedAttr:'mounted',revealedAttr:'revealed',revealClass:'',
+    capability:{softwareWebGL:false},sceneMarkStartup(){},
     setAttrValue(_mount,name,value){attributes[name]=value;},
     sceneStateObjects:s=>Array.from(s.objects.values()),sceneStateLabels:()=>[],sceneStateSprites:()=>[],
     sceneStateHTML:()=>[],sceneStateLights:()=>[],sceneModels:()=>[],

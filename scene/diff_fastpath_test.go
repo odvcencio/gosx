@@ -77,7 +77,7 @@ func TestProvenJSONEqualEmptyMap(t *testing.T) {
 	assertJSONEqual(t, emptyA, emptyB, true)
 	assertJSONEqual(t, emptyA, nilMap, false)
 	assertJSONEqual(t, nilMap, emptyA, false)
-	assertJSONEqual(t, nilMap, nilMap, false == false) // both nil: equal
+	assertJSONEqual(t, nilMap, nilMap, true) // both nil: equal
 	// Non-empty maps still walk entries and decide by content.
 	assertJSONEqual(t, map[string]int{"a": 1}, map[string]int{"a": 1}, true)
 	assertJSONEqual(t, map[string]int{"a": 1}, map[string]int{"a": 2}, false)

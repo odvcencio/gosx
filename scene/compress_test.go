@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"math/rand"
+	"runtime"
 	"testing"
 )
 
@@ -884,6 +885,22 @@ func TestDecompressFloat64ArrayRejectsTruncatedAndOversizedChunks(t *testing.T) 
 	badWidth := []CompressedArray{{Packed: []byte{0, 0}, Norm: 0, MaxVal: 1, BitWidth: 31, Count: 2}}
 	if got := DecompressFloat64Array(badWidth); got != nil {
 		t.Fatalf("bad bit width decoded to %v, want nil", got)
+	}
+}
+
+// Two bytes that claim a billion values must not reserve memory for them: in
+// WebAssembly that ends the program.
+func TestDecompressFloat64ArrayChecksBeforeItAllocates(t *testing.T) {
+	claimed := []CompressedArray{{Packed: []byte{0, 0}, MaxVal: 1, BitWidth: 8, Count: 1 << 27}}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	got := DecompressFloat64Array(claimed)
+	runtime.ReadMemStats(&after)
+	if got != nil {
+		t.Fatalf("decoded %d values, want none", len(got))
+	}
+	if used := after.TotalAlloc - before.TotalAlloc; used > 1<<20 {
+		t.Fatalf("allocated %d bytes for 2 bytes of data", used)
 	}
 }
 

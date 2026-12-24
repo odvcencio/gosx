@@ -40,7 +40,7 @@ const ocean = (extra) => Object.assign({ level: 0, choppiness: 0.6, windDirectio
 const frame = (s, resources, h, env, extra) => s.api.frame(resources, Object.assign({}, h, { environment: { ocean: env }, encoder: h.encoder || h.device.createCommandEncoder() }, extra));
 // The graph's pipelines are created by the first frame and become ready afterwards, as after asynchronous validation.
 const warm = (s, resources, h, env, extra) => { frame(s, resources, h, env, extra); s.settle(); return frame(s, resources, h, env, extra); };
-const surfaceWrites = (s) => s.fake.state.writeBufferCalls.filter((w) => w.buffer.size === 192);
+const surfaceWrites = (s) => s.fake.state.writeBufferCalls.filter((w) => w.buffer.size === 208);
 const lastSurface = (s) => { const w = surfaceWrites(s).pop(); return w ? Array.from(new Float32Array(w.data.buffer || w.data, w.data.byteOffset || 0, 40)) : null; };
 const labels = (pass) => pass.dispatches.map((d) => d.pipeline.label);
 
@@ -411,8 +411,6 @@ function sceneBundle(spectrum) {
 }
 async function rendererWithChunk(fresh = true) {
   const h = await createBoardWebGPUHarness({ fresh });
-  const create = h.fake.device.createRenderPipeline.bind(h.fake.device);
-  h.fake.device.createRenderPipeline = (d) => Object.assign(create(d), { getBindGroupLayout: () => h.fake.device.createBindGroupLayout({ entries: [] }) });
   loadChunk(h.env.context);
   return h;
 }
@@ -493,8 +491,6 @@ test("scenes without a spectrum render exactly as before: no graph resources, Ge
 
 test("a rejected graph pipeline disables the graph pass and the ocean falls back to Gerstner waves, not a core error", async () => {
   const h = await createBoardWebGPUHarness({ fresh: true });
-  const createRender = h.fake.device.createRenderPipeline.bind(h.fake.device);
-  h.fake.device.createRenderPipeline = (d) => Object.assign(createRender(d), { getBindGroupLayout: () => h.fake.device.createBindGroupLayout({ entries: [] }) });
   const createCompute = h.fake.device.createComputePipeline.bind(h.fake.device);
   h.fake.device.createComputePipeline = (d) => { if (/gosx-elio-ocean-ocean_foam/.test(d.label)) throw new Error("injected validation failure"); return createCompute(d); };
   loadChunk(h.env.context);

@@ -29,6 +29,9 @@ var capabilityFeatureLabels = map[capability.Feature]string{
 	capability.FeatureIBL:                       "Image-based lighting",
 	capability.FeatureEnvironmentProbes:         "Local environment probes",
 	capability.FeatureClusteredLighting:         "Clustered lighting",
+	capability.FeaturePathTracing:               "Path tracing",
+	capability.FeatureGlobalIllumination:        "Global illumination",
+	capability.FeatureGPUBVH:                    "Triangle tree",
 	capability.FeatureEnvironmentMap:            "Environment map",
 	capability.FeatureGPUPicking:                "GPU picking",
 	capability.FeatureLineDashed:                "Dashed lines",
@@ -48,6 +51,8 @@ var capabilityFeatureLabels = map[capability.Feature]string{
 	capability.FeatureManyLights:                "Clustered many-lights",
 	capability.FeatureTemporalUpscale:           "Temporal upscaling",
 	capability.FeatureMipStreaming:              "BC7 mip streaming",
+	capability.FeatureElioVFX:                   "Elio VFX particles",
+	capability.FeatureVirtualShadowMaps:         "Virtual shadow maps",
 }
 
 // These reasons summarize the implementation recorded in capability.Matrix
@@ -61,12 +66,27 @@ var capabilityCellReasons = map[capability.Feature]map[capability.Backend]string
 	capability.FeatureIBL: {
 		capability.BackendWebGPU:   "The renderer binds irradiance, radiance, and BRDF lookup textures.",
 		capability.BackendWebGL:    "The renderer samples the IBL products within its core texture budget.",
-		capability.BackendCanvas2D: "Canvas2D draws no lit mesh surfaces to receive image-based lighting.",
+		capability.BackendCanvas2D: "Canvas2D has no lit mesh surfaces.",
 	},
 	capability.FeatureEnvironmentProbes: {
 		capability.BackendWebGPU:   "Lit materials blend box-local irradiance and parallax-corrected radiance from cubemap arrays.",
 		capability.BackendWebGL:    "Lit materials keep the scene-wide environment or ambient fill.",
-		capability.BackendCanvas2D: "Canvas2D has no lit mesh surfaces to receive local environment lighting.",
+		capability.BackendCanvas2D: "Canvas2D has no lit mesh surfaces.",
+	},
+	capability.FeaturePathTracing: {
+		capability.BackendWebGPU:   "Compute passes trace the scene with its lights and materials.",
+		capability.BackendWebGL:    "WebGL2 has no compute shaders.",
+		capability.BackendCanvas2D: "Canvas2D has no compute shaders.",
+	},
+	capability.FeatureGlobalIllumination: {
+		capability.BackendWebGPU:   "Compute passes trace light that bounces off surfaces.",
+		capability.BackendWebGL:    "WebGL2 has no compute shaders.",
+		capability.BackendCanvas2D: "Canvas2D has no compute shaders.",
+	},
+	capability.FeatureGPUBVH: {
+		capability.BackendWebGPU:   "Compute passes trace one shared triangle tree.",
+		capability.BackendWebGL:    "WebGL2 has no compute shaders.",
+		capability.BackendCanvas2D: "Canvas2D has no compute shaders.",
 	},
 	capability.FeatureClusteredLighting: {
 		capability.BackendWebGPU:   "The renderer builds per-view light lists for screen tiles and depth slices.",
@@ -76,7 +96,7 @@ var capabilityCellReasons = map[capability.Feature]map[capability.Backend]string
 	capability.FeatureEnvironmentMap: {
 		capability.BackendWebGPU:   "The shader samples the authored equirectangular map when IBL is inactive.",
 		capability.BackendWebGL:    "The shader samples the authored environment map after the IBL branch.",
-		capability.BackendCanvas2D: "Canvas2D draws no lit mesh surfaces to receive an environment map.",
+		capability.BackendCanvas2D: "Canvas2D has no lit mesh surfaces.",
 	},
 	capability.FeatureGPUPicking: {
 		capability.BackendWebGPU:   "An integer ID pass identifies the picked mesh.",
@@ -84,14 +104,14 @@ var capabilityCellReasons = map[capability.Feature]map[capability.Backend]string
 		capability.BackendCanvas2D: "Canvas2D has no GPU ID pass or Scene3D mesh picker.",
 	},
 	capability.FeatureLineDashed: {
-		capability.BackendWebGPU:   "Dashed lines are refused instead of being drawn as solid lines.",
-		capability.BackendWebGL:    "The WebGL2 line shader has no dash pattern path.",
+		capability.BackendWebGPU:   "The thick-line shader discards the gaps along each segment.",
+		capability.BackendWebGL:    "The thick-line shader discards the gaps along each segment.",
 		capability.BackendCanvas2D: "Canvas2D applies the authored dash and gap with setLineDash.",
 	},
 	capability.FeatureComputeParts: {
 		capability.BackendWebGPU:   "The authored particle kernel runs in a GPU compute pass.",
 		capability.BackendWebGL:    "A bounded CPU mirror moves particles but cannot run authored WGSL.",
-		capability.BackendCanvas2D: "Canvas2D has no compute stage for Scene3D particle systems.",
+		capability.BackendCanvas2D: "Canvas2D has no compute shaders.",
 	},
 	capability.FeatureGPUCull: {
 		capability.BackendWebGPU:   "Compute culling builds the visible instance list before drawing.",
@@ -115,18 +135,18 @@ var capabilityCellReasons = map[capability.Feature]map[capability.Backend]string
 	},
 	capability.FeatureRectAreaLight: {
 		capability.BackendWebGPU:   "The shader evaluates the rectangle's analytic light shape.",
-		capability.BackendWebGL:    "The light is lowered as a point and loses its rectangle dimensions.",
+		capability.BackendWebGL:    "The shader evaluates the rectangle's one-sided diffuse shape.",
 		capability.BackendCanvas2D: "Canvas2D does not shade light sources on meshes.",
 	},
 	capability.FeatureRectAreaSpecular: {
-		capability.BackendWebGPU:   "A representative-point lobe does not match the fitted specular shape.",
-		capability.BackendWebGL:    "WebGL2 has no rectangle-light shading path.",
+		capability.BackendWebGPU:   "The shader uses fitted LTC tables; anisotropic highlights use a representative point.",
+		capability.BackendWebGL:    "The shader uses fitted LTC tables; anisotropic highlights use a representative point.",
 		capability.BackendCanvas2D: "Canvas2D does not shade specular lobes on meshes.",
 	},
 	capability.FeatureLightProbeSH: {
-		capability.BackendWebGPU:   "Probe coefficients are lowered but the shader does not evaluate them.",
-		capability.BackendWebGL:    "Probe coefficients are lowered but the shader does not evaluate them.",
-		capability.BackendCanvas2D: "Canvas2D does not shade spherical-harmonic probes.",
+		capability.BackendWebGPU:   "The shader evaluates nine spherical harmonic coefficients against the surface normal.",
+		capability.BackendWebGL:    "The shader evaluates nine spherical harmonic coefficients against the surface normal.",
+		capability.BackendCanvas2D: "Canvas2D has no lit mesh surfaces.",
 	},
 	capability.FeatureSkyEnvironment: {
 		capability.BackendWebGPU:   "The renderer draws the authored environment as a sky.",
@@ -168,6 +188,16 @@ var capabilityCellReasons = map[capability.Feature]map[capability.Backend]string
 		capability.BackendWebGL:    "WebGL2 has no preview/refinement BC7 mip streamer and uses the fallback URI.",
 		capability.BackendCanvas2D: "Canvas2D does not stream PBR GPU texture mip chains.",
 	},
+	capability.FeatureElioVFX: {
+		capability.BackendWebGPU:   "Compute passes spawn, move, collide and cull the particles and solve the cloth.",
+		capability.BackendWebGL:    "WebGL2 has no compute shaders, so ElioVFXConfig draws nothing.",
+		capability.BackendCanvas2D: "Canvas2D has no compute shaders.",
+	},
+	capability.FeatureVirtualShadowMaps: {
+		capability.BackendWebGPU:   "Compute shaders mark the shadow pages the frame reads, and only those pages are drawn.",
+		capability.BackendWebGL:    "WebGL2 has no compute shaders; Environment.VSM draws ordinary shadow maps.",
+		capability.BackendCanvas2D: "Canvas2D draws no shadows.",
+	},
 }
 
 type capabilityPageCell struct {
@@ -196,7 +226,7 @@ func init() {
 			Load: func(_ *route.RouteContext, _ route.FilePage) (any, error) {
 				return map[string]any{
 					"rows":        capabilityPageRows(),
-					"probeScript": gosx.RawHTML("<script>" + capabilityProbeScript + "</script>"),
+					"probeScript": gosx.RawHTML("<script data-gosx-standalone>" + capabilityProbeScript + "</script>"),
 				}, nil
 			},
 		},

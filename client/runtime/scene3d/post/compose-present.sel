@@ -22,25 +22,26 @@ material ComposePresent kind post {
         let one = vec3f(1.0, 1.0, 1.0)
         let edrHeadroom = presentParams.w > 1.0 ? min(presentParams.w, 16.0) : 1.0
         let isEDR = edrHeadroom > 1.0
-        let curveInput = isEDR && mode != toneMapCode_linear() ? color / edrHeadroom : color
-        var mapped = curveInput
+        var mapped = color
         if (mode == toneMapCode_linear()) {
-            mapped = curveInput
+            mapped = color
         } else if (mode == toneMapCode_reinhard()) {
-            mapped = curveInput / (curveInput + 1.0)
+            mapped = color / (color + 1.0)
         } else if (mode == toneMapCode_filmic()) {
-            mapped = filmicCurve(curveInput)
+            mapped = filmicCurve(color)
         } else if (mode == toneMapCode_gt()) {
-            mapped = gtCurve(curveInput, max(presentParams.z, 0.01))
+            mapped = gtCurve(color, max(presentParams.z, 0.01))
         } else if (mode == toneMapCode_agx()) {
-            mapped = agxCurve(curveInput)
+            mapped = agxCurve(color)
         } else if (mode == toneMapCode_pbr_neutral()) {
-            mapped = pbrNeutralCurve(curveInput)
+            mapped = pbrNeutralCurve(color)
         } else {
-            mapped = acesCurve(curveInput)
+            mapped = acesCurve(color)
         }
+        // Extended range adds only what lies above 1, so standard-range content keeps its look.
         if (isEDR && mode != toneMapCode_linear()) {
-            mapped = mapped * edrHeadroom
+            let highlight = max(color - 1.0, splat3(0.0))
+            mapped = mapped + highlight / (highlight + 1.0) * (edrHeadroom - 1.0)
         }
         mapped = clamp(mapped, zero, isEDR ? splat3(edrHeadroom) : one)
         if (displayParams.w > 0.5) {

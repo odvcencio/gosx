@@ -127,17 +127,21 @@
     var srgb = record.descriptor.colorSpace === "srgb";
     try {
       scenePBRTextureUpload(gl, gl.TEXTURE_2D, function() {
+        // A synchronous limit query after generateMipmap waits for all
+        // preceding uploads. Read it before the first upload and reuse the
+        // context cache, which is invalidated on renderer disposal.
+        const mipmaps = typeof gl.generateMipmap === "function" && gl.LINEAR_MIPMAP_LINEAR !== undefined;
+        if (mipmaps && gl._gosxAniso === undefined) gl._gosxAniso = typeof gl.getExtension === "function" ? gl.getExtension("EXT_texture_filter_anisotropic") : null;
+        const aniso = mipmaps && gl._gosxAniso;
+        const filter = aniso ? Math.min(8, sceneCachedGLParameter(gl, aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 1) : 1;
         gl.bindTexture(gl.TEXTURE_2D, record.texture);
         gl.texImage2D(gl.TEXTURE_2D, 0, srgb ? (gl.SRGB8_ALPHA8 || 0x8C43) : (gl.RGBA8 || 0x8058), gl.RGBA, gl.UNSIGNED_BYTE, image);
         // WebGL2 permits repeating and mipmapping NPOT images as well.
-        if (typeof gl.generateMipmap === "function" && gl.LINEAR_MIPMAP_LINEAR !== undefined) {
+        if (mipmaps) {
           gl.generateMipmap(gl.TEXTURE_2D);
           record.levels = Math.floor(Math.log2(Math.max(1, image.width, image.height))) + 1;
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-          // The extension is queried once per context; the cache key is an expando on gl.
-          if (gl._gosxAniso === undefined) gl._gosxAniso = typeof gl.getExtension === "function" ? gl.getExtension("EXT_texture_filter_anisotropic") : null;
-          var aniso = gl._gosxAniso;
-          if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 1));
+          if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, filter);
         } else {
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
         }
@@ -299,7 +303,7 @@
       colorSpace: typeof descriptor.colorSpace === "string" && descriptor.colorSpace.trim()
         ? descriptor.colorSpace.trim().toLowerCase()
         : String(fallbackColorSpace || "linear"),
-      view: typeof descriptor.view === "string" && descriptor.view.trim() ? descriptor.view.trim().toLowerCase() : "2d",
+      view: typeof descriptor.view === "string" && descriptor.view.trim() ? descriptor.view.trim().toLowerCase() : "2d", channels: descriptor.channels,
       format: typeof descriptor.format === "string" ? descriptor.format.trim().toLowerCase() : "",
       mipLevels: Math.max(0, Math.floor(sceneNumber(descriptor.mipLevels, 0))),
       width: Math.max(0, Math.floor(sceneNumber(descriptor.width, 0))),
@@ -312,28 +316,35 @@
     return normalized;
   }
 
-  function scenePBRTextureCacheKey(descriptor: any) {
-    return [
-      descriptor.uri,
-      descriptor.role,
-      descriptor.colorSpace,
-      descriptor.view,
-      descriptor.format,
-      descriptor.width,
-      descriptor.height,
-      descriptor.faces,
-      descriptor.mipLevels,
-      descriptor.wrapS,
-      descriptor.wrapT,
-      descriptor.basisID == null ? "" : descriptor.basisID,
-      descriptor.basisContextID == null ? "" : descriptor.basisContextID,
-      descriptor.basisTarget || "",
-    ].join("\u0000");
+  // A material can bind the same texture hundreds of times per frame.
+  // Keep one normalized signature per URI and cache, without retaining
+  // descriptors, images or Basis source bytes. Recheck every component
+  // because the caller can mutate a descriptor in place.
+  const scenePBRTextureKeyTables = new WeakMap();
+  function scenePBRTextureCacheKey(d: any, cache: any) {
+    let keys = scenePBRTextureKeyTables.get(cache);
+    if (!keys) {
+      keys = new Map();
+      scenePBRTextureKeyTables.set(cache, keys);
+    }
+    const old = keys.get(d.uri);
+    const basisID = d.basisID ?? "", basisContext = d.basisContextID ?? "", target = d.basisTarget || "", view = d.view + (d.channels || "");
+    if (old && old[1] === d.role && old[2] === d.colorSpace && old[3] === view &&
+        old[4] === d.format && old[5] === d.width && old[6] === d.height && old[7] === d.faces &&
+        old[8] === d.mipLevels && old[9] === d.wrapS && old[10] === d.wrapT &&
+        old[11] === basisID && old[12] === basisContext && old[13] === target) return old[14];
+    const parts = [d.uri, d.role, d.colorSpace, view, d.format, d.width, d.height,
+      d.faces, d.mipLevels, d.wrapS, d.wrapT, basisID, basisContext, target];
+    const key = parts.join("\u0000");
+    if (keys.size >= 256 && !old) keys.clear();
+    parts.push(key);
+    keys.set(d.uri, parts);
+    return key;
   }
 
   function scenePBRStartTextureLoad(gl: any, record: any) {
     const basisKey = Symbol.for("gosx.scene3d.gltf.basis.v1");
-    const key = record.src, target = record.target, texture = record.texture;
+    const key = record.src, target = record.target, texture = record.texture; if (key.indexOf("elio-synth:") === 0) return; // the synthesizer fills it
     if (scenePBRTextureLooksHDR(key) && scenePBRLoadHDRTexture(gl, key, texture, record)) return;
     if (record.descriptor[basisKey]) {
       scenePBRUploadBasisTexture(gl, record);
@@ -349,7 +360,7 @@
       const image = new Image();
       record.image = image;
       image.onload = function() {
-        if (record.image === image) scenePBRUploadImageTexture(gl, record, image);
+        if (record.image === image) scenePBRUploadImageTexture(gl, record, typeof sceneTextureChannelSource === "function" ? sceneTextureChannelSource(image, record.descriptor) : image);
       };
       image.onerror = function() {
         if (record.image !== image || !scenePBRTextureLive(record)) return;
@@ -377,7 +388,7 @@
     if (!key) {
       return null;
     }
-    var cacheKey = scenePBRTextureCacheKey(descriptor);
+    var cacheKey = scenePBRTextureCacheKey(descriptor, textureMap);
     const cached = textureMap.get(cacheKey);
     if (cached) {
       if (retryFailed && cached.failed && scenePBRTextureLive(cached)) {

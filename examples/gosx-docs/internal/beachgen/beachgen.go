@@ -635,22 +635,6 @@ func fbm3(n noiseField, x, y, z float64, octaves int) float64 {
 	return total / weight
 }
 
-func ridgeFbm3(n noiseField, x, y, z float64, octaves int) float64 {
-	amplitude, frequency, total, weight := 1.0, 1.0, 0.0, 0.0
-	for octave := 0; octave < octaves; octave++ {
-		value := noiseValue3(n, x*frequency, y*frequency, z*frequency)
-		ridge := 1 - math.Abs(value)
-		total += amplitude * ridge
-		weight += amplitude
-		amplitude *= .5
-		frequency *= 2
-	}
-	if weight == 0 {
-		return 0
-	}
-	return total/weight - .5
-}
-
 func appendVertex(g *geometry, p vec3, u, v float64) uint16 {
 	index := uint16(len(g.positions) / 3)
 	g.positions = append(g.positions, p.x, p.y, p.z)
@@ -840,10 +824,6 @@ func monolithGeometry() (*geometry, error) {
 		tri(top[k], top[(k+1)%sides], apex)
 	}
 	return g, nil
-}
-
-func chamferedRect(x, z, cut float64) [8][2]float64 {
-	return [8][2]float64{{-x + cut, -z}, {x - cut, -z}, {x, -z + cut}, {x, z - cut}, {x - cut, z}, {-x + cut, z}, {-x, z - cut}, {-x, -z + cut}}
 }
 
 func addQuad(g *geometry, a, b, c, d, outward vec3) {

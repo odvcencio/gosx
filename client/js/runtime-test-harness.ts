@@ -27,6 +27,7 @@ const nodeCrypto = require("node:crypto");
 const { transpileRuntimeSource } = require("./runtime-source.ts");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 const { createRequire } = require("node:module");
+const { checkGPUBindings } = require("./webgpu-binding-check.mts");
 const runtimeTypescript = createRequire(path.join(__dirname, "..", "runtime", "package.json"))("typescript");
 
 const bootstrapSource = readBuilt("bootstrap.js");
@@ -51,6 +52,8 @@ const bootstrapFeatureScene3DPostFXWebGPUSource = readBuilt("bootstrap-feature-s
 const bootstrapFeatureScene3DPostFXWebGLSource = readBuilt("bootstrap-feature-scene3d-postfx-webgl.js");
 const scene3DWebGPUBackendSource = readSceneRendererBackendSrc("webgpu");
 const bootstrapScene3DInputSourceFile = fs.readFileSync(path.join(__dirname, "bootstrap-src", "17-scene-input.ts"), "utf8");
+// Erasing the types takes about a second, and many tests read the same text.
+const erasedMountSources = new Map();
 const bootstrapScene3DMountSourceFile = readSceneMountSrc();
 const runtimeContractSource = fs.readFileSync(path.join(__dirname, "..", "runtime", "generated", "runtime-abi.ts"), "utf8");
 const runtimeManifestHashMatch = runtimeContractSource.match(/manifestHash:\s*"([a-f0-9]{64})"/);
@@ -2242,7 +2245,7 @@ function createContext(options) {
   if (options.scene3DLazyChunks) {
     const tag = document.createElement("script");
     tag.setAttribute("data-gosx-script", "feature-scene3d");
-    for (const key of ["webgpu-water", "webgpu-crowd", "model-hydration", "control-forms", "overlay-dom", "dom-regions"]) {
+    for (const key of ["webgpu-water", "webgpu-crowd", "webgpu-post", "webgl-ocean", "webgpu-ocean", "model-hydration", "control-forms", "overlay-dom", "dom-regions"]) {
       const file = "bootstrap-feature-scene3d-" + key + ".js";
       tag.setAttribute("data-gosx-scene3d-" + key + "-url", "/gosx/" + file);
       routes.set("/gosx/" + file, { text: readBuilt(file) });
@@ -2262,6 +2265,10 @@ function createContext(options) {
   // route through options.fetchRoutes, or drop it to prove the chunk is absent.
   routes.set("/gosx/bootstrap-feature-scene3d-webgl.js", { text: bootstrapFeatureScene3DWebGLSource });
   routes.set("/gosx/bootstrap-feature-scene3d-postfx-webgl.js", { text: bootstrapFeatureScene3DPostFXWebGLSource });
+  // Controls and canvas interactions load for the scenes that use them.
+  for (const part of ["controls", "input"]) {
+    routes.set("/gosx/bootstrap-feature-scene3d-" + part + ".js", { text: readBuilt("bootstrap-feature-scene3d-" + part + ".js") });
+  }
   for (const [url, response] of Object.entries(options.fetchRoutes || {})) {
     routes.set(url, response);
   }
@@ -2555,8 +2562,15 @@ function createContext(options) {
     },
     queueMicrotask,
     setInterval,
-    setTimeout,
+    // The page's long guard timers must not keep a finished test file open. A
+    // test that waits for one fails, because nothing else keeps Node running.
+    setTimeout(callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) {
+      const timer = setTimeout(callback, delay, ...args) as unknown as { unref(): void };
+      if (Number(delay) >= 10000) timer.unref();
+      return timer;
+    },
     WebAssembly: {
+      compile: async () => ({}),
       instantiate: async () => ({ instance: {} }),
       instantiateStreaming: async () => ({ instance: {} }),
     },
@@ -4269,6 +4283,9 @@ function makeFakeGPUDevice(options) {
           pipeline: pass.pipelines.length ? pass.pipelines[pass.pipelines.length - 1] : null,
         });
       },
+      dispatchWorkgroupsIndirect(buffer, offset) {
+        pass.dispatches.push({ indirect: buffer, offset: offset || 0, pipeline: pass.pipelines.at(-1) ?? null });
+      },
       // executeBundles records a render-bundle replay. Tests assert on
       // executedBundles to prove the renderer replayed rather than re-encoded.
       executeBundles(bundles) {
@@ -4282,7 +4299,7 @@ function makeFakeGPUDevice(options) {
     pass.executedBundles = [];
     return pass;
   }
-  const device = {
+  const device = checkGPUBindings({
     lost: options && options.lost ? options.lost : new Promise(() => {}),
     features: new Set(timestampQuery ? ["timestamp-query"] : []),
     limits: timestampQuery ? { timestampPeriod: 1 } : {},
@@ -4479,7 +4496,7 @@ function makeFakeGPUDevice(options) {
     popErrorScope() {
       return { then(resolve) { return Promise.resolve(resolve(null)); }, catch() { return Promise.resolve(null); } };
     },
-  };
+  });
   // Render bundles are opt-in. Without createRenderBundleEncoder the renderer
   // takes the direct path, which is what every pre-existing harness test
   // asserts on. options.renderBundles: true turns the bundled path on so a test
@@ -4529,7 +4546,7 @@ function bootstrapChunkSources(bundleName) {
 function readBootstrapSrc(...names) {
   return names
     .map((name) => fs.readFileSync(
-      name.startsWith("../") ? path.join(__dirname, name) : path.join(__dirname, "bootstrap-src", name),
+      name.startsWith("../") ? path.join(__dirname, name) : path.join(__dirname, "bootstrap-src", name.replace(/^bootstrap-src\//, "")),
       "utf8",
     ))
     .join("\n");
@@ -4542,19 +4559,25 @@ function readBootstrapSrc(...names) {
 function readSceneMountSrc(options = {}) {
   const core = [
     "../runtime/scene3d/mount-backend.ts",
+    "../runtime/scene3d/mount-model-live.ts",
     "../runtime/scene3d/mount-webgl.ts",
     "../runtime/scene3d/mount-quality.ts",
     "../runtime/scene3d/overlays.ts",
     "../runtime/scene3d/mount-viewport.ts",
     "../runtime/scene3d/overlay-dom.ts",
     "../runtime/scene3d/mount-controls.ts",
+    "../runtime/scene3d/controls-runtime.ts",
     "../runtime/scene3d/mount-telemetry.ts",
     "../runtime/scene3d/hydrate-input.ts",
     "../runtime/scene3d/mount-lifecycle.ts",
     "../runtime/scene3d/mount.ts",
   ];
   const sources = options.leaves ? require("./scene3d-renderer-source-set.ts").orderedSceneSources(core, options.leaves) : core;
-  return require("./scene3d-renderer-source-set.ts").eraseTypeScriptAnnotations(readBootstrapSrc(...sources));
+  const source = readBootstrapSrc(...sources);
+  if (!erasedMountSources.has(source)) {
+    erasedMountSources.set(source, require("./scene3d-renderer-source-set.ts").eraseTypeScriptAnnotations(source));
+  }
+  return erasedMountSources.get(source);
 }
 
 // readBootstrapTailSrc joins every 30x-tail-*.js file in build order. The old
@@ -4652,6 +4675,8 @@ async function createBoardWebGPUHarness(options) {
 
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
   runScript(scene3DSource, env.context, "bootstrap-feature-scene3d.js");
+  runScript(opts.fresh ? freshFeatureBundleSource("scene3d-shadows", undefined) : readBuilt("bootstrap-feature-scene3d-shadows.js"), env.context, "bootstrap-feature-scene3d-shadows.js", undefined);
+  if ((opts as any).modelChunk) runScript(opts.fresh ? freshFeatureBundleSource("scene3d-model-hydration", undefined) : readBuilt("bootstrap-feature-scene3d-model-hydration.js"), env.context, "bootstrap-feature-scene3d-model-hydration.js", undefined);
   // The GPU instanced cull moved to bootstrap-feature-scene3d-compute.js. Any
   // board scene here carries instanced meshes, so the mount would fetch the
   // chunk in a browser. Load it the same way.
@@ -4659,6 +4684,21 @@ async function createBoardWebGPUHarness(options) {
     opts.fresh ? freshFeatureBundleSource("scene3d-compute") : bootstrapFeatureScene3DComputeSource,
     env.context,
     "bootstrap-feature-scene3d-compute.js",
+  );
+  // The GPU-driven host is its own chunk; the mount fetches it for a scene that
+  // turns GPU-driven drawing on.
+  runScript(
+    opts.fresh ? freshFeatureBundleSource("scene3d-gpu-driven-host", {}) : readBuilt("bootstrap-feature-scene3d-gpu-driven-host.js"),
+    env.context,
+    "bootstrap-feature-scene3d-gpu-driven-host.js",
+    undefined,
+  );
+  // The mount fetches this chunk for an authored shader on an instanced mesh.
+  runScript(
+    opts.fresh ? freshFeatureBundleSource("scene3d-instanced-shaders", {}) : readBuilt("bootstrap-feature-scene3d-instanced-shaders.js"),
+    env.context,
+    "bootstrap-feature-scene3d-instanced-shaders.js",
+    undefined,
   );
   await flushAsyncWork();
   assert.ok(env.context.__gosx_scene3d_api, "scene3d chunk must publish __gosx_scene3d_api");
@@ -4674,7 +4714,7 @@ async function createBoardWebGPUHarness(options) {
   runScript(scene3DWebGPUSource, env.context, "bootstrap-feature-scene3d-webgpu.js");
   runScript(opts.fresh ? freshFeatureBundleSource("scene3d-postfx-webgpu") : bootstrapFeatureScene3DPostFXWebGPUSource, env.context, "bootstrap-feature-scene3d-postfx-webgpu.js");
   // Renderer unit tests supply their leaves up front. Loader tests opt into an empty set.
-  for (const leaf of opts.rendererLeaves ?? ["webgpu-water", "webgpu-crowd"]) {
+  for (const leaf of opts.rendererLeaves ?? ["webgpu-water", "webgpu-crowd", "webgpu-post", "webgpu-ocean"]) {
     const name = "scene3d-" + leaf;
     const file = "bootstrap-feature-" + name + ".js";
     runScript(opts.fresh ? freshFeatureBundleSource(name) : readBuilt(file), env.context, file);
@@ -5396,6 +5436,8 @@ async function createComputeParticleHarness(fakeDevice, options) {
   };
   runScript(bootstrapFeatureScene3DWebGPUSource, env.context, "bootstrap-feature-scene3d-webgpu.js");
   runScript(bootstrapFeatureScene3DPostFXWebGPUSource, env.context, "bootstrap-feature-scene3d-postfx-webgpu.js");
+  // The post chain is its own chunk; a page with effects loads it.
+  runScript(String(readBuilt("bootstrap-feature-scene3d-webgpu-post.js")), env.context, "bootstrap-feature-scene3d-webgpu-post.js", undefined);
 
   const api = env.context.__gosx_scene3d_webgpu_api;
   const mount = new FakeElement("div", null);
@@ -5657,14 +5699,20 @@ function createWebGLRendererForPost(options) {
   if (opts.fresh) {
     runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
     runScript(freshFeatureBundleSource("scene3d"), env.context, "bootstrap-feature-scene3d.js");
+    // Crowd agents come from hydration, which loads this chunk first.
+    if ((opts as any).modelChunk) runScript(freshFeatureBundleSource("scene3d-model-hydration", undefined), env.context, "bootstrap-feature-scene3d-model-hydration.js", undefined);
     runScript(freshFeatureBundleSource("scene3d-compute"), env.context, "bootstrap-feature-scene3d-compute.js");
     runScript(freshFeatureBundleSource("scene3d-webgl"), env.context, "bootstrap-feature-scene3d-webgl.js");
+    // Loader tests opt out of the ocean chunk, which the mount fetches for a scene with an ocean.
+    if ((opts as any).oceanChunk !== false) runScript(freshFeatureBundleSource("scene3d-webgl-ocean", undefined), env.context, "bootstrap-feature-scene3d-webgl-ocean.js", undefined);
     runScript(freshFeatureBundleSource("scene3d-postfx-webgl"), env.context, "bootstrap-feature-scene3d-postfx-webgl.js");
   } else {
     runScript(bootstrapSource, env.context, "bootstrap.js");
     // The monolith keeps the renderers inline but not their post effects.
     runScript(bootstrapFeatureScene3DPostFXWebGLSource, env.context, "bootstrap-feature-scene3d-postfx-webgl.js");
   }
+  // The mount fetches this chunk for an authored shader on an instanced mesh.
+  runScript(opts.fresh ? freshFeatureBundleSource("scene3d-instanced-shaders", undefined) : readBuilt("bootstrap-feature-scene3d-instanced-shaders.js"), env.context, "bootstrap-feature-scene3d-instanced-shaders.js", undefined);
   const api = env.context.__gosx_scene3d_api;
   const registry = api.sceneBackendRegistry;
   const backend = registry.select({ webgl: true, webgl2: true, webgpu: false, canvas: false, canvas2d: false });

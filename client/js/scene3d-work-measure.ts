@@ -26,7 +26,8 @@ const scenes = {
 const scripts = new Map();
 function runBundle(name, context) {
   if (!scripts.has(name)) {
-    const source = ({ runtime: H.bootstrapRuntimeSource, engines: H.bootstrapFeatureEnginesSource, "scene3d-command": H.bootstrapFeatureScene3DCommandSource, scene3d: H.bootstrapFeatureScene3DSource, "scene3d-compute": H.bootstrapFeatureScene3DComputeSource, "scene3d-webgl": H.bootstrapFeatureScene3DWebGLSource, "scene3d-webgpu": H.bootstrapFeatureScene3DWebGPUSource })[name];
+    const source = ({ runtime: H.bootstrapRuntimeSource, engines: H.bootstrapFeatureEnginesSource, "scene3d-command": H.bootstrapFeatureScene3DCommandSource, scene3d: H.bootstrapFeatureScene3DSource, "scene3d-compute": H.bootstrapFeatureScene3DComputeSource, "scene3d-webgl": H.bootstrapFeatureScene3DWebGLSource, "scene3d-webgpu": H.bootstrapFeatureScene3DWebGPUSource,
+      "scene3d-webgpu-post": require("./built-runtime.ts").readBuilt("bootstrap-feature-scene3d-webgpu-post.js") })[name];
     // Use ordinary JS globals, as a browser does. Contextified VM globals make
     // numeric work tens of times slower and would dominate this counting test.
     const names = ["window", "globalThis", "document", "console", "navigator", "performance", "Date", "Math", "JSON", "requestAnimationFrame", "cancelAnimationFrame", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "fetch", "Image", "ResizeObserver", "IntersectionObserver", "MutationObserver", "getComputedStyle", "matchMedia", "WebGL2RenderingContext", "GPUBufferUsage", "GPUTextureUsage", "GPUShaderStage", "CustomEvent", "Event", "innerWidth", "innerHeight", "devicePixelRatio", "screen"];
@@ -215,11 +216,15 @@ async function mountScene(props, profileName, backend, options = {}) {
   const defaultLoader = env.document.scriptLoader;
   env.document.scriptLoader = function(url, element) {
     const names = { "/gosx/bootstrap-feature-engines.js": "engines", "/gosx/bootstrap-feature-scene3d-command.js": "scene3d-command" };
+    // The mount can ask for the renderer chunk this harness runs itself. A page
+    // runs a chunk once, so answer the request without running it again, which
+    // would replace the instrumented backend.
+    const preloaded = url === `/gosx/bootstrap-feature-scene3d-${backend}.js`;
     const name = names[url];
-    if (!name) return defaultLoader(url, element);
+    if (!name && !preloaded) return defaultLoader(url, element);
     env.fetchCalls.push({ url, init: {} });
     queueMicrotask(() => {
-      try { runBundle(name, c); element.onload?.({}); }
+      try { if (!preloaded) runBundle(name, c); element.onload?.({}); }
       catch (error) { element.onerror?.(error); }
     });
   };
@@ -227,6 +232,8 @@ async function mountScene(props, profileName, backend, options = {}) {
   runBundle("scene3d", c);
   runBundle("scene3d-compute", c);
   runBundle(`scene3d-${backend}`, c);
+  // The post chain is its own chunk; a page with effects loads it.
+  if (backend === "webgpu") runBundle("scene3d-webgpu-post", c);
   const registry = c.__gosx_scene3d_api.sceneBackendRegistry;
   if (options.directDraw) c.__gosx_scene3d_webgpu_render_bundles = false;
   const entry = registry.list().find(entry => entry.kind === backend);

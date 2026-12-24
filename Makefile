@@ -1,6 +1,7 @@
 GO ?= go
 GOFMT ?= gofmt
-GO_WASM_EXEC ?= $(shell $(GO) env GOROOT)/lib/wasm/go_js_wasm_exec
+# Go's js/wasm runtime has one thread and aborts when GOMAXPROCS is above 1.
+GO_WASM_EXEC ?= env GOMAXPROCS=1 $(shell $(GO) env GOROOT)/lib/wasm/go_js_wasm_exec
 NODE ?= node
 GZIP ?= gzip
 PERL ?= perl
@@ -105,9 +106,14 @@ test:
 # for nearly all of `go test ./...` wall time. CI runs this exhaustive
 # non-CLI partition beside test-cli. internal/citest discovers the packages,
 # proves the two partitions are disjoint and complete, and prints the exact
-# package counts before it delegates to `go test`.
+# package counts before it delegates to `go test`. UNIT_SHARD=0|1|2 runs one
+# third of the unit partition; unset, all unit packages run.
 test-unit:
+ifdef UNIT_SHARD
+	GOSX_CI_GO="$(GO)" $(GO) run ./internal/citest unit $(UNIT_SHARD)
+else
 	GOSX_CI_GO="$(GO)" $(GO) run ./internal/citest test unit
+endif
 
 .PHONY: test-budget-contract test-budget-derive
 test-budget-contract:
@@ -137,7 +143,7 @@ test-budget-cli:
 test-budget-derive:
 	GOWORK=off $(GO) test ./perf/budget -run 'Test(Derive|Transfer|Sensitivity)'
 
-# CI runs the two exhaustive name partitions separately. An ordinary test-cli
+# CI runs the three exhaustive name partitions separately. An ordinary test-cli
 # invocation still runs the full package with the same 25-minute timeout.
 test-cli:
 ifdef CLI_SHARD
@@ -248,6 +254,70 @@ test-netplay-wasm:
 bench-netplay:
 	GOWORK=off $(GO) test -run '^$$' -bench . -benchmem ./netplay
 
+# test-api fails on an exported Go API break since the last release that is not
+# written down, so importers are not surprised.
+.PHONY: test-api
+test-api:
+	GOWORK=off $(GO) run ./scripts/apigate
+
+# test-static keeps new staticcheck findings and dead code out. STATIC_BASE is
+# the base commit: the baseline may not grow past it. Without origin/main the
+# gate says so instead of skipping that check.
+STATIC_BASE ?= $(shell git merge-base HEAD origin/main 2>/dev/null || echo origin/main)
+.PHONY: test-static test-static-update
+test-static:
+	GOWORK=off $(GO) test -count=1 ./scripts/staticgate
+	GOWORK=off $(GO) run ./scripts/staticgate -base "$(STATIC_BASE)"
+
+test-static-update:
+	GOWORK=off $(GO) run ./scripts/staticgate -update -base "$(STATIC_BASE)"
+
+# vet-wasm-tests type-checks every package of every module for js/wasm and
+# Windows, test files included: build-wasm-all compiles no test files, and
+# staticcheck only builds the packages that have files of their own there.
+.PHONY: vet-wasm-tests
+vet-wasm-tests:
+	@set -eu; modules=$$(GOWORK=off $(GO) run ./scripts/ciscope modules); \
+	for m in . $$modules; do \
+		for system in js/wasm windows/amd64; do \
+			os=$${system%/*}; arch=$${system#*/}; \
+			echo "== $$m $$system"; \
+			packages=$$(cd "$$m" && GOWORK=off GOOS=$$os GOARCH=$$arch $(GO) list ./...); \
+			if [ -z "$$packages" ]; then echo "no packages, skipped"; continue; fi; \
+			(cd "$$m" && GOWORK=off GOOS=$$os GOARCH=$$arch $(GO) vet -buildtags ./...); \
+		done; \
+	done
+
+test-static: vet-wasm-tests
+
+# test-deps keeps untidy modules, unexplained dependencies and new known
+# vulnerabilities out.
+DEPGATE_BASE ?= origin/main
+.PHONY: test-deps
+test-deps:
+	GOWORK=off $(GO) run ./scripts/depgate -base $(DEPGATE_BASE) $(DEPGATE_FLAGS)
+
+# prove-fix protects against a fix without a test that fails on BASE.
+# check-commits-build protects git bisect: every commit must build.
+# check-pr-text protects the pull request record; BODY is your text in a file.
+# test-pr-gates tests those gates.
+BASE ?= origin/main
+HEAD ?= HEAD
+.PHONY: prove-fix check-commits-build check-pr-text test-pr-gates
+prove-fix:
+	GOWORK=off $(GO) run ./scripts/provefix -base "$(BASE)"
+
+check-commits-build:
+	bash scripts/check-commits-build.sh "$(BASE)" "$(HEAD)"
+
+check-pr-text:
+	@[ -n "$(BODY)" ] || { echo "BODY is missing: make check-pr-text BODY=<file with your text>"; exit 2; }
+	GOWORK=off $(GO) run ./scripts/prtext -body "$(BODY)"
+
+test-pr-gates:
+	GOWORK=off $(GO) test -count=1 ./scripts/provefix ./scripts/prtext
+	bash scripts/check-commits-build-test.sh
+
 .PHONY: test-telemetry-fuzz
 test-telemetry-fuzz:
 	GOWORK=off GOMAXPROCS=$(FUZZ_PARALLEL) $(GO) test ./server -run '^$$' -fuzz FuzzTrustedProxyResolution -fuzztime=$(FUZZTIME) -parallel=$(FUZZ_PARALLEL) -timeout=$(FUZZ_TIMEOUT)
@@ -306,7 +376,7 @@ test-js:
 	$(MAKE) test-runtime-types
 	# These Go tests inspect runtime TypeScript and JSON outside their package;
 	# bypass Go's package cache so source-only renderer edits are always seen.
-	GOWORK=off $(GO) test -count=1 -tags '$(BOOTSTRAP_GRAMMAR_TAGS)' ./internal/runtimebundle/... ./cmd/buildbootstrap/...
+	GOWORK=off $(GO) test -count=1 -tags '$(BOOTSTRAP_GRAMMAR_TAGS)' ./internal/runtimebundle/... ./internal/webgpulimits/... ./cmd/buildbootstrap/...
 	GOWORK=off $(GO) run -tags '$(BOOTSTRAP_GRAMMAR_TAGS)' ./cmd/buildbootstrap --check
 	$(MAKE) test-js-node
 
@@ -318,25 +388,28 @@ test-js:
 # NODE_TEST_GROUP splits the suite by file name, so a test's CI job never
 # moves when files are added: `runtime` is the client/js/runtime-NN-*.test.*
 # suites (js-tests runs it after the checks above), `scene3d` is the
-# scene3d-[a-o]*.test.* renderer contracts, `scene3d-b` is every other
-# scene3d-*.test.* file (names from p on, and any name outside a-o), and
-# `other` is every remaining file. The last three run in separate required CI
-# jobs. The scene3d split is by first letter after "scene3d-" because that
-# balanced the two jobs (about 250 s and 270 s of test time when measured file
-# by file, 9 November 2026). Unset, run all tests.
+# scene3d-[a-k]*.test.* renderer contracts, `scene3d-b` is scene3d-[l-s]*,
+# `scene3d-c` is every other scene3d-*.test.* file (names from t on, and any
+# name outside a-s), and `other` is every remaining file. The last four run in
+# separate required CI jobs. The scene3d split is by first letter after
+# "scene3d-" because that balanced the three jobs (about 380 s, 430 s and 450 s
+# of test time when measured file by file, 23 December 2026). Unset, run all
+# tests.
 # The file set matches the original shell globs, where `**` matched one level.
 JS_NODE_TEST_EXTENSIONS := js mjs ts mts
 JS_NODE_TESTS := $(foreach ext,$(JS_NODE_TEST_EXTENSIONS),$(wildcard client/js/*.test.$(ext) client/runtime/*/*.test.$(ext) scripts/*.test.$(ext)))
 JS_NODE_RUNTIME_TESTS := $(foreach ext,$(JS_NODE_TEST_EXTENSIONS),$(wildcard client/js/runtime-[0-9]*.test.$(ext)))
 JS_NODE_SCENE3D_ALL_TESTS := $(foreach ext,$(JS_NODE_TEST_EXTENSIONS),$(wildcard client/js/scene3d-*.test.$(ext)))
-JS_NODE_SCENE3D_TESTS := $(foreach ext,$(JS_NODE_TEST_EXTENSIONS),$(wildcard client/js/scene3d-[a-o]*.test.$(ext)))
-JS_NODE_SCENE3D_B_TESTS := $(filter-out $(JS_NODE_SCENE3D_TESTS),$(JS_NODE_SCENE3D_ALL_TESTS))
+JS_NODE_SCENE3D_TESTS := $(foreach ext,$(JS_NODE_TEST_EXTENSIONS),$(wildcard client/js/scene3d-[a-k]*.test.$(ext)))
+JS_NODE_SCENE3D_B_TESTS := $(foreach ext,$(JS_NODE_TEST_EXTENSIONS),$(wildcard client/js/scene3d-[l-s]*.test.$(ext)))
+JS_NODE_SCENE3D_C_TESTS := $(filter-out $(JS_NODE_SCENE3D_TESTS) $(JS_NODE_SCENE3D_B_TESTS),$(JS_NODE_SCENE3D_ALL_TESTS))
 # This file measures elapsed frame tails across async waits. Run it alone so
 # unrelated Node files and their Go subprocesses cannot consume its CPU budget.
 JS_NODE_TIMING_TESTS := client/js/w1-gpu-wireup.test.mts
 JS_NODE_PARALLEL_TESTS := $(filter-out $(JS_NODE_TIMING_TESTS),$(JS_NODE_TESTS))
 JS_NODE_OTHER_TESTS := $(filter-out $(JS_NODE_RUNTIME_TESTS) $(JS_NODE_SCENE3D_ALL_TESTS) $(JS_NODE_TIMING_TESTS),$(JS_NODE_TESTS))
 NODE_TEST_GROUP ?=
+NODE_TEST_SHARD ?=
 #
 # JS_TEST_NODE_OPTIONS caps the heap of the test runner and of every test file
 # process it starts (they inherit NODE_OPTIONS). A runaway test then fails fast
@@ -352,22 +425,68 @@ JS_TEST_NODE_OPTIONS ?= --max-old-space-size=2048 --heapsnapshot-near-heap-limit
 # (the Go cache makes later runs cheap) so test processes do not each start Go.
 JS_BUILT_RUNTIME_ROOT = GOSX_BUILT_RUNTIME_ROOT="$$(GOWORK=off $(GO) run ./runtimetest/cmd/root)"
 JS_TEST_NODE = $(JS_BUILT_RUNTIME_ROOT) NODE_OPTIONS="$(JS_TEST_NODE_OPTIONS) $$NODE_OPTIONS" $(NODE)
+define run_js_node_files
+	@if [ -z "$(NODE_TEST_SHARD)" ]; then \
+		set -e; $(JS_TEST_NODE) --test $(1); \
+	else \
+		set -eu; \
+		spec="$(NODE_TEST_SHARD)"; \
+		case "$$spec" in \
+			*[!0-9/]*|""|*/*/*|/*|*/) echo "NODE_TEST_SHARD must be <index>/<total> (0-based); got $$spec" >&2; exit 2 ;; \
+		esac; \
+		idx="$${spec%%/*}"; tot="$${spec#*/}"; \
+		if [ "$$tot" -lt 1 ] || [ "$$idx" -ge "$$tot" ]; then \
+			echo "NODE_TEST_SHARD index must satisfy 0 <= index < total; got $$spec" >&2; exit 2; \
+		fi; \
+		files="$$(printf '%s\n' $(1) | LC_ALL=C sort | awk -v idx="$$idx" -v tot="$$tot" 'NF && ((NR-1)%tot)==idx')"; \
+		if [ -z "$$files" ]; then \
+			echo "NODE_TEST_SHARD=$$spec selected 0 test files" >&2; exit 2; \
+		fi; \
+		echo "test-js-node: group=$(NODE_TEST_GROUP) shard=$$spec files=$$(printf '%s\n' "$$files" | wc -l | tr -d ' ')"; \
+		set +u; \
+		$(JS_TEST_NODE) --test $$files; \
+	fi
+endef
 test-js-node:
 ifeq ($(NODE_TEST_GROUP),)
 	$(JS_TEST_NODE) --test --test-concurrency=1 $(JS_NODE_TIMING_TESTS)
-	$(JS_TEST_NODE) --test $(JS_NODE_PARALLEL_TESTS)
+	$(call run_js_node_files,$(JS_NODE_PARALLEL_TESTS))
 else ifeq ($(NODE_TEST_GROUP),runtime)
-	$(JS_TEST_NODE) --test $(JS_NODE_RUNTIME_TESTS)
+	$(call run_js_node_files,$(JS_NODE_RUNTIME_TESTS))
 else ifeq ($(NODE_TEST_GROUP),scene3d)
-	$(JS_TEST_NODE) --test $(JS_NODE_SCENE3D_TESTS)
+	$(call run_js_node_files,$(JS_NODE_SCENE3D_TESTS))
 else ifeq ($(NODE_TEST_GROUP),scene3d-b)
-	$(JS_TEST_NODE) --test $(JS_NODE_SCENE3D_B_TESTS)
+	$(call run_js_node_files,$(JS_NODE_SCENE3D_B_TESTS))
+else ifeq ($(NODE_TEST_GROUP),scene3d-c)
+	$(call run_js_node_files,$(JS_NODE_SCENE3D_C_TESTS))
 else ifeq ($(NODE_TEST_GROUP),other)
 	$(JS_TEST_NODE) --test --test-concurrency=1 $(JS_NODE_TIMING_TESTS)
-	$(JS_TEST_NODE) --test $(JS_NODE_OTHER_TESTS)
+	$(call run_js_node_files,$(JS_NODE_OTHER_TESTS))
 else
-	$(error NODE_TEST_GROUP must be empty, runtime, scene3d, scene3d-b or other; got $(NODE_TEST_GROUP))
+	$(error NODE_TEST_GROUP must be empty, runtime, scene3d, scene3d-b, scene3d-c or other; got $(NODE_TEST_GROUP))
 endif
+
+# test-shaders runs every test that checks shader source with naga or
+# glslangValidator. Without those tools the tests skip, or pass unchecked, so
+# this target requires both. It finds the files by content: a new shader test
+# joins by naming its validator, and a Go one needs Naga in its name too.
+SHADER_VALIDATORS := \bnaga\b|glslangValidator
+SHADER_NODE_TESTS = $(shell git grep -lE '$(SHADER_VALIDATORS)' -- 'client/js/*.test.*' 'client/runtime/*/*.test.*')
+# render/gpu/native is a module of its own: go test cannot reach it from here.
+# Its tests use the Go naga library, and native-scene-parity.yml runs them.
+SHADER_GO_PACKAGES = $(sort $(dir $(shell git grep -lE '$(SHADER_VALIDATORS)' -- '*_test.go' ':(exclude)render/gpu/native')))
+.PHONY: test-shaders
+test-shaders:
+	naga --version
+	glslangValidator --version
+	GOSX_REQUIRE_NAGA=1 GOSX_REQUIRE_NAGA_HLSL=1 $(JS_TEST_NODE) --test $(SHADER_NODE_TESTS)
+	GOWORK=off $(GO) test -count=1 -v -run Naga $(addprefix ./,$(SHADER_GO_PACKAGES))
+
+# test-temporal-metrics tests the image metrics of the temporal reference tool.
+# It needs numpy.
+.PHONY: test-temporal-metrics
+test-temporal-metrics:
+	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/scene3d-temporal-reference -p 'test_*.py'
 
 # test-editor builds, vets and tests the nested editor module.
 #
@@ -413,9 +532,10 @@ test-wasm:
 	# break the browser build of game unnoticed.
 	GOMAXPROCS=1 GOOS=js GOARCH=wasm $(GO) test -exec="$(GO_WASM_EXEC)" ./game/...
 	GOMAXPROCS=1 GOOS=js GOARCH=wasm $(GO) test -exec="$(GO_WASM_EXEC)" ./client/browser ./internal/browserdom ./internal/jsreentry ./hub/socket ./engine/wasm ./netplay/client
-	# TestBakeShorelineTexelsMatchAcrossEncodings runs here to prove the browser's
-	# uncompressed shoreline PNG decodes to the same texels as the native one.
-	GOMAXPROCS=1 GOOS=js GOARCH=wasm $(GO) test -exec="$(GO_WASM_EXEC)" ./scene -run '^Test(InstanceStream|StreamWriter|CameraWriter|StartParticleBurst|Surface|FrameRejection|DecalPoolPublish|BakeShorelineTexels)'
+	# All of scene, about 20 seconds: a list of names here let worker tests break
+	# unnoticed. TestBakeShorelineTexelsMatchAcrossEncodings proves that the
+	# browser's uncompressed shoreline PNG decodes to the native one's texels.
+	GOMAXPROCS=1 GOOS=js GOARCH=wasm $(GO) test -exec="$(GO_WASM_EXEC)" ./scene
 
 test-wasm-islands:
 	GOMAXPROCS=1 GOOS=js GOARCH=wasm $(GO) test -tags='gosx_tiny_runtime gosx_tiny_islands_only' -exec="$(GO_WASM_EXEC)" ./client/wasm
@@ -572,7 +692,8 @@ endif
 # `go test -tags browser ./perf/...` still skips, which is right for a machine
 # without Chrome.
 test-perf-browser:
-	GOSX_REQUIRE_CHROME=1 $(GO) test -tags browser -timeout 10m ./perf/...
+	GOSX_REQUIRE_CHROME=1 $(GO) test -tags browser -timeout 10m ./perf ./perf/perftest
+	GOSX_REQUIRE_CHROME=1 $(GO) test -tags browser -timeout 10m -run '^Test(RemoteBrowserEnvironmentSmoke|RuntimeJSONProbe)' ./perf/ouroboros
 
 # Requires OUROBOROS_SMOKE_BASELINE to point at a committed smoke artifact.
 # CI intentionally does not invoke this until that versioned browser capture lands.
@@ -629,7 +750,7 @@ wire-gate:
 	$(SHELL) ./scripts/wire-gate.sh
 
 # wire-gate-update rewrites perf/budgets/wire.json to the current measurements.
-# Limits only move down; a raise needs `-allow-raise` and a reason in the
+# Limits only move down; a raise needs `-allow-raise` and a new reason in the
 # route's raiseReason or raise map, which the CI ratchet check enforces.
 wire-gate-update:
 	WIRE_GATE_MODE=update $(SHELL) ./scripts/wire-gate.sh
@@ -690,6 +811,9 @@ test-docs-deploy:
 
 test-release-workflow:
 	sh scripts/check-release-workflow-topology.sh
+	sh scripts/check-release-ci-test.sh
+	sh scripts/check-release-source-truth-test.sh
+	sh scripts/corpus/consumed_test.sh
 	sh scripts/corpus/waived_test.sh
 	sh scripts/corpus/run_test.sh
 	bash scripts/corpus/receipt_test.sh
@@ -742,7 +866,7 @@ release-gate:
 	@git archive --format=zip -o /dev/null HEAD
 	@echo "release-gate: all gates passed"
 
-ci: release-gate fmt-check verify-danmuji lint-deterministic test-ci-partitions test test-telemetry test-island-aot test-wasmgen test-perf-graph build-wasm-all test-telemetry-wasm test-water-prod wire-gate test-race test-fuzz-smoke test-js test-editor test-nested-modules test-wasm test-wasm-islands test-motion-parity test-physics-parity test-vm-parity wasm-size-budget wasm-heap-gate test-e2e test-perf-browser perf-budget-ci test-desktop test-desktop-macos build-cli build-desktop-windows build-desktop-macos build-runtime
+ci: test-api test-static test-deps test-pr-gates release-gate fmt-check verify-danmuji lint-deterministic test-ci-partitions test test-telemetry test-island-aot test-wasmgen test-perf-graph build-wasm-all test-telemetry-wasm test-water-prod wire-gate test-race test-fuzz-smoke test-js test-editor test-nested-modules test-wasm test-wasm-islands test-motion-parity test-physics-parity test-vm-parity test-temporal-metrics wasm-size-budget wasm-heap-gate test-shaders test-e2e test-perf-browser perf-budget-ci test-desktop test-desktop-macos build-cli build-desktop-windows build-desktop-macos build-runtime
 
 .PHONY: test-assetmeasure
 test-assetmeasure:

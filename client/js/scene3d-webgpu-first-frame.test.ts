@@ -124,11 +124,45 @@ test("a pipeline discovered inside the main pass never acquires or submits the c
   } finally { h.renderer.dispose(); }
 });
 
+for (const kind of ["ssao", "gtao", "ssr"]) test(`${kind} that compiles late joins without dropping a frame`, async () => {
+  // Late work resolves only when released, as on a cold shader cache.
+  const held: (() => void)[] = [], late = new RegExp(kind === "ssr" ? "ssr" : "gtao");
+  let release = false;
+  const h = await createBoardWebGPUHarness({ fresh: true, configureDevice(device: any) {
+    const create = device.createRenderPipeline.bind(device);
+    device.createRenderPipelineAsync = (desc: any) => {
+      const pipeline = create(desc);
+      return late.test(desc.label) && !release ? new Promise<unknown>(resolve => held.push(() => resolve(pipeline))) : Promise.resolve(pipeline);
+    };
+  } });
+  try {
+    const scene = firstScene(h.env.context.__gosx_scene3d_api, true);
+    scene.postEffects.unshift({ kind });
+    let now = 0;
+    const frame = async () => {
+      const from = h.fake.state.renderPasses.length;
+      const result = h.renderer.render(scene, { width: 64, height: 64 }, { nowMS: now += 16, active: true });
+      await flushAsyncWork();
+      return { result, prepass: h.fake.state.renderPasses.slice(from).some((pass: any) => pass.descriptor.label === "gosx-normal-roughness" && pass.draws.length > 0) };
+    };
+    for (let i = 0; i < 6; i++) await frame();
+    assert.ok(held.length > 0, "the effect's pipelines are still compiling");
+    const waiting = await frame();
+    assert.equal(waiting.result, "submitted", "the scene draws without the effect");
+    assert.equal(waiting.prepass, false);
+    release = true;
+    for (const resolve of held) resolve();
+    await flushAsyncWork();
+    const joined: { result: string; prepass: boolean }[] = [];
+    for (let i = 0; i < 4; i++) joined.push(await frame());
+    assert.deepEqual(joined.map(f => f.result), ["submitted", "submitted", "submitted", "submitted"]);
+    assert.equal(joined[0].prepass, true, "the effect joins on the first frame after its pipelines are ready");
+  } finally { h.renderer.dispose(); }
+});
+
 test("reflection capture binds the acquired canvas view after deferred encoding", async () => {
   const h = await createBoardWebGPUHarness({ fresh: true });
   try {
-    const create = h.fake.device.createRenderPipeline.bind(h.fake.device);
-    h.fake.device.createRenderPipeline = desc => Object.assign(create(desc), { getBindGroupLayout: () => h.fake.device.createBindGroupLayout({ entries: [] }) });
     const group = h.fake.device.createBindGroup.bind(h.fake.device);
     h.fake.device.createBindGroup = desc => {
       for (const entry of desc.entries) if (entry.binding === 0 && !entry.resource.buffer && desc.entries[1]?.resource?.__kind === "textureView") {

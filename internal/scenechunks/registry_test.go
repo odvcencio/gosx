@@ -31,7 +31,7 @@ func TestRegistryBrowserAndBuildContracts(t *testing.T) {
 			t.Errorf("missing demand order %d", i)
 		}
 	}
-	if len(Legacy()) != 19 || Legacy()[11].Key != NeuralML || Legacy()[15].Key != Optics || Legacy()[16].Key != StudioIBL || Legacy()[17].Key != PlanarReflector || Legacy()[18].Key != SelenaEffect {
+	if len(Legacy()) != 22 || Legacy()[11].Key != NeuralML || Legacy()[15].Key != Optics || Legacy()[16].Key != StudioIBL || Legacy()[17].Key != PlanarReflector || Legacy()[18].Key != SelenaEffect || Legacy()[19].Key != GPUDriven || Legacy()[20].Key != Foliage || Legacy()[21].Key != WaterWakes {
 		t.Fatalf("public flag contract changed: %d entries", len(Legacy()))
 	}
 	for _, tc := range []struct {
@@ -62,6 +62,19 @@ func TestRegistryBrowserAndBuildContracts(t *testing.T) {
 			if selenaSpec.Sources[i] != want {
 				t.Errorf("%s source[%d] = %q, want %q", SelenaEffect, i, selenaSpec.Sources[i], want)
 			}
+		}
+	}
+	for _, tc := range []struct {
+		key, api, content string
+		demand, legacy    int
+	}{
+		{GPUDriven, "__gosx_scene3d_gpu_driven_api", "environment.gpuDriven.enabled", 29, 20},
+		{Foliage, "__gosx_scene3d_foliage_api", "environment.foliage.enabled", 30, 21},
+		{WaterWakes, "__gosx_scene3d_water_wakes_api", "environment.waterWakes.enabled", 31, 22},
+	} {
+		spec, ok := Lookup(tc.key)
+		if !ok || spec.APIKey != tc.api || spec.Content != tc.content || spec.DemandOrder != tc.demand || spec.LegacyOrder != tc.legacy || !spec.FeatureAsset {
+			t.Errorf("%s chunk contract = %+v, ok=%v", tc.key, spec, ok)
 		}
 	}
 }

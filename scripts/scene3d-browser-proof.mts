@@ -189,7 +189,7 @@ async function loadRoute(page: any, gpu: boolean, mode: Mode, evidence: any) {
     JSON.stringify(doc) + '</script><script src="/host-compat.js"></script>' +
     '<script data-gosx-script="bootstrap" data-gosx-scene3d-hair-sss-url="/bootstrap-feature-scene3d-hair-sss.js" ' +
     (mode === "cubic" || mode === "area" || mode === "sh" || movers || solar || cutouts || thin ? 'data-gosx-scene3d-command-url="/bootstrap-feature-scene3d-command.js" ' : "") +
-    (passes ? ["postfx-webgpu", "postfx-webgl", "depthfx", "smaa"].map(name =>
+    (passes ? ["postfx-webgpu", "postfx-webgl", "depthfx", "smaa", "shadows"].map(name =>
       `data-gosx-scene3d-${name}-url="/bootstrap-feature-scene3d-${name}.js" `).join("") : "") +
     'data-gosx-scene3d-neural-ml-url="/bootstrap-feature-scene3d-neural-ml.js" src="/bootstrap.js"></script></body></html>';
   const png = await reliefPNG(page);
@@ -358,8 +358,11 @@ async function movingObject(page: any, gpu: boolean, evidence: any) {
           mount[key] = null;
           w[flag] = true;
         }
+        const drawn = h.getFrameStats().completeFrames, stepLimit = performance.now() + 4000;
         await h.applyCommands([{ kind: 2, objectId: "target", data: { x } }]);
-        await next();
+        // Software WebGL draws waiting commands as one frame after a slow one.
+        // Velocity needs a frame for every step, so wait until this one is drawn.
+        do await next(); while (h.getFrameStats().completeFrames === drawn && performance.now() < stepLimit);
       }
       const limit = performance.now() + 4000;
       while (!mount[key] && performance.now() < limit) await next();

@@ -181,7 +181,8 @@ function sceneCrowdGLShader(gl: any, type: number, source: string): any {
 // sceneCrowdShadeGLSL scales a fan's colour by its seeded brightness factor
 // (scene.Crowd.ShadeVariation, in uniform slot 18), in [1 - v, 1 + v / 2], from
 // the fan's seed alone so every level of detail gives one fan the same colour.
-// Without shade the text comes back untouched.
+// Without shade the text comes back untouched. The bundle build shortens the
+// shader's spacing and numbers, so the anchor allows both spellings.
 function sceneCrowdShadeGLSL(text: string, shade: boolean): string {
   if (!shade) return text;
   // The shipped bundle strips indentation and renames locals. Match the full

@@ -181,6 +181,31 @@ function createMockWebGL2(options = {}) {
   return gl;
 }
 
+test("interleaved VAO attribute keys track mutations, first size and generation", () => {
+  const ctx = createTurboContext();
+  const cache = ctx.sceneWebGLCreateVAOCache(4);
+  const buffer = {};
+  const a: any = { location: 1, buffer, size: 3, offset: 16, stride: 64 };
+  const b = { ...a, location: 2, offset: 32 };
+  const key = () => ctx.sceneWebGLBuildVAOKey(cache, [a, b], null).key;
+  const first = key();
+  assert.equal(key(), first);
+  for (const [field, value] of Object.entries({location: 3, size: 2, type: 5121, integer: true,
+    normalized: true, stride: 72, offset: 44, divisor: 1})) {
+    const old = b[field];
+    b[field] = value;
+    assert.notEqual(key(), first, field);
+    b[field] = old;
+    assert.equal(key(), first);
+  }
+  a.byteLength = 256;
+  const sized = key();
+  assert.notEqual(sized, first);
+  assert.equal(key(), sized);
+  ctx.sceneWebGLInvalidateVAOBuffer(null, cache, buffer, 256);
+  assert.notEqual(key(), sized);
+});
+
 test("VAO cache hits on identical geometry/layout/divisor, misses on divisor/layout changes, and auto-invalidates on resize, replace, context loss, and disposal", () => {
   const ctx = createTurboContext();
   const gl = createMockWebGL2();
@@ -465,7 +490,7 @@ test("WebGL backend module-level typeof-guarded safe hooks never throw Reference
   assert.match(fragment, /lightType == 5/);
   assert.equal(
     crypto.createHash("sha256").update(fragment).digest("hex"),
-    "b8fd49600e08c6496393a6bf0f384951e5118562b6dda56b35bcdd7c52da2f21"
+    "ec9db08e5c8508f83958043c023b938c6ad8c087cc8cd2bab1c158181140b5b4"
   );
   const cloud = vm.runInContext("SCENE_CLOUD_GLSL", env.context);
   assert.doesNotMatch(cloud, /\bfma\s*\(/);
@@ -709,4 +734,40 @@ test("rectangular lights reuse the light block and upload the fitted table once 
   assert.equal(pool.uboLights.buffer, buffer);
   ctx.sceneWebGLDisposeUBOPool(gl, pool);
   assert.ok(!gl.buffers.has(buffer));
+});
+
+test("instanced mesh VAOs reuse bound streams without synchronous attribute queries", () => {
+  const source = readSceneRendererBackendSrc("webgl", { availableSources: architecture.sourceSets.webgl.sources });
+  const gl: any = createMockWebGL2();
+  gl.getVertexAttrib = gl.getVertexAttribOffset = () => assert.fail("attribute readback during submit");
+  const pos = gl.createBuffer(), matrix = gl.createBuffer(), color = gl.createBuffer();
+  const ctx = createTurboContext({ gl, staticMeshArrayVBOs: new WeakMap(), ensureStaticArrayVBO: () => pos });
+  for (const name of ["sceneInstancedAttributeCapacity", "bindInstancedVertexAttribute", "bindInstanceMatrixAttributes",
+    "bindInstanceColors", "sceneWebGLDrawInstancedMeshGeometry"]) {
+    const start = source.indexOf("function " + name + "(");
+    assert.ok(start >= 0, name);
+    const end = source.indexOf("\n" + (name.startsWith("bind") || name === "sceneInstancedAttributeCapacity" ? "    " : "  ") + "}", start);
+    assert.ok(end > start, name);
+    vm.runInContext(transpileTS(source.slice(start, source.indexOf("}", end) + 1)), ctx);
+  }
+  const bindings: any[] = [];
+  assert.equal(ctx.bindInstancedVertexAttribute(0, new Float32Array(9), 3, [0, 0, 0], bindings), 3);
+  assert.equal(ctx.bindInstancedVertexAttribute(-1, null, 3, [0, 1, 0], bindings), 0);
+  ctx.bindInstanceMatrixAttributes(2, bindings, matrix, 128);
+  ctx.bindInstanceColors({ attributes: { instanceColor: 6 } }, color, bindings);
+  assert.deepEqual(bindings.map((b: any) => [b.location, b.buffer, b.stride || 0, b.offset || 0, b.divisor || 0]), [
+    [0, pos, 0, 0, 0], [2, matrix, 64, 0, 1], [3, matrix, 64, 16, 1],
+    [4, matrix, 64, 32, 1], [5, matrix, 64, 48, 1], [6, color, 0, 0, 1],
+  ]);
+  const state = ctx.sceneWebGLGetTurboState(gl);
+  state.instancedDrawInfo = { bindings, program: {} };
+  const draw = () => ctx.sceneWebGLDrawInstancedMeshGeometry(gl, new WeakMap(), new Set(), {}, 3, 2);
+  draw();
+  draw();
+  assert.equal(state.vaoCache.stats.misses, 1);
+  assert.equal(state.vaoCache.stats.hits, 1);
+  state.instancedDrawInfo.bindings = bindings.slice(0, -1);
+  draw();
+  assert.equal(state.vaoCache.stats.misses, 2, "disabling per-instance color changes the layout");
+  assert.equal(gl.ops.filter((op: any) => op[0] === "drawArraysInstanced").length, 3);
 });

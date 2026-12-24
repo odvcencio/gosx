@@ -38,6 +38,8 @@ const cascadeCount = 3
 // Not safe for concurrent use.
 type Renderer struct {
 	materialDiagnostics materialDiagnosticsCache
+	unsupported         unsupportedDiagnostics
+	placeholders        []engine.RenderDiagnostic
 
 	device        gpu.Device
 	surface       gpu.Surface
@@ -789,8 +791,8 @@ func (r *Renderer) Destroy() {
 //
 // A steady-state frame allocates nothing on the Go heap. prepareMeshStates
 // caches every per-mesh key, resource, and material across frames, and
-// recordCullPass fingerprints the instance transforms so unchanged geometry
-// costs no upload.
+// recordCullPass compares the instance transforms with the last upload, so
+// unchanged geometry costs no upload.
 //
 // Pre-batched Passes data (legacy) still goes through the unlit pipeline and
 // does not cast shadows — R3 revisits this when the pass data grows normals.
@@ -1164,6 +1166,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		r.staticShadowPassCount++
 	}
 
+	// Publish after the passes, so an image replaced in this frame is listed.
+	r.stats.setUnsupported(r.unsupported.update(b, r.placeholders))
+
 	// After submission, kick off the async pick readback if one was queued.
 	// Runs in a goroutine — the frame completes immediately.
 	r.finishPickReadback()
@@ -1381,10 +1386,9 @@ func (r *Renderer) runExternalPasses(enc gpu.CommandEncoder, phase compute.PassP
 // and dispatches the culling compute shader for every InstancedMesh in the
 // bundle. The compacted output + draw args land in GPU buffers that the
 // main pass reads later via DrawIndirect.
-// The instance upload is fingerprinted: a mesh whose transforms did not change
-// since the last frame keeps the bytes already resident in its input buffer.
-// Static geometry therefore costs one hash pass over the source transforms and
-// no upload at all.
+// A mesh whose transforms did not change since the last frame keeps the bytes
+// already resident in its input buffer. Static geometry therefore costs one
+// comparison of the source transforms and no upload at all.
 func (r *Renderer) recordCullPass(enc gpu.CommandEncoder, b engine.RenderBundle, frustum [6][4]float32, cascades cascadeData) error {
 	if len(r.meshStates) == 0 {
 		return nil
@@ -1408,14 +1412,11 @@ func (r *Renderer) recordCullPass(enc gpu.CommandEncoder, b engine.RenderBundle,
 		drawable++
 		cull := st.cull
 		transforms := b.InstancedMeshes[i].Transforms
-		hash := instanceTransformHash(transforms, st.instanceCount, st.pickBase)
-		if !cull.haveUpload || cull.uploadedHash != hash || cull.uploadedCount != st.instanceCount {
+		if !cull.holds(transforms, st.instanceCount, st.pickBase) {
 			records := r.instanceScratch(st.instanceCount * instanceRecordStride)
 			instanceRecordInto(records, transforms, st.instanceCount, st.pickBase)
 			r.device.Queue().WriteBuffer(cull.inputBuf, 0, records)
-			cull.uploadedHash = hash
-			cull.uploadedCount = st.instanceCount
-			cull.haveUpload = true
+			cull.remember(transforms, st.instanceCount, st.pickBase)
 		}
 		r.device.Queue().WriteBuffer(cull.drawArgsBuf, 0, r.drawArgsResetBytes(uint32(st.vertexCount)))
 		// Pass the live instance count so the kernel bounds its threads on
@@ -1951,7 +1952,9 @@ func (r *Renderer) buildMaterialSampler() error {
 		AddressU:     gpu.AddressRepeat,
 		AddressV:     gpu.AddressRepeat,
 		AddressW:     gpu.AddressRepeat,
-		Label:        "bundle.material.sampler",
+		// The browser renderer's material samplers use the same value.
+		MaxAnisotropy: 8,
+		Label:         "bundle.material.sampler",
 	})
 	if err != nil {
 		return fmt.Errorf("bundle.buildMaterialSampler: %w", err)
@@ -2501,7 +2504,10 @@ func resolveSceneLights(b engine.RenderBundle, out []packedLight) ([]packedLight
 		// color.rgb + range
 		lc := parseCSSColor(l.Color, [3]float32{1, 1, 1})
 		rec[8], rec[9], rec[10] = lc[0], lc[1], lc[2]
-		rec[11] = float32(l.Range)
+		// scene.Zero computes as 0, which is no limit.
+		if l.Range > 1e-20 {
+			rec[11] = float32(l.Range)
+		}
 
 		// params: decay, shadow bias, cast shadow, cone angle
 		decay := float32(l.Decay)
@@ -2516,7 +2522,11 @@ func resolveSceneLights(b engine.RenderBundle, out []packedLight) ([]packedLight
 		if l.CastShadow {
 			castShadow = 1
 		}
-		rec[12], rec[13], rec[14], rec[15] = decay, bias, castShadow, float32(l.Angle)
+		angle := float32(l.Angle)
+		if angle <= 0 && strings.EqualFold(l.Kind, "spot") {
+			angle = math.Pi / 6 // the cone the browser gives a spot light without one
+		}
+		rec[12], rec[13], rec[14], rec[15] = decay, bias, castShadow, angle
 
 		// groundPenumbra: hemisphere ground colour + spot penumbra
 		gc := parseCSSColor(l.GroundColor, [3]float32{0, 0, 0})

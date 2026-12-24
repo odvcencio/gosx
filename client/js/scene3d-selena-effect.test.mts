@@ -8,10 +8,12 @@ import { createBeautyShaderManifest } from "../../scripts/scene3d-beauty-showcas
 import {
   SELENA_CURL_PARTICLES_COMPUTE_WGSL,
   SELENA_CURL_PARTICLES_RENDER_WGSL,
+  SELENA_POST_BLOOM_WGSL,
   SELENA_POST_CINEMATIC_WGSL,
   createSelenaEffectController,
   createSelenaPostChainController,
 } from "../runtime/scene3d/selena-effect-wgpu.mts";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 type MockBuffer = { label: string; size: number; destroyed: number; destroy(): void };
 type MockTexture = { label: string; view: { textureLabel: string }; destroyed: number; createView(): { textureLabel: string }; destroy(): void };
@@ -34,16 +36,16 @@ function makeDevice() {
     buffers: [] as MockBuffer[],
     textures: [] as MockTexture[],
     writes: [] as MockWrite[],
-    bindGroups: [] as { entries: readonly { binding: number; resource: unknown }[] }[],
+    bindGroups: [] as { label?: string; entries: readonly { binding: number; resource: unknown }[] }[],
     computePipelines: [] as unknown[],
     renderPipelines: [] as unknown[],
     shaderModules: [] as { code: string }[],
     dispatches: [] as [number, number | undefined, number | undefined][],
     computePasses: 0,
-    renderPasses: [] as { descriptor: { colorAttachments: readonly unknown[] }; draws: [number, number | undefined][] }[],
+    renderPasses: [] as { descriptor: { label?: string; colorAttachments: readonly unknown[] }; draws: [number, number | undefined][] }[],
     nextId: 0,
   };
-  const device = {
+  const device = checkGPUBindings({
     queue: {
       writeBuffer(buffer: MockBuffer, offset: number, data: Float32Array): void {
         state.writes.push({ buffer, offset, data: new Float32Array(data) });
@@ -74,12 +76,13 @@ function makeDevice() {
       state.renderPipelines.push(pipeline);
       return pipeline;
     },
-    createBindGroup(descriptor: { entries: readonly { binding: number; resource: unknown }[] }): { entries: readonly { binding: number; resource: unknown }[] } {
-      const group = { entries: descriptor.entries };
+    createSampler(): object { return {}; },
+    createBindGroup(descriptor: { label?: string; entries: readonly { binding: number; resource: unknown }[] }): { entries: readonly { binding: number; resource: unknown }[] } {
+      const group = { label: descriptor.label, entries: descriptor.entries };
       state.bindGroups.push(group);
       return group;
     },
-  };
+  });
   const encoder = {
     beginComputePass(): MockComputePass {
       state.computePasses++;
@@ -167,16 +170,18 @@ test("Selena post chain writes every pass into alternating targets and returns t
   assert.ok(Math.abs(patch!.data[0]! - 1.4) < 1e-6);
 
   const result = post.draw(mock.encoder, sourceView as never, depthView as never);
-  assert.equal(mock.state.renderPasses.length, 3);
-  const attachments = mock.state.renderPasses.map((pass) => pass.descriptor.colorAttachments[0] as { view: unknown });
+  // Only the first pass keeps the default bloom strength above 0 here.
+  const chainPasses = mock.state.renderPasses.filter((pass) => pass.descriptor.label !== "selena-bloom");
+  assert.equal(chainPasses.length, 3);
+  const attachments = chainPasses.map((pass) => pass.descriptor.colorAttachments[0] as { view: unknown });
   assert.equal(attachments[0]!.view, mock.state.textures[0]!.view);
   assert.equal(attachments[1]!.view, mock.state.textures[1]!.view);
   assert.equal(attachments[2]!.view, mock.state.textures[0]!.view);
   assert.equal(post.outputIndex, 0);
   assert.equal(result, mock.state.textures[0]!.view);
   assert.equal(post.outputView, result);
-  assert.deepEqual(mock.state.renderPasses.map((pass) => pass.draws), [[[3, 1]], [[3, 1]], [[3, 1]]]);
-  const postGroups = mock.state.bindGroups.slice(-3);
+  assert.deepEqual(chainPasses.map((pass) => pass.draws), [[[3, 1]], [[3, 1]], [[3, 1]]]);
+  const postGroups = mock.state.bindGroups.filter((group) => group.label !== "selena-bloom-bind-group");
   assert.equal(postGroups[0]!.entries[0]!.resource, sourceView);
   assert.equal(postGroups[0]!.entries[1]!.resource, depthView);
   assert.equal(postGroups[1]!.entries[0]!.resource, mock.state.textures[0]!.view);
@@ -184,7 +189,9 @@ test("Selena post chain writes every pass into alternating targets and returns t
 
   post.dispose();
   post.dispose();
-  assert.deepEqual(mock.state.textures.map((texture) => texture.destroyed), [1, 1, 1]);
+  // Two ping targets, the fallback depth, and the glow and streak levels.
+  assert.equal(mock.state.textures.filter((texture) => !texture.label.startsWith("selena-bloom-")).length, 3);
+  assert.ok(mock.state.textures.every((texture) => texture.destroyed === 1));
   assert.deepEqual(mock.state.buffers.map((buffer) => buffer.destroyed), [1, 1, 1]);
 });
 
@@ -221,8 +228,44 @@ test("Naga accepts every standalone beauty shader and vertex module", { skip: !n
   }
 });
 
+// What one 640x360 pass with bloom encodes. The glow writes each texture going
+// down and all but the smallest again going up. The streak has one first level,
+// and two coarser ones twice over (thin and soft), of which one of each is added up.
+test("Selena bloom is shared by the passes of a chain and costs nothing at strength 0", () => {
+  const off = makeDevice();
+  const dark = createSelenaPostChainController(off.device, { width: 640, height: 360, passes: [{ params: { bloomStrength: 0 } }] });
+  dark.draw(off.encoder, { source: "scene-color" } as never);
+  assert.equal(off.state.renderPasses.length, 1);
+  assert.ok(!off.state.textures.some((texture) => texture.label.startsWith("selena-bloom-")));
+  assert.equal(dark.stats.textureBytes, 640 * 360 * 8);
+
+  const on = makeDevice();
+  const post = createSelenaPostChainController(on.device, { width: 640, height: 360, passCount: 2 });
+  post.draw(on.encoder, { source: "scene-color" } as never);
+  const names = on.state.textures.map((texture) => texture.label).filter((label) => label.startsWith("selena-bloom-"));
+  assert.deepEqual(names, [0, 1, 2, 3, 4].map((level) => `selena-bloom-glow-${level}`).concat([0, 1, 2].map((level) => `selena-bloom-streak-${level}`), [0, 1].map((level) => `selena-bloom-streak-soft-${level}`)));
+  const bloom = on.state.renderPasses.filter((pass) => pass.descriptor.label === "selena-bloom");
+  assert.equal(bloom.length, 2 * (2 * 5 - 1 + 7));
+  // Sizes in texels: the glow; the streak's thin levels; its soft levels.
+  const texels = [[320, 180], [160, 90], [80, 45], [40, 23], [20, 12], [80, 180], [20, 90], [5, 45], [20, 46], [5, 12]]
+    .reduce((sum, [width, height]) => sum + width! * height!, 0);
+  assert.equal(post.stats.textureBytes, (2 * 640 * 360 + texels) * 8);
+});
+
+test("Selena default passes share the default bloom strength, listed passes keep theirs", () => {
+  const strengths = (desc: Parameters<typeof createSelenaPostChainController>[1]): number[] => {
+    const mock = makeDevice();
+    createSelenaPostChainController(mock.device, desc);
+    return mock.state.writes.filter((write) => (write.buffer as MockBuffer).label.endsWith("-uniforms"))
+      .map((write) => Math.round(write.data[3]! * 1e4) / 1e4);
+  };
+  assert.deepEqual(strengths({ width: 64, height: 64, passCount: 1 }), [0.55]);
+  assert.deepEqual(strengths({ width: 64, height: 64, passCount: 4 }), [0.1375, 0.1375, 0.1375, 0.1375]);
+  assert.deepEqual(strengths({ width: 64, height: 64, passes: [{}, { params: { bloomStrength: 0.8 } }] }), [0.55, 0.8]);
+});
+
 test("effect shaders use the intended kernels without reserved identifier words", () => {
-  for (const source of [SELENA_CURL_PARTICLES_COMPUTE_WGSL, SELENA_CURL_PARTICLES_RENDER_WGSL, SELENA_POST_CINEMATIC_WGSL]) {
+  for (const source of [SELENA_CURL_PARTICLES_COMPUTE_WGSL, SELENA_CURL_PARTICLES_RENDER_WGSL, SELENA_POST_BLOOM_WGSL, SELENA_POST_CINEMATIC_WGSL]) {
     assert.doesNotMatch(source, /\b(?:target|meta|ref|filter|sample)\b/);
   }
   assert.match(SELENA_POST_CINEMATIC_WGSL, /bloomStrength/);

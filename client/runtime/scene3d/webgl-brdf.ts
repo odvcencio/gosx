@@ -8,9 +8,9 @@
 // gosxDirectBRDF returns the per-light BRDF (times NdotL by the caller) and
 // writes the specular part for selective bloom; gosxImageLight returns the
 // split-sum image light. Both read the per-pixel GosxLayer and gosx* globals
-// set up once in main. u_relief packs height source (x), UV depth (y), ORM (z).
-// Rect edges integrate in world/fitted space; LTC columns pack inv matrix + Fresnel.
+// set up once in main.
 const GLSL_BRDF = `
+// x is the bound height source, y the UV depth, z selects packed ORM.
 uniform vec3 u_relief;
 float gosxDepthAt(vec2 uv, vec2 dx, vec2 dy, int source) {
     if (source == 1) return 1.0 - textureGrad(u_roughnessMap, uv, dx, dy).a;
@@ -214,7 +214,7 @@ vec2 gosxDFGApprox(float NoV, float roughness) {
     return vec2(-1.04, 1.04) * a004 + r.zw;
 }
 vec2 gosxDFG(float NoV, float roughness) {
-#if GOSX_HDR_IBL
+#if GOSX_HDR_IBL == 1
     if (u_hasIBL) return textureLod(u_iblBRDFLUT, vec2(NoV, roughness), 0.0).rg;
 #endif
     return gosxDFGApprox(NoV, roughness);
@@ -286,6 +286,8 @@ vec4 gosxDiffuseTransmission(vec2 uv, vec4 thin, int mask) {
     return thin;
 }
 
+// Integrate the four spherical edges of a one-sided rectangle. The vector
+// stays in world space for diffuse light and in the fitted basis for GGX.
 vec3 gosxRectEdge(vec3 a, vec3 b) {
     float x = dot(a, b), y = abs(x);
     float t = (0.8543985 + (0.4965155 + 0.0145206 * y) * y) / (3.417594 + (4.1616724 + y) * y);
@@ -301,6 +303,7 @@ float gosxRectForm(vec3 edges, vec3 n) {
     return max((l*l + dot(edges,n)) / (l + 1.0), 0.0);
 }
 #ifdef GOSX_RECT_LTC
+// Columns hold the inverse matrix coefficients and the two Fresnel weights.
 mat3x2 gosxRectFit(int index) {
     highp uvec4 fit = gosxRectLTC[index];
     return mat3x2(unpackHalf2x16(fit.x), unpackHalf2x16(fit.y), unpackHalf2x16(fit.z));
@@ -323,15 +326,12 @@ vec3 gosxRectLTCSpecular(vec3 n, vec3 v, vec3 d, vec3 w, vec3 h, float rough, ve
     return (f0rgb * fit[2].x + (vec3(f90) - f0rgb) * fit[2].y) * gosxRectForm(edges, vec3(0,0,1));
 }
 #endif
-vec3 gosxRectLight(vec3 d, vec3 dir, vec2 size, vec3 n, vec3 v, vec3 base, vec3 through,
+// A rectangle at d from the surface, facing dir, with half edges w and h.
+vec3 gosxQuadLight(vec3 d, vec3 dir, vec3 w, vec3 h, vec3 n, vec3 v, vec3 base, vec3 through,
                    float rough, vec3 f0rgb, float f90, out vec3 spec) {
     spec = vec3(0);
-    dir = dot(dir,dir) > 1e-12 ? normalize(dir) : vec3(0,-1,0);
     float plane = dot(dir,d);
-    if (plane >= 0.0 || min(size.x,size.y) <= 0.0) return spec;
-    vec3 right = normalize(cross(abs(dir.z) > 0.9 ? vec3(1,0,0) : vec3(0,0,1), dir));
-    vec3 up = cross(right, dir);
-    vec3 w = right * (0.5 * size.x), h = up * (0.5 * size.y);
+    if (plane >= 0.0) return spec;
     vec3 edges = gosxRectEdges(d,w,h);
     float ff = gosxRectForm(edges,n);
     vec3 diffuse = base * ff + through * gosxRectForm(edges,-n);
@@ -345,7 +345,8 @@ vec3 gosxRectLight(vec3 d, vec3 dir, vec2 size, vec3 n, vec3 v, vec3 base, vec3 
     vec3 r = reflect(-v,n);
     float denom = dot(dir,r);
     vec3 offset = denom < -1e-5 ? r * (plane / denom) - d : vec3(0);
-    vec2 halfSize = 0.5 * size;
+    vec2 halfSize = vec2(length(w), length(h));
+    vec3 right = w / halfSize.x, up = h / halfSize.y;
     vec2 p = clamp(vec2(dot(offset,right),dot(offset,up)), -halfSize, halfSize);
     vec3 l = normalize(d + right*p.x + up*p.y);
     float nl = dot(n,l);
@@ -396,7 +397,7 @@ vec3 gosxCoatOver(vec3 base, vec3 coatRadiance, float NoV, GosxLayer layer, inou
     specular = specular * (1.0 - Ec) + coatRadiance * Ec;
     return base * (1.0 - Ec) + coatRadiance * Ec;
 }
-#if GOSX_HDR_IBL
+#if GOSX_HDR_IBL == 1
 vec3 gosxImageLight(vec3 N, vec3 V, float NoV, vec3 albedo, float metalness, float roughness, vec3 F0, float F90, vec3 specF0, float specF90, float transmission, GosxLayer layer, out vec3 specular) {
     vec3 Nr = rotateEnvY(N, u_envRotation);
     vec3 Rbent = reflect(-V, gosxAnisoBentNormal(N, V, gosxAnisoB, roughness, gosxAnisoStrength));

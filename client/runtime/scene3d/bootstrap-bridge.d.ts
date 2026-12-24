@@ -152,6 +152,7 @@ declare var sceneClamp: any;
 declare var sceneCloneHydrationModel: any;
 declare var sceneColorRGBA: any;
 declare function scenePackProbeSH(out: Float32Array | undefined, lights: any[], count: number, physical: boolean): Float32Array | undefined;
+declare function sceneEnvironmentSH(lights: any[], count: number, physical: boolean, environment: any): Float32Array;
 declare function sceneReliefBindings(mat: any, base: any[], hasAO: boolean): any;
 declare var sceneDragMatchesActivePointer: any;
 declare var sceneEulerMatrixInto: any;
@@ -220,6 +221,21 @@ declare var sceneProjectedSegmentsBounds: any;
 declare var sceneQualityLadder: any;
 declare var sceneQuatToEulerXYZ: any;
 declare var sceneRehydrateModelsAfterCommand: any;
+// What scene-motion.ts and mount-parts.ts use from the scene core.
+declare var sceneApplyTransitionPatch: any;
+declare var sceneCancelEntryTransition: any;
+declare var sceneCloneData: any;
+declare var sceneCloneTransitionData: any;
+declare var sceneDefaultTransitionPatch: any;
+declare var sceneFindById: any;
+declare var sceneLoadMotion: any;
+declare var sceneMaterialLookup: any;
+declare var sceneNormalizeEntryByKind: any;
+declare var sceneStartEntryTransition: any;
+declare var sceneTransitionBuildDelta: any;
+declare var sceneTransitionKey: any;
+declare var sceneTransitionStatePatch: any;
+declare var sceneTransitionTimingForPhase: any;
 declare var sceneRenderCamera: any;
 declare var sceneViewportCamera: any;
 declare var sceneResolveMaterialUniforms: any;
@@ -243,6 +259,8 @@ declare var sceneStateObjectsWithMaterials: any;
 declare var sceneStatePointsWithMaterials: any;
 declare var sceneStateSprites: any;
 declare var sceneStateRibbons: any;
+declare var sceneStateSplats: any;
+declare var sceneShowSplatPoster: any;
 declare var sceneTRSToMat4: any;
 declare var sceneTRSToMat4Into: any;
 declare var sceneTypedFloatArray: any;
@@ -269,6 +287,15 @@ declare var sceneSelenaLightingValue: any;
 declare var sceneSelenaShadowMapSlot: any;
 declare var sceneSelenaFrameLighting: any;
 declare var sceneSelenaWGPUTextureLayout: any;
+declare function sceneTextureChannelSource(image: any, descriptor: any): any;
+declare function sceneSelenaReplaceMarkedRegion(source: string, beginMarker: string, endMarker: string, replacement: string): { source: string; replaced: boolean };
+declare function sceneSelenaInsertAtMarker(source: string, marker: string, snippet: string, fallbackAnchor: string): string;
+declare function sceneLinearSRGBToDisplayP3(rgb: ArrayLike<number>): [number, number, number];
+declare function sceneLinearDisplayP3ToSRGB(rgb: ArrayLike<number>): [number, number, number];
+declare function sceneInstancedTypedArrayEqual(a: any, b: any): boolean;
+declare function sceneSRGBChannelToLinear(value: any): number;
+declare function sceneDielectricF0(ior: any): number;
+declare function sceneBloomBlur(radius: any): [number, number, number];
 declare var sceneDataTextureView: any;
 declare var sceneDataTextureSampler: any;
 declare var sceneDataTextureBind: any;
@@ -277,8 +304,12 @@ declare var sceneSkyPhysicalParams: any;
 declare var sceneSkyPhysicalShaderSource: any;
 declare var sceneSkyPhysicalSource: any;
 declare var sceneOceanUniformData: any;
-// The ocean passes ship in the same chunk as the renderer that calls them.
+// The ocean passes ship beside each renderer, in the ocean chunks and in
+// bootstrap.js. A chunk takes the renderer's helpers through its bind function.
+declare function bindOceanWebGL(helpers: any): void;
+declare function bindOceanWebGPU(helpers: any): void;
 declare function sceneOceanWebGLDraw(resources: any, gl: any, opts: any): void;
+declare function wgpuOceanCreate(resources: any, host: any, featureKey: number): any;
 declare function wgpuOceanDraw(resources: any, pass: any, opts: any): boolean;
 
 declare function createSceneWebGLMipBloom(host: any): any;
@@ -313,7 +344,7 @@ declare function sceneCloudWebGPUDraw(resources: any, device: any, pass: any, op
 declare function sceneCloudDispose(resources: any): void;
 
 declare function sceneAtmosphereBundle(bundle: any, meta: any): any;
-declare function sceneAtmosphereEffects(effects: any, env: any, meta: any): any;
+declare function sceneAtmosphereEffects(effects: any, env: any, meta: any, lights?: any): any;
 declare function sceneAtmosphereInverse(m: any): Float32Array;
 declare function createSceneAtmospherePostWebGL(host: any): any;
 declare function createSceneAtmospherePostWebGPU(host: any): any;
@@ -323,8 +354,13 @@ interface Window {
   __gosx_scene3d_elio_ocean: any;
   __gosx_scene3d_ocean_fft_surface: any;
   __gosx_scene3d_ocean_fft_api: any;
+  __gosx_scene3d_shadows_api: any;
+  __gosx_scene3d_instanced_shaders_api: any;
+  __gosx_scene3d_webgl_ocean_api: any;
+  __gosx_scene3d_webgpu_ocean_api: any;
   __gosx_scene3d_terrain_api: any;
   __gosx_scene3d_crowd_api: any;
+  __gosx_scene3d_hair_sss_wgpu_api: any;
   __gosx_scene3d_ribbon_api: any;
   __gosx_scene3d_ocean_fft_surface_gl: any;
   __gosx_elio_graph: any;
@@ -342,7 +378,8 @@ declare function sceneTransmissionMaterial(material: any): boolean;
 declare function sceneTransmissionDepthWrite(object: any, material: any, defaultWrite: boolean): boolean;
 declare function sceneTransmissionSettings(frameMeta: any, mount: any): { screen: boolean; levels: number };
 declare function sceneRenderBackground(background: any, effect: any): number[];
-declare function sceneTransmissionEffects(effects: any[], environment: any): any[];
+declare function sceneTransmissionEffects(effects: any[], environment: any, bundle?: any): any[];
+declare function sceneFrameLinear(effects: any[]): boolean;
 declare function sceneTransmissionVolume(material: any): number[];
 declare function sceneTransmissionPublish(mount: any, state: string): void;
 
@@ -352,6 +389,7 @@ declare var sceneScreenToRay: any;
 
 declare function sceneSpecularBloomRequested(effects: any[]): boolean;
 declare function sceneSpecularBloomEffects(bundle: any, effects: any[], backend: string, unsupported: boolean, mount: any): any[];
+declare namespace sceneSpecularBloomEffects { var failed: Set<string>; }
 declare function setSharedSignalValue(name: string, value: any): any;
 
 declare var scenePrepareCrowdColors: any;
@@ -375,3 +413,5 @@ interface GPUDevice {
   createBindGroupLayout(desc: GPUBindGroupLayoutDescriptor): GPUBindGroupLayout;
   createPipelineLayout(desc: GPUPipelineLayoutDescriptor): GPUPipelineLayout;
 }
+
+declare function sceneFogLights(config: any, lights: any): any[];

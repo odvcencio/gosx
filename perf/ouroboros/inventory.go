@@ -427,6 +427,11 @@ var inventoryResultCache = struct {
 func repositoryInventoryStamp(root string) (string, error) {
 	h := sha256.New()
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+		// Git and editors delete temporary files at any time. One that vanishes
+		// during the walk is not part of the state.
+		if path != root && errors.Is(walkErr, os.ErrNotExist) {
+			return nil
+		}
 		if walkErr != nil {
 			return walkErr
 		}
@@ -434,7 +439,14 @@ func repositoryInventoryStamp(root string) (string, error) {
 		if err != nil {
 			return err
 		}
+		// HEAD, the refs and the index show every change that Git records.
+		if rel == filepath.Join(".git", "objects") {
+			return filepath.SkipDir
+		}
 		info, err := entry.Info()
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -2086,7 +2098,7 @@ func classifyExcluded(rel string) (ExcludedFile, bool) {
 		ex.Reason = "generated O0.1 ABI scaffold"
 		return ex, true
 	}
-	if strings.HasPrefix(rel, "cmd/gosx/templates/") && isBrowserSourceExt(rel) {
+	if (strings.HasPrefix(rel, "cmd/gosx/templates/") || strings.HasPrefix(rel, "cmd/gosx/template-scripts/")) && isBrowserSourceExt(rel) {
 		ex.Kind = "template"
 		ex.Language = languageForPath(rel)
 		ex.Reason = "scaffold template browser asset outside the GoSX runtime baseline"

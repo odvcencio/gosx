@@ -86,6 +86,10 @@ func LowerEngineSurface(prog *Program, compIdx int) (*SurfaceProgram, error) {
 		return nil, fmt.Errorf("component %q is not an engine surface (EngineSurface is false)", comp.Name)
 	}
 
+	if len(comp.UnexecutedBody) > 0 {
+		return nil, NewDiagnosticsError("engine surface", comp.UnexecutedBody)
+	}
+
 	sp := &SurfaceProgram{
 		Name:          comp.Name,
 		Package:       prog.PackagePath,
@@ -263,7 +267,7 @@ func computeFingerprint(files []SurfaceSourceFile, caps []string, handlers []Sur
 	}
 	hb := make([]handlerJSON, len(handlers))
 	for i, bind := range handlers {
-		hb[i] = handlerJSON{EventName: bind.EventName, FunctionName: bind.FunctionName}
+		hb[i] = handlerJSON(bind)
 	}
 	handlersJSON, _ := json.Marshal(hb)
 	h.Write(handlersJSON)

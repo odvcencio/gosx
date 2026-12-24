@@ -8,9 +8,11 @@
 // shadow and material uniforms exactly as it does for its own meshes.
 //
 // Texture units: the material units carry the terrain normal map (0, the
-// albedo sampler), the splat map (1, the normal sampler) and the four layer
-// albedos (2, 3, 4 and 7: roughness, metalness, emissive, specular color), so
-// the fragment stage stays at the 14 samplers the PBR program already uses.
+// albedo sampler), the splat map (1, the normal sampler), the four layer
+// albedos (2, 3, 4 and 7: roughness, metalness, emissive, specular color) and
+// two layer normals (6 and 5: specular intensity, occlusion). The other two
+// layer normals take the place of the transmission samplers, so the fragment
+// stage stays at the 16 samplers WebGL2 guarantees.
 // The height texture is a vertex-stage sampler on a unit above the fragment
 // range when the device has one. WebGL2 refines at twice the WebGPU pixel
 // error, so it draws fewer, coarser patches.
@@ -74,6 +76,8 @@ void main() {
   float k = clamp((d - m.x) * m.y, 0.0, 1.0);
   index -= (ij - 2.0 * floor(ij * 0.5)) * a_terrainTile.z * k;
   vec2 xz = min(lo + index * s, hi);
+  v_worldPosition = vec3(xz.x, k != 0.0 ? terrainSurface(xz) : p0Height, xz.y);
+  v_normal = vec3(0.0, 1.0, 0.0);
   v_uv = (terrainGrid(xz) + 0.5) / u_terrain[1].zw;
   v_tangent = vec3(1.0, 0.0, 0.0);
   v_bitangent = vec3(0.0, 0.0, 1.0);
@@ -82,11 +86,12 @@ void main() {
 }`;
 
 // sceneTerrainFragmentGLSL patches the renderer's PBR fragment the same way
-// sceneTerrainFragmentWGSL patches the WGSL one.
+// sceneTerrainFragmentWGSL patches the WGSL one. Terrain never transmits light,
+// so its transmission samplers read the environment map and free two units.
 function sceneTerrainFragmentGLSL(pbr: string): string {
-  const anchors = ["void main() {", "    vec3 V = normalize(u_cameraPosition - v_worldPosition);"];
+  const anchors = ["void main() {", "    vec3 V = normalize(u_cameraPosition - v_worldPosition);", "uniform sampler2D u_transmissionScene;", "uniform sampler2D u_thicknessMap;"];
   for (const anchor of anchors) if (pbr.indexOf(anchor) < 0) throw new Error("terrain: PBR fragment anchor missing: " + anchor.trim());
-  return pbr.replace("void main() {", `uniform vec4 u_terrain[36];
+  return pbr.replace(anchors[2], "#define u_transmissionScene u_envMap").replace(anchors[3], "#define u_thicknessMap u_envMap").replace("void main() {", `uniform vec4 u_terrain[36];
 #if !defined(GOSX_HDR_IBL) || !GOSX_HDR_IBL
 uniform sampler2D u_occlusionMap;
 #endif
@@ -257,6 +262,7 @@ function sceneTerrainGLDispose(res: any): void {
   const gl = res.gl;
   sceneTerrainGLDisposeModel(res, gl);
   if (res.program) gl.deleteProgram(res.program.program);
+  res.depth?.dispose(); res.depth = null;
   if (res.vao) gl.deleteVertexArray(res.vao);
   for (const key of ["patchBuffer", "indexBuffer"]) if (res[key]) gl.deleteBuffer(res[key]);
   if (res.white) gl.deleteTexture(res.white);
@@ -329,6 +335,7 @@ function sceneTerrainGLDraw(res: any, gl: any, o: any): string {
       const nRecord = layer.normal && typeof o.load === "function" ? o.load(gl, layer.normal, o.textureCache, null, "normal", "linear") : null;
       if (nRecord && nRecord.loaded && !nRecord.failed && nRecord.texture) { normalTextures[i] = nRecord.texture; flags[i] |= 2; }
     }
+    res.viewHeight = o.height;
     const count = sceneTerrainFrame(res, model, o.camera, o.viewProj, o.height, SCENE_TERRAIN_GL_PIXEL_SCALE);
     sceneTerrainUniforms(model, res.ranges, flags, sceneTerrainTint(), res.uniformData);
     state = "ready";
@@ -382,6 +389,10 @@ if (typeof window !== "undefined") {
   (window as any).__gosx_scene3d_terrain_api = {
     webgpu: sceneTerrainGPUDraw,
     webgl: sceneTerrainGLDraw,
+    // What the shadows chunk draws the ground's depth with (terrain-shadow.ts).
+    parts: [sceneTerrainGLStatic, sceneTerrainGLModel, sceneTerrainGLShader, SCENE_TERRAIN_VERTEX_GLSL, SCENE_TERRAIN_GL_PIXEL_SCALE,
+      sceneTerrainModelFor, sceneTerrainFrame, sceneTerrainUniforms, SCENE_TERRAIN_VEC4S, sceneTerrainNumber,
+      sceneTerrainGPUStatic, sceneTerrainGPUModel, sceneTerrainVertexWGSL],
     build: sceneTerrainBuild,
     height: sceneTerrainHeightAt,
     select: sceneTerrainSelect,

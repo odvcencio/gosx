@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -117,7 +118,7 @@ function makeMockDevice() {
   const writeTextureCalls = [];
   let nextId = 1;
 
-  const device = {
+  const device = checkGPUBindings({
     features: new Set(["timestamp-query", "shader-f16"]),
     limits: {
       minUniformBufferOffsetAlignment: 256,
@@ -223,7 +224,7 @@ function makeMockDevice() {
         finish() { return {}; },
       };
     },
-  };
+  });
 
   return {
     device,
@@ -630,4 +631,20 @@ test("WebGL2 UBOs, direct-VAO UV1, Selena v3 overrides, color0/uv1 safeDispose, 
   assert.match(webglSrc, /_hasMaterialUBO/);
   assert.match(webglSrc, /_hasLightsUBO/);
   assert.match(webglSrc, /sceneWebGLSelenaEmitOverrides/);
+});
+
+// A uniform keeps its value, so the line shift must be written back to zero
+// when temporal smoothing stops.
+test("legacy WebGL lines drop the sub-pixel shift when temporal smoothing stops", () => {
+  const ctx: any = vm.createContext({ window: {} });
+  vm.runInContext(transpileTS(fs.readFileSync(path.join(bootstrapSrcDir, "16e-scene-webgl-legacy.ts"), "utf8"), "16e-scene-webgl-legacy.ts"), ctx);
+  let jitter: number[] = [];
+  const gl = { uniform2f: (name: string, x: number, y: number) => { if (name === "u_jitter") jitter = [x, y]; } };
+  const canvas: any = { width: 320, height: 240, clipJitter: [0.01, -0.02] };
+  const draw = () => ctx.applySceneLegacyCamera(gl, canvas, { x: 0, y: 0, z: 4, fov: 50 }, null, null, null, null, null, "u_jitter");
+  draw();
+  assert.deepEqual(jitter, [0.01, -0.02]);
+  canvas.clipJitter = null;
+  draw();
+  assert.deepEqual(jitter, [0, 0]);
 });

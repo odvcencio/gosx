@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import test from 'node:test';
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const ts = createRequire(new URL('../runtime/package.json', import.meta.url))('typescript');
 const { readSceneRendererBackendSrc } = createRequire(import.meta.url)('./scene3d-renderer-source-set.ts');
@@ -212,11 +213,11 @@ test('WebGL draw reallocates only when capacity grows, and additive blend change
 function gpuMock() {
   const calls: any = { createBuffer: [], writeBuffer: [], pipelines: 0, draws: [], destroy: 0, targets: [] };
   const buffer = (d: any) => { calls.createBuffer.push(d); return { d, destroy: () => { calls.destroy++; } }; };
-  const device: any = {
+  const device: any = checkGPUBindings({
     createShaderModule: () => ({}), createBindGroupLayout: () => ({}), createPipelineLayout: () => ({}), createBindGroup: () => ({}),
     createBuffer: buffer, createRenderPipeline: (d: any) => { calls.pipelines++; calls.targets.push(d.fragment.targets.length); return {}; },
     queue: { writeBuffer: (_b: any, off: number, _data: any, dataOff?: number, size?: number) => calls.writeBuffer.push([off, dataOff, size, _data.length]) },
-  };
+  });
   const pass: any = {
     setPipeline() {}, setBindGroup() {}, setVertexBuffer: (_s: number, _b: any, off: number, size: number) => calls.draws.push({ vb: [off, size] }),
     setIndexBuffer() {}, drawIndexed: (n: number) => calls.draws.push({ n }),
@@ -275,6 +276,15 @@ test('WebGPU warms an empty ribbon pipeline before its first visible frame', () 
   assert.deepEqual(calls.draws, [{ vb: [0, 3 * 2 * 16] }, { n: 12 }]);
 });
 
+
+test('WebGPU skips a ribbon whose pipeline is still compiling, and leaves the pass usable', () => {
+  const api = load();
+  const { device, pass, calls } = gpuMock();
+  const ribbon = { id: 'trail', rev: 1, points: straight(4), count: 4, capacity: 8, headWidth: 1, tailWidth: 1, color: '#fff' };
+  const pending = () => { throw { pipelineValidation: true }; };
+  api.webgpu(pass, { owner: { device }, device, require: pending, format: 'rgba16float', samples: 1, ribbons: [ribbon], view: lookDownZ(), proj: perspective(), height: 720 });
+  assert.deepEqual(calls.draws, []);
+});
 
 test('update cost for an 8-point ribbon: decode, build and sub-upload', () => {
   const api = load();
@@ -343,5 +353,6 @@ test('screen ribbons are sized in displayed CSS pixels, not render pixels', () =
   const webgpuSrc = readSceneRendererBackendSrc('webgpu');
   const gpuAt = webgpuSrc.indexOf('__gosx_scene3d_ribbon_api?.webgpu');
   const webgpuCall = webgpuSrc.slice(gpuAt, gpuAt + 400);
-  assert.match(webgpuCall, /height:\s*s\.canvas\.clientHeight/, 'WebGPU caller passes the displayed canvas height');
+  assert.match(webgpuCall, /height:\s*wgpuRibbonHeight\(s,/, 'WebGPU caller passes the ribbon height');
+  assert.match(webgpuSrc, /return s\.canvas\.clientHeight \|\| renderHeight/, 'a page frame uses the displayed canvas height');
 });

@@ -76,17 +76,7 @@ func (o *JSONObserver) ObserveAuth(event AuthEvent) {
 }
 
 func authLogRecord(event AuthEvent) AuthLogRecord {
-	return AuthLogRecord{
-		Type:       event.Type,
-		Success:    event.Success,
-		UserID:     event.UserID,
-		Email:      event.Email,
-		Provider:   event.Provider,
-		Method:     event.Method,
-		Path:       event.Path,
-		Error:      event.Error,
-		OccurredAt: event.OccurredAt,
-	}
+	return AuthLogRecord(event)
 }
 
 func newAuthEvent(r *http.Request, eventType string) AuthEvent {

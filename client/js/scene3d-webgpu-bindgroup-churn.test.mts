@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -93,7 +94,7 @@ function makeWireupMockGPUDevice(): any {
     draws: [],
   };
   let nextId = 1;
-  const device: any = {
+  const device: any = checkGPUBindings({
     limits: { maxTextureDimension2D: 4096, maxTextureDimension3D: 2048, minUniformBufferOffsetAlignment: 256 },
     features: new Set(["timestamp-query"]),
     __gosxPipelineGuard: { canvasView: null as any, disabled: new Set(), failures: [], disposed: false, coreError: "", changed(): void {} },
@@ -191,7 +192,7 @@ function makeWireupMockGPUDevice(): any {
         finish(): any { return { id: nextId++ }; },
       };
     },
-  };
+  });
   return { device, calls };
 }
 
@@ -202,7 +203,7 @@ function createWebGPURendererVM(opts: any = {}): any {
     Float32Array, Uint32Array, Uint16Array, Uint8Array, Int32Array, ArrayBuffer, DataView, Promise,
     performance: { now: (): number => 16.6 },
     GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
-    GPUTextureUsage: { RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, STORAGE_BINDING: 8, COPY_SRC: 1, COPY_DST: 2 },
+    GPUTextureUsage: { RENDER_ATTACHMENT: 0x10, TEXTURE_BINDING: 0x4, STORAGE_BINDING: 0x8, COPY_SRC: 0x1, COPY_DST: 0x2 },
     GPUBufferUsage: { UNIFORM: 64, STORAGE: 128, COPY_DST: 8, COPY_SRC: 4, VERTEX: 32, INDEX: 16, INDIRECT: 256 },
     GPUColorWrite: { RED: 1, GREEN: 2, BLUE: 4, ALPHA: 8, ALL: 15 },
     GPUMapMode: { READ: 1 },
@@ -291,7 +292,7 @@ function makePost(): any {
 }
 
 function distinctView(device: any, label: string): any {
-  return device.createTexture({ label, width: 4, height: 4, format: "bgra8unorm", usage: 16 }).createView();
+  return device.createTexture({ label, width: 4, height: 4, format: "bgra8unorm", usage: 0x14 }).createView();
 }
 
 test("1. wgpuCreatePostProcessor has zero steady-state bindGroup churn across frames and invalidates cleanly on resize", async () => {

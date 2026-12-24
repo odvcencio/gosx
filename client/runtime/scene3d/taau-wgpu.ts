@@ -427,9 +427,9 @@ let coverage = 1.0 - clamp(center.a, 0.0, 1.0);
 let reactive = clamp(max(max(auth, coverage), inst * 0.65) * params.settings.z, 0.0, 1.0);
 textureStore(outR, px, vec4f(reactive, auth, inst, confidence)); }`;
   const WGSL_TAAU_REACTIVE_MASK_BASE_CS = WGSL_TAAU_REACTIVE_MASK_CS
-    .replace(/@group\(0\) @binding\(11\)[^\n]*/, "")
-    .replace(/var water = 0\.0;\nvar particles = 0\.0;\nvar splats = 0\.0;\n/, "")
-    .replace(/if \(\(params\.flags\.z & 64u\)[^\n]*\nif \(\(params\.flags\.z & 128u\)[^\n]*\nif \(\(params\.flags\.z & 256u\)[^\n]*\n/, "")
+    .replace(/@group\(0\) ?@binding\(11\)[^\n]*/, "")
+    .replace(/var water ?= ?0\.0;\nvar particles ?= ?0\.0;\nvar splats ?= ?0\.0;\n/, "")
+    .replace(/if ?\(\(params\.flags\.z ?& ?64u\)[^\n]*\nif ?\(\(params\.flags\.z ?& ?128u\)[^\n]*\nif ?\(\(params\.flags\.z ?& ?256u\)[^\n]*\n/, "")
     .replace("let auth = clamp(max(max(max(transp * params.reactiveWeights.x, emis * params.reactiveWeights.y), max(fol * params.reactiveWeights.z, disocc * params.reactiveWeights.w)), max(max(water * params.reactiveWeights.x, particles * params.reactiveWeights.y), splats * params.reactiveWeights.z)), 0.0, 1.0);", "let auth = clamp(max(max(transp * params.reactiveWeights.x, emis * params.reactiveWeights.y), max(fol * params.reactiveWeights.z, disocc * params.reactiveWeights.w)), 0.0, 1.0);");
   const WGSL_TAAU_DILATE_VELOCITY_CS = `${WGSL_TAAU_PARAMS}\n@group(0) @binding(0) var<uniform> params: TAAUParams; @group(0) @binding(1) var depthTex: texture_depth_2d; @group(0) @binding(2) var velT: texture_2d<f32>; @group(0) @binding(3) var validityTex: texture_2d<f32>; @group(0) @binding(4) var outV: texture_storage_2d<rgba16float, write>;\n
 @compute @workgroup_size(8, 8, 1) fn dilateVelocity(@builtin(global_invocation_id) gid: vec3u) {
@@ -991,6 +991,34 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
     };
   }
 
+  // drawReactiveMeshes marks alpha-blended and additive meshes reactive, for TAAUConfig.ReactiveMask. The velocity pass
+  // of taa-wgpu.ts (state st, resources r) calls it with its own mask pipeline.
+  function drawReactiveMeshes(st: any, r: any, pass: any, frame: any, mask: any, ready: (pipeline: any) => any,
+    grow: (r: any, owner: any, key: string, label: string, bytes: number, uniform?: boolean) => any): number {
+    const list = ["alpha", "additive"].flatMap((blend) => frame.drawList?.[blend] || [])
+      .filter((o: any) => o && !o.viewCulled && o.retainedGeometry && o.modelMatrix?.length >= 16);
+    if (!list.length) return 0;
+    const data = new Float32Array(36 + list.length * 16);
+    data.set(st.jitteredViewProjection);
+    list.forEach((obj: any, i: number) => data.set(obj.modelMatrix.slice(0, 16), 36 + i * 16));
+    const view = grow(r, st, "blendedUniform", "gosx-taa-blended", 144, true);
+    const models = grow(r, st, "blendedModels", "gosx-taa-blended-models", list.length * 64);
+    r.device.queue.writeBuffer(view, 0, data, 0, 36);
+    r.device.queue.writeBuffer(models, 0, data, 36);
+    pass.setPipeline(ready(mask.pipeline));
+    pass.setBindGroup(0, r.device.createBindGroup({ layout: mask.layout, entries: [{ binding: 0, resource: { buffer: view, size: 144 } }] }), [0]);
+    pass.setBindGroup(1, r.device.createBindGroup({ layout: mask.depthLayout, entries: [{ binding: 0, resource: frame.depthView }] }));
+    let drawn = 0;
+    list.forEach((obj: any, i: number) => {
+      if (!r.bindPositions(pass, 0, obj)) return;
+      pass.setVertexBuffer(1, models, i * 64, 64);
+      const indices = r.bindIndices(pass, obj);
+      if (indices > 0) pass.drawIndexed(indices); else pass.draw(obj.vertexCount);
+      drawn += 1;
+    });
+    return drawn;
+  }
+
   const deviceTAAUState = new WeakMap<object, TAAUController>();
 
   function disposeTAAUResources(ownerOrDevice?: any): void {
@@ -1050,6 +1078,7 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
     haltonJitter,
     applyProjectionJitter,
     createTAAUController,
+    drawReactiveMeshes,
     renderTAAUFrame,
     disposeTAAUResources,
   };

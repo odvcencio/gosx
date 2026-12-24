@@ -30,6 +30,11 @@ type FrameStats struct {
 	// standard shader in the most recent frame.
 	MaterialFallbacks []engine.RenderDiagnostic
 
+	// Unsupported reports the parts of the most recent frame's bundle that the
+	// renderer did not draw, and each image it replaced with a placeholder. See
+	// UnsupportedDiagnostics. A browser build leaves it empty.
+	Unsupported []engine.RenderDiagnostic
+
 	// LastFrameMS is the wall-clock duration of the most recent frame, in
 	// milliseconds. Zero on the first frame.
 	LastFrameMS float64
@@ -72,6 +77,7 @@ type frameStatsRecorder struct {
 	lastFrameSec float64
 
 	materialFallbacks []engine.RenderDiagnostic
+	unsupported       []engine.RenderDiagnostic
 
 	deviceLost       bool
 	deviceLostReason string
@@ -118,6 +124,7 @@ func (s *frameStatsRecorder) snapshot() FrameStats {
 	out := FrameStats{
 		FrameCount:        s.totalFrames,
 		MaterialFallbacks: append([]engine.RenderDiagnostic(nil), s.materialFallbacks...),
+		Unsupported:       append([]engine.RenderDiagnostic(nil), s.unsupported...),
 		LastFrameMS:       float64(s.lastFrameSec * 1000),
 		DroppedCount:      s.droppedCount,
 		DeviceLost:        s.deviceLost,
@@ -164,4 +171,10 @@ func (s *frameStatsRecorder) setMaterialFallbacks(diagnostics []engine.RenderDia
 	defer s.mu.Unlock()
 	// Own the snapshot: renderer diagnostics reuse their backing slice next frame.
 	s.materialFallbacks = append(s.materialFallbacks[:0], diagnostics...)
+}
+
+func (s *frameStatsRecorder) setUnsupported(diagnostics []engine.RenderDiagnostic) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unsupported = append(s.unsupported[:0], diagnostics...)
 }

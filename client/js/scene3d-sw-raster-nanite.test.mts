@@ -5,6 +5,7 @@ import vm from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const require = createRequire(import.meta.url);
@@ -67,6 +68,7 @@ interface RasterModule {
   WGSL_SW_RASTER_SUBGROUPS_F16: string;
   createSWRasterWGPUController(device: Device, options: {
     triangleBuffer: FakeBuffer;
+    depthBuffer: FakeBuffer;
     visBuffer: FakeBuffer;
     indirectArgsBuffer: FakeBuffer;
     width: number;
@@ -164,7 +166,7 @@ function mockDevice(features: ReadonlySet<string> = new Set()): {
 } {
   const buffers: MockBuffer[] = [];
   const writes: Array<{ buffer: { destroy?: () => void }; offset: number; data: Uint32Array }> = [];
-  const device: Device = {
+  const device: Device = checkGPUBindings({
     features,
     queue: { writeBuffer: (buffer, offset, data) => writes.push({ buffer, offset, data: data.slice() }) },
     createShaderModule: descriptor => ({ code: descriptor.code }),
@@ -175,7 +177,7 @@ function mockDevice(features: ReadonlySet<string> = new Set()): {
       return buffer;
     },
     createBindGroup: () => ({}),
-  };
+  });
   return { device, buffers, writes: writes as any };
 }
 
@@ -183,11 +185,13 @@ test("SW raster WGSL exposes scalar, subgroup and f16 variants with atomic visib
   const raster = loadRasterModule();
   assert.match(raster.WGSL_SW_RASTER_SCALAR, /fn edge\(/);
   assert.match(raster.WGSL_SW_RASTER_SCALAR, /for \(var y = minY/);
-  assert.match(raster.WGSL_SW_RASTER_SCALAR, /atomicMax\(&visBuffer\[pixelIndex\], packed\)/);
+  // Depth first, then the triangle at that depth: WebGPU has no 64-bit atomics.
+  assert.match(raster.WGSL_SW_RASTER_SCALAR, /atomicMax\(&depthBuffer\[pixelIndex\], depthKey\)/);
+  assert.match(raster.WGSL_SW_RASTER_SCALAR, /atomicMax\(&visBuffer\[pixelIndex\], triIndex \+ 1u\)/);
   assert.match(raster.WGSL_SW_RASTER_SUBGROUPS, /enable subgroups;/);
   assert.match(raster.WGSL_SW_RASTER_F16, /enable f16;/);
   assert.match(raster.WGSL_SW_RASTER_SUBGROUPS_F16, /enable subgroups;\nenable f16;/);
-  assert.match(raster.generateSWRasterWGSL(), /visID/);
+  assert.doesNotMatch(raster.generateSWRasterWGSL(), /u64/);
 });
 
 test("GPUScene partitions surviving clusters at four pixels and prepares indirect SW dispatch", () => {
@@ -235,6 +239,7 @@ test("SW raster controller falls back to scalar WGSL and dispatches indirectly",
   const indirectArgsBuffer = new MockBuffer("indirect", 12, 0x100);
   const controller = raster.createSWRasterWGPUController(device, {
     triangleBuffer,
+    depthBuffer: new MockBuffer("depth", 256, 0x80),
     visBuffer,
     indirectArgsBuffer,
     width: 16,
@@ -258,11 +263,12 @@ test("SW raster controller falls back to scalar WGSL and dispatches indirectly",
     },
   };
   controller.dispatch(pass);
-  assert.equal(dispatched[0], indirectArgsBuffer);
+  // One depth pass and one triangle pass over the same list.
+  assert.deepEqual(dispatched, [indirectArgsBuffer, indirectArgsBuffer]);
   controller.destroy();
   assert.equal(buffers[0]?.destroyed, true);
   controller.dispatch(pass);
-  assert.equal(dispatched.length, 1);
+  assert.equal(dispatched.length, 2);
 });
 
 test("optional SW raster features are enabled only when the device advertises them", () => {
@@ -270,6 +276,7 @@ test("optional SW raster features are enabled only when the device advertises th
   const { device } = mockDevice(new Set(["subgroups", "shader-f16"]));
   const controller = raster.createSWRasterWGPUController(device, {
     triangleBuffer: new MockBuffer("triangles", 256, 0x80),
+    depthBuffer: new MockBuffer("depth", 256, 0x80),
     visBuffer: new MockBuffer("visibility", 256, 0x80),
     indirectArgsBuffer: new MockBuffer("indirect", 12, 0x100),
     width: 4,

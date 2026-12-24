@@ -12,6 +12,7 @@ const { execFileSync } = require("node:child_process");
 const { createContext } = require("./runtime-test-harness.ts");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 const ts = require("node:module").createRequire(path.join(__dirname, "../runtime/package.json"))("typescript");
+const { checkGPUBindings } = require("./webgpu-binding-check.mts");
 
 const fixture = path.join(__dirname, "testdata", "selena-surface");
 
@@ -245,14 +246,14 @@ test("WebGPU retains one @group(2) buffer and uploads changed surface parameters
   c.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2 };
   c.GPUBufferUsage = { UNIFORM: 64, COPY_DST: 8 };
   const writes = [];
-  const device = {
+  const device = checkGPUBindings({
     queue: { writeBuffer(buffer, offset, data, start = 0, size = data.length) {
       writes.push([buffer, offset, Array.from(data.subarray(start, start + size))]);
     } },
     createBuffer: (desc) => ({ desc, destroyed: false, destroy() { this.destroyed = true; } }),
     createBindGroupLayout: (desc) => ({ desc }), createPipelineLayout: (desc) => ({ desc }),
     createShaderModule: (desc) => ({ desc }), createBindGroup: (desc) => ({ desc }),
-  };
+  });
   const resources = c.sceneWebGPUSelenaSurfaceResources();
   const material = surfaceMaterial();
   const variant = c.sceneWebGPUSelenaSurfaceVariant(device, resources, material, "frame", "material", vm.runInContext("WGSL_PBR_FRAGMENT", c));

@@ -64,7 +64,7 @@ type RuntimeAsset struct {
 // DependencyNames returns the embedded scripts that must run before this asset.
 func (asset RuntimeAsset) DependencyNames() []string {
 	switch asset.Name {
-	case "navigation-managed", "patch-managed", "relay-managed":
+	case "navigation-managed", "navigation-loader", "islands-managed", "patch-managed", "relay-managed":
 		return []string{"host-compat"}
 	case "navigation-cues", "navigation-countdown", "navigation-reorder", "navigation-transfer":
 		return []string{"navigation-managed"}
@@ -73,7 +73,7 @@ func (asset RuntimeAsset) DependencyNames() []string {
 	}
 }
 
-//go:embed host-compat.js* navigation-*.js* patch-managed.js* relay-managed.js*
+//go:embed host-compat.js* navigation-*.js* islands-managed.js* patch-managed.js* relay-managed.js*
 var managedAssetsFS embed.FS
 
 func embeddedRuntimeAsset(name string) RuntimeAsset {
@@ -97,6 +97,11 @@ var (
 	ManagedNavigationAsset = embeddedRuntimeAsset("navigation-managed")
 	ManagedPatchAsset      = embeddedRuntimeAsset("patch-managed")
 	ManagedRelayAsset      = embeddedRuntimeAsset("relay-managed")
+	// IslandCoreAsset is the bootstrap for a page whose islands are all
+	// compiled ahead of time and that uses no other runtime feature.
+	IslandCoreAsset = embeddedRuntimeAsset("islands-managed")
+	// NavigationLoaderAsset fetches the navigation runtime on demand.
+	NavigationLoaderAsset = embeddedRuntimeAsset("navigation-loader")
 
 	navigationCompanionAssets = [...]RuntimeAsset{
 		embeddedRuntimeAsset("navigation-cues"),
@@ -108,6 +113,7 @@ var (
 
 var managedRuntimeAssets = append([]RuntimeAsset{
 	HostCompatibilityAsset, ManagedNavigationAsset, ManagedPatchAsset, ManagedRelayAsset,
+	IslandCoreAsset, NavigationLoaderAsset,
 }, navigationCompanionAssets[:]...)
 
 // NavigationCompanionAssets returns the companions in document script order.

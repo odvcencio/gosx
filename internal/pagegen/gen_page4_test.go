@@ -1,0 +1,97 @@
+// go test ./internal/pagegen -update writes this file from untyped/page.gsx. DO NOT EDIT.
+
+package pagegen_test
+
+import "m31labs.dev/gosx/route"
+
+func init() {
+	route.RegisterCompiledPage(route.CompiledPage{
+		SourceHash: "b43317df3754e97840a97f6ade6e0a68aa415f034b9f6f20b65cdd4dfdfd697d",
+		IRDigest:   "6a26f3dc512c2caa61cc26b442ccc62bd424a3fe4fc57a6e8748104bc58495cf",
+		Component:  "Page",
+		Source:     "untyped/page.gsx",
+		Render:     page4Component0,
+	})
+}
+
+// page4Component0 renders Page.
+func page4Component0(w *route.PageWriter) {
+	w.Start("<dl")
+	w.OpenTag("dl", ">")
+	w.Raw(" ")
+	w.Start("<dt")
+	w.OpenTag("dt", ">")
+	w.Raw("Name")
+	w.CloseTag("dt")
+	w.Raw(" ")
+	w.Start("<dd")
+	w.OpenTag("dd", ">")
+	w.At(4)
+	w.Value(w.Select(w.Select(w.Ident("data"), "user"), "name"))
+	w.CloseTag("dd")
+	w.Raw(" ")
+	w.Start("<dt")
+	w.OpenTag("dt", ">")
+	w.Raw("City")
+	w.CloseTag("dt")
+	w.Raw(" ")
+	w.Start("<dd")
+	w.AtAttr(11, 0)
+	w.Attr("title", w.Select(w.Select(w.Select(w.Ident("data"), "user"), "address"), "city"))
+	w.OpenTag("dd", ">")
+	w.At(10)
+	w.Value(w.Select(w.Select(w.Select(w.Ident("data"), "user"), "address"), "city"))
+	w.CloseTag("dd")
+	w.Raw(" ")
+	w.Start("<dt")
+	w.OpenTag("dt", ">")
+	w.Raw("Missing")
+	w.CloseTag("dt")
+	w.Raw(" ")
+	w.Start("<dd")
+	w.AtAttr(17, 0)
+	w.Attr("data-x", w.Select(w.Select(w.Ident("data"), "user"), "nope"))
+	w.OpenTag("dd", ">")
+	w.At(16)
+	w.Value(w.Select(w.Select(w.Ident("data"), "user"), "nope"))
+	w.CloseTag("dd")
+	w.Raw(" ")
+	w.Start("<dt")
+	w.OpenTag("dt", ">")
+	w.Raw("Struct field")
+	w.CloseTag("dt")
+	w.Raw(" ")
+	w.Start("<dd")
+	w.OpenTag("dd", ">")
+	w.At(22)
+	w.Value(w.Select(w.Select(w.Ident("data"), "typed"), "Label"))
+	w.CloseTag("dd")
+	w.Raw(" ")
+	w.Start("<dt")
+	w.OpenTag("dt", ">")
+	w.Raw("Total")
+	w.CloseTag("dt")
+	w.Raw(" ")
+	w.Start("<dd")
+	w.OpenTag("dd", ">")
+	w.At(28)
+	w.Value(w.Select(w.Ident("data"), "total"))
+	w.CloseTag("dd")
+	w.Raw(" ")
+	w.Start("<dt")
+	w.OpenTag("dt", ">")
+	w.Raw("Active")
+	w.CloseTag("dt")
+	w.Raw(" ")
+	w.Start("<dd")
+	w.AtAttr(35, 0)
+	w.Attr("hidden", w.Select(w.Ident("data"), "active"))
+	w.AtAttr(35, 1)
+	w.Attr("aria-hidden", w.Select(w.Ident("data"), "active"))
+	w.OpenTag("dd", ">")
+	w.At(34)
+	w.Value(w.Select(w.Ident("data"), "active"))
+	w.CloseTag("dd")
+	w.Raw(" ")
+	w.CloseTag("dl")
+}

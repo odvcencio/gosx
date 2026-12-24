@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { Lit2DFrame } from "../runtime/lit2d/wire-decode.mts";
 import { LIT2D_MVP_WGSL, Lit2DWebGPURenderer } from "../runtime/lit2d/renderer-wgpu.mts";
 import { LitQualityController } from "../runtime/lit2d/quality-controller.mts";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const frameBytes = readFileSync(new URL("../../render/lit2d/testdata/frame-v1.bin", import.meta.url));
 
@@ -13,7 +14,7 @@ function mockGPU() {
   const writes: { texture: unknown; bytes: number }[] = [];
   const buffers: { label?: string; destroyed: boolean }[] = [];
   const draws: number[] = [];
-  const device = {
+  const device = checkGPUBindings({
     features: new Set<string>(), limits: { maxTextureDimension2D: 2048, maxSampledTexturesPerShaderStage: 8 },
     lost: new Promise<{ message: string }>(() => {}),
     queue: {
@@ -38,7 +39,7 @@ function mockGPU() {
       return { beginRenderPass() { return { setPipeline() {}, setBindGroup() {}, draw(count: number) { draws.push(count); }, end() {} }; }, copyTextureToBuffer() {}, finish() { return {}; } };
     },
     destroy() {},
-  };
+  });
   let configured = 0;
   const canvas = { width: 64, height: 64, getContext() { return {
     configure() { configured++; }, unconfigure() {}, getCurrentTexture() { return { createView() { return {}; }, destroy() {} }; },

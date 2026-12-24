@@ -48,18 +48,10 @@ function wgpuSoftParticleFragment(multisampled: boolean): string {
     "    let gap = softParticleViewDistance(sceneDepth) - softParticleViewDistance(fragCoord.z);",
     "    return clamp(gap * points.soft.x, 0.0, 1.0);",
     "}",
-    "fn softParticleScatter(sun: vec3f) -> f32 {",
-    "    let len = length(sun);",
-    "    if (len <= 1e-4) { return 0.0; }",
-    "    let camFwd = normalize(vec3f(-frame.viewMatrix[0][2], -frame.viewMatrix[1][2], -frame.viewMatrix[2][2]));",
-    "    return pow(clamp(dot(camFwd, -sun / len), 0.0, 1.0), 3.0);",
-    "}",
+
     "@fragment fn fragmentMain(in: PointsInput, @builtin(position) fragCoord: vec4f) -> @location(0) vec4f {",
     "    let shaded = pointsShade(in);",
-    "    let centered = in.pointCoord - vec2f(0.5, 0.5);",
-    "    let radial = exp(-8.0 * dot(centered, centered));",
-    "    let glow = 1.0 + 0.3 * radial + 0.45 * softParticleScatter(points.soft.yzw);",
-    "    return vec4f(shaded.rgb * glow, shaded.a * softParticleFade(fragCoord));",
+    "    return vec4f(shaded.rgb, shaded.a * softParticleFade(fragCoord));",
     "}",
   ].join("\n");
 }
@@ -86,11 +78,11 @@ function wgpuCreateSoftParticles(resources: () => any) {
     return layouts[key];
   }
   function pipelineFor(r: any, blendMode: string) {
-    var key = blendMode + "|" + r.format + "|" + r.samples;
+    var key = blendMode + "|" + r.format + "|" + r.samples + "|" + !!r.specular;
     if (pipelines[key]) return pipelines[key];
     var moduleKey = r.samples > 1 ? "ms" : "single";
     if (!modules[moduleKey]) modules[moduleKey] = r.device.createShaderModule({ label: "points-soft-frag", code: wgpuSoftParticleFragment(r.samples > 1) });
-    pipelines[key] = wgpuCreatePointsPipeline(r.device, layoutFor(r, r.samples).pipeline, r.vertex, modules[moduleKey], blendMode, false, r.format, r.samples);
+    pipelines[key] = wgpuCreatePointsPipeline(r.device, layoutFor(r, r.samples).pipeline, r.vertex, modules[moduleKey], blendMode, false, wgpuParticleTargets({ targetFormat: r.format, selectiveBloom: r.specular }, blendMode), r.samples);
     return pipelines[key];
   }
   function depthGroup(r: any, depthView: any) {
@@ -140,10 +132,6 @@ function wgpuCreateSoftParticles(resources: () => any) {
         var uniforms = wgpuComputeParticlePointsUniforms(r.scratchF, r.scratchU, entry, material, tilt, model, fogDensity, fogColorRGBA);
         scratch.set(uniforms.subarray(0, 32), 0);
         scratch[32] = wgpuSoftParticleInverseDistance(entry);
-        var sun = env.sunDir || env.sunDirection || env.directionalLightDirection || [0, -1, 0];
-        scratch[33] = Number(sun[0]) || 0;
-        scratch[34] = Number(sun[1]) || -1;
-        scratch[35] = Number(sun[2]) || 0;
         var points = r.bindGroup(system, "_gosxWGPUCPSoftPointsBG", r.points, [
           { binding: 0, resource: { buffer: r.buffer(system, scratch) } },
           { binding: 1, resource: { buffer: system.renderBuffer } },

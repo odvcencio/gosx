@@ -856,3 +856,51 @@ test("real mixer drives parent TRS and weights into the gpu-instanced fold", asy
   ], "mixer-driven ancestor and weights reach the instanced fold");
   assert.equal(env.consoleLogs.error.length, 0);
 });
+
+// buildNodeTransforms writes into matrices that it keeps between calls, and
+// computeJointMatrices reads each bind matrix in place.
+test("node and joint matrices match plain products and never touch the asset", () => {
+  const env = createContextWithAnimation();
+  const result = JSON.parse(vm.runInContext(`(() => {
+    const api = window.__gosx_scene3d_animation_api;
+    const authored = new Float32Array([0, 2, 0, 0, -2, 0, 0, 0, 0, 0, 2, 0, 1, 2, 3, 1]);
+    const nodes = [
+      { translation: [1, 2, 3], rotation: [0, 0.6, 0, 0.8], children: [1, 2] },
+      { rotation: [0.6, 0, 0, 0.8], scale: [2, 1, 0.5], children: [3] },
+      { matrix: authored },
+      { translation: [0, 1, 0] },
+      { matrix: authored },
+    ];
+    const scales = new Float64Array([1, 1, 2, 1, 1]);
+    const local = [
+      [[1, 2, 3], [0, 0.6, 0, 0.8], [1, 1, 1]], [[4, 5, 6], [0.6, 0, 0, 0.8], [2, 1, 0.5]], null, [[0, 1, 0], [0, 0, 0, 1], [1, 1, 1]], null,
+    ].map((t, node) => t ? sceneTRSToMat4(...t) : authored.map((v, i) => i < 12 ? v * scales[node] : v));
+    // The plain definition of a product, column by column.
+    const times = (a, b) => Float32Array.from({ length: 16 }, (_, i) =>
+      [0, 1, 2, 3].reduce((sum, k) => sum + a[k * 4 + i % 4] * b[(i >> 2) * 4 + k], 0));
+    const root = sceneTRSToMat4([10, 0, 0], [0, 0, 0.6, 0.8], [3, 3, 3]);
+    const binds = new Float32Array(32);
+    binds.set(sceneTRSToMat4([0, -1, 0], [0, 0, 0, 1], [1, 1, 1]), 0);
+    binds.set(sceneTRSToMat4([7, 8, 9], [0, 0.8, 0, 0.6], [1, 2, 1]), 16);
+    const pose = new Map([[1, { translation: [4, 5, 6] }]]);
+    const skin = { joints: [3, 2, 9], inverseBindMatrices: binds };
+    const run = (above) => {
+      const world = [above ? times(above, local[0]) : local[0]];
+      world[1] = times(world[0], local[1]); world[2] = times(world[0], local[2]); world[3] = times(world[1], local[3]);
+      world[4] = above ? times(above, local[4]) : local[4];
+      const built = api.buildNodeTransforms(nodes, pose, above, null, scales);
+      const got = [0, 1, 2, 3, 4].map(i => Array.from(built.get(i)));
+      const joints = Array.from(api.computeJointMatrices(skin, built));
+      return { got, want: world.map(m => Array.from(m)), joints,
+        wantJoints: [...times(world[3], binds.subarray(0, 16)), ...times(world[2], binds.subarray(16)), ...SCENE_IDENTITY_MAT4] };
+    };
+    const first = run(root), second = run(null), third = run(root);
+    return JSON.stringify({ runs: [first, second, third], authored: Array.from(authored) });
+  })()`, env.context));
+  for (const { got, want, joints, wantJoints } of result.runs) {
+    got.forEach((matrix: number[], node: number) => assertClose(matrix, want[node], "node " + node, 1e-5));
+    assertClose(joints, wantJoints, "joint matrices", 1e-5);
+  }
+  assert.deepEqual(result.runs[2], result.runs[0]);
+  assert.deepEqual(result.authored, [0, 2, 0, 0, -2, 0, 0, 0, 0, 0, 2, 0, 1, 2, 3, 1]);
+});

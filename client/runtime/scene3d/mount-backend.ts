@@ -845,7 +845,9 @@
   }
 
   function sceneWebGPUPresentationOptions(props: any) {
-    const alphaMode = sceneWebGPUAlphaMode(props && (props.webgpuAlphaMode || props.webGPUAlphaMode || props.webgpuCanvasAlphaMode || props.webGPUCanvasAlphaMode));
+    // CanvasAlpha decides for both backends; the WebGPU spelling overrides it.
+    const canvasAlphaMode = props && props.canvasAlpha === false ? "opaque" : "";
+    const alphaMode = sceneWebGPUAlphaMode(props && (props.webgpuAlphaMode || props.webGPUAlphaMode || props.webgpuCanvasAlphaMode || props.webGPUCanvasAlphaMode) || canvasAlphaMode);
     const colorSpace = sceneWebGPUColorSpace(props && (props.webgpuColorSpace || props.webGPUColorSpace));
     const toneMappingMode = sceneWebGPUToneMappingMode(props && (props.webgpuToneMapping || props.webGPUToneMapping || props.webgpuToneMappingMode || props.webGPUToneMappingMode));
     return {
@@ -887,63 +889,10 @@
     return "";
   }
 
-  function sceneWebGPUUnsupportedLineStyle(entry: any) {
-    if (!entry || typeof entry !== "object") {
-      return false;
-    }
-    const material = entry.material && typeof entry.material === "object" ? entry.material : null;
-    const materialKind = String(entry.materialKind || entry.kind || material && material.kind || "").toLowerCase();
-    return entry.lineDash === true ||
-      material && material.lineDash === true ||
-      materialKind === "line-dashed" ||
-      materialKind === "dashed";
-  }
-
-  function sceneWebGPUUnsupportedLineCollection(list: any) {
-    if (!Array.isArray(list)) {
-      return false;
-    }
-    for (let i = 0; i < list.length; i += 1) {
-      const entry = list[i];
-      if (!entry || typeof entry !== "object") {
-        continue;
-      }
-      if (sceneWebGPUUnsupportedLineStyle(entry)) {
-        return true;
-      }
-      if (Array.isArray(entry.children) && sceneWebGPUUnsupportedLineCollection(entry.children)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  function sceneWebGPUUnsupportedLineBundle(source: any) {
-    const dashes = source && source.worldLineDashes;
-    if (dashes && typeof dashes.length === "number") {
-      for (let i = 0; i < dashes.length; i += 1) {
-        if (dashes[i]) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
   function sceneWebGPUFeatureGap(source: any) {
     const bc = sceneBackendCapsOf(source);
     if (bc && Array.isArray(bc.capable)) {
       return bc.capable.some(function(b: any) { return String(b).toLowerCase() === "webgpu"; }) ? "" : "backendcaps-excluded";
-    }
-    const root = source && typeof source === "object" ? source : {};
-    const scene = root.scene && typeof root.scene === "object" ? root.scene : null;
-    const candidates = scene ? [root, scene] : [root];
-    if (sceneWebGPUUnsupportedLineBundle(root)) { return "line-styles"; }
-    for (let i = 0; i < candidates.length; i += 1) {
-      const item = candidates[i] || {};
-      if (sceneWebGPUUnsupportedLineCollection(item.lines) || sceneWebGPUUnsupportedLineCollection(item.objects)) {
-        return "line-styles";
-      }
     }
     return "";
   }
@@ -1018,3 +967,81 @@ function chooseSceneBackend(backendCaps: any, prefs: any, availability: any) {
     }
     return { backend: null, fallbackReason: exclusionReason || "no-capable-backend", degraded: [] };
   }
+
+// The WebGL2 renderer draws these effects and lens glare from screen-fx.ts,
+// which a page lists only for a scene that declares them. That chunk adds
+// outputs to the mesh shaders as they compile, so a renderer built without it
+// is replaced once the chunk has arrived.
+function sceneScreenFXLoader(sceneState: any, current: () => any, replace: () => void) {
+  let tried: any = null;
+  return function() {
+    const renderer = current();
+    if (renderer === tried || renderer?.kind !== "webgl" || renderer.screenFX) return;
+    const optics = sceneState.environment?.optics;
+    if (!(optics?.glare === true && optics.enabled === true) && !sceneState.postEffects?.some((e: any) => /^(ssao|gtao|ssr|wboit)$/.test(e?.kind))) return;
+    tried = renderer;
+    ensureSceneGatedFeatureLoaded("screen-fx", "gosxScene3dScreenFxUrl", "/gosx/bootstrap-feature-scene3d-screen-fx.js", true).then(function() {
+      if (current() !== renderer) return;
+      replace();
+      tried = current();
+    }, function() {}); // the loader has reported it
+  };
+}
+
+// A frame drawn before one of these files is there lacks the ribbons, crowds or splats,
+// and a still scene draws no other frame. Ask for one when the file arrives.
+// The mount calls the result every frame; each file is looked at once.
+function sceneLateContentRedraw(sceneState: any, redraw: (reason: string) => void) {
+  const settled = new Set<string>();
+  const need = (kind: string, key: string) => {
+    settled.add(kind);
+    if (sceneGatedFeatureAPI(kind)) return;
+    ensureSceneGatedFeatureLoaded(kind, key, "", true).then(() => redraw(kind + "-ready"), function() {}); // the loader has reported a failure
+  };
+  return function() {
+    if (sceneState.ribbons?.size > 0 && !settled.has("ribbon")) need("ribbon", "gosxScene3dRibbonUrl");
+    if (sceneState.environment?.crowds?.length > 0 && !settled.has("crowd")) need("crowd", "gosxScene3dCrowdUrl");
+    if (sceneState.splats?.length > 0 && !settled.has("splat")) need("splat", "gosxScene3dSplatUrl");
+  };
+}
+
+// Temporal anti-aliasing builds its picture from several shifted frames. The first
+// 8 after a change clear away what moved. The next 32, four rounds of the shortest
+// jitter sequence, count equally, so the picture ends the same every time. A slow
+// device stops at the end of the first round after 2 seconds, and after 4 in any case.
+const SCENE_TEMPORAL_CLEAR_FRAMES = 8, SCENE_TEMPORAL_FRAMES = 40, SCENE_TEMPORAL_MS = 2000;
+
+// A still scene draws only when something changed. The mount calls the result with
+// each frame's reason. It asks for another frame when content arrived late or the
+// anti-aliasing is unfinished, and returns how many equal frames are in the history.
+// The path tracer and global illumination ask for theirs through the renderer.
+// Nothing moves in those frames, so they never lower the quality (_settling).
+function sceneStillFrames(sceneState: any, effects: () => any[] | undefined, still: () => boolean, redraw: (reason: string) => void) {
+  const redrawForLateContent = sceneLateContentRedraw(sceneState, redraw);
+  let drawn = 0, since = 0;
+  return function(reason: any): number {
+    redrawForLateContent();
+    sceneState._settling = reason === "temporal-settle" && still();
+    drawn = sceneState._settling ? drawn + 1 : 0;
+    if (!drawn) since = sceneNowMilliseconds();
+    const temporal = sceneState.environment?.taau?.enabled || effects()?.some((e: any) => e.kind === "taa" || e.kind === "taau");
+    if (!temporal || !still()) return 0;
+    const spent = (sceneNowMilliseconds() - since) / SCENE_TEMPORAL_MS;
+    const late = spent > 2 || (spent > 1 && drawn > SCENE_TEMPORAL_CLEAR_FRAMES && drawn % 8 === 0);
+    if (drawn < SCENE_TEMPORAL_FRAMES && !late) redraw("temporal-settle");
+    return Math.max(0, drawn - SCENE_TEMPORAL_CLEAR_FRAMES);
+  };
+}
+
+// A live event can switch on a setting that needs its own chunk. Ask for it
+// once, and redraw when it arrives so a still scene shows the effect.
+function sceneEnvironmentChunkLoader(sceneState: any, mount: any, loaded: () => void) {
+  const asked = new Set<string>();
+  return function() {
+    const added = { environment: sceneState.environment };
+    const keys = sceneDetectLazyChunks(added);
+    if (keys.every((key: string) => asked.has(key))) return;
+    keys.forEach((key: string) => asked.add(key));
+    sceneLoadLazyChunks(added, { mount }).then(loaded);
+  };
+}

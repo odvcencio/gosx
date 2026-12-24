@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"sync"
+	"weak"
 
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/ir"
@@ -14,8 +16,13 @@ import (
 // for RenderProgramComponent. All fields are optional:
 //
 //   - Values / Funcs bind identifiers and functions referenced by {expr} (e.g.
-//     Funcs["strings"] = map[string]any{"ToUpper": strings.ToUpper}). Unresolved
-//     identifiers render empty rather than erroring, so missing bindings fail soft.
+//     Funcs["strings"] = map[string]any{"ToUpper": strings.ToUpper}). An
+//     unresolved identifier renders empty. A call of one is an error, and so
+//     is a name that the file declares or imports in Go: in development always,
+//     in production where the value decides something, such as a condition or
+//     an argument. Elsewhere it renders empty in production. The functions
+//     that every page has (actionPath, asset, flashValue, len, stylesheet)
+//     need no binding; actionPath then gives the address on a page at "/".
 //   - Props supplies the typed props value when component is a strict
 //     component (gosx#226): a `component Foo(props: FooProps)` declaration
 //     compiles to an ir.Component with a declared PropsType, and — same as
@@ -30,9 +37,9 @@ import (
 //     instead of rendering. A same-shaped struct under a different Go type
 //     name is accepted, matching a generated-Go spread caller's own
 //     boundary (strictSpreadProps proves field coverage, not the source
-//     struct's own type identity — see TestStrictSpreadProps). Ignored for
-//     a legacy (non-strict) component, and for a strict component with no
-//     declared props.
+//     struct's own type identity — see TestStrictSpreadProps). A legacy
+//     component (a func) reads Props as its props, a map or a struct, with no
+//     such proof. Ignored for a strict component with no declared props.
 //   - RenderIsland turns a local //gosx:island child (referenced as <Name/>) into
 //     a hydrated server-rendered mount — pass server.PageRuntime.Island or
 //     island.(*Renderer).RenderIslandFromProgram. When nil, island children
@@ -127,11 +134,13 @@ func RenderProgramComponent(prog *ir.Program, component string, env ProgramRende
 			islandPageHead:     env.IslandPageHead,
 		},
 		EntryProps:    env.Props,
+		CallerProps:   true,
 		EntryChildren: entryChildrenNode(children),
 		EntrySlots:    env.Slots,
 		Profile:       env.Profile,
+		ProgramFile:   loadedPrograms.path(prog),
 	})
-	return html, err
+	return html, fileError(err)
 }
 
 // RenderProgramComponentNode is RenderProgramComponent's Node-returning
@@ -202,7 +211,59 @@ func LoadFileProgram(path string) (*ir.Program, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve %s: %w", path, err)
 	}
-	return loadCachedGSXProgram(abs)
+	prog, err := loadCachedGSXProgram(abs)
+	if err != nil {
+		return nil, fileError(err)
+	}
+	return loadedPrograms.own(abs, prog), nil
+}
+
+// programFiles remembers the file of each program that LoadFileProgram returned,
+// for as long as anyone holds the program. A render needs it to find the other
+// files of the folder.
+type programFiles struct {
+	sync.Mutex
+	paths  map[weak.Pointer[ir.Program]]string
+	loaded map[string]loadedProgram
+}
+
+// loadedProgram is the program of one file. The file router's cache shares one
+// program between files with the same text. In another folder the text has other
+// neighbours, so own is a copy there.
+type loadedProgram struct{ shared, own *ir.Program }
+
+var loadedPrograms = programFiles{paths: make(map[weak.Pointer[ir.Program]]string), loaded: make(map[string]loadedProgram)}
+
+// own returns prog, or the copy of it that belongs to the folder of path.
+func (f *programFiles) own(path string, prog *ir.Program) *ir.Program {
+	f.Lock()
+	defer f.Unlock()
+	last := f.loaded[path]
+	if last.shared != prog {
+		last = loadedProgram{shared: prog, own: prog}
+		if first := f.paths[weak.Make(prog)]; first != "" && filepath.Dir(first) != filepath.Dir(path) {
+			own := *prog
+			last.own = &own
+		}
+		f.loaded[path] = last
+	}
+	if key := weak.Make(last.own); f.paths[key] == "" {
+		f.paths[key] = path
+		runtime.AddCleanup(last.own, f.forget, key)
+	}
+	return last.own
+}
+
+func (f *programFiles) forget(key weak.Pointer[ir.Program]) {
+	f.Lock()
+	defer f.Unlock()
+	delete(f.paths, key)
+}
+
+func (f *programFiles) path(prog *ir.Program) string {
+	f.Lock()
+	defer f.Unlock()
+	return f.paths[weak.Make(prog)]
 }
 
 // LoadFileProgramHere compiles the .gsx file named name in the same directory

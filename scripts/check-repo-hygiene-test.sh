@@ -13,6 +13,20 @@ cleanup() {
 	rm -rf "$tmp_dir"
 }
 trap cleanup EXIT INT TERM
+# A base set for the caller must not reach the fixtures.
+unset HYGIENE_BASE
+
+# write_allowlist repo [line...]: the fixture's top-level names, then the lines.
+write_allowlist() {
+	list="$1/scripts/repo-hygiene-allowlist.txt"
+	shift
+	for top in .github .gitignore assets client docs editor examples internal perf scripts; do
+		printf 'top: %s  # part of the test fixture\n' "$top"
+	done >"$list"
+	for line in "$@"; do
+		printf '%s\n' "$line" >>"$list"
+	done
+}
 
 make_fixture() {
 	name="$1"
@@ -33,6 +47,7 @@ make_fixture() {
 /cmd/buildbootstrap/buildbootstrap
 /cmd/buildbootstrap/buildbootstrap.exe
 /tmp/
+/examples/*/dist/
 EOF
 
 	cat >"$repo/client/js/bootstrap-src/chunks.json" <<'EOF'
@@ -55,6 +70,15 @@ EOF
 	printf '%s\n' "exec" >"$repo/editor/intelligenceassets/assets/wasm_exec.js"
 	printf '%s\n' "package beacon" >"$repo/examples/gosx-docs/app/demos/beacon/beach.go"
 	printf '%s\n' "package beacon" >"$repo/examples/gosx-docs/app/demos/beacon/beach_baked_test.go"
+
+	# The top-level names the cases below add files under.
+	mkdir -p "$repo/scripts" "$repo/docs" "$repo/perf" "$repo/assets" "$repo/internal" "$repo/.github"
+	printf '%s\n' "# Guides" >"$repo/docs/README.md"
+	printf '%s\n' "package perf" >"$repo/perf/perf.go"
+	printf '%s\n' "x" >"$repo/assets/x.bin"
+	printf '%s\n' "package internal" >"$repo/internal/doc.go"
+	printf '%s\n' "x" >"$repo/.github/CODEOWNERS"
+	write_allowlist "$repo"
 
 	git -C "$repo" add .
 	git -C "$repo" commit -m "fixture" >/dev/null
@@ -221,5 +245,183 @@ repo="$(make_fixture ignore-negation)"
 printf '%s\n' "!/gosx-docs.exe" >>"$repo/.gitignore"
 git -C "$repo" add .gitignore
 expect_fail ignore-negation "$repo" "gosx-docs.exe"
+
+# Plans, reports, evidence and large files.
+add_file() {
+	repo="$1"
+	path="$2"
+	mkdir -p "$repo/$(dirname "$path")"
+	printf '%s\n' "text" >"$repo/$path"
+	git -C "$repo" add -f "$path"
+}
+for path in \
+	docs/evidence/run.md \
+	docs/specs/thing.md \
+	STATUS.md \
+	docs/scene3d-roadmap.md \
+	docs/bench-2026-01-02.json \
+	docs/trace.log
+do
+	name="$(printf '%s' "$path" | tr '/' '-')"
+	repo="$(make_fixture "rejected-$name")"
+	add_file "$repo" "$path"
+	expect_fail "rejected-$name" "$repo" "$path"
+done
+
+repo="$(make_fixture allowed-names)"
+add_file "$repo" docs/statusbar.md
+add_file "$repo" perf/report.go
+add_file "$repo" assets/testdata/report.txt
+add_file "$repo" examples/blog/2026-01-02-hello.md
+expect_pass "$repo"
+
+repo="$(make_fixture large-file)"
+head -c 1000001 /dev/zero >"$repo/assets/big.bin"
+git -C "$repo" add assets/big.bin
+expect_fail large-file "$repo" "assets/big.bin: 1000001 bytes is over"
+write_allowlist "$repo" "assets/big.bin  # test fixture data"
+expect_pass "$repo"
+write_allowlist "$repo" "assets/big.bin"
+expect_fail allowlist-without-reason "$repo" "give a reason"
+write_allowlist "$repo" "assets/big.bin  # x"
+expect_fail allowlist-short-reason "$repo" "give a reason"
+write_allowlist "$repo" "assets/big.bin  # test fixture data" "gone.bin  # an old file"
+expect_fail stale-allowlist "$repo" "no tracked file gone.bin"
+mv "$repo/assets/big.bin" "$repo/assets/big file.bin"
+git -C "$repo" add -A assets
+write_allowlist "$repo" "assets/big file.bin  # test fixture data"
+expect_pass "$repo"
+
+# A line the pull request adds to the allowlist is shown to the reviewer.
+repo="$(make_fixture new-allowlist-line)"
+head -c 1000001 /dev/zero >"$repo/assets/big.bin"
+git -C "$repo" add assets/big.bin
+write_allowlist "$repo" "assets/big.bin  # ##[error] ::stop:: three words"
+if ! "$check_script" --root "$repo" --base HEAD >"$repo.base.out" 2>&1 ||
+	! grep -F "::warning::check-repo-hygiene: new allowlist line, for the reviewer: assets/big.bin" "$repo.base.out" >/dev/null; then
+	echo "check-repo-hygiene-test: a new allowlist line is not reported" >&2
+	cat "$repo.base.out" >&2
+	exit 1
+fi
+if grep -E '##\[|::stop' "$repo.base.out" >/dev/null || [ "$(grep -c '^::warning::' "$repo.base.out")" != 1 ]; then
+	echo "check-repo-hygiene-test: the allowlist reached the output as a runner command, or old lines were reported" >&2
+	cat "$repo.base.out" >&2
+	exit 1
+fi
+if "$check_script" --root "$repo" --base nowhere >"$repo.base.out" 2>&1; then
+	echo "check-repo-hygiene-test: an unknown base passed" >&2
+	exit 1
+fi
+
+# Product files may use words such as plans, reports and status.
+repo="$(make_fixture product-names)"
+for path in \
+	examples/shop/app/plans/page.gsx \
+	examples/shop/app/reports/page.gsx \
+	examples/shop/app/reports/page.server.go \
+	examples/shop/app/reports/sample.json \
+	examples/shop/public/specs/chair.glb \
+	examples/shop/public/specs/chair.png \
+	internal/reports/reports.go \
+	internal/reports/schema.json \
+	client/runtime/host/plans/planner.ts \
+	docs/http-status-codes.md \
+	docs/server-status.md \
+	docs/pricing-plans.md \
+	.github/ISSUE_TEMPLATE/status-page.md
+do
+	add_file "$repo" "$path"
+done
+expect_pass "$repo"
+
+repo="$(make_fixture way-out)"
+add_file "$repo" assets/plans/q3.md
+expect_fail way-out "$repo" "add 'assets/plans/q3.md  # why it must be here' to scripts/repo-hygiene-allowlist.txt"
+
+# A new top-level folder or root file needs a line with a reason.
+for path in evidence-2026-12-22/frames.json proof/webgpu-run.md IMPLEMENTATION_NOTES.md STATUS.html; do
+	name="$(printf '%s' "$path" | tr '/' '-')"
+	top="${path%%/*}"
+	repo="$(make_fixture "new-top-$name")"
+	add_file "$repo" "$path"
+	expect_fail "new-top-$name" "$repo" "$top: new at the top of the repository"
+done
+repo="$(make_fixture listed-top)"
+add_file "$repo" proof/webgpu.go
+add_file "$repo" new_test.go
+write_allowlist "$repo" "top: proof  # a package of proofs"
+expect_pass "$repo"
+write_allowlist "$repo" "top: proof  # a package of proofs" "top: gone  # no longer here"
+expect_fail stale-top "$repo" "nothing named gone at the top"
+
+# A listed file that was not added yet keeps its line.
+repo="$(make_fixture not-added)"
+printf '%s\n' "# New" >"$repo/NEWGUIDE.md"
+write_allowlist "$repo" "top: NEWGUIDE.md  # a new guide"
+expect_fail not-added-top "$repo" "NEWGUIDE.md is not in git yet; run git add 'NEWGUIDE.md'"
+head -c 1000001 /dev/zero >"$repo/assets/new.bin"
+write_allowlist "$repo" "assets/new.bin  # test fixture data"
+expect_fail not-added-file "$repo" "assets/new.bin is not in git yet; run git add 'assets/new.bin'"
+printf '%s\n' '/assets/new.bin' >>"$repo/.gitignore"
+expect_fail ignored-file "$repo" ".gitignore leaves out assets/new.bin; run git add -f 'assets/new.bin'"
+
+# The local docs build stays out of git.
+repo="$(make_fixture docs-build)"
+grep -v '^/examples/[*]/dist/$' "$repo/.gitignore" >"$repo/ignore" && mv "$repo/ignore" "$repo/.gitignore"
+expect_fail docs-build "$repo" "examples/gosx-docs/dist"
+
+# Evidence folders with a longer name, handoff notes and raw data.
+repo="$(make_fixture notes-and-evidence)"
+paths="perf/results/2026-12-22.json
+perf/evidence-2026-12-22/frames.json
+client/screenshots/before.png
+scene/WAVE47.md
+scene/WAVE47_NOTES.md
+scene/plan.html
+scene/roadmap.html
+hub/HANDOFF_NOTES.md
+perf/findings.md
+perf/trace.log"
+for path in $paths; do
+	add_file "$repo" "$path"
+done
+expect_fail notes-and-evidence "$repo" "perf/trace.log: is raw evidence"
+for path in $paths; do
+	if ! grep -F "check-repo-hygiene: $path: " "$repo.notes-and-evidence.out" >/dev/null; then
+		echo "check-repo-hygiene-test: $path is not refused" >&2
+		exit 1
+	fi
+done
+
+# The way out for a new top-level name must not invite moving evidence inside.
+repo="$(make_fixture top-advice)"
+add_file "$repo" evidence-2026-12-22/frames.json
+expect_fail top-advice "$repo" "Put reports, notes and evidence in the pull request text"
+
+# In docs/ the way out is another name, not the allowlist.
+repo="$(make_fixture docs-rename)"
+add_file "$repo" docs/openapi-spec.md
+expect_fail docs-rename "$repo" "rename it, for example docs/openapi.md"
+if grep -F "add 'docs/openapi-spec.md" "$repo.docs-rename.out" >/dev/null; then
+	echo "check-repo-hygiene-test: the allowlist is offered for a name in docs/" >&2
+	exit 1
+fi
+
+# A git too old to list the files must not pass everything.
+mkdir "$tmp_dir/old-git"
+cat >"$tmp_dir/old-git/git" <<EOF
+#!/bin/sh
+for arg; do
+	case "\$arg" in --format=*) echo "error: unknown option" >&2; exit 129 ;; esac
+done
+exec "$(command -v git)" "\$@"
+EOF
+chmod +x "$tmp_dir/old-git/git"
+repo="$(make_fixture old-git)"
+if PATH="$tmp_dir/old-git:$PATH" "$check_script" --root "$repo" >"$repo.old.out" 2>&1 ||
+	! grep -F "needs version 2.38 or newer" "$repo.old.out" >/dev/null; then
+	echo "check-repo-hygiene-test: an old git is not reported" >&2
+	exit 1
+fi
 
 echo "check-repo-hygiene-test: all checks passed"

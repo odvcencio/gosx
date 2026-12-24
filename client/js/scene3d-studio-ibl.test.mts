@@ -8,6 +8,7 @@ import {
   type StudioIBLEncoder,
   type StudioIBLTextureView,
 } from "../runtime/scene3d/studio-ibl-wgpu.mts";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 interface MockTextureDescriptor {
   label: string;
@@ -30,7 +31,7 @@ function makeMockDevice() {
   const bindGroups: Array<{ label?: string }> = [];
   const modules: Array<{ label: string; code: string }> = [];
   const pipelines: Array<{ entryPoint: string }> = [];
-  const device = {
+  const device = checkGPUBindings({
     queue: {
       writeBuffer(_buffer: unknown, _offset: number, _data: ArrayBufferView): void {},
     },
@@ -63,7 +64,7 @@ function makeMockDevice() {
       bindGroups.push(descriptor);
       return descriptor;
     },
-  };
+  });
   return { device, textures, buffers, bindGroups, modules, pipelines };
 }
 

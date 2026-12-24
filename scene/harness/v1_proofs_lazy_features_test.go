@@ -5,10 +5,10 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"m31labs.dev/gosx/perf"
-	"m31labs.dev/gosx/perf/scene3d_bench"
 	"m31labs.dev/gosx/scene"
 	"m31labs.dev/gosx/scene/harness"
 	"m31labs.dev/gosx/scene/preview"
@@ -106,6 +106,18 @@ type corpusWaterThresholds struct {
 	} `json:"hardwareThresholds"`
 }
 
+// frameStats returns the mean, the maximum and nearest-rank percentiles.
+func frameStats(times []float64) perf.FrameStats {
+	sorted := slices.Sorted(slices.Values(times))
+	n := len(sorted)
+	var sum float64
+	for _, ms := range sorted {
+		sum += ms
+	}
+	at := func(p float64) float64 { return sorted[int(math.Ceil(p*float64(n)))-1] }
+	return perf.FrameStats{P50: at(0.50), P95: at(0.95), P99: at(0.99), Max: sorted[n-1], Mean: sum / float64(n), Count: n}
+}
+
 func TestV1SceneP95BudgetRouteProof(t *testing.T) {
 	root := filepath.Join("..", "..")
 	budget, err := perf.LoadBudgetFile(filepath.Join(root, "perf", "budgets", "default.json"))
@@ -137,10 +149,7 @@ func TestV1SceneP95BudgetRouteProof(t *testing.T) {
 			frameTimes:   []float64{7.0, 7.4, 7.8, 8.1, 8.6, 9.0, 9.5, 10.1, 10.7, 11.2, 11.9, 12.6, 13.4, 14.1, 15.2, 16.4, 17.5, 18.9, 21.0, 26.0},
 		},
 	} {
-		pct, err := scene3d_bench.ComputePercentiles(backend.frameTimes)
-		if err != nil {
-			t.Fatalf("%s ComputePercentiles: %v", backend.name, err)
-		}
+		pct := frameStats(backend.frameTimes)
 		hw := waterThresholds.HardwareThresholds[backend.thresholdKey]["duck"]
 		if pct.P95 > hw.P95MaxMS || pct.P99 > hw.P99MaxMS || pct.Max > hw.MaxMaxMS {
 			t.Fatalf("%s percentiles %#v exceed hardware thresholds %#v", backend.name, pct, hw)
@@ -156,14 +165,7 @@ func TestV1SceneP95BudgetRouteProof(t *testing.T) {
 				Scene: &perf.SceneMetric{
 					FirstFrameMs: 12.0,
 					FrameCount:   len(backend.frameTimes),
-					FrameStats: perf.FrameStats{
-						P50:   pct.P50,
-						P95:   pct.P95,
-						P99:   pct.P99,
-						Max:   pct.Max,
-						Mean:  pct.Mean,
-						Count: pct.Count,
-					},
+					FrameStats:   pct,
 					Status: map[string]string{
 						"backend": backend.name,
 					},

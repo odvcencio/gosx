@@ -1,14 +1,17 @@
 package ir
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/types"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
+	"m31labs.dev/gosx/internal/gsxexpr"
 	"m31labs.dev/gosx/internal/htmlattr"
 	"m31labs.dev/gosx/island/program"
 )
@@ -16,7 +19,7 @@ import (
 // LowerIsland converts an IR component to an IslandProgram.
 // The component must have IsIsland == true.
 func LowerIsland(prog *Program, compIdx int) (*program.Program, error) {
-	return lowerIslandWithEvidence(prog, compIdx, nil)
+	return lowerIsland(prog, compIdx, nil, true)
 }
 
 // NewIslandLoweringSession returns a lowering closure for sequential use
@@ -49,7 +52,10 @@ type islandExprOrigin struct {
 }
 type islandExprEvidence func(string, islandExprOrigin, []program.Expr, program.ExprID) (func(program.ExprID, program.ExprID), error)
 
-func lowerIslandWithEvidence(prog *Program, compIdx int, evidence islandExprEvidence) (*program.Program, error) {
+// lowerIsland lowers for the VM. LowerIslandAOT passes false for refuseGoNames,
+// because its type check reports more about such a name, and it applies
+// LowerIsland to whatever it would admit.
+func lowerIsland(prog *Program, compIdx int, evidence islandExprEvidence, refuseGoNames bool) (*program.Program, error) {
 	comp, err := islandComponent(prog, compIdx)
 	if err != nil {
 		return nil, err
@@ -59,17 +65,23 @@ func lowerIslandWithEvidence(prog *Program, compIdx int, evidence islandExprEvid
 	}
 
 	scope := mergedIslandScope(prog, comp)
+	if refuseGoNames {
+		scope.goNames = islandGoNames(prog, comp)
+	}
 	l := newIslandLowerer(prog, comp.Name, scope)
 	l.evidence = evidence
 	if comp.PropsName == "props" {
 		l.propsFields = comp.PropsFields
+		l.propsPaths = comp.PropsPaths
 	}
 
+	l.at = comp.Span
 	if err := l.lowerComponent(comp); err != nil {
-		return nil, err
+		return nil, l.locate(err)
 	}
+	l.at = comp.Span // declarations carry no span of their own
 	if err := l.emitComponentScope(comp.Scope); err != nil {
-		return nil, err
+		return nil, l.locate(err)
 	}
 	if err := l.linkHandlerCalls(comp.Scope); err != nil {
 		return nil, err
@@ -92,12 +104,51 @@ func islandComponent(prog *Program, compIdx int) (Component, error) {
 	if !comp.IsIsland {
 		return Component{}, fmt.Errorf("component %q is not an island", comp.Name)
 	}
+	if slices.ContainsFunc(comp.UnexecutedBody, func(d Diagnostic) bool { return d.Code != lostDeclarationCode }) {
+		return Component{}, NewDiagnosticsError("island", comp.UnexecutedBody)
+	}
 	for name, typ := range comp.PropsFields {
 		if islandCallbackType(typ) {
 			return Component{}, callbackError("root island %s cannot receive callback prop %s from server data; declare its handler inside the island", comp.Name, name)
 		}
 	}
 	return comp, nil
+}
+
+// islandGoNameCode marks an island that reads a name of Go code.
+const islandGoNameCode = "island_go_name"
+
+// locate gives a refused Go name the position of the node that reads it.
+func (l *islandLowerer) locate(err error) error {
+	var name *islandGoNameError
+	if !errors.As(err, &name) {
+		return err
+	}
+	return NewDiagnosticsError("island", []Diagnostic{{
+		Span:    l.at,
+		Code:    islandGoNameCode,
+		Message: fmt.Sprintf("island %s cannot read %q, which is %s", l.dst.Name, name.name, name.what),
+		Hint:    "compute the value on the server, pass it to the island as a prop and read it from props",
+	}})
+}
+
+// islandGoNames returns the names that are Go code where comp is written. The
+// island VM has a value for none of them. A Go parameter of comp is not among
+// them: it is the prop of its name.
+func islandGoNames(prog *Program, comp Component) map[string]string {
+	names := make(map[string]string)
+	for _, imp := range prog.Imports {
+		names[gsxexpr.ImportName(imp.Alias, imp.Path)] = "a package that the file imports"
+	}
+	for _, name := range prog.GoDecls {
+		names[name] = "Go code of the file"
+	}
+	for _, name := range comp.UnboundParams {
+		delete(names, name)
+	}
+	delete(names, "")
+	delete(names, "_")
+	return names
 }
 
 func mergedIslandScope(prog *Program, comp Component) *ExprScope {
@@ -172,6 +223,7 @@ func cloneExprScope(scope *ExprScope) *ExprScope {
 	}
 
 	next := &ExprScope{
+		goNames:       scope.goNames,
 		Signals:       make(map[string]bool, len(scope.Signals)),
 		SignalAliases: make(map[string]string, len(scope.SignalAliases)),
 		Props:         make(map[string]bool, len(scope.Props)),
@@ -200,11 +252,13 @@ func cloneExprScope(scope *ExprScope) *ExprScope {
 type islandLowerer struct {
 	evidence            islandExprEvidence
 	origin              islandExprOrigin
+	at                  Span // the node or attribute being lowered
 	src                 *Program
 	dst                 *program.Program
 	srcIDs              []NodeID // tracks source node ID for each dst node
 	scope               *ExprScope
 	propsFields         map[string]string
+	propsPaths          map[string]string
 	mapTypes            map[string]program.ExprType
 	mapTypesResolved    bool
 	signalTypes         map[string]types.Type
@@ -635,6 +689,7 @@ func (l *islandLowerer) lowerNode(srcID NodeID, context *islandInlineContext, an
 		return 0, fmt.Errorf("node %d not found", srcID)
 	}
 	srcNode := l.src.NodeAt(srcID)
+	l.at = srcNode.Span
 	for _, attr := range srcNode.Attrs {
 		switch attr.Kind {
 		case AttrStatic, AttrBool, AttrExpr, AttrSpread:
@@ -1207,6 +1262,9 @@ func (l *islandLowerer) scopeForEach(node program.Node) *ExprScope {
 
 func (l *islandLowerer) lowerAttr(attr Attr, context *islandInlineContext) (program.Attr, error) {
 	l.origin = islandExprOrigin{span: attr.Span}
+	if attr.Span.StartLine > 0 {
+		l.at = attr.Span
+	}
 	switch attr.Kind {
 	case AttrStatic:
 		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(attr.Name)), "data-on-") {
@@ -1647,6 +1705,7 @@ func (l *islandLowerer) addIslandExpr(source string, context *islandInlineContex
 	}
 	if context == nil || context.component == "" {
 		annotateSliceIndexTypes(exprs, l.propsFields, l.src.aotScalarShadows)
+		annotateFloatProps(exprs, l.propsFields, l.propsPaths, l.src.aotScalarShadows)
 		if l.src.Dir != "" && hasDirectPropIndex(exprs) {
 			if !l.mapTypesResolved {
 				l.mapTypes, err = islandPackageMapTypes(l.src, l.dst.Name)

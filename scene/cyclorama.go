@@ -3,6 +3,8 @@ package scene
 import (
 	"math"
 	"strings"
+
+	"m31labs.dev/gosx/det"
 )
 
 const cycloramaNodeID = "__gosx_cyclorama"
@@ -35,6 +37,7 @@ func CycloramaFloor(opts CycloramaOptions) Mesh {
 			Color:       opts.BackgroundColor,
 			Roughness:   opts.Roughness,
 			DoubleSided: Bool(true),
+			Wireframe:   Bool(false),
 		},
 		Uniforms: map[string]any{
 			"shadowStrength": opts.ShadowStrength,
@@ -138,14 +141,14 @@ func cycloramaGeometry(opts CycloramaOptions) BufferGeometry {
 		profiles = append(profiles, cycloramaProfile{radius: r, normalY: 1})
 	}
 	curveHeight := math.Min(opts.Radius, opts.Height)
-	curveAngle := math.Acos(clamp(1-curveHeight/opts.Radius, -1, 1))
+	curveAngle := det.Acos(clamp(1-curveHeight/opts.Radius, -1, 1))
 	for i := 1; i <= opts.CurveSegments; i++ {
 		angle := curveAngle * float64(i) / float64(opts.CurveSegments)
 		profiles = append(profiles, cycloramaProfile{
-			radius:  opts.Radius + opts.Radius*math.Sin(angle),
-			height:  opts.Radius * (1 - math.Cos(angle)),
-			normalR: -math.Sin(angle),
-			normalY: math.Cos(angle),
+			radius:  opts.Radius + float64(opts.Radius*det.Sin(angle)),
+			height:  float64(opts.Radius * (1 - det.Cos(angle))),
+			normalR: -det.Sin(angle),
+			normalY: det.Cos(angle),
 		})
 	}
 	wallRadius := profiles[len(profiles)-1].radius
@@ -165,12 +168,12 @@ func cycloramaGeometry(opts CycloramaOptions) BufferGeometry {
 	for _, profile := range profiles {
 		for segment := 0; segment < angularSegments; segment++ {
 			angle := 2 * math.Pi * float64(segment) / float64(angularSegments)
-			cosAngle, sinAngle := math.Cos(angle), math.Sin(angle)
+			cosAngle, sinAngle := det.Cos(angle), det.Sin(angle)
 			geometry.Positions = append(geometry.Positions,
-				profile.radius*cosAngle, profile.height, profile.radius*sinAngle,
+				float64(profile.radius*cosAngle), profile.height, float64(profile.radius*sinAngle),
 			)
 			geometry.Normals = append(geometry.Normals,
-				profile.normalR*cosAngle, profile.normalY, profile.normalR*sinAngle,
+				float64(profile.normalR*cosAngle), profile.normalY, float64(profile.normalR*sinAngle),
 			)
 			geometry.UVs = append(geometry.UVs,
 				float64(segment)/float64(angularSegments), (profile.radius+profile.height)/uvDenominator,

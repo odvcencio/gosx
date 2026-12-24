@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -49,7 +50,7 @@ function atmosphereContext(): any {
 function mockDevice(): any {
   const calls: any = { modules: [], writes: [], pipelines: [] };
   let id = 1;
-  const device: any = {
+  const device: any = checkGPUBindings({
     calls,
     queue: { writeBuffer(_buffer: any, _offset: number, values: Float32Array) { calls.writes.push(Array.from(values)); } },
     createBuffer(desc: any) { return { id: id++, desc, destroy() {} }; },
@@ -58,7 +59,7 @@ function mockDevice(): any {
     createShaderModule(desc: any) { const module = { id: id++, ...desc }; calls.modules.push(module); return module; },
     createBindGroup(desc: any) { return { id: id++, desc }; },
     createRenderPipeline(desc: any) { const pipeline = { id: id++, desc }; calls.pipelines.push(pipeline); return pipeline; },
-  };
+  });
   return device;
 }
 
@@ -76,7 +77,7 @@ test("cloud WGSL contains Bayer jitter, opt-in history blending, and projected s
   assert.match(shader, /gosxCloudShadowTransmittance/);
   assert.match(shader, /cloudShadow\*exp/);
   assert.match(shader, /historyWeight=clamp\(cloud\.p\[6\]\.w/);
-  assert.match(shader, /if\(historyWeight>0\.0\)/);
+  assert.match(shader, /select\(0\.0,1\.0,historyWeight>0\.0\)/);
   assert.match(String(ctx.SCENE_CLOUD_WGSL), /fn gosxCloudShadowTransmittance\(worldXZ:vec2f/);
 
   const schedule = ctx.sceneCloudSubsampleSchedule(0, { divisor: 4 });

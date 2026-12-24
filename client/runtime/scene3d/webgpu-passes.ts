@@ -772,9 +772,20 @@
       vertexCount: vertexCount,
     };
   }
-  function uploadFrameUniforms(uniformState: any, gpuRes: any, device: any, camera: any, targetWidth: number, targetHeight: number, toneMapMode: any, viewport?: { width: number; height: number }) {
+  function uploadFrameUniforms(uniformState: any, gpuRes: any, device: any, camera: any, targetWidth: number, targetHeight: number, toneMapMode: any, output?: { viewport?: { width: number; height: number }; view?: any }) {
     var cam, camPosZ;
-    if (camera && camera.mode === "ortho2d") {
+    const viewport = output?.viewport, view = output?.view; // one eye's rectangle and matrices
+    // sceneRenderCamera drops the 2D mode and applies 3D defaults, so a 2D camera never goes through it.
+    var ortho2d = !!camera && camera.mode === "ortho2d";
+    if (view) {
+      // One eye: its own matrices, already in WebGPU clip space. The eye
+      // position is -transpose(rotation) * translation.
+      var v = view.viewMatrix;
+      uniformState.scratchViewMatrix.set(v);
+      uniformState.scratchProjMatrix.set(view.projectionMatrix);
+      cam = Object.assign({}, ortho2d ? camera : sceneRenderCamera(camera), { x: -(v[0] * v[12] + v[1] * v[13] + v[2] * v[14]), y: -(v[4] * v[12] + v[5] * v[13] + v[6] * v[14]), z: -(v[8] * v[12] + v[9] * v[13] + v[10] * v[14]), projection: view.projectionMatrix, viewMatrix: v });
+      camPosZ = cam.z;
+    } else if (ortho2d) {
       // Board zoom is measured in CSS pixels per world unit at any render scale.
       const width = viewport && viewport.width > 0 ? viewport.width : targetWidth;
       const height = viewport && viewport.height > 0 ? viewport.height : targetHeight;
@@ -801,10 +812,12 @@
     }
     // Convert clip Z from [-w, w] to [0, w] for every frame projection.
     // The 2D board plane at z=0 lands halfway through that depth range.
+    if (!view) {
     uniformState.scratchProjMatrix[2]  = 0.5 * (uniformState.scratchProjMatrix[2]  + uniformState.scratchProjMatrix[3]);
     uniformState.scratchProjMatrix[6]  = 0.5 * (uniformState.scratchProjMatrix[6]  + uniformState.scratchProjMatrix[7]);
     uniformState.scratchProjMatrix[10] = 0.5 * (uniformState.scratchProjMatrix[10] + uniformState.scratchProjMatrix[11]);
     uniformState.scratchProjMatrix[14] = 0.5 * (uniformState.scratchProjMatrix[14] + uniformState.scratchProjMatrix[15]);
+    }
     sceneMat4MultiplyInto(uniformState.scratchSelenaViewProjection, uniformState.scratchProjMatrix, uniformState.scratchViewMatrix);
     // FrameUniforms layout (std140):
     // mat4x4f viewMatrix:  0  (64 bytes)
@@ -869,7 +882,7 @@
   function uploadLights(uniformState: any, gpuRes: any, device: any, lights: any, physical = false) {
     var lightArray = Array.isArray(lights) ? lights : [];
     ensureLightCapacity(uniformState, gpuRes, device, sceneWebGPULightCapacityFor(lightArray.length));
-    var count = Math.min(lightArray.length, uniformState._lightCapacity);
+    var count = Math.min(lightArray.length, uniformState._lightCapacity); uniformState._lights = lightArray;
     // Write lightCount into frame uniform buffer at byte offset 140.
     uniformState._lightCountBuf[0] = count;
     device.queue.writeBuffer(gpuRes.frameUniformBuffer, 140, uniformState._lightCountBuf);
@@ -1008,7 +1021,7 @@
     words[15] = ibl.active ? Math.max(1, ibl.diagnostics.radianceMipLevels | 0) : 0;
     words[16] = envMap.active ? 1 : 0;
     data[17] = wgpuEnvMapMaxLod(envMap);
-    words[18] = physical ? 1 : 0; words[19] = wgpuSyncEnvironmentProbes(uniformState, gpuRes, device, env.probes, ibl, encoder);
+    words[18] = physical ? 1 : 0; words[19] = wgpuSyncEnvironmentProbes(uniformState, gpuRes, device, env.probes, ibl, encoder); wgpuUploadEnvironmentSH(uniformState, gpuRes, device, env, !ibl.active && !envMap.active, physical);
     device.queue.writeBuffer(gpuRes.envUniformBuffer, 0, data);
   }
   // uploadShadowUniforms packs every slot's cascades (webgpu-shadows module).
@@ -1022,9 +1035,9 @@
     // Stable material fields retain their ABI; model transforms use the frame arena.
     var f = uniformState._materialUniformF;
     var u = uniformState._materialUniformU;
-    f[0] = sceneWebGPUSRGBChannelToLinear(albedoRGBA[0]);
-    f[1] = sceneWebGPUSRGBChannelToLinear(albedoRGBA[1]);
-    f[2] = sceneWebGPUSRGBChannelToLinear(albedoRGBA[2]);
+    f[0] = sceneSRGBChannelToLinear(albedoRGBA[0]);
+    f[1] = sceneSRGBChannelToLinear(albedoRGBA[1]);
+    f[2] = sceneSRGBChannelToLinear(albedoRGBA[2]);
     f[3] = sceneNumber(mat.roughness, 0.5);
     f[4] = sceneNumber(mat.metalness, 0);
     f[5] = sceneNumber(mat.emissive, 0);
@@ -1044,7 +1057,7 @@
     if (thin) for (let j = 0; j < 3; j++) f[36 + j] = clamp01(sceneNumber(thin[j], 1));
     else f[36] = f[37] = f[38] = 1;
     f[39] = mat.normalUVScale ? sceneNumber(mat.normalUVScale[0], 1) : 1; // modelScaleSigns.w: normal-map U scale
-    f[40] = sceneWebGPUDielectricF0(mat.ior);
+    f[40] = sceneDielectricF0(mat.ior);
     f[41] = 0; // hasSpecularIntensityMap, set by createMaterialBindGroup
     var alphaCutoff = sceneNormalizeMaterialAlphaCutoff(mat.alphaCutoff, null);
     f[42] = (typeof alphaCutoff === "number" && Number.isFinite(alphaCutoff) && alphaCutoff >= 0)
@@ -1272,7 +1285,7 @@
   }
 
   function createFrameBindGroup(uniformState: any, gpuRes: any, device: any, shadowView0: any, shadowView1: any, shadowAtlas?: any) {
-    var view0 = shadowView0 || gpuRes.dummyShadowArrayView;
+    var view0 = uniformState.vsmForward?.view || shadowView0 || gpuRes.dummyShadowArrayView;
     var ibl = uniformState.iblResources, probes = uniformState.localProbes;
     var iblIrradianceView = probes?.irradianceView || wgpuGlobalCubeArrayView(ibl.active && ibl.irradiance, gpuRes.placeholderCubeArrayView);
     var iblRadianceView = probes?.radianceView || wgpuGlobalCubeArrayView(ibl.active && ibl.radiance, gpuRes.placeholderCubeArrayView);
@@ -1283,7 +1296,7 @@
     var atlasUniforms = (uniformState && uniformState.shadowAtlasUniformBuffer) || (shadowAtlas && typeof shadowAtlas.uniformBuffer === "function" ? shadowAtlas.uniformBuffer() : null) || gpuRes.dummyShadowAtlasUniformBuffer || gpuRes.shadowUniformBuffer;
     var cache = uniformState._frameBindGroupCache;
     if (cache && cache.device === device && cache.frame === gpuRes.frameUniformBuffer && cache.lights === gpuRes.lightStorageBuffer &&
-        cache.fog === gpuRes.fogUniformBuffer && cache.env === gpuRes.envUniformBuffer && cache.view0 === view0 && cache.view1 === view1 &&
+        cache.fog === gpuRes.fogUniformBuffer && cache.env === gpuRes.envUniformBuffer && cache.view0 === view0 && cache.view1 === view1 && cache.vsm === uniformState.vsmForward?.buffer &&
         cache.sampler === gpuRes.comparisonSampler && cache.shadow === gpuRes.shadowUniformBuffer &&
         wgpuFrameBGMatchesBase(cache.deps, gpuRes, uniformState) && wgpuFrameBGMatchesIBL(cache.deps, iblIrradianceView, iblRadianceView, iblBRDFView, envMapView, atlasView, atlasUniforms)) {
       return cache.bindGroup;
@@ -1292,7 +1305,7 @@
     var deps = [gpuRes.frameBindGroupLayout, gpuRes.lightGridState?.buffer, gpuRes.linearSampler, gpuRes.envMapSampler, uniformState.transmissionView, iblIrradianceView, iblRadianceView, iblBRDFView, envMapView, atlasView, atlasUniforms];
     var bindGroup = _createFrameBindGroupUncached(uniformState, gpuRes, device, views);
     uniformState._frameBindGroupCache = { device, frame: gpuRes.frameUniformBuffer, lights: gpuRes.lightStorageBuffer, fog: gpuRes.fogUniformBuffer,
-      env: gpuRes.envUniformBuffer, view0, view1, sampler: gpuRes.comparisonSampler, shadow: gpuRes.shadowUniformBuffer, deps, bindGroup };
+      env: gpuRes.envUniformBuffer, view0, view1, vsm: uniformState.vsmForward?.buffer, sampler: gpuRes.comparisonSampler, shadow: gpuRes.shadowUniformBuffer, deps, bindGroup };
     return bindGroup;
   }
 
@@ -1304,7 +1317,8 @@
       { binding: 1, resource: { buffer: gpuRes.lightStorageBuffer } },
       { binding: 2, resource: { buffer: gpuRes.fogUniformBuffer } },
       { binding: 3, resource: { buffer: gpuRes.envUniformBuffer } },
-      { binding: 4, resource: shadowView0 || gpuRes.dummyShadowArrayView },
+      // With VSM, slot 0 holds the page pool and the tables ride behind the LTC table.
+      { binding: 4, resource: uniformState.vsmForward?.view || shadowView0 || gpuRes.dummyShadowArrayView },
       { binding: 5, resource: gpuRes.comparisonSampler },
       { binding: 6, resource: atlasView || shadowView1 || gpuRes.dummyShadowArrayView },
       { binding: 7, resource: gpuRes.comparisonSampler },
@@ -1315,7 +1329,7 @@
       { binding: 12, resource: gpuRes.linearSampler },
       { binding: 17, resource: { buffer: uniformState.transmissionResources.uniform } }, { binding: 18, resource: { buffer: gpuRes.lightGridState?.buffer || gpuRes.lightStorageBuffer } },
       { binding: 19, resource: { buffer: atlasUniforms || gpuRes.dummyShadowAtlasUniformBuffer || gpuRes.shadowUniformBuffer } },
-      { binding: 20, resource: gpuRes.rectLTCBuffer ? { buffer: gpuRes.rectLTCBuffer } : { buffer: gpuRes.lightStorageBuffer, size: 16 } },
+      { binding: 20, resource: uniformState.vsmForward ? { buffer: uniformState.vsmForward.buffer } : gpuRes.rectLTCBuffer ? { buffer: gpuRes.rectLTCBuffer } : { buffer: gpuRes.lightStorageBuffer, size: 16 } },
     ];
     if (layout !== gpuRes._lfb) entries.push(
       { binding: 13, resource: envMapView || gpuRes.placeholderView },
@@ -1406,8 +1420,8 @@
     return pipeState.shadowInstancedPipeline;
   }
 
-  function getShadowAlphaCutoutPipeline(pipeState: any, device: any, reflected?: any) {
-    var key = reflected ? "shadowAlphaCutoutCW" : "shadowAlphaCutoutCCW";
+  function getShadowAlphaCutoutPipeline(pipeState: any, device: any, reflected?: any, instanced?: any) {
+    var key = instanced ? "shadowAlphaCutoutInstanced" : reflected ? "shadowAlphaCutoutCW" : "shadowAlphaCutoutCCW";
     if (pipeState[key]) return pipeState[key];
     if (!pipeState.shadowAlphaCutoutLayout) {
       pipeState.shadowAlphaCutoutLayout = device.createBindGroupLayout({
@@ -1428,11 +1442,11 @@
       layout: device.createPipelineLayout({ bindGroupLayouts: [pipeState.shadowBindGroupLayout, pipeState.shadowAlphaCutoutLayout] }),
       vertex: {
         module: pipeState.shadowAlphaCutoutVertMod,
-        entryPoint: "vertexMain",
+        entryPoint: instanced ? "vertexInstanced" : "vertexMain",
         buffers: [
           { arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] },
           { arrayStride: 8, attributes: [{ shaderLocation: 1, offset: 0, format: "float32x2" }] },
-        ],
+        ].concat(instanced ? [{ arrayStride: 64, stepMode: "instance", attributes: [0, 1, 2, 3].map(function(c) { return { shaderLocation: 4 + c, offset: c * 16, format: "float32x4" }; }) } as any] : []),
       },
       fragment: { module: pipeState.shadowAlphaCutoutFragMod, entryPoint: "fragmentMain", targets: [] },
       primitive: { topology: "triangle-list", cullMode: "none", frontFace: reflected ? "cw" : "ccw" },
@@ -1508,7 +1522,7 @@
     return wgpuPBRTarget(sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), doubleSided);
   }
 
-  function pbrVariant(pipeState: any, gpuRes: any, device: any, material: any) { return material && material.detail ? true : sceneWebGPUSelenaSurfaceVariant(device, pipeState.selenaSurfaces, material, gpuRes.frameBindGroupLayout, gpuRes.materialBindGroupLayout, WGSL_PBR_FRAGMENT) || false; }
+  function pbrVariant(pipeState: any, gpuRes: any, device: any, material: any, instanced = false) { return sceneWebGPUMaterialVariant(pipeState, gpuRes, device, material, instanced); }
   function wgpuObjectIsDoubleSided(obj: any, mat: any): boolean { return Boolean((obj && (obj.doubleSided || obj.kind === "sprite")) || (mat && (mat.doubleSided || mat.kind === "sprite"))); }
 
   function wgpuPBRUsesLean(pipeState: any, variant: any): boolean {
@@ -1592,7 +1606,7 @@
   }
   // Get or create a points pipeline for the given blend mode.
   function getPointsPipeline(pipeState: any, device: any, blendMode: any, depthWrite: any) {
-    return wgpuCachedPipe(pipeState, "points", blendMode, depthWrite, () => wgpuCreatePointsPipeline(device, pipeState.pointsPipelineLayout, pipeState.pointsVertexModule, pipeState.pointsFragmentModule, blendMode, depthWrite, pipeState.targetFormat, pipeState.activeSampleCount));
+    return wgpuCachedPipe(pipeState, pipeState.selectiveBloom ? "points-specular" : "points", blendMode, depthWrite, () => wgpuCreatePointsPipeline(device, pipeState.pointsPipelineLayout, pipeState.pointsVertexModule, pipeState.pointsFragmentModule, blendMode, depthWrite, wgpuParticleTargets(pipeState, blendMode), pipeState.activeSampleCount));
   }
   function getPointsVertexPipeline(pipeState: any, device: any, blendMode: any, depthWrite: any) {
     return wgpuCachedPipe(pipeState, "points-vertex", blendMode, depthWrite, () => wgpuCreatePointsVertexPipeline(device, pipeState.pointsVertexPipelineLayout, pipeState.pointsInstancedVertexModule, pipeState.pointsFragmentModule, blendMode, depthWrite, pipeState.targetFormat, pipeState.activeSampleCount));
@@ -1631,7 +1645,7 @@
 
     for (var i = 0; i < instancedMeshes.length; i++) {
       var mesh = instancedMeshes[i];
-      if (!mesh || webGPUGPUDrivenHost(drawState, device).owns(mesh)) continue;
+      if (!mesh || mesh.cullBackend === "cpu" || mesh.cullBackend === "none" || webGPUGPUDrivenHost(drawState, device).owns(mesh)) continue;
       var wgsl = (typeof mesh.cullKernelWGSL === "string" && mesh.cullKernelWGSL.trim()) ? mesh.cullKernelWGSL.trim() : null;
       if (!createCullFn || (!wgsl && !webGPUBuiltinCullEligible(mesh))) continue;
 
@@ -1664,29 +1678,21 @@
       var fingerprint = meta.fingerprint;
       if (ownedRev !== null && existing.uploadedTransforms !== transforms) existing.generation = (existing.generation || 0) + 1;
       if (ownedRev !== null && existing === meta.prev) existing.generation = meta.gen;
-      var records: any = transformData;
+      var records: any = existing.recordScratch || transformData, recoloured = !sys.matrixInput && existing.uploadedColors !== mesh.colors;
       var contentsChanged = fingerprint !== null
         ? existing.uploadedFingerprint !== fingerprint
         : existing.uploadedTransforms !== transforms;
       // Unowned arrays mutated in place keep their identity, so meta.forceUpload re-sends them.
-      if (transforms && instanceCount > 0 && contentsChanged) {
+      if (transforms && instanceCount > 0 && (contentsChanged || recoloured)) {
         var tf = (transforms instanceof Float32Array) ? transforms : new Float32Array(transforms);
         var live = instanceCount * 16;
         if (sys.matrixInput && tf.length >= live) records = tf.length === live ? tf : tf.subarray(0, live);
-        else {
-          // Custom kernels keep the 80-byte shader ABI; never route these
-          // records through the compact 64-byte transform stream.
-          var stride = 20;
-          var recF = existing.recordScratch;
-          if (recF?.length !== instanceCount * stride) existing.recordScratch = recF = new Float32Array(instanceCount * stride);
-          if (tf.length < live) recF.fill(0, Math.floor(tf.length / 16) * stride);
-          for (var src = 0, dst = 0; src < Math.min(live, tf.length); src += 16, dst += stride) {
-            for (var k = 0; k < 16 && src + k < tf.length; k++) recF[dst + k] = tf[src + k];
-          }
-          records = recF;
-        }
+        else records = wgpuCullRecords(existing, tf, instanceCount, instancedMeshColorData(drawState, device, mesh, instanceCount));
         existing.uploadedTransforms = transforms;
         existing.uploadedFingerprint = fingerprint;
+        // New colours under the same transforms: the system must not skip the upload.
+        if (recoloured && existing.uploadedColors) fingerprint = null;
+        existing.uploadedColors = mesh.colors;
         existing.maxInstanceScale = !sys.usesBuiltinKernel && maxScaleFn && transforms ? maxScaleFn(transforms, instanceCount) : 1;
       }
 
@@ -1696,7 +1702,8 @@
       // draws with bounds derived from explicit geometry or dimensions. Smaller
       // cull-eligible meshes still take the GPU path, even when visible.
       var denseDirect = !wgsl && instanceCount >= 4096 && wgpuHasExplicitGeometryBounds(mesh) &&
-        sys.allInsideFrustum?.(planes, transformData, instanceCount, radius);
+        wgpuDenseDirectEligible(mesh, webGPUGPUDrivenHost(drawState, device), instancedMeshMaterial(mesh, drawState.cullMaterials || []), drawState) &&
+        sys.allInsideFrustum?.(planes, transformData, instanceCount, radius, fingerprint);
       existing.denseDirect = !!denseDirect;
       if (!denseDirect) {
         sys.update(device, encoder, planes, vertexCount, records, instanceCount, { transformFingerprint: fingerprint, maxInstanceScale: existing.maxInstanceScale, inputAlreadyUploaded: !!sys.matrixInput });
@@ -1774,10 +1781,12 @@
       morphRecord = webGPUObjectComputedMorphDrawRecord(obj);
       if (!morphRecord) return -1;
     }
-    if (shadowState.pipeline !== "static") {
-      pass.setPipeline(wgpuRequirePipeline(sp));
-      shadowState.pipeline = "static";
-    }
+    var casterMat = shadowState.materials?.[sceneNumber(obj.materialIndex, 0)];
+    var cutoff = drawState.gpuRes ? wgpuShadowMaterialAlphaCutoff(casterMat) : 0;
+    var alphaPipe = cutoff > 0 && webGPUBindPBRObjectAttribute(drawState.meshState, device, pass, shadowState.pbrBuffers, { slot: 1, source: "uvs", components: 2 }, obj, obj.vertexOffset, obj.vertexCount)
+      ? getShadowAlphaCutoutPipeline(drawState.pipeState, device, false) : null;
+    var alphaBG = alphaPipe ? wgpuShadowAlphaCutoutBindGroup(drawState, device, casterMat, cutoff) : null;
+    bindShadowCasterPipeline(drawState, device, pass, shadowState, alphaBG ? "shadow-alpha" : "static", alphaBG ? alphaPipe : sp, alphaBG);
     pass.setBindGroup(0, shadowBG, [baseMatrixOffset]);
     if (skinnedBuffer) pass.setVertexBuffer(0, skinnedBuffer);
     else if (!webGPUBindComputedMorphBuffer(pass, 0, morphRecord.positionBuffer, obj.vertexCount, 3)) return 0;
@@ -1888,7 +1897,7 @@
     wgpuShadowArenaSet(drawState, baseMatrixOffset, lightMatrix);
     var shadowBG = wgpuShadowFrameBindGroup(device, drawState.shadowFrameBindGroups, drawState.pipeState.shadowBindGroupLayout, drawState.shadowFrameBuffer);
     pass.setBindGroup(0, shadowBG, [baseMatrixOffset]);
-    var shadowState = { pipeline: "" }, retainedShadowMatrixSlot = baseSlot + 1, casterDraws = 0;
+    var shadowState = { pipeline: "", pbrBuffers, materials: bundle.materials }, retainedShadowMatrixSlot = baseSlot + 1, casterDraws = 0;
     var materials = Array.isArray(bundle && bundle.materials) ? bundle.materials : [];
     // The static layer pass draws only the static casters, and the cascade passes
     // leave them out while that layer holds a map (shadowResource.skipStatic).
@@ -1898,9 +1907,16 @@
       if (obj && drawState?.deformableSkipIds?.has(obj.id)) continue;
       if (staticLayer ? !sceneShadowIsStaticCaster(obj) : (!obj || (obj.shadowCulled !== undefined ? obj.shadowCulled : obj.viewCulled) || !obj.castShadow || (skipStatic && sceneShadowIsStaticCaster(obj)))) continue;
       if (!Number.isFinite(obj.vertexOffset) || !Number.isFinite(obj.vertexCount) || obj.vertexCount <= 0 || obj._crowdBatch === true || obj._crowdSkin) continue;
+      var casterMat = materials[sceneNumber(obj.materialIndex, 0)] || null;
+      var authoredDraws = wgpuDrawAuthoredShadowCaster(drawState, device, pass, casterMat, obj, { lightMatrix, pbrBuffers, shadowBG, matrixSlot: retainedShadowMatrixSlot, slot: baseSlot });
+      if (authoredDraws >= 0) {
+        // It binds its own pipeline, and it may bind its own group 0.
+        retainedShadowMatrixSlot++; casterDraws += authoredDraws; shadowState.pipeline = "";
+        pass.setBindGroup(0, shadowBG, [baseMatrixOffset]);
+        continue;
+      }
       var sharedBufferDraws = drawSharedBufferShadowCaster(drawState, device, pass, shadowBG, baseMatrixOffset, sp, shadowState, obj);
       if (sharedBufferDraws >= 0) { casterDraws += sharedBufferDraws; continue; }
-      var casterMat = materials[sceneNumber(obj.materialIndex, 0)] || null;
       if (obj.retainedGeometry && obj.directVertices) {
         if (drawRetainedShadowCaster(drawState, device, pass, shadowState, lightMatrix, obj, { casterMat, matrixSlot: retainedShadowMatrixSlot++, shadowBG })) casterDraws++;
         continue;
@@ -1914,6 +1930,7 @@
     webGPUCrowdHost(drawState, device).drawShadow(pass, lightSlot);
     drawInstancedShadowMeshes(drawState, device, pass, bundle, lightSlot); if (drawState?.deformableHost?.hasActive()) { pass.setBindGroup(0, shadowBG, [baseMatrixOffset]); casterDraws += drawState.deformableHost.drawShadows(pass, lightMatrix, drawState, device); }
     casterDraws += drawState.proceduralGeometry?.drawShadow?.(pass, lightMatrix, baseSlot) ?? 0;
+    casterDraws += wgpuDrawShadowGround(drawState, device, pass, bundle, shadowBG, baseMatrixOffset);
     return casterDraws;
   }
 
@@ -1951,9 +1968,9 @@
     }
     function bindPBRPipeline(reflected: any, material = Object.create(null), uv1 = "") {
       var hasDetail = Boolean(material && material.detail), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, material), surface = variant === true ? null : variant, ds = wgpuObjectIsDoubleSided(selenaObj, material);
-      var kind = hasDetail ? sceneDetailVariantKey(sceneWebGPUPipelineKind(reflected, "pbr"), true) : (surface ? surface.key + ":" : "") + sceneWebGPUPipelineKind(reflected, "pbr");
+      var kind = hasDetail && !surface ? sceneDetailVariantKey(sceneWebGPUPipelineKind(reflected, "pbr"), true) : (surface ? surface.key + ":" : "") + sceneWebGPUPipelineKind(reflected, "pbr");
       kind += ":" + objectDepthWrite + uv1 + (ds ? ":ds" : "");
-      if (surface && surface.groupLayout) pass.setBindGroup(2, sceneWebGPUSelenaSurfaceGroup(device, drawState.pipeState.selenaSurfaces, material, surface, drawState.selenaState.frame));
+      if (surface && surface.groupLayout) pass.setBindGroup(surface.paramsSlot || 2, sceneWebGPUMaterialParams(device, drawState.pipeState.selenaSurfaces, material, surface, drawState.selenaState.frame));
       if (currentPipelineKind === kind) return;
       pass.setPipeline(wgpuRequirePipeline(ds ? getPBRPipeline(drawState.pipeState, device, blendMode, objectDepthWrite, reflected ? "cw" : "ccw", variant, uv1, true) : getPBRPipeline(drawState.pipeState, device, blendMode, objectDepthWrite, reflected ? "cw" : "ccw", variant, uv1)));
       lean = wgpuPBRUsesLean(drawState.pipeState, variant);
@@ -1983,7 +2000,7 @@
       // front-face culling, as checked by render/bundle/shadow_drift_test.go
       // and the scene geometry winding tests.
       var reflectedDirect = !defRec && sceneWebGPUObjectReflected(obj), selenaObj = defRec?.owner || obj;
-      var selenaResource = drawState.pipeState.wboitActive || drawState.pipeState._nrP ? null : getObjectSelenaPipeline(function(m: any, b: any, d: any, o: any) { return getSelenaPipeline(drawState.pipeState, drawState.selenaState, device, m, b, d, o); }, selenaObj, mat, blendMode, sceneOverlayDepthState(obj, depthWrite));
+      var selenaResource = drawState.pipeState._nrP ? null : getObjectSelenaPipeline(function(m: any, b: any, d: any, o: any) { return drawState.pipeState.wboitActive ? sceneWebGPUSelenaWBOITPipeline(drawState.pipeState, drawState.selenaState, device, m, o) : getSelenaPipeline(drawState.pipeState, drawState.selenaState, device, m, b, d, o); }, selenaObj, mat, blendMode, sceneOverlayDepthState(obj, depthWrite));
       if (selenaResource) {
         worldBuffersBound = false;
         var selenaKey = "selena:" + (isSkinned ? "skin:" : "") + (mat && mat.key || matIndex) + sceneWebGPUSelenaPipelineSuffix(selenaObj, reflectedDirect);
@@ -2043,7 +2060,7 @@
         pass.draw(count); recDraw(); continue;
       }
       if (obj.retainedGeometry) {
-        if (!webGPUBindRetainedPBR(drawState.meshState, device, pass, obj)) continue;
+        if (!webGPUBindRetainedPBR(drawState.meshState, device, pass, obj) || (uv1Key && !uv1.gpuBind(device, pass, obj, 4, drawState.pipeState._owner))) continue;
         var pbrIndexCount = webGPUBindRetainedMeshIndexBuffer(drawState.meshState, device, pass, obj);
         if (pbrIndexCount > 0) pass.drawIndexed(pbrIndexCount); else pass.draw(count);
         recDraw(); continue;
@@ -2175,12 +2192,13 @@
       instancedMeshCount: instancedMeshCount,
       instancedMeshMaterial: instancedMeshMaterial,
       surfaceVariant: function(material: any) {
-        return wgpuInstancedSurface(pbrVariant(drawState.pipeState, drawState.gpuRes, device, material));
+        return wgpuInstancedSurface(pbrVariant(drawState.pipeState, drawState.gpuRes, device, material, true));
       },
       instancedMeshColorData: function(mesh: any, count: any) { return instancedMeshColorData(drawState, device, mesh, count); },
       getInstancedGeometry: function(mesh: any) { return getInstancedGeometry(drawState, device, mesh); }, unindexInstancedGeometry: function(geom: any) { return unindexInstancedGeometry(geom); },
       ensureInstancedGeometryGPUBuffer: function(geom: any, slot: any, data: any) { return ensureInstancedGeometryGPUBuffer(drawState, device, geom, slot, data); },
       instancedCullRadius: webGPUInstancedCullRadius,
+      normalPassStage: function(module: any, cullMode: any) { const p = drawState.pipeState; return p._nrP ? wgpuPBRFragmentStage(module, wgpuActivePBRTarget(p, cullMode === "none"), "opaque", cullMode) : null; },
       drawInstancedMeshes: function(pass: any, meshList: any, materials: any, blendMode: any, depthWrite: any) { return drawInstancedMeshes(drawState, device, pass, meshList, materials, blendMode, depthWrite); },
     });
     drawState.gpuDrivenHosts.set("host", host);
@@ -2256,7 +2274,9 @@
       var mesh = meshes[i];
       if (!mesh || mesh.viewCulled) continue;
       if (instancedMeshCount(mesh) <= 0) continue;
-      if (!instancedMeshTransformData(drawState, device, mesh, instancedMeshCount(mesh))) continue;
+      // The GPU-driven host reads packed records directly; other paths expand them on first read.
+      if (!(mesh._quantizedTRS && !mesh.parentNode && mesh.cullBackend !== "cpu") && !instancedMeshTransformData(drawState, device, mesh, instancedMeshCount(mesh))) continue;
+      if (mesh.cullBackend === "cpu" && !(mesh = wgpuCpuCulledMesh(mesh, instancedMeshTransformData(drawState, device, mesh, instancedMeshCount(mesh)), instancedMeshColorData(drawState, device, mesh, instancedMeshCount(mesh)), drawState.uniformState.scratchSelenaViewProjection, webGPUInstancedCullRadius(mesh)))) continue;
       var mat = instancedMeshMaterial(mesh, materials);
       var pass = scenePBRObjectRenderPass(mesh, mat);
       if (pass === "alpha") alpha.push(mesh);
@@ -2290,7 +2310,9 @@
       const value = pass[key]; return typeof value === "function" ? methods[key] = value.bind(pass) : value;
     } });
   }
-  function wgpuDenseDirectEligible(mesh: any, cullRecord: any, gpuDriven: any, mat: any, drawState: any): boolean { return !!cullRecord?.denseDirect && !gpuDriven.owns(mesh) && webGPUBuiltinCullEligible(mesh) && !mat?.detail && !mesh.castShadow && !drawState.taaEnabled; }
+  // Whether a batch may skip GPU culling and draw every instance. The cull update
+  // and the draw both ask, so a batch never skips one and then fails the other.
+  function wgpuDenseDirectEligible(mesh: any, gpuDriven: any, mat: any, drawState: any): boolean { return !gpuDriven.owns(mesh) && webGPUBuiltinCullEligible(mesh) && !mat?.detail && !mesh.castShadow && !drawState.taaEnabled; }
   function wgpuDrawDirectInstanced(drawState: any, device: any, pass: any, mesh: any, geom: any, opts: any) {
     pass.setPipeline(wgpuRequirePipeline(opts.meshDS ? getPBRInstancedPipeline(drawState.pipeState, device, opts.blendMode, opts.meshDepthState, opts.variant, true) : getPBRInstancedPipeline(drawState.pipeState, device, opts.blendMode, opts.meshDepthState, opts.variant)));
     pass.setVertexBuffer(0, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedPositionBuffer", geom.positions)); pass.setVertexBuffer(1, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedNormalBuffer", geom.normals)); pass.setVertexBuffer(2, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedUVBuffer", geom.uvs)); pass.setVertexBuffer(3, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedTangentBuffer", geom.tangents));
@@ -2304,12 +2326,16 @@
     pass = wgpuCachePassBindings(pass);
     for (var i = 0; i < meshList.length; i++) {
       var mesh = meshList[i], instanceCount = instancedMeshCount(mesh);
-      var transformData = instancedMeshTransformData(drawState, device, mesh, instanceCount);
+      var packed = mesh._quantizedTRS && !mesh.parentNode && gpuDriven.owns(mesh);
+      var transformData: any = packed || instancedMeshTransformData(drawState, device, mesh, instanceCount), matrices = () => packed ? instancedMeshTransformData(drawState, device, mesh, instanceCount) : transformData;
       if (!transformData) continue;
       var geom = getInstancedGeometry(drawState, device, mesh);
       if (!geom || geom.vertexCount <= 0) continue;
-      var mat = instancedMeshMaterial(mesh, materials), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, mat), surface = wgpuInstancedSurface(variant);
+      var mat = instancedMeshMaterial(mesh, materials), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, mat, true), surface = wgpuInstancedSurface(variant);
       var meshDepthWrite = sceneTransmissionDepthWrite(mesh, mat, depthWrite), meshDepthState = sceneOverlayDepthState(mesh, meshDepthWrite);
+      if (wgpuDrawInstancedAuthored(drawState, device, pass, mesh, geom, mat, { blend: blendMode, depth: meshDepthState, doubleSided: wgpuObjectIsDoubleSided(mesh, mat), count: instanceCount, get transforms() { return matrices(); } })) {
+        boundFrame = boundMaterial = null; bindings.pipeline = null; bindings.instanceSlot = -1; continue;
+      }
       var lean = !(meshDepthWrite && gpuDriven.owns(mesh)) && wgpuPBRUsesLean(drawState.pipeState, variant);
       const frameGroup = lean ? drawState.uniformState._lfg : drawState.uniformState._ffg;
       const materialGroup = materialFor(mesh, mat, lean);
@@ -2317,14 +2343,15 @@
       if (materialGroup !== boundMaterial) pass.setBindGroup(1, boundMaterial = materialGroup, [0]);
       if (bindings.instanceSlot === 2 && (mat?.detail || surface?.groupLayout)) bindings.instanceSlot = -1;
       if (mat && mat.detail) pass.setBindGroup(2, sceneWebGPUUploadDetail(device, drawState.pipeState.detailResources, mat, drawState.pipeState.detailEnabled));
-      else wgpuBindInstancedSurfaceGroup(pass, device, drawState.pipeState.selenaSurfaces, mat, surface, drawState.selenaState.frame);
+      wgpuBindInstancedSurfaceGroup(pass, device, drawState.pipeState.selenaSurfaces, mat, surface, drawState.selenaState.frame);
       if (gpuDriven.drawMesh(pass, mesh, meshDepthWrite, bindings)) continue;
       bindings.pipeline = null; bindings.instanceSlot = -1;
+      if (!(transformData = matrices())) continue;
       var meshId = (typeof mesh.id === "string" && mesh.id) ? mesh.id : ("mesh-" + i);
       var cullRecord = instancedMeshUsesCull(mesh) ? drawState.instancedCullSystems.get(meshId) : null;
       var cullSys = cullRecord && cullRecord.system;
       var meshDS = wgpuObjectIsDoubleSided(mesh, mat);
-      var denseDirect = wgpuDenseDirectEligible(mesh, cullRecord, gpuDriven, mat, drawState);
+      var denseDirect = !!cullRecord?.denseDirect && wgpuDenseDirectEligible(mesh, gpuDriven, mat, drawState);
       if (wgpuSolidInstance(drawState.pipeState, mesh, mat, variant, blendMode, meshDepthState, meshDS)) { wgpuDrawSolidInstances(drawState, device, pass, mesh, geom, wgpuInstancedCullReady(cullSys, surface) && !denseDirect ? cullSys : null, lean, transformData); continue; }
       if (denseDirect || !wgpuInstancedCullReady(cullSys, surface)) {
         wgpuDrawDirectInstanced(drawState, device, pass, mesh, geom, { blendMode, meshDepthState, variant, meshDS, transformData, instanceCount });
@@ -2351,6 +2378,13 @@
       var mesh = meshes[i];
       if (!mesh || (mesh.shadowCulled !== undefined ? mesh.shadowCulled : mesh.viewCulled)) continue;
       var count = instancedMeshCount(mesh);
+      if (mesh._quantizedTRS && !mesh.parentNode && mesh._quantizedTRS.bounds) {
+        // Cell AABB padded by the local bounds at the largest scale: no CPU expansion.
+        var qb = mesh._quantizedTRS, lb = instancedLocalBounds(mesh), reach = Math.max(Math.abs(lb.minX), Math.abs(lb.maxX), Math.abs(lb.minY), Math.abs(lb.maxY), Math.abs(lb.minZ), Math.abs(lb.maxZ)) * 1.7320508075688772 * qb.maxScale;
+        bounds = expandBoundsPoint(bounds, qb.bounds.minX - reach, qb.bounds.minY - reach, qb.bounds.minZ - reach);
+        bounds = expandBoundsPoint(bounds, qb.bounds.maxX + reach, qb.bounds.maxY + reach, qb.bounds.maxZ + reach);
+        continue;
+      }
       var transforms = instancedMeshTransformData(drawState, device, mesh, count);
       if (!transforms) continue;
       bounds = expandInstancedBounds(bounds, mesh, transforms, count);
@@ -2360,11 +2394,17 @@
 
   function drawInstancedShadowMeshes(drawState: any, device: any, pass: any, bundle: any, lightSlot = 0) {
     var meshes = Array.isArray(bundle && bundle.instancedMeshes) ? bundle.instancedMeshes : [];
+    var materials = Array.isArray(bundle && bundle.materials) ? bundle.materials : [];
     var drew = false, indirectBound = false;
     for (var i = 0; i < meshes.length; i++) {
       var mesh = meshes[i];
       if (!mesh || (mesh.shadowCulled !== undefined ? mesh.shadowCulled : mesh.viewCulled) || !mesh.castShadow) continue;
-      if (lightSlot >= 0 && webGPUGPUDrivenHost(drawState, device).drawShadowMesh(pass, mesh, lightSlot, indirectBound)) {
+      var casterMat = instancedMeshMaterial(mesh, materials);
+      var cutoff = drawState.gpuRes ? wgpuShadowMaterialAlphaCutoff(casterMat) : 0;
+      // A cut-out or reshaped batch draws here: the GPU-driven shadow draws have
+      // neither an alpha test nor the material's vertex code.
+      var authored = wgpuShadowAuthoredKind(casterMat) === "surface";
+      if (!cutoff && !authored && lightSlot >= 0 && webGPUGPUDrivenHost(drawState, device).drawShadowMesh(pass, mesh, lightSlot, indirectBound)) {
         indirectBound = true;
         drew = false;
         continue;
@@ -2374,13 +2414,28 @@
       if (!transformData) continue;
       var geom = getInstancedGeometry(drawState, device, mesh);
       if (!geom || geom.vertexCount <= 0) continue;
-      if (!drew) {
-        indirectBound = false;
-        pass.setPipeline(wgpuRequirePipeline(getShadowInstancedPipeline(drawState.pipeState, device)));
-        drew = true;
+      if (authored && wgpuDrawAuthoredShadowInstances(drawState, device, pass, casterMat, mesh, geom, transformData, instanceCount)) {
+        indirectBound = drew = false;
+        continue;
+      }
+      // The pipeline comes first: it creates the layout the bind group uses.
+      var alphaPipe = cutoff && geom.uvs ? getShadowAlphaCutoutPipeline(drawState.pipeState, device, false, true) : null;
+      var alphaBG = alphaPipe ? wgpuShadowAlphaCutoutBindGroup(drawState, device, casterMat, cutoff) : null;
+      if (alphaBG) {
+        indirectBound = drew = false;
+        pass.setPipeline(wgpuRequirePipeline(alphaPipe));
+        pass.setBindGroup(1, alphaBG);
+        pass.setVertexBuffer(2, ensureInstancedTransformGPUBuffer(drawState, device, mesh, transformData));
+        pass.setVertexBuffer(1, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedUVBuffer", geom.uvs));
+      } else {
+        if (!drew) {
+          indirectBound = false;
+          pass.setPipeline(wgpuRequirePipeline(getShadowInstancedPipeline(drawState.pipeState, device)));
+          drew = true;
+        }
+        pass.setVertexBuffer(1, ensureInstancedTransformGPUBuffer(drawState, device, mesh, transformData));
       }
       pass.setVertexBuffer(0, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedShadowPositionBuffer", geom.positions));
-      pass.setVertexBuffer(1, ensureInstancedTransformGPUBuffer(drawState, device, mesh, transformData));
       wgpuDrawInstancedGeometry(drawState, device, pass, geom, instanceCount);
     }
   }
@@ -2428,16 +2483,25 @@
     var source = entry[key];
     return typeof source === "string" ? source : "";
   }
+  // Selective bloom adds a specular attachment, which particles leave empty.
+  function wgpuParticleTargets(pipeState: any, blendMode: any): any[] {
+    const color = { format: pipeState.targetFormat, blend: wgpuBlendState(blendMode) };
+    return pipeState.selectiveBloom ? [color, { format: "rgba16float", writeMask: 0 }] : [color];
+  }
+  function wgpuParticleFragment(pipeState: any, module: any, blendMode: any, specular: boolean): any {
+    return specular ? sceneWebGPUColorFragment(module, sceneWebGPUColorTarget(pipeState.targetFormat, true), wgpuBlendState(blendMode))
+      : { module, entryPoint: "fragmentMain", targets: wgpuParticleTargets(pipeState, blendMode) };
+  }
   function buildAuthoredParticleOrPointsPipelineAsync(drawState: any, device: any, entry: any, blendMode: any, depthWrite: any, systemID: any, isParticle: boolean) {
     var rawVert = wgpuAuthoredSource(entry, isParticle ? "renderVertexWGSL" : "customVertexWGSL");
-    var rawFrag = wgpuAuthoredSource(entry, isParticle ? "renderFragmentWGSL" : "customFragmentWGSL");
+    var frag = wgpuAuthoredFragment(entry, isParticle, drawState.pipeState.selectiveBloom), rawFrag = frag.wgsl;
     var memoKey = isParticle ? "_gosxWGPUCPRenderPipelineKeyMemo" : "_gosxWGPUPointsPipelineKeyMemo";
     var memo = entry[memoKey];
     if (!memo || memo.rawVert !== rawVert || memo.rawFrag !== rawFrag || memo.blendMode !== blendMode || memo.depthWrite !== depthWrite ||
-        memo.targetFormat !== drawState.pipeState.targetFormat || memo.sampleCount !== drawState.pipeState.activeSampleCount) {
+        memo.targetFormat !== drawState.pipeState.targetFormat || memo.sampleCount !== drawState.pipeState.activeSampleCount || memo.specular !== !!drawState.pipeState.selectiveBloom) {
       var trimmedVert = rawVert.trim(), trimmedFrag = rawFrag.trim();
-      memo = { rawVert, rawFrag, blendMode, depthWrite, targetFormat: drawState.pipeState.targetFormat, sampleCount: drawState.pipeState.activeSampleCount, vertWGSL: trimmedVert, fragWGSL: trimmedFrag,
-        key: (trimmedVert && trimmedFrag) ? [(isParticle ? "cr|" : "") + trimmedVert, trimmedFrag, blendMode, depthWrite ? "1" : "0", drawState.pipeState.targetFormat, drawState.pipeState.activeSampleCount].join("|") : "" };
+      memo = { rawVert, rawFrag, blendMode, depthWrite, targetFormat: drawState.pipeState.targetFormat, sampleCount: drawState.pipeState.activeSampleCount, specular: !!drawState.pipeState.selectiveBloom, vertWGSL: trimmedVert, fragWGSL: trimmedFrag,
+        key: (trimmedVert && trimmedFrag) ? [(isParticle ? "cr|" : "") + trimmedVert, trimmedFrag, blendMode, depthWrite ? "1" : "0", drawState.pipeState.targetFormat, drawState.pipeState.activeSampleCount, !!drawState.pipeState.selectiveBloom].join("|") : "" };
       entry[memoKey] = memo;
     }
     var vertWGSL = memo.vertWGSL, fragWGSL = memo.fragWGSL;
@@ -2456,7 +2520,7 @@
     var mods = wgpuAuthoredShaderModules(device, tag, vertWGSL, fragWGSL);
     var vertMod = mods.v, fragMod = mods.f, checkMods = mods.c;
     function markFailed(reason: any) {
-      sceneReportPipelineFailure(isParticle ? "particle-render" : "points", systemID, reason);
+      sceneReportPipelineFailure(isParticle ? "particle-render" : "points", systemID, reason); if (frag.specular) return wgpuDropSpecular(frag.wgsl, systemID, reason);
       if (!drawState.pointsAuthoredLayerFailed.get(systemID)) {
         drawState.pointsAuthoredLayerFailed.set(systemID, true);
         console.warn("[gosx] " + (isParticle ? "ComputeParticle authored render" : "Points authored") + " pipeline failed for " + (isParticle ? "system" : "layer") + " '" + systemID + "'; falling back to builtin.", reason);
@@ -2467,7 +2531,7 @@
       label: "gosx-" + tag + blendMode,
       layout: isParticle ? drawState.pointsAuthoredStoragePipelineLayout : drawState.pointsAuthoredVertexPipelineLayout,
       vertex: { module: vertMod, entryPoint: vertEntry, buffers: isParticle ? [] : WGPU_POINTS_INSTANCE_VERTEX_LAYOUT },
-      fragment: { module: fragMod, entryPoint: "fragmentMain", targets: [{ format: drawState.pipeState.targetFormat, blend: wgpuBlendState(blendMode) }] },
+      fragment: wgpuParticleFragment(drawState.pipeState, fragMod, blendMode, frag.specular),
       primitive: { topology: "triangle-list" },
       multisample: { count: Math.max(1, Math.floor(drawState.pipeState.activeSampleCount || 1)) },
       depthStencil: { format: "depth24plus", depthWriteEnabled: depthWrite, depthCompare: "less-equal" },
@@ -2634,7 +2698,7 @@
     return drew;
   }
 
-  function webGPUThickLineRecord(drawState: any, bundle: any) {
+  function webGPUThickLineRecord(drawState: any, bundle: any, canvas: any) {
     if (!webGPUHasThickWorldLines(bundle) || !webGPUCanUseThickWorldLines(bundle)) return null;
     if (!bundle.worldPositions || !bundle.worldColors) return null;
     if (!drawState.thickLineScratch && typeof createSceneThickLineScratch === "function") {
@@ -2642,14 +2706,14 @@
     }
     if (!drawState.thickLineScratch || typeof expandSceneThickLineIntoScratch !== "function") return null;
     var segmentCount = webGPUWorldLineSegmentCount(bundle);
-    if (segmentCount <= 0 || segmentCount > 16384) return null;
+    if (segmentCount <= 0) return null;
     var usedSegments = expandSceneThickLineIntoScratch(
       drawState.thickLineScratch,
       bundle.worldPositions,
       bundle.worldColors,
       bundle.worldLineWidths,
       bundle.worldLinePasses,
-      segmentCount
+      segmentCount, bundle, canvas.width / (canvas.clientWidth || canvas.width || 1)
     );
     if (usedSegments <= 0) return null;
     return {
@@ -2676,8 +2740,9 @@
     renderPass.setVertexBuffer(4, wgpuCachedTrackedBuffer(drawState.meshState, device, owner, "_gosxWGPUThickLineSide", scratch.sides.subarray(0, usedVerts), GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, true));
     renderPass.setVertexBuffer(5, wgpuCachedTrackedBuffer(drawState.meshState, device, owner, "_gosxWGPUThickLineEndpoint", scratch.endpoints.subarray(0, usedVerts), GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, true));
     renderPass.setVertexBuffer(6, wgpuCachedTrackedBuffer(drawState.meshState, device, owner, "_gosxWGPUThickLineWidth", scratch.widths.subarray(0, usedVerts), GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, true));
+    renderPass.setVertexBuffer(7, wgpuCachedTrackedBuffer(drawState.meshState, device, owner, scratch.dashed ? "_gosxWGPUThickLineDash" : "_gosxWGPUThickLineSolid", scratch.dashed ? scratch.dashes.subarray(0, usedVerts * 2) : scratch.solid, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, scratch.dashed));
     var indexBuffer = wgpuCachedTrackedBuffer(drawState.meshState, device, owner, indexData.slot, indexData.data, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST, true);
-    renderPass.setIndexBuffer(indexBuffer, "uint16");
+    renderPass.setIndexBuffer(indexBuffer, indexData.data.BYTES_PER_ELEMENT === 4 ? "uint32" : "uint16");
     renderPass.drawIndexed(indexData.count);
     return true;
   }
@@ -2924,7 +2989,7 @@
         stats.computeParticleAuthoredPendingEntries += 1;
       }
       var useCPAuthored = cpAuthoredResource && !cpAuthoredResource.failed && !cpAuthoredResource.pending && cpAuthoredResource.pipeline;
-
+      if (!useCPAuthored && drawState.pipeState.selectiveBloom) continue; // the builtin sprite has one target
       var pointsBG = wgpuCachedBindGroup(device, system, "_gosxWGPUCPPointsBG", drawState.pointsBindGroupLayout, [
         { binding: 0, resource: { buffer: pointsUniformBuffer } }, { binding: 1, resource: { buffer: system.renderBuffer } },
       ]);
@@ -3573,6 +3638,24 @@
     return String(raw || "").trim().toLowerCase();
   }
   function startInit() { /* no-op: device already initialized */ }
+  // The draws one warm-up batch can change: its own, and the scene's present
+  // ones when a listed material moves every draw to the full layouts or a listed
+  // effect moves them to the post chain's target.
+  function wgpuWarmupSets(s: any, live: any, warmup: any, retargeted: boolean): any[] {
+    wgpuWarmTextureMips(s, warmup.listedMaterials || []);
+    if ((warmup.instancedMeshes || []).some(webGPUBuiltinCullEligible)) window.__gosx_scene3d_api?.sceneWarmupInstancedCull?.(s.device);
+    var listed = warmup.listedMaterials || [], withListed = function(bundle: any) { return Object.assign({}, bundle, { materials: (bundle.materials || []).concat(listed) }); };
+    var full = wgpuBundleNeedsFullLayouts({ materials: listed }, s.pipeState);
+    var moved = (full && s.pipeState._lp) || retargeted;
+    if (!full) return moved ? [Object.assign({}, live, { prepared: null }), warmup] : [warmup];
+    var batch = Object.assign(withListed(warmup), { prepared: warmup.prepared });
+    return moved ? [Object.assign(withListed(live), { prepared: null }), batch] : [batch];
+  }
+  // A listed material's textures build their mips with these pipelines.
+  function wgpuWarmTextureMips(s: any, materials: any[]) {
+    if (!materials.some(function(m: any) { return Object.keys(m).some(function(key) { return /texture|Map$/.test(key) && m[key]; }); })) return;
+    for (var format of ["rgba8unorm", "rgba8unorm-srgb"]) wgpuTextureMipResources(s.device, format, s);
+  }
   function wgpuPrewarmParticles(s: any, device: any, particles: any[], effects: any[]) {
     if (!Array.isArray(particles) || particles.length === 0) return;
     var api = typeof window !== "undefined" ? (window as any).__gosx_scene3d_api : null;
@@ -3587,109 +3670,6 @@
     if (softBlends.length) s.softParticles?.prepare?.(softBlends);
     if (maskNeeded) s.temporalAA?.prepare?.(effects, true, s.pipeState.activeSampleCount, false, true);
   }
-  function wgpuRecordPipelinePrewarmManifest(s: any, bundle: any, warmup?: any): void {
-    var setting = bundle?.environment?.pipelineIDBCache;
-    if (!setting || typeof setting !== "object" || setting.enabled !== true || setting.record !== true) return;
-    var descriptors = Array.isArray(bundle.pipelineWarmupManifest) ? bundle.pipelineWarmupManifest
-      : Array.isArray(setting.manifest) ? setting.manifest : warmup?.pipelineWarmupManifest;
-    if (!Array.isArray(descriptors) || descriptors.length === 0) return;
-    var api = typeof window !== "undefined" ? (window as any).__gosx_scene3d_pipeline_idb_cache_api : null;
-    if (!api || typeof api.recordPrewarmManifest !== "function") return;
-    var manifestShape = typeof api.canonicalizeDescriptor === "function" ? api.canonicalizeDescriptor(descriptors) : String(descriptors.length);
-    var stamp = (setting.cacheKey || "") + "|" + (setting.adapterTag || "") + "|" + manifestShape;
-    var jobs: Set<string> = s._gosxPipelineManifestJobs || (s._gosxPipelineManifestJobs = new Set());
-    if (jobs.has(stamp)) return;
-    jobs.add(stamp);
-    s._gosxPipelineManifestForWarmup = descriptors;
-    try {
-      Promise.resolve(api.recordPrewarmManifest(descriptors, { key: setting.cacheKey, adapterTag: setting.adapterTag, owner: s })).catch(function() { jobs.delete(stamp); });
-    } catch (_err) { jobs.delete(stamp); }
-  }
-  function prepareBundlePipelines(s: any, device: any, bundle: any, prepared: any, effects: any[], post: boolean, warmup?: any) {
-    if (typeof wgpuRecordPipelinePrewarmManifest === "function") wgpuRecordPipelinePrewarmManifest(s, bundle, warmup);
-    if (warmup) { var wfx = Array.isArray(warmup.postEffects) ? warmup.postEffects : []; prepareBundlePipelines(s, device, warmup, warmup.prepared, wfx, wfx.length > 0); wgpuPrewarmParticles(s, device, warmup.warmupParticles, wfx); if (wfx.length && s.temporalAA) s.temporalAA.prepare(wfx, true, s.pipeState.activeSampleCount, false, Array.isArray(warmup.warmupParticles) && warmup.warmupParticles.some((p: any) => p && p.particleMask)); }
-    s.pipeState._lp = !wgpuBundleNeedsFullLayouts(bundle, s.pipeState);
-    var materials = bundle.materials || [];
-    var isDS = function(o: any, m: any) { return Boolean((o && (o.doubleSided || o.kind === "sprite")) || (m && (m.doubleSided || m.kind === "sprite"))); };
-    var instancedVariants = (bundle.instancedMeshes || []).map(function(mesh: any) {
-      var material = instancedMeshMaterial(mesh, materials), blend = scenePBRObjectRenderPass(mesh, material);
-      return [blend, sceneTransmissionDepthWrite(mesh, material, blend === "opaque"), Boolean(material && material.detail), typeof mesh.cullKernelWGSL === "string" && !!mesh.cullKernelWGSL.trim(), isDS(mesh, material)].join(":");
-    }).sort().join(",");
-    var key = prepared ? [prepared.pipelineVariantHash, prepared.materialsHash, prepared.shadowPassHash, bundle.shadowAtlas, bundle.shadowAtlasSize, bundle.shadowAtlasMaxPixels, bundle.shadowMaxPixels, instancedVariants, (bundle.instancedMeshes || []).length, wgpuPointVariantKey(bundle.points, false), wgpuPointVariantKey(bundle.computeParticles, true), (bundle.waterSystems || []).length, s.pipeState.targetFormat, s.pipeState.activeSampleCount, s.pipeState._lp, s.pipeState.selectiveBloom, post, effects.map(function(effect: any) { return effect.kind + ":" + effect.mode; }).join(",")].join("|") : "";
-    if (key && key === s.preparedPipelineKey) return;
-    s.warmPipelineKey = "";
-    var passes = prepared && prepared.pbrPasses || buildDrawList(bundle);
-    var shadows = Array.isArray(bundle.lights) && bundle.lights.some(function(light: any) { return light.castShadow; });
-    s.pipeState.pbrShadowsActive = shadows && bundle.lights.some(bundle.shadowAtlas ? wgpuShadowCasterIncludesPoint : wgpuShadowCaster);
-    if (shadows) getShadowPipeline(s.pipeState, device, false);
-    for (var blend of ["opaque", "alpha", "additive", "overlay"]) {
-      var objects = passes[blend] || [];
-      var depth = blend === "opaque";
-      for (var object of objects) prepareBundleMeshPipeline(s, device, object, materials[object.materialIndex], blend === "overlay" ? scenePBRObjectBlendPass(object, materials[object.materialIndex]) : blend, depth, shadows);
-    }
-    for (var mesh of bundle.instancedMeshes || []) prepareBundleInstancedPipeline(s, device, mesh, materials, shadows);
-    prepareBundlePointPipelines(s, device, bundle);
-    if (bundle.waterSystems && bundle.waterSystems.length) sceneWebGPUWaterAPI()?.ensureWaterPipelines(s.waterState, s.pipeState, device);
-    if (post) {
-      if (!s.postProcessor) s.postProcessor = wgpuCreatePostProcessor(device, s.telemetryState.presentationFormat, function(message: any) { reportWebGPUFrameError(s.telemetryState, message); }, function(material: any, owner: any, context: any) {
-        return sceneSelenaUniformData(material, owner, context, s.selenaState.frame);
-      });
-      s.postProcessor.preparePipelines(effects, s.pipeState.activeSampleCount);
-    }
-    s.initialPipelinesPrepared = true;
-    s.preparedPipelineKey = key;
-  }
-  function prepareBundleMeshPipeline(s: any, device: any, object: any, material: any, blend: string, depth: boolean, shadows: boolean) {
-    var reflected = sceneWebGPUObjectReflected(object);
-    if (!getObjectSelenaPipeline(function(m: any, b: any, d: any, o: any) { return getSelenaPipeline(s.pipeState, s.selenaState, device, m, b, d, o); }, object, material, blend, sceneOverlayDepthState(object, depth))) {
-      var ds = wgpuObjectIsDoubleSided(object, material);
-      var objDepth = sceneOverlayDepthState(object, sceneTransmissionDepthWrite(object, material, depth)), objVar = pbrVariant(s.pipeState, s.gpuRes, device, material);
-      var uv1 = window.__gosx_scene3d_asset_ext.uv1.gpuWanted(object, material);
-      getPBRPipeline(s.pipeState, device, blend, objDepth, reflected ? "cw" : "ccw", objVar, uv1, ds);
-    }
-    if (shadows && object.castShadow) getShadowPipeline(s.pipeState, device, reflected);
-    if (webGPUObjectIsSkinned(object)) ensureElioSkinPipeline(s.pipeState, s.meshState, device);
-    if (object.computedMorph) ensureComputedMorphPipeline(s.pipeState, s.meshState, device);
-  }
-  function prepareBundleInstancedPipeline(s: any, device: any, mesh: any, materials: any, shadows: boolean) {
-    var material = instancedMeshMaterial(mesh, materials), meshBlend = scenePBRObjectBlendPass(mesh, material);
-    var meshDepth = sceneOverlayDepthState(mesh, sceneTransmissionDepthWrite(mesh, material, meshBlend === "opaque")), meshDetail = pbrVariant(s.pipeState, s.gpuRes, device, material);
-    var meshDS = Boolean((mesh && (mesh.doubleSided || mesh.kind === "sprite")) || (material && (material.doubleSided || material.kind === "sprite")));
-    const solid = wgpuSolidInstance(s.pipeState, mesh, material, meshDetail, meshBlend, meshDepth, meshDS);
-    if (solid)
-      wgpuSolidInstancePipeline(s.pipeState, device, wgpuPBRUsesLean(s.pipeState, meshDetail));
-    else getPBRInstancedPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail, meshDS);
-    if (typeof mesh.cullKernelWGSL === "string" && mesh.cullKernelWGSL.trim()) {
-      if (solid) wgpuSolidInstancePipeline(s.pipeState, device, wgpuPBRUsesLean(s.pipeState, meshDetail), true);
-      else getPBRInstancedCullPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail, meshDS);
-    }
-    if (shadows && mesh.castShadow) getShadowInstancedPipeline(s.pipeState, device);
-  }
-  function wgpuAuthoredShaderModules(device: any, tag: string, vertWGSL: string, fragWGSL: string) {
-    var v = device.createShaderModule({ label: tag + "vert", code: vertWGSL }); renderTruth().captureShaderInfo(v, tag + "vert");
-    var f = vertWGSL === fragWGSL ? v : device.createShaderModule({ label: tag + "frag", code: fragWGSL }); if (f !== v) renderTruth().captureShaderInfo(f, tag + "frag");
-    return { v, f, c: f === v ? [v] : [v, f] };
-  }
-  function wgpuPointBlendMode(b: any) { var v = typeof b === "string" ? b.toLowerCase() : ""; return v === "additive" || v === "alpha" ? v : "opaque"; }
-  function wgpuPointEntrySpec(e: any, cp: boolean) {
-    var b = wgpuPointBlendMode(cp ? e?.material?.blendMode : e?.blendMode);
-    return { b, dw: cp ? (e?.depthWrite === true || (b === "opaque" && e?.depthWrite !== false)) : e?.depthWrite !== false, authored: Boolean(cp ? (e?.renderVertexWGSL && e?.renderFragmentWGSL) : (e?.customVertexWGSL && e?.customFragmentWGSL)) };
-  }
-  function wgpuPointVariantKey(list: any[], cp: boolean) { return (list || []).filter(function(e: any) { return e && sceneNumber(e.count, 0) > 0; }).map(function(e: any) { var p = wgpuPointEntrySpec(e, cp); return p.b + (p.dw ? 1 : 0) + (p.authored ? "a" : ""); }).sort().join(","); }
-  function prepareBundlePointList(s: any, device: any, list: any[], cp: boolean) {
-    for (var i = 0; list && i < list.length; i++) {
-      var e = list[i]; if (!e || !(sceneNumber(e.count, 0) > 0)) continue;
-      var p = wgpuPointEntrySpec(e, cp), id = (typeof e.id === "string" && e.id) ? e.id : (cp ? "cp-" : "points-") + i;
-      if (p.authored && !s.drawState.pointsAuthoredLayerFailed.get(id)) buildAuthoredParticleOrPointsPipelineAsync(s.drawState, device, e, p.b, p.dw, id, cp);
-      (cp ? getPointsPipeline : getPointsVertexPipeline)(s.pipeState, device, p.b, p.dw);
-    }
-  }
-  function prepareBundlePointPipelines(s: any, device: any, bundle: any) {
-    if (!s.drawState) return;
-    prepareBundlePointList(s, device, bundle.points, false); prepareBundlePointList(s, device, bundle.computeParticles, true);
-    if (s.drawState.computeParticleSystems && bundle.computeParticles && bundle.computeParticles.length) syncComputeParticleSystems(s.drawState, device, bundle.computeParticles);
-  }
-  function supportsBundle(bundle: any) { return !webGPUUnsupportedLineStyles(bundle) && webGPUCanUseThickWorldLines(bundle); }
   // Demote post-FX after sustained frame errors, clearing resources until restore.
   function disablePostProcessing(s: any) {
     if (s.postFXForceDisabled) return false;
@@ -3704,12 +3684,8 @@
     s.postFXForceDisabled = false;
     return true;
   }
-  function wgpuInstancedTypedArrayEqual(a: any, b: any): boolean {
-    if (a === b) return true; if (!a || !b || a.length !== b.length) return false;
-    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true;
-  }
   function wgpuInstancedVertsMatch(a: any, b: any): boolean {
-    return a.count === b.count && wgpuInstancedTypedArrayEqual(a.positions, b.positions) && wgpuInstancedTypedArrayEqual(a.normals, b.normals) && wgpuInstancedTypedArrayEqual(a.uvs, b.uvs) && wgpuInstancedTypedArrayEqual(a.tangents, b.tangents) && wgpuInstancedTypedArrayEqual(a.indices, b.indices);
+    return a.count === b.count && sceneInstancedTypedArrayEqual(a.positions, b.positions) && sceneInstancedTypedArrayEqual(a.normals, b.normals) && sceneInstancedTypedArrayEqual(a.uvs, b.uvs) && sceneInstancedTypedArrayEqual(a.tangents, b.tangents) && sceneInstancedTypedArrayEqual(a.indices, b.indices);
   }
   var WGPU_INSTANCED_BUFFER_SLOTS = ["_gosxWGPUInstancedPositionBuffer", "_gosxWGPUInstancedNormalBuffer", "_gosxWGPUInstancedUVBuffer", "_gosxWGPUInstancedTangentBuffer", "_gosxWGPUInstancedShadowPositionBuffer", "_gosxWGPUInstancedIndexBuffer", "_gosxWGPUInstancedSolidIndexBuffer"];
   function wgpuCollectRetiredInstancedBuffers(target: any, tracked: any, retired: any[]): void {
@@ -3866,3 +3842,27 @@
 function wgpuFrameBGMatchesBase(d: any, gpuRes: any, u: any) { return !!(d && d[0] === gpuRes.frameBindGroupLayout && d[1] === gpuRes.lightGridState?.buffer && d[2] === gpuRes.linearSampler && d[3] === gpuRes.envMapSampler && d[4] === u.transmissionView); }
 function wgpuFrameBGMatchesIBL(d: any, i0: any, i1: any, i2: any, e: any, a0: any, a1: any) { return d[5] === i0 && d[6] === i1 && d[7] === i2 && d[8] === e && d[9] === a0 && d[10] === a1; }
 function wgpuCullTransformMeta(mesh: any, transforms: any, prev: any, wgsl: any, count: number, fpFn: any) { var ownedTransformRev = wgpuInstancedOwnedRevision(mesh, "transforms", transforms), gen = (prev && prev.generation) || 0; if (ownedTransformRev !== null && prev && prev.uploadedTransforms !== transforms) gen += 1; var fingerprint = ownedTransformRev !== null ? ("rev:" + gen + ":" + ownedTransformRev) : (fpFn && transforms && count > 0 ? fpFn(transforms, count) : null); var changed = fingerprint !== null ? (!prev || prev.uploadedFingerprint !== fingerprint) : (!prev || prev.uploadedTransforms !== transforms); return { prev, ownedTransformRev, gen, fingerprint, forceUpload: !wgsl && ownedTransformRev === null && !!prev && prev.uploadedTransforms === transforms && changed }; }
+// With selective bloom on, a layer draws with the fragment that also writes the bloom target.
+function wgpuAuthoredFragment(entry: any, isParticle: boolean, selectiveBloom: any): { wgsl: any; specular: boolean } {
+  var specular = selectiveBloom ? wgpuAuthoredSource(entry, isParticle ? "renderSpecularFragmentWGSL" : "specularFragmentWGSL") : "";
+  if (sceneSpecularBloomEffects.failed.has(specular)) specular = "";
+  return { wgsl: specular || wgpuAuthoredSource(entry, isParticle ? "renderFragmentWGSL" : "customFragmentWGSL"), specular: Boolean(specular) };
+}
+// A specular particle fragment that fails to compile steps aside, so the particles still draw.
+function wgpuDropSpecular(source: string, systemID: any, reason: any): void {
+  if (sceneSpecularBloomEffects.failed.has(source)) return;
+  sceneSpecularBloomEffects.failed.add(source);
+  console.warn("[gosx] ComputeParticle specular fragment failed for system '" + systemID + "'; drawing without specular bloom.", reason);
+}
+
+// Environment.IBL.SphericalHarmonics lights the scene while neither image
+// lighting nor an environment map does. It shares the light probes' words.
+function wgpuUploadEnvironmentSH(uniformState: any, gpuRes: any, device: any, env: any, bare: boolean, physical: boolean) {
+  const want = bare && env.ibl?.sphericalHarmonics?.length >= 9;
+  if (!want && !uniformState._envSH) return;
+  uniformState._envSH = want;
+  const sh = uniformState._probeSH ||= wgpuRetainFloatUpload(new Float32Array(28));
+  const lights = uniformState._lights || [];
+  sh.data.set(sceneEnvironmentSH(lights, Math.min(lights.length, uniformState._lightCapacity), physical, want ? env : null));
+  wgpuWriteChangedFloats(device, gpuRes.envUniformBuffer, sh, 28, SCENE_WEBGPU_PROBE_SH_OFFSET);
+}

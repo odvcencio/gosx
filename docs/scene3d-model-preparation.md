@@ -188,10 +188,9 @@ picks it from the material:
    warns once per material: `reads maps from different UV sets`.
 
 So a model with base color on UV0 and a baked AO or lightmap on UV1 renders
-correctly on WebGPU and WebGL2. The second stream applies to world-baked
-meshes (static models). Skinned, morphing and retained meshes, models whose
-material carries a Selena shader or a detail layer, and instanced models still
-sample every map from the first set.
+correctly on WebGPU and WebGL2. The second stream applies to static models.
+Skinned and morphing meshes, models whose material carries a Selena shader or a
+detail layer, and instanced models still sample every map from the first set.
 
 ### Joint limits
 
@@ -213,7 +212,7 @@ Intensity converts from glTF's photometric units. The scene intensity is
 a directional light, and candela becomes W/sr for a point or spot light. A point
 light of I W/sr lights a surface 1 m away like a sun of I W/m2, so one scale
 serves all three kinds. A sun exported as 2049 lux loads as intensity 3. The
-scene clamps intensity to 0 to 6. If a light reads dark or bright, set
+scene draws the intensity as given, with no upper limit. If a light reads dark or bright, set
 the custom property `gosxIntensityScale` (a number) on the light in Blender and
 the loader multiplies the converted
 value by it. The mapping is a documented convention. I did not verify it
@@ -359,6 +358,9 @@ group := scene.ModelLODGroup(hero, "/assets/", scene.Model{
     CastShadow: true,
 })
 ```
+
+The camera's distance is measured to the model where it stands in the world,
+including its groups, their scale and spin.
 
 Add `group` to the scene like any other node. `manifest` imports the standard
 library only, so a js/wasm game build can use it.

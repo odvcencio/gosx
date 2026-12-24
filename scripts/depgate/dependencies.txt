@@ -1,0 +1,41 @@
+# Every direct or tool dependency of every module here, with the reason it is needed.
+# Each line: module path, the modules that may require it (comma separated; `root`
+# is the module at the repository root), then the reason. `make test-deps` fails
+# when a go.mod requires something its line does not name it for. A new `root`
+# entry needs a maintainer to agree (AGENTS.md).
+# Prefer the standard library or a few lines of our own over a new line here.
+github.com/alicebob/miniredis/v2    root                                  in-memory Redis server for store tests
+github.com/andybalholm/brotli       root                                  Brotli compression for assets and responses
+github.com/chromedp/cdproto         root                                  Chrome DevTools Protocol types for browser tests and measurement
+github.com/chromedp/chromedp        root                                  drives Chrome for browser tests and measurement
+github.com/evanw/esbuild            root                                  builds the browser TypeScript
+github.com/foobaz/go-zopfli         root                                  smallest gzip output for released assets
+github.com/fsnotify/fsnotify        root                                  watches files in the dev server
+github.com/go-webgpu/goffi          render/gpu/native                     calls X11 and AppKit without cgo for the native window
+github.com/gogpu/gputypes           render/gpu/native                     GPU types for the native desktop device
+github.com/gogpu/naga               render/gpu/native                     reads shader bindings for the native desktop device
+github.com/gogpu/wgpu               render/gpu/native                     drives Direct3D 12, Vulkan and Metal on desktop
+github.com/gorilla/websocket        root,hub/webtransport,netplay/webrtc  server WebSocket connections
+github.com/klauspost/compress       root                                  fast gzip used to check released assets
+github.com/odvcencio/gotreesitter   root,editor                           parses .gsx and highlights source
+github.com/odvcencio/mdpp           root                                  renders Markdown content
+github.com/orisano/pixelmatch       root                                  compares screenshots in pixel tests
+github.com/pion/ice/v4              netplay/webrtc                        ICE networking for the WebRTC transport
+github.com/pion/webrtc/v4           netplay/webrtc                        WebRTC transport
+github.com/quic-go/quic-go          hub/webtransport                      HTTP/3 for the WebTransport module
+github.com/quic-go/webtransport-go  hub/webtransport                      WebTransport server
+github.com/redis/go-redis/v9        root                                  Redis-backed stores
+github.com/rivo/uniseg              root                                  Unicode text segmentation for text layout
+github.com/tdewolff/minify/v2       root                                  minifies built assets
+github.com/tdewolff/parse/v2        root                                  parses JavaScript and CSS for minification and size checks
+golang.org/x/image                  root                                  image resizing, WebP decoding and fonts
+golang.org/x/mod                    root                                  reads and edits go.mod files
+golang.org/x/net                    root                                  HTML parsing and HTTP helpers
+golang.org/x/sys                    root,render/gpu/native                file locks and operating system calls on Linux and Windows
+golang.org/x/tools                  root                                  analysis framework for the determinism and code checks
+gopkg.in/yaml.v3                    root                                  reads workflow files in CI checks
+m31labs.dev/arbiter                 game/teamai/arbiterrules              rule engine for the optional teamai adapter
+m31labs.dev/gosx/render/gpu/native  examples/native-webgpu                the native desktop device that the example runs
+m31labs.dev/elio                    root                                  compiles compute shaders
+m31labs.dev/selena                  root                                  compiles material shaders
+m31labs.dev/turboquant              root                                  vector quantization for compact 3D data

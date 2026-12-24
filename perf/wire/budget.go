@@ -389,8 +389,9 @@ func Update(b Budget, measured []Route, allowRaise bool) Budget {
 }
 
 // Ratchet compares a head budget with its base-branch version. Every limit
-// that rose needs a metric-specific or route-level reason. Every required
-// policy that was dropped must be named in the route's raise map with a reason.
+// that rose needs a new metric-specific or route-level reason. Every required
+// policy that was dropped must be named in the route's raise map with a new
+// reason.
 func Ratchet(base, head Budget) []Finding {
 	var out []Finding
 	for app, routes := range base.Apps {
@@ -401,19 +402,26 @@ func Ratchet(base, head Budget) []Finding {
 				continue
 			}
 			for m, limit := range br.Limits {
-				if hv, ok := hr.Limits[m]; (!ok || hv > limit) && strings.TrimSpace(hr.Raise[m]) == "" && strings.TrimSpace(hr.RaiseReason) == "" {
-					out = append(out, Finding{app, route, m, fmt.Sprintf("limit raised from %d to %d without a reason in raise[%q] or raiseReason", limit, hv, m)})
+				if hv, ok := hr.Limits[m]; (!ok || hv > limit) && !newReason(br.Raise[m], hr.Raise[m]) && !newReason(br.RaiseReason, hr.RaiseReason) {
+					out = append(out, Finding{app, route, m, fmt.Sprintf("limit raised from %d to %d without a new reason in raise[%q] or raiseReason", limit, hv, m)})
 				}
 			}
 			for _, p := range br.Require {
-				if !contains(hr.Require, p) && strings.TrimSpace(hr.Raise[p]) == "" {
-					out = append(out, Finding{app, route, p, fmt.Sprintf("policy dropped from require without a reason in raise[%q]", p)})
+				if !contains(hr.Require, p) && !newReason(br.Raise[p], hr.Raise[p]) {
+					out = append(out, Finding{app, route, p, fmt.Sprintf("policy dropped from require without a new reason in raise[%q]", p)})
 				}
 			}
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].String() < out[j].String() })
 	return out
+}
+
+// newReason reports whether head states a reason that base did not already
+// carry. Reasons stay in the budget, so an old one must not excuse a new raise.
+func newReason(base, head string) bool {
+	head = strings.TrimSpace(head)
+	return head != "" && head != strings.TrimSpace(base)
 }
 
 // Marshal renders a budget with stable key order.

@@ -51,9 +51,11 @@
     var sky = environment.sky;
     var spread = camera.kind === "orthographic" || camera.mode === "ortho2d"
       ? 0 : Math.tan(sceneNumber(camera.fov, 60) * Math.PI / 360);
-    out.set([view[0], view[4], view[8], spread * aspect,
-      view[1], view[5], view[9], spread,
-      -view[2], -view[6], -view[10], sceneNumber(environment.envRotation, 0)]);
+    // An eye's projection p is off-center: the rays follow it, not the field of view.
+    var p = camera.projection, cx = p ? p[8] / p[0] : 0, cy = p ? p[9] / p[5] : 0;
+    out.set([view[0], view[4], view[8], p ? 1 / p[0] : spread * aspect,
+      view[1], view[5], view[9], p ? 1 / p[5] : spread,
+      -view[2] + view[0] * cx + view[1] * cy, -view[6] + view[4] * cx + view[5] * cy, -view[10] + view[8] * cx + view[9] * cy, sceneNumber(environment.envRotation, 0)]);
     var horizon = sceneColorRGBA(sky.horizonColor, [0.5, 0.6, 0.7, 1]);
     var colors = [sceneColorRGBA(sky.topColor, horizon), horizon, sceneColorRGBA(sky.bottomColor, horizon)];
     for (var stop = 0; stop < 3; stop++) {
@@ -898,6 +900,16 @@ return rad;
     if (staticOnly) {
       return isFinite(minX) ? { minX: minX, minY: minY, minZ: minZ, maxX: maxX, maxY: maxY, maxZ: maxZ } : null;
     }
+    // Ordinary-object batches (bundle.instancedMeshes) are not in meshObjects;
+    // they carry their world bounds.
+    var batches = Array.isArray(bundle.instancedMeshes) ? bundle.instancedMeshes : [];
+    for (var b = 0; b < batches.length; b++) {
+      var batch = batches[b], box = batch && batch._gosxObjectBatch && (batch.castShadow || batch.receiveShadow) && batch.bounds;
+      if (!box) continue;
+      minX = Math.min(minX, box.minX); minY = Math.min(minY, box.minY); minZ = Math.min(minZ, box.minZ);
+      maxX = Math.max(maxX, box.maxX); maxY = Math.max(maxY, box.maxY); maxZ = Math.max(maxZ, box.maxZ);
+    }
+
     // Environment.Terrain receives shadows over its whole rectangle, so the
     // light frustum must reach it as well as the casters.
     var terrain = bundle.environment && bundle.environment.terrain;
@@ -957,6 +969,9 @@ return rad;
         h,
         sceneNumber(dims && dims.segments, 32)
       );
+    }
+    if (kind === "torusknot" && typeof torusKnotTriangleMesh === "function") {
+      return generateInstancedBufferGeometry(torusKnotTriangleMesh(dims));
     }
     if (kind === "torus") {
       return generateInstancedTorusGeometry(
@@ -1065,6 +1080,8 @@ return rad;
       indices: indices,
       vertexCount: count,
       indexCount: indices ? indices.length : 0,
+      // Authored per-vertex streams, for a custom shader.
+      attributes: vertices.attributes || null,
       bounds: { minX: minX, minY: minY, minZ: minZ, maxX: maxX, maxY: maxY, maxZ: maxZ },
     };
   }
@@ -1667,8 +1684,10 @@ return rad;
   /** @param {*} mat */
   function sceneTransmissionMaterial(mat) {
     const surfaceHook = typeof sceneMaterialIsSelenaSurface === "function" && sceneMaterialIsSelenaSurface(mat);
-    return Boolean(mat && !mat.unlit && mat.kind !== "flat" && mat.kind !== "custom" && mat.kind !== "selena" &&
-      ((!mat.customFragment && !mat.customFragmentWGSL) || surfaceHook) && sceneNumber(mat.transmission, 0) > 0 && sceneNumber(mat.metalness, 0) < 1);
+    // A surface hook decides transmission itself, whatever the record says.
+    if (surfaceHook && mat.shaderLayout.surface.transmits !== undefined) return !mat.unlit && mat.shaderLayout.surface.transmits === true;
+    return Boolean(mat && !mat.unlit && mat.kind !== "flat" && ((mat.kind !== "custom" && mat.kind !== "selena" && !mat.customFragment && !mat.customFragmentWGSL) || surfaceHook) &&
+      sceneNumber(mat.transmission, 0) > 0 && sceneNumber(mat.metalness, 0) < 1);
   }
 
   /** @param {*} bundle */
@@ -1695,16 +1714,53 @@ return rad;
     return { tier: tier, screen: !low, levels: tier === "balanced" || tier === "medium" ? 5 : 9 };
   }
 
-  /** @param {*} effects @param {*} environment */
-  function sceneTransmissionEffects(effects, environment) {
-    if (effects.length) return effects;
-    var env = environment || {};
-    return [{ kind: "toneMapping", mode: env.toneMapping || "aces", exposure: sceneNumber(env.exposure, 1) }];
+  // A chain with one of these ends the linear light by itself: a tone curve, or
+  // an author's shader, which gets linear light by contract. In every other
+  // chain the frame draws display colors, as it does without effects.
+  /** @param {*} effects */
+  function sceneFrameLinear(effects) {
+    return effects.some(e => e.enabled !== false && (e.kind === "toneMapping" || e.kind === "customPost" || (e.kind === "atmosphere" && !!e.agx)));
+  }
+
+  // The effect chain with the environment's tone curve in it, when it has none
+  // of its own. The curve comes before the effects at the end that work on
+  // display colors. With a bundle, a chain gets it only if an effect in it needs
+  // linear light: sceneNeedsLight. Without one, the caller's pass needs it.
+  /** @param {*} effects @param {*} environment @param {*} [bundle] */
+  function sceneTransmissionEffects(effects, environment, bundle) {
+    if (sceneFrameLinear(effects)) return effects;
+    var env = environment || {}, at = effects.length;
+    while (at > 0 && (["fxaa", "smaa", "sharpen", "vignette", "colorGrade"].includes(effects[at - 1].kind) || effects[at - 1].grain)) at--;
+    if (bundle && !(effects.length && sceneNeedsLight(effects.slice(0, at), bundle))) return effects;
+    return effects.slice(0, at).concat({ kind: "toneMapping", mode: env.toneMapping || "aces", exposure: sceneNumber(env.exposure, 1), implicit: true }, effects.slice(at));
+  }
+
+  // Bloom and the effects like it work on light brighter than the screen can
+  // show. They need linear light only for lit content, and not on a background
+  // near white: its light value would be so high that the edges in front of it
+  // lose their antialiasing, and a glow hardly shows there.
+  /** @param {*} effects @param {*} bundle */
+  function sceneNeedsLight(effects, bundle) {
+    var env = bundle.environment || {}, optics = env.optics;
+    if (!sceneDrawsLight(bundle)) return false;
+    // Lens glare and automatic exposure read the light of the scene.
+    if (optics && optics.enabled === true && optics.glare === true || env.autoExposure && env.autoExposure.enabled !== false) return true;
+    var light = effects.filter(e => e.enabled !== false && e.kind !== "taa" && e.kind !== "wboit");
+    return light.some(e => !["bloom", "dof", "ssao", "gtao", "ssr", "contactShadows", "motionBlur"].includes(e.kind)) ||
+      light.length > 0 && (!!env.sky || Math.max.apply(null, sceneRenderBackground(bundle.background).slice(0, 3)) < 0.9);
+  }
+
+  // sceneDrawsLight reports whether the frame holds content that writes linear light.
+  /** @param {*} bundle */
+  function sceneDrawsLight(bundle) {
+    var env = bundle.environment || {};
+    return !!(bundle.meshObjects?.length || bundle.instancedMeshes?.length || bundle.waterSystems?.length || bundle.deformables?.length ||
+      env.sky || env.ocean || env.terrain || env.clouds || env.foliage || env.gpuDriven || env.planarReflector);
   }
 
   // The implicit output transform must leave an authored flat background
   // unchanged. Invert its curve for the clear value; keep alpha untouched.
-  /** @param {*} background @param {*} effect */
+  /** @param {*} background @param {*} [effect] */
   function sceneRenderBackground(background, effect) {
     var bg = typeof background === "string" && background.trim().toLowerCase() === "transparent" ? [0, 0, 0, 0] : sceneColorRGBA(background, [0.03, 0.08, 0.12, 1]);
     if (!effect) return bg;

@@ -6,6 +6,7 @@ import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
@@ -86,7 +87,7 @@ function makeMockWebGPUDevice() {
   };
   let nextId = 1;
 
-  const device = {
+  const device = checkGPUBindings({
     features: new Set(),
     limits: {
       minUniformBufferOffsetAlignment: 256,
@@ -216,7 +217,7 @@ function makeMockWebGPUDevice() {
       };
       return enc;
     },
-  };
+  });
   return { device, state };
 }
 

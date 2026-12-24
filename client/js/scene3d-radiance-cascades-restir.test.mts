@@ -105,23 +105,25 @@ test("radiance cascade configuration creates bounded angular intervals per level
   assert.deepEqual([clamped.cascadeCount, clamped.width, clamped.branchingFactor], [1, 1, 8]);
 });
 
-test("cascade WGSL samples angular radiance and merges bilinearly with sky fallback", () => {
+test("cascade WGSL averages its rays and merges far light only where near rays stayed open", () => {
   const interval = buildRadianceCascadeIntervals({ cascadeCount: 2 })[1];
   assert.ok(interval);
-  const trace = buildRadianceCascadeTraceWGSL(interval, [0.1, 0.2, 0.3]);
-  const merge = buildRadianceCascadeMergeWGSL(true, [0.1, 0.2, 0.3]);
+  const trace = buildRadianceCascadeTraceWGSL(interval);
+  const merge = buildRadianceCascadeMergeWGSL(true);
   assert.match(trace, /textureSampleLevel/);
-  assert.match(trace, /SAMPLE_COUNT/);
-  assert.match(merge, /textureSampleLevel/);
-  assert.match(merge, /farWeight = \(1\.0 - nearCoverage\) \* farCoverage/);
-  assert.match(merge, /SKY_COLOR \* skyWeight/);
+  assert.match(trace, /vec4f\(radiance, coverage\) \/ f32\(SAMPLE_COUNT\)/);
+  assert.doesNotMatch(trace + merge, /SKY/);
+  assert.match(merge, /1\.0 - clamp\(merged\.a, 0\.0, 1\.0\)/);
 
-  const litNear = mergeRadianceCascade([8, 2, 1], [0, 0, 0], 1, 1, [0.1, 0.2, 0.3]);
-  assert.deepEqual(litNear, [8, 2, 1, 1]);
-  const skyOnly = mergeRadianceCascade([0, 0, 0], null, 0, 0, [0.1, 0.2, 0.3]);
-  assert.deepEqual(skyOnly, [0.1, 0.2, 0.3, 0]);
-  const partial = mergeRadianceCascade([4, 0, 0], [0, 2, 0], 0.5, 0.5, [0, 0, 1]);
-  assert.deepEqual(partial, [2, 0.5, 0.25, 0.75]);
+  assert.deepEqual(mergeRadianceCascade([8, 2, 1], [0, 3, 0], 1, 1), [8, 2, 1, 1]);
+  assert.deepEqual(mergeRadianceCascade([0, 0, 0], null, 0, 0), [0, 0, 0, 0]);
+  assert.deepEqual(mergeRadianceCascade([4, 0, 0], [0, 2, 0], 0.5, 0.5), [4, 1, 0, 0.75]);
+});
+
+test("ray ranges follow the image size", () => {
+  const ranges = (width: number) => buildRadianceCascadeIntervals({ cascadeCount: 6, width, height: width * 9 / 16, baseProbeSpacing: width / 64 })
+    .map((interval) => interval.rayFar);
+  assert.deepEqual(ranges(1920), [30, 60, 120, 240, 480, 960]);
 });
 
 test("cascade controller records trace then far-to-near merge passes and disposes resources", () => {
@@ -157,8 +159,9 @@ test("GI and path-tracer hand ReSTIR reservoirs, secondary samples, and cascade 
   for (const source of [gi, pathTracer]) {
     assert.match(source, /reservoirs: frame\?\.radianceReservoirs, visBuffer: frame\?\.visBuffer/);
     assert.match(source, /secondaryVertices: frame\?\.radianceSecondaryVertices \|\| frame\?\.radianceSamples/);
-    assert.match(source, /cascadeView: frame\?\.radianceCascadeView/);
   }
+  assert.match(gi, /transport\.consumeCascades\(encoder, cascadeView\)/);
+  assert.match(pathTracer, /cascadeView: frame\?\.radianceCascadeView/);
   assert.match(gi, /radianceCascadeView: state\.controller\.rcResolvedView\(\)/);
   assert.match(pathTracer, /radianceCascadeView: ctx\.radianceCascadeView/);
   assert.match(nrc, /input\.secondaryVertices \|\| input\.samples \|\| input\.sample/);

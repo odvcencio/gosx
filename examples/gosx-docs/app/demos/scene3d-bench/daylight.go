@@ -155,12 +155,12 @@ func benchDaylightScene() scene.Props {
 		box("right-display-top", bronze, 4.96, 1.18, -11.51, 1.45, .07, 2.35),
 		scene.Model{ID: "ammonite-display", Src: museumFossils, Position: scene.Vec3(0, 0, -10.87), CastShadow: true, ReceiveShadow: true},
 		scene.SpotLight{ID: "exhibit-key", Position: scene.Vec3(2.15, 4.72, -8.16), Direction: scene.Vec3(-2.15, -2.64, -2.09),
-			Color: "#ffd5a1", Intensity: 23, Range: 10.5, Angle: .66, Penumbra: .62, CastShadow: true, ShadowSize: 1024, ShadowBias: .0016},
+			Color: "#ffd5a1", Intensity: 6, Range: 10.5, Angle: .66, Penumbra: .62, CastShadow: true, ShadowSize: 1024, ShadowBias: .0016},
 		scene.SpotLight{ID: "exhibit-rim", Position: scene.Vec3(-2.23, 4.32, -10.81), Direction: scene.Vec3(2.2, -2.0, .45),
-			Color: "#ffc377", Intensity: 15, Range: 5.5, Angle: .70, Penumbra: .85},
-		scene.PointLight{ID: "exhibit-fill", Position: scene.Vec3(-3.21, 2.76, -8.93), Color: "#91bdff", Intensity: 11, Range: 9},
-		scene.PointLight{ID: "entry-bounce", Position: scene.Vec3(0, 2.65, -1.65), Color: "#ffe0b1", Intensity: 8, Range: 7},
-		scene.PointLight{ID: "roof-bounce", Position: scene.Vec3(.85, 4.20, -4.18), Color: "#b4d0ff", Intensity: 10, Range: 7},
+			Color: "#ffc377", Intensity: 6, Range: 5.5, Angle: .70, Penumbra: .85},
+		scene.PointLight{ID: "exhibit-fill", Position: scene.Vec3(-3.21, 2.76, -8.93), Color: "#91bdff", Intensity: 6, Range: 9},
+		scene.PointLight{ID: "entry-bounce", Position: scene.Vec3(0, 2.65, -1.65), Color: "#ffe0b1", Intensity: 6, Range: 7},
+		scene.PointLight{ID: "roof-bounce", Position: scene.Vec3(.85, 4.20, -4.18), Color: "#b4d0ff", Intensity: 6, Range: 7},
 	}
 	for i := 0; i < 8; i++ {
 		x := 2.28 + float64(i)*.53

@@ -105,26 +105,98 @@ func TestConsumerTierGuard(t *testing.T) {
 // Existing exceptions can be removed freely. New edges need a reason immediately
 // above the entry so a relaxed boundary has an explanation in the reviewed diff.
 func TestLayerExceptionsOnlyShrinkWithoutReason(t *testing.T) {
-	git, err := exec.LookPath("git")
-	if err != nil {
-		t.Skip("git unavailable; cannot compare layer exceptions with origin/main's merge base")
+	if raceEnabled {
+		t.Skip("compares two versions of a file, which the plain test run does; race jobs check out without history")
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable; cannot compare layer exceptions with the version before this change")
 	}
 	root := filepath.Join("..", "..")
-	base, err := exec.Command(git, "-C", root, "merge-base", "HEAD", "origin/main").CombinedOutput()
+	base, err := changeBase(root, os.Getenv("BASE_SHA"))
 	if err != nil {
-		t.Fatalf("git merge-base HEAD origin/main: %v: %s", err, base)
+		t.Fatal(err)
 	}
-	before, err := exec.Command(git, "-C", root, "show", strings.TrimSpace(string(base))+":scripts/pkgmap/layer_exceptions.txt").CombinedOutput()
+	before, err := gitOutput(root, "show", base+":scripts/pkgmap/layer_exceptions.txt")
 	if err != nil {
-		t.Fatalf("git show merge-base layer exceptions: %v: %s", err, before)
+		t.Fatal(err)
 	}
 	after, err := os.ReadFile("layer_exceptions.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, entry := range unexplainedExceptions(string(before), string(after)) {
+	for _, entry := range unexplainedExceptions(before, string(after)) {
 		t.Errorf("new layer exception %q needs a non-empty # reason: comment on the line above", entry)
 	}
+}
+
+// changeBase returns the commit a change started from. CI names it in BASE_SHA:
+// the pull request's base, or the branch head before a push. Without one, or
+// when a force push removed it, it is the merge base with origin/main. A push to
+// main has already moved origin/main to HEAD, so that case takes HEAD's parent:
+// HEAD itself would compare the file with itself and accept anything.
+func changeBase(root, named string) (string, error) {
+	head, err := gitOutput(root, "rev-parse", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	if strings.Trim(named, "0") != "" { // a new branch has no previous head: all zeros
+		if base, err := gitOutput(root, "merge-base", "HEAD", named); err == nil && base != head {
+			return base, nil
+		}
+	}
+	base, err := gitOutput(root, "merge-base", "HEAD", "origin/main")
+	if err != nil {
+		return "", err
+	}
+	if base == head {
+		return gitOutput(root, "rev-parse", "HEAD^")
+	}
+	return base, nil
+}
+
+func gitOutput(root string, args ...string) (string, error) {
+	out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, out)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func TestChangeBase(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+	root := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := gitOutput(root, append([]string{"-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	commit := func(message string) string {
+		git("commit", "--quiet", "--allow-empty", "-m", message)
+		return git("rev-parse", "HEAD")
+	}
+	git("init", "--quiet", "--initial-branch=main")
+	first, second, third := commit("first"), commit("second"), commit("third")
+	git("update-ref", "refs/remotes/origin/main", third)
+
+	check := func(name, named, want string) {
+		t.Helper()
+		if got, err := changeBase(root, named); err != nil || got != want {
+			t.Errorf("%s: changeBase = %q, %v; want %q", name, got, err, want)
+		}
+	}
+	zeros := strings.Repeat("0", 40)
+	check("push of two commits to main", first, first)
+	check("main without a named base", "", second)
+	check("base removed by a force push", strings.Repeat("a", 40), second)
+	git("switch", "--quiet", "--create", "topic")
+	commit("fourth")
+	check("new branch", zeros, third)
+	check("pull request", second, second)
 }
 
 func unexplainedExceptions(before, after string) []string {

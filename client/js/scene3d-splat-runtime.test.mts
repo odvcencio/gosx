@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createSplatMountBridge } from '../runtime/scene3d/splat-mount-bridge.ts';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import { createSplatMountBridge, gosxScene3DSplatAPI } from '../runtime/scene3d/splat-mount-bridge.ts';
 import { createWebGPUSplatPass } from '../runtime/scene3d/splat-wgpu.ts';
 import { parseSplatPLY } from '../runtime/scene3d/splat-ply.ts';
 import {
   Scene3DSplatController, composeTransformMatrix, reorientGaussianSplats, selectSplatBackend,
   type SplatCameraState, type SplatNodeSnapshot,
 } from '../runtime/scene3d/splat-runtime.ts';
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 const camera: SplatCameraState = { viewMatrix: identity, projMatrix: identity, viewport: [640, 480], upAxis: 'y' };
@@ -130,7 +133,7 @@ test('prefers WebGPU and WebGL2 renderer factories and passes camera matrices', 
 
 test('WebGPU splat sort dirtying writes world camera position and transform updates reuse parsed clouds', async () => {
   const writes: Array<{ label: string; data: Float32Array | Uint32Array }> = [];
-  const device: any = {
+  const device: any = checkGPUBindings({
     queue: { writeBuffer(buffer: any, _offset: number, data: Float32Array | Uint32Array) { writes.push({ label: buffer.label, data: data.slice() }); } },
     createBuffer(descriptor: any) { return { ...descriptor, destroy() {} }; },
     createBindGroupLayout(descriptor: any) { return descriptor; },
@@ -138,7 +141,7 @@ test('WebGPU splat sort dirtying writes world camera position and transform upda
     createBindGroup(descriptor: any) { return { ...descriptor, layout: descriptor.layout }; },
     createShaderModule(descriptor: any) { return descriptor; },
     createComputePipeline(descriptor: any) { return descriptor; },
-  };
+  });
   const cloud = parseSplatPLY(syntheticPLY());
   const splatPass = createWebGPUSplatPass(device, 'bgra8unorm', cloud);
   let computePasses = 0;
@@ -213,6 +216,34 @@ test('mount bridge syncs splat nodes and disposes its controller exactly once', 
   assert.equal(active, 1);
   bridge.dispose(); bridge.dispose();
   assert.equal(active, -1);
+});
+test('a scene asks for a frame when a splat is built, and for no more after that', async () => {
+  let builds = 0, frames = 0, drawn = 0;
+  const gl = {};
+  const controller = new Scene3DSplatController({
+    gl, fetchFn: async () => response(),
+    createWebGL2Renderer: () => { builds++; return mockPass(() => { drawn++; }); },
+  });
+  createSplatMountBridge({ sceneId: 'still', gl, controller });
+  // The mount draws a frame, syncs, and draws again only when it is asked to.
+  const settle = async (splats: any[]) => {
+    let asked = true;
+    const before = frames;
+    while (asked && frames - before < 20) {
+      asked = false; frames++;
+      gosxScene3DSplatAPI.drawWebGL(gl, { owner: gl, canvas: { id: 'still' }, bundle: { splats }, view: identity, proj: identity, width: 64, height: 64 });
+      gosxScene3DSplatAPI.syncMount({ id: 'still' }, null, { gl }, { splats }, () => { asked = true; });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    return frames - before;
+  };
+  const cloud = { kind: 'splat', id: 'a', src: '/a.ply' };
+  assert.ok(await settle([cloud]) < 5, 'the first cloud');
+  assert.deepEqual([builds, drawn > 0], [1, true]);
+  assert.equal(await settle([cloud]), 1, 'nothing changed');
+  assert.ok(await settle([{ ...cloud, tint: '#00ff00' }]) < 5, 'a changed cloud');
+  assert.equal(builds, 2);
+  gosxScene3DSplatAPI.dispose('still');
 });
 test('dispose aborts requests, releases passes, and is safe when repeated', async () => {
   let signal: AbortSignal | undefined, disposed = 0;
@@ -310,5 +341,187 @@ test('disposes a renderer and skips drawing when deferred model relighting loses
     runtime.__gosx_scene3d_splat_relight_api = oldRelight;
     if (hadWindow) global.window = oldWindow;
     else delete global.window;
+  }
+});
+
+/** Two points at x=0 and x=2 with spherical harmonics of degree 3. */
+function shPLY(): ArrayBuffer {
+  const names = ['x', 'y', 'z', 'scale_0', 'scale_1', 'scale_2', 'rot_0', 'rot_1', 'rot_2', 'rot_3', 'opacity',
+    'f_dc_0', 'f_dc_1', 'f_dc_2', ...Array.from({ length: 45 }, (_, i) => `f_rest_${i}`)];
+  const row = (x: number) => [x, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 1, ...Array(45).fill(0.5)].join(' ');
+  const header = ['ply', 'format ascii 1.0', 'element vertex 2', ...names.map(name => `property float ${name}`), 'end_header'];
+  return new TextEncoder().encode([...header, row(0), row(2), ''].join('\n')).buffer;
+}
+
+async function preparedCloud(node: Partial<SplatNodeSnapshot>): Promise<any> {
+  let built: any;
+  const controller = new Scene3DSplatController({
+    gl: {}, fetchFn: async () => response(shPLY()),
+    createWebGL2Renderer: (_gl, cloud) => { built = cloud; return mockPass(); },
+  });
+  controller.upsertNode({ id: 's', src: '/sh.ply', ...node });
+  await controller.render(camera);
+  return built;
+}
+
+const near = (actual: ArrayLike<number>, expected: number[], name: string) => {
+  assert.equal(actual.length, expected.length, name);
+  expected.forEach((value, i) => assert.ok(Math.abs(actual[i]! - value) < 1e-5, `${name}: ${Array.from(actual)} != ${expected}`));
+};
+
+test('splat settings change the cloud that is drawn', async () => {
+  const runtime = globalThis as any, oldWindow = runtime.window;
+  runtime.window = { __gosx_scene3d_api: { sceneColorRGBA: (value: string, fallback: number[]) => value === 'rgba(255,0,0,0.5)' ? [1, 0, 0, 0.5] : fallback } };
+  const color = 0.5 + 0.28209479177387814;
+  const cases: Array<[string, Partial<SplatNodeSnapshot>, (cloud: any) => void]> = [
+    ['nothing set', {}, c => { near(c.opacities, [0.5, 0.5], 'opacity'); near(c.scales, [1, 1, 1, 1, 1, 1], 'scale'); assert.equal(c.shBands, 3); }],
+    ['opacity', { opacity: 0.5 }, c => near(c.opacities, [0.25, 0.25], 'opacity')],
+    ['opacity zero', { opacity: 1e-30 }, c => near(c.opacities, [0, 0], 'opacity')],
+    ['point scale', { pointScale: 2 }, c => near(c.scales, [2, 2, 2, 2, 2, 2], 'scale')],
+    ['tint', { tint: 'rgba(255,0,0,0.5)' }, c => {
+      near(c.colors, [color, 0, 0, color, 0, 0], 'colors'); near(c.opacities, [0.25, 0.25], 'opacity');
+      assert.equal(c.shRest[0], 0.5); assert.equal(c.shRest[15], 0, 'green coefficients are tinted out');
+    }],
+    ['sh degree', { shDegree: 1 }, c => assert.equal(c.shBands, 1)],
+    ['sh none', { shDegree: -1 }, c => assert.equal(c.shBands, 0)],
+    ['clip max', { clipMax: [1, 1, 1] }, c => { near(c.opacities, [0.5, 0], 'opacity'); near(c.scales, [1, 1, 1, 0, 0, 0], 'scale'); near(c.positions, [0, 0, 0, 0, 0, 0], 'clipped points move into the box'); }],
+    ['clip min', { clipMin: [1, -1, -1] }, c => near(c.opacities, [0, 0.5], 'opacity')],
+  ];
+  try {
+    for (const [name, node, check] of cases) {
+      const cloud = await preparedCloud(node);
+      assert.ok(cloud, name);
+      check(cloud);
+    }
+  } finally { runtime.window = oldWindow; }
+});
+
+test('a changed splat setting rebuilds the pass from the parsed cloud', async () => {
+  let fetches = 0, passes = 0;
+  const controller = new Scene3DSplatController({
+    gl: {}, fetchFn: async () => { fetches++; return response(); },
+    createWebGL2Renderer: () => { passes++; return mockPass(); },
+  });
+  const node: SplatNodeSnapshot = { id: 'a', src: '/a.ply', transform: {} };
+  const changes: Array<Partial<SplatNodeSnapshot>> = [{}, { opacity: 0.5 }, { tint: '#ff0000' }, { shDegree: 1 }, { pointScale: 2 }, { clipMin: [0, 0, 0] }, { clipMax: [9, 9, 9] }, { x: 3 },
+    { deformable: { enabled: true, youngsModulus: 4e5 } }, { deformable: { enabled: true, youngsModulus: 12000 } }, { deformable: undefined }];
+  let state = node;
+  for (const [i, change] of changes.entries()) {
+    state = { ...state, ...change };
+    controller.syncFromSceneIR([state]);
+    await controller.render(camera);
+    assert.equal(passes, i + 1, JSON.stringify(change));
+  }
+  assert.equal(fetches, 1);
+  controller.dispose();
+});
+
+test('a parent matrix moves a splat without rebuilding it', async () => {
+  let passes = 0, view: number[] = [];
+  const controller = new Scene3DSplatController({
+    gl: {}, fetchFn: async () => response(),
+    createWebGL2Renderer: () => { passes++; return mockPass((args) => { view = args[0].view; }); },
+  });
+  controller.upsertNode({ id: 'a', src: '/a.ply', parentNode: 'p' });
+  for (const x of [5, 7]) {
+    controller.setParents([{ id: 'a', src: '/a.ply', parentWorld: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1] }]);
+    await controller.render(camera);
+    assert.deepEqual([view[12], view[13], view[14]], [x, 0, 0]);
+  }
+  assert.equal(passes, 1);
+  controller.dispose();
+});
+
+test('splat commands change the splat list of the scene state', () => {
+  const state: any = { splats: [{ id: 'a', src: '/a.ply', x: 1, parentNode: 'p', transform: {}, opacity: 0.5 }] };
+  const cases: Array<[string, 'create' | 'patch' | 'transform', string, any, any]> = [
+    ['create', 'create', 'b', { props: { id: 'b', src: '/b.ply', x: 2 } }, { transform: {}, id: 'b', src: '/b.ply', x: 2 }],
+    ['create canonical', 'create', 'c', { props: { id: 'c', splat: { src: '/c.ply' }, transform: { x: 4 } } }, { src: '/c.ply', id: 'c', transform: { x: 4 } }],
+    ['patch replaces the settings and keeps the place', 'patch', 'a', { src: '/n.ply', tint: '#fff' }, { id: 'a', x: 1, parentNode: 'p', transform: {}, src: '/n.ply', tint: '#fff' }],
+    ['transform', 'transform', 'a', { x: 0, y: 3, scaleX: 0 }, { id: 'a', x: 1, parentNode: 'p', transform: { x: 0, y: 3, scaleX: 0 }, src: '/n.ply', tint: '#fff' }],
+  ];
+  for (const [name, verb, id, data, want] of cases) {
+    gosxScene3DSplatAPI.command(state, verb, id, data);
+    assert.deepEqual(state.splats.find((s: any) => s.id === id), want, name);
+  }
+  gosxScene3DSplatAPI.command(state, 'remove', 'a');
+  assert.deepEqual(state.splats.map((s: any) => s.id), ['b', 'c']);
+});
+
+test('a zero scale in a transform patch leaves the scale unset', async () => {
+  const cloud = await preparedCloud({ transform: { scaleX: 0, scaleY: 0, scaleZ: 0 } });
+  near(cloud.scales, [1, 1, 1, 1, 1, 1], 'scale');
+});
+
+test('a tint may be any colour the shared scene parser reads', async () => {
+  const runtime = globalThis as any, oldWindow = runtime.window;
+  // A canvas keeps its colour when the new one is not CSS.
+  let fill = '#000000';
+  const shared: any = vm.createContext({ document: { createElement: () => ({ getContext: () => ({
+    get fillStyle() { return fill; },
+    set fillStyle(value: string) { if (value === 'blue') fill = '#0000ff'; else if (value.startsWith('#')) fill = value; },
+  }) }) } });
+  for (const name of ['10-runtime-scene-utils.ts', '11-scene-math.ts']) {
+    vm.runInContext(fs.readFileSync(new URL('./bootstrap-src/' + name, import.meta.url), 'utf8'), shared, { filename: name });
+  }
+  runtime.window = { __gosx_scene3d_api: { sceneColorRGBA: shared.sceneColorRGBA } };
+  try {
+    const color = 0.5 + 0.28209479177387814;
+    near((await preparedCloud({ tint: 'blue' })).colors, [0, 0, color, 0, 0, color], 'named colour');
+    near((await preparedCloud({ tint: 'bleu' })).colors, Array(6).fill(color), 'not a colour');
+  } finally { runtime.window = oldWindow; }
+});
+
+// The scene core's command switch, with the splat chunk not yet loaded.
+function coreWithoutSplatChunk() {
+  let arrive!: () => void, fail!: (error: Error) => void;
+  const loading = new Promise<void>((resolve, reject) => { arrive = resolve; fail = reject; });
+  const context: any = vm.createContext({ window: {}, console, Float32Array, Map, Set, WeakMap, Promise });
+  for (const name of ['10-runtime-primitives.ts', '10-runtime-scene-utils.ts',
+    '11-scene-math.ts', '12-scene-geometry.ts', '13-scene-material.ts', '10-runtime-scene-core.ts']) {
+    let text = fs.readFileSync(new URL('./bootstrap-src/' + name, import.meta.url), 'utf8');
+    if (name === '10-runtime-scene-core.ts') text = text.slice(0, text.indexOf('// Scene3D shared API'));
+    vm.runInContext(text, context, { filename: name });
+  }
+  context.ensureSceneGatedFeatureLoaded = () => loading.then(() => { context.window.__gosx_scene3d_splat_api = gosxScene3DSplatAPI; });
+  vm.runInContext('state = { objects: new Map([["victim", {}], ["other", {}]]), labels: new Map(), sprites: new Map(), lights: new Map(), html: new Map(), models: new Map(), splats: [], groups: [] }', context);
+  const run = (expression: string) => vm.runInContext(expression, context);
+  return { run, arrive, fail };
+}
+
+test('commands for other objects are not held for the splat chunk', async () => {
+  for (const loads of [true, false]) {
+    const core = coreWithoutSplatChunk();
+    const applied = core.run(`applySceneCommands(state, [
+      { kind: 0, objectId: "new", data: { kind: "splat", props: { id: "new", src: "/a.ply" } } },
+      { kind: 0, objectId: "gone", data: { kind: "splat", props: { id: "gone", src: "/b.ply" } } },
+      { kind: 1, objectId: "gone" },
+      { kind: 1, objectId: "victim" },
+      { kind: 2, objectId: "new", data: { y: 2 } },
+    ])`);
+    assert.equal(core.run('state.objects.has("victim")'), false, 'a mesh is removed at once');
+    loads ? core.arrive() : core.fail(new Error('no chunk'));
+    await applied;
+    assert.equal(core.run('JSON.stringify(state.splats.map(s => [s.id, s.transform.y]))'), JSON.stringify(loads ? [['new', 2]] : []));
+    core.run('applySceneCommands(state, [{ kind: 1, objectId: "other" }])');
+    assert.equal(core.run('state.objects.size'), 0);
+  }
+});
+
+test('a frame without a parented splat does not walk the scene for parents', () => {
+  const core = coreWithoutSplatChunk();
+  core.run('state.groups = [{ id: "g" }]; state.objects.values = () => { throw new Error("objects copied") }');
+  assert.equal(core.run('sceneStateSplats(state, 0).length'), 0);
+  assert.equal(core.run('state.splats = [{ id: "a", transform: {} }]; sceneStateSplats(state, 0).length'), 1);
+});
+
+test('the poster goes when its splat is removed or hidden before it is drawn', () => {
+  for (const splats of [[], [{ id: 'a', src: '/a.ply', visible: false }]]) {
+    let removed = 0;
+    const poster = { getAttribute: () => 'a', remove() { removed++; } };
+    const element = { id: 'poster-' + splats.length, querySelector: () => removed ? null : poster };
+    gosxScene3DSplatAPI.syncMount(element, null, null, { splats }, () => {});
+    assert.equal(removed, 1, JSON.stringify(splats));
+    gosxScene3DSplatAPI.dispose(element.id);
   }
 });

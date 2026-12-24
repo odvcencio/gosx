@@ -174,7 +174,6 @@ func runReadiness(t *testing.T, root, backend, texture string) readinessRun {
 func isPlaceholder(s readinessSample) bool { return s.R > 200 && s.G > 200 } // the white 1x1 stand-in
 
 func TestFirstCompleteFrameOnGPU(t *testing.T) {
-	requireRenderGPU(t)
 	root := e2eRepoRoot(t)
 	for _, backend := range renderUpgradeBackends() {
 		t.Run(backend+"/late texture", func(t *testing.T) {
@@ -208,9 +207,10 @@ func TestFirstCompleteFrameOnGPU(t *testing.T) {
 				t.Fatalf("no frame counted complete showed the picture (first complete sample %d, picture seen %v)", firstComplete, sawPicture)
 			}
 			// The event and the first sample that reads CompleteFrames above zero are
-			// within one animation frame of each other.
+			// within one animation frame of each other. A software frame can take
+			// much longer than 34 ms, so only a GPU run checks the time.
 			gap := run.Samples[firstComplete].At - run.Events[0].At
-			if gap < -34 || gap > 34 {
+			if gpuRunnerAvailable() && (gap < -34 || gap > 34) {
 				t.Errorf("the first complete sample came %.1f ms from the event, want within one frame", gap)
 			}
 			if run.Events[0].FirstMS < float64(readinessHold/time.Millisecond)*0.8 {

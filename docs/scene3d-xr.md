@@ -1,63 +1,105 @@
 # WebXR with Scene3D
 
-Scene3D’s WebXR helper connects a WebGL2 context to an immersive session. Your application supplies a draw callback for each eye.
+A Scene3D scene can be viewed in a headset with one setting. You write no drawing code.
 
-## Load the helper
+```go
+scene.Props{
+	Width:  960,
+	Height: 540,
+	XR:     &scene.XR{},
+	// camera, objects, lights ...
+}
+```
 
-Load the XR feature chunk before the user presses the button. Replace the URL with the generated XR chunk URL for your build. The generated runtime exposes the loader and XR API on `window`.
+The page shows an **Enter VR** button when the browser reports that the device supports the session. The button starts the session from your click, and reads **Exit XR** while it runs. Devices without WebXR see the ordinary scene and no button.
 
-```js
-async function loadXR() {
-  await window.__gosx_scene3d_api.ensureLazyChunkLoaded("xr", {
-    resolveChunk: () => "/gosx/bootstrap-feature-scene3d-xr.js",
-    throwOnError: true,
+WebXR needs a secure context: HTTPS or `localhost`.
+
+## Settings
+
+```go
+XR: &scene.XR{
+	Mode:             scene.XRImmersiveVR,          // or scene.XRImmersiveAR
+	ReferenceSpace:   scene.XRLocalFloor,           // XRLocal, XRBoundedFloor, XRUnbounded
+	OptionalFeatures: []string{"hand-tracking"},
+	EnterLabel:       "View in headset",
+	ExitLabel:        "Back to the page",
+},
+```
+
+| Field | Default | Notes |
+| --- | --- | --- |
+| `Mode` | `immersive-vr` | For AR, use a transparent background and `CanvasAlpha`. |
+| `ReferenceSpace` | `local-floor` | A device without it falls back to `local-floor`, then `local`. |
+| `RequiredFeatures`, `OptionalFeatures` | none | WebXR feature descriptors. A missing required feature stops the session. |
+| `EnterLabel`, `ExitLabel` | `Enter VR` or `Enter AR`, `Exit XR` | Button text. |
+| `Foveation` | 1 | 0 to 1, where the device supports fixed foveation. |
+| `FramebufferScale` | device default | Resolution of the eye buffers. |
+
+## What happens in the headset
+
+- A WebGPU page in a browser that cannot run a WebGPU session (no `XRGPUBinding`) moves to WebGL2 before the button appears. The button stays hidden only when neither renderer can present.
+- A page with `XR` downloads a small script that checks for headset support. The session code is a second script, downloaded only where the device supports the session, before the button appears.
+- The headset starts at the scene camera, facing the way the camera faces. Looking up, down and around is up to the user. One scene unit is one meter.
+- The session drives the scene's frames. Simulation, particles, animation and shadows run once per frame, and each eye draws the result. The page's frame loop returns when the session ends.
+- A controller trigger or a hand pinch is a select. It runs the same pick handlers and publishes the same signals as a click. A tracked controller also hovers.
+
+## What a session does not draw
+
+What is skipped depends on the renderer:
+
+| Renderer | Skipped in a session |
+| --- | --- |
+| WebGL2 | post-processing, planar and screen reflections, screen-space transmission (glass uses the environment instead), soft particle edges (particles stay hard-edged) |
+| WebGPU | temporal anti-aliasing and motion blur |
+
+Labels, sprites and HTML overlays are page elements and do not appear in the headset on either renderer.
+
+While the session runs, the scene element lists what was skipped in `data-gosx-scene3d-dropped`, and the runtime reports a `renderer-feature-gap` event for each item.
+
+## Scene element attributes
+
+| Attribute | Value |
+| --- | --- |
+| `data-gosx-scene3d-xr` | `ready` or `presenting`; absent without headset support |
+| `data-gosx-scene3d-xr-visibility` | the session's visibility state after it changes |
+| `data-gosx-scene3d-xr-error` | why the last session did not start |
+
+## Drawing the eyes yourself
+
+A TypeScript page that does its own drawing can use the lower-level adapter. Load the `xr` chunk before the click, then call `startSession` inside the click handler.
+
+```ts
+type XRView = {
+  eye: string;
+  viewport: { x: number; y: number; width: number; height: number };
+  viewMatrix: Float32Array;
+  projectionMatrix: Float32Array;
+};
+
+const gl = document.querySelector("canvas")!.getContext("webgl2")!;
+const api = (window as any).__gosx_scene3d_xr_api;
+
+document.querySelector("#enter-xr")!.addEventListener("click", async () => {
+  const xr = await api.startSession({
+    gl,
+    referenceSpaceType: "local-floor",
+    renderView(view: XRView) {
+      // The XR framebuffer is bound, with this eye's viewport and scissor.
+      draw(gl, view.viewMatrix, view.projectionMatrix);
+    },
+    onEnd: () => console.log("session ended"),
+    onError: (error: unknown) => console.error(error),
   });
-}
+  // Later: await xr.end();
+});
 ```
 
-Call `loadXR()` during page setup. Enable your session button after the promise resolves.
+To enter a session for a mounted scene from your own control, pass the scene element to `enter`, again inside a click handler:
 
-## Start a session from a gesture
-
-Call `startSession` directly in a click handler while the browser recognizes the user gesture. Your `renderView` callback receives each eye’s viewport, view matrix and projection matrix.
-
-```js
-const canvas = document.querySelector("canvas");
-const gl = canvas.getContext("webgl2");
-let xrHandle;
-
-async function enterXR() {
-  try {
-    xrHandle = await window.__gosx_scene3d_xr_api.startSession({
-      gl,
-      mode: "immersive-vr",
-      referenceSpaceType: "local-floor",
-      renderView(view) {
-        // The helper binds the XR framebuffer and sets this eye's viewport.
-        // Draw your scene using view.viewMatrix and view.projectionMatrix.
-        drawScene(gl, {
-          view: view.viewMatrix,
-          projection: view.projectionMatrix,
-          eye: view.eye,
-        });
-      },
-      onEnd() {
-        xrHandle = undefined;
-        showXRButton();
-      },
-      onError(error) {
-        console.error("WebXR rendering failed", error);
-      },
-    });
-    hideXRButton();
-  } catch (error) {
-    console.error("Could not start WebXR", error);
-  }
-}
-
-document.querySelector("#enter-xr").addEventListener("click", enterXR);
+```ts
+const mount = document.querySelector<HTMLElement>("[data-gosx-scene3d]")!;
+await (window as any).__gosx_scene3d_xr_api.enter(mount, { mode: "immersive-vr" });
 ```
 
-The helper binds the XR framebuffer and sets the viewport and scissor for each view. Use the supplied matrices for each draw. It restores the previous framebuffer, viewport and scissor settings afterward. Call `await xrHandle.end()` to leave XR. `onEnd` also runs when a user exits through their headset.
-
-Use a secure context such as HTTPS or localhost. Handle session rejection and keep the regular view available for browsers or devices that lack your requested immersive mode.
+The `xr` chunk is loaded on pages whose scene sets `XR`.

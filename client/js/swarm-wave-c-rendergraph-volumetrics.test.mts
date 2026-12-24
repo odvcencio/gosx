@@ -5,6 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -13,8 +14,6 @@ const ROOT = path.join(__dirname, "../..");
 function loadTypeScript() {
   const localPath = path.join(ROOT, "client/runtime/node_modules/typescript");
   if (fs.existsSync(localPath)) return require(localPath);
-  const worktreeFallback = "/home/draco/work/gosx/client/runtime/node_modules/typescript";
-  if (fs.existsSync(worktreeFallback)) return require(worktreeFallback);
   return require("typescript");
 }
 
@@ -40,7 +39,7 @@ function makeMockWebGPUDevice() {
     draws: [],
   };
   let nextId = 1;
-  const device = {
+  const device = checkGPUBindings({
     limits: { maxTextureDimension2D: 4096, maxTextureDimension3D: 2048 },
     queue: {
       writeBuffer(buf, offset, data) {
@@ -111,7 +110,7 @@ function makeMockWebGPUDevice() {
         },
       };
     },
-  };
+  });
   return { device, calls };
 }
 
@@ -402,14 +401,14 @@ test("3. 3D Froxel Volumetrics WGSL shaders, 3D volume pipeline, temporal ping-p
     },
   });
   assert.equal(ok, true);
-  assert.equal(calls.computePasses.length, 3);
+  assert.equal(calls.computePasses.length, 4);
   for (const cp of calls.computePasses) {
     assert.equal(cp.hasTimestampWrites, false, `compute pass ${cp.label} must not attach timestampWrites when host.inlineTiming is active`);
     assert.equal(cp.ended, true);
   }
-  assert.deepEqual(Array.from(calls.computePasses[0].dispatches[0]), [16, 9, 8]);
   assert.deepEqual(Array.from(calls.computePasses[1].dispatches[0]), [16, 9, 8]);
-  assert.deepEqual(Array.from(calls.computePasses[2].dispatches[0]), [8, 5, 1]);
+  assert.deepEqual(Array.from(calls.computePasses[2].dispatches[0]), [16, 9, 8]);
+  assert.deepEqual(Array.from(calls.computePasses[3].dispatches[0]), [8, 5, 1]);
   assert.equal(calls.copies.length, 0, "temporal pass writes history ping-pong directly without 3D copy");
   assert.notEqual(vol.historyView(), histBefore, "history ping-pong index advances each frame");
 
@@ -420,7 +419,7 @@ test("3. 3D Froxel Volumetrics WGSL shaders, 3D volume pipeline, temporal ping-p
 
   vol.dispose();
   assert.equal(vol.isDisposed(), true);
-  assert.equal(calls.destroyed.length, 8, "4 3D textures + 2 fallback textures + 2 GPU buffers destroyed on dispose");
+  assert.equal(calls.destroyed.length, 11, "4 3D textures + 2 fallback textures + 2 cloud-shadow textures + 3 GPU buffers destroyed on dispose");
 });
 
 test("4. Volumetric froxel RenderGraph aliases froxel-raw and froxel-integrated across non-overlapping lifetimes", () => {

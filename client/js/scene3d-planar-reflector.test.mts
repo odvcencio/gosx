@@ -7,6 +7,7 @@ import {
   PLANAR_REFLECTOR_COMPOSITE_WGSL,
   TRANSMISSION_DISPERSION_WGSL,
 } from "../runtime/scene3d/planar-reflector-wgpu.mts";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 function multiply4(left: ArrayLike<number>, right: ArrayLike<number>): number[] {
   const result = new Array<number>(16).fill(0);
@@ -85,7 +86,7 @@ function mockDevice(): { device: any; textures: MockTexture[]; buffers: any[]; d
   const buffers: any[] = [];
   const dispatches: number[][] = [];
   const draws: number[] = [];
-  const device: any = {
+  const device: any = checkGPUBindings({
     createShaderModule(descriptor: any): any { return { descriptor }; },
     createComputePipeline(_descriptor: any): any { return { getBindGroupLayout: (_index: number): object => ({}) }; },
     createRenderPipeline(_descriptor: any): any { return { getBindGroupLayout: (_index: number): object => ({}) }; },
@@ -105,7 +106,7 @@ function mockDevice(): { device: any; textures: MockTexture[]; buffers: any[]; d
     },
     createBindGroup(descriptor: any): any { return descriptor; },
     queue: { writeBuffer(_buffer: any, _offset: number, _data: ArrayBuffer | ArrayBufferView): void {} },
-  };
+  });
   return { device, textures, buffers, dispatches, draws };
 }
 

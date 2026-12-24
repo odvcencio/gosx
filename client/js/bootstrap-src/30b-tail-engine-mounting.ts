@@ -110,17 +110,57 @@
     return 10000;
   }
 
-  async function instantiateGoWASMEngine(response, importObject) {
-    if (typeof WebAssembly.instantiateStreaming === "function") {
+  // A pending preload can strand all mounts of a shared module, before
+  // the factory timer even starts. Race only compilation, never a module's
+  // start function. Retain the original download for slow links.
+  async function compileGoWASMEngine(record) {
+    const programRef = record.programRef;
+    async function load(ref, options) {
+      let response;
       try {
-        return await WebAssembly.instantiateStreaming(response.clone(), importObject);
-      } catch (_streamError) {
-        // Incorrect or stripped application/wasm content types are common in
-        // static hosting. Fall back to bytes without issuing a second fetch.
+        response = await fetch(ref, options);
+      } catch (cause) {
+        throw goWASMEngineError("go-wasm-fetch-failed", "failed to fetch Go-WASM engine module " + programRef, { programRef }, cause);
+      }
+      if (!response.ok) {
+        throw goWASMEngineError("go-wasm-fetch-status", "Go-WASM engine fetch failed with status " + response.status, { programRef });
+      }
+      try {
+        // Static servers sometimes serve .wasm as application/octet-stream.
+        if (typeof WebAssembly.compileStreaming === "function" && response.headers?.get("Content-Type")?.toLowerCase() === "application/wasm") {
+          // The clone keeps the bytes, so a failed stream needs no second fetch.
+          try { return await WebAssembly.compileStreaming(response.clone()); } catch (_streamError) {}
+        }
+        return await WebAssembly.compile(await response.arrayBuffer());
+      } catch (cause) {
+        throw goWASMEngineError("go-wasm-instantiate-failed", "failed to compile Go-WASM engine module " + programRef, { programRef }, cause);
       }
     }
-    const bytes = await response.arrayBuffer();
-    return WebAssembly.instantiate(bytes, importObject);
+    const first = load(programRef, record.controller ? { signal: record.controller.signal } : {});
+    let timer, retry;
+    try {
+      // Never modify signed URLs or retry a cross-origin request.
+      const url = new URL(programRef, document.baseURI);
+      if (!record.controller || url.origin !== location.origin || url.search || !/^https?:$/.test(url.protocol)) {
+        return await Promise.race([first, record.cancellation]);
+      }
+      const slow = new Promise(resolve => { timer = setTimeout(() => resolve(null), 8000); });
+      const ready = await Promise.race([first, slow, record.cancellation]);
+      if (ready) return ready;
+      retry = new AbortController();
+      url.search = "?__gosx_retry=1";
+      const second = load(url.href, { cache: "reload", signal: retry.signal });
+      // A failed retry must not invalidate the original in-progress download.
+      const winner = await Promise.race([
+        Promise.any([first, second]).catch(error => { throw error.errors[0]; }),
+        record.cancellation,
+      ]);
+      record.controller.abort();
+      return winner;
+    } finally {
+      clearTimeout(timer);
+      if (retry) retry.abort();
+    }
   }
 
   function invalidateGoWASMEngineModule(record, cause, state) {
@@ -200,35 +240,14 @@
         { programRef: programRef },
       );
     }
-    let response;
-    try {
-      response = await Promise.race([
-        fetch(programRef, record.controller ? { signal: record.controller.signal } : {}),
-        record.cancellation,
-      ]);
-    } catch (cause) {
-      throw goWASMEngineError(
-        "go-wasm-fetch-failed",
-        "failed to fetch Go-WASM engine module " + programRef,
-        { programRef: programRef },
-        cause,
-      );
-    }
-    if (!response.ok) {
-      throw goWASMEngineError(
-        "go-wasm-fetch-status",
-        "Go-WASM engine fetch failed with status " + response.status,
-        { programRef: programRef },
-      );
-    }
-
+    const compiled = await compileGoWASMEngine(record);
     const go = new StandardGo();
     if (!go.env || typeof go.env !== "object") go.env = {};
     go.env[goWASMEngineRegistrationTokenEnv] = record.token;
     let result;
     try {
       result = await Promise.race([
-        instantiateGoWASMEngine(response, go.importObject),
+        WebAssembly.instantiate(compiled, go.importObject),
         record.cancellation,
       ]);
     } catch (cause) {
@@ -261,7 +280,7 @@
       // clear it as soon as run returns. Nothing awaits between the set and
       // the clear, so concurrent module boots cannot see each other's token.
       window.__gosx.goWASMBootToken = record.token;
-      runResult = go.run(result.instance);
+      runResult = go.run(result);
       window.__gosx.goWASMBootToken = "";
       const exited = runResult && typeof runResult.then === "function"
         ? Promise.resolve(runResult).then(function() {

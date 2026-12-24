@@ -14,8 +14,8 @@
 # ~24 MB while the shipped TinyGo runtime stayed under 1 MB — so the gate was
 # tracking host-only code that never ships. We now measure the real artifact.
 #
-# Override budgets with WASM_FULL_BUDGET_KB, WASM_ENGINE_BUDGET_KB, WASM_ENGINE_BROTLI_BUDGET_KB, WASM_TINY_BUDGET_KB,
-# WASM_CORE_BUDGET_KB, or WASM_CORE_BROTLI_BUDGET_KB.
+# Override budgets with WASM_FULL_BUDGET_KB, WASM_ENGINE_BUDGET_KB, WASM_ENGINE_BROTLI_BUDGET_KB, WASM_COLLAB_BUDGET_KB,
+# WASM_TINY_BUDGET_KB, WASM_CORE_BUDGET_KB, or WASM_CORE_BROTLI_BUDGET_KB.
 set -euo pipefail
 
 # TinyGo 0.41.1 through `gosx build-runtime` (wasm-opt -Oz), measured on
@@ -27,6 +27,7 @@ set -euo pipefail
 FULL_BUDGET_KB="${WASM_FULL_BUDGET_KB:-1850}"
 ENGINE_BUDGET_KB="${WASM_ENGINE_BUDGET_KB:-1290}"
 ENGINE_BROTLI_BUDGET_KB="${WASM_ENGINE_BROTLI_BUDGET_KB:-410}"
+COLLAB_BUDGET_KB="${WASM_COLLAB_BUDGET_KB:-1020}"
 TINY_BUDGET_KB="${WASM_TINY_BUDGET_KB:-685}"
 CORE_BUDGET_KB="${WASM_CORE_BUDGET_KB:-685}"
 CORE_BROTLI_BUDGET_KB="${WASM_CORE_BROTLI_BUDGET_KB:-228}"
@@ -41,7 +42,7 @@ mkdir -p "${OUT_DIR}"
 blocked_imports=$(
   cd "${REPO_ROOT}"
   GOWORK=off GOOS=js GOARCH=wasm go list -tags='tinygo gosx_tiny_runtime gosx_runtime_core' -deps ./client/wasm |
-    awk '/^(image|regexp|crypto)(\/|$)|^m31labs[.]dev\/gosx\/(crdt|ir|motion|det|render|scene|physics)(\/|$)|^m31labs[.]dev\/turboquant(\/|$)/'
+    awk '/^(image|regexp|crypto)(\/|$)|^golang[.]org\/x\/net(\/|$)|^m31labs[.]dev\/gosx\/(crdt|ir|motion|det|render|scene|physics)(\/|$)|^m31labs[.]dev\/turboquant(\/|$)/'
 )
 if [ -n "${blocked_imports}" ]; then
   printf '[check-wasm-size] FAIL: unused core imports\n%s\n' "${blocked_imports}"
@@ -77,9 +78,20 @@ check_budget() {
 check_budget full "${OUT_DIR}/gosx-runtime.wasm" "${FULL_BUDGET_KB}"
 check_budget engine "${OUT_DIR}/gosx-runtime-engine.wasm" "${ENGINE_BUDGET_KB}"
 check_budget 'engine brotli' "${OUT_DIR}/gosx-runtime-engine.wasm.br" "${ENGINE_BROTLI_BUDGET_KB}"
+check_budget collab "${OUT_DIR}/gosx-runtime-collab.wasm" "${COLLAB_BUDGET_KB}"
 check_budget tiny "${OUT_DIR}/gosx-runtime-islands.wasm" "${TINY_BUDGET_KB}"
 check_budget core "${OUT_DIR}/gosx-runtime-core.wasm" "${CORE_BUDGET_KB}"
 check_budget 'core brotli' "${OUT_DIR}/gosx-runtime-core.wasm.br" "${CORE_BROTLI_BUDGET_KB}"
+
+# TinyGo drops the unicode package's tables when it can evaluate package
+# initializers at build time. A change in import order can stop that and add
+# about 80 KiB that nothing reads, so name the cause instead of only the size.
+for runtime in "${OUT_DIR}"/gosx-runtime*.wasm; do
+  if grep -aq 'Cased_Letter' "${runtime}"; then
+    echo "[check-wasm-size] FAIL: $(basename "${runtime}") carries the unused unicode tables; see the bytes import in client/wasm/main.go"
+    over_budget=1
+  fi
+done
 
 if [ "${over_budget}" -ne 0 ]; then
   exit 1

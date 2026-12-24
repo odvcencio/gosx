@@ -139,7 +139,7 @@ var demoSources = map[string][]string{
 		"examples/gosx-docs/app/demos/checkers/rules.go",
 		"examples/gosx-docs/app/demos/checkers/search.go",
 		"examples/gosx-docs/app/demos/checkers/topology.go",
-		"examples/gosx-docs/public/checkers-client.js",
+		"examples/gosx-docs/client/checkers-client.ts",
 	},
 	"beacon": {
 		"examples/gosx-docs/app/demos/beacon/beach.go",
@@ -174,7 +174,7 @@ var demoSources = map[string][]string{
 		"examples/gosx-docs/app/demos/water/shaders/jeantimex-water.selena/simulation.sel",
 		"examples/gosx-docs/app/demos/water/shaders/jeantimex-water.selena/surface-below.sel",
 		"examples/gosx-docs/app/demos/water/shaders/jeantimex-water.selena/surface.sel",
-		"examples/gosx-docs/public/water-diag.js",
+		"examples/gosx-docs/client/water-diag.ts",
 	},
 	"playground": {
 		"examples/gosx-docs/app/demos/playground/cache.go",
@@ -185,7 +185,7 @@ var demoSources = map[string][]string{
 		"examples/gosx-docs/app/demos/playground/presets.go",
 		"examples/gosx-docs/app/demos/playground/preview_policy.go",
 		"examples/gosx-docs/app/demos/playground/route.config.json",
-		"examples/gosx-docs/public/playground-editor.js",
+		"examples/gosx-docs/client/playground-editor.ts",
 	},
 	"fluid": {
 		"examples/gosx-docs/app/demos/fluid/page.css",
@@ -193,7 +193,7 @@ var demoSources = map[string][]string{
 		"examples/gosx-docs/app/demos/fluid/page.server.go",
 		"examples/gosx-docs/app/demos/fluid/sim.go",
 		"examples/gosx-docs/app/demos/fluid/route.config.json",
-		"examples/gosx-docs/public/fluid-client.js",
+		"examples/gosx-docs/client/fluid-client.ts",
 	},
 	"livesim": {
 		"examples/gosx-docs/app/demos/livesim/game.go",
@@ -201,7 +201,7 @@ var demoSources = map[string][]string{
 		"examples/gosx-docs/app/demos/livesim/page.gsx",
 		"examples/gosx-docs/app/demos/livesim/page.server.go",
 		"examples/gosx-docs/app/demos/livesim/route.config.json",
-		"examples/gosx-docs/public/livesim-client.js",
+		"examples/gosx-docs/client/livesim-client.ts",
 	},
 	"collab": {
 		"examples/gosx-docs/app/demos/collab/doc.go",
@@ -227,7 +227,7 @@ var demoSources = map[string][]string{
 		"examples/gosx-docs/app/demos/scene3d-bench/page.server.go",
 		"examples/gosx-docs/app/demos/scene3d-bench/program.go",
 		"examples/gosx-docs/app/demos/scene3d-bench/route.config.json",
-		"examples/gosx-docs/public/scene3d-bench-client.js",
+		"examples/gosx-docs/client/scene3d-bench-client.ts",
 	},
 	"html-surface": {
 		"examples/gosx-docs/app/demos/html-surface/page.css",
@@ -240,7 +240,7 @@ var demoSources = map[string][]string{
 		"examples/gosx-docs/app/demos/cms/page.gsx",
 		"examples/gosx-docs/app/demos/cms/page.server.go",
 		"examples/gosx-docs/app/demos/cms/route.config.json",
-		"examples/gosx-docs/public/cms-client.js",
+		"examples/gosx-docs/client/cms-client.ts",
 	},
 	"rooms": {
 		"examples/gosx-docs/app/demos/rooms/assets.go",

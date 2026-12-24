@@ -110,6 +110,7 @@ func TestConcurrentCloseAndCancelledFlush(t *testing.T) {
 		})
 	}
 	wg.Wait()
+	//lint:ignore SA1012 a nil context must be rejected
 	if err := tel.Close(nil); !errors.Is(err, ErrInvalidOptions) {
 		t.Fatal(err)
 	}

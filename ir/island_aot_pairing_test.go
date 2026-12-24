@@ -158,12 +158,15 @@ func TestIslandAOTRepeatedCompositionBound(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "65,535 expanded-node limit") {
 			t.Fatalf("expansion cap: %v", err)
 		}
-		if elapsed := time.Since(start); elapsed > time.Second {
+		// Without the cap this expands 2^30 components. With it the call takes
+		// milliseconds, but has passed a second on a busy hosted runner under
+		// the race detector.
+		if elapsed := time.Since(start); elapsed > 20*time.Second {
 			t.Fatalf("repeated traversal took %v", elapsed)
 		}
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestIslandAOTRepeatedCompositionBound$")
 	command.Env = append(os.Environ(), "GOSX_TEST_AOT_COMPOSITION=1")

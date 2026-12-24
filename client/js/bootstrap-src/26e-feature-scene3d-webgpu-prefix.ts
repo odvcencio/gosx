@@ -84,6 +84,7 @@
   // 16a's instanced GPU cull (updateInstancedCullSystems) calls it. Bridge it
   // into this chunk's scope — it is NOT defined in the webgpu chunk itself.
   var extractFrustumPlanesJS = sceneApi.extractFrustumPlanesJS;
+  var instancePassesCullTest = sceneApi.instancePassesCullTest;
   var createSceneWorldDrawScratch = sceneApi.createSceneWorldDrawScratch;
   var createSceneThickLineScratch = sceneApi.createSceneThickLineScratch;
   var expandSceneThickLineIntoScratch = sceneApi.expandSceneThickLineIntoScratch;
@@ -101,6 +102,7 @@
   var sceneTransmissionSettings = sceneApi.sceneTransmissionSettings;
   var sceneTransmissionVolume = sceneApi.sceneTransmissionVolume;
   var sceneTransmissionEffects = sceneApi.sceneTransmissionEffects;
+  var sceneFrameLinear = sceneApi.sceneFrameLinear;
   var sceneRenderBackground = sceneApi.sceneRenderBackground;
   var prepareScene = sceneApi.prepareScene || function(ir) { return { ir: ir, pbrPasses: null }; };
   var scenePreparedCommandSequence = sceneApi.scenePreparedCommandSequence || function() { return []; };
@@ -136,7 +138,6 @@
   var sceneOceanReflections = sceneApi.sceneOceanReflections;
   var sceneReflectDispose = sceneApi.sceneReflectDispose;
   var sceneReflectOpaqueList = sceneApi.sceneReflectOpaqueList;
-  var sceneReflectionMatrices = sceneApi.sceneReflectionMatrices;
   var sceneSkyClouds = sceneApi.sceneSkyClouds;
   var sceneCloudDispose = sceneApi.sceneCloudDispose;
   var sceneCloudUniformData = sceneApi.sceneCloudUniformData;
@@ -146,7 +147,6 @@
   var sceneAtmosphereInverse = sceneApi.sceneAtmosphereInverse;
   var sceneAgXSource = sceneApi.sceneAgXSource;
   var sceneAtmospherePostKey = sceneApi.sceneAtmospherePostKey;
-  var sceneOceanUniformData = sceneApi.sceneOceanUniformData;
   var sceneSkyPhysicalSource = sceneApi.sceneSkyPhysicalSource || function(kind) { return typeof sceneSkyPhysicalShaderSource === "function" ? sceneSkyPhysicalShaderSource(kind) : ""; };
   var sceneShadowLightSpaceMatrix = sceneApi.sceneShadowLightSpaceMatrix;
   var sceneShadowCascadeBiasScale = sceneApi.sceneShadowCascadeBiasScale || function() { return 1; };

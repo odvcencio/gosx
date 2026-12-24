@@ -50,7 +50,7 @@ type loaderPair struct {
 
 // All page markup and manifests come from Renderer. Native VM execution is a
 // harness boundary; every JavaScript loader and runtime chunk is production
-// code, bound to its complete committed body rather than a synthetic name.
+// code, which perf-loader-oracle.test.ts reads from the current build.
 func TestPerfLoaderCorpus(t *testing.T) {
 	const seed = 52904
 	features := []string{"empty", "island", "compute", "engine", "shared-engine", "hub", "controller", "controller-input", "text", "navigation",
@@ -318,6 +318,9 @@ func perfLoaderPage(t *testing.T, variant, base string, features []string) (stri
 			}
 		}
 	}
+	// As ShapeDocumentScripts does: a page with no bootstrap or the lite one can
+	// wait for the runtime. No page here runs only ahead-of-time islands.
+	opts.NavigationOnDemand = opts.Navigation && (!r.Summary().Bootstrap || r.Summary().BootstrapMode == "lite")
 	uses, err := r.PerfAssetUses(opts)
 	if err != nil {
 		t.Fatalf("%s/%s/%v: %v", variant, base, features, err)
@@ -391,14 +394,20 @@ func perfLoaderBodies(t *testing.T, m *buildmanifest.Manifest) (map[string][]byt
 		}
 		bodies[a.ID], sources[a.ID] = body, source
 		sha := sha256.Sum256(body)
+		// A script's URL uses a hash of its name. With a hash of its contents,
+		// every runtime change would rewrite the whole corpus.
+		urlHash := buildmanifest.ContentHash(body)
+		if source != "" {
+			urlHash = buildmanifest.ContentHash([]byte(name))
+		}
 		oldFile := filepath.Base(a.URL)
 		ext := filepath.Ext(oldFile)
 		if a.Kind == "program" {
 			ext = ".json"
 		}
 		stem := strings.Split(oldFile, ".")[0]
-		file := stem + "." + buildmanifest.ContentHash(body) + ext
-		replacements[oldFile] = buildmanifest.HashedAsset{File: file, Hash: buildmanifest.ContentHash(body), Size: int64(len(body))}
+		file := stem + "." + urlHash + ext
+		replacements[oldFile] = buildmanifest.HashedAsset{File: file, Hash: urlHash, Size: int64(len(body))}
 		a.SHA256, a.URL = hex.EncodeToString(sha[:]), strings.TrimSuffix(a.URL, oldFile)+file
 		if name == "navigation.js" {
 			a.URL = runtimehost.NavigationRuntimePath

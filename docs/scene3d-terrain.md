@@ -147,7 +147,7 @@ Terrain receives the scene's directional and spot shadows, fog and image-based l
 
 ## Scatter
 
-`Scatter` places each species on a jittered grid of `1/sqrt(Density)` meters. A candidate survives when the ground passes the species' height and slope ranges, lies above `WaterLevel + WaterMargin`, is off every `Path`, and a hashed draw passes the product of the `Mask` functions. Every random number is an integer hash of the seed, the species and the grid square, and every float product is rounded explicitly, so the same `Scatter` gives the same placement on every platform. `Placements()` returns it.
+`Scatter` places each species on a jittered grid of `1/sqrt(Density)` meters. A species with more than 4,000,000 candidates over the region (about 15 per square meter on a 512 m square) is left out, and the server logs its name. A candidate survives when the ground passes the species' height and slope ranges, lies above `WaterLevel + WaterMargin`, is off every `Path`, and a hashed draw passes the product of the `Mask` functions. Every random number is an integer hash of the seed, the species and the grid square, and every float product is rounded explicitly, so the same `Scatter` gives the same placement on every platform. `Placements()` returns it.
 
 For drawing, the scatter area is cut into `CellSize` squares (default 64 m). Each cell lowers to one `InstancedMesh` batch per species level, with a distance band: level *i* draws while the camera's distance to the cell centre is below `LODs[i].Distance`, the billboard level (two crossed cards) takes over up to `Billboard.Distance`, and nothing draws beyond. A species with one level and `Distance` 0 draws everywhere as a single batch. `Keep` thins a far level. Transforms ship quantized to 8 bits per lane, about 22 bytes per instance per level.
 
@@ -162,7 +162,7 @@ Budget your counts. A density of 0.5 per square meter over a 512 m terrain is ab
 `wind.Sample(x, z, t)` returns the same field on the CPU. Other shaders can read it too:
 
 - **WebGPU:** the renderer writes `wind = (dirX, dirZ, speed, time)` and `windGust = (gust, gustScale, gustSpeed, frequency)` as two `vec4f` at byte 160 of the frame uniform buffer (group 0, binding 0). Append `wind: vec4f, windGust: vec4f` to a custom shader's `FrameUniforms` struct.
-- **WebGL2:** the instanced PBR program receives them as `uniform vec4 u_wind[3]`, followed by the batch's `(sway, height, 0, 0)`.
+- **WebGL2:** any mesh or instanced mesh program that declares `uniform vec4 u_wind[3]` (standard, `CustomMaterial` or Selena) receives them, followed by `(sway, height, 0, 0)`; `sway` is zero outside a swaying batch.
 
 ## Shorelines
 
@@ -190,7 +190,7 @@ The terrain, wind and shoreline code ships in its own lazily loaded chunk, `boot
 ## Limits
 
 - One terrain per scene, on `Environment.Terrain`.
-- Terrain receives shadows but does not cast them yet, so hills do not shadow valleys.
+- The terrain casts its shadow with the same level of detail as the picture, so a shadow can change slightly when the camera moves far.
 - Swaying vegetation casts its unswayed shadow.
 - The terrain is not streamed: the whole heightmap is resident on the GPU.
 - Continuous collision detection does not sweep against heightfields, as it does not against triangle meshes; keep fast bodies' steps short.

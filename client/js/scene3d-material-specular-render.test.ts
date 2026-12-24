@@ -20,6 +20,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const ts = require("../runtime/node_modules/typescript");
+const { checkGPUBindings } = require("./webgpu-binding-check.mts");
 
 const srcDir = path.join(__dirname, "bootstrap-src");
 const SHARED_API_EXPORT_MARKER = "// Scene3D shared API";
@@ -96,8 +97,8 @@ function setupWebGLRenderer() {
     "function sceneFiniteNumber(value, fallback) { const n = Number(value); return Number.isFinite(n) ? n : fallback; }",
     sliceBetween(readBootstrapSource("15a1-scene-texture-budget.ts"),
       "var SCENE_TEXTURE_UNIT_MATERIALS", "function sceneTextureMipBytes"),
-    sliceBetween(source, "function scenePBRSRGBChannelToLinear", "const SCENE_PBR_VERTEX_SOURCE"),
-    sliceBetween(source, "function scenePBRDielectricF0", "function scenePBRCacheBaseUniforms"),
+    source.slice(source.indexOf("function sceneSRGBChannelToLinear")),
+    sliceBetween(source, "function scenePBRTextureParameters", "function scenePBRCacheBaseUniforms"),
     sliceBetween(source, "function scenePBRTextureLive", "// scenePBRUploadKTX2Texture"),
     sliceBetween(source, "function scenePBRUploadImageTexture", "function scenePBRTextureDescriptor"),
     sliceBetween(source, "var sceneGLConstantCache", "function scenePBRHDRIBLAvailable"),
@@ -981,8 +982,8 @@ function setupWebGPURenderer() {
   const context = createSceneCoreContext();
   runFragment(context, [
     bufferDecls,
-    sliceBetween(source, "function sceneWebGPUSRGBChannelToLinear", "var WGSL_COMMON_CONSTANTS"),
-    sliceBetween(source, "function sceneWebGPUDielectricF0", "function webGPUObjectVertexCount"),
+    source.slice(source.indexOf("function sceneSRGBChannelToLinear")),
+    sliceBetween(source, "function wgpuIsNonNegRGB", "function webGPUObjectVertexCount"),
     sliceBetween(source, "function materialUniformData", "function wgpuCachedBindGroup"),
   ].join("\n"), "webgpu-specular-extract.js");
   return { source, context };
@@ -1293,8 +1294,8 @@ function setupWebGPUMaterialBinding() {
     sliceBetween(source, "const WGPU_SURFACE_SLOTS", "function wgpuEnsureRectLTC"),
     readBootstrapSource("16c-scene-shared-pbr.ts"),
     sliceBetween(source, "function wgpuTextureDescriptor", "function wgpuLoadTexture"),
-    sliceBetween(source, "function sceneWebGPUSRGBChannelToLinear", "var WGSL_COMMON_CONSTANTS"),
-    sliceBetween(source, "function sceneWebGPUDielectricF0", "function webGPUObjectVertexCount"),
+    source.slice(source.indexOf("function sceneSRGBChannelToLinear")),
+    sliceBetween(source, "function wgpuIsNonNegRGB", "function webGPUObjectVertexCount"),
     sliceBetween(source, "function materialUniformData", "function wgpuCachedBindGroup"),
     sliceBetween(source, "function wgpuCachedBindGroup", "function createMaterialBindGroup"),
     sliceBetween(source, "function createMaterialBindGroup", "function createFrameBindGroup"),
@@ -1332,13 +1333,13 @@ function makeGPUHarness(context, textureStates) {
     }
     return owner[slot];
   };
-  context.device = {
+  context.device = checkGPUBindings({
     createSampler: (descriptor) => { calls.samplers.push(descriptor); return { descriptor }; },
     createBindGroup: (desc) => {
       calls.bindGroups.push(desc);
       return { __bg: calls.bindGroups.length };
     },
-  };
+  });
   // Capture the shared uniform views the production function mutates; a
   // second materialUniformData call would re-zero the flags.
   const realPack = context.materialUniformData;

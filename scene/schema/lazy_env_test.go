@@ -2,6 +2,7 @@ package schema
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -49,5 +50,25 @@ func TestEnvironmentSchemaAllowsAll14LazyKeys(t *testing.T) {
 	report := ValidateJSON(doc, Options{Strict: true})
 	if !report.Valid {
 		t.Fatalf("expected valid document with all 14 Lazy keys, got: %+v", report.Diagnostics)
+	}
+}
+
+// An area light that the browser cannot draw as asked is reported.
+func TestEnvironmentAreaLightWarnings(t *testing.T) {
+	for _, tc := range []struct{ name, lights, code string }{
+		{"a known shape", `[{"shape": "tube"}]`, ""},
+		{"an unknown shape", `[{"id": "panel", "shape": "hexagon"}]`, "scene.area_light.unknown_shape"},
+		{"more lights than are drawn", "[" + strings.Repeat("{},", 32) + "{}]", "scene.area_light.limit"},
+	} {
+		report := ValidateJSON([]byte(`{"schema": "gosx.scene3d.ir.v1", "environment": {"areaLights": `+tc.lights+`}}`), Options{})
+		var got []string
+		for _, d := range report.Diagnostics {
+			if strings.HasPrefix(d.Code, "scene.area_light.") {
+				got = append(got, d.Code)
+			}
+		}
+		if strings.Join(got, ",") != tc.code || !report.Valid {
+			t.Errorf("%s: diagnostics %v, valid %v; want %q and a valid document", tc.name, got, report.Valid, tc.code)
+		}
 	}
 }

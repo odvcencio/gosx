@@ -39,15 +39,14 @@ function deferred() {
 
 test('scene WebGPU in-flight gate holds two frames regardless of age', () => {
   const { busy, clock } = inFlightGate();
-  const progress = { inFlight: 2, inFlightAt: clock.now - 2000 };
-  let backpressure = 0;
-  const renderer = { getFrameProgress: () => progress, recordBackpressure: () => { backpressure += 1; } };
+  const progress = { inFlight: 2, inFlightAt: clock.now - 2000, busyTicks: 0 };
+  const renderer = { getFrameProgress: () => progress };
 
   assert.equal(busy(renderer), true);
-  assert.equal(backpressure, 1);
+  assert.equal(progress.busyTicks, 1);
   progress.inFlight = 1; // One queue submission released.
   assert.equal(busy(renderer), false);
-  assert.equal(backpressure, 1);
+  assert.equal(progress.busyTicks, 1);
   assert.equal(busy({}), false);
   assert.equal(busy({ getFrameProgress: () => null }), false);
 });

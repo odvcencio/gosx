@@ -5,9 +5,9 @@ on:
     branches:
       - main
       - master
-  # Drafts run release-gate, go-tests and the applicable desktop/fuzz and
-  # JavaScript lanes. Marking a PR ready enables the rest of the applicable
-  # lanes. The required `test` aggregate fails closed on drafts.
+  # Drafts run the quick jobs and the lanes their paths need; marking a pull
+  # request ready enables the rest. docs/ci-gates.md lists them. The required
+  # `test` check fails on purpose on a draft.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
@@ -16,6 +16,9 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+
 jobs:
   changes:
     runs-on: ubuntu-latest
@@ -23,19 +26,15 @@ jobs:
     permissions:
       contents: read
     outputs:
-      desktop: ${{ steps.paths.outputs.desktop }}
       js_client: ${{ steps.paths.outputs.js_client }}
       scene3d: ${{ steps.paths.outputs.scene3d }}
-      wasm: ${{ steps.paths.outputs.wasm }}
-      browser: ${{ steps.paths.outputs.browser }}
-      browser_e2e: ${{ steps.paths.outputs.browser_e2e }}
       nested_mods: ${{ steps.paths.outputs.nested_mods }}
-      fuzz: ${{ steps.paths.outputs.fuzz }}
+      pr_gates: ${{ steps.paths.outputs.pr_gates }}
 
     steps:
       - name: Check out pull request merge commit
         if: github.event_name == 'pull_request'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 1
           sparse-checkout: .github/workflows
@@ -79,26 +78,19 @@ jobs:
             printf '%s=%s\n' "$domain" "$enabled" >> "$GITHUB_OUTPUT"
           }
 
-          emit_flag desktop desktop/ ':(glob)cmd/gosx/desktop_*' \
-            cmd/gosx/installerhost/ test/desktop/
           emit_flag js_client client/ island/ server/ hydrate/ cmd/buildbootstrap/ \
-            internal/runtimebundle/ perf/
+            internal/runtimebundle/ perf/ examples/gosx-docs/client/ \
+            examples/gosx-docs/app/capabilities/ internal/scene3dgate/ editor/vscode/ cmd/gosx/template-scripts/ \
+            dev/devtools_inspector_motion.ts game/audio/ game/boot/bootpage/ game/kitui/ gameboy/src/
           emit_flag scene3d scene/ client/runtime/scene3d/ \
             ':(glob)client/js/bootstrap-src/*scene3d*' \
             ':(glob)client/js/scene3d-*.test.*' engine/ assetpipe/ vessel/ \
-            motion/ physics/ island/scene_preload.go dev/studio_ui/ perf/scene3d_bench/browser/
-          emit_flag wasm client/wasm/ client/vm/ client/runtime/wasm/ cmd/gosx/ \
-            island/ ir/ game/ crdt/ hub/ netplay/ motion/ physics/ det/ vessel/ \
-            ':(glob)client/js/*parity*'
-          emit_flag browser client/ island/ server/ route/ router/ hydrate/ \
-            session/ auth/ form/ scene/ examples/
-          emit_flag browser_e2e client/runtime/scene3d/ client/runtime/host/ \
-            client/js/bootstrap-src/ internal/runtimebundle/ internal/citest/ \
-            e2e/ scene/ examples/game-stress/ examples/gosx-docs/app/demos/playground/ \
-            examples/gosx-docs/public/playground-editor.js
+            motion/ physics/ island/scene_preload.go dev/studio_ui/ \
+            render/bundle/ cmd/buildbootstrap/ internal/runtimebundle/ scripts/scene3d-temporal-reference/
           emit_flag nested_mods netplay/webrtc/ hub/webtransport/ editor/ build/ \
-            examples/native-webgpu/ game/teamai/arbiterrules/ ':(glob)**/go.mod'
-          emit_flag fuzz server/ telemetry/ session/ crdt/ physics/ route/ client/vm/
+            examples/native-webgpu/ render/gpu/native/ game/teamai/arbiterrules/ ':(glob)**/go.mod'
+          emit_flag pr_gates scripts/provefix/ scripts/prtext/ \
+            scripts/check-commits-build.sh scripts/check-commits-build-test.sh .github/scripts/
 
   release-gate:
     runs-on: ubuntu-latest
@@ -106,12 +98,12 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          # Shallow checkout: the release gate only needs the checked-out
-          # tree. Exact event base/head commits missing from the shallow
-          # history are fetched individually by the whitespace-check step.
-          fetch-depth: 1
+          # Shallow checkout: the release gate needs the checked-out tree and,
+          # for HEAD^1, the parents of a pull request's merge commit. Other
+          # event base/head commits are fetched by the whitespace-check step.
+          fetch-depth: 2
 
       - name: Patch whitespace check
         # Manual runs have no event patch to check.
@@ -143,13 +135,185 @@ jobs:
           git diff --check "$base_sha" "$head_sha"
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Release gate
+        env:
+          # The repository check shows the reviewer each new allowlist line.
+          # HEAD^1 is the base of a pull request's merge commit.
+          HYGIENE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         run: make release-gate
+
+  # static-analysis, dependencies and api-gate are cheap and run on every push
+  # and pull request, drafts included. None has an `if`, so `test` never accepts
+  # a skip from them.
+  static-analysis:
+    runs-on: ubuntu-latest
+    # A run with an empty cache took 8 minutes on a fast desktop limited to 4 CPUs.
+    # A run that is cancelled saves no cache, so the next one would start empty too.
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # HEAD^1 is the base of a pull request's merge commit.
+          fetch-depth: 2
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # A cache of its own: setup-go uses one key for every job, so it may lack
+      # this job's Windows, macOS and js/wasm results and staticcheck's cache.
+      - name: Restore the static analysis cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/staticcheck
+          key: static-analysis-${{ runner.os }}-${{ github.sha }}
+          restore-keys: static-analysis-${{ runner.os }}-
+      # On a pull request the baseline may not grow past the base branch's copy.
+      - name: Static analysis
+        run: make test-static STATIC_BASE="${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}"
+      - name: Save the static analysis cache
+        if: github.event_name == 'push'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/staticcheck
+          key: static-analysis-${{ runner.os }}-${{ github.sha }}
+
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # HEAD^1 is the base of a pull request's merge commit.
+          fetch-depth: 2
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Dependency gate
+        run: make test-deps DEPGATE_BASE='HEAD^1'
+
+  api-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The baseline is the newest release tag in this history.
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Exported Go API gate
+        run: make test-api
+
+  # commits-build and prove-fix judge a pull request's own commits. On a push
+  # or manual run they start and do nothing, so that `test` never has to accept
+  # a skip from them. Both check out the merge commit, so that a branch older
+  # than these gates has them too, and measure from the base branch as it is
+  # now, so that commits already on it do not count as the author's.
+  commits-build:
+    needs: changes
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - if: github.event_name == 'pull_request'
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - if: github.event_name == 'pull_request' && needs.changes.outputs.pr_gates == 'true'
+        name: Pull request gate tests
+        run: make test-pr-gates
+      - if: github.event_name == 'pull_request'
+        name: Build and vet every commit
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: make check-commits-build BASE="origin/$BASE_REF" HEAD="$HEAD_SHA"
+
+  # The job runs for every title, so that `test` can require it; provefix
+  # passes at once unless the title says it is a fix. It reads the title, text
+  # and labels as they are now, not as the event recorded them: after a rename
+  # or a new `no-regression-test` label, re-running the job is enough.
+  prove-fix:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      GOWORK: "off"
+
+    steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - if: github.event_name == 'pull_request'
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - if: github.event_name == 'pull_request'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.23.4'
+          cache: 'npm'
+          cache-dependency-path: client/runtime/package-lock.json
+      - if: github.event_name == 'pull_request'
+        name: Install the Node test tools
+        run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: client/runtime
+      # A browser test proves a fix when nothing else does.
+      - if: github.event_name == 'pull_request'
+        name: Set up Chrome
+        id: chrome
+        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1.7.3
+      - if: github.event_name == 'pull_request'
+        name: Install TinyGo
+        env:
+          TINYGO_VERSION: 0.41.1
+        run: scripts/install-ci-tinygo.sh
+      # The title and text are untrusted input: they stay in a file and are
+      # never written into a `run:` line.
+      - if: github.event_name == 'pull_request'
+        name: Read the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '{pull_request: .}' > "$RUNNER_TEMP/pull_request.json"
+      - if: github.event_name == 'pull_request'
+        name: Run the new tests on the base and on the change
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GOSX_E2E_CHROME: ${{ steps.chrome.outputs.chrome-path }}
+        run: go run ./scripts/provefix -event "$RUNNER_TEMP/pull_request.json" -base "origin/$BASE_REF" -head "$HEAD_SHA"
 
   # go-tests: every root package except cmd/gosx, plus the editor, fuzz and
   # desktop gates. The production-build CLI suite runs in go-cli-tests beside
@@ -166,17 +330,17 @@ jobs:
   # keeps the 25-minute fail-safe with about 20 minutes of measured work.
   go-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          # pkgmap compares layer exceptions with origin/main's merge base.
-          fetch-depth: 0
+          # pkgmap compares layer exceptions with BASE_SHA's version (HEAD^1).
+          fetch-depth: 2
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
@@ -223,6 +387,9 @@ jobs:
         run: go test ./scene/harness -run '^TestV1CorpusContract' -count=1
 
       - name: Non-CLI unit and integration tests
+        env:
+          UNIT_SHARD: "0"
+          BASE_SHA: "HEAD^1"
         run: make test-unit
 
       - name: Telemetry contract tests
@@ -241,6 +408,44 @@ jobs:
       - name: Editor module tests
         run: make test-editor
 
+  go-tests-b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Non-CLI unit and integration tests (shard 1)
+        env:
+          UNIT_SHARD: "1"
+        run: make test-unit
+
+  go-tests-c:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Non-CLI unit and integration tests (shard 2)
+        env:
+          UNIT_SHARD: "2"
+        run: make test-unit
+
   # go-desktop-fuzz: fuzz smoke, the desktop tests with the Windows
   # cross-compile gate, and the Azure Artifact Signing fake-tool test. They were
   # the tail of go-tests, which run 47477043824 cancelled at 25m20s. Measured in
@@ -249,17 +454,16 @@ jobs:
   # binary on a cold cache). Setup is about 1.5 minutes. The 30-minute value is
   # a fail-safe above that cold-cache link, not an expected duration.
   go-desktop-fuzz:
-    needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.desktop == 'true' || needs.changes.outputs.fuzz == 'true') }}
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
@@ -279,8 +483,7 @@ jobs:
         run: GOWORK=off GOFLAGS=-p=1 go test -count=1 ./cmd/gosx -run '^TestDesktopPackageAzureFakeTool$'
 
   desktop-macos:
-    needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.desktop == 'true')) }}
+    if: ${{ github.event_name != 'pull_request' }}
     name: Native desktop (${{ matrix.runner }})
     strategy:
       fail-fast: false
@@ -294,10 +497,10 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
@@ -318,7 +521,7 @@ jobs:
 
       - name: Retain native desktop reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: desktop-macos-${{ matrix.runner }}
           path: artifacts/desktop-macos
@@ -343,34 +546,28 @@ jobs:
   # tests. Full runs get 90 minutes for the full suite and scoped second phase;
   # pull requests keep their 50-minute ceiling.
   go-race-tests:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 50 || 90 }}
+    timeout-minutes: 90
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Install TinyGo
-        if: github.event_name != 'pull_request'
         env:
           TINYGO_VERSION: 0.41.1
         run: scripts/install-ci-tinygo.sh
 
-      - name: Focused shared-state race tests
-        if: github.event_name == 'pull_request'
-        run: make test-race-pr
-
       # Pushes and manual runs retain exhaustive package coverage, with only
       # the validated deterministic evidence recomputations split out.
       - name: Full repository race tests
-        if: github.event_name != 'pull_request'
         run: make test-race
 
   # go-race-cli: the CLI package under the race detector, in the same three name
@@ -390,10 +587,10 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
@@ -407,25 +604,25 @@ jobs:
         run: make test-race-cli CLI_SHARD=${{ matrix.shard }}
 
   # The full CLI package approaches its unchanged 25-minute test timeout.
-  # Two exhaustive partitions assign tests by name, including examples and
-  # fuzz seeds. Both jobs are required; documentation gates run once in job 0.
+  # Three exhaustive partitions assign tests by name, including examples and
+  # fuzz seeds. All three jobs are required; documentation gates run once in job 0.
   go-cli-tests:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Set up Node.js for documentation sample checks
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22.23.4'
 
@@ -450,16 +647,16 @@ jobs:
         run: GOWORK=off nice -n 10 ./gosx build --dev ./examples/gosx-docs
 
   go-cli-tests-b:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
@@ -473,16 +670,16 @@ jobs:
         run: make test-cli CLI_SHARD=1
 
   go-cli-tests-c:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
@@ -509,16 +706,16 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22.23.4'
 
@@ -545,10 +742,10 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
@@ -571,10 +768,10 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
@@ -584,9 +781,11 @@ jobs:
       # noImplicitAny ratchet, and host/, motion/ and wasm/ with a strict ratchet.
       # make test-js performs the reproducible npm ci.
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22.23.4'
+          cache: 'npm'
+          cache-dependency-path: client/runtime/package-lock.json
 
       - name: Install CPU rasterizer for TAA shader regression
         run: |
@@ -647,18 +846,20 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go to build the runtime under test
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22.23.4'
+          cache: 'npm'
+          cache-dependency-path: client/runtime/package-lock.json
 
       - name: Install CPU rasterizer for TAA shader regression
         run: |
@@ -672,29 +873,37 @@ jobs:
         run: make test-js-node NODE_TEST_GROUP=other
 
   # The combined non-runtime lane exceeded 10 minutes on two hosted runs, and
-  # the single renderer lane did too, so the renderer contracts run in two
-  # required lanes split by file name (NODE_TEST_GROUP=scene3d takes
-  # scene3d-[a-o]*, scene3d-b takes every other scene3d-* file). Both lanes
-  # also run on drafts that change Scene3D paths.
+  # the single renderer lane and its second half did too, so the renderer
+  # contracts run in three required lanes split by file name
+  # (NODE_TEST_GROUP=scene3d takes scene3d-[a-k]*, scene3d-b takes
+  # scene3d-[l-s]*, scene3d-c takes every other scene3d-* file). The lanes also
+  # run on drafts that change Scene3D paths.
   js-tests-scene3d:
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.scene3d == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22.23.4'
+          cache: 'npm'
+          cache-dependency-path: client/runtime/package-lock.json
 
       - name: Set up Go for typed scene fixtures
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
+          cache: true
 
       - name: Warm typed scene fixture before parallel Node tests
         run: GOWORK=off go run ./client/js/testdata/alpha-mask-typed-fixture > /dev/null
@@ -708,6 +917,8 @@ jobs:
         run: cd client/runtime && npm ci
 
       - name: Scene3D renderer contract tests
+        env:
+          NODE_TEST_SHARD: ${{ matrix.shard }}/2
         run: make test-js-node NODE_TEST_GROUP=scene3d
 
   js-tests-scene3d-b:
@@ -715,23 +926,74 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.scene3d == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22.23.4'
+          cache: 'npm'
+          cache-dependency-path: client/runtime/package-lock.json
+
+      - name: Set up Go for typed scene fixtures
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install CPU rasterizer for TAA shader regression
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libosmesa6
+
+      - name: Install runtime test dependencies
+        run: cd client/runtime && npm ci
+
+      - name: Studio tests
+        if: matrix.shard == 0
+        run: node --test --test-concurrency=2 dev/studio_ui/*.test.mts
+
+      - name: Scene3D renderer contract tests (second third)
+        env:
+          NODE_TEST_SHARD: ${{ matrix.shard }}/2
+        run: make test-js-node NODE_TEST_GROUP=scene3d-b
+
+  js-tests-scene3d-c:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.scene3d == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.23.4'
+          cache: 'npm'
+          cache-dependency-path: client/runtime/package-lock.json
 
       # scene3d-transmission.test.ts runs `go run ./scene/testdata/volume-command`
       # with a 60 s limit. Without this step the runner's own Go fetches the
       # go.mod toolchain and every module inside that limit.
       - name: Set up Go for typed scene fixtures
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
+          cache: true
 
       - name: Warm the volume command fixture before parallel Node tests
         run: GOWORK=off go run ./scene/testdata/volume-command > /dev/null
@@ -744,11 +1006,70 @@ jobs:
       - name: Install runtime test dependencies
         run: cd client/runtime && npm ci
 
-      - name: Studio and browser benchmark tests
-        run: node --test --test-concurrency=2 dev/studio_ui/*.test.mts perf/scene3d_bench/browser/*.test.mts
+      - name: Scene3D renderer contract tests (last third)
+        env:
+          NODE_TEST_SHARD: ${{ matrix.shard }}/2
+        run: make test-js-node NODE_TEST_GROUP=scene3d-c
 
-      - name: Scene3D renderer contract tests (second half)
-        run: make test-js-node NODE_TEST_GROUP=scene3d-b
+  # shader-validation: the tests that check shader source with naga or
+  # glslangValidator (make test-shaders). js-tests and go-tests run the same
+  # files without those tools, where the shader checks skip or pass unchecked.
+  shader-validation:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.scene3d == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.23.4'
+          cache: 'npm'
+          cache-dependency-path: client/runtime/package-lock.json
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install glslangValidator and the CPU rasterizer
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y glslang-tools libosmesa6 python3-numpy
+
+      - name: Cache pinned Naga
+        id: naga
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cargo/bin/naga
+          key: ${{ runner.os }}-naga-cli-29.0.3
+
+      - name: Set up Rust
+        if: steps.naga.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: '1.100.1'
+
+      - name: Install pinned Naga
+        if: steps.naga.outputs.cache-hit != 'true'
+        run: cargo install naga-cli --version 29.0.3 --locked
+
+      - name: Check the Naga version
+        run: test "$(naga --version)" = '29.0.3'
+
+      - name: Install runtime test dependencies
+        run: npm ci --prefix client/runtime
+
+      - name: Validate shaders with naga and glslangValidator
+        run: make test-shaders
+
+      - name: Temporal reference metrics
+        run: make test-temporal-metrics
 
   # wasm-tests: Go + TinyGo. Also needs Node, because `go test -exec
   # go_js_wasm_exec` (used by test-wasm / test-wasm-islands) shells out to
@@ -756,23 +1077,22 @@ jobs:
   # Pinning Node 22 here (same as js-tests) preserves exact prior behavior
   # instead of relying on whatever Node ships by default on the runner image.
   wasm-tests:
-    needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.wasm == 'true')) }}
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22.23.4'
 
@@ -830,9 +1150,11 @@ jobs:
       # deep island or deep JSON, or a change that lets the heap grow without
       # bound again, fails here. See scripts/check-wasm-heap.sh.
       - name: WASM heap gate
+        if: ${{ !cancelled() }}
         run: make wasm-heap-gate
 
       - name: Production water bundle smoke test
+        if: ${{ !cancelled() }}
         run: make test-water-prod
 
       # `make build-runtime` ran the same `gosx build-runtime` as the size
@@ -853,24 +1175,20 @@ jobs:
   # wire by type, request count, largest inline script, and the compression,
   # cache and cookie policies. No browser runs, so a failure is a real change
   # in what the page ships, not scheduler noise. The ratchet step fails when a
-  # limit rises or a required policy is dropped without a reason in the
+  # limit rises or a required policy is dropped without a new reason in the
   # route's raise map. CPU time and LCP are measured by paired A/B runs
   # outside this gate.
   wire-gates:
-    needs: changes
-    if: >-
-      ${{ !cancelled() && (github.event_name != 'pull_request' ||
-        (!github.event.pull_request.draft && (needs.changes.outputs.js_client == 'true' ||
-          needs.changes.outputs.wasm == 'true' || needs.changes.outputs.browser == 'true'))) }}
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
@@ -912,7 +1230,7 @@ jobs:
 
       # Reuse the real TinyGo, standard Go and AOT assets built by wire-gate.
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22.23.4'
       - name: Set up memory probe
@@ -921,7 +1239,7 @@ jobs:
           node --test perf/memory/*.test.mts
       - name: Install pinned Chromium for memory measurements
         id: memory-chrome
-        uses: browser-actions/setup-chrome@v2
+        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
         with:
           chrome-version: '1688711'
       - name: Verify pinned memory browser identity
@@ -942,7 +1260,7 @@ jobs:
 
       - name: Upload wire report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: wire-report-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -959,29 +1277,28 @@ jobs:
   # release-pinned hardware obligation. Successful runs trap-clean artifacts;
   # failed runs upload every mode before the always cleanup step.
   scene3d-v1-browser-renderer-proof:
-    needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.scene3d == 'true')) }}
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go to build the runtime under test
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Set up stable Chrome for Testing
         id: chrome
-        uses: browser-actions/setup-chrome@v2
+        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
         with:
           chrome-version: stable
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22.23.4'
 
@@ -1031,7 +1348,7 @@ jobs:
 
       - name: Upload Scene3D proof diagnostics
         if: ${{ failure() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: scene3d-v1-cubic-proof-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gosx-cubic-proof
@@ -1054,29 +1371,28 @@ jobs:
   # Success removes artifacts immediately; failure retains the report and
   # screenshots for seven days.
   scene3d-v1-adapter-proof:
-    needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.scene3d == 'true')) }}
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Set up stable Chrome for adapter proof
         id: chrome
-        uses: browser-actions/setup-chrome@v2
+        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
         with:
           chrome-version: stable
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22.23.4'
 
@@ -1106,7 +1422,7 @@ jobs:
 
       - name: Upload Scene3D adapter proof diagnostics
         if: ${{ failure() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: scene3d-v1-adapter-proof-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gosx-adapter-proof
@@ -1128,24 +1444,23 @@ jobs:
   # Run all three Chrome shards on pushes and on ready PRs that change the
   # renderer, host, shader packer, browser fixtures or their test harness.
   browser-tests:
-    needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.browser_e2e == 'true')) }}
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Set up Chrome
         id: chrome
-        uses: browser-actions/setup-chrome@v1
+        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1.7.3
 
       - name: WebAssembly encoder browser validation
         env:
@@ -1171,7 +1486,7 @@ jobs:
 
       - name: Retain browser behavior evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gosx-browser-proof-${{ github.run_id }}-${{ github.run_attempt }}-0
           path: ${{ runner.temp }}/gosx-e2e-proof
@@ -1211,7 +1526,7 @@ jobs:
       # receipt; latest-browser coverage remains in the earlier steps.
       - name: Set up pinned Chromium for perf budget
         id: perf-chrome
-        uses: browser-actions/setup-chrome@v2
+        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
         with:
           chrome-version: '1688711'
 
@@ -1232,7 +1547,7 @@ jobs:
 
       - name: Upload perf budget failure diagnostics
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: perf-budget-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -1254,7 +1569,14 @@ jobs:
     needs:
       - changes
       - release-gate
+      - static-analysis
+      - dependencies
+      - api-gate
+      - commits-build
+      - prove-fix
       - go-tests
+      - go-tests-b
+      - go-tests-c
       - go-desktop-fuzz
       - go-race-tests
       - go-race-cli
@@ -1268,6 +1590,8 @@ jobs:
       - js-tests-b
       - js-tests-scene3d
       - js-tests-scene3d-b
+      - js-tests-scene3d-c
+      - shader-validation
       - wire-gates
       - wasm-tests
       - scene3d-v1-browser-renderer-proof
@@ -1275,6 +1599,8 @@ jobs:
       - browser-tests
       - browser-tests-b
       - browser-tests-c
+      - browser-tests-d
+      - browser-tests-e
       - water-webgpu-certification
     timeout-minutes: 5
 
@@ -1285,7 +1611,14 @@ jobs:
           DRAFT_PULL_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
           CHANGES_RESULT: ${{ needs.changes.result }}
           RELEASE_GATE_RESULT: ${{ needs.release-gate.result }}
+          STATIC_ANALYSIS_RESULT: ${{ needs.static-analysis.result }}
+          DEPENDENCIES_RESULT: ${{ needs.dependencies.result }}
+          API_GATE_RESULT: ${{ needs.api-gate.result }}
+          COMMITS_BUILD_RESULT: ${{ needs.commits-build.result }}
+          PROVE_FIX_RESULT: ${{ needs.prove-fix.result }}
           GO_TESTS_RESULT: ${{ needs.go-tests.result }}
+          GO_TESTS_B_RESULT: ${{ needs.go-tests-b.result }}
+          GO_TESTS_C_RESULT: ${{ needs.go-tests-c.result }}
           GO_DESKTOP_FUZZ_RESULT: ${{ needs.go-desktop-fuzz.result }}
           GO_RACE_TESTS_RESULT: ${{ needs.go-race-tests.result }}
           GO_RACE_CLI_RESULT: ${{ needs.go-race-cli.result }}
@@ -1299,6 +1632,8 @@ jobs:
           JS_TESTS_B_RESULT: ${{ needs.js-tests-b.result }}
           JS_TESTS_SCENE3D_RESULT: ${{ needs.js-tests-scene3d.result }}
           JS_TESTS_SCENE3D_B_RESULT: ${{ needs.js-tests-scene3d-b.result }}
+          JS_TESTS_SCENE3D_C_RESULT: ${{ needs.js-tests-scene3d-c.result }}
+          SHADER_VALIDATION_RESULT: ${{ needs.shader-validation.result }}
           WIRE_GATES_RESULT: ${{ needs.wire-gates.result }}
           WASM_TESTS_RESULT: ${{ needs.wasm-tests.result }}
           SCENE3D_V1_BROWSER_RENDERER_PROOF_RESULT: ${{ needs.scene3d-v1-browser-renderer-proof.result }}
@@ -1306,17 +1641,14 @@ jobs:
           BROWSER_TESTS_RESULT: ${{ needs.browser-tests.result }}
           BROWSER_TESTS_B_RESULT: ${{ needs.browser-tests-b.result }}
           BROWSER_TESTS_C_RESULT: ${{ needs.browser-tests-c.result }}
+          BROWSER_TESTS_D_RESULT: ${{ needs.browser-tests-d.result }}
+          BROWSER_TESTS_E_RESULT: ${{ needs.browser-tests-e.result }}
           WATER_WEBGPU_CERTIFICATION_RESULT: ${{ needs.water-webgpu-certification.result }}
           WATER_WEBGPU_RUNNER_ENABLED: ${{ vars.WATER_WEBGPU_RUNNER != '' }}
           REF: ${{ github.ref }}
-          DESKTOP: ${{ needs.changes.outputs.desktop }}
           JS_CLIENT: ${{ needs.changes.outputs.js_client }}
           SCENE3D: ${{ needs.changes.outputs.scene3d }}
-          WASM: ${{ needs.changes.outputs.wasm }}
-          BROWSER: ${{ needs.changes.outputs.browser }}
-          BROWSER_E2E: ${{ needs.changes.outputs.browser_e2e }}
           NESTED_MODS: ${{ needs.changes.outputs.nested_mods }}
-          FUZZ: ${{ needs.changes.outputs.fuzz }}
         run: |
           set -eu
           if [ "$DRAFT_PULL_REQUEST" = true ]; then
@@ -1328,7 +1660,14 @@ jobs:
           for result in \
             "changes=$CHANGES_RESULT" \
             "release-gate=$RELEASE_GATE_RESULT" \
+            "static-analysis=$STATIC_ANALYSIS_RESULT" \
+            "dependencies=$DEPENDENCIES_RESULT" \
+            "api-gate=$API_GATE_RESULT" \
+            "commits-build=$COMMITS_BUILD_RESULT" \
+            "prove-fix=$PROVE_FIX_RESULT" \
             "go-tests=$GO_TESTS_RESULT" \
+            "go-tests-b=$GO_TESTS_B_RESULT" \
+            "go-tests-c=$GO_TESTS_C_RESULT" \
             "go-desktop-fuzz=$GO_DESKTOP_FUZZ_RESULT" \
             "go-race-tests=$GO_RACE_TESTS_RESULT" \
             "go-race-cli=$GO_RACE_CLI_RESULT" \
@@ -1342,6 +1681,8 @@ jobs:
             "js-tests-b=$JS_TESTS_B_RESULT" \
             "js-tests-scene3d=$JS_TESTS_SCENE3D_RESULT" \
             "js-tests-scene3d-b=$JS_TESTS_SCENE3D_B_RESULT" \
+            "js-tests-scene3d-c=$JS_TESTS_SCENE3D_C_RESULT" \
+            "shader-validation=$SHADER_VALIDATION_RESULT" \
             "wire-gates=$WIRE_GATES_RESULT" \
             "wasm-tests=$WASM_TESTS_RESULT" \
             "scene3d-v1-browser-renderer-proof=$SCENE3D_V1_BROWSER_RENDERER_PROOF_RESULT" \
@@ -1349,6 +1690,8 @@ jobs:
             "browser-tests=$BROWSER_TESTS_RESULT" \
             "browser-tests-b=$BROWSER_TESTS_B_RESULT" \
             "browser-tests-c=$BROWSER_TESTS_C_RESULT" \
+            "browser-tests-d=$BROWSER_TESTS_D_RESULT" \
+            "browser-tests-e=$BROWSER_TESTS_E_RESULT" \
             "water-webgpu-certification=$WATER_WEBGPU_CERTIFICATION_RESULT"
           do
             case "$result" in
@@ -1356,16 +1699,10 @@ jobs:
               *=skipped)
                 if [ "$EVENT_NAME" = pull_request ]; then
                   case "${result%=*}" in
-                    desktop-macos) [ "$DESKTOP" = false ] && continue ;;
-                    go-desktop-fuzz) [ "$DESKTOP" = false ] && [ "$FUZZ" = false ] && continue ;;
-                    water-webgpu-certification) continue ;;
                     js-tests|js-tests-b) [ "$JS_CLIENT" = false ] && continue ;;
-                    js-tests-scene3d|js-tests-scene3d-b|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof) [ "$SCENE3D" = false ] && continue ;;
-                    wasm-tests) [ "$WASM" = false ] && continue ;;
-                    wire-gates) [ "$JS_CLIENT" = false ] && [ "$WASM" = false ] && [ "$BROWSER" = false ] && continue ;;
-                    browser-tests|browser-tests-b|browser-tests-c) [ "$BROWSER_E2E" = false ] && continue ;;
+                    js-tests-scene3d|js-tests-scene3d-b|js-tests-scene3d-c|shader-validation) [ "$SCENE3D" = false ] && continue ;;
                     go-nested-modules) [ "$NESTED_MODS" = false ] && continue ;;
-                    go-race-cli|go-runtime-without-bundles) continue ;;
+                    go-desktop-fuzz|desktop-macos|go-race-tests|go-race-cli|go-cli-tests|go-cli-tests-b|go-cli-tests-c|go-runtime-without-bundles|wasm-tests|wire-gates|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof|browser-tests|browser-tests-b|browser-tests-c|browser-tests-d|browser-tests-e|water-webgpu-certification) continue ;;
                   esac
                 fi
                 if [ "${result%=*}" = water-webgpu-certification ]; then
@@ -1384,29 +1721,28 @@ jobs:
           done
           echo "All required test jobs passed."
 
-  # browser-tests-b and browser-tests-c: the other two shares of the e2e browser
-  # suite (`citest browser 1` and `citest browser 2`). browser-tests runs share 0
-  # plus the perf and media steps. Each share installs its own tools, so the
-  # three run in parallel on separate runners.
+  # browser-tests-b to browser-tests-e: the other four shares of the e2e browser
+  # suite (`citest browser 1` to `4`). browser-tests runs share 0 plus the perf
+  # and media steps. Each share installs its own tools, so the five run in
+  # parallel on separate runners.
   browser-tests-b:
-    needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.browser_e2e == 'true')) }}
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Set up Chrome
         id: chrome
-        uses: browser-actions/setup-chrome@v1
+        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1.7.3
 
       - name: Install TinyGo
         env:
@@ -1422,7 +1758,7 @@ jobs:
 
       - name: Retain browser behavior evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gosx-browser-proof-${{ github.run_id }}-${{ github.run_attempt }}-1
           path: ${{ runner.temp }}/gosx-e2e-proof
@@ -1430,24 +1766,23 @@ jobs:
           retention-days: 14
 
   browser-tests-c:
-    needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.browser_e2e == 'true')) }}
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Set up Chrome
         id: chrome
-        uses: browser-actions/setup-chrome@v1
+        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1.7.3
 
       - name: Install TinyGo
         env:
@@ -1463,9 +1798,89 @@ jobs:
 
       - name: Retain browser behavior evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gosx-browser-proof-${{ github.run_id }}-${{ github.run_attempt }}-2
+          path: ${{ runner.temp }}/gosx-e2e-proof
+          if-no-files-found: ignore
+          retention-days: 14
+
+  browser-tests-d:
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Chrome
+        id: chrome
+        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1.7.3
+
+      - name: Install TinyGo
+        env:
+          TINYGO_VERSION: 0.41.1
+        run: scripts/install-ci-tinygo.sh
+
+      - name: Browser docs E2E gate
+        env:
+          GOSX_E2E_CHROME: ${{ steps.chrome.outputs.chrome-path }}
+          GOSX_E2E_PROOF_DIR: ${{ runner.temp }}/gosx-e2e-proof
+          GOSX_REQUIRE_CHROME: "1"
+        run: make test-e2e E2E_SHARD=3
+
+      - name: Retain browser behavior evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gosx-browser-proof-${{ github.run_id }}-${{ github.run_attempt }}-3
+          path: ${{ runner.temp }}/gosx-e2e-proof
+          if-no-files-found: ignore
+          retention-days: 14
+
+  browser-tests-e:
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Chrome
+        id: chrome
+        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1.7.3
+
+      - name: Install TinyGo
+        env:
+          TINYGO_VERSION: 0.41.1
+        run: scripts/install-ci-tinygo.sh
+
+      - name: Browser docs E2E gate
+        env:
+          GOSX_E2E_CHROME: ${{ steps.chrome.outputs.chrome-path }}
+          GOSX_E2E_PROOF_DIR: ${{ runner.temp }}/gosx-e2e-proof
+          GOSX_REQUIRE_CHROME: "1"
+        run: make test-e2e E2E_SHARD=4
+
+      - name: Retain browser behavior evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gosx-browser-proof-${{ github.run_id }}-${{ github.run_attempt }}-4
           path: ${{ runner.temp }}/gosx-e2e-proof
           if-no-files-found: ignore
           retention-days: 14
@@ -1480,16 +1895,16 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Set up Node for the Scene3D hardware run
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22.23.4'
 
@@ -1518,7 +1933,7 @@ jobs:
 
       - name: Retain Scene3D hardware evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gosx-scene3d-hardware-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gosx-scene3d-hardware

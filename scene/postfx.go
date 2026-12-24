@@ -30,6 +30,10 @@ const (
 // order, ping-ponging between framebuffers, with the final pass blitting to
 // the canvas.
 //
+// Lit objects keep their brightness when an effect is added. When an effect
+// such as Bloom needs linear light and the chain has no Tonemap or CustomPost,
+// GoSX adds the environment's tone curve and exposure after it.
+//
 // Effects run in declaration order. A typical galaxy chain is:
 //
 //	scene.PostFX{Effects: []scene.PostEffect{
@@ -91,9 +95,9 @@ const (
 // Tonemap maps HDR scene colors into the displayable [0,1] range.
 type Tonemap struct {
 	Mode     TonemapMode
-	Exposure float32 // multiplier applied before the curve (default 1.0)
-	// Contrast is the slope of TonemapGT's straight middle (default 1). Other
-	// modes ignore it.
+	Exposure float32 // multiplier applied before the curve (default 1.0; scene.Zero draws black)
+	// Contrast is the slope of TonemapGT's straight middle (default 1). Values
+	// below 0.01, scene.Zero included, draw as 0.01. Other modes ignore it.
 	Contrast float32
 }
 
@@ -131,9 +135,13 @@ type Bloom struct {
 	// Empty and unknown values preserve the legacy bright-pass blur.
 	Mode string
 
-	Threshold float32 // luminance above which pixels bloom (default 0.8)
-	Strength  float32 // intensity of the bloom contribution (default 0.5)
-	Radius    float32 // blur radius in pixels (default 5); mip tent radius is Radius / 5
+	Threshold float32 // luminance above which pixels bloom (default 0.8; scene.Zero blooms every pixel)
+	Strength  float32 // intensity of the bloom contribution (default 0.5; scene.Zero adds none)
+	// Radius is how far the glow spreads (default 5): its brightness falls off as
+	// a Gaussian with a spread of 0.63 times Radius, in pixels of the bloom image
+	// (see Scale). The cost grows with Radius; Mode "mip" is cheaper for a wide
+	// glow, and its tent radius is Radius / 5.
+	Radius float32
 
 	// Scale is an additional bloom-internal downscale applied on top of
 	// the PostFX.MaxPixels factor. The zero value maps to 0.5 (runtime
@@ -150,28 +158,30 @@ func (Bloom) isPostEffect() {}
 
 // Vignette darkens the screen edges.
 type Vignette struct {
-	Intensity float32 // 0..1, default 1.0
+	Intensity float32 // 0..1, default 1.0; scene.Zero darkens nothing
 }
 
 func (Vignette) isPostEffect() {}
 
-// ColorGrade applies exposure / contrast / saturation adjustments.
+// ColorGrade applies exposure / contrast / saturation adjustments. A field
+// left at 0 keeps its default; scene.Zero asks for 0.
 type ColorGrade struct {
 	Exposure   float32 // multiplier (default 1.0)
-	Contrast   float32 // 0..2, default 1.0
-	Saturation float32 // 0..2, default 1.0
+	Contrast   float32 // 0..2, default 1.0; scene.Zero is flat grey
+	Saturation float32 // 0..2, default 1.0; scene.Zero is a grey picture
 }
 
 func (ColorGrade) isPostEffect() {}
 
-// SSAO applies depth-based screen-space ambient occlusion.
-// On WebGPU this runs Jimenez 2016 horizon-based GTAO with bilateral spatial
-// denoising and indirect-only ambient attenuation.
+// SSAO applies depth-based screen-space ambient occlusion: Jimenez 2016
+// horizon-based GTAO with bilateral spatial denoising and indirect-only ambient
+// attenuation, on WebGPU and WebGL2. A field left at 0 keeps its default;
+// scene.Zero asks for 0 in Intensity, IndirectStrength and BilateralBlur.
 // It is opt-in: admit "ssao" only on QualityLadder rungs with frame headroom.
 type SSAO struct {
 	Radius           float32 // sample radius in pixels (default 4)
 	Intensity        float32 // 0..2, default 0.55
-	Bias             float32 // world-space self-occlusion bias (default 0.01 on WebGL2)
+	Bias             float32 // self-occlusion bias (default 0.01)
 	Slices           int     // GTAO horizon slice count, 1..8 (0 uses runtime default 3)
 	Steps            int     // GTAO steps per slice, 2..12 (0 uses runtime default 6)
 	Falloff          float32 // GTAO view-space distance falloff (0 uses runtime default 1.0)
@@ -182,7 +192,11 @@ type SSAO struct {
 func (SSAO) isPostEffect() {}
 
 // GTAO applies horizon-based ground-truth ambient occlusion (Jimenez 2016)
-// with depth-aware bilateral spatial denoising and indirect-only ambient attenuation.
+// with depth-aware bilateral spatial denoising and indirect-only ambient
+// attenuation, on WebGPU and WebGL2. It dims only the share of each pixel that
+// Environment.AmbientColor and AmbientIntensity light. A field left at 0 keeps
+// its default; scene.Zero asks for 0 in Intensity, IndirectStrength and
+// BilateralBlur.
 type GTAO struct {
 	Radius           float32 // sample radius in pixels (default 4)
 	Intensity        float32 // 0..2, default 0.55
@@ -197,7 +211,9 @@ type GTAO struct {
 func (GTAO) isPostEffect() {}
 
 // SSR applies ray-marched screen-space reflections with roughness cone blur,
-// screen-edge fade, and automatic IBL fallback on ray misses.
+// screen-edge fade, and automatic IBL fallback on ray misses, on WebGPU and
+// WebGL2. Reflections are strongest at grazing angles. A field left at 0 keeps
+// its default; scene.Zero asks for 0 in Intensity and EdgeFade.
 type SSR struct {
 	MaxDistance    float32 // maximum ray travel distance in world units (default 24)
 	Thickness      float32 // depth intersection slab thickness in world units (default 0.25)
@@ -220,7 +236,9 @@ type Sharpen struct {
 func (Sharpen) isPostEffect() {}
 
 // WBOIT enables opt-in McGuire-Bavoil Weighted-Blended Order-Independent Transparency
-// accumulation and resolve passes for transparent surfaces.
+// accumulation and resolve passes for transparent surfaces, on WebGPU and
+// WebGL2. WebGL2 needs float render targets (EXT_color_buffer_float); without
+// them surfaces keep the sorted blending. scene.Zero asks for 0 in Opacity.
 type WBOIT struct {
 	WeightPower float32 // depth weight exponent, 0.5..8 (default 3.0)
 	DepthScale  float32 // view-space depth scale for weighting (default 1.0)
@@ -479,10 +497,12 @@ func migrateEnvironmentTonemap(env Environment, existing []PostEffectIR) PostEff
 	if exposure == 0 {
 		exposure = 1.0
 	}
-	return TonemapIR{Mode: mode, Exposure: exposure}
+	return TonemapIR{Mode: mode, Exposure: exposure, Environment: true}
 }
 
 // GodRays adds depth-occluded radial sun scattering before bloom and tonemap.
+// The sun is the physical sky's when Environment.Sky is one; otherwise it is
+// the first directional light, whose colour the shafts take.
 type GodRays struct {
 	Intensity float32 `json:"intensity,omitempty"` // 0..2; default 0.18
 	Decay     float32 `json:"decay,omitempty"`     // 0..1; default 0.96

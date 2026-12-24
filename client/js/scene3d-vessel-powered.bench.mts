@@ -90,27 +90,26 @@ async function loadEnvironment() {
   const run = source => new Function(...GLOBAL_NAMES, source)(...GLOBAL_NAMES.map(key => key === 'globalThis' ? c : (c[key] !== undefined ? c[key] : globalThis[key])));
   run(H.bootstrapSource);
   await H.flushAsyncWork();
+  // Crowd batching has its own file; in a browser, model loading fetches it first.
+  run(readBuilt('bootstrap-feature-scene3d-model-hydration.js'));
   run(readBuilt('bootstrap-feature-scene3d-animation.js'));
   await H.flushAsyncWork();
   const window = c.window || c;
-  // The vessel modules are plain JavaScript; run them from source, as the Node tests do.
+  // Run the vessel modules from source, as the Node tests do.
   const vesselContext = { window, TextDecoder, DataView, Uint8Array, Float32Array, Float64Array, Math, Number, Map, WeakMap, Error, Date, performance };
   for (const name of ['vessel-physics', 'vessel-model', 'vessel-decks', 'vessel-cutaway', 'vessel-external']) {
-    vm.runInNewContext(read(`client/runtime/scene3d/${name}.ts`), vesselContext);
+    vm.runInNewContext(transpile(read(`client/runtime/scene3d/${name}.ts`)), vesselContext);
   }
   return { api: c.__gosx_scene3d_api, window, anim: window.__gosx_scene3d_animation_api || c.__gosx_scene3d_animation_api };
 }
 
-// The command bridge (frame decoding and the mounted apply) and the writer
-// sceneUpdateRigidInstanceMotion, from their sources.
+// The command bridge (frame decoding and the mounted apply) from its source,
+// and the writer that the model chunk ships.
 function loadFrameRuntime(window) {
   window.document = window.document || {};
   new Function('window', 'document', 'TextDecoder', 'Date', 'Promise', 'setTimeout', transpile(read('client/runtime/scene3d/command-runtime.ts')))(
     window, window.document, TextDecoder, Date, Promise, setTimeout);
-  const webglMount = fs.readFileSync(path.join(root, 'client', 'runtime', 'scene3d', 'mount-webgl.ts'), 'utf8');
-  const writer = section(webglMount, 'function sceneUpdateRigidInstanceMotion(', 'function sceneRigidMembershipModelID(');
-  const updateRigidMotion = new Function('window', transpile(writer) + '\nreturn sceneUpdateRigidInstanceMotion;')(window);
-  return { bridge: window.__gosx_scene3d_command_bridge, updateRigidMotion };
+  return { bridge: window.__gosx_scene3d_command_bridge, updateRigidMotion: window.__gosx_scene3d_model_live_api.sceneUpdateRigidInstanceMotion };
 }
 
 // The WebGL renderer's per-record preparation and motion-stream upload, against

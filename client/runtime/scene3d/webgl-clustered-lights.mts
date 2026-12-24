@@ -192,7 +192,8 @@ export function clusterWebGLLights(lights: readonly WebGLClusterLight[], options
     if (referenceCount >= maxClusterReferences) { overflowCount++; break; }
     processedLights = lightIndex;
     const light = selectedLights[lightIndex];
-    if (light.type === "directional") {
+    // A light without a range reaches every cluster, like a directional one.
+    if (light.type === "directional" || !(light.range! > 0)) {
       for (let clusterIndex = 0; clusterIndex < cellCount; clusterIndex++) {
         if (clusters[clusterIndex].length < maxLightsPerCluster && referenceCount < maxClusterReferences) {
           clusters[clusterIndex].push(lightIndex);
@@ -332,8 +333,8 @@ export function generateWebGLClusteredLightingGLSL(): string {
   return `#version 300 es
 precision highp float;
 precision highp int;
-uniform sampler2D u_sceneLightData;
-uniform sampler2D u_sceneClusterData;
+uniform highp sampler2D u_sceneLightData;
+uniform highp sampler2D u_sceneClusterData;
 uniform ivec3 u_sceneClusterGrid;
 
 int sceneClusterId(ivec3 cell) {

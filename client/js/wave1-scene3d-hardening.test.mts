@@ -6,6 +6,7 @@ import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { readBuilt, readBootstrapAuthoredSources } from "./built-runtime.mts";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const require = createRequire(import.meta.url);
 const ts = require("../runtime/node_modules/typescript/lib/typescript.js");
@@ -80,7 +81,7 @@ test("wave1 1A-a: auto-exposure disposes buffers safely and defers busy staging 
   const mapDeferred = deferred();
   const submittedDeferred = deferred();
   const buffers = [];
-  const device = {
+  const device = checkGPUBindings({
     queue: {
       writeBuffer() {},
       onSubmittedWorkDone: () => submittedDeferred.promise,
@@ -104,7 +105,7 @@ test("wave1 1A-a: auto-exposure disposes buffers safely and defers busy staging 
       buffers.push(buf);
       return buf;
     },
-  };
+  });
   const pass = { setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, draw() {}, end() {} };
   const encoder = {
     beginComputePass: () => pass,
@@ -352,7 +353,7 @@ test("wave1 1A-e: indirect instancing & crowd resumeMainPass guard and dispose r
   assert.doesNotThrow(() => crowd.dispose());
 
   // Indirect instancing check: resumeMainPass(undefined) is safe and dispose cleans up
-  const iiSrc = sourceBySymbol("function sceneGPUDrivenInstanceInputs(");
+  const iiSrc = transpileScene3DSource("../runtime/scene3d/indirect-instancing.ts");
   const iiCtx = vm.createContext(gpuStubGlobals({
     wgpuCreateValidatedPipeline: (_d, _k, desc) => ({ desc }),
     wgpuRequirePipeline: (p) => p,

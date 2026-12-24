@@ -8,6 +8,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const ts = require("../runtime/node_modules/typescript");
 const { createBoardWebGPUHarness, makePointsBundle, flushAsyncWork } = require("./runtime-test-harness.ts");
+const { checkGPUBindings } = require("./webgpu-binding-check.mts");
 
 function extract(file, name) {
   const source = fs.readFileSync(path.join(__dirname, file), "utf8");
@@ -36,14 +37,14 @@ function loadTAA() {
 const api = loadTAA();
 
 function stubDevice() {
-  const writes = [];
-  const object = (kind) => (desc) => ({ kind, desc, size: desc.size, createView: () => ({ kind: kind + "-view" }), destroy() { this.destroyed = true; } });
-  return {
+  const writes: any[] = [];
+  const object = (kind: string) => (desc: any) => ({ kind, desc, size: desc.size, createView: () => ({ kind: kind + "-view" }), destroy() { this.destroyed = true; } });
+  return checkGPUBindings({
     writes,
     createTexture: object("texture"), createBuffer: object("buffer"), createBindGroup: object("group"),
     createBindGroupLayout: object("layout"), createPipelineLayout: object("pipelineLayout"), createShaderModule: object("module"),
     queue: { writeBuffer: (buffer, offset, data) => writes.push({ buffer, offset, length: data.length }) },
-  };
+  });
 }
 
 function stubPass(log) {
