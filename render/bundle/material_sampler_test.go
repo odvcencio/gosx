@@ -1,11 +1,11 @@
 package bundle
 
 import (
-	"os"
 	"regexp"
 	"strconv"
 	"testing"
 
+	"m31labs.dev/gosx/internal/scene3drenderersource"
 	"m31labs.dev/gosx/render/gpu"
 	"m31labs.dev/gosx/render/gpu/headless"
 )
@@ -22,15 +22,12 @@ func (d *samplerRecorder) CreateSampler(desc gpu.SamplerDesc) (gpu.Sampler, erro
 
 // A different value on one side makes foreshortened textures softer there.
 func TestMaterialSamplerMatchesBrowserAnisotropy(t *testing.T) {
-	source, err := os.ReadFile("../../client/runtime/scene3d/webgpu-textures.ts")
-	if err != nil {
-		t.Fatal(err)
-	}
-	match := regexp.MustCompile(`maxAnisotropy: (\d+)`).FindSubmatch(source)
+	source := scene3drenderersource.ReadBackend(t, "webgpu")
+	match := regexp.MustCompile(`addressModeU: am\(descriptor\.wrapS\).*maxAnisotropy: (\d+)`).FindStringSubmatch(source)
 	if match == nil {
 		t.Fatal("the browser material sampler sets no maxAnisotropy")
 	}
-	want, err := strconv.Atoi(string(match[1]))
+	want, err := strconv.Atoi(match[1])
 	if err != nil {
 		t.Fatal(err)
 	}
