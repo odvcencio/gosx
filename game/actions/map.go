@@ -151,7 +151,6 @@ type Map struct {
 	capturing bool
 	captured  Source
 	haveCap   bool
-	deadzone  float64
 }
 
 // NewMap creates an empty Map.

@@ -331,8 +331,6 @@ type particleResources struct {
 	authoredBG       gpu.BindGroup
 	authoredOv       *particleRenderOverride
 	authoredBGCount  int
-	// initialized flag so the first-frame respawn logic seeds lifetimes.
-	initialized bool
 }
 
 // particleRenderOverride holds a per-system authored render pipeline.

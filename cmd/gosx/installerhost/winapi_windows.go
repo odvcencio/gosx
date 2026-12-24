@@ -66,7 +66,6 @@ var (
 	procPeekMessageW               = modUser32.NewProc("PeekMessageW")
 	procTranslateMessage           = modUser32.NewProc("TranslateMessage")
 	procDispatchMessageW           = modUser32.NewProc("DispatchMessageW")
-	procPostQuitMessage            = modUser32.NewProc("PostQuitMessage")
 	procCoInitializeEx             = modOle32.NewProc("CoInitializeEx")
 	procCoUninitialize             = modOle32.NewProc("CoUninitialize")
 	procCoCreateInstance           = modOle32.NewProc("CoCreateInstance")

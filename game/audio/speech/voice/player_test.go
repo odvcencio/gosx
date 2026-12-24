@@ -92,7 +92,6 @@ type source struct {
 	start, end float64
 	offset     float64
 	started    bool
-	dest       *gain
 }
 
 func (s *source) SetLoop(bool)            {}

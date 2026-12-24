@@ -47,17 +47,6 @@ func surfaceUsesHDR10(format gpu.TextureFormat) bool {
 	return format == gpu.FormatRGB10A2Unorm
 }
 
-// presentWGSL — historically the ACES-only present shader. Now that bloom
-// is wired in, the actual present pipeline is built from composePresentWGSL
-// (see bloom.go). Kept here for reference + as a fallback if we ever want
-// to disable bloom via a config flag.
-
-// presentResources groups the HDR sampler and the present bind group that
-// binds the HDR texture view + sampler.
-type presentResources struct {
-	sampler gpu.Sampler
-}
-
 // buildPresentPipeline constructs the tone-mapping composite pipeline. It
 // writes a display-linear LDR image into postFXFormat; the dedicated FXAA pass
 // then filters that image into the swap chain.

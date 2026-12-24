@@ -130,7 +130,6 @@ type World struct {
 	movableTracked   []movableQueryEntry
 	unboundedQuery   []*Collider
 	// Query scratch. One query runs at a time, so these are shared.
-	queryOut       []*Collider
 	queryTris      []int
 	queryContacts  []ContactManifold
 	queryProbe     Collider

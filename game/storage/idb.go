@@ -931,14 +931,6 @@ func (s *IndexedDBStore) applySyncedKey(key, val string, exists bool, self int) 
 	}
 }
 
-// settleQueuedWrite finishes one queued Set or Delete after the backend answered.
-func (s *IndexedDBStore) settleQueuedWrite(key string, err error, resync func()) {
-	if err != nil && resync != nil {
-		resync()
-	}
-	s.endMutation(key, err != nil)
-}
-
 // beginRefresh starts a refresh and returns its token. Every mutation made, or
 // still uncommitted, when the refresh publishes is merged over its snapshot.
 func (s *IndexedDBStore) beginRefresh() uint64 {

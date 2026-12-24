@@ -450,7 +450,6 @@ func (s *Store) LogRead(name string, from uint64, limit int) []Entry {
 // Batch collects changes that commit together or not at all.
 type Batch struct {
 	ops []op
-	err error
 }
 
 // Put sets key to val.
