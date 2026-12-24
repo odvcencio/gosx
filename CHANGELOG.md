@@ -43,6 +43,8 @@
   - `Environment.Sky` draws behind native scenes in the "gradient" and "environment" modes, with `Blur`, `Intensity` and the colors of the browser. The "physical" mode draws its daylight, sun disk, horizon tint, darkening and `Night` layer too, but not yet `Clouds` or the light of `NeuralIBL`. Before, native scenes had a background of one color. `engine.RenderEnvironment.Sky` carries it in a frame.
 - **Point clouds in the native renderer (`render/bundle`, `scene/preview`):**
   - `Points` draws in native scenes, previews and posters: the square, focus and glow styles, sizes in pixels or by distance with `MinPixelSize` and `MaxPixelSize`, colors, blend modes, `DepthWrite`, spin, fog and procedural generators, by the formulas of the browser's WebGPU renderer. Before, a point cloud was only reported. `engine.RenderPoints` gains `Style`, `MinPixelSize` and `MaxPixelSize`. A cloud with an authored shader draws with the built-in look and is reported.
+- **Particle colors in the native renderer (`render/bundle`):**
+  - With `Config.SRGBColors` and a surface format that encodes sRGB itself, such as `bgra8unorm-srgb`, compute particles came out too bright. They now show their authored colors.
 - **Bright colors in CPU-rendered 3D pictures (`render/gpu/headless`):**
   - Posters, `gosx scene` and picture tests cut every color at full brightness before tone mapping, which shifted the hue of bright objects and weakened bloom. Half-float targets now keep the bright values, as a GPU does. GPU rendering is unchanged.
 - **Mirrored animated models (`client/runtime/scene3d`):**
