@@ -23,6 +23,7 @@ var pageScripts = []embeddedScript{
 	docsPageScript("water-diag"),
 	{"../../examples/gosx-docs/app/capabilities/probe.ts", "../../examples/gosx-docs/app/capabilities/probe.js"},
 	{"../../internal/scene3dgate/probe.ts", "../../internal/scene3dgate/probe.js"},
+	{"../../cmd/gosx/edge_worker.ts", "../../cmd/gosx/edge_worker.js"},
 	{"../../editor/vscode/extension.ts", "../../editor/vscode/extension.js"},
 	{"../../desktop/bridge/bootstrap.ts", "../../desktop/bridge/bootstrap.js"},
 	{"../../desktop/host_lifecycle.ts", "../../desktop/host_lifecycle.js"},
