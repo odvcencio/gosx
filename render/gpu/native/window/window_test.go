@@ -10,3 +10,12 @@ func TestOpenRejectsAnEmptySize(t *testing.T) {
 		}
 	}
 }
+
+func TestResizeRejectsAnEmptySize(t *testing.T) {
+	for _, size := range [][2]int{{0, 10}, {10, -1}} {
+		// The size is checked before the system window, which this one lacks.
+		if err := new(Window).Resize(size[0], size[1]); err == nil {
+			t.Errorf("Resize(%d, %d) succeeded", size[0], size[1])
+		}
+	}
+}
