@@ -149,6 +149,10 @@ The built-in lit material shaders work in linear light. On a direct render, the 
 - The Hejl-Burgess-Dawson `filmic` curve already returns display values. GT applies the sRGB transfer in its tone-mapping pass and dithers the result by up to half an 8-bit code.
 - The renderer decodes the authored sRGB background when it inverts the tone curve for an implicit transmission pass. This keeps a flat background at its authored display values.
 
+`Props.WebGPUColorSpace: "display-p3"` configures a Display P3 canvas whenever the frame has a tone-mapping pass, which converts to it, so authored colors look the same. A frame without that pass holds only sRGB colors and keeps the sRGB canvas, so the setting adds no tone curve. `Props.WebGPUToneMapping: "extended"` uses a float canvas on a high-dynamic-range screen and lets light above 1 rise to `OpticsConfig.EDRHeadroom` times standard white (default 4); on a standard screen it changes nothing. An AgX atmosphere pass without Optics keeps standard range. WebGL2 draws sRGB and standard range. `Props.CanvasAlpha: scene.Bool(false)` makes the canvas opaque on both backends.
+
+A change to `Environment.ToneMapping` or `Environment.Exposure` while the scene runs updates the tone-mapping pass made from them. An authored `Tonemap` effect keeps its own values.
+
 DisplayWedge renders 60 opaque emissive patches with known linear RGB values, including samples on both sides of the sRGB breakpoint and highlights above white. It compares WebGL2 canvas pixels and WebGPU attachment readback to an independent reference within one 8-bit code per channel. It checks linear, ACES, Reinhard and filmic on both output paths, and GT in the HDR pass. The fixture checks the dispatched passes because GoSX promotes an authored environment tone curve to an HDR post effect when it lowers the scene. The test needs Chrome with SwiftShader and the current generated client bundles.
 
 ```sh
@@ -334,6 +338,14 @@ same every time. A slow device draws fewer: it stops at the first multiple of 8
 frames after two seconds, and after four seconds in any case. Then the scene stops
 drawing until the next change. With `Upscale` and TAAU the scene draws the same
 frames, but keeps the usual blend.
+
+`Environment.TAAU` is the compute upscaler (WebGPU only). `RenderScale` runs
+from 0.5 to 1, and zero means 1, which anti-aliases without upscaling. It needs a
+perspective camera; an orthographic scene draws at full size without it and the
+browser console says so.
+`ReactiveMask` also keeps less history where alpha-blended and additive meshes
+are drawn. `HistoryWeight` (default 0.92) and `Sharpness` (default 0.6) take
+`scene.Zero` to ask for none.
 
 History resets when the camera cuts (a jump of more than 2 world units or a
 turn of more than 60 degrees in one frame), when the field of view changes,

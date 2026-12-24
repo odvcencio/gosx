@@ -136,12 +136,15 @@ func (b *Builder) WithFlagshipPipeline(opts ...FlagshipOption) *Builder {
 	props.Environment.Exposure = config.Exposure
 	props.Environment.StudioIBL = &StudioIBLConfig{Enabled: true, Preset: config.IBLPreset}
 	if config.EDRHeadroom > 0 {
-		props.Environment.Optics = &OpticsConfig{Enabled: true, ToneMapping: "agx"}
+		props.Environment.Optics = &OpticsConfig{Enabled: true, ToneMapping: OpticsAgX, EDRHeadroom: config.EDRHeadroom}
 		if config.GlareStrength > 0 {
 			props.Environment.Optics.Glare = true
 			props.Environment.Optics.GlareStrength = config.GlareStrength
 			props.Environment.Optics.ChromaticGlare = config.ChromaticGlare
 			props.Environment.Optics.AnamorphicGlare = 1 + float64(3*config.AnamorphicGlare)
+		}
+		if props.WebGPUToneMapping == "" {
+			props.WebGPUToneMapping = "extended"
 		}
 	} else {
 		props.Environment.Optics = nil

@@ -77,6 +77,7 @@ function sceneOffscreenWorkerOptions(plan: any, props: any, capability: any) {
     dataset: plan.dataset,
     baseURL: document.baseURI,
     devicePixelRatio: Number(window.devicePixelRatio) || 1,
+    highDynamicRange: Boolean(window.matchMedia?.("(dynamic-range: high)").matches),
     props: JSON.parse(JSON.stringify(props)),
     capability: JSON.parse(JSON.stringify(capability)),
   };

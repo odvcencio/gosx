@@ -1415,10 +1415,10 @@ func (p Props) completeSceneIR(ir SceneIR, composition *Composition) SceneIR {
 		ir.QualityStartRung = resolveQualityStartRung(p.QualityLadder, p.QualityStartRung)
 	}
 	if p.autoQualityGovernorAuthored() {
-		gov := p.autoQualityGovernorConfig()
+		gov := autoQualityGovernorSceneIR(p.autoQualityGovernorConfig())
 		ir.AdaptiveCooldownMS = gov.CooldownMS
 		ir.AdaptiveSevereCooldownMS = gov.SevereCooldownMS
-		ir.AutoQualityGovernor = autoQualityGovernorSceneIR(gov)
+		ir.AutoQualityGovernor = gov
 	}
 	if len(p.PointQualityGroups) > 0 {
 		groups := make(map[string]string, len(p.PointQualityGroups))
@@ -4462,6 +4462,9 @@ func collectFeatures(ir SceneIR) []capability.Feature {
 	}
 	if ir.Environment.VSM.IsEnabled() {
 		seen[capability.FeatureVirtualShadowMaps] = true
+	}
+	if ir.Environment.TAAU.IsEnabled() {
+		seen[capability.FeatureTemporalUpscale] = true
 	}
 	if sceneIRUsesMipStreaming(ir) {
 		seen[capability.FeatureMipStreaming] = true

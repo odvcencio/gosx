@@ -3163,6 +3163,10 @@
     return props && props.qualityStartRung;
   }
 
+  function sceneQualityBudget(value) {
+    return Math.max(0, Math.min(1, sceneNumber(value, 1) || 1));
+  }
+
   function normalizeSceneQualityRung(raw, index) {
     const item = sceneIsPlainObject(raw) ? raw : {};
     const strings = key => Array.isArray(item[key])
@@ -3173,20 +3177,13 @@
       name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : ("rung-" + index),
       postEffects: postEffects,
       layerGroups: layerGroups,
-      // Zero/unset means the full authored budget (1.0) — the same "zero
-      // means unset, gets the sane default" idiom the Go IR uses (see
-      // resolveQualityRung in scene/quality_ladder.go).
-      computeBudgetScale: (function() {
-        const scale = sceneNumber(item.computeBudgetScale, 0);
-        if (scale === 0) return 1;
-        return Math.max(0, Math.min(1, scale));
-      })(),
+      // A missing budget is the full one. scene.Zero arrives as 1e-30 and asks for none.
+      computeBudgetScale: sceneQualityBudget(item.computeBudgetScale),
       detail: item.detail == null ? undefined : sceneBool(item.detail, true),
-      pointBudgetScale: (function() {
-        const scale = sceneNumber(item.pointBudgetScale, 0);
-        if (scale === 0) return 1;
-        return Math.max(0, Math.min(1, scale));
-      })(),
+      pointBudgetScale: sceneQualityBudget(item.pointBudgetScale),
+      auxiliaryScale: sceneQualityBudget(item.auxiliaryScale),
+      msaaSampleCap: item.msaaSampleCap > 0 ? item.msaaSampleCap : undefined,
+      selectiveSpecular: item.selectiveSpecular,
       expensivePassCadence: Math.max(1, Math.floor(sceneNumber(item.expensivePassCadence, 1))),
     };
   }
@@ -6233,6 +6230,18 @@
     return true;
   }
 
+  // The tone mapping Go makes from Environment.ToneMapping and Exposure follows them when they change live.
+  // Only that pass draws the gt and agx curves, so a change to either adds it, unless the chain is being held back.
+  function sceneEnvironmentPostEffects(effects, environment, heldBack) {
+    const mode = String(environment?.toneMapping || "").trim().toLowerCase();
+    const exposure = sceneNumber(environment?.exposure, 0);
+    if (!heldBack && (mode === "gt" || mode === "agx") && !effects.some(e => e.kind === "toneMapping" || e.kind === "atmosphere")) {
+      return effects.concat({ kind: "toneMapping", mode, exposure: exposure > 0 ? exposure : 1 });
+    }
+    return effects.map(e => e.environment === true
+      ? Object.assign({}, e, { mode: mode || e.mode, exposure: exposure > 0 ? exposure : e.exposure }) : e);
+  }
+
   function createSceneRenderBundle(width, height, background, camera, objects, labels, sprites, html, lights, environment, timeSeconds, points, instancedMeshes, computeParticles, waterSystems, postEffects, postFXMaxPixels, showDebugGrid, rendererCapabilities, hierarchyState, retention, splats) {
     const bundleBuildStartedAt = typeof performance !== "undefined" && typeof performance.now === "function"
       ? performance.now()
@@ -6276,7 +6285,8 @@
       camera: renderCamera,
       lights: Array.isArray(lights) ? lights.slice() : [],
       environment: resolvedEnvironment,
-      postEffects: Array.isArray(postEffects) ? postEffects.slice() : [],
+      postEffects: sceneEnvironmentPostEffects(Array.isArray(postEffects) ? postEffects : [], environment,
+        hierarchyState?.postToneMappingDenied || hierarchyState?._deferredPostEffects?.length > 0),
       materials: [],
       objects: [],
       surfaces: [],

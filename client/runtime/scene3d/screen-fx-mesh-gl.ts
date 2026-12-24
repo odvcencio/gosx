@@ -172,7 +172,9 @@ void main() {
     const effect = active(effects, "wboit");
     if (!effect || !target?.framebuffer) return null;
     const state = stateFor(gl);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
+    // A multisampled target keeps its depth in a renderbuffer, so the meshes test
+    // against the resolved depth, as on WebGPU.
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.resolve ? target.resolve() : target.framebuffer);
     const depth = gl.getFramebufferAttachmentParameter(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
     const resolve = gl.getExtension("EXT_color_buffer_float") && resolveProgram(gl, state);
     if (!resolve || !depth) {
@@ -184,6 +186,7 @@ void main() {
       state.oit = { width, height, fbo: gl.createFramebuffer(), sum: texture(gl, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, width, height), weight: texture(gl, gl.R16F, gl.RED, gl.HALF_FLOAT, width, height), vao: gl.createVertexArray() };
     }
     const own = state.oit;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
     const second = gl.getParameter(gl.DRAW_BUFFER1);
     gl.bindFramebuffer(gl.FRAMEBUFFER, own.fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, own.sum, 0);

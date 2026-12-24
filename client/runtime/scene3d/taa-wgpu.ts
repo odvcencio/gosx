@@ -793,14 +793,14 @@ function taaResolve(st: any, encoder: any, effects: any[], frame: any) {
   const clr = (view: any) => ({ view, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 0 } });
   var vpass = encoder.beginRenderPass({ label: "gosx-taa-velocity", colorAttachments: [clr(st.velocityView)],
     depthStencilAttachment: { view: st.velocityDepthView || st.velocityDepth.createView(), depthLoadOp: "clear", depthClearValue: 1, depthStoreOp: "discard" } });
-  var defHost = frame.deformableHost;
-  st.moverCount = taaDrawMovers(st, r, vpass, frame.objects || [], defHost?.activeTargetIds?.());
-  if (defHost?.hasActive?.()) st.moverCount += defHost.drawVelocity(vpass, st.viewProjection, st.previousViewProjection, st.jitter, st.previousJitter);
-  if (st.valid) st.moverCount += frame.proceduralGeometry?.drawVelocity?.(vpass, st.viewProjection, st.previousViewProjection, st.jitter, st.previousJitter) ?? 0;
-  st.trackInstances = effect.trackInstances === true;
-  var instanced = taaDrawInstancedMovers(st, r, vpass, frame, ms, st.valid);
-  var masked = st.valid ? taaDrawParticleMask(st, r, vpass, frame.particles, frame.depthView, ms, frame.frameGroup) : 0;
-  vpass.end();
+  try { // a pipeline still compiling throws here, and a pass left open would lock the encoder and lose the frame
+    var defHost = frame.deformableHost;
+    st.moverCount = taaDrawMovers(st, r, vpass, frame.objects || [], defHost?.activeTargetIds?.());
+    if (defHost?.hasActive?.()) st.moverCount += defHost.drawVelocity(vpass, st.viewProjection, st.previousViewProjection, st.jitter, st.previousJitter);
+    if (st.valid) st.moverCount += frame.proceduralGeometry?.drawVelocity?.(vpass, st.viewProjection, st.previousViewProjection, st.jitter, st.previousJitter) ?? 0;
+    st.trackInstances = effect.trackInstances === true; var instanced = taaDrawInstancedMovers(st, r, vpass, frame, ms, st.valid);
+    var masked = st.valid ? taaDrawParticleMask(st, r, vpass, frame.particles, frame.depthView, ms, frame.frameGroup) + (typeof effect.reactiveMask === "function" ? effect.reactiveMask(st, r, vpass, frame, taaInstancePipeline(st, r, true, ms), wgpuRequirePipeline, taaGrowBuffer) : 0) : 0;
+  } finally { vpass.end(); }
   taaReadback(st, r, encoder);
   if (!st.taa) { taaCommitCamera(st); return effects; } // velocity only, for motion blur
   if (!sceneWebGPUInvertMat4(st.viewProjection, st.inverse)) st.valid = false;
@@ -891,7 +891,7 @@ function wgpuCreateTemporalAA(resources: () => any) {
     // a scene that asks for TAA costs no extra pending frame.
     prepare: function(effects: any[], postProcessing: boolean, samples: number, upscale = false, particleMask = false) {
       if (!postProcessing || !Array.isArray(effects) || !effects.some(function(e: any) { return e && (e.kind === "taa" || e.kind === "motionBlur"); })) return;
-      var r = st.resources(); taaVelocityPipeline(st, r);
+      var r = st.resources(); taaVelocityPipeline(st, r); if (effects.some((e: any) => e?.reactiveMask)) taaInstancePipeline(st, r, true, samples > 1);
       if (effects.some((e: any) => (e?.kind === "taa" || e?.kind === "motionBlur") && e.trackInstances === true) || (particleMask as any)?.instancedMeshes?.some((m: any) => m?._gosxObjectBatch)) { taaInstancePipeline(st, r); taaInstancePipeline(st, r, true, samples > 1); }
       if (effects.some(function(e: any) { return e && e.kind === "taa"; })) {
         taaResolvePipeline(st, r, samples > 1, upscale);
@@ -923,6 +923,6 @@ function wgpuCreateTemporalAA(resources: () => any) {
       taaUpscaled: st.upscale ? 1 : 0, taaRenderWidth: st.width, taaRenderHeight: st.height,
       taaOutputWidth: st.outputWidth, taaOutputHeight: st.outputHeight, taaJitterPhases: st.jitterPhases,
     }; },
-    dispose: function() { taaDestroyTargets(st); for (const b of [st.paramBuffer, st.moverBuffer, st.rcasBuffer, st.instUniform]) b?.destroy(); st.paramBuffer = st.moverBuffer = st.rcasBuffer = null; st.movers.clear(); st.instanced.forEach(taaReleaseInstance); st.instanced.clear(); st.instUniform = null; st.previousSkinOwners?.forEach((owner: any) => { try { owner?._gosxTAAPreviousSkin?.destroy(); } catch (_e) {} if (owner) owner._gosxTAAPreviousSkin = owner._gosxTAAPreviousSkinDevice = null; }); st.previousSkinOwners?.clear(); },
+    dispose: function() { taaDestroyTargets(st); for (const b of [st.paramBuffer, st.moverBuffer, st.rcasBuffer, st.instUniform, st.blendedUniform, st.blendedModels]) b?.destroy(); st.paramBuffer = st.moverBuffer = st.rcasBuffer = st.blendedUniform = st.blendedModels = null; st.movers.clear(); st.instanced.forEach(taaReleaseInstance); st.instanced.clear(); st.instUniform = null; st.previousSkinOwners?.forEach((owner: any) => { try { owner?._gosxTAAPreviousSkin?.destroy(); } catch (_e) {} if (owner) owner._gosxTAAPreviousSkin = owner._gosxTAAPreviousSkinDevice = null; }); st.previousSkinOwners?.clear(); },
   };
 }

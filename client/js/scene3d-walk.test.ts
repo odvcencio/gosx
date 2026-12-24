@@ -290,7 +290,15 @@ test("walk scene fetches its advertised chunk, preserves the first pose, publish
   mounted.handle.dispose();
 });
 
-test("walk renders honour MaxFPS on a fast display while movement still integrates every frame", () => {
+test("walk renders honour the frame cap on a fast display while movement still integrates every frame", () => {
+  for (const props of [{ maxFrameRate: 30 }, { frameIntervalMS: 1000 / 30, maxFrameRate: 90 }]) {
+    const capped = controls({ headBob: 0 }, { props });
+    capped.canvas.focus(); capped.event(capped.env.document, "keydown", { code: "KeyW" });
+    for (let t = 0; t <= 1000; t += 1000 / 120) capped.raf.flush(t);
+    const drawn = capped.reasons.filter((r) => r === "controls").length;
+    assert.ok(drawn >= 28 && drawn <= 32, JSON.stringify(props) + " renders in one second: " + drawn);
+    capped.handle.dispose();
+  }
   const h = controls({ headBob: 0 }, { props: { maxFPS: 60 } });
   h.canvas.focus(); h.event(h.env.document, "keydown", { code: "KeyW" });
   for (let t = 0; t <= 1000; t += 1000 / 120) h.raf.flush(t);

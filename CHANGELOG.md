@@ -110,6 +110,12 @@
 
 - **Lens glare (`scene`):**
   - `OpticsConfig.Glare` puts light around surfaces brighter than paper white, on WebGPU and WebGL2. `GlareStrength`, `ChromaticGlare` and `AnamorphicGlare` set how strong, how coloured and how wide it is.
+- **Bright highlights and wide colours on WebGPU (`scene`):**
+  - With `Props.WebGPUToneMapping` set to `"extended"`, highlights pass above standard white on a high-dynamic-range screen. `OpticsConfig.EDRHeadroom` sets how far.
+  - `Props.WebGPUColorSpace: "display-p3"` works for frames with a tone-mapping pass. Authored colours look the same.
+  - `scene.OpticsAgX` and `scene.OpticsPBRNeutral` name the curves of `OpticsConfig.ToneMapping`.
+- **More to turn down on slow devices (`scene`):**
+  - `QualityRung.AuxiliaryScale`, `MSAASampleCap` and `SelectiveSpecular` set the reflection size, the antialiasing samples and specular-only bloom for one step of a quality ladder on WebGL2.
 - **Hair strands (`scene`):**
   - `HairSSSConfig.Strands` and `HairMaterial` draw hair on WebGPU and WebGL2.
 
@@ -166,6 +172,13 @@
   - Adaptive quality counts every costly effect, so a slow device can drop more of them than before.
   - The flagship preset draws lens glare instead of `Bloom` when its optics are on.
   - WebGL2 scenes that use these effects load one more file, `bootstrap-feature-scene3d-screen-fx.js`.
+- **Picture output and quality settings that did nothing (`scene`, `client/runtime/scene3d`):**
+  - WebGL2 scenes with a post effect, tone mapping or exposure keep smooth edges, and `Props.MSAASamples` works there. The multisampled buffers take more GPU memory; `MSAASamples: 1` turns them off.
+  - `Props.CanvasAlpha` works on WebGPU. A live change of `Environment.Exposure` or `Environment.ToneMapping` changes the picture.
+  - Every `AutoQualityGovernor` field, the adaptive cooldowns and `AdaptiveTargetFrameMS` from 1 to 1000 reach the browser, also in a running scene. A field you leave out keeps the browser's default.
+  - A quality rung can ask for no points and no compute graphs with `scene.Zero`. `ExpensivePassCadence` works for shadows on WebGL2.
+  - `Environment.TAAU` runs one upscaler per frame instead of two, and `ReactiveMask` covers blended meshes. An orthographic scene draws at full size without it. WebGL2 reports the feature as missing.
+  - `WithFlagshipEDR` asks for the extended range of a high-dynamic-range screen. It has not been seen on such a screen yet.
 - **Fewer draw calls (`client/js/bootstrap-src`, `client/runtime/scene3d`):**
   - Meshes that share geometry and material draw as one batch, and each keeps its own events, picking and commands. A test scene with 10,000 boxes in 8 looks makes 8 batches, and moving one box uploads 64 bytes.
   - A moving camera no longer scans every instance of a large batch on the CPU.

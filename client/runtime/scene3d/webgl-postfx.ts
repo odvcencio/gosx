@@ -214,7 +214,7 @@ function sceneWebGLApplySharpen(gl: any, pass: any, inputTex: any, effect: any, 
 
 // MSAA renderbufferStorageMultisample + blitFramebuffer resolve helper for WebGL2 postfx.
 function createSceneWebGLMSAAResolveHelper(gl: any) {
-  var fbo: any = null, colorRB: any = null, specularRB: any = null, depthRB: any = null, curW = 0, curH = 0, curSamples = 0, curHDR = false, curSelective = false;
+  var fbo: any = null, colorRB: any = null, specularRB: any = null, depthRB: any = null, curW = 0, curH = 0, curSamples = 0, curHDR = false, curSelective = false, maxSamples = 0;
 
   function dispose() {
     if (fbo) gl.deleteFramebuffer(fbo);
@@ -223,14 +223,12 @@ function createSceneWebGLMSAAResolveHelper(gl: any) {
     curW = curH = curSamples = 0;
   }
 
+  // Null leaves the target single-sample: one sample, or an incomplete framebuffer.
   function ensure(width: number, height: number, requestedSamples: number, hdrSupported: boolean, selective: boolean, qualityOptions: any = {}) {
-    const maxSamples = Number(gl.getParameter(gl.MAX_SAMPLES)) || 1;
+    maxSamples = maxSamples || Number(gl.getParameter(gl.MAX_SAMPLES)) || 1;
     const samples = Math.floor(Math.min(maxSamples, sceneNumber(qualityOptions.msaaSampleCap, maxSamples), sceneNumber(requestedSamples, 4)));
     selective = selective && qualityOptions.selectiveSpecular !== false;
-    if (samples <= 1) {
-      dispose();
-      return null;
-    }
+    if (samples <= 1) return (dispose(), null);
     var w = Math.max(1, Math.floor(width));
     var h = Math.max(1, Math.floor(height));
     if (fbo && curW === w && curH === h && curSamples === samples && curHDR === hdrSupported && curSelective === selective) {
@@ -251,19 +249,21 @@ function createSceneWebGLMSAAResolveHelper(gl: any) {
     if (selective && hdrSupported) specularRB = attach(gl.COLOR_ATTACHMENT1, colorFormat);
     depthRB = attach(gl.DEPTH_ATTACHMENT, gl.DEPTH_COMPONENT24);
     gl.drawBuffers(specularRB ? [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1] : [gl.COLOR_ATTACHMENT0]);
+    const status = gl.checkFramebufferStatus?.(gl.FRAMEBUFFER);
     gl.bindRenderbuffer(gl.RENDERBUFFER, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (status && status !== gl.FRAMEBUFFER_COMPLETE) return (dispose(), null);
 
     curW = w; curH = h; curSamples = samples; curHDR = hdrSupported; curSelective = selective;
     return { framebuffer: fbo, width: curW, height: curH, samples: curSamples };
   }
 
-  function resolve(targetFBO: any, resolveDepth: boolean = true) {
+  function resolve(targetFBO: any, resolveDepth: boolean = true, restore = true) {
     if (!fbo || !targetFBO || !targetFBO.fbo) return false;
     var w = Math.min(curW, Math.max(1, Math.floor(targetFBO.width || curW)));
     var h = Math.min(curH, Math.max(1, Math.floor(targetFBO.height || curH)));
-    const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
-    const draw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
+    const read = restore ? gl.getParameter(gl.READ_FRAMEBUFFER_BINDING) : null; // a frame that rebinds anyway skips the queries
+    const draw = restore ? gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING) : null;
     try {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, targetFBO.fbo);
@@ -272,7 +272,7 @@ function createSceneWebGLMSAAResolveHelper(gl: any) {
       gl.blitFramebuffer(0, 0, curW, curH, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
       if (specularRB && targetFBO.specularTex) {
         gl.readBuffer(gl.COLOR_ATTACHMENT1);
-        if (targetFBO._gosxSpecularAttachment !== targetFBO.specularTex) { gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, targetFBO.specularTex, 0); targetFBO._gosxSpecularAttachment = targetFBO.specularTex; }
+        gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, targetFBO.specularTex, 0);
         gl.drawBuffers([gl.NONE, gl.COLOR_ATTACHMENT1]);
         gl.blitFramebuffer(0, 0, curW, curH, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
         gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);

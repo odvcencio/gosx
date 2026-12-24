@@ -190,8 +190,8 @@
     var sceneDoc = props?.scene || props;
     var environment = sceneDoc?.environment || props?.environment;
     var waterOnly = !(Array.isArray(sceneDoc?.models) && sceneDoc.models.length || environment && (environment.sky || environment.ocean));
-    var gl = initialAPI.createContext ? initialAPI.createContext(canvas, props, capability, false, waterOnly) : typeof canvas.getContext === "function" ? canvas.getContext("webgl2", {
-      alpha: false, premultipliedAlpha: false, antialias: sceneWebGLAntialias(props, capability, waterOnly), depth: true,
+    var gl = initialAPI.createContext ? initialAPI.createContext(canvas, props, capability, props?.canvasAlpha === true, waterOnly) : typeof canvas.getContext === "function" ? canvas.getContext("webgl2", {
+      alpha: props?.canvasAlpha === true, premultipliedAlpha: props?.canvasAlpha === true, antialias: sceneWebGLAntialias(props, capability, waterOnly), depth: true,
       powerPreference: capability && (capability.lowPower || capability.tier === "constrained") ? "low-power" : "high-performance",
     }) : null;
     if (!gl) return null;
@@ -2609,10 +2609,6 @@
     const enabled = adaptiveValue && typeof adaptiveValue === "object"
       ? adaptiveValue.enabled !== false
       : sceneBool(adaptiveValue, true);
-    const targetFrameMS = Math.max(8, Math.min(50, sceneNumber(
-      props && (props.adaptiveTargetFrameMS != null ? props.adaptiveTargetFrameMS : props.targetFrameMS),
-      capability && capability.tier === "constrained" ? 20 : 16.7,
-    )));
     const minProp = props && (props.minDevicePixelRatio != null ? props.minDevicePixelRatio : props.minPixelRatio);
     const minDevicePixelRatio = Math.max(1, Math.min(2, sceneNumber(minProp, 1)));
     const warmupFrames = Math.max(0, Math.floor(sceneNumber(props && props.adaptiveWarmupFrames, 24)));
@@ -2632,9 +2628,7 @@
       props && (props.maxFrameRate != null ? props.maxFrameRate : props.maxFPS),
       0,
     ));
-    const cpuRAFBudgetMS = Math.max(targetFrameMS, authoredFrameIntervalMS > 0
-      ? authoredFrameIntervalMS
-      : (authoredMaxFPS > 0 ? 1000 / authoredMaxFPS : 1000 / 60));
+    const frameCapMS = authoredFrameIntervalMS > 0 ? authoredFrameIntervalMS : (authoredMaxFPS > 0 ? 1000 / authoredMaxFPS : 1000 / 60);
     const profileOverrides = (props && (props.qualityProfiles || props.adaptiveQualityProfiles)) || adaptiveConfig.profiles || {};
     const defaults: Record<string, any> = {
       full: { dprCap: defaultSceneMaxDevicePixelRatio(capability), surfaceResolution: 160, causticsResolution: 512, objectShadowResolution: 512, objectTextureMaxSide: 512, objectTexturePixelBudget: 786432, expensivePassCadence: 1 },
@@ -2689,8 +2683,8 @@
     }
     const state: any = {
       enabled: tierEnabled,
-      targetFrameMS,
-      cpuRAFBudgetMS, gpuBudget,
+      defaultTargetFrameMS: capability && capability.tier === "constrained" ? 20 : 16.7,
+      frameCapMS, gpuBudget,
       minDevicePixelRatio,
       warmupFrames,
       adaptivePostFX,
@@ -2719,14 +2713,6 @@
       missingRendererSamples: 0,
       rendererTimingFallbackFrames: Math.max(2, Math.floor(sceneNumber(props && props.adaptiveRendererTimingFallbackFrames, 8))),
       resumePending: true,
-      // GOSX-01: the sustained cooldown defaults to 1500 ms and severe
-      // demotions run on a separate 750 ms clock. Authored
-      // props.adaptiveCooldownMS / adaptiveSevereCooldownMS (or the Go
-      // autoQualityGovernor object) are honored as written, clamped to
-      // sane ranges — the old Math.max(5000, ...) floor trapped a
-      // 12-19 fps scene above its fitting rung for >10 s.
-      cooldownMS: Math.max(250, Math.min(5000, sceneNumber(props && props.adaptiveCooldownMS, sceneNumber(props && props.autoQualityGovernor && props.autoQualityGovernor.cooldownMS, 1500)) || 1500)),
-      severeCooldownMS: Math.max(100, Math.min(5000, sceneNumber(props && props.adaptiveSevereCooldownMS, sceneNumber(props && props.autoQualityGovernor && props.autoQualityGovernor.severeCooldownMS, 750)) || 750)),
       cooldownUntilMS: 0,
       severeCooldownUntilMS: 0,
       transitionReason: tierEnabled ? "initial" : "disabled",
@@ -2749,14 +2735,13 @@
       // promoteThreshold (default 0.7) × the frame budget. DEMOTE reuses the
       // dprCap-tier governor's sustained-miss condition verbatim (badFrames
       // >= 20 || severeFrames >= 3) — see sceneUpdateQualityLadder.
-      state.rungPromoteFrames = Math.max(1, Math.floor(sceneNumber(props && props.qualityLadderPromoteFrames, 120)));
-      state.rungPromoteThreshold = Math.max(0.05, Math.min(0.95, sceneNumber(props && props.qualityLadderPromoteThreshold, 0.7)));
       // rungPromoteRule: which promotion rule the last measurement used —
       // "gpu-headroom" (real GPU timing) or "raf-cadence" (cpu-raf fallback,
       // no timestamp-query support). Set fresh every sampled frame in
       // sceneUpdateQualityLadder; this is just the pre-first-sample default.
       state.rungPromoteRule = "gpu-headroom";
     }
+    sceneApplyGovernorSettings(state, props);
     return state;
   }
 
@@ -2991,13 +2976,13 @@
     const cpuMeasured = isRAFMeasured || sample.source.indexOf("cpu-work+") === 0;
     const target = sceneAdaptiveTarget(state, cpuMeasured);
     const missesBudget = state.ewmaFrameMS > target * 1.15 || state.p95FrameMS > target * 1.35;
-    const severeMiss = frameMS > target * 2 || (target < 50 && frameMS >= 50);
+    const severeMiss = sceneAdaptiveSevereMiss(state, frameMS, target);
     if (missesBudget) {
       state.badFrames += 1;
       state.goodFrames = 0;
     // rAF timing has a display-cadence floor, so it cannot show GPU headroom.
     // Match the ladder governor: recover after sustained clean cadence.
-    } else if (isRAFMeasured ? sceneAdaptiveHealthyRAFCadence(state, target) : frameMS < target * 0.72) {
+    } else if (isRAFMeasured ? sceneAdaptiveHealthyRAFCadence(state, target) : frameMS < target * (state.promoteThreshold || 0.72)) {
       state.goodFrames += 1;
       state.badFrames = 0;
     } else {
@@ -3014,8 +2999,8 @@
     // sustained cooldown; severe misses bypass it on the 750 ms severe
     // clock, and an egregious miss drops two tiers at once. Promotion
     // keeps its 300-frame + cooldown hysteresis.
-    const severeReady = state.severeFrames >= 3 && now >= sceneNumber(state.severeCooldownUntilMS, 0);
-    const sustainedReady = state.badFrames >= 20 && now >= state.cooldownUntilMS;
+    const severeReady = state.severeFrames >= state.severeFramesNeeded && now >= sceneNumber(state.severeCooldownUntilMS, 0);
+    const sustainedReady = state.badFrames >= state.badFramesNeeded && now >= state.cooldownUntilMS;
     if (severeReady || sustainedReady) {
       if (activeIndex < order.length - 1) {
         const steps = severeReady && frameMS >= 50 && state.ewmaFrameMS > target * 1.6 ? 2 : 1;
@@ -3030,10 +3015,10 @@
         state.qualityRevision += 1;
         state.transitionReason = "postfx";
         state.cooldownUntilMS = now + sceneAdaptiveTransitionCooldownMS(state, severeReady ? "severe" : "sustained");
-        state.severeCooldownUntilMS = now + Math.max(100, sceneNumber(state.severeCooldownMS, 750));
+        state.severeCooldownUntilMS = now + state.severeCooldownMS;
         changed = true;
       }
-    } else if (now >= state.cooldownUntilMS && state.validSamples >= sceneAdaptivePromotionFrames(state, 300) && state.goodFrames >= sceneAdaptivePromotionFrames(state, 300)) {
+    } else if (now >= state.cooldownUntilMS && state.validSamples >= sceneAdaptivePromotionFrames(state, state.tierPromoteFrames) && state.goodFrames >= sceneAdaptivePromotionFrames(state, state.tierPromoteFrames)) {
       if (state.postFXSuppressed) {
         state.postFXSuppressed = false;
         state.badFrames = 0;
@@ -3043,13 +3028,13 @@
         state.qualityRevision += 1;
         state.transitionReason = "postfx-restore";
         state.cooldownUntilMS = now + state.cooldownMS;
-        state.severeCooldownUntilMS = now + Math.max(100, sceneNumber(state.severeCooldownMS, 750));
+        state.severeCooldownUntilMS = now + state.severeCooldownMS;
         changed = true;
       } else if (activeIndex > requestedIndex) {
         changed = sceneAdaptiveSetTier(state, order[activeIndex - 1], "recovered", now);
       }
     }
-    if (!changed && activeIndex <= requestedIndex && state.goodFrames >= 300) state.promotionBackoff = 1;
+    if (!changed && activeIndex <= requestedIndex && state.goodFrames >= state.tierPromoteFrames) state.promotionBackoff = 1;
     if (changed) {
       sceneApplyAdaptivePostFX(sceneState, state);
       applyScenePostFXState(mount, sceneState);

@@ -824,6 +824,8 @@ var browserLayout = shardLayout{name: "browser", cutoffs: []int{11, 30, 73}, pin
 	"TestScene3DXRSkyPixels":                              1, // 21s
 	"TestScene3DMirrorGlassPixels":                        1, // 16s
 	"TestDocsHomeSceneCanvasesStayBounded":                1, // 12s after it
+	"TestScene3DOutputSettings":                           1, // 55s on a development host
+	"TestScene3DOutputShadowCadence":                      1, // 23s on a development host
 	"TestScene3DSharpenPixels":                            1, // 10s
 	"TestPlaygroundDirectLoadMetadataAndMobileHeader":     1, // 8s after it
 	"TestPlaygroundCounterHydratesAndUpdates":             1, // 3s after it
@@ -846,6 +848,8 @@ var browserLayout = shardLayout{name: "browser", cutoffs: []int{11, 30, 73}, pin
 	"TestScene3DShadowsMatchAfterLiveUpdate":        3, // 74s
 	"TestScene3DWaterWakesRoundedPool":              3, // 35s
 	"TestScene3DStudioProbePixels":                  3, // 17s
+	"TestScene3DOutputCanvasAlpha":                  3, // 12s on a development host
+	"TestScene3DOutputReactiveMask":                 3, // 5s on a development host
 	"TestScene3DOpticsAgXPixels":                    3, // 14s
 	"TestScene3DSelenaParticlesOnlyPixels":          3, // 5s
 	"TestScene3DGPUDrivenControllerOnDevice":        3, // 2s

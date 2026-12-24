@@ -991,6 +991,34 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
     };
   }
 
+  // drawReactiveMeshes marks alpha-blended and additive meshes reactive, for TAAUConfig.ReactiveMask. The velocity pass
+  // of taa-wgpu.ts (state st, resources r) calls it with its own mask pipeline.
+  function drawReactiveMeshes(st: any, r: any, pass: any, frame: any, mask: any, ready: (pipeline: any) => any,
+    grow: (r: any, owner: any, key: string, label: string, bytes: number, uniform?: boolean) => any): number {
+    const list = ["alpha", "additive"].flatMap((blend) => frame.drawList?.[blend] || [])
+      .filter((o: any) => o && !o.viewCulled && o.retainedGeometry && o.modelMatrix?.length >= 16);
+    if (!list.length) return 0;
+    const data = new Float32Array(36 + list.length * 16);
+    data.set(st.jitteredViewProjection);
+    list.forEach((obj: any, i: number) => data.set(obj.modelMatrix.slice(0, 16), 36 + i * 16));
+    const view = grow(r, st, "blendedUniform", "gosx-taa-blended", 144, true);
+    const models = grow(r, st, "blendedModels", "gosx-taa-blended-models", list.length * 64);
+    r.device.queue.writeBuffer(view, 0, data, 0, 36);
+    r.device.queue.writeBuffer(models, 0, data, 36);
+    pass.setPipeline(ready(mask.pipeline));
+    pass.setBindGroup(0, r.device.createBindGroup({ layout: mask.layout, entries: [{ binding: 0, resource: { buffer: view, size: 144 } }] }), [0]);
+    pass.setBindGroup(1, r.device.createBindGroup({ layout: mask.depthLayout, entries: [{ binding: 0, resource: frame.depthView }] }));
+    let drawn = 0;
+    list.forEach((obj: any, i: number) => {
+      if (!r.bindPositions(pass, 0, obj)) return;
+      pass.setVertexBuffer(1, models, i * 64, 64);
+      const indices = r.bindIndices(pass, obj);
+      if (indices > 0) pass.drawIndexed(indices); else pass.draw(obj.vertexCount);
+      drawn += 1;
+    });
+    return drawn;
+  }
+
   const deviceTAAUState = new WeakMap<object, TAAUController>();
 
   function disposeTAAUResources(ownerOrDevice?: any): void {
@@ -1050,6 +1078,7 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
     haltonJitter,
     applyProjectionJitter,
     createTAAUController,
+    drawReactiveMeshes,
     renderTAAUFrame,
     disposeTAAUResources,
   };

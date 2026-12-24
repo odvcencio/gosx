@@ -845,7 +845,9 @@
   }
 
   function sceneWebGPUPresentationOptions(props: any) {
-    const alphaMode = sceneWebGPUAlphaMode(props && (props.webgpuAlphaMode || props.webGPUAlphaMode || props.webgpuCanvasAlphaMode || props.webGPUCanvasAlphaMode));
+    // CanvasAlpha decides for both backends; the WebGPU spelling overrides it.
+    const canvasAlphaMode = props && props.canvasAlpha === false ? "opaque" : "";
+    const alphaMode = sceneWebGPUAlphaMode(props && (props.webgpuAlphaMode || props.webGPUAlphaMode || props.webgpuCanvasAlphaMode || props.webGPUCanvasAlphaMode) || canvasAlphaMode);
     const colorSpace = sceneWebGPUColorSpace(props && (props.webgpuColorSpace || props.webGPUColorSpace));
     const toneMappingMode = sceneWebGPUToneMappingMode(props && (props.webgpuToneMapping || props.webGPUToneMapping || props.webgpuToneMappingMode || props.webGPUToneMappingMode));
     return {

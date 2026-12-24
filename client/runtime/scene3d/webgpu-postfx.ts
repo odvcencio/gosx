@@ -46,20 +46,25 @@ function wgpuPostfxTemporalAA(resources: () => any) {
     stats: function() { return { taaActive: 0, taaHistoryValid: 0, taaMovers: 0, taaResets: 0 }; }, dispose: function() {} }, resources);
   const taau = wgpuPostfxTAAU(resources), plain = [{ kind: "motionBlur" }], tracked = [{ kind: "motionBlur", trackInstances: true }];
   const velocityOnly = (effects: any[]) => effects?.some(e => e?.kind === "taa" && e.trackInstances === true) ? tracked : plain;
-  let taauActive = false, motion = plain;
+  const masked = (list: any[], cfg: any) => cfg.reactiveMask === true ? list.map((e: any) => ({ ...e, reactiveMask: (window as any).__gosx_scene3d_taau_wgpu_api.drawReactiveMeshes })) : list;
+  let taauActive = false, motion = plain, warned = false;
   return {
     prepare: function(effects: any[], postProcessing: boolean, samples: number, upscale?: boolean, bundle?: any) {
-      const compute = postProcessing && wgpuPostfxFindTAAUConfig(effects, { bundle }) &&
+      const cfg = postProcessing && wgpuPostfxFindTAAUConfig(effects, { bundle }), compute = cfg &&
         (window as any).__gosx_scene3d_taau_wgpu_api && typeof resources()?.device?.createComputePipeline === "function";
-      legacy.prepare(compute ? velocityOnly(effects) : effects, postProcessing, samples, compute ? false : upscale);
+      legacy.prepare(compute ? masked(velocityOnly(effects), cfg) : effects, postProcessing, samples, compute ? false : upscale);
     },
     beginFrame: function(effects: any[], frame: any) {
-      const cfg = frame?.postProcessing && frame.perspective && wgpuPostfxFindTAAUConfig(effects, frame);
+      const cfg = !frame?.views && frame?.postProcessing && frame.perspective && wgpuPostfxFindTAAUConfig(effects, frame);
       const res = cfg && taau.beginFrame(frame, cfg);
+      if (!warned && frame?.postProcessing && !frame.perspective && !frame.views && wgpuPostfxFindTAAUConfig(effects, frame)) {
+        warned = true;
+        console.warn("[gosx] TAAU needs a perspective camera; this scene draws at full size without it");
+      }
       taauActive = !!res;
       if (!res) return legacy.beginFrame(effects, frame);
       // Match color jitter when rasterizing movers. Velocities stay in unjittered UV space.
-      motion = velocityOnly(effects);
+      motion = masked(velocityOnly(effects), cfg);
       legacy.beginFrame(motion, { ...frame, width: res.renderWidth, height: res.renderHeight,
         velocityJitter: res.jitter && [res.jitter[0] / 2, -res.jitter[1] / 2] });
       return true;

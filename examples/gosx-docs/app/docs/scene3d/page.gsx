@@ -839,10 +839,10 @@ func Page() Node {
 			</ul>
 			<div class="scene3d-warning" role="note">
 				<p class="scene3d-warning__title">
-					Post-processing preserves WebGPU MSAA and supports spatial or temporal upscaling.
+					Post-processing keeps multisampling and supports spatial or temporal upscaling.
 				</p>
 				<p>
-					WebGPU retains four-sample color rendering, resolves the nearest covered depth sample before depth-dependent effects, and supports motion-vector <span class="inline-code">TAA</span> (plus <span class="inline-code">TAA.Upscale</span>). WebGL2 provides parity passes for <span class="inline-code">GTAO</span>, <span class="inline-code">SSR</span>, <span class="inline-code">Sharpen</span> (RCAS), and <span class="inline-code">WBOIT</span>, alongside <span class="inline-code">SMAA</span>/<span class="inline-code">TAA</span>/<span class="inline-code">FXAA</span>. Expensive screen-space passes (<span class="inline-code">SSAO</span>, <span class="inline-code">GTAO</span>, <span class="inline-code">SSR</span>, <span class="inline-code">ContactShadows</span>, <span class="inline-code">TAA</span>, <span class="inline-code">SMAA</span>, <span class="inline-code">WBOIT</span>, <span class="inline-code">Sharpen</span>, volumetric fog) remain off on balanced, low, and mobile tiers unless a quality ladder explicitly admits them; <span class="inline-code">TAA</span> and <span class="inline-code">SMAA</span> become <span class="inline-code">FXAA</span> there.
+					WebGL2 draws the scene into multisampled buffers and resolves them before the post passes. WebGPU retains four-sample color rendering, resolves the nearest covered depth sample before depth-dependent effects, and supports motion-vector <span class="inline-code">TAA</span> (plus <span class="inline-code">TAA.Upscale</span>). WebGL2 provides parity passes for <span class="inline-code">GTAO</span>, <span class="inline-code">SSR</span>, <span class="inline-code">Sharpen</span> (RCAS), and <span class="inline-code">WBOIT</span>, alongside <span class="inline-code">SMAA</span>/<span class="inline-code">TAA</span>/<span class="inline-code">FXAA</span>. Expensive screen-space passes (<span class="inline-code">SSAO</span>, <span class="inline-code">GTAO</span>, <span class="inline-code">SSR</span>, <span class="inline-code">ContactShadows</span>, <span class="inline-code">TAA</span>, <span class="inline-code">SMAA</span>, <span class="inline-code">WBOIT</span>, <span class="inline-code">Sharpen</span>, volumetric fog) remain off on balanced, low, and mobile tiers unless a quality ladder explicitly admits them; <span class="inline-code">TAA</span> and <span class="inline-code">SMAA</span> become <span class="inline-code">FXAA</span> there.
 				</p>
 			</div>
 			{CodeBlock("go", data.sample020)}
@@ -1590,7 +1590,7 @@ func Page() Node {
 				</li>
 				<li>
 					<span class="inline-code">Props.MSAASamples</span>
-					— request hardware multisampling. It has no effect once a post-effect chain exists.
+					— samples per pixel, with or without post effects. 1 turns multisampling off. WebGPU draws 4 samples for any larger value; WebGL2 uses the value up to the GPU limit.
 				</li>
 				<li>
 					<span class="inline-code">MaxFrameRate</span>
@@ -1628,11 +1628,10 @@ func Page() Node {
 			</p>
 			{CodeBlock("go", data.sample045)}
 			<p>
-				Two rung fields are pass-through today, and the docs will not pretend otherwise.
 				<span class="inline-code">ComputeBudgetScale</span>
-				and
+				scales particle counts, and a compute graph can read it as a parameter named computeBudgetScale.
 				<span class="inline-code">ExpensivePassCadence</span>
-				reach the rung telemetry and the mount attributes, but nothing scales a compute dispatch or skips a pass yet. Read the attribute and drive your own particle counts if you need real work reduction now.
+				redraws shadow maps (and, on WebGPU, the normal prepass) every Nth frame, at least every 8th, and a still scene draws on until a skipped map is redrawn. Use scene.Zero to ask a budget for nothing; a plain 0 keeps the full budget.
 			</p>
 		</section>
 		<section id="streaming">

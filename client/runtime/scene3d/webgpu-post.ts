@@ -486,7 +486,7 @@
               if (volumetricsPost.apply(encoder, currentTexView, depthTexView, outputView, effect, camera, atmosphereContext, outputFormat)) { currentTexView = outputView; stats.volumetricGridDims = volumetricsPost.gridSize(); }
               break;
             case SCENE_POST_TONE_MAPPING:
-              if (!atmosphereContext.optics?.(encoder, currentTexView, outputView, outputFormat, effect)) builtinSelenaPost.run(encoder, "toneMapping", WGSL_POST_TONEMAPPING_FRAGMENT, [0, 0, 0, 0, sceneWebGPUToneMapMode(effect.mode), sceneNumber(effect.exposure, 1.0), sceneNumber(effect.contrast, 1.0), 0, 1, 0, 0, 0], currentTexView, outputView, outputFormat, "toneMapping:" + i);
+              if (!atmosphereContext.optics?.(encoder, currentTexView, outputView, outputFormat, effect)) builtinSelenaPost.run(encoder, "toneMapping", WGSL_POST_TONEMAPPING_FRAGMENT, wgpuPostfxPresent([0, 0, 0, 0, sceneWebGPUToneMapMode(effect.mode), sceneNumber(effect.exposure, 1.0), sceneNumber(effect.contrast, 1.0), 0, 1, 0, 0, 0], effect, atmosphereContext.presentation), currentTexView, outputView, outputFormat, "toneMapping:" + i);
               currentTexView = outputView;
               break;
             case SCENE_POST_BLOOM: {

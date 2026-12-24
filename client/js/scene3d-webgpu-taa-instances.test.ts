@@ -18,16 +18,16 @@ function extract(file, name) {
   return source.slice(start, source.indexOf("\n  }\n", start) + 4);
 }
 
-const pageSwitches = {};
+const pageSwitches: any = {};
 function loadTAA() {
-  const source = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "taa-wgpu.ts"), "utf8");
+  const source = ["taau-wgpu.ts", "taa-wgpu.ts"].map((file) => fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", file), "utf8")).join("\n");
   const cameraSource = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "temporal-camera.ts"), "utf8");
   const context = { GPUTextureUsage: { RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, COPY_SRC: 1 }, GPUBufferUsage: { UNIFORM: 64, COPY_DST: 8, VERTEX: 32, MAP_READ: 1 }, GPUMapMode: { READ: 1 }, window: pageSwitches, setTimeout: (fn) => fn(), GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 }, Float32Array, Math, JSON, Map, Set, Array, Number, Object };
   vm.createContext(context);
   vm.runInContext([
     "function sceneNumber(v, f) { const n = Number(v); return Number.isFinite(n) ? n : f; }",
     "function wgpuCreateValidatedPipeline(device, kind, desc) { return { desc }; }",
-    "function wgpuRequirePipeline(p) { return p; }",
+    "function wgpuRequirePipeline(p) { if (window.pending && window.pending === p.desc.label) throw new Error('pending'); return p; }",
     "var WGSL_FRAME_STRUCTS = '', WGSL_POINTS_UNIFORM_FIELDS = '', WGSL_POINTS_SHADE = '';",
     extract("bootstrap-src/11-scene-math.ts", "sceneMat4MultiplyInto"),
     ts.transpileModule(cameraSource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText,
@@ -55,7 +55,7 @@ function stubPass(log) {
     setPipeline(pipeline) { log.push(["pipeline", pipeline && pipeline.desc && pipeline.desc.label]); },
     setBindGroup(slot) { log.push(["group", slot]); },
     setVertexBuffer(slot, buffer) { log.push(["vertex", slot, buffer && buffer.tag || buffer && buffer.desc && buffer.desc.label]); },
-    draw(n, i) { log.push(["draw", n, i]); }, drawIndexed(n) { log.push(["drawIndexed", n]); }, end() {},
+    draw(n, i) { log.push(["draw", n, i]); }, drawIndexed(n) { log.push(["drawIndexed", n]); }, end() { log.push(["end"]); },
   };
 }
 
@@ -64,7 +64,7 @@ function stubEncoder(log) {
 }
 
 // scene: one instanced mesh whose matrices the test changes between frames.
-function scene({ trackInstances = true, blend = "opaque", motionBlur = false, taa = true, velocityOnly = false } = {}) {
+function scene({ trackInstances = true, blend = "opaque", motionBlur = false, taa = true, velocityOnly = false, reactiveMask = false } = {}) {
   const writes = [], log = [], modules = [], mount = {};
   const device = stubDevice(writes, modules);
   const mesh = { id: "ball", count: 2, matrices: new Float32Array(32), blend };
@@ -76,7 +76,7 @@ function scene({ trackInstances = true, blend = "opaque", motionBlur = false, ta
   }));
   const effects = [
     ...(motionBlur ? [{ kind: "motionBlur", trackInstances: velocityOnly && trackInstances }] : []),
-    ...(taa ? [{ kind: "taa", trackInstances }] : []),
+    ...(taa ? [{ kind: "taa", trackInstances, reactiveMask: reactiveMask && pageSwitches.__gosx_scene3d_taau_wgpu_api.drawReactiveMeshes }] : []),
   ];
   const projection = new Float32Array(32);
   projection.set([1.2, 0, 0, 0, 0, 1.6, 0, 0, 0, 0, -0.5, -1, 0, 0, -0.05, 0], 16);
@@ -86,7 +86,7 @@ function scene({ trackInstances = true, blend = "opaque", motionBlur = false, ta
     const frame = { postProcessing: true, perspective: true, width: 320, height: 180, samples: 1, view: identity(), projection, projectionOffset: 16, viewProjection: identity(), now: now };
     now += 16;
     temporal.beginFrame(effects, frame);
-    temporal.resolve(stubEncoder(log), effects, { colorView: {}, colorFormat: "rgba16float", depthView: {}, samples: 1, objects: [], instancedDrawList: { opaque: blend === "opaque" ? [mesh] : [], alpha: blend === "alpha" ? [mesh] : [], additive: [] }, particles: [], frameGroup: {}, bundle: {} });
+    temporal.resolve(stubEncoder(log), effects, { colorView: {}, colorFormat: "rgba16float", depthView: {}, samples: 1, objects: [], instancedDrawList: { opaque: blend === "opaque" ? [mesh] : [], alpha: blend === "alpha" ? [mesh] : [], additive: [] }, particles: [], frameGroup: {}, bundle: {}, drawList: { alpha: [{ retainedGeometry: {}, modelMatrix: identity(), vertexCount: 12 }], additive: [] } });
     return log.map((entry) => entry.join(":"));
   };
   return { mesh, temporal, step, writes, log, modules, projection, mount };
@@ -144,6 +144,30 @@ test("a blended mover writes the reactive mask where the scene depth lets it, an
   const mask = s.modules.find((m) => m.label === "taa-instanced-mask");
   assert.match(mask.code, /fragCoord\.z > textureLoad\(sceneDepth/, "an occluded mover discards its pixels");
   assert.match(mask.code, /return vec4f\(0\.0, 0\.0, 0\.0, 2\.0\)/, "a visible one writes the reactive value the resolve reads");
+});
+
+test("ReactiveMask marks blended meshes reactive, and only when it is set", () => {
+  for (const reactiveMask of [false, true]) {
+    const s = scene({ reactiveMask });
+    for (let i = 0; i < 3; i++) s.step();
+    assert.equal(s.step().includes("draw:12:"), reactiveMask, "reactiveMask " + reactiveMask);
+  }
+});
+
+// An open pass locks the frame's encoder, so nothing the frame recorded could be submitted.
+test("a mask pipeline that is still compiling leaves no pass open", () => {
+  const s = scene({ reactiveMask: true });
+  for (let i = 0; i < 3; i++) s.step();
+  Object.assign(pageSwitches, { pending: "gosx-taa-instanced-mask" });
+  assert.throws(() => s.step(), /pending/);
+  Object.assign(pageSwitches, { pending: "" });
+  assert.equal(s.log.at(-1)[0], "end");
+});
+
+test("prepare asks for the ReactiveMask pipeline with the others", () => {
+  const s = scene({ reactiveMask: true });
+  s.temporal.prepare([{ kind: "motionBlur", reactiveMask: true }], true, 1);
+  assert.ok(s.modules.some((m) => m.label === "taa-instanced-mask"));
 });
 
 test("with TrackInstances off the frame's commands are the ones TAA always recorded", () => {

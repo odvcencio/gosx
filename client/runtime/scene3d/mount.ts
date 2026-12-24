@@ -697,7 +697,7 @@
         oceanTier: sceneLowHardware() ? "low" : "high", warmup: sceneShaderWarmupFrame(mount, props, renderer), textAtlases: sceneRegisterTextAtlases(props, mount),
         clockRevision: clockSubmission.requested,
         displayDeltaMS: displayDeltaMS,
-        active: active,
+        active: active, qualityOptions: sceneState.webglQualityOptions,
         qualityEnabled: qualityEnabled,
         qualityTier: adaptiveQuality.tier || "fixed",
         qualityRevision: Math.max(0, Math.floor(sceneNumber(adaptiveQuality.qualityRevision, 0))),
@@ -3711,7 +3711,7 @@
           executedPasses: gpu?.executedPasses?.slice() || [],
           shadersCreated: gpu?.shadersCreated || 0,
           pipelinesCreated: gpu?.pipelinesCreated || 0,
-          computeBudgetScale: sceneQualityLadderComputeBudgetScale(adaptiveQuality),
+          computeBudgetScale: sceneQualityLadderComputeBudgetScale(adaptiveQuality), expensivePassCadence: sceneAdaptiveExpensivePassCadence(adaptiveQuality),
         };
       },
       getTelemetry() {
@@ -3797,7 +3797,7 @@
             sceneState.postFXMaxPixels = nextPostFXMaxPixels;
             applyScenePostFXState(mount, sceneState);
           }
-        }
+        } if (Object.keys(partial).some(key => /^(autoQualityGovernor|adaptive(Severe)?CooldownMS)$/.test(key))) sceneApplyGovernorSettings(adaptiveQuality, props);
         const bindings = sceneDOMRegionBindings(partial);
         if (bindings !== undefined) domRegionTracker.configureBindings(bindings);
         if (Object.prototype.hasOwnProperty.call(partial, "qualityRung") && adaptiveQuality.mode === "ladder") {
