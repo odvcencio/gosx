@@ -120,7 +120,7 @@ function sceneWebGLPBRLobeBakeResources(gl: any, res: any): any {
   const vs = scenePBRCompileShader(gl, gl.VERTEX_SHADER, vsSrc);
   const fs = scenePBRCompileShader(gl, gl.FRAGMENT_SHADER, fsSrc);
   const program = scenePBRLinkProgram(gl, vs, fs, "pbr lobe atlas");
-  res.bake = { program, vs, fs, vao: gl.createVertexArray(), fbo: gl.createFramebuffer(), srcLoc: gl.getUniformLocation(program, "src") };
+  res.bake = { program, vs, fs, vao: gl.createVertexArray(), fbo: gl.createFramebuffer(), srcLoc: program && gl.getUniformLocation(program, "src") };
   return res.bake;
 }
 
@@ -208,7 +208,7 @@ function sceneWebGLPreparePBRLobeAtlas(gl: any, res: any, mat: any, textureCache
     if (rec && !rec.loaded && !rec.failed) readyOut.ready = false;
     if (rec && rec.texture && rec.loaded && !rec.failed) mask |= (1 << i);
   }
-  if (mask === 0) return { texture: sceneWebGLPBRLobePlaceholder(gl, res), mask: 0 };
+  if (mask === 0 || !sceneWebGLPBRLobeBakeResources(gl, res).program) return { texture: sceneWebGLPBRLobePlaceholder(gl, res), mask: 0 };
   const key = JSON.stringify(urls);
   let atlas = res.atlases.get(key);
   if (!atlas) {

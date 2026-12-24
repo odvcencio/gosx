@@ -82,7 +82,7 @@ function sceneWebGLPrepareDetail(gl = Object.create(null), resources = Object.cr
   const signature = inputs.masks.join("");
   const sources = inputs.records.map(function(record = Object.create(null)) { return record && record.loaded ? record.texture : null; });
   if (signature !== atlas.signature || sources.some(function(texture = Object.create(null), i = 0) { return !atlas.sources || atlas.sources[i] !== texture; })) {
-    sceneWebGLBakeDetailAtlas(gl, resources, atlas, inputs.records, inputs.masks);
+    if (sceneWebGLDetailBakeResources(gl, resources).program) sceneWebGLBakeDetailAtlas(gl, resources, atlas, inputs.records, inputs.masks); else inputs.masks.fill(0); // no atlas, so the layers keep their plain look
     atlas.signature = signature; atlas.masks = inputs.masks;
     atlas.sources = sources;
   }
