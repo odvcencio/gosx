@@ -42,6 +42,8 @@
   - `scene.SMAA` runs in native scenes, previews and posters, with every setting of the browser, in place of the closing FXAA. Before, native scenes reported the effect and ran FXAA.
 - **God rays in the native renderer (`render/bundle`):**
   - `scene.GodRays` runs in native scenes, previews and posters, with every setting of the browser, from the sun of a physical sky or the first directional light. Before, native scenes reported the effect and left it out.
+- **See-through surfaces without sorting in the native renderer (`render/bundle`):**
+  - `scene.WBOIT` runs in native scenes, previews and posters, with every setting of the browser. See-through meshes that cross each other then blend. Picking still finds the nearest one. Before, native scenes reported the effect and left it out.
 
 ### Fixed
 

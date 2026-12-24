@@ -111,7 +111,7 @@ func (r *Renderer) recordNormals(enc gpu.CommandEncoder, b engine.RenderBundle) 
 			if !st.drawable || st.skinned != skinned || st.fp.blended() {
 				continue
 			}
-			material, err := r.normalsMaterial(st.fp, skinned)
+			material, err := r.variantMaterial(&r.normals, "normals", st.fp, skinned)
 			if err != nil {
 				return err
 			}
@@ -141,7 +141,7 @@ func (r *Renderer) recordNormals(enc gpu.CommandEncoder, b engine.RenderBundle) 
 		if fp.blended() {
 			continue
 		}
-		material, err := r.normalsMaterial(fp, false)
+		material, err := r.variantMaterial(&r.normals, "normals", fp, false)
 		if err != nil {
 			return err
 		}
@@ -152,16 +152,16 @@ func (r *Renderer) recordNormals(enc gpu.CommandEncoder, b engine.RenderBundle) 
 	return nil
 }
 
-// normalsMaterial binds a material for the normals pipelines, which have layouts
-// of their own. The group lives as long as the material.
-func (r *Renderer) normalsMaterial(fp materialFingerprint, skinned bool) (gpu.BindGroup, error) {
+// variantMaterial binds a material for the pipelines of v, which have layouts of
+// their own. The group lives as long as the material.
+func (r *Renderer) variantMaterial(v *litVariant, name string, fp materialFingerprint, skinned bool) (gpu.BindGroup, error) {
 	material, err := r.ensureMaterial(fp)
 	if err != nil {
 		return nil, err
 	}
-	key, pipeline := "normals", r.normals.rigid
+	key, pipeline := name, v.rigid
 	if skinned {
-		key, pipeline = "normals.skinned", r.normals.skinned
+		key, pipeline = name+".skinned", v.skinned
 	}
 	if group := material.surfaceBindGroups[key]; group != nil {
 		return group, nil

@@ -501,6 +501,7 @@ var postEffectParameters = map[string]string{
 	"contactshadows": "distance thickness bias intensity",
 	"godrays":        "intensity decay density samples",
 	"smaa":           "threshold maxSearchSteps cornerRounding",
+	"wboit":          "weightPower depthScale opacity",
 }
 
 // postEffectFieldDiagnostics reports the numeric parameters that a native pass
