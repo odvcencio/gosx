@@ -155,6 +155,33 @@ test("clips move every kind of record", async () => {
   assert.ok(Math.abs(many.transforms[1] - 1) < 1e-6 && half > 0);
 });
 
+test("a moving points layer keeps the object that holds its GPU buffers", async () => {
+  const scene = await mounted({ points: [{ id: "dots", count: 1, positions: [0, 0, 0], x: 1 }] });
+  scene.state.animations = [{ name: "c", duration: 4, channels: [clip("dots", "translation", [0, 0, 0], [2, 0, 0])] }];
+  const at = (seconds: number) => scene.motion().poser(scene.state, seconds)("points", scene.state.points)[0];
+  const first = at(0.5), buffer = {};
+  near(first.x, 1.5, "x");
+  // What the renderers write to the layer they draw.
+  Object.assign(first, { _gosxWGPUPointsUniformBuffer: buffer, _cachedPos: new Float32Array(3) });
+  const second = at(1);
+  near(second.x, 2, "x moves on");
+  assert.equal(second, first);
+  assert.equal(second._gosxWGPUPointsUniformBuffer, buffer);
+  assert.ok(second._cachedPos);
+  // New positions replace what was built from the old ones.
+  scene.state.points[0].positions = [5, 5, 5];
+  delete scene.state.points[0]._cachedPos;
+  assert.equal(at(1.5)._cachedPos, undefined);
+  // A fade that has ended leaves nothing behind.
+  const layers = scene.state._gosxMotionRuntimeBindings = new Map([["timeline", new Map([
+    ["o", { binding: { target: "sceneNode", node: "dots", property: "opacity" }, value: 0.25 }],
+  ])]]);
+  const settled = scene.state.points[0];
+  assert.deepEqual([at(1.6).opacity, at(1.6).blendMode], [0.25, "alpha"]);
+  layers.clear();
+  assert.deepEqual([at(1.7).opacity, at(1.7).blendMode], [settled.opacity, settled.blendMode]);
+});
+
 test("timeline bindings move and fade records that are not meshes", async () => {
   const scene = await mounted({ sprites: [{ id: "s", src: "a.png", x: 1 }] });
   scene.state._gosxMotionRuntimeBindings = new Map([["timeline", new Map([
