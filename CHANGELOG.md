@@ -185,6 +185,8 @@
 - **Mesh levels of detail (`assetpipe/meshlet`):**
   - `BuildDAG` makes coarser levels until one meshlet is left, without cracks between levels or at texture seams. Before, it stopped after a few levels. `LODError` is now a distance in the units of the mesh. Build assets for `WriteDAG` again to get this.
   - `DAGOptions.GroupSize` defaults to 16 instead of 4, and `MaxLevels` to 24.
+- **`GTAO` and `SSAO` leave open floors alone in the browser (`scene`):**
+  - A flat surface seen at a flat angle no longer darkens and shows no pattern, on WebGPU and WebGL2. Corners and contacts keep their shade. With `Radius: 3` and `Intensity: 2` a gray floor lost more than half of its brightness before; with the defaults it gets lighter by about 2%.
 - **Faster page measurements (`gosx perf budget`, `internal/pagecaps`):**
   - Measuring the HTML of a page takes less than half the time, with the same numbers.
 - **Faster `gosx dev` and `gosx build` (`cmd/gosx`):**

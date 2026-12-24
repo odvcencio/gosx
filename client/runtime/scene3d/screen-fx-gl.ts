@@ -41,21 +41,29 @@ uniform vec4 u_settings; // radius, intensity, bias, falloff
 uniform vec2 u_count;    // slices, steps
 const float PI = 3.14159265, HALF_PI = 1.57079633;
 float arc(float h, float n) { return 0.25 * (-cos(2.0 * h - n) + cos(n) + 2.0 * h * sin(n)); }
-float tap(vec2 offset, vec3 p, vec3 V, float range, float horizon) {
+// Only a sample that stands above the surface hides it. Its depth belongs to the middle
+// of its pixel; taken anywhere else, a floor at a flat angle rises above itself.
+vec2 pixelMiddle(vec2 uv) {
+  vec2 size = vec2(textureSize(u_depthTexture, 0));
+  return (min(floor(uv * size), size - 1.0) + 0.5) / size;
+}
+float tap(vec2 offset, vec3 p, vec3 normal, vec3 V, float range, float horizon) {
   vec2 uv = v_uv + offset;
   if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return horizon;
   float depth = texture(u_depthTexture, uv).r;
   if (depth >= 0.99999) return horizon;
-  vec3 delta = postViewPosition(uv, depth) - p;
-  float distance = length(delta);
-  float found = dot(delta / max(distance, 1e-5), V) - max(u_settings.z, 0.0001);
+  vec3 delta = postViewPosition(pixelMiddle(uv), depth) - p;
+  float distance = length(delta), bias = max(u_settings.z, 0.0001);
+  if (dot(delta, normal) <= bias * distance) return horizon;
+  float found = dot(delta / max(distance, 1e-5), V) - bias;
   return max(horizon, mix(horizon, found, smoothstep(0.0, 1.0, 1.0 - distance / range)));
 }
 void main() {
   float depth = texture(u_depthTexture, v_uv).r;
   if (depth >= 0.99999) { fragColor = vec4(1.0, 0.5, 0.5, 1.0); return; }
-  vec3 p = postViewPosition(v_uv, depth);
-  vec3 normal = postViewNormal(v_uv, p);
+  vec2 middle = pixelMiddle(v_uv);
+  vec3 p = postViewPosition(middle, depth);
+  vec3 normal = postViewNormal(middle, p);
   vec3 V = u_projection[2][3] == 0.0 ? vec3(0.0, 0.0, 1.0) : normalize(-p);
   vec2 texel = 1.0 / vec2(textureSize(u_depthTexture, 0));
   int slices = int(clamp(u_count.x, 1.0, 8.0)), steps = int(clamp(u_count.y, 2.0, 12.0));
@@ -77,8 +85,8 @@ void main() {
     for (int k = 0; k < steps; k++) {
       float fraction = (float(k) + jitter) / float(steps);
       vec2 offset = direction * (mix(fraction, fraction * fraction, 0.55) * pixels) * texel;
-      ahead = tap(offset, p, V, range, ahead);
-      behind = tap(-offset, p, V, range, behind);
+      ahead = tap(offset, p, normal, V, range, ahead);
+      behind = tap(-offset, p, normal, V, range, behind);
     }
     float h1 = n + max(-acos(clamp(behind, -1.0, 1.0)) - n, -HALF_PI);
     float h2 = n + min(acos(clamp(ahead, -1.0, 1.0)) - n, HALF_PI);
@@ -87,8 +95,8 @@ void main() {
     visible += access * flatLength;
     lengths += flatLength;
     weight += access;
-    float middle = (h1 + h2) * 0.5;
-    bent += normalize(V * cos(middle) + normalize(cross(V, axis)) * sin(middle)) * access;
+    float between = (h1 + h2) * 0.5;
+    bent += normalize(V * cos(between) + normalize(cross(V, axis)) * sin(between)) * access;
   }
   float ao = clamp(1.0 - (1.0 - clamp(visible / max(lengths, 1e-4), 0.0, 1.0)) * clamp(u_settings.y, 0.0, 2.0), 0.04, 1.0);
   fragColor = vec4(ao, octEncode(normalize(mix(normal, normalize(bent), clamp(weight / float(slices), 0.0, 1.0)))), 1.0);

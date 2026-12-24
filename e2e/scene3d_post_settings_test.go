@@ -55,6 +55,15 @@ func occludes(without, with image.Image) error {
 	return nil
 }
 
+// keepsOpenFloor wants the floor in front of a low camera as light as before.
+func keepsOpenFloor(without, with image.Image) error {
+	open := image.Rect(10, 190, 310, 232)
+	if d := lumaOf(without, open) - lumaOf(with, open); d > 2 || d < -2 {
+		return fmt.Errorf("the open floor darkens by %.1f, want at most 2", d)
+	}
+	return nil
+}
+
 // areaBrightens wants a rectangle brighter by at least by with the setting. The
 // rectangle is for a picture of the setting size and grows with a larger one: a
 // browser window has a smallest width.
@@ -155,6 +164,13 @@ func TestScene3DPostSettings(t *testing.T) {
 				box("right", [3]float64{0.7, 1.3, 0.7}, scene.Vector3{X: 0.6, Y: 0.65, Z: -0.4}, flat("#6090c8", 0.9, 0)),
 			),
 		}
+	}
+	// The floor alone, seen by a camera close to it.
+	low := func(effects ...scene.PostEffect) scene.Props {
+		p := room(effects...)
+		p.Camera = scene.PerspectiveCamera{Position: scene.Vector3{Y: 0.5, Z: 4}, FOV: 50, Near: 0.1, Far: 30}
+		p.Graph = scene.NewGraph(box("floor", [3]float64{20, 0.2, 14}, scene.Vector3{Y: -0.1}, flat("#808080", 0.9, 0)))
+		return p
 	}
 	// A polished floor with a red block and a green ball standing on it.
 	mirror := func(effects ...scene.PostEffect) scene.Props {
@@ -278,6 +294,7 @@ func TestScene3DPostSettings(t *testing.T) {
 	beside := image.Rect(174, 112, 190, 128) // the black of the ball, right of its highlight
 	cases := []settingCase{
 		{name: "gtao", without: room(), with: room(scene.GTAO{Radius: 24, Intensity: 1.6}), check: occludes, moving: true},
+		{name: "gtao-flat-angle", without: low(), with: low(scene.GTAO{Radius: 6, Intensity: 2}), check: keepsOpenFloor, moving: true},
 		{name: "ssao", without: room(), with: room(scene.SSAO{Radius: 24, Intensity: 1.6}), check: occludes, moving: true},
 		{name: "ssao-indirect-strength", without: room(scene.SSAO{Radius: 24, Intensity: 1.6, IndirectStrength: 0.15}),
 			with: room(scene.SSAO{Radius: 24, Intensity: 1.6}), check: changesPixels(600, 6), moving: true},
