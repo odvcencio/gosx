@@ -344,3 +344,113 @@ test("w2-F13: rejected element playback rejects play() and drops the handle", as
   await assert.rejects(audio.play("stream", {}), /autoplay blocked/);
   assert.deepEqual(audio.snapshot().handles, [], "no handle is retained after failed playback");
 });
+
+// bootRecording boots with a fake context that records what the audio graph is
+// told to do: every parameter event and every filter and panner.
+function bootRecording() {
+  const booted = boot();
+  const made: any[] = [];
+  const proto = booted.fake.AudioContext.prototype as any;
+  const events = (param: any) => {
+    param.events = [];
+    param.setValueAtTime = (value: number, time: number) => { param.value = value; param.events.push(["set", value, time]); };
+    param.linearRampToValueAtTime = (value: number, time: number) => { param.value = value; param.events.push(["linear", value, time]); };
+    param.exponentialRampToValueAtTime = (value: number, time: number) => { param.value = value; param.events.push(["exp", value, time]); };
+    return param;
+  };
+  const wrap = (name: string, build: (node: any) => void) => {
+    const original = proto[name];
+    proto[name] = function(...args: any[]) {
+      const node = original ? original.apply(this, args) : new Node(name);
+      node.made = name;
+      build(node);
+      made.push(node);
+      return node;
+    };
+  };
+  wrap("createGain", (node) => events(node.gain));
+  wrap("createOscillator", (node) => {
+    events(node.frequency);
+    node.start = (time: number) => { node.startedAt = time; };
+    node.stop = (time: number) => { node.stoppedAt = time; };
+  });
+  wrap("createBiquadFilter", (node) => { node.frequency = events(new Param(0)); node.Q = new Param(0); });
+  wrap("createBufferSource", () => {});
+  proto.createBuffer = (_channels: number, length: number) => { const data = new Float32Array(length); return { length, getChannelData: () => data }; };
+  return { ...booted, made, of: (name: string) => made.filter((node) => node.made === name) };
+}
+
+const round = (events: any[]) => events.map(([kind, value, time]) => [kind, Number(value.toFixed(4)), Number(time.toFixed(4))]);
+
+test("synth layer settings reach the Web Audio nodes", () => {
+  const cases: Array<[string, any, any, (synth: ReturnType<typeof bootRecording>) => void]> = [
+    ["envelope", { tones: [{ frequency: 440, duration: 1, envelope: { attack: 0.1, decay: 0.2, sustain: 0.5, release: 0.3 } }] }, {}, (s) => {
+      const envelope = s.of("createGain").find((n) => n.gain.events.length);
+      assert.deepEqual(round(envelope.gain.events), [["set", 0.0001, 0], ["linear", 1, 0.1], ["linear", 0.5, 0.3], ["set", 0.5, 1], ["linear", 0.0001, 1.3]]);
+      assert.ok(s.of("createOscillator")[0].stoppedAt >= 1.3, "the tone outlasts its release");
+    }],
+    ["envelope with only an attack", { sweeps: [{ duration: 0.4, envelope: { attack: 0.2 } }] }, {}, (s) => {
+      const envelope = s.of("createGain").find((n) => n.gain.events.length);
+      assert.deepEqual(round(envelope.gain.events), [["set", 0.0001, 0], ["linear", 1, 0.2], ["linear", 1, 0.25], ["set", 1, 0.4], ["linear", 0.0001, 0.44]]);
+    }],
+    ["tone delay", { tones: [{ frequency: 440, duration: 0.05, delayMS: 500 }] }, {}, (s) => {
+      const envelope = s.of("createGain").find((n) => n.gain.events.length);
+      assert.equal(envelope.gain.events[0][2], 0.5);
+      assert.equal(s.of("createOscillator")[0].startedAt, 0.5);
+    }],
+    ["layer rate", { tones: [{ frequency: 100, duration: 0.1, rate: 3 }] }, {}, (s) => assert.equal(s.of("createOscillator")[0].frequency.events[0][1], 300)],
+    ["cue rate", { tones: [{ frequency: 100, duration: 0.1 }] }, { rate: 4 }, (s) => assert.equal(s.of("createOscillator")[0].frequency.events[0][1], 400)],
+    ["farther", { tones: [{ frequency: 440, duration: 0.1 }] }, { depth: -0.75 }, (s) => {
+      assert.ok(s.of("createGain").some((n) => Math.abs(n.gain.value - 0.7) < 1e-9), "quieter");
+      assert.deepEqual(s.of("createBiquadFilter").map((n) => [n.type, n.frequency.value]), [["lowpass", 2250]]);
+    }],
+    ["nearer", { tones: [{ frequency: 440, duration: 0.1 }] }, { depth: 0.5 }, (s) => {
+      assert.ok(s.of("createGain").some((n) => Math.abs(n.gain.value - 1.2) < 1e-9), "louder");
+      assert.equal(s.of("createBiquadFilter").length, 0);
+    }],
+  ];
+  for (const [name, patch, options, check] of cases) {
+    const synth = bootRecording();
+    synth.env.context.__gosx.arcadeAudio.playPatch(patch, options);
+    try { check(synth); } catch (error: any) { error.message = name + ": " + error.message; throw error; }
+  }
+});
+
+test("a manifest keeps the volume and mute a player chose unless it names them", () => {
+  const { env, mixer } = boot();
+  const register = (manifest: any) => env.context.__gosx.audio.registerManifest(manifest);
+  register({ buses: [{ id: "music", volume: 0.8 }] });
+  mixer.setVolume("music", 0.1);
+  mixer.setMuted("music", true);
+  mixer.setVolume("master", 0.2);
+  register({ buses: [{ id: "music" }] });
+  assert.deepEqual([mixer.volume("music"), mixer.muted("music")], [0.1, true]);
+  mixer.setMuted("master", true);
+  register({ masterVolume: 0.9 });
+  assert.deepEqual([mixer.volume("master"), mixer.muted("master")], [0.9, true]);
+  register({ buses: [{ id: "music", volume: 0.5, muted: false }] });
+  assert.deepEqual([mixer.volume("music"), mixer.muted("music")], [0.5, false]);
+});
+
+test("clip preload, content type and loop", async () => {
+  const { fake, env, made } = bootRecording();
+  const fetched: string[] = [];
+  env.context.fetch = (src: string) => { fetched.push(src); return Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) }); };
+  (fake.AudioContext.prototype as any).decodeAudioData = () => Promise.resolve({ duration: 1 });
+  const originalCreate = env.document.createElement.bind(env.document);
+  env.document.createElement = (tag: string) => tag === "audio" ? { canPlayType: (type: string) => type === "audio/ogg" ? "probably" : "" } : originalCreate(tag);
+  const audio = env.context.__gosx.audio;
+  audio.registerManifest({ clips: [
+    { id: "eager", src: "eager.ogg", preload: true, contentType: "audio/ogg", loop: true },
+    { id: "lazy", src: "lazy.ogg" },
+    { id: "other", src: "other.xyz", preload: true, contentType: "audio/x-none" },
+  ] });
+  assert.deepEqual(fetched, ["eager.ogg"], "preload fetches at once, a type the browser cannot play is not fetched");
+  assert.equal(fake.instances.length, 0, "preloading does not start the AudioContext");
+  await audio.play("eager", {});
+  await audio.play("eager", { loop: false });
+  await audio.play("lazy", { loop: true });
+  assert.equal(await audio.play("other", {}), "");
+  assert.deepEqual(made.filter((n) => n.made === "createBufferSource").map((n) => n.loop), [true, false, true]);
+  assert.deepEqual(fetched, ["eager.ogg", "lazy.ogg"], "the preloaded bytes are not fetched again");
+});

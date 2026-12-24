@@ -67,7 +67,10 @@ test("sort-key culling is conservative and retains sorted-key sentinel behavior"
   const keys = wgslApi.cullSplatSortKeysWGSL(sortApi.SPLAT_SORT_KEYS_WGSL);
   assert.match(keys, /viewProj: mat4x4f/);
   assert.match(keys, /screenRadius < 0\.5/);
-  assert.match(keys, /keys\[i\] = 0xffffffffu/);
+  // A culled splat sorts before the padding of a small cloud. With equal keys
+  // a padding entry could be drawn, which repeats the last splat.
+  assert.match(keys, /i >= params\.count\) \{ keys\[i\] = 0xffffffffu/);
+  assert.match(keys, /keys\[i\] = 0xfffffffeu;\s+order\[i\] = record;/);
   assert.match(wgslApi.SPLAT_RENDER_WGSL, /clip\.z \+ clipRadius\.z < 0\.0/);
   assert.match(wgslApi.SPLAT_RENDER_WGSL, /screenRadius < 0\.5/);
   const wgpuSource = fs.readFileSync(new URL("../runtime/scene3d/splat-wgpu.ts", import.meta.url), "utf8");

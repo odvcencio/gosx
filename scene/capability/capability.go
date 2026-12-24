@@ -71,6 +71,8 @@ const (
 	FeatureManyLights      Feature = "many-lights"
 	FeatureTemporalUpscale Feature = "temporal-upscale"
 	FeatureMipStreaming    Feature = "mip-streaming"
+	// FeatureElioVFX is Environment.ElioVFX, which needs compute shaders.
+	FeatureElioVFX Feature = "elio-vfx"
 )
 
 // LightKindFeatures returns the features a light of the given LightIR.Kind
@@ -292,6 +294,7 @@ var Matrix = map[Feature]map[Backend]bool{
 	FeatureManyLights:      {BackendWebGPU: true, BackendWebGL: false},
 	FeatureTemporalUpscale: {BackendWebGPU: true, BackendWebGL: false},
 	FeatureMipStreaming:    {BackendWebGPU: true, BackendWebGL: false},
+	FeatureElioVFX:         {BackendWebGPU: true, BackendWebGL: false},
 }
 
 func supports(b Backend, f Feature) bool {

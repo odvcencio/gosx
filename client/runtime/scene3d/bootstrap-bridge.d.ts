@@ -243,6 +243,8 @@ declare var sceneStateObjectsWithMaterials: any;
 declare var sceneStatePointsWithMaterials: any;
 declare var sceneStateSprites: any;
 declare var sceneStateRibbons: any;
+declare var sceneStateSplats: any;
+declare var sceneShowSplatPoster: any;
 declare var sceneTRSToMat4: any;
 declare var sceneTRSToMat4Into: any;
 declare var sceneTypedFloatArray: any;
@@ -352,6 +354,7 @@ declare var sceneScreenToRay: any;
 
 declare function sceneSpecularBloomRequested(effects: any[]): boolean;
 declare function sceneSpecularBloomEffects(bundle: any, effects: any[], backend: string, unsupported: boolean, mount: any): any[];
+declare namespace sceneSpecularBloomEffects { var failed: Set<string>; }
 declare function setSharedSignalValue(name: string, value: any): any;
 
 declare var scenePrepareCrowdColors: any;

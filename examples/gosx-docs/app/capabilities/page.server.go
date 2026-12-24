@@ -48,6 +48,7 @@ var capabilityFeatureLabels = map[capability.Feature]string{
 	capability.FeatureManyLights:                "Clustered many-lights",
 	capability.FeatureTemporalUpscale:           "Temporal upscaling",
 	capability.FeatureMipStreaming:              "BC7 mip streaming",
+	capability.FeatureElioVFX:                   "Elio VFX particles",
 }
 
 // These reasons summarize the implementation recorded in capability.Matrix
@@ -167,6 +168,11 @@ var capabilityCellReasons = map[capability.Feature]map[capability.Backend]string
 		capability.BackendWebGPU:   "WebGPU loads preview BC7 coarse tails and refines asynchronously using GoSXMipChain.",
 		capability.BackendWebGL:    "WebGL2 has no preview/refinement BC7 mip streamer and uses the fallback URI.",
 		capability.BackendCanvas2D: "Canvas2D does not stream PBR GPU texture mip chains.",
+	},
+	capability.FeatureElioVFX: {
+		capability.BackendWebGPU:   "Compute passes spawn, move, collide and cull the particles and solve the cloth.",
+		capability.BackendWebGL:    "WebGL2 has no compute shaders, so ElioVFXConfig draws nothing.",
+		capability.BackendCanvas2D: "Canvas2D has no compute shaders.",
 	},
 }
 

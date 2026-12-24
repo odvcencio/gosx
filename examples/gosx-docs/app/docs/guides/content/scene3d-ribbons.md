@@ -14,7 +14,7 @@ ribbons pay nothing.
 
 ```go
 trail := scene.Ribbon{
-    ID:        "ball-trail",
+    ID:        "ball-trail",              // updates address this; empty gets "scene-ribbon-1"
     Capacity:  8,                       // most points shown, 2..256 (default 8)
     HeadWidth: 14, TailWidth: 2,        // width at the first and the last point
     WidthMode: scene.RibbonWidthScreen, // CSS pixels at any depth; default is world units

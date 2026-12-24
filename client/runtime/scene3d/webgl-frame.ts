@@ -125,7 +125,7 @@ function sceneWebGLComputePointsEntry(record: any, i: number) {
   computeEntry.maxPixelSize = sceneNumber(material.maxPixelSize, 0);
   computeEntry.softDistance = sceneNumber(material.softDistance, 0);
   computeEntry.customVertex = typeof sourceEntry.renderVertex === "string" ? sourceEntry.renderVertex : "";
-  computeEntry.customFragment = typeof sourceEntry.renderFragment === "string" ? sourceEntry.renderFragment : "";
+  computeEntry.customFragment = typeof sourceEntry.renderFragment === "string" ? sourceEntry.renderFragment : ""; computeEntry.specularFragment = sourceEntry.renderSpecularFragment;
   computeEntry.customUniforms = sourceEntry.renderUniforms && typeof sourceEntry.renderUniforms === "object"
     ? sourceEntry.renderUniforms
     : null;

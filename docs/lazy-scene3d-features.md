@@ -87,8 +87,46 @@ component SlotControl(props: SlotControlProps) {
   - `field/gpu_wire.go` (`PackTexture3DData`, `NewSteeringBridge`) aligns `texture_3d` voxel uploads to 256-byte WebGPU row pitch with zero CPU readback for crowd/foliage steering.
 - **Procedural `.elio` Material & Terrain Synth (`assetpipe/synth`)**:
   - `synth.Compile(&recipe)` and `synth.EncodeBinary(&recipe)` compile compact (< 2 KiB `"ELSY"` v1) DAG recipes (`OpPerlin`, `OpFBM`, `OpVoronoi`, `OpWarp`, `OpBlend`, `OpColorRamp`, `OpLevels`, `OpTerrainSplat`) with automatic height-derived normal, roughness, and AO channels (`OpNormalFromHeight`, `OpRoughnessFromHeight`, `OpAOFromHeight`).
+  - The browser builds the textures on WebGPU and WebGL2 from the recipes in `scene.ElioSynthConfig.Recipes`, and a material takes them by name:
+
+    ```go
+    stone := scene.SynthTexture(recipe.Name) // "elio-synth://<name>"
+    props := scene.Props{
+        Environment: scene.Environment{ElioSynth: &scene.ElioSynthConfig{
+            Enabled: true, NormalMap: true, ORMMap: true, GenerateMips: true,
+            Recipes: []any{recipe},
+        }},
+        Graph: scene.NewGraph(scene.Mesh{
+            Geometry: scene.BoxGeometry{Width: 2, Height: 2, Depth: 2},
+            Material: scene.StandardMaterial{Roughness: 1, Texture: stone},
+        }),
+    }
+    ```
+
+    `NormalMap` and `ORMMap` fill the other map slots of a material whose `Texture` names a recipe. `Resolution` (default 512) applies to recipes without one, and `Format` is `rgba8unorm` or `rgba16float`. A texture that names a recipe stays empty, and the server logs it, unless `ElioSynth` is enabled.
 
 ---
+
+### Elio VFX particle fountain
+
+`scene.ElioVFXConfig` adds particles that are simulated on the GPU. It needs compute shaders, so it draws on WebGPU only. A scene that turns it on reports `elio-vfx` under `backendCaps.degraded.webgl`.
+
+```go
+floor := 0.0
+props := scene.Props{Environment: scene.Environment{ElioVFX: &scene.ElioVFXConfig{
+    Enabled:        true,
+    Position:       scene.Vec3(0, 2, 0),
+    Rate:           800, // particles each second
+    Color:          "orange",
+    Floor:          &floor,
+    DepthCollision: true, // bounce off what the camera sees
+    RibbonTrails:   true,
+    XPBDCloth:      true,
+    Cloth:          scene.ElioCloth{Position: scene.Vec3(2, 3, 0)},
+}}}
+```
+
+Each part is off until its field turns it on. The Go comments on `ElioVFXConfig` give every default and limit.
 
 ## 5. Content-Gated Rendering: VisBuffer, VSM, TAAU, Hair/SSS, GI & Path Tracer (`scene`, `island`, `assetpipe/meshlet`)
 

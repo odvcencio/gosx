@@ -939,6 +939,10 @@ type ComputeParticlesIR struct {
 	RenderShaderLayout      map[string]any    `json:"renderShaderLayout,omitempty"`
 	RenderShaderSource      string            `json:"renderShaderSource,omitempty"`
 	RenderShaderSourceFiles map[string]string `json:"renderShaderSourceFiles,omitempty"`
+	// The RenderSpecularFragment variants replace the render fragment shader
+	// while specular bloom is on and writes color and specular targets.
+	RenderSpecularFragment     string `json:"renderSpecularFragment,omitempty"`
+	RenderSpecularFragmentWGSL string `json:"renderSpecularFragmentWGSL,omitempty"`
 }
 
 // WaterSystemIR declares a GPU heightfield water simulation and its optical
@@ -1351,6 +1355,7 @@ func (p Props) SceneIR() SceneIR {
 func (p Props) completeSceneIR(ir SceneIR, composition *Composition) SceneIR {
 	ir.Environment = p.Environment.sceneIR()
 	applyPropsLazyConfigs(&ir.Environment, p)
+	applySynthMaps(&ir)
 	ir.PostEffects = p.PostFX.sceneIR()
 	{
 		before := len(ir.MaterialTracks)
@@ -1394,6 +1399,7 @@ func (p Props) completeSceneIR(ir SceneIR, composition *Composition) SceneIR {
 	ir.Deformables = deformablesSceneIR(p.Deformables)
 	if len(p.Splats) > 0 {
 		ir.Splats = append([]SplatIR(nil), p.Splats...)
+		anchorSplatGroups(&ir, p.Graph)
 	}
 	ir.GPUDriven = gpuDrivenMode(p.GPUDriven, ir.Environment.GPUDriven).sceneIR()
 	ir.QualityLadder = qualityLadderSceneIR(p.QualityLadder)
@@ -3331,6 +3337,8 @@ func (item ComputeParticlesIR) legacyProps() map[string]any {
 	setString(record, "renderFragmentRef", item.RenderFragmentRef)
 	setString(record, "renderVertexWGSLRef", item.RenderVertexWGSLRef)
 	setString(record, "renderFragmentWGSLRef", item.RenderFragmentWGSLRef)
+	setString(record, "renderSpecularFragment", item.RenderSpecularFragment)
+	setString(record, "renderSpecularFragmentWGSL", item.RenderSpecularFragmentWGSL)
 	if len(item.RenderUniforms) > 0 {
 		record["renderUniforms"] = item.RenderUniforms
 	}
@@ -4171,6 +4179,7 @@ var collectFeatureOrder = []capability.Feature{
 	capability.FeatureMipStreaming,
 	capability.FeatureManyLights,
 	capability.FeatureTemporalUpscale,
+	capability.FeatureElioVFX,
 	capability.FeatureRectAreaLight,
 	capability.FeatureRectAreaSpecular,
 	capability.FeatureLightProbeSH,
@@ -4407,6 +4416,9 @@ func collectFeatures(ir SceneIR) []capability.Feature {
 				seen[capability.FeatureTemporalUpscale] = true
 			}
 		}
+	}
+	if ir.Environment.ElioVFX != nil {
+		seen[capability.FeatureElioVFX] = true
 	}
 	if sceneIRUsesMipStreaming(ir) {
 		seen[capability.FeatureMipStreaming] = true

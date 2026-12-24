@@ -142,3 +142,17 @@ test("WebGL2 draws hard sprites when the scene renders straight to the canvas", 
     assert.equal(h.gl.ops.some((op) => op[0] === "blitFramebuffer"), false);
   } finally { h.renderer.dispose(); }
 });
+
+// Particles that wait or have ended keep a place in the draw, with no opacity.
+// Without blending they would show as full-colour dots.
+test("both backends skip a point that has faded out", async () => {
+  const gl = webglHarness([]);
+  const gpu = await renderWebGPU([particles({ color: "#ffffff", size: 4 })]);
+  try {
+    gl.frame(); await flushAsyncWork(); gl.frame();
+    const glsl = gl.sources.find((source: string) => source.includes("vec4 pointsShade()"));
+    assert.match(glsl, /alpha \*= v_color\.a \* u_opacity;[^}]*if \(alpha <= 0\.003\) discard;/);
+    const wgsl = gpu.fake.state.shaderModules.map((module: any) => module.code || module.desc?.code || "").find((code: string) => code.includes("fn pointsShade("));
+    assert.match(wgsl, /if \(alpha <= 0\.003\) \{\s*discard;/);
+  } finally { gl.renderer.dispose(); gpu.renderer.dispose(); }
+});

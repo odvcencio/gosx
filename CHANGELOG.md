@@ -56,6 +56,7 @@
 - **Scene settings written as JSON (`scene`):**
   - `scene.GPUDrivenBatch`, `scene.GPUDrivenLODLevel`, `scene.WaterCaustics`, `scene.WaterWakeConfig` and `scene.WaterWakeEmitter` now encode to lowerCamel JSON keys and leave out most zero values. Code that reads the old Go field names from this JSON must use the new keys. Decoding old JSON still works.
   - `scene.VisBufferConfig` no longer writes or reads `hiZOcclusion` and `forwardFallback`, which have no effect.
+  - `scene.ElioSynthConfig` always writes `generateMips`, `normalMap` and `ormMap`, also when they are false. The browser turns a missing one on.
 
 ### Added
 
@@ -80,6 +81,13 @@
   - `Props.OffscreenWorker` draws a scene in a worker. Scenes with splats, text atlases, water, deformables, HTML textures or DOM-region effects stay on the main thread.
 - **External frame loops (`client/runtime/scene3d`):**
   - `handle.setFrameDriver` lets a host drive the frames of a mounted scene. See `docs/engine-frame-loop.md`.
+- **`scene.Zero` (`scene`):**
+  - Many number fields read 0 as "not set" and use their default. `scene.Zero` asks for a real 0, for example `scene.Vignette{Intensity: scene.Zero}`.
+- **Splats and sound (`scene`):**
+  - `scene.SplatSHNone` draws a splat without spherical harmonics. `scene.AudioCue.NoLoop` plays a looping clip once.
+- **Elio VFX and Elio Synth (`scene`):**
+  - `scene.ElioVFXConfig` has the new fields `Position`, `Radius`, `Rate`, `Color`, `Gravity`, `Floor` and `Cloth`. Elio VFX needs WebGPU; a page on WebGL2 logs that it is missing.
+  - `scene.SynthTexture(recipe)` uses an Elio Synth recipe as a material texture on WebGPU and WebGL2.
 
 ### Changed
 
@@ -109,6 +117,10 @@
   - A page with a 3D scene preloads the renderer it will use, so `EnableScene3DBackendPreload` has no effect any more.
   - Camera controls, pointer input, WebGPU post effects, crowds, live model updates, the stats overlay, the worker host, the GPU-driven host and the XR session are files of their own now. The core 3D file is 14 KB smaller (Brotli).
   - A page lists only the files that its scene uses. A feature that starts later finds its file through `scene3d-chunks.<hash>.json`. Pages that GoSX renders need no change. If you write the script tags yourself, also serve that index and the new `bootstrap-feature-scene3d-*.js` files.
+- **Deformable splats (`client/runtime/scene3d`):**
+  - `YoungsModulus`, `PoissonRatio` and `Density` now all change how a body moves, so a deformable splat moves differently than before. Changing them on a live scene starts the body again from rest.
+- **Elio VFX defaults (`scene`):**
+  - Ribbons, cloth, depth collision and the floor at y = 0 ran even when a scene did not ask for them. They are off now unless you set them.
 
 ### Fixed
 
@@ -134,6 +146,20 @@
   - The browser looked for the neural-splat file under a misspelled name, so it never used the address in the page.
 - **Shadowed instance batches (`client/runtime/scene3d`):**
   - On WebGPU, a batch of 4,096 or more instances that casts shadows skipped its culling step and could draw old data.
+- **Splat settings that did nothing (`scene`, `client/runtime/scene3d`):**
+  - `Opacity`, `Tint`, `PointScale`, `SHDegree`, `ClipMin` and `ClipMax` now change the picture, and WebGL2 draws spherical harmonics as WebGPU does.
+  - A splat follows its `ParentNode`, shows its `FallbackPosterURL` until it has loaded, and reacts to create, patch, transform and remove commands.
+- **Splats that drew twice (`client/runtime/scene3d`):**
+  - On WebGPU, a splat outside the view could make the last splat of a cloud of up to 4,096 draw twice, too large and too bright.
+- **Sound settings that did nothing (`scene`, `client/js/bootstrap-src`):**
+  - Envelopes of synth layers, tone delays and the `Depth` of a cue are heard now. The rate of a synth layer ranges from 0.05 to 4.
+  - `Preload` and `ContentType` of a clip are used, and a scene that mounts again keeps the volume and mute that the player set.
+- **Effect settings that did nothing (`scene`, `client/runtime/scene3d`):**
+  - Elio VFX: depth collision, distance-field collision, ribbons, cloth and culling can each be switched on alone.
+  - Particles: `Once`, `Bounds`, `Scatter`, an odd number of spiral arms, the default turbulence frequency and specular render fragments work. Soft particles fade only by depth.
+  - On WebGL2, particles and points that have faded out no longer draw. Without a blend mode, a burst that had ended left a dot at its emitter.
+  - Decals: angle fade and hard edges are right on WebGPU. A pool, decal or material name that is left out is logged.
+  - Terrain: changes of its look apply to a live scene. Ribbons without an ID get one, and scatter species that are too dense are logged.
 - **Glass on WebGPU (`client/runtime/scene3d`):**
   - A `StandardMaterial` with `Transmission` showed only the light around it, so clear glass in front of a red wall was white. It now shows the scene behind it, as on WebGL2.
 

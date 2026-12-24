@@ -27,6 +27,8 @@ void main() {
   v_ax = normalize(a_m0.xyz); v_ay = normalize(a_m1.xyz); v_az = normalize(a_m2.xyz);
 }`;
 
+  // Pick the closest valid surface before unprojecting. A clear texel
+  // represents sky and may unproject to infinity with a reversed camera.
   const FRAG = `#version 300 es
 precision highp float;
 precision highp int;
@@ -48,8 +50,6 @@ vec3 worldAt(ivec2 t, float d) {
   vec4 w = u_invViewProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
   return w.xyz / w.w;
 }
-// Pick the closest valid surface before unprojecting. A clear texel
-// represents sky and may unproject to infinity with a reversed camera.
 vec3 decalGradient(ivec2 tc, ivec2 axis, vec3 p, float center) {
   ivec2 prev = tc - axis, next = tc + axis;
   ivec2 size = textureSize(u_depth, 0);
@@ -75,8 +75,8 @@ void main() {
   vec3 n = norm2 > 1e-16 ? gradient * inversesqrt(norm2) : normalize(u_eye - p);
   vec3 toEye = u_eye - p;
   if (dot(n, toEye) < 0.0) n = -n;
-  float facing = abs(dot(n, normalize(toEye)));
-  float angle = smoothstep(u_fade.y, u_fade.x, facing);
+  vec3 axis = normalize(vec3(inv[0][2], inv[1][2], inv[2][2]));
+  float angle = smoothstep(u_fade.y, u_fade.x, dot(n, axis));
   float e = max(u_fade.z, 1e-4);
   vec3 edgeDist = vec3(0.5) - abs(lp);
   float edge = smoothstep(0.0, e + fwidth(min(edgeDist.x, min(edgeDist.y, edgeDist.z))), min(edgeDist.x, min(edgeDist.y, edgeDist.z)));

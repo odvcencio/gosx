@@ -313,17 +313,61 @@ func (c *PathTracerConfig) IsEnabled() bool {
 	return c != nil && c.Enabled
 }
 
-// ElioVFXConfig opts a Scene3D into the Niagara-class WebGPU VFX runtime
-// (alive/dead atomic compaction, indirect dispatch, depth/SDF collision,
-// GPU ribbon trails, and XPBD cloth constraints).
+// ElioVFXConfig adds a particle fountain simulated on the GPU. It needs compute
+// shaders, so it draws on WebGPU only; a page on WebGL2 shows the scene without
+// it.
 type ElioVFXConfig struct {
-	Enabled         bool `json:"enabled,omitempty"`
-	MaxParticles    int  `json:"maxParticles,omitempty"`
-	DepthCollision  bool `json:"depthCollision,omitempty"`
-	SDFCollision    bool `json:"sdfCollision,omitempty"`
-	RibbonTrails    bool `json:"ribbonTrails,omitempty"`
-	XPBDCloth       bool `json:"xpbdCloth,omitempty"`
+	Enabled bool `json:"enabled,omitempty"`
+	// MaxParticles is the most particles alive at once, 64 to 1048576. Zero
+	// means 4096.
+	MaxParticles int `json:"maxParticles,omitempty"`
+	// Position is the middle of the emitter disc.
+	Position Vector3 `json:"position"`
+	// Radius is the radius of the emitter disc. Zero means 0.5; scene.Zero
+	// emits from one point.
+	Radius float64 `json:"radius,omitempty"`
+	// Rate is particles born each second. Zero means 3840; scene.Zero emits
+	// none.
+	Rate float64 `json:"rate,omitempty"`
+	// Color is any CSS color. Empty means warm orange.
+	Color string `json:"color,omitempty"`
+	// Gravity accelerates the particles. The zero vector means {Y: -9.81};
+	// {Y: scene.Zero} turns gravity off.
+	Gravity Vector3 `json:"gravity"`
+	// Floor, when set, is the height of a level floor that particles and cloth
+	// cannot pass.
+	Floor *float64 `json:"floor,omitempty"`
+	// DepthCollision bounces particles off the surfaces the camera sees. A
+	// particle more than 0.5 units behind one passes by.
+	DepthCollision bool `json:"depthCollision,omitempty"`
+	// SDFCollision bounces particles off the scene's meshes, seen or not, using
+	// a 64-cell distance volume of at most 100000 triangles. Instanced meshes
+	// are not in it. The volume is built a few milliseconds in each frame, so
+	// it trails a moving mesh, and a large scene collides only after its first
+	// volume is ready.
+	SDFCollision bool `json:"sdfCollision,omitempty"`
+	// RibbonTrails draws a tapering trail behind each particle, for the first
+	// 16384 particles.
+	RibbonTrails bool `json:"ribbonTrails,omitempty"`
+	// XPBDCloth adds the sheet that Cloth describes.
+	XPBDCloth bool      `json:"xpbdCloth,omitempty"`
+	Cloth     ElioCloth `json:"cloth"`
+	// IndirectCulling draws only the particles inside the camera's view.
 	IndirectCulling bool `json:"indirectCulling,omitempty"`
+}
+
+// ElioCloth is a sheet that hangs from its top edge, for ElioVFXConfig.XPBDCloth.
+type ElioCloth struct {
+	// Position is the middle of the pinned top edge.
+	Position Vector3 `json:"position"`
+	// Width and Height are its size in scene units. Zero means 2.
+	Width  float64 `json:"width,omitempty"`
+	Height float64 `json:"height,omitempty"`
+	// Columns and Rows are its points across and down, 2 to 32. Zero means 16.
+	Columns int `json:"columns,omitempty"`
+	Rows    int `json:"rows,omitempty"`
+	// Color is any CSS color. Empty means brick red.
+	Color string `json:"color,omitempty"`
 }
 
 // IsEnabled reports whether c explicitly opts into Elio Niagara VFX.
@@ -331,16 +375,81 @@ func (c *ElioVFXConfig) IsEnabled() bool {
 	return c != nil && c.Enabled
 }
 
-// ElioSynthConfig opts a Scene3D into procedural .elio Substance-class
-// GPU material and terrain texture synthesis.
+// ElioSynthConfig builds material textures in the browser from small recipes,
+// on WebGPU and WebGL2. A material takes a recipe's maps by naming it with
+// SynthTexture.
 type ElioSynthConfig struct {
-	Enabled      bool   `json:"enabled,omitempty"`
-	Resolution   int    `json:"resolution,omitempty"`
-	Format       string `json:"format,omitempty"`
-	GenerateMips bool   `json:"generateMips,omitempty"`
-	NormalMap    bool   `json:"normalMap,omitempty"`
-	ORMMap       bool   `json:"ormMap,omitempty"`
-	Recipes      []any  `json:"recipes,omitempty"`
+	Enabled bool `json:"enabled,omitempty"`
+	// Resolution is the side of the textures, in texels, of a recipe that gives
+	// no resolution of its own: a power of two, at least 16. Zero means 512.
+	Resolution int `json:"resolution,omitempty"`
+	// Format is "rgba8unorm" (the default) or "rgba16float". The browser logs
+	// a warning and uses rgba8unorm for any other name.
+	Format string `json:"format,omitempty"`
+	// GenerateMips gives the textures mip levels, which stops distant surfaces
+	// from sparkling.
+	GenerateMips bool `json:"generateMips"`
+	// NormalMap gives a material that names a recipe in Texture the recipe's
+	// normal map too, unless it sets NormalMap itself.
+	NormalMap bool `json:"normalMap"`
+	// ORMMap does the same for the roughness, metalness and ambient occlusion
+	// maps.
+	ORMMap bool `json:"ormMap"`
+	// Recipes are the graphs to build: each a synth.Recipe or the bytes of
+	// synth.EncodeBinary. A colour ramp keeps at most 8 stops.
+	Recipes []any `json:"recipes,omitempty"`
+}
+
+// synthTextureScheme starts the texture name of an Elio Synth recipe.
+const synthTextureScheme = "elio-synth://"
+
+// SynthTexture names the maps of an ElioSynthConfig recipe, for use as a
+// material texture. The slot picks the map: base colour in Texture, normals in
+// NormalMap, and the packed roughness, metalness and occlusion map in
+// RoughnessMap, MetalnessMap or OcclusionMap. The texture stays empty, and the
+// server logs it, unless Environment.ElioSynth is enabled.
+func SynthTexture(recipe string) string { return synthTextureScheme + recipe }
+
+// applySynthMaps fills the empty map slots of every material that takes its base
+// colour from a recipe.
+func applySynthMaps(ir *SceneIR) {
+	cfg := ir.Environment.ElioSynth
+	fill := func(base string, normal, roughness, metalness, occlusion *string) {
+		if !cfg.IsEnabled() {
+			for _, name := range []string{base, *normal, *roughness, *metalness, *occlusion} {
+				if strings.HasPrefix(name, synthTextureScheme) {
+					logOnce("scene: texture %q stays empty: Environment.ElioSynth is not enabled", name)
+				}
+			}
+		}
+		if cfg == nil || !strings.HasPrefix(base, synthTextureScheme) {
+			return
+		}
+		slots := []*string{}
+		if cfg.NormalMap {
+			slots = append(slots, normal)
+		}
+		if cfg.ORMMap {
+			slots = append(slots, roughness, metalness, occlusion)
+		}
+		for _, slot := range slots {
+			if *slot == "" {
+				*slot = base
+			}
+		}
+	}
+	for i := range ir.Objects {
+		o := &ir.Objects[i]
+		fill(o.Texture, &o.NormalMap, &o.RoughnessMap, &o.MetalnessMap, &o.OcclusionMap)
+	}
+	for i := range ir.InstancedMeshes {
+		m := &ir.InstancedMeshes[i]
+		fill(m.Texture, &m.NormalMap, &m.RoughnessMap, &m.MetalnessMap, &m.OcclusionMap)
+	}
+	for i := range ir.InstancedGLBMeshes {
+		m := &ir.InstancedGLBMeshes[i]
+		fill(m.Texture, &m.NormalMap, &m.RoughnessMap, &m.MetalnessMap, &m.OcclusionMap)
+	}
 }
 
 // IsEnabled reports whether c explicitly opts into Elio procedural synthesis.
@@ -897,7 +1006,7 @@ func parseLazyEnvelope(env *rawLazyEnvelope) LazyFeatures {
 		out.Flags.ElioVFX = true
 	}
 
-	if cfg, ok := decodeOptInConfigTwo[ElioSynthConfig](env.ElioSynth, env.ElioSynthKebab, func(c *ElioSynthConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
+	if cfg, ok := decodeOptInConfigTwo[ElioSynthConfig](env.ElioSynth, env.ElioSynthKebab, enableElioSynth); ok && cfg.IsEnabled() {
 		out.ElioSynth = cfg
 		out.Flags.ElioSynth = true
 	} else if cfg, ok := firstNodeElioSynth(env.Materials, env.Objects); ok {
@@ -955,7 +1064,7 @@ func firstNodeElioVFX(groups ...[]rawLazyNode) (*ElioVFXConfig, bool) {
 func firstNodeElioSynth(groups ...[]rawLazyNode) (*ElioSynthConfig, bool) {
 	for _, group := range groups {
 		for i := range group {
-			if cfg, ok := decodeOptInConfigTwo[ElioSynthConfig](group[i].ElioSynth, group[i].ElioSynthKebab, func(c *ElioSynthConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
+			if cfg, ok := decodeOptInConfigTwo[ElioSynthConfig](group[i].ElioSynth, group[i].ElioSynthKebab, enableElioSynth); ok && cfg.IsEnabled() {
 				return cfg, true
 			}
 		}
@@ -970,6 +1079,11 @@ func hasEnabledPostEffectKind(effects []rawLazyPostEffect, kind string) bool {
 		}
 	}
 	return false
+}
+
+// enableElioSynth is the bare "elioSynth": true form: every map and mips on.
+func enableElioSynth(c *ElioSynthConfig) {
+	*c = ElioSynthConfig{Enabled: true, GenerateMips: true, NormalMap: true, ORMMap: true}
 }
 
 func decodeOptInConfigTwo[T any](primary, fallback json.RawMessage, enable func(*T)) (*T, bool) {

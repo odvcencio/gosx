@@ -1,6 +1,8 @@
 package scene
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -16,6 +18,7 @@ func TestSplatValidationAndLowering(t *testing.T) {
 		{UpAxis: "y"},
 		{Src: "cloud.ply", UpAxis: "x"},
 		{Src: "cloud.ply", SHDegree: 4},
+		{Src: "cloud.ply", SHDegree: -2},
 		{Src: "cloud.ply", Opacity: -1},
 		{Src: "cloud.ply", PointScale: -1},
 	} {
@@ -71,5 +74,75 @@ func TestSplatRelightModelAndLazyChunk(t *testing.T) {
 	mix = 1.2
 	if ValidateSplat(*node.Splat) == nil {
 		t.Fatal("invalid intrinsic mix accepted")
+	}
+}
+
+func TestSplatSettingsArrive(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		splat SplatIR
+		want  string
+	}{
+		{"opacity zero", SplatIR{Opacity: Zero}, `"opacity":1e-30`},
+		{"point scale zero", SplatIR{PointScale: Zero}, `"pointScale":1e-30`},
+		{"degree zero", SplatIR{SHDegree: SplatSHNone}, `"shDegree":-1`},
+		{"parent", SplatIR{ParentNode: "turntable"}, `"parentNode":"turntable"`},
+		{"clip", SplatIR{ClipMin: &[3]float64{0, -1, 0}}, `"clipMin":[0,-1,0]`},
+		{"poisson ratio zero", SplatIR{Deformable: &SplatDeformConfig{PoissonRatio: Zero}}, `"poissonRatio":1e-30`},
+		{"floor at zero", SplatIR{Deformable: &SplatDeformConfig{FloorY: Zero}}, `"floorY":1e-30`},
+	} {
+		c.splat.ID, c.splat.Src = "s", "s.ply"
+		raw, err := json.Marshal(Props{Splats: []SplatIR{c.splat}}.SceneIR())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), c.want) {
+			t.Errorf("%s: %s is missing from %s", c.name, c.want, raw)
+		}
+		if err := ValidateSplat(*splatToIRNode(c.splat).Splat); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
+// A group that never moves is flattened away, so lowering records the ones a
+// splat names; otherwise the browser has nothing to place the splat under.
+func TestSplatParentGroupsAreRecorded(t *testing.T) {
+	props := func(y float64, parent string) Props {
+		return Props{
+			Graph: NewGraph(Group{Position: Vec3(1, 0, 0), Children: []Node{
+				Group{ID: "carrier", Position: Vec3(0, y, 0), Scale: Vec3(2, 2, 2)},
+			}}),
+			Splats: []SplatIR{{ID: "cloud", Src: "cloud.ply", ParentNode: parent}},
+		}
+	}
+	for name, ir := range map[string]SceneIR{
+		"unchecked": props(0.5, "carrier").SceneIR(),
+		"compiled": func() SceneIR {
+			compiled, err := Compile(props(0.5, "carrier"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return compiled.IR
+		}(),
+	} {
+		if len(ir.Groups) != 1 || ir.Groups[0].ID != "carrier" {
+			t.Fatalf("%s: groups %#v", name, ir.Groups)
+		}
+		world, err := GroupWorldMatrices(ir.Groups, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := world["carrier"]
+		if got[0] != 2 || got[12] != 1 || got[13] != 0.5 || got[14] != 0 {
+			t.Errorf("%s: carrier is at %v", name, got)
+		}
+	}
+	if groups := props(0.5, "").SceneIR().Groups; len(groups) != 0 {
+		t.Errorf("a group no splat names is recorded: %#v", groups)
+	}
+	moved := DiffScene(props(0.5, "carrier").SceneIR(), props(0.9, "carrier").SceneIR(), DiffOptions{}).Commands
+	if len(moved) != 1 || moved[0].Kind != CommandSetGroups {
+		t.Errorf("moving the group sends %#v", moved)
 	}
 }

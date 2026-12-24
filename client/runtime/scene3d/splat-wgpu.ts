@@ -12,6 +12,18 @@ import { SPLAT_SORT_KEYS_WGSL, SPLAT_STREAM_KEYS_WGSL, SPLAT_SORT_KEYS_F16_WGSL,
 
 export type { SplatShadowMode, SplatShadowOptions };
 
+/** The camera position in the space the view matrix starts from, also when that space is scaled. */
+function splatEye(view: ArrayLike<number>): [number, number, number] {
+  const [a, b, c, , d, e, f, , g, h, i, , x, y, z] = Array.from(view) as number[];
+  const A = e! * i! - f! * h!, B = f! * g! - d! * i!, C = d! * h! - e! * g!;
+  const det = a! * A + b! * B + c! * C || 1;
+  return [
+    -(A * x! + B * y! + C * z!) / det,
+    -((c! * h! - b! * i!) * x! + (a! * i! - c! * g!) * y! + (b! * g! - a! * h!) * z!) / det,
+    -((b! * f! - c! * e!) * x! + (c! * d! - a! * f!) * y! + (a! * e! - b! * d!) * z!) / det,
+  ];
+}
+
 export interface SplatShadowResources {
   /** Depth texture view bound at @group(1) @binding(1) for shadow receiving. */
   shadowMapView: any;
@@ -476,10 +488,7 @@ export function createWebGPUSplatPass(
   function writeCamera(camera: SplatCameraUniforms, viewProj: ArrayLike<number>, view: ArrayLike<number>, useRelit: boolean) {
     for (let i = 0; i < 16; i++) { cameraData[i] = viewProj[i]!; cameraData[i + 16] = view[i]!; }
     cameraData.set(camera.focal, 32); cameraData.set(camera.viewport, 34);
-    const tx = Number(view[12] ?? 0), ty = Number(view[13] ?? 0), tz = Number(view[14] ?? 0);
-    cameraData[36] = -(view[0]! * tx + view[1]! * ty + view[2]! * tz);
-    cameraData[37] = -(view[4]! * tx + view[5]! * ty + view[6]! * tz);
-    cameraData[38] = -(view[8]! * tx + view[9]! * ty + view[10]! * tz);
+    cameraData.set(splatEye(view), 36);
     cameraDataU32[40] = useRelit ? 0 : shBands;
     device.queue.writeBuffer(cameraBuffer, 0, cameraData);
   }
