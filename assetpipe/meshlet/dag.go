@@ -1,33 +1,33 @@
 package meshlet
 
 import (
-	"container/heap"
 	"fmt"
 	"math"
 	"runtime"
 	"sort"
 	"sync"
+	"sync/atomic"
 )
 
 // DAGOptions controls hierarchical LOD cluster DAG construction.
 type DAGOptions struct {
 	MeshletOptions Options
-	GroupSize      int     // child clusters merged per group (default 4, min 2)
+	GroupSize      int     // child clusters merged per group (default 16, min 2)
 	SimplifyRatio  float64 // target triangle retention per LOD step (default 0.5)
-	MaxLevels      int     // maximum DAG hierarchy levels (default 12)
+	MaxLevels      int     // maximum DAG hierarchy levels (default 24)
 }
 
 func (o DAGOptions) normalized() DAGOptions {
 	out := o
 	out.MeshletOptions = o.MeshletOptions.normalized()
 	if out.GroupSize < 2 {
-		out.GroupSize = 4
+		out.GroupSize = 16
 	}
 	if out.SimplifyRatio <= 0.1 || out.SimplifyRatio >= 0.95 {
 		out.SimplifyRatio = 0.5
 	}
 	if out.MaxLevels <= 0 {
-		out.MaxLevels = 12
+		out.MaxLevels = 24
 	}
 	return out
 }
@@ -41,7 +41,8 @@ type ClusterNode struct {
 	Meshlet        Meshlet
 	ChildIDs       []uint32
 	ParentIDs      []uint32
-	ParentBounds   Bounds
+	LODBounds      Bounds // where LODError is measured from; equal for a whole group
+	ParentBounds   Bounds // where ParentError is measured from; contains LODBounds
 	LODError       float32
 	ParentError    float32
 	SourceVertices []float32 // positions used by this cluster (for self-contained inspection)
@@ -63,333 +64,294 @@ type DAGResult struct {
 	Groups     []ClusterGroup
 	LevelCount int
 	RootIDs    []uint32
-	Positions  []float32 // deduplicated vertex positions across all LOD levels
+	Positions  []float32 // the mesh's vertices, which every level indexes
 	Normals    []float32
 	UVs        []float32
 	Tangents   []float32
 }
 
-// BuildDAG constructs a deterministic Nanite-style hierarchical LOD cluster DAG.
+// BuildDAG builds a deterministic Nanite-style hierarchy of LOD clusters.
+//
+// Each level joins neighbouring clusters into groups, halves the triangles of
+// each group while its border with other groups stays exact, and splits the
+// result into new clusters. The next level groups differently, so a border that
+// was kept once can go later, and a closed surface ends as a handful of
+// triangles. Every level reads the mesh's own vertices.
+//
+// LODError is a distance in the units of the mesh. A cluster stands for its
+// surface where the error of its own group is small enough on screen and the
+// error of its parent group is not. Both are measured on group bounds that
+// contain the bounds below them, so the choice can differ across one mesh
+// without a crack.
 func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 	o := opts.normalized()
-	base, err := Build(mesh, o.MeshletOptions)
-	if err != nil {
+	if err := checkMesh(mesh); err != nil {
 		return DAGResult{}, err
 	}
-	if len(base.Meshlets) == 0 {
+	if len(mesh.Indices) == 0 {
 		return DAGResult{}, nil
 	}
-
-	// Copy attributes into mutable DAG-wide vertex pool so coarser LODs can append optimal QEM vertices.
-	dagPositions := append([]float32(nil), mesh.Positions...)
 	vCount := mesh.VertexCount()
-	var dagNormals []float32
+	pool := mesh
+	pool.Positions = append([]float32(nil), mesh.Positions...)
 	if len(mesh.Normals) < vCount*3 {
-		dagNormals = computeSmoothNormals(dagPositions, mesh.Indices, vCount)
+		pool.Normals = computeSmoothNormals(pool.Positions, mesh.Indices, vCount)
 	} else {
-		dagNormals = append([]float32(nil), mesh.Normals[:vCount*3]...)
+		pool.Normals = append([]float32(nil), mesh.Normals[:vCount*3]...)
 	}
-	dagUVs := make([]float32, vCount*2)
+	pool.UVs = make([]float32, vCount*2)
 	if len(mesh.UVs) >= vCount*2 {
-		copy(dagUVs, mesh.UVs[:vCount*2])
+		copy(pool.UVs, mesh.UVs[:vCount*2])
 	}
-	dagTangents := make([]float32, vCount*4)
+	pool.Tangents = make([]float32, vCount*4)
 	if len(mesh.Tangents) >= vCount*4 {
-		copy(dagTangents, mesh.Tangents[:vCount*4])
+		copy(pool.Tangents, mesh.Tangents[:vCount*4])
 	} else {
 		for v := 0; v < vCount; v++ {
-			dagTangents[v*4+0] = 1
-			dagTangents[v*4+3] = 1
+			pool.Tangents[v*4+0] = 1
+			pool.Tangents[v*4+3] = 1
 		}
 	}
+	point := weldPositions(pool.Positions)
 
-	nodes := make([]ClusterNode, 0, len(base.Meshlets)*2)
-	var groups []ClusterGroup
-
-	frontier := make([]uint32, 0, len(base.Meshlets))
-	for _, m := range base.Meshlets {
+	base := splitMesh(mesh, point, o.MeshletOptions)
+	nodes := make([]ClusterNode, 0, len(base)*2)
+	frontier := make([]uint32, 0, len(base))
+	for _, m := range base {
 		id := uint32(len(nodes))
 		m.ID = id
-		m.Level = 0
-		m.LODError = 0
-		m.ParentError = math.MaxFloat32
 		nodes = append(nodes, ClusterNode{
 			ID:           id,
-			Level:        0,
 			GroupID:      -1,
 			ChildGroupID: -1,
 			Meshlet:      m,
-			LODError:     0,
+			LODBounds:    m.Bounds,
+			ParentBounds: m.Bounds,
 			ParentError:  math.MaxFloat32,
 		})
 		frontier = append(frontier, id)
 	}
 
-	maxLevel := 0
+	var groups []ClusterGroup
+	levels := 1
 	for level := 0; level < o.MaxLevels && len(frontier) > 1; level++ {
-		// Partition frontier into deterministic spatial groups via 3D Morton code of cluster centers.
-		grouped := partitionFrontierDeterministic(nodes, frontier, o.GroupSize)
-
-		// Track global vertex usage across groups on this frontier level so shared group boundary vertices stay locked.
-		currVertTotal := len(dagPositions) / 3
-		vertGroupOwner := make([]int32, currVertTotal)
-		for i := range vertGroupOwner {
-			vertGroupOwner[i] = -1
-		}
-		vertSharedAcrossGroups := make([]bool, currVertTotal)
-		for gIdx, gClusters := range grouped {
-			gid := int32(gIdx)
-			for _, cid := range gClusters {
-				for _, gv := range nodes[cid].Meshlet.Vertices {
-					if vertGroupOwner[gv] == -1 || vertGroupOwner[gv] == gid {
-						vertGroupOwner[gv] = gid
-					} else {
-						vertSharedAcrossGroups[gv] = true
-					}
-				}
-			}
+		grouped := groupClusters(nodes, frontier, point, o.GroupSize)
+		shared := sharedPoints(nodes, grouped, point)
+		simplified := make([]groupLevel, len(grouped))
+		if err := eachGroup(len(grouped), func(i int) error {
+			var err error
+			simplified[i], err = simplifyGroup(pool, nodes, grouped[i], point, shared, o)
+			return err
+		}); err != nil {
+			return DAGResult{}, err
 		}
 
-		// Reuse the ownership array after marking the boundary. Each group
-		// touches only its own vertices, even in a very large hierarchy.
-		globalToLocal := vertGroupOwner
-		clear(globalToLocal)
-		nextFrontier := make([]uint32, 0, len(frontier))
-		levelTrisBefore := 0
-		levelTrisAfter := 0
-
-		type preparedGroup struct {
-			clusters      []uint32
-			groupID       int32
-			localToGlobal []uint32
-			mergedTris    []uint32
-			maxChildErr   float32
-			groupBounds   Bounds
-			subPositions  []float32
-			subLocked     []bool
-			targetTris    int
-		}
-		type simplifiedGroup struct {
-			mesh   Mesh
-			err    float64
-			blends []qemVertBlend
-		}
-		prepared := make([]preparedGroup, 0, len(grouped))
-		for _, gClusters := range grouped {
-			var maxVertices, indexCount int
-			for _, cid := range gClusters {
-				m := &nodes[cid].Meshlet
-				maxVertices += len(m.Vertices)
-				indexCount += len(m.Indices)
-			}
-			levelTrisBefore += indexCount / 3
-			localToGlobal := make([]uint32, 0, maxVertices)
-			mergedTris := make([]uint32, 0, indexCount)
-			var maxChildErr float32
-
-			for _, cid := range gClusters {
-				cn := &nodes[cid]
-				if cn.LODError > maxChildErr {
-					maxChildErr = cn.LODError
-				}
-				m := cn.Meshlet
-				tCount := int(m.TriangleCount)
-				for t := 0; t < tCount; t++ {
-					for k := 0; k < 3; k++ {
-						gv := m.Vertices[m.Indices[t*3+k]]
-						if globalToLocal[gv] == 0 {
-							localToGlobal = append(localToGlobal, gv)
-							globalToLocal[gv] = int32(len(localToGlobal))
-						}
-						mergedTris = append(mergedTris, uint32(globalToLocal[gv]-1))
-					}
-				}
-			}
-
-			subPositions := make([]float32, len(localToGlobal)*3)
-			subLocked := make([]bool, len(localToGlobal))
-			for li, gv := range localToGlobal {
-				globalToLocal[gv] = 0
-				copy(subPositions[li*3:], dagPositions[gv*3:gv*3+3])
-				subLocked[li] = vertSharedAcrossGroups[gv]
-			}
-			targetTris := int(math.Floor(float64(len(mergedTris)/3) * o.SimplifyRatio))
-			if targetTris < 1 {
-				targetTris = 1
-			}
-			prepared = append(prepared, preparedGroup{
-				clusters:      append([]uint32(nil), gClusters...),
-				groupID:       int32(len(groups) + len(prepared)),
-				localToGlobal: localToGlobal,
-				mergedTris:    mergedTris,
-				maxChildErr:   maxChildErr,
-				groupBounds:   computeMeshletBounds(dagPositions, localToGlobal),
-				subPositions:  subPositions,
-				subLocked:     subLocked,
-				targetTris:    targetTris,
-			})
-		}
-
-		simplified := make([]simplifiedGroup, len(prepared))
-		jobs := make(chan int)
-		workers := runtime.GOMAXPROCS(0)
-		if workers < 1 {
-			workers = 1
-		}
-		if workers > len(prepared) {
-			workers = len(prepared)
-		}
-		var wg sync.WaitGroup
-		for worker := 0; worker < workers; worker++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for i := range jobs {
-					group := prepared[i]
-					simplified[i].mesh, simplified[i].err, simplified[i].blends = simplifyDeterministicQEM(group.subPositions, group.mergedTris, group.subLocked, group.targetTris)
-				}
-			}()
-		}
-		for i := range prepared {
-			jobs <- i
-		}
-		close(jobs)
-		wg.Wait()
-
-		for groupIndex, group := range prepared {
-			gClusters := group.clusters
-			groupID := group.groupID
-			localToGlobal := group.localToGlobal
-			mergedTris := group.mergedTris
-			maxChildErr := group.maxChildErr
-			groupBounds := group.groupBounds
-			simpMesh := simplified[groupIndex].mesh
-			simpErr := simplified[groupIndex].err
-			vertBlends := simplified[groupIndex].blends
-
-			// If simplification could not reduce any triangles and group has only 1 cluster, keep frontier leaf as-is.
-			if len(gClusters) == 1 && simpMesh.TriangleCount() >= len(mergedTris)/3 {
-				nextFrontier = append(nextFrontier, gClusters[0])
-				levelTrisAfter += int(nodes[gClusters[0]].Meshlet.TriangleCount)
+		next := make([]uint32, 0, len(frontier))
+		for i, children := range grouped {
+			result := simplified[i]
+			if len(result.meshlets) == 0 {
+				// Nothing to gain here. Another grouping may do better.
+				next = append(next, children...)
 				continue
 			}
-
-			// Append simplified vertices into DAG vertex pool cleanly (interpolating normals/UVs/tangents).
-			baseNewVert := uint32(len(dagPositions) / 3)
-			newVCount := simpMesh.VertexCount()
-			for nv := 0; nv < newVCount; nv++ {
-				b := vertBlends[nv]
-				ga := localToGlobal[b.a]
-				gb := localToGlobal[b.b]
-				t := float32(b.t)
-				dagPositions = append(dagPositions, simpMesh.Positions[nv*3+0], simpMesh.Positions[nv*3+1], simpMesh.Positions[nv*3+2])
-
-				nx := dagNormals[ga*3+0]*(1-t) + dagNormals[gb*3+0]*t
-				ny := dagNormals[ga*3+1]*(1-t) + dagNormals[gb*3+1]*t
-				nz := dagNormals[ga*3+2]*(1-t) + dagNormals[gb*3+2]*t
-				nl := float32(math.Sqrt(float64(nx*nx + ny*ny + nz*nz)))
-				if nl > 1e-6 {
-					nx, ny, nz = nx/nl, ny/nl, nz/nl
-				} else {
-					nx, ny, nz = 0, 1, 0
-				}
-				dagNormals = append(dagNormals, nx, ny, nz)
-				dagUVs = append(dagUVs,
-					dagUVs[ga*2+0]*(1-t)+dagUVs[gb*2+0]*t,
-					dagUVs[ga*2+1]*(1-t)+dagUVs[gb*2+1]*t,
-				)
-				dagTangents = append(dagTangents,
-					dagTangents[ga*4+0]*(1-t)+dagTangents[gb*4+0]*t,
-					dagTangents[ga*4+1]*(1-t)+dagTangents[gb*4+1]*t,
-					dagTangents[ga*4+2]*(1-t)+dagTangents[gb*4+2]*t,
-					dagTangents[ga*4+3],
-				)
-			}
-
-			// Build adjacency over the simplified group only. Building over
-			// dagPositions would scan the entire growing vertex pool per group.
-			simpMesh.MaterialID = mesh.MaterialID
-			parentRes, err := Build(simpMesh, o.MeshletOptions)
-			if err != nil {
-				return DAGResult{}, err
-			}
-
-			// Ensure strictly monotonic error across levels: groupError > maxChildErr.
-			stepErr := float32(simpErr)
-			minDelta := float32(1e-4)
-			if maxChildErr > 1 {
-				minDelta = maxChildErr * 1e-4
-			}
-			groupError := maxChildErr + stepErr
-			if groupError <= maxChildErr {
-				groupError = maxChildErr + minDelta
-			}
-
-			parentIDs := make([]uint32, 0, len(parentRes.Meshlets))
-			for _, pm := range parentRes.Meshlets {
-				for i := range pm.Vertices {
-					pm.Vertices[i] += baseNewVert
-				}
-				pid := uint32(len(nodes))
-				pm.ID = pid
-				pm.Level = uint32(level + 1)
-				pm.LODError = groupError
-				pm.ParentError = math.MaxFloat32
+			groupID := int32(len(groups))
+			parents := make([]uint32, 0, len(result.meshlets))
+			for _, m := range result.meshlets {
+				id := uint32(len(nodes))
+				m.ID = id
+				m.Level = uint32(level + 1)
+				m.LODError = result.err
+				m.ParentError = math.MaxFloat32
 				nodes = append(nodes, ClusterNode{
-					ID:           pid,
+					ID:           id,
 					Level:        uint32(level + 1),
 					GroupID:      -1,
 					ChildGroupID: groupID,
-					Meshlet:      pm,
-					ChildIDs:     append([]uint32(nil), gClusters...),
-					ParentBounds: groupBounds,
-					LODError:     groupError,
+					Meshlet:      m,
+					ChildIDs:     append([]uint32(nil), children...),
+					LODBounds:    result.bounds,
+					ParentBounds: result.bounds,
+					LODError:     result.err,
 					ParentError:  math.MaxFloat32,
 				})
-				parentIDs = append(parentIDs, pid)
-				nextFrontier = append(nextFrontier, pid)
-				levelTrisAfter += int(pm.TriangleCount)
+				parents = append(parents, id)
 			}
-
-			for _, cid := range gClusters {
-				nodes[cid].GroupID = groupID
-				nodes[cid].ParentIDs = append([]uint32(nil), parentIDs...)
-				nodes[cid].ParentBounds = groupBounds
-				nodes[cid].ParentError = groupError
-				nodes[cid].Meshlet.ParentError = groupError
+			for _, id := range children {
+				n := &nodes[id]
+				n.GroupID = groupID
+				n.ParentIDs = append([]uint32(nil), parents...)
+				n.ParentBounds = result.bounds
+				n.ParentError = result.err
+				n.Meshlet.ParentError = result.err
 			}
-
 			groups = append(groups, ClusterGroup{
 				ID:               groupID,
 				Level:            uint32(level),
-				ChildClusterIDs:  append([]uint32(nil), gClusters...),
-				ParentClusterIDs: parentIDs,
-				Error:            groupError,
-				Bounds:           groupBounds,
+				ChildClusterIDs:  append([]uint32(nil), children...),
+				ParentClusterIDs: parents,
+				Error:            result.err,
+				Bounds:           result.bounds,
 			})
-			maxLevel = level + 1
+			next = append(next, parents...)
+			levels = level + 2
 		}
-
-		if len(nextFrontier) == 0 {
+		if levels < level+2 {
 			break
 		}
-		stalled := len(nextFrontier) >= len(frontier) && levelTrisAfter >= levelTrisBefore
-		frontier = nextFrontier
-		if stalled {
-			break
-		}
+		frontier = next
 	}
 
 	return DAGResult{
 		Nodes:      nodes,
 		Groups:     groups,
-		LevelCount: maxLevel + 1,
+		LevelCount: levels,
 		RootIDs:    frontier,
-		Positions:  dagPositions,
-		Normals:    dagNormals,
-		UVs:        dagUVs,
-		Tangents:   dagTangents,
+		Positions:  pool.Positions,
+		Normals:    pool.Normals,
+		UVs:        pool.UVs,
+		Tangents:   pool.Tangents,
 	}, nil
+}
+
+// groupLevel is what one group becomes. It has no meshlets when simplification
+// did not pay.
+type groupLevel struct {
+	meshlets []Meshlet
+	bounds   Bounds
+	err      float32
+}
+
+// eachGroup runs work for every index on all processors and returns the error
+// of the lowest index that failed.
+func eachGroup(count int, work func(i int) error) error {
+	errs := make([]error, count)
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(max(runtime.GOMAXPROCS(0), 1), count) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= count {
+					return
+				}
+				errs[i] = work(i)
+			}
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sharedPoints marks the points that more than one group uses.
+func sharedPoints(nodes []ClusterNode, grouped [][]uint32, point []uint32) []bool {
+	owner := make([]int32, len(point))
+	shared := make([]bool, len(point))
+	for i, clusters := range grouped {
+		for _, id := range clusters {
+			for _, v := range nodes[id].Meshlet.Vertices {
+				p := point[v]
+				if owner[p] == 0 {
+					owner[p] = int32(i + 1)
+				} else if owner[p] != int32(i+1) {
+					shared[p] = true
+				}
+			}
+		}
+	}
+	return shared
+}
+
+// simplifyGroup merges a group's triangles, simplifies them and cuts the result
+// into clusters.
+func simplifyGroup(pool Mesh, nodes []ClusterNode, clusters []uint32, point []uint32, shared []bool, o DAGOptions) (groupLevel, error) {
+	localVertex, localPoint := map[uint32]int32{}, map[uint32]int32{}
+	var global []uint32
+	s := &simplifier{}
+	bounds := make([]Bounds, 0, len(clusters))
+	var worst float32
+	for _, id := range clusters {
+		n := &nodes[id]
+		bounds = append(bounds, n.LODBounds)
+		worst = max(worst, n.LODError)
+		for t := 0; t < int(n.Meshlet.TriangleCount); t++ {
+			var tri [3]int32
+			for k := range tri {
+				v := n.Meshlet.Vertices[n.Meshlet.Indices[t*3+k]]
+				local, ok := localVertex[v]
+				if !ok {
+					local = int32(len(global))
+					localVertex[v] = local
+					global = append(global, v)
+					p := point[v]
+					at, ok := localPoint[p]
+					if !ok {
+						at = int32(len(s.pos))
+						localPoint[p] = at
+						s.pos = append(s.pos, [3]float64{float64(pool.Positions[p*3]), float64(pool.Positions[p*3+1]), float64(pool.Positions[p*3+2])})
+						s.fixed = append(s.fixed, shared[p])
+					}
+					s.vertPoint = append(s.vertPoint, at)
+					s.normal = append(s.normal, [3]float32{pool.Normals[v*3], pool.Normals[v*3+1], pool.Normals[v*3+2]})
+				}
+				tri[k] = local
+			}
+			s.tris = append(s.tris, tri)
+		}
+	}
+	around := enclose(bounds)
+	s.size = 2 * float64(around.Radius)
+	before := len(s.tris)
+	step := s.run(max(1, int(float64(before)*o.SimplifyRatio)))
+	// A step that keeps nearly everything costs a level and saves nothing.
+	if s.live == 0 || float64(s.live) > 0.85*float64(before) {
+		return groupLevel{}, nil
+	}
+	used := make([]int32, len(global))
+	out := Mesh{MaterialID: pool.MaterialID}
+	var kept []uint32
+	for t, tri := range s.tris {
+		if !s.alive[t] {
+			continue
+		}
+		for _, v := range tri {
+			if used[v] == 0 {
+				g := global[v]
+				out.Positions = append(out.Positions, pool.Positions[g*3:g*3+3]...)
+				kept = append(kept, g)
+				used[v] = int32(len(kept))
+			}
+			out.Indices = append(out.Indices, uint32(used[v]-1))
+		}
+	}
+	// Points are named by their first vertex, as weldPositions does.
+	first := map[uint32]uint32{}
+	welded := make([]uint32, len(kept))
+	for i, v := range kept {
+		p := point[v]
+		if _, ok := first[p]; !ok {
+			first[p] = uint32(i)
+		}
+		welded[i] = first[p]
+	}
+	built := splitMesh(out, welded, o.MeshletOptions)
+	for _, m := range built {
+		for i, v := range m.Vertices {
+			m.Vertices[i] = kept[v]
+		}
+	}
+	// Each level is measured against the one below it, so errors add up.
+	total := worst + float32(step)
+	if total <= worst {
+		total = math.Nextafter32(worst, math.MaxFloat32)
+	}
+	return groupLevel{meshlets: built, bounds: around, err: total}, nil
 }
 
 // ValidateDAG checks DAG invariants: hardware cluster limits, acyclicity,
@@ -415,6 +377,12 @@ func ValidateDAG(dag DAGResult) error {
 			p := dag.Nodes[pid]
 			if p.Level <= n.Level {
 				return fmt.Errorf("dag: cycle/level inversion node %d (L%d) -> parent %d (L%d)", n.ID, n.Level, p.ID, p.Level)
+			}
+			if p.LODBounds != n.ParentBounds {
+				return fmt.Errorf("dag: node %d and parent %d measure error from different bounds", n.ID, p.ID)
+			}
+			if sphereReach(p.LODBounds.Center, n.LODBounds) > float64(p.LODBounds.Radius)*(1+1e-5) {
+				return fmt.Errorf("dag: node %d bounds leave the bounds of parent %d", n.ID, p.ID)
 			}
 			if p.LODError != n.ParentError {
 				return fmt.Errorf("dag: node %d parentError=%v != parent %d lodError=%v", n.ID, n.ParentError, p.ID, p.LODError)
@@ -446,6 +414,29 @@ func SelectDAGCut(dag DAGResult, maxError float32) []uint32 {
 	var cut []uint32
 	for _, n := range dag.Nodes {
 		if n.LODError <= maxError && maxError < n.ParentError {
+			cut = append(cut, n.ID)
+		}
+	}
+	return cut
+}
+
+// SelectDAGCutAt returns the cut that a camera at eye, in the space of the mesh,
+// sees. A cluster is fine enough when its error is at most errorPerDistance
+// times the distance to its bounds: for a perspective camera, the allowed error
+// in pixels, times 2*tan(fov/2), over the height in pixels. The renderer makes
+// the same choice on the GPU.
+func SelectDAGCutAt(dag DAGResult, eye [3]float32, errorPerDistance float32) []uint32 {
+	fine := func(err float32, b Bounds) bool {
+		if err >= math.MaxFloat32 {
+			return false
+		}
+		d := math.Max(0, sphereReach(eye, b)-2*float64(b.Radius))
+		return float64(err) <= float64(errorPerDistance)*d
+	}
+	var cut []uint32
+	for i := range dag.Nodes {
+		n := &dag.Nodes[i]
+		if (n.LODError == 0 || fine(n.LODError, n.LODBounds)) && !fine(n.ParentError, n.ParentBounds) {
 			cut = append(cut, n.ID)
 		}
 	}
@@ -528,42 +519,14 @@ func partitionFrontierDeterministic(nodes []ClusterNode, frontier []uint32, grou
 	return groups
 }
 
-// Deterministic, map-free QEM edge-collapse simplifier with explicit vertex locking.
+// qemMatrix is the upper triangle of a symmetric quadric error matrix.
 type qemMatrix [10]float64
-
-func (q qemMatrix) add(o qemMatrix) qemMatrix {
-	var out qemMatrix
-	for i := range q {
-		out[i] = q[i] + o[i]
-	}
-	return out
-}
 
 func (q qemMatrix) eval(x, y, z float64) float64 {
 	return q[0]*x*x + 2*q[1]*x*y + 2*q[2]*x*z + 2*q[3]*x +
 		q[4]*y*y + 2*q[5]*y*z + 2*q[6]*y +
 		q[7]*z*z + 2*q[8]*z +
 		q[9]
-}
-
-func (q qemMatrix) optimum() (float64, float64, float64, bool) {
-	a11, a12, a13 := q[0], q[1], q[2]
-	a22, a23 := q[4], q[5]
-	a33 := q[7]
-	b1, b2, b3 := -q[3], -q[6], -q[8]
-	det := a11*(a22*a33-a23*a23) - a12*(a12*a33-a23*a13) + a13*(a12*a23-a22*a13)
-	scale := math.Abs(a11) + math.Abs(a22) + math.Abs(a33)
-	if scale == 0 || math.Abs(det) < 1e-12*scale*scale*scale {
-		return 0, 0, 0, false
-	}
-	inv := 1.0 / det
-	x := (b1*(a22*a33-a23*a23) - a12*(b2*a33-a23*b3) + a13*(b2*a23-a22*b3)) * inv
-	y := (a11*(b2*a33-a23*b3) - b1*(a12*a33-a23*a13) + a13*(a12*b3-b2*a13)) * inv
-	z := (a11*(a22*b3-b2*a23) - a12*(a12*b3-b2*a13) + b1*(a12*a23-a22*a13)) * inv
-	if math.IsNaN(x) || math.IsNaN(y) || math.IsNaN(z) {
-		return 0, 0, 0, false
-	}
-	return x, y, z, true
 }
 
 func planeQEM(a, b, c, d, w float64) qemMatrix {
@@ -573,295 +536,6 @@ func planeQEM(a, b, c, d, w float64) qemMatrix {
 		w * c * c, w * c * d,
 		w * d * d,
 	}
-}
-
-type qemVertBlend struct {
-	a, b int32
-	t    float64
-}
-
-type qemCandidate struct {
-	a, b   int32
-	sa, sb uint32
-	cost   float64
-	x, y   float64
-	z, t   float64
-	seq    uint64
-}
-
-type qemHeap []*qemCandidate
-
-func (h qemHeap) Len() int { return len(h) }
-func (h qemHeap) Less(i, j int) bool {
-	if h[i].cost != h[j].cost {
-		return h[i].cost < h[j].cost
-	}
-	if h[i].a != h[j].a {
-		return h[i].a < h[j].a
-	}
-	if h[i].b != h[j].b {
-		return h[i].b < h[j].b
-	}
-	return h[i].seq < h[j].seq
-}
-func (h qemHeap) Swap(i, j int) { h[i], h[j] = h[j], h[i] }
-func (h *qemHeap) Push(x any)   { *h = append(*h, x.(*qemCandidate)) }
-func (h *qemHeap) Pop() any {
-	old := *h
-	n := len(old)
-	it := old[n-1]
-	*h = old[:n-1]
-	return it
-}
-
-func simplifyDeterministicQEM(positions []float32, indices []uint32, locked []bool, targetTris int) (Mesh, float64, []qemVertBlend) {
-	vCount := len(positions) / 3
-	tCount := len(indices) / 3
-	pos := make([]float64, len(positions))
-	for i, v := range positions {
-		pos[i] = float64(v)
-	}
-	tris := make([][3]int32, tCount)
-	triAlive := make([]bool, tCount)
-	adj := make([][]int32, vCount)
-	for t := 0; t < tCount; t++ {
-		tris[t] = [3]int32{int32(indices[t*3+0]), int32(indices[t*3+1]), int32(indices[t*3+2])}
-		triAlive[t] = true
-		for k := 0; k < 3; k++ {
-			adj[tris[t][k]] = append(adj[tris[t][k]], int32(t))
-		}
-	}
-
-	// Lock open border edges (count == 1) and duplicate positions without using unordered map iteration.
-	type edgeRec struct{ a, b int32 }
-	allEdges := make([]edgeRec, 0, tCount*3)
-	for t := 0; t < tCount; t++ {
-		for k := 0; k < 3; k++ {
-			a, b := tris[t][k], tris[t][(k+1)%3]
-			if a > b {
-				a, b = b, a
-			}
-			allEdges = append(allEdges, edgeRec{a, b})
-		}
-	}
-	sort.Slice(allEdges, func(i, j int) bool {
-		if allEdges[i].a != allEdges[j].a {
-			return allEdges[i].a < allEdges[j].a
-		}
-		return allEdges[i].b < allEdges[j].b
-	})
-	uniqueEdges := make([]edgeRec, 0, len(allEdges))
-	for i := 0; i < len(allEdges); {
-		j := i + 1
-		for j < len(allEdges) && allEdges[j] == allEdges[i] {
-			j++
-		}
-		if j-i == 1 {
-			locked[allEdges[i].a] = true
-			locked[allEdges[i].b] = true
-		}
-		uniqueEdges = append(uniqueEdges, allEdges[i])
-		i = j
-	}
-
-	qems := make([]qemMatrix, vCount)
-	for t := 0; t < tCount; t++ {
-		a, b, c := tris[t][0], tris[t][1], tris[t][2]
-		ux, uy, uz := pos[b*3]-pos[a*3], pos[b*3+1]-pos[a*3+1], pos[b*3+2]-pos[a*3+2]
-		vx, vy, vz := pos[c*3]-pos[a*3], pos[c*3+1]-pos[a*3+1], pos[c*3+2]-pos[a*3+2]
-		nx, ny, nz := uy*vz-uz*vy, uz*vx-ux*vz, ux*vy-uy*vx
-		l := math.Sqrt(nx*nx + ny*ny + nz*nz)
-		if l < 1e-18 {
-			triAlive[t] = false
-			continue
-		}
-		nx, ny, nz = nx/l, ny/l, nz/l
-		d := -(nx*pos[a*3] + ny*pos[a*3+1] + nz*pos[a*3+2])
-		q := planeQEM(nx, ny, nz, d, l*0.5)
-		qems[a] = qems[a].add(q)
-		qems[b] = qems[b].add(q)
-		qems[c] = qems[c].add(q)
-	}
-
-	alive := make([]bool, vCount)
-	stamps := make([]uint32, vCount)
-	blends := make([]qemVertBlend, vCount)
-	for v := 0; v < vCount; v++ {
-		alive[v] = true
-		blends[v] = qemVertBlend{a: int32(v), b: int32(v), t: 0}
-	}
-
-	var seq uint64
-	buildCand := func(a, b int32) *qemCandidate {
-		if a == b || !alive[a] || !alive[b] || (locked[a] && locked[b]) {
-			return nil
-		}
-		if a > b && !locked[b] && !locked[a] {
-			a, b = b, a
-		}
-		// Keep locked vertex as b (destination) when only one endpoint is locked.
-		if locked[a] && !locked[b] {
-			a, b = b, a
-		}
-		q := qems[a].add(qems[b])
-		var x, y, z, t float64
-		if locked[b] {
-			x, y, z = pos[b*3], pos[b*3+1], pos[b*3+2]
-			t = 1
-		} else if ox, oy, oz, ok := q.optimum(); ok {
-			x, y, z = ox, oy, oz
-			t = 0.5
-		} else {
-			x = (pos[a*3] + pos[b*3]) * 0.5
-			y = (pos[a*3+1] + pos[b*3+1]) * 0.5
-			z = (pos[a*3+2] + pos[b*3+2]) * 0.5
-			t = 0.5
-		}
-		cost := math.Max(0, q.eval(x, y, z))
-		seq++
-		return &qemCandidate{a: a, b: b, sa: stamps[a], sb: stamps[b], cost: cost, x: x, y: y, z: z, t: t, seq: seq}
-	}
-
-	pq := &qemHeap{}
-	heap.Init(pq)
-	for _, e := range uniqueEdges {
-		if c := buildCand(e.a, e.b); c != nil {
-			heap.Push(pq, c)
-		}
-	}
-
-	liveTris := 0
-	for _, ok := range triAlive {
-		if ok {
-			liveTris++
-		}
-	}
-
-	var maxErr float64
-	neighScratch := make([]int32, 0, 32)
-	neighSeen := make([]int32, vCount)
-	var neighStamp int32
-
-	for liveTris > targetTris && pq.Len() > 0 {
-		c := heap.Pop(pq).(*qemCandidate)
-		if !alive[c.a] || !alive[c.b] || stamps[c.a] != c.sa || stamps[c.b] != c.sb {
-			continue
-		}
-		// Check triangle inversion before collapsing a -> b.
-		safe := true
-		for _, tIdx := range adj[c.a] {
-			if !triAlive[tIdx] {
-				continue
-			}
-			tr := tris[tIdx]
-			if tr[0] == c.b || tr[1] == c.b || tr[2] == c.b {
-				continue
-			}
-			var oldN, newN [3]float64
-			var pOld, pNew [3][3]float64
-			for k := 0; k < 3; k++ {
-				v := tr[k]
-				pOld[k] = [3]float64{pos[v*3], pos[v*3+1], pos[v*3+2]}
-				if v == c.a {
-					pNew[k] = [3]float64{c.x, c.y, c.z}
-				} else {
-					pNew[k] = pOld[k]
-				}
-			}
-			oldN = triCross(pOld[0], pOld[1], pOld[2])
-			newN = triCross(pNew[0], pNew[1], pNew[2])
-			if dot3(oldN, newN) <= 0 {
-				safe = false
-				break
-			}
-		}
-		if !safe {
-			continue
-		}
-
-		alive[c.a] = false
-		pos[c.b*3], pos[c.b*3+1], pos[c.b*3+2] = c.x, c.y, c.z
-		qems[c.b] = qems[c.b].add(qems[c.a])
-		blends[c.b] = qemVertBlend{a: c.a, b: c.b, t: c.t}
-		if locked[c.a] {
-			locked[c.b] = true
-		}
-
-		for _, tIdx := range adj[c.a] {
-			if !triAlive[tIdx] {
-				continue
-			}
-			tr := tris[tIdx]
-			hasB := false
-			for k := 0; k < 3; k++ {
-				if tr[k] == c.a {
-					tr[k] = c.b
-				}
-			}
-			if tr[0] == tr[1] || tr[1] == tr[2] || tr[2] == tr[0] {
-				hasB = true
-			}
-			if hasB {
-				triAlive[tIdx] = false
-				liveTris--
-			} else {
-				tris[tIdx] = tr
-				adj[c.b] = append(adj[c.b], tIdx)
-			}
-		}
-		errDist := math.Sqrt(math.Max(0, c.cost))
-		if errDist > maxErr {
-			maxErr = errDist
-		}
-
-		neighStamp++
-		neighScratch = neighScratch[:0]
-		for _, tIdx := range adj[c.b] {
-			if !triAlive[tIdx] {
-				continue
-			}
-			for _, v := range tris[tIdx] {
-				if v != c.b && alive[v] && neighSeen[v] != neighStamp {
-					neighSeen[v] = neighStamp
-					neighScratch = append(neighScratch, v)
-				}
-			}
-		}
-		sort.Slice(neighScratch, func(i, j int) bool { return neighScratch[i] < neighScratch[j] })
-		stamps[c.b]++
-		for _, nb := range neighScratch {
-			stamps[nb]++
-		}
-		for _, nb := range neighScratch {
-			if nc := buildCand(c.b, nb); nc != nil {
-				heap.Push(pq, nc)
-			}
-		}
-	}
-
-	// Compact surviving triangles and vertices deterministically.
-	remap := make([]int32, vCount)
-	for i := range remap {
-		remap[i] = -1
-	}
-	var outPos []float32
-	var outIdx []uint32
-	var outBlends []qemVertBlend
-	for t := 0; t < tCount; t++ {
-		if !triAlive[t] {
-			continue
-		}
-		for k := 0; k < 3; k++ {
-			v := tris[t][k]
-			if remap[v] < 0 {
-				remap[v] = int32(len(outPos) / 3)
-				outPos = append(outPos, float32(pos[v*3]), float32(pos[v*3+1]), float32(pos[v*3+2]))
-				outBlends = append(outBlends, blends[v])
-			}
-			outIdx = append(outIdx, uint32(remap[v]))
-		}
-	}
-	return Mesh{Positions: outPos, Indices: outIdx}, maxErr, outBlends
 }
 
 func triCross(a, b, c [3]float64) [3]float64 {

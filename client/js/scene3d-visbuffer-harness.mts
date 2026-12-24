@@ -17,6 +17,9 @@ export function loadVisBuffer(files = ["gpu-scene-wgpu.ts", "sw-raster-wgpu.mts"
     textures: [] as any[],
     passes: [] as string[],
     draws: [] as string[],
+    depthTargets: [] as any[],
+    // What the cluster walk notes for each page in every frame.
+    notes: [] as number[],
   };
   const object = (desc: any = {}) => ({ desc, getBindGroupLayout: () => ({}) });
   const device = checkGPUBindings({
@@ -26,7 +29,7 @@ export function loadVisBuffer(files = ["gpu-scene-wgpu.ts", "sw-raster-wgpu.mts"
       writeBuffer(buf: any, offset: number, data: any, dataOffset = 0, size?: number) {
         const unit = data.BYTES_PER_ELEMENT || 1;
         const bytes = new Uint8Array(data.buffer || data, (data.byteOffset || 0) + dataOffset * unit,
-          size === undefined ? undefined : size * unit);
+          size === undefined ? data.byteLength - dataOffset * unit : size * unit);
         calls.bufferWrites.push({ label: buf.desc.label, offset, data: bytes.slice() });
       },
       writeTexture() {},
@@ -40,7 +43,9 @@ export function loadVisBuffer(files = ["gpu-scene-wgpu.ts", "sw-raster-wgpu.mts"
     createRenderPipeline: object,
     createComputePipeline: object,
     createBuffer(desc: any) {
-      const buffer = { desc, size: desc.size, label: desc.label, destroyed: false, destroy() { this.destroyed = true; } };
+      const buffer = { desc, size: desc.size, label: desc.label, destroyed: false, destroy() { this.destroyed = true; },
+        async mapAsync() {}, unmap() {},
+        getMappedRange: () => Uint32Array.from({ length: desc.size / 4 }, (_, i) => calls.notes[i] || 0).buffer };
       calls.buffers.push(buffer);
       return buffer;
     },
@@ -55,6 +60,7 @@ export function loadVisBuffer(files = ["gpu-scene-wgpu.ts", "sw-raster-wgpu.mts"
 
   const context: any = {
     GPUBufferUsage: { VERTEX: 32, INDEX: 16, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, COPY_SRC: 4, COPY_DST: 8, MAP_READ: 1 },
+    AbortController,
     GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
     GPUTextureUsage: { COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 },
     console,
@@ -62,10 +68,19 @@ export function loadVisBuffer(files = ["gpu-scene-wgpu.ts", "sw-raster-wgpu.mts"
   context.window = context;
   vm.createContext(context);
   for (const file of files) {
-    const source = fs.readFileSync(path.join(ROOT, "client/runtime/scene3d", file), "utf8").replace(/^export /gm, "");
+    const source = fs.readFileSync(path.join(ROOT, "client/runtime/scene3d", file), "utf8").replace(/^import .*$|^export /gm, "");
     vm.runInContext(ts.transpileModule(source, {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
     }).outputText, context, { filename: file });
+  }
+  if (files.includes("cluster-residency-wgpu.mts")) {
+    device.createCommandEncoder = () => ({ copyBufferToBuffer() {}, clearBuffer() {}, finish: () => ({}) });
+  }
+  if (files.includes("cluster-hierarchy-wgpu.mts")) {
+    vm.runInContext("Object.assign(window.__gosx_scene3d_gpu_scene_wgpu_api, { ClusterHierarchy, ClusterPages, HierarchyReader, rangeReader, hierarchyWalkWGSL });", context);
+  }
+  if (files.includes("cluster-shadows-wgpu.mts")) {
+    vm.runInContext("Object.assign(window.__gosx_scene3d_gpu_scene_wgpu_api, { ClusterShadows, copyBounds, lightEye });", context);
   }
   if (files.includes("sw-raster-wgpu.mts")) {
     vm.runInContext("window.__gosx_scene3d_sw_raster_wgpu_api = { createSWRasterWGPUController, generateSWRasterWGSL };", context);
@@ -77,6 +92,7 @@ export function loadVisBuffer(files = ["gpu-scene-wgpu.ts", "sw-raster-wgpu.mts"
     beginComputePass(desc: any) { calls.passes.push(desc.label); return computePass(); },
     beginRenderPass(desc: any) {
       calls.passes.push(desc.label);
+      calls.depthTargets.push(desc.depthStencilAttachment);
       return {
         setPipeline() {}, setBindGroup() {}, setVertexBuffer() {}, setIndexBuffer() {}, end() {},
         draw() { calls.draws.push("draw"); }, drawIndirect() { calls.draws.push("drawIndirect"); },
@@ -96,6 +112,7 @@ export function loadVisBuffer(files = ["gpu-scene-wgpu.ts", "sw-raster-wgpu.mts"
     render(bundle: any, options: any = {}, extra: any = {}) {
       calls.passes.length = 0;
       calls.draws.length = 0;
+      calls.depthTargets.length = 0;
       return api.renderVisBufferFrame({
         owner, device, encoder, bundle, options, width: 320, height: 180,
         viewProj: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0.5, 0, 0, 0, 0.5, 1], eye: [0, 0, 5], ...extra,

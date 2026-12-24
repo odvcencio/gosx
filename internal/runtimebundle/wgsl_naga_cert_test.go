@@ -19,6 +19,7 @@ var scene3DFrontierWGSLFiles = []string{
 	"webgpu-bloom.ts",
 	"sw-raster-wgpu.mts",
 	"visbuffer-tile-classify.mts",
+	"cluster-hierarchy-wgpu.mts",
 	"radiance-cascades-wgpu.mts",
 	"optics-tonemap-wgpu.mts",
 	"vsm-wgpu.ts",
@@ -275,7 +276,7 @@ for (const file of files) {
   const context = browserContext(file);
   try {
     // These files take part of their shaders from another file's API.
-    const helperName = { "splat-relight-wgsl.ts": "ml-shader-wgpu.ts", "gi-wgpu.ts": "gpu-bvh-wgpu.ts", "pathtracer-wgpu.ts": "gpu-bvh-wgpu.ts" }[basename];
+    const helperName = { "splat-relight-wgsl.ts": "ml-shader-wgpu.ts", "gi-wgpu.ts": "gpu-bvh-wgpu.ts", "pathtracer-wgpu.ts": "gpu-bvh-wgpu.ts", "cluster-hierarchy-wgpu.mts": "gpu-scene-wgpu.ts" }[basename];
     if (helperName) {
       const helperFile = path.join(path.dirname(file), helperName);
       const helperSource = fs.readFileSync(helperFile, "utf8");
@@ -301,6 +302,10 @@ for (const file of files) {
     const sceneStructs = "struct GPUSceneViewUniforms { offsets: vec4u, };\nstruct GPUMeshletDesc { materialId: u32, };";
     add(basename, "visBufferTileClassifyWGSL", exported.visBufferTileClassifyWGSL(sceneStructs));
     add(basename, "visBufferTileDispatchArgsWGSL", exported.visBufferTileDispatchArgsWGSL());
+  } else if (basename === "cluster-hierarchy-wgpu.mts" && exported) {
+    const scene = context.__gosx_scene3d_gpu_scene_wgpu_api;
+    add(basename, "hierarchyWalkWGSL", exported.hierarchyWalkWGSL(scene.WGSL_GPU_SCENE_STRUCTS, scene.emitWGSL()));
+    add(basename, "hierarchyStepWGSL", exported.hierarchyStepWGSL());
   } else if (basename === "optics-tonemap-wgpu.mts" && exported) {
     for (const mapper of ["agx", "pbr-neutral"]) {
       for (const gamut of ["display-p3", "srgb"]) {

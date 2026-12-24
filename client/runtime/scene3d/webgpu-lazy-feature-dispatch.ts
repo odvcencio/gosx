@@ -122,7 +122,7 @@ function wgpuLazyLighting(s: any): any {
   if (!res?.envUniformBuffer || !res.shadowUniformBuffer) return null;
   return {
     frameUniforms: res.frameUniformBuffer, envUniforms: res.envUniformBuffer, fogUniforms: res.fogUniformBuffer,
-    shadowUniforms: res.shadowUniformBuffer, shadowViews: [slots[0]?.view || null, slots[1]?.view || null],
+    shadowUniforms: res.shadowUniformBuffer, shadowViews: [slots[0]?.view || null, slots[1]?.view || null], shadowMaps: slots,
     sampler: res.comparisonSampler, physical: Boolean(s.uniformState?._envUniformU?.[18]),
     shadowWGSL: typeof WGSL_SHADOW_CASCADE_FNS === "string" ? WGSL_SHADOW_UNIFORMS_STRUCT + "\n" + WGSL_SHADOW_CASCADE_FNS : "",
   };

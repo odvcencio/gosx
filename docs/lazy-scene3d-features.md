@@ -247,15 +247,39 @@ func bakeMeshlets(w io.Writer, mesh meshlet.Mesh) error {
     if err != nil {
         return err
     }
-    return meshlet.WriteDAG(w, dag)
+    return meshlet.WriteHierarchy(w, dag)
 }
 ```
 
 Serve the resulting binary from the scene's origin. Set `scene.Props.VisBuffer`
-to `&scene.VisBufferConfig{Enabled: true, DAGURL: "/meshes/hall.gsd", LODErrorPixels: 1}`.
-The renderer selects a level using the projected error in pixels. Zero uses
-the finest level. Keep ordinary geometry available while the hierarchy loads
-and for devices that use forward rendering.
+to `&scene.VisBufferConfig{Enabled: true, DAGURL: "/meshes/hall.gsd"}`. The GPU
+picks the detail of each part of the mesh, so that no surface is more than
+`LODErrorPixels` from the original, one pixel by default. The mesh appears whole
+but coarse after the first 100 KB or so of geometry, and sharpens while more of
+the file loads. Of a big file, only the parts that the picture needs are loaded,
+if the server answers range requests. `CacheBytes` limits the graphics memory
+for them. See [large-asset streaming](scene3d-streaming.md). Keep ordinary
+geometry for devices that use forward rendering.
+
+`Placements` draws copies of the mesh. Thousands cost two draw calls, and the
+work follows what is on screen. An empty list draws nothing; without a list,
+the mesh is drawn once in world space:
+
+```go
+var rocks scene.VisBufferPlacements
+for i := range 10_000 {
+    rocks = append(rocks, scene.VisBufferPlacement{
+        Position: scene.Vec3(float64(i%100)*3, 0, float64(i/100)*3),
+        Rotation: scene.Euler{Y: float64(i)},
+    })
+}
+props.VisBuffer = &scene.VisBufferConfig{Enabled: true, DAGURL: "/meshes/rock.gsd", Placements: &rocks}
+```
+
+`CastShadow` draws the asset and its copies into the shadow maps of the scene's
+directional and spot lights, with no more detail than the texels of each map can
+show. `ReceiveShadow` lets shadows fall on them. Both are off by default, as for
+a mesh. Virtual shadow maps and the shadow atlas do not hold these copies.
 
 ### Virtual shadow maps
 

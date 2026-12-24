@@ -1,0 +1,220 @@
+// Keeps the pages of a GSD3 asset that the picture needs on the GPU.
+//
+// The walk in cluster-hierarchy-wgpu.mts notes each page that it wants, and how
+// much too coarse the surface is without it. This file reads the notes back,
+// loads the pages that are missing, and lets go of the ones that nothing has
+// asked for longest when the memory is full.
+//
+// A page is open while the walk may use it: once it is on the GPU, and so are
+// the pages with the coarser clusters that it replaces. The first page is
+// always there, so the whole mesh can be drawn whatever else is missing.
+import { ResidentPages } from "./residency.ts";
+import { PAGED_VERTEX_BYTES, pageIndices } from "./cluster-pages-wgpu.mts";
+import type { HierarchyData } from "./cluster-pages-wgpu.mts";
+
+interface PageBuffer { size: number; destroy?: () => void; mapAsync?: (mode: number) => Promise<void>; getMappedRange?: () => ArrayBuffer; unmap?: () => void }
+
+interface PageDevice {
+  queue: { writeBuffer(buffer: PageBuffer, offset: number, data: Uint8Array | Uint32Array | Float32Array): void; submit(commands: unknown[]): void };
+  createBuffer(descriptor: { label: string; size: number; usage: number }): PageBuffer;
+  createCommandEncoder(): { copyBufferToBuffer(from: PageBuffer, at: number, to: PageBuffer, offset: number, size: number): void;
+    clearBuffer(buffer: PageBuffer): void; finish(): unknown };
+}
+
+export interface PageBuffers { vertices: PageBuffer; indices: PageBuffer; meshlets: PageBuffer; tree: PageBuffer }
+
+const PAGE_CLOSED = 0x80000000;
+// Bytes sent to the GPU in one frame, so that a fast connection does not make
+// the picture stutter.
+const PAGE_FRAME_BYTES = 8 * 1024 * 1024;
+const PAGE_LOADS = 16, PAGE_READS = 64, PAGE_TRIES = 6;
+// GPUBufferUsage: storage and copies both ways, then a map for reading and copies to it.
+const PAGE_NOTES_USAGE = 0x80 | 0x04 | 0x08, PAGE_READ_USAGE = 0x01 | 0x08;
+
+export class ClusterPages {
+  readonly data: HierarchyData;
+  // One word for each page: 0, or 16 times how much too coarse the picture was
+  // without it, at worst.
+  readonly notes: PageBuffer;
+  #device: PageDevice;
+  #to: PageBuffers;
+  #pages: ResidentPages<number>;
+  #staging: PageBuffer | null = null;
+  #reading = false;
+  // Whether a frame has left notes since the last look at them.
+  #due = false;
+  #asked = false;
+  #dead = false;
+  #free: number[] = [];
+  // The place of each page on the GPU, or -1.
+  #slot: Int32Array;
+  #open: Uint8Array;
+  #wanted: number[] = [];
+  #tries = new Map<number, number>();
+  // What a page takes on the GPU.
+  #pageBytes: number;
+
+  // The scene's clusters and tree must have been uploaded as the file has them.
+  constructor(device: PageDevice, data: HierarchyData, to: PageBuffers) {
+    this.#device = device;
+    this.data = data;
+    this.#to = to;
+    this.notes = device.createBuffer({ label: "gosx-hierarchy-notes", size: data.feedback ? data.pages.length * 4 : 4, usage: PAGE_NOTES_USAGE });
+    this.#slot = new Int32Array(data.pages.length).fill(-1);
+    this.#open = new Uint8Array(data.pages.length);
+    const bytes = this.#pageBytes = data.roomVertices * PAGED_VERTEX_BYTES + data.roomIndices * 4;
+    const loads = data.ranged ? PAGE_LOADS : PAGE_READS;
+    this.#pages = new ResidentPages<number>({
+      // Slot 0 is the first page's.
+      maxResidentBytes: Math.max(1, data.slots - 1) * bytes, maxUploadBytesPerFrame: Math.max(PAGE_FRAME_BYTES, bytes),
+      maxConcurrentLoads: loads, maxRequestsPerFrame: loads,
+      load: async (page, signal) => (data.loaded[page] || await data.fetchPage!(page, signal)).buffer as ArrayBuffer,
+      upload: (page, geometry) => this.#put(page, geometry),
+      dispose: (page) => this.#drop(page),
+      onChange: () => { if (!this.#dead) data.changed?.(); },
+      onError: (page, err) => this.#retry(page, err),
+    });
+    for (let slot = data.slots - 1; slot > 0; slot--) this.#free.push(slot);
+    this.#send(0, 0, data.loaded[0]!.buffer as ArrayBuffer);
+    this.#setOpen(0);
+  }
+
+  // frame goes before the walk of each frame.
+  frame(): void {
+    const { feedback, loaded, slots } = this.data;
+    // Until something has asked for pages, take them in the order of the file.
+    if (!this.#asked) this.#wanted = Array.from({ length: Math.min(loaded.length, slots) - 1 }, (_, i) => i + 1);
+    this.#load();
+    // The frame's commands have gone to the GPU when this task ends.
+    if (feedback) void Promise.resolve().then(() => this.#read()).catch((err) => { if (!this.#dead) console.warn("Scene3D page feedback failed", err); });
+  }
+
+  stats(): { pages: number; resident: number; slots: number } {
+    return { pages: this.data.pages.length, resident: this.#slot.reduce((sum, slot) => sum + Number(slot >= 0), 0), slots: this.data.slots };
+  }
+
+  destroy(): void {
+    this.#dead = true;
+    this.#pages.destroy();
+    this.notes.destroy?.();
+    this.#staging?.destroy?.();
+  }
+
+  #load(): void { this.#pages.frame(this.#wanted, () => this.#pageBytes); }
+
+  async #read(): Promise<void> {
+    this.#due = true;
+    if (this.#reading) return;
+    this.#reading = true;
+    try {
+      while (this.#due && !this.#dead) {
+        this.#due = false;
+        const size = this.notes.size;
+        this.#staging ??= this.#device.createBuffer({ label: "gosx-hierarchy-notes-read", size, usage: PAGE_READ_USAGE });
+        const encoder = this.#device.createCommandEncoder();
+        encoder.copyBufferToBuffer(this.notes, 0, this.#staging, 0, size);
+        encoder.clearBuffer(this.notes);
+        this.#device.queue.submit([encoder.finish()]);
+        await this.#staging.mapAsync!(1);
+        if (this.#dead) return;
+        this.#want(new Uint32Array(this.#staging.getMappedRange!()));
+        this.#staging.unmap!();
+        // A still scene has no next frame, so loading starts here.
+        this.#load();
+      }
+    } finally {
+      this.#reading = false;
+    }
+  }
+
+  // want lists the pages that were asked for, the worst missed first, each after
+  // the pages that it needs. Between pages that are missed about as much, the
+  // ones that are there stay, or two would take turns in the last place.
+  #want(notes: Uint32Array): void {
+    const { pages, loaded, fetchPage, slots } = this.data;
+    const asked: number[] = [];
+    for (let i = 1; i < notes.length; i++) if (notes[i] && (fetchPage || loaded[i])) asked.push(i);
+    if (!asked.length && !this.#asked) return;
+    const rank = (i: number) => 2 * Math.floor(Math.log2(notes[i]!)) + (this.#slot[i]! >= 0 ? 1 : 0);
+    asked.sort((a, b) => rank(b) - rank(a) || notes[b]! - notes[a]! || a - b);
+    const list = new Set<number>();
+    const add = (i: number) => {
+      if (!i || list.has(i)) return;
+      pages[i]!.needs.forEach(add);
+      list.add(i);
+    };
+    for (const i of asked) {
+      if (list.size >= slots - 1) break;
+      add(i);
+    }
+    this.#asked = true;
+    this.#wanted = [...list].slice(0, slots - 1);
+  }
+
+  #retry(page: number, err: unknown): void {
+    const tries = (this.#tries.get(page) || 0) + 1;
+    this.#tries.set(page, tries);
+    if (tries >= PAGE_TRIES) {
+      console.warn("Scene3D meshlet page " + page + " did not load", err);
+      return;
+    }
+    setTimeout(() => {
+      if (this.#dead) return;
+      this.#pages.retry(page);
+      this.#load();
+    }, 250 * 2 ** tries);
+  }
+
+  #put(page: number, geometry: ArrayBuffer): number {
+    const slot = this.#free.pop()!;
+    this.#tries.delete(page);
+    this.#send(page, slot, geometry);
+    this.#setOpen(page);
+    return page;
+  }
+
+  #drop(page: number): void {
+    if (this.#dead) return;
+    this.#setClosed(page);
+    this.#free.push(this.#slot[page]!);
+    this.#slot[page] = -1;
+  }
+
+  #send(i: number, slot: number, geometry: ArrayBuffer): void {
+    const { data } = this, { queue } = this.#device;
+    const page = data.pages[i]!, base = slot * data.roomVertices, start = slot * data.roomIndices;
+    const local = pageIndices(new Uint8Array(geometry), page), indices = new Uint32Array(local.length);
+    for (let k = 0; k < local.length; k++) indices[k] = base + local[k]!;
+    const clusters = data.meshlets.slice(page.first * 48, (page.first + page.count) * 48), d = new DataView(clusters.buffer);
+    for (let at = 24; at < clusters.length; at += 48) d.setUint32(at, start + d.getUint32(at, true), true);
+    queue.writeBuffer(this.#to.vertices, base * PAGED_VERTEX_BYTES, new Uint8Array(geometry, 0, page.vertices * PAGED_VERTEX_BYTES));
+    queue.writeBuffer(this.#to.indices, start * 4, indices);
+    queue.writeBuffer(this.#to.meshlets, page.first * 48, clusters);
+    this.#slot[i] = slot;
+  }
+
+  // setOpen opens a page if it can be, and the pages that were waiting for it.
+  #setOpen(page: number): void {
+    const { needs, usedBy } = this.data.pages[page]!;
+    if (this.#open[page] || this.#slot[page]! < 0 || needs.some((i) => !this.#open[i])) return;
+    this.#open[page] = 1;
+    this.#mark(page, true);
+    for (const i of usedBy) this.#setOpen(i);
+  }
+
+  #setClosed(page: number): void {
+    if (!this.#open[page]) return;
+    for (const i of this.data.pages[page]!.usedBy) this.#setClosed(i);
+    this.#open[page] = 0;
+    this.#mark(page, false);
+  }
+
+  // mark opens or closes the leaves of a page. The clusters that were simplified
+  // from an open leaf have their real error, and no error otherwise.
+  #mark(i: number, open: boolean): void {
+    const { queue } = this.#device, { pages, clusters } = this.data, page = pages[i]!;
+    const leaf = new Uint32Array([open ? i : PAGE_CLOSED + i]);
+    for (const node of page.leaves) queue.writeBuffer(this.#to.tree, clusters * 16 + node * 32 + 28, leaf);
+    page.raised.forEach((cluster, k) => queue.writeBuffer(this.#to.meshlets, cluster * 48 + 32, new Float32Array([open ? page.errors[k]! : 0])));
+  }
+}

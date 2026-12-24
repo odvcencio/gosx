@@ -84,14 +84,30 @@ type VisBufferConfig struct {
 	// meshlet never holds more than 64.
 	MeshletMaxVertices  int `json:"meshletMaxVertices,omitempty"`
 	MeshletMaxTriangles int `json:"meshletMaxTriangles,omitempty"`
-	// DAGURL loads a same-origin meshlet.WriteDAG asset in world space.
-	// Its material IDs index the scene palette. Regular draws remain available
-	// while loading and on devices that use the forward fallback.
+	// DAGURL loads a same-origin meshlet.WriteHierarchy or meshlet.WriteDAG
+	// asset. Its material IDs index the scene palette. Regular draws remain
+	// available while loading and on devices that use the forward fallback.
 	DAGURL string `json:"dagURL,omitempty"`
-	// LODErrorPixels selects a common cut for each instance of a meshlet
-	// hierarchy. Zero draws the finest available level.
+	// Placements draws a copy of the DAGURL asset for each entry, so an empty
+	// list draws nothing. When it is not set, the asset is drawn once, in world
+	// space. It is a pointer because configs can be compared with ==.
+	Placements *VisBufferPlacements `json:"placements,omitempty"`
+	// CastShadow draws a WriteHierarchy asset, with all its copies, into the
+	// shadow maps of directional and spot lights, with the detail that each map
+	// can hold. It does not reach Environment.VSM or the shadow atlas.
+	CastShadow bool `json:"castShadow,omitempty"`
+	// ReceiveShadow lets shadows fall on the DAGURL asset and its copies.
+	ReceiveShadow bool `json:"receiveShadow,omitempty"`
+	// LODErrorPixels is how many pixels a simplified surface may be away from
+	// the original. Zero means 1 for a WriteHierarchy asset, whose detail varies
+	// within each copy. For a WriteDAG asset, which has one level at a time, zero
+	// draws the finest.
 	LODErrorPixels float64 `json:"lodErrorPixels,omitempty"`
-	HybridSW       bool    `json:"hybridSW,omitempty"`
+	// CacheBytes is the most graphics memory for the geometry of a
+	// WriteHierarchy asset. An asset that needs more is drawn with the parts that
+	// the picture needs most. Zero means 256 MB.
+	CacheBytes int  `json:"cacheBytes,omitempty"`
+	HybridSW   bool `json:"hybridSW,omitempty"`
 	// TileClassify shades in screen tiles sorted by material, which skips the
 	// background. It applies to scenes with at most eight materials.
 	TileClassify bool `json:"tileClassify,omitempty"`
