@@ -49,6 +49,8 @@
 - **Joint scales and gear on native models (`scene/preview`):**
   - Native previews and posters draw `Model.JointScales` and `Model.Attachments`, in the pose of the animation clip, with the material and shadow rules of the browser. Before, they reported both as ignored.
   - An attachment on a joint that no skin of the model has gives the warning `scene.preview.model_joint_missing`.
+- **Points and lines of native models (`scene/preview`):**
+  - Native previews and posters draw the points, lines, line loops and line strips of a glTF file, for `Model` and `InstancedGLBMesh`, with the colors and sizes per point and the settings in the `extras` of the file. `Fit` measures them too. Before, they left them out and said so in `scene.preview.model_partial`.
 
 ### Fixed
 

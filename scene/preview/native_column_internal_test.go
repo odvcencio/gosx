@@ -286,12 +286,6 @@ var nativeGaps = map[string][]columnCase{
 		report: "unsupported_deformable"}},
 	"glTF model parts": {
 		{gap: func(ir *scene.SceneIR) {
-			ir.Models = []scene.ModelIR{{ObjectIR: scene.ObjectIR{ID: "cloud"}, Src: writeModel(func(doc *gltfedit.Document) {
-				mode := 0
-				doc.Meshes = []gltfedit.Mesh{{Primitives: []gltfedit.Primitive{{Attributes: map[string]int{"POSITION": addVec3(doc, 0, 0, 1)}, Mode: &mode}}}}
-			})}}
-		}, report: "model_partial"},
-		{gap: func(ir *scene.SceneIR) {
 			ir.Models = []scene.ModelIR{{ObjectIR: scene.ObjectIR{ID: "packed"}, Src: writeModel(func(doc *gltfedit.Document) {
 				doc.DeclareRequiredExtension("KHR_draco_mesh_compression")
 			})}}
