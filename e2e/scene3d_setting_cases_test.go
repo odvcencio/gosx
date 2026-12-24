@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -185,7 +186,7 @@ func (s *settingStudio) shoot(t *testing.T) image.Image {
 // for three shots, or the last one and what is wrong with it.
 func (s *settingStudio) settled(t *testing.T, moving bool, check func(image.Image) error) (image.Image, error) {
 	t.Helper()
-	last, same, shots := s.shoot(t), 0, 1
+	last, same, shots, due := s.shoot(t), 0, 1, false
 	for deadline := time.Now().Add(s.patience); ; shots++ {
 		err := check(last)
 		if oneColour(last) {
@@ -195,16 +196,28 @@ func (s *settingStudio) settled(t *testing.T, moving bool, check func(image.Imag
 			return last, nil
 		}
 		if time.Now().After(deadline) || s.shots > 0 && shots >= s.shots {
-			if err == nil {
+			if err == nil && due {
+				err = errors.New("the scene has asked for a frame that it does not draw")
+			} else if err == nil {
 				err = errors.New("the picture keeps changing; set moving if the scene is meant to move")
 			}
 			return last, err
 		}
 		time.Sleep(100 * time.Millisecond)
-		// A slow renderer can show one old frame in several shots.
-		s.browser.eval(t, `(async () => { for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r)); return true; })()`, nil)
+		// A slow renderer can show one old frame in several shots. So the picture
+		// of a still scene doesn't count while a frame that was asked for is due.
+		// frames stops at 120, and completeFrames leaves out frames with parts missing.
+		s.browser.eval(t, `(async () => {
+			for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+			const mount = document.getElementById("setting"), stats = mount.__gosxScene3DHandle?.getFrameStats?.();
+			const frames = stats?.frames + "/" + stats?.completeFrames;
+			const due = frames === window.settingFrames && mount.getAttribute("data-gosx-scene3d-render-loop") === "active"
+				&& mount.getAttribute("data-gosx-scene3d-render-loop-wants-animation") === "false";
+			window.settingFrames = frames;
+			return due;
+		})()`, &due)
 		next := s.shoot(t)
-		if differingPixels(last, next, 1) == 0 {
+		if !due && differingPixels(last, next, 1) == 0 {
 			same++
 		} else {
 			same = 0
@@ -322,5 +335,21 @@ func TestScene3DSettingCasesRefuseAnEmptyCanvas(t *testing.T) {
 	s.mount(t, scene.Props{Background: "#101820"})
 	if _, err := s.settled(t, false, func(image.Image) error { return nil }); err == nil {
 		t.Fatal("a picture in one flat colour was accepted")
+	}
+}
+
+// A scene whose next frame never comes must fail, and say so.
+func TestScene3DSettingCasesReportAMissingFrame(t *testing.T) {
+	s := openSettingStudio(t, "webgl")
+	s.patience = 2 * time.Second
+	s.browser.eval(t, `(() => {
+		const mount = document.getElementById("setting"), state = "data-gosx-scene3d-render-loop";
+		const busy = () => { if (mount.getAttribute(state) !== "active") mount.setAttribute(state, "active"); };
+		new MutationObserver(busy).observe(mount, { attributes: true });
+		busy();
+	})()`, nil)
+	_, err := s.settled(t, false, func(image.Image) error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "asked for a frame") {
+		t.Fatalf("got %v, want an error about the missing frame", err)
 	}
 }
