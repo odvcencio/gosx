@@ -42,12 +42,16 @@ interface MotionEdit {
   file: string; line?: number; column?: number; baseSha256?: string; field: string; op?: string;
   value: unknown; expected: unknown; index?: number; deleteCount?: number; nodeId?: string; mountId?: string;
   kind?: string; nodeType?: string;
+  /** For a changed list of keys: the old number of each key in the new list. See newKey() for new keys. */
+  keys?: number[];
   motion?: { programId: string; signalId: string };
 }
 interface MotionDraft {
   schema: number; programId: string; identity: string | null; base: Record<string, string>;
   active: string; compare: string | null; playheadMs: number;
   slots: Record<string, { edits: MotionEdit[]; attempt?: { key: string; edits: MotionEdit[] } }>;
+  /** How many new keys all slots have added so far. */
+  newKeys?: number;
 }
 interface MotionCell {
   get(): MotionValue; set(value: MotionValue): unknown;
@@ -185,6 +189,11 @@ interface Window {
     else if (active) render();
   }
 
+  // The server does not know the key numbers, so they do not count here.
+  const sameEdits = (a: MotionEdit[], b: MotionEdit[]) => {
+    const bare = ({keys,...edit}: MotionEdit) => edit;
+    return same(a.map(bare),b.map(bare));
+  };
   function draftFor(entry: MotionEntry) {
     const id = entry.program.id, key = entry.identity && "gosx:inspector:motion:2:" + JSON.stringify([project,entry.identity]);
     let d = key ? drafts.get(key) : entry.draft;
@@ -195,6 +204,12 @@ interface Window {
         d = {schema: 2, programId: id, identity:entry.identity, base: {...entry.base}, active: "v1", compare: null,
           playheadMs: 0, slots: Object.fromEntries(slots.map(s => [s, {edits: []}])) as Record<string, { edits: MotionEdit[] }>};
       }
+      // A list from an older version of the panel has no key numbers.
+      for (const e of slots.flatMap(s => d!.slots[s].edits)) {
+        if (e.op !== "splice" || e.keys || !Array.isArray(e.expected) || !Array.isArray(e.value)) continue;
+        const end = e.index!+e.value.length, more = e.value.length-(e.deleteCount || 0);
+        e.keys = editedFrames(e).map((_,i) => i < e.index! ? i : i >= end ? i-more : newKey(d!));
+      }
       if (key) drafts.set(key,d);
       else entry.draft = d;
     }
@@ -204,7 +219,7 @@ interface Window {
   }
   function persist(p: MotionPreview) {
     for (const slot of Object.values(p.d.slots)) {
-      if (slot.attempt && !same(slot.attempt.edits,slot.edits)) delete slot.attempt;
+      if (slot.attempt && !sameEdits(slot.attempt.edits,slot.edits)) delete slot.attempt;
     }
     if (!p.key) return;
     try { window.localStorage.setItem(p.key, JSON.stringify(p.d)); }
@@ -720,7 +735,16 @@ interface Window {
     return {...edit,field:"frames",op:"splice",expected:copy(base),index:i,
       deleteCount:base.length-i-end,value:copy(frames.slice(i,frames.length-end))};
   }
-  function keyframe(p: MotionPreview, s: MotionSignal, value: MotionValue) {
+  // A key that the source does not have gets a number of its own below 0, so that a
+  // list which changes while it is saved finds it again.
+  const newKey = (d: MotionDraft) => -(d.newKeys = (d.newKeys || 0)+1);
+  function keyIn(d: MotionDraft, saved: number[], key: number) {
+    const i = saved.indexOf(key);
+    return i >= 0 ? i : newKey(d);
+  }
+  function keyframe(p: MotionPreview, id: string, value: MotionValue) {
+    // A save can change the keys while a drag runs.
+    const s = signal(p.spec,id)!;
     const at = (s.input ? p.values.get(s.input)!.get() : p.d.playheadMs/1000) as number;
     const i = s.frames!.findIndex(f => Math.abs(f.at-at) < 1e-9);
     if (i >= 0) return stage(p,motionEdit(p,s.id,"frames["+i+"].value",value));
@@ -732,11 +756,45 @@ interface Window {
     for (const e of edits) {
       if (e.motion?.signalId === s.id && e.field.startsWith("frames[")) setField({frames},e.field,e.value);
     }
-    frames.splice(s.frames!.filter(f => f.at < at).length,0,{at,value});
+    const keys = prior ? [...prior.keys!] : base.map((_,j) => j), place = s.frames!.filter(f => f.at < at).length;
+    frames.splice(place,0,{at,value});
+    keys.splice(place,0,newKey(p.d));
     change(p,() => {
       for (let j=edits.length-1;j>=0;j--) if (edits[j].motion?.signalId === s.id && edits[j].field.startsWith("frames[")) edits.splice(j,1);
-      put(p,spliceEdit(edit,base,frames));
+      put(p,spliceEdit({...edit,keys},base,frames));
     });
+  }
+  // A save can add keys or change key times. An edit of one key in another slot
+  // then needs the new number of that key. If the key is gone, or if the save puts
+  // two key times out of order, the slot keeps its own list of keys.
+  function moveKeyEdits(d: MotionDraft, slot: string, saved: MotionEdit[], next: MotionFrame[], fields?: MotionFields) {
+    const edits = d.slots[slot].edits;
+    const whole = saved.find(e => e.op === "splice"), base = copy(whole ? whole.expected as MotionFrame[] : next);
+    // The list of keys has 0 where the source leaves out a time or a value.
+    if (!whole) for (const e of saved) setField({frames:base},e.field,same(e.expected,missing) ? 0 : e.expected);
+    const start = whole?.index ?? base.length, end = start+(whole?.deleteCount || 0);
+    const old = whole ? whole.keys! : base.map((_,i) => i);
+    const number = (i: number) => i < base.length ? old.indexOf(i) : i+next.length-base.length;
+    const mine = edits.filter(e => e.field.startsWith("frames[") && patchId({...e,field:""}) === patchId({...saved[0],field:""})).map(e => {
+      const from = Number(/\d+/.exec(e.field)![0]), to = number(from);
+      return {e,from,to,field:e.field.replace(/\d+/,String(to))};
+    });
+    // A draft can also hold an edit of a key that the program does not have.
+    const known = mine.filter(m => m.from < base.length), frames = copy(next), own = copy(base);
+    for (const {e,field} of known) {
+      setField({frames},field,e.value);
+      setField({frames:own},e.field,e.value);
+    }
+    const clear = known.every(m => m.to >= 0) && frames.every((f,i) => !i || f.at > frames[i-1].at ||
+      f.at === next[i].at && frames[i-1].at === next[i-1].at);
+    for (const {e,from,to,field} of mine) {
+      const i = edits.indexOf(e);
+      // The save leaves the source of a key alone if the key is outside the changed part, before and after.
+      const untouched = to-from === (from < start ? 0 : next.length-base.length) && (from < start || from >= end);
+      if (!clear && from < base.length) edits.splice(i,1);
+      else edits[i] = {...e,field,expected:untouched ? e.expected : copy(fields?.[field] ?? getField({frames:next},field) ?? missing)};
+    }
+    if (!clear) edits.push(spliceEdit({...saved[0],keys:own.map((_,i) => keyIn(d,old,i))},next,own));
   }
   function acknowledge(p: MotionPreview, name: string, sent: MotionEdit[], result: { results?: { ok?: boolean; file: string }[] }, revisions: Record<string, string>) {
     const d = p.d;
@@ -779,6 +837,14 @@ interface Window {
           }
         } else {
           setField(metadata.fields,e.field,next);
+          // The source leaves out the same fields as before, now under new key numbers.
+          if (e.op === "splice") {
+            const end = e.index!+(e.deleteCount || 0), more = (next as MotionFrame[]).length-(e.expected as MotionFrame[]).length;
+            metadata.fields = Object.fromEntries(Object.entries(metadata.fields).flatMap(([field,value]) => {
+              const i = Number(/^frames\[(\d+)\]/.exec(field)?.[1]);
+              return i >= e.index! && i < end ? [] : [[i >= end ? field.replace(/\d+/,String(i+more)) : field,value]];
+            }));
+          }
           if (e.field.startsWith("frames[") && Object.hasOwn(metadata.fields,e.field)) metadata.fields[e.field] = copy(next);
         }
       }
@@ -798,10 +864,25 @@ interface Window {
         }
         const index = edits.findIndex(other => patchId(other) === id);
         if (index < 0) continue;
-        if (slot === name && same(edits[index],e)) edits.splice(index,1);
-        else if (edits[index].op === "splice") edits[index] = spliceEdit(edits[index],next as MotionFrame[],editedFrames(edits[index]));
+        if (slot === name && sameEdits([edits[index]],[e])) edits.splice(index,1);
+        else if (edits[index].op === "splice") {
+          const keys = edits[index].keys!.map(key => keyIn(d,e.keys!,key));
+          edits[index] = spliceEdit({...edits[index],keys},next as MotionFrame[],editedFrames(edits[index]));
+        }
         else edits[index] = {...edits[index],expected:copy(next)};
       }
+    }
+    const moves = new Map<string, MotionEdit[]>();
+    for (const e of sent) if (files.has(e.file) && e.motion && (e.op === "splice" || /^frames\[\d+\]\.at$/.test(e.field))) {
+      const key = siteKey(e.motion.signalId,{file:e.file,line:e.line,column:e.column});
+      moves.set(key,[...moves.get(key) || [],e]);
+    }
+    for (const [key,saved] of moves) {
+      const whole = saved.find(e => e.op === "splice");
+      // A page that is older than its source has no metadata.
+      const fields = p.entry.metadata.get(key)?.fields;
+      const next = whole ? editedFrames(whole) : fields?.frames ?? signal(p.entry.program,saved[0].motion!.signalId)?.frames;
+      if (Array.isArray(next)) for (const slot of slots) moveKeyEdits(d,slot,saved,next as MotionFrame[],fields);
     }
     for (const [file,hash] of Object.entries(revisions)) {
       d.base[file] = p.entry.base[file] = hash;
@@ -817,7 +898,7 @@ interface Window {
     if (preview !== p || p.d.identity !== p.entry.identity) return;
     if (pendingSaves.has(p.d)) return pendingSaves.get(p.d);
     const slot = p.d.active, sent = copy(p.d.slots[slot].edits);
-    const draft = p.d.slots[slot], retry = draft.attempt && same(draft.attempt.edits,sent);
+    const draft = p.d.slots[slot], retry = draft.attempt && sameEdits(draft.attempt.edits,sent);
     if (p.sourceError && !retry) throw new Error(p.sourceError);
     if (p.stale && !retry) throw new Error("Stale draft. Review the source revision before saving.");
     if (p.unfit && !retry) throw new Error(unfitNote(p));
@@ -826,7 +907,7 @@ interface Window {
       if (!retry) draft.attempt = {key:uniqueKey(),edits:sent};
       persist(p);
       const {key,edits} = draft.attempt!;
-      const body = JSON.stringify({idempotencyKey:key,edits:edits.map(({mountId,...edit}) => edit)});
+      const body = JSON.stringify({idempotencyKey:key,edits:edits.map(({mountId,keys,...edit}) => edit)});
       const response = await fetch("/gosx/dev/studio",{method:"POST",headers:{"Content-Type":"application/json"},body});
       const result: { results?: { ok?: boolean; file: string }[]; error?: string; ok?: boolean } = await response.json();
       const hashes = JSON.parse(response.headers.get("X-GoSX-Studio-Revisions") || "{}");
@@ -839,7 +920,20 @@ interface Window {
         const changed = Object.entries(p.d.base).filter(([file,hash]) => p.entry.base[file] && p.entry.base[file] !== hash);
         if (changed.length && changed.every(([file]) => hashes[file] === p.entry.base[file])) p.stale = false;
       }
+      const saved = result.results?.some(r => r.ok), field = document.activeElement as HTMLElement | null;
+      // A value that is still being typed belongs to the key that the panel shows now.
+      let refused = "";
+      if (saved && preview === p && controls?.contains(field)) {
+        note("");
+        field!.blur();
+        // One step for the change and one for its error.
+        await null; await null;
+        // A slot that did not fit takes no values, but it can fit after the save.
+        if (!p.unfit) refused = status.textContent!;
+      }
       acknowledge(p,slot,sent,result,hashes);
+      // The next edit must see the saved keys, also while the origins load.
+      if (saved && preview === p) { rebuild(p); render(); }
       if (Object.keys(hashes).length) {
         // Refresh coordinates and source expectations independently of save success
         // (a partial batch also moves source). Never send another write here.
@@ -850,13 +944,13 @@ interface Window {
         catch (e) { p.sourceError=(e as Error).message; }
         persist(p);
       }
-      if (preview === p && result.results?.some(r => r.ok)) {
+      if (saved && preview === p) {
         rebuild(p);
         if (sent.some(e => (e.field === "style" || e.field === "transform") && hashes[e.file])) applyLiteralStyles(p);
         render();
       }
       if (!response.ok || !result.ok) throw new Error(response.status+" · "+(result.error || "Save failed"));
-      if (preview === p) note("Saved "+(result.results?.length || 0)+" source edits."+(p.sourceError ? " "+p.sourceError : ""));
+      if (preview === p) note("Saved "+(result.results?.length || 0)+" source edits."+(p.sourceError ? " "+p.sourceError : "")+(refused && " "+refused));
       return result;
     })();
     pendingSaves.set(p.d,job);
@@ -1300,7 +1394,7 @@ interface Window {
         if (!el && output && preview === p) { output.set(initialValue!); sample(p,p.d.playheadMs); }
         return;
       }
-      if (keyed) keyframe(p,spec!,value as MotionValue);
+      if (keyed) keyframe(p,spec!.id,value as MotionValue);
       else if (el && spec && ["spring","tween"].includes(spec.kind)) stage(p,motionEdit(p,spec.id,"to",value));
       else if (el && !binding && literal) {
         const pending = p.d.slots[p.d.active].edits.find(e => e.nodeId === el.id && e.file === literal.file && e.field === literal.field);
