@@ -365,6 +365,10 @@ func shaderIndentEdits(code []byte, literal *gotreesitter.Node, grammar *gotrees
 }
 
 func packBuiltinShaders(code string, wgsl bool) string {
+	marks := findCodeMarks(packMark, code)
+	if len(marks) == 0 {
+		return code
+	}
 	grammar := grammars.TypescriptLanguage()
 	tree, err := gotreesitter.NewParser(grammar).Parse([]byte(code))
 	if err != nil || tree.RootNode() == nil {
@@ -405,6 +409,9 @@ func packBuiltinShaders(code string, wgsl bool) string {
 	var edits []shaderEdit
 	var walk func(*gotreesitter.Node)
 	walk = func(node *gotreesitter.Node) {
+		if !marks.within(node) {
+			return
+		}
 		kind := node.Type(grammar)
 		if kind == "pair" && wgsl {
 			key := node.ChildByFieldName("key", grammar)
@@ -638,9 +645,13 @@ func literalSourceLines(code string) map[int]bool {
 		return nil
 	}
 	defer tree.Release()
+	marks := findCodeMarks(quoteMark, code)
 	lines := map[int]bool{}
 	var walk func(*gotreesitter.Node)
 	walk = func(node *gotreesitter.Node) {
+		if !marks.within(node) {
+			return
+		}
 		kind := node.Type(grammar)
 		if kind == "template_string" || kind == "string" {
 			for row := int(node.StartPoint().Row); row <= int(node.EndPoint().Row); row++ {
@@ -730,6 +741,10 @@ func cleanArrayGapNewlines(gap string) (int, bool) {
 }
 
 func foldShaderArrayJoins(code string, wgsl bool) string {
+	marks := findCodeMarks(shaderNameMark, code)
+	if len(marks) == 0 {
+		return code
+	}
 	grammar := grammars.TypescriptLanguage()
 	tree, err := gotreesitter.NewParser(grammar).Parse([]byte(code))
 	if err != nil || tree.RootNode() == nil {
@@ -740,6 +755,9 @@ func foldShaderArrayJoins(code string, wgsl bool) string {
 	var edits []shaderEdit
 	var walk func(*gotreesitter.Node)
 	walk = func(node *gotreesitter.Node) {
+		if !marks.within(node) {
+			return
+		}
 		if node.Type(grammar) == "variable_declarator" && !node.HasError() {
 			name := node.ChildByFieldName("name", grammar)
 			value := node.ChildByFieldName("value", grammar)
@@ -839,3 +857,29 @@ func foldShaderArrayJoins(code string, wgsl bool) string {
 	out.WriteString(code[cursor:])
 	return out.String()
 }
+
+// codeMarks holds the sorted offsets of every match of a pattern. A tree walk
+// skips each node without a match, because large chunks are mostly code that
+// the walk has no use for.
+type codeMarks []int
+
+func findCodeMarks(pattern *regexp.Regexp, code string) codeMarks {
+	var marks codeMarks
+	for _, match := range pattern.FindAllStringIndex(code, -1) {
+		marks = append(marks, match[0])
+	}
+	return marks
+}
+
+func (marks codeMarks) within(node *gotreesitter.Node) bool {
+	next := sort.SearchInts(marks, int(node.StartByte()))
+	return next < len(marks) && marks[next] < int(node.EndByte())
+}
+
+// These patterns cover every name the walks below look for. A new name to look
+// for must match its pattern, or the walk never reaches it.
+var (
+	quoteMark      = regexp.MustCompile("[\"'`]")
+	shaderNameMark = regexp.MustCompile(`GLSL|WGSL|SCENE_`)
+	packMark       = regexp.MustCompile(`GLSL|WGSL|SCENE_|wgsl|glsl|\.replace|SelenaReplace|SelenaInsert|materialBlock|normalBlock`)
+)
