@@ -3,6 +3,7 @@
 package vm
 
 import (
+	"encoding/json"
 	"math"
 	"strings"
 	"testing"
@@ -10,6 +11,8 @@ import (
 	rootengine "m31labs.dev/gosx/engine"
 	islandprogram "m31labs.dev/gosx/island/program"
 	"m31labs.dev/gosx/motion"
+	"m31labs.dev/gosx/render/bundle"
+	"m31labs.dev/gosx/scene"
 	"m31labs.dev/gosx/signal"
 )
 
@@ -1143,6 +1146,68 @@ func TestSceneAdapterRenderBundlePropagatesNativePostEffects(t *testing.T) {
 	}
 	if len(bundle.Diagnostics) != 0 {
 		t.Fatalf("Diagnostics = %#v, want all listed post-FX supported by native engine VM", bundle.Diagnostics)
+	}
+}
+
+// TestSceneAdapterKeepsEveryEffectSetting lowers effects as a page does and reads
+// them back. Settings outside a fixed list of names used to vanish.
+func TestSceneAdapterKeepsEveryEffectSetting(t *testing.T) {
+	effects, err := json.Marshal(scene.Props{PostFX: scene.PostFX{Effects: []scene.PostEffect{
+		scene.GTAO{Radius: 9, Slices: 5, IndirectStrength: 0.5},
+		scene.SSR{MaxDistance: 7, RoughnessLimit: 0.4},
+		scene.TAA{HistoryWeight: 0.8, TrackInstances: true},
+		scene.ContactShadows{Distance: 2, Direction: scene.Vector3{X: 1, Y: -2}},
+		scene.Decals{Materials: []scene.DecalMaterial{{Name: "paint", Color: "#ff0000"}}, Items: []scene.ProjectedDecal{{Material: "paint", Position: scene.Vector3{X: 3}}}},
+	}}}.SceneIR())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := NewSceneAdapter(&rootengine.Program{}, `{"scene":`+string(effects)+`}`).RenderBundle(640, 360, 0)
+	if len(b.PostEffects) != 5 || len(b.Diagnostics) != 0 {
+		t.Fatalf("effects = %+v, diagnostics = %+v", b.PostEffects, b.Diagnostics)
+	}
+	for i, want := range []map[string]float64{{"radius": 9, "slices": 5, "indirectStrength": 0.5}, {"maxDistance": 7, "roughnessLimit": 0.4}, {"historyWeight": 0.8, "trackInstances": 1}, {"distance": 2}} {
+		for name, value := range want {
+			if got := b.PostEffects[i].Params[name]; math.Abs(got-value) > 1e-6 {
+				t.Errorf("%s: %s = %v, want %v", b.PostEffects[i].Kind, name, got, value)
+			}
+		}
+	}
+	if d := b.PostEffects[3].Direction; d == nil || *d != (rootengine.RenderDirection{X: 1, Y: -2}) {
+		t.Errorf("contact shadows: direction = %+v", d)
+	}
+	if d := b.PostEffects[4]; len(d.Materials) != 1 || d.Materials[0].Color != "#ff0000" || len(d.Records) != scene.DecalRecordStride || d.Records[0] != 3 {
+		t.Errorf("decals = %+v", d)
+	}
+}
+
+// TestDamagedEffectsStillReachThePage puts numbers in effects that JSON cannot carry.
+func TestDamagedEffectsStillReachThePage(t *testing.T) {
+	for _, effect := range []string{
+		`{"kind": "customPost", "name": "Infinity"}`,
+		`{"kind": "decals", "materials": [{"name": "paint", "columns": "two"}, 7, null], "records": ["a", null, 1e300, true]}`,
+		`{"kind": "contactShadows", "direction": {"x": "inf", "y": -1}}`,
+		`{"kind": "gtao", "slices": "-inf"}`,
+	} {
+		b := NewSceneAdapter(&rootengine.Program{}, `{"scene": {"postEffects": [`+effect+`]}}`).RenderBundle(640, 360, 0)
+		if len(b.PostEffects) != 1 {
+			t.Errorf("%s: %d effects", effect, len(b.PostEffects))
+		}
+		if _, err := json.Marshal(b); err != nil {
+			t.Errorf("%s: %v", effect, err)
+		}
+	}
+}
+
+func TestNativePostEffectsMatchTheRenderer(t *testing.T) {
+	for _, kind := range []string{scene.PostEffectKindTonemap, scene.PostEffectKindBloom, scene.PostEffectKindVignette, scene.PostEffectKindColorGrade,
+		scene.PostEffectKindSSAO, scene.PostEffectKindDOF, scene.PostEffectKindFXAA, scene.PostEffectKindTAA, scene.PostEffectKindSSR, scene.PostEffectKindGTAO,
+		scene.PostEffectKindDecals, scene.PostEffectKindContactShadows, scene.PostEffectKindSMAA, scene.PostEffectKindGodRays, scene.PostEffectKindGrain,
+		scene.PostEffectKindMotionBlur, scene.PostEffectKindSharpen, scene.PostEffectKindWBOIT} {
+		runs := len(bundle.PostEffectDiagnostics(rootengine.RenderBundle{PostEffects: []rootengine.RenderPostEffect{{Kind: kind}}})) == 0
+		if got := nativeRenderPostEffectSupported(kind); got != runs {
+			t.Errorf("%s: listed as supported %v, the renderer runs it %v", kind, got, runs)
+		}
 	}
 }
 

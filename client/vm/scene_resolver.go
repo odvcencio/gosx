@@ -276,9 +276,12 @@ func nativeRenderPostEffects(props map[string]any) ([]rootengine.RenderPostEffec
 	return effects, diagnostics
 }
 
+// nativeRenderPostEffectSupported names the effects that render/bundle runs.
+// TestNativePostEffectsMatchTheRenderer compares the list with the renderer.
 func nativeRenderPostEffectSupported(kind string) bool {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case "bloom", "ssao", "dof", "vignette", "colorgrade", "color-grade", "tonemapping", "tone-mapping", "tonemap":
+	case "bloom", "ssao", "dof", "vignette", "colorgrade", "color-grade", "tonemapping", "tone-mapping", "tonemap",
+		"fxaa", "taa", "ssr", "gtao", "decals", "contactshadows":
 		return true
 	default:
 		return false
@@ -326,28 +329,47 @@ func renderPostEffectFromMap(raw map[string]any) rootengine.RenderPostEffect {
 		Scale:     numberFromAny(rawValue(raw, "scale"), 0),
 		Params:    map[string]float64{},
 	}
-	for _, key := range []string{
-		"threshold",
-		"intensity",
-		"strength",
-		"radius",
-		"scale",
-		"bias",
-		"saturation",
-		"contrast",
-		"exposure",
-		"focusDistance",
-		"aperture",
-		"maxBlur",
-	} {
-		if value := numberFromAny(rawValue(raw, key), math.NaN()); !math.IsNaN(value) {
+	for key, item := range raw {
+		value := numberFromAny(item, math.NaN())
+		if item == true {
+			value = 1
+		}
+		if !math.IsNaN(value) && !math.IsInf(value, 0) {
 			effect.Params[key] = value
 		}
 	}
 	if len(effect.Params) == 0 {
 		effect.Params = nil
 	}
+	if direction, ok := raw["direction"].(map[string]any); ok {
+		effect.Direction = &rootengine.RenderDirection{X: finiteFromAny(direction["x"]), Y: finiteFromAny(direction["y"]), Z: finiteFromAny(direction["z"])}
+	}
+	if strings.EqualFold(kind, "decals") {
+		effect.Materials, effect.Pools = decodedField[[]rootengine.RenderDecalMaterial](raw["materials"]), decodedField[[]string](raw["pools"])
+		records, _ := raw["records"].([]any)
+		for _, value := range records {
+			effect.Records = append(effect.Records, float32(finiteFromAny(value)))
+		}
+	}
 	return effect
+}
+
+// finiteFromAny reads a number that fits a float32, or 0. JSON has no infinity, so a
+// single one would keep the whole picture from reaching the page.
+func finiteFromAny(value any) float64 {
+	number := numberFromAny(value, 0)
+	if !(math.Abs(number) <= math.MaxFloat32) {
+		return 0
+	}
+	return number
+}
+
+// decodedField reads a value of parsed JSON as T, or leaves it empty.
+func decodedField[T any](value any) (out T) {
+	if data, err := json.Marshal(value); err == nil {
+		_ = json.Unmarshal(data, &out)
+	}
+	return out
 }
 
 func nativeRenderAnimations(props map[string]any) []rootengine.RenderAnimation {
