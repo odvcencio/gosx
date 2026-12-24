@@ -24,6 +24,8 @@ var pageScripts = []embeddedScript{
 	{"../../examples/gosx-docs/app/capabilities/probe.ts", "../../examples/gosx-docs/app/capabilities/probe.js"},
 	{"../../internal/scene3dgate/probe.ts", "../../internal/scene3dgate/probe.js"},
 	{"../../editor/vscode/extension.ts", "../../editor/vscode/extension.js"},
+	{"../../desktop/bridge/bootstrap.ts", "../../desktop/bridge/bootstrap.js"},
+	{"../../desktop/host_lifecycle.ts", "../../desktop/host_lifecycle.js"},
 }
 
 // docsPageScript keeps the source outside public/, so it is never served.

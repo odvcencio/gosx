@@ -18,6 +18,9 @@ async function main() {
   const api = p.window.gosxDesktop;
   assert.equal(api.hasMethod('a'), true);
   assert.equal(api.hasMethod('b'), false);
+  for (const name of ['call', 'emit', 'on', 'service', 'refreshMethods']) {
+    assert.equal(typeof api[name], 'function', name + ' is part of the page API');
+  }
 
   // F12: two refreshes must not advance the page's idea of the host
   // revision, or the genuine revision-2 publication is dropped.

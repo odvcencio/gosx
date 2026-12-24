@@ -16,10 +16,10 @@ func TestBootstrapScriptExposesDesktopAPI(t *testing.T) {
 	for _, want := range []string{
 		"window",
 		"gosxDesktop",
-		"call: call",
-		"emit: emit",
-		"on: on",
-		"service: service",
+		"\n    call,",
+		"\n    emit,",
+		"\n    on,",
+		"\n    service,",
 		"services: servicesAPI",
 		"app: appAPI",
 		"window: windowAPI",
@@ -142,7 +142,7 @@ func TestBootstrapScriptIsIdempotenceGuarded(t *testing.T) {
 func TestBootstrapScriptExposesMethodRefresh(t *testing.T) {
 	script := BootstrapScript()
 	for _, want := range []string{
-		"refreshMethods: refreshMethods", `op: "list_methods"`,
+		"\n    refreshMethods,", `op: "list_methods"`,
 		"methodQueryGeneration", "queryGeneration === methodQueryGeneration",
 		"methodRevision === capturedRevision",
 		"registeredMethods = new Set(payload.methods)",
@@ -150,6 +150,17 @@ func TestBootstrapScriptExposesMethodRefresh(t *testing.T) {
 		if !strings.Contains(script, want) {
 			t.Fatalf("BootstrapScript missing method refresh contract %q", want)
 		}
+	}
+}
+
+// Go must fill the one name that bootstrap.ts leaves open.
+func TestBootstrapScriptFillsItsName(t *testing.T) {
+	if n := strings.Count(bootstrapScript, "__GOSX_"); n != 1 {
+		t.Fatalf("the built script has %d __GOSX_ names, want 1", n)
+	}
+	script := BootstrapScriptWithMethods([]string{"a", "__GOSX_METHOD_CAPABILITIES__"}, 7)
+	if want := `var capabilities = {"methods":["a","__GOSX_METHOD_CAPABILITIES__"],"revision":7};`; !strings.Contains(script, want) {
+		t.Fatalf("BootstrapScriptWithMethods output lacks %s", want)
 	}
 }
 

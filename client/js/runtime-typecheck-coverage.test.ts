@@ -150,7 +150,8 @@ test("every embedded TypeScript source has strict coverage without suppressions"
 test("the page scripts outside client/runtime are type-checked and never switch the checker off", () => {
   const root = path.resolve(runtimeRoot, "../..");
   const checked = new Set(programFiles("tsconfig.pages.json"));
-  const sources = ["examples/gosx-docs/client", "examples/gosx-docs/app/capabilities", "cmd/gosx/template-scripts", "editor/vscode"]
+  const sources = ["examples/gosx-docs/client", "examples/gosx-docs/app/capabilities", "cmd/gosx/template-scripts", "editor/vscode",
+    "desktop", "desktop/bridge"]
     .flatMap((dir) => fs.readdirSync(path.join(root, dir)).filter((name: string) => name.endsWith(".ts")).map((name: string) => path.join(root, dir, name)));
   assert.ok(sources.length > 0);
   assert.deepEqual(sources.filter((file: string) => !checked.has(relative(file))), []);
