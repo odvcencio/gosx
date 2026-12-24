@@ -80,7 +80,7 @@ jobs:
 
           emit_flag js_client client/ island/ server/ hydrate/ cmd/buildbootstrap/ \
             internal/runtimebundle/ perf/ examples/gosx-docs/client/ \
-            examples/gosx-docs/app/capabilities/ editor/vscode/ cmd/gosx/template-scripts/ \
+            examples/gosx-docs/app/capabilities/ internal/scene3dgate/ editor/vscode/ cmd/gosx/template-scripts/ \
             dev/devtools_inspector_motion.ts game/audio/ game/boot/bootpage/ game/kitui/ gameboy/src/
           emit_flag scene3d scene/ client/runtime/scene3d/ \
             ':(glob)client/js/bootstrap-src/*scene3d*' \
