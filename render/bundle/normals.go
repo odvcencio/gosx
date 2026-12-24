@@ -19,6 +19,15 @@ type normalsLayer struct {
 	normalsDepth   gpu.RenderPassDepthStencilAttachment
 }
 
+// normalsInput is what an effect binds for the normals. Without a target of them its
+// shader reads none, and any texture will do.
+func (r *Renderer) normalsInput() gpu.TextureView {
+	if r.normalsViews[0] == nil {
+		return r.hdrView
+	}
+	return r.normalsViews[0]
+}
+
 // prepareNormals builds the target when an effect of this frame reads it and the
 // frame has a solid mesh. Without one the effects take the normals from the depth.
 func (r *Renderer) prepareNormals(b engine.RenderBundle, wanted bool, width, height int) error {

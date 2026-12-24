@@ -7,16 +7,23 @@ import (
 	"m31labs.dev/gosx/render/gpu"
 )
 
+// depthSurface is the CPU copy of depthSurfaceWGSL in render/bundle.
+type depthSurface struct {
+	depth   *Texture
+	invProj [16]float32
+}
+
 // reflectionTrace is the CPU copy of reflectionTraceWGSL in render/bundle.
 type reflectionTrace struct {
-	depth, normals       *Texture
-	proj, invProj, view  [16]float32
+	depthSurface
+	normals              *Texture
+	proj, view           [16]float32
 	limits, steps, flags [4]float32
 }
 
 // traceReflections reports false when an input is missing.
 func (r *RenderPassEncoder) traceReflections(dst postTarget) bool {
-	t := reflectionTrace{depth: postBindTexture(r.bindGroup, 0), normals: postBindTexture(r.bindGroup, 1)}
+	t := reflectionTrace{depthSurface: depthSurface{depth: postBindTexture(r.bindGroup, 0)}, normals: postBindTexture(r.bindGroup, 1)}
 	if t.depth == nil || t.normals == nil || dst.tex == nil || dst.tex.format != gpu.FormatRGBA16Float {
 		return false
 	}
@@ -35,11 +42,11 @@ func (r *RenderPassEncoder) traceReflections(dst postTarget) bool {
 	return true
 }
 
-func (t *reflectionTrace) depthAt(x, y int) float32 {
+func (t *depthSurface) depthAt(x, y int) float32 {
 	return readDepth(t.depth, 0, clampIndex(x, t.depth.width), clampIndex(y, t.depth.height))
 }
 
-func (t *reflectionTrace) viewPosition(u, v, depth float32) [3]float32 {
+func (t *depthSurface) viewPosition(u, v, depth float32) [3]float32 {
 	p := mulMat4Vec4(t.invProj, [4]float32{float32(u*2) - 1, 1 - float32(v*2), float32(depth*2) - 1, 1})
 	w := max(absf(p[3]), 1e-6)
 	if p[3] < 0 {
@@ -64,7 +71,7 @@ func (t *reflectionTrace) behind(p, s [3]float32) float32 {
 	return t.viewPosition(s[0], s[1], depth)[2] - p[2]
 }
 
-func (t *reflectionTrace) depthNormal(x, y int, p [3]float32) [3]float32 {
+func (t *depthSurface) depthNormal(x, y int, p [3]float32) [3]float32 {
 	neighbor := func(dx, dy int) [3]float32 {
 		return t.viewPosition((float32(x+dx)+0.5)/float32(t.depth.width), (float32(y+dy)+0.5)/float32(t.depth.height), t.depthAt(x+dx, y+dy))
 	}
