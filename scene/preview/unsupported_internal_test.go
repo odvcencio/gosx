@@ -28,6 +28,8 @@ func TestEverySceneFieldIsClassified(t *testing.T) {
 		{scene.EnvironmentIR{}, environmentFields},
 		{scene.ObjectIR{}, join(objectFields, objectMaterialFields)},
 		{scene.InstancedMeshIR{}, join(instanceFields, instanceMaterialFields)},
+		{scene.ModelIR{}, modelFields},
+		{scene.MeshInstanceIR{}, modelInstanceFields},
 		{scene.LightIR{}, lightFields},
 		{scene.WaterSystemIR{}, waterFields},
 		{scene.Props{}, propsFields},
@@ -46,6 +48,9 @@ func TestEverySceneFieldIsClassified(t *testing.T) {
 			name := field.Name
 			if field.Anonymous {
 				continue // Its own fields follow.
+			}
+			if len(field.Index) > 1 && listed[kind.Field(field.Index[0]).Name] == 1 {
+				continue // The table names the embedded struct, which has a table of its own.
 			}
 			if kind == reflect.TypeFor[scene.WaterSystemIR]() && waterShaderField.MatchString(name) {
 				continue
@@ -241,7 +246,7 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 	paired := strings.Fields("ID ParentNode Segments RadialSegments TubularSegments Size Width Height Depth RadiusTop " +
 		"RadiusBottom Tube StaticShadow RenderPass Count CompressedTransforms TransformStride ParentMatrix " +
 		"GroundColor Angle Penumbra Range Decay X Y Z OcclusionStrength MetalnessMap HeightMap ParallaxScale AlphaCutoff " +
-		"SpecularIntensityMap FogColor")
+		"SpecularIntensityMap FogColor NormalScale DoubleSided")
 	for _, record := range probedRecords {
 		if record.name == "scene" || record.name == "water" {
 			continue
@@ -269,6 +274,8 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 					field.Set(reflect.ValueOf(trsMatrix(0.5, 0.3, 0, 0, 0, 0, 1, 1, 1)))
 				case "CastShadow":
 					field.SetBool(false)
+				case "Vertices":
+					field.Set(reflect.ValueOf(&scene.MeshVertices{Positions: []float64{-1, -1, 0, 1, -1, 0, 0, 1, 0}}))
 				default:
 					setProbe(t, name, field)
 				}

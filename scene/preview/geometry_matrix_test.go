@@ -174,47 +174,35 @@ func polyhedronProbe() scene.Geometry {
 	return scene.PolyhedronGeometry(vertices, indices, 1.5, 1)
 }
 
-// TestBufferGeometryGeneratorsAreHonestlyUnsupported records the whole
-// BufferGeometry family as an admitted gap rather than a silent one.
-//
-// Every generator in scene/generators.go lowers to a "gltf-mesh" object that
-// carries its vertices inline. engine.RenderInstancedMesh has no vertex buffer
-// field, so those vertices never reach any native backend and the mesh draws
-// nothing. The test demands the diagnostic, and it also fails when a generator
-// starts drawing, because a drawing generator must then join the rasterizable
-// table instead of keeping a warning that is no longer true.
-func TestBufferGeometryGeneratorsAreHonestlyUnsupported(t *testing.T) {
+// TestBufferGeometryGeneratorsRenderPixels renders every generator that lowers
+// to inline vertices. Each one must draw and must not be reported.
+func TestBufferGeometryGeneratorsRenderPixels(t *testing.T) {
 	for _, generator := range bufferGeometryGenerators() {
 		t.Run(generator.name, func(t *testing.T) {
-			props := scene.Props{
-				Background: "#000000",
-				Camera:     *cameraAt(0, 1.6, 5.5),
-				Graph: scene.Graph{Nodes: []scene.Node{
-					scene.Mesh{ID: "probe", Geometry: generator.geometry,
-						Material: scene.StandardMaterial{Color: "#ff8060"}},
-					scene.DirectionalLight{Intensity: 1.2, Direction: scene.Vec3(-0.4, -1, -0.3)},
-				}},
-			}
-			result, err := preview.Render(props, preview.Options{
-				Width: matrixWidth, Height: matrixHeight,
-				DisableShadows: true, DisablePostFX: true,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			coverage, unique, variance := frameMetrics(result)
-			diagnostic, reported := findDiagnostic(result.Bundle.Diagnostics, "scene.preview.unsupported_geometry")
-			if coverage > 0.001 {
-				t.Fatalf("%s now draws %.2f%% of the frame with %d colours and variance %.6f; "+
-					"add its kind to the rasterizable table and drop the unsupported warning",
-					generator.name, coverage*100, unique, variance)
-			}
-			if !reported {
-				t.Fatalf("%s drew no pixels and reported nothing; a silent blank frame is the failure this test exists to catch",
-					generator.name)
-			}
-			if !strings.Contains(diagnostic.Message, "carries no vertex buffer field") {
-				t.Fatalf("%s diagnostic does not name the real blocker: %s", generator.name, diagnostic.Message)
+			for name, node := range map[string]scene.Node{
+				"mesh": scene.Mesh{ID: "probe", Geometry: generator.geometry, Rotation: scene.Euler{X: 0.5},
+					Material: scene.StandardMaterial{Color: "#ff8060"}},
+				"instances": scene.InstancedMesh{ID: "probe", Geometry: generator.geometry, Count: 1,
+					Positions: []scene.Vector3{{}}, Rotations: []scene.Euler{{X: 0.5}},
+					Material: scene.StandardMaterial{Color: "#ff8060"}},
+			} {
+				result, err := preview.Render(scene.Props{
+					Background: "#000000",
+					Camera:     *cameraAt(0, 1.6, 5.5),
+					Graph: scene.Graph{Nodes: []scene.Node{node,
+						scene.DirectionalLight{Intensity: 1.2, Direction: scene.Vec3(-0.4, -1, -0.3)}}},
+				}, preview.Options{Width: matrixWidth, Height: matrixHeight, DisableShadows: true, DisablePostFX: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				coverage, unique, _ := frameMetrics(result)
+				t.Logf("%s: coverage %.4f, unique colours %d", name, coverage, unique)
+				if coverage < 0.05 || unique < 10 {
+					t.Errorf("%s covers %.4f of the frame with %d colours", name, coverage, unique)
+				}
+				if diagnostic, reported := findDiagnostic(result.Bundle.Diagnostics, "scene.preview.unsupported_geometry"); reported {
+					t.Errorf("%s draws but is reported: %s", name, diagnostic.Message)
+				}
 			}
 		})
 	}

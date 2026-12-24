@@ -65,7 +65,12 @@ func appendUnsupportedDiagnostics(out []engine.RenderDiagnostic, b engine.Render
 		if i == 0 || mesh.Kind != lastKind {
 			lastKind, lastDrawable = mesh.Kind, geom.NormalizeKind(mesh.Kind) != ""
 		}
-		if !lastDrawable {
+		if mesh.Vertices != nil {
+			if !mesh.Vertices.Valid() {
+				out = append(out, nativeUnsupported("scene.native.unsupported_geometry", mesh.ID,
+					"the vertex data of this mesh is empty or damaged, so the mesh draws nothing"))
+			}
+		} else if !lastDrawable {
 			out = append(out, nativeUnsupported("scene.native.unsupported_geometry", mesh.ID,
 				"the native renderer builds no geometry for this mesh kind, so the mesh draws nothing"))
 		}

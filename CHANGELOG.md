@@ -10,11 +10,18 @@
   - `InstancedMesh.Colors` tints each instance. Alpha fades an instance of a blended material and counts toward `AlphaCutoff`.
   - Unlit materials and the `flat`, `ghost`, `glass`, `glow` and `matte` kinds draw as in the browser, and an unlit color comes out as authored. See-through materials blend after the opaque ones, the farthest mesh first, and show their back faces. Additive ones add light.
   - `Wireframe: true` draws the outline of a mesh with the same lines and line colors as the browser. An `InstancedMesh` stays filled, also as in the browser. The renderer now applies the opacity, blend mode and kind of a material to the world lines of an object, and the CPU device draws those lines.
+  - Meshes with inline vertices draw: `BufferGeometry` and every generator built on it, such as `ExtrudeGeometry`, `RingGeometry` and `IcosahedronGeometry`, for a `Mesh` and an `InstancedMesh`. They cast shadows and take clicks. `engine.RenderInstancedMesh.Vertices` carries the triangles. Vertices behind a URL of `GeometryAssets` are still reported and not drawn.
+  - `DoubleSided`, `EmissiveColor` and `NormalScale` work. A double-sided material shows its back faces and casts shadows from them.
+  - glTF and GLB models draw, for `Model` and `InstancedGLBMesh`: the node tree, materials with embedded or separate PNG and JPEG textures, lights, `Fit` and `FitAlign`, `MorphWeights`, instancing, quantized and meshopt-compressed vertices. Name the folder of the files in `preview.Options.AssetRoots`. Points, lines, vertex colors, Draco and KTX2 are reported and not drawn.
+  - Models play the clip that `Animation` names, at `preview.Options.Time`, with their `AnimationSpeed` and `Loop`. Clips move nodes, skins and morph weights, and an instance of an `InstancedGLBMesh` stands at its own `AnimationTime`. A clip that the file does not hold gives `scene.preview.model_clip_missing`.
+- **Reading compressed GLB files in Go (`assetpipe/gltfedit`):**
+  - `Document.DecodeCompressedViews` decompresses `EXT_meshopt_compression`, and `Document.BufferViewBytes` returns embedded images. `Parse` accepts a GLB without a binary chunk when its buffer is empty.
 
 ### Fixed
 
 - **Colors of native scenes without post effects (`render/bundle`, `scene/preview`):**
   - The native renderer tone mapped the background, so `#202830` came out as a light gray-blue. The background now shows as authored, and see-through and additive materials mix with the colors on screen, as in the browser. A scene with a post effect, `Environment.ToneMapping` included, keeps its look.
+  - Native previews (`gosx scene`, `scene/preview`, the CPU device in `render/gpu/headless`) drew color textures too bright, because they read the sRGB texels as linear light. A real GPU was right already.
 - **Seams in CPU-rendered see-through surfaces (`render/gpu/headless`):**
   - Two triangles that share an edge both drew the pixels on it, so a see-through face showed its diagonal. The CPU device now follows the top-left rule of a GPU.
 - **Bright colors in CPU-rendered 3D pictures (`render/gpu/headless`):**

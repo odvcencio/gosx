@@ -126,7 +126,7 @@ func (r *Renderer) drawBlendedMeshes(pass gpu.RenderPassEncoder, b engine.Render
 	for i := range r.meshStates {
 		if st := &r.meshStates[i]; st.drawable && wanted(&st.fp) {
 			draws = append(draws, blendedDraw{
-				depth: transformsDepth(viewProj, b.InstancedMeshes[i].Transforms), index: i, fp: st.fp,
+				depth: transformsDepth(viewProj, b.InstancedMeshes[i].Transforms, st.center), index: i, fp: st.fp,
 			})
 		}
 	}
@@ -185,13 +185,14 @@ func (r *Renderer) drawBlendedMeshes(pass gpu.RenderPassEncoder, b engine.Render
 }
 
 // transformsDepth is the depth of the middle of a batch.
-func transformsDepth(viewProj mat4, transforms []float64) float64 {
+func transformsDepth(viewProj mat4, transforms []float64, center [3]float64) float64 {
 	var x, y, z float64
 	count := len(transforms) / 16
 	for i := range count {
-		x += transforms[i*16+12]
-		y += transforms[i*16+13]
-		z += transforms[i*16+14]
+		m := transforms[i*16 : i*16+16]
+		x += float64(m[0]*center[0]) + float64(m[4]*center[1]) + float64(m[8]*center[2]) + m[12]
+		y += float64(m[1]*center[0]) + float64(m[5]*center[1]) + float64(m[9]*center[2]) + m[13]
+		z += float64(m[2]*center[0]) + float64(m[6]*center[1]) + float64(m[10]*center[2]) + m[14]
 	}
 	n := float64(max(1, count))
 	return pointDepth(viewProj, x/n, y/n, z/n)

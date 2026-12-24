@@ -71,10 +71,13 @@ func (r *Renderer) bindShadowMask(pass gpu.RenderPassEncoder, layer int, previou
 }
 
 func staticMaskKey(key uint64, fp materialFingerprint) uint64 {
+	const prime = 1099511628211
+	if fp.look&lookDoubleSided != 0 {
+		key = (key ^ uint64(lookDoubleSided)) * prime
+	}
 	if fp.alphaCutoff <= 0 {
 		return key
 	}
-	const prime = 1099511628211
 	key = (key ^ uint64(math.Float32bits(fp.alphaCutoff))) * prime
 	key = (key ^ uint64(fp.opacity)) * prime
 	for i := 0; i < len(fp.textureURL); i++ {

@@ -42,12 +42,13 @@ struct Scene {
 struct Material {
   baseColor     : vec4<f32>, // rgba
   pbrParams     : vec4<f32>, // x=metalness, y=roughness, z=emissiveStrength, w=useVertexColor
-  emissive      : vec4<f32>, // xyz = unclamped dielectric F0 when tint map is active
+  emissive      : vec4<f32>, // xyz = unclamped dielectric F0 when tint map is active, w = normal map strength
   textureParams : vec4<f32>, // x=hasBaseColor, y=hasNormal, z=hasRoughMap, w=hasMetalMap
   textureParams2: vec4<f32>, // x=hasEmissiveMap, y=alphaCutoff, z=map flags, w=parallax scale
   physicalParams : vec4<f32>, // x=clearcoat, y=sheen, z=transmission, w=iridescence
   physicalParams2: vec4<f32>, // x=anisotropy, y=dielectricF0, z=occlusion strength, w=look flags
   specularParams : vec4<f32>, // xyz = effective dielectric F0, w = F90
+  emissionColor  : vec4<f32>, // rgb = authored emissive color, w = 1 when there is one
 };
 
 @group(0) @binding(0) var<uniform> scene             : Scene;
@@ -374,6 +375,7 @@ fn surfaceFrame(n: vec3f, q1: vec3f, q2: vec3f, dx: vec2f, dy: vec2f) -> mat3x3f
 const LOOK_BLENDED : u32 = 1u;
 const LOOK_UNLIT : u32 = 2u;
 const LOOK_ADDITIVE : u32 = 4u;
+const LOOK_DOUBLE_SIDED : u32 = 8u;
 
 // encodeDisplay applies the sRGB transfer when the renderer decoded the authored
 // colors.
@@ -426,9 +428,9 @@ fn finish(color : vec3<f32>, opacity : f32, look : u32, pickId : u32) -> FSOut {
 fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut {
   var in = vertexIn;
   let look = u32(material.physicalParams2.w);
-  // A blended material shows its back faces, as in the browser.
+  // A blended or double-sided material shows its back faces, as in the browser.
   let backSide = frontFacing != (in.orientation > 0.0);
-  if (backSide && (look & LOOK_BLENDED) == 0u) { discard; }
+  if (backSide && (look & (LOOK_BLENDED | LOOK_DOUBLE_SIDED)) == 0u) { discard; }
   let geomN = normalize(in.worldNrm);
   let V = normalize(scene.cameraPos.xyz - in.worldPos);
   let mapFlags = u32(material.textureParams2.z);
@@ -447,7 +449,10 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
       in.uv = hit.xy;
     }
     if (material.textureParams.y > 0.5) {
-      let mapped = textureSampleGrad(normalMapTexture, normalMapSampler, in.uv, uvDx, uvDy).xyz * 2.0 - vec3f(1.0);
+      var mapped = textureSampleGrad(normalMapTexture, normalMapSampler, in.uv, uvDx, uvDy).xyz * 2.0 - vec3f(1.0);
+      mapped = vec3f(mapped.xy * material.emissive.w, mapped.z);
+      // On a back face the browser keeps the tangent and turns the other two axes.
+      if (backSide) { mapped.x = -mapped.x; }
       if (valid && dot(mapped, mapped) > 1e-12) { N = normalize(basis * mapped); }
     }
   }
@@ -475,11 +480,16 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
   let baseColor = solid * sampled.rgb * in.instanceColor.rgb;
   let opacity = material.baseColor.a * instanceAlpha;
 
-  // Emissive maps replace the shaded base color rather than tinting it.
-  let hasEmissiveMap = step(0.5, material.textureParams2.x);
+  // Emissive maps replace the shaded base color rather than tinting it. An
+  // authored emissive color replaces it too, and tints the map.
+  var hasEmissiveMap = step(0.5, material.textureParams2.x);
   var emissiveSample = vec3f(1.0);
   if (hasEmissiveMap > 0.0) {
     emissiveSample = textureSample(emissiveMapTex, baseColorSampler, in.uv).rgb;
+  }
+  if (material.emissionColor.w > 0.0) {
+    emissiveSample = emissiveSample * material.emissionColor.rgb;
+    hasEmissiveMap = 1.0;
   }
   let emissiveColor = mix(baseColor, emissiveSample, hasEmissiveMap);
   let emissive = emissiveColor * material.pbrParams.z;

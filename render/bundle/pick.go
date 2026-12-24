@@ -516,12 +516,10 @@ func collectPickHits(targets *pickTargets, b engine.RenderBundle, bases, objectB
 		if objectIndex >= len(bases) || bases[objectIndex] == 0 || mesh.InstanceCount <= 0 {
 			continue
 		}
-		params := normalizePrimitiveParams(primitiveParamsForInstancedMesh(*mesh))
-		geo := primitiveForParams(params)
+		geo, baseRadius := pickMeshGeometry(mesh)
 		if geo == nil || geo.vertexCount <= 0 {
 			continue
 		}
-		baseRadius := primitiveCullRadius(params)
 		span := pickSpan{
 			base: bases[objectIndex], count: uint32(mesh.InstanceCount),
 			objectID: mesh.ID, index: objectIndex, kind: pickSpanInstanced,

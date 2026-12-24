@@ -12,27 +12,36 @@ import (
 
 // drawsAsWire reports whether an object is drawn as an outline. The browser
 // runtime fills a textured plane even when its material asks for a wireframe.
-func drawsAsWire(object scene.ObjectIR) bool {
+func drawsAsWire(object scene.ObjectIR, vertices *engine.RenderMeshVertices) bool {
 	kind := geom.NormalizeKind(object.Kind)
-	return boolValue(object.Wireframe) && kind != "" && (kind != geom.KindPlane || strings.TrimSpace(object.Texture) == "")
+	return boolValue(object.Wireframe) && (kind != "" || vertices != nil) && (kind != geom.KindPlane || strings.TrimSpace(object.Texture) == "")
 }
 
 // appendWire adds the outline of an object to the world line stream. Lines hold
 // a finished color per vertex, lit as in the browser runtime.
-func appendWire(frame *engine.RenderBundle, object scene.ObjectIR, materialIndex int) {
+func appendWire(frame *engine.RenderBundle, object scene.ObjectIR, vertices *engine.RenderMeshVertices, materialIndex int) {
 	params := geom.Normalize(geom.Params{
 		Kind: object.Kind, Size: object.Size, Width: object.Width, Height: object.Height, Depth: object.Depth,
 		Radius: object.Radius, RadiusTop: object.RadiusTop, RadiusBottom: object.RadiusBottom, Tube: object.Tube,
 		Segments: object.Segments, RadialSegments: object.RadialSegments, TubularSegments: object.TubularSegments,
 	})
-	segments := geom.Wire(params)
+	segments, normals := vertexWire(vertices)
+	if vertices == nil {
+		segments = geom.Wire(params)
+	}
 	matrix := objectMatrix(object)
 	material := frame.Materials[materialIndex]
 	first := len(frame.WorldPositions) / 3
-	for _, segment := range segments {
-		for _, local := range segment {
+	for i, segment := range segments {
+		for end, local := range segment {
+			normal := [3]float64{}
+			if vertices != nil {
+				normal = normals[i][end]
+			} else {
+				normal = wireNormal(params, local)
+			}
 			world := transformVec(matrix, local, 1)
-			color := wireColor(material, frame.Lights, frame.Environment, world, normalMatrixApply(matrix, wireNormal(params, local)))
+			color := wireColor(material, frame.Lights, frame.Environment, world, normalMatrixApply(matrix, normal))
 			frame.WorldPositions = append(frame.WorldPositions, world[:]...)
 			frame.WorldColors = append(frame.WorldColors, color[:]...)
 		}
@@ -41,6 +50,34 @@ func appendWire(frame *engine.RenderBundle, object scene.ObjectIR, materialIndex
 	frame.Objects = append(frame.Objects, engine.RenderObject{
 		ID: object.ID, Kind: object.Kind, MaterialIndex: materialIndex, VertexOffset: first, VertexCount: len(segments) * 2,
 	})
+}
+
+// vertexWire returns the edges of every triangle and the normal at each end. The
+// browser runtime draws them over the filled mesh.
+func vertexWire(v *engine.RenderMeshVertices) (segments, normals []geom.Segment) {
+	if v == nil {
+		return nil, nil
+	}
+	source := len(v.Positions) / 3
+	count := source - source%3
+	if len(v.Indices) > 0 {
+		count = len(v.Indices)
+	}
+	corner := func(i int) (at, normal [3]float64) {
+		if len(v.Indices) > 0 {
+			i = int(v.Indices[i])
+		}
+		return [3]float64(v.Positions[i*3 : i*3+3]), [3]float64(v.Normals[i*3 : i*3+3])
+	}
+	for i := 0; i < count; i += 3 {
+		for edge := range 3 {
+			from, fromNormal := corner(i + edge)
+			to, toNormal := corner(i + (edge+1)%3)
+			segments = append(segments, geom.Segment{from, to})
+			normals = append(normals, geom.Segment{fromNormal, toNormal})
+		}
+	}
+	return segments, normals
 }
 
 // wireNormal guesses a normal for a point of an outline, by the rules of

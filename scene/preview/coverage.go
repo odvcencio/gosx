@@ -48,10 +48,8 @@ var rasterizableKinds = []string{
 // Each entry states the exact blocker, so the next reader knows what closing
 // the gap needs.
 var knownUnsupportedKinds = map[string]string{
-	"gltf-mesh": "engine.RenderInstancedMesh carries no vertex buffer field, so inline mesh vertices never reach any native backend; " +
-		"this covers every scene.BufferGeometry generator, which is CircleGeometry, RingGeometry, ShapeGeometry, ExtrudeGeometry, " +
-		"PolygonGeometry, PolyhedronGeometry and the four named solids built on it",
-	"lines": "the preview does not send authored line lists to the renderer's bundle.worldLine pipeline, which has no line width or dashes",
+	"gltf-mesh": "the record carries no vertices, or their data is damaged",
+	"lines":     "the preview does not send authored line lists to the renderer's bundle.worldLine pipeline, which has no line width or dashes",
 }
 
 // CanRasterizeKind reports whether the CPU preview builds geometry for a

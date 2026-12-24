@@ -210,6 +210,14 @@ type RenderMaterial struct {
 	ShaderBackend               string         `json:"shaderBackend,omitempty"`
 	ShaderLayout                map[string]any `json:"shaderLayout,omitempty"`
 	Unlit                       bool           `json:"unlit,omitempty"`
+	// DoubleSided draws the back faces of an opaque material too. A see-through
+	// material always shows both sides.
+	DoubleSided bool `json:"doubleSided,omitempty"`
+	// EmissiveColor is the linear RGB color that Emissive scales, and it tints
+	// EmissiveMap. Without it the material emits the map or its own color.
+	EmissiveColor *[3]float64 `json:"emissiveColor,omitempty"`
+	// NormalScale scales the tilt of NormalMap. Nil means 1.
+	NormalScale *float64 `json:"normalScale,omitempty"`
 }
 
 // RenderSurface is a textured world-space quad emitted alongside line geometry.
@@ -367,6 +375,8 @@ type RenderInstancedMesh struct {
 	// the cascades. See scene.Mesh.StaticShadow.
 	StaticShadow  bool `json:"staticShadow,omitempty"`
 	ReceiveShadow bool `json:"receiveShadow,omitempty"`
+	// Vertices replaces the built-in shape that Kind and the sizes name.
+	Vertices *RenderMeshVertices `json:"vertices,omitempty"`
 }
 
 // RenderParticleEmitter describes an emitter for the render bundle particle system.

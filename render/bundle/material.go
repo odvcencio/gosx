@@ -37,6 +37,11 @@ type materialFingerprint struct {
 	specF90                         float32
 	emissiveR, emissiveG, emissiveB uint16
 	emissiveStrength                uint16
+	// emissionColor is the authored emissive color with 1 in the last lane, or
+	// zero when the material emits its base color or its emissive map.
+	emissionColor [4]float32
+	// normalScale scales the tilt of the normal map.
+	normalScale float32
 	// textureURL: "" means no texture; the fallback 1×1 white is bound so
 	// the bind group layout stays static.
 	textureURL string
@@ -77,6 +82,9 @@ const (
 	// lookAdditive adds the material to what lies behind it. It comes with
 	// lookBlended.
 	lookAdditive
+	// lookDoubleSided keeps the back faces of an opaque material, in the picture
+	// and in the shadow maps.
+	lookDoubleSided
 )
 
 func (fp *materialFingerprint) blended() bool { return fp.look&lookBlended != 0 }
@@ -109,6 +117,9 @@ func materialLook(mat engine.RenderMaterial, opacity float32) uint8 {
 	case surfacePassAdditive:
 		look |= lookBlended | lookAdditive
 	}
+	if mat.DoubleSided {
+		look |= lookDoubleSided
+	}
 	return look
 }
 
@@ -136,9 +147,9 @@ type materialResources struct {
 }
 
 // materialUniformSize is the std140-aligned size of the WGSL Material struct.
-// Eight vec4 records = 128 bytes (baseColor + pbrParams + emissive + two
+// Nine vec4 records = 144 bytes (baseColor + pbrParams + emissive + two
 // texture-flag vectors + two physical-material vectors + one specular vector).
-const materialUniformSize = 128
+const materialUniformSize = 144
 
 // resolveMaterialFingerprint picks the effective material for one instanced
 // mesh. Lookup prefers materials[MaterialIndex]; out-of-range or missing
@@ -222,6 +233,7 @@ func defaultVertexColorMaterial() materialFingerprint {
 		emissiveG:        0,
 		emissiveB:        0,
 		emissiveStrength: 0,
+		normalScale:      1,
 		useVertexColor:   true,
 	}
 }
@@ -310,6 +322,7 @@ func materialFromRender(mat engine.RenderMaterial) materialFingerprint {
 		emissiveG:        quantize(base[1]),
 		emissiveB:        quantize(base[2]),
 		emissiveStrength: quantize(emissiveStrength),
+		normalScale:      1,
 		textureURL:       mat.Texture,
 		normalURL:        mat.NormalMap,
 		roughnessURL:     mat.RoughnessMap,
@@ -317,6 +330,16 @@ func materialFromRender(mat engine.RenderMaterial) materialFingerprint {
 		emissiveURL:      mat.EmissiveMap,
 		useVertexColor:   false,
 		look:             materialLook(mat, opacity),
+	}
+	if mat.NormalScale != nil {
+		if scale := *mat.NormalScale; math.Abs(scale) <= math.MaxFloat32 {
+			fp.normalScale = float32(scale)
+		}
+	}
+	if c := mat.EmissiveColor; c != nil {
+		if color := [4]float32{float32(c[0]), float32(c[1]), float32(c[2]), 1}; validEmissionColor(color) {
+			fp.emissionColor = color
+		}
 	}
 	if mat.ORMMap != "" {
 		fp.mapFlags |= litmaps.ORM
@@ -540,7 +563,7 @@ func (r *Renderer) ensureMaterial(fp materialFingerprint) (*materialResources, e
 		return nil, fmt.Errorf("bundle: create skinned material bind group: %w", err)
 	}
 	res := &materialResources{buf: buf, bindGroup: bg, skinnedBindGroup: skinnedBG, surfaceBindGroups: make(map[string]gpu.BindGroup)}
-	if fp.alphaCutoff > 0 && r.shadowPipeline != nil {
+	if (fp.alphaCutoff > 0 || fp.look&lookDoubleSided != 0) && r.shadowPipeline != nil {
 		res.shadowMask, err = r.newShadowMask(buf, textures[0].view)
 		if err != nil {
 			skinnedBG.Destroy()
@@ -585,17 +608,29 @@ func linearizeSRGB(value float64) float64 {
 	return math.Pow((value+0.055)/1.055, 2.4)
 }
 
+// validEmissionColor follows the browser runtime, which ignores a color with a
+// negative or non-finite part.
+func validEmissionColor(color [4]float32) bool {
+	for _, c := range color {
+		if !(c >= 0 && c <= math.MaxFloat32) {
+			return false
+		}
+	}
+	return true
+}
+
 // materialUniformBytes encodes the Material struct layout expected by
 // litWGSL. Layout in bytes:
 //
 //	 0..16  baseColor     vec4 (rgba)
 //	16..32  pbrParams     vec4 (metalness, roughness, emissiveStrength, useVertexColor)
-//	32..48  emissive      vec4 (map F0 rgb when a tint is bound, 1)
+//	32..48  emissive      vec4 (map F0 rgb when a tint is bound, normal map strength)
 //	48..64  textureParams vec4 (hasBaseColor, hasNormal, hasRoughMap, hasMetalMap)
 //	64..80  textureParams2 vec4 (hasEmissiveMap, alphaCutoff, mapFlags, parallaxScale)
 //	80..96  physicalParams vec4 (clearcoat, sheen, transmission, iridescence)
 //	96..112 physicalParams2 vec4 (anisotropy, dielectricF0, occlusionStrength, look flags)
 //	112..128 specularParams vec4 (effective F0 rgb, F90)
+//	128..144 emissionColor vec4 (authored emissive rgb, 1 when there is one)
 func materialUniformBytes(fp materialFingerprint) []byte {
 	useVertex := float32(0)
 	if fp.useVertexColor {
@@ -617,7 +652,7 @@ func materialUniformBytes(fp materialFingerprint) []byte {
 		// pbrParams (metal, rough, emissiveStrength, useVertexColor)
 		dequantize(fp.metalness), dequantize(fp.roughness), dequantize(fp.emissiveStrength), useVertex,
 		// emissive (rgba)
-		emissive[0], emissive[1], emissive[2], 1,
+		emissive[0], emissive[1], emissive[2], fp.normalScale,
 		// textureParams (hasBaseColor, hasNormal, hasRough, hasMetal)
 		flag(fp.textureURL), flag(fp.normalURL), flag(fp.roughnessURL), flag(fp.metalnessURL),
 		// textureParams2 (hasEmissive, alphaCutoff, mapFlags, parallaxScale)
@@ -628,6 +663,8 @@ func materialUniformBytes(fp materialFingerprint) []byte {
 		dequantizeSignedUnit(fp.anisotropy), fp.dielectricF0, fp.occlusionStrength, float32(fp.look),
 		// specularParams (effective dielectric F0 rgb, F90)
 		fp.specF0R, fp.specF0G, fp.specF0B, fp.specF90,
+		// emissionColor (rgb, 1 when authored)
+		fp.emissionColor[0], fp.emissionColor[1], fp.emissionColor[2], fp.emissionColor[3],
 	}
 	out := make([]byte, materialUniformSize)
 	copy(out[:len(values)*4], float32sToBytes(values))

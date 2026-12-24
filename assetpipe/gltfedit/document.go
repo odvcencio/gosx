@@ -101,6 +101,8 @@ type Document struct {
 
 	// binary holds the resolved bytes of every buffer.
 	binary [][]byte
+	// decoded holds the buffer views that DecodeCompressedViews decompressed.
+	decoded map[int][]byte
 	// staging is the index of the buffer that receives new bytes, or -1
 	// before the writer creates it.
 	staging int
@@ -180,7 +182,7 @@ func Parse(data []byte, resolve func(uri string) ([]byte, error)) (*Document, er
 	for i, buffer := range doc.Buffers {
 		switch {
 		case buffer.URI == "":
-			if binChunk == nil {
+			if binChunk == nil && buffer.ByteLength > 0 {
 				return nil, fmt.Errorf("%w: buffer %d has no URI and the file has no binary chunk", ErrFormat, i)
 			}
 			doc.binary[i] = binChunk
@@ -390,14 +392,23 @@ func (d *Document) viewBytes(index int) (BufferView, []byte, error) {
 		return BufferView{}, nil, fmt.Errorf("%w: bufferView %d", ErrFormat, index)
 	}
 	view := d.BufferViews[index]
+	if data, ok := d.decoded[index]; ok {
+		return view, data, nil
+	}
+	data, err := d.sliceBuffer(view, index)
+	return view, data, err
+}
+
+// sliceBuffer returns the bytes that view covers. index is for the error.
+func (d *Document) sliceBuffer(view BufferView, index int) ([]byte, error) {
 	if view.Buffer < 0 || view.Buffer >= len(d.binary) {
-		return BufferView{}, nil, fmt.Errorf("%w: buffer %d", ErrFormat, view.Buffer)
+		return nil, fmt.Errorf("%w: buffer %d", ErrFormat, view.Buffer)
 	}
 	data := d.binary[view.Buffer]
 	if view.ByteOffset < 0 || view.ByteLength < 0 || int64(view.ByteOffset)+int64(view.ByteLength) > int64(len(data)) {
-		return BufferView{}, nil, fmt.Errorf("%w: bufferView %d runs past its buffer", ErrFormat, index)
+		return nil, fmt.Errorf("%w: bufferView %d runs past its buffer", ErrFormat, index)
 	}
-	return view, data[view.ByteOffset : view.ByteOffset+view.ByteLength], nil
+	return data[view.ByteOffset : view.ByteOffset+view.ByteLength], nil
 }
 
 func readComponent(data []byte, componentType int, normalized bool) float64 {

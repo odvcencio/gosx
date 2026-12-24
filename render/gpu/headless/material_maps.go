@@ -38,9 +38,9 @@ func (m *materialState) dielectricAt(uv [2]float32) ([3]float32, float32) {
 	}
 	f0 := m.specularF0
 	if m.mapFlags&litmaps.SpecularColor != 0 {
-		tint := m.specColorMap.sampleTint(uv)
+		tint := m.specColorMap.sampleRGB(uv)
 		if m.mapFlags&litmaps.SharedSpecular != 0 {
-			scale = tint[3]
+			scale = m.specColorMap.sampleAlpha(uv)
 		}
 		for i := range f0 {
 			// The reserved emissive lanes carry F0 before clamping a tint.
@@ -52,8 +52,8 @@ func (m *materialState) dielectricAt(uv [2]float32) ([3]float32, float32) {
 	return scaleVec3(f0, scale), float32(m.specularF90 * scale)
 }
 
-// An sRGB texture decodes before filtering. The intensity in alpha stays linear.
-var tintLinear = func() (a [256]float32) {
+// srgbLinear decodes one 8-bit sRGB channel to linear light.
+var srgbLinear = func() (a [256]float32) {
 	for i := range a {
 		v := float64(i) / 255
 		if v <= .04045 {
@@ -64,32 +64,6 @@ var tintLinear = func() (a [256]float32) {
 	}
 	return
 }()
-
-func (b textureBinding) sampleTint(uv [2]float32) [4]float32 {
-	t := b.tex
-	if t == nil || t.width < 1 || t.height < 1 {
-		return [4]float32{1, 1, 1, 1}
-	}
-	if !isSRGBFormat(t.format) {
-		c := b.sampleRGB(uv)
-		return [4]float32{c[0], c[1], c[2], b.sampleAlpha(uv)}
-	}
-	pixel := func(x, y int) [4]float32 {
-		c := readTextureRGBA(t, b.layer, wrapTextureIndex(x, t.width), wrapTextureIndex(y, t.height))
-		return [4]float32{tintLinear[c.R], tintLinear[c.G], tintLinear[c.B], float32(c.A) / 255}
-	}
-	if t.width == 1 && t.height == 1 {
-		return pixel(0, 0)
-	}
-	x, y := float32(fract32(uv[0])*float32(t.width))-.5, float32(fract32(uv[1])*float32(t.height))-.5
-	x0, y0 := int(math.Floor(float64(x))), int(math.Floor(float64(y)))
-	tx, ty := x-float32(x0), y-float32(y0)
-	c00, c10, c01, c11 := pixel(x0, y0), pixel(x0+1, y0), pixel(x0, y0+1), pixel(x0+1, y0+1)
-	for i := range c00 {
-		c00[i] = mix(mix(c00[i], c10[i], tx), mix(c01[i], c11[i], tx), ty)
-	}
-	return c00
-}
 
 func (f tangentFrame) axes(n [3]float32) (t, b [3]float32, ok bool) {
 	if !f.valid {

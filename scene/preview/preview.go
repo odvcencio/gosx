@@ -314,6 +314,9 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 		frame.Diagnostics = append(frame.Diagnostics, engine.RenderDiagnostic{Severity: "error", Code: "scene-group-invalid", Backend: "native", Message: groupError.Error()})
 		return frame
 	}
+	textures := newTextureResolver(opts.AssetRoots)
+	ir, modelDiagnostics := expandModels(ir, textures, opts.Time)
+	frame.Diagnostics = append(frame.Diagnostics, modelDiagnostics...)
 	parentMatrix := func(id string, prefix []float64) []float64 {
 		if matrix, ok := groupMatrices[id]; ok {
 			if len(prefix) == 16 {
@@ -353,19 +356,21 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 	}
 	frame.Diagnostics = append(frame.Diagnostics, unsupportedRecordDiagnostics(ir)...)
 	frame.Diagnostics = append(frame.Diagnostics, ignoredFieldDiagnostics(ir)...)
-	textures := newTextureResolver(opts.AssetRoots)
 
 	materialIndexes := make(map[string]int)
 	for _, object := range ir.Objects {
 		object.ParentMatrix = parentMatrix(object.ParentNode, object.ParentMatrix)
-		if diagnostic, ok := geometryDiagnostic(object.Kind, object.ID); ok {
+		vertices := objectVertices(object.Vertices)
+		if diagnostic, ok := meshDiagnostic(vertices, object.Kind, object.ID, object.VerticesURL); ok {
 			frame.Diagnostics = append(frame.Diagnostics, diagnostic)
 		}
 		material := textures.material(materialFromObject(object))
 		materialIndex := ensureMaterial(&frame, materialIndexes, material)
-		if drawsAsWire(object) {
-			appendWire(&frame, object, materialIndex)
-			continue
+		if drawsAsWire(object, vertices) {
+			appendWire(&frame, object, vertices, materialIndex)
+			if vertices == nil {
+				continue
+			}
 		}
 		frame.InstancedMeshes = append(frame.InstancedMeshes, engine.RenderInstancedMesh{
 			ID: object.ID, Kind: object.Kind, Size: object.Size,
@@ -373,7 +378,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			Radius: object.Radius, RadiusTop: object.RadiusTop, RadiusBottom: object.RadiusBottom,
 			Tube: object.Tube, Segments: object.Segments,
 			RadialSegments: object.RadialSegments, TubularSegments: object.TubularSegments,
-			MaterialIndex: materialIndex, InstanceCount: 1,
+			Vertices: vertices, MaterialIndex: materialIndex, InstanceCount: 1,
 			Transforms: objectMatrix(object), CastShadow: object.CastShadow, StaticShadow: object.StaticShadow, ReceiveShadow: object.ReceiveShadow,
 		})
 	}
@@ -386,7 +391,8 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			}
 			transforms = parented
 		}
-		if diagnostic, ok := geometryDiagnostic(mesh.Kind, mesh.ID); ok {
+		vertices := meshVertices(mesh.Vertices)
+		if diagnostic, ok := meshDiagnostic(vertices, mesh.Kind, mesh.ID, mesh.VerticesURL); ok {
 			frame.Diagnostics = append(frame.Diagnostics, diagnostic)
 		}
 		material := textures.material(materialFromInstance(mesh))
@@ -401,7 +407,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			Radius: mesh.Radius, RadiusTop: mesh.RadiusTop, RadiusBottom: mesh.RadiusBottom,
 			Tube: mesh.Tube, Segments: mesh.Segments,
 			RadialSegments: mesh.RadialSegments, TubularSegments: mesh.TubularSegments,
-			MaterialIndex: materialIndex, InstanceCount: count,
+			Vertices: vertices, MaterialIndex: materialIndex, InstanceCount: count,
 			Transforms: append([]float64(nil), transforms...), Colors: instanceColors(mesh.Colors, count),
 			Attributes: cloneAttributes(mesh.Attributes), CastShadow: mesh.CastShadow, ReceiveShadow: mesh.ReceiveShadow,
 		})
@@ -481,12 +487,6 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			intensity = 0.16
 		}
 		frame.PostEffects = append(frame.PostEffects, engine.RenderPostEffect{Kind: "bloom", Threshold: 1, Intensity: max(intensity, 0), Radius: 4})
-	}
-	for _, model := range ir.Models {
-		frame.Diagnostics = append(frame.Diagnostics, unsupported("model", model.ID, "native preview does not load glTF/GLB assets yet"))
-	}
-	for _, model := range ir.InstancedGLBMeshes {
-		frame.Diagnostics = append(frame.Diagnostics, unsupported("instanced-model", model.ID, "native preview does not load glTF/GLB assets yet"))
 	}
 	for _, label := range ir.Labels {
 		frame.Diagnostics = append(frame.Diagnostics, unsupported("label", label.ID, "native PNG previews do not rasterize text overlays yet"))
@@ -612,6 +612,7 @@ func materialFromObject(o scene.ObjectIR) engine.RenderMaterial {
 		CustomVertex: o.CustomVertex, CustomFragment: o.CustomFragment, CustomVertexWGSL: o.CustomVertexWGSL,
 		CustomFragmentWGSL: o.CustomFragmentWGSL, CustomUniforms: o.CustomUniforms,
 		ShaderBackend: o.ShaderBackend, ShaderLayout: o.ShaderLayout,
+		DoubleSided: boolValue(o.DoubleSided), EmissiveColor: o.EmissiveColor, NormalScale: o.NormalScale,
 	}, o.Opacity, o.Emissive, o.AlphaCutoff)
 }
 
@@ -631,6 +632,7 @@ func materialFromInstance(m scene.InstancedMeshIR) engine.RenderMaterial {
 		CustomVertex: m.CustomVertex, CustomFragment: m.CustomFragment, CustomVertexWGSL: m.CustomVertexWGSL,
 		CustomFragmentWGSL: m.CustomFragmentWGSL, CustomUniforms: m.CustomUniforms,
 		ShaderBackend: m.ShaderBackend, ShaderLayout: m.ShaderLayout,
+		DoubleSided: boolValue(m.DoubleSided), EmissiveColor: m.EmissiveColor, NormalScale: m.NormalScale,
 	}, m.Opacity, m.Emissive, m.AlphaCutoff)
 }
 

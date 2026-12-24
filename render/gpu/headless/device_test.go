@@ -544,8 +544,9 @@ func TestActiveMaterialSamplesBaseColorTexture(t *testing.T) {
 	}}}
 	material := pass.activeMaterial()
 	got := material.resolve([3]float32{1, 1, 1}, [2]float32{1.75, 0})
-	if got[1] < 0.49 || got[2] < 0.99 || got[0] != 0 {
-		t.Fatalf("material texture sample should repeat to blue-green texel, got %v", got)
+	// 128 of 255 in sRGB is 0.2159 in linear light, which is what a GPU samples.
+	if math.Abs(float64(got[1])-0.2159) > 1e-3 || got[2] != 1 || got[0] != 0 {
+		t.Fatalf("material texture sample should repeat to blue-green texel in linear light, got %v", got)
 	}
 }
 

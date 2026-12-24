@@ -259,6 +259,18 @@ var litSharedTerms = []sharedTerm{
 		jsPat:  `emissiveColor = textureSample\(emissiveTex, emissiveSamp, materialUV\)\.rgb;`,
 	},
 	{
+		id:     "emissive-color-tints-map",
+		effect: "An authored emissive color is ignored, or stops tinting the emissive map, on one backend only.",
+		goPat:  `if \(material\.emissionColor\.w > 0\.0\) \{\s*emissiveSample = emissiveSample \* material\.emissionColor\.rgb;\s*hasEmissiveMap = 1\.0;`,
+		jsPat:  `if \(material\.hasEmissiveColor != 0u\) \{ emissiveColor = material\.emissiveColor; if \(material\.hasEmissiveMap != 0u\) \{ emissiveColor = emissiveColor \*`,
+	},
+	{
+		id:     "normal-map-strength",
+		effect: "NormalScale changes the relief on one backend only.",
+		goPat:  `mapped = vec3f\(mapped\.xy \* material\.emissive\.w, mapped\.z\);`,
+		jsPat:  `mapNormal = vec3f\(mapNormal\.xy \* material\.normalScale, mapNormal\.z\);`,
+	},
+	{
 		id:     "emissive-strength-scales-colour",
 		effect: "Emissive strength stops scaling the emissive colour, so a glow saturates or vanishes.",
 		goPat:  `let emissive = emissiveColor \* material\.pbrParams\.z;`,
@@ -1163,6 +1175,20 @@ var litSharedGuardMutations = []litGuardMutation{
 		from:    "let emissiveColor = mix(baseColor, emissiveSample, hasEmissiveMap);",
 		to:      "let emissiveColor = material.emissive.rgb * mix(vec3f(1.0), emissiveSample, hasEmissiveMap);",
 		wantRow: "emissive-map-replaces-colour",
+	},
+	{
+		name:    "native renderer adds the emissive color to the map",
+		side:    "go",
+		from:    "emissiveSample = emissiveSample * material.emissionColor.rgb;",
+		to:      "emissiveSample = emissiveSample + material.emissionColor.rgb;",
+		wantRow: "emissive-color-tints-map",
+	},
+	{
+		name:    "native renderer ignores the normal map strength",
+		side:    "go",
+		from:    "mapped = vec3f(mapped.xy * material.emissive.w, mapped.z);",
+		to:      "mapped = vec3f(mapped.xy, mapped.z);",
+		wantRow: "normal-map-strength",
 	},
 	{
 		name:    "native renderer lets the ambient intensity gate the sky term again",
