@@ -16,7 +16,7 @@ const (
 )
 
 // pointsWGSL draws every point as a square that faces the screen. The pixel size
-// and pointsShade are the text of webgpu-points.ts, and
+// and pointsShade are the text of the WebGPU renderer of the browser, and
 // TestPointFormulasMatchTheBrowser compares the two.
 const pointsWGSL = `
 struct PointsUniforms {
