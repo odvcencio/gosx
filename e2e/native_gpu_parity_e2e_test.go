@@ -329,7 +329,13 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 		scene.Points{ID: "stars", Count: 3, Style: "focus", BlendMode: "alpha", Positions: []scene.Vector3{scene.Vec3(-1, 0.8, 1), scene.Vec3(0, 1, 1), scene.Vec3(1.1, 0.7, 1)},
 			Sizes: []float64{9, 15, 21}, Colors: []string{"#ff4040", "#40ff40", "#4080ff"}},
 		scene.Points{ID: "blocks", Count: 2, Size: 12, Opacity: 0.6, Color: "#ff60c0", Positions: []scene.Vector3{scene.Vec3(-0.6, -0.5, 1), scene.Vec3(0.7, -0.6, 1)}})
-	return []nativeGPUFixture{{"daylight", daylight}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	flags := fog
+	flags.Graph.Nodes = append(slices.Clone(fog.Graph.Nodes),
+		scene.Sprite{ID: "large", Src: texels, Position: scene.Vec3(-0.8, 0.2, 1), Width: 1.4, Opacity: 0.7},
+		scene.Sprite{ID: "wide", Src: texels, Position: scene.Vec3(0.9, 0.4, 1), Width: 1.2, Height: 0.5, Fit: "cover"},
+		scene.Sprite{ID: "front", Src: texels, Position: scene.Vec3(0.6, 0.1, 1), Width: 0.7, Height: 0.4, Fit: "fill", Priority: 2, OffsetX: 5.5},
+		scene.Sprite{ID: "hidden", Src: texels, Position: scene.Vec3(0, 0, -3), Occlude: true})
+	return []nativeGPUFixture{{"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {

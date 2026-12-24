@@ -1462,6 +1462,10 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 		r.drawSky()
 		return
 	}
+	if label == "bundle.sprites" {
+		r.rasterizeSprite(instanceCount, firstInstance)
+		return
+	}
 	if label == "bundle.points" {
 		r.rasterizePoints(instanceCount, firstInstance)
 		return

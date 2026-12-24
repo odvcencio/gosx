@@ -34,12 +34,12 @@ type fieldTable struct {
 }
 
 var sceneFields = fieldTable{
-	drawn:   "Groups Objects InstancedMeshes Models InstancedGLBMeshes Points WaterSystems Animations Lights Environment PostEffects ShaderLib",
+	drawn:   "Groups Objects InstancedMeshes Models InstancedGLBMeshes Points Sprites WaterSystems Animations Lights Environment PostEffects ShaderLib",
 	ignored: "ShadowAtlas ShadowAtlasSize MaterialMotionProgram",
 	// SpinTracks and MotionProgram encode the spin fields of each object.
 	// MaterialTracks encodes MaterialMotionProgram.
 	elsewhere: "ModelTemplates ComputeParticles ComputeGraphs Deformables " +
-		"Labels Sprites Splats Ribbons HTML SpinTracks MotionProgram MaterialTracks",
+		"Labels Splats Ribbons HTML SpinTracks MotionProgram MaterialTracks",
 	inert: "Schema PostFXMaxPixels ShadowMaxPixels ShadowAtlasMaxPixels GPUDriven QualityLadder QualityStartRung " +
 		"PointQualityGroups AdaptiveCooldownMS AdaptiveSevereCooldownMS AutoQualityGovernor BackendCaps",
 }
@@ -123,6 +123,14 @@ var pointFields = fieldTable{
 		"SpecularFragmentWGSLRef LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter Transition InState OutState Live",
 	elsewhere: "CustomUniforms ShaderBackend ShaderLayout",
 	inert:     "PreviewPositions PreviewSizes ShaderSource ShaderSourceFiles QualityGroup",
+}
+
+// spriteFields leaves out the class name, because no style sheet reaches the
+// native renderer.
+var spriteFields = fieldTable{
+	drawn: "ParentNode ID Src X Y Z Priority ShiftX ShiftY ShiftZ DriftSpeed DriftPhase Width Height Scale Opacity " +
+		"OffsetX OffsetY AnchorX AnchorY Occlude Fit",
+	ignored: "ClassName LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter Transition InState OutState Live",
 }
 
 // modelFields holds the fields that ModelIR adds to ObjectIR. appendModel passes
@@ -258,6 +266,7 @@ var (
 	modelBatchReader       = newReader(scene.InstancedGLBMeshIR{}, modelBatchFields)
 	modelInstanceReader    = newReader(scene.MeshInstanceIR{}, modelInstanceFields)
 	pointReader            = newReader(scene.PointsIR{}, pointFields)
+	spriteReader           = newReader(scene.SpriteIR{}, spriteFields)
 	lightReader            = newReader(scene.LightIR{}, lightFields)
 	waterReader            = newReader(scene.WaterSystemIR{}, waterFields)
 	propsReader            = newReader(scene.Props{}, propsFields)
@@ -323,7 +332,7 @@ func fieldNote(severity, area, lead string, used map[string]int, counts bool) []
 // materialCoverageDiagnostic and environmentDiagnostic report the other two.
 func ignoredFieldDiagnostics(ir scene.SceneIR) []engine.RenderDiagnostic {
 	const counted = "the native renderer does not draw these authored fields, shown with the number of records that set each: "
-	objects, points, lights, water, whole := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
+	objects, points, sprites, lights, water, whole := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
 	for i := range ir.Objects {
 		objectReader.count(objects, &ir.Objects[i])
 	}
@@ -342,6 +351,9 @@ func ignoredFieldDiagnostics(ir scene.SceneIR) []engine.RenderDiagnostic {
 	for i := range ir.Points {
 		pointReader.count(points, &ir.Points[i])
 	}
+	for i := range ir.Sprites {
+		spriteReader.count(sprites, &ir.Sprites[i])
+	}
 	if n := receiveShadowIgnored(ir); n > 0 {
 		objects["receiveShadow=false"] = n
 	}
@@ -355,6 +367,7 @@ func ignoredFieldDiagnostics(ir scene.SceneIR) []engine.RenderDiagnostic {
 	sceneReader.count(whole, &ir)
 	out := fieldNote("warning", "object", counted, objects, true)
 	out = append(out, fieldNote("warning", "points", counted, points, true)...)
+	out = append(out, fieldNote("warning", "sprite", counted, sprites, true)...)
 	out = append(out, fieldNote("warning", "light", counted, lights, true)...)
 	out = append(out, fieldNote("info", "water", counted, water, true)...)
 	return append(out, fieldNote("warning", "scene", "the native renderer does not use these authored scene settings: ", whole, false)...)

@@ -60,6 +60,7 @@ type Renderer struct {
 	worldLineLayer
 	skyLayer
 	pointLayer
+	spriteLayer
 	unlitBGLayout            gpu.BindGroupLayout
 	litPipeline              gpu.RenderPipeline
 	litBGLayout              gpu.BindGroupLayout
@@ -786,6 +787,7 @@ func (r *Renderer) Destroy() {
 	r.destroyWorldLineLayer()
 	r.destroySky()
 	r.destroyPoints()
+	r.destroySprites()
 	if r.worldLineBindGrp != nil {
 		r.worldLineBindGrp.Destroy()
 		r.worldLineBindGrp = nil
@@ -1032,6 +1034,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if err := r.preparePoints(b, viewProj, display, width, height); err != nil {
 		return err
 	}
+	if err := r.prepareSprites(b, width, height); err != nil {
+		return err
+	}
 
 	// External render-coupled compute that produces geometry/instance data
 	// (skinning, procedural meshing) consumed by the main pass.
@@ -1198,6 +1203,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return fmt.Errorf("bundle.Frame: acquire surface view: %w", err)
 	}
 	r.recordFXAAPass(enc, surfaceView)
+	r.drawSprites(enc, surfaceView)
 
 	// Pass the command buffer through a reusable one-element array. A variadic
 	// call site would build a fresh slice, and Submit takes an interface, so

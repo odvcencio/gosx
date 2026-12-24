@@ -514,7 +514,18 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 		frame.Diagnostics = append(frame.Diagnostics, unsupported("label", label.ID, "native PNG previews do not rasterize text overlays yet"))
 	}
 	for _, sprite := range ir.Sprites {
-		frame.Diagnostics = append(frame.Diagnostics, unsupported("sprite", sprite.ID, "native PNG previews do not load sprite assets yet"))
+		if strings.TrimSpace(sprite.Src) == "" {
+			frame.Diagnostics = append(frame.Diagnostics, unsupported("sprite", sprite.ID, "this sprite names no image, so it draws nothing"))
+			continue
+		}
+		var matrix *[16]float64
+		if m, ok := groupMatrices[sprite.ParentNode]; ok {
+			matrix = &m
+		}
+		if converted, ok := renderSprite(sprite, matrix, frame.Camera, opts); ok {
+			converted.Src = textures.resolve(sprite.Src)
+			frame.Sprites = append(frame.Sprites, converted)
+		}
 	}
 	for _, html := range ir.HTML {
 		frame.Diagnostics = append(frame.Diagnostics, unsupported("html", html.ID, "native PNG previews do not rasterize HTML surfaces yet"))

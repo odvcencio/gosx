@@ -202,12 +202,13 @@ func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
 			scene.Mesh{ID: "wire", Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}, Material: scene.StandardMaterial{Color: "#ff2000", Wireframe: new(true)}},
 			scene.PointLight{ID: "lamp", Intensity: 1, Position: scene.Vector3{Z: 2}, CastShadow: true},
 			scene.Points{ID: "stars", Count: 1, Positions: []scene.Vector3{{}}},
+			scene.Sprite{ID: "flag", Src: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGM4Mc3GZtoJxjybaRo9RwAqIwXu7gJnSAAAAABJRU5ErkJggg=="},
 		),
 	}, preview.Options{})
 	if err := renderer.Frame(frame, 16, 16, 0); err != nil {
 		t.Fatal(err)
 	}
-	for _, label := range []string{"bundle.sky", "bundle.points"} {
+	for _, label := range []string{"bundle.sky", "bundle.points", "bundle.sprites"} {
 		if !device.built[label] {
 			t.Errorf("the frame builds no pipeline %s", label)
 		}

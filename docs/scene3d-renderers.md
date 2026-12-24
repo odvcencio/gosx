@@ -87,12 +87,12 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | decals | unsupported | there is no decal pass |
 | deformable bodies | unsupported | there is no deformable solver |
 | glTF model parts | unsupported | a model draws its triangles, but not its points, lines, vertex colors or attachments; Draco and KTX2 files are not decoded |
+| labels and HTML surfaces | unsupported | the renderer draws no text or page elements over the scene |
 | mesh geometry behind a URL | unsupported | vertices that GeometryAssets serves are not loaded |
 | per-instance attributes | unsupported | only custom shaders read them, and standard shading replaces those |
 | ribbons | unsupported | there is no ribbon pipeline |
 | screen-space reflections | unsupported | there is no SSR pass |
 | splats | unsupported | there is no Gaussian splat pipeline |
-| sprites, labels and HTML surfaces | unsupported | the renderer draws no images or text over the scene |
 | temporal anti-aliasing | unsupported | FXAA always runs instead |
 | terrain | unsupported | no terrain mesh is built |
 

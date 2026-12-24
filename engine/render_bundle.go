@@ -41,6 +41,9 @@ type RenderLabel struct {
 }
 
 // RenderSprite is a projected image overlay anchored to a scene position.
+// Position, Width, Height and the offsets are pixels of the frame. A zero
+// Opacity means 1, and a zero AnchorX or AnchorY means 0.5, as in the browser
+// runtime; scene.Zero asks for 0.
 type RenderSprite struct {
 	ID        string      `json:"id,omitempty"`
 	Src       string      `json:"src,omitempty"`
