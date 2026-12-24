@@ -51,9 +51,27 @@ func (c modelClip) at(duration float64) float64 {
 	return min(c.time, duration)
 }
 
-// pose moves the nodes to where the clip has them. A property that the clip
+// animatedNodes returns which nodes a clip of the file moves, and which have
+// morph weights that a clip sets.
+func animatedNodes(doc *gltfedit.Document) (moves []bool, weighted map[int]bool) {
+	moves, weighted = make([]bool, len(doc.Nodes)), map[int]bool{}
+	for _, animation := range doc.Animations {
+		for _, channel := range animation.Channels {
+			switch node := channel.Target.Node; {
+			case node == nil || *node < 0 || *node >= len(moves):
+			case channel.Target.Path == "weights":
+				weighted[*node] = true
+			default:
+				moves[*node] = true
+			}
+		}
+	}
+	return moves, weighted
+}
+
+// play moves the nodes to where the clip has them. A property that the clip
 // leaves out keeps its value from the file.
-func (r *gltfReader) pose(clip modelClip) error {
+func (r *gltfReader) play(clip modelClip) error {
 	if clip.name == "" {
 		return nil
 	}

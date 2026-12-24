@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -50,8 +51,8 @@ func expandModels(ir scene.SceneIR, files *textureResolver, time float64) (scene
 			diagnostics = append(diagnostics, diagnostic)
 		}
 	}
-	load := func(record, id, source string, morphs map[string]float64, clip modelClip) *gltfAsset {
-		asset, err := loader.load(source, morphs, clip)
+	load := func(record, id, source string, pose modelPose) *gltfAsset {
+		asset, err := loader.load(source, pose)
 		if err != nil {
 			report(unsupported(record, id, fmt.Sprintf("native preview could not load the model %q: %v", source, err)))
 			return nil
@@ -67,22 +68,38 @@ func expandModels(ir scene.SceneIR, files *textureResolver, time float64) (scene
 	}
 	for i, model := range ir.Models {
 		clip := clipOf(&model, time)
-		asset := load("model", model.ID, model.Src, model.MorphWeights, clip)
+		pose := modelPose{morphs: model.MorphWeights, clip: clip, jointScales: model.JointScales}
+		asset := load("model", model.ID, model.Src, pose)
 		if asset == nil {
 			continue
 		}
-		if clip.name != "" && fitsBounds(model.Fit) {
-			// Fit measures the file at rest, so a clip does not change the size.
-			if rest, err := loader.load(model.Src, model.MorphWeights, modelClip{}); err == nil {
+		if (clip.name != "" || len(model.JointScales) > 0) && fitsBounds(model.Fit) {
+			// Fit measures the file at rest, so a clip or a joint scale does not
+			// change the size.
+			if rest, err := loader.load(model.Src, modelPose{morphs: model.MorphWeights}); err == nil {
 				asset.lo, asset.hi = rest.lo, rest.hi
 			}
 		}
 		appendModel(&ir, model, i, asset)
+		for _, attachment := range model.Attachments {
+			if attachment.Hidden {
+				continue
+			}
+			joint := asset.joint(attachment.Joint)
+			if joint == nil {
+				report(engine.RenderDiagnostic{Severity: "warning", Code: "scene.preview.model_joint_missing", Backend: "headless", Target: model.ID,
+					Message: fmt.Sprintf("no skin of %s has the joint %q, so the attachment %q is not drawn", model.Src, attachment.Joint, attachment.Name)})
+				continue
+			}
+			if gear := load("model", modelPrefix(model, i)+"/"+attachment.Name, attachment.Src, modelPose{}); gear != nil {
+				appendAttachment(&ir, model, i, asset, attachment, joint, gear)
+			}
+		}
 	}
 	for i := range ir.InstancedGLBMeshes {
 		batch := &ir.InstancedGLBMeshes[i]
 		for p, group := range posesOf(batch.Instances) {
-			if asset := load("instanced-model", batch.ID, batch.Src, nil, group.clip); asset != nil {
+			if asset := load("instanced-model", batch.ID, batch.Src, modelPose{clip: group.clip}); asset != nil {
 				appendModelBatch(&ir, batch, p, group.instances, asset)
 			}
 		}
@@ -90,7 +107,7 @@ func expandModels(ir scene.SceneIR, files *textureResolver, time float64) (scene
 	return ir, diagnostics
 }
 
-func (l *modelLoader) load(source string, morphs map[string]float64, clip modelClip) (*gltfAsset, error) {
+func (l *modelLoader) load(source string, pose modelPose) (*gltfAsset, error) {
 	if extension := strings.ToLower(path.Ext(stripTextureQuery(source))); extension != ".glb" && extension != ".gltf" {
 		return nil, errors.New("only .glb and .gltf files can be loaded")
 	}
@@ -99,7 +116,7 @@ func (l *modelLoader) load(source string, morphs map[string]float64, clip modelC
 		return nil, err
 	}
 	base := path.Dir(stripTextureQuery(source))
-	return readGLTF(data, source, func(uri string) ([]byte, error) { return l.read(relativeSource(base, uri)) }, morphs, clip)
+	return readGLTF(data, source, func(uri string) ([]byte, error) { return l.read(relativeSource(base, uri)) }, pose)
 }
 
 func (l *modelLoader) read(source string) ([]byte, error) {
@@ -131,34 +148,28 @@ func partialModel(id, source string, asset *gltfAsset) (engine.RenderDiagnostic,
 		Message: "the native renderer does not draw these parts of " + source + ": " + strings.Join(names, ", ")}, true
 }
 
-func appendModel(ir *scene.SceneIR, model scene.ModelIR, index int, asset *gltfAsset) {
-	placement := modelMatrix(model, asset)
-	prefix := model.ID
-	if prefix == "" {
-		prefix = "scene-model-" + strconv.Itoa(index)
+func modelPrefix(model scene.ModelIR, index int) string {
+	if model.ID == "" {
+		return "scene-model-" + strconv.Itoa(index)
 	}
-	// A part takes the shadow, material and other settings of the model. The
-	// matrix already holds the placement.
+	return model.ID
+}
+
+// modelTemplate returns the shadow, material and other settings that a part takes
+// from its model. The matrix of a part holds the placement already.
+func modelTemplate(model scene.ModelIR) scene.ObjectIR {
 	template := model.ObjectIR
 	template.Kind, template.VerticesURL = "gltf-mesh", ""
 	template.X, template.Y, template.Z = 0, 0, 0
 	template.RotationX, template.RotationY, template.RotationZ = 0, 0, 0
 	template.ScaleX, template.ScaleY, template.ScaleZ = 0, 0, 0
+	return template
+}
+
+func appendModel(ir *scene.SceneIR, model scene.ModelIR, index int, asset *gltfAsset) {
+	placement, prefix, template := modelMatrix(model, asset), modelPrefix(model, index), modelTemplate(model)
 	for _, part := range asset.parts {
-		object := template
-		object.ID, object.Vertices = prefix+"/"+part.name, part.vertices
-		fillUnset(&object, &part.material)
-		if !part.instanced {
-			object.ParentMatrix = composeParentMatrix(placement, part.matrices)
-			ir.Objects = append(ir.Objects, object)
-			continue
-		}
-		mesh := scene.InstancedMeshIR{Count: len(part.matrices) / 16}
-		fillUnset(&mesh, &object)
-		for m := 0; m+15 < len(part.matrices); m += 16 {
-			mesh.Transforms = append(mesh.Transforms, composeParentMatrix(placement, part.matrices[m:m+16])...)
-		}
-		ir.InstancedMeshes = append(ir.InstancedMeshes, mesh)
+		appendPart(ir, template, prefix, placement, part)
 	}
 	for _, light := range asset.lights {
 		position := transformPoint(placement, [3]float64{light.X, light.Y, light.Z})
@@ -171,6 +182,51 @@ func appendModel(ir *scene.SceneIR, model scene.ModelIR, index int, asset *gltfA
 		light.X, light.Y, light.Z = position[0], position[1], position[2]
 		light.DirectionX, light.DirectionY, light.DirectionZ = direction[0], direction[1], direction[2]
 		ir.Lights = append(ir.Lights, light)
+	}
+}
+
+// appendPart adds one part of a file with the settings of template.
+func appendPart(ir *scene.SceneIR, template scene.ObjectIR, prefix string, placement []float64, part gltfPart) {
+	object := template
+	object.ID, object.Vertices = prefix+"/"+part.name, part.vertices
+	fillUnset(&object, &part.material)
+	if !part.instanced {
+		object.ParentMatrix = composeParentMatrix(placement, part.matrices)
+		ir.Objects = append(ir.Objects, object)
+		return
+	}
+	mesh := scene.InstancedMeshIR{Count: len(part.matrices) / 16}
+	fillUnset(&mesh, &object)
+	for m := 0; m+15 < len(part.matrices); m += 16 {
+		mesh.Transforms = append(mesh.Transforms, composeParentMatrix(placement, part.matrices[m:m+16])...)
+	}
+	ir.InstancedMeshes = append(ir.InstancedMeshes, mesh)
+}
+
+// appendAttachment adds the meshes of gear, which ride the joint of a model. They
+// cast no shadow, as in the browser. The browser joins gear without a material of
+// its own to a body that keeps its morph targets, so there the gear takes the
+// material and the shadow of the body.
+func appendAttachment(ir *scene.SceneIR, model scene.ModelIR, index int, asset *gltfAsset, attachment scene.AttachmentIR, joint []float64, gear *gltfAsset) {
+	template := modelTemplate(model)
+	if attachment.Material != nil {
+		template = *attachment.Material
+		template.Kind, template.ParentNode, template.ReceiveShadow = "gltf-mesh", model.ParentNode, model.ReceiveShadow
+	} else if body := slices.IndexFunc(asset.parts, func(part gltfPart) bool { return part.body }); body >= 0 {
+		fillUnset(&template, &asset.parts[body].material)
+		gear = &gltfAsset{parts: slices.Clone(gear.parts)}
+		for i := range gear.parts {
+			gear.parts[i].material = scene.ObjectIR{}
+		}
+	} else {
+		template.CastShadow = false
+	}
+	placement := composeParentMatrix(modelMatrix(model, asset), joint)
+	for _, part := range gear.parts {
+		if part.skinned || attachment.Mesh != "" && !strings.HasPrefix(part.name, attachment.Mesh+"-prim-") {
+			continue
+		}
+		appendPart(ir, template, modelPrefix(model, index)+"/"+attachment.Name, placement, part)
 	}
 }
 

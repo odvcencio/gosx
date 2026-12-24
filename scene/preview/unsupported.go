@@ -140,9 +140,8 @@ var labelFields = fieldTable{
 // modelFields holds the fields that ModelIR adds to ObjectIR. appendModel passes
 // the others on to the meshes of the file.
 var modelFields = fieldTable{
-	drawn: "Src ScaleX ScaleY ScaleZ Bounds Fit FitAlign MorphWeights " +
+	drawn: "Src ScaleX ScaleY ScaleZ Bounds Fit FitAlign MorphWeights JointScales Attachments " +
 		"Animation AnimationSpeed AnimationWeight AnimationFadeInMS Loop ClipSampled",
-	ignored: "Attachments JointScales",
 	// The fade out and the sequence number act on a change of clip. RootMotion
 	// acts on clip frames. Neither happens in a scene document.
 	inert: "AnimationSeq AnimationFadeOutMS RootMotion ObjectIR PreviewSrc FullSrc Progressive Static Template",

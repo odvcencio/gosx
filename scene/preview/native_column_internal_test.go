@@ -238,10 +238,6 @@ var nativeColumn = map[capability.Feature]columnCase{
 			}
 		}},
 	capability.FeatureSkinning: {
-		gap: func(ir *scene.SceneIR) {
-			// Only the joint scale is a gap. The model itself stands far behind the camera.
-			ir.Models = []scene.ModelIR{{ObjectIR: scene.ObjectIR{ID: "hero", Z: 1000}, Src: docsModels + "wind-frond.glb", JointScales: map[string]float64{"root": 2}}}
-		}, report: "jointScales",
 		works: func(t *testing.T) {
 			frame := BundleIR(scene.SceneIR{Objects: []scene.ObjectIR{{ID: "box", Kind: "box", Width: 1, Height: 1, Depth: 1}}}, Options{})
 			mesh := &frame.InstancedMeshes[0]
@@ -300,10 +296,6 @@ var nativeGaps = map[string][]columnCase{
 				doc.DeclareRequiredExtension("KHR_draco_mesh_compression")
 			})}}
 		}, report: "KHR_draco_mesh_compression"},
-		{gap: func(ir *scene.SceneIR) {
-			ir.Models = []scene.ModelIR{{ObjectIR: scene.ObjectIR{ID: "hand", Z: 1000}, Src: docsModels + "wind-frond.glb",
-				Attachments: []scene.AttachmentIR{{}}}}
-		}, report: "attachments"},
 	},
 	"mesh geometry behind a URL": {{gap: func(ir *scene.SceneIR) {
 		ir.Objects = append(ir.Objects, scene.ObjectIR{ID: "ring", Kind: "gltf-mesh", VerticesURL: "/geometry/ab.json"})
