@@ -55,6 +55,7 @@ var prRaceTargets = []raceTarget{
 	{"crdt", "concurrent documents and vector quantizer cache"},
 	{"engine/surface", "asynchronous surface hosts and registries"},
 	{"engine/surface/runtime", "runtime instance registry"},
+	{"engine/surface/surfacebuild", "build event hook shared with parallel surface builds"},
 	{"field", "parallel volumetric field work"},
 	{"game/loop", "frame scheduling, observer admission, and concurrent stop/restart"},
 	{"hub", "websocket client pumps and shared connection state"},
