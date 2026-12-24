@@ -89,8 +89,8 @@ var instanceMaterialFields = fieldTable{
 
 var objectFields = fieldTable{
 	drawn: shapeDrawn + "X Y Z RotationX RotationY RotationZ ScaleX ScaleY ScaleZ ParentMatrix CastShadow StaticShadow ReceiveShadow Vertices Points LineSegments " +
-		"Visible LODGroup LODLevel LODMinDistance LODMaxDistance",
-	ignored: "Selected OutlineColor OutlineWidth Overlay OverlayOrder PlanarReflection Detail " +
+		"Visible LODGroup LODLevel LODMinDistance LODMaxDistance Selected OutlineColor OutlineWidth Overlay OverlayOrder",
+	ignored: "PlanarReflection Detail " +
 		"SpinX SpinY SpinZ ShiftX ShiftY ShiftZ DriftSpeed DriftPhase " +
 		"Transition InState OutState Live",
 	// geometryDiagnostic names a mesh with referenced vertices.
@@ -100,8 +100,8 @@ var objectFields = fieldTable{
 
 var instanceFields = fieldTable{
 	drawn: shapeDrawn + "Count Transforms CompressedTransforms TransformStride CastShadow ReceiveShadow Colors Vertices Points LineSegments " +
-		"X Y Z LODGroup LODLevel LODMinDistance LODMaxDistance",
-	ignored: "Attributes Wind Overlay OverlayOrder Detail " +
+		"X Y Z LODGroup LODLevel LODMinDistance LODMaxDistance Overlay OverlayOrder",
+	ignored: "Attributes Wind Detail " +
 		"Transition InState OutState Live CullKernelWGSL",
 	elsewhere: "VerticesURL",
 	// PreviewTransforms is an early copy of Transforms.

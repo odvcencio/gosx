@@ -22,11 +22,15 @@ func wireOf(object scene.ObjectIR, vertices *engine.RenderMeshVertices) linePath
 	if vertices != nil {
 		return vertexWire(vertices)
 	}
-	return shapeWire(geom.Params{
+	return shapeWire(shapeOf(&object))
+}
+
+func shapeOf(object *scene.ObjectIR) geom.Params {
+	return geom.Params{
 		Kind: object.Kind, Size: object.Size, Width: object.Width, Height: object.Height, Depth: object.Depth,
 		Radius: object.Radius, RadiusTop: object.RadiusTop, RadiusBottom: object.RadiusBottom, Tube: object.Tube,
 		Segments: object.Segments, RadialSegments: object.RadialSegments, TubularSegments: object.TubularSegments,
-	})
+	}
 }
 
 func shapeWire(params geom.Params) linePath {

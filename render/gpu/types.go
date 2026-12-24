@@ -265,6 +265,11 @@ type DepthStencilState struct {
 	Format            TextureFormat
 	DepthWriteEnabled bool
 	DepthCompare      CompareFunc
+	// DepthBias and DepthBiasSlopeScale move the depth of a triangle before the
+	// test: by so many steps of the depth format, and by so many times the depth
+	// that the triangle gains per pixel. A negative bias moves it closer.
+	DepthBias           int32
+	DepthBiasSlopeScale float32
 }
 
 // LoadOp selects what happens to an attachment at pass start.

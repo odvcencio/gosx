@@ -389,11 +389,16 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			frame.Diagnostics = append(frame.Diagnostics, diagnostic)
 		}
 		material := textures.material(materialFromObject(object))
+		outline, outlined := selectionOutline(&object)
+		if object.Selected && !outlined && !isLines(object.Kind) && !boolValue(object.Wireframe) {
+			material.Emissive += selectedGlow
+			material = keyedMaterial(material)
+		}
 		if isLines(object.Kind) {
 			material = lineMaterial(material)
 		}
 		materialIndex := ensureMaterial(&frame, materialIndexes, material)
-		style := lineStyle{object.LineWidth, object.DashSize, object.GapSize, boolValue(object.LineDash)}
+		style := lineStyle{width: object.LineWidth, dash: object.DashSize, gap: object.GapSize, dashed: boolValue(object.LineDash)}
 		if isLines(object.Kind) {
 			path := linesPath(object.Points, object.LineSegments, [3]float64{object.Width, object.Height, object.Depth})
 			frame.Diagnostics = append(frame.Diagnostics, noLines(path, object.ID)...)
@@ -405,6 +410,8 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			if vertices == nil {
 				continue
 			}
+		} else if outlined {
+			appendOutline(&frame, materialIndexes, &object, vertices, outline, material)
 		}
 		frame.InstancedMeshes = append(frame.InstancedMeshes, engine.RenderInstancedMesh{
 			ID: object.ID, Kind: object.Kind, Size: object.Size,
@@ -414,6 +421,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			RadialSegments: object.RadialSegments, TubularSegments: object.TubularSegments,
 			Vertices: vertices, MaterialIndex: materialIndex, InstanceCount: 1,
 			Transforms: objectMatrix(object), CastShadow: object.CastShadow, StaticShadow: object.StaticShadow, ReceiveShadow: object.ReceiveShadow,
+			Overlay: object.Overlay, OverlayOrder: object.OverlayOrder,
 		})
 	}
 	for _, mesh := range ir.InstancedMeshes {
@@ -451,6 +459,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			Vertices: vertices, MaterialIndex: materialIndex, InstanceCount: count,
 			Transforms: append([]float64(nil), transforms...), Colors: instanceColors(mesh.Colors, count),
 			Attributes: cloneAttributes(mesh.Attributes), CastShadow: mesh.CastShadow, ReceiveShadow: mesh.ReceiveShadow,
+			Overlay: mesh.Overlay, OverlayOrder: mesh.OverlayOrder,
 		})
 	}
 	for _, points := range ir.Points {

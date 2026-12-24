@@ -31,6 +31,10 @@ type gltfPart struct {
 	// skinned parts follow joints. body marks the ones whose morph targets the
 	// browser keeps, because it draws attached gear together with such a part.
 	skinned, body bool
+	// cloud holds a primitive of points and lines one of lines. Such a part has
+	// no vertices.
+	cloud *scene.PointsIR
+	lines *scene.ObjectIR
 }
 
 type gltfAsset struct {
@@ -231,7 +235,7 @@ func (r *gltfReader) node(index int) error {
 		if part.name == "" {
 			part.name = "mesh-" + strconv.Itoa(*node.Mesh)
 		}
-		part.name += "-prim-" + strconv.Itoa(p)
+		part.name += part.channel() + strconv.Itoa(p)
 		if r.uses[*node.Mesh] > 1 {
 			part.name += "-n" + strconv.Itoa(index)
 		}
@@ -298,14 +302,10 @@ func (r *gltfReader) primitive(nodeIndex, meshIndex, index int, primitive gltfed
 	}
 	position, hasPosition := primitive.Attributes["POSITION"]
 	switch {
-	case !hasPosition:
+	case !hasPosition || mode < 0 || mode > 6:
 		return part, false, nil
-	case mode == 0:
-		r.asset.skipped["points"]++
-		return part, false, nil
-	case mode != 4 && mode != 5 && mode != 6:
-		r.asset.skipped["lines"]++
-		return part, false, nil
+	case mode < 4:
+		return r.strokes(nodeIndex, meshIndex, position, mode, primitive)
 	}
 	if strings.Contains(string(primitive.Extensions), "KHR_draco_mesh_compression") {
 		return part, false, errors.New("the vertices use Draco compression")
@@ -548,10 +548,13 @@ func (r *gltfReader) skin(index int, v *scene.MeshVertices, joints, weights []fl
 
 // bound grows the bounds of the asset by every copy of a part.
 func (r *gltfReader) bound(part gltfPart) {
-	first := len(r.asset.parts) == 0
+	first, offset := len(r.asset.parts) == 0, part.offset()
 	for m := 0; m+15 < len(part.matrices); m += 16 {
-		for i := 0; i+2 < len(part.vertices.Positions); i += 3 {
-			p := transformPoint(part.matrices[m:m+16], [3]float64(part.vertices.Positions[i:]))
+		for local := range part.corners() {
+			p := transformPoint(part.matrices[m:m+16], local)
+			for axis := range p {
+				p[axis] += offset[axis]
+			}
 			if first {
 				r.asset.lo, r.asset.hi, first = p, p, false
 			}

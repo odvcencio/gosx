@@ -14,6 +14,8 @@ import (
 type lineStyle struct {
 	width, dash, gap float64
 	dashed           bool
+	// color replaces the lit color of the material.
+	color *[4]float64
 }
 
 // linePath is a set of segments in the space of its object, with a normal at
@@ -29,7 +31,12 @@ func appendPath(frame *engine.RenderBundle, id, kind string, path linePath, matr
 	for i, segment := range path.segments {
 		for end, local := range segment {
 			world := transformVec(matrix, local, 1)
-			shade := wireColor(material, frame.Lights, frame.Environment, world, normalMatrixApply(matrix, path.normals[i][end]))
+			var shade [4]float64
+			if style.color != nil {
+				shade = *style.color
+			} else {
+				shade = wireColor(material, frame.Lights, frame.Environment, world, normalMatrixApply(matrix, path.normals[i][end]))
+			}
 			frame.WorldPositions = append(frame.WorldPositions, world[:]...)
 			frame.WorldColors = append(frame.WorldColors, shade[:]...)
 		}
@@ -134,7 +141,7 @@ func appendInstancedLines(frame *engine.RenderBundle, mesh scene.InstancedMeshIR
 			Segments: mesh.Segments, RadialSegments: mesh.RadialSegments, TubularSegments: mesh.TubularSegments,
 		})
 	}
-	style := lineStyle{mesh.LineWidth, mesh.DashSize, mesh.GapSize, boolValue(mesh.LineDash)}
+	style := lineStyle{width: mesh.LineWidth, dash: mesh.DashSize, gap: mesh.GapSize, dashed: boolValue(mesh.LineDash)}
 	for i := range count {
 		color := frame.Materials[materialIndex].Color
 		if i < len(mesh.Colors) && mesh.Colors[i] != "" {

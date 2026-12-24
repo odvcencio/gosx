@@ -41,7 +41,7 @@ func expandModels(ir scene.SceneIR, files *textureResolver, time float64) (scene
 	loader := &modelLoader{files: files, cache: map[string]modelFile{}}
 	// The caller keeps its records.
 	ir.Objects, ir.InstancedMeshes = ir.Objects[:len(ir.Objects):len(ir.Objects)], ir.InstancedMeshes[:len(ir.InstancedMeshes):len(ir.InstancedMeshes)]
-	ir.Lights = ir.Lights[:len(ir.Lights):len(ir.Lights)]
+	ir.Lights, ir.Points = ir.Lights[:len(ir.Lights):len(ir.Lights)], ir.Points[:len(ir.Points):len(ir.Points)]
 	var diagnostics []engine.RenderDiagnostic
 	// The poses of one batch load the same file, which needs one report.
 	reported := map[[2]string]bool{}
@@ -100,6 +100,7 @@ func expandModels(ir scene.SceneIR, files *textureResolver, time float64) (scene
 		batch := &ir.InstancedGLBMeshes[i]
 		for p, group := range posesOf(batch.Instances) {
 			if asset := load("instanced-model", batch.ID, batch.Src, modelPose{clip: group.clip}); asset != nil {
+				appendBatchStrokes(&ir, batch, p, group.instances, asset)
 				appendModelBatch(&ir, batch, p, group.instances, asset)
 			}
 		}
@@ -187,6 +188,10 @@ func appendModel(ir *scene.SceneIR, model scene.ModelIR, index int, asset *gltfA
 
 // appendPart adds one part of a file with the settings of template.
 func appendPart(ir *scene.SceneIR, template scene.ObjectIR, prefix string, placement []float64, part gltfPart) {
+	if part.vertices == nil {
+		appendStrokes(ir, template, prefix, placement, part)
+		return
+	}
 	object := template
 	object.ID, object.Vertices = prefix+"/"+part.name, part.vertices
 	fillUnset(&object, &part.material)
@@ -223,7 +228,7 @@ func appendAttachment(ir *scene.SceneIR, model scene.ModelIR, index int, asset *
 	}
 	placement := composeParentMatrix(modelMatrix(model, asset), joint)
 	for _, part := range gear.parts {
-		if part.skinned || attachment.Mesh != "" && !strings.HasPrefix(part.name, attachment.Mesh+"-prim-") {
+		if part.skinned || part.vertices == nil || attachment.Mesh != "" && !strings.HasPrefix(part.name, attachment.Mesh+"-prim-") {
 			continue
 		}
 		appendPart(ir, template, modelPrefix(model, index)+"/"+attachment.Name, placement, part)
@@ -260,22 +265,24 @@ func posesOf(instances []scene.MeshInstanceIR) []posedInstances {
 	return groups
 }
 
+func posePrefix(batch *scene.InstancedGLBMeshIR, pose int) string {
+	if pose == 0 {
+		return batch.ID
+	}
+	return batch.ID + "/pose-" + strconv.Itoa(pose)
+}
+
 // appendModelBatch adds one instanced mesh per part of the file for the
 // instances that share a pose.
 func appendModelBatch(ir *scene.SceneIR, batch *scene.InstancedGLBMeshIR, pose int, instances []scene.MeshInstanceIR, asset *gltfAsset) {
-	prefix := batch.ID
-	if pose > 0 {
-		prefix += "/pose-" + strconv.Itoa(pose)
-	}
+	prefix := posePrefix(batch, pose)
 	for _, part := range asset.parts {
 		mesh := scene.InstancedMeshIR{ID: prefix + "/" + part.name, Kind: "gltf-mesh", Vertices: part.vertices}
 		fillUnset(&mesh, batch)
 		fillUnset(&mesh, &part.material)
 		tinted := false
 		for _, instance := range instances {
-			sx, sy, sz := resolvedScaleComponents(instance.ScaleX, instance.ScaleY, instance.ScaleZ)
-			placement := composeParentMatrix(instance.ParentMatrix, trsMatrix(instance.X, instance.Y, instance.Z,
-				instance.RotationX, instance.RotationY, instance.RotationZ, sx, sy, sz))
+			placement := instancePlacement(&instance)
 			tint := "#ffffff"
 			if instance.Tint > 0 && instance.Tint <= len(batch.Palette) {
 				tint, tinted = batch.Palette[instance.Tint-1], true
@@ -291,6 +298,12 @@ func appendModelBatch(ir *scene.SceneIR, batch *scene.InstancedGLBMeshIR, pose i
 		mesh.Count = len(mesh.Transforms) / 16
 		ir.InstancedMeshes = append(ir.InstancedMeshes, mesh)
 	}
+}
+
+func instancePlacement(instance *scene.MeshInstanceIR) []float64 {
+	sx, sy, sz := resolvedScaleComponents(instance.ScaleX, instance.ScaleY, instance.ScaleZ)
+	return composeParentMatrix(instance.ParentMatrix, trsMatrix(instance.X, instance.Y, instance.Z,
+		instance.RotationX, instance.RotationY, instance.RotationZ, sx, sy, sz))
 }
 
 // fillUnset copies each field of source into the field of the same name and type

@@ -49,6 +49,12 @@
 - **Joint scales and gear on native models (`scene/preview`):**
   - Native previews and posters draw `Model.JointScales` and `Model.Attachments`, in the pose of the animation clip, with the material and shadow rules of the browser. Before, they reported both as ignored.
   - An attachment on a joint that no skin of the model has gives the warning `scene.preview.model_joint_missing`.
+- **Points and lines of native models (`scene/preview`):**
+  - Native previews and posters draw the points, lines, line loops and line strips of a glTF file, for `Model` and `InstancedGLBMesh`, with the colors and sizes per point and the settings in the `extras` of the file. `Fit` measures them too. Before, they left them out and said so in `scene.preview.model_partial`.
+- **Selected meshes in native previews (`scene/preview`):**
+  - A mesh with `Selected` glows a little, and with `OutlineColor` or `OutlineWidth` it gets lines on its edges, as in the browser. Before, native previews and posters left both out and reported it.
+- **Overlay meshes in the native renderer (`render/bundle`, `scene/preview`):**
+  - `Overlay` and `OverlayOrder` of a `Mesh` or an `InstancedMesh` work in native scenes, previews and posters as in the browser: `always` shows through everything, and `bias` through a surface just in front. Before, such a mesh stayed hidden, and previews reported it. `engine.RenderInstancedMesh` has both fields, and `gpu.DepthStencilState` has `DepthBias` and `DepthBiasSlopeScale`.
 
 ### Fixed
 

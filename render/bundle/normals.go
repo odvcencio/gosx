@@ -71,7 +71,7 @@ func (r *Renderer) prepareNormals(b engine.RenderBundle, wanted bool, width, hei
 
 func (r *Renderer) drawsSolidMesh(b engine.RenderBundle) bool {
 	for i := range r.meshStates {
-		if r.meshStates[i].drawable && !r.meshStates[i].fp.blended() {
+		if r.meshStates[i].solid() {
 			return true
 		}
 	}
@@ -108,7 +108,7 @@ func (r *Renderer) recordNormals(enc gpu.CommandEncoder, b engine.RenderBundle) 
 		pass.SetBindGroup(0, scene)
 		for i := range r.meshStates {
 			st := &r.meshStates[i]
-			if !st.drawable || st.skinned != skinned || st.fp.blended() {
+			if !st.solid() || st.skinned != skinned {
 				continue
 			}
 			material, err := r.variantMaterial(&r.normals, "normals", st.fp, skinned)
