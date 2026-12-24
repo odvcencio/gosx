@@ -1956,7 +1956,9 @@
       '  width: var(--gosx-scene-label-width, auto);',
       '  max-width: var(--gosx-scene-label-max-width, none);',
       '  min-block-size: var(--gosx-scene-label-height, auto);',
-      '  padding: 8px 10px;',
+      // With the border this is the 8 by 10 pixels of sceneLabelBoxMetrics. More
+      // would leave less than the width that the text was laid out for.
+      '  padding: 7px 9px;',
       '  border-radius: var(--gosx-scene-label-radius, 12px);',
       '  border: 1px solid var(--gosx-scene-label-border-color, var(--color-scene-line, rgba(141, 225, 255, 0.24)));',
       '  background: var(--gosx-scene-label-background, var(--color-scene-surface-glass-strong, rgba(8, 21, 31, 0.82)));',

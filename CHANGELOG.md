@@ -56,6 +56,8 @@
   - `Sprite` draws in native scenes, previews and posters: PNG, JPEG and GIF images with size, scale, anchor, offset, opacity, priority, drift, `Fit` and `Occlude`, at the place and size of the browser. Before, native scenes left sprites out. An image that cannot be read draws nothing and is reported. The soft shadow that a page draws under a sprite is missing. `bundle.ProjectPoint` returns the pixel where a camera draws a position.
 - **Labels in the native renderer (`render/bundle`, `scene/preview`):**
   - `Label` draws in native scenes, previews and posters, with the layout, box, shadow, colors, alignment, priority, `Collision`, `Occlude`, drift and limits on width and lines of the browser. Before, native scenes left labels out. `bundle.Config.Fonts` and `preview.Options.Fonts` take the TrueType fonts that labels name; without one, a label shows in the Go fonts. `ClassName` has no effect, and a see-through label does not blur what lies behind it.
+- **Labels that wrapped too early (Scene3D):**
+  - The border of a `Label` took two pixels from the width that its text was laid out for, so a label such as "Gate 4" broke onto a second line, also with `MaxLines: 1`. The text now has its full width, and the box is as large as `Collision` takes it to be, two pixels less high than before.
 - **Bright colors in CPU-rendered 3D pictures (`render/gpu/headless`):**
   - Posters, `gosx scene` and picture tests cut every color at full brightness before tone mapping, which shifted the hue of bright objects and weakened bloom. Half-float targets now keep the bright values, as a GPU does. GPU rendering is unchanged.
 - **Mirrored animated models (`client/runtime/scene3d`):**

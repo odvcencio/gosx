@@ -979,16 +979,16 @@
     },
     {
       "path": "client/js/bootstrap-feature-textlayout.js",
-      "sha256": "591964e2062fd92ae3232669f40df93ef9399108b54a8b28f0dedbd4d13f8923",
-      "size": 42920,
+      "sha256": "4c019aa5c6f79e1000a308d05f6ad426163cea70729c9aaefa7232e63e512d77",
+      "size": 42919,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap-feature-textlayout.js.map",
-      "sha256": "3cd2dd12b9a32f121c57e80f965294e36527de145c363b04ae149196e6d8ff7b",
-      "size": 156604,
+      "sha256": "94bd39fd331da8e4e16bc0db0fdf2861b5be3541091935e65222126b7e386a34",
+      "size": 156760,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1050,8 +1050,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "3fb33a3f7ba9b7d8b88ec89b25c7176242dbc439dbcf6b371bfd7f61022dc4bd",
-      "size": 2592345,
+      "sha256": "3a78cd19829725c49457a9ac15ec28cd68081308420023da7b3bc5e8c2cc6c17",
+      "size": 2592344,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1233,7 +1233,7 @@
   ],
   "inputs": {
     "client/js/bootstrap-src/00-textlayout.ts": "f6da1e76f5bfd8863f3ca39f46aa487dde6fbb3c7ac559798deb2e39894788cb",
-    "client/js/bootstrap-src/01-textlayout-engine.ts": "b586f404e1fb582a1114746ed378014a21371030ef77f08fd50b007230853a08",
+    "client/js/bootstrap-src/01-textlayout-engine.ts": "dc47d8a29a6c1d1007b193b55474a89ea5ba04c71ab40fa52b2827c192e7b7c0",
     "client/js/bootstrap-src/01a-textlayout-inline-prefix.ts": "5149c47a049b341be4288f2b187502731b32b1930a6cda6d70ef4ff68b93ffcd",
     "client/js/bootstrap-src/01b-textlayout-inline-suffix.ts": "05f0d80d53f35f38174f7354716f20357089c94d02f0c882daa1787d92c98eba",
     "client/js/bootstrap-src/04-telemetry.ts": "ca1ce9cee82c21ff4f88566d8b3c4bf5694dab7c27458e8870caefb43cc3fec6",
