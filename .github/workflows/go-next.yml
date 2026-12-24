@@ -1,0 +1,70 @@
+name: go-next
+
+# The unit tests on the next Go release, before go.mod moves to it.
+#
+# A failure here never blocks a pull request or a release: this workflow is
+# separate from ci.yml, so the required `test` check does not wait for it, and
+# scripts/check-release-ci.sh does not read it. It runs after a merge to main
+# and by hand. A pull request runs it only when it changes this file.
+#
+# When a new release candidate or the final release is out, change both versions
+# below. When go.mod moves to that release, point them at the next one or
+# delete this file.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - '.github/workflows/go-next.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-next-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOWORK: 'off'
+
+jobs:
+  unit-tests:
+    name: Unit tests (Go 1.28 release candidate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # pkgmap compares layer exceptions with BASE_SHA's version (HEAD^1).
+          fetch-depth: 2
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: '1.28.0-rc.1'
+          cache: true
+
+      # go.mod names an older toolchain, so prove that this one is in use.
+      - name: Confirm the Go version
+        run: test "$(go env GOVERSION)" = go1.28rc1
+
+      - name: Build every package for js/wasm
+        run: make build-wasm-all
+
+      # Left out on purpose, and still required in ci.yml on the Go version that
+      # go.mod names:
+      #   - scripts/staticgate: staticcheck v0.8.2 cannot read the export data
+      #     of Go 1.28.
+      #   - TestMinimalClientWasmSizeBudget and TestBeachMomentsIntegrated:
+      #     their size limits were measured with Go 1.26.
+      - name: Non-CLI unit and integration tests
+        env:
+          BASE_SHA: "HEAD^1"
+        run: |
+          set -euo pipefail
+          packages=$(go run ./internal/citest list unit | grep -v '/scripts/staticgate$')
+          go test -skip '^(TestMinimalClientWasmSizeBudget|TestBeachMomentsIntegrated)$' $packages
