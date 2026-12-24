@@ -4,10 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { readFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { readSceneRendererBackendSrc } from "./scene3d-renderer-source-set.ts";
 
@@ -169,31 +166,4 @@ test("untrusted or shadow-casting offscreen batches are never discarded by metad
   mesh._taaTrackInstances = false;
   mesh.cullKernelWGSL = "not executable CPU bounds";
   assert.equal(typeof mesh.trustedFrustumBounds, "undefined");
-});
-
-test("Wave 17 reader compares baseline and Wave 17 report directories without changing reports", async () => {
-  const root = mkdtempSync(path.join(tmpdir(), "wave17-compare-"));
-  const baseline = path.join(root, "baseline"), wave17 = path.join(root, "wave17");
-  mkdirSync(baseline); mkdirSync(wave17);
-  const trial = (engine: string, value: number, quality = "unlit-noaa", round = 0) => ({
-    engine, backend: "webgl2", workload: "100k-instances", mode: "uncapped", status: "ok", matched: true, hardware: true, software: false,
-    selectedBackend: "webgl2", device: "webgl2:GPU", browserVersion: "browser", browser: "browser", platform: "test", version: "v1", inputHash: "same-input",
-    fixtureHash: "same-fixture", frames: 60, warmup: 3, round, width: 640, height: 480, quality, animationHash: "clock",
-    cpu: { p50: value, p95: value * 2 }, gpu: { p50: value, p95: value * 2 }, frame: { p50: value, p95: value * 2 }, visualMatch: true,
-    frameHashes: ["same-frame-hash"],
-  });
-  const baselineReport = { trials: [trial("gosx", 10, "unlit-noaa", 0), trial("gosx", 12, "unlit-noaa", 1), trial("gosx", 11, "unlit-noaa", 2), trial("three", 20, "unlit-noaa", 0), trial("three", 22, "unlit-noaa", 1), trial("three", 21, "unlit-noaa", 2)] };
-  const waveReport = { trials: [trial("gosx", 8, "unlit-noaa", 0), trial("gosx", 10, "unlit-noaa", 1), trial("gosx", 9, "unlit-noaa", 2), trial("three", 18, "unlit-noaa", 0), trial("three", 20, "unlit-noaa", 1), trial("three", 19, "unlit-noaa", 2)] };
-  writeFileSync(path.join(baseline, "report.json"), JSON.stringify(baselineReport));
-  writeFileSync(path.join(wave17, "report.json"), JSON.stringify(waveReport));
-  try {
-    const mod = await import(pathToFileURL(path.resolve("perf/scene3d_bench/browser/wave17-compare.mts")).href);
-    const result = await mod.compareDirectories(baseline, wave17);
-    assert.ok(result.cases.length > 0);
-    assert.equal(result.cases[0].baseline.median, 11);
-    assert.equal(result.cases[0].wave17.p95, 10);
-    assert.equal(result.cases[0].geomeanRatio, 9 / 11);
-    assert.equal(result.cases[0].qualityComparable, true);
-    assert.equal(result.cases.find((row: any) => row.metric === "cpu.p50").baseline.median, 11);
-  } finally { rmSync(root, { recursive: true, force: true }); }
 });

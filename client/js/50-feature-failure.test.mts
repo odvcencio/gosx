@@ -407,3 +407,43 @@ test("all deferred Scene3D entries do not request the scene feature at startup",
   assert.equal(env.context.__gosx.engines.has("scene"), false);
   assert.equal(env.context.__gosx.listIssues().filter(issue => issue.ref === "scene3d").length, 0);
 });
+
+// A streamed section sends its islands and engines in a manifest of its own.
+const lateEngine = (id: string, more: Record<string, unknown> = {}) => ({ engines: [{ id, component: "JSFixture", kind: "surface", mountId: id, ...more }] });
+function latePage(options: Record<string, unknown> = {}) {
+  const mounts = ["late-1", "late-2"].map((id: string) => { const mount = new FakeElement("div", null); mount.id = id; return mount; });
+  const mounted: string[] = [];
+  const env = createContext({
+    elements: mounts,
+    engineFactories: { JSFixture(ctx: { id: string }) { mounted.push(ctx.id); return { dispose() {} }; } },
+    fetchRoutes: { [url("engines")]: { text: chunkSource("engines") }, "/runtime.wasm": { bytes: [1, 2, 3] } },
+    ...options,
+  });
+  return { env, mounted };
+}
+
+test("a late section starts on a page with nothing else to start, before or after the runtime", async () => {
+  const { env, mounted } = latePage();
+  env.context.__gosx_manifest_deltas = [lateEngine("late-1")];
+  runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
+  await settle(80);
+  assert.deepEqual(mounted, ["late-1"], env.consoleLogs.error.join("\n"));
+  await env.context.__gosx.applyManifestDelta(lateEngine("late-2"));
+  assert.deepEqual(mounted, ["late-1", "late-2"]);
+  assert.deepEqual(env.consoleLogs.error, []);
+});
+
+test("a late section that needs the WASM runtime loads it and starts nothing twice", async () => {
+  const mount = new FakeElement("div", null); mount.id = "page";
+  const manifest = { ...lateEngine("page"), runtime: { path: "/runtime.wasm" } };
+  const { env, mounted } = latePage({ manifest });
+  env.document.body.appendChild(mount);
+  runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
+  await settle(80);
+  assert.deepEqual(mounted, ["page"], env.consoleLogs.error.join("\n"));
+  const fetched = () => env.fetchCalls.filter((call: any) => String(call.url || call).includes("/runtime.wasm")).length;
+  assert.equal(fetched(), 0);
+  await env.context.__gosx.applyManifestDelta({ ...lateEngine("late-1", { runtime: "shared" }), runtime: manifest.runtime });
+  assert.equal(fetched(), 1, env.consoleLogs.error.join("\n"));
+  assert.deepEqual(mounted, ["page", "late-1"], env.consoleLogs.error.join("\n"));
+});

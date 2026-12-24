@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
-import { installMeter } from "../scene3d_bench/browser/gpu-meter.mts";
+import { installMeter } from "./gpu-meter.mts";
 import { installGLMeter } from "./gl.mts";
 import { installWasmMeter } from "./wasm.mts";
 import { summarize, type Reading } from "./samples.mts";

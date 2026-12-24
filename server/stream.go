@@ -183,6 +183,7 @@ func WriteHTML(w http.ResponseWriter, res HTMLResponse) {
 	}
 
 	ctx := res.streamContext()
+	res.Deferred.seal()
 	placed.start(ctx, false)
 	placed.stream(ctx, w, flusher, res.Nonce)
 	if ctx.Err() == nil {
@@ -204,6 +205,10 @@ type deferredChunk struct {
 	slotID string
 	index  int
 	html   string
+	// delta is the manifest of what a DeferredStateResolver registered.
+	delta string
+	// scripts are the tags that delta needs and the page does not have.
+	scripts string
 }
 
 // StreamShell writes and flushes <head> and shell HTML immediately without
@@ -348,6 +353,7 @@ func StreamShell(w http.ResponseWriter, res HTMLResponse) {
 		}
 
 		if placed != nil {
+			res.Deferred.seal()
 			placed.start(ctx, false)
 			placed.stream(ctx, w, flusher, res.Nonce)
 		}
@@ -375,6 +381,7 @@ func StreamShell(w http.ResponseWriter, res HTMLResponse) {
 	}
 	if placed != nil {
 		placed.see(html)
+		res.Deferred.seal()
 		placed.start(ctx, false)
 		if placed.open > 0 {
 			html, held = placed.hold(html)
@@ -450,6 +457,16 @@ func startDeferredBlocks(ctx context.Context, blocks []deferredBlock) <-chan def
 	if len(blocks) == 0 || ctx.Err() != nil {
 		return nil
 	}
+	// Fork here: the page goes on changing while the sections run.
+	var states map[int]*PageState
+	for _, block := range blocks {
+		if block.resolveState != nil {
+			if states == nil {
+				states = make(map[int]*PageState)
+			}
+			states[block.index] = block.registry.fork(block.index)
+		}
+	}
 	workerLimit := min(len(blocks), maxDeferredWorkers)
 	workerCount := 0
 	for workerCount < workerLimit {
@@ -472,7 +489,7 @@ launchWorkers:
 			}
 			defer func() { <-globalDeferredWorkerSlots }()
 			for _, block := range blocks {
-				chunk := deferredChunk{slotID: block.id, index: block.index, html: resolveDeferredHTML(block)}
+				chunk := resolveDeferred(block, states[block.index])
 				select {
 				case chunks <- chunk:
 				case <-ctx.Done():
@@ -493,7 +510,7 @@ launchWorkers:
 					return
 				}
 				block := blocks[index]
-				chunk := deferredChunk{slotID: block.id, index: block.index, html: resolveDeferredHTML(block)}
+				chunk := resolveDeferred(block, states[block.index])
 				select {
 				case chunks <- chunk:
 				case <-ctx.Done():
@@ -505,22 +522,30 @@ launchWorkers:
 	return chunks
 }
 
-func resolveDeferredHTML(block deferredBlock) string {
-	if block.resolve == nil {
-		return ""
+// resolveDeferred runs a section and renders it. A section with a
+// DeferredStateResolver gets state. One that fails has no manifest.
+func resolveDeferred(block deferredBlock, state *PageState) deferredChunk {
+	chunk := deferredChunk{slotID: block.id, index: block.index}
+	resolve := block.resolve
+	if block.resolveState != nil {
+		resolve = func() (gosx.Node, error) { return block.resolveState(state) }
+	}
+	if resolve == nil {
+		return chunk
 	}
 
 	var node gosx.Node
+	failed := false
 	func() {
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				node = defaultDeferredError(panicError(recovered))
+				node, failed = defaultDeferredError(panicError(recovered)), true
 			}
 		}()
 
-		resolved, err := block.resolve()
+		resolved, err := resolve()
 		if err != nil {
-			node = defaultDeferredError(err)
+			node, failed = defaultDeferredError(err), true
 			return
 		}
 		node = resolved
@@ -528,9 +553,15 @@ func resolveDeferredHTML(block deferredBlock) string {
 
 	var html strings.Builder
 	if err := markup.RenderHTMLTo(&html, node); err != nil {
-		return ""
+		return chunk
 	}
-	return html.String()
+	chunk.html = html.String()
+	if !failed && state != nil {
+		if chunk.delta = state.manifestDelta(chunk.html); chunk.delta != "" {
+			chunk.scripts = state.lateScripts()
+		}
+	}
+	return chunk
 }
 
 // jsString encodes s as a JSON string literal safe to embed in an inline
@@ -539,6 +570,21 @@ func resolveDeferredHTML(block deferredBlock) string {
 func jsString(s string) string {
 	encoded, _ := json.Marshal(s)
 	return string(encoded)
+}
+
+// renderManifestDelta hands the manifest of a section to the browser runtime.
+// It follows the fragment, so the elements that it names exist. A runtime that
+// has not started yet finds it in window.__gosx_manifest_deltas. A GoSX link
+// copies the page in without running its inline scripts, so this one is marked
+// to run once the page is in place.
+func renderManifestDelta(slotID, delta, nonce string) string {
+	if delta == "" {
+		return ""
+	}
+	id, scriptNonce := slotID+"-manifest", nonceAttr(nonce)
+	return `<script type="application/json"` + gosx.RenderAttrs(gosx.Attrs(gosx.Attr("id", id), gosx.BoolAttr("data-gosx-manifest-delta"))) + scriptNonce + `>` +
+		strings.ReplaceAll(delta, "<", `\u003c`) + `</script><script data-gosx-navigation-replay` + scriptNonce + `>(function(){var el=document.getElementById(` + jsString(id) +
+		`);if(!el){return;}var delta;try{delta=JSON.parse(el.textContent);}catch(e){return;}el.remove();var g=window.__gosx;if(g&&typeof g.applyManifestDelta==="function"){g.applyManifestDelta(delta);return;}(window.__gosx_manifest_deltas=window.__gosx_manifest_deltas||[]).push(delta);})();</script>`
 }
 
 func renderDeferredChunk(slotID, html, nonce string) string {

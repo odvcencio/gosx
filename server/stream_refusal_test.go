@@ -20,7 +20,7 @@ func TestStreamHidesRefusalTextAndLogsIt(t *testing.T) {
 		t.Setenv("GOSX_DEV", dev)
 		var logs bytes.Buffer
 		log.SetOutput(&logs)
-		html := resolveDeferredHTML(deferredBlock{resolve: func() (gosx.Node, error) { return gosx.Node{}, refusalError{} }})
+		html := resolveDeferred(deferredBlock{resolve: func() (gosx.Node, error) { return gosx.Node{}, refusalError{} }}, nil).html
 		log.SetOutput(os.Stderr)
 		if got, want := strings.Contains(html, "/srv/app"), dev == "1"; got != want {
 			t.Fatalf("GOSX_DEV=%q html=%s", dev, html)

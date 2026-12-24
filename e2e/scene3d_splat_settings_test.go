@@ -59,6 +59,27 @@ var splatRow = splatSource(
 	splatPoint{at: scene.Vector3{X: 1}, color: [3]float64{0.1, 0.2, 0.9}, radius: 0.18},
 )
 
+// splatStacks is a cloud large enough for the radix sort. Each spot of the row
+// is a stack of blobs: the near half has the colour of the spot, and the far
+// half the next colour. The file lists the near blobs first, so a cloud drawn
+// out of order shows the wrong colours.
+func splatStacks() string {
+	const layers = 3000
+	colors := [3][3]float64{{0.9, 0.1, 0.1}, {0.1, 0.8, 0.1}, {0.1, 0.2, 0.9}}
+	points := make([]splatPoint, 0, 3*layers)
+	for layer := range layers {
+		z := 0.3 - 0.6*float64(layer)/layers
+		for spot := range colors {
+			c := colors[spot]
+			if layer >= layers/2 {
+				c = colors[(spot+1)%3]
+			}
+			points = append(points, splatPoint{at: scene.Vector3{X: float64(spot - 1), Z: z}, color: c, radius: 0.1})
+		}
+	}
+	return splatSource(points...)
+}
+
 var splatBackground = color.RGBA{R: 16, G: 24, B: 32, A: 255}
 
 func splatScene(splat scene.SplatIR, nodes ...scene.Node) scene.Props {
@@ -215,6 +236,7 @@ func TestScene3DSplatSettings(t *testing.T) {
 		// First, so that the browser has drawn a splat before a picture that
 		// several cases share is taken: nothing else says when one has loaded.
 		{name: "splat-draws", without: splatScene(missing), with: plain, check: splatShows(0, 1, 2)},
+		{name: "splat-order-large", without: splatScene(missing), with: splatScene(scene.SplatIR{Src: splatStacks()}), check: splatShows(0, 1, 2)},
 		{name: "splat-opacity", without: plain, with: splatScene(scene.SplatIR{Opacity: 0.3}), check: all(at(splatLeft, 0, 45, 120), at(splatRight, 2, 55, 120))},
 		{name: "splat-opacity-zero", without: plain, with: splatScene(scene.SplatIR{Opacity: scene.Zero}), check: splatShows(-1, -1, -1)},
 		{name: "splat-tint", without: plain, with: splatScene(scene.SplatIR{Tint: "#0000ff"}), check: all(at(splatLeft, 0, 0, 40), at(splatCentre, 1, 0, 40), at(splatRight, 2, 180, 255))},
