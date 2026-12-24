@@ -1228,10 +1228,12 @@
   // (instanced-shaders.ts). One load per page: a failure is reported once, and
   // the renderers then draw the standard shader.
   var sceneInstancedShadersLoad: any = null;
-  function sceneInstancedShadersFeature(state: any, materials?: any[]) {
-    if (window.__gosx_scene3d_instanced_shaders_api || !state?.instancedMeshes?.length) return null;
+  function sceneInstancedShadersFeature(state: any, materials?: any[], props?: any) {
+    if (window.__gosx_scene3d_instanced_shaders_api) return null;
     const authored = (m: any): boolean => Boolean(m && (m.shaderLayout || m.customVertex || m.customFragment || Object.keys(m.customUniforms || {}).length || authored(m.materialOverride)));
-    if (![state.instancedMeshes, state.materials, materials].some((list: any) => Array.from<any>(list?.values?.() || []).some(authored))) return null;
+    // A warm-up compiles the shader before a mesh that uses it arrives.
+    const warm = props && sceneShaderWarmupSpec(props)?.materials?.filter?.((m: any) => m?.instances > 0).map((m: any) => m.material);
+    if (![warm].concat(state?.instancedMeshes?.length ? [state.instancedMeshes, state.materials, materials] : []).some((list: any) => Array.from<any>(list?.values?.() || []).some(authored))) return null;
     return sceneInstancedShadersLoad = sceneInstancedShadersLoad || ensureSceneGatedFeatureLoaded("instanced-shaders", "gosxScene3dInstancedShadersUrl", "/gosx/bootstrap-feature-scene3d-instanced-shaders.js", true)
       .catch((): any => window.__gosx_scene3d_instanced_shaders_api = { failed: true });
   }
@@ -1271,7 +1273,7 @@
   // settleSceneComputeFeature awaits the compute chunk before the first
   // render when the scene needs it. Await it next to settlePreferredWebGLBackend
   // so the first frame draws the particles instead of skipping them.
-  async function settleSceneComputeFeature(state: any, props: Parameters<typeof warmupNeedsComputeFeature>[0]) { const host = sceneGPUDrivenHostFeature(state), shaders = sceneInstancedShadersFeature(state); await sceneTerrainFeature(state); await sceneShadowsFeature(state); await host; await shaders;
+  async function settleSceneComputeFeature(state: any, props: Parameters<typeof warmupNeedsComputeFeature>[0]) { const host = sceneGPUDrivenHostFeature(state), shaders = sceneInstancedShadersFeature(state, undefined, props); await sceneTerrainFeature(state); await sceneShadowsFeature(state); await host; await shaders;
     if (!sceneNeedsComputeFeature(state) && !warmupNeedsComputeFeature(props)) {
       return false;
     }

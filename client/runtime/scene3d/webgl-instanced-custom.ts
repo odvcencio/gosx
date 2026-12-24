@@ -22,19 +22,7 @@ function sceneWebGLInstancedSelenaProgram(gl: any, cache: Map<string, any>, mate
   const info = scenePBREnsureSelenaProgram(gl, cache, Object.assign({}, material, { customVertex: vertex }), false, selective);
   // A program still linking has no layout yet.
   if (!info || !info.layout) return info ? false : null;
-  return info.instanced || (info.instanced = {
-    program: info.program,
-    selena: info,
-    attributes: {
-      position: info.attributes.position ? info.attributes.position.loc : -1,
-      normal: info.attributes.normal ? info.attributes.normal.loc : -1,
-      uv: info.attributes.uv ? info.attributes.uv.loc : -1,
-      tangent: info.attributes.tangent ? info.attributes.tangent.loc : -1,
-      instanceMatrix: gl.getAttribLocation(info.program, "gosxInstance"),
-      instanceColor: gl.getAttribLocation(info.program, "instanceColor"),
-    },
-    uniforms: { hasInstanceColor: null, receiveShadow: null, viewProjection: gl.getUniformLocation(info.program, "u_gosxViewProjection") },
-  });
+  return info.instanced || (info.instanced = window.__gosx_scene3d_instanced_shaders_api.selenaProgramGL(gl, info));
 }
 
 function sceneWebGLInstancedHookProgram(gl: any, cache: Map<string, any>, material: any): any {
@@ -62,7 +50,10 @@ function sceneWebGLInstancedHookProgram(gl: any, cache: Map<string, any>, materi
 // instanced-shaders.ts loads.
 function sceneWebGLInstancedAuthoredProgram(gl: any, cache: Map<string, any>, material: any, selective: boolean): any {
   const selena = sceneSelenaIsMaterial(material), shaders = window.__gosx_scene3d_instanced_shaders_api;
-  if (!selena && !scenePBRHasCustomHooks(material) || shaders?.failed) return null;
+  // Uniforms without shader code change nothing, and equal objects that carry
+  // them share a batch although the mount saw no instanced mesh.
+  const hooked = scenePBRHasCustomHooks(material) && (material.customVertex || material.customFragment);
+  if (!selena && !hooked || shaders?.failed) return null;
   if (!shaders) return false;
   return selena ? sceneWebGLInstancedSelenaProgram(gl, cache, material, selective) : sceneWebGLInstancedHookProgram(gl, cache, material);
 }

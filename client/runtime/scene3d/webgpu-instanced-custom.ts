@@ -1,6 +1,7 @@
 // Authored shaders on instances: the hooks of a CustomMaterial in the instanced
 // PBR stages, and full Selena shaders, whose model matrix is an instance stream.
-// instanced-shaders.ts rewrites the Selena shaders and loads on demand.
+// instanced-shaders.ts, which loads on demand, rewrites the Selena shaders and
+// finds their streams.
 
 // wgpuInstancedHookVariant gives a CustomMaterial's variant its instanced stages
 // the first time a batch asks. null draws the standard material: the stages
@@ -17,11 +18,6 @@ function wgpuInstancedHookVariant(pipeState: any, device: any, variant: any): an
   return variant.instancedReady ? variant : null;
 }
 
-const wgpuInstancedAuthoredWarned = new Set<string>();
-const wgpuInstancedAuthoredStreams = new WeakMap<object, Float32Array>();
-
-function wgpuInstancedAuthoredWarn(message: string): void { if (!wgpuInstancedAuthoredWarned.has(message)) console.warn("[gosx] Scene3D instanced mesh: " + message); wgpuInstancedAuthoredWarned.add(message); }
-
 // wgpuInstancedAuthoredPipeline is null when the standard shader draws the
 // batch, and undefined while instanced-shaders.ts loads.
 function wgpuInstancedAuthoredPipeline(pipeState: any, selenaState: any, device: any, material: any, blend: string, depth: any, doubleSided: boolean): any {
@@ -33,26 +29,21 @@ function wgpuInstancedAuthoredPipeline(pipeState: any, selenaState: any, device:
   const key = ["instanced", source, JSON.stringify(layout), blend, String(depth), pipeState.targetFormat, pipeState.activeSampleCount, cull].join("|");
   let held = selenaState.pipelineCache.get(key);
   if (held) return held.failed ? null : held;
-  const streams = shaders.selenaStreams(layout);
-  const matrixLocation = streams.reduce((next: number, stream: any) => Math.max(next, stream.location + 1), 0);
-  const shader = shaders.selenaWGSL(source, matrixLocation);
-  if (!shader || streams.length + 1 > 8 || matrixLocation + 4 > 16) {
-    wgpuInstancedAuthoredWarn("the Selena shader " + (shader ? "declares more attributes than WebGPU binds" : "has no vertexMain to instance"));
+  const stages = shaders.selenaStages(source, layout);
+  if (!stages) {
     selenaState.pipelineCache.set(key, { failed: true });
     return null;
   }
-  const buffers = streams.map((stream: any) => ({ arrayStride: stream.size * 4, stepMode: stream.step, attributes: [{ format: stream.size === 1 ? "float32" : "float32x" + stream.size, offset: 0, shaderLocation: stream.location }] }));
-  buffers.push({ arrayStride: 64, stepMode: "instance", attributes: [0, 1, 2, 3].map(function(i) { return { format: "float32x4", offset: i * 16, shaderLocation: matrixLocation + i }; }) });
   const bindGroupLayout = sceneSelenaBindGroupLayout(device, layout);
-  const module = device.createShaderModule({ label: "selena-material-instanced", code: shader });
+  const module = device.createShaderModule({ label: "selena-material-instanced", code: stages.shader });
   renderTruth().captureShaderInfo(module, "selena-material-instanced");
   const pipeline = wgpuCreateValidatedPipeline(device, "render", {
     label: "gosx-selena-instanced-" + (layout.material || "material") + "-" + blend,
-    layout: device.createPipelineLayout({ bindGroupLayouts: [bindGroupLayout] }), vertex: { module, entryPoint: "vertexMain", buffers },
+    layout: device.createPipelineLayout({ bindGroupLayouts: [bindGroupLayout] }), vertex: { module, entryPoint: "vertexMain", buffers: stages.buffers },
     fragment: sceneWebGPUColorFragment(module, sceneWebGPUColorTarget(pipeState.targetFormat, selective), wgpuBlendState(blend)), primitive: { topology: "triangle-list", cullMode: cull, frontFace: "ccw" }, depthStencil: wgpuDepthStencil(depth),
     multisample: { count: Math.max(1, Math.floor(sceneNumber(pipeState.activeSampleCount, 1))) },
   });
-  selenaState.pipelineCache.set(key, held = { pipeline, bindGroupLayout, layout, streams });
+  selenaState.pipelineCache.set(key, held = { pipeline, bindGroupLayout, layout, streams: stages.streams });
   return held;
 }
 
@@ -62,31 +53,13 @@ function wgpuInstancedAuthoredPipeline(pipeState: any, selenaState: any, device:
 function wgpuDrawInstancedAuthored(drawState: any, device: any, pass: any, mesh: any, geom: any, material: any, options: any): boolean {
   const resource = wgpuInstancedAuthoredPipeline(drawState.pipeState, drawState.selenaState, device, material, options.blend, options.depth, options.doubleSided);
   if (!resource) return resource === undefined;
-  const count = options.count, colors = mesh.colors && mesh.colors.length > 0;
-  const builtin: Record<string, any> = { position: geom.positions, normal: geom.normals, uv: geom.uvs, tangent: geom.tangents };
-  const owner = webGPUInstancedCacheOwner(drawState, device, mesh.id, mesh) || mesh, buffers: any[] = [];
-  let coloured = false;
-  for (const stream of resource.streams) {
-    let buffer: any = null;
-    if (stream.step === "vertex") {
-      const custom = geom.attributes && geom.attributes[stream.name];
-      const data = builtin[stream.name] || (custom && custom.itemSize === stream.size ? custom.data : null);
-      if (data) buffer = wgpuCachedTrackedBuffer(drawState.meshState, device, geom, "_gosxWGPUInstancedAuthored_" + stream.name, data, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, false);
-    } else if (stream.name === "instanceColor" && stream.size === 4 && colors) {
-      coloured = true;
-      buffer = ensureInstancedColorGPUBuffer(drawState, device, mesh, instancedMeshColorData(drawState, device, mesh, count));
-    } else {
-      const values = mesh.attributes && mesh.attributes[stream.name];
-      let data = values && Math.floor(values.length / count) === stream.size ? wgpuInstancedAuthoredStreams.get(values) : null;
-      if (data === undefined) wgpuInstancedAuthoredStreams.set(values, data = new Float32Array(values));
-      if (data) buffer = wgpuCachedTrackedBuffer(drawState.meshState, device, owner, "_gosxWGPUInstancedAttribute_" + stream.name, data, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, false);
-    }
-    if (!buffer) return wgpuInstancedAuthoredWarn("no " + stream.step + " stream of " + stream.size + " components for shader attribute " + stream.name), false;
-    buffers.push(buffer);
-  }
+  const count = options.count;
+  const upload = (owner: any, name: string, data: any): any => wgpuCachedTrackedBuffer(drawState.meshState, device, owner, name, data, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, false);
+  const buffers: any[] | null = window.__gosx_scene3d_instanced_shaders_api.selenaBuffers(resource.streams, webGPUInstancedCacheOwner(drawState, device, mesh.id, mesh) || mesh, mesh, geom, count, upload,
+    () => ensureInstancedColorGPUBuffer(drawState, device, mesh, instancedMeshColorData(drawState, device, mesh, count)));
+  if (!buffers) return false;
   const bindGroup = createSelenaBindGroup(drawState.meshState, drawState.selenaState, device, material, resource, mesh);
   if (!bindGroup) return false;
-  if (colors && !coloured) wgpuInstancedAuthoredWarn("Colors are set but the shader declares no instanceColor instance attribute");
   pass.setPipeline(wgpuRequirePipeline(resource.pipeline));
   pass.setBindGroup(0, bindGroup);
   buffers.forEach((buffer, slot) => pass.setVertexBuffer(slot, buffer));

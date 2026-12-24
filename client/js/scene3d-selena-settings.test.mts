@@ -217,13 +217,10 @@ test("a batch draws a CustomMaterial's WGSL vertex hook once its instanced stage
 });
 
 test("a GLSL hook that declares the wind itself still compiles on instances", () => {
-  const context = load("webgl", ["sceneWebGLInstancedHookVertex"], {
-    SCENE_PBR_INSTANCED_VERTEX_SOURCE: "uniform vec4 u_wind[3];\nvoid main() { vec4 worldPos = m * vec4(a_position, 1.0); }",
-    scenePBRCustomUniformDeclarations: () => "",
-    scenePBRCustomHookSource: (source: string) => source,
-  });
+  const context = load("../runtime/scene3d/instanced-shaders.ts", ["hookGLSL"]);
+  const base = "uniform vec4 u_wind[3];\nvoid main() { vec4 worldPos = m * vec4(a_position, 1.0); }";
   for (const declaration of ["uniform vec4 u_wind[3];", "uniform highp vec4 u_wind [ 3 ] ;"]) {
-    const code = context.sceneWebGLInstancedHookVertex({ customVertex: declaration + "\nvoid gosxApplyCustomVertex(inout vec3 position, inout vec3 normal, inout vec2 uv) { position.x += u_wind[0].x; }" });
+    const code = context.hookGLSL(base, "", declaration + "\nvoid gosxApplyCustomVertex(inout vec3 position, inout vec3 normal, inout vec2 uv) { position.x += u_wind[0].x; }");
     assert.equal(code.match(/uniform[^;]*u_wind/g).length, 1, declaration);
     assert.match(code, /position\.x \+= u_wind\[0\]\.x;/);
   }

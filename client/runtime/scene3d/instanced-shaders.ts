@@ -47,6 +47,51 @@ function selenaStreams(layout: any): any[] {
   return [[layout.attributes, "vertex"], [layout.instanceAttributes, "instance"]].flatMap(([list, step]: any[]) => (list || []).map((a: any) => ({ name: a.name, location: a.location, size: WGSL_COMPONENTS[a.type], step }))).filter((stream: any) => stream.size);
 }
 
+// selenaStages is the shader of a batch with its vertex buffer layouts; null for
+// one that WebGPU cannot draw.
+function selenaStages(source: string, layout: any): any {
+  const streams = selenaStreams(layout);
+  const matrixLocation = streams.reduce((next: number, stream: any) => Math.max(next, stream.location + 1), 0);
+  const shader = selenaWGSL(source, matrixLocation);
+  if (!shader || streams.length + 1 > 8 || matrixLocation + 4 > 16) {
+    warn("the Selena shader " + (shader ? "declares more attributes than WebGPU binds" : "has no vertexMain to instance"));
+    return null;
+  }
+  const buffers = streams.map((stream: any) => ({ arrayStride: stream.size * 4, stepMode: stream.step, attributes: [{ format: stream.size === 1 ? "float32" : "float32x" + stream.size, offset: 0, shaderLocation: stream.location }] }));
+  buffers.push({ arrayStride: 64, stepMode: "instance", attributes: [0, 1, 2, 3].map(function(i) { return { format: "float32x4", offset: i * 16, shaderLocation: matrixLocation + i }; }) });
+  return { streams, shader, buffers };
+}
+
+// selenaBuffers uploads the streams of one batch, in the order of its layouts.
+// null when the mesh or its geometry lacks one that the shader declares. owner
+// keeps the per-instance buffers; colorBuffer makes the one for Colors.
+function selenaBuffers(streams: any[], owner: any, mesh: any, geom: any, count: number, upload: any, colorBuffer: any): any[] | null {
+  const builtin: Record<string, any> = { position: geom.positions, normal: geom.normals, uv: geom.uvs, tangent: geom.tangents };
+  const colors = mesh.colors && mesh.colors.length > 0, buffers: any[] = [];
+  let coloured = false;
+  for (const { name, size, step } of streams) {
+    let buffer: any = null;
+    if (step === "vertex") {
+      const custom = geom.attributes && geom.attributes[name];
+      const data = builtin[name] || (custom && custom.itemSize === size ? custom.data : null);
+      if (data) buffer = upload(geom, "_gosxWGPUInstancedAuthored_" + name, data);
+    } else if (name === "instanceColor" && size === 4 && colors) {
+      coloured = true;
+      buffer = colorBuffer();
+    } else {
+      const stream = floatStream(mesh.attributes && mesh.attributes[name], count);
+      if (stream && stream.size === size) buffer = upload(owner, "_gosxWGPUInstancedAttribute_" + name, stream.data);
+    }
+    if (!buffer) {
+      warn("no " + step + " stream of " + size + " components for shader attribute " + name);
+      return null;
+    }
+    buffers.push(buffer);
+  }
+  if (colors && !coloured) warn("Colors are set but the shader declares no instanceColor instance attribute");
+  return buffers;
+}
+
 // selenaGLSL turns the per-object matrices of a Selena vertex shader into
 // globals computed from the instance matrix; "" for a shader without them.
 function selenaGLSL(source: string): string {
@@ -67,6 +112,22 @@ function selenaGLSL(source: string): string {
   if (assignments && main.test(out)) return out.replace(main, "$& " + assignments);
   warn("the Selena vertex shader has no mvp or modelMatrix to instance");
   return "";
+}
+
+// selenaProgramGL describes a linked Selena program the way the instanced draw
+// reads the standard one.
+function selenaProgramGL(gl: any, info: any): any {
+  const at = (name: string): number => info.attributes[name] ? info.attributes[name].loc : -1;
+  return {
+    program: info.program,
+    selena: info,
+    attributes: {
+      position: at("position"), normal: at("normal"), uv: at("uv"), tangent: at("tangent"),
+      instanceMatrix: gl.getAttribLocation(info.program, "gosxInstance"),
+      instanceColor: gl.getAttribLocation(info.program, "instanceColor"),
+    },
+    uniforms: { hasInstanceColor: null, receiveShadow: null, viewProjection: gl.getUniformLocation(info.program, "u_gosxViewProjection") },
+  };
 }
 
 // hookGLSL is the instanced PBR vertex shader with the material's uniform
@@ -138,5 +199,5 @@ function releaseGL(gl: any, bound: number[]): void {
   }
 }
 
-window.__gosx_scene3d_instanced_shaders_api = { selenaWGSL, selenaStreams, selenaGLSL, hookGLSL, bindGL, releaseGL };
+window.__gosx_scene3d_instanced_shaders_api = { selenaStages, selenaBuffers, selenaGLSL, selenaProgramGL, hookGLSL, bindGL, releaseGL };
 })();
