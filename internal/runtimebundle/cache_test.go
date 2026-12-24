@@ -142,6 +142,65 @@ func TestBuilderVersionDependsOnBuilderModulesOnly(t *testing.T) {
 	}
 }
 
+// Go records no modules in the test binary of a library package, such as this
+// one, so there the key takes them from go.mod. Without that, tests keep the old
+// bundle after a bundler update.
+func TestRuntimeCacheInTestsFollowsGoMod(t *testing.T) {
+	root, cacheRoot := t.TempDir(), t.TempDir()
+	f := &fixture{dir: filepath.Join(root, "client/js"), t: t}
+	for _, dir := range []string{f.path("bootstrap-src"), filepath.Dir(filepath.Join(root, LockPath))} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	useOutputs(t, chunk("fixture.js", f.writeSource("runtime.ts", "window.fixtureRuntime = 1;\n")))
+	for path, data := range map[string]string{f.path(chunksManifestRel): chunksManifestJSON(), filepath.Join(root, LockPath): "{}"} {
+		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	compile := func(goMod string) CachedRuntime {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte(goMod), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cached, err := CompileCached(root, cacheRoot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cached
+	}
+	data, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	goMod := string(data)
+	compile(goMod)
+	if !compile(goMod + "\nrequire example.com/unrelated v1.0.0\n").Hit {
+		t.Error("a module that the builder does not link changed the cache key")
+	}
+	if compile(goMod + "\nreplace github.com/evanw/esbuild => ../esbuild\n").Hit {
+		t.Error("an esbuild replacement kept the cache key")
+	}
+	// The real go.mod names every module that the builder links.
+	for _, module := range builderModules {
+		if module == "m31labs.dev/gosx" {
+			continue // the module itself has no version in its go.mod
+		}
+		if updated := strings.Replace(goMod, module+" v", module+" v9", 1); updated == goMod {
+			t.Errorf("go.mod does not name %s", module)
+		} else if compile(updated).Hit {
+			t.Errorf("another version of %s kept the cache key", module)
+		}
+	}
+	// In a workspace a program can link another version than go.mod names.
+	library := compile("require (\n\tgithub.com/evanw/esbuild v0.28.1\n)\n")
+	program, _, err := runtimeCacheKey(root, builderVersionWith([]*debug.Module{{Path: "github.com/evanw/esbuild", Version: "v0.28.1"}}))
+	if err != nil || filepath.Base(library.Root) == program {
+		t.Errorf("the test binary of a library shares its cache key with a program: %v", err)
+	}
+}
+
 func TestBuilderModulesListEveryLinkedModule(t *testing.T) {
 	cmd := exec.Command("go", "list", "-deps", "-f", "{{with .Module}}{{.Path}}{{end}}", ".")
 	cmd.Env = append(os.Environ(), "GOWORK=off")
