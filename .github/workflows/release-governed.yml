@@ -39,10 +39,13 @@ jobs:
       mode: ${{ steps.prepare.outputs.mode }}
       source_ref: ${{ steps.prepare.outputs.source_ref }}
       commit: ${{ steps.prepare.outputs.commit }}
+      tested: ${{ steps.tested.outputs.tested }}
     steps:
+      # The tag check reads the commits, but no old file contents.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
 
@@ -64,8 +67,8 @@ jobs:
             --default-branch "${RELEASE_DEFAULT_BRANCH}" \
             --github-output "${GITHUB_OUTPUT}"
 
-      # The jobs below run Go tests and builds only, so a new tag needs the
-      # commit's ci run to have passed. Rerunning an existing tag does not.
+      # The jobs below run builds, vet and at most the Go tests, so a new tag
+      # needs the commit's ci run to have passed. An existing tag does not.
       - name: Require passing CI for a new tag
         if: steps.prepare.outputs.mode == 'create'
         env:
@@ -76,6 +79,23 @@ jobs:
             --commit "${{ steps.prepare.outputs.commit }}" \
             --default-branch "${RELEASE_DEFAULT_BRANCH}"
 
+      # ci runs every test of test-unit and test-cli, so they skip a commit that
+      # passed it. Without a passing run, or an answer, they run in full. The build
+      # job covers the program that test-cli builds.
+      - name: Look for a passing ci run
+        id: tested
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tested=false
+          if sh scripts/check-release-ci.sh --ci-only \
+            --repo "${GITHUB_REPOSITORY}" \
+            --commit "${{ steps.prepare.outputs.commit }}"; then
+            tested=true
+          fi
+          printf 'tested=%s\n' "${tested}" >>"${GITHUB_OUTPUT}"
+
   validate:
     needs: prepare
     runs-on: ubuntu-latest
@@ -83,13 +103,11 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0
           path: source
           persist-credentials: false
           ref: ${{ needs.prepare.outputs.source_ref }}
@@ -114,7 +132,8 @@ jobs:
             | grep -F 'm31labs.dev/gosx git https://github.com/odvcencio/gosx'
 
   test-unit:
-    needs: [prepare, validate]
+    needs: prepare
+    if: ${{ needs.prepare.outputs.tested != 'true' || inputs.require_fresh_receipt }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -133,8 +152,9 @@ jobs:
           cache: true
 
       # Keep release verification aligned with the CI package partition.
-      # A release also requires a docs performance receipt measured with the
-      # current inputs (pull requests skip that check; decision 0014).
+      # With require_fresh_receipt it also checks that the docs performance
+      # receipt was measured with the current inputs (ci skips that check;
+      # decision 0014), so that input runs these tests on every commit.
       - name: Partition validation and unit tests
         working-directory: source
         env:
@@ -145,7 +165,8 @@ jobs:
           make test-unit
 
   test-cli:
-    needs: [prepare, validate]
+    needs: prepare
+    if: ${{ needs.prepare.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -215,7 +236,7 @@ jobs:
   # prebuilt.go) fetches and verifies these for a consumer with no TinyGo
   # installed — see docs/deployment or README's "Prebuilt runtime" section.
   build-runtime-release:
-    needs: [prepare, validate]
+    needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -269,7 +290,7 @@ jobs:
           path: ${{ runner.temp }}/runtime-dist-release/
 
   vet:
-    needs: [prepare, validate]
+    needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -299,6 +320,7 @@ jobs:
             fi
           done <"${packages_file}"
 
+  # build signs the Windows programs, so it waits for validate.
   build:
     needs: [prepare, validate]
     runs-on: ubuntu-latest
@@ -431,19 +453,17 @@ jobs:
           path: source/release-artifacts/
 
   browser-runtime:
-    needs: [prepare, validate]
+    needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0
           path: source
           persist-credentials: false
           ref: ${{ needs.prepare.outputs.source_ref }}
@@ -489,6 +509,18 @@ jobs:
 
   publish:
     needs: [prepare, validate, test-unit, test-cli, vet, build, browser-runtime, build-runtime-release]
+    # A skipped job would skip this one too. Only test-unit and test-cli may be
+    # skipped, and only for a commit that ci has tested.
+    if: >-
+      ${{ !cancelled() &&
+      needs.prepare.result == 'success' &&
+      needs.validate.result == 'success' &&
+      needs.vet.result == 'success' &&
+      needs.build.result == 'success' &&
+      needs.browser-runtime.result == 'success' &&
+      needs.build-runtime-release.result == 'success' &&
+      (needs.test-unit.result == 'success' || (needs.test-unit.result == 'skipped' && needs.prepare.outputs.tested == 'true')) &&
+      (needs.test-cli.result == 'success' || (needs.test-cli.result == 'skipped' && needs.prepare.outputs.tested == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: governed-release
@@ -497,13 +529,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          filter: blob:none
           path: source
           persist-credentials: false
           ref: ${{ needs.prepare.outputs.source_ref }}
