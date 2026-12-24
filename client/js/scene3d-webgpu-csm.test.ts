@@ -10,6 +10,7 @@ const vm = require("node:vm");
 const { stripTypeScriptTypes } = require("node:module");
 const ts = require("../runtime/node_modules/typescript");
 const { createBoardWebGPUHarness, shadowUniformState } = require("./runtime-test-harness.ts");
+const { checkGPUBindings } = require("./webgpu-binding-check.mts");
 
 function extract(file, name) {
   const source = fs.readFileSync(path.join(__dirname, file), "utf8");
@@ -382,7 +383,7 @@ test("a cut-out surface caster makes new values for a new renderer, which frees 
   Object.assign(context, { clamp01: (v: number) => v, sceneNumber: (v: number) => v, sceneWebGPUSelenaSurfaceTextures() {}, wgpuWriteChangedFloats() {}, wgpuRetainFloatUpload: (data: Float32Array) => ({ data }) });
   const material = { opacity: 1, alphaCutoff: 0.5 }, record = { values: {}, entries: [{}] };
   const renderer = () => {
-    const device = { createBuffer: () => { const buffer = { device }; made.push(buffer); return buffer; }, createBindGroup: (desc: any) => desc };
+    const device: any = checkGPUBindings({ createBuffer: () => { const buffer = { device }; made.push(buffer); return buffer; }, createBindGroup: (desc: any) => desc });
     const drawState = { gpuRes: {}, pipeState: { selenaSurfaces: { states: new Set<any>() } } };
     return { device, states: drawState.pipeState.selenaSurfaces.states, draw: () => context.wgpuShadowAuthoredValues(drawState, device, material, record, true).entries[0].resource.buffer };
   };
