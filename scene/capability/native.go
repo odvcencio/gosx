@@ -48,7 +48,7 @@ var Native = map[Feature]NativeNote{
 	FeatureSkinning:                  {NativePartial, "a model plays its animation clip, but joint scales are ignored; a program can move the bones of its own mesh"},
 	FeatureSkyEnvironment:            {NativeSupported, ""},
 	FeatureSkyGradient:               {NativeSupported, ""},
-	FeatureSkyPhysical:               {NativeUnsupported, "the background is one color"},
+	FeatureSkyPhysical:               {NativePartial, "clouds, the night layer and neural image light are not drawn"},
 	FeatureTemporalUpscale:           {NativeUnsupported, "there is no temporal pass"},
 	FeatureTransmission:              {NativePartial, "the surface shading changes, but the scene behind is not refracted and transmissionMap is ignored"},
 	FeatureVirtualShadowMaps:         {NativeUnsupported, "one ordinary shadow map is drawn instead"},

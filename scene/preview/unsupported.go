@@ -51,7 +51,7 @@ var environmentFields = fieldTable{
 		"Ocean WaterWakes Terrain Foliage Wind Crowds AutoExposure VisBuffer VSM GI PathTracer TAAU HairSSS " +
 		"ElioVFX ElioSynth WorldStream PlanarReflector SelenaEffect SelenaPostChain FloatingOrigin " +
 		"SWRaster RadianceCascades Optics GPUBVH Transition InState OutState Live",
-	// environmentDiagnostic reports an IBL that lights nothing and a physical sky.
+	// environmentDiagnostic reports an IBL that lights nothing and parts of a physical sky.
 	elsewhere: "IBL Sky",
 	inert:     "PipelineIDBCache GPUDriven FrameGraph",
 }

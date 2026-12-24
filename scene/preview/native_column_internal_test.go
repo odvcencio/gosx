@@ -33,10 +33,6 @@ func addLight(light scene.LightIR) func(*scene.SceneIR) {
 	return func(ir *scene.SceneIR) { ir.Lights = append(ir.Lights, light) }
 }
 
-func setSky(sky scene.Sky) func(*scene.SceneIR) {
-	return func(ir *scene.SceneIR) { ir.Environment.Sky = &sky }
-}
-
 // skyWorks draws the skies in turn. Each picture must differ from the one before.
 func skyWorks(t *testing.T, ir scene.SceneIR, skies ...scene.Sky) {
 	t.Helper()
@@ -99,10 +95,18 @@ var nativeColumn = map[capability.Feature]columnCase{
 		ir.Environment.IBL = bakedGreen(t)
 		skyWorks(t, ir, scene.Sky{Mode: " Environment "}, scene.Sky{Mode: "environment", Intensity: 0.5})
 	}},
+	capability.FeatureSkyPhysical: {
+		gap: func(ir *scene.SceneIR) {
+			ir.Environment.Sky = &scene.Sky{Mode: "physical", Clouds: &scene.SkyClouds{Coverage: 1}, Night: &scene.SkyNight{MoonPhase: 0.5}, NeuralIBL: "/sky.mll"}
+		},
+		report: "sky.clouds",
+		works: func(t *testing.T) {
+			skyWorks(t, probeScene(), scene.Sky{Mode: "Physical"}, scene.Sky{Mode: "physical", SunDirection: scene.Vec3(0, 1, 0)},
+				scene.Sky{Mode: "physical", SunDirection: scene.Vec3(0, 1, 0), HorizonTint: "#ff0000", HorizonTintStrength: 1})
+		}},
 	capability.FeatureSkyGradient: {works: func(t *testing.T) {
 		skyWorks(t, probeScene(), scene.Sky{TopColor: "#0000ff"}, scene.Sky{Mode: "gradient", HorizonColor: "#0000ff"}, scene.Sky{Mode: "gradient", BottomColor: "#0000ff"})
 	}},
-	capability.FeatureSkyPhysical:      {gap: setSky(scene.Sky{Mode: "physical"}), report: "sky"},
 	capability.FeatureRectAreaLight:    {gap: addLight(scene.LightIR{ID: "panel", Kind: "rect-area", Intensity: 9, Z: 3, Width: 4, Height: 4}), report: "unsupported_light"},
 	capability.FeatureRectAreaSpecular: {gap: addLight(scene.LightIR{ID: "panel", Kind: "rect-area", Intensity: 9, Z: 3, Width: 4, Height: 4}), report: "unsupported_light"},
 	capability.FeatureTemporalUpscale:  {gap: addPost(scene.TAAIR{Upscale: true}), report: "post_effect_unsupported"},
@@ -409,6 +413,13 @@ func TestNativeColumnMatchesTheRenderer(t *testing.T) {
 				t.Fatalf("the row says %s, but its case has gap=%t works=%t", note.Level, hasGap, works)
 			}
 			base := probeScene
+			if feature == capability.FeatureSkyPhysical {
+				base = func() scene.SceneIR {
+					ir := probeScene()
+					ir.Environment.Sky = &scene.Sky{Mode: "physical"}
+					return ir
+				}
+			}
 			if strings.HasPrefix(string(feature), "water-") {
 				base = func() scene.SceneIR {
 					ir := probeScene()

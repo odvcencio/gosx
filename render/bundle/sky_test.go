@@ -1,12 +1,17 @@
 package bundle
 
 import (
+	"cmp"
 	"image"
 	"math"
+	"os"
+	"regexp"
+	"strings"
 	"testing"
 
 	"m31labs.dev/gosx/assetpipe/ibl"
 	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/internal/skymodel"
 	"m31labs.dev/gosx/render/gpu/headless"
 )
 
@@ -187,5 +192,80 @@ func TestSkyStaysBehindTheScene(t *testing.T) {
 	}
 	if got := skyPixel(frame(nil), 2, 2); got != [3]uint8{255, 0, 255} {
 		t.Errorf("without the sky: %v, want the background", got)
+	}
+}
+
+// TestPhysicalSkyShaderIsTheBrowsers fills in the template of the browser and
+// compares the text.
+func TestPhysicalSkyShaderIsTheBrowsers(t *testing.T) {
+	const path = "../../client/js/bootstrap-src/16c-scene-shared-pbr.ts"
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, source, found := strings.Cut(string(data), "function sceneSkyPhysicalShaderSource(kind) {")
+	_, template, opened := strings.Cut(source, "return `")
+	template, _, closed := strings.Cut(template, "`;")
+	if !found || !opened || !closed {
+		t.Fatalf("%s holds no template for the physical sky", path)
+	}
+	text := regexp.MustCompile(`\$\{w \? "([^"]*)" : "[^"]*"\}`).ReplaceAllString(template, "$1")
+	text = strings.NewReplacer("${f}", "let ", "${v}", "let ", "${p}", "let ", "${r}", "var ", "${u}", "var ", "${t}", "vec3f").Replace(text)
+	if text != physicalSkyWGSL[:len(physicalSkyWGSL)-1] {
+		t.Errorf("physicalSkyWGSL is not the shader of the browser, which is:\n%s", text)
+	}
+}
+
+// TestPhysicalSkyParametersMatchTheBrowser holds the numbers of
+// scene3d-sky-physical.test.ts.
+func TestPhysicalSkyParametersMatchTheBrowser(t *testing.T) {
+	bearing, height := 20*math.Pi/180, 8*math.Pi/180
+	var got [16]float32
+	putPhysicalSky(got[:], &engine.RenderSky{Turbidity: 6, Rayleigh: 1.5, MieCoefficient: 0.004, MieDirectionalG: 0.85, SunDiskRadius: 0.6,
+		SunDirection: [3]float64{7 * math.Sin(bearing) * math.Cos(height), 7 * math.Sin(height), -7 * math.Cos(bearing) * math.Cos(height)},
+		HorizonTint:  "#ff8c68", HorizonTintStrength: 0.4, ZenithDarken: 0.2})
+	want := [16]float64{8.706814e-06, 2.034437e-05, 4.539885e-05, 1.130223e+02, 3.833071e-06, 5.790884e-06, 8.497473e-06, 1,
+		math.Sin(bearing) * math.Cos(height), math.Sin(height), -math.Cos(bearing) * math.Cos(height), 9.999452e-01, 0.85, 0xff8c68, 0.4, 0.2}
+	for i := range want {
+		if math.Abs(float64(got[i])-want[i]) > 1e-6*math.Abs(want[i]) {
+			t.Errorf("value %d is %g, want %g", i, got[i], want[i])
+		}
+	}
+
+	putPhysicalSky(got[:], &engine.RenderSky{HorizonTintStrength: 1})
+	if got[9] != float32(math.Sin(6*math.Pi/180)) || got[10] >= 0 || got[14] != 0 {
+		t.Errorf("the default sun is %v, or a tint without a color counts: %v", got[8:11], got[14])
+	}
+}
+
+func TestPhysicalSkyShowsTheModel(t *testing.T) {
+	for name, sky := range map[string]engine.RenderSky{
+		"default": {}, "noon": {SunDirection: [3]float64{0.1, 1, -0.3}, Intensity: 0.5},
+		"tinted": {SunDirection: [3]float64{0.3, 0.2, -0.9}, HorizonTint: "#ff8c68", HorizonTintStrength: 0.4, ZenithDarken: 0.2, SunDiskRadius: -1},
+	} {
+		sky.Mode = "physical"
+		img := drawSkyFrame(t, engine.RenderBundle{Environment: engine.RenderEnvironment{Sky: &sky}}, Config{SRGBColors: true})
+		sun := sky.SunDirection
+		if sun == ([3]float64{}) {
+			sun = [3]float64{0, math.Sin(6 * math.Pi / 180), -math.Cos(6 * math.Pi / 180)}
+		}
+		length := math.Hypot(math.Hypot(sun[0], sun[1]), sun[2])
+		params := skymodel.Params{Sun: [3]float64{sun[0] / length, sun[1] / length, sun[2] / length}, SunDiskRadius: sky.SunDiskRadius, ZenithDarken: sky.ZenithDarken}
+		if sky.HorizonTint != "" {
+			params.Tint, params.TintStrength = [3]int{0xff, 0x8c, 0x68}, sky.HorizonTintStrength
+		}
+		terms := skymodel.New(params)
+		for _, at := range [][2]int{{3, 1}, {20, 10}, {30, 19}, {12, 30}} {
+			x, y := (float64(at[0])+0.5)/20-1, 1-(float64(at[1])+0.5)/20
+			norm := math.Sqrt(x*x + y*y + 1)
+			light := terms.Radiance([3]float64{x / norm, y / norm, -1 / norm})
+			var want [3]uint8
+			for i, v := range light {
+				want[i] = linearToSRGBByte(float32(math.Min(1, v*cmp.Or(sky.Intensity, 1))))
+			}
+			if got := skyPixel(img, at[0], at[1]); !colorsNear(got, want, 1) {
+				t.Errorf("%s at %v: %v, want %v", name, at, got, want)
+			}
+		}
 	}
 }

@@ -148,7 +148,9 @@ type RenderEnvironment struct {
 
 // RenderSky is the background of a scene. In "gradient" mode it blends the three
 // colors by height. In "environment" mode it shows the radiance of IBL or else
-// EnvMap, or HorizonColor when there is neither. Any other mode draws nothing.
+// EnvMap, or HorizonColor when there is neither. In "physical" mode it computes
+// daylight from the fields after Intensity, which mean the same as in scene.Sky.
+// Any other mode draws nothing.
 type RenderSky struct {
 	Mode         string `json:"mode"`
 	TopColor     string `json:"topColor,omitempty"`
@@ -159,6 +161,16 @@ type RenderSky struct {
 	Blur float64 `json:"blur,omitempty"`
 	// Intensity scales the light of the sky. Zero means 1.
 	Intensity float64 `json:"intensity,omitempty"`
+
+	SunDirection        [3]float64 `json:"sunDirection,omitzero"`
+	Turbidity           float64    `json:"turbidity,omitempty"`
+	Rayleigh            float64    `json:"rayleigh,omitempty"`
+	MieCoefficient      float64    `json:"mieCoefficient,omitempty"`
+	MieDirectionalG     float64    `json:"mieDirectionalG,omitempty"`
+	SunDiskRadius       float64    `json:"sunDiskRadius,omitempty"`
+	HorizonTint         string     `json:"horizonTint,omitempty"`
+	HorizonTintStrength float64    `json:"horizonTintStrength,omitempty"`
+	ZenithDarken        float64    `json:"zenithDarken,omitempty"`
 }
 
 // RenderIBL names the three KTX2 textures of baked image light, as

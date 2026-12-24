@@ -7,12 +7,47 @@ import (
 	"strings"
 
 	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/internal/skymodel"
 	"m31labs.dev/gosx/render/gpu"
 )
 
+// physicalSkyWGSL is the WGSL that sceneSkyPhysicalShaderSource in
+// 16c-scene-shared-pbr.ts gives the browser. internal/skymodel is the Go copy.
+const physicalSkyWGSL = `fn gosxPhysicalSky(dir: vec3f, betaR: vec4f, betaM: vec4f, sun: vec4f, g: f32, tint: vec3f) -> vec3f {
+let zenith=acos(clamp(dir.y,0.0,1.0));
+let inv=1.0/(cos(zenith)+0.15*pow(93.885-zenith*57.29577951,-1.253));
+let fex=exp(-(betaR.xyz*(8400.0*inv)+betaM.xyz*(1250.0*inv)));
+let ct=dot(dir,sun.xyz);
+let rPhase=0.0596831*(1.0+ct*ct);
+let g2=g*g;
+let mPhase=0.0795775*(1.0-g2)/pow(max(1.0-2.0*g*ct+g2,1e-6),1.5);
+let scatter=(betaR.xyz*rPhase+betaM.xyz*mPhase)/max(betaR.xyz+betaM.xyz,vec3f(1e-30));
+var lin=pow(max(betaR.w*scatter*(1.0-fex),vec3f(0.0)),vec3f(1.5));
+lin=lin*mix(vec3f(1.0),pow(max(betaR.w*scatter*fex,vec3f(0.0)),vec3f(0.5)),clamp(pow(max(1.0-sun.y,0.0),5.0),0.0,1.0));
+var disk=0.0;
+if(sun.w<=1.0){disk=smoothstep(sun.w,sun.w+0.00002,ct);}
+let l0=0.1*fex+betaR.w*19000.0*fex*disk;
+let c=(lin+l0)*0.04+vec3f(0.0,0.0003,0.00075);
+var rad=pow(max(c,vec3f(0.0)),vec3f(1.0/(1.2+1.2*betaM.w)));
+if(tint.z>0.0){rad=rad*(1.0-tint.z*smoothstep(0.2, 1.0, dir.y));}
+if(tint.y>0.0){
+let hi=floor(tint.x/65536.0);
+let mid=floor(tint.x/256.0)-hi*256.0;
+let lo=tint.x-floor(tint.x/256.0)*256.0;
+let tc=pow(vec3f(hi,mid,lo)/255.0,vec3f(2.2));
+let d2=dir.xz;
+let s2=sun.xz;
+let face=0.5+0.5*dot(d2,s2)/sqrt(max(dot(d2,d2)*dot(s2,s2),1e-12));
+let k=pow(1.0-max(dir.y,0.0),3.0)*face*tint.y;
+rad=rad*(1.0-k)+tc*k;
+}
+return rad;
+}
+`
+
 // skyWGSL follows WGSL_SCENE_SKY in client/runtime/scene3d/webgpu.ts. drawSky in
 // render/gpu/headless/sky.go is its CPU copy.
-const skyWGSL = `
+const skyWGSL = physicalSkyWGSL + `
 struct Sky {
   right   : vec4<f32>, // w = half width of the picture, one unit away
   up      : vec4<f32>, // w = half height
@@ -21,6 +56,10 @@ struct Sky {
   horizon : vec4<f32>, // w = mip level
   bottom  : vec4<f32>, // w = source, see skySource
   output  : vec4<f32>, // x = encode sRGB
+  betaR   : vec4<f32>, // w = light of the sun
+  betaM   : vec4<f32>, // w = fade of the sun
+  sun     : vec4<f32>, // w = cosine of the disk, 2 without one
+  extra   : vec4<f32>, // x = g, y = packed tint, z = tint strength, w = darkening
 };
 
 @group(0) @binding(0) var<uniform> sky   : Sky;
@@ -59,7 +98,8 @@ fn fs_main(in : VSOut) -> FSOut {
     var pole = sky.bottom.rgb;
     if (ray.y >= 0.0) { pole = sky.top.rgb; }
     color = mix(sky.horizon.rgb, pole, abs(ray.y));
-  } else if (sky.bottom.w <= 2.0) {
+  }
+  if (sky.bottom.w == 1.0 || sky.bottom.w == 2.0) {
     let c = cos(sky.forward.w);
     let s = sin(sky.forward.w);
     let d = vec3<f32>(ray.x * c + ray.z * s, ray.y, ray.z * c - ray.x * s);
@@ -69,6 +109,9 @@ fn fs_main(in : VSOut) -> FSOut {
     } else {
       color = textureSampleLevel(skyCube, skySampler, d, sky.horizon.w).rgb;
     }
+  }
+  if (sky.bottom.w == 4.0) {
+    color = gosxPhysicalSky(ray, sky.betaR, sky.betaM, sky.sun, sky.extra.x, sky.extra.yzw);
   }
   color = max(color * sky.top.w, vec3<f32>(0.0));
   if (sky.output.x > 0.5) {
@@ -87,9 +130,10 @@ const (
 	skyFromImage   = 1
 	skyFromCube    = 2
 	skyFromHorizon = 3
+	skyFromModel   = 4
 )
 
-const skyUniformSize = 7 * 16
+const skyUniformSize = 11 * 16
 
 // skyLayer draws behind the scene. It is built on first use.
 type skyLayer struct {
@@ -190,7 +234,7 @@ func (r *Renderer) destroySky() {
 func (r *Renderer) skyUniform(b engine.RenderBundle, env environmentTextures, display [4]float32, width, height int) ([skyUniformSize / 4]float32, bool) {
 	var out [skyUniformSize / 4]float32
 	sky := b.Environment.Sky
-	if sky == nil || sky.Mode != "gradient" && sky.Mode != "environment" {
+	if sky == nil || sky.Mode != "gradient" && sky.Mode != "environment" && sky.Mode != "physical" {
 		return out, false
 	}
 	// The rays of an orthographic camera are parallel.
@@ -217,16 +261,50 @@ func (r *Renderer) skyUniform(b engine.RenderBundle, env environmentTextures, di
 	if sky.Intensity > 0 {
 		out[15] = float32(sky.Intensity)
 	}
-	if sky.Mode == "environment" {
+	switch sky.Mode {
+	case "environment":
 		var levels int
 		out[23], levels = r.skySource(b.Environment, env)
 		out[19] = float32(math.Max(0, math.Min(1, sky.Blur)) * float64(max(1, levels)-1))
+	case "physical":
+		out[23] = skyFromModel
+		putPhysicalSky(out[28:], sky)
 	}
 	// Without SRGBColors the scene works with screen colors.
 	if display[2] > 0 || !r.srgbColors {
 		out[24] = 1
 	}
 	return out, true
+}
+
+// putPhysicalSky fills betaR to extra like sceneSkyPhysicalParams in
+// 16c-scene-shared-pbr.ts.
+func putPhysicalSky(out []float32, sky *engine.RenderSky) {
+	sun := sky.SunDirection
+	length := math.Hypot(math.Hypot(sun[0], sun[1]), sun[2])
+	if !(length > 1e-9) || math.IsInf(length, 0) {
+		// Six degrees above the horizon.
+		sun, length = [3]float64{0, math.Sin(6 * math.Pi / 180), -math.Cos(6 * math.Pi / 180)}, 1
+	}
+	for i := range sun {
+		sun[i] /= length
+	}
+	params := skymodel.Params{Sun: sun, Turbidity: sky.Turbidity, Rayleigh: sky.Rayleigh, Mie: sky.MieCoefficient, MieG: sky.MieDirectionalG,
+		SunDiskRadius: sky.SunDiskRadius, ZenithDarken: sky.ZenithDarken}
+	if tint, ok := tryParseCSSColor(sky.HorizonTint); ok {
+		params.TintStrength = sky.HorizonTintStrength
+		for i, v := range tint {
+			params.Tint[i] = int(math.Round(float64(v) * 255))
+		}
+	}
+	terms := skymodel.New(params)
+	for i := range 3 {
+		out[i], out[4+i], out[8+i] = float32(terms.BetaR[i]), float32(terms.BetaM[i]), float32(terms.Sun[i])
+	}
+	out[3], out[7], out[11] = float32(terms.SunE), float32(terms.SunFade), float32(terms.DiskCos)
+	out[12], out[14], out[15] = float32(terms.G), float32(terms.TintStrength), float32(terms.Darken)
+	// The color is one number, which a float32 holds exactly.
+	out[13] = float32(terms.Tint[0]<<16 | terms.Tint[1]<<8 | terms.Tint[2])
 }
 
 // skySource returns the source of an environment sky and its mip level count. A

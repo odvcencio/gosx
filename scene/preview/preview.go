@@ -616,11 +616,19 @@ func renderSky(sky *scene.Sky) *engine.RenderSky {
 	if mode == "" && sky.TopColor+sky.HorizonColor+sky.BottomColor != "" {
 		mode = "gradient"
 	}
-	if mode != "gradient" && mode != "environment" {
+	if mode != "gradient" && mode != "environment" && mode != "physical" {
 		return nil
 	}
-	return &engine.RenderSky{Mode: mode, TopColor: sky.TopColor, HorizonColor: sky.HorizonColor, BottomColor: sky.BottomColor,
+	out := &engine.RenderSky{Mode: mode, TopColor: sky.TopColor, HorizonColor: sky.HorizonColor, BottomColor: sky.BottomColor,
 		Blur: sky.Blur, Intensity: sky.Intensity}
+	if mode == "physical" {
+		out.SunDirection = [3]float64{sky.SunDirection.X, sky.SunDirection.Y, sky.SunDirection.Z}
+		out.Turbidity, out.Rayleigh = sky.Turbidity, sky.Rayleigh
+		out.MieCoefficient, out.MieDirectionalG = sky.MieCoefficient, sky.MieDirectionalG
+		out.SunDiskRadius, out.ZenithDarken = sky.SunDiskRadius, sky.ZenithDarken
+		out.HorizonTint, out.HorizonTintStrength = sky.HorizonTint, sky.HorizonTintStrength
+	}
+	return out
 }
 
 // probeCoefficients fills missing bands with zero, as the browser does.

@@ -1,6 +1,10 @@
 package headless
 
-import "math"
+import (
+	"math"
+
+	"m31labs.dev/gosx/internal/skymodel"
+)
 
 // drawSky is the CPU copy of skyWGSL in render/bundle/sky.go.
 func (r *RenderPassEncoder) drawSky() {
@@ -9,7 +13,7 @@ func (r *RenderPassEncoder) drawSky() {
 	if !ok || group == nil {
 		return
 	}
-	var sky [7][4]float32
+	var sky [11][4]float32
 	var image, cube textureBinding
 	for _, entry := range group.desc.Entries {
 		switch entry.Binding {
@@ -29,6 +33,7 @@ func (r *RenderPassEncoder) drawSky() {
 	}
 	right, up, forward, top, horizon, bottom := sky[0], sky[1], sky[2], sky[3], sky[4], sky[5]
 	turn := sceneLighting{panorama: image, envParams: [4]float32{0, forward[3]}}
+	physical := physicalSky(sky)
 	for y := range target.height {
 		ndcY := 1 - float32((float32(y)+0.5)*2)/float32(target.height)
 		for x := range target.width {
@@ -54,6 +59,11 @@ func (r *RenderPassEncoder) drawSky() {
 			case 2:
 				texel := cube.sampleCubeLevel(rotateEnvY(ray, forward[3]), horizon[3])
 				copy(color[:], texel[:])
+			case 4:
+				light := physical.Radiance([3]float64{float64(ray[0]), float64(ray[1]), float64(ray[2])})
+				for i, v := range light {
+					color[i] = float32(v)
+				}
 			}
 			for i := range 3 {
 				color[i] = max(0, float32(color[i]*top[3]))
@@ -64,4 +74,17 @@ func (r *RenderPassEncoder) drawSky() {
 			writeRasterColor(target, x, y, color)
 		}
 	}
+}
+
+// physicalSky reads the terms that putPhysicalSky in render/bundle wrote.
+func physicalSky(sky [11][4]float32) skymodel.Terms {
+	betaR, betaM, sun, extra := sky[7], sky[8], sky[9], sky[10]
+	terms := skymodel.Terms{SunE: float64(betaR[3]), SunFade: float64(betaM[3]), DiskCos: float64(sun[3]),
+		G: float64(extra[0]), TintStrength: float64(extra[2]), Darken: float64(extra[3])}
+	tint := int(extra[1])
+	terms.Tint = [3]int{tint >> 16 & 255, tint >> 8 & 255, tint & 255}
+	for i := range 3 {
+		terms.BetaR[i], terms.BetaM[i], terms.Sun[i] = float64(betaR[i]), float64(betaM[i]), float64(sun[i])
+	}
+	return terms
 }

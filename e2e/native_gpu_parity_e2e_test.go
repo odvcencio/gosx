@@ -295,7 +295,10 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 	gradient.Graph = reflected.Graph
 	gradient.Environment.Sky = &scene.Sky{Mode: "gradient", TopColor: "#2040a0", HorizonColor: "#f0c8a0", BottomColor: "#304030"}
 	backdrop.Environment.Sky = &scene.Sky{Mode: "environment", Blur: 0.3, Intensity: 0.8}
-	return []nativeGPUFixture{{"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	daylight := base
+	daylight.Graph = reflected.Graph
+	daylight.Environment.Sky = &scene.Sky{Mode: "physical", SunDirection: scene.Vec3(0.3, 0.2, -0.9), HorizonTint: "#ff8c68", HorizonTintStrength: 0.4, ZenithDarken: 0.2}
+	return []nativeGPUFixture{{"daylight", daylight}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {
