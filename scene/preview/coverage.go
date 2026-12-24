@@ -158,6 +158,20 @@ func unsupportedRecordDiagnostics(ir scene.SceneIR) []engine.RenderDiagnostic {
 			"native preview does not execute Elio compute graphs or publish gosx:elio:<graph>:<export> textures; "+
 				"closing this needs a compute-graph runner in render/bundle"))
 	}
+	for _, splat := range ir.Splats {
+		out = append(out, unsupported("splat", splat.ID,
+			"the native renderer has no Gaussian splat pipeline, so this splat cloud draws nothing"))
+	}
+	for _, ribbon := range ir.Ribbons {
+		out = append(out, unsupported("ribbon", ribbon.ID,
+			"the native renderer has no ribbon pipeline, so this ribbon draws nothing"))
+	}
+	for _, deformable := range ir.Deformables {
+		if deformable.Enabled == nil || *deformable.Enabled {
+			out = append(out, unsupported("deformable", deformable.ID,
+				"the native renderer runs no deformable solver, so this body draws nothing"))
+		}
+	}
 	if diagnostic, ok := environmentDiagnostic(ir.Environment); ok {
 		out = append(out, diagnostic)
 	}
@@ -208,7 +222,11 @@ func environmentMapBackendDiagnostic(env scene.EnvironmentIR) (engine.RenderDiag
 // keeping one tells an author their authored value does nothing while it is
 // shading, which invites deleting work that functions.
 //
-// Fog alone remains, and it is not a post-effect gap. Neither native copy has a
+// Optics glare is the exception to a field that changes nothing: a bloom stands in
+// for it, and the rest of Optics is not drawn.
+//
+// The environmentFields table lists the fields that remain. Fog is one of them,
+// and it is not a post-effect gap. Neither native copy has a
 // fog term at all: litWGSL carries none, and the browser applies fog inside its
 // material shader rather than a pass. So closing fog is a change to the material
 // on both sides, not another pass on this device.
@@ -218,55 +236,15 @@ func environmentMapBackendDiagnostic(env scene.EnvironmentIR) (engine.RenderDiag
 // cannot see: the poster now shades a term the WebGPU browser renderer ignores.
 // environmentMapBackendDiagnostic below reports that half.
 func environmentDiagnostic(env scene.EnvironmentIR) (engine.RenderDiagnostic, bool) {
-	var ignored []string
-	if strings.TrimSpace(env.FogColor) != "" || env.FogDensity != 0 {
-		ignored = append(ignored, "fogColor", "fogDensity")
-	}
-	if env.Haze != nil {
-		ignored = append(ignored, "haze")
-	}
-	if !env.IBL.IsZero() {
-		ignored = append(ignored, "ibl")
-	}
-	if len(env.Probes) > 0 {
-		ignored = append(ignored, "probes")
-	}
-	if env.ClusteredLighting {
-		ignored = append(ignored, "clusteredLighting")
-	}
-	if env.Sky != nil {
-		ignored = append(ignored, "sky")
-	}
-	if env.Ocean != nil {
-		ignored = append(ignored, "ocean")
-	}
-	if env.Terrain != nil {
-		ignored = append(ignored, "terrain")
-	}
-	if len(env.Crowds) > 0 {
-		ignored = append(ignored, "crowds")
-	}
-	if env.AutoExposure != nil {
-		ignored = append(ignored, "autoExposure")
-	}
-	if strings.TrimSpace(env.LightModel) != "" {
-		ignored = append(ignored, "lightModel")
-	}
-	if env.Wind != nil {
-		ignored = append(ignored, "wind")
-	}
-	if len(ignored) == 0 {
+	used := map[string]int{}
+	environmentReader.count(used, &env)
+	notes := fieldNote("warning", "environment",
+		"native preview shades the ambient, sky, ground and environment-map terms and runs the present pass; "+
+			"the following authored environment fields have no native CPU counterpart: ", used, false)
+	if len(notes) == 0 {
 		return engine.RenderDiagnostic{}, false
 	}
-	sort.Strings(ignored)
-	return engine.RenderDiagnostic{
-		Severity: "info",
-		Code:     "scene.preview.environment_fields_ignored",
-		Backend:  "headless",
-		Message: "native preview shades the ambient, sky, ground and environment-map terms and runs the present pass; " +
-			"the following authored environment fields have no native CPU counterpart and did not change the frame: " +
-			strings.Join(ignored, ", "),
-	}, true
+	return notes[0], true
 }
 
 // nearestKind returns the closest supported kind when the author probably made
