@@ -3013,7 +3013,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   }
   function wgpuShadowAtlasInstancedHash(bundle: any, mix: any, sc: number, dc: number, sh: number, dh: number) {
     var j = 0;
-    for (var m of bundle?.instancedMeshes || []) { j++; if (!m?.castShadow) continue;
+    for (var m of bundle?.instancedMeshes || []) { j++; if (!m?.castShadow) continue; sh = mix(sh, wgpuShadowAuthoredStamp(bundle.materials?.[m.materialIndex | 0])); // An authored shape may move.
       var rev = m._instanceStreamRevision;
       if (typeof rev === "number" && Number.isFinite(rev)) { sc++; sh = mix(sh, (j + 12) * 2654435761 ^ Math.imul(rev | 0, 40503)); continue; }
       if ((m._cachedTransforms || m.transforms) && typeof (m._cachedTransforms || m.transforms).length === "number") {

@@ -88,7 +88,7 @@ jobs:
             motion/ physics/ island/scene_preload.go dev/studio_ui/ perf/scene3d_bench/browser/ \
             render/bundle/ cmd/buildbootstrap/ internal/runtimebundle/ scripts/scene3d-temporal-reference/
           emit_flag nested_mods netplay/webrtc/ hub/webtransport/ editor/ build/ \
-            examples/native-webgpu/ game/teamai/arbiterrules/ ':(glob)**/go.mod'
+            examples/native-webgpu/ render/gpu/native/ game/teamai/arbiterrules/ ':(glob)**/go.mod'
           emit_flag pr_gates scripts/provefix/ scripts/prtext/ \
             scripts/check-commits-build.sh scripts/check-commits-build-test.sh .github/scripts/
 
@@ -764,7 +764,7 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.js_client == 'true') }}
     # Keep the OSMesa rasterizer on the LTS runner.
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
 
     steps:
       - name: Check out repository
