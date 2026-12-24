@@ -101,6 +101,8 @@ func nativePostEffectKind(kind string) string {
 		return "tonemapping"
 	case "fxaa":
 		return "fxaa" // The last pass of every frame, asked for or not.
+	case "smaa":
+		return "smaa" // Takes the place of FXAA in the last pass.
 	case "taa":
 		return "taa"
 	case "ssr":

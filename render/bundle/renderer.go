@@ -58,6 +58,7 @@ type Renderer struct {
 	unlitPipeline gpu.RenderPipeline
 	decalLayer
 	contactLayer
+	smaaLayer
 	blendedLayer
 	reflectionLayer
 	occlusionLayer
@@ -321,6 +322,8 @@ const (
 	postSlotReflectionHits
 	postSlotOcclusionGather
 	postSlotOcclusionBlend
+	postSlotSMAAEdges
+	postSlotSMAAWeights
 	postPassSlotCount
 )
 
@@ -792,6 +795,7 @@ func (r *Renderer) Destroy() {
 	}
 	r.destroyDecals()
 	r.destroyContacts()
+	r.destroySMAA()
 	r.blended.destroy()
 	r.destroyReflections()
 	r.destroyOcclusion()

@@ -231,7 +231,12 @@ func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, label := range []string{"bundle.postfx.contacts", "bundle.decals", "bundle.decals.multiply", "bundle.sky", "bundle.points", "bundle.sprites", "bundle.wideLine.opaque",
+	frame.PostEffects = append(frame.PostEffects, engine.RenderPostEffect{Kind: "smaa"}) // takes the place of the final pass
+	if err := renderer.Frame(frame, 16, 16, 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, label := range []string{"bundle.postfx.contacts", "bundle.smaa.edges", "bundle.smaa.weights", "bundle.postfx.smaa",
+		"bundle.decals", "bundle.decals.multiply", "bundle.sky", "bundle.points", "bundle.sprites", "bundle.wideLine.opaque",
 		"bundle.postfx.temporal", "bundle.postfx.temporalStore", "bundle.postfx.final",
 		"bundle.motion", "bundle.motion.mask", "bundle.motion.skinned", "bundle.motion.skinned.mask",
 		"bundle.lit.normals", "bundle.lit.skinned.normals", "bundle.reflections.trace", "bundle.postfx.reflections",

@@ -344,6 +344,7 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 		scene.Sprite{ID: "front", Src: texels, Position: scene.Vec3(0.6, 0.1, 1), Width: 0.7, Height: 0.4, Fit: "fill", Priority: 2, OffsetX: 5.5},
 		scene.Sprite{ID: "hidden", Src: texels, Position: scene.Vec3(0, 0, -3), Occlude: true})
 	strokes := base
+	strokes.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.SMAA{}}}
 	stroke := func(id string, material scene.Material, points ...scene.Vector3) scene.Mesh {
 		return scene.Mesh{ID: id, Geometry: scene.LinesGeometry{Points: points}, Material: material}
 	}

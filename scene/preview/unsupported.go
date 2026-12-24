@@ -499,6 +499,7 @@ var postEffectParameters = map[string]string{
 	"decals":      "maxDistance",
 
 	"contactshadows": "distance thickness bias intensity",
+	"smaa":           "threshold maxSearchSteps cornerRounding",
 }
 
 // postEffectFieldDiagnostics reports the numeric parameters that a native pass
