@@ -153,7 +153,7 @@ else
 endif
 
 # One name shard of the CLI tests under the race detector. test-race leaves
-# cmd/gosx out because it needs three shards to finish inside the 60-minute
+# cmd/gosx out because it needs its own shards to finish inside the 60-minute
 # package alarm.
 test-race-cli:
 	GOSX_CI_GO="$(GO)" $(GO) run ./internal/citest cli-race $(CLI_SHARD)
@@ -162,8 +162,16 @@ test-race-cli:
 # if any client/js bundle listed in client/runtime/bundle.lock.json or any
 # client/js/bootstrap*.js file is present, and runs the packages that read
 # runtime output.
-# Whole cmd/gosx runs here, so allow about 25 minutes.
+# Whole cmd/gosx runs here, so allow about 25 minutes. BUNDLE_PART=cli runs only
+# cmd/gosx and BUNDLE_PART=other runs the rest.
 RUNTIME_OUTPUT_PACKAGES ?= ./runtimetest/... ./server/... ./island/... ./cmd/gosx ./dev/... ./perf/wire/... ./perf/ouroboros/... ./engine/wasm/internal/browserworker/...
+ifeq ($(BUNDLE_PART),cli)
+test-without-bundles: RUNTIME_OUTPUT_PACKAGES := $(filter ./cmd/gosx,$(RUNTIME_OUTPUT_PACKAGES))
+else ifeq ($(BUNDLE_PART),other)
+test-without-bundles: RUNTIME_OUTPUT_PACKAGES := $(filter-out ./cmd/gosx,$(RUNTIME_OUTPUT_PACKAGES))
+else ifneq ($(BUNDLE_PART),)
+$(error BUNDLE_PART must be cli or other, not $(BUNDLE_PART))
+endif
 .PHONY: test-without-bundles
 test-without-bundles:
 	GOWORK=off $(GO) run scripts/test-without-bundles.go $(RUNTIME_OUTPUT_PACKAGES)
@@ -181,9 +189,14 @@ test-ci-partitions:
 	$(GO) test ./internal/citest
 	GOSX_CI_GO="$(GO)" $(GO) run ./internal/citest verify
 
+# RACE_SHARD=0|1|2|3 runs one CI share; unset, the whole suite runs.
 test-race:
+ifdef RACE_SHARD
+	GOSX_CI_GO="$(GO)" $(GO) run ./internal/citest race $(RACE_SHARD)
+else
 	GOSX_CI_GO="$(GO)" $(GO) run ./internal/citest test full-race
 	GOSX_CI_GO="$(GO)" $(GO) run ./internal/citest test ouroboros-race
+endif
 
 # Pull requests exercise the reviewed shared-state surfaces without rerunning
 # CPU-heavy codec and vector kernels under the race detector. This is a subset

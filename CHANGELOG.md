@@ -12,6 +12,10 @@
 
 ### Changed
 
+- **Faster full CI runs (`.github/workflows/ci.yml`, `internal/citest`, `Makefile`):**
+  - The race, CLI race, end-to-end browser and "without bundles" jobs run in more parallel shards, and the WebAssembly size and heap budgets have a job of their own. The same tests run.
+  - The cache key of the compiled runtime names only the modules that the bundler links, so programs with other dependencies share one entry.
+  - `make test-race RACE_SHARD=0|1|2|3` and `make test-without-bundles BUNDLE_PART=cli|other` run one share. `CLI_SHARD` of `make test-race-cli` goes to 4, and `E2E_SHARD` of `make test-e2e` to 7.
 - **GoSX builds and checks projects with Go 1.27 and the Go 1.28 release candidate (`strictcheck`, `lsp`, `ir`, `hub`, `client/vm`):**
   - With Go 1.28, one package with a type error made the editor lose the types of every other package, and `gosx check` could not resolve imported types. Both now skip only the broken package. `gosx check` shows the first type error of a package there, because Go 1.28 prints no more.
   - Hub messages and island state write a byte that is not UTF-8 as `encoding/json` of the same Go version does: `\ufffd` up to Go 1.26, and the character itself since Go 1.27. JSON readers see the same text.

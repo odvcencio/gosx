@@ -527,28 +527,23 @@ jobs:
           path: artifacts/desktop-macos
           if-no-files-found: error
 
-  # go-race-tests: the race detector gates split out of go-tests so they run
-  # in parallel instead of serializing after the unit lane. Full runs need TinyGo
-  # for cmd/gosx production-build tests; neither path needs Node. Pull requests
-  # run the focused test-race-pr suite within the shared job ceiling. Full runs
-  # race-build every package and run the full package set except nine named,
-  # validated perf/ouroboros tests whose real-repository evidence scans spend
-  # tens of minutes in deterministic parsing/Brotli work under instrumentation.
-  # Ordinary tests still gate all nine. A second scoped perf/ouroboros race run
-  # retains every fixture-sized test plus direct concurrent coverage of its
-  # mutex-protected network capture. The broad lane includes the expensive BC7
-  # and vector-search kernels omitted from pull requests and keeps a bounded
-  # 60-minute per-package alarm. perf/wire took 2388.913 seconds in main run
-  # 38175972851, then exhausted the 40-minute package alarm in 38182172138
-  # while starting another short loader-reference test. Main run 38170524231
-  # spent 28.5 minutes in CLI tests
-  # before the 50-minute job ceiling cancelled active IR, budget, and wire
-  # tests. Full runs get 90 minutes for the full suite and scoped second phase;
-  # pull requests keep their 50-minute ceiling.
+  # go-race-tests: every package but cmd/gosx (go-race-cli runs that one) under
+  # the race detector, in the shards of raceLayout in internal/citest. It runs
+  # all tests except nine named, validated perf/ouroboros tests whose
+  # real-repository evidence scans spend tens of minutes in deterministic
+  # parsing and Brotli work under instrumentation; ordinary tests still gate all
+  # nine. The shard that holds perf/ouroboros runs its other tests, with direct
+  # concurrent coverage of the mutex-protected network capture. In one job the
+  # suite took 35 to 57 minutes (runs 51509154368 and 51549299392). The job limit
+  # leaves room for the 60-minute package alarm, which prints the goroutines.
   go-race-tests:
     if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
 
     steps:
       - name: Check out repository
@@ -568,13 +563,11 @@ jobs:
       # Pushes and manual runs retain exhaustive package coverage, with only
       # the validated deterministic evidence recomputations split out.
       - name: Full repository race tests
-        run: make test-race
+        run: make test-race RACE_SHARD=${{ matrix.shard }}
 
-  # go-race-cli: the CLI package under the race detector, in the same three name
-  # shards as go-cli-tests. In one process it took 2847s on main run
-  # 47610294662 and hit the 60-minute package alarm in runs 47587824461,
-  # 47598022502, 47604415977 and 47614306806; the goroutine dumps showed
-  # production builds still running (Brotli quality 11 under -race), not a hang.
+  # go-race-cli: the CLI package under the race detector, in five name shards. In
+  # one process it hit the 60-minute package alarm: compression in the tests is
+  # about ten times slower under the race detector.
   # Pull requests run the focused test-race-pr suite, which leaves out cmd/gosx.
   go-race-cli:
     if: ${{ github.event_name != 'pull_request' }}
@@ -583,7 +576,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        shard: [0, 1, 2, 3, 4]
 
     steps:
       - name: Check out repository
@@ -694,15 +687,18 @@ jobs:
 
   # go-runtime-without-bundles: proves the tests that read runtime output use
   # built output. `make test-without-bundles` copies the tree, fails if any
-  # bundle is present, and runs the runtime-reading packages. Whole cmd/gosx
-  # runs in it, so it needs TinyGo and Node like the CLI shards.
-  # Runs on pushes only. A pull request run costs about 162 job-minutes; this job
-  # (22 min) runs after merge on main. `buildbootstrap --check` already fails on
+  # bundle is present, and runs the runtime-reading packages: whole cmd/gosx in
+  # one job, the others in a second one. Both need TinyGo and Node like the CLI
+  # shards. They run on pushes only: `buildbootstrap --check` already fails on
   # any committed bundle, so a PR cannot reintroduce one.
   go-runtime-without-bundles:
     if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [cli, other]
 
     steps:
       - name: Check out repository
@@ -725,7 +721,7 @@ jobs:
         run: scripts/install-ci-tinygo.sh
 
       - name: Runtime tests with committed bundles deleted
-        run: make test-without-bundles
+        run: make test-without-bundles BUNDLE_PART=${{ matrix.part }}
 
   # go-nested-modules: vets and tests every Go module below the root. Each has
   # its own go.mod, so `go test ./...` at the root never reaches it. The list
@@ -1141,6 +1137,37 @@ jobs:
       - name: Scene bundle cross-target float parity gate
         run: make test-vm-parity
 
+      - name: Production water bundle smoke test
+        if: ${{ !cancelled() }}
+        run: make test-water-prod
+
+  # wasm-size-gates: builds every production runtime once, then checks its size and
+  # its heap growth. Node runs the heap gate.
+  wasm-size-gates:
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.23.4'
+
+      - name: Install TinyGo
+        env:
+          TINYGO_VERSION: 0.41.1
+        run: scripts/install-ci-tinygo.sh
+
       - name: WASM size-budget gate
         run: make wasm-size-budget
 
@@ -1152,10 +1179,6 @@ jobs:
       - name: WASM heap gate
         if: ${{ !cancelled() }}
         run: make wasm-heap-gate
-
-      - name: Production water bundle smoke test
-        if: ${{ !cancelled() }}
-        run: make test-water-prod
 
       # `make build-runtime` ran the same `gosx build-runtime` as the size
       # budget gate (4.5 minutes or more again). The size gate already built every
@@ -1441,8 +1464,7 @@ jobs:
 
   # browser-tests: Go + Chrome + TinyGo. The wider browser suite executes WASM
   # directly; the bounded Scene3D proof runs in its separately named job.
-  # Run all three Chrome shards on pushes and on ready PRs that change the
-  # renderer, host, shader packer, browser fixtures or their test harness.
+  # The e2e shards run on pushes and manual dispatches.
   browser-tests:
     if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
@@ -1469,9 +1491,8 @@ jobs:
           test -x "$GOSX_CHROME_BIN"
           make test-wasmgen
 
-      # TinyGo is required: TestProductionBuildRunsMixedTinyGoAndStandardGoWASM
-      # (e2e/go_wasm_mixed_prod_e2e_test.go) runs a real production GoSX build
-      # (`go run ./cmd/gosx build --prod`), which requires TinyGo on PATH.
+      # Tests that run `gosx build --prod` need TinyGo, and a new one can land in
+      # any shard.
       - name: Install TinyGo
         env:
           TINYGO_VERSION: 0.41.1
@@ -1594,13 +1615,11 @@ jobs:
       - shader-validation
       - wire-gates
       - wasm-tests
+      - wasm-size-gates
       - scene3d-v1-browser-renderer-proof
       - scene3d-v1-adapter-proof
       - browser-tests
       - browser-tests-b
-      - browser-tests-c
-      - browser-tests-d
-      - browser-tests-e
       - water-webgpu-certification
     timeout-minutes: 5
 
@@ -1636,13 +1655,11 @@ jobs:
           SHADER_VALIDATION_RESULT: ${{ needs.shader-validation.result }}
           WIRE_GATES_RESULT: ${{ needs.wire-gates.result }}
           WASM_TESTS_RESULT: ${{ needs.wasm-tests.result }}
+          WASM_SIZE_GATES_RESULT: ${{ needs.wasm-size-gates.result }}
           SCENE3D_V1_BROWSER_RENDERER_PROOF_RESULT: ${{ needs.scene3d-v1-browser-renderer-proof.result }}
           SCENE3D_V1_ADAPTER_PROOF_RESULT: ${{ needs.scene3d-v1-adapter-proof.result }}
           BROWSER_TESTS_RESULT: ${{ needs.browser-tests.result }}
           BROWSER_TESTS_B_RESULT: ${{ needs.browser-tests-b.result }}
-          BROWSER_TESTS_C_RESULT: ${{ needs.browser-tests-c.result }}
-          BROWSER_TESTS_D_RESULT: ${{ needs.browser-tests-d.result }}
-          BROWSER_TESTS_E_RESULT: ${{ needs.browser-tests-e.result }}
           WATER_WEBGPU_CERTIFICATION_RESULT: ${{ needs.water-webgpu-certification.result }}
           WATER_WEBGPU_RUNNER_ENABLED: ${{ vars.WATER_WEBGPU_RUNNER != '' }}
           REF: ${{ github.ref }}
@@ -1685,13 +1702,11 @@ jobs:
             "shader-validation=$SHADER_VALIDATION_RESULT" \
             "wire-gates=$WIRE_GATES_RESULT" \
             "wasm-tests=$WASM_TESTS_RESULT" \
+            "wasm-size-gates=$WASM_SIZE_GATES_RESULT" \
             "scene3d-v1-browser-renderer-proof=$SCENE3D_V1_BROWSER_RENDERER_PROOF_RESULT" \
             "scene3d-v1-adapter-proof=$SCENE3D_V1_ADAPTER_PROOF_RESULT" \
             "browser-tests=$BROWSER_TESTS_RESULT" \
             "browser-tests-b=$BROWSER_TESTS_B_RESULT" \
-            "browser-tests-c=$BROWSER_TESTS_C_RESULT" \
-            "browser-tests-d=$BROWSER_TESTS_D_RESULT" \
-            "browser-tests-e=$BROWSER_TESTS_E_RESULT" \
             "water-webgpu-certification=$WATER_WEBGPU_CERTIFICATION_RESULT"
           do
             case "$result" in
@@ -1702,7 +1717,7 @@ jobs:
                     js-tests|js-tests-b) [ "$JS_CLIENT" = false ] && continue ;;
                     js-tests-scene3d|js-tests-scene3d-b|js-tests-scene3d-c|shader-validation) [ "$SCENE3D" = false ] && continue ;;
                     go-nested-modules) [ "$NESTED_MODS" = false ] && continue ;;
-                    go-desktop-fuzz|desktop-macos|go-race-tests|go-race-cli|go-cli-tests|go-cli-tests-b|go-cli-tests-c|go-runtime-without-bundles|wasm-tests|wire-gates|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof|browser-tests|browser-tests-b|browser-tests-c|browser-tests-d|browser-tests-e|water-webgpu-certification) continue ;;
+                    go-desktop-fuzz|desktop-macos|go-race-tests|go-race-cli|go-cli-tests|go-cli-tests-b|go-cli-tests-c|go-runtime-without-bundles|wasm-tests|wasm-size-gates|wire-gates|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof|browser-tests|browser-tests-b|water-webgpu-certification) continue ;;
                   esac
                 fi
                 if [ "${result%=*}" = water-webgpu-certification ]; then
@@ -1721,14 +1736,18 @@ jobs:
           done
           echo "All required test jobs passed."
 
-  # browser-tests-b to browser-tests-e: the other four shares of the e2e browser
-  # suite (`citest browser 1` to `4`). browser-tests runs share 0 plus the perf
-  # and media steps. Each share installs its own tools, so the five run in
-  # parallel on separate runners.
+  # browser-tests-b: the other shares of the e2e browser suite (`citest browser
+  # 1` to `7`). browser-tests runs share 0 plus the perf and media steps. Each
+  # share installs its own tools, so all of them run in parallel on separate
+  # runners.
   browser-tests-b:
     if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7]
 
     steps:
       - name: Check out repository
@@ -1754,133 +1773,13 @@ jobs:
           GOSX_E2E_CHROME: ${{ steps.chrome.outputs.chrome-path }}
           GOSX_E2E_PROOF_DIR: ${{ runner.temp }}/gosx-e2e-proof
           GOSX_REQUIRE_CHROME: "1"
-        run: make test-e2e E2E_SHARD=1
+        run: make test-e2e E2E_SHARD=${{ matrix.shard }}
 
       - name: Retain browser behavior evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: gosx-browser-proof-${{ github.run_id }}-${{ github.run_attempt }}-1
-          path: ${{ runner.temp }}/gosx-e2e-proof
-          if-no-files-found: ignore
-          retention-days: 14
-
-  browser-tests-c:
-    if: ${{ github.event_name != 'pull_request' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Set up Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Set up Chrome
-        id: chrome
-        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1.7.3
-
-      - name: Install TinyGo
-        env:
-          TINYGO_VERSION: 0.41.1
-        run: scripts/install-ci-tinygo.sh
-
-      - name: Browser docs E2E gate
-        env:
-          GOSX_E2E_CHROME: ${{ steps.chrome.outputs.chrome-path }}
-          GOSX_E2E_PROOF_DIR: ${{ runner.temp }}/gosx-e2e-proof
-          GOSX_REQUIRE_CHROME: "1"
-        run: make test-e2e E2E_SHARD=2
-
-      - name: Retain browser behavior evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: gosx-browser-proof-${{ github.run_id }}-${{ github.run_attempt }}-2
-          path: ${{ runner.temp }}/gosx-e2e-proof
-          if-no-files-found: ignore
-          retention-days: 14
-
-  browser-tests-d:
-    if: ${{ github.event_name != 'pull_request' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Set up Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Set up Chrome
-        id: chrome
-        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1.7.3
-
-      - name: Install TinyGo
-        env:
-          TINYGO_VERSION: 0.41.1
-        run: scripts/install-ci-tinygo.sh
-
-      - name: Browser docs E2E gate
-        env:
-          GOSX_E2E_CHROME: ${{ steps.chrome.outputs.chrome-path }}
-          GOSX_E2E_PROOF_DIR: ${{ runner.temp }}/gosx-e2e-proof
-          GOSX_REQUIRE_CHROME: "1"
-        run: make test-e2e E2E_SHARD=3
-
-      - name: Retain browser behavior evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: gosx-browser-proof-${{ github.run_id }}-${{ github.run_attempt }}-3
-          path: ${{ runner.temp }}/gosx-e2e-proof
-          if-no-files-found: ignore
-          retention-days: 14
-
-  browser-tests-e:
-    if: ${{ github.event_name != 'pull_request' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Set up Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Set up Chrome
-        id: chrome
-        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1.7.3
-
-      - name: Install TinyGo
-        env:
-          TINYGO_VERSION: 0.41.1
-        run: scripts/install-ci-tinygo.sh
-
-      - name: Browser docs E2E gate
-        env:
-          GOSX_E2E_CHROME: ${{ steps.chrome.outputs.chrome-path }}
-          GOSX_E2E_PROOF_DIR: ${{ runner.temp }}/gosx-e2e-proof
-          GOSX_REQUIRE_CHROME: "1"
-        run: make test-e2e E2E_SHARD=4
-
-      - name: Retain browser behavior evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: gosx-browser-proof-${{ github.run_id }}-${{ github.run_attempt }}-4
+          name: gosx-browser-proof-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/gosx-e2e-proof
           if-no-files-found: ignore
           retention-days: 14

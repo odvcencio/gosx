@@ -241,12 +241,12 @@ func TestPullRequestGatesInCI(t *testing.T) {
 		"go-cli-tests-b",
 		"go-cli-tests-c",
 		"wasm-tests",
+		"wasm-size-gates",
 		"wire-gates",
 		"scene3d-v1-browser-renderer-proof",
 		"scene3d-v1-adapter-proof",
 		"browser-tests",
 		"browser-tests-b",
-		"browser-tests-c",
 	} {
 		const pushOnly = "${{ github.event_name != 'pull_request' }}"
 		if got := w.Jobs[job].If; got != pushOnly {
@@ -291,7 +291,7 @@ func TestWiringProblemsAreSeen(t *testing.T) {
 		"gate tests removed":  {"ci.yml", "make test-pr-gates\n", "true\n"},
 		"base of the ratchet": {"ci.yml", `make test-static STATIC_BASE="${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}"`, "make test-static"},
 		"other job may fail":  {"ci.yml", "  go-race-tests:\n", "  go-race-tests:\n    continue-on-error: true\n"},
-		"other step may fail": {"ci.yml", "        run: make test-race\n", "        continue-on-error: true\n        run: make test-race\n"},
+		"other step may fail": {"ci.yml", "        run: make test-race RACE_SHARD", "        continue-on-error: true\n        run: make test-race RACE_SHARD"},
 		"pr-gates on push":    {"ci.yml", "      - if: github.event_name == 'pull_request' && needs.changes.outputs.pr_gates == 'true'\n", "      - if: github.event_name == 'push'\n"},
 		"text step may fail":  {"pull-request.yml", "        run: go run ./scripts/prtext", "        continue-on-error: false\n        run: go run ./scripts/prtext"},
 		"wrapped push only":   {"ci.yml", api, "        if: ${{ github.event_name == 'push' }}\n" + api},

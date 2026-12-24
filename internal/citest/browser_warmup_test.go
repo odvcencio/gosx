@@ -103,7 +103,7 @@ func TestBrowserShardWarmupOrderEnvironmentAndFailure(t *testing.T) {
 				}
 				calls = append(calls, c)
 			}
-			wantCount := 5
+			wantCount := 7
 			if fail {
 				wantCount = 3
 			}
@@ -129,13 +129,18 @@ func TestBrowserShardWarmupOrderEnvironmentAndFailure(t *testing.T) {
 				}
 			}
 			if !fail {
-				if !strings.Contains(strings.Join(calls[3].Args, " "), "-list . ./e2e") {
-					t.Fatalf("discovery not after warmups: %v", calls[3].Args)
+				for i, want := range []string{"run ./runtimetest/cmd/root", "test -count=1 ./runtimetest"} {
+					if got := strings.Join(calls[3+i].Args, " "); got != want {
+						t.Fatalf("JavaScript warmup %d ran go %s, want go %s", i, got, want)
+					}
 				}
-				if !strings.Contains(strings.Join(calls[4].Args, " "), "-timeout 30m") {
-					t.Fatalf("execution flags changed: %v", calls[4].Args)
+				if !strings.Contains(strings.Join(calls[5].Args, " "), "-list . ./e2e") {
+					t.Fatalf("discovery not after warmups: %v", calls[5].Args)
 				}
-				for i := 3; i < 5; i++ {
+				if !strings.Contains(strings.Join(calls[6].Args, " "), "-timeout 30m") {
+					t.Fatalf("execution flags changed: %v", calls[6].Args)
+				}
+				for i := 3; i < 7; i++ {
 					if !reflect.DeepEqual(calls[i].Env, inherited) {
 						t.Fatalf("WASM env leaked into native test call %d: %v", i, calls[i].Env)
 					}
