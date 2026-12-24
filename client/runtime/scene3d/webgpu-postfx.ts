@@ -123,7 +123,7 @@ function wgpuMapVolumetricLights(lights: any): any[] {
     out.push({ kind: kind, position: [sceneNumber(l.x, 0), sceneNumber(l.y, 0), sceneNumber(l.z, 0)],
       direction: [sceneNumber(l.directionX, 0), sceneNumber(l.directionY, -1), sceneNumber(l.directionZ, 0)],
       color: wgpuClampColorVec3(l.color, [1, 1, 1]), intensity: Math.min(1000, Math.max(0, sceneNumber(l.intensity, 1))),
-      range: Math.min(2000, Math.max(0.1, sceneNumber(l.range, 25))), spotAngle: Math.min(Math.PI, Math.max(0.05, sceneNumber(l.angle, Math.PI * 0.25))) });
+      range: Math.min(2000, Math.max(0.1, sceneNumber(l.range, 0) || 2000)), spotAngle: Math.min(Math.PI, Math.max(0.05, sceneNumber(l.angle, Math.PI * 0.25))) });
   }
   return out;
 }

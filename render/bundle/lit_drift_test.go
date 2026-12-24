@@ -318,10 +318,10 @@ var litSharedTerms = []sharedTerm{
 		want:   "4.0",
 	},
 	{
-		id:     "point-light-inverse-square",
-		effect: "A ranged point light falls off linearly instead of by the inverse square.",
-		goPat:  `return ratio \* ratio / max\(dist \* dist, ([0-9.]+)\);`,
-		jsPat:  `return ratio \* ratio / max\(distance \* distance, ([0-9.]+)\);`,
+		id:     "point-light-ranged-decay",
+		effect: "A ranged point light ignores its decay on one backend, or falls off by another law.",
+		goPat:  `return ratio \* ratio / max\(pow\(dist, decay\), ([0-9.]+)\);`,
+		jsPat:  `return ratio \* ratio / max\(pow\(distance, decay\), ([0-9.]+)\);`,
 		want:   "0.0001",
 	},
 	{
@@ -1205,11 +1205,11 @@ var litSharedGuardMutations = []litGuardMutation{
 		wantRow: "point-light-windowed-falloff",
 	},
 	{
-		name:    "browser drops the inverse square from a ranged point light",
+		name:    "browser drops the decay from a ranged point light",
 		side:    "js",
-		from:    "return ratio * ratio / max(distance * distance, 0.0001);",
-		to:      "return ratio * ratio / max(distance * distance, 0.001);",
-		wantRow: "point-light-inverse-square",
+		from:    "return ratio * ratio / max(pow(distance, decay), 0.0001);",
+		to:      "return ratio * ratio / max(pow(distance, decay), 0.001);",
+		wantRow: "point-light-ranged-decay",
 	},
 	{
 		name:    "native renderer raises the unranged point light floor",

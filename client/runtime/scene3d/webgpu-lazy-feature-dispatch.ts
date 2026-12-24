@@ -247,7 +247,7 @@ function wgpuLazyPostFrame(s: any, encoder: any, f: any): any {
     if (r && r.rendered !== false && (r.outputView || r.colorView)) active = r.outputView || r.colorView;
   };
   if ((wgpuLazyFlag(env.wboit) || f.bundle.wboit === true) && !s.postProcessor?.wboitPass) step("wboit_wgpu_api", "renderTransparentPass");
-  if (wgpuLazyFlag(env.hairSSS) || (env.areaLights && env.areaLights.length)) step("hair_sss_wgpu_api", "renderHairSSSFrame", { config: env.hairSSS, areaLights: env.areaLights });
+  if (wgpuLazyFlag(env.hairSSS) || (env.areaLights && env.areaLights.length)) step("hair_sss_wgpu_api", "renderHairSSSFrame", { config: env.hairSSS, areaLights: env.areaLights, areaShadows: f.areaShadows });
   if (wgpuLazyFlag(env.gi)) step("gi_wgpu_api", "renderGIFrame", Object.assign({ config: env.gi }, wgpuLazyGISharedHiZ(s, f, radianceCascadeView)));
   if (wgpuLazyFlag(env.pathTracer)) step("pathtracer_wgpu_api", "renderPathTracerFrame", { config: env.pathTracer, radianceCascadeView, historyViewProj: f.historyViewProj });
   // Later passes draw into the scene target and check its texture identity, so copy a feature's own output back.

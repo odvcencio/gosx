@@ -1472,9 +1472,9 @@
     return sceneInitializeModelPlayback(record, model, animation, animationSeq, replay ? 0 : 0.04);
   }
 
-  // Publish the animation API onto window for the legacy monolithic
-  // bootstrap.js bundle that inlines this source. The lazy chunk suffix
-  // extends this same API with crowd helpers after their constants initialize.
+  // Publish the animation API onto window, for the animation chunk and for
+  // bootstrap.js, which inlines this source. The end of this file adds the crowd
+  // helpers, after their constants initialize.
   if (typeof window !== "undefined") {
     window.__gosx_scene3d_animation_api = {
       createMixer: createSceneAnimationMixer,
@@ -1967,4 +1967,26 @@
     bounds.minY = Math.min(bounds.minY, minY); bounds.maxY = Math.max(bounds.maxY, maxY);
     bounds.minZ = Math.min(bounds.minZ, minZ); bounds.maxZ = Math.max(bounds.maxZ, maxZ);
     return bounds;
+  }
+
+  // The crowd half of the API. Without it the hydration draws the figures of an
+  // InstancedGLBMesh one by one and drops their colours.
+  if (typeof window !== "undefined") {
+    Object.assign(window.__gosx_scene3d_animation_api, {
+      buildCrowdAtlas: sceneBuildCrowdAtlas,
+      sampleExplicitAnimation: sceneSampleExplicitAnimation,
+      crowdPoseRows: sceneCrowdPoseRows,
+      // See "GPU-driven crowd motion" above.
+      crowdMotionClipTable: sceneCrowdMotionClipTable,
+      crowdMotionClipIndex: sceneCrowdMotionClipIndex,
+      crowdMotionWriteRecord: sceneCrowdMotionWriteRecord,
+      crowdMotionPoseRows: sceneCrowdMotionPoseRows,
+      crowdMotionPoseRowsFromRecord: sceneCrowdMotionPoseRowsFromRecord,
+      crowdMotionTransformInto: sceneCrowdMotionTransformInto,
+      crowdMotionSweptBoundsInto: sceneCrowdMotionSweptBoundsInto,
+      crowdMotionLocalRadius: sceneCrowdMotionLocalRadius,
+      crowdMotionRecordFloats: SCENE_CROWD_MOTION_RECORD_FLOATS,
+      crowdMotionMaxClips: SCENE_CROWD_MOTION_CLIP_LIMIT,
+      crowdMotionExtrapolationSeconds: SCENE_CROWD_MOTION_EXTRAPOLATION_SECONDS,
+    });
   }

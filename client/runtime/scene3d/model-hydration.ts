@@ -1291,7 +1291,12 @@ function createSceneModelHydration(host: any, ...values: any[]) {
       stage = "fit";
       const instanceModel = sceneModelWithAssetFit(model, asset);
       const prefix = model.id || ("scene-model-" + modelIndex);
-      let crowdCandidate = !asset._crowdUnsupported && model._instancedGLB === true && model._crowdPose && model._crowdPose.animation &&
+      const crowdPosed = !asset._crowdUnsupported && model._instancedGLB === true && model._crowdPose && model._crowdPose.animation;
+      if (crowdPosed && state._crowdWaiters && !state._crowdRenderer) {
+        await new Promise<void>((resolve) => state._crowdWaiters.push(resolve));
+        if (!sceneModelHydrationIsCurrent({ state, generation })) return { ok: true, staged };
+      }
+      let crowdCandidate = crowdPosed &&
         state._crowdWebGLRequested && state._crowdRenderer && state._crowdRenderer.prepareCrowdAtlas &&
         Boolean(sceneRigidInstanceHydrationKey(state, model)) && !sceneModelHasWeightAnimations(asset) &&
         !asset.points.length && !asset.labels.length && !asset.sprites.length && !asset.html.length && !asset.lights.length &&

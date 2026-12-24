@@ -192,7 +192,8 @@ export function clusterWebGLLights(lights: readonly WebGLClusterLight[], options
     if (referenceCount >= maxClusterReferences) { overflowCount++; break; }
     processedLights = lightIndex;
     const light = selectedLights[lightIndex];
-    if (light.type === "directional") {
+    // A light without a range reaches every cluster, like a directional one.
+    if (light.type === "directional" || !(light.range! > 0)) {
       for (let clusterIndex = 0; clusterIndex < cellCount; clusterIndex++) {
         if (clusters[clusterIndex].length < maxLightsPerCluster && referenceCount < maxClusterReferences) {
           clusters[clusterIndex].push(lightIndex);

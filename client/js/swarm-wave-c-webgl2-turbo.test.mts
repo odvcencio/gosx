@@ -490,7 +490,7 @@ test("WebGL backend module-level typeof-guarded safe hooks never throw Reference
   assert.match(fragment, /lightType == 5/);
   assert.equal(
     crypto.createHash("sha256").update(fragment).digest("hex"),
-    "a26c9009925d93d4631f0b036f5ac3692afb1584a8882ef8abb3eaf75b04bb31"
+    "e0ac98946662177f9783e1011695425053e508a3121e2269e4450755b5c079c3"
   );
   const cloud = vm.runInContext("SCENE_CLOUD_GLSL", env.context);
   assert.doesNotMatch(cloud, /\bfma\s*\(/);

@@ -909,7 +909,7 @@ test("S3D-50 PBR diffuse-albedo entrypoints compile under Naga and stage selects
   assert.match(src, /gosxLastDiffuseAlbedo = vec4f\(albedo, 1\.0\)/);
   assert.match(src, /let frontAlbedo = albedo \* \(1\.0 - thin\.a\); let tint = thin\.rgb \* thin\.a;/);
   assert.match(src, /let envAlbedo = frontAlbedo \+ tint;/);
-  assert.match(src, /gosxLastDiffuseAlbedo = vec4f\(frontAlbedo \* \(1\.0 - metalness\) \* \(1\.0 - transmission\), 1\.0\)/);
+  assert.match(src, /gosxLastDiffuseAlbedo = vec4f\(frontAlbedo \* \(1\.0 - transmission\) \* max\(1\.0 - metalness, 0\.0039\), metalness \* 0\.5 \+ select\(2\.0, 0\.0, material\.receiveShadow != 0u\)\)/);
   for (const name of ["GosxNormalAlbedo", "fragmentMainNormalAlbedo", "fragmentMainNormalAlbedoDoubleSided", "GosxNormalSSSAlbedo", "fragmentMainNormalSSSAlbedo", "fragmentMainNormalSSSAlbedoDoubleSided", "fragmentMainNormalSSSDoubleSided"]) {
     assert.ok(src.includes(name), `${name} present in WGSL_PBR_FRAGMENT / stage dispatch`);
   }
@@ -1024,4 +1024,18 @@ test("S3D-50 gi-wgpu albedoSource diagnostics report gbuffer, fallback, and miss
     assert.equal(res.giStats.albedoSource, "gbuffer");
     gi.disposeGIResources(mock.device);
   }
+});
+
+test("a shadow-casting area light that loses its shadow map is reported", () => {
+  const ctx = loadWave2AndPostfxSandbox();
+  const hair = ctx.__gosx_scene3d_hair_sss_wgpu_api;
+  const warned: string[] = [];
+  ctx.console = { ...console, warn: (message: string) => warned.push(message) };
+  const lights = hair.areaShadowLights([{ kind: "directional" }, { kind: "directional" }], [{ id: "softbox", castShadow: true }]);
+  hair.warnAreaShadows(lights, [-1, -1]); // no shadow pass yet
+  hair.warnAreaShadows(lights, [0, 2]);
+  assert.deepEqual(warned, []);
+  hair.warnAreaShadows(lights, [0, 1]);
+  assert.equal(warned.length, 1);
+  assert.match(warned[0]!, /CastShadow of softbox is dropped/);
 });

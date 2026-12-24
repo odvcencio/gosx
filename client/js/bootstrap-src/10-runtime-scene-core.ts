@@ -1311,8 +1311,10 @@
       directionZ: sceneFallbackNumber(item, current, "directionZ", 0),
       angle: Math.max(0, Math.min(Math.PI, sceneFallbackNumber(item, current, "angle", 0))),
       penumbra: sceneClamp(sceneFallbackNumber(item, current, "penumbra", 0), 0, 1),
-      range: Math.max(0, Math.min(256, sceneNumber(item.range, sceneNumber(current.range, (kind === "point" || kind === "spot" || kind === "rect-area") ? 6.5 : 0)))),
-      decay: Math.max(0.1, Math.min(8, sceneNumber(item.decay, sceneNumber(current.decay, (kind === "point" || kind === "spot" || kind === "rect-area") ? 1.35 : 1)))),
+      // A range of 0 is no limit. scene.Zero (1e-30) means 0, which shaders must see as 0.
+      range: Math.max(0, sceneNumber(item.range, sceneNumber(current.range, 0)) - 1e-20),
+      decay: Math.max(0, sceneNumber(item.decay, sceneNumber(current.decay, 2))),
+      decaySet: item.decay != null || Boolean(current.decaySet),
       width: Math.max(0, sceneFallbackNumber(item, current, "width", kind === "rect-area" ? 1 : 0)),
       height: Math.max(0, sceneFallbackNumber(item, current, "height", kind === "rect-area" ? 1 : 0)),
       coefficients: Array.isArray(item.coefficients) ? item.coefficients.slice() : (Array.isArray(current.coefficients) ? current.coefficients.slice() : []),

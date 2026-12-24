@@ -77,6 +77,7 @@ func specs() []Spec {
 				"bootstrap-src/16e-scene-webgl-legacy.ts",
 				"../runtime/scene3d/webgl-material.ts",
 				"../runtime/scene3d/webgl-brdf.ts",
+				"../runtime/scene3d/webgl-area-lights.ts",
 				"../runtime/scene3d/webgl-transmission.ts",
 				"../runtime/scene3d/webgl-detail.ts",
 				"../runtime/scene3d/webgl-selena-surface.ts",

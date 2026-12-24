@@ -63,6 +63,11 @@
   - In a transition state, a `Position`, `Rotation`, `Spin` or `Drift` that you set now replaces all three components. Before, a zero component kept the node's value. In `Scale`, zero still keeps it.
   - `scene.Spin` with a `Speed` and no `Period` now loops after one full turn instead of after 4 seconds.
   - Rotation tracks of animation clips are written with four quaternion values per key. Three Euler values are still read.
+- **Lights and hair (`scene`):**
+  - `scene.HairSSSConfig` holds a slice now, so values cannot be compared with `==`. When you set one of its effects, only the effects you set run.
+  - `scene.AreaLight` always writes `position`, also at the origin.
+  - Point and spot lights without a `Range` have no limit. Before, the browser stopped them after 6.5 units. Set `Range: 6.5` for the old reach.
+  - A ranged point or spot light follows its `Decay`. A light that sets both looks different unless `Decay` is 2.
 
 ### Added
 
@@ -97,6 +102,9 @@
 - **Material animation that repeats (`motion`, `scene`):**
   - `motion.Track.Loop` repeats one track. `scene.MaterialUniformAnim.Loop` and `Duration`, which had no effect, use it, and material animation now works on built-in materials: color, glow, roughness, metalness and opacity.
 
+- **Hair strands (`scene`):**
+  - `HairSSSConfig.Strands` and `HairMaterial` draw hair on WebGPU and WebGL2.
+
 ### Changed
 
 - **Faster pull request CI (`.github/workflows/ci.yml`, `internal/citest`, `Makefile`):**
@@ -124,6 +132,11 @@
   - `LODGroup` works with every kind of node. The children of a mesh move and turn with it.
   - Live commands clear fog, ambient light and instanced-mesh settings that a new state leaves out, and patch static models.
   - Scenes that use this load one more file, `bootstrap-feature-scene3d-motion.js`.
+- **3D light settings that did nothing (`scene`, `client/runtime/scene3d`):**
+  - `Environment.AreaLights` lights WebGL2 scenes too. `CastShadow`, `Radius`, `Tangent`, `Color` and two-sided lights work on both renderers, and metals, terrain and crowds receive these lights.
+  - `Range` and `Decay` work on point, spot and rect-area lights. Ranges above 256 are kept.
+  - A rect-area light no longer counts twice when a scene also uses `HairSSS` or area lights.
+  - Scene validation and the browser console report unknown area-light shapes and more than 32 area lights.
 - **Fewer draw calls (`client/js/bootstrap-src`, `client/runtime/scene3d`):**
   - Meshes that share geometry and material draw as one batch, and each keeps its own events, picking and commands. A test scene with 10,000 boxes in 8 looks makes 8 batches, and moving one box uploads 64 bytes.
   - A moving camera no longer scans every instance of a large batch on the CPU.
@@ -138,6 +151,8 @@
 
 ### Fixed
 
+- **Crowds without their colours (`client/runtime/scene3d`):**
+  - An animated `InstancedGLBMesh` always draws as one batch per body part and shows the `Color` of each instance. Before, each figure was drawn on its own, without its colour, on pages that load `bootstrap.js`, and on any page where the model file was ready before the renderer.
 - **Damaged compressed data (`scene`):**
   - `scene.DecompressFloat64Array` checks how much data a chunk holds before it reserves memory. Before, two bytes that claimed 134 million values reserved 1 GB on a server and ended a WebAssembly program.
 - **Blank expressions on server pages (`route`, `internal/exprmethod`):**

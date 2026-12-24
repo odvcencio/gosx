@@ -342,6 +342,7 @@ interface Window {
   __gosx_scene3d_ocean_fft_api: any;
   __gosx_scene3d_terrain_api: any;
   __gosx_scene3d_crowd_api: any;
+  __gosx_scene3d_hair_sss_wgpu_api: any;
   __gosx_scene3d_ribbon_api: any;
   __gosx_scene3d_ocean_fft_surface_gl: any;
   __gosx_elio_graph: any;

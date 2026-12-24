@@ -45,10 +45,12 @@ import (
 // needs. A scene with that map on every mesh drew byte-identical pictures
 // before and after through render/gpu/native, on Mesa's software Vulkan driver
 // and not on a hardware GPU.
+//
+// A ranged light takes its decay inside the range window, as in the browser.
 func TestGeneratedLitShadersPreserveMainBytes(t *testing.T) {
 	for _, shader := range []struct{ file, constant, embedded, hash string }{
-		{"lit.wgsl", "litWGSL", litWGSL, "48dfd58e643c59a2b9cde054617e01351492d1ea8b191203231ce9cb6dc03ea2"},
-		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "44fc6e5bc534c864650bbdc4181adbe6a120ad8045fb45fed10003169ebc95a7"},
+		{"lit.wgsl", "litWGSL", litWGSL, "109484c76baf6c5613e0ed9a8e271a134d379b1c81a6bfba8d5f99506fdfca52"},
+		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "eddc702b191e3e1587951d9dfa49e782b22e16727c92ea8a77be568f80db8724"},
 		{"shadow.wgsl", "shadowWGSL", shadowWGSL, "c38871c00209d28e3b290484cc607454af4c08a71f6f44ba80d5ce69817e080d"},
 		{"skinning.wgsl", "skinningWGSL / SkinningSource()", SkinningSource(), "ae3033817d6fbe0bf302a6133e512c4a06a34a419ecf4ea098a37f97ac4b633b"},
 	} {
