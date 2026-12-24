@@ -3,22 +3,20 @@ package telemetry
 import (
 	"strings"
 
-	"m31labs.dev/gosx/server"
+	"m31labs.dev/gosx/internal/telemetryhost"
 )
 
-// The App installs this adapter once. Mounted routers keep their application
-// observers but never install another built-in telemetry subscriber.
-type requestObserver struct{ owner *Telemetry }
+// The App calls these two once per request. Mounted routers keep their
+// application observers but never install another built-in telemetry subscriber.
+func (t *Telemetry) observeRequestStart() { t.requestDelta(1) }
 
-func (o requestObserver) ObserveRequestStart() { o.owner.requestDelta(1) }
-
-func (o requestObserver) Observe(e server.RequestEvent) {
-	o.owner.requestDelta(-1)
+func (t *Telemetry) observeRequestEnd(e telemetryhost.RequestEvent) {
+	t.requestDelta(-1)
 	pattern := strings.TrimSpace(e.Pattern)
 	if i := strings.IndexAny(pattern, " \t"); i >= 0 {
 		pattern = strings.TrimSpace(pattern[i+1:])
 	}
-	o.owner.observeRequest(e.Kind, pattern, e.Method, e.Status, e.ResponseBytes, e.Duration, e.Hijacked)
+	t.observeRequest(e.Kind, pattern, e.Method, e.Status, e.ResponseBytes, e.Duration, e.Hijacked)
 }
 
 func (t *Telemetry) requestDelta(delta int64) {

@@ -13,7 +13,8 @@ import (
 	"time"
 
 	"m31labs.dev/gosx/internal/clock"
-	"m31labs.dev/gosx/server"
+	"m31labs.dev/gosx/internal/observationcatalog"
+	"m31labs.dev/gosx/internal/telemetryhost"
 	"m31labs.dev/gosx/telemetry/metric"
 )
 
@@ -47,13 +48,22 @@ type Telemetry struct {
 	faultOnce           sync.Once
 }
 
+// App is an application that telemetry can attach to. *server.App implements it.
+type App interface {
+	TelemetryHost() telemetryhost.Host
+}
+
 // Enable validates and acquires everything before attaching the catalog
 // callback. Failed startup removes the reserved hook and starts no worker.
-func Enable(app *server.App, opts Options) (*Telemetry, error) {
+func Enable(app App, opts Options) (*Telemetry, error) {
 	if app == nil {
 		return nil, invalid("app", "required")
 	}
-	if !app.ConfigurationOpen() {
+	host := app.TelemetryHost()
+	if host == nil {
+		return nil, invalid("app", "required")
+	}
+	if !host.ConfigurationOpen() {
 		return nil, ErrAfterBuild
 	}
 	o, err := normalize(opts)
@@ -92,7 +102,7 @@ func Enable(app *server.App, opts Options) (*Telemetry, error) {
 		return nil, err
 	}
 	t := &Telemetry{opts: o, wake: make(chan struct{}, 1), done: make(chan struct{})}
-	remove, err := app.UseShutdownHook("telemetry", server.ShutdownHooks{Signal: t.prepareShutdown, Flush: t.Close})
+	remove, err := host.UseShutdownHook("telemetry", t.prepareShutdown, t.Close)
 	if err != nil {
 		var config *ConfigError
 		if errors.As(err, &config) && config.Code == "duplicate_name" {
@@ -130,14 +140,14 @@ func Enable(app *server.App, opts Options) (*Telemetry, error) {
 	if err = t.initializeRegistry(); err != nil {
 		return nil, err
 	}
-	if err = app.UseObservationCatalogObserver(observationCatalogAdapter{owner: t}); err != nil {
+	if err = host.UseCatalogObserver(t.observeCatalog); err != nil {
 		return nil, err
 	}
 	if !o.Metrics.DisableOperations {
-		app.UseOperationObserver(t)
+		host.UseOperationObserver(t.ObserveOperation)
 	}
 	if !o.Metrics.DisableRequests {
-		app.UseObserver(requestObserver{owner: t})
+		host.UseRequestObserver(t.observeRequestStart, t.observeRequestEnd)
 	}
 	t.active.Store(true)
 	attached = true
@@ -240,15 +250,9 @@ func (t *Telemetry) Metrics() *metric.Registry {
 func (t *Telemetry) MetricsHandler() http.Handler { return http.NotFoundHandler() }
 func (t *Telemetry) AdminHandler() http.Handler   { return http.NotFoundHandler() }
 
-// Only the server-owned callback can admit routes or seal this registry.
-type observationCatalogAdapter struct{ owner *Telemetry }
-
-func (o observationCatalogAdapter) ObserveCatalog(rows []server.ObservationPattern) {
-	o.owner.observeCatalog(rows)
-}
-
-// Seal registries retained after Close or a worker failure as well.
-func (t *Telemetry) observeCatalog(rows []server.ObservationPattern) {
+// Only the server-owned callback can admit routes or seal this registry. It
+// seals registries retained after Close or a worker failure as well.
+func (t *Telemetry) observeCatalog(rows []observationcatalog.Pattern) {
 	if t.Enabled() {
 		t.admitRequestCatalog(rows)
 	}

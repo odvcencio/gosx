@@ -1,7 +1,7 @@
 package telemetry
 
 import (
-	"m31labs.dev/gosx/server"
+	"m31labs.dev/gosx/internal/telemetryhost"
 	"m31labs.dev/gosx/telemetry/metric"
 )
 
@@ -60,9 +60,13 @@ func (t *Telemetry) initializeOperations() error {
 	return nil
 }
 
+// OperationEvent has the fields of server.OperationEvent, so
+// telemetry.OperationEvent(event) converts one.
+type OperationEvent = telemetryhost.OperationEvent
+
 // ObserveOperation records declared pairs and fixed status classes only. It
 // ignores target paths and error text and retains no application event state.
-func (t *Telemetry) ObserveOperation(event server.OperationEvent) {
+func (t *Telemetry) ObserveOperation(event OperationEvent) {
 	if !t.Enabled() || t.operations == nil {
 		return
 	}

@@ -148,6 +148,10 @@ func TestEnableEntropyAndUnsupportedFeatures(t *testing.T) {
 	if _, err := Enable(nil, o); !errors.Is(err, ErrInvalidOptions) {
 		t.Fatal(err)
 	}
+	var missing *server.App
+	if _, err := Enable(missing, o); !errors.Is(err, ErrInvalidOptions) {
+		t.Fatal(err)
+	}
 	o.Entropy = bytes.NewReader(make([]byte, 16))
 	if _, err := Enable(server.New(), o); !errors.Is(err, io.EOF) {
 		t.Fatal("partial entropy accepted", err)
