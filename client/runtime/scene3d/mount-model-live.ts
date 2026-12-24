@@ -405,7 +405,7 @@
       if (object.vertices.immutable === true) {
         object.vertices.revision = Math.max(0, sceneNumber(object.vertices.revision, 0)) + 1;
       }
-      object.static = false;
+      Object.assign(object, { static: false, _lodAt: modelMatrix.slice(12, 15) });
       sceneApplyModelObjectHiddenState(object, record.model);
       changed = true;
     }

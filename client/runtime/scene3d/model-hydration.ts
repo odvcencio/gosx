@@ -670,6 +670,8 @@ function createSceneModelHydration(host: any, ...values: any[]) {
     if (sharedGeometry) instanced.vertices = null;
     const normalized = normalizeSceneObject(instanced, prefix, sharedGeometry ? {vertices: sharedGeometry} : null);
     sceneApplyModelMaterialName(normalized, model);
+    // The vertices below carry the model's position: LOD distance starts there.
+    normalized._lodAt = [sceneNumber(model && model.x, 0), sceneNumber(model && model.y, 0), sceneNumber(model && model.z, 0)];
     if (!nodeAnimSource && normalized && normalized.vertices && (!morphMeta || hasSkin)) {
       // Imported rigid and skeletal bind streams own immutable snapshots.
       // Joint playback changes matrices; rigid morph and node streams stay

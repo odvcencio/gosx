@@ -57,6 +57,7 @@
   - `scene.GPUDrivenBatch`, `scene.GPUDrivenLODLevel`, `scene.WaterCaustics`, `scene.WaterWakeConfig` and `scene.WaterWakeEmitter` now encode to lowerCamel JSON keys and leave out most zero values. Code that reads the old Go field names from this JSON must use the new keys. Decoding old JSON still works.
   - `scene.VisBufferConfig` no longer writes or reads `hiZOcclusion` and `forwardFallback`, which have no effect.
   - `scene.ElioSynthConfig` always writes `generateMips`, `normalMap` and `ormMap`, also when they are false. The browser turns a missing one on.
+  - `scene.FloatingOriginConfig` always writes `shiftThreshold`, `hysteresis` and `snapToCell`, also when they are zero or false. The browser uses its own default for a missing one.
 
 ### Added
 
@@ -160,6 +161,12 @@
   - On WebGL2, particles and points that have faded out no longer draw. Without a blend mode, a burst that had ended left a dot at its emitter.
   - Decals: angle fade and hard edges are right on WebGPU. A pool, decal or material name that is left out is logged.
   - Terrain: changes of its look apply to a live scene. Ribbons without an ID get one, and scatter species that are too dense are logged.
+- **Large worlds (`scene`, `client/runtime/scene3d`):**
+  - `Environment.WorldStream` streams the world that `ManifestURI` names: full models near the camera, simple stand-ins farther away and flat pictures beyond them. Turning it off on a live scene removes the models.
+  - `Environment.FloatingOrigin` and `WorldStream.FloatingOrigin` draw relative to an origin that follows the camera, so a scene thousands of kilometres wide keeps its precision. Positions that the scene reports stay in world coordinates.
+  - `Compression.LOD` works without `Progressive`. `LODLevel.Distance` is measured to where the object stands in the world, also for imported models and scaled or turning groups.
+- **WebGPU ribbons (`client/runtime/scene3d`):**
+  - A ribbon whose shader was still compiling made the whole scene fall back to WebGL. The scene now draws without it until the shader is ready.
 - **Glass on WebGPU (`client/runtime/scene3d`):**
   - A `StandardMaterial` with `Transmission` showed only the light around it, so clear glass in front of a red wall was white. It now shows the scene behind it, as on WebGL2.
 

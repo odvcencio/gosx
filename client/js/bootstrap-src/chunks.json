@@ -821,7 +821,8 @@
       "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/floating-origin.ts",
-        "../runtime/scene3d/world-stream.ts"
+        "../runtime/scene3d/world-stream.ts",
+        "../runtime/scene3d/world-host.ts"
       ]
     },
     {

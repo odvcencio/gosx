@@ -2558,6 +2558,8 @@
       normalized._cachedInstanceColors = current._cachedInstanceColors;
     }
     for (const k of ["transformRevision", "colorRevision"]) if (item[k] > 0 || current[k] > 0) normalized[k] = item[k] > 0 ? item[k] : current[k];
+    // New transforms replace the levels that were decoded from the old ones.
+    for (const k of ["_fullTransforms", "_previewTransforms", "_lodThreshold"]) if (item[k] || (current[k] && item.transforms === undefined)) normalized[k] = item[k] || current[k];
     return normalized;
   }
 
@@ -5852,10 +5854,19 @@
     return depth.far <= near || depth.near >= far;
   }
 
+  // Where the object stands in the world. An imported model's vertices carry its
+  // position (_lodAt), and a group or instance matrix places everything else.
   function sceneLODDistance(object, camera) {
-    const dx = sceneNumber(object && object.x, 0) - sceneNumber(camera && camera.x, 0);
-    const dy = sceneNumber(object && object.y, 0) - sceneNumber(camera && camera.y, 0);
-    const dz = sceneNumber(object && object.z, 0) - sceneNumber(camera && camera.z, 0);
+    const at = object && object._lodAt, m = object && object.parentMatrix;
+    let x = sceneNumber(at ? at[0] : object && object.x, 0);
+    let y = sceneNumber(at ? at[1] : object && object.y, 0);
+    let z = sceneNumber(at ? at[2] : object && object.z, 0);
+    if (m) {
+      [x, y, z] = [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
+    }
+    const dx = x - sceneNumber(camera && camera.x, 0);
+    const dy = y - sceneNumber(camera && camera.y, 0);
+    const dz = z - sceneNumber(camera && camera.z, 0);
     return Math.sqrt(dx * dx + dy * dy + dz * dz);
   }
 
@@ -6148,6 +6159,16 @@
     let hierarchy = null;
     if (hierarchyState && hierarchyState.groups && hierarchyState.groups.length) {
       hierarchy = sceneGroupMatrices(hierarchyState, timeSeconds);
+    }
+    let worldOrigin = null, sourceCamera = null;
+    const worldHost = environment && (environment.floatingOrigin || environment.worldStream || hierarchyState?._worldHosted) && window.__gosx_scene3d_world_stream_api?.host;
+    if (worldHost) {
+      // Before the groups place their records, so that a moved group places them.
+      const placed = worldHost.frame(hierarchyState, environment, camera, { objects, labels, sprites, html, lights, points, instancedMeshes, computeParticles, waterSystems, splats }, hierarchy);
+      ({ camera, environment, hierarchy, sourceCamera, origin: worldOrigin } = placed);
+      ({ objects, labels, sprites, html, lights, points, instancedMeshes, computeParticles, waterSystems, splats } = placed.lists);
+    }
+    if (hierarchy) {
       objects = sceneGroupRecords(objects, hierarchy, "matrix", Boolean(rendererCapabilities && rendererCapabilities.crowdBatches));
       points = sceneGroupRecords(points, hierarchy, "matrix");
       computeParticles = sceneGroupRecords(computeParticles, hierarchy, "matrix");
@@ -6214,6 +6235,8 @@
       worldBakedMeshObjectCount: 0,
       worldBakedMeshVertexCount: 0,
       objectCount: 0,
+      worldOrigin,
+      sourceCamera, // the camera in world coordinates, under a floating origin
       // Fail closed: callers which do not identify a retained-capable
       // renderer receive a backend-neutral, fully baked bundle.
       retainedGeometryEnabled: Boolean(rendererCapabilities && rendererCapabilities.retainedGeometry === true),
@@ -6317,7 +6340,7 @@
     bundle.worldMeshTangents = sceneFinishFloat32Builder(bundle.worldMeshTangents);
     bundle.worldMeshVertexCount = bundle.worldMeshPositions.length / 3;
     bundle.objectCount = bundle.objects.length;
-    if (bundle.retainedMeshObjectCount && bundle.retainedMeshObjectCount === objects.length &&
+    if (!worldHost && bundle.retainedMeshObjectCount && bundle.retainedMeshObjectCount === objects.length &&
         bundle.meshObjects.length === drawObjects.length && !hierarchy && selectedObjects === objects &&
         !showDebugGrid && !labels?.length && !sprites?.length && !html?.length &&
         !points?.length && !instancedMeshes?.length && !computeParticles?.length &&
