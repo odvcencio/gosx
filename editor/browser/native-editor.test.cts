@@ -1072,3 +1072,31 @@ browserTest('persisted pagehide and pageshow restore collaboration and code inte
   await intelPage.keyboard.type('!');
   await intelPage.waitForFunction(expected => window.__analysisCalls > expected + 1, before, {timeout: 10000});
 });
+
+browserTest('a mood choice shows its icon, and a suggestion cannot blank the dropdown', async t => {
+  const icon = '/moods/calm.svg';
+  const {page} = await mount(t, 'note', {surface: 'publishing', formAttrs: 'data-metadata-url="https://editor.test/metadata"', extraHTML: `
+    <select name="mood"><option value="">none</option>
+      <option value="calm" data-icon="${icon}" data-anim="mood-dream">Calm</option></select>
+    <img id="editor-mood-preview" class="editor-mood-preview" alt="" hidden>
+    <button type="button" data-metadata-action="mood">Suggest</button>`});
+  const state = () => page.evaluate(() => {
+    const image = document.querySelector('#editor-mood-preview');
+    return {mood: document.querySelector('[name=mood]').value, icon: image.getAttribute('src'), className: image.className, hidden: image.hidden};
+  });
+  const suggest = async mood => {
+    await page.evaluate(mood => { window.__asked = 0; window.fetch = async () => { window.__asked++; return Response.json({suggestedMood: mood}); }; }, mood);
+    await page.click('[data-metadata-action]');
+    await page.waitForFunction(() => window.__asked === 1);
+    await page.evaluate(() => new Promise(resolve => setTimeout(resolve)));
+  };
+  const calm = {mood: 'calm', icon, className: 'editor-mood-preview mood-dream', hidden: false};
+  await suggest('calm');
+  assert.deepEqual(await state(), calm);
+  await suggest('unknown');
+  assert.deepEqual(await state(), calm);
+  await page.selectOption('[name=mood]', '');
+  assert.deepEqual(await state(), {mood: '', icon: null, className: 'editor-mood-preview', hidden: true});
+  await page.evaluate(() => { document.querySelector('[name=mood]').value = 'calm'; window.dispatchEvent(new Event('pageshow')); });
+  assert.deepEqual(await state(), calm);
+});

@@ -2,6 +2,7 @@ package editor
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -449,7 +450,7 @@ func (e *Editor) renderNativeMetadataPanel() gosx.Node {
 		e.renderNativeLabelTextarea("Excerpt", "excerpt", e.Options.Excerpt, "Brief description...", 4),
 		e.renderNativeLabelInput("Tags", "tags", "text", e.Options.Tags, "tools, notes"),
 		e.renderNativeLabelInput("Cover image", "cover_image", "url", e.Options.CoverImage, "https://..."),
-		e.renderNativeLabelInput("Mood", "mood", "text", e.Options.Mood, "caffeinated"),
+		e.renderNativeMoodField(),
 		e.renderNativeLabelInput("Music", "music", "url", e.Options.Music, "https://youtube.com/watch?v=..."),
 		e.renderNativeLabelInput("Publish at", "publish_at", "datetime-local", e.Options.PublishAt, ""),
 		gosx.El(
@@ -558,6 +559,61 @@ func (e *Editor) renderNativeLabelInput(label, name, typ, value, placeholder str
 		nil,
 		gosx.El("span", nil, gosx.Text(label)),
 		gosx.El("input", e.nativeInputAttrs("editor-"+name, name, typ, placeholder, value, false)),
+	)
+}
+
+// renderNativeMoodField offers Options.MoodChoices in a dropdown. Without
+// choices the mood is free text.
+func (e *Editor) renderNativeMoodField() gosx.Node {
+	if len(e.Options.MoodChoices) == 0 {
+		return e.renderNativeLabelInput("Mood", "mood", "text", e.Options.Mood, "caffeinated")
+	}
+	choices := append([]MoodChoice{{Label: "none"}}, e.Options.MoodChoices...)
+	current := slices.IndexFunc(choices, func(c MoodChoice) bool { return c.Key == e.Options.Mood })
+	if current < 0 {
+		// Saving the post must not drop a mood that is no longer offered.
+		current = len(choices)
+		choices = append(choices, MoodChoice{Key: e.Options.Mood})
+	}
+
+	options := make([]gosx.Node, len(choices))
+	for i, choice := range choices {
+		attrs := gosx.Attrs(gosx.Attr("value", choice.Key))
+		attrs = appendStringAttr(attrs, "data-icon", choice.Icon)
+		attrs = appendStringAttr(attrs, "data-anim", choice.Anim)
+		if i == current {
+			attrs = append(attrs, gosx.BoolAttr("selected"))
+		}
+		options[i] = gosx.El("option", attrs, gosx.Text(fallback(choice.Label, choice.Key)))
+	}
+
+	// native-editor.ts updates the preview when the choice changes.
+	preview := gosx.Attrs(
+		gosx.Attr("id", "editor-mood-preview"),
+		gosx.Attr("class", strings.TrimSpace("editor-mood-preview "+choices[current].Anim)),
+		gosx.Attr("alt", ""),
+	)
+	if icon := choices[current].Icon; icon != "" {
+		preview = append(preview, gosx.Attr("src", icon))
+	} else {
+		preview = append(preview, gosx.BoolAttr("hidden"))
+	}
+	// A form does not send a disabled dropdown, and there is no read-only one.
+	sent := gosx.Text("")
+	if e.Options.ReadOnly {
+		sent = gosx.El("input", gosx.Attrs(gosx.Attr("type", "hidden"), gosx.Attr("name", "mood"), gosx.Attr("value", e.Options.Mood)))
+	}
+	return gosx.El(
+		"label",
+		nil,
+		gosx.El("span", nil, gosx.Text("Mood")),
+		gosx.El(
+			"select",
+			append(gosx.Attrs(gosx.Attr("id", "editor-mood"), gosx.Attr("name", "mood")), e.readOnlyDisabledAttr()...),
+			gosx.Fragment(options...),
+		),
+		sent,
+		gosx.El("img", preview),
 	)
 }
 

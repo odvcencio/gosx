@@ -834,6 +834,12 @@
   font: inherit;
 }
 
+.editor-mood-preview {
+  align-self: flex-start;
+  width: 48px;
+  height: 48px;
+}
+
 .editor-native-card textarea {
   line-height: 1.55;
   min-height: 5.5rem;

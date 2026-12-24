@@ -754,10 +754,25 @@
     const setMetadataField = (name, value) => {
       const field = metadataField(name);
       if (!field || typeof value !== "string" || field.value === value) return;
+      // A dropdown would go blank on a value that it does not offer.
+      if (field.options && ![...field.options].some((option) => option.value === value)) return;
       field.value = value;
       field.dispatchEvent(new Event("input", { bubbles: true }));
       field.dispatchEvent(new Event("change", { bubbles: true }));
     };
+
+    const moodPreview = form.querySelector("#editor-mood-preview");
+    const moodField = moodPreview && metadataField("mood");
+    const showMood = () => {
+      const { icon = "", anim = "" } = moodField.selectedOptions[0]?.dataset || {};
+      moodPreview.className = `editor-mood-preview ${anim}`.trim();
+      moodPreview.hidden = !icon;
+      if (icon) moodPreview.src = icon;
+      else moodPreview.removeAttribute("src");
+    };
+    listen(moodField, "change", showMood);
+    // After Back, the browser puts the last choice into the form without an event.
+    listen(moodField && window, "pageshow", showMood);
 
     const mergeTags = (current, suggested) => {
       const seen = new Set();
