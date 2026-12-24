@@ -1,6 +1,11 @@
 #!/usr/bin/env sh
 set -eu
 
+# GOSX_DOCS_DEPLOY_RELEASE_TAG deploys the checkout of a published release
+# instead of main. It is read before the settings file, so that a file cannot
+# pin a release for every later deploy.
+release_tag="${GOSX_DOCS_DEPLOY_RELEASE_TAG:-}"
+
 # Site-specific values stay out of the repository. Export them, or define them
 # in the file named by GOSX_DEPLOY_ENV (default: $HOME/.config/gosx/deploy.env).
 # Exported values win over the file.
@@ -48,24 +53,21 @@ for command_name in git; do
 	require_command "$command_name"
 done
 
+# The checkout to deploy is the current directory's. The checks and helpers come
+# from beside this script, because the checkout of a release can hold older ones.
+script_dir="$(CDPATH= cd "$(dirname "$0")" && pwd)"
 repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
 approve_source_revision() {
 	source_expected_revision="$1"
+	set -- --root "$repo_root" --remote origin --branch main --allow-fetch 1
 	if [ -n "$source_expected_revision" ]; then
-		sh scripts/check-gosx-docs-deploy-source.sh \
-			--root "$repo_root" \
-			--remote origin \
-			--branch main \
-			--allow-fetch 1 \
-			--expected-revision "$source_expected_revision"
-	else
-		sh scripts/check-gosx-docs-deploy-source.sh \
-			--root "$repo_root" \
-			--remote origin \
-			--branch main \
-			--allow-fetch 1
+		set -- "$@" --expected-revision "$source_expected_revision"
 	fi
+	if [ -n "$release_tag" ]; then
+		set -- "$@" --release-tag "$release_tag"
+	fi
+	sh "${script_dir}/check-gosx-docs-deploy-source.sh" "$@"
 }
 approved_revision_from_line() {
 	approved_line="$1"
@@ -79,14 +81,14 @@ approved_revision_from_line() {
 approved_revision_line="$(approve_source_revision "$expected_revision")"
 revision="$(approved_revision_from_line "$approved_revision_line")"
 
-transaction_lib="${repo_root}/scripts/deploy-gosx-docs-transaction.sh"
+transaction_lib="${script_dir}/deploy-gosx-docs-transaction.sh"
 if [ ! -f "$transaction_lib" ]; then
 	echo "gosx docs deploy: transaction helper is missing: ${transaction_lib}" >&2
 	exit 1
 fi
 # shellcheck source=deploy-gosx-docs-transaction.sh
 . "$transaction_lib"
-public_lib="${repo_root}/scripts/deploy-gosx-docs-public.sh"
+public_lib="${script_dir}/deploy-gosx-docs-public.sh"
 if [ ! -f "$public_lib" ]; then
 	echo "gosx docs deploy: public verification helper is missing: ${public_lib}" >&2
 	exit 1

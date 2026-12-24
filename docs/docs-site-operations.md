@@ -50,6 +50,26 @@ repository: export them, or define them in `$HOME/.config/gosx/deploy.env`
 (set `GOSX_DEPLOY_ENV` to use another file). The script refuses to run without
 both values.
 
+The script deploys `main`: it refuses any checkout except a clean one of that
+branch at exactly the newest `origin/main`. To deploy a published release
+instead, name its tag and run the script of an up-to-date `main` from a clean
+checkout of the tag:
+
+```sh
+git checkout --detach v0.70.0
+GOSX_DOCS_DEPLOY_RELEASE_TAG=v0.70.0 \
+TINYGO=/opt/tinygo-0.41.1/bin/tinygo \
+GOSX_TINYGO_GOROOT=/opt/go1.25.5 \
+  /path/to/main/scripts/deploy-gosx-docs.sh
+```
+
+The site is built from the current directory, and the checks come from beside
+the script. The source check then wants all of this: the tag has the form
+`v1.2.3`, `origin` has it, it names exactly the checked-out commit, that commit
+is part of `origin/main`, and GitHub shows a published release for it that is
+neither a draft nor a prerelease. It checks again after the build, before the
+image is built and pushed. The settings file cannot set the tag.
+
 `GOSX_TINYGO_GOROOT` must point at the Go 1.25.5 compatibility toolchain used
 by TinyGo. The deployment passes its validated TinyGo executable to the CLI
 through `TINYGO`, preserving the caller's `PATH` and selected `wasm-opt`.
