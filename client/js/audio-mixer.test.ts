@@ -3,41 +3,58 @@
 // the arcade synth, streamed <audio> elements and the Go game/audio package.
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const { readBuilt } = require("./built-runtime.ts");
 const path = require("node:path");
 const { bootstrapSource, createContext, runScript } = require("./runtime-test-harness.ts");
 
+type RuntimeTestEnv = import("./runtime-test-harness.ts").RuntimeTestEnv;
+// A test puts its own <audio> element in place of the page's.
+type AudioTestEnv = Pick<RuntimeTestEnv, "context"> & { document: { createElement(tagName: string): object } };
+interface FakeAudioElement { play(): Promise<void>; addEventListener(): void; pause(): void; volume?: number }
+interface BusChange { bus: string; volume: number; muted: boolean }
+
 const bootstrapFeatureArcadeAudioSource = readBuilt("bootstrap-feature-arcade-audio.js");
 
 class Param {
-  constructor(value) {
+  declare value: number;
+  declare targets: { value: number; time: number; constant: number }[];
+
+  constructor(value: number) {
     this.value = value;
     this.targets = [];
   }
-  setValueAtTime(value) {
+  setValueAtTime(value: number) {
     this.value = value;
   }
-  setTargetAtTime(value, time, constant) {
+  setTargetAtTime(value: number, time: number, constant: number) {
     this.targets.push({ value, time, constant });
     this.value = value;
   }
   cancelScheduledValues() {}
-  linearRampToValueAtTime(value) {
+  linearRampToValueAtTime(value: number) {
     this.value = value;
   }
-  exponentialRampToValueAtTime(value) {
+  exponentialRampToValueAtTime(value: number) {
     this.value = value;
   }
 }
 
 class Node {
-  constructor(kind) {
+  declare kind: string;
+  declare outputs: Node[];
+  // Each create call adds what its kind of node has.
+  declare gain?: Param; declare frequency?: Param; declare playbackRate?: Param;
+  declare threshold?: Param; declare knee?: Param; declare ratio?: Param; declare attack?: Param; declare release?: Param;
+  declare start?: () => void; declare stop?: () => void;
+  declare element?: FakeAudioElement;
+
+  constructor(kind: string) {
     this.kind = kind;
     this.outputs = [];
   }
-  connect(target) {
+  connect(target: Node) {
     this.outputs.push(target);
     return target;
   }
@@ -47,9 +64,17 @@ class Node {
 }
 
 function makeFakeContext() {
-  const instances = [];
+  const instances: FakeAudioContext[] = [];
   class FakeAudioContext {
-    constructor(options) {
+    declare options?: AudioContextOptions;
+    declare currentTime: number; declare sampleRate: number;
+    declare destination: Node;
+    declare listener: Record<`${"position" | "forward" | "up"}${"X" | "Y" | "Z"}`, Param>;
+    declare gains: Node[]; declare oscillators: Node[]; declare mediaSources: Node[];
+    // Set by the tests that load clips.
+    declare decodeAudioData?: () => Promise<{ duration: number }>;
+
+    constructor(options?: AudioContextOptions) {
       this.options = options;
       this.currentTime = 0;
       this.sampleRate = (options && options.sampleRate) || 44100;
@@ -71,7 +96,7 @@ function makeFakeContext() {
     }
     createDynamicsCompressor() {
       const node = new Node("compressor");
-      for (const name of ["threshold", "knee", "ratio", "attack", "release"]) node[name] = new Param(0);
+      for (const name of ["threshold", "knee", "ratio", "attack", "release"] as const) node[name] = new Param(0);
       return node;
     }
     createOscillator() {
@@ -82,7 +107,7 @@ function makeFakeContext() {
       this.oscillators.push(node);
       return node;
     }
-    createMediaElementSource(element) {
+    createMediaElementSource(element: FakeAudioElement) {
       const node = new Node("media");
       node.element = element;
       this.mediaSources.push(node);
@@ -101,13 +126,13 @@ function makeFakeContext() {
 
 function boot() {
   const fake = makeFakeContext();
-  const env = createContext({ AudioContext: fake.AudioContext });
+  const env: AudioTestEnv = createContext({ AudioContext: fake.AudioContext });
   runScript(bootstrapSource, env.context, "bootstrap.js");
   return { fake, env, mixer: env.context.__gosx.audioMixer };
 }
 
 // reaches reports whether node feeds destination through its outputs.
-function reaches(node, target, seen = new Set()) {
+function reaches(node: Node, target: Node, seen = new Set<Node>()): boolean {
   if (node === target) return true;
   if (seen.has(node)) return false;
   seen.add(node);
@@ -178,8 +203,8 @@ test("ducking: the lowest factor wins and unduck restores the volume", () => {
 
 test("onChange reports volume, mute and duck changes and can unsubscribe", () => {
   const { mixer } = boot();
-  const seen = [];
-  const off = mixer.onChange((detail) => seen.push(detail));
+  const seen: BusChange[] = [];
+  const off = mixer.onChange((detail: BusChange) => seen.push(detail));
   mixer.setVolume("ui", 0.3);
   mixer.setMuted("ui", true);
   off();
@@ -208,14 +233,14 @@ test("window.__gosx.audio clips play on the bus they name, and setBusVolume reac
   assert.ok(handle, "play returned a handle");
   const ctx = fake.instances[0];
   assert.equal(mixer.input("music").gain.value, 0.4, "bus gain lives on the bus node");
-  const clipGain = ctx.gains.find((g) => g.gain.value === 0.5);
+  const clipGain = ctx.gains.find((g) => g.gain!.value === 0.5);
   assert.ok(clipGain, "clip gain carries only the clip volume");
   assert.ok(clipGain.outputs.includes(mixer.input("music")), "clip feeds the music bus");
 });
 
 test("streamed audio elements route through the mixer", async () => {
   const { fake, env, mixer } = boot();
-  const element = { play: () => Promise.resolve(), addEventListener() {}, pause() {} };
+  const element: FakeAudioElement = { play: () => Promise.resolve(), addEventListener() {}, pause() {} };
   env.document.createElement = () => element;
   // Without fetch the clip cannot be decoded, so it streams through an <audio> element.
   env.context.fetch = undefined;
@@ -284,22 +309,22 @@ test("the standalone arcade chunk shares the mixer bootstrap installed", () => {
 
 test("w2-F1: a decoded clip's buffer source connects into its gain node", async () => {
   const { fake, env } = boot();
-  const sources: { outputs: unknown[] }[] = [];
+  const sources: Node[] = [];
   const originalCreate = fake.AudioContext.prototype.createBufferSource;
   fake.AudioContext.prototype.createBufferSource = function() {
     const node = originalCreate.call(this);
-    sources.push(node as unknown as { outputs: unknown[] });
+    sources.push(node);
     return node;
   };
   env.context.fetch = () => Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) });
-  (fake.AudioContext.prototype as unknown as { decodeAudioData: () => Promise<{ duration: number }> }).decodeAudioData = () => Promise.resolve({ duration: 1 });
+  fake.AudioContext.prototype.decodeAudioData = () => Promise.resolve({ duration: 1 });
   const audio = env.context.__gosx.audio;
   audio.load("theme", "theme.ogg", { bus: "music" });
   const handle = await audio.play("theme", { volume: 0.5 });
   assert.ok(handle, "play returned a handle");
   assert.equal(sources.length, 1, "one buffer source was created");
   const ctx = fake.instances[0];
-  const clipGain = ctx.gains.find((g: { gain: { value: number } }) => g.gain.value === 0.5);
+  const clipGain = ctx.gains.find((g) => g.gain!.value === 0.5);
   assert.ok(clipGain, "clip gain carries the clip volume");
   assert.ok(sources[0].outputs.includes(clipGain), "buffer source feeds the clip gain (silent otherwise)");
 });
@@ -315,7 +340,7 @@ test("w2-F11: volume/input lookups do not reparent a nested bus to master", () =
 
 test("w2-F12: a failed clip fetch is retried on the next preload", async () => {
   const { fake, env } = boot();
-  (fake.AudioContext.prototype as unknown as { decodeAudioData: () => Promise<{ duration: number }> }).decodeAudioData = () => Promise.resolve({ duration: 1 });
+  fake.AudioContext.prototype.decodeAudioData = () => Promise.resolve({ duration: 1 });
   let fetches = 0;
   env.context.fetch = () => {
     fetches += 1;
@@ -345,57 +370,83 @@ test("w2-F13: rejected element playback rejects play() and drops the handle", as
   assert.deepEqual(audio.snapshot().handles, [], "no handle is retained after failed playback");
 });
 
+type ParamEvent = [kind: string, value: number, time: number];
+interface TimedParam {
+  value: number; events?: ParamEvent[];
+  setValueAtTime(value: number, time: number): void;
+  linearRampToValueAtTime(value: number, time: number): void;
+  exponentialRampToValueAtTime(value: number, time: number): void;
+}
+type RecordedParam = TimedParam & { events: ParamEvent[] };
+// A node that the recording context made, with what its create call and the mixer set on it.
+interface MadeNode extends Omit<Node, "gain" | "frequency" | "start" | "stop"> {
+  made?: string; type?: string; loop?: boolean;
+  gain?: TimedParam; frequency?: TimedParam; Q?: Param;
+  start?: (time: number) => void; stop?: (time: number) => void;
+  startedAt?: number; stoppedAt?: number;
+}
+// What the nodes of each create call have for sure.
+interface MadeNodes {
+  createGain: { gain: RecordedParam };
+  createOscillator: { frequency: RecordedParam; startedAt: number; stoppedAt: number };
+  createBiquadFilter: { frequency: RecordedParam };
+  createBufferSource: object;
+}
+type NodeFactories = Partial<Record<keyof MadeNodes, (this: object, ...args: unknown[]) => MadeNode>> & {
+  createBuffer?(channels: number, length: number): { length: number; getChannelData(): Float32Array };
+};
+
 // bootRecording boots with a fake context that records what the audio graph is
 // told to do: every parameter event and every filter and panner.
 function bootRecording() {
   const booted = boot();
-  const made: any[] = [];
-  const proto = booted.fake.AudioContext.prototype as any;
-  const events = (param: any) => {
+  const made: MadeNode[] = [];
+  const proto: NodeFactories = booted.fake.AudioContext.prototype;
+  const events = (param: TimedParam) => {
     param.events = [];
-    param.setValueAtTime = (value: number, time: number) => { param.value = value; param.events.push(["set", value, time]); };
-    param.linearRampToValueAtTime = (value: number, time: number) => { param.value = value; param.events.push(["linear", value, time]); };
-    param.exponentialRampToValueAtTime = (value: number, time: number) => { param.value = value; param.events.push(["exp", value, time]); };
+    param.setValueAtTime = (value, time) => { param.value = value; param.events!.push(["set", value, time]); };
+    param.linearRampToValueAtTime = (value, time) => { param.value = value; param.events!.push(["linear", value, time]); };
+    param.exponentialRampToValueAtTime = (value, time) => { param.value = value; param.events!.push(["exp", value, time]); };
     return param;
   };
-  const wrap = (name: string, build: (node: any) => void) => {
+  const wrap = (name: keyof MadeNodes, build: (node: MadeNode) => void) => {
     const original = proto[name];
-    proto[name] = function(...args: any[]) {
-      const node = original ? original.apply(this, args) : new Node(name);
+    proto[name] = function(...args: unknown[]) {
+      const node: MadeNode = original ? original.apply(this, args) : new Node(name);
       node.made = name;
       build(node);
       made.push(node);
       return node;
     };
   };
-  wrap("createGain", (node) => events(node.gain));
+  wrap("createGain", (node) => events(node.gain!));
   wrap("createOscillator", (node) => {
-    events(node.frequency);
-    node.start = (time: number) => { node.startedAt = time; };
-    node.stop = (time: number) => { node.stoppedAt = time; };
+    events(node.frequency!);
+    node.start = (time) => { node.startedAt = time; };
+    node.stop = (time) => { node.stoppedAt = time; };
   });
   wrap("createBiquadFilter", (node) => { node.frequency = events(new Param(0)); node.Q = new Param(0); });
   wrap("createBufferSource", () => {});
-  proto.createBuffer = (_channels: number, length: number) => { const data = new Float32Array(length); return { length, getChannelData: () => data }; };
-  return { ...booted, made, of: (name: string) => made.filter((node) => node.made === name) };
+  proto.createBuffer = (_channels, length) => { const data = new Float32Array(length); return { length, getChannelData: () => data }; };
+  return { ...booted, made, of: <K extends keyof MadeNodes>(name: K) => made.filter((node): node is MadeNode & MadeNodes[K] => node.made === name) };
 }
 
-const round = (events: any[]) => events.map(([kind, value, time]) => [kind, Number(value.toFixed(4)), Number(time.toFixed(4))]);
+const round = (events: ParamEvent[]) => events.map(([kind, value, time]) => [kind, Number(value.toFixed(4)), Number(time.toFixed(4))]);
 
 test("synth layer settings reach the Web Audio nodes", () => {
-  const cases: Array<[string, any, any, (synth: ReturnType<typeof bootRecording>) => void]> = [
+  const cases: Array<[name: string, patch: object, options: object, check: (synth: ReturnType<typeof bootRecording>) => void]> = [
     ["envelope", { tones: [{ frequency: 440, duration: 1, envelope: { attack: 0.1, decay: 0.2, sustain: 0.5, release: 0.3 } }] }, {}, (s) => {
       const envelope = s.of("createGain").find((n) => n.gain.events.length);
-      assert.deepEqual(round(envelope.gain.events), [["set", 0.0001, 0], ["linear", 1, 0.1], ["linear", 0.5, 0.3], ["set", 0.5, 1], ["linear", 0.0001, 1.3]]);
+      assert.deepEqual(round(envelope!.gain.events), [["set", 0.0001, 0], ["linear", 1, 0.1], ["linear", 0.5, 0.3], ["set", 0.5, 1], ["linear", 0.0001, 1.3]]);
       assert.ok(s.of("createOscillator")[0].stoppedAt >= 1.3, "the tone outlasts its release");
     }],
     ["envelope with only an attack", { sweeps: [{ duration: 0.4, envelope: { attack: 0.2 } }] }, {}, (s) => {
       const envelope = s.of("createGain").find((n) => n.gain.events.length);
-      assert.deepEqual(round(envelope.gain.events), [["set", 0.0001, 0], ["linear", 1, 0.2], ["linear", 1, 0.25], ["set", 1, 0.4], ["linear", 0.0001, 0.44]]);
+      assert.deepEqual(round(envelope!.gain.events), [["set", 0.0001, 0], ["linear", 1, 0.2], ["linear", 1, 0.25], ["set", 1, 0.4], ["linear", 0.0001, 0.44]]);
     }],
     ["tone delay", { tones: [{ frequency: 440, duration: 0.05, delayMS: 500 }] }, {}, (s) => {
       const envelope = s.of("createGain").find((n) => n.gain.events.length);
-      assert.equal(envelope.gain.events[0][2], 0.5);
+      assert.equal(envelope!.gain.events[0][2], 0.5);
       assert.equal(s.of("createOscillator")[0].startedAt, 0.5);
     }],
     ["layer rate", { tones: [{ frequency: 100, duration: 0.1, rate: 3 }] }, {}, (s) => assert.equal(s.of("createOscillator")[0].frequency.events[0][1], 300)],
@@ -412,13 +463,13 @@ test("synth layer settings reach the Web Audio nodes", () => {
   for (const [name, patch, options, check] of cases) {
     const synth = bootRecording();
     synth.env.context.__gosx.arcadeAudio.playPatch(patch, options);
-    try { check(synth); } catch (error: any) { error.message = name + ": " + error.message; throw error; }
+    try { check(synth); } catch (error) { (error as Error).message = name + ": " + (error as Error).message; throw error; }
   }
 });
 
 test("a manifest keeps the volume and mute a player chose unless it names them", () => {
   const { env, mixer } = boot();
-  const register = (manifest: any) => env.context.__gosx.audio.registerManifest(manifest);
+  const register = (manifest: object) => env.context.__gosx.audio.registerManifest(manifest);
   register({ buses: [{ id: "music", volume: 0.8 }] });
   mixer.setVolume("music", 0.1);
   mixer.setMuted("music", true);
@@ -436,7 +487,7 @@ test("clip preload, content type and loop", async () => {
   const { fake, env, made } = bootRecording();
   const fetched: string[] = [];
   env.context.fetch = (src: string) => { fetched.push(src); return Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) }); };
-  (fake.AudioContext.prototype as any).decodeAudioData = () => Promise.resolve({ duration: 1 });
+  fake.AudioContext.prototype.decodeAudioData = () => Promise.resolve({ duration: 1 });
   const originalCreate = env.document.createElement.bind(env.document);
   env.document.createElement = (tag: string) => tag === "audio" ? { canPlayType: (type: string) => type === "audio/ogg" ? "probably" : "" } : originalCreate(tag);
   const audio = env.context.__gosx.audio;

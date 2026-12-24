@@ -7,29 +7,38 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { readBuilt } from "./built-runtime.mts";
+import type { FetchRoute, PageManifest, RuntimeTestEnv } from "./runtime-test-harness.ts";
 const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const H = require("./runtime-test-harness.ts");
 const { bootstrapSource, bootstrapRuntimeSource, createContext, runScript, flushAsyncWork, FakeElement } = H;
 const deferredHelperSource = readBuilt("bootstrap-feature-deferred-engines.js");
-const chunkSource = (name) => readBuilt(`bootstrap-feature-${name}.js`);
+const chunkSource = (name: string) => readBuilt(`bootstrap-feature-${name}.js`);
 
-const url = (name) => `/gosx/bootstrap-feature-${name}.js`;
+const url = (name: string) => `/gosx/bootstrap-feature-${name}.js`;
 const NON_LEGACY = "probe-fixture";
 const GOOD_NON_LEGACY = `(function(){ window.__gosx_register_bootstrap_feature("${NON_LEGACY}", function() { window.__probe_ran = true; return {}; }); })();`;
+
+interface FeaturePage {
+  extra?: string;
+  fail?: Record<string, "throw" | "missing">;
+  routes?: Record<string, FetchRoute>;
+}
+interface HubSocket { url: string; close(): void }
+interface PageIssue { type: string; ref: string; component: string; message: string }
 
 // A page with an ordinary engine (needs the engines chunk) and a hub (needs the
 // hubs chunk), plus an explicit requirement for `extra` when given. `fail`
 // maps feature name to "throw" (the chunk fails to evaluate) or "missing" (the
 // build did not ship it).
-function page({ extra, fail = {}, routes: extraRoutes = {} }) {
+function page({ extra, fail = {}, routes: extraRoutes = {} }: FeaturePage) {
   const mount = new FakeElement("div", null);
   mount.id = "js-root";
   const contract = new FakeElement("script", null);
   contract.id = "gosx-document";
   contract.textContent = JSON.stringify({ version: 1, assets: { bootstrapMode: "full", manifest: true } });
-  const sockets = [];
-  const routes = {
+  const sockets: HubSocket[] = [];
+  const routes: Record<string, FetchRoute> = {
     [url("engines")]: { text: chunkSource("engines") },
     [url("hubs")]: { text: chunkSource("hubs") },
     [url("islands")]: { text: chunkSource("islands") },
@@ -42,7 +51,7 @@ function page({ extra, fail = {}, routes: extraRoutes = {} }) {
     else if (name === "textlayout") routes[url(name)] = { text: "throw new Error('chunk missing');" };
     else delete routes[url(name)];
   }
-  const manifest = {
+  const manifest: PageManifest = {
     engines: [{ id: "js-engine", component: "JSFixture", kind: "surface", mountId: "js-root" }],
     hubs: [{ id: "hub-1", name: "presence", path: "/gosx/hub/presence", bindings: [{ event: "snapshot", signal: "$presence" }] }],
   };
@@ -61,7 +70,7 @@ function page({ extra, fail = {}, routes: extraRoutes = {} }) {
   return { env, sockets };
 }
 
-async function boot(options) {
+async function boot(options: FeaturePage) {
   const fixture = page(options);
   runScript(bootstrapRuntimeSource, fixture.env.context, "bootstrap-runtime.js");
   await flushAsyncWork();
@@ -70,7 +79,7 @@ async function boot(options) {
   return fixture;
 }
 
-function failureLogs(env, name) {
+function failureLogs(env: RuntimeTestEnv, name: string) {
   return env.consoleLogs.error.filter((line) => line.includes(name) && line.includes(url(name)));
 }
 
@@ -83,7 +92,7 @@ test("all chunks load: behavior is unchanged", async () => {
   assert.equal(env.consoleLogs.error.length, 0, env.consoleLogs.error.join("\n"));
 });
 
-for (const mode of ["throw", "missing"]) {
+for (const mode of ["throw", "missing"] as const) {
   for (const name of ["islands", "controllers", "textlayout", NON_LEGACY]) {
     test(`explicit ${name} that fails (${mode}) disables only itself`, async () => {
       const { env, sockets } = await boot({ extra: name, fail: { [name]: mode } });
@@ -138,7 +147,7 @@ function scenePage({ timeoutMS = 0 } = {}) {
   const contract = new FakeElement("script", null);
   contract.id = "gosx-document";
   contract.textContent = JSON.stringify({ version: 1, assets: { bootstrapMode: "full", manifest: true } });
-  const sockets = [];
+  const sockets: HubSocket[] = [];
   const env = createContext({
     elements: [contract, island, mount, sceneMount, sceneTag],
     engineFactories: { JSFixture() { return { dispose() {} }; } },
@@ -168,7 +177,7 @@ function scenePage({ timeoutMS = 0 } = {}) {
   return { env, sockets, sceneTag, sceneMount };
 }
 
-async function settle(ms) {
+async function settle(ms: number) {
   await flushAsyncWork();
   await new Promise((resolve) => setTimeout(resolve, ms));
   await flushAsyncWork();
@@ -176,7 +185,7 @@ async function settle(ms) {
 
 // Every other feature still works, the page reaches gosx:ready, the failure is
 // an issue naming the chunk, and the Scene3D mount shows its fallback state.
-function assertSceneFailureIsContained(fixture, reason) {
+function assertSceneFailureIsContained(fixture: ReturnType<typeof scenePage>, reason: RegExp) {
   const { env, sockets, sceneMount } = fixture;
   assert.equal(env.context.__gosx.ready, true, "page finishes initialization");
   assert.ok(env.document.dispatchedEvents.some((event) => event.type === "gosx:ready"), "gosx:ready fires");
@@ -185,7 +194,7 @@ function assertSceneFailureIsContained(fixture, reason) {
   assert.equal(sockets.length, 1, "hubs connect");
   assert.equal(env.context.__gosx.engines.get("scene"), undefined, "the scene does not mount");
   assert.equal(sceneMount.getAttribute("data-gosx-fallback-active"), "server", "the scene mount keeps its server fallback");
-  const issues = env.context.__gosx.listIssues().filter((issue) => issue.type === "feature" && issue.ref === "scene3d");
+  const issues = env.context.__gosx.listIssues().filter((issue: PageIssue) => issue.type === "feature" && issue.ref === "scene3d");
   assert.equal(issues.length, 1, JSON.stringify(env.context.__gosx.listIssues()));
   assert.match(issues[0].message, reason);
   assert.match(issues[0].message, /bootstrap-feature-scene3d\.b1\.js/);
@@ -225,7 +234,7 @@ test("a silent Scene3D chunk times out, and a late arrival still mounts the scen
   context.__gosx_scene3d_loaded();
   await settle(10);
   assert.ok(context.__gosx.engines.get("scene"), "the late chunk mounts the scene");
-  const stale = context.__gosx.listIssues().filter((issue) => issue.ref === "scene3d" || issue.component === "GoSXScene3D");
+  const stale = context.__gosx.listIssues().filter((issue: PageIssue) => issue.ref === "scene3d" || issue.component === "GoSXScene3D");
   assert.equal(stale.length, 0, "the stale issues are cleared: " + JSON.stringify(stale));
 });
 
@@ -405,7 +414,7 @@ test("all deferred Scene3D entries do not request the scene feature at startup",
   assert.equal(env.context.__gosx.ready, true);
   assert.ok(env.context.__gosx.deferredEngines?.has("scene"));
   assert.equal(env.context.__gosx.engines.has("scene"), false);
-  assert.equal(env.context.__gosx.listIssues().filter(issue => issue.ref === "scene3d").length, 0);
+  assert.equal(env.context.__gosx.listIssues().filter((issue: PageIssue) => issue.ref === "scene3d").length, 0);
 });
 
 // A streamed section sends its islands and engines in a manifest of its own.
@@ -439,7 +448,7 @@ for (const [bundle, source] of [["bootstrap.js", bootstrapSource], ["bootstrap-r
     const runtime = { path: "/runtime.wasm" };
     const { env, mounted } = latePage({ manifest: { ...lateEngine("page", { runtime: "shared" }), runtime } });
     env.document.body.appendChild(mount);
-    const context = env.context as any;
+    const context = env.context;
     // The late section polls every 25 ms. Take the wait out of each poll and
     // hold the runtime back until 500 of them, over 12 seconds, have passed.
     let polls = 0, arrive = () => {};
@@ -449,7 +458,7 @@ for (const [bundle, source] of [["bootstrap.js", bootstrapSource], ["bootstrap-r
       if (delay === 25 && ++polls === 500) arrive();
       return timer(callback, delay === 25 ? 0 : delay, ...args);
     };
-    context.fetch = async (target: any, ...args: unknown[]) => {
+    context.fetch = async (target: { url?: string; toString(): string }, ...args: unknown[]) => {
       if (String(target.url || target).includes("/runtime.wasm")) await slow;
       return load(target, ...args);
     };
@@ -469,7 +478,7 @@ test("a late section that needs the WASM runtime loads it and starts nothing twi
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
   await settle(80);
   assert.deepEqual(mounted, ["page"], env.consoleLogs.error.join("\n"));
-  const fetched = () => env.fetchCalls.filter((call: any) => String(call.url || call).includes("/runtime.wasm")).length;
+  const fetched = () => env.fetchCalls.filter((call) => String(call.url || call).includes("/runtime.wasm")).length;
   assert.equal(fetched(), 0);
   await env.context.__gosx.applyManifestDelta({ ...lateEngine("late-1", { runtime: "shared" }), runtime: manifest.runtime });
   assert.equal(fetched(), 1, env.consoleLogs.error.join("\n"));

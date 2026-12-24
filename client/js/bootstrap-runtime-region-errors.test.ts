@@ -15,6 +15,8 @@ const {
   runScript,
 } = require("./runtime-test-harness.ts");
 
+interface RegionFailure { element: object; url: string; status: number }
+
 test("minified regions retain last good DOM on HTTP errors and recover", async () => {
   const region = new FakeElement("div", null);
   region.setAttribute("data-gosx-region", "");
@@ -32,8 +34,8 @@ test("minified regions retain last good DOM on HTTP errors and recover", async (
       "/fragment": () => responses.shift(),
     },
   });
-  const errors = [];
-  env.document.addEventListener("gosx:region:error", (event) => {
+  const errors: RegionFailure[] = [];
+  env.document.addEventListener("gosx:region:error", (event: { detail: RegionFailure }) => {
     errors.push(event.detail);
   });
 

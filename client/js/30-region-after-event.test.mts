@@ -12,10 +12,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 
 const ts = createRequire(new URL('../runtime/package.json', import.meta.url))('typescript');
-const transpile = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+const transpile = (source: string) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const moduleSrc = [
@@ -35,17 +36,23 @@ const scene3dBridgeSrc = fs.readFileSync(
 // helper of the same name — just enough element shape (getAttribute/
 // setAttribute/hasAttribute/innerHTML/querySelectorAll) for regions.ts's
 // bindRegion + fetchRegion to run against.
-function makeRegion(attrs) {
+function makeRegion(attrs: Record<string, string>) {
   return {
     _attrs: attrs,
     innerHTML: "",
-    getAttribute(n) { return n in this._attrs ? this._attrs[n] : null; },
-    setAttribute(n, value) { this._attrs[n] = String(value); },
-    removeAttribute(n) { delete this._attrs[n]; },
-    hasAttribute(n) { return n in this._attrs; },
+    getAttribute(n: string) { return n in this._attrs ? this._attrs[n] : null; },
+    setAttribute(n: string, value: string) { this._attrs[n] = String(value); },
+    removeAttribute(n: string) { delete this._attrs[n]; },
+    hasAttribute(n: string) { return n in this._attrs; },
     querySelectorAll() { return []; },
   };
 }
+
+type FakeRegion = ReturnType<typeof makeRegion>;
+interface RegionResponse { status?: number; ok?: boolean; headers?: Record<string, string>; json?: unknown; text?: string; }
+type RegionPayload = RegionResponse | ((url: string, init: RequestInit | undefined, fetchCount: number) => RegionResponse | Promise<RegionResponse>);
+interface RegionEvent { type: string; detail: { element: FakeRegion; url: string }; }
+interface ModuleOptions { replaceRuntimeContent?(el: FakeRegion, html: string): boolean; }
 
 // runModule is a trimmed copy of 07-declarative-regions.test.mts's own
 // helper of the same name, dropped to the pieces this file's assertions
@@ -54,29 +61,31 @@ function makeRegion(attrs) {
 // takes the MANAGED gosxHost.dom.replace(el, html) swap path instead of its
 // unmanaged el.innerHTML fallback (see regions.ts: gosxHostCompatibility.read
 // gates which branch runs) — the event must fire after either one.
-function runModule(regions, payload, opts) {
+function runModule(regions: FakeRegion[], payload: RegionPayload, opts?: ModuleOptions) {
   opts = opts || {};
-  const dispatchedEvents = [];
-  const fetches = [];
-  const ctx = {
+  const dispatchedEvents: RegionEvent[] = [];
+  const fetches: { u: string; opts?: RequestInit }[] = [];
+  const ctx: Context = {
     console,
     CustomEvent: class CustomEvent {
-      constructor(type, init) {
+      declare type: string;
+      declare detail: unknown;
+      constructor(type: string, init?: { detail?: unknown }) {
         this.type = type;
         this.detail = init && init.detail;
       }
     },
     encodeURIComponent,
-    fetch: async (u, fetchOpts) => {
+    fetch: async (u: string, fetchOpts?: RequestInit) => {
       fetches.push({ u, opts: fetchOpts });
-      const resolved = (await (typeof payload === "function" ? payload(u, fetchOpts, fetches.length) : payload)) || {};
+      const resolved: RegionResponse = (await (typeof payload === "function" ? payload(u, fetchOpts, fetches.length) : payload)) || {};
       const status = resolved.status != null ? resolved.status : 200;
       const ok = resolved.ok != null ? resolved.ok : (status >= 200 && status < 300);
       const headerMap = resolved.headers || {};
       return {
         ok,
         status,
-        headers: { get: (name) => (headerMap[name] !== undefined ? headerMap[name] : null) },
+        headers: { get: (name: string) => (headerMap[name] !== undefined ? headerMap[name] : null) },
         json: () => Promise.resolve(resolved.json),
         text: () => Promise.resolve(resolved.text),
       };
@@ -86,15 +95,15 @@ function runModule(regions, payload, opts) {
       activeElement: null,
       hidden: false,
       body: {},
-      querySelectorAll: (selector) => (selector === "[data-gosx-region]" ? regions : []),
+      querySelectorAll: (selector: string) => (selector === "[data-gosx-region]" ? regions : []),
       addEventListener: () => {},
       removeEventListener: () => {},
-      dispatchEvent: (event) => {
+      dispatchEvent: (event: RegionEvent) => {
         dispatchedEvents.push(event);
         return true;
       },
       createElement: () => ({ setAttribute() {} }),
-      head: { appendChild: (script) => script },
+      head: { appendChild: (script: object) => script },
     },
     window: {
       __gosx_subscribe_shared_signal: () => () => {},
@@ -150,7 +159,7 @@ test("a 304 not-modified response never dispatches gosx:region:after — nothing
 
 test("a managed gosxHost.dom.replace swap also dispatches gosx:region:after with the swapped element and the fetched URL", async () => {
   const region = makeRegion({ "data-gosx-region-url": "/tree" });
-  const replaceCalls = [];
+  const replaceCalls: { el: FakeRegion; html: string }[] = [];
   const { context, dispatchedEvents } = runModule([region], { text: "<p>managed</p>" }, {
     replaceRuntimeContent: (el, html) => {
       // Stands in for dom.ts's real replaceRuntimeContent: performs the

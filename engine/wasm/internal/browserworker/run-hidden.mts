@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect, attach, evalIn } from "./cdp.mts";
+import type { Connection } from "./cdp.mts";
 
 const [chrome, url, hiddenSecondsArg, portArg] = process.argv.slice(2);
 const hiddenSeconds = Number(hiddenSecondsArg || 25);
@@ -14,7 +15,7 @@ const port = Number(portArg || 9444);
 const profile = mkdtempSync(join(tmpdir(), "engine-worker-hidden-"));
 // No flag here disables background throttling: the point is to see the browser's defaults.
 const proc = spawn(chrome, [`--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-sandbox", "--no-first-run", "--no-default-browser-check", "--disable-search-engine-choice-screen", url], { stdio: "ignore" });
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 // Per tag: the last clock report, and the longest gap between two clock ticks
 // (measured inside the engine) over the reports that arrived since the last snapshot.
@@ -30,28 +31,28 @@ const SNAPSHOT = `(() => {
   return { vis: document.visibilityState, mainTicks: window.__mainTicks, now: performance.now(), last, tickGapMax, reports: all.length };
 })()`;
 
-let c;
+let c: Connection | undefined;
 try {
   for (let i = 0; i < 40 && !c; i++) { try { c = await connect(port); } catch { await sleep(250); } }
   if (!c) throw new Error("could not connect to Chrome");
   let target;
   for (let i = 0; i < 40 && !target; i++) {
-    const { targetInfos } = await c.send("Target.getTargets");
+    const { targetInfos } = await c.send<{ targetInfos: { type: string; url: string; targetId: string }[] }>("Target.getTargets");
     target = targetInfos.find(t => t.type === "page" && t.url.startsWith("http"));
     if (!target) await sleep(250);
   }
   if (!target) throw new Error("page target not found");
   const session = await attach(c, target.targetId);
   const ua = await evalIn(c, session, "navigator.userAgent");
-  const waitFor = async (expr, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (await evalIn(c, session, expr)) return true; await sleep(100); } return false; };
+  const waitFor = async (expr: string, ms: number) => { const end = Date.now() + ms; while (Date.now() < end) { if (await evalIn(c!, session, expr)) return true; await sleep(100); } return false; };
   const ready = await waitFor(`Object.keys(${SNAPSHOT}.last).length >= 3`, 30000);
   await evalIn(c, session, "window.__snapIdx = 0");
   if (!ready) throw new Error("engines did not report");
   await sleep(3000);
-  const samples = [];
-  const take = async label => { samples.push({ label, wall: Date.now(), ...(await evalIn(c, session, SNAPSHOT)) }); };
+  const samples: object[] = [];
+  const take = async (label: string) => { samples.push({ label, wall: Date.now(), ...(await evalIn<object>(c!, session, SNAPSHOT)) }); };
   await take("visible");
-  const { targetId: other } = await c.send("Target.createTarget", { url: "about:blank", newWindow: false });
+  const { targetId: other } = await c.send<{ targetId: string }>("Target.createTarget", { url: "about:blank", newWindow: false });
   await sleep(500);
   await take("hidden+0s");
   const steps = Math.max(1, Math.round(hiddenSeconds / 5));

@@ -11,6 +11,11 @@ const {
   runScript,
 } = require("./runtime-test-harness.ts");
 
+type FakeDocument = import("./runtime-test-harness.ts").FakeDocument;
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type ActionCall = [islandID: string, handler: string, eventJSON: string];
+interface DelegatedListener { type: string; target: FakeDocument | FakeElement; listener(event: object): void }
+
 const source = [
   hostFragmentScope,
   transpileRuntimeSource("../runtime/host/events.ts"),
@@ -26,9 +31,9 @@ test("delegation source carries typed pointer/dataset context and clears current
   button.setAttribute("data-record-id", "r-7");
   root.appendChild(button);
   let contextDuringAction;
-  const calls = [];
+  const calls: ActionCall[] = [];
   const env = createContext({ elements: [root] });
-  env.context.__gosx_action = (...args) => {
+  env.context.__gosx_action = (...args: ActionCall) => {
     calls.push(args);
     contextDuringAction = [env.context.__gosx_current_event, env.context.__gosx_current_handler];
     return 0;
@@ -84,8 +89,8 @@ test("delegation omits typed defaults and type-gates pointer numbers while retai
   button.checked = false;
   button.selectedIndex = 0;
   const env = createContext({ elements: [root] });
-  const calls = [];
-  env.context.__gosx_action = (...args) => { calls.push(args); return 0; };
+  const calls: ActionCall[] = [];
+  env.context.__gosx_action = (...args: ActionCall) => { calls.push(args); return 0; };
   runScript(source, env.context, "30a-tail-event-delegation.js");
   env.context.__gosx_test_setup_event_delegation(root, root.id, [
     { eventType: "click" },
@@ -128,15 +133,15 @@ test("delegation stringifies form values and omits the empty value field", () =>
   input.setAttribute("data-gosx-on-change", "commit");
   root.appendChild(input);
   const env = createContext({ elements: [root] });
-  const calls = [];
-  env.context.__gosx_action = (...args) => { calls.push(args); return 0; };
+  const calls: ActionCall[] = [];
+  env.context.__gosx_action = (...args: ActionCall) => { calls.push(args); return 0; };
   runScript(source, env.context, "30a-tail-event-delegation.js");
   env.context.__gosx_test_setup_event_delegation(root, root.id, [
     { eventType: "input" },
     { eventType: "change" },
   ]);
 
-  input.value = 0;
+  input.value = 0 as unknown as string;
   root.dispatchEvent({ type: "input", target: input });
   input.value = "";
   root.dispatchEvent({ type: "change", target: input });
@@ -164,14 +169,14 @@ test("delegation source transfers drag text and prevents handled dragover/drop",
   root.appendChild(card);
   root.appendChild(lane);
   const env = createContext({ elements: [root] });
-  const calls = [];
-  env.context.__gosx_action = (...args) => { calls.push(args); return 0; };
+  const calls: ActionCall[] = [];
+  env.context.__gosx_action = (...args: ActionCall) => { calls.push(args); return 0; };
   runScript(source, env.context, "30a-tail-event-delegation.js");
   env.context.__gosx_test_setup_event_delegation(root, root.id);
 
   const transfer = {
     value: "",
-    setData(_type, value) { this.value = value; },
+    setData(_type: string, value: string) { this.value = value; },
     getData() { return this.value; },
   };
   root.dispatchEvent({ type: "dragstart", target: card, dataTransfer: transfer });
@@ -199,8 +204,8 @@ test("delegation rejects oversized external drop text before JSON/WASM", () => {
   root.appendChild(authored);
   root.appendChild(external);
   const env = createContext({ elements: [root] });
-  const calls = [];
-  env.context.__gosx_action = (...args) => { calls.push(args); return 0; };
+  const calls: ActionCall[] = [];
+  env.context.__gosx_action = (...args: ActionCall) => { calls.push(args); return 0; };
   runScript(source, env.context, "30a-tail-event-delegation.js");
   env.context.__gosx_test_setup_event_delegation(root, root.id, [{ eventType: "drop" }]);
 
@@ -224,9 +229,9 @@ test("delegation source fans global events out and records their actual listener
   first.setAttribute("data-gosx-on-document-keydown", "firstKey");
   second.setAttribute("data-gosx-on-document-keydown", "secondKey");
   const env = createContext({ elements: [first, second] });
-  const calls = [];
+  const calls: ActionCall[] = [];
   let stop = false;
-  env.context.__gosx_action = (...args) => {
+  env.context.__gosx_action = (...args: ActionCall) => {
     calls.push(args);
     if (stop && args[1] === "firstKey") {
       env.context.__gosx_current_event.__gosx_stop_island_fanout = true;
@@ -237,8 +242,8 @@ test("delegation source fans global events out and records their actual listener
   const firstEntries = env.context.__gosx_test_setup_event_delegation(first, first.id);
   const secondEntries = env.context.__gosx_test_setup_event_delegation(second, second.id);
 
-  assert.equal(firstEntries.find((entry) => entry.type === "keydown" && entry.target === env.document).target, env.document);
-  assert.equal(secondEntries.find((entry) => entry.type === "keydown" && entry.target === env.document).target, env.document);
+  assert.equal(firstEntries.find((entry: DelegatedListener) => entry.type === "keydown" && entry.target === env.document).target, env.document);
+  assert.equal(secondEntries.find((entry: DelegatedListener) => entry.type === "keydown" && entry.target === env.document).target, env.document);
   env.document.dispatchEvent({ type: "keydown", target: env.document.body, key: "k" });
   assert.deepEqual(calls.map((call) => call[1]), ["firstKey", "secondKey"]);
 
@@ -270,8 +275,8 @@ test("delegation treats nested island roots as root and global ownership boundar
   outer.appendChild(ownedGlobal);
 
   const env = createContext({ elements: [outer] });
-  const calls = [];
-  env.context.__gosx_action = (...args) => { calls.push(args); return 0; };
+  const calls: ActionCall[] = [];
+  env.context.__gosx_action = (...args: ActionCall) => { calls.push(args); return 0; };
   runScript(source, env.context, "30a-tail-event-delegation.js");
   const entries = env.context.__gosx_test_setup_event_delegation(outer, outer.id, [
     { eventType: "click" },
@@ -283,7 +288,7 @@ test("delegation treats nested island roots as root and global ownership boundar
   outer.dispatchEvent({ type: "click", target: outerButton });
   assert.deepEqual(calls.map((call) => call[1]), ["outerClick"]);
 
-  assert.equal(entries.filter((entry) => entry.target === env.document).length, 1);
+  assert.equal(entries.filter((entry: DelegatedListener) => entry.target === env.document).length, 1);
   env.document.dispatchEvent({ type: "keydown", target: env.document.body, key: "k" });
   assert.deepEqual(calls.map((call) => call[1]), ["outerClick", "outerGlobal"]);
 });
@@ -306,13 +311,13 @@ test("delegation source attaches only declared de-duplicated events with legacy 
     { eventType: "pointerdown" },
     { eventType: "documentKeyDown" },
   ]);
-  const rootEntries = selectiveEntries.filter((entry) => entry.target === selective);
-  const documentEntries = selectiveEntries.filter((entry) => entry.target === env.document);
-  assert.deepEqual(Array.from(rootEntries, (entry) => entry.type), ["pointerdown"]);
-  assert.deepEqual(Array.from(documentEntries, (entry) => entry.type), ["keydown"]);
+  const rootEntries = selectiveEntries.filter((entry: DelegatedListener) => entry.target === selective);
+  const documentEntries = selectiveEntries.filter((entry: DelegatedListener) => entry.target === env.document);
+  assert.deepEqual(Array.from(rootEntries, (entry: DelegatedListener) => entry.type), ["pointerdown"]);
+  assert.deepEqual(Array.from(documentEntries, (entry: DelegatedListener) => entry.type), ["keydown"]);
 
   const legacyEntries = env.context.__gosx_test_setup_event_delegation(legacy, legacy.id);
-  assert.equal(legacyEntries.filter((entry) => entry.target === legacy).length, 21);
+  assert.equal(legacyEntries.filter((entry: DelegatedListener) => entry.target === legacy).length, 21);
   const modernEntry = JSON.parse('{"events":[]}');
   const oldNullEntry = JSON.parse('{"events":null}');
   assert.equal(env.context.__gosx_test_setup_event_delegation(explicitNone, explicitNone.id, modernEntry.events).length, 0);
@@ -330,12 +335,12 @@ test("wheel, dblclick, contextmenu and lostpointercapture delegate with offsets 
   handle.setAttribute("data-gosx-on-lostpointercapture", "lost");
   handle.getBoundingClientRect = () => ({ left: 100, top: 50, width: 40, height: 200 });
   root.appendChild(handle);
-  const calls = [];
-  const options = [];
+  const calls: ActionCall[] = [];
+  const options: [type: string, options?: AddEventListenerOptions][] = [];
   const env = createContext({ elements: [root] });
-  env.context.__gosx_action = (...args) => { calls.push(args); return 0; };
+  env.context.__gosx_action = (...args: ActionCall) => { calls.push(args); return 0; };
   const add = root.addEventListener.bind(root);
-  root.addEventListener = (type, listener, opts) => { options.push([type, opts]); add(type, listener, opts); };
+  root.addEventListener = (type, listener, opts?: AddEventListenerOptions) => { options.push([type, opts]); add(type, listener, opts); };
   runScript(source, env.context, "30a-tail-event-delegation.js");
   env.context.__gosx_test_setup_event_delegation(root, root.id);
 
@@ -355,7 +360,7 @@ test("wheel, dblclick, contextmenu and lostpointercapture delegate with offsets 
   });
   assert.equal(JSON.parse(calls[2][2]).button, 2);
   assert.equal(JSON.parse(calls[3][2]).pointerID, 3);
-  const wheel = options.find((o) => o[0] === "wheel");
+  const wheel = options.find((o) => o[0] === "wheel")!;
   // The options object is created in the vm realm; compare properties, not identity.
   assert.equal(wheel[1] && wheel[1].capture, false, "wheel listens in the bubble phase");
   assert.equal(wheel[1] && wheel[1].passive, false, "wheel must be a non-passive listener");
@@ -365,10 +370,10 @@ test("wheel, dblclick, contextmenu and lostpointercapture delegate with offsets 
 test("completed touch activates Go button handlers once and preserves drag, form and keyboard behavior", () => {
  const root=new FakeElement("div",null),button=new FakeElement("button",null);root.id="tap-island";button.setAttribute("type","button");button.setAttribute("data-gosx-on-click","raise");root.appendChild(button);
  button.getBoundingClientRect=()=>({left:0,top:0,right:100,bottom:50});
- const env=createContext({elements:[root]}),calls=[];env.context.__gosx_action=(...args)=>{calls.push(args);return 0;};runScript(source,env.context,"tap-events");
+ const env=createContext({elements:[root]}),calls:ActionCall[]=[];env.context.__gosx_action=(...args:ActionCall)=>{calls.push(args);return 0;};runScript(source,env.context,"tap-events");
  env.context.navigator.maxTouchPoints=1;
  const entries=env.context.__gosx_test_setup_event_delegation(root,root.id,[{eventType:"click"}]);
- const emit=(type,extra={})=>{let stopped=false;const event={type,target:button,pointerType:"touch",pointerId:1,clientX:10,clientY:10,timeStamp:100,detail:0,preventDefault(){this.defaultPrevented=true},stopImmediatePropagation(){stopped=true},...extra};for(const e of entries.filter(e=>e.type===type)){e.listener(event);if(stopped)break;}return event;};
+ const emit=(type:string,extra={})=>{let stopped=false;const event:{defaultPrevented?:boolean;[field:string]:unknown}={type,target:button,pointerType:"touch",pointerId:1,clientX:10,clientY:10,timeStamp:100,detail:0,preventDefault(){this.defaultPrevented=true},stopImmediatePropagation(){stopped=true},...extra};for(const e of entries.filter((e:DelegatedListener)=>e.type===type)){e.listener(event);if(stopped)break;}return event;};
  button.click=()=>emit("click");emit("pointerdown");emit("pointerup");assert.equal(calls.length,1);emit("click",{detail:1,timeStamp:110});assert.equal(calls.length,1);const replacement=new FakeElement("button",null);replacement.setAttribute("type","button");replacement.setAttribute("data-gosx-on-click","inverse");root.appendChild(replacement);emit("click",{target:replacement,detail:1,timeStamp:110});assert.equal(calls.length,1,"compatibility touch must not activate the replacement Go button");emit("click",{detail:0});assert.equal(calls.length,2);
  emit("pointerdown");emit("pointerup",{clientX:50});assert.equal(calls.length,2);emit("pointerdown");emit("pointercancel");emit("pointerup");assert.equal(calls.length,2);
  button.setAttribute("disabled","");emit("pointerdown");emit("pointerup");assert.equal(calls.length,2);button.removeAttribute("disabled");button.setAttribute("type","submit");emit("pointerdown");emit("pointerup");assert.equal(calls.length,2);

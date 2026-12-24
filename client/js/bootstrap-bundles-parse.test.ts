@@ -6,9 +6,9 @@ const harness = require("./runtime-test-harness.ts");
 const { readBuilt } = require("./built-runtime.ts");
 const manifest = require("./bootstrap-src/chunks.json");
 
-const names: string[] = manifest.chunks
-  .map((chunk: { name: string }) => chunk.name)
-  .filter((name: string) => name.startsWith("bootstrap"));
+const names = manifest.chunks
+  .map((chunk) => chunk.name)
+  .filter((name) => name.startsWith("bootstrap"));
 
 test("built bootstrap bundles parse as classic scripts", () => {
   for (const name of names) new vm.Script(readBuilt(name), { filename: name });

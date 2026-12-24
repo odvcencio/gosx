@@ -9,10 +9,56 @@ import { evaluateTimeline } from "./motion-evaluator-test-helper.mts";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const source = fs.readFileSync(path.join(repoRoot, "client/js/bootstrap-src/06-motion-core.ts"), "utf8");
 
-function createRuntime(globals = {}) {
+interface MotionValue { get(): number; set(value: number): void; dispose(): void; }
+interface MotionSpring extends MotionValue { setTarget(value: number): void; velocity(): number; }
+interface MotionTween extends MotionValue { to(value: number): void; }
+interface MotionScheduler {
+  request(callback: () => void): number;
+  cancel(id: number): void;
+  on(phase: "read" | "evaluate" | "write", callback: (now: number, delta: number) => void): () => void;
+  registerScene(render: () => void): { setActive(active: boolean): void; invalidate(): void };
+  addContinuous(callback: () => boolean): () => void;
+  observeRect(element: object): () => void;
+  rect(element: object): { top: number } | null;
+  invalidateRects(): void;
+  wake(): void;
+  now(): number;
+}
+interface SceneAdapter { write(): void; pin(): boolean; invalidate(): void; disposeProgram?(program: { id: string }): void; }
+interface MotionRuntime {
+  scheduler: MotionScheduler;
+  signal(value: number): MotionValue;
+  spring(value: number, options: object): MotionSpring;
+  tween(from: number, options: object): MotionTween;
+  timeline(frames: object[], options: object): MotionValue;
+  velocity(signal: MotionValue): MotionValue;
+  get(name: string): number;
+  bind(signal: MotionValue, element: StyledElement, property: string, unit?: string): void;
+  animate(element: StyledElement, keyframes: readonly object[], options: object): { finished: Promise<{ finished: boolean }>; cancel(): void };
+  attachScene(scene: object, adapter: SceneAdapter): void;
+  mountPrograms(root: object): void;
+  disposePrograms(root: object): void;
+}
+interface StyledElement { style: Record<string, string>; }
+
+type EventCallback = (event: object) => void;
+interface MotionWindow {
+  __gosx: { motion?: MotionRuntime };
+  __gosx_runtime_api?: { setSharedSignalValue(): void };
+  scrollX: number;
+  scrollY: number;
+  [name: string]: unknown;
+}
+interface MotionDocument {
+  body: object; documentElement: object; scrollingElement: object;
+  addEventListener(name: string, callback: EventCallback): void;
+  querySelector(selector: string): object | null;
+}
+
+function createRuntime(globals: { window?: object; [name: string]: unknown } = {}) {
   let nextFrameID = 0;
-  const frames = new Map();
-  const listeners = new Map();
+  const frames = new Map<number, FrameRequestCallback>();
+  const listeners = new Map<string, Set<EventCallback>>();
   let clock = 0;
   const body = {
     nodeType: 1,
@@ -20,14 +66,14 @@ function createRuntime(globals = {}) {
     querySelectorAll() { return []; },
     contains() { return false; },
   };
-  const document = {
+  const document: MotionDocument = {
     body,
     documentElement: body,
     scrollingElement: body,
     addEventListener() {},
     querySelector() { return null; },
   };
-  const window = {
+  const window: MotionWindow = {
     __gosx: {},
     scrollX: 0,
     scrollY: 0,
@@ -35,21 +81,21 @@ function createRuntime(globals = {}) {
     innerHeight: 720,
     console,
     matchMedia() { return { matches: false, addEventListener() {} }; },
-    addEventListener(name, callback) {
+    addEventListener(name: string, callback: EventCallback) {
       const set = listeners.get(name) || new Set();
       set.add(callback);
       listeners.set(name, set);
     },
-    requestAnimationFrame(callback) {
+    requestAnimationFrame(callback: FrameRequestCallback) {
       const id = ++nextFrameID;
       frames.set(id, callback);
       return id;
     },
-    cancelAnimationFrame(id) { frames.delete(id); },
+    cancelAnimationFrame(id: number) { frames.delete(id); },
   };
   const windowOverrides = globals.window || {};
   Object.assign(window, windowOverrides);
-  const documentListeners = new Map();
+  const documentListeners = new Map<string, Set<EventCallback>>();
   document.addEventListener = function(name, callback) {
     const set = documentListeners.get(name) || new Set();
     set.add(callback);
@@ -68,17 +114,17 @@ function createRuntime(globals = {}) {
   vm.runInContext(source, context, { filename: "06-motion-core.ts" });
 
   return {
-    motion: window.__gosx.motion,
-    advance(timestamp) {
+    motion: window.__gosx.motion!,
+    advance(timestamp: number) {
       clock = timestamp;
       const pending = Array.from(frames.values());
       frames.clear();
       for (const callback of pending) callback(timestamp);
       return pending.length;
     },
-    setTime(timestamp) { clock = timestamp; },
-    setScroll(x, y) { window.scrollX = x; window.scrollY = y; },
-    dispatchDocument(name, event = {}) { for (const callback of documentListeners.get(name) || []) callback(event); },
+    setTime(timestamp: number) { clock = timestamp; },
+    setScroll(x: number, y: number) { window.scrollX = x; window.scrollY = y; },
+    dispatchDocument(name: string, event = {}) { for (const callback of documentListeners.get(name) || []) callback(event); },
     document,
     window,
     frameCount() { return frames.size; },
@@ -123,7 +169,7 @@ test("the live spring integrator matches every spring_settle Go golden sample", 
     damping: physics.Damping,
     velocity: physics.Velocity,
   });
-  const springDeltas = [];
+  const springDeltas: number[] = [];
   runtime.motion.scheduler.on("evaluate", (_now, delta) => springDeltas.push(delta));
   runtime.advance(0);
   let previousStep = 0;
@@ -171,7 +217,7 @@ test("an active scene reserves one refresh before drawing and releases it on idl
 
 test("the scheduler runs fixed phases, renders registered scenes, and sleeps when idle", () => {
   const runtime = createRuntime();
-  const phases = [];
+  const phases: string[] = [];
   let sceneFrames = 0;
   const scheduler = runtime.motion.scheduler;
   scheduler.request(() => phases.push("request"));
@@ -189,7 +235,7 @@ test("the scheduler runs fixed phases, renders registered scenes, and sleeps whe
 
 test("scheduler.cancel removes callbacks already in the current frame batch", () => {
   const runtime = createRuntime();
-  const calls = [];
+  const calls: string[] = [];
   let second = 0;
   runtime.motion.scheduler.request(() => {
     calls.push("first");
@@ -207,7 +253,7 @@ test("mountPrograms delegates descendant lookup to querySelectorAll", () => {
   const root = {
     nodeType: 1,
     hasAttribute() { return false; },
-    querySelectorAll(selector) {
+    querySelectorAll(selector: string) {
       queries++;
       assert.equal(selector, "[data-gosx-motion-program]");
       return [program];
@@ -219,18 +265,20 @@ test("mountPrograms delegates descendant lookup to querySelectorAll", () => {
 });
 
 test("cached rects use fixed and sticky ancestry without a document mutation observer", () => {
-  const resizeObservers = [];
-  const mutationObservers = [];
+  const resizeObservers: ResizeObserver[] = [];
+  const mutationObservers: MutationObserver[] = [];
   let computedStyleCalls = 0;
   let rectCalls = 0;
   class ResizeObserver {
-    constructor(callback) { this.callback = callback; this.disconnected = false; resizeObservers.push(this); }
-    observe(element) { this.element = element; }
+    declare callback: () => void; declare disconnected: boolean; declare element?: object;
+    constructor(callback: () => void) { this.callback = callback; this.disconnected = false; resizeObservers.push(this); }
+    observe(element: object) { this.element = element; }
     disconnect() { this.disconnected = true; }
   }
   class MutationObserver {
-    constructor(callback) { this.callback = callback; mutationObservers.push(this); }
-    observe(root, options) { this.root = root; this.options = options; }
+    declare callback: () => void; declare root?: object; declare options?: MutationObserverInit;
+    constructor(callback: () => void) { this.callback = callback; mutationObservers.push(this); }
+    observe(root: object, options: MutationObserverInit) { this.root = root; this.options = options; }
     disconnect() {}
   }
   const fixedAncestor = { nodeType: 1, parentElement: null };
@@ -248,11 +296,11 @@ test("cached rects use fixed and sticky ancestry without a document mutation obs
       return { left: 0, top, width: 40, height: 20, right: 40, bottom: top + 20 };
     },
   };
-  let runtime;
+  let runtime: ReturnType<typeof createRuntime>;
   runtime = createRuntime({
     ResizeObserver,
     MutationObserver,
-    window: { getComputedStyle(node) {
+    window: { getComputedStyle(node: object) {
       computedStyleCalls++;
       return { position: node === fixedAncestor ? "fixed" : node === stickyAncestor ? "sticky" : "static" };
     } },
@@ -260,20 +308,20 @@ test("cached rects use fixed and sticky ancestry without a document mutation obs
   const stop = runtime.motion.scheduler.observeRect(element);
   const stopSticky = runtime.motion.scheduler.observeRect(stickyElement);
   runtime.advance(16);
-  assert.equal(runtime.motion.scheduler.rect(element).top, 24);
-  assert.equal(runtime.motion.scheduler.rect(stickyElement).top, 200);
+  assert.equal(runtime.motion.scheduler.rect(element)!.top, 24);
+  assert.equal(runtime.motion.scheduler.rect(stickyElement)!.top, 200);
   assert.equal(mutationObservers.length, 0, "rect caching must not watch the whole document");
   assert.equal(computedStyleCalls, 4, "position ancestry is captured once at observation");
 
   runtime.setScroll(0, 100);
   for (const callback of runtime.listeners.get("scroll") || []) callback({ target: null });
   runtime.advance(32);
-  assert.equal(runtime.motion.scheduler.rect(element).top, 24, "fixed descendants stay anchored to the viewport");
-  assert.equal(runtime.motion.scheduler.rect(stickyElement).top, 100);
+  assert.equal(runtime.motion.scheduler.rect(element)!.top, 24, "fixed descendants stay anchored to the viewport");
+  assert.equal(runtime.motion.scheduler.rect(stickyElement)!.top, 100);
   runtime.setScroll(0, 220);
   for (const callback of runtime.listeners.get("scroll") || []) callback({ target: null });
   runtime.advance(48);
-  assert.equal(runtime.motion.scheduler.rect(stickyElement).top, 20, "sticky descendants track their clamped viewport position");
+  assert.equal(runtime.motion.scheduler.rect(stickyElement)!.top, 20, "sticky descendants track their clamped viewport position");
   assert.equal(computedStyleCalls, 4, "scroll refreshes rects without recomputing position ancestry");
 
   stop();
@@ -303,7 +351,7 @@ test("an interrupted spring keeps its current velocity", () => {
 
 test("a stable PinTo binding invalidates a scene only when its target position changes", () => {
   const runtime = createRuntime();
-  const rect = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
+  const rect = (left: number, top: number, width: number, height: number) => ({ left, top, width, height, right: left + width, bottom: top + height });
   const scene = {
     nodeType: 1,
     getBoundingClientRect() { return rect(0, 0, 600, 400); },
@@ -314,12 +362,12 @@ test("a stable PinTo binding invalidates a scene only when its target position c
     nodeType: 1,
     getBoundingClientRect() { return rect(100, 120, 80, 50); },
   };
-  const selectors = { "#scene": scene, "#target": target };
+  const selectors: Record<string, object> = { "#scene": scene, "#target": target };
   const program = {
     nodeType: 1,
     children: [],
-    hasAttribute(name) { return name === "data-gosx-motion-program"; },
-    getAttribute(name) {
+    hasAttribute(name: string) { return name === "data-gosx-motion-program"; },
+    getAttribute(name: string) {
       return name === "data-gosx-motion-program" ? JSON.stringify({
         version: 1,
         id: "pin-test",
@@ -327,7 +375,7 @@ test("a stable PinTo binding invalidates a scene only when its target position c
         pins: [{ scene: "#scene", node: "badge", element: "#target" }],
       }) : null;
     },
-    querySelectorAll(selector) { return selectors[selector] ? [selectors[selector]] : []; },
+    querySelectorAll(selector: string) { return selectors[selector] ? [selectors[selector]] : []; },
   };
   let invalidations = 0;
   let pins = 0;
@@ -359,7 +407,7 @@ test("delayed and staggered motion holds its first frame after an idle period", 
   assert.equal(runtime.frameCount(), 0);
   runtime.setTime(5000);
   runtime.motion.scheduler.now = () => 100;
-  const first = { style: {} }, second = { style: {} };
+  const first: StyledElement = { style: {} }, second: StyledElement = { style: {} };
   runtime.motion.animate(first, [{ opacity: 0 }, { opacity: 1 }], { duration: 100, delay: 100, easing: "linear" });
   runtime.motion.animate(second, [{ opacity: 0 }, { opacity: 1 }], { duration: 100, delay: 200, easing: "linear" });
   assert.equal(first.style.opacity, "0", "backwards fill applies immediately");
@@ -377,7 +425,7 @@ test("delayed and staggered motion holds its first frame after an idle period", 
 
 test("Motion keeps its initial keyframe during delay, samples intermediate keys, and applies easing", () => {
   const runtime = createRuntime();
-  const element = { style: {} };
+  const element: StyledElement = { style: {} };
   runtime.motion.animate(element, [
     { opacity: 0.2 },
     { opacity: 0.4 },
@@ -389,14 +437,14 @@ test("Motion keeps its initial keyframe during delay, samples intermediate keys,
   runtime.advance(150);
   assert.ok(Math.abs(Number(element.style.opacity) - 0.3) < 1e-9, "the first half samples the middle keyframe segment");
 
-  const eased = { style: {} };
+  const eased: StyledElement = { style: {} };
   runtime.motion.animate(eased, [{ opacity: 0 }, { opacity: 1 }], { duration: 100, easing: "ease-out" });
   runtime.advance(200);
   assert.ok(Math.abs(Number(eased.style.opacity) - 0.75) < 1e-9, "ease-out changes the midpoint from linear 0.5 to 0.75");
 });
 
 test("fallback motion interpolates every transform component without mutating authored frames", async () => {
-  const runtime = createRuntime(), element = {style: {}};
+  const runtime = createRuntime(), element: StyledElement = {style: {}};
   const frames = Object.freeze([
     Object.freeze({opacity: 0, transform: "translate3d(2px, 4px, 6px) rotate(0rad) scale(1) perspective(500px)"}),
     Object.freeze({opacity: 1, transform: "translate3d(10px, 12px, 14px) rotate(1rad) scale(3) perspective(600px)"}),
@@ -430,7 +478,7 @@ test("a spring waking an idle scheduler starts like a fresh scheduler", () => {
     fresh.setTime(5000);
     const woke = idle.motion.spring(0, { to: 100 });
     const initial = fresh.motion.spring(0, { to: 100 });
-    const deltas = [];
+    const deltas: number[] = [];
     idle.motion.scheduler.on("evaluate", (_now, delta) => deltas.push(delta));
     idle.advance(5016);
     fresh.advance(5016);
@@ -455,11 +503,11 @@ test("reduced-motion static resolves signal bindings to their final values and k
   assert.equal(keys.get(), 1);
   assert.equal(runtime.frameCount(), 0, "static values do not schedule animation frames");
 
-  const element = { style: { opacity: "0.6" } };
+  const element: StyledElement = { style: { opacity: "0.6" } };
   runtime.motion.animate(element, [{ opacity: 1 }, { opacity: 0.2 }], { duration: 100, reducedMotion: "static" });
   assert.equal(element.style.opacity, "0.6", "static DOM motion cannot make content less visible than its natural opacity");
 
-  const bound = { style: {} };
+  const bound: StyledElement = { style: {} };
   const program = programElement({
     version: 1,
     id: "static-program",
@@ -473,7 +521,7 @@ test("reduced-motion static resolves signal bindings to their final values and k
 
 test("cancel restores original inline styles and the original CSS transition", () => {
   const runtime = createRuntime();
-  const element = { style: { opacity: "0.8", transform: "rotate(1deg)", transition: "opacity 200ms" } };
+  const element: StyledElement = { style: { opacity: "0.8", transform: "rotate(1deg)", transition: "opacity 200ms" } };
   const animation = runtime.motion.animate(element, [
     { opacity: 0, transform: "translate3d(0px, 10px, 0px)" },
     { opacity: 1, transform: "translate3d(0px, 0px, 0px)" },
@@ -501,13 +549,13 @@ test("derived velocity returns zero after its input stops changing", () => {
   assert.equal(velocity.get(), 0);
 });
 
-function programElement(program, selectors = {}) {
+function programElement(program: object, selectors: Record<string, object> = {}) {
   return {
     nodeType: 1,
     children: [],
-    hasAttribute(name) { return name === "data-gosx-motion-program"; },
-    getAttribute(name) { return name === "data-gosx-motion-program" ? JSON.stringify(program) : null; },
-    querySelectorAll(selector) { return selectors[selector] ? [selectors[selector]] : []; },
+    hasAttribute(name: string) { return name === "data-gosx-motion-program"; },
+    getAttribute(name: string) { return name === "data-gosx-motion-program" ? JSON.stringify(program) : null; },
+    querySelectorAll(selector: string) { return selectors[selector] ? [selectors[selector]] : []; },
   };
 }
 
@@ -538,10 +586,11 @@ test("a time program created after idle starts from the current performance cloc
 });
 
 test("program disposal releases shared pointer and pin rect observers only after the last user", () => {
-  const observers = [];
+  const observers: ResizeObserver[] = [];
   class ResizeObserver {
-    constructor(callback) { this.callback = callback; this.disconnected = false; observers.push(this); }
-    observe(element) { this.element = element; }
+    declare callback: () => void; declare disconnected: boolean; declare element?: object;
+    constructor(callback: () => void) { this.callback = callback; this.disconnected = false; observers.push(this); }
+    observe(element: object) { this.element = element; }
     disconnect() { this.disconnected = true; }
   }
   const runtime = createRuntime({ ResizeObserver });
@@ -574,14 +623,14 @@ test("program disposal releases adapters attached before or after motion program
   const target = { nodeType: 1, getBoundingClientRect() { return { left: 20, top: 30, width: 40, height: 20 }; } };
   const selectors = { "#scene": scene, "#target": target };
   const makeAdapter = () => {
-    const disposed = [];
+    const disposed: string[] = [];
     return {
       disposed,
       adapter: {
         write() {},
         pin() { return false; },
         invalidate() {},
-        disposeProgram(record) { disposed.push(record.id); },
+        disposeProgram(record: { id: string }) { disposed.push(record.id); },
       },
     };
   };
@@ -614,18 +663,21 @@ test("program disposal releases adapters attached before or after motion program
 });
 
 test("soft navigation disposes time and rect work and lets the scheduler sleep", () => {
-  const resizeObservers = [];
-  const mutationObservers = [];
+  const resizeObservers: ResizeObserver[] = [];
+  const mutationObservers: MutationObserver[] = [];
   class ResizeObserver {
-    constructor(callback) { this.callback = callback; this.disconnected = false; resizeObservers.push(this); }
-    observe(element) { this.element = element; }
+    declare callback: () => void; declare disconnected: boolean; declare element?: object;
+    constructor(callback: () => void) { this.callback = callback; this.disconnected = false; resizeObservers.push(this); }
+    observe(element: object) { this.element = element; }
     disconnect() { this.disconnected = true; }
   }
   class MutationObserver {
-    constructor(callback) { this.callback = callback; this.disconnected = false; mutationObservers.push(this); }
-    observe(root, options) { this.root = root; this.options = options; }
+    declare callback: (records: object[], observer: MutationObserver) => void; declare disconnected: boolean;
+    declare root?: object; declare options?: MutationObserverInit;
+    constructor(callback: MutationObserver["callback"]) { this.callback = callback; this.disconnected = false; mutationObservers.push(this); }
+    observe(root: object, options: MutationObserverInit) { this.root = root; this.options = options; }
     disconnect() { this.disconnected = true; }
-    trigger(records) { this.callback(records, this); }
+    trigger(records: object[]) { this.callback(records, this); }
   }
   const target = {
     nodeType: 1,
@@ -663,7 +715,7 @@ test("soft navigation disposes time and rect work and lets the scheduler sleep",
 
 test("program bindings reject unsafe style properties and units in JavaScript", () => {
   const runtime = createRuntime();
-  const element = { style: {} };
+  const element: StyledElement = { style: {} };
   const program = programElement({
     version: 1,
     id: "binding-allowlist",
@@ -682,12 +734,12 @@ test("program bindings reject unsafe style properties and units in JavaScript", 
   assert.equal(element.style["--safe"], undefined);
   assert.equal(element.style.opacity, "0", "valid bindings continue to write");
 
-  const unsafeProperty = { style: {} };
+  const unsafeProperty: StyledElement = { style: {} };
   runtime.motion.bind(runtime.motion.signal(1), unsafeProperty, "cssText");
   runtime.advance(32);
   assert.equal(unsafeProperty.style.cssText, undefined, "direct DOM bindings share the property allow-list");
 
-  const unsafeUnit = { style: {} };
+  const unsafeUnit: StyledElement = { style: {} };
   runtime.motion.bind(runtime.motion.signal(1), unsafeUnit, "--unsafe", ";display:none");
   runtime.advance(48);
   assert.equal(unsafeUnit.style["--unsafe"], undefined, "direct DOM bindings share the unit allow-list");

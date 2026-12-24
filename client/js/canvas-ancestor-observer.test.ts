@@ -14,10 +14,10 @@ function harness() {
   const disposeEnd = source.indexOf("function paintEngineSurfaceMissing(", disposeStart);
   const timers = new Map();
   let next = 0;
-  const context = {
+  const context: import("node:vm").Context = {
     window: { devicePixelRatio: 1 }, surfaceInstances: new Map(),
-    setTimeout(callback) { const id = ++next; timers.set(id, callback); return id; },
-    clearTimeout(id) { timers.delete(id); },
+    setTimeout(callback: () => void) { const id = ++next; timers.set(id, callback); return id; },
+    clearTimeout(id: number) { timers.delete(id); },
   };
   vm.createContext(context);
   vm.runInContext(source.slice(sizingStart, sizingEnd) + source.slice(disposeStart, disposeEnd), context);
@@ -175,7 +175,7 @@ function removalHarness() {
     window: { devicePixelRatio: 1, __gosx_dispose_engine_surface(id: string) { disposed.push(id); } },
     document: {
       documentElement: root,
-      contains(node: unknown) { return root.contains(node); },
+      contains(node: import("./runtime-test-harness.ts").FakeNode | null) { return root.contains(node); },
       createElement(tag: string) { return new FakeElement(tag, null); },
       body: root,
     },

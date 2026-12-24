@@ -3,11 +3,20 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { bootWorkbench, FakeElement, flushAsyncWork, keydown, subscribe } from "./50-workbench-commands.test.mts";
 import { readBuilt } from "./built-runtime.mts";
+import type { RuntimeTestOptions } from "./runtime-test-harness.ts";
+
+type WorkbenchEnv = ReturnType<typeof bootWorkbench>;
+type WorkbenchElement = InstanceType<typeof FakeElement>;
+type DragHandle = WorkbenchElement & { capture?: number | null };
+type DragPageOptions = Pick<RuntimeTestOptions, "manifest" | "fetchRoutes"> & { contract?: Record<string, string> };
+interface DragEnd { signal: string; value: number; commit: boolean }
+type PointerFields = { pointerId?: number; clientX?: number; clientY?: number; button?: number; isPrimary?: boolean; altKey?: boolean };
+type PointerFixture = PointerFields & { type: string; target: WorkbenchElement; prevented?: boolean; preventDefault(): void };
 
 export const INPUT_URL = "/hashed/bootstrap-controller-input.ef01.js";
 export const inputSource = readBuilt("bootstrap-controller-input.js");
-export function handle(attrs = {}) {
-  const el = new FakeElement("div", null);
+export function handle(attrs: Record<string, string | number> = {}) {
+  const el: DragHandle = new FakeElement("div", null);
   el.setAttribute("data-gosx-drag", "$mix.vol");
   el.setAttribute("role", "slider"); el.setAttribute("tabindex", "0");
   for (const [key, value] of Object.entries(attrs)) el.setAttribute("data-gosx-drag-" + key, value);
@@ -16,17 +25,17 @@ export function handle(attrs = {}) {
   el.releasePointerCapture = () => { el.capture = null; };
   return el;
 }
-export function bootHandles(elements, extra = {}) {
+export function bootHandles(elements: WorkbenchElement[], extra: DragPageOptions = {}) {
   return bootWorkbench({ ...extra, elements, contract: { bootstrapControllerInputPath: INPUT_URL, ...extra.contract },
     fetchRoutes: { [INPUT_URL]: { text: inputSource }, ...extra.fetchRoutes } });
 }
-export function pointer(env, type, target, fields = {}) {
-  const event = { type, target, pointerId: 1, clientX: 20, clientY: 100,
+export function pointer(env: WorkbenchEnv, type: string, target: WorkbenchElement, fields: PointerFields = {}) {
+  const event: PointerFixture = { type, target, pointerId: 1, clientX: 20, clientY: 100,
     preventDefault() { this.prevented = true; }, ...fields };
   env.document.dispatchEvent(event); return event;
 }
-function ends(env, el) {
-  const seen = [];
+function ends(env: WorkbenchEnv, el: WorkbenchElement) {
+  const seen: DragEnd[] = [];
   el.addEventListener("gosx:drag:end", e => seen.push(JSON.parse(JSON.stringify(e.detail))));
   return seen;
 }
@@ -35,8 +44,8 @@ for (const reason of ["Escape", "pointercancel", "lostpointercapture", "blur"]) 
   const el = handle({ axis: "x", min: 160, max: 640, step: 8, scale: 1, end: "$mix.commit" });
   el.clientWidth = el.clientHeight = 8;
   const env = bootHandles([el]);
-  const load = env.document.scriptLoader;
-  let resolveInput;
+  const load = env.document.scriptLoader!;
+  let resolveInput!: () => void;
   env.document.scriptLoader = (src, script) => {
     if (src === INPUT_URL) resolveInput = () => load(src, script);
     else load(src, script);
@@ -67,7 +76,7 @@ for (const reason of ["Escape", "pointercancel", "lostpointercapture", "blur"]) 
   pointer(env, "pointerdown", el); await flushAsyncWork();
   assert.equal(el.capture, 1);
   pointer(env, "pointermove", el, { clientX: 28 }); pointer(env, "pointerup", el, { clientX: 28 });
-  assert.equal(el.getAttribute("aria-valuenow"), "288"); assert.equal(finished.at(-1).commit, true);
+  assert.equal(el.getAttribute("aria-valuenow"), "288"); assert.equal(finished.at(-1)!.commit, true);
   await env.context.__gosx_dispose_page();
 });
 
@@ -113,7 +122,7 @@ test("pointer moves, fine adjustment, commit, Escape and reset use the hashed in
   pointer(env, "pointermove", el, { pointerId: 2, clientY: 80, altKey: true });
   assert.equal(values.at(-1), 0.69); keydown(env, { key: "Escape" });
   assert.equal(values.at(-1), 0.7); assert.deepEqual(finished.at(-1), { signal: "$mix.vol", value: 0.7, commit: false });
-  pointer(env, "dblclick", el); assert.equal(values.at(-1), 0.75); assert.equal(finished.at(-1).commit, true);
+  pointer(env, "dblclick", el); assert.equal(values.at(-1), 0.75); assert.equal(finished.at(-1)!.commit, true);
 });
 
 for (const reason of ["pointercancel", "lostpointercapture", "blur", "dispose"]) test(`pointer ${reason} restores the start and releases listeners`, async () => {
@@ -137,7 +146,7 @@ test("keyboard commits support bounds, fine steps, reset and axis filtering", as
   const env = bootHandles([el]); await flushAsyncWork(); env.context.__gosx.workbench.debug.setSignal("$mix.vol", 0.5);
   const values = subscribe(env, "$mix.vol"), finished = ends(env, el);
   for (const [fields, value] of [[{ key: "ArrowRight" }, 0.55], [{ key: "ArrowLeft", shiftKey: true }, 0.05],
-    [{ key: "ArrowRight", altKey: true }, 0.055], [{ key: "PageUp" }, 0.555], [{ key: "End" }, 1], [{ key: "Home" }, 0], [{ key: "Backspace" }, 0.5], [{ key: "Delete" }, 0.5]]) {
+    [{ key: "ArrowRight", altKey: true }, 0.055], [{ key: "PageUp" }, 0.555], [{ key: "End" }, 1], [{ key: "Home" }, 0], [{ key: "Backspace" }, 0.5], [{ key: "Delete" }, 0.5]] as const) {
     assert.equal(keydown(env, { ...fields, target: el }).prevented, true); assert.equal(values.at(-1), value);
   }
   assert.equal(keydown(env, { key: "ArrowUp", target: el }).prevented, false);

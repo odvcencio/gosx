@@ -2,7 +2,7 @@
 // protocol against a native engine in a desktop host (window.gosxDesktop) as
 // against a Worker, and the islands' signals and calls cannot tell the two apart.
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
@@ -10,23 +10,63 @@ const { transpileRuntimeSource } = require("../../js/runtime-source.ts");
 
 const source = transpileRuntimeSource("../runtime/host/engine-worker.ts");
 const tick = () => new Promise(resolve => setImmediate(resolve));
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const plain = v => JSON.parse(JSON.stringify(v));
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const plain = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+
+// A message of the worker protocol (docs/engine-worker.md).
+type WireMessage = import("./engine-worker.test.ts").WireMessage & { json?: string };
+type EngineEntry = import("./engine-worker.test.ts").EngineEntry;
+type PageHost = import("./engine-worker.test.ts").PageHost;
+type PageListener = import("./engine-worker.test.ts").PageListener;
+type PageWindow = import("./engine-worker.test.ts").PageWindow;
+type PendingEngine = import("./engine-worker.test.ts").PendingEngine;
+type SignalWrite<T = unknown> = import("./engine-worker.test.ts").SignalWrite<T>;
+type StartedEngine = import("./engine-worker.test.ts").StartedEngine;
+type ThreadReport = import("./engine-worker.test.ts").ThreadReport;
 
 class FakeWorker {
-  constructor(url, options) { this.url = url; this.options = options; this.sent = []; this.terminated = false; FakeWorker.all.push(this); }
-  postMessage(msg) { this.sent.push(msg); }
+  declare static all: FakeWorker[];
+  declare url: string; declare options: WorkerOptions; declare sent: WireMessage[]; declare terminated: boolean;
+  // The page sets both handlers right after it creates the worker.
+  declare onmessage: (event: { data: WireMessage }) => void;
+  declare onerror: (event: { message: string; preventDefault(): void }) => void;
+  constructor(url: string, options: WorkerOptions) { this.url = url; this.options = options; this.sent = []; this.terminated = false; FakeWorker.all.push(this); }
+  postMessage(msg: WireMessage) { this.sent.push(msg); }
   terminate() { this.terminated = true; }
 }
 FakeWorker.all = [];
 
+// An attach request has the engine's id and start-up fields. A post has the id, the session and one message.
+interface BridgePayload { id: string; session?: string; msg?: WireMessage }
+interface AttachAnswer { v: number; session?: string }
+type BridgeHandler = (event: { id: string; session?: string; msg: WireMessage }) => void;
+interface FakeDesktop {
+  calls: { method: string; payload: BridgePayload }[];
+  sessions: Map<string, string>;
+  attachAnswer(request: BridgePayload): AttachAnswer | Promise<AttachAnswer>;
+  postError?(msg: WireMessage): boolean;
+  call(method: string, payload: BridgePayload): Promise<AttachAnswer | undefined>;
+  on(method: string, handler: BridgeHandler): () => void;
+  listenerCount(method: string): number;
+  hostSays(id: string, msg: WireMessage, session?: string): void;
+  posts(): WireMessage[];
+  postsOf(t: string): WireMessage[];
+  discoveryCalls?: number;
+  hasMethod?(method: string): boolean;
+  refreshMethods?(): Promise<string[]>;
+}
+interface DesktopOptions {
+  attachAnswer?: FakeDesktop["attachAnswer"]; omitSession?: boolean;
+  discovery?: boolean; cachedMethods?: string[]; refreshedMethods?: string[]; refreshMethods?: () => Promise<string[]>;
+}
+
 // A desktop bridge whose host side is scripted by the test. It records the
 // page's requests and lets the test answer them and emit host events.
-function fakeDesktop(opts = {}) {
-  const listeners = new Map();
-  const sessions = new Map();
+function fakeDesktop(opts: DesktopOptions = {}) {
+  const listeners = new Map<string, Set<BridgeHandler>>();
+  const sessions = new Map<string, string>();
   let nextSession = 0;
-  const api = {
+  const api: FakeDesktop = {
     calls: [],
     sessions,
     attachAnswer: opts.attachAnswer || (() => ({ v: 2 })),
@@ -42,7 +82,7 @@ function fakeDesktop(opts = {}) {
           });
         } catch (error) { return Promise.reject(error); }
       }
-      if (api.postError && method === "gosx.engine.post" && api.postError(payload.msg)) return Promise.reject(Object.assign(new Error("post refused"), { code: "bridge.rate_limited" }));
+      if (api.postError && method === "gosx.engine.post" && api.postError(payload.msg!)) return Promise.reject(Object.assign(new Error("post refused"), { code: "bridge.rate_limited" }));
       return Promise.resolve(undefined);
     },
     on(method, handler) {
@@ -53,30 +93,30 @@ function fakeDesktop(opts = {}) {
     listenerCount: method => (listeners.get(method) || new Set()).size,
     // Host to page: one event carrying a worker-protocol message.
     hostSays(id, msg, session = sessions.get(id)) { for (const fn of Array.from(listeners.get("gosx.engine.msg") || [])) fn({ id, session, msg }); },
-    posts: () => api.calls.filter(c => c.method === "gosx.engine.post").map(c => c.payload.msg),
+    posts: () => api.calls.filter(c => c.method === "gosx.engine.post").map(c => c.payload.msg!),
     postsOf: t => api.posts().filter(m => m.t === t),
   };
   if (opts.discovery) {
     api.discoveryCalls = 0;
     api.hasMethod = method => (opts.cachedMethods || []).includes(method);
     api.refreshMethods = () => {
-      api.discoveryCalls++;
+      api.discoveryCalls!++;
       return opts.refreshMethods ? opts.refreshMethods() : Promise.resolve(opts.refreshedMethods || []);
     };
   }
   return api;
 }
 
-function bootPage(opts = {}) {
+function bootPage(opts: { noWorker?: boolean; desktop?: FakeDesktop; disableNative?: boolean } = {}) {
   FakeWorker.all = [];
-  const issues = [], docEvents = [], signalWrites = [], listeners = {};
-  const win = {
+  const issues: { code: string }[] = [], docEvents: { type: string }[] = [], signalWrites: SignalWrite[] = [], listeners: Record<string, PageListener[]> = {};
+  const win: PageWindow & Record<string, unknown> = {
     __gosx: {
       reportIssue: i => issues.push(i),
       document: { get: () => ({ assets: { runtime: { standardGoWasmExecPath: "/x/wasm_exec.js", bootstrapFeatureEngineWorkerPath: "/x/worker.js" } } }) },
     },
     __gosx_emit: () => {},
-    __gosx_set_shared_signal: (name, json) => { signalWrites.push([name, JSON.parse(json)]); return ""; },
+    __gosx_set_shared_signal: (name: string, json: string) => { signalWrites.push([name, JSON.parse(json)]); return ""; },
     Worker: opts.noWorker ? undefined : FakeWorker,
     gosxDesktop: opts.desktop,
     __gosx_engine_native_disable: opts.disableNative,
@@ -84,27 +124,38 @@ function bootPage(opts = {}) {
   };
   const document = {
     hidden: false, baseURI: "https://app.test/play/", currentScript: { src: "https://app.test/x/worker.js" },
-    addEventListener: (name, fn) => { (listeners[name] = listeners[name] || []).push(fn); }, removeEventListener() {}, dispatchEvent: e => docEvents.push(e),
+    addEventListener: (name: string, fn: PageListener) => { (listeners[name] = listeners[name] || []).push(fn); }, removeEventListener() {}, dispatchEvent: (e: { type: string }) => docEvents.push(e),
     getElementById: () => null,
   };
-  class CustomEvent { constructor(type, init) { this.type = type; this.detail = init && init.detail; } }
+  class CustomEvent { declare type: string; declare detail: unknown; constructor(type: string, init?: CustomEventInit) { this.type = type; this.detail = init && init.detail; } }
   const context = vm.createContext({
     window: win, document, location: { href: "https://app.test/play/" }, console, URL, CustomEvent, Worker: win.Worker,
     performance: { timeOrigin: 1000, now: () => 5 }, TextDecoder, TextEncoder, ArrayBuffer, Uint8Array, JSON, Promise, Map, Set, Math, Number, String, Object, Array, Error,
     setTimeout, clearTimeout, setInterval, clearInterval, isFinite,
   });
-  let factory;
+  let factory!: (api: object) => void;
   win.__gosx_register_bootstrap_feature = (name, f) => { factory = f; };
   vm.runInContext(source, context, { filename: "engine-worker.ts" });
   factory({});
-  const hide = hidden => { document.hidden = hidden; for (const fn of listeners.visibilitychange || []) fn({}); };
-  return { win, signalWrites, issues, docEvents, hide, host: win.__gosx.engineWorker };
+  const hide = (hidden: boolean) => { document.hidden = hidden; for (const fn of listeners.visibilitychange || []) fn({}); };
+  return { win, signalWrites, issues, docEvents, hide, host: win.__gosx.engineWorker! };
 }
 
-const ENTRY = { id: "gosx-engine-sim", component: "Sim", kind: "worker", programRef: "/gosx/engines/sim.wasm", runtime: "go-wasm", thread: "worker", props: { seed: 7 }, capabilities: ["wasm"] };
+const ENTRY: EngineEntry = { id: "gosx-engine-sim", component: "Sim", kind: "worker", programRef: "/gosx/engines/sim.wasm", runtime: "go-wasm", thread: "worker",
+  props: { seed: 7 }, capabilities: ["wasm"] };
+
+interface FakeContext extends ThreadReport {
+  calls: unknown[][]; subs: { name: string; cb(json: string, name?: string): void }[];
+  gone?: boolean; values?: Record<string, unknown>;
+  isCurrent(): boolean;
+  setSignalsJSON(text: string, changedOnly: boolean): void;
+  setSignal(name: string, value: unknown): void;
+  getSignal(name: string): unknown;
+  subscribeSignalJSON(name: string, cb: (json: string, name?: string) => void): () => void;
+}
 
 function fakeCtx() {
-  const ctx = {
+  const ctx: FakeContext = {
     isCurrent: () => !ctx.gone, calls: [], subs: [],
     setSignalsJSON: (text, changedOnly) => ctx.calls.push(["setSignalsJSON", text, changedOnly]),
     setSignal: (name, value) => ctx.calls.push(["setSignal", name, value]),
@@ -114,8 +165,10 @@ function fakeCtx() {
   return ctx;
 }
 
-const statusOf = page => name => page.signalWrites.filter(w => w[0] === "$gosx.engine." + ENTRY.id).map(w => w[1]);
-const lastStatus = page => { const all = statusOf(page)(); return all[all.length - 1]; };
+type FakePage = ReturnType<typeof bootPage>;
+const statusOf = (page: FakePage) => (name?: string) => page.signalWrites.filter((w): w is SignalWrite<{ State: string; Thread: string }> => w[0] === "$gosx.engine." + ENTRY.id).map(w => w[1]);
+interface CallResult { ID: number; Error: string }
+const lastStatus = (page: FakePage) => { const all = statusOf(page)(); return all[all.length - 1]; };
 
 // ---------------------------------------------------------------------------
 // Choosing the transport
@@ -150,8 +203,8 @@ test("a desktop host with a native engine runs it: attach, then booted, no Worke
   assert.equal(FakeWorker.all.length, 0, "a native engine needs no Worker");
   assert.equal(typeof out.factory, "function");
   const attach = desktop.calls.find(c => c.method === "gosx.engine.attach");
-  assert.deepEqual(plain(attach.payload), { id: "gosx-engine-sim", component: "Sim", props: { seed: 7 }, hidden: false });
-  assert.equal(page.host.get(ENTRY.id).thread, "native");
+  assert.deepEqual(plain(attach!.payload), { id: "gosx-engine-sim", component: "Sim", props: { seed: 7 }, hidden: false });
+  assert.equal(page.host.get(ENTRY.id)!.thread, "native");
   assert.equal(lastStatus(page).Thread, "native");
   assert.equal(lastStatus(page).State, "booting");
 });
@@ -234,7 +287,7 @@ test("a host speaking another protocol version is refused and the page falls bac
 });
 
 test("ForceWorkerFallback and the disable switch skip the native engine", async () => {
-  for (const [entry, opts] of [[{ ...ENTRY, forceWorkerFallback: true }, {}], [ENTRY, { disableNative: true }]]) {
+  for (const [entry, opts] of [[{ ...ENTRY, forceWorkerFallback: true }, {}], [ENTRY, { disableNative: true }]] as const) {
     const desktop = fakeDesktop();
     const page = bootPage({ desktop, ...opts });
     const resolved = page.host.resolve(entry, {}, async () => ({ factory: () => ({}), moduleRecord: null }));
@@ -257,33 +310,43 @@ test("a required worker engine still runs natively when the host has it", async 
 // The same page behavior from both transports
 // ---------------------------------------------------------------------------
 
+interface Transport {
+  name: string; thread: string; page: FakePage; worker?: FakeWorker; desktop?: FakeDesktop;
+  start(entry?: EngineEntry): Promise<StartedEngine>;
+  say(msg: WireMessage): void;
+  batch(json: string, seq?: number): void;
+  sent(): WireMessage[];
+  sentOf(t: string): WireMessage[];
+  crash(): void;
+}
+
 // Each transport gives the test the engine's side of the conversation.
-function workerTransport() {
+function workerTransport(): Transport {
   const page = bootPage({});
   return {
     name: "worker", thread: "worker", page,
     async start(entry = ENTRY) {
-      const resolved = page.host.resolve(entry, {}, async () => assert.fail("no fallback"));
+      const resolved = page.host.resolve(entry, {}, async () => assert.fail("no fallback")) as Promise<StartedEngine>;
       await tick();
       this.worker = FakeWorker.all[0];
       this.worker.onmessage({ data: { t: "booted", v: 1 } });
       return resolved;
     },
-    say(msg) { this.worker.onmessage({ data: msg }); },
+    say(msg) { this.worker!.onmessage({ data: msg }); },
     // A view batch: a worker sends transferred bytes.
     batch(json, seq) { const buf = new TextEncoder().encode(json).buffer; this.say({ t: "signals", changedOnly: true, buf, seq }); },
     sent: () => FakeWorker.all[0].sent,
     sentOf(t) { return this.sent().filter(m => m.t === t); },
-    crash() { this.worker.onerror({ message: "oom", preventDefault() {} }); },
+    crash() { this.worker!.onerror({ message: "oom", preventDefault() {} }); },
   };
 }
 
-function nativeTransport() {
+function nativeTransport(): Transport & { desktop: FakeDesktop } {
   const desktop = fakeDesktop();
   const page = bootPage({ desktop, noWorker: true });
   return {
     name: "native", thread: "native", page, desktop,
-    async start(entry = ENTRY) { return page.host.resolve(entry, {}, async () => assert.fail("no fallback")); },
+    async start(entry = ENTRY) { return page.host.resolve(entry, {}, async () => assert.fail("no fallback")) as Promise<StartedEngine>; },
     say(msg) { desktop.hostSays(ENTRY.id, msg); },
     // A view batch: the native host sends text.
     batch(json, seq) { this.say({ t: "signals", changedOnly: true, text: json, seq }); },
@@ -293,7 +356,7 @@ function nativeTransport() {
   };
 }
 
-async function mountOn(tr, entry = ENTRY) {
+async function mountOn(tr: Transport, entry = ENTRY) {
   const out = await tr.start(entry);
   const ctx = fakeCtx();
   const handleP = out.factory(ctx);
@@ -326,7 +389,7 @@ for (const make of [workerTransport, nativeTransport]) {
     tr.batch('{"$bv.hud":{"Day":1}}', 3);
     assert.deepEqual(ctx.calls, [["setSignalsJSON", '{"$bv.hud":{"Day":1}}', true]]);
     assert.deepEqual(plain(tr.sentOf("ack")), [{ t: "ack", seq: 3, ok: true }]);
-    assert.equal(tr.page.host.get(ENTRY.id).stats().signalBatches, 1);
+    assert.equal(tr.page.host.get(ENTRY.id)!.stats().signalBatches, 1);
   });
 
   test(`${label}: a batch the page rejects is acknowledged as rejected`, async () => {
@@ -359,7 +422,7 @@ for (const make of [workerTransport, nativeTransport]) {
     assert.ok(callSub, "the page watches the call signal");
     callSub.cb('{"ID":1,"Name":"add"}');
     await sleep(60);
-    const result = tr.page.signalWrites.filter(w => w[0] === "$bv.cmd.result").map(w => w[1]);
+    const result = tr.page.signalWrites.filter((w): w is SignalWrite<CallResult> => w[0] === "$bv.cmd.result").map(w => w[1]);
     assert.equal(result.length, 1);
     assert.equal(result[0].ID, 1);
     assert.equal(result[0].Error, "timeout");
@@ -369,8 +432,8 @@ for (const make of [workerTransport, nativeTransport]) {
     const tr = make();
     const { ctx } = await mountOn(tr);
     tr.say({ t: "calls", channel: "$bv.cmd", timeout: 30, recent: 4, zero: "{}" });
-    ctx.subs.find(s => s.name === "$bv.cmd").cb('{"ID":1,"Name":"add"}');
-    ctx.subs.find(s => s.name === "$bv.cmd.result").cb('{"ID":1,"Value":{"Total":5}}');
+    ctx.subs.find(s => s.name === "$bv.cmd")!.cb('{"ID":1,"Name":"add"}');
+    ctx.subs.find(s => s.name === "$bv.cmd.result")!.cb('{"ID":1,"Value":{"Total":5}}');
     await sleep(70);
     assert.equal(tr.page.signalWrites.filter(w => w[0] === "$bv.cmd.result").length, 0, "no timeout written");
   });
@@ -381,12 +444,12 @@ for (const make of [workerTransport, nativeTransport]) {
     tr.say({ t: "calls", channel: "$bv.cmd", timeout: 30, recent: 4, zero: "{}" });
     const mailbox = [{ ID: 1, Name: "a" }, { ID: 2, Name: "b" }, { ID: 3, Name: "c" }];
     ctx.values = { "$bv.cmd": mailbox };
-    ctx.subs.find(s => s.name === "$bv.cmd").cb(JSON.stringify(mailbox));
-    ctx.subs.find(s => s.name === "$bv.cmd.result").cb('{"ID":2,"Value":{"Total":5}}');
+    ctx.subs.find(s => s.name === "$bv.cmd")!.cb(JSON.stringify(mailbox));
+    ctx.subs.find(s => s.name === "$bv.cmd.result")!.cb('{"ID":2,"Value":{"Total":5}}');
     const mailboxWrites = () => tr.page.signalWrites.filter(w => w[0] === "$bv.cmd").map(w => w[1]);
     assert.deepEqual(mailboxWrites(), [[{ ID: 3, Name: "c" }]], "calls 1 and 2 have a reply; call 3 stays listed");
     await sleep(70);
-    const timeouts = tr.page.signalWrites.filter(w => w[0] === "$bv.cmd.result").map(w => [w[1].ID, w[1].Error]);
+    const timeouts = tr.page.signalWrites.filter((w): w is SignalWrite<CallResult> => w[0] === "$bv.cmd.result").map(w => [w[1].ID, w[1].Error]);
     assert.deepEqual(timeouts, [[3, "timeout"]], "only the call without a reply times out");
   });
 
@@ -394,11 +457,11 @@ for (const make of [workerTransport, nativeTransport]) {
     const tr = make();
     const { ctx } = await mountOn(tr);
     tr.say({ t: "calls", channel: "$bv.cmd", timeout: 5000, recent: 4, zero: "{}" });
-    const callSub = ctx.subs.find(s => s.name === "$bv.cmd");
+    const callSub = ctx.subs.find(s => s.name === "$bv.cmd")!;
     callSub.cb('{"ID":1,"Name":"add"}');
     tr.crash();
     await tick();
-    const writes = () => tr.page.signalWrites.filter(w => w[0] === "$bv.cmd.result").map(w => w[1]);
+    const writes = () => tr.page.signalWrites.filter((w): w is SignalWrite<CallResult> => w[0] === "$bv.cmd.result").map(w => w[1]);
     assert.equal(writes().length, 1);
     assert.equal(writes()[0].Error, "worker-crashed");
     assert.equal(lastStatus(tr.page).State, "crashed");
@@ -476,7 +539,7 @@ for (const make of [workerTransport, nativeTransport]) {
 // ---------------------------------------------------------------------------
 
 test("native and worker transports preserve mount, view, call, ack and dispose parity", async () => {
-  const traces = [];
+  const traces: object[] = [];
   for (const make of [workerTransport, nativeTransport]) {
     const tr = make();
     const { ctx, handle } = await mountOn(tr);
@@ -486,7 +549,7 @@ test("native and worker transports preserve mount, view, call, ack and dispose p
     const result = ctx.subs.find(s => s.name === "$bv.cmd.result");
     assert.ok(command && result, tr.name + ": call channel subscribed");
     command.cb('{"ID":1,"Name":"add"}');
-    let callResult;
+    let callResult: unknown;
     const deliverResult = result.cb;
     result.cb = encoded => { callResult = JSON.parse(encoded); deliverResult(encoded); };
     const expectedCallResult = { ID: 1, Name: "add", Value: { Total: 5 }, Error: "", Recent: [] };
@@ -511,9 +574,9 @@ test("native: only protocol messages cross the bridge, in order, with the engine
   await mountOn(tr);
   const posts = tr.desktop.calls.filter(c => c.method === "gosx.engine.post");
   assert.ok(posts.every(c => c.payload.id === ENTRY.id));
-  assert.deepEqual(posts.map(c => c.payload.msg.t), ["mount"]);
+  assert.deepEqual(posts.map(c => c.payload.msg!.t), ["mount"]);
   // The page forwards input and app messages to a Worker; a native engine has no use for them.
-  const rec = tr.page.host.get(ENTRY.id);
+  const rec = tr.page.host.get(ENTRY.id)!;
   rec.worker.postMessage({ t: "input", ev: { kind: "key" } });
   rec.worker.postMessage({ t: "app", name: "x" });
   rec.worker.postMessage({ t: "net.state" });
@@ -547,7 +610,7 @@ test("native: ending the page record without a dispose still tells the host and 
   const tr = nativeTransport();
   await mountOn(tr);
   assert.equal(tr.desktop.listenerCount("gosx.engine.msg"), 1);
-  tr.page.host.get(ENTRY.id).terminate();
+  tr.page.host.get(ENTRY.id)!.terminate();
   await tick();
   assert.equal(tr.sentOf("dispose").length, 1);
   assert.equal(tr.desktop.listenerCount("gosx.engine.msg"), 0);
@@ -561,22 +624,22 @@ test("native: a call written while the engine mounts is handled from the current
   const primed = tr.sentOf("signal")[0];
   assert.equal(primed.sid, 7);
   assert.equal(primed.initial, true);
-  assert.deepEqual(JSON.parse(primed.json), { ID: 2, Name: "add" });
+  assert.deepEqual(JSON.parse(primed.json!), { ID: 2, Name: "add" });
 });
 
 test("native: cancelled pending attach disposes only its late host session", async () => {
-  let finishAttach;
+  let finishAttach!: (answer: AttachAnswer) => void;
   const desktop = fakeDesktop({attachAnswer: () => new Promise(resolve => { finishAttach = resolve; })});
   const page = bootPage({desktop, noWorker:true});
-  const pending = {};
+  const pending: PendingEngine = {};
   const resolved = page.host.resolve(ENTRY, pending, async () => assert.fail("cancelled boot must not start a fallback"));
-  const rejected = assert.rejects(resolved, error => error.code === "worker-terminated");
+  const rejected = assert.rejects(resolved, (error: { code: string }) => error.code === "worker-terminated");
   await tick();
-  pending.workerRecord.terminate();
+  pending.workerRecord!.terminate();
   finishAttach({v:2});
   await rejected;
   await tick(); await tick();
-  const disposals = desktop.calls.filter(c => c.method === "gosx.engine.post" && c.payload.msg.t === "dispose");
+  const disposals = desktop.calls.filter(c => c.method === "gosx.engine.post" && c.payload.msg!.t === "dispose");
   assert.equal(disposals.length, 1, "a cancelled attach must not leave its host session alive");
   assert.equal(disposals[0].payload.session, desktop.sessions.get(ENTRY.id));
   assert.equal(desktop.listenerCount("gosx.engine.msg"), 0);
@@ -585,11 +648,11 @@ test("native: cancelled pending attach disposes only its late host session", asy
 
 test("worker: cancelled pending boot rejects promptly without starting a fallback", async () => {
   const page = bootPage({});
-  const pending = {};
+  const pending: PendingEngine = {};
   const resolved = page.host.resolve(ENTRY, pending, async () => assert.fail("cancelled boot must not start a fallback"));
-  const rejected = assert.rejects(resolved, error => error.code === "worker-terminated");
+  const rejected = assert.rejects(resolved, (error: { code: string }) => error.code === "worker-terminated");
   await tick();
-  pending.workerRecord.terminate();
+  pending.workerRecord!.terminate();
   await rejected;
   assert.equal(FakeWorker.all.length, 1);
   assert.equal(FakeWorker.all[0].terminated, true);
@@ -622,12 +685,12 @@ test("native: unscoped hosts fall back instead of accepting unsafe lifecycle tra
 });
 
 test("native: navigation cancelled during discovery never attaches or starts a fallback", async () => {
-  let finishDiscovery;
+  let finishDiscovery!: (methods: string[]) => void;
   const desktop = fakeDesktop({discovery:true,refreshMethods:() => new Promise(resolve => {finishDiscovery=resolve;})});
   const page = bootPage({desktop,noWorker:true});
-  const pending = {};
+  const pending: PendingEngine = {};
   const resolved = page.host.resolve(ENTRY,pending,async () => assert.fail("cancelled discovery must not start a fallback"));
-  const rejected = assert.rejects(resolved,error => error.code === "worker-terminated");
+  const rejected = assert.rejects(resolved,(error: { code: string }) => error.code === "worker-terminated");
   await tick();
   pending.closed = true;
   finishDiscovery(["gosx.engine.attach","gosx.engine.post"]);
@@ -641,7 +704,7 @@ test("native: navigation cancelled during discovery never attaches or starts a f
 test("native: already cancelled navigation does not start discovery", async () => {
   const desktop = fakeDesktop({discovery:true});
   const page = bootPage({desktop,noWorker:true});
-  await assert.rejects(page.host.resolve(ENTRY,{closed:true},async () => assert.fail("no fallback")),error => error.code === "worker-terminated");
+  await assert.rejects(page.host.resolve(ENTRY,{closed:true},async () => assert.fail("no fallback")),(error: { code: string }) => error.code === "worker-terminated");
   assert.equal(desktop.discoveryCalls,0);
   assert.equal(desktop.calls.length,0);
 });

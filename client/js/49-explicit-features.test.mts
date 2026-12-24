@@ -12,9 +12,9 @@ const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const H = require("./runtime-test-harness.ts");
 const { bootstrapRuntimeSource, bootstrapFeatureEnginesSource, createContext, runScript, flushAsyncWork, FakeElement } = H;
-const chunkSource = (name) => readBuilt(`bootstrap-feature-${name}.js`);
+const chunkSource = (name: string) => readBuilt(`bootstrap-feature-${name}.js`);
 
-function page(feature) {
+function page(feature: string) {
   const mount = new FakeElement("div", null);
   mount.id = "js-root";
   const contract = new FakeElement("script", null);
@@ -35,7 +35,7 @@ function page(feature) {
   return env;
 }
 
-async function boot(feature) {
+async function boot(feature: string) {
   const env = page(feature);
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
   await flushAsyncWork();

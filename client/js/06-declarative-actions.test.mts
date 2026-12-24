@@ -8,7 +8,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
+
+type TelemetryRecord = import("./runtime-test-harness.ts").TelemetryRecord;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const moduleSrc = [
@@ -40,9 +43,85 @@ const integratedModuleSrc = [
   transpileRuntimeSource("../runtime/host/actions.ts"),
 ].join("\n");
 
-function runIntegratedActionsModule(options = {}) {
-  const listeners = {};
-  const ctx = {
+interface FakeElement {
+  _attrs: Record<string, string>;
+  _parent?: FakeElement;
+  _formEntries?: string[][];
+  tagName: string;
+  disabled: boolean;
+  isConnected: boolean;
+  name: string;
+  value: string;
+  form: { requestSubmit(): void } | null;
+  textContent?: string;
+  focused?: boolean;
+  getAttribute(name: string): string | null;
+  hasAttribute(name: string): boolean;
+  setAttribute(name: string, value: string): void;
+  removeAttribute(name: string): void;
+  matches(selector: string): boolean;
+  closest(selector: string): FakeElement | null;
+  querySelector(selector: string): unknown;
+  querySelectorAll(selector: string): unknown[];
+  focus(options?: FocusOptions): void;
+}
+interface ElementOptions {
+  tag?: string;
+  isConnected?: boolean;
+  name?: string;
+  value?: string;
+  form?: { requestSubmit(): void };
+  children?: FakeElement[];
+  submitBtn?: FakeElement;
+  textInputs?: { value: string }[];
+  querySelector?(selector: string): unknown;
+  querySelectorAll?(selector: string): unknown[];
+}
+
+interface FakeEvent { target: FakeElement; submitter?: FakeElement; preventDefault(): void; }
+type Listeners = Record<string, (event?: FakeEvent) => void>;
+interface ActionRequest { method: string; headers: Record<string, string>; body?: URLSearchParams; }
+interface SentAction { url: string; opts: ActionRequest; }
+interface ActionEvent { type: string; detail: { url: string; ok: boolean; tags?: string[] }; }
+interface SignalWrite { name: string; payload: string; }
+interface FakeResponse {
+  ok: boolean;
+  status?: number;
+  headers?: { get(name: string): string | null };
+  json?(): Promise<unknown>;
+}
+interface ActionTarget { innerHTML: string; querySelector?(selector: string): FakeElement; }
+interface CopyField { value: string; remove(): void; }
+
+interface ModuleOptions {
+  baseURI?: string;
+  csrfToken?: string;
+  responseToken?: string;
+  responseOK?: boolean;
+  responseStatus?: number;
+  responsePayload?: unknown;
+  constructRequests?: boolean;
+  targetSelector?: string;
+  target?: ActionTarget;
+  queryMap?: Record<string, unknown>;
+  queryAll?: Record<string, unknown[]>;
+  activeElement?: FakeElement;
+  documentElement?: FakeElement;
+  body?: { appendChild(child: CopyField): void };
+  createElement?(tag: string): CopyField;
+  execCommand?(command: string): boolean;
+  coreRequest?(url: string, opts: ActionRequest): Promise<FakeResponse>;
+  reportFailure?(operation: string, error: Error, fields: { telemetry: unknown }): void;
+  noSharedSignalWriter?: boolean;
+  // Returns a message when the engine refuses the write.
+  sharedSignalWriter?(name: string, valueJSON: string): string | null;
+  replaceRuntimeContent?(target: ActionTarget, html: string): boolean;
+  clipboard?(text: string): Promise<void>;
+}
+
+function runIntegratedActionsModule(options: Pick<ModuleOptions, "baseURI" | "responseOK" | "responseStatus" | "responsePayload"> = {}) {
+  const listeners: Listeners = {};
+  const ctx: Context = {
     console,
     URL,
     URLSearchParams,
@@ -59,7 +138,7 @@ function runIntegratedActionsModule(options = {}) {
     }),
     document: {
       baseURI: options.baseURI || "https://app.example/",
-      addEventListener: (type, fn) => { listeners[type] = fn; },
+      addEventListener: (type: string, fn: Listeners[string]) => { listeners[type] = fn; },
       dispatchEvent: () => {},
       querySelector: () => null,
       querySelectorAll: () => [],
@@ -70,7 +149,9 @@ function runIntegratedActionsModule(options = {}) {
   ctx.window.document = ctx.document;
   ctx.window.fetch = ctx.fetch;
   class CustomEvent {
-    constructor(type, init = {}) { this.type = type; this.detail = init.detail; }
+    declare type: string;
+    declare detail: unknown;
+    constructor(type: string, init: { detail?: unknown } = {}) { this.type = type; this.detail = init.detail; }
   }
   ctx.CustomEvent = CustomEvent;
   vm.createContext(ctx);
@@ -79,7 +160,7 @@ function runIntegratedActionsModule(options = {}) {
 }
 
 // Minimal selector matcher: tag, [attr], [attr='val'], tag[attr], tag[attr='val'].
-function matchSel(el, sel) {
+function matchSel(el: FakeElement, sel: string) {
   const m = /^([a-zA-Z]*)(?:\[([a-zA-Z-]+)(?:=['"]?([^'"\]]*)['"]?)?\])?$/.exec(sel.trim());
   if (!m) return false;
   const [, tag, attr, val] = m;
@@ -91,8 +172,8 @@ function matchSel(el, sel) {
   return true;
 }
 
-function makeEl(attrs = {}, opts = {}) {
-  const el = {
+function makeEl(attrs: Record<string, string> = {}, opts: ElementOptions = {}) {
+  const el: FakeElement = {
     _attrs: attrs,
     tagName: (opts.tag || "div").toUpperCase(),
     disabled: false,
@@ -105,7 +186,7 @@ function makeEl(attrs = {}, opts = {}) {
     setAttribute(n, v) { this._attrs[n] = String(v); },
     removeAttribute(n) { delete this._attrs[n]; },
     matches(sel) { return matchSel(this, sel); },
-    closest(sel) { let e = this; while (e) { if (matchSel(e, sel)) return e; e = e._parent || null; } return null; },
+    closest(sel) { let e: FakeElement | null = this; while (e) { if (matchSel(e, sel)) return e; e = e._parent || null; } return null; },
     querySelector(sel) { return opts.querySelector ? opts.querySelector(sel) : (opts.submitBtn || null); },
     querySelectorAll(sel) { return opts.querySelectorAll ? opts.querySelectorAll(sel) : (opts.textInputs || []); },
     focus() { this.focused = true; },
@@ -120,39 +201,40 @@ function makeEl(attrs = {}, opts = {}) {
 // hook renders when a page's session carries a CSRF token (see
 // kiln/authwire/wire.go). Omitting csrfToken (or passing "") mimics a page
 // with no Protect-backed token — the backward-compat case.
-function runModule(options = {}) {
-  const listeners = {};
-  const fetches = [];
-  const requests = [];
-  const signals = [];
-  const notifications = [];
-  const dispatched = [];
-  const telemetry = [];
+function runModule(options: ModuleOptions = {}) {
+  const listeners: Listeners = {};
+  const fetches: SentAction[] = [];
+  const requests: Request[] = [];
+  const signals: SignalWrite[] = [];
+  const notifications: SignalWrite[] = [];
+  const dispatched: ActionEvent[] = [];
+  const telemetry: TelemetryRecord[] = [];
   let metaToken = options.csrfToken;
-  const meta = { tagName: "META", getAttribute: (n) => n === "content" ? metaToken : null, setAttribute: (n, v) => { if (n === "content") metaToken = v; } };
-  const hidden = { tagName: "INPUT", value: metaToken, setAttribute(n, v) { this[n] = v; } };
-  const ctx = {
+  const meta = { tagName: "META", getAttribute: (n: string) => n === "content" ? metaToken : null, setAttribute: (n: string, v: string) => { if (n === "content") metaToken = v; } };
+  const hidden: Record<string, unknown> = { tagName: "INPUT", value: metaToken, setAttribute(n: string, v: string) { this[n] = v; } };
+  const ctx: Context = {
     console,
     URL,
     URLSearchParams,
     FormData: class {
-      constructor(form) {
+      declare entries: string[][];
+      constructor(form?: FakeElement) {
         this.entries = form && Array.isArray(form._formEntries) ? form._formEntries.slice() : [];
       }
-      append(key, value) {
+      append(key: string, value?: string | null) {
         this.entries.push([String(key), value == null ? "" : String(value)]);
       }
-      has(key) {
+      has(key: string) {
         return this.entries.some((entry) => entry[0] === String(key));
       }
       [Symbol.iterator]() {
         return this.entries[Symbol.iterator]();
       }
     },
-    fetch: (url, opts) => {
+    fetch: (url: string, opts: ActionRequest) => {
       fetches.push({ url, opts });
       if (options.constructRequests) requests.push(new Request(url, opts));
-      const response = {
+      const response: FakeResponse = {
         headers: { get: () => options.responseToken ?? null },
         ok: options.responseOK !== false,
         status: options.responseStatus || (options.responseOK === false ? 500 : 200),
@@ -164,9 +246,9 @@ function runModule(options = {}) {
     },
     document: {
       baseURI: options.baseURI || "https://app.example/",
-      addEventListener: (type, fn) => { listeners[type] = fn; },
-      dispatchEvent: (event) => { dispatched.push(event); },
-      querySelector: (sel) => {
+      addEventListener: (type: string, fn: Listeners[string]) => { listeners[type] = fn; },
+      dispatchEvent: (event: ActionEvent) => { dispatched.push(event); },
+      querySelector: (sel: string) => {
         if (sel === 'meta[name="csrf-token"]' && metaToken !== undefined) {
           return meta;
         }
@@ -174,7 +256,7 @@ function runModule(options = {}) {
         if (options.queryMap && sel in options.queryMap) return options.queryMap[sel];
         return null;
       },
-      querySelectorAll: (sel) => sel === 'meta[name="csrf-token"],input[name="csrf_token"]' ? [meta, hidden] : options.queryAll && sel in options.queryAll ? options.queryAll[sel] : [],
+      querySelectorAll: (sel: string) => sel === 'meta[name="csrf-token"],input[name="csrf_token"]' ? [meta, hidden] : options.queryAll && sel in options.queryAll ? options.queryAll[sel] : [],
       activeElement: options.activeElement || null,
       body: options.body || null,
       documentElement: options.documentElement || null,
@@ -192,10 +274,10 @@ function runModule(options = {}) {
       // (gosx#233). options.noSharedSignalWriter models that page so tests
       // can assert on the window.__gosx_notify_shared_signal fallback below.
       ...(options.noSharedSignalWriter ? {} : {
-        __gosx_set_shared_signal: options.sharedSignalWriter || ((name, payload) => { signals.push({ name, payload }); }),
+        __gosx_set_shared_signal: options.sharedSignalWriter || ((name: string, payload: string) => { signals.push({ name, payload }); }),
       }),
-      __gosx_notify_shared_signal: (name, payload) => { notifications.push({ name, payload }); },
-      __gosx_emit: (level, category, message, fields) => telemetry.push({ level, category, message, fields }),
+      __gosx_notify_shared_signal: (name: string, payload: string) => { notifications.push({ name, payload }); },
+      __gosx_emit: (level: string, category: string, message: string, fields: unknown) => telemetry.push({ level, category, message, fields }),
       ...(options.replaceRuntimeContent ? {
         __gosx_replace_runtime_content: options.replaceRuntimeContent,
       } : {}),
@@ -203,7 +285,9 @@ function runModule(options = {}) {
     },
   };
   class CustomEvent {
-    constructor(type, init = {}) { this.type = type; this.detail = init.detail; }
+    declare type: string;
+    declare detail: unknown;
+    constructor(type: string, init: { detail?: unknown } = {}) { this.type = type; this.detail = init.detail; }
   }
   ctx.window.document = ctx.document;
   ctx.window.fetch = ctx.fetch;
@@ -213,7 +297,7 @@ function runModule(options = {}) {
   return { listeners, fetches, requests, signals, notifications, dispatched, telemetry, ctx };
 }
 
-function fire(listener, target) {
+function fire(listener: Listeners[string], target: FakeElement) {
   let prevented = false;
   listener({ target, preventDefault: () => { prevented = true; } });
   return prevented;
@@ -311,7 +395,7 @@ test("data-gosx-toggle-target owns attribute and aria state without page JS", ()
 });
 
 test("copy controls work before runtime startup and recover readiness after navigation", async () => {
-  const copied = [];
+  const copied: string[] = [];
   const root = makeEl({ "data-gosx-runtime-ready": "false" }, { tag: "html" });
   const setAttribute = root.setAttribute.bind(root);
   let readinessWrites = 0;
@@ -365,7 +449,7 @@ test("data-gosx-copy-button falls back to a temporary textarea", async () => {
     children: [button],
     querySelector: (selector) => selector === "pre code" ? code : status,
   });
-  let field;
+  let field!: CopyField;
   let removed = false;
   const { listeners } = runModule({
     body: { appendChild: (next) => { field = next; } },
@@ -450,7 +534,7 @@ test("data-gosx-action button POSTs, disables during flight, re-enables on settl
 test("action buttons stay disabled until the response body is available", async (t) => {
   for (const ok of [true, false]) {
     await t.test(ok ? "success" : "HTTP failure", async () => {
-      let finishBody;
+      let finishBody!: (body: unknown) => void;
       let readingBody = false;
       const body = new Promise((resolve) => { finishBody = resolve; });
       const response = {
@@ -489,8 +573,8 @@ test("action result projection restores focus to an enabled trigger", async () =
 });
 
 test("action buttons become usable again after a request rejects", async () => {
-  let fail;
-  const request = new Promise((_, reject) => { fail = reject; });
+  let fail!: (error: Error) => void;
+  const request = new Promise<never>((_, reject) => { fail = reject; });
   const { ctx, dispatched } = runModule({ coreRequest: () => request });
   const button = makeEl({}, { tag: "button" });
   const pending = ctx.window.__gosx.actions.run(button, "POST", "/publish");
@@ -502,7 +586,7 @@ test("action buttons become usable again after a request rejects", async () => {
 });
 
 test("action buttons become usable again when the response body rejects", async () => {
-  let failBody;
+  let failBody!: (error: Error) => void;
   const body = new Promise((_, reject) => { failBody = reject; });
   const response = { ok: true, status: 200, json: () => body };
   const { ctx } = runModule({ coreRequest: () => Promise.resolve(response) });
@@ -602,7 +686,7 @@ for (const method of ["GET", "HEAD"]) {
 }
 
 test("data-gosx-action form honors a GET submitter override through the core transport", () => {
-  const calls = [];
+  const calls: Request[] = [];
   const { listeners } = runModule({
     coreRequest(url, opts) {
       calls.push(new Request(url, opts));
@@ -669,7 +753,7 @@ test("data-gosx-action form lets the submitter own the patch target", async () =
 });
 
 test("data-gosx-action form exposes pending state during request and restores it", async () => {
-  let resolveFetch;
+  let resolveFetch!: () => void;
   const { listeners } = runModule({
     coreRequest() {
       return new Promise((resolve) => {
@@ -703,8 +787,8 @@ test("a late form body cannot replace a newer result or clear subsequent edits",
     "data-gosx-action-signal": "$saved", "data-gosx-action-target": "#status",
     "data-gosx-form-state": "editing",
   }, { tag: "form", submitBtn: button, textInputs: [input] });
-  const bodies: Array<(result: any) => void> = [];
-  const env: any = runModule({
+  const bodies: Array<(result: unknown) => void> = [];
+  const env = runModule({
     targetSelector: "#status", target,
     coreRequest: async () => ({
       ok: true, status: 200, json: () => new Promise(resolve => bodies.push(resolve)),
@@ -724,16 +808,16 @@ test("a late form body cannot replace a newer result or clear subsequent edits",
   bodies[0]!({ html: "old", value: "old", invalidateTags: ["old"] });
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(target.innerHTML, "new");
-  assert.deepEqual(env.signals.map((s: any) => s.payload), [JSON.stringify("new")]);
+  assert.deepEqual(env.signals.map((s) => s.payload), [JSON.stringify("new")]);
   assert.equal(input.value, "next edit");
-  assert.deepEqual(env.dispatched.filter((e: any) => e.type === "gosx:action:invalidate")
-    .map((e: any) => e.detail.tags[0]), ["new", "old"], "both writes committed on the server");
+  assert.deepEqual(env.dispatched.filter((e) => e.type === "gosx:action:invalidate")
+    .map((e) => e.detail.tags![0]), ["new", "old"], "both writes committed on the server");
 });
 
 test("superseded form errors keep the current submitter pending and other forms independent", async () => {
   const responses: Array<(body: string, ok: boolean) => void> = [];
   const targets = { "#first": { innerHTML: "" }, "#second": { innerHTML: "" } };
-  const env: any = runModule({
+  const env = runModule({
     queryMap: targets,
     coreRequest: () => new Promise(resolve => responses.push((html, ok) =>
       resolve({ ok, status: ok ? 200 : 422, json: async () => ({ html }) }))),
@@ -781,7 +865,7 @@ test("data-gosx-action click POST attaches X-CSRF-Token when the page carries a 
 });
 
 test("standard action requests delegate CSRF policy to the core transport", async () => {
-  const requests = [];
+  const requests: SentAction[] = [];
   const { listeners } = runModule({
     csrfToken: "tok-core",
     coreRequest(url, opts) {
@@ -853,12 +937,12 @@ test("data-gosx-action emits typed result and custom lifecycle events", async ()
   assert.deepEqual(dispatched.map((event) => event.type), ["gosx:action:result", "note:saved"]);
   assert.equal(dispatched[0].detail.url, "/api/save");
   assert.equal(dispatched[0].detail.ok, true);
-  assert.equal(telemetry.at(-1).category, "action");
-  assert.equal(telemetry.at(-1).message, "action completed");
+  assert.equal(telemetry.at(-1)!.category, "action");
+  assert.equal(telemetry.at(-1)!.message, "action completed");
 });
 
 test("action failures delegate diagnostics and telemetry policy to core", async () => {
-  const failures = [];
+  const failures: { operation: string; error: Error; fields: { telemetry: unknown } }[] = [];
   const { listeners } = runModule({
     responseOK: false,
     responseStatus: 503,
@@ -901,7 +985,7 @@ test("data-gosx-action transports response values to signals and HTML to a targe
 
 test("data-gosx-action delegates target replacement to the core runtime DOM lifecycle", async () => {
   const target = { innerHTML: "<p>old</p>" };
-  const replacements = [];
+  const replacements: { nextTarget: ActionTarget; html: string }[] = [];
   const { listeners } = runModule({
     targetSelector: "#status",
     target,
@@ -924,7 +1008,7 @@ test("data-gosx-action delegates target replacement to the core runtime DOM life
 
 test("data-gosx-action target patch restores focus without scrolling", async () => {
   const nextButton = makeEl({}, { tag: "button" });
-  let focusOptions = null;
+  let focusOptions = null as FocusOptions | null | undefined;
   nextButton.focus = (options) => { focusOptions = options; nextButton.focused = true; };
   const target = {
     innerHTML: "<p>old</p>",
@@ -955,8 +1039,8 @@ test("data-gosx-action-signal delivers to a real window.__gosx_subscribe_shared_
   assert.equal(typeof ctx.window.__gosx_set_shared_signal, "undefined", "no engine writer is installed");
   assert.equal(typeof ctx.window.__gosx_subscribe_shared_signal, "function", "00-textlayout.js installed the real subscribe API");
 
-  const received = [];
-  ctx.window.__gosx_subscribe_shared_signal("$note.status", (value, name) => {
+  const received: { value: unknown; name: string }[] = [];
+  ctx.window.__gosx_subscribe_shared_signal("$note.status", (value: unknown, name: string) => {
     received.push({ value, name });
   }, { immediate: false });
 
@@ -975,16 +1059,16 @@ test("data-gosx-action-signal prefers an installed WASM engine writer and does n
   const { listeners, ctx } = runIntegratedActionsModule({
     responsePayload: { value: "engine-value" },
   });
-  const engineCalls = [];
+  const engineCalls: { name: string; valueJSON: string }[] = [];
   // Mirrors client/wasm/main.go's sharedSignalRuntimeFunc: js.Null() (not a
   // string) on success.
-  ctx.window.__gosx_set_shared_signal = (name, valueJSON) => {
+  ctx.window.__gosx_set_shared_signal = (name: string, valueJSON: string) => {
     engineCalls.push({ name, valueJSON });
     return null;
   };
 
-  const received = [];
-  ctx.window.__gosx_subscribe_shared_signal("$note.status", (value, name) => {
+  const received: { value: unknown; name: string }[] = [];
+  ctx.window.__gosx_subscribe_shared_signal("$note.status", (value: unknown, name: string) => {
     received.push({ value, name });
   }, { immediate: false });
 

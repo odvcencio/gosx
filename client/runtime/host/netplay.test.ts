@@ -9,60 +9,98 @@ const source = transpileRuntimeSource("../runtime/host/netplay.ts");
 
 class FakeChannel {
   sendError?: Error;
-  constructor(label, init) {
+  declare label: string; declare init: RTCDataChannelInit; declare readyState: string;
+  declare bufferedAmount: number; declare sent: Uint8Array[]; declare binaryType: string;
+  // The page sets these, unless it hands the channel to a worker.
+  declare onopen?: (event: object) => void; declare onclose?: (event: object) => void;
+  declare onmessage?: (event: { data: ArrayBuffer }) => void;
+  constructor(label: string, init: RTCDataChannelInit) {
     this.label = label; this.init = init; this.readyState = "connecting";
     this.bufferedAmount = 0; this.sent = []; this.binaryType = "blob";
   }
-  send(data) {
+  send(data: Uint8Array) {
     if (this.sendError) throw this.sendError;
     if (this.readyState !== "open") throw new Error("InvalidStateError");
     this.sent.push(Uint8Array.from(data));
   }
   close() { this.readyState = "closed"; if (this.onclose) this.onclose({}); }
   open() { this.readyState = "open"; if (this.onopen) this.onopen({}); }
-  deliver(bytes) { if (this.onmessage) this.onmessage({ data: Uint8Array.from(bytes).buffer }); }
+  deliver(bytes: Iterable<number>) { if (this.onmessage) this.onmessage({ data: Uint8Array.from(bytes).buffer }); }
 }
 
 class FakePC {
-  constructor(config) {
+  declare static last: FakePC; declare static all: FakePC[];
+  declare config: RTCConfiguration; declare calls: string[]; declare connectionState: string; declare closed: boolean;
+  declare channel: FakeChannel;
+  declare localDescription?: RTCSessionDescriptionInit; declare remoteDescription?: RTCSessionDescriptionInit;
+  declare onicecandidate?: (event: { candidate: RTCIceCandidateInit | null }) => void;
+  declare onconnectionstatechange?: (event: object) => void;
+  constructor(config: RTCConfiguration) {
     this.config = config; this.calls = []; this.connectionState = "new"; this.closed = false;
     FakePC.last = this; FakePC.all.push(this);
   }
-  createDataChannel(label, init) { this.channel = new FakeChannel(label, init); return this.channel; }
+  createDataChannel(label: string, init: RTCDataChannelInit) { this.channel = new FakeChannel(label, init); return this.channel; }
   async createOffer() { this.calls.push("createOffer"); return { type: "offer", sdp: "v=0\r\nm=application\r\n" }; }
-  async setLocalDescription(d) {
+  async setLocalDescription(d: RTCSessionDescriptionInit) {
     this.calls.push("setLocalDescription"); this.localDescription = d;
     // A real browser starts gathering here, before the caller continues.
     if (this.onicecandidate) this.onicecandidate({ candidate: { candidate: "candidate:1 1 udp 1 1.2.3.4 5 typ host", sdpMid: "0", sdpMLineIndex: 0, usernameFragment: "uf" } });
   }
-  async setRemoteDescription(d) { this.calls.push("setRemoteDescription"); this.remoteDescription = d; }
-  async addIceCandidate(c) { this.calls.push("addIceCandidate:" + (c && c.candidate)); }
+  async setRemoteDescription(d: RTCSessionDescriptionInit) { this.calls.push("setRemoteDescription"); this.remoteDescription = d; }
+  async addIceCandidate(c?: RTCIceCandidateInit) { this.calls.push("addIceCandidate:" + (c && c.candidate)); }
   close() { this.closed = true; this.connectionState = "closed"; }
   endGathering() { if (this.onicecandidate) this.onicecandidate({ candidate: null }); }
-  setState(s) { this.connectionState = s; if (this.onconnectionstatechange) this.onconnectionstatechange({}); }
+  setState(s: string) { this.connectionState = s; if (this.onconnectionstatechange) this.onconnectionstatechange({}); }
 }
 FakePC.all = [];
 
-function boot(opts = {}) {
+interface NetplayConfig {
+  session: string; iceServers?: RTCIceServer[];
+  onSignal(event: string, data: string): void;
+  onState?(state: string): void;
+  onDatagram?(bytes: Uint8Array): void;
+  adopt?(channel: FakeChannel): boolean;
+}
+// What netplay.ts publishes as window.__gosx.netplay. A connection is named by its id.
+interface Netplay {
+  supported(): boolean;
+  open(cfg: NetplayConfig): number;
+  signal(id: number, event: string, data: string): void;
+  send(id: number, bytes: Uint8Array, n: number): boolean;
+  recv(id: number, dst: Uint8Array): number;
+  state(id: number): string;
+  stats(id: number): { received: number; receiveDropped: number };
+  adopted(id: number, state: string): void;
+  close(id: number): void;
+}
+type FeatureFactory = (api: object) => { disposePage(): void };
+interface NetplayWindow {
+  __gosx: { netplay?: Netplay };
+  RTCPeerConnection?: typeof FakePC;
+  __gosx_register_bootstrap_feature?(name: string, factory: FeatureFactory): void;
+  __gosx_netplay?: unknown;
+}
+
+function boot(opts: { noRTC?: boolean } = {}): { win: NetplayWindow; np: Netplay; factory: FeatureFactory } {
   FakePC.all = [];
-  const win = { __gosx: {} };
+  const win: NetplayWindow = { __gosx: {} };
   const context = vm.createContext({
     window: win, console, Uint8Array, Int32Array, ArrayBuffer, JSON, Promise, Map, Math, Number, String, Object, Array,
     queueMicrotask,
     RTCPeerConnection: opts.noRTC ? undefined : FakePC,
   });
   win.RTCPeerConnection = context.RTCPeerConnection;
-  let factory;
-  win.__gosx_register_bootstrap_feature = (name, f) => { assert.equal(name, "netplay"); factory = f; };
+  let factory!: FeatureFactory;
+  win.__gosx_register_bootstrap_feature = (name: string, f: FeatureFactory) => { assert.equal(name, "netplay"); factory = f; };
   vm.runInContext(source, context, { filename: "netplay.ts" });
-  return { win, np: win.__gosx.netplay, factory };
+  return { win, np: win.__gosx.netplay!, factory };
 }
 
-const plain = v => JSON.parse(JSON.stringify(v));
+const plain = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-function connect(np, extra = {}) {
-  const signals = [], states = [];
+function connect(np: Netplay, extra: Partial<NetplayConfig> = {}) {
+  const signals: { event: string; data: { session: string; sdp?: string; candidate?: string } }[] = [], states: string[] = [];
   const id = np.open({
     session: "s1", iceServers: [{ urls: ["stun:stun.example.org"] }],
     onSignal: (event, data) => signals.push({ event, data: JSON.parse(data) }),
@@ -89,7 +127,7 @@ test("the offer goes out before any candidate, then candidates follow", async ()
   c.pc.endGathering();
   assert.deepEqual(c.signals.map(s => s.event), ["netplay.offer", "netplay.candidate", "netplay.candidate"]);
   assert.equal(c.signals[0].data.session, "s1");
-  assert.match(c.signals[0].data.sdp, /^v=0/);
+  assert.match(c.signals[0].data.sdp!, /^v=0/);
   assert.deepEqual(c.signals[1].data, { session: "s1", candidate: "candidate:1 1 udp 1 1.2.3.4 5 typ host", sdpMid: "0", sdpMLineIndex: 0, usernameFragment: "uf" });
   assert.equal(c.signals[2].data.candidate, "");
 });
@@ -105,7 +143,7 @@ test("relay candidates wait for the answer, then apply in order", async () => {
   await tick();
   const order = c.pc.calls.filter(x => x === "setRemoteDescription" || x.startsWith("addIceCandidate"));
   assert.deepEqual(order, ["setRemoteDescription", "addIceCandidate:candidate:9 1 udp 1 5.6.7.8 5 typ host"]);
-  assert.equal(c.pc.remoteDescription.type, "answer");
+  assert.equal(c.pc.remoteDescription!.type, "answer");
 });
 
 test("bad signals are ignored", async () => {
@@ -208,7 +246,7 @@ test("close releases the connection and later calls are harmless", async () => {
 });
 
 test("without the host namespace nothing is installed and no global leaks", async () => {
-  const win = {};
+  const win: Partial<NetplayWindow> = {};
   const context = vm.createContext({ window: win, console, Uint8Array, Int32Array, ArrayBuffer, JSON, Promise, Map, Math, Number, String, Object, Array });
   vm.runInContext(source, context, { filename: "netplay.ts" });
   assert.equal(win.__gosx_netplay, undefined);
@@ -220,7 +258,7 @@ test("without the host namespace nothing is installed and no global leaks", asyn
 test("without RTCPeerConnection open reports failure", async () => {
   const { np } = boot({ noRTC: true });
   assert.equal(np.supported(), false);
-  const states = [];
+  const states: string[] = [];
   const id = np.open({ session: "s1", onSignal() {}, onState: s => states.push(s) });
   assert.equal(id, 0);
   assert.deepEqual(states, ["failed"]);
@@ -252,14 +290,14 @@ test("session and server limits are enforced", async () => {
   const ids = [];
   for (let i = 0; i < 8; i++) ids.push(connect(np).id);
   assert.ok(ids.every(x => x > 0));
-  const states = [];
+  const states: string[] = [];
   assert.equal(np.open({ session: "s1", onSignal() {}, onState: s => states.push(s) }), 0, "ninth connection refused");
   assert.deepEqual(states, ["failed"]);
 });
 
 test("adopt hands the channel to a worker, which then owns the datagrams", async () => {
   const { np } = boot();
-  const adopted = [];
+  const adopted: FakeChannel[] = [];
   const c = connect(np, { adopt: dc => { adopted.push(dc); return true; }, onDatagram: () => assert.fail("an adopted channel must not relay") });
   const channel = c.pc.channel;
   assert.deepEqual(adopted, [channel]);
@@ -290,7 +328,7 @@ test("a refused transfer leaves the page in charge", async () => {
 
 test("onDatagram pushes each datagram to the receiver instead of queueing it", async () => {
   const { np } = boot();
-  const got = [];
+  const got: number[][] = [];
   const c = connect(np, { onDatagram: bytes => got.push(Array.from(bytes)) });
   c.pc.channel.open();
   c.pc.channel.deliver([7, 8, 9]);

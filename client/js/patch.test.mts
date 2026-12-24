@@ -44,8 +44,33 @@ function newStats() {
   return { childNodesReads: 0, childVisits: 0, childrenReads: 0 };
 }
 
+type Stats = ReturnType<typeof newStats>;
+
+type FakeNode = FakeElement | FakeText | FakeComment;
+type FakeParent = FakeElement | FakeFragment;
+interface FakeDocument {
+  activeElement: FakeElement | null;
+  getElementById(id: string): FakeElement | null;
+  createElement(tag: string): FakeElement;
+  createTextNode(data: string): FakeText;
+  createDocumentFragment(): FakeFragment;
+  // Makes getElementById find the element by the id it has now.
+  register(element: FakeElement): void;
+  body?: FakeElement;
+  documentElement?: FakeElement;
+  // A test sets this to give the page a base path.
+  querySelector?(selector: string): { getAttribute(name: string): string };
+}
+
 class FakeText {
-  constructor(data, stats) {
+  declare readonly nodeType: typeof TEXT_NODE;
+  declare data: string;
+  declare parentNode: FakeParent | null;
+  declare stats: Stats;
+  declare ownerDocument: FakeDocument | null;
+  declare readonly kids?: undefined;
+  declare readonly tagName?: undefined;
+  constructor(data: string, stats: Stats) {
     this.nodeType = TEXT_NODE;
     this.data = String(data);
     this.parentNode = null;
@@ -57,7 +82,7 @@ class FakeText {
     return this.data;
   }
 
-  set textContent(value) {
+  set textContent(value: string | null) {
     this.data = value == null ? "" : String(value);
   }
 
@@ -67,7 +92,14 @@ class FakeText {
 }
 
 class FakeComment {
-  constructor(data, stats) {
+  declare readonly nodeType: typeof COMMENT_NODE;
+  declare data: string;
+  declare parentNode: FakeParent | null;
+  declare stats: Stats;
+  declare readonly kids?: undefined;
+  declare readonly tagName?: undefined;
+  declare readonly textContent?: undefined;
+  constructor(data: string, stats: Stats) {
     this.nodeType = COMMENT_NODE;
     this.data = String(data);
     this.parentNode = null;
@@ -81,9 +113,9 @@ class FakeComment {
 
 // countingList returns a proxy that charges one visit per indexed read. The
 // length read is free; only walking children costs.
-function countingList(items, stats) {
+function countingList(items: FakeNode[], stats: Stats) {
   return new Proxy(items, {
-    get(target, key) {
+    get(target, key: keyof FakeNode[] & (string | symbol)) {
       if (typeof key === "string" && /^\d+$/.test(key)) {
         stats.childVisits += 1;
       }
@@ -93,7 +125,18 @@ function countingList(items, stats) {
 }
 
 class FakeElement {
-  constructor(tagName, stats, doc) {
+  // The applier also sets properties that this shim does not name, such as disabled.
+  [property: string]: unknown;
+  declare readonly nodeType: typeof ELEMENT_NODE;
+  declare tagName: string;
+  declare kids: FakeNode[];
+  declare attrs: Map<string, string>;
+  declare parentNode: FakeParent | null;
+  declare stats: Stats;
+  declare ownerDocument: FakeDocument;
+  declare id: string;
+  declare value: string | undefined;
+  constructor(tagName: string, stats: Stats, doc: FakeDocument) {
     this.nodeType = ELEMENT_NODE;
     this.tagName = String(tagName).toUpperCase();
     this.kids = [];
@@ -126,7 +169,7 @@ class FakeElement {
     return null;
   }
 
-  appendChild(node) {
+  appendChild(node: FakeNode | FakeFragment) {
     if (node.nodeType === FRAGMENT_NODE) {
       for (const kid of node.kids.slice()) this.appendChild(kid);
       node.kids.length = 0;
@@ -138,7 +181,7 @@ class FakeElement {
     return node;
   }
 
-  insertBefore(node, before) {
+  insertBefore(node: FakeNode, before: FakeNode | null) {
     if (before == null) return this.appendChild(node);
     const at = this.kids.indexOf(before);
     if (at < 0) return this.appendChild(node);
@@ -148,7 +191,7 @@ class FakeElement {
     return node;
   }
 
-  removeChild(node) {
+  removeChild(node: FakeNode) {
     const at = this.kids.indexOf(node);
     if (at >= 0) {
       this.kids.splice(at, 1);
@@ -157,7 +200,7 @@ class FakeElement {
     return node;
   }
 
-  replaceChild(next, current) {
+  replaceChild(next: FakeNode, current: FakeNode) {
     const at = this.kids.indexOf(current);
     if (at < 0) return current;
     detach(next);
@@ -167,26 +210,26 @@ class FakeElement {
     return current;
   }
 
-  setAttribute(name, value) {
+  setAttribute(name: string, value: string) {
     this.attrs.set(name, String(value));
     if (name === "id") this.id = String(value);
   }
 
-  getAttribute(name) {
+  getAttribute(name: string) {
     return this.attrs.has(name) ? this.attrs.get(name) : null;
   }
 
-  hasAttribute(name) {
+  hasAttribute(name: string) {
     return this.attrs.has(name);
   }
 
-  removeAttribute(name) {
+  removeAttribute(name: string) {
     this.attrs.delete(name);
     if (name === "id") this.id = "";
   }
 
-  contains(node) {
-    let walk = node;
+  contains(node: FakeNode | null) {
+    let walk: FakeNode | FakeFragment | null | undefined = node;
     while (walk) {
       if (walk === this) return true;
       walk = walk.parentNode;
@@ -196,7 +239,7 @@ class FakeElement {
 
   focus() {}
 
-  get textContent() {
+  get textContent(): string {
     let out = "";
     for (const kid of this.kids) {
       if (kid.nodeType === TEXT_NODE) out += kid.data;
@@ -205,7 +248,7 @@ class FakeElement {
     return out;
   }
 
-  set textContent(value) {
+  set textContent(value: string | null) {
     for (const kid of this.kids) kid.parentNode = null;
     this.kids.length = 0;
     const text = value == null ? "" : String(value);
@@ -216,13 +259,18 @@ class FakeElement {
 }
 
 class FakeFragment {
-  constructor(stats) {
+  declare readonly nodeType: typeof FRAGMENT_NODE;
+  declare kids: FakeNode[];
+  declare stats: Stats;
+  declare readonly parentNode?: undefined;
+  declare readonly removeChild?: undefined;
+  constructor(stats: Stats) {
     this.nodeType = FRAGMENT_NODE;
     this.kids = [];
     this.stats = stats;
   }
 
-  appendChild(node) {
+  appendChild(node: FakeNode) {
     detach(node);
     node.parentNode = this;
     this.kids.push(node);
@@ -230,16 +278,16 @@ class FakeFragment {
   }
 }
 
-function detach(node) {
+function detach(node: FakeNode) {
   if (node.parentNode && typeof node.parentNode.removeChild === "function") {
     node.parentNode.removeChild(node);
   }
   node.parentNode = null;
 }
 
-function makeDocument(stats) {
-  const byID = new Map();
-  const doc = {
+function makeDocument(stats: Stats) {
+  const byID = new Map<string, FakeElement>();
+  const doc: FakeDocument = {
     activeElement: null,
     getElementById(id) {
       return byID.get(id) || null;
@@ -264,13 +312,21 @@ function makeDocument(stats) {
   return doc;
 }
 
+interface LoadedApplier {
+  apply(islandID: string, opsJSON: string): void;
+  doc: FakeDocument;
+  stats: Stats;
+  warnings: string[];
+  sandbox: import("node:vm").Context;
+}
+
 // loadApplier runs patch.js inside a fresh context and returns the applier plus
 // its document, stats and warning log.
-function loadApplier(source = patchSource) {
+function loadApplier(source: string = patchSource): LoadedApplier {
   const stats = newStats();
   const doc = makeDocument(stats);
-  const warnings = [];
-  const sandbox = {
+  const warnings: string[] = [];
+  const sandbox: import("node:vm").Context = {
     document: doc,
     Node: {
       ELEMENT_NODE,
@@ -288,8 +344,8 @@ function loadApplier(source = patchSource) {
     parseInt,
     isNaN,
     console: {
-      warn: (...args) => warnings.push(args.join(" ")),
-      error: (...args) => warnings.push(args.join(" ")),
+      warn: (...args: unknown[]) => warnings.push(args.join(" ")),
+      error: (...args: unknown[]) => warnings.push(args.join(" ")),
     },
   };
   sandbox.window = sandbox;
@@ -307,8 +363,8 @@ const BOOL_PROPS = new Set(["checked", "selected", "disabled"]);
 
 // A <tbody> the server marked data-gosx-implicit is transparent: a table's
 // children are the marked <tbody>'s children in its place.
-function refEffectiveChildren(node) {
-  const out = [];
+function refEffectiveChildren(node: FakeNode) {
+  const out: Array<FakeElement | FakeText> = [];
   for (const kid of node.kids || []) {
     if (
       node.tagName === "TABLE" &&
@@ -324,9 +380,9 @@ function refEffectiveChildren(node) {
   return out;
 }
 
-function refResolve(root, pathText) {
+function refResolve(root: FakeElement, pathText: string) {
   if (!pathText || pathText === "") return root;
-  let node = root;
+  let node: FakeElement | FakeText = root;
   for (const part of String(pathText).split("/")) {
     const idx = parseInt(part, 10);
     if (Number.isNaN(idx)) return null;
@@ -337,12 +393,26 @@ function refResolve(root, pathText) {
   return node;
 }
 
-function refApplyOne(doc, root, op) {
-  let target = refResolve(root, op.path);
+// One patch as the runtime sends it. The kind says which members it needs.
+type PatchOp = { path: string; children?: number[]; attrName?: string } & (
+  | { kind: 0 | 8 | 9; text: string }
+  | { kind: 1; attrName: string; text: string }
+  | { kind: 2; attrName: string; text?: undefined }
+  | { kind: 3 | 6; tag: string; text?: string }
+  | { kind: 4; text?: string }
+  | { kind: 5 | 7; text?: undefined }
+);
+
+// A path can end at a text node too. The kinds that accept one use only the
+// members that both nodes have. A node below the root has an element as parent.
+interface PatchTarget extends FakeElement { parentNode: FakeElement | null; }
+
+function refApplyOne(doc: FakeDocument, root: FakeElement, op: PatchOp) {
+  let target = refResolve(root, op.path) as PatchTarget | null;
   if (!target && op.kind === 0) {
     const parts = String(op.path || "").split("/");
     const rawIndex = parts.pop();
-    const idx = parseInt(rawIndex, 10);
+    const idx = parseInt(rawIndex!, 10);
     if (Number.isNaN(idx) || idx < 0) return;
     const parent = refResolve(root, parts.join("/"));
     if (!parent || parent.nodeType !== ELEMENT_NODE) return;
@@ -351,7 +421,7 @@ function refApplyOne(doc, root, op) {
     const created = doc.createTextNode("");
     if (idx >= kids.length) parent.appendChild(created);
     else parent.insertBefore(created, kids[idx]);
-    target = created;
+    target = created as FakeNode as PatchTarget;
   }
   if (!target) return;
 
@@ -397,7 +467,7 @@ function refApplyOne(doc, root, op) {
     case 7: {
       if (!op.children || op.children.length === 0) break;
       const snapshot = target.kids.slice();
-      const ordered = [];
+      const ordered: FakeNode[] = [];
       for (const idx of op.children) {
         if (idx >= 0 && idx < snapshot.length) ordered.push(snapshot[idx]);
       }
@@ -417,7 +487,7 @@ function refApplyOne(doc, root, op) {
   }
 }
 
-function refSetAttr(el, name, value) {
+function refSetAttr(el: FakeElement, name: string, value: string) {
   if (PROP_ATTRS.has(name)) {
     if (BOOL_PROPS.has(name)) el[name] = value !== "false" && value !== "";
     else el[name] = value;
@@ -430,26 +500,30 @@ function refSetAttr(el, name, value) {
 // Scenario helpers
 // ---------------------------------------------------------------------------
 
+type Populate = (root: FakeElement, doc: FakeDocument, stats: Stats) => void;
+// Every scene puts only elements directly under the root.
+interface SceneRoot extends FakeElement { kids: FakeElement[]; }
+
 // buildScene creates the island wrapper plus a component root, then lets the
 // caller populate the root. Every applier instance gets an identical tree.
-function buildScene(populate, source = patchSource) {
+function buildScene(populate: Populate, source: string = patchSource) {
   const loaded = loadApplier(source);
   const wrapper = new FakeElement("div", loaded.stats, loaded.doc);
   wrapper.id = "island";
   loaded.doc.register(wrapper);
-  const root = new FakeElement("div", loaded.stats, loaded.doc);
+  const root = new FakeElement("div", loaded.stats, loaded.doc) as SceneRoot;
   wrapper.appendChild(root);
   populate(root, loaded.doc, loaded.stats);
   return { ...loaded, wrapper, root };
 }
 
-function runAuthority(populate, ops) {
+function runAuthority(populate: Populate, ops: PatchOp[]) {
   const scene = buildScene(populate, patchAuthoritySource);
   scene.apply("island", JSON.stringify(ops));
   return scene;
 }
 
-function serialize(node) {
+function serialize(node: FakeNode): string {
   if (node.nodeType === TEXT_NODE) return JSON.stringify(node.data);
   if (node.nodeType === COMMENT_NODE) return "<!--" + node.data + "-->";
   const attrs = [...node.attrs.entries()]
@@ -462,7 +536,7 @@ function serialize(node) {
 }
 
 // runBatched applies every op in a single batch, so the cache spans all ops.
-function runBatched(populate, ops) {
+function runBatched(populate: Populate, ops: PatchOp[]) {
   const scene = buildScene(populate);
   scene.apply("island", JSON.stringify(ops));
   return scene;
@@ -470,7 +544,7 @@ function runBatched(populate, ops) {
 
 // runPerOp applies each op in its own batch. Each batch starts with an empty
 // cache, so this is the uncached behaviour expressed through the same code.
-function runPerOp(populate, ops) {
+function runPerOp(populate: Populate, ops: PatchOp[]) {
   const scene = buildScene(populate);
   for (const op of ops) {
     scene.apply("island", JSON.stringify([op]));
@@ -479,7 +553,7 @@ function runPerOp(populate, ops) {
 }
 
 // runReference applies every op through the uncached reference walker.
-function runReference(populate, ops) {
+function runReference(populate: Populate, ops: PatchOp[]) {
   const scene = buildScene(populate);
   for (const op of ops) {
     refApplyOne(scene.doc, scene.root, op);
@@ -489,7 +563,7 @@ function runReference(populate, ops) {
 
 // assertMatchesOracles proves the batched applier lands on the same DOM as both
 // oracles for the given scenario.
-function assertMatchesOracles(label, populate, ops) {
+function assertMatchesOracles(label: string, populate: Populate, ops: PatchOp[]) {
   const batched = runBatched(populate, ops);
   const perOp = runPerOp(populate, ops);
   const reference = runReference(populate, ops);
@@ -510,15 +584,15 @@ function assertMatchesOracles(label, populate, ops) {
 // Scenarios
 // ---------------------------------------------------------------------------
 
-function emptyList(root, doc, stats) {
+function emptyList(root: FakeElement, doc: FakeDocument, stats: Stats) {
   const ul = new FakeElement("ul", stats, doc);
   root.appendChild(ul);
 }
 
 // listBuildOps mirrors what reconcile.go emits for a fresh list of `rows` rows,
 // each row holding `cells` cells with one text child.
-function listBuildOps(rows, cells) {
-  const ops = [];
+function listBuildOps(rows: number, cells: number) {
+  const ops: PatchOp[] = [];
   for (let r = 0; r < rows; r++) {
     ops.push({ kind: 3, path: "0", tag: "li", children: [r] });
     ops.push({ kind: 1, path: `0/${r}`, attrName: "data-row", text: String(r) });
@@ -530,7 +604,7 @@ function listBuildOps(rows, cells) {
   return ops;
 }
 
-function seededList(rows) {
+function seededList(rows: number): Populate {
   return (root, doc, stats) => {
     const ul = new FakeElement("ul", stats, doc);
     root.appendChild(ul);
@@ -543,7 +617,7 @@ function seededList(rows) {
   };
 }
 
-function seededListWithComments(rows) {
+function seededListWithComments(rows: number): Populate {
   return (root, doc, stats) => {
     const ul = new FakeElement("ul", stats, doc);
     root.appendChild(ul);
@@ -557,7 +631,7 @@ function seededListWithComments(rows) {
   };
 }
 
-function seededTable(rows) {
+function seededTable(rows: number): Populate {
   return (root, doc, stats) => {
     const table = new FakeElement("table", stats, doc);
     const tbody = new FakeElement("tbody", stats, doc);
@@ -583,7 +657,7 @@ test("patch applier builds a list identically with and without the batch cache",
 });
 
 test("patch applier keeps cached paths correct across creates in the middle", () => {
-  const ops = [
+  const ops: PatchOp[] = [
     { kind: 3, path: "0", tag: "li", children: [0] },
     { kind: 4, path: "0/0", text: "inserted first", children: [0] },
     { kind: 0, path: "0/1", text: "was row 0" },
@@ -596,7 +670,7 @@ test("patch applier keeps cached paths correct across creates in the middle", ()
 });
 
 test("patch applier keeps cached paths correct across removals", () => {
-  const ops = [
+  const ops: PatchOp[] = [
     { kind: 0, path: "0/0/0", text: "before removal" },
     { kind: 5, path: "0/1" },
     { kind: 0, path: "0/1/0", text: "row 2 shifted down" },
@@ -607,7 +681,7 @@ test("patch applier keeps cached paths correct across removals", () => {
 });
 
 test("patch applier keeps cached paths correct across a replace", () => {
-  const ops = [
+  const ops: PatchOp[] = [
     { kind: 0, path: "0/1/0", text: "touch before replace" },
     { kind: 6, path: "0/1", tag: "section" },
     { kind: 1, path: "0/1", attrName: "data-kind", text: "replaced" },
@@ -619,7 +693,7 @@ test("patch applier keeps cached paths correct across a replace", () => {
 });
 
 test("patch applier keeps cached paths correct across a reorder", () => {
-  const ops = [
+  const ops: PatchOp[] = [
     { kind: 0, path: "0/0/0", text: "pre-reorder" },
     { kind: 7, path: "0", children: [2, 0, 1] },
     { kind: 0, path: "0/0/0", text: "now first" },
@@ -630,7 +704,7 @@ test("patch applier keeps cached paths correct across a reorder", () => {
 });
 
 test("patch applier keeps cached paths correct when set-text drops children", () => {
-  const ops = [
+  const ops: PatchOp[] = [
     { kind: 3, path: "0/0", tag: "em", children: [1] },
     { kind: 4, path: "0/0/1", text: "extra", children: [0] },
     { kind: 0, path: "0/0", text: "flattened" },
@@ -640,7 +714,7 @@ test("patch applier keeps cached paths correct when set-text drops children", ()
 });
 
 test("patch applier skips comment nodes the same way with a warm cache", () => {
-  const ops = [
+  const ops: PatchOp[] = [
     { kind: 0, path: "0/0/0", text: "row 0" },
     { kind: 0, path: "0/1/0", text: "row 1" },
     { kind: 3, path: "0", tag: "li", children: [1] },
@@ -652,7 +726,7 @@ test("patch applier skips comment nodes the same way with a warm cache", () => {
 });
 
 test("patch applier reads through a marked implicit tbody with a warm cache", () => {
-  const ops = [
+  const ops: PatchOp[] = [
     { kind: 0, path: "0/0/0/0", text: "cell 0 patched" },
     { kind: 0, path: "0/1/0/0", text: "cell 1 patched" },
     { kind: 3, path: "0/0", tag: "td", children: [1] },
@@ -663,11 +737,11 @@ test("patch applier reads through a marked implicit tbody with a warm cache", ()
 });
 
 test("patch applier recreates a missing text target and keeps the cache honest", () => {
-  const populate = (root, doc, stats) => {
+  const populate: Populate = (root, doc, stats) => {
     const box = new FakeElement("div", stats, doc);
     root.appendChild(box);
   };
-  const ops = [
+  const ops: PatchOp[] = [
     { kind: 0, path: "0/0", text: "created" },
     { kind: 0, path: "0/0", text: "updated" },
     { kind: 3, path: "0", tag: "span", children: [1] },
@@ -678,7 +752,7 @@ test("patch applier recreates a missing text target and keeps the cache honest",
 });
 
 test("patch applier tolerates malformed and out-of-range paths", () => {
-  const ops = [
+  const ops: PatchOp[] = [
     { kind: 0, path: "0/x", text: "ignored" },
     { kind: 0, path: "0/", text: "ignored" },
     { kind: 0, path: "0/99/0", text: "ignored" },
@@ -691,7 +765,7 @@ test("patch applier tolerates malformed and out-of-range paths", () => {
 });
 
 test("patch applier sets attributes, values and removals identically", () => {
-  const populate = (root, doc, stats) => {
+  const populate: Populate = (root, doc, stats) => {
     const form = new FakeElement("form", stats, doc);
     const input = new FakeElement("input", stats, doc);
     input.value = "old";
@@ -699,7 +773,7 @@ test("patch applier sets attributes, values and removals identically", () => {
     form.appendChild(input);
     root.appendChild(form);
   };
-  const ops = [
+  const ops: PatchOp[] = [
     { kind: 8, path: "0/0", attrName: "value", text: "new" },
     { kind: 2, path: "0/0", attrName: "placeholder" },
     { kind: 1, path: "0/0", attrName: "aria-label", text: "field" },
@@ -708,7 +782,7 @@ test("patch applier sets attributes, values and removals identically", () => {
 });
 
 test("authored patch treats boolean attributes as presence regardless of value text", () => {
-  const populate = (root, doc, stats) => {
+  const populate: Populate = (root, doc, stats) => {
     const input = new FakeElement("input", stats, doc);
     input.disabled = false;
     input.required = false;
@@ -726,7 +800,7 @@ test("authored patch treats boolean attributes as presence regardless of value t
 });
 
 test("authored patch maps reflected boolean property names and clears them on removal", () => {
-  const populate = (root, doc, stats) => {
+  const populate: Populate = (root, doc, stats) => {
     const input = new FakeElement("input", stats, doc);
     input.readOnly = false;
     root.appendChild(input);
@@ -741,7 +815,7 @@ test("authored patch maps reflected boolean property names and clears them on re
 });
 
 test("authored patch preserves hidden=until-found and writes value as a live property", () => {
-  const populate = (root, doc, stats) => {
+  const populate: Populate = (root, doc, stats) => {
     const input = new FakeElement("input", stats, doc);
     input.value = "old";
     root.appendChild(input);
@@ -760,11 +834,11 @@ test("patch applier survives a long randomized op stream", () => {
   // A deterministic pseudo-random stream mixes creates, removals, replaces,
   // reorders and text writes so cache invalidation faces interleaved kinds.
   let seed = 20260726;
-  const next = (bound) => {
+  const next = (bound: number) => {
     seed = (seed * 1103515245 + 12345) & 0x7fffffff;
     return seed % bound;
   };
-  const ops = [];
+  const ops: PatchOp[] = [];
   for (let i = 0; i < 400; i++) {
     const row = next(6);
     switch (next(6)) {
@@ -801,7 +875,7 @@ test("patch applier visits far fewer child nodes with the batch cache", () => {
 
   assert.equal(serialize(batched.root), serialize(perOp.root));
 
-  const report = (label, stats) =>
+  const report = (label: string, stats: Stats) =>
     `${label}: ops=${ops.length} childNodes reads=${stats.childNodesReads} ` +
     `child visits=${stats.childVisits}`;
   // Printed so a regression shows the numbers, not just a failed threshold.
@@ -861,8 +935,7 @@ for (const [label, source] of [["authority", patchAuthoritySource], ["bundle", p
 
 test("reordering keyed inputs keeps the selection on the original field", () => {
   for (const rootID of ["", "form"]) {
-    type TestDocument = { register(root: FakeElement): void; createElement(tag: string): HTMLInputElement; activeElement: HTMLInputElement | null };
-    const scene = buildScene((root: FakeElement & {id: string}, doc: TestDocument) => {
+    const scene = buildScene((root, doc) => {
       if (rootID) {
         root.id = rootID;
         doc.register(root);

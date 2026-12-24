@@ -6,13 +6,13 @@ import { createRequire } from "node:module";
 import { Lit2DFrame } from "../runtime/lit2d/wire.mts";
 import { readBuilt } from "./built-runtime.mts";
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
-function runtime(extra = ""): (code: string) => unknown {
+function runtime(extra = ""): <T = unknown>(code: string) => T {
   const context = vm.createContext({});
   for (const file of ["config", "targets", "screen-uniforms", "readback", ...extra.split(",").filter(Boolean)]) {
     const source: string = fs.readFileSync(new URL("../runtime/lit2d/" + file + ".ts", import.meta.url), "utf8");
     vm.runInContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText, context);
   }
-  return (code: string): unknown => vm.runInContext(code, context);
+  return (code) => vm.runInContext(code, context);
 }
 const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 
@@ -125,7 +125,7 @@ test("lit2d frame reader agrees with wire.mts on the Go fixtures and rejects dam
   assert.throws(() => run(`litReadFrame(new Uint8Array(${JSON.stringify(good.slice(0, 200))}))`), /lit2d:/);
 });
 
-function unlitHarness(): (code: string) => unknown {
+function unlitHarness() {
   const run = runtime("frame,unlit");
   run(`var runs=[],uploads=[],rects=[];
     var driver={facts:{backend:'webgl2',floatTargets:true,maxTextureSize:1024,maxTextures:16,rg11b10Renderable:false},

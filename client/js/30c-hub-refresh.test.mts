@@ -10,37 +10,88 @@ const connections = [
 ].join("\n");
 const disconnect = transpileRuntimeSource("../runtime/host/hub-disposal.ts");
 
+interface HubBinding {
+  event: string;
+  signal?: string;
+  direction?: "out";
+  throttleMs?: number;
+  refresh?: boolean;
+  refreshDebounceMs?: number;
+  refreshPreserveScroll?: boolean;
+  sceneCommands?: boolean;
+  sceneMountId?: string;
+  sceneInput?: string;
+  sceneInputKind?: string;
+}
+interface HubRecord {
+  entry: {
+    id: string;
+    bindings?: HubBinding[];
+    roundTrip?: { signal: string; pingEvent: string; pongEvent: string; intervalMs: number };
+  };
+  socket?: { readyState?: number; send?(text: string): void; close?(): void };
+  // hubs.ts sets these while the hub is in use, and hub-disposal.ts clears them.
+  roundTripTimer?: number | null;
+  refreshTimer?: number | null;
+  refreshPreserveScroll?: boolean | null;
+  refreshFetchEpoch?: number | null;
+  outputUnsubscribers?: (() => void)[];
+}
+interface HubMessage { event: string; data: unknown; }
+// The window once hubs.ts and hub-disposal.ts have run in it.
+interface HubWindow {
+  __gosx: {
+    hubs: Map<string, HubRecord>;
+    navigation: {
+      refresh(): { phase: string };
+      revalidate(options: { preserveScroll: boolean }): Promise<boolean>;
+      getFetchEpoch?(): { started: number; applied: number };
+      getState(): { phase: string };
+    };
+  };
+  location: { protocol: string; host: string };
+  __gosx_disconnect_hub(id: string): void;
+  __test_applyHubBindings(record: HubRecord, message: HubMessage): void;
+  __test_bindHubOutputs(record: HubRecord): void;
+  __test_startHubRoundTrip(record: HubRecord): void;
+  __test_observeHubRoundTrip(record: HubRecord, message: HubMessage): boolean;
+  __test_stopHubRoundTrip(record: HubRecord): void;
+}
+interface Timer { callback: () => void; delay: number; }
+
 function createContext() {
   let nextTimer = 1;
   let now = 1000;
   let fetchEpoch = { started: 0, applied: 0 };
   let navigationPhase = "idle";
-  const timers = new Map();
-  const intervals = new Map();
-  const signalCalls = [];
-  const refreshCalls = [];
-  const errors = [];
-  const sceneObservers = [];
-  const documentListeners = new Map();
-  const mounts = new Map();
+  const timers = new Map<number, Timer>();
+  const intervals = new Map<number, Timer>();
+  const signalCalls: [signal: string, value: string][] = [];
+  const refreshCalls: { preserveScroll: boolean }[] = [];
+  const errors: unknown[][] = [];
+  const sceneObservers: MutationObserver[] = [];
+  const documentListeners = new Map<string, ((event: unknown) => void)[]>();
+  const mounts = new Map<string, object>();
   const document = {
     documentElement: {},
     dispatchEvent() {},
-    addEventListener(type, listener) {
+    addEventListener(type: string, listener: (event: unknown) => void) {
       const listeners = documentListeners.get(type) || [];
       listeners.push(listener);
       documentListeners.set(type, listeners);
     },
-    removeEventListener(type, listener) {
+    removeEventListener(type: string, listener: (event: unknown) => void) {
       documentListeners.set(type, (documentListeners.get(type) || []).filter((current) => current !== listener));
     },
-    getElementById(id) { return mounts.get(id) || null; },
-    dispatch(type, event) {
+    getElementById(id: string) { return mounts.get(id) || null; },
+    dispatch(type: string, event: unknown) {
       for (const listener of documentListeners.get(type) || []) listener(event);
     },
   };
   class MutationObserver {
-    constructor(callback) {
+    declare callback: (records: unknown[]) => void;
+    declare disconnected: boolean;
+    constructor(callback: (records: unknown[]) => void) {
       this.callback = callback;
       this.disconnected = false;
       sceneObservers.push(this);
@@ -55,7 +106,7 @@ function createContext() {
         refresh() {
           return { phase: "idle" };
         },
-        revalidate(options) {
+        revalidate(options: { preserveScroll: boolean }) {
           refreshCalls.push(options);
           return Promise.resolve(true);
         },
@@ -68,7 +119,7 @@ function createContext() {
       },
     },
     location: { protocol: "https:", host: "example.test" },
-  };
+  } as HubWindow;
   const context = {
     ArrayBuffer,
     JSON,
@@ -79,31 +130,33 @@ function createContext() {
     String,
     Uint8Array,
     URL,
-    clearTimeout(id) { timers.delete(id); },
-    console: { error(...args) { errors.push(args); } },
+    clearTimeout(id: number) { timers.delete(id); },
+    console: { error(...args: unknown[]) { errors.push(args); } },
     document,
     MutationObserver,
     CustomEvent: class CustomEvent {
-      constructor(type, init = {}) {
+      declare type: string;
+      declare detail: unknown;
+      constructor(type: string, init: { detail?: unknown } = {}) {
         this.type = type;
         this.detail = init.detail;
       }
     },
-    setSharedSignalJSON(signal, value) {
+    setSharedSignalJSON(signal: string, value: string) {
       signalCalls.push([signal, value]);
       return "";
     },
-    setTimeout(callback, delay) {
+    setTimeout(callback: () => void, delay: number) {
       const id = nextTimer++;
       timers.set(id, { callback, delay });
       return id;
     },
-    setInterval(callback, delay) {
+    setInterval(callback: () => void, delay: number) {
       const id = nextTimer++;
       intervals.set(id, { callback, delay });
       return id;
     },
-    clearInterval(id) { intervals.delete(id); },
+    clearInterval(id: number) { intervals.delete(id); },
     window,
   };
   vm.createContext(context);
@@ -123,17 +176,17 @@ function createContext() {
       timers.clear();
       callbacks.forEach((callback) => callback());
     },
-    runTimer(id) {
+    runTimer(id: number) {
       const timer = timers.get(id);
       assert.ok(timer, `missing timer ${id}`);
       timers.delete(id);
       timer.callback();
     },
-    setFetchEpoch(started, applied) {
+    setFetchEpoch(started: number, applied: number) {
       fetchEpoch = { started: Number(started), applied: Number(applied) };
     },
-    setNow(value) { now = Number(value); },
-    setNavigationPhase(phase) {
+    setNow(value: number) { now = Number(value); },
+    setNavigationPhase(phase: string) {
       navigationPhase = String(phase);
     },
 };
@@ -141,8 +194,8 @@ function createContext() {
 
 test("hub RTT binding sends a bounded ping and publishes its matching pong time", () => {
   const env = createContext();
-  const sent = [];
-  const record = {
+  const sent: { event: string; data: { sequence: number } }[] = [];
+  const record: HubRecord = {
     entry: {
       id: "tabletop",
       roundTrip: { signal: "$tabletop.rtt", pingEvent: "room:ping", pongEvent: "room:pong", intervalMs: 250 },
@@ -153,7 +206,7 @@ test("hub RTT binding sends a bounded ping and publishes its matching pong time"
   env.context.window.__test_startHubRoundTrip(record);
   assert.equal(sent.length, 1, "the first ping should not wait for the interval");
   assert.equal(sent[0].event, "room:ping");
-  assert.equal(env.intervals.get(record.roundTripTimer).delay, 250);
+  assert.equal(env.intervals.get(record.roundTripTimer!)!.delay, 250);
   assert.equal(env.context.window.__test_observeHubRoundTrip(record, {
     event: "room:pong", data: { sequence: sent[0].data.sequence + 1 },
   }), false, "an unmatched pong must not publish a measurement");
@@ -168,15 +221,15 @@ test("hub RTT binding sends a bounded ping and publishes its matching pong time"
 
 test("hub scene command bindings keep only the newest batch until the mount is ready", () => {
   const env = createContext();
-  const events = [];
+  const events: { type: string; detail: { revision: number; commands: unknown[] } }[] = [];
   const mount = {
-    attributes: new Map(),
-    getAttribute(name) { return this.attributes.get(name) || null; },
-    setAttribute(name, value) { this.attributes.set(name, String(value)); },
-    dispatchEvent(event) { events.push(event); },
+    attributes: new Map<string, string>(),
+    getAttribute(name: string) { return this.attributes.get(name) || null; },
+    setAttribute(name: string, value: string) { this.attributes.set(name, String(value)); },
+    dispatchEvent(event: (typeof events)[number]) { events.push(event); },
   };
   env.mounts.set("tabletop-scene", mount);
-  const record = {
+  const record: HubRecord = {
     entry: {
       id: "tabletop",
       bindings: [{ event: "scene:update", sceneCommands: true, sceneMountId: "tabletop-scene" }],
@@ -211,10 +264,10 @@ test("hub scene command bindings keep only the newest batch until the mount is r
 
 test("hub scene input bindings filter by event kind, mount, and a 15 Hz throttle", () => {
   const env = createContext();
-  const sent = [];
+  const sent: unknown[] = [];
   const mount = { id: "scene" };
   env.mounts.set("scene", mount);
-  const record = {
+  const record: HubRecord = {
     entry: {
       id: "tabletop",
       bindings: [{
@@ -260,7 +313,7 @@ test("hub scene input bindings filter by event kind, mount, and a 15 Hz throttle
     },
     { event: "scene:pick", data: { kind: "tabletop", input: { objectId: "after-interval" } } },
   ]);
-  record.outputUnsubscribers.forEach((unsubscribe) => unsubscribe());
+  record.outputUnsubscribers!.forEach((unsubscribe) => unsubscribe());
   env.document.dispatch("gosx:scene3d:input", {
     target: mount,
     detail: { kind: "pick", input: { objectId: "prop-2" } },
@@ -270,7 +323,7 @@ test("hub scene input bindings filter by event kind, mount, and a 15 Hz throttle
 
 test("different hub bindings share one rearmed refresh timer and false scroll policy wins", async () => {
   const env = createContext();
-  const record = {
+  const record: HubRecord = {
     entry: {
       id: "gosx-hub-0",
       bindings: [
@@ -322,7 +375,7 @@ test("different hub bindings share one rearmed refresh timer and false scroll po
 
 test("repeated matching hub events extend the same connection debounce window", () => {
   const env = createContext();
-  const record = {
+  const record: HubRecord = {
     entry: {
       id: "gosx-hub-1",
       bindings: [{ event: "changed", refresh: true, refreshDebounceMs: 25 }],
@@ -343,14 +396,14 @@ test("repeated matching hub events extend the same connection debounce window", 
 
 test("hub records debounce independently", async () => {
   const env = createContext();
-  const first = {
+  const first: HubRecord = {
     entry: {
       id: "gosx-hub-a",
       bindings: [{ event: "changed", refresh: true, refreshPreserveScroll: false }],
     },
     socket: { close() {} },
   };
-  const second = {
+  const second: HubRecord = {
     entry: {
       id: "gosx-hub-b",
       bindings: [{ event: "changed", refresh: true }],
@@ -363,7 +416,7 @@ test("hub records debounce independently", async () => {
   env.context.window.__test_applyHubBindings(first, { event: "changed", data: null });
   const firstTimer = Array.from(env.timers.keys())[0];
   env.context.window.__test_applyHubBindings(second, { event: "changed", data: null });
-  const secondTimer = Array.from(env.timers.keys()).find((id) => id !== firstTimer);
+  const secondTimer = Array.from(env.timers.keys()).find((id) => id !== firstTimer)!;
   assert.equal(env.timers.size, 2);
 
   env.runTimer(firstTimer);
@@ -381,14 +434,14 @@ test("hub records debounce independently", async () => {
 test("explicit welcome refreshes are supported and disconnect clears only that record", async () => {
   const env = createContext();
   let firstClosed = false;
-  const first = {
+  const first: HubRecord = {
     entry: {
       id: "gosx-hub-welcome",
       bindings: [{ event: "welcome", refresh: true }],
     },
     socket: { close() { firstClosed = true; } },
   };
-  const second = {
+  const second: HubRecord = {
     entry: {
       id: "gosx-hub-live",
       bindings: [{ event: "changed", refresh: true }],
@@ -401,7 +454,7 @@ test("explicit welcome refreshes are supported and disconnect clears only that r
   env.context.window.__test_applyHubBindings(first, { event: "welcome", data: null });
   const firstTimer = Array.from(env.timers.keys())[0];
   env.context.window.__test_applyHubBindings(second, { event: "changed", data: null });
-  const secondTimer = Array.from(env.timers.keys()).find((id) => id !== firstTimer);
+  const secondTimer = Array.from(env.timers.keys()).find((id) => id !== firstTimer)!;
   assert.equal(env.timers.size, 2);
 
   env.context.window.__gosx_disconnect_hub(first.entry.id);
@@ -419,7 +472,7 @@ test("explicit welcome refreshes are supported and disconnect clears only that r
 
 test("hub refresh catches synchronous navigation throws", async () => {
   const env = createContext();
-  const record = {
+  const record: HubRecord = {
     entry: {
       id: "gosx-hub-throws",
       bindings: [{ event: "changed", refresh: true }],
@@ -445,7 +498,7 @@ test("hub refresh catches synchronous navigation throws", async () => {
 
 test("hub refresh suppresses an event covered by a newer applied fetch but not a later event", async () => {
   const env = createContext();
-  const record = {
+  const record: HubRecord = {
     entry: {
       id: "gosx-hub-epoch",
       bindings: [{ event: "changed", refresh: true }],
@@ -470,7 +523,7 @@ test("hub refresh suppresses an event covered by a newer applied fetch but not a
 
 test("a newer started but unapplied fetch never consumes a hub refresh", async () => {
   const env = createContext();
-  const record = {
+  const record: HubRecord = {
     entry: {
       id: "gosx-hub-unapplied",
       bindings: [{ event: "changed", refresh: true }],
@@ -490,7 +543,7 @@ test("a newer started but unapplied fetch never consumes a hub refresh", async (
 
 test("an older inflight fetch that applies after the event does not suppress it", async () => {
   const env = createContext();
-  const record = {
+  const record: HubRecord = {
     entry: {
       id: "gosx-hub-older-fetch",
       bindings: [{ event: "changed", refresh: true }],
@@ -511,7 +564,7 @@ test("an older inflight fetch that applies after the event does not suppress it"
 
 test("hub refresh waits for pending navigation and rechecks applied freshness after settlement", async () => {
   const env = createContext();
-  const record = {
+  const record: HubRecord = {
     entry: {
       id: "gosx-hub-pending-nav",
       bindings: [{ event: "changed", refresh: true }],
@@ -569,7 +622,7 @@ test("hub refresh waits for pending navigation and rechecks applied freshness af
 
 test("disconnect cancels a Hub refresh waiting on pending navigation", () => {
   const env = createContext();
-  const record = {
+  const record: HubRecord = {
     entry: {
       id: "gosx-hub-pending-dispose",
       bindings: [{ event: "changed", refresh: true }],
@@ -591,7 +644,7 @@ test("disconnect cancels a Hub refresh waiting on pending navigation", () => {
 
 test("missing fetch epoch API conservatively keeps hub revalidation", async () => {
   const env = createContext();
-  const record = {
+  const record: HubRecord = {
     entry: {
       id: "gosx-hub-no-epoch",
       bindings: [{ event: "changed", refresh: true }],

@@ -11,7 +11,39 @@ const generatedSource = stripTypeScriptTypes(fs.readFileSync(path.join(__dirname
 const abiSource = stripTypeScriptTypes(fs.readFileSync(path.join(__dirname, "abi.ts"), "utf8"), { mode: "strip" });
 const loaderSource = stripTypeScriptTypes(fs.readFileSync(path.join(__dirname, "loader.ts"), "utf8"));
 
-function makeEnvironment(options) {
+interface LoaderOptions {
+  deferArrayBuffer?: boolean; noClone?: boolean; noStreaming?: boolean; streamingFailure?: boolean; skipReady?: boolean;
+  runThrow?: Error; runFailure?: Error; moduleError?: Error;
+  handshake?: { variant?: string; featureMask?: number; manifestHash?: string; abiVersion?: number };
+  batchFunction?: BatchFunction; exports?: object;
+}
+interface BatchFunction { (): null; exports?: object }
+// Tests overwrite single fields of the reference by name.
+interface RuntimeReference { path: string; hash: string; variant: string; [field: string]: unknown }
+interface LoadedModule { instance: object; module: object }
+interface LoaderRuntime {
+  loader: {
+    load(reference: RuntimeReference): Promise<unknown>;
+    loadAOTIsland(path: string, imports: object, hash: string): Promise<LoadedModule>;
+  };
+  support: { selectVariant(featureMask: number, variants: Record<string, { size: number }>): string };
+}
+// The window once runtime-abi.ts, abi.ts and loader.ts have run in it. The runtime sets the ABI and the batch function.
+interface LoaderWindow {
+  crypto: Crypto;
+  __gosx: { reportIssue(): void; runtime: LoaderRuntime & { abi?: { handshake(): object } } };
+  __gosx_runtime_ready_timeout_ms: number;
+  __gosx_runtime_ready(): void;
+  __gosx_runtime_contract: { abiVersion: number; mailboxVersion: number; manifestHash: string; compatibilityVariants: { islands: number } };
+  __gosx_set_input_batch?: BatchFunction;
+}
+interface LoaderEnvironment {
+  window: LoaderWindow; reference: RuntimeReference; runtime: LoaderRuntime;
+  hydrationReady(): number; runCalls(): number; streamingCalls(): number;
+  bytesInstantiateCalls(): number; moduleInstantiateCalls(): number; resolveArrayBuffer(): void;
+}
+
+function makeEnvironment(options?: LoaderOptions): LoaderEnvironment {
   options = options || {};
   const bytes = Uint8Array.from([0, 97, 115, 109, 1, 0, 0, 0]);
   const hash = crypto.createHash("sha256").update(bytes).digest("hex").slice(0, 16);
@@ -20,7 +52,7 @@ function makeEnvironment(options) {
   let streamingCalls = 0;
   let bytesInstantiateCalls = 0;
   let moduleInstantiateCalls = 0;
-  let resolveDeferredBytes: any = null;
+  let resolveDeferredBytes: ((bytes: ArrayBuffer) => void) | null = null;
   const deferredBytes = options.deferArrayBuffer
     ? new Promise(function(resolve) { resolveDeferredBytes = resolve; })
     : null;
@@ -30,14 +62,14 @@ function makeEnvironment(options) {
     __gosx: { reportIssue: function() {} },
     __gosx_runtime_ready_timeout_ms: 10,
     __gosx_runtime_ready: function() { hydrationReady++; },
-  };
+  } as LoaderWindow;
   const response = {
     ok: true,
     status: 200,
     clone: options.noClone ? undefined : function() { return { arrayBuffer: readBytes }; },
     arrayBuffer: readBytes,
   };
-  function Go() { this.importObject = {}; }
+  function Go(this: { importObject: object }) { this.importObject = {}; }
   Go.prototype.run = function() {
     runCalls++;
     if (options.batchFunction) window.__gosx_set_input_batch = options.batchFunction;
@@ -278,7 +310,7 @@ test("loader validates the manifest reference before running the runtime", async
   for (const [field, value, error] of [
     ["featureMask", 1, /runtime reference feature mask/],
     ["manifestHash", "stale", /runtime manifest identity/],
-  ]) {
+  ] as const) {
     const env = makeEnvironment();
     env.reference[field] = value;
     await assert.rejects(env.runtime.loader.load(env.reference), error);
@@ -317,7 +349,7 @@ test("loader rejects runtime exit and missing readiness", async () => {
 
 test("loader hangs the runtime's exports on the batch function once the handshake holds", async () => {
   const exports = { gosx_batch_apply: function() { return 0; } };
-  const batch = function() { return null; };
+  const batch: BatchFunction = function() { return null; };
   const env = makeEnvironment({ exports: exports, batchFunction: batch });
   assert.equal(batch.exports, undefined);
   await env.runtime.loader.load(env.reference);
@@ -325,7 +357,7 @@ test("loader hangs the runtime's exports on the batch function once the handshak
   assert.equal(batch.exports, exports, "the engine context sends signal batches through these");
 
   // A runtime that fails the handshake is not used, so its exports are not published.
-  const refused = function() { return null; };
+  const refused: BatchFunction = function() { return null; };
   const bad = makeEnvironment({ exports: exports, batchFunction: refused, handshake: { manifestHash: "stale" } });
   await assert.rejects(bad.runtime.loader.load(bad.reference), /manifest identity mismatch/);
   assert.equal(refused.exports, undefined);
@@ -336,7 +368,7 @@ test("loader runs a runtime that has no batch function or no exports", async () 
   await noFunction.runtime.loader.load(noFunction.reference);
   assert.equal(noFunction.window.__gosx_set_input_batch, undefined);
 
-  const batch = function() { return null; };
+  const batch: BatchFunction = function() { return null; };
   const noExports = makeEnvironment({ batchFunction: batch });
   await noExports.runtime.loader.load(noExports.reference);
   assert.equal(batch.exports, undefined);

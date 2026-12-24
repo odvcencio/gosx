@@ -1,10 +1,12 @@
 "use strict";
 
 const test = require("node:test");
-const assert = require("node:assert/strict");
+const assert: typeof import("node:assert/strict") =  require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const { FakeElement } = require("./runtime-test-harness.ts");
+
+interface CanvasInstance { disposed: boolean; listeners: unknown[]; extraCleanup: (() => void)[] }
 
 function harness() {
   const source = fs.readFileSync(require.resolve("./bootstrap-src/26b-feature-engines-prefix.ts"), "utf8");
@@ -14,19 +16,19 @@ function harness() {
   const canvas = new FakeElement("canvas", null);
   canvas.clientWidth = 400;
   canvas.clientHeight = 300;
-  const frames = [];
+  const frames: (() => void)[] = [];
   const view = {
     devicePixelRatio: 1, scrollX: 0, scrollY: 100,
-    requestAnimationFrame(callback) { frames.push(callback); },
-    scrollTo(x, y) { this.scrollX = x; this.scrollY = y; },
+    requestAnimationFrame(callback: () => void) { frames.push(callback); },
+    scrollTo(x: number, y: number) { this.scrollX = x; this.scrollY = y; },
   };
   canvas.getBoundingClientRect = () => ({ left: 10, top: 120 - view.scrollY, width: 400, height: 300 });
   parent.appendChild(canvas);
-  const packets = [];
-  const instance = { disposed: false, listeners: [], extraCleanup: [] };
-  const context = {
-    window: Object.assign(view, { __gosx_canvas_event(id, kind, values) { packets.push({ id, kind, values: Array.from(values) }); } }),
-    document: { createElement(tag) { return new FakeElement(tag, null); } },
+  const packets: { id: string; kind: number; values: number[] }[] = [];
+  const instance: CanvasInstance = { disposed: false, listeners: [], extraCleanup: [] };
+  const context: import("node:vm").Context = {
+    window: Object.assign(view, { __gosx_canvas_event(id: string, kind: number, values: Iterable<number>) { packets.push({ id, kind, values: Array.from(values) }); } }),
+    document: { createElement(tag: string) { return new FakeElement(tag, null); } },
     console,
   };
   vm.createContext(context);
@@ -41,7 +43,7 @@ test("marquee reuses its mounted overlay without structural changes during drag"
   const h = harness();
   const overlay = h.parent.children.find((node) => node.hasAttribute("data-gosx-canvas-marquee"));
   assert.ok(overlay, "the hidden overlay mounts before pointer interaction");
-  assert.match(overlay.style.cssText, /display:none/);
+  assert.match(overlay.style.cssText!, /display:none/);
   let mutations = 0;
   const append = h.parent.appendChild.bind(h.parent);
   const remove = h.parent.removeChild.bind(h.parent);
@@ -67,7 +69,7 @@ test("pointer cancellation hides the mounted marquee without selecting", () => {
   h.canvas.dispatchEvent({ ...event, type: "pointerdown" });
   h.canvas.dispatchEvent({ ...event, type: "pointermove", clientX: 140, clientY: 160 });
   h.canvas.dispatchEvent({ ...event, type: "pointercancel" });
-  const overlay = h.parent.children.find((node) => node.hasAttribute("data-gosx-canvas-marquee"));
+  const overlay = h.parent.children.find((node) => node.hasAttribute("data-gosx-canvas-marquee"))!;
   assert.equal(overlay.style.display, "none");
   assert.equal(h.packets.length, 0);
   h.view.scrollY = 40;

@@ -7,18 +7,21 @@ const { transpileRuntimeSource } = require("./runtime-source.ts");
 const {
   navigationSource, FakeElement, createContext, runScript, flushAsyncWork, buildNavigatedDocument,
 } = require("./runtime-test-harness.ts");
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type FetchReply = import("./runtime-test-harness.ts").FetchReply;
+type RuntimeTestEnv = import("./runtime-test-harness.ts").RuntimeTestEnv;
 
 const hostCompat = transpileRuntimeSource("../runtime/host/compatibility.ts");
 const loaderSource = transpileRuntimeSource("../runtime/host/navigation-loader.ts");
 const origin = "http://localhost:3000";
 
-function page(elements: any[] = [], runtimeURL = "/gosx/nav.js", path = "/start") {
-  const docs = new Map();
+function page(elements: FakeElement[] = [], runtimeURL = "/gosx/nav.js", path = "/start") {
+  const docs = new Map<string, () => ReturnType<typeof buildNavigatedDocument>>();
   const runtime = { text: "window.__runtimeLoads = (window.__runtimeLoads || 0) + 1;\n" + navigationSource };
   // Scripts load by their absolute URL.
-  const routes: Record<string, any> = { [origin + "/gosx/nav.js"]: runtime, [origin + "/docs/gosx/nav.js"]: runtime };
+  const routes: Record<string, FetchReply> = { [origin + "/gosx/nav.js"]: runtime, [origin + "/docs/gosx/nav.js"]: runtime };
   for (const route of ["/next", "/search?q=go", "/start"]) routes[origin + route] = { text: route, url: origin + route };
-  const env = createContext({ elements, fetchRoutes: routes, parseHTML: (html: string) => docs.get(html)() });
+  const env = createContext({ elements, fetchRoutes: routes, parseHTML: (html: string) => docs.get(html)!() });
   for (const route of ["/next", "/search?q=go", "/start"]) {
     docs.set(route, () => {
       const main = new FakeElement("main", null);
@@ -39,7 +42,7 @@ function page(elements: any[] = [], runtimeURL = "/gosx/nav.js", path = "/start"
     loads: () => env.context.__runtimeLoads || 0,
     shown: (route: string) => !!env.document.getElementById("page" + route),
     async settle() { for (let i = 0; i < 4; i++) await flushAsyncWork(); },
-    fire(type: string, target: any, extra: Record<string, any> = {}) {
+    fire(type: string, target: FakeElement, extra: object = {}) {
       const event = { type, target, button: 0, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...extra };
       env.document.dispatchEvent(event);
       return event;
@@ -67,7 +70,7 @@ test("the first click loads the runtime once and navigates", async () => {
   await site.settle();
   assert.equal(site.loads(), 1);
   assert.equal(site.shown("/next"), true);
-  const runtime = site.env.document.head.childNodes.find((node: any) => node.getAttribute?.("src") === origin + "/gosx/nav.js");
+  const runtime = site.env.document.head.childNodes.find((node): node is FakeElement => node.getAttribute?.("src") === origin + "/gosx/nav.js");
   assert.equal(runtime?.getAttribute("data-gosx-navigation"), "true");
   assert.equal(runtime?.getAttribute("data-gosx-navigation-cues-url"), origin + "/gosx/cues.js", "the runtime finds its companions");
 });
@@ -150,7 +153,7 @@ test("an API call loads the runtime", async () => {
   assert.equal(site.env.context.__gosx.navigation.getState().currentURL, origin + "/next");
 });
 
-function env_formData(env: any, entries: string[][]) {
+function env_formData(env: RuntimeTestEnv, entries: string[][]) {
   env.context.FormData = class {
     values: string[][];
     constructor() { this.values = entries.slice(); }
@@ -181,7 +184,7 @@ function markedLinks(path: string) {
 
 for (const path of ["/", "/docs/guide", "/docs/guide/"]) {
   test("a page at " + path + " marks its current links like the runtime, and loads nothing", async () => {
-    const attributes = (anchors: any[]) => anchors.map((anchor) => Array.from(anchor.attributes.entries()).sort());
+    const attributes = (anchors: FakeElement[]) => anchors.map((anchor) => Array.from(anchor.attributes.entries()).sort());
     const withLoader = markedLinks(path);
     const site = page(withLoader, "/gosx/nav.js", path);
     await site.settle();
@@ -202,7 +205,7 @@ for (const path of ["/", "/docs/guide", "/docs/guide/"]) {
 // When the runtime cannot be fetched the browser submits the form itself, with
 // the button the visitor clicked: its name, value and formaction still count.
 test("a submit the runtime cannot take over goes back to the browser with its button", async () => {
-  const form = new FakeElement("form", null) as any;
+  const form = new FakeElement("form", null);
   form.setAttribute("data-gosx-form", "");
   form.setAttribute("method", "post");
   form.setAttribute("action", "/items/7/save");
@@ -212,8 +215,8 @@ test("a submit the runtime cannot take over goes back to the browser with its bu
   button.setAttribute("formaction", "/items/7/delete");
   form.appendChild(button);
   const site = page([form], "/gosx/missing.js");
-  const native: any[] = [];
-  form.requestSubmit = (submitter: any) => {
+  const native: { submitter?: FakeElement | null; prevented: boolean }[] = [];
+  form.requestSubmit = (submitter?: FakeElement | null) => {
     // The browser raises submit again; the loader must let this one through.
     const again = site.fire("submit", form, { submitter });
     native.push({ submitter, prevented: again.defaultPrevented });

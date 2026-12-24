@@ -5,29 +5,42 @@ const test = require("node:test"), assert = require("node:assert/strict");
 const { runnerContext, testGraph } = require("./elio-graph-test-support.ts");
 const { makeFakeGPUDevice } = require("./runtime-test-harness.ts");
 
-function setup(graphEdit, deviceExtra, fakeOptions) {
+type ElioGraph = import("./elio-graph-test-support.ts").ElioGraph;
+type FakeGPUBuffer = import("./runtime-test-harness.ts").FakeGPUBuffer;
+type FakeGPUCommandEncoder = import("./runtime-test-harness.ts").FakeGPUCommandEncoder;
+type FakeGPUComputePass = import("./runtime-test-harness.ts").FakeGPUComputePass;
+type FakeGPUDevice = import("./runtime-test-harness.ts").FakeGPUDevice;
+type FakeGPUDeviceLoss = import("./runtime-test-harness.ts").FakeGPUDeviceLoss;
+type FakeGPUDeviceOptions = import("./runtime-test-harness.ts").FakeGPUDeviceOptions;
+type FakeGPUTexture = import("./runtime-test-harness.ts").FakeGPUTexture;
+type FakeGPUTextureView = import("./runtime-test-harness.ts").FakeGPUTextureView;
+type GraphEdit = (graph: ElioGraph) => void;
+interface PipelineHandle { label: string; kind: string }
+
+function setup(graphEdit?: GraphEdit, deviceExtra?: Partial<FakeGPUDevice>, fakeOptions?: FakeGPUDeviceOptions) {
   const context = runnerContext({
     GPUBufferUsage: { MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, QUERY_RESOLVE: 512 },
     GPUTextureUsage: { COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 }, GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
   });
   const g = context.window.__gosx_elio_graph, module = context.window.__gosx_scene3d_elio_ocean;
   const fake = makeFakeGPUDevice(fakeOptions);
-  let lose;
+  let lose!: (loss: FakeGPUDeviceLoss) => void;
   fake.device.lost = new Promise((resolve) => { lose = resolve; });
   Object.assign(fake.device, deviceExtra);
   const graph = testGraph("webgpu");
   if (graphEdit) graphEdit(graph);
   // Pipelines become ready when the test says so, as after the renderer's asynchronous validation.
-  const validation = new Map(), failures = [];
-  const host = { device: fake.device, validation, create(device, kind, descriptor) { const handle = { label: descriptor.label, kind }; validation.set(handle, { ready: false }); return handle; } };
-  const runner = g.create({ module, backend: "webgpu", graph, host, onFail: (reason) => failures.push(reason) });
+  const validation = new Map<PipelineHandle, { ready: boolean }>(), failures: string[] = [];
+  const host = { device: fake.device, validation,
+    create(device: FakeGPUDevice, kind: string, descriptor: { label: string }) { const handle = { label: descriptor.label, kind }; validation.set(handle, { ready: false }); return handle; } };
+  const runner = g.create({ module, backend: "webgpu", graph, host, onFail: (reason: string) => failures.push(reason) });
   const settle = () => { for (const v of validation.values()) v.ready = true; };
   let time = 10;
   const encoder = () => fake.device.createCommandEncoder();
-  const step = (e = encoder(), extra) => runner.run(Object.assign({ time: (time += 1 / 60), dt: 1 / 60, cameraX: 0, cameraY: 30, cameraZ: 0, encoder: e }, extra));
+  const step = (e = encoder(), extra?: object) => runner.run(Object.assign({ time: (time += 1 / 60), dt: 1 / 60, cameraX: 0, cameraY: 30, cameraZ: 0, encoder: e }, extra));
   return { fake, runner, graph, validation, settle, step, encoder, failures, lose, host, g, module };
 }
-const dispatchLabels = (pass) => pass.dispatches.map((d) => d.pipeline.label);
+const dispatchLabels = (pass: FakeGPUComputePass) => pass.dispatches.map((d) => d.pipeline!.label!);
 
 test("nothing is encoded until every pipeline has validated; then each kernel pass is its own compute pass, in graph order", () => {
   const s = setup();
@@ -68,16 +81,16 @@ test("changed: passes run on the first frame and when their parameter moves; uni
   s.runner.setValue("windSpeed", 20);
   s.step(); s.step();
   assert.equal(labelsOf().filter((l) => l === "ocean_evolve").length, 2, "the tween's first frame holds the value; the second moves it");
-  const first = s.fake.state.writeBufferCalls.find((w) => w.buffer.size === 32);
+  const first = s.fake.state.writeBufferCalls.find((w) => w.buffer.size === 32)!;
   const view = new DataView(first.data.buffer || first.data, first.data.byteOffset || 0);
-  const t = s.module.kernels.oceanEvolve.uniforms[0].fields.find((f) => f.name === "t").offset;
+  const t = s.module.kernels.oceanEvolve.uniforms[0].fields.find((f: { name: string }) => f.name === "t").offset;
   assert.ok(Math.abs(view.getFloat32(t, true) - 234.5) < 1e-3, "t = time mod 1000, packed with the WGSL layout");
 });
 
 test("textures and buffers follow the graph: sizes, formats, mips, and per-level views bound to storage textures", () => {
   const s = setup();
   const { state } = s.fake;
-  const disp = state.textures.find((t) => t.desc.label === "gosx-elio-test-disp");
+  const disp = state.textures.find((t) => t.desc.label === "gosx-elio-test-disp")!;
   assert.deepEqual([disp.desc.format, disp.desc.mipLevelCount, ...disp.desc.size.slice(0, 2)], ["rgba16float", 5, 64, 64]);
   const a0 = state.buffers.find((b) => b.size === 4096 * 16);
   assert.ok(a0, "a vec4 buffer holds count x 16 bytes");
@@ -91,8 +104,8 @@ test("textures and buffers follow the graph: sizes, formats, mips, and per-level
 test("frameSwaps reuse bind groups, per-mip views and whole-texture export views", () => {
   const s = setup((g) => { g.frameSwaps = [["disp", "slope"]]; });
   s.settle();
-  const disp = s.fake.state.textures.find((t) => t.desc.label === "gosx-elio-test-disp"), slope = s.fake.state.textures.find((t) => t.desc.label === "gosx-elio-test-slope");
-  const mipViews = [];
+  const disp = s.fake.state.textures.find((t) => t.desc.label === "gosx-elio-test-disp")!, slope = s.fake.state.textures.find((t) => t.desc.label === "gosx-elio-test-slope")!;
+  const mipViews: { texture: FakeGPUTexture; level?: number; view: FakeGPUTextureView }[] = [];
   for (const texture of [disp, slope]) {
     const createView = texture.createView;
     texture.createView = function (descriptor) {
@@ -172,7 +185,7 @@ test("repeat passes become separate compute passes, each with its own uniform bl
   assert.equal(s.fake.state.computePasses.length, 4);
   const writes = s.fake.state.writeBufferCalls.filter((w) => w.buffer.size === 32);
   assert.equal(new Set(writes.map((w) => w.buffer)).size, 4, "one uniform buffer per iteration, so queued writes cannot overwrite each other");
-  const t = s.module.kernels.oceanEvolve.uniforms[0].fields.find((f) => f.name === "t").offset;
+  const t = s.module.kernels.oceanEvolve.uniforms[0].fields.find((f: { name: string }) => f.name === "t").offset;
   assert.deepEqual(writes.map((w) => new DataView(w.data.buffer || w.data, w.data.byteOffset || 0).getFloat32(t, true)), [0, 1, 2, 3]);
 });
 
@@ -193,23 +206,34 @@ test("a fed buffer is uploaded from its parameter each frame, and a buffer expor
 
 // --- GPU time of the graph's compute passes ------------------------------------------------------------------------------
 
-function timedSetup(graphEdit) {
-  const s = setup(graphEdit, undefined, { timestampQuery: true });
-  const resolved = [], copies = [];
+// The encoder and the command buffer that timedSetup's device makes.
+interface RecordingEncoder extends FakeGPUCommandEncoder { passes: FakeGPUComputePass[] }
+interface RecordedCommands { encoder: RecordingEncoder }
+// What timedSetup adds to a setup: the stamps that the next copy delivers, and a record of the timing calls.
+interface TimingRecord {
+  stamps: bigint[];
+  encoders: FakeGPUCommandEncoder[]; submitted: RecordedCommands[];
+  resolved: { querySet: object; first: number; count: number; buffer: FakeGPUBuffer; offset: number }[];
+  copies: { source: FakeGPUBuffer; destination: FakeGPUBuffer; size?: number }[];
+}
+
+function timedSetup(graphEdit?: GraphEdit) {
+  const s = setup(graphEdit, undefined, { timestampQuery: true }) as ReturnType<typeof setup> & TimingRecord;
+  const resolved: TimingRecord["resolved"] = [], copies: TimingRecord["copies"] = [];
   const create = s.fake.device.createCommandEncoder.bind(s.fake.device);
   s.stamps = [0n, 0n];
   s.encoders = []; s.submitted = [];
   const submit = s.fake.device.queue.submit.bind(s.fake.device.queue);
-  s.fake.device.queue.submit = (buffers) => { s.submitted.push(...buffers); submit(buffers); };
+  s.fake.device.queue.submit = (buffers: RecordedCommands[]) => { s.submitted.push(...buffers); submit(buffers); };
   s.fake.device.createCommandEncoder = (descriptor) => {
     const encoder = create(descriptor);
     encoder.label = descriptor && descriptor.label; encoder.passes = []; s.encoders.push(encoder);
     const begin = encoder.beginComputePass.bind(encoder);
-    encoder.beginComputePass = (d) => { const pass = begin(d); encoder.passes.push(pass); return pass; };
+    encoder.beginComputePass = (d) => { const pass = begin(d); encoder.passes!.push(pass); return pass; };
     const finish = encoder.finish.bind(encoder);
     encoder.finish = () => { const buffer = finish(); buffer.encoder = encoder; return buffer; };
     encoder.resolveQuerySet = (querySet, first, count, buffer, offset) => resolved.push({ querySet, first, count, buffer, offset });
-    encoder.copyBufferToBuffer = (source, so, destination, doff, size) => { copies.push({ source, destination, size }); new BigUint64Array(destination._backing).set(s.stamps); };
+    encoder.copyBufferToBuffer = (source, so, destination, doff, size) => { copies.push({ source, destination, size }); new BigUint64Array(destination._backing!).set(s.stamps); };
     return encoder;
   };
   s.resolved = resolved; s.copies = copies;
@@ -226,14 +250,14 @@ test("timing: the graph's passes run in their own command buffer, unstamped; the
   assert.equal(s.submitted.length, 2, "the frame's own encoder is the renderer's to submit");
   assert.ok(begin !== frame && graph !== frame && begin !== graph);
   assert.equal(begin.passes.length, 1);
-  assert.equal(begin.passes[0].descriptor.timestampWrites.beginningOfPassWriteIndex, 0);
+  assert.equal(begin.passes[0].descriptor.timestampWrites!.beginningOfPassWriteIndex, 0);
   assert.equal(begin.passes[0].dispatches.length, 0, "the begin stamp is on an empty pass");
   assert.ok(graph.passes.length > 1);
   assert.ok(graph.passes.every((p) => !p.descriptor.timestampWrites && p.dispatches.length === 1), "no stamp on a pass that dispatches: with ~400 passes it loses the device on Metal");
-  assert.equal(frame.passes.length, 1);
-  assert.equal(frame.passes[0].descriptor.timestampWrites.endOfPassWriteIndex, 1);
-  assert.equal(frame.passes[0].dispatches.length, 0, "the end stamp is on an empty pass");
-  assert.equal(new Set([begin, frame].map((e) => e.passes[0].descriptor.timestampWrites.querySet)).size, 1, "one query set");
+  assert.equal(frame.passes!.length, 1);
+  assert.equal(frame.passes![0].descriptor.timestampWrites!.endOfPassWriteIndex, 1);
+  assert.equal(frame.passes![0].dispatches.length, 0, "the end stamp is on an empty pass");
+  assert.equal(new Set([begin, frame].map((e) => e.passes![0].descriptor.timestampWrites!.querySet)).size, 1, "one query set");
   assert.equal(s.resolved.length, 1);
   assert.deepEqual([s.resolved[0].first, s.resolved[0].count, s.resolved[0].offset], [0, 2, 0]);
   // Frame 2 skips the evolve pass (its changed: condition did not fire): fewer passes, the same layout.
@@ -244,15 +268,15 @@ test("timing: the graph's passes run in their own command buffer, unstamped; the
 });
 
 test("timing: a one-pass frame is bracketed by the begin and end stamps on two empty passes", () => {
-  const s = timedSetup((g) => { g.passes = [g.passes.find((p) => p.name === "assemble")]; });
+  const s = timedSetup((g) => { g.passes = [g.passes.find((p) => p.name === "assemble")!]; });
   s.settle();
   const frame = s.encoder();
   s.step(frame);
   const [begin, graph] = s.submitted.map((b) => b.encoder);
-  assert.equal(begin.passes[0].descriptor.timestampWrites.beginningOfPassWriteIndex, 0);
+  assert.equal(begin.passes[0].descriptor.timestampWrites!.beginningOfPassWriteIndex, 0);
   assert.equal(graph.passes.length, 1);
   assert.equal(graph.passes[0].descriptor.timestampWrites, undefined);
-  assert.equal(frame.passes[0].descriptor.timestampWrites.endOfPassWriteIndex, 1);
+  assert.equal(frame.passes![0].descriptor.timestampWrites!.endOfPassWriteIndex, 1);
 });
 
 test("timing: a frame in which no pass runs stamps nothing", () => {

@@ -5,13 +5,21 @@ import { bootWorkbench, FakeElement, flushAsyncWork, keydown, subscribe } from "
 import { bootHandles, handle, pointer, INPUT_URL } from "./51-workbench-drag.test.mts";
 import { readBuilt } from "./built-runtime.mts";
 
+type TestElement = InstanceType<typeof FakeElement>;
+type StyledElement = TestElement & { properties: Map<string, string> };
+// One type for the elements that a region replacement copies between regions by name.
+type RegionElement = ReturnType<typeof handle>;
+type WorkbenchEnv = ReturnType<typeof bootWorkbench>;
+type FakeObserver = WorkbenchEnv["mutationObservers"][number];
+
+export function styled(tag?: string): StyledElement;
 export function styled(tag = "div") {
   const el = new FakeElement(tag, null); el.properties = new Map();
-  el.style = { setProperty: (key, value) => el.properties.set(key, value), removeProperty: key => el.properties.delete(key) };
+  el.style = { setProperty: (key: string, value: string) => el.properties!.set(key, value), removeProperty: (key: string) => el.properties!.delete(key) };
   return el;
 }
-function refreshDOM(env) {
-  const observer = env.mutationObservers.findLast(o => o.options.some(({ target, options }) => target === env.document.body && options.childList));
+function refreshDOM(env: WorkbenchEnv) {
+  const observer = env.mutationObservers.findLast((o: FakeObserver) => o.options.some(({ target, options }: FakeObserver["options"][number]) => target === env.document.body && options.childList));
   assert.ok(observer, "page observer"); observer.trigger([{ type: "childList", target: env.document.body }]);
 }
 
@@ -40,7 +48,7 @@ test("removed tabs cannot select replacement panels before or after mutation ref
   assert.equal(next.panels[0].hidden, true); assert.equal(next.panels[1].hidden, false);
 });
 
-function replaceChildren(root, children) {
+function replaceChildren(root: TestElement, children: TestElement[]) {
   for (const child of [...root.children]) child.remove();
   for (const child of [...children]) root.appendChild(child);
 }
@@ -54,7 +62,7 @@ test("tabs re-enhance replaced children and select current panels with changing 
     const next = tabs(names); replaceChildren(root, next.root.children); t = { ...next, root };
     // Signals can arrive before the child-list observer runs.
     set("$view", names.at(-1));
-    assert.equal(t.panels.at(-1).hidden, false);
+    assert.equal(t.panels.at(-1)!.hidden, false);
     refreshDOM(env); await flushAsyncWork();
     assert.equal(t.nav.getAttribute("role"), "tablist");
     for (let i = 0; i < names.length; i++) {
@@ -66,20 +74,20 @@ test("tabs re-enhance replaced children and select current panels with changing 
       assert.equal(t.panels[i].getAttribute("aria-labelledby"), t.links[i].id);
     }
     set("$view", names[0]);
-    assert.equal(t.panels[0].hidden, false); assert.equal(t.panels.at(-1).hidden, true);
+    assert.equal(t.panels[0].hidden, false); assert.equal(t.panels.at(-1)!.hidden, true);
     keydown(env, { key: "End", target: t.links[0] });
-    assert.equal(env.document.activeElement, t.links.at(-1)); assert.equal(t.panels.at(-1).hidden, false);
+    assert.equal(env.document.activeElement, t.links.at(-1)); assert.equal(t.panels.at(-1)!.hidden, false);
   }
 });
 
 for (const keepRoots of [false, true]) test("fifty replacements keep every binding bounded: " + (keepRoots ? "replace children, keep roots" : "replace roots"), async () => {
-  function region(index) {
-    const root = new FakeElement("div", null), drag = handle({ axis: "x", min: 160, max: 640, step: 8, scale: 1 });
-    const style = styled(); style.setAttribute("data-gosx-bind-style", "--width:$layout.width:px,--peak:@data-peak"); style.setAttribute("data-peak", "0.5");
+  function region(index: number) {
+    const root = new FakeElement("div", null), drag: RegionElement = handle({ axis: "x", min: 160, max: 640, step: 8, scale: 1 });
+    const style: RegionElement = styled(); style.setAttribute("data-gosx-bind-style", "--width:$layout.width:px,--peak:@data-peak"); style.setAttribute("data-peak", "0.5");
     const t = tabs(keepRoots && index % 2 ? ["arrange", "session", "mixer"] : undefined);
     t.root.setAttribute("data-gosx-tabs-signal", keepRoots ? "$view" : "$tabs." + index);
-    const details = new FakeElement("details", null); details.setAttribute("data-gosx-collapsible", "$open"); details.open = false;
-    const button = new FakeElement("button", null); button.setAttribute("data-gosx-command", "layout.save");
+    const details: RegionElement = new FakeElement("details", null); details.setAttribute("data-gosx-collapsible", "$open"); details.open = false;
+    const button: RegionElement = new FakeElement("button", null); button.setAttribute("data-gosx-command", "layout.save");
     const children = [drag, style, details, button].map(el => {
       const child = new FakeElement(el === details ? "summary" : "span", null); el.appendChild(child); return child;
     });
@@ -91,17 +99,17 @@ for (const keepRoots of [false, true]) test("fifty replacements keep every bindi
   await flushAsyncWork();
   const set = env.context.__gosx.workbench.debug.setSignal;
   const watched = new WeakSet();
-  function watch(r) {
+  function watch(r: ReturnType<typeof region>) {
     for (const el of r.elements) {
       if (watched.has(el)) continue;
       watched.add(el);
       Object.defineProperty(el, "isConnected", { get: () => env.document.body.contains(el) });
       const touch = () => { if (!el.isConnected) detachedWrites++; };
-      for (const name of ["setAttribute", "removeAttribute"]) {
-        const original = el[name].bind(el); el[name] = (...args) => { touch(); return original(...args); };
+      for (const name of ["setAttribute", "removeAttribute"] as const) {
+        const original = el[name].bind(el); el[name] = (...args: [name: string, value?: unknown]) => { touch(); return original(...args); };
       }
-      if (el === r.style) for (const name of ["setProperty", "removeProperty"]) {
-        const original = el.style[name]; el.style[name] = (...args) => { touch(); return original(...args); };
+      if (el === r.style) for (const name of ["setProperty", "removeProperty"] as const) {
+        const original: (...args: string[]) => unknown = el.style[name]!; el.style[name] = (...args: string[]) => { touch(); return original(...args); };
       }
       if (el === r.details) {
         let open = el.open;
@@ -110,7 +118,7 @@ for (const keepRoots of [false, true]) test("fifty replacements keep every bindi
     }
   }
   const subscriptions = () => [...env.context.__gosx.sharedSignals.subscribers.values()].reduce((n, callbacks) => n + callbacks.size, 0);
-  const observers = () => env.mutationObservers.filter(o => o.targets.size).length;
+  const observers = () => env.mutationObservers.filter((o: FakeObserver) => o.targets.size).length;
   const listeners = () => [env.document.eventListeners, env.windowListeners].reduce((n, map) => n + [...map.values()].reduce((m, entries) => m + entries.length, 0), 0);
   const baseline = [subscriptions(), observers(), listeners()]; watch(live);
   for (let i = 1; i <= 50; i++) {
@@ -119,7 +127,7 @@ for (const keepRoots of [false, true]) test("fifty replacements keep every bindi
     pointer(env, "pointerdown", retired.children[0]); await flushAsyncWork();
     pointer(env, "pointermove", retired.drag, { clientX: 28 });
     if (keepRoots) {
-      for (const key of ["drag", "style", "details", "button"]) {
+      for (const key of ["drag", "style", "details", "button"] as const) {
         replaceChildren(retired[key], live[key].children); live[key] = retired[key];
       }
       replaceChildren(retired.t.root, live.t.root.children); live.t.root = retired.t.root; live.root = retired.root;
@@ -134,12 +142,12 @@ for (const keepRoots of [false, true]) test("fifty replacements keep every bindi
     refreshDOM(env); await flushAsyncWork();
     assert.equal(retired.drag.capture, null);
     assert.equal([...retired.drag.listeners.values()].reduce((n, entries) => n + entries.length, 0), 0);
-    assert.equal(env.mutationObservers.some(o => retired.elements.some(el => !el.isConnected && o.targets.has(el))), false);
+    assert.equal(env.mutationObservers.some((o: FakeObserver) => retired.elements.some(el => !el.isConnected && o.targets.has(el))), false);
     set("$tabs." + (i - 1), "arrange"); set("$tabs." + i, "session");
     if (keepRoots) set("$view", "session");
     set("$layout", { width: 288 }); set("$mix.vol", 288); set("$open", false);
     assert.equal(live.drag.getAttribute("aria-valuenow"), "288");
-    assert.equal(live.style.properties.get("--width"), "288px"); assert.equal(live.details.open, false);
+    assert.equal(live.style.properties!.get("--width"), "288px"); assert.equal(live.details.open, false);
     assert.equal(live.t.panels[0].hidden, true); assert.equal(live.t.panels[1].hidden, false);
     assert.equal(live.t.nav.getAttribute("role"), "tablist");
     assert.equal(live.t.links[1].getAttribute("aria-selected"), "true");
@@ -152,8 +160,8 @@ for (const keepRoots of [false, true]) test("fifty replacements keep every bindi
   await env.context.__gosx_dispose_page();
   assert.equal(subscriptions(), 0);
   // The core's head observer has a document lifetime; workbench observers stop.
-  assert.equal(env.mutationObservers.filter(o => o.targets.has(env.document.body) || live.elements.some(el => o.targets.has(el))).length, 0);
-  assert.equal(env.fetchCalls.filter(c => String(c.url) === INPUT_URL).length, 1);
+  assert.equal(env.mutationObservers.filter((o: FakeObserver) => o.targets.has(env.document.body) || live.elements.some(el => o.targets.has(el))).length, 0);
+  assert.equal(env.fetchCalls.filter((c: { url: string }) => String(c.url) === INPUT_URL).length, 1);
 });
 
 test("style bindings follow signal paths, attributes and region replacements", async () => {
@@ -162,7 +170,7 @@ test("style bindings follow signal paths, attributes and region replacements", a
   env.context.__gosx.workbench.debug.setSignal("$layout", { sidebar: 280 });
   assert.equal(el.properties.get("--gsx-split-a"), "280px"); assert.equal(el.properties.get("--peak"), "0.2");
   el.setAttribute("data-peak", "0.9");
-  const observer = env.mutationObservers.find(o => o.targets.has(el));
+  const observer = env.mutationObservers.find((o: FakeObserver) => o.targets.has(el));
   assert.ok(observer); observer.trigger([{ type: "attributes", target: el, attributeName: "data-peak" }]);
   assert.equal(el.properties.get("--peak"), "0.9");
   // The fake observer delivers records only through trigger(), not setAttribute().
@@ -195,6 +203,8 @@ test("tabs without workbench retain server links and selected panel", async () =
   assert.equal(t.links[0].getAttribute("href"), "?tab=arrange"); assert.equal(t.links[0].getAttribute("aria-current"), "page"); assert.equal(t.panels[1].hidden, true);
 });
 
+type ClickEvent = { type: string; target: TestElement; prevented?: boolean; preventDefault(): void };
+
 test("upgraded tabs select, focus, persist and support orientation and region swaps", async () => {
   const t = tabs(), env = bootWorkbench({ elements: [t.root] }); await flushAsyncWork(); const values = subscribe(env, "$view");
   assert.equal(t.nav.getAttribute("role"), "tablist"); assert.equal(t.links[0].getAttribute("role"), "tab");
@@ -202,7 +212,7 @@ test("upgraded tabs select, focus, persist and support orientation and region sw
   assert.equal(t.links[0].getAttribute("tabindex"), "0"); assert.equal(t.links[1].getAttribute("tabindex"), "-1"); assert.equal(t.panels[0].getAttribute("role"), "tabpanel");
   assert.equal(keydown(env, { key: "ArrowRight", target: t.links[0] }).prevented, true);
   assert.equal(values.at(-1), "session"); assert.equal(env.document.activeElement, t.links[1]); assert.equal(t.panels[0].hidden, true);
-  const click = { type: "click", target: t.links[0], preventDefault() { this.prevented = true; } }; env.document.dispatchEvent(click);
+  const click: ClickEvent = { type: "click", target: t.links[0], preventDefault() { this.prevented = true; } }; env.document.dispatchEvent(click);
   assert.equal(click.prevented, true); assert.equal(values.at(-1), "arrange");
   keydown(env, { key: "End", target: t.links[0] }); assert.equal(values.at(-1), "session");
   keydown(env, { key: "Home", target: t.links[1] }); assert.equal(values.at(-1), "arrange");
@@ -225,10 +235,10 @@ test("handle keyboard update reaches controller storage with one input fetch", a
   const CONTROLLERS_URL = "/hashed/bootstrap-feature-controllers.js";
   const env = bootHandles([app], { manifest: { controllers: [{ id: "layout-0", config: { root: "#app", storage: { area: "local", namespace: "studio:layout", load: [{ key: "sidebar", signal: "$layout.sidebar" }], save: [{ key: "sidebar", signal: "$layout.sidebar" }] } } }] },
     contract: { bootstrapFeatureControllersPath: CONTROLLERS_URL }, fetchRoutes: { [CONTROLLERS_URL]: { text: readBuilt("bootstrap-feature-controllers.js") } } });
-  const storage = new Map([["studio:layout:sidebar", "320"]]), writes = [];
-  env.context.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => { storage.set(key, value); writes.push([key, value]); } };
+  const storage = new Map([["studio:layout:sidebar", "320"]]), writes: [key: string, value: string][] = [];
+  env.context.localStorage = { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { storage.set(key, value); writes.push([key, value]); } };
   await flushAsyncWork(); assert.equal(el.getAttribute("aria-valuenow"), "320");
   keydown(env, { key: "ArrowRight", target: el }); assert.equal(storage.get("studio:layout:sidebar"), "328");
   assert.ok(writes.some(([key, value]) => key === "studio:layout:sidebar" && value === "328")); assert.equal(app.properties.get("--gsx-split-a"), "328px");
-  assert.equal(env.fetchCalls.filter(c => String(c.url) === INPUT_URL).length, 1);
+  assert.equal(env.fetchCalls.filter((c: { url: string }) => String(c.url) === INPUT_URL).length, 1);
 });

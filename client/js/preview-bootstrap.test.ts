@@ -13,21 +13,24 @@ const {
   flushAsyncWork,
 } = require("./runtime-test-harness.ts");
 
+
+type FakeElement = import("./runtime-test-harness.ts").FakeElement;
+type PreviewEnv = import("./runtime-test-harness.ts").RuntimeTestEnv & { runtimeStarts?: number };
 const relaySource = readBuilt("relay.js");
 
-function previewContext({ search = "", iframe = false, storage = new Map(), blockedStorage = false } = {}) {
-  const env = createContext({
+function previewContext({ search = "", iframe = false, storage = new Map<string, string>(), blockedStorage = false } = {}) {
+  const env: PreviewEnv = createContext({
     manifest: { preview: true, runtime: { path: "/runtime.wasm" }, islands: [] },
     fetchRoutes: { "/runtime.wasm": { bytes: [0, 97, 115, 109] } },
   });
   env.context.location.search = search;
   env.context.parent = iframe ? {} : env.context;
   env.context.sessionStorage = {
-    getItem(key) {
+    getItem(key: string) {
       if (blockedStorage) throw new Error("storage unavailable");
       return storage.get(key) || null;
     },
-    setItem(key, value) {
+    setItem(key: string, value: string) {
       if (blockedStorage) throw new Error("storage unavailable");
       storage.set(key, value);
     },
@@ -38,7 +41,7 @@ function previewContext({ search = "", iframe = false, storage = new Map(), bloc
     const go = new OriginalGo();
     const run = go.run;
     go.run = function() {
-      env.runtimeStarts++;
+      env.runtimeStarts!++;
       return run();
     };
     return go;
@@ -46,7 +49,7 @@ function previewContext({ search = "", iframe = false, storage = new Map(), bloc
   return env;
 }
 
-async function boot(source, env) {
+async function boot(source: string, env: PreviewEnv) {
   runScript(relaySource, env.context, "relay.js");
   runScript(source, env.context, "bootstrap.js");
   await flushAsyncWork();
@@ -74,7 +77,7 @@ for (const [name, source] of [
     const peer = { postMessage() {} };
     env.context.__gosx_relay_configure([{ prefix: "$preview.", allowedOrigin: "https://editor.example" }]);
     env.context.__gosx_relay_register_peer(peer, "https://editor.example");
-    assert.equal(env.windowListeners.get("message").length, 1);
+    assert.equal(env.windowListeners.get("message")!.length, 1);
     const message = {
       type: "message",
       origin: "https://editor.example",
@@ -84,14 +87,14 @@ for (const [name, source] of [
     env.context.dispatchEvent(message);
     assert.equal(env.context.__gosx.relay.inboundBuffer.length, 1);
 
-    const received = [];
+    const received: string[][] = [];
     const OriginalGo = env.context.Go;
     env.context.Go = function() {
       const go = new OriginalGo();
       const run = go.run;
       go.run = function() {
         assert.equal(typeof env.context.__gosx_relay_send, "function", "relay must precede WASM startup");
-        env.context.__gosx_relay_dispatch_inbound = (...args) => received.push(args);
+        env.context.__gosx_relay_dispatch_inbound = (...args: string[]) => received.push(args);
         env.context.__gosx_relay_flush_inbound();
         return run();
       };
@@ -124,11 +127,11 @@ for (const [name, source] of [
       env.context.location.search = "";
       assert.equal(env.context.__gosx.relay.isPreview(), true, "preview context must stay sticky after the query disappears");
       await env.context.__gosx_dispose_page();
-      const el = env.document.getElementById("gosx-manifest");
+      const el = env.document.getElementById("gosx-manifest")!;
       const replacement = env.document.createElement("script");
       replacement.id = el.id;
       replacement.textContent = el.textContent;
-      el.parentNode.insertBefore(replacement, el);
+      (el.parentNode as FakeElement).insertBefore(replacement, el);
       el.remove();
       await env.context.__gosx_bootstrap_page();
       await flushAsyncWork();
