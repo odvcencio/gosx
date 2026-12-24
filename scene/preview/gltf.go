@@ -674,6 +674,7 @@ func (r *gltfReader) light(index, node int) {
 	if json.Unmarshal(source.Extras, &extras) == nil && extras.Scale > 0 {
 		intensity = float64(intensity * extras.Scale)
 	}
+	intensity = max(intensity, scene.Zero)
 	name := source.Name
 	if name == "" {
 		name = strconv.Itoa(index)
