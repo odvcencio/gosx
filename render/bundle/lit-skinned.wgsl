@@ -702,9 +702,9 @@ fn fs_normals(in : VSOut, @builtin(front_facing) frontFacing : bool) -> @locatio
 fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   var in = vertexIn;
   let look = u32(material.physicalParams2.w);
-  // A blended or double-sided material shows its back faces, as in the browser.
+  // Only a double-sided material shows its back faces, as in the browser.
   let backSide = frontFacing != (in.orientation > 0.0);
-  if (backSide && (look & (LOOK_BLENDED | LOOK_DOUBLE_SIDED)) == 0u) { discard; }
+  if (backSide && (look & LOOK_DOUBLE_SIDED) == 0u) { discard; }
   let geomN = normalize(in.worldNrm);
   let V = normalize(scene.cameraPos.xyz - in.worldPos);
   let mapFlags = u32(material.textureParams2.z);

@@ -22,6 +22,7 @@ type blendedDraw struct {
 	depth  float64
 	index  int
 	object bool
+	id     string
 	fp     materialFingerprint
 }
 
@@ -121,7 +122,8 @@ func (v *litVariant) destroy() {
 }
 
 // drawBlendedMeshes draws the see-through instanced meshes and objects of one
-// pass, the farthest first. Instances of one mesh keep their authored order.
+// pass, the farthest first, and by ID at the same depth. Instances of one mesh keep
+// their authored order.
 func (r *Renderer) drawBlendedMeshes(pass gpu.RenderPassEncoder, b engine.RenderBundle, viewProj mat4, additive bool) error {
 	draws := r.blendedDraws[:0]
 	wanted := func(fp *materialFingerprint) bool {
@@ -130,7 +132,7 @@ func (r *Renderer) drawBlendedMeshes(pass gpu.RenderPassEncoder, b engine.Render
 	for i := range r.meshStates {
 		if st := &r.meshStates[i]; st.drawable && wanted(&st.fp) {
 			draws = append(draws, blendedDraw{
-				depth: transformsDepth(viewProj, b.InstancedMeshes[i].Transforms, st.center), index: i, fp: st.fp,
+				depth: transformsDepth(viewProj, b.InstancedMeshes[i].Transforms, st.center), index: i, id: b.InstancedMeshes[i].ID, fp: st.fp,
 			})
 		}
 	}
@@ -143,7 +145,7 @@ func (r *Renderer) drawBlendedMeshes(pass gpu.RenderPassEncoder, b engine.Render
 				bounds := b.Objects[i].Bounds
 				draws = append(draws, blendedDraw{
 					depth: pointDepth(viewProj, (bounds.MinX+bounds.MaxX)/2, (bounds.MinY+bounds.MaxY)/2, (bounds.MinZ+bounds.MaxZ)/2),
-					index: i, object: true, fp: fp,
+					index: i, object: true, id: b.Objects[i].ID, fp: fp,
 				})
 			}
 		}
@@ -152,7 +154,9 @@ func (r *Renderer) drawBlendedMeshes(pass gpu.RenderPassEncoder, b engine.Render
 	if len(draws) == 0 {
 		return nil
 	}
-	slices.SortStableFunc(draws, func(x, y blendedDraw) int { return cmp.Compare(y.depth, x.depth) })
+	slices.SortStableFunc(draws, func(x, y blendedDraw) int {
+		return cmp.Or(cmp.Compare(y.depth, x.depth), cmp.Compare(x.id, y.id))
+	})
 	if err := r.ensureBlendedPipelines(); err != nil {
 		return err
 	}

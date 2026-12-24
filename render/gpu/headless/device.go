@@ -3952,19 +3952,14 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 	// Winding convention, matching a GPU with FrontFaceCCW: edge() equals the
 	// cross product of the triangle in NDC (y up) because the screen y flip and
 	// edge()'s own sign cancel, so area > 0 means counter-clockwise, which is
-	// front facing. litWGSL keeps a back face only for a blended or
-	// double-sided material, and turns its normal around. The shadow map keeps
-	// one only for a double-sided material.
+	// front facing. litWGSL and the shadow map keep a back face only for a
+	// double-sided material. litWGSL also turns its normal around.
 	if target.litSide != 0 && (area > 0) == (target.litSide > 0) {
 		return
 	}
 	if shading != nil {
 		shading.backSide = shading.orientation != 0 && (area > 0) != (shading.orientation > 0)
-		keep := lookDoubleSided
-		if !shading.depthOnly {
-			keep |= lookBlended
-		}
-		if shading.backSide && shading.material.look&keep == 0 {
+		if shading.backSide && shading.material.look&lookDoubleSided == 0 {
 			return
 		}
 	}

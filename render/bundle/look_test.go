@@ -85,10 +85,12 @@ func TestSceneWithoutPostEffectsMixesScreenColors(t *testing.T) {
 		}
 		for _, tc := range []struct {
 			material engine.RenderMaterial
-			want     [3]uint8 // the front and the back face over the background
+			want     [3]uint8 // the front face over the background, behind it the back face of a double-sided one
 		}{
-			{engine.RenderMaterial{Kind: "flat", Color: "#f08018", Opacity: 0.5}, [3]uint8{188, 106, 30}},
-			{engine.RenderMaterial{Kind: "flat", Color: "#404040", Opacity: 1, BlendMode: "additive"}, [3]uint8{160, 168, 176}},
+			{engine.RenderMaterial{Kind: "flat", Color: "#f08018", Opacity: 0.5}, [3]uint8{136, 84, 36}},
+			{engine.RenderMaterial{Kind: "flat", Color: "#f08018", Opacity: 0.5, DoubleSided: true}, [3]uint8{188, 106, 30}},
+			{engine.RenderMaterial{Kind: "flat", Color: "#404040", Opacity: 1, BlendMode: "additive"}, [3]uint8{96, 104, 112}},
+			{engine.RenderMaterial{Kind: "flat", Color: "#404040", Opacity: 1, BlendMode: "additive", DoubleSided: true}, [3]uint8{160, 168, 176}},
 		} {
 			got := lookFrameOn(t, "#202830", env, nil, []engine.RenderMaterial{tc.material}, lookBox("a", 0, 1, 0))
 			if !near(got, tc.want, 1) {
@@ -157,8 +159,13 @@ func TestBlendedMeshesDrawFarToNearAfterOpaqueOnes(t *testing.T) {
 	if got := lookFrame(t, env, nil, materials, front, back, wall); got != want {
 		t.Errorf("the declared order changes the picture: %v and %v", got, want)
 	}
-	if want[0] <= want[1] || want[1] <= want[2] || want[2] == 0 {
+	if want[0] <= want[1] || want[1] < want[2] || want[2] == 0 {
 		t.Errorf("red over green over blue draws %v, want the nearest strongest and the wall behind visible", want)
+	}
+	// At the same depth the later ID lies on top, as in the browser.
+	first, second := lookBox("a", red, 1, 0), lookBox("b", green, 1, 0)
+	if got := lookFrame(t, env, nil, materials, second, first); got[1] <= got[0] {
+		t.Errorf("green b over red a draws %v, want more green", got)
 	}
 }
 
