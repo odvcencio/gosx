@@ -27,6 +27,8 @@
 
 ### Fixed
 
+- **Shadows of instanced meshes (`client/runtime/scene3d`):**
+  - Shadow maps fit instanced meshes. In a scene without ordinary meshes in view, a group far from the origin had no shadows on WebGL2 and coarse ones on WebGPU.
 - **Colors of native scenes without post effects (`render/bundle`, `scene/preview`):**
   - The native renderer tone mapped the background, so `#202830` came out as a light gray-blue. The background now shows as authored, and see-through and additive materials mix with the colors on screen, as in the browser. A scene with a post effect, `Environment.ToneMapping` included, keeps its look.
   - Native previews (`gosx scene`, `scene/preview`, the CPU device in `render/gpu/headless`) drew color textures too bright, because they read the sRGB texels as linear light. A real GPU was right already.
@@ -124,6 +126,20 @@
   - The motion inspector no longer throws when a picked target leaves the page, and a saved draft that no longer fits its program can be opened and discarded.
   - An edit of a key stays on that key when another draft slot saves a new key or moves one. Before, the edit could be written to the wrong key.
   - The inspector can save to the source again. On the dev server it showed "Could not read motion source."
+- **Animated characters under the pointer (`client/runtime/scene3d`):**
+  - Hover, click and drag find an animated character where it stands and in its
+    current pose. Before, they tested the pose and the place it was modelled in.
+  - If a page follows a character with an invisible picking box, the character
+    itself can now be the nearer hit; set `pickable: false` on the character to
+    keep the box's ID.
+- **Shadow cadence on WebGPU (`client/runtime/scene3d`, `scene`):**
+  - On WebGPU, `QualityRung.ExpensivePassCadence` now skips shadow maps, as documented. A rung with a cadence of 3 redraws them every third frame. Before, WebGPU redrew them in every frame.
+  - Automatic quality uses a cadence of 2 on its `balanced` tier and 3 on `survival`, so a shadow of a moving object can follow one or two frames late when a scene runs slowly. WebGL2 already did this.
+- **Optics lens and scroll offset (`client/runtime/scene3d`):**
+  - The optics lens magnifies once. In a moving scene the view zoomed in further with every frame and stayed there after the lens was off.
+  - `getCamera()` counts `scrollCameraOffset` once.
+- **Software GPUs (`client/runtime/scene3d`):**
+  - A software GPU gets the constrained quality tier in browsers that report `isFallbackAdapter` on the adapter's info.
 
 ### Changed
 

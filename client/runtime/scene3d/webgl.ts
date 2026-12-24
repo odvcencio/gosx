@@ -8082,7 +8082,11 @@
 
       if (scenePBRPassReady(gl, shadowProgram)) {
         var lightArray = sceneWebGLShadowLights(bundle);
-        var sceneBounds = null;
+        // The box that every shadow map of this frame must cover: ordinary
+        // meshes, terrain and each instance of an instanced mesh. It reads all
+        // instance matrices, so the first map that is drawn fits it, and a
+        // frame that draws no map does not.
+        const sceneBounds = sceneWebGLShadowFit(bundle);
         var shadowMaxPixels = (typeof bundle.shadowMaxPixels === "number") ? bundle.shadowMaxPixels : 0;
         shadowState.authored ||= window.__gosx_scene3d_shadows_api?.createSceneWebGLAuthoredShadows(gl, shadowHost, sceneWebGLAuthoredShadowKit());
 
@@ -8102,8 +8106,7 @@
           // valid light.
           var validatedMatrix = null;
           if (isSpot) {
-            if (!sceneBounds) sceneBounds = sceneShadowComputeBounds(bundle);
-            validatedMatrix = sceneShadowLightSpaceMatrix(light, sceneBounds);
+            validatedMatrix = sceneShadowLightSpaceMatrix(light, sceneBounds());
             if (!validatedMatrix) continue;
           }
           shadowCandidates.push({
@@ -8146,21 +8149,18 @@
           shadowSlots[candIdx] = sceneWebGLShadowSlot(gl, shadowSlots[candIdx], candidateSize, effectiveCascades, staticLayers);
 
           shadowLightIndices[candIdx] = candidate.lightIndex;
-          if (sceneWebGLShadowHeld(shadowSlots[candIdx], bundle.expensivePassCadence, canvas)) continue;
+          if (sceneWebGLShadowHeld(shadowSlots[candIdx], bundle.expensivePassCadence, candidate.light.id + ":" + candidate.lightIndex + JSON.stringify(bundle.worldOrigin))) continue;
 
           // Fit per-cascade matrices for the EFFECTIVE count: the full
           // camera range (near..far) is re-split into N ranges, and a single
           // remaining cascade uses the legacy full-scene fit, so reduced
           // counts never truncate far coverage.
-          if (!sceneBounds) {
-            sceneBounds = sceneShadowComputeBounds(bundle);
-          }
-          computeShadowSlotCascadeMatrices(candidate.light, shadowSlots[candIdx], sceneBounds,
+          computeShadowSlotCascadeMatrices(candidate.light, shadowSlots[candIdx], sceneBounds(),
             viewMatrix, cam.fov, aspect, cam.near, cam.far);
 
           // The static layer first: drawn only when its key (light direction, size, static casters) changed.
           var staticSlot = shadowSlots[candIdx];
-          shadowStaticPassCount += renderStaticShadowLayer(bundle, shadowProgram, staticSlot, candidate, candidateSize, sceneBounds);
+          shadowStaticPassCount += renderStaticShadowLayer(bundle, shadowProgram, staticSlot, candidate, candidateSize, sceneBounds());
           // One depth pass per EFFECTIVE cascade; unbudgeted cascades are
           // never drawn.
           for (var ci2 = 0; ci2 < shadowSlots[candIdx].numCascades; ci2++) {
@@ -8179,7 +8179,7 @@
           }
           shadowLightIndices[staleSlot] = -1;
         }
-        shadowAtlas.pass(atlasLights, shadowSlots, bundle, shadowMaxPixels, { camera: cam, view: viewMatrix, aspect, bounds: sceneBounds, spotMatrix: sceneShadowLightSpaceMatrix, cascadeMatrices: computeShadowSlotCascadeMatrices }, function (record: any, matrix: any) { renderSceneShadowPass(gl, shadowProgram, record, matrix, bundle, shadowState, bindScenePBRDirectShadowCaster, drawRigidShadowBatch); });
+        shadowAtlas.pass(atlasLights, shadowSlots, bundle, shadowMaxPixels, { camera: cam, view: viewMatrix, aspect, fit: sceneBounds, spotMatrix: sceneShadowLightSpaceMatrix, cascadeMatrices: computeShadowSlotCascadeMatrices }, function (record: any, matrix: any) { renderSceneShadowPass(gl, shadowProgram, record, matrix, bundle, shadowState, bindScenePBRDirectShadowCaster, drawRigidShadowBatch); });
       }
 
       // --- Main Render Pass ---
@@ -9942,13 +9942,13 @@
   function sceneWebGLShadowSlot(gl: any, slot: any, size: number, cascades: number, staticLayers: number) {
     return slot || createSceneShadowSlot(gl, size, cascades, staticLayers === 1);
   }
-  // A quality rung may redraw shadow maps every Nth frame only. A kept map keeps the matrices it was drawn with.
-  // A still scene draws no further frame by itself, so ask for one until the map is due, or it stays behind its casters.
-  function sceneWebGLShadowHeld(slot: any, cadence: number, canvas: any) {
-    slot.frame = (slot.frame | 0) + 1;
-    const held = slot.frame > 1 && (slot.frame - 1) % Math.max(1, Math.min(8, Math.floor(cadence || 1))) !== 0;
-    if (held && canvas.parentNode?.getAttribute("data-gosx-scene3d-render-loop-wants-animation") === "false") canvas.dispatchEvent(new Event("gosx:scene3d:program-ready", { bubbles: true }));
-    return held;
+  // A quality rung may redraw shadow maps every Nth frame only. A kept map keeps the matrices it was drawn with,
+  // so it serves only its own light and floating origin (owner). The mount draws the last frame of a still scene in full.
+  function sceneWebGLShadowHeld(slot: any, cadence: number, owner: string) {
+    if (slot.owner === owner && ++slot.frames < Math.min(8, Math.floor(cadence || 1))) return true;
+    slot.owner = owner;
+    slot.frames = 0;
+    return false;
   }
   function scenePBRCanvasAntialias(props: any, capability: any, ignorePost = false) {
     const caps = capability || {};

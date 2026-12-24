@@ -1388,20 +1388,16 @@ function runtimeFunctions(text: string, names: string[], scope: Record<string, a
 }
 
 test("Scene3D quality, environment and curve settings act where they are read", () => {
-  const webgl = runtimeFunctions(require("./scene3d-renderer-source-set.ts").readSceneRendererBackendSrc("webgl"), ["sceneWebGLShadowHeld", "sceneWebGLPostSamples", "sceneWebGLSpecularUnsupported"], { Event, scenePBRPostSamples: new Map([["gl", 4]]) });
+  const webgl = runtimeFunctions(require("./scene3d-renderer-source-set.ts").readSceneRendererBackendSrc("webgl"), ["sceneWebGLShadowHeld", "sceneWebGLPostSamples", "sceneWebGLSpecularUnsupported"], { scenePBRPostSamples: new Map([["gl", 4]]) });
   for (const [cadence, want] of [[0, 8], [1, 8], [3, 3], [100, 1]]) {
     const slot = {};
     let drawn = 0;
-    for (let frame = 0; frame < 8; frame++) if (!webgl.sceneWebGLShadowHeld(slot, cadence, {})) drawn++;
+    for (let frame = 0; frame < 8; frame++) if (!webgl.sceneWebGLShadowHeld(slot, cadence, "sun")) drawn++;
     assert.equal(drawn, want, `shadow redraws in 8 frames at cadence ${cadence}`);
   }
-  // A still scene must be asked to draw on until the kept map is due; a moving one draws anyway.
-  for (const [wants, want] of [["false", 2], ["true", 0]] as const) {
-    let asked = 0;
-    const slot = {}, canvas = { parentNode: { getAttribute: () => wants }, dispatchEvent: () => asked++ };
-    for (let frame = 0; frame < 3; frame++) webgl.sceneWebGLShadowHeld(slot, 8, canvas);
-    assert.equal(asked, want, `frames asked for with wants-animation ${wants}`);
-  }
+  // A kept map serves its own light and floating origin only.
+  const slot = {};
+  assert.deepEqual(["sun", "sun", "lamp", "lamp", "sun"].map((owner) => webgl.sceneWebGLShadowHeld(slot, 8, owner)), [false, true, false, true, false]);
   for (const [args, want] of [[[null, false, {}], 4], [[[1], false, {}], 1], [[null, true, {}], 1], [[null, false, { postFXSuppressed: true }], 1]] as const) {
     assert.equal(webgl.sceneWebGLPostSamples("gl", ...args), want, JSON.stringify(args));
   }

@@ -1553,7 +1553,7 @@
       if (disposed || frameDriver.active()) return;
       if (sceneWebGLFallbackOwner === false || sceneWebGLFallbackOwner === renderer) { cancelFrame(); return; }
       const animation = sceneAnimationState();
-      if (!animation.wants || !sceneCanRender()) { if (sceneFrameRegistration) sceneFrameRegistration.setActive(false); if (frameHandle === -1) frameHandle = 0; applySceneRenderLoopState(animation.reason); return; }
+      if (!animation.wants || !sceneCanRender()) { if (sceneFrameRegistration) sceneFrameRegistration.setActive(false); if (frameHandle === -1) frameHandle = 0; applySceneRenderLoopState(animation.reason); if (renderHandle == null && !animation.wants && sceneCanRender() && sceneFrameBehind(sceneState, adaptiveQuality, latestBundle)) scheduleRender("temporal-settle"); return; }
       if (frameHandle !== 0) return;
       if (sceneFrameRegistration) { frameHandle = -1; sceneFrameRegistration.setActive(true); applySceneRenderLoopState(animation.reason); return; }
       frameHandle = engineFrame(runSceneFrame);
@@ -2361,8 +2361,8 @@
       };
     }
     function readSceneSourceCamera() {
-      if (latestBundle && latestBundle.driverCamera) {
-        return sceneState.camera; // the driver's camera is not the page's
+      if (latestBundle && latestBundle.pageCamera) {
+        return sceneState.camera; // the bundle's camera has the controls, the lens and the scroll in it, or is a driver's
       }
       if (latestBundle && latestBundle.sourceCamera) {
         return latestBundle.sourceCamera;
@@ -3258,9 +3258,9 @@
             applySceneMotionBindings(runtimeBundle, sceneState, sceneControlHandle),
             sceneFrameCamera(runtimeBundle.camera || sceneState.camera),
           );
-          effectiveBundle.splats = sceneStateSplats(sceneState, timeSeconds); effectiveBundle.deformables = Array.isArray(sceneState.deformables) ? sceneState.deformables : []; effectiveBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); effectiveBundle.waterShaderSourcesByID = mountedWaterShaderSources; effectiveBundle.gpuDriven = sceneState.gpuDriven; effectiveBundle.simAlpha = frameOwner.alpha;
+          effectiveBundle.splats = sceneStateSplats(sceneState, timeSeconds); effectiveBundle.deformables = Array.isArray(sceneState.deformables) ? sceneState.deformables : []; effectiveBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); effectiveBundle.waterShaderSourcesByID = mountedWaterShaderSources; effectiveBundle.gpuDriven = sceneState.gpuDriven; effectiveBundle.simAlpha = frameOwner.alpha; sceneState._settling = reason === "temporal-settle"; effectiveBundle.expensivePassCadence = sceneFrameCadence(sceneState, adaptiveQuality);
           sceneHydrateBundleWaterShaderSources(effectiveBundle, effectiveBundle.waterShaderSourcesByID);
-          effectiveBundle.driverCamera = Boolean(frameDriver.camera());
+          effectiveBundle.pageCamera = Boolean(frameDriver.camera());
           latestBundle = effectiveBundle;
           publishSceneFrameCamera(effectiveBundle.camera, reason);
           renderMountedFrame(effectiveBundle, now, frameStart);
@@ -3281,7 +3281,7 @@
       applySceneFrameLOD(props, sceneState, sceneControlHandle, timeSeconds);
       const pose = sceneMotionPose(sceneState, timeSeconds);
       if (perfEnabled) performance.mark("scene3d-bundle-start");
-      const activeCamera = frameDriver.camera() || sceneViewportCamera(sceneCurrentControlCamera(sceneControlHandle.controller, sceneState.camera, sceneState._scrollCamera), sceneState.camera, viewport), bundleSerial = frameOwner.serial; const audioMixer = window.__gosx && window.__gosx.audioMixer; if (audioMixer && audioMixer.updateCamera) audioMixer.updateCamera(activeCamera); const expensivePassCadence = sceneAdaptiveExpensivePassCadence(adaptiveQuality);
+      const activeCamera = frameDriver.camera() || sceneViewportCamera(sceneCurrentControlCamera(sceneControlHandle.controller, sceneState.camera, sceneState._scrollCamera), sceneState.camera, viewport), bundleSerial = frameOwner.serial; const audioMixer = window.__gosx && window.__gosx.audioMixer; if (audioMixer && audioMixer.updateCamera) audioMixer.updateCamera(activeCamera); const expensivePassCadence = sceneFrameCadence(sceneState, adaptiveQuality);
       if (sceneFrameOwnerCanReuse(frameOwner, latestBundle, renderer, viewport, activeCamera, () => sceneState._scrollCamera || sceneState._gosxMotionController?.active || sceneControlHandle?.advance || sceneOwnAnimationState().wants)) {
         publishSceneFrameCamera(latestBundle.sourceCamera || latestBundle.camera, reason);
         if (perfEnabled) finishScenePerfMeasure("scene3d-bundle");
@@ -3334,7 +3334,7 @@
       latestBundle.ribbons = sceneStateRibbons(sceneState); if (latestBundle.worldOrigin) latestBundle.ribbons = (window as any).__gosx_scene3d_world_stream_api.host.ribbons(sceneState, latestBundle.ribbons, latestBundle.worldOrigin);
       latestBundle.deformables = Array.isArray(sceneState.deformables) ? sceneState.deformables : [];
       latestBundle.simAlpha = frameOwner.alpha; latestBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); latestBundle.waterShaderSourcesByID = mountedWaterShaderSources; latestBundle.gpuDriven = sceneState.gpuDriven; latestBundle.computeBudgetScale = computeQualityScale; latestBundle.expensivePassCadence = expensivePassCadence; latestBundle.computeGraphs = Array.isArray(sceneState.computeGraphs) ? sceneState.computeGraphs : []; sceneHydrateBundleWaterShaderSources(latestBundle, latestBundle.waterShaderSourcesByID);
-      latestBundle.driverCamera = Boolean(frameDriver.camera());
+      latestBundle.pageCamera = !latestBundle.cameraBound || Boolean(frameDriver.camera());
       publishSceneFrameCamera(latestBundle.sourceCamera || latestBundle.camera, reason);
       // Both renderers report point admission after the quality filter.
       const qualityPoints = Array.isArray(latestBundle.points) ? latestBundle.points : {};

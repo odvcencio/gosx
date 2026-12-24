@@ -1728,10 +1728,10 @@
     return 1;
   }
 
+  // renderShadowPass draws the casters into one map, or into one tile of the
+  // atlas, and returns the draws. Whether the map is due in this frame is the
+  // caller's decision (wgpuHoldShadowSlot).
   function renderShadowPass(drawState: any, device: any, encoder: any, lightMatrix: any, bundle: any, shadowResource: any, pbrBuffers: any) {
-    // GOSX-01 cadence gate: skipped frames return before encoding; the first-ever shadow draw always runs (typeof guards keep this pass safe when extracted standalone).
-    var cadence = typeof wgpuActiveExpensivePassCadence === "function" ? wgpuActiveExpensivePassCadence(drawState, bundle) : 1, frameSeq = drawState && drawState.timingState ? drawState.timingState.gpuTimingFrameSeq : 0;
-    if (!(typeof wgpuExpensivePassDue === "function" ? wgpuExpensivePassDue(frameSeq, cadence, !(drawState && drawState._expensiveShadowDrawn)) : true)) return 0;
     var shadowPassDescriptor: any = {
       colorAttachments: [],
       depthStencilAttachment: {
@@ -2224,25 +2224,25 @@
     }
   }
 
+  // webGPUShadowComputeBounds is the box that the shadow maps of a frame must
+  // cover: ordinary meshes, terrain and each instance of an instanced mesh.
+  // fallback stands in for it when the scene has none of them.
   function webGPUShadowComputeBounds(drawState: any, device: any, bundle: any, fallback: any = { minX: -10, minY: -10, minZ: -10, maxX: 10, maxY: 10, maxZ: 10 }) {
-    var bounds = typeof sceneShadowComputeBounds === "function" ? sceneShadowComputeBounds(bundle) : null;
-    var meshes = Array.isArray(bundle && bundle.instancedMeshes) ? bundle.instancedMeshes : [];
-    for (var i = 0; i < meshes.length; i++) {
-      var mesh = meshes[i];
-      if (!mesh || (mesh.shadowCulled !== undefined ? mesh.shadowCulled : mesh.viewCulled)) continue;
+    return sceneShadowComputeBounds(bundle, false, (mesh: any) => {
+      if (mesh.shadowCulled !== undefined ? mesh.shadowCulled : mesh.viewCulled) return null;
       var count = instancedMeshCount(mesh);
       if (mesh._quantizedTRS && !mesh.parentNode && mesh._quantizedTRS.bounds) {
         // Cell AABB padded by the local bounds at the largest scale: no CPU expansion.
         var qb = mesh._quantizedTRS, lb = instancedLocalBounds(mesh), reach = Math.max(Math.abs(lb.minX), Math.abs(lb.maxX), Math.abs(lb.minY), Math.abs(lb.maxY), Math.abs(lb.minZ), Math.abs(lb.maxZ)) * 1.7320508075688772 * qb.maxScale;
-        bounds = expandBoundsPoint(bounds, qb.bounds.minX - reach, qb.bounds.minY - reach, qb.bounds.minZ - reach);
-        bounds = expandBoundsPoint(bounds, qb.bounds.maxX + reach, qb.bounds.maxY + reach, qb.bounds.maxZ + reach);
-        continue;
+        return {
+          minX: qb.bounds.minX - reach, minY: qb.bounds.minY - reach, minZ: qb.bounds.minZ - reach,
+          maxX: qb.bounds.maxX + reach, maxY: qb.bounds.maxY + reach, maxZ: qb.bounds.maxZ + reach,
+        };
       }
+
       var transforms = instancedMeshTransformData(drawState, device, mesh, count);
-      if (!transforms) continue;
-      bounds = expandInstancedBounds(bounds, mesh, transforms, count);
-    }
-    return bounds || fallback;
+      return transforms ? expandInstancedBounds(null, mesh, transforms, count) : null;
+    }) || fallback;
   }
 
   function drawInstancedShadowMeshes(drawState: any, device: any, pass: any, bundle: any, lightSlot = 0) {

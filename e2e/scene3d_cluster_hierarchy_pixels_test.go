@@ -280,7 +280,11 @@ func TestScene3DClusterHierarchyCastsShadows(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			copies := func(shot string, cast bool) image.Image {
 				vis := &scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", Placements: &placements, CastShadow: cast, ReceiveShadow: true}
-				img, _ := openWebGPUSceneWithAssets(t, root, "rock-shadow-"+name+shot, rockScene(t, camera, vis, light, floor), assets, "gosx-visbuffer-deferred-pbr")
+				props := rockScene(t, camera, vis, light, floor)
+				if name == "cascades" { // a map that is redrawn in every fourth frame only still gets the copies
+					props["scene"].(map[string]any)["qualityLadder"] = []any{map[string]any{"name": "held", "expensivePassCadence": 4}}
+				}
+				img, _ := openWebGPUSceneWithAssets(t, root, "rock-shadow-"+name+shot, props, assets, "gosx-visbuffer-deferred-pbr")
 				return img
 			}
 			want := shootWebGPUScene(t, root, "rock-shadow-"+name+"-meshes", rockScene(t, camera, nil, append(rockMeshes(rings, placements), light, floor)...))

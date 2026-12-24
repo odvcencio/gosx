@@ -2,7 +2,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
-const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
+const fs = require("node:fs");
+const path = require("node:path");
 
 type Bounds = { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number };
 type Expand = (bounds: Bounds | null, mesh: unknown, data: ArrayLike<number>, count: number) => Bounds | null;
@@ -11,12 +12,11 @@ function sceneNumber(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 function loadExpand(): Expand {
-  const src: string = readSceneRendererBackendSrc("webgpu");
+  const src: string = fs.readFileSync(path.join(__dirname, "bootstrap-src/16c3-scene-data-texture-shims.ts"), "utf8");
   const start = src.indexOf("function instancedLocalBounds");
-  const end = src.indexOf("function toSceneFloat32Array", start);
-  assert.ok(start >= 0 && end > start, "expandInstancedBounds slice not found");
-  const context: Record<string, unknown> = { sceneNumber };
-  vm.runInNewContext(src.slice(start, end), context);
+  assert.ok(start >= 0, "expandInstancedBounds slice not found");
+  const context: Record<string, unknown> = { sceneNumber, normalizeInstancedGeometryKind: (kind: string) => kind };
+  vm.runInNewContext(src.slice(start), context);
   assert.strictEqual(typeof context.expandInstancedBounds, "function");
   return context.expandInstancedBounds as Expand;
 }
@@ -94,4 +94,25 @@ test("null stays null, zero count is a no-op, and union reuses supplied bounds",
   const result = expand(initial, mesh, mats.flat(), mats.length);
   assert.strictEqual(result, initial, "supplied bounds object must be reused in place");
   equal(result, oracle(box, mats.flat(), mats.length, snapshot), "union with previous bounds");
+});
+test("a matrix that is not finite is left out of the box", () => {
+  const mesh = { vertices: { positions: [...box] } };
+  const broken = identity([NaN, 0, 0]), endless = identity([0, Infinity, 0]), whole = identity([3, 4, 5]);
+  const expected = oracle(box, whole, 1, null);
+  for (const mats of [[broken, whole], [whole, endless], [endless, broken, whole]]) equal(expand(null, mesh, mats.flat(), mats.length), expected, "one whole matrix");
+  assert.strictEqual(expand(null, mesh, broken, 1), null, "no whole matrix, no box");
+});
+test("geometry that is edited in place is measured again, and an immutable stream only at a new revision", () => {
+  const live = { positions: [...box], count: box.length / 3 }, fixed = { ...live, positions: [...box], immutable: true, revision: 1 };
+  const width = (vertices: unknown) => { const b = expand(null, { vertices }, identity([0, 0, 0]), 1)!; return b.maxX - b.minX; };
+  assert.deepEqual([width(live), width(fixed)], [2, 2]);
+  live.positions[3] = 9; fixed.positions[3] = 9;
+  assert.deepEqual([width(live), width(fixed)], [10, 2]);
+  fixed.revision = 2;
+  assert.strictEqual(width(fixed), 10);
+});
+test("a cube is as big as its size, whatever width it kept", () => {
+  const cube = { kind: "cube", size: 6, width: 1, height: 1, depth: 1 };
+  assert.deepEqual({ ...expand(null, cube, identity([0, 0, 0]), 1) }, { minX: -3, minY: -3, minZ: -3, maxX: 3, maxY: 3, maxZ: 3 });
+  assert.deepEqual({ ...expand(null, { ...cube, kind: "box" }, identity([0, 0, 0]), 1) }, { minX: -0.5, minY: -0.5, minZ: -0.5, maxX: 0.5, maxY: 0.5, maxZ: 0.5 });
 });

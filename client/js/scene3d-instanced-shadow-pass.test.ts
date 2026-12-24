@@ -44,3 +44,26 @@ test("the shadow pass draws instanced casters and retries while their program co
   assert.match(source, /drawInstancedMeshCasters\(bundle, lightMatrix\) === false\) shadowResources\._lastPassHash = null/);
   assert.match(source, /drawInstancedMeshCasters: drawInstancedShadowCasters/);
 });
+
+test("fitting the shadow map leaves each batch its own matrices, also when two batches share an ID", () => {
+  const { createWebGLRendererForPost } = require("./runtime-test-harness.ts");
+  const h = createWebGLRendererForPost({ fresh: true }), api = h.env.context.__gosx_scene3d_api, gl = h.canvas.getContext("webgl2");
+  // Follow the matrices from the upload to the draw.
+  const contents = new Map<any, number[]>(), drawn: number[][] = [];
+  let bound: any = null, matrices: any = null;
+  const watch = (name: string, see: (args: any[]) => void) => { const original = gl[name]; gl[name] = function (...args: any[]) { see(args); return original.apply(this, args); }; };
+  watch("bindBuffer", ([target, buffer]) => { if (target === gl.ARRAY_BUFFER) bound = buffer; });
+  watch("bufferData", ([target, data]) => { if (target === gl.ARRAY_BUFFER && ArrayBuffer.isView(data)) contents.set(bound, Array.from(data as Float32Array)); });
+  watch("bufferSubData", ([target, at, data, from = 0, count = data.length - from]) => { if (target === gl.ARRAY_BUFFER) contents.get(bound)?.splice(at / 4, count, ...data.subarray(from, from + count)); });
+  watch("vertexAttribPointer", (args) => { if (args[4] === 64 && args[5] === 0) matrices = bound; });
+  watch("drawArraysInstanced", (args) => { drawn.push(Array.from({ length: args[3] }, (_, i) => contents.get(matrices)?.[i * 16 + 12] ?? NaN)); });
+  const at = (...xs: number[]) => xs.flatMap((x) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1]);
+  const batch = (id: string, extra: any) => ({ id, kind: "box", width: 1, height: 1, depth: 1, count: 2, color: "#888888", ...extra });
+  const sun = api.normalizeSceneLight({ id: "sun", kind: "directional", directionY: -1, intensity: 2, castShadow: true }, 0, null);
+  const state = api.createSceneState({ scene: { lights: [sun], instancedMeshes: [
+    batch("field", { receiveShadow: true, transforms: at(-4, -3) }), batch("field", { receiveShadow: true, transforms: at(4, 5) }), batch("caster", { castShadow: true, transforms: at(0, 1) }) ] } }, { tier: "full" });
+  h.renderer.render(api.createSceneRenderBundle(320, 180, "#000", { x: 0, y: 2, z: 12, fov: 60, near: 0.1, far: 100 }, [], [], [], [], [sun], {}, 0, [],
+    [...api.sceneStateInstancedMeshesWithMaterials(state)], [], [], [], 0, false), { cssWidth: 320, cssHeight: 180, width: 320, height: 180, pixelWidth: 320, pixelHeight: 180, pixelRatio: 1 });
+  h.renderer.dispose();
+  assert.deepEqual(drawn, [[0, 1], [-4, -3], [4, 5], [0, 1]], "the caster in the shadow map, then the three batches in the picture");
+});

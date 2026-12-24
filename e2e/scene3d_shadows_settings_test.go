@@ -288,7 +288,26 @@ func TestScene3DShadowSettings(t *testing.T) {
 		p.Environment.VolumetricFog = fog
 		return p
 	}
+	// Nothing but instanced meshes, far from the origin: the shadow map must fit
+	// them as it fits ordinary meshes in their place.
+	remote := func(instanced bool) scene.Props {
+		at := scene.Vector3{X: 300, Y: 40}
+		box := func(id, color string, width, depth, z float64, cast bool) scene.Node {
+			size, place := scene.BoxGeometry{Width: width, Height: width, Depth: depth}, scene.Vector3{X: at.X, Y: at.Y, Z: z}
+			material := scene.StandardMaterial{Color: color, Roughness: 1}
+			if instanced {
+				return scene.InstancedMesh{ID: id, Geometry: size, Positions: []scene.Vector3{place}, Material: material, CastShadow: cast, ReceiveShadow: true}
+			}
+			return scene.Mesh{ID: id, Geometry: size, Position: place, Material: material, CastShadow: cast, ReceiveShadow: true}
+		}
+		p := shadowWall(scene.Shadows{}, scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 1.5, Direction: scene.Vector3{X: 1, Z: -1}, CastShadow: true, ShadowSize: 1024},
+			box("block", "#c06030", 0.6, 0.6, 1, true))
+		p.Graph.Nodes[0] = box("wall", "#d0d0d0", 4, 0.1, -0.05, false)
+		p.Camera.Position = scene.Vector3{X: at.X, Y: at.Y, Z: 6}
+		return p
+	}
 	runSettingCases(t, []settingCase{
+		{name: "instances-far-from-origin", without: remote(false), with: remote(true), check: looksLike(60)},
 		{name: "thin-fog-keeps-brightness", without: clear(nil), with: clear(&scene.VolumetricFogConfig{Enabled: true, BaseDensity: 0.0001, SunIntensity: 0.001, AmbientIntensity: 0.001}),
 			check: shadowedAt(nil, image.Rect(60, 80, 140, 160), image.Rect(4, 4, 30, 236), image.Rect(290, 4, 316, 236))},
 		{name: "fog-shadow-beside-area-shadow", without: mixed(false, true, 5), with: mixed(true, true, 5),

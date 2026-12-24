@@ -255,3 +255,20 @@ test('optics sight a landmark on either world axis', () => {
     assert.equal(h.signals.get(output).LandmarkID, 'mark', JSON.stringify(position));
   }
 });
+
+// The camera that a frame was drawn with has the lens in it. It must not be the camera that the next frame starts from.
+test('a mounted scene magnifies once, however many frames it draws', async (t: any) => {
+  const { readBuilt } = require('./built-runtime.ts'), { runScript, flushAsyncWork } = require('./runtime-test-harness.ts'), { mountScene } = require('./runtime-camera-test-helpers.ts');
+  for (const controls of ['', 'orbit', 'first-person']) for (const spinY of [0, 1]) {
+    const { mounted, canvas } = await mountScene({ controls, optics: { magnification: 3 }, scene: { objects: [{ id: 'box', kind: 'box', spinY }] } },
+      {}, (env: any) => runScript(readBuilt('bootstrap-feature-scene3d-zoom.js'), env.context, 'zoom.js'));
+    t.after(() => mounted.handle.dispose());
+    for (const [factor, want] of [[3, 27.2276448816], [1, 72]]) {
+      canvas.dispatchEvent({ type: 'gosx:scene3d:optical-zoom', target: canvas, detail: { factor } });
+      for (let i = 0; i < 3; i++) {
+        await flushAsyncWork();
+        assert.ok(Math.abs(mounted.handle.getCamera().fov - want) < 1e-6, `${controls || 'fixed'}, ${spinY ? 'moving' : 'still'}, ${factor} times: ${mounted.handle.getCamera().fov}`);
+      }
+    }
+  }
+});

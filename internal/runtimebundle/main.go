@@ -313,6 +313,7 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/mount-backend.ts"),
 			sourceFile("../runtime/scene3d/model-pose-data.ts"),
 			sourceFile("../runtime/scene3d/mount-model-live.ts"),
+			sourceFile("../runtime/scene3d/skinned-mesh.ts"),
 			sourceFile("../runtime/scene3d/mount-webgl.ts"),
 			sourceFile("../runtime/scene3d/model-looks.ts"),
 			sourceFile("../runtime/scene3d/mount-quality.ts"),

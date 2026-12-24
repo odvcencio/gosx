@@ -496,8 +496,9 @@
       if (allowObject ? !allowObject(obj) || obj.pickable === false : !sceneObjectAllowsPointerPick(obj)) continue;
       if (obj.viewCulled) continue;
 
-      // Broad phase: AABB test.
-      var bounds = obj.bounds;
+      // Broad phase: AABB test. A skinned record has the box of its bind pose.
+      var skinned = obj.skin && obj.directVertices && window.__gosx_scene3d_api.sceneSkinnedMesh;
+      var bounds = skinned ? skinned.bounds(obj) : obj.bounds;
       if (!bounds) continue;
 
       var boundsMin = { x: sceneNumber(bounds.minX, 0), y: sceneNumber(bounds.minY, 0), z: sceneNumber(bounds.minZ, 0) };
@@ -509,7 +510,7 @@
       // Narrow phase: triangle intersection against world positions.
       var vertexOffset = Math.max(0, Math.floor(sceneNumber(obj.vertexOffset, 0)));
       var vertexCount = Math.max(0, Math.floor(sceneNumber(obj.vertexCount, 0)));
-      var directPositions = obj.directVertices && obj.vertices && obj.vertices.positions;
+      var directPositions = skinned ? skinned.positions(obj) : obj.directVertices && obj.vertices && obj.vertices.positions;
       var directUVs = obj.directVertices && obj.vertices && obj.vertices.uvs;
       // Indexed direct geometry keeps its authored triangle order: the pick
       // walk dereferences the index stream instead of assuming a flat soup, so

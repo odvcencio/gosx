@@ -288,6 +288,7 @@ func specs() []Spec {
 				"bootstrap-src/26u-feature-scene3d-model-live-prefix.ts",
 				"../runtime/scene3d/model-pose-data.ts",
 				"../runtime/scene3d/mount-model-live.ts",
+				"../runtime/scene3d/skinned-mesh.ts",
 				"bootstrap-src/17c-scene-crowd-batch.ts",
 				"bootstrap-src/26u-feature-scene3d-model-live-suffix.ts",
 				"../runtime/scene3d/model-hydration.ts"),

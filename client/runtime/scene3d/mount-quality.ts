@@ -693,6 +693,19 @@
     return Math.max(1, Math.min(8, Math.floor(sceneNumber(profile && profile.expensivePassCadence, 1))));
   }
 
+  // sceneFrameCadence is the cadence of the frame being drawn. A settling frame draws every pass.
+  function sceneFrameCadence(sceneState: any, adaptiveQuality: any) {
+    return sceneState._settling ? 1 : sceneAdaptiveExpensivePassCadence(adaptiveQuality);
+  }
+
+  // sceneFrameBehind reports whether a scene that stops moving needs a settling
+  // frame: the last one may have kept a shadow map or a prepass from before the
+  // last move.
+  function sceneFrameBehind(sceneState: any, adaptiveQuality: any, bundle: any) {
+    return sceneFrameCadence(sceneState, adaptiveQuality) > 1 &&
+      Boolean(bundle?.postEffects?.length || bundle?.lights?.some((light: any) => light.castShadow));
+  }
+
   function sceneComputeParticlesInstanceCount(computeParticles: any) {
     if (!Array.isArray(computeParticles) || computeParticles.length === 0) {
       return 0;

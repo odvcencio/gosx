@@ -2368,9 +2368,10 @@ function visBufferMaterialMaps(ctx: any): any {
   return (window as any).__gosx_scene3d_gpu_scene_wgpu_api.materialMaps(ctx.maps, ctx.materials || ctx.bundle?.materials, material);
 }
 
-// Every cascade of the renderer's shadow maps, drawn earlier this frame.
+// Every cascade of the renderer's shadow maps that was drawn earlier this frame.
+// A map that a quality rung holds still has its copies from the last time.
 function visBufferShadowMaps(ctx: any): any[] {
-  return (ctx.lighting?.shadowMaps || []).filter(Boolean).flatMap((slot: any) =>
+  return (ctx.lighting?.shadowMaps || []).filter((slot: any) => slot && !slot.held).flatMap((slot: any) =>
     slot.cascades.map((cascade: any, i: number) => ({ view: slot.layerViews[i], matrix: cascade.lightMatrix, size: slot.size })));
 }
 
