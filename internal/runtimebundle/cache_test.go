@@ -142,6 +142,48 @@ func TestBuilderVersionDependsOnBuilderModulesOnly(t *testing.T) {
 	}
 }
 
+// Go records no modules in the test binary of a library package, such as this
+// one, so there the key takes them from go.mod. Without that, tests keep the old
+// bundle after a bundler update.
+func TestBuilderVersionInTestsFollowsGoMod(t *testing.T) {
+	root := t.TempDir()
+	version := func(goMod string) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte(goMod), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return builderVersion(root)
+	}
+	const goMod = "module m31labs.dev/gosx\n\nrequire (\n\tgithub.com/evanw/esbuild v0.28.1\n\texample.com/unrelated v1.0.0\n)\n"
+	base := version(goMod)
+	if version(strings.Replace(goMod, "unrelated v1.0.0", "unrelated v1.1.0", 1)) != base {
+		t.Error("a module that the builder does not link changed the cache key")
+	}
+	if version(strings.Replace(goMod, "v0.28.1", "v0.28.2", 1)) == base {
+		t.Error("another esbuild version kept the cache key")
+	}
+	if version(goMod+"\nreplace github.com/evanw/esbuild => ../esbuild\n") == base {
+		t.Error("an esbuild replacement kept the cache key")
+	}
+	if builderVersionWith([]*debug.Module{{Path: "github.com/evanw/esbuild", Version: "v0.28.1"}}) == base {
+		t.Error("the test binary of a library shares its cache key with a program")
+	}
+
+	// The real go.mod names every module that the builder links.
+	data, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var named []string
+	for _, module := range requiredModules(string(data)) {
+		named = append(named, module.Path)
+	}
+	slices.Sort(named)
+	if named = slices.Compact(named); !slices.Equal(named, builderModules) {
+		t.Fatalf("go.mod names %v, builderModules is %v", named, builderModules)
+	}
+}
+
 func TestBuilderModulesListEveryLinkedModule(t *testing.T) {
 	cmd := exec.Command("go", "list", "-deps", "-f", "{{with .Module}}{{.Path}}{{end}}", ".")
 	cmd.Env = append(os.Environ(), "GOWORK=off")

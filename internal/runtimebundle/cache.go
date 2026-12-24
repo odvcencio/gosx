@@ -111,8 +111,8 @@ func digest(data []byte) string {
 
 // builderModules are the modules this package links. A module that only the
 // calling program links cannot change the output, so it stays out of the cache
-// key, and programs share one compiled runtime. A test binary records no
-// modules, so test binaries share an entry of their own.
+// key, and programs share one compiled runtime. The tests of library packages
+// share another one (see requiredModules).
 var builderModules = []string{
 	"github.com/andybalholm/brotli",
 	"github.com/evanw/esbuild",
@@ -128,12 +128,28 @@ var builderModules = []string{
 	"m31labs.dev/selena",
 }
 
-func builderVersion() string {
-	var deps []*debug.Module
-	if info, ok := debug.ReadBuildInfo(); ok {
-		deps = info.Deps
+func builderVersion(moduleRoot string) string {
+	if info, ok := debug.ReadBuildInfo(); ok && len(info.Deps) > 0 {
+		return builderVersionWith(info.Deps)
 	}
-	return builderVersionWith(deps)
+	goMod, _ := os.ReadFile(filepath.Join(moduleRoot, "go.mod"))
+	return builderVersionWith(requiredModules(string(goMod)))
+}
+
+// requiredModules stands in for the module list that Go leaves out of the test
+// binary of a library package: the lines of goMod that name a builder module. A
+// line is not a bare version, so such a binary never shares a key with a
+// program. In a workspace the two can link different versions.
+func requiredModules(goMod string) []*debug.Module {
+	var modules []*debug.Module
+	for line := range strings.Lines(goMod) {
+		for _, field := range strings.Fields(line) {
+			if slices.Contains(builderModules, field) {
+				modules = append(modules, &debug.Module{Path: field, Version: strings.TrimSpace(line)})
+			}
+		}
+	}
+	return modules
 }
 
 func builderVersionWith(deps []*debug.Module) string {
@@ -207,7 +223,7 @@ func runtimeSourceDigests(root, version string, sources map[string]string) (key,
 // CLI installation. It modifies no generated or committed file in moduleRoot.
 // The completion receipt is published atomically with all compiled artifacts.
 func CompileCached(moduleRoot, cacheRoot string) (CachedRuntime, error) {
-	version := builderVersion()
+	version := builderVersion(moduleRoot)
 	sources := make(map[string]string)
 	key, lockDigest, err := runtimeSourceDigests(moduleRoot, version, sources)
 	if err != nil {
