@@ -8853,6 +8853,7 @@
       bundle.objects.push(Object.assign({}, shared, {
         vertexOffset: wireVertexOffset,
         vertexCount: wireVertexCount,
+        outline: outlineWidth > 0,
       }));
     }
     const meshRecord = Object.assign({}, shared, {

@@ -148,6 +148,32 @@ test("bootstrap normalizes orthographic Scene3D cameras, LOD, lights, and custom
   assert.deepEqual(bundle.postEffects, [{ kind: "dof", focusDistance: 8, aperture: 0.05, maxBlur: 7 }]);
 });
 
+test("wide lines take the opacity of their material, a selection outline does not", async () => {
+  const env = createContext({});
+  runScript(bootstrapSource, env.context, "bootstrap.js");
+  await flushAsyncWork();
+  const api = env.context.__gosx_scene3d_api;
+  const line = { kind: "lines", color: "#ffffff", points: [{ x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }], lineSegments: [[0, 1]] };
+  const positions = [0, 0, 0, 1, 0, 0, 0, 1, 0];
+  const objects = [
+    { ...line, id: "full", lineWidth: 3 },
+    { ...line, id: "faint", lineWidth: 3, opacity: 0.25 },
+    { ...line, id: "hairline", opacity: 0.5 },
+    { id: "selected", kind: "gltf-mesh", color: "#ffffff", opacity: 0.25, selected: true, outlineColor: "#ffff00", outlineWidth: 2,
+      vertices: { count: 3, positions, normals: [0, 0, 1, 0, 0, 1, 0, 0, 1], uvs: [0, 0, 1, 0, 0, 1] } },
+  ].map((object, index) => api.normalizeSceneObject(object, index, null));
+  const bundle = api.createSceneRenderBundle(320, 180, "#000000", api.sceneRenderCamera({ z: 6 }), objects, [], [], [], [], {}, 0, [], [], [], [], [], 0);
+  const segments = bundle.worldVertexCount / 2;
+  assert.equal(segments, 6, "three lines and the three edges of the outline");
+
+  const scratch = api.createSceneThickLineScratch();
+  api.expandSceneThickLineIntoScratch(scratch, bundle.worldPositions, bundle.worldColors, bundle.worldLineWidths, bundle.worldLinePasses, segments, bundle, 1);
+  for (const colors of [scratch.colorsA, scratch.colorsB]) {
+    const alpha = Array.from(colors.subarray(0, segments * 16)).filter((_, index) => index % 4 === 3);
+    assert.deepEqual(alpha, [1, 0.25, 0.5, 1, 1, 1].flatMap((value) => Array(4).fill(value)));
+  }
+});
+
 test("bootstrap applies named Scene3D materials to point layers", async () => {
   const env = createContext({});
   runScript(bootstrapSource, env.context, "bootstrap.js");

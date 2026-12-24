@@ -168,6 +168,8 @@
 - **Optics lens and scroll offset (`client/runtime/scene3d`):**
   - The optics lens magnifies once. In a moving scene the view zoomed in further with every frame and stayed there after the lens was off.
   - `getCamera()` counts `scrollCameraOffset` once.
+- **Wide lines (`client/js`):**
+  - Wide and dashed lines, and hairlines in the same scene, take the `Opacity` of their material. Before, they always drew at full strength, so pages with a faint, ghost, glass or glow line of this kind now show it fainter.
 - **Software GPUs (`client/runtime/scene3d`):**
   - A software GPU gets the constrained quality tier in browsers that report `isFallbackAdapter` on the adapter's info.
 - **Post effects of engine programs (`client/vm`):**

@@ -971,8 +971,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d.js",
-      "sha256": "675b0e88d581791d637232046d253f3f27ddd022c2303a4e523c86872d256e90",
-      "size": 644693,
+      "sha256": "49361133ac15dd12b623374837c776c892ab8606e3b013a2024ac6a4324850bd",
+      "size": 644893,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1050,8 +1050,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "d13eb18dc09ce3bb0bb7110a460dcd84e414924ffd0d4bc8e10a47ce80195cd6",
-      "size": 2556264,
+      "sha256": "a31e4a61719c30b92e0f3ab0b10b3f9a74f9e94a4956f0d6b77192ef8064e82d",
+      "size": 2556464,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1241,10 +1241,10 @@
     "client/js/bootstrap-src/05a-audio-mixer.ts": "13b613e13e041dae17813db02d74cf79e7dde3ca9a8c373b636d00e9704b8212",
     "client/js/bootstrap-src/06-motion-core.ts": "be8e7bbee70a886323bf7294de59b2be2009fe1cca89c46ad3dcf5292ee2090b",
     "client/js/bootstrap-src/10-runtime-primitives.ts": "bbc673fd3da6934ece7e0940a385b6f71c0abe76b197e62e96ee4c64f6effb61",
-    "client/js/bootstrap-src/10-runtime-scene-core.ts": "b90d13b46ca4f6b25ce737eed4389ed44fcc784ba2402438d4aad7b76d422e56",
+    "client/js/bootstrap-src/10-runtime-scene-core.ts": "f4a89c81a79bf78e4954c0aa0abd89faf04d1ffed12648bd557ef754870744c2",
     "client/js/bootstrap-src/10-runtime-scene-utils.ts": "b7f7f1223eb3a6790997c7282bf44e4ad520e1c97f5a7c65958bb3cc259a9123",
     "client/js/bootstrap-src/11-scene-base64.ts": "49ea262182b7ba288a410cbd0d158b1264c1edd0b369202a767fc56015e5d70d",
-    "client/js/bootstrap-src/11-scene-math.ts": "26b5ff5ef55bd120ef7531c33482543202425bfa3a9329753f89fa6d25080aa0",
+    "client/js/bootstrap-src/11-scene-math.ts": "d895e050f10980b404016a9319c4f6f31c6461a7815be833606e6fa21b5c42c9",
     "client/js/bootstrap-src/11a-scene-decompress.ts": "ecefe736287d5aeab46b0a4bf4f2d8d619c395b3c9a9cf6c67287b49e7333aa3",
     "client/js/bootstrap-src/11b-scene-points-generate.ts": "80b13bbb1ca31acfc873051f7874de7f44b6270129bd300642844c20b53e522b",
     "client/js/bootstrap-src/12-scene-geometry.ts": "6ba929bf3b027e8cdd100430e81e10cffc26e88e2d30efb4b235f768287c20c4",

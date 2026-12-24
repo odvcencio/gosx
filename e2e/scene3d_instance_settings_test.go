@@ -341,6 +341,14 @@ func TestScene3DInstanceSettings(t *testing.T) {
 		{name: "dashed", without: stroke(scene.LineBasicMaterial{MaterialStyle: scene.MaterialStyle{Color: "#ffffff"}, Width: 6}),
 			with: stroke(scene.LineDashedMaterial{MaterialStyle: scene.MaterialStyle{Color: "#ffffff"}, Width: 6, DashSize: 18, GapSize: 14}), check: brightShares(
 				brightShare{"the line", -2.8, -0.04, 2.8, 0.04, 0.95, 1, 0.35, 0.75})},
+		{name: "wide-line-opacity", without: stroke(scene.LineBasicMaterial{MaterialStyle: scene.MaterialStyle{Color: "#ffffff"}, Width: 6}),
+			with: stroke(scene.LineBasicMaterial{MaterialStyle: scene.MaterialStyle{Color: "#ffffff", Opacity: scene.Float(0.25)}, Width: 6}), check: func(without, with image.Image) error {
+				full, faint := int(pixel8(without, settingWidth/2, settingHeight/2)[1]), int(pixel8(with, settingWidth/2, settingHeight/2)[1])
+				if full < 80 || max(full-4*faint, 4*faint-full) > 16 {
+					return fmt.Errorf("the middle of the line is %d at full opacity and %d at a quarter", full, faint)
+				}
+				return nil
+			}},
 		{name: "many-wide-lines", without: manyLines(1), with: manyLines(10), check: brightShares(
 			brightShare{"off the centre line", -2.5, 0.05, 2.5, 0.08, 0, 0.1, 0.9, 1})},
 		{name: "wireframe", without: wire(nil), with: wire(scene.Bool(true)), check: brightShares(
