@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -21,9 +22,21 @@ const textLayoutSrc = transpileRuntimeSource("./bootstrap-src/00-textlayout.ts",
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function makeElement(tag = "div", attrs = {}) {
+interface FakeElement {
+  nodeType: number; tagName: string; _attrs: Map<string, string>;
+  disabled: boolean; isConnected: boolean;
+  textContent: string; innerHTML: string; className: string;
+  childNodes: FakeElement[]; parentNode: FakeElement | null;
+  hasAttribute(name: string): boolean; getAttribute(name: string): string | null | undefined;
+  setAttribute(name: string, val: unknown): void; removeAttribute(name: string): void;
+  matches(sel: string): boolean; closest(sel: string): FakeElement | null;
+  querySelector(sel: string): FakeElement | null; querySelectorAll(sel: string): FakeElement[];
+  appendChild(c: FakeElement): FakeElement;
+  focus(): void;
+}
+function makeElement(tag = "div", attrs: Record<string, string> = {}) {
   const attrMap = new Map(Object.entries(attrs));
-  const el = {
+  const el: FakeElement = {
     nodeType: 1,
     tagName: tag.toUpperCase(),
     _attrs: attrMap,
@@ -54,7 +67,7 @@ function makeElement(tag = "div", attrs = {}) {
       return false;
     },
     closest(sel) {
-      let cur = this;
+      let cur: FakeElement | null = this;
       while (cur) {
         if (cur.matches && cur.matches(sel)) return cur;
         cur = cur.parentNode;
@@ -69,17 +82,30 @@ function makeElement(tag = "div", attrs = {}) {
   return el;
 }
 
-function createActionEnv(fetchImpl) {
-  const listeners = {};
-  const events = [];
+interface PageEvent { type: string; detail?: unknown }
+interface FetchOptions { headers: Record<string, string> }
+type FetchImpl = (url: string, opts: FetchOptions) => Promise<object>;
+type ActionListener = (event: { type?: string; target?: FakeElement; preventDefault?(): void }) => void;
+interface FakeDocument {
+  baseURI: string; readyState: string; head: FakeElement; documentElement: FakeElement;
+  createElement(tag: string): FakeElement;
+  addEventListener(type: string, fn: ActionListener): void; removeEventListener(type: string, fn: ActionListener): void;
+  dispatchEvent(evt: PageEvent): void;
+  querySelector(sel: string): object | null; querySelectorAll(sel: string): FakeElement[];
+}
+
+function createActionEnv(fetchImpl: FetchImpl) {
+  const listeners: Record<string, ActionListener[]> = {};
+  const events: PageEvent[] = [];
   const targets = new Map();
   class CustomEvent {
-    constructor(type, init = {}) {
+    declare type: string; declare detail: unknown;
+    constructor(type: string, init: { detail?: unknown } = {}) {
       this.type = type;
       this.detail = init.detail;
     }
   }
-  const document = {
+  const document: FakeDocument = {
     baseURI: "https://app.example/",
     readyState: "complete",
     head: makeElement("head"),
@@ -104,7 +130,7 @@ function createActionEnv(fetchImpl) {
     },
     querySelectorAll() { return []; },
   };
-  const ctx = {
+  const ctx: Context = {
     console,
     URL,
     URLSearchParams,
@@ -133,9 +159,9 @@ function createActionEnv(fetchImpl) {
 }
 
 test("actions.ts snapshots and rolls back signals and DOM on HTTP failure and network rejection", async () => {
-  let resolveFetch;
+  let resolveFetch!: (response: object) => void;
   let rejectNext = false;
-  const fetchImpl = () => {
+  const fetchImpl = (): Promise<object> => {
     if (rejectNext) return Promise.reject(new Error("offline"));
     return new Promise((res) => { resolveFetch = res; });
   };
@@ -144,8 +170,8 @@ test("actions.ts snapshots and rolls back signals and DOM on HTTP failure and ne
 
   // Pre-seed $likes = 10; leave $status unset before optimistic action.
   ctx.window.__gosx_notify_shared_signal("$likes", "10");
-  const observedLikes = [];
-  ctx.window.__gosx_subscribe_shared_signal("$likes", (v) => observedLikes.push(v), { immediate: false });
+  const observedLikes: unknown[] = [];
+  ctx.window.__gosx_subscribe_shared_signal("$likes", (v: unknown) => observedLikes.push(v), { immediate: false });
 
   const counterEl = makeElement("span", { id: "like-count", "aria-pressed": "false", class: "btn" });
   counterEl.textContent = "10 likes";
@@ -206,8 +232,8 @@ test("actions.ts snapshots and rolls back signals and DOM on HTTP failure and ne
 });
 
 test("actions.ts commits optimistic updates, applies authoritative data, and dispatches invalidateTags to regions.ts", async () => {
-  const fetches = [];
-  const fetchImpl = (url, opts) => {
+  const fetches: { url: string; opts: FetchOptions }[] = [];
+  const fetchImpl = (url: string, opts: FetchOptions) => {
     fetches.push({ url, opts });
     if (String(url).endsWith("/api/post")) {
       return Promise.resolve({
@@ -221,7 +247,7 @@ test("actions.ts commits optimistic updates, applies authoritative data, and dis
     return Promise.resolve({
       ok: true,
       status: 200,
-      headers: { get: (k) => (k.toLowerCase() === "etag" ? '"v2"' : "") },
+      headers: { get: (k: string) => (k.toLowerCase() === "etag" ? '"v2"' : "") },
       text: async () => "<p>refreshed feed</p>",
     });
   };
@@ -265,8 +291,8 @@ test("actions.ts commits optimistic updates, applies authoritative data, and dis
 });
 
 test("actions.ts concurrent optimistic actions do not let an earlier failure clobber a newer mutation", async () => {
-  const pending = [];
-  const fetchImpl = () => new Promise((res) => pending.push(res));
+  const pending: ((response: object) => void)[] = [];
+  const fetchImpl = () => new Promise<object>((res) => pending.push(res));
   const env = createActionEnv(fetchImpl);
   env.ctx.window.__gosx_notify_shared_signal("$v", "0");
 
@@ -301,27 +327,31 @@ test("actions.ts concurrent optimistic actions do not let an earlier failure clo
 });
 
 test("stream.ts consumes out-of-order and nested templates via observe()", async () => {
-  const replacedCalls = [];
-  const mountedRegions = [];
+  interface Slot { id: string; replaceWith?(frag: SlotFragment): void }
+  interface SlotFragment { childNodes: Slot[] }
+  type MutationHandler = ((records: { addedNodes: object[] }[]) => void) | null;
+  const replacedCalls: { id: string; frag: SlotFragment }[] = [];
+  const mountedRegions: string[] = [];
   const slots = new Map();
-  const templates = [];
-  let observerCallback = null;
+  const templates: object[] = [];
+  let observerCallback = null as MutationHandler;
 
   class MockMutationObserver {
-    constructor(cb) { observerCallback = cb; }
+    constructor(cb: MutationHandler) { observerCallback = cb; }
     observe() {}
     disconnect() { observerCallback = null; }
   }
   class CustomEvent {
-    constructor(type, init = {}) { this.type = type; this.detail = init.detail; }
+    declare type: string; declare detail: unknown;
+    constructor(type: string, init: { detail?: unknown } = {}) { this.type = type; this.detail = init.detail; }
   }
 
-  function createDetachedSlot(id) {
+  function createDetachedSlot(id: string) {
     return {
       nodeType: 1,
       id,
       parentNode: { replaceChild() {} },
-      replaceWith(frag) {
+      replaceWith(frag: SlotFragment) {
         replacedCalls.push({ id, frag });
         slots.delete(id);
         for (const child of frag.childNodes || []) {
@@ -331,20 +361,20 @@ test("stream.ts consumes out-of-order and nested templates via observe()", async
     };
   }
 
-  function addSlot(id) {
+  function addSlot(id: string) {
     const slot = createDetachedSlot(id);
     slots.set(id, slot);
     return slot;
   }
 
-  function addTemplate(targetId, childSlots = []) {
+  function addTemplate(targetId: string, childSlots: string[] = []) {
     const frag = {
       childNodes: childSlots.map((cid) => createDetachedSlot(cid)),
     };
     const tpl = {
       nodeType: 1,
-      matches(sel) { return sel.includes("data-gosx-stream-template"); },
-      getAttribute(name) { return name === "data-gosx-stream-target" ? targetId : null; },
+      matches(sel: string) { return sel.includes("data-gosx-stream-template"); },
+      getAttribute(name: string) { return name === "data-gosx-stream-target" ? targetId : null; },
       content: { cloneNode: () => frag },
       remove() {
         const idx = templates.indexOf(tpl);
@@ -360,13 +390,13 @@ test("stream.ts consumes out-of-order and nested templates via observe()", async
     body: {
       querySelectorAll: () => templates.slice(),
     },
-    getElementById: (id) => slots.get(id) || null,
+    getElementById: (id: string) => slots.get(id) || null,
     dispatchEvent() {},
   };
-  const window = {
+  const window: Context = {
     __gosx: {
       host: {
-        regions: { mount: (n) => mountedRegions.push(n.id) },
+        regions: { mount: (n: { id: string }) => mountedRegions.push(n.id) },
       },
     },
   };
@@ -388,7 +418,7 @@ test("stream.ts consumes out-of-order and nested templates via observe()", async
 
   // Outer template arrives now; consuming outer creates inner-slot and second pass resolves inner-slot!
   const outerTpl = addTemplate("outer-slot", ["inner-slot"]);
-  observerCallback([{ addedNodes: [childTpl, outerTpl] }]);
+  observerCallback!([{ addedNodes: [childTpl, outerTpl] }]);
   await tick();
 
   assert.deepEqual(replacedCalls.map((c) => c.id), ["outer-slot", "inner-slot"]);
@@ -397,7 +427,7 @@ test("stream.ts consumes out-of-order and nested templates via observe()", async
 });
 
 test("gsxr.ts zero-JSON binary codec and SharedArrayBuffer ring-frame protocol", () => {
-  const ctx = {
+  const ctx: Context = {
     console,
     Uint8Array,
     Uint32Array,
@@ -429,20 +459,21 @@ test("gsxr.ts zero-JSON binary codec and SharedArrayBuffer ring-frame protocol",
   vm.runInContext(gsxrSrc, ctx);
 
   const gsxr = ctx.window.__gosx.gsxr;
-  const domUpdates = [];
+  interface HudState { active: boolean }
+  const domUpdates: [signal: string, value: number | HudState][] = [];
   const gpuMat = new Float32Array(4);
-  const gpuCallbacks = [];
+  const gpuCallbacks: { val: unknown; name: string; id: number }[] = [];
 
   ctx.window.__gosx.sharedSignals = {
     values: new Map(),
-    subscribers: new Map([
-      ["$hud.score", new Map([["s1", (v) => domUpdates.push(["score", v])]])],
-      ["$hud.state", new Map([["s2", (v) => domUpdates.push(["state", v])]])],
+    subscribers: new Map<string, Map<string, (v: never) => void>>([
+      ["$hud.score", new Map([["s1", (v: number) => domUpdates.push(["score", v])]])],
+      ["$hud.state", new Map([["s2", (v: HudState) => domUpdates.push(["state", v])]])],
     ]),
     nextID: 1,
   };
   const unbindVec = gsxr.bindGPUSink("$gpu.mat", gpuMat);
-  const unbindCB = gsxr.bindGPUSink(7, (val, name, id) => gpuCallbacks.push({ val, name, id }));
+  const unbindCB = gsxr.bindGPUSink(7, (val: unknown, name: string, id: number) => gpuCallbacks.push({ val, name, id }));
 
   // 1. Variable-length GSXR v2 frame round-trip with Float32Array, int64, wide BigInt, string, nested map/array.
   const encoded = gsxr.encodeFrame([
@@ -477,7 +508,7 @@ test("gsxr.ts zero-JSON binary codec and SharedArrayBuffer ring-frame protocol",
   assert.equal(gpuCallbacks.length, 1);
   assert.deepEqual(domUpdates[0], ["score", 98765]);
   assert.equal(domUpdates[1][0], "state");
-  assert.equal(domUpdates[1][1].active, true);
+  assert.equal((domUpdates[1][1] as HudState).active, true);
 
   // 2. GSXR v1 SharedArrayBuffer fixed-stride ring writer + reader round-trip.
   const sab = new SharedArrayBuffer(64 + 8 * 80);

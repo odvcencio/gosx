@@ -59,7 +59,7 @@ test("pipeline validation helpers cross the gated WebGPU chunk boundary", () => 
 });
 
 function createContext() {
-  const sandbox = {
+  const sandbox: import("node:vm").Context = {
     console: { warn() {}, log() {}, error() {} },
     Math,
     JSON,
@@ -166,9 +166,11 @@ test("a frozen object refuses the stamp and makes the frame ineligible", () => {
 type DrawRecorder = {
   setPipeline(pipeline: object): void;
   setBindGroup(slot: number, group: object): void;
-  setVertexBuffer(slot: number, buffer: object, offset: number, size: number): void;
+  setVertexBuffer(slot: number, buffer: object, offset?: number, size?: number): void;
   draw(count: number, instances?: number, first?: number, base?: number): void;
   drawIndirect(buffer: object, offset: number): void;
+  // Null on a recorder that keeps its resources.
+  recordPBR: ((buffers: object, count: number) => void) | null;
 };
 
 function recordCalls(recorder: DrawRecorder, pipeline: object, group: object, buffer: object) {
@@ -443,7 +445,7 @@ test("an indirect draw replays while its argument buffer contents change", () =>
 
 // --- Eligibility ------------------------------------------------------------
 
-const ELIGIBLE = {
+const ELIGIBLE: Record<string, boolean> = {
   disabled: false,
   hasWater: false,
   hasPoints: false,
@@ -495,7 +497,7 @@ test("the dynamic-mesh scan covers all three passes", () => {
   const scene = api();
   const isDynamic = (obj: { dynamic?: boolean } | null) => Boolean(obj && obj.dynamic);
   for (const pass of ["opaque", "alpha", "additive"]) {
-    const drawList = { opaque: [], alpha: [], additive: [] };
+    const drawList: Record<string, object[]> = { opaque: [], alpha: [], additive: [] };
     drawList[pass] = [{}, { dynamic: true }];
     assert.equal(
       scene.sceneWebGPUDrawListHasDynamicMesh(drawList, isDynamic),
@@ -665,7 +667,7 @@ test("alternating Selena bindings stop consecutive bundle re-encodes and recover
   const groups = [{ label: "storage-A" }, { label: "storage-B" }];
   let encodes = 0, direct = 0;
   for (let frame = 0; frame < 20; frame++) {
-    const plan = cache.plan(LAYOUT, target => {
+    const plan = cache.plan(LAYOUT, (target: DrawRecorder) => {
       target.setPipeline(pipeline);
       target.setBindGroup(0, groups[frame % 2]);
       target.draw(3);
@@ -675,7 +677,7 @@ test("alternating Selena bindings stop consecutive bundle re-encodes and recover
   }
   assert.ok(encodes <= 4, `bounded encodes: ${encodes}`);
   assert.ok(direct >= 16);
-  const stable = target => { target.setPipeline(pipeline); target.setBindGroup(0, groups[0]); target.draw(3); };
+  const stable = (target: DrawRecorder) => { target.setPipeline(pipeline); target.setBindGroup(0, groups[0]); target.draw(3); };
   cache.plan(LAYOUT, stable);
   const recovered = cache.plan(LAYOUT, stable);
   assert.ok(recovered.eligible, "stable commands can bundle again");
@@ -685,7 +687,7 @@ test("a shared GPU buffer keeps a distinct identity when crossing recorder bound
   const scene = api(), external = scene.createSceneWebGPUDrawRecorder();
   const cache = scene.createSceneWebGPUBundleCache(), old = {}, replacement = {};
   external.setVertexBuffer(0, old);
-  const record = (buffer: object) => (pass: any) => { pass.setVertexBuffer(0, buffer); pass.draw(3); };
+  const record = (buffer: object) => (pass: DrawRecorder) => { pass.setVertexBuffer(0, buffer); pass.draw(3); };
   assert.equal(cache.plan("rgba", record(old)).eligible, true);
   cache.adopt("rgba", {});
   assert.equal(cache.plan("rgba", record(replacement)).reusable, false);
@@ -695,7 +697,7 @@ test("PBR stream tokens retain the exact count and all four buffer identities", 
   const scene = api(), cache = scene.createSceneWebGPUBundleCache();
   const keys = ["positions", "normals", "uvs", "tangents"];
   const streams = Object.fromEntries(keys.map(k => [k, {buffer: {}}]));
-  const record = (buffers: object, n: number) => (pass: any) => { pass.recordPBR(buffers, n); pass.draw(3); };
+  const record = (buffers: object, n: number) => (pass: DrawRecorder) => { pass.recordPBR!(buffers, n); pass.draw(3); };
   const fresh = () => {
     cache.plan("rgba", record(streams, 3));
     cache.adopt("rgba", {});
@@ -717,7 +719,7 @@ test("static replay requires a matched recording and consecutive epochs", () => 
   const state = baseState(objects);
   let walks = 0;
   const plan = (epoch: number, rows: object, texture = 1, count = 1, layout = LAYOUT) =>
-    cache.plan(layout, (encoder: any) => {
+    cache.plan(layout, (encoder: DrawRecorder) => {
       walks++;
       encodeFrame(state)(encoder);
     }, { epoch, count, keys: [rows, objects.frame, texture] });
@@ -758,7 +760,7 @@ test("static replay tracks bound resources and excludes mixed or dynamic passes"
     pipeState: { pipelineCache: { opaque: {} }, pbrShadowsActive: false },
     meshState: { retainedMeshBufferStats: { retirements: 0 } },
   };
-  const ctx = { bundle: { instancedMeshes: [] as object[] }, materials: [{}] as any[],
+  const ctx = { bundle: { instancedMeshes: [] as object[] }, materials: [{}] as object[],
     drawList: { opaque: [{}] }, frameBindGroup: {} };
   const keys = () => guard(s, scene, ctx).keys;
   for (const mutate of [

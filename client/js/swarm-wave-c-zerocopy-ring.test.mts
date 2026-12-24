@@ -2,6 +2,7 @@ import { transpileRuntimeSource } from "./runtime-source.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 
 const workerSource = transpileRuntimeSource("../runtime/host/engine-worker.ts");
 
@@ -13,32 +14,49 @@ const OP_TRANSFORM = 1;
 const OP_VISIBILITY = 2;
 const OP_SCALAR = 3;
 
+interface WorkerMessage { t: string; buf?: ArrayBufferLike; [field: string]: unknown }
+interface SentMessage { msg: WorkerMessage; transfer: Transferable[] }
+type RingRecordHandler = (op: number, entityID: number, arg0: number, arg1: number, f32: Float32Array, payloadOff: number) => unknown;
+interface PageEvent { type: string; detail?: unknown }
+interface EngineWorkerHost {
+  createRingReader(): { drain(buffer: ArrayBufferLike, onRecord: RingRecordHandler, byteOffset?: number, byteLength?: number): number };
+  resolve(entry: object, options: object, loadRuntime: () => Promise<object>): Promise<{ factory(ctx: object): Promise<object> }>;
+  get(id: string): { onRingCommand(fn: RingRecordHandler): () => void; stats(): { ringRecords: number } };
+}
+
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 class FakeWorker {
-  constructor(url, options) {
+  declare static all: FakeWorker[];
+  declare url: string; declare options: WorkerOptions | undefined;
+  declare sent: SentMessage[];
+  declare terminated: boolean;
+  declare onmessage?: (event: { data: WorkerMessage }) => void;
+  constructor(url: string, options?: WorkerOptions) {
     this.url = url;
     this.options = options;
     this.sent = [];
     this.terminated = false;
     FakeWorker.all.push(this);
   }
-  postMessage(msg, transfer) { this.sent.push({ msg, transfer: transfer || [] }); }
+  postMessage(msg: WorkerMessage, transfer?: Transferable[]) { this.sent.push({ msg, transfer: transfer || [] }); }
   terminate() { this.terminated = true; }
-  say(msg) { this.onmessage && this.onmessage({ data: msg }); }
+  say(msg: WorkerMessage) { this.onmessage && this.onmessage({ data: msg }); }
 }
 FakeWorker.all = [];
 
-function bootPage(opts = {}) {
+interface BootedPage { win: Context; document: object; docEvents: PageEvent[]; signalWrites: [name: string, value: unknown][]; host: EngineWorkerHost }
+function bootPage(opts: { mounts?: Record<string, object> } = {}): BootedPage {
   FakeWorker.all = [];
-  const docEvents = [], signalWrites = [], listeners = {};
-  const win = {
+  const docEvents: PageEvent[] = [], signalWrites: BootedPage["signalWrites"] = [],
+    listeners: Record<string, EventListener[]> = {};
+  const win: Context = {
     __gosx: {
       reportIssue() {},
       document: { get: () => ({ assets: { runtime: { standardGoWasmExecPath: "/gosx/wasm_exec.js", bootstrapFeatureEngineWorkerPath: "/gosx/worker.js" } } }) },
     },
     __gosx_emit() {},
-    __gosx_set_shared_signal: (name, json) => { signalWrites.push([name, JSON.parse(json)]); return ""; },
+    __gosx_set_shared_signal: (name: string, json: string) => { signalWrites.push([name, JSON.parse(json)]); return ""; },
     Worker: FakeWorker,
     addEventListener() {},
     removeEventListener() {},
@@ -47,12 +65,12 @@ function bootPage(opts = {}) {
     hidden: false,
     baseURI: "https://app.test/play/",
     currentScript: { src: "https://app.test/gosx/worker.js" },
-    addEventListener(name, fn) { (listeners[name] = listeners[name] || []).push(fn); },
+    addEventListener(name: string, fn: EventListener) { (listeners[name] = listeners[name] || []).push(fn); },
     removeEventListener() {},
-    dispatchEvent(e) { docEvents.push(e); },
-    getElementById: id => (opts.mounts && opts.mounts[id]) || null,
+    dispatchEvent(e: PageEvent) { docEvents.push(e); },
+    getElementById: (id: string) => (opts.mounts && opts.mounts[id]) || null,
   };
-  class CustomEvent { constructor(type, init) { this.type = type; this.detail = init && init.detail; } }
+  class CustomEvent { declare type: string; declare detail: unknown; constructor(type: string, init?: { detail?: unknown }) { this.type = type; this.detail = init && init.detail; } }
   const context = vm.createContext({
     window: win, document, location: { href: "https://app.test/play/" }, console, URL, CustomEvent, AbortController,
     Worker: FakeWorker, performance: { timeOrigin: 1000, now: () => 5 },
@@ -61,31 +79,32 @@ function bootPage(opts = {}) {
     JSON, Promise, Map, Set, Math, Number, String, Object, Array, Error,
     setTimeout, clearTimeout, setInterval, clearInterval, isFinite,
   });
-  let factory;
-  win.__gosx_register_bootstrap_feature = (_name, f) => { factory = f; };
+  let factory!: (api: object) => void;
+  win.__gosx_register_bootstrap_feature = (_name: string, f: typeof factory) => { factory = f; };
   vm.runInContext(workerSource, context, { filename: "engine-worker.ts" });
   factory({});
   return { win, document, docEvents, signalWrites, host: win.__gosx.engineWorker };
 }
 
 function bootWorker() {
-  const posted = [];
-  const scope = {
-    postMessage: (msg, transfer) => posted.push({ msg, transfer: transfer || [] }),
+  const posted: SentMessage[] = [];
+  const scope: Context = {
+    postMessage: (msg: WorkerMessage, transfer?: Transferable[]) => posted.push({ msg, transfer: transfer || [] }),
     performance: { timeOrigin: 5000, now: () => 10 },
     setTimeout: () => 1,
     clearTimeout() {},
     console, TextEncoder, TextDecoder, ArrayBuffer, SharedArrayBuffer, Atomics,
     Uint8Array, Uint32Array, Float32Array,
     Object, Array, Promise, JSON, Map, Set, Math, Number, String, Error,
-    crypto: { getRandomValues: a => { for (let i = 0; i < a.length; i++) a[i] = i + 1; return a; } },
+    crypto: { getRandomValues: (a: Uint8Array) => { for (let i = 0; i < a.length; i++) a[i] = i + 1; return a; } },
     WebAssembly: { instantiate: async () => ({ instance: { fake: true } }) },
     fetch: async () => ({ ok: true, status: 200, clone() { return this; }, arrayBuffer: async () => new ArrayBuffer(8) }),
     importScripts() {
       scope.__gosx_standard_go_wasm_ctor = class {
+        declare importObject: object; declare env: Record<string, string>;
         constructor() { this.importObject = {}; this.env = {}; }
         run() {
-          scope.__gosx_register_go_wasm_engine_factory(this.env.GOSX_GO_WASM_REGISTRATION_TOKEN, "Sim", ctx => {
+          scope.__gosx_register_go_wasm_engine_factory(this.env.GOSX_GO_WASM_REGISTRATION_TOKEN, "Sim", (ctx: object) => {
             scope.factoryCtx = ctx;
             return { dispose() {} };
           });
@@ -96,10 +115,10 @@ function bootWorker() {
   };
   scope.self = scope;
   vm.runInContext(workerSource, vm.createContext(scope), { filename: "engine-worker.ts" });
-  return { scope, posted, send: msg => scope.onmessage({ data: msg }), of: t => posted.filter(p => p.msg.t === t) };
+  return { scope, posted, send: (msg: WorkerMessage) => scope.onmessage({ data: msg }), of: (t: string) => posted.filter(p => p.msg.t === t) };
 }
 
-function makeRingBuffer(capacityRecords, { shared = false, prefixBytes = 0 } = {}) {
+function makeRingBuffer(capacityRecords: number, { shared = false, prefixBytes = 0 } = {}) {
   const totalBytes = prefixBytes + (HDR_WORDS + capacityRecords * RECORD_WORDS) * 4;
   const ab = shared ? new SharedArrayBuffer(totalBytes) : new ArrayBuffer(totalBytes);
   const u32 = new Uint32Array(ab, prefixBytes, HDR_WORDS + capacityRecords * RECORD_WORDS);
@@ -115,7 +134,7 @@ function makeRingBuffer(capacityRecords, { shared = false, prefixBytes = 0 } = {
   return { ab, u32, f32, byteOffset: prefixBytes, byteLength: u32.byteLength };
 }
 
-function writeRingRecord(ring, op, entityID, arg0, arg1, floats = []) {
+function writeRingRecord(ring: ReturnType<typeof makeRingBuffer>, op: number, entityID: number, arg0: number, arg1: number, floats: number[] = []) {
   const cap = ring.u32[2];
   const cap2 = cap * 2;
   const head = ring.u32[4];
@@ -150,7 +169,7 @@ test("engine-worker executes as plain JS and drains zero-copy ring records acros
   assert.equal(writeRingRecord(ring, OP_VISIBILITY, 14, 0, 0), false);
   assert.equal(ring.u32[6], 1, "full ring drops and increments dropped count");
 
-  const seen = [];
+  const seen: { op: number; id: number; a0: number; a1: number; v0: number; v12: number }[] = [];
   const c1 = reader.drain(ring.ab, (op, id, a0, a1, f32, pOff) => {
     seen.push({ op, id, a0, a1, v0: f32[pOff], v12: f32[pOff + 12] });
     return seen.length < 2; // early stop after 2 records
@@ -168,7 +187,7 @@ test("engine-worker executes as plain JS and drains zero-copy ring records acros
   assert.equal(writeRingRecord(ring, OP_TRANSFORM, 15, 1, 9, [2, 3, 4, 0.1, 0.2, 0.3, 1, 1, 1]), true);
   assert.equal(writeRingRecord(ring, OP_SCALAR, 16, 2, 1, [9.5]), true);
 
-  const seen2 = [];
+  const seen2: { op: number; id: number; a0: number; a1: number; f0: number; f1: number }[] = [];
   const c2 = reader.drain(ring.ab, (op, id, a0, a1, f32, pOff) => {
     seen2.push({ op, id, a0, a1, f0: f32[pOff], f1: f32[pOff + 1] });
   }, ring.byteOffset, ring.byteLength);
@@ -190,7 +209,7 @@ test("SharedArrayBuffer ring drains with Atomics and advances tail in shared mem
   writeRingRecord(ring, OP_SCALAR, 77, 1, 3, [1.5, 2.5, 3.5]);
   writeRingRecord(ring, OP_VISIBILITY, 88, 1, 0);
 
-  const got = [];
+  const got: number[][] = [];
   const count = reader.drain(ring.ab, (op, id, a0, a1, f32, pOff) => {
     got.push([op, id, a0, a1, f32[pOff], f32[pOff + 2]]);
   });
@@ -203,8 +222,8 @@ test("SharedArrayBuffer ring drains with Atomics and advances tail in shared mem
 });
 
 test("page and worker bridge deliver zero-copy ring messages and keep WASM linear memory intact", async () => {
-  const mountSeen = [];
-  const mount = {
+  const mountSeen: number[][] = [];
+  const mount: { __gosxScene3DHandle: { applyRingCommand: RingRecordHandler } } = {
     __gosxScene3DHandle: {
       applyRingCommand(op, id, a0, a1, f32, pOff) {
         mountSeen.push([op, id, a0, a1, f32[pOff]]);
@@ -224,7 +243,7 @@ test("page and worker bridge deliver zero-copy ring messages and keep WASM linea
   worker.say({ t: "mounted" });
   await handleP;
 
-  const hostSeen = [];
+  const hostSeen: number[][] = [];
   const off = page.host.get("sim0").onRingCommand((op, id, a0) => hostSeen.push([op, id, a0]));
 
   // Worker posts a sub-slice of a simulated WASM linear memory buffer.
@@ -258,7 +277,7 @@ test("page and worker bridge deliver zero-copy ring messages and keep WASM linea
   // Corrupt ring emits worker-frame-error without throwing.
   const bad = new Uint32Array(16);
   worker.say({ t: "frame", kind: "command-ring", target: "arena", buf: bad.buffer });
-  assert.equal(page.docEvents.at(-1).type, "gosx:engine:worker-frame-error");
+  assert.equal(page.docEvents.at(-1)!.type, "gosx:engine:worker-frame-error");
   off();
 });
 

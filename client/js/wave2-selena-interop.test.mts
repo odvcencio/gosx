@@ -12,14 +12,14 @@ const ts = require("../runtime/node_modules/typescript/lib/typescript.js");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-function sourceBySymbol(needle) {
+function sourceBySymbol(needle: string) {
   const hit = readBootstrapAuthoredSources().find((src) => typeof src === "string" && src.includes(needle));
   assert.ok(hit, `expected bootstrap authored source containing ${needle}`);
   return ts.transpileModule(hit, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
 
 function makeSandbox() {
-  const sandbox = {
+  const sandbox: Record<string, unknown> = {
     console,
     Math,
     Number,
@@ -35,18 +35,18 @@ function makeSandbox() {
     Uint32Array,
     Uint8Array,
     JSON,
-    sceneNumber(v, d) {
+    sceneNumber(v: unknown, d: number) {
       const n = Number(v);
       return Number.isFinite(n) ? n : d;
     },
-    sceneBool(v, d) {
+    sceneBool(v: unknown, d: boolean) {
       return v == null ? d : !!v;
     },
-    sceneColorRGBA(v, fallback) {
+    sceneColorRGBA(v: unknown, fallback?: number[]) {
       if (Array.isArray(v)) return [v[0] ?? 1, v[1] ?? 1, v[2] ?? 1, v[3] ?? 1];
       return fallback || [1, 1, 1, 1];
     },
-    sceneSkyPhysicalParams(_sky, out, offset) {
+    sceneSkyPhysicalParams(_sky: object, out: number[] | Float32Array, offset: number) {
       out[offset + 0] = 0.005;
       out[offset + 4] = 0.002;
       out[offset + 8] = 0.3;

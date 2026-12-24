@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { readBuilt } from "./built-runtime.mts";
@@ -15,14 +16,23 @@ const ts = fs.existsSync(path.join(ROOT, "client/runtime/node_modules/typescript
   ? require(path.join(ROOT, "client/runtime/node_modules/typescript"))
   : require("typescript");
 
-function transpile(relPath) {
+function transpile(relPath: string) {
   return ts.transpileModule(fs.readFileSync(path.join(ROOT, relPath), "utf8"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText;
 }
 
+interface MockCalls {
+  createBindGroup: number;
+  renderPasses: { label?: string; pd: GPURenderPassDescriptor; draws: number }[];
+  computePasses: { label?: string; bgs: object[]; dispatches: number }[];
+  bufferWrites: { buf: unknown; data: Float32Array }[];
+  destroyed: object[];
+}
+interface MockTexture { id: string; createView(desc?: GPUTextureViewDescriptor): object; destroy(): void }
+
 function makeMockDevice() {
-  const calls = { createBindGroup: 0, renderPasses: [], computePasses: [], bufferWrites: [] as Array<{ buf: unknown; data: Float32Array }>, destroyed: [] };
+  const calls: MockCalls = { createBindGroup: 0, renderPasses: [], computePasses: [], bufferWrites: [], destroyed: [] };
   let id = 1;
   const device = checkGPUBindings({
     features: new Set<string>(),
@@ -36,30 +46,30 @@ function makeMockDevice() {
       },
       writeTexture() {},
     },
-    createShaderModule(d) { return { label: d && d.label, code: d && d.code }; },
-    createBindGroupLayout(d) { return { id: "bgl-" + id++, label: d && d.label, entries: (d && d.entries) || [] }; },
-    createPipelineLayout(d) { return { id: "pl-" + id++, bgls: d && d.bindGroupLayouts }; },
-    createRenderPipeline(d) { return { id: "rp-" + id++, label: d && d.label, _desc: d }; },
-    createComputePipeline(d) { return { id: "cp-" + id++, label: d && d.label, _desc: d }; },
-    createSampler(d) { return { id: "samp-" + id++, ...d }; },
-    createBuffer(d) { const b = { id: "buf-" + id++, size: d.size, destroy() { calls.destroyed.push(b); } }; return b; },
-    createTexture(d) {
-      const t = { id: "tex-" + id++, ...d, createView(vd) { return { id: "view-" + id++, tex: t, desc: vd }; }, destroy() { calls.destroyed.push(t); } };
+    createShaderModule(d: GPUShaderModuleDescriptor) { return { label: d && d.label, code: d && d.code }; },
+    createBindGroupLayout(d: GPUBindGroupLayoutDescriptor) { return { id: "bgl-" + id++, label: d && d.label, entries: (d && d.entries) || [] }; },
+    createPipelineLayout(d: GPUPipelineLayoutDescriptor) { return { id: "pl-" + id++, bgls: d && d.bindGroupLayouts }; },
+    createRenderPipeline(d: GPURenderPipelineDescriptor) { return { id: "rp-" + id++, label: d && d.label, _desc: d }; },
+    createComputePipeline(d: GPUComputePipelineDescriptor) { return { id: "cp-" + id++, label: d && d.label, _desc: d }; },
+    createSampler(d?: GPUSamplerDescriptor) { return { id: "samp-" + id++, ...d }; },
+    createBuffer(d: GPUBufferDescriptor) { const b = { id: "buf-" + id++, size: d.size, destroy() { calls.destroyed.push(b); } }; return b; },
+    createTexture(d: GPUTextureDescriptor) {
+      const t: MockTexture = { id: "tex-" + id++, ...d, createView(vd) { return { id: "view-" + id++, tex: t, desc: vd }; }, destroy() { calls.destroyed.push(t); } };
       return t;
     },
-    createBindGroup(d) { calls.createBindGroup++; return { id: "bg-" + id++, layout: d.layout, entries: d.entries }; },
-    createCommandEncoder(d) {
+    createBindGroup(d: GPUBindGroupDescriptor) { calls.createBindGroup++; return { id: "bg-" + id++, layout: d.layout, entries: d.entries }; },
+    createCommandEncoder(d?: GPUCommandEncoderDescriptor) {
       const enc = {
         label: d && d.label,
-        beginRenderPass(pd) {
+        beginRenderPass(pd: GPURenderPassDescriptor) {
           const rec = { label: pd && pd.label, pd, draws: 0 };
           calls.renderPasses.push(rec);
           return { setPipeline() {}, setBindGroup() {}, setViewport() {}, setScissorRect() {}, draw() { rec.draws++; }, end() {} };
         },
-        beginComputePass(pd) {
-          const rec = { label: pd && pd.label, bgs: [], dispatches: 0 };
+        beginComputePass(pd?: GPUComputePassDescriptor) {
+          const rec: MockCalls["computePasses"][number] = { label: pd && pd.label, bgs: [], dispatches: 0 };
           calls.computePasses.push(rec);
-          return { setPipeline() {}, setBindGroup(_s, bg) { rec.bgs.push(bg); }, dispatchWorkgroups() { rec.dispatches++; }, end() {} };
+          return { setPipeline() {}, setBindGroup(_s: number, bg: object) { rec.bgs.push(bg); }, dispatchWorkgroups() { rec.dispatches++; }, end() {} };
         },
         copyTextureToTexture() {}, copyBufferToBuffer() {}, finish() { return { id: "cmd" }; },
       };
@@ -86,19 +96,19 @@ test("1. EnvironmentIR preserves all 14 Lazy keys across normalize + resolve + _
   const end = coreSrc.indexOf("function sceneNormalizeGroups");
   assert.ok(start >= 0 && end > start, "EnvironmentIR block present in 10-runtime-scene-core.ts");
   const envSlice = coreSrc.slice(start, end);
-  const testCtx = {
+  const testCtx: Context = {
     Math, JSON, Array, Object, Number, String, Boolean,
-    sceneIsPlainObject(v) { return Boolean(v && typeof v === "object" && !Array.isArray(v)); },
-    sceneNumber(v, d) { const n = Number(v); return Number.isFinite(n) ? n : d; },
-    sceneEnvironmentText: (s, k) => (s && typeof s[k] === "string" ? s[k] : ""),
-    sceneClampNumberOrCSSVar: (v, d) => (typeof v === "number" ? v : d),
+    sceneIsPlainObject(v: unknown) { return Boolean(v && typeof v === "object" && !Array.isArray(v)); },
+    sceneNumber(v: unknown, d: number) { const n = Number(v); return Number.isFinite(n) ? n : d; },
+    sceneEnvironmentText: (s: Record<string, unknown> | null, k: string) => (s && typeof s[k] === "string" ? s[k] : ""),
+    sceneClampNumberOrCSSVar: (v: unknown, d: unknown) => (typeof v === "number" ? v : d),
     normalizeSceneEnvironmentIBL: () => null,
     normalizeSceneSky: () => null,
     normalizeSceneOcean: () => null,
     sceneHaze: () => null,
     sceneEnvironmentCrowds: () => null,
     sceneNormalizeLifecycle: () => ({}),
-    hashEnvironmentContent(env) { return env && env.ambientIntensity ? 99 : 12345; },
+    hashEnvironmentContent(env: { ambientIntensity?: number } | null) { return env && env.ambientIntensity ? 99 : 12345; },
   };
   vm.createContext(testCtx);
   vm.runInContext(envSlice, testCtx);
@@ -118,7 +128,7 @@ test("1. EnvironmentIR preserves all 14 Lazy keys across normalize + resolve + _
 
 test("2. Volumetrics binds directional shadow map, stores prevCameraPos, reuses bind groups, and accepts sky LUTs", () => {
   const { device, calls } = makeMockDevice();
-  const ctx = {
+  const ctx: Context = {
     window: {}, Math, Float32Array, GPUBufferUsage: { UNIFORM: 64, STORAGE: 128, COPY_DST: 8 },
     GPUTextureUsage: { COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, STORAGE_BINDING: 8 },
     GPUShaderStage: { COMPUTE: 4, FRAGMENT: 2 },
@@ -193,12 +203,12 @@ test("2. Volumetrics binds directional shadow map, stores prevCameraPos, reuses 
 
 test("3. GTAO modulates ambient/IBL only without attenuating direct sunlight", () => {
   const { device } = makeMockDevice();
-  const ctx = {
+  const ctx: Context = {
     window: {}, Math, Float32Array,
     GPUBufferUsage: { UNIFORM: 64, COPY_DST: 8 },
     GPUTextureUsage: { RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4 },
     GPUShaderStage: { FRAGMENT: 2 },
-    sceneNumber(v, d) { const n = Number(v); return Number.isFinite(n) ? n : d; },
+    sceneNumber(v: unknown, d: number) { const n = Number(v); return Number.isFinite(n) ? n : d; },
   };
   vm.createContext(ctx);
   vm.runInContext(
@@ -227,7 +237,7 @@ test("4. Built WebGPU bundle contains tile-level shadow atlas clear and Lean/MRT
 
 test("5. TAAU fixes: accepts bundle, honors renderScale, resolves MSAA depth, wires velocityView, and keys cache by owner", () => {
   const { device } = makeMockDevice();
-  const ctx = {
+  const ctx: Context = {
     window: {}, Math, Float32Array, Uint32Array, ArrayBuffer, WeakMap, Map, Set,
     GPUBufferUsage: { UNIFORM: 64, COPY_DST: 8 },
     GPUTextureUsage: { RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, STORAGE_BINDING: 8, COPY_SRC: 1, COPY_DST: 2 },
@@ -260,7 +270,7 @@ test("5. TAAU fixes: accepts bundle, honors renderScale, resolves MSAA depth, wi
 
 test("6. Owner-keyed caches isolate asset-ext (uv1/color0) and crowd-wgsl across scenes sharing GPUDevice", () => {
   const { device } = makeMockDevice();
-  const ctx = {
+  const ctx: Context = {
     window: {}, Math, Float32Array, Uint16Array, Map, WeakMap, Set, Object,
     GPUBufferUsage: { VERTEX: 32, INDEX: 16, COPY_DST: 8, UNIFORM: 64 },
     GPUTextureUsage: { TEXTURE_BINDING: 4, COPY_DST: 2 },
@@ -283,7 +293,7 @@ test("6. Owner-keyed caches isolate asset-ext (uv1/color0) and crowd-wgsl across
   ext.uv1.gpuDispose(ownerB);
   ext.color0.gpuDispose(ownerB);
 
-  const crowdCtx = {
+  const crowdCtx: Context = {
     window: {}, Math, Float32Array, Uint8Array, Uint16Array, Map, WeakMap, Set, Object,
     GPUBufferUsage: { VERTEX: 32, INDEX: 16, COPY_DST: 8, UNIFORM: 64 },
     GPUTextureUsage: { TEXTURE_BINDING: 4, COPY_DST: 2 },
@@ -308,10 +318,13 @@ test("6. Owner-keyed caches isolate asset-ext (uv1/color0) and crowd-wgsl across
   crowdCtx.__crowdOut.sceneCrowdGPUDispose(ownerB);
 });
 
+interface VSMTile { vx: number; vy: number }
+type DrawTileCasters = (pass: GPURenderPassEncoder, slot: VSMTile) => boolean | void;
+
 test("VSM keeps unrendered pages dirty and isolates VisBuffer, VSM and WBOIT on one device", () => {
   const { device, calls } = makeMockDevice();
   device.features = new Set(["primitive-index", "indirect-first-instance"]);
-  const ctx = vm.createContext({
+  const ctx = vm.createContext<Context>({
     window: {},
     GPUBufferUsage: { UNIFORM: 64, STORAGE: 128, COPY_SRC: 4, COPY_DST: 8 },
     GPUTextureUsage: { TEXTURE_BINDING: 4, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 },
@@ -329,9 +342,9 @@ test("VSM keeps unrendered pages dirty and isolates VisBuffer, VSM and WBOIT on 
   const bounds = { min: [0.5, 0.55, 0], max: [0.6, 0.6, 0.5] };
   const frame = {
     device, lights, options: { physicalPoolSize: 512, virtualPagesPerAxis: 8 },
-    visiblePages: (activeLights, stats) => vsm.visiblePageRequests(matrix, bounds, activeLights, stats),
+    visiblePages: (activeLights: object[], stats: object) => vsm.visiblePageRequests(matrix, bounds, activeLights, stats),
   };
-  const render = (owner, drawTileCasters) => vsm.renderVSMFrame({
+  const render = (owner: object, drawTileCasters?: DrawTileCasters) => vsm.renderVSMFrame({
     ...frame, owner, encoder: device.createCommandEncoder(), drawTileCasters,
   });
   const unavailable = render(ownerA);
@@ -339,14 +352,14 @@ test("VSM keeps unrendered pages dirty and isolates VisBuffer, VSM and WBOIT on 
   assert.equal(unavailable.stats.dirtyPages, 1);
   assert.equal(calls.renderPasses.length, 0);
   assert.equal(render(ownerA, () => false).stats.dirtyPages, 1);
-  const draw = (pass, slot) => {
+  const draw = (pass: GPURenderPassEncoder, slot: VSMTile) => {
     assert.deepEqual([slot.vx, slot.vy], [6, 1]);
     pass.draw(12);
   };
   const a = render(ownerA, draw), b = render(ownerB, draw);
   assert.equal(a.dirtyPagesRendered, 1);
   assert.equal(a.stats.dirtyPages, 0);
-  assert.equal(calls.renderPasses.at(-1).draws, 2, "page is cleared and receives caster geometry");
+  assert.equal(calls.renderPasses.at(-1)!.draws, 2, "page is cleared and receives caster geometry");
   assert.equal(render(ownerA, draw).skippedCachedRender, true);
   assert.notEqual(a.bindings.vsmPageTableBuffer, b.bindings.vsmPageTableBuffer);
   assert.equal(vsm.getBindings(unknown), null);
@@ -356,11 +369,11 @@ test("VSM keeps unrendered pages dirty and isolates VisBuffer, VSM and WBOIT on 
     negotiateGPUSceneSupport: () => ({ supported: true, indirectFirstInstance: true, maxStorageBuffersPerShaderStage: 8 }),
     extractSceneForVisBuffer: () => ({ uploadInput: {}, fallbackDraws: { opaqueVisCount: 1 } }),
   };
-  vis.createVisBufferController = ({ owner }) => {
+  vis.createVisBufferController = ({ owner }: { owner: object }) => {
     let disposed = false;
     const color = {};
     return {
-      syncScene() {}, render(_encoder, frame) {
+      syncScene() {}, render(_encoder: object, frame: { vsm: { vsmPageTableBuffer: object } }) {
         assert.equal(frame.vsm.vsmPageTableBuffer, bindingsByOwner.get(owner));
         return true;
       },
@@ -368,7 +381,7 @@ test("VSM keeps unrendered pages dirty and isolates VisBuffer, VSM and WBOIT on 
       colorView: () => color, isDisposed: () => disposed, dispose: () => { disposed = true; },
     };
   };
-  const visFrame = owner => vis.renderVisBufferFrame({ owner, device, encoder: {} });
+  const visFrame = (owner: object) => vis.renderVisBufferFrame({ owner, device, encoder: {} });
   const visA = visFrame(ownerA), visB = visFrame(ownerB);
   assert.notEqual(visA.controller, visB.controller);
   assert.equal(visFrame(ownerA).controller, visA.controller);
@@ -391,24 +404,24 @@ test("VSM keeps unrendered pages dirty and isolates VisBuffer, VSM and WBOIT on 
 });
 
 test("pipeline cache replays tracked explicit layouts and skips opaque handles", async () => {
-  const ctx = vm.createContext({ window: {}, TextEncoder });
+  const ctx = vm.createContext<Context>({ window: {}, TextEncoder });
   vm.runInContext(transpile("client/runtime/scene3d/pipeline-idb-cache.ts"), ctx);
   const api = ctx.window.__gosx_scene3d_pipeline_idb_cache_api;
   const cache = api.createCache();
   const layouts = new WeakMap();
   const device = {
-    createBindGroupLayout(desc) { const handle = {}; layouts.set(handle, desc); return handle; },
-    createPipelineLayout(desc) { const handle = {}; layouts.set(handle, desc); return handle; },
-    createShaderModule: desc => ({ desc }),
-    createRenderPipeline: desc => ({ desc }),
-    createComputePipeline: desc => ({ desc }),
+    createBindGroupLayout(desc: GPUBindGroupLayoutDescriptor) { const handle = {}; layouts.set(handle, desc); return handle; },
+    createPipelineLayout(desc: { bindGroupLayouts: object[] }) { const handle = {}; layouts.set(handle, desc); return handle; },
+    createShaderModule: (desc: { code: string }) => ({ desc }),
+    createRenderPipeline: (desc: object) => ({ desc }),
+    createComputePipeline: (desc: object) => ({ desc }),
   };
-  const makeLayout = binding => api.createPipelineLayout(device, { bindGroupLayouts: [
+  const makeLayout = (binding: number) => api.createPipelineLayout(device, { bindGroupLayouts: [
     api.createBindGroupLayout(device, { entries: new Set([{ binding, visibility: 4, buffer: { type: "uniform" } }]) }),
   ] });
   const layoutA = makeLayout(0), layoutB = makeLayout(1);
   const wgsl = "@vertex fn main() -> @builtin(position) vec4f { return vec4f(0); }";
-  const renderDesc = layout => ({ layout, vertex: { entryPoint: "main", module: device.createShaderModule({ code: wgsl }) } });
+  const renderDesc = (layout: object) => ({ layout, vertex: { entryPoint: "main", module: device.createShaderModule({ code: wgsl }) } });
   const opts = { wgslSources: { vertex: wgsl } };
   const a = await cache.warmRenderPipeline(device, renderDesc(layoutA), opts);
   const same = await cache.warmRenderPipeline(device, renderDesc(layoutA), opts);
@@ -439,15 +452,15 @@ test("pipeline cache replays tracked explicit layouts and skips opaque handles",
 });
 
 test("disposing a pipeline owner cancels warmup before and during async creation", async () => {
-  const ctx = vm.createContext({ window: {}, TextEncoder });
+  const ctx = vm.createContext<Context>({ window: {}, TextEncoder });
   vm.runInContext(transpile("client/runtime/scene3d/pipeline-idb-cache.ts"), ctx);
   const cache = ctx.window.__gosx_scene3d_pipeline_idb_cache_api.createCache();
   const owner = {}, peer = {};
   let modules = 0;
   await cache.recordPipelines("scene", [{ kind: "render-pipeline",
     descriptor: { layout: "auto", vertex: { entryPoint: "main" } }, wgslSources: { vertex: "vertex source" } }]);
-  let started, finish;
-  const building = new Promise(resolve => { started = resolve; });
+  let started!: () => void, finish!: (pipeline: object) => void;
+  const building = new Promise<void>(resolve => { started = resolve; });
   const device = {
     createShaderModule() { modules++; return {}; },
     createRenderPipeline: () => ({}),
@@ -469,7 +482,7 @@ test("disposing a pipeline owner cancels warmup before and during async creation
 
 test("GPU scene geometry hash covers index/meshlet content, unsampled bytes, explicit 0, and clean zero-write frames", () => {
   const { device, calls } = makeMockDevice();
-  const ctx = vm.createContext({
+  const ctx = vm.createContext<Context>({
     window: {}, Math, JSON, Array, Object, Number, String, Boolean, Float32Array, Uint8Array, Uint32Array, Uint16Array, DataView, ArrayBuffer, Map, WeakMap, Set,
     GPUBufferUsage: { VERTEX: 32, INDEX: 16, COPY_DST: 8, UNIFORM: 64, STORAGE: 128, COPY_SRC: 4, INDIRECT: 256 },
     GPUTextureUsage: { TEXTURE_BINDING: 4, COPY_DST: 2, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 },
@@ -528,7 +541,7 @@ test("GPU scene clean extraction reuses vertexPool-only memo and picks up mesh.f
   const { device } = makeMockDevice();
   device.features = new Set(["primitive-index", "indirect-first-instance"]);
   device.limits = { ...device.limits, maxStorageBuffersPerShaderStage: 8, maxStorageBuffersInVertexStage: 4 };
-  const ctx = vm.createContext({
+  const ctx = vm.createContext<Context>({
     window: {}, Math, JSON, Array, Object, Number, String, Boolean, Float32Array, Uint8Array, Uint32Array, Uint16Array, DataView, ArrayBuffer, Map, WeakMap, Set,
     GPUBufferUsage: { VERTEX: 32, INDEX: 16, COPY_DST: 8, UNIFORM: 64, STORAGE: 128, COPY_SRC: 4, INDIRECT: 256 },
     GPUTextureUsage: { TEXTURE_BINDING: 4, COPY_DST: 2, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 },

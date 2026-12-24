@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { transpileRuntimeSource } from "./runtime-source.ts";
 import { fileURLToPath } from "node:url";
 
@@ -12,10 +13,21 @@ const bridgePath = path.join(here, "../runtime/host/audio-worklet-bridge.ts");
 const bridgeSourceTS = fs.readFileSync(bridgePath, "utf8");
 const bridgeSourceJS = transpileRuntimeSource("../runtime/host/audio-worklet-bridge.ts", bridgeSourceTS);
 
-function loadBridge(envOverrides = {}) {
+interface PortMessage { type: string; [field: string]: unknown }
+interface FakePort {
+  onmessage: ((event: { data: PortMessage }) => void) | null;
+  closed: boolean;
+  sent: { msg: PortMessage; transferCount: number }[];
+  postMessage(msg: PortMessage, transfer?: Transferable[]): void;
+  close(): void;
+}
+interface GeneratedProcessor { port: FakePort; process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean }
+type GeneratedProcessorCtor = new (options: { processorOptions: object }) => GeneratedProcessor;
+
+function loadBridge(envOverrides: Context = {}) {
   const windowObj = envOverrides.window || {};
   const moduleObj = { exports: {} };
-  const context = {
+  const context: Context = {
     window: windowObj,
     module: moduleObj,
     SharedArrayBuffer,
@@ -48,7 +60,7 @@ function loadBridge(envOverrides = {}) {
 }
 
 function makeMessagePortPair() {
-  const hostPort = {
+  const hostPort: FakePort = {
     onmessage: null,
     closed: false,
     sent: [],
@@ -63,7 +75,7 @@ function makeMessagePortPair() {
       this.closed = true;
     },
   };
-  const workletPort = {
+  const workletPort: FakePort = {
     onmessage: null,
     closed: false,
     sent: [],
@@ -81,9 +93,9 @@ function makeMessagePortPair() {
   return { hostPort, workletPort };
 }
 
-function instantiateGeneratedProcessor(source, processorName, options = {}) {
+function instantiateGeneratedProcessor(source: string, processorName: string, options: object = {}) {
   const { hostPort, workletPort } = makeMessagePortPair();
-  let RegisteredCtor = null;
+  let RegisteredCtor = null as GeneratedProcessorCtor | null;
   let registeredName = null;
   const realm = {
     SharedArrayBuffer,
@@ -95,11 +107,12 @@ function instantiateGeneratedProcessor(source, processorName, options = {}) {
     Number,
     JSON,
     AudioWorkletProcessor: class {
+      declare port: FakePort;
       constructor() {
         this.port = workletPort;
       }
     },
-    registerProcessor(name, ctor) {
+    registerProcessor(name: string, ctor: GeneratedProcessorCtor) {
       registeredName = name;
       RegisteredCtor = ctor;
     },
@@ -107,7 +120,7 @@ function instantiateGeneratedProcessor(source, processorName, options = {}) {
   vm.runInNewContext(source, realm, { filename: `${processorName}.js` });
   assert.equal(registeredName, processorName);
   assert.equal(typeof RegisteredCtor, "function");
-  const instance = new RegisteredCtor({ processorOptions: options });
+  const instance = new RegisteredCtor!({ processorOptions: options });
   return { instance, hostPort, workletPort };
 }
 
@@ -230,19 +243,20 @@ test("generated AudioWorkletProcessor handles SAB quanta, gain/mute, underruns, 
 test("createAudioWorkletBridge selects SAB vs MessagePort fallback and runs end-to-end", async () => {
   // 1. SAB auto-selection when crossOriginIsolated === true.
   const sabEnv = loadBridge({ crossOriginIsolated: true });
-  const loadedModules = [];
-  let liveProc = null;
-  let lastNode = null;
+  const loadedModules: string[] = [];
+  let liveProc = null as ReturnType<typeof instantiateGeneratedProcessor> | null;
+  let lastNode = null as FakeWorkletNode | null;
 
   class FakeWorkletNode {
-    constructor(_ctx, name, opts) {
+    declare port: FakePort; declare connectedTo: { kind: string } | null; declare disconnected: boolean;
+    constructor(_ctx: object, name: string, opts: { processorOptions: object }) {
       liveProc = instantiateGeneratedProcessor(loadedModules[loadedModules.length - 1], name, opts.processorOptions);
       this.port = liveProc.hostPort;
       this.connectedTo = null;
       this.disconnected = false;
       lastNode = this;
     }
-    connect(dest) {
+    connect(dest: { kind: string }) {
       this.connectedTo = dest;
     }
     disconnect() {
@@ -255,7 +269,7 @@ test("createAudioWorkletBridge selects SAB vs MessagePort fallback and runs end-
     return {
       destination: dest,
       audioWorklet: {
-        async addModule(url) {
+        async addModule(url: string) {
           if (url.startsWith("data:text/javascript;base64,")) {
             const b64 = url.slice("data:text/javascript;base64,".length);
             loadedModules.push(Buffer.from(b64, "base64").toString("utf8"));
@@ -275,7 +289,7 @@ test("createAudioWorkletBridge selects SAB vs MessagePort fallback and runs end-
   });
   assert.equal(sabBridge.transport, "sab");
   assert.ok(sabBridge.ringBuffer instanceof SharedArrayBuffer);
-  assert.equal(lastNode.connectedTo.kind, "destination");
+  assert.equal(lastNode!.connectedTo!.kind, "destination");
 
   const left = new Float32Array(128).fill(0.75);
   const right = new Float32Array(128).fill(-0.25);
@@ -283,7 +297,7 @@ test("createAudioWorkletBridge selects SAB vs MessagePort fallback and runs end-
 
   const outL = new Float32Array(128);
   const outR = new Float32Array(128);
-  assert.equal(liveProc.instance.process([], [[outL, outR]]), true);
+  assert.equal(liveProc!.instance.process([], [[outL, outR]]), true);
   assert.ok(outL.every((v) => v === 0.75));
   assert.ok(outR.every((v) => v === -0.25));
 
@@ -294,7 +308,7 @@ test("createAudioWorkletBridge selects SAB vs MessagePort fallback and runs end-
   assert.equal(sabStats.hrtf.azimuthRad, 0.5);
   assert.equal(sabStats.hrtf.cutoffHz, 5600);
   sabBridge.close();
-  assert.equal(lastNode.disconnected, true);
+  assert.equal(lastNode!.disconnected, true);
 
   // 2. MessagePort fallback when crossOriginIsolated === false (with buffer recycling).
   const portEnv = loadBridge({
@@ -312,9 +326,9 @@ test("createAudioWorkletBridge selects SAB vs MessagePort fallback and runs end-
   // Push two quanta and confirm recycle messages returned transferable buffers.
   assert.equal(portBridge.pushQuantum(left, right), true);
   assert.equal(portBridge.pushQuantum(left, right), true);
-  assert.ok(liveProc.workletPort.sent.some((e) => e.msg.type === "recycle"));
+  assert.ok(liveProc!.workletPort.sent.some((e) => e.msg.type === "recycle"));
 
-  assert.equal(liveProc.instance.process([], [[outL, outR]]), true);
+  assert.equal(liveProc!.instance.process([], [[outL, outR]]), true);
   assert.ok(outL.every((v) => v === 0.75));
   assert.ok(outR.every((v) => v === -0.25));
 
@@ -329,7 +343,7 @@ test("createAudioWorkletBridge selects SAB vs MessagePort fallback and runs end-
   const blobEnv = loadBridge({
     URL: {
       createObjectURL: () => "blob:https://app.test/audio-proc-1",
-      revokeObjectURL: (u) => { revokedUrl = u; },
+      revokeObjectURL: (u: string) => { revokedUrl = u; },
     },
   });
   const blobMod = blobEnv.api.createProcessorModuleURL("console.log('ok');");

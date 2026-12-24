@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import rendererSourceSet from "./scene3d-renderer-source-set.ts";
@@ -26,7 +27,7 @@ const {
   flushAsyncWork,
 } = require("./runtime-test-harness.ts");
 
-function transpileTS(source) {
+function transpileTS(source: string) {
   return ts.transpileModule(source, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText;
@@ -38,8 +39,27 @@ const COMPILED_VOLUMETRICS = transpileTS(fs.readFileSync(path.join(SRC_SCENE3D, 
 const COMPILED_WBOIT = transpileTS(fs.readFileSync(path.join(SRC_SCENE3D, "wboit-wgpu.ts"), "utf8"));
 const COMPILED_WEBGPU = transpileTS(readSceneRendererBackendSrc("webgpu"));
 
+// Each object that the mock device makes keeps its descriptor.
+interface MockObject { id: number; desc?: object }
+interface MockBuffer extends MockObject { size: number; destroy(): void }
+interface MockTexture extends MockObject {
+  label?: string; usage: number;
+  createView(desc?: GPUTextureViewDescriptor): object;
+  destroy(): void;
+}
+interface MockPassDescriptor { label?: string; timestampWrites?: object }
+interface MockCalls {
+  shaderModules: MockObject[]; bindGroupLayouts: MockObject[]; pipelineLayouts: MockObject[]; bindGroups: MockObject[]; pipelines: MockObject[];
+  textures: MockTexture[]; destroyedTextures: MockTexture[];
+  buffers: MockBuffer[]; destroyedBuffers: MockBuffer[];
+  bufferWrites: { buf: MockBuffer; offset: number; byteLength: number }[];
+  renderPasses: { label?: string; passDesc: MockPassDescriptor; draws: number; ended: boolean }[];
+  computePasses: { label?: string; timestampWrites?: object; dispatches: number; ended: boolean }[];
+  draws: { type: string; count: number; inst?: number }[];
+}
+
 function makeWireupMockGPUDevice() {
-  const calls = {
+  const calls: MockCalls = {
     shaderModules: [],
     bindGroupLayouts: [],
     pipelineLayouts: [],
@@ -60,70 +80,70 @@ function makeWireupMockGPUDevice() {
     features: new Set(["timestamp-query"]),
     __gosxPipelineGuard: { canvasView: null as unknown, disabled: new Set(), failures: [], disposed: false, coreError: "", changed() {} },
     queue: {
-      writeBuffer(buf, offset, data) {
+      writeBuffer(buf: MockBuffer, offset: number, data: ArrayBufferView) {
         calls.bufferWrites.push({ buf, offset, byteLength: data ? data.byteLength : 0 });
       },
       submit() {},
     },
     pushErrorScope() {},
     popErrorScope() { return Promise.resolve(null); },
-    createShaderModule(desc) {
+    createShaderModule(desc: GPUShaderModuleDescriptor) {
       const m = { id: nextId++, desc };
       calls.shaderModules.push(m);
       return m;
     },
-    createBindGroupLayout(desc) {
+    createBindGroupLayout(desc: object) {
       const l = { id: nextId++, desc };
       calls.bindGroupLayouts.push(l);
       return l;
     },
-    createPipelineLayout(desc) {
+    createPipelineLayout(desc: object) {
       const l = { id: nextId++, desc };
       calls.pipelineLayouts.push(l);
       return l;
     },
-    createBindGroup(desc) {
+    createBindGroup(desc: object) {
       const bg = { id: nextId++, desc };
       calls.bindGroups.push(bg);
       return bg;
     },
-    createSampler(desc) { return { id: nextId++, desc }; },
-    createBuffer(desc) {
+    createSampler(desc?: object) { return { id: nextId++, desc }; },
+    createBuffer(desc: GPUBufferDescriptor) {
       const b = { id: nextId++, size: desc.size, desc, destroy() { calls.destroyedBuffers.push(this); } };
       calls.buffers.push(b);
       return b;
     },
-    createTexture(desc) {
+    createTexture(desc: GPUTextureDescriptor) {
       const t = {
         id: nextId++,
         desc,
         label: desc && desc.label, usage: desc.usage,
-        createView(v) { return { id: nextId++, textureId: t.id, label: desc && desc.label, viewDesc: v || {} }; },
+        createView(v?: GPUTextureViewDescriptor) { return { id: nextId++, textureId: t.id, label: desc && desc.label, viewDesc: v || {} }; },
         destroy() { calls.destroyedTextures.push(this); },
       };
       calls.textures.push(t);
       return t;
     },
-    createRenderPipeline(desc) {
+    createRenderPipeline(desc: object) {
       const p = { id: nextId++, desc };
       calls.pipelines.push(p);
       return p;
     },
-    createRenderPipelineAsync(desc) {
+    createRenderPipelineAsync(desc: object) {
       const p = { id: nextId++, desc };
       calls.pipelines.push(p);
       return Promise.resolve(p);
     },
-    createComputePipeline(desc) {
+    createComputePipeline(desc: object) {
       const p = { id: nextId++, desc };
       calls.pipelines.push(p);
       return p;
     },
-    createQuerySet(desc) { return { id: nextId++, desc, destroy() {} }; },
-    createCommandEncoder(desc) {
+    createQuerySet(desc: object) { return { id: nextId++, desc, destroy() {} }; },
+    createCommandEncoder(desc?: { label?: string }) {
       return {
         desc,
-        beginRenderPass(passDesc) {
+        beginRenderPass(passDesc: MockPassDescriptor) {
           const rec = { label: passDesc && passDesc.label, passDesc, draws: 0, ended: false };
           calls.renderPasses.push(rec);
           return {
@@ -133,12 +153,12 @@ function makeWireupMockGPUDevice() {
             setIndexBuffer() {},
             setViewport() {},
             setScissorRect() {},
-            draw(count) { rec.draws++; calls.draws.push({ type: "draw", count }); },
-            drawIndexed(count, inst) { rec.draws++; calls.draws.push({ type: "drawIndexed", count, inst }); },
+            draw(count: number) { rec.draws++; calls.draws.push({ type: "draw", count }); },
+            drawIndexed(count: number, inst?: number) { rec.draws++; calls.draws.push({ type: "drawIndexed", count, inst }); },
             end() { rec.ended = true; },
           };
         },
-        beginComputePass(passDesc) {
+        beginComputePass(passDesc?: MockPassDescriptor) {
           const rec = {
             label: passDesc && passDesc.label,
             timestampWrites: passDesc ? passDesc.timestampWrites : undefined,
@@ -162,8 +182,8 @@ function makeWireupMockGPUDevice() {
   return { device, calls };
 }
 
-function createWebGPURendererVM(opts = {}) {
-  const sandbox = {
+function createWebGPURendererVM(opts: { includeRenderGraph?: boolean; includeVolumetrics?: boolean; includeWBOIT?: boolean } = {}) {
+  const sandbox: Context = {
     console: { warn() {}, log() {}, error() {} },
     Math, JSON, Number, Object, Array, String, Boolean, Set, Map, WeakMap,
     Float32Array, Uint32Array, Uint16Array, Uint8Array, Int32Array, ArrayBuffer, DataView, Promise,
@@ -173,34 +193,34 @@ function createWebGPURendererVM(opts = {}) {
     GPUBufferUsage: { UNIFORM: 64, STORAGE: 128, COPY_DST: 8, COPY_SRC: 4, VERTEX: 32, INDEX: 16, INDIRECT: 256 },
     GPUColorWrite: { RED: 1, GREEN: 2, BLUE: 4, ALPHA: 8, ALL: 15 },
     GPUMapMode: { READ: 1 },
-    sceneNumber(v, fb) { const n = Number(v); return Number.isFinite(n) ? n : fb; },
-    sceneBool(v, fb) { return v == null ? fb : !!v; },
-    sceneClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); },
+    sceneNumber(v: unknown, fb: number) { const n = Number(v); return Number.isFinite(n) ? n : fb; },
+    sceneBool(v: unknown, fb: boolean) { return v == null ? fb : !!v; },
+    sceneClamp(v: number, lo: number, hi: number) { return Math.max(lo, Math.min(hi, v)); },
     resolveShadowSize(size: number) { return size; },
     sceneMat4Identity() { const m = new Float32Array(16); m[0] = m[5] = m[10] = m[15] = 1; return m; },
-    sceneMat4Invert(out, a) { out.set(a); return true; },
-    sceneMat4MultiplyInto(out, a, b) { out.set(a); return out; },
-    sceneNormalizeMaterialAlphaCutoff(v) { const n = Number(v); return Number.isFinite(n) ? n : 0; },
-    sceneWebGPULightTypeCode(k) { return k === "directional" ? 0 : k === "point" ? 1 : k === "spot" ? 2 : 3; },
-    sceneWebGPUColorTarget(format, selective) { return selective ? { format, selective: true } : format; },
-    sceneWebGPUColorFragment(module, targetFormat, blend) {
+    sceneMat4Invert(out: Float32Array, a: Float32Array) { out.set(a); return true; },
+    sceneMat4MultiplyInto(out: Float32Array, a: Float32Array, b: Float32Array) { out.set(a); return out; },
+    sceneNormalizeMaterialAlphaCutoff(v: unknown) { const n = Number(v); return Number.isFinite(n) ? n : 0; },
+    sceneWebGPULightTypeCode(k: string) { return k === "directional" ? 0 : k === "point" ? 1 : k === "spot" ? 2 : 3; },
+    sceneWebGPUColorTarget(format: string, selective?: boolean) { return selective ? { format, selective: true } : format; },
+    sceneWebGPUColorFragment(module: object, targetFormat: string | { format?: string }, blend?: GPUBlendState) {
       return { module, entryPoint: "fragmentMain", targets: [{ format: typeof targetFormat === "string" ? targetFormat : targetFormat.format || "rgba16float", blend }] };
     },
-    sceneWebGPUPipelineKind(reflected, base) { return reflected ? base + "-cw" : base; },
+    sceneWebGPUPipelineKind(reflected: boolean, base: string) { return reflected ? base + "-cw" : base; },
     sceneWebGPUIsSelenaMaterial() { return false; },
-    sceneWebGPUPostFrameContext(ctx) {
+    sceneWebGPUPostFrameContext(ctx?: { lights?: object[]; environment?: object; depthView?: object; samples?: number; inlineTiming?: boolean }) {
       return Object.assign({ lights: (ctx && ctx.lights) || [], environment: (ctx && ctx.environment) || null, depthView: ctx && ctx.depthView, samples: (ctx && ctx.samples) || 1, inlineTiming: Boolean(ctx && ctx.inlineTiming) }, ctx || {});
     },
-    sceneAtmosphereInverse(vp) { return vp ? new Float32Array(vp) : new Float32Array(16); },
+    sceneAtmosphereInverse(vp?: Float32Array) { return vp ? new Float32Array(vp) : new Float32Array(16); },
     createSceneAtmospherePostWebGPU() {
       return {
         begin() {},
-        apply({ output }) { return output; },
+        apply({ output }: { output: object }) { return output; },
         dispose() {},
       };
     },
     createSceneWebGPUMipBloom() {
-      return { preparePipelines() {}, apply({ output }) { return output; }, dispose() {} };
+      return { preparePipelines() {}, apply({ output }: { output: object }) { return output; }, dispose() {} };
     },
     renderTruth() { return { enabled: () => false, chain: () => [] }; },
     __gosx_scene3d_api: {},
@@ -334,14 +354,14 @@ test("2. Volumetrics wired into wgpuCreatePostProcessor for volumetricFog and vo
 
 test("2b. Volumetrics inverts non-identity viewProj via sceneAtmosphereInverse and linearly decodes hex light colors", async () => {
   const { ctx } = createWebGPURendererVM({ includeRenderGraph: true, includeVolumetrics: true });
-  ctx.sceneAtmosphereInverse = (m) => {
+  ctx.sceneAtmosphereInverse = (m: Float32Array) => {
     const out = new Float32Array(16);
     out[0] = 1 / m[0]; out[5] = 1 / m[5]; out[10] = 1 / m[10]; out[15] = 1 / m[15];
     return out;
   };
-  ctx.sceneColorRGBA = (hex) => hex === "#ff8844" ? [1, 0x88 / 255, 0x44 / 255, 1] : [1, 1, 1, 1];
+  ctx.sceneColorRGBA = (hex: string) => hex === "#ff8844" ? [1, 0x88 / 255, 0x44 / 255, 1] : [1, 1, 1, 1];
   const { device } = makeWireupMockGPUDevice();
-  const captured = [];
+  const captured: number[][] = [];
   const origWriteBuffer = device.queue.writeBuffer;
   device.queue.writeBuffer = (buf, offset, data) => {
     const view = new Float32Array(data.buffer, data.byteOffset, Math.floor(data.byteLength / 4));
@@ -378,20 +398,29 @@ test("2b. Volumetrics inverts non-identity viewProj via sceneAtmosphereInverse a
   post.dispose();
 });
 
+interface BindingEntry { binding: number }
+interface ShadowAtlas { renderView(): { viewDesc: object }; atlasView(): { viewDesc: object }; uniformBuffer(): object }
+// The atlas pass fills in all but the device.
+interface ShadowAtlasState {
+  device: object;
+  uniformState: { shadowAtlasView?: object | null; shadowAtlasUniformBuffer?: object | null };
+  shadowAtlasActive?: boolean; shadowSlotLimit?: number; shadowAtlas?: ShadowAtlas;
+}
+
 test("3. Shadow Atlas binding 19 uniforms, shadowMap1/shadowSampler1 reuse, tile metadata upload, and WGSL_PBR_FRAGMENT shadowAtlasFactor sampling", () => {
   const { ctx } = createWebGPURendererVM({ includeRenderGraph: false, includeVolumetrics: false });
   const { device } = makeWireupMockGPUDevice();
 
   const frameLayout = ctx.wgpuCreateFrameBindGroupLayout(device);
-  const b6 = frameLayout.desc.entries.find((e) => e.binding === 6);
-  const b7 = frameLayout.desc.entries.find((e) => e.binding === 7);
-  const b19 = frameLayout.desc.entries.find((e) => e.binding === 19);
+  const b6 = frameLayout.desc.entries.find((e: BindingEntry) => e.binding === 6);
+  const b7 = frameLayout.desc.entries.find((e: BindingEntry) => e.binding === 7);
+  const b19 = frameLayout.desc.entries.find((e: BindingEntry) => e.binding === 19);
   assert.deepEqual(JSON.parse(JSON.stringify(b6.texture)), { sampleType: "depth", viewDimension: "2d-array" });
   assert.deepEqual(JSON.parse(JSON.stringify(b7.sampler)), { type: "comparison" });
   assert.deepEqual(JSON.parse(JSON.stringify(b19.buffer)), { type: "uniform" });
-  const ltc = frameLayout.desc.entries.find((e: {binding:number}) => e.binding === 20);
+  const ltc = frameLayout.desc.entries.find((e: BindingEntry) => e.binding === 20);
   assert.deepEqual(JSON.parse(JSON.stringify(ltc.buffer)), { type: "read-only-storage" });
-  assert.equal(frameLayout.desc.entries.find((e) => e.binding === 21), undefined);
+  assert.equal(frameLayout.desc.entries.find((e: BindingEntry) => e.binding === 21), undefined);
 
   assert.match(ctx.WGSL_PBR_FRAGMENT, /@group\(0\)\s*@binding\(19\)\s*var<uniform>\s+shadowAtlas:\s*ShadowAtlasUniforms;/);
   assert.match(ctx.WGSL_PBR_FRAGMENT, /@group\(0\)\s*@binding\(20\)\s*var<storage,\s*read>\s+rectLTCTable:\s*array<vec4u>;/);
@@ -402,10 +431,10 @@ test("3. Shadow Atlas binding 19 uniforms, shadowMap1/shadowSampler1 reuse, tile
   assert.match(ctx.WGSL_PBR_FRAGMENT, /atlasAtten\s*=\s*gosxSampleShadowAtlas\(/);
 
   // Run wgpuRenderShadowAtlasTiles with a point light requiring the shadow atlas.
-  const rendererState = { device, uniformState: {} };
-  const seenTileViews = [];
+  const rendererState: ShadowAtlasState = { device, uniformState: {} };
+  const seenTileViews: object[] = [];
   const origRenderShadowPass = ctx.renderShadowPass;
-  ctx.renderShadowPass = function(_ds, _dev, _enc, _mat, _bundle, opts) {
+  ctx.renderShadowPass = function(_ds: unknown, _dev: unknown, _enc: unknown, _mat: unknown, _bundle: unknown, opts?: { view?: object }) {
     if (opts && opts.view) seenTileViews.push(opts.view);
   };
   try {
@@ -428,13 +457,13 @@ test("3. Shadow Atlas binding 19 uniforms, shadowMap1/shadowSampler1 reuse, tile
   assert.equal(rendererState.shadowSlotLimit, 1, "legacy CSM slots must cap to 1 while shadowAtlas is active");
   assert.ok(rendererState.uniformState.shadowAtlasView, "uniformState.shadowAtlasView must be populated");
   assert.ok(rendererState.uniformState.shadowAtlasUniformBuffer, "uniformState.shadowAtlasUniformBuffer must carry tile metadata");
-  assert.deepEqual(JSON.parse(JSON.stringify(rendererState.shadowAtlas.renderView().viewDesc)), { dimension: "2d", baseArrayLayer: 0, arrayLayerCount: 1 });
-  assert.deepEqual(JSON.parse(JSON.stringify(rendererState.shadowAtlas.atlasView().viewDesc)), { dimension: "2d-array" });
-  assert.ok(seenTileViews.length > 0 && seenTileViews.every((v) => v === rendererState.shadowAtlas.renderView()));
+  assert.deepEqual(JSON.parse(JSON.stringify(rendererState.shadowAtlas!.renderView().viewDesc)), { dimension: "2d", baseArrayLayer: 0, arrayLayerCount: 1 });
+  assert.deepEqual(JSON.parse(JSON.stringify(rendererState.shadowAtlas!.atlasView().viewDesc)), { dimension: "2d-array" });
+  assert.ok(seenTileViews.length > 0 && seenTileViews.every((v) => v === rendererState.shadowAtlas!.renderView()));
 
   // Bind frame bind group and confirm binding 6 reuses shadowMap1 for atlasView and binding 19 gets atlasUniforms.
   const texView = () => ({ view: true });
-  const bufObj = (size) => ({ size });
+  const bufObj = (size: number) => ({ size });
   const gpuRes = {
     frameBindGroupLayout: frameLayout,
     frameUniformBuffer: bufObj(256),
@@ -453,7 +482,7 @@ test("3. Shadow Atlas binding 19 uniforms, shadowMap1/shadowSampler1 reuse, tile
     lightGridBuffer: bufObj(256),
     lightGridState: { buffer: bufObj(256), uniformBuffer: bufObj(64) },
   };
-  const uniformState = {
+  const uniformState: ShadowAtlasState["uniformState"] & { [part: string]: unknown } = {
     _frameBindGroupCache: { entries: new Array(20) },
     iblResources: { active: false },
     envMapResources: { active: false },
@@ -466,13 +495,13 @@ test("3. Shadow Atlas binding 19 uniforms, shadowMap1/shadowSampler1 reuse, tile
     shadowAtlasUniformBuffer: rendererState.uniformState.shadowAtlasUniformBuffer,
   };
   const bg = ctx.createFrameBindGroup(uniformState, gpuRes, device, null, null, rendererState.shadowAtlas);
-  assert.equal(bg.desc.entries.find((e) => e.binding === 6).resource, rendererState.shadowAtlas.atlasView());
-  assert.equal(bg.desc.entries.find((e) => e.binding === 7).resource, gpuRes.comparisonSampler);
-  assert.equal(bg.desc.entries.find((e) => e.binding === 19).resource.buffer, rendererState.shadowAtlas.uniformBuffer());
-  const inactiveLTC = bg.desc.entries.find((e: {binding:number}) => e.binding === 20).resource;
+  assert.equal(bg.desc.entries.find((e: BindingEntry) => e.binding === 6).resource, rendererState.shadowAtlas!.atlasView());
+  assert.equal(bg.desc.entries.find((e: BindingEntry) => e.binding === 7).resource, gpuRes.comparisonSampler);
+  assert.equal(bg.desc.entries.find((e: BindingEntry) => e.binding === 19).resource.buffer, rendererState.shadowAtlas!.uniformBuffer());
+  const inactiveLTC = bg.desc.entries.find((e: BindingEntry) => e.binding === 20).resource;
   assert.equal(inactiveLTC.buffer, gpuRes.lightStorageBuffer);
   assert.equal(inactiveLTC.size, 16, "one neutral record when the scene has no rectangles");
-  assert.equal(bg.desc.entries.find((e) => e.binding === 21), undefined);
+  assert.equal(bg.desc.entries.find((e: BindingEntry) => e.binding === 21), undefined);
 
   // When shadowAtlas is inactive, binding 6 falls back to legacy shadowView1 and binding 19 gets dummy uniforms.
   uniformState.shadowAtlasView = null;
@@ -481,9 +510,9 @@ test("3. Shadow Atlas binding 19 uniforms, shadowMap1/shadowSampler1 reuse, tile
   const rectLTCBuffer = bufObj(65536);
   Object.assign(gpuRes, {rectLTCBuffer});
   const bgCSM = ctx.createFrameBindGroup(uniformState, gpuRes, device, null, csmSlot1View, null);
-  assert.equal(bgCSM.desc.entries.find((e) => e.binding === 6).resource, csmSlot1View);
-  assert.equal(bgCSM.desc.entries.find((e) => e.binding === 19).resource.buffer, gpuRes.dummyShadowAtlasUniformBuffer);
-  assert.equal(bgCSM.desc.entries.find((e: {binding:number}) => e.binding === 20).resource.buffer, rectLTCBuffer);
+  assert.equal(bgCSM.desc.entries.find((e: BindingEntry) => e.binding === 6).resource, csmSlot1View);
+  assert.equal(bgCSM.desc.entries.find((e: BindingEntry) => e.binding === 19).resource.buffer, gpuRes.dummyShadowAtlasUniformBuffer);
+  assert.equal(bgCSM.desc.entries.find((e: BindingEntry) => e.binding === 20).resource.buffer, rectLTCBuffer);
 });
 
 test("3b. Fragment stage sampled textures and samplers across frame + material layouts stay within WebGPU 16-per-stage limit", () => {
@@ -510,6 +539,8 @@ test("3b. Fragment stage sampled textures and samplers across frame + material l
   }
 });
 
+interface PipeState { targetFormat: string; wboitActive: boolean; wboitTargets: object | null }
+
 test("4. WBOIT beginAccumulationPass wraps transparent draws prior to resolve and targets fragmentMainWBOIT", async () => {
   const { ctx } = createWebGPURendererVM({ includeRenderGraph: true, includeVolumetrics: false, includeWBOIT: true });
   const { device } = makeWireupMockGPUDevice();
@@ -526,7 +557,7 @@ test("4. WBOIT beginAccumulationPass wraps transparent draws prior to resolve an
   await flushAsyncWork();
   const sceneTarget = post.getSceneTarget(256, 256);
   const encoder = device.createCommandEncoder({ label: "test-wboit-frame" });
-  const passSequence = [];
+  const passSequence: string[] = [];
   let accumEnded = false;
   const fakeMainPass = {
     end() { passSequence.push("mainPass.end"); },
@@ -544,12 +575,12 @@ test("4. WBOIT beginAccumulationPass wraps transparent draws prior to resolve an
   };
   let seenWBOITActiveDuringDraw = false;
   const origDrawPBRObjects = ctx.drawPBRObjects;
-  ctx.drawPBRObjects = function(drawState) {
+  ctx.drawPBRObjects = function(drawState?: { pipeState?: PipeState }) {
     seenWBOITActiveDuringDraw = Boolean(drawState && drawState.pipeState && drawState.pipeState.wboitActive);
     passSequence.push("drawAlphaPBR");
   };
   try {
-    const rendererState = {
+    const rendererState: { pipeState: PipeState; drawState: { pipeState: PipeState } | null; [part: string]: unknown } = {
       device,
       postProcessor: post,
       pipeState: { targetFormat: "rgba16float", wboitActive: false, wboitTargets: null },
@@ -603,13 +634,17 @@ test("4. WBOIT beginAccumulationPass wraps transparent draws prior to resolve an
   }
 });
 
-function mountControlAndGizmoProof(backendMode) {
+interface GizmoCommit { target: string; mode: string; axis: string; phase: string; position?: { x: number } }
+interface SceneInputEvent { detail: { kind: string; input: GizmoCommit } }
+interface GizmoSignals { $gizmoCommit?: GizmoCommit }
+
+function mountControlAndGizmoProof(backendMode: string) {
   const mount = new FakeElement("div", null);
   mount.id = `scene-${backendMode}-gizmo-root`;
-  const camEvents = [];
-  const inputEvents = [];
+  const camEvents: object[] = [];
+  const inputEvents: SceneInputEvent[] = [];
   mount.addEventListener("gosx:scene3d:camera", (e) => camEvents.push(e));
-  mount.addEventListener("gosx:scene3d:input", (e) => inputEvents.push(e));
+  mount.addEventListener("gosx:scene3d:input", (e: SceneInputEvent) => inputEvents.push(e));
 
   const targetObj = {
     id: "gizmo-target-box",
@@ -624,7 +659,7 @@ function mountControlAndGizmoProof(backendMode) {
     static: false,
     bounds: { minX: -0.5, minY: -0.5, minZ: -0.5, maxX: 0.5, maxY: 0.5, maxZ: 0.5 },
   };
-  let signalWrites = {};
+  let signalWrites: GizmoSignals = {};
   const fakeGPU = backendMode === "webgpu" ? makeFakeGPUDevice() : null;
   const ctxOpts = {
     elements: [mount],
@@ -633,7 +668,7 @@ function mountControlAndGizmoProof(backendMode) {
     webgpuDevice: fakeGPU ? fakeGPU.device : undefined,
     webgpuAdapter: fakeGPU ? { requestDevice: async () => fakeGPU.device, features: new Set(), limits: fakeGPU.device.limits || {} } : undefined,
     disableCanvas2D: true,
-    onSetInputBatch(raw) {
+    onSetInputBatch(raw: string) {
       try { Object.assign(signalWrites, JSON.parse(raw)); } catch (_) {}
       return "";
     },
@@ -698,7 +733,7 @@ function mountControlAndGizmoProof(backendMode) {
   return { ctxOpts, mount, targetObj, camEvents, inputEvents, getSignals: () => signalWrites };
 }
 
-function installWebGPUGlobals(ctx) {
+function installWebGPUGlobals(ctx: Context) {
   ctx.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 };
   ctx.GPUTextureUsage = { COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 };
   ctx.GPUBufferUsage = { MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256 };
@@ -706,14 +741,14 @@ function installWebGPUGlobals(ctx) {
   ctx.GPUMapMode = { READ: 1, WRITE: 2 };
 }
 
-async function runFlyPointerLockDragAndGizmo(backendMode) {
+async function runFlyPointerLockDragAndGizmo(backendMode: string) {
   const { ctxOpts, mount, targetObj, camEvents, inputEvents, getSignals } = mountControlAndGizmoProof(backendMode);
   const env = createContext(ctxOpts);
   if (backendMode === "webgpu") installWebGPUGlobals(env.context);
   const raf = installManualRAF(env.context);
-  const signalBatch = {};
+  const signalBatch: GizmoSignals = {};
   const origSetInputBatch = env.context.__gosx_set_input_batch;
-  env.context.__gosx_set_input_batch = function(jsonText) {
+  env.context.__gosx_set_input_batch = function(jsonText: string) {
     try { Object.assign(signalBatch, JSON.parse(jsonText)); } catch (_) {}
     if (typeof origSetInputBatch === "function") return origSetInputBatch(jsonText);
     return "";
@@ -722,9 +757,9 @@ async function runFlyPointerLockDragAndGizmo(backendMode) {
   await flushAsyncWork();
   raf.flush(16.7);
   await flushAsyncWork();
-  let gizmoSignalVal = null;
+  let gizmoSignalVal: GizmoCommit | null = null;
   if (typeof env.context.__gosx_subscribe_shared_signal === "function") {
-    env.context.__gosx_subscribe_shared_signal("$gizmoCommit", (v) => { gizmoSignalVal = v; });
+    env.context.__gosx_subscribe_shared_signal("$gizmoCommit", (v: GizmoCommit) => { gizmoSignalVal = v; });
   }
 
   let mounted = env.context.__gosx.engines.get("gosx-engine-v1-gizmo");
@@ -797,7 +832,7 @@ async function runFlyPointerLockDragAndGizmo(backendMode) {
   assert.ok(sig && sig.phase === "end" && sig.target === "gizmo-target-box", `${backendMode}: expected gizmoOutputSignal commit payload`);
 
   // 3. Object-drag interaction via setupSceneDragInteractions (hit object captures targetIndex + drag orbit signals).
-  const dragSignals = {};
+  const dragSignals: { "$scene.test.drag.targetIndex"?: number; "$scene.test.drag.x"?: number } = {};
   const dragObj = {
     id: "drag-box",
     kind: "box",
@@ -880,16 +915,16 @@ test("5b. v1 desktop-gizmo-commit WebGL2: fly controls, pointer-lock, object-dra
   await runFlyPointerLockDragAndGizmo("webgl2");
 });
 
-function percentileNearestRank(sorted, p) {
+function percentileNearestRank(sorted: number[], p: number) {
   if (sorted.length === 0) return 0;
   const rank = Math.max(0, Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1));
   return sorted[rank];
 }
 
-async function runBudgetRouteCheck(backendMode) {
+async function runBudgetRouteCheck(backendMode: string) {
   const defaultBudget = JSON.parse(fs.readFileSync(path.join(ROOT, "perf/budgets/default.json"), "utf8"));
   const waterBudget = JSON.parse(fs.readFileSync(path.join(ROOT, "perf/budgets/water-profile-evidence.json"), "utf8"));
-  const corpusRoute = defaultBudget.routes.find((r) => r.url === "/demos/water");
+  const corpusRoute = defaultBudget.routes.find((r: { url: string }) => r.url === "/demos/water");
   assert.ok(corpusRoute && corpusRoute.profile === "water-ci", "default.json must pin /demos/water corpus route");
   assert.ok(defaultBudget.profiles.scene3d && defaultBudget.profiles.scene3d.assertions.includes("scene_p95 <= 33"));
   assert.ok(defaultBudget.profiles.scene3d.assertions.includes("scene_p99 <= 50"));

@@ -32,7 +32,7 @@ const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("t
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
 
-function readSource(name) {
+function readSource(name: string) {
   return fs.readFileSync(name.startsWith("../") ? path.join(__dirname, name) : path.join(srcDir, name), "utf8");
 }
 
@@ -41,11 +41,21 @@ const gltfSource = ts.transpileModule(readSource("../runtime/scene3d/gltf.ts"), 
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
 
-function createLoaderContext(options = {}) {
-  const warnings = [];
-  const sandbox = {
+type Context = import("node:vm").Context;
+interface LoaderOptions {
+  fetch?: (url: string, init: RequestInit) => Promise<object>;
+  location?: { href: string };
+  urlAPI?: { createObjectURL(blob: object): string };
+  // Loads the scene core too, so a test can normalize what the loader returns.
+  sceneRuntime?: boolean;
+}
+interface FakeBlob { parts: ArrayBuffer[]; type?: string; }
+
+function createLoaderContext(options: LoaderOptions = {}) {
+  const warnings: string[] = [];
+  const sandbox: Context = {
     console: {
-      warn: (...args) => warnings.push(args.join(" ")),
+      warn: (...args: unknown[]) => warnings.push(args.join(" ")),
       error: () => {},
       log: () => {},
     },
@@ -69,7 +79,8 @@ function createLoaderContext(options = {}) {
     Error,
     URL,
     Blob: class {
-      constructor(parts, options) {
+      declare parts: ArrayBuffer[]; declare type?: string;
+      constructor(parts: ArrayBuffer[], options?: { type?: string }) {
         this.parts = parts;
         this.type = options && options.type;
       }
@@ -104,28 +115,30 @@ function createLoaderContext(options = {}) {
 }
 
 // call runs one loader function inside the VM and returns a realm-free result.
-function call(context, expression) {
+function call(context: Context, expression: string) {
   return vm.runInContext(expression, context);
 }
 
 // plain strips the VM realm prototypes so node:assert can compare values.
-function plain(value) {
+function plain(value: unknown) {
   return JSON.parse(JSON.stringify(value));
 }
 
 // --- Fixtures ---------------------------------------------------------------
 
+interface MaterialDocument { asset: { version: string }; materials: object[]; buffers?: object[]; bufferViews?: object[]; images?: object[]; textures?: object[]; }
+
 // materialDoc wraps one material record in the smallest valid glTF document.
-function materialDoc(material) {
+function materialDoc(material: object): MaterialDocument {
   return { asset: { version: "2.0" }, materials: [material] };
 }
 
-function extractMaterial(context, material) {
+function extractMaterial(context: Context, material: object) {
   const doc = JSON.stringify(materialDoc(material));
   return plain(call(context, `gltfExtractMaterial(${doc}, 0, null)`));
 }
 
-function extractTexturedMaterial(context) {
+function extractTexturedMaterial(context: Context) {
   const doc = {
     asset: { version: "2.0" },
     images: [
@@ -157,7 +170,7 @@ function extractTexturedMaterial(context) {
 
 // One shared image URI feeds both specular slots so the tests can pin the
 // role/transfer split even when the source bytes are identical.
-function extractSpecularTexturedMaterial(context, imageUri) {
+function extractSpecularTexturedMaterial(context: Context, imageUri: string) {
   const doc = {
     asset: { version: "2.0" },
     images: [{ uri: imageUri }],
@@ -197,7 +210,7 @@ test("GLB PBR factors survive object normalization and material profiling", () =
     `gltfExtractMaterial(${JSON.stringify(document)}, ${index}, null)`)));
   const normalized = raw.map((material, index) => plain(call(context,
     `normalizeSceneObject(${JSON.stringify({ kind: "mesh", material })}, ${index}, null)`)));
-  const profile = (object) => plain(call(context,
+  const profile = (object: object) => plain(call(context,
     `sceneObjectMaterialProfile(${JSON.stringify(object)})`));
 
   assert.deepEqual(raw[0].emissiveColor, [0.8, 0.15, 0.05]);
@@ -296,7 +309,7 @@ test("gltfExtractMaterial: OPAQUE forces opacity 1, other modes preserve alpha",
 
 // One shared in-memory scene: three primitives (points mode 0, LINE_STRIP
 // mode 3, triangles mode 4) over a single 3-vertex noncollinear accessor.
-function alphaSceneDoc(material) {
+function alphaSceneDoc(material: object) {
   return {
     asset: { version: "2.0" },
     scenes: [{ nodes: [0] }],
@@ -349,8 +362,8 @@ test("gltfExtractScene propagates effective alpha to points, lines and meshes", 
     assert.equal(scene.points[0].depthWrite, c.depthWrite);
 
     assert.equal(scene.objects.length, 2);
-    const lines = scene.objects.find((o) => o.kind === "lines");
-    const mesh = scene.objects.find((o) => o.kind === "gltf-mesh");
+    const lines = scene.objects.find((o: { kind: string }) => o.kind === "lines");
+    const mesh = scene.objects.find((o: { kind: string }) => o.kind === "gltf-mesh");
     assert.ok(lines && mesh);
     assert.equal(lines.opacity, c.opacity);
     assert.equal(lines.blendMode, c.alpha ? "alpha" : "");
@@ -594,8 +607,8 @@ test("embedded bufferView images resolve the referenced buffer in a multi-buffer
     textures: [{ source: 0 }],
     materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }],
   };
-  const blobs = [];
-  sandbox.URL.createObjectURL = (blob) => {
+  const blobs: FakeBlob[] = [];
+  sandbox.URL.createObjectURL = (blob: FakeBlob) => {
     blobs.push(blob);
     return "blob:multi-image-" + blobs.length;
   };
@@ -648,15 +661,15 @@ function networkURLAPI() {
   return LoaderURL;
 }
 
-function okJSON(value) {
+function okJSON(value: object) {
   return { ok: true, status: 200, json: async () => value };
 }
 
-function okBytes(bytes) {
+function okBytes(bytes: ArrayBuffer) {
   return { ok: true, status: 200, arrayBuffer: async () => bytes };
 }
 
-function makeTestGLB(json, binary) {
+function makeTestGLB(json: object, binary: Uint8Array) {
   let jsonBytes = Buffer.from(JSON.stringify(json));
   const jsonPadding = (4 - (jsonBytes.length % 4)) % 4;
   if (jsonPadding) jsonBytes = Buffer.concat([jsonBytes, Buffer.alloc(jsonPadding, 0x20)]);
@@ -684,7 +697,7 @@ test(".gltf loading fetches mixed data and relative buffer URIs by index", async
   const indexBytes = new Uint16Array([2, 1, 0]).buffer;
   const dataURI = "data:application/octet-stream;base64," + Buffer.from(positionBytes).toString("base64");
   const modelURL = "/models/multi.gltf";
-  const fetched = [];
+  const fetched: Array<{ url: string; init: RequestInit }> = [];
   const doc = {
     asset: { version: "2.0" },
     buffers: [
@@ -796,7 +809,7 @@ test("GLB BIN buffer 0 can share a document with external buffer 1", async () =>
   const paddedIndicesArrayBuffer = paddedIndices.buffer.slice(
     paddedIndices.byteOffset, paddedIndices.byteOffset + paddedIndices.byteLength,
   );
-  const fetched = [];
+  const fetched: Array<{ url: string; init: RequestInit }> = [];
   const { context } = createLoaderContext({
     location: { href: "http://localhost:3000/" },
     urlAPI: networkURLAPI(),
@@ -982,8 +995,8 @@ test("KHR_materials_specular resolves bufferView-embedded images from one ArrayB
 
   // Observe the Blob objects handed to URL.createObjectURL; never treat the
   // stub's return value alone as the assertion.
-  const blobs = [];
-  sandbox.URL.createObjectURL = (blob) => {
+  const blobs: FakeBlob[] = [];
+  sandbox.URL.createObjectURL = (blob: FakeBlob) => {
     blobs.push(blob);
     return "blob:fake-" + blobs.length;
   };
@@ -1570,7 +1583,7 @@ test("extensionsRequired names every extension the loader lacks, by index", () =
         extensionsRequired: ["KHR_materials_clearcoat", "KHR_materials_variants", "KHR_xmp_json_ld"]
       });
     `),
-    (err) =>
+    (err: Error) =>
       err.message.includes('extensionsRequired[1] "KHR_materials_variants"') &&
       err.message.includes('extensionsRequired[2] "KHR_xmp_json_ld"') &&
       !err.message.includes("KHR_materials_clearcoat"),
@@ -1624,7 +1637,7 @@ test("gltfExtractAnimations records the true component count per channel", () =>
 
 test('CUBICSPLINE weights channel yields componentCount 5, not 15', () => {
   const { context } = createLoaderContext();
-  context.gltfReadAccessor = (gltfDocument, accessorIndex, binaryBuffer) => accessorIndex === 0 ? new Float32Array([0, 1]) : new Float32Array(30);
+  context.gltfReadAccessor = (gltfDocument: object, accessorIndex: number, binaryBuffer: ArrayBuffer) => accessorIndex === 0 ? new Float32Array([0, 1]) : new Float32Array(30);
   const [anim] = call(context, `gltfExtractAnimations(${JSON.stringify({ animations: [{ samplers: [{ input: 0, output: 1, interpolation: 'CUBICSPLINE' }], channels: [{ sampler: 0, target: { node: 2, path: 'weights' } }] }] })})`);
   assert.equal(anim.channels[0].componentCount, 5);
 });

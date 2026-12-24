@@ -52,10 +52,33 @@ function woodVariants() {
   ];
 }
 
+interface TextureVariant {
+  // A malformed row has no uri.
+  uri?: string; quality: string; bytes?: number;
+  role?: string; colorSpace?: string; channels?: string; format?: string;
+  requiredCapabilities: string[];
+}
+interface VariantContext { backend: string; uploadReady: boolean; tokens: string[]; profile?: string; }
+interface LoaderOptions {
+  tokens?: string[]; uploadReady?: boolean; backend?: string; context?: VariantContext;
+  globalTokens?: string[]; globalUploadReady?: boolean;
+  manifest?: { engines?: object[]; textureVariants?: Record<string, TextureVariant[]> } | null;
+  fetch?: (url: string) => Promise<object>;
+}
+interface LoadedMaterial {
+  texture: string; emissiveMap: string; alphaMode: string;
+  textureDescriptors: Record<string, { channels: string; colorSpace: string }>;
+}
+interface GLTFLoader {
+  context: VariantContext;
+  gltfResolveExternalImageURIs(doc: { images: Array<{ uri?: string }> }, baseURL: string, context: VariantContext | null): void;
+  sceneLoadGLTFModel(url: string, context: VariantContext | Promise<VariantContext>): Promise<{ objects: Array<{ material: LoadedMaterial }> }>;
+}
+
 // loadLoader evaluates the glTF fragment in this realm. Page globals are
 // intentionally configurable poison: mounted selection must use only the
 // explicit renderer context passed to the loader.
-function loadLoader(options) {
+function loadLoader(options: LoaderOptions) {
   const opts = options || {};
   const window = {
     location: { href: "https://example.test/" },
@@ -73,7 +96,7 @@ function loadLoader(options) {
     sceneMathSource + "\n" + gltfSource +
       "\nreturn { gltfResolveExternalImageURIs: gltfResolveExternalImageURIs, sceneLoadGLTFModel: sceneLoadGLTFModel };"
   );
-  const api = factory(window, () => manifest, console, URL, opts.fetch || globalThis.fetch);
+  const api: GLTFLoader = factory(window, () => manifest, console, URL, opts.fetch || globalThis.fetch);
   api.context = opts.context === undefined
     ? {
       backend: opts.backend || "webgl",
@@ -85,7 +108,7 @@ function loadLoader(options) {
 }
 
 // resolve runs the loop over one glTF document and returns the image URIs.
-function resolve(loader, uris, context = loader.context) {
+function resolve(loader: GLTFLoader, uris: string[], context: VariantContext | null = loader.context) {
   const doc = { images: uris.map((uri) => ({ uri })) };
   loader.gltfResolveExternalImageURIs(doc, BASE, context);
   return doc.images.map((image) => image.uri);
@@ -319,7 +342,7 @@ function buildTexturedGLB(imageKind = "external", sharedEmissive = false) {
   Buffer.from(positions.buffer).copy(bin, 0);
   Buffer.from(normals.buffer).copy(bin, 36);
   Buffer.from(indices.buffer).copy(bin, 72);
-  const gltf = {
+  const gltf: { bufferViews: Array<{ buffer: number; byteOffset: number; byteLength: number; target?: number }>; [section: string]: unknown } = {
     asset: { version: "2.0", generator: "variant-test" },
     scene: 0,
     scenes: [{ nodes: [0] }],
@@ -437,14 +460,14 @@ test("concurrent WebGL and WebGPU contexts resolve independently", async () => {
 });
 
 test("an early external-buffer failure stays handled while renderer context settles", async () => {
-  let resolveContext;
-  const delayedContext = new Promise((resolve) => {
+  let resolveContext!: (context: VariantContext) => void;
+  const delayedContext = new Promise<VariantContext>((resolve) => {
     resolveContext = resolve;
   });
   const failure = new Error("early-buffer-failure");
   const loader = loadLoader({
     tokens: BC_TOKENS,
-    fetch: async (url) => {
+    fetch: async (url: string) => {
       if (url === "/models/delayed.gltf") {
         return {
           ok: true,
@@ -461,8 +484,8 @@ test("an early external-buffer failure stays handled while renderer context sett
       throw failure;
     },
   });
-  const unhandled = [];
-  const onUnhandled = (error) => unhandled.push(error);
+  const unhandled: unknown[] = [];
+  const onUnhandled = (error: unknown) => unhandled.push(error);
   process.on("unhandledRejection", onUnhandled);
   try {
     const loading = loader.sceneLoadGLTFModel("/models/delayed.gltf", delayedContext);

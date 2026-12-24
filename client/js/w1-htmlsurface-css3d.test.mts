@@ -3,25 +3,44 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { stripTypeScriptTypes } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(here, "..", "..");
-const readRuntime = (rel) => fs.readFileSync(path.join(rootDir, "client", "runtime", "scene3d", rel), "utf8");
+const readRuntime = (rel: string) => fs.readFileSync(path.join(rootDir, "client", "runtime", "scene3d", rel), "utf8");
 
-function transpileTS(source) {
+function transpileTS(source: string) {
   return stripTypeScriptTypes(source, { mode: "strip" });
+}
+
+interface FakeEvent { type: string; bubbles?: boolean; [field: string]: unknown }
+type FakeListener = (event: FakeEvent) => void;
+interface FakeElement {
+  tagName: string; id: string;
+  children: FakeElement[]; parentElement: FakeElement | null; parentNode: FakeElement | null;
+  scrollTop: number; scrollLeft: number; scrollHeight: number; scrollWidth: number; clientHeight: number; clientWidth: number;
+  computedStyle: Record<string, string>;
+  style: { setProperty(k: string, v: string): void; getPropertyValue(k: string): string };
+  setRect(r: { left: number; top: number; width: number; height: number }): void;
+  getBoundingClientRect(): { left: number; top: number; right: number; bottom: number; width: number; height: number };
+  appendChild(child: FakeElement): FakeElement;
+  contains(node: FakeElement): boolean;
+  setAttribute(k: string, v: unknown): void; getAttribute(k: string): string | null; removeAttribute(k: string): void;
+  addEventListener(type: string, fn: FakeListener): void; removeEventListener(type: string, fn: FakeListener): void;
+  dispatchEvent(event: FakeEvent): boolean;
+  _dispatched: FakeEvent[]; _listeners: Map<string, FakeListener[]>; _styleProps: Map<string, string>;
 }
 
 function createFakeElement(tagName = "div") {
   const attrs = new Map();
   const listeners = new Map();
-  const children = [];
-  const dispatched = [];
+  const children: FakeElement[] = [];
+  const dispatched: FakeEvent[] = [];
   let rect = { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
   const styleProps = new Map();
-  const el = {
+  const el: FakeElement = {
     tagName: tagName.toUpperCase(),
     id: "",
     children,
@@ -91,18 +110,31 @@ function createFakeElement(tagName = "div") {
   return el;
 }
 
-function createSandbox(options = {}) {
+interface SandboxOptions {
+  mediaMatches?: Record<string, boolean>;
+  scrollHeight?: number; clientHeight?: number;
+  elementFromPoint?: (x: number, y: number) => FakeElement | null;
+  querySelector?: (selector: string) => FakeElement | null;
+}
+interface FakeEventInit {
+  detail?: unknown; bubbles?: boolean; cancelable?: boolean;
+  clientX?: number; clientY?: number; button?: number; deltaX?: number; deltaY?: number;
+}
+type MediaListener = (event: { matches: boolean; media: string }) => void;
+
+function createSandbox(options: SandboxOptions = {}) {
   const windowListeners = new Map();
   const mediaMatches = new Map(Object.entries(options.mediaMatches || {}));
   const mediaObjects = new Map();
-  const resizeObservers = [];
+  const resizeObservers: object[] = [];
   let rafSeq = 0;
   const rafQueue = new Map();
   let computedStyleCalls = 0;
   let querySelectorAllCalls = 0;
 
   class FakeCustomEvent {
-    constructor(type, init = {}) {
+    declare type: string; declare detail: unknown; declare bubbles: boolean; declare cancelable: boolean;
+    constructor(type: string, init: FakeEventInit = {}) {
       this.type = type;
       this.detail = init.detail;
       this.bubbles = Boolean(init.bubbles);
@@ -111,7 +143,8 @@ function createSandbox(options = {}) {
   }
 
   class FakePointerEvent extends FakeCustomEvent {
-    constructor(type, init = {}) {
+    declare clientX: number; declare clientY: number; declare button: number;
+    constructor(type: string, init: FakeEventInit = {}) {
       super(type, init);
       this.clientX = init.clientX || 0;
       this.clientY = init.clientY || 0;
@@ -120,7 +153,8 @@ function createSandbox(options = {}) {
   }
 
   class FakeWheelEvent extends FakeCustomEvent {
-    constructor(type, init = {}) {
+    declare deltaX: number; declare deltaY: number; declare clientX: number; declare clientY: number;
+    constructor(type: string, init: FakeEventInit = {}) {
       super(type, init);
       this.deltaX = init.deltaX || 0;
       this.deltaY = init.deltaY || 0;
@@ -130,16 +164,17 @@ function createSandbox(options = {}) {
   }
 
   class FakeResizeObserver {
-    constructor(cb) {
+    declare cb: ResizeObserverCallback; declare targets: Set<object>;
+    constructor(cb: ResizeObserverCallback) {
       this.cb = cb;
       this.targets = new Set();
       resizeObservers.push(this);
     }
-    observe(target) { this.targets.add(target); }
+    observe(target: object) { this.targets.add(target); }
     disconnect() { this.targets.clear(); }
   }
 
-  const canvasesCreated = [];
+  const canvasesCreated: object[] = [];
   const doc = {
     documentElement: { scrollHeight: options.scrollHeight ?? 2000, clientHeight: options.clientHeight ?? 800 },
     elementFromPoint: options.elementFromPoint || null,
@@ -148,24 +183,24 @@ function createSandbox(options = {}) {
       querySelectorAllCalls += 1;
       return [];
     },
-    createElement(tag) {
+    createElement(tag: string) {
       if (tag === "canvas") {
-        const drawCalls = [];
+        const drawCalls: [method: string, ...args: unknown[]][] = [];
         const ctx2d = {
           font: "",
           fillStyle: "",
           textAlign: "center",
           textBaseline: "middle",
-          clearRect(...args) { drawCalls.push(["clearRect", ...args]); },
-          fillRect(...args) { drawCalls.push(["fillRect", ...args]); },
-          fillText(...args) { drawCalls.push(["fillText", ...args]); },
-          drawImage(...args) { drawCalls.push(["drawImage", ...args]); },
+          clearRect(...args: number[]) { drawCalls.push(["clearRect", ...args]); },
+          fillRect(...args: number[]) { drawCalls.push(["fillRect", ...args]); },
+          fillText(...args: unknown[]) { drawCalls.push(["fillText", ...args]); },
+          drawImage(...args: unknown[]) { drawCalls.push(["drawImage", ...args]); },
         };
         const canvas = {
           tagName: "CANVAS",
           width: 0,
           height: 0,
-          getContext(kind) { return kind === "2d" ? ctx2d : null; },
+          getContext(kind: string) { return kind === "2d" ? ctx2d : null; },
           _drawCalls: drawCalls,
         };
         canvasesCreated.push(canvas);
@@ -175,55 +210,55 @@ function createSandbox(options = {}) {
     },
   };
 
-  const win = {
+  const win: Context = {
     scrollX: 0,
     scrollY: 0,
     innerHeight: options.clientHeight ?? 800,
-    addEventListener(type, fn) {
+    addEventListener(type: string, fn: FakeListener) {
       if (!windowListeners.has(type)) windowListeners.set(type, []);
       windowListeners.get(type).push(fn);
     },
-    removeEventListener(type, fn) {
+    removeEventListener(type: string, fn: FakeListener) {
       const list = windowListeners.get(type);
       if (!list) return;
       const idx = list.indexOf(fn);
       if (idx >= 0) list.splice(idx, 1);
     },
-    getComputedStyle(el) {
+    getComputedStyle(el: { computedStyle?: Record<string, string> } | null) {
       computedStyleCalls += 1;
       const raw = (el && el.computedStyle) || {};
       return {
         ...raw,
-        getPropertyValue(name) {
+        getPropertyValue(name: string) {
           return raw[name] != null ? String(raw[name]) : "";
         },
       };
     },
-    matchMedia(query) {
+    matchMedia(query: string) {
       if (!mediaObjects.has(query)) {
-        const listeners = new Set();
+        const listeners = new Set<MediaListener>();
         mediaObjects.set(query, {
           media: query,
           get matches() { return Boolean(mediaMatches.get(query)); },
-          addEventListener(_t, fn) { listeners.add(fn); },
-          removeEventListener(_t, fn) { listeners.delete(fn); },
+          addEventListener(_t: string, fn: MediaListener) { listeners.add(fn); },
+          removeEventListener(_t: string, fn: MediaListener) { listeners.delete(fn); },
           _fire() { for (const fn of listeners) fn({ matches: Boolean(mediaMatches.get(query)), media: query }); },
           _listenerCount() { return listeners.size; },
         });
       }
       return mediaObjects.get(query);
     },
-    requestAnimationFrame(fn) {
+    requestAnimationFrame(fn: FrameRequestCallback) {
       const id = ++rafSeq;
       rafQueue.set(id, fn);
       return id;
     },
-    cancelAnimationFrame(id) {
+    cancelAnimationFrame(id: number) {
       rafQueue.delete(id);
     },
   };
 
-  const ctx = {
+  const ctx: Context = {
     window: win,
     document: doc,
     globalThis: null,
@@ -269,12 +304,12 @@ function createSandbox(options = {}) {
       rafQueue.clear();
       for (const fn of callbacks) fn(16);
     },
-    setMediaMatch(query, value) {
+    setMediaMatch(query: string, value: boolean) {
       mediaMatches.set(query, Boolean(value));
       const mql = mediaObjects.get(query);
       if (mql) mql._fire();
     },
-    fireWindowEvent(type) {
+    fireWindowEvent(type: string) {
       for (const fn of (windowListeners.get(type) || []).slice()) fn({ type });
     },
     stats() {
@@ -312,7 +347,7 @@ test("HTMLSurface v2 routes raycast UV (u, v) -> DOM (x, y) hover/click/wheel on
   buttonEl.setRect({ left: 100, top: 50, width: 200, height: 100 });
   rootEl.appendChild(buttonEl);
 
-  const dirtyCalls = [];
+  const dirtyCalls: [id: string, reason: string][] = [];
   const router = api.createRouter({
     bundle: {
       surfaces: [{
@@ -338,7 +373,7 @@ test("HTMLSurface v2 routes raycast UV (u, v) -> DOM (x, y) hover/click/wheel on
       }],
     },
     elements: new Map([["hud-quad", rootEl]]),
-    onDirty(id, reason) { dirtyCalls.push([id, reason]); },
+    onDirty(id: string, reason: string) { dirtyCalls.push([id, reason]); },
   });
 
   // Upper-left button center: x = -0.5 -> u = 0.25 (domX = 200), y = 1.25 -> v = 0.25 (domY = 100).
@@ -376,10 +411,10 @@ test("HTMLSurface v2 routes raycast UV (u, v) -> DOM (x, y) hover/click/wheel on
 test("HTMLSurface v2 preserves WebGPU copyExternalImageToTexture safety for SVG foreignObject and GPU text quads", async () => {
   const env = createSandbox();
   const api = env.win.__gosx_scene3d_html_surface_api;
-  const copied = [];
+  const copied: { src: { source: { tagName: string; _drawCalls: unknown[][] } }; dst: { premultipliedAlpha: boolean }; size: Iterable<number> }[] = [];
   const fakeDevice = {
     queue: {
-      copyExternalImageToTexture(src, dst, size) {
+      copyExternalImageToTexture(src: (typeof copied)[number]["src"], dst: (typeof copied)[number]["dst"], size: Iterable<number>) {
         copied.push({ src, dst, size });
       },
     },
@@ -399,7 +434,8 @@ test("HTMLSurface v2 preserves WebGPU copyExternalImageToTexture safety for SVG 
 
   // SVG <foreignObject> data URL must stage through Image -> Canvas2D -> copyExternalImageToTexture.
   class FakeImage {
-    set src(val) {
+    declare _src: string; declare onload?: () => void;
+    set src(val: string) {
       this._src = val;
       if (this.onload) this.onload();
     }
@@ -442,17 +478,24 @@ test("@scene3d v2 binds CSS custom properties and rules to WebGPU camera, lighti
   };
 
   const uniformPatches = [];
-  const renderReasons = [];
-  const state = {
+  const renderReasons: string[] = [];
+  const state: {
+    camera: Record<string, number>; environment: Record<string, number>;
+    lights: { id: string; kind: string; color: string; intensity: number }[];
+    materials: { id: string; shaderBackend: string; customFragmentWGSL: string; customUniforms: Record<string, number[]> }[];
+    postEffects: { kind: string; name: string; uniforms: Record<string, number[]> }[];
+    shaderUniforms?: Record<string, number>;
+    onWebGPUUniforms(patch: object): void;
+  } = {
     camera: { x: 0, y: 1, z: 6, fov: 45 },
     environment: { exposure: 1.0, ambientIntensity: 0.3 },
     lights: [{ id: "sun", kind: "directional", color: "#ffffff", intensity: 1.0 }],
     materials: [{ id: "hero", shaderBackend: "selena", customFragmentWGSL: "fn f() {}", customUniforms: {} }],
     postEffects: [{ kind: "customPost", name: "FX", uniforms: {} }],
-    onWebGPUUniforms(patch) { uniformPatches.push(patch); },
+    onWebGPUUniforms(patch: object) { uniformPatches.push(patch); },
   };
 
-  const sync = domRegions.createUniformSync(mount, null, state, (r) => renderReasons.push(r));
+  const sync = domRegions.createUniformSync(mount, null, state, (r: string) => renderReasons.push(r));
   sync.configure([
     { target: "camera", uniform: "z", property: "camera-z", cssVar: "--scene-cam-z", value: "5.5", numeric: 5.5, hasNumeric: true },
     { target: "camera", uniform: "z", property: "camera-z", cssVar: "--scene-cam-z", value: "3.2", numeric: 3.2, hasNumeric: true, hover: true },
@@ -465,7 +508,7 @@ test("@scene3d v2 binds CSS custom properties and rules to WebGPU camera, lighti
   assert.equal(state.camera.fov, 62);
   assert.equal(state.environment.exposure, 1.2);
   assert.equal(state.lights[0].intensity, 1.0);
-  assert.ok(Math.abs(state.shaderUniforms.pulse - 0.2) < 1e-6);
+  assert.ok(Math.abs(state.shaderUniforms!.pulse - 0.2) < 1e-6);
   assert.equal(state.materials[0].customUniforms.tint.length, 3);
   assert.equal(state.postEffects[0].uniforms.tint.length, 3);
   assert.ok(renderReasons.includes("scene3d-css-uniforms"));
@@ -474,7 +517,7 @@ test("@scene3d v2 binds CSS custom properties and rules to WebGPU camera, lighti
   mount.dispatchEvent({ type: "pointerenter" });
   env.flushRAF();
   assert.equal(state.camera.z, 3.2);
-  assert.equal(state.shaderUniforms.hover, 1);
+  assert.equal(state.shaderUniforms!.hover, 1);
 
   // Media query sync updates directional light intensity when dark mode activates.
   env.setMediaMatch("(prefers-color-scheme: dark)", true);
@@ -485,7 +528,7 @@ test("@scene3d v2 binds CSS custom properties and rules to WebGPU camera, lighti
   env.win.scrollY = 500; // 500 / (2000 - 1000) = 0.5 -> scroll(0.2 1.2) = 0.7
   env.fireWindowEvent("scroll");
   env.flushRAF();
-  assert.ok(Math.abs(state.shaderUniforms.pulse - 0.7) < 1e-6);
+  assert.ok(Math.abs(state.shaderUniforms!.pulse - 0.7) < 1e-6);
 
   sync.dispose();
   assert.equal((env.windowListeners.get("scroll") || []).length, 0);

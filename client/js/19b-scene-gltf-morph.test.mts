@@ -36,7 +36,7 @@ const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("t
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
 
-function readSource(name) {
+function readSource(name: string) {
   return fs.readFileSync(name.startsWith("../") ? path.join(__dirname, name) : path.join(srcDir, name), "utf8");
 }
 
@@ -45,11 +45,13 @@ const gltfSource = ts.transpileModule(readSource("../runtime/scene3d/gltf.ts"), 
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
 
+type Context = import("node:vm").Context;
+
 function createLoaderContext() {
-  const warnings = [];
-  const sandbox = {
+  const warnings: string[] = [];
+  const sandbox: Context = {
     console: {
-      warn: (...args) => warnings.push(args.join(" ")),
+      warn: (...args: unknown[]) => warnings.push(args.join(" ")),
       error: () => {},
       log: () => {},
     },
@@ -82,7 +84,7 @@ function createLoaderContext() {
 }
 
 // call runs one expression inside the VM and returns a realm-free result.
-function call(context, expression) {
+function call(context: Context, expression: string) {
   return vm.runInContext(expression, context);
 }
 
@@ -90,7 +92,7 @@ function call(context, expression) {
 // host-realm objects so assert.deepEqual compares like with like. Every value
 // handed here is JSON-safe by construction: the VM expressions flatten typed
 // arrays with Array.from before returning them.
-function plain(value) {
+function plain(value: unknown) {
   return JSON.parse(JSON.stringify(value));
 }
 
@@ -137,11 +139,14 @@ const FIXTURE_FLOATS = [
 // Indices sit right after the float payload inside the same bufferView.
 const INDICES_BYTE_OFFSET = FIXTURE_FLOATS.length * 4;
 
-function vec3(byteOffset) {
+function vec3(byteOffset: number) {
   return { bufferView: 0, byteOffset, componentType: 5126, count: 3, type: "VEC3" };
 }
 
-function morphDoc(meshWeights, nodeTransforms) {
+// Morph weights by the place that holds them in the document.
+interface MorphWeights { mesh?: number[] | null; node?: number[] | null; }
+
+function morphDoc(meshWeights: MorphWeights, nodeTransforms?: object[] | null) {
   var nodes = [
     { mesh: 0 },
     { mesh: 0, weights: meshWeights.node },
@@ -186,7 +191,7 @@ function morphDoc(meshWeights, nodeTransforms) {
 
 // Builds the binary chunk and document inside the VM and stashes them on the
 // sandbox global so several tests can share one extraction.
-function loadFixture(context, meshWeights, nodeTransforms) {
+function loadFixture(context: Context, meshWeights: MorphWeights, nodeTransforms?: object[] | null) {
   call(context, `
     var floats = ${JSON.stringify(FIXTURE_FLOATS)};
     var indices = [1, 2, 0];
@@ -202,12 +207,14 @@ function loadFixture(context, meshWeights, nodeTransforms) {
 // source vertex indices[k].
 const FLAT_TARGET0_POSITIONS = [0, 0.5, 0, 0, 0, 0.5, 0.5, 0, 0];
 
+type StreamName = "positions" | "normals" | "tangents" | "uvs";
+
 // Expands an indexed stream back into corner order when preserved indices exist,
 // so oracle tests check exact per-corner values end to end.
-function cornerStream(geom, key, stride) {
-  const arr = geom[key];
+function cornerStream<Name extends StreamName>(geom: { indices: number[] | null } & Record<Name, number[]>, key: Name, stride: number) {
+  const arr: number[] = geom[key];
   if (!arr || !geom.indices) return arr;
-  const out = [];
+  const out: number[] = [];
   for (let i = 0; i < geom.indices.length; i++) {
     const v = geom.indices[i];
     for (let k = 0; k < stride; k++) out.push(arr[v * stride + k]);
@@ -239,7 +246,7 @@ test("indexed morph targets fold into owned primitive-local streams through the 
         .every(function(v, i) { return v === floats[i]; }),
     });
   `));
-  const round6 = (arr) => arr.map((v) => Math.round(v * 1e6) / 1e6);
+  const round6 = (arr: number[]) => arr.map((v) => Math.round(v * 1e6) / 1e6);
 
   assert.equal(result.count, 3);
   assert.deepEqual(result.indices, [1, 2, 0]);
@@ -286,7 +293,7 @@ test("unindexed primitives fold owned target copies without an index map", () =>
       owned: geometry.positions.buffer !== buffer,
     });
   `));
-  const round6 = (arr) => arr.map((v) => Math.round(v * 1e6) / 1e6);
+  const round6 = (arr: number[]) => arr.map((v) => Math.round(v * 1e6) / 1e6);
 
   // Vertex v pairs directly with target vertex v at weight 1:
   // base + flat target0 = [0.5,0,0], [1,0.5,0], [0,1,0.5].
@@ -323,7 +330,7 @@ test("node weights override mesh defaults on baked object vertices", () => {
       }),
     });
   `));
-  const round6 = (arr) => arr.map((v) => Math.round(v * 1e6) / 1e6);
+  const round6 = (arr: number[]) => arr.map((v) => Math.round(v * 1e6) / 1e6);
 
   assert.equal(result.objectCount, 2);
   // Both nodes sit under an identity transform here, so baked object-space
@@ -389,7 +396,7 @@ test("zero and non-finite weights are skipped without touching their channels", 
       uvs: Array.from(scene.objects[0].vertices.uvs),
     });
   `));
-  const round6 = (arr) => arr.map((v) => Math.round(v * 1e6) / 1e6);
+  const round6 = (arr: number[]) => arr.map((v) => Math.round(v * 1e6) / 1e6);
 
   assert.deepEqual(round6(cornerStream(result, "positions", 3)), [
     1, 0, 0,
@@ -417,7 +424,7 @@ test("a finite entry next to a non-finite one applies positionally", () => {
       positions: Array.from(scene.objects[0].vertices.positions),
     });
   `));
-  const round6 = (arr) => arr.map((v) => Math.round(v * 1e6) / 1e6);
+  const round6 = (arr: number[]) => arr.map((v) => Math.round(v * 1e6) / 1e6);
 
   // base + flat target1: c0=(0,0.25,0), c1=(0,0,0.25), c2=(0,0.25,0).
   assert.deepEqual(round6(cornerStream(result, "positions", 3)), [
@@ -450,7 +457,7 @@ test("default weights fold onto morphed position/normal/tangent data per node", 
     }
     ({ meshDefault: read(scene.objects[0].vertices), nodeOverride: read(scene.objects[1].vertices) });
   `));
-  const round6 = (arr) => arr.map((v) => Math.round(v * 1e6) / 1e6);
+  const round6 = (arr: number[]) => arr.map((v) => Math.round(v * 1e6) / 1e6);
 
   // Mesh-default weights [0.5, 0.25]: both nodes sit under an identity
   // transform, so object-space data equals the primitive-local bake.
@@ -533,7 +540,7 @@ test("non-uniform node scale transforms primitive-local baked morph data", () =>
         || Object.prototype.hasOwnProperty.call(vertices, "morphWeights"),
     });
   `));
-  const round6 = (arr) => arr.map((v) => Math.round(v * 1e6) / 1e6);
+  const round6 = (arr: number[]) => arr.map((v) => Math.round(v * 1e6) / 1e6);
 
   // Primitive-local baked positions (identity case above) scaled by [2,3,4]:
   // [1,0.3125,0] -> [2,0.9375,0]; [0,1,0.3125] -> [0,3,1.25];
@@ -615,7 +622,7 @@ test("primitive folding remains safe for malformed and short inputs below docume
         && normals.every(function(v) { return isFinite(v); }),
     });
   `));
-  const round6 = (arr) => arr.map((v) => Math.round(v * 1e6) / 1e6);
+  const round6 = (arr: number[]) => arr.map((v) => Math.round(v * 1e6) / 1e6);
 
   // Accessor 10 holds two vertices over TARGET0_POSITIONS bytes: v0=(0.5,0,0),
   // v1=(0,0.5,0). With indices [1,2,0]: corner 0 reads d=1 (+0,0.5,0),
@@ -686,7 +693,7 @@ test("incomplete trailing destination vertices stay untouched and uncopied", () 
 // Loads the shared fixture, then strips the authored NORMAL/TANGENT
 // attribute references and keeps POSITION-only targets, so extraction
 // must fall back to generated normals.
-function loadPositionOnlyMorphFixture(context, weights) {
+function loadPositionOnlyMorphFixture(context: Context, weights: number[]) {
   loadFixture(context, { mesh: weights, node: null });
   call(context, `
     delete morphDoc.meshes[0].primitives[0].attributes.NORMAL;
@@ -697,7 +704,7 @@ function loadPositionOnlyMorphFixture(context, weights) {
 
 // Independent face normal of the triangle (a, b, c), computed here rather
 // than through any production helper.
-function faceNormalFromCorners(a, b, c) {
+function faceNormalFromCorners(a: number[], b: number[], c: number[]) {
   const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
   const e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
   const n = [
@@ -709,7 +716,7 @@ function faceNormalFromCorners(a, b, c) {
   return [n[0] / len, n[1] / len, n[2] / len];
 }
 
-const morphRound6 = (arr) => arr.map((v) => Math.round(v * 1e6) / 1e6);
+const morphRound6 = (arr: number[]) => arr.map((v) => Math.round(v * 1e6) / 1e6);
 // Face normal of the undeformed fixture triangle.
 const UNDEFORMED_NORMAL = [0, 0, 1];
 
@@ -724,7 +731,7 @@ const UNDEFORMED_NORMAL = [0, 0, 1];
 
 // Reuses loadPositionOnlyMorphFixture (which strips NORMAL and TANGENT),
 // then re-adds deliberately incompatible sentinel TANGENT streams.
-function loadNoNormalWithTangentSentinels(context, weights) {
+function loadNoNormalWithTangentSentinels(context: Context, weights: number[]) {
   loadPositionOnlyMorphFixture(context, weights);
   call(context, `
     morphDoc.meshes[0].primitives[0].attributes.TANGENT = 2;
@@ -738,7 +745,7 @@ function loadNoNormalWithTangentSentinels(context, weights) {
 }
 
 test("no authored NORMAL: authored and morph tangents are ignored, basis is computed", () => {
-  const cases = [
+  const cases: Array<{ name: string; unindexed: boolean; corners: [number[], number[], number[]] }> = [
     { name: "indexed", unindexed: false,
       corners: [[1, 0.5, 0], [0, 1, 0.5], [0.5, 0, 0]] },
     { name: "unindexed", unindexed: true,
@@ -979,7 +986,7 @@ test("per-model morph weights fold per instance, by name or index, and only when
     ({ aHeavy, bAuthored, unchanged, slim, ignored, clipWins, byIndex,
        wantHeavy: fold([1, 0.25]), wantSlim: fold([0, 0]), wantAuthored: fold([0.5, 0.25]), wantClip: fold([0.75, 0.25]) });
   `));
-  const r6 = (arr) => arr.map((v) => Math.round(v * 1e6) / 1e6);
+  const r6 = (arr: number[]) => arr.map((v) => Math.round(v * 1e6) / 1e6);
   assert.deepEqual(r6(result.aHeavy), r6(result.wantHeavy), "mass overrides target 0; belly keeps its authored weight");
   assert.deepEqual(r6(result.bAuthored), r6(result.wantAuthored), "an instance without weights keeps the authored shape");
   assert.equal(result.unchanged, true, "the same weights object does not fold again");
@@ -1039,7 +1046,7 @@ test("gear merged into a skinned morph entry rides after the body and survives a
     var restored = { count: vertices.count, positions: Array.from(vertices.positions), revision: vertices.revision };
     ({ merged: merged, folded: folded, restored: restored });
   `));
-  const r6 = (a) => a.map((v) => Math.round(v * 1e6) / 1e6);
+  const r6 = (a: number[]) => a.map((v) => Math.round(v * 1e6) / 1e6);
   assert.equal(r.merged.count, r.merged.n + 3);
   assert.deepEqual(r6(r.merged.positions.slice(0, r.merged.n * 3)), r6(r.merged.body), "the body part is untouched");
   assert.deepEqual(r.merged.tail, [1, 2, 3, 4, 5, 6, 7, 8, 9], "the gear follows the body");
@@ -1114,7 +1121,7 @@ test("merged normals and tangents equal the unmerged ones for the body and for t
     ({ n: n, base: Array.from(f0.normals), baseT: Array.from(f0.tangents), heavy: Array.from(heavy.normals), heavyT: Array.from(heavy.tangents),
        afterMerge: afterMerge, afterFold: afterFold, afterSwap: afterSwap, bare: bare });
   `));
-  const r6 = (a) => a.map((v) => Math.round(v * 1e6) / 1e6);
+  const r6 = (a: number[]) => a.map((v) => Math.round(v * 1e6) / 1e6);
   assert.deepEqual(r6(r.afterMerge.head), r6(r.base), "the body normals survive the merge");
   assert.deepEqual(r6(r.afterMerge.headT), r6(r.baseT), "and its tangents");
   assert.deepEqual(r.afterMerge.tail, [0, 0, 1, 0, 0, 1, 0, 0, 1], "the gear keeps its own normals");

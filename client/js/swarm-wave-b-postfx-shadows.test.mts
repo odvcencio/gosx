@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { checkGPUBindings } from "./webgpu-binding-check.mts";
@@ -14,15 +15,26 @@ const ts = require("../runtime/node_modules/typescript");
 const ROOT = path.join(__dirname, "../..");
 const PASSES = "client/runtime/scene3d/webgpu-passes.ts";
 
-function transpile(relPath) {
+function transpile(relPath: string) {
   const src = fs.readFileSync(path.join(ROOT, relPath), "utf8");
   return ts.transpileModule(src, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText;
 }
 
+interface MockObject { id: number; desc: object }
+interface MockCalls {
+  pipelines: MockObject[];
+  renderPasses: { label?: string; passDesc: GPURenderPassDescriptor; draws: number }[];
+  computePasses: { label?: string; dispatches: [x: number, y?: number, z?: number][] }[];
+  bufferWrites: { buf: object; offset: number; byteLength: number }[];
+  textures: MockObject[]; buffers: MockObject[]; destroyed: object[];
+  draws: { type: "draw" | "drawIndexed"; count: number }[];
+  viewports: number[][]; scissors: number[][];
+}
+type MockDevice = ReturnType<typeof makeMockWebGPUDevice>["device"];
 function makeMockWebGPUDevice() {
-  const calls = {
+  const calls: MockCalls = {
     pipelines: [],
     renderPasses: [],
     computePasses: [],
@@ -38,65 +50,65 @@ function makeMockWebGPUDevice() {
   const device = checkGPUBindings({
     limits: { maxTextureDimension2D: 4096 },
     queue: {
-      writeBuffer(buf, offset, data) {
+      writeBuffer(buf: object, offset: number, data: ArrayBufferView) {
         calls.bufferWrites.push({ buf, offset, byteLength: data.byteLength });
       },
     },
-    createShaderModule(desc) { return { id: nextId++, desc }; },
-    createBindGroupLayout(desc) { return { id: nextId++, desc }; },
-    createPipelineLayout(desc) { return { id: nextId++, desc }; },
-    createBindGroup(desc) { return { id: nextId++, desc }; },
-    createSampler(desc) { return { id: nextId++, desc }; },
-    createBuffer(desc) {
+    createShaderModule(desc: GPUShaderModuleDescriptor) { return { id: nextId++, desc }; },
+    createBindGroupLayout(desc: GPUBindGroupLayoutDescriptor) { return { id: nextId++, desc }; },
+    createPipelineLayout(desc: GPUPipelineLayoutDescriptor) { return { id: nextId++, desc }; },
+    createBindGroup(desc: GPUBindGroupDescriptor) { return { id: nextId++, desc }; },
+    createSampler(desc: GPUSamplerDescriptor) { return { id: nextId++, desc }; },
+    createBuffer(desc: GPUBufferDescriptor) {
       const b = { id: nextId++, size: desc.size, desc, destroy() { calls.destroyed.push(this); } };
       calls.buffers.push(b);
       return b;
     },
-    createTexture(desc) {
+    createTexture(desc: GPUTextureDescriptor) {
       const t = {
         id: nextId++,
         desc,
-        createView(v) { return { textureId: t.id, viewDesc: v || {} }; },
+        createView(v?: GPUTextureViewDescriptor) { return { textureId: t.id, viewDesc: v || {} }; },
         destroy() { calls.destroyed.push(this); },
       };
       calls.textures.push(t);
       return t;
     },
-    createRenderPipeline(desc) {
+    createRenderPipeline(desc: GPURenderPipelineDescriptor) {
       const p = { id: nextId++, desc };
       calls.pipelines.push(p);
       return p;
     },
-    createComputePipeline(desc) {
+    createComputePipeline(desc: GPUComputePipelineDescriptor) {
       const p = { id: nextId++, desc };
       calls.pipelines.push(p);
       return p;
     },
-    createCommandEncoder(desc) {
+    createCommandEncoder(desc?: GPUCommandEncoderDescriptor) {
       return {
         desc,
-        beginRenderPass(passDesc) {
-          const rec = { label: passDesc.label, passDesc, draws: 0 };
+        beginRenderPass(passDesc: GPURenderPassDescriptor) {
+          const rec: MockCalls["renderPasses"][number] = { label: passDesc.label, passDesc, draws: 0 };
           calls.renderPasses.push(rec);
           return {
             setPipeline() {},
             setBindGroup() {},
             setVertexBuffer() {},
             setIndexBuffer() {},
-            setViewport(x, y, w, h) { calls.viewports.push([x, y, w, h]); },
-            setScissorRect(x, y, w, h) { calls.scissors.push([x, y, w, h]); },
-            draw(count) { rec.draws++; calls.draws.push({ type: "draw", count }); },
-            drawIndexed(count) { rec.draws++; calls.draws.push({ type: "drawIndexed", count }); },
+            setViewport(x: number, y: number, w: number, h: number) { calls.viewports.push([x, y, w, h]); },
+            setScissorRect(x: number, y: number, w: number, h: number) { calls.scissors.push([x, y, w, h]); },
+            draw(count: number) { rec.draws++; calls.draws.push({ type: "draw", count }); },
+            drawIndexed(count: number) { rec.draws++; calls.draws.push({ type: "drawIndexed", count }); },
             end() {},
           };
         },
-        beginComputePass(passDesc) {
-          const rec = { label: passDesc.label, dispatches: [] };
+        beginComputePass(passDesc: GPUComputePassDescriptor) {
+          const rec: MockCalls["computePasses"][number] = { label: passDesc.label, dispatches: [] };
           calls.computePasses.push(rec);
           return {
             setPipeline() {},
             setBindGroup() {},
-            dispatchWorkgroups(x, y, z) { rec.dispatches.push([x, y, z]); },
+            dispatchWorkgroups(x: number, y?: number, z?: number) { rec.dispatches.push([x, y, z]); },
             end() {},
           };
         },
@@ -107,9 +119,9 @@ function makeMockWebGPUDevice() {
   return { device, calls };
 }
 
-function loadWaveBContext(extraGlobals = {}) {
+function loadWaveBContext(extraGlobals: Context = {}) {
   const { device, calls } = makeMockWebGPUDevice();
-  const ctx = {
+  const ctx: Context = {
     window: { __gosx_scene3d_postfx_webgpu_api: {}, __gosx_scene3d_postfx_webgl_api: {} },
     globalThis: null,
     console,
@@ -132,8 +144,8 @@ function loadWaveBContext(extraGlobals = {}) {
     GPUBufferUsage: { UNIFORM: 0x40, COPY_DST: 0x8, COPY_SRC: 0x4, VERTEX: 0x20, STORAGE: 0x80 },
     GPUTextureUsage: { RENDER_ATTACHMENT: 0x10, TEXTURE_BINDING: 0x4, STORAGE_BINDING: 0x8 },
     GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
-    sceneNumber(v, f) { const n = Number(v); return Number.isFinite(n) ? n : f; },
-    sceneMat4MultiplyInto(out, a, b) {
+    sceneNumber(v: unknown, f: number) { const n = Number(v); return Number.isFinite(n) ? n : f; },
+    sceneMat4MultiplyInto(out: Float32Array, a: ArrayLike<number>, b: ArrayLike<number>) {
       for (let c = 0; c < 4; c++) {
         for (let r = 0; r < 4; r++) {
           out[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
@@ -141,10 +153,10 @@ function loadWaveBContext(extraGlobals = {}) {
       }
       return out;
     },
-    wgpuCreateValidatedPipeline(dev, kind, desc) {
+    wgpuCreateValidatedPipeline(dev: MockDevice, kind: string, desc: GPUComputePipelineDescriptor & GPURenderPipelineDescriptor) {
       return kind === "compute" ? dev.createComputePipeline(desc) : dev.createRenderPipeline(desc);
     },
-    wgpuRequirePipeline(p) { return p; },
+    wgpuRequirePipeline(p: object) { return p; },
     WGSL_FRAME_STRUCTS: "",
     WGSL_POINTS_SHADE: "",
     WGSL_POINTS_UNIFORM_FIELDS: "",
@@ -181,11 +193,11 @@ test("1. Horizon-Based GTAO: Jimenez 2016 slice integration, bilateral denoise &
   assert.equal(calls.renderPasses.length, 3);
   assert.equal(calls.renderPasses[0].label, "gosx-gtao-integrate");
   assert.equal(calls.renderPasses[1].label, "gosx-gtao-temporal");
-  assert.equal((calls.renderPasses[2] as any).label, "gosx-gtao-denoise");
+  assert.equal(calls.renderPasses[2].label, "gosx-gtao-denoise");
   assert.ok(gtao.aoView(), "exposes raw AO view");
 
   // Verify lazy postfx module wrapper delegates once __gosx_scene3d_postfx_webgpu_api.gtao is wired.
-  ctx.window.__gosx_scene3d_postfx_webgpu_api.gtao = (res, helpers) => ctx.wgpuCreateGTAO(res, helpers);
+  ctx.window.__gosx_scene3d_postfx_webgpu_api.gtao = (res: () => object, helpers?: object) => ctx.wgpuCreateGTAO(res, helpers);
   const lazyGTAO = ctx.wgpuPostfxGTAO(() => ({ device }));
   assert.equal(lazyGTAO.apply(encoder, { id: "in" }, { id: "out" }, { id: "depth" }, { kind: "gtao" }, { fov: 60 }, { width: 320, height: 180 }), true);
   gtao.dispose();
@@ -227,12 +239,12 @@ test("2. Ray-Marched SSR: Hi-Z pyramid, linear+binary march, edge fade, roughnes
 
 test("3. N-Light Shadow Atlas & Alpha-Cutout Depth-Discard Shadow Pass", () => {
   const { ctx, device, calls } = loadWaveBContext({
-    sceneWebGPUShadowDepthMatrix(m) { return new Float32Array(m); },
+    sceneWebGPUShadowDepthMatrix(m: ArrayLike<number>) { return new Float32Array(m); },
     sceneShadowLightSpaceMatrix() {
       return new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
     },
     sceneShadowCascadeBiasScale() { return 0.5; },
-    sceneNormalizeMaterialAlphaCutoff(v) {
+    sceneNormalizeMaterialAlphaCutoff(v: number | { cutoff?: number } | null | undefined) {
       if (typeof v === "number" && Number.isFinite(v) && v > 0) return v;
       if (v && typeof v === "object" && typeof v.cutoff === "number") return v.cutoff;
       return null;
@@ -296,8 +308,8 @@ test("3. N-Light Shadow Atlas & Alpha-Cutout Depth-Discard Shadow Pass", () => {
   assert.equal(atlasRenderer.stats().cachedTiles, 20);
   // Dirty/dynamic tile -> viewport+scissor tile clear & draw only dirty tile.
   plan.tiles[3].dynamic = true;
-  const drew = [];
-  assert.equal(atlasRenderer.renderTiles(encoder, plan, (_t, _v, idx) => drew.push(idx), { staticHash: "s1", dynamicHash: "d2", hasDynamicCasters: false }), 1);
+  const drew: number[] = [];
+  assert.equal(atlasRenderer.renderTiles(encoder, plan, (_t: object, _v: unknown, idx: number) => drew.push(idx), { staticHash: "s1", dynamicHash: "d2", hasDynamicCasters: false }), 1);
   assert.deepEqual(drew, [3]);
   assert.ok(calls.renderPasses.some((p) => p.label === "gosx-shadow-atlas-tile-clear"));
   // Two signs that change at once, as when a light crosses the middle, are news too.
@@ -443,8 +455,8 @@ test("5. WebGL2 Parity Helpers: Shadow Atlas, MSAA resolve & 16-sampler Detail+I
     scenePBRCreateProgramInfo() {},
     scenePBRProgramReady() { return true; },
     scenePBRRenderTruth() { return {}; },
-    sceneWaterUniformLocation(_gl, _prog, name) { return name; },
-    sceneDetailVariantKey(k, d) { return d ? k + "-detail" : k; },
+    sceneWaterUniformLocation(_gl: object, _prog: object, name: string) { return name; },
+    sceneDetailVariantKey(k: string, d: boolean) { return d ? k + "-detail" : k; },
     sceneDetailUniformData() { return new Float32Array(24); },
     sceneDetailTextureRecords() { return { masks: [], records: [] }; },
     sceneDetailShaderSource() { return ""; },
@@ -462,7 +474,10 @@ test("5. WebGL2 Parity Helpers: Shadow Atlas, MSAA resolve & 16-sampler Detail+I
   assert.equal(ctx.sceneWebGLPostReadsDepth("ssr"), true);
 
   // 5b. WebGL2 shadow atlas planning & FBO helper.
-  const glCalls = { rbs: [], blits: [], viewports: [], scissors: [], uniforms: [] };
+  const glCalls: {
+    rbs: { t: GLenum; s: GLsizei; fmt: GLenum; w: GLsizei; h: GLsizei }[]; blits: Record<string, number>[];
+    viewports: number[][]; scissors: number[][]; uniforms: [location: unknown, value: GLfloat][];
+  } = { rbs: [], blits: [], viewports: [], scissors: [], uniforms: [] };
   let read: unknown = null, draw: unknown = null;
   const offscreenDraws: unknown[] = [];
   const gl = {
@@ -474,7 +489,7 @@ test("5. WebGL2 Parity Helpers: Shadow Atlas, MSAA resolve & 16-sampler Detail+I
     TEXTURE_WRAP_S: 0x2802, TEXTURE_WRAP_T: 0x2803, NEAREST: 0x2600, CLAMP_TO_EDGE: 0x812F,
     COLOR_ATTACHMENT0: 0x8CE0, COLOR_ATTACHMENT1: 0x8CE1, DEPTH_ATTACHMENT: 0x8D00,
     COLOR_BUFFER_BIT: 0x4000, DEPTH_BUFFER_BIT: 0x0100, SCISSOR_TEST: 0x0C11, NONE: 0,
-    getParameter(p) {
+    getParameter(p: GLenum) {
       if (p === this.READ_FRAMEBUFFER_BINDING) return read;
       if (p === this.DRAW_FRAMEBUFFER_BINDING) return draw;
       return p === this.MAX_SAMPLES ? 4 : 16;
@@ -502,19 +517,19 @@ test("5. WebGL2 Parity Helpers: Shadow Atlas, MSAA resolve & 16-sampler Detail+I
     disable() {},
     clearDepth() {},
     clear() {},
-    renderbufferStorageMultisample(t, s, fmt, w, h) { glCalls.rbs.push({ t, s, fmt, w, h }); },
-    blitFramebuffer(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, mask, filter) {
+    renderbufferStorageMultisample(t: GLenum, s: GLsizei, fmt: GLenum, w: GLsizei, h: GLsizei) { glCalls.rbs.push({ t, s, fmt, w, h }); },
+    blitFramebuffer(sx0: GLint, sy0: GLint, sx1: GLint, sy1: GLint, dx0: GLint, dy0: GLint, dx1: GLint, dy1: GLint, mask: GLbitfield, filter: GLenum) {
       glCalls.blits.push({ sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, mask, filter });
     },
-    viewport(x, y, w, h) { glCalls.viewports.push([x, y, w, h]); },
-    scissor(x, y, w, h) { glCalls.scissors.push([x, y, w, h]); },
+    viewport(x: GLint, y: GLint, w: GLsizei, h: GLsizei) { glCalls.viewports.push([x, y, w, h]); },
+    scissor(x: GLint, y: GLint, w: GLsizei, h: GLsizei) { glCalls.scissors.push([x, y, w, h]); },
     createBuffer() { return {}; },
     bindBuffer() {},
     bufferData() {},
     bufferSubData() {},
     texImage3D() {},
     framebufferTextureLayer() {},
-    uniform1f(loc, v) { glCalls.uniforms.push([loc, v]); },
+    uniform1f(loc: unknown, v: GLfloat) { glCalls.uniforms.push([loc, v]); },
   };
 
   const glPlan = ctx.sceneWebGLPlanShadowAtlas([
@@ -620,13 +635,13 @@ test("skinned and morphed casters cut their shadows by the material's alpha cuto
 
 test("an instanced cutout finds its vertex streams when the driver links its program in the background", () => {
   const locations: Record<string, number> = { a_position: 0, a_uv: 2, a_instanceMatrix: 5, a_instanceColor: 9 };
-  const gl: any = { getAttribLocation: (_program: unknown, name: string) => locations[name] ?? -1 };
-  const ctx: any = vm.createContext({ WeakMap, Float32Array, Array, JSON, window: { __gosx_scene3d_shadows_api: {} } });
+  const gl = { getAttribLocation: (_program: unknown, name: string) => locations[name] ?? -1 };
+  const ctx: Context = vm.createContext({ WeakMap, Float32Array, Array, JSON, window: { __gosx_scene3d_shadows_api: {} } });
   vm.runInContext(transpile("client/runtime/scene3d/shadow-authored-gl.ts"), ctx);
   const nothing = () => null;
   let linked = false, waits = 0;
   // scenePBRDeferredProgramInfo returns this record while the driver links.
-  const info: any = { program: "authored", attributes: {}, uniforms: {} };
+  const info = { program: "authored", attributes: {}, uniforms: {} };
   const kit = [[], () => "hook", () => "", () => "", () => "", nothing, "", "", "", "", () => info, () => linked, () => false, nothing, nothing, nothing, nothing, () => false, () => 1, (v: number) => v];
   const authored = ctx.window.__gosx_scene3d_shadows_api.createSceneWebGLAuthoredShadows(gl, { pending: () => { waits++; } }, kit);
   const material = { alphaCutoff: 0.5, shaderLayout: { surface: {} } };
@@ -639,10 +654,10 @@ test("an instanced cutout finds its vertex streams when the driver links its pro
 
 test("a disposed WebGL2 renderer frees its shadow programs, stream buffers and atlas block", () => {
   const deleted: unknown[] = [], freed: unknown[] = [];
-  const gl: any = new Proxy({
+  const gl = new Proxy({
     createBuffer: () => ({ made: "buffer" }), deleteBuffer: (buffer: unknown) => deleted.push(buffer), getAttribLocation: () => 0,
   } as Record<string, unknown>, { get: (target, key: string) => key in target ? target[key] : () => null });
-  const ctx: any = vm.createContext({ WeakMap, Float32Array, Array, JSON, window: { __gosx_scene3d_shadows_api: {} } });
+  const ctx: Context = vm.createContext({ WeakMap, Float32Array, Array, JSON, window: { __gosx_scene3d_shadows_api: {} } });
   for (const file of ["webgl-shadow-atlas", "shadow-authored-gl"]) vm.runInContext(transpile("client/runtime/scene3d/" + file + ".ts"), ctx);
   const nothing = () => null, info = { program: "authored" };
   const kit = [[], () => "", nothing, nothing, nothing, nothing, "", "", "", "", () => info, () => true, () => false, nothing, nothing, nothing, nothing, () => false, () => 1, (v: number) => v];
@@ -661,7 +676,7 @@ test("a disposed WebGL2 renderer frees its shadow programs, stream buffers and a
 });
 
 test("fog lights take the exact sRGB curve", () => {
-  const ctx: any = vm.createContext({ sceneNumber: (value: any, fallback: number) => Number.isFinite(value) ? value : fallback, sceneColorRGBA: () => [0.5, 0.02, 1, 1] });
+  const ctx = vm.createContext({ sceneNumber: (value: unknown, fallback: number) => Number.isFinite(value) ? value : fallback, sceneColorRGBA: () => [0.5, 0.02, 1, 1] });
   vm.runInContext(transpile("client/js/bootstrap-src/15a2-scene-shadow-atlas-plan.ts"), ctx);
   const [light] = ctx.sceneFogLights({}, [{ kind: "point", color: "#80050a" }]);
   assert.deepEqual(Array.from(light.color as number[], (value) => value.toFixed(5)), ["0.21404", "0.00155", "1.00000"]);

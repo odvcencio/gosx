@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { checkGPUBindings } from "./webgpu-binding-check.mts";
@@ -18,7 +19,7 @@ const ts = createRequire(path.join(__dirname, "..", "runtime", "package.json"))(
 const scene3DDir = path.resolve(__dirname, "..", "runtime", "scene3d");
 const bootstrapSrcDir = path.join(__dirname, "bootstrap-src");
 
-function transpileTS(source, fileName) {
+function transpileTS(source: string, fileName: string) {
   return ts.transpileModule(source, {
     fileName,
     compilerOptions: {
@@ -30,13 +31,13 @@ function transpileTS(source, fileName) {
 }
 
 test("a WebGL2 transparency pass that is resized leaves no GPU object behind", () => {
-  const context: any = vm.createContext({ window: {}, console });
+  const context: Context = vm.createContext({ window: {}, console });
   for (const name of ["screen-fx.ts", "screen-fx-mesh-gl.ts"]) vm.runInContext(transpileTS(fs.readFileSync(path.join(scene3DDir, name), "utf8"), name), context);
   const alive: Record<string, number> = {};
   // Every call succeeds; createX and deleteX count the objects alive.
-  const gl: any = new Proxy({}, { get: (_, name: string) => {
+  const gl = new Proxy({}, { get: (_, name: string) => {
     if (/^[A-Z]/.test(name)) return name;
-    return (...args: any[]) => {
+    return (...args: unknown[]) => {
       const [, verb, kind] = /^(create|delete)(.+)$/.exec(name) || [];
       if (verb && (verb === "create" || args[0])) alive[kind!] = (alive[kind!] || 0) + (verb === "create" ? 1 : -1);
       return name === "getError" ? 0 : { name };
@@ -80,7 +81,7 @@ test("retained WebGL2 VAOs use the uploaded index count and rebuild on a revisio
     renderer.render(bundle, { width: canvas.width, height: canvas.height });
     return gl.ops.slice(start);
   };
-  const indexCounts = (ops) => ops.filter(([name]) => name === "drawElements").map(op => op[2]);
+  const indexCounts = (ops: ReturnType<typeof render>) => ops.filter(([name]) => name === "drawElements").map(op => op[2]);
   assert.deepEqual(indexCounts(render()), [3]);
   vertices.indices = new U32([0, 1, 2, 2, 1, 0]);
   assert.deepEqual(indexCounts(render()), [3], "the retained VAO still has three uploaded indices");
@@ -93,15 +94,15 @@ test("retained WebGL2 VAOs use the uploaded index count and rebuild on a revisio
 
 test("WebGL2 UBO materials bind the baked lobe atlas and Selena recompiles changed specialization values", () => {
   const baked = { texture: {}, mask: 17 };
-  const binds = [];
+  const binds: unknown[][] = [];
   const ctx = vm.createContext({
-    window: {}, sceneBackendRegistry: { register() {} }, sceneNumber: (n, d) => n ?? d,
-    clamp01: (n) => Math.min(1, Math.max(0, n)),
+    window: {}, sceneBackendRegistry: { register() {} }, sceneNumber: (n: number | undefined, d: number) => n ?? d,
+    clamp01: (n: number) => Math.min(1, Math.max(0, n)),
   });
   vm.runInContext(transpileTS(readSceneRendererBackendSrc("webgl"), "webgl-backend.ts"), ctx);
   ctx.sceneWebGLPreparePBRLobeAtlas = () => baked;
-  ctx.scenePBRBindTexture = (_gl, unit, texture, target) => binds.push([unit, texture, target]);
-  const gl = { TEXTURE_2D_ARRAY: 0x8c1a, uniform1i: (uniform, value) => binds.push([uniform, value]) };
+  ctx.scenePBRBindTexture = (_gl: unknown, unit: number, texture: object, target: number) => binds.push([unit, texture, target]);
+  const gl = { TEXTURE_2D_ARRAY: 0x8c1a, uniform1i: (uniform: string, value: number) => binds.push([uniform, value]) };
   const mask = ctx.sceneWebGLUploadPBRLobeUniforms(gl, { pbrLobeMaps: "atlas" }, {}, {}, { ready: true });
   const bytes = new ArrayBuffer(192);
   const ubo = { f32: new Float32Array(bytes), u32: new Uint32Array(bytes) };
@@ -109,7 +110,7 @@ test("WebGL2 UBO materials bind the baked lobe atlas and Selena recompiles chang
   assert.equal(ubo.u32[45], baked.mask);
   assert.deepEqual(binds, [[15, baked.texture, gl.TEXTURE_2D_ARRAY], ["atlas", 15]]);
 
-  ctx.sceneWebGLCreateSelenaSurfaceProgram = (_gl, material) => ({
+  ctx.sceneWebGLCreateSelenaSurfaceProgram = (_gl: unknown, material: object) => ({
     program: { source: ctx.sceneWebGLSelenaEmitOverrides(material, "fragment", "") },
   });
   ctx.scenePBRProgramFailed = () => false;
@@ -131,18 +132,74 @@ test("WebGL2 UBO materials bind the baked lobe atlas and Selena recompiles chang
   assert.equal(lookup(), first);
 });
 
+interface MockBuffer {
+  __id: number; label: string; size: number; usage: number; destroyed: boolean;
+  getMappedRange(): ArrayBuffer;
+  unmap(): void;
+  destroy(): void;
+}
+interface MockTexture {
+  __id: number; label: string; size: GPUExtent3D; destroyed: boolean;
+  createView(desc?: GPUTextureViewDescriptor): object;
+  destroy(): void;
+}
+interface MockBinding { binding: number; resource: { buffer?: MockBuffer } }
+interface MockBindGroup { __id: number; label: string; entries: MockBinding[] }
+interface MockRenderPassDescriptor { colorAttachments: { loadOp: string; storeOp: string }[]; depthStencilAttachment: { view: object } }
+interface MockRenderPass {
+  desc: MockRenderPassDescriptor; draws: { kind: string; v?: number; ic?: number; i: number }[];
+  setPipeline(): void; setBindGroup(): void; setVertexBuffer(): void; setIndexBuffer(): void; setViewport(): void; setScissorRect(): void;
+  draw(v: number, i?: number): void;
+  drawIndexed(ic: number, i?: number): void;
+  end(): void;
+}
+// A bind group and a dispatch go into one list, in the order of the calls.
+interface MockDispatch { idx?: number; bg?: MockBindGroup; offsets?: ArrayLike<number>; x?: number; y?: number; z?: number; indirect?: boolean }
+interface MockComputePass {
+  desc: { label: string }; dispatches: MockDispatch[];
+  setPipeline(): void;
+  setBindGroup(idx: number, bg: MockBindGroup, offsets?: ArrayLike<number>): void;
+  dispatchWorkgroups(x: number, y?: number, z?: number): void;
+  dispatchWorkgroupsIndirect(): void;
+  end(): void;
+}
+interface MockDevice {
+  features: Set<string>;
+  limits: Record<string, number>;
+  queue: {
+    writeBuffer(buf: MockBuffer, offset: number, data: ArrayBufferView, dataOffset?: number, size?: number): void;
+    writeTexture(dst: object, data: ArrayBufferView, layout: GPUTexelCopyBufferLayout, size: GPUExtent3D): void;
+    submit(): void;
+  };
+  createShaderModule(desc: GPUShaderModuleDescriptor): object;
+  createBuffer(desc?: Partial<GPUBufferDescriptor>): MockBuffer;
+  createTexture(desc?: Partial<GPUTextureDescriptor>): MockTexture;
+  createSampler(): object;
+  createBindGroupLayout(desc: object): object;
+  createPipelineLayout(desc: object): object;
+  createBindGroup(desc: { label?: string; entries?: MockBinding[] }): MockBindGroup;
+  createRenderPipeline(desc: object): object;
+  createComputePipeline(desc: object): object;
+  createCommandEncoder(): {
+    beginRenderPass(desc: MockRenderPassDescriptor): MockRenderPass;
+    beginComputePass(desc: { label: string }): MockComputePass;
+    copyTextureToTexture(): void; copyBufferToBuffer(): void;
+    finish(): object;
+  };
+}
+
 function makeMockDevice() {
-  const destroyedBuffers = [];
-  const destroyedTextures = [];
-  const bindGroupLayouts = [];
-  const bindGroups = [];
-  const renderPasses = [];
-  const computePasses = [];
-  const writeBufferCalls = [];
-  const writeTextureCalls = [];
+  const destroyedBuffers: MockBuffer[] = [];
+  const destroyedTextures: MockTexture[] = [];
+  const bindGroupLayouts: object[] = [];
+  const bindGroups: MockBindGroup[] = [];
+  const renderPasses: MockRenderPass[] = [];
+  const computePasses: MockComputePass[] = [];
+  const writeBufferCalls: { buf: MockBuffer; offset: number; byteLength: number; dataOffset?: number; size?: number }[] = [];
+  const writeTextureCalls: object[] = [];
   let nextId = 1;
 
-  const device = checkGPUBindings({
+  const device = checkGPUBindings<MockDevice>({
     features: new Set(["timestamp-query", "shader-f16"]),
     limits: {
       minUniformBufferOffsetAlignment: 256,
@@ -162,7 +219,7 @@ function makeMockDevice() {
       return { label: desc?.label || "", code: desc?.code || "" };
     },
     createBuffer(desc = {}) {
-      const buf = {
+      const buf: MockBuffer = {
         __id: nextId++,
         label: desc.label || "",
         size: desc.size || 256,
@@ -180,7 +237,7 @@ function makeMockDevice() {
       return buf;
     },
     createTexture(desc = {}) {
-      const tex = {
+      const tex: MockTexture = {
         __id: nextId++,
         label: desc.label || "",
         size: desc.size || { width: 64, height: 64 },
@@ -212,8 +269,8 @@ function makeMockDevice() {
     createCommandEncoder() {
       return {
         beginRenderPass(desc) {
-          const draws = [];
-          const pass = {
+          const draws: MockRenderPass["draws"] = [];
+          const pass: MockRenderPass = {
             desc,
             draws,
             setPipeline() {},
@@ -230,8 +287,8 @@ function makeMockDevice() {
           return pass;
         },
         beginComputePass(desc) {
-          const dispatches = [];
-          const pass = {
+          const dispatches: MockDispatch[] = [];
+          const pass: MockComputePass = {
             desc,
             dispatches,
             setPipeline() {},
@@ -263,8 +320,8 @@ function makeMockDevice() {
   };
 }
 
-function loadScene3DModules(files) {
-  const windowObj = {
+function loadScene3DModules(files: string[]) {
+  const windowObj: Context = {
     __gosx_scene3d_api: {},
     __gosx_scene3d_asset_ext: {},
     __gosx_scene3d_selena: {},
@@ -285,9 +342,9 @@ function loadScene3DModules(files) {
     GPUTextureUsage: { COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 },
     GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
     GPUColorWrite: { ALL: 15 },
-    sceneNumber: (v, d = 0) => (typeof v === "number" && Number.isFinite(v) ? v : d),
-    sceneClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)),
-    sceneColorRGBA: (c, fb = [1, 1, 1, 1]) => (Array.isArray(c) ? c : fb),
+    sceneNumber: (v: unknown, d = 0) => (typeof v === "number" && Number.isFinite(v) ? v : d),
+    sceneClamp: (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v)),
+    sceneColorRGBA: (c: unknown, fb = [1, 1, 1, 1]) => (Array.isArray(c) ? c : fb),
     sceneMat4Identity: () => new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]),
     sceneMat4Multiply: () => new Float32Array(16),
     sceneMat4Inverse: () => new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]),
@@ -388,9 +445,9 @@ test("pathtracer caps its bound storage buffers at 1080p and again after resize"
   const mock = makeMockDevice();
   const limit = 128 * 1024 * 1024;
   mock.device.limits.maxStorageBufferBindingSize = limit;
-  const allocated = [];
+  const allocated: GPUBufferDescriptor[] = [];
   const createBuffer = mock.device.createBuffer;
-  mock.device.createBuffer = (desc) => {
+  mock.device.createBuffer = (desc: GPUBufferDescriptor) => {
     if (desc.usage & 128) {
       assert.ok(desc.size <= limit, desc.label);
       allocated.push(desc);
@@ -400,7 +457,7 @@ test("pathtracer caps its bound storage buffers at 1080p and again after resize"
   const controller = api.createController(mock.device, { config: { enabled: true, width: 1920, height: 1080 } });
   let stats = controller.getStats();
   assert.ok(stats.width < 1920 && stats.height < 1080);
-  assert.equal(allocated.find(d => d.label.endsWith("-gbuffer")).size, stats.width * stats.height * 80);
+  assert.equal(allocated.find(d => d.label!.endsWith("-gbuffer"))!.size, stats.width * stats.height * 80);
   controller.resize(3840, 2160);
   stats = controller.getStats();
   assert.ok(stats.width * stats.height * 80 <= limit);
@@ -456,7 +513,7 @@ test("hair-sss uses separate H/V SSS uniform buffers, depth-delta transmittance,
     inputColorView: colorView, depthView, normalRoughnessView: nrView, width: 64, height: 64 });
   assert.equal(normalsOnly.sssExecuted, false);
   for (const pass of mock.computePasses.filter(p => p.desc.label.includes("sss-"))) {
-    assert.equal(pass.dispatches.find(d => d.bg)?.bg.entries.find(e => e.binding === 3).resource, sssMaskView);
+    assert.equal(pass.dispatches.find(d => d.bg)?.bg!.entries.find(e => e.binding === 3)!.resource, sssMaskView);
   }
   assert.ok(mock.computePasses.length >= 2, "SSS must run separate H and V compute passes");
 
@@ -503,8 +560,8 @@ test("elio-synth allocates per-mip uniform slots and wires _elioSynthTextures", 
     assert.equal(w.offset % 256, 0, "per-mip uniform offset must obey 256-byte alignment");
   }
 
-  const mat = { id: "m1", elioSynth: recipe, texture: "gosx:synth:proc-stone" };
-  const tc = new Map();
+  const mat: { id: string; elioSynth: object; texture: string; _elioSynthTextures?: object } = { id: "m1", elioSynth: recipe, texture: "gosx:synth:proc-stone" };
+  const tc: Map<string, object> & { _elioSynthTextures?: object } = new Map();
   api.ensureSynthesizedMaterials({ device: mock.device, encoder: enc, materials: [mat], textureCache: tc, owner });
   assert.ok(tc._elioSynthTextures || mat._elioSynthTextures, "material synth texture resolution wired into _elioSynthTextures");
   synth.dispose();
@@ -548,10 +605,10 @@ test("elio-vfx supports creating its own render pass and renders visible billboa
   const resized = mock.device.createTexture().createView();
   api.stepAndRenderVFX({ ...frame, depthView: resized, depthAttachmentView: resized });
   const simulation = mock.computePasses.filter(p => p.desc.label.endsWith("sim-compact"));
-  const boundDepth = pass => pass.dispatches.find(d => d.bg).bg.entries.find(e => e.binding === 7).resource;
+  const boundDepth = (pass: MockComputePass) => pass.dispatches.find(d => d.bg)!.bg!.entries.find(e => e.binding === 7)!.resource;
   assert.equal(boundDepth(simulation[0]), depthView);
   assert.equal(boundDepth(simulation[2]), resized);
-  assert.equal(mock.renderPasses.at(-1).desc.depthStencilAttachment.view, resized);
+  assert.equal(mock.renderPasses.at(-1)!.desc.depthStencilAttachment.view, resized);
   api.disposeDevice(owner);
 });
 
@@ -625,15 +682,15 @@ test("WebGL2 UBOs, direct-VAO UV1, Selena v3 overrides, color0/uv1 safeDispose, 
   // 1. Legacy thickLineProgram & all 10 thickLineBuffers disposal
   const ctxLegacy = vm.createContext({ window: {} });
   vm.runInContext(transpileTS(legacySrc, "16e-scene-webgl-legacy.ts"), ctxLegacy);
-  const deletedPrograms = [];
-  const deletedBuffers = [];
+  const deletedPrograms: { id: string }[] = [];
+  const deletedBuffers: { id: number }[] = [];
   const glLegacy = {
-    deleteProgram(p) { deletedPrograms.push(p); },
-    deleteBuffer(b) { deletedBuffers.push(b); },
+    deleteProgram(p: { id: string }) { deletedPrograms.push(p); },
+    deleteBuffer(b: { id: number }) { deletedBuffers.push(b); },
     deleteVertexArray() {},
     deleteTexture() {},
   };
-  const fakeThickBufs = {};
+  const fakeThickBufs: Record<string, { id: number }> = {};
   for (let i = 0; i < 10; i++) fakeThickBufs["k" + i] = { id: i };
   ctxLegacy.disposeSceneWebGLRenderer(glLegacy, { id: "main" }, {
     fallbackBuffers: {},
@@ -660,11 +717,11 @@ test("WebGL2 UBOs, direct-VAO UV1, Selena v3 overrides, color0/uv1 safeDispose, 
 // A uniform keeps its value, so the line shift must be written back to zero
 // when temporal smoothing stops.
 test("legacy WebGL lines drop the sub-pixel shift when temporal smoothing stops", () => {
-  const ctx: any = vm.createContext({ window: {} });
+  const ctx = vm.createContext({ window: {} });
   vm.runInContext(transpileTS(fs.readFileSync(path.join(bootstrapSrcDir, "16e-scene-webgl-legacy.ts"), "utf8"), "16e-scene-webgl-legacy.ts"), ctx);
   let jitter: number[] = [];
   const gl = { uniform2f: (name: string, x: number, y: number) => { if (name === "u_jitter") jitter = [x, y]; } };
-  const canvas: any = { width: 320, height: 240, clipJitter: [0.01, -0.02] };
+  const canvas: { width: number; height: number; clipJitter: number[] | null } = { width: 320, height: 240, clipJitter: [0.01, -0.02] };
   const draw = () => ctx.applySceneLegacyCamera(gl, canvas, { x: 0, y: 0, z: 4, fov: 50 }, null, null, null, null, null, "u_jitter");
   draw();
   assert.deepEqual(jitter, [0.01, -0.02]);

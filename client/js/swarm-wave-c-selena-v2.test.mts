@@ -1,4 +1,5 @@
 import test from "node:test";
+import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -17,7 +18,7 @@ const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.t
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const fixtureDir = path.join(__dirname, "testdata", "selena-surface");
 
-function rendererContext(backend) {
+function rendererContext(backend: "webgl" | "webgpu") {
   const env = createContext({});
   for (const file of [
     "10-runtime-primitives.ts",
@@ -40,7 +41,7 @@ function rendererContext(backend) {
   return env.context;
 }
 
-function validateGLSL(t, source, ext) {
+function validateGLSL(t: TestContext, source: string, ext: string) {
   try {
     execFileSync("glslangValidator", ["--version"], { stdio: "ignore" });
   } catch {
@@ -57,8 +58,19 @@ function validateGLSL(t, source, ext) {
   }
 }
 
-function makeSurfaceV2Material(opts = {}) {
-  const layout = JSON.parse(fs.readFileSync(path.join(fixtureDir, "rock.layout.json"), "utf8"));
+interface SurfaceV2Options { outputs?: string[]; abi?: string; noParams?: boolean; displace?: boolean; displaceGLSL?: string; displaceWGSL?: string }
+interface SurfaceLayout {
+  surface: { version?: number; outputs?: string[]; abi?: string; displace?: boolean };
+  uniformBlock: { size: number; fields: object[]; defaults: unknown[] };
+}
+interface SurfaceMaterial {
+  kind: string; shaderBackend: string; shaderLayout: SurfaceLayout;
+  customFragment: string; customFragmentWGSL: string; customVertex?: string; customVertexWGSL?: string;
+  customUniforms: Record<string, string | number | number[]>;
+}
+
+function makeSurfaceV2Material(opts: SurfaceV2Options = {}) {
+  const layout: SurfaceLayout = JSON.parse(fs.readFileSync(path.join(fixtureDir, "rock.layout.json"), "utf8"));
   layout.surface.version = 2;
   layout.surface.outputs = opts.outputs || [
     "clearcoatRoughness",
@@ -151,7 +163,7 @@ function makeSurfaceV2Material(opts = {}) {
       .replace(/selena_roughness/g, "0.5");
   }
 
-  const mat = {
+  const mat: SurfaceMaterial = {
     kind: "custom",
     shaderBackend: "selena",
     shaderLayout: layout,
@@ -294,18 +306,18 @@ test("WebGPU selenaDisplace composes before model/wind transforms and exposes ti
   assert.match(noParamVert, /struct SelenaDisplaceFrame/);
   assert.match(noParamVert, /selenaDisplace\(gosxPos, gosxNorm, gosxUV, selenaDisplaceFrame\.gosxDisplaceTime\.x\)/);
 
-  const writes = [];
+  const writes: [buffer: object, offset: number, values: number[]][] = [];
   const device = checkGPUBindings({
     queue: {
-      writeBuffer(buffer, offset, data, start = 0, size = data.length) {
+      writeBuffer(buffer: object, offset: number, data: Float32Array, start = 0, size = data.length) {
         writes.push([buffer, offset, Array.from(data.subarray(start, start + size))]);
       },
     },
-    createBuffer: (desc) => ({ desc, destroy() {} }),
-    createBindGroupLayout: (desc) => ({ desc }),
-    createPipelineLayout: (desc) => ({ desc }),
-    createShaderModule: (desc) => ({ desc }),
-    createBindGroup: (desc) => ({ desc }),
+    createBuffer: (desc: object) => ({ desc, destroy() {} }),
+    createBindGroupLayout: (desc: object) => ({ desc }),
+    createPipelineLayout: (desc: object) => ({ desc }),
+    createShaderModule: (desc: object) => ({ desc }),
+    createBindGroup: (desc: object) => ({ desc }),
   });
   const resources = c.sceneWebGPUSelenaSurfaceResources();
   const variant = c.sceneWebGPUSelenaSurfaceVariant(
@@ -332,22 +344,23 @@ test("WebGPU selenaDisplace composes before model/wind transforms and exposes ti
 test("Runtime surface warmup and cache telemetry counters work on both WebGL2 and WebGPU", () => {
   // WebGL2 cache warmup + stats + u_time upload
   const wgl = rendererContext("webgl");
-  const uploaded = [];
-  const gl = new Proxy({
+  type ScalarUniform = "u_time" | "selena_roughness";
+  const uploaded: ([name: ScalarUniform, value: number] | [name: "selena_tint", value: number[]])[] = [];
+  const gl = new Proxy<Record<string | symbol, unknown>>({
     VERTEX_SHADER: 35633,
     FRAGMENT_SHADER: 35632,
     COMPILE_STATUS: 35713,
     LINK_STATUS: 35714,
-    createShader: (type) => ({ type }),
+    createShader: (type: number) => ({ type }),
     shaderSource: () => {},
     getShaderParameter: () => true,
     createProgram: () => ({}),
     getProgramParameter: () => true,
     getExtension: () => null,
     getAttribLocation: () => 0,
-    getUniformLocation: (_p, name) => name,
-    uniform1f: (loc, v) => uploaded.push([loc, v]),
-    uniform3fv: (loc, v) => uploaded.push([loc, Array.from(v)]),
+    getUniformLocation: (_p: object, name: string) => name,
+    uniform1f: (loc: ScalarUniform, v: number) => uploaded.push([loc, v]),
+    uniform3fv: (loc: "selena_tint", v: Iterable<number>) => uploaded.push([loc, Array.from(v)]),
   }, { get: (target, key) => (key in target ? target[key] : () => null) });
 
   const cache = new Map();
@@ -357,7 +370,7 @@ test("Runtime surface warmup and cache telemetry counters work on both WebGL2 an
 
   const prog = wgl.sceneWebGLSelenaSurfaceProgram(gl, cache, matDisplace, false);
   assert.ok(prog && prog.surfaceTime === "u_time");
-  wgl.sceneWebGLUploadSelenaSurface(gl, prog, matDisplace, (_m, _l, field) => (field.name === "time" ? 7.25 : matDisplace.customUniforms[field.name]));
+  wgl.sceneWebGLUploadSelenaSurface(gl, prog, matDisplace, (_m: object, _l: object, field: { name: string }) => (field.name === "time" ? 7.25 : matDisplace.customUniforms[field.name]));
   assert.ok(uploaded.some(([loc, v]) => loc === "u_time" && Math.abs(v - 7.25) < 1e-6));
 
   const coldMat = makeSurfaceV2Material({ outputs: ["iridescence"] });
@@ -374,11 +387,11 @@ test("Runtime surface warmup and cache telemetry counters work on both WebGL2 an
   wgpu.GPUBufferUsage = { UNIFORM: 64, COPY_DST: 8 };
   const device = checkGPUBindings({
     queue: { writeBuffer() {} },
-    createBuffer: (desc) => ({ desc, destroy() {} }),
-    createBindGroupLayout: (desc) => ({ desc }),
-    createPipelineLayout: (desc) => ({ desc }),
-    createShaderModule: (desc) => ({ desc }),
-    createBindGroup: (desc) => ({ desc }),
+    createBuffer: (desc: object) => ({ desc, destroy() {} }),
+    createBindGroupLayout: (desc: object) => ({ desc }),
+    createPipelineLayout: (desc: object) => ({ desc }),
+    createShaderModule: (desc: object) => ({ desc }),
+    createBindGroup: (desc: object) => ({ desc }),
   });
   const resources = wgpu.sceneWebGPUSelenaSurfaceResources();
   const fragBase = vm.runInContext("WGSL_PBR_FRAGMENT", wgpu);

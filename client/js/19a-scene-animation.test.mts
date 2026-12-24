@@ -29,13 +29,15 @@ const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("t
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
 
-function readSource(name) {
+type Context = import("node:vm").Context;
+
+function readSource(name: string) {
   if (name.endsWith("mount-webgl.ts")) return readSceneMountWebGLSource();
   return fs.readFileSync(name.startsWith("../") ? path.join(__dirname, name) : path.join(srcDir, name), "utf8");
 }
 
 function createMixerContext() {
-  const sandbox = {
+  const sandbox: Context = {
     __gosx_scene3d_api: {},
     console: { warn: () => {}, error: () => {}, log: () => {} },
     Math,
@@ -57,7 +59,7 @@ function createMixerContext() {
   return { context, sandbox };
 }
 
-function run(context, expression) {
+function run(context: Context, expression: string) {
   return JSON.parse(JSON.stringify(vm.runInContext(expression, context)));
 }
 
@@ -252,7 +254,7 @@ test("quaternion interpolation preserves shortest paths and permits either input
         return { same: sceneAnimSlerpQuatInto(out, a, b, ${t}) === out, value: out };
       })()`);
       assert.equal(actual.same, true);
-      actual.value.forEach((value, index) => assert.ok(Math.abs(value - expected[index]) < 1e-12));
+      actual.value.forEach((value: number, index: number) => assert.ok(Math.abs(value - expected[index]) < 1e-12));
     }
   }
 });
@@ -272,7 +274,7 @@ test("weighted clip blending reuses its owned result and preserves incoming samp
     assert.equal(result.totalWeight, 2);
     assert.deepEqual(result.incoming, result.before);
     const expected = property === "rotation" ? [0, 0, Math.SQRT1_2, Math.SQRT1_2] : [1, 2, 3, 4, 5];
-    result.value.forEach((value, index) => assert.ok(Math.abs(value - expected[index]) < 1e-12));
+    result.value.forEach((value: number, index: number) => assert.ok(Math.abs(value - expected[index]) < 1e-12));
   }
 });
 
@@ -873,8 +875,8 @@ test("active clip ownership preserves order, mutable playback and removal lifecy
   })()`);
   assert.deepEqual(result.updated, [[1, 0.75], [2, 0.5]], "updating options must retain time and blend order");
   assert.deepEqual(result.restarted, [[2, 0.75], [1, 0.25]], "an immediate stop and replay begins at the end");
-  assert.deepEqual(result.fading.map(value => value[0]), [2, 1, 3]);
-  assert.deepEqual(result.afterFade.map(value => value[0]), [1, 3], "deleting a finished entry must not skip its successor");
+  assert.deepEqual(result.fading.map((value: number[]) => value[0]), [2, 1, 3]);
+  assert.deepEqual(result.afterFade.map((value: number[]) => value[0]), [1, 3], "deleting a finished entry must not skip its successor");
   assert.equal(result.removed, false);
   assert.deepEqual(result.stopped, []);
   // A non-looping clip that overshoots emits its terminal key on the

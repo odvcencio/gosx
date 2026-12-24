@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { checkGPUBindings } from "./webgpu-binding-check.mts";
@@ -19,15 +20,36 @@ function loadTypeScript() {
 
 const ts = loadTypeScript();
 
-function transpile(relPath) {
+function transpile(relPath: string) {
   const src = fs.readFileSync(path.join(ROOT, relPath), "utf8");
   return ts.transpileModule(src, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText;
 }
 
-function makeMockWebGPUDevice(opts = {}) {
-  const calls = {
+interface Recorded<D> { id: number; desc: D }
+interface MockBuffer extends Recorded<GPUBufferDescriptor> { size: number; destroy(): void }
+type LayoutDescriptor = GPUBindGroupLayoutDescriptor & { entries: GPUBindGroupLayoutEntry[] };
+interface RecordedDraw { type: string; count?: number; bufId?: number; offset?: number }
+interface RecordedRect { label?: string; x: number; y: number; w: number; h: number }
+interface RecordedRenderPass { label?: string; passDesc: GPURenderPassDescriptor; draws: RecordedDraw[]; ended: boolean }
+interface RecordedComputePass {
+  label?: string; hasTimestampWrites: boolean; passDesc: GPUComputePassDescriptor;
+  dispatches: [x: number, y?: number, z?: number][]; ended: boolean;
+}
+interface MockCalls {
+  shaderModules: Recorded<GPUShaderModuleDescriptor>[]; bindGroupLayouts: Recorded<LayoutDescriptor>[];
+  pipelineLayouts: object[]; bindGroups: Recorded<GPUBindGroupDescriptor>[]; pipelines: object[];
+  buffers: MockBuffer[]; textures: Recorded<GPUTextureDescriptor>[]; samplers: object[]; destroyed: object[];
+  bufferWrites: { bufId: number; label?: string; offset: number; byteLength: number }[];
+  textureWrites: { dst: GPUTexelCopyTextureInfo; byteLength: number; layout: GPUTexelCopyBufferLayout; size: GPUExtent3D }[];
+  renderPasses: RecordedRenderPass[]; computePasses: RecordedComputePass[];
+  draws: RecordedDraw[]; viewports: RecordedRect[]; scissors: RecordedRect[];
+}
+interface MockDeviceOptions { features?: string[]; maxStorageBuffersPerShaderStage?: number; maxStorageBuffersInVertexStage?: number }
+
+function makeMockWebGPUDevice(opts: MockDeviceOptions = {}) {
+  const calls: MockCalls = {
     shaderModules: [],
     bindGroupLayouts: [],
     pipelineLayouts: [],
@@ -56,7 +78,7 @@ function makeMockWebGPUDevice(opts = {}) {
     },
     features: featureSet,
     queue: {
-      writeBuffer(buf, offset, data) {
+      writeBuffer(buf: MockBuffer, offset: number, data: ArrayBufferView) {
         calls.bufferWrites.push({
           bufId: buf.id,
           label: buf.desc && buf.desc.label,
@@ -64,36 +86,36 @@ function makeMockWebGPUDevice(opts = {}) {
           byteLength: data.byteLength,
         });
       },
-      writeTexture(dst, data, layout, size) {
+      writeTexture(dst: GPUTexelCopyTextureInfo, data: ArrayBufferView, layout: GPUTexelCopyBufferLayout, size: GPUExtent3D) {
         calls.textureWrites.push({ dst, byteLength: data.byteLength, layout, size });
       },
     },
-    createShaderModule(desc) {
+    createShaderModule(desc: GPUShaderModuleDescriptor) {
       const m = { id: nextId++, desc };
       calls.shaderModules.push(m);
       return m;
     },
-    createBindGroupLayout(desc) {
+    createBindGroupLayout(desc: LayoutDescriptor) {
       const l = { id: nextId++, desc };
       calls.bindGroupLayouts.push(l);
       return l;
     },
-    createPipelineLayout(desc) {
+    createPipelineLayout(desc: GPUPipelineLayoutDescriptor) {
       const l = { id: nextId++, desc };
       calls.pipelineLayouts.push(l);
       return l;
     },
-    createBindGroup(desc) {
+    createBindGroup(desc: GPUBindGroupDescriptor) {
       const bg = { id: nextId++, desc };
       calls.bindGroups.push(bg);
       return bg;
     },
-    createSampler(desc) {
+    createSampler(desc: GPUSamplerDescriptor) {
       const s = { id: nextId++, desc };
       calls.samplers.push(s);
       return s;
     },
-    createBuffer(desc) {
+    createBuffer(desc: GPUBufferDescriptor) {
       const b = {
         id: nextId++,
         size: desc.size,
@@ -105,11 +127,11 @@ function makeMockWebGPUDevice(opts = {}) {
       calls.buffers.push(b);
       return b;
     },
-    createTexture(desc) {
+    createTexture(desc: GPUTextureDescriptor) {
       const t = {
         id: nextId++,
         desc,
-        createView(v) {
+        createView(v?: GPUTextureViewDescriptor) {
           return { id: nextId++, textureId: t.id, label: desc && desc.label, viewDesc: v || {} };
         },
         destroy() {
@@ -119,42 +141,42 @@ function makeMockWebGPUDevice(opts = {}) {
       calls.textures.push(t);
       return t;
     },
-    createRenderPipeline(desc) {
+    createRenderPipeline(desc: GPURenderPipelineDescriptor) {
       const p = { id: nextId++, kind: "render", desc };
       calls.pipelines.push(p);
       return p;
     },
-    createComputePipeline(desc) {
+    createComputePipeline(desc: GPUComputePipelineDescriptor) {
       const p = { id: nextId++, kind: "compute", desc };
       calls.pipelines.push(p);
       return p;
     },
-    createCommandEncoder(desc) {
+    createCommandEncoder(desc?: GPUCommandEncoderDescriptor) {
       return {
         desc,
-        beginRenderPass(passDesc) {
-          const rec = { label: passDesc.label, passDesc, draws: [], ended: false };
+        beginRenderPass(passDesc: GPURenderPassDescriptor) {
+          const rec: RecordedRenderPass = { label: passDesc.label, passDesc, draws: [], ended: false };
           calls.renderPasses.push(rec);
           return {
             setPipeline() {},
             setBindGroup() {},
             setIndexBuffer() {},
             setVertexBuffer() {},
-            setViewport(x, y, w, h) {
+            setViewport(x: number, y: number, w: number, h: number) {
               calls.viewports.push({ label: passDesc.label, x, y, w, h });
             },
-            setScissorRect(x, y, w, h) {
+            setScissorRect(x: number, y: number, w: number, h: number) {
               calls.scissors.push({ label: passDesc.label, x, y, w, h });
             },
-            draw(count) {
+            draw(count: number) {
               const d = { type: "draw", count };
               rec.draws.push(d);
               calls.draws.push(d);
             },
             drawIndirect(buf: { id: number }, offset: number) {
               const d = { type: "drawIndirect", bufId: buf.id, offset };
-              (rec.draws as any[]).push(d);
-              (calls.draws as any[]).push(d);
+              rec.draws.push(d);
+              calls.draws.push(d);
             },
             drawIndexedIndirect(buf: { id: number }, offset: number) {
               const d = { type: "drawIndexedIndirect", bufId: buf.id, offset };
@@ -166,8 +188,8 @@ function makeMockWebGPUDevice(opts = {}) {
             },
           };
         },
-        beginComputePass(passDesc) {
-          const rec = {
+        beginComputePass(passDesc: GPUComputePassDescriptor) {
+          const rec: RecordedComputePass = {
             label: passDesc.label,
             hasTimestampWrites: Object.prototype.hasOwnProperty.call(passDesc, "timestampWrites") && passDesc.timestampWrites != null,
             passDesc,
@@ -178,7 +200,7 @@ function makeMockWebGPUDevice(opts = {}) {
           return {
             setPipeline() {},
             setBindGroup() {},
-            dispatchWorkgroups(x, y, z) {
+            dispatchWorkgroups(x: number, y?: number, z?: number) {
               rec.dispatches.push([x, y, z]);
             },
             end() {
@@ -192,9 +214,9 @@ function makeMockWebGPUDevice(opts = {}) {
   return { device, calls };
 }
 
-function loadWave2Context(deviceOpts = {}) {
+function loadWave2Context(deviceOpts: MockDeviceOptions = {}) {
   const { device, calls } = makeMockWebGPUDevice(deviceOpts);
-  const ctx = {
+  const ctx: Context = {
     window: {},
     GPUBufferUsage: { VERTEX: 32, INDEX: 16, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, COPY_SRC: 4, COPY_DST: 8, MAP_READ: 1 },
     GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
@@ -230,7 +252,7 @@ function loadWave2Context(deviceOpts = {}) {
   return { ctx, device, calls };
 }
 
-function assertBalancedBraces(wgsl, name) {
+function assertBalancedBraces(wgsl: string, name: string) {
   let depth = 0;
   for (let i = 0; i < wgsl.length; i++) {
     if (wgsl[i] === "{") depth++;
@@ -262,7 +284,7 @@ test("Wave 2 global APIs register cleanly and WGSL shaders are structurally vali
     ["WGSL_GPU_SCENE_CULL_CS", gs.WGSL_GPU_SCENE_CULL_CS],
     ["WGSL_GPU_SCENE_HIZ_SEED_CS", gs.WGSL_GPU_SCENE_HIZ_SEED_CS],
     ["WGSL_GPU_SCENE_HIZ_DOWNSAMPLE_CS", gs.WGSL_GPU_SCENE_HIZ_DOWNSAMPLE_CS],
-    ["visRasterCore", (vb as any).wgpuVisBufferRasterWGSL(false, true)],
+    ["visRasterCore", vb.wgpuVisBufferRasterWGSL(false, true)],
     ["visRasterPrimId", vb.wgpuVisBufferRasterWGSL(true)],
     ["visShadeCS", vb.wgpuVisBufferShadeCS()],
     ["WGSL_VSM_MARK_PAGES_CS", vsm.WGSL_VSM_MARK_PAGES_CS],
@@ -379,7 +401,7 @@ test("GPUScene + VisBuffer enforces <= 4 storage buffers per stage, executes 2-p
   assert.equal(calls.renderPasses.length, 2);
   assert.equal(calls.renderPasses[0].label, "gosx-visbuffer-raster-early");
   assert.equal(calls.renderPasses[1].label, "gosx-visbuffer-raster-late");
-  assert.equal(calls.renderPasses[1].passDesc.depthStencilAttachment.depthLoadOp, "load");
+  assert.equal(calls.renderPasses[1].passDesc.depthStencilAttachment!.depthLoadOp, "load");
 
   const indirectDraws = calls.draws.filter((d) => d.type === "drawIndexedIndirect");
   assert.equal(indirectDraws.length, 4); // 2 clusters * 2 passes
@@ -493,7 +515,7 @@ test("VSM physical page table allocator, LRU eviction, address translation, and 
   const lights = [{ lightId: 0, mipLevel: 0, viewProj: makeIdentityMat4() }];
 
   // Allocate 16 pages in a 4x4 grid (world XY in [-1, 1]) -> mark clean static cache.
-  const physIds = [];
+  const physIds: number[] = [];
   for (let vy = 0; vy < 16; vy++) {
     for (let vx = 0; vx < 4; vx++) {
       if (physIds.length >= 16) break;
@@ -548,7 +570,7 @@ test("VSM physical page table allocator, LRU eviction, address translation, and 
   );
   assert.equal(allocRes.dirtyPages.length, 2);
   let drawn = 0;
-  const renderedCount = ctrl.renderDirtyPages(enc, allocRes.dirtyPages, lights, (pass) => {
+  const renderedCount = ctrl.renderDirtyPages(enc, allocRes.dirtyPages, lights, (pass: GPURenderPassEncoder) => {
     pass.draw(3);
     drawn++;
   });
@@ -923,9 +945,9 @@ test("S3D-44 constant-time O(1) meshlet instance lookup, dispatch packing, parti
   assert.equal(transformOnly.geometryUploaded, false);
   assert.equal(transformOnly.instancesUploaded, true);
   assert.equal(transformOnly.materialsUploaded, false);
-  const transformLabels: string[] = (calls.bufferWrites as Array<{ label?: unknown; offset?: number; byteLength?: number }>).slice(writesBeforeTransform).map((write): string => String(write.label));
+  const transformLabels: string[] = calls.bufferWrites.slice(writesBeforeTransform).map((write): string => String(write.label));
   assert.deepEqual(transformLabels, ["gosx-gpusecene-instances-materials"], "transform-only update writes only the instances range");
-  const transformWrite = (calls.bufferWrites as Array<{ label?: unknown; offset?: number; byteLength?: number }>)[writesBeforeTransform]!;
+  const transformWrite = calls.bufferWrites[writesBeforeTransform];
   assert.equal(transformWrite.offset, 2 * 16);
   assert.equal(transformWrite.byteLength, initialInstances.length * 8 * 16);
 
@@ -982,7 +1004,7 @@ test("S3D-44 constant-time O(1) meshlet instance lookup, dispatch packing, parti
 });
 
 test('VSM page-table packing scales with light count and includes requested pages', () => {
-  const alloc = (loadWave2Context().ctx as any).__gosx_scene3d_vsm_wgpu_api.createVSMPageAllocator(512, 8);
+  const alloc = loadWave2Context().ctx.__gosx_scene3d_vsm_wgpu_api.createVSMPageAllocator(512, 8);
 
   for (const k of [1, 4, 16, 1]) {
     const packed = alloc.packPageTable(k);
@@ -998,7 +1020,7 @@ test('VSM page-table packing scales with light count and includes requested page
 });
 
 test('VSM AABB invalidation conservatively handles a w crossing', () => {
-  const alloc = (loadWave2Context().ctx as any).__gosx_scene3d_vsm_wgpu_api.createVSMPageAllocator(512, 8);
+  const alloc = loadWave2Context().ctx.__gosx_scene3d_vsm_wgpu_api.createVSMPageAllocator(512, 8);
   alloc.markClean([alloc.requestPage(0, 0, 7, 7, 1).slot.physIndex], true);
 
   const m = makeIdentityMat4();
@@ -1018,7 +1040,7 @@ test('VSM AABB invalidation conservatively handles a w crossing', () => {
 
 test("compact visibility pulls shared indices and issues one draw per phase on baseline WebGPU", () => {
   for (const features of [[], ["primitive-index", "indirect-first-instance"]]) {
-    const { ctx, device, calls }: any = loadWave2Context({ features } as any);
+    const { ctx, device, calls } = loadWave2Context({ features });
     const vb = ctx.__gosx_scene3d_visbuffer_wgpu_api;
     const gs = ctx.__gosx_scene3d_gpu_scene_wgpu_api;
     const shader = vb.wgpuVisBufferRasterWGSL(false, true);
@@ -1044,7 +1066,7 @@ test("compact visibility pulls shared indices and issues one draw per phase on b
     assert.ok(ctrl.render(encoder, { width: 64, height: 64, viewProj: makeIdentityMat4(),
       eye: [0, 0, 2], lodErrorPixels: 1.5 }));
     assert.equal(ctrl.stats().compactRaster, true);
-    assert.deepEqual(calls.draws.map((d: any) => [d.type, d.offset]), [["drawIndirect", 16], ["drawIndirect", 32]]);
+    assert.deepEqual(calls.draws.map((d) => [d.type, d.offset]), [["drawIndirect", 16], ["drawIndirect", 32]]);
     ctrl.dispose();
   }
 });

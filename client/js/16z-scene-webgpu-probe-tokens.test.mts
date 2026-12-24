@@ -31,12 +31,24 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
 const probeSource = fs.readFileSync(path.join(srcDir, "16z-scene-webgpu-probe.ts"), "utf8");
 
+interface DeviceRequest { requiredFeatures?: string[]; }
+interface ProbeWindow {
+  __gosx_scene3d_webgpu_probe_ready(): Promise<unknown>;
+  __gosx_scene3d_webgpu_diagnostics(): { supportedFeatures: string[]; deviceFeatures: string[] };
+  __gosx_scene3d_texture_tokens(backend?: string, gl?: ReturnType<typeof fakeGL> | null): string[];
+}
+interface ProbeOptions {
+  adapter: ReturnType<typeof fakeAdapter>["adapter"] | null;
+  manifest?: { engines: Array<{ component: string; props: object }> };
+  deviceMemory?: number;
+}
+
 // featureSet builds the setlike object a GPUAdapter and a GPUDevice expose.
-function featureSet(names) {
+function featureSet(names: string[]) {
   const values = new Set(names);
   return {
-    has: (name) => values.has(name),
-    forEach: (fn) => values.forEach((value) => fn(value)),
+    has: (name: string) => values.has(name),
+    forEach: (fn: (value: string) => void) => values.forEach((value) => fn(value)),
   };
 }
 
@@ -46,14 +58,14 @@ function featureSet(names) {
 // which is the common case. Passing a shorter list models a browser that refused
 // part of the request, which is the case that separates adapter evidence from
 // device evidence.
-function fakeAdapter(advertised, granted) {
+function fakeAdapter(advertised: string[], granted?: string[]) {
   const grantable = new Set(granted === undefined ? advertised : granted);
-  const calls = [];
+  const calls: Array<DeviceRequest | null> = [];
   const adapter = {
     features: featureSet(advertised),
     limits: {},
     info: {},
-    requestDevice(descriptor) {
+    requestDevice(descriptor?: DeviceRequest) {
       calls.push(descriptor || null);
       const required = (descriptor && descriptor.requiredFeatures) || [];
       const allowed = required.filter((name) => grantable.has(name));
@@ -69,9 +81,9 @@ function fakeAdapter(advertised, granted) {
 
 // loadProbe evaluates the probe fragment in this realm and returns the globals
 // it publishes. `window` is a parameter, so the fragment's own guards see it.
-async function loadProbe(options) {
+async function loadProbe(options: ProbeOptions) {
   const opts = options || {};
-  const window = {};
+  const window = {} as ProbeWindow;
   const navigator = {
     deviceMemory: opts.deviceMemory === undefined ? 8 : opts.deviceMemory,
     gpu: opts.adapter === null ? undefined : {
@@ -80,8 +92,8 @@ async function loadProbe(options) {
     },
   };
   const manifest = opts.manifest || { engines: [] };
-  const warnings = [];
-  const console = { warn: (...args) => warnings.push(args.join(" ")), error: () => {}, log: () => {} };
+  const warnings: string[] = [];
+  const console = { warn: (...args: unknown[]) => warnings.push(args.join(" ")), error: () => {}, log: () => {} };
   const factory = new Function(
     "window", "navigator", "console", "loadManifest",
     probeSource + "\nreturn window;"
@@ -92,7 +104,7 @@ async function loadProbe(options) {
 }
 
 // tokenSet turns the token array into a membership test.
-function tokenSet(tokens) {
+function tokenSet(tokens: string[]) {
   assert.ok(Array.isArray(tokens), "the token reader must return an array");
   return new Set(tokens);
 }
@@ -248,14 +260,14 @@ test("the budget token mirrors variantsel.BudgetFromHints", async () => {
 // --- WebGL2 ------------------------------------------------------------------
 
 // fakeGL grants the named extensions and refuses everything else.
-function fakeGL(names) {
+function fakeGL(names: string[]) {
   const granted = new Set(names);
-  return { getExtension: (name) => (granted.has(name) ? {} : null) };
+  return { getExtension: (name: string) => (granted.has(name) ? {} : null) };
 }
 
 test("WebGL2 splits the BC family across its extensions", async () => {
   const { window } = await loadProbe({ adapter: fakeAdapter([]).adapter });
-  const tokensFor = (names) => tokenSet(window.__gosx_scene3d_texture_tokens("webgl", fakeGL(names)));
+  const tokensFor = (names: string[]) => tokenSet(window.__gosx_scene3d_texture_tokens("webgl", fakeGL(names)));
 
   const s3tcOnly = tokensFor(["WEBGL_compressed_texture_s3tc", "WEBGL_compressed_texture_s3tc_srgb"]);
   for (const token of [

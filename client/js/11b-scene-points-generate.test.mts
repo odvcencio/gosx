@@ -23,28 +23,48 @@ const moduleSrc = fs.readFileSync(
   path.join(__dirname, "bootstrap-src", "11b-scene-points-generate.ts"),
   "utf8"
 );
-const golden = JSON.parse(
+interface Vector { x: number; y: number; z: number; }
+// The Go struct as encoding/json writes it.
+interface GoGenerator {
+  Kind?: string; Seed?: number; Stride?: number;
+  OffsetX?: number; OffsetY?: number; OffsetZ?: number; OffsetSize?: number;
+  Center?: Vector; Extent?: Vector;
+  SizeMin?: number; SizeMax?: number; SizeExponent?: number;
+}
+interface GoldenCase {
+  name: string; count: number; generator: GoGenerator;
+  positionsSha256: string; positionsHead: string[];
+  sizesSha256: string; sizesHead: string[];
+}
+type PointsDescriptor = { kind: string } & Partial<Omit<ReturnType<typeof toClientDescriptor>, "kind">>;
+interface PointsEntry { count: number; positions?: number[]; sizes?: number[]; generator?: PointsDescriptor; }
+interface PointsModule {
+  sceneGeneratePointsArrays(generator: PointsDescriptor | null, count: number): { positions: number[]; sizes: number[] } | null;
+  sceneGeneratePointsEntry(entry: PointsEntry): void;
+  sceneCanonicalSin(angle: number): number;
+}
+const golden: { cases: GoldenCase[] } = JSON.parse(
   fs.readFileSync(
     path.join(__dirname, "..", "..", "scene", "testdata", "points_generator_golden.json"),
     "utf8"
   )
 );
 
-function loadModule() {
-  const context = { console };
+function loadModule(): PointsModule {
+  const context: import("node:vm").Context = { console };
   vm.createContext(context);
   vm.runInContext(moduleSrc, context);
-  return context;
+  return context as PointsModule;
 }
 
 // Mirrors scene.float64BitsDigest: SHA-256 over little-endian float64 bytes.
-function float64BitsDigest(values) {
+function float64BitsDigest(values: number[]) {
   const buf = Buffer.allocUnsafe(values.length * 8);
   for (let i = 0; i < values.length; i++) buf.writeDoubleLE(values[i], i * 8);
   return crypto.createHash("sha256").update(buf).digest("hex");
 }
 
-function float64BitsHead(values, n) {
+function float64BitsHead(values: number[], n: number) {
   const out = [];
   for (let i = 0; i < Math.min(n, values.length); i++) {
     const buf = Buffer.allocUnsafe(8);
@@ -56,7 +76,7 @@ function float64BitsHead(values, n) {
 
 // Translate the Go descriptor (as marshalled into the fixture) into the
 // lowered client shape the runtime receives.
-function toClientDescriptor(generator) {
+function toClientDescriptor(generator: GoGenerator) {
   return {
     kind: generator.Kind || "",
     seed: generator.Seed || 0,
@@ -136,7 +156,7 @@ test("unknown recipes degrade to an empty layer instead of drawing garbage", () 
   assert.equal(ctx.sceneGeneratePointsArrays(null, 10), null);
   assert.equal(ctx.sceneGeneratePointsArrays({ kind: "box-scatter" }, 0), null);
 
-  const entry = { count: 10, generator: { kind: "spiral-arm" } };
+  const entry: PointsEntry = { count: 10, generator: { kind: "spiral-arm" } };
   ctx.sceneGeneratePointsEntry(entry);
   assert.equal(entry.count, 0, "unknown recipe must zero the count");
   assert.equal(entry.generator, undefined, "descriptor must be consumed");
@@ -154,7 +174,7 @@ test("explicit arrays win over a descriptor and the entry is left untouched", ()
 
 test("generated entry gains plain float arrays and drops the descriptor", () => {
   const ctx = loadModule();
-  const entry = {
+  const entry: PointsEntry = {
     count: 4,
     generator: {
       kind: "box-scatter", seed: 31, stride: 7,
@@ -165,17 +185,16 @@ test("generated entry gains plain float arrays and drops the descriptor", () => 
   };
   ctx.sceneGeneratePointsEntry(entry);
   assert.equal(entry.generator, undefined);
-  assert.equal(entry.positions.length, 12);
-  assert.equal(entry.sizes.length, 4);
-  for (const value of entry.positions) assert.ok(Number.isFinite(value));
-  for (const value of entry.sizes) assert.ok(value >= 1 && value <= 2);
+  assert.equal(entry.positions!.length, 12);
+  assert.equal(entry.sizes!.length, 4);
+  for (const value of entry.positions!) assert.ok(Number.isFinite(value));
+  for (const value of entry.sizes!) assert.ok(value >= 1 && value <= 2);
 });
 
 test("w2-F3: an oversized generated layer is budgeted out instead of throwing RangeError", () => {
-  type PointsEntry = { positions?: number[] };
   const ctx = loadModule();
-  const generatePointsEntry = (ctx as unknown as { sceneGeneratePointsEntry(entry: PointsEntry): void }).sceneGeneratePointsEntry;
-  const entry: PointsEntry & { id: string; generator: { kind: string; extentX: number; extentY: number; extentZ: number }; count: number } = {
+  const generatePointsEntry = ctx.sceneGeneratePointsEntry;
+  const entry: PointsEntry & { id: string } = {
     id: "huge",
     generator: { kind: "box-scatter", extentX: 1, extentY: 1, extentZ: 1 },
     count: 1500000000,

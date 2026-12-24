@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const sourceDir = path.join(__dirname, "bootstrap-src");
 
-function extractFunction(source, name) {
+function extractFunction(source: string, name: string) {
   const marker = "function " + name + "(";
   const start = source.indexOf(marker);
   assert.ok(start >= 0, name + " not found");
@@ -28,7 +28,20 @@ function extractFunction(source, name) {
   throw new Error("unbalanced function " + name);
 }
 
-function loadGeometry() {
+interface Point { x: number; y: number; z: number; }
+interface PlaneSize { width: number; depth: number; }
+interface SceneGeometry {
+  boxVertices(width: number, height: number, depth: number): Point[];
+  planeQuadVertices(width: number, depth: number): Point[];
+  planeSegments(plane: PlaneSize): Array<[from: Point, to: Point]>;
+  planeTriangleMesh(plane: PlaneSize): { positions: ArrayLike<number> };
+  scenePrimitiveTriangleMesh(object: PlaneSize & { kind: string }): { positions: ArrayLike<number> };
+  scenePlaneSurfaceCorners(object: PlaneSize & { rotationX: number }, timeSeconds: number): Point[];
+  scenePlaneSurfacePositions(corners: Point[]): ArrayLike<number>;
+  scenePlaneSurfaceUVs(): ArrayLike<number>;
+}
+
+function loadGeometry(): SceneGeometry {
   const geometrySource = fs.readFileSync(path.join(sourceDir, "12-scene-geometry.ts"), "utf8");
   const coreSource = fs.readFileSync(path.join(sourceDir, "10-runtime-scene-core.ts"), "utf8");
   const utilsSource = fs.readFileSync(path.join(sourceDir, "10-runtime-scene-utils.ts"), "utf8");
@@ -42,7 +55,7 @@ function loadGeometry() {
     "scenePlaneSurfacePositions, scenePlaneSurfaceUVs };",
     "})();",
   ].join("\n");
-  const context = { console };
+  const context: import("node:vm").Context = { console };
   vm.createContext(context);
   vm.runInContext(script, context);
   return context.__geometry;
@@ -50,7 +63,7 @@ function loadGeometry() {
 
 const geometry = loadGeometry();
 
-function triangleArea(a, b, c) {
+function triangleArea(a: Point, b: Point, c: Point) {
   const ux = b.x - a.x;
   const uy = b.y - a.y;
   const uz = b.z - a.z;
@@ -63,11 +76,11 @@ function triangleArea(a, b, c) {
   return Math.sqrt(cx * cx + cy * cy + cz * cz) / 2;
 }
 
-function distinctPointCount(points) {
+function distinctPointCount(points: Point[]) {
   return new Set(points.map((point) => [point.x, point.y, point.z].join("|"))).size;
 }
 
-function flatTriangleArea(positions) {
+function flatTriangleArea(positions: ArrayLike<number>) {
   let area = 0;
   for (let index = 0; index < positions.length; index += 9) {
     area += triangleArea(

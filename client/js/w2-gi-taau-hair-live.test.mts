@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
@@ -18,7 +19,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.join(__dirname, "..", "..");
 const scene3dDir = path.join(repoRoot, "client", "runtime", "scene3d");
 
-function readScene3dFile(name) {
+function readScene3dFile(name: string) {
   return fs.readFileSync(path.join(scene3dDir, name), "utf8");
 }
 
@@ -58,15 +59,32 @@ function findNagaBinary() {
   return null;
 }
 
-function createMockWebGPUDevice(opts = {}) {
-  const createdBuffers = [];
-  const createdTextures = [];
-  const createdSamplers = [];
-  const createdShaderModules = [];
-  const createdComputePipelines = [];
-  const createdRenderPipelines = [];
-  const recordedPasses = [];
-  const writes = [];
+interface RecordedPass {
+  kind: "compute" | "render"; label: string; hasTimestampWrites: boolean;
+  pipeline: object | null; bindGroups: object[]; ended: boolean;
+}
+interface RecordedComputePass extends RecordedPass {
+  kind: "compute"; dispatches: number[][]; indirectDispatches: { buf: object; off: number }[]; indexedDraws?: undefined;
+}
+interface RecordedRenderPass extends RecordedPass {
+  kind: "render"; vertexBuffers: object[]; indexBuffer: { buf: object; fmt: GPUIndexFormat } | null; draws: number[][]; indexedDraws: number[][];
+}
+interface RecordedWrite {
+  buffer?: object; offset?: number; dataOffset?: number;
+  texture?: GPUTexture | null; layout?: GPUTexelCopyBufferLayout;
+  byteLength: number; size: GPUExtent3D | number;
+}
+interface MockTextureDescriptor extends GPUTextureDescriptor { size: number[] | GPUExtent3DDict }
+
+function createMockWebGPUDevice(opts: { limits?: Record<string, number> } = {}) {
+  const createdBuffers: { label: string; size: number; usage: number; destroyed: boolean }[] = [];
+  const createdTextures: { label: string; format: GPUTextureFormat; destroyed: boolean }[] = [];
+  const createdSamplers: object[] = [];
+  const createdShaderModules: { label: string; code: string }[] = [];
+  const createdComputePipelines: object[] = [];
+  const createdRenderPipelines: object[] = [];
+  const recordedPasses: (RecordedComputePass | RecordedRenderPass)[] = [];
+  const writes: RecordedWrite[] = [];
   let idSeq = 1;
 
   const device = checkGPUBindings({
@@ -76,7 +94,7 @@ function createMockWebGPUDevice(opts = {}) {
       ...(opts.limits || {}),
     },
     queue: {
-      writeBuffer(buffer, offset, data, dataOffset, size) {
+      writeBuffer(buffer: object, offset: number, data: ArrayBufferView, dataOffset?: number, size?: number) {
         writes.push({
           buffer,
           offset: offset || 0,
@@ -85,7 +103,7 @@ function createMockWebGPUDevice(opts = {}) {
           size: size ?? (data?.byteLength ?? 0),
         });
       },
-      writeTexture(dest, data, layout, size) {
+      writeTexture(dest: GPUTexelCopyTextureInfo, data: ArrayBufferView, layout: GPUTexelCopyBufferLayout, size: GPUExtent3D) {
         writes.push({
           texture: dest?.texture || null,
           byteLength: data?.byteLength ?? 0,
@@ -95,7 +113,7 @@ function createMockWebGPUDevice(opts = {}) {
       },
       submit() {},
     },
-    createBuffer(desc) {
+    createBuffer(desc: GPUBufferDescriptor) {
       const buf = {
         _id: idSeq++,
         label: desc.label || "",
@@ -107,7 +125,7 @@ function createMockWebGPUDevice(opts = {}) {
       createdBuffers.push(buf);
       return buf;
     },
-    createTexture(desc) {
+    createTexture(desc: MockTextureDescriptor) {
       const sizeArr = Array.isArray(desc.size)
         ? desc.size
         : [desc.size.width, desc.size.height, desc.size.depthOrArrayLayers || 1];
@@ -121,7 +139,7 @@ function createMockWebGPUDevice(opts = {}) {
         format: desc.format,
         usage: desc.usage,
         destroyed: false,
-        createView(viewDesc) {
+        createView(viewDesc?: GPUTextureViewDescriptor) {
           return { _texId: tex._id, label: tex.label, viewDesc: viewDesc || null };
         },
         destroy() { this.destroyed = true; },
@@ -129,55 +147,55 @@ function createMockWebGPUDevice(opts = {}) {
       createdTextures.push(tex);
       return tex;
     },
-    createSampler(desc) {
+    createSampler(desc?: GPUSamplerDescriptor) {
       const s = { _id: idSeq++, label: desc?.label || "" };
       createdSamplers.push(s);
       return s;
     },
-    createShaderModule(desc) {
+    createShaderModule(desc: GPUShaderModuleDescriptor) {
       const m = { _id: idSeq++, label: desc.label || "", code: desc.code || "" };
       createdShaderModules.push(m);
       return m;
     },
-    createBindGroupLayout(desc) {
+    createBindGroupLayout(desc: GPUBindGroupLayoutDescriptor) {
       return { _id: idSeq++, label: desc.label || "", entries: desc.entries || [] };
     },
-    createPipelineLayout(desc) {
+    createPipelineLayout(desc: GPUPipelineLayoutDescriptor) {
       return { _id: idSeq++, bindGroupLayouts: desc?.bindGroupLayouts || [] };
     },
-    createBindGroup(desc) {
+    createBindGroup(desc: GPUBindGroupDescriptor) {
       return { _id: idSeq++, label: desc.label || "", layout: desc.layout, entries: desc.entries || [] };
     },
-    createComputePipeline(desc) {
+    createComputePipeline(desc: GPUComputePipelineDescriptor) {
       const pipe = {
         _id: idSeq++,
         label: desc.label || "",
         compute: desc.compute,
-        getBindGroupLayout(groupIdx) {
+        getBindGroupLayout(groupIdx: number) {
           return { _pipeId: pipe._id, groupIdx };
         },
       };
       createdComputePipelines.push(pipe);
       return pipe;
     },
-    createRenderPipeline(desc) {
+    createRenderPipeline(desc: GPURenderPipelineDescriptor) {
       const pipe = {
         _id: idSeq++,
         label: desc.label || "",
         vertex: desc.vertex,
         fragment: desc.fragment,
-        getBindGroupLayout(groupIdx) {
+        getBindGroupLayout(groupIdx: number) {
           return { _pipeId: pipe._id, groupIdx };
         },
       };
       createdRenderPipelines.push(pipe);
       return pipe;
     },
-    createCommandEncoder(desc) {
+    createCommandEncoder(desc?: GPUCommandEncoderDescriptor) {
       return {
         label: desc?.label || "",
-        beginComputePass(passDesc) {
-          const rec = {
+        beginComputePass(passDesc?: GPUComputePassDescriptor) {
+          const rec: RecordedComputePass = {
             kind: "compute",
             label: passDesc?.label || "",
             hasTimestampWrites: Boolean(passDesc && "timestampWrites" in passDesc && passDesc.timestampWrites != null),
@@ -189,15 +207,15 @@ function createMockWebGPUDevice(opts = {}) {
           };
           recordedPasses.push(rec);
           return {
-            setPipeline(p) { rec.pipeline = p; },
-            setBindGroup(idx, bg) { rec.bindGroups[idx] = bg; },
-            dispatchWorkgroups(x, y = 1, z = 1) { rec.dispatches.push([x, y, z]); },
-            dispatchWorkgroupsIndirect(buf, off) { rec.indirectDispatches.push({ buf, off }); },
+            setPipeline(p: object) { rec.pipeline = p; },
+            setBindGroup(idx: number, bg: object) { rec.bindGroups[idx] = bg; },
+            dispatchWorkgroups(x: number, y = 1, z = 1) { rec.dispatches.push([x, y, z]); },
+            dispatchWorkgroupsIndirect(buf: object, off: number) { rec.indirectDispatches.push({ buf, off }); },
             end() { rec.ended = true; },
           };
         },
-        beginRenderPass(passDesc) {
-          const rec = {
+        beginRenderPass(passDesc: GPURenderPassDescriptor) {
+          const rec: RecordedRenderPass = {
             kind: "render",
             label: passDesc?.label || "",
             hasTimestampWrites: Boolean(passDesc && "timestampWrites" in passDesc && passDesc.timestampWrites != null),
@@ -211,12 +229,12 @@ function createMockWebGPUDevice(opts = {}) {
           };
           recordedPasses.push(rec);
           return {
-            setPipeline(p) { rec.pipeline = p; },
-            setBindGroup(idx, bg) { rec.bindGroups[idx] = bg; },
-            setVertexBuffer(slot, buf) { rec.vertexBuffers[slot] = buf; },
-            setIndexBuffer(buf, fmt) { rec.indexBuffer = { buf, fmt }; },
-            draw(vCount, instCount = 1) { rec.draws.push([vCount, instCount]); },
-            drawIndexed(idxCount, instCount = 1) { rec.indexedDraws.push([idxCount, instCount]); },
+            setPipeline(p: object) { rec.pipeline = p; },
+            setBindGroup(idx: number, bg: object) { rec.bindGroups[idx] = bg; },
+            setVertexBuffer(slot: number, buf: object) { rec.vertexBuffers[slot] = buf; },
+            setIndexBuffer(buf: object, fmt: GPUIndexFormat) { rec.indexBuffer = { buf, fmt }; },
+            draw(vCount: number, instCount = 1) { rec.draws.push([vCount, instCount]); },
+            drawIndexed(idxCount: number, instCount = 1) { rec.indexedDraws.push([idxCount, instCount]); },
             end() { rec.ended = true; },
           };
         },
@@ -238,8 +256,8 @@ function createMockWebGPUDevice(opts = {}) {
   };
 }
 
-function loadWave2AndPostfxSandbox(extraGlobals = {}) {
-  const sandbox = {
+function loadWave2AndPostfxSandbox(extraGlobals: Context = {}) {
+  const sandbox: Context = {
     console,
     Math,
     JSON,
@@ -701,6 +719,9 @@ test("pathtracer-wgpu.renderPathTracerFrame runs wavefront + ReSTIR + SVGF, auto
   assert.ok(mock.createdTextures.some((t) => t.destroyed));
 });
 
+interface PostEffect { kind: string }
+interface GraphPass { execute(encoder: object): void }
+
 test("taau-wgpu + postfx wire renderScale, deterministic Halton jitter match, 4-pass compute TAAU + RCAS upscale, and RenderGraph ordering", () => {
   let volumetricsCalls = 0;
   let temporalAACalled = 0;
@@ -711,11 +732,11 @@ test("taau-wgpu + postfx wire renderScale, deterministic Halton jitter match, 4-
     WGSL_FRAME_STRUCTS: "struct FrameUniforms { invViewProj: mat4x4f, viewProj: mat4x4f, screen: vec4f };",
     WGSL_POINTS_SHADE: "",
     WGSL_POINTS_UNIFORM_FIELDS: "",
-    wgpuLightChannel: (n) => n,
+    wgpuLightChannel: (n: number) => n,
     wgpuPostCanPresent: () => false,
-    wgpuCreateValidatedPipeline: (device, desc) => device.createComputePipeline(desc),
+    wgpuCreateValidatedPipeline: (device: GPUDevice, desc: GPUComputePipelineDescriptor) => device.createComputePipeline(desc),
     wgpuRequirePipeline: () => ({}),
-    wgpuPostfxGetEffect: (effects, kind) => (effects || []).find((e) => e && e.kind === kind),
+    wgpuPostfxGetEffect: (effects: PostEffect[] | null, kind: string) => (effects || []).find((e: PostEffect) => e && e.kind === kind),
     wgpuCreatePostFXPipelines: () => ({}),
     wgpuPostfxPresentBlit: () => {},
     wgpuPostfxDepthPrepass: () => {},
@@ -724,11 +745,11 @@ test("taau-wgpu + postfx wire renderScale, deterministic Halton jitter match, 4-
     wgpuPostfxBloom: () => {},
     wgpuPostfxColor: () => {},
     wgpuPostfxVolumetrics: () => { volumetricsCalls++; },
-    wgpuPostfxCreateRenderGraph: (desc) => {
-      const passes = [];
+    wgpuPostfxCreateRenderGraph: (desc: object) => {
+      const passes: GraphPass[] = [];
       return {
-        addPass(p) { passes.push(p); },
-        execute(encoder) {
+        addPass(p: GraphPass) { passes.push(p); },
+        execute(encoder: object) {
           for (const p of passes) p.execute(encoder);
         },
         getPasses() { return passes; },
@@ -805,7 +826,7 @@ test("taau-wgpu + postfx wire renderScale, deterministic Halton jitter match, 4-
   const remainingEffects = taaCtrl.resolve(encoder, envEffects, frameObj);
   assert.equal(temporalAACalled, 0, "TAAU intercepts instead of legacy fallback when TAAU is enabled");
   assert.deepEqual(
-    remainingEffects.map((e) => e.kind),
+    remainingEffects.map((e: PostEffect) => e.kind),
     ["volumetrics"],
     "Volumetrics effect preserved in RenderGraph post chain after TAAU resolves"
   );
@@ -895,7 +916,7 @@ test("hair-sss-wgpu.renderHairSSSFrame evaluates LTC rect/disk/tube lights, Sepa
   assert.ok(labels.some((l) => l.includes("ltc-area")), "LTC area light pass executed");
   assert.ok(labels.some((l) => l.includes("sss-horiz")), "Separable SSS horizontal pass executed");
   assert.ok(labels.some((l) => l.includes("sss-vert")), "Separable SSS vertical pass executed");
-  assert.ok(labels.some((l) => l.includes("marschner-hair") && mock.recordedPasses.find((p) => p.label === l).indexedDraws.length > 0), "Marschner hair strand render pass drew indexed ribbons");
+  assert.ok(labels.some((l) => l.includes("marschner-hair") && mock.recordedPasses.find((p) => p.label === l)!.indexedDraws!.length > 0), "Marschner hair strand render pass drew indexed ribbons");
   assert.ok(mock.recordedPasses.every((p) => !p.hasTimestampWrites), "inlineTiming suppresses timestamps");
 
   hair.disposeHairSSSResources(mock.device);

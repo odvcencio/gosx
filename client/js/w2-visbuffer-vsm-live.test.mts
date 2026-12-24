@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
@@ -21,16 +22,33 @@ function loadTypeScript() {
 
 const ts = loadTypeScript();
 
-function transpile(relPath) {
+function transpile(relPath: string) {
   const src = fs.readFileSync(path.join(ROOT, relPath), "utf8");
   return ts.transpileModule(src, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText;
 }
 
-function makeMockWebGPUDevice(opts = {}) {
-  const calls = {
-    shaderModules: [] as Array<{ desc: { label: string; code: string } }>,
+interface Recorded<D> { id: number; desc: D }
+interface MockBuffer extends Recorded<GPUBufferDescriptor> { size: number; destroy(): void }
+type LayoutDescriptor = GPUBindGroupLayoutDescriptor & { entries: GPUBindGroupLayoutEntry[] };
+interface RecordedDraw { type: string; count?: number; bufId?: number; offset?: number }
+interface RecordedRenderPass { label?: string; passDesc: GPURenderPassDescriptor; draws: RecordedDraw[]; ended: boolean }
+interface RecordedComputePass { label?: string; passDesc: GPUComputePassDescriptor; dispatches: [x: number, y?: number, z?: number][]; ended: boolean }
+interface MockCalls {
+  shaderModules: Recorded<GPUShaderModuleDescriptor>[]; bindGroupLayouts: Recorded<LayoutDescriptor>[];
+  pipelineLayouts: object[]; bindGroups: object[]; pipelines: object[];
+  buffers: MockBuffer[]; textures: Recorded<GPUTextureDescriptor>[]; samplers: object[]; destroyed: object[];
+  bufferWrites: { bufId: number; label?: string; offset: number; byteLength: number }[];
+  bufferClears: { bufId: number; label?: string; offset: number; size?: number }[];
+  textureWrites: { dst: GPUTexelCopyTextureInfo; byteLength: number; layout: GPUTexelCopyBufferLayout; size: GPUExtent3D }[];
+  renderPasses: RecordedRenderPass[]; computePasses: RecordedComputePass[]; draws: RecordedDraw[];
+}
+interface MockDeviceOptions { features?: string[]; maxStorageBuffersPerShaderStage?: number; maxStorageBuffersInVertexStage?: number }
+
+function makeMockWebGPUDevice(opts: MockDeviceOptions = {}) {
+  const calls: MockCalls = {
+    shaderModules: [],
     bindGroupLayouts: [],
     pipelineLayouts: [],
     bindGroups: [],
@@ -57,7 +75,7 @@ function makeMockWebGPUDevice(opts = {}) {
     },
     features: featureSet,
     queue: {
-      writeBuffer(buf, offset, data, dataOffset = 0, size) {
+      writeBuffer(buf: MockBuffer, offset: number, data: ArrayBufferView, dataOffset = 0, size?: number) {
         const bytes = size !== undefined ? size : data.byteLength;
         calls.bufferWrites.push({
           bufId: buf.id,
@@ -66,36 +84,36 @@ function makeMockWebGPUDevice(opts = {}) {
           byteLength: bytes,
         });
       },
-      writeTexture(dst, data, layout, size) {
+      writeTexture(dst: GPUTexelCopyTextureInfo, data: ArrayBufferView, layout: GPUTexelCopyBufferLayout, size: GPUExtent3D) {
         calls.textureWrites.push({ dst, byteLength: data.byteLength, layout, size });
       },
     },
-    createShaderModule(desc) {
+    createShaderModule(desc: GPUShaderModuleDescriptor) {
       const m = { id: nextId++, desc };
       calls.shaderModules.push(m);
       return m;
     },
-    createBindGroupLayout(desc) {
+    createBindGroupLayout(desc: LayoutDescriptor) {
       const l = { id: nextId++, desc };
       calls.bindGroupLayouts.push(l);
       return l;
     },
-    createPipelineLayout(desc) {
+    createPipelineLayout(desc: GPUPipelineLayoutDescriptor) {
       const l = { id: nextId++, desc };
       calls.pipelineLayouts.push(l);
       return l;
     },
-    createBindGroup(desc) {
+    createBindGroup(desc: GPUBindGroupDescriptor) {
       const bg = { id: nextId++, desc };
       calls.bindGroups.push(bg);
       return bg;
     },
-    createSampler(desc) {
+    createSampler(desc: GPUSamplerDescriptor) {
       const s = { id: nextId++, desc };
       calls.samplers.push(s);
       return s;
     },
-    createBuffer(desc) {
+    createBuffer(desc: GPUBufferDescriptor) {
       const b = {
         id: nextId++,
         size: desc.size,
@@ -107,11 +125,11 @@ function makeMockWebGPUDevice(opts = {}) {
       calls.buffers.push(b);
       return b;
     },
-    createTexture(desc) {
+    createTexture(desc: GPUTextureDescriptor) {
       const t = {
         id: nextId++,
         desc,
-        createView(v) {
+        createView(v?: GPUTextureViewDescriptor) {
           return { id: nextId++, textureId: t.id, label: desc && desc.label, viewDesc: v || {} };
         },
         destroy() {
@@ -121,24 +139,24 @@ function makeMockWebGPUDevice(opts = {}) {
       calls.textures.push(t);
       return t;
     },
-    createRenderPipeline(desc) {
+    createRenderPipeline(desc: GPURenderPipelineDescriptor) {
       const p = { id: nextId++, kind: "render", desc };
       calls.pipelines.push(p);
       return p;
     },
-    createComputePipeline(desc) {
+    createComputePipeline(desc: GPUComputePipelineDescriptor) {
       const p = { id: nextId++, kind: "compute", desc };
       calls.pipelines.push(p);
       return p;
     },
-    createCommandEncoder(desc) {
+    createCommandEncoder(desc?: GPUCommandEncoderDescriptor) {
       return {
         desc,
-        clearBuffer(buf, offset = 0, size) {
+        clearBuffer(buf: MockBuffer, offset = 0, size?: number) {
           calls.bufferClears.push({ bufId: buf.id, label: buf.desc && buf.desc.label, offset, size });
         },
-        beginRenderPass(passDesc) {
-          const rec = { label: passDesc.label, passDesc, draws: [], ended: false };
+        beginRenderPass(passDesc: GPURenderPassDescriptor) {
+          const rec: RecordedRenderPass = { label: passDesc.label, passDesc, draws: [], ended: false };
           calls.renderPasses.push(rec);
           return {
             setPipeline() {},
@@ -147,12 +165,12 @@ function makeMockWebGPUDevice(opts = {}) {
             setVertexBuffer() {},
             setViewport() {},
             setScissorRect() {},
-            draw(count) {
+            draw(count: number) {
               const d = { type: "draw", count };
               rec.draws.push(d);
               calls.draws.push(d);
             },
-            drawIndexedIndirect(buf, offset) {
+            drawIndexedIndirect(buf: MockBuffer, offset: number) {
               const d = { type: "drawIndexedIndirect", bufId: buf.id, offset };
               rec.draws.push(d);
               calls.draws.push(d);
@@ -162,8 +180,8 @@ function makeMockWebGPUDevice(opts = {}) {
             },
           };
         },
-        beginComputePass(passDesc) {
-          const rec = {
+        beginComputePass(passDesc: GPUComputePassDescriptor) {
+          const rec: RecordedComputePass = {
             label: passDesc.label,
             passDesc,
             dispatches: [],
@@ -173,7 +191,7 @@ function makeMockWebGPUDevice(opts = {}) {
           return {
             setPipeline() {},
             setBindGroup() {},
-            dispatchWorkgroups(x, y, z) {
+            dispatchWorkgroups(x: number, y?: number, z?: number) {
               rec.dispatches.push([x, y, z]);
             },
             end() {
@@ -187,9 +205,9 @@ function makeMockWebGPUDevice(opts = {}) {
   return { device, calls };
 }
 
-function loadLiveContext(deviceOpts = {}) {
+function loadLiveContext(deviceOpts: MockDeviceOptions = {}) {
   const { device, calls } = makeMockWebGPUDevice(deviceOpts);
-  const ctx = {
+  const ctx: Context = {
     window: {},
     GPUBufferUsage: { VERTEX: 32, INDEX: 16, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, COPY_SRC: 4, COPY_DST: 8, MAP_READ: 1 },
     GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
@@ -228,7 +246,7 @@ function makeIdentityMat4() {
   return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 }
 
-function makeTranslatedMat4(tx, ty, tz) {
+function makeTranslatedMat4(tx: number, ty: number, tz: number) {
   return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, tx, ty, tz, 1];
 }
 
@@ -321,7 +339,7 @@ test("renderVisBufferFrame: incremental SSBO dirty tracking (zero re-upload on s
     };
     stats: { width: number; height: number; gpuScene: { lastFrameUploadSkipped: boolean; geometryCacheHits: number } };
   };
-  type LiveVisBufferCtx = { __gosx_scene3d_visbuffer_wgpu_api: { renderVisBufferFrame(args: unknown): FrameResult } };
+  type LiveVisBufferCtx = { __gosx_scene3d_visbuffer_wgpu_api: { renderVisBufferFrame(args: unknown): FrameResult; dispose(device: object): void } };
   const vb = (ctx as unknown as LiveVisBufferCtx).__gosx_scene3d_visbuffer_wgpu_api;
   assert.equal(typeof vb.renderVisBufferFrame, "function");
 
@@ -500,7 +518,7 @@ test("renderVSMFrame + VisBuffer integration: depth markPages, static-page cache
     staticGeometryHash: "geo-v1",
     width: 320,
     height: 180,
-    drawTileCasters: (pass) => {
+    drawTileCasters: (pass: GPURenderPassEncoder) => {
       pass.draw(3);
       casterDraws++;
     },
@@ -534,7 +552,7 @@ test("renderVSMFrame + VisBuffer integration: depth markPages, static-page cache
     staticGeometryHash: "geo-v1",
     width: 320,
     height: 180,
-    drawTileCasters: (pass) => {
+    drawTileCasters: (pass: GPURenderPassEncoder) => {
       pass.draw(3);
       casterDraws++;
     },
@@ -557,7 +575,7 @@ test("renderVSMFrame + VisBuffer integration: depth markPages, static-page cache
     staticGeometryHash: "geo-v2",
     width: 320,
     height: 180,
-    drawTileCasters: (pass) => {
+    drawTileCasters: (pass: GPURenderPassEncoder) => {
       pass.draw(3);
       casterDraws++;
     },
@@ -595,6 +613,11 @@ test("renderVSMFrame + VisBuffer integration: depth markPages, static-page cache
   assert.equal(vsm.getBindings(device), null);
 });
 
+interface WBOITTargets {
+  wboit: boolean; fragmentEntryPoint: string;
+  accumFormat: GPUTextureFormat; revealFormat: GPUTextureFormat; targets: GPUColorTargetState[];
+}
+
 test("renderTransparentPass (WBOIT): accum+reveal MRT allocation, drawTransparent callback, resolve composite, resize & dispose", () => {
   const { ctx, device, calls } = loadLiveContext();
   const wboitApi = ctx.__gosx_scene3d_wboit_wgpu_api;
@@ -618,7 +641,7 @@ test("renderTransparentPass (WBOIT): accum+reveal MRT allocation, drawTransparen
     height: 360,
     revealFormat: "r16float",
     effect: { opacity: 0.95, weightPower: 3.0, depthScale: 1.0 },
-    drawTransparent: (passEncoder, targets) => {
+    drawTransparent: (passEncoder: GPURenderPassEncoder, targets: WBOITTargets) => {
       callbackInvoked++;
       capturedTargets = targets;
       assert.equal(targets.wboit, true);
@@ -653,7 +676,7 @@ test("renderTransparentPass (WBOIT): accum+reveal MRT allocation, drawTransparen
     width: 800,
     height: 600,
     revealFormat: "rgba8unorm",
-    drawTransparent: (passEncoder, targets) => {
+    drawTransparent: (passEncoder: GPURenderPassEncoder, targets: WBOITTargets) => {
       assert.equal(targets.revealFormat, "rgba8unorm");
       passEncoder.draw(3);
     },
@@ -723,7 +746,7 @@ test("WGSL shaders validate with naga if installed (and always pass structural W
 
 test("GSD1 imports Go pools by reference and rejects invalid ranges before allocation", () => {
   const { ctx, calls } = loadLiveContext();
-  const gpu = (ctx as any).__gosx_scene3d_gpu_scene_wgpu_api;
+  const gpu = ctx.__gosx_scene3d_gpu_scene_wgpu_api;
   const fixture = fs.readFileSync(path.join(ROOT, "assetpipe/meshlet/testdata/quad.gsd"));
   const prefix = new Uint8Array(fixture.length + 3);
   prefix.set(fixture, 3);
@@ -756,19 +779,19 @@ test("GSD1 imports Go pools by reference and rejects invalid ranges before alloc
     d.setUint32(at + 24, i * 6, true);
   }
   const split = gpu.decodeDAG(large);
-  assert.deepEqual(Array.from(split.instances, (s: any) => [s.firstMeshlet, s.meshletCount]), [[0, 16383], [16383, 2]]);
+  assert.deepEqual(Array.from(split.instances, (s: { firstMeshlet: number; meshletCount: number }) => [s.firstMeshlet, s.meshletCount]), [[0, 16383], [16383, 2]]);
   assert.deepEqual(split.instances[0].boundsCenter, split.instances[1].boundsCenter);
   assert.equal(split.instances[0].boundsRadius, split.instances[1].boundsRadius);
 });
 
 test("the DAG loader streams fragmented headers once and cancels a superseded owner", async () => {
   const { ctx, device } = loadLiveContext();
-  const w = ctx as any;
+  const w = ctx;
   const api = w.__gosx_scene3d_visbuffer_wgpu_api;
   w.AbortController = AbortController; w.URL = URL; w.location = new URL("https://scene.test/");
   const fixture = fs.readFileSync(path.join(ROOT, "assetpipe/meshlet/testdata/quad.gsd"));
   let requests = 0, ready = 0, cancelled = 0;
-  w.fetch = (url: URL, opts: any) => {
+  w.fetch = (url: URL, opts: { signal: AbortSignal }) => {
     ++requests;
     if (url.pathname === "/pending") return new Promise((_resolve, reject) => {
       opts.signal.addEventListener("abort", () => { ++cancelled; reject(new Error("released")); });

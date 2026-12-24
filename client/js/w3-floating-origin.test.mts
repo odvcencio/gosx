@@ -3,18 +3,20 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "../runtime/node_modules/typescript/lib/typescript.js";
+import type { Vector3 } from "./runtime-test-harness.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const scene3dDir = path.join(__dirname, "..", "runtime", "scene3d");
 
-function readScene3dFile(name) {
+function readScene3dFile(name: string) {
   return fs.readFileSync(path.join(scene3dDir, name), "utf8");
 }
 
 function loadWave3WorldContext() {
-  const sandbox = {
+  const sandbox: Context = {
     console,
     Math,
     JSON,
@@ -52,7 +54,7 @@ function loadWave3WorldContext() {
   return sandbox;
 }
 
-function mulMat4Vec4(m, v) {
+function mulMat4Vec4(m: ArrayLike<number>, v: ArrayLike<number>) {
   return [
     m[0] * v[0] + m[4] * v[1] + m[8] * v[2] + m[12] * v[3],
     m[1] * v[0] + m[5] * v[1] + m[9] * v[2] + m[13] * v[3],
@@ -61,35 +63,35 @@ function mulMat4Vec4(m, v) {
   ];
 }
 
-function encodeSyntheticBinaryManifest(manifest) {
-  const chunks = [];
-  const pushU32 = (v) => {
+function encodeSyntheticBinaryManifest(manifest: WsManifest) {
+  const chunks: Uint8Array[] = [];
+  const pushU32 = (v: number) => {
     const b = new ArrayBuffer(4);
     new DataView(b).setUint32(0, v >>> 0, true);
     chunks.push(new Uint8Array(b));
   };
-  const pushI32 = (v) => {
+  const pushI32 = (v: number) => {
     const b = new ArrayBuffer(4);
     new DataView(b).setInt32(0, v | 0, true);
     chunks.push(new Uint8Array(b));
   };
-  const pushI64 = (v) => {
+  const pushI64 = (v: number) => {
     const b = new ArrayBuffer(8);
     new DataView(b).setBigInt64(0, BigInt(Math.trunc(v)), true);
     chunks.push(new Uint8Array(b));
   };
-  const pushF32 = (v) => {
+  const pushF32 = (v: number) => {
     const b = new ArrayBuffer(4);
     new DataView(b).setFloat32(0, v, true);
     chunks.push(new Uint8Array(b));
   };
-  const pushF64 = (v) => {
+  const pushF64 = (v: number) => {
     const b = new ArrayBuffer(8);
     new DataView(b).setFloat64(0, v, true);
     chunks.push(new Uint8Array(b));
   };
   const enc = new TextEncoder();
-  const pushStr = (s) => {
+  const pushStr = (s: string) => {
     const bytes = enc.encode(s || "");
     pushU32(bytes.length);
     chunks.push(bytes);
@@ -313,7 +315,7 @@ test("world-stream API decodes binary manifests, streams/evicts cells lazily, an
   const grid = wsApi.createOctahedralGrid({ mode: "hemisphere", gridSize: 8, atlasSize: 1024, paddingTexels: 2, boundingRadius: 10 });
   assert.equal(grid.views.length, 64);
   const sel = wsApi.selectImpostorViews(grid, [15000, 0, 15000], [15080, 35, 14940]);
-  const wSum = sel.blendWeights.reduce((a, b) => a + b, 0);
+  const wSum = sel.blendWeights.reduce((a: number, b: number) => a + b, 0);
   assert.ok(Math.abs(wSum - 1.0) < 1e-5);
   assert.equal(sel.tileIndices.length, 4);
   assert.equal(sel.tileUvRects.length, 4);
@@ -388,17 +390,17 @@ test("world-stream API decodes binary manifests, streams/evicts cells lazily, an
   // 3. Lazy streaming load, tier transitions, hysteresis eviction, and maxLoadsPerUpdate cap.
   const fo = foApi.createFloatingOriginState({ cellSize: 512, shiftThreshold: 512, hysteresis: 64 });
   const loadedKeys = [];
-  const evictedKeys = [];
+  const evictedKeys: string[] = [];
   const ctrl = wsApi.createWorldStreamController({
     manifest: bin,
     floatingOrigin: fo,
     maxResidentCells: 2,
     maxLoadsPerUpdate: 1,
-    loadCell: async (cell, tier) => {
+    loadCell: async (cell: WsCell, tier: string) => {
       loadedKeys.push(`${cell.key}:${tier}`);
       return { key: cell.key, tier };
     },
-    evictCell: (key) => {
+    evictCell: (key: string) => {
       evictedKeys.push(key);
     },
   });
@@ -429,14 +431,14 @@ test("world-stream API decodes binary manifests, streams/evicts cells lazily, an
   assert.ok(evictedKeys.includes("6,0,0"));
 });
 
-type WsCellObject = { id: string; assetUri: string; cellOffset: number[]; radius: number; importance: number; triangleCount: number; byteSize: number; hlodLevel: number; tags: string[] };
+type WsCellObject = { id: string; assetUri: string; cellOffset: number[]; radius: number; importance: number; triangleCount: number; byteSize: number; hlodLevel: number; tags: string[]; impostorAtlasUri?: string };
 type WsCell = {
   key: string; coord: { x: number; y: number; z: number }; origin: number[]; center: number[];
   boundsMin: number[]; boundsMax: number[]; radius: number; totalTriangles: number; totalBytes: number; priority: number;
-  objects: WsCellObject[];
+  objects: WsCellObject[]; hlodMeshUri?: string; hlodError?: number; impostorAtlasUri?: string;
 };
 type WsManifest = {
-  schemaVersion: number; cellSize: number; loadRadius: number; unloadRadius: number; hlodDistance: number; impostorDistance: number;
+  schemaVersion: number; cellSize: number; partition3d?: boolean; loadRadius: number; unloadRadius: number; hlodDistance: number; impostorDistance: number;
   worldMin: number[]; worldMax: number[]; cells: WsCell[]; totalObjects: number; totalTriangles: number; totalBytes: number; digestHex: string;
 };
 type WsPayload = { key: string; tier: string };
@@ -619,8 +621,29 @@ test("cell packing enforces signed 32-bit bounds before serialization", () => {
   }
 });
 
-function loadWorldHost(): any {
-  const sandbox: any = loadWave3WorldContext();
+interface HostedRecord {
+  id?: string; parentNode?: string; x?: number; parentMatrix?: number[]; transforms?: number[]; _lodAt?: number[];
+  lodGroup?: string; lodCenter?: number[];
+  positions?: number[]; sizes?: number[]; extra?: number;
+  // What the host and the renderers keep on the record that is drawn.
+  _cachedTransforms?: Float32Array; _cachedPos?: unknown; _cachedSizes?: unknown; _gosxWGPUPointsParticleVertexBuffer?: unknown;
+}
+// What the host leaves on the scene's state.
+interface HostedState { _modelStatusMount?: object; _worldHosted?: boolean }
+// The origin and the source camera are null when the host has moved nothing.
+interface PlacedFrame<Lists, Environment> {
+  origin: Vector3 | null; sourceCamera: Vector3 | null;
+  camera: Vector3; environment: Environment; lists: Lists; hierarchy: Map<string, ArrayLike<number>> | null;
+}
+interface WorldHost {
+  frame<Lists extends Record<string, HostedRecord[]>, Environment extends object>(
+    state: HostedState, environment: Environment, camera: Vector3, lists: Lists, hierarchy: Map<string, number[]> | null,
+  ): PlacedFrame<Lists, Environment>;
+  ribbons(state: HostedState, records: { id: string; rev: number }[], origin: Vector3): { rev: number; offset: Float64Array }[];
+}
+
+function loadWorldHost(): WorldHost {
+  const sandbox = loadWave3WorldContext();
   const source = ts.transpileModule(readScene3dFile("world-host.ts"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText;
@@ -636,28 +659,28 @@ const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 test("the world host draws every kind of record relative to the floating origin", () => {
   const api = loadWorldHost();
   const far = originFar;
-  const cases: Array<{ name: string; record: any; at: (r: any) => number; local?: number }> = [
-    { name: "position", record: { x: far + 0.25 }, at: (r) => r.x },
-    { name: "parent matrix", record: { parentMatrix: [...identity, far + 0.25, 0, 0, 1] }, at: (r) => r.parentMatrix[12] },
-    { name: "instances", record: { transforms: [...identity, far + 0.25, 0, 0, 1] }, at: (r) => r._cachedTransforms[12] },
-    { name: "LOD centre", record: { x: far + 0.25, _lodAt: [far + 0.25, 0, 0] }, at: (r) => r._lodAt[0] },
-    { name: "band centre", record: { x: far, lodCenter: [far + 0.25, 0, 0] }, at: (r) => r.lodCenter[0] },
-    { name: "band centre inside a group", record: { x: 0.25, parentNode: "g", lodCenter: [far + 0.25, 0, 0] }, at: (r) => r.lodCenter[0] },
-    { name: "band centre of instances inside a group", record: { x: far + 0.25, parentNode: "g", lodGroup: "g", transforms: [...identity, 0.25, 0, 0, 1] }, at: (r) => r.lodCenter[0] },
-    { name: "instances inside a group", record: { x: far, parentNode: "g", lodGroup: "g", transforms: [...identity, 0.25, 0, 0, 1] }, at: (r) => r.transforms[12], local: 0.25 },
-    { name: "inside a group", record: { x: 0.25, parentNode: "g" }, at: (r) => r.x, local: 0.25 },
-    { name: "banded inside a group", record: { x: 0.25, parentNode: "g", lodCenter: [far, 0, 0] }, at: (r) => r.x, local: 0.25 },
-    { name: "under an object", record: { x: 0.25, parentNode: "position" }, at: (r) => r.x, local: 0.25 },
-    { name: "under no known parent", record: { x: far + 0.25, parentNode: "gone" }, at: (r) => r.x },
+  const cases: Array<{ name: string; record: HostedRecord; at: (r: HostedRecord) => number; local?: number }> = [
+    { name: "position", record: { x: far + 0.25 }, at: (r) => r.x! },
+    { name: "parent matrix", record: { parentMatrix: [...identity, far + 0.25, 0, 0, 1] }, at: (r) => r.parentMatrix![12] },
+    { name: "instances", record: { transforms: [...identity, far + 0.25, 0, 0, 1] }, at: (r) => r._cachedTransforms![12] },
+    { name: "LOD centre", record: { x: far + 0.25, _lodAt: [far + 0.25, 0, 0] }, at: (r) => r._lodAt![0] },
+    { name: "band centre", record: { x: far, lodCenter: [far + 0.25, 0, 0] }, at: (r) => r.lodCenter![0] },
+    { name: "band centre inside a group", record: { x: 0.25, parentNode: "g", lodCenter: [far + 0.25, 0, 0] }, at: (r) => r.lodCenter![0] },
+    { name: "band centre of instances inside a group", record: { x: far + 0.25, parentNode: "g", lodGroup: "g", transforms: [...identity, 0.25, 0, 0, 1] }, at: (r) => r.lodCenter![0] },
+    { name: "instances inside a group", record: { x: far, parentNode: "g", lodGroup: "g", transforms: [...identity, 0.25, 0, 0, 1] }, at: (r) => r.transforms![12], local: 0.25 },
+    { name: "inside a group", record: { x: 0.25, parentNode: "g" }, at: (r) => r.x!, local: 0.25 },
+    { name: "banded inside a group", record: { x: 0.25, parentNode: "g", lodCenter: [far, 0, 0] }, at: (r) => r.x!, local: 0.25 },
+    { name: "under an object", record: { x: 0.25, parentNode: "position" }, at: (r) => r.x!, local: 0.25 },
+    { name: "under no known parent", record: { x: far + 0.25, parentNode: "gone" }, at: (r) => r.x! },
   ];
   cases[0].record.id = "position";
   const hierarchy = new Map([["g", [...identity, far, 0, 0, 1]]]);
   const placed = api.frame({}, rebasing, { x: far, y: 0, z: 0 }, { objects: cases.map((c) => c.record) }, hierarchy);
-  assert.ok(Math.abs(placed.origin.x - far) <= 512, "the origin follows the camera");
-  const local = far - placed.origin.x;
+  assert.ok(Math.abs(placed.origin!.x - far) <= 512, "the origin follows the camera");
+  const local = far - placed.origin!.x;
   assert.equal(placed.camera.x, local);
-  assert.equal(placed.sourceCamera.x, far, "the page's camera stays in world coordinates");
-  assert.equal(placed.hierarchy.get("g")[12], local, "the group moves, so its members need not");
+  assert.equal(placed.sourceCamera!.x, far, "the page's camera stays in world coordinates");
+  assert.equal(placed.hierarchy!.get("g")![12], local, "the group moves, so its members need not");
   assert.equal(hierarchy.get("g")![12], far, "the hierarchy's own matrix is untouched");
   cases.forEach((c, i) => {
     assert.equal(c.at(placed.lists.objects[i]), c.local ?? local + 0.25, c.name);
@@ -665,11 +688,23 @@ test("the world host draws every kind of record relative to the floating origin"
   assert.equal(cases[0].record.x, far + 0.25, "the scene's own record keeps world coordinates");
 });
 
+interface Box { min: Vector3; max: Vector3 }
+// The features of an environment that have a place, and a field that has none.
+interface PlacedFeatures {
+  floatingOrigin: { enabled: boolean }; fogDensity: number;
+  terrain: { minX: number; minZ: number; baseY: number; minHeight: number; maxHeight: number; layers: { color: string; minHeight: number; maxHeight: number }[] };
+  crowds: { id: string; x: number; seats: number }[];
+  // A light's place is an object or an array. The host gives a light without one the renderers' default.
+  areaLights: [{ id: string; position: Vector3; direction: Vector3; intensity: number }, { position: number[] }, { id: string; position?: number[] }];
+  probes: { id: string; position: Vector3; influence: Box; projection: Box }[];
+  haze: { center: number[] };
+}
+
 test("the world host moves every environment feature that has a place", () => {
   const api = loadWorldHost();
   const state = {}, far = originFar;
   const at = (x: number, y = 0, z = 0) => ({ x, y, z });
-  const environment: any = {
+  const environment: PlacedFeatures = {
     ...rebasing, fogDensity: 0.1,
     terrain: { minX: far - 8, minZ: -8, baseY: -2, minHeight: -2, maxHeight: 6, layers: [{ color: "#fff", minHeight: 3, maxHeight: 1e6 }] },
     crowds: [{ id: "stand", x: far, seats: 3 }],
@@ -678,7 +713,7 @@ test("the world host moves every environment feature that has a place", () => {
     haze: { center: [far, 0, 0] },
   };
   const before = JSON.stringify(environment);
-  const place = (x: number, y = 0) => { const placed = api.frame(state, environment, { x, y, z: 0 }, {}, null); return { ...placed.environment, origin: placed.origin }; };
+  const place = (x: number, y = 0) => { const placed = api.frame(state, environment, { x, y, z: 0 }, {}, null); return { ...placed.environment, origin: placed.origin! }; };
   const home = api.frame(state, environment, at(0), {}, null).environment;
   assert.deepEqual([home.crowds[0].x, home.terrain.minX], [far, far - 8]);
   const env = place(far), local = far - env.origin.x;
@@ -688,7 +723,7 @@ test("the world host moves every environment feature that has a place", () => {
   assert.deepEqual({ ...env.areaLights[0].position }, at(local + 1, 2, 3 - env.origin.z));
   assert.equal(env.areaLights[0].intensity, 4);
   assert.deepEqual([...env.areaLights[1].position], [local + 1, 2, 3 - env.origin.z]);
-  assert.deepEqual([...env.areaLights[2].position], [-env.origin.x, 2, 0 - env.origin.z]);
+  assert.deepEqual([...env.areaLights[2].position!], [-env.origin.x, 2, 0 - env.origin.z]);
   const [probe] = env.probes;
   assert.deepEqual([probe.position.x, probe.influence.min.x, probe.influence.max.x, probe.projection.min.x, probe.projection.max.x], [local, local - 4, local + 4, local - 5, local + 5]);
   assert.equal(env.haze.center[0], local);
@@ -709,7 +744,7 @@ test("the world host moves every environment feature that has a place", () => {
 test("a rebased record keeps its view, and the view keeps what still holds", () => {
   const api = loadWorldHost();
   const state = {};
-  const record: any = { positions: [0, 0, 0], sizes: [1], x: originFar };
+  const record: HostedRecord = { positions: [0, 0, 0], sizes: [1], x: originFar };
   const at = (x: number) => api.frame(state, rebasing, { x, y: 0, z: 0 }, { points: [record] }, null).lists.points[0];
   const view = at(originFar);
   // What a renderer keeps on the record it draws.
@@ -737,8 +772,8 @@ test("ribbons are moved by the renderer, by the offset the host gives them", () 
   const api = loadWorldHost();
   const state = {}, ribbon = { id: "trail", rev: 1 };
   const { origin } = api.frame(state, rebasing, { x: originFar, y: 0, z: 0 }, {}, null);
-  const [view] = api.ribbons(state, [ribbon], origin);
-  assert.deepEqual([...view.offset], [-origin.x, -origin.y, -origin.z]);
+  const [view] = api.ribbons(state, [ribbon], origin!);
+  assert.deepEqual([...view.offset], [-origin!.x, -origin!.y, -origin!.z]);
   assert.equal(view.rev, 1);
   assert.equal("offset" in ribbon, false);
 });
@@ -746,7 +781,7 @@ test("ribbons are moved by the renderer, by the offset the host gives them", () 
 test("the world host runs until a turned-off setting has left nothing behind", () => {
   const api = loadWorldHost();
   const removed: string[] = [];
-  const state: any = { _modelStatusMount: { setAttribute() {}, removeAttribute: (name: string) => removed.push(name) } };
+  const state: HostedState = { _modelStatusMount: { setAttribute() {}, removeAttribute: (name: string) => removed.push(name) } };
   api.frame(state, rebasing, { x: originFar, y: 0, z: 0 }, {}, null);
   assert.equal(state._worldHosted, true);
   const placed = api.frame(state, { floatingOrigin: null }, { x: originFar, y: 0, z: 0 }, {}, null);

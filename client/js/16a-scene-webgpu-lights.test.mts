@@ -32,7 +32,7 @@ const { readSceneRendererBackendSrc } = rendererSourceSet;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
 
-function readSource(name) {
+function readSource(name: string) {
   return fs.readFileSync(name.startsWith("../") ? path.join(__dirname, name) : path.join(srcDir, name), "utf8");
 }
 
@@ -40,10 +40,32 @@ const webgpuSource = readSceneRendererBackendSrc("webgpu");
 const webgpuScript = ts.transpileModule(webgpuSource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const webglSource = readSceneRendererBackendSrc("webgl");
 
+interface AuthoredLight {
+  kind: string; color?: string; groundColor?: string; intensity?: number; range?: number; decay?: number;
+  x?: number; y?: number; z?: number; directionX?: number; directionY?: number; directionZ?: number;
+  angle?: number; penumbra?: number; width?: number; height?: number;
+  coefficients?: Array<{ x: number; y: number; z: number }>;
+}
+interface LightCensus {
+  count: number; spot: number; spotEmptyCone: number; hemisphere: number;
+  rectArea: number; lightProbe: number; lightProbeWithCoefficients: number;
+}
+interface LightIssue { code: string; message: string; scope: string; type: string; source: string; }
+interface LightAPI {
+  SCENE_WEBGPU_LIGHT_FLOATS: number;
+  SCENE_WEBGPU_LIGHT_BYTES: number;
+  SCENE_WEBGPU_LIGHT_CAPACITY_MAX: number;
+  sceneWebGPULightTypeCode(kind: string): number;
+  sceneWebGPUPackLights(lights: AuthoredLight[], count: number, out: Float32Array, colorCache: object, physical?: boolean): LightCensus;
+  sceneWebGPURectAreaBasis(light: AuthoredLight, out: Float32Array): void;
+  sceneWebGPULightCapacityFor(count: number): number;
+  sceneWebGPULightIssues(census: LightCensus, requested: number, capacity: number): LightIssue[];
+}
+
 // --- Bundle-shaped VM context ----------------------------------------------
 
 function createContext() {
-  const sandbox = {
+  const sandbox: import("node:vm").Context = {
     console: { warn() {}, log() {}, error() {} },
     Math,
     JSON,
@@ -74,7 +96,7 @@ function createContext() {
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   sandbox.__gosx_scene3d_api = {};
-  sandbox.setTimeout = (fn) => { fn(); return 0; };
+  sandbox.setTimeout = (fn: () => void) => { fn(); return 0; };
   sandbox.clearTimeout = () => {};
 
   const context = vm.createContext(sandbox);
@@ -101,7 +123,7 @@ function createContext() {
   return { context, sandbox };
 }
 
-function api() {
+function api(): LightAPI {
   return createContext().sandbox.__gosx_scene3d_api;
 }
 
@@ -123,12 +145,12 @@ function webglTypeCodes() {
   const start = webglSource.indexOf("const scenePBRLegacyLightTypes");
   const end = webglSource.indexOf("function scenePBRUploadLegacyAmbient", start);
   assert.ok(start >= 0 && end > start);
-  const codes = {};
+  const codes: Record<string, number> = {};
   const uniforms = new Proxy({}, { get: (_, key) => [key] });
   const context = vm.createContext({ sceneNumber: Number, scenePBRLightColor: () => [1, 1, 1] });
   vm.runInContext(webglSource.slice(start, end), context);
   for (const kind of ALL_KINDS) {
-    const gl = { uniform1i(slot, value) { if (slot === "lightTypes") codes[kind] = value; }, uniform3f() {}, uniform1f() {} };
+    const gl = { uniform1i(slot: string, value: number) { if (slot === "lightTypes") codes[kind] = value; }, uniform3f() {}, uniform1f() {} };
     context.scenePBRUploadLegacyLight(gl, uniforms, { kind }, 0, {}, false);
   }
   return codes;
@@ -136,7 +158,7 @@ function webglTypeCodes() {
 
 test("sceneWebGPULightTypeCode gives every GoSX light kind its own shading path", () => {
   const scene = api();
-  const got = {};
+  const got: Record<string, number> = {};
   for (const kind of ALL_KINDS) got[kind] = scene.sceneWebGPULightTypeCode(kind);
   assert.deepEqual(got, {
     ambient: 0,
@@ -180,7 +202,7 @@ test("WebGPU and WebGL2 agree on all light type codes", () => {
 
 // --- Storage layout ---------------------------------------------------------
 
-function packOne(light) {
+function packOne(light: AuthoredLight) {
   const scene = api();
   const out = new Float32Array(scene.SCENE_WEBGPU_LIGHT_FLOATS);
   const census = scene.sceneWebGPUPackLights([light], 1, out, {});
@@ -188,7 +210,7 @@ function packOne(light) {
 }
 
 // f32 rounds an authored f64 to the float the storage buffer holds.
-function f32(value) {
+function f32(value: number) {
   return new Float32Array([value])[0];
 }
 
@@ -290,17 +312,17 @@ test("packing never reads past the array the caller passed", () => {
 
 // --- Rect-area basis --------------------------------------------------------
 
-function dot3(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-function cross3(a, b) {
+function dot3(a: number[], b: number[]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+function cross3(a: number[], b: number[]) {
   return [
     a[1] * b[2] - a[2] * b[1],
     a[2] * b[0] - a[0] * b[2],
     a[0] * b[1] - a[1] * b[0],
   ];
 }
-function len3(a) { return Math.sqrt(dot3(a, a)); }
+function len3(a: number[]) { return Math.sqrt(dot3(a, a)); }
 
-function rectBasis(light) {
+function rectBasis(light: AuthoredLight) {
   const scene = api();
   const out = new Float32Array(6);
   scene.sceneWebGPURectAreaBasis(light, out);
@@ -429,7 +451,7 @@ test("uploadLights grows the storage buffer before it writes", () => {
 
 // issueCodes lifts the sandbox realm's result into a host array so
 // node:assert/strict can compare it against a literal from this file.
-function issueCodes(census, requested, capacity) {
+function issueCodes(census: LightCensus, requested: number, capacity: number) {
   const scene = api();
   return Array.from(scene.sceneWebGPULightIssues(census, requested, capacity), (i) => i.code);
 }
@@ -496,7 +518,24 @@ test("the renderer reports each lighting issue once, not once per frame", () => 
 // cull helpers. This runs the real growth, retirement, packing and upload
 // logic against a recording fake device. It does NOT compile WGSL or draw.
 
-function loadUploadLights() {
+interface LightBuffer { label: string; size: number; usage: number; destroyed: boolean; destroy(): void; }
+interface BufferWrite {
+  label: string; bufferOffset: number; dataOffset: number; size: number;
+  words: number[] | null;
+  floats: number[] | null;
+}
+interface UploadHarness {
+  // One test passes values that are no list of lights.
+  uploadLights(lights: unknown): LightCensus;
+  buffer(): LightBuffer;
+  capacity(): number;
+  retired(): LightBuffer[];
+  data(): Float32Array;
+}
+
+interface UploadFixture { harness: UploadHarness; writes: BufferWrite[]; created: LightBuffer[]; issues: LightIssue[]; scene: LightAPI; }
+
+function loadUploadLights(): UploadFixture {
   const { context, sandbox } = createContext();
   const startMark = "  // ensureLightCapacity grows the light storage buffer";
   const endMark = "    return census;\n  }";
@@ -506,10 +545,10 @@ function loadUploadLights() {
   assert.notEqual(end, -1, "uploadLights must end with `return census;`");
   const body = webgpuSource.slice(start, end + endMark.length);
 
-  const writes = [];
-  const created = [];
-  const issues = [];
-  function makeBuffer(desc) {
+  const writes: BufferWrite[] = [];
+  const created: LightBuffer[] = [];
+  const issues: LightIssue[] = [];
+  function makeBuffer(desc: GPUBufferDescriptor) {
     const buffer = {
       label: desc.label || "",
       size: desc.size || 0,
@@ -523,7 +562,7 @@ function loadUploadLights() {
   const device = {
     createBuffer: makeBuffer,
     queue: {
-      writeBuffer(buffer, offset, data, dataOffset, size) {
+      writeBuffer(buffer: LightBuffer, offset: number, data: Uint32Array | Float32Array, dataOffset?: number, size?: number) {
         writes.push({
           label: buffer.label,
           bufferOffset: offset,
@@ -535,7 +574,7 @@ function loadUploadLights() {
       },
     },
   };
-  sandbox.__gosx = { reportIssue(record) { issues.push(record); } };
+  sandbox.__gosx = { reportIssue(record: LightIssue) { issues.push(record); } };
   sandbox.__device = device;
   sandbox.__frameUniformBuffer = { label: "gosx-frame" };
 
@@ -608,15 +647,15 @@ test("uploadLights retains uploaded records and writes the changed words", () =>
   harness.uploadLights(lights.map((light) => ({ ...light })));
   harness.uploadLights(lights.slice(0, 1));
   harness.uploadLights(lights);
-  assert.deepEqual(writes.map((write) => [write.label, ...write.words]), [
+  assert.deepEqual(writes.map((write) => [write.label, ...write.words!]), [
     ["gosx-frame", 2], ["gosx-frame", 1], ["gosx-frame", 2],
   ]);
   writes.length = 0;
   lights[1].x = 3;
   harness.uploadLights(lights);
-  const upload = writes.find((write) => write.label === "gosx-lights");
+  const upload = writes.find((write) => write.label === "gosx-lights")!;
   const word = scene.SCENE_WEBGPU_LIGHT_FLOATS;
-  assert.deepEqual([upload.bufferOffset, upload.dataOffset, upload.size, upload.floats[word]], [word * 4, word, 1, 3]);
+  assert.deepEqual([upload.bufferOffset, upload.dataOffset, upload.size, upload.floats![word]], [word * 4, word, 1, 3]);
 });
 
 test("uploadLights skips the storage write when a scene has no lights", () => {
@@ -624,7 +663,7 @@ test("uploadLights skips the storage write when a scene has no lights", () => {
   const census = harness.uploadLights([]);
   assert.equal(census.count, 0);
   assert.equal(writes.filter((w) => w.label === "gosx-lights").length, 0);
-  const countWrite = writes.find((w) => w.label === "gosx-frame");
+  const countWrite = writes.find((w) => w.label === "gosx-frame")!;
   assert.deepEqual(countWrite.words, [0]);
 });
 
@@ -651,7 +690,7 @@ test("uploadLights keeps the ninth light by growing the storage buffer", () => {
   assert.equal(grown.size, 16 * scene.SCENE_WEBGPU_LIGHT_BYTES);
   assert.equal(harness.buffer(), grown, "later frames must bind the grown buffer");
 
-  const upload = writes.find((w) => w.label === "gosx-lights");
+  const upload = writes.find((w) => w.label === "gosx-lights")!;
   assert.equal(upload.bufferOffset, 0, "a new buffer must receive even the records that were unchanged");
   assert.equal(upload.size, 9 * scene.SCENE_WEBGPU_LIGHT_FLOATS);
   // Light 8 is the one the old cap dropped. Its position must be in the data.

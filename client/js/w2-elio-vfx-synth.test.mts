@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Context } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { checkGPUBindings } from "./webgpu-binding-check.mts";
@@ -19,15 +20,31 @@ function loadTypeScript() {
 
 const ts = loadTypeScript();
 
-function transpile(relPath) {
+function transpile(relPath: string) {
   const src = fs.readFileSync(path.join(ROOT, relPath), "utf8");
   return ts.transpileModule(src, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText;
 }
 
-function makeMockWebGPUDevice(opts = {}) {
-  const state = {
+interface RecordedComputePass {
+  label?: string; hasTimestampWrites: boolean; passDesc: GPUComputePassDescriptor;
+  dispatches: number[][]; indirectDispatches: { buf: object; offset: number }[]; ended: boolean;
+}
+interface MockEncoder {
+  id: number; desc?: GPUCommandEncoderDescriptor; passes: RecordedComputePass[]; finished: boolean;
+  beginComputePass(passDesc?: GPUComputePassDescriptor): object; finish(): object;
+}
+interface MockState {
+  shaderModules: { desc: GPUShaderModuleDescriptor }[]; pipelines: object[]; bindGroups: object[];
+  buffers: { destroyed: boolean }[]; textures: { destroyed: boolean }[]; destroyed: object[];
+  computePasses: RecordedComputePass[]; encoders: MockEncoder[]; submits: object[][];
+  writeBufferCalls: { buf: object; offset: number; byteLength: number }[];
+}
+interface MockDeviceOptions { timestampQuery?: boolean }
+
+function makeMockWebGPUDevice(opts: MockDeviceOptions = {}) {
+  const state: MockState = {
     shaderModules: [],
     pipelines: [],
     buffers: [],
@@ -46,28 +63,28 @@ function makeMockWebGPUDevice(opts = {}) {
     features,
     limits: { maxTextureDimension2D: 4096, maxTextureDimension3D: 2048 },
     queue: {
-      writeBuffer(buf, offset, data) {
+      writeBuffer(buf: object, offset: number, data: ArrayBufferView) {
         state.writeBufferCalls.push({ buf, offset, byteLength: data.byteLength });
       },
-      submit(cbs) {
+      submit(cbs: object[]) {
         state.submits.push(cbs);
       },
     },
-    createShaderModule(desc) {
+    createShaderModule(desc: GPUShaderModuleDescriptor) {
       const m = { id: nextId++, desc };
       state.shaderModules.push(m);
       return m;
     },
-    createComputePipeline(desc) {
+    createComputePipeline(desc: GPUComputePipelineDescriptor) {
       const p = {
         id: nextId++,
         desc,
-        getBindGroupLayout(idx) { return { pipelineId: p.id, group: idx }; },
+        getBindGroupLayout(idx: number) { return { pipelineId: p.id, group: idx }; },
       };
       state.pipelines.push(p);
       return p;
     },
-    createBuffer(desc) {
+    createBuffer(desc: GPUBufferDescriptor) {
       const b = {
         id: nextId++,
         size: desc.size,
@@ -79,30 +96,30 @@ function makeMockWebGPUDevice(opts = {}) {
       state.buffers.push(b);
       return b;
     },
-    createTexture(desc) {
+    createTexture(desc: GPUTextureDescriptor) {
       const t = {
         id: nextId++,
         desc,
         destroyed: false,
-        createView(v) { return { textureId: t.id, viewDesc: v || {} }; },
+        createView(v?: GPUTextureViewDescriptor) { return { textureId: t.id, viewDesc: v || {} }; },
         destroy() { this.destroyed = true; state.destroyed.push(this); },
       };
       state.textures.push(t);
       return t;
     },
-    createBindGroup(desc) {
+    createBindGroup(desc: GPUBindGroupDescriptor) {
       const bg = { id: nextId++, desc };
       state.bindGroups.push(bg);
       return bg;
     },
-    createCommandEncoder(desc) {
-      const enc = {
+    createCommandEncoder(desc?: GPUCommandEncoderDescriptor) {
+      const enc: MockEncoder = {
         id: nextId++,
         desc,
         passes: [],
         finished: false,
         beginComputePass(passDesc = {}) {
-          const rec = {
+          const rec: RecordedComputePass = {
             label: passDesc.label,
             hasTimestampWrites: Object.prototype.hasOwnProperty.call(passDesc, "timestampWrites") && passDesc.timestampWrites != null,
             passDesc,
@@ -115,8 +132,8 @@ function makeMockWebGPUDevice(opts = {}) {
           return {
             setPipeline() {},
             setBindGroup() {},
-            dispatchWorkgroups(x, y, z) { rec.dispatches.push([x, y, z]); },
-            dispatchWorkgroupsIndirect(buf, offset) { rec.indirectDispatches.push({ buf, offset }); },
+            dispatchWorkgroups(x: number, y: number, z: number) { rec.dispatches.push([x, y, z]); },
+            dispatchWorkgroupsIndirect(buf: object, offset: number) { rec.indirectDispatches.push({ buf, offset }); },
             end() { rec.ended = true; },
           };
         },
@@ -132,9 +149,9 @@ function makeMockWebGPUDevice(opts = {}) {
   return { device, state };
 }
 
-function loadW2Context(deviceOpts) {
+function loadW2Context(deviceOpts?: MockDeviceOptions) {
   const mock = makeMockWebGPUDevice(deviceOpts);
-  const ctx = vm.createContext({
+  const ctx = vm.createContext<Context>({
     window: {},
     Math,
     Number,
@@ -165,23 +182,23 @@ function loadW2Context(deviceOpts) {
 
 // Builds a minimal "ELSY" v1 binary recipe matching assetpipe/synth.EncodeBinary.
 function buildBinaryELSYRecipe() {
-  const bytes = [];
-  const pushUvar = (n) => {
+  const bytes: number[] = [];
+  const pushUvar = (n: number) => {
     let v = n >>> 0;
     while (v >= 0x80) { bytes.push((v & 0x7f) | 0x80); v >>>= 7; }
     bytes.push(v);
   };
-  const pushU32 = (n) => {
+  const pushU32 = (n: number) => {
     const b = new ArrayBuffer(4);
     new DataView(b).setUint32(0, n >>> 0, true);
     bytes.push(...new Uint8Array(b));
   };
-  const pushF32 = (f) => {
+  const pushF32 = (f: number) => {
     const b = new ArrayBuffer(4);
     new DataView(b).setFloat32(0, f, true);
     bytes.push(...new Uint8Array(b));
   };
-  const pushStr = (s) => {
+  const pushStr = (s: string) => {
     const enc = new TextEncoder().encode(s);
     pushUvar(enc.length);
     bytes.push(...enc);

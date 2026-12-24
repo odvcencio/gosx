@@ -15,11 +15,11 @@ const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.t
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const fixtureDir = path.join(__dirname, "testdata", "selena-surface");
 
-function transpile(source) {
+function transpile(source: string) {
   return ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
 
-function rendererContext(backend) {
+function rendererContext(backend: "webgpu" | "webgl") {
   const env = createContext({});
   for (const file of [
     "10-runtime-primitives.ts",
@@ -38,7 +38,7 @@ function rendererContext(backend) {
 }
 
 function terrainRuntime() {
-  const read = (name) => fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", name), "utf8");
+  const read = (name: string) => fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", name), "utf8");
   const code = ["terrain.ts", "terrain-wgsl.ts", "terrain-glsl.ts"].map((name) => transpile(read(name))).join("\n");
   const context = vm.createContext({
     window: {},
@@ -173,14 +173,14 @@ test("WebGPU surface variant exposes GPUProgrammableStage.constants and shares G
   wgpu.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2 };
   let shaderModulesCreated = 0;
   const device = checkGPUBindings({
-    createBuffer: (d) => ({ d, destroy() {} }),
-    createBindGroupLayout: (d) => ({ d }),
-    createPipelineLayout: (d) => ({ d }),
-    createShaderModule: (d) => {
+    createBuffer: (d: object) => ({ d, destroy() {} }),
+    createBindGroupLayout: (d: object) => ({ d }),
+    createPipelineLayout: (d: object) => ({ d }),
+    createShaderModule: (d: object) => {
       shaderModulesCreated++;
       return { d };
     },
-    createBindGroup: (d) => ({ d }),
+    createBindGroup: (d: object) => ({ d }),
   });
   const resources = wgpu.sceneWebGPUSelenaSurfaceResources();
   const baseFrag = vm.runInContext("WGSL_PBR_FRAGMENT", wgpu);
@@ -193,7 +193,7 @@ test("WebGPU surface variant exposes GPUProgrammableStage.constants and shares G
   const varA = wgpu.sceneWebGPUSelenaSurfaceVariant(device, resources, matA, "frame", "material", baseFrag, baseVert, baseInst);
   const varB = wgpu.sceneWebGPUSelenaSurfaceVariant(device, resources, matB, "frame", "material", baseFrag, baseVert, baseInst);
 
-  const clone = (v) => JSON.parse(JSON.stringify(v));
+  const clone = (v: object) => JSON.parse(JSON.stringify(v));
   assert.notEqual(varA, varB, "distinct specialization constants yield distinct variants");
   assert.deepEqual(clone(varA.constants), { fragment: { USE_DETAIL: 1, "12": 0.25 }, vertex: { WAVE_AMP: 0.75 } });
   assert.deepEqual(clone(varB.constants), { fragment: { USE_DETAIL: 0, "12": 0.9 }, vertex: { WAVE_AMP: 0.75 } });
@@ -227,15 +227,15 @@ test("terrain-wgsl supports ABI v3 structured markers, override constants, and G
   const vert = t.sceneTerrainVertexWGSL("struct FrameUniforms { cameraPos: vec3f };");
   assert.match(vert, /override TERRAIN_LOD_TINT_FORCE: u32 = 0u;/);
 
-  const descriptors = [];
+  const descriptors: Record<"vertex" | "fragment", { constants: object }>[] = [];
   const res = {
     pipelines: new Map(),
     layout: "terrain-bgl",
   };
   const device = {
-    createShaderModule: (d) => ({ d }),
-    createPipelineLayout: (d) => ({ d }),
-    createRenderPipeline: (d) => {
+    createShaderModule: (d: object) => ({ d }),
+    createPipelineLayout: (d: object) => ({ d }),
+    createRenderPipeline: (d: (typeof descriptors)[number]) => {
       descriptors.push(d);
       return d;
     },
@@ -257,10 +257,33 @@ test("terrain-wgsl supports ABI v3 structured markers, override constants, and G
   assert.deepEqual(JSON.parse(JSON.stringify(descriptors[0].fragment.constants)), { TERRAIN_LAYER_LIMIT: 2, TERRAIN_TRIPLANAR_ENABLED: 0 });
 });
 
+// The scene records that a hot swap sends back to the mount, as far as the tests read them.
+type UniformValues = Record<string, number>;
+interface ComputeGraph { id: string; module: { sha256?: string; [part: string]: unknown }; params: UniformValues }
+interface SwapData {
+  customUniforms: UniformValues;
+  computeGraphs: ComputeGraph[];
+  computeParticles: { renderFragment: string; renderFragmentWGSL: string; renderUniforms: UniformValues }[];
+  instancedGLBMeshes: {
+    customFragment: string; customFragmentWGSL: string; customUniforms: UniformValues;
+    shaderLayout: { surfaceTextures: { uri: string }[] };
+  }[];
+  waterSystems: { simulationWGSL: string }[];
+}
+interface SwapCommand { kind: number; data: SwapData }
+interface Dispatched { target: unknown; commands: SwapCommand[] }
+interface SwapWindow {
+  location?: { reload(): void };
+  __gosx: { scene3d: { dispatchCommands(target: unknown, commands: SwapCommand[]): Promise<void> } };
+  __gosxDevEvents: { addEventListener(name: string, listener: (event: { data: string }) => void): void };
+  __gosx_dev_selena_swap?(swap: { source: string; materials: object[] }): number;
+  __gosx_dev_elio_patch_uniforms?(patch: { material: string; params: UniformValues }): number;
+}
+
 test("dev selenaSwapScript patches computeParticles and instancedGLBMeshes in-place without reload", () => {
   const script = fs.readFileSync(path.join(__dirname, "../../dev/inject/selena_swap.js"), "utf8");
   let reloads = 0;
-  const dispatched = [];
+  const dispatched: Dispatched[] = [];
   const mount = {
     __gosxScene3DState: {
       objects: new Map(),
@@ -294,7 +317,7 @@ test("dev selenaSwapScript patches computeParticles and instancedGLBMeshes in-pl
       waterSystems: [{ id: "pond" }],
     },
   };
-  const window = {
+  const window: SwapWindow = {
     location: { reload() { reloads++; } },
     __gosx: { scene3d: { dispatchCommands(target, commands) { dispatched.push({ target, commands }); return Promise.resolve(); } } },
     __gosxDevEvents: { addEventListener() {} },
@@ -302,7 +325,7 @@ test("dev selenaSwapScript patches computeParticles and instancedGLBMeshes in-pl
   const ctx = vm.createContext({ window, document: { querySelectorAll: () => [mount] }, console: { debug() {}, error() {} }, JSON, EventSource: function () {} });
   vm.runInContext(script, ctx);
 
-  const count = window.__gosx_dev_selena_swap({
+  const count = window.__gosx_dev_selena_swap!({
     source: "materials/lava.sel",
     materials: [
       {
@@ -346,10 +369,10 @@ test("dev selenaSwapScript patches computeParticles and instancedGLBMeshes in-pl
 
 test("dev elioSwapScript hot-swaps computeGraphs/computeParticles/waterSystems and live-patches uniforms", () => {
   const script = fs.readFileSync(path.join(__dirname, "../../dev/inject/elio_swap.js"), "utf8");
-  const listeners = {};
-  const dispatched = [];
+  const listeners: Record<string, (event: { data: string }) => void> = {};
+  const dispatched: Dispatched[] = [];
   const origModule = { name: "ocean", kernels: { step: { wgsl: "old" } }, graphs: {} };
-  const mount = {
+  const mount: { __gosxScene3DState: { computeGraphs: ComputeGraph[]; [records: string]: unknown } } = {
     __gosxScene3DState: {
       objects: new Map([["rock", { id: "rock", shaderLayout: { material: "Lava" }, customUniforms: { gain: 1 } }]]),
       points: [],
@@ -358,7 +381,7 @@ test("dev elioSwapScript hot-swaps computeGraphs/computeParticles/waterSystems a
       waterSystems: [{ id: "pond", computeBackend: "elio", computeSource: "water/sim.elio", simulationWGSL: "old-sim" }],
     },
   };
-  const window = {
+  const window: SwapWindow = {
     __gosx: { scene3d: { dispatchCommands(target, commands) { dispatched.push({ target, commands }); return Promise.resolve(); } } },
     __gosxDevEvents: { addEventListener(name, fn) { listeners[name] = fn; } },
   };
@@ -406,8 +429,6 @@ test("dev elioSwapScript hot-swaps computeGraphs/computeParticles/waterSystems a
 
 test("dev elio material-only uniform patch does not touch graphs or particles", () => {
   const script = fs.readFileSync(path.join(__dirname, "../../dev/inject/elio_swap.js"), "utf8");
-  type DispatchedCommand = { kind: number; data: { customUniforms: Record<string, number> } };
-  type Dispatched = { target: unknown; commands: DispatchedCommand[] };
   const dispatched: Dispatched[] = [];
   const mount = {
     __gosxScene3DState: {
@@ -419,12 +440,8 @@ test("dev elio material-only uniform patch does not touch graphs or particles", 
       postEffects: [],
     },
   };
-  const window: {
-    __gosx: { scene3d: { dispatchCommands(target: unknown, commands: DispatchedCommand[]): Promise<void> } };
-    __gosxDevEvents: { addEventListener(): void };
-    __gosx_dev_elio_patch_uniforms?: (patch: { material: string; params: Record<string, number> }) => number;
-  } = {
-    __gosx: { scene3d: { dispatchCommands(target: unknown, commands: DispatchedCommand[]) { dispatched.push({ target, commands }); return Promise.resolve(); } } },
+  const window: SwapWindow = {
+    __gosx: { scene3d: { dispatchCommands(target, commands) { dispatched.push({ target, commands }); return Promise.resolve(); } } },
     __gosxDevEvents: { addEventListener() {} },
   };
   const ctx = vm.createContext({ window, document: { querySelectorAll: () => [mount] }, console: { debug() {}, error() {} }, JSON, EventSource: function () {} });
