@@ -771,8 +771,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-splat.js",
-      "sha256": "463f5c9382035e3105855bf8a9fd4268490544be7791f41cbecb255d9f8e61e6",
-      "size": 122668,
+      "sha256": "09e46cda4e40dc7cf3c25be50207646a39d213d87e1b3a5c25f4ef7ed665a7fd",
+      "size": 122722,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1568,7 +1568,7 @@
     "client/runtime/scene3d/splat-fetch.ts": "b6e76215b19d28dcec177c6efd3e4698449c71ac5944d782aa1583893f94b1a6",
     "client/runtime/scene3d/splat-frustum.ts": "da787cf2c564ebbd4105572314110de1c9a990a79707168673b215acd06a766e",
     "client/runtime/scene3d/splat-gl.ts": "1f0d8b8ccc5158999f8b173dff78cdc9b6f19d12fdc419a4f4c70bf2dc6e4d75",
-    "client/runtime/scene3d/splat-mount-bridge.ts": "da32e78d439f29f0d42beeefe499b12a4305877e83cc8e76177687557b421307",
+    "client/runtime/scene3d/splat-mount-bridge.ts": "a764b3f4af77c694c7604de33b8543ca46374c8b6347e789b885b2236222dd5e",
     "client/runtime/scene3d/splat-ply.ts": "215ef19a65242ebebef7431be24805721ec62bd661006873d273ff8ab43bdf56",
     "client/runtime/scene3d/splat-records.ts": "10e29e562e2ca1c54e8dd7db98ba1b65f5fcf772607810d25c6d3354b7dc0990",
     "client/runtime/scene3d/splat-relight-wgsl.ts": "811ddac5353f4d69ecdd32b95d60d5fe64c6f2fed0625b4e614acfd85df22bc7",
