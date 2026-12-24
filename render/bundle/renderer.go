@@ -58,6 +58,7 @@ type Renderer struct {
 	unlitPipeline gpu.RenderPipeline
 	decalLayer
 	contactLayer
+	weightedLayer
 	smaaLayer
 	rayLayer
 	blendedLayer
@@ -66,6 +67,7 @@ type Renderer struct {
 	worldLineLayer
 	wideLineLayer
 	temporalLayer
+	motionBlurLayer
 	skyLayer
 	pointLayer
 	spriteLayer
@@ -326,6 +328,9 @@ const (
 	postSlotSMAAEdges
 	postSlotSMAAWeights
 	postSlotRays
+	postSlotMotionBlur
+	postSlotMotionBlurTiles
+	postSlotMotionBlurNeighbors
 	postPassSlotCount
 )
 
@@ -799,6 +804,8 @@ func (r *Renderer) Destroy() {
 	r.destroyContacts()
 	r.destroySMAA()
 	r.destroyRays()
+	r.destroyMotionBlur()
+	r.destroyWeighted()
 	r.blended.destroy()
 	r.destroyReflections()
 	r.destroyOcclusion()
@@ -921,6 +928,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if static.active {
 		staticParams = [4]float32{1, staticShadowDepthBias, 0, 0}
 	}
+	staticParams[2], staticParams[3] = weightedSettings(b.PostEffects)
 	var shadowPCF float32
 	if r.shadowPCF {
 		shadowPCF = 1
@@ -1069,6 +1077,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if err := r.prepareNormals(b, needNormals, width, height); err != nil {
 		return err
 	}
+	if err := r.prepareWeighted(b, width, height); err != nil {
+		return err
+	}
 	if err := r.prepareOcclusion(b, nativePostFX, viewProj, depthView, width, height); err != nil {
 		return err
 	}
@@ -1101,6 +1112,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	}
 
 	if err := r.finishTemporal(b, viewProj); err != nil {
+		return err
+	}
+	if err := r.prepareMotionBlur(b, viewProj, depthView, width, height); err != nil {
 		return err
 	}
 
@@ -1209,9 +1223,11 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return err
 	}
 	for _, mode := range [...]string{surfacePassAlpha, surfacePassAdditive} {
-		if err := r.drawBlendedMeshes(mainPass, b, viewProj, mode == surfacePassAdditive); err != nil {
-			mainPass.End()
-			return err
+		if mode == surfacePassAdditive || !r.weightedActive {
+			if err := r.drawBlendedMeshes(mainPass, b, viewProj, mode == surfacePassAdditive); err != nil {
+				mainPass.End()
+				return err
+			}
 		}
 		if err := r.drawSurfaces(mainPass, b, mode); err != nil {
 			mainPass.End()
@@ -1230,6 +1246,10 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	r.drawParticles(mainPass, b)
 
 	mainPass.End()
+
+	if err := r.recordWeighted(enc, b, viewProj, depthView); err != nil {
+		return err
+	}
 
 	// 3b) If a pick is queued, copy the requested pixel from the id buffer
 	// into a staging buffer for async readback after submission. Must run
@@ -2495,7 +2515,8 @@ type sceneUniformBlock struct {
 	lightParams [4]float32
 	// staticLightViewProj and staticParams describe the static shadow layer:
 	// staticParams.x is one when the layer holds a map this frame and y is its
-	// depth bias. Both stay zero without a static caster.
+	// depth bias. Both stay zero without a static caster. z and w hold the settings
+	// of the weights for see-through meshes, see weightedWGSL.
 	staticLightViewProj mat4
 	staticParams        [4]float32
 	// fogParams holds the fog color and, in w, its density. Zero density is no fog.

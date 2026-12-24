@@ -639,7 +639,11 @@ func (r *RenderPassEncoder) Draw(vertexCount, instanceCount, firstVertex, firstI
 				r.desc.Label == "bundle.occlusion.gather" && r.gatherOcclusion(dst) ||
 				r.desc.Label == "bundle.occlusion.blend" && r.blendOcclusion(dst) ||
 				r.desc.Label == "bundle.smaa.edges" && r.markEdges(dst) ||
-				r.desc.Label == "bundle.smaa.weights" && r.weighEdges(dst) {
+				r.desc.Label == "bundle.smaa.weights" && r.weighEdges(dst) ||
+				r.desc.Label == "bundle.motionBlur.velocity" && r.blurVelocity(dst) ||
+				r.desc.Label == "bundle.motionBlur.tiles" && r.blurTiles(dst) ||
+				r.desc.Label == "bundle.motionBlur.neighbors" && r.blurNeighbors(dst) ||
+				r.desc.Label == "bundle.weighted.over" && r.layWeightedOver(dst) {
 				return
 			}
 			if shade := r.postFragment(dst); shade != nil {
@@ -1502,6 +1506,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	// differs: the blend state and the depth write.
 	label = strings.TrimSuffix(label, ".blended")
 	label, normalsOnly := strings.CutSuffix(label, ".normals")
+	label, weighted := strings.CutSuffix(label, ".weighted")
 	if label != "bundle.unlit" && label != "bundle.lit" && label != "bundle.lit.skinned" && label != "bundle.shadow" {
 		return
 	}
@@ -1594,6 +1599,9 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	if isLit {
 		program := newLitProgram(lighting, material)
 		program.normalsOnly = normalsOnly
+		if weighted {
+			program.weighted = r.weighted(target)
+		}
 		shading = &program
 	} else if maskedShadow {
 		shading = &litProgram{material: material, depthOnly: true}
@@ -3014,6 +3022,8 @@ type litProgram struct {
 	motion    *motionProgram // replaces the lighting in the motion pass
 	// normalsOnly stores the normal and the roughness instead of the light.
 	normalsOnly bool
+	// weighted adds up see-through surfaces in any order, or is nil.
+	weighted *weightedProgram
 	// orientation is the sign of the current instance's model determinant, set
 	// per instance by rasterizeDraw. Zero means no instance matrix, so no winding
 	// test.
@@ -3952,19 +3962,14 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 	// Winding convention, matching a GPU with FrontFaceCCW: edge() equals the
 	// cross product of the triangle in NDC (y up) because the screen y flip and
 	// edge()'s own sign cancel, so area > 0 means counter-clockwise, which is
-	// front facing. litWGSL keeps a back face only for a blended or
-	// double-sided material, and turns its normal around. The shadow map keeps
-	// one only for a double-sided material.
+	// front facing. litWGSL and the shadow map keep a back face only for a
+	// double-sided material. litWGSL also turns its normal around.
 	if target.litSide != 0 && (area > 0) == (target.litSide > 0) {
 		return
 	}
 	if shading != nil {
 		shading.backSide = shading.orientation != 0 && (area > 0) != (shading.orientation > 0)
-		keep := lookDoubleSided
-		if !shading.depthOnly {
-			keep |= lookBlended
-		}
-		if shading.backSide && shading.material.look&keep == 0 {
+		if shading.backSide && shading.material.look&lookDoubleSided == 0 {
 			return
 		}
 	}
@@ -4043,6 +4048,9 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 					out = shading.normalRoughness(frag)
 				} else {
 					out = shading.finish(shading.shade(frag), out[3])
+					if shading.weighted != nil {
+						out = shading.weighted.weigh(&shading.lighting, x, y, out, frag.world)
+					}
 				}
 			}
 			writeRasterColor(target, x, y, out)

@@ -361,7 +361,7 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 	settled := lit
 	settled.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.TAA{}}}
 	moving := settled
-	moving.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.TAA{TrackInstances: true}}}
+	moving.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.MotionBlur{Quality: scene.MotionBlurHigh, Strength: 1, MaxBlur: 64}, scene.TAA{TrackInstances: true}, scene.WBOIT{WeightPower: 4, DepthScale: 5}}}
 	mover := func(id string, x, y, z float64, material scene.Material) scene.Mesh {
 		return scene.Mesh{ID: id, Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}, Position: scene.Vec3(x, y, z), Rotation: scene.Euler{X: 0.25, Y: 0.45, Z: 0.2}, Material: material}
 	}

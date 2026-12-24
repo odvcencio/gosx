@@ -156,6 +156,8 @@ func postFragmentFor(label string, bg *BindGroup, dst postTarget) postFragment {
 		return newRayTrace(bg, dst)
 	case "bundle.postfx.godRays":
 		return newRayAdd(bg, dst)
+	case "bundle.postfx.motionBlur":
+		return newMotionBlur(bg, dst)
 	case "bundle.postfx.smaa":
 		return newSMAABlend(bg, dst)
 	case "bundle.fxaa311":

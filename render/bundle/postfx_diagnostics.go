@@ -103,10 +103,14 @@ func nativePostEffectKind(kind string) string {
 		return "fxaa" // The last pass of every frame, asked for or not.
 	case "godrays":
 		return "godrays"
+	case "motionblur":
+		return "motionblur"
 	case "smaa":
 		return "smaa" // Takes the place of FXAA in the last pass.
 	case "taa":
 		return "taa"
+	case "wboit":
+		return "wboit"
 	case "ssr":
 		return "ssr"
 	case "gtao":

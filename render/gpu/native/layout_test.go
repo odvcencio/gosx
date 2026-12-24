@@ -212,7 +212,7 @@ func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
 	dirt := scene.ProjectedDecal{}.Record(1, 1)
 	frame.PostEffects = append(frame.PostEffects, engine.RenderPostEffect{Kind: "decals",
 		Materials: []engine.RenderDecalMaterial{{Name: "paint"}, {Name: "dirt", Blend: "multiply"}}, Records: append(record[:], dirt[:]...)})
-	frame.PostEffects = append(frame.PostEffects, engine.RenderPostEffect{Kind: "contactShadows"}, engine.RenderPostEffect{Kind: "godRays"})
+	frame.PostEffects = append(frame.PostEffects, engine.RenderPostEffect{Kind: "contactShadows"}, engine.RenderPostEffect{Kind: "godRays"}, engine.RenderPostEffect{Kind: "motionBlur"})
 	// The box is see-through. Add the other three kinds of movers.
 	solid, bent, bentSolid := frame.InstancedMeshes[0], frame.InstancedMeshes[0], frame.InstancedMeshes[0]
 	frame.Materials = append(frame.Materials, engine.RenderMaterial{Kind: "standard", Color: "#ff2000"})
@@ -235,7 +235,11 @@ func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
 	if err := renderer.Frame(frame, 16, 16, 0); err != nil {
 		t.Fatal(err)
 	}
-	for _, label := range []string{"bundle.postfx.contacts", "bundle.godRays.trace", "bundle.postfx.godRays", "bundle.smaa.edges", "bundle.smaa.weights", "bundle.postfx.smaa",
+	frame.PostEffects = append(frame.PostEffects, engine.RenderPostEffect{Kind: "wboit"}) // takes the place of the blended pass
+	if err := renderer.Frame(frame, 16, 16, 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, label := range []string{"bundle.postfx.contacts", "bundle.motionBlur.velocity", "bundle.motionBlur.tiles", "bundle.motionBlur.neighbors", "bundle.postfx.motionBlur", "bundle.lit.weighted", "bundle.lit.skinned.weighted", "bundle.weighted.over", "bundle.godRays.trace", "bundle.postfx.godRays", "bundle.smaa.edges", "bundle.smaa.weights", "bundle.postfx.smaa",
 		"bundle.decals", "bundle.decals.multiply", "bundle.sky", "bundle.points", "bundle.sprites", "bundle.wideLine.opaque",
 		"bundle.postfx.temporal", "bundle.postfx.temporalStore", "bundle.postfx.final",
 		"bundle.motion", "bundle.motion.mask", "bundle.motion.skinned", "bundle.motion.skinned.mask",

@@ -22,6 +22,7 @@ type blendedDraw struct {
 	depth  float64
 	index  int
 	object bool
+	id     string
 	fp     materialFingerprint
 }
 
@@ -63,6 +64,9 @@ func (r *Renderer) ensureLitVariant(v *litVariant, name string, edit func(*gpu.R
 	} {
 		if *build.into != nil {
 			continue
+		}
+		if v == &r.weighted {
+			build.source += weightedWGSL
 		}
 		shader, err := r.device.CreateShaderModule(gpu.ShaderDesc{SourceWGSL: build.source, Label: build.label})
 		if err != nil {
@@ -121,8 +125,24 @@ func (v *litVariant) destroy() {
 }
 
 // drawBlendedMeshes draws the see-through instanced meshes and objects of one
-// pass, the farthest first. Instances of one mesh keep their authored order.
+// pass, the farthest first, and by ID at the same depth. Instances of one mesh keep
+// their authored order.
 func (r *Renderer) drawBlendedMeshes(pass gpu.RenderPassEncoder, b engine.RenderBundle, viewProj mat4, additive bool) error {
+	if r.collectBlended(b, viewProj, additive) == 0 {
+		return nil
+	}
+	if err := r.ensureBlendedPipelines(); err != nil {
+		return err
+	}
+	if err := r.bindLitVariant(&r.blended, "blended", b.Environment); err != nil {
+		return err
+	}
+	return r.drawBlended(pass, b, &r.blended)
+}
+
+// collectBlended lists the see-through meshes of one kind in r.blendedDraws, the
+// farthest first, and returns their number.
+func (r *Renderer) collectBlended(b engine.RenderBundle, viewProj mat4, additive bool) int {
 	draws := r.blendedDraws[:0]
 	wanted := func(fp *materialFingerprint) bool {
 		return fp.blended() && (fp.look&lookAdditive != 0) == additive
@@ -130,7 +150,7 @@ func (r *Renderer) drawBlendedMeshes(pass gpu.RenderPassEncoder, b engine.Render
 	for i := range r.meshStates {
 		if st := &r.meshStates[i]; st.drawable && wanted(&st.fp) {
 			draws = append(draws, blendedDraw{
-				depth: transformsDepth(viewProj, b.InstancedMeshes[i].Transforms, st.center), index: i, fp: st.fp,
+				depth: transformsDepth(viewProj, b.InstancedMeshes[i].Transforms, st.center), index: i, id: b.InstancedMeshes[i].ID, fp: st.fp,
 			})
 		}
 	}
@@ -143,48 +163,60 @@ func (r *Renderer) drawBlendedMeshes(pass gpu.RenderPassEncoder, b engine.Render
 				bounds := b.Objects[i].Bounds
 				draws = append(draws, blendedDraw{
 					depth: pointDepth(viewProj, (bounds.MinX+bounds.MaxX)/2, (bounds.MinY+bounds.MaxY)/2, (bounds.MinZ+bounds.MaxZ)/2),
-					index: i, object: true, fp: fp,
+					index: i, object: true, id: b.Objects[i].ID, fp: fp,
 				})
 			}
 		}
 	}
 	r.blendedDraws = draws
-	if len(draws) == 0 {
-		return nil
-	}
-	slices.SortStableFunc(draws, func(x, y blendedDraw) int { return cmp.Compare(y.depth, x.depth) })
-	if err := r.ensureBlendedPipelines(); err != nil {
-		return err
-	}
-	if err := r.bindLitVariant(&r.blended, "blended", b.Environment); err != nil {
-		return err
-	}
+	slices.SortStableFunc(draws, func(x, y blendedDraw) int {
+		return cmp.Or(cmp.Compare(y.depth, x.depth), cmp.Compare(x.id, y.id))
+	})
+	return len(draws)
+}
+
+// drawBlended draws r.blendedDraws with the pipelines of v. The material holds bind
+// groups for those of r.blended.
+func (r *Renderer) drawBlended(pass gpu.RenderPassEncoder, b engine.RenderBundle, v *litVariant) error {
 	var current gpu.RenderPipeline
-	for i := range draws {
-		draw := &draws[i]
+	for i := range r.blendedDraws {
+		draw := &r.blendedDraws[i]
 		skinned := !draw.object && r.meshStates[draw.index].skinned
-		pipeline, scene := r.blended.rigid, r.blended.rigidScene
+		pipeline, scene := v.rigid, v.rigidScene
 		if skinned {
-			pipeline, scene = r.blended.skinned, r.blended.skinnedScene
+			pipeline, scene = v.skinned, v.skinnedScene
 		}
 		if pipeline != current {
 			pass.SetPipeline(pipeline)
 			pass.SetBindGroup(0, scene)
 			current = pipeline
 		}
+		var material gpu.BindGroup
 		var err error
+		use := blendedBones
+		if v == &r.weighted {
+			use = weightedBones
+			if material, err = r.variantMaterial(v, "weighted", draw.fp, skinned); err != nil {
+				return err
+			}
+		} else if !draw.object {
+			material = r.meshStates[draw.index].mat.bindGroup
+			if skinned {
+				material = r.meshStates[draw.index].mat.skinnedBindGroup
+			}
+		}
 		switch {
 		case draw.object:
-			err = r.drawObjectMesh(pass, b, draw.index, draw.fp, nil)
+			err = r.drawObjectMesh(pass, b, draw.index, draw.fp, material)
 		case skinned:
 			st, mesh := &r.meshStates[draw.index], b.InstancedMeshes[draw.index]
 			var bones gpu.BindGroup
-			if bones, err = r.meshBones(mesh, r.blended.skinned, blendedBones); err == nil {
-				err = r.drawSkinnedMesh(pass, st, mesh, st.mat.skinnedBindGroup, bones)
+			if bones, err = r.meshBones(mesh, v.skinned, use); err == nil {
+				err = r.drawSkinnedMesh(pass, st, mesh, material, bones)
 			}
 		default:
 			st := &r.meshStates[draw.index]
-			r.drawRigidMesh(pass, st, b.InstancedMeshes[draw.index].ID, st.mat.bindGroup)
+			r.drawRigidMesh(pass, st, b.InstancedMeshes[draw.index].ID, material)
 		}
 		if err != nil {
 			return err

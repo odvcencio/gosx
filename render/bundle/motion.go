@@ -124,7 +124,7 @@ fn vs_main(
 `
 
 // motionLayer finds the meshes that moved, for the temporal layer. It holds
-// records only while the TAA effect runs, and a pass and its targets only once
+// records only while the TAA or the MotionBlur effect runs, and a pass and its targets only once
 // something moved.
 type motionLayer struct {
 	motionRecords map[motionKey]*motionRecord

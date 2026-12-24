@@ -296,8 +296,7 @@ type RenderMaterial struct {
 	ShaderBackend               string         `json:"shaderBackend,omitempty"`
 	ShaderLayout                map[string]any `json:"shaderLayout,omitempty"`
 	Unlit                       bool           `json:"unlit,omitempty"`
-	// DoubleSided draws the back faces of an opaque material too. A see-through
-	// material always shows both sides.
+	// DoubleSided draws the back faces too.
 	DoubleSided bool `json:"doubleSided,omitempty"`
 	// EmissiveColor is the linear RGB color that Emissive scales, and it tints
 	// EmissiveMap. Without it the material emits the map or its own color.

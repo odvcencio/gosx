@@ -281,7 +281,7 @@ func nativeRenderPostEffects(props map[string]any) ([]rootengine.RenderPostEffec
 func nativeRenderPostEffectSupported(kind string) bool {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "bloom", "ssao", "dof", "vignette", "colorgrade", "color-grade", "tonemapping", "tone-mapping", "tonemap",
-		"fxaa", "taa", "ssr", "gtao", "decals", "contactshadows", "smaa", "godrays":
+		"fxaa", "taa", "ssr", "gtao", "decals", "contactshadows", "smaa", "godrays", "wboit", "motionblur":
 		return true
 	default:
 		return false
