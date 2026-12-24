@@ -16,6 +16,8 @@ import (
 	"github.com/gogpu/naga/wgsl"
 	"m31labs.dev/gosx/render/bundle"
 	"m31labs.dev/gosx/render/gpu"
+	"m31labs.dev/gosx/scene"
+	"m31labs.dev/gosx/scene/preview"
 )
 
 // softwareDevice opens the CPU backend, which needs no graphics driver.
@@ -80,10 +82,12 @@ type pipelineCheckDevice struct {
 	t       *testing.T
 	sources map[*shader]string
 	widened int
+	built   map[string]bool // labels of the checked pipelines
 }
 
 func (d *pipelineCheckDevice) check(label string, stages ...shaderStage) {
 	d.t.Helper()
+	d.built[label] = true
 	groups, err := layoutEntries(stages...)
 	if err != nil {
 		d.t.Fatalf("%s: %v", label, err)
@@ -183,12 +187,31 @@ func (d *pipelineCheckDevice) CreateComputePipeline(desc gpu.ComputePipelineDesc
 // GoGPU's Metal backend refuses unless reserveMetalSizes widens the layout.
 // Direct3D 12 needs shaders that shader model 5.1 can express.
 func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
-	device := &pipelineCheckDevice{Device: softwareDevice(t, 16, 16), t: t, sources: make(map[*shader]string)}
+	device := &pipelineCheckDevice{Device: softwareDevice(t, 16, 16), t: t, sources: make(map[*shader]string), built: make(map[string]bool)}
 	renderer, err := bundle.New(bundle.Config{Device: device, Surface: device.Surface()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	renderer.Destroy()
+	defer renderer.Destroy()
+	// The renderer builds these pipelines when a frame first needs them.
+	frame := preview.Bundle(scene.Props{
+		Width: 16, Height: 16, Camera: scene.PerspectiveCamera{Position: scene.Vector3{Z: 4}, FOV: 45, Near: 0.1, Far: 20},
+		Environment: scene.Environment{Sky: &scene.Sky{Mode: "physical", SunDirection: scene.Vector3{Y: 1}}},
+		Graph: scene.NewGraph(
+			scene.Mesh{ID: "box", Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}, Material: scene.StandardMaterial{Color: "#ff2000", Opacity: new(0.5)}, CastShadow: true},
+			scene.Mesh{ID: "wire", Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}, Material: scene.StandardMaterial{Color: "#ff2000", Wireframe: new(true)}},
+			scene.PointLight{ID: "lamp", Intensity: 1, Position: scene.Vector3{Z: 2}, CastShadow: true},
+			scene.Points{ID: "stars", Count: 1, Positions: []scene.Vector3{{}}},
+		),
+	}, preview.Options{})
+	if err := renderer.Frame(frame, 16, 16, 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, label := range []string{"bundle.sky", "bundle.points"} {
+		if !device.built[label] {
+			t.Errorf("the frame builds no pipeline %s", label)
+		}
+	}
 	if device.widened == 0 {
 		t.Error("no pipeline needed a wider layout: is reserveMetalSizes still in use?")
 	}

@@ -46,8 +46,14 @@ func appendUnsupportedDiagnostics(out []engine.RenderDiagnostic, b engine.Render
 		}
 	}
 	for i := range b.Points {
-		out = append(out, nativeUnsupported("scene.native.unsupported_points", b.Points[i].ID,
-			"the native renderer has no point pipeline, so this point cloud draws nothing"))
+		p := &b.Points[i]
+		if p.Count > 0 && !pointsDrawable(p) {
+			out = append(out, nativeUnsupported("scene.native.unsupported_points", p.ID,
+				"this point cloud has fewer positions than its count, so it draws nothing"))
+		} else if strings.TrimSpace(p.CustomVertex+p.CustomFragment+p.CustomVertexWGSL+p.CustomFragmentWGSL) != "" {
+			out = append(out, nativeUnsupported("scene.native.unsupported_point-shader", p.ID,
+				"the native renderer does not run the authored shader of a point cloud and draws its points with the built-in one"))
+		}
 	}
 	lastKind, lastDrawable := "", false
 	for i := range b.InstancedMeshes {

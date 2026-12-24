@@ -41,6 +41,7 @@ const droppedPosterScene = `{
 		{"id":"hero","kind":"sphere","radius":1.1,"segments":24,"y":0.1,"materialKind":"standard","color":"#ff8a5b","roughness":0.45}
 	],
 	"points":[{"id":"stars","count":3,"size":0.4,"color":"#ffffff","positions":[0,0,0, 1,0,0, -1,0,0]}],
+	"splats":[{"id":"scan"}],
 	"labels":[{"id":"caption","text":"Hero"}],
 	"lights":[{"id":"key","kind":"directional","directionX":-0.4,"directionY":-1,"directionZ":-0.3,"intensity":1.3}],
 	"environment":{"ambientColor":"#ffffff","ambientIntensity":0.35}
@@ -118,7 +119,7 @@ func TestRunScenePosterRefusesDroppedRecords(t *testing.T) {
 		t.Fatalf("a refused poster left a file at %s", out)
 	}
 	text := stdout.String()
-	for _, want := range []string{"scene.preview.unsupported_points", "scene.preview.unsupported_label", "dropped"} {
+	for _, want := range []string{"scene.preview.unsupported_splat", "scene.preview.unsupported_label", "dropped"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("the refusal does not name %q:\n%s", want, text)
 		}
@@ -136,7 +137,7 @@ func TestRunScenePosterRefusesDroppedRecords(t *testing.T) {
 		t.Fatalf("--allow-dropped wrote no poster: %v", statErr)
 	}
 	// The drops must stay visible even when the gate lets them through.
-	if !strings.Contains(allowed.String(), "scene.preview.unsupported_points") {
+	if !strings.Contains(allowed.String(), "scene.preview.unsupported_splat") {
 		t.Fatalf("--allow-dropped hid the dropped records:\n%s", allowed.String())
 	}
 }

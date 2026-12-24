@@ -59,6 +59,7 @@ type Renderer struct {
 	blendedLayer
 	worldLineLayer
 	skyLayer
+	pointLayer
 	unlitBGLayout            gpu.BindGroupLayout
 	litPipeline              gpu.RenderPipeline
 	litBGLayout              gpu.BindGroupLayout
@@ -784,6 +785,7 @@ func (r *Renderer) Destroy() {
 	r.surfaceBindGrps = nil
 	r.destroyWorldLineLayer()
 	r.destroySky()
+	r.destroyPoints()
 	if r.worldLineBindGrp != nil {
 		r.worldLineBindGrp.Destroy()
 		r.worldLineBindGrp = nil
@@ -1027,6 +1029,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if err := r.prepareSky(b, env, display, width, height); err != nil {
 		return err
 	}
+	if err := r.preparePoints(b, viewProj, display, width, height); err != nil {
+		return err
+	}
 
 	// External render-coupled compute that produces geometry/instance data
 	// (skinning, procedural meshing) consumed by the main pass.
@@ -1148,6 +1153,8 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 			return err
 		}
 	}
+
+	r.drawPoints(mainPass)
 
 	// Particles last in the main pass so they composite additively over the
 	// opaque lit geometry, with depth test but no depth write.

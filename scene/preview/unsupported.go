@@ -34,11 +34,11 @@ type fieldTable struct {
 }
 
 var sceneFields = fieldTable{
-	drawn:   "Groups Objects InstancedMeshes Models InstancedGLBMeshes WaterSystems Animations Lights Environment PostEffects ShaderLib",
+	drawn:   "Groups Objects InstancedMeshes Models InstancedGLBMeshes Points WaterSystems Animations Lights Environment PostEffects ShaderLib",
 	ignored: "ShadowAtlas ShadowAtlasSize MaterialMotionProgram",
 	// SpinTracks and MotionProgram encode the spin fields of each object.
 	// MaterialTracks encodes MaterialMotionProgram.
-	elsewhere: "ModelTemplates Points ComputeParticles ComputeGraphs Deformables " +
+	elsewhere: "ModelTemplates ComputeParticles ComputeGraphs Deformables " +
 		"Labels Sprites Splats Ribbons HTML SpinTracks MotionProgram MaterialTracks",
 	inert: "Schema PostFXMaxPixels ShadowMaxPixels ShadowAtlasMaxPixels GPUDriven QualityLadder QualityStartRung " +
 		"PointQualityGroups AdaptiveCooldownMS AdaptiveSevereCooldownMS AutoQualityGovernor BackendCaps",
@@ -110,6 +110,19 @@ var instanceFields = fieldTable{
 	// PreviewTransforms is an early copy of Transforms. X, Y and Z hold the
 	// centre that the LOD fields measure from.
 	inert: "Pickable PreviewTransforms CullKernelWGSLRef CullKernelEntry CullRadius CullBackend X Y Z",
+}
+
+// pointFields leaves the fields of an authored shader in one place: the
+// native renderer draws such a cloud with the built-in point shader.
+var pointFields = fieldTable{
+	drawn: "ParentNode ID Count Positions Sizes Colors Color Style Size MinPixelSize MaxPixelSize Opacity BlendMode DepthWrite " +
+		"Attenuation X Y Z RotationX RotationY RotationZ ParentMatrix SpinX SpinY SpinZ CompressedPositions CompressedSizes " +
+		"PositionStride Generator",
+	ignored: "CustomVertex CustomFragment CustomVertexWGSL CustomFragmentWGSL CustomVertexRef CustomFragmentRef " +
+		"CustomVertexWGSLRef CustomFragmentWGSLRef SpecularFragmentGLSL SpecularFragmentWGSL SpecularFragmentGLSLRef " +
+		"SpecularFragmentWGSLRef LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter Transition InState OutState Live",
+	elsewhere: "CustomUniforms ShaderBackend ShaderLayout",
+	inert:     "PreviewPositions PreviewSizes ShaderSource ShaderSourceFiles QualityGroup",
 }
 
 // modelFields holds the fields that ModelIR adds to ObjectIR. appendModel passes
@@ -244,6 +257,7 @@ var (
 	modelReader            = newReader(scene.ModelIR{}, modelFields)
 	modelBatchReader       = newReader(scene.InstancedGLBMeshIR{}, modelBatchFields)
 	modelInstanceReader    = newReader(scene.MeshInstanceIR{}, modelInstanceFields)
+	pointReader            = newReader(scene.PointsIR{}, pointFields)
 	lightReader            = newReader(scene.LightIR{}, lightFields)
 	waterReader            = newReader(scene.WaterSystemIR{}, waterFields)
 	propsReader            = newReader(scene.Props{}, propsFields)
@@ -309,7 +323,7 @@ func fieldNote(severity, area, lead string, used map[string]int, counts bool) []
 // materialCoverageDiagnostic and environmentDiagnostic report the other two.
 func ignoredFieldDiagnostics(ir scene.SceneIR) []engine.RenderDiagnostic {
 	const counted = "the native renderer does not draw these authored fields, shown with the number of records that set each: "
-	objects, lights, water, whole := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
+	objects, points, lights, water, whole := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
 	for i := range ir.Objects {
 		objectReader.count(objects, &ir.Objects[i])
 	}
@@ -325,6 +339,9 @@ func ignoredFieldDiagnostics(ir scene.SceneIR) []engine.RenderDiagnostic {
 			modelInstanceReader.count(objects, &ir.InstancedGLBMeshes[i].Instances[j])
 		}
 	}
+	for i := range ir.Points {
+		pointReader.count(points, &ir.Points[i])
+	}
 	if n := receiveShadowIgnored(ir); n > 0 {
 		objects["receiveShadow=false"] = n
 	}
@@ -337,6 +354,7 @@ func ignoredFieldDiagnostics(ir scene.SceneIR) []engine.RenderDiagnostic {
 	}
 	sceneReader.count(whole, &ir)
 	out := fieldNote("warning", "object", counted, objects, true)
+	out = append(out, fieldNote("warning", "points", counted, points, true)...)
 	out = append(out, fieldNote("warning", "light", counted, lights, true)...)
 	out = append(out, fieldNote("info", "water", counted, water, true)...)
 	return append(out, fieldNote("warning", "scene", "the native renderer does not use these authored scene settings: ", whole, false)...)

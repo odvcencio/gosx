@@ -322,7 +322,14 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 		{Shape: scene.AreaLightShapeTube, Color: "#80a0ff", Intensity: 6, Position: scene.Vec3(0.4, 0.9, 0.6), Tangent: scene.Vec3(1, 0.2, 0), Width: 2, Radius: 0.05},
 		{Color: "#80ff90", Intensity: 3, Position: scene.Vec3(2, -0.5, 0), Direction: scene.Vec3(1, 0, 0), Tangent: scene.Vec3(0, 1, 1), Width: 1, Height: 0.3, TwoSided: true},
 	}
-	return []nativeGPUFixture{{"daylight", daylight}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	dust := fog
+	dust.Graph.Nodes = append(slices.Clone(fog.Graph.Nodes),
+		scene.Points{ID: "dust", Count: 60, Color: "#ffd080", Style: "glow", BlendMode: "additive", Attenuation: true, MaxPixelSize: 30,
+			Generator: &scene.PointsGenerator{Seed: 3, Stride: 4, OffsetY: 1, OffsetZ: 2, OffsetSize: 3, Extent: scene.Vec3(5, 3, 3), SizeMin: 0.1, SizeMax: 0.8}},
+		scene.Points{ID: "stars", Count: 3, Style: "focus", BlendMode: "alpha", Positions: []scene.Vector3{scene.Vec3(-1, 0.8, 1), scene.Vec3(0, 1, 1), scene.Vec3(1.1, 0.7, 1)},
+			Sizes: []float64{9, 15, 21}, Colors: []string{"#ff4040", "#40ff40", "#4080ff"}},
+		scene.Points{ID: "blocks", Count: 2, Size: 12, Opacity: 0.6, Color: "#ff60c0", Positions: []scene.Vector3{scene.Vec3(-0.6, -0.5, 1), scene.Vec3(0.7, -0.6, 1)}})
+	return []nativeGPUFixture{{"daylight", daylight}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {

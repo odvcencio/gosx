@@ -66,7 +66,6 @@ var NativeGaps = map[string]string{
 	"glTF model parts":                  "a model draws its triangles, but not its points, lines, vertex colors or attachments; Draco and KTX2 files are not decoded",
 	"mesh geometry behind a URL":        "vertices that GeometryAssets serves are not loaded",
 	"per-instance attributes":           "only custom shaders read them, and standard shading replaces those",
-	"point clouds":                      "there is no point pipeline",
 	"ribbons":                           "there is no ribbon pipeline",
 	"screen-space reflections":          "there is no SSR pass",
 	"splats":                            "there is no Gaussian splat pipeline",

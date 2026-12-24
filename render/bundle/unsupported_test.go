@@ -29,7 +29,8 @@ var unsupportedCases = map[string]struct {
 }{
 	"light-shadow": {"a", engine.RenderBundle{Lights: append(
 		slices.Repeat([]engine.RenderLight{{Kind: "point", CastShadow: true}}, 10), engine.RenderLight{ID: "a", Kind: "point", CastShadow: true})}},
-	"points":              {"a", engine.RenderBundle{Points: []engine.RenderPoints{{ID: "a"}}}},
+	"points":              {"a", engine.RenderBundle{Points: []engine.RenderPoints{{ID: "a", Count: 2, Positions: []float64{0, 0, 0}}}}},
+	"point-shader":        {"a", engine.RenderBundle{Points: []engine.RenderPoints{{ID: "a", Count: 1, Positions: []float64{0, 0, 0}, CustomFragmentWGSL: "x"}}}},
 	"geometry":            {"a", engine.RenderBundle{InstancedMeshes: []engine.RenderInstancedMesh{{ID: "a", Kind: "gltf-mesh"}}}},
 	"mesh-stream":         {"a", engine.RenderBundle{MeshObjects: []engine.RenderObject{{ID: "a", VertexCount: 3}}}},
 	"instance-attributes": {"a", engine.RenderBundle{InstancedMeshes: []engine.RenderInstancedMesh{{ID: "a", Kind: "box", Attributes: map[string][]float64{"heat": {1}}}}}},
@@ -62,6 +63,7 @@ func TestUnsupportedDiagnosticsNamesEachFeature(t *testing.T) {
 		Materials:        []engine.RenderMaterial{{Kind: "standard", BlendMode: "alpha"}, {Unlit: true}, {Kind: "glow"}, {BlendMode: "additive"}},
 		InstancedMeshes:  []engine.RenderInstancedMesh{unitBox("box")},
 		ComputeParticles: []engine.RenderComputeParticles{{Emitter: engine.RenderParticleEmitter{Kind: "point"}, Forces: []engine.RenderParticleForce{{Kind: "gravity"}}}},
+		Points:           []engine.RenderPoints{{Count: 1, Positions: []float64{0, 0, 0}}},
 		Animations:       []engine.RenderAnimation{{Channels: []engine.RenderAnimationChannel{{Property: "position"}}}},
 	}
 	if notes := UnsupportedDiagnostics(plain); len(notes) != 0 {
@@ -75,10 +77,10 @@ func TestUnsupportedDiagnosticsNamesEachFeature(t *testing.T) {
 func TestEveryRenderBundleFieldIsDrawnOrReported(t *testing.T) {
 	listed := strings.Fields(
 		// Drawn, with the parts that are not drawn reported.
-		"Background Camera Lights Environment Materials Objects InstancedMeshes ComputeParticles Surfaces Passes " +
+		"Background Camera Lights Environment Materials Objects InstancedMeshes Points ComputeParticles Surfaces Passes " +
 			"WorldPositions WorldColors WorldNormals WorldUVs Animations PostEffects " +
 			// Reported when present.
-			"Points Lines Labels Sprites HTML MeshObjects " +
+			"Lines Labels Sprites HTML MeshObjects " +
 			// Vertex data of Lines, MeshObjects and Objects.
 			"Positions Colors VertexCount WorldVertexCount WorldTangents WorldMeshPositions WorldMeshNormals " +
 			"WorldMeshUVs WorldMeshColors WorldMeshVertexCount " +

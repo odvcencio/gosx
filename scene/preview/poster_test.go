@@ -94,7 +94,7 @@ func TestPosterRefusesABlankFrame(t *testing.T) {
 
 // TestPosterRefusesASceneTheRasterizerCannotDraw covers the second failure: a
 // poster that silently omits half the scene tells a crawler and a reader
-// something false. The scene mixes a drawn cube with a point cloud, a label and
+// something false. The scene mixes a drawn cube with a splat cloud, a label and
 // a glTF model, none of which the CPU rasterizer draws.
 func TestPosterRefusesASceneTheRasterizerCannotDraw(t *testing.T) {
 	doc := `{"schema":"gosx.scene3d.ir.v1",
@@ -103,6 +103,7 @@ func TestPosterRefusesASceneTheRasterizerCannotDraw(t *testing.T) {
 			{"id":"right","kind":"sphere","radius":0.9,"x":1.2,"y":0.2,"color":"#f4a261","materialKind":"standard","roughness":0.5}
 		],
 		"points":[{"id":"stars","count":3,"size":0.4,"color":"#ffffff","positions":[0,0,0, 1,0,0, -1,0,0]}],
+		"splats":[{"id":"scan"}],
 		"labels":[{"id":"title","text":"Hello"}],
 		"models":[{"id":"robot","src":"/models/robot.glb"}],
 		"lights":[{"id":"key","kind":"directional","color":"#ffffff","intensity":1.1,"directionX":-0.4,"directionY":-1,"directionZ":-0.6}],
@@ -122,7 +123,7 @@ func TestPosterRefusesASceneTheRasterizerCannotDraw(t *testing.T) {
 		codes[record.Code] = true
 	}
 	for _, want := range []string{
-		"scene.preview.unsupported_points",
+		"scene.preview.unsupported_splat",
 		"scene.preview.unsupported_label",
 		"scene.preview.unsupported_model",
 	} {

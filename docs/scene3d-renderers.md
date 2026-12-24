@@ -89,7 +89,6 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | glTF model parts | unsupported | a model draws its triangles, but not its points, lines, vertex colors or attachments; Draco and KTX2 files are not decoded |
 | mesh geometry behind a URL | unsupported | vertices that GeometryAssets serves are not loaded |
 | per-instance attributes | unsupported | only custom shaders read them, and standard shading replaces those |
-| point clouds | unsupported | there is no point pipeline |
 | ribbons | unsupported | there is no ribbon pipeline |
 | screen-space reflections | unsupported | there is no SSR pass |
 | splats | unsupported | there is no Gaussian splat pipeline |

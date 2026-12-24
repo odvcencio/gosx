@@ -17,12 +17,10 @@ import (
 // rendered. Each test below demands the diagnostic and demands that the frame
 // really is empty, so neither half can rot alone.
 
-// TestPointCloudsDrawNothingAndSayWhy pins a channel that dropped in silence.
-// scene/preview lowers ir.Points into RenderBundle.Points, and render/bundle
-// reads that field nowhere, so a star field or a scatter plot produced no pixels
-// and no warning.
-func TestPointCloudsDrawNothingAndSayWhy(t *testing.T) {
-	doc := `{"schema":"gosx.scene3d.ir.v1","points":[{"id":"stars","count":8,"size":0.4,"color":"#ff66aa",
+// TestPointCloudsDrawAndSayNothing covers a channel that dropped in silence
+// once: a star field or a scatter plot produced no pixels and no warning.
+func TestPointCloudsDrawAndSayNothing(t *testing.T) {
+	doc := `{"schema":"gosx.scene3d.ir.v1","points":[{"id":"stars","count":8,"size":2,"attenuation":true,"color":"#ff66aa",
 		"positions":[0,0,0, 1,0,0, -1,0,0, 0,1,0, 0,-1,0, 1,1,0, -1,-1,0, 1,-1,0]}]}`
 	result, err := preview.RenderJSON([]byte(doc), preview.Options{
 		Width: matrixWidth, Height: matrixHeight, Background: "#000000",
@@ -33,16 +31,13 @@ func TestPointCloudsDrawNothingAndSayWhy(t *testing.T) {
 	}
 	coverage, unique, variance := frameMetrics(result)
 	diagnostic, reported := findDiagnostic(result.Bundle.Diagnostics, "scene.preview.unsupported_points")
-	if !reported {
-		t.Fatalf("a point cloud drew coverage %.4f with %d colours and variance %.6f and reported nothing",
-			coverage, unique, variance)
+	if reported {
+		t.Fatalf("a drawn point cloud is reported: %s", diagnostic.Message)
 	}
-	if !strings.Contains(diagnostic.Message, "reads no RenderBundle.Points field") {
-		t.Fatalf("the point-cloud diagnostic does not name the blocker: %s", diagnostic.Message)
-	}
-	if coverage > 0.001 {
-		t.Fatalf("point clouds now draw %.2f%% of the frame; drop the warning and add a coverage gate instead",
-			coverage*100)
+	// Each square is 2*height/2/5 pixels wide.
+	side := 2.0 * matrixHeight / 2 / 5
+	if want := 8 * side * side / (matrixWidth * matrixHeight); coverage < want*0.85 || coverage > want*1.15 {
+		t.Fatalf("the points cover %.4f of the frame, want about %.4f (%d colours, variance %.6f)", coverage, want, unique, variance)
 	}
 }
 

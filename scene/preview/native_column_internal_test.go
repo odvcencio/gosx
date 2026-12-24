@@ -306,9 +306,6 @@ var nativeGaps = map[string][]columnCase{
 	"per-instance attributes": {{gap: func(ir *scene.SceneIR) {
 		ir.InstancedMeshes[0].Attributes = map[string][]float64{"heat": {1}}
 	}, report: "attributes"}},
-	"point clouds": {{gap: func(ir *scene.SceneIR) {
-		ir.Points = []scene.PointsIR{{ID: "stars", Count: 1, Size: 9, Positions: []float64{0, 0, 1}}}
-	}, report: "unsupported_points"}},
 	"ribbons":                  {{gap: func(ir *scene.SceneIR) { ir.Ribbons = []scene.RibbonIR{{ID: "trail"}} }, report: "unsupported_ribbon"}},
 	"screen-space reflections": {{gap: addPost(scene.SSRIR{}), report: "post_effect_unsupported"}},
 	"splats":                   {{gap: func(ir *scene.SceneIR) { ir.Splats = []scene.SplatIR{{ID: "scan"}} }, report: "unsupported_splat"}},
