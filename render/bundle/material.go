@@ -62,9 +62,68 @@ type materialFingerprint struct {
 	// as baseColor. Unlit-fallback legacy primitives (cube/plane/sphere)
 	// set this; explicit RenderMaterial entries clear it.
 	useVertexColor bool
-	// blended is set when the browser would draw the material in its alpha or
-	// additive pass. Only then does the alpha of an instance color show.
-	blended bool
+	// look holds the lookBlended, lookUnlit and lookAdditive flags.
+	look uint8
+}
+
+// The look flags match the LOOK_ constants of litWGSL.
+const (
+	// lookBlended marks a material that the browser draws in its alpha or
+	// additive pass: after the opaque ones, both sides, without depth writes.
+	// Only then does the alpha of an instance color show.
+	lookBlended uint8 = 1 << iota
+	// lookUnlit marks a material that shows its color without light.
+	lookUnlit
+	// lookAdditive adds the material to what lies behind it. It comes with
+	// lookBlended.
+	lookAdditive
+)
+
+func (fp *materialFingerprint) blended() bool { return fp.look&lookBlended != 0 }
+
+// materialLook resolves the pass and the shading of a material by the rules of
+// normalizeSceneMaterialRenderPass in the browser runtime.
+func materialLook(mat engine.RenderMaterial, opacity float32) uint8 {
+	kind := strings.ToLower(strings.TrimSpace(mat.Kind))
+	var look uint8
+	if mat.Unlit || kind == "flat" {
+		look = lookUnlit
+	}
+	pass := materialPassName(mat.RenderPass)
+	if pass == "" {
+		pass = materialPassName(mat.BlendMode)
+	}
+	if pass == "" {
+		switch {
+		case kind == "glow":
+			pass = surfacePassAdditive
+		case kind == "ghost" || kind == "glass":
+			pass = surfacePassAlpha
+		case mat.AlphaCutoff <= 0 && opacity < 0.999:
+			pass = surfacePassAlpha
+		}
+	}
+	switch pass {
+	case surfacePassAlpha:
+		look |= lookBlended
+	case surfacePassAdditive:
+		look |= lookBlended | lookAdditive
+	}
+	return look
+}
+
+// materialPassName resolves the names that the browser accepts for a blend mode
+// or a render pass. An unknown name gives "".
+func materialPassName(name string) string {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "opaque", "solid":
+		return surfacePassOpaque
+	case "alpha", "transparent", "translucent":
+		return surfacePassAlpha
+	case "add", "additive", "glow", "emissive":
+		return surfacePassAdditive
+	}
+	return ""
 }
 
 // materialResources holds the GPU-side material record.
@@ -257,7 +316,7 @@ func materialFromRender(mat engine.RenderMaterial) materialFingerprint {
 		metalnessURL:     mat.MetalnessMap,
 		emissiveURL:      mat.EmissiveMap,
 		useVertexColor:   false,
-		blended:          opacity < 1 || explicitlyTransparent(mat),
+		look:             materialLook(mat, opacity),
 	}
 	if mat.ORMMap != "" {
 		fp.mapFlags |= litmaps.ORM
@@ -350,9 +409,8 @@ func specularTint(mat engine.RenderMaterial) [3]float64 {
 
 // explicitlyTransparent reports whether the material names a transparent pass.
 func explicitlyTransparent(mat engine.RenderMaterial) bool {
-	mode := strings.ToLower(strings.TrimSpace(mat.BlendMode))
-	pass := strings.ToLower(strings.TrimSpace(mat.RenderPass))
-	return mode == "alpha" || mode == "additive" || pass == "alpha" || pass == "additive"
+	mode, pass := materialPassName(mat.BlendMode), materialPassName(mat.RenderPass)
+	return mode == surfacePassAlpha || mode == surfacePassAdditive || pass == surfacePassAlpha || pass == surfacePassAdditive
 }
 
 func materialOpacity(mat engine.RenderMaterial) float32 {
@@ -459,12 +517,23 @@ func (r *Renderer) ensureMaterial(fp materialFingerprint) (*materialResources, e
 			return nil, fmt.Errorf("bundle: resolve %s: %w", source.label, err)
 		}
 	}
-	bg, err := r.createMaterialBindGroup(r.litMaterialLayout, buf, &textures, "bundle.material.bindgroup")
+	rigidLayout, skinnedLayout := r.litMaterialLayout, r.skinnedLitMaterialLayout
+	if fp.blended() {
+		// Each pipeline has a layout of its own, and only the blended pair draws
+		// this material.
+		if err := r.ensureBlendedPipelines(); err != nil {
+			buf.Destroy()
+			return nil, err
+		}
+		rigidLayout = r.blendedLit.GetBindGroupLayout(1)
+		skinnedLayout = r.blendedSkinnedLit.GetBindGroupLayout(1)
+	}
+	bg, err := r.createMaterialBindGroup(rigidLayout, buf, &textures, "bundle.material.bindgroup")
 	if err != nil {
 		buf.Destroy()
 		return nil, fmt.Errorf("bundle: create material bind group: %w", err)
 	}
-	skinnedBG, err := r.createMaterialBindGroup(r.skinnedLitMaterialLayout, buf, &textures, "bundle.material.skinned.bindgroup")
+	skinnedBG, err := r.createMaterialBindGroup(skinnedLayout, buf, &textures, "bundle.material.skinned.bindgroup")
 	if err != nil {
 		buf.Destroy()
 		bg.Destroy()
@@ -525,16 +594,12 @@ func linearizeSRGB(value float64) float64 {
 //	48..64  textureParams vec4 (hasBaseColor, hasNormal, hasRoughMap, hasMetalMap)
 //	64..80  textureParams2 vec4 (hasEmissiveMap, alphaCutoff, mapFlags, parallaxScale)
 //	80..96  physicalParams vec4 (clearcoat, sheen, transmission, iridescence)
-//	96..112 physicalParams2 vec4 (anisotropy, dielectricF0, occlusionStrength, blended)
+//	96..112 physicalParams2 vec4 (anisotropy, dielectricF0, occlusionStrength, look flags)
 //	112..128 specularParams vec4 (effective F0 rgb, F90)
 func materialUniformBytes(fp materialFingerprint) []byte {
 	useVertex := float32(0)
 	if fp.useVertexColor {
 		useVertex = 1
-	}
-	blended := float32(0)
-	if fp.blended {
-		blended = 1
 	}
 	flag := func(url string) float32 {
 		if url == "" {
@@ -559,8 +624,8 @@ func materialUniformBytes(fp materialFingerprint) []byte {
 		flag(fp.emissiveURL), fp.alphaCutoff, float32(fp.mapFlags), fp.parallaxScale,
 		// physicalParams (clearcoat, sheen, transmission, iridescence)
 		dequantize(fp.clearcoat), dequantize(fp.sheen), dequantize(fp.transmission), dequantize(fp.iridescence),
-		// physicalParams2 (anisotropy, dielectricF0, occlusionStrength, blended)
-		dequantizeSignedUnit(fp.anisotropy), fp.dielectricF0, fp.occlusionStrength, blended,
+		// physicalParams2 (anisotropy, dielectricF0, occlusionStrength, look flags)
+		dequantizeSignedUnit(fp.anisotropy), fp.dielectricF0, fp.occlusionStrength, float32(fp.look),
 		// specularParams (effective dielectric F0 rgb, F90)
 		fp.specF0R, fp.specF0G, fp.specF0B, fp.specF90,
 	}

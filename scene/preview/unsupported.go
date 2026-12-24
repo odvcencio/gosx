@@ -59,8 +59,9 @@ var environmentFields = fieldTable{
 const (
 	surfaceDrawn = " Color Texture Opacity Emissive EmissiveMap OcclusionMap OcclusionStrength Roughness RoughnessMap " +
 		"Metalness MetalnessMap ORMMap NormalMap HeightMap ParallaxScale AlphaCutoff Clearcoat Sheen Transmission " +
-		"Iridescence Anisotropy IOR SpecularIntensity SpecularIntensityMap SpecularColor SpecularColorMap RenderPass "
-	surfaceIgnored = " MaterialKind Wireframe BlendMode EmissiveColor NormalScale DoubleSided DepthWrite " +
+		"Iridescence Anisotropy IOR SpecularIntensity SpecularIntensityMap SpecularColor SpecularColorMap RenderPass " +
+		"MaterialKind BlendMode "
+	surfaceIgnored = " Wireframe EmissiveColor NormalScale DoubleSided DepthWrite " +
 		"SpecularFragmentGLSL SpecularFragmentWGSL ClearcoatRoughness ClearcoatRoughnessMap ClearcoatNormalMap " +
 		"ClearcoatNormalScale SheenColor SheenRoughness SheenColorMap SheenRoughnessMap TransmissionMap Dispersion " +
 		"Subsurface Thickness ThicknessMap AttenuationDistance AttenuationColor SpecularAA IridescenceIOR " +
@@ -220,14 +221,6 @@ var (
 // not already do.
 func fieldSet(name string, value reflect.Value) bool {
 	switch name {
-	case "MaterialKind":
-		return materialKindIgnored(value.String())
-	case "BlendMode":
-		switch strings.ToLower(strings.TrimSpace(value.String())) {
-		case "", "opaque", "normal", "alpha":
-			return false
-		}
-		return true
 	case "SpecularAA":
 		aa, _ := value.Interface().(*scene.GeometricSpecularAA)
 		return aa != nil && aa.Variance > 0 && aa.Threshold > 0

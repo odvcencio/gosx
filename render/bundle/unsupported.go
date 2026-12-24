@@ -80,8 +80,9 @@ func appendUnsupportedDiagnostics(out []engine.RenderDiagnostic, b engine.Render
 				"the native renderer reads no worldMesh vertex stream, so this mesh draws nothing"))
 		}
 	}
+	unlitTakesToneCurve := len(b.PostEffects) == 0 && !undoableToneCurve(toneMapModeCode(resolveToneMapConfig(b).mode))
 	for i := range b.Materials {
-		out = appendUnsupportedMaterial(out, &b.Materials[i])
+		out = appendUnsupportedMaterial(out, &b.Materials[i], unlitTakesToneCurve)
 	}
 	for i := range b.ComputeParticles {
 		if b.Environment.FogDensity > 0 {
@@ -117,24 +118,20 @@ func appendUnsupportedDiagnostics(out []engine.RenderDiagnostic, b engine.Render
 	return out
 }
 
-func appendUnsupportedMaterial(out []engine.RenderDiagnostic, m *engine.RenderMaterial) []engine.RenderDiagnostic {
+func appendUnsupportedMaterial(out []engine.RenderDiagnostic, m *engine.RenderMaterial, unlitTakesToneCurve bool) []engine.RenderDiagnostic {
 	if m.Wireframe {
 		out = append(out, nativeUnsupported("scene.native.unsupported_wireframe", m.Key,
 			"the native renderer has no wireframe pipeline and fills this material's triangles"))
 	}
 	switch strings.ToLower(strings.TrimSpace(m.Kind)) {
-	case "", "standard", "custom":
+	case "", "standard", "flat", "ghost", "glass", "glow", "matte", "custom":
 	default:
 		out = append(out, nativeUnsupported("scene.native.unsupported_material-kind", m.Key,
-			"the native renderer shades every material kind as standard"))
+			"the native renderer does not know this material kind and shades it as standard"))
 	}
-	if m.Unlit {
-		out = append(out, nativeUnsupported("scene.native.unsupported_unlit", m.Key,
-			"the native renderer lights this material although it asks for flat color"))
-	}
-	if strings.EqualFold(strings.TrimSpace(m.BlendMode), "additive") {
-		out = append(out, nativeUnsupported("scene.native.unsupported_additive-blend", m.Key,
-			"the native renderer has no additive mesh pipeline and uses alpha blending"))
+	if unlitTakesToneCurve && materialLook(*m, 1)&lookUnlit != 0 {
+		out = append(out, nativeUnsupported("scene.native.unsupported_unlit-tone-mapping", m.Key,
+			"the native renderer cannot undo this tone mapping, so it changes the flat color; use none, aces, reinhard or filmic"))
 	}
 	if m.DiffuseTransmission != 0 {
 		out = append(out, nativeUnsupported("scene.native.unsupported_diffuse-transmission", m.Key,

@@ -54,7 +54,8 @@ type Renderer struct {
 	frame          uint64
 
 	// Pipelines created once and reused across frames.
-	unlitPipeline            gpu.RenderPipeline
+	unlitPipeline gpu.RenderPipeline
+	blendedLayer
 	unlitBGLayout            gpu.BindGroupLayout
 	litPipeline              gpu.RenderPipeline
 	litBGLayout              gpu.BindGroupLayout
@@ -749,6 +750,7 @@ func (r *Renderer) Destroy() {
 	if r.skinnedLitPipeline != nil {
 		r.skinnedLitPipeline.Destroy()
 	}
+	r.destroyBlendedLayer()
 	for _, pipeline := range r.surfacePipelines {
 		if pipeline != nil {
 			pipeline.Destroy()
@@ -875,6 +877,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		staticLightViewProj: static.matrix,
 		staticParams:        staticParams,
 		fogParams:           fogParams(b.Environment),
+		displayParams:       r.displayParams(b),
 	}))
 	for i := 0; i < cascadeCount; i++ {
 		putFloat32s(r.shadowUniformScratch[:], cascades.viewProjs[i][:])
@@ -1042,60 +1045,23 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		mainPass.SetBindGroup(0, r.litBindGrp)
 		for i := range r.meshStates {
 			st := &r.meshStates[i]
-			if !st.drawable || st.skinned {
+			if !st.drawable || st.skinned || st.fp.blended() {
 				continue
 			}
-			inst, args, ok := r.instanceDrawSource(st)
-			if !ok {
-				// Unreachable: prepareMeshStates gives every drawable slot cull
-				// resources. Skip rather than bind a nil buffer, which would
-				// fault the device.
-				continue
-			}
-			posBuf, normBuf := r.instancedVertexDrawSource(st, b.InstancedMeshes[i].ID)
-			mainPass.SetBindGroup(1, st.mat.bindGroup)
-			mainPass.SetVertexBuffer(0, posBuf)
-			mainPass.SetVertexBuffer(1, st.prim.colors)
-			mainPass.SetVertexBuffer(2, normBuf)
-			mainPass.SetVertexBuffer(3, st.prim.uvs)
-			mainPass.SetVertexBuffer(4, inst)
-			mainPass.DrawIndirect(args, 0)
+			r.drawRigidMesh(mainPass, st, b.InstancedMeshes[i].ID)
 		}
 
 		mainPass.SetPipeline(r.skinnedLitPipeline)
 		mainPass.SetBindGroup(0, r.skinnedLitBindGrp)
 		for i := range r.meshStates {
 			st := &r.meshStates[i]
-			if !st.drawable || !st.skinned {
+			if !st.drawable || !st.skinned || st.fp.blended() {
 				continue
 			}
-			inst, args, ok := r.instanceDrawSource(st)
-			if !ok {
-				continue
-			}
-			im := b.InstancedMeshes[i]
-			skin, err := r.ensureSkinBuffers(st.key, st.vertexCount, im)
-			if err != nil {
+			if err := r.drawSkinnedMesh(mainPass, st, b.InstancedMeshes[i]); err != nil {
 				mainPass.End()
 				return err
 			}
-			palette := r.bonePaletteForMesh(im)
-			if palette == nil || palette.bindGroup == nil {
-				mainPass.End()
-				return fmt.Errorf("bundle.Frame: skinned mesh %q has no bone palette", im.ID)
-			}
-			posBuf, normBuf := r.instancedVertexDrawSource(st, im.ID)
-			mainPass.SetBindGroup(1, st.mat.skinnedBindGroup)
-			mainPass.SetBindGroup(2, palette.bindGroup)
-			mainPass.SetVertexBuffer(0, posBuf)
-			mainPass.SetVertexBuffer(1, st.prim.colors)
-			mainPass.SetVertexBuffer(2, normBuf)
-			mainPass.SetVertexBuffer(3, st.prim.uvs)
-			mainPass.SetVertexBuffer(5, skin.joints)
-			mainPass.SetVertexBuffer(6, skin.weights)
-			mainPass.SetVertexBuffer(7, skin.bindPose)
-			mainPass.SetVertexBuffer(4, inst)
-			mainPass.DrawIndirect(args, 0)
 		}
 	}
 
@@ -1103,13 +1069,26 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		mainPass.End()
 		return err
 	}
-	if err := r.drawSurfaces(mainPass, b); err != nil {
+	if len(b.Surfaces) > 0 {
+		r.pruneSurfaceCache(b.Surfaces)
+	}
+	if err := r.drawSurfaces(mainPass, b, surfacePassOpaque); err != nil {
 		mainPass.End()
 		return err
 	}
 	if err := r.drawWorldLines(mainPass, b); err != nil {
 		mainPass.End()
 		return err
+	}
+	for _, mode := range [...]string{surfacePassAlpha, surfacePassAdditive} {
+		if err := r.drawBlendedMeshes(mainPass, b, viewProj, mode == surfacePassAdditive); err != nil {
+			mainPass.End()
+			return err
+		}
+		if err := r.drawSurfaces(mainPass, b, mode); err != nil {
+			mainPass.End()
+			return err
+		}
 	}
 
 	// Particles last in the main pass so they composite additively over the
@@ -1988,7 +1967,18 @@ func (r *Renderer) buildLitPipeline() error {
 	if err != nil {
 		return fmt.Errorf("bundle.buildLitPipeline: %w", err)
 	}
-	pipeline, err := r.device.CreateRenderPipeline(gpu.RenderPipelineDesc{
+	pipeline, err := r.device.CreateRenderPipeline(r.litPipelineDesc(shader))
+	if err != nil {
+		return fmt.Errorf("bundle.buildLitPipeline: %w", err)
+	}
+	r.litPipeline = pipeline
+	r.litBGLayout = pipeline.GetBindGroupLayout(0)
+	r.litMaterialLayout = pipeline.GetBindGroupLayout(1)
+	return nil
+}
+
+func (r *Renderer) litPipelineDesc(shader gpu.ShaderModule) gpu.RenderPipelineDesc {
+	return gpu.RenderPipelineDesc{
 		Vertex: gpu.VertexStageDesc{
 			Module:     shader,
 			EntryPoint: "vs_main",
@@ -2034,14 +2024,7 @@ func (r *Renderer) buildLitPipeline() error {
 		},
 		AutoLayout: true,
 		Label:      "bundle.lit",
-	})
-	if err != nil {
-		return fmt.Errorf("bundle.buildLitPipeline: %w", err)
 	}
-	r.litPipeline = pipeline
-	r.litBGLayout = pipeline.GetBindGroupLayout(0)
-	r.litMaterialLayout = pipeline.GetBindGroupLayout(1)
-	return nil
 }
 
 // buildSkinnedLitPipeline is the skeletal-animation variant of the lit
@@ -2056,7 +2039,19 @@ func (r *Renderer) buildSkinnedLitPipeline() error {
 	if err != nil {
 		return fmt.Errorf("bundle.buildSkinnedLitPipeline: %w", err)
 	}
-	pipeline, err := r.device.CreateRenderPipeline(gpu.RenderPipelineDesc{
+	pipeline, err := r.device.CreateRenderPipeline(r.skinnedLitPipelineDesc(shader))
+	if err != nil {
+		return fmt.Errorf("bundle.buildSkinnedLitPipeline: %w", err)
+	}
+	r.skinnedLitPipeline = pipeline
+	r.skinnedLitBGLayout = pipeline.GetBindGroupLayout(0)
+	r.skinnedLitMaterialLayout = pipeline.GetBindGroupLayout(1)
+	r.skinnedPaletteLayout = pipeline.GetBindGroupLayout(2)
+	return nil
+}
+
+func (r *Renderer) skinnedLitPipelineDesc(shader gpu.ShaderModule) gpu.RenderPipelineDesc {
+	return gpu.RenderPipelineDesc{
 		Vertex: gpu.VertexStageDesc{
 			Module:     shader,
 			EntryPoint: "vs_main",
@@ -2114,15 +2109,7 @@ func (r *Renderer) buildSkinnedLitPipeline() error {
 		},
 		AutoLayout: true,
 		Label:      "bundle.lit.skinned",
-	})
-	if err != nil {
-		return fmt.Errorf("bundle.buildSkinnedLitPipeline: %w", err)
 	}
-	r.skinnedLitPipeline = pipeline
-	r.skinnedLitBGLayout = pipeline.GetBindGroupLayout(0)
-	r.skinnedLitMaterialLayout = pipeline.GetBindGroupLayout(1)
-	r.skinnedPaletteLayout = pipeline.GetBindGroupLayout(2)
-	return nil
 }
 
 // Opaque shadows stay on the position-only pipeline. The first cutout
@@ -2273,12 +2260,13 @@ func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, envTex *t
 // sceneUniformSize is the layout size of the Scene struct in WGSL. 4 mat4
 // (viewProj + 3 cascade lightViewProjs) = 256, plus 9 vec4 = 144 -> 400 bytes,
 // plus the static shadow layer: a mat4 at 400 and a vec4 at 464 -> 480 bytes,
-// plus the fog vec4 at 480 -> 496 bytes.
+// plus the fog vec4 at 480 and the display vec4 at 496 -> 512 bytes.
 //
-// lightParams was appended at 384, the static layer lanes at 400 and fog at 480. Every
+// lightParams was appended at 384, the static layer lanes at 400, fog at 480 and
+// displayParams at 496. Every
 // earlier offset stayed, so the CPU decode in render/gpu/headless/device.go
 // activeLighting needs one added read and no edit to an existing one.
-const sceneUniformSize = 496
+const sceneUniformSize = 512
 
 type sceneUniformBlock struct {
 	viewProj       mat4
@@ -2307,6 +2295,10 @@ type sceneUniformBlock struct {
 	staticParams        [4]float32
 	// fogParams holds the fog color and, in w, its density. Zero density is no fog.
 	fogParams [4]float32
+	// displayParams.x is one more than the mode of the tone curve that an unlit
+	// material undoes, or zero to undo nothing. y is the exposure. z is 1
+	// when the filmic curve replaces the sRGB encoding of the present pass.
+	displayParams [4]float32
 }
 
 // sceneUniformBytes packs the scene uniform block into a Renderer-owned buffer
@@ -2332,6 +2324,7 @@ func (r *Renderer) sceneUniformBytes(s sceneUniformBlock) []byte {
 	putFloat32s(out[base+144:base+208], s.staticLightViewProj[:])
 	putFloat32s(out[base+208:base+224], s.staticParams[:])
 	putFloat32s(out[base+224:base+240], s.fogParams[:])
+	putFloat32s(out[base+240:base+256], s.displayParams[:])
 	return out
 }
 
@@ -2344,6 +2337,28 @@ func fogParams(env engine.RenderEnvironment) [4]float32 {
 	c := parseCSSColor(env.FogColor, [3]float32{0.5, 0.5, 0.5})
 	return [4]float32{c[0], c[1], c[2], float32(env.FogDensity)}
 }
+
+// displayParams tells the shader how to keep an unlit color out of the tone
+// curve, which the native renderer applies to the whole frame. The browser tone
+// maps an unlit color only when the scene has post effects, so undo nothing then.
+func (r *Renderer) displayParams(b engine.RenderBundle) [4]float32 {
+	if len(b.PostEffects) > 0 {
+		return [4]float32{}
+	}
+	cfg := resolveToneMapConfig(b)
+	mode := toneMapModeCode(cfg.mode)
+	if !undoableToneCurve(mode) {
+		return [4]float32{}
+	}
+	var filmicEncodes float32
+	if mode == 3 && r.encodesSRGB() {
+		filmicEncodes = 1
+	}
+	return [4]float32{mode + 1, float32(cfg.exposure), filmicEncodes}
+}
+
+// undoableToneCurve reports whether the shader holds the inverse of a tone curve.
+func undoableToneCurve(mode float32) bool { return mode <= 3 }
 
 // primaryDirectionalIndex returns the index of the light the cascaded shadow map
 // is fitted to, or -1 when no authored light qualifies.

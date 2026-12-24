@@ -217,14 +217,9 @@ func TestEnvironmentFieldsThatChangeNothingAreReported(t *testing.T) {
 	}
 }
 
-// TestMaterialKindsShadeIdentically pins the largest material gap in one place.
-//
-// render/bundle builds its material fingerprint from colour, opacity, the
-// physical scalars and the map slots. It never reads RenderMaterial.Kind. So a
-// flat, ghost, glass, glow, matte or custom material produces pixels that are
-// byte-identical to a standard material with the same style, and the frame now
-// says so through the ignored-fields note.
-func TestMaterialKindsShadeIdentically(t *testing.T) {
+// TestMaterialKindsDrawTheirLook checks every material kind of the browser. A
+// kind either changes the picture, or means the standard look, or is reported.
+func TestMaterialKindsDrawTheirLook(t *testing.T) {
 	render := func(t *testing.T, kind string) *preview.Result {
 		t.Helper()
 		doc := `{"schema":"gosx.scene3d.ir.v1","objects":[{"id":"probe","kind":"sphere","radius":1.3,` +
@@ -251,17 +246,19 @@ func TestMaterialKindsShadeIdentically(t *testing.T) {
 		t.Fatal("the standard kind is what the rasterizer does, so it must raise no ignored-fields note")
 	}
 
-	for _, kind := range []string{"flat", "ghost", "glass", "glow", "matte", "custom", "line-basic", "line-dashed"} {
+	for kind, want := range map[string]struct{ changes, reported bool }{
+		"flat": {changes: true}, "ghost": {changes: true}, "glass": {changes: true}, "glow": {changes: true},
+		"matte": {}, "custom": {},
+		"line-basic": {reported: true}, "line-dashed": {reported: true}, "velvet": {reported: true},
+	} {
 		t.Run(kind, func(t *testing.T) {
 			result := render(t, kind)
-			if hashPixels(result.Image) != standardHash {
-				t.Fatalf("material kind %q now changes the frame; the CPU path gained a kind-aware shader, "+
-					"so remove materialKind from the ignored list", kind)
+			if changes := hashPixels(result.Image) != standardHash; changes != want.changes {
+				t.Errorf("material kind %q changes the frame: %t, want %t", kind, changes, want.changes)
 			}
-			diagnostic, reported := findDiagnostic(result.Bundle.Diagnostics, "scene.preview.material_fields_ignored")
-			if !reported || !strings.Contains(diagnostic.Message, "materialKind") {
-				t.Fatalf("material kind %q shades like standard and was not named: %+v",
-					kind, result.Bundle.Diagnostics)
+			note, _ := findDiagnostic(result.Bundle.Diagnostics, "scene.preview.material_fields_ignored")
+			if reported := strings.Contains(note.Message, "materialKind"); reported != want.reported {
+				t.Errorf("material kind %q is reported: %t, want %t: %+v", kind, reported, want.reported, result.Bundle.Diagnostics)
 			}
 		})
 	}

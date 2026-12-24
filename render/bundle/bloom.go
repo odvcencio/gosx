@@ -506,6 +506,11 @@ func bloomBlur(radius float64) (step, sigma, weight float32) {
 	return float32(wide), s, float32(1 / total)
 }
 
+// encodesSRGB reports whether the present pass encodes linear light for display.
+func (r *Renderer) encodesSRGB() bool {
+	return r.srgbColors && (r.surfaceFormat == gpu.FormatBGRA8Unorm || r.surfaceFormat == gpu.FormatRGBA8Unorm)
+}
+
 func (r *Renderer) configureToneMap(cfg toneMapConfig) {
 	if r.bloom == nil || r.bloom.presentUniform == nil {
 		return
@@ -520,7 +525,7 @@ func (r *Renderer) configureToneMap(cfg toneMapConfig) {
 	}
 	bloom := r.bloom.paramsCache.value
 	var encodeSRGB float32
-	if r.srgbColors && (r.surfaceFormat == gpu.FormatBGRA8Unorm || r.surfaceFormat == gpu.FormatRGBA8Unorm) {
+	if r.encodesSRGB() {
 		encodeSRGB = 1
 	}
 	next := [12]float32{bloom[0], bloom[1], bloom[2], bloom[3],

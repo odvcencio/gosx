@@ -153,20 +153,20 @@
     "materials": 1
   },
   "mat-opacity-additive": {
-    "pixelSHA256": "a51734104fb8b606d3a2a0fb0ee544ceda57907ab3ff656097b046c1c8f676dd",
-    "coverage": 0.12890625,
-    "uniqueColors": 450,
-    "luminanceVariance": 0.004956643995066625,
-    "edgeEnergy": 0.005293800551470527,
+    "pixelSHA256": "e624ff9cb2e1bc119f7258e9cd3972b30eec5197d9d36d0e47e934911c57da59",
+    "coverage": 0.12939453125,
+    "uniqueColors": 264,
+    "luminanceVariance": 0.017126211034422814,
+    "edgeEnergy": 0.008836830575980451,
     "batches": 1,
     "materials": 1
   },
   "mat-opacity-alpha": {
-    "pixelSHA256": "2b2aaee0f6836156ccfa4e3f9c9278f5ab5c735df2584dc670916aebbc156781",
-    "coverage": 0.12825520833333334,
-    "uniqueColors": 375,
-    "luminanceVariance": 0.002197686408493505,
-    "edgeEnergy": 0.003587920751633966,
+    "pixelSHA256": "4fb66f852f0925c36e9ffa595b2d86e92489ce4a7fdb0ee2e769e46d978b9625",
+    "coverage": 0.12923177083333334,
+    "uniqueColors": 301,
+    "luminanceVariance": 0.006198664353242125,
+    "edgeEnergy": 0.005494434487336611,
     "batches": 1,
     "materials": 1
   },

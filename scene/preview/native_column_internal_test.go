@@ -229,10 +229,8 @@ var nativeGaps = map[string][]columnCase{
 	},
 	"temporal anti-aliasing": {{gap: addPost(scene.TAAIR{}), report: "post_effect_unsupported"}},
 	"terrain":                {{gap: func(ir *scene.SceneIR) { ir.Environment.Terrain = &scene.TerrainIR{} }, report: "terrain"}},
-	"wireframe, unlit and additive looks": {
+	"wireframe materials": {
 		{gap: func(ir *scene.SceneIR) { on := true; ir.Objects[0].Wireframe = &on }, report: "wireframe"},
-		{gap: func(ir *scene.SceneIR) { ir.Objects[0].MaterialKind = "flat" }, report: "materialKind"},
-		{gap: func(ir *scene.SceneIR) { ir.Objects[0].BlendMode = "additive" }, report: "blendMode"},
 	},
 }
 

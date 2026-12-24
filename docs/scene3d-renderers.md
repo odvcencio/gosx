@@ -102,7 +102,7 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | sprites, labels and HTML surfaces | unsupported | the renderer draws no images or text over the scene |
 | temporal anti-aliasing | unsupported | FXAA always runs instead |
 | terrain | unsupported | no terrain mesh is built |
-| wireframe, unlit and additive looks | unsupported | materials are filled, lit and alpha blended |
+| wireframe materials | unsupported | materials are filled |
 
 ## Material fidelity
 

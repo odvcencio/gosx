@@ -360,8 +360,9 @@ func TestCascadeCountMatchesTheShaderAndTheUniformBlock(t *testing.T) {
 	}
 	// 4 mat4 (view-projection plus three cascades) + 9 vec4. The ninth vec4 is
 	// lightParams, appended when litWGSL gained the scene light array. The static
-	// shadow layer then added a mat4 and a vec4 after it, and fog one more vec4.
-	if want := 4*64 + 9*16 + 64 + 16 + 16; sceneUniformSize != want {
+	// shadow layer then added a mat4 and a vec4 after it, then fog and the
+	// display parameters one vec4 each.
+	if want := 4*64 + 9*16 + 64 + 3*16; sceneUniformSize != want {
 		t.Fatalf("sceneUniformSize is %d, want %d for %d cascades",
 			sceneUniformSize, want, cascadeCount)
 	}

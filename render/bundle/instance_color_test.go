@@ -85,10 +85,12 @@ func TestInstanceColorsReachThePicture(t *testing.T) {
 	if left, right := drawPair(t, white, faded); left != right {
 		t.Errorf("an opaque material shows the instance alpha: %v and %v", left, right)
 	}
+	// The box shows its front and its back, so an eighth covers about a quarter.
+	faded[3] = 0.125
 	blended := white
 	blended.BlendMode, blended.Opacity = "alpha", 1
 	if left, right := drawPair(t, blended, faded); int(left[0]) > int(right[0])*2/3 || left[0] == 0 {
-		t.Errorf("a quarter of the alpha gives %v next to %v", left, right)
+		t.Errorf("an eighth of the alpha gives %v next to %v", left, right)
 	}
 	masked := white
 	masked.AlphaCutoff = 0.5

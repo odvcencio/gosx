@@ -92,13 +92,16 @@ var litSharedTerms = []sharedTerm{
 		jsPat:  `albedo = albedo \* in\.instanceColor\.rgb;`,
 	},
 	{
-		// The browser picks its pass from the material, so an instance alpha
-		// shows only on a blended one. The native shader has one pipeline and
-		// reads a flag instead.
 		id:     "instance-alpha",
 		effect: "An instance faded through the alpha of its color stays opaque on one backend only.",
-		goPat:  `let opacity = material\.baseColor\.a \* select\(1\.0, instanceAlpha, material\.physicalParams2\.w > 0\.5\);`,
+		goPat:  `let opacity = material\.baseColor\.a \* instanceAlpha;`,
 		jsPat:  `let finalOpacity = material\.opacity \* clamp\(in\.instanceColor\.a, 0\.0, 1\.0\);`,
+	},
+	{
+		id:     "unlit-color",
+		effect: "An unlit material takes light, or loses its glow, on one backend only.",
+		goPat:  `if \(\(look & LOOK_UNLIT\) != 0u\) \{\s*return finish\(undoToneCurve\(baseColor \+ emissive\)`,
+		jsPat:  `if \(material\.unlit != 0u\) \{[^}]*?var color = albedo \+ emissiveColor \* emissiveStrength;`,
 	},
 	{
 		id:     "dielectric-f0-authored",
@@ -1055,6 +1058,20 @@ var litSharedGuardMutations = []litGuardMutation{
 		from:    "let finalOpacity = material.opacity * clamp(in.instanceColor.a, 0.0, 1.0);",
 		to:      "let finalOpacity = material.opacity;",
 		wantRow: "instance-alpha",
+	},
+	{
+		name:    "native renderer drops the emission of an unlit material",
+		side:    "go",
+		from:    "undoToneCurve(baseColor + emissive)",
+		to:      "undoToneCurve(baseColor)",
+		wantRow: "unlit-color",
+	},
+	{
+		name:    "browser drops the emission of an unlit material",
+		side:    "js",
+		from:    "var color = albedo + emissiveColor * emissiveStrength;",
+		to:      "var color = albedo;",
+		wantRow: "unlit-color",
 	},
 	{
 		name:    "native renderer replaces the authored F0 with the fixed default",

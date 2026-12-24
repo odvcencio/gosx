@@ -101,7 +101,7 @@ func (r *Renderer) ensureBoardPainterPipeline() (gpu.RenderPipeline, error) {
 			Module:     shader,
 			EntryPoint: "fs_main",
 			Targets: []gpu.ColorTargetState{
-				{Format: r.hdrFormat, Blend: alphaBlendState(), WriteMask: gpu.ColorWriteAll},
+				{Format: r.hdrFormat, Blend: premultipliedBlendState(), WriteMask: gpu.ColorWriteAll},
 				{Format: gpu.FormatR32Uint, WriteMask: gpu.ColorWriteAll},
 			},
 		},
@@ -125,43 +125,57 @@ func (r *Renderer) ensureBoardPainterPipeline() (gpu.RenderPipeline, error) {
 	return pipeline, nil
 }
 
+// drawObjectMeshes draws the opaque objects. A board draws all its objects here,
+// in painter order.
 func (r *Renderer) drawObjectMeshes(pass gpu.RenderPassEncoder, b engine.RenderBundle) error {
 	if len(b.Objects) == 0 {
 		return nil
 	}
 	pipeline := r.litPipeline
-	if IsOrthoCamera2D(b.Camera) {
-		painter, err := r.ensureBoardPainterPipeline()
+	painter := IsOrthoCamera2D(b.Camera)
+	if painter {
+		board, err := r.ensureBoardPainterPipeline()
 		if err != nil {
 			return err
 		}
-		pipeline = painter
+		pipeline = board
 	}
 	pass.SetPipeline(pipeline)
 	pass.SetBindGroup(0, r.litBindGrp)
-	for i, object := range b.Objects {
-		if !nativeObjectDrawable(b, object) {
+	for i := range b.Objects {
+		if !nativeObjectDrawable(b, b.Objects[i]) {
 			continue
 		}
-		res := r.objectMeshCache[objectMeshKey(i, object)]
-		if res == nil || res.vertexCount == 0 || res.instance == nil {
+		fp := resolveObjectMaterialFingerprint(b, b.Objects[i])
+		if fp.blended() && !painter {
 			continue
 		}
-		key := objectMeshKey(i, object)
-		fp := resolveObjectMaterialFingerprint(b, object)
-		mat, err := r.ensureMaterial(fp)
-		if err != nil {
-			return fmt.Errorf("bundle.objectMesh: ensure material: %w", err)
+		if err := r.drawObjectMesh(pass, b, i, fp); err != nil {
+			return err
 		}
-		posBuf, normBuf := r.objectVertexDrawSource(key, object.ID, res.positions, res.normals)
-		pass.SetBindGroup(1, mat.bindGroup)
-		pass.SetVertexBuffer(0, posBuf)
-		pass.SetVertexBuffer(1, res.colors)
-		pass.SetVertexBuffer(2, normBuf)
-		pass.SetVertexBuffer(3, res.uvs)
-		pass.SetVertexBuffer(4, res.instance)
-		pass.Draw(res.vertexCount, 1, 0, 0)
 	}
+	return nil
+}
+
+func (r *Renderer) drawObjectMesh(pass gpu.RenderPassEncoder, b engine.RenderBundle, index int, fp materialFingerprint) error {
+	object := b.Objects[index]
+	key := objectMeshKey(index, object)
+	res := r.objectMeshCache[key]
+	if res == nil || res.vertexCount == 0 || res.instance == nil {
+		return nil
+	}
+	mat, err := r.ensureMaterial(fp)
+	if err != nil {
+		return fmt.Errorf("bundle.objectMesh: ensure material: %w", err)
+	}
+	posBuf, normBuf := r.objectVertexDrawSource(key, object.ID, res.positions, res.normals)
+	pass.SetBindGroup(1, mat.bindGroup)
+	pass.SetVertexBuffer(0, posBuf)
+	pass.SetVertexBuffer(1, res.colors)
+	pass.SetVertexBuffer(2, normBuf)
+	pass.SetVertexBuffer(3, res.uvs)
+	pass.SetVertexBuffer(4, res.instance)
+	pass.Draw(res.vertexCount, 1, 0, 0)
 	return nil
 }
 

@@ -218,7 +218,14 @@ func nativeGPUFixtures() []nativeGPUFixture {
 		Positions: []scene.Vector3{{X: -2, Y: -0.5}, {X: -1, Y: 0.5}, {}, {X: 1, Y: 0.5}, {X: 2, Y: -0.5}},
 		Colors:    []string{"#ff4030", "#30ff60", "#4060ff80", "#ffffff", "#ffd020"},
 	})
-	return []nativeGPUFixture{{"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	looks := base
+	looks.Graph = scene.NewGraph(light,
+		scene.Mesh{ID: "flat", Geometry: scene.BoxGeometry{Width: 0.8, Height: 0.8, Depth: 0.8}, Material: scene.FlatMaterial{Color: "#ffb020"}, Position: scene.Vec3(-1.5, 0.6, 0)},
+		scene.Mesh{ID: "glass", Geometry: scene.SphereGeometry{Radius: 0.7}, Material: scene.GlassMaterial{Color: "#80c0ff"}, Position: scene.Vec3(-1, 0, 1)},
+		scene.Mesh{ID: "glow", Geometry: scene.SphereGeometry{Radius: 0.7}, Material: scene.GlowMaterial{Color: "#ff4080"}, Position: scene.Vec3(0.5, 0, 0.5)},
+		scene.Mesh{ID: "ghost", Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}, Material: scene.GhostMaterial{Color: "#60ff90"}, Position: scene.Vec3(1.1, 0, -0.5)},
+	)
+	return []nativeGPUFixture{{"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {

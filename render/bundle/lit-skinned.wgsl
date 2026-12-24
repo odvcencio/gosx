@@ -68,6 +68,7 @@ struct Scene {
   staticLightViewProj : mat4x4<f32>, // light view-projection of the static shadow layer
   staticParams     : vec4<f32>, // x = 1 when the static layer holds a map, y = depth bias
   fogParams        : vec4<f32>, // rgb = fog color, w = density, zero for no fog
+  displayParams    : vec4<f32>, // x = 1 + tone curve that unlit colors undo, or 0, y = exposure, z = undo sRGB encoding too
 };
 
 struct Material {
@@ -77,7 +78,7 @@ struct Material {
   textureParams : vec4<f32>, // x=hasBaseColor, y=hasNormal, z=hasRoughMap, w=hasMetalMap
   textureParams2: vec4<f32>, // x=hasEmissiveMap, y=alphaCutoff, z=map flags, w=parallax scale
   physicalParams : vec4<f32>, // x=clearcoat, y=sheen, z=transmission, w=iridescence
-  physicalParams2: vec4<f32>, // x=anisotropy, y=dielectricF0, z=occlusion strength, w=1 when blended
+  physicalParams2: vec4<f32>, // x=anisotropy, y=dielectricF0, z=occlusion strength, w=look flags
   specularParams : vec4<f32>, // xyz = effective dielectric F0, w = F90
 };
 
@@ -380,10 +381,56 @@ fn surfaceFrame(n: vec3f, q1: vec3f, q2: vec3f, dx: vec2f, dy: vec2f) -> mat3x3f
   return mat3x3f(t, b * select(-1.0, 1.0, dot(b, dv) >= 0.0), n);
 }
 
+// Flags in Material.physicalParams2.w.
+const LOOK_BLENDED : u32 = 1u;
+const LOOK_UNLIT : u32 = 2u;
+const LOOK_ADDITIVE : u32 = 4u;
+
+// undoToneCurve returns the light that the present pass turns back into color,
+// so an unlit surface keeps its authored color.
+fn undoToneCurve(color : vec3<f32>) -> vec3<f32> {
+  let curve = i32(scene.displayParams.x);
+  if (curve == 0) { return color; }
+  let y = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
+  var x = y;
+  if (curve == 2) {
+    let b = 0.03 - 0.59 * y;
+    let a = 2.51 - 2.43 * y;
+    x = (sqrt(b * b + 0.56 * a * y) - b) / (2.0 * a);
+  } else if (curve == 3) {
+    let v = min(y, vec3<f32>(0.9985));
+    x = v / (1.0 - v);
+  } else if (curve == 4) {
+    // The filmic curve ends in display encoding, so the color goes in encoded.
+    let encoded = select(1.055 * pow(y, vec3<f32>(1.0 / 2.4)) - 0.055, y * 12.92, y <= vec3<f32>(0.0031308));
+    let v = min(select(y, encoded, scene.displayParams.z > 0.5), vec3<f32>(0.9985));
+    let b = 0.5 - 1.7 * v;
+    let a = 6.2 * (1.0 - v);
+    x = (sqrt(b * b + 0.24 * a * v) - b) / (2.0 * a) + 0.004;
+  }
+  return x / scene.displayParams.y;
+}
+
+// finish turns a shaded color into the fragment output. A blended pipeline adds
+// premultiplied color, so an additive material hides nothing behind it.
+fn finish(color : vec3<f32>, opacity : f32, look : u32, pickId : u32) -> FSOut {
+  var out : FSOut;
+  out.color = vec4<f32>(color, 1.0);
+  if ((look & LOOK_BLENDED) != 0u) {
+    let a = clamp(opacity, 0.0, 1.0);
+    out.color = vec4<f32>(color * a, select(a, 0.0, (look & LOOK_ADDITIVE) != 0u));
+  }
+  out.pickId = pickId;
+  return out;
+}
+
 @fragment
 fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut {
   var in = vertexIn;
-  if (frontFacing != (in.orientation > 0.0)) { discard; }
+  let look = u32(material.physicalParams2.w);
+  // A blended material shows its back faces, as in the browser.
+  let backSide = frontFacing != (in.orientation > 0.0);
+  if (backSide && (look & LOOK_BLENDED) == 0u) { discard; }
   let geomN = normalize(in.worldNrm);
   let V = normalize(scene.cameraPos.xyz - in.worldPos);
   let mapFlags = u32(material.textureParams2.z);
@@ -406,6 +453,7 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
       if (valid && dot(mapped, mapped) > 1e-12) { N = normalize(basis * mapped); }
     }
   }
+  if (backSide) { N = -N; }
   var reliefPending = hit.z > 0.0;
   // scene.lightDir still carries the primary directional light. The cascade fit
   // uses it, and the image-based terms at the end of this function take their
@@ -427,6 +475,21 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
   let instanceAlpha = clamp(in.instanceColor.a, 0.0, 1.0);
   if (sampled.a * material.baseColor.a * instanceAlpha < material.textureParams2.y) { discard; }
   let baseColor = solid * sampled.rgb * in.instanceColor.rgb;
+  let opacity = material.baseColor.a * instanceAlpha;
+
+  // Emissive maps replace the shaded base color rather than tinting it.
+  let hasEmissiveMap = step(0.5, material.textureParams2.x);
+  var emissiveSample = vec3f(1.0);
+  if (hasEmissiveMap > 0.0) {
+    emissiveSample = textureSample(emissiveMapTex, baseColorSampler, in.uv).rgb;
+  }
+  let emissiveColor = mix(baseColor, emissiveSample, hasEmissiveMap);
+  let emissive = emissiveColor * material.pbrParams.z;
+
+  // Unlit: no light, no fog and no tone mapping, as in the browser.
+  if ((look & LOOK_UNLIT) != 0u) {
+    return finish(undoToneCurve(baseColor + emissive), opacity, look, in.pickId);
+  }
 
   // Per-texel material inputs. glTF 2.0 packs roughness in green and metalness
   // in blue, and leaves red for the occlusion map that shares the texture. Read
@@ -618,14 +681,6 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
   let envReflect = rotateEnvY(reflect(-V, N), scene.envParams.y);
   let envSpecular = textureSample(envCubeTexture, envCubeSampler, envReflect).rgb * F * (1.0 - roughness * 0.65);
   let cubeIBL = (cubeDiffuse + envSpecular) * scene.envParams.x * scene.envParams.z * ao;
-  // Emissive maps replace the shaded base color rather than tinting it.
-  let hasEmissiveMap = step(0.5, material.textureParams2.x);
-  var emissiveSample = vec3f(1.0);
-  if (hasEmissiveMap > 0.0) {
-    emissiveSample = textureSample(emissiveMapTex, baseColorSampler, in.uv).rgb;
-  }
-  let emissiveColor = mix(baseColor, emissiveSample, hasEmissiveMap);
-  let emissive = emissiveColor * material.pbrParams.z;
   var color = direct + ambient + cubeIBL + emissive;
   // Clear coat: scale the lobe by 0.28, as both browser renderers do. The
   // earlier gain of 1.0 made a coated highlight about 3.6 times too bright.
@@ -653,11 +708,5 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
     let fogFactor = exp(-scene.fogParams.w * scene.fogParams.w * fogDist * fogDist);
     color = mix(scene.fogParams.rgb, color, clamp(fogFactor, 0.0, 1.0));
   }
-  var out : FSOut;
-  // Only a blended material shows the instance alpha. The browser draws every
-  // other material in its opaque pass, where alpha has no effect.
-  let opacity = material.baseColor.a * select(1.0, instanceAlpha, material.physicalParams2.w > 0.5);
-  out.color  = vec4<f32>(color, clamp(opacity, 0.0, 1.0));
-  out.pickId = in.pickId;
-  return out;
+  return finish(color, opacity, look, in.pickId);
 }

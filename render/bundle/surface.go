@@ -152,48 +152,45 @@ func surfaceBlendState(mode string) *gpu.BlendState {
 	}
 }
 
-func (r *Renderer) drawSurfaces(pass gpu.RenderPassEncoder, b engine.RenderBundle) error {
+func (r *Renderer) drawSurfaces(pass gpu.RenderPassEncoder, b engine.RenderBundle, mode string) error {
 	if len(b.Surfaces) == 0 {
 		return nil
 	}
-	r.pruneSurfaceCache(b.Surfaces)
-	for _, mode := range []string{surfacePassOpaque, surfacePassAlpha, surfacePassAdditive} {
-		entries := surfaceEntriesForPass(b.Surfaces, mode)
-		if len(entries) == 0 {
+	entries := surfaceEntriesForPass(b.Surfaces, mode)
+	if len(entries) == 0 {
+		return nil
+	}
+	pipeline := r.surfacePipelines[mode]
+	sceneBG := r.surfaceBindGrps[mode]
+	materialLayout := r.surfaceMaterialLayouts[mode]
+	if pipeline == nil || sceneBG == nil || materialLayout == nil {
+		return fmt.Errorf("bundle.surface: pipeline resources for %s are not built", mode)
+	}
+	pass.SetPipeline(pipeline)
+	pass.SetBindGroup(0, sceneBG)
+	for _, ref := range entries {
+		surface := b.Surfaces[ref.index]
+		res, err := r.ensureSurfaceBuffers(ref.index, surface)
+		if err != nil {
+			return err
+		}
+		if res == nil || res.vertexCount == 0 {
 			continue
 		}
-		pipeline := r.surfacePipelines[mode]
-		sceneBG := r.surfaceBindGrps[mode]
-		materialLayout := r.surfaceMaterialLayouts[mode]
-		if pipeline == nil || sceneBG == nil || materialLayout == nil {
-			return fmt.Errorf("bundle.surface: pipeline resources for %s are not built", mode)
+		fp := materialForSurface(b, surface)
+		mat, err := r.ensureMaterial(fp)
+		if err != nil {
+			return err
 		}
-		pass.SetPipeline(pipeline)
-		pass.SetBindGroup(0, sceneBG)
-		for _, ref := range entries {
-			surface := b.Surfaces[ref.index]
-			res, err := r.ensureSurfaceBuffers(ref.index, surface)
-			if err != nil {
-				return err
-			}
-			if res == nil || res.vertexCount == 0 {
-				continue
-			}
-			fp := materialForSurface(b, surface)
-			mat, err := r.ensureMaterial(fp)
-			if err != nil {
-				return err
-			}
-			materialBG, err := r.ensureSurfaceMaterialBindGroup(mat, fp, mode, materialLayout)
-			if err != nil {
-				return err
-			}
-			pass.SetBindGroup(1, materialBG)
-			pass.SetVertexBuffer(0, res.positions)
-			pass.SetVertexBuffer(1, res.uvs)
-			pass.SetVertexBuffer(2, res.pickIDs)
-			pass.Draw(res.vertexCount, 1, 0, 0)
+		materialBG, err := r.ensureSurfaceMaterialBindGroup(mat, fp, mode, materialLayout)
+		if err != nil {
+			return err
 		}
+		pass.SetBindGroup(1, materialBG)
+		pass.SetVertexBuffer(0, res.positions)
+		pass.SetVertexBuffer(1, res.uvs)
+		pass.SetVertexBuffer(2, res.pickIDs)
+		pass.Draw(res.vertexCount, 1, 0, 0)
 	}
 	return nil
 }
