@@ -233,6 +233,7 @@ type Renderer struct {
 	// owns them.
 	transientPasses    []*passResources
 	primitiveCache     map[string]*primitiveResources
+	meshVerticesCache  map[uint64]*meshVerticesResources
 	objectMeshCache    map[string]*objectMeshResources
 	surfaceCache       map[string]*surfaceResources
 	worldLineCache     *worldLineResources
@@ -592,6 +593,10 @@ func (r *Renderer) Destroy() {
 		destroyPrimitiveResources(p)
 	}
 	r.primitiveCache = nil
+	for _, m := range r.meshVerticesCache {
+		destroyPrimitiveResources(&m.primitiveResources)
+	}
+	r.meshVerticesCache = nil
 	for _, p := range r.objectMeshCache {
 		destroyObjectMeshResources(p)
 	}
@@ -1329,6 +1334,9 @@ func (r *Renderer) instancedOpticalDrawSource(st *meshFrameState, meshID string)
 // Frame does not call this per draw. prepareMeshStates computes the key once
 // per slot and reuses it until the slot's geometry parameters change.
 func instancedMeshKey(idx int, im engine.RenderInstancedMesh) string {
+	if im.Vertices != nil {
+		return meshVerticesKey(idx)
+	}
 	return instancedMeshKeyForParams(idx, primitiveParamsForInstancedMesh(im))
 }
 
@@ -1620,6 +1628,14 @@ func (r *Renderer) ensurePrimitive(params primitiveParams) (*primitiveResources,
 	if geo == nil {
 		return nil, nil
 	}
+	res, err := r.uploadPrimitive(key, geo)
+	if err == nil {
+		r.primitiveCache[key] = res
+	}
+	return res, err
+}
+
+func (r *Renderer) uploadPrimitive(key string, geo *primitiveGeometry) (*primitiveResources, error) {
 	posBuf, err := r.uploadVertexBuffer(geo.positions, "bundle.primitive.positions:"+key)
 	if err != nil {
 		return nil, err
@@ -1642,15 +1658,13 @@ func (r *Renderer) ensurePrimitive(params primitiveParams) (*primitiveResources,
 		nrmBuf.Destroy()
 		return nil, err
 	}
-	res := &primitiveResources{
+	return &primitiveResources{
 		positions:   posBuf,
 		colors:      colBuf,
 		normals:     nrmBuf,
 		uvs:         uvBuf,
 		vertexCount: geo.vertexCount,
-	}
-	r.primitiveCache[key] = res
-	return res, nil
+	}, nil
 }
 
 func (r *Renderer) uploadVertexBuffer(data []float32, label string) (gpu.Buffer, error) {

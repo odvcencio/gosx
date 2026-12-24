@@ -48,6 +48,8 @@ func TestRasterizableKindsRenderPixels(t *testing.T) {
 func TestUnsupportedGeometryKindsAreReported(t *testing.T) {
 	doc := `{"schema":"gosx.scene3d.ir.v1","objects":[
 		{"id":"buffer","kind":"gltf-mesh"},
+		{"id":"broken","kind":"gltf-mesh","vertices":{"count":3,"positions":[0,0,0,1,0,0,0,1,0],"indices":[0,1,7]}},
+		{"id":"remote","kind":"gltf-mesh","verticesURL":"/geometry/ab.json"},
 		{"id":"typo","kind":"sphre","radius":1,"x":3},
 		{"id":"blank","kind":""},
 		{"id":"ok","kind":"cube","size":1,"x":-3}
@@ -63,7 +65,9 @@ func TestUnsupportedGeometryKindsAreReported(t *testing.T) {
 		}
 	}
 	for _, want := range []struct{ target, fragment string }{
-		{"buffer", "carries no vertex buffer field"},
+		{"buffer", "carries no vertices"},
+		{"broken", "data is damaged"},
+		{"remote", "from /geometry/ab.json"},
 		{"typo", `did you mean "sphere"?`},
 		{"blank", "no geometry kind"},
 		{"wires", "bundle.worldLine pipeline"},

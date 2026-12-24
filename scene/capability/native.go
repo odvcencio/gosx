@@ -60,19 +60,19 @@ var Native = map[Feature]NativeNote{
 // NativeGaps names scene features that Matrix does not list and the native
 // renderer does not draw. Each value is the reason.
 var NativeGaps = map[string]string{
-	"custom materials and shaders":       "standard shading replaces the authored shader",
-	"decals":                             "there is no decal pass",
-	"deformable bodies":                  "there is no deformable solver",
-	"glTF models":                        "model files are not loaded",
-	"inline and generated mesh geometry": "only the built-in shapes are drawn",
-	"per-instance attributes":            "only custom shaders read them, and standard shading replaces those",
-	"point clouds":                       "there is no point pipeline",
-	"ribbons":                            "there is no ribbon pipeline",
-	"screen-space reflections":           "there is no SSR pass",
-	"splats":                             "there is no Gaussian splat pipeline",
-	"sprites, labels and HTML surfaces":  "the renderer draws no images or text over the scene",
-	"temporal anti-aliasing":             "FXAA always runs instead",
-	"terrain":                            "no terrain mesh is built",
+	"custom materials and shaders":      "standard shading replaces the authored shader",
+	"decals":                            "there is no decal pass",
+	"deformable bodies":                 "there is no deformable solver",
+	"glTF models":                       "model files are not loaded",
+	"mesh geometry behind a URL":        "vertices that GeometryAssets serves are not loaded",
+	"per-instance attributes":           "only custom shaders read them, and standard shading replaces those",
+	"point clouds":                      "there is no point pipeline",
+	"ribbons":                           "there is no ribbon pipeline",
+	"screen-space reflections":          "there is no SSR pass",
+	"splats":                            "there is no Gaussian splat pipeline",
+	"sprites, labels and HTML surfaces": "the renderer draws no images or text over the scene",
+	"temporal anti-aliasing":            "FXAA always runs instead",
+	"terrain":                           "no terrain mesh is built",
 }
 
 func nativeGapNames() []string {

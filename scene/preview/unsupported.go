@@ -88,22 +88,23 @@ var instanceMaterialFields = fieldTable{
 }
 
 var objectFields = fieldTable{
-	drawn: shapeDrawn + "X Y Z RotationX RotationY RotationZ ScaleX ScaleY ScaleZ ParentMatrix CastShadow StaticShadow",
+	drawn: shapeDrawn + "X Y Z RotationX RotationY RotationZ ScaleX ScaleY ScaleZ ParentMatrix CastShadow StaticShadow Vertices",
 	ignored: "Visible Selected OutlineColor OutlineWidth Overlay OverlayOrder PlanarReflection Detail " +
 		"LODGroup LODLevel LODMinDistance LODMaxDistance SpinX SpinY SpinZ ShiftX ShiftY ShiftZ DriftSpeed DriftPhase " +
 		"Transition InState OutState Live",
-	// Lines and inline meshes are whole records that geometryDiagnostic names.
+	// Lines and meshes with referenced vertices are whole records that
+	// geometryDiagnostic names.
 	// receiveShadowIgnored reports ReceiveShadow.
-	elsewhere: "LineSegments LineWidth LineDash DashSize GapSize Points Vertices VerticesURL ReceiveShadow",
+	elsewhere: "LineSegments LineWidth LineDash DashSize GapSize Points VerticesURL ReceiveShadow",
 	inert:     "Pickable Interactive InteractiveOrder Label QualityGroup GizmoRing GizmoHelper GizmoFormMode",
 }
 
 var instanceFields = fieldTable{
-	drawn: shapeDrawn + "Count Transforms CompressedTransforms TransformStride CastShadow Colors",
+	drawn: shapeDrawn + "Count Transforms CompressedTransforms TransformStride CastShadow Colors Vertices",
 	ignored: "Attributes Wind Overlay OverlayOrder Detail LODGroup LODLevel LODMinDistance LODMaxDistance " +
 		"Transition InState OutState Live CullKernelWGSL",
 	// geometryDiagnostic names a batch of lines as a whole.
-	elsewhere: "Vertices VerticesURL ReceiveShadow Points LineSegments LineWidth LineDash DashSize GapSize",
+	elsewhere: "VerticesURL ReceiveShadow Points LineSegments LineWidth LineDash DashSize GapSize",
 	// PreviewTransforms is an early copy of Transforms. X, Y and Z hold the
 	// centre that the LOD fields measure from.
 	inert: "Pickable PreviewTransforms CullKernelWGSLRef CullKernelEntry CullRadius CullBackend X Y Z",

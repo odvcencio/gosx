@@ -23,9 +23,12 @@ type meshFrameState struct {
 	// params holds the normalized primitive parameters. Comparing it against
 	// the incoming parameters tells prepareMeshStates whether the cached key
 	// and the cached resources still apply.
-	params  primitiveParams
-	key     string
-	haveKey bool
+	params primitiveParams
+	// vertices is the authored geometry of the slot, or nil for a built-in shape.
+	vertices     *engine.RenderMeshVertices
+	meshVertices *meshVerticesResources
+	key          string
+	haveKey      bool
 
 	prim *primitiveResources
 	cull *cullResources
@@ -43,7 +46,10 @@ type meshFrameState struct {
 
 	// radius is the unscaled bounding-sphere radius of the primitive. The cull
 	// shader multiplies it by each instance's conservative Frobenius bound.
-	radius        float32
+	radius float32
+	// center is the middle of authored geometry, for the draw order of
+	// see-through meshes. A built-in shape is centered on its origin.
+	center        [3]float64
 	pickBase      uint32
 	instanceCount int
 	vertexCount   int
@@ -82,8 +88,12 @@ func (r *Renderer) prepareMeshStates(b engine.RenderBundle) error {
 		if im.InstanceCount <= 0 || len(im.Transforms) == 0 {
 			continue
 		}
-		params := normalizePrimitiveParams(primitiveParamsForInstancedMesh(*im))
-		if !st.haveKey || st.params != params {
+		if im.Vertices != nil {
+			if err := r.prepareMeshVertices(i, im.Vertices, st); err != nil {
+				return err
+			}
+		} else if params := normalizePrimitiveParams(primitiveParamsForInstancedMesh(*im)); !st.haveKey || st.params != params || st.vertices != nil {
+			st.vertices, st.meshVertices, st.center = nil, nil, [3]float64{}
 			st.params = params
 			st.key = instancedMeshKeyForParams(i, params)
 			st.radius = primitiveCullRadius(params)
@@ -95,7 +105,7 @@ func (r *Renderer) prepareMeshStates(b engine.RenderBundle) error {
 			continue
 		}
 		if st.prim == nil {
-			prim, err := r.ensurePrimitive(params)
+			prim, err := r.ensurePrimitive(st.params)
 			if err != nil {
 				return err
 			}
@@ -144,6 +154,7 @@ func (r *Renderer) prepareMeshStates(b engine.RenderBundle) error {
 		}
 		st.drawable = true
 	}
+	r.evictMeshVertices()
 	return nil
 }
 

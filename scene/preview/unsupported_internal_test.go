@@ -269,6 +269,8 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 					field.Set(reflect.ValueOf(trsMatrix(0.5, 0.3, 0, 0, 0, 0, 1, 1, 1)))
 				case "CastShadow":
 					field.SetBool(false)
+				case "Vertices":
+					field.Set(reflect.ValueOf(&scene.MeshVertices{Positions: []float64{-1, -1, 0, 1, -1, 0, 0, 1, 0}}))
 				default:
 					setProbe(t, name, field)
 				}

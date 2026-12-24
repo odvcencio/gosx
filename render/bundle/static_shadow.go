@@ -97,6 +97,9 @@ func (r *Renderer) staticShadowBounds(b engine.RenderBundle) (lo, hi [3]float32,
 		transforms := b.InstancedMeshes[i].Transforms
 		key = (key ^ bytesHash64(float64Bytes(liveTransforms(transforms, st.instanceCount)))) * prime
 		key = staticMaskKey(key, st.fp)
+		if st.meshVertices != nil {
+			key = (key ^ st.meshVertices.hash) * prime
+		}
 		for _, c := range []byte(st.key) {
 			key = (key ^ uint64(c)) * prime
 		}

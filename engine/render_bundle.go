@@ -367,6 +367,8 @@ type RenderInstancedMesh struct {
 	// the cascades. See scene.Mesh.StaticShadow.
 	StaticShadow  bool `json:"staticShadow,omitempty"`
 	ReceiveShadow bool `json:"receiveShadow,omitempty"`
+	// Vertices replaces the built-in shape that Kind and the sizes name.
+	Vertices *RenderMeshVertices `json:"vertices,omitempty"`
 }
 
 // RenderParticleEmitter describes an emitter for the render bundle particle system.

@@ -210,8 +210,8 @@ var nativeGaps = map[string][]columnCase{
 	"glTF models": {{gap: func(ir *scene.SceneIR) {
 		ir.Models = []scene.ModelIR{{ObjectIR: scene.ObjectIR{ID: "tree"}, Src: "/tree.glb"}}
 	}, report: "unsupported_model"}},
-	"inline and generated mesh geometry": {{gap: func(ir *scene.SceneIR) {
-		ir.Objects = append(ir.Objects, scene.ObjectIR{ID: "ring", Kind: "gltf-mesh", Vertices: &scene.MeshVertices{}})
+	"mesh geometry behind a URL": {{gap: func(ir *scene.SceneIR) {
+		ir.Objects = append(ir.Objects, scene.ObjectIR{ID: "ring", Kind: "gltf-mesh", VerticesURL: "/geometry/ab.json"})
 	}, report: "unsupported_geometry"}},
 	"per-instance attributes": {{gap: func(ir *scene.SceneIR) {
 		ir.InstancedMeshes[0].Attributes = map[string][]float64{"heat": {1}}
