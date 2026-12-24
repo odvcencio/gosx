@@ -94,7 +94,7 @@ function sceneWebGLAuthoredShadowKit(): any[] {
 
 // createSceneWebGLShadowAtlas draws the frame's atlas into the second shadow
 // slot, or frees it, through the planner's chunk. draw draws the casters of one
-// tile. frame carries { camera, view, aspect, bounds, spotMatrix,
+// tile. frame carries { camera, view, aspect, fit, spotMatrix,
 // cascadeMatrices }.
 function createSceneWebGLShadowAtlas(gl: any) {
   let helper: any = null;
@@ -106,7 +106,7 @@ function createSceneWebGLShadowAtlas(gl: any) {
       // Lights come from the planner, so it is loaded.
       const api = window.__gosx_scene3d_shadows_api;
       helper ||= api.createSceneWebGLShadowAtlasHelper(gl, () => sceneWebGLShadowAtlasBuffer(gl));
-      frame.bounds ||= sceneShadowComputeBounds(bundle);
+      frame.bounds = frame.fit();
       slots[1] = helper.render(lights, bundle, maxMapPixels, frame, draw);
     },
     // The next renderer of this context makes its own buffer: a restored context

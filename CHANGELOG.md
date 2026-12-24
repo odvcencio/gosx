@@ -754,6 +754,7 @@ Pages that GoSX serves, builds or exports get the new files by themselves. The r
   - The full runtime now replaces the small one, and sound settings, forms and actions carry over.
 - **Shadows of instanced meshes (`client/runtime/scene3d`):**
   - On WebGPU, instanced meshes cast the same shadows as single meshes and as WebGL2 now, so existing scenes can look slightly different. A double-sided flat sheet that faces the light no longer casts a shadow when it is instanced.
+  - Shadow maps fit instanced meshes. In a scene without ordinary meshes in view, a group far from the origin had no shadows on WebGL2 and coarse ones on WebGPU.
 - **Neural splats (`client/runtime/scene3d`):**
   - The browser looked for the neural-splat file under a misspelled name, so it never used the address in the page.
 - **Shadowed instance batches (`client/runtime/scene3d`):**

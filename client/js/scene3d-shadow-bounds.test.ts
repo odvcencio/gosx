@@ -100,3 +100,20 @@ test("manual, invalid and signed-zero bounds retain the legacy vertex scan", () 
   assert.deepEqual(fit(api, { meshObjects: [] }),
     { minX: -10, minY: -10, minZ: -10, maxX: 10, maxY: 10, maxZ: 10 });
 });
+
+test("instanced meshes set the fit, and a scene with nothing to fit says so", () => {
+  const { api } = harness();
+  const boxes: Record<string, any> = { tree: { minX: 300, minY: 0, minZ: -2, maxX: 304, maxY: 6, maxZ: 2 } };
+  const seen: any[] = [];
+  const boxOf = (mesh: any, index: number) => { seen.push([mesh.id, index]); return boxes[mesh.id] || null; };
+  const instanced = (bundle: any) => JSON.parse(JSON.stringify(api.sceneShadowComputeBounds(bundle, false, boxOf)));
+  const tree = { id: "tree", castShadow: true };
+  const grass = { id: "grass" };
+  const batch = { id: "batch", _gosxObjectBatch: true, receiveShadow: true, bounds: { minX: 290, minY: -1, minZ: 0, maxX: 291, maxY: 0, maxZ: 1 } };
+
+  assert.deepEqual(instanced({ meshObjects: [], instancedMeshes: [grass, tree] }), boxes.tree, "no box around the origin joins it");
+  assert.deepEqual(seen, [["tree", 1]], "a mesh that neither casts nor receives does not widen the fit");
+  assert.equal(instanced({ meshObjects: [], instancedMeshes: [batch, tree] }).minX, 290, "a batch keeps its own bounds");
+  assert.equal(instanced({ meshObjects: [], instancedMeshes: [grass] }), null);
+  assert.equal(instanced({ meshObjects: [] }), null);
+});

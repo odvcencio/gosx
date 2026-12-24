@@ -828,7 +828,9 @@ return rad;
   // staticOnly fits the static shadow layer instead: only the static casters
   // count, the camera's frustum culling does not (the layer must not depend on
   // the camera), and a scene with none returns null.
-  function sceneShadowComputeBounds(bundle, staticOnly) {
+  // boxOf gives the world box of an instanced mesh, or null. With it, a scene
+  // that has nothing to fit returns null too.
+  function sceneShadowComputeBounds(bundle, staticOnly, boxOf) {
     var minX = Infinity, minY = Infinity, minZ = Infinity;
     var maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     var positions = bundle.worldMeshPositions;
@@ -902,11 +904,11 @@ return rad;
     if (staticOnly) {
       return isFinite(minX) ? { minX: minX, minY: minY, minZ: minZ, maxX: maxX, maxY: maxY, maxZ: maxZ } : null;
     }
-    // Ordinary-object batches (bundle.instancedMeshes) are not in meshObjects;
-    // they carry their world bounds.
+    // bundle.instancedMeshes are not in meshObjects. A batch of ordinary objects
+    // carries its world bounds.
     var batches = Array.isArray(bundle.instancedMeshes) ? bundle.instancedMeshes : [];
     for (var b = 0; b < batches.length; b++) {
-      var batch = batches[b], box = batch && batch._gosxObjectBatch && (batch.castShadow || batch.receiveShadow) && batch.bounds;
+      var batch = batches[b], box = batch && (batch.castShadow || batch.receiveShadow) && (batch._gosxObjectBatch ? batch.bounds : boxOf && boxOf(batch, b));
       if (!box) continue;
       minX = Math.min(minX, box.minX); minY = Math.min(minY, box.minY); minZ = Math.min(minZ, box.minZ);
       maxX = Math.max(maxX, box.maxX); maxY = Math.max(maxY, box.maxY); maxZ = Math.max(maxZ, box.maxZ);
@@ -921,7 +923,7 @@ return rad;
       minY = Math.min(minY, terrain.minHeight); maxY = Math.max(maxY, terrain.maxHeight);
     }
     if (!isFinite(minX)) {
-      return { minX: -10, minY: -10, minZ: -10, maxX: 10, maxY: 10, maxZ: 10 };
+      return boxOf ? null : { minX: -10, minY: -10, minZ: -10, maxX: 10, maxY: 10, maxZ: 10 };
     }
     return { minX: minX, minY: minY, minZ: minZ, maxX: maxX, maxY: maxY, maxZ: maxZ };
   }

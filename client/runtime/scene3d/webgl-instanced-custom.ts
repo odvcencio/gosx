@@ -89,3 +89,16 @@ function sceneWebGLCpuCullSurvivors(mesh: any, transformData: any, instanceColor
   if (k === 0 && !mesh.castShadow && !mesh._taaTrackInstances) return { skip: true, instanceCount, transformData, instanceColorData };
   return (k > 0 && k < instanceCount) ? { skip: false, instanceCount: k, transformData: sT.subarray(0, k * 16), instanceColorData: sC ? sC.subarray(0, k * 4) : null } : { skip: false, instanceCount, transformData, instanceColorData };
 }
+
+// sceneWebGLShadowFit returns a function that gives the box the shadow maps of
+// this frame must cover: the ordinary meshes and every instance. It reads the
+// matrices as they come. Preparing them here would overwrite the ones that a
+// batch with the same ID still has to draw with.
+function sceneWebGLShadowFit(bundle: any): () => any {
+  let fit: any = null;
+  return () => fit ||= sceneShadowComputeBounds(bundle, false, (mesh: any) => {
+    const matrices = mesh._cachedTransforms || mesh.transforms;
+    if (!matrices || (mesh.shadowCulled ?? mesh.viewCulled)) return null;
+    return expandInstancedBounds(null, mesh, matrices, Math.min(Math.floor(matrices.length / 16) || 0, sceneNumber(mesh.instanceCount, sceneNumber(mesh.count, 0))));
+  }) || sceneShadowComputeBounds(bundle);
+}

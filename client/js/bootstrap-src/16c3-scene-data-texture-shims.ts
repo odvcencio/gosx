@@ -167,3 +167,93 @@ function sceneDielectricF0(ior: any) {
     out[27] |= 256;
     return out;
   }
+
+  // instancedLocalBounds is the box of an instanced mesh's geometry, and
+  // expandInstancedBounds widens bounds (null for none) by that box under each of
+  // its matrices.
+  function instancedLocalBounds(mesh) {
+    if (mesh && mesh.vertices && mesh.vertices.positions && mesh.vertices.positions.length >= 3) {
+      var v = mesh.vertices, pos = v.positions, held = v._gosxLocalBox;
+      var cnt = Math.min(Math.floor(pos.length / 3), Math.max(0, Math.floor(sceneNumber(v.count, Math.floor(pos.length / 3)))));
+      // A stream that isn't immutable can change in place, so its box is measured in every frame.
+      if (held && v.immutable === true && v.dynamic !== true && held.positions === pos && held.count === cnt && held.revision === v.revision) return held;
+      if (cnt > 0) {
+        var bMinX = sceneNumber(pos[0], 0), bMinY = sceneNumber(pos[1], 0), bMinZ = sceneNumber(pos[2], 0);
+        var bMaxX = bMinX, bMaxY = bMinY, bMaxZ = bMinZ;
+        for (var bi = 3; bi < cnt * 3; bi += 3) {
+          var bx = sceneNumber(pos[bi], 0), by = sceneNumber(pos[bi + 1], 0), bz = sceneNumber(pos[bi + 2], 0);
+          if (bx < bMinX) bMinX = bx; if (by < bMinY) bMinY = by; if (bz < bMinZ) bMinZ = bz;
+          if (bx > bMaxX) bMaxX = bx; if (by > bMaxY) bMaxY = by; if (bz > bMaxZ) bMaxZ = bz;
+        }
+        return v._gosxLocalBox = { minX: bMinX, minY: bMinY, minZ: bMinZ, maxX: bMaxX, maxY: bMaxY, maxZ: bMaxZ, positions: pos, count: cnt, revision: v.revision };
+      }
+    }
+    var kind = normalizeInstancedGeometryKind(mesh && mesh.kind);
+    if (kind === "sphere") {
+      var radius = Math.max(0.0001, sceneNumber(mesh.radius, 0.5));
+      return { minX: -radius, minY: -radius, minZ: -radius, maxX: radius, maxY: radius, maxZ: radius };
+    }
+    if (kind === "cylinder" || kind === "cone") {
+      var top = kind === "cone" ? 0 : Math.max(0, sceneNumber(mesh.radiusTop, sceneNumber(mesh.radius, 0.5)));
+      var bottom = Math.max(0, sceneNumber(mesh.radiusBottom, sceneNumber(mesh.radius, 0.5)));
+      var cylinderRadius = Math.max(top, bottom);
+      var cylinderHeight = Math.max(0.0001, sceneNumber(mesh.height, 1));
+      return { minX: -cylinderRadius, minY: -cylinderHeight * 0.5, minZ: -cylinderRadius, maxX: cylinderRadius, maxY: cylinderHeight * 0.5, maxZ: cylinderRadius };
+    }
+    if (kind === "torus") {
+      var major = Math.max(0.0001, sceneNumber(mesh.radius, 0.7));
+      var tube = Math.max(0.0001, sceneNumber(mesh.tube, 0.3));
+      var torusRadius = major + tube;
+      return { minX: -torusRadius, minY: -tube, minZ: -torusRadius, maxX: torusRadius, maxY: tube, maxZ: torusRadius };
+    }
+    if (kind === "torusknot") {
+      // (p=2,q=3): major envelope ≈ radius*(2+1)*0.5 + tube = 1.5*radius + tube
+      var knMajor = Math.max(0.0001, sceneNumber(mesh.radius, 0.17));
+      var knTube = Math.max(0.0001, sceneNumber(mesh.tube, 0.045));
+      var knEnvelope = knMajor * 1.5 + knTube;
+      var knHeight = knMajor * 0.5 + knTube;
+      return { minX: -knEnvelope, minY: -knHeight, minZ: -knEnvelope, maxX: knEnvelope, maxY: knHeight, maxZ: knEnvelope };
+    }
+    var size = kind === "cube" && Math.max(0, sceneNumber(mesh.size, 0));
+    var w = size || Math.max(0.0001, sceneNumber(mesh.width, 1));
+    var h = kind === "plane" ? 0 : size || Math.max(0.0001, sceneNumber(mesh.height, 1));
+    var d = size || Math.max(0.0001, sceneNumber(mesh.depth, 1));
+    return { minX: -w * 0.5, minY: -h * 0.5, minZ: -d * 0.5, maxX: w * 0.5, maxY: h * 0.5, maxZ: d * 0.5 };
+  }
+
+  // expandBoundsPoint ignores a point that isn't finite, so one broken matrix does not spoil the box.
+  function expandBoundsPoint(bounds, x, y, z) {
+    if (!isFinite(x + y + z)) return bounds;
+    if (!bounds) return { minX: x, minY: y, minZ: z, maxX: x, maxY: y, maxZ: z };
+    if (x < bounds.minX) bounds.minX = x;
+    if (y < bounds.minY) bounds.minY = y;
+    if (z < bounds.minZ) bounds.minZ = z;
+    if (x > bounds.maxX) bounds.maxX = x;
+    if (y > bounds.maxY) bounds.maxY = y;
+    if (z > bounds.maxZ) bounds.maxZ = z;
+    return bounds;
+  }
+
+  function expandInstancedBounds(bounds, mesh, transformData, count) {
+    var b = instancedLocalBounds(mesh);
+    var minX = b.minX, maxX = b.maxX;
+    var minY = b.minY, maxY = b.maxY;
+    var minZ = b.minZ, maxZ = b.maxZ;
+    for (var ii = 0; ii < count; ii++) {
+      var base = ii * 16;
+      var a00 = transformData[base + 0], a01 = transformData[base + 4], a02 = transformData[base + 8], tx = transformData[base + 12];
+      var a10 = transformData[base + 1], a11 = transformData[base + 5], a12 = transformData[base + 9], ty = transformData[base + 13];
+      var a20 = transformData[base + 2], a21 = transformData[base + 6], a22 = transformData[base + 10], tz = transformData[base + 14];
+      bounds = expandBoundsPoint(bounds,
+        a00 * (a00 >= 0 ? minX : maxX) + a01 * (a01 >= 0 ? minY : maxY) + a02 * (a02 >= 0 ? minZ : maxZ) + tx,
+        a10 * (a10 >= 0 ? minX : maxX) + a11 * (a11 >= 0 ? minY : maxY) + a12 * (a12 >= 0 ? minZ : maxZ) + ty,
+        a20 * (a20 >= 0 ? minX : maxX) + a21 * (a21 >= 0 ? minY : maxY) + a22 * (a22 >= 0 ? minZ : maxZ) + tz
+      );
+      bounds = expandBoundsPoint(bounds,
+        a00 * (a00 >= 0 ? maxX : minX) + a01 * (a01 >= 0 ? maxY : minY) + a02 * (a02 >= 0 ? maxZ : minZ) + tx,
+        a10 * (a10 >= 0 ? maxX : minX) + a11 * (a11 >= 0 ? maxY : minY) + a12 * (a12 >= 0 ? maxZ : minZ) + ty,
+        a20 * (a20 >= 0 ? maxX : minX) + a21 * (a21 >= 0 ? maxY : minY) + a22 * (a22 >= 0 ? maxZ : minZ) + tz
+      );
+    }
+    return bounds;
+  }

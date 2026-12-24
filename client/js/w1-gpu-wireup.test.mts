@@ -242,6 +242,7 @@ function createWebGPURendererVM(opts = {}) {
     function sceneWebGPUSelenaSurfaceVariant() { return null; }
     function sceneShadowLightSpaceMatrix() { return new Float32Array(16); }
     function sceneShadowMaskKey() { return 0; }
+    function sceneShadowComputeBounds() { return null; }
     function renderShadowPass() {}
     function wgpuInstancedPipelineParts(d, layout, detail, fragFn, kind) { return { name: kind || "pbr-instanced", layout, vertex: null, fragment: fragFn(d) }; }
   `;
