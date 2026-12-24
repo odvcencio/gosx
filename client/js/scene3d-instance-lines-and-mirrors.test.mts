@@ -145,3 +145,21 @@ test("live updates turn a wireframe on and off and change a plane's height", () 
   const depth = api.generateInstancedGeometry("plane", sheet).positions.filter((_: number, i: number) => i % 3 !== 0).reduce((far: number, v: number) => Math.max(far, Math.abs(v)), 0);
   assert.equal(depth, 1.5, "the plane is three units high");
 });
+
+test("each instance of a line batch is placed by its whole matrix and keeps its own colour", () => {
+  const api = sceneAPI();
+  // A quarter turn about Z, twice as long along X, then a move; and a plain move.
+  const transforms = [0, 2, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 3, 4, 5, 1, ...placed(-1, 0, 0)];
+  const draw = (extra: any) => bundleOf(api, sceneOf(api, { instancedMeshes: [{ id: "rods", count: 2, transforms, ...extra }] }));
+  const want = [3, 4, 5, 3, 6, 5, -1, 0, 0, 0, 0, 0];
+  const rods = draw({ kind: "lines", points: [{ x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }], lineSegments: [[0, 1]], colors: [1, 0, 0, 0, 0, 1] });
+  assert.deepEqual(plain(rods.worldPositions, Number), want);
+  const tints = plain(rods.worldColors, Number);
+  assert.ok(tints[0] > tints[2], "the first instance is red");
+  assert.ok(tints[8] < tints[10], "the second instance is blue");
+  // The same places for a wireframe of a triangle mesh, each edge once.
+  const mesh = draw({ kind: "mesh", wireframe: true, vertices: { count: 3, positions: [0, 0, 0, 1, 0, 0, 0, 1, 0] } });
+  const edges = plain(mesh.worldPositions, Number);
+  assert.equal(edges.length, 2 * 3 * 6);
+  assert.deepEqual([...edges.slice(0, 6), ...edges.slice(18, 24)], want);
+});
