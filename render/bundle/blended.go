@@ -76,7 +76,7 @@ func (r *Renderer) ensureBlendedSceneBindGroups(env engine.RenderEnvironment) er
 	if r.blendedFor == r.litBindGrp && r.blendedLitBindGrp != nil {
 		return nil
 	}
-	textures, err := r.environmentTexture(env.EnvMap)
+	textures, err := r.environment(env)
 	if err != nil {
 		return err
 	}

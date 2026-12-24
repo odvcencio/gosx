@@ -62,10 +62,13 @@ import (
 //
 // The energy factor of rough direct light changed them again. The same ten
 // scenes ran on the same software adapter.
+//
+// Baked image light changed them again: one cube of irradiance and the split-sum
+// functions. The "baked" scene joined the ten scenes on that adapter.
 func TestGeneratedLitShadersPreserveMainBytes(t *testing.T) {
 	for _, shader := range []struct{ file, constant, embedded, hash string }{
-		{"lit.wgsl", "litWGSL", litWGSL, "f669a2b8626b5437daf8f13376a8daf9c86f149d9905119de35e4c9be030cce1"},
-		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "04b963b336166928f93d437f9e382ac920fc39ed0ad58deb46023f303d90e511"},
+		{"lit.wgsl", "litWGSL", litWGSL, "5cab90a642253f04d5c8009a77dfd8cb1d823cf7cf5167a2a493c8d1a364fae6"},
+		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "560cb6330c43b9da1fc604895b4bf5d56220caa3f75f2755f810c11c42dc149c"},
 		{"shadow.wgsl", "shadowWGSL", shadowWGSL, "bc42134038ce7ced07f3e0a7be70b623896795bc4a006645e8cb598cc1cc8c7b"},
 		{"skinning.wgsl", "skinningWGSL / SkinningSource()", SkinningSource(), "ae3033817d6fbe0bf302a6133e512c4a06a34a419ecf4ea098a37f97ac4b633b"},
 	} {

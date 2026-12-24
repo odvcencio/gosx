@@ -63,7 +63,14 @@ var nativeColumn = map[capability.Feature]columnCase{
 	capability.FeaturePathTracing: {
 		gap: func(ir *scene.SceneIR) { ir.Environment.PathTracer = &scene.PathTracerConfig{Enabled: true} }, report: "pathTracer"},
 	capability.FeatureIBL: {
-		gap: func(ir *scene.SceneIR) { ir.Environment.IBL.Radiance.URI = "/ibl/radiance.ktx2" }, report: "ibl"},
+		gap: func(ir *scene.SceneIR) { ir.Environment.IBL.SphericalHarmonics = make([][3]float64, 9) }, report: "ibl",
+		works: func(t *testing.T) {
+			ir := probeScene()
+			ir.Environment.IBL = bakedGreen(t)
+			if same(renderProbe(t, ir), renderProbe(t, probeScene())) {
+				t.Error("baked image light changes no pixel")
+			}
+		}},
 	capability.FeatureOcean: {
 		gap: func(ir *scene.SceneIR) { ir.Environment.Ocean = &scene.Ocean{} }, report: "ocean"},
 	capability.FeatureSkyEnvironment:   {gap: setSky(scene.Sky{Mode: "environment"}), report: "sky"},

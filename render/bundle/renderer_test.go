@@ -146,8 +146,8 @@ func TestNewBuildsAllPipelines(t *testing.T) {
 
 	// Lit bind group (group 0) has scene, shadow, environment and light entries.
 	litBG := findBindGroup(t, d, "bundle.lit.bindgroup")
-	if got := len(litBG.desc.Entries); got != 8 {
-		t.Errorf("lit group-0 bindgroup: expected 8 entries, got %d", got)
+	if got := len(litBG.desc.Entries); got != 9 {
+		t.Errorf("lit group-0 bindgroup: expected 9 entries, got %d", got)
 	}
 	if litBG.desc.Entries[3].TextureView == nil {
 		t.Error("lit group-0 bindgroup must include environment cubemap")

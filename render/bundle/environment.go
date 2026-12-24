@@ -2,6 +2,7 @@ package bundle
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"fmt"
 	"math/bits"
@@ -15,17 +16,19 @@ import (
 const fallbackEnvironmentKey = "\x00env:fallback"
 
 // environmentTextures is what the lit bind groups read the environment from. The
-// scene has a cube, or an equirectangular image, or neither. The other slot holds
-// a fallback, because every slot of a bind group must be filled.
+// scene has a cube, or an equirectangular image, or baked image light, or none of
+// them. Unused slots hold a fallback, because a bind group must be full.
 type environmentTextures struct {
-	key            string
-	cube, panorama *textureResources
-	// levels is the number of mip levels of the image, or zero without one.
+	key                        string
+	cube, panorama, irradiance *textureResources
+	// levels is the number of mip levels of the image, or zero without one. It
+	// is negative for baked light, where cube holds the radiance and panorama
+	// the BRDF table.
 	levels int
 }
 
 func (r *Renderer) ensureEnvironmentBindGroups(env engine.RenderEnvironment) error {
-	textures, err := r.environmentTexture(env.EnvMap)
+	textures, err := r.environment(env)
 	if err != nil {
 		return err
 	}
@@ -64,7 +67,56 @@ func (r *Renderer) fallbackEnvironment() (environmentTextures, error) {
 		return environmentTextures{}, err
 	}
 	image, err := r.ensureFallbackTexture()
-	return environmentTextures{key: fallbackEnvironmentKey, cube: cube, panorama: image}, err
+	return environmentTextures{key: fallbackEnvironmentKey, cube: cube, irradiance: cube, panorama: image}, err
+}
+
+// environment prefers baked light to an environment map, as the browser does.
+func (r *Renderer) environment(env engine.RenderEnvironment) (environmentTextures, error) {
+	if env.IBL != (engine.RenderIBL{}) {
+		if textures, ok := r.bakedEnvironment(env.IBL); ok {
+			return textures, nil
+		}
+		r.notePlaceholder(cmp.Or(env.IBL.Radiance, env.IBL.Irradiance, env.IBL.BRDFLUT), "the native renderer could not read the baked image light, so it uses the environment map or the ambient colors; it needs a radiance cube, an irradiance cube and a BRDF table, as KTX2 files")
+	}
+	return r.environmentTexture(env.EnvMap)
+}
+
+func (r *Renderer) bakedEnvironment(baked engine.RenderIBL) (environmentTextures, bool) {
+	env := environmentTextures{
+		key:  strings.Join([]string{"\x00ibl", baked.Radiance, baked.Irradiance, baked.BRDFLUT}, "\x00"),
+		cube: r.bakedTexture(baked.Radiance), irradiance: r.bakedTexture(baked.Irradiance), panorama: r.bakedTexture(baked.BRDFLUT),
+	}
+	if !textureIsSingleCube(env.cube) || !textureIsSingleCube(env.irradiance) || !textureIs2D(env.panorama) {
+		return env, false
+	}
+	env.levels = -max(1, env.cube.mipLevelCount)
+	return env, true
+}
+
+// bakedTexture finds or loads a KTX2 texture. It returns nil when it cannot, and
+// does not try again.
+func (r *Renderer) bakedTexture(url string) *textureResources {
+	url = strings.TrimSpace(url)
+	if url == "" {
+		return nil
+	}
+	if tex, ok := r.textureCache[url]; ok {
+		return tex
+	}
+	key := "\x00baked:" + url
+	tex, ok := r.textureCache[key]
+	if !ok {
+		if data, read := readTextureSource(url); read {
+			// tex stays nil after an error.
+			tex, _ = r.LoadKTX2Texture(data)
+		}
+		r.textureCache[key] = tex
+	}
+	return tex
+}
+
+func textureIsSingleCube(tex *textureResources) bool {
+	return tex != nil && tex.viewDimension == gpu.TextureViewDimensionCube
 }
 
 // environmentTexture finds or loads the environment at url: a registered texture,
@@ -266,8 +318,8 @@ func (r *Renderer) createCubeTexture(colors [6][3]byte, label string) (*textureR
 	return &textureResources{tex: tex, view: view, viewDimension: gpu.TextureViewDimensionCube, format: gpu.FormatRGBA8UnormSRGB}, nil
 }
 
-func environmentParams(env engine.RenderEnvironment) [4]float32 {
-	if strings.TrimSpace(env.EnvMap) == "" {
+func environmentParams(env engine.RenderEnvironment, textures environmentTextures) [4]float32 {
+	if textures.levels == 0 && strings.TrimSpace(env.EnvMap) == "" {
 		return [4]float32{}
 	}
 	intensity := float32(env.EnvIntensity)

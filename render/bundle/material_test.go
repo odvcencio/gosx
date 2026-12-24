@@ -192,11 +192,11 @@ func TestEnvironmentMapRebuildsLitBindGroupWithCubeView(t *testing.T) {
 	}
 
 	bg := r.litBindGrp.(*fakeBindGroup)
-	// Eight entries: scene uniform, shadow array, shadow sampler, environment
-	// cube, material sampler, scene light storage buffer, environment image and
-	// its sampler.
-	if len(bg.desc.Entries) != 8 {
-		t.Fatalf("lit bind group entries = %d, want 8", len(bg.desc.Entries))
+	// Nine entries: scene uniform, shadow array, shadow sampler, environment
+	// cube, material sampler, scene light storage buffer, environment image, its
+	// sampler and the irradiance cube.
+	if len(bg.desc.Entries) != 9 {
+		t.Fatalf("lit bind group entries = %d, want 9", len(bg.desc.Entries))
 	}
 	view := bg.desc.Entries[3].TextureView.(*fakeTextureView)
 	if view.desc.Dimension != gpu.TextureViewDimensionCube {
@@ -209,12 +209,12 @@ func TestEnvironmentParamsEncodeCubemapControls(t *testing.T) {
 		EnvMap:       "studio.ktx2",
 		EnvIntensity: 1.25,
 		EnvRotation:  0.5,
-	})
+	}, environmentTextures{})
 	want := [4]float32{1.25, 0.5, 1, 0}
 	if got != want {
 		t.Fatalf("environment params = %#v, want %#v", got, want)
 	}
-	if empty := environmentParams(engine.RenderEnvironment{}); empty != ([4]float32{}) {
+	if empty := environmentParams(engine.RenderEnvironment{}, environmentTextures{}); empty != ([4]float32{}) {
 		t.Fatalf("empty environment params = %#v, want zero", empty)
 	}
 }

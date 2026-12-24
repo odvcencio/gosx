@@ -872,12 +872,12 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if b.Camera.Mode == "orthographic" {
 		orthographic = 1
 	}
-	env, err := r.environmentTexture(b.Environment.EnvMap)
+	env, err := r.environment(b.Environment)
 	if err != nil {
 		return err
 	}
-	envParams := environmentParams(b.Environment)
-	if env.levels > 0 {
+	envParams := environmentParams(b.Environment, env)
+	if env.levels != 0 {
 		envParams[2], envParams[3] = 0, float32(env.levels)
 		ambientColor, skyColor, groundColor = [4]float32{}, [4]float32{}, [4]float32{}
 	}
@@ -2304,6 +2304,7 @@ func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, env envir
 			{Binding: 5, Buffer: r.lightStorageBuf, Size: r.lightStorageCap * lightRecordSize},
 			{Binding: 6, TextureView: env.panorama.view},
 			{Binding: 7, Sampler: r.panoramaSampler},
+			{Binding: 8, TextureView: env.irradiance.view},
 		},
 		Label: label,
 	})

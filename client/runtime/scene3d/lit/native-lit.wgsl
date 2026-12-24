@@ -31,7 +31,7 @@ struct Scene {
   skyColor         : vec4<f32>,
   groundColor      : vec4<f32>,
   cascadeSplits    : vec4<f32>, // xyz = view-space far distances for cascades 0/1/2
-  envParams        : vec4<f32>, // x = cubemap intensity, y = Y rotation, z = has cubemap, w = 1 + last mip level of an environment image, or 0
+  envParams        : vec4<f32>, // x = cubemap intensity, y = Y rotation, z = has cubemap, w = 1 + last mip level of an environment image, the same number negated for baked image light, or 0
   lightParams      : vec4<f32>, // x = light count, y = shadowed light index, z = four-tap PCF, w = orthographic camera
   staticLightViewProj : mat4x4<f32>, // light view-projection of the static shadow layer
   staticParams     : vec4<f32>, // x = 1 when the static layer holds a map, y = depth bias
@@ -62,6 +62,9 @@ struct Material {
 @group(0) @binding(5) var<storage, read> lights       : array<Light>;
 @group(0) @binding(6) var          panoramaTexture   : texture_2d<f32>;
 @group(0) @binding(7) var          panoramaSampler   : sampler;
+// With baked image light, envCubeTexture holds the radiance and panoramaTexture
+// the BRDF table.
+@group(0) @binding(8) var          irradianceTexture : texture_cube<f32>;
 @group(1) @binding(0) var<uniform> material          : Material;
 @group(1) @binding(1) var          baseColorTexture  : texture_2d<f32>;
 @group(1) @binding(2) var          baseColorSampler  : sampler;
@@ -292,6 +295,34 @@ fn approximateDFG(NdotV : f32, roughness : f32) -> vec2<f32> {
   let r = roughness * vec4<f32>(-1.0, -0.0275, -0.572, 0.022) + vec4<f32>(1.0, 0.0425, 1.04, -0.04);
   let a004 = min(r.x * r.x, exp2(-9.28 * NdotV)) * r.x + r.y;
   return vec2<f32>(-1.04, 1.04) * a004 + r.zw;
+}
+
+// bakedDFG reads the BRDF table at texel centers, because panoramaSampler wraps.
+fn bakedDFG(NdotV : f32, roughness : f32) -> vec2<f32> {
+  let edge = 0.5 / vec2<f32>(textureDimensions(panoramaTexture));
+  return textureSampleLevel(panoramaTexture, panoramaSampler, clamp(vec2<f32>(NdotV, roughness), edge, vec2<f32>(1.0) - edge), 0.0).rg;
+}
+
+// multiscatter is the light that bounces between the facets of a rough surface,
+// after Fdez-Aguera 2019.
+fn multiscatter(single : vec3<f32>, F0 : vec3<f32>, dfg : vec2<f32>) -> vec3<f32> {
+  let lost = 1.0 - dfg.x - dfg.y;
+  let average = F0 + (vec3<f32>(1.0) - F0) / 21.0;
+  return lost * single * average / (vec3<f32>(1.0) - lost * average);
+}
+
+// bakedLight is the split-sum light of the baked radiance and irradiance cubes.
+fn bakedLight(N : vec3<f32>, V : vec3<f32>, baseColor : vec3<f32>, metalness : f32, roughness : f32,
+    F0 : vec3<f32>, F90 : f32, specF0 : vec3<f32>, specF90 : f32, dfg : vec2<f32>) -> vec3<f32> {
+  let maxLod = -scene.envParams.w - 1.0;
+  let irradiance = textureSampleLevel(irradianceTexture, envCubeSampler, rotateEnvY(N, scene.envParams.y), 0.0).rgb;
+  let radiance = textureSampleLevel(envCubeTexture, envCubeSampler, rotateEnvY(reflect(-V, N), scene.envParams.y), roughness * maxLod).rgb;
+  let single = F0 * dfg.x + vec3<f32>(F90 * dfg.y);
+  let dielectric = specF0 * dfg.x + vec3<f32>(specF90 * dfg.y);
+  let reflected = dielectric + multiscatter(dielectric, specF0, dfg);
+  let kD = (1.0 - max(reflected.x, max(reflected.y, reflected.z))) * (1.0 - metalness);
+  let specular = radiance * single + irradiance * multiscatter(single, F0, dfg);
+  return (irradiance * baseColor * kD + specular) * scene.envParams.x;
 }
 
 // Point light distance falloff: the inverse power of the decay. A light with a
@@ -611,7 +642,8 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
 
   // A single lobe loses the light that bounces between the facets of a rough
   // surface. This factor gives it back, as in the browser.
-  let dfg = approximateDFG(NdotV, roughness);
+  var dfg = approximateDFG(NdotV, roughness);
+  if (scene.envParams.w < 0.0) { dfg = bakedDFG(NdotV, roughness); }
   let energy = vec3<f32>(1.0) + F0 * (1.0 / max(dfg.x + dfg.y, 0.05) - 1.0);
 
   // Direct light: one Cook-Torrance lobe per scene light.
@@ -731,6 +763,8 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
   var color = direct + ambient + cubeIBL + emissive;
   if (scene.envParams.w > 0.0) {
     color = color + panoramaLight(N, V, NdotV, baseColor, metalness, roughness, F0, F90, specF0, specF90) * ao;
+  } else if (scene.envParams.w < 0.0) {
+    color = color + bakedLight(N, V, baseColor, metalness, roughness, F0, F90, specF0, specF90, dfg) * ao;
   }
   // Clear coat: scale the lobe by 0.28, as both browser renderers do. The
   // earlier gain of 1.0 made a coated highlight about 3.6 times too bright.

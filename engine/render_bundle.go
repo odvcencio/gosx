@@ -135,6 +135,18 @@ type RenderEnvironment struct {
 	EnvRotation      float64 `json:"envRotation,omitempty"`
 	FogColor         string  `json:"fogColor,omitempty"`
 	FogDensity       float64 `json:"fogDensity,omitempty"`
+	// IBL lights the scene in place of EnvMap and the ambient, sky and ground
+	// colors.
+	IBL RenderIBL `json:"ibl,omitzero"`
+}
+
+// RenderIBL names the three KTX2 textures of baked image light, as
+// assetpipe/ibl writes them: a cube of radiance with one roughness per mip
+// level, a cube of irradiance, and the BRDF table. All three are needed.
+type RenderIBL struct {
+	Radiance   string `json:"radiance,omitempty"`
+	Irradiance string `json:"irradiance,omitempty"`
+	BRDFLUT    string `json:"brdfLUT,omitempty"`
 }
 
 // RenderPoints is a GPU-ready particle system entry for the render bundle.

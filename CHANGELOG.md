@@ -28,6 +28,7 @@
   - Direct light on rough surfaces, rough metals most, came out darker than in the browser. Native now returns the light that bounces between the facets of a rough surface, with the browser's formula. Most other surfaces change by one or two of 255 steps.
 - **Environment images in the native renderer (`render/bundle`, `scene/preview`):**
   - `Environment.EnvironmentMap` now lights native scenes and previews with a PNG, JPEG, Radiance HDR or KTX2 image, with the formula of the browser renderers. Before, native lit the scene with colors made from the file name. `EnvRotation` also turns a registered cube in the same direction as the browser now.
+  - `Environment.IBL` lights native scenes too: the radiance and irradiance cubes and the BRDF table, as `assetpipe/ibl` bakes them. `engine.RenderEnvironment.IBL` names them in a frame.
 - **Bright colors in CPU-rendered 3D pictures (`render/gpu/headless`):**
   - Posters, `gosx scene` and picture tests cut every color at full brightness before tone mapping, which shifted the hue of bright objects and weakened bloom. Half-float targets now keep the bright values, as a GPU does. GPU rendering is unchanged.
 - **Mirrored animated models (`client/runtime/scene3d`):**

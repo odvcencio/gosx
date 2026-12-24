@@ -319,6 +319,19 @@ var litSharedTerms = []sharedTerm{
 		want:   "0.05",
 	},
 	{
+		id:     "baked-light-average-fresnel",
+		effect: "The light that bounces between the facets under baked image light changes on one backend.",
+		goPat:  `\+ \(vec3f\(1\.0\) - F0\) / ([0-9.]+);`,
+		jsPat:  `let Favg = F0 \+ \(vec3f\(1\.0\) - F0\) / ([0-9.]+);`,
+		want:   "21.0",
+	},
+	{
+		id:     "baked-light-specular",
+		effect: "Reflections of baked image light are brighter or darker on one backend.",
+		goPat:  `let specular = radiance \* single \+ irradiance \* multiscatter\(single, F0, dfg\);`,
+		jsPat:  `let specular = radiance \* FssEss \+ irradiance \* gosxMultiscatter\(FssEss, F0, dfg\);`,
+	},
+	{
 		id:     "brdf-fit",
 		effect: "The fit of the BRDF table changes, so rough metals differ between backends.",
 		goPat:  `let r = roughness \* vec4f\((.*)\) \+ vec4f\((.*)\);`,
@@ -893,8 +906,8 @@ var litDivergentTerms = []divergentTerm{
 		// Closing it requires one transport vocabulary (preferably the generated
 		// products) across native and browser, not removal of either live path.
 		id:      "environment-map",
-		effect:  "Both read an equirectangular Environment.EnvironmentMap with one formula. Native also lights with a cube that Go code registers, and browser WebGPU with generated split-sum IBL products, which native does not read, so those scenes can light differently.",
-		verdict: "Keep both honest paths and record the remaining carrier gap: the native renderer does not load assetpipe split-sum products.",
+		effect:  "Both read an equirectangular Environment.EnvironmentMap with one formula. Native also lights with a cube that Go code registers, which no browser renderer can, so those scenes have no browser picture to match.",
+		verdict: "Keep the registered cube. Baked image light is no longer a difference: bakedLight and multiscatter in litWGSL follow gosxImageLightFrom and gosxMultiscatter, and the baked-light rows of litSharedTerms pin them.",
 		goLine:  "let cubeIBL = (cubeDiffuse + envSpecular) * scene.envParams.x * scene.envParams.z * ao;",
 		jsLine:  "ambient = ibl.color * env.envIntensity;",
 	},

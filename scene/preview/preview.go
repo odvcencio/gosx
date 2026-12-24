@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"m31labs.dev/gosx/assetpipe/ibl"
 	"m31labs.dev/gosx/det"
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/render/bundle"
@@ -359,6 +360,11 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 
 	materialIndexes := make(map[string]int)
 	frame.Environment.EnvMap = textures.resolve(frame.Environment.EnvMap)
+	if baked, ok := bakedLight(ir.Environment.IBL); ok {
+		frame.Environment.IBL = engine.RenderIBL{
+			Radiance: textures.resolve(baked.Radiance), Irradiance: textures.resolve(baked.Irradiance), BRDFLUT: textures.resolve(baked.BRDFLUT),
+		}
+	}
 	for _, object := range ir.Objects {
 		object.ParentMatrix = parentMatrix(object.ParentNode, object.ParentMatrix)
 		vertices := objectVertices(object.Vertices)
@@ -595,6 +601,22 @@ func renderEnvironment(env scene.EnvironmentIR) engine.RenderEnvironment {
 		GroundIntensity: env.GroundIntensity, Exposure: env.Exposure, ToneMapping: env.ToneMapping,
 		EnvMap: env.EnvMap, EnvIntensity: env.EnvIntensity, EnvRotation: env.EnvRotation,
 		FogColor: env.FogColor, FogDensity: env.FogDensity}
+}
+
+// bakedLight returns the three textures of baked image light. Like the browser it
+// takes them only with the BRDF model and the mip levels that the shader expects.
+func bakedLight(light scene.EnvironmentIBL) (engine.RenderIBL, bool) {
+	baked := engine.RenderIBL{Radiance: light.Radiance.URI, Irradiance: light.Irradiance.URI, BRDFLUT: light.BRDFLUT.URI}
+	levels := len(light.RoughnessPerLevel)
+	if baked.Radiance == "" || baked.Irradiance == "" || baked.BRDFLUT == "" || strings.TrimSpace(light.BRDFModel) != ibl.BRDFModel || levels == 0 || levels != light.Radiance.MipLevels {
+		return engine.RenderIBL{}, false
+	}
+	for level, roughness := range light.RoughnessPerLevel {
+		if !(math.Abs(roughness-ibl.RoughnessForLevel(level, levels)) <= 1e-6) {
+			return engine.RenderIBL{}, false
+		}
+	}
+	return baked, true
 }
 
 func materialFromObject(o scene.ObjectIR) engine.RenderMaterial {

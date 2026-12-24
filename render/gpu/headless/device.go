@@ -2315,8 +2315,18 @@ func (b textureBinding) sampleCube(dir [3]float32) [3]float32 {
 	if b.tex == nil || b.tex.layers < 6 {
 		return [3]float32{1, 1, 1}
 	}
+	face, u, v, ok := cubeFace(dir)
+	if !ok {
+		return [3]float32{1, 1, 1}
+	}
+	return sampleTexturePixelRGB(b.tex, face,
+		clampIndex(int(u*float32(b.tex.width)), b.tex.width),
+		clampIndex(int(v*float32(b.tex.height)), b.tex.height))
+}
+
+// cubeFace finds the face that a direction meets, and the place on it.
+func cubeFace(dir [3]float32) (face int, u, v float32, ok bool) {
 	ax, ay, az := absf(dir[0]), absf(dir[1]), absf(dir[2])
-	var face int
 	var major, sc, tc float32
 	switch {
 	case ax >= ay && ax >= az:
@@ -2339,13 +2349,9 @@ func (b textureBinding) sampleCube(dir [3]float32) [3]float32 {
 		}
 	}
 	if major <= 1e-8 {
-		return [3]float32{1, 1, 1}
+		return 0, 0, 0, false
 	}
-	u := 0.5 * (sc/major + 1)
-	v := 0.5 * (tc/major + 1)
-	return sampleTexturePixelRGB(b.tex, face,
-		clampIndex(int(u*float32(b.tex.width)), b.tex.width),
-		clampIndex(int(v*float32(b.tex.height)), b.tex.height))
+	return face, 0.5 * (sc/major + 1), 0.5 * (tc/major + 1), true
 }
 
 func clampIndex(i, size int) int {
@@ -2635,8 +2641,10 @@ type sceneLighting struct {
 	envParams [4]float32
 	envCube   textureBinding
 	// panorama is the environment image. envParams.w is one more than its last mip
-	// level, or zero for a scene without one.
+	// level, or zero for a scene without one. With baked image light envParams.w
+	// is negative, envCube holds the radiance and panorama the BRDF table.
 	panorama    textureBinding
+	irradiance  textureBinding
 	shadow      *Texture
 	shadowLayer int
 
@@ -2727,6 +2735,7 @@ func defaultSceneLighting() sceneLighting {
 		groundColor:  [4]float32{0.28, 0.24, 0.22, 1},
 		envCube:      textureBinding{layer: -1},
 		panorama:     textureBinding{layer: -1},
+		irradiance:   textureBinding{layer: -1},
 		shadowLayer:  -1,
 	}
 	for i := range state.lightViewProjs {
@@ -2832,6 +2841,12 @@ func (r *RenderPassEncoder) activeLighting() sceneLighting {
 				continue
 			}
 			state.panorama = textureBinding{tex: view.owner, layer: view.layer}
+		case 8:
+			view, ok := entry.TextureView.(*TextureView)
+			if !ok || view == nil {
+				continue
+			}
+			state.irradiance = textureBinding{tex: view.owner, layer: view.layer}
 		}
 	}
 	// A caller that bound a scene uniform and no light storage buffer gets the
@@ -3432,6 +3447,9 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 	kD := float32((1 - max32(fdiel[0], max32(fdiel[1], fdiel[2]))) * (1 - metalness))
 
 	dfg := approximateDFG(NdotV, roughness)
+	if l.envParams[3] < 0 {
+		dfg = l.bakedDFG(NdotV, roughness)
+	}
 
 	// Direct light: one Cook-Torrance lobe per scene light, summed.
 	color := p.directLight(f, N, V, baseColor, f0, f90, specF0, specF90, metalness, roughness, NdotV, scatteringEnergy(f0, dfg))
@@ -3466,6 +3484,11 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 
 	if l.envParams[3] > 0 {
 		light := l.panoramaLight(N, V, baseColor, f0, f90, specF0, specF90, metalness, roughness, NdotV)
+		for i := range color {
+			color[i] += float32(light[i] * ao)
+		}
+	} else if l.envParams[3] < 0 {
+		light := l.bakedLight(N, V, baseColor, f0, f90, specF0, specF90, metalness, roughness, dfg)
 		for i := range color {
 			color[i] += float32(light[i] * ao)
 		}

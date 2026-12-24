@@ -223,11 +223,8 @@ func environmentMapBackendDiagnostic(env scene.EnvironmentIR) (engine.RenderDiag
 // Optics glare is the exception to a field that changes nothing: a bloom stands in
 // for it, and the rest of Optics is not drawn.
 //
-// The environmentFields table lists the fields that remain. Fog is one of them,
-// and it is not a post-effect gap. Neither native copy has a
-// fog term at all: litWGSL carries none, and the browser applies fog inside its
-// material shader rather than a pass. So closing fog is a change to the material
-// on both sides, not another pass on this device.
+// The environmentFields table lists the fields that remain. An IBL counts too when
+// bakedLight refuses it.
 //
 // This function reports only what THIS device drops. It says nothing about the
 // browser, and dropping envMap from the list above created a second problem it
@@ -236,8 +233,11 @@ func environmentMapBackendDiagnostic(env scene.EnvironmentIR) (engine.RenderDiag
 func environmentDiagnostic(env scene.EnvironmentIR) (engine.RenderDiagnostic, bool) {
 	used := map[string]int{}
 	environmentReader.count(used, &env)
+	if _, ok := bakedLight(env.IBL); !ok && !env.IBL.IsZero() {
+		used["ibl"] = 1
+	}
 	notes := fieldNote("warning", "environment",
-		"native preview shades the ambient, sky, ground and environment-map terms and runs the present pass; "+
+		"native preview shades the ambient, sky, ground, environment-map and baked image light and runs the present pass; "+
 			"the following authored environment fields have no native CPU counterpart: ", used, false)
 	if len(notes) == 0 {
 		return engine.RenderDiagnostic{}, false

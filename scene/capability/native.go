@@ -36,7 +36,7 @@ var Native = map[Feature]NativeNote{
 	FeatureGPUBVH:                    {NativeUnsupported, "no triangle tree is built, because nothing traces rays"},
 	FeatureGPUCull:                   {NativePartial, "a built-in kernel culls instances; an authored kernel is ignored"},
 	FeatureGPUPicking:                {NativeSupported, ""},
-	FeatureIBL:                       {NativeUnsupported, "the prefiltered radiance, irradiance and BRDF images are not loaded"},
+	FeatureIBL:                       {NativePartial, "radiance, irradiance and BRDF textures light the scene together; spherical harmonics alone do not"},
 	FeatureLightProbeSH:              {NativeUnsupported, "a light probe is shaded as flat ambient light without its coefficients"},
 	FeatureLineDashed:                {NativeUnsupported, "line objects draw nothing"},
 	FeatureManyLights:                {NativeSupported, ""},
