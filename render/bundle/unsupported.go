@@ -25,8 +25,12 @@ func UnsupportedDiagnostics(b engine.RenderBundle) []engine.RenderDiagnostic {
 // steady frame allocates nothing.
 type unsupportedDiagnostics struct{ out []engine.RenderDiagnostic }
 
-func (u *unsupportedDiagnostics) update(b engine.RenderBundle, placeholders []engine.RenderDiagnostic) []engine.RenderDiagnostic {
+func (u *unsupportedDiagnostics) update(b engine.RenderBundle, placeholders []engine.RenderDiagnostic, temporal bool) []engine.RenderDiagnostic {
 	u.out = append(appendUnsupportedDiagnostics(u.out[:0], b), placeholders...)
+	if _, asked := temporalEffect(b.PostEffects); asked && !temporal {
+		u.out = append(u.out, nativeUnsupported("scene.native.unsupported_temporal", "taa",
+			"temporal antialiasing needs a float color target, which the memory budget or the device does not allow; FXAA runs instead"))
+	}
 	return u.out
 }
 

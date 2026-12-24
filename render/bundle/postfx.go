@@ -324,6 +324,12 @@ fn encodeOutput(c : vec3<f32>) -> vec3<f32> {
   return c;
 }
 
+// Edges that the history already smoothed need no second filter.
+@fragment
+fn fs_plain(in : VSOut) -> @location(0) vec4<f32> {
+  return vec4<f32>(encodeOutput(sampleRGB(in.uv)), 1.0);
+}
+
 @fragment
 fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
   let dims = vec2<f32>(textureDimensions(srcTexture, 0));

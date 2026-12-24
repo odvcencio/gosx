@@ -49,7 +49,7 @@ var Native = map[Feature]NativeNote{
 	FeatureSkyEnvironment:            {NativeSupported, ""},
 	FeatureSkyGradient:               {NativeSupported, ""},
 	FeatureSkyPhysical:               {NativePartial, "clouds and neural image light are not drawn"},
-	FeatureTemporalUpscale:           {NativeUnsupported, "there is no temporal pass"},
+	FeatureTemporalUpscale:           {NativeUnsupported, "temporal anti-aliasing runs, but at full resolution"},
 	FeatureTransmission:              {NativePartial, "the surface shading changes, but the scene behind is not refracted and transmissionMap is ignored"},
 	FeatureVirtualShadowMaps:         {NativeUnsupported, "one ordinary shadow map is drawn instead"},
 	FeatureWaterObjectMeshShadowPass: {NativeUnsupported, "objects cast no shadow into the water"},
@@ -70,7 +70,7 @@ var NativeGaps = map[string]string{
 	"screen-space reflections":     "there is no SSR pass",
 	"splats":                       "there is no Gaussian splat pipeline",
 	"HTML surfaces":                "the renderer draws no page elements over the scene",
-	"temporal anti-aliasing":       "FXAA always runs instead",
+	"motion vectors":               "temporal anti-aliasing follows the camera, but an object that moves restarts its history",
 	"terrain":                      "no terrain mesh is built",
 }
 

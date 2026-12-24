@@ -94,7 +94,7 @@ func TestNativeGPUShaderParity(t *testing.T) {
 			nativeGPUAssertFixture(t, fixture.name, frame, reference)
 			request, err := json.Marshal(map[string]any{
 				"id": fixture.name, "bundle": string(frameJSON),
-				"width": nativeGPUWidth, "height": nativeGPUHeight,
+				"width": nativeGPUWidth, "height": nativeGPUHeight, "frames": nativeGPUFrames(frame),
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -348,7 +348,9 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 		// One end is behind the camera.
 		stroke("passing", scene.LineDashedMaterial{MaterialStyle: colored("#ffffff"), Width: 3, DashSize: 9}, scene.Vec3(1, -0.6, 12), scene.Vec3(-1, -0.4, -20)),
 	)
-	return []nativeGPUFixture{{"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	settled := lit
+	settled.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.TAA{}}}
+	return []nativeGPUFixture{{"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {
@@ -373,10 +375,21 @@ func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows 
 	}
 	defer device.Destroy()
 	defer renderer.Destroy()
-	if err := renderer.Frame(frame, nativeGPUWidth, nativeGPUHeight, 0); err != nil {
-		t.Fatal(err)
+	for range nativeGPUFrames(frame) {
+		if err := renderer.Frame(frame, nativeGPUWidth, nativeGPUHeight, 0); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return device.Framebuffer()
+}
+
+// nativeGPUFrames is the number of frames to draw before the picture is read.
+// Temporal antialiasing needs a few to gather a history.
+func nativeGPUFrames(frame engine.RenderBundle) int {
+	if slices.ContainsFunc(frame.PostEffects, func(e engine.RenderPostEffect) bool { return e.Kind == "taa" }) {
+		return 12
+	}
+	return 1
 }
 
 // Eight code values per RGBA channel allow float/half-float quantization. A
@@ -579,7 +592,7 @@ async function nativeGPUPixels(req) {
   const buffer = device.createBuffer({size: rowBytes * req.height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ});
   // Submit the frame and copy its current swap-chain texture in the same JS
   // turn, before Chrome can present and replace that texture.
-  nativeGPUDraw(req);
+  for (let i = 0; i < req.frames; i++) nativeGPUDraw(req);
   const encoder = device.createCommandEncoder();
   encoder.copyTextureToBuffer({texture: nativeState.context.getCurrentTexture()}, {buffer, bytesPerRow: rowBytes}, [req.width, req.height]);
   device.queue.submit([encoder.finish()]);

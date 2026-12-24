@@ -59,6 +59,7 @@ type Renderer struct {
 	blendedLayer
 	worldLineLayer
 	wideLineLayer
+	temporalLayer
 	skyLayer
 	pointLayer
 	spriteLayer
@@ -310,6 +311,8 @@ const (
 	postSlotPresentCompose
 	postSlotFXAA
 	postSlotNativeEffect
+	postSlotTemporal
+	postSlotTemporalStore
 	postPassSlotCount
 )
 
@@ -794,6 +797,7 @@ func (r *Renderer) Destroy() {
 	r.surfaceBindGrps = nil
 	r.destroyWorldLineLayer()
 	r.destroyWideLines()
+	r.destroyTemporal()
 	r.destroySky()
 	r.destroyPoints()
 	r.destroySprites()
@@ -859,7 +863,10 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return err
 	}
 
-	viewProj := computeMVP(b.Camera, width, height)
+	viewProj, err := r.prepareTemporal(b, computeMVP(b.Camera, width, height), width, height, timeSeconds)
+	if err != nil {
+		return err
+	}
 	lightDir, lightColor, ambientColor := resolveDirectionalLight(b)
 	skyColor, groundColor := resolveHemisphereAmbient(b)
 	// The cascade fit needs the framebuffer aspect. computeMVP applies it to the
@@ -1182,6 +1189,10 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	// passes that might clobber it.
 	r.recordPickCopy(enc, b, width, height)
 
+	if err := r.recordTemporal(enc, depthView); err != nil {
+		return err
+	}
+
 	// External render-coupled compute that runs after the main pass resolves
 	// into the HDR target, before the post chain consumes it (e.g. screen-space
 	// effects driven by Elio kernels — lens distortion, custom grading).
@@ -1211,7 +1222,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if err != nil {
 		return fmt.Errorf("bundle.Frame: acquire surface view: %w", err)
 	}
-	r.recordFXAAPass(enc, surfaceView)
+	if err := r.recordFinalPass(enc, surfaceView, b.PostEffects); err != nil {
+		return err
+	}
 	r.drawSprites(enc, surfaceView)
 
 	// Pass the command buffer through a reusable one-element array. A variadic
@@ -1220,6 +1233,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	r.submitScratch[0] = enc.Finish()
 	r.device.Queue().Submit(r.submitScratch[:]...)
 	r.submitScratch[0] = nil
+	r.keepTemporal()
 	// The submitted commands now own the transient pass buffers' last use;
 	// unkeyed passes are re-uploaded next frame, so release them here.
 	r.releaseTransientPassBuffers()
@@ -1231,7 +1245,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	}
 
 	// Publish after the passes, so an image replaced in this frame is listed.
-	r.stats.setUnsupported(r.unsupported.update(b, r.placeholders))
+	r.stats.setUnsupported(r.unsupported.update(b, r.placeholders, r.temporalActive))
 
 	// After submission, kick off the async pick readback if one was queued.
 	// Runs in a goroutine — the frame completes immediately.

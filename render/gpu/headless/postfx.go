@@ -148,6 +148,8 @@ func postFragmentFor(label string, bg *BindGroup, dst postTarget) postFragment {
 		return newDepthPostFragment(bg, dst, label == "bundle.postfx.ssao")
 	case "bundle.fxaa311":
 		return newFXAAFragment(bg, dst)
+	case "bundle.postfx.temporalStore", "bundle.postfx.final":
+		return newPostSampler(postBindTexture(bg, 0), dst).at
 	case "bundle.postfx.vignette":
 		return newVignetteFragment(bg, dst)
 	case "bundle.postfx.colorGrade":

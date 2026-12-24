@@ -130,7 +130,7 @@ var nativeColumn = map[capability.Feature]columnCase{
 	capability.FeatureRectAreaSpecular: {works: func(t *testing.T) {
 		panelWorks(t, scene.StandardMaterial{Color: "#ffffff", Metalness: 1, Roughness: 0.2})
 	}},
-	capability.FeatureTemporalUpscale: {gap: addPost(scene.TAAIR{Upscale: true}), report: "post_effect_unsupported"},
+	capability.FeatureTemporalUpscale: {gap: addPost(scene.TAAIR{Upscale: true}), report: "taa.upscale"},
 	capability.FeatureMipStreaming:    {gap: customObject, report: "custom_material_fallback"},
 	capability.FeatureLineDashed: {
 		works: func(t *testing.T) {
@@ -315,7 +315,7 @@ var nativeGaps = map[string][]columnCase{
 	"screen-space reflections": {{gap: addPost(scene.SSRIR{}), report: "post_effect_unsupported"}},
 	"splats":                   {{gap: func(ir *scene.SceneIR) { ir.Splats = []scene.SplatIR{{ID: "scan"}} }, report: "unsupported_splat"}},
 	"HTML surfaces":            {{gap: func(ir *scene.SceneIR) { ir.HTML = []scene.HTMLIR{{ID: "panel"}} }, report: "unsupported_html"}},
-	"temporal anti-aliasing":   {{gap: addPost(scene.TAAIR{}), report: "post_effect_unsupported"}},
+	"motion vectors":           {{gap: addPost(scene.TAAIR{TrackInstances: true}), report: "taa.trackInstances"}},
 	"terrain":                  {{gap: func(ir *scene.SceneIR) { ir.Environment.Terrain = &scene.TerrainIR{} }, report: "terrain"}},
 }
 

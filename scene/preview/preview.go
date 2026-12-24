@@ -199,6 +199,10 @@ func renderBundle(frame engine.RenderBundle, opts Options) (*Result, error) {
 		frame.PostEffects = nil
 	}
 	frame.Diagnostics = withPostEffectDiagnostics(frame)
+	if slices.ContainsFunc(frame.PostEffects, func(e engine.RenderPostEffect) bool { return normalizeKind(e.Kind) == "taa" }) {
+		frame.Diagnostics = append(frame.Diagnostics, engine.RenderDiagnostic{Severity: "info", Code: "scene.preview.temporal_single_frame", Backend: "headless", Target: "taa",
+			Message: "a preview is one frame, so temporal antialiasing has no earlier frames to blend and FXAA smooths the picture instead"})
+	}
 	if opts.MaxSegments != 0 {
 		limit := max(opts.MaxSegments, 3)
 		for index := range frame.InstancedMeshes {
@@ -1074,6 +1078,9 @@ func renderPostEffectJSON(data []byte) (engine.RenderPostEffect, bool) {
 		for key, value := range raw {
 			if n, ok := value.(float64); ok {
 				out.Params[key] = n
+			}
+			if value == true {
+				out.Params[key] = 1
 			}
 		}
 		if len(out.Params) == 0 {

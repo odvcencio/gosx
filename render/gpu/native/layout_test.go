@@ -205,11 +205,15 @@ func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
 			scene.Points{ID: "stars", Count: 1, Positions: []scene.Vector3{{}}},
 			scene.Sprite{ID: "flag", Src: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGM4Mc3GZtoJxjybaRo9RwAqIwXu7gJnSAAAAABJRU5ErkJggg=="},
 		),
+		PostFX: scene.PostFX{Effects: []scene.PostEffect{scene.TAA{}}},
 	}, preview.Options{})
-	if err := renderer.Frame(frame, 16, 16, 0); err != nil {
-		t.Fatal(err)
+	for range 2 { // the second frame blends with the first
+		if err := renderer.Frame(frame, 16, 16, 0); err != nil {
+			t.Fatal(err)
+		}
 	}
-	for _, label := range []string{"bundle.sky", "bundle.points", "bundle.sprites", "bundle.wideLine.opaque"} {
+	for _, label := range []string{"bundle.sky", "bundle.points", "bundle.sprites", "bundle.wideLine.opaque",
+		"bundle.postfx.temporal", "bundle.postfx.temporalStore", "bundle.postfx.final"} {
 		if !device.built[label] {
 			t.Errorf("the frame builds no pipeline %s", label)
 		}

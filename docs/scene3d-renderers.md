@@ -76,7 +76,7 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | path-tracing | unsupported | the scene is always rasterized |
 | skinning | partial | a model plays its animation clip, but joint scales are ignored; a program can move the bones of its own mesh |
 | sky-physical | partial | clouds and neural image light are not drawn |
-| temporal-upscale | unsupported | there is no temporal pass |
+| temporal-upscale | unsupported | temporal anti-aliasing runs, but at full resolution |
 | transmission | partial | the surface shading changes, but the scene behind is not refracted and transmissionMap is ignored |
 | virtual-shadow-maps | unsupported | one ordinary shadow map is drawn instead |
 | water-object-mesh-shadow-pass | unsupported | objects cast no shadow into the water |
@@ -88,11 +88,11 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | deformable bodies | unsupported | there is no deformable solver |
 | glTF model parts | unsupported | a model draws its triangles, but not its points, lines, vertex colors or attachments; Draco and KTX2 files are not decoded |
 | mesh geometry behind a URL | unsupported | vertices that GeometryAssets serves are not loaded |
+| motion vectors | unsupported | temporal anti-aliasing follows the camera, but an object that moves restarts its history |
 | per-instance attributes | unsupported | only custom shaders read them, and standard shading replaces those |
 | ribbons | unsupported | there is no ribbon pipeline |
 | screen-space reflections | unsupported | there is no SSR pass |
 | splats | unsupported | there is no Gaussian splat pipeline |
-| temporal anti-aliasing | unsupported | FXAA always runs instead |
 | terrain | unsupported | no terrain mesh is built |
 
 ## Material fidelity

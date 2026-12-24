@@ -141,8 +141,9 @@ func TestStatsReportUnsupportedFeaturesOfTheLastFrame(t *testing.T) {
 // package. An effect without a native pass used to vanish with no message.
 func TestEveryPostEffectKindRunsOrIsReported(t *testing.T) {
 	runs := []string{scene.PostEffectKindTonemap, scene.PostEffectKindBloom, scene.PostEffectKindVignette,
-		scene.PostEffectKindColorGrade, scene.PostEffectKindSSAO, scene.PostEffectKindDOF, scene.PostEffectKindFXAA}
-	missing := []string{scene.PostEffectKindContactShadows, scene.PostEffectKindTAA, scene.PostEffectKindSMAA,
+		scene.PostEffectKindColorGrade, scene.PostEffectKindSSAO, scene.PostEffectKindDOF, scene.PostEffectKindFXAA,
+		scene.PostEffectKindTAA}
+	missing := []string{scene.PostEffectKindContactShadows, scene.PostEffectKindSMAA,
 		scene.PostEffectKindGodRays, scene.PostEffectKindGrain, scene.PostEffectKindDecals, scene.PostEffectKindMotionBlur,
 		scene.PostEffectKindGTAO, scene.PostEffectKindSSR, scene.PostEffectKindSharpen, scene.PostEffectKindWBOIT, "notAnEffect", ""}
 	for _, kind := range runs {

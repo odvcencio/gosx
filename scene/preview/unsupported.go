@@ -493,6 +493,7 @@ var postEffectParameters = map[string]string{
 	"colorgrade":  "exposure contrast saturation",
 	"bloom":       "threshold intensity strength radius scale",
 	"tonemapping": "exposure contrast",
+	"taa":         "historyWeight clampGamma depthThreshold",
 }
 
 // postEffectFieldDiagnostics reports the numeric parameters that a native pass

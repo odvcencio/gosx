@@ -189,6 +189,7 @@ func TestFullscreenCopyPassLabels(t *testing.T) {
 		"bundle.present", "bundle.present.compose",
 		"bundle.postfx.ssao", "bundle.postfx.dof", "bundle.fxaa311",
 		"bundle.postfx.vignette", "bundle.postfx.colorGrade",
+		"bundle.postfx.temporalStore", "bundle.postfx.final",
 		"bundle.bloom.bright", "bundle.bloom.blurH", "bundle.bloom.blurV",
 	}
 	for _, label := range shadedLabels {
