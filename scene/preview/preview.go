@@ -384,9 +384,19 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			frame.Diagnostics = append(frame.Diagnostics, diagnostic)
 		}
 		material := textures.material(materialFromObject(object))
+		if isLines(object.Kind) {
+			material = lineMaterial(material)
+		}
 		materialIndex := ensureMaterial(&frame, materialIndexes, material)
+		style := lineStyle{object.LineWidth, object.DashSize, object.GapSize, boolValue(object.LineDash)}
+		if isLines(object.Kind) {
+			path := linesPath(object.Points, object.LineSegments, [3]float64{object.Width, object.Height, object.Depth})
+			frame.Diagnostics = append(frame.Diagnostics, noLines(path, object.ID)...)
+			appendPath(&frame, object.ID, object.Kind, path, objectMatrix(object), material.Color, materialIndex, style)
+			continue
+		}
 		if drawsAsWire(object, vertices) {
-			appendWire(&frame, object, vertices, materialIndex)
+			appendPath(&frame, object.ID, object.Kind, wireOf(object, vertices), objectMatrix(object), material.Color, materialIndex, style)
 			if vertices == nil {
 				continue
 			}
@@ -415,10 +425,17 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			frame.Diagnostics = append(frame.Diagnostics, diagnostic)
 		}
 		material := textures.material(materialFromInstance(mesh))
+		if isLines(mesh.Kind) {
+			material = lineMaterial(material)
+		}
 		materialIndex := ensureMaterial(&frame, materialIndexes, material)
 		count := mesh.Count
 		if matrixCount := len(transforms) / 16; count <= 0 || count > matrixCount {
 			count = matrixCount
+		}
+		if isLines(mesh.Kind) || boolValue(mesh.Wireframe) && (vertices != nil || CanRasterizeKind(mesh.Kind)) {
+			appendInstancedLines(&frame, mesh, vertices, transforms, count, materialIndex)
+			continue
 		}
 		frame.InstancedMeshes = append(frame.InstancedMeshes, engine.RenderInstancedMesh{
 			ID: mesh.ID, Kind: mesh.Kind, Size: mesh.Size,

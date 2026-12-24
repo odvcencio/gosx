@@ -166,9 +166,13 @@ func (r *Renderer) destroyWorldLineLayer() {
 
 // uploadWorldLines fills the line buffers for the frame and records the vertex
 // range of each pass.
-func (r *Renderer) uploadWorldLines(b engine.RenderBundle) error {
+func (r *Renderer) uploadWorldLines(b engine.RenderBundle, viewProj mat4, width, height int) error {
+	r.wideScratch = r.wideScratch[:0]
 	positions, colors, ranges := r.worldLineBufferBytes(b)
 	r.worldLineRanges = ranges
+	if err := r.uploadWideLines(viewProj, width, height); err != nil {
+		return err
+	}
 	if len(positions) == 0 {
 		destroyWorldLineResources(r.worldLineCache)
 		r.worldLineCache = nil
@@ -180,7 +184,11 @@ func (r *Renderer) uploadWorldLines(b engine.RenderBundle) error {
 
 // drawWorldLines draws the lines of one pass.
 func (r *Renderer) drawWorldLines(pass gpu.RenderPassEncoder, mode string) error {
-	span := r.worldLineRanges[slices.Index(worldLinePasses[:], mode)]
+	index := slices.Index(worldLinePasses[:], mode)
+	if err := r.drawWideLines(pass, index); err != nil {
+		return err
+	}
+	span := r.worldLineRanges[index]
 	if span.count == 0 {
 		return nil
 	}
@@ -200,6 +208,7 @@ func (r *Renderer) drawWorldLines(pass gpu.RenderPassEncoder, mode string) error
 // A bundle without objects holds one stream with an alpha of its own.
 func (r *Renderer) worldLineBufferBytes(b engine.RenderBundle) ([]byte, []byte, [3]worldLineRange) {
 	var ranges [3]worldLineRange
+	r.wideRanges = ranges
 	if len(b.Objects) == 0 {
 		vertexCount := worldLineVertexCount(b)
 		if vertexCount <= 0 {
@@ -212,6 +221,7 @@ func (r *Renderer) worldLineBufferBytes(b engine.RenderBundle) ([]byte, []byte, 
 	var positions, colors []float64
 	for pass, mode := range worldLinePasses {
 		ranges[pass].first = len(positions) / 3
+		r.wideRanges[pass].first = len(r.wideScratch) / wideLineStride
 		for _, object := range b.Objects {
 			// An odd vertex has no partner to draw a line to.
 			count := object.VertexCount &^ 1
@@ -223,6 +233,21 @@ func (r *Renderer) worldLineBufferBytes(b engine.RenderBundle) ([]byte, []byte, 
 				continue
 			}
 			start := object.VertexOffset
+			if isWideLine(&object) {
+				colored := objectComponentRangeOK(b.WorldColors, object, 4)
+				r.appendWideLine(&object, b.WorldPositions[start*3:(start+count)*3], func(vertex int) [4]float64 {
+					color := [4]float64{1, 1, 1, 1}
+					if colored {
+						color = [4]float64(b.WorldColors[(start+vertex)*4 : (start+vertex)*4+4])
+					}
+					color = look.shade(color)
+					for c := range 3 {
+						color[c] = r.authoredColor(color[c], display)
+					}
+					return color
+				})
+				continue
+			}
 			positions = append(positions, b.WorldPositions[start*3:(start+count)*3]...)
 			if objectComponentRangeOK(b.WorldColors, object, 4) {
 				for i := start * 4; i < (start+count)*4; i += 4 {
@@ -237,6 +262,7 @@ func (r *Renderer) worldLineBufferBytes(b engine.RenderBundle) ([]byte, []byte, 
 			}
 		}
 		ranges[pass].count = len(positions)/3 - ranges[pass].first
+		r.wideRanges[pass].count = len(r.wideScratch)/wideLineStride - r.wideRanges[pass].first
 	}
 	if len(positions) == 0 {
 		return nil, nil, ranges

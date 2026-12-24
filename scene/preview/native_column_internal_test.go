@@ -133,10 +133,15 @@ var nativeColumn = map[capability.Feature]columnCase{
 	capability.FeatureTemporalUpscale: {gap: addPost(scene.TAAIR{Upscale: true}), report: "post_effect_unsupported"},
 	capability.FeatureMipStreaming:    {gap: customObject, report: "custom_material_fallback"},
 	capability.FeatureLineDashed: {
-		gap: func(ir *scene.SceneIR) {
+		works: func(t *testing.T) {
 			dashed := true
-			ir.Objects = append(ir.Objects, scene.ObjectIR{ID: "path", Kind: "lines", LineDash: &dashed, LineSegments: [][2]int{{0, 1}}})
-		}, report: "unsupported_geometry"},
+			ir := lineScene(acrossLine())
+			solid := renderLines(t, ir)
+			ir.Objects[0].LineDash = &dashed
+			if bytes.Equal(solid.Image.Pix, renderLines(t, ir).Image.Pix) {
+				t.Error("a dashed line draws like a solid one")
+			}
+		}},
 	capability.FeatureLightProbeSH: {works: func(t *testing.T) {
 		probe := func(coefficients ...scene.Vector3) *Result {
 			ir := probeScene()

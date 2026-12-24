@@ -365,6 +365,13 @@ type RenderObject struct {
 	DepthFar      float64      `json:"depthFar,omitempty"`
 	DepthCenter   float64      `json:"depthCenter,omitempty"`
 	ViewCulled    bool         `json:"viewCulled,omitempty"`
+	// LineWidth, DashSize and GapSize are pixels of the frame, for an object
+	// whose vertices are lines. A width of one or less draws a hairline. A zero
+	// DashSize is 2.5 widths, and a zero GapSize equals the dash.
+	LineWidth float64 `json:"lineWidth,omitempty"`
+	LineDash  bool    `json:"lineDash,omitempty"`
+	DashSize  float64 `json:"dashSize,omitempty"`
+	GapSize   float64 `json:"gapSize,omitempty"`
 }
 
 // RenderPassBundle is a prebatched GPU upload payload for a single render pass.

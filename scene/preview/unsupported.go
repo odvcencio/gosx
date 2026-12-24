@@ -77,36 +77,32 @@ const (
 // objectMaterialFields and instanceMaterialFields feed the note about material
 // fields. The remaining object fields go in a note of their own.
 var objectMaterialFields = fieldTable{
-	drawn:     surfaceDrawn + "Wireframe",
+	drawn:     surfaceDrawn + "Wireframe LineWidth LineDash DashSize GapSize",
 	ignored:   surfaceIgnored + "RimColor RimPower RimStrength",
 	elsewhere: surfaceElsewhere + "CustomVertexRef CustomFragmentRef CustomVertexWGSLRef CustomFragmentWGSLRef SpecularFragmentGLSLRef SpecularFragmentWGSLRef",
 	inert:     "ShaderSource ShaderSourceFiles",
 }
 
-// The browser runtime fills an instanced mesh whatever Wireframe says, so the
-// field is inert there.
 var instanceMaterialFields = fieldTable{
-	drawn: surfaceDrawn, ignored: surfaceIgnored, elsewhere: surfaceElsewhere, inert: "Wireframe ShaderSource ShaderSourceFiles",
+	drawn: surfaceDrawn + "Wireframe LineWidth LineDash DashSize GapSize", ignored: surfaceIgnored, elsewhere: surfaceElsewhere, inert: "ShaderSource ShaderSourceFiles",
 }
 
 var objectFields = fieldTable{
-	drawn: shapeDrawn + "X Y Z RotationX RotationY RotationZ ScaleX ScaleY ScaleZ ParentMatrix CastShadow StaticShadow Vertices",
+	drawn: shapeDrawn + "X Y Z RotationX RotationY RotationZ ScaleX ScaleY ScaleZ ParentMatrix CastShadow StaticShadow Vertices Points LineSegments",
 	ignored: "Visible Selected OutlineColor OutlineWidth Overlay OverlayOrder PlanarReflection Detail " +
 		"LODGroup LODLevel LODMinDistance LODMaxDistance SpinX SpinY SpinZ ShiftX ShiftY ShiftZ DriftSpeed DriftPhase " +
 		"Transition InState OutState Live",
-	// Lines and meshes with referenced vertices are whole records that
-	// geometryDiagnostic names.
+	// geometryDiagnostic names a mesh with referenced vertices, and
 	// receiveShadowIgnored reports ReceiveShadow.
-	elsewhere: "LineSegments LineWidth LineDash DashSize GapSize Points VerticesURL ReceiveShadow",
+	elsewhere: "VerticesURL ReceiveShadow",
 	inert:     "Pickable Interactive InteractiveOrder Label QualityGroup GizmoRing GizmoHelper GizmoFormMode",
 }
 
 var instanceFields = fieldTable{
-	drawn: shapeDrawn + "Count Transforms CompressedTransforms TransformStride CastShadow Colors Vertices",
+	drawn: shapeDrawn + "Count Transforms CompressedTransforms TransformStride CastShadow Colors Vertices Points LineSegments",
 	ignored: "Attributes Wind Overlay OverlayOrder Detail LODGroup LODLevel LODMinDistance LODMaxDistance " +
 		"Transition InState OutState Live CullKernelWGSL",
-	// geometryDiagnostic names a batch of lines as a whole.
-	elsewhere: "VerticesURL ReceiveShadow Points LineSegments LineWidth LineDash DashSize GapSize",
+	elsewhere: "VerticesURL ReceiveShadow",
 	// PreviewTransforms is an early copy of Transforms. X, Y and Z hold the
 	// centre that the LOD fields measure from.
 	inert: "Pickable PreviewTransforms CullKernelWGSLRef CullKernelEntry CullRadius CullBackend X Y Z",

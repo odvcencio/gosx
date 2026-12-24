@@ -49,7 +49,6 @@ var rasterizableKinds = []string{
 // the gap needs.
 var knownUnsupportedKinds = map[string]string{
 	"gltf-mesh": "the record carries no vertices, or their data is damaged",
-	"lines":     "the preview does not send authored line lists to the renderer's bundle.worldLine pipeline, which has no line width or dashes",
 }
 
 // CanRasterizeKind reports whether the CPU preview builds geometry for a
@@ -78,7 +77,7 @@ func normalizeKind(kind string) string {
 // mesh, and reports ok=false when the mesh draws normally.
 func geometryDiagnostic(kind, id string) (engine.RenderDiagnostic, bool) {
 	normalized := normalizeKind(kind)
-	if CanRasterizeKind(kind) {
+	if CanRasterizeKind(kind) || isLines(kind) {
 		return engine.RenderDiagnostic{}, false
 	}
 	var message string

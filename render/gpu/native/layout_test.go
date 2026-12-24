@@ -200,6 +200,7 @@ func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
 		Graph: scene.NewGraph(
 			scene.Mesh{ID: "box", Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}, Material: scene.StandardMaterial{Color: "#ff2000", Opacity: new(0.5)}, CastShadow: true},
 			scene.Mesh{ID: "wire", Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}, Material: scene.StandardMaterial{Color: "#ff2000", Wireframe: new(true)}},
+			scene.Mesh{ID: "path", Geometry: scene.LinesGeometry{Points: []scene.Vector3{{}, {X: 1}}, Width: 4}, Material: scene.LineBasicMaterial{}},
 			scene.PointLight{ID: "lamp", Intensity: 1, Position: scene.Vector3{Z: 2}, CastShadow: true},
 			scene.Points{ID: "stars", Count: 1, Positions: []scene.Vector3{{}}},
 			scene.Sprite{ID: "flag", Src: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGM4Mc3GZtoJxjybaRo9RwAqIwXu7gJnSAAAAABJRU5ErkJggg=="},
@@ -208,7 +209,7 @@ func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
 	if err := renderer.Frame(frame, 16, 16, 0); err != nil {
 		t.Fatal(err)
 	}
-	for _, label := range []string{"bundle.sky", "bundle.points", "bundle.sprites"} {
+	for _, label := range []string{"bundle.sky", "bundle.points", "bundle.sprites", "bundle.wideLine.opaque"} {
 		if !device.built[label] {
 			t.Errorf("the frame builds no pipeline %s", label)
 		}

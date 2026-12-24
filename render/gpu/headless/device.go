@@ -1458,6 +1458,10 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	if vertexCount < 3 {
 		return
 	}
+	if strings.HasPrefix(label, "bundle.wideLine") {
+		r.rasterizeWideLines(instanceCount, firstInstance)
+		return
+	}
 	if label == "bundle.sky" {
 		r.drawSky()
 		return

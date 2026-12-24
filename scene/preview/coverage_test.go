@@ -71,7 +71,7 @@ func TestUnsupportedGeometryKindsAreReported(t *testing.T) {
 		{"remote", "from /geometry/ab.json"},
 		{"typo", `did you mean "sphere"?`},
 		{"blank", "no geometry kind"},
-		{"wires", "bundle.worldLine pipeline"},
+		{"wires", "fewer than two points"},
 	} {
 		diagnostic, ok := byTarget[want.target]
 		if !ok {

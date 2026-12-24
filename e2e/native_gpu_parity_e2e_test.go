@@ -335,7 +335,20 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 		scene.Sprite{ID: "wide", Src: texels, Position: scene.Vec3(0.9, 0.4, 1), Width: 1.2, Height: 0.5, Fit: "cover"},
 		scene.Sprite{ID: "front", Src: texels, Position: scene.Vec3(0.6, 0.1, 1), Width: 0.7, Height: 0.4, Fit: "fill", Priority: 2, OffsetX: 5.5},
 		scene.Sprite{ID: "hidden", Src: texels, Position: scene.Vec3(0, 0, -3), Occlude: true})
-	return []nativeGPUFixture{{"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	strokes := base
+	stroke := func(id string, material scene.Material, points ...scene.Vector3) scene.Mesh {
+		return scene.Mesh{ID: id, Geometry: scene.LinesGeometry{Points: points}, Material: material}
+	}
+	colored, half := func(color string) scene.MaterialStyle { return scene.MaterialStyle{Color: color} }, 0.5
+	strokes.Graph = scene.NewGraph(light,
+		scene.Mesh{ID: "box", Geometry: scene.BoxGeometry{Width: 0.7, Height: 0.7, Depth: 0.7}, Position: scene.Vec3(-1, -1.1, 0.2), Material: material},
+		stroke("solid", scene.LineBasicMaterial{MaterialStyle: colored("#ff8040"), Width: 5}, scene.Vec3(-2.6, 1.6, 0), scene.Vec3(-0.4, 1.9, 1), scene.Vec3(-1.5, 0.3, -2)),
+		stroke("dashes", scene.LineDashedMaterial{MaterialStyle: colored("#40c0ff"), Width: 4, DashSize: 14, GapSize: 6}, scene.Vec3(0.4, 1.7, 2), scene.Vec3(2.6, 0.4, -6)),
+		stroke("clear", scene.LineBasicMaterial{MaterialStyle: scene.MaterialStyle{Color: "#80ff80", Opacity: &half}, Width: 11}, scene.Vec3(-2.6, -1.4, 0), scene.Vec3(2.4, -0.7, 0)),
+		// One end is behind the camera.
+		stroke("passing", scene.LineDashedMaterial{MaterialStyle: colored("#ffffff"), Width: 3, DashSize: 9}, scene.Vec3(1, -0.6, 12), scene.Vec3(-1, -0.4, -20)),
+	)
+	return []nativeGPUFixture{{"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {

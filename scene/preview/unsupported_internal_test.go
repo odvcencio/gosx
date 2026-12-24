@@ -315,6 +315,7 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 		"Positions Sizes CompressedPositions CompressedSizes PositionStride Generator DepthWrite SpinX SpinY SpinZ " +
 		// TestSpritesFollowTheirRecord and the label tests of render/bundle cover these.
 		"Priority Occlude Collision")
+	on, lineFields := true, strings.Fields("Points LineSegments LineWidth LineDash DashSize GapSize")
 	for _, record := range probedRecords {
 		if record.name == "scene" || record.name == "water" {
 			continue
@@ -349,7 +350,24 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 					return
 				}
 				field := value.FieldByName(name)
+				if slices.Contains(lineFields, name) && record.name != "points" {
+					// These fields say something about a record of lines only.
+					value.FieldByName("Kind").SetString("lines")
+					value.FieldByName("Points").Set(reflect.ValueOf(acrossLine().Points))
+					value.FieldByName("LineDash").Set(reflect.ValueOf(&on))
+					base = renderProbe(t, ir)
+				}
 				switch name {
+				case "Points":
+					field.Set(reflect.ValueOf([]scene.Vector3{scene.Vec3(0, 1, 0), scene.Vec3(0, -1, 0)}))
+				case "LineSegments":
+					value.FieldByName("Points").Set(reflect.ValueOf([]scene.Vector3{scene.Vec3(-1, 0, 0), scene.Vec3(1, 0, 0), scene.Vec3(0, 1, 0)}))
+					base = renderProbe(t, ir)
+					field.Set(reflect.ValueOf([][2]int{{0, 1}}))
+				case "LineWidth", "DashSize", "GapSize":
+					field.SetFloat(7)
+				case "LineDash":
+					field.Set(reflect.ValueOf(new(bool)))
 				case "Transforms":
 					field.Set(reflect.ValueOf(trsMatrix(0.5, 0.3, 0, 0, 0, 0, 1, 1, 1)))
 				case "CastShadow":

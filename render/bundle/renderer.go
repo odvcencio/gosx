@@ -58,6 +58,7 @@ type Renderer struct {
 	unlitPipeline gpu.RenderPipeline
 	blendedLayer
 	worldLineLayer
+	wideLineLayer
 	skyLayer
 	pointLayer
 	spriteLayer
@@ -792,6 +793,7 @@ func (r *Renderer) Destroy() {
 	}
 	r.surfaceBindGrps = nil
 	r.destroyWorldLineLayer()
+	r.destroyWideLines()
 	r.destroySky()
 	r.destroyPoints()
 	r.destroySprites()
@@ -1143,7 +1145,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		mainPass.End()
 		return err
 	}
-	if err := r.uploadWorldLines(b); err != nil {
+	if err := r.uploadWorldLines(b, viewProj, width, height); err != nil {
 		mainPass.End()
 		return err
 	}

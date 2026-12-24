@@ -35,9 +35,13 @@ import (
 
 // countUnknownKind counts a material kind that the native renderer does not know.
 // It draws such a kind as standard. A line kind belongs to line geometry.
-func countUnknownKind(used map[string]int, kind string) {
+func countUnknownKind(used map[string]int, geometry, kind string) {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "", "standard", "flat", "ghost", "glass", "glow", "matte", "custom":
+	case "line-basic", "line-dashed":
+		if !isLines(geometry) {
+			used["materialKind"]++
+		}
 	default:
 		used["materialKind"]++
 	}
@@ -62,11 +66,11 @@ func materialCoverageDiagnostic(ir scene.SceneIR) (engine.RenderDiagnostic, bool
 	used := map[string]int{}
 	for i := range ir.Objects {
 		objectMaterialReader.count(used, &ir.Objects[i])
-		countUnknownKind(used, ir.Objects[i].MaterialKind)
+		countUnknownKind(used, ir.Objects[i].Kind, ir.Objects[i].MaterialKind)
 	}
 	for i := range ir.InstancedMeshes {
 		instanceMaterialReader.count(used, &ir.InstancedMeshes[i])
-		countUnknownKind(used, ir.InstancedMeshes[i].MaterialKind)
+		countUnknownKind(used, ir.InstancedMeshes[i].Kind, ir.InstancedMeshes[i].MaterialKind)
 	}
 	notes := fieldNote("info", "material", "native preview runs the full physically-based fragment stage; "+
 		"these authored fields still did not change the frame, with the number of records that set each: ", used, true)

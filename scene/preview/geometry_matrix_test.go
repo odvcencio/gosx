@@ -1,7 +1,6 @@
 package preview_test
 
 import (
-	"strings"
 	"testing"
 
 	"m31labs.dev/gosx/engine"
@@ -208,11 +207,9 @@ func TestBufferGeometryGeneratorsRenderPixels(t *testing.T) {
 	}
 }
 
-// TestLineGeometryIsHonestlyUnsupported pins the other admitted geometry gap.
-// BundleIR lowers the outline of a wireframe mesh to bundle.worldLine, but no
-// authored line list, so every line list and every line-based helper draws
-// nothing.
-func TestLineGeometryIsHonestlyUnsupported(t *testing.T) {
+// TestLineGeometryDraws pins that an authored line list draws and carries no
+// diagnostic.
+func TestLineGeometryDraws(t *testing.T) {
 	props := scene.Props{
 		Background: "#000000",
 		Camera:     *cameraAt(0, 1.6, 5.5),
@@ -231,14 +228,11 @@ func TestLineGeometryIsHonestlyUnsupported(t *testing.T) {
 		t.Fatal(err)
 	}
 	coverage, unique, variance := frameMetrics(result)
-	if coverage > 0.001 {
-		t.Fatalf("line geometry now draws %.2f%% of the frame with %d colours and variance %.6f; "+
-			"BundleIR lowers it, so update the coverage table",
-			coverage*100, unique, variance)
+	if coverage < 0.005 || variance == 0 {
+		t.Fatalf("line geometry draws %.2f%% of the frame with %d colours and variance %.6f", coverage*100, unique, variance)
 	}
-	diagnostic, reported := findDiagnostic(result.Bundle.Diagnostics, "scene.preview.unsupported_geometry")
-	if !reported || !strings.Contains(diagnostic.Message, "bundle.worldLine pipeline") {
-		t.Fatalf("line geometry drew nothing without naming the missing pipeline: %+v", result.Bundle.Diagnostics)
+	if diagnostic, reported := findDiagnostic(result.Bundle.Diagnostics, "scene.preview.unsupported_geometry"); reported {
+		t.Fatalf("line geometry draws but is reported: %s", diagnostic.Message)
 	}
 }
 

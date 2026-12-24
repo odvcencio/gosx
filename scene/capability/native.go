@@ -38,7 +38,7 @@ var Native = map[Feature]NativeNote{
 	FeatureGPUPicking:                {NativeSupported, ""},
 	FeatureIBL:                       {NativeSupported, ""},
 	FeatureLightProbeSH:              {NativeSupported, ""},
-	FeatureLineDashed:                {NativeUnsupported, "line objects draw nothing"},
+	FeatureLineDashed:                {NativeSupported, ""},
 	FeatureManyLights:                {NativeSupported, ""},
 	FeatureMipStreaming:              {NativeUnsupported, "surface textures of custom materials are not loaded"},
 	FeatureOcean:                     {NativeUnsupported, "no ocean surface is drawn"},
