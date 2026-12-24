@@ -209,7 +209,7 @@ test("a SwiftShader WebGPU adapter preserves constrained tier and one MSAA sampl
   sourceSection("../runtime/scene3d/mount-backend.ts", "  function sceneWebGPUOptions", "  function sceneWebGPUPresentationOptions", api);
   sourceSection("../runtime/scene3d/mount-webgl.ts", /  function sceneCapabilityProfile\(props[^)]*\)/, "  function sceneCapabilityWebGLPreference", api);
   let probes = 0;
-  const adapter = { info: { vendor: "google", architecture: "swiftshader", description: "SwiftShader Device" }, isFallbackAdapter: false };
+  const adapter: any = { info: { vendor: "google", architecture: "swiftshader", description: "SwiftShader Device" }, isFallbackAdapter: false };
   Object.assign(api, {
     window: { navigator: {}, __gosx_scene3d_webgpu_probe: () => ({ ready: true, adapter }) }, normalizeSceneCapabilityTier: value => value || "", gosxLowEndHardware: () => false,
     sceneEnvironmentState: () => ({ coarsePointer: false, hover: true, lowPower: false }),
@@ -231,7 +231,13 @@ test("a SwiftShader WebGPU adapter preserves constrained tier and one MSAA sampl
   adapter.isFallbackAdapter = true;
   assert.equal(api.sceneCapabilityProfile(props).tier, "constrained");
   assert.equal(probes, 0);
-  adapter.isFallbackAdapter = false;
+  adapter.isFallbackAdapter = undefined; // current browsers have the flag on the info only
+  for (const [flag, tier] of [[true, "constrained"], [false, "full"]]) {
+    adapter.info = { vendor: "microsoft", architecture: "warp", isFallbackAdapter: flag };
+    assert.equal(api.sceneCapabilityProfile(props).tier, tier);
+  }
+  assert.equal(probes, 0);
+  adapter.info = {};
   assert.equal(api.sceneCapabilityProfile(props).tier, "constrained", "unknown GPU metadata retains legacy classification");
   assert.equal(probes, 1);
   api.sceneWebGPUAvailable = () => false;

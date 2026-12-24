@@ -133,6 +133,8 @@
 - **Optics lens and scroll offset (`client/runtime/scene3d`):**
   - The optics lens magnifies once. In a moving scene the view zoomed in further with every frame and stayed there after the lens was off.
   - `getCamera()` counts `scrollCameraOffset` once.
+- **Software GPUs (`client/runtime/scene3d`):**
+  - A software GPU gets the constrained quality tier in browsers that report `isFallbackAdapter` on the adapter's info.
 
 ### Changed
 

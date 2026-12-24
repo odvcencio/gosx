@@ -2138,9 +2138,11 @@
     const adapter = gpuProbe && gpuProbe.adapter;
     const info = gpuProbe && gpuProbe.adapterInfo || adapter && adapter.info || {};
     const gpuMetadata = { vendor: String(info.vendor || ""), renderer: [info.architecture, info.description].filter(Boolean).join(" ") };
-    const gpuClassified = Boolean(adapter && (adapter.isFallbackAdapter || (gpuMetadata.vendor + gpuMetadata.renderer).trim()));
+    // Browsers moved the flag from the adapter to its info.
+    const gpuFallback = Boolean(adapter && (adapter.isFallbackAdapter || adapter.info?.isFallbackAdapter));
+    const gpuClassified = gpuFallback || Boolean(adapter && (gpuMetadata.vendor + gpuMetadata.renderer).trim());
     const webglProbe = !gpuClassified && sceneBool(props && props.preferWebGL, true) ? sceneProbeWebGLRenderer() : null;
-    const softwareWebGL = gpuClassified ? Boolean(adapter.isFallbackAdapter || sceneWebGLRendererLooksSoftware(gpuMetadata)) : Boolean(webglProbe && webglProbe.available && webglProbe.software);
+    const softwareWebGL = gpuClassified ? gpuFallback || sceneWebGLRendererLooksSoftware(gpuMetadata) : Boolean(webglProbe && webglProbe.available && webglProbe.software);
     const coarsePointer = environment ? Boolean(environment.coarsePointer) : (sceneMediaQueryMatches("(pointer: coarse)") || sceneMediaQueryMatches("(any-pointer: coarse)"));
     const hover = environment ? Boolean(environment.hover) : (sceneMediaQueryMatches("(hover: hover)") || sceneMediaQueryMatches("(any-hover: hover)"));
     const reducedData = environment ? Boolean(environment.reducedData) : sceneMediaQueryMatches("(prefers-reduced-data: reduce)");

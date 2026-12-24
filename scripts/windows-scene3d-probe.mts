@@ -366,7 +366,7 @@ async function collectGPUReport(page) {
       try {
         const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
         if (adapter) {
-          let info = {};
+          let info: any = {};
           try {
             info = adapter.info || (adapter.requestAdapterInfo ? await adapter.requestAdapterInfo() : {}) || {};
           } catch (_err) {
@@ -380,7 +380,7 @@ async function collectGPUReport(page) {
             description: info.description || "",
             // isFallbackAdapter true means a SOFTWARE adapter -- exactly the
             // situation that makes a sandboxed agent's observations worthless.
-            isFallbackAdapter: !!adapter.isFallbackAdapter,
+            isFallbackAdapter: !!(adapter.isFallbackAdapter || info.isFallbackAdapter),
             features: [...(adapter.features || [])],
           };
         } else {
