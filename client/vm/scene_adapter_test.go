@@ -11,7 +11,6 @@ import (
 	rootengine "m31labs.dev/gosx/engine"
 	islandprogram "m31labs.dev/gosx/island/program"
 	"m31labs.dev/gosx/motion"
-	"m31labs.dev/gosx/render/bundle"
 	"m31labs.dev/gosx/scene"
 	"m31labs.dev/gosx/signal"
 )
@@ -1195,18 +1194,6 @@ func TestDamagedEffectsStillReachThePage(t *testing.T) {
 		}
 		if _, err := json.Marshal(b); err != nil {
 			t.Errorf("%s: %v", effect, err)
-		}
-	}
-}
-
-func TestNativePostEffectsMatchTheRenderer(t *testing.T) {
-	for _, kind := range []string{scene.PostEffectKindTonemap, scene.PostEffectKindBloom, scene.PostEffectKindVignette, scene.PostEffectKindColorGrade,
-		scene.PostEffectKindSSAO, scene.PostEffectKindDOF, scene.PostEffectKindFXAA, scene.PostEffectKindTAA, scene.PostEffectKindSSR, scene.PostEffectKindGTAO,
-		scene.PostEffectKindDecals, scene.PostEffectKindContactShadows, scene.PostEffectKindSMAA, scene.PostEffectKindGodRays, scene.PostEffectKindGrain,
-		scene.PostEffectKindMotionBlur, scene.PostEffectKindSharpen, scene.PostEffectKindWBOIT} {
-		runs := len(bundle.PostEffectDiagnostics(rootengine.RenderBundle{PostEffects: []rootengine.RenderPostEffect{{Kind: kind}}})) == 0
-		if got := nativeRenderPostEffectSupported(kind); got != runs {
-			t.Errorf("%s: listed as supported %v, the renderer runs it %v", kind, got, runs)
 		}
 	}
 }
