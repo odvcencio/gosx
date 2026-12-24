@@ -258,15 +258,79 @@ func (c *TAAUConfig) IsEnabled() bool {
 	return c != nil && c.Enabled
 }
 
-// HairSSSConfig opts a Scene3D into LTC area lights, Subsurface Scattering
-// (SSS), and Marschner hair shading.
+// HairSSSConfig opts a Scene3D into area lights, subsurface scattering (SSS)
+// and Marschner hair shading.
+//
+// HairMarschner, Subsurface and LTCAreaLights choose the effects. With none of
+// them set, Enabled turns all three on. With any of them set, only the set ones
+// run.
 type HairSSSConfig struct {
-	Enabled       bool    `json:"enabled,omitempty"`
-	HairMarschner bool    `json:"hairMarschner,omitempty"`
-	Subsurface    bool    `json:"subsurface,omitempty"`
-	LTCAreaLights bool    `json:"ltcAreaLights,omitempty"`
+	Enabled bool `json:"enabled,omitempty"`
+	// HairMarschner draws Strands with Marschner hair shading.
+	HairMarschner bool `json:"hairMarschner,omitempty"`
+	// Subsurface scatters light under materials whose Subsurface weight is
+	// above 0.
+	// It needs WebGPU: WebGL2 does not scatter.
+	Subsurface bool `json:"subsurface,omitempty"`
+	// LTCAreaLights draws Environment.AreaLights. Without a HairSSSConfig the
+	// area lights are always drawn.
+	LTCAreaLights bool `json:"ltcAreaLights,omitempty"`
+	// ScatterRadius is the width of the scattering; 0 means 1.5.
 	ScatterRadius float64 `json:"scatterRadius,omitempty"`
-	SampleCount   int     `json:"sampleCount,omitempty"`
+	// SampleCount is the number of scattering taps, 3 to 15, made odd; 0 means 11.
+	SampleCount int `json:"sampleCount,omitempty"`
+	// Strands are the hair fibres that HairMarschner draws, lit by the first
+	// directional light.
+	Strands []HairStrand `json:"strands,omitempty"`
+	// HairMaterial colours the strands; nil means the defaults.
+	HairMaterial *HairMaterial `json:"hairMaterial,omitempty"`
+}
+
+// MarshalJSON writes the three effect switches together once any is set, so that
+// false reaches the browser, which treats a missing switch as on.
+func (c HairSSSConfig) MarshalJSON() ([]byte, error) {
+	type config HairSSSConfig
+	if !c.HairMarschner && !c.Subsurface && !c.LTCAreaLights {
+		return json.Marshal(config(c))
+	}
+	return json.Marshal(struct {
+		Enabled       bool `json:"enabled,omitempty"`
+		HairMarschner bool `json:"hairMarschner"`
+		Subsurface    bool `json:"subsurface"`
+		LTCAreaLights bool `json:"ltcAreaLights"`
+		config
+	}{c.Enabled, c.HairMarschner, c.Subsurface, c.LTCAreaLights, config(c)})
+}
+
+// HairStrand is one hair fibre from root to tip, drawn as a ribbon that faces
+// the camera.
+type HairStrand struct {
+	// Points run from root to tip in world space. A strand needs two or more.
+	Points []Vector3 `json:"points"`
+	// Widths is the ribbon width at each point in world units. A point without
+	// one gets 0.008 at the root, thinning to 0.0032 at the tip.
+	Widths []float64 `json:"widths,omitempty"`
+}
+
+// HairMaterial colours and shines the hair strands. A field left at 0 takes its
+// default; Zero asks for 0.
+type HairMaterial struct {
+	// Melanin darkens the hair, 0 (white) to 1 (black); 0 means 0.5.
+	Melanin float64 `json:"melanin,omitempty"`
+	// MelaninRedness is the red share of the melanin, 0 to 1; 0 means 0.25.
+	MelaninRedness float64 `json:"melaninRedness,omitempty"`
+	// LongitudinalRoughness spreads highlights along the fibre; 0 means 0.25,
+	// at least 0.05.
+	LongitudinalRoughness float64 `json:"longitudinalRoughness,omitempty"`
+	// AzimuthalRoughness spreads highlights around the fibre; 0 means 0.3, at
+	// least 0.05.
+	AzimuthalRoughness float64 `json:"azimuthalRoughness,omitempty"`
+	// CuticleShiftDeg tilts the cuticle scales, in degrees; 0 means -2.5.
+	CuticleShiftDeg float64 `json:"cuticleShiftDeg,omitempty"`
+	// OpticalDensity is how strongly hair shades itself; 0 means 0.8.
+	OpticalDensity float64 `json:"opticalDensity,omitempty"`
+	// SpecularScale scales the lit colour; 0 means 1.
+	SpecularScale float64 `json:"specularScale,omitempty"`
 }
 
 // IsEnabled reports whether c explicitly opts into Hair/SSS/LTC area shading.
@@ -313,17 +377,61 @@ func (c *PathTracerConfig) IsEnabled() bool {
 	return c != nil && c.Enabled
 }
 
-// ElioVFXConfig opts a Scene3D into the Niagara-class WebGPU VFX runtime
-// (alive/dead atomic compaction, indirect dispatch, depth/SDF collision,
-// GPU ribbon trails, and XPBD cloth constraints).
+// ElioVFXConfig adds a particle fountain simulated on the GPU. It needs compute
+// shaders, so it draws on WebGPU only; a page on WebGL2 shows the scene without
+// it.
 type ElioVFXConfig struct {
-	Enabled         bool `json:"enabled,omitempty"`
-	MaxParticles    int  `json:"maxParticles,omitempty"`
-	DepthCollision  bool `json:"depthCollision,omitempty"`
-	SDFCollision    bool `json:"sdfCollision,omitempty"`
-	RibbonTrails    bool `json:"ribbonTrails,omitempty"`
-	XPBDCloth       bool `json:"xpbdCloth,omitempty"`
+	Enabled bool `json:"enabled,omitempty"`
+	// MaxParticles is the most particles alive at once, 64 to 1048576. Zero
+	// means 4096.
+	MaxParticles int `json:"maxParticles,omitempty"`
+	// Position is the middle of the emitter disc.
+	Position Vector3 `json:"position"`
+	// Radius is the radius of the emitter disc. Zero means 0.5; scene.Zero
+	// emits from one point.
+	Radius float64 `json:"radius,omitempty"`
+	// Rate is particles born each second. Zero means 3840; scene.Zero emits
+	// none.
+	Rate float64 `json:"rate,omitempty"`
+	// Color is any CSS color. Empty means warm orange.
+	Color string `json:"color,omitempty"`
+	// Gravity accelerates the particles. The zero vector means {Y: -9.81};
+	// {Y: scene.Zero} turns gravity off.
+	Gravity Vector3 `json:"gravity"`
+	// Floor, when set, is the height of a level floor that particles and cloth
+	// cannot pass.
+	Floor *float64 `json:"floor,omitempty"`
+	// DepthCollision bounces particles off the surfaces the camera sees. A
+	// particle more than 0.5 units behind one passes by.
+	DepthCollision bool `json:"depthCollision,omitempty"`
+	// SDFCollision bounces particles off the scene's meshes, seen or not, using
+	// a 64-cell distance volume of at most 100000 triangles. Instanced meshes
+	// are not in it. The volume is built a few milliseconds in each frame, so
+	// it trails a moving mesh, and a large scene collides only after its first
+	// volume is ready.
+	SDFCollision bool `json:"sdfCollision,omitempty"`
+	// RibbonTrails draws a tapering trail behind each particle, for the first
+	// 16384 particles.
+	RibbonTrails bool `json:"ribbonTrails,omitempty"`
+	// XPBDCloth adds the sheet that Cloth describes.
+	XPBDCloth bool      `json:"xpbdCloth,omitempty"`
+	Cloth     ElioCloth `json:"cloth"`
+	// IndirectCulling draws only the particles inside the camera's view.
 	IndirectCulling bool `json:"indirectCulling,omitempty"`
+}
+
+// ElioCloth is a sheet that hangs from its top edge, for ElioVFXConfig.XPBDCloth.
+type ElioCloth struct {
+	// Position is the middle of the pinned top edge.
+	Position Vector3 `json:"position"`
+	// Width and Height are its size in scene units. Zero means 2.
+	Width  float64 `json:"width,omitempty"`
+	Height float64 `json:"height,omitempty"`
+	// Columns and Rows are its points across and down, 2 to 32. Zero means 16.
+	Columns int `json:"columns,omitempty"`
+	Rows    int `json:"rows,omitempty"`
+	// Color is any CSS color. Empty means brick red.
+	Color string `json:"color,omitempty"`
 }
 
 // IsEnabled reports whether c explicitly opts into Elio Niagara VFX.
@@ -331,16 +439,81 @@ func (c *ElioVFXConfig) IsEnabled() bool {
 	return c != nil && c.Enabled
 }
 
-// ElioSynthConfig opts a Scene3D into procedural .elio Substance-class
-// GPU material and terrain texture synthesis.
+// ElioSynthConfig builds material textures in the browser from small recipes,
+// on WebGPU and WebGL2. A material takes a recipe's maps by naming it with
+// SynthTexture.
 type ElioSynthConfig struct {
-	Enabled      bool   `json:"enabled,omitempty"`
-	Resolution   int    `json:"resolution,omitempty"`
-	Format       string `json:"format,omitempty"`
-	GenerateMips bool   `json:"generateMips,omitempty"`
-	NormalMap    bool   `json:"normalMap,omitempty"`
-	ORMMap       bool   `json:"ormMap,omitempty"`
-	Recipes      []any  `json:"recipes,omitempty"`
+	Enabled bool `json:"enabled,omitempty"`
+	// Resolution is the side of the textures, in texels, of a recipe that gives
+	// no resolution of its own: a power of two, at least 16. Zero means 512.
+	Resolution int `json:"resolution,omitempty"`
+	// Format is "rgba8unorm" (the default) or "rgba16float". The browser logs
+	// a warning and uses rgba8unorm for any other name.
+	Format string `json:"format,omitempty"`
+	// GenerateMips gives the textures mip levels, which stops distant surfaces
+	// from sparkling.
+	GenerateMips bool `json:"generateMips"`
+	// NormalMap gives a material that names a recipe in Texture the recipe's
+	// normal map too, unless it sets NormalMap itself.
+	NormalMap bool `json:"normalMap"`
+	// ORMMap does the same for the roughness, metalness and ambient occlusion
+	// maps.
+	ORMMap bool `json:"ormMap"`
+	// Recipes are the graphs to build: each a synth.Recipe or the bytes of
+	// synth.EncodeBinary. A colour ramp keeps at most 8 stops.
+	Recipes []any `json:"recipes,omitempty"`
+}
+
+// synthTextureScheme starts the texture name of an Elio Synth recipe.
+const synthTextureScheme = "elio-synth://"
+
+// SynthTexture names the maps of an ElioSynthConfig recipe, for use as a
+// material texture. The slot picks the map: base colour in Texture, normals in
+// NormalMap, and the packed roughness, metalness and occlusion map in
+// RoughnessMap, MetalnessMap or OcclusionMap. The texture stays empty, and the
+// server logs it, unless Environment.ElioSynth is enabled.
+func SynthTexture(recipe string) string { return synthTextureScheme + recipe }
+
+// applySynthMaps fills the empty map slots of every material that takes its base
+// colour from a recipe.
+func applySynthMaps(ir *SceneIR) {
+	cfg := ir.Environment.ElioSynth
+	fill := func(base string, normal, roughness, metalness, occlusion *string) {
+		if !cfg.IsEnabled() {
+			for _, name := range []string{base, *normal, *roughness, *metalness, *occlusion} {
+				if strings.HasPrefix(name, synthTextureScheme) {
+					logOnce("scene: texture %q stays empty: Environment.ElioSynth is not enabled", name)
+				}
+			}
+		}
+		if cfg == nil || !strings.HasPrefix(base, synthTextureScheme) {
+			return
+		}
+		slots := []*string{}
+		if cfg.NormalMap {
+			slots = append(slots, normal)
+		}
+		if cfg.ORMMap {
+			slots = append(slots, roughness, metalness, occlusion)
+		}
+		for _, slot := range slots {
+			if *slot == "" {
+				*slot = base
+			}
+		}
+	}
+	for i := range ir.Objects {
+		o := &ir.Objects[i]
+		fill(o.Texture, &o.NormalMap, &o.RoughnessMap, &o.MetalnessMap, &o.OcclusionMap)
+	}
+	for i := range ir.InstancedMeshes {
+		m := &ir.InstancedMeshes[i]
+		fill(m.Texture, &m.NormalMap, &m.RoughnessMap, &m.MetalnessMap, &m.OcclusionMap)
+	}
+	for i := range ir.InstancedGLBMeshes {
+		m := &ir.InstancedGLBMeshes[i]
+		fill(m.Texture, &m.NormalMap, &m.RoughnessMap, &m.MetalnessMap, &m.OcclusionMap)
+	}
 }
 
 // IsEnabled reports whether c explicitly opts into Elio procedural synthesis.
@@ -381,21 +554,44 @@ const (
 	AreaLightShapeTube AreaLightShape = "tube"
 )
 
-// AreaLight describes a physically based LTC rect, disk, or tube area light.
+// MaxAreaLights is the number of area lights the browser draws. It reports the
+// rest.
+const MaxAreaLights = 32
+
+// AreaLight describes a physically based rect, disk, or tube area light.
 type AreaLight struct {
-	ID         string         `json:"id,omitempty"`
-	Shape      AreaLightShape `json:"shape,omitempty"`
-	Position   Vector3        `json:"position,omitzero"`
-	Direction  Vector3        `json:"direction,omitzero"`
-	Normal     Vector3        `json:"normal,omitzero"`
-	Tangent    Vector3        `json:"tangent,omitzero"`
-	Width      float64        `json:"width,omitempty"`
-	Height     float64        `json:"height,omitempty"`
-	Radius     float64        `json:"radius,omitempty"`
-	Color      string         `json:"color,omitempty"`
-	Intensity  float64        `json:"intensity,omitempty"`
-	CastShadow bool           `json:"castShadow,omitempty"`
-	TwoSided   bool           `json:"twoSided,omitempty"`
+	// ID names the light in browser warnings.
+	ID string `json:"id,omitempty"`
+	// Shape is rect (the default), disk or tube.
+	Shape AreaLightShape `json:"shape,omitempty"`
+	// Position is the centre of the light.
+	Position Vector3 `json:"position"`
+	// Direction is where the light faces; zero means straight down. Normal, when
+	// set, takes its place.
+	Direction Vector3 `json:"direction,omitzero"`
+	Normal    Vector3 `json:"normal,omitzero"`
+	// Tangent is the width axis of a rect, or the axis of a tube. Zero means the
+	// X axis.
+	Tangent Vector3 `json:"tangent,omitzero"`
+	// Width and Height size a rect. Width is also the length of a tube. 0 means
+	// twice Radius; the smallest size is 0.02.
+	Width  float64 `json:"width,omitempty"`
+	Height float64 `json:"height,omitempty"`
+	// Radius is the radius of a disk or tube; 0 means 0.25, at least 0.02. A
+	// tube without a Radius takes Height as its radius.
+	Radius float64 `json:"radius,omitempty"`
+	// Color is a hex or rgb() CSS colour; empty means white.
+	Color string `json:"color,omitempty"`
+	// Intensity is the radiance of the surface; 0 means 1, and Zero turns the
+	// light off.
+	Intensity float64 `json:"intensity,omitempty"`
+	// CastShadow lets shadow-casting meshes block the light. The shadow is cast
+	// from the centre of the light, within 77 degrees of where it faces, and
+	// takes one of the two shadow maps that directional and spot lights share;
+	// when they hold both, the browser console reports the dropped shadow.
+	CastShadow bool `json:"castShadow,omitempty"`
+	// TwoSided lights both sides of a rect or disk. A tube shines all around.
+	TwoSided bool `json:"twoSided,omitempty"`
 }
 
 func normalizeAreaLights(lights []AreaLight) []AreaLight {
@@ -897,7 +1093,7 @@ func parseLazyEnvelope(env *rawLazyEnvelope) LazyFeatures {
 		out.Flags.ElioVFX = true
 	}
 
-	if cfg, ok := decodeOptInConfigTwo[ElioSynthConfig](env.ElioSynth, env.ElioSynthKebab, func(c *ElioSynthConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
+	if cfg, ok := decodeOptInConfigTwo[ElioSynthConfig](env.ElioSynth, env.ElioSynthKebab, enableElioSynth); ok && cfg.IsEnabled() {
 		out.ElioSynth = cfg
 		out.Flags.ElioSynth = true
 	} else if cfg, ok := firstNodeElioSynth(env.Materials, env.Objects); ok {
@@ -955,7 +1151,7 @@ func firstNodeElioVFX(groups ...[]rawLazyNode) (*ElioVFXConfig, bool) {
 func firstNodeElioSynth(groups ...[]rawLazyNode) (*ElioSynthConfig, bool) {
 	for _, group := range groups {
 		for i := range group {
-			if cfg, ok := decodeOptInConfigTwo[ElioSynthConfig](group[i].ElioSynth, group[i].ElioSynthKebab, func(c *ElioSynthConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
+			if cfg, ok := decodeOptInConfigTwo[ElioSynthConfig](group[i].ElioSynth, group[i].ElioSynthKebab, enableElioSynth); ok && cfg.IsEnabled() {
 				return cfg, true
 			}
 		}
@@ -970,6 +1166,11 @@ func hasEnabledPostEffectKind(effects []rawLazyPostEffect, kind string) bool {
 		}
 	}
 	return false
+}
+
+// enableElioSynth is the bare "elioSynth": true form: every map and mips on.
+func enableElioSynth(c *ElioSynthConfig) {
+	*c = ElioSynthConfig{Enabled: true, GenerateMips: true, NormalMap: true, ORMMap: true}
 }
 
 func decodeOptInConfigTwo[T any](primary, fallback json.RawMessage, enable func(*T)) (*T, bool) {
@@ -1114,15 +1315,31 @@ func normalizeFloatingOriginConfig(cfg *FloatingOriginConfig) *FloatingOriginCon
 	if !cfg.IsEnabled() {
 		return nil
 	}
-	norm := cfg.Normalized()
+	norm := cfg.withUnsetDefaults().Normalized()
 	return &norm
+}
+
+// withUnsetDefaults reads an unset distance of a scene as its default. Zero
+// stays a request, because Zero is not equal to 0.
+func (cfg FloatingOriginConfig) withUnsetDefaults() FloatingOriginConfig {
+	if cfg.ShiftThreshold == 0 {
+		cfg.ShiftThreshold = DefaultOriginShiftThreshold
+	}
+	if cfg.Hysteresis == 0 {
+		cfg.Hysteresis = DefaultOriginHysteresis
+	}
+	return cfg
 }
 
 func normalizeWorldStreamConfig(cfg *WorldStreamConfig) *WorldStreamConfig {
 	if !cfg.IsEnabled() {
 		return nil
 	}
-	norm := cfg.Normalized()
+	out := *cfg
+	if out.FloatingOrigin.Enabled {
+		out.FloatingOrigin = out.FloatingOrigin.withUnsetDefaults()
+	}
+	norm := out.Normalized()
 	return &norm
 }
 

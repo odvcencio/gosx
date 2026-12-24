@@ -62,6 +62,7 @@
         "bootstrap-src/16e-scene-webgl-legacy.ts",
         "../runtime/scene3d/webgl-material.ts",
         "../runtime/scene3d/webgl-brdf.ts",
+        "../runtime/scene3d/webgl-area-lights.ts",
         "../runtime/scene3d/webgl-transmission.ts",
         "../runtime/scene3d/webgl-detail.ts",
         "../runtime/scene3d/webgl-selena-surface.ts",
@@ -150,6 +151,7 @@
         "../runtime/scene3d/mount-viewport.ts",
         "../runtime/scene3d/overlay-dom.ts",
         "../runtime/scene3d/mount-controls.ts",
+        "../runtime/scene3d/scene-motion.ts",
         "../runtime/scene3d/controls-runtime.ts",
         "../runtime/scene3d/mount-scene-focus.ts",
         "../runtime/scene3d/frame-owner.ts",
@@ -507,6 +509,7 @@
         "bootstrap-src/16e-scene-webgl-legacy.ts",
         "../runtime/scene3d/webgl-material.ts",
         "../runtime/scene3d/webgl-brdf.ts",
+        "../runtime/scene3d/webgl-area-lights.ts",
         "../runtime/scene3d/webgl-transmission.ts",
         "../runtime/scene3d/webgl-detail.ts",
         "../runtime/scene3d/webgl-selena-surface.ts",
@@ -821,7 +824,8 @@
       "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/floating-origin.ts",
-        "../runtime/scene3d/world-stream.ts"
+        "../runtime/scene3d/world-stream.ts",
+        "../runtime/scene3d/world-host.ts"
       ]
     },
     {
@@ -1008,6 +1012,7 @@
       "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/splat-ply.ts",
+        "../runtime/scene3d/splat-settings.ts",
         "../runtime/scene3d/residency.ts",
         "../runtime/scene3d/splat-segments.ts",
         "../runtime/scene3d/splat-stream.ts",
@@ -1203,6 +1208,15 @@
         "bootstrap-src/26t-feature-scene3d-overlays-prefix.ts",
         "../runtime/scene3d/overlays.ts",
         "bootstrap-src/26t-feature-scene3d-overlays-suffix.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-motion.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "bootstrap-src/26w-feature-scene3d-motion-prefix.ts",
+        "../runtime/scene3d/scene-motion.ts",
+        "bootstrap-src/26w-feature-scene3d-motion-suffix.ts"
       ]
     },
     {

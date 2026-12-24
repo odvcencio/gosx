@@ -424,6 +424,21 @@ func validateDocument(report *Report, doc Document, opts Options) {
 	}
 }
 
+// validateAreaLights warns about area lights that the browser draws differently
+// from what was asked.
+func validateAreaLights(report *Report, lights []scene.AreaLight) {
+	for i, light := range lights {
+		switch strings.ToLower(strings.TrimSpace(string(light.Shape))) {
+		case "", "rect", "disk", "disc", "tube", "line", "capsule":
+		default:
+			report.add(Warn, "scene.area_light.unknown_shape", fmt.Sprintf("area light shape %q is unknown and draws as a rectangle; use rect, disk or tube", light.Shape), fmt.Sprintf("environment.areaLights[%d].shape", i), light.ID, nil)
+		}
+	}
+	if len(lights) > scene.MaxAreaLights {
+		report.add(Warn, "scene.area_light.limit", fmt.Sprintf("%d area lights declared; the first %d are drawn", len(lights), scene.MaxAreaLights), "environment.areaLights", "", nil)
+	}
+}
+
 func validateEnvironment(report *Report, env scene.EnvironmentIR) {
 	validateNumericFields(report, "", "environment", map[string]float64{
 		"ambientIntensity": env.AmbientIntensity,
@@ -434,6 +449,7 @@ func validateEnvironment(report *Report, env scene.EnvironmentIR) {
 		"exposure":         env.Exposure,
 		"fogDensity":       env.FogDensity,
 	})
+	validateAreaLights(report, env.AreaLights)
 	for _, msg := range scene.ValidateEnvironmentIBL(env.IBL, "environment.ibl") {
 		report.add(Error, "scene.environment.invalid_ibl", msg, "environment.ibl", "", nil)
 	}

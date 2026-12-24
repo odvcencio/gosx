@@ -219,7 +219,7 @@ function wgpuBuildShadowTileData(req: any, size: number, cam: any, viewMatrix: F
     }
   } else if (req.kind === "point") {
     const px = sceneNumber(req.light.x, 0), py = sceneNumber(req.light.y, 0), pz = sceneNumber(req.light.z, 0);
-    const range = Math.max(0.5, sceneNumber(req.light.range, 25));
+    const range = Math.max(0.5, sceneNumber(req.light.range, 0) || 25);
     const faceMats = wgpuPointFaceMatrices(px, py, pz, range);
     for (let f = 0; f < req.tileCount; f++) {
       matrices.push(faceMats[f]);
@@ -229,7 +229,7 @@ function wgpuBuildShadowTileData(req: any, size: number, cam: any, viewMatrix: F
   } else {
     const rawSpot = typeof sceneShadowLightSpaceMatrix === "function" ? sceneShadowLightSpaceMatrix(req.light, bounds) : null;
     matrices.push(rawSpot ? sceneWebGPUShadowDepthMatrix(rawSpot) : new Float32Array(16));
-    splitFars.push(sceneNumber(req.light.range, 50));
+    splitFars.push(sceneNumber(req.light.range, 0) || 50);
     biasScales.push(1);
   }
   return { matrices, splitFars, biasScales };
@@ -286,7 +286,7 @@ function wgpuPlanShadowAtlas(lights: any[], camera: any, viewMatrix: Float32Arra
       x: sceneNumber(req.light.x, 0),
       y: sceneNumber(req.light.y, 0),
       z: sceneNumber(req.light.z, 0),
-      range: Math.max(0.5, sceneNumber(req.light.range, 25)),
+      range: Math.max(0.5, sceneNumber(req.light.range, 0) || 25),
     });
   }
 
@@ -311,7 +311,7 @@ function wgpuPackShadowAtlasUniforms(plan: any, buffer?: ArrayBuffer): ArrayBuff
   for (let i = 0; i < lCount; i++) {
     const b = 4 + i * 8, l = lights[i];
     u32[b] = l.tileStart >>> 0; u32[b + 1] = l.tileCount >>> 0; i32[b + 2] = l.lightIndex | 0; u32[b + 3] = l.kindCode >>> 0;
-    f32[b + 4] = sn(l.x, 0); f32[b + 5] = sn(l.y, 0); f32[b + 6] = sn(l.z, 0); f32[b + 7] = sn(l.range, 25);
+    f32[b + 4] = sn(l.x, 0); f32[b + 5] = sn(l.y, 0); f32[b + 6] = sn(l.z, 0); f32[b + 7] = sn(l.range, 0) || 25;
   }
   for (let t = 0; t < tCount; t++) {
     const b = 4 + 128 + t * 24, tile = tiles[t];

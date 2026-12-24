@@ -359,6 +359,9 @@ group := scene.ModelLODGroup(hero, "/assets/", scene.Model{
 })
 ```
 
+The camera's distance is measured to the model where it stands in the world,
+including its groups, their scale and spin.
+
 Add `group` to the scene like any other node. `manifest` imports the standard
 library only, so a js/wasm game build can use it.
 

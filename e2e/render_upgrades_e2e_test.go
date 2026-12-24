@@ -146,13 +146,17 @@ func renderUpgradeChunkAttrs(t *testing.T) string {
 }
 
 func renderUpgradeBrowser(t *testing.T, backend string, width, height int, init string) *browserPage {
-	flags := map[string]any{"enable-unsafe-webgpu": true}
-	if backend == "webgl" {
-		flags = webGLFlags()
-	} else if !gpuRunnerAvailable() {
-		flags = softwareWebGPUFlags()
+	return newBrowserPage(t, e2eChromePath(t), renderUpgradeFlags(backend), width+80, height+80, init, 180*time.Second)
+}
+
+func renderUpgradeFlags(backend string) map[string]any {
+	switch {
+	case backend == "webgl":
+		return webGLFlags()
+	case !gpuRunnerAvailable():
+		return softwareWebGPUFlags()
 	}
-	return newBrowserPage(t, e2eChromePath(t), flags, width+80, height+80, init, 180*time.Second)
+	return map[string]any{"enable-unsafe-webgpu": true}
 }
 
 func lumaAt(img image.Image, x, y int) float64 {

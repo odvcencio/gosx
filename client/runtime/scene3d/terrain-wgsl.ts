@@ -349,7 +349,7 @@ function sceneTerrainGPUPipeline(res: any, o: any): any {
   const stageConsts = sceneTerrainStageConstants(o);
   const stageConstsKey = JSON.stringify(stageConsts);
   if (res.stageConstsKey !== stageConstsKey) res.stageConstsKey = stageConstsKey;
-  const key = o.format + "|" + o.samples + "|" + (o.specular ? 1 : 0) + "|" + res.stageConstsKey;
+  const key = o.format + "|" + o.samples + "|" + (o.specular ? 1 : 0) + "|" + res.stageConstsKey + "|" + (o.stage ? o.stage.entryPoint : "");
   let pipeline = res.pipelines.get(key);
   if (pipeline) return pipeline;
   const device = o.device;
@@ -366,7 +366,7 @@ function sceneTerrainGPUPipeline(res: any, o: any): any {
     label: "gosx-terrain",
     layout: device.createPipelineLayout({ bindGroupLayouts: [o.frameLayout, o.materialLayout, res.layout] }),
     vertex: { module: res.vertexModule, entryPoint: "vertexMain", constants: stageConsts.vertex, buffers: [{ arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }] }] },
-    fragment: { module: res.fragmentModule, entryPoint: o.specular ? "fragmentMainSpecular" : "fragmentMain", constants: stageConsts.fragment, targets },
+    fragment: { module: res.fragmentModule, entryPoint: o.specular ? "fragmentMainSpecular" : "fragmentMain", constants: stageConsts.fragment, targets, ...o.stage },
     primitive: { topology: "triangle-list", cullMode: "none" },
     multisample: { count: Math.max(1, o.samples | 0) },
     depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less-equal" },

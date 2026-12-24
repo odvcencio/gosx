@@ -108,7 +108,7 @@ var instanceFields = fieldTable{
 var lightFields = fieldTable{
 	drawn: "ParentNode ID Kind Color GroundColor Intensity X Y Z DirectionX DirectionY DirectionZ Angle Penumbra Range Decay",
 	ignored: "Coefficients ShadowBias ShadowSize ShadowCascades ShadowSoftness ShadowDistance " +
-		"Transition InState OutState Live",
+		"LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter Transition InState OutState Live",
 	// lightDiagnostics reports a rect-area light as a whole. shadowlessLights
 	// reports CastShadow on a light that casts none.
 	elsewhere: "Width Height CastShadow",
@@ -162,7 +162,7 @@ var neutralValues = map[string]any{
 
 // reader is a table prepared for one struct type.
 type reader struct {
-	index []int
+	index [][]int
 	name  []string
 }
 
@@ -174,7 +174,7 @@ func newReader(sample any, table fieldTable) reader {
 		if !ok {
 			continue // TestEverySceneFieldIsClassified reports the stale name.
 		}
-		r.index = append(r.index, field.Index[0])
+		r.index = append(r.index, field.Index)
 		r.name = append(r.name, authoredName(field))
 	}
 	return r
@@ -197,7 +197,7 @@ func authoredName(field reflect.StructField) string {
 func (r reader) count(used map[string]int, record any) {
 	value := reflect.ValueOf(record).Elem()
 	for i, index := range r.index {
-		if fieldSet(value.Type().Field(index).Name, value.Field(index)) {
+		if fieldSet(value.Type().FieldByIndex(index).Name, value.FieldByIndex(index)) {
 			used[r.name[i]]++
 		}
 	}

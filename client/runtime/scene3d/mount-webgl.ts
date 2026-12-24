@@ -1188,7 +1188,7 @@
 
   // A scene command can add a wave spectrum after mount. Ask for the FFT chunk once; until it lands the renderer keeps
   // drawing Gerstner waves, and a failed fetch is not retried on every schedule.
-  var sceneOceanFFTRequested = false, sceneTerrainLoad: any = null; function sceneTerrainFeature(state: any) { /* terrain, wind and scatter bands (terrain.ts); one load per page, so a failed fetch is reported once and not retried on every schedule */ return (state?.environment?.terrain || state?.environment?.wind || state?.instancedMeshes?.some((mesh: any): any => mesh?.lodGroup)) && !window.__gosx_scene3d_terrain_api ? (sceneTerrainLoad = sceneTerrainLoad || ensureSceneGatedFeatureLoaded("terrain", "gosxScene3dTerrainUrl", "", true).catch((): any => null)) : null; }
+  var sceneOceanFFTRequested = false, sceneTerrainLoad: any = null; function sceneTerrainFeature(state: any) { /* terrain, wind and scatter bands (terrain.ts); one load per page, so a failed fetch is reported once and not retried on every schedule */ return (state?.environment?.terrain || state?.environment?.wind || ["instancedMeshes", "points", "computeParticles", "labels", "sprites", "html", "lights"].some((field: any): any => Array.from<any>(state?.[field]?.values?.() || []).some((record: any): any => record?.lodGroup))) && !window.__gosx_scene3d_terrain_api ? (sceneTerrainLoad = sceneTerrainLoad || ensureSceneGatedFeatureLoaded("terrain", "gosxScene3dTerrainUrl", "", true).catch((): any => null)) : null; }
   function requestSceneOceanFFTIfNeeded(state: any) {
     sceneTerrainFeature(state); if (sceneOceanFFTRequested || window.__gosx_scene3d_ocean_fft_api || (!state?.environment?.ocean?.spectrum && !state?.computeGraphs?.length)) return;
     sceneOceanFFTRequested = true;
@@ -1345,7 +1345,19 @@
     if (!state) return 0;
     const generation = Math.max(0, Math.floor(sceneNumber(state._modelHydrationGeneration, 0))) + 1;
     state._modelHydrationGeneration = generation;
+    sceneReleaseCrowdWaiters(state, false);
     return generation;
+  }
+
+  // The renderer keeps the pose palette of a crowd, and a cached or small file
+  // can be ready before the renderer is. Such a model waits, because without a
+  // palette its instances become separate figures without their own colours.
+  // Later models need not wait once the renderer exists (done).
+  function sceneReleaseCrowdWaiters(state: any, done: boolean) {
+    const waiting = state._crowdWaiters;
+    if (!waiting) return;
+    state._crowdWaiters = done ? null : [];
+    for (const go of waiting) go();
   }
 
   function publishSceneModelAssetStatus(mount: any, status: any, asset: any, cached: any, error: any, meta?: any) {
@@ -1840,7 +1852,8 @@
     const instancedGLBMeshes = Array.isArray(state && state.instancedGLBMeshes)
       ? state.instancedGLBMeshes
       : sceneInstancedGLBMeshes(props);
-    return models.concat(sceneInstancedGLBModelsFromBatches(instancedGLBMeshes));
+    // _worldModels are the models of the resident world cells (world-host.ts).
+    return models.concat(sceneInstancedGLBModelsFromBatches(instancedGLBMeshes), state?._worldModels || []);
   }
 
   function sceneClearHydratedModelRecords(state: any) {

@@ -272,13 +272,13 @@ fn fresnelSchlick(F0 : vec3<f32>, F90 : f32, VdotH : f32) -> vec3<f32> {
   return F0 + (vec3<f32>(F90) - F0) * k;
 }
 
-// Point light distance falloff. A light with a range uses the windowed inverse
-// square law that three.js uses; a light with no range uses the plain inverse
-// power of the decay. Both browser renderers carry this expression unchanged.
+// Point light distance falloff: the inverse power of the decay. A light with a
+// range fades that out to nothing at the range, with the window three.js uses.
+// Both browser renderers carry this expression unchanged.
 fn pointLightAttenuation(dist : f32, range : f32, decay : f32) -> f32 {
   if (range > 0.0) {
     let ratio = clamp(1.0 - pow(dist / range, 4.0), 0.0, 1.0);
-    return ratio * ratio / max(dist * dist, 0.0001);
+    return ratio * ratio / max(pow(dist, decay), 0.0001);
   }
   return 1.0 / max(pow(dist, decay), 0.0001);
 }

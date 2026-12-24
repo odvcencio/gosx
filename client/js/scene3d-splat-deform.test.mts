@@ -51,3 +51,44 @@ test('persistent output buffer is reused and sized for a 64B splat',()=>{
   const pass=new SplatDeformWebGPUPass(device,buildGaussianTetCage(cloud(),2)); assert.equal(pass.outputBuffer.desc.size,64); const output=pass.outputBuffer; const restBufferData=writes[2] as ArrayBuffer; assert.equal(new DataView(restBufferData).getFloat32(76,true),1,'WebGPU rest color.a is one'); const encoder={beginComputePass:()=>({setPipeline(){},setBindGroup(){},dispatchWorkgroups(n:number){dispatch=n;},end(){}})};
   assert.equal(pass.dispatch(encoder,buffer({})),output); assert.equal(pass.dispatch(encoder,buffer({})),output); assert.equal(dispatch,1); assert.equal(uploads,4); pass.dispose();
 });
+
+// How far a poke moves the cage, and how far the cage gives way under it.
+function poked(options: { youngsModulus?: number; poissonRatio?: number; density?: number }, frames = 12) {
+  const unit = {...cloud(), count:2, positions:new Float32Array([-0.5,-0.5,-0.5,0.5,0.5,0.5]), scales:new Float32Array(6).fill(.1), quats:new Float32Array([1,0,0,0,1,0,0,0]), colors:new Float32Array(6), opacities:new Float32Array(2)};
+  const cage=buildGaussianTetCage(unit,2), floor=cage.vertices[1]!;
+  const solver=new ElasticTetCageSolver(cage,{youngsModulus:12000,poissonRatio:0.3,density:600,floorY:floor,...options});
+  solver.impulse([0,0.5,0],[0,-2,0],0.3);
+  for(let i=0;i<frames;i++)solver.step(1/60);
+  let height=0, width=0, dip=0;
+  for(let i=1;i<solver.positions.length;i+=3)dip=Math.max(dip,cage.vertices[i]!-solver.positions[i]!);
+  for(let i=0;i<solver.positions.length;i+=3){height=Math.max(height,solver.positions[i+1]!-floor);width=Math.max(width,Math.abs(solver.positions[i]!));}
+  assert.ok([...solver.positions].every(Number.isFinite),JSON.stringify(options));
+  return {height,width,dip};
+}
+
+test('the elastic cage answers to stiffness, density and Poisson ratio', () => {
+  const rest=1.1, base=poked({});
+  assert.ok(base.height<rest-0.02,`the poke presses the cage down: ${base.height}`);
+  assert.ok(poked({youngsModulus:400000}).height>base.height+0.02,'a stiffer body gives way less, far above 15 kPa');
+  assert.ok(poked({youngsModulus:40000}).height>base.height+0.01);
+  assert.ok(poked({density:4000},1).dip<poked({},1).dip/2,'a heavier body is moved less by the same poke');
+  assert.ok(poked({poissonRatio:0.49}).width>poked({poissonRatio:1e-30}).width+0.01,'a volume-keeping body bulges sideways');
+});
+
+test('a resting elastic cage keeps its rest shape', () => {
+  const cage=buildGaussianTetCage(cloud(),3), solver=new ElasticTetCageSolver(cage,{youngsModulus:1e7,floorY:cage.vertices[1]});
+  solver.impulse([0,0,0],[0,0,0],1);
+  for(let i=0;i<60;i++)solver.step(1/60);
+  for(let i=0;i<solver.positions.length;i++)assert.ok(Math.abs(solver.positions[i]!-cage.vertices[i]!)<0.01);
+});
+
+test('a poke does not throw a very light body apart', () => {
+  const body={...cloud(), count:2, positions:new Float32Array([-0.5,-0.5,-0.5,0.5,0.5,0.5]), scales:new Float32Array(6).fill(.1), quats:new Float32Array([1,0,0,0,1,0,0,0]), colors:new Float32Array(6), opacities:new Float32Array(2)};
+  const cage=buildGaussianTetCage(body,3), solver=new ElasticTetCageSolver(cage,{youngsModulus:12000,density:1,floorY:cage.vertices[1]});
+  solver.impulse([0,0,0],[0,-2,-4],0.4);
+  for(let i=0;i<120;i++){
+    solver.step(1/60);
+    const reach=solver.positions.reduce((far,value)=>Math.max(far,Math.abs(value)),0);
+    assert.ok(reach<3,`frame ${i}: the cage reaches ${reach}, five times its own size`);
+  }
+});

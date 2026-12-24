@@ -13,6 +13,8 @@ precision highp sampler2D;
 out vec4 fragColor;
 `;
 
+  // Alpha 1 marks opaque movers. A translucent reactive mask has alpha 2.
+  // The velocity pass has its own depth, so reject hidden movers here.
   const VELOCITY = HEAD + `
 uniform sampler2D u_depth; uniform sampler2D u_movers;
 uniform mat4 u_invViewProj; uniform mat4 u_prevViewProj;
@@ -30,8 +32,6 @@ void main() {
     vec4 prev = u_prevViewProj * vec4(world.xyz, 1.0);
     if (prev.w > 0.0) v = prev.xy / prev.w * 0.5 + 0.5 - uv;
   }
-  // Alpha 1 marks opaque movers. A translucent reactive mask has alpha 2.
-  // The velocity pass has its own depth, so reject hidden movers here.
   if (u_settings.w > 0.5) {
     vec4 mover = texelFetch(u_movers, ivec2(uv * vec2(textureSize(u_movers, 0))), 0);
     if (mover.a > 0.5 && mover.a < 1.5 && abs(mover.b - surfaceW) <= 0.02 * abs(surfaceW) + 0.02) v = mover.xy;

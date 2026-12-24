@@ -3,6 +3,7 @@ package scene
 import (
 	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -252,5 +253,36 @@ func TestFloatingOriginStationaryCameraDoesNotReportShift(t *testing.T) {
 	}
 	if state.CameraLocal[0] != 20 {
 		t.Fatalf("CameraLocal.X = %v, want 20", state.CameraLocal[0])
+	}
+}
+
+func TestSceneFloatingOriginValuesArrive(t *testing.T) {
+	cases := []struct {
+		name string
+		in   FloatingOriginConfig
+		want []string
+	}{
+		{"unset means the defaults", FloatingOriginConfig{Enabled: true},
+			[]string{`"shiftThreshold":1024`, `"hysteresis":128`, `"snapToCell":false`}},
+		{"Zero asks for zero", FloatingOriginConfig{Enabled: true, ShiftThreshold: Zero, Hysteresis: Zero},
+			[]string{`"shiftThreshold":1e-30`, `"hysteresis":1e-30`}},
+		{"set values", FloatingOriginConfig{Enabled: true, CellSize: 64, ShiftThreshold: 8, Hysteresis: 2, SnapToCell: true},
+			[]string{`"cellSize":64`, `"shiftThreshold":8`, `"hysteresis":2`, `"snapToCell":true`, `"snapStep":64`}},
+	}
+	for _, tc := range cases {
+		for place, env := range map[string]Environment{
+			"environment": {FloatingOrigin: &tc.in},
+			"stream":      {WorldStream: &WorldStreamConfig{Enabled: true, FloatingOrigin: tc.in}},
+		} {
+			raw, err := json.Marshal(Props{Environment: env}.SceneIR())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(string(raw), want) {
+					t.Errorf("%s, %s: scene lacks %s: %s", tc.name, place, want, raw)
+				}
+			}
+		}
 	}
 }

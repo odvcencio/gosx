@@ -51,7 +51,8 @@ type DecalMaterial struct {
 	NormalMap    string `json:"normalMap,omitempty"`
 	RoughnessMap string `json:"roughnessMap,omitempty"`
 	EmissiveMap  string `json:"emissiveMap,omitempty"`
-	// Columns and Rows describe the atlas grid; zero means 1.
+	// Columns and Rows describe the atlas grid; zero means 1 and each is cut
+	// to 32.
 	Columns int `json:"columns,omitempty"`
 	Rows    int `json:"rows,omitempty"`
 	// Color multiplies the albedo texture ("#rrggbb"; empty means white).
@@ -101,7 +102,7 @@ type ProjectedDecal struct {
 	Size Vector3
 	// Frame picks the atlas cell, row-major from the top left.
 	Frame int
-	// Opacity is 0..1; zero means 1.
+	// Opacity is 0..1; zero means 1. scene.Zero hides the decal.
 	Opacity float64
 	// Tint multiplies the material color ("#rrggbb"; empty means white).
 	Tint string
@@ -121,7 +122,9 @@ type Decals struct {
 	Materials []DecalMaterial
 	// Items are the fixed decals declared with the scene.
 	Items []ProjectedDecal
-	// Pools names DecalPool streams to draw. Pools fill from Go at run time.
+	// Pools names DecalPool streams to draw. Pools fill from Go at run time. The
+	// browser draws the first 8 names and at most 8192 decals in all, fixed ones
+	// first, and logs a warning when it drops any.
 	Pools []string
 	// MaxDistance skips decals beyond this distance from the camera, in world
 	// units. Default 120.
@@ -155,7 +158,8 @@ func (ir DecalsIR) legacyProps() map[string]any {
 }
 
 // lower resolves defaults and packs Items. A decal that names no material is
-// dropped because it has nothing to paint.
+// dropped because it has nothing to paint, and a second material with a taken
+// name is ignored; both are logged.
 func (d Decals) lower() DecalsIR {
 	ir := DecalsIR{Pools: append([]string(nil), d.Pools...), MaxDistance: clampAtmosphereParam(d.MaxDistance, 0, 100000)}
 	if ir.MaxDistance == 0 {
@@ -164,8 +168,14 @@ func (d Decals) lower() DecalsIR {
 	ir.Materials = make([]DecalMaterial, 0, len(d.Materials))
 	index := make(map[string]int, len(d.Materials))
 	for _, material := range d.Materials {
+		for _, cells := range []int{material.Columns, material.Rows} {
+			if cells > 32 {
+				logOnce("scene: decal material %q has %d atlas columns or rows; 32 is the limit", material.Name, cells)
+			}
+		}
 		material = material.resolved()
 		if _, dup := index[material.Name]; dup {
+			logOnce("scene: decal material %q is declared twice; the first one wins", material.Name)
 			continue
 		}
 		index[material.Name] = len(ir.Materials)
@@ -175,6 +185,7 @@ func (d Decals) lower() DecalsIR {
 	for _, item := range d.Items {
 		materialIndex, ok := index[strings.TrimSpace(item.Material)]
 		if !ok {
+			logOnce("scene: decal names material %q, which Decals.Materials does not have; the decal is dropped", item.Material)
 			continue
 		}
 		record := item.Record(materialIndex, seq)

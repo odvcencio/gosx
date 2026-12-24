@@ -45,12 +45,8 @@
     "        pixelSize = max(size, 1.0);",
     "    }",
     "    float minPixelSize = max(u_minPixelSize, 0.0);",
-    "    if (minPixelSize > 0.0) {",
-    "        pixelSize = max(pixelSize, minPixelSize);",
-    "    }",
-    "    if (u_maxPixelSize > 0.0) {",
-    "        pixelSize = min(pixelSize, u_maxPixelSize);",
-    "    }",
+    "    pixelSize = max(pixelSize, minPixelSize);",
+    "    if (u_maxPixelSize > 0.0) pixelSize = min(pixelSize, u_maxPixelSize);",
     "    gl_PointSize = pixelSize;",
     "    v_pointSize = gl_PointSize;",
     "",
@@ -103,13 +99,16 @@
     "        float g = exp(-radial * radial * 3.5);",
     "        alpha = g;",
     "    }",
+    "    alpha *= v_color.a * u_opacity;",
+    // Without blending, a point that has faded out would draw in full colour.
+    "    if (alpha <= 0.003) discard;",
     "",
     // Apply fog
     "    if (u_hasFog != 0) {",
     "        color = mix(u_fogColor, color, v_fogFactor);",
     "    }",
     "",
-    "    return vec4(color, alpha * v_color.a * u_opacity);",
+    "    return vec4(color, alpha);",
     "}",
   ].join("\n");
 

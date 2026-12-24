@@ -416,6 +416,7 @@ function createSceneOverlayDom(host: any) {
     setAttrValue(element, "data-gosx-scene-label-priority", sceneNumber(label.priority, 0));
     setAttrValue(element, "data-gosx-scene-label-depth", sceneNumber(label.depth, 0));
     setAttrValue(element, "data-gosx-scene-label-truncated", layout && layout.truncated ? "true" : "false");
+    setStyleValue(element.style, "opacity", sceneNumber(label.opacity, 1) < 1 ? String(label.opacity) : "");
 
     if (element.__gosxLayoutKey !== layoutKey) applyTextLayoutPresentation(element, {
       font: label.font,

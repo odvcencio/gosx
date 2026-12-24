@@ -299,6 +299,7 @@ func BuildArchipelagoProof() ArchipelagoProof {
 			AOStrength:     0.85,
 		},
 	}
+	basalt := scene.SynthTexture(recipe.Name)
 	compiledSynth, err := synth.Compile(&recipe)
 	if err != nil {
 		compiledSynth = &synth.CompiledRecipe{Hash: "compile-error"}
@@ -445,7 +446,7 @@ func BuildArchipelagoProof() ArchipelagoProof {
 			ID:            "harbor-dock",
 			Geometry:      scene.BoxGeometry{Width: 3.6, Height: 0.25, Depth: 1.4},
 			Position:      scene.Vec3(float64(reefLocal[0])-4.5, 0.22, float64(reefLocal[2])),
-			Material:      scene.StandardMaterial{Color: "#78573c", Roughness: 0.72, Metalness: 0.05},
+			Material:      scene.StandardMaterial{Color: "#d8c4a8", Roughness: 0.72, Metalness: 0.05, Texture: basalt, NormalMap: basalt, RoughnessMap: basalt},
 			CastShadow:    true,
 			ReceiveShadow: true,
 		},
@@ -504,6 +505,7 @@ func BuildArchipelagoProof() ArchipelagoProof {
 			GenerateMips: true,
 			NormalMap:    true,
 			ORMMap:       true,
+			Recipes:      []any{recipe},
 		},
 	}
 

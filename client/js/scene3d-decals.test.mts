@@ -143,6 +143,19 @@ test('pool streams join the static set and rebuild only when their revision chan
   assert.equal(set.prepare(orthoVP(), false, new Float32Array(3)), 3);
 });
 
+test('pools and decals past the limits are said once', (t: any) => {
+  const fx = load(['depthfx', 'decal-data']);
+  const said: string[] = [];
+  t.mock.method(console, 'warn', (message: string) => said.push(message));
+  const set = fx.createDecalSet();
+  const names = Array.from({ length: 10 }, (_, i) => 'pool' + i);
+  window_pools(fx, { pool0: { data: new Float32Array(REC * 9000), count: 9000, revision: 1 } });
+  set.update({ materials: [material()], records: [], pools: names });
+  set.update({ materials: [material()], records: [], pools: names });
+  assert.equal(said.filter((line) => line.includes('pool8, pool9')).length, 1, said.join(' | '));
+  assert.equal(said.filter((line) => line.includes('8192')).length, 1, said.join(' | '));
+});
+
 function window_pools(_fx, pools) {
   // The decal data module reads window.__gosx_scene3d_decal_pools from its own window.
   lastWindow.__gosx_scene3d_decal_pools = pools;

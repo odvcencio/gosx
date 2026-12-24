@@ -376,16 +376,17 @@ function createSceneViewportCanvas(props: any, viewportBase: any, attr: string) 
   return canvas;
 }
 
-// Swaps point vertex data by camera distance before a render bundle is built.
+// Swaps point and instance data by camera distance before a render bundle is built.
 // sceneApplyLOD lives in the lazily fetched decompress chunk. Resolve it
 // through the API object each frame; the mount awaited the chunk before it
 // built the state, so this lookup finds it.
-function applySceneFrameLOD(props: any, sceneState: any, controlHandle: any) {
+function applySceneFrameLOD(props: any, sceneState: any, controlHandle: any, timeSeconds: number) {
   const applyLOD = sceneDecompressAPIFunction("sceneApplyLOD");
   if (!applyLOD || !props.compression || !props.compression.lod) return;
   const cam = sceneCurrentControlCamera(controlHandle.controller, sceneState.camera, sceneState._scrollCamera);
-  for (let i = 0; i < sceneState.points.length; i++) {
-    applyLOD(sceneState.points[i], cam.x || 0, cam.y || 0, cam.z || 0);
+  const groups = sceneState.groups?.length ? (window as any).__gosx_scene3d_hierarchy_api?.matrices(sceneState, timeSeconds) : null;
+  for (const entries of [sceneState.points, sceneState.instancedMeshes || []]) {
+    for (const entry of entries) applyLOD(entry, cam.x || 0, cam.y || 0, cam.z || 0, groups?.get(entry.parentNode));
   }
 }
 

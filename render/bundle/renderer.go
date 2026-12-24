@@ -2508,7 +2508,10 @@ func resolveSceneLights(b engine.RenderBundle, out []packedLight) ([]packedLight
 		// color.rgb + range
 		lc := parseCSSColor(l.Color, [3]float32{1, 1, 1})
 		rec[8], rec[9], rec[10] = lc[0], lc[1], lc[2]
-		rec[11] = float32(l.Range)
+		// scene.Zero computes as 0, which is no limit.
+		if l.Range > 1e-20 {
+			rec[11] = float32(l.Range)
+		}
 
 		// params: decay, shadow bias, cast shadow, cone angle
 		decay := float32(l.Decay)
@@ -2523,7 +2526,11 @@ func resolveSceneLights(b engine.RenderBundle, out []packedLight) ([]packedLight
 		if l.CastShadow {
 			castShadow = 1
 		}
-		rec[12], rec[13], rec[14], rec[15] = decay, bias, castShadow, float32(l.Angle)
+		angle := float32(l.Angle)
+		if angle <= 0 && strings.EqualFold(l.Kind, "spot") {
+			angle = math.Pi / 6 // the cone the browser gives a spot light without one
+		}
+		rec[12], rec[13], rec[14], rec[15] = decay, bias, castShadow, angle
 
 		// groundPenumbra: hemisphere ground colour + spot penumbra
 		gc := parseCSSColor(l.GroundColor, [3]float32{0, 0, 0})

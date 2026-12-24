@@ -292,6 +292,64 @@
     return out;
   }
 
+  function sceneSplatParent(splat) {
+    return splat.parentNode || splat.transform && splat.transform.parentNode;
+  }
+
+  // A splat under a parent node carries the node's world matrix, which the
+  // splat chunk draws it through.
+  function sceneSplatsInParents(splats, objects, timeSeconds, hierarchy) {
+    if (!Array.isArray(splats)) return [];
+    return splats.map(function(splat) {
+      const id = sceneSplatParent(splat);
+      if (!id) return splat;
+      const retained = hierarchy && hierarchy.get(id);
+      const node = retained ? null : sceneCrowdBatchParentObject(objects, id);
+      const world = retained || (node ? sceneObjectModelMatrix(node, timeSeconds) : null);
+      return world ? Object.assign({}, splat, { parentWorld: Array.from(world) }) : splat;
+    });
+  }
+
+  // For a frame that was not built from the scene state.
+  function sceneStateSplats(state, timeSeconds) {
+    const splats = state.splats || [];
+    if (!splats.some(sceneSplatParent)) return splats;
+    const hierarchy = state.groups && state.groups.length ? sceneGroupMatrices(state, timeSeconds) : null;
+    return sceneSplatsInParents(state.splats, Array.from(state.objects.values()), timeSeconds, hierarchy);
+  }
+
+  // The splat chunk changes the splat list. A command that arrives before it
+  // waits for it, and an id it creates counts as a splat meanwhile.
+  function sceneSplatCommand(state, verb, objectID, data) {
+    const id = String(objectID);
+    const created = state._createdSplats || (state._createdSplats = new Set());
+    if (verb === "create") created.add(id);
+    if (verb === "remove") created.delete(id);
+    const run = function() { return window.__gosx_scene3d_splat_api?.command(state, verb, id, data); };
+    if (window.__gosx_scene3d_splat_api) return run();
+    // The loader reports a chunk that fails; the other commands still apply.
+    return ensureSceneGatedFeatureLoaded("splat", "gosxScene3dSplatUrl", "", true).then(run, function() {});
+  }
+
+  function sceneHasSplat(state, objectID) {
+    const id = String(objectID);
+    return Boolean(state._createdSplats?.has(id)) ||
+      (state.splats || []).some(function(splat) { return splat.id === id; });
+  }
+
+  // The picture a splat names covers the scene until the splat chunk draws the
+  // splat and takes the picture away. A splat that is never drawn keeps it.
+  function sceneShowSplatPoster(mount, splats) {
+    const splat = (splats || []).find(function(entry) { return entry.fallbackPosterUrl && entry.visible !== false; });
+    if (!splat) return;
+    const image = document.createElement("img");
+    image.setAttribute("data-gosx-scene3d-splat-poster", splat.id);
+    image.setAttribute("alt", "");
+    image.setAttribute("src", splat.fallbackPosterUrl);
+    image.setAttribute("style", "position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none");
+    mount.appendChild(image);
+  }
+
   function sceneDeformables(props) { const s = sceneProps(props); return (s && Array.isArray(s.deformables) ? s.deformables : (props && Array.isArray(props.deformables) ? props.deformables : [])).map(sceneCloneData); }
 
   function applySceneRibbonPointsCommand(state, objectID, data) {
@@ -558,17 +616,22 @@
   function sceneNormalizeLifecycle(item, fallback) {
     const current = sceneIsPlainObject(fallback) ? fallback : {};
     const source = sceneIsPlainObject(item) ? item : {};
-    const hasInState = sceneHasOwn(source, "inState");
-    const hasOutState = sceneHasOwn(source, "outState");
-    const hasLive = sceneHasOwn(source, "live");
+    // A record the browser sends back through a command, as a particle burst
+    // does, carries the stored names.
+    const read = key => sceneHasOwn(source, key) ? source[key] : source["_" + key];
+    const inState = read("inState"), outState = read("outState");
     const result = {
-      _transition: normalizeSceneTransition(source.transition, current._transition),
-      _inState: sceneCloneData(hasInState ? source.inState : current._inState),
-      _outState: sceneCloneData(hasOutState ? source.outState : current._outState),
-      _live: sceneNormalizeLive(hasLive ? source.live : undefined, current._live),
+      _transition: normalizeSceneTransition(read("transition"), current._transition),
+      _inState: sceneCloneData(inState === undefined ? current._inState : inState),
+      _outState: sceneCloneData(outState === undefined ? current._outState : outState),
+      _live: sceneNormalizeLive(read("live"), current._live),
     };
     if (typeof source.parentNode === "string" || typeof current.parentNode === "string") {
       result["parentNode"] = sceneFallbackString(source,current,"parentNode").trim();
+    }
+    // The level-of-detail band (scene.LODGroup), selected per frame.
+    if (source.lodGroup || current.lodGroup) {
+      for (const key of ["lodGroup", "lodLevel", "lodMinDistance", "lodMaxDistance", "lodCenter"]) result[key] = source[key] ?? current[key];
     }
     return result;
   }
@@ -1248,8 +1311,10 @@
       directionZ: sceneFallbackNumber(item, current, "directionZ", 0),
       angle: Math.max(0, Math.min(Math.PI, sceneFallbackNumber(item, current, "angle", 0))),
       penumbra: sceneClamp(sceneFallbackNumber(item, current, "penumbra", 0), 0, 1),
-      range: Math.max(0, Math.min(256, sceneNumber(item.range, sceneNumber(current.range, (kind === "point" || kind === "spot" || kind === "rect-area") ? 6.5 : 0)))),
-      decay: Math.max(0.1, Math.min(8, sceneNumber(item.decay, sceneNumber(current.decay, (kind === "point" || kind === "spot" || kind === "rect-area") ? 1.35 : 1)))),
+      // A range of 0 is no limit. scene.Zero (1e-30) means 0, which shaders must see as 0.
+      range: Math.max(0, sceneNumber(item.range, sceneNumber(current.range, 0)) - 1e-20),
+      decay: Math.max(0, sceneNumber(item.decay, sceneNumber(current.decay, 2))),
+      decaySet: item.decay != null || Boolean(current.decaySet),
       width: Math.max(0, sceneFallbackNumber(item, current, "width", kind === "rect-area" ? 1 : 0)),
       height: Math.max(0, sceneFallbackNumber(item, current, "height", kind === "rect-area" ? 1 : 0)),
       coefficients: Array.isArray(item.coefficients) ? item.coefficients.slice() : (Array.isArray(current.coefficients) ? current.coefficients.slice() : []),
@@ -1327,6 +1392,7 @@
       occlude: sceneBoolFallback(item, current, "occlude", false),
       whiteSpace: normalizeSceneLabelWhiteSpace(item.whiteSpace || current.whiteSpace),
       textAlign: normalizeSceneLabelAlign(item.textAlign || current.textAlign),
+      opacity: clamp01(sceneFallbackNumber(item, current, "opacity", 1)),
       ...lifecycle,
     };
   }
@@ -1988,7 +2054,7 @@
     // identity and pose vary here. Do not share these across command batches:
     // material/lifecycle changes must still participate in hydration.
     const raw = { src: batch.src };
-    for (const key of ["material", "materialKind", "color", "texture", "opacity", "emissive", "emissiveColor", "normalScale", "occlusionStrength", "blendMode", "roughness", "metalness", "ior", "specularIntensity", "specularColor", "unlit", "normalMap", "roughnessMap", "metalnessMap", "occlusionMap", "emissiveMap", "specularIntensityMap", "specularColorMap", "diffuseTransmission", "diffuseTransmissionColor", "diffuseTransmissionMap", "diffuseTransmissionColorMap", "ormMap", "heightMap", "parallaxScale", "neuralBRDF", "textureDescriptors", "customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "specularFragmentGLSL", "specularFragmentWGSL", "customUniforms", "shaderBackend", "shaderLayout", "shaderSource", "shaderSourceFiles", "pickable", "visible", "static", "castShadow"]) {
+    for (const key of ["material", "materialKind", "color", "texture", "opacity", "emissive", "emissiveColor", "normalScale", "occlusionStrength", "blendMode", "roughness", "metalness", "ior", "specularIntensity", "specularColor", "unlit", "normalMap", "roughnessMap", "metalnessMap", "occlusionMap", "emissiveMap", "specularIntensityMap", "specularColorMap", "diffuseTransmission", "diffuseTransmissionColor", "diffuseTransmissionMap", "diffuseTransmissionColorMap", "ormMap", "heightMap", "parallaxScale", "neuralBRDF", "textureDescriptors", "customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "specularFragmentGLSL", "specularFragmentWGSL", "customUniforms", "shaderBackend", "shaderLayout", "shaderSource", "shaderSourceFiles", "pickable", "visible", "static", "castShadow", "lodGroup", "lodLevel", "lodMinDistance", "lodMaxDistance"]) {
       if (batch[key] !== undefined && batch[key] !== null && batch[key] !== "") raw[key] = batch[key];
     }
     // Preserve an explicit null, which disables masking, as well as a numeric
@@ -2500,6 +2566,8 @@
       normalized._cachedInstanceColors = current._cachedInstanceColors;
     }
     for (const k of ["transformRevision", "colorRevision"]) if (item[k] > 0 || current[k] > 0) normalized[k] = item[k] > 0 ? item[k] : current[k];
+    // New transforms replace the levels that were decoded from the old ones.
+    for (const k of ["_fullTransforms", "_previewTransforms", "_lodThreshold"]) if (item[k] || (current[k] && item.transforms === undefined)) normalized[k] = item[k] || current[k];
     return normalized;
   }
 
@@ -2529,6 +2597,7 @@
       arms: Math.max(0, Math.floor(sceneFallbackNumber(item, current, "arms", 0))),
       wind: sceneNumberOrCSSVar(item.wind, sceneNumber(current.wind, 0)),
       scatter: Math.max(0, sceneFallbackNumber(item, current, "scatter", 0)),
+      once: sceneBoolFallback(item, current, "once", false),
     };
   }
 
@@ -2541,7 +2610,7 @@
       x: sceneFallbackNumber(item, current, "x", 0),
       y: sceneFallbackNumber(item, current, "y", 0),
       z: sceneFallbackNumber(item, current, "z", 0),
-      frequency: sceneFallbackNumber(item, current, "frequency", 0),
+      frequency: sceneFallbackNumber(item, current, "frequency", 1),
       id: current.id || ("scene-force-" + index),
     };
   }
@@ -2587,7 +2656,7 @@
       "computeWGSL", "computeEntry", "computeBackend", "computeWGSLRef",
       "renderVertex", "renderFragment", "renderVertexWGSL", "renderFragmentWGSL",
       "renderVertexRef", "renderFragmentRef", "renderVertexWGSLRef", "renderFragmentWGSLRef",
-      "renderShaderBackend",
+      "renderShaderBackend", "renderSpecularFragment", "renderSpecularFragmentWGSL",
     ].forEach(function(field) {
       normalized[field] = typeof item[field] === "string" ? item[field] : (typeof current[field] === "string" ? current[field] : "");
     });
@@ -3503,6 +3572,7 @@
   }
 
   function createSceneState(props, capability) {
+    props = window.__gosx_scene3d_motion_api?.canonical(props) || props;
     // Decompress any TurboQuant-compressed vertex data before the render loop.
     // Progressive mode: decompress preview now, schedule the full-resolution
     // upgrade after the first frame.
@@ -4227,7 +4297,8 @@
     if (keyName === "particleCount") return to;
     if (typeof from === "number" && typeof to === "number" && Number.isFinite(from) && Number.isFinite(to)) {
       const value = from + (to - from) * t;
-      return Number.isInteger(from) && Number.isInteger(to) ? Math.round(value) : value;
+      // Only counts are whole numbers: a fade from 1 to 0 passes through 0.5.
+      return /count$|segments$|lines$|order$/i.test(keyName) ? Math.round(value) : value;
     }
     if (sceneTransitionColorLike(keyName, from, to)) {
       return sceneLerpColorString(from, to, t);
@@ -4415,6 +4486,9 @@
       case "points":
       case "sprite":
       case "html":
+      case "label":
+      case "instanced":
+      case "model":
         return { opacity: 0 };
       case "light":
         return { intensity: 0 };
@@ -4447,6 +4521,8 @@
     if ((!startPatch || !Object.keys(startPatch).length) && timing.duration <= 0) {
       return false;
     }
+    // A record without an opacity is opaque, and can only fade from a number.
+    if (startPatch && "opacity" in startPatch && !Number.isFinite(entry.opacity)) entry.opacity = 1;
     const fullTarget = sceneCloneData(entry);
     const fullStartState = sceneNormalizeEntryByKind(kind, startPatch || {}, fullTarget);
     const target = sceneCloneTransitionData(kind, fullTarget);
@@ -4476,6 +4552,7 @@
 
   function scenePrimeInitialTransitions(state, reducedMotion, nowMs) {
     let started = false;
+    if (!reducedMotion) window.__gosx_scene3d_motion_api?.prime(state);
     if (state && sceneIsPlainObject(state.environment)) {
       started = sceneStartEntryTransition(state, "environment", state.environment, reducedMotion, nowMs) || started;
     }
@@ -4507,7 +4584,16 @@
     const next = [];
     for (let i = 0; i < active.length; i += 1) {
       const transition = active[i];
-      const elapsed = Math.max(0, nowMs - sceneNumber(transition.startTime, 0));
+      // A model's transition waits for its meshes to load.
+      if (transition.waiting?.()) {
+        next.push(transition);
+        continue;
+      }
+      // A start of 0 is not yet on the clock. It begins at the second frame,
+      // so that loading and the first draw do not use up the animation.
+      if (transition.startTime === 0 && transition.armed) transition.startTime = nowMs;
+      transition.armed = true;
+      const elapsed = transition.startTime === 0 ? 0 : Math.max(0, nowMs - sceneNumber(transition.startTime, 0));
       const rawT = sceneClamp(elapsed / Math.max(1, sceneNumber(transition.duration, 1)), 0, 1);
       const eased = sceneTransitionEase(transition.easing, rawT);
       const patch = sceneTransitionPatchAt(transition.delta, eased);
@@ -4519,6 +4605,7 @@
       } else {
         next.push(transition);
       }
+      if (transition.step) transition.step(rawT >= 1);
     }
     state._transitions = next;
     return true;
@@ -4677,8 +4764,50 @@
   const SCENE_CMD_PATCH_UNIFORMS = 19;
   const SCENE_CMD_PATCH_SPLAT = 20;
 
+  function sceneLoadMotion() {
+    return ensureSceneGatedFeatureLoaded("motion", "gosxScene3dMotionUrl", "/gosx/bootstrap-feature-scene3d-motion.js", true).catch(function() {});
+  }
+
+  // Meshes and group transforms take timeline and engine bindings without the
+  // motion chunk. It is loaded for a binding on any other record the scene has.
+  function sceneLoadMotionFor(state, id, properties) {
+    if (window.__gosx_scene3d_motion_api || state.objects?.has?.(id)) return null;
+    const named = list => Array.from(list?.values?.() || []).some(record => record?.id === id);
+    const needed = ["models", "labels", "sprites", "html", "lights", "points", "instancedMeshes", "computeParticles"]
+      .some(field => named(state[field])) || properties.includes("opacity") && named(state.groups);
+    return needed ? sceneLoadMotion() : null;
+  }
+
+  // sceneCommandsAnimate is true when a command needs the motion chunk: it
+  // brings a transition, a state to move from or to, or clips, or it patches
+  // uniforms of records that are not the ones drawn.
+  function sceneCommandsAnimate(commands) {
+    const lifecycle = record => Boolean(record && (record.transition || record.inState || record.outState));
+    return commands.some(command => {
+      const data = command?.data;
+      return command?.kind === SCENE_CMD_SET_ANIMATIONS || lifecycle(data)
+        || command?.kind === SCENE_CMD_PATCH_UNIFORMS && (data?.patches || []).some(patch => ["model", "instancedGLB", "material", "object"].includes(patch?.target)) || lifecycle(data?.props) || lifecycle(data?.environment)
+        || Object.values(data || {}).some(value => Array.isArray(value) && value.some(lifecycle));
+    });
+  }
+
+  // applySceneCommands lets the motion chunk compare the scene before and after
+  // a batch, which is where entry and exit transitions start. Batches wait in
+  // order while that chunk loads.
   function applySceneCommands(state, commands) {
     if (!state || !Array.isArray(commands) || commands.length === 0) return;
+    const run = () => {
+      const settle = window.__gosx_scene3d_motion_api?.watch(state, commands);
+      const result = sceneRunCommands(state, commands);
+      return settle ? (result ? result.then(settle) : settle() || null) : result;
+    };
+    if (!state._motionWait && (window.__gosx_scene3d_motion_api || !sceneCommandsAnimate(commands)
+        || typeof ensureSceneGatedFeatureLoaded !== "function")) return run();
+    const waiting = state._motionWait = (state._motionWait || sceneLoadMotion()).then(run).then(function() { if (state._motionWait === waiting) state._motionWait = null; });
+    return waiting;
+  }
+
+  function sceneRunCommands(state, commands) {
     const pending = [];
     for (let index = 0; index < commands.length; index++) {
       const command = commands[index];
@@ -4687,7 +4816,7 @@
         pending.push(result);
         // A newly loaded parent must exist before later commands target it.
         if (command.kind === SCENE_CMD_SET_GROUPS && state._hierarchyPending) {
-          return Promise.all(pending).then(() => applySceneCommands(state, commands.slice(index + 1)));
+          return Promise.all(pending).then(() => sceneRunCommands(state, commands.slice(index + 1)));
         }
       }
     }
@@ -4725,6 +4854,7 @@
         applySceneCreateCommand(state, command.objectId, command.data);
         return;
       case SCENE_CMD_REMOVE_OBJECT:
+        if (sceneHasSplat(state, command.objectId)) return sceneSplatCommand(state, "remove", command.objectId);
         state.objects.delete(sceneObjectKey(command.objectId));
         state.labels.delete(sceneObjectKey(command.objectId));
         state.sprites.delete(sceneObjectKey(command.objectId));
@@ -4737,6 +4867,7 @@
           for (const group of state.groups) group._spinProgramInvalidated=true;
         });
       case SCENE_CMD_SET_TRANSFORM:
+        if (sceneHasSplat(state, command.objectId)) return sceneSplatCommand(state, "transform", command.objectId, command.data);
         if (window.__gosx_scene3d_hierarchy_api?.patch(state,command.objectId,command.data)) return;
         const modelResult = applySceneModelTransformCommand(state, command.objectId, command.data);
         if (modelResult !== false) return modelResult;
@@ -4788,7 +4919,7 @@
         applyScenePatchUniformsCommand(state, command.data);
         return;
       case SCENE_CMD_PATCH_SPLAT:
-        return window.__gosx_scene3d_splat_api?.patch?.(state, command.data);
+        return sceneSplatCommand(state, "patch", command.objectId, command.data);
       default:
         return;
     }
@@ -4807,13 +4938,11 @@
   function applySceneEnvironmentCommand(state, data) {
     if (!state) return;
     const payload = sceneIsPlainObject(data) ? data : {};
-    let rawEnvironment = sceneIsPlainObject(payload.environment) ? payload.environment : payload;
-    if (payload.shape === "sceneIR") {
-      // Go drops a setting that is off. It has no wboit field, so that one is kept.
-      rawEnvironment = Object.assign({}, rawEnvironment);
-      for (const k of LAZY_ENV_KEYS) if (k !== "wboit" && !(k in rawEnvironment)) rawEnvironment[k] = null;
-    }
-    state.environment = normalizeSceneEnvironment(rawEnvironment, state.environment);
+    const rawEnvironment = sceneIsPlainObject(payload.environment) ? payload.environment : payload;
+    // A shaped payload is the whole environment: Go drops a setting that is
+    // off, so a missing one takes its default. Go has no wboit field.
+    state.environment = normalizeSceneEnvironment(rawEnvironment,
+      payload.shape ? { wboit: state.environment?.wboit } : state.environment);
     const added = { environment: state.environment };
     if (typeof sceneDetectLazyChunks === "function" && sceneDetectLazyChunks(added).length) return sceneLoadLazyChunks(added);
   }
@@ -4892,7 +5021,8 @@
         fallback = currentByID.get(id) || null;
       }
       if (!fallback && !explicitID) fallback = atIndex || null;
-      return normalizeSceneInstancedMeshEntry(entry, index, fallback);
+      // A scene diff sends whole batches, so what one leaves out is off again.
+      return normalizeSceneInstancedMeshEntry(entry, index, payload.replace ? null : fallback);
     });
   }
 
@@ -5325,6 +5455,7 @@
       } else {
         matched = 0;
       }
+      matched += window.__gosx_scene3d_motion_api?.patchUniforms(state, patch, uniforms, matched) || 0;
       if (matched > 0) state.uniformPatches += matched; else state.uniformPatchMisses += 1;
     }
   }
@@ -5346,10 +5477,7 @@
       return;
     }
     if (payload.kind === "splat") {
-      if (typeof window !== "undefined" && !window.__gosx_scene3d_splat_api && typeof ensureSceneGatedFeatureLoaded === "function") {
-        ensureSceneGatedFeatureLoaded("splat", "gosxScene3dSplatUrl", "", true).catch(function() {});
-      }
-      return window.__gosx_scene3d_splat_api?.create?.(state, objectID, payload);
+      return sceneSplatCommand(state, "create", objectID, payload);
     }
     if (payload.kind === "label") {
       const label = sceneLabelFromPayload(objectID, payload, state.labels.get(sceneObjectKey(objectID)));
@@ -5794,10 +5922,19 @@
     return depth.far <= near || depth.near >= far;
   }
 
+  // Where the object stands in the world. An imported model's vertices carry its
+  // position (_lodAt), and a group or instance matrix places everything else.
   function sceneLODDistance(object, camera) {
-    const dx = sceneNumber(object && object.x, 0) - sceneNumber(camera && camera.x, 0);
-    const dy = sceneNumber(object && object.y, 0) - sceneNumber(camera && camera.y, 0);
-    const dz = sceneNumber(object && object.z, 0) - sceneNumber(camera && camera.z, 0);
+    const at = object && object._lodAt, m = object && object.parentMatrix;
+    let x = sceneNumber(at ? at[0] : object && object.x, 0);
+    let y = sceneNumber(at ? at[1] : object && object.y, 0);
+    let z = sceneNumber(at ? at[2] : object && object.z, 0);
+    if (m) {
+      [x, y, z] = [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
+    }
+    const dx = x - sceneNumber(camera && camera.x, 0);
+    const dy = y - sceneNumber(camera && camera.y, 0);
+    const dz = z - sceneNumber(camera && camera.z, 0);
     return Math.sqrt(dx * dx + dy * dy + dz * dz);
   }
 
@@ -5859,9 +5996,12 @@
         }
       }
       const distance = sceneLODDistance(candidates[0], camera);
-      const active = sceneLODLevelActive(candidates, distance) || candidates[0];
-      const activeLevel = Math.max(0, Math.floor(sceneNumber(active && active.lodLevel, 0)));
-      const activeEntries = levels.get(activeLevel);
+      // Outside every band the group shows nothing here: that level holds only
+      // other node kinds. Nearer than the first level still shows it.
+      const first = candidates[0];
+      const active = sceneLODLevelActive(candidates, distance)
+        || (!sceneNumber(first.lodLevel, 0) && distance < sceneNumber(first.lodMinDistance, 0) ? first : null);
+      const activeEntries = active && levels.get(Math.max(0, Math.floor(sceneNumber(active.lodLevel, 0))));
       if (activeEntries && activeEntries.length) {
         selected.push.apply(selected, activeEntries);
       }
@@ -6090,6 +6230,16 @@
     let hierarchy = null;
     if (hierarchyState && hierarchyState.groups && hierarchyState.groups.length) {
       hierarchy = sceneGroupMatrices(hierarchyState, timeSeconds);
+    }
+    let worldOrigin = null, sourceCamera = null;
+    const worldHost = environment && (environment.floatingOrigin || environment.worldStream || hierarchyState?._worldHosted) && window.__gosx_scene3d_world_stream_api?.host;
+    if (worldHost) {
+      // Before the groups place their records, so that a moved group places them.
+      const placed = worldHost.frame(hierarchyState, environment, camera, { objects, labels, sprites, html, lights, points, instancedMeshes, computeParticles, waterSystems, splats }, hierarchy);
+      ({ camera, environment, hierarchy, sourceCamera, origin: worldOrigin } = placed);
+      ({ objects, labels, sprites, html, lights, points, instancedMeshes, computeParticles, waterSystems, splats } = placed.lists);
+    }
+    if (hierarchy) {
       objects = sceneGroupRecords(objects, hierarchy, "matrix", Boolean(rendererCapabilities && rendererCapabilities.crowdBatches));
       points = sceneGroupRecords(points, hierarchy, "matrix");
       computeParticles = sceneGroupRecords(computeParticles, hierarchy, "matrix");
@@ -6099,6 +6249,14 @@
       lights = sceneGroupRecords(lights, hierarchy, "light");
     }
     sceneBeginWorldBakedGeometryCacheBundle();
+    // Level-of-detail bands of records that are not meshes (terrain.ts).
+    const bands = window.__gosx_scene3d_terrain_api?.bands;
+    let banded = false;
+    if (bands) {
+      const eye = sceneRenderCamera(camera);
+      banded = [labels, sprites, html, lights].some(list => list?.some(record => record.lodGroup));
+      [labels, sprites, html, lights, points, computeParticles] = [labels, sprites, html, lights, points, computeParticles].map(list => bands(list, eye));
+    }
     const resolvedEnvironment = sceneResolveLightingEnvironment(environment, Array.isArray(lights) && lights.length > 0);
     const renderCamera = sceneRenderCamera(camera);
     const bundle = {
@@ -6120,7 +6278,7 @@
       instancedMeshes: [],
       computeParticles: Array.isArray(computeParticles) ? computeParticles : [],
       waterSystems: Array.isArray(waterSystems) ? waterSystems : [],
-      splats: Array.isArray(splats) ? splats : [],
+      splats: sceneSplatsInParents(splats, objects, timeSeconds, hierarchy),
       computeGraphs: Array.isArray(hierarchyState && hierarchyState.computeGraphs) ? hierarchyState.computeGraphs : [],
       positions: [],
       colors: [],
@@ -6156,6 +6314,8 @@
       worldBakedMeshObjectCount: 0,
       worldBakedMeshVertexCount: 0,
       objectCount: 0,
+      worldOrigin,
+      sourceCamera, // the camera in world coordinates, under a floating origin
       // Fail closed: callers which do not identify a retained-capable
       // renderer receive a backend-neutral, fully baked bundle.
       retainedGeometryEnabled: Boolean(rendererCapabilities && rendererCapabilities.retainedGeometry === true),
@@ -6259,11 +6419,11 @@
     bundle.worldMeshTangents = sceneFinishFloat32Builder(bundle.worldMeshTangents);
     bundle.worldMeshVertexCount = bundle.worldMeshPositions.length / 3;
     bundle.objectCount = bundle.objects.length;
-    if (bundle.retainedMeshObjectCount && bundle.retainedMeshObjectCount === objects.length &&
+    if (!worldHost && bundle.retainedMeshObjectCount && bundle.retainedMeshObjectCount === objects.length &&
         bundle.meshObjects.length === drawObjects.length && !hierarchy && selectedObjects === objects &&
         !showDebugGrid && !labels?.length && !sprites?.length && !html?.length &&
         !points?.length && !instancedMeshes?.length && !computeParticles?.length &&
-        !waterSystems?.length && !splats?.length && !bundle.computeGraphs.length &&
+        !waterSystems?.length && !splats?.length && !bundle.computeGraphs.length && !banded &&
         !bundle.objects.length && !bundle.lines.length && !bundle.surfaces.length &&
         !hierarchyState?.animations?.length && !hierarchyState?._gosxMotionRuntimeBindings?.size &&
         bundle.meshObjects.every((row) => sceneStaticMeshRow(row)) && !objects.some(sceneObjectAnimated)) {
@@ -8573,6 +8733,7 @@
       occlude: Boolean(label.occlude),
       whiteSpace: normalizeSceneLabelWhiteSpace(label.whiteSpace),
       textAlign: normalizeSceneLabelAlign(label.textAlign),
+      opacity: label.opacity,
     });
   }
 

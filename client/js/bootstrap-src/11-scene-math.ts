@@ -621,11 +621,13 @@
     window.__gosx_runtime_api.clamp01 = clamp01;
   }
 
-  function sceneScreenToRay(pointerX, pointerY, width, height, camera) {
+  // worldOrigin is the floating origin that camera is relative to; with it the
+  // ray is in world coordinates.
+  function sceneScreenToRay(pointerX, pointerY, width, height, camera, worldOrigin = null) {
     // Unproject screen coordinates into a world-space ray, consistent with sceneProjectPoint.
     var cam = sceneRenderCamera(camera);
 
-    var origin = { x: cam.x, y: cam.y, z: cam.z };
+    var origin = { x: cam.x + (worldOrigin?.x || 0), y: cam.y + (worldOrigin?.y || 0), z: cam.z + (worldOrigin?.z || 0) };
     if (cam.kind === "orthographic") {
       var bounds = sceneOrthographicBounds(cam, width, height);
       var spanX = Math.max(0.000001, bounds.right - bounds.left);

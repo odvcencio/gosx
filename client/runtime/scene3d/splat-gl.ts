@@ -1,5 +1,6 @@
 import type { ParsedSplatCloud } from './splat-ply.ts';
 import { checkedSplatRange, packSplatRecords, type SplatPageRange } from './splat-records.ts';
+import { packSplatSHDense } from './splat-wgpu.ts';
 
 export const SPLAT_GL_VERT = `#version 300 es
 precision highp float;
@@ -13,10 +14,30 @@ uniform highp sampler2D splatData;
 uniform highp usampler2D sortedIndices;
 uniform int dataWidth;
 uniform int indexWidth;
+uniform highp sampler2D shData;
+uniform int shBands;
+uniform int shWidth;
 out vec4 vColor;
 out vec2 vOffset;
 out vec3 vConic;
 vec3 rotateQuat(vec4 q, vec3 v) { return v + 2.0 * cross(q.yzw, cross(q.yzw, v) + q.x * v); }
+// The spherical harmonics of SPLAT_RENDER_WGSL, one coefficient per texel.
+vec3 shColor(int splatIndex, vec3 at, vec3 base) {
+  if (shBands == 0) return base;
+  // The view may be scaled by a parent node, so the eye needs the inverse.
+  vec3 d = normalize(at + inverse(mat3(view)) * view[3].xyz);
+  float x = d.x, y = d.y, z = d.z;
+  float basis[15] = float[15](-0.4886025*y, 0.4886025*z, -0.4886025*x,
+    1.0925484*x*y, -1.0925484*y*z, 0.3153916*(3.0*z*z-1.0), -1.0925484*x*z, 0.5462742*(x*x-y*y),
+    -0.5900436*y*(3.0*x*x-y*y), 2.8906114*x*y*z, -0.4570458*y*(5.0*z*z-1.0), 0.3731763*z*(5.0*z*z-3.0), -0.4570458*x*(5.0*z*z-1.0), 1.4453057*z*(x*x-y*y), -0.5900436*x*(x*x-3.0*y*y));
+  int stride = shBands * (shBands + 2);
+  vec3 result = base;
+  for (int i = 0; i < stride; i++) {
+    int texel = splatIndex * stride + i;
+    result += texelFetch(shData, ivec2(texel % shWidth, texel / shWidth), 0).rgb * basis[i];
+  }
+  return max(result, vec3(0.0));
+}
 void main() {
   uint instanceIndex = uint(gl_InstanceID);
   uint splatIndex = texelFetch(sortedIndices, ivec2(int(instanceIndex % uint(indexWidth)), int(instanceIndex / uint(indexWidth))), 0).r;
@@ -57,7 +78,8 @@ void main() {
   vec2 offset = 3.0 * (axis1*sqrt(l1)*corner.x + axis2*sqrt(l2)*corner.y);
   gl_Position = clip;
   gl_Position.xy += 2.0 * offset / viewport * clip.w;
-  vColor = vec4(color.rgb, positionOpacity.w * color.a * opacityCompensation);
+  vec3 rgb = shColor(int(splatIndex), positionOpacity.xyz, color.rgb);
+  vColor = vec4(rgb, positionOpacity.w * color.a * opacityCompensation);
   vOffset = offset;
   vConic = vec3(c/det,-b/det,a/det);
 }`;
@@ -131,41 +153,65 @@ export function createWebGLSplatPass(gl: WebGL2RenderingContext, cloud: ParsedSp
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32UI, indexWidth, indexHeight, 0, gl.RED_INTEGER, gl.UNSIGNED_INT, null);
 
+  // A streamed pass holds degree 1 for every slot, as its pages do.
+  let bands = streaming ? 1 : Math.min(3, Math.max(0, cloud.shBands | 0));
+  const available = cloud.shRest && cloud.count ? Math.floor(cloud.shRest.length / cloud.count / 3) : 0;
+  while (!streaming && bands && bands * (bands + 2) > available) bands--;
+  // A cloud too large to hold its coefficients in one texture draws without them.
+  while (bands && cloud.count * bands * (bands + 2) > maxTextureSize * maxTextureSize) bands--;
+  const stride = bands * (bands + 2);
+  const shTexture = stride ? gl.createTexture() : null;
+  const shWidth = Math.max(1, Math.min(maxTextureSize, cloud.count * stride));
+  if (stride) {
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, shTexture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB32F, shWidth, Math.ceil(cloud.count * stride / shWidth), 0, gl.RGB, gl.FLOAT, null);
+  }
+
   // Offset is in source elements. A page with unaligned ends needs at
   // most three writes, and no padding or full-texture copy.
-  const uploadRows = (src: Float32Array | Uint32Array, width: number, texel: number, length: number, rgba: boolean) => {
-    const kind = rgba ? gl.RGBA : gl.RED_INTEGER, type = rgba ? gl.FLOAT : gl.UNSIGNED_INT;
+  const uploadRows = (src: Float32Array | Uint32Array, width: number, texel: number, length: number, channels: number, srcTexel = texel) => {
+    const kind = channels === 4 ? gl.RGBA : channels === 3 ? gl.RGB : gl.RED_INTEGER, type = channels > 1 ? gl.FLOAT : gl.UNSIGNED_INT;
     while (length > 0) {
       const x = texel % width;
       const w = Math.min(length, width - x);
       const h = w === width ? Math.floor(length / width) : 1;
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, x, Math.floor(texel / width), w, h, kind, type, src, texel * (rgba ? 4 : 1));
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, x, Math.floor(texel / width), w, h, kind, type, src, srcTexel * channels);
       texel += w*h;
+      srcTexel += w*h;
       length -= w*h;
     }
   };
   const uploadPacked = (start = 0, count = cloud.count) => {
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, dataTexture);
-    uploadRows(packed, dataWidth, start * 4, count * 4, true);
+    uploadRows(packed, dataWidth, start * 4, count * 4, 4);
+  };
+  const uploadSH = (next: ParsedSplatCloud, start = 0) => {
+    const rest = next.shRest;
+    if (!stride || !rest) return;
+    const values = packSplatSHDense(rest, next.count, Math.floor(rest.length / next.count / 3), stride);
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, shTexture);
+    uploadRows(values, shWidth, start * stride, next.count * stride, 3, 0);
   };
   const uploadOrder = (values: Uint32Array, count: number) => {
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, indexTexture);
-    uploadRows(values, indexWidth, 0, count, false);
+    uploadRows(values, indexWidth, 0, count, 1);
   };
-  if (!streaming) uploadPacked();
+  if (!streaming) { uploadPacked(); uploadSH(cloud); }
   gl.bindVertexArray(vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, cornerBuffer);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,1,1]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
   gl.bindVertexArray(null);
   const uniform = (name: string) => gl.getUniformLocation(program, name);
-  const uniforms = { view: uniform('view'), viewProj: uniform('viewProj'), focal: uniform('focal'), viewport: uniform('viewport'), data: uniform('splatData'), indices: uniform('sortedIndices'), dataWidth: uniform('dataWidth'), indexWidth: uniform('indexWidth') };
+  const uniforms = { view: uniform('view'), viewProj: uniform('viewProj'), focal: uniform('focal'), viewport: uniform('viewport'), data: uniform('splatData'), indices: uniform('sortedIndices'), dataWidth: uniform('dataWidth'), indexWidth: uniform('indexWidth'), sh: uniform('shData'), shBands: uniform('shBands'), shWidth: uniform('shWidth') };
   return {
     uploadPage(start: number, page: ParsedSplatCloud) {
       if (!visible) throw new Error('Splat pass is not streamed');
       checkedSplatRange(start, page.count, cloud.count);
       packSplatRecords(packed, page, start);
       uploadPacked(start, page.count);
+      uploadSH(page, start);
       positionsDirty = true;
     },
     selectPages(ranges: readonly SplatPageRange[]) {
@@ -188,6 +234,9 @@ export function createWebGLSplatPass(gl: WebGL2RenderingContext, cloud: ParsedSp
       gl.uniformMatrix4fv(uniforms.view, false, camera.view as Float32List);
       gl.uniformMatrix4fv(uniforms.viewProj, false, camera.viewProj as Float32List);
       gl.uniform2fv(uniforms.focal, camera.focal); gl.uniform2fv(uniforms.viewport, camera.viewport);
+      // Also without coefficients: a texture left on this unit must not reach the sampler.
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, shTexture);
+      gl.uniform1i(uniforms.sh, 2); gl.uniform1i(uniforms.shBands, bands); gl.uniform1i(uniforms.shWidth, shWidth);
       gl.enable(gl.DEPTH_TEST); gl.depthMask(false); gl.depthFunc(gl.LEQUAL);
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       let drawCount: number;
@@ -249,6 +298,6 @@ export function createWebGLSplatPass(gl: WebGL2RenderingContext, cloud: ParsedSp
       activeCloud = next; packSplatRecords(packed, next); positionsDirty = true;
       uploadPacked();
     },
-    dispose() { gl.deleteBuffer(cornerBuffer); gl.deleteVertexArray(vao); gl.deleteTexture(dataTexture); gl.deleteTexture(indexTexture); gl.deleteProgram(program); },
+    dispose() { gl.deleteBuffer(cornerBuffer); gl.deleteVertexArray(vao); gl.deleteTexture(dataTexture); gl.deleteTexture(indexTexture); gl.deleteTexture(shTexture); gl.deleteProgram(program); },
   };
 }

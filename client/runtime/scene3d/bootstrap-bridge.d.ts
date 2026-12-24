@@ -220,6 +220,21 @@ declare var sceneProjectedSegmentsBounds: any;
 declare var sceneQualityLadder: any;
 declare var sceneQuatToEulerXYZ: any;
 declare var sceneRehydrateModelsAfterCommand: any;
+// What scene-motion.ts and mount-parts.ts use from the scene core.
+declare var sceneApplyTransitionPatch: any;
+declare var sceneCancelEntryTransition: any;
+declare var sceneCloneData: any;
+declare var sceneCloneTransitionData: any;
+declare var sceneDefaultTransitionPatch: any;
+declare var sceneFindById: any;
+declare var sceneLoadMotion: any;
+declare var sceneMaterialLookup: any;
+declare var sceneNormalizeEntryByKind: any;
+declare var sceneStartEntryTransition: any;
+declare var sceneTransitionBuildDelta: any;
+declare var sceneTransitionKey: any;
+declare var sceneTransitionStatePatch: any;
+declare var sceneTransitionTimingForPhase: any;
 declare var sceneRenderCamera: any;
 declare var sceneViewportCamera: any;
 declare var sceneResolveMaterialUniforms: any;
@@ -243,6 +258,8 @@ declare var sceneStateObjectsWithMaterials: any;
 declare var sceneStatePointsWithMaterials: any;
 declare var sceneStateSprites: any;
 declare var sceneStateRibbons: any;
+declare var sceneStateSplats: any;
+declare var sceneShowSplatPoster: any;
 declare var sceneTRSToMat4: any;
 declare var sceneTRSToMat4Into: any;
 declare var sceneTypedFloatArray: any;
@@ -325,6 +342,7 @@ interface Window {
   __gosx_scene3d_ocean_fft_api: any;
   __gosx_scene3d_terrain_api: any;
   __gosx_scene3d_crowd_api: any;
+  __gosx_scene3d_hair_sss_wgpu_api: any;
   __gosx_scene3d_ribbon_api: any;
   __gosx_scene3d_ocean_fft_surface_gl: any;
   __gosx_elio_graph: any;
@@ -352,6 +370,7 @@ declare var sceneScreenToRay: any;
 
 declare function sceneSpecularBloomRequested(effects: any[]): boolean;
 declare function sceneSpecularBloomEffects(bundle: any, effects: any[], backend: string, unsupported: boolean, mount: any): any[];
+declare namespace sceneSpecularBloomEffects { var failed: Set<string>; }
 declare function setSharedSignalValue(name: string, value: any): any;
 
 declare var scenePrepareCrowdColors: any;

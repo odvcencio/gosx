@@ -72,6 +72,50 @@ and shares the table across panels. The first panel uploads the table
 when it becomes available. Anisotropic highlights and frames rendered
 before the table loads use a representative point on the panel.
 
+`Range` fades a panel out at that distance from its centre; 0 means no limit.
+`Decay` changes how the panel dims beyond 1 unit: 2 (the default) is the
+falloff of the panel itself, and `scene.Zero` stops it from fading. Point and
+spot lights use `Decay` the same way with or without a `Range`; their default
+is 2 and their default `Range` is no limit.
+
+## Add disk and tube lights
+
+`Environment.AreaLights` takes up to 32 rect, disk and tube lights. Both
+browser renderers draw them; a WebGL2 device with fewer than 1024 fragment
+uniform vectors draws the first 8.
+
+```go
+scene.Environment{AreaLights: []scene.AreaLight{{
+    Shape: scene.AreaLightTube, Position: scene.Vec3(0, 2, 0),
+    Tangent: scene.Vec3(1, 0, 0), Width: 2, Radius: 0.08,
+    Color: "#ffd9a0", Intensity: 6, CastShadow: true,
+}}}
+```
+
+`Color` is a hex or `rgb()` colour. An unknown colour or shape is reported in
+the console. `CastShadow` casts from the centre of the light, within 77 degrees
+of where it faces, and takes one of the two shadow maps that directional and
+spot lights share. When those lights hold both, the area light casts no shadow
+and the console says so. Terrain and crowds receive area lights too.
+
+## Draw hair strands
+
+`HairSSSConfig.Strands` are ribbons shaded with a Marschner model and lit by
+the first directional light, on WebGPU and WebGL2.
+
+```go
+scene.Environment{HairSSS: &scene.HairSSSConfig{
+    Enabled: true,
+    Strands: []scene.HairStrand{{Points: []scene.Vector3{
+        scene.Vec3(0, 1.4, 0), scene.Vec3(0, 0.7, 0.2), scene.Vec3(0, 0, 0.3),
+    }}},
+    HairMaterial: &scene.HairMaterial{Melanin: 0.3},
+}}
+```
+
+Setting any of `HairMarschner`, `Subsurface` or `LTCAreaLights` runs only the
+ones set. With none of them, all three run. Subsurface scattering needs WebGPU.
+
 ## Add directional ambient light
 
 A probe can make surfaces facing positive X look warmer and surfaces facing

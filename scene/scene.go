@@ -455,9 +455,11 @@ type Compression struct {
 	// during idle instead of competing with LCP and input setup.
 	ProgressiveDelayMS int `json:"progressiveDelayMS,omitempty"`
 
-	// LOD enables camera-distance-based level of detail. When true, the scene
-	// ships both preview and full resolution, and the client selects which to
-	// render based on each object's distance from the camera.
+	// LOD draws Points positions and InstancedMesh transforms at preview quality
+	// when their object, measured where it stands in the world (for an instanced
+	// mesh, the centre of its instances), is farther than LODThreshold, and at
+	// full quality when nearer. Point sizes and animation keys do not switch:
+	// they are preview only while a Progressive upgrade is waiting.
 	LOD          bool    `json:"lod,omitempty"`
 	LODThreshold float64 `json:"lodThreshold,omitempty"` // camera distance threshold; objects farther use preview. Default 20.
 }
@@ -544,7 +546,10 @@ type Node interface {
 	sceneNode()
 }
 
-// Group applies a transform to descendant nodes.
+// Group applies a transform to descendant nodes. A group that an AnimationClip
+// targets keeps its transform as a boundary that the clip moves. Compile accepts
+// such a target only for a group with Spin or one that FloatBehavior, Spin or
+// OrbitAround made.
 type Group struct {
 	ID       string
 	Position Vector3
@@ -557,6 +562,8 @@ type Group struct {
 	// It rotates descendants around this group's local origin.
 	Spin     Euler
 	Children []Node
+	// animated marks the groups the behavior helpers make for their clips.
+	animated bool
 }
 
 // Mesh lowers into one legacy scene object.
@@ -569,7 +576,8 @@ type Mesh struct {
 	// Scale is a leaf (non-hierarchical) scale applied to this mesh's own
 	// geometry. The zero value means unit scale so existing scenes are
 	// unaffected. Mesh scale does not propagate to Mesh.Children; Group.Scale
-	// is the hierarchical scale contract.
+	// is the hierarchical scale contract. The children of a mesh with an ID,
+	// or of one that moves by itself, move and turn with it.
 	Scale       Vector3
 	Pickable    *bool
 	Interactive bool
@@ -663,16 +671,16 @@ type Mesh struct {
 // len(Times)*Arity (the per-key components laid out contiguously). Arity selects
 // the component width: 1 (scalar, e.g. roughness/metalness), 3 (vec3, e.g. an
 // RGB color), or 4 (vec4/color, e.g. RGBA emissive). Interp is "LINEAR" (default)
-// or "STEP". Loop/Duration are advisory hints for the runtime player; the lowered
-// Track itself is keyframe-driven.
+// or "STEP". The uniform is a custom uniform of the node's own shader, or, for a
+// built-in material, one of color, emissive, roughness, metalness and opacity.
 type MaterialUniformAnim struct {
 	Uniform  string    // material uniform name (e.g. "emissive", "roughness")
 	Arity    int       // component width per key: 1, 3, or 4
 	Times    []float64 // keyframe times (seconds)
 	Values   []float64 // flat keyframe values, len == len(Times)*Arity
 	Interp   string    // "LINEAR" (default) or "STEP"
-	Loop     bool      // advisory: whether the runtime should loop this animation
-	Duration float64   // advisory: total clip duration (seconds)
+	Loop     bool      // start again after one pass; false holds the last value
+	Duration float64   // length of one pass in seconds; 0 ends at the last of Times
 
 	// Spring and Oscillator are optional procedural generators that REPLACE the
 	// keyframe (Times/Values) path when set. They lower to a motion.Generator
@@ -712,6 +720,8 @@ type MaterialOscillatorAnim struct {
 // minimum camera distance at which Node becomes active; the next level's
 // Distance becomes this level's maximum distance.
 type LODLevel struct {
+	// Distance is how far the camera is from the level's object, where it stands
+	// in the world, when this level starts. Less than 0 means 0, the default.
 	Distance float64
 	Node     Node
 }
@@ -914,11 +924,16 @@ type MeshInstance struct {
 
 // ComputeParticles declares a GPU-computed particle system.
 type ComputeParticles struct {
-	ID         string
-	Count      int
-	Emitter    ParticleEmitter
-	Forces     []ParticleForce
-	Material   ParticleMaterial
+	ID string
+	// Count is the number of particles. WebGPU simulates them on the GPU. The
+	// other backends simulate on the CPU and stop at 10000.
+	Count    int
+	Emitter  ParticleEmitter
+	Forces   []ParticleForce
+	Material ParticleMaterial
+	// Bounds is the farthest a particle may travel from the emitter, in world
+	// units. A particle that leaves it ends (Emitter.Once) or starts again.
+	// Zero, the default, sets no limit.
 	Bounds     float64
 	Transition Transition
 	InState    *ComputeParticlesProps
@@ -1197,23 +1212,35 @@ type WaterObjectDisplacementEvent struct {
 }
 
 type ParticleEmitter struct {
-	Kind     string // "point", "sphere", "disc", "spiral"
+	// Kind is "point" (the default), "sphere", "disc" or "spiral". The browser
+	// treats another word as "point" and logs a warning.
+	Kind     string
 	Position Vector3
 	Rotation Euler
 	Spin     Euler // procedural rotation (radians per second)
 	Radius   float64
 	Rate     float64
 	Lifetime float64
-	Arms     int
-	Wind     float64
-	Scatter  float64
-	Once     bool
+	// Arms is the number of spiral arms.
+	Arms int
+	// Wind twists the arms of a "spiral" emitter, in radians from centre to rim.
+	Wind float64
+	// Scatter jitters each birth position by up to half of Scatter times Radius
+	// on every axis (times 1 when Radius is zero). A "spiral" scales the jitter
+	// by the particle's own distance from the centre. Zero, the default, adds none.
+	Scatter float64
+	// Once lets each particle live a single time instead of starting again.
+	Once bool
 }
 
 type ParticleForce struct {
-	Kind      string // "gravity", "wind", "turbulence", "orbit", "drag", "radial"/"eject"
+	// Kind is "gravity" (also the empty string), "wind", "turbulence", "orbit",
+	// "drag" or "radial"/"eject", or a kind registered in the browser. Another
+	// word acts as gravity and logs a warning.
+	Kind      string
 	Strength  float64
 	Direction Vector3
+	// Frequency sets how fine the "turbulence" pattern is. Zero means 1.
 	Frequency float64
 }
 
@@ -1496,13 +1523,14 @@ type Model struct {
 // renderer surface is a thin alpha-blended plane so decals work across WebGL
 // and canvas fallbacks without introducing a geometry clipping pass.
 type Decal struct {
-	ID         string
-	Src        string
-	Color      string
-	Position   Vector3
-	Rotation   Euler
-	Width      float64
-	Height     float64
+	ID       string
+	Src      string
+	Color    string
+	Position Vector3
+	Rotation Euler
+	Width    float64
+	Height   float64
+	// Opacity is 0..1; zero means 1. scene.Zero hides the decal.
 	Opacity    float64
 	Pickable   *bool
 	DepthWrite *bool
@@ -1542,11 +1570,15 @@ type DirectionalLight struct {
 
 // PointLight adds a positioned scene light with optional range falloff.
 type PointLight struct {
-	ID             string
-	Color          string
-	Intensity      float64
-	Position       Vector3
-	Range          float64
+	ID        string
+	Color     string
+	Intensity float64
+	Position  Vector3
+	// Range is the distance at which the light fades out; 0 (the default) means
+	// no limit.
+	Range float64
+	// Decay is the exponent of the falloff with distance; 0 means 2, the inverse
+	// square law, and Zero keeps the light constant up to Range.
 	Decay          float64
 	CastShadow     bool
 	ShadowBias     float64
@@ -1560,14 +1592,20 @@ type PointLight struct {
 
 // SpotLight adds a positioned cone light with falloff.
 type SpotLight struct {
-	ID             string
-	Color          string
-	Intensity      float64
-	Position       Vector3
-	Direction      Vector3
-	Angle          float64 // outer cone angle in radians
-	Penumbra       float64 // 0 = hard edge, 1 = fully soft
-	Range          float64
+	ID        string
+	Color     string
+	Intensity float64
+	Position  Vector3
+	Direction Vector3
+	// Angle is the angle in radians between the axis and the edge of the cone; 0
+	// means pi/6 (30 degrees).
+	Angle    float64
+	Penumbra float64 // 0 = hard edge, 1 = fully soft
+	// Range is the distance at which the light fades out; 0 (the default) means
+	// no limit.
+	Range float64
+	// Decay is the exponent of the falloff with distance; 0 means 2, the inverse
+	// square law, and Zero keeps the light constant up to Range.
 	Decay          float64
 	CastShadow     bool
 	ShadowBias     float64
@@ -1591,18 +1629,22 @@ type HemisphereLight struct {
 	Live        []string
 }
 
-// RectAreaLight emits from one side, along Direction. WebGPU integrates
-// the rectangular diffuse footprint and uses fitted GGX tables for isotropic
-// highlights. WebGL2 approximates the panel with a point light.
+// RectAreaLight emits from one side, along Direction. WebGPU and WebGL2
+// integrate the rectangle for diffuse light and use fitted GGX tables for
+// isotropic highlights.
 type RectAreaLight struct {
-	ID         string
-	Color      string
-	Intensity  float64
-	Position   Vector3
-	Direction  Vector3
-	Width      float64
-	Height     float64
-	Range      float64
+	ID        string
+	Color     string
+	Intensity float64
+	Position  Vector3
+	Direction Vector3
+	Width     float64
+	Height    float64
+	// Range is the distance from the centre at which the light fades out; 0 (the
+	// default) means no limit.
+	Range float64
+	// Decay is the exponent of the falloff beyond 1 unit from the centre; 0 means
+	// 2, the falloff of the panel itself, and Zero keeps it from fading.
 	Decay      float64
 	Transition Transition
 	InState    *LightProps
@@ -1836,6 +1878,7 @@ type CustomMaterial struct {
 	VertexWGSL        string
 	FragmentWGSL      string
 	// SpecularFragment variants preserve coverage while writing color0/specular1.
+	// The WGSL one names its entry point fragmentMainSpecular.
 	SpecularFragmentGLSL string
 	SpecularFragmentWGSL string
 	Uniforms             map[string]any
@@ -2026,18 +2069,21 @@ type pendingLabel struct {
 	path   *graphPath
 	label  Label
 	parent worldTransform
+	band   LODBandIR
 }
 
 type pendingSprite struct {
 	path   *graphPath
 	sprite Sprite
 	parent worldTransform
+	band   LODBandIR
 }
 
 type pendingHTML struct {
 	path   *graphPath
 	html   HTML
 	parent worldTransform
+	band   LODBandIR
 }
 
 type graphLowerer struct {
@@ -2060,7 +2106,9 @@ type graphLowerer struct {
 	// write, which interleaves lights, points, clips, and other node kinds), so
 	// lowerAnimationClip resolves each TargetNode back to its stable node ID
 	// here instead of letting consumers guess from flattened renderable arrays.
-	rootNodes            []Node
+	rootNodes []Node
+	// targeted holds the node IDs that animation clips move.
+	targeted             map[string]bool
 	pending              []pendingLabel
 	pendingSprites       []pendingSprite
 	ribbons              []RibbonIR
@@ -2069,6 +2117,7 @@ type graphLowerer struct {
 	anchors              map[string]worldTransform
 	nextObjectID         int
 	nextLabelID          int
+	nextRibbonID         int
 	nextSpriteID         int
 	nextInteractiveOrder int
 	nextHTMLID           int
@@ -3022,7 +3071,7 @@ func retainedGroupID(raw string, next *int) string {
 }
 
 func (l *graphLowerer) lowerGroup(group Group, parent worldTransform) {
-	if group.Spin != (Euler{}) || parent.ParentNode != "" {
+	if group.Spin != (Euler{}) || parent.ParentNode != "" || l.targeted[strings.TrimSpace(group.ID)] {
 		group.ID = retainedGroupID(group.ID, &l.nextGroupID)
 		l.validation.record(l.path, group.ID, true)
 		l.lowerRetainedGroup(group, parent)
@@ -3066,8 +3115,7 @@ func (l *graphLowerer) lowerLODGroup(group LODGroup, parent worldTransform) {
 		if level.Node == nil {
 			continue
 		}
-		startObjects := len(l.objects)
-		startModels := len(l.models)
+		start := l.lodStarts()
 		l.lowerNode(level.Node, world)
 		minDistance := level.Distance
 		if minDistance < 0 {
@@ -3080,23 +3128,23 @@ func (l *graphLowerer) lowerLODGroup(group LODGroup, parent worldTransform) {
 				maxDistance = 0
 			}
 		}
-		l.annotateLODRecords(startObjects, startModels, id, index, minDistance, maxDistance)
+		center := l.worldPoint(world)
+		l.annotateLODRecords(start, LODBandIR{
+			LODGroup: id, LODLevel: index, LODMinDistance: minDistance, LODMaxDistance: maxDistance,
+			LODCenter: &[3]float64{center.X, center.Y, center.Z},
+		})
 	}
 }
 
-func (l *graphLowerer) annotateLODRecords(startObjects, startModels int, group string, level int, minDistance, maxDistance float64) {
-	for i := startObjects; i < len(l.objects); i++ {
-		l.objects[i].LODGroup = group
-		l.objects[i].LODLevel = level
-		l.objects[i].LODMinDistance = minDistance
-		l.objects[i].LODMaxDistance = maxDistance
+// worldPoint is where an anchor sits in the world as the scene is authored.
+// Under a retained boundary its own position is relative to that boundary.
+func (l *graphLowerer) worldPoint(anchor worldTransform) Vector3 {
+	if anchor.ParentNode != "" {
+		if matrices, err := GroupWorldMatrices(l.groups, 0); err == nil {
+			return affinePoint(matrices[anchor.ParentNode], anchor.Position)
+		}
 	}
-	for i := startModels; i < len(l.models); i++ {
-		l.models[i].LODGroup = group
-		l.models[i].LODLevel = level
-		l.models[i].LODMinDistance = minDistance
-		l.models[i].LODMaxDistance = maxDistance
-	}
+	return anchor.Position
 }
 
 func (l *graphLowerer) lowerDecal(decal Decal, parent worldTransform) {
@@ -3289,7 +3337,7 @@ func (l *graphLowerer) lowerTransformControls(control TransformControls, parent 
 	position := control.Position
 	if target := strings.TrimSpace(control.Target); target != "" {
 		if anchor, ok := l.anchors[target]; ok {
-			position = anchor.Position
+			position = l.worldPoint(anchor)
 		} else if l.validation != nil {
 			l.validation.err = fmt.Errorf("scene: unresolved reference %q at %s: target must name an anchored node that appears before the controls", target, l.path)
 			return
@@ -3479,6 +3527,13 @@ func (l *graphLowerer) lowerMesh(mesh Mesh, parent worldTransform) {
 	l.validation.record(l.path, id, true)
 	l.objects = append(l.objects, record)
 	l.anchors[id] = world
+	// A command or a tween can move any mesh that has an ID, at any time.
+	moves := strings.TrimSpace(mesh.ID) != "" || mesh.Spin != (Euler{}) || mesh.Drift != (Vector3{}) || mesh.RigidBody != nil ||
+		len(record.Live) > 0 || record.InState != nil || mesh.Transition != (Transition{}) || l.targeted[id]
+	if moves && len(mesh.Children) > 0 {
+		l.followChildren(mesh, id, parent, world)
+		return
+	}
 	for _, child := range mesh.Children {
 		l.lowerNode(child, world)
 	}
@@ -4234,7 +4289,7 @@ func (l *graphLowerer) lowerModel(model Model, parent worldTransform) {
 	record.Attachments = lowerAttachments(model.Attachments)
 	record.JointScales = positiveJointScales(model.JointScales)
 	l.materialTracks = append(l.materialTracks, materialMotionTracks(model.MaterialAnims, "model:"+id)...)
-	l.validation.record(l.path, id, false)
+	l.validation.record(l.path, id, true)
 	l.models = append(l.models, record)
 	l.anchors[id] = world
 }
@@ -4371,6 +4426,7 @@ func (l *graphLowerer) resolveLabels() []LabelIR {
 	out := make([]LabelIR, 0, len(l.pending))
 	for _, item := range l.pending {
 		if record, ok := l.resolveLabel(item); ok {
+			record.LODBandIR = item.band
 			l.validation.record(item.path, record.ID, false)
 			out = append(out, record)
 		}
@@ -4385,6 +4441,7 @@ func (l *graphLowerer) resolveSprites() []SpriteIR {
 	out := make([]SpriteIR, 0, len(l.pendingSprites))
 	for _, item := range l.pendingSprites {
 		if record, ok := l.resolveSprite(item); ok {
+			record.LODBandIR = item.band
 			l.validation.record(item.path, record.ID, false)
 			out = append(out, record)
 		}
@@ -4399,6 +4456,7 @@ func (l *graphLowerer) resolveHTML() []HTMLIR {
 	out := make([]HTMLIR, 0, len(l.pendingHTML))
 	for _, item := range l.pendingHTML {
 		if record, ok := l.resolveHTMLNode(item); ok {
+			record.LODBandIR = item.band
 			l.validation.record(item.path, record.ID, false)
 			out = append(out, record)
 		}
@@ -5542,6 +5600,8 @@ func applyMaterialToComputeParticlesIR(record *ComputeParticlesIR, m CustomMater
 	record.RenderFragment = strings.TrimSpace(m.FragmentGLSL)
 	record.RenderVertexWGSL = strings.TrimSpace(m.VertexWGSL)
 	record.RenderFragmentWGSL = strings.TrimSpace(m.FragmentWGSL)
+	record.RenderSpecularFragment = strings.TrimSpace(m.SpecularFragmentGLSL)
+	record.RenderSpecularFragmentWGSL = strings.TrimSpace(m.SpecularFragmentWGSL)
 	record.RenderUniforms = cloneSceneAnyMap(m.Uniforms)
 	record.RenderShaderBackend = strings.TrimSpace(m.ShaderBackend)
 	record.RenderShaderLayout = cloneSceneAnyMap(m.ShaderLayout)

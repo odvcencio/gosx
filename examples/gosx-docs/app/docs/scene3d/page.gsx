@@ -320,11 +320,18 @@ func Page() Node {
 							<td>no</td>
 							<td>no</td>
 						</tr>
+						<tr>
+							<th scope="row">elio-vfx</th>
+							<td>yes</td>
+							<td>no</td>
+							<td>no</td>
+							<td>no</td>
+						</tr>
 					</tbody>
 				</table>
 			</div>
 			<p>
-				Read the table plainly. The legacy environment-map path is present on both GPU backends. Prepared split-sum IBL is supported on both GPU backends. WebGL2 stores shadow cascades in depth texture arrays so that the PBR shader fits the minimum 16 fragment texture units, and the renderer adds a VAO/UBO turbo path plus parity passes for Extended PBR, GTAO, SSR, Shadow Atlas, RCAS, and WBOIT. <span class="inline-code">many-lights</span>, <span class="inline-code">temporal-upscale</span> (<span class="inline-code">TAA.Upscale</span>), and <span class="inline-code">mip-streaming</span> (<span class="inline-code">GoSXMipChain</span> BC7 mip streaming) are WebGPU-only capabilities. Compute particles degrade to a CPU mirror on WebGL2. Dashed-line styling is not faithful on either GPU backend; Canvas2D is the backend that implements the dash pattern. Skinning, water simulation, and GPU picking exclude Canvas2D.
+				Read the table plainly. The legacy environment-map path is present on both GPU backends. Prepared split-sum IBL is supported on both GPU backends. WebGL2 stores shadow cascades in depth texture arrays so that the PBR shader fits the minimum 16 fragment texture units, and the renderer adds a VAO/UBO turbo path plus parity passes for Extended PBR, GTAO, SSR, Shadow Atlas, RCAS, and WBOIT. <span class="inline-code">many-lights</span>, <span class="inline-code">temporal-upscale</span> (<span class="inline-code">TAA.Upscale</span>), and <span class="inline-code">mip-streaming</span> (<span class="inline-code">GoSXMipChain</span> BC7 mip streaming) are WebGPU-only capabilities, and so is <span class="inline-code">elio-vfx</span> (<span class="inline-code">Environment.ElioVFX</span>, which needs compute shaders). Compute particles degrade to a CPU mirror on WebGL2. Dashed-line styling is not faithful on either GPU backend; Canvas2D is the backend that implements the dash pattern. Skinning, water simulation, and GPU picking exclude Canvas2D.
 			</p>
 			<h3>Gate a scene to WebGPU on purpose</h3>
 			<p>
@@ -711,21 +718,13 @@ func Page() Node {
 				The old hard cap of 8 lights is also gone. The light storage buffer starts at 8 entries and doubles on demand up to 256, and enabling <span class="inline-code">Environment.ClusteredLighting</span> activates <span class="inline-code">FeatureManyLights</span> view-space clustered lighting on WebGPU (falling back to forward lights on WebGL2). Past 256 lights the runtime reports the overflow instead of dropping lights in silence.
 			</p>
 			{CodeBlock("go", data.sample018)}
-			<h3>Two honest shortfalls remain</h3>
+			<h3>Range, decay and area lights</h3>
 			<p>
-				Both shortfalls report themselves through the capability system, so tooling sees them.
+				A point or spot light falls off by the inverse square of the distance unless <span class="inline-code">Decay</span> says otherwise, and reaches any distance unless <span class="inline-code">Range</span> ends it. A <span class="inline-code">RectAreaLight</span> integrates its rectangle on WebGPU and WebGL2; <span class="inline-code">Range</span> fades it out and <span class="inline-code">Decay</span> changes how fast it dims beyond 1 unit.
 			</p>
-			<ul>
-				<li>
-					<strong>Rect-area specular.</strong>
-					The diffuse half is exact: the WebGPU shader evaluates the analytic polygon form factor over the four world corners. The specular half substitutes a representative-point lobe for the fitted linearly transformed cosine (LTC) tables. Energy lands in roughly the right place. The highlight shape is wrong on glossy surfaces. On WebGL2 a rect-area light has no shape at all; it draws as a point light, and Width and Height stop at the IR.
-				</li>
-				<li>
-					<strong>Light-probe spherical harmonics.</strong>
-					<span class="inline-code">LightProbe.Coefficients</span>
-					reaches the IR, and then no renderer reads it. Both GPU backends fold a probe into a flat ambient term built from Color and Intensity. Ambient is the right fold — a probe carries no position, so a point light would invent a falloff — but it is not a spherical-harmonic evaluation.
-				</li>
-			</ul>
+			<p>
+				<span class="inline-code">Environment.AreaLights</span> adds up to 32 rect, disk and tube lights on both renderers. <span class="inline-code">CastShadow</span> takes one of the two shadow maps that directional and spot lights share, and casts from the centre of the light.
+			</p>
 		</section>
 		<section id="shadows">
 			<h2>Shadows</h2>
@@ -920,6 +919,13 @@ func Page() Node {
 				and
 				<span class="inline-code">OutState</span>
 				are partial prop bags of pointer fields, so an unset field means "do not change this".
+			</p>
+			<p>
+				A node enters from its
+				<span class="inline-code">InState</span>
+				when the scene mounts or a command creates it, and plays to its
+				<span class="inline-code">OutState</span>
+				when a command removes it. Without a state, a timed phase fades the node; a light dims instead.
 			</p>
 			{CodeBlock("go", data.sample024)}
 			<p>

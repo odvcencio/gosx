@@ -87,8 +87,46 @@ component SlotControl(props: SlotControlProps) {
   - `field/gpu_wire.go` (`PackTexture3DData`, `NewSteeringBridge`) aligns `texture_3d` voxel uploads to 256-byte WebGPU row pitch with zero CPU readback for crowd/foliage steering.
 - **Procedural `.elio` Material & Terrain Synth (`assetpipe/synth`)**:
   - `synth.Compile(&recipe)` and `synth.EncodeBinary(&recipe)` compile compact (< 2 KiB `"ELSY"` v1) DAG recipes (`OpPerlin`, `OpFBM`, `OpVoronoi`, `OpWarp`, `OpBlend`, `OpColorRamp`, `OpLevels`, `OpTerrainSplat`) with automatic height-derived normal, roughness, and AO channels (`OpNormalFromHeight`, `OpRoughnessFromHeight`, `OpAOFromHeight`).
+  - The browser builds the textures on WebGPU and WebGL2 from the recipes in `scene.ElioSynthConfig.Recipes`, and a material takes them by name:
+
+    ```go
+    stone := scene.SynthTexture(recipe.Name) // "elio-synth://<name>"
+    props := scene.Props{
+        Environment: scene.Environment{ElioSynth: &scene.ElioSynthConfig{
+            Enabled: true, NormalMap: true, ORMMap: true, GenerateMips: true,
+            Recipes: []any{recipe},
+        }},
+        Graph: scene.NewGraph(scene.Mesh{
+            Geometry: scene.BoxGeometry{Width: 2, Height: 2, Depth: 2},
+            Material: scene.StandardMaterial{Roughness: 1, Texture: stone},
+        }),
+    }
+    ```
+
+    `NormalMap` and `ORMMap` fill the other map slots of a material whose `Texture` names a recipe. `Resolution` (default 512) applies to recipes without one, and `Format` is `rgba8unorm` or `rgba16float`. A texture that names a recipe stays empty, and the server logs it, unless `ElioSynth` is enabled.
 
 ---
+
+### Elio VFX particle fountain
+
+`scene.ElioVFXConfig` adds particles that are simulated on the GPU. It needs compute shaders, so it draws on WebGPU only. A scene that turns it on reports `elio-vfx` under `backendCaps.degraded.webgl`.
+
+```go
+floor := 0.0
+props := scene.Props{Environment: scene.Environment{ElioVFX: &scene.ElioVFXConfig{
+    Enabled:        true,
+    Position:       scene.Vec3(0, 2, 0),
+    Rate:           800, // particles each second
+    Color:          "orange",
+    Floor:          &floor,
+    DepthCollision: true, // bounce off what the camera sees
+    RibbonTrails:   true,
+    XPBDCloth:      true,
+    Cloth:          scene.ElioCloth{Position: scene.Vec3(2, 3, 0)},
+}}}
+```
+
+Each part is off until its field turns it on. The Go comments on `ElioVFXConfig` give every default and limit.
 
 ## 5. Content-Gated Rendering: VisBuffer, VSM, TAAU, Hair/SSS, GI & Path Tracer (`scene`, `island`, `assetpipe/meshlet`)
 
@@ -331,6 +369,8 @@ A chain with bloom also holds one set of small glow and streak textures, shared 
 ## 6. 64-Bit Floating Origin, World Streaming, Physics, Motion & 3D NavMesh
 
 - **64-Bit Floating Origin & World Streaming (`scene/world_stream.go`, `assetpipe/worldstream`, `assetpipe/hlod`, `assetpipe/impostor`)**:
+  - `Environment.FloatingOrigin` draws the scene relative to an origin that follows the camera, on WebGL2 and WebGPU. Positions in the scene stay world coordinates. Groups, instances, lights, shadows, ribbons and the camera move with it, and the camera, picks and gizmo drags are still reported in world coordinates. A model keeps the precision of its own placement (about 1 cm at 100 km). Deformable simulations, GPU particle and water state, and environment heights such as fog or ocean level are not moved when the origin moves.
+  - `Environment.WorldStream` with a `ManifestURI` streams a partitioned world: the models of the cells near the camera, then each cell's HLOD proxy (`assetpipe/hlod`, in one plain material), then impostor billboards (`assetpipe/impostor`, the nearest view). Raise the camera's `Far` to see them. An impostor atlas is read as an 8 x 8 hemisphere grid of 1024 px with 2 px padding; add `#grid=4&size=128&padding=2&mode=full-sphere` to its URI for another. The Go comments give each field's range and default.
   - `scene.NewFloatingOriginState(scene.DefaultFloatingOriginConfig())` maintains 512 m cell coordinates with a 1024 m shift threshold + 128 m hysteresis (`Update`, `RebasePoint`, `RebasePoint64`, `ComputeLocalModelMatrix`, `ComputeLocalViewMatrix`, and 32-byte `PackCellOffsetRecord`).
   - `worldstream.BuildWorldStreamManifest` partitions world placements into deterministic `WorldCell` manifests (`"GWS1"` binary or JSON) with HLOD (`DefaultHLODDistance = 512`) and octahedral impostor (`DefaultImpostorDistance = 1536`) tiers, ranked at runtime via `worldstream.RankCellsForCamera`.
 - **Deterministic CCD & Active Ragdolls (`physics/ccd.go`, `physics/ragdoll.go`)**:

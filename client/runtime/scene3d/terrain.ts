@@ -363,6 +363,10 @@ function sceneTerrainKey(ir: any): string {
   return [ir.id, ir.columns, ir.rows, ir.src || "", ir.heights ? ir.heights.length : 0, ir.minX, ir.minZ, ir.sizeX, ir.sizeZ, ir.baseY, ir.heightScale, ir.levels, ir.spacing].join("|");
 }
 
+function sceneTerrainLook(ir: any): string {
+  return JSON.stringify([ir.layers, ir.splat, ir.pixelError, ir.triplanarSlope]);
+}
+
 // sceneTerrainModelFor caches the decoded model on the backend resource record.
 // A src terrain fetches its samples once and reports "pending" until they land.
 // The structural key cannot see replacement heights of the same length, so the
@@ -371,7 +375,15 @@ function sceneTerrainKey(ir: any): string {
 function sceneTerrainModelFor(res: any, ir: any): any {
   const key = sceneTerrainKey(ir);
   const source = typeof ir.heights === "string" && ir.heights ? ir.heights : "";
-  if (res.modelKey === key && res.modelSource === source) return res.model;
+  if (res.modelKey === key && res.modelSource === source) {
+    // A live update can change the look alone. A new model object makes both
+    // backends upload it again.
+    if (res.model && res.model.ir !== ir) {
+      if (sceneTerrainLook(res.model.ir) !== sceneTerrainLook(ir)) res.model = Object.assign({}, res.model, { ir });
+      else res.model.ir = ir;
+    }
+    return res.model;
+  }
   {
     res.modelKey = key; res.modelSource = source; res.model = null; res.modelError = "";
     const count = Math.floor(ir.columns) * Math.floor(ir.rows);
@@ -492,15 +504,17 @@ function sceneWindGust(state: ArrayLike<number>, x: number, z: number, t: number
   return 1 + state[4] * Math.sin(phase);
 }
 
-// sceneTerrainBands keeps the scatter batches (scene.Scatter) whose distance
-// band holds the camera's distance to their cell centre; unbanded meshes pass.
+// sceneTerrainBands keeps the records (scatter batches and level-of-detail
+// members) whose distance band holds the camera's distance to their centre;
+// records without a band pass.
 // The scene core calls it while it builds each render bundle.
 function sceneTerrainBands(meshes: any[], camera: any): any[] {
   if (!Array.isArray(meshes) || !meshes.some(function(mesh: any) { return mesh && mesh.lodGroup; })) return meshes;
   const cx = sceneTerrainNumber(camera && camera.x, 0), cy = sceneTerrainNumber(camera && camera.y, 0), cz = sceneTerrainNumber(camera && camera.z, 0);
   return meshes.filter(function(mesh: any) {
     if (!mesh || !mesh.lodGroup) return true;
-    const d = Math.hypot(sceneTerrainNumber(mesh.x, 0) - cx, sceneTerrainNumber(mesh.y, 0) - cy, sceneTerrainNumber(mesh.z, 0) - cz);
+    const at = mesh.lodCenter || mesh;
+    const d = Math.hypot(sceneTerrainNumber(at.x, 0) - cx, sceneTerrainNumber(at.y, 0) - cy, sceneTerrainNumber(at.z, 0) - cz);
     const far = sceneTerrainNumber(mesh.lodMaxDistance, 0);
     return d + 0.0001 >= sceneTerrainNumber(mesh.lodMinDistance, 0) && (!(far > 0) || d < far);
   });

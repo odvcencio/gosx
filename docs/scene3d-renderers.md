@@ -30,6 +30,7 @@ Native is the Go renderer in `render/bundle`, which draws `scene/preview` images
 | --- | --- | --- | --- | --- |
 | clustered-lighting | supported | unsupported | unsupported | unsupported |
 | compute-particles | supported | unsupported | unsupported | partial |
+| elio-vfx | supported | unsupported | unsupported | unsupported |
 | environment-map | supported | supported | unsupported | partial |
 | environment-probes | supported | unsupported | unsupported | unsupported |
 | gpu-cull | supported | unsupported | unsupported | partial |
@@ -60,6 +61,7 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | --- | --- | --- |
 | clustered-lighting | unsupported | every light is shaded for every pixel, without light clusters |
 | compute-particles | partial | a program that renders many frames sees particles; a one-frame preview does not. Authored kernels, emitter shapes and alpha blending are ignored |
+| elio-vfx | unsupported | the particle fountain is not simulated or drawn |
 | environment-map | partial | the program must register a KTX2 cube; other sources are replaced by colors made from the file name |
 | environment-probes | unsupported | no probe data is loaded or blended |
 | gpu-cull | partial | a built-in kernel culls instances; an authored kernel is ignored |

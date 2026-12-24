@@ -52,7 +52,7 @@ function wgpuLazyWorldOrigin(s: any, bundle: any, env: any, frame: any): void {
 }
 function wgpuLazySynth(s: any, encoder: any, bundle: any, env: any): void {
   if (!wgpuLazyFlag(env.elioSynth)) return;
-  wgpuLazyGlobal("elio_synth_api")?.ensureSynthesizedMaterials?.({ owner: s, device: s.device, encoder, bundle, environment: env, config: env.elioSynth });
+  wgpuLazyGlobal("elio_synth_api")?.ensureSynthesizedMaterials?.({ owner: s, device: s.device, encoder, bundle, environment: env, config: env.elioSynth, textureCache: s.gpuRes?.textureCache });
 }
 
 function wgpuLazyVisVSM(s: any, encoder: any, bundle: any, env: any, frame: any): any {
@@ -118,7 +118,8 @@ function wgpuLazyMainPass(s: any, pass: any, f: any, target: any): void { // C2:
   const env = f?.bundle?.environment; if (s?.device && pass && env && target) for (const [k, g, m] of [["planarReflector", "planar_reflector", "PlanarReflector"], ["foliage", "foliage", "Foliage"], ["waterWakes", "water_wakes", "WaterWakes"]]) if (wgpuLazyFlag(env[k])) wgpuLazyGlobal(g + "_api")?.["draw" + m + "MainPass"]?.(wgpuLazyCtx(s, null, env, f, null, { pass, target, frameUniforms: s.gpuRes?.frameUniformBuffer, lighting: wgpuLazyLighting(s), lightBuffer: s.gpuRes?.lightStorageBuffer, imageLight: wgpuLazyImageLight(s) }));
 }
 function wgpuLazyParticlePass(s: any, pass: any, f: any, target: any): void { // Late in the main pass, after everything that writes depth or blends over.
-  const env = f?.bundle?.environment;
+  const env = f?.bundle?.environment; // Materials drawn above may have asked for recipe textures.
+  if (s?.device && pass && wgpuLazyFlag(env?.elioSynth)) wgpuLazyGlobal("elio_synth_api")?.fillTextures?.(s.device, s.gpuRes?.textureCache, env.elioSynth);
   if (s?.device && pass && wgpuLazyFlag(env?.selenaEffect)) wgpuLazyGlobal("selena_effect_api")?.drawSelenaEffectMainPass?.(wgpuLazyCtx(s, null, env, f, null, { pass, target }));
 }
 function wgpuLazyCtx(s: any, encoder: any, env: any, f: any, colorView: any, extra?: any): any {
@@ -202,6 +203,7 @@ function wgpuLazyPreFrame(s: any, encoder: any, bundle: any, frame: any): any {
   const env = bundle && bundle.environment;
   if (!s || !s.device || !env) return null;
   wgpuLazyWarmIDB(s, env, frame?.pipelineManifest || bundle?.pipelineWarmupManifest || env?.pipelineIDBCache?.manifest || s._gosxPipelineManifestForWarmup); wgpuLazyWorldOrigin(s, bundle, env, frame); wgpuLazySynth(s, encoder, bundle, env);
+  if (s._gosxElioVFX && !wgpuLazyFlag(env.elioVFX)) { s._gosxElioVFX = false; wgpuLazyGlobal("elio_vfx_api")?.disposeDevice?.(s); } // turned off
   for (const [k, g, m] of [["studioIBL", "studio_ibl", "StudioIBL"], ["planarReflector", "planar_reflector", "PlanarReflector"], ["gpuDriven", "gpu_driven", "GPUDriven"], ["foliage", "foliage", "Foliage"]]) // simulations run before what reads them is drawn
     if (wgpuLazyFlag(env[k])) wgpuLazyGlobal(g + "_api")?.["render" + m + "Frame"]?.(wgpuLazyFeatureCtx(s, k, frame, wgpuLazyCtx(s, encoder, env, frame, null)));
     else if ((k === "studioIBL" && s._gosxStudioIBL) || (k === "planarReflector" && s._gosxPlanarReflector) || (k === "foliage" && s._gosxFoliageState) || (k === "gpuDriven" && s._gosxGPUDrivenState)) wgpuLazyGlobal(g + "_api")?.["dispose" + m]?.(s); // turned off
@@ -224,6 +226,7 @@ function wgpuLazyGISharedHiZ(s: any, f: any, radianceCascadeView: any): any {
 }
 function wgpuLazyElioVFX(s: any, encoder: any, f: any, env: any, hdr: any): void {
   const depth = f.samples <= 1 ? f.depthView : f.resolvedDepthView !== f.depthView ? f.resolvedDepthView : null;
+  s._gosxElioVFX = true;
   wgpuLazyGlobal("elio_vfx_api")?.stepAndRenderVFX?.(wgpuLazyCtx(s, encoder, env, f, hdr, {
     config: env.elioVFX, dt: f.dt, time: f.time, targetFormat: f.targetFormat, sampleCount: 1,
     depthView: depth, depthAttachmentView: depth,
@@ -244,7 +247,7 @@ function wgpuLazyPostFrame(s: any, encoder: any, f: any): any {
     if (r && r.rendered !== false && (r.outputView || r.colorView)) active = r.outputView || r.colorView;
   };
   if ((wgpuLazyFlag(env.wboit) || f.bundle.wboit === true) && !s.postProcessor?.wboitPass) step("wboit_wgpu_api", "renderTransparentPass");
-  if (wgpuLazyFlag(env.hairSSS) || (env.areaLights && env.areaLights.length)) step("hair_sss_wgpu_api", "renderHairSSSFrame", { config: env.hairSSS, areaLights: env.areaLights });
+  if (wgpuLazyFlag(env.hairSSS) || (env.areaLights && env.areaLights.length)) step("hair_sss_wgpu_api", "renderHairSSSFrame", { config: env.hairSSS, areaLights: env.areaLights, areaShadows: f.areaShadows });
   if (wgpuLazyFlag(env.gi)) step("gi_wgpu_api", "renderGIFrame", Object.assign({ config: env.gi }, wgpuLazyGISharedHiZ(s, f, radianceCascadeView)));
   if (wgpuLazyFlag(env.pathTracer)) step("pathtracer_wgpu_api", "renderPathTracerFrame", { config: env.pathTracer, radianceCascadeView, historyViewProj: f.historyViewProj });
   // Later passes draw into the scene target and check its texture identity, so copy a feature's own output back.

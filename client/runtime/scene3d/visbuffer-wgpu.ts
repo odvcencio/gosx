@@ -196,7 +196,7 @@ fn vbShade(worldPos: vec3f, N: vec3f, albedo: vec3f, metalness: f32, roughness: 
         } else {
             let toLight = light.position.xyz - worldPos; let dist = length(toLight);
             L = toLight / max(dist, 0.0001);
-            if (light.color.a > 0.0) { let ratio = clamp(1.0 - pow(dist / light.color.a, 4.0), 0.0, 1.0); attenuation = ratio * ratio / max(dist * dist, 0.0001); }
+            if (light.color.a > 0.0) { let ratio = clamp(1.0 - pow(dist / light.color.a, 4.0), 0.0, 1.0); attenuation = ratio * ratio / max(pow(dist, light.params.x), 0.0001); }
             else { attenuation = 1.0 / max(pow(dist, light.params.x), 0.0001); }
             if (kind == 3u) {
                 let outerCos = cos(light.params.w); let innerCos = cos(light.params.w * (1.0 - light.groundPenumbra.a));

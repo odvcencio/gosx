@@ -1081,3 +1081,55 @@ test("bootstrap carries a screen-space pixel floor onto points and compute parti
   assert.equal(system.material.minPixelSize, 1.4, "compute particle material must carry the floor");
   assert.equal(system.material.maxPixelSize, 10, "compute particle material must carry the cap");
 });
+
+test("Scene3D particle settings reach the particle systems", async () => {
+  const env = createContext({});
+  runScript(bootstrapSource, env.context, "bootstrap.js");
+  await flushAsyncWork();
+
+  const api = env.context.__gosx_scene3d_api;
+  const system = api.createSceneState({ scene: { computeParticles: [{
+    id: "burst", count: 4,
+    emitter: { kind: "sphere", radius: 2, lifetime: 1, once: true },
+    forces: [{ kind: "turbulence", strength: 1 }],
+    material: {},
+    renderSpecularFragment: "glsl", renderSpecularFragmentWGSL: "wgsl",
+  }] } }).computeParticles[0];
+  for (const [name, got, want] of [
+    ["emitter.once", system.emitter.once, true],
+    ["forces[0].frequency", system.forces[0].frequency, 1],
+    ["renderSpecularFragment", system.renderSpecularFragment, "glsl"],
+    ["renderSpecularFragmentWGSL", system.renderSpecularFragmentWGSL, "wgsl"],
+  ] as const) {
+    assert.equal(got, want, name);
+  }
+
+  // A looping particle that leaves the bounds starts again inside them.
+  const looping = api.createSceneParticleSystem(null, {
+    id: "looping-bounds", count: 1, bounds: 0.5,
+    emitter: { kind: "point", lifetime: 100 },
+    forces: [{ kind: "wind", x: 1, strength: 3 }],
+    material: {},
+  });
+  for (let time = 0.1; time < 3; time += 0.1) looping.update(0.1, time);
+  assert.ok(Math.abs(looping.positions[0]) < 1, "x = " + looping.positions[0]);
+
+  // Scatter spreads the births of a point emitter.
+  const spread = api.createSceneParticleSystem(null, {
+    id: "scatter", count: 16, emitter: { kind: "point", lifetime: 10, scatter: 4 }, forces: [], material: {},
+  });
+  spread.update(0.001, 0.001);
+  assert.ok(Math.max(...Array.from(spread.positions as Float32Array).map(Math.abs)) > 0.5);
+
+  // What the CPU path cannot do as asked, it says once.
+  const said: string[] = [];
+  env.context.console.warn = (message: unknown) => said.push(String(message));
+  for (let i = 0; i < 2; i++) {
+    api.createSceneParticleSystem(null, {
+      id: "odd", count: 20000, emitter: { kind: "cone", lifetime: 1 }, forces: [{ kind: "magnet", strength: 1 }], material: {},
+    }).update(0.1, 0.1 * (i + 1));
+  }
+  for (const word of ["10000", "cone", "magnet"]) {
+    assert.equal(said.filter((line) => line.includes(word)).length, 1, word + " in " + said.join(" | "));
+  }
+});

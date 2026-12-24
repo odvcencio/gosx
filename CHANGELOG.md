@@ -56,6 +56,18 @@
 - **Scene settings written as JSON (`scene`):**
   - `scene.GPUDrivenBatch`, `scene.GPUDrivenLODLevel`, `scene.WaterCaustics`, `scene.WaterWakeConfig` and `scene.WaterWakeEmitter` now encode to lowerCamel JSON keys and leave out most zero values. Code that reads the old Go field names from this JSON must use the new keys. Decoding old JSON still works.
   - `scene.VisBufferConfig` no longer writes or reads `hiZOcclusion` and `forwardFallback`, which have no effect.
+  - `scene.ElioSynthConfig` always writes `generateMips`, `normalMap` and `ormMap`, also when they are false. The browser turns a missing one on.
+  - `scene.FloatingOriginConfig` always writes `shiftThreshold`, `hysteresis` and `snapToCell`, also when they are zero or false. The browser uses its own default for a missing one.
+- **Motion settings (`motion`, `scene`):**
+  - `motion.Track` has the new field `Loop`, so unkeyed literals no longer compile.
+  - In a transition state, a `Position`, `Rotation`, `Spin` or `Drift` that you set now replaces all three components. Before, a zero component kept the node's value. In `Scale`, zero still keeps it.
+  - `scene.Spin` with a `Speed` and no `Period` now loops after one full turn instead of after 4 seconds.
+  - Rotation tracks of animation clips are written with four quaternion values per key. Three Euler values are still read.
+- **Lights and hair (`scene`):**
+  - `scene.HairSSSConfig` holds a slice now, so values cannot be compared with `==`. When you set one of its effects, only the effects you set run.
+  - `scene.AreaLight` always writes `position`, also at the origin.
+  - Point and spot lights without a `Range` have no limit. Before, the browser stopped them after 6.5 units. Set `Range: 6.5` for the old reach.
+  - A ranged point or spot light follows its `Decay`. A light that sets both looks different unless `Decay` is 2.
 
 ### Added
 
@@ -84,6 +96,18 @@
   - `Props.OffscreenWorker` draws a scene in a worker. Scenes with splats, text atlases, water, deformables, HTML textures or DOM-region effects stay on the main thread.
 - **External frame loops (`client/runtime/scene3d`):**
   - `handle.setFrameDriver` lets a host drive the frames of a mounted scene. See `docs/engine-frame-loop.md`.
+- **`scene.Zero` (`scene`):**
+  - Many number fields read 0 as "not set" and use their default. `scene.Zero` asks for a real 0, for example `scene.Vignette{Intensity: scene.Zero}`.
+- **Splats and sound (`scene`):**
+  - `scene.SplatSHNone` draws a splat without spherical harmonics. `scene.AudioCue.NoLoop` plays a looping clip once.
+- **Elio VFX and Elio Synth (`scene`):**
+  - `scene.ElioVFXConfig` has the new fields `Position`, `Radius`, `Rate`, `Color`, `Gravity`, `Floor` and `Cloth`. Elio VFX needs WebGPU; a page on WebGL2 logs that it is missing.
+  - `scene.SynthTexture(recipe)` uses an Elio Synth recipe as a material texture on WebGPU and WebGL2.
+- **Material animation that repeats (`motion`, `scene`):**
+  - `motion.Track.Loop` repeats one track. `scene.MaterialUniformAnim.Loop` and `Duration`, which had no effect, use it, and material animation now works on built-in materials: color, glow, roughness, metalness and opacity.
+
+- **Hair strands (`scene`):**
+  - `HairSSSConfig.Strands` and `HairMaterial` draw hair on WebGPU and WebGL2.
 
 ### Changed
 
@@ -106,6 +130,17 @@
   - The browser dropped eleven scene settings without a message: `Foliage`, `WaterWakes`, `GPUDriven`, `SWRaster`, `RadianceCascades`, `Optics`, `StudioIBL`, `PlanarReflector`, `SelenaEffect`, `SelenaPostChain` and `FrameGraph`. They now take effect, on WebGPU only; a page that falls back to WebGL2 draws the scene without them. A scene that already sets one of them can look different.
   - `GPUDriven.Batches` now sets level of detail, occlusion and moving transforms per batch. An invalid batch is logged and left out. A device that cannot draw this way keeps the ordinary path.
   - The visibility buffer (`VisBuffer`, `SWRaster`) smooths edges like ordinary drawing, and small triangles leave no holes. With four samples it takes about 64 more bytes of GPU memory per pixel, about 130 MB at 1920x1080.
+- **3D motion settings that did nothing (`scene`, `client/runtime/scene3d`):**
+  - A node, light or environment that leaves the scene plays its `Transition.Out` and `OutState`. Entry transitions play for nodes that a command adds, and models have transitions too.
+  - Rotation and scale clips, `Spin`, `FloatBehavior` and `OrbitAround` move their targets: meshes, groups, models, points, instanced meshes, labels, sprites and lights. Tweens and timelines move and fade all of these too.
+  - `LODGroup` works with every kind of node. The children of a mesh move and turn with it.
+  - Live commands clear fog, ambient light and instanced-mesh settings that a new state leaves out, and patch static models.
+  - Scenes that use this load one more file, `bootstrap-feature-scene3d-motion.js`.
+- **3D light settings that did nothing (`scene`, `client/runtime/scene3d`):**
+  - `Environment.AreaLights` lights WebGL2 scenes too. `CastShadow`, `Radius`, `Tangent`, `Color` and two-sided lights work on both renderers, and metals, terrain and crowds receive these lights.
+  - `Range` and `Decay` work on point, spot and rect-area lights. Ranges above 256 are kept.
+  - A rect-area light no longer counts twice when a scene also uses `HairSSS` or area lights.
+  - Scene validation and the browser console report unknown area-light shapes and more than 32 area lights.
 - **Fewer draw calls (`client/js/bootstrap-src`, `client/runtime/scene3d`):**
   - Meshes that share geometry and material draw as one batch, and each keeps its own events, picking and commands. A test scene with 10,000 boxes in 8 looks makes 8 batches, and moving one box uploads 64 bytes.
   - A moving camera no longer scans every instance of a large batch on the CPU.
@@ -113,9 +148,15 @@
   - A page with a 3D scene preloads the renderer it will use, so `EnableScene3DBackendPreload` has no effect any more.
   - Camera controls, pointer input, WebGPU post effects, crowds, live model updates, the stats overlay, the worker host, the GPU-driven host and the XR session are files of their own now. The core 3D file is 14 KB smaller (Brotli).
   - A page lists only the files that its scene uses. A feature that starts later finds its file through `scene3d-chunks.<hash>.json`. Pages that GoSX renders need no change. If you write the script tags yourself, also serve that index and the new `bootstrap-feature-scene3d-*.js` files.
+- **Deformable splats (`client/runtime/scene3d`):**
+  - `YoungsModulus`, `PoissonRatio` and `Density` now all change how a body moves, so a deformable splat moves differently than before. Changing them on a live scene starts the body again from rest.
+- **Elio VFX defaults (`scene`):**
+  - Ribbons, cloth, depth collision and the floor at y = 0 ran even when a scene did not ask for them. They are off now unless you set them.
 
 ### Fixed
 
+- **Crowds without their colours (`client/runtime/scene3d`):**
+  - An animated `InstancedGLBMesh` always draws as one batch per body part and shows the `Color` of each instance. Before, each figure was drawn on its own, without its colour, on pages that load `bootstrap.js`, and on any page where the model file was ready before the renderer.
 - **Damaged compressed data (`scene`):**
   - `scene.DecompressFloat64Array` checks how much data a chunk holds before it reserves memory. Before, two bytes that claimed 134 million values reserved 1 GB on a server and ended a WebAssembly program.
 - **Blank expressions on server pages (`route`, `internal/exprmethod`):**
@@ -128,6 +169,8 @@
   - When two deferred sections, or a section and the page body, registered engines, islands or scripts at the same moment, some were lost and never started in the browser. In versions built from `main` since the last release, this could also stop the server process. `PageRuntime` and `DeferredRegistry` can be used from several goroutines now.
 - **WebAssembly start (`client/runtime`):**
   - When the browser rejects streaming compilation, the runtime falls back to compiling the downloaded bytes.
+- **Baked image lighting (`scene`):**
+  - Lighting baked with `assetpipe/ibl` was ignored in the browser when a scene copied its texture formats, `rgba16float` and `rg16float`. Scenes now accept these names as well as `rgba16f` and `rg16f`.
 - **Navigation from a small page to an island page (`client/runtime/host`):**
   - The full runtime now replaces the small one, and sound settings, forms and actions carry over.
 - **Shadows of instanced meshes (`client/runtime/scene3d`):**
@@ -136,6 +179,26 @@
   - The browser looked for the neural-splat file under a misspelled name, so it never used the address in the page.
 - **Shadowed instance batches (`client/runtime/scene3d`):**
   - On WebGPU, a batch of 4,096 or more instances that casts shadows skipped its culling step and could draw old data.
+- **Splat settings that did nothing (`scene`, `client/runtime/scene3d`):**
+  - `Opacity`, `Tint`, `PointScale`, `SHDegree`, `ClipMin` and `ClipMax` now change the picture, and WebGL2 draws spherical harmonics as WebGPU does.
+  - A splat follows its `ParentNode`, shows its `FallbackPosterURL` until it has loaded, and reacts to create, patch, transform and remove commands.
+- **Splats that drew twice (`client/runtime/scene3d`):**
+  - On WebGPU, a splat outside the view could make the last splat of a cloud of up to 4,096 draw twice, too large and too bright.
+- **Sound settings that did nothing (`scene`, `client/js/bootstrap-src`):**
+  - Envelopes of synth layers, tone delays and the `Depth` of a cue are heard now. The rate of a synth layer ranges from 0.05 to 4.
+  - `Preload` and `ContentType` of a clip are used, and a scene that mounts again keeps the volume and mute that the player set.
+- **Effect settings that did nothing (`scene`, `client/runtime/scene3d`):**
+  - Elio VFX: depth collision, distance-field collision, ribbons, cloth and culling can each be switched on alone.
+  - Particles: `Once`, `Bounds`, `Scatter`, an odd number of spiral arms, the default turbulence frequency and specular render fragments work. Soft particles fade only by depth.
+  - On WebGL2, particles and points that have faded out no longer draw. Without a blend mode, a burst that had ended left a dot at its emitter.
+  - Decals: angle fade and hard edges are right on WebGPU. A pool, decal or material name that is left out is logged.
+  - Terrain: changes of its look apply to a live scene. Ribbons without an ID get one, and scatter species that are too dense are logged.
+- **Large worlds (`scene`, `client/runtime/scene3d`):**
+  - `Environment.WorldStream` streams the world that `ManifestURI` names: full models near the camera, simple stand-ins farther away and flat pictures beyond them. Turning it off on a live scene removes the models.
+  - `Environment.FloatingOrigin` and `WorldStream.FloatingOrigin` draw relative to an origin that follows the camera, so a scene thousands of kilometres wide keeps its precision. Positions that the scene reports stay in world coordinates.
+  - `Compression.LOD` works without `Progressive`. `LODLevel.Distance` is measured to where the object stands in the world, also for imported models and scaled or turning groups.
+- **WebGPU ribbons (`client/runtime/scene3d`):**
+  - A ribbon whose shader was still compiling made the whole scene fall back to WebGL. The scene now draws without it until the shader is ready.
 - **Glass on WebGPU (`client/runtime/scene3d`):**
   - A `StandardMaterial` with `Transmission` showed only the light around it, so clear glass in front of a red wall was white. It now shows the scene behind it, as on WebGL2.
 
