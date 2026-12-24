@@ -92,7 +92,10 @@ func TestScene3DTracedSettings(t *testing.T) {
 		Sky: &scene.Sky{Mode: "physical", SunDirection: scene.SunDirectionFromAngles(30, 20)}},
 		ball("ball", "#c0c0c0", 0), sun)
 
+	// The green plate stands on the floor, where the wall sees it. The ledge of the
+	// stage lies under the floor, so its light only leaks through.
 	bounce := stage(dim,
+		scene.Mesh{ID: "plate", Geometry: scene.BoxGeometry{Width: 0.7, Height: 0.06, Depth: 0.6}, Material: scene.StandardMaterial{Color: "#00ff00", Roughness: 0.9, Emissive: 6}, Position: scene.Vector3{X: 1, Y: -1.07, Z: 0.6}},
 		scene.Mesh{ID: "floor", Geometry: scene.BoxGeometry{Width: 6, Height: 0.2, Depth: 3}, Material: matte("#e0e0e0"), Position: scene.Vector3{Y: -1.2}},
 		scene.Mesh{ID: "back", Geometry: scene.BoxGeometry{Width: 6, Height: 3, Depth: 0.2}, Material: matte("#e0e0e0"), Position: scene.Vector3{Y: 0.2, Z: -1.5}},
 		scene.DirectionalLight{ID: "sun", Color: "#ff0000", Intensity: 3, Direction: scene.Vector3{Y: -0.7, Z: -0.7}})
@@ -150,6 +153,10 @@ func TestScene3DTracedSettings(t *testing.T) {
 			}
 			if green := meanColour(with, at(200, 150))[1]; green < 10 {
 				return fmt.Errorf("the wall has %d of green, so the ledge's light has not reached it", green)
+			}
+			// Red light that arrives as green would spread evenly instead.
+			if near, far := meanColour(with, at(200, 150))[1], meanColour(with, at(56, 150))[1]; near*10 < far*18 {
+				return fmt.Errorf("the wall has %d of green near the plate and %d far from it, want 1.8 times as much near it", near, far)
 			}
 			return addsSmoothly(image.Rect(45, 60, 275, 158))(without, with)
 		}, moving: true},
