@@ -4660,6 +4660,13 @@ async function createBoardWebGPUHarness(options) {
     "bootstrap-feature-scene3d-gpu-driven-host.js",
     undefined,
   );
+  // The mount fetches this chunk for an authored shader on an instanced mesh.
+  runScript(
+    opts.fresh ? freshFeatureBundleSource("scene3d-instanced-shaders", {}) : readBuilt("bootstrap-feature-scene3d-instanced-shaders.js"),
+    env.context,
+    "bootstrap-feature-scene3d-instanced-shaders.js",
+    undefined,
+  );
   await flushAsyncWork();
   assert.ok(env.context.__gosx_scene3d_api, "scene3d chunk must publish __gosx_scene3d_api");
 
@@ -5671,6 +5678,8 @@ function createWebGLRendererForPost(options) {
     // The monolith keeps the renderers inline but not their post effects.
     runScript(bootstrapFeatureScene3DPostFXWebGLSource, env.context, "bootstrap-feature-scene3d-postfx-webgl.js");
   }
+  // The mount fetches this chunk for an authored shader on an instanced mesh.
+  runScript(opts.fresh ? freshFeatureBundleSource("scene3d-instanced-shaders", undefined) : readBuilt("bootstrap-feature-scene3d-instanced-shaders.js"), env.context, "bootstrap-feature-scene3d-instanced-shaders.js", undefined);
   const api = env.context.__gosx_scene3d_api;
   const registry = api.sceneBackendRegistry;
   const backend = registry.select({ webgl: true, webgl2: true, webgpu: false, canvas: false, canvas2d: false });

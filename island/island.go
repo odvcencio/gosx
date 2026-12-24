@@ -2713,6 +2713,7 @@ func (r *Renderer) scene3DChunkRefs() []scene3DChunkRef {
 		// A command may turn GPU-driven drawing on, so every page lists the
 		// host; only a scene that turns it on downloads it.
 		{"gpu-driven-host", r.requiredFeaturePath("scene3d-gpu-driven-host"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsGPUDrivenHost)},
+		{"instanced-shaders", r.requiredFeaturePath("scene3d-instanced-shaders"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsInstancedShaders)},
 		{"model-hydration", r.requiredFeaturePath("scene3d-model-hydration"), r.scene3DMentions(func(p *sceneprobe.Probe) bool { return len(p.Models) > 0 || len(p.InstancedGLBMeshes) > 0 })},
 		// A scene may get focusable nodes or controls from a command, so every
 		// page lists these; only a scene that uses one downloads it.
@@ -3754,6 +3755,7 @@ func (r *Renderer) Scene3DChunkGates() map[string]bool {
 		"webgpu-water":       r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWaterSystems),
 		"webgpu-crowd":       r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWebGPUCrowd),
 		"gpu-driven-host":    r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsGPUDrivenHost),
+		"instanced-shaders":  r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsInstancedShaders),
 		"control-forms":      r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWaterSystems),
 		"splat":              r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSplats),
 		"ribbon":             r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsRibbons),

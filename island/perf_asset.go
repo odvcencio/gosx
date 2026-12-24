@@ -358,6 +358,7 @@ func (r *Renderer) PerfAssetUses(opts PerfAssetOptions) (*buildmanifest.PerfAsse
 				{"model-hydration", r.requiredFeaturePath("scene3d-model-hydration")},
 				{"offscreen-host", r.requiredFeaturePath("scene3d-offscreen-host")}, {"overlays", r.requiredFeaturePath("scene3d-overlays")}, {"controls", r.requiredFeaturePath("scene3d-controls")}, {"input", r.requiredFeaturePath("scene3d-input")}, {"webgpu-post", r.requiredFeaturePath("scene3d-webgpu-post")},
 				{"gpu-driven-host", r.requiredFeaturePath("scene3d-gpu-driven-host")},
+				{"instanced-shaders", r.requiredFeaturePath("scene3d-instanced-shaders")},
 			} {
 				if gates[entry.name] && (scene3DBackendOf[entry.name] == "" || scene3DBackendOf[entry.name] == backend) {
 					if err := mark(public(entry.path), "startup", "always", base); err != nil {

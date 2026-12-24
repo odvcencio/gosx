@@ -1224,6 +1224,18 @@
     return sceneGPUDrivenHostLoad = sceneGPUDrivenHostLoad || ensureSceneGatedFeatureLoaded("gpu-driven-host", "gosxScene3dGpuDrivenHostUrl", "/gosx/bootstrap-feature-scene3d-gpu-driven-host.js", true).catch((): any => null);
   }
 
+  // An authored shader on an instanced mesh is rewritten to read the instances
+  // (instanced-shaders.ts). One load per page: a failure is reported once, and
+  // the renderers then draw the standard shader.
+  var sceneInstancedShadersLoad: any = null;
+  function sceneInstancedShadersFeature(state: any, materials?: any[]) {
+    if (window.__gosx_scene3d_instanced_shaders_api || !state?.instancedMeshes?.length) return null;
+    const authored = (m: any): boolean => Boolean(m && (m.shaderLayout || m.customVertex || m.customFragment || Object.keys(m.customUniforms || {}).length || authored(m.materialOverride)));
+    if (![state.instancedMeshes, state.materials, materials].some((list: any) => Array.from<any>(list?.values?.() || []).some(authored))) return null;
+    return sceneInstancedShadersLoad = sceneInstancedShadersLoad || ensureSceneGatedFeatureLoaded("instanced-shaders", "gosxScene3dInstancedShadersUrl", "/gosx/bootstrap-feature-scene3d-instanced-shaders.js", true)
+      .catch((): any => window.__gosx_scene3d_instanced_shaders_api = { failed: true });
+  }
+
   // requestSceneComputeFeatureIfNeeded starts the fetch without awaiting it.
   // A runtime program or a scene command can add a particle system after the
   // mount settled, and the renderer bridges return null until the chunk lands.
@@ -1242,6 +1254,7 @@
     redrawAfter(requestSceneOceanFFTIfNeeded(state), "ocean-fft-ready");
     redrawAfter(sceneShadowsFeature(state, materials), "shadows-ready");
     redrawAfter(sceneGPUDrivenHostFeature(state), "gpu-driven-host-ready");
+    redrawAfter(sceneInstancedShadersFeature(state, materials), "instanced-shaders-ready");
     if (!sceneNeedsComputeFeature(state) || sceneComputeAPI()) return;
     redrawAfter(ensureComputeFeatureLoaded().catch((): any => null), "compute-ready");
   }
@@ -1258,7 +1271,7 @@
   // settleSceneComputeFeature awaits the compute chunk before the first
   // render when the scene needs it. Await it next to settlePreferredWebGLBackend
   // so the first frame draws the particles instead of skipping them.
-  async function settleSceneComputeFeature(state: any, props: Parameters<typeof warmupNeedsComputeFeature>[0]) { const host = sceneGPUDrivenHostFeature(state); await sceneTerrainFeature(state); await sceneShadowsFeature(state); await host;
+  async function settleSceneComputeFeature(state: any, props: Parameters<typeof warmupNeedsComputeFeature>[0]) { const host = sceneGPUDrivenHostFeature(state), shaders = sceneInstancedShadersFeature(state); await sceneTerrainFeature(state); await sceneShadowsFeature(state); await host; await shaders;
     if (!sceneNeedsComputeFeature(state) && !warmupNeedsComputeFeature(props)) {
       return false;
     }

@@ -587,6 +587,8 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		// The open ocean of each renderer, which bootstrap.js carries inline.
 		"__gosx_scene3d_webgl_ocean_api",
 		"__gosx_scene3d_webgpu_ocean_api",
+		// Authored shaders on instanced meshes, in the on-demand instanced-shaders chunk.
+		"__gosx_scene3d_instanced_shaders_api",
 		// Frame graph reuse for Selena post chains, and the Selena effect chunk that draws them.
 		"__gosx_scene3d_frame_graph_api", "__gosx_scene3d_selena_effect_api",
 		// World streaming and floating origins, in the on-demand world-stream chunk; the core asks for it each frame.

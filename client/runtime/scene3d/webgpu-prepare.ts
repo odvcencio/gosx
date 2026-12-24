@@ -69,7 +69,7 @@
     var meshDepth = sceneOverlayDepthState(mesh, sceneTransmissionDepthWrite(mesh, material, meshBlend === "opaque")), meshDetail = pbrVariant(s.pipeState, s.gpuRes, device, material, true);
     var meshDS = Boolean((mesh && (mesh.doubleSided || mesh.kind === "sprite")) || (material && (material.doubleSided || material.kind === "sprite")));
     if (shadows && mesh.castShadow) getShadowInstancedPipeline(s.pipeState, device);
-    if (wgpuInstancedAuthoredPipeline(s.pipeState, s.selenaState, device, material, meshBlend, meshDepth, meshDS)) return;
+    if (wgpuInstancedAuthoredPipeline(s.pipeState, s.selenaState, device, material, meshBlend, meshDepth, meshDS) !== null) return;
     const solid = wgpuSolidInstance(s.pipeState, mesh, material, meshDetail, meshBlend, meshDepth, meshDS);
     if (solid) wgpuSolidInstancePipeline(s.pipeState, device, wgpuPBRUsesLean(s.pipeState, meshDetail));
     else getPBRInstancedPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail, meshDS);

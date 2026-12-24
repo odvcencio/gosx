@@ -431,6 +431,8 @@ func specs() []Spec {
 				"bootstrap-src/26s-feature-scene3d-gpu-driven-host-prefix.ts",
 				"../runtime/scene3d/indirect-instancing.ts",
 				"bootstrap-src/26s-feature-scene3d-gpu-driven-host-suffix.ts"),
+			chunk("instanced-shaders", "__gosx_scene3d_instanced_shaders_api", "", "an authored shader on an instanced mesh", 0, 0, true,
+				"../runtime/scene3d/instanced-shaders.ts"),
 			chunk("offscreen-worker", "__gosx_scene3d_offscreen_worker_api", "", "Props.OffscreenWorker", 0, 0, true,
 				"../runtime/scene3d/offscreen-worker-runner.mts",
 				"../runtime/scene3d/offscreen-worker-scene.mts"),

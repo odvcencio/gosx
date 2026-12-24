@@ -1,5 +1,6 @@
 // Authored shaders on instances: the hooks of a CustomMaterial in the instanced
 // PBR stages, and full Selena shaders, whose model matrix is an instance stream.
+// instanced-shaders.ts rewrites the Selena shaders and loads on demand.
 
 // wgpuInstancedHookVariant gives a CustomMaterial's variant its instanced stages
 // the first time a batch asks. null draws the standard material: the stages
@@ -18,48 +19,23 @@ function wgpuInstancedHookVariant(pipeState: any, device: any, variant: any): an
 
 const wgpuInstancedAuthoredWarned = new Set<string>();
 const wgpuInstancedAuthoredStreams = new WeakMap<object, Float32Array>();
-const WGPU_INSTANCED_COMPONENTS: Record<string, number> = { float: 1, vec2: 2, vec3: 3, vec4: 4 };
 
 function wgpuInstancedAuthoredWarn(message: string): void { if (!wgpuInstancedAuthoredWarned.has(message)) console.warn("[gosx] Scene3D instanced mesh: " + message); wgpuInstancedAuthoredWarned.add(message); }
 
-// wgpuInstancedSelenaSource computes the matrices vertexMain reads from four
-// instance attributes at location; "" for a shader without that entry point.
-function wgpuInstancedSelenaSource(source: string, location: number): string {
-  const entry = /fn\s+vertexMain\s*\(\s*(\w+\s*:\s*\w+)\s*\)([^{]*)\{/.exec(source);
-  const uniform = /var<uniform>\s*(\w+)\s*:/.exec(source)?.[1];
-  if (!entry || !uniform) return "";
-  let end = entry.index + entry[0].length;
-  for (let depth = 1; depth > 0 && end < source.length; end++) depth += source[end] === "{" ? 1 : source[end] === "}" ? -1 : 0;
-  let body = source.slice(entry.index + entry[0].length, end);
-  const columns = [0, 1, 2, 3].map(function(i) { return "gosxI" + i; });
-  let prelude = "\n  let gosxInstance = mat4x4<f32>(" + columns.join(", ") + ");\n";
-  const replace = function(name: string, local: string, value: string): void {
-    const use = new RegExp("\\b" + uniform + "\\." + name + "\\b", "g");
-    if (use.test(body)) prelude += "  let " + local + " = " + value + ";\n";
-    body = body.replace(use, local);
-  };
-  replace("mvp", "gosxMVP", uniform + ".mvp * gosxInstance");
-  replace("modelMatrix", "gosxModel", "gosxInstance");
-  replace("normalMatrix", "gosxNormalMatrix", "mat3x3<f32>(cross(gosxI1.xyz, gosxI2.xyz), cross(gosxI2.xyz, gosxI0.xyz), cross(gosxI0.xyz, gosxI1.xyz)) * (1.0 / dot(gosxI0.xyz, cross(gosxI1.xyz, gosxI2.xyz)))");
-  const inputs = columns.map(function(name, i) { return "@location(" + (location + i) + ") " + name + " : vec4<f32>"; });
-  return source.slice(0, entry.index) + "fn vertexMain(" + entry[1] + ", " + inputs.join(", ") + ")" + entry[2] + "{" + prelude + body + source.slice(end);
-}
-
-function wgpuInstancedSelenaStreams(layout: any): any[] {
-  return [[layout.attributes, "vertex"], [layout.instanceAttributes, "instance"]].flatMap(([list, step]: any[]) => (list || []).map((a: any) => ({ name: a.name, location: a.location, size: WGPU_INSTANCED_COMPONENTS[a.type], step }))).filter((stream: any) => stream.size);
-}
-
-// wgpuInstancedAuthoredPipeline is null when the standard shader draws the batch.
+// wgpuInstancedAuthoredPipeline is null when the standard shader draws the
+// batch, and undefined while instanced-shaders.ts loads.
 function wgpuInstancedAuthoredPipeline(pipeState: any, selenaState: any, device: any, material: any, blend: string, depth: any, doubleSided: boolean): any {
-  if (!sceneWebGPUIsSelenaMaterial(material) || pipeState._nrP) return null;
+  const shaders = window.__gosx_scene3d_instanced_shaders_api;
+  if (!sceneWebGPUIsSelenaMaterial(material) || pipeState._nrP || shaders?.failed) return null;
+  if (!shaders) return undefined;
   const layout = sceneSelenaMaterialLayout(material), selective = pipeState.selectiveBloom, cull = doubleSided ? "none" : "back";
   const source = selective ? material.specularFragmentWGSL : sceneSelenaWGSLSource(material);
   const key = ["instanced", source, JSON.stringify(layout), blend, String(depth), pipeState.targetFormat, pipeState.activeSampleCount, cull].join("|");
   let held = selenaState.pipelineCache.get(key);
   if (held) return held.failed ? null : held;
-  const streams = wgpuInstancedSelenaStreams(layout);
+  const streams = shaders.selenaStreams(layout);
   const matrixLocation = streams.reduce((next: number, stream: any) => Math.max(next, stream.location + 1), 0);
-  const shader = wgpuInstancedSelenaSource(source, matrixLocation);
+  const shader = shaders.selenaWGSL(source, matrixLocation);
   if (!shader || streams.length + 1 > 8 || matrixLocation + 4 > 16) {
     wgpuInstancedAuthoredWarn("the Selena shader " + (shader ? "declares more attributes than WebGPU binds" : "has no vertexMain to instance"));
     selenaState.pipelineCache.set(key, { failed: true });
@@ -80,11 +56,12 @@ function wgpuInstancedAuthoredPipeline(pipeState: any, selenaState: any, device:
   return held;
 }
 
-// wgpuDrawInstancedAuthored reports whether it drew the batch. A batch whose
+// wgpuDrawInstancedAuthored reports whether it took the batch, which it leaves
+// out of the picture while the shader rewriting loads. A batch whose
 // streams do not match the shader is left to the standard shader.
 function wgpuDrawInstancedAuthored(drawState: any, device: any, pass: any, mesh: any, geom: any, material: any, options: any): boolean {
   const resource = wgpuInstancedAuthoredPipeline(drawState.pipeState, drawState.selenaState, device, material, options.blend, options.depth, options.doubleSided);
-  if (!resource) return false;
+  if (!resource) return resource === undefined;
   const count = options.count, colors = mesh.colors && mesh.colors.length > 0;
   const builtin: Record<string, any> = { position: geom.positions, normal: geom.normals, uv: geom.uvs, tangent: geom.tangents };
   const owner = webGPUInstancedCacheOwner(drawState, device, mesh.id, mesh) || mesh, buffers: any[] = [];
