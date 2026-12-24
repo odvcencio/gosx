@@ -36,6 +36,8 @@
   - Build with Go 1.28 and `-tags gosx_simd` to multiply animated instances and bone palettes with the processor's vector instructions, on amd64, arm64 and WebAssembly. The results are the same to the last bit as in the default build, which still uses plain Go. Older Go versions ignore the tag. A WebAssembly build with the tag loads only where the runtime supports SIMD.
   - The default build got faster too. With 10,000 animated instances, the renderer's processor time per frame fell from 1.9 to 1.3 ms on a 2.1 GHz Xeon, and to 0.9 ms with the tag.
   - On arm64, the matrix products of bone palettes no longer use fused multiply-adds, so the last bits of a palette can change.
+- **Contact shadows in the native renderer (`render/bundle`):**
+  - `scene.ContactShadows` runs in native scenes, previews and posters, with every setting of the browser. Before, native scenes reported the effect and left it out. `engine.RenderPostEffect` has the new field `Direction`.
 
 ### Fixed
 
@@ -152,6 +154,8 @@
   - `getCamera()` counts `scrollCameraOffset` once.
 - **Software GPUs (`client/runtime/scene3d`):**
   - A software GPU gets the constrained quality tier in browsers that report `isFallbackAdapter` on the adapter's info.
+- **Post effects of engine programs (`client/vm`):**
+  - `SceneAdapter.RenderBundle` now carries every setting of a post effect, and the materials and decals of `scene.Decals`. Before, it kept a dozen settings by name and dropped the rest, for example `Slices` of `GTAO` and `MaxDistance` of `SSR`. The diagnostic `native-postfx-unsupported` no longer names effects that the native renderer runs.
 
 ### Changed
 

@@ -433,6 +433,16 @@ type RenderPostEffect struct {
 	Materials []RenderDecalMaterial `json:"materials,omitempty"`
 	Records   []float32             `json:"records,omitempty"`
 	Pools     []string              `json:"pools,omitempty"`
+	// Direction is the way the light travels, for the "contactShadows" kind only.
+	// Nil or zero takes that of the first directional light.
+	Direction *RenderDirection `json:"direction,omitempty"`
+}
+
+// RenderDirection is a direction in the world, of any length.
+type RenderDirection struct {
+	X float64 `json:"x,omitempty"`
+	Y float64 `json:"y,omitempty"`
+	Z float64 `json:"z,omitempty"`
 }
 
 // RenderDecalMaterial is the look of a projected decal. The fields mean the same

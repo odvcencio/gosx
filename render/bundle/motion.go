@@ -130,6 +130,7 @@ type motionLayer struct {
 	motionRecords map[motionKey]*motionRecord
 	motionMovers  []motionMover
 	motionFrame   uint64
+	motionUnsent  bool // the records are ahead of the last submitted frame
 
 	motionUniform   gpu.Buffer
 	motionPipelines [4]gpu.RenderPipeline // skinned in bit 0, see-through in bit 1
@@ -210,6 +211,7 @@ func (r *Renderer) prepareMotion(b engine.RenderBundle, drawn mat4) error {
 		r.motionRecords = make(map[motionKey]*motionRecord)
 	}
 	r.motionFrame++
+	r.motionUnsent = true
 	effect, _ := temporalEffect(b.PostEffects)
 	every := effect.Params["trackInstances"] > 0
 	for i := range r.meshStates {
@@ -486,6 +488,7 @@ func (r *Renderer) motionBones(palette *BonePalette, pipeline gpu.RenderPipeline
 
 // keepMotion takes the poses of a submitted frame as the last ones.
 func (r *Renderer) keepMotion() {
+	r.motionUnsent = false
 	keep := func(palette *BonePalette) {
 		if palette != nil && palette.motion != nil && palette.motion.moved {
 			copy(palette.motion.drawn, palette.motion.uploaded)

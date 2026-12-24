@@ -16,6 +16,7 @@ const (
 	nativePostFXVignette
 	nativePostFXColorGrade
 	nativePostFXDecals
+	nativePostFXContacts
 	nativePostFXCustom
 	nativePostFXReflections
 	nativePostFXOcclusion
@@ -628,6 +629,7 @@ func resolveNativePostFXEffects(b engine.RenderBundle) []nativePostFXEffect {
 	seenSSAO := false
 	seenDOF := false
 	seenDecals := false
+	seenContacts := false
 	seenVignette := false
 	seenColorGrade := false
 	seenReflections := false
@@ -677,6 +679,12 @@ func resolveNativePostFXEffects(b engine.RenderBundle) []nativePostFXEffect {
 			if len(effect.Records) > 0 {
 				effects = append(effects, nativePostFXEffect{kind: nativePostFXDecals})
 			}
+		case "contactshadows":
+			if seenContacts {
+				continue
+			}
+			seenContacts = true
+			effects = append(effects, nativePostFXEffect{kind: nativePostFXContacts})
 		case "vignette":
 			if seenVignette {
 				continue
@@ -837,6 +845,16 @@ func (r *Renderer) recordNativePostFXPasses(enc gpu.CommandEncoder, effects []na
 			}
 			r.recordDecals(enc, source)
 			continue
+		case nativePostFXContacts:
+			source := r.hdrView
+			if sourceScratch {
+				source = r.nativePostFX.view
+			}
+			var err error
+			label, pipeline = "bundle.postfx.contacts", r.contactPipeline
+			if bg, err = r.contactGroup(source, sourceScratch); err != nil {
+				return nil, false, err
+			}
 		case nativePostFXReflections, nativePostFXOcclusion:
 			source := r.hdrView
 			if sourceScratch {

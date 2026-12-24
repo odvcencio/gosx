@@ -261,7 +261,9 @@ func (r *Renderer) prepareTemporal(b engine.RenderBundle, viewProj mat4, width, 
 	if r.temporalCamera.size != next.size {
 		r.destroyTemporalTargets()
 	}
-	r.temporalReady = r.temporalHistory[0] != nil && !r.temporalCamera.cutsHistory(next)
+	// A frame that failed left no picture, but its meshes were already taken as
+	// the last ones. The way back to the history is then unknown.
+	r.temporalReady = r.temporalHistory[0] != nil && !r.motionUnsent && !r.temporalCamera.cutsHistory(next)
 	if !r.temporalReady {
 		r.temporalFrames = 0
 	}
