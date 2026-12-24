@@ -213,10 +213,9 @@ var nativeGaps = map[string][]columnCase{
 	"inline and generated mesh geometry": {{gap: func(ir *scene.SceneIR) {
 		ir.Objects = append(ir.Objects, scene.ObjectIR{ID: "ring", Kind: "gltf-mesh", Vertices: &scene.MeshVertices{}})
 	}, report: "unsupported_geometry"}},
-	"per-instance colors and attributes": {
-		{gap: func(ir *scene.SceneIR) { ir.InstancedMeshes[0].Colors = []string{"#ff0000"} }, report: "colors"},
-		{gap: func(ir *scene.SceneIR) { ir.InstancedMeshes[0].Attributes = map[string][]float64{"heat": {1}} }, report: "attributes"},
-	},
+	"per-instance attributes": {{gap: func(ir *scene.SceneIR) {
+		ir.InstancedMeshes[0].Attributes = map[string][]float64{"heat": {1}}
+	}, report: "attributes"}},
 	"point clouds": {{gap: func(ir *scene.SceneIR) {
 		ir.Points = []scene.PointsIR{{ID: "stars", Count: 1, Size: 9, Positions: []float64{0, 0, 1}}}
 	}, report: "unsupported_points"}},

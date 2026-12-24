@@ -7,6 +7,7 @@
 - **More of a scene in the native renderer (`render/bundle`, `scene/preview`):**
   - `scene/preview` and `gosx scene` draw `Props.OrthographicCamera`, from typed props and from JSON, with the same edges and zoom as the browser. Shadow cascades fit its box. `preview.Options.OrthographicCamera` sets one directly.
   - Fog (`fogColor`, `fogDensity`) fades meshes as in the browser. Particles stay clear of it, and `scene.native.unsupported_particle-fog` says so.
+  - `InstancedMesh.Colors` tints each instance. Alpha fades an instance of a blended material and counts toward `AlphaCutoff`.
 
 ### Fixed
 

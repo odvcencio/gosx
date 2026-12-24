@@ -398,7 +398,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			Tube: mesh.Tube, Segments: mesh.Segments,
 			RadialSegments: mesh.RadialSegments, TubularSegments: mesh.TubularSegments,
 			MaterialIndex: materialIndex, InstanceCount: count,
-			Transforms: append([]float64(nil), transforms...), Colors: colorsToFloats(mesh.Colors),
+			Transforms: append([]float64(nil), transforms...), Colors: instanceColors(mesh.Colors, count),
 			Attributes: cloneAttributes(mesh.Attributes), CastShadow: mesh.CastShadow, ReceiveShadow: mesh.ReceiveShadow,
 		})
 	}
@@ -817,6 +817,20 @@ func transformPointPositions(points scene.PointsIR) []float64 {
 		out[index] = float64(matrix[0]*x) + float64(matrix[4]*y) + float64(matrix[8]*z) + matrix[12]
 		out[index+1] = float64(matrix[1]*x) + float64(matrix[5]*y) + float64(matrix[9]*z) + matrix[13]
 		out[index+2] = float64(matrix[2]*x) + float64(matrix[6]*y) + float64(matrix[10]*z) + matrix[14]
+	}
+	return out
+}
+
+// instanceColors gives every instance a color. A short list repeats its last
+// color, as in the browser.
+func instanceColors(colors []string, count int) []float64 {
+	if len(colors) == 0 || count <= 0 {
+		return nil
+	}
+	out := colorsToFloats(colors[:min(len(colors), count)])
+	last := out[len(out)-4:]
+	for len(out) < count*4 {
+		out = append(out, last...)
 	}
 	return out
 }

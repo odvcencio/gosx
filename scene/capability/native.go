@@ -65,7 +65,7 @@ var NativeGaps = map[string]string{
 	"deformable bodies":                   "there is no deformable solver",
 	"glTF models":                         "model files are not loaded",
 	"inline and generated mesh geometry":  "only the built-in shapes are drawn",
-	"per-instance colors and attributes":  "every instance has the same color",
+	"per-instance attributes":             "only custom shaders read them, and standard shading replaces those",
 	"point clouds":                        "there is no point pipeline",
 	"ribbons":                             "there is no ribbon pipeline",
 	"screen-space reflections":            "there is no SSR pass",

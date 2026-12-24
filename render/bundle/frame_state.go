@@ -221,17 +221,20 @@ func instancedMeshKeyForParams(idx int, params primitiveParams) string {
 }
 
 // holds reports whether inputBuf already has these instances. It compares every
-// transform with a copy of what was uploaded, 128 bytes per instance. That is
-// exact, it stops at the first difference, and in a still scene with 10,000
-// instances a frame takes a third less time than with bytesHash64.
-func (c *cullResources) holds(transforms []float64, instanceCount int, pickBase uint32) bool {
+// transform and color with a copy of what was uploaded, 128 bytes per instance
+// and up to 32 more when it has a color. That is exact, it stops at the first
+// difference, and in a still scene with 10,000 instances a frame takes a third
+// less time than with bytesHash64.
+func (c *cullResources) holds(transforms, colors []float64, instanceCount int, pickBase uint32) bool {
 	return c.haveUpload && c.uploadedCount == instanceCount && c.uploadedPickBase == pickBase &&
-		bytes.Equal(float64Bytes(c.uploaded), float64Bytes(liveTransforms(transforms, instanceCount)))
+		bytes.Equal(float64Bytes(c.uploaded), float64Bytes(liveTransforms(transforms, instanceCount))) &&
+		bytes.Equal(float64Bytes(c.uploadedColors), float64Bytes(colors))
 }
 
 // remember records what was just written into inputBuf.
-func (c *cullResources) remember(transforms []float64, instanceCount int, pickBase uint32) {
+func (c *cullResources) remember(transforms, colors []float64, instanceCount int, pickBase uint32) {
 	c.uploaded = append(c.uploaded[:0], liveTransforms(transforms, instanceCount)...)
+	c.uploadedColors = append(c.uploadedColors[:0], colors...)
 	c.uploadedCount = instanceCount
 	c.uploadedPickBase = pickBase
 	c.haveUpload = true
@@ -289,6 +292,65 @@ func instanceRecordInto(dst []byte, transforms []float64, instanceCount int, pic
 		binary.LittleEndian.PutUint32(record[72:76], 0)
 		binary.LittleEndian.PutUint32(record[76:80], 0)
 	}
+}
+
+// instanceColorStride returns the number of values per instance in a color list,
+// or zero when the list is too short to color every instance.
+func instanceColorStride(colors []float64, instanceCount int) int {
+	switch {
+	case instanceCount <= 0 || len(colors) < instanceCount*3:
+		return 0
+	case len(colors) < instanceCount*4:
+		return 3
+	}
+	return 4
+}
+
+// liveColors cuts colors to the ones that instanceColorsInto writes.
+func liveColors(colors []float64, instanceCount int) []float64 {
+	return colors[:instanceCount*instanceColorStride(colors, instanceCount)]
+}
+
+// instanceColorsInto writes the colors into the second and third pick lanes of
+// records that instanceRecordInto packed. unpackInstanceColor in litWGSL reads
+// them. A list that is too short leaves every instance white, as in the browser.
+func instanceColorsInto(records []byte, colors []float64, instanceCount int, srgb bool) {
+	stride := instanceColorStride(colors, instanceCount)
+	if stride == 0 {
+		return
+	}
+	for inst := 0; inst < instanceCount; inst++ {
+		var lanes [4]uint16 // zero is 1.0, because each lane is XOR 1.0
+		for i, v := range colors[inst*stride : (inst+1)*stride] {
+			if srgb && i < 3 {
+				v = linearizeSRGB(v)
+			}
+			lanes[i] = halfFloatBits(float32(v)) ^ halfOne
+		}
+		record := records[inst*instanceRecordStride:]
+		binary.LittleEndian.PutUint32(record[68:], uint32(lanes[0])|uint32(lanes[1])<<16)
+		binary.LittleEndian.PutUint32(record[72:], uint32(lanes[2])|uint32(lanes[3])<<16)
+	}
+}
+
+const halfOne = 0x3c00
+
+// halfFloatBits rounds a float32 to the nearest half float. Values out of range
+// clamp to the largest half, and NaN becomes zero.
+func halfFloatBits(v float32) uint16 {
+	if v != v {
+		return 0
+	}
+	bits := math.Float32bits(v)
+	sign := uint16(bits>>16) & 0x8000
+	magnitude := bits & 0x7fffffff
+	switch {
+	case magnitude >= 0x477ff000: // rounds past 65504
+		return sign | 0x7bff
+	case magnitude < 0x38800000: // below the smallest normal half
+		return sign | uint16(math.Round(math.Abs(float64(v))*(1<<24)))
+	}
+	return sign | uint16((magnitude-0x38000000+0x1000)>>13)
 }
 
 // putFloat32s writes src as little-endian float32 words into dst. dst must

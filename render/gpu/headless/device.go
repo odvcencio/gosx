@@ -1570,6 +1570,10 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 		// both windings.
 		if shading != nil {
 			shading.orientation = 0
+			shading.instanceColor = [4]float32{1, 1, 1, 1}
+			if isLit {
+				shading.instanceColor = readInstanceColor(instanceBuf, inst, instanceStride)
+			}
 			if instanceBuf != nil {
 				basis = newAffineBasis(model)
 				shading.orientation = basis.orientation
@@ -1646,7 +1650,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 					// pixel as litWGSL does. Every map is sampled there, not here:
 					// sampling at the corners quantized a texture to the triangle
 					// and left a normal map with nothing to perturb.
-					tri[i].color = material.solidColor(readColor(colorBuf, vertex))
+					tri[i].color = shading.tint(material.solidColor(readColor(colorBuf, vertex)))
 					tri[i].uv = readUV(uvBuf, vertex)
 					normal := readNormal(normalBuf, vertex)
 					if hasSkinnedNormal {
@@ -2351,6 +2355,7 @@ func clampIndex(i, size int) int {
 // a lane there and add a field here, or the rasterizer shades a material the
 // shader would shade differently and no golden frame can see the difference.
 type materialState struct {
+	blended        bool
 	baseColor      [3]float32
 	opacity        float32
 	alphaCutoff    float32
@@ -2479,6 +2484,7 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 			state.transmission = readFloat32At(data, offset+88)
 			state.iridescence = readFloat32At(data, offset+92)
 			state.anisotropy = readFloat32At(data, offset+96)
+			state.blended = readFloat32At(data, offset+108) > 0.5
 			if f0, ok := materialDielectricF0(data, offset); ok {
 				state.dielectricF0 = f0
 			}
@@ -2868,8 +2874,10 @@ type litProgram struct {
 	// per instance by rasterizeDraw. Zero means no instance matrix, so no winding
 	// test.
 	orientation float32
-	lighting    sceneLighting
-	material    materialState
+	// instanceColor is the color of the current instance, white when it has none.
+	instanceColor [4]float32
+	lighting      sceneLighting
+	material      materialState
 
 	// light is the direction toward the primary light, which is the light the
 	// cascade fit uses. litWGSL keeps it as `let L = normalize(-scene.lightDir.xyz)`
@@ -2883,6 +2891,18 @@ type litProgram struct {
 	// cascaded shadow map, or -1 when no light does.
 	lights      []sceneLight
 	shadowLight int
+}
+
+// tint applies the instance color to the solid color of a vertex. Only a blended
+// material shows the instance alpha.
+func (p *litProgram) tint(solid [4]float32) [4]float32 {
+	for i := 0; i < 3; i++ {
+		solid[i] = float32(solid[i] * p.instanceColor[i])
+	}
+	if p.material.blended {
+		solid[3] *= p.instanceColor[3]
+	}
+	return solid
 }
 
 // newLitProgram binds one lighting state to one material and precomputes the
@@ -3533,6 +3553,25 @@ func readInstancePickID(buf *Buffer, index, stride int) uint32 {
 	return binary.LittleEndian.Uint32(buf.data[offset : offset+4])
 }
 
+// readInstanceColor reads the color that follows the pick ID, the way
+// unpackInstanceColor in litWGSL does: four half floats stored XOR 1.0. A record
+// without room for it is white.
+func readInstanceColor(buf *Buffer, index, stride int) [4]float32 {
+	out := [4]float32{1, 1, 1, 1}
+	if buf == nil || index < 0 || stride < instanceRecordStride {
+		return out
+	}
+	offset := index*stride + 68
+	if offset < 0 || offset+8 > len(buf.data) {
+		return out
+	}
+	for i := range out {
+		out[i] = halfToFloat32(binary.LittleEndian.Uint16(buf.data[offset+i*2:]) ^ 0x3c00)
+	}
+	out[3] = clamp01f(out[3])
+	return out
+}
+
 func readMat4Stride(buf *Buffer, index, stride int) ([16]float32, bool) {
 	var out [16]float32
 	if buf == nil || index < 0 || stride < 64 {
@@ -3696,7 +3735,7 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 						shading.displace(&frag)
 					}
 				}
-				if m := &shading.material; m.alphaCutoff > 0 && m.opacity*m.baseColorMap.sampleAlpha(frag.uv) < m.alphaCutoff {
+				if m := &shading.material; m.alphaCutoff > 0 && m.opacity*shading.instanceColor[3]*m.baseColorMap.sampleAlpha(frag.uv) < m.alphaCutoff {
 					continue
 				}
 				if shading.depthOnly {

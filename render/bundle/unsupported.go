@@ -69,9 +69,9 @@ func appendUnsupportedDiagnostics(out []engine.RenderDiagnostic, b engine.Render
 			out = append(out, nativeUnsupported("scene.native.unsupported_geometry", mesh.ID,
 				"the native renderer builds no geometry for this mesh kind, so the mesh draws nothing"))
 		}
-		if len(mesh.Colors) > 0 || len(mesh.Attributes) > 0 {
+		if len(mesh.Attributes) > 0 {
 			out = append(out, nativeUnsupported("scene.native.unsupported_instance-attributes", mesh.ID,
-				"the native renderer reads no colors or attributes per instance, so every instance looks the same"))
+				"only a custom shader reads attributes per instance, and the native renderer runs none"))
 		}
 	}
 	for i := range b.MeshObjects {

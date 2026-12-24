@@ -33,7 +33,7 @@ var unsupportedCases = map[string]struct {
 	"points":              {"a", engine.RenderBundle{Points: []engine.RenderPoints{{ID: "a"}}}},
 	"geometry":            {"a", engine.RenderBundle{InstancedMeshes: []engine.RenderInstancedMesh{{ID: "a", Kind: "gltf-mesh"}}}},
 	"mesh-stream":         {"a", engine.RenderBundle{MeshObjects: []engine.RenderObject{{ID: "a", VertexCount: 3}}}},
-	"instance-attributes": {"a", engine.RenderBundle{InstancedMeshes: []engine.RenderInstancedMesh{{ID: "a", Kind: "box", Colors: []float64{1, 0, 0, 1}}}}},
+	"instance-attributes": {"a", engine.RenderBundle{InstancedMeshes: []engine.RenderInstancedMesh{{ID: "a", Kind: "box", Attributes: map[string][]float64{"heat": {1}}}}}},
 	"animation": {"a", engine.RenderBundle{Animations: []engine.RenderAnimation{{
 		Channels: []engine.RenderAnimationChannel{{TargetID: "a", Property: "weights"}}}}}},
 	"screen-lines":         {"", engine.RenderBundle{Lines: []engine.RenderLine{{}}}},

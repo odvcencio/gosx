@@ -94,7 +94,7 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | deformable bodies | unsupported | there is no deformable solver |
 | glTF models | unsupported | model files are not loaded |
 | inline and generated mesh geometry | unsupported | only the built-in shapes are drawn |
-| per-instance colors and attributes | unsupported | every instance has the same color |
+| per-instance attributes | unsupported | only custom shaders read them, and standard shading replaces those |
 | point clouds | unsupported | there is no point pipeline |
 | ribbons | unsupported | there is no ribbon pipeline |
 | screen-space reflections | unsupported | there is no SSR pass |

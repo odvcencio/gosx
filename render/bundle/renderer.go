@@ -1417,11 +1417,13 @@ func (r *Renderer) recordCullPass(enc gpu.CommandEncoder, b engine.RenderBundle,
 		drawable++
 		cull := st.cull
 		transforms := b.InstancedMeshes[i].Transforms
-		if !cull.holds(transforms, st.instanceCount, st.pickBase) {
+		colors := liveColors(b.InstancedMeshes[i].Colors, st.instanceCount)
+		if !cull.holds(transforms, colors, st.instanceCount, st.pickBase) {
 			records := r.instanceScratch(st.instanceCount * instanceRecordStride)
 			instanceRecordInto(records, transforms, st.instanceCount, st.pickBase)
+			instanceColorsInto(records, colors, st.instanceCount, r.srgbColors)
 			r.device.Queue().WriteBuffer(cull.inputBuf, 0, records)
-			cull.remember(transforms, st.instanceCount, st.pickBase)
+			cull.remember(transforms, colors, st.instanceCount, st.pickBase)
 		}
 		r.device.Queue().WriteBuffer(cull.drawArgsBuf, 0, r.drawArgsResetBytes(uint32(st.vertexCount)))
 		// Pass the live instance count so the kernel bounds its threads on

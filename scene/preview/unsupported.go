@@ -96,8 +96,8 @@ var objectFields = fieldTable{
 }
 
 var instanceFields = fieldTable{
-	drawn: shapeDrawn + "Count Transforms CompressedTransforms TransformStride CastShadow",
-	ignored: "Colors Attributes Wind Overlay OverlayOrder Detail LODGroup LODLevel LODMinDistance LODMaxDistance " +
+	drawn: shapeDrawn + "Count Transforms CompressedTransforms TransformStride CastShadow Colors",
+	ignored: "Attributes Wind Overlay OverlayOrder Detail LODGroup LODLevel LODMinDistance LODMaxDistance " +
 		"Transition InState OutState Live CullKernelWGSL",
 	// geometryDiagnostic names a batch of lines as a whole.
 	elsewhere: "Vertices VerticesURL ReceiveShadow Points LineSegments LineWidth LineDash DashSize GapSize",
