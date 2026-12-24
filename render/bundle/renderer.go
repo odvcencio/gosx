@@ -59,6 +59,7 @@ type Renderer struct {
 	decalLayer
 	contactLayer
 	smaaLayer
+	rayLayer
 	blendedLayer
 	reflectionLayer
 	occlusionLayer
@@ -324,6 +325,7 @@ const (
 	postSlotOcclusionBlend
 	postSlotSMAAEdges
 	postSlotSMAAWeights
+	postSlotRays
 	postPassSlotCount
 )
 
@@ -796,6 +798,7 @@ func (r *Renderer) Destroy() {
 	r.destroyDecals()
 	r.destroyContacts()
 	r.destroySMAA()
+	r.destroyRays()
 	r.blended.destroy()
 	r.destroyReflections()
 	r.destroyOcclusion()
@@ -870,6 +873,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	r.frame++
 	r.stats.setMaterialFallbacks(r.materialDiagnostics.update(b))
 	b = applyNativeAnimations(b, timeSeconds)
+	b.PostEffects = r.raysFirst(b)
 	r.updatePickSpans(b)
 	if err := r.prepareMeshStates(b); err != nil {
 		return err
@@ -1075,6 +1079,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return err
 	}
 	if err := r.prepareContacts(b, nativePostFX, viewProj, depthView); err != nil {
+		return err
+	}
+	if err := r.prepareRays(b, nativePostFX, viewProj, depthView, width, height); err != nil {
 		return err
 	}
 	if err := r.prepareSky(b, env, display, width, height); err != nil {

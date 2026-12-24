@@ -306,6 +306,7 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 	daylight := base
 	daylight.Graph = reflected.Graph
 	daylight.Environment.Sky = &scene.Sky{Mode: "physical", SunDirection: scene.Vec3(0.3, 0.2, -0.9), HorizonTint: "#ff8c68", HorizonTintStrength: 0.4, ZenithDarken: 0.2}
+	daylight.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.GodRays{Intensity: 0.8}}}
 	night := base
 	night.Graph = reflected.Graph
 	night.Environment.Sky = &scene.Sky{Mode: "physical", SunDirection: scene.Vec3(0.3, -0.5, -0.9), Night: &scene.SkyNight{
