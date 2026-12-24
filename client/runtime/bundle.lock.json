@@ -467,8 +467,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-gpu-bvh.js",
-      "sha256": "2caf5a0ba9b99453d7834cd7e669a8554ab6a2831ba7ed4afa9872ebb5a33bf7",
-      "size": 62532,
+      "sha256": "bcb9897260c744eb2a5a9167a4316f62194646ffce6d5d4c52b8452a5f0811c5",
+      "size": 62043,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1468,7 +1468,7 @@
     "client/runtime/scene3d/gltf-decode-worker.ts": "9021d8ecba5df549c74067659850b57e9b4c6843f3c39f69c2bdc4c7a75809bd",
     "client/runtime/scene3d/gltf-draco.ts": "554a239bd9e0a3446923a5e4c25fcd49ad2571beddbfa9d96bd02f16edb5a7a8",
     "client/runtime/scene3d/gltf.ts": "52d45adb0b469152ba81588f7f720bf1cf00f78f676ff8e05ad24911e17a2633",
-    "client/runtime/scene3d/gpu-bvh-wgpu.ts": "a5d01c5a8bd21fc2f031809396ee277641ca91af5af1dd01dcd735c2738844b4",
+    "client/runtime/scene3d/gpu-bvh-wgpu.ts": "d7d1094fb38a76025b8a7f4791ce6173cef6d94c5f65f07f19fafffc28f810f8",
     "client/runtime/scene3d/gpu-driven-bridge.ts": "5ce3bcc504a86e28d06f42d1b4cfad0011216d827682c80f4bed00996721e2e0",
     "client/runtime/scene3d/gpu-driven-entry.ts": "05f6bf1b6e78ac75cd46b8d3b5434a9d684ecfeb9a1c1770341a5911d9306f34",
     "client/runtime/scene3d/gpu-driven-subgroups.mts": "b3e27470f832b9926a8a1eb14b587bc6209bbe3bcc3a610451c870a76329b2ee",
