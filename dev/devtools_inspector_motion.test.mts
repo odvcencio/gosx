@@ -153,7 +153,7 @@ function fixture(opts={}) {
   const api=window.__gosx_inspector.motion;
   const notify=(el,change)=>observers.filter(o=>o.el===el).forEach(o=>o.fn([change]));
   const event=(el,type,fields={})=>{const e={type,target:el,currentTarget:el,button:0,preventDefault(){this.prevented=true;},...fields};el.dispatchEvent(e);return e;};
-  const r={window,root,target,mount,canvas,document,api,run,ctx,m,obj,event,notify,store,requests,writes,clock:()=>clock,
+  const r={window,root,target,mount,canvas,document,api,run,ctx,sites,m,obj,event,notify,store,requests,writes,clock:()=>clock,
     respond:body=>ok({ok:true,results:body.edits.map(e=>({file:e.file,field:e.field,ok:true}))},200,{"X-GoSX-Studio-Revisions":JSON.stringify(Object.fromEntries(body.edits.map(e=>[e.file,nextSHA])))}),
     storageKey:()=>[...store.keys()].find(k=>JSON.parse(store.get(k)).identity===JSON.stringify([program.id,origin.file,origin.line,origin.column])),
     draft:()=>JSON.parse(store.get(r.storageKey())),
@@ -532,6 +532,474 @@ for(const metadata of ["origins endpoint","embedded signal"]) test("SampleTrack 
     return success(body);
   };
   await r.api.commit();assert.deepEqual(r.draft().slots.v1.edits,[]);
+});
+
+// The source of the "keys" signal, as the dev server would write and read it.
+function keySource(r,frames) {
+  const success=r.respond, {fields}=r.sites.find(s=>s.signalId==="keys");
+  r.respond=body=>{
+    for(const e of body.edits){
+      if(e.op==="splice"){assert.deepEqual(e.expected,frames);frames.splice(e.index,e.deleteCount,...copy(e.value));continue;}
+      const [,i,name]=/^frames\[(\d+)\]\.(\w+)$/.exec(e.field);
+      assert.deepEqual(e.expected,frames[i][name] ?? {missing:true});frames[i][name]=copy(e.value);
+    }
+    fields.frames=copy(frames);
+    return success(body);
+  };
+  return frames;
+}
+const curve={kind:4,args:[.2,0,.5,1]};
+for(const [name,{kind="track",keys=[0,1],other,first,moved,saved}] of Object.entries({
+  "a later key gets its new number":{other:[[2,"Outgoing ease [x1, y1, x2, y2]","[0.2,0,0.5,1]"]],moved:["frames[2].ease"],
+    saved:[{at:0},{at:.5},{at:1,ease:curve}]},
+  "an earlier key keeps its number":{other:[[1,"Outgoing ease [x1, y1, x2, y2]","[0.2,0,0.5,1]"]],moved:["frames[0].ease"],
+    saved:[{at:0,ease:curve},{at:.5},{at:1}]},
+  "several fields of several keys":{keys:[0,.8,1],other:[[1,"Key value","[7,7,7]"],[3,"Key time (input units)",1.5],[2,"Key value","[8,8,8]"]],
+    moved:["frames[0].value","frames[3].at","frames[2].value"],
+    saved:[{at:0,value:[7,7,7]},{at:.5},{at:.8,value:[8,8,8]},{at:1.5}]},
+  "a key that the save changes too":{other:[[2,"Outgoing ease [x1, y1, x2, y2]","[0.2,0,0.5,1]"]],first:["Key value","[9,9,9]"],moved:["frames[2].ease"],
+    saved:[{at:0},{at:.5},{at:1,value:[9,9,9],ease:curve}]},
+  "a field that the save changes too":{other:[[2,"Key value","[8,8,8]"]],first:["Key value","[9,9,9]"],moved:["frames[2].value"],
+    saved:[{at:0},{at:.5},{at:1,value:[8,8,8]}]},
+  "the second of two keys at one time":{kind:"keyframes",keys:[0,.8,.8],other:[[3,"Outgoing ease [x1, y1, x2, y2]","[0.2,0,0.5,1]"]],first:["Key time (input units)",.9],moved:["frames[3].ease"],
+    saved:[{at:0},{at:.5},{at:.8},{at:.9,value:[.8,.8,.8],ease:curve}]},
+  "a key that the save moves":{other:[[2,"Outgoing ease [x1, y1, x2, y2]","[0.2,0,0.5,1]"]],first:["Key time (input units)",2],moved:["frames[2].ease"],
+    saved:[{at:0},{at:.5},{at:2,value:[1,1,1],ease:curve}]},
+  "a key that moves to the time of the new one":{keys:[0,.8,1],other:[[2,"Key time (input units)",.5]],moved:["frames"],
+    saved:[{at:0},{at:.5,value:[.8,.8,.8]},{at:1}]},
+  "a key that moves past the new one":{keys:[0,.4,1],other:[[2,"Key time (input units)",.8]],moved:["frames"],
+    saved:[{at:0},{at:.8,value:[.4,.4,.4]},{at:1}]},
+  "a key that moves before the new one":{other:[[2,"Key time (input units)",.25]],moved:["frames"],saved:[{at:0},{at:.25}]},
+})) test("a new key that one slot saves leaves the edits of another on their keys · "+name,async t=>{
+  const program={version:1,id:"studio",transport:{durationMs:1000},signals:[{id:"play",kind:"playhead"},
+    {id:"keys",kind,...(kind==="track" ? {input:"play",arity:2} : {duration:1}),frames:keys.map(at=>({at,value:[at,at,at]}))}],
+    bindings:[{signal:"keys",target:"sceneNode",selector:"#scene",node:"mesh",property:"position"}]};
+  const r=fixture({program});t.after(()=>r.close());sceneInput(r);await r.open();
+  const frames=keySource(r,copy(program.signals[1].frames));
+  await r.change("Signal","keys");await r.api.useSlot("v2");
+  for(const [key,label,value] of other){await r.change("Key",key-1);await r.change(label,value);}
+  await r.api.useSlot("v1");await r.api.seek(500);await r.change("Destination","Keyframe");
+  await r.pick(r.canvas,300,150);await drag(r,handle(r,"x"),20,0);
+  if(first){await r.change("Key",keys.length);await r.change(...first);}
+  await r.api.commit();assert.equal(frames.length,keys.length+1);
+  const inserted=frames[1].value;
+  assert.deepEqual(r.draft().slots.v2.edits.map(e=>e.field),moved);
+  await r.api.useSlot("v2");
+  const shown=r.control("Key").children.map(o=>Number(o.textContent.split(" · ")[1]));
+  await r.api.commit();
+  assert.deepEqual(frames.map(f=>f.at),shown);
+  assert.deepEqual(frames,saved.map(f=>({value:f.at===.5 ? inserted : [f.at,f.at,f.at].map(v=>v===1.5 || v===.25 ? 1 : v),...f})));
+  assert.deepEqual(r.draft().slots.v2.edits,[]);
+});
+
+test("a saved list that puts one key in the place of another leaves an edit on its key",async t=>{
+  const r=fixture();t.after(()=>r.close());sceneInput(r);await r.open();
+  const frames=keySource(r,[{at:0,value:[0,0,0]},{at:1,value:[2,1,0]}]);
+  for(const [slot,ms] of [["v1",500],["v2",250]]){
+    await r.api.useSlot(slot);await r.api.seek(ms);await r.change("Destination","Keyframe");
+    await r.pick(r.canvas,300,150);await drag(r,handle(r,"x"),20,0);
+  }
+  await r.api.useSlot("v1");await r.api.commit();
+  assert.deepEqual(frames.map(f=>f.at),[0,.5,1]);
+  await r.api.useSlot("v3");await r.change("Signal","keys");await r.change("Key",1);
+  await r.change("Outgoing ease [x1, y1, x2, y2]","[0.2,0,0.5,1]");
+  const eased={...copy(frames[1]),ease:curve};
+  await r.api.useSlot("v2");await r.api.commit();
+  assert.deepEqual(frames.map(f=>[f.at,f.ease]),[[0,undefined],[.25,undefined],[1,undefined]]);
+  await r.api.useSlot("v3");await r.api.commit();
+  assert.deepEqual(frames[1],eased);
+});
+
+const keysProgram=(frames,kind="track")=>({version:1,id:"studio",transport:{durationMs:1000},signals:[{id:"play",kind:"playhead"},
+    {id:"keys",kind,...(kind==="track" ? {input:"play",arity:2} : {duration:1}),frames}],
+  bindings:[{signal:"keys",target:"sceneNode",selector:"#scene",node:"mesh",property:"position"}]});
+async function insertKey(r,ms) {
+  await r.api.seek(ms);await r.change("Destination","Keyframe");
+  await r.pick(r.canvas,300,150);await drag(r,handle(r,"x"),20,0);
+}
+const outgoing="Outgoing ease [x1, y1, x2, y2]";
+for(const [where,{edit=[outgoing,"[0.2,0,0.5,1]"],changes,copied,times,saved}] of Object.entries({
+  "the moved key comes first":{changes:[["Key time (input units)",.3]],times:[0,.3,.5,1],saved:{ease:curve}},
+  "the moved key comes later":{changes:[["Key time (input units)",.7]],times:[0,.5,.7,1],saved:{ease:curve}},
+  "a hold, where the new key has the old value":{changes:[["Key time (input units)",.7]],copied:1,times:[0,.5,.7,1],saved:{ease:curve}},
+  "the new key has the old value and the moved key a new one":{edit:["Key value","[9,9,9]"],changes:[["Key time (input units)",.3],["Key value","[5,5,5]"]],
+    copied:2,times:[0,.3,.5,1],saved:{value:[9,9,9]}},
+})) test("a new key at the time that a moved key had is not taken for that key · "+where,async t=>{
+  const store=new Map(),base=[0,.5,1].map(at=>({at,value:[at,at,at]}));
+  let r=fixture({store,program:keysProgram(base)});t.after(()=>r.close());sceneInput(r);await r.open();
+  await r.change("Signal","keys");await r.api.useSlot("v2");await r.change("Key",1);await r.change(...edit);
+  await r.api.useSlot("v1");await r.change("Key",1);for(const change of changes) await r.change(...change);
+  await insertKey(r,500);
+  if(copied){await r.change("Signal","keys");await r.change("Key",copied);await r.change("Key value","[0.5,0.5,0.5]");}
+  // The draft remembers it when the page loads again.
+  r.close();r=fixture({store,program:keysProgram(base)});await r.open();const frames=keySource(r,copy(base));
+  await r.api.commit();assert.deepEqual(frames.map(f=>f.at),times);
+  const all=copy(frames),moved=times.indexOf(changes[0][1]);
+  await r.api.useSlot("v2");await r.api.commit();
+  assert.deepEqual(frames,all.map((f,i)=>i===moved ? {...f,...saved} : f));
+});
+
+test("a key that takes the place of an unchanged key expects what the source has there",async t=>{
+  const base=[0,.5,1].map(at=>({at,value:[0,0,0]})),time="Key time (input units)";
+  const r=fixture({program:keysProgram(base),source(_,sites){
+    sites.find(s=>s.signalId==="keys").fields={frames:copy(base),"frames[2].value":{missing:true}};
+  }});
+  t.after(()=>r.close());sceneInput(r);await r.open();
+  await r.change("Signal","keys");await r.api.useSlot("v2");await r.change("Key",1);await r.change("Key value","[9,9,9]");
+  await r.api.useSlot("v1");await r.change("Key",2);await r.change(time,2);await r.change("Key",1);await r.change(time,1);
+  await insertKey(r,500);await r.change("Signal","keys");await r.change("Key",1);await r.change("Key value","[0,0,0]");
+  const [saved]=r.draft().slots.v1.edits;assert.deepEqual([saved.index,saved.deleteCount,saved.keys],[3,0,[0,-1,1,2]]);
+  await r.api.commit();
+  assert.deepEqual(r.draft().slots.v2.edits.map(e=>[e.field,e.expected]),[["frames[2].value",{missing:true}]]);
+});
+
+for(const [where,{change:[key,label,value],ms,times,eased}] of Object.entries({
+  after:{change:[2,"Key time (input units)",.8],ms:1000,times:[0,.5,.8,1],eased:[undefined,[0,0,0,1],curve.args,undefined]},
+  before:{change:[0,"Key value","[9,9,9]"],ms:250,times:[0,.25,.5,1],eased:[undefined,undefined,[0,0,0,1],curve.args]},
+})) test("a list that changes while it is saved still knows its keys · "+where+" the saved key",async t=>{
+  const r=fixture();t.after(()=>r.close());sceneInput(r);await r.open();
+  const frames=keySource(r,[{at:0,value:[0,0,0]},{at:1,value:[2,1,0]}]),ease="Outgoing ease [x1, y1, x2, y2]";
+  await r.change("Signal","keys");await r.api.useSlot("v2");await r.change("Key",1);await r.change(ease,"[0.2,0,0.5,1]");
+  await r.api.useSlot("v1");await insertKey(r,500);
+  const answer=r.respond;let release;
+  r.respond=body=>new Promise(resolve=>release=()=>resolve(answer(body)));
+  const saving=r.api.commit();await waitFor(()=>release);
+  await r.change("Signal","keys");await r.change("Key",key);await r.change(label,value);await insertKey(r,ms);
+  release();await saving;r.respond=body=>{assert.ok(body.edits.every(e=>!("keys" in e)));return answer(body);};
+  assert.deepEqual(r.draft().slots.v2.edits.map(e=>e.field),["frames[2].ease"]);
+  // The third slot edits the key that the first save added.
+  await r.api.useSlot("v3");await r.change("Signal","keys");await r.change("Key",1);await r.change(ease,"[0,0,0,1]");
+  await r.api.useSlot("v1");await r.api.commit();
+  assert.deepEqual(frames.map(f=>f.at),times);
+  for(const slot of ["v2","v3"]){await r.api.useSlot(slot);await r.api.commit();}
+  assert.deepEqual(frames.map(f=>f.ease?.args),eased);
+});
+
+test("a list that a slot keeps after a new key was saved still knows its keys",async t=>{
+  const base=[0,1].map(at=>({at,value:[at,at,at]}));
+  const r=fixture({program:keysProgram(base)});t.after(()=>r.close());sceneInput(r);await r.open();
+  const frames=keySource(r,copy(base));await r.change("Signal","keys");
+  await r.api.useSlot("v3");await r.change("Key",1);await r.change(outgoing,"[0.2,0,0.5,1]");
+  await r.api.useSlot("v2");await r.change("Key",1);await r.change("Key time (input units)",.25);
+  await r.api.useSlot("v1");await insertKey(r,500);await r.api.commit();
+  assert.deepEqual(r.draft().slots.v2.edits.map(e=>e.field),["frames"]);
+  for(const slot of ["v2","v3"]){await r.api.useSlot(slot);await r.api.commit();}
+  assert.deepEqual(frames,[{at:0,value:[0,0,0]},{at:.25,value:[1,1,1],ease:curve}]);
+});
+
+test("a list that a slot keeps after several key times were saved has all old times",async t=>{
+  const base=[0,.5,1].map(at=>({at,value:[at,at,at]})),time="Key time (input units)";
+  const r=fixture({program:keysProgram(base)});t.after(()=>r.close());await r.open();keySource(r,copy(base));
+  await r.change("Signal","keys");await r.api.useSlot("v2");await r.change("Key",1);await r.change(time,.9);
+  await r.api.useSlot("v1");for(const [key,at] of [[0,.2],[1,.4],[2,.8]]){await r.change("Key",key);await r.change(time,at);}
+  await r.api.commit();await r.api.useSlot("v2");
+  assert.deepEqual(r.control("Key").children.map(o=>Number(o.textContent.split(" · ")[1])),[0,.9,1]);
+});
+
+// Runs change() while the server works on a save.
+async function saveDuring(r,change) {
+  const answer=r.respond;let release;
+  r.respond=body=>new Promise(resolve=>release=()=>resolve(answer(body)));
+  const saving=r.api.commit();await waitFor(()=>release);
+  await change();r.respond=answer;release();await saving;
+}
+test("new keys keep their numbers when their list changes during one save after the other",async t=>{
+  const r=fixture();t.after(()=>r.close());sceneInput(r);await r.open();
+  const frames=keySource(r,[{at:0,value:[0,0,0]},{at:1,value:[2,1,0]}]),numbers=()=>r.draft().slots.v1.edits.map(e=>e.keys);
+  await insertKey(r,500);
+  await saveDuring(r,async()=>{await insertKey(r,250);await insertKey(r,750);});
+  await saveDuring(r,async()=>{await r.change("Signal","keys");await r.change("Key",1);await r.change("Key value","[9,9,9]");});
+  assert.deepEqual(numbers(),[[0,1,2,3,4]]);
+  await r.api.commit();assert.deepEqual(frames.map(f=>f.at),[0,.25,.5,.75,1]);assert.deepEqual(frames[1].value,[9,9,9]);
+});
+
+test("a key that one save removes and the next one puts back keeps a change made in between",async t=>{
+  const base=[0,1].map(at=>({at,value:[at,at,at]}));
+  const r=fixture({program:keysProgram(base)});t.after(()=>r.close());sceneInput(r);await r.open();
+  const frames=keySource(r,copy(base)),times=()=>frames.map(f=>f.at);
+  await insertKey(r,500);await r.api.useSlot("v2");await insertKey(r,250);
+  await r.api.useSlot("v1");await r.api.commit();await r.api.useSlot("v3");await insertKey(r,750);
+  await r.api.useSlot("v2");await r.api.commit();assert.deepEqual(times(),[0,.25,1]);
+  await r.api.useSlot("v3");
+  await saveDuring(r,async()=>{await r.change("Signal","keys");await r.change("Key",1);await r.change("Key value","[9,9,9]");});
+  assert.deepEqual(times(),[0,.5,.75,1]);
+  await r.api.useSlot("v1");await r.change("Signal","keys");await r.change("Key",1);await r.change(outgoing,"[0.2,0,0.5,1]");
+  for(const slot of ["v3","v1"]){await r.api.useSlot(slot);await r.api.commit();}
+  assert.deepEqual(frames[1],{at:.5,value:[9,9,9],ease:curve});
+});
+
+test("a new key that is discarded and added again during its save counts as saved",async t=>{
+  const r=fixture();t.after(()=>r.close());sceneInput(r);await r.open();keySource(r,[{at:0,value:[0,0,0]},{at:1,value:[2,1,0]}]);
+  await insertKey(r,500);
+  await saveDuring(r,async()=>{await r.button("Discard slot");await insertKey(r,500);});
+  assert.deepEqual(r.draft().slots.v1.edits,[]);
+});
+
+function withoutNumbers(store) {
+  for(const [key,text] of store) store.set(key,JSON.stringify(JSON.parse(text),(name,value)=>["keys","newKeys"].includes(name) ? undefined : value));
+}
+test("a save whose answer was lost in an older version of the panel is retried",async t=>{
+  const store=new Map();let r=fixture({store});t.after(()=>r.close());sceneInput(r);await r.open();
+  await insertKey(r,500);r.respond=()=>{throw Error("response lost");};await assert.rejects(r.api.commit(),/response lost/);
+  const {key}=r.draft().slots.v1.attempt;r.close();withoutNumbers(store);
+  r=fixture({store});await r.open();await r.api.seek(100);
+  const answer=r.respond;let sent;r.respond=body=>{sent=body;return answer(body);};
+  await r.api.commit();assert.equal(sent.idempotencyKey,key);assert.deepEqual(r.draft().slots.v1.edits,[]);
+});
+
+for(const field of ["expected","value"]) test("a stored list of keys without its "+field+" can still be opened and discarded",async t=>{
+  const store=new Map();let r=fixture({store});t.after(()=>r.close());sceneInput(r);await r.open();
+  await insertKey(r,500);r.close();withoutNumbers(store);
+  for(const [key,text] of store) store.set(key,JSON.stringify(JSON.parse(text),function(name,value){return this.op==="splice" && name===field ? null : value;}));
+  r=fixture({store});await r.open();
+  await r.button("Discard slot");assert.deepEqual(r.draft().slots.v1.edits,[]);
+});
+
+test("lists of keys from an older version of the panel have no key numbers",async t=>{
+  const store=new Map(),base=[{at:0,value:[0,0,0]},{at:1,value:[2,1,0]}];
+  let r=fixture({store});t.after(()=>r.close());sceneInput(r);await r.open();
+  await insertKey(r,500);await r.api.useSlot("v2");await insertKey(r,250);
+  await r.api.useSlot("v3");await r.change("Signal","keys");for(const key of [0,1]){await r.change("Key",key);await r.change(outgoing,"[0.2,0,0.5,1]");}
+  r.close();
+  withoutNumbers(store);
+  r=fixture({store});sceneInput(r);await r.open();const frames=keySource(r,copy(base)),fields=()=>r.draft().slots.v3.edits.map(e=>e.field);
+  // An edit of an old key keeps the numbers as well.
+  await r.api.useSlot("v1");await r.change("Signal","keys");await r.change("Key",2);await r.change("Key value","[3,3,3]");
+  await r.api.commit();assert.deepEqual(fields(),["frames[0].ease","frames[2].ease"]);
+  await r.api.useSlot("v3");await r.change("Signal","keys");await r.change("Key",1);await r.change(outgoing,"[0.2,0,0.5,1]");
+  // The second list does not have the key of the first one.
+  await r.api.useSlot("v2");await r.api.commit();assert.deepEqual(frames.map(f=>f.at),[0,.25,1]);
+  assert.deepEqual(fields(),["frames"]);
+  await r.api.useSlot("v3");
+  await saveDuring(r,async()=>{await r.change("Signal","keys");await r.change("Key",1);await r.change("Key value","[9,9,9]");});
+  assert.deepEqual(r.draft().slots.v3.edits.map(e=>e.keys),[[0,1,2]]);
+  await r.api.commit();assert.deepEqual(frames.map(f=>[f.at,f.ease]),[[0,curve],[.5,curve],[1,curve]]);
+});
+
+function typing(r,label,value) {
+  const field=r.control(label);field.value=value;field.focus();
+  field.blur=()=>{r.document.activeElement=r.document.body;r.event(field,"change");};
+}
+test("a value that is still being typed when a save is answered goes to the key on screen",async t=>{
+  const r=fixture();t.after(()=>r.close());sceneInput(r);await r.open();
+  keySource(r,[{at:0,value:[0,0,0]},{at:1,value:[2,1,0]}]);
+  await insertKey(r,500);await r.change("Signal","keys");
+  const answer=r.respond;let release;
+  r.respond=body=>new Promise(resolve=>release=()=>resolve(answer(body)));
+  const saving=r.api.commit();await waitFor(()=>release);
+  await r.api.useSlot("v2");await r.change("Key",1);
+  typing(r,"Key value","[7,7,7]");
+  release();await saving;
+  assert.deepEqual(r.draft().slots.v2.edits.map(e=>[e.field,e.expected,e.value]),[["frames[2].value",[2,1,0],[7,7,7]]]);
+  assert.equal(statusText(r),"Saved 1 source edits.");
+  // A field of the page itself keeps the focus.
+  const own=r.document.createElement("input");r.document.activeElement=own;own.blur=()=>assert.fail("the page lost its focus");
+  r.respond=answer;await r.api.commit();
+  assert.equal(r.document.activeElement,own);
+});
+
+test("a value that is refused while a save is answered keeps its reason on screen",async t=>{
+  const r=fixture();t.after(()=>r.close());await r.open();keySource(r,[{at:0,value:[0,0,0]},{at:1,value:[2,1,0]}]);
+  await r.change("Signal","keys");await r.change("Key",1);await r.change("Key time (input units)",2);
+  typing(r,"Key value","[7,7,");
+  await r.api.commit();
+  assert.equal(statusText(r),"Saved 1 source edits. Enter 3 numbers in brackets");
+});
+
+test("a retried save clears the note that the slot does not fit, also while a value is typed",async t=>{
+  const store=new Map(),base=[0,1].map(at=>({at,value:[at,at,at]})),later="d".repeat(64);
+  let r=fixture({store,program:keysProgram(base)});t.after(()=>r.close());sceneInput(r);await r.open();
+  const frames=keySource(r,copy(base));await r.change("Signal","keys");
+  await r.api.useSlot("v2");await r.change("Key",1);await r.change("Key time (input units)",.25);
+  await r.api.useSlot("v1");await insertKey(r,500);await r.api.commit();
+  await r.api.useSlot("v2");const write=r.respond;r.respond=async body=>{await write(body);throw Error("response lost");};
+  await assert.rejects(r.api.commit(),/response lost/);r.close();assert.deepEqual(frames.map(f=>f.at),[0,.25]);
+  r=fixture({store,program:keysProgram(copy(frames)),source(o,sites){for(const site of [o.program,...Object.values(o.signals),...sites]) site.sha256=later;}});
+  r.respond=body=>ok({ok:true,results:body.edits.map(e=>({file:e.file,ok:true}))},200,{"X-GoSX-Studio-Revisions":JSON.stringify({"a.go":later})});
+  await r.open();assert.match(statusText(r),/does not fit/);
+  await r.change("Signal","keys");typing(r,"Key value","[7,7,7]");await r.api.commit();
+  assert.equal(statusText(r),"Saved 1 source edits.");
+});
+
+test("a save works before the panel was ever opened",async t=>{
+  const store=new Map();let r=fixture({store});t.after(()=>r.close());await r.open();
+  await r.change("Signal","keys");await r.change("Key",1);await r.change("Key time (input units)",2);r.close();
+  r=fixture({store});await r.api.select(r.root);await r.api.commit();
+  assert.deepEqual(r.draft().slots.v1.edits,[]);
+});
+
+test("a retried key time keeps the times of another slot in order on an older page",async t=>{
+  const base=[0,.5,1].map(at=>({at,value:[at,at,at]})),store=new Map(),time="Key time (input units)";
+  let r=fixture({store,program:keysProgram(base)});t.after(()=>r.close());await r.open();
+  await r.change("Signal","keys");await r.api.useSlot("v2");await r.change("Key",2);await r.change(time,.7);
+  await r.api.useSlot("v1");await r.change("Key",1);await r.change(time,.8);
+  r.respond=()=>{throw Error("response lost");};await assert.rejects(r.api.commit(),/response lost/);r.close();
+  r=fixture({store,program:keysProgram(base),older:true});await r.open();
+  await r.api.commit();
+  assert.deepEqual(r.draft().slots.v2.edits.map(e=>[e.field,e.value.map(f=>f.at)]),[["frames",[.5,.7]]]);
+});
+
+test("a field that the source leaves out stays left out after a retry on an older page",async t=>{
+  const base=[0,1].map(at=>({at,value:[at,at,at]})),store=new Map();
+  let r=fixture({store,program:keysProgram(base),source(_,sites){
+    sites.find(s=>s.signalId==="keys").fields={frames:copy(base),"frames[0].at":{missing:true}};
+  }});
+  t.after(()=>r.close());sceneInput(r);await r.open();
+  await r.change("Signal","keys");await r.api.useSlot("v2");await r.change("Key",0);await r.change("Key time (input units)",.1);
+  await r.api.useSlot("v1");await insertKey(r,500);
+  r.respond=()=>{throw Error("response lost");};await assert.rejects(r.api.commit(),/response lost/);r.close();
+  r=fixture({store,program:keysProgram(base),older:true});await r.open();await r.api.commit();
+  assert.deepEqual(r.draft().slots.v2.edits.map(e=>[e.field,e.expected]),[["frames[0].at",{missing:true}]]);
+});
+
+test("a field that the source leaves out stays left out after another slot saves a new key",async t=>{
+  const base=[0,1,2].map(at=>({at,value:[0,0,0]})),absent=["frames[0].at","frames[1].value","frames[2].value"];
+  const r=fixture({program:keysProgram(base),source(_,sites){
+    sites.find(s=>s.signalId==="keys").fields=Object.fromEntries([["frames",copy(base)],...absent.map(field=>[field,{missing:true}])]);
+  }});
+  t.after(()=>r.close());sceneInput(r);await r.open();
+  const edit=async keys=>{
+    await r.change("Signal","keys");await r.change("Key",0);await r.change("Key time (input units)",.1);
+    for(const i of keys){await r.change("Key",i);await r.change("Key value","[1,2,3]");}
+  };
+  const expected=slot=>r.draft().slots[slot].edits.map(e=>[e.field,e.expected]);
+  await r.api.useSlot("v2");await edit([1,2]);
+  assert.deepEqual(expected("v2"),absent.map(field=>[field,{missing:true}]));
+  await r.api.useSlot("v1");await insertKey(r,500);
+  await r.change("Signal","keys");await r.change("Key",2);await r.change("Key value","[9,9,9]");
+  const load=r.ctx.fetch;let origins;
+  r.ctx.fetch=(url,init)=>init ? load(url,init) : new Promise(resolve=>origins=()=>resolve(load(url)));
+  const saving=r.api.commit();await waitFor(()=>origins);
+  // The server writes every field of a changed key.
+  const left=[["frames[0].at",{missing:true}],["frames[2].value",[9,9,9]],["frames[3].value",{missing:true}]];
+  assert.deepEqual(expected("v2"),left);
+  // The same holds for an edit before the new origins arrive.
+  await r.api.useSlot("v3");await edit([2,3]);
+  assert.deepEqual(expected("v3"),left);
+  await r.change("Key",1);await r.change("Key value","[4,5,6]");
+  assert.equal(expected("v3")[3][1].length,3);
+  origins();await saving;
+});
+
+test("a key time that the source leaves out counts as 0 in the list that another slot keeps",async t=>{
+  const base=[0,1].map(at=>({at,value:[at,at,at]})),time="Key time (input units)";
+  const r=fixture({program:keysProgram(base),source(_,sites){
+    sites.find(s=>s.signalId==="keys").fields={frames:copy(base),"frames[0].at":{missing:true}};
+  }});
+  t.after(()=>r.close());sceneInput(r);await r.open();
+  await r.change("Signal","keys");await r.api.useSlot("v2");await r.change("Key",1);await r.change(time,.2);
+  await r.api.useSlot("v1");await r.change("Key",0);await r.change(time,.3);await r.api.commit();
+  const [own]=r.draft().slots.v2.edits;
+  assert.deepEqual([own.field,own.index,own.deleteCount,own.value],["frames",0,2,[{at:0,value:[0,0,0]},{at:.2,value:[1,1,1]}]]);
+});
+
+test("a refused new key leaves the edits of another slot on their keys",async t=>{
+  const r=fixture();t.after(()=>r.close());sceneInput(r);await r.open();
+  await r.change("Signal","keys");await r.api.useSlot("v2");await r.change("Key",1);await r.change("Key value","[9,9,9]");
+  await r.api.useSlot("v1");await insertKey(r,500);
+  r.respond=body=>ok({ok:false,error:"conflict",results:body.edits.map(e=>({file:e.file,field:e.field,ok:false}))},409);
+  await assert.rejects(r.api.commit(),/conflict/);
+  assert.deepEqual(r.draft().slots.v2.edits.map(e=>e.field),["frames[1].value"]);
+});
+
+test("a new key in a list that is not in time order leaves the other slots alone",async t=>{
+  const base=[0,.8,.4,1].map(at=>({at,value:[at,at,at]}));
+  const r=fixture({program:keysProgram(base,"keyframes")});t.after(()=>r.close());sceneInput(r);await r.open();
+  const frames=keySource(r,copy(base));
+  await r.change("Signal","keys");await r.api.useSlot("v2");await r.change("Key",3);
+  await r.change("Outgoing ease [x1, y1, x2, y2]","[0.2,0,0.5,1]");
+  await r.api.useSlot("v1");await insertKey(r,500);await r.api.commit();
+  assert.equal(frames.length,5);
+  const {v1,v2,v3}=r.draft().slots;
+  assert.deepEqual([v1.edits,v2.edits.map(e=>e.field),v3.edits],[[],["frames[4].ease"],[]]);
+});
+
+test("a key time that one slot saves leaves the times of another in order",async t=>{
+  const base=[0,.5,1].map(at=>({at,value:[at,at,at]}));
+  const r=fixture({program:keysProgram(base)});t.after(()=>r.close());sceneInput(r);await r.open();
+  const frames=keySource(r,copy(base)),time="Key time (input units)";
+  await r.change("Signal","keys");
+  await r.api.useSlot("v2");await r.change("Key",2);await r.change(time,.6);
+  await r.api.useSlot("v3");await r.change("Key",2);await r.change(time,1.5);
+  // Between its two edits the first slot has its keys out of order.
+  await r.api.useSlot("v1");await r.change("Key",2);await r.change(time,1.2);
+  await r.change("Key",1);await r.change(time,.8);await r.change("Key value","[9,9,9]");
+  const edits=r.draft().slots.v1.edits;
+  assert.deepEqual(edits.map(e=>e.field),["frames[2].at","frames[1].at","frames[1].value"]);
+  await r.api.commit();
+  assert.deepEqual(frames.map(f=>f.at),[0,.8,1.2]);
+  assert.deepEqual(r.draft().slots.v3.edits.map(e=>[e.field,e.expected]),[["frames[2].at",1.2]]);
+  await r.api.useSlot("v2");await r.api.commit();
+  assert.deepEqual(frames,[{at:0,value:[0,0,0]},{at:.5,value:[9,9,9]},{at:.6,value:[1,1,1]}]);
+  // The list that the second slot kept knows its keys too.
+  assert.deepEqual(r.draft().slots.v3.edits.map(e=>[e.field,e.expected]),[["frames[2].at",.6]]);
+});
+
+test("a drag that ends after another slot saves a new key changes the key at the playhead",async t=>{
+  const r=fixture();t.after(()=>r.close());sceneInput(r);await r.open();
+  const frames=keySource(r,[{at:0,value:[0,0,0]},{at:1,value:[2,1,0]}]);
+  await insertKey(r,500);
+  const answer=r.respond;let release;
+  r.respond=body=>new Promise(resolve=>release=()=>resolve(answer(body)));
+  const saving=r.api.commit();await waitFor(()=>release);
+  await r.api.useSlot("v2");await r.api.seek(1000);await r.change("Destination","Keyframe");await r.pick(r.canvas,300,150);
+  const h=handle(r,"x"), at={pointerId:7,clientX:parseFloat(h.style.left)+20,clientY:parseFloat(h.style.top)};
+  await drag(r,h,20,0,"");release();await saving;
+  r.event(h,"pointerup",at);await waitFor(()=>r.draft().slots.v2.edits.length);
+  assert.equal(frames.length,3);
+  assert.deepEqual(r.draft().slots.v2.edits.map(e=>[e.field,e.expected]),[["frames[2].value",[2,1,0]]]);
+});
+
+test("an edit between the answer to a save and the new origins finds the new keys",async t=>{
+  const r=fixture();t.after(()=>r.close());sceneInput(r);await r.open();
+  const frames=keySource(r,[{at:0,value:[0,0,0]},{at:1,value:[2,1,0]}]);
+  await insertKey(r,500);await r.change("Signal","keys");
+  const answer=r.respond, load=r.ctx.fetch;let release, origins;
+  r.respond=body=>new Promise(resolve=>release=()=>resolve(answer(body)));
+  r.ctx.fetch=(url,init)=>init ? load(url,init) : new Promise(resolve=>origins=()=>resolve(load(url)));
+  const saving=r.api.commit();await waitFor(()=>release);
+  await r.api.useSlot("v2");await r.change("Key",1);
+  release();await waitFor(()=>origins);
+  assert.deepEqual(r.control("Key").children.map(o=>o.textContent.split(" · ")[1]),["0","0.5","1"]);
+  await r.change("Key",2);await r.change("Outgoing ease [x1, y1, x2, y2]","[0.2,0,0.5,1]");
+  origins();await saving;r.respond=answer;r.ctx.fetch=load;
+  await r.api.commit();
+  assert.deepEqual(frames.map(f=>f.ease),[undefined,undefined,curve]);
+});
+
+test("a new key that a slot saves leaves alone what it does not concern",async t=>{
+  const frames=[0,.5,.5,1].map(at=>({at,value:[at,at,at]}));
+  const program={version:1,id:"studio",transport:{durationMs:1000},signals:[{id:"play",kind:"playhead"},
+    {id:"keys",kind:"track",input:"play",arity:2,frames},{id:"more",kind:"track",input:"play",arity:2,frames}],
+    bindings:[{signal:"keys",target:"sceneNode",selector:"#scene",node:"mesh",property:"position"}]};
+  const store=new Map();let r=fixture({program,store});t.after(()=>r.close());sceneInput(r);await r.open();
+  const ease="Outgoing ease [x1, y1, x2, y2]";
+  await r.change("Signal","more");await r.api.useSlot("v2");await r.change("Key",3);await r.change(ease,"[0.2,0,0.5,1]");
+  // Two keys at one time, and a key that the program does not have.
+  await r.change("Signal","keys");await r.change("Key",2);await r.change(ease,"[0.2,0,0.5,1]");
+  // This time passes the new key, so the slot keeps its own list.
+  await r.change("Key",0);await r.change("Key time (input units)",.3);
+  const draft=r.draft();r.close();
+  const missing=copy(draft.slots.v2.edits[1]);missing.field="frames[7].ease";
+  draft.slots.v2.edits.push(missing);draft.slots.v3.edits.push(missing);
+  draft.active="v1";store.set([...store.keys()][0],JSON.stringify(draft));
+  r=fixture({program,store});sceneInput(r);await r.open();const source=keySource(r,copy(frames));
+  await r.api.seek(250);await r.change("Destination","Keyframe");
+  await r.pick(r.canvas,300,150);await drag(r,handle(r,"x"),20,0);
+  await r.change("Signal","keys");await r.change("Key",4);await r.change("Key value","[9,9,9]");
+  // An edit that this slot takes while the save runs.
+  const answer=r.respond;let release;
+  r.respond=body=>new Promise(resolve=>release=()=>resolve(answer(body)));
+  const saving=r.api.commit();await waitFor(()=>release);
+  await r.button("Discard slot");await r.change("Key",3);await r.change(ease,"[0,0,0,1]");
+  release();await saving;r.respond=answer;
+  const {v1,v2,v3}=r.draft().slots;
+  assert.deepEqual(v1.edits.map(e=>[e.field,e.keys]),[["frames[4].ease",undefined]]);
+  assert.deepEqual(v3.edits.map(e=>e.field),["frames[8].ease"]);
+  assert.deepEqual(v2.edits.map(e=>[e.motion.signalId,e.field]),[["more","frames[3].ease"],["keys","frames[8].ease"],["keys","frames"]]);
+  const whole=v2.edits[2], own=copy(whole.expected);own.splice(whole.index,whole.deleteCount,...whole.value);
+  assert.deepEqual(own,[{at:.3,value:[0,0,0]},{at:.5,value:[.5,.5,.5]},{at:.5,value:[.5,.5,.5],ease:curve},{at:1,value:[1,1,1]}]);
+  assert.equal(source.length,5);
 });
 
 test("unmapped Track.Keys edits and insertions stay in the preview slot",async t=>{

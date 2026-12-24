@@ -101,7 +101,7 @@ func build() {
 	q := url.Values{"file": {file}, "program": {"test"}, "revision": {studioSHA(source)}}
 	get := func() *httptest.ResponseRecorder {
 		rr := httptest.NewRecorder()
-		s.Handler().ServeHTTP(rr, httptest.NewRequest("GET", "/gosx/dev/studio/origins?"+q.Encode(), nil))
+		s.StudioHandler().ServeHTTP(rr, httptest.NewRequest("GET", "/gosx/dev/studio/origins?"+q.Encode(), nil))
 		return rr
 	}
 	rr := get()

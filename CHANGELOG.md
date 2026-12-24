@@ -119,6 +119,8 @@
   - Pages that already set `Occlude` look different: their labels disappear behind filled meshes, as the field says.
 - **Motion inspector of `gosx dev` (`dev`):**
   - The motion inspector no longer throws when a picked target leaves the page, and a saved draft that no longer fits its program can be opened and discarded.
+  - An edit of a key stays on that key when another draft slot saves a new key or moves one. Before, the edit could be written to the wrong key.
+  - The inspector can save to the source again. On the dev server it showed "Could not read motion source."
 
 ### Changed
 
