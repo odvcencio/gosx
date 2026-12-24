@@ -79,6 +79,10 @@ write_fake_tools() {
 		'      next="$(printf "%s\n" "remote advance" | git -c user.name="Docs Gate" -c user.email=docs-gate@example.invalid --git-dir="$remote" commit-tree "$tree" -p "$parent")"' \
 		'      git --git-dir="$remote" update-ref refs/heads/main "$next" "$parent"' \
 		'      ;;' \
+		'    tag-moved)' \
+		'      remote="$(git remote get-url origin)"' \
+		'      git --git-dir="$remote" update-ref refs/tags/v1.2.3 refs/heads/main' \
+		'      ;;' \
 		'  esac' \
 		'  exit 0' \
 		'fi' \
@@ -132,6 +136,16 @@ write_fake_tools() {
 		'echo "fake kubectl: unexpected or mutating args: $*" >&2' \
 		'exit 1'
 	chmod +x "${tools_dir}/kubectl"
+	write_file "${tools_dir}/curl" \
+		'#!/usr/bin/env sh' \
+		'set -eu' \
+		'for last in "$@"; do :; done' \
+		'case "$last" in' \
+		'  https://api.github.com/repos/example/docs/releases/tags/v1.2.3)' \
+		'    printf "%s\n" "{\"tag_name\":\"v1.2.3\",\"draft\":false,\"prerelease\":false,\"published_at\":\"2026-12-24T12:13:30Z\"}" ;;' \
+		'  *) exec '"$(command -v curl)"' "$@" ;;' \
+		'esac'
+	chmod +x "${tools_dir}/curl"
 }
 
 setup_repo() {
@@ -160,6 +174,24 @@ setup_repo() {
 	printf '%s\n' "$repo_dir"
 }
 
+# A repository whose checkout stands at tag v1.2.3 while main has moved on. The
+# tag holds a source check that refuses everything, as an older one would.
+setup_release_repo() {
+	repo_dir="$(setup_repo "$1")"
+	remote_dir="${tmp_dir}/$1-remote.git"
+	git -C "$repo_dir" config "url.${remote_dir}.insteadOf" "https://github.com/example/docs.git"
+	git -C "$repo_dir" remote set-url origin "https://github.com/example/docs.git"
+	write_file "${repo_dir}/scripts/check-gosx-docs-deploy-source.sh" 'echo "older source check" >&2; exit 1'
+	git -C "$repo_dir" commit -am "release" >/dev/null
+	git -C "$repo_dir" tag v1.2.3
+	printf '%s\n' "later" >>"${repo_dir}/file.txt"
+	git -C "$repo_dir" commit -am "after the release" >/dev/null
+	git -C "$repo_dir" push origin main v1.2.3 >/dev/null 2>&1
+	git -C "$repo_dir" checkout --detach v1.2.3 >/dev/null 2>&1
+	printf '%s\n' "$repo_dir"
+}
+
+deploy_script="scripts/deploy-gosx-docs.sh"
 run_deploy() {
 	label="$1"
 	repo_dir="$2"
@@ -203,7 +235,7 @@ run_deploy() {
 		GOSX_FAKE_DEPLOY_LOG="$log_file" \
 		GOSX_FAKE_IDENTITY_APP_SRC="${repo_dir}/scripts/testdata/fake-gosx-docs-built-identity-app.py" \
 		"$@" \
-		sh scripts/deploy-gosx-docs.sh >"$out_file" 2>&1); then
+		sh "$deploy_script" >"$out_file" 2>&1); then
 		printf 'pass:%s:%s:%s\n' "$label" "$log_file" "$out_file"
 	else
 		printf 'fail:%s:%s:%s\n' "$label" "$log_file" "$out_file"
@@ -330,5 +362,33 @@ for toctou_mode in local-commit branch-switch remote-advance; do
 		exit 1
 	fi
 done
+
+# The script runs from its own checkout and deploys the release in the current
+# directory. Both releases below get past the first source check, and only the
+# tag option opens it.
+deploy_script="${repo_source}/scripts/deploy-gosx-docs.sh"
+repo_release="$(setup_release_repo release-identity)"
+result="$(run_deploy release-identity "$repo_release" env GOSX_DOCS_DEPLOY_RELEASE_TAG=v1.2.3 GOSX_FAKE_IDENTITY_APP_MODE=bad-identity)"
+assert_failed "$result"
+assert_output_contains "$result" "/api/site does not match the intended deployment identity"
+assert_no_mutations "$(result_log "$result")"
+
+repo_release="$(setup_release_repo release-tag-moved)"
+result="$(run_deploy release-tag-moved "$repo_release" env GOSX_DOCS_DEPLOY_RELEASE_TAG=v1.2.3 GOSX_FAKE_TOCTOU=tag-moved)"
+assert_failed "$result"
+assert_output_contains "$result" "must equal origin tag v1.2.3"
+assert_no_mutations "$(result_log "$result")"
+if ! grep -F "gosx:build --prod ./examples/gosx-docs" "$(result_log "$result")" >/dev/null; then
+	echo "gosx docs deploy gate test: a moved tag did not reach the post-build source gate" >&2
+	cat "$(result_log "$result")" >&2
+	exit 1
+fi
+
+repo_release="$(setup_release_repo release-settings-file)"
+printf '%s\n' 'GOSX_DOCS_DEPLOY_RELEASE_TAG=v1.2.3' >"${tmp_dir}/deploy.env"
+result="$(run_deploy release-settings-file "$repo_release" env GOSX_DEPLOY_ENV="${tmp_dir}/deploy.env")"
+assert_failed "$result"
+assert_output_contains "$result" "must run from branch main"
+assert_no_side_effects "$(result_log "$result")"
 
 echo "gosx docs deploy gate test: fail-closed gate ordering passed"

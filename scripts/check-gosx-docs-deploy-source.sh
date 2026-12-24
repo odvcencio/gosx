@@ -2,7 +2,7 @@
 set -eu
 
 usage() {
-	echo "usage: check-gosx-docs-deploy-source.sh [--root DIR] [--remote REMOTE] [--branch BRANCH] [--expected-revision SHA] [--allow-fetch 0|1]" >&2
+	echo "usage: check-gosx-docs-deploy-source.sh [--root DIR] [--remote REMOTE] [--branch BRANCH] [--release-tag vX.Y.Z] [--expected-revision SHA] [--allow-fetch 0|1]" >&2
 }
 
 repo_root="."
@@ -10,6 +10,8 @@ remote_name="${GOSX_DOCS_DEPLOY_REMOTE:-origin}"
 default_branch="${GOSX_DOCS_DEPLOY_BRANCH:-main}"
 expected_revision="${GOSX_DOCS_DEPLOY_EXPECT_REVISION:-}"
 allow_fetch="${GOSX_DOCS_DEPLOY_ALLOW_FETCH:-1}"
+release_tag=""
+curl_cmd="${CURL:-curl}"
 
 while [ "$#" -gt 0 ]; do
 	case "$1" in
@@ -26,6 +28,11 @@ while [ "$#" -gt 0 ]; do
 		--branch)
 			if [ "$#" -lt 2 ]; then usage; exit 2; fi
 			default_branch="$2"
+			shift 2
+			;;
+		--release-tag)
+			if [ "$#" -lt 2 ] || [ -z "$2" ]; then usage; exit 2; fi
+			release_tag="$2"
 			shift 2
 			;;
 		--expected-revision)
@@ -99,6 +106,24 @@ case "$allow_fetch" in
 		;;
 esac
 
+if [ -n "$release_tag" ]; then
+	reject_control "release tag" "$release_tag"
+	if ! printf '%s\n' "$release_tag" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+		echo "gosx docs deploy source: release tag must look like v1.2.3, got ${release_tag}" >&2
+		exit 1
+	fi
+	if [ "$allow_fetch" -ne 1 ]; then
+		echo "gosx docs deploy source: a release tag must be checked against the remote; --allow-fetch 0 does not apply" >&2
+		exit 1
+	fi
+	for command_name in "$curl_cmd" jq; do
+		if ! command -v "$command_name" >/dev/null 2>&1; then
+			echo "gosx docs deploy source: required command is unavailable: ${command_name}" >&2
+			exit 1
+		fi
+	done
+fi
+
 if [ -n "$expected_revision" ]; then
 	reject_control "expected revision" "$expected_revision"
 	case "$expected_revision" in
@@ -129,7 +154,8 @@ if [ -n "$worktree_changes" ]; then
 fi
 
 current_branch="$(git -C "$repo_root" symbolic-ref -q --short HEAD || true)"
-if [ "$current_branch" != "$default_branch" ]; then
+# A release is deployed from its tag, so the branch name does not matter there.
+if [ -z "$release_tag" ] && [ "$current_branch" != "$default_branch" ]; then
 	echo "gosx docs deploy source: deployment must run from branch ${default_branch}, got ${current_branch:-detached HEAD}" >&2
 	exit 1
 fi
@@ -150,7 +176,59 @@ if [ -z "$head_commit" ] || [ -z "$remote_commit" ]; then
 	exit 1
 fi
 
-if [ "$head_commit" != "$remote_commit" ]; then
+# Accept the checkout of a release only while all of this holds: the remote has
+# the tag, the tag names exactly this commit, main contains the commit, and
+# GitHub shows a published release for the tag. A local tag is never read, so
+# one that exists only here, or that the remote has moved, does not count.
+check_release_tag() {
+	tag_ref="refs/tags/${release_tag}"
+	if ! tag_lines="$(git -C "$repo_root" ls-remote "$remote_name" "$tag_ref" "${tag_ref}^{}")"; then
+		echo "gosx docs deploy source: could not read tag ${release_tag} from ${remote_name}" >&2
+		exit 1
+	fi
+	# An annotated tag has a second line that names the commit behind it.
+	tag_commit="$(printf '%s\n' "$tag_lines" | awk -v ref="$tag_ref" '
+		$2 == ref { commit = $1 }
+		$2 == ref "^{}" { peeled = $1 }
+		END { print (peeled != "" ? peeled : commit) }')"
+	if [ -z "$tag_commit" ]; then
+		echo "gosx docs deploy source: ${remote_name} has no tag ${release_tag}" >&2
+		exit 1
+	fi
+	if [ "$head_commit" != "$tag_commit" ]; then
+		echo "gosx docs deploy source: HEAD ${head_commit} must equal ${remote_name} tag ${release_tag} ${tag_commit}" >&2
+		exit 1
+	fi
+	if ! git -C "$repo_root" merge-base --is-ancestor "$head_commit" "$remote_commit"; then
+		echo "gosx docs deploy source: tag ${release_tag} is not contained in ${remote_name}/${default_branch}" >&2
+		exit 1
+	fi
+
+	remote_url="$(git -C "$repo_root" config --get "remote.${remote_name}.url" || true)"
+	repository="$(printf '%s\n' "$remote_url" | sed -nE 's#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9_-][A-Za-z0-9._-]*)$#\2#p')"
+	repository="${repository%.git}"
+	if [ -z "$repository" ]; then
+		echo "gosx docs deploy source: ${remote_name} must be a GitHub repository to check the release of ${release_tag}" >&2
+		exit 1
+	fi
+	# Without a sign-in, GitHub answers only for published releases. The fields
+	# are checked too, so a draft is refused in any case.
+	if ! release_json="$("$curl_cmd" --fail --silent --show-error --connect-timeout 10 --max-time 30 \
+		--header 'Accept: application/vnd.github+json' \
+		"https://api.github.com/repos/${repository}/releases/tags/${release_tag}")"; then
+		echo "gosx docs deploy source: GitHub shows no published release for ${release_tag}" >&2
+		exit 1
+	fi
+	if ! printf '%s\n' "$release_json" | jq -e --arg tag "$release_tag" \
+		'.tag_name == $tag and .draft == false and .prerelease == false and (.published_at | type == "string" and length > 0)' >/dev/null 2>&1; then
+		echo "gosx docs deploy source: the release for ${release_tag} is not published, or it is a prerelease" >&2
+		exit 1
+	fi
+}
+
+if [ -n "$release_tag" ]; then
+	check_release_tag
+elif [ "$head_commit" != "$remote_commit" ]; then
 	echo "gosx docs deploy source: HEAD ${head_commit} must equal fresh ${remote_name}/${default_branch} ${remote_commit}" >&2
 	exit 1
 fi
