@@ -499,7 +499,7 @@
       initialRenderer = createSceneRenderer(canvas, props, capability);
     } catch (error) {
       discardSceneInitialWebGLRenderer(initialShaderPreparation);
-      console.warn("[gosx] Scene3D initial renderer creation failed:", error && error.message ? error.message : error);
+      console.warn("[gosx] Scene3D initial renderer creation failed:", error && (error as Error).message ? (error as Error).message : error);
     }
     if (!initialRenderer || !initialRenderer.renderer || initialRenderer.renderer.type !== "webgl-pbr") {
       discardSceneInitialWebGLRenderer(initialShaderPreparation);
@@ -1430,8 +1430,8 @@
       }
       const webglRenderer = recovered && recovered.result ? recovered.result.renderer : null;
       if (webglRenderer) {
-        if (recovered.canvas !== canvas) {
-          commitSceneCanvasReplacement(recovered.canvas, "webgl-loss-recovery");
+        if (recovered!.canvas !== canvas) {
+          commitSceneCanvasReplacement(recovered!.canvas, "webgl-loss-recovery");
         }
         if (swapRenderer(webglRenderer, "")) {
           gosxSceneEmit("info", "webgl-loss-recovered", {

@@ -87,7 +87,7 @@ function szSetupLens(canvas: any, props: any, helpers: any, listen: any): any {
     if ((!props.controlZoom && !props.optics) || !base.controller) return base;
     const controller = base.controller, orbit = base.zoomController || controller, read = helpers.read, sync = controller.syncCamera;
     const originalCurrent = controller.currentCamera, originalApply = controller.applyCamera;
-    const media = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
+    const media: { matches: boolean; addEventListener?: MediaQueryList['addEventListener'] } = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
     const pointers = new Map<number, PointerEvent>(), listeners: Array<[any, string, any, any]> = [], pan = szSetupPan(canvas, props, base, helpers, listen);
     const optical = szSetupLens(canvas, props, helpers, listen);
     let state: SceneZoomState, view = '', initial = 75, frame = 0, last = 0, pinching = false, span = 0, disposed = false;

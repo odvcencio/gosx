@@ -189,7 +189,7 @@
       let decoded = gltfMeshoptViews.get(view);
       const path = "bufferViews[" + i + "].extensions." + meshoptName;
       if (!decoded) {
-        const bytes = gltfResolveBuffer(doc, source, ext.buffer ?? 0, owner).bytes;
+        const bytes = gltfResolveBuffer(doc, source, ext.buffer ?? 0, owner).bytes!;
         const start = ext.byteOffset ?? 0;
         try {
           decoded = win.__gosx_scene3d_asset_ext.meshopt.decode(ext.count, ext.byteStride,
@@ -2282,7 +2282,7 @@
           Object.defineProperty(descriptor, "fallbackURI", {
             enumerable: false,
             value: async () => {
-              const png = await resolved.basisSource.fallbackPNG();
+              const png = await resolved.basisSource!.fallbackPNG();
               const fallback = URL.createObjectURL(new Blob([png], { type: "image/png" }));
               const keeper = gltfBlobURLKeepers.get(gltf);
               if (keeper) {
@@ -3501,7 +3501,7 @@
         candidateSets.push(table[keys[k]]);
       }
       for (var c = 0; c < candidateSets.length; c++) {
-        var winner = gltfSelectTextureVariant(candidateSets[c], tokens, profile, usages[i]);
+        var winner = gltfSelectTextureVariant(candidateSets[c], tokens!, profile!, usages[i]);
         if (!winner) {
           continue;
         }

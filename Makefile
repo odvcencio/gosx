@@ -361,10 +361,11 @@ build-bootstrap:
 	GOWORK=off $(GO) run -tags '$(BOOTSTRAP_GRAMMAR_TAGS)' ./cmd/buildbootstrap
 
 # test-runtime-types runs the pinned TypeScript compiler over every runtime
-# source: strict mode for the generated ABI contract, tsconfig.scene3d.json for
-# Scene3D, and two per-file error ratchets (typecheck-ratchets.json): Scene3D
-# under noImplicitAny, and host/, motion/ and wasm/ under strict mode. A
-# ratchet fails when a file gains errors; its baseline only falls.
+# source: strict mode for the generated ABI contract and for Scene3D
+# (tsconfig.scene3d.json), and two per-file error ratchets
+# (typecheck-ratchets.json): Scene3D under noImplicitAny, and host/, motion/
+# and wasm/ under strict mode. A ratchet fails when a file gains errors; its
+# baseline only falls.
 test-runtime-types:
 	cd client/runtime && npm ci
 	cd client/runtime && npm run typecheck

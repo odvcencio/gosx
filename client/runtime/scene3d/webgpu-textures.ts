@@ -568,14 +568,14 @@
         var needsUnpremultipliedAlpha = ["specular-color", "base-color"].indexOf(descriptor.role) >= 0;
         var w = image.width;
         var h = image.height;
-        if (!w || !h) { image.onerror(""); return; }
+        if (!w || !h) { image.onerror!(""); return; }
         var imageTexture = wgpuCreateImageTexture(device, w, h, descriptor.colorSpace);
         var tex = imageTexture.texture;
         // Canvas makes SVG foreignObject pixels readable by Chromium WebGPU.
         var isHTMLTexture = key.indexOf("data:image/svg+xml") === 0 && key.indexOf("foreignObject") >= 0;
     var htmlCanvas = isHTMLTexture ? wgpuRasterizeHTMLTexture(image, w, h) : null;
     if (htmlCanvas) {
-          var imagePromise = Promise.resolve(htmlCanvas);
+          var imagePromise: Promise<HTMLCanvasElement | ImageBitmap> | undefined = Promise.resolve(htmlCanvas);
         } else if (typeof createImageBitmap === "function") {
           var bitmapOptions = needsUnpremultipliedAlpha ? { premultiplyAlpha: "none" } : undefined;
           imagePromise = createImageBitmap(sceneTextureChannelSource(image, descriptor), bitmapOptions as any) as any;

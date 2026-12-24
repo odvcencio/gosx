@@ -1072,10 +1072,10 @@ function createSceneModelHydration(host: any, ...values: any[]) {
           return { asset, error: null };
         } catch (error) {
           if (!controller?.signal.aborted) {
-            console.warn("[gosx] failed to load Scene3D model asset:", key, error && error.message ? error.message : error);
+            console.warn("[gosx] failed to load Scene3D model asset:", key, error && (error as Error).message ? (error as Error).message : error);
             gosxSceneEmit("warn", "model-asset-load-failed", {
               asset: String(key || ""),
-              error: error && error.message ? String(error.message) : String(error),
+              error: error && (error as Error).message ? String((error as Error).message) : String(error),
             });
           }
           return { asset: parseSceneModelAsset({}, key), error };
@@ -1320,8 +1320,8 @@ function createSceneModelHydration(host: any, ...values: any[]) {
           // Preserve the explicit clock through ordinary skin/morph playback.
           // Never silently submit bind geometry to a missing palette shader.
           crowdCandidate = false;
-          if (!state._crowdFallbackReason) console.warn("[gosx] crowd skin fallback:", error && error.message || error);
-          state._crowdFallbackReason = String(error && error.message || error);
+          if (!state._crowdFallbackReason) console.warn("[gosx] crowd skin fallback:", error && (error as Error).message || error);
+          state._crowdFallbackReason = String(error && (error as Error).message || error);
         }
       }
       if (crowdCandidate) {

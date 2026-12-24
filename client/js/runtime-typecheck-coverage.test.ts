@@ -88,6 +88,8 @@ test("the type checks pin their ambient types and the host check is strict", () 
   }
   const host = ts.getParsedCommandLineOfConfigFile(path.join(runtimeRoot, "tsconfig.host.json"), {}, ts.sys);
   assert.equal(host.options.strict, true);
+  const scene = ts.getParsedCommandLineOfConfigFile(path.join(runtimeRoot, "tsconfig.scene3d.json"), {}, ts.sys);
+  assert.equal(scene.options.strict, true);
   const ratchet = ts.getParsedCommandLineOfConfigFile(path.join(runtimeRoot, "tsconfig.scene3d.ratchet.json"), {}, ts.sys);
   assert.equal(ratchet.options.noImplicitAny, true);
   const tests = ts.getParsedCommandLineOfConfigFile(path.join(runtimeRoot, "tsconfig.tests.json"), {}, ts.sys);

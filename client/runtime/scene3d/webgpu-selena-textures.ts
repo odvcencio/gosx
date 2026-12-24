@@ -9,7 +9,7 @@
   };
   function sceneWebGPUSelenaEnvironmentSlot(material: SceneSelenaTextureMaterial, texture: SceneSelenaTextureDescriptor): "radiance" | "irradiance" | "brdf-lut" | "" {
     const values = material && material.customUniforms;
-    let ref = values && texture && values[texture.name];
+    let ref = values && texture && values[texture.name!];
     if (ref && typeof ref === "object") {
       const resource = ref as { resource?: unknown; ref?: unknown; sceneResource?: unknown };
       ref = resource.resource || resource.ref || resource.sceneResource;

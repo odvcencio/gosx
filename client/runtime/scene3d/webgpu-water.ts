@@ -1561,7 +1561,7 @@ function createSceneWebGPUWater(...args: any[]) {
     if (system[bufKey] && capacity >= slotsNeeded) return;
     var next = Math.max(WATER_EVENT_UNIFORM_SLOTS, capacity);
     while (next < slotsNeeded) next *= 2;
-    if (system[bufKey]) (system._waterEventRetiredBuffers || (system._waterEventRetiredBuffers = [])).push(system[bufKey]);
+    if (system[bufKey]) (system._waterEventRetiredBuffers || (system._waterEventRetiredBuffers = [])).push(system[bufKey]!);
     system[bufKey] = device.createBuffer({
       label: uniform ? "gosx-water-event-uniforms" : "gosx-water-event-spheres",
       size: next * bytes,
@@ -2989,7 +2989,7 @@ function createSceneWebGPUWater(...args: any[]) {
   function prepareWaterComputePipelines(system: any, entry: any, waterState: any, device: any) {
     var resources = [];
     for (var stage of ["seed", "drop", "displacement", "simulation", "normal"]) {
-      var fields = sceneWaterComputeStageFields(stage);
+      var fields = sceneWaterComputeStageFields(stage)!;
       var material = sceneWaterSelenaMaterial(system, entry, fields.wgslField, fields.descKey, fields.memoSlot);
       var resource = material && getSelenaComputePipeline(waterState.selenaState, device, material);
       if (resource) resources.push(resource.pipeline);

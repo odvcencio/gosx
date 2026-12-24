@@ -25,7 +25,7 @@
   //
   function create(decks: any, mount: any, schedule: any, initial?: any) {
     const cut = new Float32Array(12), crowd = cut.subarray(0, 8), saved = new WeakMap();
-    let state = normalize({}, 1), ready = '';
+    let state = normalize({}, 1)!, ready = '';
     //
     function set(next: any) {
       const n = normalize(next, decks.list.length);

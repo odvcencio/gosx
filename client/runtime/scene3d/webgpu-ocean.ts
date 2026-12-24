@@ -199,7 +199,7 @@ function wgpuCreateOceanRenderer(device: any, textureCache: any, reflections: an
         else { data[16 + 26] = 0; state = record && record.failed ? "bathymetry-failed" : "bathymetry-pending"; }
       }
       device.queue.writeBuffer(uniform, 0, data);
-      if (clouds) { sceneCloudUniformData(Object.assign({},opts,{aspect: opts.aspect || 1}),cloudData); if (!sceneAtmosphereQuality(opts.meta).clouds) cloudData[44] = 0; device.queue.writeBuffer(cloudBuffer,0,cloudData); }
+      if (clouds) { sceneCloudUniformData(Object.assign({},opts,{aspect: opts.aspect || 1}),cloudData!); if (!sceneAtmosphereQuality(opts.meta).clouds) cloudData![44] = 0; device.queue.writeBuffer(cloudBuffer,0,cloudData); }
       const pipeline = pipelineFor(opts);
       if (!group || view !== groupView) {
         const bindings = [
