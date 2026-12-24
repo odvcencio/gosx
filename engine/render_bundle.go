@@ -118,6 +118,9 @@ type RenderLight struct {
 	CastShadow  bool    `json:"castShadow,omitempty"`
 	ShadowBias  float64 `json:"shadowBias,omitempty"`
 	ShadowSize  int     `json:"shadowSize,omitempty"`
+	// ShadowSoftness widens the edge of the shadow with the distance from the
+	// caster. Zero gives a hard edge.
+	ShadowSoftness float64 `json:"shadowSoftness,omitempty"`
 	// Width and Height are the edges of a "rect-area" light. Zero means 1.
 	Width  float64 `json:"width,omitempty"`
 	Height float64 `json:"height,omitempty"`

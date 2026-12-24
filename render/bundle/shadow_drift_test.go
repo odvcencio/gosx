@@ -43,7 +43,7 @@ var shadowSharedTerms = []sharedTerm{
 	{
 		id:     "single-mat4-light-uniform",
 		effect: "The shadow pass reads the wrong uniform offset and draws the map from the wrong viewpoint.",
-		goPat:  `struct ShadowUniforms \{\nlightViewProj : mat4x4f,\n\};`,
+		goPat:  `struct ShadowUniforms \{\nlightViewProj : mat4x4f,\nsides : vec4f,\n\};`,
 		jsPat:  `struct ShadowFrameUniforms \{ lightViewProjection: mat4x4f, \};`,
 	},
 	{
@@ -205,8 +205,8 @@ var shadowSharedGuardMutations = []litGuardMutation{
 	{
 		name:    "native renderer adds a second uniform field",
 		side:    "go",
-		from:    "struct ShadowUniforms {\nlightViewProj : mat4x4f,\n};",
-		to:      "struct ShadowUniforms {\nlightViewProj : mat4x4f,\ncascadeIndex : f32,\n};",
+		from:    "struct ShadowUniforms {\nlightViewProj : mat4x4f,\nsides : vec4f,\n};",
+		to:      "struct ShadowUniforms {\nlightViewProj : mat4x4f,\nsides : vec4f,\ncascadeIndex : f32,\n};",
 		wantRow: "single-mat4-light-uniform",
 	},
 }
@@ -347,7 +347,10 @@ func TestShadowDriftGuardsDetectMutation(t *testing.T) {
 //     is a new author-visible split, on the same path this change is meant to
 //     unify.
 //
-// So the two browser sites and the native site disagree, on purpose, and the
+// The local shadow maps (local_shadow.go) are the exception. They take the bias of
+// the browser, which is made for second depth, so they keep the unlit face too.
+//
+// So the two browser sites and the native cascades disagree, on purpose, and the
 // guards below hold each of them still. Change one and this file fails.
 
 // shadowCullSite is one browser expression that decides which face fills a

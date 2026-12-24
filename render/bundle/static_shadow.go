@@ -174,32 +174,7 @@ func (r *Renderer) recordStaticShadowPass(enc gpu.CommandEncoder, b engine.Rende
 		DepthStencilAttachment: &r.shadowDepthAttachment[staticShadowLayer],
 		Label:                  "bundle.shadow.static",
 	})
-	pass.SetPipeline(r.shadowPipeline)
-	pass.SetBindGroup(0, r.shadowBindGrps[staticShadowLayer])
-	masked := false
-	for i := range r.meshStates {
-		st := &r.meshStates[i]
-		if !st.drawable || !st.castShadow || !st.staticShadow {
-			continue
-		}
-		r.bindShadowMask(pass, staticShadowLayer, &masked, st.mat.shadowMask, st.prim.uvs)
-		pass.SetVertexBuffer(0, st.prim.positions)
-		pass.SetVertexBuffer(1, st.cull.inputBuf)
-		pass.Draw(st.vertexCount, st.instanceCount, 0, 0)
-	}
-	for i, object := range b.Objects {
-		if !object.CastShadow || !object.StaticShadow || !nativeObjectDrawable(b, object) {
-			continue
-		}
-		res := r.objectMeshCache[objectMeshKey(i, object)]
-		if res == nil || res.vertexCount == 0 || res.instance == nil {
-			continue
-		}
-		r.bindShadowMask(pass, staticShadowLayer, &masked, res.shadowMask, res.uvs)
-		pass.SetVertexBuffer(0, res.positions)
-		pass.SetVertexBuffer(1, res.instance)
-		pass.Draw(res.vertexCount, 1, 0, 0)
-	}
+	r.drawCasters(pass, b, shadowGroups{r.shadowBindGrps[staticShadowLayer], r.shadowMaskGroups[staticShadowLayer]}, true)
 	pass.End()
 	return true
 }

@@ -27,7 +27,8 @@ var unsupportedCases = map[string]struct {
 	target string
 	bundle engine.RenderBundle
 }{
-	"light-shadow":        {"a", engine.RenderBundle{Lights: []engine.RenderLight{{ID: "a", Kind: "spot", CastShadow: true}}}},
+	"light-shadow": {"a", engine.RenderBundle{Lights: append(
+		slices.Repeat([]engine.RenderLight{{Kind: "point", CastShadow: true}}, 10), engine.RenderLight{ID: "a", Kind: "point", CastShadow: true})}},
 	"points":              {"a", engine.RenderBundle{Points: []engine.RenderPoints{{ID: "a"}}}},
 	"geometry":            {"a", engine.RenderBundle{InstancedMeshes: []engine.RenderInstancedMesh{{ID: "a", Kind: "gltf-mesh"}}}},
 	"mesh-stream":         {"a", engine.RenderBundle{MeshObjects: []engine.RenderObject{{ID: "a", VertexCount: 3}}}},
@@ -57,7 +58,7 @@ func TestUnsupportedDiagnosticsNamesEachFeature(t *testing.T) {
 	}
 	plain := engine.RenderBundle{
 		Environment:      engine.RenderEnvironment{FogColor: "#ffffff"},
-		Lights:           []engine.RenderLight{{Kind: "directional", DirectionY: -1, CastShadow: true}, {Kind: "point"}, {Kind: "rect-area", Width: 1, Height: 1}},
+		Lights:           []engine.RenderLight{{Kind: "directional", DirectionY: -1, CastShadow: true}, {Kind: "point", CastShadow: true}, {Kind: "spot", CastShadow: true}, {Kind: "rect-area", Width: 1, Height: 1}},
 		Materials:        []engine.RenderMaterial{{Kind: "standard", BlendMode: "alpha"}, {Unlit: true}, {Kind: "glow"}, {BlendMode: "additive"}},
 		InstancedMeshes:  []engine.RenderInstancedMesh{unitBox("box")},
 		ComputeParticles: []engine.RenderComputeParticles{{Emitter: engine.RenderParticleEmitter{Kind: "point"}, Forces: []engine.RenderParticleForce{{Kind: "gravity"}}}},

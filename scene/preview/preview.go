@@ -347,7 +347,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			X: light.X, Y: light.Y, Z: light.Z,
 			DirectionX: light.DirectionX, DirectionY: light.DirectionY, DirectionZ: light.DirectionZ,
 			Angle: light.Angle, Penumbra: light.Penumbra, Range: light.Range, Decay: light.Decay,
-			CastShadow: light.CastShadow, ShadowBias: light.ShadowBias, ShadowSize: light.ShadowSize,
+			CastShadow: light.CastShadow, ShadowBias: light.ShadowBias, ShadowSize: light.ShadowSize, ShadowSoftness: light.ShadowSoftness,
 			Width: light.Width, Height: light.Height,
 			Coefficients: probeCoefficients(light.Coefficients),
 		})

@@ -380,10 +380,3 @@ func (r *Renderer) drawArgsResetBytes(vertexCount uint32) []byte {
 	binary.LittleEndian.PutUint32(out[12:16], 0)
 	return out
 }
-
-func max(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
-}

@@ -1030,12 +1030,15 @@ func textureLayerRange(t *Texture, layer int) (int, int) {
 }
 
 type rasterTarget struct {
-	img          *image.RGBA
-	tex          *Texture
-	texLayer     int
-	id           *Texture
-	idLayer      int
-	pickID       uint32
+	img      *image.RGBA
+	tex      *Texture
+	texLayer int
+	id       *Texture
+	idLayer  int
+	pickID   uint32
+	// litSide is the winding that a local shadow map drops: the sign of the
+	// instance's determinant, or zero to keep both.
+	litSide      float32
 	blend        *gpu.BlendState
 	writeMask    gpu.ColorWriteMask
 	depth        *Texture
@@ -1565,6 +1568,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	} else if maskedShadow {
 		shading = &litProgram{material: material, depthOnly: true}
 	}
+	farSides := label == "bundle.shadow" && r.keepsFarSides()
 	var tri [3]clipVertex
 	var clipScratch [4]clipVertex
 	var basis affineBasis
@@ -1592,6 +1596,12 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 				basis = newAffineBasis(model)
 				shading.orientation = basis.orientation
 			}
+		}
+		// A cutout keeps both sides in a local shadow map.
+		if farSides && maskedShadow {
+			shading.orientation = 0
+		} else if farSides {
+			target.litSide = newAffineBasis(model).orientation
 		}
 		for base := 0; base+2 < vertexCount; base += 3 {
 			valid := true
@@ -2663,9 +2673,12 @@ type sceneLighting struct {
 	// capacity is a power of two, so it runs past the count; bound on the count,
 	// never on the buffer length, or a zero record shades as a black ambient
 	// light at the origin.
-	rectTable   []byte // the table of rectangular lights, see rectLTCFit
-	lights      []sceneLight
-	lightParams [4]float32
+	// localMap and localShadows belong to the lights without cascades.
+	localMap     *Texture
+	localShadows []localShadow
+	rectTable    []byte // the table of rectangular lights, see rectLTCFit
+	lights       []sceneLight
+	lightParams  [4]float32
 
 	// staticLightViewProj and staticParams mirror the static-layer lanes at
 	// offsets 400 and 464 of the Scene uniform. staticParams.x is one when the
@@ -2691,6 +2704,7 @@ type sceneLight struct {
 	color       [3]float32 // colour, or the sky colour of a hemisphere light
 	rangeLimit  float32    // zero means no windowed falloff
 	decay       float32
+	firstMap    int // 1 + the first map of localShadows, or 0
 	coneAngle   float32
 	groundColor [3]float32 // hemisphere ground colour
 	penumbra    float32    // spot penumbra, zero to one
@@ -2789,6 +2803,7 @@ func (r *RenderPassEncoder) activeLighting() sceneLighting {
 	if bg == nil {
 		return state
 	}
+	var localShadows gpu.BindGroupEntry
 	for _, entry := range bg.desc.Entries {
 		switch entry.Binding {
 		case 0:
@@ -2868,7 +2883,16 @@ func (r *RenderPassEncoder) activeLighting() sceneLighting {
 			if buf, ok := entry.Buffer.(*Buffer); ok && buf != nil && entry.Offset <= len(buf.data) {
 				state.rectTable = buf.data[entry.Offset:]
 			}
+		case 10:
+			if view, ok := entry.TextureView.(*TextureView); ok && view != nil {
+				state.localMap = view.owner
+			}
+		case 11:
+			localShadows = entry
 		}
+	}
+	if buf, ok := localShadows.Buffer.(*Buffer); ok {
+		state.localShadows = decodeLocalShadows(buf, localShadows.Offset, state.lights)
 	}
 	// A caller that bound a scene uniform and no light storage buffer gets the
 	// primary light rebuilt as one directional record. Read keyLightFrom for why.
@@ -2931,6 +2955,7 @@ func decodeSceneLights(data []byte, offset int) []sceneLight {
 			color:       [3]float32{color[0], color[1], color[2]},
 			rangeLimit:  color[3],
 			decay:       params[0],
+			firstMap:    int(params[2]),
 			coneAngle:   params[3],
 			groundColor: [3]float32{ground[0], ground[1], ground[2]},
 			penumbra:    ground[3],
@@ -3282,9 +3307,8 @@ const (
 // reflectance distribution function and no cosine term, so each adds a flat
 // product and skips the lobe. rectAreaRadiance shades a rect-area light.
 //
-// One cascaded shadow map exists and it is fitted to the primary directional
-// light. Only that light samples it; every other light is unshadowed. litWGSL
-// makes the same restriction.
+// The cascades are fitted to the primary directional light. The other lights
+// have maps of their own.
 func (p *litProgram) directLight(
 	f fragment,
 	N, V, baseColor, f0 [3]float32,
@@ -3362,6 +3386,8 @@ func (p *litProgram) directLight(
 		shadow := float32(1)
 		if light.kind == lightKindDirectional && index == p.shadowLight {
 			shadow = p.lighting.sampleShadow(f.world)
+		} else if light.firstMap > 0 {
+			shadow = p.lighting.sampleLocalShadow(light, f.world)
 		}
 		for i := 0; i < 3; i++ {
 			// Energy conservation: the diffuse weight is a scalar built from
@@ -3875,6 +3901,9 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 	// front facing. litWGSL keeps a back face only for a blended or
 	// double-sided material, and turns its normal around. The shadow map keeps
 	// one only for a double-sided material.
+	if target.litSide != 0 && (area > 0) == (target.litSide > 0) {
+		return
+	}
 	if shading != nil {
 		shading.backSide = shading.orientation != 0 && (area > 0) != (shading.orientation > 0)
 		keep := lookDoubleSided

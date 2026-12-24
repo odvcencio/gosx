@@ -42,7 +42,7 @@ struct Light {
   position       : vec4<f32>, // xyz = world position, w = kind code
   direction      : vec4<f32>, // xyz = direction the light shines, w = intensity
   color          : vec4<f32>, // rgb = colour, or the sky colour, a = range
-  params         : vec4<f32>, // x = decay, y = shadow bias, z = cast shadow, w = cone angle
+  params         : vec4<f32>, // x = decay, y = shadow bias, z = 1 + the first map of localShadows or 0, w = cone angle
   groundPenumbra : vec4<f32>, // rgb = hemisphere ground colour, a = spot penumbra
   areaHalfWidth  : vec4<f32>, // xyz = half of one edge of a rect-area light
   areaHalfHeight : vec4<f32>, // xyz = half of the other edge
@@ -98,6 +98,9 @@ struct Material {
 // 64 by 64 entries: roughness by the square root of 1 - NdotV. It holds one
 // entry until the scene has a rect-area light.
 @group(0) @binding(9) var<storage, read> rectLTCTable : array<RectLTCFit>;
+// The shadow maps of the lights without cascades, and how to read each.
+@group(0) @binding(10) var          localShadowMap    : texture_depth_2d_array;
+@group(0) @binding(11) var<storage, read> localShadows : array<LocalShadow>;
 @group(1) @binding(0) var<uniform> material          : Material;
 @group(1) @binding(1) var          baseColorTexture  : texture_2d<f32>;
 @group(1) @binding(2) var          baseColorSampler  : sampler;
@@ -278,6 +281,80 @@ fn sampleStaticShadow(worldPos : vec3<f32>) -> f32 {
   }
   let depthRef = clamp(proj.z * 0.5 + 0.5, 0.0, 1.0) - scene.staticParams.y;
   return textureSampleCompareLevel(shadowMap, shadowSampler, uv, 3, depthRef);
+}
+
+struct LocalShadow {
+  viewProj : mat4x4<f32>, // clip depth from -w to w
+  params   : vec4<f32>,   // x = depth bias, y = softness, z = the size of a texel that the light asked for
+};
+
+const SHADOW_HARD = array<vec2<f32>, 4>(vec2<f32>(0.85, 0.35), vec2<f32>(-0.85, -0.35), vec2<f32>(-0.35, 0.85), vec2<f32>(0.35, -0.85));
+const SHADOW_DISK = array<vec2<f32>, 8>(
+  vec2<f32>(-0.94201624, -0.39906216), vec2<f32>(0.94558609, -0.76890725),
+  vec2<f32>(-0.09418410, -0.92938870), vec2<f32>(0.34495938, 0.29387760),
+  vec2<f32>(-0.91588581, 0.45771432), vec2<f32>(-0.81544232, -0.87912464),
+  vec2<f32>(0.38277543, 0.27676845), vec2<f32>(0.97484398, 0.75648379),
+);
+
+// cubeFace picks the map of a point light: +X, -X, +Y, -Y, +Z, -Z.
+fn cubeFace(d : vec3<f32>) -> u32 {
+  let a = abs(d);
+  if (a.x >= a.y && a.x >= a.z) { return select(1u, 0u, d.x >= 0.0); }
+  if (a.y >= a.x && a.y >= a.z) { return select(3u, 2u, d.y >= 0.0); }
+  return select(5u, 4u, d.z >= 0.0);
+}
+
+// sampleLocalShadow is the lit share of a light with maps of its own, by the
+// formulas of the browser. A point light takes its bias as a part of the
+// distance, because perspective depth crowds toward the far plane.
+fn sampleLocalShadow(light : Light, worldPos : vec3<f32>) -> f32 {
+  var index = u32(light.params.z) - 1u;
+  var at = worldPos;
+  let point = light.position.w == 2.0;
+  if (point) {
+    index = index + cubeFace(worldPos - light.position.xyz);
+    at = mix(light.position.xyz, worldPos, 1.0 - localShadows[index].params.x);
+  }
+  let clip = localShadows[index].viewProj * vec4<f32>(at, 1.0);
+  if (clip.w <= 0.0) { return 1.0; }
+  let ndc = clip.xyz / clip.w;
+  let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < -1.0 || ndc.z > 1.0) { return 1.0; }
+  let receiver = clamp(ndc.z * 0.5 + 0.5 - select(localShadows[index].params.x, 0.0, point), 0.0, 1.0);
+  return localShadowTaps(uv, i32(index), receiver, localShadows[index].params.y, localShadows[index].params.z);
+}
+
+// localShadowTaps takes four taps one texel apart, or for a soft shadow eight
+// over a width that grows with the distance from the caster.
+fn localShadowTaps(uv : vec2<f32>, layer : i32, receiver : f32, softness : f32, texel : f32) -> f32 {
+  var lit = 0.0;
+  if (softness <= 0.0001) {
+    for (var i = 0u; i < 4u; i = i + 1u) {
+      lit = lit + textureSampleCompareLevel(localShadowMap, shadowSampler, uv + SHADOW_HARD[i] * texel, layer, receiver);
+    }
+    return lit * 0.25;
+  }
+  let size = vec2<f32>(textureDimensions(localShadowMap));
+  let turn = fract(sin(dot(floor(uv / texel), vec2<f32>(12.9898, 78.233))) * 43758.5453) * 6.2831853;
+  let rotation = mat2x2<f32>(cos(turn), sin(turn), -sin(turn), cos(turn));
+  let search = max(1.0, softness * 32.0) * texel;
+  var blockerSum = 0.0;
+  var blockers = 0.0;
+  for (var i = 0u; i < 8u; i = i + 1u) {
+    let tap = clamp(uv + (rotation * SHADOW_DISK[i]) * search, vec2<f32>(0.0), vec2<f32>(1.0));
+    let depth = textureLoad(localShadowMap, vec2<i32>(min(tap * size, size - vec2<f32>(1.0))), layer, 0);
+    if (receiver > depth) {
+      blockerSum = blockerSum + depth;
+      blockers = blockers + 1.0;
+    }
+  }
+  if (blockers < 0.5) { return 1.0; }
+  let penumbra = (receiver - blockerSum / blockers) * softness;
+  let radius = max(1.0, clamp(penumbra * 128.0, 1.0, softness * 96.0)) * texel;
+  for (var i = 0u; i < 8u; i = i + 1u) {
+    lit = lit + textureSampleCompareLevel(localShadowMap, shadowSampler, uv + (rotation * SHADOW_DISK[i]) * radius, layer, receiver);
+  }
+  return lit * 0.125;
 }
 
 // GGX / Trowbridge-Reitz normal distribution.
@@ -831,11 +908,13 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
     let diffuse = kD * baseColor / 3.141592653589793;
 
     let radiance = lightColor * intensity * attenuation;
-    // One cascaded shadow map exists, and it is fitted to the light in
-    // scene.lightDir. Only that light reads it; every other light is unshadowed.
+    // The cascades are fitted to the light in scene.lightDir. The other lights
+    // have maps of their own.
     var shadow = 1.0;
     if (kind == 1u && i32(i) == shadowLightIndex) {
       shadow = min(sampleShadow(in.worldPos, in.viewZ), sampleStaticShadow(in.worldPos));
+    } else if (light.params.z > 0.0) {
+      shadow = sampleLocalShadow(light, in.worldPos);
     }
     let direct = (diffuse + specular) * radiance * NdotL * shadow;
     directSum = directSum + direct;
