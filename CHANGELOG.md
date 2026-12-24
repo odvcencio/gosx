@@ -126,6 +126,8 @@
   - The browser looked for the neural-splat file under a misspelled name, so it never used the address in the page.
 - **Shadowed instance batches (`client/runtime/scene3d`):**
   - On WebGPU, a batch of 4,096 or more instances that casts shadows skipped its culling step and could draw old data.
+- **Glass on WebGPU (`client/runtime/scene3d`):**
+  - A `StandardMaterial` with `Transmission` showed only the light around it, so clear glass in front of a red wall was white. It now shows the scene behind it, as on WebGL2.
 
 ## v0.69.2
 
