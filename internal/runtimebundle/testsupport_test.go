@@ -116,15 +116,15 @@ func useOutputs(t *testing.T, entries ...output) {
 	previousInline := inlineAssets
 	previousEmbedded := embeddedScripts
 	embeddedScripts = nil
-	previousPages := pageScripts
-	pageScripts = nil
+	previousPages, previousDev := pageScripts, devScripts
+	pageScripts, devScripts = nil, nil
 	outputs = entries
 	inlineAssets = nil
 	t.Cleanup(func() {
 		outputs = previousOutputs
 		inlineAssets = previousInline
 		embeddedScripts = previousEmbedded
-		pageScripts = previousPages
+		pageScripts, devScripts = previousPages, previousDev
 	})
 }
 
@@ -138,15 +138,15 @@ func useInlineAssets(t *testing.T, entries ...output) {
 	previousInline := inlineAssets
 	previousEmbedded := embeddedScripts
 	embeddedScripts = nil
-	previousPages := pageScripts
-	pageScripts = nil
+	previousPages, previousDev := pageScripts, devScripts
+	pageScripts, devScripts = nil, nil
 	outputs = nil
 	inlineAssets = entries
 	t.Cleanup(func() {
 		outputs = previousOutputs
 		inlineAssets = previousInline
 		embeddedScripts = previousEmbedded
-		pageScripts = previousPages
+		pageScripts, devScripts = previousPages, previousDev
 	})
 }
 

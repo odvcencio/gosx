@@ -613,6 +613,8 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		"__gosx_runtime_ready_timeout_ms",
 		// Dev-only interactive Scene3D dev inspector overlay global and two-way Studio writeback endpoint (server/devtools_inspector.js).
 		"__gosx_inspector", "__gosx_inspector_studio_endpoint",
+		// Dev-only hooks of the hot-swap scripts that the dev proxy injects (dev/inject/selena_swap.ts, elio_swap.ts).
+		"__gosx_dev_selena_swap", "__gosx_dev_elio_swap", "__gosx_dev_elio_patch_uniforms",
 		// Opt-in Elio procedural material synthesis and GPU VFX particle/cloth simulation APIs in their lazy Scene3D chunks (client/runtime/scene3d/elio-synth.ts, elio-vfx.ts).
 		"__gosx_scene3d_elio_synth_api", "__gosx_scene3d_elio_vfx_api",
 		// Scene3D DOM-region overlay host API (client/runtime/scene3d/dom-regions.ts) and lazy model hydration API (client/runtime/scene3d/model-hydration.ts).

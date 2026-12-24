@@ -17,6 +17,7 @@
     "../../server/devtools_inspector.ts",
     "../../server/youtube_audio.ts",
     "../../dev/devtools_inspector_motion.ts",
+    "../../dev/inject/*.ts",
     "../../game/audio/worklet/processor.ts",
     "../../game/boot/bootpage/watchdog.ts",
     "../../game/kitui/events.ts",

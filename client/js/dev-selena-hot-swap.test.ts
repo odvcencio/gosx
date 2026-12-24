@@ -1,5 +1,5 @@
 "use strict";
-// gosx dev injects selenaSwapScript (dev/selena.go). On a "selena" event it
+// gosx dev injects dev/inject/selena_swap.js (dev/selena.go). On a "selena" event it
 // sends each live Scene3D object whose Selena material was rebuilt a
 // SetMaterial command with the new shaders.
 const test = require("node:test");
@@ -8,8 +8,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const goSource = fs.readFileSync(path.join(__dirname, "../../dev/selena.go"), "utf8");
-const script = goSource.match(/const selenaSwapScript = `<script[^>]*>([\s\S]*?)<\/script>`/)[1];
+const script = fs.readFileSync(path.join(__dirname, "../../dev/inject/selena_swap.js"), "utf8");
 
 function harness(objects, extra = {}) {
   const listeners = {};

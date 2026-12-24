@@ -120,13 +120,17 @@ test("the host ratchet program excludes exactly its joined fragments", () => {
 
 // Keep buildbootstrap's embedded-script registry in the strict program, including
 // worklets and the cartridge source that must stay outside its served assets.
-function embeddedBuildSources() {
-  const source = fs.readFileSync(path.resolve(__dirname, "../../internal/runtimebundle/embedded_scripts.go"), "utf8");
-  const block = /var embeddedScripts = \[\]embeddedScript\{([\s\S]*?)\n\}/.exec(source);
-  if (!block) throw new Error("embeddedScripts registry missing");
+// The scripts that gosx dev puts in every page have their own registry.
+function registeredSources(file: string, registry: string, count: number): string[] {
+  const source = fs.readFileSync(path.resolve(__dirname, "../../internal/runtimebundle", file), "utf8");
+  const block = new RegExp("var " + registry + " = \\[\\]embeddedScript\\{([\\s\\S]*?)\\n\\}").exec(source);
+  if (!block) throw new Error(registry + " registry missing");
   const entries = [...block[1].matchAll(/\{"([^"]+\.ts)",\s*"([^"]+\.js)"\}/g)];
-  assert.equal(entries.length, 7, "all seven embedded scripts must remain in the registry");
+  assert.equal(entries.length, count, "all " + count + " scripts must remain in " + registry);
   return entries.map((entry) => relative(path.resolve(__dirname, entry[1])));
+}
+function embeddedBuildSources() {
+  return [...registeredSources("embedded_scripts.go", "embeddedScripts", 7), ...registeredSources("page_scripts.go", "devScripts", 3)];
 }
 
 test("every embedded TypeScript source has strict coverage without suppressions", () => {
@@ -150,7 +154,8 @@ test("every embedded TypeScript source has strict coverage without suppressions"
 test("the page scripts outside client/runtime are type-checked and never switch the checker off", () => {
   const root = path.resolve(runtimeRoot, "../..");
   const checked = new Set(programFiles("tsconfig.pages.json"));
-  const sources = ["examples/gosx-docs/client", "examples/gosx-docs/app/capabilities", "cmd/gosx/template-scripts", "editor/vscode"]
+  const sources = ["examples/gosx-docs/client", "examples/gosx-docs/app/capabilities", "cmd/gosx", "cmd/gosx/template-scripts", "editor/vscode",
+    "desktop", "desktop/bridge"]
     .flatMap((dir) => fs.readdirSync(path.join(root, dir)).filter((name: string) => name.endsWith(".ts")).map((name: string) => path.join(root, dir, name)));
   assert.ok(sources.length > 0);
   assert.deepEqual(sources.filter((file: string) => !checked.has(relative(file))), []);

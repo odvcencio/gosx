@@ -14,7 +14,7 @@ New to the repository? Start with [CONTRIBUTING.md](CONTRIBUTING.md) for setup a
 
 - Write the test first and see it fail for the right reason. Test behaviour.
 - Do not skip, loosen or delete a test, gate or budget to get a pass. Finish a feature; do not hide it behind a switch to avoid its failures.
-- New browser code is TypeScript. `internal/repohygiene` fails on new hand-written JavaScript.
+- New browser code is TypeScript. `internal/repohygiene` fails on new hand-written JavaScript files, and on 60 lines or more of it in a Go string outside tests, tools and examples.
 - Do not edit generated files by hand. Change the source and run its command.
 - Every claim needs a command and a number or result, written in the pull request. Do not commit evidence files.
 - Do not claim a browser, GPU or renderer backend that you did not run.
@@ -55,7 +55,7 @@ Run the rows that apply, from the repository root. CI runs on Linux. Path groups
 | Nested modules | `make test-nested-modules` | Ready for review: a folder with its own `go.mod`. |
 | Bundles current | `go run -tags "grammar_subset grammar_subset_typescript" ./cmd/buildbootstrap --check` | Browser runtime sources. Fix with `make build-bootstrap` and commit the result. |
 | Browser runtime | `make test-js NODE_TEST_GROUP=runtime`, `make test-perf-graph`, `go test -count=1 ./perf/budgets` | `client`, `island`, `server`, `hydrate`, `perf` and the bundle builder. |
-| Other Node tests | `make test-js-node NODE_TEST_GROUP=other` | The same paths. |
+| Other Node tests | `make test-js-node NODE_TEST_GROUP=other`; `node --test dev/*.test.mts` | The same paths. |
 | 3D Node tests | `make test-js-node NODE_TEST_GROUP=scene3d`, then `scene3d-b` and `scene3d-c`; `node --test --test-concurrency=2 dev/studio_ui/*.test.mts` | `scene`, the Scene3D runtime, `engine`, `assetpipe`, `vessel`, `motion`, `physics`. |
 | Shaders | `make test-shaders` | The same 3D paths. Needs naga and glslangValidator. |
 | WebAssembly | `make build-wasm-all test-wasm test-wasm-islands test-telemetry-wasm` | Ready: `client/wasm`, `client/vm`, `client/runtime/wasm`, `client/js/*parity*`, `ir`, `island`, `cmd/gosx`, `game`, `crdt`, `hub`, `netplay`, `motion`, `physics`, `det`, `vessel`. |

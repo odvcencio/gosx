@@ -27,6 +27,34 @@ func TestHostLifecycleBehavior(t *testing.T) {
 		t.Fatalf("lifecycle: %v\n%s", err, output)
 	}
 }
+
+// Go must fill every name that host_lifecycle.ts leaves open, and must not fill
+// one that arrives inside an option.
+func TestHostLifecycleFillsEveryName(t *testing.T) {
+	unset, err := HostLifecycleBootstrap(HostLifecycleOptions{Origin: "https://example.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, err := HostLifecycleBootstrap(lifecycleOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, script := range []string{unset, set} {
+		if at := strings.Index(script, "__GOSX_"); at >= 0 {
+			t.Fatalf("an unfilled name is left in the script: %.40s", script[at:])
+		}
+	}
+	o := lifecycleOptions()
+	o.Startup.Strings["note"] = "__GOSX_ORIGIN__"
+	script, err := HostLifecycleBootstrap(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(script, `window.note="__GOSX_ORIGIN__";`) {
+		t.Fatal("a startup value was treated as a name to fill")
+	}
+}
+
 func TestHostLifecycleValidationAndEscaping(t *testing.T) {
 	for _, origin := range []string{"https://example.test/path", "https://user:secret@example.test", "javascript:bad", "https://example.test?token=secret"} {
 		o := lifecycleOptions()

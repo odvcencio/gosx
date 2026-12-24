@@ -5,10 +5,11 @@ import {webcrypto} from "node:crypto";
 import vm from "node:vm";
 import {FakeDocument, FakeElement, FakeListenerTarget} from "../client/js/runtime-test-harness.ts";
 import { readBuilt } from "../client/js/built-runtime.mts";
+import { transpileRuntimeSource } from "../client/js/runtime-source.ts";
 
 const read = name => readFileSync(new URL(name,import.meta.url),"utf8");
-const core = read("../client/js/bootstrap-src/06-motion-core.ts");
-const transport = read("../client/runtime/motion/transport.ts"), track = read("../client/runtime/motion/track.ts");
+const core = transpileRuntimeSource("bootstrap-src/06-motion-core.ts");
+const transport = transpileRuntimeSource("../runtime/motion/transport.ts"), track = transpileRuntimeSource("../runtime/motion/track.ts");
 const studio = read("./devtools_inspector_motion.js"), inspector = read("../server/devtools_inspector.js");
 const controller = readBuilt("bootstrap-controller-input.js");
 const copy = v => JSON.parse(JSON.stringify(v));
@@ -91,7 +92,7 @@ function fixture(opts={}) {
   const store=opts.store || new Map();
   const storage={getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)};
   const location=new URL("http://dev.test/");
-  const ctx=vm.createContext({window,document,console,performance,DOMMatrix:Matrix,DOMPoint:Point,
+  const ctx=vm.createContext({window,document,console:{...console,info(){}},performance,DOMMatrix:Matrix,DOMPoint:Point,
     URL,URLSearchParams,setTimeout,clearTimeout,queueMicrotask,location,crypto:webcrypto,
     setInterval:fn=>{timers.add(fn);return fn;},clearInterval:fn=>timers.delete(fn),
     CustomEvent:class {constructor(type,{detail}){this.type=type;this.detail=detail;}},

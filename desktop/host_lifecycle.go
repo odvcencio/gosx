@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"net/url"
@@ -9,6 +10,12 @@ import (
 	"strings"
 	"time"
 )
+
+// hostLifecycleScript is built from host_lifecycle.ts. HostLifecycleBootstrap
+// replaces its __GOSX_*__ names.
+//
+//go:embed host_lifecycle.js
+var hostLifecycleScript string
 
 // StartupData contains primitive startup values consumed by typed browser APIs.
 // It cannot supply executable code. Existing application keys can be retained.
@@ -144,8 +151,8 @@ func HostLifecycleBootstrap(o HostLifecycleOptions) (string, error) {
 		Page       HostFailurePage `json:"page"`
 	}{o.AllowBlankLoadingPage, o.ReadyPath, o.ReportDOMReady, o.PollInterval.Milliseconds(), o.FailurePage}
 	replacements := []string{
-		"@ORIGIN@", scriptJSON(o.Origin), "@CONFIG@", scriptJSON(config), "@SERVICE@", scriptJSON(o.ServiceName), "@READY@", scriptJSON(o.ReadyMessageType), "@STARTUP@", StartupDataBootstrap(o.Startup),
-		"@MARKER@", "", "@TELEMETRY@", "", "@TEST@", "",
+		"__GOSX_ORIGIN__", scriptJSON(o.Origin), "__GOSX_CONFIG__", scriptJSON(config), "__GOSX_SERVICE__", scriptJSON(o.ServiceName), "__GOSX_READY__", scriptJSON(o.ReadyMessageType), "__GOSX_STARTUP__", StartupDataBootstrap(o.Startup),
+		"__GOSX_MARKER__", "", "__GOSX_TELEMETRY__", "", "__GOSX_TEST__", "",
 	}
 	if o.DocumentMarker.Name != "" {
 		replacements[11] = "if(document.documentElement)" + scriptProperty("document.documentElement.dataset", o.DocumentMarker.Name) + "=" + scriptJSON(o.DocumentMarker.Value) + ";"
@@ -159,51 +166,3 @@ func HostLifecycleBootstrap(o HostLifecycleOptions) (string, error) {
 	}
 	return strings.NewReplacer(replacements...).Replace(hostLifecycleScript), nil
 }
-
-const hostLifecycleScript = `(function(){
-const origin=@ORIGIN@,options=@CONFIG@;
-let disposed=false,started=false,pending=false,retrying=false,launching=false,timer=0,startTimer=0,button=null,status=null,retryQueued=false;
-function sameOrigin(){return !disposed&&window.top===window&&location.origin===origin;}
-function allowed(){return sameOrigin()||(!disposed&&options.allowBlank&&window.top===window&&location.href==="about:blank");}
-function bridge(){return allowed()&&window.gosxDesktop&&window.gosxDesktop.__gosxDesktopBridge===true&&typeof window.gosxDesktop.service==="function";}
-if(!allowed())return;
-@TELEMETRY@
-@STARTUP@
-function post(message){if(!sameOrigin())return;try{window.chrome.webview.postMessage(JSON.stringify(message));}catch(_){} }
-function reportReady(){if(sameOrigin()&&location.pathname===options.path)post({type:@READY@,href:location.href});}
-function reportTestProcessFailure(){@TEST@}
-function retry(){
- if(!bridge()||retrying||launching)return;
- if(pending){retryQueued=true;return;}
- retrying=true;if(button)button.disabled=true;if(status)status.textContent=options.page.startingText;
- let operation;try{operation=window.gosxDesktop.service(@SERVICE@).retry();}catch(error){failed(error);return;}
- Promise.resolve(operation).then(function(){retrying=false;if(allowed())poll();},failed);
- function failed(error){retrying=false;if(!allowed())return;if(button)button.disabled=false;if(status)status.textContent=error&&error.message?error.message:options.page.retryError;}
-}
-function showFailure(state){
- if(!allowed()||!document.documentElement||document.documentElement.dataset[options.page.marker.Name]===options.page.marker.Value)return;
- document.documentElement.innerHTML=options.page.html;
- document.documentElement.dataset[options.page.marker.Name]=options.page.marker.Value;
- function text(id,value){const node=document.getElementById(id);if(node)node.textContent=value;}
- text(options.page.messageID,state.error||options.page.defaultError);
- text(options.page.detailsID,(state.details||[]).join("\n")||options.page.emptyDetails);
- button=document.getElementById(options.page.retryID);status=document.getElementById(options.page.statusID);
- if(button)button.addEventListener("click",retry);
-}
-function poll(){
- if(!bridge()||pending||retrying||launching)return;
- pending=true;let operation;try{operation=window.gosxDesktop.service(@SERVICE@).status();}catch(_){finish();return;}
- Promise.resolve(operation).then(function(state){
-  if(!allowed())return;
-  if(state.navigate){
-   launching=true;let navigation;try{navigation=window.gosxDesktop.service(@SERVICE@).launch();}catch(_){launching=false;showFailure(state);return;}
-   Promise.resolve(navigation).then(function(){launching=false;},function(){launching=false;if(allowed())showFailure(state);});
-  }else if(state.state==="failed")showFailure(state);
- }).catch(function(){}).then(finish,finish);
- function finish(){pending=false;if(retryQueued&&allowed()){retryQueued=false;retry();}}
-}
-function dispose(){if(disposed)return;disposed=true;clearInterval(timer);clearTimeout(startTimer);document.removeEventListener("DOMContentLoaded",start);window.removeEventListener("pagehide",dispose);window.removeEventListener("unload",dispose);if(button)button.removeEventListener("click",retry);}
-function start(){if(started||!allowed())return;started=true;@MARKER@if(options.report)reportReady();reportTestProcessFailure();poll();timer=setInterval(poll,options.interval);}
-window.addEventListener("pagehide",dispose);window.addEventListener("unload",dispose);
-if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",start,{once:true});else startTimer=setTimeout(start,0);
-})();`

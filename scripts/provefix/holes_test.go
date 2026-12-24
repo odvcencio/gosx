@@ -283,7 +283,7 @@ func TestOtherKindsOfRegressionTest(t *testing.T) {
 			"sum/add_test.go": "package sum\n\nimport (\n\t\"testing\"\n\n\t\"example.test/m/yaml.v3\"\n)\n\nfunc TestAdd(t *testing.T) {\n\tif Add(2, 3) != yaml.Five {\n\t\tt.Fatal(Add(2, 3))\n\t}\n}\n\nfunc TestDouble(t *testing.T) { Double(1) }\n"})
 		expect(t, repo, 0, "| `sum.TestAdd` | fail | pass |")
 	})
-	for _, p := range []string{"dev/studio_ui/a.test.mts", "perf/memory/a.test.mts"} {
+	for _, p := range []string{"dev/a.test.mts", "dev/studio_ui/a.test.mts", "perf/memory/a.test.mts"} {
 		if !nodeRunnable(p) {
 			t.Errorf("%s is run by CI", p)
 		}
