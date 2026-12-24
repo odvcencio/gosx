@@ -1,0 +1,429 @@
+package preview
+
+import (
+	"bytes"
+	"encoding/json"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/scene"
+)
+
+// TestEverySceneFieldIsClassified fails when a scene struct gains a field that
+// no table names. Decide whether the native renderer draws the new field. If it
+// does not, add the field to the ignored list so that the frame reports it.
+func TestEverySceneFieldIsClassified(t *testing.T) {
+	join := func(a, b fieldTable) fieldTable {
+		return fieldTable{a.drawn + " " + b.drawn, a.ignored + " " + b.ignored, a.elsewhere + " " + b.elsewhere, a.inert + " " + b.inert}
+	}
+	for _, tc := range []struct {
+		sample any
+		table  fieldTable
+	}{
+		{scene.SceneIR{}, sceneFields},
+		{scene.EnvironmentIR{}, environmentFields},
+		{scene.ObjectIR{}, join(objectFields, objectMaterialFields)},
+		{scene.InstancedMeshIR{}, join(instanceFields, instanceMaterialFields)},
+		{scene.LightIR{}, lightFields},
+		{scene.WaterSystemIR{}, waterFields},
+		{scene.Props{}, propsFields},
+	} {
+		kind := reflect.TypeOf(tc.sample)
+		listed := map[string]int{}
+		for _, list := range []string{tc.table.drawn, tc.table.ignored, tc.table.elsewhere, tc.table.inert} {
+			for _, name := range strings.Fields(list) {
+				listed[name]++
+				if _, ok := kind.FieldByName(name); !ok {
+					t.Errorf("%s has no field %s; remove it from the table", kind, name)
+				}
+			}
+		}
+		for _, field := range reflect.VisibleFields(kind) {
+			name := field.Name
+			if field.Anonymous {
+				continue // Its own fields follow.
+			}
+			if kind == reflect.TypeFor[scene.WaterSystemIR]() && waterShaderField.MatchString(name) {
+				continue
+			}
+			if listed[name] != 1 {
+				t.Errorf("%s.%s is in %d lists of its field table, want exactly 1", kind, name, listed[name])
+			}
+		}
+	}
+}
+
+var waterShaderField = regexp.MustCompile(`(WGSL|WGSLRef|GLSL|GLES|Source|SourceFiles|Backend|ShaderDescriptors)$`)
+
+// probeValues holds the values that show a field in the probe scene, where the
+// general value of setProbe does not.
+var probeValues = map[string]any{
+	"EnvMap": "/env/studio.hdr", "ToneMapping": "none", "MaterialKind": "glow", "BlendMode": "additive",
+	"RenderPass": "alpha", "Kind": "box", "Segments": 5, "Roughness": 0.95, "IOR": 2.2,
+	"SpecularAA": &scene.GeometricSpecularAA{Variance: 0.5, Threshold: 0.5},
+}
+
+// setProbe gives one field a value that differs from what the native renderer
+// does by default.
+func setProbe(t *testing.T, name string, field reflect.Value) {
+	t.Helper()
+	if value, ok := probeValues[name]; ok {
+		if field.Kind() == reflect.Pointer && reflect.TypeOf(value) != field.Type() {
+			field.Set(reflect.New(field.Type().Elem()))
+			field = field.Elem()
+		}
+		field.Set(reflect.ValueOf(value).Convert(field.Type()))
+		return
+	}
+	if neutral, ok := neutralValues[name]; ok {
+		if field.Kind() == reflect.Pointer {
+			field.Set(reflect.New(field.Type().Elem()))
+			field = field.Elem()
+		}
+		if on, ok := neutral.(bool); ok {
+			field.SetBool(!on)
+			return
+		}
+	}
+	switch field.Kind() {
+	case reflect.Pointer:
+		field.Set(reflect.New(field.Type().Elem()))
+		if enabled := reflect.Indirect(field.Elem()); enabled.Kind() == reflect.Struct {
+			if on := enabled.FieldByName("Enabled"); on.Kind() == reflect.Bool {
+				on.SetBool(true)
+			}
+			return
+		}
+		setProbe(t, "", field.Elem())
+	case reflect.Bool:
+		field.SetBool(true)
+	case reflect.Int, reflect.Int64:
+		field.SetInt(3)
+	case reflect.Uint8:
+		field.SetUint(3)
+	case reflect.Float64:
+		field.SetFloat(0.4)
+	case reflect.String:
+		value := "#ff3366"
+		if strings.HasSuffix(name, "Map") || name == "Texture" {
+			value = "/missing/" + name + ".png"
+		}
+		field.SetString(value)
+	case reflect.Array:
+		for i := range field.Len() {
+			setProbe(t, "", field.Index(i))
+		}
+	case reflect.Slice:
+		field.Set(reflect.MakeSlice(field.Type(), 1, 1))
+		if field.Index(0).Kind() != reflect.Struct {
+			setProbe(t, "", field.Index(0))
+		}
+	case reflect.Map:
+		field.Set(reflect.MakeMap(field.Type()))
+		field.SetMapIndex(reflect.ValueOf("probe"), reflect.New(field.Type().Elem()).Elem())
+	case reflect.Struct:
+		for i := range field.NumField() {
+			if field.Field(i).CanSet() {
+				setProbe(t, "", field.Field(i))
+			}
+		}
+	default:
+		t.Fatalf("no probe value for %s of type %s", name, field.Type())
+	}
+}
+
+// probeScene has a lit mesh of each kind. Every material layer is on, so a
+// field that only changes one layer still has something to change.
+func probeScene() scene.SceneIR {
+	on, half := true, 0.5
+	object := scene.ObjectIR{
+		ID: "object", Kind: "sphere", Radius: 0.8, X: -0.9, Color: "#8899aa", CastShadow: true, ReceiveShadow: true,
+		Clearcoat: 0.6, Sheen: 0.6, Transmission: 0.3, Iridescence: 0.5, Anisotropy: 0.5, Emissive: &half, Pickable: &on,
+	}
+	mesh := scene.InstancedMeshIR{
+		ID: "instances", Kind: "sphere", Radius: 0.8, Count: 1, Color: "#8899aa", CastShadow: true, ReceiveShadow: true,
+		Transforms: trsMatrix(0.9, 0, 0, 0.2, 0.3, 0, 1, 1, 1),
+		Clearcoat:  0.6, Sheen: 0.6, Transmission: 0.3, Iridescence: 0.5, Anisotropy: 0.5, Emissive: &half,
+	}
+	floor := scene.ObjectIR{ID: "floor", Kind: "box", Width: 6, Height: 0.1, Depth: 6, Y: -1, Color: "#777777", ReceiveShadow: true}
+	return scene.SceneIR{
+		Objects: []scene.ObjectIR{object, floor}, InstancedMeshes: []scene.InstancedMeshIR{mesh},
+		Lights: []scene.LightIR{{ID: "sun", Kind: "directional", Color: "#ffffff", DirectionX: -0.4, DirectionY: -1, DirectionZ: -0.5, Intensity: 1.2, CastShadow: true}},
+		Environment: scene.EnvironmentIR{AmbientColor: "#ffffff", AmbientIntensity: 0.2,
+			SkyColor: "#aaccff", SkyIntensity: 0.2, GroundColor: "#443322", GroundIntensity: 0.2},
+	}
+}
+
+func renderProbe(t *testing.T, ir scene.SceneIR) *Result {
+	t.Helper()
+	result, err := RenderIR(ir, Options{Width: 40, Height: 30, Time: 0.5, Background: "#101010",
+		Camera: &scene.PerspectiveCamera{Position: scene.Vec3(0, 0.4, 4), FOV: 50}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+// probedRecords pairs each table with a way to reach its record in a scene.
+var probedRecords = []struct {
+	name  string
+	code  string
+	table fieldTable
+	at    func(*scene.SceneIR) reflect.Value
+}{
+	{"environment", "environment", environmentFields, func(ir *scene.SceneIR) reflect.Value { return reflect.ValueOf(&ir.Environment).Elem() }},
+	{"object", "object", objectFields, func(ir *scene.SceneIR) reflect.Value { return reflect.ValueOf(&ir.Objects[0]).Elem() }},
+	{"object-material", "material", objectMaterialFields, func(ir *scene.SceneIR) reflect.Value { return reflect.ValueOf(&ir.Objects[0]).Elem() }},
+	{"instance", "object", instanceFields, func(ir *scene.SceneIR) reflect.Value { return reflect.ValueOf(&ir.InstancedMeshes[0]).Elem() }},
+	{"instance-material", "material", instanceMaterialFields, func(ir *scene.SceneIR) reflect.Value {
+		return reflect.ValueOf(&ir.InstancedMeshes[0]).Elem()
+	}},
+	{"light", "light", lightFields, func(ir *scene.SceneIR) reflect.Value { return reflect.ValueOf(&ir.Lights[0]).Elem() }},
+	{"water", "water", waterFields, func(ir *scene.SceneIR) reflect.Value { return reflect.ValueOf(&ir.WaterSystems[0]).Elem() }},
+	{"scene", "scene", sceneFields, func(ir *scene.SceneIR) reflect.Value { return reflect.ValueOf(ir).Elem() }},
+}
+
+func messageFor(result *Result, code string) string {
+	for _, d := range result.Bundle.Diagnostics {
+		if d.Code == code {
+			return d.Message
+		}
+	}
+	return ""
+}
+
+// TestIgnoredFieldsChangeNoPixelAndAreReported sets one ignored field at a time.
+// A changed pixel means that the native renderer now draws the field, and that
+// the field belongs in the drawn list.
+func TestIgnoredFieldsChangeNoPixelAndAreReported(t *testing.T) {
+	base := renderProbe(t, probeScene())
+	for _, d := range base.Bundle.Diagnostics {
+		t.Errorf("a scene with drawn fields only reports %s: %s", d.Code, d.Message)
+	}
+	pool := probeScene()
+	pool.WaterSystems = []scene.WaterSystemIR{{ID: "pool"}}
+	water := renderProbe(t, pool)
+	for _, record := range probedRecords {
+		for _, name := range strings.Fields(record.table.ignored) {
+			t.Run(record.name+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				ir, base := probeScene(), base
+				if record.name == "water" {
+					ir.WaterSystems = []scene.WaterSystemIR{{ID: "pool"}}
+					base = water
+				}
+				value := record.at(&ir)
+				field, _ := value.Type().FieldByName(name)
+				setProbe(t, name, value.FieldByName(name))
+				result := renderProbe(t, ir)
+				if !bytes.Equal(result.Image.Pix, base.Image.Pix) {
+					t.Errorf("%s changes the frame; move it to the drawn list", name)
+				}
+				code := "scene.preview." + record.code + "_fields_ignored"
+				if message := messageFor(result, code); !strings.Contains(message, authoredName(field)) {
+					t.Errorf("%s changes nothing and %s does not name it: %q", name, code, message)
+				}
+			})
+		}
+	}
+}
+
+// TestDrawnFieldsChangeAPixelAndAreNotReported is the other half: a field that
+// shades must not be called ignored.
+func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
+	base := renderProbe(t, probeScene())
+	// These fields name records or work together with a second field. Other tests
+	// in this package cover them.
+	paired := strings.Fields("ID ParentNode Segments RadialSegments TubularSegments Size Width Height Depth RadiusTop " +
+		"RadiusBottom Tube StaticShadow RenderPass Count CompressedTransforms TransformStride ParentMatrix " +
+		"GroundColor Angle Penumbra Range Decay X Y Z OcclusionStrength MetalnessMap HeightMap ParallaxScale AlphaCutoff " +
+		"SpecularIntensityMap")
+	for _, record := range probedRecords {
+		if record.name == "scene" || record.name == "water" {
+			continue
+		}
+		for _, name := range strings.Fields(record.table.drawn) {
+			if slices.Contains(paired, name) && !(record.name == "object" && len(name) == 1) || record.name+name == "lightKind" {
+				continue
+			}
+			t.Run(record.name+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				ir := probeScene()
+				value := record.at(&ir)
+				if strings.HasPrefix(name, "EnvIntensity") || name == "EnvRotation" {
+					ir.Environment.EnvMap = "/env/studio.hdr"
+					base := renderProbe(t, ir)
+					setProbe(t, name, value.FieldByName(name))
+					if bytes.Equal(renderProbe(t, ir).Image.Pix, base.Image.Pix) {
+						t.Errorf("%s changes no pixel; move it to the ignored list", name)
+					}
+					return
+				}
+				field := value.FieldByName(name)
+				switch name {
+				case "Transforms":
+					field.Set(reflect.ValueOf(trsMatrix(0.5, 0.3, 0, 0, 0, 0, 1, 1, 1)))
+				case "CastShadow":
+					field.SetBool(false)
+				default:
+					setProbe(t, name, field)
+				}
+				result := renderProbe(t, ir)
+				if bytes.Equal(result.Image.Pix, base.Image.Pix) {
+					t.Errorf("%s changes no pixel; move it to the ignored list", name)
+				}
+				for _, d := range result.Bundle.Diagnostics {
+					if strings.HasSuffix(d.Code, "_fields_ignored") {
+						t.Errorf("%s shades and must not be reported: %s", name, d.Message)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestDroppedRecordsAreReported covers the records that draw nothing. The poster
+// gate rejects an image with such a record.
+func TestDroppedRecordsAreReported(t *testing.T) {
+	base := renderProbe(t, probeScene())
+	off := false
+	for _, tc := range []struct {
+		code string
+		add  func(*scene.SceneIR)
+	}{
+		{"splat", func(ir *scene.SceneIR) { ir.Splats = []scene.SplatIR{{ID: "probe"}} }},
+		{"ribbon", func(ir *scene.SceneIR) { ir.Ribbons = []scene.RibbonIR{{ID: "probe"}} }},
+		{"deformable", func(ir *scene.SceneIR) { ir.Deformables = []scene.DeformableIR{{ID: "probe"}} }},
+		{"", func(ir *scene.SceneIR) { ir.Deformables = []scene.DeformableIR{{ID: "probe", Enabled: &off}} }},
+		{"model", func(ir *scene.SceneIR) { ir.Models = []scene.ModelIR{{ObjectIR: scene.ObjectIR{ID: "probe"}}} }},
+		{"label", func(ir *scene.SceneIR) { ir.Labels = []scene.LabelIR{{ID: "probe"}} }},
+		{"sprite", func(ir *scene.SceneIR) { ir.Sprites = []scene.SpriteIR{{ID: "probe"}} }},
+		{"html", func(ir *scene.SceneIR) { ir.HTML = []scene.HTMLIR{{ID: "probe"}} }},
+	} {
+		ir := probeScene()
+		tc.add(&ir)
+		result := renderProbe(t, ir)
+		if !bytes.Equal(result.Image.Pix, base.Image.Pix) {
+			t.Errorf("a %s record now draws; remove its diagnostic", tc.code)
+		}
+		dropped := droppedRecords(result.Bundle.Diagnostics)
+		if tc.code == "" {
+			if len(dropped) != 0 {
+				t.Errorf("a disabled record is reported: %+v", dropped)
+			}
+		} else if len(dropped) != 1 || dropped[0].Code != "scene.preview.unsupported_"+tc.code || dropped[0].Target != "probe" {
+			t.Errorf("%s: dropped = %+v, want one entry", tc.code, dropped)
+		}
+	}
+}
+
+// TestShadowRequestsThatChangeNothingAreReported covers the two shadow flags
+// whose effect depends on the other records.
+func TestShadowRequestsThatChangeNothingAreReported(t *testing.T) {
+	ir := probeScene()
+	base := renderProbe(t, ir)
+	ir.Objects[1].ReceiveShadow = false
+	result := renderProbe(t, ir)
+	if !bytes.Equal(result.Image.Pix, base.Image.Pix) {
+		t.Error("receiveShadow now changes the frame; remove receiveShadowIgnored")
+	}
+	if message := messageFor(result, "scene.preview.object_fields_ignored"); !strings.Contains(message, "receiveShadow=false(1)") {
+		t.Errorf("receiveShadow is not named: %q", message)
+	}
+
+	ir = probeScene()
+	lamp := scene.LightIR{ID: "lamp", Kind: "point", Color: "#ffffff", Intensity: 3, X: 1, Y: 2, Z: 2}
+	ir.Lights = append(ir.Lights, lamp)
+	base = renderProbe(t, ir)
+	ir.Lights[1].CastShadow = true
+	result = renderProbe(t, ir)
+	if !bytes.Equal(result.Image.Pix, base.Image.Pix) {
+		t.Error("a point light now casts a shadow; update shadowlessLights")
+	}
+	if message := messageFor(result, "scene.preview.light_fields_ignored"); !strings.Contains(message, "castShadow(1)") {
+		t.Errorf("castShadow is not named: %q", message)
+	}
+}
+
+// TestPageSettingsAreReportedFromPropsAndJSON checks that a live value and its
+// serialized form give the same note.
+func TestPageSettingsAreReportedFromPropsAndJSON(t *testing.T) {
+	yes := true
+	props := scene.Props{
+		OrthographicCamera: &scene.OrthographicCamera{Zoom: 2, Position: scene.Vec3(0, 0, 5)},
+		Graph:              scene.NewGraph(scene.Mesh{ID: "box", Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}}),
+		AutoRotate:         &yes, MSAASamples: 4, ScrollCameraEnd: 3, XR: &scene.XR{},
+	}
+	want := messageOf(propsDiagnostics(props))
+	for _, name := range []string{"orthographicCamera", "autoRotate", "msaaSamples", "scrollCameraEnd", "xr"} {
+		if !strings.Contains(want, name) {
+			t.Errorf("%s is not named: %q", name, want)
+		}
+	}
+	data, err := json.Marshal(props)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := messageOf(envelopeDiagnostics(data)); got != want {
+		t.Errorf("JSON note = %q\nprops note = %q", got, want)
+	}
+	result, err := RenderJSON(data, Options{Width: 32, Height: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := messageFor(result, "scene.preview.props_fields_ignored"); got != want {
+		t.Errorf("RenderJSON reports %q, want %q", got, want)
+	}
+	if notes := propsDiagnostics(scene.Props{Camera: scene.PerspectiveCamera{FOV: 40}}); len(notes) != 0 {
+		t.Errorf("plain props are reported: %+v", notes)
+	}
+}
+
+func messageOf(notes []engine.RenderDiagnostic) string {
+	if len(notes) != 1 {
+		return ""
+	}
+	return notes[0].Message
+}
+
+// TestIgnoredPostEffectSettingsAreReported checks the parameter lists against
+// the frames that the passes draw.
+func TestIgnoredPostEffectSettingsAreReported(t *testing.T) {
+	ir := probeScene()
+	ir.PostEffects = []scene.PostEffectIR{scene.SSAOIR{Radius: 6, Intensity: 1}}
+	base := renderProbe(t, ir)
+	if message := messageFor(base, "scene.preview.post_effect_fields_ignored"); message != "" {
+		t.Errorf("a plain SSAO effect is reported: %s", message)
+	}
+	ir.PostEffects = []scene.PostEffectIR{scene.SSAOIR{Radius: 6, Intensity: 1, Slices: 4, Falloff: 0.5}}
+	result := renderProbe(t, ir)
+	if !bytes.Equal(result.Image.Pix, base.Image.Pix) {
+		t.Error("SSAO slices or falloff now change the frame; add them to postEffectParameters")
+	}
+	message := messageFor(result, "scene.preview.post_effect_fields_ignored")
+	if !strings.Contains(message, "ssao.falloff") || !strings.Contains(message, "ssao.slices") {
+		t.Errorf("the ignored SSAO settings are not named: %q", message)
+	}
+}
+
+// TestPlaceholderImagesReachTheResult covers a texture path that names no file
+// when the caller gives no asset root.
+func TestPlaceholderImagesReachTheResult(t *testing.T) {
+	ir := probeScene()
+	ir.Objects[0].Texture = "/missing/wood.png"
+	ir.Environment.EnvMap = "/missing/studio.hdr"
+	var targets []string
+	for _, d := range renderProbe(t, ir).Bundle.Diagnostics {
+		if d.Code == "scene.native.texture_placeholder" {
+			targets = append(targets, d.Target)
+		}
+	}
+	slices.Sort(targets)
+	if !slices.Equal(targets, []string{"/missing/studio.hdr", "/missing/wood.png"}) {
+		t.Errorf("placeholder targets = %v", targets)
+	}
+}
