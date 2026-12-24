@@ -390,6 +390,7 @@ func TestChangedDomainFlagsCoverOwningJobs(t *testing.T) {
 		{"render/bundle/lit.wgsl", "scene3d"},
 		{"internal/runtimebundle/wgsl_naga_cert_test.go", "scene3d"},
 		{"client/runtime/host/events.ts", "js_client"},
+		{"dev/a.test.mts", "js_client"},
 		{"scripts/provefix/prove.go", "pr_gates"},
 		{"scripts/prtext/main.go", "pr_gates"},
 		{"scripts/check-commits-build.sh", "pr_gates"},

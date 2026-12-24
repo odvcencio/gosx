@@ -81,7 +81,7 @@ jobs:
           emit_flag js_client client/ island/ server/ hydrate/ cmd/buildbootstrap/ \
             internal/runtimebundle/ perf/ examples/gosx-docs/client/ \
             examples/gosx-docs/app/capabilities/ internal/scene3dgate/ editor/vscode/ cmd/gosx/template-scripts/ \
-            dev/devtools_inspector_motion.ts game/audio/ game/boot/bootpage/ game/kitui/ gameboy/src/ \
+            dev/devtools_inspector_motion.ts ':(glob)dev/*.test.mts' game/audio/ game/boot/bootpage/ game/kitui/ gameboy/src/ \
             ':(glob)desktop/*.ts' ':(glob)desktop/bridge/*.ts' dev/inject/
           emit_flag scene3d scene/ client/runtime/scene3d/ \
             ':(glob)client/js/bootstrap-src/*scene3d*' \
@@ -869,6 +869,9 @@ jobs:
 
       - name: JavaScript runtime contract tests (other suites)
         run: make test-js-node NODE_TEST_GROUP=other
+
+      - name: Motion inspector tests
+        run: node --test dev/*.test.mts
 
   # The combined non-runtime lane exceeded 10 minutes on two hosted runs, and
   # the single renderer lane and its second half did too, so the renderer
