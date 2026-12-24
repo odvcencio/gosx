@@ -1,12 +1,12 @@
 # Changelog
 
-## Unreleased
+## v0.70.0
 
 ### Security
 
 - **Pages no longer show content that Go code of a `.gsx` file guards (`ir`, `route`, `strictcheck`, `server`):**
   - A `.gsx` component written as `func` was rendered as if only its first GSX `return` existed. `if data.signedIn { return <Account /> }` in front of `return <SignIn />` showed `<Account />` to every visitor, and `gosx check` reported nothing. Values and defaults set before the `return` were dropped in the same way.
-  - After the upgrade, run `gosx build` and fix what it reports, then open each page whose conditions use Go names of its file. Delete `dist/static` and remove the pages from Redis and from any CDN: copies that an older version stored can still hold the guarded markup.
+  - After the upgrade, run `gosx build` and fix what it reports, then open each page whose conditions use Go names of its file. Delete a `dist/static` that an older version wrote, and remove the pages from Redis and from any CDN: these copies can still hold the guarded markup.
   - Such a component now fails to render, with an error that names the file, the line and the column. `gosx check`, `gosx build`, `gosx export` and `gosx dev` report every skipped statement.
   - A page also fails when what it would show is unknown: a `return` that is not directly an element or a fragment; a bound component that returns an error; an expression that cannot run, or a bound function that returns an error, where the value decides something; or a tag with children that names Go code of the file or of another `.gsx` file of the folder, or a member such as `<ui.Guard>`, when nothing binds it. Where a value is only shown, as in `{Helper()}`, it is now an error in development and unchanged in production. `docs/expressions.md` has the rules.
   - `gosx check` also reports `func init` and `var _ = f()` in a `.gsx` file, which never ran; an island that reads a Go name of its file; and a built-in tag, such as `<Link>`, that a `func` component of another file of the folder takes.
@@ -16,7 +16,7 @@
   - A page now sends only what its markup holds. A section whose placeholder is not in the page does not run. With `server.HTMLResponse.StreamShell` and a `BodyFunc` it may run, because sections start before the body is known, but its content is not sent.
   - An error answer no longer carries the metadata, head elements, body attributes, hubs, scripts and controllers that the failed page or layout had registered since its `Load` began. Those of the layouts around it stay.
   - A hub, script or head element that Go code registers is still sent when a guard drops the markup beside it. Check access in `Load` before you register it.
-  - After the upgrade, delete `dist/static` and remove the pages from Redis and from any CDN.
+  - After the upgrade, delete a `dist/static` that an older version wrote, and remove the pages from Redis and from any CDN.
 - **Known vulnerabilities in dependencies (`go.mod`):**
   - GoSX called vulnerable code in four modules. This release uses fixed versions: `golang.org/x/net` v0.64.0, `golang.org/x/image` v0.45.0, `github.com/andybalholm/brotli` v1.2.7 and `github.com/gobwas/ws` v1.5.0. Build with Go 1.26.12 or newer, because the standard library had known vulnerabilities too.
   - The new HTML parser changes a little of what `content` renders: a repeated attribute is dropped, a NUL byte becomes U+FFFD, and `<select>` keeps more elements. A link or image address with U+FFFD in it is removed.
@@ -51,8 +51,8 @@
   - `gosx.MinGoVersion` now reads `1.26.0` instead of `1.26`. Update any string comparison with the old value.
 - **Hubs and rooms on several servers (`hub`, `room`):**
   - `hub.ClientInfo` and `room.Config` have new fields, so unkeyed literals no longer compile.
-  - Room resume tokens now have the form `CODE.hex`. A token from an older server is refused, and the player joins as new.
-  - A room renews its lease in the background, also with a custom `OwnershipStore`. With a shared store, `Room.Close` can return before the lease is released.
+  - With an `OwnershipStore` that is also a `room.RoomDirectory`, room resume tokens have the form `CODE.hex`. A token from an older server is refused, and the player joins as new.
+  - A room renews its lease in the background when servers share such a store over a network, and `Room.Close` can then return before the lease is released.
 - **Scene settings that hold slices (`scene`):**
   - `scene.FoliageField`, `scene.GPUDriven`, `scene.GPUDrivenConfig`, `scene.SelenaPostChainConfig` and `scene.WaterWakesConfig` now hold slices, so `==` and map keys no longer compile. Compare with `reflect.DeepEqual`.
 - **Scene settings written as JSON (`scene`):**
@@ -64,7 +64,7 @@
   - `motion.Track` has the new field `Loop`, so unkeyed literals no longer compile.
   - In a transition state, a `Position`, `Rotation`, `Spin` or `Drift` that you set now replaces all three components. Before, a zero component kept the node's value. In `Scale`, zero still keeps it.
   - `scene.Spin` with a `Speed` and no `Period` now loops after one full turn instead of after 4 seconds.
-  - Rotation tracks of animation clips are written with four quaternion values per key. Three Euler values are still read.
+  - Rotation and scale tracks of animation clips now play in mounted scenes. A rotation track holds three Euler or four quaternion values per key.
 - **Post effects (`scene`):**
   - `scene.CustomPost` without a `Material` is a validation error now. Before, it drew nothing.
 - **Selena and custom materials (`scene`):**
@@ -78,13 +78,333 @@
   - A ranged point or spot light follows its `Decay`. A light that sets both looks different unless `Decay` is 2.
 
 - **Camera and fog settings written as JSON (`scene`):**
-  - `scene.IRCamera` always writes `x`, `y`, `z`, `rotationX`, `rotationY` and `rotationZ`, also when they are zero. An `IRCamera` with only a field of view now moves a mounted camera to the origin. To change one value of a live camera, send a map with that value.
+  - `scene.IRCamera` always writes `x`, `y`, `z`, `rotationX`, `rotationY` and `rotationZ`, also when they are zero. An `IRCamera` with only a field of view, in a command that you build yourself, now moves a mounted camera to the origin; `scene.SetCameraCommand` always did. To change one value of a live camera, send a map with that value.
   - `scene.PresentationPeriod` leaves out `hour`, and `scene.VolumetricFogConfig` leaves out `sunColor`, when they are not set.
 - **Preset materials (`scene`):**
   - `FlatMaterial`, `GhostMaterial`, `GlassMaterial`, `GlowMaterial` and `MatteMaterial` with a nil `Wireframe` draw solid. Before, the browser drew lines. Set `Wireframe: scene.Bool(true)` for lines.
 - **Path tracer settings (`scene`):**
-  - `scene.PathTracerConfig` always writes `restirDI`, `restirGI` and `svgf` to JSON. A config with only `Enabled` now runs without them, as its Go values say. Before, the browser turned all three on. Set them to `true` for the old, less noisy picture.
+  - `scene.PathTracerConfig` always writes `restirDI`, `restirGI` and `svgf` to JSON. A config with only `Enabled` now runs without them, as its Go values say. Before, the browser turned all three on. Set them to `true` for a less noisy picture.
   - `scene.GIConfig` and `scene.PathTracerConfig` no longer add a sun and a sky of their own. A scene that relied on them gets darker: add a light or `Environment` colors.
+
+### Upgrading from v0.69.1
+
+What this release means for your code, with the code before and after. `v0.69.2` was never published, so what its section further down says is new for you too.
+
+1. Still on v0.69.1, run `go vet ./...` and name the fields of every struct literal that it calls "unkeyed". Everything marked "works on v0.69.1 too" can also be done before the upgrade.
+2. Run `go get m31labs.dev/gosx@v0.70.0`, `go mod tidy` and `go install m31labs.dev/gosx/cmd/gosx@v0.70.0`. With a `go.work` file, also run `go work use`. You need Go 1.26.0 or newer.
+3. Run `gosx build` and fix what it reports, then open the pages in development. See "Errors that are new" below.
+4. Remove the `dist/static` that v0.69.1 wrote from your servers, and your pages from Redis and from any CDN. These copies can still show content that your code hides from a visitor. Keep the new one: `gosx build` replaces the whole `dist` folder. See **Security** above.
+5. Search your code for the names below. The compiler finds only the first two groups.
+6. Look at your 3D scenes in a browser with WebGPU and in one without it.
+
+#### Values that can no longer be compared
+
+`scene.FoliageField`, `scene.GPUDriven`, `scene.GPUDrivenConfig`, `scene.HairSSSConfig`, `scene.SelenaPostChainConfig` and `scene.WaterWakesConfig` hold a slice now. You are affected if you compare two of them with `==`, use one as a map key, or keep one by value in a struct that you compare. The build stops at each place, except where the values sit in an `any`: there, `==` panics at run time. Pointers to them compare as before.
+
+```go
+// Before (no longer compiles)
+if a == b {
+	return
+}
+
+// After (works on v0.69.1 too)
+if reflect.DeepEqual(a, b) {
+	return
+}
+```
+
+For a map key, use the fields that matter to you:
+
+```go
+// Before (no longer compiles)
+meshes := map[scene.FoliageField]string{}
+
+// After (works on v0.69.1 too)
+type patch struct {
+	blades int
+	size   float64
+}
+meshes := map[patch]string{}
+```
+
+#### Struct literals without field names
+
+Many structs have new fields, and `go vet` from step 1 finds every literal that would stop compiling. The small ones are `hub.ClientInfo`, `island.PerfAssetOptions`, `motion.Track`, `scene.ElioVFXConfig`, `scene.FoliageConfig`, `scene.GPUDriven`, `scene.GPUDrivenConfig`, `scene.Group`, `scene.HairSSSConfig`, `scene.InstanceStreamFrame`, `scene.OpticsConfig`, `scene.PlanarReflectorConfig`, `scene.QualityRung`, `scene.SelenaEffectConfig`, `scene.SelenaPostChainConfig`, `scene.TonemapIR`, `scene.WaterWakeEmitter` and `scene.WaterWakesConfig`. The fields of `scene.VisBufferConfig` have a new order.
+
+```go
+// Before (no longer compiles)
+client := hub.ClientInfo{"ada", time.Time{}, nil}
+frame := scene.InstanceStreamFrame{batchID, revision, scene.InstanceStreamTransform, count, matrices}
+
+// After (works on v0.69.1 too)
+client := hub.ClientInfo{ID: "ada"}
+frame := scene.InstanceStreamFrame{BatchID: batchID, Revision: revision, Kind: scene.InstanceStreamTransform, Count: count, Data: matrices}
+```
+
+#### The minimum Go version
+
+`gosx.MinGoVersion` is `"1.26.0"` instead of `"1.26"`. You are affected if you compare it as text, or build a file or an image name from it.
+
+```go
+// Before (false now)
+supported := gosx.MinGoVersion == "1.26"
+
+// After (works on v0.69.1 too)
+supported := version.Lang("go"+gosx.MinGoVersion) == "go1.26" // import "go/version"
+```
+
+#### JSON that your own code reads
+
+Skip this if only GoSX reads your scenes. It matters if you marshal these types yourself, for a TypeScript client, a stored file or a golden test. Go code that unmarshals into the same types needs no change: old and new files load in both releases.
+
+| Type in `scene` | v0.69.1 wrote | Now |
+|---|---|---|
+| `GPUDrivenBatch` | `Name`, `LODs`, `MaxInstances`, `HiZOcclusion`, `SubgroupCulling`, `SABTransformRing`, `SortByDepth` | `name`, `lods`, `maxInstances`, `hiZOcclusion`, `subgroupCulling`, `sabTransformRing`, `sortByDepth` |
+| `GPUDrivenLODLevel` | `MeshID`, `MaxDistance`, `MinScreenRadius`, `IndexCount`, `FirstIndex`, `BaseVertex` | `meshId`, `maxDistance`, `minScreenRadius`, `indexCount`, `firstIndex`, `baseVertex` |
+| `WaterWakeConfig` | `Resolution`, `WorldSize`, `WaveSpeed`, `Damping`, `FoamDecay`, `BoundaryDamping`, `MaxEmitters`, `Caustics` | `resolution`, `worldSize`, `waveSpeed`, `damping`, `foamDecay`, `boundaryDamping`, `maxEmitters`, `caustics` |
+| `WaterCaustics` | `Depth`, `IORRed`, `IORGreen`, `IORBlue`, `Absorption`, `Intensity`, `MaxIntensity` | `depth`, `iorRed`, `iorGreen`, `iorBlue`, `absorption`, `intensity`, `maxIntensity` |
+| `WaterWakeEmitter` | `X`, `Z`, `DirectionX`, `DirectionZ`, `Speed`, `Strength`, `Width`, `Foam` | `x`, `z`, `directionX`, `directionZ`, `speed`, `strength`, `width`, `foam` |
+| `ElioSynthConfig` | `generateMips`, `normalMap`, `ormMap` when true | always |
+| `FloatingOriginConfig` | `shiftThreshold`, `hysteresis`, `snapToCell` when set | always |
+| `PathTracerConfig` | `restirDI`, `restirGI`, `svgf` when true | always |
+| `HairSSSConfig` | `hairMarschner`, `subsurface`, `ltcAreaLights` when true | all three as soon as one is true |
+| `IRCamera` | `x`, `y`, `z`, `rotationX`, `rotationY`, `rotationZ` when not 0 | always |
+| `AreaLight` | `position` when not at the origin | always, but a coordinate that is 0 is still left out of it |
+| `PresentationPeriod` | `hour` always | `hour` when set |
+| `PresentationView` | in `camera`, the values that are set | the whole camera, or `{}` for a view without a `Camera` |
+| `VolumetricFogConfig` | `sunColor` always | `sunColor` when set |
+| `VisBufferConfig` | `hiZOcclusion`, `forwardFallback` when true | neither, and it does not read them; both fields have no effect |
+
+In the first five types, a value that is zero is left out now, except `name`. So use the new key with a default, and test a switch by its value, not by whether the key is there:
+
+```ts
+// Before
+const limit = batch.MaxInstances;
+const denoise = "svgf" in pathTracer;
+const hour = period.hour;
+const [r, g, b] = fog.sunColor;
+
+// After (reads the JSON of both releases)
+const limit = batch.maxInstances ?? batch.MaxInstances ?? 0;
+const denoise = pathTracer.svgf === true;
+const hour = period.hour ?? 0;
+const [r, g, b] = fog.sunColor ?? [1, 0.95, 0.85];
+```
+
+#### Switches that you now have to set
+
+In these types, a switch that you left out used to count as on. Now it is off, as its Go value says.
+
+- `scene.PathTracerConfig` with only `Enabled` gives a noisier picture than with its three switches set.
+- `scene.HairSSSConfig` with only `Enabled` still runs everything. As soon as you set one effect, the others are off, and without `LTCAreaLights` the lights in `Environment.AreaLights` are not drawn, also on WebGL2.
+- `scene.FloatingOriginConfig` did not change the picture before. It works now, and only snaps to its cells when `SnapToCell` is set.
+- `scene.ElioSynthConfig` made textures that no material could show. A material can now name one with `scene.SynthTexture`.
+
+```go
+// Before
+env.PathTracer = &scene.PathTracerConfig{Enabled: true}
+env.HairSSS = &scene.HairSSSConfig{Enabled: true, Subsurface: true}
+env.FloatingOrigin = &scene.FloatingOriginConfig{Enabled: true}
+env.ElioSynth = &scene.ElioSynthConfig{Enabled: true}
+
+// After (works on v0.69.1 too)
+env.PathTracer = &scene.PathTracerConfig{Enabled: true, ReSTIRDI: true, ReSTIRGI: true, SVGF: true}
+env.HairSSS = &scene.HairSSSConfig{Enabled: true, Subsurface: true, HairMarschner: true, LTCAreaLights: true}
+origin := scene.DefaultFloatingOriginConfig()
+env.FloatingOrigin = &origin
+env.ElioSynth = &scene.ElioSynthConfig{Enabled: true, GenerateMips: true, NormalMap: true, ORMMap: true}
+```
+
+`scene.ElioVFXConfig` ran ribbons, cloth, depth collision and a floor at y = 0 that nobody asked for. For all of them, set `RibbonTrails`, `XPBDCloth`, `DepthCollision` and `Floor: scene.Float(0)`. `Floor` is new.
+
+#### Cameras
+
+- A `Z` of 0 beside another `X` or `Y` used to become 6. The camera now stands where you put it. A position that is zero throughout still means 6.
+- An `scene.IRCamera` that you put into a command yourself moves the camera to the origin when it holds only a field of view. `scene.SetCameraCommand` with an `IRCamera` always did that. To change one value, send a map.
+- A `scene.PresentationView` with a `Camera` sets the whole camera. What you leave out of that `Camera` becomes 0, or its default: perspective, `FOV` 75, `Near` 0.05, `Far` 128, `Zoom` 1. Before, the camera on the page kept its value. A view without a `Camera` still leaves the camera alone.
+- A `scene.PresentationPeriod` without an `Hour` no longer jumps to midnight in a scene with a `DayCycle`. For midnight, write a very small hour. On v0.70.0 that is `scene.Zero`.
+- An empty `&scene.OrthographicCamera{}` is used now. Leave it nil for the perspective `Camera`.
+
+```go
+// Before
+props.Camera = scene.PerspectiveCamera{Position: scene.Vec3(0, 10, 0)} // stood at (0, 10, 6)
+zoom := scene.Command{Kind: scene.CommandSetCamera, Data: scene.IRCamera{FOV: 40}}
+view := scene.PresentationView{ID: "close", Camera: scene.IRCamera{FOV: 40}}
+night := scene.PresentationPeriod{ID: "night"}
+
+// After (works on v0.69.1 too)
+props.Camera = scene.PerspectiveCamera{Position: scene.Vec3(0, 10, 6)}
+zoom := scene.SetCameraCommand(map[string]any{"fov": 40})
+view := scene.PresentationView{ID: "close", Camera: scene.IRCamera{Kind: "perspective", X: 1, Y: 2, Z: 8, FOV: 40, Far: 2000}}
+night := scene.PresentationPeriod{ID: "night", Hour: 1e-9}
+```
+
+#### Motion
+
+Several motion settings did nothing in a browser and work now. If a scene moves that should stand still, remove the setting.
+
+- `scene.Spin` turns its group, and its clip lasts one full turn. Set `Period: 4` for the old length.
+- Clips with a `rotation` or `scale` channel move their targets, and `FloatBehavior` and `OrbitAround` do too. If the child of such a behaviour has the ID of the behaviour itself, it now moves twice as far: give it another ID.
+- `Transition.Out` and `OutState` play when a command removes a node. `Transition.In` plays from its beginning; before, page loading could use it up.
+- `Loop` and `Duration` of a `scene.MaterialUniformAnim` act. A `Duration` shorter than the last of `Times` cuts the animation.
+- In an `InState` or `OutState`, `Position`, `Rotation`, `Spin` and `Drift` replace all three components.
+
+```go
+// Before: starts at (3, 5, 2)
+card := scene.Mesh{
+	Position:   scene.Vec3(3, 0, 2),
+	InState:    &scene.MeshProps{Position: &scene.Vector3{Y: 5}},
+	Transition: scene.Transition{In: scene.TransitionTiming{Duration: time.Second}},
+}
+
+// After (works on v0.69.1 too)
+card := scene.Mesh{
+	Position:   scene.Vec3(3, 0, 2),
+	InState:    &scene.MeshProps{Position: &scene.Vector3{X: 3, Y: 5, Z: 2}},
+	Transition: scene.Transition{In: scene.TransitionTiming{Duration: time.Second}},
+}
+```
+
+The `Children` of a mesh that has an ID, or that moves by itself, follow its position and rotation. If your code moves the mesh and its children, the children now move twice: send only the transform of the mesh, or make them siblings. Two meshes with the same ID that both have `Children` stop the scene from mounting. `scene.Compile` finds such IDs on both releases.
+
+```go
+// Before: the app moved both
+body := scene.Mesh{ID: "body", Position: scene.Vec3(1, 0, 0), Children: []scene.Node{
+	scene.Mesh{ID: "wheel", Position: scene.Vec3(0, 2, 0)},
+}}
+props.Graph = scene.NewGraph(body)
+
+// After, for code that still moves both (works on v0.69.1 too)
+body := scene.Mesh{ID: "body", Position: scene.Vec3(1, 0, 0)}
+wheel := scene.Mesh{ID: "wheel", Position: scene.Vec3(1, 2, 0)}
+props.Graph = scene.NewGraph(body, wheel)
+```
+
+Two commands replace what they name instead of adding to it. In `scene.SetInstancedMeshesCommand`, a batch that names only its transforms becomes a default cube. `scene.SetEnvironmentCommand` with a `scene.EnvironmentIR` or a `scene.IREnvironment` switches off what you leave out, such as the ambient light. Send everything, or change single values like this:
+
+```go
+// Before
+move := scene.SetInstancedMeshesCommand([]scene.InstancedMeshIR{{ID: "trees", Count: count, Transforms: transforms}})
+fog := scene.SetEnvironmentCommand(scene.EnvironmentIR{FogDensity: 0.02})
+
+// After (works on v0.69.1 too)
+move := scene.Command{Kind: scene.CommandSetInstancedMeshes, Data: map[string]any{
+	"instancedMeshes": []scene.InstancedMeshIR{{ID: "trees", Count: count, Transforms: transforms}},
+}}
+fog := scene.SetEnvironmentCommand(map[string]any{"fogDensity": 0.02})
+```
+
+#### Scenes that look different
+
+The last column keeps the old picture. It works on v0.69.1 too, unless it says "after the upgrade".
+
+| Shapes and materials | Now | For the old picture |
+|---|---|---|
+| A `Mesh` without a `Texture` whose `CustomMaterial`, `FlatMaterial`, `GhostMaterial`, `GlassMaterial`, `GlowMaterial` or `MatteMaterial` sets no `Wireframe` | It is filled. Before, the browser drew only lines, or a fill with lines on it for a `BufferGeometry`. Selena materials were filled already | `Wireframe: scene.Bool(true)`. For a `BufferGeometry`, also add a second mesh for the fill |
+| `Wireframe: scene.Bool(true)` on a `BufferGeometry` or an `InstancedMesh` | Only edges. Before, `BufferGeometry` had edges and a fill, and `InstancedMesh` ignored the setting | Add a second mesh for the fill; remove `Wireframe` from the instanced mesh |
+| A surface seen from behind: a plane from below, a room from inside, the far side of glass | Hidden, on WebGL2 for every mesh and on both renderers for see-through ones | `DoubleSided: scene.Bool(true)`. `StandardMaterial` and `CustomMaterial` have it. The presets, such as `GlassMaterial`, do not, so use a `StandardMaterial` there |
+| `FlatMaterial` on WebGL2 | Its own color, whatever the light, as on WebGPU | `MatteMaterial`, which the light changes on WebGPU too |
+| `LineDashedMaterial` | Shows its gaps | `LineBasicMaterial` |
+| Colors such as `red`, `hsl(…)` or `#rrggbbaa` | Work everywhere. Before, they gave white or the default color | Write the color you saw as `#rrggbb` |
+| `CylinderGeometry` with one radius | A cone | `0.6` for the other radius |
+| `PlaneGeometry` in an `InstancedMesh` | Uses `Height` | `Height: 1.2` |
+| `TorusKnotGeometry` without segment counts | 128 by 16 segments | `TubularSegments: 16, RadialSegments: 32` |
+| `SphereGeometry` with fewer than 6 or more than 128 `Segments` in a `Mesh` | Uses 3 to 256, as an `InstancedMesh` did before | `Segments: 6` or `128` |
+| `Transmission` on WebGPU | Shows the scene behind the glass | None |
+| `ComputeParticles` whose `Material` sets no `SizeEnd` or no `OpacityEnd` | Keep their size and opacity. Before, they went to size 1 and opacity 1 | `SizeEnd: 1, OpacityEnd: 1` |
+| Splats with `Opacity`, `Tint`, `PointScale`, `SHDegree`, `ClipMin`, `ClipMax` or `ParentNode` | Use them. Before, they did nothing | Remove them |
+
+| Lights and shadows | Now | For the old picture |
+|---|---|---|
+| `PointLight` or `SpotLight` without a `Range` | No limit. Before, it ended after 6.5 units | `Range: 6.5`, and no `Decay` |
+| `PointLight` or `SpotLight` with a `Range` and a `Decay` other than 2 | Uses the `Decay` | Remove `Decay` |
+| `RectAreaLight` with a `Range` or a `Decay` | Uses them | Remove both |
+| A light `Intensity` above 6; `AmbientIntensity`, `SkyIntensity` or `GroundIntensity` above 4; `EnvIntensity` above 8; a `Range` above 256 | Used as written | Write the limit |
+| Code that scales what `scene.LightRig` returns | The numbers are 6 instead of 18 to 80 | Set the value you want |
+| `CastShadow` on a `PointLight` | Casts a shadow | Remove it |
+| `Environment.Terrain` with a light that casts shadows | The ground casts shadows too | `CastShadow: scene.Bool(false)` on the terrain |
+| A shadow without a `ShadowBias` | 0.005, or 0.00002 for a spot light. Before, 0 | `ShadowBias: 1e-30` |
+| `Environment.VSM` on WebGPU | Changes ordinary drawing, with hard edges unless the light has a `ShadowSoftness` | Remove `VSM` |
+| `scene.ContactShadow` | Lies flat, has a soft round edge, and shows without an `Opacity`. Before, it stood upright, had hard edges, and was invisible without an `Opacity` | Remove one that sets no `Opacity`. If you turned it by adding to `Rotation`, set `Rotation = scene.Euler{}` instead |
+| `scene.MirrorFloor` | Lies flat, with a roughness of 0.06 when you set none. Before, it stood upright, with 0.02 | `Roughness: 0.02`. If you turned it by adding to `Rotation`, set `Rotation = scene.Euler{}` instead |
+| `DayCycle` with sky, fog, environment light or sun colors of your own | Scales them. Before, it replaced them | Leave them out |
+| `DayCycle` without a physical sky | Works | Remove `DayCycle` |
+| `VolumetricFog` without a `SunDirection`, under a physical sky | Follows the sun of the sky | `SunDirection: [3]float64{0.42, 0.56, -0.71}` |
+
+| Post effects and output | Now | For the old picture |
+|---|---|---|
+| `PostFX` without a `Tonemap` or `CustomPost`, or `VolumetricFog` or `Haze` without `PostFX`, where `Environment` sets neither `ToneMapping` nor `Exposure` | As bright as without effects. Before, much too dark | Take back what you brightened. To see the new brightness on v0.69.1, set `ToneMapping: "aces"` |
+| `Bloom` on WebGL2, except with `Mode: "mip"` | The glow is a bit over a third as wide | After the upgrade, 2.8 times your `Radius`, or `Radius: 14` if you set none. This also widens the glow on WebGPU |
+| `SSAO` | Darkens only ambient light. Before, all light | A higher `Intensity`, up to 2, after the upgrade |
+| `GTAO`, `SSR`, `WBOIT` and `VolumetricFog` on WebGL2 | Draw | Remove them, which removes them on WebGPU too |
+| `SSR` and `GTAO` on WebGPU | `SSR` shows clear reflections. Before, they were hardly visible. `GTAO` no longer darkens open flat surfaces | A lower `Intensity` for `SSR`, after the upgrade |
+| `GodRays` without a physical sky | Come from the first directional light | Remove them |
+| `Tonemap` with `scene.TonemapGT` and no `Contrast` | Contrast 1. Before, almost grey | None |
+| `WithFlagshipPipeline` | Lens glare instead of `Bloom`, and mirror, studio light, area lights, `GTAO`, `SSR` and shadow maps that act | `WithFlagshipEDR(0)`, `WithFlagshipRadianceCascades(false)`, `WithFlagshipSelenaPost(false)`, `WithFlagshipVSM(false)` and `WithFlagshipPlanarMirror(false)`. Then, in the `scene.Props` you get, set `Environment.StudioIBL` and `Environment.AreaLights` to nil and take `GTAO` and `SSR` out of `PostFX.Effects` |
+| Post effects, `ToneMapping` or `Exposure` on WebGL2 | Smooth edges, for about 100 MB more GPU memory at 1920x1080 | `MSAASamples: 1`, which turns smooth edges off on WebGPU too |
+| `WebGPUColorSpace: "display-p3"` | Colors match other screens. Before, they were too strong | None |
+| `CanvasAlpha: scene.Bool(false)` on WebGPU | The page no longer shows through | `WebGPUAlphaMode: "premultiplied"` |
+| `AutoQualityGovernor` | All fields act, and its `TargetFrameMS` wins over `AdaptiveTargetFrameMS` | Set only the two cooldowns |
+
+Two groups draw for the first time, so there is no old picture to keep:
+
+- `Environment.GI`, `PathTracer`, `AreaLights`, `HairSSS` and `ElioVFX` made a WebGPU scene fall back to WebGL2, which has none of them in v0.69.1. Such a scene now stays on WebGPU. `AreaLights` now light the scene on WebGL2 too. Global illumination and the path tracer bring no sun or sky of their own. They use the lights, the light probe and the ambient, sky and ground colors of your scene, and the path tracer also uses its environment map. A scene that sets none of these gets the default light, but only if it also sets no `LightModel`, `ToneMapping`, `Exposure` or fog. Otherwise it is dark.
+- `Foliage`, `FrameGraph`, `GPUDriven`, `Optics`, `PlanarReflector`, `RadianceCascades`, `SWRaster`, `SelenaEffect`, `SelenaPostChain`, `StudioIBL` and `WaterWakes` in `Environment` were ignored. They act on WebGPU now. Remove the ones that you do not want to see.
+
+On WebGL2, terrain, more than eight lights, crowd colors and the second texture coordinate set of occlusion and emissive maps draw again, and skinned, detail-mapped and Selena materials lose a white sheen. On WebGPU, static models use that second set too. Before, they used the first one. Take out what you added to make up for these, such as a second floor. A still scene with `TAA` draws 40 more frames after a change, and one with splats stops drawing once they are loaded. This matters to tests that count frames or compare screenshots.
+
+#### Errors that are new
+
+- A `scene.CustomPost` without a `Material` is an error from `scene.Compile` and on `.gsx` pages. Before, it was left out. Add the effect only when you have its material.
+- A name in `SelenaMaterialOptions.Uniforms` that the material does not declare is an error. So are `Standard.NormalScale`, `Standard.OcclusionStrength` and unknown `Hooks` keys on a surface material. They had no effect, so remove them. Code under a known hook key runs now.
+- An expression on a `.gsx` page that cannot run, such as a method that does not exist, is an error. Before, it showed nothing. Set `GOSX_ENV=production` on your servers: without it, a server counts as development, and each such expression fails its page. In production, a page fails only where the value decides something, as in `<If when={...}>`.
+- `gosx scene` and `schema.ValidateJSON` report an unknown `CullBackend`, and `Attributes` with more than 4 numbers per instance.
+
+```go
+// Before
+props.PostFX.Effects = []scene.PostEffect{scene.CustomPost{Name: "glow", Material: glow}}
+
+// After (works on v0.69.1 too)
+if glow != nil {
+	props.PostFX.Effects = []scene.PostEffect{scene.CustomPost{Name: "glow", Material: glow}}
+}
+```
+
+In a `.gsx` page, layout or component written as `func`, everything has to stand in the last `return`. Only an island may still declare its signals, computed values and handlers before it. `gosx build` finds the places. The second form below works on v0.69.1 too:
+
+```gsx
+// Before: v0.69.1 showed "Welcome back" to every visitor
+func Page() Node {
+	if data.signedIn {
+		return <p>Welcome back</p>
+	}
+	return <p>Please sign in</p>
+}
+
+// After
+func Page() Node {
+	return <>
+		<If when={data.signedIn}><p>Welcome back</p></If>
+		<If when={!data.signedIn}><p>Please sign in</p></If>
+	</>
+}
+```
+
+A `func` page that reads `props` also fails, but only when it is opened. In production it fails only where the value decides something, and a value that is only shown stays empty, as before. Read `data` instead.
+
+#### Pages and the files they load
+
+This applies to every app:
+
+- An engine that Go code registers, and that draws into an element, needs that element in the page: return the node of `ctx.Engine`, or an element with the engine's `MountID`. Without it, the engine does not start, and nothing reports it. Workers need none.
+- Nearly every page with a 3D scene has one more inline script. A Content-Security-Policy that allows neither a nonce nor `'unsafe-inline'` for scripts blocks it. The scene still loads, only a little later.
+- A 3D page can fetch the list `scene3d-chunks.<hash>.json` from the place of the runtime files, so `connect-src` must allow it.
+
+Pages that GoSX serves, builds or exports get the new files by themselves. The rest applies if your own server, proxy or CDN hands out files from `/gosx/`:
+
+- Deploy all `bootstrap*.js` files and all of `/gosx/assets/runtime/` of this release together with the server, and allow the names by pattern. There are 14 new `bootstrap` files, and orbit controls, picking, transitions and overlays now depend on some of them. A missing one leaves its feature out and is named in the browser console. In `/gosx/assets/runtime/`, `navigation-loader` and `islands-managed` are new, and ordinary pages load them.
+- A CDN must also serve `scene3d-chunks.<hash>.json`.
+- On a page whose script tags you wrote yourself, the runtime looks for the new files at `/gosx/bootstrap-feature-scene3d-<name>.js`, also when `bootstrap.js` comes from elsewhere. For another place, set `data-gosx-scene3d-<name>-url` on the tag with `data-gosx-script="feature-scene3d"`, or on the one with `data-gosx-script="bootstrap"` if the page has only that. `xr`, `xr-session` and `offscreen-worker` have no default place, so set the attribute for them if you use them. Older files that needed the attribute on v0.69.1, such as `splat` or `gi`, still need it.
 
 ### Added
 
@@ -209,9 +529,9 @@
   - `WithFlagshipEDR` asks for the extended range of a high-dynamic-range screen. It has not been seen on such a screen yet.
 - **Zero, large and unset 3D values (`scene`, `client/js/bootstrap-src`, `client/runtime/scene3d`):**
   - A camera with a zero coordinate mounts where you put it; a `Z` of 0 became 6 before. An empty `scene.OrthographicCamera` selects the orthographic camera, and a presentation view applies its whole camera.
-  - Hidden caps are gone: the intensity of a light stopped at 6, ambient, sky and ground light and the exposure at 4, and environment images at 8. Scenes that go above them get brighter. The `LightRig` presets keep their look: their fill and neon lights now have the 6 that was drawn.
+  - Hidden caps are gone: the intensity of a light stopped at 6, ambient, sky and ground light at 4, and environment images at 8. Scenes that go above them get brighter. The `LightRig` presets keep their look: their fill and neon lights now have the 6 that was drawn.
   - A shadow bias that you leave out is 0.005 for a sun and 0.00002 for a spot light. `ContactShadow` is visible and soft without settings, and particles without an end size or opacity keep their start values. A live change of the start value leaves an end value that you set alone.
-  - `FlatMaterial` shows its own color on WebGPU too, whatever the light.
+  - `FlatMaterial` shows its own color on WebGL2 too, whatever the light.
   - A `DayCycle` scales the light, fog and sky values that you wrote instead of replacing them, and works without a physical sky.
   - `Environment.IBL.SphericalHarmonics` lights diffuse surfaces when the scene has no environment image.
   - Post effects that you pass by pointer, such as `&scene.Bloom{}`, are drawn.
@@ -235,9 +555,9 @@
   - Camera controls, pointer input, WebGPU post effects, crowds, live model updates, the stats overlay, the worker host, the GPU-driven host and the XR session are files of their own now. The core 3D file is 14 KB smaller (Brotli).
   - The open ocean of each renderer is a file of its own too, `bootstrap-feature-scene3d-webgl-ocean.js` and `bootstrap-feature-scene3d-webgpu-ocean.js`. A scene without an ocean downloads 5 KB less (Brotli). A scene that gains an ocean later shows it as soon as the file has arrived.
   - A page lists only the files that its scene uses. A feature that starts later finds its file through `scene3d-chunks.<hash>.json`. Pages that GoSX renders need no change. If you write the script tags yourself, also serve that index and the new `bootstrap-feature-scene3d-*.js` files.
-  - `bootstrap.js` no longer holds everything: it loads `bootstrap-feature-scene3d-shadows.js`, `bootstrap-feature-scene3d-screen-fx.js`, `bootstrap-feature-scene3d-gpu-driven-host.js` and `bootstrap-feature-scene3d-instanced-shaders.js` when a scene needs them. Serve all four next to it.
-- **Back faces on WebGL2 (`client/runtime/scene3d`):**
-  - A see-through mesh now hides its back faces unless the mesh or its material sets `DoubleSided`, as on WebGPU. Before, WebGL2 always drew both sides of it. Set `DoubleSided` on glass or foliage that should show its far side.
+  - `bootstrap.js` no longer holds everything: it loads `bootstrap-feature-scene3d-shadows.js`, `bootstrap-feature-scene3d-screen-fx.js`, `bootstrap-feature-scene3d-gpu-driven-host.js` and `bootstrap-feature-scene3d-instanced-shaders.js` when a scene needs them. Serve all four under `/gosx/`.
+- **Back faces (`client/runtime/scene3d`):**
+  - Every mesh now hides its back faces on both renderers, unless its material sets `DoubleSided`. Before, WebGL2 drew both sides of every mesh, and WebGPU both sides of see-through ones. Set `DoubleSided` on glass or foliage that should show its far side.
 - **Deformable splats (`client/runtime/scene3d`):**
   - `YoungsModulus`, `PoissonRatio` and `Density` now all change how a body moves, so a deformable splat moves differently than before. Changing them on a live scene starts the body again from rest.
 - **Elio VFX defaults (`scene`):**
@@ -252,11 +572,11 @@
 - **Post effects that darkened the scene (`scene`, `client/js/bootstrap-src`, `client/runtime/scene3d`):**
   - A `PostFX` chain without a `Tonemap`, for example only `Bloom` or `FXAA`, showed linear light, so lit objects turned dark. The scene now stays as bright as without effects: after an effect that works on light, such as `Bloom`, comes the tone curve and exposure of the environment, and effects such as `FXAA` work on the finished colors. Scenes made only of points, particles, lines, ribbons or splats are unchanged. If you brightened a scene to make up for this, take that out. Chains with a `CustomPost` are unchanged.
 - **Bloom that broke into a grid (`scene`, `client/runtime/scene3d`, `render`):**
-  - On WebGL2 and in the native renderer, a `Bloom.Radius` above 5 left gaps in the glow. On WebGPU, the glow stopped growing above a radius of 11. All renderers now draw the same smooth glow, which grows with the radius. With the default radius, the glow is about half as wide as before on WebGL2, wider in the native renderer, and unchanged on WebGPU.
+  - On WebGL2 and in the native renderer, a `Bloom.Radius` above 5 left gaps in the glow. On WebGPU, the glow stopped growing above a radius of 11. All renderers now draw the same smooth glow, which grows with the radius. With the default radius, the glow is a bit over a third as wide as before on WebGL2, wider in the native renderer, and unchanged on WebGPU.
 - **Ambient light missing until the second frame (`client/runtime/scene3d`):**
   - On WebGL2, an environment image and `IBL` data took effect one frame late, and the first frame of a scene with either had no ambient light. A still scene draws no second frame, so it could stay that way.
 - **Fog that darkened the scene (`client/js/bootstrap-src`, `client/runtime/scene3d`):**
-  `Environment.VolumetricFog` or `Environment.Haze` in a scene without `PostFX` showed the picture without its tone curve and sRGB conversion, so everything looked too dark: in a test scene with fog too thin to see, a wall went from 165 to 64 of 255. GoSX now ends such a scene with the environment's tone curve. A scene that was brightened to make up for this may need less light. A `PostFX` chain without a `scene.Tonemap` still shows linear values.
+  `Environment.VolumetricFog` or `Environment.Haze` in a scene without `PostFX` showed the picture without its tone curve and sRGB conversion, so everything looked too dark: in a test scene with fog too thin to see, a wall went from 165 to 64 of 255. GoSX now ends such a scene with the environment's tone curve. A scene that was brightened to make up for this may need less light.
 
 - **Dark halves in WebGPU crowds (`client/runtime/scene3d`):**
   - A crowd of a model with a double-sided material lights the back of its faces, as WebGL does. Before, those parts drew too dark on WebGPU.
@@ -265,7 +585,7 @@
 - **Damaged compressed data (`scene`):**
   - `scene.DecompressFloat64Array` checks how much data a chunk holds before it reserves memory. Before, two bytes that claimed 134 million values reserved 1 GB on a server and ended a WebAssembly program.
 - **The native renderer draws every moved mesh and line (`render/bundle`):**
-  - Some moves were not drawn until something else in the mesh changed, because the check for changes missed them. They were moves between round positions or through the origin, for example an instanced mesh from (0, 0, 0) to (2, 2, 0) or from (5, 3, 0) to (-5, -3, 0), and two instances that traded sides. Objects that turned half round at the origin, lines that did so or moved, and lines with a new color, could keep the old picture too. A static shadow could stay behind in the same way, also after a plain move of an object.
+  - Some moves were not drawn until something else in the mesh changed, because the check for changes missed them. They were moves between round positions or through the origin, for example an instanced mesh from (0, 0, 0) to (2, 2, 0) or from (5, 3, 0) to (-5, -3, 0), and two instances that traded sides. Objects and lines that turned half round at the origin, and lines with a new color, could keep the old picture too. A static shadow could stay behind in the same way, also after a plain move of an object.
   - To see every move, the renderer now keeps a copy of the instance transforms it uploaded, 128 bytes per instance.
 - **Blank expressions on server pages (`route`, `internal/exprmethod`):**
   - String, collection and conversion methods, such as `{data.name.ToUpper()}`, rendered nothing outside islands.
@@ -320,6 +640,9 @@
   - A `StandardMaterial` with `Transmission` showed only the light around it, so clear glass in front of a red wall was white. It now shows the scene behind it, as on WebGL2.
 
 ## v0.69.2
+
+This version was never published. Its changes ship with v0.70.0.
+
 - **Ribbons, crowds and splats in a still scene (`client/runtime/scene3d`):**
   - A ribbon, crowd or splat whose file arrives after the last frame is drawn now. Before, it stayed invisible in a scene that does not move, is paused or respects reduced motion.
   - The same goes for terrain, wave spectra, compute graphs and compute particles that a command adds, on the page and in an offscreen worker.
