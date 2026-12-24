@@ -258,8 +258,7 @@ test("terrain-wgsl supports ABI v3 structured markers, override constants, and G
 });
 
 test("dev selenaSwapScript patches computeParticles and instancedGLBMeshes in-place without reload", () => {
-  const goSource = fs.readFileSync(path.join(__dirname, "../../dev/selena.go"), "utf8");
-  const script = goSource.match(/const selenaSwapScript = `<script[^>]*>([\s\S]*?)<\/script>`/)[1];
+  const script = fs.readFileSync(path.join(__dirname, "../../dev/inject/selena_swap.js"), "utf8");
   let reloads = 0;
   const dispatched = [];
   const mount = {
@@ -346,8 +345,7 @@ test("dev selenaSwapScript patches computeParticles and instancedGLBMeshes in-pl
 });
 
 test("dev elioSwapScript hot-swaps computeGraphs/computeParticles/waterSystems and live-patches uniforms", () => {
-  const goSource = fs.readFileSync(path.join(__dirname, "../../dev/elio.go"), "utf8");
-  const script = goSource.match(/const elioSwapScript = `<script[^>]*>([\s\S]*?)<\/script>`/)[1];
+  const script = fs.readFileSync(path.join(__dirname, "../../dev/inject/elio_swap.js"), "utf8");
   const listeners = {};
   const dispatched = [];
   const origModule = { name: "ocean", kernels: { step: { wgsl: "old" } }, graphs: {} };
@@ -407,8 +405,7 @@ test("dev elioSwapScript hot-swaps computeGraphs/computeParticles/waterSystems a
 });
 
 test("dev elio material-only uniform patch does not touch graphs or particles", () => {
-  const goSource = fs.readFileSync(path.join(__dirname, "../../dev/elio.go"), "utf8");
-  const script = goSource.match(/const elioSwapScript = `<script[^>]*>([\s\S]*?)<\/script>`/)[1];
+  const script = fs.readFileSync(path.join(__dirname, "../../dev/inject/elio_swap.js"), "utf8");
   type DispatchedCommand = { kind: number; data: { customUniforms: Record<string, number> } };
   type Dispatched = { target: unknown; commands: DispatchedCommand[] };
   const dispatched: Dispatched[] = [];

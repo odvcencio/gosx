@@ -21,7 +21,7 @@ func GeneratedScripts() map[string][]string {
 			}
 		}
 	}
-	for _, table := range [][]embeddedScript{embeddedScripts, pageScripts} {
+	for _, table := range [][]embeddedScript{embeddedScripts, pageScripts, devScripts} {
 		for _, entry := range table {
 			add(entry.output, entry.source)
 		}

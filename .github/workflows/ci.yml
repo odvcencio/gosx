@@ -82,7 +82,7 @@ jobs:
             internal/runtimebundle/ perf/ examples/gosx-docs/client/ \
             examples/gosx-docs/app/capabilities/ internal/scene3dgate/ editor/vscode/ cmd/gosx/template-scripts/ \
             dev/devtools_inspector_motion.ts game/audio/ game/boot/bootpage/ game/kitui/ gameboy/src/ \
-            ':(glob)desktop/*.ts' ':(glob)desktop/bridge/*.ts'
+            ':(glob)desktop/*.ts' ':(glob)desktop/bridge/*.ts' dev/inject/
           emit_flag scene3d scene/ client/runtime/scene3d/ \
             ':(glob)client/js/bootstrap-src/*scene3d*' \
             ':(glob)client/js/scene3d-*.test.*' engine/ assetpipe/ vessel/ \

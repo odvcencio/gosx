@@ -28,6 +28,16 @@ var pageScripts = []embeddedScript{
 	{"../../desktop/host_lifecycle.ts", "../../desktop/host_lifecycle.js"},
 }
 
+// Dev scripts are inlined in the pages that package dev proxies. `gosx dev` uses
+// the first two; the Elio one needs Server.ElioChange. The build drops their
+// whitespace to keep those pages small, and keeps every name so that a browser
+// error still says which function failed.
+var devScripts = []embeddedScript{
+	{"../../dev/inject/reload.ts", "../../dev/inject/reload.js"},
+	{"../../dev/inject/selena_swap.ts", "../../dev/inject/selena_swap.js"},
+	{"../../dev/inject/elio_swap.ts", "../../dev/inject/elio_swap.js"},
+}
+
 // docsPageScript keeps the source outside public/, so it is never served.
 func docsPageScript(name string) embeddedScript {
 	return embeddedScript{"../../examples/gosx-docs/client/" + name + ".ts", "../../examples/gosx-docs/public/" + name + ".js"}
@@ -36,9 +46,14 @@ func docsPageScript(name string) embeddedScript {
 // TranspileScript strips the types from one classic script. It does not bundle
 // or minify, so globals, scopes and names stay as written.
 func TranspileScript(name string, source []byte) ([]byte, error) {
+	return transpileScript(name, source, false)
+}
+
+func transpileScript(name string, source []byte, dropWhitespace bool) ([]byte, error) {
 	result := esbuild.Transform(string(source), esbuild.TransformOptions{
 		Loader: esbuild.LoaderTS, Sourcefile: name, Target: esbuild.ES2020,
 		Charset: esbuild.CharsetUTF8, LegalComments: esbuild.LegalCommentsNone,
+		MinifyWhitespace: dropWhitespace,
 	})
 	if len(result.Errors) > 0 {
 		return nil, fmt.Errorf("transpile %s: %s", name, result.Errors[0].Text)
@@ -48,12 +63,19 @@ func TranspileScript(name string, source []byte) ([]byte, error) {
 }
 
 func generatePageScripts(dir string, check bool) error {
-	for _, entry := range pageScripts {
+	if err := generateTranspiled(dir, check, pageScripts, false); err != nil {
+		return err
+	}
+	return generateTranspiled(dir, check, devScripts, true)
+}
+
+func generateTranspiled(dir string, check bool, scripts []embeddedScript, dropWhitespace bool) error {
+	for _, entry := range scripts {
 		source, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(entry.source)))
 		if err != nil {
 			return err
 		}
-		body, err := TranspileScript(entry.source, source)
+		body, err := transpileScript(entry.source, source, dropWhitespace)
 		if err != nil {
 			return err
 		}

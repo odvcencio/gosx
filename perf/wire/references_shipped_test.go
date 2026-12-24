@@ -212,6 +212,12 @@ var shippedReferenceAllowlist = map[string][]Reference{
 	// (fetch at dev/devtools_inspector_motion.js:688). It is embedded only by
 	// package dev and served only under `gosx dev`.
 	"dev/devtools_inspector_motion.js": {{URL: "/gosx/dev/studio", Kind: KindOther}},
+	// The dev server's reload and hot-swap scripts listen for its events with
+	// EventSource. They are embedded only by package dev and injected only
+	// under `gosx dev`.
+	"dev/inject/elio_swap.js":   {{URL: "/gosx/dev/events", Kind: KindOther}},
+	"dev/inject/reload.js":      {{URL: "/gosx/dev/events", Kind: KindOther}},
+	"dev/inject/selena_swap.js": {{URL: "/gosx/dev/events", Kind: KindOther}},
 }
 
 func TestReferencesShippedJavaScript(t *testing.T) {
