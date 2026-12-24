@@ -115,8 +115,7 @@ func clearedDepth(t *testing.T, device *Device, value float64) (lit, depth uint3
 }
 
 // A scene without a shadow caster only clears its shadow map, and everything
-// in it must then be lit. GitHub's virtual Intel Mac fails this: each value
-// reads back as 0.
+// in it must then be lit.
 func TestClearedShadowMapIsLit(t *testing.T) {
 	device := windowlessDevice(t, 8, 8)
 	for _, value := range []float64{1, 0.6} {
@@ -124,6 +123,99 @@ func TestClearedShadowMapIsLit(t *testing.T) {
 		if want := uint32(value * 255); lit != 255 || depth != want {
 			t.Errorf("%s: a shadow map cleared to %v reads as lit %d, depth %d, want 255 and %d",
 				device.AdapterInfo().Name, value, lit, depth, want)
+		}
+	}
+	if err := device.Err(); err != nil {
+		t.Error(err)
+	}
+}
+
+const depthLayersWGSL = `
+@group(0) @binding(0) var depths : texture_depth_2d_array;
+@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
+	return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);
+}
+@fragment fn fs() -> @location(0) vec4f {
+	let at = vec2i(textureDimensions(depths)) / 2;
+	return vec4f(textureLoad(depths, at, 0, 0), textureLoad(depths, at, 1, 0), textureLoad(depths, at, 2, 0), 1.0);
+}
+`
+
+// Each cascade must read back its own depth, in later frames too. The second
+// case runs the way Intel Macs draw layers on every system.
+func TestShadowLayersKeepTheirDepth(t *testing.T) {
+	system := drawDepthLayersApart
+	t.Cleanup(func() { drawDepthLayersApart = system })
+	for _, apart := range []bool{system, true} {
+		drawDepthLayersApart = apart
+		checkShadowLayers(t, apart)
+	}
+}
+
+func checkShadowLayers(t *testing.T, apart bool) {
+	t.Helper()
+	device := windowlessDevice(t, 8, 8)
+	texture, err := device.CreateTexture(gpu.TextureDesc{
+		Width: 1024, Height: 1024, DepthOrArrayLayers: 3, Format: gpu.FormatDepth32Float,
+		Usage: gpu.TextureUsageRenderAttachment | gpu.TextureUsageTextureBinding,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer texture.Destroy()
+	module, err := device.CreateShaderModule(gpu.ShaderDesc{Label: "depth layers", SourceWGSL: depthLayersWGSL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer module.Destroy()
+	pipeline, err := device.CreateRenderPipeline(gpu.RenderPipelineDesc{
+		Label: "depth layers", AutoLayout: true,
+		Vertex: gpu.VertexStageDesc{Module: module, EntryPoint: "vs"},
+		Fragment: gpu.FragmentStageDesc{Module: module, EntryPoint: "fs", Targets: []gpu.ColorTargetState{{
+			Format: device.PreferredSurfaceFormat(), WriteMask: gpu.ColorWriteAll,
+		}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pipeline.Destroy()
+	bindings, err := device.CreateBindGroup(gpu.BindGroupDesc{
+		Layout:  pipeline.GetBindGroupLayout(0),
+		Entries: []gpu.BindGroupEntry{{Binding: 0, TextureView: texture.CreateView()}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bindings.Destroy()
+
+	for frame, want := range [][3]uint32{{51, 102, 153}, {204, 0, 255}} {
+		view, err := device.captureView()
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoder := device.CreateCommandEncoder()
+		for layer, depth := range want {
+			encoder.BeginRenderPass(gpu.RenderPassDesc{DepthStencilAttachment: &gpu.RenderPassDepthStencilAttachment{
+				View: texture.CreateLayerView(layer), DepthLoadOp: gpu.LoadOpClear, DepthStoreOp: gpu.StoreOpStore,
+				DepthClearValue: float64(depth) / 255,
+			}}).End()
+		}
+		pass := encoder.BeginRenderPass(gpu.RenderPassDesc{ColorAttachments: []gpu.RenderPassColorAttachment{{
+			View: view, LoadOp: gpu.LoadOpClear, StoreOp: gpu.StoreOpStore,
+		}}})
+		pass.SetPipeline(pipeline)
+		pass.SetBindGroup(0, bindings)
+		pass.Draw(3, 1, 0, 0)
+		pass.End()
+		device.Queue().Submit(encoder.Finish())
+		picture, err := device.Capture()
+		if err != nil {
+			t.Fatal(err)
+		}
+		red, green, blue, _ := picture.At(2, 2).RGBA()
+		if got := [3]uint32{red >> 8, green >> 8, blue >> 8}; got != want {
+			t.Errorf("%s, layers drawn apart %v, frame %d: layers read %v, want %v",
+				device.AdapterInfo().Name, apart, frame, got, want)
 		}
 	}
 	if err := device.Err(); err != nil {

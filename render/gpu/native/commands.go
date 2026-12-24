@@ -110,6 +110,9 @@ func (e *commandEncoder) BeginRenderPass(desc gpu.RenderPassDesc) gpu.RenderPass
 			View: view, DepthLoadOp: loadOps[ds.DepthLoadOp], DepthStoreOp: storeOps[ds.DepthStoreOp],
 			DepthClearValue: float32(ds.DepthClearValue),
 		}
+		if layer := e.owner.depthLayers[view]; layer != nil && ds.DepthStoreOp == gpu.StoreOpStore {
+			pass.stored, pass.encoder = layer, e.native
+		}
 	}
 	var err error
 	pass.native, err = e.native.BeginRenderPass(&native)
@@ -159,6 +162,9 @@ func (e *commandEncoder) Finish() gpu.CommandBuffer {
 type renderPass struct {
 	owner  *Device
 	native *wgpu.RenderPassEncoder
+
+	stored  *depthLayer // copied into its array when the pass ends, if set
+	encoder *wgpu.CommandEncoder
 }
 
 func (p *renderPass) SetPipeline(pipeline gpu.RenderPipeline) {
@@ -206,8 +212,13 @@ func (p *renderPass) DrawIndirect(buf gpu.Buffer, offset int) {
 }
 
 func (p *renderPass) End() {
-	if p.native != nil {
-		p.owner.record(p.native.End())
+	if p.native == nil {
+		return
+	}
+	err := p.native.End()
+	p.owner.record(err)
+	if err == nil && p.stored != nil {
+		p.stored.copyInto(p.encoder)
 	}
 }
 

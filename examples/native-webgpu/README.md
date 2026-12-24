@@ -8,7 +8,7 @@ WebGPU.
 | --- | --- | --- |
 | Windows (amd64, arm64) | Direct3D 12 | Win32 |
 | Linux (amd64, arm64) | Vulkan | X11, or XWayland on a Wayland desktop |
-| macOS (Apple silicon; Intel Macs draw shadows wrong) | Metal | AppKit |
+| macOS (Apple silicon; Intel tested only on GitHub's virtual Mac) | Metal | AppKit |
 
 The native profile passes the lowered SceneIR to `render/bundle.Renderer`,
 which draws through [`render/gpu/native`](../../render/gpu/native). The browser
