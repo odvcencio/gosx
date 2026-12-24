@@ -66,6 +66,8 @@
   - An `InstancedMesh` of `LinesGeometry` is lit by the size of its points, as ordinary lines are. Before, each instance was lit as if it were 1.2 units large, so lit line batches can look different.
 - **Splat posters (`client/runtime/scene3d`):**
   - The poster picture of a splat goes away when the splat is ready, also when its ID holds a quote or a backslash.
+- **WebGL2 transparency (`client/runtime/scene3d`):**
+  - A resize with `scene.WBOIT` no longer leaves a vertex array object behind.
 
 ### Changed
 

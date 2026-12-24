@@ -182,7 +182,7 @@ void main() {
       return null;
     }
     if (!state.oit || state.oit.width !== width || state.oit.height !== height) {
-      if (state.oit) { gl.deleteTexture(state.oit.sum); gl.deleteTexture(state.oit.weight); gl.deleteFramebuffer(state.oit.fbo); }
+      if (state.oit) { gl.deleteTexture(state.oit.sum); gl.deleteTexture(state.oit.weight); gl.deleteFramebuffer(state.oit.fbo); gl.deleteVertexArray(state.oit.vao); }
       state.oit = { width, height, fbo: gl.createFramebuffer(), sum: texture(gl, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, width, height), weight: texture(gl, gl.R16F, gl.RED, gl.HALF_FLOAT, width, height), vao: gl.createVertexArray() };
     }
     const own = state.oit;

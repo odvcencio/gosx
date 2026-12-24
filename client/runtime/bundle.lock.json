@@ -731,8 +731,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-screen-fx.js",
-      "sha256": "3ad4389e266bcd26b3ae1174af75cc47eb9da9f94ad7b4f6d027ffe013f28164",
-      "size": 22650,
+      "sha256": "046eb13ba36b88173f7590021d65efc02ef327da101d18ff6e7f35835f008ef5",
+      "size": 22681,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1551,7 +1551,7 @@
     "client/runtime/scene3d/sab-transform-ring.mts": "ee2bba9238e5dfd6d5907da510b6a3fc1a83705c9b35f72163e3dd21d5570a4c",
     "client/runtime/scene3d/scene-motion.ts": "f4d0a1f339e989ee74dad79df51a37f40e825c9557ba6c90cb2198cb74c5f756",
     "client/runtime/scene3d/screen-fx-gl.ts": "828d1506c56481579f494c4974f53af9d859ed032a2a7a4fe8c9fbd9bb2e8e7a",
-    "client/runtime/scene3d/screen-fx-mesh-gl.ts": "8b687531c69781a47a2e507d108672668fdbd80b53d906a53c2be4e1212733db",
+    "client/runtime/scene3d/screen-fx-mesh-gl.ts": "7d770eff78dbc6f8ee611c2a00899fa239a3a74e55846da47f558dcc3949bbf7",
     "client/runtime/scene3d/screen-fx.ts": "71ff4659b910f96e57937d2a8221c0bd2fd6a6ccdbe038bdcc9f0756d369cbfb",
     "client/runtime/scene3d/script-loader.ts": "961679ad02e196180d59231d70e69b2bbb13c13c588e512cb8a4093c09fa4025",
     "client/runtime/scene3d/selena-effect-bridge.ts": "62debe708fafd6ad975ecf16208392b28144688dc0ef3f8b61a38aefb00d9bbb",
