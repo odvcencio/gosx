@@ -315,6 +315,9 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 		frame.Diagnostics = append(frame.Diagnostics, engine.RenderDiagnostic{Severity: "error", Code: "scene-group-invalid", Backend: "native", Message: groupError.Error()})
 		return frame
 	}
+	lights, unknownLights := lightsWithDefaults(ir.Lights)
+	ir.Lights = lights
+	frame.Diagnostics = append(frame.Diagnostics, unknownLights...)
 	textures := newTextureResolver(opts.AssetRoots)
 	ir, modelDiagnostics := expandModels(ir, textures, opts.Time)
 	frame.Diagnostics = append(frame.Diagnostics, modelDiagnostics...)
@@ -345,12 +348,9 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			DirectionX: light.DirectionX, DirectionY: light.DirectionY, DirectionZ: light.DirectionZ,
 			Angle: light.Angle, Penumbra: light.Penumbra, Range: light.Range, Decay: light.Decay,
 			CastShadow: light.CastShadow, ShadowBias: light.ShadowBias, ShadowSize: light.ShadowSize,
+			Width: light.Width, Height: light.Height,
 			Coefficients: probeCoefficients(light.Coefficients),
 		})
-	}
-
-	if diagnostics := lightDiagnostics(frame.Lights); len(diagnostics) > 0 {
-		frame.Diagnostics = append(frame.Diagnostics, diagnostics...)
 	}
 
 	if diagnostic, ok := materialCoverageDiagnostic(ir); ok {
@@ -605,7 +605,35 @@ func renderEnvironment(env scene.EnvironmentIR) engine.RenderEnvironment {
 		SkyColor: env.SkyColor, SkyIntensity: env.SkyIntensity, GroundColor: env.GroundColor,
 		GroundIntensity: env.GroundIntensity, Exposure: env.Exposure, ToneMapping: env.ToneMapping,
 		EnvMap: env.EnvMap, EnvIntensity: env.EnvIntensity, EnvRotation: env.EnvRotation,
-		FogColor: env.FogColor, FogDensity: env.FogDensity}
+		FogColor: env.FogColor, FogDensity: env.FogDensity, Sky: renderSky(env.Sky)}
+}
+
+func renderSky(sky *scene.Sky) *engine.RenderSky {
+	if sky == nil {
+		return nil
+	}
+	mode := strings.ToLower(strings.TrimSpace(sky.Mode))
+	if mode == "" && sky.TopColor+sky.HorizonColor+sky.BottomColor != "" {
+		mode = "gradient"
+	}
+	if mode != "gradient" && mode != "environment" && mode != "physical" {
+		return nil
+	}
+	out := &engine.RenderSky{Mode: mode, TopColor: sky.TopColor, HorizonColor: sky.HorizonColor, BottomColor: sky.BottomColor,
+		Blur: sky.Blur, Intensity: sky.Intensity}
+	if mode == "physical" {
+		out.SunDirection = [3]float64{sky.SunDirection.X, sky.SunDirection.Y, sky.SunDirection.Z}
+		out.Turbidity, out.Rayleigh = sky.Turbidity, sky.Rayleigh
+		out.MieCoefficient, out.MieDirectionalG = sky.MieCoefficient, sky.MieDirectionalG
+		out.SunDiskRadius, out.ZenithDarken = sky.SunDiskRadius, sky.ZenithDarken
+		out.HorizonTint, out.HorizonTintStrength = sky.HorizonTint, sky.HorizonTintStrength
+		if night := sky.Night; night != nil {
+			out.Night = &engine.RenderSkyNight{StarDensity: night.StarDensity, StarBrightness: night.StarBrightness, StarSeed: night.StarSeed,
+				MoonDirection: [3]float64{night.MoonDirection.X, night.MoonDirection.Y, night.MoonDirection.Z},
+				MoonPhase:     night.MoonPhase, MoonRadius: night.MoonRadius, MoonIntensity: night.MoonIntensity}
+		}
+	}
+	return out
 }
 
 // probeCoefficients fills missing bands with zero, as the browser does.

@@ -192,11 +192,11 @@ func TestEnvironmentMapRebuildsLitBindGroupWithCubeView(t *testing.T) {
 	}
 
 	bg := r.litBindGrp.(*fakeBindGroup)
-	// Nine entries: scene uniform, shadow array, shadow sampler, environment
+	// Ten entries: scene uniform, shadow array, shadow sampler, environment
 	// cube, material sampler, scene light storage buffer, environment image, its
-	// sampler and the irradiance cube.
-	if len(bg.desc.Entries) != 9 {
-		t.Fatalf("lit bind group entries = %d, want 9", len(bg.desc.Entries))
+	// sampler, the irradiance cube and the table of rectangular lights.
+	if len(bg.desc.Entries) != 10 {
+		t.Fatalf("lit bind group entries = %d, want 10", len(bg.desc.Entries))
 	}
 	view := bg.desc.Entries[3].TextureView.(*fakeTextureView)
 	if view.desc.Dimension != gpu.TextureViewDimensionCube {

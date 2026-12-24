@@ -179,10 +179,6 @@ func computeMVP(cam engine.RenderCamera, width, height int) mat4 {
 	if height > 0 {
 		aspect = float32(width) / float32(height)
 	}
-	fov := float32(cam.FOV)
-	if fov <= 0 {
-		fov = float32(math.Pi / 3)
-	}
 	near := float32(cam.Near)
 	if near <= 0 {
 		near = 0.1
@@ -191,8 +187,16 @@ func computeMVP(cam engine.RenderCamera, width, height int) mat4 {
 	if far <= 0 {
 		far = 100
 	}
-	proj := mat4Perspective(fov, aspect, near, far)
+	proj := mat4Perspective(float32(cameraFOV(cam)), aspect, near, far)
 	return mat4Mul(proj, cameraViewMatrix(cam))
+}
+
+// cameraFOV returns the vertical angle of a perspective camera in radians.
+func cameraFOV(cam engine.RenderCamera) float64 {
+	if cam.FOV <= 0 {
+		return math.Pi / 3
+	}
+	return cam.FOV
 }
 
 // computeOrthographicMVP builds the projection*view matrix for a plain

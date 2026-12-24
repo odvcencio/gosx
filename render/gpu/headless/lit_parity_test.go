@@ -375,9 +375,9 @@ func TestLitProgramStructureMatchesTheShader(t *testing.T) {
 			needle: "if (kind == 1u && i32(i) == shadowLightIndex) {",
 		},
 		{
-			id:     "rect-area-light-contributes-nothing",
+			id:     "rect-area-light",
 			effect: "A rect-area light gets approximated as a point light, which is a shape the author never asked for.",
-			needle: "if (kind == 5u) {",
+			needle: "directSum = directSum + rectAreaLightRadiance(light, in.worldPos, N, V, baseColor, roughness, metalness, F0, F90, NdotV);",
 		},
 		{
 			id:     "direct-names-the-summed-light",

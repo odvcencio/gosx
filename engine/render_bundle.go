@@ -118,6 +118,9 @@ type RenderLight struct {
 	CastShadow  bool    `json:"castShadow,omitempty"`
 	ShadowBias  float64 `json:"shadowBias,omitempty"`
 	ShadowSize  int     `json:"shadowSize,omitempty"`
+	// Width and Height are the edges of a "rect-area" light. Zero means 1.
+	Width  float64 `json:"width,omitempty"`
+	Height float64 `json:"height,omitempty"`
 	// Coefficients are the spherical harmonics of a light probe, as nine linear
 	// RGB values in the order of scene.LightProbe.Coefficients. They take the
 	// place of its flat light.
@@ -142,6 +145,49 @@ type RenderEnvironment struct {
 	// IBL lights the scene in place of EnvMap and the ambient, sky and ground
 	// colors.
 	IBL RenderIBL `json:"ibl,omitzero"`
+	// Sky replaces the background color.
+	Sky *RenderSky `json:"sky,omitempty"`
+}
+
+// RenderSky is the background of a scene. In "gradient" mode it blends the three
+// colors by height. In "environment" mode it shows the radiance of IBL or else
+// EnvMap, or HorizonColor when there is neither. In "physical" mode it computes
+// daylight from the fields after Intensity, which mean the same as in scene.Sky.
+// Any other mode draws nothing.
+type RenderSky struct {
+	Mode         string `json:"mode"`
+	TopColor     string `json:"topColor,omitempty"`
+	HorizonColor string `json:"horizonColor,omitempty"`
+	BottomColor  string `json:"bottomColor,omitempty"`
+	// Blur picks a mip level of the environment, from 0 for the first to 1 for
+	// the last.
+	Blur float64 `json:"blur,omitempty"`
+	// Intensity scales the light of the sky. Zero means 1.
+	Intensity float64 `json:"intensity,omitempty"`
+
+	SunDirection        [3]float64 `json:"sunDirection,omitzero"`
+	Turbidity           float64    `json:"turbidity,omitempty"`
+	Rayleigh            float64    `json:"rayleigh,omitempty"`
+	MieCoefficient      float64    `json:"mieCoefficient,omitempty"`
+	MieDirectionalG     float64    `json:"mieDirectionalG,omitempty"`
+	SunDiskRadius       float64    `json:"sunDiskRadius,omitempty"`
+	HorizonTint         string     `json:"horizonTint,omitempty"`
+	HorizonTintStrength float64    `json:"horizonTintStrength,omitempty"`
+	ZenithDarken        float64    `json:"zenithDarken,omitempty"`
+
+	Night *RenderSkyNight `json:"night,omitempty"`
+}
+
+// RenderSkyNight is the night layer of a physical sky. Its fields and their
+// defaults are those of scene.SkyNight.
+type RenderSkyNight struct {
+	StarDensity    float64    `json:"starDensity,omitempty"`
+	StarBrightness float64    `json:"starBrightness,omitempty"`
+	StarSeed       uint32     `json:"starSeed,omitempty"`
+	MoonDirection  [3]float64 `json:"moonDirection,omitzero"`
+	MoonPhase      float64    `json:"moonPhase,omitempty"`
+	MoonRadius     float64    `json:"moonRadius,omitempty"`
+	MoonIntensity  float64    `json:"moonIntensity,omitempty"`
 }
 
 // RenderIBL names the three KTX2 textures of baked image light, as

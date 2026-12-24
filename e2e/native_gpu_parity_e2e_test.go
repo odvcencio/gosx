@@ -290,7 +290,24 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 	probes.Graph = scene.NewGraph(append(slices.Clone(reflected.Graph.Nodes), scene.LightProbe{Color: "#ffeedd", Intensity: 0.8, Coefficients: []scene.Vector3{
 		scene.Vec3(1, 1, 1), scene.Vec3(0.5, 0, 0), scene.Vec3(0, 0.4, 0), scene.Vec3(0, 0, 0.6), scene.Vec3(0.2, 0, 0), scene.Vec3(0, 0.2, 0), scene.Vec3(0, 0, 0.2), scene.Vec3(0.2, 0.2, 0), scene.Vec3(-0.2, 0, 0.2),
 	}})...)
-	return []nativeGPUFixture{{"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	// A gradient, and a blurred environment image, behind the balls.
+	gradient, backdrop := base, reflected
+	gradient.Graph = reflected.Graph
+	gradient.Environment.Sky = &scene.Sky{Mode: "gradient", TopColor: "#2040a0", HorizonColor: "#f0c8a0", BottomColor: "#304030"}
+	backdrop.Environment.Sky = &scene.Sky{Mode: "environment", Blur: 0.3, Intensity: 0.8}
+	daylight := base
+	daylight.Graph = reflected.Graph
+	daylight.Environment.Sky = &scene.Sky{Mode: "physical", SunDirection: scene.Vec3(0.3, 0.2, -0.9), HorizonTint: "#ff8c68", HorizonTintStrength: 0.4, ZenithDarken: 0.2}
+	night := base
+	night.Graph = reflected.Graph
+	night.Environment.Sky = &scene.Sky{Mode: "physical", SunDirection: scene.Vec3(0.3, -0.5, -0.9), Night: &scene.SkyNight{
+		MoonPhase: 0.4, MoonDirection: scene.Vec3(0.1, 0.1, -1), MoonRadius: 4, StarDensity: 1, StarBrightness: 3}}
+	panels := base
+	panels.Graph = reflected.Graph
+	panels.Graph.Nodes = append(slices.Clone(panels.Graph.Nodes),
+		scene.RectAreaLight{ID: "panel", Color: "#ffd0a0", Intensity: 4, Position: scene.Vec3(-1.5, 1.5, 2.5), Direction: scene.Vec3(0.5, -0.5, -1), Width: 2, Height: 1},
+		scene.RectAreaLight{ID: "strip", Color: "#80a0ff", Intensity: 6, Position: scene.Vec3(2.5, 0, 1), Direction: scene.Vec3(-1, 0, -0.4), Width: 0.3, Height: 3, Range: 8, Decay: 1})
+	return []nativeGPUFixture{{"daylight", daylight}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {

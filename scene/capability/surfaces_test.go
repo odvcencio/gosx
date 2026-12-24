@@ -92,7 +92,7 @@ func TestFiveRenderSurfacesReduceToThreeBackends(t *testing.T) {
 	coverage := mustRead(t, previewCoveragePath)
 	for _, symbol := range []string{
 		"func geometryDiagnostic(kind, id string) (engine.RenderDiagnostic, bool) {",
-		"func lightDiagnostics(lights []engine.RenderLight) []engine.RenderDiagnostic {",
+		"func unsupportedRecordDiagnostics(ir scene.SceneIR) []engine.RenderDiagnostic {",
 		"var knownUnsupportedKinds = map[string]string{",
 	} {
 		if !strings.Contains(coverage, symbol) {

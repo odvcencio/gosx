@@ -1455,6 +1455,10 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	if vertexCount < 3 {
 		return
 	}
+	if label == "bundle.sky" {
+		r.drawSky()
+		return
+	}
 	if label == "bundle.particles.render" {
 		r.rasterizeParticles(instanceCount, firstInstance)
 		return
@@ -2448,18 +2452,19 @@ func defaultMaterialState() materialState {
 	}
 }
 
+func boundTexture(entry gpu.BindGroupEntry) textureBinding {
+	view, ok := entry.TextureView.(*TextureView)
+	if !ok || view == nil {
+		return textureBinding{layer: -1}
+	}
+	return textureBinding{tex: view.owner, layer: view.layer}
+}
+
 func (r *RenderPassEncoder) activeMaterial() materialState {
 	state := defaultMaterialState()
 	bg := r.bindGroups[1]
 	if bg == nil {
 		return state
-	}
-	bind := func(entry gpu.BindGroupEntry) textureBinding {
-		view, ok := entry.TextureView.(*TextureView)
-		if !ok || view == nil {
-			return textureBinding{layer: -1}
-		}
-		return textureBinding{tex: view.owner, layer: view.layer}
 	}
 	for _, entry := range bg.desc.Entries {
 		switch entry.Binding {
@@ -2533,23 +2538,23 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 				state.specularF90 = 1
 			}
 		case 1:
-			state.baseColorMap = bind(entry)
+			state.baseColorMap = boundTexture(entry)
 		case 3:
-			state.normalMap = bind(entry)
+			state.normalMap = boundTexture(entry)
 		case 5:
-			state.roughMap = bind(entry)
+			state.roughMap = boundTexture(entry)
 		case 6:
-			state.metalMap = bind(entry)
+			state.metalMap = boundTexture(entry)
 		case 7:
-			state.emissiveMap = bind(entry)
+			state.emissiveMap = boundTexture(entry)
 		case 8:
-			state.occlusionMap = bind(entry)
+			state.occlusionMap = boundTexture(entry)
 		case 9:
-			state.heightMap = bind(entry)
+			state.heightMap = boundTexture(entry)
 		case 10:
-			state.specIntensityMap = bind(entry)
+			state.specIntensityMap = boundTexture(entry)
 		case 11:
-			state.specColorMap = bind(entry)
+			state.specColorMap = boundTexture(entry)
 		}
 	}
 	return state
@@ -2658,6 +2663,7 @@ type sceneLighting struct {
 	// capacity is a power of two, so it runs past the count; bound on the count,
 	// never on the buffer length, or a zero record shades as a black ambient
 	// light at the origin.
+	rectTable   []byte // the table of rectangular lights, see rectLTCFit
 	lights      []sceneLight
 	lightParams [4]float32
 
@@ -2688,6 +2694,8 @@ type sceneLight struct {
 	coneAngle   float32
 	groundColor [3]float32 // hemisphere ground colour
 	penumbra    float32    // spot penumbra, zero to one
+	halfWidth   [3]float32 // half of one edge of a rect-area light
+	halfHeight  [3]float32 // half of the other edge
 }
 
 // lightKind codes. These are the codes lightKindCode in render/bundle writes and
@@ -2702,9 +2710,9 @@ const (
 	lightKindRectArea    = 5
 )
 
-// lightRecordSize is the byte size of one packed light: five vec4 of float32.
+// lightRecordSize is the byte size of one packed light: seven vec4 of float32.
 // render/bundle/renderer.go writes this layout; keep the two in step.
-const lightRecordSize = 80
+const lightRecordSize = 112
 
 // sceneUniformSize is the byte size of the Scene struct litWGSL reads: four mat4
 // and nine vec4. It mirrors sceneUniformSize in render/bundle/renderer.go, and
@@ -2856,6 +2864,10 @@ func (r *RenderPassEncoder) activeLighting() sceneLighting {
 				continue
 			}
 			state.irradiance = textureBinding{tex: view.owner, layer: view.layer}
+		case 9:
+			if buf, ok := entry.Buffer.(*Buffer); ok && buf != nil && entry.Offset <= len(buf.data) {
+				state.rectTable = buf.data[entry.Offset:]
+			}
 		}
 	}
 	// A caller that bound a scene uniform and no light storage buffer gets the
@@ -2887,7 +2899,7 @@ func decodeSceneLightsCached(buf *Buffer, offset int) []sceneLight {
 	return decoded
 }
 
-// decodeSceneLights reads every 80-byte record the light storage buffer holds.
+// decodeSceneLights reads every record the light storage buffer holds.
 //
 // It decodes the whole buffer, not the live count. The count lives in the scene
 // uniform, which this switch may not have read yet, and shade bounds its loop on
@@ -2910,6 +2922,7 @@ func decodeSceneLights(data []byte, offset int) []sceneLight {
 		color := readVec4At(data, base+32)
 		params := readVec4At(data, base+48)
 		ground := readVec4At(data, base+64)
+		width, height := readVec4At(data, base+80), readVec4At(data, base+96)
 		out[i] = sceneLight{
 			position:    [3]float32{position[0], position[1], position[2]},
 			kind:        int(position[3]),
@@ -2921,6 +2934,8 @@ func decodeSceneLights(data []byte, offset int) []sceneLight {
 			coneAngle:   params[3],
 			groundColor: [3]float32{ground[0], ground[1], ground[2]},
 			penumbra:    ground[3],
+			halfWidth:   [3]float32{width[0], width[1], width[2]},
+			halfHeight:  [3]float32{height[0], height[1], height[2]},
 		}
 	}
 	return out
@@ -3265,9 +3280,7 @@ const (
 // The kinds are the codes both browser renderers use: ambient, directional,
 // point, spot and hemisphere. Ambient and hemisphere carry no bidirectional
 // reflectance distribution function and no cosine term, so each adds a flat
-// product and skips the lobe. A rect-area light contributes nothing, because
-// engine.RenderLight carries no width and no height, so the rectangle the form
-// factor integrates over does not exist on this path.
+// product and skips the lobe. rectAreaRadiance shades a rect-area light.
 //
 // One cascaded shadow map exists and it is fitted to the primary directional
 // light. Only that light samples it; every other light is unshadowed. litWGSL
@@ -3305,6 +3318,10 @@ func (p *litProgram) directLight(
 			}
 			continue
 		case lightKindRectArea:
+			added := p.rectAreaRadiance(light, f.world, N, V, baseColor, f0, f90, metalness, roughness, NdotV)
+			for i := range sum {
+				sum[i] += added[i]
+			}
 			continue
 		}
 

@@ -110,7 +110,7 @@ func TestPhysicalSkyRadianceBehavesLikeDaylight(t *testing.T) {
 // JavaScript test scene3d-sky-physical.test.ts asserts the same numbers.
 func TestPhysicalSkyParamsGolden(t *testing.T) {
 	p := newPhysicalSkyParams(Sky{Mode: "physical", SunDirection: SunDirectionFromAngles(8, 20), Turbidity: 6, Rayleigh: 1.5, MieCoefficient: 0.004, MieDirectionalG: 0.85, SunDiskRadius: 0.6})
-	got := []float64{p.betaR[0], p.betaR[1], p.betaR[2], p.sunE, p.betaM[0], p.betaM[1], p.betaM[2], p.sunFade, p.diskCos}
+	got := []float64{p.BetaR[0], p.BetaR[1], p.BetaR[2], p.SunE, p.BetaM[0], p.BetaM[1], p.BetaM[2], p.SunFade, p.DiskCos}
 	want := []float64{8.706814e-06, 2.034437e-05, 4.539885e-05, 1.130223e+02, 3.833071e-06, 5.790884e-06, 8.497473e-06, 1, 9.999452e-01}
 	for i := range got {
 		if math.Abs(got[i]-want[i]) > 1e-6*math.Abs(want[i]) {

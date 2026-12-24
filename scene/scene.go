@@ -1730,9 +1730,9 @@ type HemisphereLight struct {
 	Live       []string
 }
 
-// RectAreaLight emits from one side, along Direction. WebGPU and WebGL2
-// integrate the rectangle for diffuse light and use fitted GGX tables for
-// isotropic highlights.
+// RectAreaLight emits from one side, along Direction. WebGPU, WebGL2 and the
+// native renderer integrate the rectangle for diffuse light and use fitted GGX
+// tables for isotropic highlights.
 type RectAreaLight struct {
 	ID    string
 	Color string

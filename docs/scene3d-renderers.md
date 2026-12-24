@@ -44,12 +44,12 @@ Native is the Go renderer in `render/bundle`, which draws `scene/preview` images
 | mip-streaming | supported | unsupported | unsupported | unsupported |
 | ocean | supported | supported | unsupported | unsupported |
 | path-tracing | supported | unsupported | unsupported | unsupported |
-| rect-area-light | supported | supported | unsupported | unsupported |
-| rect-area-specular | supported | supported | unsupported | unsupported |
+| rect-area-light | supported | supported | unsupported | supported |
+| rect-area-specular | supported | supported | unsupported | supported |
 | skinning | supported | supported | unsupported | partial |
-| sky-environment | supported | supported | unsupported | unsupported |
-| sky-gradient | supported | supported | unsupported | unsupported |
-| sky-physical | supported | supported | unsupported | unsupported |
+| sky-environment | supported | supported | unsupported | supported |
+| sky-gradient | supported | supported | unsupported | supported |
+| sky-physical | supported | supported | unsupported | partial |
 | temporal-upscale | supported | unsupported | unsupported | unsupported |
 | transmission | supported | supported | unsupported | partial |
 | virtual-shadow-maps | supported | unsupported | unsupported | unsupported |
@@ -75,12 +75,8 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | mip-streaming | unsupported | surface textures of custom materials are not loaded |
 | ocean | unsupported | no ocean surface is drawn |
 | path-tracing | unsupported | the scene is always rasterized |
-| rect-area-light | unsupported | the light adds nothing, because its width and height do not reach the renderer |
-| rect-area-specular | unsupported | the light adds nothing, because its width and height do not reach the renderer |
 | skinning | partial | a model plays its animation clip, but joint scales are ignored; a program can move the bones of its own mesh |
-| sky-environment | unsupported | the background is one color |
-| sky-gradient | unsupported | the background is one color |
-| sky-physical | unsupported | the background is one color |
+| sky-physical | partial | clouds and neural image light are not drawn |
 | temporal-upscale | unsupported | there is no temporal pass |
 | transmission | partial | the surface shading changes, but the scene behind is not refracted and transmissionMap is ignored |
 | virtual-shadow-maps | unsupported | one ordinary shadow map is drawn instead |
