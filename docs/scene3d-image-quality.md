@@ -464,6 +464,94 @@ when enabled, on Chrome with H.264 WebCodecs encoding. Add `--stills` to the Pyt
 to export matched 1920×1080 RGBA stills. Use `-preview` for a quick repeat of
 the inspection stills.
 
+## Reference-render gates on a real GPU
+
+A change to the renderer is kept only if a measurement on a real GPU says it is
+good. `internal/scene3dgate` measures a candidate render against a reference
+render of the same scene, camera and size, and prints a table of gates.
+
+For a candidate and a reference, `scene3dgate.Compare` returns:
+
+- pooled PSNR (RGB, in dB; `+Inf` when the images are identical) and mean SSIM
+  (luma, 8 by 8 windows);
+- interior cracks: pixels where the reference covers the scene, at least 2
+  pixels inside its silhouette edge, and the candidate shows the background.
+  The edge margin keeps anti-aliasing out of the count.
+
+`scene3dgate.Shimmer` returns the RMS luma change, in 8-bit levels, between
+consecutive frames of a still camera. The page probe `scene3dgate.ProbeScript`
+records, without changing what the page draws:
+
+- WebGPU validation errors, from an `uncapturederror` listener on every device,
+  the result of every `popErrorScope` the page makes, and its own error scope
+  around `queue.submit` and each `create*` call;
+- lost devices;
+- frame time: the GPU frame time that the runtime reads from timestamp queries
+  when the device has `timestamp-query`, else the CPU frame interval.
+
+The probe adds error scopes of its own, so an error it catches does not reach
+the page's error handling. Install it in tests only. A static scene redraws
+only when something changes, so measure frame time on an animated run of the
+scene.
+
+`scene3dgate.Evaluate(report, thresholds)` builds the gate table and
+`Table.Print` writes it:
+
+```text
+metric                    threshold      measured    result
+psnr                      >= 60 dB       23.13 dB    FAIL
+interior_cracks           <= 0 px        3192 px     FAIL
+gpu_frame_p95             <= 100 ms      0.01254 ms  PASS
+webgpu_validation_errors  <= 0           0           PASS
+gates: FAIL (psnr, interior_cracks)
+```
+
+`TestScene3DReferenceGate` in `e2e/scene3d_reference_gate_e2e_test.go` shows the
+use. It renders four lit boxes three times. The same scene again must match the
+reference exactly with no cracks and no errors. The same scene with one box
+dropped must fail the crack gate. A second test injects two WebGPU errors and
+checks that the probe counts them. Run them with a Chrome that has a
+real GPU:
+
+```sh
+GOWORK=off go test -tags e2e -timeout 20m -run 'TestScene3DReferenceGate|TestScene3DGateProbe' ./e2e/
+```
+
+Without a GPU browser the tests skip. A mock device is not evidence.
+
+### Stay inside the WebGPU core limits
+
+A device that asks for nothing extra has at most 8 storage buffers and 4 storage
+textures per shader stage, and no optional features. `go test
+./internal/webgpulimits` (part of `make test-js`) reads the runtime TypeScript
+and WGSL sources and fails when:
+
+- a WGSL entry point sees more than 8 storage buffers or 4 storage textures.
+  A module with one stage kind counts every storage binding it declares. A
+  module that mixes vertex and fragment entries counts what each entry reaches;
+- a `createBindGroupLayout` literal gives one stage more than 8 storage buffers
+  or 4 storage textures;
+- a shader writes a nonzero first instance into indirect draw arguments, or a
+  file draws from such arguments, and the file never ends the path when the
+  `indirect-first-instance` feature is missing;
+- a file uses `primitive_index`, an `enable` directive (`f16`, `subgroups`,
+  `clip_distances`, `dual_source_blending`) or a timestamp query set without a
+  `features.has` check.
+
+When one file declares a shader that other files use, the check may sit in
+those files instead, but then every one of them needs it.
+
+The lint reads source text. It resolves string constants, array joins, template
+strings and calls to named functions, and drops what it cannot resolve. A
+violation it reports is real; a clean run does not prove a layout built by a
+loop or helper is within limits. Check those on a device.
+
+Known violations sit on a dated allowlist in
+`internal/webgpulimits/allowlist.go`, each with its reason. The list can only
+shrink: a new finding fails the test, an entry whose violation is gone fails the
+test until you delete it, and a ceiling fails the test if the list grows. Fix
+the code rather than adding an entry.
+
 ## Auto exposure
 
 Set `Environment.AutoExposure` to adapt exposure to how bright the view is, the
