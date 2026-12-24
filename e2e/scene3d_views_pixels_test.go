@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"image/png"
 	"testing"
+	"time"
 
 	"github.com/chromedp/chromedp"
 	"m31labs.dev/gosx/scene"
@@ -51,7 +52,8 @@ func TestScene3DViewsPixels(t *testing.T) {
 	props["xr"] = xr["xr"]
 
 	url := renderUpgradeServer(t, root, renderUpgradePage(t, "xr-webgpu", 640, 320, props))
-	browser := renderUpgradeBrowser(t, "webgpu", 640, 320, recordWGPUErrors+fakeXRDevice+fakeXRGPUBinding)
+	// 70 to 180 seconds on CI's machines, which draw in software.
+	browser := newBrowserPage(t, e2eChromePath(t), renderUpgradeFlags("webgpu"), 640+80, 320+80, recordWGPUErrors+fakeXRDevice+fakeXRGPUBinding, 6*time.Minute)
 	browser.navigate(t, url+"/")
 
 	if err := chromedp.Run(browser.ctx, chromedp.Click(`[data-gosx-scene3d-xr-enter]`, chromedp.ByQuery)); err != nil {

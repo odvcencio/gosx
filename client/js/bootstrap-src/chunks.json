@@ -73,8 +73,10 @@
         "../runtime/scene3d/webgl-frame.ts",
         "../runtime/scene3d/webgl-shadow-atlas.ts",
         "../runtime/scene3d/webgl.ts",
+        "../runtime/scene3d/webgl-ocean-host.ts",
         "../runtime/scene3d/webgl-ocean.ts",
         "../runtime/scene3d/webgl-reflect.ts",
+        "bootstrap-src/26x-feature-scene3d-webgl-ocean-api.ts",
         "../runtime/scene3d/webgl-volumetric-fog.ts",
         "../runtime/scene3d/webgl-atmosphere.ts",
         "../runtime/scene3d/webgl-specular-bloom.ts",
@@ -115,8 +117,10 @@
         "../runtime/scene3d/webgpu.ts",
         "../runtime/scene3d/webgpu-post.ts",
         "bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts",
+        "../runtime/scene3d/webgpu-ocean-host.ts",
         "../runtime/scene3d/webgpu-ocean.ts",
         "../runtime/scene3d/webgpu-reflect.ts",
+        "bootstrap-src/26x-feature-scene3d-webgpu-ocean-api.ts",
         "../runtime/scene3d/webgpu-atmosphere.ts",
         "../runtime/scene3d/webgpu-specular-bloom.ts",
         "../runtime/scene3d/webgpu-bloom.ts",
@@ -523,8 +527,7 @@
         "../runtime/scene3d/webgl-frame.ts",
         "../runtime/scene3d/webgl-shadow-atlas.ts",
         "../runtime/scene3d/webgl.ts",
-        "../runtime/scene3d/webgl-ocean.ts",
-        "../runtime/scene3d/webgl-reflect.ts",
+        "../runtime/scene3d/webgl-ocean-host.ts",
         "../runtime/scene3d/webgl-volumetric-fog.ts",
         "../runtime/scene3d/webgl-atmosphere.ts",
         "../runtime/scene3d/webgl-specular-bloom.ts",
@@ -604,8 +607,7 @@
         "../runtime/scene3d/webgpu-textures.ts",
         "../runtime/scene3d/webgpu.ts",
         "bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts",
-        "../runtime/scene3d/webgpu-ocean.ts",
-        "../runtime/scene3d/webgpu-reflect.ts",
+        "../runtime/scene3d/webgpu-ocean-host.ts",
         "../runtime/scene3d/webgpu-atmosphere.ts",
         "../runtime/scene3d/webgpu-specular-bloom.ts",
         "../runtime/scene3d/webgpu-bloom.ts",
@@ -850,6 +852,28 @@
         "bootstrap-src/26r-feature-scene3d-webgpu-post-prefix.ts",
         "../runtime/scene3d/webgpu-post.ts",
         "bootstrap-src/26r-feature-scene3d-webgpu-post-suffix.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-webgl-ocean.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "bootstrap-src/26x-feature-scene3d-webgl-ocean-prefix.ts",
+        "../runtime/scene3d/webgl-ocean.ts",
+        "../runtime/scene3d/webgl-reflect.ts",
+        "bootstrap-src/26x-feature-scene3d-webgl-ocean-api.ts",
+        "bootstrap-src/26x-feature-scene3d-webgl-ocean-suffix.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-webgpu-ocean.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "bootstrap-src/26x-feature-scene3d-webgpu-ocean-prefix.ts",
+        "../runtime/scene3d/webgpu-ocean.ts",
+        "../runtime/scene3d/webgpu-reflect.ts",
+        "bootstrap-src/26x-feature-scene3d-webgpu-ocean-api.ts",
+        "bootstrap-src/26x-feature-scene3d-webgpu-ocean-suffix.ts"
       ]
     },
     {

@@ -857,7 +857,7 @@
       return Promise.resolve(null);
     }
     sceneMarkRendererChunk("requested", "webgpu");
-    return sceneWithPostFXChunk(ensureSceneGatedFeatureLoaded("webgpu", "gosxScene3dWebgpuUrl", "/gosx/bootstrap-feature-scene3d-webgpu.js"), "postfx-webgpu", "gosxScene3dPostfxWebgpuUrl")
+    return sceneWithRendererParts(ensureSceneGatedFeatureLoaded("webgpu", "gosxScene3dWebgpuUrl", "/gosx/bootstrap-feature-scene3d-webgpu.js"), "webgpu")
       .then(function(api: any) { sceneMarkRendererChunk("ready", "webgpu"); return api; });
   }
 
@@ -897,10 +897,13 @@
   }
 
   // TAA, depth of field and auto exposure ship per backend in a chunk the page
-  // advertises only for scenes that declare them. It loads with the renderer
-  // chunk; with no URL it settles at once and the renderer skips those passes.
-  function sceneWithPostFXChunk(renderer: Promise<any>, kind: string, key: string) {
-    return Promise.all([renderer, ensureSceneGatedFeatureLoaded(kind, key, "", false, true).catch((): any => null), ensureSceneGatedFeatureLoaded("smaa", "gosxScene3dSmaaUrl", "", false, true).catch((): any => null)]).then((loaded: any[]) => loaded[0]); // SMAA: advertised only when a scene lists it
+  // advertises only for scenes that declare them, and so does the open ocean.
+  // Both load with the renderer chunk; with no URL they settle at once.
+  function sceneWithRendererParts(renderer: Promise<any>, backend: "webgl" | "webgpu") {
+    const name = backend === "webgl" ? "Webgl" : "Webgpu";
+    const listed = (kind: string, key: string) => ensureSceneGatedFeatureLoaded(kind, key, "", false, true).catch((): any => null);
+    return Promise.all([renderer, listed("postfx-" + backend, "gosxScene3dPostfx" + name + "Url"), listed(backend + "-ocean", "gosxScene3d" + name + "OceanUrl"),
+      listed("smaa", "gosxScene3dSmaaUrl")]).then((loaded: any[]) => loaded[0]); // SMAA: advertised only when a scene lists it
   }
 
   // sceneNeedsWebGPUPost mirrors sceneprobe's NeedsWebGPUPost for the mount.
@@ -957,7 +960,7 @@
     if (!ready && window.__gosx_scene3d_webgl_feature_promise) {
       return window.__gosx_scene3d_webgl_feature_promise;
     }
-    const promise = sceneWithPostFXChunk(ready ? Promise.resolve(ready) : ensureSceneGatedFeatureLoaded("webgl", "gosxScene3dWebglUrl", "/gosx/bootstrap-feature-scene3d-webgl.js"), "postfx-webgl", "gosxScene3dPostfxWebglUrl");
+    const promise = sceneWithRendererParts(ready ? Promise.resolve(ready) : ensureSceneGatedFeatureLoaded("webgl", "gosxScene3dWebglUrl", "/gosx/bootstrap-feature-scene3d-webgl.js"), "webgl");
     if (ready) return promise;
     sceneMarkRendererChunk("requested", "webgl");
     return window.__gosx_scene3d_webgl_feature_promise = promise.then(function(api: any) { sceneMarkRendererChunk("ready", "webgl"); return api; });

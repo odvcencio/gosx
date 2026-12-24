@@ -448,3 +448,20 @@ func TestNeedsShadowAtlas(t *testing.T) {
 		}
 	}
 }
+
+func TestNeedsOcean(t *testing.T) {
+	for props, want := range map[string]bool{
+		`{"scene":{"environment":{"ocean":{}}}}`:                                   true,
+		`{"environment":{"ocean":{"waveHeight":1}}}`:                               true,
+		`{"scene":{"objects":7,"environment":{"ocean":{}}}}`:                       true, // a malformed field elsewhere
+		`{"scene":{"environment":{"ocean":null}}}`:                                 false,
+		`{"scene":{"environment":{"ocean":true}}}`:                                 false,
+		`{"scene":{"objects":[{"id":"ocean"}],"environment":{"sky":{}}}}`:          false,
+		`{"scene":{"environment":{"terrain":{"size":10}},"nodes":[{"ocean":{}}]}}`: false,
+		`{}`: false,
+	} {
+		if got := Decode(json.RawMessage(props)).NeedsOcean(); got != want {
+			t.Errorf("%s: NeedsOcean = %v, want %v", props, got, want)
+		}
+	}
+}

@@ -726,7 +726,7 @@
     }
 
     function renderSceneLayers(bundle: any = latestBundle) {
-      if (bundle?.splats) { const a = (window as any).__gosx_scene3d_splat_api; if (a?.syncMount) a.syncMount(mount, canvas, renderer, bundle, () => scheduleRender("splat-ready")); else if (bundle.splats.length) (window as any).ensureSceneGatedFeatureLoaded?.("splat", "gosxScene3dSplatUrl", "", true)?.then?.(() => scheduleRender("splat-chunk-loaded"))?.catch?.(() => {}); }
+      if (bundle?.splats) (window as any).__gosx_scene3d_splat_api?.syncMount?.(mount, canvas, renderer, bundle, () => scheduleRender("splat-ready"));
       syncSceneNodeFocusProxies.call(null, sceneFocusProxies, bundle, sceneState);
       overlay.render(bundle, viewport.cssWidth, viewport.cssHeight);
     }
@@ -2733,6 +2733,7 @@
     // mirroring the fight demo's own lastFeedbackSeq check in 30-tail.js's
     // onHubMessage — a cue redelivered on an unchanged seq is a no-op here.
     let lastSceneAudioSeq = 0;
+    const sceneRedrawForLateContent = sceneLateContentRedraw(sceneState, (reason) => { if (!disposed) scheduleRender(reason); });
     const sceneLoadEnvironmentChunks = sceneEnvironmentChunkLoader(sceneState, mount, () => { if (!disposed) scheduleRender("lazy-chunks"); });
 
     function applySceneHubEvent(eventName: any, data: any, reason: any) {
@@ -3268,7 +3269,7 @@
       // the bundle build below, so the next createSceneRenderBundle (and the
       // selena per-frame re-pack) observes them.
       applyWasmMaterialMotionFrame(timeSeconds);
-      if (sceneAdvanceTransitions(sceneState, now)) sceneLoadEnvironmentChunks();
+      if (sceneAdvanceTransitions(sceneState, now)) sceneLoadEnvironmentChunks(); sceneRedrawForLateContent();
       applySceneFrameLOD(props, sceneState, sceneControlHandle, timeSeconds);
       const pose = sceneMotionPose(sceneState, timeSeconds);
       if (perfEnabled) performance.mark("scene3d-bundle-start");

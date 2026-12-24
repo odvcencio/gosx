@@ -110,7 +110,7 @@ function wgpuOceanEnsure(resources: any, device: any, env: any, textureCache: an
   if ((resources.renderer || resources.failed) && resources.featureKey !== featureKey) { if (resources.renderer) resources.renderer.dispose(); resources.renderer = null; resources.failed = false; }
   if (!resources.renderer && !resources.failed) {
     resources.featureKey = featureKey;
-    resources.renderer = wgpuOceanCreate(resources, { device, textureCache }, featureKey);
+    resources.renderer = wgpuOceanLoaded().createRenderer(resources, { device, textureCache }, featureKey);
     resources.failed = !resources.renderer;
   }
   return resources.renderer;
@@ -118,7 +118,7 @@ function wgpuOceanEnsure(resources: any, device: any, env: any, textureCache: an
 
 // wgpuOceanPrepare requests the ocean pipeline before the first draw.
 function wgpuOceanPrepare(resources: any, device: any, opts: any) {
-  if (opts.environment?.ocean) wgpuOceanEnsure(resources, device, opts.environment, opts.textureCache)?.prepare(opts);
+  if (opts.environment?.ocean && wgpuOceanLoaded()) wgpuOceanEnsure(resources, device, opts.environment, opts.textureCache)?.prepare(opts);
 }
 
 // sceneCloudWebGPUPrepare requests the cloud pipeline before the first draw.

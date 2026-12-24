@@ -219,7 +219,7 @@ type Probe struct {
 	LazyFields
 	ComputeChunk, DecompressChunk, WebGPU, WebGL bool            `json:"-"`
 	MaterialMotion                               bool            `json:"-"`
-	wboit, htmlSurface, domRegions               bool            `json:"-"`
+	wboit, htmlSurface, domRegions, ocean        bool            `json:"-"`
 	lazyFlags                                    map[string]bool `json:"-"`
 	MaterialMotionProgram                        json.RawMessage `json:"materialMotionProgram,omitempty"`
 
@@ -737,6 +737,30 @@ func (p *Probe) NeedsClusteredLighting() bool {
 	return p != nil && (p.Environment.ClusteredLighting || p.Scene.NeedsClusteredLighting())
 }
 
+// NeedsOcean reports whether the scene declares an open ocean, which ships in
+// bootstrap-feature-scene3d-webgl-ocean.js and -webgpu-ocean.js.
+func (p *Probe) NeedsOcean() bool { return p != nil && p.ocean }
+
+// declaresOcean reports whether environment.ocean is an object, in either
+// accepted props shape; the browser ignores anything else. The byte search keeps
+// a scene without an ocean from being read a second time.
+func declaresOcean(raw json.RawMessage) bool {
+	if !bytes.Contains(raw, []byte(`"ocean"`)) {
+		return false
+	}
+	type props struct {
+		Environment struct{ Ocean json.RawMessage }
+	}
+	var shapes struct {
+		props
+		Scene props
+	}
+	// A field of the wrong type stops nothing: the rest is still decoded.
+	_ = json.Unmarshal(raw, &shapes)
+	isObject := func(v json.RawMessage) bool { return bytes.HasPrefix(bytes.TrimSpace(v), []byte("{")) }
+	return isObject(shapes.Environment.Ocean) || isObject(shapes.Scene.Environment.Ocean)
+}
+
 // NeedsOceanFFT reports whether the scene's ocean carries an active wave
 // spectrum, in either accepted props shape. Falsy spectrum placeholders (such
 // as false or 0) do not opt into spectral simulation.
@@ -778,6 +802,7 @@ func Decode(raw json.RawMessage) *Probe {
 	if len(raw) > 0 {
 		p.Err = json.Unmarshal(raw, p)
 	}
+	p.ocean = declaresOcean(raw)
 	if p.Err != nil {
 		return decodeFallback(raw, p)
 	}

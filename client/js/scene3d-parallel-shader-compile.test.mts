@@ -176,7 +176,7 @@ function parallelRendererHarness(extension = true, compiled = false) {
   env.context.WebGL2RenderingContext = FakeWebGLContext;
   const raf = installManualRAF(env.context);
   runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
-  for (const name of ["scene3d", "scene3d-compute", "scene3d-webgl"]) {
+  for (const name of ["scene3d", "scene3d-compute", "scene3d-webgl", "scene3d-webgl-ocean"]) {
     const source = compiled
       ? readBuilt(`bootstrap-feature-${name}.js`)
       : freshFeatureBundleSource(name);

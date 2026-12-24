@@ -58,6 +58,9 @@ type PerfAssetOptions struct {
 	HeadScanner func(head string) ([]PerfHeadRef, error)
 }
 
+// scene3DBackendOf names the renderer that alone loads a chunk.
+var scene3DBackendOf = map[string]string{"webgpu-post": "webgpu", "gpu-driven-host": "webgpu", "webgpu-ocean": "webgpu", "webgl-ocean": "webgl2"}
+
 // PerfAssetUses produces private page-use evidence without adding HTML bytes.
 // It preserves dormant artifacts and fails when an actual runtime/program URL
 // lacks a verified body. CSS, document ownership and model graphs are measured
@@ -348,7 +351,7 @@ func (r *Renderer) PerfAssetUses(opts PerfAssetOptions) (*buildmanifest.PerfAsse
 				{"selena-lighting", r.bootstrapFeatureScene3dSelenaLightingPath},
 				{"data-texture", r.bootstrapFeatureScene3dDataTexturePath},
 				{"warmup", r.bootstrapFeatureScene3dWarmupPath}, {"text-atlas", r.bootstrapFeatureScene3dTextAtlasPath},
-				{"terrain", r.requiredFeaturePath("scene3d-terrain")}, {"shadows", r.requiredFeaturePath("scene3d-shadows")}, {"crowd", r.requiredFeaturePath("scene3d-crowd")}, {"ribbon", r.requiredFeaturePath("scene3d-ribbon")}, {"deformable", r.requiredFeaturePath("scene3d-deformable")},
+				{"terrain", r.requiredFeaturePath("scene3d-terrain")}, {"shadows", r.requiredFeaturePath("scene3d-shadows")}, {"crowd", r.requiredFeaturePath("scene3d-crowd")}, {"webgl-ocean", r.requiredFeaturePath("scene3d-webgl-ocean")}, {"webgpu-ocean", r.requiredFeaturePath("scene3d-webgpu-ocean")}, {"ribbon", r.requiredFeaturePath("scene3d-ribbon")}, {"deformable", r.requiredFeaturePath("scene3d-deformable")},
 				{"environment-probes", r.requiredFeaturePath("scene3d-environment-probes")},
 				{"clustered-lights", r.requiredFeaturePath("scene3d-clustered-lights")},
 				{"gltf", r.bootstrapFeatureScene3dGLTFPath},
@@ -356,7 +359,7 @@ func (r *Renderer) PerfAssetUses(opts PerfAssetOptions) (*buildmanifest.PerfAsse
 				{"offscreen-host", r.requiredFeaturePath("scene3d-offscreen-host")}, {"overlays", r.requiredFeaturePath("scene3d-overlays")}, {"controls", r.requiredFeaturePath("scene3d-controls")}, {"input", r.requiredFeaturePath("scene3d-input")}, {"webgpu-post", r.requiredFeaturePath("scene3d-webgpu-post")},
 				{"gpu-driven-host", r.requiredFeaturePath("scene3d-gpu-driven-host")},
 			} {
-				if gates[entry.name] && (entry.name != "webgpu-post" && entry.name != "gpu-driven-host" || backend == "webgpu") {
+				if gates[entry.name] && (scene3DBackendOf[entry.name] == "" || scene3DBackendOf[entry.name] == backend) {
 					if err := mark(public(entry.path), "startup", "always", base); err != nil {
 						return nil, err
 					}

@@ -294,8 +294,12 @@ declare var sceneSkyPhysicalParams: any;
 declare var sceneSkyPhysicalShaderSource: any;
 declare var sceneSkyPhysicalSource: any;
 declare var sceneOceanUniformData: any;
-// The ocean passes ship in the same chunk as the renderer that calls them.
+// The ocean passes ship beside each renderer, in the ocean chunks and in
+// bootstrap.js. A chunk takes the renderer's helpers through its bind function.
+declare function bindOceanWebGL(helpers: any): void;
+declare function bindOceanWebGPU(helpers: any): void;
 declare function sceneOceanWebGLDraw(resources: any, gl: any, opts: any): void;
+declare function wgpuOceanCreate(resources: any, host: any, featureKey: number): any;
 declare function wgpuOceanDraw(resources: any, pass: any, opts: any): boolean;
 
 declare function createSceneWebGLMipBloom(host: any): any;
@@ -341,6 +345,8 @@ interface Window {
   __gosx_scene3d_ocean_fft_surface: any;
   __gosx_scene3d_ocean_fft_api: any;
   __gosx_scene3d_shadows_api: any;
+  __gosx_scene3d_webgl_ocean_api: any;
+  __gosx_scene3d_webgpu_ocean_api: any;
   __gosx_scene3d_terrain_api: any;
   __gosx_scene3d_crowd_api: any;
   __gosx_scene3d_hair_sss_wgpu_api: any;

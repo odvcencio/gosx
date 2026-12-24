@@ -216,8 +216,10 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgl-shadow-atlas.ts"),
 			sourceFile("../runtime/scene3d/webgl.ts"),
 			// The Environment.Ocean passes ship beside the renderer that calls them.
+			sourceFile("../runtime/scene3d/webgl-ocean-host.ts"),
 			sourceFile("../runtime/scene3d/webgl-ocean.ts"),
 			sourceFile("../runtime/scene3d/webgl-reflect.ts"),
+			sourceFile("bootstrap-src/26x-feature-scene3d-webgl-ocean-api.ts"),
 			sourceFile("../runtime/scene3d/webgl-volumetric-fog.ts"),
 			sourceFile("../runtime/scene3d/webgl-atmosphere.ts"),
 			sourceFile("../runtime/scene3d/webgl-specular-bloom.ts"),
@@ -270,8 +272,10 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgpu.ts"),
 			sourceFile("../runtime/scene3d/webgpu-post.ts"),
 			sourceFile("bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts"),
+			sourceFile("../runtime/scene3d/webgpu-ocean-host.ts"),
 			sourceFile("../runtime/scene3d/webgpu-ocean.ts"),
 			sourceFile("../runtime/scene3d/webgpu-reflect.ts"),
+			sourceFile("bootstrap-src/26x-feature-scene3d-webgpu-ocean-api.ts"),
 			sourceFile("../runtime/scene3d/webgpu-atmosphere.ts"),
 			sourceFile("../runtime/scene3d/webgpu-specular-bloom.ts"),
 			sourceFile("../runtime/scene3d/webgpu-bloom.ts"),
@@ -1410,6 +1414,7 @@ var glslPackedChunks = map[string]bool{
 	"bootstrap-feature-scene3d-crowd.js":        true,
 	"bootstrap-feature-scene3d-terrain.js":      true,
 	"bootstrap-feature-scene3d-shadows.js":      true,
+	"bootstrap-feature-scene3d-webgl-ocean.js":  true,
 }
 
 var wgslPackedChunks = map[string]bool{
@@ -1422,6 +1427,7 @@ var wgslPackedChunks = map[string]bool{
 	"bootstrap-feature-scene3d-visbuffer.js":        true,
 	"bootstrap-feature-scene3d-vsm.js":              true,
 	"bootstrap-feature-scene3d-webgpu-crowd.js":     true,
+	"bootstrap-feature-scene3d-webgpu-ocean.js":     true,
 	"bootstrap-feature-scene3d-gi.js":               true,
 	"bootstrap-feature-scene3d-taau.js":             true,
 	"bootstrap-feature-scene3d-hair-sss.js":         true,
