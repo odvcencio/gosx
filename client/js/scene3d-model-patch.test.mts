@@ -500,6 +500,28 @@ test('a patch with joint scales and a new scale poses once, at the new placement
 });
 
 
+test('active deformable attachment targets stay standalone while ordinary and disabled targets merge', async () => {
+  const run = attachFixture();
+  run([
+    "window.__gosx_scene3d_gltf_api = { mergeGear(entry, pieces) { entry.merged.push(pieces.map(p => p.count)); } };",
+    "model.attachments = [",
+    "  { name: 'mask', src: '/gear.glb', mesh: 'mask-cage', joint: 'head', hidden: false, material: null },",
+    "  { name: 'disabled', src: '/gear.glb', mesh: 'visor', joint: 'head', hidden: false, material: null },",
+    "  { name: 'ordinary', src: '/gear.glb', mesh: 'mask-cage', joint: 'head', hidden: false, material: null },",
+    "  { name: 'visor', src: '/gear.glb', mesh: 'visor', joint: 'head', hidden: true, material: { color: '#203040' } }];",
+    "staged.objects.push({ id: 'home-00/body', skin: skins[0], vertices: { count: 6 }, _morphAnim: { merged: [] } });",
+  ].join('\n'));
+  await run("sceneInstantiateModelAttachments({ deformables: ["
+    + "{ id: 'cloth', targetObjectId: 'home-00/mask/0' },"
+    + "{ id: 'disabled-cloth', targetObjectId: 'home-00/disabled/1', enabled: false }] },"
+    + ' 1, model, asset, skins, "home-00", staged, ids)');
+  assert.deepEqual([...run('ids')], ['home-00/mask/0', 'home-00/visor/1'], 'the active target stays standalone with the own-material visor');
+  assert.equal(run('staged.objects[1]._attachment'), 'mask');
+  assert.equal(run('staged.objects[1]._modelHidden'), false, 'the active visible target keeps its visibility');
+  assert.equal(run('staged.objects[2]._modelHidden'), true, 'the hidden own-material attachment stays hidden');
+  assert.deepEqual(JSON.parse(run('JSON.stringify(staged.objects[0]._morphAnim.merged)')), [[2, 3]], 'disabled and ordinary attachments still merge, but not the active target');
+});
+
 test('gear in the model\'s own material joins the body mesh; gear with its own material stays an object', async () => {
   const run = attachFixture();
   run("window.__gosx_scene3d_gltf_api = { mergeGear(entry, pieces) { entry.merged.push(pieces.map(p => p.count)); } }");

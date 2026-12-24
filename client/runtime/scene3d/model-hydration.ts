@@ -1223,9 +1223,15 @@ function createSceneModelHydration(host: any, ...values: any[]) {
         const object = sceneInstantiateModelObject(bound, owner, prefix + "/" + attach.name, i, skinInstances);
         if (!object) continue;
         if (merging && !attach.material) {
-          const pieces = hostObject._gearPieces || (hostObject._gearPieces = Object.create(null));
-          (pieces[attach.name] || (pieces[attach.name] = [])).push(object.vertices);
-          continue;
+          const deformableTarget = Array.isArray(state && state.deformables) && state.deformables.some(function(deformable: any) {
+            return deformable && deformable.enabled !== false && deformable.targetObjectId === object.id;
+          });
+          // Deformable targets need their own object for independent updates.
+          if (!deformableTarget) {
+            const pieces = hostObject._gearPieces || (hostObject._gearPieces = Object.create(null));
+            (pieces[attach.name] || (pieces[attach.name] = [])).push(object.vertices);
+            continue;
+          }
         }
         object._attachment = attach.name;
         if (attach.material) object._attachmentMaterial = true;
