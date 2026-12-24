@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.70.0
 
 ### Security
 
@@ -640,6 +640,9 @@ Pages that GoSX serves, builds or exports get the new files by themselves. The r
   - A `StandardMaterial` with `Transmission` showed only the light around it, so clear glass in front of a red wall was white. It now shows the scene behind it, as on WebGL2.
 
 ## v0.69.2
+
+This version was never published. Its changes ship with v0.70.0.
+
 - **Ribbons, crowds and splats in a still scene (`client/runtime/scene3d`):**
   - A ribbon, crowd or splat whose file arrives after the last frame is drawn now. Before, it stayed invisible in a scene that does not move, is paused or respects reduced motion.
   - The same goes for terrain, wave spectra, compute graphs and compute particles that a command adds, on the page and in an offscreen worker.
