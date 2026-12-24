@@ -13,9 +13,19 @@ import (
 // Apple's virtual GPU, which macOS virtual machines have, loses the clear of a
 // depth texture that a shader reads later: texels near no drawn triangle read
 // as 0 instead of the clear value, so a shadow map puts everything in shadow.
-// Drawing the clear value over the whole layer makes it stick.
+// Drawing the same value over the layer does not help. The device clears such a
+// layer to another value and then draws the wanted one, as fillOver explains.
 func losesDepthClear(info gputypes.AdapterInfo) bool {
 	return info.Backend == gputypes.BackendMetal && strings.Contains(info.Name, "Paravirtual")
+}
+
+// fillOver returns the value to clear a layer to before value is drawn over it.
+// It is far from value, so that no area is left holding the clear value.
+func fillOver(value float32) float32 {
+	if value > 0.5 {
+		return 0
+	}
+	return 1
 }
 
 type depthFillKey struct {

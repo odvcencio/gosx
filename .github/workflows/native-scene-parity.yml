@@ -64,7 +64,9 @@ jobs:
         shell: bash
         run: cd render/gpu/native && GOWORK=off CGO_ENABLED=0 go test -count=1 ./...
 
+      # The pictures help to explain a failed test, so compare them either way.
       - name: Compare the native window with Chrome
+        if: ${{ !cancelled() }}
         shell: bash
         env:
           NATIVE_ARGS: -allow-cpu
