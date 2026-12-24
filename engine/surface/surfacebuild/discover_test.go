@@ -1,6 +1,6 @@
 //go:build !js || !wasm
 
-package surface
+package surfacebuild
 
 import (
 	"encoding/json"
@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"m31labs.dev/gosx/engine/surface"
 	"m31labs.dev/gosx/markup"
 )
 
@@ -70,11 +71,11 @@ func DiscoverTreeGraph(props GraphProps) Node {
 		t.Fatalf("manifest entry = %+v", entry)
 	}
 	rec := httptest.NewRecorder()
-	Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, entry.BytecodeURL, nil))
+	surface.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, entry.BytecodeURL, nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Mount") {
 		t.Fatalf("GET %s = %d %q", entry.BytecodeURL, rec.Code, rec.Body)
 	}
-	if html := markup.RenderHTML(NewRenderer("DiscoverTreeGraph").Mount(nil)); !strings.Contains(html, entry.BytecodeURL) || !strings.Contains(html, `id="graph"`) {
+	if html := markup.RenderHTML(surface.NewRenderer("DiscoverTreeGraph").Mount(nil)); !strings.Contains(html, entry.BytecodeURL) || !strings.Contains(html, `id="graph"`) {
 		t.Fatalf("rendered placeholder = %s", html)
 	}
 }

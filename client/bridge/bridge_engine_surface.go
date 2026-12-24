@@ -269,7 +269,7 @@ func (b *Bridge) EngineSurfaceCount() int {
 }
 
 // decodeEngineSurfaceProgram parses the program emitted by
-// engine/surface.LowerToBytecode. Format mirrors HydrateIsland's
+// surfacebuild.LowerToBytecode. Format mirrors HydrateIsland's
 // accepted set (json + bin) with "" defaulting to json. Surface kind
 // is set to Canvas2D — every engine surface today is a
 // Canvas2D root. Future Scene3D-root surfaces will bump the

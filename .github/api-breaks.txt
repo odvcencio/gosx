@@ -12,3 +12,11 @@
 # the new tag and delete the entries that the gate then calls stale.
 #
 # Baseline: v0.70.0
+- ./engine/surface.BuildEvent: removed	pending	surfacebuild.BuildEvent replaces it. Import m31labs.dev/gosx/engine/surface/surfacebuild.
+- ./engine/surface.BuildEventHook: removed	pending	surfacebuild.BuildEventHook replaces it. Import m31labs.dev/gosx/engine/surface/surfacebuild.
+- ./engine/surface.BuildFailure: removed	pending	surfacebuild.BuildFailure replaces it. Import m31labs.dev/gosx/engine/surface/surfacebuild.
+- ./engine/surface.BuildSuccess: removed	pending	surfacebuild.BuildSuccess replaces it. Import m31labs.dev/gosx/engine/surface/surfacebuild.
+- ./engine/surface.Discover: removed	pending	Call surfacebuild.Discover. Import m31labs.dev/gosx/engine/surface/surfacebuild. surface.Handler and surface.NewRenderer stay.
+- ./engine/surface.LowerToBytecode: removed	pending	Call surfacebuild.LowerToBytecode. Import m31labs.dev/gosx/engine/surface/surfacebuild.
+- ./engine/surface.LoweringResult: removed	pending	surfacebuild.LoweringResult replaces it. Import m31labs.dev/gosx/engine/surface/surfacebuild.
+- ./engine/surface.OnBuildEvent: removed	pending	Call surfacebuild.OnBuildEvent. Import m31labs.dev/gosx/engine/surface/surfacebuild.

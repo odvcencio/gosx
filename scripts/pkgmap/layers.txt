@@ -33,6 +33,7 @@ physics/hubrunner              game         experimental
 vessel/...                     kernels      experimental
 field/...                      scene        experimental
 engine/...                     kernels      stable
+engine/surface/surfacebuild    scene        stable
 assetpipe/...                  kernels      experimental
 assetpipe/navbake              game         experimental
 island/program/...             kernels      stable

@@ -1,17 +1,17 @@
 //go:build !js
 
-package surface
+package surfacebuild
 
 import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 
+	"m31labs.dev/gosx/engine/surface/internal/components"
 	"m31labs.dev/gosx/internal/gsxcompile"
 	"m31labs.dev/gosx/ir"
 )
@@ -87,45 +87,6 @@ func fireBuildEvent(component string, event BuildEvent, err error) {
 	}
 }
 
-// handler is the singleton http.Handler returned by Handler(). It is built
-// incrementally as Discover finds surfaces.
-var (
-	handlerMu   sync.RWMutex
-	handlerMux  *http.ServeMux
-	handlerOnce sync.Once
-	// handlerURLs records bytecode URLs already registered on
-	// handlerMux, so a repeated Discover does not panic on duplicate
-	// ServeMux patterns.
-	handlerURLs = map[string]bool{}
-)
-
-func ensureHandler() *http.ServeMux {
-	handlerOnce.Do(func() {
-		handlerMux = http.NewServeMux()
-	})
-	return handlerMux
-}
-
-// Handler returns an http.Handler that serves /gosx/engines/ bytecode
-// assets registered by Discover. Compose this into the host app's mux:
-//
-//	mux.Handle("/gosx/engines/", surface.Handler())
-//
-// The handler is populated incrementally as Discover processes .gsx files.
-// It is safe to call Handler before Discover.
-func Handler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		handlerMu.RLock()
-		mux := handlerMux
-		handlerMu.RUnlock()
-		if mux == nil {
-			http.NotFound(w, r)
-			return
-		}
-		mux.ServeHTTP(w, r)
-	})
-}
-
 // Discover walks projectRoot looking for *.gsx files, lowers each engine
 // surface component to shared-VM bytecode via internal/golower, registers an
 // in-memory asset route for each, and writes
@@ -157,10 +118,9 @@ func Discover(projectRoot string) error {
 	cacheDir := filepath.Join(projectRoot, ".gosx", "cache", "surfaces")
 
 	if err := os.MkdirAll(cacheDir, 0755); err != nil {
-		return fmt.Errorf("surface.Discover: create cache dir: %w", err)
+		return fmt.Errorf("surfacebuild.Discover: create cache dir: %w", err)
 	}
 
-	mux := ensureHandler()
 	manifest := surfaceManifest{Version: manifestSchemaVersion}
 
 	err := filepath.WalkDir(projectRoot, func(path string, d fs.DirEntry, err error) error {
@@ -178,10 +138,10 @@ func Discover(projectRoot string) error {
 		if !strings.HasSuffix(path, ".gsx") {
 			return nil
 		}
-		return discoverFile(path, cacheDir, mux, &manifest)
+		return discoverFile(path, cacheDir, &manifest)
 	})
 	if err != nil {
-		return fmt.Errorf("surface.Discover: walk %s: %w", projectRoot, err)
+		return fmt.Errorf("surfacebuild.Discover: walk %s: %w", projectRoot, err)
 	}
 
 	// Write the manifest.
@@ -201,10 +161,10 @@ func writeManifest(cacheDir string, m *surfaceManifest) error {
 	manifestPath := filepath.Join(cacheDir, "manifest.json")
 	raw, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
-		return fmt.Errorf("surface.Discover: marshal manifest: %w", err)
+		return fmt.Errorf("surfacebuild.Discover: marshal manifest: %w", err)
 	}
 	if err := os.WriteFile(manifestPath, raw, 0644); err != nil {
-		return fmt.Errorf("surface.Discover: write manifest: %w", err)
+		return fmt.Errorf("surfacebuild.Discover: write manifest: %w", err)
 	}
 	return nil
 }
@@ -214,7 +174,7 @@ func writeManifest(cacheDir string, m *surfaceManifest) error {
 // carrying the legacy `//gosx:engine surface=wasm` escape-hatch
 // annotation are rejected with a clear error: the WASM backend they
 // targeted no longer exists.
-func discoverFile(gszPath, cacheDir string, mux *http.ServeMux, manifest *surfaceManifest) error {
+func discoverFile(gszPath, cacheDir string, manifest *surfaceManifest) error {
 	src, err := os.ReadFile(gszPath)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", gszPath, err)
@@ -252,7 +212,7 @@ func discoverFile(gszPath, cacheDir string, mux *http.ServeMux, manifest *surfac
 			continue
 		}
 
-		discoverComponentBytecode(sp, gszPath, cacheDir, mux, manifest)
+		discoverComponentBytecode(sp, gszPath, cacheDir, manifest)
 	}
 	return nil
 }
@@ -264,7 +224,7 @@ func discoverFile(gszPath, cacheDir string, mux *http.ServeMux, manifest *surfac
 // Lowering errors are non-fatal at the file level (other components in
 // the same file still get a chance to build) but they do fire a
 // BuildFailure event so the embedder can surface them.
-func discoverComponentBytecode(sp *ir.SurfaceProgram, gszPath, cacheDir string, mux *http.ServeMux, manifest *surfaceManifest) {
+func discoverComponentBytecode(sp *ir.SurfaceProgram, gszPath, cacheDir string, manifest *surfaceManifest) {
 	res, err := LowerToBytecode(sp, cacheDir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "gosx/surface: lower bytecode for %q (%s): %v\n", sp.Name, gszPath, err)
@@ -284,29 +244,17 @@ func discoverComponentBytecode(sp *ir.SurfaceProgram, gszPath, cacheDir string, 
 		SurfaceKind:  res.SurfaceKind.String(),
 	}
 
-	// Register an http route that serves the JSON bytecode. Discover
-	// is idempotent: a content-addressed URL seen again keeps its
-	// existing route instead of panicking on a duplicate pattern.
-	localPath := res.JSONPath
-	handlerMu.Lock()
-	defer handlerMu.Unlock()
-	if !handlerURLs[res.JSONURL] {
-		mux.HandleFunc(res.JSONURL, func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-			http.ServeFile(w, r, localPath)
-		})
-		handlerURLs[res.JSONURL] = true
-	}
-
-	registry.register(sp.Name, &registryEntry{
-		hash:         entry.Hash,
-		propsType:    entry.PropsType,
-		capabilities: entry.Capabilities,
-		mountAttrs:   entry.MountAttrs,
-		bytecodeURL:  res.JSONURL,
-		bytecodePath: res.JSONPath,
-		surfaceKind:  res.SurfaceKind,
+	// Discover is idempotent: a content-addressed URL seen again keeps its
+	// existing route.
+	components.ServeBytecode(res.JSONURL, res.JSONPath)
+	components.Register(sp.Name, &components.Entry{
+		Hash:         entry.Hash,
+		PropsType:    entry.PropsType,
+		Capabilities: entry.Capabilities,
+		MountAttrs:   entry.MountAttrs,
+		BytecodeURL:  res.JSONURL,
+		BytecodePath: res.JSONPath,
+		SurfaceKind:  res.SurfaceKind,
 	})
 	manifest.Surfaces = append(manifest.Surfaces, entry)
 }

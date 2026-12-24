@@ -92,6 +92,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | Package | Tier | js/wasm files | What it is |
 |---|---|---|---|
 | `.` | stable | yes | The GoSX core: components, the .gsx grammar and parser, and the compiler entry points. |
+| `engine/surface/surfacebuild` | stable | yes | Compiles the engine surfaces of a GoSX project. |
 | `field` | experimental | yes | Provides a 3D vector field type with trilinear sampling, standard operators (advection, curl, divergence, gradient, blur, resample), per-component scalar quantization with delta encoding, and hub streaming. |
 | `format` | stable | yes | Provides a canonical formatter for GoSX source files. |
 | `ir` | experimental | yes | Defines the intermediate representation for GoSX components. |

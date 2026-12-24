@@ -25,9 +25,9 @@ func (c *lowerCtx) lowerTopLevelDecl(decl ast.Decl) {
 
 // lowerFuncDecl emits a program.Handler whose Body is a single OpSeq
 // expression. Parameters become locals declared in the handler's
-// frame before the body runs; the caller (engine/surface/lowering.go)
-// is responsible for populating those locals from event
-// data before invoking the handler.
+// frame before the body runs; the caller (engine/surface/surfacebuild)
+// is responsible for populating those locals from event data before
+// invoking the handler.
 //
 // Function receivers are rejected — engine-surface handlers are always
 // top-level package functions per the runtime symbol table.
@@ -67,7 +67,7 @@ func (c *lowerCtx) lowerFuncDecl(fn *ast.FuncDecl) {
 	}
 
 	// Parameters are NOT pre-declared as locals. The runtime supplies
-	// parameter values through the props table (engine/surface/lowering.go
+	// parameter values through the props table (engine/surface/surfacebuild
 	// is responsible for populating those
 	// props from event data before invoking the handler). The
 	// OpLocalGet fallback chain (frame → signals → props) then

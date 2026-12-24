@@ -87,7 +87,7 @@ func (e *LowerError) Error() string {
 // `var` declarations become program.SignalDef entries.
 //
 // The returned Program has Name set to the source file's package name;
-// callers (engine/surface/lowering.go) override it with the surface
+// callers (engine/surface/surfacebuild) override it with the surface
 // component name.
 func LowerFile(src []byte) (*program.Program, error) {
 	fset := token.NewFileSet()
