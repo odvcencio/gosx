@@ -27,7 +27,10 @@ const PAGE_CLOSED = 0x80000000;
 // Bytes sent to the GPU in one frame, so that a fast connection does not make
 // the picture stutter.
 const PAGE_FRAME_BYTES = 8 * 1024 * 1024;
-const PAGE_LOADS = 16, PAGE_READS = 64, PAGE_TRIES = 6;
+const PAGE_LOADS = 16, PAGE_READS = 64;
+// A page that does not load rests for half a second, then for twice as long each
+// time, up to about four minutes. After this many tries a warning says so.
+const PAGE_TRIES = 6, PAGE_REST = 250, PAGE_RESTS = 10;
 // GPUBufferUsage: storage and copies both ways, then a map for reading and copies to it.
 const PAGE_NOTES_USAGE = 0x80 | 0x04 | 0x08, PAGE_READ_USAGE = 0x01 | 0x08;
 
@@ -51,6 +54,7 @@ export class ClusterPages {
   #open: Uint8Array;
   #wanted: number[] = [];
   #tries = new Map<number, number>();
+  #resting = new Set<number>();
   // What a page takes on the GPU.
   #pageBytes: number;
 
@@ -100,7 +104,10 @@ export class ClusterPages {
     this.#staging?.destroy?.();
   }
 
-  #load(): void { this.#pages.frame(this.#wanted, () => this.#pageBytes); }
+  #load(): void {
+    const wanted = this.#resting.size ? this.#wanted.filter((page) => !this.#resting.has(page)) : this.#wanted;
+    this.#pages.frame(wanted, () => this.#pageBytes);
+  }
 
   async #read(): Promise<void> {
     this.#due = true;
@@ -154,15 +161,14 @@ export class ClusterPages {
   #retry(page: number, err: unknown): void {
     const tries = (this.#tries.get(page) || 0) + 1;
     this.#tries.set(page, tries);
-    if (tries >= PAGE_TRIES) {
-      console.warn("Scene3D meshlet page " + page + " did not load", err);
-      return;
-    }
+    if (tries === PAGE_TRIES) console.warn("Scene3D meshlet page " + page + " did not load", err);
+    this.#resting.add(page);
     setTimeout(() => {
+      this.#resting.delete(page);
       if (this.#dead) return;
       this.#pages.retry(page);
       this.#load();
-    }, 250 * 2 ** tries);
+    }, PAGE_REST * 2 ** Math.min(tries, PAGE_RESTS));
   }
 
   #put(page: number, geometry: ArrayBuffer): number {

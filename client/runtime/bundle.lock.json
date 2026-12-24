@@ -843,8 +843,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-visbuffer.js",
-      "sha256": "a45efd3b74112fd26324b5aa33d9130341ba420b3684cc8367440f0aca293300",
-      "size": 192423,
+      "sha256": "7a2b1f96bdf39fe66ffc769e7829a45a18cb902044db8c6978c5a86de0ad8b0c",
+      "size": 192578,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1426,7 +1426,7 @@
     "client/runtime/scene3d/cluster-hierarchy-wgpu.mts": "8aac9cb016d90a288f07222ee903230ad312ae127914e819ce7c9ee1e911d304",
     "client/runtime/scene3d/cluster-material-wgpu.mts": "48461618dfd2f801eae02a01494b119b1c7c736f467087f72aec68d6572f3f7d",
     "client/runtime/scene3d/cluster-pages-wgpu.mts": "4b18e48b3d8ab1862b5c4d2d340a458d460c7da4b038e2b3b6146997c64db357",
-    "client/runtime/scene3d/cluster-residency-wgpu.mts": "b11956b731db491a69dde0711929d605f6c4c7c0e1eb17ea01d05daf18c0912b",
+    "client/runtime/scene3d/cluster-residency-wgpu.mts": "b266849f5d4fe7ecc12f91f1a031e572664169f0e9e7d97400f29c6227a52d58",
     "client/runtime/scene3d/cluster-shadows-wgpu.mts": "b59de3699e6d917347227aa8106e2e689dac5a881ec6dd9f75cbf09027e0cb6a",
     "client/runtime/scene3d/clustered-lights-elio.ts": "1898052f62a08e9813eaa7875297ae61f35b36fe1aacd6609d1734b99bfa896f",
     "client/runtime/scene3d/clustered-lights-kernel.ts": "6cb17ede75f8c3ef9ac7f83d9f56ce3d819405709e3fe38261db1a427821f53b",

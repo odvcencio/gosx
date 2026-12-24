@@ -360,7 +360,7 @@ test("only the start of a big file is loaded, and then what the picture needs", 
   const firstPage = 2048 * 32 + Math.ceil((count - 1) * 3 / 2) * 4, laterPage = 2048 * 32 + 8;
   const where = (i: number) => i ? at.geometry + firstPage + (i - 1) * laterPage : at.geometry;
   const open = (answer: (range: string, version: string | null) => Response | null, headers: Record<string, string>) => {
-    const harness = loadVisBuffer(FILES), ranges: string[] = [], warnings: string[] = [];
+    const harness = loadVisBuffer(FILES), ranges: string[] = [], warnings: string[] = [], rests: Array<{ ms: number; end: () => void }> = [];
     let sent = 0, cancelled = false, asked = 0;
     const body = () => new ReadableStream({
       pull(c) {
@@ -370,7 +370,8 @@ test("only the start of a big file is loaded, and then what the picture needs", 
       cancel() { cancelled = true; },
     }, { highWaterMark: 0 });
     Object.assign(harness.context, { URL, AbortController, location: { href: "https://example.test/", origin: "https://example.test" },
-      setTimeout: (run: () => void) => setImmediate(run), console: { warn: (...words: unknown[]) => warnings.push(words.join(" ")) },
+      // The test ends the long rests itself.
+      setTimeout: (run: () => void, ms: number) => { rests.push({ ms, end: run }); if (ms < 16000) setImmediate(run); }, console: { warn: (...words: unknown[]) => warnings.push(words.join(" ")) },
       fetch: async (_: URL, options: any) => {
         const range = options.headers?.Range;
         if (!range) return new Response(body(), { headers });
@@ -391,7 +392,7 @@ test("only the start of a big file is loaded, and then what the picture needs", 
         await rest();
       } while (asked || !rendered);
     };
-    return { look, ranges, warnings, sent: () => sent, cancelled: () => cancelled };
+    return { look, ranges, warnings, rests, sent: () => sent, cancelled: () => cancelled };
   };
   const rangeOf = (i: number) => `bytes=${where(i)}-${where(i) + laterPage - 1}`;
   const headers = { "Accept-Ranges": "bytes", ETag: '"v1"' };
@@ -423,18 +424,23 @@ test("only the start of a big file is loaded, and then what the picture needs", 
   assert.deepEqual(flaky.ranges, Array(3).fill(rangeOf(60)));
   assert.deepEqual(flaky.warnings, []);
 
-  // After six tries it is left alone, until the picture has done without it.
-  failures = 6;
+  // The rests get longer, also when the camera turns away and back.
+  failures = 7;
   const broken = open(() => failures-- > 0 ? new Response(null, { status: 503 }) : null, headers);
   await broken.look({});
   await broken.look({ 60: 900 });
   assert.deepEqual(broken.ranges, Array(6).fill(rangeOf(60)));
+  assert.deepEqual(broken.rests.map((r) => r.ms), [500, 1000, 2000, 4000, 8000, 16000]);
   assert.match(broken.warnings.join(), /page 60 did not load.*503/);
-  await broken.look({ 60: 900 });
-  assert.deepEqual(broken.ranges, [], "asked for all the time");
   await broken.look({});
   await broken.look({ 60: 900 });
-  assert.deepEqual(broken.ranges, [rangeOf(60)], "the camera turned away and back");
+  assert.deepEqual(broken.ranges, [], "asked for before its rest was over");
+  broken.rests.at(-1)!.end();
+  await broken.look({ 60: 900 });
+  assert.equal(broken.rests.at(-1)!.ms, 32000);
+  broken.rests.at(-1)!.end();
+  await broken.look({ 60: 900 });
+  assert.deepEqual([failures, broken.rests.length, broken.warnings.length], [-1, 7, 1], "loaded once the server was back");
 
   // A new file under the same name must not be mixed with the old one.
   const changed = open(() => new Response(bytes.slice(0, 10)), headers);
