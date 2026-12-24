@@ -167,7 +167,7 @@ function sceneWebGLShadowSkin(gl: any, info: any, skin: any) {
 
 function sceneWebGLShadowDraw(ctx: any, info: any, obj: any, retained: boolean) {
   const { gl, host } = ctx;
-  const mirrored = obj.directVertices && sceneAffineDeterminant(obj.modelMatrix, 0) < 0;
+  const mirrored = obj.directVertices && sceneAffineDeterminant(obj.modelMatrix, 0) * (sceneAffineDeterminant(obj.skin?.jointMatrices, 0) || 1) < 0;
   gl.frontFace(mirrored ? gl.CW : gl.CCW);
   const indexCount = retained ? host.indices(obj) : 0;
   if (indexCount > 0) gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_INT, 0);

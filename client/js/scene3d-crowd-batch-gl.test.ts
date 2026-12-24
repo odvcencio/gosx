@@ -119,6 +119,25 @@ test("a pose crowd draws as one instanced call and uploads its streams once", ()
   h.renderer.dispose();
 });
 
+test("a crowd under a mirrored group draws with its front face swapped", () => {
+  const h = fixture(10);
+  const windings = (parent: number[] | null) => {
+    const from = h.gl.ops.length, bundle = h.build(), seen = [];
+    bundle.meshObjects[0].crowdParentMatrix = parent && new h.F32(parent);
+    h.renderer.render(bundle, viewport);
+    let winding = h.gl.CCW;
+    for (const [op, value] of h.gl.ops.slice(from)) {
+      if (op === "frontFace") winding = value;
+      if (op === "drawArraysInstanced" || op === "drawElementsInstanced") seen.push(winding);
+    }
+    assert.equal(winding, h.gl.CCW, "the winding is restored");
+    return seen;
+  };
+  assert.deepEqual(windings(null), [h.gl.CCW]);
+  assert.deepEqual(windings([-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), [h.gl.CW]);
+  h.renderer.dispose();
+});
+
 test("a crowd whose batch leaves the view skips the color draw", () => {
   const h = fixture(10);
   const bundle = h.build({ x: 500, y: 0, z: 6, fov: 72, near: .05, far: 128 });
