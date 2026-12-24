@@ -60,10 +60,16 @@ type BonePalette struct {
 	Buffer gpu.Buffer
 
 	bindGroup gpu.BindGroup
-	// blendedBindGroup is the same buffer for the blended skinned pipeline.
-	blendedBindGroup gpu.BindGroup
-	motion           *paletteMotion
+	// variants bind the same buffer for the other skinned pipelines.
+	variants [2]gpu.BindGroup
+	motion   *paletteMotion
 }
+
+// The places in BonePalette.variants.
+const (
+	blendedBones = iota
+	normalsBones
+)
 
 // paletteMotion holds the matrices of a palette and those of the last frame.
 type paletteMotion struct {
@@ -162,9 +168,11 @@ func (r *Renderer) DestroyBonePalette(palette *BonePalette) {
 		palette.bindGroup.Destroy()
 		palette.bindGroup = nil
 	}
-	if palette.blendedBindGroup != nil {
-		palette.blendedBindGroup.Destroy()
-		palette.blendedBindGroup = nil
+	for i, group := range palette.variants {
+		if group != nil {
+			group.Destroy()
+		}
+		palette.variants[i] = nil
 	}
 	if palette.motion != nil {
 		for _, group := range palette.motion.groups {

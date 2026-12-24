@@ -684,8 +684,22 @@ fn finish(color : vec3<f32>, opacity : f32, look : u32, pickId : u32) -> FSOut {
   return out;
 }
 
+// The normal in world space and the roughness that the last shaded surface had,
+// both from 0 to 1. Screen effects read them from the target of fs_normals.
+var<private> shadedNormalRoughness : vec4<f32>;
+
 @fragment
-fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut {
+fn fs_main(in : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut {
+  return shadeSurface(in, frontFacing);
+}
+
+@fragment
+fn fs_normals(in : VSOut, @builtin(front_facing) frontFacing : bool) -> @location(0) vec4<f32> {
+  let shaded = shadeSurface(in, frontFacing);
+  return shadedNormalRoughness;
+}
+
+fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   var in = vertexIn;
   let look = u32(material.physicalParams2.w);
   // A blended or double-sided material shows its back faces, as in the browser.
@@ -754,6 +768,7 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
   let emissiveColor = mix(baseColor, emissiveSample, hasEmissiveMap);
   let emissive = emissiveColor * material.pbrParams.z;
 
+  shadedNormalRoughness = vec4<f32>(N * 0.5 + 0.5, clamp(material.pbrParams.y, 0.04, 1.0));
   // Unlit: no light, no fog and no tone mapping, as in the browser.
   if ((look & LOOK_UNLIT) != 0u) {
     var shown = baseColor + emissive;
@@ -791,6 +806,7 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
   var roughness = clamp(material.pbrParams.y * orm.g, 0.04, 1.0);
   let anisotropy = clamp(material.physicalParams2.x, -1.0, 1.0);
   roughness = clamp(roughness * (1.0 - abs(anisotropy) * 0.28), 0.04, 1.0);
+  shadedNormalRoughness = vec4<f32>(N * 0.5 + 0.5, roughness);
 
   // Specular: the prepared material carries the effective dielectric F0 in
   // linear light in specularParams.xyz (min(IOR F0 * colour, 1) * intensity)

@@ -57,6 +57,7 @@ type Renderer struct {
 	// Pipelines created once and reused across frames.
 	unlitPipeline gpu.RenderPipeline
 	blendedLayer
+	reflectionLayer
 	worldLineLayer
 	wideLineLayer
 	temporalLayer
@@ -313,6 +314,7 @@ const (
 	postSlotNativeEffect
 	postSlotTemporal
 	postSlotTemporalStore
+	postSlotReflectionHits
 	postPassSlotCount
 )
 
@@ -782,7 +784,8 @@ func (r *Renderer) Destroy() {
 	if r.skinnedLitPipeline != nil {
 		r.skinnedLitPipeline.Destroy()
 	}
-	r.destroyBlendedLayer()
+	r.blended.destroy()
+	r.destroyReflections()
 	for _, pipeline := range r.surfacePipelines {
 		if pipeline != nil {
 			pipeline.Destroy()
@@ -1044,6 +1047,10 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if err := r.bindEnvironment(env); err != nil {
 		return err
 	}
+	// Its normals pass copies the scene bind groups, so it follows them.
+	if err := r.prepareReflections(b, nativePostFX, viewProj, depthView, width, height); err != nil {
+		return err
+	}
 	if err := r.prepareSky(b, env, display, width, height); err != nil {
 		return err
 	}
@@ -1128,7 +1135,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 			if !st.drawable || st.skinned || st.fp.blended() {
 				continue
 			}
-			r.drawRigidMesh(mainPass, st, b.InstancedMeshes[i].ID)
+			r.drawRigidMesh(mainPass, st, b.InstancedMeshes[i].ID, st.mat.bindGroup)
 		}
 
 		mainPass.SetPipeline(r.skinnedLitPipeline)
@@ -1138,7 +1145,11 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 			if !st.drawable || !st.skinned || st.fp.blended() {
 				continue
 			}
-			if err := r.drawSkinnedMesh(mainPass, st, b.InstancedMeshes[i]); err != nil {
+			bones, err := r.meshBones(b.InstancedMeshes[i], r.skinnedLitPipeline, 0)
+			if err == nil {
+				err = r.drawSkinnedMesh(mainPass, st, b.InstancedMeshes[i], st.mat.skinnedBindGroup, bones)
+			}
+			if err != nil {
 				mainPass.End()
 				return err
 			}
@@ -1196,9 +1207,6 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if err := r.recordMotion(enc, b, depthView); err != nil {
 		return err
 	}
-	if err := r.recordTemporal(enc, depthView); err != nil {
-		return err
-	}
 
 	// External render-coupled compute that runs after the main pass resolves
 	// into the HDR target, before the post chain consumes it (e.g. screen-space
@@ -1207,7 +1215,25 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return err
 	}
 
-	hdrSourceView, hdrSourceScratch := r.recordNativePostFXPasses(enc, nativePostFX)
+	if err := r.recordNormals(enc, b); err != nil {
+		return err
+	}
+	if r.temporalActive {
+		// The effects in front of TAA run first, so it smooths them too.
+		before := effectsBeforeTemporal(b.PostEffects, nativePostFX)
+		scene, _, err := r.recordNativePostFXPasses(enc, nativePostFX[:before])
+		if err != nil {
+			return err
+		}
+		if err := r.recordTemporal(enc, scene, depthView); err != nil {
+			return err
+		}
+		nativePostFX = nativePostFX[before:]
+	}
+	hdrSourceView, hdrSourceScratch, err := r.recordNativePostFXPasses(enc, nativePostFX)
+	if err != nil {
+		return err
+	}
 	hdrSourceKey := "hdr"
 	if hdrSourceScratch {
 		hdrSourceKey = "native"

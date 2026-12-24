@@ -634,7 +634,8 @@ func (r *RenderPassEncoder) Draw(vertexCount, instanceCount, firstVertex, firstI
 	// Dispatch built-in fullscreen passes and any registered CPU post programs.
 	if r.bindGroup != nil {
 		if dst, ok := r.postDestination(); ok {
-			if r.desc.Label == "bundle.postfx.temporal" && r.resolveTemporal(dst) {
+			if r.desc.Label == "bundle.postfx.temporal" && r.resolveTemporal(dst) ||
+				r.desc.Label == "bundle.reflections.trace" && r.traceReflections(dst) {
 				return
 			}
 			if shade := r.postFragment(dst); shade != nil {
@@ -1492,6 +1493,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	// The blended pipelines run the same shader. Their descriptor holds what
 	// differs: the blend state and the depth write.
 	label = strings.TrimSuffix(label, ".blended")
+	label, normalsOnly := strings.CutSuffix(label, ".normals")
 	if label != "bundle.unlit" && label != "bundle.lit" && label != "bundle.lit.skinned" && label != "bundle.shadow" {
 		return
 	}
@@ -1583,6 +1585,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	var shading *litProgram
 	if isLit {
 		program := newLitProgram(lighting, material)
+		program.normalsOnly = normalsOnly
 		shading = &program
 	} else if maskedShadow {
 		shading = &litProgram{material: material, depthOnly: true}
@@ -3001,6 +3004,8 @@ func decodeSceneLights(data []byte, offset int) []sceneLight {
 type litProgram struct {
 	depthOnly bool
 	motion    *motionProgram // replaces the lighting in the motion pass
+	// normalsOnly stores the normal and the roughness instead of the light.
+	normalsOnly bool
 	// orientation is the sign of the current instance's model determinant, set
 	// per instance by rasterizeDraw. Zero means no instance matrix, so no winding
 	// test.
@@ -3430,12 +3435,8 @@ func (p *litProgram) directLight(
 // two copies can be read side by side. A term whose parameter is zero contributes
 // exactly zero, so the guards that skip those terms change no pixel; they only
 // keep a plain dielectric off the cost of five physical lobes.
-func (p *litProgram) shade(f fragment) [3]float32 {
-	m := &p.material
-	l := &p.lighting
-
-	geomN := normalize3(f.normal)
-	N := geomN
+func (p *litProgram) bentNormal(f fragment, geomN [3]float32) [3]float32 {
+	m, N := &p.material, geomN
 	if m.hasNormalMap {
 		tilt := [2]float32{m.normalScale, m.normalScale}
 		if p.backSide {
@@ -3446,6 +3447,31 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 	if p.backSide {
 		N = scaleVec3(N, -1)
 	}
+	return N
+}
+
+func stretchedRoughness(roughness, anisotropy float32) float32 {
+	return clampRange(float32(roughness*(1-float32(absf(anisotropy)*anisotropyRoughnessGain))), roughnessFloor, 1)
+}
+
+// normalRoughness mirrors fs_normals in litWGSL.
+func (p *litProgram) normalRoughness(f fragment) [4]float32 {
+	m := &p.material
+	n := p.bentNormal(f, normalize3(f.normal))
+	roughness := clampRange(m.roughness, roughnessFloor, 1)
+	if m.look&lookUnlit == 0 {
+		roughness, _, _ = m.surfaceFactors(f.uv)
+		roughness = stretchedRoughness(roughness, clampSignedUnit(m.anisotropy))
+	}
+	return [4]float32{float32(n[0]*0.5) + 0.5, float32(n[1]*0.5) + 0.5, float32(n[2]*0.5) + 0.5, roughness}
+}
+
+func (p *litProgram) shade(f fragment) [3]float32 {
+	m := &p.material
+	l := &p.lighting
+
+	geomN := normalize3(f.normal)
+	N := p.bentNormal(f, geomN)
 	V := normalize3(subVec3(l.cameraPos, f.world))
 	// The primary light decides the Fresnel term the image-based lighting block
 	// reuses. litWGSL keeps the same two lines outside its light loop.
@@ -3496,7 +3522,7 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 	roughness, metalness, ao := m.surfaceFactors(f.uv)
 	f.ao = ao
 	anisotropy := clampSignedUnit(m.anisotropy)
-	roughness = clampRange(float32(roughness*(1-float32(absf(anisotropy)*anisotropyRoughnessGain))), roughnessFloor, 1)
+	roughness = stretchedRoughness(roughness, anisotropy)
 
 	// F0 is the effective dielectric F0 the material preparation uploaded
 	// (min(IOR F0 * colour, 1) * intensity), and F90 its grazing reflectance
@@ -4005,7 +4031,11 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 					}
 					continue
 				}
-				out = shading.finish(shading.shade(frag), out[3])
+				if shading.normalsOnly {
+					out = shading.normalRoughness(frag)
+				} else {
+					out = shading.finish(shading.shade(frag), out[3])
+				}
 			}
 			writeRasterColor(target, x, y, out)
 			if target.id != nil {

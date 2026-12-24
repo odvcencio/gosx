@@ -311,11 +311,10 @@ var nativeGaps = map[string][]columnCase{
 	"per-instance attributes": {{gap: func(ir *scene.SceneIR) {
 		ir.InstancedMeshes[0].Attributes = map[string][]float64{"heat": {1}}
 	}, report: "attributes"}},
-	"ribbons":                  {{gap: func(ir *scene.SceneIR) { ir.Ribbons = []scene.RibbonIR{{ID: "trail"}} }, report: "unsupported_ribbon"}},
-	"screen-space reflections": {{gap: addPost(scene.SSRIR{}), report: "post_effect_unsupported"}},
-	"splats":                   {{gap: func(ir *scene.SceneIR) { ir.Splats = []scene.SplatIR{{ID: "scan"}} }, report: "unsupported_splat"}},
-	"HTML surfaces":            {{gap: func(ir *scene.SceneIR) { ir.HTML = []scene.HTMLIR{{ID: "panel"}} }, report: "unsupported_html"}},
-	"terrain":                  {{gap: func(ir *scene.SceneIR) { ir.Environment.Terrain = &scene.TerrainIR{} }, report: "terrain"}},
+	"ribbons":       {{gap: func(ir *scene.SceneIR) { ir.Ribbons = []scene.RibbonIR{{ID: "trail"}} }, report: "unsupported_ribbon"}},
+	"splats":        {{gap: func(ir *scene.SceneIR) { ir.Splats = []scene.SplatIR{{ID: "scan"}} }, report: "unsupported_splat"}},
+	"HTML surfaces": {{gap: func(ir *scene.SceneIR) { ir.HTML = []scene.HTMLIR{{ID: "panel"}} }, report: "unsupported_html"}},
+	"terrain":       {{gap: func(ir *scene.SceneIR) { ir.Environment.Terrain = &scene.TerrainIR{} }, report: "terrain"}},
 }
 
 func same(a, b *Result) bool { return bytes.Equal(a.Image.Pix, b.Image.Pix) }

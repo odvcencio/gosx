@@ -67,7 +67,6 @@ var NativeGaps = map[string]string{
 	"mesh geometry behind a URL":   "vertices that GeometryAssets serves are not loaded",
 	"per-instance attributes":      "only custom shaders read them, and standard shading replaces those",
 	"ribbons":                      "there is no ribbon pipeline",
-	"screen-space reflections":     "there is no SSR pass",
 	"splats":                       "there is no Gaussian splat pipeline",
 	"HTML surfaces":                "the renderer draws no page elements over the scene",
 	"terrain":                      "no terrain mesh is built",

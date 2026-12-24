@@ -363,7 +363,15 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 	glass := scene.StandardMaterial{Color: "#60a0ff", Opacity: &half}
 	moving.Graph = scene.NewGraph(light, mover("box", -2, 0.9, 0, material), mover("skinned-box", -1, -0.9, 0, material),
 		mover("glass", -1.3, 0.6, 1, glass), mover("skinned-glass", -0.3, -0.6, 1, glass))
-	return []nativeGPUFixture{{"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	// A polished floor at a flat angle, under boxes and a skinned one.
+	polished := base
+	polished.Camera = scene.PerspectiveCamera{Position: scene.Vector3{Y: 0.7, Z: 6}, FOV: 50, Near: 0.1, Far: 40}
+	polished.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.SSR{Intensity: 2, MaxDistance: 12}}}
+	polished.Graph = scene.NewGraph(light,
+		scene.Mesh{ID: "floor", Geometry: scene.BoxGeometry{Width: 18, Height: 0.2, Depth: 18}, Position: scene.Vector3{Y: -0.1}, Material: scene.StandardMaterial{Color: "#404850", Roughness: 0.15, Metalness: 1}},
+		mover("box", -1.4, 0.8, 0, material), mover("skinned-box", 0.2, 0.8, -1, scene.StandardMaterial{Color: "#40c0ff", Roughness: 0.8}),
+		mover("glow", 1.8, 0.8, 0.5, scene.FlatMaterial{Color: "#ff4040"}))
+	return []nativeGPUFixture{{"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {
