@@ -219,8 +219,10 @@ check_release_tag() {
 		echo "gosx docs deploy source: GitHub shows no published release for ${release_tag}" >&2
 		exit 1
 	fi
-	if ! printf '%s\n' "$release_json" | jq -e --arg tag "$release_tag" \
-		'.tag_name == $tag and .draft == false and .prerelease == false and (.published_at | type == "string" and length > 0)' >/dev/null 2>&1; then
+	# The answer is compared, because jq 1.6 with -e accepts an empty input.
+	release_state="$(printf '%s\n' "$release_json" | jq -r --arg tag "$release_tag" \
+		'.tag_name == $tag and .draft == false and .prerelease == false and (.published_at | type == "string" and length > 0)' 2>/dev/null || true)"
+	if [ "$release_state" != "true" ]; then
 		echo "gosx docs deploy source: the release for ${release_tag} is not published, or it is a prerelease" >&2
 		exit 1
 	fi

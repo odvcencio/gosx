@@ -186,6 +186,11 @@ expect_reject release-without-option "must run from branch main" --root "$repo_d
 : >"$release_json"
 expect_reject release-missing "GitHub shows no published release for v1.2.3" \
 	--root "$repo_dir" --branch main --release-tag v1.2.3
+for answer in '' null '[]' '<html>ok</html>' '{"message":"Moved Permanently"}' '{"tag_name":"v1.2.3"}'; do
+	printf '%s\n' "$answer" >"$release_json"
+	expect_reject release-answer "is not published, or it is a prerelease" \
+		--root "$repo_dir" --branch main --release-tag v1.2.3
+done
 release v1.2.3 true false null
 expect_reject release-draft "is not published, or it is a prerelease" \
 	--root "$repo_dir" --branch main --release-tag v1.2.3
