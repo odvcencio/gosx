@@ -16,9 +16,12 @@ const (
 	nativePostFXVignette
 	nativePostFXColorGrade
 	nativePostFXCustom
+	nativePostFXReflections
 )
 
 type nativePostFXEffect struct {
+	// order is the place in RenderBundle.PostEffects.
+	order      int
 	kind       nativePostFXKind
 	intensity  float64
 	radius     float64
@@ -624,7 +627,9 @@ func resolveNativePostFXEffects(b engine.RenderBundle) []nativePostFXEffect {
 	seenDOF := false
 	seenVignette := false
 	seenColorGrade := false
-	for _, effect := range b.PostEffects {
+	seenReflections := false
+	for order, effect := range b.PostEffects {
+		known := len(effects)
 		switch strings.ToLower(strings.TrimSpace(effect.Kind)) {
 		case "ssao":
 			if seenSSAO {
@@ -648,6 +653,12 @@ func resolveNativePostFXEffects(b engine.RenderBundle) []nativePostFXEffect {
 				aperture: postEffectNumber(effect, "aperture", 0.05),
 				maxBlur:  postEffectNumber(effect, "maxBlur", 5),
 			})
+		case "ssr":
+			if seenReflections {
+				continue
+			}
+			seenReflections = true
+			effects = append(effects, nativePostFXEffect{kind: nativePostFXReflections})
 		case "vignette":
 			if seenVignette {
 				continue
@@ -687,6 +698,9 @@ func resolveNativePostFXEffects(b engine.RenderBundle) []nativePostFXEffect {
 				customWGSL:  strings.TrimSpace(effect.VertexWGSL) + "\n" + wgsl,
 				customLabel: label,
 			})
+		}
+		if len(effects) > known {
+			effects[known].order = order
 		}
 	}
 	return effects
@@ -750,9 +764,9 @@ func (r *Renderer) configureNativePostFX(effects []nativePostFXEffect) {
 	}
 }
 
-func (r *Renderer) recordNativePostFXPasses(enc gpu.CommandEncoder, effects []nativePostFXEffect) (gpu.TextureView, bool) {
+func (r *Renderer) recordNativePostFXPasses(enc gpu.CommandEncoder, effects []nativePostFXEffect) (gpu.TextureView, bool, error) {
 	if len(effects) == 0 || r.nativePostFX == nil {
-		return r.hdrView, false
+		return r.hdrView, false, nil
 	}
 	sourceScratch := false
 	for _, effect := range effects {
@@ -796,6 +810,17 @@ func (r *Renderer) recordNativePostFXPasses(enc gpu.CommandEncoder, effects []na
 				bg = r.nativePostFX.colorGradeFromScratch
 			} else {
 				bg = r.nativePostFX.colorGradeFromHDR
+			}
+		case nativePostFXReflections:
+			label = "bundle.postfx.reflections"
+			pipeline = r.reflections[1]
+			source := r.hdrView
+			if sourceScratch {
+				source = r.nativePostFX.view
+			}
+			var err error
+			if bg, err = r.recordReflectionHits(enc, source, sourceScratch); err != nil {
+				return nil, false, err
 			}
 		case nativePostFXCustom:
 			// The headless device can run an application-supplied CPU equivalent
@@ -845,9 +870,9 @@ func (r *Renderer) recordNativePostFXPasses(enc gpu.CommandEncoder, effects []na
 		sourceScratch = !sourceScratch
 	}
 	if sourceScratch {
-		return r.nativePostFX.view, true
+		return r.nativePostFX.view, true, nil
 	}
-	return r.hdrView, false
+	return r.hdrView, false, nil
 }
 
 func maxFloat(value, fallback float64) float64 {

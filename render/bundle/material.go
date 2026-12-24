@@ -515,30 +515,10 @@ func (r *Renderer) ensureMaterial(fp materialFingerprint) (*materialResources, e
 	}
 	r.device.Queue().WriteBuffer(buf, 0, materialUniformBytes(upload))
 
-	// All absent maps share the existing white fallback. Color and data
-	// views of the same file must retain their distinct transfer functions.
-	sources := [...]struct {
-		url    string
-		linear bool
-		label  string
-	}{
-		{fp.textureURL, false, "material texture"},
-		{fp.normalURL, true, "material normal map"},
-		{fp.roughnessURL, true, "roughness map"},
-		{fp.metalnessURL, true, "metalness map"},
-		{fp.emissiveURL, false, "emissive map"},
-		{fp.occlusionURL, true, "occlusion map"},
-		{fp.heightURL, true, "height map"},
-		{fp.specularIntensityURL, true, "specular intensity map"},
-		{fp.specularColorURL, false, "specular color map"},
-	}
-	var textures [len(sources)]*textureResources
-	for i, source := range sources {
-		textures[i], err = r.ensureMaterialTexture(source.url, source.linear)
-		if err != nil {
-			buf.Destroy()
-			return nil, fmt.Errorf("bundle: resolve %s: %w", source.label, err)
-		}
+	textures, err := r.materialTextures(fp)
+	if err != nil {
+		buf.Destroy()
+		return nil, err
 	}
 	rigidLayout, skinnedLayout := r.litMaterialLayout, r.skinnedLitMaterialLayout
 	if fp.blended() {
@@ -548,8 +528,8 @@ func (r *Renderer) ensureMaterial(fp materialFingerprint) (*materialResources, e
 			buf.Destroy()
 			return nil, err
 		}
-		rigidLayout = r.blendedLit.GetBindGroupLayout(1)
-		skinnedLayout = r.blendedSkinnedLit.GetBindGroupLayout(1)
+		rigidLayout = r.blended.rigid.GetBindGroupLayout(1)
+		skinnedLayout = r.blended.skinned.GetBindGroupLayout(1)
 	}
 	bg, err := r.createMaterialBindGroup(rigidLayout, buf, &textures, "bundle.material.bindgroup")
 	if err != nil {
@@ -574,6 +554,32 @@ func (r *Renderer) ensureMaterial(fp materialFingerprint) (*materialResources, e
 	}
 	r.materialCache[fp] = res
 	return res, nil
+}
+
+func (r *Renderer) materialTextures(fp materialFingerprint) (textures [9]*textureResources, err error) {
+	// All absent maps share the existing white fallback. Color and data
+	// views of the same file must retain their distinct transfer functions.
+	sources := [...]struct {
+		url    string
+		linear bool
+		label  string
+	}{
+		{fp.textureURL, false, "material texture"},
+		{fp.normalURL, true, "material normal map"},
+		{fp.roughnessURL, true, "roughness map"},
+		{fp.metalnessURL, true, "metalness map"},
+		{fp.emissiveURL, false, "emissive map"},
+		{fp.occlusionURL, true, "occlusion map"},
+		{fp.heightURL, true, "height map"},
+		{fp.specularIntensityURL, true, "specular intensity map"},
+		{fp.specularColorURL, false, "specular color map"},
+	}
+	for i, source := range sources {
+		if textures[i], err = r.ensureMaterialTexture(source.url, source.linear); err != nil {
+			return textures, fmt.Errorf("bundle: resolve %s: %w", source.label, err)
+		}
+	}
+	return textures, nil
 }
 
 func (r *Renderer) createMaterialBindGroup(layout gpu.BindGroupLayout, buf gpu.Buffer, textures *[9]*textureResources, label string) (gpu.BindGroup, error) {

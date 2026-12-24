@@ -215,16 +215,16 @@ func TestBlendedPipelinesGetTheirOwnBindGroups(t *testing.T) {
 		}
 	}
 	frame(engine.RenderMaterial{Opacity: 1}, engine.RenderEnvironment{})
-	if r.blendedLit != nil {
+	if r.blended.rigid != nil {
 		t.Error("an opaque scene built the blended pipelines")
 	}
 	frame(engine.RenderMaterial{Opacity: 0.5}, engine.RenderEnvironment{})
-	first := r.blendedLitBindGrp
+	first := r.blended.rigidScene
 	if first == nil || first == r.litBindGrp {
 		t.Fatal("the blended pipeline has no scene bind group of its own")
 	}
 	frame(engine.RenderMaterial{Opacity: 0.5}, engine.RenderEnvironment{EnvMap: "studio"})
-	if r.blendedLitBindGrp == first {
+	if r.blended.rigidScene == first {
 		t.Error("the blended pipeline keeps the old environment map")
 	}
 }

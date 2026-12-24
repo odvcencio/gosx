@@ -92,6 +92,8 @@ func nativePostEffectKind(kind string) string {
 		return "fxaa" // The last pass of every frame, asked for or not.
 	case "taa":
 		return "taa"
+	case "ssr":
+		return "ssr"
 	case "custompost":
 		return "custompost"
 	}

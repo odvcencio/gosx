@@ -209,6 +209,15 @@ func isPostEffect(effect engine.RenderPostEffect, kind string) bool {
 	return strings.EqualFold(strings.TrimSpace(effect.Kind), kind)
 }
 
+// postSetting reads a parameter that may be zero on purpose.
+func postSetting(effect engine.RenderPostEffect, name string, unset, low, high float64) float32 {
+	value, ok := effect.Params[name]
+	if !ok {
+		value = unset
+	}
+	return float32(min(max(value, low), high))
+}
+
 func temporalEffect(effects []engine.RenderPostEffect) (engine.RenderPostEffect, bool) {
 	for _, effect := range effects {
 		if isPostEffect(effect, "taa") {
@@ -298,11 +307,7 @@ func halton(index, base int) float32 {
 
 func (r *Renderer) temporalUniforms(effect engine.RenderPostEffect, drawn mat4) []byte {
 	setting := func(name string, unset, low, high float64) float32 {
-		value, ok := effect.Params[name]
-		if !ok {
-			value = unset
-		}
-		return float32(min(max(value, low), high))
+		return postSetting(effect, name, unset, low, high)
 	}
 	inverse := mat4Inverse(drawn)
 	previous := r.temporalCamera.matrix
@@ -398,19 +403,19 @@ func (r *Renderer) temporalPass(label, source, entry string, format gpu.TextureF
 	return pipeline, nil
 }
 
-func (r *Renderer) bindTemporal(depthView gpu.TextureView) error {
+func (r *Renderer) bindTemporal(scene, depthView gpu.TextureView) error {
 	vectors := r.motionViews[0]
 	if vectors == nil {
 		vectors = r.hdrView // the shader reads no vector then
 	}
-	if r.temporalSceneView == r.hdrView && r.temporalDepthView == depthView && r.temporalMotionView == vectors && r.temporalResolve[0] != nil {
+	if r.temporalSceneView == scene && r.temporalDepthView == depthView && r.temporalMotionView == vectors && r.temporalResolve[0] != nil {
 		return nil
 	}
 	r.destroyTemporalGroups()
 	for i := range r.temporalResolve {
 		var err error
 		if r.temporalResolve[i], err = r.device.CreateBindGroup(gpu.BindGroupDesc{Layout: r.temporalPipeline.GetBindGroupLayout(0), Entries: []gpu.BindGroupEntry{
-			{Binding: 0, TextureView: r.hdrView}, {Binding: 1, TextureView: depthView}, {Binding: 2, TextureView: r.temporalViews[1-i]},
+			{Binding: 0, TextureView: scene}, {Binding: 1, TextureView: depthView}, {Binding: 2, TextureView: r.temporalViews[1-i]},
 			{Binding: 3, Sampler: r.presentSampler}, {Binding: 4, Buffer: r.temporalUniform, Size: temporalUniformSize},
 			{Binding: 5, TextureView: vectors},
 		}, Label: "bundle.postfx.temporal.bg"}); err != nil {
@@ -421,17 +426,17 @@ func (r *Renderer) bindTemporal(depthView gpu.TextureView) error {
 			return fmt.Errorf("bundle.temporal: %w", err)
 		}
 	}
-	r.temporalSceneView, r.temporalDepthView, r.temporalMotionView = r.hdrView, depthView, vectors
+	r.temporalSceneView, r.temporalDepthView, r.temporalMotionView = scene, depthView, vectors
 	return nil
 }
 
 // recordTemporal resolves the scene into the history and puts the result back in
-// place of the scene, so the rest of the frame works on the smoothed picture.
-func (r *Renderer) recordTemporal(enc gpu.CommandEncoder, depthView gpu.TextureView) error {
+// r.hdrView, so the rest of the frame works on the smoothed picture.
+func (r *Renderer) recordTemporal(enc gpu.CommandEncoder, scene, depthView gpu.TextureView) error {
 	if !r.temporalActive {
 		return nil
 	}
-	if err := r.bindTemporal(depthView); err != nil {
+	if err := r.bindTemporal(scene, depthView); err != nil {
 		return err
 	}
 	into := r.temporalFrames % 2

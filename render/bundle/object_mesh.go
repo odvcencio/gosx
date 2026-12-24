@@ -150,26 +150,31 @@ func (r *Renderer) drawObjectMeshes(pass gpu.RenderPassEncoder, b engine.RenderB
 		if fp.blended() && !painter {
 			continue
 		}
-		if err := r.drawObjectMesh(pass, b, i, fp); err != nil {
+		if err := r.drawObjectMesh(pass, b, i, fp, nil); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (r *Renderer) drawObjectMesh(pass gpu.RenderPassEncoder, b engine.RenderBundle, index int, fp materialFingerprint) error {
+// drawObjectMesh draws one object with the pipeline that the pass holds, and with
+// the bind group of its material unless the pipeline needs another one.
+func (r *Renderer) drawObjectMesh(pass gpu.RenderPassEncoder, b engine.RenderBundle, index int, fp materialFingerprint, material gpu.BindGroup) error {
 	object := b.Objects[index]
 	key := objectMeshKey(index, object)
 	res := r.objectMeshCache[key]
 	if res == nil || res.vertexCount == 0 || res.instance == nil {
 		return nil
 	}
-	mat, err := r.ensureMaterial(fp)
-	if err != nil {
-		return fmt.Errorf("bundle.objectMesh: ensure material: %w", err)
+	if material == nil {
+		mat, err := r.ensureMaterial(fp)
+		if err != nil {
+			return fmt.Errorf("bundle.objectMesh: ensure material: %w", err)
+		}
+		material = mat.bindGroup
 	}
 	posBuf, normBuf := r.objectVertexDrawSource(key, object.ID, res.positions, res.normals)
-	pass.SetBindGroup(1, mat.bindGroup)
+	pass.SetBindGroup(1, material)
 	pass.SetVertexBuffer(0, posBuf)
 	pass.SetVertexBuffer(1, res.colors)
 	pass.SetVertexBuffer(2, normBuf)

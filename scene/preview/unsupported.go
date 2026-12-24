@@ -489,6 +489,7 @@ func envelopeDiagnostics(data []byte) []engine.RenderDiagnostic {
 var postEffectParameters = map[string]string{
 	"ssao":        "radius intensity strength bias",
 	"dof":         "focusDistance aperture maxBlur",
+	"ssr":         "maxDistance thickness roughnessLimit intensity maxSteps binarySteps edgeFade",
 	"vignette":    "intensity",
 	"colorgrade":  "exposure contrast saturation",
 	"bloom":       "threshold intensity strength radius scale",

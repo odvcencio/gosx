@@ -13,11 +13,7 @@ import (
 // pipelines that test depth without writing it, built on first use, and the draw
 // order of the current frame.
 type blendedLayer struct {
-	blendedLit, blendedSkinnedLit               gpu.RenderPipeline
-	blendedLitBindGrp, blendedSkinnedLitBindGrp gpu.BindGroup
-	// blendedFor is the opaque scene bind group that the two above mirror. A new
-	// environment map or a larger light buffer replaces it.
-	blendedFor   gpu.BindGroup
+	blended      litVariant
 	blendedDraws []blendedDraw
 }
 
@@ -37,83 +33,91 @@ func premultipliedBlendState() *gpu.BlendState {
 }
 
 func (r *Renderer) ensureBlendedPipelines() error {
-	if r.blendedLit != nil && r.blendedSkinnedLit != nil {
-		return nil
-	}
-	build := func(label, source string, desc func(gpu.ShaderModule) gpu.RenderPipelineDesc) (gpu.RenderPipeline, error) {
-		shader, err := r.device.CreateShaderModule(gpu.ShaderDesc{SourceWGSL: source, Label: label})
-		if err != nil {
-			return nil, fmt.Errorf("bundle.ensureBlendedPipelines: %w", err)
-		}
-		d := desc(shader)
-		d.Label = label
+	return r.ensureLitVariant(&r.blended, "blended", func(d *gpu.RenderPipelineDesc) {
 		d.Fragment.Targets[0].Blend = premultipliedBlendState()
 		d.DepthStencil.DepthWriteEnabled = false
 		d.DepthStencil.DepthCompare = gpu.CompareLessEqual
-		pipeline, err := r.device.CreateRenderPipeline(d)
+	})
+}
+
+// litVariant is a second pair of pipelines from the lit shaders, for a pass that
+// draws the same meshes in another way.
+type litVariant struct {
+	rigid, skinned           gpu.RenderPipeline
+	rigidScene, skinnedScene gpu.BindGroup
+	// mirrors is the scene bind group of the opaque pipelines that the two above
+	// copy. A new environment map or a larger light buffer replaces it.
+	mirrors gpu.BindGroup
+}
+
+// ensureLitVariant builds the pipelines that v lacks. edit changes the
+// description of an opaque one.
+func (r *Renderer) ensureLitVariant(v *litVariant, name string, edit func(*gpu.RenderPipelineDesc)) error {
+	for _, build := range [...]struct {
+		into          *gpu.RenderPipeline
+		label, source string
+		desc          func(gpu.ShaderModule) gpu.RenderPipelineDesc
+	}{
+		{&v.rigid, "bundle.lit." + name, litWGSL, r.litPipelineDesc},
+		{&v.skinned, "bundle.lit.skinned." + name, skinnedLitWGSL(), r.skinnedLitPipelineDesc},
+	} {
+		if *build.into != nil {
+			continue
+		}
+		shader, err := r.device.CreateShaderModule(gpu.ShaderDesc{SourceWGSL: build.source, Label: build.label})
 		if err != nil {
-			return nil, fmt.Errorf("bundle.ensureBlendedPipelines: %w", err)
+			return fmt.Errorf("bundle.ensureLitVariant: %w", err)
 		}
-		return pipeline, nil
-	}
-	var err error
-	if r.blendedLit == nil {
-		if r.blendedLit, err = build("bundle.lit.blended", litWGSL, r.litPipelineDesc); err != nil {
-			return err
-		}
-	}
-	if r.blendedSkinnedLit == nil {
-		if r.blendedSkinnedLit, err = build("bundle.lit.skinned.blended", skinnedLitWGSL(), r.skinnedLitPipelineDesc); err != nil {
-			return err
+		d := build.desc(shader)
+		d.Label = build.label
+		edit(&d)
+		if *build.into, err = r.device.CreateRenderPipeline(d); err != nil {
+			return fmt.Errorf("bundle.ensureLitVariant: %w", err)
 		}
 	}
 	return nil
 }
 
-// ensureBlendedSceneBindGroups mirrors the scene bind groups of the opaque
-// pipelines.
-func (r *Renderer) ensureBlendedSceneBindGroups(env engine.RenderEnvironment) error {
-	if r.blendedFor == r.litBindGrp && r.blendedLitBindGrp != nil {
+// bindLitVariant mirrors the scene bind groups of the opaque pipelines.
+func (r *Renderer) bindLitVariant(v *litVariant, name string, env engine.RenderEnvironment) error {
+	if v.mirrors == r.litBindGrp && v.rigidScene != nil {
 		return nil
 	}
 	textures, err := r.environment(env)
 	if err != nil {
 		return err
 	}
-	lit, err := r.createLitSceneBindGroup(r.blendedLit.GetBindGroupLayout(0), textures, "bundle.lit.blended.bindgroup")
+	rigid, err := r.createLitSceneBindGroup(v.rigid.GetBindGroupLayout(0), textures, "bundle.lit."+name+".bindgroup")
 	if err != nil {
-		return fmt.Errorf("bundle.ensureBlendedSceneBindGroups: %w", err)
+		return fmt.Errorf("bundle.bindLitVariant: %w", err)
 	}
-	skinned, err := r.createLitSceneBindGroup(r.blendedSkinnedLit.GetBindGroupLayout(0), textures, "bundle.lit.skinned.blended.bindgroup")
+	skinned, err := r.createLitSceneBindGroup(v.skinned.GetBindGroupLayout(0), textures, "bundle.lit.skinned."+name+".bindgroup")
 	if err != nil {
-		lit.Destroy()
-		return fmt.Errorf("bundle.ensureBlendedSceneBindGroups: %w", err)
+		rigid.Destroy()
+		return fmt.Errorf("bundle.bindLitVariant: %w", err)
 	}
-	r.destroyBlendedSceneBindGroups()
-	r.blendedLitBindGrp, r.blendedSkinnedLitBindGrp, r.blendedFor = lit, skinned, r.litBindGrp
+	v.destroyScenes()
+	v.rigidScene, v.skinnedScene, v.mirrors = rigid, skinned, r.litBindGrp
 	return nil
 }
 
-func (r *Renderer) destroyBlendedSceneBindGroups() {
-	if r.blendedLitBindGrp != nil {
-		r.blendedLitBindGrp.Destroy()
-		r.blendedLitBindGrp = nil
-	}
-	if r.blendedSkinnedLitBindGrp != nil {
-		r.blendedSkinnedLitBindGrp.Destroy()
-		r.blendedSkinnedLitBindGrp = nil
+func (v *litVariant) destroyScenes() {
+	for _, group := range [...]*gpu.BindGroup{&v.rigidScene, &v.skinnedScene} {
+		if *group != nil {
+			(*group).Destroy()
+			*group = nil
+		}
 	}
 }
 
-func (r *Renderer) destroyBlendedLayer() {
-	r.destroyBlendedSceneBindGroups()
-	if r.blendedLit != nil {
-		r.blendedLit.Destroy()
+func (v *litVariant) destroy() {
+	v.destroyScenes()
+	for _, pipeline := range [...]gpu.RenderPipeline{v.rigid, v.skinned} {
+		if pipeline != nil {
+			pipeline.Destroy()
+		}
 	}
-	if r.blendedSkinnedLit != nil {
-		r.blendedSkinnedLit.Destroy()
-	}
-	r.blendedLayer = blendedLayer{}
+	*v = litVariant{}
 }
 
 // drawBlendedMeshes draws the see-through instanced meshes and objects of one
@@ -152,16 +156,16 @@ func (r *Renderer) drawBlendedMeshes(pass gpu.RenderPassEncoder, b engine.Render
 	if err := r.ensureBlendedPipelines(); err != nil {
 		return err
 	}
-	if err := r.ensureBlendedSceneBindGroups(b.Environment); err != nil {
+	if err := r.bindLitVariant(&r.blended, "blended", b.Environment); err != nil {
 		return err
 	}
 	var current gpu.RenderPipeline
 	for i := range draws {
 		draw := &draws[i]
 		skinned := !draw.object && r.meshStates[draw.index].skinned
-		pipeline, scene := r.blendedLit, r.blendedLitBindGrp
+		pipeline, scene := r.blended.rigid, r.blended.rigidScene
 		if skinned {
-			pipeline, scene = r.blendedSkinnedLit, r.blendedSkinnedLitBindGrp
+			pipeline, scene = r.blended.skinned, r.blended.skinnedScene
 		}
 		if pipeline != current {
 			pass.SetPipeline(pipeline)
@@ -171,11 +175,16 @@ func (r *Renderer) drawBlendedMeshes(pass gpu.RenderPassEncoder, b engine.Render
 		var err error
 		switch {
 		case draw.object:
-			err = r.drawObjectMesh(pass, b, draw.index, draw.fp)
+			err = r.drawObjectMesh(pass, b, draw.index, draw.fp, nil)
 		case skinned:
-			err = r.drawSkinnedMesh(pass, &r.meshStates[draw.index], b.InstancedMeshes[draw.index])
+			st, mesh := &r.meshStates[draw.index], b.InstancedMeshes[draw.index]
+			var bones gpu.BindGroup
+			if bones, err = r.meshBones(mesh, r.blended.skinned, blendedBones); err == nil {
+				err = r.drawSkinnedMesh(pass, st, mesh, st.mat.skinnedBindGroup, bones)
+			}
 		default:
-			r.drawRigidMesh(pass, &r.meshStates[draw.index], b.InstancedMeshes[draw.index].ID)
+			st := &r.meshStates[draw.index]
+			r.drawRigidMesh(pass, st, b.InstancedMeshes[draw.index].ID, st.mat.bindGroup)
 		}
 		if err != nil {
 			return err
@@ -205,7 +214,7 @@ func pointDepth(m mat4, x, y, z float64) float64 {
 }
 
 // drawRigidMesh draws one instanced mesh with the pipeline that the pass holds.
-func (r *Renderer) drawRigidMesh(pass gpu.RenderPassEncoder, st *meshFrameState, id string) {
+func (r *Renderer) drawRigidMesh(pass gpu.RenderPassEncoder, st *meshFrameState, id string, material gpu.BindGroup) {
 	inst, args, ok := r.instanceDrawSource(st)
 	if !ok {
 		// Unreachable: prepareMeshStates gives every drawable slot cull
@@ -214,7 +223,7 @@ func (r *Renderer) drawRigidMesh(pass gpu.RenderPassEncoder, st *meshFrameState,
 		return
 	}
 	posBuf, normBuf := r.instancedVertexDrawSource(st, id)
-	pass.SetBindGroup(1, st.mat.bindGroup)
+	pass.SetBindGroup(1, material)
 	pass.SetVertexBuffer(0, posBuf)
 	pass.SetVertexBuffer(1, st.prim.colors)
 	pass.SetVertexBuffer(2, normBuf)
@@ -224,7 +233,7 @@ func (r *Renderer) drawRigidMesh(pass gpu.RenderPassEncoder, st *meshFrameState,
 }
 
 // drawSkinnedMesh draws one skinned mesh with the pipeline that the pass holds.
-func (r *Renderer) drawSkinnedMesh(pass gpu.RenderPassEncoder, st *meshFrameState, im engine.RenderInstancedMesh) error {
+func (r *Renderer) drawSkinnedMesh(pass gpu.RenderPassEncoder, st *meshFrameState, im engine.RenderInstancedMesh, material, bones gpu.BindGroup) error {
 	inst, args, ok := r.instanceDrawSource(st)
 	if !ok {
 		return nil
@@ -233,22 +242,8 @@ func (r *Renderer) drawSkinnedMesh(pass gpu.RenderPassEncoder, st *meshFrameStat
 	if err != nil {
 		return err
 	}
-	palette := r.bonePaletteForMesh(im)
-	if palette == nil || palette.bindGroup == nil {
-		return fmt.Errorf("bundle.Frame: skinned mesh %q has no bone palette", im.ID)
-	}
-	bones := palette.bindGroup
-	if st.fp.blended() {
-		if palette.blendedBindGroup == nil {
-			palette.blendedBindGroup, err = r.createPaletteBindGroup(r.blendedSkinnedLit.GetBindGroupLayout(2), palette.Buffer, palette.Capacity)
-			if err != nil {
-				return fmt.Errorf("bundle.Frame: bone palette of %q: %w", im.ID, err)
-			}
-		}
-		bones = palette.blendedBindGroup
-	}
 	posBuf, normBuf := r.instancedVertexDrawSource(st, im.ID)
-	pass.SetBindGroup(1, st.mat.skinnedBindGroup)
+	pass.SetBindGroup(1, material)
 	pass.SetBindGroup(2, bones)
 	pass.SetVertexBuffer(0, posBuf)
 	pass.SetVertexBuffer(1, st.prim.colors)
@@ -260,4 +255,24 @@ func (r *Renderer) drawSkinnedMesh(pass gpu.RenderPassEncoder, st *meshFrameStat
 	pass.SetVertexBuffer(4, inst)
 	pass.DrawIndirect(args, 0)
 	return nil
+}
+
+// meshBones is the bone palette of a mesh, bound for pipeline. Each pair of
+// skinned pipelines has a layout of its own.
+func (r *Renderer) meshBones(im engine.RenderInstancedMesh, pipeline gpu.RenderPipeline, use int) (gpu.BindGroup, error) {
+	palette := r.bonePaletteForMesh(im)
+	if palette == nil || palette.bindGroup == nil {
+		return nil, fmt.Errorf("bundle.Frame: skinned mesh %q has no bone palette", im.ID)
+	}
+	if pipeline == r.skinnedLitPipeline {
+		return palette.bindGroup, nil
+	}
+	if palette.variants[use] == nil {
+		group, err := r.createPaletteBindGroup(pipeline.GetBindGroupLayout(2), palette.Buffer, palette.Capacity)
+		if err != nil {
+			return nil, fmt.Errorf("bundle.Frame: bone palette of %q: %w", im.ID, err)
+		}
+		palette.variants[use] = group
+	}
+	return palette.variants[use], nil
 }

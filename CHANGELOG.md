@@ -63,6 +63,8 @@
 - **Temporal antialiasing in the native renderer (`render/bundle`):**
   - `scene.TAA` runs in native scenes, with `HistoryWeight`, `ClampGamma` and `DepthThreshold` as in the browser. Before, native scenes reported the effect and ran FXAA. The camera may move: the history follows it, and starts again after a cut, a change of size or lens, or where a surface comes into view. `Upscale` is reported as ignored. A preview or poster is one frame without a history, so FXAA smooths it and the preview says so.
   - Meshes that move, change their pose or bend with a skeleton take their history along, so their edges stay smooth. Groups of instances do so with `TrackInstances`, as in the browser. Behind a moving see-through mesh the history counts less.
+- **Screen-space reflections in the native renderer (`render/bundle`):**
+  - `scene.SSR` runs in native scenes, previews and posters, with every setting of the browser. Before, native scenes reported the effect and left it out. Polished surfaces mirror what the picture shows; normal maps bend the reflection and roughness fades it. Listed before `scene.TAA`, the history smooths its noise. In native scenes, an effect that is listed before `scene.TAA` now runs before it.
 - **Bright colors in CPU-rendered 3D pictures (`render/gpu/headless`):**
   - Posters, `gosx scene` and picture tests cut every color at full brightness before tone mapping, which shifted the hue of bright objects and weakened bloom. Half-float targets now keep the bright values, as a GPU does. GPU rendering is unchanged.
 - **Mirrored animated models (`client/runtime/scene3d`):**

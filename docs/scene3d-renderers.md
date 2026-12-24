@@ -90,7 +90,6 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | mesh geometry behind a URL | unsupported | vertices that GeometryAssets serves are not loaded |
 | per-instance attributes | unsupported | only custom shaders read them, and standard shading replaces those |
 | ribbons | unsupported | there is no ribbon pipeline |
-| screen-space reflections | unsupported | there is no SSR pass |
 | splats | unsupported | there is no Gaussian splat pipeline |
 | terrain | unsupported | no terrain mesh is built |
 
