@@ -80,20 +80,6 @@ dev	SA1019	(net/http/httputil.ReverseProxy).Director has been deprecated since G
 dev	SA1019	(net/http/httputil.ReverseProxy).Director has been deprecated since Go 1.26 and an alternative has been available since Go 1.20
 dev	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
 e2e	SA1019	m31labs.dev/gosx/session.MustNew is deprecated
-editor	U1000	func (*Editor).hasPanel is unused
-editor	U1000	func (*Editor).renderFullscreen is unused
-editor	U1000	func (*Editor).renderGalleryPanel is unused
-editor	U1000	func (*Editor).renderHistoryPanel is unused
-editor	U1000	func (*Editor).renderMetaField is unused
-editor	U1000	func (*Editor).renderMetadataPanel is unused
-editor	U1000	func (*Editor).renderMoodField is unused
-editor	U1000	func (*Editor).renderOutlinePanel is unused
-editor	U1000	func (*Editor).renderPanelButtons is unused
-editor	U1000	func (*Editor).renderPreviewPanel is unused
-editor	U1000	func (*Editor).renderPublishControls is unused
-editor	U1000	func (*Editor).renderToolbar is unused
-editor	U1000	func (*Editor).renderToolbarGroup is unused
-editor	U1000	func (*Editor).renderTopbar is unused
 examples/game-stress/engine	U1000	field posted is unused
 examples/game-stress/engine	U1000	field started is unused
 examples/game-stress/web	SA1019	m31labs.dev/gosx/game/audio/worklet.Source is deprecated
