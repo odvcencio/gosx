@@ -117,6 +117,8 @@
 - **Labels, sprites and HTML hide behind filled meshes (`client/js`, `scene`):**
   - `Occlude` works with filled meshes. Before, only objects drawn as lines hid them. Transparent meshes, characters drawn as a crowd and an `InstancedMesh` hide nothing in the browser.
   - Pages that already set `Occlude` look different: their labels disappear behind filled meshes, as the field says.
+- **Motion inspector of `gosx dev` (`dev`):**
+  - The motion inspector no longer throws when a picked target leaves the page, and a saved draft that no longer fits its program can be opened and discarded.
 
 ### Changed
 

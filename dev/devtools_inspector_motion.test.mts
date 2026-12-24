@@ -103,6 +103,7 @@ function fixture(opts={}) {
       requests.push({url:String(url),init});
       if (!init && new URL(url).searchParams.get("field")==="pose") return ok({value:{Position:[0,0,0],Rotation:[0,0,0],Scale:[1,1,1]},revision:sha});
       if (!init && new URL(url).searchParams.has("node")) return opts.literal ? ok({value:opts.literal,revision:sha}) : ok({},404);
+      if (!init && opts.older) return ok({},409);
       if (!init) return ok(sites.filter(s=>s.file === new URL(url).searchParams.get("file")));
       return r.respond(JSON.parse(init.body));
     }});
@@ -152,7 +153,7 @@ function fixture(opts={}) {
   const api=window.__gosx_inspector.motion;
   const notify=(el,change)=>observers.filter(o=>o.el===el).forEach(o=>o.fn([change]));
   const event=(el,type,fields={})=>{const e={type,target:el,currentTarget:el,button:0,preventDefault(){this.prevented=true;},...fields};el.dispatchEvent(e);return e;};
-  const r={window,root,target,mount,canvas,document,api,run,ctx,m,obj,event,store,requests,writes,clock:()=>clock,
+  const r={window,root,target,mount,canvas,document,api,run,ctx,m,obj,event,notify,store,requests,writes,clock:()=>clock,
     respond:body=>ok({ok:true,results:body.edits.map(e=>({file:e.file,field:e.field,ok:true}))},200,{"X-GoSX-Studio-Revisions":JSON.stringify(Object.fromEntries(body.edits.map(e=>[e.file,nextSHA])))}),
     storageKey:()=>[...store.keys()].find(k=>JSON.parse(store.get(k)).identity===JSON.stringify([program.id,origin.file,origin.line,origin.column])),
     draft:()=>JSON.parse(store.get(r.storageKey())),
@@ -590,6 +591,243 @@ test("scene slot replay and acknowledgement target the picked mount with a share
   assert.deepEqual(r.draft().slots.v1.edits[0].expected,first.expected);
 });
 
+function errorLog(r) {
+  const errors=[], error=e=>errors.push(e?.message || String(e));
+  r.window.console.error=r.ctx.console.error=error;
+  return errors;
+}
+const statusText=r=>r.document.querySelector(".ln-motion-status").textContent;
+const gizmoShown=r=>!!r.document.querySelector(".ln-motion-gizmo");
+
+test("the gizmo goes away when the page removes its object",async t=>{
+  const r=fixture();t.after(()=>r.close());const {commands}=sceneInput(r), errors=errorLog(r);
+  const objects=r.mount.__gosxScene3DState.objects;
+  const pickAgain=async()=>{objects.set("mesh",r.obj);await r.pick(r.canvas,300,150);return handle(r,"x");};
+  await r.open();
+  for(const destination of ["Node","Keyframe"]){
+    await r.change("Destination",destination);
+    // A new frame.
+    await pickAgain();objects.delete("mesh");
+    await r.api.seek(250);await r.api.seek(500);
+    assert.equal(gizmoShown(r),false);assert.equal(statusText(r),"mesh is no longer in the scene");
+    // A press on a handle, before any frame.
+    const h=await pickAgain();objects.delete("mesh");
+    r.event(h,"pointerdown",{pointerId:7,clientX:345,clientY:150});
+    assert.equal(gizmoShown(r),false);
+    // A new tool for the same target.
+    await pickAgain();objects.delete("mesh");
+    await r.change("Gizmo","Rotation");await r.change("Gizmo","Position");
+    assert.equal(gizmoShown(r),false);assert.match(statusText(r),/no longer in the scene/);
+    // The end of a drag that began before.
+    const dragged=await pickAgain();
+    await drag(r,dragged,20,0,null);objects.delete("mesh");
+    const sent=commands.length;
+    r.event(dragged,"pointermove",{pointerId:7,clientX:395,clientY:150});
+    r.event(dragged,"pointerup",{pointerId:7,clientX:395,clientY:150});
+    await r.api.seek(500);
+    assert.equal(gizmoShown(r),false);
+    assert.ok(commands.slice(sent).every(([c])=>c.data.x===0),"no new pose for a removed object");
+  }
+  // A new scene in the same place.
+  await pickAgain();r.mount.__gosxScene3DHandle={...r.mount.__gosxScene3DHandle};
+  await r.api.seek(250);assert.equal(gizmoShown(r),false);
+  assert.deepEqual(r.draft().slots.v1.edits,[]);assert.deepEqual(errors,[]);
+});
+
+test("the gizmo goes away when its element or its scene leaves the page",async t=>{
+  const r=fixture();t.after(()=>r.close());sceneInput(r);const errors=errorLog(r);await r.open();
+  const leave=el=>{const parent=el.parentNode;el.remove();return ()=>parent.append(el);};
+  let back;
+  for(const act of [()=>r.api.seek(250),()=>r.event(r.window,"resize"),
+      ()=>r.event(handle(r,"x"),"pointerdown",{pointerId:7,clientX:10,clientY:10})]){
+    await r.pick(r.target,10,10);assert.equal(gizmoShown(r),true);back=leave(r.target);
+    await act();
+    assert.equal(gizmoShown(r),false);assert.equal(statusText(r),"target is no longer on the page");back();
+  }
+  // In the middle of a drag.
+  await r.pick(r.target,10,10);const h=handle(r,"x");
+  await drag(r,h,20,0,null);assert.match(r.target.style.transform,/translateX/);back=leave(r.target);
+  r.event(h,"pointerup",{pointerId:7,clientX:60,clientY:10});await r.api.seek(500);
+  assert.equal(gizmoShown(r),false);assert.equal(r.target.style.transform || "","");back();
+  // The observer sees a removed scene, whose handle can live on.
+  await r.pick(r.canvas,300,150);back=leave(r.mount);
+  r.notify(r.root,{type:"childList",target:r.root,addedNodes:[],removedNodes:[r.mount]});
+  assert.equal(gizmoShown(r),false);assert.equal(statusText(r),"mesh is no longer in the scene");back();
+  assert.deepEqual(r.draft().slots.v1.edits,[]);assert.deepEqual(errors,[]);
+});
+
+test("a target keeps up with a new record for its object",async t=>{
+  const r=fixture();t.after(()=>r.close());sceneInput(r);await r.open();
+  const objects=r.mount.__gosxScene3DState.objects;
+  const pivot=()=>parseFloat(r.document.querySelector(".ln-motion-gizmo").querySelector("i").style.left);
+  await r.pick(r.canvas,300,150);const before=pivot();
+  objects.set("mesh",r.obj={...r.obj,parentMatrix:[1,0,0,0,0,1,0,0,0,0,1,0,4,0,0,1]});
+  await r.api.seek(250);const moved=pivot();assert.notEqual(moved,before);
+  await r.pick(r.canvas,300,150);assert.equal(pivot(),moved);
+  // Another object with the same id is not moved to the pose of the first.
+  await drag(r,handle(r,"x"),20,0,"Escape");
+  objects.delete("mesh");await r.api.seek(500);
+  objects.set("mesh",r.obj={...r.obj,x:10,y:3});
+  await r.api.useSlot("v2");assert.deepEqual([r.obj.x,r.obj.y],[10,3]);
+  await r.pick(r.canvas,300,150);await drag(r,handle(r,"x"),20,0);assert.notEqual(r.obj.x,10);
+  await r.api.useSlot("v3");assert.deepEqual([r.obj.x,r.obj.y],[10,3]);
+  // A scene that is off the page for a while still gets its source pose back.
+  await r.pick(r.canvas,300,150);await drag(r,handle(r,"x"),20,0);
+  r.mount.remove();await r.api.seek(250);r.root.append(r.mount);await r.api.seek(500);
+  await r.api.useSlot("v2");await r.button("Discard slot");assert.deepEqual([r.obj.x,r.obj.y],[10,3]);
+});
+
+test("a key drag that stops while the scene goes back leaves no value behind",async t=>{
+  const r=fixture();t.after(()=>r.close());sceneInput(r);await r.open();
+  const objects=r.mount.__gosxScene3DState.objects, send=r.window.__gosx.scene3d.dispatchCommands;
+  await r.api.seek(500);const source=r.writes.at(-1);
+  await r.change("Destination","Keyframe");
+  for(const stop of [()=>objects.delete("mesh"),()=>r.event(r.document,"keydown",{key:"Escape"})]){
+    objects.set("mesh",r.obj);await r.pick(r.canvas,300,150);
+    let stopped=false;
+    r.window.__gosx.scene3d.dispatchCommands=async(target,batch)=>{
+      const result=await send(target,batch);
+      if(batch[0].data.x===0 && !stopped){stopped=true;stop();}
+      return result;
+    };
+    await drag(r,handle(r,"x"),20,0);await waitFor(()=>stopped);await frame();
+    r.window.__gosx.scene3d.dispatchCommands=send;
+    assert.deepEqual(r.writes.at(-1),source);assert.deepEqual(r.draft().slots.v1.edits,[]);
+  }
+  // The scene refuses to go back.
+  await r.pick(r.canvas,300,150);const h=handle(r,"x"), x=parseFloat(h.style.left), y=parseFloat(h.style.top);
+  await drag(r,h,20,0,null);
+  r.rejectCommand=true;r.event(h,"pointerup",{pointerId:7,clientX:x+20,clientY:y});
+  await waitFor(()=>!r.rejectCommand);await frame();
+  assert.deepEqual(r.writes.at(-1),source);assert.deepEqual(r.draft().slots.v1.edits,[]);
+  assert.equal(statusText(r),"Scene rejected the transform");
+});
+
+test("a draft that no longer fits its source still opens, blocks changes and can be discarded",async t=>{
+  const store=new Map();let r=fixture({store});t.after(()=>r.close());await r.open();
+  // Slot v1 inserts a key, changes the last one and moves the mesh, v2 changes the second key, v3 changes another signal.
+  sceneInput(r);await r.api.seek(500);await r.change("Destination","Keyframe");
+  await r.pick(r.canvas,300,150);await drag(r,handle(r,"x"),20,0);
+  await r.change("Signal","keys");await r.change("Key",2);await r.change("Key value","[3,3,3]");
+  await r.change("Destination","Node");await r.pick(r.canvas,300,150);await drag(r,handle(r,"x"),20,0);
+  assert.deepEqual(r.draft().slots.v1.edits.map(e=>e.op || e.field),["splice","Position"]);
+  await r.api.useSlot("v2");await r.change("Signal","keys");await r.change("Key",1);await r.change("Key value","[1,2,3]");
+  await r.api.useSlot("v3");await r.change("Signal","gain");await r.change("End",3);
+  await r.api.useSlot("v1");
+  const original=JSON.parse(r.root.getAttribute("data-gosx-motion-program"));
+  r.close();
+  const fewer=copy(original), spring=copy(original), keys=p=>p.signals.findIndex(s=>s.id==="keys");
+  fewer.signals[keys(fewer)].frames=[{at:0,value:[0,0,0]}];
+  spring.signals[keys(spring)]={id:"keys",kind:"spring",from:0,to:1};
+  spring.bindings=spring.bindings.filter(b=>b.signal!=="keys");
+  const saved=copy([...store]);
+  for(const program of [spring,fewer]){
+    store.clear();for(const [k,v] of saved) store.set(k,v);
+    r=fixture({store,program});sceneInput(r);const errors=errorLog(r);await r.open();
+    const drafts=copy(r.draft().slots);
+    for(const slot of ["v1","v2"]){
+      await r.api.useSlot(slot);assert.match(statusText(r),/does not fit/);
+      assert.equal(r.obj.x,0);
+      await r.api.seek(750);assert.equal(Number(r.target.style.opacity),.75);
+      await assert.rejects(r.api.commit(),/does not fit/);
+      await r.change("Signal","gain");await r.change("End",9);
+      assert.match(statusText(r),/does not fit/);assert.equal(String(r.control("End").value),"1");
+      await r.pick(r.canvas,300,150);r.obj.x=0;await drag(r,handle(r,"x"),20,0);
+      assert.equal(r.obj.x,0);assert.match(statusText(r),/does not fit/);
+      assert.deepEqual(r.draft().slots,drafts);
+    }
+    // The message does not stay on a slot that fits.
+    await r.api.useSlot("v3");assert.equal(statusText(r),"");
+    await r.api.seek(500);assert.equal(Number(r.target.style.opacity),1.5);
+    for(const slot of ["v1","v2"]){
+      await r.api.useSlot(slot);await r.button("Discard slot");
+      assert.equal(statusText(r),"");assert.deepEqual(r.draft().slots[slot].edits,[]);
+    }
+    await r.change("Signal","gain");await r.change("End",2);await r.api.commit();
+    assert.deepEqual(r.draft().slots.v2.edits,[]);
+    assert.deepEqual(r.draft().slots.v3.edits.map(e=>e.value),[3]);
+    assert.deepEqual(errors,[]);r.close();
+  }
+});
+
+test("a save whose answer was lost is taken over by a later source",async t=>{
+  const store=new Map();let r=fixture({store});t.after(()=>r.close());await r.open();
+  sceneInput(r);await r.api.seek(500);await r.change("Destination","Keyframe");
+  await r.pick(r.canvas,300,150);await drag(r,handle(r,"x"),20,0);
+  r.respond=()=>{throw Error("response lost");};await assert.rejects(r.api.commit(),/response lost/);
+  const program=JSON.parse(r.root.getAttribute("data-gosx-motion-program"));r.close();
+  program.signals.find(s=>s.id==="keys").frames=undefined;
+  const later="c".repeat(64);
+  r=fixture({store,program,source(o){for(const site of [o.program,...Object.values(o.signals)]) site.sha256=later;}});
+  await r.open();assert.match(statusText(r),/does not fit/);
+  await r.api.commit();
+  assert.match(statusText(r),/^Saved 1 source edits/);assert.deepEqual(r.draft().slots.v1.edits,[]);
+});
+
+test("a page that is older than its source asks for a reload and shows a retried save",async t=>{
+  const store=new Map();let r=fixture({store});t.after(()=>r.close());await r.open();
+  await r.change("Signal","keys");await r.change("Key",1);await r.change("Key value","[1,2,3]");
+  await r.api.useSlot("v2");await r.change("Signal","gain");await r.change("End",5);
+  r.respond=()=>{throw Error("response lost");};await assert.rejects(r.api.commit(),/response lost/);
+  const draft=r.draft(), program=JSON.parse(r.root.getAttribute("data-gosx-motion-program"));r.close();
+  program.signals.find(s=>s.id==="keys").frames.pop();
+  r=fixture({store,program,older:true,source(o){for(const site of [o.program,...Object.values(o.signals)]) site.sha256="c".repeat(64);}});
+  await r.open();await r.api.useSlot("v1");
+  assert.match(statusText(r),/does not fit.*Reload before saving/);assert.doesNotMatch(statusText(r),/Discard/);
+  await assert.rejects(r.api.commit(),/Reload before saving/);
+  assert.deepEqual(r.draft().slots,draft.slots);
+  await r.api.useSlot("v2");await r.change("Signal","gain");
+  await r.api.commit();assert.equal(String(r.control("End").value),"5");assert.deepEqual(r.draft().slots.v2.edits,[]);
+});
+
+test("a value that stops the program is refused and the slot keeps its edits",async t=>{
+  const program={version:1,id:"studio",signals:[{id:"gain",kind:"tween",from:0,to:1,duration:1},{id:"other",kind:"tween",from:0,to:1,duration:1}],
+    bindings:[{signal:"gain",target:"style",selector:"#target",property:"opacity"}]};
+  for(const editable of [true,false]){
+    const r=fixture({program,source(o){o.signals.other.editable=editable;}});t.after(()=>r.close());await r.open();
+    await r.change("Signal","gain");await r.change("End",4);
+    r.respond=()=>{throw Error("offline");};await assert.rejects(r.api.commit(),/offline/);
+    const draft=r.draft();
+    await r.change("Signal","other");await r.change("Duration (s)",100000);
+    assert.equal(statusText(r),"motion transport duration");
+    assert.equal(String(r.control("Duration (s)").value),"1");assert.deepEqual(r.draft(),draft);
+    await r.api.seek(500);assert.equal(Number(r.target.style.opacity),2);
+    // Longer than the source: the playhead stays where it is.
+    await r.change("Duration (s)",5);await r.api.seek(4000);await r.change("Duration (s)",100000);
+    assert.equal(r.draft().playheadMs,4000);assert.equal(String(r.control("Duration (s)").value),"5");
+  }
+});
+
+test("array fields take only a value of the shape in the source",async t=>{
+  const store=new Map();let r=fixture({store,stagger:true});t.after(()=>r.close());await r.open();
+  await r.change("Signal","keys");
+  const grid="Grid [columns, rows]";
+  for(const [label,values] of Object.entries({
+    [grid]:["5","[5]","[5,1,1]","[5,null]","null","{}","\"12\"","columns"],
+    "Key value":["5","[1,2]","[1,2,\"3\"]","null"],
+    "Outgoing ease [x1, y1, x2, y2]":["5","[0,0,1]","[0,0,1,null]"],
+  })) for(const value of values){
+    await r.change(label,value);
+    assert.deepEqual(r.draft().slots.v1.edits,[],label+" took "+value);
+    assert.match(statusText(r),/^Enter \d numbers in brackets$/);
+  }
+  await r.change("Key value","[1,2,3]");await r.change(grid,"[2,2]");
+  assert.deepEqual(r.draft().slots.v1.edits.map(e=>[e.field,e.value]),[["frames[0].value",[1,2,3]],["stagger.grid",[2,2]]]);
+  // Older versions saved values of another shape. Each one can be corrected.
+  const draft=r.draft();
+  for(const [key,columns] of [[5,5],[[1,2],[4]],[[1],[5,1,1]]]){
+    r.close();
+    draft.slots.v1.edits[0].value=key;draft.slots.v1.edits[1].value=columns;
+    store.set([...store.keys()][0],JSON.stringify(draft));
+    r=fixture({store,stagger:true});const errors=errorLog(r);await r.open();
+    await r.change("Signal","keys");
+    assert.deepEqual([grid,"Key value"].map(label=>String(r.control(label).value)),[columns,key].map(v=>JSON.stringify(v)));
+    await r.change("Key value","[3,2,1]");await r.change(grid,"[3,1]");
+    assert.deepEqual(r.draft().slots.v1.edits.map(e=>e.value),[[3,2,1],[3,1]]);assert.deepEqual(errors,[]);
+  }
+  await r.api.commit();assert.deepEqual(r.draft().slots.v1.edits,[]);
+});
+
 test("standalone spring targets and implicit timeline duration follow active edits",async t=>{
   const program={version:1,id:"studio",signals:[{id:"s",kind:"spring",from:0,to:1},
     {id:"t",kind:"tween",from:0,to:1,duration:1}],bindings:[
@@ -687,7 +925,7 @@ test("lost save responses retry identical bytes and changed batches get fresh ke
 // The same entry point exercises native hit testing, DOMMatrix and pointer capture
 // when run by the repository's Chrome runner.
 if (process.env.GOSX_E2E_CHROME || process.env.GPU_CHROME_ENDPOINT) test("Chrome · pointer gestures on an offset scene and transformed DOM",async t=>{
-  const {chromium}=await import(process.env.GOSX_PLAYWRIGHT_CORE || "playwright-core");
+  const {chromium}=await import(process.env.GOSX_PLAYWRIGHT_CORE || "../client/runtime/node_modules/playwright-core/index.mjs");
   const browser=process.env.GPU_CHROME_ENDPOINT ? await chromium.connectOverCDP(process.env.GPU_CHROME_ENDPOINT) :
     await chromium.launch({executablePath:process.env.GOSX_E2E_CHROME,headless:true});
   t.after(()=>browser.close());
@@ -742,9 +980,11 @@ if (process.env.GOSX_E2E_CHROME || process.env.GPU_CHROME_ENDPOINT) test("Chrome
     if(ms===750) samples.push(await page.locator("#target").evaluate(el=>[Number(el.style.opacity),document.querySelector("#scene").__gosxScene3DHandle.getAnimationClock().timeSeconds]));
   }
   assert.deepEqual(samples,[[.75,.75],[.75,.75]]);
-  async function pick(selector){
+  async function pick(selector,name){
     await page.getByRole("button",{name:"Pick target"}).click();
     await page.locator(selector).click();
+    // The handles of the last target stay until the new ones replace them.
+    await page.locator(".ln-motion-status",{hasText:"Selected "+name}).waitFor();
   }
   async function pointer(dx,dy,cancel){
     const b=await page.getByRole("button",{name:"Position X",exact:true}).boundingBox();
@@ -754,11 +994,11 @@ if (process.env.GOSX_E2E_CHROME || process.env.GPU_CHROME_ENDPOINT) test("Chrome
     if(cancel)await page.keyboard.press("Escape");
     await page.mouse.up();await page.evaluate(()=>new Promise(r=>requestAnimationFrame(r)));
   }
-  await pick("#scene canvas");await pointer(20,0,false);
+  await pick("#scene canvas","mesh");await pointer(20,0,false);
   const position=()=>page.locator("#scene").evaluate(el=>el.__gosxScene3DState.objects.get("mesh").x);
   assert.ok(Math.abs(await position()-1)<.01);
   await pointer(20,0,true);assert.ok(Math.abs(await position()-1)<.01);
-  await pick("#target");await pointer(0,20,true);
+  await pick("#target","target");await pointer(0,20,true);
   assert.deepEqual(await page.locator("#target").evaluate(el=>[el.style.transform,el.style.getPropertyPriority("transform")]),["rotateZ(90deg)","important"]);
   await pointer(0,20,false);
   const dragged=await page.locator("#target").evaluate(el=>el.style.transform);
@@ -770,5 +1010,11 @@ if (process.env.GOSX_E2E_CHROME || process.env.GPU_CHROME_ENDPOINT) test("Chrome
   },savedStyle),dragged);
   await page.evaluate(()=>window.__gosx_inspector.motion.useSlot("v2"));
   assert.deepEqual(await page.locator("#target").evaluate(el=>[el.style.transform,el.style.getPropertyPriority("transform")]),[dragged,"important"]);
+  await pick("#scene canvas","mesh");
+  await page.locator("#scene").evaluate(el=>{el.__gosxScene3DState.objects.delete("mesh");window.dispatchEvent(new Event("scroll"));});
+  assert.equal(await page.locator(".ln-motion-gizmo").count(),0);
+  await pick("#target","target");
+  await page.locator("#target").evaluate(el=>{el.replaceWith(el.cloneNode(true));window.dispatchEvent(new Event("scroll"));});
+  assert.equal(await page.locator(".ln-motion-gizmo").count(),0);
   assert.deepEqual(errors,[]);
 });
