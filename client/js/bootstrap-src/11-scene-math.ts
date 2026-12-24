@@ -1063,6 +1063,16 @@
       }
     }
 
+    // As in the hairline passes. A selection outline has a color of its own.
+    for (const object of bundle && bundle.objects || []) {
+      const opacity = object.outline ? 1 : sceneMaterialOpacity(bundle.materials && bundle.materials[object.materialIndex]);
+      const end = (object.vertexOffset + object.vertexCount) * 8;
+      for (let index = object.vertexOffset * 8 + 3; index < end; index += 4) {
+        colorsA[index] *= opacity;
+        colorsB[index] *= opacity;
+      }
+    }
+
     scratch.opaqueIndexCount = opaqueIdx;
     scratch.alphaIndexCount = alphaIdx;
     scratch.additiveIndexCount = additiveIdx;
