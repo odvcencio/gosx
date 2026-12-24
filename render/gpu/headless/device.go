@@ -635,7 +635,9 @@ func (r *RenderPassEncoder) Draw(vertexCount, instanceCount, firstVertex, firstI
 	if r.bindGroup != nil {
 		if dst, ok := r.postDestination(); ok {
 			if r.desc.Label == "bundle.postfx.temporal" && r.resolveTemporal(dst) ||
-				r.desc.Label == "bundle.reflections.trace" && r.traceReflections(dst) {
+				r.desc.Label == "bundle.reflections.trace" && r.traceReflections(dst) ||
+				r.desc.Label == "bundle.occlusion.gather" && r.gatherOcclusion(dst) ||
+				r.desc.Label == "bundle.occlusion.blend" && r.blendOcclusion(dst) {
 				return
 			}
 			if shade := r.postFragment(dst); shade != nil {

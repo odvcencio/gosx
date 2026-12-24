@@ -65,6 +65,8 @@
   - Meshes that move, change their pose or bend with a skeleton take their history along, so their edges stay smooth. Groups of instances do so with `TrackInstances`, as in the browser. Behind a moving see-through mesh the history counts less.
 - **Screen-space reflections in the native renderer (`render/bundle`):**
   - `scene.SSR` runs in native scenes, previews and posters, with every setting of the browser. Before, native scenes reported the effect and left it out. Polished surfaces mirror what the picture shows; normal maps bend the reflection and roughness fades it. Listed before `scene.TAA`, the history smooths its noise. In native scenes, an effect that is listed before `scene.TAA` now runs before it.
+- **Ambient occlusion with a horizon in the native renderer (`render/bundle`):**
+  - `scene.GTAO` runs in native scenes, previews and posters, with every setting of the browser. Before, native scenes reported the effect and left it out. Corners and contacts lose part of their ambient light, direct light stays, and the noise is averaged over the frames. A flat floor seen at a flat angle keeps its light, which it does not in the browser yet.
 - **Bright colors in CPU-rendered 3D pictures (`render/gpu/headless`):**
   - Posters, `gosx scene` and picture tests cut every color at full brightness before tone mapping, which shifted the hue of bright objects and weakened bloom. Half-float targets now keep the bright values, as a GPU does. GPU rendering is unchanged.
 - **Mirrored animated models (`client/runtime/scene3d`):**

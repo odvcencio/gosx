@@ -148,6 +148,8 @@ func postFragmentFor(label string, bg *BindGroup, dst postTarget) postFragment {
 		return newDepthPostFragment(bg, dst, label == "bundle.postfx.ssao")
 	case "bundle.postfx.reflections":
 		return newReflectionFragment(bg, dst)
+	case "bundle.postfx.occlusion":
+		return newGroundTruthFragment(bg, dst)
 	case "bundle.fxaa311":
 		return newFXAAFragment(bg, dst)
 	case "bundle.postfx.temporalStore", "bundle.postfx.final":

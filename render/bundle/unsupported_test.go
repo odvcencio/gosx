@@ -142,10 +142,10 @@ func TestStatsReportUnsupportedFeaturesOfTheLastFrame(t *testing.T) {
 func TestEveryPostEffectKindRunsOrIsReported(t *testing.T) {
 	runs := []string{scene.PostEffectKindTonemap, scene.PostEffectKindBloom, scene.PostEffectKindVignette,
 		scene.PostEffectKindColorGrade, scene.PostEffectKindSSAO, scene.PostEffectKindDOF, scene.PostEffectKindFXAA,
-		scene.PostEffectKindTAA, scene.PostEffectKindSSR}
+		scene.PostEffectKindTAA, scene.PostEffectKindSSR, scene.PostEffectKindGTAO}
 	missing := []string{scene.PostEffectKindContactShadows, scene.PostEffectKindSMAA,
 		scene.PostEffectKindGodRays, scene.PostEffectKindGrain, scene.PostEffectKindDecals, scene.PostEffectKindMotionBlur,
-		scene.PostEffectKindGTAO, scene.PostEffectKindSharpen, scene.PostEffectKindWBOIT, "notAnEffect", ""}
+		scene.PostEffectKindSharpen, scene.PostEffectKindWBOIT, "notAnEffect", ""}
 	for _, kind := range runs {
 		if notes := PostEffectDiagnostics(engine.RenderBundle{PostEffects: []engine.RenderPostEffect{{Kind: kind}}}); len(notes) != 0 {
 			t.Errorf("%s runs and is reported: %+v", kind, notes)
@@ -181,7 +181,7 @@ func TestRepeatedPostEffectIsReported(t *testing.T) {
 	twice := func(kind string) []engine.RenderPostEffect {
 		return []engine.RenderPostEffect{{Kind: kind, FragmentWGSL: "x"}, {Kind: kind, FragmentWGSL: "x"}}
 	}
-	for _, kind := range []string{"ssao", "dof", "ssr", "vignette", "colorGrade", "bloom", "toneMapping"} {
+	for _, kind := range []string{"ssao", "dof", "ssr", "gtao", "vignette", "colorGrade", "bloom", "toneMapping"} {
 		notes := PostEffectDiagnostics(engine.RenderBundle{PostEffects: twice(kind)})
 		if len(notes) != 1 || notes[0].Code != "scene.native.post_effect_repeated" {
 			t.Errorf("two %s effects: diagnostics = %+v, want one post_effect_repeated", kind, notes)

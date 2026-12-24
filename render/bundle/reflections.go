@@ -2,6 +2,7 @@ package bundle
 
 import (
 	"fmt"
+	"strings"
 
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/render/gpu"
@@ -26,27 +27,12 @@ fn vs_main(@builtin(vertex_index) vid : u32) -> @builtin(position) vec4<f32> {
 }
 `
 
-// reflectionTraceWGSL walks a ray from every pixel through the depth of the scene,
-// like the SSR effect in the browser runtime. A pixel of its target says where the
-// ray hit, in parts of the frame, then the roughness, then how much to trust it.
-// The browser also skips empty stretches with a pyramid of depths, which changes
-// the time but not the result.
-const reflectionTraceWGSL = reflectionCommonWGSL + `
-@group(0) @binding(0) var sceneDepth : texture_depth_2d;
-@group(0) @binding(1) var normalRoughness : texture_2d<f32>;
-@group(0) @binding(2) var<uniform> ssr : ReflectionUniforms;
-
-fn viewPosition(uv : vec2<f32>, depth : f32) -> vec3<f32> {
-  let p = ssr.invProj * vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth * 2.0 - 1.0, 1.0);
+// depthSurfaceWGSL holds the helpers that read a surface from the depth of the
+// scene. uniforms names the block that has invProj.
+func depthSurfaceWGSL(uniforms string) string {
+	return "\n" + strings.ReplaceAll(`fn viewPosition(uv : vec2<f32>, depth : f32) -> vec3<f32> {
+  let p = UNIFORMS.invProj * vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth * 2.0 - 1.0, 1.0);
   return p.xyz / max(abs(p.w), 1e-6) * sign(p.w);
-}
-
-fn project(p : vec3<f32>) -> vec3<f32> {
-  let clip = ssr.proj * vec4<f32>(p, 1.0);
-  if (clip.w <= 0.0001) {
-    return vec3<f32>(-1.0);
-  }
-  return vec3<f32>(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5, clip.z / clip.w * 0.5 + 0.5);
 }
 
 fn depthAt(px : vec2<i32>) -> f32 {
@@ -70,6 +56,26 @@ fn depthNormal(px : vec2<i32>, p : vec3<f32>) -> vec3<f32> {
     return vec3<f32>(0.0, 0.0, 1.0);
   }
   return select(n, -n, dot(n, p) > 0.0) / size;
+}
+`, "UNIFORMS", uniforms)
+}
+
+// reflectionTraceWGSL walks a ray from every pixel through the depth of the scene,
+// like the SSR effect in the browser runtime. A pixel of its target says where the
+// ray hit, in parts of the frame, then the roughness, then how much to trust it.
+// The browser also skips empty stretches with a pyramid of depths, which changes
+// the time but not the result.
+var reflectionTraceWGSL = reflectionCommonWGSL + depthSurfaceWGSL("ssr") + `
+@group(0) @binding(0) var sceneDepth : texture_depth_2d;
+@group(0) @binding(1) var normalRoughness : texture_2d<f32>;
+@group(0) @binding(2) var<uniform> ssr : ReflectionUniforms;
+
+fn project(p : vec3<f32>) -> vec3<f32> {
+  let clip = ssr.proj * vec4<f32>(p, 1.0);
+  if (clip.w <= 0.0001) {
+    return vec3<f32>(-1.0);
+  }
+  return vec3<f32>(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5, clip.z / clip.w * 0.5 + 0.5);
 }
 
 fn inside(s : vec3<f32>) -> bool {
@@ -235,15 +241,7 @@ func effectsBeforeTemporal(all []engine.RenderPostEffect, native []nativePostFXE
 // prepareReflections builds the effect and writes its numbers. drawn is the matrix
 // of the main pass.
 func (r *Renderer) prepareReflections(b engine.RenderBundle, effects []nativePostFXEffect, drawn mat4, depthView gpu.TextureView, width, height int) error {
-	index := -1
-	for i := range effects {
-		if effects[i].kind == nativePostFXReflections {
-			index = i
-		}
-	}
-	if err := r.prepareNormals(b, index >= 0, width, height); err != nil {
-		return err
-	}
+	index := nativeEffectIndex(effects, nativePostFXReflections)
 	if index < 0 {
 		if r.reflectionUniform != nil {
 			r.releaseReflections()
@@ -268,21 +266,43 @@ func (r *Renderer) prepareReflections(b engine.RenderBundle, effects []nativePos
 	return nil
 }
 
-func reflectionUniforms(camera engine.RenderCamera, effect engine.RenderPostEffect, drawn mat4, frame float32, normals bool) (out [reflectionUniformSize]byte) {
+// screenMatrices writes the projection of a frame, its inverse and the view, and
+// returns the inverse of the view. drawn is the matrix of the main pass, so the
+// projection holds the jitter of TAA too.
+func screenMatrices(out []float32, camera engine.RenderCamera, drawn mat4) [16]float64 {
 	view := cameraViewMatrix(camera)
 	inverseView, inverse := mat4Inverse(view), mat4Inverse(drawn)
-	var values [reflectionUniformSize / 4]float32
+	mulInto(out, drawn, inverseView)
+	mulInto(out[16:], view, inverse)
+	copy(out[32:48], view[:])
+	return inverseView
+}
+
+// mulInto writes the product a times b.
+func mulInto(out []float32, a mat4, b [16]float64) {
 	for column := range 4 {
 		for line := range 4 {
-			forward, back := 0.0, 0.0
+			sum := 0.0
 			for k := range 4 {
-				forward += float64(drawn[k*4+line]) * inverseView[column*4+k]
-				back += float64(view[k*4+line]) * inverse[column*4+k]
+				sum += float64(a[k*4+line]) * b[column*4+k]
 			}
-			values[column*4+line], values[16+column*4+line] = float32(forward), float32(back)
+			out[column*4+line] = float32(sum)
 		}
 	}
-	copy(values[32:], view[:])
+}
+
+func nativeEffectIndex(effects []nativePostFXEffect, kind nativePostFXKind) int {
+	for i := range effects {
+		if effects[i].kind == kind {
+			return i
+		}
+	}
+	return -1
+}
+
+func reflectionUniforms(camera engine.RenderCamera, effect engine.RenderPostEffect, drawn mat4, frame float32, normals bool) (out [reflectionUniformSize]byte) {
+	var values [reflectionUniformSize / 4]float32
+	screenMatrices(values[:48], camera, drawn)
 	intensity := effect.Intensity
 	if intensity <= 0 {
 		intensity = float64(postSetting(effect, "intensity", 1, 0, 2))
@@ -338,10 +358,7 @@ func (r *Renderer) ensureReflections(width, height int) error {
 }
 
 func (r *Renderer) bindReflectionTrace(depthView gpu.TextureView) error {
-	normals := r.normalsViews[0]
-	if normals == nil {
-		normals = r.hdrView // the shader reads no normal then
-	}
+	normals := r.normalsInput()
 	if r.reflectionGroups[0] != nil && r.reflectionReads[0] == depthView && r.reflectionNormals == normals {
 		return nil
 	}

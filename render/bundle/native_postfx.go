@@ -17,6 +17,7 @@ const (
 	nativePostFXColorGrade
 	nativePostFXCustom
 	nativePostFXReflections
+	nativePostFXOcclusion
 )
 
 type nativePostFXEffect struct {
@@ -628,6 +629,7 @@ func resolveNativePostFXEffects(b engine.RenderBundle) []nativePostFXEffect {
 	seenVignette := false
 	seenColorGrade := false
 	seenReflections := false
+	seenOcclusion := false
 	for order, effect := range b.PostEffects {
 		known := len(effects)
 		switch strings.ToLower(strings.TrimSpace(effect.Kind)) {
@@ -659,6 +661,12 @@ func resolveNativePostFXEffects(b engine.RenderBundle) []nativePostFXEffect {
 			}
 			seenReflections = true
 			effects = append(effects, nativePostFXEffect{kind: nativePostFXReflections})
+		case "gtao":
+			if seenOcclusion {
+				continue
+			}
+			seenOcclusion = true
+			effects = append(effects, nativePostFXEffect{kind: nativePostFXOcclusion})
 		case "vignette":
 			if seenVignette {
 				continue
@@ -811,15 +819,20 @@ func (r *Renderer) recordNativePostFXPasses(enc gpu.CommandEncoder, effects []na
 			} else {
 				bg = r.nativePostFX.colorGradeFromHDR
 			}
-		case nativePostFXReflections:
-			label = "bundle.postfx.reflections"
-			pipeline = r.reflections[1]
+		case nativePostFXReflections, nativePostFXOcclusion:
 			source := r.hdrView
 			if sourceScratch {
 				source = r.nativePostFX.view
 			}
 			var err error
-			if bg, err = r.recordReflectionHits(enc, source, sourceScratch); err != nil {
+			if effect.kind == nativePostFXReflections {
+				label, pipeline = "bundle.postfx.reflections", r.reflections[1]
+				bg, err = r.recordReflectionHits(enc, source, sourceScratch)
+			} else {
+				label, pipeline = "bundle.postfx.occlusion", r.occlusion[2]
+				bg, err = r.recordOcclusion(enc, source, sourceScratch)
+			}
+			if err != nil {
 				return nil, false, err
 			}
 		case nativePostFXCustom:

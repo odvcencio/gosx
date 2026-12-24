@@ -94,6 +94,8 @@ func nativePostEffectKind(kind string) string {
 		return "taa"
 	case "ssr":
 		return "ssr"
+	case "gtao":
+		return "gtao"
 	case "custompost":
 		return "custompost"
 	}

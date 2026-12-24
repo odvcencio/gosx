@@ -58,6 +58,7 @@ type Renderer struct {
 	unlitPipeline gpu.RenderPipeline
 	blendedLayer
 	reflectionLayer
+	occlusionLayer
 	worldLineLayer
 	wideLineLayer
 	temporalLayer
@@ -315,6 +316,8 @@ const (
 	postSlotTemporal
 	postSlotTemporalStore
 	postSlotReflectionHits
+	postSlotOcclusionGather
+	postSlotOcclusionBlend
 	postPassSlotCount
 )
 
@@ -786,6 +789,7 @@ func (r *Renderer) Destroy() {
 	}
 	r.blended.destroy()
 	r.destroyReflections()
+	r.destroyOcclusion()
 	for _, pipeline := range r.surfacePipelines {
 		if pipeline != nil {
 			pipeline.Destroy()
@@ -1047,7 +1051,14 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if err := r.bindEnvironment(env); err != nil {
 		return err
 	}
-	// Its normals pass copies the scene bind groups, so it follows them.
+	// The pass of the normals copies the scene bind groups, so it follows them.
+	needNormals := nativeEffectIndex(nativePostFX, nativePostFXReflections) >= 0 || nativeEffectIndex(nativePostFX, nativePostFXOcclusion) >= 0
+	if err := r.prepareNormals(b, needNormals, width, height); err != nil {
+		return err
+	}
+	if err := r.prepareOcclusion(b, nativePostFX, viewProj, depthView, width, height); err != nil {
+		return err
+	}
 	if err := r.prepareReflections(b, nativePostFX, viewProj, depthView, width, height); err != nil {
 		return err
 	}
@@ -1267,6 +1278,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	r.device.Queue().Submit(r.submitScratch[:]...)
 	r.submitScratch[0] = nil
 	r.keepTemporal()
+	r.keepOcclusion()
 	// The submitted commands now own the transient pass buffers' last use;
 	// unkeyed passes are re-uploaded next frame, so release them here.
 	r.releaseTransientPassBuffers()

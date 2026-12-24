@@ -206,7 +206,7 @@ func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
 			scene.Points{ID: "stars", Count: 1, Positions: []scene.Vector3{{}}},
 			scene.Sprite{ID: "flag", Src: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGM4Mc3GZtoJxjybaRo9RwAqIwXu7gJnSAAAAABJRU5ErkJggg=="},
 		),
-		PostFX: scene.PostFX{Effects: []scene.PostEffect{scene.SSR{}, scene.TAA{}}},
+		PostFX: scene.PostFX{Effects: []scene.PostEffect{scene.GTAO{}, scene.SSR{}, scene.TAA{}}},
 	}, preview.Options{})
 	// The box is see-through. Add the other three kinds of movers.
 	solid, bent, bentSolid := frame.InstancedMeshes[0], frame.InstancedMeshes[0], frame.InstancedMeshes[0]
@@ -229,7 +229,8 @@ func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
 	for _, label := range []string{"bundle.sky", "bundle.points", "bundle.sprites", "bundle.wideLine.opaque",
 		"bundle.postfx.temporal", "bundle.postfx.temporalStore", "bundle.postfx.final",
 		"bundle.motion", "bundle.motion.mask", "bundle.motion.skinned", "bundle.motion.skinned.mask",
-		"bundle.lit.normals", "bundle.lit.skinned.normals", "bundle.reflections.trace", "bundle.postfx.reflections"} {
+		"bundle.lit.normals", "bundle.lit.skinned.normals", "bundle.reflections.trace", "bundle.postfx.reflections",
+		"bundle.occlusion.gather", "bundle.occlusion.blend", "bundle.postfx.occlusion"} {
 		if !device.built[label] {
 			t.Errorf("the frame builds no pipeline %s", label)
 		}
