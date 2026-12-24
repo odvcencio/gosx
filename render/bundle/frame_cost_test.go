@@ -2,6 +2,7 @@ package bundle
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"unsafe"
@@ -93,6 +94,84 @@ func TestFrameSkipsInstanceUploadForStaticTransforms(t *testing.T) {
 	}
 	if got := countWritesTo(d, "bundle.cull.input:"); got != 1 {
 		t.Fatalf("changed transforms uploads = %d, want 1", got)
+	}
+}
+
+// pairedMoves are moves that a weak hash of the transforms misses. Round numbers
+// and sign changes differ only in the highest bits of a float, a multiply never
+// carries those to other bits, and two such differences cancel. The last move
+// changes one number only.
+var pairedMoves = []struct {
+	name     string
+	from, to [2][3]float64 // positions of two instances
+}{
+	{"through the origin", [2][3]float64{{5, 3, 0}, {0, 0, 9}}, [2][3]float64{{-5, -3, 0}, {0, 0, 9}}},
+	{"two instances trade sides", [2][3]float64{{5, 0, 0}, {-5, 0, 0}}, [2][3]float64{{-5, 0, 0}, {5, 0, 0}}},
+	{"from the origin", [2][3]float64{{0, 0, 0}, {0, 0, 9}}, [2][3]float64{{0, 2, 2}, {0, 0, 9}}},
+	{"along one axis", [2][3]float64{{5, 3, 0}, {0, 0, 9}}, [2][3]float64{{-5, 3, 0}, {0, 0, 9}}},
+}
+
+func atPositions(b engine.RenderBundle, positions [2][3]float64) engine.RenderBundle {
+	mesh := &b.InstancedMeshes[0]
+	mesh.Transforms = slices.Clone(mesh.Transforms)
+	for i, position := range positions {
+		copy(mesh.Transforms[i*16+12:], position[:])
+	}
+	return b
+}
+
+// TestFrameUploadsPairedMoves checks that the picture and the static shadow
+// follow each paired move.
+func TestFrameUploadsPairedMoves(t *testing.T) {
+	for _, move := range pairedMoves {
+		t.Run(move.name, func(t *testing.T) {
+			d := newFakeDevice()
+			r, err := New(Config{Device: d, Surface: fakeSurface{}})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			defer r.Destroy()
+
+			for i, positions := range [][2][3]float64{move.from, move.to} {
+				d.queue.writes = nil
+				b := staticInstanceBundle(2)
+				b.Lights = []engine.RenderLight{{Kind: "directional", Intensity: 1, CastShadow: true, DirectionY: -1}}
+				b.InstancedMeshes[0].StaticShadow = true
+				if err := r.Frame(atPositions(b, positions), 320, 240, float64(i)*0.016); err != nil {
+					t.Fatalf("Frame: %v", err)
+				}
+				if got := countWritesTo(d, "bundle.cull.input:"); got != 1 {
+					t.Errorf("frame %d: instance uploads = %d, want 1", i, got)
+				}
+				if got := countStaticShadowPasses(d.encoders[i]); got != 1 {
+					t.Errorf("frame %d: static shadow passes = %d, want 1", i, got)
+				}
+			}
+		})
+	}
+}
+
+// TestFrameUploadsTransformsChangedInPlace checks that a caller may keep one
+// Transforms slice and change it between frames.
+func TestFrameUploadsTransformsChangedInPlace(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	b := staticInstanceBundle(4)
+	if err := r.Frame(b, 320, 240, 0); err != nil {
+		t.Fatalf("first Frame: %v", err)
+	}
+	d.queue.writes = nil
+	b.InstancedMeshes[0].Transforms[12] = 7
+	if err := r.Frame(b, 320, 240, 0.016); err != nil {
+		t.Fatalf("second Frame: %v", err)
+	}
+	if got := countWritesTo(d, "bundle.cull.input:"); got != 1 {
+		t.Fatalf("instance uploads = %d, want 1", got)
 	}
 }
 

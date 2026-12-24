@@ -264,6 +264,9 @@
   - An animated `InstancedGLBMesh` always draws as one batch per body part and shows the `Color` of each instance. Before, each figure was drawn on its own, without its colour, on pages that load `bootstrap.js`, and on any page where the model file was ready before the renderer.
 - **Damaged compressed data (`scene`):**
   - `scene.DecompressFloat64Array` checks how much data a chunk holds before it reserves memory. Before, two bytes that claimed 134 million values reserved 1 GB on a server and ended a WebAssembly program.
+- **The native renderer draws every moved mesh and line (`render/bundle`):**
+  - Some moves were not drawn until something else in the mesh changed, because the check for changes missed them. They were moves between round positions or through the origin, for example an instanced mesh from (0, 0, 0) to (2, 2, 0) or from (5, 3, 0) to (-5, -3, 0), and two instances that traded sides. Objects that turned half round at the origin, lines that did so or moved, and lines with a new color, could keep the old picture too. A static shadow could stay behind in the same way, also after a plain move of an object.
+  - To see every move, the renderer now keeps a copy of the instance transforms it uploaded, 128 bytes per instance.
 - **Blank expressions on server pages (`route`, `internal/exprmethod`):**
   - String, collection and conversion methods, such as `{data.name.ToUpper()}`, rendered nothing outside islands.
 - **Excluded folders in public files (`cmd/gosx`):**

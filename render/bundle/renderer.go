@@ -791,8 +791,8 @@ func (r *Renderer) Destroy() {
 //
 // A steady-state frame allocates nothing on the Go heap. prepareMeshStates
 // caches every per-mesh key, resource, and material across frames, and
-// recordCullPass fingerprints the instance transforms so unchanged geometry
-// costs no upload.
+// recordCullPass compares the instance transforms with the last upload, so
+// unchanged geometry costs no upload.
 //
 // Pre-batched Passes data (legacy) still goes through the unlit pipeline and
 // does not cast shadows — R3 revisits this when the pass data grows normals.
@@ -1386,10 +1386,9 @@ func (r *Renderer) runExternalPasses(enc gpu.CommandEncoder, phase compute.PassP
 // and dispatches the culling compute shader for every InstancedMesh in the
 // bundle. The compacted output + draw args land in GPU buffers that the
 // main pass reads later via DrawIndirect.
-// The instance upload is fingerprinted: a mesh whose transforms did not change
-// since the last frame keeps the bytes already resident in its input buffer.
-// Static geometry therefore costs one hash pass over the source transforms and
-// no upload at all.
+// A mesh whose transforms did not change since the last frame keeps the bytes
+// already resident in its input buffer. Static geometry therefore costs one
+// comparison of the source transforms and no upload at all.
 func (r *Renderer) recordCullPass(enc gpu.CommandEncoder, b engine.RenderBundle, frustum [6][4]float32, cascades cascadeData) error {
 	if len(r.meshStates) == 0 {
 		return nil
@@ -1413,14 +1412,11 @@ func (r *Renderer) recordCullPass(enc gpu.CommandEncoder, b engine.RenderBundle,
 		drawable++
 		cull := st.cull
 		transforms := b.InstancedMeshes[i].Transforms
-		hash := instanceTransformHash(transforms, st.instanceCount, st.pickBase)
-		if !cull.haveUpload || cull.uploadedHash != hash || cull.uploadedCount != st.instanceCount {
+		if !cull.holds(transforms, st.instanceCount, st.pickBase) {
 			records := r.instanceScratch(st.instanceCount * instanceRecordStride)
 			instanceRecordInto(records, transforms, st.instanceCount, st.pickBase)
 			r.device.Queue().WriteBuffer(cull.inputBuf, 0, records)
-			cull.uploadedHash = hash
-			cull.uploadedCount = st.instanceCount
-			cull.haveUpload = true
+			cull.remember(transforms, st.instanceCount, st.pickBase)
 		}
 		r.device.Queue().WriteBuffer(cull.drawArgsBuf, 0, r.drawArgsResetBytes(uint32(st.vertexCount)))
 		// Pass the live instance count so the kernel bounds its threads on
