@@ -47,7 +47,7 @@ type placement struct {
 type section struct {
 	deferredBlock
 	started, placed, done bool
-	html, delta           string
+	html, delta, scripts  string
 }
 
 // newPlacement reads what r and its page registered so far, or returns nil when
@@ -539,7 +539,7 @@ func (p *placement) start(ctx context.Context, all bool) {
 // resolved takes a finished section. It waits when nothing shows it yet.
 func (p *placement) resolved(chunk deferredChunk) {
 	s := &p.sections[chunk.index]
-	s.done, s.html, s.delta = true, chunk.html, chunk.delta
+	s.done, s.html, s.delta, s.scripts = true, chunk.html, chunk.delta, chunk.scripts
 	if s.placed {
 		p.ready = append(p.ready, chunk.index)
 	}
@@ -567,8 +567,8 @@ func (p *placement) stream(ctx context.Context, w http.ResponseWriter, flusher h
 				p.ready = p.ready[1:]
 				part := basepath.HTML(p.basePath, s.html)
 				s.html = ""
-				io.WriteString(w, renderDeferredChunk(s.id, part, nonce)+renderManifestDelta(s.id, s.delta, nonce))
-				s.delta = ""
+				io.WriteString(w, renderDeferredChunk(s.id, part, nonce)+basepath.HTML(p.basePath, s.scripts)+renderManifestDelta(s.id, s.delta, nonce))
+				s.delta, s.scripts = "", ""
 				wrote = true
 				p.open--
 				p.see(part)

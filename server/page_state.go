@@ -528,7 +528,7 @@ func (s *PageState) DeferStateWithOptions(opts DeferredOptions, fallback gosx.No
 		return fallback
 	}
 	registry := s.DeferredRegistry()
-	s.Runtime().EnableBootstrap()
+	s.Runtime().enableLateSections()
 	return registry.section(opts, fallback, deferredBlock{resolveState: resolve, registry: registry})
 }
 
@@ -548,6 +548,14 @@ func (s *PageState) fork(scope string) *PageState {
 	defer parent.mu.Unlock()
 	child.runtime = &PageRuntime{renderer: parent.renderer.Fork(scope)}
 	return child
+}
+
+// lateScripts returns the script tags that the manifest of a section needs and
+// the page does not load.
+func (s *PageState) lateScripts() string {
+	s.runtime.mu.Lock()
+	defer s.runtime.mu.Unlock()
+	return s.runtime.renderer.ForkScriptsWithNonce(s.nonce)
 }
 
 // manifestDelta returns the manifest of what a section registered on its own

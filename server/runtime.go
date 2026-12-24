@@ -93,6 +93,17 @@ func (r *PageRuntime) EnableBootstrap() {
 	}
 }
 
+// enableLateSections opts the page into the runtime that starts what a streamed
+// section registers on its own state.
+func (r *PageRuntime) enableLateSections() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.active = true
+	if r.renderer != nil {
+		r.renderer.EnableLateSections()
+	}
+}
+
 // EnableIslandProgramPreload opts this page into fetching island programs
 // during HTML parsing. Pages without this opt-in keep prefetch hints.
 func (r *PageRuntime) EnableIslandProgramPreload() {

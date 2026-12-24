@@ -239,3 +239,54 @@ func TestLegacyDeferredResolversShareRuntimeSafely(t *testing.T) {
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// TestDeferredStateLoadsWhatLateIslandsNeed is for a page whose only island is
+// in a streamed section. The lite runtime cannot start it, and the scripts of
+// the island are not on the page either.
+func TestDeferredStateLoadsWhatLateIslandsNeed(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "build", "bootstrap.js"), []byte("//"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app := New()
+	app.SetRuntimeRoot(root)
+	page := func(shell bool) func(*Context) gosx.Node {
+		return func(ctx *Context) gosx.Node {
+			ctx.SetNonce("n0nce")
+			var head gosx.Node
+			if shell {
+				head = ctx.Runtime().Island(program.CounterProgram(), nil)
+			}
+			return gosx.El("main", head, ctx.DeferState(gosx.Text("wait"), func(state *PageState) (gosx.Node, error) {
+				return state.Runtime().Island(program.CounterProgram(), nil), nil
+			}))
+		}
+	}
+	app.Page("GET /bare", page(false))
+	app.Page("GET /shell", page(true))
+	handler := app.Build()
+	for path, late := range map[string]int{"/bare": 1, "/shell": 0} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		head, section, ok := strings.Cut(w.Body.String(), "data-gosx-stream-template")
+		if !ok {
+			t.Fatalf("%s streamed no section: %s", path, w.Body.String())
+		}
+		if !strings.Contains(head, `data-gosx-bootstrap-mode="full"`) || !strings.Contains(head, `data-gosx-script="patch"`) {
+			t.Errorf("%s does not load the full runtime and patch.js: %s", path, head)
+		}
+		if got := strings.Count(head, `data-gosx-script="wasm-exec"`); got != 1-late {
+			t.Errorf("%s loads wasm_exec.js %d times with the page, want %d", path, got, 1-late)
+		}
+		scripts, _, _ := strings.Cut(section, "data-gosx-manifest-delta")
+		if got := strings.Count(scripts, `<script data-gosx-script="wasm-exec" src="`); got != late {
+			t.Errorf("%s loads wasm_exec.js %d times before the manifest of the section, want %d: %s", path, got, late, section)
+		}
+		if late > 0 && !strings.Contains(scripts, `nonce="n0nce"`) {
+			t.Errorf("%s: the script has no nonce: %s", path, scripts)
+		}
+	}
+}

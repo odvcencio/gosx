@@ -153,7 +153,7 @@
       pendingManifest = delta;
       pendingEngineReuseIDs = new Set();
       pendingIsNavigationBootstrap = false;
-      await loadRuntime(delta.runtime);
+      await gosxRuntime.loader.load(delta.runtime, delta);
       return;
     }
     if (manifestNeedsRuntimeBridge(delta) && !runtimeReady()) {
@@ -166,7 +166,6 @@
       gosxHost.hubs.connectAll(delta),
       gosxHost.controllers.mountAll(delta),
     ]);
-    document.dispatchEvent(new CustomEvent("gosx:manifest-delta", { detail: delta }));
   }
 
   window.__gosx.applyManifestDelta = applyManifestDelta;

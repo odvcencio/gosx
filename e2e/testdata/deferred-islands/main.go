@@ -5,7 +5,7 @@
 //     runtime has booted, so the manifest delta applies to a running runtime.
 //   - /before-boot has a shell island and a block that resolves at once, so
 //     the delta script runs before the runtime has booted and queues.
-//   - /bare has no shell island: the page boots the bootstrap runtime only,
+//   - /bare has no shell island, so nothing but the section needs the runtime,
 //     and the delta has to load the island runtime itself.
 package main
 

@@ -136,6 +136,10 @@ type Renderer struct {
 	// to its hashed public chunk URL, filled by ApplyBuildManifest.
 	featureChunkPaths map[string]string
 	bootstrapOnly     bool
+	// lateSections is set when a streamed section can bring entries of its own.
+	lateSections bool
+	// pagePlan is, on a Fork, what the page of the section loads itself.
+	pagePlan *clientRuntimePlan
 }
 
 type programAsset struct {
@@ -269,6 +273,8 @@ func NewRenderer(bundleID string) *Renderer {
 // the page it already booted.
 func (r *Renderer) Fork(scope string) *Renderer {
 	f := *r
+	plan := r.clientRuntimePlan()
+	f.pagePlan, f.lateSections = &plan, false
 	f.manifest = hydrate.NewManifest()
 	f.manifest.SetIDScope(scope)
 	f.manifest.Runtime = r.manifest.Runtime
@@ -280,6 +286,25 @@ func (r *Renderer) Fork(scope string) *Renderer {
 	f.runtimeVariants = maps.Clone(r.runtimeVariants)
 	f.featureChunkPaths = maps.Clone(r.featureChunkPaths)
 	return &f
+}
+
+// ForkScriptsWithNonce returns the script tags that the entries of a Fork need
+// and its page does not load. Write them before the manifest of the fork. They
+// have no defer attribute, so they have run when the browser reads that manifest.
+func (r *Renderer) ForkScriptsWithNonce(nonce string) string {
+	if r == nil || r.pagePlan == nil {
+		return ""
+	}
+	var b strings.Builder
+	write := func(needed, loaded bool, name, path string) {
+		if needed && !loaded && path != "" {
+			fmt.Fprintf(&b, `<script data-gosx-script="%s" src="%s"%s></script>`, name, html.EscapeString(path), r.runtimeScriptAttrs(path, nonce))
+		}
+	}
+	plan := r.clientRuntimePlan()
+	write(plan.StandardGoWASMExec, r.pagePlan.StandardGoWASMExec, "standard-go-wasm-exec", r.standardGoWASMExecPath)
+	write(plan.WASMExec, r.pagePlan.WASMExec, "wasm-exec", r.wasmExecPath)
+	return b.String()
 }
 
 // HasManifestEntries reports whether anything was registered on the manifest.
@@ -2864,6 +2889,16 @@ func (r *Renderer) EnableBootstrap() {
 	r.bootstrapOnly = true
 }
 
+// EnableLateSections marks the page as one where a streamed section can bring
+// islands, engines, hubs or controllers of its own (see Fork). The page then
+// loads the runtime that can start them, also when it has none itself.
+func (r *Renderer) EnableLateSections() {
+	if r == nil {
+		return
+	}
+	r.bootstrapOnly, r.lateSections = true, true
+}
+
 // Checksum computes a content hash for cache invalidation.
 func Checksum(data []byte) string {
 	h := sha256.Sum256(data)
@@ -2909,7 +2944,7 @@ func (r *Renderer) clientRuntimePlan() clientRuntimePlan {
 	if bootstrap {
 		mode = "full"
 	}
-	if r.bootstrapOnly && !previewRelay && islands == 0 && computeIslands == 0 && engines == 0 && hubs == 0 && controllers == 0 && features == 0 {
+	if r.bootstrapOnly && !r.lateSections && !previewRelay && islands == 0 && computeIslands == 0 && engines == 0 && hubs == 0 && controllers == 0 && features == 0 {
 		mode = "lite"
 	}
 	// Preview-only pages need the shared signal bridge without island programs.
@@ -2937,7 +2972,7 @@ func (r *Renderer) clientRuntimePlan() clientRuntimePlan {
 		SharedRuntime:      previewNeedsRuntime || vmIslands || computeIslands > 0 || sharedEngine || kernelEngine || monolithBridge,
 		WASMExec:           previewNeedsRuntime || vmIslands || computeIslands > 0 || sharedEngine || kernelEngine || monolithBridge,
 		StandardGoWASMExec: r.hasGoWASMEngines(),
-		Patch:              islands > 0,
+		Patch:              islands > 0 || r.lateSections,
 		PreviewRelay:       previewRelay,
 	}
 }

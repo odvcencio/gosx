@@ -54,7 +54,7 @@ func TestDeferredIslandsHydrate(t *testing.T) {
 			page.navigate(t, baseURL+tc.path)
 			page.waitFor(t, `!!document.querySelector('#late-counter')`, 30*time.Second, "streamed island markup")
 			if tc.shell {
-				page.waitFor(t, `!!window.__gosx?.islands?.get(document.querySelector('#shell-counter')?.id)`, 30*time.Second, "shell island hydrated")
+				page.waitFor(t, `!!window.__gosx?.islands?.get(document.querySelector('#shell-counter')?.closest('[data-gosx-island]')?.id)`, 30*time.Second, "shell island hydrated")
 			}
 			// Hydrated means the runtime owns the island root, not only that the
 			// server markup is present.

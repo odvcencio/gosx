@@ -63,7 +63,7 @@
 - **Islands and engines in streamed sections (`server`, `island`, `hydrate`):**
   - `ctx.DeferState` and `ctx.SuspenseState` stream a section whose islands, engines, hubs and controllers start in the browser. The resolver gets its own `*server.PageState`; register them on `state.Runtime()`. `DeferStateWithOptions` and `SuspenseStateWithOptions` take the same options as `DeferWithOptions`.
   - In a `ctx.Defer` or `ctx.Suspense` resolver, an island registered on the runtime of the page still shows its HTML but does not start, because the page manifest was sent before. The server now logs this once for a page.
-  - New for custom renderers: `hydrate.Manifest.SetIDScope` and `island.Renderer.Fork`.
+  - New for custom renderers: `hydrate.Manifest.SetIDScope`, and `EnableLateSections`, `Fork` and `ForkScriptsWithNonce` on `island.Renderer`.
 - **Pull request checks (`.github`, `scripts`):**
   - CI now refuses a pull request with an unexplained break of the exported API, a dependency without a reason, a new known vulnerability, new dead code, a commit that does not build, or a fix without a test that failed before.
   - There is a pull request template, and forms for bug and rendering reports. `CONTRIBUTING.md` has the setup and first steps, and `SECURITY.md` says how to report a vulnerability in private.

@@ -207,6 +207,8 @@ type deferredChunk struct {
 	html   string
 	// delta is the manifest of what a DeferredStateResolver registered.
 	delta string
+	// scripts are the tags that delta needs and the page does not have.
+	scripts string
 }
 
 // StreamShell writes and flushes <head> and shell HTML immediately without
@@ -555,7 +557,9 @@ func resolveDeferred(block deferredBlock, state *PageState) deferredChunk {
 	}
 	chunk.html = html.String()
 	if !failed && state != nil {
-		chunk.delta = state.manifestDelta(chunk.html)
+		if chunk.delta = state.manifestDelta(chunk.html); chunk.delta != "" {
+			chunk.scripts = state.lateScripts()
+		}
 	}
 	return chunk
 }
