@@ -1271,7 +1271,9 @@ func (e *externalImporter) load(ctx context.Context, moduleDir string, paths []s
 		}
 		return
 	}
-	if err != nil {
+	// Go 1.28 exits with status 1 when a listed package has a type error, also
+	// with -e, but still prints every package.
+	if exit, ok := err.(*exec.ExitError); err != nil && (!ok || exit.ExitCode() != 1) {
 		return
 	}
 	decoder := json.NewDecoder(bytes.NewReader(out))

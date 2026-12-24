@@ -76,6 +76,41 @@ func TestIslandMapIndexResolvesImportedTypes(t *testing.T) {
 	}
 }
 
+// TestIslandMapIndexSkipsABrokenSiblingImport checks that a type error in one
+// import does not cost an island the types of another. Go 1.28 exits with status
+// 1 for the broken package and still lists them all.
+func TestIslandMapIndexSkipsABrokenSiblingImport(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		"go.mod":           "module example.test/app\n\ngo 1.26\n",
+		"model/types.go":   "package model\ntype Flag bool\n",
+		"broken/broken.go": "package broken\nconst Limit int = \"oops\"\n",
+		"app/other.go":     "package app\nimport \"example.test/app/broken\"\nvar limit = broken.Limit\n",
+		"app/page.gsx":     "package app\nimport model \"example.test/app/model\"\ntype Props struct { M map[string]model.Flag }\n//gosx:island\nfunc Sample(props Props) Node {\nreturn <div>{props.M[\"missing\"]}</div>\n}\n",
+	}
+	for name, body := range files {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := gosx.Compile([]byte(files["app/page.gsx"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Dir, p.PackagePath = filepath.Join(root, "app"), "example.test/app/app"
+	lowered, err := ir.LowerIsland(p, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := island.RenderResolvedHTML(lowered, vm.ResolveInitialTree(lowered, `{"M":{}}`)); got != "<div>false</div>" {
+		t.Fatalf("island rendered %q", got)
+	}
+}
+
 func TestIslandMapIndexRejectsCustomPropsAndKeys(t *testing.T) {
 	for _, tc := range []struct {
 		name, declarations, want string

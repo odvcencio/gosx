@@ -465,6 +465,9 @@ func goCheck(ctx context.Context, pkg *transpile.ParsedPackage, importNames map[
 			return ctxErr
 		}
 		message := strings.TrimSpace(string(out))
+		// Go 1.28 writes "export: " in front of each position. Editors and
+		// people read the position from the start of the line.
+		message = strings.ReplaceAll("\n"+message, "\nexport: ", "\n")[1:]
 		if message == "" {
 			message = err.Error()
 		}

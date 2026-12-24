@@ -281,11 +281,13 @@ func TestColorSpaceForName(t *testing.T) {
 // container comes out LARGER. The builder measures and keeps the smaller of the
 // two, and it records the rejected size so the decision is auditable.
 //
-// The input below is a smooth four-bit gradient, which is exactly the shape that
-// makes the four-byte stride compress better.
+// The input below is a smooth gradient, which is exactly the shape that makes the
+// four-byte stride compress better. The three-channel form is more than 10%
+// larger with the compress/flate of Go 1.26 and with the one that replaced it in
+// Go 1.27, so the test does not depend on which of them built it.
 func TestBuildDropsTheThreeChannelVariantWhenItIsLarger(t *testing.T) {
-	data := srgbPNG(t, 512, 512, func(x, y int) color.NRGBA {
-		return color.NRGBA{R: uint8(x / 4), G: uint8(y / 4), B: uint8((x ^ y) / 4), A: 255}
+	data := srgbPNG(t, 256, 256, func(x, y int) color.NRGBA {
+		return color.NRGBA{R: uint8(x / 2), G: uint8(y), B: uint8((x + y) / 2), A: 255}
 	})
 	result, err := Build(data, BuildOptions{
 		ColorSpace:         SRGB,

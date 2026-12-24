@@ -334,6 +334,11 @@ func islandImportExports(dir string, imports []string) (map[string]string, error
 	}
 	cmd.Env = append(env, "GOWORK=off", "GOFLAGS=", "GOPROXY=off")
 	output, err := cmd.Output()
+	// Go 1.28 exits with status 1 when a listed package has a type error, also
+	// with -e, but still prints every package.
+	if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 1 && len(output) > 0 {
+		err = nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("resolve imported map types using locally available Go dependencies: %w", err)
 	}
