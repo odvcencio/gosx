@@ -29,12 +29,14 @@ physics/...                    kernels      experimental
 physics/verlet                 kernels      experimental
 physics/tile2d                 kernels      experimental
 physics/particles2d            kernels      experimental
+physics/hubrunner              game         experimental
 vessel/...                     kernels      experimental
 field/...                      scene        experimental
 engine/...                     kernels      stable
 assetpipe/...                  kernels      experimental
 assetpipe/navbake              game         experimental
 island/program/...             kernels      stable
+island/aot/...                 scene        stable
 scene/...                      scene        stable
 render/...                     scene        experimental
 ir/...                         scene        experimental

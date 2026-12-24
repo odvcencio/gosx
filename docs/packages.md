@@ -82,7 +82,6 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `motion/animgraph` | experimental | yes | Drives skeletal animation for Scene3D models from Go. |
 | `motion/animgraph/gltfclip` | experimental | yes | Reads animation clip names and durations from a glTF 2.0 asset (.glb or .gltf) so an animgraph.Graph can declare its clips without hand-typed durations. |
 | `physics` | experimental | yes | A deterministic rigid-body simulation. |
-| `physics/hubrunner` | experimental | no | Drives a physics world from a gosx hub through the server-authoritative sim runner. |
 | `physics/particles2d` | experimental | yes | A pooled, seeded CPU particle simulation in 2D. |
 | `physics/tile2d` | experimental | yes | A 2D tile-grid collision and kinematic-mover library. |
 | `physics/verlet` | experimental | yes | A 2D position-based dynamics toolkit: points joined by distance constraints (sticks), with ropes, cloth grids, a polar pendulum, a seeded wind field, and one-way chains for capes and tails. |
@@ -98,6 +97,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `ir` | experimental | yes | Defines the intermediate representation for GoSX components. |
 | `ir/exprcheck` | experimental | yes | Defines target support for scalar expression operations. |
 | `ir/golower` | experimental | yes | Lowers Go source files into program.Program values for the shared VM. |
+| `island/aot` | stable | yes | Defines proved scalar inputs for ahead-of-time island compilation. |
 | `render/boardgpu` | experimental | yes | Turns a Canvas2D board RenderBundle into GPU-drawable form: rect/line/sprite quads in the bundle's World* vertex streams (+ per-object RenderObjects in painter z-order) and the BoardFill Selena material on the flat fills. |
 | `render/bundle` | experimental | yes | GoSX's high-level renderer. |
 | `render/bundle/anim` | experimental | yes | Evaluates animation clips to bone palettes for render bundles. |
@@ -146,7 +146,6 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `hydrate` | internal-use | yes | Defines the hydration manifest and island metadata that connects server-rendered HTML to client-side WASM islands. |
 | `imagepipe` | internal-use | yes | Probes, resizes, and encodes the responsive image variants gosx build writes to buildmanifest.Manifest.Images. |
 | `island` | stable | yes | Provides the island rendering and manifest generation system. |
-| `island/aot` | stable | yes | Defines proved scalar inputs for ahead-of-time island compilation. |
 | `island/perfscan` | stable | yes | Reads script and link references out of rendered page head HTML for the performance asset graph. |
 | `scheduled` | experimental | yes | Provides background-work primitives for the GoSX framework. |
 | `session` | stable | yes | Stores per-visitor state in a signed cookie. |
@@ -212,6 +211,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `netplay/dgram` | experimental | yes | Holds the fixed-slot datagram queue that netplay network transports use between their I/O goroutines and the game loop. |
 | `netplay/hubnet` | experimental | yes | Carries netplay signaling and fallback datagrams over a GoSX hub WebSocket. |
 | `netplay/signal` | experimental | yes | Defines the WebRTC signaling messages that netplay peers exchange over a GoSX hub WebSocket. |
+| `physics/hubrunner` | experimental | no | Drives a physics world from a gosx hub through the server-authoritative sim runner. |
 | `platform/opengame` | experimental | yes | The GoSX adapter for the OpenGame platform (opengame.io). |
 | `room` | experimental | yes | A server for online multiplayer GoSX games. |
 | `room/advance` | experimental | yes | Runs scheduled, per-group jobs for long-running online leagues: "advance the round when every human match is finished, or when the deadline passes". |
