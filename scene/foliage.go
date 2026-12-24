@@ -21,6 +21,9 @@ type FoliageField struct {
 	BaseColor          string
 	TipColor           string
 	SubsurfaceStrength float64
+	// TrampleNodes names scene nodes (meshes or posed nodes) that press the
+	// grass as they move. It has no effect unless TrampleEnabled is set.
+	TrampleNodes []string
 }
 
 // FoliageOption customizes a foliage field. Options are applied in argument order.
@@ -81,6 +84,15 @@ func WithFoliageColors(baseColor, tipColor string) FoliageOption {
 func WithFoliageTrample(radius float64) FoliageOption {
 	return func(field *FoliageField) {
 		field.TrampleRadius = radius
+		field.TrampleEnabled = true
+	}
+}
+
+// WithFoliageTrampleNodes names the scene nodes that press the grass and
+// enables trample response.
+func WithFoliageTrampleNodes(ids ...string) FoliageOption {
+	return func(field *FoliageField) {
+		field.TrampleNodes = append([]string(nil), ids...)
 		field.TrampleEnabled = true
 	}
 }

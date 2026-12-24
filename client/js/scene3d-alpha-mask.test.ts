@@ -14,6 +14,7 @@ const vm = require("node:vm");
 const { stripTypeScriptTypes } = require("node:module");
 const ts = require("../runtime/node_modules/typescript");
 const { loadMaterialOverride } = require("./scene3d-material-override-fixture.ts");
+const { readSceneMountWebGLSource } = require("./scene3d-test-source.ts");
 
 const srcDir = path.join(__dirname, "bootstrap-src");
 const SHARED_API_EXPORT_MARKER = "// Scene3D shared API";
@@ -23,6 +24,7 @@ function readBootstrapSource(name) {
 }
 
 function readRuntimeSource(name) {
+  if (name.endsWith("mount-webgl.ts")) return readSceneMountWebGLSource();
   return fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", name), "utf8");
 }
 

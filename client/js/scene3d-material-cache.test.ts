@@ -27,7 +27,7 @@ async function materialHarness(selena = false, count = 50, renderBundles = true,
   let frame = 0;
   const bundle = () => api.createSceneRenderBundle(640, 480, "#000000",
     { x: 0, y: 0, z: 14, fov: 60, near: 0.05, far: 128 }, api.sceneStateObjectsWithMaterials(state),
-    [], [], [], [], {}, 0, [], [], [], [], [], 0, false, { retainedGeometry: true });
+    [], [], [], [], {}, 0, [], [], [], [], [], 0, false, { retainedGeometry: true, objectBatches: false });
   const render = async (b = bundle()) => {
     const result = harness.renderer.render(b, { width: 640, height: 480 }, { nowMS: frame++ * 16, active: true });
     await flushAsyncWork();

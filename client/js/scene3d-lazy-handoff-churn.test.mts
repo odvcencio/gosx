@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const ts: any = require("../runtime/node_modules/typescript");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
+const { readWebGPULazyDispatchSource } = require("./scene3d-lazy-dispatch-source.ts");
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 function transpile(source: string, fileName: string): string {
@@ -60,7 +61,7 @@ test("lazy GI and path tracer outputs are handed through transparency and post p
     },
   };
   const context = vm.createContext({ window, Array, Boolean, Object, Promise });
-  const dispatchSource = findRendererModule((source) => source.includes("function wgpuLazyPostFrame"));
+  const dispatchSource = readWebGPULazyDispatchSource();
   vm.runInContext(transpile(dispatchSource, "renderer-dispatch.ts"), context);
   const copies: unknown[][] = [];
   const state = { device: {}, postProcessor: { copySceneColor(_encoder: unknown, from: unknown, to: unknown) { copies.push([from, to]); } } };

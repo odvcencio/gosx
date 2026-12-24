@@ -534,7 +534,7 @@ test("static mesh revisions preserve content signatures and invalidate independe
   bundle.staticMeshRevision++;
   const moved = prepare(material);
   assert.notEqual(moved.staticMeshes, cache);
-  assert.notEqual(moved.signature, material.signature);
+  assert.equal(moved.signature, material.signature, "a move keeps the plan");
   const previous = moved.staticMeshes;
   bundle.meshObjects = [{ ...row }];
   const replaced = prepare(moved);

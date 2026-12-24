@@ -24,6 +24,7 @@
       console.warn("[gosx] Scene3D requires a mount element");
       return {};
     }
+    sceneMarkStartup("mount-start");
 
     let props=ctx.props||{};
     const needsExperience=props.experienceRef||props.presentation||props.dayCycle||props.exploration||props.metricsSignal;
@@ -47,19 +48,9 @@
       await ensureSceneGatedFeatureLoaded("vessel", "gosxScene3dVesselUrl", "");
       if (!scene3DFactoryCurrent()) return {};
     }
-    // A spectral ocean needs the FFT chunk; if it cannot load, the renderer keeps the Gerstner ocean.
-    if ((props.scene || props).environment?.ocean?.spectrum || ((props.scene || props).computeGraphs || props.computeGraphs)?.length) { try { await ensureSceneGatedFeatureLoaded("ocean-fft", "gosxScene3dOceanFftUrl", ""); } catch (_e) {} if (!scene3DFactoryCurrent()) return {}; }
     for (const [on, kind, key] of [[sceneShaderWarmupSpec(props), "warmup", "gosxScene3dWarmupUrl"], [props.textAtlases, "text-atlas", "gosxScene3dTextAtlasUrl"], [(props.scene?.deformables || props.deformables)?.some((d: any) => d && d.enabled !== false), "deformable", "gosxScene3dDeformableUrl"]]) if (on) { try { await ensureSceneGatedFeatureLoaded(kind, key, ""); } catch (_e) {} if (!scene3DFactoryCurrent()) return {}; } // opt-in chunks (optional-chunks.ts); a scene draws without them
-    // Warmup may declare a depth effect before it appears in the live chain.
-    const warmupEffects = sceneShaderWarmupSpec(props)?.postEffects;
-    const usesDepthFX = (effect: any) => {
-      const kind = typeof effect === "string" ? effect : effect?.kind;
-      return kind === "decals" || kind === "motionBlur";
-    };
-    if (scenePostEffects(props).some(usesDepthFX) || (Array.isArray(warmupEffects) && warmupEffects.some(usesDepthFX))) {
-      try { await ensureSceneGatedFeatureLoaded("depthfx", "gosxScene3dDepthfxUrl", ""); } catch (_e) {}
-      if (!scene3DFactoryCurrent()) return {};
-    }
+    await sceneLoadRendererFeatures(props);
+    if (!scene3DFactoryCurrent()) return {};
     await sceneLoadLazyChunks(props, { mount });
     const runtimeScene = ctx.runtimeMode === "shared" && Boolean(ctx.programRef);
     function scene3DFactoryCurrent() { return !ctx.isCurrent || ctx.isCurrent(); }
@@ -75,25 +66,19 @@
       if (!scene3DFactoryCurrent()) return {};
     }
     const sceneAttr = (name: any) => "data-gosx-scene3d-" + name;
-    // Probe an explicit WebGPU preference before GPU classification so a
-    // usable WebGPU device needs no throwaway WebGL context.
-    if (scenePrefersWebGPU(props)) {
-      const clusters = (props.scene || props).environment?.clusteredLighting === true ? loadSceneClusteredLights().catch(() => null as any) : null;
-      await clusters;
-      if (!scene3DFactoryCurrent()) return {};
-    }
+    const clusters = scenePrefersWebGPU(props) && (props.scene || props).environment?.clusteredLighting === true ? loadSceneClusteredLights().catch(() => null as any) : null;
     const capability = { ...sceneCapabilityProfile(props), webgpuWaterReady: true };
     const viewportBase = sceneViewportBase(props);
     const adaptiveQuality = createSceneAdaptiveQualityState(props, viewportBase, capability);
-    // Settle decompression and the shared glTF/KTX2 IBL reader before state/resource creation.
-    await settleSceneDecompressFeature(props);
-    if (!scene3DFactoryCurrent()) return {};
-    await settleSceneIBLFeature(props);
-    if (!scene3DFactoryCurrent()) return {};
+    // Independent downloads run side by side: the renderer chunk, the
+    // decompressor, the shared glTF/KTX2 IBL reader and external geometry.
+    // All but the renderer settle before state/resource creation.
+    const workerRequested = props.offscreenWorker === true || props.scene?.offscreenWorker === true;
+    if (!workerRequested) preloadSceneWebGPUBackend(props, capability);
     const mountGeometry = sceneResolveMountGeometry(props, initialRuntimeCommands);
-    if (mountGeometry) {
-      const resolved = await mountGeometry;
-      if (!scene3DFactoryCurrent()) return {};
+    const [, , resolved] = await Promise.all([settleSceneDecompressFeature(props), settleSceneIBLFeature(props), mountGeometry, clusters, sceneLoadMountParts(props)]);
+    if (!scene3DFactoryCurrent()) return {};
+    if (resolved) {
       props = resolved.props;
       initialRuntimeCommands = resolved.commands;
     }
@@ -105,18 +90,28 @@
     // Allocate model texture variants while state remains private.
     sceneState._modelTextureVariantScope = createSceneModelTextureVariantScope(undefined);
     rememberSceneModelTextureVariantScope(sceneState, sceneState._modelTextureVariantScope);
-    const webgpuReady = await ensurePreferredWebGPUBackend(props, capability);
-    capability.webgpuWaterReady = !(props.scene || props).waterSystems?.length || webgpuReady;
+    // The page loads no renderer chunk when a worker takes the canvas. A
+    // worker that fails calls this before the page draws instead.
+    async function loadSceneMainBackends() {
+      const webgpuReady = await ensurePreferredWebGPUBackend(props, capability);
+      capability.webgpuWaterReady = !(props.scene || props).waterSystems?.length || webgpuReady;
+      if (scene3DFactoryCurrent()) await settlePreferredWebGLBackend(props, capability);
+    }
+    const workerPlan = workerRequested ? await sceneOffscreenWorkerPlan(props, capability) : null;
     if (!scene3DFactoryCurrent()) { retireSceneModelTextureVariantScopes(sceneState); return {}; }
     // Settle lazy WebGL and compute before first renderer creation/fallback.
-    await settlePreferredWebGLBackend(props, capability);
-    if (!scene3DFactoryCurrent()) { retireSceneModelTextureVariantScopes(sceneState); return {}; }
-    await settleSceneComputeFeature(sceneState, props);
+    // The backend choice is ordered (WebGPU probe first); compute is not.
+    await Promise.all([
+      workerPlan?.url ? null : loadSceneMainBackends(),
+      settleSceneComputeFeature(sceneState, props),
+    ]);
     if (!scene3DFactoryCurrent()) { retireSceneModelTextureVariantScopes(sceneState); return {}; }
     if (initialRuntimeCommands) {
       await applySceneCommands(sceneState, initialRuntimeCommands);
       if (!scene3DFactoryCurrent()) { retireSceneModelTextureVariantScopes(sceneState); return {}; }
     }
+    if (sceneUsesInput(props, sceneState)) await sceneLoadMountParts(props, sceneState); // focusable nodes
+    if (!scene3DFactoryCurrent()) { retireSceneModelTextureVariantScopes(sceneState); return {}; }
 
     const sceneMountOwner = { m: mount };
     mount.__gosxScene3DOwner = sceneMountOwner;
@@ -199,6 +194,27 @@
     let clockLastFrameMS = NaN;
     const frameOwner = createSceneFrameOwner(); // the engine frame hook and the retained bundle (frame-owner.ts)
     sceneReadinessReset(frameOwner, sceneFrameNowMS());
+    const frameDriver = createSceneFrameDriverHost({
+      takeOver() {
+        if (initHandle != null) { cancelEngineFrame(initHandle); initHandle = null; }
+        initPending = false;
+        cancelFrame();
+        cancelScheduledRender();
+        clearIdleContextRelease();
+        resetSceneFrameClocks();
+        notifySceneRendererLifecycle("frame-driver", false, false);
+        applySceneRenderLoopState("frame-driver");
+      },
+      render(now: number) { renderFrame(now, "frame-driver"); },
+      coveringCamera: sceneViewsCoveringCamera(() => sceneState.camera),
+      handBack() {
+        resetSceneFrameClocks();
+        notifySceneRendererLifecycle("frame-driver-released", false, false);
+        if (!sceneCanRender()) { scheduleIdleContextRelease(); applySceneRenderLoopState(""); return; }
+        scheduleRenderWithViewport("frame-driver-released");
+      },
+    });
+
     let animationPaused = false;
     let animationToggle: any = null;
 
@@ -240,6 +256,10 @@
       if (Array.isArray(sceneState.computeParticles) && sceneState.computeParticles.length > 0) {
         return { wants: true, reason: "compute-particles" };
       }
+      const foliage = sceneState.environment?.foliage; // grass sways on the scene clock
+      if (renderer?.kind === "webgpu" && foliage && foliage.enabled === true && foliage.density !== 0 && (foliage.windStrength !== 0 && foliage.windSpeed !== 0 || foliage.trampleEnabled !== false && foliage.trampleNodes?.length)) return { wants: true, reason: "foliage" };
+      const particles = sceneState.environment?.selenaEffect; // particles move on the scene clock
+      if (renderer?.kind === "webgpu" && particles && particles.enabled === true && particles.speed !== 0) return { wants: true, reason: "selena-effect" };
       if (Array.isArray(sceneState.deformables) && sceneState.deformables.some((d: any) => d && d.enabled !== false)) return { wants: true, reason: "deformable" }; if (sceneState.environment && sceneState.environment.ocean) return { wants: true, reason: "ocean" };
       if (sceneState.environment?.crowds?.length) return { wants: true, reason: "crowd" }; // crowd fans animate on the scene clock (crowd*.ts)
       if (Array.isArray(sceneState.waterSystems) && sceneState.waterSystems.length > 0) {
@@ -387,104 +407,26 @@
     if (!mount.style.position) {
       mount.style.position = "relative";
     }
-    function sceneWorkerBackendSelection() {
-      if (props.offscreenWorker !== true && props.scene?.offscreenWorker !== true) return null;
-      const prefs = {
-        requireWebGL: sceneRequiresWebGL(props),
-        forceWebGL: sceneForcesWebGL(props),
-        preferCanvas: sceneBool(props.preferCanvas, false),
-        preferWebGPU: sceneCapabilityWebGPUPreference(props, capability) === "prefer",
-        offscreenWorker: true,
-      };
-      return chooseSceneBackend(sceneBackendCapsOf(props), prefs, {
-        webgpu: sceneMountWebGPUAvailable(capability), webgl: true,
-      });
-    }
-    function sceneCreateOffscreenWorkerRoute(canvas: any, selectedBackend: any): any {
-      const backend = selectedBackend?.backend;
-      if (backend !== "webgpu-worker" && backend !== "webgl2-worker") {
-        return { canvas, worker: null, backend: backend || "main-thread", fallbackReason: "", ownsCanvas: false, failed: false, ready: Promise.resolve(false) };
-      }
-      const mainThreadBackend = backend === "webgpu-worker" ? "webgpu" : "webgl";
-      let worker: any = null, resolveReady: (ready: boolean) => void = () => {}, resolveDisposed: (() => void) | null = null;
-      let readyTimer: ReturnType<typeof setTimeout> | null = null, disposeTimer: ReturnType<typeof setTimeout> | null = null;
-      const route: any = { canvas, worker: null, backend, fallbackBackend: mainThreadBackend, fallbackReason: "", ownsCanvas: false, failed: false, readyState: false, sequence: 0, ready: new Promise<boolean>(r => { resolveReady = r; }) };
-      const finishReady = (ready: boolean): void => { if (readyTimer) clearTimeout(readyTimer); readyTimer = null; route.readyState = ready; resolveReady(ready); };
-      const fail = (error: any): void => { if (route.failed) return; route.failed = true; route.fallbackReason = "offscreen-worker-error"; finishReady(false); try { route.onFailure?.(error); } catch (_e) {} };
-      const onMessage = (ev: any): void => { const m = ev?.data; if (m?.type === "ready") finishReady(true); else if (m?.type === "disposed") resolveDisposed?.(); else if (m?.type === "error") fail(m.error || new Error("offscreen worker failed")); };
-      const onError = (ev: any): void => { ev?.preventDefault?.(); fail(ev?.error || new Error(ev?.message || "offscreen worker failed")); };
-      const post = (msg: any): boolean => { if (!route.readyState || route.failed) return false; try { worker.postMessage(msg); return true; } catch (e) { fail(e); return false; } };
-      route.dispose = (): Promise<void> => new Promise(resolve => {
-        let settled = false; const finish = (): void => { if (settled) return; settled = true; if (disposeTimer) clearTimeout(disposeTimer); disposeTimer = null; resolveDisposed = null; resolve(); };
-        resolveDisposed = finish; disposeTimer = setTimeout(finish, 500);
-        try { worker.postMessage({ type: "control", command: "dispose" }); } catch (_e) { finish(); }
-      });
-      try {
-        const WorkerCtor = typeof Worker === "undefined" ? null : Worker, transfer = canvas && canvas.transferControlToOffscreen;
-        const workerURL = props.offscreenWorkerURL || (window as any).__gosx_runtime_api?.scene3DOffscreenWorkerURL;
-        if (!WorkerCtor || typeof transfer !== "function" || !workerURL) return { ...route, backend: mainThreadBackend, fallbackReason: "offscreen-worker-unavailable" };
-        worker = new WorkerCtor(workerURL, { type: "module", name: "gosx-scene3d-offscreen" }); route.worker = worker;
-        worker.addEventListener("message", onMessage); worker.addEventListener("error", onError); worker.addEventListener("messageerror", onError);
-        const offscreenCanvas = transfer.call(canvas); route.ownsCanvas = true;
-        readyTimer = setTimeout(() => fail(new Error("offscreen worker ready timed out")), 3000);
-        worker.postMessage({ type: "init", canvas: offscreenCanvas, options: { backend } }, [offscreenCanvas]);
-        route.sendFrame = (sequence: number, timestamp: number, payload: any): boolean => post({ type: "frame", sequence, timestamp, payload });
-        route.sendResize = (width: number, height: number, pixelRatio: number): boolean => post({ type: "resize", width, height, pixelRatio });
-        route.sendInput = (event: string, payload: any): boolean => post({ type: "input", event, payload });
-        return route;
-      } catch (error) {
-        finishReady(false);
-        if (!route.ownsCanvas) { try { worker?.terminate(); } catch (_e) {} route.worker = null; }
-        return { ...route, canvas: route.ownsCanvas ? createSceneMountCanvas() : canvas, ownsCanvas: route.ownsCanvas, backend: mainThreadBackend, fallbackReason: "offscreen-worker-init-failed", error };
-      }
-    }
-    async function sceneDisposeOffscreenWorker(): Promise<void> {
-      const worker = sceneWorkerRoute.worker;
-      if (!worker) return;
-      try {
-        if (typeof sceneWorkerRoute.dispose === "function") await sceneWorkerRoute.dispose();
-        else worker.postMessage({ type: "control", command: "dispose" });
-      } catch (_disposeError) {}
-      try { worker.terminate?.(); } catch (_terminateError) {}
-      if (mount.__gosxScene3DOffscreenWorker === worker) delete mount.__gosxScene3DOffscreenWorker;
-      sceneWorkerRoute.worker = null;
-      sceneWorkerRoute.ownsCanvas = false;
+    function sceneDisposeOffscreenWorker(): Promise<void> {
+      return sceneDisposeOffscreenWorkerRoute(sceneWorkerRoute, mount);
     }
     function createSceneMountCanvas() {
-      const nextCanvas = document.createElement("canvas");
-      nextCanvas.setAttribute(sceneAttr("canvas"), "true");
-      nextCanvas.setAttribute("role", "img");
-      nextCanvas.setAttribute("aria-label", props.label || "Interactive GoSX 3D scene");
-      nextCanvas.style.maxWidth = "100%";
-      nextCanvas.style.borderRadius = "inherit";
-      nextCanvas.width = viewportBase.baseWidth;
-      nextCanvas.height = viewportBase.baseHeight;
-      nextCanvas.setAttribute("width", String(viewportBase.baseWidth));
-      nextCanvas.setAttribute("height", String(viewportBase.baseHeight));
-      return nextCanvas;
+      return createSceneViewportCanvas(props, viewportBase, sceneAttr("canvas"));
     }
 
     let canvas = createSceneMountCanvas();
-    const sceneWorkerRoute = sceneCreateOffscreenWorkerRoute(canvas, sceneWorkerBackendSelection());
+    const sceneWorkerRoute = sceneCreateOffscreenWorkerRoute(canvas, workerPlan, props, capability, createSceneMountCanvas);
     canvas = sceneWorkerRoute.canvas;
-    if (sceneWorkerRoute.worker) {
-      if (!await sceneWorkerRoute.ready) {
-        await sceneDisposeOffscreenWorker();
-        canvas = createSceneMountCanvas();
-        sceneWorkerRoute.canvas = canvas;
-        sceneWorkerRoute.backend = sceneWorkerRoute.fallbackBackend || "webgl";
-        sceneWorkerRoute.failed = false;
-      }
+    if (sceneWorkerRoute.worker && !await sceneWorkerRoute.ready) {
+      await sceneDisposeOffscreenWorker();
+      canvas = createSceneMountCanvas();
+      sceneWorkerRoute.canvas = canvas;
     }
+    if (workerPlan?.url && !sceneWorkerRoute.ownsCanvas) await loadSceneMainBackends();
+    setAttrValue(mount, sceneAttr("offscreen"), sceneWorkerRoute.ownsCanvas ? "worker" : "");
+    setAttrValue(mount, sceneAttr("offscreen-fallback"), sceneWorkerRoute.fallbackReason);
     if (sceneWorkerRoute.worker) mount.__gosxScene3DOffscreenWorker = sceneWorkerRoute.worker;
-    if (sceneWorkerRoute.ownsCanvas) {
-      for (const eventName of ["pointerdown", "pointermove", "pointerup", "wheel", "keydown", "keyup"]) {
-        canvas.addEventListener(eventName, (event: any) => sceneWorkerRoute.sendInput?.(eventName, {
-          x: event.offsetX, y: event.offsetY, button: event.button, buttons: event.buttons,
-          deltaX: event.deltaX, deltaY: event.deltaY, key: event.key, code: event.code,
-        }));
-      }
-    }
+    if (sceneWorkerRoute.ownsCanvas) sceneForwardWorkerInput(canvas, sceneWorkerRoute);
     canvas.addEventListener("click", (ev: any) => { if (latestBundle?.splats?.length) (window as any).__gosx_scene3d_splat_api?.handleCanvasClick?.(mount?.id || canvas?.id || "", ev, canvas); });
     // Submit the two measured cold-start programs on the final canvas/context
     // while the initial GLB hydration above continues. Do this before attaching
@@ -504,6 +446,7 @@
         sceneModelTextureVariantContextForRenderer(null, sceneState._textureDeliveryProfile),
       );
       retireSceneModelTextureVariantScopes(sceneState);
+      void sceneDisposeOffscreenWorker(); // no handle exists to stop it later
       if (mount.__gosxScene3DOwner === sceneMountOwner) delete mount.__gosxScene3DOwner;
       return {};
     }
@@ -543,12 +486,12 @@
     applyScenePostFXState(mount, sceneState);
 
     let viewport = applySceneViewport(mount, canvas, labelLayer, sceneViewportFromMount(mount, props, viewportBase, canvas, capability, adaptiveQuality), viewportBase);
-    if (sceneWorkerRoute.ownsCanvas) sceneWorkerRoute.sendResize?.(viewport.cssWidth, viewport.cssHeight, Number(window.devicePixelRatio) || 1);
+    if (sceneWorkerRoute.ownsCanvas) sceneWorkerRoute.sendResize?.(viewport.cssWidth, viewport.cssHeight, viewport.devicePixelRatio);
     scenePrimeAdaptiveQuality(adaptiveQuality, viewport, mount, sceneState);
 
     let initialRenderer = null;
     if (sceneWorkerRoute.ownsCanvas) {
-      initialRenderer = { renderer: { kind: sceneWorkerRoute.backend, type: "offscreen-worker", dispose() {} }, fallbackReason: "" } as any;
+      initialRenderer = { renderer: sceneOffscreenRendererStandIn(sceneWorkerRoute), fallbackReason: "" } as any;
     } else try {
       initialRenderer = createSceneRenderer(canvas, props, capability);
     } catch (error) {
@@ -615,9 +558,11 @@
     let renderer = initialRenderer.renderer;
     const softwareFrames = sceneSoftwareFrameBackpressure();
     if (sceneWorkerRoute.ownsCanvas) {
-      sceneWorkerRoute.onFailure = (error: any): void => {
+      sceneWorkerRoute.onFailure = async (): Promise<void> => {
         if (!sceneWorkerRoute.ownsCanvas || disposed) return;
-        const reason = error?.message || "offscreen-worker-error";
+        const reason = sceneWorkerRoute.fallbackReason || "offscreen-worker-error";
+        await loadSceneMainBackends();
+        if (!sceneWorkerRoute.ownsCanvas || disposed) return;
         const replacementCanvas = prepareSceneReplacementCanvas();
         const fallback = createSceneRenderer(replacementCanvas, props, capability);
         if (!commitSceneCanvasReplacement(replacementCanvas, reason)) return;
@@ -625,9 +570,26 @@
         if (fallback?.renderer) swapRenderer(fallback.renderer, reason);
         else fallbackSceneRenderer(reason);
         void sceneDisposeOffscreenWorker();
+        setAttrValue(mount, sceneAttr("offscreen"), "");
+        setAttrValue(mount, sceneAttr("offscreen-fallback"), reason);
         scheduleRender("offscreen-worker-fallback");
       };
-      if (sceneWorkerRoute.failed) sceneWorkerRoute.onFailure(new Error("offscreen worker failed during mount"));
+      // Readiness comes from what the worker reports for a frame.
+      sceneWorkerRoute.onResult = (result: any, frame: any): void => {
+        if (disposed) return;
+        sceneWorkerRoute.programs = result.programs;
+        for (const id of result.drawn || []) frame.meta.frameRequest?.record(id);
+        if (sceneWorkerWarmupSettle(frame.meta, result.outcome)) scheduleRender("shader-warmup");
+        if (!finishSceneSubmission(result.outcome, frame.meta)) return;
+        const local = sceneResourceReadings(null, sceneState);
+        sceneReadinessRecord(frameOwner, sceneFrameNowMS(), { pending: local.pending + (result.pending || 0), failed: local.failed + (result.failed || 0), refinements: result.refinements || 0 },
+          (detail: any) => sceneReadinessAnnounce(mount, detail), (detail: any) => sceneReadinessAnnounce(mount, detail, true));
+        publishMetrics();
+        publishReady();
+        publishRevealed(frame.bundle);
+        notifySceneProgressiveModelRenderCommitted(sceneState);
+      };
+      if (sceneWorkerRoute.failed) void sceneWorkerRoute.onFailure();
     }
     let textureProfileApplyGeneration = 0;
     sceneState._crowdRenderer = renderer;
@@ -717,7 +679,9 @@
       const qualityProfile = qualityEnabled && adaptiveQuality.activeProfile
         ? adaptiveQuality.activeProfile
         : null;
+      const views = frameDriver.views();
       return {
+        ...(views ? { views } : null),
         frameRenderer: renderer, commandRevision: lastMountCommandRevision,
         proceduralGeometry: props.proceduralGeometry,
         hydrationGeneration: sceneState._modelHydrationGeneration,
@@ -754,49 +718,7 @@
     let labelRefreshHandle: any = null;
 
     function syncSceneNodeSentinels(bundle: any) {
-      const next = new Set();
-      for (const key of ["meshObjects", "objects", "points", "instancedMeshes", "computeParticles", "lights", "labels", "sprites", "html"]) {
-        collectSceneNodeSentinelIDs(next, bundle && bundle[key]);
-      }
-      next.forEach(function(id: any) {
-        if (sceneNodeSentinels.has(id)) {
-          return;
-        }
-        const sentinel = document.createElement("div");
-        sentinel.setAttribute("data-gosx-scene-node", id);
-        sentinel.setAttribute("aria-hidden", "true");
-        sentinel.style.position = "absolute";
-        sentinel.style.left = "0";
-        sentinel.style.top = "0";
-        sentinel.style.width = "1px";
-        sentinel.style.height = "1px";
-        sentinel.style.opacity = "0";
-        sentinel.style.pointerEvents = "auto";
-        sentinelLayer.appendChild(sentinel);
-        sceneNodeSentinels.set(id, sentinel);
-      });
-      sceneNodeSentinels.forEach(function(sentinel, id) {
-        if (next.has(id)) {
-          return;
-        }
-        if (sentinel.parentNode === sentinelLayer) {
-          sentinelLayer.removeChild(sentinel);
-        }
-        sceneNodeSentinels.delete(id);
-      });
-    }
-
-    function collectSceneNodeSentinelIDs(target: any, entries: any) {
-      if (!Array.isArray(entries)) {
-        return;
-      }
-      for (let index = 0; index < entries.length; index += 1) {
-        const entry = entries[index];
-        const id = entry?.id;
-        if (id != null && String(id).trim() !== "") {
-          target.add(String(id));
-        }
-      }
+      sceneSyncNodeSentinelLayer(sentinelLayer, sceneNodeSentinels, bundle);
     }
 
     function renderSceneLayers(bundle: any = latestBundle) {
@@ -911,7 +833,10 @@
       const animation = sceneAnimationState();
       let active = frameHandle !== 0 || renderHandle != null;
       let loopReason = reason || lastRenderLoopReason || animation.reason || "unknown";
-      if (!sceneCanRender()) {
+      if (frameDriver.active()) {
+        active = true;
+        loopReason = "frame-driver";
+      } else if (!sceneCanRender()) {
         active = false;
         loopReason = lifecycle.pageVisible ? "offscreen" : "page-hidden";
       } else if (renderHandle != null) {
@@ -1231,6 +1156,7 @@
     }
 
     function checkSceneRenderWatchdog() {
+      if (frameDriver.active() || sceneWorkerRoute.ownsCanvas) { renderWatchdogLastAdvanceAt = sceneFrameNowMS(); return; }
       if (disposed || !mount || !renderer) {
         return;
       }
@@ -1620,7 +1546,7 @@
     // Guarded animation-chain scheduler. Eager refreshes may still render
     // promptly; the continuous chain stays single-owner and honors maxFrameRate.
     function scheduleNextAnimationFrame() {
-      if (disposed) return;
+      if (disposed || frameDriver.active()) return;
       if (sceneWebGLFallbackOwner === false || sceneWebGLFallbackOwner === renderer) { cancelFrame(); return; }
       const animation = sceneAnimationState();
       if (!animation.wants || !sceneCanRender()) { if (sceneFrameRegistration) sceneFrameRegistration.setActive(false); if (frameHandle === -1) frameHandle = 0; applySceneRenderLoopState(animation.reason); return; }
@@ -1637,7 +1563,7 @@
         if (frameHandle !== -1) frameHandle = 0;
         const scheduledRender = renderHandle === -1;
         if (scheduledRender) renderHandle = null;
-        if (disposed) return;
+        if (disposed || frameDriver.active()) return;
         const animation = sceneAnimationState();
         if (initPending || (!animation.wants && !scheduledRender) || !sceneCanRender()) { if (sceneFrameRegistration) sceneFrameRegistration.setActive(false); if (frameHandle === -1) frameHandle = 0; applySceneRenderLoopState(animation.reason); return; }
         const passiveScheduled = scheduledRender && animation.wants && (lastRenderReason === "hub-event" || lastRenderReason === "hub-motion" || lastRenderReason === "css" ||
@@ -1703,6 +1629,7 @@
 	      if (!nextRenderer) {
 	        return false;
 	      }
+      frameDriver.rendererChanged(); // its layer belongs to the old context
       const previous = renderer;
       pendingFrameRequest = null;
       softwareFrames.reset();
@@ -1998,6 +1925,7 @@
     }
 
     function renderLatestSceneBundle(reason: any) {
+      if (frameDriver.active()) return false;
       if (disposed || !latestBundle || !renderer || typeof renderer.render !== "function" || !sceneCanRender()) {
         return false;
       }
@@ -2018,6 +1946,7 @@
       recordScenePerfCounter("render:" + (reason || "restore"));
       syncSceneNodeSentinels(latestBundle);
       const frameMeta = createSceneRenderFrameMeta(null);
+      if (!readySent) renderer.prepareFirstFrame?.(latestBundle, viewport, frameMeta); // compile pipelines before the first submit
       const frameOutcome = sceneRenderWithTiming(renderer, latestBundle, viewport, frameMeta, renderTiming);
       finishSceneSubmission(frameOutcome, frameMeta);
       recordSceneWaterFrame(mount, latestBundle, frameMeta.sceneTime, frameOutcome);
@@ -2110,6 +2039,7 @@
       }
       renderer = sceneRendererLostStub;
       sceneState._crowdRenderer = renderer;
+      frameDriver.rendererChanged();
       applySceneRendererState(mount, renderer, "webgl-context-lost", []);
       const swapped = fallbackSceneRenderer("webgl-context-lost");
       scheduleRender("webgl-context-lost");
@@ -2142,10 +2072,23 @@
 	    attachSceneCanvasContextListeners(canvas);
     startSceneRenderWatchdog();
 
+    // A frame driver presents on its own surface: page visibility and the
+    // mount's place in the viewport do not apply while it owns the frames.
     function sceneCanRender() {
-      return lifecycle.pageVisible && lifecycle.inViewport;
+      return frameDriver.active() || (lifecycle.pageVisible && lifecycle.inViewport);
     }
 
+    // Frames from the two loops use different time bases.
+    function resetSceneFrameClocks() {
+      clockLastFrameMS = NaN;
+      frameOwner.lastMS = NaN;
+      lastSceneRenderNowMS = null;
+      lastModelAnimationTimeSeconds = null;
+      lastAnimationFrameAt = 0;
+      animationIntervalMS = 0;
+      adaptiveQuality.lastRAFNowMS = null;
+      softwareFrames.reset();
+    }
     detachMotionScene = attachSceneMotionBridge.call(null, mount, sceneState, scheduleRender);
     function cancelFrame() {
       if (frameHandle !== 0) { if (frameHandle === -1 && sceneFrameRegistration) sceneFrameRegistration.setActive(false); else cancelEngineFrame(frameHandle); frameHandle = 0; }
@@ -2182,7 +2125,8 @@
       // instanced mesh after the mount settled. Ask for the compute chunk
       // again here; ensureComputeFeatureLoaded caches, so a scene that already
       // has it, or never needs it, pays two array checks.
-      requestSceneComputeFeatureIfNeeded(sceneState);
+      requestSceneComputeFeatureIfNeeded(sceneState, scheduleRender);
+      if (frameDriver.active()) return; // the driver's next frame draws it
       if (initPending) {
         initReason = lastRenderReason;
         applySceneRenderLoopState(lastRenderReason);
@@ -2413,6 +2357,9 @@
       };
     }
     function readSceneSourceCamera() {
+      if (latestBundle && latestBundle.driverCamera) {
+        return sceneState.camera; // the driver's camera is not the page's
+      }
       if (latestBundle && latestBundle.sourceCamera) {
         return latestBundle.sourceCamera;
       }
@@ -2782,6 +2729,8 @@
     // mirroring the fight demo's own lastFeedbackSeq check in 30-tail.js's
     // onHubMessage — a cue redelivered on an unchanged seq is a no-op here.
     let lastSceneAudioSeq = 0;
+    const sceneLoadEnvironmentChunks = sceneEnvironmentChunkLoader(sceneState, mount, () => { if (!disposed) scheduleRender("lazy-chunks"); });
+
     function applySceneHubEvent(eventName: any, data: any, reason: any) {
       const cameraChanged = sceneApplyCameraLiveEvent(sceneState, data);
       if (cameraChanged) {
@@ -2790,6 +2739,7 @@
       }
       const modelChanged = sceneApplyModelLiveEvent(sceneState, eventName, data);
       const liveChanged = sceneApplyLiveEvent(sceneState, eventName, data, motion.reducedMotion, sceneNowMilliseconds());
+      if (liveChanged) sceneLoadEnvironmentChunks();
       if ((cameraChanged || modelChanged || liveChanged) && !animationPaused) {
         scheduleRender(reason || "hub-event");
       }
@@ -2916,7 +2866,9 @@
       sceneState.materials = sceneNormalizeMaterialList(sceneState._materialSource, capability);
       const desiredFallback = sceneRendererFallbackReason(props, capability, renderer && renderer.kind);
       const webglPreference = sceneCapabilityWebGLPreference(props, capability);
-      if (renderer && renderer.kind === "webgl" && !(webglPreference === "prefer" || webglPreference === "force")) {
+      if (sceneWorkerRoute.ownsCanvas) {
+        // The worker's renderer is fixed for the life of its canvas.
+      } else if (renderer && renderer.kind === "webgl" && !(webglPreference === "prefer" || webglPreference === "force")) {
         fallbackSceneRenderer(desiredFallback || "environment-constrained");
       } else if (renderer && renderer.kind !== "webgl" && (webglPreference === "prefer" || webglPreference === "force")) {
         if (!restoreSceneWebGLRenderer("")) {
@@ -3126,6 +3078,7 @@
         return;
       }
       readySent = true;
+      sceneMarkStartup("mount-ready", { backend: renderer?.kind });
       setAttrValue(mount, readyAttr, "true");
       publishMounted();
     }
@@ -3150,7 +3103,7 @@
     // points path draws from state, not the bundle lists).
     function sceneFrameHasContent(bundle: any) {
       if (bundle) {
-        if ((bundle.environment && (bundle.environment.sky || bundle.environment.ocean)) || Number(bundle.vertexCount || 0) > 0 || Number(bundle.worldVertexCount || 0) > 0) {
+        if ((bundle.environment && (bundle.environment.sky || bundle.environment.ocean || bundle.environment.selenaEffect?.enabled === true)) || Number(bundle.vertexCount || 0) > 0 || Number(bundle.worldVertexCount || 0) > 0) {
           return true;
         }
         if ((Array.isArray(bundle.surfaces) && bundle.surfaces.length > 0)
@@ -3185,8 +3138,12 @@
       performance.clearMarks(end);
     }
     function renderMountedFrame(bundle: any, now: number, frameStart: number, checkEmpty = false) {
-      if (sceneWorkerRoute.ownsCanvas && sceneWorkerRoute.sendFrame?.(++sceneWorkerRoute.sequence, now, { bundle, reason: lastRenderReason || "animation" })) {
+      if (sceneWorkerRoute.ownsCanvas) {
+        // DOM layers stay here; the worker draws the canvas.
+        sceneWorkerRoute.sendFrame?.({ bundle, viewport, timestamp: now, meta: createSceneRenderFrameMeta(now) });
         syncSceneNodeSentinels(bundle);
+        renderSceneLayers(bundle);
+        sceneFrameMeterRecord(frameOwner, now, frameStart, sceneFrameNowMS(), adaptiveQuality);
         scheduleNextAnimationFrame();
         return;
       }
@@ -3196,6 +3153,7 @@
       }
       syncSceneNodeSentinels(bundle);
       const frameMeta = createSceneRenderFrameMeta(now);
+      if (!readySent) renderer.prepareFirstFrame?.(bundle, viewport, frameMeta); // compile pipelines before the first submit
       const frameOutcome = sceneRenderWithTiming(renderer, bundle, viewport, frameMeta, renderTiming);
       recordSceneWaterFrame(mount, bundle, frameMeta.sceneTime, frameOutcome);
       if (checkEmpty) maybeEmitRenderEmpty(bundle);
@@ -3223,8 +3181,15 @@
       if (!viewportDirty) return;
       const nextViewport = sceneViewportFromMount(mount, props, viewportBase, canvas, capability, adaptiveQuality);
       viewport = applySceneViewport(mount, canvas, labelLayer, nextViewport, viewportBase);
-      if (sceneWorkerRoute.ownsCanvas && sceneWorkerRoute.sendResize) sceneWorkerRoute.sendResize(viewport.cssWidth, viewport.cssHeight, Number(window.devicePixelRatio) || 1);
+      if (sceneWorkerRoute.ownsCanvas && sceneWorkerRoute.sendResize) sceneWorkerRoute.sendResize(viewport.cssWidth, viewport.cssHeight, viewport.devicePixelRatio);
       viewportDirty = false;
+    }
+    // A frame driver supplies the camera for its own frame only.
+    function sceneFrameCamera(sourceCamera: any) {
+      return frameDriver.camera() || sceneCurrentControlCamera(sceneControlController(sceneControlHandle), sourceCamera, sceneState._scrollCamera);
+    }
+    function publishSceneFrameCamera(camera: any, reason: any) {
+      if (!frameDriver.camera()) publishMountedSceneCamera(camera, reason);
     }
     function renderFrame(now: any, reason?: any) {
       if (initPending) {
@@ -3234,7 +3199,7 @@
       }
       if (disposed || sceneState._hierarchyPending) return;
       const frameStart = sceneFrameNowMS();
-      if (capability.softwareWebGL && renderer.kind === "webgl" && sceneCanRender() && softwareFrames.defer(frameStart)) {
+      if (capability.softwareWebGL && renderer.kind === "webgl" && sceneCanRender() && !frameDriver.active() && softwareFrames.defer(frameStart)) {
         // Coalesce pending changes into the next complete frame, including
         // a one-shot refresh for scenes with no continuous animation. Only
         // drawing waits: an engine's hook still steps its simulation.
@@ -3281,12 +3246,13 @@
         if (runtimeBundle) {
           const effectiveBundle = sceneBundleWithCameraOverride(
             applySceneMotionBindings(runtimeBundle, sceneState, sceneControlHandle),
-            sceneCurrentControlCamera(sceneControlController(sceneControlHandle), runtimeBundle.camera || sceneState.camera, sceneState._scrollCamera),
+            sceneFrameCamera(runtimeBundle.camera || sceneState.camera),
           );
           effectiveBundle.splats = sceneState.splats; effectiveBundle.deformables = Array.isArray(sceneState.deformables) ? sceneState.deformables : []; effectiveBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); effectiveBundle.waterShaderSourcesByID = mountedWaterShaderSources; effectiveBundle.gpuDriven = sceneState.gpuDriven; effectiveBundle.simAlpha = frameOwner.alpha;
           sceneHydrateBundleWaterShaderSources(effectiveBundle, effectiveBundle.waterShaderSourcesByID);
+          effectiveBundle.driverCamera = Boolean(frameDriver.camera());
           latestBundle = effectiveBundle;
-          publishMountedSceneCamera(effectiveBundle.camera, reason);
+          publishSceneFrameCamera(effectiveBundle.camera, reason);
           renderMountedFrame(effectiveBundle, now, frameStart);
           return;
         }
@@ -3301,23 +3267,12 @@
       // the bundle build below, so the next createSceneRenderBundle (and the
       // selena per-frame re-pack) observes them.
       applyWasmMaterialMotionFrame(timeSeconds);
-      sceneAdvanceTransitions(sceneState, now);
-      // LOD: swap vertex data based on camera distance before building render bundle.
-      // sceneApplyLOD lives in the lazily fetched decompress chunk. Resolve it
-      // through the API object each frame; the mount awaited the chunk before
-      // it built the state, so this lookup finds it.
-      var applyLOD = sceneDecompressAPIFunction("sceneApplyLOD");
-      if (applyLOD && props.compression && props.compression.lod) {
-        var cam = sceneCurrentControlCamera(sceneControlHandle.controller, sceneState.camera, sceneState._scrollCamera);
-        var camX = cam.x || 0, camY = cam.y || 0, camZ = cam.z || 0;
-        for (var li = 0; li < sceneState.points.length; li++) {
-          applyLOD(sceneState.points[li], camX, camY, camZ);
-        }
-      }
+      if (sceneAdvanceTransitions(sceneState, now)) sceneLoadEnvironmentChunks();
+      applySceneFrameLOD(props, sceneState, sceneControlHandle);
       if (perfEnabled) performance.mark("scene3d-bundle-start");
-      const activeCamera = sceneViewportCamera(sceneCurrentControlCamera(sceneControlHandle.controller, sceneState.camera, sceneState._scrollCamera), sceneState.camera, viewport), bundleSerial = frameOwner.serial; const audioMixer = window.__gosx && window.__gosx.audioMixer; if (audioMixer && audioMixer.updateCamera) audioMixer.updateCamera(activeCamera); const expensivePassCadence = sceneAdaptiveExpensivePassCadence(adaptiveQuality);
+      const activeCamera = frameDriver.camera() || sceneViewportCamera(sceneCurrentControlCamera(sceneControlHandle.controller, sceneState.camera, sceneState._scrollCamera), sceneState.camera, viewport), bundleSerial = frameOwner.serial; const audioMixer = window.__gosx && window.__gosx.audioMixer; if (audioMixer && audioMixer.updateCamera) audioMixer.updateCamera(activeCamera); const expensivePassCadence = sceneAdaptiveExpensivePassCadence(adaptiveQuality);
       if (sceneFrameOwnerCanReuse(frameOwner, latestBundle, renderer, viewport, activeCamera, () => sceneState._scrollCamera || sceneState._gosxMotionController?.active || sceneControlHandle?.advance || sceneOwnAnimationState().wants)) {
-        publishMountedSceneCamera(latestBundle.camera, reason);
+        publishSceneFrameCamera(latestBundle.camera, reason);
         if (perfEnabled) finishScenePerfMeasure("scene3d-bundle");
         return renderMountedFrame(Object.assign(latestBundle, { timeSeconds, simAlpha: frameOwner.alpha, expensivePassCadence }), now, frameStart, true);
       }
@@ -3355,16 +3310,21 @@
           retainedGeometry: renderer?.supportsRetainedGeometry === true,
           worldBakedAttributeViews: renderer?.supportsWorldBakedAttributeViews === true,
           rigidImportedBatches: renderer?.supportsRigidImportedBatches === true,
+          // A WebGL renderer that cannot instance keeps a draw per object.
+          objectBatches: renderer?.kind !== "webgl" || renderer.supportsRigidImportedBatches === true,
           // Only the PBR WebGL renderer can draw a crowd batch record.
           crowdBatches: Boolean(renderer && typeof renderer.prepareCrowdMotionShaders === "function"),
           meshWireframeFallback: renderer?.kind === "canvas",
+          // The main camera is not the only one when a frame brings its own views.
+          batchViewCulling: !frameDriver.views(),
         }, sceneState, frameOwner.arrays, sceneState.splats,
       ), sceneState, sceneControlHandle);
       sceneFrameOwnerRetain(frameOwner, bundleSerial, renderer, viewport, activeCamera);
       latestBundle.ribbons = sceneStateRibbons(sceneState);
       latestBundle.deformables = Array.isArray(sceneState.deformables) ? sceneState.deformables : [];
       latestBundle.simAlpha = frameOwner.alpha; latestBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); latestBundle.waterShaderSourcesByID = mountedWaterShaderSources; latestBundle.gpuDriven = sceneState.gpuDriven; latestBundle.computeBudgetScale = computeQualityScale; latestBundle.expensivePassCadence = expensivePassCadence; latestBundle.computeGraphs = Array.isArray(sceneState.computeGraphs) ? sceneState.computeGraphs : []; sceneHydrateBundleWaterShaderSources(latestBundle, latestBundle.waterShaderSourcesByID);
-      publishMountedSceneCamera(latestBundle.camera, reason);
+      latestBundle.driverCamera = Boolean(frameDriver.camera());
+      publishSceneFrameCamera(latestBundle.camera, reason);
       // Both renderers report point admission after the quality filter.
       const qualityPoints = Array.isArray(latestBundle.points) ? latestBundle.points : {};
       publishSceneFrameAttr(sceneAttr("point-quality-skipped"), String(qualityPoints.qualitySkippedCount || 0));
@@ -3484,7 +3444,11 @@
       scenePrimeInitialTransitions(sceneState, motion.reducedMotion, 0);
     }
     setAttrValue(mount, sceneAttr("first-frame"), renderBeforeModels ? "before-models" : "after-models");
-    // Defer the first Scene3D render until after a first-paint boundary.
+    // Defer the first Scene3D render until after a first-paint boundary. Both
+    // waits are needed: the first callback runs before the browser paints, so
+    // only the second is known to follow a paint of the page, its fallback and
+    // the mount's layers. The second draws at once instead of asking for a
+    // third frame (the motion scheduler, when present, owns its own tick).
     function scheduleInitialRender() {
       if (disposed) return;
       initHandle = engineFrame(function() {
@@ -3494,7 +3458,11 @@
           initHandle = null;
           if (disposed) return;
           initPending = false;
-          scheduleRender(initReason || "initial");
+          if (sceneFrameRegistration || !sceneCanRender()) { scheduleRender(initReason || "initial"); return; }
+          sceneFrameOwnerScheduled(frameOwner, initReason || "initial");
+          lastRenderReason = initReason || "initial";
+          lastAnimationFrameAt = typeof now === "number" ? now : 0;
+          renderFrame(typeof now === "number" ? now : 0, lastRenderReason);
         });
       });
     }
@@ -3699,6 +3667,26 @@
       },
       applyDataTexture(bytes: any) { const api = window.__gosx_scene3d_data_texture_api, copy = api ? bytes : bytes.slice(); return api ? api.apply(copy, scheduleRender, mount) : ensureSceneGatedFeatureLoaded("data-texture", "gosxScene3dDataTextureUrl", "").then((loaded: any) => loaded.apply(copy, scheduleRender, mount)); },
       setDeformableTimeScale(scale: any) { if (disposed) throw new Error("disposed"); const n = Number(scale); if (!Number.isFinite(n) || n < 0 || n > 4) throw new RangeError("deformableTimeScale"); mount.__gosxScene3DDeformableTimeScale = n; if (n > 0) scheduleRender("deformable-time-scale"); }, setDeformableWind(x: any, y: any, z: any) { if (disposed) throw new Error("disposed"); const wx = Number(x), wy = Number(y), wz = Number(z); if (!Number.isFinite(wx) || !Number.isFinite(wy) || !Number.isFinite(wz)) throw new RangeError("deformableWind"); mount.__gosxScene3DDeformableWind = [wx, wy, wz]; scheduleRender("deformable-wind"); },
+      // setFrameDriver(driver | null) lets an external loop own the frames
+      // (mount-frame-driver.ts) and returns a function that hands them back.
+      setFrameDriver(driver: any) {
+        if (disposed) throw new Error("disposed");
+        if (driver && sceneWorkerRoute.ownsCanvas) throw new Error("a frame driver needs the main-thread renderer; turn OffscreenWorker off");
+        return frameDriver.set(driver);
+      },
+      // useWebGL(reason) moves a WebGPU mount to WebGL2, for a caller that needs it: a WebXR session in a
+      // browser with no WebGPU binding for XR. It resolves false, and changes nothing, where WebGL2 cannot draw.
+      async useWebGL(reason: string) {
+        await ensureWebGLFeatureLoaded();
+        if (disposed || sceneWorkerRoute.ownsCanvas) return false;
+        if (renderer.kind !== "webgpu") return renderer.kind === "webgl";
+        const made = createFallbackSceneWebGLRenderer(reason);
+        if (made?.result.renderer?.kind !== "webgl") return false;
+        if (made.canvas !== canvas) commitSceneCanvasReplacement(made.canvas, reason);
+        swapRenderer(made.result.renderer, reason);
+        scheduleRenderWithViewport(reason);
+        return true;
+      },
       // setFrameHook(fn) installs the one engine frame callback and returns its remover (frame-owner.ts).
       setFrameHook(fn: any) { if (disposed) throw new Error("disposed"); return sceneFrameOwnerSet(frameOwner, fn, sceneNowMilliseconds(), (on: boolean) => on ? scheduleRender("frame-hook") : applySceneRenderLoopState("frame-hook")); },
       getCamera() {
@@ -3842,6 +3830,7 @@
     disposePresentation=experience?experience.presentation(mount,props,handle,scheduleRender):()=>{};
     function disposeMountedScene(): Promise<void> { if (disposed) return Promise.resolve();
       disposed = true;
+      frameDriver.dispose();
       const workerDispose = sceneDisposeOffscreenWorker();
       pendingFrameRequest = null;
       const ownsMount = mount.__gosxScene3DOwner === sceneMountOwner;

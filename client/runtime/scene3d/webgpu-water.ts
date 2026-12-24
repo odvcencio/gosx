@@ -42,7 +42,7 @@ function createSceneWebGPUWater(...args: any[]) {
   ] = vals;
   // sceneWebGPUWaterShaders needs only these five values; do not
   // reconstruct the full 45-entry host object for it.
-  const shaderHost = { WGSL_COMMON_CONSTANTS, WGSL_FRAME_STRUCTS, WGSL_MATERIAL_STRUCT, WGSL_PBR_VOUT, sceneNumber };
+  const shaderHost = { WGSL_COMMON_CONSTANTS, WGSL_FRAME_STRUCTS, WGSL_MATERIAL_STRUCT, WGSL_PBR_VOUT, sceneNumber }, wakeHost = { wgpuBGL, wgpuBlendState, wgpuCreateValidatedPipeline, wgpuLoadCubeTexture, wgpuLoadTexture, wgpuRequirePipeline };
   function uploadWaterReflectionFrameUniforms(uniformState: any, gpuRes: any, device: any, camera: any, width: any, height: any, toneMap: any) {
     if (camera && camera.mode === "ortho2d") {
       return uploadFrameUniforms(uniformState, gpuRes, device, camera, width, height, toneMap);
@@ -1420,7 +1420,7 @@ function createSceneWebGPUWater(...args: any[]) {
   function syncWaterSampledState(encoder: any, system: any) {
     if (!encoder || typeof encoder.copyBufferToTexture !== "function" || !system) return 0;
     var resolution = Math.max(16, Math.floor(sceneNumber(system.resolution, 16)));
-    var source = system.activeIndex === 0 ? system.bufferA : system.bufferB;
+    var source = system.wake ? system.wake.buffer : system.activeIndex === 0 ? system.bufferA : system.bufferB;
     var destination = system.activeIndex === 0 ? system.stateTextureA : system.stateTextureB;
     if (!source || !destination) return 0;
     encoder.copyBufferToTexture(
@@ -2046,7 +2046,7 @@ function createSceneWebGPUWater(...args: any[]) {
   // and the async sky-cube / tile views — so cache 2 variants and rebuild only
   // when those async views change (a handful of times, not per frame).
   function getWaterRenderBindGroupCached(system: any, waterState: any, device: any) {
-    var entry = system && system.entry || {};
+    var entry = system && system.entry || {}; if (system.wake) return system.wake.group("render", function() { return createWaterRenderBindGroup(system, system.wake.buffer, waterState, device); });
     if (!entry.cubeMap) return system.renderBindGroups[system.activeIndex];
     var cubeRecord = wgpuLoadCubeTexture(device, entry.cubeMap, waterState.gpuRes.textureCache);
     var tileURL = typeof entry.tileTexture === "string" ? entry.tileTexture.trim() : "";
@@ -2072,7 +2072,7 @@ function createSceneWebGPUWater(...args: any[]) {
     var entry = system.entry || {};
     var tileURL = typeof entry.tileTexture === "string" ? entry.tileTexture.trim() : "";
     var tileRecord = tileURL ? wgpuLoadTexture(device, tileURL, waterState.gpuRes.textureCache) : null;
-    var tileView = (tileRecord && tileRecord.view) || null;
+    var tileView = (tileRecord && tileRecord.view) || null; if (system.wake) return system.wake.group("pool", function() { return createWaterPoolBindGroup(system, system.wake.buffer, waterState, device); });
     var cache = system._poolBindGroups;
     if (!cache || cache.tileView !== tileView) {
       cache = system._poolBindGroups = {
@@ -2315,7 +2315,7 @@ function createSceneWebGPUWater(...args: any[]) {
       _waterEventSphereBuffer: null as WaterEventBufferLike | null,
       dispose: function() {
         if ((system as any)._gosxDisposed) return;
-        (system as any)._gosxDisposed = true;
+        (system as any)._gosxDisposed = true; (system as any).wakePool?.dispose();
         if (bufferA && typeof bufferA.destroy === "function") {
           meshState.pointsEntryGPUBuffers.delete(bufferA);
           bufferA.destroy();
@@ -3334,7 +3334,7 @@ function createSceneWebGPUWater(...args: any[]) {
       }
     }
   }
-
+  function renderPoolCaustics(encoder: any, system: any, waterState: any, device: any): any { var result: any = renderWaterCausticsPass(encoder, system, waterState, device); system.wake?.focus(encoder, result && result.passes || 0); return result; }
   function drawWaterSystemEntries(renderPass: any, records: any, frameBindGroup: any, camera: any, waterState: any, device: any) {
     var stats = {
       waterDrawCalls: 0,
@@ -3375,8 +3375,7 @@ function createSceneWebGPUWater(...args: any[]) {
     var waterCamera = sceneRenderCamera(camera);
     var cameraY = sceneNumber(waterCamera && waterCamera.y, 0);
     if (cameraY >= -0.025) drawWaterSurfaceSide(renderPass, records, frameBindGroup, "above", stats, camera, waterState, device);
-    if (cameraY <= 0.025) drawWaterSurfaceSide(renderPass, records, frameBindGroup, "below", stats, camera, waterState, device);
-    return stats;
+    if (cameraY <= 0.025) drawWaterSurfaceSide(renderPass, records, frameBindGroup, "below", stats, camera, waterState, device); for (var wakeRecord of records) stats.waterDrawCalls += wakeRecord.system?.wake?.drawFoam(renderPass, frameBindGroup) || 0; return stats;
   }
   function renderWaterCausticsPass(encoder: any, system: any, waterState: any, device: any) {
     if (!encoder || !system || !system.causticsView) {
@@ -3429,7 +3428,7 @@ function createSceneWebGPUWater(...args: any[]) {
       }],
     });
     pass.setPipeline(wgpuRequirePipeline(pipeline));
-    pass.setBindGroup(0, system.causticsBindGroups[system.activeIndex]);
+    pass.setBindGroup(0, system.wake ? system.wake.group("caustics", function() { return createWaterCausticsBindGroup(system, system.wake.buffer, waterState, device); }) : system.causticsBindGroups[system.activeIndex]);
     pass.draw(3);
     pass.end();
     return { passes: 1, authored: false, failed: false, sourceBytes: 0, selena: 0, selenaFallback: selenaFallback };
@@ -3789,7 +3788,7 @@ function createSceneWebGPUWater(...args: any[]) {
       selenaFallback: selenaFallback,
     };
   }
-
+  function sampledStateStale(system: any, wakeChanged: boolean): boolean { return system.stateTextureSyncSeq === 0 || wakeChanged; } // the textures the pool draws from are out of date
   function renderWaterObjectSceneTexturePasses(records: any, encoder: any, bundle: any, materials: any, frameBindGroup: any, pbrBuffers: any, width: any, height: any, toneMap: any, waterState: any, device: any) {
     var stats = sceneEmptyRenderWaterObjectSceneTexturePassesStats();
     if (!encoder || !Array.isArray(records) || records.length === 0) return stats;
@@ -3927,12 +3926,13 @@ function createSceneWebGPUWater(...args: any[]) {
       system.waterObjectTextureRefreshRemaining = Math.max(0, refreshRemaining - (passCount > 0 ? 1 : 0));
     }
     if (restoredFrame) {
-      uploadFrameUniforms(waterState.uniformState, waterState.gpuRes, device, bundle && bundle.camera, width, height, toneMap);
+      // waterState.view is the eye being drawn: the main pass binds this buffer next.
+      uploadFrameUniforms(waterState.uniformState, waterState.gpuRes, device, bundle && bundle.camera, width, height, toneMap, { view: waterState.view });
       uploadLights(waterState.uniformState, waterState.gpuRes, device, bundle && bundle.lights, wgpuBundlePhysicalLights(bundle));
     }
     return stats;
   }
-
+  function updatePoolWake(device: any, encoder: any, system: any, bundle: any, waterState: any): boolean { var had = system.wake; system.wake = (window as any).__gosx_scene3d_water_wakes_api?.composePool(wakeHost, device, encoder, system, bundle, waterState) || null; return !!system.wake || !!had; } // moving-body wakes over a pool; true while the drawn state changes
   function updateWaterSystems(entries: any, encoder: any, nowMS: any, lifecycleActive: any, qualityProfile: any, qualityRevision: any, bundle: any, pbrBuffers: any, width: any, height: any, waterState: any, device: any) {
     ensureWaterLayouts(waterState, device);
     waterState.activeWaterShaderSourcesByID = null;
@@ -4233,8 +4233,8 @@ function createSceneWebGPUWater(...args: any[]) {
       } else {
         var runWaterSim = false;
       }
-      if (system.waterAtRest) stats.waterAtRestSystems += 1;
-      if ((hasSimulationTick && runWaterSim) || system.stateTextureSyncSeq === 0) {
+      if (system.waterAtRest) stats.waterAtRestSystems += 1; var wakeChanged = updatePoolWake(device, encoder, system, bundle, waterState);
+      if ((hasSimulationTick && runWaterSim) || sampledStateStale(system, wakeChanged)) {
         stats.waterSampledStateCopies += syncWaterSampledState(encoder, system);
       }
       stats.waterSampledStateSyncSeq += Math.max(0, Math.floor(sceneNumber(system.stateTextureSyncSeq, 0)));
@@ -4246,7 +4246,7 @@ function createSceneWebGPUWater(...args: any[]) {
       // regardless of whether we chose to consume ticks) force a caustics
       // refresh -- system.waterExpensiveCadenceBucket is deliberately left
       // stale below so the very next refresh (on wake) is unconditional.
-      var refreshExpensivePasses = waterStateDirty || (!system.waterAtRest && system.waterExpensiveCadenceBucket !== expensiveCadenceBucket);
+      var refreshExpensivePasses = waterStateDirty || wakeChanged || (!system.waterAtRest && system.waterExpensiveCadenceBucket !== expensiveCadenceBucket);
       if (refreshExpensivePasses) system.waterExpensiveCadenceBucket = expensiveCadenceBucket;
       if (optics.object || optics.caustics || system.waterObjectShadowSignature != null) {
         var objectShadowPasses = 0;
@@ -4287,7 +4287,7 @@ function createSceneWebGPUWater(...args: any[]) {
         }
       }
       if (optics.caustics && refreshExpensivePasses) {
-        var causticResult = renderWaterCausticsPass(encoder, system, waterState, device);
+        var causticResult = renderPoolCaustics(encoder, system, waterState, device);
         var causticPasses = causticResult && causticResult.passes || 0;
         stats.waterAuthoredCausticSourceBytes = Math.max(stats.waterAuthoredCausticSourceBytes, causticResult && causticResult.sourceBytes || 0);
         stats.waterCausticPasses += causticPasses;

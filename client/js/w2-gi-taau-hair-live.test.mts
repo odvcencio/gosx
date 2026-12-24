@@ -12,6 +12,7 @@ import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const require = createRequire(import.meta.url);
 const { rendererBackendSources, readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
+const { readWebGPULazyDispatchSource } = require("./scene3d-lazy-dispatch-source.ts");
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.join(__dirname, "..", "..");
@@ -25,13 +26,6 @@ function readWebGPUPostFXSource() {
   const sources = rendererBackendSources("webgpu");
   const entry = sources.find((s) => s.includes("webgpu") && s.endsWith("-postfx.ts"));
   assert.ok(entry, "postfx chunk source found via canonical rendererBackendSources");
-  return fs.readFileSync(path.join(__dirname, entry), "utf8");
-}
-
-function readWebGPULazyDispatchSource() {
-  const sources = rendererBackendSources("webgpu", { leaves: ["webgpu-lazy-feature-dispatch"] });
-  const entry = sources.find((s: string) => s.endsWith("-lazy-feature-dispatch.ts"));
-  assert.ok(entry, "lazy feature dispatch source found via canonical rendererBackendSources");
   return fs.readFileSync(path.join(__dirname, entry), "utf8");
 }
 

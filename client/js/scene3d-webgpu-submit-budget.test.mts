@@ -105,7 +105,7 @@ test("structural material and render binding budgets retain preparation and skip
   })) } }, { tier: "full" });
   const render = async () => {
     const bundle = api.createSceneRenderBundle(640, 480, "#000000", { x: 0, y: 0, z: 14, fov: 60, near: 0.05, far: 128 },
-      api.sceneStateObjectsWithMaterials(state), [], [], [], [], {}, 0, [], [], [], [], [], 0, false, { retainedGeometry: true });
+      api.sceneStateObjectsWithMaterials(state), [], [], [], [], {}, 0, [], [], [], [], [], 0, false, { retainedGeometry: true, objectBatches: false });
     harness.renderer.render(bundle, { width: 640, height: 480 }, { nowMS: harness.fake.state.submitCount * 16, active: true });
     await flushAsyncWork();
   };

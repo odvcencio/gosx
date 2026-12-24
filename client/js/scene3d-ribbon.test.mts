@@ -316,5 +316,6 @@ test('screen ribbons are sized in displayed CSS pixels, not render pixels', () =
   const webgpuSrc = readSceneRendererBackendSrc('webgpu');
   const gpuAt = webgpuSrc.indexOf('__gosx_scene3d_ribbon_api?.webgpu');
   const webgpuCall = webgpuSrc.slice(gpuAt, gpuAt + 400);
-  assert.match(webgpuCall, /height:\s*s\.canvas\.clientHeight/, 'WebGPU caller passes the displayed canvas height');
+  assert.match(webgpuCall, /height:\s*wgpuRibbonHeight\(s,/, 'WebGPU caller passes the ribbon height');
+  assert.match(webgpuSrc, /return s\.canvas\.clientHeight \|\| renderHeight/, 'a page frame uses the displayed canvas height');
 });

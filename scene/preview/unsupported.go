@@ -50,7 +50,7 @@ var environmentFields = fieldTable{
 	ignored: "FogColor FogDensity Haze VolumetricFog IBL StudioIBL Probes ClusteredLighting LightModel AreaLights " +
 		"Sky Ocean WaterWakes Terrain Foliage Wind Crowds AutoExposure VisBuffer VSM GI PathTracer TAAU HairSSS " +
 		"ElioVFX ElioSynth WorldStream PlanarReflector SelenaEffect SelenaPostChain FloatingOrigin " +
-		"Transition InState OutState Live",
+		"SWRaster RadianceCascades Optics Transition InState OutState Live",
 	inert: "PipelineIDBCache GPUBVH GPUDriven FrameGraph",
 }
 
@@ -133,10 +133,10 @@ var waterFields = fieldTable{
 // the tables above cover the result.
 var propsFields = fieldTable{
 	drawn: "Background Controls ControlTarget Camera Environment PostFX Shadows Graph",
-	ignored: "OrthographicCamera Optics Presentation DayCycle SWRaster RadianceCascades MSAASamples " +
+	ignored: "OrthographicCamera Optics Presentation DayCycle XR MSAASamples " +
 		"AutoRotate ScrollCameraStart ScrollCameraEnd ScrollCameraOffset Physics CanvasAlpha",
 	elsewhere: "ComputeGraphs Deformables Splats VisBuffer VSM GI PathTracer TAAU HairSSS ElioVFX ElioSynth " +
-		"FloatingOrigin WorldStream AreaLights Compression",
+		"FloatingOrigin WorldStream AreaLights Compression SWRaster RadianceCascades",
 	inert: "ExperienceRef ProgramRef Capabilities RequiredCapabilities Width Height Label AriaLabel Walk Vessel " +
 		"Responsive FillHeight PreferWebGPU PreferWebGL ForceWebGL RequireWebGL PreferCanvas UnsupportedMessage " +
 		"DragToRotate PointerLock DeferPostFX DeferPostFXDelayMS DragSignalNamespace PickSignalNamespace " +
@@ -149,7 +149,7 @@ var propsFields = fieldTable{
 		"MaxPixels MinDevicePixelRatio AdaptiveQuality AdaptiveTargetFrameMS AdaptiveWarmupFrames AdaptivePostFX " +
 		"AdaptiveBudget AdaptiveCooldownMS AdaptiveSevereCooldownMS AutoQualityGovernor GeometryAssets " +
 		"WebGPUAlphaMode WebGPUColorSpace WebGPUToneMapping WebGPUPowerPreference Stats Inspector QualityLadder " +
-		"QualityStartRung PointQualityGroups Audio GPUDriven GPUBVH PipelineIDBCache",
+		"QualityStartRung PointQualityGroups Audio GPUDriven GPUBVH PipelineIDBCache OffscreenWorker",
 }
 
 // neutralValues holds the values that ask for what the native renderer already
@@ -186,6 +186,9 @@ func authoredName(field reflect.StructField) string {
 	name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
 	if name != "" && name != "-" {
 		return name
+	}
+	if field.Name == strings.ToUpper(field.Name) {
+		return strings.ToLower(field.Name) // XR is serialized as xr.
 	}
 	return strings.ToLower(field.Name[:1]) + field.Name[1:]
 }

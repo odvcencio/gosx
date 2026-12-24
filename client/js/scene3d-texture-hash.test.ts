@@ -6,11 +6,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const ts = require("node:module").createRequire(path.join(__dirname, "../runtime/package.json"))("typescript");
+const { readSceneCoreSource, readSceneMountWebGLSource } = require("./scene3d-test-source.ts");
 
 function runtime() {
   const context = vm.createContext({ window: { __gosx_scene3d_api: {} }, console });
   for (const name of ["10-runtime-primitives.ts", "10-runtime-scene-utils.ts", "11-scene-math.ts", "12-scene-geometry.ts", "13-scene-material.ts", "10-runtime-scene-core.ts", "15-scene-draw-plan.ts", "15b-scene-planner.ts"]) {
-    let source = fs.readFileSync(path.join(__dirname, "bootstrap-src", name), "utf8");
+    let source = name === "10-runtime-scene-core.ts" ? readSceneCoreSource() : fs.readFileSync(path.join(__dirname, "bootstrap-src", name), "utf8");
     if (name === "10-runtime-scene-core.ts") source = source.slice(0, source.indexOf("// Scene3D shared API"));
     vm.runInContext(source, context, { filename: name });
   }
@@ -569,7 +570,7 @@ test("rigid declarations omit pose metadata while explicit empty clips retain bi
 
 test("default opaque instanced batch reaches crowd staging with its resolved material override", async () => {
   const api = runtime();
-  vm.runInContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../runtime/scene3d/mount-webgl.ts'), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, api);
+  vm.runInContext(ts.transpileModule(readSceneMountWebGLSource(), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, api);
   const batch = api.normalizeSceneInstancedGLBMeshEntry({id:'mite',src:'/mite.glb',blendMode:'opaque',instances:[{id:'10000',animation:'Idle',animationTime:.3,animationLoop:true}]}, 0, null);
   const model = api.sceneCloneHydrationModel(api.sceneInstancedGLBMeshToModels(batch,0)[0]);
   assert.equal(model.materialOverride.blendMode, 'opaque');

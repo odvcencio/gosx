@@ -18,7 +18,7 @@ func TestGPUDrivenHiZMatchesDepthReference(t *testing.T) {
 		t.Skip("needs a GPU runner: gpu-chrome.sh run or mac-gpu-run")
 	}
 	html := []byte(`<!doctype html><script>window.__gosx_scene3d_api={}</script>
-		<script src="/gosx/bootstrap-feature-scene3d-compute.js"></script>`)
+		<script src="/gosx/bootstrap-feature-scene3d-gpu-driven-host.js"></script>`)
 	base := renderUpgradeServer(t, e2eRepoRoot(t), html)
 	flags := map[string]any{"enable-unsafe-webgpu": true, "ignore-gpu-blocklist": true}
 	browser := newBrowserPage(t, e2eChromePath(t), flags, 640, 480, "", 45*time.Second)

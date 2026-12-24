@@ -51,9 +51,11 @@
     var sky = environment.sky;
     var spread = camera.kind === "orthographic" || camera.mode === "ortho2d"
       ? 0 : Math.tan(sceneNumber(camera.fov, 60) * Math.PI / 360);
-    out.set([view[0], view[4], view[8], spread * aspect,
-      view[1], view[5], view[9], spread,
-      -view[2], -view[6], -view[10], sceneNumber(environment.envRotation, 0)]);
+    // An eye's projection p is off-center: the rays follow it, not the field of view.
+    var p = camera.projection, cx = p ? p[8] / p[0] : 0, cy = p ? p[9] / p[5] : 0;
+    out.set([view[0], view[4], view[8], p ? 1 / p[0] : spread * aspect,
+      view[1], view[5], view[9], p ? 1 / p[5] : spread,
+      -view[2] + view[0] * cx + view[1] * cy, -view[6] + view[4] * cx + view[5] * cy, -view[10] + view[8] * cx + view[9] * cy, sceneNumber(environment.envRotation, 0)]);
     var horizon = sceneColorRGBA(sky.horizonColor, [0.5, 0.6, 0.7, 1]);
     var colors = [sceneColorRGBA(sky.topColor, horizon), horizon, sceneColorRGBA(sky.bottomColor, horizon)];
     for (var stop = 0; stop < 3; stop++) {
@@ -898,6 +900,16 @@ return rad;
     if (staticOnly) {
       return isFinite(minX) ? { minX: minX, minY: minY, minZ: minZ, maxX: maxX, maxY: maxY, maxZ: maxZ } : null;
     }
+    // Ordinary-object batches (bundle.instancedMeshes) are not in meshObjects;
+    // they carry their world bounds.
+    var batches = Array.isArray(bundle.instancedMeshes) ? bundle.instancedMeshes : [];
+    for (var b = 0; b < batches.length; b++) {
+      var batch = batches[b], box = batch && batch._gosxObjectBatch && (batch.castShadow || batch.receiveShadow) && batch.bounds;
+      if (!box) continue;
+      minX = Math.min(minX, box.minX); minY = Math.min(minY, box.minY); minZ = Math.min(minZ, box.minZ);
+      maxX = Math.max(maxX, box.maxX); maxY = Math.max(maxY, box.maxY); maxZ = Math.max(maxZ, box.maxZ);
+    }
+
     // Environment.Terrain receives shadows over its whole rectangle, so the
     // light frustum must reach it as well as the casters.
     var terrain = bundle.environment && bundle.environment.terrain;

@@ -35,8 +35,8 @@ const WGSL_POST_CONTACT_SHADOWS_FRAGMENT = "struct ContactParams { projection: m
 var _contactScratch = new Float32Array(24);
 var _ssaoScratch = new Float32Array(24);
 function sceneWebGPUContactUniforms(effect: any, camera: any, width: number, height: number, lights: any[]) {
-    var view = scenePBRViewMatrix(camera);
-    var projection = scenePBRProjectionMatrixForCamera(camera, width / Math.max(1, height));
+    var view = camera?.viewMatrix || scenePBRViewMatrix(camera);
+    var projection = camera?.projection || scenePBRProjectionMatrixForCamera(camera, width / Math.max(1, height));
     var sun = (lights || []).find(function(light) { return light.kind === "directional"; });
     var direction = effect.direction || (sun ? { x: sun.directionX, y: sun.directionY, z: sun.directionZ } : { x: 0.5, y: -1, z: 0.3 });
     var x = -sceneNumber(direction.x, 0), y = -sceneNumber(direction.y, 0), z = -sceneNumber(direction.z, 0);
@@ -53,7 +53,8 @@ function sceneWebGPUContactUniforms(effect: any, camera: any, width: number, hei
 }
 function sceneWebGPUSSAOUniforms(effect: any, camera: any, width: number, height: number) {
     var aspect = width / Math.max(1, height);
-    if (typeof scenePBRProjectionMatrixForCamera === "function") scenePBRProjectionMatrixForCamera(camera, aspect, _ssaoScratch);
+    if (camera?.projection) _ssaoScratch.set(camera.projection);
+    else if (typeof scenePBRProjectionMatrixForCamera === "function") scenePBRProjectionMatrixForCamera(camera, aspect, _ssaoScratch);
     else { _ssaoScratch.fill(0); _ssaoScratch[0] = 1.732 / aspect; _ssaoScratch[5] = 1.732; _ssaoScratch[10] = -1.002; _ssaoScratch[11] = -1; _ssaoScratch[14] = -0.2; }
     _ssaoScratch[16] = sceneNumber(effect?.radius, 4.0); _ssaoScratch[17] = sceneNumber(effect?.intensity, 0.55); _ssaoScratch[18] = sceneNumber(effect?.bias, 0.01); _ssaoScratch[19] = 0;
     _ssaoScratch[20] = 1 / Math.max(1, width); _ssaoScratch[21] = 1 / Math.max(1, height); _ssaoScratch[22] = 0; _ssaoScratch[23] = 0;
