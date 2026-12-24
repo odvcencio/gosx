@@ -35,6 +35,7 @@ func TestEverySceneFieldIsClassified(t *testing.T) {
 		{scene.ModelIR{}, modelFields},
 		{scene.MeshInstanceIR{}, modelInstanceFields},
 		{scene.PointsIR{}, pointFields},
+		{scene.LabelIR{}, labelFields},
 		{scene.SpriteIR{}, spriteFields},
 		{scene.LightIR{}, lightFields},
 		{scene.WaterSystemIR{}, waterFields},
@@ -74,7 +75,7 @@ var waterShaderField = regexp.MustCompile(`(WGSL|WGSLRef|GLSL|GLES|Source|Source
 // general value of setProbe does not.
 var probeValues = map[string]any{
 	"EnvMap": "/env/studio.hdr", "ToneMapping": "none", "MaterialKind": "glow", "BlendMode": "additive",
-	"RenderPass": "alpha", "Kind": "box", "Src": testImageURL(4, 8), "Fit": "cover", "AnchorX": 0.1, "AnchorY": 0.9, "OffsetX": 5.0, "OffsetY": 5.0, "Segments": 5, "Style": "glow", "MinPixelSize": 14, "Roughness": 0.95, "IOR": 2.2,
+	"RenderPass": "alpha", "Kind": "box", "Src": testImageURL(4, 8), "Fit": "cover", "Overflow": "ellipsis", "Font": "14px monospace", "LineHeight": 16.0, "WhiteSpace": "pre", "TextAlign": "right", "Background": "#ff0000", "BorderColor": "#ff0000", "MaxLines": 2, "MaxWidth": 70.0, "AnchorX": 0.1, "AnchorY": 0.9, "OffsetX": 5.0, "OffsetY": 5.0, "Segments": 5, "Style": "glow", "MinPixelSize": 14, "Roughness": 0.95, "IOR": 2.2,
 	"SpecularAA": &scene.GeometricSpecularAA{Variance: 0.5, Threshold: 0.5},
 }
 
@@ -174,6 +175,10 @@ func probePoints() scene.PointsIR {
 	return scene.PointsIR{ID: "cloud", Count: 1, Positions: []float64{-0.4, 0.2, 0.5}, Z: 1.5, Size: 9, Color: "#40c0a0"}
 }
 
+func probeLabel() scene.LabelIR {
+	return scene.LabelIR{ID: "name", Text: "a  b\nccc ddd eee", X: 0.6, Y: 0.2, Z: 0.5, OffsetY: 1, AnchorY: 0.5, ShiftX: 0.6, DriftPhase: 0.8, MaxLines: 1, MaxWidth: 50, Font: "8px Go", LineHeight: 12}
+}
+
 // probeSprite is a picture that is twice as wide as high, half in front of the
 // ball.
 func probeSprite() scene.SpriteIR {
@@ -227,6 +232,7 @@ var probedRecords = []struct {
 		return reflect.ValueOf(&ir.InstancedMeshes[0]).Elem()
 	}},
 	{"points", "points", pointFields, func(ir *scene.SceneIR) reflect.Value { return reflect.ValueOf(&ir.Points[0]).Elem() }},
+	{"label", "label", labelFields, func(ir *scene.SceneIR) reflect.Value { return reflect.ValueOf(&ir.Labels[0]).Elem() }},
 	{"sprite", "sprite", spriteFields, func(ir *scene.SceneIR) reflect.Value { return reflect.ValueOf(&ir.Sprites[0]).Elem() }},
 	{"light", "light", lightFields, func(ir *scene.SceneIR) reflect.Value { return reflect.ValueOf(&ir.Lights[0]).Elem() }},
 	{"water", "water", waterFields, func(ir *scene.SceneIR) reflect.Value { return reflect.ValueOf(&ir.WaterSystems[0]).Elem() }},
@@ -259,6 +265,8 @@ func TestIgnoredFieldsChangeNoPixelAndAreReported(t *testing.T) {
 	page := probeScene()
 	page.Sprites = []scene.SpriteIR{probeSprite()}
 	flag := renderProbe(t, page)
+	page.Sprites, page.Labels = nil, []scene.LabelIR{probeLabel()}
+	title := renderProbe(t, page)
 	for _, record := range probedRecords {
 		for _, name := range strings.Fields(record.table.ignored) {
 			t.Run(record.name+"/"+name, func(t *testing.T) {
@@ -266,6 +274,9 @@ func TestIgnoredFieldsChangeNoPixelAndAreReported(t *testing.T) {
 				ir, base := probeScene(), base
 				if record.name == "points" {
 					ir.Points, base = []scene.PointsIR{probePoints()}, cloud
+				}
+				if record.name == "label" {
+					ir.Labels, base = []scene.LabelIR{probeLabel()}, title
 				}
 				if record.name == "sprite" {
 					ir.Sprites, base = []scene.SpriteIR{probeSprite()}, flag
@@ -302,8 +313,9 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 		"SpecularIntensityMap FogColor NormalScale DoubleSided Coefficients " +
 		// TestPointCloudsFollowTheirRecord covers these fields of a point cloud.
 		"Positions Sizes CompressedPositions CompressedSizes PositionStride Generator DepthWrite SpinX SpinY SpinZ " +
-		// TestSpritesFollowTheirRecord covers these fields of a sprite.
-		"Priority Occlude")
+		// TestSpritesFollowTheirRecord and the label tests of render/bundle cover these.
+		"Priority Occlude Collision")
+	on, lineFields := true, strings.Fields("Points LineSegments LineWidth LineDash DashSize GapSize")
 	for _, record := range probedRecords {
 		if record.name == "scene" || record.name == "water" {
 			continue
@@ -317,6 +329,10 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 				ir, base := probeScene(), base
 				if record.name == "points" {
 					ir.Points = []scene.PointsIR{probePoints()}
+					base = renderProbe(t, ir)
+				}
+				if record.name == "label" {
+					ir.Labels = []scene.LabelIR{probeLabel()}
 					base = renderProbe(t, ir)
 				}
 				if record.name == "sprite" {
@@ -334,7 +350,24 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 					return
 				}
 				field := value.FieldByName(name)
+				if slices.Contains(lineFields, name) && record.name != "points" {
+					// These fields say something about a record of lines only.
+					value.FieldByName("Kind").SetString("lines")
+					value.FieldByName("Points").Set(reflect.ValueOf(acrossLine().Points))
+					value.FieldByName("LineDash").Set(reflect.ValueOf(&on))
+					base = renderProbe(t, ir)
+				}
 				switch name {
+				case "Points":
+					field.Set(reflect.ValueOf([]scene.Vector3{scene.Vec3(0, 1, 0), scene.Vec3(0, -1, 0)}))
+				case "LineSegments":
+					value.FieldByName("Points").Set(reflect.ValueOf([]scene.Vector3{scene.Vec3(-1, 0, 0), scene.Vec3(1, 0, 0), scene.Vec3(0, 1, 0)}))
+					base = renderProbe(t, ir)
+					field.Set(reflect.ValueOf([][2]int{{0, 1}}))
+				case "LineWidth", "DashSize", "GapSize":
+					field.SetFloat(7)
+				case "LineDash":
+					field.Set(reflect.ValueOf(new(bool)))
 				case "Transforms":
 					field.Set(reflect.ValueOf(trsMatrix(0.5, 0.3, 0, 0, 0, 0, 1, 1, 1)))
 				case "CastShadow":

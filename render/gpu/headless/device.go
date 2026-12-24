@@ -634,6 +634,9 @@ func (r *RenderPassEncoder) Draw(vertexCount, instanceCount, firstVertex, firstI
 	// Dispatch built-in fullscreen passes and any registered CPU post programs.
 	if r.bindGroup != nil {
 		if dst, ok := r.postDestination(); ok {
+			if r.desc.Label == "bundle.postfx.temporal" && r.resolveTemporal(dst) {
+				return
+			}
 			if shade := r.postFragment(dst); shade != nil {
 				runPostPass(dst, shade)
 				return
@@ -1456,6 +1459,10 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 		return
 	}
 	if vertexCount < 3 {
+		return
+	}
+	if strings.HasPrefix(label, "bundle.wideLine") {
+		r.rasterizeWideLines(instanceCount, firstInstance)
 		return
 	}
 	if label == "bundle.sky" {

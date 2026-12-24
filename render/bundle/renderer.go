@@ -58,9 +58,12 @@ type Renderer struct {
 	unlitPipeline gpu.RenderPipeline
 	blendedLayer
 	worldLineLayer
+	wideLineLayer
+	temporalLayer
 	skyLayer
 	pointLayer
 	spriteLayer
+	labelLayer
 	unlitBGLayout            gpu.BindGroupLayout
 	litPipeline              gpu.RenderPipeline
 	litBGLayout              gpu.BindGroupLayout
@@ -308,6 +311,8 @@ const (
 	postSlotPresentCompose
 	postSlotFXAA
 	postSlotNativeEffect
+	postSlotTemporal
+	postSlotTemporalStore
 	postPassSlotCount
 )
 
@@ -435,6 +440,9 @@ type Config struct {
 	// SRGBColors decodes authored base colors before lighting and presents
 	// sRGB on unorm SDR surfaces. Use it for browser-compatible SDR output.
 	SRGBColors bool
+	// Fonts are the faces that the labels of a scene may name. Other families
+	// draw with the built-in Go fonts.
+	Fonts []Font
 	// ShadowPCF applies the Scene3D browser's four-tap directional shadow
 	// filter and view-depth cascade blending. The zero value uses a single
 	// hardware comparison.
@@ -559,6 +567,9 @@ func New(cfg Config) (*Renderer, error) {
 		return nil, err
 	}
 	if err := r.buildPresentPipeline(); err != nil {
+		return nil, err
+	}
+	if err := r.registerFonts(cfg.Fonts); err != nil {
 		return nil, err
 	}
 	if err := r.buildFXAAPipeline(); err != nil {
@@ -785,6 +796,8 @@ func (r *Renderer) Destroy() {
 	}
 	r.surfaceBindGrps = nil
 	r.destroyWorldLineLayer()
+	r.destroyWideLines()
+	r.destroyTemporal()
 	r.destroySky()
 	r.destroyPoints()
 	r.destroySprites()
@@ -850,7 +863,10 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return err
 	}
 
-	viewProj := computeMVP(b.Camera, width, height)
+	viewProj, err := r.prepareTemporal(b, computeMVP(b.Camera, width, height), width, height, timeSeconds)
+	if err != nil {
+		return err
+	}
 	lightDir, lightColor, ambientColor := resolveDirectionalLight(b)
 	skyColor, groundColor := resolveHemisphereAmbient(b)
 	// The cascade fit needs the framebuffer aspect. computeMVP applies it to the
@@ -1136,7 +1152,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		mainPass.End()
 		return err
 	}
-	if err := r.uploadWorldLines(b); err != nil {
+	if err := r.uploadWorldLines(b, viewProj, width, height); err != nil {
 		mainPass.End()
 		return err
 	}
@@ -1173,6 +1189,10 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	// passes that might clobber it.
 	r.recordPickCopy(enc, b, width, height)
 
+	if err := r.recordTemporal(enc, depthView); err != nil {
+		return err
+	}
+
 	// External render-coupled compute that runs after the main pass resolves
 	// into the HDR target, before the post chain consumes it (e.g. screen-space
 	// effects driven by Elio kernels — lens distortion, custom grading).
@@ -1202,7 +1222,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if err != nil {
 		return fmt.Errorf("bundle.Frame: acquire surface view: %w", err)
 	}
-	r.recordFXAAPass(enc, surfaceView)
+	if err := r.recordFinalPass(enc, surfaceView, b.PostEffects); err != nil {
+		return err
+	}
 	r.drawSprites(enc, surfaceView)
 
 	// Pass the command buffer through a reusable one-element array. A variadic
@@ -1211,6 +1233,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	r.submitScratch[0] = enc.Finish()
 	r.device.Queue().Submit(r.submitScratch[:]...)
 	r.submitScratch[0] = nil
+	r.keepTemporal()
 	// The submitted commands now own the transient pass buffers' last use;
 	// unkeyed passes are re-uploaded next frame, so release them here.
 	r.releaseTransientPassBuffers()
@@ -1222,7 +1245,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	}
 
 	// Publish after the passes, so an image replaced in this frame is listed.
-	r.stats.setUnsupported(r.unsupported.update(b, r.placeholders))
+	r.stats.setUnsupported(r.unsupported.update(b, r.placeholders, r.temporalActive))
 
 	// After submission, kick off the async pick readback if one was queued.
 	// Runs in a goroutine — the frame completes immediately.

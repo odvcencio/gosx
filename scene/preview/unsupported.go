@@ -34,12 +34,12 @@ type fieldTable struct {
 }
 
 var sceneFields = fieldTable{
-	drawn:   "Groups Objects InstancedMeshes Models InstancedGLBMeshes Points Sprites WaterSystems Animations Lights Environment PostEffects ShaderLib",
+	drawn:   "Groups Objects InstancedMeshes Models InstancedGLBMeshes Points Labels Sprites WaterSystems Animations Lights Environment PostEffects ShaderLib",
 	ignored: "ShadowAtlas ShadowAtlasSize MaterialMotionProgram",
 	// SpinTracks and MotionProgram encode the spin fields of each object.
 	// MaterialTracks encodes MaterialMotionProgram.
 	elsewhere: "ModelTemplates ComputeParticles ComputeGraphs Deformables " +
-		"Labels Splats Ribbons HTML SpinTracks MotionProgram MaterialTracks",
+		"Splats Ribbons HTML SpinTracks MotionProgram MaterialTracks",
 	inert: "Schema PostFXMaxPixels ShadowMaxPixels ShadowAtlasMaxPixels GPUDriven QualityLadder QualityStartRung " +
 		"PointQualityGroups AdaptiveCooldownMS AdaptiveSevereCooldownMS AutoQualityGovernor BackendCaps",
 }
@@ -77,36 +77,32 @@ const (
 // objectMaterialFields and instanceMaterialFields feed the note about material
 // fields. The remaining object fields go in a note of their own.
 var objectMaterialFields = fieldTable{
-	drawn:     surfaceDrawn + "Wireframe",
+	drawn:     surfaceDrawn + "Wireframe LineWidth LineDash DashSize GapSize",
 	ignored:   surfaceIgnored + "RimColor RimPower RimStrength",
 	elsewhere: surfaceElsewhere + "CustomVertexRef CustomFragmentRef CustomVertexWGSLRef CustomFragmentWGSLRef SpecularFragmentGLSLRef SpecularFragmentWGSLRef",
 	inert:     "ShaderSource ShaderSourceFiles",
 }
 
-// The browser runtime fills an instanced mesh whatever Wireframe says, so the
-// field is inert there.
 var instanceMaterialFields = fieldTable{
-	drawn: surfaceDrawn, ignored: surfaceIgnored, elsewhere: surfaceElsewhere, inert: "Wireframe ShaderSource ShaderSourceFiles",
+	drawn: surfaceDrawn + "Wireframe LineWidth LineDash DashSize GapSize", ignored: surfaceIgnored, elsewhere: surfaceElsewhere, inert: "ShaderSource ShaderSourceFiles",
 }
 
 var objectFields = fieldTable{
-	drawn: shapeDrawn + "X Y Z RotationX RotationY RotationZ ScaleX ScaleY ScaleZ ParentMatrix CastShadow StaticShadow Vertices",
+	drawn: shapeDrawn + "X Y Z RotationX RotationY RotationZ ScaleX ScaleY ScaleZ ParentMatrix CastShadow StaticShadow Vertices Points LineSegments",
 	ignored: "Visible Selected OutlineColor OutlineWidth Overlay OverlayOrder PlanarReflection Detail " +
 		"LODGroup LODLevel LODMinDistance LODMaxDistance SpinX SpinY SpinZ ShiftX ShiftY ShiftZ DriftSpeed DriftPhase " +
 		"Transition InState OutState Live",
-	// Lines and meshes with referenced vertices are whole records that
-	// geometryDiagnostic names.
+	// geometryDiagnostic names a mesh with referenced vertices, and
 	// receiveShadowIgnored reports ReceiveShadow.
-	elsewhere: "LineSegments LineWidth LineDash DashSize GapSize Points VerticesURL ReceiveShadow",
+	elsewhere: "VerticesURL ReceiveShadow",
 	inert:     "Pickable Interactive InteractiveOrder Label QualityGroup GizmoRing GizmoHelper GizmoFormMode",
 }
 
 var instanceFields = fieldTable{
-	drawn: shapeDrawn + "Count Transforms CompressedTransforms TransformStride CastShadow Colors Vertices",
+	drawn: shapeDrawn + "Count Transforms CompressedTransforms TransformStride CastShadow Colors Vertices Points LineSegments",
 	ignored: "Attributes Wind Overlay OverlayOrder Detail LODGroup LODLevel LODMinDistance LODMaxDistance " +
 		"Transition InState OutState Live CullKernelWGSL",
-	// geometryDiagnostic names a batch of lines as a whole.
-	elsewhere: "VerticesURL ReceiveShadow Points LineSegments LineWidth LineDash DashSize GapSize",
+	elsewhere: "VerticesURL ReceiveShadow",
 	// PreviewTransforms is an early copy of Transforms. X, Y and Z hold the
 	// centre that the LOD fields measure from.
 	inert: "Pickable PreviewTransforms CullKernelWGSLRef CullKernelEntry CullRadius CullBackend X Y Z",
@@ -130,6 +126,12 @@ var pointFields = fieldTable{
 var spriteFields = fieldTable{
 	drawn: "ParentNode ID Src X Y Z Priority ShiftX ShiftY ShiftZ DriftSpeed DriftPhase Width Height Scale Opacity " +
 		"OffsetX OffsetY AnchorX AnchorY Occlude Fit",
+	ignored: "ClassName LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter Transition InState OutState Live",
+}
+
+var labelFields = fieldTable{
+	drawn: "ParentNode ID Text X Y Z Priority ShiftX ShiftY ShiftZ DriftSpeed DriftPhase MaxWidth MaxLines Overflow Font " +
+		"LineHeight Color Background BorderColor OffsetX OffsetY AnchorX AnchorY Collision Occlude WhiteSpace TextAlign",
 	ignored: "ClassName LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter Transition InState OutState Live",
 }
 
@@ -266,6 +268,7 @@ var (
 	modelBatchReader       = newReader(scene.InstancedGLBMeshIR{}, modelBatchFields)
 	modelInstanceReader    = newReader(scene.MeshInstanceIR{}, modelInstanceFields)
 	pointReader            = newReader(scene.PointsIR{}, pointFields)
+	labelReader            = newReader(scene.LabelIR{}, labelFields)
 	spriteReader           = newReader(scene.SpriteIR{}, spriteFields)
 	lightReader            = newReader(scene.LightIR{}, lightFields)
 	waterReader            = newReader(scene.WaterSystemIR{}, waterFields)
@@ -332,7 +335,7 @@ func fieldNote(severity, area, lead string, used map[string]int, counts bool) []
 // materialCoverageDiagnostic and environmentDiagnostic report the other two.
 func ignoredFieldDiagnostics(ir scene.SceneIR) []engine.RenderDiagnostic {
 	const counted = "the native renderer does not draw these authored fields, shown with the number of records that set each: "
-	objects, points, sprites, lights, water, whole := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
+	objects, points, labels, sprites, lights, water, whole := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
 	for i := range ir.Objects {
 		objectReader.count(objects, &ir.Objects[i])
 	}
@@ -351,6 +354,9 @@ func ignoredFieldDiagnostics(ir scene.SceneIR) []engine.RenderDiagnostic {
 	for i := range ir.Points {
 		pointReader.count(points, &ir.Points[i])
 	}
+	for i := range ir.Labels {
+		labelReader.count(labels, &ir.Labels[i])
+	}
 	for i := range ir.Sprites {
 		spriteReader.count(sprites, &ir.Sprites[i])
 	}
@@ -367,6 +373,7 @@ func ignoredFieldDiagnostics(ir scene.SceneIR) []engine.RenderDiagnostic {
 	sceneReader.count(whole, &ir)
 	out := fieldNote("warning", "object", counted, objects, true)
 	out = append(out, fieldNote("warning", "points", counted, points, true)...)
+	out = append(out, fieldNote("warning", "label", counted, labels, true)...)
 	out = append(out, fieldNote("warning", "sprite", counted, sprites, true)...)
 	out = append(out, fieldNote("warning", "light", counted, lights, true)...)
 	out = append(out, fieldNote("info", "water", counted, water, true)...)
@@ -486,6 +493,7 @@ var postEffectParameters = map[string]string{
 	"colorgrade":  "exposure contrast saturation",
 	"bloom":       "threshold intensity strength radius scale",
 	"tonemapping": "exposure contrast",
+	"taa":         "historyWeight clampGamma depthThreshold",
 }
 
 // postEffectFieldDiagnostics reports the numeric parameters that a native pass

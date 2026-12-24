@@ -90,6 +90,8 @@ func nativePostEffectKind(kind string) string {
 		return "tonemapping"
 	case "fxaa":
 		return "fxaa" // The last pass of every frame, asked for or not.
+	case "taa":
+		return "taa"
 	case "custompost":
 		return "custompost"
 	}

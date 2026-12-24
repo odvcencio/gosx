@@ -104,7 +104,7 @@ func TestPosterRefusesASceneTheRasterizerCannotDraw(t *testing.T) {
 		],
 		"points":[{"id":"stars","count":3,"size":0.4,"color":"#ffffff","positions":[0,0,0, 1,0,0, -1,0,0]}],
 		"splats":[{"id":"scan"}],
-		"labels":[{"id":"title","text":"Hello"}],
+		"html":[{"id":"title","html":"Hello"}],
 		"models":[{"id":"robot","src":"/models/robot.glb"}],
 		"lights":[{"id":"key","kind":"directional","color":"#ffffff","intensity":1.1,"directionX":-0.4,"directionY":-1,"directionZ":-0.6}],
 		"environment":{"ambientColor":"#ffffff","ambientIntensity":0.35}}`
@@ -124,7 +124,7 @@ func TestPosterRefusesASceneTheRasterizerCannotDraw(t *testing.T) {
 	}
 	for _, want := range []string{
 		"scene.preview.unsupported_splat",
-		"scene.preview.unsupported_label",
+		"scene.preview.unsupported_html",
 		"scene.preview.unsupported_model",
 	} {
 		if !codes[want] {

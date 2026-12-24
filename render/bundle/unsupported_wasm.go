@@ -10,7 +10,7 @@ func UnsupportedDiagnostics(engine.RenderBundle) []engine.RenderDiagnostic { ret
 
 type unsupportedDiagnostics struct{}
 
-func (*unsupportedDiagnostics) update(engine.RenderBundle, []engine.RenderDiagnostic) []engine.RenderDiagnostic {
+func (*unsupportedDiagnostics) update(engine.RenderBundle, []engine.RenderDiagnostic, bool) []engine.RenderDiagnostic {
 	return nil
 }
 

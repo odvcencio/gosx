@@ -39,7 +39,7 @@ Native is the Go renderer in `render/bundle`, which draws `scene/preview` images
 | gpu-picking | supported | supported | unsupported | supported |
 | ibl | supported | supported | unsupported | supported |
 | light-probe-sh | supported | supported | unsupported | supported |
-| line-dashed | supported | supported | supported | unsupported |
+| line-dashed | supported | supported | supported | supported |
 | many-lights | supported | unsupported | unsupported | supported |
 | mip-streaming | supported | unsupported | unsupported | unsupported |
 | ocean | supported | supported | unsupported | unsupported |
@@ -71,29 +71,28 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | global-illumination | unsupported | surfaces get no light from other surfaces |
 | gpu-bvh | unsupported | no triangle tree is built, because nothing traces rays |
 | gpu-cull | partial | a built-in kernel culls instances; an authored kernel is ignored |
-| line-dashed | unsupported | line objects draw nothing |
 | mip-streaming | unsupported | surface textures of custom materials are not loaded |
 | ocean | unsupported | no ocean surface is drawn |
 | path-tracing | unsupported | the scene is always rasterized |
 | skinning | partial | a model plays its animation clip, but joint scales are ignored; a program can move the bones of its own mesh |
 | sky-physical | partial | clouds and neural image light are not drawn |
-| temporal-upscale | unsupported | there is no temporal pass |
+| temporal-upscale | unsupported | temporal anti-aliasing runs, but at full resolution |
 | transmission | partial | the surface shading changes, but the scene behind is not refracted and transmissionMap is ignored |
 | virtual-shadow-maps | unsupported | one ordinary shadow map is drawn instead |
 | water-object-mesh-shadow-pass | unsupported | objects cast no shadow into the water |
 | water-object-texture-pass | unsupported | objects are not refracted or reflected by the water |
 | water-simulation | partial | a fixed wave formula replaces the simulation, so drops and objects do not move the water |
+| HTML surfaces | unsupported | the renderer draws no page elements over the scene |
 | custom materials and shaders | unsupported | standard shading replaces the authored shader |
 | decals | unsupported | there is no decal pass |
 | deformable bodies | unsupported | there is no deformable solver |
 | glTF model parts | unsupported | a model draws its triangles, but not its points, lines, vertex colors or attachments; Draco and KTX2 files are not decoded |
-| labels and HTML surfaces | unsupported | the renderer draws no text or page elements over the scene |
 | mesh geometry behind a URL | unsupported | vertices that GeometryAssets serves are not loaded |
+| motion vectors | unsupported | temporal anti-aliasing follows the camera, but an object that moves restarts its history |
 | per-instance attributes | unsupported | only custom shaders read them, and standard shading replaces those |
 | ribbons | unsupported | there is no ribbon pipeline |
 | screen-space reflections | unsupported | there is no SSR pass |
 | splats | unsupported | there is no Gaussian splat pipeline |
-| temporal anti-aliasing | unsupported | FXAA always runs instead |
 | terrain | unsupported | no terrain mesh is built |
 
 ## Material fidelity

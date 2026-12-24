@@ -18,22 +18,31 @@ func spriteDefault(value, unset float64) float64 {
 	return max(0.05, value)
 }
 
-// renderSprite places a sprite on the screen. It returns ok = false for one that
-// lies outside the view.
-func renderSprite(sprite scene.SpriteIR, parent *[16]float64, camera engine.RenderCamera, opts Options) (engine.RenderSprite, bool) {
-	x, y, z := sprite.X, sprite.Y, sprite.Z
-	if sprite.ShiftX != 0 || sprite.ShiftY != 0 || sprite.ShiftZ != 0 {
-		angle := sprite.DriftPhase + float64(opts.Time*sprite.DriftSpeed)
-		x += float64(det.Cos(angle) * sprite.ShiftX)
-		y += float64(det.Sin(float64(angle*0.82)+float64(sprite.DriftPhase*0.35)) * sprite.ShiftY)
-		z += float64(det.Sin(angle) * sprite.ShiftZ)
+// pageDrift is where a sprite or a label stands and how it floats.
+type pageDrift struct{ x, y, z, shiftX, shiftY, shiftZ, speed, phase float64 }
+
+// project returns the pixel and the depth of the anchor.
+func (d pageDrift) project(parent *[16]float64, camera engine.RenderCamera, opts Options) (px, py, depth float64, ok bool) {
+	x, y, z := d.x, d.y, d.z
+	if d.shiftX != 0 || d.shiftY != 0 || d.shiftZ != 0 {
+		angle := d.phase + float64(opts.Time*d.speed)
+		x += float64(det.Cos(angle) * d.shiftX)
+		y += float64(det.Sin(float64(angle*0.82)+float64(d.phase*0.35)) * d.shiftY)
+		z += float64(det.Sin(angle) * d.shiftZ)
 	}
 	if m := parent; m != nil {
 		x, y, z = float64(m[0]*x)+float64(m[4]*y)+float64(m[8]*z)+m[12],
 			float64(m[1]*x)+float64(m[5]*y)+float64(m[9]*z)+m[13],
 			float64(m[2]*x)+float64(m[6]*y)+float64(m[10]*z)+m[14]
 	}
-	px, py, depth, ok := bundle.ProjectPoint(camera, opts.Width, opts.Height, x, y, z)
+	return bundle.ProjectPoint(camera, opts.Width, opts.Height, x, y, z)
+}
+
+// renderSprite places a sprite on the screen. It returns ok = false for one that
+// lies outside the view.
+func renderSprite(sprite scene.SpriteIR, parent *[16]float64, camera engine.RenderCamera, opts Options) (engine.RenderSprite, bool) {
+	drift := pageDrift{sprite.X, sprite.Y, sprite.Z, sprite.ShiftX, sprite.ShiftY, sprite.ShiftZ, sprite.DriftSpeed, sprite.DriftPhase}
+	px, py, depth, ok := drift.project(parent, camera, opts)
 	if !ok {
 		return engine.RenderSprite{}, false
 	}

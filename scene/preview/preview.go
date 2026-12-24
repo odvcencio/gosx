@@ -57,6 +57,9 @@ type Options struct {
 	// root to become a real file. Without a root the frame keeps the authored
 	// source and the rasterizer draws its placeholder checker.
 	AssetRoots []string
+	// Fonts are the faces that labels may name. Other families draw with the
+	// built-in Go fonts.
+	Fonts []bundle.Font
 }
 
 // Result contains both the pixels and the exact renderer-facing payload used
@@ -196,6 +199,10 @@ func renderBundle(frame engine.RenderBundle, opts Options) (*Result, error) {
 		frame.PostEffects = nil
 	}
 	frame.Diagnostics = withPostEffectDiagnostics(frame)
+	if slices.ContainsFunc(frame.PostEffects, func(e engine.RenderPostEffect) bool { return normalizeKind(e.Kind) == "taa" }) {
+		frame.Diagnostics = append(frame.Diagnostics, engine.RenderDiagnostic{Severity: "info", Code: "scene.preview.temporal_single_frame", Backend: "headless", Target: "taa",
+			Message: "a preview is one frame, so temporal antialiasing has no earlier frames to blend and FXAA smooths the picture instead"})
+	}
 	if opts.MaxSegments != 0 {
 		limit := max(opts.MaxSegments, 3)
 		for index := range frame.InstancedMeshes {
@@ -212,7 +219,7 @@ func renderBundle(frame engine.RenderBundle, opts Options) (*Result, error) {
 		}
 	}
 	device, surface := headless.New(opts.Width, opts.Height)
-	renderer, err := bundle.New(bundle.Config{Device: device, Surface: surface})
+	renderer, err := bundle.New(bundle.Config{Device: device, Surface: surface, Fonts: opts.Fonts})
 	if err != nil {
 		return nil, fmt.Errorf("scene preview: create renderer: %w", err)
 	}
@@ -381,9 +388,19 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			frame.Diagnostics = append(frame.Diagnostics, diagnostic)
 		}
 		material := textures.material(materialFromObject(object))
+		if isLines(object.Kind) {
+			material = lineMaterial(material)
+		}
 		materialIndex := ensureMaterial(&frame, materialIndexes, material)
+		style := lineStyle{object.LineWidth, object.DashSize, object.GapSize, boolValue(object.LineDash)}
+		if isLines(object.Kind) {
+			path := linesPath(object.Points, object.LineSegments, [3]float64{object.Width, object.Height, object.Depth})
+			frame.Diagnostics = append(frame.Diagnostics, noLines(path, object.ID)...)
+			appendPath(&frame, object.ID, object.Kind, path, objectMatrix(object), material.Color, materialIndex, style)
+			continue
+		}
 		if drawsAsWire(object, vertices) {
-			appendWire(&frame, object, vertices, materialIndex)
+			appendPath(&frame, object.ID, object.Kind, wireOf(object, vertices), objectMatrix(object), material.Color, materialIndex, style)
 			if vertices == nil {
 				continue
 			}
@@ -412,10 +429,17 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			frame.Diagnostics = append(frame.Diagnostics, diagnostic)
 		}
 		material := textures.material(materialFromInstance(mesh))
+		if isLines(mesh.Kind) {
+			material = lineMaterial(material)
+		}
 		materialIndex := ensureMaterial(&frame, materialIndexes, material)
 		count := mesh.Count
 		if matrixCount := len(transforms) / 16; count <= 0 || count > matrixCount {
 			count = matrixCount
+		}
+		if isLines(mesh.Kind) || boolValue(mesh.Wireframe) && (vertices != nil || CanRasterizeKind(mesh.Kind)) {
+			appendInstancedLines(&frame, mesh, vertices, transforms, count, materialIndex)
+			continue
 		}
 		frame.InstancedMeshes = append(frame.InstancedMeshes, engine.RenderInstancedMesh{
 			ID: mesh.ID, Kind: mesh.Kind, Size: mesh.Size,
@@ -511,7 +535,17 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 		frame.PostEffects = append(frame.PostEffects, engine.RenderPostEffect{Kind: "bloom", Threshold: 1, Intensity: max(intensity, 0), Radius: 4})
 	}
 	for _, label := range ir.Labels {
-		frame.Diagnostics = append(frame.Diagnostics, unsupported("label", label.ID, "native PNG previews do not rasterize text overlays yet"))
+		if strings.TrimSpace(label.Text) == "" {
+			frame.Diagnostics = append(frame.Diagnostics, unsupported("label", label.ID, "this label has no text, so it draws nothing"))
+			continue
+		}
+		var matrix *[16]float64
+		if m, ok := groupMatrices[label.ParentNode]; ok {
+			matrix = &m
+		}
+		if converted, ok := renderLabel(label, matrix, frame.Camera, opts); ok {
+			frame.Labels = append(frame.Labels, converted)
+		}
 	}
 	for _, sprite := range ir.Sprites {
 		if strings.TrimSpace(sprite.Src) == "" {
@@ -1044,6 +1078,9 @@ func renderPostEffectJSON(data []byte) (engine.RenderPostEffect, bool) {
 		for key, value := range raw {
 			if n, ok := value.(float64); ok {
 				out.Params[key] = n
+			}
+			if value == true {
+				out.Params[key] = 1
 			}
 		}
 		if len(out.Params) == 0 {

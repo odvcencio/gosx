@@ -37,7 +37,6 @@ var unsupportedCases = map[string]struct {
 	"animation": {"a", engine.RenderBundle{Animations: []engine.RenderAnimation{{
 		Channels: []engine.RenderAnimationChannel{{TargetID: "a", Property: "weights"}}}}}},
 	"screen-lines":         {"", engine.RenderBundle{Lines: []engine.RenderLine{{}}}},
-	"label":                {"a", engine.RenderBundle{Labels: []engine.RenderLabel{{ID: "a"}}}},
 	"html":                 {"a", engine.RenderBundle{HTML: []engine.RenderHTML{{ID: "a"}}}},
 	"material-kind":        {"a", engine.RenderBundle{Materials: []engine.RenderMaterial{{Key: "a", Kind: "line-dashed"}}}},
 	"unlit-tone-mapping":   {"a", engine.RenderBundle{Environment: engine.RenderEnvironment{ToneMapping: "agx"}, Materials: []engine.RenderMaterial{{Key: "a", Unlit: true}}}},
@@ -77,10 +76,10 @@ func TestUnsupportedDiagnosticsNamesEachFeature(t *testing.T) {
 func TestEveryRenderBundleFieldIsDrawnOrReported(t *testing.T) {
 	listed := strings.Fields(
 		// Drawn, with the parts that are not drawn reported.
-		"Background Camera Lights Environment Materials Objects InstancedMeshes Points Sprites ComputeParticles Surfaces Passes " +
+		"Background Camera Lights Environment Materials Objects InstancedMeshes Points Labels Sprites ComputeParticles Surfaces Passes " +
 			"WorldPositions WorldColors WorldNormals WorldUVs Animations PostEffects " +
 			// Reported when present.
-			"Lines Labels HTML MeshObjects " +
+			"Lines HTML MeshObjects " +
 			// Vertex data of Lines, MeshObjects and Objects.
 			"Positions Colors VertexCount WorldVertexCount WorldTangents WorldMeshPositions WorldMeshNormals " +
 			"WorldMeshUVs WorldMeshColors WorldMeshVertexCount " +
@@ -106,7 +105,7 @@ func TestStatsReportUnsupportedFeaturesOfTheLastFrame(t *testing.T) {
 	b := engine.RenderBundle{
 		InstancedMeshes: []engine.RenderInstancedMesh{unitBox("box")},
 		Materials:       []engine.RenderMaterial{{Kind: "standard", Color: "#ffffff", Opacity: 1, Texture: "/missing/wood.png"}},
-		Labels:          []engine.RenderLabel{{ID: "flag"}},
+		HTML:            []engine.RenderHTML{{ID: "flag"}},
 	}
 	frame := func(b engine.RenderBundle) []string {
 		t.Helper()
@@ -119,7 +118,7 @@ func TestStatsReportUnsupportedFeaturesOfTheLastFrame(t *testing.T) {
 		}
 		return codes
 	}
-	want := []string{"scene.native.unsupported_label flag", "scene.native.texture_placeholder /missing/wood.png"}
+	want := []string{"scene.native.unsupported_html flag", "scene.native.texture_placeholder /missing/wood.png"}
 	for range 2 { // The texture cache must not hide the placeholder later.
 		if got := frame(b); !slices.Equal(got, want) {
 			t.Fatalf("unsupported = %q, want %q", got, want)
@@ -132,7 +131,7 @@ func TestStatsReportUnsupportedFeaturesOfTheLastFrame(t *testing.T) {
 	if err := r.RegisterRGBATexture("/missing/wood.png", []byte{255, 0, 0, 255}, 1, 1); err != nil {
 		t.Fatal(err)
 	}
-	b.Labels = nil
+	b.HTML = nil
 	if got := frame(b); len(got) != 0 {
 		t.Errorf("unsupported = %q after the host supplied the texture, want none", got)
 	}
@@ -142,8 +141,9 @@ func TestStatsReportUnsupportedFeaturesOfTheLastFrame(t *testing.T) {
 // package. An effect without a native pass used to vanish with no message.
 func TestEveryPostEffectKindRunsOrIsReported(t *testing.T) {
 	runs := []string{scene.PostEffectKindTonemap, scene.PostEffectKindBloom, scene.PostEffectKindVignette,
-		scene.PostEffectKindColorGrade, scene.PostEffectKindSSAO, scene.PostEffectKindDOF, scene.PostEffectKindFXAA}
-	missing := []string{scene.PostEffectKindContactShadows, scene.PostEffectKindTAA, scene.PostEffectKindSMAA,
+		scene.PostEffectKindColorGrade, scene.PostEffectKindSSAO, scene.PostEffectKindDOF, scene.PostEffectKindFXAA,
+		scene.PostEffectKindTAA}
+	missing := []string{scene.PostEffectKindContactShadows, scene.PostEffectKindSMAA,
 		scene.PostEffectKindGodRays, scene.PostEffectKindGrain, scene.PostEffectKindDecals, scene.PostEffectKindMotionBlur,
 		scene.PostEffectKindGTAO, scene.PostEffectKindSSR, scene.PostEffectKindSharpen, scene.PostEffectKindWBOIT, "notAnEffect", ""}
 	for _, kind := range runs {

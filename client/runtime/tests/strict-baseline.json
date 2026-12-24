@@ -242,7 +242,7 @@
   "../js/scene3d-instanced-preparation.test.ts": 9,
   "../js/scene3d-instanced-selena-material.test.ts": 4,
   "../js/scene3d-instanced-shadow-pass.test.ts": 1,
-  "../js/scene3d-label-presentation-cache.test.ts": 5,
+  "../js/scene3d-label-presentation-cache.test.ts": 4,
   "../js/scene3d-lazy-chunks.test.mts": 26,
   "../js/scene3d-lazy-chunks.test.ts": 29,
   "../js/scene3d-material-cache.test.ts": 79,
