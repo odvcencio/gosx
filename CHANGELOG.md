@@ -193,6 +193,11 @@
   - A `DayCycle` scales the light, fog and sky values that you wrote instead of replacing them, and works without a physical sky.
   - `Environment.IBL.SphericalHarmonics` lights diffuse surfaces when the scene has no environment image.
   - Post effects that you pass by pointer, such as `&scene.Bloom{}`, are drawn.
+- **Shader warm-up that missed shaders (`scene`, `client/runtime/scene3d`):**
+  - `Props.ShaderWarmup` also compiles the programs for detail and lobe maps, shadows, instanced meshes, particles and every listed post effect. Before, the first draw that needed one of them still had to wait for it.
+  - `Props.PipelineWarmup` compiles its entries with the first frame: GLSL on WebGL2, WGSL on WebGPU. It did nothing before. An entry that does not compile is reported in the console with its label.
+  - `Environment.PipelineIDBCache` stores what the renderer compiled for a page and compiles it in the background on the next visit. `DBName` and `MaxEntries` apply. Each page has its own set.
+  - `Decals` draws every pool in `Pools`, not only the first eight, and tints decals with every color format that the rest of the scene accepts.
 - **Fewer draw calls (`client/js/bootstrap-src`, `client/runtime/scene3d`):**
   - Meshes that share geometry and material draw as one batch, and each keeps its own events, picking and commands. A test scene with 10,000 boxes in 8 looks makes 8 batches, and moving one box uploads 64 bytes.
   - A moving camera no longer scans every instance of a large batch on the CPU.

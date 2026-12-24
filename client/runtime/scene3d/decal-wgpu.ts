@@ -317,6 +317,9 @@ struct FOut { @location(0) color: vec4f };
 
     return {
       apply,
+      prepare(_effect: any, formats: string[]) {
+        decalPipeline(formats[0], false); decalPipeline(formats[0], true); blitPipeline(formats[0], blitPipelines);
+      },
       stats: () => ({ visible: set.visible, runs: set.runs }),
       dispose() {
         disposed = true;

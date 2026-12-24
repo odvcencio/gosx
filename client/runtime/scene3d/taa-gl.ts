@@ -2,13 +2,13 @@
 // Silhouettes use the closest neighborhood depth and remove jitter from history UVs.
 // Clear neighborhoods and changed surface depth reject history. The resolve
 // shader and the mover velocity pass live in the TAA motion module.
-function createSceneTemporalHistory(gl: any, post: any) {
+function createSceneTemporalHistory(gl: any, post: any, motionPrograms?: any) {
     var targets: any[] | null = null, program: any = null, failed = false, index = 0, valid = false;
     var width = 0, height = 0, stamp = "";
     var previousProjection = new Float32Array(16);
     var previous = sceneTemporalCameraState(), pending = sceneTemporalCameraState();
     var lastResetReason = "", resets = 0, protectedCache: any[] = [];
-    var jitter = new Float32Array(4), motion = createSceneWebGLMotionVectors(gl), currentProjection: any = null;
+    var jitter = new Float32Array(4), motion = createSceneWebGLMotionVectors(gl, motionPrograms), currentProjection: any = null;
     var motionOnly = false, motionValid = false, stillFrames = 0;
     function release() {
         if (targets) { disposeScenePostFBO(gl, targets[0]); disposeScenePostFBO(gl, targets[1]); }

@@ -182,6 +182,7 @@ var baseAggregateNeeds = []string{
 	"js-tests-b",
 	"js-tests-scene3d",
 	"js-tests-scene3d-b",
+	"js-tests-scene3d-c",
 	"shader-validation",
 	"wire-gates",
 	"wasm-tests",
@@ -189,6 +190,7 @@ var baseAggregateNeeds = []string{
 	"browser-tests-b",
 	"browser-tests-c",
 	"browser-tests-d",
+	"browser-tests-e",
 	// water-webgpu-certification is opt-in on a self-hosted GPU runner and
 	// only runs on main/master pushes; the aggregate assertion accepts its
 	// skip only while the runner is disabled or the ref cannot run it.
@@ -201,13 +203,14 @@ var baseAggregateNeeds = []string{
 var cliShardJobs = []string{"go-cli-tests", "go-cli-tests-b", "go-cli-tests-c"}
 
 // jsShardJobs are the Node suite lanes. js-tests runs the runtime-NN suites
-// after its other checks, js-tests-scene3d and js-tests-scene3d-b run the
-// renderer contracts in two halves split by file name, and js-tests-b runs the
+// after its other checks, js-tests-scene3d, js-tests-scene3d-b and
+// js-tests-scene3d-c run the renderer contracts in three parts split by file
+// name, and js-tests-b runs the
 // remaining files (NODE_TEST_GROUP in the Makefile). Each runs exactly one group, so a lane that is missing,
 // renamed, or pointed at another group silently drops JavaScript tests from
 // CI. All run on draft pull requests that change their domain. timeout pins
 // each lane's timeout-minutes; every suite lane has 10, and the
-// scene3d split exists so that each half stays well under that. shader-validation
+// scene3d split exists so that each part stays well under that. shader-validation
 // reruns the files that need a shader validator, with the validators installed.
 var jsShardJobs = []struct {
 	name, step, run, timeout, domain string
@@ -216,14 +219,15 @@ var jsShardJobs = []struct {
 	{"js-tests", "JavaScript runtime contract tests", "make test-js NODE_TEST_GROUP=runtime", "10", "js_client", false},
 	{"js-tests-b", "JavaScript runtime contract tests (other suites)", "make test-js-node NODE_TEST_GROUP=other", "10", "js_client", false},
 	{"js-tests-scene3d", "Scene3D renderer contract tests", "make test-js-node NODE_TEST_GROUP=scene3d", "10", "scene3d", true},
-	{"js-tests-scene3d-b", "Scene3D renderer contract tests (second half)", "make test-js-node NODE_TEST_GROUP=scene3d-b", "10", "scene3d", true},
+	{"js-tests-scene3d-b", "Scene3D renderer contract tests (second third)", "make test-js-node NODE_TEST_GROUP=scene3d-b", "10", "scene3d", true},
+	{"js-tests-scene3d-c", "Scene3D renderer contract tests (last third)", "make test-js-node NODE_TEST_GROUP=scene3d-c", "10", "scene3d", true},
 	{"shader-validation", "Validate shaders with naga and glslangValidator", "make test-shaders", "15", "scene3d", false},
 }
 
 // browserShardJobs are the e2e browser lanes in citest shard order. The first
 // is the governed browser-tests job, which also owns the perf and media steps.
-// All four run on pushes and manual dispatches only.
-var browserShardJobs = []string{browserJobName, "browser-tests-b", "browser-tests-c", "browser-tests-d"}
+// All five run on pushes and manual dispatches only.
+var browserShardJobs = []string{browserJobName, "browser-tests-b", "browser-tests-c", "browser-tests-d", "browser-tests-e"}
 
 // Validate checks a complete GitHub Actions workflow document.
 func Validate(source []byte) error {
@@ -1326,9 +1330,9 @@ for result in \
       if [ "$EVENT_NAME" = pull_request ]; then
         case "${result%=*}" in
           js-tests|js-tests-b) [ "$JS_CLIENT" = false ] && continue ;;
-          js-tests-scene3d|js-tests-scene3d-b|shader-validation) [ "$SCENE3D" = false ] && continue ;;
+          js-tests-scene3d|js-tests-scene3d-b|js-tests-scene3d-c|shader-validation) [ "$SCENE3D" = false ] && continue ;;
           go-nested-modules) [ "$NESTED_MODS" = false ] && continue ;;
-          go-desktop-fuzz|desktop-macos|go-race-tests|go-race-cli|go-cli-tests|go-cli-tests-b|go-cli-tests-c|go-runtime-without-bundles|wasm-tests|wire-gates|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof|browser-tests|browser-tests-b|browser-tests-c|browser-tests-d|water-webgpu-certification) continue ;;
+          go-desktop-fuzz|desktop-macos|go-race-tests|go-race-cli|go-cli-tests|go-cli-tests-b|go-cli-tests-c|go-runtime-without-bundles|wasm-tests|wire-gates|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof|browser-tests|browser-tests-b|browser-tests-c|browser-tests-d|browser-tests-e|water-webgpu-certification) continue ;;
         esac
       fi
       if [ "${result%=*}" = water-webgpu-certification ]; then

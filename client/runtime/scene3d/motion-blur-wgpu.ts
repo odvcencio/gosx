@@ -7,14 +7,14 @@
   const fx = (window as any).__gosx_scene3d_depthfx_api;
   if (!fx || !fx.motionBlurPlan) return;
 
-  const FULLSCREEN = `
+  const FULLSCREEN_WGSL = `
 struct VOut { @builtin(position) pos: vec4f };
 @vertex fn vs(@builtin(vertex_index) i: u32) -> VOut {
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
   var o: VOut; o.pos = vec4f(p * 2.0 - 1.0, 0.0, 1.0); return o;
 }`;
 
-  const PARAMS = `
+  const PARAMS_WGSL = `
 struct Params {
   invViewProj: mat4x4f, prevViewProj: mat4x4f, viewProj: mat4x4f,
   eye: vec4f, forward: vec4f,
@@ -22,7 +22,7 @@ struct Params {
   size: vec4f,      // width, height, 1/width, 1/height
 };`;
 
-  const VELOCITY_WGSL = FULLSCREEN + PARAMS + `
+  const VELOCITY_WGSL = FULLSCREEN_WGSL + PARAMS_WGSL + `
 @group(0) @binding(0) var<uniform> P: Params;
 @group(0) @binding(1) var depthTex: texture_depth_2d;
 @group(0) @binding(2) var moverTex: texture_2d<f32>;
@@ -53,7 +53,7 @@ struct Params {
 }`;
 
   function tileFragmentWGSL(tile: number): string {
-    return FULLSCREEN + `
+    return FULLSCREEN_WGSL + `
 @group(0) @binding(0) var velTex: texture_2d<f32>;
 @fragment fn fs(in: VOut) -> @location(0) vec2f {
   let dims = vec2i(textureDimensions(velTex));
@@ -93,7 +93,7 @@ var<workgroup> best: array<vec2f, 256>;
 }`;
   }
 
-  const NEIGHBOR_WGSL = FULLSCREEN + `
+  const NEIGHBOR_WGSL = FULLSCREEN_WGSL + `
 @group(0) @binding(0) var tileTex: texture_2d<f32>;
 @fragment fn fs(in: VOut) -> @location(0) vec2f {
   let dims = vec2i(textureDimensions(tileTex));
@@ -110,7 +110,7 @@ var<workgroup> best: array<vec2f, 256>;
 }`;
 
   function gatherWGSL(tile: number, samples: number): string {
-    return FULLSCREEN + `
+    return FULLSCREEN_WGSL + `
 @group(0) @binding(0) var colorTex: texture_2d<f32>;
 @group(0) @binding(1) var velTex: texture_2d<f32>;
 @group(0) @binding(2) var neighborTex: texture_2d<f32>;
@@ -221,6 +221,33 @@ fn cylinder(dist: f32, len: f32) -> f32 { return 1.0 - smoothstep(0.95 * len, 1.
       pass.setPipeline(pipe); pass.setBindGroup(0, group); pass.draw(3); pass.end();
     }
 
+    // The layouts and pipelines of one plan.
+    function stages(plan: any, format: string): any {
+      const velBGL = layout("velocity", [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } }, { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth" } }, tex(2)]);
+      const unf = (n: number) => layout("tex" + n, Array.from({ length: n }, (_v, i) => tex(i)));
+      const out: any = { velBGL, velocity: pipeline("velocity:" + format, VELOCITY_WGSL, velBGL, "rgba16float") };
+      if (typeof device.createComputePipeline === "function") {
+        out.tileBGL = layout("tile-compute", [
+          { binding: 0, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } },
+          { binding: 1, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "rg32float", viewDimension: "2d" } },
+        ]);
+        out.tile = pipelines.get("tile:" + plan.tile);
+        if (!out.tile) {
+          const module = device.createShaderModule({ label: "gosx-motion-blur:tile", code: tileWGSL(plan.tile) });
+          out.tile = device.createComputePipeline({ label: "gosx-motion-blur:tile", layout: device.createPipelineLayout({ bindGroupLayouts: [out.tileBGL] }), compute: { module, entryPoint: "tileMax" } });
+          pipelines.set("tile:" + plan.tile, out.tile);
+        }
+      } else {
+        out.tileFragBGL = unf(1);
+        out.tile = pipeline("tile-frag:" + plan.tile, tileFragmentWGSL(plan.tile), out.tileFragBGL, "rg16float");
+      }
+      out.neighborBGL = layout("neighbor", [tex(0)]);
+      out.neighbor = pipeline("neighbor", NEIGHBOR_WGSL, out.neighborBGL, "rg16float");
+      out.gatherBGL = unf(3);
+      out.gather = pipeline("gather:" + plan.tile + ":" + plan.samples + ":" + format, gatherWGSL(plan.tile, plan.samples), out.gatherBGL, format);
+      return out;
+    }
+
     function apply(effect: any, encoder: any, input: any, output: any, format: string, depthView: any, width: number, height: number, frame: any): boolean {
       if (failed || disposed || !frame || !frame.viewProj) return false;
       try {
@@ -243,35 +270,19 @@ fn cylinder(dist: f32, len: f32) -> f32 { return 1.0 - smoothstep(0.95 * len, 1.
         snapshot[60] = width; snapshot[61] = height; snapshot[62] = 1 / width; snapshot[63] = 1 / height;
         device.queue.writeBuffer(paramsBuffer, 0, snapshot);
 
-        const velBGL = layout("velocity", [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } }, { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth" } }, tex(2)]);
-        const unf = (n: number) => layout("tex" + n, Array.from({ length: n }, (_v, i) => tex(i)));
-        const velGroup = cachedBG("vel", velBGL, [paramsRes, depthView, moverView || dummyView]);
-        draw(encoder, "gosx-motion-velocity", t.velocity.view, pipeline("velocity:" + format, VELOCITY_WGSL, velBGL, "rgba16float"), velGroup);
-        if (typeof device.createComputePipeline === "function" && typeof encoder.beginComputePass === "function") {
-          const tileBGL = layout("tile-compute", [
-            { binding: 0, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } },
-            { binding: 1, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "rg32float", viewDimension: "2d" } },
-          ]);
-          let tilePipe = pipelines.get("tile:" + plan.tile);
-          if (!tilePipe) {
-            const module = device.createShaderModule({ label: "gosx-motion-blur:tile", code: tileWGSL(plan.tile) });
-            tilePipe = device.createComputePipeline({ label: "gosx-motion-blur:tile", layout: device.createPipelineLayout({ bindGroupLayouts: [tileBGL] }), compute: { module, entryPoint: "tileMax" } });
-            pipelines.set("tile:" + plan.tile, tilePipe);
-          }
+        const st = stages(plan, format);
+        const velGroup = cachedBG("vel", st.velBGL, [paramsRes, depthView, moverView || dummyView]);
+        draw(encoder, "gosx-motion-velocity", t.velocity.view, st.velocity, velGroup);
+        if (st.tileBGL && typeof encoder.beginComputePass === "function") {
           const tilePass = encoder.beginComputePass({ label: "gosx-motion-tilemax" });
-          tilePass.setPipeline(tilePipe); tilePass.setBindGroup(0, cachedBG("tile", tileBGL, [t.velocity.view, t.tileMax.view]));
+          tilePass.setPipeline(st.tile); tilePass.setBindGroup(0, cachedBG("tile", st.tileBGL, [t.velocity.view, t.tileMax.view]));
           tilePass.dispatchWorkgroups(Math.ceil(width / plan.tile), Math.ceil(height / plan.tile)); tilePass.end();
         } else {
-          const tileFragBGL = unf(1);
-          draw(encoder, "gosx-motion-tilemax", t.tileMax.view, pipeline("tile-frag:" + plan.tile, tileFragmentWGSL(plan.tile), tileFragBGL, "rg16float"),
-            cachedBG("tile-frag", tileFragBGL, [t.velocity.view]));
+          draw(encoder, "gosx-motion-tilemax", t.tileMax.view, st.tile, cachedBG("tile-frag", st.tileFragBGL, [t.velocity.view]));
         }
-        const neighborBGL = layout("neighbor", [tex(0)]);
-        draw(encoder, "gosx-motion-neighbor", t.neighbor.view, pipeline("neighbor", NEIGHBOR_WGSL, neighborBGL, "rg16float"),
-          cachedBG("neighbor", neighborBGL, [t.tileMax.view]));
-        const gatherBGL = unf(3);
-        draw(encoder, "gosx-motion-gather", output, pipeline("gather:" + plan.tile + ":" + plan.samples + ":" + format, gatherWGSL(plan.tile, plan.samples), gatherBGL, format),
-          cachedBG("gather", gatherBGL, [input, t.velocity.view, t.neighbor.view]));
+        draw(encoder, "gosx-motion-neighbor", t.neighbor.view, st.neighbor, cachedBG("neighbor", st.neighborBGL, [t.tileMax.view]));
+        draw(encoder, "gosx-motion-gather", output, st.gather,
+          cachedBG("gather", st.gatherBGL, [input, t.velocity.view, t.neighbor.view]));
         return true;
       } catch (error: any) {
         failed = true;
@@ -282,6 +293,7 @@ fn cylinder(dist: f32, len: f32) -> f32 { return 1.0 - smoothstep(0.95 * len, 1.
 
     return {
       apply,
+      prepare(effect: any, formats: string[]) { stages(fx.motionBlurPlan(effect, {}, 1080), formats[0]); },
       dispose() { disposed = true; destroyTargets(); paramsBuffer.destroy(); dummy.destroy(); },
     };
   }

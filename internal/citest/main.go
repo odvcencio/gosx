@@ -799,30 +799,24 @@ var cliLayout = shardLayout{name: "CLI", cutoffs: []int{28, 64}, pins: map[strin
 // tests and the perf budget gate (about 530s), so it takes the smaller share.
 //
 // Seconds are the longest of CI runs of 22 and 23 December 2026. The cutoffs and
-// pins bring each job to about 22 minutes of tests; the limit is 30. Tests of
+// pins bring each job to about 20 minutes of tests; the limit is 30. Tests of
 // startProductionDocsApp stay in one shard, because the first of them in a job
 // builds the production docs, which takes 4 to 5.5 minutes.
-var browserLayout = shardLayout{name: "browser", cutoffs: []int{11, 30, 73}, pins: map[string]int{
+var browserLayout = shardLayout{name: "browser", cutoffs: []int{11, 30, 73, 99}, pins: map[string]int{
 	"TestProductionBuildHydratesStrictIsland": 0, // 116s
-	"TestScene3DLightSettings":                0, // 108s
 	"TestScene3DViewsPixels":                  0, // 87s
 	"TestScene3DOffscreenWorkerPixels":        0, // 60s
 	"TestScene3DObjectBatchPixels":            0, // 33s
 	"TestScene3DVisBufferShadowPixels":        0, // 18s
 	"TestScene3DSWRasterPixels":               0, // 14s
-	"TestScene3DRadianceCascadesLampPixels":   0, // 14s
 
 	"TestDocsGalleryInitializesPageOwnedDemoScripts":      1, // 340s with the docs build
 	"TestScene3DFoliagePixelsOnWebGPU":                    1, // 144s
 	"TestDocsRendererBenchControlsRemainVisible":          1, // 121s
-	"TestScene3DPostSettings":                             1, // 115s on a development host
-	"TestScene3DEffectSettings":                           1, // 111s
 	"TestGameStressSmoke":                                 1, // 81s; moved out of shard 0, where it ran first on a cold machine and was too slow
 	"TestScene3DCommandTurnsOnAChunkFoundThroughTheIndex": 1, // 87s
 	"TestDocsSiteServes":                                  1, // 71s
 	"TestScene3DPostSettingsLive":                         1, // 24s on a development host
-	"TestScene3DXRSkyPixels":                              1, // 21s
-	"TestScene3DMirrorGlassPixels":                        1, // 16s
 	"TestDocsHomeSceneCanvasesStayBounded":                1, // 12s after it
 	"TestScene3DOutputSettings":                           1, // 55s on a development host
 	"TestScene3DOutputShadowCadence":                      1, // 23s on a development host
@@ -836,16 +830,14 @@ var browserLayout = shardLayout{name: "browser", cutoffs: []int{11, 30, 73}, pin
 	"TestProductionBuildRunsMixedTinyGoAndStandardGoWASM":  2, // 138s
 	"TestProductionBuildLoadsNavigationAndRuntimeOnDemand": 2, // 115s
 	"TestDocsRoomsDemoPlaysAFullRoundWithABot":             2, // 90s
-	"TestScene3DValueSettings":                             2, // 113s on a development host
 	"TestScene3DInstancedShadowFacePixels":                 2, // 74s
 	"TestScene3DGPUDrivenPixels":                           2, // 49s
 	"TestScene3DXRStereoPixels":                            2, // 20s
-	"TestScene3DSelenaPostChainHighlightPixels":            2, // 15s
-	"TestScene3DVisBufferMeshPixels":                       2, // 14s
 
-	"TestScene3DShadowSettings":                     3, // 318s
 	"TestProductionBuildHydratesIslandsAcrossFiles": 3, // 136s
 	"TestScene3DLazyPixels":                         3, // 105s
+	"TestScene3DLightSettings":                      3, // 108s
+	"TestScene3DValueSettings":                      3, // 113s on a development host
 	"TestScene3DLazyFeaturesOnWebGPU":               3, // 77s
 	"TestScene3DShadowsMatchAfterLiveUpdate":        3, // 74s
 	"TestScene3DWaterWakesRoundedPool":              3, // 35s
@@ -856,6 +848,21 @@ var browserLayout = shardLayout{name: "browser", cutoffs: []int{11, 30, 73}, pin
 	"TestScene3DOpticsAgXPixels":                    3, // 14s
 	"TestScene3DSelenaParticlesOnlyPixels":          3, // 5s
 	"TestScene3DGPUDrivenControllerOnDevice":        3, // 2s
+
+	// The hash sends shard 4 about one other test in a hundred.
+	"TestScene3DShadowSettings":                 4, // 318s
+	"TestScene3DEffectSettings":                 4, // 111s
+	"TestScene3DPostSettings":                   4, // 115s on a development host
+	"TestScene3DWarmupCounts":                   4, // 170s on a development host
+	"TestScene3DPipelineIDBCache":               4, // 48s on a development host
+	"TestScene3DRadianceCascadesLampPixels":     4, // 14s
+	"TestScene3DXRSkyPixels":                    4, // 21s
+	"TestScene3DMirrorGlassPixels":              4, // 16s
+	"TestScene3DVisBufferMeshPixels":            4, // 14s
+	"TestScene3DSelenaPostChainHighlightPixels": 4, // 15s
+	"TestScene3DWarmupDecalPools":               4, // 10s on a development host
+	"TestScene3DPipelineWarmup":                 4, // 10s on a development host
+	"TestScene3DWarmupDecalColours":             4, // 10s on a development host
 }}
 
 const (

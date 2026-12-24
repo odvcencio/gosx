@@ -4,6 +4,7 @@ package sceneprobe
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -124,7 +125,7 @@ func (p *Probe) NeedsCompute() bool {
 	if p == nil {
 		return false
 	}
-	if p.ParticleBursts || len(p.ComputeParticles) > 0 || len(p.InstancedMeshes) > 0 || p.ShaderWarmup.WarmsComputeParticle() {
+	if p.ParticleBursts || len(p.ComputeParticles) > 0 || len(p.InstancedMeshes) > 0 || p.ShaderWarmup.WarmsCompute() {
 		return true
 	}
 	return p.Scene.NeedsCompute()
@@ -244,6 +245,7 @@ type Probe struct {
 	Compression                                                                                                                                              Presence
 	ShaderWarmup                                                                                                                                             WarmupProbe // gate the opt-in warm-up and text atlas chunks
 	TextAtlases                                                                                                                                              Presence
+	PipelineWarmup                                                                                                                                           Presence // Props.PipelineWarmup travels with the warm-up chunk
 	XR                                                                                                                                                       Presence // Props.XR gates the WebXR chunk
 	Materials, Groups, ComputeParticles, InstancedMeshes, Points, Models, InstancedGLBMeshes, Objects, Sprites, Ribbons, Splats, WaterSystems, Nodes, Labels []Record
 
@@ -432,10 +434,10 @@ func (l *ShaderLayout) readsSelenaLighting() bool {
 	return false
 }
 
-// NeedsShaderWarmup reports whether the scene sets Props.ShaderWarmup, which
-// bootstrap-feature-scene3d-warmup.js serves.
+// NeedsShaderWarmup reports whether the scene sets Props.ShaderWarmup or
+// Props.PipelineWarmup, which bootstrap-feature-scene3d-warmup.js serves.
 func (p *Probe) NeedsShaderWarmup() bool {
-	return p != nil && (p.ShaderWarmup.Truthy || p.Scene.NeedsShaderWarmup())
+	return p != nil && (p.ShaderWarmup.Truthy || p.PipelineWarmup.Truthy || p.Scene.NeedsShaderWarmup())
 }
 
 // NeedsTextAtlases reports whether the scene declares Props.TextAtlases, which
@@ -1173,10 +1175,23 @@ type WarmupProbe struct {
 	Particles   []struct {
 		Compute bool `json:"compute"`
 	} `json:"particles"`
+	// Culled is set by an entry with enough instances for the GPU cull kernel.
+	Culled bool `json:"-"`
+}
+
+// warmupCullMinInstances is SCENE_WEBGPU_BUILTIN_CULL_MIN_INSTANCES in the
+// WebGPU renderer.
+const warmupCullMinInstances = 256
+
+// WarmsCompute reports whether the warmup lists a compute particle variant or a
+// GPU-culled instanced draw, which the WebGPU renderer builds from the compute
+// chunk.
+func (w *WarmupProbe) WarmsCompute() bool {
+	return w.Culled || w.WarmsComputeParticle()
 }
 
 // WarmsComputeParticle reports whether the warmup lists a compute particle
-// variant, which the WebGPU renderer builds from the compute chunk.
+// variant.
 func (w *WarmupProbe) WarmsComputeParticle() bool {
 	for _, particle := range w.Particles {
 		if particle.Compute {
@@ -1204,8 +1219,15 @@ func (w *WarmupProbe) UnmarshalJSON(raw []byte) error {
 	if json.Unmarshal(fields["materials"], &materials) == nil {
 		for _, item := range materials {
 			var record Record
-			if json.Unmarshal(item, &record) == nil {
+			// A field of another type (instances is a count here) leaves the
+			// rest of the record readable.
+			var typed *json.UnmarshalTypeError
+			if err := json.Unmarshal(item, &record); err == nil || errors.As(err, &typed) {
 				w.Materials = append(w.Materials, record)
+			}
+			var draw struct{ Instances float64 }
+			if json.Unmarshal(item, &draw) == nil && draw.Instances >= warmupCullMinInstances {
+				w.Culled = true
 			}
 		}
 	}

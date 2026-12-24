@@ -586,11 +586,18 @@ func (c *GPUBVHConfig) IsEnabled() bool {
 	return c != nil && c.Enabled
 }
 
-// PipelineIDBCacheConfig opts a Scene3D into IndexedDB WGSL/pipeline warmup caching.
+// PipelineIDBCacheConfig opts a Scene3D into IndexedDB WGSL/pipeline warmup
+// caching: the browser stores what the renderer compiles for a page and
+// compiles it in the background on the next visit, before the frames that need
+// it. WebGPU stores pipelines; WebGL2 stores program sources.
 type PipelineIDBCacheConfig struct {
-	Enabled    bool   `json:"enabled,omitempty"`
-	DBName     string `json:"dbName,omitempty"`
-	MaxEntries int    `json:"maxEntries,omitempty"`
+	// Enabled turns the cache on. Default false.
+	Enabled bool `json:"enabled,omitempty"`
+	// DBName is the IndexedDB database. Default "gosx-scene3d-pipeline-cache".
+	DBName string `json:"dbName,omitempty"`
+	// MaxEntries caps the pipelines (WebGL2: programs) stored. Zero means the
+	// default, 256.
+	MaxEntries int `json:"maxEntries,omitempty"`
 }
 
 // IsEnabled reports whether c explicitly opts into IndexedDB pipeline caching.

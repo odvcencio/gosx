@@ -360,33 +360,33 @@
   }
   // Owner-keyed mip pipeline cache (falls back to device when owner omitted).
   var wgpuTextureMipCaches = new WeakMap();
-  function wgpuGenerateTextureMips(device: any, texture: any, format: string, levels: number, owner?: any) {
-    if (levels <= 1) return Promise.resolve();
-    var keyOwner = owner || device;
-    var cache = wgpuTextureMipCaches.get(keyOwner);
+  function wgpuTextureMipResources(device: any, format: string, owner?: any) {
+    var keyOwner = owner || device, cache = wgpuTextureMipCaches.get(keyOwner);
     if (!cache) wgpuTextureMipCaches.set(keyOwner, cache = new Map());
     var resources = cache.get(format);
-    var error: any = null;
+    if (!resources) {
+      var layout = wgpuBGL(device, "", [[_fT], [{ sampler: { type: "filtering" } }]]);
+      resources = {
+        layout: layout,
+        sampler: device.createSampler({ minFilter: "linear", magFilter: "linear" }),
+        pipeline: device.createRenderPipeline({
+          label: "gosx-texture-mips-" + format,
+          layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+          vertex: { module: device.createShaderModule({ code: WGSL_POST_VERTEX }), entryPoint: "vertexMain" },
+          fragment: { module: device.createShaderModule({ code: WGSL_POST_BLIT_FRAGMENT }), entryPoint: "fragmentMain", targets: [{ format: format }] },
+          primitive: { topology: "triangle-strip" },
+        }),
+      };
+      cache.set(format, resources);
+    }
+    return { cache: cache, resources: resources };
+  }
+  function wgpuGenerateTextureMips(device: any, texture: any, format: string, levels: number, owner?: any) {
+    if (levels <= 1) return Promise.resolve();
+    var cache: any, resources: any, error: any = null;
     device.pushErrorScope("validation");
     try {
-      if (!resources) {
-        var layout = wgpuBGL(device, "", [[_fT], [{ sampler: { type: "filtering" } }]]);
-
-
-
-        resources = {
-          layout: layout,
-          sampler: device.createSampler({ minFilter: "linear", magFilter: "linear" }),
-          pipeline: device.createRenderPipeline({
-            label: "gosx-texture-mips-" + format,
-            layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
-            vertex: { module: device.createShaderModule({ code: WGSL_POST_VERTEX }), entryPoint: "vertexMain" },
-            fragment: { module: device.createShaderModule({ code: WGSL_POST_BLIT_FRAGMENT }), entryPoint: "fragmentMain", targets: [{ format: format }] },
-            primitive: { topology: "triangle-strip" },
-          }),
-        };
-        cache.set(format, resources);
-      }
+      ({ cache, resources } = wgpuTextureMipResources(device, format, owner));
       var encoder = device.createCommandEncoder({ label: "gosx-texture-mips" });
       for (var level = 1; level < levels; level++) {
         var group = device.createBindGroup({ layout: resources.layout, entries: [

@@ -55,9 +55,10 @@ const chain = scene => Array.from(scene.mount.__gosxScene3DState.postEffects, ef
 // Draws per built-in post program in one rendered frame. The marker names a
 // line of that program's GLSL, so the lookup does not depend on creation order.
 const POST_MARKERS = {tone: "vec3 filmic(vec3 x)", fxaa: "float greenLuma(vec3 c)"};
-// Every post program a chain can hold here, for the ordered list of passes in a frame.
-const PASS_MARKERS = {tone: ["vec3 filmic(vec3 x)"], fxaa: ["float greenLuma(vec3 c)"], vignette: ["float vignette = 1.0 - smoothstep"],
-  colorGrade: ["uniform float u_saturation"], bloom: ["brightness > u_threshold", "uniform vec2 u_direction", "uniform sampler2D u_bloomTexture"],
+// Every post program a chain can hold here, for the ordered list of passes in a frame. The
+// bundle shortens local names and spaces in shaders, so a marker names a uniform, a function or a number.
+const PASS_MARKERS = {tone: ["vec3 filmic(vec3 x)"], fxaa: ["float greenLuma(vec3 c)"], vignette: ["smoothstep(0.3,0.7,length("],
+  colorGrade: ["uniform float u_saturation"], bloom: ["uniform float u_threshold", "uniform vec2 u_direction", "uniform sampler2D u_bloomTexture"],
   atmosphere: ["float atmosphereHash"]};
 async function renderOneFrame(scene) {
   const first = scene.gl.ops.length;

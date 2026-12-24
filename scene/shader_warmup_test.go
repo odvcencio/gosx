@@ -74,6 +74,20 @@ func TestShaderWarmupLowersMaterialsAndVariants(t *testing.T) {
 	}
 }
 
+// A listed material keeps what its own mesh would send, such as DoubleSided.
+func TestShaderWarmupKeepsMaterialFields(t *testing.T) {
+	for name, material := range map[string]Material{
+		"value":   StandardMaterial{Color: "#ff0000", DoubleSided: Bool(true)},
+		"pointer": &StandardMaterial{Color: "#ff0000", DoubleSided: Bool(true)},
+	} {
+		got := (&ShaderWarmup{Materials: []WarmupMaterial{{Material: material}}}).legacyProps()
+		record := got["materials"].([]any)[0].(map[string]any)["material"].(map[string]any)
+		if record["doubleSided"] != true {
+			t.Errorf("%s: the warm-up material lost doubleSided: %v", name, record)
+		}
+	}
+}
+
 func TestShaderWarmupLowersPostEffectsAndParticles(t *testing.T) {
 	props := Props{ShaderWarmup: &ShaderWarmup{
 		PostEffects:        []string{"", "dof", "taa"},

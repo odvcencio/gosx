@@ -591,6 +591,8 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		"__gosx_scene3d_frame_graph_api", "__gosx_scene3d_selena_effect_api",
 		// World streaming and floating origins, in the on-demand world-stream chunk; the core asks for it each frame.
 		"__gosx_scene3d_world_stream_api",
+		// Shader warm-up, in the on-demand warmup chunk, and the compiled-pipeline record it brings along.
+		"__gosx_scene3d_warmup_api", "__gosx_scene3d_pipeline_idb_cache_api",
 		// Host-set switches: false turns automatic batching of objects or rigid model instances off for a page.
 		"__gosx_scene3d_object_batches", "__gosx_scene3d_rigid_batches"))
 	if !equalStrings(audit.Reconciliation.MissingFromAnchor, wantReceiptOnly) {

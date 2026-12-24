@@ -305,8 +305,8 @@ func TestBrowserShardsCoverRepositoryE2ETests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(shards) != 4 || len(night) != 2 {
-		t.Fatalf("got %d pull request and %d nightly browser shards, want 4 and 2", len(shards), len(night))
+	if len(shards) != 5 || len(night) != 2 {
+		t.Fatalf("got %d pull request and %d nightly browser shards, want 5 and 2", len(shards), len(night))
 	}
 	seen := make(map[string]int)
 	for _, shard := range append(shards, night...) {

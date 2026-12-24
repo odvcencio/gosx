@@ -888,6 +888,7 @@ func TestAggregateDomainSkips(t *testing.T) {
 	}{
 		{"js-tests", []string{"JS_CLIENT"}}, {"js-tests-b", []string{"JS_CLIENT"}},
 		{"js-tests-scene3d", []string{"SCENE3D"}}, {"js-tests-scene3d-b", []string{"SCENE3D"}},
+		{"js-tests-scene3d-c", []string{"SCENE3D"}},
 		{"shader-validation", []string{"SCENE3D"}},
 		{"go-nested-modules", []string{"NESTED_MODS"}},
 	}
@@ -1358,6 +1359,16 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 			want:   "browser-tests-d job is missing",
 		},
 		{
+			name:   "browser-tests-e repeats shard 3",
+			mutate: replaceJobOnce("browser-tests-e", "E2E_SHARD=4", "E2E_SHARD=3"),
+			want:   "browser docs E2E gate.run",
+		},
+		{
+			name:   "browser-tests-e job removed",
+			mutate: removeJobAndSlot("browser-tests-e", "BROWSER_TESTS_E_RESULT"),
+			want:   "browser-tests-e job is missing",
+		},
+		{
 			name:   "js-tests-b repeats the runtime group",
 			mutate: replaceJobOnce("js-tests-b", "NODE_TEST_GROUP=other", "NODE_TEST_GROUP=runtime"),
 			want:   "js-tests-b job shard step.run",
@@ -1458,6 +1469,21 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 			want:   "aggregate test job.needs",
 		},
 		{
+			name:   "js-tests-scene3d-c repeats the second scene3d group",
+			mutate: replaceJobOnce("js-tests-scene3d-c", "NODE_TEST_GROUP=scene3d-c", "NODE_TEST_GROUP=scene3d-b"),
+			want:   "js-tests-scene3d-c job shard step.run",
+		},
+		{
+			name:   "js-tests-scene3d-c job removed",
+			mutate: removeJobAndSlot("js-tests-scene3d-c", "JS_TESTS_SCENE3D_C_RESULT"),
+			want:   "js-tests-scene3d-c job is missing",
+		},
+		{
+			name:   "aggregate drops js-tests-scene3d-c",
+			mutate: removeAggregateSlot("js-tests-scene3d-c", "JS_TESTS_SCENE3D_C_RESULT"),
+			want:   "aggregate test job.needs",
+		},
+		{
 			name:   "js-tests-scene3d-b repeats the first scene3d group",
 			mutate: replaceJobOnce("js-tests-scene3d-b", "NODE_TEST_GROUP=scene3d-b", "NODE_TEST_GROUP=scene3d"),
 			want:   "js-tests-scene3d-b job shard step.run",
@@ -1510,6 +1536,11 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 		{
 			name:   "aggregate drops browser-tests-d",
 			mutate: removeAggregateSlot("browser-tests-d", "BROWSER_TESTS_D_RESULT"),
+			want:   "aggregate test job.needs",
+		},
+		{
+			name:   "aggregate drops browser-tests-e",
+			mutate: removeAggregateSlot("browser-tests-e", "BROWSER_TESTS_E_RESULT"),
 			want:   "aggregate test job.needs",
 		},
 		{

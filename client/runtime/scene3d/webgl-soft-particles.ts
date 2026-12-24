@@ -127,7 +127,7 @@ function createSceneWebGLSoftParticles(gl: any) {
       gl.activeTexture(gl.TEXTURE0);
       used = true;
     },
-    used: function() { return used; },
+    used: function() { return used; }, prepare: ensureProgram,
     available: function() { return !!framebuffer && !failed; },
     dispose: function() {
       releaseCopy();

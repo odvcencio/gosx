@@ -166,6 +166,16 @@ type Environment struct {
 
 // PipelineWarmupDescriptor carries one runtime pipeline warm-up request. The
 // descriptor remains open-ended because pipeline layouts are renderer-specific.
+//
+// Each backend compiles the entries written in its shader language:
+//
+//   - WebGPU: "wgsl" (one module for every stage) or "wgslSources" keyed by
+//     "vertex", "fragment" or "compute"; "descriptor", the GPU pipeline
+//     descriptor without its modules (layout defaults to "auto"); and "kind":
+//     "render-pipeline" (default), "compute-pipeline" or "shader-module".
+//   - WebGL2: "vertexGLSL" and "fragmentGLSL", one program.
+//
+// "label" names the entry in the console warning of one that fails to compile.
 type PipelineWarmupDescriptor map[string]any
 
 // Props is the typed Go-side Scene3D surface. It lowers into the current
@@ -296,7 +306,8 @@ type Props struct {
 	ShaderWarmup *ShaderWarmup `json:"-"`
 	// XR offers the scene in a WebXR headset. See XR.
 	XR *XR `json:"-"`
-	// PipelineWarmup describes renderer-specific pipeline variants to prepare.
+	// PipelineWarmup lists renderer-specific pipelines to compile with the
+	// first frame, for shaders the scene itself does not name. Default: none.
 	PipelineWarmup []PipelineWarmupDescriptor `json:"pipelineWarmup,omitempty"`
 	// TextAtlases are label textures (numbers, nameplates) drawn in the
 	// browser at mount. Materials use TextAtlas.Texture and TextAtlas.Region.

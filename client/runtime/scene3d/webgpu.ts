@@ -3599,7 +3599,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var cameraData = uniformState._frameUniformF;
     var lazyFrame: any = { cameraPos: [cameraData[32], cameraData[33], cameraData[34]], viewProj: uniformState.scratchSelenaViewProjection, ...lazyCamera,
       bundle, cam, width: scaledW, height: scaledH, samples: sampleCount, time: selenaState.frame.time, dt: deltaSeconds, deltaSeconds, usePostProcessing, linear: frameLinear,
-      pbrBuffers: pbrSceneBuffers, pipelineManifest: bundle.pipelineWarmupManifest,
+      pbrBuffers: pbrSceneBuffers,
       swRaster: bundle.swRaster, visBufferTile: bundle.visBufferTile, frameGraph: bundle.frameGraph || s.frameGraphTelemetry,
       directionalShadow: wgpuDirectionalShadow(drawState.shadowSlots, shadowLightIndices, lightArray), areaShadows: wgpuAreaShadows(drawState.shadowSlots, shadowLightIndices, lightArray),
     };
@@ -4047,7 +4047,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       shaderDiagnostics: truthApi.shaderCounts?.() ?? { messages: 0, errors: 0 },
       uniformTime: selenaState.frame.time,
       textureVariantContext: { backend: s.textureVariantContext.backend, uploadReady: s.textureVariantContext.uploadReady, tokens: s.textureVariantContext.tokens.slice() },
-      retainedGeometry: webGPURetainedMeshBufferStats(meshState),
+      retainedGeometry: webGPURetainedMeshBufferStats(meshState), selenaSurfaceStats: sceneWebGPUSelenaSurfaceStats(pipeState.selenaSurfaces),
     });
     wgpuAssignDiagnosticsPassMetrics(out, telemetryState.lastWebGPUFrameStats, pipelineGuard);
     out.ibl = Object.assign({}, uniformState.iblResources.diagnostics);

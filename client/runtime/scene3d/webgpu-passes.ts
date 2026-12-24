@@ -3467,6 +3467,24 @@
     return String(raw || "").trim().toLowerCase();
   }
   function startInit() { /* no-op: device already initialized */ }
+  // The draws one warm-up batch can change: its own, and the scene's present
+  // ones when a listed material moves every draw to the full layouts or a listed
+  // effect moves them to the post chain's target.
+  function wgpuWarmupSets(s: any, live: any, warmup: any, retargeted: boolean): any[] {
+    wgpuWarmTextureMips(s, warmup.listedMaterials || []);
+    if ((warmup.instancedMeshes || []).some(webGPUBuiltinCullEligible)) window.__gosx_scene3d_api?.sceneWarmupInstancedCull?.(s.device);
+    var listed = warmup.listedMaterials || [], withListed = function(bundle: any) { return Object.assign({}, bundle, { materials: (bundle.materials || []).concat(listed) }); };
+    var full = wgpuBundleNeedsFullLayouts({ materials: listed }, s.pipeState);
+    var moved = (full && s.pipeState._lp) || retargeted;
+    if (!full) return moved ? [Object.assign({}, live, { prepared: null }), warmup] : [warmup];
+    var batch = Object.assign(withListed(warmup), { prepared: warmup.prepared });
+    return moved ? [Object.assign(withListed(live), { prepared: null }), batch] : [batch];
+  }
+  // A listed material's textures build their mips with these pipelines.
+  function wgpuWarmTextureMips(s: any, materials: any[]) {
+    if (!materials.some(function(m: any) { return Object.keys(m).some(function(key) { return /texture|Map$/.test(key) && m[key]; }); })) return;
+    for (var format of ["rgba8unorm", "rgba8unorm-srgb"]) wgpuTextureMipResources(s.device, format, s);
+  }
   function wgpuPrewarmParticles(s: any, device: any, particles: any[], effects: any[]) {
     if (!Array.isArray(particles) || particles.length === 0) return;
     var api = typeof window !== "undefined" ? (window as any).__gosx_scene3d_api : null;
@@ -3480,24 +3498,6 @@
     }
     if (softBlends.length) s.softParticles?.prepare?.(softBlends);
     if (maskNeeded) s.temporalAA?.prepare?.(effects, true, s.pipeState.activeSampleCount, false, true);
-  }
-  function wgpuRecordPipelinePrewarmManifest(s: any, bundle: any, warmup?: any): void {
-    var setting = bundle?.environment?.pipelineIDBCache;
-    if (!setting || typeof setting !== "object" || setting.enabled !== true || setting.record !== true) return;
-    var descriptors = Array.isArray(bundle.pipelineWarmupManifest) ? bundle.pipelineWarmupManifest
-      : Array.isArray(setting.manifest) ? setting.manifest : warmup?.pipelineWarmupManifest;
-    if (!Array.isArray(descriptors) || descriptors.length === 0) return;
-    var api = typeof window !== "undefined" ? (window as any).__gosx_scene3d_pipeline_idb_cache_api : null;
-    if (!api || typeof api.recordPrewarmManifest !== "function") return;
-    var manifestShape = typeof api.canonicalizeDescriptor === "function" ? api.canonicalizeDescriptor(descriptors) : String(descriptors.length);
-    var stamp = (setting.cacheKey || "") + "|" + (setting.adapterTag || "") + "|" + manifestShape;
-    var jobs: Set<string> = s._gosxPipelineManifestJobs || (s._gosxPipelineManifestJobs = new Set());
-    if (jobs.has(stamp)) return;
-    jobs.add(stamp);
-    s._gosxPipelineManifestForWarmup = descriptors;
-    try {
-      Promise.resolve(api.recordPrewarmManifest(descriptors, { key: setting.cacheKey, adapterTag: setting.adapterTag, owner: s })).catch(function() { jobs.delete(stamp); });
-    } catch (_err) { jobs.delete(stamp); }
   }
   // Demote post-FX after sustained frame errors, clearing resources until restore.
   function disablePostProcessing(s: any) {

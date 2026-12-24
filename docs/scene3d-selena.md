@@ -712,13 +712,20 @@ props := scene.Props{
 ```
 
 Each entry is one material in one variant; a material drawn both static and
-skinned needs two entries. Materials already on visible objects compile for
+skinned needs two entries. An entry compiles the colour program, the extra
+program its `Detail` or lobe maps need, and, with `CastShadow` in a scene with
+a shadow-casting light, its depth programs. Materials already on visible objects compile for
 the first frame anyway, so list what is not on screen at boot: spawned and
 hidden objects, material swaps, and the skinned, double-sided, shadow-casting
 or instanced copies of a material that already shows.
 
+`PostEffects` and `PostEffectVariants` compile the passes of effects the chain
+gets later. A scene without effects then also compiles its own draws for the
+effects' render target. `Particles` compiles the point and compute-particle
+programs.
+
 The warm-up code ships in its own small script, which a page fetches only when
-a scene sets `ShaderWarmup`. The mount loads it before the first frame, so
+a scene sets `ShaderWarmup` or `PipelineWarmup`. The mount loads it before the first frame, so
 pages without a warm-up download nothing extra.
 
 The mount reports progress while it compiles, for a loading screen:
@@ -761,6 +768,39 @@ props.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.Tonemap{Mode: scen
 A scene without `ShaderWarmup` pays one property read per frame and publishes
 nothing. If the renderer is replaced (a WebGPU device loss, or a fallback to
 WebGL2), the warm-up runs again on the new renderer.
+
+### Your own pipelines: `PipelineWarmup`
+
+`Props.PipelineWarmup` compiles shaders the scene itself does not name, such
+as those of your own pass. Each backend takes the entries in its language:
+
+```go
+props.PipelineWarmup = []scene.PipelineWarmupDescriptor{
+    {"label": "trail", "vertexGLSL": trailVertex, "fragmentGLSL": trailFragment}, // WebGL2
+    {"label": "trail", "wgsl": trailWGSL, "descriptor": map[string]any{ // WebGPU
+        "vertex":   map[string]any{"entryPoint": "vs"},
+        "fragment": map[string]any{"entryPoint": "fs", "targets": []any{map[string]any{"format": "rgba16float"}}},
+    }},
+}
+```
+
+A WebGPU entry may instead be a `"compute-pipeline"` or `"shader-module"`
+(`"kind"`), with one source per stage in `"wgslSources"`. An entry that does
+not compile is reported in the browser console with its label; the scene draws
+on.
+
+### Remember what a page compiled
+
+```go
+props.Environment.PipelineIDBCache = &scene.PipelineIDBCacheConfig{Enabled: true}
+```
+
+The browser then stores in IndexedDB what the renderer compiled for the page,
+including what appeared long after the first frame, and compiles it in the
+background on the next visit. WebGPU stores pipelines and shares each with the
+renderer. WebGL2 stores program sources; the renderer still links its own
+program, which the browser finds in its shader cache. It needs no list, but it
+helps only from the second visit on.
 
 ## Hot reload in gosx dev
 

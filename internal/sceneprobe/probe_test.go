@@ -133,6 +133,8 @@ func TestNeedsShaderWarmupAndTextAtlasesReadBothShapes(t *testing.T) {
 		`{"shaderWarmup":{"materials":[]}}`:                            {true, false},
 		`{"scene":{"textAtlases":[{"id":"numbers"}]}}`:                 {false, true},
 		`{"shaderWarmup":{"materials":[]},"textAtlases":[{"id":"a"}]}`: {true, true},
+		`{"pipelineWarmup":[{"wgsl":""}]}`:                             {true, false},
+		`{"scene":{"pipelineWarmup":[{"wgsl":""}]}}`:                   {true, false},
 	} {
 		probe := Decode(json.RawMessage(raw))
 		if got := [2]bool{probe.NeedsShaderWarmup(), probe.NeedsTextAtlases()}; got != want {
@@ -267,11 +269,22 @@ func TestNeedsComputeForWarmupOfComputeParticle(t *testing.T) {
 		`{"shaderWarmup":{"particles":[{"soft":true},{"compute":true}]}}`: true,
 		`{"shaderWarmup":{"particles":[{"soft":true,"compute":false}]}}`:  false,
 		`{"shaderWarmup":{"materials":[]}}`:                               false,
+		`{"shaderWarmup":{"materials":[{"instances":256}]}}`:              true,
+		`{"shaderWarmup":{"materials":[{"instances":8}]}}`:                false,
 	} {
 		p := Decode(json.RawMessage(raw))
 		if p.ComputeChunk != want {
 			t.Errorf("%s: ComputeChunk = %v, want %v", raw, p.ComputeChunk, want)
 		}
+	}
+}
+
+// An entry's instance count must not hide the rest of its material from the
+// chunk gates.
+func TestWarmupKeepsInstancedMaterialRecords(t *testing.T) {
+	p := Decode(json.RawMessage(`{"shaderWarmup":{"materials":[{"instances":4,"shaderBackend":"selena"}]}}`))
+	if got := len(p.ShaderWarmup.Materials); got != 1 {
+		t.Fatalf("decoded %d warm-up materials, want 1", got)
 	}
 }
 

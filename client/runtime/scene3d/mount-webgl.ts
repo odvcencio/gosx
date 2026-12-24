@@ -1251,7 +1251,8 @@
   function warmupNeedsComputeFeature(props: Parameters<typeof sceneShaderWarmupSpec>[0]) {
     const spec = sceneShaderWarmupSpec(props);
     const particles = spec?.particles;
-    return Array.isArray(particles) && particles.some((p) => Boolean(p && p.compute));
+    // 256: SCENE_WEBGPU_BUILTIN_CULL_MIN_INSTANCES, from where the cull kernel runs.
+    return (Array.isArray(particles) && particles.some((p) => Boolean(p && p.compute))) || Boolean(spec?.materials?.some?.((m: any) => m && m.instances >= 256));
   }
 
   // settleSceneComputeFeature awaits the compute chunk before the first
