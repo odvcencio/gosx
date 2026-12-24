@@ -41,6 +41,24 @@ func TestCompareIdentical(t *testing.T) {
 	}
 }
 
+// A single pixel has no spread to divide by.
+func TestCompareOnePixel(t *testing.T) {
+	grey, white := image.NewNRGBA(image.Rect(0, 0, 1, 1)), image.NewNRGBA(image.Rect(0, 0, 1, 1))
+	grey.Set(0, 0, color.Gray{Y: 40})
+	white.Set(0, 0, color.White)
+	same, err := Compare(grey, grey, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := Compare(grey, white, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if same.SSIM != 1 || !(other.SSIM > 0 && other.SSIM < 0.5) {
+		t.Fatalf("SSIM of equal pixels %v, of grey and white %v", same.SSIM, other.SSIM)
+	}
+}
+
 func TestCompareFindsCracks(t *testing.T) {
 	m, err := Compare(scene(false), scene(true), Options{})
 	if err != nil {
