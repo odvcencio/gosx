@@ -65,6 +65,10 @@
   - Rotation tracks of animation clips are written with four quaternion values per key. Three Euler values are still read.
 - **Post effects (`scene`):**
   - `scene.CustomPost` without a `Material` is a validation error now. Before, it drew nothing.
+- **Selena and custom materials (`scene`):**
+  - A name in `SelenaMaterialOptions.Uniforms` that the material does not declare is an error now, and the message lists the declared names. Before, the value was dropped.
+  - A surface material rejects `Standard.NormalScale`, `Standard.OcclusionStrength` and unknown `SelenaSurfaceV3Options.Hooks` keys, which had no effect. A `SelenaMipStream` on another kind of material is an error too.
+  - A `CustomMaterial` with a nil `Wireframe` draws solid. Before, it drew lines and its shader never ran. Set `Wireframe: scene.Bool(true)` for lines.
 - **Lights and hair (`scene`):**
   - `scene.HairSSSConfig` holds a slice now, so values cannot be compared with `==`. When you set one of its effects, only the effects you set run.
   - `scene.AreaLight` always writes `position`, also at the origin.
@@ -148,6 +152,12 @@
   - `Environment.VSM` changes ordinary drawing on WebGPU and uses all its fields. A `ShadowSoftness` of 0 is a hard edge. Without `StaticPageCache` the visible pages are drawn again every frame.
   - `Environment.VolumetricFog` draws on WebGL2 too, and `VolumetricLight.CastShadow` cuts shafts into the lit air.
   - Scenes that use these load one more file, `bootstrap-feature-scene3d-shadows.js`. A sun or a spot light over plain meshes does not need it.
+- **Custom and Selena material settings that did nothing (`scene`, `client/runtime/scene3d`):**
+  - `CustomMaterial.VertexWGSL`, `FragmentWGSL` and `Uniforms` work on WebGPU meshes. The GLSL hooks on WebGL2 now combine with detail layers and lobe maps. See `docs/scene3d-selena.md`.
+  - `CustomMaterial` and Selena materials keep `IOR`, the specular settings and `Detail`. A surface material also uses the `Clearcoat`, `Sheen`, `Transmission` and `Emissive` values that its own code leaves at zero, and its lobe maps on WebGL2.
+  - `SelenaSurfaceV3Options.Hooks` adds your shader code at eleven named places, and `OverrideValues` work with an `@id` on WebGL2.
+  - A surface that transmits shows the scene behind it. Surface materials take part in `GTAO`, `SSR` and `WBOIT` on WebGPU.
+  - A `SelenaTexture` works on every kind of Selena material, and `TextureDescriptor.Channels` picks the channel of roughness, metalness and occlusion maps.
 - **Post effect settings that did nothing (`scene`, `client/runtime/scene3d`):**
   - `GTAO`, `SSR` and `WBOIT` draw on WebGL2 too, and `SSAO` there is the same horizon-based occlusion as on WebGPU. Its `Slices`, `Steps`, `Falloff`, `IndirectStrength` and `BilateralBlur` work on both.
   - `GTAO` no longer darkens open flat surfaces. `SSR` on WebGPU reflects in the right direction, without stripes and at the `Intensity` you set, so it is easier to see than before.

@@ -82,13 +82,6 @@
 
   // --- PBR Shader Sources ---
 
-  function scenePBRSRGBChannelToLinear(value: any) {
-    var channel = Math.max(0, Math.min(1, sceneNumber(value, 0)));
-    return channel <= 0.04045
-      ? channel / 12.92
-      : Math.pow((channel + 0.055) / 1.055, 2.4);
-  }
-
   // Joint palette for skinned vertex shaders. Rigs of up to 64 joints use the
   // u_jointMatrices uniform array. Larger rigs (up to SCENE_MAX_SKIN_JOINTS)
   // set u_jointTexCount > 0 and read the palette from a float texture, four
@@ -4625,26 +4618,6 @@
 
   // --- Shader Program ---
 
-  // Normal-incidence dielectric Fresnel for an authored material IOR:
-  // F0 = ((ior-1)/(ior+1))^2. Total function — missing, null, invalid,
-  // non-finite, negative and 0<ior<1 inputs fall back to the default ior
-  // 1.5 (F0 0.04); the glTF explicit-zero compatibility mode maps to a
-  // Fresnel of exactly 1. The (ior-1)/(ior+1) form stays stable for huge
-  // finite inputs and the result always fits float32 for upload.
-  function scenePBRDielectricF0(ior: any) {
-    var value = typeof ior === "number"
-      ? ior
-      : (typeof ior === "string" && ior.trim() !== "" ? Number(ior) : NaN);
-    if (!(Number.isFinite(value) && (value >= 1 || value === 0))) {
-      value = 1.5;
-    }
-    if (value === 0) {
-      return 1;
-    }
-    var t = (value - 1) / (value + 1);
-    return t * t;
-  }
-
   // Effective dielectric specular factors from the authored KHR-style
   // specularIntensity / specularColor factors. The intensity contract is a
   // finite number in [0, 1] — an explicit 0 is valid, an omitted value means
@@ -4687,7 +4660,7 @@
     var mat = material || {}, intensity = mat.specularIntensity;
     if (!(typeof intensity === "number" && Number.isFinite(intensity) && intensity >= 0 && intensity <= 1)) intensity = 1;
     var color = scenePBRValidRGB(mat.specularColor) ? mat.specularColor : [1, 1, 1];
-    var iorF0 = scenePBRDielectricF0(mat.ior);
+    var iorF0 = sceneDielectricF0(mat.ior);
     return {
       f0: [Math.min(iorF0 * color[0], 1) * intensity, Math.min(iorF0 * color[1], 1) * intensity, Math.min(iorF0 * color[2], 1) * intensity],
       f90: intensity,
@@ -4703,7 +4676,7 @@
   // colour arrays fall back to white, matching scenePBRSpecularFactors.
   function scenePBRSpecularColorLogs(material: any) {
     var mat = material || {}, color = mat.specularColor, valid = scenePBRValidRGB(color);
-    var iorF0 = scenePBRDielectricF0(mat.ior), out = [0, 0, 0];
+    var iorF0 = sceneDielectricF0(mat.ior), out = [0, 0, 0];
     for (var j = 0; j < 3; j++) {
       var c = valid ? color[j] : 1;
       out[j] = (iorF0 > 0 && c > 0) ? Math.log2(iorF0) + Math.log2(c) : -1e30;
@@ -5180,9 +5153,9 @@
     if (values && typeof values === "object" && name && typeof values[name] === "string" && values[name].trim()) {
       return values[name].trim().startsWith("gosx:") ? "" : values[name].trim();
     }
-    if (material && name && typeof material[name] === "string" && material[name].trim()) {
-      return material[name].trim();
-    }
+    // A texture map entry under the name binds the param too.
+    const own = (material && name && typeof material[name] === "string" && material[name].trim()) || material?.textureDescriptors?.data?.[name]?.uri;
+    if (own) return own.trim();
     if (index === 0 && material && typeof material.texture === "string" && material.texture.trim()) {
       return material.texture.trim();
     }
@@ -5353,14 +5326,14 @@
 
   function createScenePBRCustomProgram(gl: any, material: any) {
     const vertexSource = scenePBRBuildCustomVertexSource(material);
-    const fragmentSource = scenePBRFragmentSourceForContext(gl, scenePBRBuildCustomFragmentSource(material));
+    const detail = Boolean(material?.detail), fragmentSource = scenePBRFragmentSourceForContext(gl, sceneWebGLSelenaSurfaceExtras(scenePBRBuildCustomFragmentSource(material), detail, material));
     return scenePBRCreateProgramInfo(gl, vertexSource, fragmentSource, "Custom PBR shader", function(program: any) {
       const attributes = scenePBRAttributeLocations(gl, program, "position normal uv tangent");
       const uniforms = scenePBRCacheBaseUniforms(gl, program);
       uniforms.customUniforms = scenePBRCustomUniformLocations(gl, program, material && material.customUniforms);
       return {
         attributes: attributes,
-        uniforms: uniforms,
+        uniforms: detail ? Object.assign(uniforms, { detail: gl.getUniformLocation(program, "u_detail[0]"), detailAtlas: gl.getUniformLocation(program, "u_detailAtlas") }) : uniforms,
       };
     });
   }
@@ -5814,7 +5787,7 @@
     // Programs depend on authored code and uniform declarations, not values.
     // Dynamic uniforms are uploaded for each draw without recompilation.
     const key = scenePBRAuthoredProgramKey(customProgramCache, material.customVertex || "", material.customFragment || "",
-      JSON.stringify(scenePBRCustomUniformDeclarations(material.customUniforms)));
+      JSON.stringify(scenePBRCustomUniformDeclarations(material.customUniforms)) + Boolean(material.detail) + (typeof sceneWebGLMaterialHasPBRLobeMaps === "function" && sceneWebGLMaterialHasPBRLobeMaps(material)));
     const cached = customProgramCache.get(key);
     if (cached) {
       return cached.failed || scenePBRProgramFailed(cached.program.program) ? null : cached.program;
@@ -6202,7 +6175,7 @@
   }
 
   // Environment.LightModel "physical": light and environment colours decode from sRGB to linear.
-  function scenePBRLightColor(cache: any, color: any, fallback: any, physical: any) { var c = scenePBRCachedLightColor(cache, color, fallback); return physical ? [scenePBRSRGBChannelToLinear(c[0]), scenePBRSRGBChannelToLinear(c[1]), scenePBRSRGBChannelToLinear(c[2]), c[3]] : c; }
+  function scenePBRLightColor(cache: any, color: any, fallback: any, physical: any) { var c = scenePBRCachedLightColor(cache, color, fallback); return physical ? [sceneSRGBChannelToLinear(c[0]), sceneSRGBChannelToLinear(c[1]), sceneSRGBChannelToLinear(c[2]), c[3]] : c; }
   function scenePBRUploadLightModel(gl: any, uniforms: any, environment: any) { const physical = String((environment && environment.lightModel) || "").trim().toLowerCase() === "physical"; if (uniforms.lightModel && !uniforms._hasFrameUBO && !uniforms._hasLightsUBO) gl.uniform1i(uniforms.lightModel, physical ? 1 : 0); return physical; }
 
   function scenePBRUploadLights(gl: any, uniforms: any, lights: any, environment: any, precomputedHash: any) {
@@ -6616,7 +6589,7 @@
     const specularFactors = scenePBRSpecularFactors(mat), specularColorLogs = scenePBRSpecularColorLogs(mat), em = scenePBREmissiveColor(mat), rim = scenePBRRimColor(mat), aa = mat.specularAA || {};
     const alphaCutoff = sceneNormalizeMaterialAlphaCutoff(mat.alphaCutoff, null);
     const cutoffValue = (typeof alphaCutoff === "number" && Number.isFinite(alphaCutoff) && alphaCutoff >= 0) ? (alphaCutoff <= 1 ? Math.fround(alphaCutoff) : 2) : (["alpha", "additive"].includes(mat.renderPass || mat.blendMode) ? -2 : -1);
-    gl.uniform3f(uniforms.albedo, scenePBRSRGBChannelToLinear(albedoRGBA[0]), scenePBRSRGBChannelToLinear(albedoRGBA[1]), scenePBRSRGBChannelToLinear(albedoRGBA[2]));
+    gl.uniform3f(uniforms.albedo, sceneSRGBChannelToLinear(albedoRGBA[0]), sceneSRGBChannelToLinear(albedoRGBA[1]), sceneSRGBChannelToLinear(albedoRGBA[2]));
     gl.uniform1f(uniforms.roughness, sceneNumber(mat.roughness, 0.5));
     gl.uniform1f(uniforms.metalness, sceneNumber(mat.metalness, 0));
     gl.uniform1f(uniforms.clearcoat, clamp01(sceneNumber(mat.clearcoat, 0)));
@@ -6815,7 +6788,7 @@
         bindUnit(record ? record.texture : (cube ? scenePBRPlaceholderCube(gl, textureCache).texture : selenaPlaceholderTexture), cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D);
         continue;
       }
-      var url = sceneSelenaTextureURL(material, tex, i), record = url ? scenePBRLoadTexture(gl, url, textureCache, null) : null, cube = tex.dimension === "cube";
+      var url = sceneSelenaTextureURL(material, tex, i), record = url ? scenePBRLoadTexture(gl, url, textureCache, null, undefined, tex.colorSpace) : null, cube = tex.dimension === "cube";
       bindUnit(record?.texture || (cube ? scenePBRPlaceholderCube(gl, textureCache).texture : selenaPlaceholderTexture), cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D);
     }
   }
@@ -10176,16 +10149,10 @@
     //
     if (typeof sceneWebGLDisposeTurboState === "function") sceneWebGLDisposeTurboState(gl);
   }
-  function sceneWebGLInstancedTypedArrayEqual(a: any, b: any): boolean {
-    if (a === b) return true;
-    if (!a || !b || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-    return true;
-  }
   function sceneWebGLInstancedVertsMatch(a: any, b: any): boolean {
-    return a.count === b.count && sceneWebGLInstancedTypedArrayEqual(a.positions, b.positions) &&
-      sceneWebGLInstancedTypedArrayEqual(a.normals, b.normals) && sceneWebGLInstancedTypedArrayEqual(a.uvs, b.uvs) &&
-      sceneWebGLInstancedTypedArrayEqual(a.tangents, b.tangents) && sceneWebGLInstancedTypedArrayEqual(a.indices, b.indices);
+    return a.count === b.count && sceneInstancedTypedArrayEqual(a.positions, b.positions) &&
+      sceneInstancedTypedArrayEqual(a.normals, b.normals) && sceneInstancedTypedArrayEqual(a.uvs, b.uvs) &&
+      sceneInstancedTypedArrayEqual(a.tangents, b.tangents) && sceneInstancedTypedArrayEqual(a.indices, b.indices);
   }
   // Streams are retained by reference only for immutable geometry at one revision (the
   // snapshot contract). Mutable or dynamic streams can change in place, so a record keeps a

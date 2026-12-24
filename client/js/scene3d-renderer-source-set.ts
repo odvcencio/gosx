@@ -276,7 +276,15 @@ function readSceneRendererBackendSrc(backend, options = {}) {
   const sources = leaves.length ? orderedSceneSources(governed, leaves) : governed;
   // The shadow atlas chunk loads beside a renderer and is part of it.
   const planner = (options as any).root || (options as any).contract ? [] : ["bootstrap-src/15a2-scene-shadow-atlas-plan.ts", "../runtime/scene3d/shadow-atlas-gl.ts", "../runtime/scene3d/volumetric-fog-gl.ts", "../runtime/scene3d/shadow-authored-gl.ts", "../runtime/scene3d/terrain-shadow.ts"];
-  const source = [...planner, ...sources].map(readSource).join("\n");
+  // The pure helpers both renderers call close the backend shim of each chunk.
+  // The rest of the shim stays out, so that a test can stub the data textures.
+  let helpers = "";
+  const given = options as { root?: string; contract?: unknown };
+  if (!given.root && !given.contract) {
+    const shim = String(readSource("bootstrap-src/16c3-scene-data-texture-shims.ts"));
+    helpers = "\n" + shim.slice(shim.indexOf("// Pure helpers of both renderers"));
+  }
+  const source = [...planner, ...sources].map(readSource).join("\n") + helpers;
   return eraseTypeScriptAnnotations(source);
 }
 

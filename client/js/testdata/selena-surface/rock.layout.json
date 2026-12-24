@@ -17,7 +17,8 @@
     "glUniformPrefix": "selena_",
     "textureNames": [
       "selenaSurfaceTex0"
-    ]
+    ],
+    "transmits": false
   },
   "surfaceTextures": [
     {

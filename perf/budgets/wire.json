@@ -97,7 +97,7 @@
           "imageWireBytes": 13062,
           "inlineScriptBytes": 1021,
           "jsWireBytes": 265800,
-          "lazyJsWireBytes": 371079,
+          "lazyJsWireBytes": 382169,
           "requests": 9,
           "totalWireBytes": 318100,
           "wasmWireBytes": 256
@@ -115,7 +115,7 @@
           "frameworkJsWireBytes": "Scene3D frame pacing, pose reuse and the Go/WASM download retry add 774 B of eager engine and scene code and 719 B of lazy renderer and command code (Brotli).",
           "inlineScriptBytes": "A 765-byte inline script preloads the renderer that this browser will use (WebGPU or WebGL2), so that only one of the two is fetched early.",
           "jsWireBytes": "Scene3D frame pacing, pose reuse and the Go/WASM download retry add 774 B of eager engine and scene code and 719 B of lazy renderer and command code (Brotli).",
-          "lazyJsWireBytes": "Scene3D frame pacing, pose reuse and the Go/WASM download retry add 774 B of eager engine and scene code and 719 B of lazy renderer and command code (Brotli).",
+          "lazyJsWireBytes": "Material hooks, uniforms and lobe maps on both renderers, and the screen effects before them, add 10.8 KB of renderer code (Brotli) that this page lists but loads for one renderer only. The limit stays under the 385,300 bytes from before the ocean moved to its own file.",
           "requests": "Camera controls are a file of their own (5.7 KB), so that scenes without them do not load it. Pages with controls make one more request and load fewer bytes in total.",
           "totalWireBytes": "Scene3D frame pacing, pose reuse and the Go/WASM download retry add 774 B of eager engine and scene code and 719 B of lazy renderer and command code (Brotli)."
         },

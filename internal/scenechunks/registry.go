@@ -119,6 +119,7 @@ func specs() []Spec {
 				"../runtime/scene3d/webgpu-transmission.ts",
 				"../runtime/scene3d/webgpu-detail.ts",
 				"../runtime/scene3d/webgpu-selena-surface.ts",
+				"../runtime/scene3d/webgpu-material-hooks.ts",
 				"../runtime/scene3d/pipeline-recovery.ts",
 				"../runtime/scene3d/webgpu-selena-textures.ts",
 				"../runtime/scene3d/webgpu-cutaway.ts",

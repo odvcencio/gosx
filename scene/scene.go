@@ -1875,8 +1875,18 @@ type LineDashedMaterial struct {
 	GapSize  float64
 }
 
-// CustomMaterial carries authored shader hooks and uniforms through Scene3D.
-// WebGL custom shaders use GLSL ES snippets; WebGPU custom shaders use WGSL.
+// CustomMaterial is a StandardMaterial with authored shaders on top: compiled
+// Selena programs (ShaderBackend "selena" with a ShaderLayout), or hand-written
+// hooks, GLSL for WebGL2 and WGSL for WebGPU. A hook is a function body or the
+// whole function:
+//
+//	void gosxApplyCustomVertex(inout vec3 position, inout vec3 normal, inout vec2 uv)
+//	void gosxApplyCustomFragment(inout vec3 color, inout float opacity, vec3 normal, vec3 worldPosition, vec2 uv)
+//	fn gosxApplyCustomVertex(position: ptr<function, vec3f>, normal: ptr<function, vec3f>, uv: ptr<function, vec2f>)
+//	fn gosxApplyCustomFragment(color: ptr<function, vec3f>, opacity: ptr<function, f32>, normal: vec3f, worldPosition: vec3f, uv: vec2f)
+//
+// Hooks read each entry of Uniforms by its name and draw on meshes. A nil
+// Wireframe means solid. Without shaders it draws as its StandardMaterial.
 type CustomMaterial struct {
 	StandardMaterial
 	ShaderBackend     string
@@ -5366,14 +5376,15 @@ func standardMaterialWireframe(value *bool) *bool {
 	return Bool(false)
 }
 
-// Compiled Selena materials describe filled surfaces. Preserve that contract
-// even when the caller replaces the embedded StandardMaterial fallback after
-// compilation. Raw custom shaders retain their historical wireframe default.
-func customMaterialWireframe(material CustomMaterial) *bool {
-	if strings.TrimSpace(material.ShaderBackend) == "selena" {
-		return standardMaterialWireframe(material.Wireframe)
+// shaderBackend is the backend the shaders were written for. Compiled Selena
+// shaders come with a layout; without one they are hand-written hooks, whatever
+// the field says, and the renderers must compose them as hooks.
+func (m CustomMaterial) shaderBackend() string {
+	backend := strings.TrimSpace(m.ShaderBackend)
+	if backend == "selena" && len(m.ShaderLayout) == 0 {
+		return ""
 	}
-	return material.Wireframe
+	return backend
 }
 
 // applyMaterialToObjectIR writes typed material fields directly onto
@@ -5415,45 +5426,8 @@ func applyMaterialToObjectIR(record *ObjectIR, material Material) {
 		record.DashSize = m.DashSize
 		record.GapSize = m.GapSize
 	case CustomMaterial:
+		applyStandardMaterialToObjectIR(record, m.StandardMaterial)
 		record.MaterialKind = "custom"
-		record.Color = strings.TrimSpace(m.Color)
-		record.Texture = strings.TrimSpace(m.Texture)
-		record.Roughness = m.Roughness
-		record.Metalness = m.Metalness
-		applyStandardLobesToObjectIR(record, m.StandardMaterial)
-		record.NormalMap = strings.TrimSpace(m.NormalMap)
-		record.RoughnessMap = strings.TrimSpace(m.RoughnessMap)
-		record.MetalnessMap = strings.TrimSpace(m.MetalnessMap)
-		record.OcclusionMap = strings.TrimSpace(m.OcclusionMap)
-		record.ORMMap = strings.TrimSpace(m.ORMMap)
-		record.HeightMap = strings.TrimSpace(m.HeightMap)
-		record.SpecularIntensityMap = strings.TrimSpace(m.SpecularIntensityMap)
-		record.SpecularColorMap = strings.TrimSpace(m.SpecularColorMap)
-		record.DiffuseTransmission = clamp01(m.DiffuseTransmission)
-		record.DiffuseTransmissionColor = copySpecularColor(m.DiffuseTransmissionColor)
-		record.DiffuseTransmissionMap = strings.TrimSpace(m.DiffuseTransmissionMap)
-		record.DiffuseTransmissionColorMap = strings.TrimSpace(m.DiffuseTransmissionColorMap)
-
-		record.NeuralBRDF = strings.TrimSpace(m.NeuralBRDF)
-		record.ParallaxScale = materialParallaxScale(m.ParallaxScale)
-		record.EmissiveMap = strings.TrimSpace(m.EmissiveMap)
-		if m.Emissive != 0 {
-			record.Emissive = Float(m.Emissive)
-		}
-		if m.EmissiveColor != nil {
-			record.EmissiveColor = copySpecularColor(m.EmissiveColor)
-		}
-		record.NormalScale = m.NormalScale
-		record.OcclusionStrength = m.OcclusionStrength
-		if m.Opacity != nil {
-			record.Opacity = m.Opacity
-		}
-		if m.BlendMode != "" {
-			record.BlendMode = string(m.BlendMode)
-		}
-		record.Wireframe = customMaterialWireframe(m)
-		record.DoubleSided = m.DoubleSided
-		record.AlphaCutoff = m.AlphaCutoff
 		record.CustomVertex = strings.TrimSpace(m.VertexGLSL)
 		record.CustomFragment = strings.TrimSpace(m.FragmentGLSL)
 		record.CustomVertexWGSL = strings.TrimSpace(m.VertexWGSL)
@@ -5461,7 +5435,7 @@ func applyMaterialToObjectIR(record *ObjectIR, material Material) {
 		record.SpecularFragmentGLSL = strings.TrimSpace(m.SpecularFragmentGLSL)
 		record.SpecularFragmentWGSL = strings.TrimSpace(m.SpecularFragmentWGSL)
 		record.CustomUniforms = cloneSceneAnyMap(m.Uniforms)
-		record.ShaderBackend = strings.TrimSpace(m.ShaderBackend)
+		record.ShaderBackend = m.shaderBackend()
 		record.ShaderLayout = cloneSceneAnyMap(m.ShaderLayout)
 		record.ShaderSource = strings.TrimSpace(m.ShaderSource)
 		record.ShaderSourceFiles = cloneSceneStringMap(m.ShaderSourceFiles)
@@ -5749,7 +5723,7 @@ func (m CustomMaterial) legacyMaterial() map[string]any {
 		out = map[string]any{}
 	}
 	out["materialKind"] = "custom"
-	setBool(out, "wireframe", customMaterialWireframe(m))
+	setBool(out, "wireframe", standardMaterialWireframe(m.Wireframe))
 	setBool(out, "doubleSided", m.DoubleSided)
 	setString(out, "customVertex", m.VertexGLSL)
 	setString(out, "customFragment", m.FragmentGLSL)
@@ -5760,7 +5734,7 @@ func (m CustomMaterial) legacyMaterial() map[string]any {
 	if len(m.Uniforms) > 0 {
 		out["customUniforms"] = cloneSceneAnyMap(m.Uniforms)
 	}
-	setString(out, "shaderBackend", m.ShaderBackend)
+	setString(out, "shaderBackend", m.shaderBackend())
 	if len(m.ShaderLayout) > 0 {
 		out["shaderLayout"] = cloneSceneAnyMap(m.ShaderLayout)
 	}

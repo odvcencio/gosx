@@ -1679,8 +1679,10 @@ return rad;
   /** @param {*} mat */
   function sceneTransmissionMaterial(mat) {
     const surfaceHook = typeof sceneMaterialIsSelenaSurface === "function" && sceneMaterialIsSelenaSurface(mat);
-    return Boolean(mat && !mat.unlit && mat.kind !== "flat" && mat.kind !== "custom" && mat.kind !== "selena" &&
-      ((!mat.customFragment && !mat.customFragmentWGSL) || surfaceHook) && sceneNumber(mat.transmission, 0) > 0 && sceneNumber(mat.metalness, 0) < 1);
+    // A surface hook decides transmission itself, whatever the record says.
+    if (surfaceHook && mat.shaderLayout.surface.transmits !== undefined) return !mat.unlit && mat.shaderLayout.surface.transmits === true;
+    return Boolean(mat && !mat.unlit && mat.kind !== "flat" && ((mat.kind !== "custom" && mat.kind !== "selena" && !mat.customFragment && !mat.customFragmentWGSL) || surfaceHook) &&
+      sceneNumber(mat.transmission, 0) > 0 && sceneNumber(mat.metalness, 0) < 1);
   }
 
   /** @param {*} bundle */

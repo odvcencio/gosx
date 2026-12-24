@@ -2909,6 +2909,15 @@
     });
   }
 
+  // IRMaterial.Albedo is linear RGB; material colors are sRGB.
+  function sceneAlbedoColor(albedo) {
+    if (!Array.isArray(albedo) || albedo.length < 3) return "";
+    return "#" + albedo.slice(0, 3).map((value) => {
+      const c = Math.min(1, Math.max(0, sceneNumber(value, 0)));
+      return Math.round(255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055)).toString(16).padStart(2, "0");
+    }).join("");
+  }
+
   function normalizeSceneMaterialRecord(raw, index, fallback) {
     const current = sceneIsPlainObject(fallback) ? fallback : {};
     const item = sceneIsPlainObject(raw) ? raw : {};
@@ -2947,7 +2956,7 @@
       id: typeof item.id === "string" && item.id ? item.id : (typeof current.id === "string" ? current.id : ""),
       name: typeof item.name === "string" && item.name ? item.name : (typeof current.name === "string" ? current.name : ("scene-material-" + index)),
       kind,
-      color: typeof item.color === "string" && item.color ? item.color : (typeof current.color === "string" ? current.color : "#8de1ff"),
+      color: typeof item.color === "string" && item.color ? item.color : sceneAlbedoColor(item.albedo) || (typeof current.color === "string" ? current.color : "#8de1ff"),
       texture: typeof item.texture === "string" ? item.texture.trim() : (typeof current.texture === "string" ? current.texture : ""),
       opacity,
       emissive: sceneNonnegativeNumberOrCSSVar(
@@ -7059,7 +7068,7 @@
       }
       const sourceMaterial = sceneObjectMaterialProfile(object);
       if (sceneMeshObjectEffectivelyInvisible(object, sourceMaterial) ||
-          sceneMaterialUsesAuthoredMeshShader(sourceMaterial) ||
+          sceneMaterialUsesAuthoredMeshShader(sourceMaterial) || sceneMaterialIsSelenaSurface(sourceMaterial) ||
           sceneWorldObjectRenderPass(object, sourceMaterial) !== "opaque" || sceneOverlayMode(object) ||
           (!sceneMaterialSuppressesGeneratedWireSegments(sourceMaterial) && sourceMaterial.wireframe)) return null;
       const revision = currentRevision;

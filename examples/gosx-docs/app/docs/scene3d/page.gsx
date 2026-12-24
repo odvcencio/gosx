@@ -671,7 +671,7 @@ func Page() Node {
 				<span class="inline-code">scene.CustomMaterial</span>
 				is the transport underneath. It embeds
 				<span class="inline-code">StandardMaterial</span>
-				and adds the shader payload, so you can hand-write WGSL and GLSL when you do not want Selena.
+				and adds the shader payload, so you can hand-write WGSL and GLSL hooks when you do not want Selena. A hook changes the position, normal and UV of a vertex, or the color and opacity of a pixel, on top of the standard material. The Selena guide lists the four function signatures.
 			</p>
 			{CodeBlock("go", data.sample017)}
 			<p>

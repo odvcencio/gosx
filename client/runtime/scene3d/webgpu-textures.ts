@@ -1,4 +1,3 @@
-  const wgpuBasisKey = Symbol.for("gosx.scene3d.gltf.basis.v1");
   type WgpuBasisTarget = "bc7" | "astc4x4" | "etc2rgba";
   type WgpuBasisSource = {
     id: number;
@@ -312,7 +311,7 @@
       colorSpace: t(descriptor.colorSpace)
         .toLowerCase()
         || String(fallbackColorSpace || "linear"),
-      view: t(descriptor.view).toLowerCase() || "2d",
+      view: t(descriptor.view).toLowerCase() || "2d", channels: descriptor.channels,
       format: t(descriptor.format).toLowerCase(),
       mipLevels: Math.max(0, Math.floor(sceneNumber(descriptor.mipLevels, 0))),
       width: Math.max(0, Math.floor(sceneNumber(descriptor.width, 0))),
@@ -332,7 +331,7 @@
       descriptor.uri,
       descriptor.role,
       descriptor.colorSpace,
-      descriptor.view,
+      descriptor.view, descriptor.channels,
       descriptor.format,
       descriptor.width,
       descriptor.height,
@@ -579,7 +578,7 @@
           var imagePromise = Promise.resolve(htmlCanvas);
         } else if (typeof createImageBitmap === "function") {
           var bitmapOptions = needsUnpremultipliedAlpha ? { premultiplyAlpha: "none" } : undefined;
-          imagePromise = createImageBitmap(image, bitmapOptions as any) as any;
+          imagePromise = createImageBitmap(sceneTextureChannelSource(image, descriptor), bitmapOptions as any) as any;
         }
         if (imagePromise) {
           imagePromise.then(async function(bitmap) {
