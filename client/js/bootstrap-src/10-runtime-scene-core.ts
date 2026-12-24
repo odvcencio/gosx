@@ -6945,12 +6945,15 @@
   // sees the move.
   const sceneInstancedParentTransforms = new WeakMap();
 
+  // The instances of a batch that have a whole matrix.
+  function sceneInstancedCount(mesh, transforms) {
+    return Math.min(Math.max(0, Math.floor(sceneNumber(mesh.count, 0))), Math.floor((transforms && transforms.length || 0) / 16));
+  }
+
   function sceneInstancedMeshParentTransforms(mesh, parent, entry) {
     const local = mesh.transforms;
-    const count = Math.min(
-      Math.max(0, Math.floor(sceneNumber(mesh.count, 0))),
-      Math.floor((local && typeof local.length === "number" ? local.length : 0) / 16));
-    if (count <= 0) return null;
+    const count = sceneInstancedCount(mesh, local);
+    if (!count) return null;
     const owner = mesh.resourceOwner || mesh;
     let cache = sceneInstancedParentTransforms.get(owner);
     if (!cache || cache.buffers[0].length !== count * 16) {
@@ -7032,9 +7035,7 @@
     const indices = new Uint32Array(indexed ? source.indices : source.count);
     if (!indexed) for (let i = 0; i < indices.length; i += 1) indices[i] = i;
     for (let i = 0; i + 2 < indices.length; i += 3) {
-      const second = indices[i + 1];
-      indices[i + 1] = indices[i + 2];
-      indices[i + 2] = second;
+      [indices[i + 1], indices[i + 2]] = [indices[i + 2], indices[i + 1]];
     }
     // The bitangent is rebuilt from w, so w changes sign with the mirror.
     const out = Object.assign({}, source, { positions: negate(source.positions, 3, [0]), normals: negate(source.normals, 3, [0]),
@@ -7100,7 +7101,7 @@
     // A quantized stream knows its signs: reading its matrices would expand it.
     if (entry._quantizedTRS && !entry._quantizedTRS.mirrored && !entry.parentNode) return null;
     const transforms = entry._cachedTransforms || entry.transforms;
-    const count = Math.min(Math.max(0, Math.floor(sceneNumber(entry.count, 0))), Math.floor(((transforms && transforms.length) || 0) / 16));
+    const count = sceneInstancedCount(entry, transforms);
     if (!count) return null;
     // A revision that stands still vouches for the matrices. Without one they
     // are read each frame, as the renderers read them.
@@ -7180,16 +7181,11 @@
   // the world lines, placed by its matrix and drawn in its colour.
   function appendSceneInstancedLines(bundle, materialLookup, view, mesh, timeSeconds) {
     const transforms = mesh._cachedTransforms || mesh.transforms;
-    const count = Math.min(Math.max(0, Math.floor(sceneNumber(mesh.count, 0))), Math.floor(((transforms && transforms.length) || 0) / 16));
+    const count = sceneInstancedCount(mesh, transforms);
     let source = mesh.points, pairs = mesh.lineSegments;
     if (mesh.kind !== "lines") {
-      const vertices = mesh.vertices;
-      if (vertices && vertices.positions) {
-        source = [];
-        for (let i = 0; i < vertices.count; i += 1) {
-          source.push({ x: vertices.positions[i * 3], y: vertices.positions[i * 3 + 1], z: vertices.positions[i * 3 + 2] });
-        }
-        pairs = sceneTriangleEdges(vertices);
+      if (mesh.vertices && mesh.vertices.positions) {
+        ({ points: source, lineSegments: pairs } = sceneWireframeStandIn(mesh));
       } else {
         source = [];
         pairs = [];
@@ -7204,24 +7200,15 @@
     const textColors = Array.isArray(colors) && typeof colors[0] === "string";
     const stride = !textColors && colors && colors.length >= count * 4 ? 4 : 3;
     for (let i = 0; i < count; i += 1) {
-      const m = i * 16;
-      const points = source.map(function(point) {
-        const x = sceneNumber(point && point.x, 0), y = sceneNumber(point && point.y, 0), z = sceneNumber(point && point.z, 0);
-        return {
-          x: transforms[m] * x + transforms[m + 4] * y + transforms[m + 8] * z + transforms[m + 12],
-          y: transforms[m + 1] * x + transforms[m + 5] * y + transforms[m + 9] * z + transforms[m + 13],
-          z: transforms[m + 2] * x + transforms[m + 6] * y + transforms[m + 10] * z + transforms[m + 14],
-        };
-      });
       let color = mesh.color;
       if (textColors) color = colors[i] || color;
       else if (colors && colors.length >= (i + 1) * stride) {
-        color = sceneRGBAString([colors[i * stride], colors[i * stride + 1], colors[i * stride + 2], stride === 4 ? colors[i * stride + 3] : 1]);
+        color = sceneRGBAString(Array.from(colors.slice(i * stride, (i + 1) * stride)));
       }
       appendSceneObjectToBundle(bundle, materialLookup, view.camera, view.width, view.height, Object.assign({}, mesh, {
-        id: mesh.id + ":" + i, kind: "lines", vertices: null, points, lineSegments: pairs, color, pickable: false,
+        id: mesh.id + ":" + i, kind: "lines", vertices: null, points: source, lineSegments: pairs, color, pickable: false,
         x: 0, y: 0, z: 0, rotationX: 0, rotationY: 0, rotationZ: 0, spinX: 0, spinY: 0, spinZ: 0,
-        shiftX: 0, shiftY: 0, shiftZ: 0, scaleX: 1, scaleY: 1, scaleZ: 1, parentMatrix: null,
+        shiftX: 0, shiftY: 0, shiftZ: 0, scaleX: 1, scaleY: 1, scaleZ: 1, parentMatrix: transforms.slice(i * 16, i * 16 + 16),
       }), view.lights, view.environment, timeSeconds);
     }
   }
