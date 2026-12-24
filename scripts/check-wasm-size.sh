@@ -61,7 +61,7 @@ if [ -n "${blocked_engine}" ]; then
   exit 1
 fi
 
-echo "[check-wasm-size] building production TinyGo runtimes sequentially"
+echo "[check-wasm-size] building production TinyGo runtimes"
 ( cd "${REPO_ROOT}" && GOWORK=off go run ./cmd/gosx build-runtime "${OUT_DIR}" )
 
 over_budget=0

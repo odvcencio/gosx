@@ -745,6 +745,7 @@ func TestRunBuildRelocatedBundleRendersSiblingFragment(t *testing.T) {
 	if _, err := exec.LookPath("tinygo"); err != nil {
 		t.Skip("production relocation test requires TinyGo on PATH")
 	}
+	reuseCompiledRuntime(t)
 
 	sourceDir := filepath.Join(t.TempDir(), "fragment-source")
 	if err := os.MkdirAll(sourceDir, 0755); err != nil {
@@ -1146,6 +1147,7 @@ func TestRunBuildProdHandlesRelativeProjectDir(t *testing.T) {
 	if raceDetectorEnabled {
 		t.Skip("shells out to a TinyGo/go build subprocess; race instrumentation adds no value and blows the -race timeout")
 	}
+	reuseCompiledRuntime(t)
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "build-app")
 	if err := RunInit(projectDir, "example.com/build-app", ""); err != nil {

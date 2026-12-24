@@ -97,6 +97,7 @@ func TestRunInitStarterFormPrerenderAndCSRF(t *testing.T) {
 	if raceDetectorEnabled {
 		t.Skip("builds a scaffold server in a subprocess")
 	}
+	reuseCompiledRuntime(t)
 	dir := filepath.Join(t.TempDir(), "starter-csrf")
 	if err := RunInit(dir, "example.com/starter-csrf", ""); err != nil {
 		t.Fatal(err)

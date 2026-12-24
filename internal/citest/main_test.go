@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"fmt"
 	"maps"
 	"os"
@@ -309,8 +308,8 @@ func TestBrowserShardsCoverRepositoryE2ETests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(shards) != 8 || len(night) != 2 {
-		t.Fatalf("got %d pull request and %d nightly browser shards, want 8 and 2", len(shards), len(night))
+	if len(shards) != 10 || len(night) != 2 {
+		t.Fatalf("got %d pull request and %d nightly browser shards, want 10 and 2", len(shards), len(night))
 	}
 	seen := make(map[string]int)
 	for _, shard := range append(shards, night...) {
@@ -371,29 +370,39 @@ func TestPinnedShardsSpreadHeavyTests(t *testing.T) {
 	}
 }
 
-// The first test of a job that starts the production docs builds them, which
-// takes 4 to 5.5 minutes in CI. In one shard they share that build.
-func TestProductionDocsTestsShareAShard(t *testing.T) {
-	files, err := filepath.Glob("../../e2e/*_test.go")
-	if err != nil || len(files) == 0 {
-		t.Fatalf("no browser tests: %v", err)
-	}
+// The first production build of a process compiles the TinyGo runtime, which takes
+// more than a minute in CI, and a browser test builds the production docs. The
+// other tests reuse both, but only in the same shard.
+func TestProductionBuildTestsShareAShard(t *testing.T) {
 	function := regexp.MustCompile(`(?ms)^func (Test\w+)\(.*?^}`)
-	shards := map[int][]string{}
-	for _, file := range files {
-		source, err := os.ReadFile(file)
+	for _, suite := range []struct {
+		layout shardLayout
+		dir    string
+		build  *regexp.Regexp
+	}{
+		{browserLayout, browserRelativePath, regexp.MustCompile(`\b(startProductionDocsApp|productionBuild)\(t\b`)},
+		{cliLayout, cliRelativePath, regexp.MustCompile(`\breuseCompiledRuntime\(t\)`)},
+	} {
+		files, err := filepath.Glob(filepath.Join("..", "..", suite.dir, "*_test.go"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, match := range function.FindAllSubmatch(source, -1) {
-			if bytes.Contains(match[0], []byte("startProductionDocsApp(t)")) {
-				shard := browserLayout.shardOf(string(match[1]))
-				shards[shard] = append(shards[shard], string(match[1]))
+		shards := map[int][]string{}
+		for _, file := range files {
+			source, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, match := range function.FindAllSubmatch(source, -1) {
+				if suite.build.Match(match[0]) {
+					shard := suite.layout.shardOf(string(match[1]))
+					shards[shard] = append(shards[shard], string(match[1]))
+				}
 			}
 		}
-	}
-	if len(shards) != 1 {
-		t.Errorf("tests of startProductionDocsApp are in %d shards, want 1 (pin them in browserLayout): %v", len(shards), shards)
+		if len(shards) != 1 {
+			t.Errorf("%s tests with a production build are in %d shards, want 1 (pin them): %v", suite.layout.name, len(shards), shards)
+		}
 	}
 }
 

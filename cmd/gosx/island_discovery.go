@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"os/exec"
 	pathpkg "path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -112,7 +114,8 @@ func collectProjectIslandDiscovery(projectDir string) (*islandDiscoveryResult, e
 		return nil, err
 	}
 
-	projectPackages, err := projectIslandPackages(projectDir, projectFiles)
+	resolver := newIslandPackageResolver(projectDir)
+	projectPackages, err := projectIslandPackages(resolver, projectFiles)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +130,6 @@ func collectProjectIslandDiscovery(projectDir string) (*islandDiscoveryResult, e
 	goFileSet := make(map[string]struct{})
 	watchDirSet := make(map[string]struct{}, len(projectPackages))
 	var programs []*IslandProgramSource
-	resolver := newIslandPackageResolver(projectDir)
 
 	for len(pending) > 0 {
 		sortIslandPackages(pending)
@@ -228,14 +230,15 @@ func finishIslandDiscovery(programs []*IslandProgramSource, gsxFileSet, goFileSe
 	}
 }
 
-func projectIslandPackages(projectDir string, files []string) ([]islandPackageSource, error) {
+func projectIslandPackages(resolver *islandPackageResolver, files []string) ([]islandPackageSource, error) {
 	filesByDir := make(map[string][]string)
 	for _, file := range files {
 		dir := filepath.Clean(filepath.Dir(file))
 		filesByDir[dir] = append(filesByDir[dir], filepath.Clean(file))
 	}
 
-	moduleRoot, modulePath, _ := moduleInfo(projectDir)
+	listed := resolver.listProject(slices.Sorted(maps.Keys(filesByDir)))
+	moduleRoot, modulePath, _ := moduleInfo(resolver.projectDir)
 	packages := make([]islandPackageSource, 0, len(filesByDir))
 	for dir, packageFiles := range filesByDir {
 		sort.Strings(packageFiles)
@@ -245,7 +248,14 @@ func projectIslandPackages(projectDir string, files []string) ([]islandPackageSo
 			Files:      packageFiles,
 			Project:    true,
 		}
-		goFiles, packageName, goImports, err := localGoPackageMetadata(dir)
+		var goFiles, goImports []string
+		var packageName string
+		var err error
+		if info, ok := listed[dir]; ok {
+			goFiles, packageName, goImports, err = goPackageMetadata(dir, info)
+		} else {
+			goFiles, packageName, goImports, err = localGoPackageMetadata(dir)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -587,6 +597,10 @@ func localGoPackageMetadata(packageDir string) ([]string, string, []string, erro
 	if err != nil {
 		return nil, "", nil, fmt.Errorf("resolve active Go package metadata in %s: %w", packageDir, err)
 	}
+	return goPackageMetadata(packageDir, info)
+}
+
+func goPackageMetadata(packageDir string, info goListPackageInfo) ([]string, string, []string, error) {
 	files, err := canonicalGoListFiles(packageDir, mergeStringSets(info.GoFiles, info.CgoFiles))
 	if err != nil {
 		return nil, "", nil, err
@@ -683,6 +697,8 @@ type goListPackageInfo struct {
 	IgnoredGoFiles []string
 	InvalidGoFiles []string
 	Imports        []string
+	Incomplete     bool // the package or one that it imports has an error
+	Module         *struct{ Main bool }
 	Error          *goListPackageError
 }
 
@@ -712,6 +728,50 @@ func (r *islandPackageResolver) goList(importPath string) (goListPackageInfo, er
 	info, err := goListPackageReadOnly(r.projectDir, importPath)
 	r.cache[importPath] = goListCacheEntry{info: info, err: err}
 	return info, err
+}
+
+// listProject asks the Go tool once for the packages in dirs and for all that
+// they import, because one call for each takes many seconds in a large app. It
+// returns the packages of the project's module by folder and keeps every package
+// for goList. A package with an error is left out: the call for that package
+// alone explains it.
+func (r *islandPackageResolver) listProject(dirs []string) map[string]goListPackageInfo {
+	args := []string{"list", "-e", "-deps", "-json=Dir,ImportPath,Name,Standard,GoFiles,CgoFiles,IgnoredGoFiles,InvalidGoFiles,Imports,Incomplete,Module,Error"}
+	named := len(args)
+	for _, dir := range dirs {
+		rel, err := filepath.Rel(r.projectDir, dir)
+		if err != nil {
+			continue
+		}
+		if hasGoFiles, err := packageHasNonTestGoFiles(dir); err == nil && hasGoFiles {
+			args = append(args, "./"+filepath.ToSlash(rel))
+		}
+	}
+	if len(args) == named {
+		return nil
+	}
+	cmd := exec.Command("go", args...)
+	cmd.Dir = r.projectDir
+	cmd.Env = goListReadOnlyEnv()
+	output, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	byDir := map[string]goListPackageInfo{}
+	for decoder := json.NewDecoder(bytes.NewReader(output)); decoder.More(); {
+		var info goListPackageInfo
+		if decoder.Decode(&info) != nil {
+			break
+		}
+		if info.Incomplete || info.Error != nil || info.Dir == "" || info.Name == "" {
+			continue
+		}
+		if info.Module != nil && info.Module.Main {
+			byDir[filepath.Clean(info.Dir)] = info
+		}
+		r.cache[info.ImportPath] = goListCacheEntry{info: info}
+	}
+	return byDir
 }
 
 func (r *islandPackageResolver) resolve(importPaths []string) ([]islandPackageSource, error) {
@@ -852,7 +912,7 @@ func runGoListPackageReadOnly(commandDir, importPath string, tolerateErrors bool
 	args = append(args, "-json", importPath)
 	cmd := exec.Command("go", args...)
 	cmd.Dir = commandDir
-	cmd.Env = append(execEnvWithoutGoFlags(), "GOFLAGS=-mod=readonly -buildvcs=false", "GOWORK=off")
+	cmd.Env = goListReadOnlyEnv()
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -873,6 +933,10 @@ func runGoListPackageReadOnly(commandDir, importPath string, tolerateErrors bool
 		return goListPackageInfo{}, fmt.Errorf("decode go list for %s: %w", importPath, err)
 	}
 	return info, nil
+}
+
+func goListReadOnlyEnv() []string {
+	return append(execEnvWithoutGoFlags(), "GOFLAGS=-mod=readonly -buildvcs=false", "GOWORK=off")
 }
 
 func canonicalGoListFiles(dir string, names []string) ([]string, error) {

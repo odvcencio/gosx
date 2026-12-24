@@ -5,7 +5,6 @@ package e2e
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -28,9 +27,7 @@ func TestDeferredIslandsHydrate(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fixture, "go.mod"), []byte(module), 0644); err != nil {
 		t.Fatal(err)
 	}
-	build := exec.Command("go", "run", "./cmd/gosx", "build", "--prod", fixture)
-	build.Dir = root
-	build.Env = append(os.Environ(), "GOWORK=off")
+	build := productionBuild(t, root, fixture)
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("production fixture build: %v\n%s", err, output)
 	}

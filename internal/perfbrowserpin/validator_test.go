@@ -1320,17 +1320,17 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 		},
 		{
 			name:   "browser-tests-b matrix loses its last shard",
-			mutate: replaceJobOnce("browser-tests-b", "shard: [1, 2, 3, 4, 5, 6, 7]", "shard: [1, 2, 3, 4, 5, 6]"),
-			want:   "browser-tests-b job.strategy.matrix.shard: want the shards 1 to 7",
+			mutate: replaceJobOnce("browser-tests-b", "shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]", "shard: [1, 2, 3, 4, 5, 6, 7, 8]"),
+			want:   "browser-tests-b job.strategy.matrix.shard: want the shards 1 to 9",
 		},
 		{
 			name:   "browser-tests-b matrix names an unknown shard",
-			mutate: replaceJobOnce("browser-tests-b", "shard: [1, 2, 3, 4, 5, 6, 7]", "shard: [1, 2, 3, 4, 5, 6, 8]"),
-			want:   "browser-tests-b job.strategy.matrix.shard[6]",
+			mutate: replaceJobOnce("browser-tests-b", "shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]", "shard: [1, 2, 3, 4, 5, 6, 7, 8, 10]"),
+			want:   "browser-tests-b job.strategy.matrix.shard[8]",
 		},
 		{
 			name:   "browser-tests-b matrix excludes a shard",
-			mutate: replaceJobOnce("browser-tests-b", "        shard: [1, 2, 3, 4, 5, 6, 7]\n", "        shard: [1, 2, 3, 4, 5, 6, 7]\n        exclude:\n          - shard: 3\n"),
+			mutate: replaceJobOnce("browser-tests-b", "        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]\n", "        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]\n        exclude:\n          - shard: 3\n"),
 			want:   "browser-tests-b job.strategy.matrix: unexpected field \"exclude\"",
 		},
 		{
@@ -1342,7 +1342,7 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 			name: "browser-tests-b matrix removed",
 			mutate: func(t *testing.T, workflow string) string {
 				for _, edit := range [][2]string{
-					{"    strategy:\n      fail-fast: false\n      matrix:\n        shard: [1, 2, 3, 4, 5, 6, 7]\n", ""},
+					{"    strategy:\n      fail-fast: false\n      matrix:\n        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]\n", ""},
 					{"E2E_SHARD=${{ matrix.shard }}", "E2E_SHARD=1"},
 					{"-${{ matrix.shard }}", "-1"},
 				} {
