@@ -225,6 +225,8 @@
   - `Compression.LOD` works without `Progressive`. `LODLevel.Distance` is measured to where the object stands in the world, also for imported models and scaled or turning groups.
 - **WebGPU ribbons (`client/runtime/scene3d`):**
   - A ribbon whose shader was still compiling made the whole scene fall back to WebGL. The scene now draws without it until the shader is ready.
+- **Glass on WebGPU (`client/runtime/scene3d`):**
+  - A `StandardMaterial` with `Transmission` showed only the light around it, so clear glass in front of a red wall was white. It now shows the scene behind it, as on WebGL2.
 
 ## v0.69.2
 - **Ribbons, crowds and splats in a still scene (`client/runtime/scene3d`):**
