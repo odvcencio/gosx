@@ -160,9 +160,9 @@ var nativeColumn = map[capability.Feature]columnCase{
 		}},
 	capability.FeatureSkinning: {
 		gap: func(ir *scene.SceneIR) {
-			// Only the clip is a gap. The model itself stands far behind the camera.
-			ir.Models = []scene.ModelIR{{ObjectIR: scene.ObjectIR{ID: "hero", Z: 1000}, Src: docsModels + "wind-frond.glb", Animation: "sway"}}
-		}, report: "animation",
+			// Only the joint scale is a gap. The model itself stands far behind the camera.
+			ir.Models = []scene.ModelIR{{ObjectIR: scene.ObjectIR{ID: "hero", Z: 1000}, Src: docsModels + "wind-frond.glb", JointScales: map[string]float64{"root": 2}}}
+		}, report: "jointScales",
 		works: func(t *testing.T) {
 			frame := BundleIR(scene.SceneIR{Objects: []scene.ObjectIR{{ID: "box", Kind: "box", Width: 1, Height: 1, Depth: 1}}}, Options{})
 			mesh := &frame.InstancedMeshes[0]

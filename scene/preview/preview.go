@@ -315,7 +315,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 		return frame
 	}
 	textures := newTextureResolver(opts.AssetRoots)
-	ir, modelDiagnostics := expandModels(ir, textures)
+	ir, modelDiagnostics := expandModels(ir, textures, opts.Time)
 	frame.Diagnostics = append(frame.Diagnostics, modelDiagnostics...)
 	parentMatrix := func(id string, prefix []float64) []float64 {
 		if matrix, ok := groupMatrices[id]; ok {

@@ -36,6 +36,8 @@ type gltfAsset struct {
 	lo, hi [3]float64
 	// skipped counts what the file holds and the native renderer does not draw.
 	skipped map[string]int
+	// missingClip names a clip that the scene asks for and the file does not hold.
+	missingClip string
 }
 
 // gltfExtensions lists the extensions that a file may require.
@@ -64,14 +66,16 @@ type gltfReader struct {
 	// geometry keeps the vertices of primitives that several nodes share.
 	geometry map[gltfPrimitiveKey]*scene.MeshVertices
 	uses     map[int]int
+	// clipWeights holds the morph weights that the clip gives a node.
+	clipWeights map[int][]float64
 }
 
 type gltfPrimitiveKey struct{ mesh, primitive int }
 
 // readGLTF reads a file. source is the name the scene gives it, which relative
 // image names start from. read returns a buffer next to the file. morphs sets
-// morph weights by target name.
-func readGLTF(data []byte, source string, read func(uri string) ([]byte, error), morphs map[string]float64) (*gltfAsset, error) {
+// morph weights by target name. clip poses the nodes.
+func readGLTF(data []byte, source string, read func(uri string) ([]byte, error), morphs map[string]float64, clip modelClip) (*gltfAsset, error) {
 	doc, err := gltfedit.Parse(data, read)
 	if err != nil {
 		return nil, err
@@ -87,7 +91,7 @@ func readGLTF(data []byte, source string, read func(uri string) ([]byte, error),
 	r := &gltfReader{
 		doc: doc, base: path.Dir(stripTextureQuery(source)), morphs: morphs,
 		asset: &gltfAsset{skipped: map[string]int{}}, imageURLs: map[int]string{},
-		worlds: make([][]float64, len(doc.Nodes)), geometry: map[gltfPrimitiveKey]*scene.MeshVertices{}, uses: map[int]int{},
+		worlds: make([][]float64, len(doc.Nodes)), geometry: map[gltfPrimitiveKey]*scene.MeshVertices{}, uses: map[int]int{}, clipWeights: map[int][]float64{},
 	}
 	var root struct {
 		Punctual struct {
@@ -107,8 +111,11 @@ func readGLTF(data []byte, source string, read func(uri string) ([]byte, error),
 	if current < 0 || current >= len(doc.Scenes) {
 		return r.asset, nil
 	}
-	// The walk places every node before a skin asks for the matrix of a joint.
+	if err := r.pose(clip); err != nil {
+		return nil, fmt.Errorf("animation %q: %w", clip.name, err)
+	}
 	roots := doc.Scenes[current].Nodes
+	// The walk places every node before a skin asks for the matrix of a joint.
 	var order []int
 	for _, node := range roots {
 		if order, err = r.place(node, identityMatrix(), order); err != nil {
@@ -179,7 +186,7 @@ func (r *gltfReader) node(index int) error {
 	}
 	mesh := r.doc.Meshes[*node.Mesh]
 	for p, primitive := range mesh.Primitives {
-		part, ok, err := r.primitive(node, *node.Mesh, p, primitive)
+		part, ok, err := r.primitive(index, *node.Mesh, p, primitive)
 		if err != nil {
 			return fmt.Errorf("mesh %d primitive %d: %w", *node.Mesh, p, err)
 		}
@@ -243,7 +250,7 @@ func (r *gltfReader) instances(attributes map[string]int, world []float64) ([]fl
 }
 
 // primitive reads one primitive. ok is false for one that draws nothing here.
-func (r *gltfReader) primitive(node gltfedit.Node, meshIndex, index int, primitive gltfedit.Primitive) (part gltfPart, ok bool, err error) {
+func (r *gltfReader) primitive(nodeIndex, meshIndex, index int, primitive gltfedit.Primitive) (part gltfPart, ok bool, err error) {
 	mode := 4
 	if primitive.Mode != nil {
 		mode = *primitive.Mode
@@ -265,15 +272,15 @@ func (r *gltfReader) primitive(node gltfedit.Node, meshIndex, index int, primiti
 	material, uvs := r.material(primitive.Material)
 	part.material = material
 
-	mesh := r.doc.Meshes[meshIndex]
-	weights := r.morphWeights(node, mesh, len(primitive.Targets))
+	node, mesh := r.doc.Nodes[nodeIndex], r.doc.Meshes[meshIndex]
+	weights := r.morphWeights(nodeIndex, mesh, len(primitive.Targets))
 	skinned := node.Skin != nil && has(primitive.Attributes, "JOINTS_0") && has(primitive.Attributes, "WEIGHTS_0")
 	if skinned {
 		// A skin places the vertices in the space of the file.
 		part.matrices = identityMatrix()
 	}
 	key := gltfPrimitiveKey{meshIndex, index}
-	shared := !skinned && len(node.Weights) == 0
+	shared := !skinned && len(node.Weights) == 0 && r.clipWeights[nodeIndex] == nil
 	if shared && r.geometry[key] != nil {
 		part.vertices = r.geometry[key]
 		return part, true, nil
@@ -384,11 +391,11 @@ func (r *gltfReader) stream(accessor, width int) ([]float64, error) {
 	return values, nil
 }
 
-// morphWeights returns one weight per target. A weight that the scene sets by
-// name wins over the node, and the node wins over the mesh.
-func (r *gltfReader) morphWeights(node gltfedit.Node, mesh gltfedit.Mesh, targets int) []float64 {
+// morphWeights returns one weight per target. The clip wins over a weight that
+// the scene sets by name, which wins over the node, which wins over the mesh.
+func (r *gltfReader) morphWeights(index int, mesh gltfedit.Mesh, targets int) []float64 {
 	weights := make([]float64, targets)
-	if node.Weights != nil {
+	if node := r.doc.Nodes[index]; node.Weights != nil {
 		copy(weights, node.Weights)
 	} else {
 		copy(weights, mesh.Weights)
@@ -405,11 +412,12 @@ func (r *gltfReader) morphWeights(node gltfedit.Node, mesh gltfedit.Mesh, target
 			}
 		}
 	}
+	copy(weights, r.clipWeights[index])
 	return weights
 }
 
-// skin poses the vertices with the joints as the file places them. It reports
-// which vertices a joint mirrors, or nil when it mirrors none.
+// skin poses the vertices with the joints as the file or the clip places them. It
+// reports which vertices a joint mirrors, or nil when it mirrors none.
 func (r *gltfReader) skin(index int, v *scene.MeshVertices, joints, weights []float64) (mirrored []bool, err error) {
 	if index < 0 || index >= len(r.doc.Skins) {
 		return nil, fmt.Errorf("%w: skin %d does not exist", gltfedit.ErrFormat, index)

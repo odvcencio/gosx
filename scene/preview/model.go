@@ -30,9 +30,10 @@ type modelFile struct {
 	err  error
 }
 
-// expandModels returns ir with the contents of its models added, and a
-// diagnostic for each model that it could not load or not draw in full.
-func expandModels(ir scene.SceneIR, files *textureResolver) (scene.SceneIR, []engine.RenderDiagnostic) {
+// expandModels returns ir with the contents of its models added, as they stand
+// when the scene is time seconds old, and a diagnostic for each model that it
+// could not load or not draw in full.
+func expandModels(ir scene.SceneIR, files *textureResolver, time float64) (scene.SceneIR, []engine.RenderDiagnostic) {
 	if len(ir.Models) == 0 && len(ir.InstancedGLBMeshes) == 0 {
 		return ir, nil
 	}
@@ -41,32 +42,55 @@ func expandModels(ir scene.SceneIR, files *textureResolver) (scene.SceneIR, []en
 	ir.Objects, ir.InstancedMeshes = ir.Objects[:len(ir.Objects):len(ir.Objects)], ir.InstancedMeshes[:len(ir.InstancedMeshes):len(ir.InstancedMeshes)]
 	ir.Lights = ir.Lights[:len(ir.Lights):len(ir.Lights)]
 	var diagnostics []engine.RenderDiagnostic
-	load := func(record, id, source string, morphs map[string]float64) *gltfAsset {
-		asset, err := loader.load(source, morphs)
+	// The poses of one batch load the same file, which needs one report.
+	reported := map[[2]string]bool{}
+	report := func(diagnostic engine.RenderDiagnostic) {
+		if key := [2]string{diagnostic.Target, diagnostic.Message}; !reported[key] {
+			reported[key] = true
+			diagnostics = append(diagnostics, diagnostic)
+		}
+	}
+	load := func(record, id, source string, morphs map[string]float64, clip modelClip) *gltfAsset {
+		asset, err := loader.load(source, morphs, clip)
 		if err != nil {
-			diagnostics = append(diagnostics, unsupported(record, id, fmt.Sprintf("native preview could not load the model %q: %v", source, err)))
+			report(unsupported(record, id, fmt.Sprintf("native preview could not load the model %q: %v", source, err)))
 			return nil
 		}
 		if diagnostic, ok := partialModel(id, source, asset); ok {
-			diagnostics = append(diagnostics, diagnostic)
+			report(diagnostic)
+		}
+		if asset.missingClip != "" {
+			report(engine.RenderDiagnostic{Severity: "warning", Code: "scene.preview.model_clip_missing", Backend: "headless", Target: id,
+				Message: fmt.Sprintf("%s has no animation clip %q, so the model stands in the pose of its file", source, asset.missingClip)})
 		}
 		return asset
 	}
 	for i, model := range ir.Models {
-		if asset := load("model", model.ID, model.Src, model.MorphWeights); asset != nil {
-			appendModel(&ir, model, i, asset)
+		clip := clipOf(&model, time)
+		asset := load("model", model.ID, model.Src, model.MorphWeights, clip)
+		if asset == nil {
+			continue
 		}
+		if clip.name != "" && fitsBounds(model.Fit) {
+			// Fit measures the file at rest, so a clip does not change the size.
+			if rest, err := loader.load(model.Src, model.MorphWeights, modelClip{}); err == nil {
+				asset.lo, asset.hi = rest.lo, rest.hi
+			}
+		}
+		appendModel(&ir, model, i, asset)
 	}
 	for i := range ir.InstancedGLBMeshes {
 		batch := &ir.InstancedGLBMeshes[i]
-		if asset := load("instanced-model", batch.ID, batch.Src, nil); asset != nil {
-			appendModelBatch(&ir, batch, asset)
+		for p, group := range posesOf(batch.Instances) {
+			if asset := load("instanced-model", batch.ID, batch.Src, nil, group.clip); asset != nil {
+				appendModelBatch(&ir, batch, p, group.instances, asset)
+			}
 		}
 	}
 	return ir, diagnostics
 }
 
-func (l *modelLoader) load(source string, morphs map[string]float64) (*gltfAsset, error) {
+func (l *modelLoader) load(source string, morphs map[string]float64, clip modelClip) (*gltfAsset, error) {
 	if extension := strings.ToLower(path.Ext(stripTextureQuery(source))); extension != ".glb" && extension != ".gltf" {
 		return nil, errors.New("only .glb and .gltf files can be loaded")
 	}
@@ -75,7 +99,7 @@ func (l *modelLoader) load(source string, morphs map[string]float64) (*gltfAsset
 		return nil, err
 	}
 	base := path.Dir(stripTextureQuery(source))
-	return readGLTF(data, source, func(uri string) ([]byte, error) { return l.read(relativeSource(base, uri)) }, morphs)
+	return readGLTF(data, source, func(uri string) ([]byte, error) { return l.read(relativeSource(base, uri)) }, morphs, clip)
 }
 
 func (l *modelLoader) read(source string) ([]byte, error) {
@@ -150,14 +174,49 @@ func appendModel(ir *scene.SceneIR, model scene.ModelIR, index int, asset *gltfA
 	}
 }
 
-// appendModelBatch adds one instanced mesh per part of the file.
-func appendModelBatch(ir *scene.SceneIR, batch *scene.InstancedGLBMeshIR, asset *gltfAsset) {
+// posedInstances holds the instances of a batch that share one pose.
+type posedInstances struct {
+	clip      modelClip
+	instances []scene.MeshInstanceIR
+}
+
+// posesOf groups instances by clip and clip time, in the order they come. The
+// scene sets the time of each instance, so its own clock does not count. A batch
+// without instances gives one empty group, so that its file is still checked.
+func posesOf(instances []scene.MeshInstanceIR) []posedInstances {
+	if len(instances) == 0 {
+		return []posedInstances{{}}
+	}
+	var groups []posedInstances
+	index := map[modelClip]int{}
+	for _, instance := range instances {
+		clip := modelClip{}
+		if instance.Animation != "" {
+			clip = modelClip{name: instance.Animation, time: max(0, instance.AnimationTime), loop: instance.AnimationLoop}
+		}
+		at, ok := index[clip]
+		if !ok {
+			at = len(groups)
+			index[clip], groups = at, append(groups, posedInstances{clip: clip})
+		}
+		groups[at].instances = append(groups[at].instances, instance)
+	}
+	return groups
+}
+
+// appendModelBatch adds one instanced mesh per part of the file for the
+// instances that share a pose.
+func appendModelBatch(ir *scene.SceneIR, batch *scene.InstancedGLBMeshIR, pose int, instances []scene.MeshInstanceIR, asset *gltfAsset) {
+	prefix := batch.ID
+	if pose > 0 {
+		prefix += "/pose-" + strconv.Itoa(pose)
+	}
 	for _, part := range asset.parts {
-		mesh := scene.InstancedMeshIR{ID: batch.ID + "/" + part.name, Kind: "gltf-mesh", Vertices: part.vertices, ReceiveShadow: true}
+		mesh := scene.InstancedMeshIR{ID: prefix + "/" + part.name, Kind: "gltf-mesh", Vertices: part.vertices, ReceiveShadow: true}
 		fillUnset(&mesh, batch)
 		fillUnset(&mesh, &part.material)
 		tinted := false
-		for _, instance := range batch.Instances {
+		for _, instance := range instances {
 			sx, sy, sz := resolvedScaleComponents(instance.ScaleX, instance.ScaleY, instance.ScaleZ)
 			placement := composeParentMatrix(instance.ParentMatrix, trsMatrix(instance.X, instance.Y, instance.Z,
 				instance.RotationX, instance.RotationY, instance.RotationZ, sx, sy, sz))
