@@ -667,8 +667,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-pathtracer.js",
-      "sha256": "b89529cd88ad82dceafaed48309e495374886002a30c3bf09ca76fb796c7c6b9",
-      "size": 60236,
+      "sha256": "a6412590d7e61f55d529ee1eae12f772ab55a51d324a22a241bbe3f86d0850c3",
+      "size": 60350,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1532,7 +1532,7 @@
     "client/runtime/scene3d/overlay-dom.ts": "e60f89611a0e5e5ec02d82539f0b6961d7cb02a0713c12876ed756dfc5f21b65",
     "client/runtime/scene3d/overlays.ts": "f7871167df4e40aa0367e694bf6ad0524b897187b49421809f2d87498227b5a0",
     "client/runtime/scene3d/particle-burst.ts": "0b992311bba368335eebc858317735b5176296dceb17c48c8bf26edcabccd885",
-    "client/runtime/scene3d/pathtracer-wgpu.ts": "d268abe0659875aeac0bbbf5ed4dbe531123654710649375c4d05b9fd06fcf5f",
+    "client/runtime/scene3d/pathtracer-wgpu.ts": "95f5797dfcbe6329f4b42392d91013b0098299dd567de0c6b2dc3552de177278",
     "client/runtime/scene3d/pipeline-idb-cache.ts": "bf1beafe356cfa7a327bbf053119ebe8bfb23dc51bf99f74ea6a86b25a2b193d",
     "client/runtime/scene3d/pipeline-recovery.ts": "14091bbf37e25252f0b1796a1a3f0a7f9bfd3e834f72008798afc75f8bf406e5",
     "client/runtime/scene3d/pipeline-warmup.ts": "82d819db4c58abea72721420fc6dfde7b705475d89e7fe5cef9c6fdb79c52ec9",
