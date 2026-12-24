@@ -1173,6 +1173,16 @@
       "name": "../runtime/host/relay-managed.js",
       "requires": ["../runtime/host/host-compat.js"],
       "sources": ["../runtime/host/relay.ts"]
+    },
+    {
+      "name": "../runtime/host/navigation-loader.js",
+      "requires": ["../runtime/host/host-compat.js"],
+      "sources": ["../runtime/host/navigation-loader.ts"]
+    },
+    {
+      "name": "../runtime/host/islands-managed.js",
+      "requires": ["../runtime/host/host-compat.js"],
+      "sources": ["bootstrap-src/26a-island-core-prefix.ts", "bootstrap-src/04-telemetry.ts", "../runtime/host/events.ts", "../runtime/host/disposal.ts", "../runtime/host/hydration.ts", "../runtime/host/request.ts", "../runtime/host/island-core.ts", "bootstrap-src/26a-island-core-suffix.ts"]
     }
   ],
   "scripts": [

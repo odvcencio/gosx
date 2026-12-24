@@ -196,7 +196,7 @@ func init() {
 			Load: func(_ *route.RouteContext, _ route.FilePage) (any, error) {
 				return map[string]any{
 					"rows":        capabilityPageRows(),
-					"probeScript": gosx.RawHTML("<script>" + capabilityProbeScript + "</script>"),
+					"probeScript": gosx.RawHTML("<script data-gosx-standalone>" + capabilityProbeScript + "</script>"),
 				}, nil
 			},
 		},

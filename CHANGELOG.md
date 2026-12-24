@@ -85,6 +85,8 @@
   - Hand-written browser scripts are TypeScript now, and a test rejects new hand-written `.js` files.
 - **Scene3D frames (`client/runtime/scene3d`):**
   - Scenes repeat less work between frames. After a slow frame with software rendering, drawing pauses so that input and game steps keep running.
+- **Smaller pages (`server`, `island`, `client/runtime/host`):**
+  - The navigation runtime loads with the first in-page navigation, and pages with only ahead-of-time compiled islands load a small island runtime. The starter home page falls from 28,727 to 6,047 bytes. Pages with an application script, an analytics snippet or an inline event handler load the full runtime as before, unless the script carries `data-gosx-standalone`: your word that it calls no GoSX API.
 
 ### Fixed
 
@@ -100,6 +102,8 @@
   - When two deferred sections, or a section and the page body, registered engines, islands or scripts at the same moment, some were lost and never started in the browser. In versions built from `main` since the last release, this could also stop the server process. `PageRuntime` and `DeferredRegistry` can be used from several goroutines now.
 - **WebAssembly start (`client/runtime`):**
   - When the browser rejects streaming compilation, the runtime falls back to compiling the downloaded bytes.
+- **Navigation from a small page to an island page (`client/runtime/host`):**
+  - The full runtime now replaces the small one, and sound settings, forms and actions carry over.
 - **Glass on WebGPU (`client/runtime/scene3d`):**
   - A `StandardMaterial` with `Transmission` showed only the light around it, so clear glass in front of a red wall was white. It now shows the scene behind it, as on WebGL2.
 
