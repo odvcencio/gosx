@@ -121,5 +121,7 @@ func (c *materialDiagnosticsCache) update(b engine.RenderBundle) []engine.Render
 }
 
 func isCustomMaterial(material *engine.RenderMaterial) bool {
-	return material.Kind == "custom" || material.ShaderBackend != ""
+	return material.Kind == "custom" || material.ShaderBackend != "" ||
+		material.CustomVertex != "" || material.CustomFragment != "" ||
+		material.CustomVertexWGSL != "" || material.CustomFragmentWGSL != ""
 }
