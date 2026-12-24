@@ -2996,10 +2996,10 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   }
   function wgpuRenderNormalRoughnessPass(s: any, encoder: any, f: any) {
     var env = f.bundle?.environment, ps = s.pipeState;
-    var wantSSS = wgpuLazyFlag(env?.hairSSS) && env.hairSSS.subsurface !== false;
+    var targets = wgpuPrepassTargets(env), wantSSS = targets.sss;
     var view = f.meta?.inspectBuffer?.view, inspect = view === "normal" || view === "rough" || view === "albedo" || view === "sss";
-    var wantAlb = view === "albedo" || wgpuLazyFlag(env?.gi) || Boolean(env?.areaLights?.length);
-    var needNR = inspect || f.postEffects.some((e: any) => /^(gtao|ssao|ssr)$/.test(e?.kind)) ||
+    var wantAlb = view === "albedo" || targets.albedo;
+    var needNR = inspect || f.postEffects.some(wgpuEffectReadsNormals) ||
       wgpuHasEnvAny(env, ["gi", "hairSSS"]) || Boolean(env?.areaLights?.length);
     if (!needNR || (!f.drawList?.opaque.length && !f.instancedDrawList?.opaque?.length && !wgpuPrepassDraws(s, f.bundle, wantAlb))) { f.normalRoughnessView = null; f.diffuseAlbedoView = null; return; }
     wgpuEnsureNormalTargets(s, f, ps, wantSSS, wantAlb);
@@ -4648,6 +4648,32 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     ps.mainDepthTexture = ps.mainDepthView = ps.mainMSAATexture = ps.mainMSAAView = ps.nrT = ps.nrV = ps.nrD = ps.nrDV = ps.sssT = ps.sssV = ps.albT = ps.albV = null;
     ps.mainDepthWidth = ps.mainDepthHeight = ps.mainMSAAWidth = ps.mainMSAAHeight = ps.nrW = ps.nrH = 0; }
   function wgpuSetLifecycle(s: any, state: any) { if (state && state.trim) wgpuTrimTransientTargets(s); return sceneWebGPUWaterAPI()?.setLifecycle(s.waterState, state); }
+  function wgpuEffectReadsNormals(effect: any): boolean { return /^(gtao|ssao|ssr)$/.test(effect?.kind); }
+  // The extra images the normal prepass writes for this environment.
+  function wgpuPrepassTargets(env: any): { sss: boolean; albedo: boolean } {
+    return { sss: wgpuLazyFlag(env?.hairSSS) && env.hairSSS.subsurface !== false, albedo: wgpuLazyFlag(env?.gi) || Boolean(env?.areaLights?.length) };
+  }
+  // Ambient occlusion and reflections read a normal prepass. Its pipelines
+  // belong to the effect, so the effect joins only once they have compiled.
+  function prepareNormalPrepass(s: any, device: any, bundle: any, materials: any[], passes: any, effects: any[]) {
+    var pipe = s.pipeState, targets = wgpuPrepassTargets(bundle.environment);
+    for (var effect of effects) if (wgpuEffectReadsNormals(effect)) wgpuDeferPipelines(s.pipelineGuard, effect.kind, () => {
+      pipe._nrP = true; pipe._sssP = targets.sss; pipe._albP = targets.albedo;
+      try { prepareNormalPrepassDraws(s, device, bundle, materials, passes.opaque || []); }
+      finally { pipe._nrP = pipe._sssP = pipe._albP = false; }
+    });
+  }
+  function prepareNormalPrepassDraws(s: any, device: any, bundle: any, materials: any[], opaque: any[]) {
+    for (var object of opaque) {
+      var material = materials[object.materialIndex];
+      getPBRPipeline(s.pipeState, device, "opaque", sceneOverlayDepthState(object, sceneTransmissionDepthWrite(object, material, true)),
+        sceneWebGPUObjectReflected(object) ? "cw" : "ccw", pbrVariant(s.pipeState, s.gpuRes, device, material, true),
+        window.__gosx_scene3d_asset_ext.uv1.gpuWanted(object, material), wgpuObjectIsDoubleSided(object, material));
+    }
+    for (var mesh of bundle.instancedMeshes || []) {
+      if (scenePBRObjectRenderPass(mesh, instancedMeshMaterial(mesh, materials)) === "opaque") prepareBundleInstancedPipeline(s, device, mesh, materials, false);
+    }
+  }
   function wgpuFrameReady(s: any, drawState: any, pipelineGuard: any, bundle: any, postEffects: any[], hasLazy: boolean, hasPoints: boolean, startPipeCount: number): boolean {
     const env = bundle.environment;
     let sk = 0;
