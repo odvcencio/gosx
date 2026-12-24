@@ -2,6 +2,7 @@ package bundle
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -81,7 +82,7 @@ fn fs_main(in : SpriteInput) -> @location(0) vec4<f32> {
 }
 `
 
-// spriteLayer holds what draws RenderBundle.Sprites. All of it is made on first
+// spriteLayer holds what draws RenderBundle.Sprites and Labels. All of it is made on first
 // use.
 type spriteLayer struct {
 	spritePipeline gpu.RenderPipeline
@@ -100,10 +101,21 @@ type spriteImage struct {
 	width, height float64
 }
 
+func (i *spriteImage) destroy() {
+	i.group.Destroy()
+	i.texture.tex.Destroy()
+}
+
 type spriteDraw struct {
-	image  *spriteImage
-	sprite *engine.RenderSprite
-	stack  float64
+	image      *spriteImage
+	rect, part screenBox
+	opacity    float64
+	stack      float64
+}
+
+// pageStack is the z-index that the page gives a sprite or a label.
+func pageStack(priority, depth float64) float64 {
+	return max(1, 1000+math.Floor(priority*10+0.5)-math.Floor(depth*10+0.5))
 }
 
 // screenBox is a rectangle in pixels, with y running down.
@@ -207,11 +219,12 @@ func fitImage(box screenBox, fit string, imageWidth, imageHeight float64) (rect,
 	return rect, part
 }
 
-// prepareSprites sorts the sprites as the page stacks them and fills the vertex
-// buffer.
+// prepareSprites sorts the sprites and the labels as the page stacks them and
+// fills the vertex buffer.
 func (r *Renderer) prepareSprites(b engine.RenderBundle, width, height int) error {
 	r.spriteDraws, r.spriteScratch = r.spriteDraws[:0], r.spriteScratch[:0]
-	if len(b.Sprites) == 0 || width <= 0 || height <= 0 {
+	r.sweepLabels()
+	if len(b.Sprites)+len(b.Labels) == 0 || width <= 0 || height <= 0 {
 		return nil
 	}
 	return r.prepareSpriteList(b, width, height)
@@ -221,9 +234,13 @@ func (r *Renderer) prepareSprites(b engine.RenderBundle, width, height int) erro
 // heap here, and a frame without sprites allocates nothing.
 func (r *Renderer) prepareSpriteList(b engine.RenderBundle, width, height int) error {
 	covers := occluderFinder{projector: newPointProjector(b.Camera, width, height), bundle: &b}
+	if err := r.prepareLabels(b, &covers); err != nil {
+		return err
+	}
 	for i := range b.Sprites {
 		s := &b.Sprites[i]
-		if strings.TrimSpace(s.Src) == "" || spriteOr(s.Opacity, 1) == 0 || s.Occlude && covers.hides(spriteBox(s), s) {
+		box, opacity := spriteBox(s), spriteOr(s.Opacity, 1)
+		if strings.TrimSpace(s.Src) == "" || opacity == 0 || s.Occlude && covers.hides(box, s.Position.X+s.OffsetX, s.Position.Y+s.OffsetY, s.Depth) {
 			continue
 		}
 		image, err := r.ensureSpriteImage(strings.TrimSpace(s.Src))
@@ -231,20 +248,11 @@ func (r *Renderer) prepareSpriteList(b engine.RenderBundle, width, height int) e
 			return err
 		}
 		if image != nil {
-			// The z-index that the page gives the sprite.
-			stack := max(1, 1000+math.Floor(s.Priority*10+0.5)-math.Floor(s.Depth*10+0.5))
-			r.spriteDraws = append(r.spriteDraws, spriteDraw{image, s, stack})
+			rect, part := fitImage(box, s.Fit, image.width, image.height)
+			r.spriteDraws = append(r.spriteDraws, spriteDraw{image, rect, part, opacity, pageStack(s.Priority, s.Depth)})
 		}
 	}
-	slices.SortStableFunc(r.spriteDraws, func(a, b spriteDraw) int {
-		switch {
-		case a.stack < b.stack:
-			return -1
-		case a.stack > b.stack:
-			return 1
-		}
-		return 0
-	})
+	slices.SortStableFunc(r.spriteDraws, func(a, b spriteDraw) int { return cmp.Compare(a.stack, b.stack) })
 	var decode, pq float32
 	if r.srgbColors && !r.encodesSRGB() {
 		decode = 1
@@ -253,13 +261,13 @@ func (r *Renderer) prepareSpriteList(b engine.RenderBundle, width, height int) e
 		pq = 1
 	}
 	for i, draw := range r.spriteDraws {
-		rect, part := fitImage(spriteBox(draw.sprite), draw.sprite.Fit, draw.image.width, draw.image.height)
+		rect, part := draw.rect, draw.part
 		r.spriteScratch = append(r.spriteScratch, make([]byte, spriteStride)...)
 		putFloat32s(r.spriteScratch[i*spriteStride:], []float32{
 			float32(rect.left/float64(width)*2 - 1), float32(1 - rect.top/float64(height)*2),
 			float32(rect.right/float64(width)*2 - 1), float32(1 - rect.bottom/float64(height)*2),
 			float32(part.left), float32(part.top), float32(part.right), float32(part.bottom),
-			float32(spriteOr(draw.sprite.Opacity, 1)), decode, pq, 0,
+			float32(draw.opacity), decode, pq, 0,
 		})
 	}
 	return r.uploadSprites()
@@ -348,6 +356,16 @@ func (r *Renderer) ensureSpriteImage(src string) (*spriteImage, error) {
 			pixels[i+c] = byte((uint32(pixels[i+c])*alpha + 127) / 255)
 		}
 	}
+	image, err := r.newSpriteImage(pixels, width, height)
+	if err != nil {
+		return nil, err
+	}
+	r.spriteImages[src] = image
+	return image, nil
+}
+
+// newSpriteImage uploads pixels whose colors are multiplied by alpha.
+func (r *Renderer) newSpriteImage(pixels []byte, width, height int) (*spriteImage, error) {
 	if err := r.ensureSpritePipeline(); err != nil {
 		return nil, err
 	}
@@ -375,9 +393,7 @@ func (r *Renderer) ensureSpriteImage(src string) (*spriteImage, error) {
 		texture.tex.Destroy()
 		return nil, fmt.Errorf("bundle.sprites: %w", err)
 	}
-	image := &spriteImage{texture: texture, group: group, width: float64(width), height: float64(height)}
-	r.spriteImages[src] = image
-	return image, nil
+	return &spriteImage{texture: texture, group: group, width: float64(width), height: float64(height)}, nil
 }
 
 // drawSprites runs after every effect, because the page shows its images over
@@ -401,13 +417,13 @@ func (r *Renderer) drawSprites(enc gpu.CommandEncoder, surfaceView gpu.TextureVi
 
 func (r *Renderer) dropSpriteImage(src string) {
 	if image := r.spriteImages[src]; image != nil {
-		image.group.Destroy()
-		image.texture.tex.Destroy()
+		image.destroy()
 	}
 	delete(r.spriteImages, src)
 }
 
 func (r *Renderer) destroySprites() {
+	r.destroyLabels()
 	//gosx:allow map-range the order of the calls has no effect
 	for src := range r.spriteImages {
 		r.dropSpriteImage(src)
@@ -424,8 +440,8 @@ func (r *Renderer) destroySprites() {
 	r.spriteLayer = spriteLayer{}
 }
 
-// occluderFinder answers whether a mesh hides a sprite with Occlude. The page
-// hides the whole sprite, by the rectangle around each mesh on the screen.
+// occluderFinder answers whether a mesh hides a sprite or label with Occlude.
+// The page hides the whole element, by the rectangle around each mesh on the screen.
 type occluderFinder struct {
 	projector pointProjector
 	bundle    *engine.RenderBundle
@@ -438,14 +454,14 @@ type occluder struct {
 	depth float64
 }
 
-func (f *occluderFinder) hides(box screenBox, s *engine.RenderSprite) bool {
+// hides takes the box, the anchor and the depth of the element.
+func (f *occluderFinder) hides(box screenBox, x, y, depth float64) bool {
 	if !f.built {
 		f.build()
 		f.built = true
 	}
-	x, y := s.Position.X+s.OffsetX, s.Position.Y+s.OffsetY
 	for _, o := range f.boxes {
-		if o.depth > s.Depth+0.05 {
+		if o.depth > depth+0.05 {
 			continue
 		}
 		if shared := o.box.overlap(box); shared > 0 && (o.box.contains(x, y) || o.box.contains((box.left+box.right)/2, (box.top+box.bottom)/2) || shared >= 0.28*(box.right-box.left)*(box.bottom-box.top)) {

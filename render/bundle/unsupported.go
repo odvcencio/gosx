@@ -104,10 +104,6 @@ func appendUnsupportedDiagnostics(out []engine.RenderDiagnostic, b engine.Render
 		out = append(out, nativeUnsupported("scene.native.unsupported_screen-lines", "",
 			"the native renderer has no screen-space line pipeline, so these lines draw nothing"))
 	}
-	for i := range b.Labels {
-		out = append(out, nativeUnsupported("scene.native.unsupported_label", b.Labels[i].ID,
-			"the native renderer draws no text, so this label is missing"))
-	}
 	for i := range b.HTML {
 		out = append(out, nativeUnsupported("scene.native.unsupported_html", b.HTML[i].ID,
 			"the native renderer has no HTML engine, so this surface draws nothing"))

@@ -69,7 +69,7 @@ var NativeGaps = map[string]string{
 	"ribbons":                      "there is no ribbon pipeline",
 	"screen-space reflections":     "there is no SSR pass",
 	"splats":                       "there is no Gaussian splat pipeline",
-	"labels and HTML surfaces":     "the renderer draws no text or page elements over the scene",
+	"HTML surfaces":                "the renderer draws no page elements over the scene",
 	"temporal anti-aliasing":       "FXAA always runs instead",
 	"terrain":                      "no terrain mesh is built",
 }

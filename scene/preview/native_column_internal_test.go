@@ -309,12 +309,9 @@ var nativeGaps = map[string][]columnCase{
 	"ribbons":                  {{gap: func(ir *scene.SceneIR) { ir.Ribbons = []scene.RibbonIR{{ID: "trail"}} }, report: "unsupported_ribbon"}},
 	"screen-space reflections": {{gap: addPost(scene.SSRIR{}), report: "post_effect_unsupported"}},
 	"splats":                   {{gap: func(ir *scene.SceneIR) { ir.Splats = []scene.SplatIR{{ID: "scan"}} }, report: "unsupported_splat"}},
-	"labels and HTML surfaces": {
-		{gap: func(ir *scene.SceneIR) { ir.Labels = []scene.LabelIR{{ID: "name", Text: "Name"}} }, report: "unsupported_label"},
-		{gap: func(ir *scene.SceneIR) { ir.HTML = []scene.HTMLIR{{ID: "panel"}} }, report: "unsupported_html"},
-	},
-	"temporal anti-aliasing": {{gap: addPost(scene.TAAIR{}), report: "post_effect_unsupported"}},
-	"terrain":                {{gap: func(ir *scene.SceneIR) { ir.Environment.Terrain = &scene.TerrainIR{} }, report: "terrain"}},
+	"HTML surfaces":            {{gap: func(ir *scene.SceneIR) { ir.HTML = []scene.HTMLIR{{ID: "panel"}} }, report: "unsupported_html"}},
+	"temporal anti-aliasing":   {{gap: addPost(scene.TAAIR{}), report: "post_effect_unsupported"}},
+	"terrain":                  {{gap: func(ir *scene.SceneIR) { ir.Environment.Terrain = &scene.TerrainIR{} }, report: "terrain"}},
 }
 
 func same(a, b *Result) bool { return bytes.Equal(a.Image.Pix, b.Image.Pix) }

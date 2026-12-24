@@ -34,12 +34,12 @@ type fieldTable struct {
 }
 
 var sceneFields = fieldTable{
-	drawn:   "Groups Objects InstancedMeshes Models InstancedGLBMeshes Points Sprites WaterSystems Animations Lights Environment PostEffects ShaderLib",
+	drawn:   "Groups Objects InstancedMeshes Models InstancedGLBMeshes Points Labels Sprites WaterSystems Animations Lights Environment PostEffects ShaderLib",
 	ignored: "ShadowAtlas ShadowAtlasSize MaterialMotionProgram",
 	// SpinTracks and MotionProgram encode the spin fields of each object.
 	// MaterialTracks encodes MaterialMotionProgram.
 	elsewhere: "ModelTemplates ComputeParticles ComputeGraphs Deformables " +
-		"Labels Splats Ribbons HTML SpinTracks MotionProgram MaterialTracks",
+		"Splats Ribbons HTML SpinTracks MotionProgram MaterialTracks",
 	inert: "Schema PostFXMaxPixels ShadowMaxPixels ShadowAtlasMaxPixels GPUDriven QualityLadder QualityStartRung " +
 		"PointQualityGroups AdaptiveCooldownMS AdaptiveSevereCooldownMS AutoQualityGovernor BackendCaps",
 }
@@ -130,6 +130,12 @@ var pointFields = fieldTable{
 var spriteFields = fieldTable{
 	drawn: "ParentNode ID Src X Y Z Priority ShiftX ShiftY ShiftZ DriftSpeed DriftPhase Width Height Scale Opacity " +
 		"OffsetX OffsetY AnchorX AnchorY Occlude Fit",
+	ignored: "ClassName LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter Transition InState OutState Live",
+}
+
+var labelFields = fieldTable{
+	drawn: "ParentNode ID Text X Y Z Priority ShiftX ShiftY ShiftZ DriftSpeed DriftPhase MaxWidth MaxLines Overflow Font " +
+		"LineHeight Color Background BorderColor OffsetX OffsetY AnchorX AnchorY Collision Occlude WhiteSpace TextAlign",
 	ignored: "ClassName LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter Transition InState OutState Live",
 }
 
@@ -266,6 +272,7 @@ var (
 	modelBatchReader       = newReader(scene.InstancedGLBMeshIR{}, modelBatchFields)
 	modelInstanceReader    = newReader(scene.MeshInstanceIR{}, modelInstanceFields)
 	pointReader            = newReader(scene.PointsIR{}, pointFields)
+	labelReader            = newReader(scene.LabelIR{}, labelFields)
 	spriteReader           = newReader(scene.SpriteIR{}, spriteFields)
 	lightReader            = newReader(scene.LightIR{}, lightFields)
 	waterReader            = newReader(scene.WaterSystemIR{}, waterFields)
@@ -332,7 +339,7 @@ func fieldNote(severity, area, lead string, used map[string]int, counts bool) []
 // materialCoverageDiagnostic and environmentDiagnostic report the other two.
 func ignoredFieldDiagnostics(ir scene.SceneIR) []engine.RenderDiagnostic {
 	const counted = "the native renderer does not draw these authored fields, shown with the number of records that set each: "
-	objects, points, sprites, lights, water, whole := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
+	objects, points, labels, sprites, lights, water, whole := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
 	for i := range ir.Objects {
 		objectReader.count(objects, &ir.Objects[i])
 	}
@@ -351,6 +358,9 @@ func ignoredFieldDiagnostics(ir scene.SceneIR) []engine.RenderDiagnostic {
 	for i := range ir.Points {
 		pointReader.count(points, &ir.Points[i])
 	}
+	for i := range ir.Labels {
+		labelReader.count(labels, &ir.Labels[i])
+	}
 	for i := range ir.Sprites {
 		spriteReader.count(sprites, &ir.Sprites[i])
 	}
@@ -367,6 +377,7 @@ func ignoredFieldDiagnostics(ir scene.SceneIR) []engine.RenderDiagnostic {
 	sceneReader.count(whole, &ir)
 	out := fieldNote("warning", "object", counted, objects, true)
 	out = append(out, fieldNote("warning", "points", counted, points, true)...)
+	out = append(out, fieldNote("warning", "label", counted, labels, true)...)
 	out = append(out, fieldNote("warning", "sprite", counted, sprites, true)...)
 	out = append(out, fieldNote("warning", "light", counted, lights, true)...)
 	out = append(out, fieldNote("info", "water", counted, water, true)...)

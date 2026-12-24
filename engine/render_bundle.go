@@ -15,6 +15,9 @@ type RenderLine struct {
 }
 
 // RenderLabel is a screen-space text overlay anchored to a scene position.
+// Position, the sizes and the offsets are pixels of the frame. As in the browser
+// runtime, zero means 180 for MaxWidth, 18 for LineHeight, -14 for OffsetY, 0.5
+// for AnchorX and 1 for AnchorY; scene.Zero asks for an anchor of 0.
 type RenderLabel struct {
 	ID          string      `json:"id,omitempty"`
 	Text        string      `json:"text,omitempty"`

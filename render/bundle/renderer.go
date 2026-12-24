@@ -61,6 +61,7 @@ type Renderer struct {
 	skyLayer
 	pointLayer
 	spriteLayer
+	labelLayer
 	unlitBGLayout            gpu.BindGroupLayout
 	litPipeline              gpu.RenderPipeline
 	litBGLayout              gpu.BindGroupLayout
@@ -435,6 +436,9 @@ type Config struct {
 	// SRGBColors decodes authored base colors before lighting and presents
 	// sRGB on unorm SDR surfaces. Use it for browser-compatible SDR output.
 	SRGBColors bool
+	// Fonts are the faces that the labels of a scene may name. Other families
+	// draw with the built-in Go fonts.
+	Fonts []Font
 	// ShadowPCF applies the Scene3D browser's four-tap directional shadow
 	// filter and view-depth cascade blending. The zero value uses a single
 	// hardware comparison.
@@ -559,6 +563,9 @@ func New(cfg Config) (*Renderer, error) {
 		return nil, err
 	}
 	if err := r.buildPresentPipeline(); err != nil {
+		return nil, err
+	}
+	if err := r.registerFonts(cfg.Fonts); err != nil {
 		return nil, err
 	}
 	if err := r.buildFXAAPipeline(); err != nil {

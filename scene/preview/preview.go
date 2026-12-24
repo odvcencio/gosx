@@ -57,6 +57,9 @@ type Options struct {
 	// root to become a real file. Without a root the frame keeps the authored
 	// source and the rasterizer draws its placeholder checker.
 	AssetRoots []string
+	// Fonts are the faces that labels may name. Other families draw with the
+	// built-in Go fonts.
+	Fonts []bundle.Font
 }
 
 // Result contains both the pixels and the exact renderer-facing payload used
@@ -212,7 +215,7 @@ func renderBundle(frame engine.RenderBundle, opts Options) (*Result, error) {
 		}
 	}
 	device, surface := headless.New(opts.Width, opts.Height)
-	renderer, err := bundle.New(bundle.Config{Device: device, Surface: surface})
+	renderer, err := bundle.New(bundle.Config{Device: device, Surface: surface, Fonts: opts.Fonts})
 	if err != nil {
 		return nil, fmt.Errorf("scene preview: create renderer: %w", err)
 	}
@@ -511,7 +514,17 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 		frame.PostEffects = append(frame.PostEffects, engine.RenderPostEffect{Kind: "bloom", Threshold: 1, Intensity: max(intensity, 0), Radius: 4})
 	}
 	for _, label := range ir.Labels {
-		frame.Diagnostics = append(frame.Diagnostics, unsupported("label", label.ID, "native PNG previews do not rasterize text overlays yet"))
+		if strings.TrimSpace(label.Text) == "" {
+			frame.Diagnostics = append(frame.Diagnostics, unsupported("label", label.ID, "this label has no text, so it draws nothing"))
+			continue
+		}
+		var matrix *[16]float64
+		if m, ok := groupMatrices[label.ParentNode]; ok {
+			matrix = &m
+		}
+		if converted, ok := renderLabel(label, matrix, frame.Camera, opts); ok {
+			frame.Labels = append(frame.Labels, converted)
+		}
 	}
 	for _, sprite := range ir.Sprites {
 		if strings.TrimSpace(sprite.Src) == "" {
