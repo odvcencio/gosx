@@ -2,6 +2,7 @@ package hdrimage
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"math"
 	"testing"
@@ -187,5 +188,13 @@ func TestFloat32ToHalfRoundsNearSmallestSubnormal(t *testing.T) {
 		if got := Float32ToHalf(c.in); got != c.want {
 			t.Errorf("%s: Float32ToHalf(%g) = %#04x, want %#04x", c.name, c.in, got, c.want)
 		}
+	}
+}
+
+// The product of these sizes is 2^64, which wraps around to zero.
+func TestDecodeRadianceRefusesASizeThatWrapsAround(t *testing.T) {
+	data := []byte("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 16777216 +X 1099511627776\n")
+	if _, err := DecodeRadiance(data); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("got %v, want %v", err, ErrTooLarge)
 	}
 }

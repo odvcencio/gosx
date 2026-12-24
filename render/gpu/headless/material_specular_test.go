@@ -265,6 +265,10 @@ func headOnTerms() (d, g, kD float32) {
 	return d, g, kD
 }
 
+// headOnEnergy is the light that one lobe loses between the facets, given back.
+// Both terms of the BRDF fit add up to 1 - 0.55 * roughness, so to 0.725 here.
+func headOnEnergy(f0 float32) float32 { return 1 + f0*(1/float32(0.725)-1) }
+
 // TestFresnelSchlickCarriesF90Numerically pins the F90-aware Schlick term,
 // including at grazing where the term is exactly F90.
 func TestFresnelSchlickCarriesF90Numerically(t *testing.T) {
@@ -287,17 +291,17 @@ func TestFresnelSchlickCarriesF90Numerically(t *testing.T) {
 // TestHeadOnDielectricShadeMatchesIndependentNumbers pins the whole head-on
 // dielectric response against numbers computed here, not in the production
 // helper. The default F0 0.04 with F90 1 shades head on as
-// 0.96/pi + D*G*0.04, about 0.3565.
+// 0.96/pi + D*G*0.04 times the returned energy, about 0.3573.
 func TestHeadOnDielectricShadeMatchesIndependentNumbers(t *testing.T) {
 	d, g, kD := headOnTerms()
 	m := specState([3]float32{0.04, 0.04, 0.04}, 1, 0)
 	got := shadeHeadOn(m, [3]float32{1, 1, 1})[0]
-	want := kD/float32(math.Pi) + d*g*0.04
+	want := kD/float32(math.Pi) + d*g*0.04*headOnEnergy(0.04)
 	if abs32(got-want) > 1e-5 {
 		t.Fatalf("head-on dielectric shade = %v, want %v", got, want)
 	}
-	if got < 0.356 || got > 0.357 {
-		t.Fatalf("head-on dielectric shade = %v left the independently computed band [0.356, 0.357]", got)
+	if got < 0.357 || got > 0.358 {
+		t.Fatalf("head-on dielectric shade = %v left the independently computed band [0.357, 0.358]", got)
 	}
 }
 
@@ -337,7 +341,7 @@ func TestColouredDielectricF0LeavesDiffuseUntinted(t *testing.T) {
 	base := [3]float32{1, 0.5, 0.25}
 	got := shadeHeadOn(specState(f0, 1, 0), base)
 	for i := 0; i < 3; i++ {
-		want := d*g*f0[i] + 0.8/float32(math.Pi)*base[i]
+		want := d*g*f0[i]*headOnEnergy(f0[i]) + 0.8/float32(math.Pi)*base[i]
 		if abs32(got[i]-want) > 1e-5 {
 			t.Fatalf("channel %d: shaded %v, want the scalar-weight value %v (kD = 0.8 on every channel)", i, got[i], want)
 		}
@@ -355,11 +359,11 @@ func TestMixedMetalDiffuseUsesScalarDielectricWeight(t *testing.T) {
 	got := shadeHeadOn(m, [3]float32{0.5, 0.5, 0.5})[0]
 	// F0_mixed = mix(0.04, 0.5, 0.5) = 0.27 head on; the scalar diffuse
 	// weight comes from the dielectric Fresnel 0.04, not from 0.27.
-	want := 0.48*0.5/float32(math.Pi) + d*g*0.27
+	want := 0.48*0.5/float32(math.Pi) + d*g*0.27*headOnEnergy(0.27)
 	if abs32(got-want) > 1e-5 {
 		t.Fatalf("mixed-metal shade = %v, want the scalar-diffuse value %v", got, want)
 	}
-	oldForm := (1-0.27)*0.5*0.5/float32(math.Pi) + d*g*0.27
+	oldForm := (1-0.27)*0.5*0.5/float32(math.Pi) + d*g*0.27*headOnEnergy(0.27)
 	if math.Abs(float64(got-oldForm)) < 0.005 {
 		t.Fatalf("shaded %v is indistinguishable from the old componentwise form %v; the correction is not under test", got, oldForm)
 	}

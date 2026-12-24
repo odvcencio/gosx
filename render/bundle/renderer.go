@@ -128,6 +128,8 @@ type Renderer struct {
 	// Shared material texture sampler (separate from the comparison sampler
 	// used for shadows; this one does anisotropic color lookup).
 	materialSampler gpu.Sampler
+	// panoramaSampler wraps around an equirectangular image and stops at its poles.
+	panoramaSampler gpu.Sampler
 	// 1x1 white fallback texture bound when a material has no Texture URL.
 	fallbackTexture     *textureResources
 	fallbackCubeTexture *textureResources
@@ -870,6 +872,15 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if b.Camera.Mode == "orthographic" {
 		orthographic = 1
 	}
+	env, err := r.environment(b.Environment)
+	if err != nil {
+		return err
+	}
+	envParams := environmentParams(b.Environment, env)
+	if env.levels != 0 {
+		envParams[2], envParams[3] = 0, float32(env.levels)
+		ambientColor, skyColor, groundColor = [4]float32{}, [4]float32{}, [4]float32{}
+	}
 	r.device.Queue().WriteBuffer(r.sceneUniformBuf, 0, r.sceneUniformBytes(sceneUniformBlock{
 		viewProj:            viewProj,
 		lightViewProjs:      cascades.viewProjs,
@@ -880,12 +891,13 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		skyColor:            skyColor,
 		groundColor:         groundColor,
 		cascadeSplits:       cascades.farSplits,
-		envParams:           environmentParams(b.Environment),
+		envParams:           envParams,
 		lightParams:         [4]float32{float32(lightCount), float32(shadowLightIndex), shadowPCF, orthographic},
 		staticLightViewProj: static.matrix,
 		staticParams:        staticParams,
 		fogParams:           fogParams(b.Environment),
 		displayParams:       r.displayParams(b),
+		probes:              resolveProbeLight(b, env.levels != 0 || strings.TrimSpace(b.Environment.EnvMap) != ""),
 	}))
 	for i := 0; i < cascadeCount; i++ {
 		putFloat32s(r.shadowUniformScratch[:], cascades.viewProjs[i][:])
@@ -989,7 +1001,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		}
 		r.configureNativePostFX(nativePostFX)
 	}
-	if err := r.ensureEnvironmentBindGroups(b.Environment); err != nil {
+	if err := r.bindEnvironment(env); err != nil {
 		return err
 	}
 
@@ -1976,6 +1988,15 @@ func (r *Renderer) buildMaterialSampler() error {
 		return fmt.Errorf("bundle.buildMaterialSampler: %w", err)
 	}
 	r.materialSampler = s
+	s, err = r.device.CreateSampler(gpu.SamplerDesc{
+		MagFilter: gpu.FilterLinear, MinFilter: gpu.FilterLinear, MipmapFilter: gpu.FilterLinear,
+		AddressU: gpu.AddressRepeat, AddressV: gpu.AddressClampToEdge, AddressW: gpu.AddressClampToEdge,
+		Label: "bundle.environment.sampler",
+	})
+	if err != nil {
+		return fmt.Errorf("bundle.buildMaterialSampler (environment): %w", err)
+	}
+	r.panoramaSampler = s
 	return nil
 }
 
@@ -2239,15 +2260,15 @@ func (r *Renderer) buildBindGroups() error {
 	if err != nil {
 		return fmt.Errorf("bundle.buildBindGroups (worldLine): %w", err)
 	}
-	envTex, err := r.ensureFallbackCubeTexture()
+	env, err := r.fallbackEnvironment()
 	if err != nil {
 		return fmt.Errorf("bundle.buildBindGroups (environment): %w", err)
 	}
-	lit, err := r.createLitSceneBindGroup(r.litBGLayout, envTex, "bundle.lit.bindgroup")
+	lit, err := r.createLitSceneBindGroup(r.litBGLayout, env, "bundle.lit.bindgroup")
 	if err != nil {
 		return fmt.Errorf("bundle.buildBindGroups (lit): %w", err)
 	}
-	skinnedLit, err := r.createLitSceneBindGroup(r.skinnedLitBGLayout, envTex, "bundle.lit.skinned.bindgroup")
+	skinnedLit, err := r.createLitSceneBindGroup(r.skinnedLitBGLayout, env, "bundle.lit.skinned.bindgroup")
 	if err != nil {
 		return fmt.Errorf("bundle.buildBindGroups (skinned lit): %w", err)
 	}
@@ -2272,16 +2293,19 @@ func (r *Renderer) buildBindGroups() error {
 	return nil
 }
 
-func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, envTex *textureResources, label string) (gpu.BindGroup, error) {
+func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, env environmentTextures, label string) (gpu.BindGroup, error) {
 	return r.device.CreateBindGroup(gpu.BindGroupDesc{
 		Layout: layout,
 		Entries: []gpu.BindGroupEntry{
 			{Binding: 0, Buffer: r.sceneUniformBuf, Size: sceneUniformSize},
 			{Binding: 1, TextureView: r.shadowArrayView},
 			{Binding: 2, Sampler: r.shadowSampler},
-			{Binding: 3, TextureView: envTex.view},
+			{Binding: 3, TextureView: env.cube.view},
 			{Binding: 4, Sampler: r.materialSampler},
 			{Binding: 5, Buffer: r.lightStorageBuf, Size: r.lightStorageCap * lightRecordSize},
+			{Binding: 6, TextureView: env.panorama.view},
+			{Binding: 7, Sampler: r.panoramaSampler},
+			{Binding: 8, TextureView: env.irradiance.view},
 		},
 		Label: label,
 	})
@@ -2290,13 +2314,13 @@ func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, envTex *t
 // sceneUniformSize is the layout size of the Scene struct in WGSL. 4 mat4
 // (viewProj + 3 cascade lightViewProjs) = 256, plus 9 vec4 = 144 -> 400 bytes,
 // plus the static shadow layer: a mat4 at 400 and a vec4 at 464 -> 480 bytes,
-// plus the fog vec4 at 480 and the display vec4 at 496 -> 512 bytes.
+// plus the fog vec4 at 480 and the display vec4 at 496 -> 512 bytes, plus the
+// seven vec4 of the light probes at 512 -> 624 bytes.
 //
-// lightParams was appended at 384, the static layer lanes at 400, fog at 480 and
-// displayParams at 496. Every
-// earlier offset stayed, so the CPU decode in render/gpu/headless/device.go
+// lightParams was appended at 384, the static layer lanes at 400, fog at 480,
+// displayParams at 496 and the probes at 512. Every earlier offset stayed, so the CPU decode in render/gpu/headless/device.go
 // activeLighting needs one added read and no edit to an existing one.
-const sceneUniformSize = 512
+const sceneUniformSize = 624
 
 type sceneUniformBlock struct {
 	viewProj       mat4
@@ -2311,7 +2335,8 @@ type sceneUniformBlock struct {
 	// Cascade i covers the frustum slice [split_{i-1}, split_i] (split_{-1} =
 	// camera near). Cascade 2 extends to the camera far plane regardless.
 	cascadeSplits [4]float32
-	// envParams.x = cubemap intensity, y = Y rotation radians, z = has env.
+	// envParams.x = intensity, y = Y rotation radians, z = has a cubemap, w = one
+	// more than the last mip level of an environment image, or zero without one.
 	envParams [4]float32
 	// lightParams.x is how many records the light storage buffer holds this
 	// frame. lightParams.y is the index of the light the cascaded shadow map is
@@ -2330,6 +2355,7 @@ type sceneUniformBlock struct {
 	// exposure. z is 1 when the materials encode sRGB. w is 1 when textured
 	// surfaces do so for their texture alone.
 	displayParams [4]float32
+	probes        probeLight
 }
 
 // sceneUniformBytes packs the scene uniform block into a Renderer-owned buffer
@@ -2356,6 +2382,7 @@ func (r *Renderer) sceneUniformBytes(s sceneUniformBlock) []byte {
 	putFloat32s(out[base+208:base+224], s.staticParams[:])
 	putFloat32s(out[base+224:base+240], s.fogParams[:])
 	putFloat32s(out[base+240:base+256], s.displayParams[:])
+	putFloat32s(out[base+256:base+368], s.probes[:])
 	return out
 }
 
@@ -2529,9 +2556,8 @@ type packedLight [lightFloats]float32
 //
 // A light probe maps to ambient, not to point. A probe carries no position, so
 // a point code would invent a distance falloff the author never asked for. Both
-// browser renderers make the same choice. Neither backend reads
-// LightProbe.Coefficients; see the light-probe-sh cell in
-// scene/capability/capability.go.
+// browser renderers make the same choice. resolveProbeLight takes a probe with
+// coefficients instead.
 //
 // An unknown kind maps to point, which is what both browser renderers do.
 func lightKindCode(kind string) float32 {
@@ -2588,6 +2614,9 @@ func resolveSceneLights(b engine.RenderBundle, out []packedLight) ([]packedLight
 		intensity := float32(l.Intensity)
 		if intensity == 0 {
 			intensity = 1
+		}
+		if lightHasHarmonics(&l) {
+			intensity = 0 // resolveProbeLight adds its light
 		}
 		rec[4], rec[5], rec[6], rec[7] = dx, dy, dz, intensity
 

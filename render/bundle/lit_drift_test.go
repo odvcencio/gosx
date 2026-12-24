@@ -302,6 +302,55 @@ var litSharedTerms = []sharedTerm{
 		goPat:  `return 0\.5 / max\(ggxV \+ ggxL, 1e-5\);`,
 		jsPat:  `return 0\.5 / max\(lv \+ ll, 0\.00001\);`,
 	},
+	{
+		// Closed from litDivergentTerms. It follows Fdez-Aguera 2019. The
+		// browser reads the BRDF table of a scene with baked light, and both
+		// copies use a fit for every other scene.
+		id:     "specular-multiple-scattering",
+		effect: "Rough surfaces, rough metals most, read darker on one backend, because a single GGX lobe loses the light that bounces between microfacets.",
+		goPat:  `let specular = D \* G \* F \* energy;`,
+		jsPat:  `specular = ndfVis \* fresnelSchlick\(VdotH, F0, F90\) \* layer\.energy;`,
+	},
+	{
+		id:     "specular-multiple-scattering-gain",
+		effect: "The brightness that a rough metal gets back changes on one backend.",
+		goPat:  `vec3f\(1\.0\) \+ F0 \* \(1\.0 / max\(dfg\.x \+ dfg\.y, ([0-9.]+)\) - 1\.0\)`,
+		jsPat:  `vec3f\(1\.0\) \+ F0 \* \(1\.0 / max\(dfg\.x \+ dfg\.y, ([0-9.]+)\) - 1\.0\)`,
+		want:   "0.05",
+	},
+	{
+		id:     "baked-light-average-fresnel",
+		effect: "The light that bounces between the facets under baked image light changes on one backend.",
+		goPat:  `\+ \(vec3f\(1\.0\) - F0\) / ([0-9.]+);`,
+		jsPat:  `let Favg = F0 \+ \(vec3f\(1\.0\) - F0\) / ([0-9.]+);`,
+		want:   "21.0",
+	},
+	{
+		id:     "baked-light-specular",
+		effect: "Reflections of baked image light are brighter or darker on one backend.",
+		goPat:  `let specular = radiance \* single \+ irradiance \* multiscatter\(single, F0, dfg\);`,
+		jsPat:  `let specular = radiance \* FssEss \+ irradiance \* gosxMultiscatter\(FssEss, F0, dfg\);`,
+	},
+	{
+		id:     "light-probe-harmonics",
+		effect: "Light probes and environment harmonics light diffuse surfaces from another direction on one backend.",
+		goPat:  `dot\(scene\.probeSH\[5\], quadraticSH\)\)\s*\+ scene\.probeSH\[6\]\.rgb \* \(N\.x \* N\.x - N\.y \* N\.y\)`,
+		jsPat:  `dot\(env\.probeSH\[5\], quadraticSH\)\) \+ env\.probeSH\[6\]\.rgb \* \(N\.x \* N\.x - N\.y \* N\.y\)`,
+	},
+	{
+		id:     "light-probe-quadratic-terms",
+		effect: "The terms that are quadratic in the normal no longer meet their coefficients.",
+		goPat:  `let quadraticSH = (N\.xyzz \* N\.yzzx);`,
+		jsPat:  `let quadraticSH = (N\.xyzz \* N\.yzzx);`,
+		want:   "N.xyzz * N.yzzx",
+	},
+	{
+		id:     "brdf-fit",
+		effect: "The fit of the BRDF table changes, so rough metals differ between backends.",
+		goPat:  `let r = roughness \* vec4f\((.*)\) \+ vec4f\((.*)\);`,
+		jsPat:  `let r = roughness \* vec4f\((.*)\) \+ vec4f\((.*)\);`,
+		want:   "-1.0, -0.0275, -0.572, 0.022|1.0, 0.0425, 1.04, -0.04",
+	},
 
 	// The rows below arrived with the scene light array. The native copy read
 	// one directional light until 2026-07-26, so a scene lit by a point light,
@@ -825,16 +874,6 @@ var litDivergentTerms = []divergentTerm{
 	},
 	// Closed rows specular-geometry-term and specular-denominator were moved to litSharedTerms (specular-visibility-correlated).
 	{
-		// Opened 2026-11-09, when both browser renderers moved their standard
-		// lighting into the GLSL_BRDF and WGSL_BRDF modules and added multiple
-		// scattering. The native copy kept single scattering.
-		id:      "specular-multiple-scattering",
-		effect:  "Rough surfaces, rough metals most, read brighter in the browser than under server side rendering. Single scattering GGX loses the light that bounces between microfacets; the browser adds it back.",
-		verdict: "Keep the browser form. It follows Fdez-Aguera 2019: image light adds Fms * Ems lit by irradiance, and direct light scales the lobe by 1 + F0 * (1 / Ess - 1). The white-furnace test in e2e/selena_surface_e2e_test.go reads one uniform value across every roughness on both browser backends. Port gosxLayerSetup and gosxMultiscatter into litWGSL to close this row; the native copy has no lookup table, so it would use gosxDFGApprox.",
-		goLine:  "let specular = D * G * F;",
-		jsLine:  "specular = ndfVis * fresnelSchlick(VdotH, F0, F90) * layer.energy;",
-	},
-	{
 		// Opened 2026-11-09 together with the row above. Until then both
 		// copies added a view-facing power lobe, and litSharedTerms pinned
 		// its range (12 to 96) and its gain (0.28).
@@ -880,18 +919,18 @@ var litDivergentTerms = []divergentTerm{
 		// Closing it requires one transport vocabulary (preferably the generated
 		// products) across native and browser, not removal of either live path.
 		id:      "environment-map",
-		effect:  "The native renderer consumes the authored raw environment cube while browser WebGPU consumes only generated split-sum IBL products, so the two surfaces can light differently.",
-		verdict: "Keep both honest paths and record the remaining carrier gap. Browser WebGPU now consumes assetpipe split-sum products, but it still does not consume the raw EnvironmentMap field that the native renderer samples.",
+		effect:  "Both read an equirectangular Environment.EnvironmentMap with one formula. Native also lights with a cube that Go code registers, which no browser renderer can, so those scenes have no browser picture to match.",
+		verdict: "Keep the registered cube. Baked image light is no longer a difference: bakedLight and multiscatter in litWGSL follow gosxImageLightFrom and gosxMultiscatter, and the baked-light rows of litSharedTerms pin them.",
 		goLine:  "let cubeIBL = (cubeDiffuse + envSpecular) * scene.envParams.x * scene.envParams.z * ao;",
 		jsLine:  "ambient = ibl.color * env.envIntensity;",
 	},
 	{
-		// This row records the same underived factor from the other side. The
-		// native copy carries it and the browser WebGPU copy carries nothing,
-		// so a reader who deletes the row above must still meet the factor.
+		// Both copies carry this underived factor for an equirectangular
+		// image. Only the native copy has the registered cube, which also has
+		// no prefiltered level to read.
 		id:      "environment-specular-roughness-factor",
-		effect:  "Follows from the row above. A rough native surface reflects the environment through a linear falloff instead of a prefiltered mip level, so a poster reads glossier than a split-sum fit would.",
-		verdict: "Record only. The factor is not defensible on its own, and neither is deleting it while the native path is the one backend that reads the image at all. It retires when a prefiltered cube and a BRDF lookup table land, which is the same work that closes the row above.",
+		effect:  "Follows from the row above. A rough native surface reflects a registered cube through a linear falloff instead of a prefiltered mip level, so a poster reads glossier than a split-sum fit would.",
+		verdict: "Record only. The factor is not defensible on its own, and neither is deleting it while the cube has no prefiltered levels. It retires when a prefiltered cube and a BRDF lookup table land, which is the same work that closes the row above.",
 		goLine:  "let envSpecular = textureSample(envCubeTexture, envCubeSampler, envReflect).rgb * F * (1.0 - roughness * 0.65);",
 		jsLine:  "var color = ambient + Lo + emission;",
 	},
@@ -1057,6 +1096,20 @@ type litGuardMutation struct {
 
 // litSharedGuardMutations are edits that break agreement between the copies.
 var litSharedGuardMutations = []litGuardMutation{
+	{
+		name:    "browser drops the multiple-scattering energy",
+		side:    "js",
+		from:    "specular = ndfVis * fresnelSchlick(VdotH, F0, F90) * layer.energy;",
+		to:      "specular = ndfVis * fresnelSchlick(VdotH, F0, F90);",
+		wantRow: "specular-multiple-scattering",
+	},
+	{
+		name:    "native renderer drops the multiple-scattering energy",
+		side:    "go",
+		from:    "let specular = D * G * F * energy;",
+		to:      "let specular = D * G * F;",
+		wantRow: "specular-multiple-scattering",
+	},
 	{
 		name:    "native renderer drops the instance color",
 		side:    "go",
@@ -1338,20 +1391,6 @@ var litDivergentGuardMutations = []litGuardMutation{
 		from:    "ambient = ibl.color * env.envIntensity;",
 		to:      "ambient = ibl.specular * env.envIntensity;",
 		wantRow: "environment-map",
-	},
-	{
-		name:    "browser drops the multiple-scattering energy without updating the ledger",
-		side:    "js",
-		from:    "specular = ndfVis * fresnelSchlick(VdotH, F0, F90) * layer.energy;",
-		to:      "specular = ndfVis * fresnelSchlick(VdotH, F0, F90);",
-		wantRow: "specular-multiple-scattering",
-	},
-	{
-		name:    "native renderer adds the multiple-scattering energy without updating the ledger",
-		side:    "go",
-		from:    "let specular = D * G * F;",
-		to:      "let specular = D * G * F * energy;",
-		wantRow: "specular-multiple-scattering",
 	},
 	{
 		name:    "browser reverts the clear coat to a view-facing power lobe without updating the ledger",

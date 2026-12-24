@@ -28,7 +28,6 @@ var unsupportedCases = map[string]struct {
 	bundle engine.RenderBundle
 }{
 	"rect-area-light":     {"a", engine.RenderBundle{Lights: []engine.RenderLight{{ID: "a", Kind: "rect-area"}}}},
-	"light-probe-sh":      {"a", engine.RenderBundle{Lights: []engine.RenderLight{{ID: "a", Kind: "light-probe"}}}},
 	"light-shadow":        {"a", engine.RenderBundle{Lights: []engine.RenderLight{{ID: "a", Kind: "spot", CastShadow: true}}}},
 	"points":              {"a", engine.RenderBundle{Points: []engine.RenderPoints{{ID: "a"}}}},
 	"geometry":            {"a", engine.RenderBundle{InstancedMeshes: []engine.RenderInstancedMesh{{ID: "a", Kind: "gltf-mesh"}}}},

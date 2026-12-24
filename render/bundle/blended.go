@@ -76,15 +76,15 @@ func (r *Renderer) ensureBlendedSceneBindGroups(env engine.RenderEnvironment) er
 	if r.blendedFor == r.litBindGrp && r.blendedLitBindGrp != nil {
 		return nil
 	}
-	_, tex, err := r.environmentTexture(env.EnvMap)
+	textures, err := r.environment(env)
 	if err != nil {
 		return err
 	}
-	lit, err := r.createLitSceneBindGroup(r.blendedLit.GetBindGroupLayout(0), tex, "bundle.lit.blended.bindgroup")
+	lit, err := r.createLitSceneBindGroup(r.blendedLit.GetBindGroupLayout(0), textures, "bundle.lit.blended.bindgroup")
 	if err != nil {
 		return fmt.Errorf("bundle.ensureBlendedSceneBindGroups: %w", err)
 	}
-	skinned, err := r.createLitSceneBindGroup(r.blendedSkinnedLit.GetBindGroupLayout(0), tex, "bundle.lit.skinned.blended.bindgroup")
+	skinned, err := r.createLitSceneBindGroup(r.blendedSkinnedLit.GetBindGroupLayout(0), textures, "bundle.lit.skinned.blended.bindgroup")
 	if err != nil {
 		lit.Destroy()
 		return fmt.Errorf("bundle.ensureBlendedSceneBindGroups: %w", err)

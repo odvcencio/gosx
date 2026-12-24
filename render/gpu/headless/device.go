@@ -2315,8 +2315,18 @@ func (b textureBinding) sampleCube(dir [3]float32) [3]float32 {
 	if b.tex == nil || b.tex.layers < 6 {
 		return [3]float32{1, 1, 1}
 	}
+	face, u, v, ok := cubeFace(dir)
+	if !ok {
+		return [3]float32{1, 1, 1}
+	}
+	return sampleTexturePixelRGB(b.tex, face,
+		clampIndex(int(u*float32(b.tex.width)), b.tex.width),
+		clampIndex(int(v*float32(b.tex.height)), b.tex.height))
+}
+
+// cubeFace finds the face that a direction meets, and the place on it.
+func cubeFace(dir [3]float32) (face int, u, v float32, ok bool) {
 	ax, ay, az := absf(dir[0]), absf(dir[1]), absf(dir[2])
-	var face int
 	var major, sc, tc float32
 	switch {
 	case ax >= ay && ax >= az:
@@ -2339,13 +2349,9 @@ func (b textureBinding) sampleCube(dir [3]float32) [3]float32 {
 		}
 	}
 	if major <= 1e-8 {
-		return [3]float32{1, 1, 1}
+		return 0, 0, 0, false
 	}
-	u := 0.5 * (sc/major + 1)
-	v := 0.5 * (tc/major + 1)
-	return sampleTexturePixelRGB(b.tex, face,
-		clampIndex(int(u*float32(b.tex.width)), b.tex.width),
-		clampIndex(int(v*float32(b.tex.height)), b.tex.height))
+	return face, 0.5 * (sc/major + 1), 0.5 * (tc/major + 1), true
 }
 
 func clampIndex(i, size int) int {
@@ -2632,8 +2638,14 @@ type sceneLighting struct {
 	// intensity, y is the rotation about Y in radians, z is one when a cubemap
 	// is authored. z stays zero for a scene with no environment map, and then
 	// the whole image-based term drops out.
-	envParams   [4]float32
-	envCube     textureBinding
+	envParams [4]float32
+	envCube   textureBinding
+	// panorama is the environment image. envParams.w is one more than its last mip
+	// level, or zero for a scene without one. With baked image light envParams.w
+	// is negative, envCube holds the radiance and panorama the BRDF table.
+	panorama    textureBinding
+	irradiance  textureBinding
+	probeSH     [7][4]float32
 	shadow      *Texture
 	shadowLayer int
 
@@ -2711,6 +2723,9 @@ const sceneUniformSizeWithFog = 496
 // color goes through the tone curve.
 const sceneUniformSizeWithDisplay = 512
 
+// sceneUniformSizeWithProbes adds the seven vec4 of the light probes at 512.
+const sceneUniformSizeWithProbes = 624
+
 // staticShadowLayer is the array layer of the shadow map that holds the static
 // layer. It follows the three cascade layers.
 const staticShadowLayer = 3
@@ -2723,6 +2738,8 @@ func defaultSceneLighting() sceneLighting {
 		skyColor:     [4]float32{0.8, 0.88, 1, 1},
 		groundColor:  [4]float32{0.28, 0.24, 0.22, 1},
 		envCube:      textureBinding{layer: -1},
+		panorama:     textureBinding{layer: -1},
+		irradiance:   textureBinding{layer: -1},
 		shadowLayer:  -1,
 	}
 	for i := range state.lightViewProjs {
@@ -2803,6 +2820,11 @@ func (r *RenderPassEncoder) activeLighting() sceneLighting {
 			if offset+sceneUniformSizeWithDisplay <= len(buf.data) {
 				state.displayParams = readVec4At(buf.data, offset+496)
 			}
+			if offset+sceneUniformSizeWithProbes <= len(buf.data) {
+				for i := range state.probeSH {
+					state.probeSH[i] = readVec4At(buf.data, offset+512+i*16)
+				}
+			}
 		case 5:
 			buf, ok := entry.Buffer.(*Buffer)
 			if !ok || buf == nil {
@@ -2822,6 +2844,18 @@ func (r *RenderPassEncoder) activeLighting() sceneLighting {
 				continue
 			}
 			state.envCube = textureBinding{tex: view.owner, layer: view.layer}
+		case 6:
+			view, ok := entry.TextureView.(*TextureView)
+			if !ok || view == nil {
+				continue
+			}
+			state.panorama = textureBinding{tex: view.owner, layer: view.layer}
+		case 8:
+			view, ok := entry.TextureView.(*TextureView)
+			if !ok || view == nil {
+				continue
+			}
+			state.irradiance = textureBinding{tex: view.owner, layer: view.layer}
 		}
 	}
 	// A caller that bound a scene uniform and no light storage buffer gets the
@@ -3145,6 +3179,25 @@ func fresnelSchlick(f0 [3]float32, f90 float32, VdotH float32) [3]float32 {
 	}
 }
 
+// approximateDFG fits the split-sum BRDF table, copied from litWGSL: the first
+// number scales F0 and the second F90.
+func approximateDFG(NdotV, roughness float32) [2]float32 {
+	x := 1 - roughness
+	y := 0.0425 - float32(roughness*0.0275)
+	a004 := float32(min(float32(x*x), float32(det.Exp2(float64(-9.28*float64(NdotV)))))*x) + y
+	return [2]float32{
+		1.04 - float32(roughness*0.572) - float32(1.04*a004),
+		float32(roughness*0.022) - 0.04 + float32(1.04*a004),
+	}
+}
+
+// scatteringEnergy scales a direct lobe by the light that bounces between the
+// facets of a rough surface, which a single lobe loses.
+func scatteringEnergy(f0 [3]float32, dfg [2]float32) [3]float32 {
+	lost := 1/max(dfg[0]+dfg[1], 0.05) - 1
+	return [3]float32{1 + float32(f0[0]*lost), 1 + float32(f0[1]*lost), 1 + float32(f0[2]*lost)}
+}
+
 // rotateEnvY turns a direction about the Y axis, copied from litWGSL. It applies
 // the authored environment rotation to a cubemap lookup.
 func rotateEnvY(v [3]float32, radians float32) [3]float32 {
@@ -3153,7 +3206,7 @@ func rotateEnvY(v [3]float32, radians float32) [3]float32 {
 	}
 	c := float32(det.Cos(float64(radians)))
 	s := float32(det.Sin(float64(radians)))
-	return [3]float32{float32(v[0]*c) - float32(v[2]*s), v[1], float32(v[0]*s) + float32(v[2]*c)}
+	return [3]float32{float32(v[0]*c) + float32(v[2]*s), v[1], float32(v[2]*c) - float32(v[0]*s)}
 }
 
 // The constants below are the numbers litProgram.shade shares with litWGSL in
@@ -3226,9 +3279,16 @@ func (p *litProgram) directLight(
 	dielectricF0 [3]float32,
 	dielectricF90 float32,
 	metalness, roughness, NdotV float32,
+	energy [3]float32,
 ) [3]float32 {
 	const invPi = float32(1 / math.Pi)
 	var sum [3]float32
+	if p.lighting.probeSH[6][3] > 0 {
+		sum = p.lighting.probeDiffuse(N)
+		for i := range sum {
+			sum[i] = float32(sum[i] * baseColor[i] * f.ao)
+		}
+	}
 	for index := range p.lights {
 		light := &p.lights[index]
 		switch light.kind {
@@ -3293,7 +3353,7 @@ func (p *litProgram) directLight(
 			// base colour still multiplies the diffuse term itself.
 			kD := float32((1 - dielectricMax) * (1 - metalness))
 			diffuse := float32(kD * baseColor[i] * invPi)
-			specular := float32(dg * fresnel[i])
+			specular := float32(dg * fresnel[i] * energy[i])
 			// The falloff rides in the radiance, exactly as litWGSL puts it
 			// there, so the direct term is the same product in both copies.
 			radiance := float32(light.color[i] * light.intensity * attenuation)
@@ -3401,8 +3461,13 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 	fdiel := fresnelSchlick(specF0, specF90, VdotH)
 	kD := float32((1 - max32(fdiel[0], max32(fdiel[1], fdiel[2]))) * (1 - metalness))
 
+	dfg := approximateDFG(NdotV, roughness)
+	if l.envParams[3] < 0 {
+		dfg = l.bakedDFG(NdotV, roughness)
+	}
+
 	// Direct light: one Cook-Torrance lobe per scene light, summed.
-	color := p.directLight(f, N, V, baseColor, f0, f90, specF0, specF90, metalness, roughness, NdotV)
+	color := p.directLight(f, N, V, baseColor, f0, f90, specF0, specF90, metalness, roughness, NdotV, scatteringEnergy(f0, dfg))
 
 	// Environment ambient: three independent terms, each gated by its own
 	// intensity only. The sky and ground intensities arrive premultiplied into
@@ -3429,6 +3494,18 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 			cubeDiffuse := float32(diffuseEnv[i] * baseColor[i] * kD)
 			cubeSpecular := float32(specularEnv[i] * fresnel[i] * roughFade)
 			color[i] += float32((cubeDiffuse + cubeSpecular) * gain)
+		}
+	}
+
+	if l.envParams[3] > 0 {
+		light := l.panoramaLight(N, V, baseColor, f0, f90, specF0, specF90, metalness, roughness, NdotV)
+		for i := range color {
+			color[i] += float32(light[i] * ao)
+		}
+	} else if l.envParams[3] < 0 {
+		light := l.bakedLight(N, V, baseColor, f0, f90, specF0, specF90, metalness, roughness, dfg)
+		for i := range color {
+			color[i] += float32(light[i] * ao)
 		}
 	}
 

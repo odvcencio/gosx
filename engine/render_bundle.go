@@ -118,6 +118,10 @@ type RenderLight struct {
 	CastShadow  bool    `json:"castShadow,omitempty"`
 	ShadowBias  float64 `json:"shadowBias,omitempty"`
 	ShadowSize  int     `json:"shadowSize,omitempty"`
+	// Coefficients are the spherical harmonics of a light probe, as nine linear
+	// RGB values in the order of scene.LightProbe.Coefficients. They take the
+	// place of its flat light.
+	Coefficients *[9][3]float64 `json:"coefficients,omitempty"`
 }
 
 // RenderEnvironment describes scene-wide lighting state.
@@ -135,6 +139,22 @@ type RenderEnvironment struct {
 	EnvRotation      float64 `json:"envRotation,omitempty"`
 	FogColor         string  `json:"fogColor,omitempty"`
 	FogDensity       float64 `json:"fogDensity,omitempty"`
+	// IBL lights the scene in place of EnvMap and the ambient, sky and ground
+	// colors.
+	IBL RenderIBL `json:"ibl,omitzero"`
+}
+
+// RenderIBL names the three KTX2 textures of baked image light, as
+// assetpipe/ibl writes them: a cube of radiance with one roughness per mip
+// level, a cube of irradiance, and the BRDF table. All three are needed. A scene
+// can have SphericalHarmonics without them.
+type RenderIBL struct {
+	Radiance   string `json:"radiance,omitempty"`
+	Irradiance string `json:"irradiance,omitempty"`
+	BRDFLUT    string `json:"brdfLUT,omitempty"`
+	// SphericalHarmonics light diffuse surfaces while neither these textures nor
+	// EnvMap do. The order is that of RenderLight.Coefficients.
+	SphericalHarmonics *[9][3]float64 `json:"sphericalHarmonics,omitempty"`
 }
 
 // RenderPoints is a GPU-ready particle system entry for the render bundle.

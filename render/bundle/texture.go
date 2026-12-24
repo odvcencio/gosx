@@ -14,6 +14,7 @@ import (
 	"os"
 	"strings"
 
+	"m31labs.dev/gosx/assetpipe/hdrimage"
 	"m31labs.dev/gosx/render/gpu"
 )
 
@@ -34,6 +35,8 @@ type textureResources struct {
 	srcRGBA             []byte
 	srcWidth, srcHeight int
 	mipLevelCount       int
+	// image is true for a decoded picture, and false for a KTX2 file.
+	image bool
 }
 
 // checkerBytes generates a size×size sRGB checkerboard as RGBA8 bytes. Used
@@ -99,7 +102,7 @@ func (r *Renderer) createTextureFromRGBAFormat(rgba []byte, width, height int, l
 	for level, mip := range mips {
 		r.device.Queue().WriteTextureLevel(tex, level, mip.Pixels, mip.Width*4, mip.Width, mip.Height)
 	}
-	return &textureResources{tex: tex, view: tex.CreateView(), viewDimension: gpu.TextureViewDimension2D, format: format}, nil
+	return &textureResources{tex: tex, view: tex.CreateView(), viewDimension: gpu.TextureViewDimension2D, format: format, mipLevelCount: len(mips), image: true}, nil
 }
 
 // RegisterRGBATexture uploads caller-supplied RGBA8 pixels and stores them in
@@ -210,6 +213,15 @@ func (r *Renderer) LoadImageTexture(data []byte, label string) (*textureResource
 }
 
 func (r *Renderer) loadImageTexture(data []byte, label string, format gpu.TextureFormat) (*textureResources, error) {
+	// The header comes first: a small damaged file can declare a size that no
+	// machine has the memory for.
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("bundle.LoadImageTexture: decode: %w", err)
+	}
+	if config.Width > 0 && config.Height > hdrimage.MaxPixels/config.Width {
+		return nil, fmt.Errorf("bundle.LoadImageTexture: %w: %dx%d", hdrimage.ErrTooLarge, config.Width, config.Height)
+	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("bundle.LoadImageTexture: decode: %w", err)
@@ -546,18 +558,31 @@ func (r *Renderer) ensureMaterialTexture(url string, linear bool) (*textureResou
 }
 
 func (r *Renderer) tryLoadTextureSource(key string, format gpu.TextureFormat) (*textureResources, bool, error) {
+	data, ok := readTextureSource(key)
+	if !ok {
+		return nil, false, nil
+	}
+	label := "bundle.texture:" + key
+	if strings.HasPrefix(strings.ToLower(key), "data:") {
+		label = "bundle.texture:data"
+	}
+	res, err := r.loadImageTexture(data, label, format)
+	if err != nil {
+		// SVG/WebP/AVIF sources are expected until the host supplies decoded
+		// bytes. Keep the visible checker fallback instead of failing the frame
+		// for unsupported source formats.
+		return nil, false, nil
+	}
+	return res, true, nil
+}
+
+// readTextureSource returns the bytes of a data URL or a local file.
+func readTextureSource(key string) ([]byte, bool) {
 	if data, ok := decodeDataURLBytes(key); ok {
-		res, err := r.loadImageTexture(data, "bundle.texture:data", format)
-		if err != nil {
-			// SVG/WebP/AVIF data URLs are expected until the host supplies
-			// decoded bytes. Keep the visible checker fallback instead of
-			// failing the frame for unsupported source formats.
-			return nil, false, nil
-		}
-		return res, true, nil
+		return data, true
 	}
 	if looksRemoteTextureURL(key) {
-		return nil, false, nil
+		return nil, false
 	}
 	path := strings.TrimPrefix(key, "file://")
 	if strings.HasPrefix(key, "file://") {
@@ -566,14 +591,7 @@ func (r *Renderer) tryLoadTextureSource(key string, format gpu.TextureFormat) (*
 		}
 	}
 	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, false, nil
-	}
-	res, err := r.loadImageTexture(data, "bundle.texture:"+key, format)
-	if err != nil {
-		return nil, false, nil
-	}
-	return res, true, nil
+	return data, err == nil
 }
 
 func decodeDataURLBytes(value string) ([]byte, bool) {

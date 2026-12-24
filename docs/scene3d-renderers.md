@@ -37,8 +37,8 @@ Native is the Go renderer in `render/bundle`, which draws `scene/preview` images
 | gpu-bvh | supported | unsupported | unsupported | unsupported |
 | gpu-cull | supported | unsupported | unsupported | partial |
 | gpu-picking | supported | supported | unsupported | supported |
-| ibl | supported | supported | unsupported | unsupported |
-| light-probe-sh | supported | supported | unsupported | unsupported |
+| ibl | supported | supported | unsupported | supported |
+| light-probe-sh | supported | supported | unsupported | supported |
 | line-dashed | supported | supported | supported | unsupported |
 | many-lights | supported | unsupported | unsupported | supported |
 | mip-streaming | supported | unsupported | unsupported | unsupported |
@@ -66,13 +66,11 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | clustered-lighting | unsupported | every light is shaded for every pixel, without light clusters |
 | compute-particles | partial | a program that renders many frames sees particles; a one-frame preview does not. Authored kernels, emitter shapes, alpha blending and fog are ignored |
 | elio-vfx | unsupported | the particle fountain is not simulated or drawn |
-| environment-map | partial | the program must register a KTX2 cube; other sources are replaced by colors made from the file name |
+| environment-map | partial | PNG, JPEG, HDR and KTX2 images light the scene; WebP and AVIF images are replaced by colors made from the file name |
 | environment-probes | unsupported | no probe data is loaded or blended |
 | global-illumination | unsupported | surfaces get no light from other surfaces |
 | gpu-bvh | unsupported | no triangle tree is built, because nothing traces rays |
 | gpu-cull | partial | a built-in kernel culls instances; an authored kernel is ignored |
-| ibl | unsupported | the prefiltered radiance, irradiance and BRDF images are not loaded |
-| light-probe-sh | unsupported | a light probe is shaded as flat ambient light without its coefficients |
 | line-dashed | unsupported | line objects draw nothing |
 | mip-streaming | unsupported | surface textures of custom materials are not loaded |
 | ocean | unsupported | no ocean surface is drawn |

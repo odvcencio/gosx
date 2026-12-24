@@ -84,7 +84,8 @@ func TestEmissiveColor(t *testing.T) {
 		"invalid":       {engine.RenderMaterial{Color: "#ff0000", Emissive: 1, EmissiveColor: color(0, math.NaN(), 0)}, [3]uint8{255, 0, 0}},
 		"negative":      {engine.RenderMaterial{Color: "#ff0000", Emissive: 1, EmissiveColor: color(0, -1, 0)}, [3]uint8{255, 0, 0}},
 	} {
-		tc.material.Kind = "standard"
+		// A black metal reflects nothing, so the emission is all there is to see.
+		tc.material.Kind, tc.material.Metalness = "standard", 1
 		env := engine.RenderEnvironment{ToneMapping: "none", SkyColor: "#000000", GroundColor: "#000000"}
 		if got := lookFrame(t, env, nil, []engine.RenderMaterial{tc.material}, lookBox("a", 0, 1, 0)); !near(got, tc.want, 1) {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
