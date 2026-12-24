@@ -22,6 +22,7 @@ import { execFileSync } from "node:child_process";
 import vm from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+const { readSceneMountWebGLSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
 
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
 
@@ -29,6 +30,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
 
 function readSource(name) {
+  if (name.endsWith("mount-webgl.ts")) return readSceneMountWebGLSource();
   return fs.readFileSync(name.startsWith("../") ? path.join(__dirname, name) : path.join(srcDir, name), "utf8");
 }
 

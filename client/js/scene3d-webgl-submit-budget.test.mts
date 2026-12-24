@@ -49,7 +49,7 @@ function streamFixture(webgl2 = true) {
     const record = context.instancedStreamOwner(mesh, 0);
     if (!record[slot]) record[slot] = { buffer: gl.createBuffer(), bytes: 0, epoch: 0 };
     return context.webglUploadInstancedStream(gl, record[slot], data, length, null, null, context.uploadChangedInstancedStream,
-      { sourceChange: slot === "transforms" ? mesh._gosxTransformChange : mesh._gosxColorChange, sourceIdentity: slot === "transforms" ? mesh.transforms : mesh.colors });
+      { sourceChange: slot === "transforms" ? mesh._gosxTransformChange : mesh._gosxColorChange, sourceIdentity: slot === "transforms" ? mesh.transforms : mesh.colors, stride: slot === "colors" ? 4 : 16 });
   };
   return { context, gl, calls, storage, upload };
 }
@@ -83,32 +83,43 @@ function vaoFixture() {
 }
 
 test("revisioned stream ranges upload only from the matching base revision for each buffer consumer", () => {
-  const h = streamFixture(), data = new Float32Array(16), mesh: any = { id: "batch", transforms: data };
+  // A change names instance rows, 16 floats each, as every producer writes it.
+  const h = streamFixture(), data = new Float32Array(16 * 10), mesh: any = { id: "batch", transforms: data };
   mesh._gosxTransformChange = { baseRevision: 0, revision: 1, ranges: [], full: true };
   const first = h.upload(mesh, data);
   assert.equal(h.calls.length, 0, "first allocation initializes full storage");
-  data[4] = 9;
+  data[4 * 16] = 9;
   mesh._gosxTransformChange = { baseRevision: 1, revision: 2, ranges: [4, 5], full: false };
   h.upload(mesh, data);
-  assert.deepEqual(h.calls.map(({ offset, length }) => [offset, length]), [[16, 1]]);
-  data[8] = 12;
+  assert.deepEqual(h.calls.map(({ offset, length }) => [offset, length]), [[256, 16]]);
+  data[8 * 16] = 12;
   mesh._gosxTransformChange = { baseRevision: 2, revision: 3, ranges: [8, 9], full: false };
   h.upload(mesh, data);
-  assert.deepEqual(h.calls.map(({ offset, length }) => [offset, length]), [[16, 1], [32, 1]]);
+  assert.deepEqual(h.calls.map(({ offset, length }) => [offset, length]), [[256, 16], [512, 16]]);
   const other = streamFixture();
   other.upload(mesh, data);
   assert.equal(other.calls.length, 0, "new consumer gets full initialized storage");
   assert.notEqual(first, null);
 });
 
+test("a colour change names rows of 4 floats", () => {
+  const h = streamFixture(), data = new Float32Array(4 * 8), mesh: any = { id: "batch", colors: data };
+  mesh._gosxColorChange = { baseRevision: 0, revision: 1, ranges: [], full: true };
+  h.upload(mesh, data, "colors");
+  mesh._gosxColorChange = { baseRevision: 1, revision: 2, ranges: [5, 7], full: false };
+  h.upload(mesh, data, "colors");
+  assert.deepEqual(h.calls.map(({ offset, length }) => [offset, length]), [[80, 8]]);
+});
+
 test("WebGL2 revision ranges use source-offset bufferSubData overload without subarray views", () => {
-  const h = streamFixture(), data = new Float32Array(16), mesh: any = { id: "batch", transforms: data };
+  const h = streamFixture(), data = new Float32Array(16 * 4), mesh: any = { id: "batch", transforms: data };
   mesh._gosxTransformChange = { baseRevision: 0, revision: 1, ranges: [], full: true };
   h.upload(mesh, data);
-  data[3] = 7;
+  data[3 * 16] = 7;
   mesh._gosxTransformChange = { baseRevision: 1, revision: 2, ranges: [3, 4], full: false };
   h.upload(mesh, data);
   assert.equal(h.calls[0].overload, 5);
+  assert.deepEqual([h.calls[0].offset, h.calls[0].length], [192, 16]);
   assert.equal(h.context.gl.bufferSubDataCalls, 1);
 });
 

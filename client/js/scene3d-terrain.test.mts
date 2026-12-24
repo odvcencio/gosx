@@ -332,3 +332,15 @@ test("both renderers sway instanced batches from the shared wind without breakin
   assert.match(gl, /function sceneWebGLWindUpload\(gl[^)]*\)/);
   assert.match(gl, /uploadPBRMaterial\(ip\.program, ip\.uniforms, mat, mesh\.materialIndex\); sceneWebGLWindUpload\(gl, ip, mesh\.wind\);/);
 });
+
+test("a live change to the look makes a new model and keeps the heights", () => {
+  const { t } = runtime();
+  const res = {};
+  const first = t.sceneTerrainModelFor(res, fixture.terrain);
+  assert.equal(t.sceneTerrainModelFor(res, { ...fixture.terrain }), first, "an equal copy keeps the model");
+  for (const change of [{ pixelError: 4 }, { triplanarSlope: 70 }, { layers: [] }, { splat: { columns: 1, rows: 1, data: "/////w==" } }]) {
+    const next = t.sceneTerrainModelFor(res, { ...fixture.terrain, ...change });
+    assert.notEqual(next, first, JSON.stringify(change));
+    assert.equal(next.heights, first.heights);
+  }
+});

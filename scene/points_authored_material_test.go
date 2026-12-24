@@ -228,13 +228,16 @@ func TestPointsAuthoredShaderLibDedup(t *testing.T) {
 // shader-lib dedup hoists duplicate render WGSL across systems.
 func TestComputeParticlesRenderMaterialRoundTrip(t *testing.T) {
 	renderMat := CustomMaterial{
-		VertexGLSL:    testVertexGLSL,
-		FragmentGLSL:  testFragmentGLSL,
-		VertexWGSL:    testWGSLSource,
-		FragmentWGSL:  testWGSLSource,
-		Uniforms:      map[string]any{"brightness": float32(2.0)},
-		ShaderBackend: "selena",
-		ShaderLayout:  map[string]any{"material": "GravParticle"},
+		VertexGLSL:   testVertexGLSL,
+		FragmentGLSL: testFragmentGLSL,
+		VertexWGSL:   testWGSLSource,
+		FragmentWGSL: testWGSLSource,
+		// The two-target fragments that selective bloom draws with.
+		SpecularFragmentGLSL: testFragmentGLSL + "// specular",
+		SpecularFragmentWGSL: testWGSLSource + "// specular",
+		Uniforms:             map[string]any{"brightness": float32(2.0)},
+		ShaderBackend:        "selena",
+		ShaderLayout:         map[string]any{"material": "GravParticle"},
 	}
 
 	props := Props{
@@ -275,6 +278,11 @@ func TestComputeParticlesRenderMaterialRoundTrip(t *testing.T) {
 
 	// legacyProps must include render fields.
 	legacy := cp.legacyProps()
+	for _, key := range []string{"renderSpecularFragment", "renderSpecularFragmentWGSL"} {
+		if value, _ := legacy[key].(string); value == "" {
+			t.Errorf("legacyProps missing %s", key)
+		}
+	}
 	if legacy["renderVertex"] == "" {
 		t.Error("legacyProps missing renderVertex")
 	}

@@ -560,7 +560,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
     var capacityMeshes = 0;
     var capacityHzbFloats = 0;
     var instanceStaging: any = null;
-    var instanceF32 = null;
+    var instanceF32: any = null;
     var instanceU32 = null;
     var meshStaging: any = null;
     var meshF32 = null;
@@ -575,10 +575,14 @@ fn gdDepthAt(p: vec2u) -> f32 {
     var seedGroup: any = null;
     var seedGroupView: any = null;
     var records = new Map();
+    var rings = new Map(), lodShown = new Set();
+    var lastView = { viewProjection: new Float32Array(16), planes: new Float32Array(24), width: 1, height: 1 };
     var owned: any[] = [];
     var layoutKey = "";
     var total = 0;
     var frameSerial = 0;
+    // Stamps every record write, across records that leave and return.
+    var contentSerial = 0;
     var active = false;
     var reason = "idle";
     var config: any = null;
@@ -699,16 +703,20 @@ fn gdDepthAt(p: vec2u) -> f32 {
         (surface ? "|" + surface.key : "");
     }
 
-    function ensurePBRPipeline(surface: any, material: any) {
-      var cullMode = material && material.doubleSided ? "none" : "back";
-      var key = pbrKey(surface, cullMode);
+    // normalStage is the renderer's fragment stage for its normal and roughness
+    // pass, which has its own targets and a single sample.
+    function ensurePBRPipeline(surface: any, material: any, doubleSided: boolean, normalStage?: any) {
+      var cullMode = doubleSided ? "none" : "back";
+      var key = (normalStage ? normalStage.entryPoint + "|" : "") + pbrKey(surface, cullMode);
       if (renderPipelines.has(key)) return renderPipelines.get(key);
       var l = ensureLayouts();
       var paramLayout = surface && surface.groupLayout;
-      var vertexKey = paramLayout ? "pbrSurfaceVertex" : "pbrVertex";
+      // A surface that moves vertices brings its own instanced vertex source.
+      var displaced = surface?.instancedVertexSource || "";
+      var vertexKey = paramLayout ? "pbrSurfaceVertex" + (displaced ? surface.key : "") : "pbrVertex";
       if (!shaderModules[vertexKey]) {
         shaderModules[vertexKey] = device.createShaderModule({ label: paramLayout ? "gosx-gpu-driven-selena-vert" : "gosx-gpu-driven-pbr-vert",
-          code: sceneGPUDrivenPBRVertexWGSL(hooks.pbrInstancedVertexWGSL, paramLayout ? 3 : 2) });
+          code: sceneGPUDrivenPBRVertexWGSL(displaced || hooks.pbrInstancedVertexWGSL, paramLayout ? 3 : 2) });
       }
       if (!surface && !shaderModules.pbrFragment) {
         shaderModules.pbrFragment = device.createShaderModule({ label: "gosx-gpu-driven-pbr-frag", code: hooks.pbrFragmentWGSL });
@@ -717,10 +725,10 @@ fn gdDepthAt(p: vec2u) -> f32 {
       startRender(key, {
         label: surface ? "gosx-gpu-driven-pbr-selena" : "gosx-gpu-driven-pbr",
         layout: device.createPipelineLayout({ bindGroupLayouts: paramLayout ? [l.frame, l.material, paramLayout, l.instances] : [l.frame, l.material, l.instances] }),
-        vertex: { module: vertex, entryPoint: "vertexMain", buffers: hooks.pbrVertexLayout.concat([SCENE_GPU_DRIVEN_SLOT_LAYOUT]) },
-        fragment: { module: fragment, entryPoint: target.specular ? "fragmentMainSpecular" : "fragmentMain", targets: target.specular ? [{ format: target.format }, { format: "rgba16float" }] : [{ format: target.format }] },
+        vertex: { module: vertex, entryPoint: "vertexMain", constants: displaced && surface.constants?.vertex || undefined, buffers: hooks.pbrVertexLayout.concat([SCENE_GPU_DRIVEN_SLOT_LAYOUT]) },
+        fragment: normalStage || { module: fragment, constants: surface?.constants?.fragment, entryPoint: target.specular ? "fragmentMainSpecular" : "fragmentMain", targets: target.specular ? [{ format: target.format }, { format: "rgba16float" }] : [{ format: target.format }] },
         primitive: { topology: "triangle-list", cullMode },
-        multisample: { count: target.sampleCount },
+        multisample: { count: normalStage ? 1 : target.sampleCount },
         depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less-equal" },
       }, [vertex, fragment], !!surface);
       return null;
@@ -855,7 +863,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
         var surface = hooks.surfaceVariant(material);
         var instanceGroup = surface && surface.groupLayout ? 3 : 2;
         if (device.limits?.maxBindGroups < instanceGroup + 1) continue;
-        var pipeline = ensurePBRPipeline(surface, material);
+        var pipeline = ensurePBRPipeline(surface, material, !!(mesh.doubleSided || material && material.doubleSided));
         if (!pipeline) {
           if (pipeline === null) warming = true;
           continue;
@@ -864,7 +872,8 @@ fn gdDepthAt(p: vec2u) -> f32 {
         var radius = hooks.instancedCullRadius(mesh);
         var castShadow = mesh.castShadow ? 1 : 0;
         list.push({ mesh: mesh, count: count, geom: geom, radius: radius, castShadow: castShadow,
-          pipeline: pipeline, instanceGroup: instanceGroup });
+          pipeline: pipeline, instanceGroup: instanceGroup, surface: surface,
+          doubleSided: !!(mesh.doubleSided || material && material.doubleSided) });
         instances += count;
         key += mesh.id + ":" + count + ":" + geom.vertexCount + ":" + radius + ":" + castShadow + ";";
       }
@@ -899,6 +908,67 @@ fn gdDepthAt(p: vec2u) -> f32 {
       }
       total = first;
       device.queue.writeBuffer(buffers.meshes, 0, meshStaging, 0, owned.length * SCENE_GPU_DRIVEN_MESH_BYTES);
+    }
+
+    // pickBases gives each instanced mesh the first pick ID the renderer's ID
+    // pass would give it, so a record names the same instance as that pass.
+    function pickBases(bundle: any) {
+      var bases = new Map();
+      var planFn = typeof window !== "undefined" && (window as any).__gosx_scene3d_api?.sceneWebGPUPickIDPlan;
+      if (typeof planFn !== "function") return bases;
+      var plan = planFn(bundle), meshes = Array.isArray(bundle && bundle.instancedMeshes) ? bundle.instancedMeshes : [];
+      // The plan's entries keep their names across chunks; the renderer's
+      // private base arrays are shortened by the production build.
+      for (var i = 0; i < plan.entries.length; i++) {
+        var planned = plan.entries[i];
+        if (planned.group === "instanced") bases.set(meshes[planned.index], planned.id);
+      }
+      return bases;
+    }
+
+    // applyRing moves what a transform ring published since the last frame into
+    // the mesh's transforms and records. The transforms stay the one source
+    // that picking, bounds and a later full upload read.
+    function applyRing(entry: any) {
+      var ring = entry.mesh.transformRing || rings.get(entry.mesh.id);
+      if (!ring || typeof ring.consume !== "function") return;
+      var mesh = entry.mesh;
+      // A batch with a parent node publishes in the parent's space. Its source
+      // transforms keep that; the drawn ones are composed with the parent.
+      var local = mesh._gosxLocalTransforms, parent = mesh._gosxParentWorld;
+      ring.consume(function(floats: Float32Array, start: number, count: number) {
+        var end = Math.min(entry.count, start + count);
+        if (!(end > start)) return;
+        for (var j = start; j < end; j++) {
+          var from = j * 16;
+          // A matrix the producer never wrote is all zeros: keep the mesh's.
+          if (floats[from + 15] === 0) continue;
+          var at = (entry.first + j) * 24;
+          for (var k = 0; k < 16; k++) {
+            var value = floats[from + k];
+            if (local) {
+              local[from + k] = value;
+              var row = k % 4, column = k - row;
+              value = parent[row] * floats[from + column] + parent[row + 4] * floats[from + column + 1] +
+                parent[row + 8] * floats[from + column + 2] + parent[row + 12] * floats[from + column + 3];
+            }
+            instanceF32![at + k] = value;
+            mesh.transforms[from + k] = value;
+            var stream = mesh._instanceStreamBuffer;
+            if (stream && stream !== mesh.transforms && stream !== local) stream[from + k] = value;
+          }
+        }
+        uploadRecords(entry, start, end);
+      });
+    }
+
+    function uploadRecords(entry: any, lo: number, hi: number) {
+      var off = (entry.first + lo) * SCENE_GPU_DRIVEN_INSTANCE_BYTES;
+      var bytes = (hi - lo) * SCENE_GPU_DRIVEN_INSTANCE_BYTES;
+      if (bytes <= 0) return;
+      device.queue.writeBuffer(buffers.instances, off, instanceStaging, off, bytes);
+      counters.uploads += 1; counters.uploadedBytes += bytes;
+      entry.content = ++contentSerial;
     }
 
     // packInstances writes one mesh's records into the staging copy and
@@ -959,12 +1029,9 @@ fn gdDepthAt(p: vec2u) -> f32 {
           for (var k = 0; k < 16; k++) instanceF32[w + k] = transforms[t + k];
           instanceF32[w + 16] = colors ? colors[j * 4] : 1; instanceF32[w + 17] = colors ? colors[j * 4 + 1] : 1;
           instanceF32[w + 18] = colors ? colors[j * 4 + 2] : 1; instanceF32[w + 19] = colors ? colors[j * 4 + 3] : 1;
-          instanceU32[w + 20] = entry.index; instanceU32[w + 21] = 0; instanceU32[w + 22] = 0; instanceU32[w + 23] = 0;
+          instanceU32[w + 20] = entry.index; instanceU32[w + 21] = entry.pickBase ? entry.pickBase + j : 0; instanceU32[w + 22] = 0; instanceU32[w + 23] = 0;
         }
-        var off = (entry.first + lo) * SCENE_GPU_DRIVEN_INSTANCE_BYTES;
-        var bytes = (hi - lo) * SCENE_GPU_DRIVEN_INSTANCE_BYTES;
-        if (bytes > 0) device.queue.writeBuffer(buffers.instances, off, instanceStaging, off, bytes);
-        counters.uploads += 1; counters.uploadedBytes += bytes;
+        uploadRecords(entry, lo, hi);
       }
       entry._fullPacked = true;
       entry.transforms = transforms; entry.colors = mesh.colors;
@@ -1034,6 +1101,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
         capacityHzbFloats = layout.total;
         replaceBuffer("hzb", Math.max(16, layout.total * 4), GPUBufferUsage.STORAGE);
         cullGroups = [null, null, null, null];
+        levelGroups = [];
         seedGroup = null;
         seedGroupView = null;
       }
@@ -1127,6 +1195,8 @@ fn gdDepthAt(p: vec2u) -> f32 {
         counters.draws = 0;
         counters.shadowDraws = 0;
         cameraSlot = 0;
+        // The next bundle may leave culling to this host only while it draws.
+        if (bundle && bundle.gpuDriven) bundle.gpuDriven.hostCulls = false;
         occlusion.prepared = false;
         occlusion.split = false;
         occlusion.resolveTargets = [];
@@ -1152,6 +1222,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
         var grew = ensureCapacity(selection.instances, selection.list.length);
         var relayout = grew || selection.key !== layoutKey;
         owned = [];
+        var bases = pickBases(bundle);
         for (var i = 0; i < selection.list.length; i++) {
           var pick = selection.list[i];
           var entry = records.get(pick.mesh.id);
@@ -1166,7 +1237,12 @@ fn gdDepthAt(p: vec2u) -> f32 {
           entry.castShadow = pick.castShadow;
           entry.pipeline = pick.pipeline;
           entry.instanceGroup = pick.instanceGroup;
+          entry.surface = pick.surface;
+          entry.doubleSided = pick.doubleSided;
           entry.serial = frameSerial;
+          var pickBase = bases.get(pick.mesh) || 0;
+          if (entry.pickBase !== pickBase) entry._fullPacked = false;
+          entry.pickBase = pickBase;
           owned.push(entry);
         }
         records.forEach(function(entry, id) {
@@ -1175,16 +1251,21 @@ fn gdDepthAt(p: vec2u) -> f32 {
         if (relayout) {
           layoutKey = selection.key;
           writeMeshTable();
+          // Records moved or the buffer is new: every one has to be written.
+          for (var moved = 0; moved < owned.length; moved++) owned[moved]._fullPacked = false;
         }
         for (var m = 0; m < owned.length; m++) {
           var record = owned[m];
           var mesh = record.mesh;
-          if (relayout || record.transforms !== mesh.transforms || record.colors !== mesh.colors ||
+          var change = mesh._gosxTransformChange;
+          if (!record._fullPacked || record.transforms !== mesh.transforms || record.colors !== mesh.colors ||
+            (change && Number.isFinite(change.revision) && change.revision !== record._streamTransformRevision) ||
             record.revision !== (mesh._instanceStreamRevision || 0) ||
             record.tRev !== (mesh.transformRevision || 0) ||
             record.cRev !== (mesh.colorRevision || 0)) {
             packInstances(record);
           }
+          applyRing(record);
         }
         occlusion.thisFrame = occlusionReady();
         if (occlusion.thisFrame) ensureHiZ();
@@ -1204,7 +1285,15 @@ fn gdDepthAt(p: vec2u) -> f32 {
           writeView(1, cameraView);
         }
         lightDispatched.fill(0);
+        lastView.viewProjection.set(frame.viewProjection);
+        sceneGPUDrivenFrustumPlanes(lastView.viewProjection, lastView.planes, 0);
+        lastView.width = target.width;
+        lastView.height = target.height;
         active = true;
+        // The controller runs from another chunk, where the renderer's private
+        // state has other names. The frame's bundle reaches both.
+        bundle._gosxGPUDrivenHost = this;
+        if (bundle.gpuDriven) bundle.gpuDriven.hostCulls = true;
         reason = occlusion.thisFrame ? "occlusion" : "frustum";
         var cullEnc = !frame.inlineCull && typeof device.createCommandEncoder === "function"
           ? device.createCommandEncoder({ label: "gosx-gpu-driven-cull" })
@@ -1225,21 +1314,83 @@ fn gdDepthAt(p: vec2u) -> f32 {
       drawMesh: function(pass: any, mesh: any, depthWrite: any, bindings?: any) {
         var entry = ownedEntry(mesh);
         if (!entry || depthWrite === false) return false;
+        var lod = entry.lodSerial === frameSerial ? entry.lod : null;
+        var fragment = entry.surface ? entry.surface.fragment : shaderModules.pbrFragment;
+        var normalStage = hooks.normalPassStage ? hooks.normalPassStage(fragment, entry.doubleSided ? "none" : "back") : null;
+        // A level-of-detail batch draws everything from its own list in the
+        // early pass; it has no late list.
+        if (lod && cameraSlot !== 0 && !normalStage) return true;
+        // While the normal pipeline compiles, the renderer draws the mesh itself.
+        var pipeline = normalStage ? ensurePBRPipeline(entry.surface, null, entry.doubleSided, normalStage) : entry.pipeline;
+        if (!pipeline) return false;
         var geom = entry.geom;
-        if (!bindings || bindings.pipeline !== entry.pipeline) pass.setPipeline(entry.pipeline);
+        if (!bindings || bindings.pipeline !== pipeline) pass.setPipeline(pipeline);
         if (!bindings || bindings.instanceSlot !== entry.instanceGroup) pass.setBindGroup(entry.instanceGroup, instancesGroup);
         if (bindings) {
-          bindings.pipeline = entry.pipeline;
+          bindings.pipeline = pipeline;
           bindings.instanceSlot = entry.instanceGroup;
         }
-        pass.setVertexBuffer(0, hooks.ensureInstancedGeometryGPUBuffer(geom, "_gosxWGPUInstancedPositionBuffer", geom.positions));
-        pass.setVertexBuffer(1, hooks.ensureInstancedGeometryGPUBuffer(geom, "_gosxWGPUInstancedNormalBuffer", geom.normals));
-        pass.setVertexBuffer(2, hooks.ensureInstancedGeometryGPUBuffer(geom, "_gosxWGPUInstancedUVBuffer", geom.uvs));
-        pass.setVertexBuffer(3, hooks.ensureInstancedGeometryGPUBuffer(geom, "_gosxWGPUInstancedTangentBuffer", geom.tangents));
-        pass.setVertexBuffer(4, buffers.visible, (entry.listBase + cameraSlot * entry.count) * 4, entry.count * 4);
-        pass.drawIndirect(buffers.args, (entry.argsBase + cameraSlot) * 16);
-        counters.draws += 1;
+        var levels = lod ? lod.geometry : [geom];
+        for (var level = 0; level < levels.length; level++) {
+          var mesh3 = levels[level];
+          pass.setVertexBuffer(0, hooks.ensureInstancedGeometryGPUBuffer(mesh3, "_gosxWGPUInstancedPositionBuffer", mesh3.positions));
+          pass.setVertexBuffer(1, hooks.ensureInstancedGeometryGPUBuffer(mesh3, "_gosxWGPUInstancedNormalBuffer", mesh3.normals));
+          pass.setVertexBuffer(2, hooks.ensureInstancedGeometryGPUBuffer(mesh3, "_gosxWGPUInstancedUVBuffer", mesh3.uvs));
+          pass.setVertexBuffer(3, hooks.ensureInstancedGeometryGPUBuffer(mesh3, "_gosxWGPUInstancedTangentBuffer", mesh3.tangents));
+          if (lod) {
+            pass.setVertexBuffer(4, lod.visible, level * entry.count * 4, entry.count * 4);
+            pass.drawIndirect(lod.args, level * 20);
+            counters.draws += 1;
+            continue;
+          }
+          // The normal pass runs after both camera passes, so it draws both lists.
+          for (var slot = normalStage ? 0 : cameraSlot; slot <= cameraSlot; slot++) {
+            pass.setVertexBuffer(4, buffers.visible, (entry.listBase + slot * entry.count) * 4, entry.count * 4);
+            pass.drawIndirect(buffers.args, (entry.argsBase + slot) * 16);
+            counters.draws += 1;
+          }
+        }
         return true;
+      },
+
+      // The next four methods serve the gpu-driven controller, which runs after
+      // beginFrame and before the frame's draws.
+
+      // batch describes one owned mesh: its records start at first, and content
+      // changes whenever they are written.
+      batch: function(id: string) {
+        var entry = records.get(id);
+        if (!active || !entry || entry.serial !== frameSerial) return null;
+        return { mesh: entry.mesh, count: entry.count, first: entry.first, radius: entry.radius, content: entry.content || 0, geometry: entry.geom };
+      },
+
+      view: function() {
+        return active ? lastView : null;
+      },
+
+      geometry: function(mesh: any) {
+        var raw = hooks.getInstancedGeometry(mesh);
+        return raw && raw.indices && typeof hooks.unindexInstancedGeometry === "function" ? hooks.unindexInstancedGeometry(raw) : raw;
+      },
+
+      // setLOD draws an owned mesh this frame from the controller's lists:
+      // lod = { args, visible, geometry: one vertex set per level }.
+      setLOD: function(id: string, lod: any) {
+        var entry = records.get(id);
+        if (!active || !entry || entry.serial !== frameSerial) return false;
+        entry.lod = lod;
+        entry.lodSerial = frameSerial;
+        // Cached draw commands recorded before this batch had levels are stale.
+        if (!lodShown.has(id)) {
+          lodShown.add(id);
+          if (typeof hooks.onResourceReady === "function") hooks.onResourceReady();
+        }
+        return true;
+      },
+
+      setTransformRing: function(id: string, ring: any) {
+        if (ring) rings.set(id, ring);
+        else rings.delete(id);
       },
 
       // lightView culls every shadow caster for one shadow light. Call it
@@ -1467,6 +1618,8 @@ fn gdDepthAt(p: vec2u) -> f32 {
           buffers[key] = null;
         }
         records.clear();
+        rings.clear();
+        lodShown.clear();
         renderPipelines.clear();
         owned = [];
       },

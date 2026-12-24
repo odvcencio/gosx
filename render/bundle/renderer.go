@@ -38,6 +38,8 @@ const cascadeCount = 3
 // Not safe for concurrent use.
 type Renderer struct {
 	materialDiagnostics materialDiagnosticsCache
+	unsupported         unsupportedDiagnostics
+	placeholders        []engine.RenderDiagnostic
 
 	device        gpu.Device
 	surface       gpu.Surface
@@ -1164,6 +1166,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		r.staticShadowPassCount++
 	}
 
+	// Publish after the passes, so an image replaced in this frame is listed.
+	r.stats.setUnsupported(r.unsupported.update(b, r.placeholders))
+
 	// After submission, kick off the async pick readback if one was queued.
 	// Runs in a goroutine — the frame completes immediately.
 	r.finishPickReadback()
@@ -1951,7 +1956,9 @@ func (r *Renderer) buildMaterialSampler() error {
 		AddressU:     gpu.AddressRepeat,
 		AddressV:     gpu.AddressRepeat,
 		AddressW:     gpu.AddressRepeat,
-		Label:        "bundle.material.sampler",
+		// The browser renderer's material samplers use the same value.
+		MaxAnisotropy: 8,
+		Label:         "bundle.material.sampler",
 	})
 	if err != nil {
 		return fmt.Errorf("bundle.buildMaterialSampler: %w", err)
@@ -2501,7 +2508,10 @@ func resolveSceneLights(b engine.RenderBundle, out []packedLight) ([]packedLight
 		// color.rgb + range
 		lc := parseCSSColor(l.Color, [3]float32{1, 1, 1})
 		rec[8], rec[9], rec[10] = lc[0], lc[1], lc[2]
-		rec[11] = float32(l.Range)
+		// scene.Zero computes as 0, which is no limit.
+		if l.Range > 1e-20 {
+			rec[11] = float32(l.Range)
+		}
 
 		// params: decay, shadow bias, cast shadow, cone angle
 		decay := float32(l.Decay)
@@ -2516,7 +2526,11 @@ func resolveSceneLights(b engine.RenderBundle, out []packedLight) ([]packedLight
 		if l.CastShadow {
 			castShadow = 1
 		}
-		rec[12], rec[13], rec[14], rec[15] = decay, bias, castShadow, float32(l.Angle)
+		angle := float32(l.Angle)
+		if angle <= 0 && strings.EqualFold(l.Kind, "spot") {
+			angle = math.Pi / 6 // the cone the browser gives a spot light without one
+		}
+		rec[12], rec[13], rec[14], rec[15] = decay, bias, castShadow, angle
 
 		// groundPenumbra: hemisphere ground colour + spot penumbra
 		gc := parseCSSColor(l.GroundColor, [3]float32{0, 0, 0})

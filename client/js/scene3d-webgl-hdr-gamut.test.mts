@@ -13,7 +13,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ts = require("../runtime/node_modules/typescript");
 
 const postfxPath = path.join(__dirname, "../runtime/scene3d/webgl-postfx.ts");
-const postfxSource = fs.readFileSync(postfxPath, "utf8");
+// The colour-space matrices are shared with WebGPU in the backend shim.
+const sharedPath = path.join(__dirname, "bootstrap-src/16c3-scene-data-texture-shims.ts");
+const postfxSource = fs.readFileSync(sharedPath, "utf8") + "\n" + fs.readFileSync(postfxPath, "utf8");
 const transpiled = ts.transpileModule(postfxSource, {
   compilerOptions: { target: ts.ScriptTarget.ES2020 },
   reportDiagnostics: true,
@@ -23,8 +25,8 @@ assert.deepEqual(syntaxErrors.map((diagnostic: any) => ts.flattenDiagnosticMessa
 type PostfxRuntime = {
   window: Record<string, unknown>;
   sceneWebGLPostfxColorVector: (rgb: ArrayLike<number>, gamutMode?: unknown, edrHeadroom?: number) => [number, number, number];
-  sceneWebGLLinearSRGBToDisplayP3: (rgb: ArrayLike<number>) => [number, number, number];
-  sceneWebGLLinearDisplayP3ToSRGB: (rgb: ArrayLike<number>) => [number, number, number];
+  sceneLinearSRGBToDisplayP3: (rgb: ArrayLike<number>) => [number, number, number];
+  sceneLinearDisplayP3ToSRGB: (rgb: ArrayLike<number>) => [number, number, number];
   sceneWebGLMapLinearDisplayP3Gamut: (rgb: ArrayLike<number>, edrHeadroom?: number) => [number, number, number];
   sceneWebGLPostfxRCASSource: () => string;
 };
@@ -46,13 +48,13 @@ test("default postfx color vector preserves SDR sRGB values", () => {
 });
 
 test("linear sRGB primaries, white and gray convert to normalized linear Display-P3", () => {
-  const convert = runtime.sceneWebGLLinearSRGBToDisplayP3;
+  const convert = runtime.sceneLinearSRGBToDisplayP3;
   assertVectorClose(convert([1, 0, 0]), [0.82259287 / 1.00012682, 0.03319951 / 0.99998301, 0.01708535 / 0.99978255]);
   assertVectorClose(convert([0, 1, 0]), [0.17753395 / 1.00012682, 0.96678350 / 0.99998301, 0.07239572 / 0.99978255]);
   assertVectorClose(convert([0, 0, 1]), [0, 0, 0.91030148 / 0.99978255]);
   assertVectorClose(convert([1, 1, 1]), [1, 1, 1]);
   assertVectorClose(convert([0.25, 0.25, 0.25]), [0.25, 0.25, 0.25]);
-  assertVectorClose(runtime.sceneWebGLLinearDisplayP3ToSRGB(convert([0.2, 0.4, 0.7])), [0.2, 0.4, 0.7]);
+  assertVectorClose(runtime.sceneLinearDisplayP3ToSRGB(convert([0.2, 0.4, 0.7])), [0.2, 0.4, 0.7]);
 });
 
 test("Display-P3 gamut mapping reduces out-of-gamut chroma without negative or non-finite channels", () => {

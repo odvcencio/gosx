@@ -121,10 +121,10 @@ test("WebGPU 4x MSAA resolves covered depth before AO samples it", async () => {
     assert.notEqual(source, target);
     const main = passes.find(p => p.descriptor.depthStencilAttachment?.view === source);
     assert.equal(main.descriptor.depthStencilAttachment.depthStoreOp, "store");
-    const ao = passes.find(p => p.pipelines.some(pipeline => pipeline.desc.fragment?.module?.label === "post-ssao"));
+    const ao = passes.find(p => p.descriptor.label === "gosx-gtao-integrate");
     assert.ok(ao);
     assert.ok(passes.indexOf(main) < passes.indexOf(resolve) && passes.indexOf(resolve) < passes.indexOf(ao));
-    assert.equal(ao.bindGroups[0].group.desc.entries.find(e => e.binding === 2).resource, target);
+    assert.equal(ao.bindGroups[0].group.desc.entries.find(e => e.binding === 0).resource, target);
     assert.match(resolve.pipelines[0].desc.fragment.module.code, /sample < 4/);
   } finally { renderer.dispose(); }
 });

@@ -17,7 +17,7 @@ func blackglassBeachWalk() *scene.Walk {
 	shapes := append(beachgen.WalkColliders(beachgen.Seed), beachgen.JettyColliders()...)
 	colliders := make([]scene.WalkCollider, 0, len(shapes))
 	for _, s := range shapes {
-		colliders = append(colliders, scene.WalkCollider{Kind: s.Kind, X: s.X, Y: s.Y, Z: s.Z, Radius: s.Radius, Height: s.Height})
+		colliders = append(colliders, compactCollider(s.Kind, s.X, s.Y, s.Z, s.Radius, s.Height))
 	}
 	colliders = append(colliders, blackglassBeachBeaconCollider())
 	colliders = append(colliders, blackglassBeachWreckColliders()...)
@@ -30,7 +30,7 @@ func blackglassBeachWalk() *scene.Walk {
 	for _, island := range beachgen.OffshoreIslands() {
 
 		for _, shape := range beachgen.OffshoreRockColliders(island) {
-			colliders = append(colliders, scene.WalkCollider{Kind: shape.Kind, X: shape.X, Y: shape.Y, Z: shape.Z, Radius: shape.Radius, Height: shape.Height})
+			colliders = append(colliders, compactCollider(shape.Kind, shape.X, shape.Y, shape.Z, shape.Radius, shape.Height))
 		}
 		g := beachgen.IslandGrid(island)
 		grounds = append(grounds, scene.NewWalkGround(g.MinX, g.MinZ, g.SizeX, g.SizeZ, g.Cols, g.Rows, g.Heights))
@@ -48,6 +48,12 @@ func blackglassBeachWalk() *scene.Walk {
 		Colliders: colliders,
 		Bounds:    &scene.WalkBounds{MinX: -245, MinZ: -430, MaxX: 355, MaxZ: 46},
 	}
+}
+
+// compactCollider rounds a generated collider to millimetres: the walker cannot
+// feel more, and the page carries every digit.
+func compactCollider(kind string, x, y, z, radius, height float64) scene.WalkCollider {
+	return scene.WalkCollider{Kind: kind, X: momentRound(x), Y: momentRound(y), Z: momentRound(z), Radius: momentRound(radius), Height: momentRound(height)}
 }
 
 // blackglassBeachLookRotation aims a camera at target with the same yaw and

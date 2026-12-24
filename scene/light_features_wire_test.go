@@ -1,7 +1,9 @@
 package scene
 
 import (
+	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"m31labs.dev/gosx/scene/capability"
@@ -81,6 +83,38 @@ func TestLightKindFeaturesReachTheWireVerdict(t *testing.T) {
 		// A light feature must never exclude a backend.
 		if len(ir.BackendCaps.Capable) == 0 {
 			t.Errorf("%s: light features excluded every backend", tc.name)
+		}
+	}
+}
+
+// What the browser gets for a light setting whose absence means something else.
+func TestLightSettingsOnTheWire(t *testing.T) {
+	strand := HairStrand{Points: []Vector3{{Y: 1}, {Y: 1.5}}, Widths: []float64{0.02, 0.01}}
+	area := func(light AreaLight) any { return Environment{AreaLights: []AreaLight{light}} }
+	hair := func(config HairSSSConfig) any { config.Enabled = true; return Environment{HairSSS: &config} }
+	for _, tc := range []struct {
+		name string
+		env  any
+		want string
+		not  string
+	}{
+		{name: "an area light at the origin keeps its position", env: area(AreaLight{}), want: `"position":{}`},
+		{name: "a zero area light intensity arrives", env: area(AreaLight{Intensity: Zero}), want: `"intensity":1e-30`},
+		{name: "hair-sss alone leaves every effect on", env: hair(HairSSSConfig{}),
+			want: `"hairSSS":{"enabled":true}`},
+		{name: "choosing effects switches the others off", env: hair(HairSSSConfig{Subsurface: true}),
+			want: `"hairMarschner":false,"subsurface":true,"ltcAreaLights":false`, not: `"hairMarschner":true`},
+		{name: "hair alone", env: hair(HairSSSConfig{HairMarschner: true}),
+			want: `"hairMarschner":true,"subsurface":false,"ltcAreaLights":false`},
+		{name: "hair strands and material", env: hair(HairSSSConfig{Strands: []HairStrand{strand}, HairMaterial: &HairMaterial{Melanin: Zero}}),
+			want: `"strands":[{"points":[{"y":1},{"y":1.5}],"widths":[0.02,0.01]}],"hairMaterial":{"melanin":1e-30}`},
+	} {
+		data, err := json.Marshal(Props{Environment: tc.env.(Environment)}.SceneIR().Environment)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), tc.want) || tc.not != "" && strings.Contains(string(data), tc.not) {
+			t.Errorf("%s: got %s, want %s", tc.name, data, tc.want)
 		}
 	}
 }

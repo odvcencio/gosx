@@ -63,7 +63,9 @@ type ScatterPath struct {
 type ScatterSpecies struct {
 	// Name labels the species in batch IDs. Empty uses its index.
 	Name string
-	// Density is candidates per square meter before masks. Zero places none.
+	// Density is candidates per square meter before masks. Zero places none. A
+	// species with more than 4,000,000 candidates over the region (about 15 per
+	// square meter on a 512 m square) is left out and logged.
 	Density float64
 	// MinHeight and MaxHeight bound the ground's world Y. Nil leaves a side open.
 	MinHeight *float64
@@ -222,7 +224,9 @@ func (s Scatter) Placements() []ScatterInstance {
 		// Bound each extent in float space before converting to int64, so
 		// huge extents cannot overflow the conversion or the product check.
 		if !(columnsFloat <= 4_000_000) || !(rowsFloat <= 4_000_000) || columnsFloat*rowsFloat > 4_000_000 {
-			continue // A density this high would stall the server; reject it.
+			// A density this high would stall the server.
+			logOnce("scene: scatter species %d %q is left out: density %g gives more than 4000000 candidates over the region", index, species.Name, species.Density)
+			continue
 		}
 		columns := int64(columnsFloat)
 		rows := int64(rowsFloat)

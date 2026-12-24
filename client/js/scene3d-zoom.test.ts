@@ -115,6 +115,11 @@ test('active render loop keeps its budget; reduced-motion changes settle and dis
   assert.equal(h.canvas.emit('wheel',{deltaY:100}).defaultPrevented,undefined);
 });
 
+function controlsSource() {
+  return ['mount-controls.ts', 'controls-runtime.ts'].map((name) =>
+    stripTypeScriptTypes(fs.readFileSync(require.resolve('../runtime/scene3d/' + name), 'utf8'), { mode: 'strip' })).join('\n');
+}
+
 test('portrait framing provides the default FOV and preserves optical zoom through viewport adaptation', () => {
   const h=harness('first-person',true); h.helpers.fov=()=>70;
   assert.equal(h.controller.currentCamera().fov,70);
@@ -126,7 +131,7 @@ test('portrait framing provides the default FOV and preserves optical zoom throu
   let adapter;
   env.window={__gosx_runtime_api:{scene3DZoom:{setup:(_canvas,_props,_base,helpers)=>{adapter=helpers;}}}};
   env.sceneMotionRequestFrame=()=>{}; env.sceneMotionCancelFrame=()=>{}; env.sceneNowMilliseconds=()=>0;
-  vm.runInNewContext(stripTypeScriptTypes(fs.readFileSync(require.resolve('../runtime/scene3d/mount-controls.ts'),'utf8'), { mode: 'strip' }),env);
+  vm.runInNewContext(controlsSource(),env);
   env.setupSceneBaseControls=()=>({controller:{currentCamera:()=>({fov:42}),syncCamera(){}}}); env.sceneVesselEnabled=()=>false;
   env.setupSceneBuiltInControls({}, {controlZoom:true},()=>({cssWidth:390,cssHeight:844}),()=>({fov:42}),()=>{}, {camera:{fov:42,portraitFOV:70}});
   assert.equal(adapter.fov({fov:42}),70);
@@ -228,14 +233,25 @@ test('screen-space pan follows pitched and orthographic cameras without changing
 
 
 test('opt-in navigation creates a fixed controller without enabling orbit drag', () => {
- const source=fs.readFileSync(require.resolve('../runtime/scene3d/mount-controls.ts'),'utf8');
+ const source=controlsSource();
  let adapter, sourceCamera={kind:'perspective',x:0,y:5,z:4,fov:40,rotationX:-.8};
  const env={window:{__gosx_runtime_api:{scene3DZoom:{setup:(_canvas,_props,base,helpers)=>{adapter={base,helpers};return base;}}}},
   sceneNumber:(v,f)=>v??f,sceneRenderCamera:c=>({...c}),sceneControlsTarget:()=>({x:0,y:0,z:0}),sceneMotionRequestFrame(){},sceneMotionCancelFrame(){},sceneNowMilliseconds:()=>0,
   sceneViewportCamera:c=>c};
- vm.runInNewContext(stripTypeScriptTypes(source, { mode: 'strip' }),env);env.setupSceneBaseControls=()=>({controller:null,dispose(){}});env.sceneVesselEnabled=()=>false;
+ vm.runInNewContext(source,env);env.setupSceneBaseControls=()=>({controller:null,dispose(){}});env.sceneVesselEnabled=()=>false;
  const base=env.setupSceneBuiltInControls({}, {controlZoom:true,controlPan:true},()=>({cssWidth:640,cssHeight:360}),()=>sourceCamera,()=>{}, {camera:sourceCamera});
  assert.equal(base.controller.mode,'fixed');assert.equal(adapter.helpers.read().rotationX,-.8);
  adapter.helpers.pan({x:2,y:0,z:1});assert.equal(adapter.helpers.read().x,2);assert.equal(adapter.helpers.read().rotationX,-.8);
  base.controller.applyCamera({...sourceCamera,x:0});assert.equal(adapter.helpers.read().x,0,'switching views resets the pan');
+});
+// Go leaves out zero components of a landmark's position.
+test('optics sight a landmark on either world axis', () => {
+  for (const [position, camera] of [[{ z: -200 }, { x: 0, z: 0 }], [{ x: 200 }, { x: 0, z: 0, rotationY: -Math.PI / 2 }], [{ x: 1, z: -200 }, { x: 0, z: 0 }]] as const) {
+    const input = '$optics', output = '$reading';
+    const h = harness('wheel', false, true, { optics: { inputSignal: input, outputSignal: output, landmarks: [{ id: 'mark', name: 'Mark', position }] } });
+    h.controller.applyCamera({ y: 0, fov: 75, ...camera });
+    h.setSignal(input, true);
+    h.controller.currentCamera(); // the reading goes out with the frame's camera
+    assert.equal(h.signals.get(output).LandmarkID, 'mark', JSON.stringify(position));
+  }
 });

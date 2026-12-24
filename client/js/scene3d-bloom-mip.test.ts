@@ -98,7 +98,8 @@ test("WebGL empty and unknown bloom modes retain the four legacy passes", () => 
     h.renderer.render(bloomBundle(mode), { width: 320, height: 180 });
     assert.deepEqual(r.passes.map(p => p.kind), ["bright", "blur", "blur", "composite"]);
     assert.deepEqual(r.passes.map(p => p.size), [[160, 90], [160, 90], [160, 90], [320, 180]]);
-    assert.deepEqual(gl.ops.filter(op => op[0] === "uniform1f" && op[1] === "u_radius").map(op => op[2]), [4, 4]);
+    assert.deepEqual(gl.ops.filter((op: any) => op[0] === "uniform2f" && op[1] === "u_direction").map((op: any) => op.slice(2)), [[1, 0], [0, 1]]);
+    assert.deepEqual(gl.ops.filter((op: any) => op[0] === "uniform2f" && op[1] === "u_blur").map((op: any) => op[2].toFixed(2)), ["2.52", "2.52"]);
     h.renderer.dispose();
   }
 });

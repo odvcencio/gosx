@@ -99,8 +99,6 @@ examples/game-stress/engine	U1000	field posted is unused
 examples/game-stress/engine	U1000	field started is unused
 examples/game-stress/web	SA1019	m31labs.dev/gosx/game/audio/worklet.Source is deprecated
 examples/gosx-docs	SA1019	strings.Title has been deprecated since Go 1.18 and an alternative has been available since Go 1.0
-examples/native-webgpu	SA1019	syscall.StringToUTF16Ptr has been deprecated since Go 1.1
-examples/native-webgpu	SA1019	syscall.StringToUTF16Ptr has been deprecated since Go 1.1
 game/actions	U1000	field deadzone is unused
 game/audio	SA1019	runtime.GOROOT has been deprecated since Go 1.24
 game/audio/speech	SA1019	runtime.GOROOT has been deprecated since Go 1.24

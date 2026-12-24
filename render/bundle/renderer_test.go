@@ -329,7 +329,9 @@ func TestFrameRunsBloomOnlyWhenPostEffectPresent(t *testing.T) {
 	if got := latestWriteBytes(d.queue, "bundle.present.tonemap.uniform"); string(got) != string(float32sToBytes([]float32{1.25, 0.75, 0.25, 0, 2, 1.2, 1, 0, 0, 1, 1, 0})) {
 		t.Fatalf("unexpected tone-map uniform bytes: %v", got)
 	}
-	if got := latestWriteBytes(d.queue, "bundle.bloom.blurH.uniform"); string(got) != string(float32sToBytes([]float32{0.02, 0, 0, 0})) {
+	// One texel of the 100 pixel wide bloom image is one step. Radius 10 spreads by 6.3 steps.
+	_, _, weight := bloomBlur(10)
+	if got := latestWriteBytes(d.queue, "bundle.bloom.blurH.uniform"); string(got) != string(float32sToBytes([]float32{0.01, 0, 6.3, weight})) {
 		t.Fatalf("unexpected bloom horizontal blur uniform bytes: %v", got)
 	}
 }

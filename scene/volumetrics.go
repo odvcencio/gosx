@@ -51,28 +51,34 @@ type VolumetricLight struct {
 
 // VolumetricFogConfig configures 3D froxel volumetric fog and god-rays.
 type VolumetricFogConfig struct {
-	Enabled           bool              `json:"enabled"`
-	GridWidth         int               `json:"gridWidth,omitempty"`
-	GridHeight        int               `json:"gridHeight,omitempty"`
-	GridDepth         int               `json:"gridDepth,omitempty"`
-	Near              float64           `json:"near,omitempty"`
-	Far               float64           `json:"far,omitempty"`
-	DepthDistribution float64           `json:"depthDistribution,omitempty"`
-	BaseDensity       float64           `json:"baseDensity,omitempty"`
-	HeightFalloff     float64           `json:"heightFalloff,omitempty"`
-	BaseHeight        float64           `json:"baseHeight,omitempty"`
-	Anisotropy        float64           `json:"anisotropy,omitempty"`
-	Albedo            [3]float64        `json:"albedo,omitempty"`
-	AmbientColor      [3]float64        `json:"ambientColor,omitempty"`
-	AmbientIntensity  float64           `json:"ambientIntensity,omitempty"`
-	SunColor          [3]float64        `json:"sunColor,omitempty"`
-	SunDirection      [3]float64        `json:"sunDirection,omitempty"`
-	SunIntensity      float64           `json:"sunIntensity,omitempty"`
-	TemporalBlend     float64           `json:"temporalBlend"`
-	Jitter            bool              `json:"jitter"`
-	ExtinctionScale   float64           `json:"extinctionScale,omitempty"`
-	GodRaysIntensity  float64           `json:"godRaysIntensity,omitempty"`
-	Lights            []VolumetricLight `json:"lights,omitempty"`
+	Enabled           bool    `json:"enabled"`
+	GridWidth         int     `json:"gridWidth,omitempty"`
+	GridHeight        int     `json:"gridHeight,omitempty"`
+	GridDepth         int     `json:"gridDepth,omitempty"`
+	Near              float64 `json:"near,omitempty"`
+	Far               float64 `json:"far,omitempty"`
+	DepthDistribution float64 `json:"depthDistribution,omitempty"`
+	BaseDensity       float64 `json:"baseDensity,omitempty"`
+	// HeightFalloff thins the fog with height, up to 4. Unset (0) means 0.08;
+	// scene.Zero keeps the density even at every height.
+	HeightFalloff float64 `json:"heightFalloff,omitempty"`
+	BaseHeight    float64 `json:"baseHeight,omitempty"`
+	// Anisotropy scatters light forward (above 0) or back (below 0), -0.95 to
+	// 0.95. Unset (0) means 0.62; scene.Zero scatters evenly.
+	Anisotropy       float64    `json:"anisotropy,omitempty"`
+	Albedo           [3]float64 `json:"albedo,omitempty"`
+	AmbientColor     [3]float64 `json:"ambientColor,omitempty"`
+	AmbientIntensity float64    `json:"ambientIntensity,omitempty"`
+	SunColor         [3]float64 `json:"sunColor,omitzero"`
+	// SunDirection points toward the sun that lights the fog. Unset, a physical
+	// Sky's sun is used.
+	SunDirection     [3]float64        `json:"sunDirection,omitempty"`
+	SunIntensity     float64           `json:"sunIntensity,omitempty"`
+	TemporalBlend    float64           `json:"temporalBlend"`
+	Jitter           bool              `json:"jitter"`
+	ExtinctionScale  float64           `json:"extinctionScale,omitempty"`
+	GodRaysIntensity float64           `json:"godRaysIntensity,omitempty"`
+	Lights           []VolumetricLight `json:"lights,omitempty"`
 }
 
 // VolumetricSliceSample holds one froxel step's in-scattered radiance and extinction coefficient.
@@ -190,9 +196,17 @@ func (c VolumetricFogConfig) Normalized() VolumetricFogConfig {
 	} else {
 		out.BaseDensity = clampVolFloat(c.BaseDensity, 0, 2.0, def.BaseDensity)
 	}
-	out.HeightFalloff = clampVolFloat(c.HeightFalloff, 0, 4.0, def.HeightFalloff)
+	if c.HeightFalloff == 0 {
+		out.HeightFalloff = def.HeightFalloff
+	} else {
+		out.HeightFalloff = clampVolFloat(c.HeightFalloff, 0, 4.0, def.HeightFalloff)
+	}
 	out.BaseHeight = clampVolFloat(c.BaseHeight, -10000.0, 10000.0, 0)
-	out.Anisotropy = clampVolFloat(c.Anisotropy, -0.95, 0.95, def.Anisotropy)
+	if c.Anisotropy == 0 {
+		out.Anisotropy = def.Anisotropy
+	} else {
+		out.Anisotropy = clampVolFloat(c.Anisotropy, -0.95, 0.95, def.Anisotropy)
+	}
 	out.Albedo = clampVolColor(c.Albedo, def.Albedo, 1.0)
 	out.AmbientColor = clampVolColor(c.AmbientColor, def.AmbientColor, 10.0)
 	if c.AmbientIntensity == 0 {
@@ -258,11 +272,23 @@ func (c VolumetricFogConfig) Normalized() VolumetricFogConfig {
 	return out
 }
 
-func normalizeEnvironmentVolumetricFog(v *VolumetricFogConfig) *VolumetricFogConfig {
+// normalizeEnvironmentVolumetricFog lowers the fog of an environment whose
+// normalized sky is sky. A fog without a sun direction of its own is lit from
+// the sky's sun.
+func normalizeEnvironmentVolumetricFog(v *VolumetricFogConfig, sky *Sky) *VolumetricFogConfig {
 	if v == nil || !v.Enabled {
 		return nil
 	}
-	norm := v.Normalized()
+	lit := *v
+	if lit.SunDirection == ([3]float64{}) && sky != nil {
+		lit.SunDirection = [3]float64{sky.SunDirection.X, sky.SunDirection.Y, sky.SunDirection.Z}
+	}
+	norm := lit.Normalized()
+	// The browser has the same default, and a DayCycle must be able to tell an
+	// authored sun colour from none.
+	if v.SunColor == ([3]float64{}) {
+		norm.SunColor = [3]float64{}
+	}
 	return &norm
 }
 

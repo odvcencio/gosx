@@ -3,6 +3,7 @@ package scene
 import (
 	"encoding/json"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -151,6 +152,7 @@ type InteractionProfileIR struct {
 // InstancedGLBMeshIR is the typed compatibility record for one GLB-backed
 // instanced mesh batch — one wire node per (src, material) pair.
 type InstancedGLBMeshIR struct {
+	LODBandIR
 	Detail                      *Detail     `json:"detail,omitempty"`
 	ID                          string      `json:"id"`
 	Src                         string      `json:"src"`
@@ -519,6 +521,7 @@ func (m ModelIR) MarshalJSON() ([]byte, error) {
 
 // LabelIR is the typed compatibility record for one lowered scene label.
 type LabelIR struct {
+	LODBandIR
 	ParentNode  string         `json:"parentNode,omitempty"`
 	ID          string         `json:"id"`
 	Text        string         `json:"text"`
@@ -556,6 +559,7 @@ type LabelIR struct {
 
 // SpriteIR is the typed compatibility record for one projected sprite overlay.
 type SpriteIR struct {
+	LODBandIR
 	ParentNode string         `json:"parentNode,omitempty"`
 	ID         string         `json:"id"`
 	Src        string         `json:"src"`
@@ -587,6 +591,7 @@ type SpriteIR struct {
 
 // HTMLIR is the typed compatibility record for one DOM-backed scene overlay.
 type HTMLIR struct {
+	LODBandIR
 	ParentNode       string       `json:"parentNode,omitempty"`
 	ID               string       `json:"id"`
 	Target           string       `json:"target,omitempty"`
@@ -633,6 +638,7 @@ type HTMLIR struct {
 
 // LightIR is the typed compatibility record for one lowered scene light.
 type LightIR struct {
+	LODBandIR
 	ParentNode     string         `json:"parentNode,omitempty"`
 	ID             string         `json:"id"`
 	Kind           string         `json:"kind"`
@@ -695,6 +701,7 @@ type PointsGeneratorIR struct {
 
 // PointsIR is the typed compatibility record for one lowered particle system.
 type PointsIR struct {
+	LODBandIR
 	ParentNode          string            `json:"parentNode,omitempty"`
 	ID                  string            `json:"id"`
 	Count               int               `json:"count"`
@@ -904,6 +911,7 @@ type InstancedWindIR struct {
 
 // ComputeParticlesIR is the typed compatibility record for one GPU particle system.
 type ComputeParticlesIR struct {
+	LODBandIR
 	ParentNode string             `json:"parentNode,omitempty"`
 	ID         string             `json:"id"`
 	Count      int                `json:"count"`
@@ -939,6 +947,10 @@ type ComputeParticlesIR struct {
 	RenderShaderLayout      map[string]any    `json:"renderShaderLayout,omitempty"`
 	RenderShaderSource      string            `json:"renderShaderSource,omitempty"`
 	RenderShaderSourceFiles map[string]string `json:"renderShaderSourceFiles,omitempty"`
+	// The RenderSpecularFragment variants replace the render fragment shader
+	// while specular bloom is on and writes color and specular targets.
+	RenderSpecularFragment     string `json:"renderSpecularFragment,omitempty"`
+	RenderSpecularFragmentWGSL string `json:"renderSpecularFragmentWGSL,omitempty"`
 }
 
 // WaterSystemIR declares a GPU heightfield water simulation and its optical
@@ -1338,6 +1350,9 @@ type EnvironmentIR struct {
 	InState           map[string]any          `json:"inState,omitempty"`
 	OutState          map[string]any          `json:"outState,omitempty"`
 	Live              []string                `json:"live,omitempty"`
+	SWRaster          *SWRasterConfig         `json:"swRaster,omitempty"`
+	RadianceCascades  *RadianceCascadesConfig `json:"radianceCascades,omitempty"`
+	Optics            *OpticsConfig           `json:"optics,omitempty"`
 }
 
 // SceneIR lowers typed scene props into a typed intermediate representation.
@@ -1348,6 +1363,7 @@ func (p Props) SceneIR() SceneIR {
 func (p Props) completeSceneIR(ir SceneIR, composition *Composition) SceneIR {
 	ir.Environment = p.Environment.sceneIR()
 	applyPropsLazyConfigs(&ir.Environment, p)
+	applySynthMaps(&ir)
 	ir.PostEffects = p.PostFX.sceneIR()
 	{
 		before := len(ir.MaterialTracks)
@@ -1391,17 +1407,18 @@ func (p Props) completeSceneIR(ir SceneIR, composition *Composition) SceneIR {
 	ir.Deformables = deformablesSceneIR(p.Deformables)
 	if len(p.Splats) > 0 {
 		ir.Splats = append([]SplatIR(nil), p.Splats...)
+		anchorSplatGroups(&ir, p.Graph)
 	}
-	ir.GPUDriven = p.GPUDriven.sceneIR()
+	ir.GPUDriven = gpuDrivenMode(p.GPUDriven, ir.Environment.GPUDriven).sceneIR()
 	ir.QualityLadder = qualityLadderSceneIR(p.QualityLadder)
 	if len(ir.QualityLadder) > 0 {
 		ir.QualityStartRung = resolveQualityStartRung(p.QualityLadder, p.QualityStartRung)
 	}
 	if p.autoQualityGovernorAuthored() {
-		gov := p.autoQualityGovernorConfig()
+		gov := autoQualityGovernorSceneIR(p.autoQualityGovernorConfig())
 		ir.AdaptiveCooldownMS = gov.CooldownMS
 		ir.AdaptiveSevereCooldownMS = gov.SevereCooldownMS
-		ir.AutoQualityGovernor = autoQualityGovernorSceneIR(gov)
+		ir.AutoQualityGovernor = gov
 	}
 	if len(p.PointQualityGroups) > 0 {
 		groups := make(map[string]string, len(p.PointQualityGroups))
@@ -1615,45 +1632,67 @@ func requiredBackends(p Props) []capability.Backend {
 // AUTHORED node list. Channel TargetNode values address this list — the list
 // authors write, which interleaves lights, points, clips, and helpers — so
 // target resolution must never fall back to a flattened renderable-array
-// position. Returns "" when the index is out of range or the node kind carries
-// no ID; callers omit TargetID then.
+// position. Returns "" when the index is out of range or the node has no ID;
+// callers omit TargetID then. A node kind that cannot be a target gets an ID
+// that matches nothing, so no other record moves in its place.
 func animationTargetIDFor(nodes []Node, index int) string {
-	if index < 0 || index >= len(nodes) {
+	if index < 0 || index >= len(nodes) || nilNode(nodes[index]) {
 		return ""
 	}
-	switch n := nodes[index].(type) {
-	case Mesh:
-		return strings.TrimSpace(n.ID)
-	case *Mesh:
-		if n != nil {
-			return strings.TrimSpace(n.ID)
+	if id := reflect.Indirect(reflect.ValueOf(nodes[index])).FieldByName("ID"); id.Kind() == reflect.String {
+		return strings.TrimSpace(id.String())
+	}
+	return "gosx-no-target-" + intString(index)
+}
+
+// animationTargets returns the nodes to lower and the IDs that clips move.
+// Outside strict validation a targeted node without an ID gets one, so that its
+// record can be found again. Strict validation changes nothing and keeps only
+// the groups the behavior helpers made; other plain groups stay flattened.
+func animationTargets(nodes []Node, name bool) ([]Node, map[string]bool) {
+	var targeted map[string]bool
+	copied := false
+	for _, node := range nodes {
+		var clip AnimationClip
+		switch current := node.(type) {
+		case AnimationClip:
+			clip = current
+		case *AnimationClip:
+			if current != nil {
+				clip = *current
+			}
 		}
-	case Points:
-		return strings.TrimSpace(n.ID)
-	case *Points:
-		if n != nil {
-			return strings.TrimSpace(n.ID)
-		}
-	case InstancedMesh:
-		return strings.TrimSpace(n.ID)
-	case *InstancedMesh:
-		if n != nil {
-			return strings.TrimSpace(n.ID)
-		}
-	case InstancedGLBMesh:
-		return strings.TrimSpace(n.ID)
-	case *InstancedGLBMesh:
-		if n != nil {
-			return strings.TrimSpace(n.ID)
-		}
-	case Group:
-		return strings.TrimSpace(n.ID)
-	case *Group:
-		if n != nil {
-			return strings.TrimSpace(n.ID)
+		for _, channel := range clip.Channels {
+			index := channel.TargetNode
+			if index < 0 || index >= len(nodes) || nilNode(nodes[index]) {
+				continue
+			}
+			value := reflect.Indirect(reflect.ValueOf(nodes[index]))
+			field := value.FieldByName("ID")
+			if group, ok := value.Interface().(Group); (ok && !name && !group.animated) || field.Kind() != reflect.String {
+				continue
+			}
+			id := strings.TrimSpace(field.String())
+			if id == "" && name {
+				named := reflect.New(value.Type()).Elem()
+				named.Set(value)
+				id = "scene-target-" + intString(index)
+				named.FieldByName("ID").SetString(id)
+				if !copied {
+					nodes, copied = append([]Node(nil), nodes...), true
+				}
+				nodes[index] = named.Interface().(Node)
+			}
+			if id == "" {
+				continue
+			}
+			if targeted == nil {
+				targeted = map[string]bool{}
+			}
+			targeted[id] = true
 		}
 	}
-	return ""
+	return nodes, targeted
 }
 
 // SceneIR lowers a typed graph into a typed intermediate representation.
@@ -1697,14 +1736,16 @@ func (g Graph) lowerScene(counts graphNodeCounts, validation *graphValidation) S
 	if len(g.Nodes) == 0 {
 		return SceneIR{}
 	}
+	nodes, targeted := animationTargets(g.Nodes, validation == nil)
 	lowerer := &graphLowerer{
+		targeted:   targeted,
 		validation: validation,
 		anchors:    make(map[string]worldTransform, counts.total),
 		objects:    make([]ObjectIR, 0, counts.objectLike),
 		lights:     make([]LightIR, 0, counts.lights),
-		rootNodes:  g.Nodes,
+		rootNodes:  nodes,
 	}
-	for _, node := range g.Nodes {
+	for _, node := range nodes {
 		lowerer.lowerNode(node, identityTransform())
 	}
 	ir := SceneIR{
@@ -2945,6 +2986,7 @@ func (item PointsIR) legacyProps() map[string]any {
 	setString(record, "qualityGroup", item.QualityGroup)
 	applySceneLifecycleRecord(record, item.Transition, item.InState, item.OutState, item.Live)
 	setString(record, "parentNode", item.ParentNode)
+	item.LODBandIR.setOn(record)
 	return record
 }
 
@@ -3245,6 +3287,7 @@ func (item InstancedGLBMeshIR) legacyProps() map[string]any {
 		}
 		record["instances"] = instances
 	}
+	item.LODBandIR.setOn(record)
 	return record
 }
 
@@ -3328,6 +3371,8 @@ func (item ComputeParticlesIR) legacyProps() map[string]any {
 	setString(record, "renderFragmentRef", item.RenderFragmentRef)
 	setString(record, "renderVertexWGSLRef", item.RenderVertexWGSLRef)
 	setString(record, "renderFragmentWGSLRef", item.RenderFragmentWGSLRef)
+	setString(record, "renderSpecularFragment", item.RenderSpecularFragment)
+	setString(record, "renderSpecularFragmentWGSL", item.RenderSpecularFragmentWGSL)
 	if len(item.RenderUniforms) > 0 {
 		record["renderUniforms"] = item.RenderUniforms
 	}
@@ -3341,6 +3386,7 @@ func (item ComputeParticlesIR) legacyProps() map[string]any {
 	}
 	applySceneLifecycleRecord(record, item.Transition, item.InState, item.OutState, item.Live)
 	setString(record, "parentNode", item.ParentNode)
+	item.LODBandIR.setOn(record)
 	return record
 }
 
@@ -3742,6 +3788,7 @@ func (item LabelIR) legacyProps() map[string]any {
 	setString(record, "textAlign", item.TextAlign)
 	applySceneLifecycleRecord(record, item.Transition, item.InState, item.OutState, item.Live)
 	setString(record, "parentNode", item.ParentNode)
+	item.LODBandIR.setOn(record)
 	return record
 }
 
@@ -3778,6 +3825,7 @@ func (item SpriteIR) legacyProps() map[string]any {
 	setString(record, "fit", item.Fit)
 	applySceneLifecycleRecord(record, item.Transition, item.InState, item.OutState, item.Live)
 	setString(record, "parentNode", item.ParentNode)
+	item.LODBandIR.setOn(record)
 	return record
 }
 
@@ -3833,6 +3881,7 @@ func (item HTMLIR) legacyProps() map[string]any {
 	setString(record, "pointerEvents", item.PointerEvents)
 	applySceneLifecycleRecord(record, item.Transition, nil, nil, item.Live)
 	setString(record, "parentNode", item.ParentNode)
+	item.LODBandIR.setOn(record)
 	return record
 }
 
@@ -3886,6 +3935,7 @@ func (item LightIR) legacyProps() map[string]any {
 	setNumeric(record, "shadowDistance", item.ShadowDistance)
 	applySceneLifecycleRecord(record, item.Transition, item.InState, item.OutState, item.Live)
 	setString(record, "parentNode", item.ParentNode)
+	item.LODBandIR.setOn(record)
 	return record
 }
 
@@ -3932,6 +3982,12 @@ func (item EnvironmentIR) IsZero() bool {
 		item.SelenaEffect == nil &&
 		item.SelenaPostChain == nil &&
 		item.FrameGraph == nil &&
+		item.SWRaster == nil &&
+		item.RadianceCascades == nil &&
+		item.Optics == nil &&
+		item.GPUDriven == nil &&
+		item.Foliage == nil &&
+		item.WaterWakes == nil &&
 		len(item.AreaLights) == 0 &&
 		item.Transition.IsZero() &&
 		len(item.InState) == 0 &&
@@ -4042,6 +4098,24 @@ func (item EnvironmentIR) legacyProps() map[string]any {
 	if item.FrameGraph != nil {
 		record["frameGraph"] = item.FrameGraph
 	}
+	if item.SWRaster != nil {
+		record["swRaster"] = item.SWRaster
+	}
+	if item.RadianceCascades != nil {
+		record["radianceCascades"] = item.RadianceCascades
+	}
+	if item.Optics != nil {
+		record["optics"] = item.Optics
+	}
+	if item.GPUDriven != nil {
+		record["gpuDriven"] = item.GPUDriven
+	}
+	if item.Foliage != nil {
+		record["foliage"] = item.Foliage
+	}
+	if item.WaterWakes != nil {
+		record["waterWakes"] = item.WaterWakes
+	}
 	if len(item.AreaLights) > 0 {
 		record["areaLights"] = item.AreaLights
 	}
@@ -4064,7 +4138,7 @@ func (environment Environment) sceneIR() EnvironmentIR {
 		Sky:               normalizeSky(environment.Sky),
 		Ocean:             shorelineOcean(normalizeOcean(environment.Ocean), environment.Terrain),
 		Haze:              normalizeHaze(environment.Haze),
-		VolumetricFog:     normalizeEnvironmentVolumetricFog(environment.VolumetricFog),
+		VolumetricFog:     normalizeEnvironmentVolumetricFog(environment.VolumetricFog, normalizeSky(environment.Sky)),
 		AutoExposure:      normalizeAutoExposure(environment.AutoExposure),
 		Terrain:           environment.Terrain.SceneIR(),
 		Wind:              environment.Wind.SceneIR(),
@@ -4092,10 +4166,13 @@ func (environment Environment) sceneIR() EnvironmentIR {
 		PlanarReflector:   cloneEnabledConfig(environment.PlanarReflector, (*PlanarReflectorConfig).IsEnabled),
 		SelenaEffect:      cloneEnabledConfig(environment.SelenaEffect, (*SelenaEffectConfig).IsEnabled),
 		GPUDriven:         cloneEnabledConfig(environment.GPUDriven, (*GPUDrivenConfig).IsEnabled),
-		Foliage:           cloneEnabledConfig(environment.Foliage, (*FoliageConfig).IsEnabled),
+		Foliage:           lowerFoliage(environment.Foliage),
 		WaterWakes:        cloneEnabledConfig(environment.WaterWakes, (*WaterWakesConfig).IsEnabled),
 		SelenaPostChain:   cloneEnabledConfig(environment.SelenaPostChain, (*SelenaPostChainConfig).IsEnabled),
 		FrameGraph:        cloneEnabledConfig(environment.FrameGraph, (*FrameGraphConfig).IsEnabled),
+		SWRaster:          cloneEnabledConfig(environment.SWRaster, (*SWRasterConfig).IsEnabled),
+		RadianceCascades:  cloneEnabledConfig(environment.RadianceCascades, (*RadianceCascadesConfig).IsEnabled),
+		Optics:            cloneEnabledConfig(environment.Optics, (*OpticsConfig).IsEnabled),
 		AreaLights:        normalizeAreaLights(environment.AreaLights),
 		Transition:        lowerTransition(environment.Transition),
 		InState:           environment.InState.legacyProps(),
@@ -4141,9 +4218,14 @@ var collectFeatureOrder = []capability.Feature{
 	capability.FeatureMipStreaming,
 	capability.FeatureManyLights,
 	capability.FeatureTemporalUpscale,
+	capability.FeatureElioVFX,
+	capability.FeatureVirtualShadowMaps,
 	capability.FeatureRectAreaLight,
 	capability.FeatureRectAreaSpecular,
 	capability.FeatureLightProbeSH,
+	capability.FeaturePathTracing,
+	capability.FeatureGlobalIllumination,
+	capability.FeatureGPUBVH,
 }
 
 func waterSystemUsesObjectTexturePass(w WaterSystemIR) bool {
@@ -4244,6 +4326,15 @@ func collectFeatures(ir SceneIR) []capability.Feature {
 	}
 	if ir.Environment.ClusteredLighting {
 		seen[capability.FeatureClusteredLighting] = true
+	}
+	if ir.Environment.PathTracer.IsEnabled() {
+		seen[capability.FeaturePathTracing] = true
+	}
+	if ir.Environment.GI.IsEnabled() {
+		seen[capability.FeatureGlobalIllumination] = true
+	}
+	if ir.Environment.GPUBVH.IsEnabled() {
+		seen[capability.FeatureGPUBVH] = true
 	}
 
 	if skyRaisesEnvironmentFeature(ir.Environment.Sky) {
@@ -4377,6 +4468,15 @@ func collectFeatures(ir SceneIR) []capability.Feature {
 				seen[capability.FeatureTemporalUpscale] = true
 			}
 		}
+	}
+	if ir.Environment.ElioVFX != nil {
+		seen[capability.FeatureElioVFX] = true
+	}
+	if ir.Environment.VSM.IsEnabled() {
+		seen[capability.FeatureVirtualShadowMaps] = true
+	}
+	if ir.Environment.TAAU.IsEnabled() {
+		seen[capability.FeatureTemporalUpscale] = true
 	}
 	if sceneIRUsesMipStreaming(ir) {
 		seen[capability.FeatureMipStreaming] = true

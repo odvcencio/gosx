@@ -10,14 +10,14 @@
       "/": {
         "limits": {
           "cssWireBytes": 256,
-          "frameworkJsWireBytes": 284900,
+          "frameworkJsWireBytes": 273861,
           "htmlWireBytes": 11755,
           "imageWireBytes": 256,
-          "inlineScriptBytes": 256,
-          "jsWireBytes": 284900,
-          "lazyJsWireBytes": 345800,
-          "requests": 10,
-          "totalWireBytes": 353900,
+          "inlineScriptBytes": 1021,
+          "jsWireBytes": 273707,
+          "lazyJsWireBytes": 335676,
+          "requests": 11,
+          "totalWireBytes": 344608,
           "wasmWireBytes": 256
         },
         "require": [
@@ -30,24 +30,22 @@
           "html-shareable"
         ],
         "raise": {
-          "frameworkJsWireBytes": "Scene3D frame pacing, pose reuse and the Go/WASM download retry add 774 B of eager engine and scene code and 719 B of lazy renderer and command code (Brotli).",
-          "jsWireBytes": "Scene3D frame pacing, pose reuse and the Go/WASM download retry add 774 B of eager engine and scene code and 719 B of lazy renderer and command code (Brotli).",
-          "lazyJsWireBytes": "Scene3D frame pacing, pose reuse and the Go/WASM download retry add 774 B of eager engine and scene code and 719 B of lazy renderer and command code (Brotli).",
-          "totalWireBytes": "Scene3D frame pacing, pose reuse and the Go/WASM download retry add 774 B of eager engine and scene code and 719 B of lazy renderer and command code (Brotli)."
+          "inlineScriptBytes": "A 765-byte inline script preloads the renderer that this browser will use (WebGPU or WebGL2), so that only one of the two is fetched early.",
+          "requests": "Camera controls are a file of their own (5.7 KB), so that scenes without them do not load it. Pages with controls make one more request and load fewer bytes in total."
         },
         "raiseReason": "The browser renderer adds material relief, default lighting, indexed instancing and shadow masks. Lazy modules include the Q8 shaders, pass inspector, meshlets, fitted area lights and a matrix culling kernel that reduces instance uploads by 20%. Wave 17 adds Basis GPU-compressed block/mip uploads, revisioned sparse instance streams, prepared material caching, and WebGPU/WebGL2 submission dedup (+1,026 B eager, +6,323 B lazy). Compact culling adds 118 compressed bytes to the preloaded compute module and saves 16 bytes per visible instance. Reusing static draw records during camera changes adds 425 compressed bytes to the shared Scene3D module. The runtime keeps focus on moved inputs and ignores superseded form responses (+203 compressed bytes). Wave 18+19 adds owned WebGPU prepared-material uniform snapshots, ASTC/ETC2/BC7 compressed mip streaming, and Basis fallback object-URL revocation (+245 compressed bytes on demand). Waves 20-36 add HDR/EDR calibration, optics/DOF/dual-Kawase bloom, TAAU validation, DAG/material-table/GI/NRC transport, and opt-in frontier orchestration hooks. Wave 37 adds opt-in live frontier WebGPU dispatch hooks (software rasterizer, VisBuffer tile classification, Radiance Cascades GI, Optics AgX/PBR Neutral tonemap, and FrameGraph telemetry) to the deferred WebGPU lazy chunk (+0 B eager on any route). Wave 38 adds client lazy-chunk detection for the four frontier chunks, live OffscreenCanvas worker transport (+108 B compressed on Scene3D routes only, +0 B on all non-Scene3D routes), and deferred WebGPU VisBuffer/VSM/NRC/cloud/optics upgrades. The packed WebGL renderer draws crowd colours, second texture coordinates, more than eight lights, 2D culling and terrain again, and WebGPU static models read their second texture coordinates (+0.3 KB compressed on demand)."
       },
       "/capabilities/": {
         "limits": {
           "cssWireBytes": 256,
-          "frameworkJsWireBytes": 26780,
+          "frameworkJsWireBytes": 3829,
           "htmlWireBytes": 11642,
           "imageWireBytes": 256,
           "inlineScriptBytes": 1620,
-          "jsWireBytes": 26111,
-          "lazyJsWireBytes": 9020,
+          "jsWireBytes": 3645,
+          "lazyJsWireBytes": 34867,
           "requests": 6,
-          "totalWireBytes": 98832,
+          "totalWireBytes": 74201,
           "wasmWireBytes": 256
         },
         "require": [
@@ -59,19 +57,22 @@
           "no-inline-runtime",
           "html-shareable"
         ],
+        "raise": {
+          "lazyJsWireBytes": "The navigation script loads with the first in-page navigation now, not with every first visit. The first load falls by about 22 KB, and the on-demand script grows from 9 KB to 34 KB (Brotli)."
+        },
         "raiseReason": "Wave 18 caps navigation beacon dedup history and clears aborted DOM scopes (+68 compressed bytes in the navigation runtime). Waves 20-36 (+1 B compressed in framework JS)."
       },
       "/demos/": {
         "limits": {
           "cssWireBytes": 256,
-          "frameworkJsWireBytes": 26111,
+          "frameworkJsWireBytes": 3645,
           "htmlWireBytes": 17126,
           "imageWireBytes": 26270,
           "inlineScriptBytes": 256,
-          "jsWireBytes": 26111,
-          "lazyJsWireBytes": 9020,
+          "jsWireBytes": 3645,
+          "lazyJsWireBytes": 34867,
           "requests": 5,
-          "totalWireBytes": 93462,
+          "totalWireBytes": 68792,
           "wasmWireBytes": 256
         },
         "require": [
@@ -83,6 +84,9 @@
           "no-inline-runtime",
           "html-shareable"
         ],
+        "raise": {
+          "lazyJsWireBytes": "The navigation script loads with the first in-page navigation now, not with every first visit. The first load falls by about 22 KB, and the on-demand script grows from 9 KB to 34 KB (Brotli)."
+        },
         "raiseReason": "Wave 18 caps navigation beacon dedup history and clears aborted DOM scopes (+68 compressed bytes in the navigation runtime)."
       },
       "/demos/scene3d/": {
@@ -91,10 +95,10 @@
           "frameworkJsWireBytes": 265800,
           "htmlWireBytes": 18747,
           "imageWireBytes": 13062,
-          "inlineScriptBytes": 256,
+          "inlineScriptBytes": 1021,
           "jsWireBytes": 265800,
-          "lazyJsWireBytes": 385300,
-          "requests": 8,
+          "lazyJsWireBytes": 382169,
+          "requests": 9,
           "totalWireBytes": 318100,
           "wasmWireBytes": 256
         },
@@ -109,8 +113,10 @@
         ],
         "raise": {
           "frameworkJsWireBytes": "Scene3D frame pacing, pose reuse and the Go/WASM download retry add 774 B of eager engine and scene code and 719 B of lazy renderer and command code (Brotli).",
+          "inlineScriptBytes": "A 765-byte inline script preloads the renderer that this browser will use (WebGPU or WebGL2), so that only one of the two is fetched early.",
           "jsWireBytes": "Scene3D frame pacing, pose reuse and the Go/WASM download retry add 774 B of eager engine and scene code and 719 B of lazy renderer and command code (Brotli).",
-          "lazyJsWireBytes": "Scene3D frame pacing, pose reuse and the Go/WASM download retry add 774 B of eager engine and scene code and 719 B of lazy renderer and command code (Brotli).",
+          "lazyJsWireBytes": "Material hooks, uniforms and lobe maps on both renderers, and the screen effects before them, add 10.8 KB of renderer code (Brotli) that this page lists but loads for one renderer only. The limit stays under the 385,300 bytes from before the ocean moved to its own file.",
+          "requests": "Camera controls are a file of their own (5.7 KB), so that scenes without them do not load it. Pages with controls make one more request and load fewer bytes in total.",
           "totalWireBytes": "Scene3D frame pacing, pose reuse and the Go/WASM download retry add 774 B of eager engine and scene code and 719 B of lazy renderer and command code (Brotli)."
         },
         "raiseReason": "The Scene3D demo includes 21,168 bytes of fonts and 12,744 bytes of images. Its total uses the existing JavaScript and HTML limits because compressed HTML varies between production builds. Matrix culling reuses the input for the first draw. Volumetrics practical cascade splits and world-stream spatial index add 165 B to the lazy Scene3D chunk. Wave 17 adds Basis GPU-compressed block/mip uploads, revisioned sparse instance streams, and submission caching (+6,328 B lazy). Reusing static draw records during camera changes adds 425 compressed bytes to the shared Scene3D module. The runtime keeps focus on moved inputs and ignores superseded form responses (+203 compressed bytes). Post-processing detects off-axis lens changes and restores framebuffer bindings (+204 compressed bytes on demand across renderer chunks). Wave 18+19 adds owned WebGPU prepared-material uniform snapshots, ASTC/ETC2/BC7 compressed mip streaming, and Basis fallback object-URL revocation (+215 compressed bytes on demand). Waves 20-36 add HDR/EDR calibration, optics/DOF/dual-Kawase bloom, TAAU validation, DAG/material-table/GI/NRC transport, and opt-in frontier orchestration hooks. Wave 37 adds opt-in live frontier WebGPU dispatch hooks (software rasterizer, VisBuffer tile classification, Radiance Cascades GI, Optics AgX/PBR Neutral tonemap, and FrameGraph telemetry) to the deferred WebGPU lazy chunk (+0 B eager on any route). Wave 38 adds client lazy-chunk detection for the four frontier chunks, live OffscreenCanvas worker transport (+108 B compressed on Scene3D routes only, +0 B on all non-Scene3D routes), and deferred WebGPU VisBuffer/VSM/NRC/cloud/optics upgrades. The packed WebGL renderer draws crowd colours, second texture coordinates, more than eight lights, 2D culling and terrain again, and WebGPU static models read their second texture coordinates (+0.3 KB compressed on demand)."
@@ -121,10 +127,10 @@
           "frameworkJsWireBytes": 265800,
           "htmlWireBytes": 54836,
           "imageWireBytes": 193942,
-          "inlineScriptBytes": 256,
+          "inlineScriptBytes": 1021,
           "jsWireBytes": 265800,
-          "lazyJsWireBytes": 381600,
-          "requests": 14,
+          "lazyJsWireBytes": 366355,
+          "requests": 15,
           "totalWireBytes": 531431,
           "wasmWireBytes": 256
         },
@@ -139,68 +145,23 @@
         ],
         "raise": {
           "frameworkJsWireBytes": "Scene3D frame pacing, pose reuse and the Go/WASM download retry add 774 B of eager engine and scene code and 719 B of lazy renderer and command code (Brotli).",
+          "inlineScriptBytes": "A 765-byte inline script preloads the renderer that this browser will use (WebGPU or WebGL2), so that only one of the two is fetched early.",
           "jsWireBytes": "Scene3D frame pacing, pose reuse and the Go/WASM download retry add 774 B of eager engine and scene code and 719 B of lazy renderer and command code (Brotli).",
-          "lazyJsWireBytes": "Scene3D frame pacing, pose reuse and the Go/WASM download retry add 774 B of eager engine and scene code and 719 B of lazy renderer and command code (Brotli)."
+          "requests": "Camera controls are a file of their own (5.7 KB), so that scenes without them do not load it. Pages with controls make one more request and load fewer bytes in total."
         },
         "raiseReason": "The browser renderer adds material relief, default lighting, indexed instancing and shadow masks. Lazy modules include the Q8 shaders, pass inspector, meshlets, fitted area lights and a matrix culling kernel that reduces instance uploads by 20%. Wave 17 adds Basis GPU-compressed block/mip uploads, revisioned sparse instance streams, prepared material caching, and WebGPU/WebGL2 submission dedup (+1,026 B eager, +6,323 B lazy). Compact culling adds 118 compressed bytes to the preloaded compute module and saves 16 bytes per visible instance. Reusing static draw records during camera changes adds 425 compressed bytes to the shared Scene3D module. The runtime keeps focus on moved inputs and ignores superseded form responses (+203 compressed bytes). Wave 18+19 adds owned WebGPU prepared-material uniform snapshots, ASTC/ETC2/BC7 compressed mip streaming, and Basis fallback object-URL revocation (+245 compressed bytes on demand). Waves 20-36 add HDR/EDR calibration, optics/DOF/dual-Kawase bloom, TAAU validation, DAG/material-table/GI/NRC transport, and opt-in frontier orchestration hooks. Wave 37 adds opt-in live frontier WebGPU dispatch hooks (software rasterizer, VisBuffer tile classification, Radiance Cascades GI, Optics AgX/PBR Neutral tonemap, and FrameGraph telemetry) to the deferred WebGPU lazy chunk (+0 B eager on any route). Wave 38 adds client lazy-chunk detection for the four frontier chunks, live OffscreenCanvas worker transport (+108 B compressed on Scene3D routes only, +0 B on all non-Scene3D routes), and deferred WebGPU VisBuffer/VSM/NRC/cloud/optics upgrades. The packed WebGL renderer draws crowd colours, second texture coordinates, more than eight lights, 2D culling and terrain again, and WebGPU static models read their second texture coordinates (+0.3 KB compressed on demand)."
       },
       "/docs/getting-started/": {
         "limits": {
           "cssWireBytes": 256,
-          "frameworkJsWireBytes": 68890,
+          "frameworkJsWireBytes": 44896,
           "htmlWireBytes": 13733,
           "imageWireBytes": 48647,
           "inlineScriptBytes": 256,
-          "jsWireBytes": 68887,
-          "lazyJsWireBytes": 9020,
+          "jsWireBytes": 44896,
+          "lazyJsWireBytes": 34867,
           "requests": 8,
-          "totalWireBytes": 190707,
-          "wasmWireBytes": 256
-        },
-        "require": [
-          "html-compressed",
-          "assets-compressed",
-          "no-cookie",
-          "immutable-hashed",
-          "runtime-hashed",
-          "no-inline-runtime",
-          "html-shareable"
-        ]
-      },
-      "/docs/islands/": {
-        "limits": {
-          "cssWireBytes": 256,
-          "frameworkJsWireBytes": 90962,
-          "htmlWireBytes": 15256,
-          "imageWireBytes": 256,
-          "inlineScriptBytes": 256,
-          "jsWireBytes": 90962,
-          "lazyJsWireBytes": 9020,
-          "requests": 9,
-          "totalWireBytes": 165792,
-          "wasmWireBytes": 256
-        },
-        "require": [
-          "html-compressed",
-          "assets-compressed",
-          "no-cookie",
-          "immutable-hashed",
-          "runtime-hashed",
-          "no-inline-runtime",
-          "html-shareable"
-        ]
-      },
-      "/performance/": {
-        "limits": {
-          "cssWireBytes": 256,
-          "frameworkJsWireBytes": 26111,
-          "htmlWireBytes": 12723,
-          "imageWireBytes": 256,
-          "inlineScriptBytes": 256,
-          "jsWireBytes": 26111,
-          "lazyJsWireBytes": 9020,
-          "requests": 6,
-          "totalWireBytes": 98584,
+          "totalWireBytes": 166383,
           "wasmWireBytes": 256
         },
         "require": [
@@ -212,6 +173,64 @@
           "no-inline-runtime",
           "html-shareable"
         ],
+        "raise": {
+          "lazyJsWireBytes": "The navigation script loads with the first in-page navigation now, not with every first visit. The first load falls by about 22 KB, and the on-demand script grows from 9 KB to 34 KB (Brotli)."
+        }
+      },
+      "/docs/islands/": {
+        "limits": {
+          "cssWireBytes": 256,
+          "frameworkJsWireBytes": 68978,
+          "htmlWireBytes": 15256,
+          "imageWireBytes": 256,
+          "inlineScriptBytes": 256,
+          "jsWireBytes": 67081,
+          "lazyJsWireBytes": 34867,
+          "requests": 10,
+          "totalWireBytes": 141509,
+          "wasmWireBytes": 2107
+        },
+        "require": [
+          "html-compressed",
+          "assets-compressed",
+          "no-cookie",
+          "immutable-hashed",
+          "runtime-hashed",
+          "no-inline-runtime",
+          "html-shareable"
+        ],
+        "raise": {
+          "frameworkJsWireBytes": "The page names its compiled island's own module (1.8 KB) in the HTML now, so that it starts loading earlier. The browser fetched it later before, where this measurement did not see it.",
+          "lazyJsWireBytes": "The navigation script loads with the first in-page navigation now, not with every first visit. The first load falls by about 22 KB, and the on-demand script grows from 9 KB to 34 KB (Brotli).",
+          "requests": "The page names its compiled island's own module (1.8 KB) in the HTML now, so that it starts loading earlier. The browser fetched it later before, where this measurement did not see it.",
+          "wasmWireBytes": "The page names its compiled island's own module (1.8 KB) in the HTML now, so that it starts loading earlier. The browser fetched it later before, where this measurement did not see it."
+        }
+      },
+      "/performance/": {
+        "limits": {
+          "cssWireBytes": 256,
+          "frameworkJsWireBytes": 3645,
+          "htmlWireBytes": 12723,
+          "imageWireBytes": 256,
+          "inlineScriptBytes": 256,
+          "jsWireBytes": 3645,
+          "lazyJsWireBytes": 34867,
+          "requests": 6,
+          "totalWireBytes": 75471,
+          "wasmWireBytes": 256
+        },
+        "require": [
+          "html-compressed",
+          "assets-compressed",
+          "no-cookie",
+          "immutable-hashed",
+          "runtime-hashed",
+          "no-inline-runtime",
+          "html-shareable"
+        ],
+        "raise": {
+          "lazyJsWireBytes": "The navigation script loads with the first in-page navigation now, not with every first visit. The first load falls by about 22 KB, and the on-demand script grows from 9 KB to 34 KB (Brotli)."
+        },
         "raiseReason": "Wave 18 caps navigation beacon dedup history and clears aborted DOM scopes (+68 compressed bytes in the navigation runtime)."
       }
     },
@@ -219,14 +238,14 @@
       "/": {
         "limits": {
           "cssWireBytes": 1367,
-          "frameworkJsWireBytes": 26111,
+          "frameworkJsWireBytes": 3645,
           "htmlWireBytes": 1733,
           "imageWireBytes": 256,
           "inlineScriptBytes": 256,
-          "jsWireBytes": 26111,
-          "lazyJsWireBytes": 9020,
+          "jsWireBytes": 3645,
+          "lazyJsWireBytes": 34867,
           "requests": 4,
-          "totalWireBytes": 28727,
+          "totalWireBytes": 6321,
           "wasmWireBytes": 256
         },
         "require": [
@@ -238,20 +257,23 @@
           "no-inline-runtime",
           "html-shareable"
         ],
+        "raise": {
+          "lazyJsWireBytes": "The navigation script loads with the first in-page navigation now, not with every first visit. The first load falls by about 22 KB, and the on-demand script grows from 9 KB to 34 KB (Brotli)."
+        },
         "raiseReason": "Wave 18 caps navigation beacon dedup history and clears aborted DOM scopes (+68 compressed bytes in the navigation runtime)."
       },
       "/counter/": {
         "limits": {
           "cssWireBytes": 1367,
-          "frameworkJsWireBytes": 90962,
+          "frameworkJsWireBytes": 16376,
           "htmlWireBytes": 1544,
           "imageWireBytes": 256,
           "inlineScriptBytes": 256,
-          "jsWireBytes": 90962,
-          "lazyJsWireBytes": 9020,
-          "requests": 7,
-          "totalWireBytes": 93421,
-          "wasmWireBytes": 256
+          "jsWireBytes": 14511,
+          "lazyJsWireBytes": 39109,
+          "requests": 6,
+          "totalWireBytes": 18846,
+          "wasmWireBytes": 2075
         },
         "require": [
           "html-compressed",
@@ -261,19 +283,26 @@
           "runtime-hashed",
           "no-inline-runtime",
           "html-shareable"
-        ]
+        ],
+        "raise": {
+          "frameworkJsWireBytes": "The page names its compiled island's own module (1.8 KB) in the HTML now, so that it starts loading earlier. The browser fetched it later before, where this measurement did not see it.",
+          "lazyJsWireBytes": "The navigation script and the full island runtime load on demand now. The first load falls from 90 KB to under 19 KB, and the on-demand script grows from 9 KB to 38 KB (Brotli).",
+          "requests": "The page names its compiled island's own module (1.8 KB) in the HTML now, so that it starts loading earlier. The browser fetched it later before, where this measurement did not see it.",
+          "totalWireBytes": "The page names its compiled island's own module (1.8 KB) in the HTML now, so that it starts loading earlier. The browser fetched it later before, where this measurement did not see it.",
+          "wasmWireBytes": "The page names its compiled island's own module (1.8 KB) in the HTML now, so that it starts loading earlier. The browser fetched it later before, where this measurement did not see it."
+        }
       },
       "/stack/": {
         "limits": {
           "cssWireBytes": 1367,
-          "frameworkJsWireBytes": 26111,
+          "frameworkJsWireBytes": 3645,
           "htmlWireBytes": 1261,
           "imageWireBytes": 256,
           "inlineScriptBytes": 256,
-          "jsWireBytes": 26111,
-          "lazyJsWireBytes": 9020,
+          "jsWireBytes": 3645,
+          "lazyJsWireBytes": 34867,
           "requests": 4,
-          "totalWireBytes": 28244,
+          "totalWireBytes": 5807,
           "wasmWireBytes": 256
         },
         "require": [
@@ -285,6 +314,9 @@
           "no-inline-runtime",
           "html-shareable"
         ],
+        "raise": {
+          "lazyJsWireBytes": "The navigation script loads with the first in-page navigation now, not with every first visit. The first load falls by about 22 KB, and the on-demand script grows from 9 KB to 34 KB (Brotli)."
+        },
         "raiseReason": "Wave 18 caps navigation beacon dedup history and clears aborted DOM scopes (+68 compressed bytes in the navigation runtime)."
       }
     }

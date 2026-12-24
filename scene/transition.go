@@ -81,6 +81,10 @@ func normalizeLive(events []string) []string {
 }
 
 // MeshProps is a partial mesh prop bag used for transition enter/exit states.
+// A nil field keeps the node's value. A set field replaces it, including the
+// zero components of Position, Rotation, Spin and Drift. In Scale a zero
+// component keeps the current one, as everywhere else; use Zero for a scale
+// of 0. The other state types follow the same rule.
 type MeshProps struct {
 	Kind          *string
 	Size          *float64
@@ -137,6 +141,8 @@ type InstancedMeshProps struct {
 }
 
 // ComputeParticlesProps is a partial compute-particles prop bag used for transition states.
+// Emitter, Material and Forces are plain structs, so their zero numbers keep
+// the current value; Zero asks for 0.
 type ComputeParticlesProps struct {
 	Count    *int
 	Emitter  *ParticleEmitter
@@ -336,7 +342,13 @@ func (props *ComputeParticlesProps) legacyProps() map[string]any {
 	if props.Emitter != nil {
 		emitter := map[string]any{}
 		setString(emitter, "kind", strings.TrimSpace(props.Emitter.Kind))
-		setVector3Ptr(emitter, "", &props.Emitter.Position)
+		position, rotation, spin := props.Emitter.Position, props.Emitter.Rotation, props.Emitter.Spin
+		setVector(emitter, "", position.X, position.Y, position.Z)
+		setVector(emitter, "rotation", rotation.X, rotation.Y, rotation.Z)
+		setVector(emitter, "spin", spin.X, spin.Y, spin.Z)
+		if props.Emitter.Once {
+			emitter["once"] = true
+		}
 		setNumeric(emitter, "radius", props.Emitter.Radius)
 		setNumeric(emitter, "rate", props.Emitter.Rate)
 		setNumeric(emitter, "lifetime", props.Emitter.Lifetime)
@@ -352,7 +364,7 @@ func (props *ComputeParticlesProps) legacyProps() map[string]any {
 			setString(recordForce, "kind", strings.TrimSpace(force.Kind))
 			setNumeric(recordForce, "strength", force.Strength)
 			setNumeric(recordForce, "frequency", force.Frequency)
-			setVector3Ptr(recordForce, "", &force.Direction)
+			setVector(recordForce, "", force.Direction.X, force.Direction.Y, force.Direction.Z)
 			forces = append(forces, trimEmptyRecord(recordForce))
 		}
 		record["forces"] = forces
@@ -368,6 +380,8 @@ func (props *ComputeParticlesProps) legacyProps() map[string]any {
 		setNumeric(material, "opacityEnd", props.Material.OpacityEnd)
 		setString(material, "blendMode", strings.TrimSpace(string(props.Material.BlendMode)))
 		setNumeric(material, "softDistance", props.Material.SoftDistance)
+		setNumeric(material, "minPixelSize", props.Material.MinPixelSize)
+		setNumeric(material, "maxPixelSize", props.Material.MaxPixelSize)
 		if props.Material.Attenuation {
 			material["attenuation"] = true
 		}
@@ -542,52 +556,50 @@ func setIntPtr(record map[string]any, key string, value *int) {
 	if record == nil || value == nil {
 		return
 	}
-	setInt(record, key, *value)
+	record[key] = *value
 }
 
+// A state's pointer field is set as a whole: every component is written, so
+// that 0 is a real coordinate and not "keep the current value".
 func setVector3Ptr(record map[string]any, prefix string, value *Vector3) {
 	if record == nil || value == nil {
 		return
 	}
-	if prefix == "" {
-		setNumeric(record, "x", value.X)
-		setNumeric(record, "y", value.Y)
-		setNumeric(record, "z", value.Z)
-		return
+	x, y, z := "x", "y", "z"
+	if prefix != "" {
+		x, y, z = prefix+"X", prefix+"Y", prefix+"Z"
 	}
-	prefix = strings.TrimSpace(prefix)
-	if prefix == "" {
-		return
-	}
-	setNumeric(record, prefix+"X", value.X)
-	setNumeric(record, prefix+"Y", value.Y)
-	setNumeric(record, prefix+"Z", value.Z)
+	record[x], record[y], record[z] = value.X, value.Y, value.Z
 }
 
 func setEulerPtr(record map[string]any, prefix string, value *Euler) {
-	if record == nil || value == nil {
+	if value == nil {
 		return
 	}
 	if prefix == "" {
-		setNumeric(record, "rotationX", value.X)
-		setNumeric(record, "rotationY", value.Y)
-		setNumeric(record, "rotationZ", value.Z)
-		return
+		prefix = "rotation"
 	}
-	prefix = strings.TrimSpace(prefix)
-	if prefix == "" {
-		return
-	}
-	setNumeric(record, prefix+"X", value.X)
-	setNumeric(record, prefix+"Y", value.Y)
-	setNumeric(record, prefix+"Z", value.Z)
+	setVector3Ptr(record, prefix, &Vector3{X: value.X, Y: value.Y, Z: value.Z})
 }
 
+// A zero scale component means 1 everywhere in the scene API, so it is left
+// out here too. Zero asks for a scale of 0.
 func setScalePtr(record map[string]any, value *Vector3) {
-	if record == nil || value == nil {
+	if value != nil {
+		setVector(record, "scale", value.X, value.Y, value.Z)
+	}
+}
+
+// setVector writes the non-zero components of a plain (non-pointer) field,
+// whose zero means "not set".
+func setVector(record map[string]any, prefix string, x, y, z float64) {
+	if prefix == "" {
+		setNumeric(record, "x", x)
+		setNumeric(record, "y", y)
+		setNumeric(record, "z", z)
 		return
 	}
-	setNumeric(record, "scaleX", value.X)
-	setNumeric(record, "scaleY", value.Y)
-	setNumeric(record, "scaleZ", value.Z)
+	setNumeric(record, prefix+"X", x)
+	setNumeric(record, prefix+"Y", y)
+	setNumeric(record, prefix+"Z", z)
 }

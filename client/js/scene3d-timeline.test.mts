@@ -183,7 +183,9 @@ test('shared render bundles receive node bindings and release the camera after s
   for (const withTracks of [false, true]) {
     const r = runtime(), state = {}, poses = [], handle = {};
     if (withTracks) vm.runInContext(ts.transpileModule(read('../runtime/motion/track.ts'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, r.context);
-    vm.runInContext(ts.transpileModule(read('../runtime/scene3d/mount-controls.ts'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, r.context);
+    for (const name of ['mount-controls.ts', 'controls-runtime.ts']) {
+      vm.runInContext(ts.transpileModule(read('../runtime/scene3d/' + name), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, r.context);
+    }
     const playback = r.api.playMounted(fixture, state, handle, (_state, commands) => poses.push(plain(commands)), null, () => {}, () => {}, () => true);
     playback.pause(); playback.seek(0.1); r.frame();
     const bundle = { camera: { y: 4, z: 6 }, meshObjects: [{ id: 'piece', y: 1, x: 2 }] };

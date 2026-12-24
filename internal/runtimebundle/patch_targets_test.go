@@ -80,8 +80,7 @@ func TestVertexShadersWriteEveryOutput(t *testing.T) {
 func lostPatchTargets(t *testing.T, dir string) []string {
 	t.Helper()
 	// authored and shipped hold the shaders of the packed chunks before and
-	// after packing. A source in no packed chunk ships as authored. bootstrap.js
-	// repeats the chunk sources unpacked, so it would hide a loss.
+	// after packing. A source in no packed chunk ships as authored.
 	authored, shipped := map[string]bool{}, map[string]bool{}
 	add := func(set map[string]bool, values []string) {
 		for _, value := range values {

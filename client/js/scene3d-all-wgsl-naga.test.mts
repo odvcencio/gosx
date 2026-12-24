@@ -392,6 +392,7 @@ function collectStandaloneAndModuleShaders(collected) {
       tryCall("window.__gosx_scene3d_visbuffer_wgpu_api.wgpuVisBufferRasterWGSL(true)", "visbuffer-raster-pi");
       tryCall("window.__gosx_scene3d_visbuffer_wgpu_api.wgpuVisBufferRasterWGSL(false, true)", "visbuffer-raster-indirect");
       tryCall("window.__gosx_scene3d_visbuffer_wgpu_api.wgpuVisBufferShadeCS()", "visbuffer-shade");
+      tryCall("window.__gosx_scene3d_visbuffer_wgpu_api.wgpuVisBufferShadeCS({ samples: 4 })", "visbuffer-shade-4x");
     }
     if (file === "crowd-wgsl.ts") {
       const frame = "struct FrameUniforms { viewMatrix: mat4x4f, projMatrix: mat4x4f, cameraPos: vec3f, lightCount: u32, viewportWidth: f32, viewportHeight: f32, toneMap: u32, clusteredLighting: u32, };";
@@ -463,9 +464,9 @@ function collectStandaloneAndModuleShaders(collected) {
       const vb = api.getController?.(dev, "rgba16float");
       vb?.prepare?.();
       vb?.dispose?.();
-      for (const specular of [false, true]) {
+      for (const [specular, samples] of [[false, 1], [true, 1], [false, 4]] as const) {
         api.seedForwardPass({ owner: {}, device: dev, pass: dev.createCommandEncoder().beginRenderPass({}),
-          vis: {}, samples: 1, specular, createPipeline: (device, _kind, desc) => device.createRenderPipeline(desc),
+          vis: {}, samples, specular, createPipeline: (device, _kind, desc) => device.createRenderPipeline(desc),
           requirePipeline: pipeline => pipeline });
       }
     });

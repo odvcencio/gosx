@@ -14,8 +14,6 @@ const ROOT = path.join(__dirname, "../..");
 function loadTypeScript() {
   const localPath = path.join(ROOT, "client/runtime/node_modules/typescript");
   if (fs.existsSync(localPath)) return require(localPath);
-  const worktreeFallback = "/home/draco/work/gosx/client/runtime/node_modules/typescript";
-  if (fs.existsSync(worktreeFallback)) return require(worktreeFallback);
   return require("typescript");
 }
 
@@ -421,7 +419,7 @@ test("3. 3D Froxel Volumetrics WGSL shaders, 3D volume pipeline, temporal ping-p
 
   vol.dispose();
   assert.equal(vol.isDisposed(), true);
-  assert.equal(calls.destroyed.length, 10, "4 3D textures + 2 fallback textures + 2 cloud-shadow textures + 2 GPU buffers destroyed on dispose");
+  assert.equal(calls.destroyed.length, 11, "4 3D textures + 2 fallback textures + 2 cloud-shadow textures + 3 GPU buffers destroyed on dispose");
 });
 
 test("4. Volumetric froxel RenderGraph aliases froxel-raw and froxel-integrated across non-overlapping lifetimes", () => {

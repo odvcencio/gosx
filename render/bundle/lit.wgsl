@@ -238,13 +238,13 @@ fn fresnelSchlick(F0 : vec3<f32>, F90 : f32, VdotH : f32) -> vec3<f32> {
   return F0 + (vec3<f32>(F90) - F0) * k;
 }
 
-// Point light distance falloff. A light with a range uses the windowed inverse
-// square law that three.js uses; a light with no range uses the plain inverse
-// power of the decay. Both browser renderers carry this expression unchanged.
+// Point light distance falloff: the inverse power of the decay. A light with a
+// range fades that out to nothing at the range, with the window three.js uses.
+// Both browser renderers carry this expression unchanged.
 fn pointLightAttenuation(dist : f32, range : f32, decay : f32) -> f32 {
   if (range > 0.0) {
     let ratio = clamp(1.0 - pow(dist / range, 4.0), 0.0, 1.0);
-    return ratio * ratio / max(dist * dist, 0.0001);
+    return ratio * ratio / max(pow(dist, decay), 0.0001);
   }
   return 1.0 / max(pow(dist, decay), 0.0001);
 }
@@ -418,7 +418,9 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
     if ((mapFlags & MAP_SHARED_SPEC) != 0u) { specScale = tint.a; }
     // Apply the map before clamping an authored HDR tint to unit reflectance.
     let tinted = min(material.emissive.xyz * tint.rgb, vec3f(1.0)) * specF90;
-    specF0 = select(tinted, specF0, tint.rgb == vec3f(1.0));
+    // One select per channel: Direct3D 12's HLSL has none for a vector condition.
+    specF0 = vec3f(select(tinted.r, specF0.r, tint.r == 1.0),
+      select(tinted.g, specF0.g, tint.g == 1.0), select(tinted.b, specF0.b, tint.b == 1.0));
   }
   specF0 *= specScale;
   specF90 *= specScale;

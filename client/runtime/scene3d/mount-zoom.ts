@@ -6,10 +6,10 @@ function szOpticsReading(camera: any, config: any, factor: number): any {
   const bearing = wrap(-(Number(camera.rotationY) || 0) * 180 / Math.PI);
   let sight: any = null;
   for (const place of (Array.isArray(config.landmarks) ? config.landmarks.slice(0, 256) : [])) {
-    const p = place && place.position;
-    if (!p || ![p.x, p.z, camera.x, camera.z].every(Number.isFinite)) continue;
-    const dx = p.x - camera.x, dz = p.z - camera.z, distance = Math.hypot(dx, dz);
-    const offset = wrap(Math.atan2(dx, -dz) * 180 / Math.PI - bearing + 180) - 180;
+    const p = place && place.position; // Go leaves out zero components, so a missing one is 0.
+    const dx = p ? (p.x ?? 0) - camera.x : NaN, dz = p ? (p.z ?? 0) - camera.z : NaN;
+    if (!Number.isFinite(dx + dz)) continue;
+    const distance = Math.hypot(dx, dz), offset = wrap(Math.atan2(dx, -dz) * 180 / Math.PI - bearing + 180) - 180;
     if (distance < 12 || Math.abs(offset) > 12 || sight && Math.abs(offset) >= Math.abs(sight.offset)) continue;
     sight = { place, distance, offset };
   }

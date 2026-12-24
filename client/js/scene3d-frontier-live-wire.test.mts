@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const require = createRequire(import.meta.url);
+const { readWebGPULazyDispatchSource } = require("./scene3d-lazy-dispatch-source.ts");
 const ts: any = require("../runtime/node_modules/typescript");
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -31,7 +32,7 @@ function executeBridge(relativePath: string, window: any, globals: Record<string
 
 function loadDispatch(window: any): any {
   const context = vm.createContext({ window, Array, Boolean, Object, Promise, Number, Math, Float32Array, Uint32Array, CustomEvent: class CustomEvent {} });
-  vm.runInContext(transpile(readRepoFile("client/runtime/scene3d/webgpu-lazy-feature-dispatch.ts"), "webgpu-lazy-feature-dispatch.ts"), context);
+  vm.runInContext(transpile(readWebGPULazyDispatchSource(), "lazy-dispatch.ts"), context);
   return context;
 }
 
@@ -120,13 +121,6 @@ test("classic frontier bridges publish declared bindings and stay inert when dis
   const rcFallbackView = { id: "rc-fallback-view" };
   const opticsFallbackView = { id: "optics-fallback-view" };
   const fbBindings = makeDeclaredBindings();
-  fbBindings.swRaster.createSWRasterWGPUController = (_device: any, opts: any) => {
-    calls.swInit = opts;
-    return {
-      updateTriangleCount(count: number) { calls.swTriangleCount = count; },
-      dispatch(pass: any, indirectArgs: any) { calls.swDispatch = { pass, indirectArgs }; },
-    };
-  };
   fbBindings.visBufferTile.encodeVisBufferTileClassifiedPass = (ctx: any) => {
     calls.tileEncode = ctx;
     return { classifiedTiles: 6, indirectMaterialPasses: 2 };
@@ -183,13 +177,11 @@ test("classic frontier bridges publish declared bindings and stay inert when dis
   });
   const fbDispatch = loadDispatch(fallbackWindow);
   const fbState = { device, postProcessor: {} };
-  const swOptions = { triangleBuffer: { id: "tri" }, visBuffer: { id: "sw-vis" }, indirectArgsBuffer: { id: "ind" }, triangleCount: 12, width: 32, height: 24 };
-  const preBundle = { environment: { swRaster: { enabled: true, ...swOptions }, visBuffer: { enabled: true, hybridSW: true, tileClassify: true } }, lights: [] };
+  // The visibility buffer owns the software rasterizer: the hook passes it the setting.
+  const preBundle = { environment: { swRaster: { enabled: true }, visBuffer: { enabled: true, hybridSW: true, tileClassify: true } }, lights: [] };
   const preFrame = { bundle: preBundle, width: 32, height: 24, usePostProcessing: true };
   assert.equal(fbDispatch.wgpuLazyPreFrame(fbState, encoder, preBundle, preFrame), visBuffer);
-  assert.equal(calls.swTriangleCount, 12);
-  assert.equal(calls.swDispatch.indirectArgs, swOptions.indirectArgsBuffer);
-  assert.equal(calls.computeEnded, true);
+  assert.equal(calls.visBuffer.swRaster, preBundle.environment.swRaster);
   assert.equal(calls.tileEncode.visTexture, visBuffer.visTexture);
   assert.equal((visBuffer as any).tileClassification.classifiedTiles, 6);
 
@@ -219,19 +211,15 @@ test("classic frontier bridges publish declared bindings and stay inert when dis
   fbDispatch.wgpuLazyOpticsTonemap(fbState, encoder, { ...cachedFrame, bundle: { environment: { toneMapping: "pbr-neutral" } } }, cachedSourceView, opticsFallbackView);
   assert.equal(firstUniformBuffer.destroyed, true, "pipeline changes release the previous uniforms buffer");
 
-  const swDispose: string[] = [];
   const radianceDispose: string[] = [];
   const opticsDispose: string[] = [];
   const owner: any = {
-    _gosxSWRasterController: { controller: { destroy() { swDispose.push("destroy"); } } },
     _gosxRadianceCascadesController: { controller: { dispose() { radianceDispose.push("dispose"); } } },
     _gosxOpticsTonemapPipeline: { uniforms: { destroy() { opticsDispose.push("destroy"); } } },
   };
   fbDispatch.wgpuLazyDispose(owner);
-  assert.deepEqual(swDispose, ["destroy"]);
   assert.deepEqual(radianceDispose, ["dispose"]);
   assert.deepEqual(opticsDispose, ["destroy"]);
-  assert.equal(owner._gosxSWRasterController, null);
   assert.equal(owner._gosxRadianceCascadesController, null);
   assert.equal(owner._gosxOpticsTonemapPipeline, null);
 
@@ -277,9 +265,6 @@ test("high-level frontier frame hook overrides execute in order", () => {
   const opticsView = { id: "optics-output" };
   const visBuffer = { outputView: { id: "visbuffer-color" }, depthView: { id: "visbuffer-depth" } };
   const window: any = {
-    __gosx_scene3d_sw_raster_wgpu_api: {
-      renderSWRasterFrame(context: any) { calls.swRaster = context; return { rendered: true }; },
-    },
     __gosx_scene3d_visbuffer_tile_api: {
       shadeVisBufferTiles(context: any) { calls.tiles = context; return { classifiedTiles: 4, indirectMaterialPasses: 2 }; },
     },
@@ -306,7 +291,7 @@ test("high-level frontier frame hook overrides execute in order", () => {
   const preBundle = { environment: { swRaster: { enabled: true }, visBuffer: { enabled: true, hybridSW: true, tileClassify: true } }, lights: [] };
   const preFrame = { bundle: preBundle, width: 32, height: 24, usePostProcessing: true };
   assert.equal(dispatch.wgpuLazyPreFrame(state, encoder, preBundle, preFrame), visBuffer);
-  assert.ok(calls.swRaster, "software raster runs before hardware VisBuffer");
+  assert.equal(calls.visBuffer.swRaster, preBundle.environment.swRaster, "the visibility buffer gets the software raster setting");
   assert.equal(calls.visBuffer.options.hybridSW, true);
   assert.equal(calls.tiles.visBuffer, visBuffer, "tile classify runs after VisBuffer raster");
   assert.equal((visBuffer as any).tileClassification.classifiedTiles, 4);

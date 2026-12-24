@@ -114,6 +114,7 @@
       surfaceAspectLocation: null,
       surfaceCameraModeLocation: null,
       surfaceOrthoLocation: null,
+      surfaceJitterLocation: null,
       surfaceTintLocation: null,
       surfaceEmissiveLocation: null,
       surfaceTextureLocation: null,
@@ -162,6 +163,7 @@
       result.perspectiveLocation = un(program, "u_use_perspective");
       result.cameraModeLocation = un(program, "u_camera_mode");
       result.orthoLocation = un(program, "u_ortho");
+      result.jitterLocation = un(program, "u_jitter");
     }
     defer(program, initializeprogram);
     function initializeSurface() {
@@ -174,6 +176,7 @@
       result.surfaceAspectLocation = un(surfaceProgram, "u_aspect");
       result.surfaceCameraModeLocation = un(surfaceProgram, "u_camera_mode");
       result.surfaceOrthoLocation = un(surfaceProgram, "u_ortho");
+      result.surfaceJitterLocation = un(surfaceProgram, "u_jitter");
       result.surfaceTintLocation = un(surfaceProgram, "u_tint");
       result.surfaceEmissiveLocation = un(surfaceProgram, "u_emissive");
       result.surfaceTextureLocation = un(surfaceProgram, "u_texture");
@@ -206,11 +209,15 @@
     gl.clear(usePerspective ? resources.colorBufferBit | resources.depthBufferBit : resources.colorBufferBit);
   }
 
-  function applySceneLegacyCamera(gl, canvas, camera, camLoc, rotLoc, aspLoc, modeLoc, orthoLoc) {
+  function applySceneLegacyCamera(gl, canvas, camera, camLoc, rotLoc, aspLoc, modeLoc, orthoLoc, jitterLoc) {
     const aspect = Math.max(0.0001, canvas.width / Math.max(1, canvas.height));
     if (camLoc) gl.uniform4f?.(camLoc, camera.x, camera.y, camera.z, camera.fov);
     if (rotLoc) gl.uniform3f?.(rotLoc, camera.rotationX, camera.rotationY, camera.rotationZ);
     if (aspLoc) gl.uniform1f?.(aspLoc, aspect);
+    // TAA moves the frame by part of a pixel, and the lines move with it. A
+    // uniform keeps its value, so it is written when there is no shift too.
+    const jitter = canvas.clipJitter || [0, 0];
+    if (jitterLoc) gl.uniform2f?.(jitterLoc, jitter[0] || 0, jitter[1] || 0);
     if (modeLoc) gl.uniform1f?.(modeLoc, camera.kind === "orthographic" ? 1 : 0);
     if (orthoLoc && gl.uniform4f) {
       const b = sceneOrthographicBounds(camera, canvas.width, canvas.height);
@@ -220,7 +227,7 @@
 
   function applySceneWebGLUniforms(gl, bundle, canvas, usePerspective, resources) {
     const camera = sceneRenderCamera(bundle && bundle.camera);
-    applySceneLegacyCamera(gl, canvas, camera, resources.cameraLocation, resources.cameraRotationLocation, resources.aspectLocation, resources.cameraModeLocation, resources.orthoLocation);
+    applySceneLegacyCamera(gl, canvas, camera, resources.cameraLocation, resources.cameraRotationLocation, resources.aspectLocation, resources.cameraModeLocation, resources.orthoLocation, resources.jitterLocation);
     if (resources.depthRangeLocation && gl.uniform2f) gl.uniform2f(resources.depthRangeLocation, camera.near, camera.far);
     if (resources.perspectiveLocation) gl.uniform1f?.(resources.perspectiveLocation, usePerspective ? 1 : 0);
   }
@@ -477,7 +484,7 @@
   function applySceneWebGLSurfaceUniforms(gl, bundle, canvas, resources) {
     const camera = sceneRenderCamera(bundle && bundle.camera);
     gl.uniform1i(resources.surfaceOutputLinearLocation, bundle && bundle.outputLinear ? 1 : 0);
-    applySceneLegacyCamera(gl, canvas, camera, resources.surfaceCameraLocation, resources.surfaceCameraRotationLocation, resources.surfaceAspectLocation, resources.surfaceCameraModeLocation, resources.surfaceOrthoLocation);
+    applySceneLegacyCamera(gl, canvas, camera, resources.surfaceCameraLocation, resources.surfaceCameraRotationLocation, resources.surfaceAspectLocation, resources.surfaceCameraModeLocation, resources.surfaceOrthoLocation, resources.surfaceJitterLocation);
     if (resources.surfaceDepthRangeLocation && gl.uniform2f) gl.uniform2f(resources.surfaceDepthRangeLocation, camera.near, camera.far);
   }
 
@@ -868,6 +875,7 @@
     "uniform float u_aspect;",
     "uniform float u_camera_mode;",
     "uniform vec4 u_ortho;",
+    "uniform vec2 u_jitter;",
     "vec3 inverseRotatePoint(vec3 point, vec3 rotation) {",
     "float sinZ = sin(-rotation.z), cosZ = cos(-rotation.z);",
     "point = vec3(point.x * cosZ - point.y * sinZ, point.x * sinZ + point.y * cosZ, point.z);",
@@ -885,12 +893,12 @@
     "float ox = ((local.x - u_ortho.x) / max(u_ortho.y - u_ortho.x, 0.0001)) * 2.0 - 1.0;",
     "float oy = ((local.y - u_ortho.w) / max(u_ortho.z - u_ortho.w, 0.0001)) * 2.0 - 1.0;",
     "float clipDepth = ((depth - nearDepth) / max(farDepth - nearDepth, 0.0001)) * 2.0 - 1.0;",
-    "return vec4(ox, oy, clipDepth, 1.0);",
+    "return vec4(ox, oy, clipDepth, 1.0) + vec4(u_jitter, 0.0, 0.0);",
     "}",
     "float focal = 1.0 / tan(radians(u_camera.w) * 0.5);",
     "float rangeInv = 1.0 / (nearDepth - farDepth);",
     "float clipZ = ((nearDepth + farDepth) * rangeInv) * local.z + (2.0 * nearDepth * farDepth * rangeInv);",
-    "return vec4(local.x * focal / max(u_aspect, 0.0001), local.y * focal, clipZ, depth);",
+    "return vec4(local.x * focal / max(u_aspect, 0.0001), local.y * focal, clipZ, depth) + vec4(u_jitter * depth, 0.0, 0.0);",
     "}",
     "vec4 projectLegacyPoint(vec3 world) { return projectLegacyLocal(vec3(world.x - u_camera.x, world.y - u_camera.y, world.z - u_camera.z)); }",
   ].join("\n");
@@ -1069,6 +1077,7 @@
         viewportLocation: gl.getUniformLocation(program, "u_viewport"),
         cameraModeLocation: gl.getUniformLocation(program, "u_camera_mode"),
         orthoLocation: gl.getUniformLocation(program, "u_ortho"),
+        jitterLocation: gl.getUniformLocation(program, "u_jitter"),
       };
     }
     return typeof scenePBRDeferredProgramInfo === "function"
@@ -1127,7 +1136,7 @@
     gl.useProgram(thickProgram.program);
 
     const camera = sceneRenderCamera(bundle && bundle.camera);
-    applySceneLegacyCamera(gl, canvas, camera, thickProgram.cameraLocation, thickProgram.cameraRotationLocation, thickProgram.aspectLocation, thickProgram.cameraModeLocation, thickProgram.orthoLocation);
+    applySceneLegacyCamera(gl, canvas, camera, thickProgram.cameraLocation, thickProgram.cameraRotationLocation, thickProgram.aspectLocation, thickProgram.cameraModeLocation, thickProgram.orthoLocation, thickProgram.jitterLocation);
     if (thickProgram.depthRangeLocation && gl.uniform2f) gl.uniform2f(thickProgram.depthRangeLocation, camera.near, camera.far);
     if (thickProgram.viewportLocation) gl.uniform2f?.(thickProgram.viewportLocation, canvas.width, canvas.height);
 

@@ -4,16 +4,18 @@
   const fx = (window as any).__gosx_scene3d_depthfx_api;
   if (!fx || !fx.motionBlurPlan) return;
 
-  const VERT = `#version 300 es
+  const GLSL_BLUR_VERT = `#version 300 es
 void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
-  const HEAD = `#version 300 es
+  const GLSL_BLUR_HEAD = `#version 300 es
 precision highp float;
 precision highp int;
 precision highp sampler2D;
 out vec4 fragColor;
 `;
 
-  const VELOCITY = HEAD + `
+  // Alpha 1 marks opaque movers. A translucent reactive mask has alpha 2.
+  // The velocity pass has its own depth, so reject hidden movers here.
+  const GLSL_BLUR_VELOCITY = GLSL_BLUR_HEAD + `
 uniform sampler2D u_depth; uniform sampler2D u_movers;
 uniform mat4 u_invViewProj; uniform mat4 u_prevViewProj;
 uniform vec3 u_eye; uniform vec3 u_forward;
@@ -30,8 +32,6 @@ void main() {
     vec4 prev = u_prevViewProj * vec4(world.xyz, 1.0);
     if (prev.w > 0.0) v = prev.xy / prev.w * 0.5 + 0.5 - uv;
   }
-  // Alpha 1 marks opaque movers. A translucent reactive mask has alpha 2.
-  // The velocity pass has its own depth, so reject hidden movers here.
   if (u_settings.w > 0.5) {
     vec4 mover = texelFetch(u_movers, ivec2(uv * vec2(textureSize(u_movers, 0))), 0);
     if (mover.a > 0.5 && mover.a < 1.5 && abs(mover.b - surfaceW) <= 0.02 * abs(surfaceW) + 0.02) v = mover.xy;
@@ -43,7 +43,7 @@ void main() {
   fragColor = vec4(vp, -dot(world.xyz - u_eye, u_forward), 1.0); // view-space z: negative in front, as the gather expects
 }`;
 
-  const tileSource = (tile: number): string => HEAD + `
+  const tileSource = (tile: number): string => GLSL_BLUR_HEAD + `
 uniform sampler2D u_velocity;
 void main() {
   ivec2 dims = textureSize(u_velocity, 0);
@@ -59,7 +59,7 @@ void main() {
   fragColor = vec4(best, 0.0, 1.0);
 }`;
 
-  const NEIGHBOR = HEAD + `
+  const NEIGHBOR = GLSL_BLUR_HEAD + `
 uniform sampler2D u_tiles;
 void main() {
   ivec2 dims = textureSize(u_tiles, 0);
@@ -73,7 +73,7 @@ void main() {
   fragColor = vec4(best, 0.0, 1.0);
 }`;
 
-  const gatherSource = (tile: number, samples: number): string => HEAD + `
+  const gatherSource = (tile: number, samples: number): string => GLSL_BLUR_HEAD + `
 uniform sampler2D u_color; uniform sampler2D u_velocity; uniform sampler2D u_neighbor;
 const int SAMPLES = ${samples};
 float softDepth(float a, float b, float extent) { return clamp(1.0 - (a - b) / extent, 0.0, 1.0); }
@@ -121,7 +121,7 @@ void main() {
       return shader;
     };
     const program = gl.createProgram();
-    const vs = make(gl.VERTEX_SHADER, VERT), fs = make(gl.FRAGMENT_SHADER, fragment);
+    const vs = make(gl.VERTEX_SHADER, GLSL_BLUR_VERT), fs = make(gl.FRAGMENT_SHADER, fragment);
     gl.attachShader(program, vs); gl.attachShader(program, fs); gl.linkProgram(program);
     gl.deleteShader(vs); gl.deleteShader(fs);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error("motion blur program: " + gl.getProgramInfoLog(program));
@@ -213,7 +213,7 @@ void main() {
         gl.bindVertexArray(vao);
         gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
 
-        const vel = program("velocity", VELOCITY);
+        const vel = program("velocity", GLSL_BLUR_VELOCITY);
         gl.useProgram(vel);
         bind(0, depthTex, vel, "u_depth");
         const movers = frame.velocityView;
@@ -248,8 +248,15 @@ void main() {
       }
     }
 
+    function prepare(effect: any): void {
+      const plan = fx.motionBlurPlan(effect, {}, 1080);
+      if (!supported) return;
+      program("velocity", GLSL_BLUR_VELOCITY); program("tile:" + plan.tile, tileSource(plan.tile));
+      program("neighbor", NEIGHBOR); program("gather:" + plan.tile + ":" + plan.samples, gatherSource(plan.tile, plan.samples));
+    }
+
     return {
-      apply,
+      apply, prepare,
       dispose() {
         disposed = true;
         destroyTargets();

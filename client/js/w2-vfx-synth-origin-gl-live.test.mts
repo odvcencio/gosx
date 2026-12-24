@@ -108,6 +108,7 @@ function makeMockWebGPU() {
             end() { rec.ended = true; },
           };
         },
+        copyTextureToTexture() {},
         finish() { return { ok: true }; },
       };
     },
@@ -449,4 +450,114 @@ test("Live Pipeline IDB Cache: recordPipelines and warmFromCache persist/restore
   assert.equal(devState2.computePipelines.length, 1);
   assert.equal(devState2.shaderModules.length, 3);
   freshCache.close();
+});
+
+test("Live Elio VFX: unset switches stay off, and a changed capacity makes a new system", () => {
+  const ctx = makeSandbox();
+  vm.runInContext(transpile("client/runtime/scene3d/elio-vfx.ts"), ctx, { filename: "elio-vfx.ts" });
+  const api = ctx.window.__gosx_scene3d_elio_vfx_api;
+  const { device, state } = makeMockWebGPU();
+  const owner = {};
+  const step = (config: any) => api.stepAndRenderVFX({ device, owner, colorView: { id: "c" }, dt: 1 / 60, environment: { elioVFX: config } });
+
+  const plain = step({ enabled: true });
+  assert.equal(plain.ribbonRendered, false);
+  assert.equal(plain.clothSimulated, false);
+  assert.equal(plain.indirectDraws, 1);
+  assert.equal(plain.stats.maxParticles, 4096);
+  assert.equal(step({ enabled: true }).system, plain.system);
+
+  const bigger = step({ enabled: true, maxParticles: 8192 });
+  assert.notEqual(bigger.system, plain.system);
+  assert.equal(bigger.stats.maxParticles, 8192);
+  assert.equal(plain.system.stats().disposed, true);
+
+  const full = step({ enabled: true, ribbonTrails: true, xpbdCloth: true, cloth: { columns: 4, rows: 3 } });
+  assert.equal(full.ribbonRendered, true);
+  assert.equal(full.stats.clothVertices, 12);
+  assert.ok(state.computePasses.some((p: any) => p.label.includes("cloth-solve-7")));
+
+  // The birth rate is per second, so half the frame time gives half as many.
+  const born: number[] = [];
+  device.queue.writeBuffer = (...args: any[]) => { if (args[2]?.byteLength === 320) born.push(new Float32Array(args[2])[2]!); };
+  for (const [rate, dt] of [[undefined, 1 / 60], [undefined, 1 / 120], [120, 1 / 30]] as const) {
+    api.stepAndRenderVFX({ device, owner: {}, colorView: { id: "c" }, dt, environment: { elioVFX: { enabled: true, rate } } });
+  }
+  assert.deepEqual(born, [64, 32, 4]);
+
+  // A floor quad, wound upward: cells above are outside, cells below inside.
+  const field = api.meshDistanceField({
+    meshObjects: [{ vertexOffset: 0, vertexCount: 6 }],
+    worldMeshPositions: new Float32Array([-1, 0, -1, -1, 0, 1, 1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0, -1]),
+  }, 16);
+  const distanceAt = (y: number) => {
+    const cell = [0, y, 0].map((v: number, axis: number) => Math.floor((v - field.min[axis]) * field.scale[axis] * 16));
+    return field.data[((cell[2] * 16 + cell[1]) * 16 + cell[0]) * 4 + 3];
+  };
+  assert.ok(distanceAt(0.2) > 0, "above " + distanceAt(0.2));
+  assert.ok(distanceAt(-0.2) < 0, "below " + distanceAt(-0.2));
+});
+
+test("Live Elio Synth: a recipe's records get the asked format and mip levels", () => {
+  const ctx = makeSandbox();
+  vm.runInContext(transpile("client/runtime/scene3d/elio-synth.ts"), ctx, { filename: "elio-synth.ts" });
+  const api = ctx.window.__gosx_scene3d_elio_synth_api;
+  const recipe = { version: 1, name: "cells", nodes: [{ id: "h", op: "voronoi", scale: 4 }], outputs: { heightNode: "h", albedoNode: "h" } };
+  for (const [config, format, levels] of [
+    [{ generateMips: true }, "rgba8unorm-srgb", 7],
+    [{ generateMips: false, format: "rgba16float" }, "rgba16float", 1],
+  ] as const) {
+    const { device, state } = makeMockWebGPU();
+    const record: any = { src: "elio-synth://cells", descriptor: { role: "base-color" } };
+    api.fillTextures(device, new Map([["cells", record]]), { enabled: true, resolution: 64, recipes: [recipe], ...config });
+    const made = (state.textures as any[]).find((texture) => texture.desc.label === "gosx-elio-synth-material");
+    assert.deepEqual([record.loaded, made?.desc.format, made?.desc.mipLevelCount], [true, format, levels]);
+  }
+});
+
+test("Live Elio VFX: the distance volume is built over several frames, also for a mesh that keeps moving", () => {
+  let clock = 0;
+  const ctx = makeSandbox({ performance: { now: () => clock++ } }); // each look at the clock is one millisecond
+  vm.runInContext(transpile("client/runtime/scene3d/elio-vfx.ts"), ctx, { filename: "elio-vfx.ts" });
+  const api = ctx.window.__gosx_scene3d_elio_vfx_api;
+  const { device } = makeMockWebGPU();
+  const uploads: { frame: number; data: Int8Array }[] = [];
+  let frame = 0;
+  Object.assign(device.queue, { writeTexture: (_to: any, data: Int8Array) => { uploads.push({ frame, data: data.slice() }); } });
+
+  // Forty triangles, each slanted across the whole volume.
+  const corners: number[] = [];
+  for (let i = 0; i < 40; i++) corners.push(0, 0, i / 40, 4, 1, i / 40 + 1, 1, 4, i / 40 + 2);
+  const bundle = { meshObjects: [{ vertexOffset: 0, vertexCount: 120 }], worldMeshPositions: new Float32Array(corners) };
+  const first = api.meshDistanceField(bundle, 64);
+
+  const owner = {};
+  for (; frame < 4000 && uploads.length < 2; frame++) {
+    api.stepAndRenderVFX({ device, owner, colorView: { id: "c" }, dt: 1 / 60, time: frame / 60, bundle, environment: { elioVFX: { enabled: true, sdfCollision: true } } });
+    for (let i = 0; i < bundle.worldMeshPositions.length; i += 3) bundle.worldMeshPositions[i]! += 0.001;
+  }
+  assert.equal(uploads.length, 2, "a moving mesh still gets volumes");
+  assert.ok(uploads[0]!.frame > 4, "the first volume took one frame");
+  assert.ok(Buffer.from(uploads[0]!.data.buffer).equals(Buffer.from(first.data.buffer)), "the volume shows the mesh as it was when the build began");
+});
+
+test("Live Elio Synth: a recipe edited live keeps only the textures its materials show", async () => {
+  const ctx = makeSandbox();
+  vm.runInContext(transpile("client/runtime/scene3d/elio-synth.ts"), ctx, { filename: "elio-synth.ts" });
+  const api = ctx.window.__gosx_scene3d_elio_synth_api;
+  const { device, state } = makeMockWebGPU();
+  const recipe = { version: 1, name: "cells", nodes: [{ id: "h", op: "voronoi", scale: 4 }], outputs: { heightNode: "h", albedoNode: "h" } };
+  const records = ["base-color", "normal", "roughness"].map((role) => ({ src: "elio-synth://cells", descriptor: { role }, texture: device.createTexture({ label: "placeholder" }) } as any));
+  const cache = new Map(records.map((record) => [record.descriptor.role, record]));
+  const owner = { device };
+
+  for (let seed = 1; seed <= 8; seed++) {
+    const config = { enabled: true, resolution: 64, generateMips: true, recipes: [{ ...recipe, seed }] };
+    api.ensureSynthesizedMaterials({ owner, device, environment: { elioSynth: config }, config, textureCache: cache });
+    await new Promise((done) => setImmediate(done));
+    assert.deepEqual(state.textures.filter((t: any) => !t.destroyed), records.map((record) => record.texture), "live textures after change " + seed);
+    assert.equal(state.buffers.filter((b: any) => !b.destroyed).length, 0, "live buffers after change " + seed);
+  }
+  // Each change builds the recipe once.
+  assert.equal(state.textures.filter((t: any) => t.desc.label.endsWith("-height")).length, 8);
 });

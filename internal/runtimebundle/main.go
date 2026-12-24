@@ -170,6 +170,7 @@ var outputs = append([]output{
 			sourceFile(runtimeSceneUtilsFile),
 			sourceFile("../runtime/scene3d/instanced-data.ts"),
 			sourceFile(runtimeSceneCoreFile),
+			sourceFile("bootstrap-src/17c-scene-crowd-batch.ts"),
 			sourceFile("bootstrap-src/11-scene-math.ts"),
 			sourceFile("bootstrap-src/11-scene-base64.ts"),
 			sourceFile("bootstrap-src/11a-scene-decompress.ts"),
@@ -201,16 +202,26 @@ var outputs = append([]output{
 			sourceFile("bootstrap-src/16e-scene-webgl-legacy.ts"),
 			sourceFile("../runtime/scene3d/webgl-material.ts"),
 			sourceFile("../runtime/scene3d/webgl-brdf.ts"),
+			sourceFile("../runtime/scene3d/webgl-area-lights.ts"),
 			sourceFile("../runtime/scene3d/webgl-transmission.ts"),
 			sourceFile("../runtime/scene3d/webgl-detail.ts"),
 			sourceFile("../runtime/scene3d/webgl-selena-surface.ts"),
 			sourceFile("../runtime/scene3d/webgl-points.ts"),
 			sourceFile("../runtime/scene3d/webgl-vao-ubo.ts"),
 			sourceFile("../runtime/scene3d/webgl-textures.ts"),
+			sourceFile("../runtime/scene3d/webgl-views.ts"),
+			sourceFile("../runtime/scene3d/webgl-frame.ts"),
+			// The atlas planner, authored casters and fog ship only in the shadows
+			// chunk, which the monolith loads like any other page.
+			sourceFile("../runtime/scene3d/webgl-shadow-atlas.ts"),
 			sourceFile("../runtime/scene3d/webgl.ts"),
 			// The Environment.Ocean passes ship beside the renderer that calls them.
+			sourceFile("../runtime/scene3d/webgl-ocean-host.ts"),
 			sourceFile("../runtime/scene3d/webgl-ocean.ts"),
 			sourceFile("../runtime/scene3d/webgl-reflect.ts"),
+			sourceFile("bootstrap-src/26x-feature-scene3d-webgl-ocean-api.ts"),
+			sourceFile("../runtime/scene3d/webgl-volumetric-fog.ts"),
+			sourceFile("../runtime/scene3d/webgl-warmup.ts"),
 			sourceFile("../runtime/scene3d/webgl-atmosphere.ts"),
 			sourceFile("../runtime/scene3d/webgl-specular-bloom.ts"),
 			sourceFile("../runtime/scene3d/webgl-bloom.ts"),
@@ -238,27 +249,36 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgpu-transmission.ts"),
 			sourceFile("../runtime/scene3d/webgpu-detail.ts"),
 			sourceFile("../runtime/scene3d/webgpu-selena-surface.ts"),
+			sourceFile("../runtime/scene3d/webgpu-material-hooks.ts"),
 			sourceFile("../runtime/scene3d/pipeline-recovery.ts"),
 			sourceFile("../runtime/scene3d/webgpu-selena-textures.ts"),
 			sourceFile("../runtime/scene3d/webgpu-cutaway.ts"),
 			sourceFile("../runtime/scene3d/webgpu-shadows.ts"),
+			sourceFile("../runtime/scene3d/webgpu-shadow-authored.ts"),
+			sourceFile("../runtime/scene3d/webgpu-vsm-forward.ts"),
 			sourceFile("../runtime/scene3d/webgpu-shadow-atlas.ts"),
 			sourceFile("../runtime/scene3d/webgpu-helpers.ts"),
+			sourceFile("../runtime/scene3d/webgpu-present.ts"),
 			sourceFile("bootstrap-src/scene3d-webgpu-water-shaders.ts"),
 			sourceFile("../runtime/scene3d/webgpu-water.ts"),
 			sourceFile("../runtime/scene3d/webgpu-inspector.ts"),
 			sourceFile("../runtime/scene3d/webgpu-timing.ts"),
 			sourceFile("../runtime/scene3d/webgpu-passes.ts"),
+			sourceFile("../runtime/scene3d/webgpu-prepare.ts"),
 			sourceFile("../runtime/scene3d/webgpu-lazy-feature-dispatch.ts"),
+			sourceFile("../runtime/scene3d/webgpu-lazy-feature-scene.ts"),
 			sourceFile("../runtime/scene3d/webgpu-selena-post.ts"),
 			sourceFile("../runtime/scene3d/webgpu-post-shaders.ts"),
 			sourceFile("../runtime/scene3d/webgpu-compose-present-shader.ts"),
 			sourceFile("../runtime/scene3d/webgpu-bloom-bright-shader.ts"),
 			sourceFile("../runtime/scene3d/webgpu-textures.ts"),
 			sourceFile("../runtime/scene3d/webgpu.ts"),
+			sourceFile("../runtime/scene3d/webgpu-post.ts"),
 			sourceFile("bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts"),
+			sourceFile("../runtime/scene3d/webgpu-ocean-host.ts"),
 			sourceFile("../runtime/scene3d/webgpu-ocean.ts"),
 			sourceFile("../runtime/scene3d/webgpu-reflect.ts"),
+			sourceFile("bootstrap-src/26x-feature-scene3d-webgpu-ocean-api.ts"),
 			sourceFile("../runtime/scene3d/webgpu-atmosphere.ts"),
 			sourceFile("../runtime/scene3d/webgpu-specular-bloom.ts"),
 			sourceFile("../runtime/scene3d/webgpu-bloom.ts"),
@@ -269,8 +289,9 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgpu-crowd.ts"),
 			sourceFile("../runtime/scene3d/instanced-cull-kernel.ts"),
 			sourceFile("../runtime/scene3d/compute.ts"),
-			sourceFile("../runtime/scene3d/indirect-instancing.ts"),
 			sourceFile("bootstrap-src/17-scene-input.ts"),
+			sourceFile("bootstrap-src/17a-scene-pointer.ts"),
+			sourceFile("bootstrap-src/17b-scene-input-interactions.ts"),
 			sourceFile("bootstrap-src/18-scene-canvas.ts"),
 			// 19a-scene-ktx2.ts holds the browser KTX2 reader and the block
 			// uploader. It must load BEFORE 19-scene-gltf.js, which reads
@@ -294,6 +315,7 @@ var outputs = append([]output{
 			sourceFile("bootstrap-src/16d-scene-webgl-bridge.ts"),
 			sourceFile("../runtime/scene3d/mount-backend.ts"),
 			sourceFile("../runtime/scene3d/model-pose-data.ts"),
+			sourceFile("../runtime/scene3d/mount-model-live.ts"),
 			sourceFile("../runtime/scene3d/mount-webgl.ts"),
 			sourceFile("../runtime/scene3d/model-looks.ts"),
 			sourceFile("../runtime/scene3d/mount-quality.ts"),
@@ -301,6 +323,8 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/mount-viewport.ts"),
 			sourceFile("../runtime/scene3d/overlay-dom.ts"),
 			sourceFile("../runtime/scene3d/mount-controls.ts"),
+			sourceFile("../runtime/scene3d/scene-motion.ts"),
+			sourceFile("../runtime/scene3d/controls-runtime.ts"),
 			sourceFile("../runtime/scene3d/mount-scene-focus.ts"),
 			sourceFile("../runtime/scene3d/frame-owner.ts"),
 			sourceFile(sceneChunksFile),
@@ -314,6 +338,10 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/geometry-assets.ts"),
 			sourceFile("../runtime/scene3d/mount-lifecycle.ts"),
 			sourceFile("../runtime/scene3d/mount-presentation.ts"),
+			sourceFile("../runtime/scene3d/mount-frame-driver.ts"),
+			sourceFile("../runtime/scene3d/offscreen-worker-mirror.ts"),
+			sourceFile("../runtime/scene3d/mount-offscreen.ts"),
+			sourceFile("../runtime/scene3d/mount-parts.ts"),
 			sourceFile("../runtime/scene3d/mount.ts"),
 			// The 30a..30k set replaces the former single 30-tail.js. The
 			// monolith ships every part, in the original order.
@@ -660,7 +688,6 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/mount-webgl.ts"),
 			sourceFile("../runtime/scene3d/model-looks.ts"),
 			sourceFile("../runtime/scene3d/mount-quality.ts"),
-			sourceFile("../runtime/scene3d/overlays.ts"),
 			sourceFile("../runtime/scene3d/mount-viewport.ts"),
 			sourceFile("../runtime/scene3d/mount-controls.ts"),
 			sourceFile("../runtime/scene3d/mount-scene-focus.ts"),
@@ -674,7 +701,10 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/mount-input.ts"),
 			sourceFile("../runtime/scene3d/geometry-assets.ts"),
 			sourceFile("../runtime/scene3d/mount-lifecycle.ts"),
+			sourceFile("../runtime/scene3d/mount-frame-driver.ts"),
+			sourceFile("../runtime/scene3d/mount-parts.ts"),
 			sourceFile("../runtime/scene3d/mount.ts"),
+			sourceFile("bootstrap-src/26d1-feature-scene3d-parts-bridge.ts"),
 			sourceFile("bootstrap-src/26d-feature-scene3d-suffix.ts"),
 		},
 	},
@@ -748,6 +778,18 @@ var inlineAssets = []output{
 		sources: []source{sourceFile("../runtime/host/patch.ts")}, requires: []string{hostCompatOutput}},
 	{name: "../runtime/host/relay-managed.js",
 		sources: []source{sourceFile("../runtime/host/relay.ts")}, requires: []string{hostCompatOutput}},
+	{name: "../runtime/host/navigation-loader.js",
+		sources: []source{sourceFile("../runtime/host/navigation-loader.ts")}, requires: []string{hostCompatOutput}},
+	{name: "../runtime/host/islands-managed.js", sources: []source{
+		sourceFile("bootstrap-src/26a-island-core-prefix.ts"),
+		sourceFile("bootstrap-src/04-telemetry.ts"),
+		sourceFile(tailEventDelegationFile),
+		sourceFile(tailIslandDisposeFile),
+		sourceFile(tailHydrationFile),
+		sourceFile("../runtime/host/request.ts"),
+		sourceFile("../runtime/host/island-core.ts"),
+		sourceFile("bootstrap-src/26a-island-core-suffix.ts"),
+	}, requires: []string{hostCompatOutput}},
 }
 
 const base64Chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -1370,20 +1412,31 @@ func minifyESBuild(entry output, built builtBundle) (builtBundle, error) {
 // glslPackedChunks and wgslPackedChunks name the chunks whose built-in shaders
 // ship shortened. The other chunks ship shader text as authored.
 var glslPackedChunks = map[string]bool{
+	// bootstrap.js carries the shaders of both backends.
+	"bootstrap.js":                              true,
 	"bootstrap-feature-scene3d-webgl.js":        true,
 	"bootstrap-feature-scene3d-postfx-webgl.js": true,
+	"bootstrap-feature-scene3d-screen-fx.js":    true,
 	"bootstrap-feature-scene3d-crowd.js":        true,
 	"bootstrap-feature-scene3d-terrain.js":      true,
+	"bootstrap-feature-scene3d-shadows.js":      true,
+	"bootstrap-feature-scene3d-webgl-ocean.js":  true,
+	// Its passes draw on both backends.
+	"bootstrap-feature-scene3d-depthfx.js": true,
 }
 
 var wgslPackedChunks = map[string]bool{
+	"bootstrap.js":                                  true,
 	"bootstrap-feature-scene3d-webgpu.js":           true,
 	"bootstrap-feature-scene3d-webgpu-water.js":     true,
+	"bootstrap-feature-scene3d-webgpu-post.js":      true,
 	"bootstrap-feature-scene3d-compute.js":          true,
+	"bootstrap-feature-scene3d-gpu-driven-host.js":  true,
 	"bootstrap-feature-scene3d-postfx-webgpu.js":    true,
 	"bootstrap-feature-scene3d-visbuffer.js":        true,
 	"bootstrap-feature-scene3d-vsm.js":              true,
 	"bootstrap-feature-scene3d-webgpu-crowd.js":     true,
+	"bootstrap-feature-scene3d-webgpu-ocean.js":     true,
 	"bootstrap-feature-scene3d-gi.js":               true,
 	"bootstrap-feature-scene3d-taau.js":             true,
 	"bootstrap-feature-scene3d-hair-sss.js":         true,
@@ -1404,16 +1457,19 @@ var wgslPackedChunks = map[string]bool{
 // TestPackedShadersKeepPatchTargets checks that.
 func packChunkShaders(chunk, code string) string {
 	if glslPackedChunks[chunk] {
-		return packBuiltinGLSL(code)
+		code = packBuiltinGLSL(code)
 	}
 	if wgslPackedChunks[chunk] {
-		return packBuiltinWGSL(code)
+		code = packBuiltinWGSL(code)
 	}
 	return code
 }
 
 func minifyESBuildWithMap(entry output, built builtBundle, needMap bool) (builtBundle, error) {
 	code := built.code
+	if deadFunctionChunks[entry.name] {
+		code = dropDeadFunctions(code)
+	}
 	code = packChunkShaders(entry.name, code)
 	input := code
 	sourcemap := esbuild.SourceMapNone

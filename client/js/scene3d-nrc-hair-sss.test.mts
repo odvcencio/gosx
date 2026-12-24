@@ -127,3 +127,52 @@ test("area lights take arrays and the vectors and shapes that Go sends", () => {
   assert.deepEqual(pack({ kind: "tube", position: [1, 0, 3], direction: new Float32Array([-1, 0, 0]), tangent: [0, 1, 0] }), fromGo);
   assert.deepEqual(pack({}), { vectors: [0, 2, 0, 2, 0, -1, 0, 1, 1, 0, 0], kind: 0 }, "the default hangs overhead and faces down");
 });
+
+test("area lights take the radius, tangent, colour and shape that were asked for", () => {
+  const win = loadClassic("client/runtime/scene3d/hair-sss-wgpu.ts");
+  // The renderer's colour parser, reduced to the two forms used here.
+  win.__gosx_scene3d_api = {
+    sceneColorRGBA: (value: string, fallback: number[]) => value === "#f00" || value === "rgb(255, 0, 0)" ? [1, 0, 0, 1] : fallback,
+  };
+  const api = win.__gosx_scene3d_hair_sss_wgpu_api;
+  const warnings: string[] = [];
+  const warn = console.warn;
+  console.warn = (message: string) => warnings.push(message);
+  try {
+    // Slots: 3 width, 7 height (the radius of a tube), 8..10 tangent, 12..14 colour.
+    for (const [name, light, slots, want] of [
+      ["a tube radius", { shape: "tube", width: 3, radius: 0.12 }, [3, 7], [3, 0.12]],
+      ["a tube radius over its height", { shape: "tube", width: 3, height: 1, radius: 0.5 }, [3, 7], [3, 0.5]],
+      ["a disk radius over its width", { shape: "disk", width: 4, radius: 0.5 }, [3, 7], [1, 1]],
+      ["a tube tangent along its facing", { shape: "tube", tangent: { y: 1 } }, [8, 9, 10], [0, 1, 0]],
+      ["a tube facing along X without a tangent", { shape: "tube", direction: { x: 1 } }, [8, 9, 10], [0, 0, 1]],
+      ["a short hex colour", { color: "#f00" }, [12, 13, 14], [1, 0, 0]],
+      ["an rgb() colour", { color: "rgb(255, 0, 0)" }, [12, 13, 14], [1, 0, 0]],
+      ["a named colour, which is reported", { id: "a", color: "red" }, [12, 13, 14], [1, 1, 1]],
+      ["an unknown shape, which is reported", { id: "b", shape: "hexagon" }, [3, 7], [0.5, 0.5]],
+    ] as const) {
+      const { buffer } = api.packAreaLights([light]);
+      assert.deepEqual(slots.map((slot) => Math.round(buffer[slot] * 1000) / 1000), want, name);
+    }
+    assert.equal(api.packAreaLights(Array.from({ length: 40 }, () => ({}))).count, 32);
+    api.packAreaLights(Array.from({ length: 40 }, () => ({})));
+  } finally {
+    console.warn = warn;
+  }
+  assert.deepEqual(warnings.map((message) => message.replace("[gosx] scene3d area light: ", "")), [
+    '"red" is not a hex or rgb() colour, so the light is white',
+    '"hexagon" is not a shape, so b is drawn as a rectangle',
+    "40 area lights declared; the first 32 are drawn",
+  ]);
+});
+
+test("a shadow-casting area light borrows a dark spot light for its shadow map", () => {
+  const api = loadClassic("client/runtime/scene3d/hair-sss-wgpu.ts").__gosx_scene3d_hair_sss_wgpu_api;
+  const sun = { kind: "directional" };
+  const lights = [sun];
+  assert.equal(api.areaShadowLights(lights, [{}]), lights, "without shadows the list is left alone");
+  const [first, shadow, ...rest] = api.areaShadowLights(lights, [{}, { castShadow: true, position: { y: 3 }, direction: { x: 1 } }]);
+  assert.equal(first, sun);
+  assert.equal(rest.length, 0);
+  assert.deepEqual([shadow.kind, shadow.areaLight, shadow.intensity, shadow.castShadow, shadow.y, shadow.directionX], ["spot", 1, 0, true, 3, 1]);
+});

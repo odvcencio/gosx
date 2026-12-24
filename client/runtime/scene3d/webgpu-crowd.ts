@@ -510,7 +510,7 @@ function sceneWebGPUCrowdSlotLayouts(): any[] {
 function sceneWebGPUCrowdRenderPipeline(device: any, target: any, l: any, pipelines: any, module: (name: string, code: string) => any, motion: boolean, shadow: boolean, blendMode?: string): any {
   const mode = !shadow && (blendMode === "alpha" || blendMode === "additive") ? blendMode : "opaque";
   const name = (shadow ? "shadow-" : "color-") + (motion ? "motion" : "pose") + (mode !== "opaque" ? "-" + mode : "");
-  const key = shadow ? name : name + "|" + target.format + "|" + target.sampleCount + "|" + (target.specular ? 1 : 0);
+  const key = shadow ? name : name + "|" + target.format + "|" + target.sampleCount + "|" + (target.specular ? 1 : 0) + "|" + (target.stage?.entryPoint || "");
   if (pipelines[key]) return pipelines[key];
   return pipelines[key] = wgpuCreateValidatedPipeline(device, "render", {
     label: "gosx-crowd-" + name,
@@ -521,7 +521,7 @@ function sceneWebGPUCrowdRenderPipeline(device: any, target: any, l: any, pipeli
       buffers: (shadow ? [WGPU_SHADOW_VERTEX_LAYOUT[0]] : WGPU_PBR_VERTEX_LAYOUT).concat(sceneWebGPUCrowdSlotLayouts()),
     },
     fragment: shadow ? { module: module("shadow-fragment", WGSL_SHADOW_FRAGMENT), entryPoint: "fragmentMain", targets: [] }
-      : sceneWebGPUColorFragment(module("color-fragment", WGSL_PBR_FRAGMENT), sceneWebGPUColorTarget(target.format, target.specular), wgpuBlendState(mode)),
+      : target.stage ? { ...target.stage, module: module("color-fragment", WGSL_PBR_FRAGMENT) } : sceneWebGPUColorFragment(module("color-fragment", WGSL_PBR_FRAGMENT), sceneWebGPUColorTarget(target.format, target.specular), wgpuBlendState(mode)),
     primitive: { topology: "triangle-list", cullMode: "none", frontFace: "ccw" },
     multisample: { count: shadow ? 1 : Math.max(1, target.sampleCount) },
     depthStencil: { format: "depth24plus", depthWriteEnabled: shadow || mode === "opaque", depthCompare: "less-equal" },
@@ -916,11 +916,11 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
 
   // bind: which list of survivors a draw reads. Slot 0 is the early camera
   // list, 1 the late camera list, 2 and 3 the two shadow lights.
-  function drawBatch(pass: any, state: any, slot: number, shadow: boolean): boolean {
+  function drawBatch(pass: any, state: any, slot: number, shadow: boolean, stage?: any): boolean {
     const record = state.record;
     const motion = state.motion;
     const indexed = record.vertices && record.vertices.indices instanceof Uint32Array && record.vertices.indices.length >= 3;
-    const pipeline = wgpuRequirePipeline(sceneWebGPUCrowdRenderPipeline(device, target, ensureLayouts(), pipelines, module, motion, shadow, record.renderPass));
+    const pipeline = wgpuRequirePipeline(sceneWebGPUCrowdRenderPipeline(device, stage ? { format: "rgba16float", sampleCount: 1, stage } : target, ensureLayouts(), pipelines, module, motion, shadow, record.renderPass));
     pass.setPipeline(pipeline);
     pass.setBindGroup(shadow ? 1 : 2, state.group);
     const attributes = shadow ? [["positions", 3, 0]] : [["positions", 3, 0], ["normals", 3, 1], ["uvs", 2, 2], ["tangents", 4, 3]];
@@ -942,7 +942,7 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
     return true;
   }
 
-  function drawColor(pass: any, frameBindGroup: any, materials: any, slot: number): number {
+  function drawColor(pass: any, frameBindGroup: any, materials: any, slot: number, stage?: any): number {
     if (!frameBatches.length) return 0;
     pass.setBindGroup(0, frameBindGroup);
     let drawn = 0;
@@ -950,7 +950,7 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
       const state = frameBatches[i];
       if (state.hidden) continue;
       pass.setBindGroup(1, hooks.materialGroup(state.record, materials), [0]);
-      if (drawBatch(pass, state, slot, false)) { drawn += 1; counters.draws += 1; }
+      if (drawBatch(pass, state, slot, false, stage)) { drawn += 1; counters.draws += 1; }
     }
     return drawn;
   }
@@ -1009,9 +1009,9 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
       return true;
     },
 
-    // drawColor draws the early (or only) camera list into the main pass.
-    drawColor: function(pass: any, frameBindGroup: any, materials: any): number {
-      return drawColor(pass, frameBindGroup, materials, 0);
+    // drawColor draws the early (or only) camera list; a stage selects the normal and albedo pass.
+    drawColor: function(pass: any, frameBindGroup: any, materials: any, stage?: any): number {
+      return drawColor(pass, frameBindGroup, materials, 0, stage);
     },
 
     // drawShadow draws every shadow-casting batch into one light's pass. The

@@ -2,14 +2,14 @@
 // Silhouettes use the closest neighborhood depth and remove jitter from history UVs.
 // Clear neighborhoods and changed surface depth reject history. The resolve
 // shader and the mover velocity pass live in the TAA motion module.
-function createSceneTemporalHistory(gl: any, post: any) {
+function createSceneTemporalHistory(gl: any, post: any, motionPrograms?: any) {
     var targets: any[] | null = null, program: any = null, failed = false, index = 0, valid = false;
     var width = 0, height = 0, stamp = "";
     var previousProjection = new Float32Array(16);
     var previous = sceneTemporalCameraState(), pending = sceneTemporalCameraState();
     var lastResetReason = "", resets = 0, protectedCache: any[] = [];
-    var jitter = new Float32Array(4), motion = createSceneWebGLMotionVectors(gl), currentProjection: any = null;
-    var motionOnly = false, motionValid = false;
+    var jitter = new Float32Array(4), motion = createSceneWebGLMotionVectors(gl, motionPrograms), currentProjection: any = null;
+    var motionOnly = false, motionValid = false, stillFrames = 0;
     function release() {
         if (targets) { disposeScenePostFBO(gl, targets[0]); disposeScenePostFBO(gl, targets[1]); }
         targets = null; valid = false; index = 0; motion.reset();
@@ -59,7 +59,7 @@ function createSceneTemporalHistory(gl: any, post: any) {
         return valid;
     }
     function drawMotion(bundle: any, helpers: any, sceneTarget?: any) {
-        if (!currentProjection) return null;
+        stillFrames = bundle?.stillFrames || 0; if (!currentProjection) return null;
         var ready = motionOnly ? motionValid : valid;
         var velocity = motion.update(bundle, helpers, sceneTarget && sceneTarget.depthTex || null,
             [currentProjection, pending.view, previousProjection, previous.view], [width, height], ready);
@@ -80,7 +80,7 @@ function createSceneTemporalHistory(gl: any, post: any) {
         var matrices = [currentProjection, sceneInvertOrthonormalView(pending.view), previous.view, previousProjection];
         var uniforms = ["u_projection", "u_inverseView", "u_previousView", "u_previousProjection"];
         for (var m = 0; m < 4; m++) gl.uniformMatrix4fv(location(uniforms[m]), false, matrices[m]);
-        gl.uniform4f(location("u_temporalParams"), Math.max(0, Math.min(0.95, sceneNumber(effect.historyWeight, 0.9))), Math.max(0.5, Math.min(3, sceneNumber(effect.clampGamma, 1))), Math.max(0.0001, Math.min(0.1, sceneNumber(effect.depthThreshold, 0.01))), valid ? 1 : 0);
+        gl.uniform4f(location("u_temporalParams"), Math.max(0, Math.min(0.95, sceneNumber(effect.historyWeight, 0.9))), Math.max(0.5, Math.min(3, sceneNumber(effect.clampGamma, 1))), Math.max(0.0001, Math.min(0.1, sceneNumber(effect.depthThreshold, 0.01))), valid ? 1 + stillFrames : 0);
         gl.uniform4fv(location("u_temporalJitter"), jitter);
         motion.bindResolve(program.program);
         drawSceneFullscreenQuad(gl, post.vao);
@@ -88,7 +88,7 @@ function createSceneTemporalHistory(gl: any, post: any) {
         post.copyDepth(source, output, width, height);
         // Motion uses the rendered projection, invalidation the pre-jitter snapshot.
         previousProjection.set(currentProjection);
-        var old = previous; previous = pending; pending = old;
+        var old = previous; previous = pending; pending = old; previous.still = stillFrames > 0;
         jitter.copyWithin(2, 0); valid = true; index++;
         return output.colorTex;
     }

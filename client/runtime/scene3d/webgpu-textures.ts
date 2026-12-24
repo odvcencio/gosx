@@ -1,4 +1,3 @@
-  const wgpuBasisKey = Symbol.for("gosx.scene3d.gltf.basis.v1");
   type WgpuBasisTarget = "bc7" | "astc4x4" | "etc2rgba";
   type WgpuBasisSource = {
     id: number;
@@ -312,7 +311,7 @@
       colorSpace: t(descriptor.colorSpace)
         .toLowerCase()
         || String(fallbackColorSpace || "linear"),
-      view: t(descriptor.view).toLowerCase() || "2d",
+      view: t(descriptor.view).toLowerCase() || "2d", channels: descriptor.channels,
       format: t(descriptor.format).toLowerCase(),
       mipLevels: Math.max(0, Math.floor(sceneNumber(descriptor.mipLevels, 0))),
       width: Math.max(0, Math.floor(sceneNumber(descriptor.width, 0))),
@@ -332,7 +331,7 @@
       descriptor.uri,
       descriptor.role,
       descriptor.colorSpace,
-      descriptor.view,
+      descriptor.view, descriptor.channels,
       descriptor.format,
       descriptor.width,
       descriptor.height,
@@ -361,33 +360,33 @@
   }
   // Owner-keyed mip pipeline cache (falls back to device when owner omitted).
   var wgpuTextureMipCaches = new WeakMap();
-  function wgpuGenerateTextureMips(device: any, texture: any, format: string, levels: number, owner?: any) {
-    if (levels <= 1) return Promise.resolve();
-    var keyOwner = owner || device;
-    var cache = wgpuTextureMipCaches.get(keyOwner);
+  function wgpuTextureMipResources(device: any, format: string, owner?: any) {
+    var keyOwner = owner || device, cache = wgpuTextureMipCaches.get(keyOwner);
     if (!cache) wgpuTextureMipCaches.set(keyOwner, cache = new Map());
     var resources = cache.get(format);
-    var error: any = null;
+    if (!resources) {
+      var layout = wgpuBGL(device, "", [[_fT], [{ sampler: { type: "filtering" } }]]);
+      resources = {
+        layout: layout,
+        sampler: device.createSampler({ minFilter: "linear", magFilter: "linear" }),
+        pipeline: device.createRenderPipeline({
+          label: "gosx-texture-mips-" + format,
+          layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+          vertex: { module: device.createShaderModule({ code: WGSL_POST_VERTEX }), entryPoint: "vertexMain" },
+          fragment: { module: device.createShaderModule({ code: WGSL_POST_BLIT_FRAGMENT }), entryPoint: "fragmentMain", targets: [{ format: format }] },
+          primitive: { topology: "triangle-strip" },
+        }),
+      };
+      cache.set(format, resources);
+    }
+    return { cache: cache, resources: resources };
+  }
+  function wgpuGenerateTextureMips(device: any, texture: any, format: string, levels: number, owner?: any) {
+    if (levels <= 1) return Promise.resolve();
+    var cache: any, resources: any, error: any = null;
     device.pushErrorScope("validation");
     try {
-      if (!resources) {
-        var layout = wgpuBGL(device, "", [[_fT], [{ sampler: { type: "filtering" } }]]);
-
-
-
-        resources = {
-          layout: layout,
-          sampler: device.createSampler({ minFilter: "linear", magFilter: "linear" }),
-          pipeline: device.createRenderPipeline({
-            label: "gosx-texture-mips-" + format,
-            layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
-            vertex: { module: device.createShaderModule({ code: WGSL_POST_VERTEX }), entryPoint: "vertexMain" },
-            fragment: { module: device.createShaderModule({ code: WGSL_POST_BLIT_FRAGMENT }), entryPoint: "fragmentMain", targets: [{ format: format }] },
-            primitive: { topology: "triangle-strip" },
-          }),
-        };
-        cache.set(format, resources);
-      }
+      ({ cache, resources } = wgpuTextureMipResources(device, format, owner));
       var encoder = device.createCommandEncoder({ label: "gosx-texture-mips" });
       for (var level = 1; level < levels; level++) {
         var group = device.createBindGroup({ layout: resources.layout, entries: [
@@ -552,7 +551,7 @@
   }
   function wgpuStartTextureLoad(device: any, record: any) {
     var descriptor = record.descriptor, key = record.basisFallbackURL || record.src;
-    var cube = descriptor.view === "cube";
+    var cube = descriptor.view === "cube"; if (key.indexOf("elio-synth:") === 0) return record; // the synthesizer fills it
     if (typeof wgpuLoadHDRTexture === "function" && wgpuLoadHDRTexture(device, record)) return record;
     var skipBasis = !!record.basisFallbackAttempted;
     if (typeof wgpuStartBasisOrKTX2Load === "function" ? wgpuStartBasisOrKTX2Load(device, record) : (!skipBasis && typeof wgpuStartKTX2Load === "function" && wgpuStartKTX2Load(device, record))) return record;
@@ -579,7 +578,7 @@
           var imagePromise = Promise.resolve(htmlCanvas);
         } else if (typeof createImageBitmap === "function") {
           var bitmapOptions = needsUnpremultipliedAlpha ? { premultiplyAlpha: "none" } : undefined;
-          imagePromise = createImageBitmap(image, bitmapOptions as any) as any;
+          imagePromise = createImageBitmap(sceneTextureChannelSource(image, descriptor), bitmapOptions as any) as any;
         }
         if (imagePromise) {
           imagePromise.then(async function(bitmap) {

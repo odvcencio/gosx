@@ -261,7 +261,7 @@ test("settling WebGPU has no extra animation-frame boundary", async () => {
   const api = sourceSection("../runtime/scene3d/mount-webgl.ts", "  async function ensurePreferredWebGPUBackend", "  function ensureWebGLFeatureLoaded", vm.createContext({
     window: { __gosx_scene3d_webgpu_probe_ready: async () => { preparation.push("probe"); return true; } },
     sceneCapabilityWebGPUPreference: () => "prefer",
-    sceneNeedsWebGLForWebGPUCoverage: () => false,
+    sceneNeedsWebGLForWebGPUCoverage: () => false, sceneNeedsWebGPUPost: () => false,
     ensureWebGPUFeatureLoaded: async () => { preparation.push("load"); },
     sceneWebGPUAvailable: () => true, sceneNextFrame: async () => { frames++; },
   }));
@@ -359,4 +359,146 @@ test("the WebGL texture key cache checks every sampler, image and Basis field", 
   for(let i=0;i<300;i++)ctx.scenePBRTextureCacheKey({...d,uri:"pose"+i},cache);
   ctx.textureCache=cache;
   assert.ok(vm.runInContext("scenePBRTextureKeyTables.get(textureCache).size",ctx)<=256);
+});
+
+test("a still scene draws once more when its ribbon, crowd or splat file arrives", async () => {
+  const cases = [
+    { name: "ribbon", state: { ribbons: new Map([["trail", {}]]) }, want: ["ribbon-ready"] },
+    { name: "crowd", state: { ribbons: new Map(), environment: { crowds: [{}] } }, want: ["crowd-ready"] },
+    { name: "both", state: { ribbons: new Map([["trail", {}]]), environment: { crowds: [{}] } }, want: ["ribbon-ready", "crowd-ready"] },
+    { name: "splat", state: { splats: [{ id: "cloud" }] }, want: ["splat-ready"] },
+    { name: "none", state: { ribbons: new Map(), environment: {}, splats: [] }, want: [] },
+    { name: "file already there", state: { ribbons: new Map([["trail", {}]]) }, loaded: true, want: [] },
+    { name: "file that cannot be fetched", state: { ribbons: new Map([["trail", {}]]) }, fails: true, want: [] },
+  ];
+  for (const c of cases as any[]) {
+    const redraws: string[] = [], fetched: string[] = [];
+    const ctx = vm.createContext({
+      sceneGatedFeatureAPI: () => c.loaded ? {} : null,
+      ensureSceneGatedFeatureLoaded: (kind: string) => { fetched.push(kind); return c.fails ? Promise.reject(new Error("offline")) : Promise.resolve({}); },
+    });
+    sourceSection("../runtime/scene3d/mount-backend.ts", "function sceneLateContentRedraw", "\n// Temporal anti-aliasing builds", ctx);
+    const check = ctx.sceneLateContentRedraw(c.state, (reason: string) => redraws.push(reason));
+    check();
+    check();
+    assert.deepEqual(redraws, [], c.name + ": no redraw before the file is there");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(redraws, c.want, c.name);
+    assert.equal(fetched.length, c.loaded ? 0 : c.want.length || (c.fails ? 1 : 0), c.name + ": asks once per file");
+  }
+});
+
+test("a still scene draws once more when a file for terrain, waves, particles, shadows or batches arrives", async () => {
+  const lamp = new Map([["lamp", { kind: "point", castShadow: true }]]);
+  const cases: any[] = [
+    { name: "terrain", state: { environment: { terrain: {} } } },
+    { name: "ocean-fft", state: { environment: { ocean: { spectrum: {} } } } },
+    { name: "ocean-fft", state: { computeGraphs: [{}] } },
+    { name: "compute", state: { computeParticles: [{}] } },
+    { name: "compute", state: { instancedMeshes: [{}] } },
+    { name: "shadows", state: { lights: lamp } },
+    { name: "gpu-driven-host", state: { gpuDriven: true } },
+    { name: "", state: { environment: {} } },
+  ];
+  for (const c of cases) {
+    let land: any;
+    const file = new Promise((resolve) => { land = resolve; });
+    const redraws: string[] = [], fetched = new Set<string>();
+    const ctx = vm.createContext({
+      window: {},
+      ensureSceneGatedFeatureLoaded: (kind: string) => { fetched.add(kind); return file; },
+    });
+    sourceSection("../runtime/scene3d/mount-webgl.ts", "function ensureComputeFeatureLoaded", "// Props.shaderWarmup can list", ctx);
+    const ask = () => ctx.requestSceneComputeFeatureIfNeeded(c.state, (reason: string) => redraws.push(reason));
+    ask();
+    ask();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual([...fetched], c.name ? [c.name] : [], c.name + ": asks for the file");
+    assert.deepEqual(redraws, [], c.name + ": no redraw before the file is there");
+    land({});
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(redraws.length, c.name ? 1 : 0, c.name + ": one redraw");
+  }
+});
+
+test("a still scene draws the frames TAA needs after each change, and then stops", () => {
+  const taa = { postEffects: [{ kind: "tonemap" }, { kind: "taa" }] };
+  const cases: any[] = [
+    { name: "taa", state: taa, want: 40 },
+    { name: "taau effect", state: { postEffects: [{ kind: "taau" }] }, want: 40 },
+    { name: "taau environment", state: { postEffects: [], environment: { taau: { enabled: true } } }, want: 40 },
+    { name: "taau off", state: { postEffects: [], environment: { taau: { enabled: false } } }, want: 0 },
+    { name: "fxaa", state: { postEffects: [{ kind: "fxaa" }] }, want: 0 },
+    { name: "no effects", state: {}, want: 0 },
+    { name: "a scene that moves by itself", state: taa, moves: true, want: 0 },
+    { name: "taa switched off in the inspector", state: taa, drawn: [{ kind: "tonemap" }], want: 0 },
+    // A slow device stops once a round is complete after 2 seconds, and after 4 seconds in any case.
+    { name: "taa at 40 ms a frame", state: taa, frameMS: 40, want: 40 },
+    { name: "taa at 70 ms a frame", state: taa, frameMS: 70, want: 32 },
+    { name: "taa at 250 ms a frame", state: taa, frameMS: 250, want: 16 },
+    { name: "taa at 1 s a frame", state: taa, frameMS: 1000, want: 5 },
+    { name: "taa at 5 s a frame", state: taa, frameMS: 5000, want: 1 },
+  ];
+  for (const c of cases) {
+    const ctx = sceneCore();
+    let clock = 1000;
+    ctx.sceneNowMilliseconds = () => clock;
+    ctx.sceneLateContentRedraw = () => () => {};
+    sourceSection("../runtime/scene3d/mount-backend.ts", "const SCENE_TEMPORAL_CLEAR_FRAMES", "\n// A live event can switch on", ctx);
+    let next = "";
+    const ask = ctx.sceneStillFrames(c.state, () => c.drawn || c.state.postEffects, () => !c.moves, (reason: string) => { next = reason; });
+    // Draws a frame for a change, then every frame that was asked for.
+    const drawn = (reason: string) => {
+      const equal: number[] = [];
+      for (next = reason; next && equal.length < 500;) { const now = next; next = ""; equal.push(ask(now)); clock += c.frameMS || 16; assert.equal(c.state._settling, now === "temporal-settle"); }
+      return equal;
+    };
+    for (const change of ["camera", "resize"]) {
+      const equal = drawn(change);
+      assert.equal(equal.length - 1, c.want, c.name + ": frames after a " + change);
+      // The first 8 clear away what moved; then the history holds 1, 2, 3 ... equal frames.
+      assert.deepEqual(equal.filter((n) => n > 0), Array.from({ length: Math.max(0, c.want - 8) }, (_, i) => i + 1), c.name);
+    }
+  }
+});
+
+test("frames in which only the traced picture improves count as settling while the scene is still", () => {
+  const ctx = sceneCore();
+  ctx.sceneNowMilliseconds = () => 0;
+  ctx.sceneLateContentRedraw = () => () => {};
+  sourceSection("../runtime/scene3d/mount-backend.ts", "const SCENE_TEMPORAL_CLEAR_FRAMES", "\n// A live event can switch on", ctx);
+  const state: any = { environment: { pathTracer: { enabled: true } } };
+  let still = true;
+  const asked: string[] = [];
+  const ask = ctx.sceneStillFrames(state, () => [], () => still, (reason: string) => { asked.push(reason); });
+  for (const [reason, moves, settling] of [["camera", false, false], ["temporal-settle", false, true], ["temporal-settle", true, false]] as [string, boolean, boolean][]) {
+    still = !moves;
+    assert.equal(ask(reason), 0);
+    assert.equal(state._settling, settling, `${reason}, ${moves ? "moving" : "still"}`);
+  }
+  assert.deepEqual(asked, [], "the renderer asks for these frames");
+});
+
+test("a WebGL2 renderer without screen-fx is replaced when a live change needs it", async () => {
+  const cases = [
+    { name: "wboit", state: { postEffects: [{ kind: "wboit" }] }, want: 1 },
+    { name: "ssr", state: { postEffects: [{ kind: "ssr" }] }, want: 1 },
+    { name: "glare", state: { environment: { optics: { enabled: true, glare: true } } }, want: 1 },
+    { name: "glare with optics off", state: { environment: { optics: { glare: true } } }, want: 0 },
+    { name: "bloom", state: { postEffects: [{ kind: "bloom" }] }, want: 0 },
+    { name: "already built with it", state: { postEffects: [{ kind: "wboit" }] }, built: {}, want: 0 },
+    { name: "webgpu", state: { postEffects: [{ kind: "wboit" }] }, kind: "webgpu", want: 0 },
+  ];
+  for (const c of cases) {
+    const api = sceneCore();
+    sourceSection("../runtime/scene3d/mount-backend.ts", "function sceneScreenFXLoader", "// A live event can switch on", api);
+    api.ensureSceneGatedFeatureLoaded = () => Promise.resolve();
+    let renderer: any = { kind: c.kind || "webgl", screenFX: c.built }, replaced = 0;
+    const load = api.sceneScreenFXLoader(c.state, () => renderer, () => { replaced++; renderer = { kind: "webgl" }; });
+    load(); load();
+    await new Promise(resolve => setImmediate(resolve));
+    load();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(replaced, c.want, c.name);
+  }
 });

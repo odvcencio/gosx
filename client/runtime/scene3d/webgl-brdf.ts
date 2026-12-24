@@ -326,15 +326,12 @@ vec3 gosxRectLTCSpecular(vec3 n, vec3 v, vec3 d, vec3 w, vec3 h, float rough, ve
     return (f0rgb * fit[2].x + (vec3(f90) - f0rgb) * fit[2].y) * gosxRectForm(edges, vec3(0,0,1));
 }
 #endif
-vec3 gosxRectLight(vec3 d, vec3 dir, vec2 size, vec3 n, vec3 v, vec3 base, vec3 through,
+// A rectangle at d from the surface, facing dir, with half edges w and h.
+vec3 gosxQuadLight(vec3 d, vec3 dir, vec3 w, vec3 h, vec3 n, vec3 v, vec3 base, vec3 through,
                    float rough, vec3 f0rgb, float f90, out vec3 spec) {
     spec = vec3(0);
-    dir = dot(dir,dir) > 1e-12 ? normalize(dir) : vec3(0,-1,0);
     float plane = dot(dir,d);
-    if (plane >= 0.0 || min(size.x,size.y) <= 0.0) return spec;
-    vec3 right = normalize(cross(abs(dir.z) > 0.9 ? vec3(1,0,0) : vec3(0,0,1), dir));
-    vec3 up = cross(right, dir);
-    vec3 w = right * (0.5 * size.x), h = up * (0.5 * size.y);
+    if (plane >= 0.0) return spec;
     vec3 edges = gosxRectEdges(d,w,h);
     float ff = gosxRectForm(edges,n);
     vec3 diffuse = base * ff + through * gosxRectForm(edges,-n);
@@ -348,7 +345,8 @@ vec3 gosxRectLight(vec3 d, vec3 dir, vec2 size, vec3 n, vec3 v, vec3 base, vec3 
     vec3 r = reflect(-v,n);
     float denom = dot(dir,r);
     vec3 offset = denom < -1e-5 ? r * (plane / denom) - d : vec3(0);
-    vec2 halfSize = 0.5 * size;
+    vec2 halfSize = vec2(length(w), length(h));
+    vec3 right = w / halfSize.x, up = h / halfSize.y;
     vec2 p = clamp(vec2(dot(offset,right),dot(offset,up)), -halfSize, halfSize);
     vec3 l = normalize(d + right*p.x + up*p.y);
     float nl = dot(n,l);

@@ -39,7 +39,7 @@ func TestWhatAFailedStreamSectionShowsAndLogs(t *testing.T) {
 				var logs bytes.Buffer
 				log.SetOutput(&logs)
 				defer log.SetOutput(os.Stderr)
-				got := resolveDeferredHTML(deferredBlock{resolve: func() (gosx.Node, error) { return gosx.Node{}, tc.err }})
+				got := resolveDeferred(deferredBlock{resolve: func() (gosx.Node, error) { return gosx.Node{}, tc.err }}, nil).html
 				if want := `<div data-gosx-stream-error="true">` + want + `</div>`; got != want {
 					t.Errorf("html = %q, want %q", got, want)
 				}

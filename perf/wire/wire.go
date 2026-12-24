@@ -455,6 +455,19 @@ func scanHTMLWithBase(body []byte, page *url.URL) ([]ref, inlineStats, *url.URL,
 // fetches these after it starts, so they are on the page's load path even
 // though the HTML does not reference them directly. Every string under a key
 // named path, or ending in Ref or Path, whose value is a /gosx/ URL counts.
+// isFrameworkManifestRef reports whether a manifest value points into the
+// framework's /gosx/ tree. A prerendered or exported page writes it relative to
+// the document ("../gosx/..."), and leaving those out hid every island program.
+func isFrameworkManifestRef(value string) bool {
+	if strings.HasPrefix(value, "/gosx/") {
+		return true
+	}
+	for strings.HasPrefix(value, "./") || strings.HasPrefix(value, "../") {
+		value = value[strings.IndexByte(value, '/')+1:]
+	}
+	return strings.HasPrefix(value, "gosx/")
+}
+
 func manifestRefs(text string) []ref {
 	var doc any
 	if err := json.Unmarshal([]byte(text), &doc); err != nil {
@@ -493,7 +506,7 @@ func manifestRefs(text string) []ref {
 				walk(key, item)
 			}
 		case string:
-			if (key == "path" || strings.HasSuffix(key, "Ref") || strings.HasSuffix(key, "Path")) && strings.HasPrefix(t, "/gosx/") {
+			if (key == "path" || strings.HasSuffix(key, "Ref") || strings.HasSuffix(key, "Path")) && isFrameworkManifestRef(t) {
 				out = append(out, ref{href: t, initiator: "manifest"})
 			}
 		}

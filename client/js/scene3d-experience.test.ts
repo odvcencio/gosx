@@ -131,3 +131,32 @@ test('invalid and duplicate-revision presentation requests are ignored',async()=
  f.send({Period:'blue-hour',Revision:2});f.send({Period:'dusk',Revision:2});await tick();assert.equal(f.fetches.length,1);assert.equal(f.fetches[0]!.url.searchParams.get('period'),'blue-hour');
  f.dispose();
 });
+test('a day cycle scales what the scene authored', () => {
+ const run = (environment: any, sun: any) => {
+  const h = harness(), state = { environment, lights: new Map([['sun', sun]]) };
+  const cycle = h.api.cycle({ initialHour: 12, sunLightId: 'sun' }, state, { light: () => 1, environment: () => 1, color: (value: string) => value === '#ff0000' ? [1, 0, 0, 1] : [0, 0, 1, 1] });
+  cycle.advance(0); cycle.advance(1); cycle.advance(1);
+  return { state, cycle };
+ };
+ const plain = run({ envIntensity: 1, sky: { mode: 'physical', intensity: 1, turbidity: 0, rayleigh: 0 }, volumetricFog: { sunIntensity: 2.5 } }, { color: '#f3fbff' });
+ const own = run({ envIntensity: 2, fogColor: '#ff0000', sky: { mode: 'physical', intensity: 2, turbidity: 8, rayleigh: 3 }, volumetricFog: { sunColor: [.5, 0, 0], sunIntensity: 5 } }, { color: '#ff0000' });
+ const near = (a: number, b: number, name: string) => assert.ok(Math.abs(a - b) < 1e-9, `${name}: ${a} != ${b}`);
+ const a = plain.state.environment, b = own.state.environment;
+ for (const [name, got, want] of [['sky', a.sky.intensity, .65], ['turbidity', a.sky.turbidity, 3.5], ['rayleigh', a.sky.rayleigh, 1.2], ['env', a.envIntensity, .85], ['fog sun', a.volumetricFog.sunIntensity, 2.5]] as const) near(got, want, name);
+ assert.equal(a.fogColor, '#99b3b8');
+ // Go sends a fog sun colour only when the scene authored one.
+ for (const [i, want] of [1, 244 / 255, 230 / 255].entries()) near(a.volumetricFog.sunColor[i], want, 'the cycle sun colour');
+ for (const [name, got, want] of [['authored sky', b.sky.intensity, 1.3], ['authored turbidity', b.sky.turbidity, 8], ['authored rayleigh', b.sky.rayleigh, 3], ['authored env', b.envIntensity, 1.7], ['authored fog sun', b.volumetricFog.sunIntensity, 5], ['authored fog sun red', b.volumetricFog.sunColor[0], .5]] as const) near(got, want, name);
+ assert.equal(b.fogColor, '#ff0000');
+ assert.equal(plain.state.lights.get('sun').color, '#fff4e6');
+ assert.equal(own.state.lights.get('sun').color, '#ff0000');
+ // A value authored again while the cycle runs becomes the new base.
+ b.envIntensity = 4; own.cycle.advance(2); near(b.envIntensity, 3.4, 'authored again');
+});
+test('a day cycle moves the lights of a scene without a physical sky', () => {
+ const h = harness(), sun: any = {}, state = { environment: { envIntensity: 1 }, lights: new Map([['sun', sun]]) };
+ const cycle = h.api.cycle({ initialHour: 12, sunLightId: 'sun' }, state);
+ assert.ok(cycle);
+ cycle.advance(0);
+ assert.ok(sun.intensity > 8 && sun.directionY < 0, JSON.stringify(sun));
+});

@@ -25,7 +25,7 @@ const features: { name: string; chunks: string[]; environment: Record<string, un
 ];
 
 for (const { name, chunks, environment, passes } of features) test(`${name} renders through the WebGPU renderer`, async () => {
-  const h = await createBoardWebGPUHarness({ rendererLeaves: chunks });
+  const h = await createBoardWebGPUHarness({ rendererLeaves: [...chunks, "webgpu-post"] });
   try {
     const scene = bundleMeshScene(h.env.context.__gosx_scene3d_api, bundleBoxes(4, 1));
     scene.lights = [{ kind: "directional", directionX: -1, directionY: -2, directionZ: -1, intensity: 1, castShadow: true, color: "#ffffff" }];

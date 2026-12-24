@@ -88,7 +88,8 @@ func (b *Builder) WithCinematicPost(preset PostFXPreset) *Builder {
 	return b
 }
 
-// EnableTurntable starts the built-in orbit-control rotation at speed.
+// EnableTurntable starts the built-in orbit-control rotation at speed, 0.1 to
+// 4. Zero means 0.72.
 func (b *Builder) EnableTurntable(speed float64) *Builder {
 	if b != nil {
 		b.props.AutoRotate = Bool(true)

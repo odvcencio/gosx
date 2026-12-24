@@ -44,7 +44,7 @@ func main() {
 		),
 	}
 	disabledProps := baseProps
-	disabledProps.Environment.VisBuffer = &scene.VisBufferConfig{Enabled: false, HiZOcclusion: true}
+	disabledProps.Environment.VisBuffer = &scene.VisBufferConfig{Enabled: false}
 	disabledProps.Environment.VSM = &scene.VSMConfig{Enabled: false}
 	disabledProps.Environment.GI = &scene.GIConfig{Enabled: false}
 	disabledProps.Environment.PathTracer = &scene.PathTracerConfig{Enabled: false}
@@ -59,7 +59,7 @@ func main() {
 	lazyFeatureProps := scene.Props{
 		Width: 1280, Height: 720,
 		Environment: scene.Environment{
-			VisBuffer:        &scene.VisBufferConfig{Enabled: true, HiZOcclusion: true},
+			VisBuffer:        &scene.VisBufferConfig{Enabled: true},
 			VSM:              &scene.VSMConfig{Enabled: true, VirtualResolution: 8192, PageSize: 128},
 			GI:               &scene.GIConfig{Enabled: true, Mode: "hybrid", CascadeCount: 4},
 			PathTracer:       &scene.PathTracerConfig{Enabled: true, MaxBounces: 4, SVGF: true},
@@ -364,6 +364,30 @@ test("optional-chunks reports missing URLs and failed loads cleanly and allows r
   const retry = await h.api.ensureLazyChunkLoaded("visbuffer");
   assert.equal(retry.status, "loaded");
   assert.equal(h.api.getLazyChunkTelemetry().entries["visbuffer"].status, "loaded");
+});
+
+// The post chain and the ocean were part of the renderer chunks, which have a
+// default address, so a page that writes its own script tags must keep them.
+for (const [key, name] of [["webgpu-post", "the WebGPU post chain"], ["webgl-ocean", "the WebGL2 ocean"], ["webgpu-ocean", "the WebGPU ocean"]]) test(`a page that lists no address for ${name} loads it from the default path`, async () => {
+  const listed: Record<string, string> = { [`data-gosx-scene3d-${key}-url`]: "/assets/part.js", [`data-gosx-scene3d-${key}-integrity`]: "sha384-part" };
+  for (const [name, tag, url, integrity] of [
+    ["no tag", null, `/gosx/bootstrap-feature-scene3d-${key}.js`, ""],
+    ["tag without the address", { dataset: {}, attrs: {} }, `/gosx/bootstrap-feature-scene3d-${key}.js`, ""],
+    ["tag with the address", { dataset: {}, attrs: listed }, "/assets/part.js", "sha384-part"],
+  ] as const) {
+    const h = createHarness(tag, {
+      onAppend(script, win) {
+        win[`__gosx_scene3d_${key.replace("-", "_")}_api`] = { ready: true };
+        script.onload();
+      },
+    });
+    const api = h.api as { ensureLazyChunkLoaded(key: string): Promise<{ status: string; url: string; integrity: string }> };
+    const result = await api.ensureLazyChunkLoaded(key);
+    assert.equal(result.status, "loaded", name);
+    assert.equal(result.url, url, name);
+    assert.equal(result.integrity, integrity, name);
+    assert.equal(h.appendedScripts.length, 1, name);
+  }
 });
 
 test("XR stays opt-in and exposes the compiled stereo session adapter before a gesture", async () => {

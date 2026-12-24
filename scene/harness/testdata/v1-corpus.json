@@ -74,11 +74,11 @@
       "requirement": "Meshopt-compressed buffer views decode, and fail closed with a named diagnostic when the decoder is absent.",
       "targetBackends": ["webgpu", "webgl2"],
       "ciOwners": [
-        {"label": "js-tests-scene3d", "job": "js-tests-scene3d", "step": "Scene3D renderer contract tests", "command": "make test-js-node NODE_TEST_GROUP=scene3d"},
+        {"label": "js-tests-scene3d-b", "job": "js-tests-scene3d-b", "step": "Scene3D renderer contract tests (second third)", "command": "make test-js-node NODE_TEST_GROUP=scene3d-b"},
         {"label": "js-tests-b", "job": "js-tests-b", "step": "JavaScript runtime contract tests (other suites)", "command": "make test-js-node NODE_TEST_GROUP=other"}
       ],
       "evidence": [
-        {"kind": "node-test", "path": "client/js/scene3d-meshopt.test.mts", "contains": "the loader reads a meshopt-compressed GLB as the uncompressed mesh", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-scene3d"},
+        {"kind": "node-test", "path": "client/js/scene3d-meshopt.test.mts", "contains": "the loader reads a meshopt-compressed GLB as the uncompressed mesh", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-scene3d-b"},
         {"kind": "node-test", "path": "client/js/19-scene-gltf.test.mts", "contains": "EXT_meshopt_compression names the extension when its decoder is not loaded", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"}
       ]
     },
@@ -247,7 +247,7 @@
       "requirement": "A mesh marked StaticShadow shades the floor from beyond the cascades' reach on WebGPU, WebGL2 and the native headless renderer, and the layer is drawn again only when the light or a marked mesh changes.",
       "targetBackends": ["webgpu", "webgl2", "headless"],
       "ciOwners": [
-        {"label": "js-tests-scene3d-b", "job": "js-tests-scene3d-b", "step": "Scene3D renderer contract tests (second half)", "command": "make test-js-node NODE_TEST_GROUP=scene3d-b"},
+        {"label": "js-tests-scene3d-b", "job": "js-tests-scene3d-b", "step": "Scene3D renderer contract tests (second third)", "command": "make test-js-node NODE_TEST_GROUP=scene3d-b"},
         {"label": "go-tests", "job": "go-tests", "step": "Non-CLI unit and integration tests", "command": "make test-unit"}
       ],
       "evidence": [

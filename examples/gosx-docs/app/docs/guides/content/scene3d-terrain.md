@@ -147,7 +147,7 @@ Terrain receives the scene's directional and spot shadows, fog and image-based l
 
 ## Scatter
 
-`Scatter` places each species on a jittered grid of `1/sqrt(Density)` meters. A candidate survives when the ground passes the species' height and slope ranges, lies above `WaterLevel + WaterMargin`, is off every `Path`, and a hashed draw passes the product of the `Mask` functions. Every random number is an integer hash of the seed, the species and the grid square, and every float product is rounded explicitly, so the same `Scatter` gives the same placement on every platform. `Placements()` returns it.
+`Scatter` places each species on a jittered grid of `1/sqrt(Density)` meters. A species with more than 4,000,000 candidates over the region (about 15 per square meter on a 512 m square) is left out, and the server logs its name. A candidate survives when the ground passes the species' height and slope ranges, lies above `WaterLevel + WaterMargin`, is off every `Path`, and a hashed draw passes the product of the `Mask` functions. Every random number is an integer hash of the seed, the species and the grid square, and every float product is rounded explicitly, so the same `Scatter` gives the same placement on every platform. `Placements()` returns it.
 
 For drawing, the scatter area is cut into `CellSize` squares (default 64 m). Each cell lowers to one `InstancedMesh` batch per species level, with a distance band: level *i* draws while the camera's distance to the cell centre is below `LODs[i].Distance`, the billboard level (two crossed cards) takes over up to `Billboard.Distance`, and nothing draws beyond. A species with one level and `Distance` 0 draws everywhere as a single batch. `Keep` thins a far level. Transforms ship quantized to 8 bits per lane, about 22 bytes per instance per level.
 
@@ -190,7 +190,7 @@ The terrain, wind and shoreline code ships in its own lazily loaded chunk, `boot
 ## Limits
 
 - One terrain per scene, on `Environment.Terrain`.
-- Terrain receives shadows but does not cast them yet, so hills do not shadow valleys.
+- The terrain casts its shadow with the same level of detail as the picture, so a shadow can change slightly when the camera moves far.
 - Swaying vegetation casts its unswayed shadow.
 - The terrain is not streamed: the whole heightmap is resident on the GPU.
 - Continuous collision detection does not sweep against heightfields, as it does not against triangle meshes; keep fast bodies' steps short.

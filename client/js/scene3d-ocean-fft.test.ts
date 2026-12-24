@@ -40,7 +40,7 @@ const ocean = (extra) => Object.assign({ level: 0, choppiness: 0.6, windDirectio
 const frame = (s, resources, h, env, extra) => s.api.frame(resources, Object.assign({}, h, { environment: { ocean: env }, encoder: h.encoder || h.device.createCommandEncoder() }, extra));
 // The graph's pipelines are created by the first frame and become ready afterwards, as after asynchronous validation.
 const warm = (s, resources, h, env, extra) => { frame(s, resources, h, env, extra); s.settle(); return frame(s, resources, h, env, extra); };
-const surfaceWrites = (s) => s.fake.state.writeBufferCalls.filter((w) => w.buffer.size === 192);
+const surfaceWrites = (s) => s.fake.state.writeBufferCalls.filter((w) => w.buffer.size === 208);
 const lastSurface = (s) => { const w = surfaceWrites(s).pop(); return w ? Array.from(new Float32Array(w.data.buffer || w.data, w.data.byteOffset || 0, 40)) : null; };
 const labels = (pass) => pass.dispatches.map((d) => d.pipeline.label);
 

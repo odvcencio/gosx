@@ -1,5 +1,5 @@
 // WebGPU 3D Froxel Volumetric Fog and God-Rays compute pipeline (window.__gosx_scene3d_volumetrics_wgpu_api).
-interface VolumetricLightInput { kind?: string; position?: number[]; direction?: number[]; color?: number[]; intensity?: number; range?: number; spotAngle?: number; }
+interface VolumetricLightInput { caster?: number; kind?: string; position?: number[]; direction?: number[]; color?: number[]; intensity?: number; range?: number; spotAngle?: number; }
 interface VolumetricDenoiseConfigInput { enabled?: boolean; depthSigma?: number; spatialSigma?: number; radius?: number; strength?: number; }
 interface VolumetricDenoiseConfig { enabled: boolean; depthSigma: number; spatialSigma: number; radius: number; strength: number; }
 interface VolumetricParallelIntegrationPlan { blockSize: number; blockCount: number; grid: [number, number, number]; workgroups: [number, number, number]; }
@@ -22,7 +22,7 @@ interface VolumetricsHostOptions { inlineTiming?: boolean; }
 interface VolumetricsCreateOptions { host?: VolumetricsHostOptions; config?: VolumetricConfigInput; labelPrefix?: string; }
 interface VolumetricsFrameInput {
   host?: VolumetricsHostOptions; config?: VolumetricConfigInput; invViewProj?: Float32Array | number[]; prevViewProj?: Float32Array | number[];
-  cameraPos?: number[]; prevCameraPos?: number[]; depthView?: any; shadowView?: any; shadowSampler?: any; shadowMatrix?: Float32Array | number[];
+  cameraPos?: number[]; prevCameraPos?: number[]; depthView?: any; shadowAtlas?: any; shadowView?: any; shadowSampler?: any; shadowMatrix?: Float32Array | number[];
   viewMatrix?: ArrayLike<number>; shadowSlotData?: Float32Array; cascadeSplits?: ArrayLike<number>;
   shadowLayer?: number; shadowBias?: number; cloudShadowMetadata?: VolumetricCloudShadowInput | null;
   giAmbientRadiance?: number[]; giAmbientIntensity?: number;
@@ -42,7 +42,8 @@ const VOL_UNIFORM_FLOATS = 64;
 // The first 24 floats hold frame data, then the packed ShadowCascades slot and lighting extensions.
 const VOL_SHADOW_SLOT_FLOATS = 100;
 const VOL_LIGHTING_EXTRA_FLOATS = 12;
-const VOL_EXTRA_FLOATS = 24 + VOL_SHADOW_SLOT_FLOATS + VOL_LIGHTING_EXTRA_FLOATS;
+// The last 64 floats name each light's shadow atlas entry.
+const VOL_CASTER_AT = 24 + VOL_SHADOW_SLOT_FLOATS + VOL_LIGHTING_EXTRA_FLOATS, VOL_EXTRA_FLOATS = VOL_CASTER_AT + 64;
 const VOL_DENOISE_FLOATS = 8;
 const VOL_PARALLEL_BLOCK_SIZE = 64;
 
@@ -52,7 +53,7 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     "struct FroxelParams { invViewProj: mat4x4f, prevViewProj: mat4x4f, cameraPos: vec4f, sunDir: vec4f, sunColor: vec4f, ambientColor: vec4f, fogParams: vec4f, gridParams: vec4f, depthParams: vec4f, albedoParams: vec4f, };",
     "struct FroxelExtra { prevCameraPos: vec4f, viewMatrix: mat4x4f, shadowParams: vec4f,",
     "  matrices: array<mat4x4f, 4>, splits: vec4f, cascadeParams: vec4f, scales: vec4f, texel: vec4f,",
-    "  staticMatrix: mat4x4f, staticParams: vec4f, cloudParams: vec4f, cloudMapping: vec4f, giAmbient: vec4f, };",
+    "  staticMatrix: mat4x4f, staticParams: vec4f, cloudParams: vec4f, cloudMapping: vec4f, giAmbient: vec4f, casters: array<vec4f, 16>, };",
     "struct VolumetricLight { posRange: vec4f, colorIntensity: vec4f, dirSpotKind: vec4f, };",
     "fn froxelSliceDepth(s: f32, n: f32, nz: f32, fz: f32, dp: f32) -> f32 { return nz * pow(max(fz / max(nz, 0.001), 1.0001), pow(clamp(s / max(n, 1.0), 0.0, 1.0), max(dp, 0.25))); }",
     "fn froxelSliceFromViewZ(vz: f32, n: f32, nz: f32, fz: f32, dp: f32) -> f32 { let sn = max(nz, 0.001); let sf = max(fz, sn + 0.01); return pow(clamp(log(clamp(vz, sn, sf) / sn) / max(log(sf / sn), 1e-5), 0.0, 1.0), 1.0 / max(dp, 0.25)) * n; }",
@@ -113,6 +114,18 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     "  return factor;",
     "}",
     "fn froxelCloudTransmittance(wp: vec3f) -> f32 { if (extra.cloudParams.x < 0.5) { return 1.0; } let uv = wp.xz * extra.cloudMapping.xy; return clamp(textureSampleLevel(cloudTransmittanceTex, cloudSamp, uv, 0.0).r, 0.0, 1.0); }",
+    "struct FogTile { matrix: mat4x4f, uvRect: vec4f, params: vec4f, }; struct FogCaster { tileStart: u32, tileCount: u32, lightIndex: i32, kind: u32, posRange: vec4f, };",
+    "struct FogAtlas { lightCount: u32, tileCount: u32, atlasTexel: f32, atlasSize: f32, lights: array<FogCaster, 16>, tiles: array<FogTile, 64>, };",
+    "@group(0) @binding(11) var<uniform> atlas: FogAtlas; @group(0) @binding(12) var atlasTex: texture_depth_2d_array;",
+    "fn froxelCasterShadow(i: u32, wp: vec3f) -> f32 { let caster = i32(extra.casters[i / 4u][i % 4u]) - 1;",
+    "for (var a = 0u; a < min(atlas.lightCount, 16u); a++) { let al = atlas.lights[a]; if (al.lightIndex != caster || al.tileCount == 0u) { continue; }",
+    "var tile = al.tileStart; var moved = wp; var bias = atlas.tiles[tile].params.x;",
+    "if (al.kind == 2u) { let d = wp - al.posRange.xyz; let m = abs(d); var face = select(select(4u, 5u, d.z < 0.0), select(2u, 3u, d.y < 0.0), m.y >= m.z); if (m.x >= m.y && m.x >= m.z) { face = select(0u, 1u, d.x < 0.0); } tile += min(face, al.tileCount - 1u); }",
+    "if (al.kind != 0u) { moved = mix(al.posRange.xyz, wp, 1.0 - atlas.tiles[tile].params.x); bias = 0.0; }", // Perspective depth crowds toward far, so a lamp's bias is a part of the distance.
+    "let t = atlas.tiles[tile]; let p = t.matrix * vec4f(moved, 1.0); if (p.w <= 0.0) { return 1.0; }",
+    "let n = p.xyz / p.w; let uv = vec2f(n.x * 0.5 + 0.5, 0.5 - n.y * 0.5); if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || n.z < 0.0 || n.z > 1.0) { return 1.0; }",
+    "return textureSampleCompareLevel(atlasTex, shadowSamp, t.uvRect.xy + uv * t.uvRect.zw, 0, n.z - bias); }",
+    "return 1.0; }",
     "@compute @workgroup_size(4, 4, 4) fn injectMain(@builtin(global_invocation_id) gid: vec3u) {",
     "let dm = textureDimensions(rawOut); if (gid.x >= dm.x || gid.y >= dm.y || gid.z >= dm.z) { return; }",
     "let j = select(0.0, froxelIGN3(vec3f(gid), params.cameraPos.w) - 0.5, params.depthParams.w > 0.5);",
@@ -133,7 +146,7 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     "let lc = min(u32(max(0.0, params.albedoParams.w) + 0.5), 64u);",
     "for (var i = 0u; i < lc; i = i + 1u) { let l = lights[i]; let kw = l.dirSpotKind.w; let ldl = length(l.dirSpotKind.xyz); let lf = select(vec3f(0.0, -1.0, 0.0), l.dirSpotKind.xyz / max(ldl, 1e-6), ldl > 1e-6); var ld = -lf; var at = 1.0;",
     "if (kw < 2.5) { let tl = l.posRange.xyz - wp; let d = length(tl); ld = select(vec3f(0.0, 1.0, 0.0), tl / max(d, 1e-4), d > 1e-4); let rn = clamp(d / max(l.posRange.w, 0.1), 0.0, 1.0); let w = max(0.0, 1.0 - rn * rn * rn * rn); at = (w * w) / (1.0 + d * d); if (kw <= 1.0) { at *= smoothstep(kw - 0.08, kw + 0.08, dot(-ld, lf)); } }",
-    "sct += max(l.colorIntensity.rgb, vec3f(0.0)) * max(0.0, l.colorIntensity.w) * at * froxelHenyeyGreenstein(dot(vd, ld), params.sunColor.w); }",
+    "sct += max(l.colorIntensity.rgb, vec3f(0.0)) * max(0.0, l.colorIntensity.w) * at * froxelHenyeyGreenstein(dot(vd, ld), params.sunColor.w) * froxelCasterShadow(i, wp); }",
     "let inScatter = sct * max(params.albedoParams.rgb, vec3f(0.0)) * dn; let sliceT = smoothstep(0.0, 0.08, (f32(gid.z) + 0.5) / f32(dm.z)); let opticalClamp = mix(0.82, 1.0, sliceT);",
     "textureStore(rawOut, vec3i(gid), vec4f(clamp(select(vec3f(0.0), inScatter * opticalClamp, inScatter == inScatter), vec3f(0.0), vec3f(64.0)), clamp(select(0.0, ex, ex == ex), 0.0, 64.0))); }",
   ].join("\n");
@@ -291,7 +304,7 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
     let lastConfig: VolumetricConfigInput = defaultCfg;
     let prevCam: number[] | undefined;
     let pBuf: any = null, lBuf: any = null, dBuf: any = null, dBufBinding: any = null, lSamp: any = null, sSamp: any = null, kSamp: any = null, cloudSamp: any = null;
-    let fbS: any = null, fbSV: any = null, fbK: any = null, fbKV: any = null, fbD: any = null, fbDV: any = null;
+    let fbS: any = null, fbSV: any = null, fbK: any = null, fbKV: any = null, fbD: any = null, fbDV: any = null, noAtlas: any = null;
     let iL: any = null, iP: any = null, tL: any = null, tP: any = null, rL: any = null, rP: any = null, rpP: any = null, dL: any = null, dP: any = null, cL: any = null, cP: any = null, cFmt = "";
     let cloudL: any = null, cloudP: any = null, cloudT: any = null, cloudV: any = null, cloudFallbackT: any = null, cloudFallbackV: any = null, activeCloudView: any = null;
     let rawT: any = null, rawV: any = null, intT: any = null, intV: any = null, dnT: any = null, dnV: any = null;
@@ -329,6 +342,7 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
       kSamp = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat" });
       cloudSamp = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" });
       fbS = device.createTexture({ label: prefix + "fb-s", dimension: "2d", size: [1, 1, 1], format: "depth32float", usage: tu.TEXTURE_BINDING }); fbSV = fbS.createView({ dimension: "2d-array", arrayLayerCount: 1 });
+      noAtlas = device.createBuffer({ label: prefix + "no-atlas", size: 6672, usage: bu.UNIFORM | bu.COPY_DST });
       fbK = device.createTexture({ label: prefix + "fb-k", dimension: "2d", size: [1, 1, 1], format: "rgba16float", usage: tu.TEXTURE_BINDING }); fbKV = fbK.createView();
       const u = { visibility: C, buffer: { type: "uniform" } }, st3 = { visibility: C, storageTexture: { access: "write-only", format: "rgba16float", viewDimension: "3d" } }, t3 = { visibility: C, texture: { sampleType: "float", viewDimension: "3d" } }, st2 = { visibility: C, storageTexture: { access: "write-only", format: "rgba16float", viewDimension: "2d" } };
       const t2 = { visibility: C, texture: { sampleType: "float", viewDimension: "2d" } }, flt = { visibility: C, sampler: { type: "filtering" } };
@@ -336,7 +350,7 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
         const bgl = device.createBindGroupLayout({ label: prefix + nm, entries: defs.map((o: any, binding: number) => Object.assign({ binding }, o)) });
         return [bgl, device.createComputePipeline({ label: prefix + nm, layout: device.createPipelineLayout({ bindGroupLayouts: [bgl] }), compute: { module: device.createShaderModule({ label: prefix + nm, code }), entryPoint: nm + "Main" } })];
       };
-      [iL, iP] = mk("inject", WGSL_FROXEL_INJECT_COMPUTE, [u, { visibility: C, buffer: { type: "read-only-storage" } }, st3, { visibility: C, texture: { sampleType: "depth", viewDimension: "2d-array" } }, { visibility: C, sampler: { type: "comparison" } }, t2, t2, flt, u, t2, flt]);
+      [iL, iP] = mk("inject", WGSL_FROXEL_INJECT_COMPUTE, [u, { visibility: C, buffer: { type: "read-only-storage" } }, st3, { visibility: C, texture: { sampleType: "depth", viewDimension: "2d-array" } }, { visibility: C, sampler: { type: "comparison" } }, t2, t2, flt, u, t2, flt, u, { visibility: C, texture: { sampleType: "depth", viewDimension: "2d-array" } }]);
       [tL, tP] = mk("temporal", WGSL_FROXEL_TEMPORAL_COMPUTE, [u, t3, t3, flt, st3, u]);
       [rL, rP] = mk("raymarch", WGSL_FROXEL_RAYMARCH_COMPUTE, [u, t3, st3]);
       cloudT = device.createTexture({ label: prefix + "cloud-transmittance", dimension: "2d", size: [256, 256, 1], format: "rgba16float", usage: tu.STORAGE_BINDING | tu.TEXTURE_BINDING });
@@ -374,7 +388,7 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
       const runComp = (nm: string, pipe: any, bgl: any, cache: VolBGCache, resList: any[], wx: number, wy: number, wz: number) =>
         volRunComputePass(encoder, runCtx, { name: nm, pipeline: pipe, layout: bgl, cache, resources: resList, workgroups: [wx, wy, wz] });
       runComp("cloud-shadow", cloudP, cloudL, bgCloud, ["extra", cloudOutput], Math.ceil(cloudDims[0] / 8), Math.ceil(cloudDims[1] / 8), 1);
-      runComp("inject", iP, iL, bgI, [pBuf, lBuf, rawV, sView, sSampArg, skyTrans, skyView, kSamp, "extra", cloudOutput, cloudSamp], gx4, gy4, gz4);
+      runComp("inject", iP, iL, bgI, [pBuf, lBuf, rawV, sView, sSampArg, skyTrans, skyView, kSamp, "extra", cloudOutput, cloudSamp, ...volAtlasResources(frame, noAtlas, fbSV)], gx4, gy4, gz4);
       runComp("temporal", tP, tL, bgT[hi], [pBuf, rawV, readHist, lSamp, writeHist, "extra"], gx4, gy4, gz4);
       let raymarchSrc = writeHist;
       if (denoiseCfg.enabled) {
@@ -412,6 +426,7 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
         prevCam ??= [0, 0, 0];
         prevCam[0] = paramFloats[32]!; prevCam[1] = paramFloats[33]!; prevCam[2] = paramFloats[34]!;
         volPackLights(lightFloats, cfg.lights);
+        volPackCasters(extraFloats, cfg.lights);
         device.queue.writeBuffer(pBuf, 0, paramFloats);
         device.queue.writeBuffer(lBuf, 0, lightFloats);
         if (volNeedsExtraUniforms(fc, frame, extraFloats)) device.queue.writeBuffer(lBuf, VOL_MAX_LIGHTS * 48, extraFloats);
@@ -438,8 +453,8 @@ const VOL_PARALLEL_BLOCK_SIZE = 64;
       dispose: () => {
         if (disposed) return;
         disposed = true; dropVols();
-        volDestroyResources([pBuf, lBuf, dBuf, fbS, fbK, fbD, cloudT, cloudFallbackT, lSamp, sSamp, kSamp, cloudSamp]);
-        pBuf = lBuf = dBuf = dBufBinding = fbS = fbSV = fbK = fbKV = fbD = fbDV = cloudL = cloudP = cloudT = cloudV = cloudFallbackT = cloudFallbackV = activeCloudView = iP = tP = rP = rpP = dP = dL = cP = cloudSamp = null;
+        volDestroyResources([pBuf, lBuf, dBuf, fbS, fbK, fbD, cloudT, cloudFallbackT, lSamp, sSamp, kSamp, cloudSamp, noAtlas]);
+        pBuf = lBuf = dBuf = dBufBinding = fbS = fbSV = fbK = fbKV = fbD = fbDV = cloudL = cloudP = cloudT = cloudV = cloudFallbackT = cloudFallbackV = noAtlas = activeCloudView = iP = tP = rP = rpP = dP = dL = cP = cloudSamp = null;
       },
       isDisposed: () => disposed,
     };
@@ -616,6 +631,14 @@ function volPublishAerialPerspectiveLUT(descriptor: VolumetricAerialPerspectiveL
   sharedAerialPerspectiveLUT = descriptor;
   if (typeof window !== "undefined") (window as any).__gosx_scene3d_aerial_perspective_lut = descriptor;
 }
+function volPackCasters(extra: Float32Array, lights: VolumetricLightInput[] | undefined): void {
+  for (let i = 0; i < 64; i++) extra[VOL_CASTER_AT + i] = lights?.[i]?.caster || 0;
+}
+// The inject pass's atlas block and texture, or blanks without an atlas.
+function volAtlasResources(frame: VolumetricsFrameInput | undefined, block: any, view: any): any[] {
+  const atlas = frame?.shadowAtlas;
+  return [atlas?.uniformBuffer() || block, atlas?.atlasView() || view];
+}
 function volPackLights(out: Float32Array, lights: VolumetricLightInput[] | undefined): void {
   out.fill(0);
   if (!lights?.length) return;
@@ -638,6 +661,7 @@ function volBindGroup(device: any, cache: VolBGCache, layout: any, resources: an
     if (resource === params) resource = { buffer: params, offset: 0, size: VOL_UNIFORM_FLOATS * 4 };
     else if (resource === lights) resource = { buffer: lights, offset: 0, size: VOL_MAX_LIGHTS * 48 };
     else if (resource === "extra") resource = { buffer: lights, offset: VOL_MAX_LIGHTS * 48, size: VOL_EXTRA_FLOATS * 4 };
+    else if (resources.length === 13 && binding === 11) resource = { buffer: resource }; // the inject pass's atlas block
     return { binding, resource };
   }) });
   return cache.bg;
@@ -646,7 +670,7 @@ function volTextureUsage() { return typeof GPUTextureUsage !== "undefined" ? GPU
 function volBufferUsage() { return typeof GPUBufferUsage !== "undefined" ? GPUBufferUsage : { UNIFORM: 64, STORAGE: 128, COPY_DST: 8 }; }
 function volShaderStage() { return typeof GPUShaderStage !== "undefined" ? GPUShaderStage : { COMPUTE: 4, FRAGMENT: 2 }; }
 function volNeedsExtraUniforms(fc: number, frame: VolumetricsFrameInput | undefined, extra: Float32Array) {
-  return fc > 1 || frame?.prevCameraPos || extra[3]! > 0 || extra[22]! > 0 || Boolean(frame?.cloudShadowMetadata || frame?.giAmbientRadiance);
+  return fc > 1 || frame?.prevCameraPos || frame?.shadowAtlas || extra[3]! > 0 || extra[22]! > 0 || Boolean(frame?.cloudShadowMetadata || frame?.giAmbientRadiance);
 }
 function volInlineTiming(frame?: VolumetricsFrameInput, opts?: VolumetricsCreateOptions) {
   return Boolean(frame?.host?.inlineTiming || opts?.host?.inlineTiming);

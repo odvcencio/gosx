@@ -189,6 +189,7 @@ void main() {
       for (let unit = textures.length - 1; unit >= 0; unit--) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, null); }
     }
     return {
+      prepare(): void { program("edges", EDGES); program("weights", WEIGHTS); program("blend", BLEND); },
       // Draws inputTex (srcW x srcH) into targetFBO (null: the canvas) at outW x outH.
       apply(effect: any, inputTex: any, targetFBO: any, srcW: number, srcH: number, outW: number, outH: number): boolean {
         if (!inputTex || failed || srcW < 1 || srcH < 1) return false;

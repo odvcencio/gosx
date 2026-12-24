@@ -17,6 +17,7 @@ interface GPUBVHMaterialInput {
   sheenColor?: number[];
   sheenRoughness?: number;
   anisotropy?: number;
+  anisotropyRotation?: number;
   iridescence?: number;
   iridescenceIOR?: number;
   iridescenceThicknessMax?: number;
@@ -57,6 +58,8 @@ interface GPUBVHPackData {
 interface GPUBVHUploadOptions {
   labelPrefix?: string;
   extraUsage?: number;
+  maxTriangles?: number; // Instances that would pass this count are left out; 0 is no limit.
+  refitDynamic?: boolean; // Refit the tree, rather than rebuild it, while the same meshes only move or deform.
 }
 
 interface GPUBVHBufferSet {
@@ -175,7 +178,7 @@ interface GPUBVHResourceHandle {
     "    pbrParams: vec4f,",             // roughness, metalness, ior, transmission
     "    emissiveColorStrength: vec4f,", // emissive rgb, strength
     "    coatSheen: vec4f,",             // clearcoat, clearcoatRoughness, sheen, sheenRoughness
-    "    sheenColorAniso: vec4f,",       // sheenColor rgb, anisotropy
+    "    sheenColorAniso: vec4f,",       // sheenColor rgb, anisotropy + 4 * rotation in 1/1024 turns
     "    extraLobes: vec4f,",            // iridescence, iridescenceIOR, iridescenceThicknessMax, specularIntensity
     "};",
     "struct BVHHit {",
@@ -242,8 +245,19 @@ interface GPUBVHResourceHandle {
     "    let frontFace = select(0u, 1u, dot(rayDir, geoN) < 0.0);",
     "    if (frontFace == 0u) { geoN = -geoN; n = -n; }",
     "    let up = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(n.y) < 0.99);",
-    "    let tangent = normalize(cross(up, n));",
-    "    let bitangent = cross(n, tangent);",
+    "    var tangent = normalize(cross(up, n));",
+    "    var bitangent = cross(n, tangent);",
+    // Anisotropic highlights follow the texture's u axis, as in the raster.
+    "    let d1 = vec2f(sh.u1 - sh.u0, sh.v1 - sh.v0); let d2 = vec2f(sh.u2 - sh.u0, sh.v2 - sh.v0);",
+    "    let det = d1.x * d2.y - d2.x * d1.y;",
+    "    if (abs(det) > 1e-12) {",
+    "        let t = (tri.e1 * d2.y - tri.e2 * d1.y) / det;",
+    "        let along = t - n * dot(n, t);",
+    "        if (length(along) > 1e-6) {",
+    "            tangent = normalize(along);",
+    "            bitangent = cross(n, tangent) * select(-1.0, 1.0, dot(cross(n, tangent), (tri.e2 * d1.x - tri.e1 * d2.x) / det) >= 0.0);",
+    "        }",
+    "    }",
     "    let uv = vec2f(sh.u0, sh.v0) * w + vec2f(sh.u1, sh.v1) * hit.u + vec2f(sh.u2, sh.v2) * hit.v;",
     "    return BVHSurfaceSample(n, geoN, tangent, bitangent, uv, tri.materialIndex, frontFace);",
     "}",
@@ -597,7 +611,8 @@ interface GPUBVHResourceHandle {
       data[o + 16] = sc[0] ?? 0;
       data[o + 17] = sc[1] ?? 0;
       data[o + 18] = sc[2] ?? 0;
-      data[o + 19] = m.anisotropy != null ? Math.max(-1, Math.min(1, m.anisotropy)) : 0;
+      const turns = ((m.anisotropyRotation || 0) / (2 * Math.PI)) % 1;
+      data[o + 19] = (m.anisotropy != null ? Math.max(-1, Math.min(1, m.anisotropy)) : 0) + 4 * (Math.round((turns + 1) * 1024) % 1024);
 
       data[o + 20] = m.iridescence != null ? clamp01Local(m.iridescence) : 0;
       data[o + 21] = m.iridescenceIOR != null ? Math.max(1.0, m.iridescenceIOR) : 1.3;
@@ -1194,6 +1209,9 @@ interface GPUBVHSceneSyncResult {
   triCount: number;
   blasCount: number;
   tlasNodeCount: number;
+  droppedInstances?: number;
+  droppedTriangles?: number;
+  refitted?: number;
   handle: GPUBVHResourceHandle;
 }
 
@@ -1565,29 +1583,51 @@ function gpuBvhTransformAABB(
   return { min: [wx - rx, wy - ry, wz - rz], max: [wx + rx, wy + ry, wz + rz] };
 }
 
+// Linear RGB of an array (already linear) or of any CSS colour the renderers
+// parse, decoded the way they decode material colours.
 function gpuBvhNormalizeColor(c: any, def: [number, number, number]): [number, number, number] {
   if (Array.isArray(c) || ArrayBuffer.isView(c)) {
     const a = c as ArrayLike<number>;
     return [Number(a[0] ?? def[0]), Number(a[1] ?? def[1]), Number(a[2] ?? def[2])];
   }
-  if (typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c)) {
-    const n = parseInt(c.slice(1), 16);
-    return [Math.pow(((n >> 16) & 255) / 255, 2.2), Math.pow(((n >> 8) & 255) / 255, 2.2), Math.pow((n & 255) / 255, 2.2)];
-  }
-  return def;
+  const rgba = tracedColor(c);
+  return rgba ? [tracedLinear(rgba[0]!), tracedLinear(rgba[1]!), tracedLinear(rgba[2]!)] : def;
 }
 
+// The material the forward pass would shade: an unset emissive colour is the
+// albedo, and an unlit surface only shows its own colour.
 function gpuBvhNormalizeMaterial(m: any): GPUBVHMaterialInput {
   if (!m || typeof m !== "object") return {};
+  const num = (v: any, d: number): number => (v != null && Number.isFinite(Number(v)) ? Number(v) : d);
+  const baseColor = gpuBvhNormalizeColor(m.baseColor || m.color || m.albedo, [0.8, 0.8, 0.8]);
+  const emissiveColor = gpuBvhNormalizeColor(m.emissiveColor, baseColor);
+  const emissive = num(m.emissive ?? m.emissiveIntensity, 0);
+  if (m.unlit === true || m.kind === "flat" || m.materialKind === "flat") {
+    return { baseColor: [0, 0, 0], opacity: num(m.opacity, 1), roughness: 1, metalness: 0, specularIntensity: 0, emissive: 1,
+      emissiveColor: [0, 1, 2].map((i) => baseColor[i]! + emissiveColor[i]! * emissive) as [number, number, number] };
+  }
+  // Sheen scales SheenColor, which alone is at full strength, as in the raster.
+  const colored = m.sheenColor != null && m.sheenColor.length >= 3;
+  const tint = colored ? gpuBvhNormalizeColor(m.sheenColor, [1, 1, 1]) : [1, 1, 1];
+  const sheen = Math.min(1, Math.max(0, num(m.sheen, 0))) || (colored ? 1 : 0);
   return {
-    baseColor: gpuBvhNormalizeColor(m.baseColor || m.color || m.albedo, [0.8, 0.8, 0.8]),
-    opacity: m.opacity != null ? Number(m.opacity) : 1.0,
-    roughness: m.roughness != null ? Number(m.roughness) : 0.5,
-    metalness: m.metalness != null ? Number(m.metalness) : (m.metallic != null ? Number(m.metallic) : 0.0),
-    ior: m.ior != null ? Number(m.ior) : 1.5,
-    transmission: m.transmission != null ? Number(m.transmission) : 0.0,
-    emissiveColor: gpuBvhNormalizeColor(m.emissiveColor, [1, 1, 1]),
-    emissive: m.emissive != null ? Number(m.emissive) : (m.emissiveIntensity != null ? Number(m.emissiveIntensity) : 0.0),
+    baseColor,
+    opacity: num(m.opacity, 1),
+    roughness: num(m.roughness, 0.5),
+    metalness: num(m.metalness ?? m.metallic, 0),
+    ior: num(m.ior, 1.5),
+    transmission: num(m.transmission, 0),
+    emissiveColor,
+    emissive,
+    clearcoat: num(m.clearcoat, 0),
+    clearcoatRoughness: num(m.clearcoatRoughness, 0),
+    sheenColor: tint.map((c) => Math.max(0, c) * sheen),
+    sheenRoughness: num(m.sheenRoughness, 0.5),
+    anisotropy: num(m.anisotropy, 0),
+    anisotropyRotation: num(m.anisotropyRotation, 0),
+    iridescence: num(m.iridescence, 0),
+    iridescenceIOR: num(m.iridescenceIOR, 1.3),
+    specularIntensity: num(m.specularIntensity, 1),
   };
 }
 
@@ -1614,9 +1654,9 @@ function gpuBvhMeshToTriangles(mesh: GPUBVHMeshInput, defaultMatIdx = 0): GPUBVH
     };
     const maxI = Math.max(i0, i1, i2);
     if (nrm && nrm.length >= (maxI + 1) * 3) {
-      tri.n0 = [Number(nrm[i0 * 3] || 0), Number(nrm[i0 * 3 + 1] || 1), Number(nrm[i0 * 3 + 2] || 0)];
-      tri.n1 = [Number(nrm[i1 * 3] || 0), Number(nrm[i1 * 3 + 1] || 1), Number(nrm[i1 * 3 + 2] || 0)];
-      tri.n2 = [Number(nrm[i2 * 3] || 0), Number(nrm[i2 * 3 + 1] || 1), Number(nrm[i2 * 3 + 2] || 0)];
+      tri.n0 = [Number(nrm[i0 * 3] || 0), Number(nrm[i0 * 3 + 1] || 0), Number(nrm[i0 * 3 + 2] || 0)];
+      tri.n1 = [Number(nrm[i1 * 3] || 0), Number(nrm[i1 * 3 + 1] || 0), Number(nrm[i1 * 3 + 2] || 0)];
+      tri.n2 = [Number(nrm[i2 * 3] || 0), Number(nrm[i2 * 3 + 1] || 0), Number(nrm[i2 * 3 + 2] || 0)];
     }
     if (uvs && uvs.length >= (maxI + 1) * 2) {
       tri.uv0 = [Number(uvs[i0 * 2] || 0), Number(uvs[i0 * 2 + 1] || 0)];
@@ -1781,6 +1821,9 @@ function gpuBvhSliceWorldMesh(sceneInput: any, obj: any): GPUBVHMeshInput | null
 }
 
 function gpuBvhResolveObjGeometry(sceneInput: GPUBVHSceneInput, obj: any): GPUBVHMeshInput | null {
+  if (obj._worldBakedMatrix) return gpuBvhSliceWorldMesh(sceneInput, obj);
+  const skinned = tracedSkinnedMesh(obj);
+  if (skinned) return skinned;
   const geomObj = obj.meshGeometry || (obj.vertices && !Array.isArray(obj.vertices) && !ArrayBuffer.isView(obj.vertices) ? obj.vertices : null) || obj.geometry || null;
   const rawPos = obj.positions || (geomObj && geomObj.positions) || ((Array.isArray(obj.vertices) || ArrayBuffer.isView(obj.vertices)) ? obj.vertices : undefined);
   const rawTris = obj.triangles || (geomObj && geomObj.triangles);
@@ -1810,14 +1853,16 @@ function gpuBvhExtractMeshObjects(
     if (!obj || obj.visible === false) continue;
     const baseMeshId = String(obj.meshId || obj.geometryId || obj.id || `meshObj-${i}`);
     const hasOffsetSlice = !obj.positions && !obj.triangles && !obj.meshGeometry && !(obj.vertices && obj.vertices.positions) && Boolean((sceneInput as any).worldMeshPositions);
-    const meshId = hasOffsetSlice ? `${baseMeshId}#${i}` : baseMeshId;
+    // A posed or world-baked mesh is its own tree, and its version does not say where it is.
+    const placed = obj.skin?.jointMatrices || obj._worldBakedMatrix;
+    const meshId = hasOffsetSlice || placed ? `${baseMeshId}#${i}` : baseMeshId;
     if (!meshes.has(meshId)) {
       const resolved = gpuBvhResolveObjGeometry(sceneInput, obj);
       if (resolved) {
         meshes.set(meshId, {
           ...resolved,
           id: meshId,
-          geometryHash: resolved.geometryHash ?? obj.geometryHash ?? obj.meshHash ?? obj.version,
+          geometryHash: placed ? tracedPlacedHash(obj, resolved) : resolved.geometryHash ?? obj.geometryHash ?? obj.meshHash ?? obj.version,
           materialIndex: typeof obj.materialIndex === "number" ? obj.materialIndex : 0,
         });
       }
@@ -1828,7 +1873,7 @@ function gpuBvhExtractMeshObjects(
       meshId,
       objectIndex: obj.objectIndex ?? i,
       materialIndex: gpuBvhResolveInlineMat(materials, obj.material, baseMat),
-      modelMatrix: obj.modelMatrix || obj.matrix || obj.transform || gpuBvhIdentityMat4(),
+      modelMatrix: (!obj._worldBakedMatrix && (obj.modelMatrix || obj.matrix || obj.transform)) || gpuBvhIdentityMat4(),
       dirty: Boolean(obj.dirty),
     });
   }
@@ -1847,19 +1892,20 @@ function gpuBvhExtractInstancedBatches(
     const meshId = String(batch.meshId || batch.geometryId || batch.id || `batch-mesh-${b}`);
     if (!meshes.has(meshId)) {
       meshes.set(meshId, {
-        id: meshId, geometryHash: batch.geometryHash ?? batch.version,
-        positions: batch.positions || batch.vertices, normals: batch.normals, uvs: batch.uvs,
-        indices: batch.indices, triangles: batch.triangles,
+        ...tracedBatchGeometry(batch), id: meshId,
         materialIndex: typeof batch.materialIndex === "number" ? batch.materialIndex : 0,
       });
     }
     const batchMat = gpuBvhResolveInlineMat(materials, batch.material, typeof batch.materialIndex === "number" ? batch.materialIndex : 0);
+    const first = instances.length;
     gpuBvhPushBatchMatrices(batch, meshId, batchMat, instances);
+    tracedInstanceColors(batch, instances, first, materials);
   }
 }
 
 function gpuBvhPushBatchMatrices(batch: any, meshId: string, batchMat: number, instances: GPUBVHInstanceInput[]): void {
-  const mats = batch.matrices || batch.transforms || batch.instances || [];
+  let mats = batch._cachedTransforms || batch.matrices || batch.transforms || batch.instances || [];
+  if (Array.isArray(mats) && typeof mats[0] === "number") mats = Float32Array.from(mats);
   if (Array.isArray(mats)) {
     for (let j = 0; j < mats.length; j++) {
       const entry = mats[j];
@@ -1874,7 +1920,8 @@ function gpuBvhPushBatchMatrices(batch: any, meshId: string, batchMat: number, i
     }
   } else if (ArrayBuffer.isView(mats) && (mats as Float32Array).length >= 16) {
     const f = mats as Float32Array;
-    const nInst = Math.floor(f.length / 16);
+    const whole = Math.floor(f.length / 16);
+    const nInst = batch.count != null ? Math.min(whole, Math.max(0, batch.count | 0)) : whole;
     for (let j = 0; j < nInst; j++) {
       instances.push({ id: `${meshId}#${j}`, meshId, objectIndex: instances.length, materialIndex: batchMat, modelMatrix: f.subarray(j * 16, j * 16 + 16) });
     }
@@ -1963,6 +2010,45 @@ function gpuBvhSyncBLAS(
   return { activeBlas, blasRebuilt };
 }
 
+// gpuBvhResolveInstances pairs the instances with their triangle trees, leaves out
+// what would pass maxTriangles, and finds what changed since the previous hashes.
+// It fills hashes with the new ones.
+function gpuBvhResolveInstances(instances: any[], activeBlas: Map<string, GPUBVHBLASRecord>, previous: Map<string, string>, hashes: Map<string, string>, maxTriangles: number) {
+  const resolved: Array<{ id: string; objectIndex: number; materialIndex: number; blas: GPUBVHBLASRecord; modelMatrix: ArrayLike<number> }> = [];
+  const moved: number[] = [], dropped = { instances: 0, triangles: 0 };
+  let dirtyInstances = 0, dirtyInstanceMask = 0, membershipChanged = false, triTotal = 0;
+  hashes.clear();
+  for (let i = 0; i < instances.length; i++) {
+    const inst = instances[i]!, blas = activeBlas.get(inst.meshId!);
+    if (!blas || blas.triangles.length === 0) continue;
+    if (maxTriangles && triTotal + blas.triangles.length > maxTriangles) {
+      dropped.instances++; dropped.triangles += blas.triangles.length;
+      continue;
+    }
+    triTotal += blas.triangles.length;
+    const mm = inst.modelMatrix && inst.modelMatrix.length >= 16 ? inst.modelMatrix : gpuBvhIdentityMat4();
+    const instId = inst.id || `inst-${i}`, matIdx = inst.materialIndex ?? 0, objIdx = inst.objectIndex ?? i;
+    const ih = gpuBvhHashInstance(instId, blas.hash, mm, matIdx, objIdx);
+    hashes.set(instId, ih);
+    const prevH = previous.get(instId);
+    if (prevH === undefined) membershipChanged = true;
+    if (inst.dirty || prevH !== ih) {
+      dirtyInstances++;
+      dirtyInstanceMask = (dirtyInstanceMask | (1 << (objIdx & 31))) >>> 0;
+      moved.push(resolved.length);
+    }
+    resolved.push({ id: instId, objectIndex: objIdx, materialIndex: matIdx, blas, modelMatrix: mm });
+  }
+  if (previous.size !== hashes.size) membershipChanged = true;
+  for (const prevId of previous.keys()) {
+    if (!hashes.has(prevId)) {
+      membershipChanged = true;
+      dirtyInstances++;
+    }
+  }
+  return { resolved, moved, dropped, dirtyInstances, dirtyInstanceMask, membershipChanged, triTotal };
+}
+
 function gpuBvhCreateSceneSync(device: any, opts?: GPUBVHUploadOptions): GPUBVHSceneSync {
   if (!device) throw new Error("gpu-bvh-wgpu: WebGPU device is required for createSceneSync");
   const api = (window as any).__gosx_scene3d_bvh_wgpu_api;
@@ -1971,7 +2057,9 @@ function gpuBvhCreateSceneSync(device: any, opts?: GPUBVHUploadOptions): GPUBVHS
   const blasCache = new Map<string, GPUBVHBLASRecord>();
   let prevInstanceHashes = new Map<string, string>();
   let nextInstanceHashes = new Map<string, string>();
-  const st = { prevGeometryHash: "", prevMatHash: "", incrementalSkips: 0, totalSyncs: 0, lastBlasRebuilt: 0, lastTlasRebuilt: 0, lastDirtyInstances: 0, lastTlasNodeCount: 0, lastInstanceCount: 0, disposed: false };
+  const maxTriangles = Math.max(0, Math.floor(Number(opts && opts.maxTriangles) || 0));
+  let prevLayout = "";
+  const st = { droppedInstances: 0, droppedTriangles: 0, refitted: 0, prevGeometryHash: "", prevMatHash: "", incrementalSkips: 0, totalSyncs: 0, lastBlasRebuilt: 0, lastTlasRebuilt: 0, lastDirtyInstances: 0, lastTlasNodeCount: 0, lastInstanceCount: 0, disposed: false };
   const handle: GPUBVHResourceHandle = api.upload(device, api.buildFromTriangles([]), { labelPrefix: prefix, extraUsage: opts?.extraUsage });
   let tlasNodeBuffer = device.createBuffer({ label: prefix + "tlas-nodes", size: 32, usage: storageUsage });
   let tlasInstBuffer = device.createBuffer({ label: prefix + "tlas-instances", size: 144, usage: storageUsage });
@@ -1987,6 +2075,7 @@ function gpuBvhCreateSceneSync(device: any, opts?: GPUBVHUploadOptions): GPUBVHS
     fullReset: info.fullReset,
     blasRebuilt: info.blasRebuilt, tlasRebuilt: info.tlasRebuilt, incrementalSkips: st.incrementalSkips,
     geometryHash: st.prevGeometryHash, instanceCount: info.instCount, triCount: info.triCount, blasCount: blasCache.size, tlasNodeCount: st.lastTlasNodeCount, handle,
+    droppedInstances: st.droppedInstances, droppedTriangles: st.droppedTriangles, refitted: info.tlasRebuilt ? 0 : st.refitted,
   });
 
   const sync = (sceneInput: GPUBVHSceneInput): GPUBVHSceneSyncResult => {
@@ -1997,34 +2086,13 @@ function gpuBvhCreateSceneSync(device: any, opts?: GPUBVHUploadOptions): GPUBVHS
     const matDirty = matHash !== st.prevMatHash;
     const { activeBlas, blasRebuilt } = gpuBvhSyncBLAS(extracted, blasCache, Boolean(sceneInput?.forceRebuild));
 
-    nextInstanceHashes.clear();
-    const resolved: Array<{ id: string; objectIndex: number; materialIndex: number; blas: GPUBVHBLASRecord; modelMatrix: ArrayLike<number> }> = [];
-    let dirtyInstances = 0;
-    let dirtyInstanceMask = 0;
-    let membershipChanged = false;
-    for (let i = 0; i < extracted.instances.length; i++) {
-      const inst = extracted.instances[i]!, blas = activeBlas.get(inst.meshId!);
-      if (!blas || blas.triangles.length === 0) continue;
-      const mm = inst.modelMatrix && inst.modelMatrix.length >= 16 ? inst.modelMatrix : gpuBvhIdentityMat4();
-      const instId = inst.id || `inst-${i}`, matIdx = inst.materialIndex ?? 0, objIdx = inst.objectIndex ?? i;
-      const ih = gpuBvhHashInstance(instId, blas.hash, mm, matIdx, objIdx);
-      nextInstanceHashes.set(instId, ih);
-      const prevH = prevInstanceHashes.get(instId);
-      if (prevH === undefined) membershipChanged = true;
-      if (inst.dirty || prevH !== ih) {
-        dirtyInstances++;
-        dirtyInstanceMask = (dirtyInstanceMask | (1 << (objIdx & 31))) >>> 0;
-      }
-      resolved.push({ id: instId, objectIndex: objIdx, materialIndex: matIdx, blas, modelMatrix: mm });
-    }
-    if (prevInstanceHashes.size !== nextInstanceHashes.size) membershipChanged = true;
-    for (const prevId of prevInstanceHashes.keys()) {
-      if (!nextInstanceHashes.has(prevId)) {
-        membershipChanged = true;
-        dirtyInstances++;
-      }
-    }
-    const topologyDirty = Boolean(sceneInput?.forceRebuild) || blasRebuilt > 0 || membershipChanged || st.totalSyncs === 1;
+    const { resolved, moved, dirtyInstances, dirtyInstanceMask, membershipChanged, triTotal, dropped } =
+      gpuBvhResolveInstances(extracted.instances, activeBlas, prevInstanceHashes, nextInstanceHashes, maxTriangles);
+    st.droppedInstances = dropped.instances; st.droppedTriangles = dropped.triangles; st.refitted = 0;
+    const layout = opts?.refitDynamic ? resolved.map((r) => `${r.id}:${r.blas.triangles.length}:${r.materialIndex}:${r.objectIndex}`).join("|") : "";
+    const sameLayout = layout !== "" && layout === prevLayout && !matDirty && !sceneInput?.forceRebuild;
+    prevLayout = layout;
+    const topologyDirty = !sameLayout && (Boolean(sceneInput?.forceRebuild) || blasRebuilt > 0 || membershipChanged || st.totalSyncs === 1);
     const instanceDirty = dirtyInstances > 0 || matDirty;
     const dirty = topologyDirty || instanceDirty;
     if (!dirty) {
@@ -2037,6 +2105,14 @@ function gpuBvhCreateSceneSync(device: any, opts?: GPUBVHUploadOptions): GPUBVHS
     if (tlas.instancesData.byteLength > tlasInstBuffer.size) { tlasInstBuffer.destroy?.(); tlasInstBuffer = device.createBuffer({ label: prefix + "tlas-instances", size: gpuBvhAlign16(tlas.instancesData.byteLength), usage: storageUsage }); }
     if (tlas.nodes.byteLength > 0) device.queue.writeBuffer(tlasNodeBuffer, 0, tlas.nodes);
     if (tlas.instancesData.byteLength > 0) device.queue.writeBuffer(tlasInstBuffer, 0, tlas.instancesData);
+
+    if (sameLayout && moved.length) {
+      st.refitted = gpuBvhRefitInstances(device, handle, resolved, moved);
+      [prevInstanceHashes, nextInstanceHashes] = [nextInstanceHashes, prevInstanceHashes];
+      st.prevGeometryHash = handle.getPack().digestHex; st.lastBlasRebuilt = blasRebuilt; st.lastTlasRebuilt = 0;
+      st.lastDirtyInstances = dirtyInstances; st.lastInstanceCount = resolved.length;
+      return cleanResult({ updated: true, dirty: true, dirtyInstances, dirtyInstanceMask: dirtyInstanceMask >>> 0, fullReset: false, blasRebuilt, tlasRebuilt: 0, instCount: resolved.length, triCount: handle.getPack().triCount });
+    }
 
     const fullReset = topologyDirty || matDirty;
     const effectiveMask = fullReset ? 0xffffffff : (dirtyInstanceMask >>> 0);
@@ -2201,3 +2277,376 @@ function gpuBvhUploadDirty(device: any, buffers: GPUBVHBufferSet, pack: GPUBVHPa
   });
   return written;
 }
+
+// Rewrites the triangles of the moved instances where they are in the pack and
+// refits their bounds. The pack holds one run of triangles per instance, in order.
+function gpuBvhRefitInstances(device: any, handle: GPUBVHResourceHandle,
+  resolved: Array<{ id: string; objectIndex: number; materialIndex: number; blas: GPUBVHBLASRecord; modelMatrix: ArrayLike<number> }>,
+  moved: number[]): number {
+  const pack = handle.getPack(), count = pack.triCount;
+  const dst = { triangles: pack.triangles, triU32: new Uint32Array(pack.triangles.buffer, pack.triangles.byteOffset, pack.triangles.length),
+    shading: pack.shading, boxMin: new Float32Array(count * 3), boxMax: new Float32Array(count * 3), centroids: new Float32Array(count * 3) };
+  const starts: number[] = [0];
+  for (const r of resolved) starts.push(starts[starts.length - 1]! + r.blas.triangles.length);
+  const ids: number[] = [];
+  const matCap = Math.max(0, pack.materialCount - 1);
+  for (const at of moved) {
+    const tris = gpuBvhBuildWorldTriangles([resolved[at]!]);
+    for (let k = 0; k < tris.length; k++) {
+      gpuBvhWriteTriangleItem(tris[k]!, starts[at]! + k, matCap, dst);
+      ids.push(starts[at]! + k);
+    }
+    // Vertex normals are not part of the bounds, so the refit does not upload them.
+    const offset = starts[at]! * 64;
+    device.queue.writeBuffer(handle.getBuffers().shading, offset, pack.shading.buffer, pack.shading.byteOffset + offset, tris.length * 64);
+  }
+  handle.refitDirty(ids);
+  return ids.length;
+}
+
+// ── The scene as the renderers draw it ──────────────────────────────────────
+
+// [r, g, b, a] of a CSS colour as the renderers read it, or null.
+function tracedColor(value: any): number[] | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  const parse = (window as any).__gosx_scene3d_api?.sceneColorRGBA;
+  if (parse) {
+    const rgba = parse(value, [-1, -1, -1, 1]);
+    return rgba[0] < 0 ? null : rgba;
+  }
+  const hex = /^#([0-9a-fA-F]{6})$/.exec(value.trim());
+  return hex ? [0, 2, 4].map((o) => parseInt(hex[1]!.slice(o, o + 2), 16) / 255) : null;
+}
+
+function tracedLinear(c: number): number {
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+// A skinned mesh in its current pose, in model space: the same linear blend
+// the vertex shaders run.
+function tracedSkinnedMesh(obj: any): GPUBVHMeshInput | null {
+  const vertices = obj.vertices, joints = vertices?.joints, weights = vertices?.weights;
+  const matrices = obj.skin?.jointMatrices, positions = vertices?.positions;
+  if (!matrices || matrices.length < 16 || !joints || !weights || !positions || positions.length < 9) return null;
+  const normals = vertices.normals, count = Math.floor(positions.length / 3);
+  const outP = new Float32Array(count * 3), outN = normals ? new Float32Array(count * 3) : undefined;
+  const m = new Float64Array(16);
+  for (let v = 0; v < count; v++) {
+    m.fill(0);
+    for (let k = 0; k < 4; k++) {
+      const w = Number(weights[v * 4 + k]) || 0, base = (joints[v * 4 + k] | 0) * 16;
+      if (!w || base + 16 > matrices.length) continue;
+      for (let e = 0; e < 16; e++) m[e]! += w * matrices[base + e];
+    }
+    outP.set(gpuBvhTransformPoint(m, positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]), v * 3);
+    if (outN) outN.set(gpuBvhTransformNormal(m, normals[v * 3], normals[v * 3 + 1], normals[v * 3 + 2]), v * 3);
+  }
+  return { positions: outP, normals: outN, uvs: vertices.uvs, indices: obj.indices || vertices.indices, materialIndex: 0 };
+}
+
+// Says when a posed or world-baked mesh changes without hashing every triangle.
+function tracedPlacedHash(obj: any, mesh: GPUBVHMeshInput): string | undefined {
+  const source = obj.geometryHash ?? obj.meshHash ?? obj.version;
+  const matrices = obj.skin?.jointMatrices || obj._worldBakedMatrix;
+  if (!obj.skin && source == null) return undefined;
+  return `${source ?? ""}:${mesh.positions?.length}:${tracedHash(Float32Array.from(matrices))}`;
+}
+
+// Tells two sets of floats apart. It runs every frame, so it reads whole words.
+function tracedHash(values: Float32Array): string {
+  const words = new Uint32Array(values.buffer, values.byteOffset, values.length);
+  let a = 0x811c9dc5, b = 0x9e3779b9;
+  for (let i = 0; i < words.length; i++) {
+    a = Math.imul(a ^ words[i]!, 0x01000193);
+    b = Math.imul(b ^ words[i]! ^ (a >>> 15), 0x85ebca6b);
+    b ^= b >>> 13;
+  }
+  return `${(a >>> 0).toString(16)}-${(b >>> 0).toString(16)}`;
+}
+
+// The geometry of an instanced batch: its own streams, or what the renderer
+// generates for its kind and sizes.
+function tracedBatchGeometry(batch: any): any {
+  if (batch.positions || batch.triangles) {
+    return { geometryHash: batch.geometryHash ?? batch.version, positions: batch.positions, normals: batch.normals, uvs: batch.uvs, indices: batch.indices, triangles: batch.triangles };
+  }
+  const generate = (window as any).__gosx_scene3d_api?.generateInstancedGeometry;
+  const dims: Record<string, unknown> = { vertices: batch.vertices };
+  for (const key of ["size", "width", "height", "depth", "radius", "radiusTop", "radiusBottom", "tube", "segments", "radialSegments", "tubularSegments"]) {
+    if (batch[key]) dims[key] = batch[key];
+  }
+  const geometry = generate ? generate(batch.kind, dims) : null;
+  if (!geometry) return { positions: batch.vertices };
+  return { positions: geometry.positions, normals: geometry.normals, uvs: geometry.uvs, indices: geometry.indices };
+}
+
+// Instance colours tint the albedo, so each colour of a batch is a material.
+function tracedInstanceColors(batch: any, instances: GPUBVHInstanceInput[], first: number, materials: GPUBVHMaterialInput[]): void {
+  const count = instances.length - first;
+  const prepare = (window as any).__gosx_scene3d_api?.scenePrepareInstancedColors;
+  const colors = prepare && batch.colors ? prepare(batch, batch.colors, count) : null;
+  if (!colors || colors.length < count * 4) return;
+  const made = new Map<string, number>();
+  for (let j = 0; j < count; j++) {
+    const inst = instances[first + j]!, rgb = [colors[j * 4]!, colors[j * 4 + 1]!, colors[j * 4 + 2]!];
+    if (rgb[0] === 1 && rgb[1] === 1 && rgb[2] === 1) continue;
+    const key = `${inst.materialIndex}:${rgb.join(",")}`;
+    let index = made.get(key);
+    if (index === undefined) {
+      const source: any = materials[inst.materialIndex || 0] || { baseColor: [0.8, 0.8, 0.8] };
+      index = materials.length;
+      materials.push({ ...source, baseColor: (source.baseColor || [0.8, 0.8, 0.8]).map((c: number, i: number) => c * rgb[i]!) });
+      made.set(key, index);
+    }
+    inst.materialIndex = index;
+  }
+}
+
+// ── Lights and environment ──────────────────────────────────────────────────
+
+// Layout of the uniform block TRACED_WGSL declares, in floats.
+const TRACED_MAX_LIGHTS = 64;
+let tracedLightsWarned = false;
+const TRACED_HEADER_FLOATS = 48; // count, four environment terms, seven SH rows
+const TRACED_LIGHT_FLOATS = 24;
+const TRACED_FLOATS = TRACED_HEADER_FLOATS + TRACED_MAX_LIGHTS * TRACED_LIGHT_FLOATS;
+
+function tracedVector(value: any, fallback: number[]): number[] {
+  if (!value) return fallback;
+  if (typeof value.length === "number") return [Number(value[0]) || 0, Number(value[1]) || 0, Number(value[2]) || 0];
+  return [Number(value.x) || 0, Number(value.y) || 0, Number(value.z) || 0];
+}
+
+function tracedNormalize(v: number[], fallback: number[]): number[] {
+  const len = Math.hypot(v[0]!, v[1]!, v[2]!);
+  return len > 1e-6 ? [v[0]! / len, v[1]! / len, v[2]! / len] : fallback;
+}
+
+function tracedCross(a: number[], b: number[]): number[] {
+  return [a[1]! * b[2]! - a[2]! * b[1]!, a[2]! * b[0]! - a[0]! * b[2]!, a[0]! * b[1]! - a[1]! * b[0]!];
+}
+
+// The two half edges of a rectangular light, built as the forward pass builds
+// them: the lit side follows the light's direction.
+function tracedRectAxes(n: number[], width: number, height: number): [number[], number[]] {
+  const r = tracedNormalize(tracedCross(Math.abs(n[2]!) > 0.9 ? [1, 0, 0] : [0, 0, 1], n), [1, 0, 0]);
+  return [r.map((v) => v * width / 2), tracedCross(r, n).map((v) => v * height / 2)];
+}
+
+interface TracedLightRecord {
+  type: number; position: number[]; direction: number[]; color: number[]; range: number; decay: number;
+  cone: number[]; halfWidth: number[]; halfHeight: number[];
+}
+
+function tracedLightBase(light: any, color: number[]): TracedLightRecord {
+  return {
+    type: 2,
+    position: light.position ? tracedVector(light.position, [0, 0, 0]) : tracedVector(light, [0, 0, 0]),
+    direction: tracedNormalize(tracedVector(light.direction || { x: light.directionX, y: light.directionY ?? -1, z: light.directionZ }, [0, -1, 0]), [0, -1, 0]),
+    color, range: Number(light.range) || 0, decay: light.decay != null ? Number(light.decay) : 2,
+    cone: [-1, -1, 0, 0], halfWidth: [0, 0, 0], halfHeight: [0, 0, 0],
+  };
+}
+
+function tracedSceneLight(light: any, color: number[]): TracedLightRecord {
+  const out = tracedLightBase(light, color);
+  const kind = String(light.kind || "point").toLowerCase();
+  if (kind === "directional") out.type = 1;
+  if (kind === "spot") {
+    const angle = Number(light.angle ?? light.spotAngle) || Math.PI / 6;
+    const penumbra = Math.max(0, Math.min(1, Number(light.penumbra) || 0));
+    out.type = 3;
+    out.cone = [Math.cos(angle), Math.cos(angle * (1 - penumbra)), 0, 0];
+  }
+  if (kind === "rect-area") {
+    const [w, h] = tracedRectAxes(out.direction, Math.max(0, Number(light.width ?? 1)), Math.max(0, Number(light.height ?? 1)));
+    out.type = 4; out.halfWidth = w; out.halfHeight = h;
+  }
+  return out;
+}
+
+// scene.AreaLight, with the defaults and axes of the LTC pass.
+function tracedAreaLight(light: any, color: number[]): TracedLightRecord {
+  const kind = String(light.kind || light.shape || "rect").trim().toLowerCase();
+  const disk = kind === "disk" || kind === "disc", tube = kind === "tube" || kind === "line" || kind === "capsule";
+  const radius = light.radius != null ? Math.max(0.02, Number(light.radius)) : 0.25;
+  const size = (value: any): number => disk && light.radius != null ? radius * 2 : value != null ? Math.max(0.02, Number(value)) : radius * 2;
+  const width = size(light.width);
+  // The height of a tube is its radius.
+  const height = !tube ? size(light.height) : light.radius == null && light.height != null ? Math.max(0.02, Number(light.height)) : radius;
+  const normal = tracedNormalize(tracedVector(light.normal || light.direction, [0, -1, 0]), [0, -1, 0]);
+  const tangent = tracedVector(light.tangent, [1, 0, 0]);
+  const dot = tangent[0]! * normal[0]! + tangent[1]! * normal[1]! + tangent[2]! * normal[2]!;
+  const u = tracedNormalize([0, 1, 2].map((i) => tangent[i]! - normal[i]! * dot),
+    tracedNormalize(tracedCross(Math.abs(normal[1]!) < 0.99 ? [0, 1, 0] : [1, 0, 0], normal), [1, 0, 0]));
+  const v = tracedNormalize(tracedCross(normal, u), [0, 0, 1]);
+  const hw = disk ? Math.max(width, height) / 2 : width / 2, hh = disk ? hw : tube ? height : height / 2;
+  return {
+    type: 4, position: tracedVector(light.position, [0, 2, 0]), direction: normal, color, range: 0, decay: 2,
+    cone: [-1, -1, disk ? 1 : tube ? 2 : 0, light.twoSided || tube ? 1 : 0],
+    halfWidth: u.map((x) => x * hw), halfHeight: v.map((x) => x * hh),
+  };
+}
+
+// tracedScene packs the lights and the environment terms of a render bundle
+// with the colours, intensities and defaults the forward pass shades with.
+// probeSH is that pass's packed probe light, with Environment.IBL's harmonics.
+function tracedScene(bundle: any, lights?: any[], probeSH?: Float32Array | null): { data: Float32Array; count: number; hash: string } {
+  const env = bundle?.environment || {};
+  const physical = String(env.lightModel || "").trim().toLowerCase() === "physical";
+  const list: any[] = Array.isArray(lights) ? lights : Array.isArray(bundle?.lights) ? bundle.lights : [];
+  const data = new Float32Array(TRACED_FLOATS);
+  const channel = (c: number): number => (physical ? tracedLinear(c) : c);
+  const colorOf = (value: any, fallback: number[]): number[] => {
+    if (Array.isArray(value)) return [Number(value[0]) || 0, Number(value[1]) || 0, Number(value[2]) || 0];
+    return (tracedColor(value) || fallback).slice(0, 3).map(channel);
+  };
+  const add = (at: number, color: number[], scale: number): void => {
+    for (let i = 0; i < 3; i++) data[at + i]! += color[i]! * scale;
+  };
+  // [4] sky and [8] ground of the ambient lights, [12] and [16] of the environment.
+  for (const [key, at, fallback] of [["ambient", 12, [1, 1, 1]], ["sky", 12, [0.88, 0.94, 1]], ["ground", 16, [0.12, 0.16, 0.22]]] as [string, number, number[]][]) {
+    const scale = Number(env[key + "Intensity"]) || 0, color = colorOf(env[key + "Color"], fallback);
+    add(at, color, scale);
+    if (key === "ambient") add(16, color, scale);
+  }
+  const records: TracedLightRecord[] = [];
+  for (const light of list) {
+    if (!light) continue;
+    const kind = String(light.kind || "point").toLowerCase();
+    const intensity = light.intensity != null ? Math.max(0, Number(light.intensity)) : 1;
+    const color = colorOf(light.color, [1, 1, 1]).map((c) => c * intensity);
+    if (kind === "ambient" || (kind === "light-probe" && !light.coefficients?.length)) {
+      add(4, color, 1); add(8, color, 1);
+    } else if (kind === "hemisphere") {
+      add(4, color, 1); add(8, colorOf(light.groundColor, [0, 0, 0]), intensity);
+    } else if (kind !== "light-probe") {
+      records.push(tracedSceneLight(light, color));
+    }
+  }
+  for (const light of Array.isArray(env.areaLights) ? env.areaLights : []) {
+    const intensity = light.intensity != null ? Math.max(0, Number(light.intensity)) : 1;
+    // Their pass reads a CSS colour as sRGB whatever the light model.
+    const color = Array.isArray(light.color) ? colorOf(light.color, [1, 1, 1]) : (tracedColor(light.color) || [1, 1, 1]).slice(0, 3).map((c: number) => Math.pow(c, 2.2));
+    records.push(tracedAreaLight(light, color.map((c) => c * intensity)));
+  }
+  if (probeSH) data.set(probeSH, 20);
+  else (window as any).__gosx_scene3d_api?.scenePackProbeSH?.(data.subarray(20, 48), list, list.length, physical);
+  const count = Math.min(records.length, TRACED_MAX_LIGHTS);
+  if (records.length > count && !tracedLightsWarned) {
+    tracedLightsWarned = true;
+    console.warn(`[gosx] path tracing and GI use the first ${count} lights; ${records.length - count} are left out`);
+  }
+  for (let i = 0; i < count; i++) {
+    const r = records[i]!, at = TRACED_HEADER_FLOATS + i * TRACED_LIGHT_FLOATS;
+    data.set([...r.position, r.type, ...r.direction, r.range, ...r.color, r.decay, ...r.cone,
+      ...r.halfWidth, 0, ...r.halfHeight, 0], at);
+  }
+  new Uint32Array(data.buffer)[0] = count;
+  return { data, count, hash: tracedHash(data) };
+}
+
+// The lights and environment for compute shaders. The consumer declares
+// `var<uniform> traced: GosxTraced` in its own binding.
+const TRACED_WGSL = [
+  "struct GosxTracedLight { posType: vec4f, dirRange: vec4f, colorDecay: vec4f, cone: vec4f, halfW: vec4f, halfH: vec4f };",
+  `struct GosxTraced { count: vec4u, lightSky: vec4f, lightGround: vec4f, envSky: vec4f, envGround: vec4f, sh: array<vec4f, 7>, lights: array<GosxTracedLight, ${TRACED_MAX_LIGHTS}> };`,
+  "struct GosxTracedSample { L: vec3f, dist: f32, radiance: vec3f };",
+  // Seen from a surface, the ambient and hemisphere terms are a sky above and a ground below.
+  "fn gosxTracedAmbient(d: vec3f) -> vec3f {",
+  "    return select(traced.lightGround.rgb, traced.lightSky.rgb, d.y >= 0.0) + gosxTracedProbe(d, vec2f(1.5, 4.0));",
+  "}",
+  // The packed probe light is averaged over the hemisphere around a normal, which
+  // scales its bands by 2/3 and 1/4. band (1, 1) reads it so; (1.5, 4) undoes the
+  // average and gives the light from the one direction d.
+  "fn gosxTracedProbe(d: vec3f, band: vec2f) -> vec3f {",
+  "    let q = d.xyzz * d.yzzx; let third = vec3f(traced.sh[3].z, traced.sh[4].z, traced.sh[5].z) / 3.0;",
+  "    let l0 = vec3f(traced.sh[0].w, traced.sh[1].w, traced.sh[2].w) + third;",
+  "    let l1 = vec3f(dot(traced.sh[0].xyz, d), dot(traced.sh[1].xyz, d), dot(traced.sh[2].xyz, d));",
+  "    let l2 = vec3f(dot(traced.sh[3], q), dot(traced.sh[4], q), dot(traced.sh[5], q)) - third + traced.sh[6].rgb * (d.x * d.x - d.y * d.y);",
+  "    return max(l0 + band.x * l1 + band.y * l2, vec3f(0.0));",
+  "}",
+  "fn gosxTracedEnvironment(d: vec3f) -> vec3f { return select(traced.envGround.rgb, traced.envSky.rgb, d.y >= 0.0); }",
+  // The diffuse term of the forward pass at a surface with normal n.
+  "fn gosxTracedHemisphere(n: vec3f) -> vec3f {",
+  "    let up = n.y * 0.5 + 0.5;",
+  "    return gosxTracedProbe(n, vec2f(1.0)) + mix(traced.lightGround.rgb + traced.envGround.rgb, traced.lightSky.rgb + traced.envSky.rgb, up);",
+  "}",
+  // The light arriving at P from light i; u picks a point of an area light.
+  "fn gosxTracedSample(i: u32, P: vec3f, u: vec2f) -> GosxTracedSample {",
+  "    let l = traced.lights[i];",
+  "    let kind = u32(l.posType.w);",
+  "    if (kind == 1u) { return GosxTracedSample(normalize(-l.dirRange.xyz), 1e5, l.colorDecay.rgb); }",
+  "    var at = l.posType.xyz;",
+  "    var area = 0.0;",
+  "    if (kind == 4u) {",
+  "        let v = u * 2.0 - vec2f(1.0);",
+  "        if (l.cone.z == 1.0) {",
+  "            let r = sqrt(u.x); let a = u.y * 6.2831853;",
+  "            at += (l.halfW.xyz * cos(a) + l.halfH.xyz * sin(a)) * r;",
+  "            area = 3.14159265 * dot(l.halfW.xyz, l.halfW.xyz);",
+  "        } else if (l.cone.z == 2.0) {",
+  "            let side = cross(l.halfW.xyz, P - l.posType.xyz);",
+  "            let radius = length(l.halfH.xyz);",
+  "            at += l.halfW.xyz * v.x + side / max(length(side), 1e-5) * radius * v.y;",
+  "            area = 4.0 * length(l.halfW.xyz) * radius;",
+  "        } else {",
+  "            at += l.halfW.xyz * v.x + l.halfH.xyz * v.y;",
+  "            area = 4.0 * length(l.halfW.xyz) * length(l.halfH.xyz);",
+  "        }",
+  "    }",
+  "    let toLight = at - P;",
+  "    let dist = length(toLight);",
+  "    let L = toLight / max(dist, 1e-4);",
+  "    if (kind == 4u) {",
+  // Range and decay of a panel go by the distance to its centre, as in the forward pass.
+  "        let centre = distance(l.posType.xyz, P);",
+  "        var fade = pow(max(centre, 1.0), 2.0 - l.colorDecay.w);",
+  "        if (l.dirRange.w > 0.0) { let ratio = clamp(1.0 - pow(centre / l.dirRange.w, 4.0), 0.0, 1.0); fade *= ratio * ratio; }",
+  "        var facing = dot(l.dirRange.xyz, -L);",
+  "        if (l.cone.w > 0.5) { facing = abs(facing); }",
+  "        if (l.cone.z == 2.0) { facing = 1.0; }",
+  "        return GosxTracedSample(L, dist, l.colorDecay.rgb * fade * area * max(facing, 0.0) / max(dist * dist, area * 0.16));",
+  "    }",
+  "    var atten = 1.0 / max(pow(dist, l.colorDecay.w), 0.0001);",
+  "    if (l.dirRange.w > 0.0) {",
+  "        let ratio = clamp(1.0 - pow(dist / l.dirRange.w, 4.0), 0.0, 1.0);",
+  "        atten *= ratio * ratio;",
+  "    }",
+  "    if (kind == 3u) { atten *= clamp((dot(L, -l.dirRange.xyz) - l.cone.x) / max(l.cone.y - l.cone.x, 0.001), 0.0, 1.0); }",
+  "    return GosxTracedSample(L, dist, l.colorDecay.rgb * atten);",
+  "}",
+].join("\n");
+
+// ── The shared tree (Environment.GPUBVH) ────────────────────────────────────
+
+// gpuBvhFrame keeps one tree per renderer for every traced feature, built with
+// the scene's GPUBVH settings. It returns null while the setting is off, or no
+// feature traces: the tree costs a CPU pass over the meshes every frame.
+function gpuBvhFrame(owner: any, bundle: any): GPUBVHSceneSyncResult | null {
+  const env = bundle?.environment, config = env?.gpuBVH;
+  const on = (setting: any): boolean => setting === true || setting?.enabled === true;
+  if (!on(config) || !(on(env.gi) || on(env.pathTracer))) {
+    if (owner._gosxBVHKey !== undefined) { gpuBvhDispose(owner); owner._gosxBVHKey = owner._gosxBVHStats = undefined; }
+    return null;
+  }
+  const key = `${config.maxTriangles || 0}|${Boolean(config.refitDynamic)}`;
+  if (owner._gosxBVHKey !== key) { gpuBvhDispose(owner); owner._gosxBVHKey = key; }
+  const sync = gpuBvhGetSceneSync(owner, { labelPrefix: "gosx-bvh-", maxTriangles: config.maxTriangles, refitDynamic: config.refitDynamic });
+  if (!sync) return null;
+  const result = sync.sync(bundle);
+  const stats = { triangles: result.triCount, instances: result.instanceCount, droppedTriangles: result.droppedTriangles || 0,
+    droppedInstances: result.droppedInstances || 0, refitted: result.refitted || 0 };
+  if (stats.droppedInstances && stats.droppedInstances !== owner._gosxBVHStats?.droppedInstances) {
+    console.warn(`[gosx] GPUBVH: MaxTriangles ${config.maxTriangles} leaves out ${stats.droppedInstances} mesh instances (${stats.droppedTriangles} triangles)`);
+  }
+  owner._gosxBVHStats = stats;
+  return result;
+}
+
+Object.assign((window as any).__gosx_scene3d_bvh_wgpu_api, {
+  frame: gpuBvhFrame,
+  scene: tracedScene,
+  SCENE_BYTES: TRACED_FLOATS * 4,
+  SCENE_WGSL: TRACED_WGSL,
+});

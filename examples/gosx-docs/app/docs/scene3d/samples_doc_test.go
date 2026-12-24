@@ -557,7 +557,7 @@ func sampleWater() scene.Node {
 		Reflection:            true,
 		Refraction:            true,
 		CausticsResolution:    512,
-		LightDirection:        scene.Vec3(0.3, -1, -0.4),
+		LightDirection:        scene.Vec3(0.3, 1, -0.4),
 		Paused:                false,
 		FollowCamera:          false,
 		ObjectKind:            "sphere",

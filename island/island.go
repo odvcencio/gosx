@@ -55,7 +55,6 @@ type Renderer struct {
 	programDir                            string // directory where island programs are stored
 	programFormat                         string // "json" or "bin"
 	preloadIslandPrograms                 bool
-	preloadScene3DBackend                 bool
 	programAssets                         map[string]programAsset
 	appProgramRefs                        []string
 	wasmExecPath                          string
@@ -136,6 +135,10 @@ type Renderer struct {
 	// to its hashed public chunk URL, filled by ApplyBuildManifest.
 	featureChunkPaths map[string]string
 	bootstrapOnly     bool
+	// lateSections is set when a streamed section can bring entries of its own.
+	lateSections bool
+	// pagePlan is, on a Fork, what the page of the section loads itself.
+	pagePlan *clientRuntimePlan
 }
 
 type programAsset struct {
@@ -259,6 +262,53 @@ func NewRenderer(bundleID string) *Renderer {
 	r.runtimeVariants = maps.Clone(template.runtimeVariants)
 	r.featureChunkPaths = maps.Clone(template.featureChunkPaths)
 	return &r
+}
+
+// Fork returns a renderer with this renderer's runtime configuration and an
+// empty manifest whose entry IDs carry scope. The fork shares no mutable state
+// with the receiver, so another goroutine can register islands, engines, hubs
+// and controllers on it while the receiver keeps serving its own page. Marshal
+// the fork's manifest with ManifestJSON to get a delta the browser merges into
+// the page it already booted.
+func (r *Renderer) Fork(scope string) *Renderer {
+	f := *r
+	plan := r.clientRuntimePlan()
+	f.pagePlan, f.lateSections = &plan, false
+	f.manifest = hydrate.NewManifest()
+	f.manifest.SetIDScope(scope)
+	f.manifest.Runtime = r.manifest.Runtime
+	f.manifest.Bundles = maps.Clone(r.manifest.Bundles)
+	f.counter = 0
+	f.engineIDs = nil
+	f.appProgramRefs = slices.Clone(r.appProgramRefs)
+	f.programAssets = maps.Clone(r.programAssets)
+	f.runtimeVariants = maps.Clone(r.runtimeVariants)
+	f.featureChunkPaths = maps.Clone(r.featureChunkPaths)
+	return &f
+}
+
+// ForkScriptsWithNonce returns the script tags that the entries of a Fork need
+// and its page does not load. Write them before the manifest of the fork. They
+// have no defer attribute, so they have run when the browser reads that manifest.
+func (r *Renderer) ForkScriptsWithNonce(nonce string) string {
+	if r == nil || r.pagePlan == nil {
+		return ""
+	}
+	var b strings.Builder
+	write := func(needed, loaded bool, name, path string) {
+		if needed && !loaded && path != "" {
+			fmt.Fprintf(&b, `<script data-gosx-script="%s" src="%s"%s></script>`, name, html.EscapeString(path), r.runtimeScriptAttrs(path, nonce))
+		}
+	}
+	plan := r.clientRuntimePlan()
+	write(plan.StandardGoWASMExec, r.pagePlan.StandardGoWASMExec, "standard-go-wasm-exec", r.standardGoWASMExecPath)
+	write(plan.WASMExec, r.pagePlan.WASMExec, "wasm-exec", r.wasmExecPath)
+	return b.String()
+}
+
+// HasManifestEntries reports whether anything was registered on the manifest.
+func (r *Renderer) HasManifestEntries() bool {
+	return r != nil && r.manifest.HasEntries()
 }
 
 func newRendererTemplate(manifest *buildmanifest.Manifest) *Renderer {
@@ -1652,6 +1702,10 @@ func (r *Renderer) bootstrapScriptWithHost(nonce string, hostProvided bool) gosx
 	}
 	bootstrapPath := r.selectedBootstrapPath()
 	b.WriteString(fmt.Sprintf(`<script defer data-gosx-script="bootstrap" data-gosx-bootstrap-mode="%s"`, plan.Mode))
+	if r.bootstrapOnly && plan.Mode == "full" {
+		// Asked for by name: ShapeDocumentScripts must not swap it out.
+		b.WriteString(` data-gosx-full-runtime`)
+	}
 	if r.hasSceneEngines() && bootstrapPath == r.bootstrapPath {
 		r.writeScene3DChunkURLs(&b)
 	}
@@ -1681,6 +1735,7 @@ func (r *Renderer) bootstrapScriptWithHost(nonce string, hostProvided bool) gosx
 		}
 
 	}
+	b.WriteString(r.scene3DBackendPreloadScript(nonce))
 	return gosx.RawHTML(b.String())
 }
 
@@ -1744,7 +1799,7 @@ func (r *Renderer) RenderEngine(cfg engine.Config, fallback gosx.Node) gosx.Node
 
 	mountID := cfg.MountID
 	if engine.KindNeedsMount(cfg.Kind) && mountID == "" {
-		mountID = fmt.Sprintf("gosx-engine-mount-%d", len(r.manifest.Engines))
+		mountID = r.manifest.AutoMountID()
 	}
 
 	id, err := r.manifest.AddEngineWithRuntimeRequirements(
@@ -2659,14 +2714,16 @@ func (r *Renderer) scene3DChunkRefs() []scene3DChunkRef {
 		// Pose interpolation is demand-loaded from JS on the first timed pose
 		// frame; that demand is unknowable from scene content, so advertise
 		// its versioned URL/integrity unconditionally like command.
-		{"pose-interp", r.requiredFeaturePath("scene3d-pose-interp"), true},
+		{"pose-interp", r.requiredFeaturePath("scene3d-pose-interp"), false},
 		{"experience", r.bootstrapFeatureScene3dExperiencePath, r.scene3DNeedsExperienceChunk()},
 		{"instance-stream", r.bootstrapFeatureScene3dInstanceStreamPath, true},
-		{"hierarchy", r.bootstrapFeatureScene3dHierarchyPath, true},
+		{"hierarchy", r.bootstrapFeatureScene3dHierarchyPath, r.scene3DMentions(func(p *sceneprobe.Probe) bool { return len(p.Groups) > 0 })},
 		{"selena-lighting", r.bootstrapFeatureScene3dSelenaLightingPath, r.scene3DNeedsSelenaLightingChunk()},
 		{"data-texture", r.bootstrapFeatureScene3dDataTexturePath, r.scene3DNeedsSelenaDataTextureChunk()},
 		{"warmup", r.bootstrapFeatureScene3dWarmupPath, r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsShaderWarmup)},
 		{"text-atlas", r.bootstrapFeatureScene3dTextAtlasPath, r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTextAtlases)},
+		{"xr", r.requiredFeaturePath("scene3d-xr"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsXR)},
+		{"xr-session", r.requiredFeaturePath("scene3d-xr-session"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsXR)},
 		{"particle-burst", r.bootstrapFeatureScene3dParticleBurstPath, r.scene3DNeedsParticleBurstChunk()},
 		{"depthfx", r.bootstrapFeatureScene3dDepthFXPath, r.scene3DNeedsDepthFXChunk()},
 		{"postfx-webgpu", r.bootstrapFeatureScene3dPostFXWebGPUPath, r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWebGPUPostFX) || r.scene3DNeedsWBOITChunk()},
@@ -2683,6 +2740,9 @@ func (r *Renderer) scene3DChunkRefs() []scene3DChunkRef {
 		{"ocean-fft", r.bootstrapFeatureScene3dOceanFFTPath, r.scene3DNeedsOceanFFTChunk()},
 		// Terrain and crowds ship as runtime feature chunks (build.json runtime.features).
 		{"terrain", r.requiredFeaturePath("scene3d-terrain"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTerrain)},
+		{"shadows", r.requiredFeaturePath("scene3d-shadows"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsShadowAtlas)},
+		{"webgl-ocean", r.requiredFeaturePath("scene3d-webgl-ocean"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsOcean)},
+		{"webgpu-ocean", r.requiredFeaturePath("scene3d-webgpu-ocean"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsOcean)},
 		{"crowd", r.requiredFeaturePath("scene3d-crowd"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsCrowds)},
 		{"splat", r.requiredFeaturePath("scene3d-splat"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSplats)},
 		{"ribbon", r.requiredFeaturePath("scene3d-ribbon"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsRibbons)},
@@ -2692,14 +2752,26 @@ func (r *Renderer) scene3DChunkRefs() []scene3DChunkRef {
 		// Scene3D page without fetching it at startup so scenes that toggle
 		// Environment.ClusteredLighting at runtime (e.g., Afternoon -> Night)
 		// still pack the chunk during export and resolve the hashed asset.
-		{"clustered-lights", r.requiredFeaturePath("scene3d-clustered-lights"), true},
+		{"clustered-lights", r.requiredFeaturePath("scene3d-clustered-lights"), r.sceneMentions(`"clusteredLighting"`)},
+		{"offscreen-worker", r.requiredFeaturePath("scene3d-offscreen-worker"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsOffscreenWorker)},
+		{"offscreen-host", r.requiredFeaturePath("scene3d-offscreen-host"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsOffscreenWorker)},
 		{"smaa", r.requiredFeaturePath("scene3d-smaa"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSMAA)},
+		{"screen-fx", r.requiredFeaturePath("scene3d-screen-fx"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsScreenFX)},
 		{"html-surface", r.optionalScene3DFeaturePath(r.bootstrapFeatureScene3dHTMLSurfacePath, "scene3d-html-surface"), r.scene3DNeedsHTMLSurfaceChunk()},
+		{"webgpu-post", r.requiredFeaturePath("scene3d-webgpu-post"), r.scene3DNeedsWebGPUPostChunk()},
 		{"webgpu-water", r.requiredFeaturePath("scene3d-webgpu-water"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWaterSystems)},
 		{"webgpu-crowd", r.requiredFeaturePath("scene3d-webgpu-crowd"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWebGPUCrowd)},
-		{"model-hydration", r.requiredFeaturePath("scene3d-model-hydration"), true},
+		// A command may turn GPU-driven drawing on, so every page lists the
+		// host; only a scene that turns it on downloads it.
+		{"gpu-driven-host", r.requiredFeaturePath("scene3d-gpu-driven-host"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsGPUDrivenHost)},
+		{"model-hydration", r.requiredFeaturePath("scene3d-model-hydration"), r.scene3DMentions(func(p *sceneprobe.Probe) bool { return len(p.Models) > 0 || len(p.InstancedGLBMeshes) > 0 })},
+		// A scene may get focusable nodes or controls from a command, so every
+		// page lists these; only a scene that uses one downloads it.
+		{"overlays", r.requiredFeaturePath("scene3d-overlays"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSceneOverlays)},
+		{"controls", r.requiredFeaturePath("scene3d-controls"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSceneControls) || r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSceneInput)},
+		{"input", r.requiredFeaturePath("scene3d-input"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSceneInput)},
 		{"control-forms", r.requiredFeaturePath("scene3d-control-forms"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWaterSystems)},
-		{"overlay-dom", r.requiredFeaturePath("scene3d-overlay-dom"), true},
+		{"overlay-dom", r.requiredFeaturePath("scene3d-overlay-dom"), r.scene3DMentions(func(p *sceneprobe.Probe) bool { return len(p.Labels) > 0 || len(p.Sprites) > 0 || len(p.HTML) > 0 })},
 		{"dom-regions", r.optionalScene3DFeaturePath(r.bootstrapFeatureScene3dDOMRegionsPath, "scene3d-dom-regions"), r.scene3DNeedsDOMRegionsChunk()},
 		{"compute", r.bootstrapFeatureScene3dComputePath, needsCompute},
 		{"decompress", r.bootstrapFeatureScene3dDecompressPath, needsDecompress},
@@ -2728,6 +2800,15 @@ func (r *Renderer) writeScene3DChunkURLs(b *strings.Builder) {
 		}
 	}
 	r.writeLazyChunkURLs(b, r.Scene3DLazyChunkFlags())
+	if r.hasSceneEngines() {
+		url, integrity := r.sceneChunkIndex()
+		b.WriteString(" " + sceneChunkIndexAttr + `="` + html.EscapeString(url) + `"`)
+		// An index from this origin is as trustworthy as the page that names
+		// it; one from another host is checked against its hash.
+		if !strings.HasPrefix(url, "/") || strings.HasPrefix(url, "//") {
+			b.WriteString(" " + sceneChunkIndexIntegrityAttr + `="` + integrity + `"`)
+		}
+	}
 }
 
 func (r *Renderer) scene3DLazyChunks() map[string]string {
@@ -2838,6 +2919,16 @@ func (r *Renderer) EnableBootstrap() {
 	r.bootstrapOnly = true
 }
 
+// EnableLateSections marks the page as one where a streamed section can bring
+// islands, engines, hubs or controllers of its own (see Fork). The page then
+// loads the runtime that can start them, also when it has none itself.
+func (r *Renderer) EnableLateSections() {
+	if r == nil {
+		return
+	}
+	r.bootstrapOnly, r.lateSections = true, true
+}
+
 // Checksum computes a content hash for cache invalidation.
 func Checksum(data []byte) string {
 	h := sha256.Sum256(data)
@@ -2883,7 +2974,7 @@ func (r *Renderer) clientRuntimePlan() clientRuntimePlan {
 	if bootstrap {
 		mode = "full"
 	}
-	if r.bootstrapOnly && !previewRelay && islands == 0 && computeIslands == 0 && engines == 0 && hubs == 0 && controllers == 0 && features == 0 {
+	if r.bootstrapOnly && !r.lateSections && !previewRelay && islands == 0 && computeIslands == 0 && engines == 0 && hubs == 0 && controllers == 0 && features == 0 {
 		mode = "lite"
 	}
 	// Preview-only pages need the shared signal bridge without island programs.
@@ -2911,7 +3002,7 @@ func (r *Renderer) clientRuntimePlan() clientRuntimePlan {
 		SharedRuntime:      previewNeedsRuntime || vmIslands || computeIslands > 0 || sharedEngine || kernelEngine || monolithBridge,
 		WASMExec:           previewNeedsRuntime || vmIslands || computeIslands > 0 || sharedEngine || kernelEngine || monolithBridge,
 		StandardGoWASMExec: r.hasGoWASMEngines(),
-		Patch:              islands > 0,
+		Patch:              islands > 0 || r.lateSections,
 		PreviewRelay:       previewRelay,
 	}
 }
@@ -3697,7 +3788,13 @@ func (r *Renderer) Scene3DChunkGates() map[string]bool {
 		"selena-lighting":    r.scene3DNeedsSelenaLightingChunk(),
 		"data-texture":       r.scene3DNeedsSelenaDataTextureChunk(),
 		"warmup":             r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsShaderWarmup),
+		"offscreen-host":     r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsOffscreenWorker),
+		"overlays":           r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSceneOverlays),
+		"controls":           r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSceneControls),
+		"input":              r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSceneInput),
 		"text-atlas":         r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTextAtlases),
+		"xr":                 r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsXR),
+		"xr-session":         r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsXR),
 		"particle-burst":     r.scene3DNeedsParticleBurstChunk(),
 		"depthfx":            r.scene3DNeedsDepthFXChunk(),
 		"postfx-webgpu":      r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWebGPUPostFX),
@@ -3710,9 +3807,14 @@ func (r *Renderer) Scene3DChunkGates() map[string]bool {
 		"ocean-query":        r.scene3DNeedsVesselChunk(),
 		"ocean-fft":          r.scene3DNeedsOceanFFTChunk(),
 		"terrain":            r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTerrain),
+		"shadows":            r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsShadowAtlas),
+		"webgl-ocean":        r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsOcean),
+		"webgpu-ocean":       r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsOcean),
 		"crowd":              r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsCrowds),
+		"webgpu-post":        r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWebGPUPost),
 		"webgpu-water":       r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWaterSystems),
 		"webgpu-crowd":       r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWebGPUCrowd),
+		"gpu-driven-host":    r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsGPUDrivenHost),
 		"control-forms":      r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWaterSystems),
 		"splat":              r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSplats),
 		"ribbon":             r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsRibbons),
@@ -3720,6 +3822,7 @@ func (r *Renderer) Scene3DChunkGates() map[string]bool {
 		"environment-probes": r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsEnvironmentProbes),
 		"clustered-lights":   r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsClusteredLighting),
 		"smaa":               r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSMAA),
+		"screen-fx":          r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsScreenFX),
 		"html-surface":       r.scene3DNeedsHTMLSurfaceChunk(),
 		"dom-regions":        r.scene3DNeedsDOMRegionsChunk(),
 		"compute":            needsCompute,

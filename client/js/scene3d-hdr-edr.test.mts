@@ -15,11 +15,15 @@ const ts = require("../runtime/node_modules/typescript");
 const helpersPath = path.join(__dirname, "../runtime/scene3d/webgpu-helpers.ts");
 const postShadersPath = path.join(__dirname, "../runtime/scene3d/webgpu-post-shaders.ts");
 const postfxPath = path.join(__dirname, "../runtime/scene3d/webgpu-postfx.ts");
+const presentPath = path.join(__dirname, "../runtime/scene3d/webgpu-present.ts");
 const selPath = path.join(__dirname, "../runtime/scene3d/post/compose-present.sel");
 
 const helpersSource = fs.readFileSync(helpersPath, "utf8");
+// The colour-space matrices are shared with WebGL2 in the backend shim.
+const sharedSource = fs.readFileSync(path.join(__dirname, "bootstrap-src/16c3-scene-data-texture-shims.ts"), "utf8");
 const postShadersSource = fs.readFileSync(postShadersPath, "utf8");
 const postfxSource = fs.readFileSync(postfxPath, "utf8");
+const presentSource = fs.readFileSync(presentPath, "utf8");
 const selSource = fs.readFileSync(selPath, "utf8");
 
 function transpileAndCheck(source: string, fileName: string, strictNoImplicitAny: boolean): string {
@@ -97,9 +101,10 @@ const runtime: Record<string, any> = {
     return Number.isFinite(n) ? n : fallback;
   },
 };
-vm.runInNewContext(transpileAndCheck(helpersSource, helpersPath, false), runtime, { filename: helpersPath });
+vm.runInNewContext(transpileAndCheck(sharedSource + "\n" + helpersSource, helpersPath, false), runtime, { filename: helpersPath });
 vm.runInNewContext(transpileAndCheck(postShadersSource, postShadersPath, false), runtime, { filename: postShadersPath });
 vm.runInNewContext(transpileAndCheck(postfxSource, postfxPath, false), runtime, { filename: postfxPath });
+vm.runInNewContext(transpileAndCheck(presentSource, presentPath, false), runtime, { filename: presentPath });
 
 function assertVectorClose(actual: ArrayLike<number>, expected: readonly number[], epsilon = 1e-6): void {
   assert.equal(actual.length, expected.length);
@@ -196,17 +201,18 @@ function evalComposePresent(input: Vec3, uniforms: number[]): Vec3 {
     : exposed;
   const edrHeadroom = rawHeadroom > 1 ? Math.min(rawHeadroom, 16) : 1;
   const isEDR = edrHeadroom > 1;
-  const curveInput: Vec3 = isEDR && mode !== 0
-    ? [color[0] / edrHeadroom, color[1] / edrHeadroom, color[2] / edrHeadroom]
-    : color;
-  let mapped = applyCurve(mode, curveInput, contrast);
+  let mapped = applyCurve(mode, color, contrast);
+  // Extended range adds only what lies above 1.
   if (isEDR && mode !== 0) {
-    mapped = [mapped[0] * edrHeadroom, mapped[1] * edrHeadroom, mapped[2] * edrHeadroom];
+    mapped = mapped.map((v, i) => {
+      const highlight = Math.max(color[i]! - 1, 0);
+      return v + highlight / (highlight + 1) * (edrHeadroom - 1);
+    }) as Vec3;
   }
   mapped = mapped.map((v) => clamp(v, 0, isEDR ? edrHeadroom : 1)) as Vec3;
   if (gamutMode > 0.5) {
     mapped = runtime.sceneWebGPUMapLinearDisplayP3Gamut(
-      runtime.sceneWebGPULinearSRGBToDisplayP3(mapped),
+      runtime.sceneLinearSRGBToDisplayP3(mapped),
       edrHeadroom,
     );
   }
@@ -222,7 +228,10 @@ test("new HDR/EDR helpers and uniform packer are strict-TS clean (no implicit an
     "webgpu-helpers.ts",
     "function sceneWebGPUNormalizeGamutMode",
     "  // Environment.LightModel",
-    "declare function sceneWebGPUCanvasToneMappingMode(value: unknown): string;",
+    [
+      "declare function sceneWebGPUCanvasToneMappingMode(value: unknown): string;",
+      "declare function sceneLinearSRGBToDisplayP3(rgb: ArrayLike<number>): [number, number, number];",
+    ].join("\n"),
   );
   checkNoImplicitAnySlice(
     postfxSource,
@@ -322,13 +331,13 @@ test("edrHeadroom > 1.0 preserves extended linear range up to headroom", () => {
 });
 
 test("Display-P3 matrix math preserves neutrals, round-trips, and gamut-maps safely", () => {
-  const convert = runtime.sceneWebGPULinearSRGBToDisplayP3;
+  const convert = runtime.sceneLinearSRGBToDisplayP3;
   assertVectorClose(convert([1, 0, 0]), [0.82259287 / 1.00012682, 0.03319951 / 0.99998301, 0.01708535 / 0.99978255]);
   assertVectorClose(convert([0, 1, 0]), [0.17753395 / 1.00012682, 0.96678350 / 0.99998301, 0.07239572 / 0.99978255]);
   assertVectorClose(convert([0, 0, 1]), [0, 0, 0.91030148 / 0.99978255]);
   assertVectorClose(convert([1, 1, 1]), [1, 1, 1]);
   assertVectorClose(convert([0.25, 0.25, 0.25]), [0.25, 0.25, 0.25]);
-  assertVectorClose(runtime.sceneWebGPULinearDisplayP3ToSRGB(convert([0.2, 0.4, 0.7])), [0.2, 0.4, 0.7]);
+  assertVectorClose(runtime.sceneLinearDisplayP3ToSRGB(convert([0.2, 0.4, 0.7])), [0.2, 0.4, 0.7]);
 
   const source: Vec3 = [1.2, -0.1, 0.4];
   const mapped: Vec3 = runtime.sceneWebGPUMapLinearDisplayP3Gamut(source, 1);
@@ -417,4 +426,41 @@ test("wgpuPostfxComposePresentUniforms packs colorSpace, toneMappingMode, and di
     )[7],
     0,
   );
+});
+
+test("the canvas presentation decides what the tone-mapping pass adds", () => {
+  const literal = () => [0, 0, 0, 0, 1, 1, 1, 0, 1, 0, 0, 0];
+  const cases: Array<[Record<string, unknown> | undefined, number[]]> = [
+    [undefined, [0, 1, 0]],
+    [{ colorSpace: "srgb", toneMappingMode: "standard" }, [0, 1, 0]],
+    [{ colorSpace: "display-p3", toneMappingMode: "" }, [0, 1, 1]],
+    [{ colorSpace: "srgb", toneMappingMode: "extended", edrHeadroom: 3 }, [3, 1, 0]],
+    [{ colorSpace: "srgb", toneMappingMode: "extended" }, [4, 1, 0]],
+  ];
+  for (const [presentation, want] of cases) {
+    const values = runtime.wgpuPostfxPresent(literal(), { mode: "aces" }, presentation);
+    assert.deepEqual([values[7], values[8], values[11]], want, JSON.stringify(presentation));
+  }
+
+  // Extended range is used only where the screen can show it.
+  for (const [high, want] of [[true, "extended"], [false, "standard"]] as const) {
+    runtime.window.matchMedia = () => ({ matches: high });
+    assert.equal(runtime.sceneWebGPUDisplayToneMappingMode("extended"), want);
+  }
+  delete runtime.window.matchMedia;
+});
+
+test("the offscreen worker is told whether the screen shows high dynamic range", () => {
+  const read = (file: string) => transpileAndCheck(fs.readFileSync(path.join(__dirname, "../runtime/scene3d", file), "utf8"), file, false);
+  const page = { document: { baseURI: "https://site.test/" }, window: { devicePixelRatio: 1, matchMedia: (query: string) => ({ matches: query === "(dynamic-range: high)" }) }, JSON, Number, Boolean };
+  vm.createContext(page);
+  vm.runInContext(read("mount-offscreen.ts").match(/function sceneOffscreenWorkerOptions[\s\S]*?\n\}/)![0], page);
+  const options = vm.runInContext("sceneOffscreenWorkerOptions({}, {}, {})", page);
+  for (const [highDynamicRange, want] of [[options.highDynamicRange, true], [false, false]]) {
+    const scope: any = { location: { href: "https://site.test/" }, fetch() {}, createImageBitmap() {}, URL, options: { highDynamicRange } };
+    vm.createContext(scope);
+    vm.runInContext(read("offscreen-worker-scene.mts").match(/function installSceneWorkerRealm[\s\S]*?\n\}/)![0] + "\ninstallSceneWorkerRealm(globalThis, options)", scope);
+    assert.equal(scope.matchMedia("(dynamic-range: high)").matches, want);
+    assert.equal(scope.matchMedia("(prefers-reduced-motion: reduce)").matches, false);
+  }
 });

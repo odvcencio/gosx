@@ -66,6 +66,15 @@ test("pipeline preparation hits across orbit and resize and invalidates material
 });
 
 
+test("glass gets the shader that reads the scene behind it", () => {
+  const api = loadSection("  function prepareBundlePipelines", "  function supportsBundle");
+  const full = (material: object) => api.wgpuBundleNeedsFullLayouts({ materials: [{}, material] }, {});
+  assert.equal(full({ transmission: 1, thickness: 0.4 }), true, "clear glass");
+  assert.equal(full({ transmission: 0.12, clearcoat: 0.9 }), true, "a little transmission");
+  assert.equal(full({ transmission: 0 }), false, "an opaque material keeps the small shader");
+  assert.equal(full({ clearcoat: 1, sheen: 1 }), false, "other lobes need no scene texture");
+});
+
 test("deferred canvas replay preserves optional methods and snapshots dynamic offsets", () => {
   const h = encoderFixture(), sentinel = {}, view = {}, offsets = new Uint32Array([16]);
   h.pass.setBindGroup = (...args) => h.calls.push(["group", ...args]);
@@ -240,6 +249,10 @@ test("buildAuthoredParticleOrPointsPipelineAsync reuses one shader module when v
     sceneShaderModuleError: async () => null,
     wgpuBlendState: () => undefined,
     WGPU_POINTS_INSTANCE_VERTEX_LAYOUT: [],
+    wgpuAuthoredFragment: (entry: { customFragmentWGSL: string }) => ({ wgsl: entry.customFragmentWGSL, specular: false }),
+    wgpuDropSpecular: () => {},
+    sceneWebGPUColorTarget: () => [],
+    sceneWebGPUColorFragment: (module: unknown) => ({ module }),
   });
   const drawState = {
     pipeState: { targetFormat: "rgba8unorm", activeSampleCount: 1 },
@@ -395,7 +408,8 @@ test("enabling the point atlas prepares the shadowed variant before the first dr
   const prepared = { shadowPassHash: "fixed-lights", pbrPasses: {} };
   const prepare = () => api.prepareBundlePipelines(s, {}, bundle, prepared, [], false);
   prepare();
-  assert.equal(s.pipeState.pbrShadowsActive, false);
+  // A casting point light turns the atlas on by itself.
+  assert.equal(s.pipeState.pbrShadowsActive, true);
   s.warmPipelineKey = s.preparedPipelineKey;
   bundle.shadowAtlas = true;
   prepare();

@@ -38,7 +38,9 @@ fn shColor(splatIndex: u32, direction: vec3f, base: vec3f) -> vec3f {
   let center = splat.positionOpacity.xyz;
   let viewCenter = (camera.view * vec4f(center, 1.0)).xyz;
   let clip = camera.viewProj * vec4f(center, 1.0);
-  let radiusWorld = 3.0 * max(max(abs(splat.scale.x), abs(splat.scale.y)), abs(splat.scale.z));
+  // A scaled parent node scales the view matrix.
+  let viewScale = max(max(length(camera.view[0].xyz), length(camera.view[1].xyz)), length(camera.view[2].xyz));
+  let radiusWorld = 3.0 * viewScale * max(max(abs(splat.scale.x), abs(splat.scale.y)), abs(splat.scale.z));
   let safeDepth = max(-viewCenter.z, 1e-5);
   let screenRadius = radiusWorld * max(camera.focal.x, camera.focal.y) / safeDepth;
   let clipRadius = radiusWorld * vec3f(
@@ -270,7 +272,9 @@ export function cullSplatSortKeysWGSL(source: string): string {
     .replace(
       '  let depth = -viewZ;',
       `${scaleRead}
-  let radiusWorld = 3.0 * max(max(abs(scale.x), abs(scale.y)), abs(scale.z));
+  // A scaled parent node scales the view matrix.
+  let viewScale = max(max(length(params.view[0].xyz), length(params.view[1].xyz)), length(params.view[2].xyz));
+  let radiusWorld = 3.0 * viewScale * max(max(abs(scale.x), abs(scale.y)), abs(scale.z));
   let clip = params.viewProj * vec4f(p, 1.0);
   let depth = -viewZ;
   let screenRadius = radiusWorld * max(params.focal.x, params.focal.y) / max(depth, 1e-5);
@@ -285,7 +289,9 @@ export function cullSplatSortKeysWGSL(source: string): string {
       clip.z + clipRadius.z < 0.0 || clip.z - clipRadius.z > clip.w + clipRadiusW ||
       abs(clip.x) > clip.w + clipRadius.x + clipRadiusW + screenExtent.x * clip.w ||
       abs(clip.y) > clip.w + clipRadius.y + clipRadiusW + screenExtent.y * clip.w || screenRadius < 0.5) {
-    keys[i] = 0xffffffffu;
+    // Below the key of the padding: with equal keys, a padding entry could
+    // land in the drawn part of the list and repeat the last splat.
+    keys[i] = 0xfffffffeu;
     order[i] = record;
     return;
   }

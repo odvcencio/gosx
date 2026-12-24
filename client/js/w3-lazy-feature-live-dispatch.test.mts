@@ -7,13 +7,17 @@ import vm from "node:vm";
 import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const require = createRequire(import.meta.url);
+const { readWebGPULazyDispatchSource } = require("./scene3d-lazy-dispatch-source.ts");
 const REPO = path.resolve(import.meta.dirname, "..", "..");
 const localTS = path.join(REPO, "client/runtime/node_modules/typescript");
 const ts = require(fs.existsSync(localTS) ? localTS : "typescript");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 
 function transpileTS(relPath) {
-  const src = fs.readFileSync(path.join(REPO, relPath), "utf8");
+  return transpileSource(fs.readFileSync(path.join(REPO, relPath), "utf8"), relPath);
+}
+
+function transpileSource(src: string, relPath: string) {
   const out = ts.transpileModule(src, {
     fileName: relPath,
     compilerOptions: {
@@ -33,9 +37,12 @@ function loadDispatcherContext(globals = {}) {
     Boolean,
     Promise,
     Object,
+    CustomEvent,
+    // The forward-drawing half of virtual shadow maps has its own module.
+    wgpuShadowCasterStamp: () => "",
   };
   vm.createContext(ctx);
-  vm.runInContext(transpileTS("client/runtime/scene3d/webgpu-lazy-feature-dispatch.ts"), ctx);
+  vm.runInContext(transpileSource(readWebGPULazyDispatchSource(), "lazy-dispatch.ts"), ctx);
   return ctx;
 }
 
@@ -65,7 +72,7 @@ test("default scenes fast-exit wgpuLazyPreFrame and wgpuLazyPostFrame with zero 
   }
   const ctx = { window: win, Array, Boolean, Promise, Object };
   vm.createContext(ctx);
-  vm.runInContext(transpileTS("client/runtime/scene3d/webgpu-lazy-feature-dispatch.ts"), ctx);
+  vm.runInContext(transpileSource(readWebGPULazyDispatchSource(), "lazy-dispatch.ts"), ctx);
 
   const state = { device: { id: "dev" } };
   const encoder = { id: "enc" };
@@ -333,7 +340,7 @@ test("VisBuffer-only frames use HDR and seed color and depth before the forward 
 
   const visible = {}, nonIndexed = {}, selena = {}, otherForward = {};
   const colorView = {}, depthView = {};
-  const vis = { colorView, depthView, fallbackDraws: {
+  const vis = { colorView, sampleDepthView: depthView, fallbackDraws: {
     coveredDraws: [visible, selena], all: [nonIndexed, selena],
   } };
   const inputs = [];
@@ -352,7 +359,9 @@ test("VisBuffer-only frames use HDR and seed color and depth before the forward 
       assert.equal(pipe.multisample.count, 4);
       assert.equal(pipe.fragment.targets[0].format, "rgba16float");
       assert.equal(pipe.depthStencil.depthWriteEnabled, true);
-      assert.match(pipe.fragment.module.code, /textureLoad\(depth, px, 0\)/);
+      // Each sample of the pass takes its own sample of the visibility targets.
+      assert.match(pipe.fragment.module.code, /texture_depth_multisampled_2d/);
+      assert.match(pipe.fragment.module.code, /textureLoad\(depth, px, s\)/);
     },
     setBindGroup(_index, group) { inputs.push(...group.entries.map(entry => entry.resource)); },
     draw(count) { assert.equal(count, 3); },
@@ -424,4 +433,21 @@ test("native TAA and upscaled TAA keep producer history read-only through exposu
     });
     assert.deepEqual(events, ["copy", "elio", "taa", "exposure", "present"]);
   }
+});
+
+test("radiance cascades take GI's cascade count, and an unfinished trace asks for the next frame", () => {
+  let cascades: unknown = 0, asked = 0, converged = false;
+  const ctx: any = loadDispatcherContext({
+    __gosx_scene3d_radiance_cascades_api: { renderRadianceCascadesFrame: (c: any) => { cascades = c.config.cascadeCount; return null; } },
+    __gosx_scene3d_pathtracer_wgpu_api: { renderPathTracerFrame: () => ({ rendered: true, converged }) },
+  });
+  const state = { device: {}, canvas: { dispatchEvent(event: any) { assert.equal(event.detail, "converging"); asked++; } } };
+  const environment = { gi: { enabled: true, radianceCascades: true, cascadeCount: 6 }, pathTracer: { enabled: true } };
+  const frame = () => ctx.wgpuLazyPostFrame(state, {}, { bundle: { environment }, postTarget: { colorView: {} }, scaledW: 64, scaledH: 48 });
+  frame();
+  assert.equal(cascades, 6);
+  assert.equal(asked, 1);
+  converged = true;
+  frame();
+  assert.equal(asked, 1);
 });

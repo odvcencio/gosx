@@ -206,6 +206,12 @@ fn W(p: vec2i) -> vec4f {
       pass.end();
     }
     return {
+      // formats: every target the blend pass may draw to.
+      prepare(formats: string[]): void {
+        pipeline("edges", EDGES, withParams, "rg8unorm");
+        pipeline("weights", WEIGHTS, withParams, "rgba8unorm");
+        for (const format of formats) pipeline("blend", BLEND, twoTextures, format);
+      },
       apply(effect: any, encoder: any, input: any, output: any, format: string, w2: number, h2: number): boolean {
         if (!input || !output || w2 < 1 || h2 < 1) return false;
         resize(w2, h2);

@@ -4,13 +4,16 @@ import (
 	"fmt"
 	"math"
 	"sort"
+
+	"m31labs.dev/gosx/motion"
 )
 
 // SegmentAnimation extracts a time interval from a procedural transform clip,
 // inserts sampled boundary keys and retimes it to duration. Channels use the
-// graph AnimationClip convention: three-component relative translation/Euler
-// rotation, absolute scale, with LINEAR or STEP interpolation. Asset quaternion
-// and compressed tracks must be decoded by their asset animation player.
+// graph AnimationClip convention: three-component relative translation,
+// rotation as three Euler offsets or four quaternion values, and absolute scale,
+// with LINEAR or STEP interpolation. Compressed tracks must be decoded by their
+// asset animation player.
 func SegmentAnimation(clip AnimationClipIR, start, end, duration float64) (AnimationClipIR, error) {
 	if !animationFinite(start) || !animationFinite(end) || !animationFinite(duration) || start < 0 || end <= start || duration <= 0 {
 		return AnimationClipIR{}, fmt.Errorf("invalid animation segment interval")
@@ -37,7 +40,7 @@ func SegmentAnimation(clip AnimationClipIR, start, end, duration float64) (Anima
 				mapped = duration
 			}
 			next.Times = append(next.Times, mapped)
-			next.Values = append(next.Values, v[:]...)
+			next.Values = append(next.Values, v...)
 		}
 		out.Channels = append(out.Channels, next)
 	}
@@ -52,7 +55,7 @@ func validTransformTrack(track AnimationChannelIR) bool {
 	if track.Interpolation != "" && track.Interpolation != "LINEAR" && track.Interpolation != "STEP" {
 		return false
 	}
-	if len(track.Times) == 0 || len(track.Values) != len(track.Times)*3 || len(track.CompressedTimes) > 0 || len(track.CompressedValues) > 0 {
+	if width := transformTrackWidth(track); len(track.Times) == 0 || len(track.Values) != len(track.Times)*width || len(track.CompressedTimes) > 0 || len(track.CompressedValues) > 0 {
 		return false
 	}
 	for i, t := range track.Times {
@@ -67,28 +70,52 @@ func validTransformTrack(track AnimationChannelIR) bool {
 	}
 	return true
 }
-func sampleTransformTrack(track AnimationChannelIR, at float64) (v [3]float64) {
+
+// transformTrackWidth is the number of values in one key.
+func transformTrackWidth(track AnimationChannelIR) int {
+	if track.Property == "rotation" && len(track.Values) == len(track.Times)*4 {
+		return 4
+	}
+	return 3
+}
+
+func sampleTransformTrack(track AnimationChannelIR, at float64) []float64 {
+	width := transformTrackWidth(track)
+	key := func(i int) []float64 { return append([]float64(nil), track.Values[i*width:(i+1)*width]...) }
 	i := sort.Search(len(track.Times), func(i int) bool { return track.Times[i] >= at })
 	if i == 0 {
-		copy(v[:], track.Values[:3])
-		return
+		return key(0)
 	}
 	if i == len(track.Times) {
-		copy(v[:], track.Values[len(track.Values)-3:])
-		return
+		return key(i - 1)
 	}
 	if track.Times[i] == at {
-		copy(v[:], track.Values[i*3:i*3+3])
-		return
+		return key(i)
 	}
 	mix := (at - track.Times[i-1]) / (track.Times[i] - track.Times[i-1])
 	if track.Interpolation == "STEP" {
 		mix = 0
 	}
-	for j := range v {
-		v[j] = float64(track.Values[(i-1)*3+j]*(1-mix)) + float64(track.Values[i*3+j]*mix)
+	v, to := key(i-1), key(i)
+	if width == 4 {
+		q := motion.Slerp(motion.Quat{X: v[0], Y: v[1], Z: v[2], W: v[3]}, motion.Quat{X: to[0], Y: to[1], Z: to[2], W: to[3]}, mix)
+		return []float64{q.X, q.Y, q.Z, q.W}
 	}
-	return
+	for j := range v {
+		v[j] = float64(v[j]*(1-mix)) + float64(to[j]*mix)
+	}
+	return v
+}
+
+// poseRotation applies one rotation sample to a settled rotation: three values
+// are Euler offsets, four are a quaternion that turns the settled orientation.
+func poseRotation(base [3]float64, v []float64) (x, y, z float64) {
+	if len(v) == 3 {
+		return base[0] + v[0], base[1] + v[1], base[2] + v[2]
+	}
+	q := eulerQuaternion(Euler{X: base[0], Y: base[1], Z: base[2]})
+	e := eulerFromQuaternion(quaternion{X: v[0], Y: v[1], Z: v[2], W: v[3]}.mul(quaternion{X: q[0], Y: q[1], Z: q[2], W: q[3]}))
+	return e.X, e.Y, e.Z
 }
 
 // AnimationPose is a complete transform patch, including explicit zero resets.
@@ -142,7 +169,7 @@ func SampleAnimationCommands(clips []AnimationClipIR, objects map[string]ObjectI
 			case "translation":
 				p.X, p.Y, p.Z = object.X+v[0], object.Y+v[1], object.Z+v[2]
 			case "rotation":
-				p.RotationX, p.RotationY, p.RotationZ = object.RotationX+v[0], object.RotationY+v[1], object.RotationZ+v[2]
+				p.RotationX, p.RotationY, p.RotationZ = poseRotation([3]float64{object.RotationX, object.RotationY, object.RotationZ}, v)
 			case "scale":
 				p.ScaleX, p.ScaleY, p.ScaleZ = v[0], v[1], v[2]
 			}

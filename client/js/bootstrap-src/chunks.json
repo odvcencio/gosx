@@ -36,6 +36,7 @@
         "bootstrap-src/10-runtime-scene-utils.ts",
         "../runtime/scene3d/instanced-data.ts",
         "bootstrap-src/10-runtime-scene-core.ts",
+        "bootstrap-src/17c-scene-crowd-batch.ts",
         "bootstrap-src/11-scene-math.ts",
         "bootstrap-src/11-scene-base64.ts",
         "bootstrap-src/11a-scene-decompress.ts",
@@ -61,15 +62,23 @@
         "bootstrap-src/16e-scene-webgl-legacy.ts",
         "../runtime/scene3d/webgl-material.ts",
         "../runtime/scene3d/webgl-brdf.ts",
+        "../runtime/scene3d/webgl-area-lights.ts",
         "../runtime/scene3d/webgl-transmission.ts",
         "../runtime/scene3d/webgl-detail.ts",
         "../runtime/scene3d/webgl-selena-surface.ts",
         "../runtime/scene3d/webgl-points.ts",
         "../runtime/scene3d/webgl-vao-ubo.ts",
         "../runtime/scene3d/webgl-textures.ts",
+        "../runtime/scene3d/webgl-views.ts",
+        "../runtime/scene3d/webgl-frame.ts",
+        "../runtime/scene3d/webgl-shadow-atlas.ts",
         "../runtime/scene3d/webgl.ts",
+        "../runtime/scene3d/webgl-ocean-host.ts",
         "../runtime/scene3d/webgl-ocean.ts",
         "../runtime/scene3d/webgl-reflect.ts",
+        "bootstrap-src/26x-feature-scene3d-webgl-ocean-api.ts",
+        "../runtime/scene3d/webgl-volumetric-fog.ts",
+        "../runtime/scene3d/webgl-warmup.ts",
         "../runtime/scene3d/webgl-atmosphere.ts",
         "../runtime/scene3d/webgl-specular-bloom.ts",
         "../runtime/scene3d/webgl-bloom.ts",
@@ -85,27 +94,36 @@
         "../runtime/scene3d/webgpu-transmission.ts",
         "../runtime/scene3d/webgpu-detail.ts",
         "../runtime/scene3d/webgpu-selena-surface.ts",
+        "../runtime/scene3d/webgpu-material-hooks.ts",
         "../runtime/scene3d/pipeline-recovery.ts",
         "../runtime/scene3d/webgpu-selena-textures.ts",
         "../runtime/scene3d/webgpu-cutaway.ts",
         "../runtime/scene3d/webgpu-shadows.ts",
+        "../runtime/scene3d/webgpu-shadow-authored.ts",
+        "../runtime/scene3d/webgpu-vsm-forward.ts",
         "../runtime/scene3d/webgpu-shadow-atlas.ts",
         "../runtime/scene3d/webgpu-helpers.ts",
+        "../runtime/scene3d/webgpu-present.ts",
         "bootstrap-src/scene3d-webgpu-water-shaders.ts",
         "../runtime/scene3d/webgpu-water.ts",
         "../runtime/scene3d/webgpu-inspector.ts",
         "../runtime/scene3d/webgpu-timing.ts",
         "../runtime/scene3d/webgpu-passes.ts",
+        "../runtime/scene3d/webgpu-prepare.ts",
         "../runtime/scene3d/webgpu-lazy-feature-dispatch.ts",
+        "../runtime/scene3d/webgpu-lazy-feature-scene.ts",
         "../runtime/scene3d/webgpu-selena-post.ts",
         "../runtime/scene3d/webgpu-post-shaders.ts",
         "../runtime/scene3d/webgpu-compose-present-shader.ts",
         "../runtime/scene3d/webgpu-bloom-bright-shader.ts",
         "../runtime/scene3d/webgpu-textures.ts",
         "../runtime/scene3d/webgpu.ts",
+        "../runtime/scene3d/webgpu-post.ts",
         "bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts",
+        "../runtime/scene3d/webgpu-ocean-host.ts",
         "../runtime/scene3d/webgpu-ocean.ts",
         "../runtime/scene3d/webgpu-reflect.ts",
+        "bootstrap-src/26x-feature-scene3d-webgpu-ocean-api.ts",
         "../runtime/scene3d/webgpu-atmosphere.ts",
         "../runtime/scene3d/webgpu-specular-bloom.ts",
         "../runtime/scene3d/webgpu-bloom.ts",
@@ -116,8 +134,9 @@
         "../runtime/scene3d/webgpu-crowd.ts",
         "../runtime/scene3d/instanced-cull-kernel.ts",
         "../runtime/scene3d/compute.ts",
-        "../runtime/scene3d/indirect-instancing.ts",
         "bootstrap-src/17-scene-input.ts",
+        "bootstrap-src/17a-scene-pointer.ts",
+        "bootstrap-src/17b-scene-input-interactions.ts",
         "bootstrap-src/18-scene-canvas.ts",
         "bootstrap-src/19a-scene-ktx2.ts",
         "../runtime/scene3d/gltf-decode-worker.ts",
@@ -134,6 +153,7 @@
         "bootstrap-src/16d-scene-webgl-bridge.ts",
         "../runtime/scene3d/mount-backend.ts",
         "../runtime/scene3d/model-pose-data.ts",
+        "../runtime/scene3d/mount-model-live.ts",
         "../runtime/scene3d/mount-webgl.ts",
         "../runtime/scene3d/model-looks.ts",
         "../runtime/scene3d/mount-quality.ts",
@@ -141,6 +161,8 @@
         "../runtime/scene3d/mount-viewport.ts",
         "../runtime/scene3d/overlay-dom.ts",
         "../runtime/scene3d/mount-controls.ts",
+        "../runtime/scene3d/scene-motion.ts",
+        "../runtime/scene3d/controls-runtime.ts",
         "../runtime/scene3d/mount-scene-focus.ts",
         "../runtime/scene3d/frame-owner.ts",
         "../runtime/generated/scene-chunks.ts",
@@ -154,6 +176,10 @@
         "../runtime/scene3d/geometry-assets.ts",
         "../runtime/scene3d/mount-lifecycle.ts",
         "../runtime/scene3d/mount-presentation.ts",
+        "../runtime/scene3d/mount-frame-driver.ts",
+        "../runtime/scene3d/offscreen-worker-mirror.ts",
+        "../runtime/scene3d/mount-offscreen.ts",
+        "../runtime/scene3d/mount-parts.ts",
         "../runtime/scene3d/mount.ts",
         "../runtime/host/events.ts",
         "../runtime/host/modules.ts",
@@ -412,7 +438,6 @@
         "../runtime/scene3d/mount-webgl.ts",
         "../runtime/scene3d/model-looks.ts",
         "../runtime/scene3d/mount-quality.ts",
-        "../runtime/scene3d/overlays.ts",
         "../runtime/scene3d/mount-viewport.ts",
         "../runtime/scene3d/mount-controls.ts",
         "../runtime/scene3d/mount-scene-focus.ts",
@@ -424,7 +449,10 @@
         "../runtime/scene3d/mount-input.ts",
         "../runtime/scene3d/geometry-assets.ts",
         "../runtime/scene3d/mount-lifecycle.ts",
+        "../runtime/scene3d/mount-frame-driver.ts",
+        "../runtime/scene3d/mount-parts.ts",
         "../runtime/scene3d/mount.ts",
+        "bootstrap-src/26d1-feature-scene3d-parts-bridge.ts",
         "bootstrap-src/26d-feature-scene3d-suffix.ts"
       ]
     },
@@ -491,15 +519,20 @@
         "bootstrap-src/16e-scene-webgl-legacy.ts",
         "../runtime/scene3d/webgl-material.ts",
         "../runtime/scene3d/webgl-brdf.ts",
+        "../runtime/scene3d/webgl-area-lights.ts",
         "../runtime/scene3d/webgl-transmission.ts",
         "../runtime/scene3d/webgl-detail.ts",
         "../runtime/scene3d/webgl-selena-surface.ts",
         "../runtime/scene3d/webgl-points.ts",
         "../runtime/scene3d/webgl-vao-ubo.ts",
         "../runtime/scene3d/webgl-textures.ts",
+        "../runtime/scene3d/webgl-views.ts",
+        "../runtime/scene3d/webgl-frame.ts",
+        "../runtime/scene3d/webgl-shadow-atlas.ts",
         "../runtime/scene3d/webgl.ts",
-        "../runtime/scene3d/webgl-ocean.ts",
-        "../runtime/scene3d/webgl-reflect.ts",
+        "../runtime/scene3d/webgl-ocean-host.ts",
+        "../runtime/scene3d/webgl-volumetric-fog.ts",
+        "../runtime/scene3d/webgl-warmup.ts",
         "../runtime/scene3d/webgl-atmosphere.ts",
         "../runtime/scene3d/webgl-specular-bloom.ts",
         "../runtime/scene3d/webgl-bloom.ts",
@@ -557,16 +590,22 @@
         "../runtime/scene3d/webgpu-transmission.ts",
         "../runtime/scene3d/webgpu-detail.ts",
         "../runtime/scene3d/webgpu-selena-surface.ts",
+        "../runtime/scene3d/webgpu-material-hooks.ts",
         "../runtime/scene3d/pipeline-recovery.ts",
         "../runtime/scene3d/webgpu-selena-textures.ts",
         "../runtime/scene3d/webgpu-cutaway.ts",
         "../runtime/scene3d/webgpu-shadows.ts",
+        "../runtime/scene3d/webgpu-shadow-authored.ts",
+        "../runtime/scene3d/webgpu-vsm-forward.ts",
         "../runtime/scene3d/webgpu-shadow-atlas.ts",
         "../runtime/scene3d/webgpu-helpers.ts",
+        "../runtime/scene3d/webgpu-present.ts",
         "../runtime/scene3d/webgpu-inspector.ts",
         "../runtime/scene3d/webgpu-timing.ts",
         "../runtime/scene3d/webgpu-passes.ts",
+        "../runtime/scene3d/webgpu-prepare.ts",
         "../runtime/scene3d/webgpu-lazy-feature-dispatch.ts",
+        "../runtime/scene3d/webgpu-lazy-feature-scene.ts",
         "../runtime/scene3d/webgpu-selena-post.ts",
         "../runtime/scene3d/webgpu-post-shaders.ts",
         "../runtime/scene3d/webgpu-compose-present-shader.ts",
@@ -574,8 +613,7 @@
         "../runtime/scene3d/webgpu-textures.ts",
         "../runtime/scene3d/webgpu.ts",
         "bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts",
-        "../runtime/scene3d/webgpu-ocean.ts",
-        "../runtime/scene3d/webgpu-reflect.ts",
+        "../runtime/scene3d/webgpu-ocean-host.ts",
         "../runtime/scene3d/webgpu-atmosphere.ts",
         "../runtime/scene3d/webgpu-specular-bloom.ts",
         "../runtime/scene3d/webgpu-bloom.ts",
@@ -592,7 +630,6 @@
         "bootstrap-src/26k-feature-scene3d-compute-prefix.ts",
         "../runtime/scene3d/instanced-cull-kernel.ts",
         "../runtime/scene3d/compute.ts",
-        "../runtime/scene3d/indirect-instancing.ts",
         "bootstrap-src/26k-feature-scene3d-compute-suffix.ts"
       ]
     },
@@ -729,6 +766,15 @@
       ]
     },
     {
+      "name": "bootstrap-feature-scene3d-screen-fx.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "../runtime/scene3d/screen-fx.ts",
+        "../runtime/scene3d/screen-fx-gl.ts",
+        "../runtime/scene3d/screen-fx-mesh-gl.ts"
+      ]
+    },
+    {
       "name": "bootstrap-feature-scene3d-visbuffer.js",
       "sourceMap": "debug-only",
       "sources": [
@@ -802,7 +848,8 @@
       "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/floating-origin.ts",
-        "../runtime/scene3d/world-stream.ts"
+        "../runtime/scene3d/world-stream.ts",
+        "../runtime/scene3d/world-host.ts"
       ]
     },
     {
@@ -811,6 +858,37 @@
       "sources": [
         "bootstrap-src/scene3d-webgpu-water-shaders.ts",
         "../runtime/scene3d/webgpu-water.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-webgpu-post.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "bootstrap-src/26r-feature-scene3d-webgpu-post-prefix.ts",
+        "../runtime/scene3d/webgpu-post.ts",
+        "bootstrap-src/26r-feature-scene3d-webgpu-post-suffix.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-webgl-ocean.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "bootstrap-src/26x-feature-scene3d-webgl-ocean-prefix.ts",
+        "../runtime/scene3d/webgl-ocean.ts",
+        "../runtime/scene3d/webgl-reflect.ts",
+        "bootstrap-src/26x-feature-scene3d-webgl-ocean-api.ts",
+        "bootstrap-src/26x-feature-scene3d-webgl-ocean-suffix.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-webgpu-ocean.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "bootstrap-src/26x-feature-scene3d-webgpu-ocean-prefix.ts",
+        "../runtime/scene3d/webgpu-ocean.ts",
+        "../runtime/scene3d/webgpu-reflect.ts",
+        "bootstrap-src/26x-feature-scene3d-webgpu-ocean-api.ts",
+        "bootstrap-src/26x-feature-scene3d-webgpu-ocean-suffix.ts"
       ]
     },
     {
@@ -824,6 +902,10 @@
       "name": "bootstrap-feature-scene3d-model-hydration.js",
       "sourceMap": "debug-only",
       "sources": [
+        "bootstrap-src/26u-feature-scene3d-model-live-prefix.ts",
+        "../runtime/scene3d/mount-model-live.ts",
+        "bootstrap-src/17c-scene-crowd-batch.ts",
+        "bootstrap-src/26u-feature-scene3d-model-live-suffix.ts",
         "../runtime/scene3d/model-hydration.ts"
       ]
     },
@@ -976,6 +1058,7 @@
       "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/splat-ply.ts",
+        "../runtime/scene3d/splat-settings.ts",
         "../runtime/scene3d/residency.ts",
         "../runtime/scene3d/splat-segments.ts",
         "../runtime/scene3d/splat-stream.ts",
@@ -1007,6 +1090,14 @@
       "name": "bootstrap-feature-scene3d-xr.js",
       "sourceMap": "debug-only",
       "sources": [
+        "../runtime/scene3d/xr-attach.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-xr-session.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "../runtime/scene3d/webgl-views.ts",
         "../runtime/scene3d/xr-session.ts"
       ]
     },
@@ -1045,6 +1136,19 @@
         "../runtime/scene3d/terrain.ts",
         "../runtime/scene3d/terrain-wgsl.ts",
         "../runtime/scene3d/terrain-glsl.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-shadows.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "bootstrap-src/26t-feature-scene3d-shadows-prefix.ts",
+        "bootstrap-src/15a2-scene-shadow-atlas-plan.ts",
+        "../runtime/scene3d/shadow-atlas-gl.ts",
+        "../runtime/scene3d/volumetric-fog-gl.ts",
+        "../runtime/scene3d/shadow-authored-gl.ts",
+        "../runtime/scene3d/terrain-shadow.ts",
+        "bootstrap-src/26t-feature-scene3d-shadows-suffix.ts"
       ]
     },
     {
@@ -1112,6 +1216,23 @@
       ]
     },
     {
+      "name": "bootstrap-feature-scene3d-gpu-driven-host.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "bootstrap-src/26s-feature-scene3d-gpu-driven-host-prefix.ts",
+        "../runtime/scene3d/indirect-instancing.ts",
+        "bootstrap-src/26s-feature-scene3d-gpu-driven-host-suffix.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-offscreen-worker.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "../runtime/scene3d/offscreen-worker-runner.mts",
+        "../runtime/scene3d/offscreen-worker-scene.mts"
+      ]
+    },
+    {
       "name": "bootstrap-feature-scene3d-foliage.js",
       "sourceMap": "debug-only",
       "sources": [
@@ -1127,6 +1248,53 @@
         "../runtime/scene3d/water-wakes-wgpu.mts",
         "../runtime/scene3d/water-wakes-bridge.ts",
         "../runtime/scene3d/water-wakes-entry.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-offscreen-host.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "bootstrap-src/26v-feature-scene3d-offscreen-host-prefix.ts",
+        "../runtime/scene3d/offscreen-worker-mirror.ts",
+        "../runtime/scene3d/mount-offscreen.ts",
+        "bootstrap-src/26v-feature-scene3d-offscreen-host-suffix.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-overlays.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "bootstrap-src/26t-feature-scene3d-overlays-prefix.ts",
+        "../runtime/scene3d/overlays.ts",
+        "bootstrap-src/26t-feature-scene3d-overlays-suffix.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-motion.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "bootstrap-src/26w-feature-scene3d-motion-prefix.ts",
+        "../runtime/scene3d/scene-motion.ts",
+        "bootstrap-src/26w-feature-scene3d-motion-suffix.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-controls.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "bootstrap-src/26p-feature-scene3d-controls-prefix.ts",
+        "bootstrap-src/17a-scene-pointer.ts",
+        "../runtime/scene3d/controls-runtime.ts",
+        "bootstrap-src/26p-feature-scene3d-controls-suffix.ts"
+      ]
+    },
+    {
+      "name": "bootstrap-feature-scene3d-input.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "bootstrap-src/26q-feature-scene3d-input-prefix.ts",
+        "bootstrap-src/17b-scene-input-interactions.ts",
+        "bootstrap-src/26q-feature-scene3d-input-suffix.ts"
       ]
     }
   ],
@@ -1173,6 +1341,16 @@
       "name": "../runtime/host/relay-managed.js",
       "requires": ["../runtime/host/host-compat.js"],
       "sources": ["../runtime/host/relay.ts"]
+    },
+    {
+      "name": "../runtime/host/navigation-loader.js",
+      "requires": ["../runtime/host/host-compat.js"],
+      "sources": ["../runtime/host/navigation-loader.ts"]
+    },
+    {
+      "name": "../runtime/host/islands-managed.js",
+      "requires": ["../runtime/host/host-compat.js"],
+      "sources": ["bootstrap-src/26a-island-core-prefix.ts", "bootstrap-src/04-telemetry.ts", "../runtime/host/events.ts", "../runtime/host/disposal.ts", "../runtime/host/hydration.ts", "../runtime/host/request.ts", "../runtime/host/island-core.ts", "bootstrap-src/26a-island-core-suffix.ts"]
     }
   ],
   "scripts": [

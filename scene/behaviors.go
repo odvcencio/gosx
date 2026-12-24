@@ -18,8 +18,10 @@ type FloatOptions struct {
 // SpinOptions configures a continuously looping rotation animation.
 type SpinOptions struct {
 	Rotation Euler // authored starting rotation
-	Speed    Euler // angular velocity in radians per second; defaults to one Y turn per 4 seconds
-	Period   float64
+	Speed    Euler // angular velocity in radians per second; defaults to one Y turn per Period
+	// Period is the length of the loop in seconds. It defaults to one turn of
+	// the fastest Speed axis, or 4 when Speed is zero.
+	Period float64
 }
 
 // OrbitOptions configures circular motion around Center in the XZ plane.
@@ -67,16 +69,20 @@ type ContactShadowOptions struct {
 	Position Vector3
 	Width    float64
 	Depth    float64
-	Opacity  float64
+	// Opacity is the darkness at the centre, 0 to 1. Unset (0) means 0.24;
+	// scene.Zero hides the shadow.
+	Opacity float64
 }
 
 // MirrorFloorOptions controls the polished metallic floor plane.
 type MirrorFloorOptions struct {
-	ID        string
-	Position  Vector3
-	Width     float64
-	Depth     float64
-	Color     string
+	ID       string
+	Position Vector3
+	Width    float64
+	Depth    float64
+	Color    string
+	// Roughness is 0.02 to 1. Unset (0) means 0.06; scene.Zero asks for the
+	// smoothest, 0.02.
 	Roughness float64
 }
 
@@ -96,7 +102,7 @@ func FloatBehavior(id string, child any, opts FloatOptions) (Group, AnimationCli
 	amplitude := creativeFiniteAbsOr(opts.Amplitude, .15)
 	period := creativePositiveOr(opts.Period, 3)
 	phase := creativeFiniteOr(opts.Phase, 0)
-	group := Group{ID: id, Position: opts.Position, Children: behaviorChildren(child)}
+	group := Group{ID: id, Position: opts.Position, Children: behaviorChildren(child), animated: true}
 	const samples = 8
 	channel := AnimationChannel{TargetNode: 0, Property: "translation", Interpolation: "LINEAR"}
 	for i := 0; i <= samples; i++ {
@@ -111,17 +117,22 @@ func FloatBehavior(id string, child any, opts FloatOptions) (Group, AnimationCli
 // Spin creates a group and a looping rotation clip, sampling intermediate
 // orientations so a complete turn does not collapse to identical endpoints.
 func Spin(id string, child any, opts SpinOptions) (Group, AnimationClip) {
-	period := creativePositiveOr(opts.Period, 4)
 	speed := opts.Speed
+	fastest := math.Max(math.Abs(speed.X), math.Max(math.Abs(speed.Y), math.Abs(speed.Z)))
+	period := creativePositiveOr(opts.Period, creativePositiveOr(2*math.Pi/fastest, 4))
 	if speed == (Euler{}) {
 		speed.Y = 2 * math.Pi / period
 	}
-	group := Group{ID: id, Rotation: opts.Rotation, Children: behaviorChildren(child)}
-	const samples = 8
+	group := Group{ID: id, Rotation: opts.Rotation, Children: behaviorChildren(child), animated: true}
+	// Keys at most an eighth of a turn apart keep the interpolation on the
+	// intended way round.
+	turns := math.Max(fastest, math.Abs(speed.Y)) * period / (2 * math.Pi)
+	samples := int(math.Min(512, math.Max(8, math.Ceil(8*turns-1e-9))))
 	channel := AnimationChannel{TargetNode: 0, Property: "rotation", Interpolation: "LINEAR"}
 	for i := 0; i <= samples; i++ {
-		t := period * float64(i) / samples
-		q := eulerQuaternion(Euler{X: opts.Rotation.X + float64(speed.X*t), Y: opts.Rotation.Y + float64(speed.Y*t), Z: opts.Rotation.Z + float64(speed.Z*t)})
+		t := period * float64(i) / float64(samples)
+		// The clip turns the group on top of its authored rotation.
+		q := eulerQuaternion(Euler{X: float64(speed.X * t), Y: float64(speed.Y * t), Z: float64(speed.Z * t)})
 		channel.Times = append(channel.Times, t)
 		channel.Values = append(channel.Values, q[0], q[1], q[2], q[3])
 	}
@@ -134,7 +145,7 @@ func OrbitAround(id string, child any, opts OrbitOptions) (Group, AnimationClip)
 	period := creativePositiveOr(opts.Period, 6)
 	radius := creativeFiniteAbsOr(opts.Radius, 1)
 	phase := creativeFiniteOr(opts.Phase, 0)
-	group := Group{ID: id, Position: opts.Center, Children: behaviorChildren(child)}
+	group := Group{ID: id, Position: opts.Center, Children: behaviorChildren(child), animated: true}
 	const samples = 16
 	channel := AnimationChannel{TargetNode: 0, Property: "translation", Interpolation: "LINEAR"}
 	for i := 0; i <= samples; i++ {
@@ -231,8 +242,8 @@ func Sparkles(opts SparklesOptions) Points {
 	return Points{ID: id, Count: count, Positions: positions, Color: color, Style: PointStyleGlow, Size: size, Opacity: 1, BlendMode: BlendAdditive, DepthWrite: false, Attenuation: true}
 }
 
-// ContactShadow creates a translucent, shadow-receiving plane just above the
-// ground. The caller can place it under a hero object with Position.
+// ContactShadow creates a translucent, shadow-receiving plane with a soft round
+// edge, just above the ground. The caller can place it under a hero object with Position.
 func ContactShadow(opts ContactShadowOptions) Mesh {
 	id := opts.ID
 	if id == "" {
@@ -242,10 +253,23 @@ func ContactShadow(opts ContactShadowOptions) Mesh {
 	opacity := creativeFiniteClampOr(opts.Opacity, .24, 0, 1)
 	return Mesh{
 		ID: id, Geometry: PlaneGeometry{Width: width, Height: depth},
-		Material: StandardMaterial{Color: "#000000", Roughness: 1, Opacity: creativeFloatPtr(opacity), BlendMode: BlendAlpha},
-		Position: opts.Position, Rotation: Rotate(-math.Pi/2, 0, 0), ReceiveShadow: true,
+		Material: StandardMaterial{Color: "#000000", Roughness: 1, Opacity: creativeFloatPtr(opacity), BlendMode: BlendAlpha, Texture: contactShadowTexture},
+		Position: opts.Position, ReceiveShadow: true,
 	}
 }
+
+// contactShadowTexture is a 32x32 PNG, black, 0.99 opaque at the centre pixels and
+// clear at the rim of the inscribed circle. It is stored, not encoded, because
+// js/wasm builds do not link a PNG encoder.
+const contactShadowTexture = "data:image/png;base64," +
+	"iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAQAAADZc7J/AAACHUlEQVR42rWVP0gCYRjGnzwvLDk1ChQOERcFEZRwEQcJcbwlWo4W" +
+	"wVEEwcVVCBwCJwenBoe2thsaHVoaGlpdXFtcmlqCfkHSH4qMu+5ZXp73eb73+97vvTvpn54tGQrL1DYwiQyYjZ8QloiishRXAsSJ" +
+	"ojAmmY3Mu4ppX0nZSisD0kRJmBiZXxYxqGPpAENWeRVVUhmUiPIwNhkLhfGzfYcNp5AWdKiq6mqoCRpEVZgCmRSKne+XeLXvUSVH" +
+	"zRo2RydydQpcIgemRiaHYu+7JUJsLUEyr4qOkLtqq6Oe+qBH1IZxyFRQ2CgjX3thcroU61fY8LFa6mqgoUY6ByOiAUyLTANFDqWF" +
+	"41P9XRqUZYtHiNpUHWqsqS40AxdEY5g+mWMUZZQHOEIf68fYWIFTOtTp60wTjFfydA08ohnMGZkWihpKG4f5PnURbjlLn5uctEut" +
+	"iS6xzXWrO3BL5MFMyHRRNFFmcUTW02kwZ0maU2X1NqcdU8/Tje610BIsiG5gZmQGKByUeRzR9V2EaYnNsNS5rg5Vpmx5jmmpB63A" +
+	"A9E9zBWZIYoTlEUcFs63DsQZ1xIddrmyEU3z2PYC46OewCPRAsYjM0LhoizhiK+7sM29Zuhtk6Hpc20zGndH1RXmZ/BEtIS5JnOO" +
+	"4hRlGUcCZzAL+D6C7yb6vkbfg+R7lAN4mXy/zgF8UHx/0gL4qAbwWQ/gxxLAry2Qn+ufnhdkUe6t0l0klgAAAABJRU5ErkJggg=="
 
 // MirrorFloor creates a highly metallic floor surface. It is a material-based
 // mirror approximation and requires no special renderer extension.
@@ -263,19 +287,24 @@ func MirrorFloor(opts MirrorFloorOptions) Mesh {
 	return Mesh{
 		ID: id, Geometry: PlaneGeometry{Width: width, Height: depth},
 		Material: StandardMaterial{Color: color, Roughness: roughness, Metalness: .98, Clearcoat: .8, ClearcoatRoughness: .04},
-		Position: opts.Position, Rotation: Rotate(-math.Pi/2, 0, 0), ReceiveShadow: true,
+		Position: opts.Position, ReceiveShadow: true,
 	}
 }
 
-// EnableMirrorFloor enables the planar-reflector chunk and returns the floor mesh.
+// EnableMirrorFloor enables the planar-reflector chunk and returns the floor
+// mesh, which it names as the mirror unless the props already name one.
 func EnableMirrorFloor(props *Props, opts MirrorFloorOptions) Mesh {
+	floor := MirrorFloor(opts)
 	if props != nil {
 		if props.Environment.PlanarReflector == nil {
 			props.Environment.PlanarReflector = &PlanarReflectorConfig{}
 		}
 		props.Environment.PlanarReflector.Enabled = true
+		if props.Environment.PlanarReflector.MirrorNode == "" {
+			props.Environment.PlanarReflector.MirrorNode = floor.ID
+		}
 	}
-	return MirrorFloor(opts)
+	return floor
 }
 
 // LightRig returns a balanced three-light arrangement for a named art direction.
@@ -287,19 +316,19 @@ func LightRig(preset LightRigPreset) []any {
 		return []any{
 			AmbientLight{ID: "rig-ambient", Color: "#ffcfab", Intensity: .28},
 			DirectionalLight{ID: "rig-key", Color: "#ffd1a1", Intensity: 2.2, Direction: Vec3(-3, -5, -2), CastShadow: true, ShadowSize: 1024},
-			RectAreaLight{ID: "rig-fill", Color: "#ef6c73", Intensity: 30, Position: Vec3(4, 2, -1), Direction: Vec3(-1, -1, 0), Width: 4, Height: 3},
+			RectAreaLight{ID: "rig-fill", Color: "#ef6c73", Intensity: 6, Position: Vec3(4, 2, -1), Direction: Vec3(-1, -1, 0), Width: 4, Height: 3},
 		}
 	case LightRigNeon:
 		return []any{
 			AmbientLight{ID: "rig-ambient", Color: "#28305c", Intensity: .2},
-			PointLight{ID: "rig-key", Color: "#55ddff", Intensity: 80, Position: Vec3(-3, 2, 2), Range: 12, Decay: 2},
-			PointLight{ID: "rig-fill", Color: "#ff36d3", Intensity: 65, Position: Vec3(3, 1, -2), Range: 10, Decay: 2},
+			PointLight{ID: "rig-key", Color: "#55ddff", Intensity: 6, Position: Vec3(-3, 2, 2), Range: 12, Decay: 2},
+			PointLight{ID: "rig-fill", Color: "#ff36d3", Intensity: 6, Position: Vec3(3, 1, -2), Range: 10, Decay: 2},
 		}
 	default:
 		return []any{
 			AmbientLight{ID: "rig-ambient", Color: "#ffffff", Intensity: .35},
 			DirectionalLight{ID: "rig-key", Color: "#fff2df", Intensity: 2, Direction: Vec3(-3, -5, -2), CastShadow: true, ShadowSize: 1024},
-			RectAreaLight{ID: "rig-fill", Color: "#b9d7ff", Intensity: 18, Position: Vec3(4, 2, 1), Direction: Vec3(-1, -1, 0), Width: 3, Height: 4},
+			RectAreaLight{ID: "rig-fill", Color: "#b9d7ff", Intensity: 6, Position: Vec3(4, 2, 1), Direction: Vec3(-1, -1, 0), Width: 3, Height: 4},
 		}
 	}
 }
@@ -355,8 +384,10 @@ func creativeFiniteAbsOr(value, fallback float64) float64 {
 	return value
 }
 
+// creativeFiniteClampOr clamps value to min..max; 0 is "not set" and takes
+// fallback.
 func creativeFiniteClampOr(value, fallback, min, max float64) float64 {
-	if math.IsNaN(value) || math.IsInf(value, 0) {
+	if value == 0 || math.IsNaN(value) || math.IsInf(value, 0) {
 		return fallback
 	}
 	return math.Max(min, math.Min(max, value))

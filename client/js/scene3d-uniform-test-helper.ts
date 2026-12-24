@@ -51,6 +51,8 @@ function probeBaseUniformLocations(source: any) {
   // scenePBRTagUBOs only annotates the returned record; identity here keeps
   // the real location lookup under test unchanged.
   vm.runInContext("scenePBRTagUBOs = (gl, program, uniforms) => uniforms;", context);
+  // It binds a uniform block and caches no location.
+  vm.runInContext("sceneWebGLShadowAtlasBlock = () => {};", context);
   vm.runInContext(transpiled, context, { filename: "webgl-uniform-locations.js" });
 
   const lookedUp: any[] = [];

@@ -428,12 +428,12 @@ test("disposing before validation settles leaves the retired renderer silent", a
 for (const effect of ["toneMapping", "colorGrade"]) test(`WebGPU canvas post pipeline rejection preserves HDR effects (${effect})`, async t => {
   const h = await failureHarness(new RegExp("^gosx-post-canvas-" + effect + "$"));
   t.after(() => h.renderer.dispose());
-  h.scene.postEffects = [{ kind: "bloom" }, { kind: effect }];
+  h.scene.postEffects = [{ kind: "bloom" }, { kind: "toneMapping" }, { kind: "colorGrade" }].slice(0, effect === "colorGrade" ? 3 : 2);
   await frames(h);
   const diagnostic = h.renderer.diagnostics();
   assert.equal(h.renderer.getFailureReason(), "");
   assert.deepEqual(Array.from(diagnostic.disabledPipelinePasses), ["directOutput"]);
-  assert.equal(h.mount.__gosxScene3DWebGPUStats.postEffects, 2);
+  assert.equal(h.mount.__gosxScene3DWebGPUStats.postEffects, effect === "colorGrade" ? 3 : 2);
   assert.equal(h.fake.state.renderPasses.at(-1).draws[0].pipeline.desc.label, "gosx-post-present");
   assert.ok(h.fake.state.renderPasses.some(pass => pass.draws.some(draw => draw.pipeline?.desc.label === "gosx-post-" + effect)));
 });

@@ -39,13 +39,16 @@ type TextureDescriptor struct {
 	URI        string            `json:"uri"`
 	Role       TextureRole       `json:"role"`
 	ColorSpace TextureColorSpace `json:"colorSpace"`
-	Channels   string            `json:"channels,omitempty"`
-	View       string            `json:"view,omitempty"`
-	Format     string            `json:"format,omitempty"`
-	MipLevels  int               `json:"mipLevels,omitempty"`
-	Width      int               `json:"width,omitempty"`
-	Height     int               `json:"height,omitempty"`
-	Faces      int               `json:"faces,omitempty"`
+	// Channels names the channel a map is read from. PNG, JPEG and WebP
+	// roughness, metalness and occlusion maps honor "r", "g", "b" or "a"; the
+	// default is the slot's own channel (g, b and r).
+	Channels  string `json:"channels,omitempty"`
+	View      string `json:"view,omitempty"`
+	Format    string `json:"format,omitempty"`
+	MipLevels int    `json:"mipLevels,omitempty"`
+	Width     int    `json:"width,omitempty"`
+	Height    int    `json:"height,omitempty"`
+	Faces     int    `json:"faces,omitempty"`
 }
 
 // IsZero supports json:",omitzero" on descriptor fields.
@@ -95,14 +98,18 @@ func (d MaterialTextureDescriptors) IsZero() bool {
 // transport contract only: carrying it does not claim that a renderer consumes
 // the products or that the IBL capability is available.
 type EnvironmentIBL struct {
-	SchemaVersion      int               `json:"schemaVersion,omitempty"`
-	Source             string            `json:"source,omitempty"`
-	Radiance           TextureDescriptor `json:"radiance,omitzero"`
-	Irradiance         TextureDescriptor `json:"irradiance,omitzero"`
-	BRDFLUT            TextureDescriptor `json:"brdfLUT,omitzero"`
-	BRDFModel          string            `json:"brdfModel,omitempty"`
-	RoughnessPerLevel  []float64         `json:"roughnessPerLevel,omitempty"`
-	SphericalHarmonics [][3]float64      `json:"sphericalHarmonics,omitempty"`
+	SchemaVersion     int               `json:"schemaVersion,omitempty"`
+	Source            string            `json:"source,omitempty"`
+	Radiance          TextureDescriptor `json:"radiance,omitzero"`
+	Irradiance        TextureDescriptor `json:"irradiance,omitzero"`
+	BRDFLUT           TextureDescriptor `json:"brdfLUT,omitzero"`
+	BRDFModel         string            `json:"brdfModel,omitempty"`
+	RoughnessPerLevel []float64         `json:"roughnessPerLevel,omitempty"`
+	// SphericalHarmonics are nine linear RGB coefficients of the environment's
+	// radiance, in the order of LightProbe.Coefficients. They light the scene's
+	// diffuse surfaces while no irradiance cube or environment map is drawn,
+	// scaled by EnvIntensity and turned by EnvRotation.
+	SphericalHarmonics [][3]float64 `json:"sphericalHarmonics,omitempty"`
 }
 
 // IsZero supports json:",omitzero" on environment records.
@@ -259,6 +266,14 @@ func normalizeEnvironmentProduct(value TextureDescriptor, role TextureRole, view
 	}
 	if strings.TrimSpace(value.Channels) == "" {
 		value.Channels = channels
+	}
+	// assetpipe/ibl writes WebGPU format names. Both browser renderers accept
+	// only the short names, and ignore the lighting otherwise.
+	switch strings.ToLower(strings.TrimSpace(value.Format)) {
+	case "rgba16float":
+		value.Format = "rgba16f"
+	case "rg16float":
+		value.Format = "rg16f"
 	}
 	return value
 }

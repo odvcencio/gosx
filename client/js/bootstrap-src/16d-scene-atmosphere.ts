@@ -126,34 +126,51 @@ function sceneAtmospherePostEffect(raw) {
   if(raw.kind==="godRays") {out.decay=sceneAtmosphereNumber(raw,"decay",0.96,0,1);out.density=sceneAtmosphereNumber(raw,"density",0.9,0,2);out.samples=Math.round(sceneAtmosphereNumber(raw,"samples",32,8,64));}
   return out;
 }
+// Without a physical sky the shafts come from the first directional light.
+function sceneAtmosphereSun(lights) {
+  const light=(lights||[]).find(l=>l && l.kind==="directional" && sceneNumber(l.intensity,1)>0);
+  if(!light)return null;
+  const toSun=[-sceneNumber(light.directionX,0),-sceneNumber(light.directionY,-1),-sceneNumber(light.directionZ,0)];
+  const length=Math.hypot(toSun[0],toSun[1],toSun[2])||1,rgb=sceneColorRGBA(light.color,[1,1,1,1]),intensity=sceneNumber(light.intensity,1);
+  return {direction:toSun.map(v=>v/length),color:[rgb[0]*intensity,rgb[1]*intensity,rgb[2]*intensity]};
+}
 function sceneAtmosphereBundle(bundle,meta) {
   const env=bundle.environment||{},effects=bundle.postEffects||[];
   const volFog=env.volumetricFog && typeof env.volumetricFog==="object" && env.volumetricFog.enabled!==false;
-  if(!env.haze && !volFog && !effects.some(e=>e.kind==="godRays" || e.kind==="grain" || e.mode==="agx"))return bundle;
+  // Lens glare is a post pass the mount's chain does not list, so suppression drops it here.
+  const glare=meta && meta.postFXSuppressed && env.optics && env.optics.glare;
+  if(!glare && !env.haze && !volFog && !effects.some(e=>e.kind==="godRays" || e.kind==="grain" || e.mode==="agx"))return bundle;
   let next=env;
-  if(env.haze) {
-    const haze=sceneHaze(env.haze),enabled=sceneAtmosphereQuality(meta).haze && haze.density>0;
-    next=Object.assign({},env,{fogDensity:enabled?0:(env.fogDensity||haze.density)});
+  if(env.haze || glare) {
+    next=Object.assign({},env);
+    if(env.haze) {
+      const haze=sceneHaze(env.haze),enabled=sceneAtmosphereQuality(meta).haze && haze.density>0;
+      next.fogDensity=enabled?0:(env.fogDensity||haze.density);
+    }
+    if(glare)next.optics=Object.assign({},env.optics,{glare:false});
     next._envHash=hashEnvironmentContent(next);
   }
-  return Object.assign({},bundle,{environment:next,postEffects:sceneAtmosphereEffects(effects,next,meta)});
+  return Object.assign({},bundle,{environment:next,postEffects:sceneAtmosphereEffects(effects,next,meta,bundle.lights)});
 }
 // Fuse haze and shafts before bloom; preserve the order of grading effects.
-function sceneAtmosphereEffects(effects,env,meta) {
+function sceneAtmosphereEffects(effects,env,meta,lights) {
   const quality=sceneAtmosphereQuality(meta),sky=env && env.sky;
   const haze=env && env.haze && quality.haze && sceneHaze(env.haze).density>0 ? sceneHaze(env.haze) : null;
   const volFog=env && env.volumetricFog && typeof env.volumetricFog==="object" && env.volumetricFog.enabled!==false ? env.volumetricFog : null;
   let rays=null,hasVol=false;const out=[];
+  const physical=sky && sky.mode==="physical",sun=physical?null:sceneAtmosphereSun(lights);
   for(const raw of effects){
     if(raw && (raw.kind==="volumetricFog"||raw.kind==="volumetrics"||raw.kind==="volumetric"||raw.kind==="volumetricClouds"))hasVol=true;
-    if(raw.kind==="godRays") {if(quality.godRays && sky && sky.mode==="physical"){const effect=sceneAtmospherePostEffect(raw);if(effect.intensity>0)rays=effect;}continue;}
+    if(raw.kind==="godRays") {if(quality.godRays && (physical || sun)){const effect=sceneAtmospherePostEffect(raw);effect.sun=sun;if(effect.intensity>0)rays=effect;}continue;}
     if(raw.kind==="grain") {if(quality.grain){const intensity=sceneAtmospherePostEffect(raw).intensity;if(intensity>0)out.push({kind:"atmosphere",grain:intensity});}continue;}
     if(raw.kind==="toneMapping" && raw.mode==="agx") {out.push({kind:"atmosphere",agx:true,exposure:sceneNumber(raw.exposure,1)||1});continue;}
     out.push(raw);
   }
   if(volFog && !hasVol)out.unshift({kind:"volumetricFog",config:volFog});
   if(haze || rays)out.unshift({kind:"atmosphere",haze,rays});
-  return out;
+  // Fog and haze draw into a linear target. Without a chain of the author's own,
+  // the environment's curve converts the picture, as in a direct draw.
+  return effects.length || !out.length ? out : out.concat(sceneTransmissionEffects([],env));
 }
 function sceneAtmospherePostKey(effect) { return [!!effect.haze,!!effect.rays,!!effect.agx,!!effect.grain].map(x=>+x).join(""); }
 function sceneAtmospherePostUniforms(effect,ctx,webgpu,out) {
@@ -161,15 +178,17 @@ function sceneAtmospherePostUniforms(effect,ctx,webgpu,out) {
   const camera=ctx.camera;out.set([camera.x||0,camera.y||0,camera.z||0,0],16);
   if(effect.haze)out.set([effect.haze.density,effect.haze.heightFalloff,effect.haze.sunScatter,0],20);
   const env=ctx.environment||{},sky=env.sky||{mode:"physical"};sceneSkyPhysicalParams(sky,out,24);out[60]=out[37];out[61]=out[38];out[62]=out[39]; // The horizon tint rides in vec4 15: the sun-light direction below reuses 37-39.
-  const p=out.subarray(24,40),direction=[p[8],p[9],p[10]];
+  const lightSun=effect.rays && effect.rays.sun;
+  const p=out.subarray(24,40),direction=lightSun?lightSun.direction:[p[8],p[9],p[10]];
   const sun=[camera.x+direction[0]*10000,camera.y+direction[1]*10000,camera.z+direction[2]*10000,1];
   const clip=Array.from({length:4},(_,r)=>sun.reduce((v,k,c)=>v+ctx.viewProj[c*4+r]*k,0));
-  const visible=clip[3]>0 && direction[1]>-0.015;
+  const visible=clip[3]>0 && (lightSun || direction[1]>-0.015);
   const uv=[clip[0]/Math.max(clip[3],1e-5)*0.5+0.5,clip[1]/Math.max(clip[3],1e-5)*(webgpu?-0.5:0.5)+0.5];
   out.set([uv[0],uv[1],visible?1:0,0],40);
   if(effect.rays)out.set([effect.rays.intensity,effect.rays.decay,effect.rays.density,Math.min(effect.rays.samples,sceneAtmosphereQuality(ctx.meta).raySamples)],44);
   out.set([effect.exposure||1,effect.grain||0,sceneNumber(sky.intensity,1)||1,0],48);
   const light=sceneOceanUniformData({},Object.assign({},env,{sky}),camera,0,true,"low");out.set(light.subarray(128,131),52);out.set(light.subarray(132,135),56);out[43]=sceneOceanNightDim();out.set(out[43]>0?light.subarray(136,139):p.subarray(8,11),37);
+  if(lightSun){out.set(lightSun.direction,32);out.set(lightSun.direction,37);out.set(lightSun.color,56);}
   return out;
 }
 

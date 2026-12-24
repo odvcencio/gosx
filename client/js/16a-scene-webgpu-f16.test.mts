@@ -107,10 +107,27 @@ test("scene, bloom, and reconstructed post color use the HDR intermediate format
 });
 
 test("the blur weights sum to one, so the half-precision accumulator cannot overflow", () => {
-  const weights = variants.blurF32.match(/alias|0\.227027|0\.1945946|0\.1216216|0\.054054|0\.016216/g) || [];
-  assert.ok(weights.length > 0);
-  const total = 0.227027 + 2 * (0.1945946 + 0.1216216 + 0.054054 + 0.016216);
-  assert.ok(Math.abs(total - 1) < 1e-5, `the nine taps must sum to 1, got ${total}`);
+  assert.match(variants.blurF32, /pf\(weight \* params\.weight\)/, "each read is scaled before it is added");
+  const from = webgpuSource.indexOf("function sceneBloomBlur(");
+  assert.notEqual(from, -1);
+  const blur: (radius?: number) => number[] = vm.runInNewContext(ts.transpile(webgpuSource.slice(from, webgpuSource.indexOf("\n}\n", from) + 2))
+    + "\nsceneBloomBlur", { sceneNumber: (value: any, fallback: any) => Number.isFinite(value) ? value : fallback });
+  let widest = 0;
+  assert.deepEqual(blur(), blur(5), "the default radius");
+  for (const radius of [0, 1, 2.5, 5, 12, 24, 38, 60, 200]) {
+    const [step, sigma, weight] = blur(radius);
+    const pairs = Math.ceil(Math.fround(sigma * 1.25));
+    let total = 1;
+    for (let i = 1; i <= 2 * pairs; i++) total += 2 * Math.exp(-i * i / (2 * sigma * sigma));
+    assert.ok(Math.abs(total * weight - 1) < 1e-6, `radius ${radius}: the reads add up to ${total * weight}`);
+    assert.ok(pairs >= 1 && pairs <= 30, `radius ${radius} reads ${pairs} pairs`);
+    assert.equal(step > 1, radius > 38.1, `radius ${radius} has step ${step}`);
+    if (radius > 0) {
+      assert.ok(step * sigma > widest, `radius ${radius} must blur more than the one before`);
+      widest = step * sigma;
+    }
+    if (radius === 5) assert.ok(Math.abs(step * sigma - 3.15) < 1e-5);
+  }
 });
 
 test("the stages where half precision bites are still f32", () => {
@@ -138,7 +155,7 @@ test("the stages where half precision bites are still f32", () => {
 
 function loadPrecisionMode() {
   const startMark = "  function sceneWebGPUDeviceHasF16(";
-  const endMark = "  function wgpuCreatePostProcessor(";
+  const endMark = "  function sceneWebGPUPostFrameContext(";
   const start = webgpuSource.indexOf(startMark);
   assert.notEqual(start, -1, "the precision helpers moved; update this loader");
   const body = webgpuSource.slice(start, webgpuSource.indexOf(endMark, start));

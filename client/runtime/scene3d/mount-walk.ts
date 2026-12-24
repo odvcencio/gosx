@@ -277,8 +277,7 @@ interface SceneWalkState {
       if (!loopHost && typeof canvas.closest === "function") loopHost = canvas.closest("[data-gosx-scene3d-render-loop]");
       return !!loopHost && loopHost.getAttribute("data-gosx-scene3d-render-loop") === "active" && loopHost.getAttribute("data-gosx-scene3d-render-loop-wants-animation") === "true";
     }
-    const capFPS = Number(props && props.maxFPS) || 0;
-    const minRenderMS = capFPS > 0 ? 1000 / capFPS : 0;
+    const minRenderMS = Number(props.frameIntervalMS || 1000 / (props.maxFrameRate || props.maxFPS)); // the main loop's cap; NaN is none
     let renderDue = false, lastRender = -Infinity;
     function tick(now: number): void {
       frame = 0;
@@ -307,7 +306,7 @@ interface SceneWalkState {
       // Integrate each display frame; render at the scene's MaxFPS.
       if (changed || yaw || pitch) renderDue = true;
       if (renderDue && sceneAnimates()) renderDue = false;
-      else if (renderDue && now - lastRender >= minRenderMS - 1) { renderDue = false; lastRender = now; schedule("controls"); }
+      else if (renderDue && !(now - lastRender < minRenderMS - 1)) { renderDue = false; lastRender = now; schedule("controls"); }
       showHint();
       const navigating = Math.abs(strafe) + Math.abs(forward) + Math.abs(yaw) + Math.abs(pitch) > 0;
       if (navigating || renderDue || state.settling || state.bobWeight > 0 || pads.size) frame = helpers.requestFrame(tick);

@@ -12,6 +12,7 @@
   "include": [
     "../../examples/gosx-docs/client/*.ts",
     "../../examples/gosx-docs/app/capabilities/probe.ts",
+    "../../internal/scene3dgate/probe.ts",
     "../../cmd/gosx/template-scripts/*.ts",
     "../../editor/vscode/*.ts"
   ]

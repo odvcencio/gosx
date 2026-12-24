@@ -5,12 +5,14 @@ import path from 'node:path';
 import vm from 'node:vm';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
+const { readSceneMountWebGLSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
+const { readSceneCoreSource } = createRequire(import.meta.url)('./scene3d-test-source.ts');
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const ts = createRequire(import.meta.url)('../runtime/node_modules/typescript');
 const {readSceneRendererBackendSrc} = createRequire(import.meta.url)('./scene3d-renderer-source-set.ts');
 const {webGLInstancedStreamSource} = createRequire(import.meta.url)('./scene3d-webgl-stream-source.ts');
-const source = fs.readFileSync(path.join(root, 'client/runtime/scene3d/mount-webgl.ts'), 'utf8');
+const source = readSceneMountWebGLSource();
 function functions(first, next) {
   return ts.transpileModule(source.slice(source.indexOf('  function '+first+'('), source.indexOf('  function '+next+'(')), {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
 }
@@ -21,7 +23,7 @@ function fixture() {
   c.sceneModelTransformMatrix = m => new Float32Array([m.scaleX,0,0,0,0,m.scaleY,0,0,0,0,m.scaleZ,0,m.x,0,0,1]);
   c.sceneHydrationModels = s => s.models;
   c.sceneApplyModelSkinPose = r => {r.sampledPose=r.model._crowdPose;};
-  { const core=fs.readFileSync(path.join(root,'client/js/bootstrap-src/10-runtime-scene-core.ts'),'utf8'); vm.runInContext(core.slice(core.indexOf('  function sceneCommitCrowdPoseUpdates('),core.indexOf('  // ---- Batch parent')),c); }
+  { const core=readSceneCoreSource(); vm.runInContext(core.slice(core.indexOf('  function sceneCommitCrowdPoseUpdates('),core.indexOf('  // ---- Batch parent')),c); }
   vm.runInContext(ts.transpileModule(fs.readFileSync(path.join(root,'client/runtime/scene3d/model-pose-data.ts'),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,c);
   vm.runInContext(functions('sceneStaticModelHydrationKey','sceneCommitRigidInstancePatch')+
     functions('sceneCommitRigidInstancePatch','sceneUpdateRigidInstanceMotion')+
@@ -112,11 +114,11 @@ function packedFixture() {
     Uint8Array,ArrayBuffer,DataView,Date,Promise,setTimeout});
   for (const name of ['10-runtime-primitives.ts','10-runtime-scene-utils.ts',
     '11-scene-math.ts','12-scene-geometry.ts','13-scene-material.ts','10-runtime-scene-core.ts']) {
-    let text = fs.readFileSync(path.join(root,'client/js/bootstrap-src',name),'utf8');
+    let text = name === '10-runtime-scene-core.ts' ? readSceneCoreSource() : fs.readFileSync(path.join(root,'client/js/bootstrap-src',name),'utf8');
     if (name === '10-runtime-scene-core.ts') text = text.slice(0,text.indexOf('// Scene3D shared API'));
     vm.runInContext(text,c,{filename:name});
   }
-  { const core=fs.readFileSync(path.join(root,'client/js/bootstrap-src/10-runtime-scene-core.ts'),'utf8'); vm.runInContext(core.slice(core.indexOf('  function sceneCommitCrowdPoseUpdates('),core.indexOf('  // ---- Batch parent')),c); }
+  { const core=readSceneCoreSource(); vm.runInContext(core.slice(core.indexOf('  function sceneCommitCrowdPoseUpdates('),core.indexOf('  // ---- Batch parent')),c); }
   vm.runInContext(ts.transpileModule(fs.readFileSync(path.join(root,'client/runtime/scene3d/model-pose-data.ts'),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,c);
   vm.runInContext(functions('sceneStaticModelHydrationKey','sceneCommitRigidInstancePatch')+
     functions('sceneCommitRigidInstancePatch','sceneUpdateRigidInstanceMotion')+
@@ -469,7 +471,7 @@ test('live affine group parents keep the broader hierarchy path and fresh world 
 
 test('moving model ParentNode affine poses remain live after local binary poses', () => {
   const {c,run,expanded}=packedFixture();
-  const core=fs.readFileSync(path.join(root,'client/js/bootstrap-src/10-runtime-scene-core.ts'),'utf8');
+  const core=readSceneCoreSource();
   vm.runInContext(core.slice(core.indexOf('  function sceneCrowdBatchParentObject('),core.indexOf('  // Copies the agents\' union')),c);
   run(`actors.parentNode='platform';const parent=normalizeSceneObject({id:'platform',kind:'box'},0);
     const parentGroup={parentMatrix:null};const parentSource=[];`);

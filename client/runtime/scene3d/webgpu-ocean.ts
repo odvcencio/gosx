@@ -7,7 +7,6 @@
 // alpha. Uniform layout: sceneOceanUniformData (16c).
 
 const WGSL_SCENE_OCEAN = [
-  WGSL_ENCODE_SRGB,
   "struct Ocean { viewProj: mat4x4f, p: array<vec4f, 35> };",
   "@group(0) @binding(0) var<uniform> ocean: Ocean;",
   "@group(0) @binding(1) var oceanSampler: sampler;",
@@ -165,7 +164,7 @@ function wgpuCreateOceanRenderer(device: any, textureCache: any, reflections: an
   const reflectLayout = reflections ? sceneReflectWebGPULayout(device) : null;
   const dummyReflection = reflections ? sceneReflectWebGPUFallback(device, placeholderView) : null;
   const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout].concat(reflections ? [reflectLayout] : [], fft ? [fft.layout] : []) });
-  const module = device.createShaderModule({ label: fft ? "gosx-ocean-fft-surface" : "gosx-ocean", code: (fft ? window.__gosx_scene3d_ocean_fft_surface.wgsl(WGSL_SCENE_OCEAN, reflections ? 2 : 1) : WGSL_SCENE_OCEAN)
+  const module = device.createShaderModule({ label: fft ? "gosx-ocean-fft-surface" : "gosx-ocean", code: WGSL_ENCODE_SRGB + "\n" + (fft ? window.__gosx_scene3d_ocean_fft_surface.wgsl(WGSL_SCENE_OCEAN, reflections ? 2 : 1) : WGSL_SCENE_OCEAN)
     .replace("//GOSX_REFLECTION", reflections ? sceneOceanReflectWGSL() : "")
     .replace("//GOSX_CLOUD_SOURCE", clouds ? sceneOceanCloudWGSL() : "")
     .replace("//GOSX_CLOUD_REFLECT", clouds ? "let c = gosxClouds(d,cloud.p[13].xyz,cloud.p[11],cloud.p[12],cloud.p[14].xyz,cloud.p[15].xyz,cloud.p[9].xyz); base = base*(1.0-c.a)+c.rgb;" : "")
@@ -174,7 +173,21 @@ function wgpuCreateOceanRenderer(device: any, textureCache: any, reflections: an
   const pipelines = new Map();
   const blend = { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" };
   let group: any = null, groupView: any = null;
+  function pipelineFor(opts: any) {
+    const key = opts.format + ":" + opts.samples;
+    let pipeline = pipelines.get(key);
+    if (!pipeline) {
+      pipeline = wgpuCreateValidatedPipeline(device, "render", { label: fft ? "gosx-ocean-fft-surface" : "gosx-ocean", layout: pipelineLayout,
+        vertex: { module: module, entryPoint: "vertexMain" },
+        fragment: { module: module, entryPoint: "fragmentMain", targets: [{ format: opts.format, blend: { color: blend, alpha: blend } }] },
+        primitive: { topology: "triangle-list", cullMode: "none" }, multisample: { count: opts.samples },
+        depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less-equal" } });
+      pipelines.set(key, pipeline);
+    }
+    return pipeline;
+  }
   return {
+    prepare: function(opts: any) { pipelineFor(opts); },
     draw: function(pass: any, opts: any) {
       const env = opts.environment, ocean = env.ocean;
       sceneOceanUniformData(ocean, env, opts.camera, opts.timeSeconds, opts.linear, opts.quality, data.subarray(16));
@@ -187,16 +200,7 @@ function wgpuCreateOceanRenderer(device: any, textureCache: any, reflections: an
       }
       device.queue.writeBuffer(uniform, 0, data);
       if (clouds) { sceneCloudUniformData(Object.assign({},opts,{aspect: opts.aspect || 1}),cloudData); if (!sceneAtmosphereQuality(opts.meta).clouds) cloudData[44] = 0; device.queue.writeBuffer(cloudBuffer,0,cloudData); }
-      const key = opts.format + ":" + opts.samples;
-      let pipeline = pipelines.get(key);
-      if (!pipeline) {
-        pipeline = wgpuCreateValidatedPipeline(device, "render", { label: fft ? "gosx-ocean-fft-surface" : "gosx-ocean", layout: pipelineLayout,
-          vertex: { module: module, entryPoint: "vertexMain" },
-          fragment: { module: module, entryPoint: "fragmentMain", targets: [{ format: opts.format, blend: { color: blend, alpha: blend } }] },
-          primitive: { topology: "triangle-list", cullMode: "none" }, multisample: { count: opts.samples },
-          depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less-equal" } });
-        pipelines.set(key, pipeline);
-      }
+      const pipeline = pipelineFor(opts);
       if (!group || view !== groupView) {
         const bindings = [
           { binding: 0, resource: { buffer: uniform } }, { binding: 1, resource: sampler }, { binding: 2, resource: view },
@@ -228,14 +232,8 @@ function wgpuOceanDraw(resources: any, pass: any, opts: any) {
   const env = opts.environment;
   let state = "none";
   if (env && env.ocean) {
-    const featureKey = (sceneOceanReflections(env.ocean.reflections) ? 1 : 0) + (env.sky && env.sky.mode === "physical" && env.sky.clouds ? 2 : 0) + (resources.fft?.ready && env.ocean.spectrum ? 4 : 0);
-    if ((resources.renderer || resources.failed) && resources.featureKey !== featureKey) { if (resources.renderer) resources.renderer.dispose(); resources.renderer = null; resources.failed = false; }
-    if (!resources.renderer && !resources.failed) {
-      resources.featureKey = featureKey;
-      resources.renderer = wgpuOceanCreate(resources, opts, featureKey);
-      resources.failed = !resources.renderer;
-    }
-    state = resources.renderer ? resources.renderer.draw(pass, opts) : "unavailable";
+    const renderer = wgpuOceanEnsure(resources, opts.device, env, opts.textureCache);
+    state = renderer ? renderer.draw(pass, opts) : "unavailable";
   }
   if (opts.publishAttribute) opts.publishAttribute("data-gosx-scene3d-ocean", state);
   else opts.mount?.setAttribute?.("data-gosx-scene3d-ocean", state);

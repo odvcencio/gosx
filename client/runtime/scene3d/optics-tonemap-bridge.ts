@@ -29,6 +29,15 @@ function disposeOpticsBridgeState(state: any): void {
   }
 }
 
+const unknownOpticsCurves = new Set();
+// An authored OpticsConfig.ToneMapping that names no curve draws AgX; say so once.
+function reportUnknownOpticsCurve(value: any) {
+  const name = String(value || "").toLowerCase().replace("_", "-");
+  if (!name || name === "agx" || name === "pbr-neutral" || unknownOpticsCurves.has(name)) return;
+  unknownOpticsCurves.add(name);
+  console.warn(`[gosx] Optics has no tone mapping "${name}"; it draws AgX. Use "agx" or "pbr-neutral".`);
+}
+
 function renderOpticsTonemapFrame(ctx: any): any {
   const owner = ctx?.owner;
   const device = ctx?.device;
@@ -39,14 +48,17 @@ function renderOpticsTonemapFrame(ctx: any): any {
 
   const suppliedConfig = ctx.config ?? ctx.environment?.optics ?? {};
   const rawConfig = suppliedConfig && typeof suppliedConfig === "object" ? suppliedConfig : {};
-  const mapper = rawConfig.mapper === "pbr-neutral" ? "pbr-neutral" : "agx";
+  const named = String(rawConfig.mapper ?? rawConfig.toneMapping ?? "agx").toLowerCase().replace("_", "-");
+  const mapper = named === "pbr-neutral" ? "pbr-neutral" : "agx";
+  reportUnknownOpticsCurve(rawConfig.toneMapping);
+  const encode = rawConfig.encode === true;
   const gamut = rawConfig.gamut === "srgb" ? "srgb" : "display-p3";
   const requestedLook = rawConfig.look;
   const look = requestedLook === "punchy" || requestedLook === "golden" || requestedLook === "noir" ? requestedLook : "default";
   const frame = ctx.frame ?? {};
   const format = ctx.format ?? frame.opticsTargetFormat ?? frame.canvasFormat ?? frame.targetFormat ?? OPTICS_HDR_FORMAT ?? "rgba16float";
   const config = Object.assign({}, rawConfig, { mapper, gamut, look });
-  const key = `${mapper}:${look}:${gamut}:${format}`;
+  const key = `${mapper}:${look}:${gamut}:${format}:${encode}`;
   let state = owner._gosxOpticsBridgeState;
 
   try {
@@ -55,7 +67,7 @@ function renderOpticsTonemapFrame(ctx: any): any {
       delete owner._gosxOpticsBridgeState;
       const fragmentShader = device.createShaderModule({
         label: "gosx-optics-tonemap",
-        code: createOpticsTonemapWGSL({ mapper, gamut, look }),
+        code: createOpticsTonemapWGSL(encode ? { mapper, gamut, look, encode } : { mapper, gamut, look }),
       });
       const vertexShader = device.createShaderModule({
         label: "gosx-optics-fullscreen",
@@ -79,16 +91,18 @@ function renderOpticsTonemapFrame(ctx: any): any {
         vertexShader,
         pipeline,
         sampler: device.createSampler({ magFilter: "linear", minFilter: "linear" }),
-        uniformBuffer: device.createBuffer({ label: "gosx-optics-tonemap-uniforms", size: 32, usage: 64 | 8 }),
-        sourceView: null,
-        bindGroup: null,
+        uniformBuffer: device.createBuffer({ label: "gosx-optics-tonemap-uniforms", size: 48, usage: 64 | 8 }),
+        // Post chains rotate source views; each keeps its own bind group.
+        bindGroups: new WeakMap(),
       };
       owner._gosxOpticsBridgeState = state;
     }
 
     device.queue.writeBuffer(state.uniformBuffer, 0, opticsTonemapParams(config));
-    if (state.sourceView !== sourceView || !state.bindGroup) {
-      state.bindGroup = device.createBindGroup({
+    device.queue.writeBuffer(state.uniformBuffer, 32, new Float32Array(config.background || 4));
+    let bindGroup = state.bindGroups.get(sourceView);
+    if (!bindGroup) {
+      bindGroup = device.createBindGroup({
         layout: state.pipeline.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: sourceView },
@@ -96,14 +110,14 @@ function renderOpticsTonemapFrame(ctx: any): any {
           { binding: 2, resource: { buffer: state.uniformBuffer } },
         ],
       });
-      state.sourceView = sourceView;
+      state.bindGroups.set(sourceView, bindGroup);
     }
     const pass = encoder.beginRenderPass({
       label: "gosx-optics-tonemap",
       colorAttachments: [{ view: outputView, loadOp: "clear", storeOp: "store" }],
     });
     pass.setPipeline(state.pipeline);
-    pass.setBindGroup(0, state.bindGroup);
+    pass.setBindGroup(0, bindGroup);
     pass.draw(3);
     pass.end();
     return { rendered: true, outputView, mapper, look, gamut };

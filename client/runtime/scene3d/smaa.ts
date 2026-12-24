@@ -43,9 +43,20 @@
     let entry = state[index];
     if (!entry || entry.kind !== "smaa") {
       if (entry && entry.pass) entry.pass.dispose();
-      entry = state[index] = { kind: "smaa", pass: make(state.device || state.gl) };
+      const warm = state["warm smaa"];
+      entry = state[index] = { kind: "smaa", pass: warm && warm.pass || make(state.device || state.gl) };
+      if (warm) warm.pass = null; // the slot owns it now
     }
     return entry.pass;
+  }
+
+  // Builds slot's pass before a frame draws it.
+  function prepare(state: any, effect: any, formats?: string[]): void {
+    const make = state.device ? api.webgpu : api.webgl;
+    if (effect.kind !== "smaa" || !make || state["warm smaa"] || Object.values(state).some((e: any) => e && e.kind === "smaa")) return;
+    const pass = make(state.device || state.gl);
+    state["warm smaa"] = { kind: "smaa", pass };
+    pass.prepare(formats);
   }
 
   // WebGPU hook, the depthfx.ts contract: draw input into output and return the
@@ -78,6 +89,6 @@
     }
   }
 
-  const api: any = { version: 1, settings, webgpuRun, webglRun, dispose, stats: { frames: 0 }, webgpu: null, webgl: null };
+  const api: any = { version: 1, settings, webgpuRun, webglRun, prepare, dispose, stats: { frames: 0 }, webgpu: null, webgl: null };
   w.__gosx_scene3d_smaa_api = api;
 })();

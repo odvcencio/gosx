@@ -1,4 +1,5 @@
 import { Scene3DSplatController, type SplatCameraState, type SplatNodeSnapshot } from './splat-runtime.ts';
+import { parentedCamera, warnSplatOnce } from './splat-settings.ts';
 import { buildSharedTetCageMeshData, ElasticTetCageSolver, deformGaussiansByTetCageCPU, pickTetCageRay, type GaussianTetCage } from './splat-deform.ts';
 
 export interface SplatMountBridgeOptions {
@@ -18,6 +19,8 @@ interface DeformState {
   cage: GaussianTetCage;
   solver: ElasticTetCageSolver;
   node: SplatNodeSnapshot;
+  /** The cloud the cage was built on; a rebuilt cloud needs a new cage. */
+  cloud: unknown;
 }
 
 interface Mount {
@@ -28,7 +31,11 @@ interface Mount {
   onReady?: () => void;
   lastCamera?: SplatCameraState;
   lastSyncSignature?: string;
-  overridden?: boolean;
+  /** Sources set by setSource, which stand until the scene names another file. */
+  overrides: Map<string, { was: string; src: string; upAxis?: SplatNodeSnapshot['upAxis'] }>;
+  element?: any;
+  watched: Set<string>;
+  lost?: Set<string>;
 }
 
 const mounts = new Map<string, Mount>();
@@ -112,7 +119,46 @@ function applyDeformation(mount: Mount, state: DeformState) {
   entry.pass.updateCloud?.(entry.cloud);
 }
 
+// The scene's splats with the sources that setSource replaced.
+function sourced(mount: Mount, splats: SplatNodeSnapshot[]): SplatNodeSnapshot[] {
+  return splats.map(splat => {
+    const over = mount.overrides.get(splat.id);
+    if (!over || splat.src !== over.was) return splat;
+    return { ...splat, src: over.src, stream: undefined, ...(over.upAxis ? { upAxis: over.upAxis } : {}) };
+  });
+}
+
+// Matrices move each frame without rebuilding anything, so they are not compared.
+function signature(splats: SplatNodeSnapshot[]): string {
+  return JSON.stringify(splats, (key, value) => key === 'parentWorld' ? undefined : value);
+}
+
+function removePoster(mount: Mount, id: string): void {
+  mount.element?.querySelector?.(`[data-gosx-scene3d-splat-poster="${id}"]`)?.remove();
+}
+
+// The bundle gives a splat its parent's matrix. A parent that loads late, as a
+// model does, is only reported when it is still missing afterwards.
+function followParents(mount: Mount, splats: SplatNodeSnapshot[]): void {
+  mount.controller.setParents?.(splats);
+  const lost = splats.filter((s: any) => (s.parentNode || s.transform?.parentNode) && !s.parentWorld);
+  mount.lost = new Set(lost.map(s => s.id));
+  for (const splat of lost as any[]) {
+    if (mount.watched.has(splat.id)) continue;
+    mount.watched.add(splat.id);
+    setTimeout(() => {
+      if (!mount.disposed && mount.lost?.has(splat.id)) {
+        warnSplatOnce(`splat ${splat.id}: no retained group, model or mesh is named ${splat.parentNode || splat.transform.parentNode}`);
+      }
+    }, 5000);
+  }
+}
+
 function updateDeforms(mount: Mount) {
+  for (const [id, state] of mount.deform) {
+    const entry = mount.controller.getActiveEntry(id);
+    if (!entry || (entry.cloud && entry.cloud !== state.cloud)) mount.deform.delete(id);
+  }
   for (const entry of entries(mount)) {
     if (!entry.cloud || !entry.node.deformable?.enabled || mount.deform.has(entry.node.id)) continue;
     const resolution = Math.min(Math.max(entry.node.deformable.gridRes ?? 5, 3), 8);
@@ -121,9 +167,12 @@ function updateDeforms(mount: Mount) {
       cage,
       solver: new ElasticTetCageSolver(cage, {
         youngsModulus: entry.node.deformable.youngsModulus,
+        poissonRatio: entry.node.deformable.poissonRatio,
+        density: entry.node.deformable.density,
         floorY: entry.node.deformable.floorY,
       }),
       node: entry.node,
+      cloud: entry.cloud,
     });
   }
 }
@@ -165,10 +214,11 @@ function ensureMountForBundle(opts: any, isWebGPU: boolean): Mount | undefined {
     format: opts.format,
     depthFormat: opts.depthFormat ?? 'depth24plus',
   });
-  const sig = JSON.stringify(splats);
-  if (sig !== mount.lastSyncSignature && !mount.overridden) {
+  followParents(mount, splats);
+  const sig = signature(splats);
+  if (sig !== mount.lastSyncSignature) {
     mount.lastSyncSignature = sig;
-    mount.controller.syncFromSceneIR(splats, () => {
+    mount.controller.syncFromSceneIR(sourced(mount, splats), () => {
       updateDeforms(mount!);
       mount!.onReady?.();
     });
@@ -254,6 +304,7 @@ const api = {
     const splats = extractSplats(merged.bundle);
     let mount = getMount(merged);
     if (!mount) {
+      if (!splats.length) return;
       const key = resolveKey(merged) || String(ownerKeyOrOpts || `splat-${mounts.size + 1}`);
       createSplatMountBridge({ ...merged, ownerKey: key, sceneId: key });
       mount = mounts.get(key)!;
@@ -266,18 +317,18 @@ const api = {
       format: merged.format,
       depthFormat: merged.depthFormat ?? 'depth24plus',
     });
-    const sig = JSON.stringify(splats);
+    followParents(mount, splats);
+    const sig = signature(splats);
     const done = () => {
       updateDeforms(mount!);
       mount!.onReady?.();
     };
-    if (!mount.overridden) {
-      if (sig !== mount.lastSyncSignature) {
-        mount.lastSyncSignature = sig;
-        mount.controller.syncFromSceneIR(splats, done);
-      } else {
-        mount.controller.preloadVisible(done);
-      }
+    if (sig !== mount.lastSyncSignature) {
+      mount.lastSyncSignature = sig;
+      mount.controller.syncFromSceneIR(sourced(mount, splats), done);
+    } else if (!mount.controller.ready) {
+      // Once every splat is built, a frame needs no other frame after it.
+      mount.controller.preloadVisible(done);
     }
     if (mount.controller.backendKind === 'none') {
       void mount.controller.initRenderer().then(() => mount!.controller.preloadVisible(done));
@@ -289,7 +340,8 @@ const api = {
     if (!mount) return;
     const cam = normalizeCamera(opts);
     mount.lastCamera = cam;
-    stepMountDeforms(mount, opts.frameMeta?.dt ?? opts.dt);
+    // A second eye draws the frame the first one stepped.
+    if (!opts.frameMeta?.sceneViewRepeat) stepMountDeforms(mount, opts.frameMeta?.dt ?? opts.dt);
     mount.controller.prepareWebGPUSync(encoder, cam, opts);
   },
   drawWebGPU(pass: any, opts: any = {}) {
@@ -305,13 +357,42 @@ const api = {
     if (!mount) return;
     const cam = normalizeCamera(opts);
     mount.lastCamera = cam;
-    stepMountDeforms(mount, opts.frameMeta?.dt ?? opts.dt);
+    // A second eye draws the frame the first one stepped.
+    if (!opts.frameMeta?.sceneViewRepeat) stepMountDeforms(mount, opts.frameMeta?.dt ?? opts.dt);
     mount.controller.drawWebGLSync(gl, cam);
     if (opts.program && gl?.useProgram) gl.useProgram(opts.program);
   },
   syncMount(mountEl: any, canvasEl: any, rendererObj: any, bundle: any, onReady: () => void) {
     const key = mountEl?.id || canvasEl?.id || '';
     api.sync(key, bundle, { ownerKey: key, renderer: rendererObj || canvasEl, sceneId: key, canvas: canvasEl, gl: rendererObj?.gl, device: rendererObj?.device, onReady });
+    const mount = mounts.get(key);
+    if (mount) mount.element = mountEl;
+    // A splat removed or hidden before it is drawn leaves no picture behind. A
+    // scene that has lost every splat may have no mount to remember it.
+    const poster = mountEl?.querySelector?.('[data-gosx-scene3d-splat-poster]');
+    const id = poster?.getAttribute('data-gosx-scene3d-splat-poster');
+    if (poster && !extractSplats(bundle).some(s => s.id === id && s.visible !== false)) poster.remove();
+  },
+  /**
+   * Applies one scene command to the splat list of the scene state. The next
+   * frame carries the new list to the renderer.
+   */
+  command(state: any, verb: 'create' | 'remove' | 'transform' | 'patch', id: string, data: any = {}) {
+    const list: any[] = state.splats ?? [];
+    if (verb === 'remove') state.splats = list.filter(s => s.id !== id);
+    else if (verb === 'create') {
+      const props = data.props ?? data;
+      const splat = props.splat ? { ...props.splat, id, transform: { ...props.transform } } : { transform: {}, ...props, id };
+      state.splats = [...list.filter(s => s.id !== id), splat];
+    } else {
+      state.splats = list.map(splat => {
+        if (splat.id !== id) return splat;
+        if (verb === 'transform') return { ...splat, transform: { ...splat.transform, ...data } };
+        // A patch holds every setting, so a setting it leaves out is unset.
+        const placed = Object.entries(splat).filter(([key]) => /^(id|transform|parentNode|[xyz]|rotation[XYZ]|scale[XYZ])$/.test(key));
+        return { ...Object.fromEntries(placed), ...data };
+      });
+    }
   },
   dispose(ownerOrKey: any) {
     const mount = getMount(ownerOrKey);
@@ -334,7 +415,12 @@ const api = {
     const x = (((event?.clientX ?? 0) - (rect?.left ?? 0)) / (rect?.width || 1)) * 2 - 1;
     const y = 1 - (((event?.clientY ?? 0) - (rect?.top ?? 0)) / (rect?.height || 1)) * 2;
     const state = found.state;
-    const camera = found.mount.lastCamera;
+    const parent = found.mount.controller.parentOf?.(state.node.id);
+    let camera = found.mount.lastCamera;
+    if (camera && parent) {
+      const seen = parentedCamera({ view: Array.from(camera.viewMatrix), viewProj: Array.from(camera.viewProjMatrix ?? []), focal: [0, 0], viewport: [0, 0] }, parent);
+      camera = { ...camera, viewMatrix: seen.view, viewProjMatrix: camera.viewProjMatrix && seen.viewProj };
+    }
     const ray = camera && unprojectRay(camera, x, y);
     const hit = pickTetCageRay(state.cage, state.solver.positions, ray?.origin ?? [x, y, 10], ray?.direction ?? [0, 0, -1]);
     return poke(sceneId, state.node.id, {
@@ -376,12 +462,12 @@ const api = {
     const mount = mounts.get(sceneId) ?? mounts.values().next().value;
     const entry = mount?.controller.getActiveEntry(splatId) ?? mount?.controller.getVisibleEntries()[0];
     if (!mount || !entry) return false;
-    mount.overridden = true;
+    const was = mount.overrides.get(entry.node.id)?.was ?? entry.node.src;
+    mount.overrides.set(entry.node.id, { was, src, upAxis });
     mount.deform.delete(entry.node.id);
     const nextNode: SplatNodeSnapshot = { ...entry.node, src, stream: undefined, ...(upAxis ? { upAxis } : {}) };
     mount.controller.upsertNode(nextNode);
     const splats = mount.controller.getVisibleEntries().map((e: any) => e.node);
-    mount.lastSyncSignature = JSON.stringify(splats);
     mount.controller.syncFromSceneIR(splats, () => {
       updateDeforms(mount);
       mount.onReady?.();
@@ -428,13 +514,14 @@ export function createSplatMountBridge(options: SplatMountBridgeOptions = {}) {
   let initialized: Promise<unknown> | null = null;
   let disposed = false;
   const ownerKey = String(options.sceneId ?? (typeof options.ownerKey === 'string' ? options.ownerKey : '') ?? `mount-${Math.random().toString(36).slice(2)}`) || `mount-${Math.random().toString(36).slice(2)}`;
-  const mount: Mount = { key: ownerKey, controller, disposed: false, deform: new Map(), onReady: options.onReady };
+  const mount: Mount = { key: ownerKey, controller, disposed: false, deform: new Map(), onReady: options.onReady, overrides: new Map(), watched: new Set() };
+  controller.onDrawn = id => removePoster(mount, id);
   registerMount(mount, options);
   const init = () => (initialized ??= controller.initRenderer());
   const sync = (bundle: any) => {
     if (disposed) return;
     const splats = extractSplats(bundle);
-    mount.lastSyncSignature = JSON.stringify(splats);
+    mount.lastSyncSignature = signature(splats);
     const onDone = () => {
       updateDeforms(mount);
       mount.onReady?.();

@@ -143,7 +143,7 @@ function rendererHarness() {
 
 test('the real PBR post target includes a composite while models load and follows size changes', () => {
   const { gl, canvas, renderer, bundle } = rendererHarness();
-  bundle.postEffects = [{ kind: 'fxaa' }];
+  bundle.postEffects = [{ kind: 'toneMapping' }, { kind: 'fxaa' }];
   bundle.postFXMaxPixels = 320 * 180;
   const targets = [];
   function compositeBeforePost(target) {
@@ -167,6 +167,12 @@ test('the real PBR post target includes a composite while models load and follow
   assert.ok(gl.ops.some(op => op[0] === 'deleteFramebuffer' && op[1] === old.id));
   assert.equal(targets[1].width, 160);
   assert.equal(targets[1].height, 90);
+  // FXAA alone works on display colors, so the composite writes them too.
+  bundle.postEffects = [{ kind: 'fxaa' }];
+  renderer.render(bundle, canvas, { compositeBeforePost(target: any) {
+    assert.notEqual(target.framebuffer, null);
+    assert.equal(target.linear, false);
+  }});
   bundle.postEffects = [];
   renderer.render(bundle, canvas, { compositeBeforePost(target) {
     assert.equal(target.framebuffer, null);

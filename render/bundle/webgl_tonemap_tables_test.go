@@ -23,7 +23,7 @@ type webglToneMapSite struct {
 var webglToneMapSites = []webglToneMapSite{
 	{
 		function: "scenePostToneMapMode", // WebGL2 post chain
-		names:    []string{"linear", "none", "aces", "reinhard", "filmic", "gt", "", "not-a-mode"},
+		names:    []string{"linear", "none", "aces", "reinhard", "filmic", "gt", "agx", "", "not-a-mode"},
 	},
 	{
 		// WebGL2 material shader, used when a page runs no post chain. It has
@@ -96,7 +96,7 @@ var webglToneMapShaders = []struct {
 	fallsTo  string
 }{
 	{constant: "SCENE_PBR_FRAGMENT_SOURCE", fedBy: "sceneToneMapMode", modes: []int{1, 2, 3}, fallsTo: "mode 0, which applies no curve"},
-	{constant: "SCENE_POST_TONEMAPPING_SOURCE", fedBy: "scenePostToneMapMode", modes: []int{0, 2, 3, 5}, fallsTo: "mode 1, which applies ACES"},
+	{constant: "SCENE_POST_TONEMAPPING_SOURCE", fedBy: "scenePostToneMapMode", modes: []int{0, 2, 3, 5, 6}, fallsTo: "mode 1, which applies ACES"},
 }
 
 func TestWebGL2ShadersImplementEveryModeTheirTablesEmit(t *testing.T) {

@@ -36,10 +36,15 @@ const scalarVariants = [
 
 test("subgroup WGSL variants opt in and use subgroup compaction/reduction", () => {
   for (const source of subgroupVariants) assert.match(source, /^enable subgroups;/);
-  assert.match(subgroupVariants[0], /subgroupBallot\(/);
-  assert.match(subgroupVariants[0], /subgroupBallotBitCount\(/);
-  assert.match(subgroupVariants[0], /subgroupBallotExclusiveBitCount\(/);
-  assert.match(subgroupVariants[1], /subgroupBallotBitCount\(/);
+  // The subgroup built-ins the WGSL specification defines (section 17.12).
+  const defined = new Set(["Add", "All", "And", "Any", "Ballot", "Broadcast", "BroadcastFirst", "Elect", "ExclusiveAdd",
+    "ExclusiveMul", "InclusiveAdd", "InclusiveMul", "Max", "Min", "Mul", "Or", "Shuffle", "ShuffleDown", "ShuffleUp",
+    "ShuffleXor", "Xor"].map((name) => `subgroup${name}`));
+  for (const source of subgroupVariants) {
+    for (const [, name] of source.matchAll(/\b(subgroup[A-Z]\w*)\(/g)) assert.ok(defined.has(name!), `${name} is not a WGSL built-in`);
+  }
+  assert.match(subgroupVariants[0], /subgroupExclusiveAdd\(/);
+  assert.match(subgroupVariants[1], /subgroupAdd\(/);
   assert.match(subgroupVariants[2], /subgroupOr\(/);
 });
 
@@ -144,4 +149,35 @@ test("controller negotiates scalar fallback and disposes every owned buffer", ()
   controller.dispose();
   controller.dispose();
   assert.ok(createdBuffers.every((buffer) => buffer.destroyed));
+});
+
+test("the controller dispatches only the stages that have bind groups", () => {
+  const passes: Array<{ label: string; groups: number }> = [];
+  const device: GPUDrivenSubgroupDevice = {
+    createShaderModule: () => ({}),
+    createComputePipeline: (descriptor) => ({ entryPoint: descriptor.compute.entryPoint }),
+    createBuffer: () => ({}),
+  };
+  const controller = createGPUDrivenSubgroupController(device, { maxInstances: 64, maxLights: 32 });
+  const encoder = {
+    beginComputePass(descriptor?: { label?: string }) {
+      const pass = { label: descriptor?.label ?? "", groups: 0 };
+      passes.push(pass);
+      return { setPipeline() {}, setBindGroup() { pass.groups += 1; }, dispatchWorkgroups() {}, end() {} };
+    },
+  };
+  controller.recordFrame(encoder, {});
+  controller.recordFrame(encoder, { radixPassBindGroups: [{}, {}] });
+  assert.deepEqual(passes, []);
+
+  controller.recordFrame(encoder, {
+    instanceCount: 64,
+    lightCount: 1,
+    cullBindGroup: {},
+    clusterBindGroup: {},
+    radixPassBindGroups: Array.from({ length: 24 }, () => ({})),
+  });
+  assert.equal(passes.length, 26);
+  assert.ok(passes.every((pass) => pass.groups === 1));
+  assert.equal(passes[24]!.label, "gpu-driven-cull-lod", "culling reads the sorted order, so it follows the sort");
 });

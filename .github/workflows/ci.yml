@@ -80,7 +80,7 @@ jobs:
 
           emit_flag js_client client/ island/ server/ hydrate/ cmd/buildbootstrap/ \
             internal/runtimebundle/ perf/ examples/gosx-docs/client/ \
-            examples/gosx-docs/app/capabilities/ editor/vscode/ cmd/gosx/template-scripts/ \
+            examples/gosx-docs/app/capabilities/ internal/scene3dgate/ editor/vscode/ cmd/gosx/template-scripts/ \
             dev/devtools_inspector_motion.ts game/audio/ game/boot/bootpage/ game/kitui/ gameboy/src/
           emit_flag scene3d scene/ client/runtime/scene3d/ \
             ':(glob)client/js/bootstrap-src/*scene3d*' \
@@ -88,7 +88,7 @@ jobs:
             motion/ physics/ island/scene_preload.go dev/studio_ui/ \
             render/bundle/ cmd/buildbootstrap/ internal/runtimebundle/ scripts/scene3d-temporal-reference/
           emit_flag nested_mods netplay/webrtc/ hub/webtransport/ editor/ build/ \
-            examples/native-webgpu/ game/teamai/arbiterrules/ ':(glob)**/go.mod'
+            examples/native-webgpu/ render/gpu/native/ game/teamai/arbiterrules/ ':(glob)**/go.mod'
           emit_flag pr_gates scripts/provefix/ scripts/prtext/ \
             scripts/check-commits-build.sh scripts/check-commits-build-test.sh .github/scripts/
 
@@ -873,10 +873,11 @@ jobs:
         run: make test-js-node NODE_TEST_GROUP=other
 
   # The combined non-runtime lane exceeded 10 minutes on two hosted runs, and
-  # the single renderer lane did too, so the renderer contracts run in two
-  # required lanes split by file name (NODE_TEST_GROUP=scene3d takes
-  # scene3d-[a-o]*, scene3d-b takes every other scene3d-* file). Both lanes
-  # also run on drafts that change Scene3D paths.
+  # the single renderer lane and its second half did too, so the renderer
+  # contracts run in three required lanes split by file name
+  # (NODE_TEST_GROUP=scene3d takes scene3d-[a-k]*, scene3d-b takes
+  # scene3d-[l-s]*, scene3d-c takes every other scene3d-* file). The lanes also
+  # run on drafts that change Scene3D paths.
   js-tests-scene3d:
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.scene3d == 'true') }}
@@ -941,6 +942,50 @@ jobs:
           cache: 'npm'
           cache-dependency-path: client/runtime/package-lock.json
 
+      - name: Set up Go for typed scene fixtures
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install CPU rasterizer for TAA shader regression
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libosmesa6
+
+      - name: Install runtime test dependencies
+        run: cd client/runtime && npm ci
+
+      - name: Studio and browser benchmark tests
+        if: matrix.shard == 0
+        run: node --test --test-concurrency=2 dev/studio_ui/*.test.mts
+
+      - name: Scene3D renderer contract tests (second third)
+        env:
+          NODE_TEST_SHARD: ${{ matrix.shard }}/2
+        run: make test-js-node NODE_TEST_GROUP=scene3d-b
+
+  js-tests-scene3d-c:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.scene3d == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.23.4'
+          cache: 'npm'
+          cache-dependency-path: client/runtime/package-lock.json
+
       # scene3d-transmission.test.ts runs `go run ./scene/testdata/volume-command`
       # with a 60 s limit. Without this step the runner's own Go fetches the
       # go.mod toolchain and every module inside that limit.
@@ -961,14 +1006,10 @@ jobs:
       - name: Install runtime test dependencies
         run: cd client/runtime && npm ci
 
-      - name: Studio tests
-        if: matrix.shard == 0
-        run: node --test --test-concurrency=2 dev/studio_ui/*.test.mts
-
-      - name: Scene3D renderer contract tests (second half)
+      - name: Scene3D renderer contract tests (last third)
         env:
           NODE_TEST_SHARD: ${{ matrix.shard }}/2
-        run: make test-js-node NODE_TEST_GROUP=scene3d-b
+        run: make test-js-node NODE_TEST_GROUP=scene3d-c
 
   # shader-validation: the tests that check shader source with naga or
   # glslangValidator (make test-shaders). js-tests and go-tests run the same
@@ -1549,6 +1590,7 @@ jobs:
       - js-tests-b
       - js-tests-scene3d
       - js-tests-scene3d-b
+      - js-tests-scene3d-c
       - shader-validation
       - wire-gates
       - wasm-tests
@@ -1557,6 +1599,8 @@ jobs:
       - browser-tests
       - browser-tests-b
       - browser-tests-c
+      - browser-tests-d
+      - browser-tests-e
       - water-webgpu-certification
     timeout-minutes: 5
 
@@ -1588,6 +1632,7 @@ jobs:
           JS_TESTS_B_RESULT: ${{ needs.js-tests-b.result }}
           JS_TESTS_SCENE3D_RESULT: ${{ needs.js-tests-scene3d.result }}
           JS_TESTS_SCENE3D_B_RESULT: ${{ needs.js-tests-scene3d-b.result }}
+          JS_TESTS_SCENE3D_C_RESULT: ${{ needs.js-tests-scene3d-c.result }}
           SHADER_VALIDATION_RESULT: ${{ needs.shader-validation.result }}
           WIRE_GATES_RESULT: ${{ needs.wire-gates.result }}
           WASM_TESTS_RESULT: ${{ needs.wasm-tests.result }}
@@ -1596,6 +1641,8 @@ jobs:
           BROWSER_TESTS_RESULT: ${{ needs.browser-tests.result }}
           BROWSER_TESTS_B_RESULT: ${{ needs.browser-tests-b.result }}
           BROWSER_TESTS_C_RESULT: ${{ needs.browser-tests-c.result }}
+          BROWSER_TESTS_D_RESULT: ${{ needs.browser-tests-d.result }}
+          BROWSER_TESTS_E_RESULT: ${{ needs.browser-tests-e.result }}
           WATER_WEBGPU_CERTIFICATION_RESULT: ${{ needs.water-webgpu-certification.result }}
           WATER_WEBGPU_RUNNER_ENABLED: ${{ vars.WATER_WEBGPU_RUNNER != '' }}
           REF: ${{ github.ref }}
@@ -1634,6 +1681,7 @@ jobs:
             "js-tests-b=$JS_TESTS_B_RESULT" \
             "js-tests-scene3d=$JS_TESTS_SCENE3D_RESULT" \
             "js-tests-scene3d-b=$JS_TESTS_SCENE3D_B_RESULT" \
+            "js-tests-scene3d-c=$JS_TESTS_SCENE3D_C_RESULT" \
             "shader-validation=$SHADER_VALIDATION_RESULT" \
             "wire-gates=$WIRE_GATES_RESULT" \
             "wasm-tests=$WASM_TESTS_RESULT" \
@@ -1642,6 +1690,8 @@ jobs:
             "browser-tests=$BROWSER_TESTS_RESULT" \
             "browser-tests-b=$BROWSER_TESTS_B_RESULT" \
             "browser-tests-c=$BROWSER_TESTS_C_RESULT" \
+            "browser-tests-d=$BROWSER_TESTS_D_RESULT" \
+            "browser-tests-e=$BROWSER_TESTS_E_RESULT" \
             "water-webgpu-certification=$WATER_WEBGPU_CERTIFICATION_RESULT"
           do
             case "$result" in
@@ -1650,9 +1700,9 @@ jobs:
                 if [ "$EVENT_NAME" = pull_request ]; then
                   case "${result%=*}" in
                     js-tests|js-tests-b) [ "$JS_CLIENT" = false ] && continue ;;
-                    js-tests-scene3d|js-tests-scene3d-b|shader-validation) [ "$SCENE3D" = false ] && continue ;;
+                    js-tests-scene3d|js-tests-scene3d-b|js-tests-scene3d-c|shader-validation) [ "$SCENE3D" = false ] && continue ;;
                     go-nested-modules) [ "$NESTED_MODS" = false ] && continue ;;
-                    go-desktop-fuzz|desktop-macos|go-race-tests|go-race-cli|go-cli-tests|go-cli-tests-b|go-cli-tests-c|go-runtime-without-bundles|wasm-tests|wire-gates|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof|browser-tests|browser-tests-b|browser-tests-c|water-webgpu-certification) continue ;;
+                    go-desktop-fuzz|desktop-macos|go-race-tests|go-race-cli|go-cli-tests|go-cli-tests-b|go-cli-tests-c|go-runtime-without-bundles|wasm-tests|wire-gates|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof|browser-tests|browser-tests-b|browser-tests-c|browser-tests-d|browser-tests-e|water-webgpu-certification) continue ;;
                   esac
                 fi
                 if [ "${result%=*}" = water-webgpu-certification ]; then
@@ -1671,10 +1721,10 @@ jobs:
           done
           echo "All required test jobs passed."
 
-  # browser-tests-b and browser-tests-c: the other two shares of the e2e browser
-  # suite (`citest browser 1` and `citest browser 2`). browser-tests runs share 0
-  # plus the perf and media steps. Each share installs its own tools, so the
-  # three run in parallel on separate runners.
+  # browser-tests-b to browser-tests-e: the other four shares of the e2e browser
+  # suite (`citest browser 1` to `4`). browser-tests runs share 0 plus the perf
+  # and media steps. Each share installs its own tools, so the five run in
+  # parallel on separate runners.
   browser-tests-b:
     if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
@@ -1751,6 +1801,86 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gosx-browser-proof-${{ github.run_id }}-${{ github.run_attempt }}-2
+          path: ${{ runner.temp }}/gosx-e2e-proof
+          if-no-files-found: ignore
+          retention-days: 14
+
+  browser-tests-d:
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Chrome
+        id: chrome
+        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1.7.3
+
+      - name: Install TinyGo
+        env:
+          TINYGO_VERSION: 0.41.1
+        run: scripts/install-ci-tinygo.sh
+
+      - name: Browser docs E2E gate
+        env:
+          GOSX_E2E_CHROME: ${{ steps.chrome.outputs.chrome-path }}
+          GOSX_E2E_PROOF_DIR: ${{ runner.temp }}/gosx-e2e-proof
+          GOSX_REQUIRE_CHROME: "1"
+        run: make test-e2e E2E_SHARD=3
+
+      - name: Retain browser behavior evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gosx-browser-proof-${{ github.run_id }}-${{ github.run_attempt }}-3
+          path: ${{ runner.temp }}/gosx-e2e-proof
+          if-no-files-found: ignore
+          retention-days: 14
+
+  browser-tests-e:
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Chrome
+        id: chrome
+        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1.7.3
+
+      - name: Install TinyGo
+        env:
+          TINYGO_VERSION: 0.41.1
+        run: scripts/install-ci-tinygo.sh
+
+      - name: Browser docs E2E gate
+        env:
+          GOSX_E2E_CHROME: ${{ steps.chrome.outputs.chrome-path }}
+          GOSX_E2E_PROOF_DIR: ${{ runner.temp }}/gosx-e2e-proof
+          GOSX_REQUIRE_CHROME: "1"
+        run: make test-e2e E2E_SHARD=4
+
+      - name: Retain browser behavior evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gosx-browser-proof-${{ github.run_id }}-${{ github.run_attempt }}-4
           path: ${{ runner.temp }}/gosx-e2e-proof
           if-no-files-found: ignore
           retention-days: 14
