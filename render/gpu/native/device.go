@@ -5,6 +5,10 @@
 //
 // The caller owns the window. Open takes its handle as a SurfaceTarget, and
 // package render/gpu/native/window opens a plain window that supplies one.
+//
+// Intel Macs are not supported yet. On GitHub's virtual Intel Mac, a shadow map
+// reads back as 0 where nothing was drawn, so shadow darkens the whole scene.
+// No physical Intel Mac has been tested.
 package native
 
 import (
@@ -123,9 +127,6 @@ type Device struct {
 	captureTarget *texture
 	captureBlit   *renderPipeline
 
-	fillsDepth bool
-	depthFills map[depthFillKey]*wgpu.RenderPipeline
-
 	mu  sync.Mutex
 	err error
 }
@@ -188,7 +189,6 @@ func Open(target SurfaceTarget, options Options) (_ *Device, err error) {
 	d.device.SetUncapturedErrorCallback(func(err *wgpu.GPUError) {
 		d.record(err)
 	})
-	d.fillsDepth = losesDepthClear(info)
 	d.queue = queue{owner: d, native: d.device.Queue()}
 	d.config = wgpu.SurfaceConfiguration{
 		Format:      textureFormat(surfaceFormat),
@@ -336,10 +336,6 @@ func (d *Device) Destroy() {
 		d.captureBlit.Destroy()
 		d.captureBlit = nil
 	}
-	for _, pipeline := range d.depthFills {
-		pipeline.Release()
-	}
-	d.depthFills = nil
 	if d.window != nil {
 		d.window.Unconfigure()
 		d.window.Release()

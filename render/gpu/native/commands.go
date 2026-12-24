@@ -111,21 +111,10 @@ func (e *commandEncoder) BeginRenderPass(desc gpu.RenderPassDesc) gpu.RenderPass
 			DepthClearValue: float32(ds.DepthClearValue),
 		}
 	}
-	var filled *wgpu.TextureView
-	if e.owner.fillsDepth {
-		filled = clearedDepthOnly(desc)
-	}
-	if filled != nil {
-		native.DepthStencilAttachment.DepthClearValue = fillOver(native.DepthStencilAttachment.DepthClearValue)
-	}
 	var err error
 	pass.native, err = e.native.BeginRenderPass(&native)
 	if err != nil {
 		e.owner.record(fmt.Errorf("render pass %q: %w", desc.Label, err))
-		return pass
-	}
-	if filled != nil {
-		e.owner.record(e.owner.fillDepth(pass.native, filled, float32(desc.DepthStencilAttachment.DepthClearValue)))
 	}
 	return pass
 }

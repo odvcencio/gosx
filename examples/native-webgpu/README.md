@@ -8,7 +8,7 @@ WebGPU.
 | --- | --- | --- |
 | Windows (amd64, arm64) | Direct3D 12 | Win32 |
 | Linux (amd64, arm64) | Vulkan | X11, or XWayland on a Wayland desktop |
-| macOS (Apple silicon, Intel) | Metal | AppKit |
+| macOS (Apple silicon; Intel Macs draw shadows wrong) | Metal | AppKit |
 
 The native profile passes the lowered SceneIR to `render/bundle.Renderer`,
 which draws through [`render/gpu/native`](../../render/gpu/native). The browser
@@ -55,7 +55,7 @@ runs this script on hosted Linux, macOS and Windows runners.
 | Fixture | Changed pixels at tolerance 2 | Mean channel delta | Shadow checks |
 | --- | ---: | ---: | --- |
 | Basic | ≤200 | ≤0.40 | |
-| Textured | ≤14,500 | ≤1.10 | ≥6,000 changed per renderer and ≤500 mask disagreements |
+| Textured | ≤14,500 | ≤1.10 (Windows ≤1.15) | ≥6,000 changed per renderer and ≤500 mask disagreements |
 
 Both fixtures also require identical pixel hashes from each renderer across two
 independent launches.

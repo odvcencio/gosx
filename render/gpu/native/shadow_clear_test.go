@@ -27,7 +27,6 @@ func windowlessDevice(t *testing.T, width, height uint32) *Device {
 	if d.device, err = d.adapter.RequestDevice(nil); err != nil {
 		t.Fatal(err)
 	}
-	d.fillsDepth = losesDepthClear(d.AdapterInfo())
 	d.queue = queue{owner: d, native: d.device.Queue()}
 	d.config.Width, d.config.Height = width, height
 	return d
@@ -47,9 +46,9 @@ const clearedDepthWGSL = `
 }
 `
 
-// clearedDepth reads one layer of a shadow map after write. It returns the
-// result of a comparison that must pass, and the stored depth, as 0 to 255.
-func clearedDepth(t *testing.T, device *Device, write func(encoder gpu.CommandEncoder, layer gpu.TextureView)) (lit, depth uint32) {
+// clearedDepth clears one layer of a shadow map and reads it in a shader. It
+// returns the result of a comparison that must pass, and the depth, as 0 to 255.
+func clearedDepth(t *testing.T, device *Device, value float64) (lit, depth uint32) {
 	t.Helper()
 	texture, err := device.CreateTexture(gpu.TextureDesc{
 		Width: 1024, Height: 1024, DepthOrArrayLayers: 4, Format: gpu.FormatDepth32Float,
@@ -96,7 +95,9 @@ func clearedDepth(t *testing.T, device *Device, write func(encoder gpu.CommandEn
 		t.Fatal(err)
 	}
 	encoder := device.CreateCommandEncoder()
-	write(encoder, texture.CreateLayerView(1))
+	encoder.BeginRenderPass(gpu.RenderPassDesc{DepthStencilAttachment: &gpu.RenderPassDepthStencilAttachment{
+		View: texture.CreateLayerView(1), DepthLoadOp: gpu.LoadOpClear, DepthStoreOp: gpu.StoreOpStore, DepthClearValue: value,
+	}}).End()
 	pass := encoder.BeginRenderPass(gpu.RenderPassDesc{ColorAttachments: []gpu.RenderPassColorAttachment{{
 		View: view, LoadOp: gpu.LoadOpClear, StoreOp: gpu.StoreOpStore,
 	}}})
@@ -114,50 +115,16 @@ func clearedDepth(t *testing.T, device *Device, write func(encoder gpu.CommandEn
 }
 
 // A scene without a shadow caster only clears its shadow map, and everything
-// in it must then be lit. Apple's virtual GPU gets this wrong; see depth_fill.go.
+// in it must then be lit. GitHub's virtual Intel Mac fails this: each value
+// reads back as 0.
 func TestClearedShadowMapIsLit(t *testing.T) {
 	device := windowlessDevice(t, 8, 8)
-	clearTo := func(value float64) func(gpu.CommandEncoder, gpu.TextureView) {
-		return func(encoder gpu.CommandEncoder, layer gpu.TextureView) {
-			encoder.BeginRenderPass(gpu.RenderPassDesc{DepthStencilAttachment: &gpu.RenderPassDepthStencilAttachment{
-				View: layer, DepthLoadOp: gpu.LoadOpClear, DepthStoreOp: gpu.StoreOpStore, DepthClearValue: value,
-			}}).End()
+	for _, value := range []float64{1, 0.6} {
+		lit, depth := clearedDepth(t, device, value)
+		if want := uint32(value * 255); lit != 255 || depth != want {
+			t.Errorf("%s: a shadow map cleared to %v reads as lit %d, depth %d, want 255 and %d",
+				device.AdapterInfo().Name, value, lit, depth, want)
 		}
-	}
-	lit, depth := clearedDepth(t, device, clearTo(1))
-	if lit == 255 && depth == 255 {
-		return
-	}
-	t.Errorf("%s: a shadow map cleared to 1 reads as lit %d, depth %d, want 255 for both", device.AdapterInfo().Name, lit, depth)
-
-	// Say which ways of writing the layer do work on this GPU.
-	device.fillsDepth = false
-	thenFill := func(clear float64, fill float32) func(gpu.CommandEncoder, gpu.TextureView) {
-		return func(encoder gpu.CommandEncoder, layer gpu.TextureView) {
-			pass := encoder.BeginRenderPass(gpu.RenderPassDesc{DepthStencilAttachment: &gpu.RenderPassDepthStencilAttachment{
-				View: layer, DepthLoadOp: gpu.LoadOpClear, DepthStoreOp: gpu.StoreOpStore, DepthClearValue: clear,
-			}})
-			if err := device.fillDepth(pass.(*renderPass).native, layer.(*wgpu.TextureView), fill); err != nil {
-				t.Error(err)
-			}
-			pass.End()
-		}
-	}
-	for _, way := range []struct {
-		name  string
-		write func(gpu.CommandEncoder, gpu.TextureView)
-	}{
-		{"clear to 1", clearTo(1)},
-		{"clear to 0.9999", clearTo(0.9999)},
-		{"clear to 0.5", clearTo(0.5)},
-		{"clear to 1, draw 1", thenFill(1, 1)},
-		{"clear to 0, draw 1", thenFill(0, 1)},
-		{"clear to 0.5, draw 1", thenFill(0.5, 1)},
-		{"clear to 1, draw 0.9999", thenFill(1, 0.9999)},
-		{"clear to 0, draw 0.9999", thenFill(0, 0.9999)},
-	} {
-		lit, depth := clearedDepth(t, device, way.write)
-		t.Logf("%s: lit %d, depth %d", way.name, lit, depth)
 	}
 	if err := device.Err(); err != nil {
 		t.Error(err)
