@@ -253,6 +253,13 @@ fn fresnelSchlick(F0 : vec3<f32>, F90 : f32, VdotH : f32) -> vec3<f32> {
   return F0 + (vec3<f32>(F90) - F0) * k;
 }
 
+// approximateDFG fits the split-sum BRDF table: x scales F0 and y scales F90.
+fn approximateDFG(NdotV : f32, roughness : f32) -> vec2<f32> {
+  let r = roughness * vec4<f32>(-1.0, -0.0275, -0.572, 0.022) + vec4<f32>(1.0, 0.0425, 1.04, -0.04);
+  let a004 = min(r.x * r.x, exp2(-9.28 * NdotV)) * r.x + r.y;
+  return vec2<f32>(-1.04, 1.04) * a004 + r.zw;
+}
+
 // Point light distance falloff: the inverse power of the decay. A light with a
 // range fades that out to nothing at the range, with the window three.js uses.
 // Both browser renderers carry this expression unchanged.
@@ -568,6 +575,11 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
   let Fdiel = fresnelSchlick(specF0, specF90, VdotH);
   let kD = (1.0 - max(Fdiel.x, max(Fdiel.y, Fdiel.z))) * (1.0 - metalness);
 
+  // A single lobe loses the light that bounces between the facets of a rough
+  // surface. This factor gives it back, as in the browser.
+  let dfg = approximateDFG(NdotV, roughness);
+  let energy = vec3<f32>(1.0) + F0 * (1.0 / max(dfg.x + dfg.y, 0.05) - 1.0);
+
   // Direct light: one Cook-Torrance lobe per scene light.
   //
   // The array holds every authored light, in bundle order, so a scene lit by a
@@ -644,7 +656,7 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
     let FdielL = fresnelSchlick(specF0, specF90, VdotH);
     let kD = (1.0 - max(FdielL.x, max(FdielL.y, FdielL.z))) * (1.0 - metalness);
 
-    let specular = D * G * F;
+    let specular = D * G * F * energy;
 
     let diffuse = kD * baseColor / 3.141592653589793;
 

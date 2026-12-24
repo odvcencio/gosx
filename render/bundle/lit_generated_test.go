@@ -59,10 +59,13 @@ import (
 // the lit group and turn EnvRotation the way the browser does. The "reflected"
 // scene of TestNativeGPUShaderParity ran on Chrome's software WebGPU adapter
 // and not on a hardware GPU.
+//
+// The energy factor of rough direct light changed them again. The same ten
+// scenes ran on the same software adapter.
 func TestGeneratedLitShadersPreserveMainBytes(t *testing.T) {
 	for _, shader := range []struct{ file, constant, embedded, hash string }{
-		{"lit.wgsl", "litWGSL", litWGSL, "68aa73aeb9e516842e2604762846db0643773cf1567b4e9ae437de1494244e44"},
-		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "728367c5a873421c068fc39f9c2e52cf1a134f48ead267555060598ceeb1a052"},
+		{"lit.wgsl", "litWGSL", litWGSL, "f669a2b8626b5437daf8f13376a8daf9c86f149d9905119de35e4c9be030cce1"},
+		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "04b963b336166928f93d437f9e382ac920fc39ed0ad58deb46023f303d90e511"},
 		{"shadow.wgsl", "shadowWGSL", shadowWGSL, "bc42134038ce7ced07f3e0a7be70b623896795bc4a006645e8cb598cc1cc8c7b"},
 		{"skinning.wgsl", "skinningWGSL / SkinningSource()", SkinningSource(), "ae3033817d6fbe0bf302a6133e512c4a06a34a419ecf4ea098a37f97ac4b633b"},
 	} {

@@ -3155,6 +3155,25 @@ func fresnelSchlick(f0 [3]float32, f90 float32, VdotH float32) [3]float32 {
 	}
 }
 
+// approximateDFG fits the split-sum BRDF table, copied from litWGSL: the first
+// number scales F0 and the second F90.
+func approximateDFG(NdotV, roughness float32) [2]float32 {
+	x := 1 - roughness
+	y := 0.0425 - float32(roughness*0.0275)
+	a004 := float32(min(float32(x*x), float32(det.Exp2(float64(-9.28*float64(NdotV)))))*x) + y
+	return [2]float32{
+		1.04 - float32(roughness*0.572) - float32(1.04*a004),
+		float32(roughness*0.022) - 0.04 + float32(1.04*a004),
+	}
+}
+
+// scatteringEnergy scales a direct lobe by the light that bounces between the
+// facets of a rough surface, which a single lobe loses.
+func scatteringEnergy(f0 [3]float32, dfg [2]float32) [3]float32 {
+	lost := 1/max(dfg[0]+dfg[1], 0.05) - 1
+	return [3]float32{1 + float32(f0[0]*lost), 1 + float32(f0[1]*lost), 1 + float32(f0[2]*lost)}
+}
+
 // rotateEnvY turns a direction about the Y axis, copied from litWGSL. It applies
 // the authored environment rotation to a cubemap lookup.
 func rotateEnvY(v [3]float32, radians float32) [3]float32 {
@@ -3236,6 +3255,7 @@ func (p *litProgram) directLight(
 	dielectricF0 [3]float32,
 	dielectricF90 float32,
 	metalness, roughness, NdotV float32,
+	energy [3]float32,
 ) [3]float32 {
 	const invPi = float32(1 / math.Pi)
 	var sum [3]float32
@@ -3303,7 +3323,7 @@ func (p *litProgram) directLight(
 			// base colour still multiplies the diffuse term itself.
 			kD := float32((1 - dielectricMax) * (1 - metalness))
 			diffuse := float32(kD * baseColor[i] * invPi)
-			specular := float32(dg * fresnel[i])
+			specular := float32(dg * fresnel[i] * energy[i])
 			// The falloff rides in the radiance, exactly as litWGSL puts it
 			// there, so the direct term is the same product in both copies.
 			radiance := float32(light.color[i] * light.intensity * attenuation)
@@ -3411,8 +3431,10 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 	fdiel := fresnelSchlick(specF0, specF90, VdotH)
 	kD := float32((1 - max32(fdiel[0], max32(fdiel[1], fdiel[2]))) * (1 - metalness))
 
+	dfg := approximateDFG(NdotV, roughness)
+
 	// Direct light: one Cook-Torrance lobe per scene light, summed.
-	color := p.directLight(f, N, V, baseColor, f0, f90, specF0, specF90, metalness, roughness, NdotV)
+	color := p.directLight(f, N, V, baseColor, f0, f90, specF0, specF90, metalness, roughness, NdotV, scatteringEnergy(f0, dfg))
 
 	// Environment ambient: three independent terms, each gated by its own
 	// intensity only. The sky and ground intensities arrive premultiplied into

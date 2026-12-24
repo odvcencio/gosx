@@ -288,9 +288,9 @@ func TestLitProgramStructureMatchesTheShader(t *testing.T) {
 			needle: "let diffuse = kD * baseColor / 3.141592653589793;",
 		},
 		{
-			id:     "specular-is-d-times-g-times-f",
-			effect: "The specular lobe gains or loses the 1/(4 NdotL NdotV) factor.",
-			needle: "let specular = D * G * F;",
+			id:     "specular-is-d-times-g-times-f-times-energy",
+			effect: "The specular lobe gains or loses the 1/(4 NdotL NdotV) factor, or a rough metal turns dark.",
+			needle: "let specular = D * G * F * energy;",
 		},
 		{
 			id:     "scalar-diffuse-weight-native",
