@@ -88,3 +88,41 @@ func TestRectHighlightMatchesTheIntegral(t *testing.T) {
 		}
 	}
 }
+
+// TestTubeLightsLikeTheStripThatFacesThePoint compares a tube with a rectangle
+// of its length and diameter that faces the point, all around the tube.
+func TestTubeLightsLikeTheStripThatFacesThePoint(t *testing.T) {
+	program := litProgram{lighting: sceneLighting{rectTable: make([]byte, 64*64*32)}}
+	shade := func(light sceneLight, at, normal [3]float32) float32 {
+		black := [3]float32{}
+		return program.rectAreaRadiance(&light, at, normal, normal, [3]float32{1, 1, 1}, black, 0, 0, 0.5, 1)[0]
+	}
+	light := sceneLight{kind: lightKindRectArea, intensity: 1, color: [3]float32{1, 1, 1}, decay: 2, halfWidth: [3]float32{1.5, 0, 0}}
+	tube, strip := light, light
+	tube.coneAngle, tube.halfHeight = 2, [3]float32{0.1, 0, 0}
+	for _, tc := range []struct{ at, normal, up [3]float32 }{
+		{[3]float32{0, 0, 2}, [3]float32{0, 0, -1}, [3]float32{0, -0.1, 0}},
+		{[3]float32{0, 0, -2}, [3]float32{0, 0, 1}, [3]float32{0, 0.1, 0}},
+		{[3]float32{0, 2, 0}, [3]float32{0, -1, 0}, [3]float32{0, 0, 0.1}},
+	} {
+		strip.halfHeight = tc.up
+		got, want := shade(tube, tc.at, tc.normal), shade(strip, tc.at, tc.normal)
+		if want < 0.001 || math.Abs(float64(got-want)) > 1e-5 {
+			t.Errorf("at %v the tube gives %g, the strip %g", tc.at, got, want)
+		}
+	}
+	if got := shade(tube, [3]float32{4, 0, 0}, [3]float32{-1, 0, 0}); got != 0 {
+		t.Errorf("a tube seen along its axis gives %g", got)
+	}
+
+	// Its back lights nothing, unless the light has two sides.
+	back, normal := [3]float32{0, 0, -2}, [3]float32{0, 0, 1}
+	strip.halfHeight = [3]float32{0, -0.1, 0}
+	if got := shade(strip, back, normal); got != 0 {
+		t.Errorf("the back of a light with one side gives %g", got)
+	}
+	strip.coneAngle = 1
+	if front, got := shade(strip, [3]float32{0, 0, 2}, [3]float32{0, 0, -1}), shade(strip, back, normal); got != front || got <= 0 {
+		t.Errorf("the back of a light with two sides gives %g, the front %g", got, front)
+	}
+}

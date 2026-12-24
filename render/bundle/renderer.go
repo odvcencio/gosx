@@ -113,6 +113,8 @@ type Renderer struct {
 	shadowArrayView  gpu.TextureView
 	shadowLayerViews [shadowLayerCount]gpu.TextureView
 	shadowSampler    gpu.Sampler
+	// local holds the shadow maps of the other lights.
+	local localShadows
 	// shadowCascadesClear is true when the last submitted shadow pass drew
 	// nothing, so every cascade still holds the far-plane clear value. Only then
 	// may recordShadowPass skip a caster-free frame. It starts false, so the
@@ -734,6 +736,7 @@ func (r *Renderer) Destroy() {
 		r.shadowTex.Destroy()
 		r.shadowTex = nil
 	}
+	r.destroyLocalShadows()
 	if r.sceneUniformBuf != nil {
 		r.sceneUniformBuf.Destroy()
 	}
@@ -854,6 +857,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	// uniform carries the count the shader loops to.
 	var shadowLightIndex int
 	r.lightRecords, shadowLightIndex = resolveSceneLights(b, r.lightRecords)
+	if err := r.resolveLocalShadows(b, shadowLightIndex); err != nil {
+		return err
+	}
 	if err := r.ensureLightStorage(len(r.lightRecords)); err != nil {
 		return err
 	}
@@ -964,6 +970,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	}
 	// 2a) The static layer: drawn when the light or a static caster changed.
 	staticPass := r.recordStaticShadowPass(enc, b, static)
+	if err := r.recordLocalShadowPasses(enc, b); err != nil {
+		return err
+	}
 
 	// 2b) Advance particle state (compute pass). Runs before the main pass
 	// so the state storage buffer is ready to be read as vertex data.
@@ -1449,12 +1458,20 @@ func (r *Renderer) recordCullPass(enc gpu.CommandEncoder, b engine.RenderBundle,
 		cull := st.cull
 		transforms := b.InstancedMeshes[i].Transforms
 		colors := liveColors(b.InstancedMeshes[i].Colors, st.instanceCount)
-		if !cull.holds(transforms, colors, st.instanceCount, st.pickBase) {
+		// sceneBounds compares the instances first when a light needs the box.
+		held := st.held
+		if !st.compared {
+			held = cull.holds(transforms, colors, st.instanceCount, st.pickBase)
+		}
+		if !held {
 			records := r.instanceScratch(st.instanceCount * instanceRecordStride)
 			instanceRecordInto(records, transforms, st.instanceCount, st.pickBase)
 			instanceColorsInto(records, colors, st.instanceCount, r.srgbColors)
 			r.device.Queue().WriteBuffer(cull.inputBuf, 0, records)
 			cull.remember(transforms, colors, st.instanceCount, st.pickBase)
+		}
+		if st.compared && !cull.haveBox {
+			cull.box, cull.boxRadius, cull.haveBox = r.local.meshes[i], st.radius, true
 		}
 		r.device.Queue().WriteBuffer(cull.drawArgsBuf, 0, r.drawArgsResetBytes(uint32(st.vertexCount)))
 		// Pass the live instance count so the kernel bounds its threads on
@@ -1557,16 +1574,17 @@ func (r *Renderer) recordShadowPass(enc gpu.CommandEncoder, b engine.RenderBundl
 		DepthStencilAttachment: &r.shadowDepthAttachment[cascade],
 		Label:                  "bundle.shadow.cascade",
 	})
+	groups := shadowGroups{r.shadowBindGrps[cascade], r.shadowMaskGroups[cascade]}
 	if len(r.meshStates) > 0 {
 		pass.SetPipeline(r.shadowPipeline)
-		pass.SetBindGroup(0, r.shadowBindGrps[cascade])
+		pass.SetBindGroup(0, groups.opaque)
 		masked := false
 		for i := range r.meshStates {
 			st := &r.meshStates[i]
 			if !st.drawable || !r.castsIntoCascades(st) {
 				continue
 			}
-			r.bindShadowMask(pass, cascade, &masked, st.mat.shadowMask, st.prim.uvs)
+			r.bindShadowMask(pass, groups, &masked, st.mat.shadowMask, st.prim.uvs)
 			posBuf, _ := r.instancedVertexDrawSource(st, b.InstancedMeshes[i].ID)
 			if caster := st.cull.casters[cascade]; caster != nil {
 				// Per-cascade caster cull: draw only the instances whose
@@ -1583,7 +1601,7 @@ func (r *Renderer) recordShadowPass(enc gpu.CommandEncoder, b engine.RenderBundl
 	}
 	if len(b.Objects) > 0 {
 		pass.SetPipeline(r.shadowPipeline)
-		pass.SetBindGroup(0, r.shadowBindGrps[cascade])
+		pass.SetBindGroup(0, groups.opaque)
 		masked := false
 		for i, object := range b.Objects {
 			if !object.CastShadow || (r.staticShadowActive && object.StaticShadow) || !nativeObjectDrawable(b, object) {
@@ -1594,7 +1612,7 @@ func (r *Renderer) recordShadowPass(enc gpu.CommandEncoder, b engine.RenderBundl
 			if res == nil || res.vertexCount == 0 || res.instance == nil {
 				continue
 			}
-			r.bindShadowMask(pass, cascade, &masked, res.shadowMask, res.uvs)
+			r.bindShadowMask(pass, groups, &masked, res.shadowMask, res.uvs)
 			posBuf, _ := r.objectVertexDrawSource(key, object.ID, res.positions, res.normals)
 			pass.SetVertexBuffer(0, posBuf)
 			pass.SetVertexBuffer(1, res.instance)
@@ -1884,12 +1902,15 @@ func (r *Renderer) buildUniformBuffers() error {
 	if err := r.ensureRectTable(nil); err != nil {
 		return err
 	}
+	if err := r.uploadLocalShadows(nil, 0); err != nil {
+		return err
+	}
 	if err := r.ensureLightStorage(0); err != nil {
 		return fmt.Errorf("bundle.buildUniformBuffers (lights): %w", err)
 	}
 	for i := 0; i < shadowLayerCount; i++ {
 		buf, err := r.device.CreateBuffer(gpu.BufferDesc{
-			Size:  64,
+			Size:  shadowUniformSize,
 			Usage: gpu.BufferUsageUniform | gpu.BufferUsageCopyDst,
 			Label: fmt.Sprintf("bundle.shadow.uniforms.cascade%d", i),
 		})
@@ -2295,7 +2316,7 @@ func (r *Renderer) buildBindGroups() error {
 		bg, err := r.device.CreateBindGroup(gpu.BindGroupDesc{
 			Layout: r.shadowBGLayout,
 			Entries: []gpu.BindGroupEntry{
-				{Binding: 0, Buffer: r.shadowUniformBufs[i], Size: 64},
+				{Binding: 0, Buffer: r.shadowUniformBufs[i], Size: shadowUniformSize},
 			},
 			Label: fmt.Sprintf("bundle.shadow.bindgroup.cascade%d", i),
 		})
@@ -2313,6 +2334,10 @@ func (r *Renderer) buildBindGroups() error {
 }
 
 func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, env environmentTextures, label string) (gpu.BindGroup, error) {
+	localMap := r.local.view
+	if r.local.texture == nil {
+		localMap = r.shadowArrayView
+	}
 	return r.device.CreateBindGroup(gpu.BindGroupDesc{
 		Layout: layout,
 		Entries: []gpu.BindGroupEntry{
@@ -2326,6 +2351,8 @@ func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, env envir
 			{Binding: 7, Sampler: r.panoramaSampler},
 			{Binding: 8, TextureView: env.irradiance.view},
 			{Binding: 9, Buffer: r.rectTableBuf, Size: r.rectTableSize},
+			{Binding: 10, TextureView: localMap},
+			{Binding: 11, Buffer: r.local.records, Size: maxLocalShadowMaps * localShadowRecordSize},
 		},
 		Label: label,
 	})
@@ -2592,7 +2619,7 @@ func lightKindCode(kind string) float32 {
 		return lightKindSpot
 	case "hemisphere":
 		return lightKindHemisphere
-	case "rect-area", "rectarea", "area":
+	case "rect-area", "rectarea", "area", "tube-area":
 		return lightKindRectArea
 	default:
 		return lightKindPoint
@@ -2646,7 +2673,8 @@ func resolveSceneLights(b engine.RenderBundle, out []packedLight) ([]packedLight
 			rec[11] = float32(l.Range)
 		}
 
-		// params: decay, shadow bias, cast shadow, cone angle
+		// params: decay, shadow bias, 1 + the first shadow map, which
+		// resolveLocalShadows sets, and cone angle
 		decay := float32(l.Decay)
 		if decay == 0 {
 			decay = 2
@@ -2654,16 +2682,21 @@ func resolveSceneLights(b engine.RenderBundle, out []packedLight) ([]packedLight
 		bias := float32(l.ShadowBias)
 		if bias == 0 {
 			bias = 0.005
-		}
-		castShadow := float32(0)
-		if l.CastShadow {
-			castShadow = 1
+			switch rec[3] {
+			case lightKindSpot:
+				bias = 0.00002
+			case lightKindRectArea:
+				bias = 0.0001
+			}
 		}
 		angle := float32(l.Angle)
 		if angle <= 0 && strings.EqualFold(l.Kind, "spot") {
 			angle = math.Pi / 6 // the cone the browser gives a spot light without one
 		}
-		rec[12], rec[13], rec[14], rec[15] = decay, bias, castShadow, angle
+		if rec[3] == lightKindRectArea {
+			angle = lightAreaShape(l)
+		}
+		rec[12], rec[13], rec[14], rec[15] = decay, bias, 0, angle
 
 		// groundPenumbra: hemisphere ground colour + spot penumbra
 		gc := parseCSSColor(l.GroundColor, [3]float32{0, 0, 0})
@@ -2701,7 +2734,7 @@ func fallbackKeyLight() packedLight {
 	rec[7] = 1
 	rec[8], rec[9], rec[10] = 1, 0.96, 0.9
 	rec[12] = 2     // decay, unread by a directional light
-	rec[13] = 0.005 // shadow bias, unread by litWGSL
+	rec[13] = 0.005 // shadow bias, unread for the light with the cascades
 	return rec
 }
 

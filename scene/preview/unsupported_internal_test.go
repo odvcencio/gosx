@@ -343,16 +343,52 @@ func TestShadowRequestsThatChangeNothingAreReported(t *testing.T) {
 	}
 
 	ir = probeScene()
-	lamp := scene.LightIR{ID: "lamp", Kind: "point", Color: "#ffffff", Intensity: 3, X: 1, Y: 2, Z: 2}
+	lamp := scene.LightIR{ID: "lamp", Kind: "hemisphere", Color: "#ffffff", Intensity: 0.5}
 	ir.Lights = append(ir.Lights, lamp)
 	base = renderProbe(t, ir)
 	ir.Lights[1].CastShadow = true
 	result = renderProbe(t, ir)
 	if !bytes.Equal(result.Image.Pix, base.Image.Pix) {
-		t.Error("a point light now casts a shadow; update shadowlessLights")
+		t.Error("a hemisphere light now casts a shadow; update countShadowRequests")
 	}
 	if message := messageFor(result, "scene.preview.light_fields_ignored"); !strings.Contains(message, "castShadow(1)") {
 		t.Errorf("castShadow is not named: %q", message)
+	}
+
+	// The cascades have a fixed size and bias.
+	ir = probeScene()
+	base = renderProbe(t, ir)
+	ir.Lights[0].ShadowBias, ir.Lights[0].ShadowSize, ir.Lights[0].ShadowSoftness = 0.05, 512, 0.5
+	result = renderProbe(t, ir)
+	if !bytes.Equal(result.Image.Pix, base.Image.Pix) {
+		t.Error("the shadow settings of the first directional light now change the frame; update countShadowRequests")
+	}
+	if message := messageFor(result, "scene.preview.light_fields_ignored"); !strings.Contains(message, "shadowBias(1), shadowSize(1), shadowSoftness(1)") {
+		t.Errorf("the shadow settings are not named: %q", message)
+	}
+}
+
+// TestLocalShadowSettingsShade checks the same settings on the lights that have
+// shadow maps of their own.
+func TestLocalShadowSettingsShade(t *testing.T) {
+	for _, kind := range []string{"point", "spot", "directional"} {
+		ir := probeScene()
+		ir.Lights[0].CastShadow = false
+		ir.Lights = append(ir.Lights, scene.LightIR{ID: "lamp", Kind: kind, Color: "#ffffff", Intensity: 9, X: -4, Y: 0.5, DirectionX: 1, DirectionY: -0.1})
+		last := renderProbe(t, ir)
+		lamp := &ir.Lights[1]
+		steps := []func(){func() { lamp.CastShadow = true }, func() { lamp.ShadowBias = 0.3 }, func() { lamp.ShadowBias = 0; lamp.ShadowSize = 1024 }, func() { lamp.ShadowSoftness = 0.9 }}
+		for i, step := range steps {
+			step()
+			result := renderProbe(t, ir)
+			if bytes.Equal(result.Image.Pix, last.Image.Pix) {
+				t.Errorf("%s: shadow setting %d changes no pixel", kind, i)
+			}
+			if message := messageFor(result, "scene.preview.light_fields_ignored"); message != "" {
+				t.Errorf("%s: shadow setting %d is reported: %s", kind, i, message)
+			}
+			last = result
+		}
 	}
 }
 

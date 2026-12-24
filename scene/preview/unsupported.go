@@ -46,8 +46,8 @@ var sceneFields = fieldTable{
 
 var environmentFields = fieldTable{
 	drawn: "AmbientColor AmbientIntensity SkyColor SkyIntensity GroundColor GroundIntensity " +
-		"EnvMap EnvIntensity EnvRotation Exposure ToneMapping FogColor FogDensity",
-	ignored: "Haze VolumetricFog StudioIBL Probes ClusteredLighting LightModel AreaLights " +
+		"EnvMap EnvIntensity EnvRotation Exposure ToneMapping FogColor FogDensity AreaLights",
+	ignored: "Haze VolumetricFog StudioIBL Probes ClusteredLighting LightModel " +
 		"Ocean WaterWakes Terrain Foliage Wind Crowds AutoExposure VisBuffer VSM GI PathTracer TAAU HairSSS " +
 		"ElioVFX ElioSynth WorldStream PlanarReflector SelenaEffect SelenaPostChain FloatingOrigin " +
 		"SWRaster RadianceCascades Optics GPUBVH Transition InState OutState Live",
@@ -139,10 +139,10 @@ var modelInstanceFields = fieldTable{
 
 var lightFields = fieldTable{
 	drawn: "ParentNode ID Kind Color GroundColor Intensity X Y Z DirectionX DirectionY DirectionZ Angle Penumbra Range Decay Width Height Coefficients",
-	ignored: "ShadowBias ShadowSize ShadowCascades ShadowSoftness ShadowDistance " +
+	ignored: "ShadowCascades ShadowDistance " +
 		"LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter Transition InState OutState Live",
-	// shadowlessLights reports CastShadow on a light that casts none.
-	elsewhere: "CastShadow",
+	// countShadowRequests reports what the shadow of a light leaves out.
+	elsewhere: "CastShadow ShadowBias ShadowSize ShadowSoftness",
 }
 
 // waterFields leaves out the shader sources, which appendNativeWaterPreview
@@ -331,9 +331,7 @@ func ignoredFieldDiagnostics(ir scene.SceneIR) []engine.RenderDiagnostic {
 	for i := range ir.Lights {
 		lightReader.count(lights, &ir.Lights[i])
 	}
-	if n := shadowlessLights(ir); n > 0 {
-		lights["castShadow"] = n
-	}
+	countShadowRequests(lights, ir.Lights)
 	for i := range ir.WaterSystems {
 		waterReader.count(water, &ir.WaterSystems[i])
 	}
@@ -344,20 +342,36 @@ func ignoredFieldDiagnostics(ir scene.SceneIR) []engine.RenderDiagnostic {
 	return append(out, fieldNote("warning", "scene", "the native renderer does not use these authored scene settings: ", whole, false)...)
 }
 
-// shadowlessLights counts the lights that ask for a shadow and cast none. The
-// native renderer draws the shadow of the first directional light only.
-func shadowlessLights(ir scene.SceneIR) int {
-	count, first := 0, true
-	for _, light := range ir.Lights {
-		primary := light.Kind == "directional" && first
-		if primary {
+// countShadowRequests counts what lights ask of their shadows in vain. The first
+// directional light casts into cascades, which have a fixed size and bias. The
+// other directional lights, spot lights and point lights have maps of their own.
+func countShadowRequests(used map[string]int, lights []scene.LightIR) {
+	first := true
+	for i := range lights {
+		light := &lights[i]
+		switch light.Kind {
+		case "point", "spot":
+			continue
+		case "directional":
+			if !first {
+				continue
+			}
 			first = false
-		}
-		if light.CastShadow && !primary {
-			count++
+			if light.ShadowBias != 0 {
+				used["shadowBias"]++
+			}
+			if light.ShadowSize != 0 {
+				used["shadowSize"]++
+			}
+			if light.ShadowSoftness != 0 {
+				used["shadowSoftness"]++
+			}
+		default:
+			if light.CastShadow {
+				used["castShadow"]++
+			}
 		}
 	}
-	return count
 }
 
 // receiveShadowIgnored counts the meshes that ask to stay out of a shadow. The
@@ -372,7 +386,7 @@ func receiveShadowIgnored(ir scene.SceneIR) int {
 	}
 	lit := false
 	for _, light := range ir.Lights {
-		lit = lit || (light.CastShadow && light.Kind == "directional")
+		lit = lit || (light.CastShadow && (light.Kind == "directional" || light.Kind == "spot" || light.Kind == "point"))
 	}
 	if !cast || !lit {
 		return 0

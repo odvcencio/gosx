@@ -38,6 +38,12 @@ type cullResources struct {
 	uploadedPickBase uint32
 	haveUpload       bool
 
+	// box surrounds the uploaded instances for a shape of radius boxRadius.
+	// haveBox is false until a light needed it.
+	box       casterBox
+	boxRadius float32
+	haveBox   bool
+
 	// casters hold the per-cascade shadow-caster cull outputs. They are built
 	// only for meshes that cast shadows. Each shares inputBuf and owns its own
 	// compacted output plus indirect draw args.
@@ -379,11 +385,4 @@ func (r *Renderer) drawArgsResetBytes(vertexCount uint32) []byte {
 	binary.LittleEndian.PutUint32(out[8:12], 0)
 	binary.LittleEndian.PutUint32(out[12:16], 0)
 	return out
-}
-
-func max(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
 }

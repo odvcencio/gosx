@@ -58,6 +58,9 @@ type meshFrameState struct {
 	// staticShadow is true when the mesh casts into the static shadow layer
 	// instead of the cascades. See static_shadow.go.
 	staticShadow bool
+	// compared is true when sceneBounds has compared the instances of this frame
+	// with the uploaded ones, and held is the result.
+	compared, held bool
 	// drawable is true when the slot has instances, transforms, and geometry.
 	drawable bool
 }
@@ -83,7 +86,7 @@ func (r *Renderer) prepareMeshStates(b engine.RenderBundle) error {
 		st.skinned = isSkinnedMesh(*im)
 		st.castShadow = im.CastShadow
 		st.staticShadow = im.StaticShadow
-		st.drawable = false
+		st.drawable, st.compared = false, false
 		st.pickBase = r.pickBaseForMesh(i)
 		if im.InstanceCount <= 0 || len(im.Transforms) == 0 {
 			continue
@@ -249,6 +252,7 @@ func (c *cullResources) remember(transforms, colors []float64, instanceCount int
 	c.uploadedCount = instanceCount
 	c.uploadedPickBase = pickBase
 	c.haveUpload = true
+	c.haveBox = false
 }
 
 // liveTransforms cuts transforms to the ones that instanceRecordInto reads.

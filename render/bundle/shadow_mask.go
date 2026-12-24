@@ -18,7 +18,7 @@ func (r *Renderer) ensureShadowMaskLayout() error {
 	var groups [shadowLayerCount]gpu.BindGroup
 	for i, buf := range r.shadowUniformBufs {
 		group, err := r.device.CreateBindGroup(gpu.BindGroupDesc{
-			Layout: layout, Entries: []gpu.BindGroupEntry{{Binding: 0, Buffer: buf, Size: 64}},
+			Layout: layout, Entries: []gpu.BindGroupEntry{{Binding: 0, Buffer: buf, Size: shadowUniformSize}},
 			Label: fmt.Sprintf("bundle.shadow.mask.cascade%d", i),
 		})
 		if err != nil {
@@ -50,17 +50,23 @@ func (r *Renderer) newShadowMask(buf gpu.Buffer, base gpu.TextureView) (gpu.Bind
 	})
 }
 
-// Both pipelines use automatic layouts. Switching between them also
-// changes the compatible group for the same cascade uniform buffer.
-func (r *Renderer) bindShadowMask(pass gpu.RenderPassEncoder, layer int, previous *bool, mask gpu.BindGroup, uvs gpu.Buffer) {
+// shadowUniformSize is the size of ShadowUniforms in shadow.wgsl. The cascades
+// write the matrix only and leave the rest zero.
+const shadowUniformSize = 80
+
+// shadowGroups bind the uniform buffer of one shadow map. Both pipelines use
+// automatic layouts, so each needs its own group.
+type shadowGroups struct{ opaque, masked gpu.BindGroup }
+
+func (r *Renderer) bindShadowMask(pass gpu.RenderPassEncoder, groups shadowGroups, previous *bool, mask gpu.BindGroup, uvs gpu.Buffer) {
 	masked := mask != nil
 	if *previous != masked {
 		if masked {
 			pass.SetPipeline(r.shadowMaskPipeline)
-			pass.SetBindGroup(0, r.shadowMaskGroups[layer])
+			pass.SetBindGroup(0, groups.masked)
 		} else {
 			pass.SetPipeline(r.shadowPipeline)
-			pass.SetBindGroup(0, r.shadowBindGrps[layer])
+			pass.SetBindGroup(0, groups.opaque)
 		}
 		*previous = masked
 	}

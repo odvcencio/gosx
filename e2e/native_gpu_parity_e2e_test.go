@@ -307,7 +307,22 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 	panels.Graph.Nodes = append(slices.Clone(panels.Graph.Nodes),
 		scene.RectAreaLight{ID: "panel", Color: "#ffd0a0", Intensity: 4, Position: scene.Vec3(-1.5, 1.5, 2.5), Direction: scene.Vec3(0.5, -0.5, -1), Width: 2, Height: 1},
 		scene.RectAreaLight{ID: "strip", Color: "#80a0ff", Intensity: 6, Position: scene.Vec3(2.5, 0, 1), Direction: scene.Vec3(-1, 0, -0.4), Width: 0.3, Height: 3, Range: 8, Decay: 1})
-	return []nativeGPUFixture{{"daylight", daylight}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	lamps := base
+	lamps.Graph = reflected.Graph
+	lamps.Graph.Nodes = append(slices.Clone(lamps.Graph.Nodes),
+		scene.Mesh{ID: "backdrop", Geometry: scene.BoxGeometry{Width: 8, Height: 5, Depth: 0.2}, Position: scene.Vec3(0, 0, -1.5), Material: scene.StandardMaterial{Color: "#ffffff", Roughness: 1}},
+		scene.Mesh{ID: "post", Geometry: scene.BoxGeometry{Width: 0.2, Height: 1.6, Depth: 0.2}, Position: scene.Vec3(0.9, 0, 0.8), Material: scene.StandardMaterial{Color: "#80a0ff", Roughness: 1}, CastShadow: true},
+		scene.PointLight{ID: "bulb", Intensity: 12, Position: scene.Vec3(0.3, 0.4, 2.2), CastShadow: true},
+		scene.SpotLight{ID: "beam", Color: "#ffc080", Intensity: 40, Position: scene.Vec3(3, 2, 3), Direction: scene.Vec3(-0.7, -0.5, -1), Angle: 0.7, Penumbra: 0.4, CastShadow: true, ShadowSize: 512, ShadowSoftness: 0.2},
+		scene.DirectionalLight{ID: "side", Color: "#a0c0ff", Intensity: 0.6, Direction: scene.Vec3(-1, -0.2, -0.8), CastShadow: true, ShadowSize: 512})
+	shapes := lamps
+	shapes.Graph.Nodes = lamps.Graph.Nodes[:len(lamps.Graph.Nodes)-3]
+	shapes.Environment.AreaLights = []scene.AreaLight{
+		{Shape: scene.AreaLightShapeDisk, Color: "#ffd0a0", Intensity: 5, Position: scene.Vec3(-1.5, 1.5, 2.5), Direction: scene.Vec3(0.5, -0.5, -1), Radius: 0.5, CastShadow: true},
+		{Shape: scene.AreaLightShapeTube, Color: "#80a0ff", Intensity: 6, Position: scene.Vec3(0.4, 0.9, 0.6), Tangent: scene.Vec3(1, 0.2, 0), Width: 2, Radius: 0.05},
+		{Color: "#80ff90", Intensity: 3, Position: scene.Vec3(2, -0.5, 0), Direction: scene.Vec3(1, 0, 0), Tangent: scene.Vec3(0, 1, 1), Width: 1, Height: 0.3, TwoSided: true},
+	}
+	return []nativeGPUFixture{{"daylight", daylight}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {

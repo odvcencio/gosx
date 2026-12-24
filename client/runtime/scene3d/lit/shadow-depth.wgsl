@@ -1,6 +1,10 @@
 
+// sides.x = 1 keeps the sides of the casters that the light does not reach, as
+// the browser does. The small bias of the local shadow maps needs that. The
+// cascades keep the lit sides: see shadow_drift_test.go.
 struct ShadowUniforms {
   lightViewProj : mat4x4<f32>,
+  sides : vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> shadowU : ShadowUniforms;
@@ -45,7 +49,8 @@ fn projectCaster(pos : vec3<f32>, model : mat4x4<f32>) -> ShadowOut {
 
 @fragment
 fn fs_main(in : ShadowOut, @builtin(front_facing) frontFacing : bool) {
-  if (frontFacing != (in.orientation > 0.0)) { discard; }
+  let away = frontFacing != (in.orientation > 0.0);
+  if (away != (shadowU.sides.x > 0.0)) { discard; }
 }
 
 // Masked casters use a separate pipeline so opaque shadow draws need only
@@ -83,7 +88,8 @@ fn vs_mask(
 @fragment
 fn fs_mask(in : MaskOut, @builtin(front_facing) frontFacing : bool) {
   let coverage = textureSample(colorMap, colorSampler, in.uv).a * mask.baseColor.a;
-  // Flag 8 is LOOK_DOUBLE_SIDED of the lit shader.
-  let bothSides = (u32(mask.physicalParams2.w) & 8u) != 0u;
+  // Flag 8 is LOOK_DOUBLE_SIDED of the lit shader. A cutout is often one sheet,
+  // so a local map keeps both of its sides.
+  let bothSides = (u32(mask.physicalParams2.w) & 8u) != 0u || shadowU.sides.x > 0.0;
   if ((!bothSides && frontFacing != (in.orientation > 0.0)) || coverage < mask.textureParams2.y) { discard; }
 }
