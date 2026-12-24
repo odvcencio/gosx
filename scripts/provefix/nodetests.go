@@ -34,7 +34,7 @@ func nodeRunnable(p string) bool {
 
 // aloneNodeTests measure elapsed time, so they get the machine to themselves,
 // as in the Makefile.
-var aloneNodeTests = []string{"client/js/w1-gpu-wireup.test.mts"}
+var aloneNodeTests = []string{"client/js/scene3d-meshopt.test.mts", "client/js/w1-gpu-wireup.test.mts"}
 
 var (
 	nodeDecl = regexp.MustCompile(`(?m)^[ \t]*(?:test|it)(?:\.\w+)?\(\s*`)
