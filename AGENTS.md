@@ -14,7 +14,7 @@ New to the repository? Start with [CONTRIBUTING.md](CONTRIBUTING.md) for setup a
 
 - Write the test first and see it fail for the right reason. Test behaviour.
 - Do not skip, loosen or delete a test, gate or budget to get a pass. Finish a feature; do not hide it behind a switch to avoid its failures.
-- New browser code is TypeScript. `internal/repohygiene` fails on new hand-written JavaScript.
+- New browser code is TypeScript. `internal/repohygiene` fails on new hand-written JavaScript files, and on 60 lines or more of it in a Go string outside tests, tools and examples.
 - Do not edit generated files by hand. Change the source and run its command.
 - Every claim needs a command and a number or result, written in the pull request. Do not commit evidence files.
 - Do not claim a browser, GPU or renderer backend that you did not run.
