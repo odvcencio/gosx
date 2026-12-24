@@ -55,6 +55,19 @@ __THEME_META__<title>__TITLE__</title>
       return entry;
     };
 
+    // Resolve a sibling on demand.
+    window.gosxSingleFileAssets.resolveSibling = (source, file) => {
+      if (typeof source !== "string" || typeof file !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(file)) return null;
+      const url = source.split("#", 1)[0];
+      for (const [path, entry] of blobs) {
+        if (entry.url !== url) continue;
+        const slash = path.lastIndexOf("/");
+        const sibling = (slash < 0 ? "" : path.slice(0, slash + 1)) + file;
+        return Object.hasOwn(assets, sibling) ? blobOf(sibling).url + "#" + file : null;
+      }
+      return null;
+    };
+
     // Which bundled file does this URL name? Only files in the document's
     // folder count. A path outside it gets the root-absolute reading, for apps
     // built with a fixed mount.

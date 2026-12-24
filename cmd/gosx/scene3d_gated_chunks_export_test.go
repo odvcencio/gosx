@@ -144,6 +144,54 @@ func TestStaticExportShipsClusteredLightsForDynamicToggle(t *testing.T) {
 	}
 }
 
+// A default-off clustered-lighting scene still needs to advertise the lazy
+// chunk URL so a later runtime toggle can load the hashed asset.
+func TestStaticExportShipsClusteredLightsForDefaultEnvironment(t *testing.T) {
+	manifest := &BuildManifest{}
+	manifest.Runtime.BootstrapFeatureScene3D = HashedAsset{File: "bootstrap-feature-scene3d.b1.js", Hash: "b1"}
+	manifest.Runtime.Features = map[string]HashedAsset{
+		"scene3d-clustered-lights": {File: "bootstrap-feature-scene3d-clustered-lights.cl.js", Hash: "cl"},
+	}
+
+	r := island.NewRenderer("main")
+	if err := r.ApplyBuildManifest(manifest, "/gosx/assets"); err != nil {
+		t.Fatal(err)
+	}
+	props := json.RawMessage(`{"scene":{"environment":{}},"preferWebGPU":true}`)
+	r.RenderEngine(engine.Config{Name: "GoSXScene3D", Kind: engine.KindSurface, Props: props}, gosx.Text(""))
+	page := gosx.RenderHTML(r.BootstrapScript())
+	if strings.Contains(page, `"clusteredLighting"`) {
+		t.Fatalf("default environment unexpectedly sets clusteredLighting:\n%s", page)
+	}
+
+	const chunksAttr = `data-gosx-scene3d-chunks-url="`
+	start := strings.Index(page, chunksAttr)
+	if start == -1 {
+		t.Fatalf("page does not advertise a Scene3D chunk index:\n%s", page)
+	}
+	start += len(chunksAttr)
+	end := strings.IndexByte(page[start:], '"')
+	if end == -1 {
+		t.Fatalf("page has an unterminated Scene3D chunk index URL:\n%s", page)
+	}
+	indexURL := page[start : start+end]
+	data, ok := island.SceneChunkIndexFile(filepath.Base(indexURL))
+	if !ok {
+		t.Fatalf("no Scene3D chunk index at %s", indexURL)
+	}
+	var entries map[string][2]string
+	if err := json.Unmarshal(data, &entries); err != nil {
+		t.Fatal(err)
+	}
+	const chunk = "bootstrap-feature-scene3d-clustered-lights.cl.js"
+	if got := entries["clustered-lights"][0]; got != chunk {
+		t.Fatalf("clustered-lights index entry = %q, want %q", got, chunk)
+	}
+	if strings.Contains(page, chunk) {
+		t.Fatalf("clustered-lights chunk was eagerly included in the page:\n%s", page)
+	}
+}
+
 func TestStaticExportShipsWaterAndControlFormsChunks(t *testing.T) {
 	dist, out := t.TempDir(), t.TempDir()
 	files := map[string]string{

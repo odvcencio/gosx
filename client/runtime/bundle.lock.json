@@ -971,8 +971,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d.js",
-      "sha256": "f94614e5113605231e6cd2f3e1fcafd11862a1efdde28b18b634de1d14c282b1",
-      "size": 648866,
+      "sha256": "ba6d4afe92214f55084aa7d1301cbbd24153cd1d4754abfae980bc9951a573bd",
+      "size": 649204,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1050,8 +1050,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "c4413da9d3e33a7d9b6cb1ac246f2bc5d48b47daec4b7b507149ea78eea170e7",
-      "size": 2619845,
+      "sha256": "f2408c0d90922062fc06a731badd9e1d65f19d6837034fa21bf5a98ffba3faac",
+      "size": 2620183,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1549,7 +1549,7 @@
     "client/runtime/scene3d/screen-fx-gl.ts": "828d1506c56481579f494c4974f53af9d859ed032a2a7a4fe8c9fbd9bb2e8e7a",
     "client/runtime/scene3d/screen-fx-mesh-gl.ts": "8b687531c69781a47a2e507d108672668fdbd80b53d906a53c2be4e1212733db",
     "client/runtime/scene3d/screen-fx.ts": "71ff4659b910f96e57937d2a8221c0bd2fd6a6ccdbe038bdcc9f0756d369cbfb",
-    "client/runtime/scene3d/script-loader.ts": "961679ad02e196180d59231d70e69b2bbb13c13c588e512cb8a4093c09fa4025",
+    "client/runtime/scene3d/script-loader.ts": "0b53ae0998d8c063a2c00ab6fbff16b397ea756c992c0230fa052c15857e017d",
     "client/runtime/scene3d/selena-effect-bridge.ts": "62debe708fafd6ad975ecf16208392b28144688dc0ef3f8b61a38aefb00d9bbb",
     "client/runtime/scene3d/selena-effect-entry.ts": "d1a702bcc1cf9031c6f36f2cf4a66fc25ce4cfc22fa3ad87a7312e62a27fddea",
     "client/runtime/scene3d/selena-effect-wgpu.mts": "ddb9312edca3980651e0732a7456f9d37668cb9605a4d9ba67f9d8d514222a7c",

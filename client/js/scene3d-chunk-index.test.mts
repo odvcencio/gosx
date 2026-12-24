@@ -83,6 +83,32 @@ test("a lazy chunk is found in the index, and a full address is kept", async () 
   assert.deepEqual(p.loaded, [{ src: "/cdn/bootstrap-feature-scene3d-vsm.v1.js", integrity: "sha256-v" }]);
 });
 
+test("a blob scene index resolves relative chunks through single-file assets", async () => {
+  const blobIndex = "blob:null/uuid#scene3d-chunks.abc.json";
+  const chunkFile = "bootstrap-feature-scene3d-controls.v1.js";
+  const chunkURL = "blob:null/id#bootstrap-feature-scene3d-controls.v1.js";
+  const p = page({
+    dataset: { gosxScene3dChunksUrl: blobIndex },
+    answer: () => ({ ok: true, json: async () => ({ controls: [chunkFile, "sha256-c"] }) }),
+  });
+  await p.run(`window.gosxSingleFileAssets = new Set([${JSON.stringify(chunkFile)}]); window.gosxSingleFileAssets.resolveSibling = (source, file) => source === ${JSON.stringify(blobIndex)} && window.gosxSingleFileAssets.has(file) ? ${JSON.stringify(chunkURL)} : null`);
+  await p.run(gated("controls", "gosxScene3dControlsUrl"));
+  assert.deepEqual(p.loaded, [{ src: chunkURL, integrity: "sha256-c" }]);
+  assert.equal(p.loaded.some(({ src }) => src === "blob:null/" + chunkFile), false);
+});
+
+test("an unresolved blob-index sibling rejects instead of loading a blob path", async () => {
+  const blobIndex = "blob:null/uuid#scene3d-chunks.abc.json";
+  const chunkFile = "bootstrap-feature-scene3d-controls.v1.js";
+  const p = page({
+    dataset: { gosxScene3dChunksUrl: blobIndex },
+    answer: () => ({ ok: true, json: async () => ({ controls: [chunkFile, "sha256-c"] }) }),
+  });
+  await p.run(`window.gosxSingleFileAssets = new Set(); window.gosxSingleFileAssets.resolveSibling = () => null`);
+  await assert.rejects(p.run(gated("controls", "gosxScene3dControlsUrl")), /failed to resolve chunk for scene3d-controls: unresolved sibling/);
+  assert.deepEqual(p.loaded, []);
+});
+
 test("a failed index fetch names the chunk and may be tried again", async () => {
   const p = page({ failures: 1 });
   await assert.rejects(p.run(gated("controls", "gosxScene3dControlsUrl")), /chunk index for scene3d-controls/);

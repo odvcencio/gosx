@@ -47,7 +47,19 @@ function sceneChunkAddress(key: string): Promise<{ url: string; integrity: strin
     }
     const entry = entries[key];
     if (!entry) return null;
-    const url = entry[0].includes("/") ? entry[0] : folder + entry[0];
+    let url = entry[0].includes("/") ? entry[0] : folder + entry[0];
+    if (!entry[0].includes("/") && index.startsWith("blob:")) {
+      const assets = typeof window !== "undefined" ? (window as any).gosxSingleFileAssets : null;
+      if (typeof assets?.resolveSibling === "function") {
+        try {
+          const resolved = assets.resolveSibling(index, entry[0]);
+          if (!resolved) throw new Error("unresolved sibling");
+          url = resolved;
+        } catch (error: any) {
+          throw new Error("failed to resolve chunk for scene3d-" + key + ": " + (error?.message || error));
+        }
+      }
+    }
     return { url, integrity: entry[1] };
   });
 }
