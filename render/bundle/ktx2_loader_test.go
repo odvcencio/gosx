@@ -9,8 +9,8 @@ import (
 
 	"m31labs.dev/gosx/assetpipe/hdrimage"
 	"m31labs.dev/gosx/assetpipe/ibl"
+	"m31labs.dev/gosx/assetpipe/ktx2"
 	"m31labs.dev/gosx/engine"
-	"m31labs.dev/gosx/render/bundle/ktx2"
 	"m31labs.dev/gosx/render/gpu"
 	"m31labs.dev/gosx/render/gpu/headless"
 )

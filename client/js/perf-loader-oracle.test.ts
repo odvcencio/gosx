@@ -88,7 +88,7 @@ async function visit(pair, page) {
   const fetchRoutes = {};
   for (const asset of pair.assets) fetchRoutes[asset.url] = fixtureRoute(asset);
   fetchRoutes["/fixture.glb"] = {bytes: [...buildMinimalGLBBytes()]};
-  fetchRoutes["/fixture.ktx2"] = {bytes: [...fs.readFileSync(path.join(__dirname, "../../render/bundle/ktx2/testdata/bc1.ktx2"))]};
+  fetchRoutes["/fixture.ktx2"] = {bytes: [...fs.readFileSync(path.join(__dirname, "../../assetpipe/ktx2/testdata/bc1.ktx2"))]};
   const env = createContext({
     hostCompatibility: !pair.assets.some((asset) => asset.source === "../runtime/host/host-compat.js"),
     fetchRoutes, enableWebGL: true, enableWebGL2: true,

@@ -3,7 +3,10 @@
 // verdict; the JS runtime obeys it. See spec.m31labs-gosx.webgpu-honesty-gate.v0.1.
 package capability
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 type Backend string
 
@@ -338,6 +341,30 @@ type BackendCaps struct {
 	Capable  []Backend             `json:"capable"`
 	Degraded map[Backend][]Feature `json:"degraded,omitempty"`
 	Reasons  []CapReason           `json:"reasons,omitempty"`
+}
+
+// CapableBackends returns the names in Capable, in the same order. With
+// DegradedFeatures it lets packages below the scene layer, such as
+// assetpipe/variantsel, read a verdict without importing this one.
+func (c BackendCaps) CapableBackends() []string {
+	names := make([]string, len(c.Capable))
+	for i, backend := range c.Capable {
+		names[i] = string(backend)
+	}
+	return names
+}
+
+// DegradedFeatures returns the name of every feature that a backend in Degraded
+// lacks, sorted and without repeats.
+func (c BackendCaps) DegradedFeatures() []string {
+	var names []string
+	for _, features := range c.Degraded {
+		for _, feature := range features {
+			names = append(names, string(feature))
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 type CapReason struct {

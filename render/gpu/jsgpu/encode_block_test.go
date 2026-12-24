@@ -4,13 +4,13 @@ import (
 	"strings"
 	"testing"
 
+	"m31labs.dev/gosx/assetpipe/ktx2"
 	"m31labs.dev/gosx/render/bundle"
-	"m31labs.dev/gosx/render/bundle/ktx2"
 	"m31labs.dev/gosx/render/gpu"
 )
 
 // khronosFixtureFormats lists the VkFormat of every reference container in
-// render/bundle/ktx2/testdata.
+// assetpipe/ktx2/testdata.
 //
 // KTX-Software 4.4.2 wrote those files with "ktx create --raw", so the numbers
 // come from the Khronos reference implementation and not from this repository.

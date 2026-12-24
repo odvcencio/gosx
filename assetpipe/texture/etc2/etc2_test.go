@@ -6,7 +6,7 @@ import (
 	"math"
 	"testing"
 
-	"m31labs.dev/gosx/render/bundle/ktx2"
+	"m31labs.dev/gosx/assetpipe/ktx2"
 )
 
 func TestEncodeDecodeRGB8AndRGBA8RoundTrip(t *testing.T) {
@@ -129,7 +129,7 @@ func TestVkFormatConstantsAndOpaqueAlphaExact(t *testing.T) {
 		FormatRGB8.VkFormat(SRGB) != ktx2.VkFormatETC2R8G8B8SRGBBlock ||
 		FormatRGBA8.VkFormat(Linear) != ktx2.VkFormatETC2R8G8B8A8UnormBlock ||
 		FormatRGBA8.VkFormat(SRGB) != ktx2.VkFormatETC2R8G8B8A8SRGBBlock {
-		t.Fatal("VkFormat constants mismatch render/bundle/ktx2")
+		t.Fatal("VkFormat constants mismatch assetpipe/ktx2")
 	}
 
 	pix := make([]float32, 16*4)

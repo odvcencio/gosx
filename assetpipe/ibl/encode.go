@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"m31labs.dev/gosx/assetpipe/hdrimage"
-	"m31labs.dev/gosx/render/bundle/ktx2"
+	"m31labs.dev/gosx/assetpipe/ktx2"
 )
 
 // EncodeCubeKTX2 writes a cubemap mip chain as an RGBA16F KTX2 container.

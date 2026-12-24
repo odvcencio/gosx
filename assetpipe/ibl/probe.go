@@ -3,7 +3,7 @@ package ibl
 import (
 	"fmt"
 
-	"m31labs.dev/gosx/render/bundle/ktx2"
+	"m31labs.dev/gosx/assetpipe/ktx2"
 )
 
 // ProbeBakeOptions configures baking specular radiance, diffuse irradiance,

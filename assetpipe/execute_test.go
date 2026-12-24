@@ -16,8 +16,8 @@ import (
 
 	"m31labs.dev/gosx/assetpipe/gltfedit"
 	"m31labs.dev/gosx/assetpipe/ibl"
+	"m31labs.dev/gosx/assetpipe/ktx2"
 	assettexture "m31labs.dev/gosx/assetpipe/texture"
-	"m31labs.dev/gosx/render/bundle/ktx2"
 )
 
 // writeTestHDR builds a small Radiance file with a constant colour, which

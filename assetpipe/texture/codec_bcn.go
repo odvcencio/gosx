@@ -7,8 +7,8 @@ package texture
 import (
 	"fmt"
 
+	"m31labs.dev/gosx/assetpipe/ktx2"
 	"m31labs.dev/gosx/assetpipe/texture/bcn"
-	"m31labs.dev/gosx/render/bundle/ktx2"
 )
 
 // init registers BC1, BC3, BC4 and BC5.

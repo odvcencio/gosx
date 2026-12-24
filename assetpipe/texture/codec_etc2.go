@@ -6,8 +6,8 @@ package texture
 import (
 	"fmt"
 
+	"m31labs.dev/gosx/assetpipe/ktx2"
 	"m31labs.dev/gosx/assetpipe/texture/etc2"
-	"m31labs.dev/gosx/render/bundle/ktx2"
 )
 
 func init() {

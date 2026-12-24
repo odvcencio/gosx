@@ -1,10 +1,14 @@
 package variantsel
 
 import (
+	"slices"
 	"testing"
 
 	"m31labs.dev/gosx/scene/capability"
 )
+
+// The verdict of the server is what FromBackendCaps reads in production.
+var _ Verdict = capability.BackendCaps{}
 
 // TestTokensDeriveFromTheCapabilityConstants pins the shared vocabulary.
 //
@@ -29,12 +33,18 @@ func TestTokensDeriveFromTheCapabilityConstants(t *testing.T) {
 		t.Errorf("FeatureToken(ibl) = %q, want feature:ibl", got)
 	}
 	// Every backend in the capability package must have a format row, even an
-	// empty one, so a new backend cannot silently inherit WebGPU's formats.
-	for _, backend := range []capability.Backend{
-		capability.BackendWebGPU, capability.BackendWebGL, capability.BackendCanvas2D,
-	} {
+	// empty one, so a new backend cannot silently inherit WebGPU's formats. And
+	// every row must name such a backend: a row that is left behind by a renamed
+	// constant is one that no verdict can reach.
+	backends := capability.Verdict(nil, nil, capability.Policy{}).CapableBackends()
+	for _, backend := range backends {
 		if _, ok := backendFormats[backend]; !ok {
 			t.Errorf("backend %q has no texture capability row", backend)
+		}
+	}
+	for backend := range backendFormats {
+		if !slices.Contains(backends, backend) {
+			t.Errorf("the texture capability row %q names no backend of scene/capability", backend)
 		}
 	}
 }

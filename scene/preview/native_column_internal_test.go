@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"m31labs.dev/gosx/assetpipe/gltfedit"
+	"m31labs.dev/gosx/assetpipe/ktx2"
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/render/bundle"
-	"m31labs.dev/gosx/render/bundle/ktx2"
 	"m31labs.dev/gosx/render/gpu/headless"
 	"m31labs.dev/gosx/scene"
 	"m31labs.dev/gosx/scene/capability"

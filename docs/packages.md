@@ -57,6 +57,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `assetpipe/hlod` | experimental | yes | Builds deterministic Hierarchical Level of Detail (HLOD) cluster proxies from world-space source meshes, maintaining 64-bit cluster centers and cluster-local float32 proxy geometry for long-distance rendering. |
 | `assetpipe/ibl` | experimental | yes | Builds image-based lighting products from a linear high dynamic range environment image. |
 | `assetpipe/impostor` | experimental | yes | Provides deterministic octahedral impostor atlas projection, hemisphere and full-sphere direction encoding/decoding, quantized UV lookup, and baking metadata for distant 3D object rendering. |
+| `assetpipe/ktx2` | experimental | yes | Implements a KTX2 container parser and writer for texture assets. |
 | `assetpipe/manifest` | experimental | yes | Defines the file `gosx assets build` writes and the runtime side reads. |
 | `assetpipe/meshlet` | experimental | yes | Builds deterministic 64-vertex / 124-triangle GPU meshlets, bounding sphere and backface-cull normal cones, packed GPU buffers, and hierarchical LOD cluster DAGs for GPU-driven rendering. |
 | `assetpipe/meshopt` | experimental | yes | Encodes glTF buffer views for EXT_meshopt_compression. |
@@ -100,7 +101,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `render/boardgpu` | experimental | yes | Turns a Canvas2D board RenderBundle into GPU-drawable form: rect/line/sprite quads in the bundle's World* vertex streams (+ per-object RenderObjects in painter z-order) and the BoardFill Selena material on the flat fills. |
 | `render/bundle` | experimental | yes | GoSX's high-level renderer. |
 | `render/bundle/anim` | experimental | yes | Evaluates animation clips to bone palettes for render bundles. |
-| `render/bundle/ktx2` | experimental | yes | Implements a KTX2 container parser and writer for texture assets in GoSX's render/bundle.Renderer. |
+| `render/bundle/ktx2` | experimental | yes | The former import path of the KTX2 parser and writer. |
 | `render/bundle2d` | experimental | yes | Computes the Canvas2D RenderBundle for a static gosx.CanvasBoard entirely in plain server Go — no syscall/js, builds under normal GOOS=linux. |
 | `render/compute` | experimental | yes | The render-coupled-compute extension surface for the GoSX renderer: the GPU Resource Bus (a typed descriptor over render/gpu buffer and texture handles) plus the ExternalComputePass hook (see pass.go) that lets out-of-tree systems — Elio-generated kernels today, in-frame Eos inference later — record compute passes onto the frame's command encoder and publish their outputs as render inputs. |
 | `render/compute/bus` | experimental | yes | Provides a typed multi-stage GPU compute graph bus layered over m31labs.dev/gosx/render/compute and m31labs.dev/gosx/render/gpu. |

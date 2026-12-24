@@ -2,10 +2,6 @@
 # TestLayerRulesHoldExceptForKnownEdges allows exactly these and fails on any
 # other, or on a line here that no longer matches an edge. Remove a line when
 # you fix the edge. Format: `importer -> imported`.
-assetpipe -> render/bundle/ktx2
-assetpipe/ibl -> render/bundle/ktx2
-assetpipe/texture -> render/bundle/ktx2
-assetpipe/variantsel -> scene/capability
 engine/surface -> .
 engine/surface -> ir
 engine/surface -> ir/golower

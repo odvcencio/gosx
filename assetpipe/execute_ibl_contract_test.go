@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"m31labs.dev/gosx/assetpipe/ibl"
-	"m31labs.dev/gosx/render/bundle/ktx2"
+	"m31labs.dev/gosx/assetpipe/ktx2"
 )
 
 // TestIBLSidecarPinsBRDFModel checks the three records of the split-sum
