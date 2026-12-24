@@ -57,6 +57,12 @@
 - **Scene3D render checks (`internal/scene3dgate`, `internal/webgpulimits`):**
   - `make test-js` now fails when a shader or a bind group layout needs more than the WebGPU core limits allow, or when code uses an optional GPU feature without checking for it. Known cases sit on a list that can only shrink.
   - `TestScene3DReferenceGate` compares two renders of a scene on a real GPU: image difference, cracks, shimmer, frame time and WebGPU errors. See "Reference-render gates on a real GPU" in `docs/scene3d-image-quality.md`.
+- **Native desktop GPU (`render/gpu/native`):**
+  - A new module opens a window on Windows, macOS or Linux (X11) and gives `render/bundle` a GPU device in it, through Direct3D 12, Metal or Vulkan. It needs no C compiler. It refuses a software driver unless the caller allows one. Intel Macs are not supported yet. See `examples/native-webgpu`.
+- **The native renderer reports what it does not draw (`render/bundle`, `scene/preview`, `scene/capability`):**
+  - `bundle.FrameStats.Unsupported` and `bundle.UnsupportedDiagnostics` name each part of a frame that the Go renderer skips, and each texture or environment map that it replaces with a placeholder. A post effect without a native pass, such as `taa`, `ssr` or `decals`, now gives `scene.native.post_effect_unsupported`. It used to vanish without a message.
+  - `scene/preview` and `gosx scene` name every authored field that changes no pixel, for scenes, objects, materials, lights, water, environments, post effects and page settings. Splats, ribbons and deformable bodies count as dropped records, so a poster of a scene with one now fails its fidelity gate. `scene.preview.environment_fields_ignored` is now a warning.
+  - `docs/scene3d-renderers.md` has a Native column and a list of native gaps, from `capability.Native` and `capability.NativeGaps`. Tests render every row.
 - **Realtime across servers (`hub`, `hub/redis`, `room`, `room/redis`):**
   - Broadcasts, latched messages, shared state, presence and shared documents reach clients on every server that uses the same backplane. Players find, join and resume a room from any server. See `docs/hub-backplane.md` and `docs/rooms.md`.
 - **Editor (`lsp`, `editor/vscode`):**
@@ -97,6 +103,8 @@
   - When two deferred sections, or a section and the page body, registered engines, islands or scripts at the same moment, some were lost and never started in the browser. In versions built from `main` since the last release, this could also stop the server process. `PageRuntime` and `DeferredRegistry` can be used from several goroutines now.
 - **WebAssembly start (`client/runtime`):**
   - When the browser rejects streaming compilation, the runtime falls back to compiling the downloaded bytes.
+- **Glass on WebGPU (`client/runtime/scene3d`):**
+  - A `StandardMaterial` with `Transmission` showed only the light around it, so clear glass in front of a red wall was white. It now shows the scene behind it, as on WebGL2.
 
 ## v0.69.2
 
