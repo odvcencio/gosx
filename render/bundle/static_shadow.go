@@ -95,7 +95,7 @@ func (r *Renderer) staticShadowBounds(b engine.RenderBundle) (lo, hi [3]float32,
 		}
 		ok = true
 		transforms := b.InstancedMeshes[i].Transforms
-		key = (key ^ instanceTransformHash(transforms, st.instanceCount, 0)) * prime
+		key = (key ^ bytesHash64(float64Bytes(liveTransforms(transforms, st.instanceCount)))) * prime
 		key = staticMaskKey(key, st.fp)
 		for _, c := range []byte(st.key) {
 			key = (key ^ uint64(c)) * prime
@@ -117,19 +117,15 @@ func (r *Renderer) staticShadowBounds(b engine.RenderBundle) (lo, hi [3]float32,
 			key = staticMaskKey(key, resolveObjectMaterialFingerprint(b, object))
 			if objectComponentRangeOK(b.WorldUVs, object, 2) {
 				start := object.VertexOffset * 2
-				for _, uv := range b.WorldUVs[start : start+object.VertexCount*2] {
-					key = (key ^ math.Float64bits(uv)) * prime
-				}
+				key = (key ^ bytesHash64(float64Bytes(b.WorldUVs[start:start+object.VertexCount*2]))) * prime
 			}
 		}
 		ok = true
 		start := object.VertexOffset * 3
 		end := start + object.VertexCount*3
+		key = (key ^ bytesHash64(float64Bytes(b.WorldPositions[start:end]))) * prime
 		for k := start; k < end; k += 3 {
 			x, y, z := b.WorldPositions[k], b.WorldPositions[k+1], b.WorldPositions[k+2]
-			key = (key ^ math.Float64bits(x)) * prime
-			key = (key ^ math.Float64bits(y)) * prime
-			key = (key ^ math.Float64bits(z)) * prime
 			grow(float32(x), float32(y), float32(z), 0)
 		}
 	}

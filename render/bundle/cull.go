@@ -27,14 +27,15 @@ type cullResources struct {
 	drawArgsBuf gpu.Buffer
 	bindGroup   gpu.BindGroup
 
-	// uploadedHash fingerprints the instance records last written into
-	// inputBuf. recordCullPass skips the re-encode and the upload when the
-	// incoming transforms hash to the same value. haveUpload guards the first
-	// frame, and a grown resource set starts with haveUpload false because
-	// ensureCullResources builds a fresh struct.
-	uploadedHash  uint64
-	uploadedCount int
-	haveUpload    bool
+	// uploaded, uploadedCount and uploadedPickBase are what inputBuf was last
+	// written from. recordCullPass skips the re-encode and the upload when they
+	// did not change. haveUpload guards the first frame, and a grown resource
+	// set starts with haveUpload false because ensureCullResources builds a
+	// fresh struct.
+	uploaded         []float64
+	uploadedCount    int
+	uploadedPickBase uint32
+	haveUpload       bool
 
 	// casters hold the per-cascade shadow-caster cull outputs. They are built
 	// only for meshes that cast shadows. Each shares inputBuf and owns its own
