@@ -36,19 +36,16 @@ fn applySkinningNormal(localNrm : vec3<f32>, joints : vec4<u32>, weights : vec4<
 
 
 // Light is one packed scene light. resolveSceneLights in renderer.go writes it,
-// and the first five fields carry the same meaning as the browser Light struct
+// and the fields carry the same meaning as the browser Light struct
 // in 16a-scene-webgpu.js, field for field.
-//
-// The browser record is seven vec4. The two it carries beyond this one hold the
-// world-space edge vectors of a rect-area light. engine.RenderLight has no
-// width and no height, so those two vectors cannot exist on this path, and this
-// record stops at five vec4. See the rect-area-light row in lit_drift_test.go.
 struct Light {
   position       : vec4<f32>, // xyz = world position, w = kind code
   direction      : vec4<f32>, // xyz = direction the light shines, w = intensity
   color          : vec4<f32>, // rgb = colour, or the sky colour, a = range
   params         : vec4<f32>, // x = decay, y = shadow bias, z = cast shadow, w = cone angle
   groundPenumbra : vec4<f32>, // rgb = hemisphere ground colour, a = spot penumbra
+  areaHalfWidth  : vec4<f32>, // xyz = half of one edge of a rect-area light
+  areaHalfHeight : vec4<f32>, // xyz = half of the other edge
 };
 
 struct Scene {
@@ -98,6 +95,9 @@ struct Material {
 // With baked image light, envCubeTexture holds the radiance and panoramaTexture
 // the BRDF table.
 @group(0) @binding(8) var          irradianceTexture : texture_cube<f32>;
+// 64 by 64 entries: roughness by the square root of 1 - NdotV. It holds one
+// entry until the scene has a rect-area light.
+@group(0) @binding(9) var<storage, read> rectLTCTable : array<RectLTCFit>;
 @group(1) @binding(0) var<uniform> material          : Material;
 @group(1) @binding(1) var          baseColorTexture  : texture_2d<f32>;
 @group(1) @binding(2) var          baseColorSampler  : sampler;
@@ -355,6 +355,92 @@ fn pointLightAttenuation(dist : f32, range : f32, decay : f32) -> f32 {
     return ratio * ratio / max(pow(dist, decay), 0.0001);
   }
   return 1.0 / max(pow(dist, decay), 0.0001);
+}
+
+// Rect-area lights: a rectangle that shines from one side. The light on the
+// surface is the integral over the four edges of the rectangle, seen from the
+// surface. For a highlight, a table turns the GGX lobe into that same integral
+// (Heitz et al., "Real-Time Polygonal-Light Shading with Linearly Transformed
+// Cosines", SIGGRAPH 2016). The functions follow webgpu-brdf.ts.
+fn ltcEdgeVectorFormFactor(v1 : vec3<f32>, v2 : vec3<f32>) -> vec3<f32> {
+  let x = dot(v1, v2);
+  let y = abs(x);
+  let a = 0.8543985 + (0.4965155 + 0.0145206 * y) * y;
+  let b = 3.4175940 + (4.1616724 + y) * y;
+  var thetaSinTheta = a / b;
+  if (x <= 0.0) { thetaSinTheta = 0.5 * inverseSqrt(max(1.0 - x * x, 0.0000001)) - thetaSinTheta; }
+  return cross(v2, v1) * thetaSinTheta;
+}
+
+// rectFormFactor takes the center and the half edges of the light in a space
+// where the surface is at zero and its normal is +Z.
+fn rectFormFactor(center : vec3<f32>, halfWidth : vec3<f32>, halfHeight : vec3<f32>) -> f32 {
+  let c0 = normalize(center + halfWidth - halfHeight);
+  let c1 = normalize(center - halfWidth - halfHeight);
+  let c2 = normalize(center - halfWidth + halfHeight);
+  let c3 = normalize(center + halfWidth + halfHeight);
+  let edges = ltcEdgeVectorFormFactor(c0, c1) + ltcEdgeVectorFormFactor(c1, c2)
+    + ltcEdgeVectorFormFactor(c2, c3) + ltcEdgeVectorFormFactor(c3, c0);
+  let l = length(edges);
+  return max((l * l + edges.z) / (l + 1.0), 0.0);
+}
+
+// RectLTCFit is one entry of the table: four terms of the inverse matrix, and
+// the weights of F0 and F90.
+struct RectLTCFit {
+  inverse   : vec4<f32>,
+  amplitude : vec4<f32>,
+};
+
+fn rectLTCMix(a : RectLTCFit, b : RectLTCFit, t : f32) -> RectLTCFit {
+  return RectLTCFit(mix(a.inverse, b.inverse, t), mix(a.amplitude, b.amplitude, t));
+}
+
+fn rectLTCFit(NdotV : f32, roughness : f32) -> RectLTCFit {
+  let uv = vec2<f32>(sqrt(1.0 - clamp(NdotV, 0.001, 1.0)), clamp(roughness, 0.02, 1.0)) * 63.0;
+  let p = min(vec2<u32>(uv), vec2<u32>(62u));
+  let f = uv - vec2<f32>(p);
+  let i = p.y * 64u + p.x;
+  let low = rectLTCMix(rectLTCTable[i], rectLTCTable[i + 1u], f.x);
+  let high = rectLTCMix(rectLTCTable[i + 64u], rectLTCTable[i + 65u], f.x);
+  return rectLTCMix(low, high, f.y);
+}
+
+// rectAreaFade applies range and decay by the distance to the center. A decay of
+// 2 is the falloff of the rectangle itself, and a range of 0 is no limit.
+fn rectAreaFade(dist : f32, range : f32, decay : f32) -> f32 {
+  var fade = pow(max(dist, 1.0), 2.0 - decay);
+  if (range > 0.0) {
+    let ratio = clamp(1.0 - pow(dist / range, 4.0), 0.0, 1.0);
+    fade = fade * ratio * ratio;
+  }
+  return fade;
+}
+
+fn rectAreaLightRadiance(light : Light, P : vec3<f32>, N : vec3<f32>, V : vec3<f32>, albedo : vec3<f32>,
+    roughness : f32, metalness : f32, F0 : vec3<f32>, F90 : f32, NdotV : f32) -> vec3<f32> {
+  let center = light.position.xyz - P;
+  let halfWidth = light.areaHalfWidth.xyz;
+  let halfHeight = light.areaHalfHeight.xyz;
+  // Behind the light there is none.
+  if (dot(cross(halfWidth, halfHeight), center) < 0.0) { return vec3<f32>(0.0); }
+  var tangent = V - N * dot(N, V);
+  if (dot(tangent, tangent) < 1e-8) {
+    var other = vec3<f32>(0.0, 0.0, 1.0);
+    if (abs(N.z) > 0.999) { other = vec3<f32>(1.0, 0.0, 0.0); }
+    tangent = cross(other, N);
+  }
+  tangent = normalize(tangent);
+  let basis = transpose(mat3x3<f32>(tangent, cross(N, tangent), N));
+  let formFactor = rectFormFactor(basis * center, basis * halfWidth, basis * halfHeight);
+  if (formFactor <= 0.0) { return vec3<f32>(0.0); }
+  let fit = rectLTCFit(NdotV, roughness);
+  let k = fit.inverse;
+  let lobe = mat3x3<f32>(vec3<f32>(k.x, 0.0, k.w), vec3<f32>(0.0, k.z, 0.0), vec3<f32>(k.y, 0.0, 1.0)) * basis;
+  let highlight = (F0 * fit.amplitude.x + (vec3<f32>(F90) - F0) * fit.amplitude.y)
+    * rectFormFactor(lobe * center, lobe * halfWidth, lobe * halfHeight);
+  return light.color.rgb * light.direction.w * rectAreaFade(length(center), light.color.a, light.params.x)
+    * (albedo * (1.0 - metalness) * formFactor + highlight);
 }
 
 // Spot cone falloff. L points from the surface toward the light, and spotDir is
@@ -676,10 +762,6 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
   // because a probe is a flat term with no position; the browser folds it the
   // same way.
   //
-  // Code 5 falls through with no contribution. engine.RenderLight carries no
-  // width and no height, so the rectangle the form factor integrates over does
-  // not exist on this path. See the rect-area-light row in lit_drift_test.go.
-  //
   // Every texture read stays outside this loop on purpose. textureSample needs
   // uniform control flow, and a loop over a per-pixel count is not uniform.
   var directSum = vec3<f32>(0.0);
@@ -706,8 +788,8 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
       directSum = directSum + baseColor * hemiColor * intensity;
       continue;
     }
-    // Rect-area (code 5): recorded as unshaded, not approximated.
     if (kind == 5u) {
+      directSum = directSum + rectAreaLightRadiance(light, in.worldPos, N, V, baseColor, roughness, metalness, F0, F90, NdotV);
       continue;
     }
 

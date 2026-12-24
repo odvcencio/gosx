@@ -88,7 +88,7 @@ func litSum(img *image.RGBA) int {
 
 // TestEveryLightKindReachesAPixel is the guard for the whole light array.
 //
-// A PASS PROVES: each of the five shaded kinds lights the probe scene on its own.
+// A PASS PROVES: each kind lights the probe scene on its own.
 // A kind the loop drops leaves the frame at the background, because the scene
 // authors no ambient dome and no environment map.
 //
@@ -96,10 +96,9 @@ func litSum(img *image.RGBA) int {
 // lit_parity_test.go pins the constants and the expressions for that.
 func TestEveryLightKindReachesAPixel(t *testing.T) {
 	dark := litSum(renderLightProbe(t, lightProbeScene(
-		// A rect-area light is recorded as unshaded on this path, so it is the
-		// reference for "nothing reached a pixel". engine.RenderLight carries no
-		// width and no height, so the shader cannot integrate over a rectangle.
-		engine.RenderLight{Kind: "rect-area", Color: "#ffffff", Intensity: 4, X: 0, Y: 3, Z: 0},
+		// A rect-area light that shines away from the scene is the reference for
+		// "nothing reached a pixel".
+		engine.RenderLight{Kind: "rect-area", Color: "#ffffff", Intensity: 4, X: 0, Y: 3, Z: 0, DirectionY: 1},
 	)))
 	if dark != 0 {
 		t.Fatalf("the reference frame is not black (channel sum %d), so this test cannot tell a shaded light from an unshaded one", dark)
@@ -116,6 +115,7 @@ func TestEveryLightKindReachesAPixel(t *testing.T) {
 		{"spot", engine.RenderLight{Kind: "spot", Color: "#ffffff", Intensity: 8, X: 0, Y: 3, Z: 0,
 			DirectionX: 0, DirectionY: -1, DirectionZ: 0, Angle: 0.7, Penumbra: 0.3}},
 		{"hemisphere", engine.RenderLight{Kind: "hemisphere", Color: "#ffffff", GroundColor: "#000000", Intensity: 1}},
+		{"rect-area", engine.RenderLight{Kind: "rect-area", Color: "#ffffff", Intensity: 4, X: 0, Y: 3, Z: 0, DirectionY: -1}},
 		{"light-probe", engine.RenderLight{Kind: "light-probe", Color: "#ffffff", Intensity: 0.6}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

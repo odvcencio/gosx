@@ -98,39 +98,6 @@ func geometryDiagnostic(kind, id string) (engine.RenderDiagnostic, bool) {
 	return unsupported("geometry", id, message), true
 }
 
-// lightDiagnostics reports every authored light that the CPU rasterizer does
-// not read. The rasterizer resolves one directional light plus the environment
-// ambient term; it ignores all other kinds and every later directional light.
-func lightDiagnostics(lights []engine.RenderLight) []engine.RenderDiagnostic {
-	// The CPU rasterizer used to read ONE directional light, so this function
-	// reported every other light and every later directional light. It now runs
-	// the same runtime light loop litWGSL runs, shading ambient, directional,
-	// point, spot and hemisphere with no count cap. Reporting those would tell an
-	// author their lighting does nothing while it is lighting the scene.
-	//
-	// Rect-area is the one kind that still drops, and the reason is structural
-	// rather than unfinished work: engine.RenderLight carries no width and no
-	// height, so the rectangle the polygon form factor integrates over does not
-	// exist on this path. Adding those two fields is the prerequisite; see the
-	// rect-area-light row in render/bundle/lit_drift_test.go.
-	// Match BOTH spellings. The typed API lowers scene.RectAreaLight to
-	// "rect-area" (scene/scene.go), while a hand-written IR document may say
-	// "area". Matching one spelling silently reports nothing for the other, and
-	// a diagnostic that never fires is indistinguishable from a closed gap.
-	var out []engine.RenderDiagnostic
-	for _, light := range lights {
-		switch normalizeKind(light.Kind) {
-		case "rect-area", "rectarea", "area":
-		default:
-			continue
-		}
-		out = append(out, unsupported("light", light.ID,
-			"native preview does not shade a rect-area light; engine.RenderLight carries no width and no "+
-				"height, so the rectangle the form factor integrates over does not exist on this path"))
-	}
-	return out
-}
-
 // unsupportedRecordDiagnostics reports the whole-record channels that a native
 // frame carries and never draws. Each one used to disappear without a word, so
 // the author received a PNG, a success exit code, and no sign that a whole

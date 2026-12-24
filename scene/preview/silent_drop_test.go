@@ -382,11 +382,11 @@ func meanChannel(img *image.RGBA) float64 {
 // The scene lights one sphere and pushes every ambient term to almost nothing, so
 // a kind the rasterizer drops leaves the frame at the background. A sphere carries
 // every facing ratio, so one camera serves a light from any direction. A
-// rect-area light is the reference for "dropped": engine.RenderLight carries no
-// width and no height, so no copy of the renderer can integrate over a rectangle.
+// rect-area light that shines away from the sphere is the reference for
+// "dropped".
 //
-// A PASS PROVES: ambient, directional, point, spot and hemisphere each light the
-// frame on their own, and a rect-area light does not.
+// A PASS PROVES: each kind lights the frame on its own, and a rect-area light
+// shines from one side only.
 //
 // A PASS DOES NOT PROVE: that the preview and the browser agree numerically.
 // render/gpu/headless/lit_parity_test.go pins the CPU copy against litWGSL, and
@@ -421,8 +421,8 @@ func TestEveryAuthoredLightKindChangesThePreviewFrame(t *testing.T) {
 		return best
 	}
 
-	const rectArea = `{"id":"panel","kind":"rect-area","color":"#ffffff","intensity":4,"z":3,"width":4,"height":4}`
-	if dark := brightest(rectArea); dark != 0 {
+	const rectArea = `{"id":"panel","kind":"rect-area","color":"#ffffff","intensity":4,"z":3,"width":4,"height":4,"directionZ":`
+	if dark := brightest(rectArea + `1}`); dark != 0 {
 		t.Fatalf("the rect-area reference frame is not black (channel sum %d), so this test cannot tell a shaded kind from a dropped one", dark)
 	}
 
@@ -431,6 +431,7 @@ func TestEveryAuthoredLightKindChangesThePreviewFrame(t *testing.T) {
 		{"directional", `{"id":"key","kind":"directional","color":"#ffffff","intensity":1,"directionY":-1,"directionZ":-0.2}`},
 		{"point", `{"id":"lamp","kind":"point","color":"#ffffff","intensity":4,"z":3}`},
 		{"spot", `{"id":"spot","kind":"spot","color":"#ffffff","intensity":8,"z":3,"directionZ":-1,"angle":0.7,"penumbra":0.3}`},
+		{"rect-area", rectArea + `-1}`},
 		{"hemisphere", `{"id":"dome","kind":"hemisphere","color":"#ffffff","groundColor":"#000000","intensity":1}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

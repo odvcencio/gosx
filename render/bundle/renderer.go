@@ -88,6 +88,8 @@ type Renderer struct {
 	// again on the next frame.
 	lightStorageBuf gpu.Buffer
 	lightStorageCap int
+	rectTableBuf    gpu.Buffer // see ensureRectTable
+	rectTableSize   int
 	// Shadow-pass uniforms: one buffer per cascade, each holding the
 	// cascade's lightViewProj (64 bytes). Separate bind groups per buffer.
 	shadowUniformBufs [shadowLayerCount]gpu.Buffer
@@ -735,6 +737,10 @@ func (r *Renderer) Destroy() {
 	if r.sceneUniformBuf != nil {
 		r.sceneUniformBuf.Destroy()
 	}
+	if r.rectTableBuf != nil {
+		r.rectTableBuf.Destroy()
+		r.rectTableBuf, r.rectTableSize = nil, 0
+	}
 	if r.lightStorageBuf != nil {
 		r.lightStorageBuf.Destroy()
 		r.lightStorageBuf = nil
@@ -849,6 +855,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	var shadowLightIndex int
 	r.lightRecords, shadowLightIndex = resolveSceneLights(b, r.lightRecords)
 	if err := r.ensureLightStorage(len(r.lightRecords)); err != nil {
+		return err
+	}
+	if err := r.ensureRectTable(r.lightRecords); err != nil {
 		return err
 	}
 	lightBytes, lightCount := r.lightStorageBytes(r.lightRecords)
@@ -1872,6 +1881,9 @@ func (r *Renderer) buildUniformBuffers() error {
 	r.sceneUniformBuf = scene
 	// The lit bind groups are built once, at startup, and they need a light
 	// buffer to point at from the first frame.
+	if err := r.ensureRectTable(nil); err != nil {
+		return err
+	}
 	if err := r.ensureLightStorage(0); err != nil {
 		return fmt.Errorf("bundle.buildUniformBuffers (lights): %w", err)
 	}
@@ -2313,6 +2325,7 @@ func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, env envir
 			{Binding: 6, TextureView: env.panorama.view},
 			{Binding: 7, Sampler: r.panoramaSampler},
 			{Binding: 8, TextureView: env.irradiance.view},
+			{Binding: 9, Buffer: r.rectTableBuf, Size: r.rectTableSize},
 		},
 		Label: label,
 	})
@@ -2528,14 +2541,12 @@ func resolveHemisphereAmbient(b engine.RenderBundle) (sky [4]float32, ground [4]
 
 // The scene light array.
 //
-// litWGSL reads a storage array of Light records. The five vec4 below carry the
-// same fields, in the same order, as the first five vec4 of the browser Light
-// struct in client/js/bootstrap-src/16a-scene-webgpu.js. The browser record
-// holds two more vec4 for the edge vectors of a rect-area light;
-// engine.RenderLight has no width and no height, so those cannot exist here.
+// litWGSL reads a storage array of Light records. The seven vec4 below carry the
+// same fields, in the same order, as the browser Light struct in
+// client/js/bootstrap-src/16a-scene-webgpu.js.
 const (
-	// lightFloats is the float count of one packed light: five vec4.
-	lightFloats = 20
+	// lightFloats is the float count of one packed light: seven vec4.
+	lightFloats = 28
 	// lightRecordSize is the byte size of one packed light.
 	lightRecordSize = lightFloats * 4
 	// lightCapacityMin and lightCapacityMax bound the storage buffer. They
@@ -2581,7 +2592,7 @@ func lightKindCode(kind string) float32 {
 		return lightKindSpot
 	case "hemisphere":
 		return lightKindHemisphere
-	case "rect-area":
+	case "rect-area", "rectarea", "area":
 		return lightKindRectArea
 	default:
 		return lightKindPoint
@@ -2658,6 +2669,12 @@ func resolveSceneLights(b engine.RenderBundle, out []packedLight) ([]packedLight
 		gc := parseCSSColor(l.GroundColor, [3]float32{0, 0, 0})
 		rec[16], rec[17], rec[18] = gc[0], gc[1], gc[2]
 		rec[19] = clamp01f(float32(l.Penumbra))
+
+		if rec[3] == lightKindRectArea {
+			halfWidth, halfHeight := rectLightEdges(l)
+			copy(rec[20:], halfWidth[:])
+			copy(rec[24:], halfHeight[:])
+		}
 
 		out = append(out, rec)
 	}

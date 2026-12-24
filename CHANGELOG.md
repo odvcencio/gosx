@@ -31,6 +31,8 @@
   - `Environment.IBL` lights native scenes too: the radiance and irradiance cubes and the BRDF table, as `assetpipe/ibl` bakes them. `engine.RenderEnvironment.IBL` names them in a frame.
 - **Light probes in the native renderer (`render/bundle`, `scene/preview`):**
   - `LightProbe.Coefficients` and `Environment.IBL.SphericalHarmonics` light native scenes from the direction they describe, with the formula of the browser renderers. Before, a probe gave flat light and the harmonics of an environment did nothing. `engine.RenderLight.Coefficients` and `engine.RenderIBL.SphericalHarmonics` carry them in a frame.
+- **Rectangular lights in the native renderer (`render/bundle`, `scene/preview`):**
+  - `RectAreaLight` lights native scenes from its shape, with highlights, `Range` and `Decay`, by the formula of the browser. Before, it added no light. `engine.RenderLight` gains `Width` and `Height`.
 - **Lights with fields left out, in native scenes (`scene/preview`):**
   - Native scenes and previews gave every light without an `Intensity` the strength 1, and a light without a `Color` plain white. They now take the defaults of the browser: 0.28 for an ambient light, 1.1 for a point light, 0.25 for a light probe, and the color `#f3fbff`. A `DirectionalLight` without a `Direction` shines from the side and casts its shadow. Pictures of such scenes change a little.
 - **Skies in the native renderer (`render/bundle`, `scene/preview`):**

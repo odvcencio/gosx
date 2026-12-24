@@ -38,13 +38,6 @@ func nativeUnsupported(feature, target, message string) engine.RenderDiagnostic 
 // TestEveryRenderBundleFieldIsDrawnOrReported fails for a field that is neither
 // drawn nor reported here.
 func appendUnsupportedDiagnostics(out []engine.RenderDiagnostic, b engine.RenderBundle) []engine.RenderDiagnostic {
-	for i := range b.Lights {
-		switch strings.ToLower(strings.TrimSpace(b.Lights[i].Kind)) {
-		case "rect-area", "rectarea", "area":
-			out = append(out, nativeUnsupported("scene.native.unsupported_rect-area-light", b.Lights[i].ID,
-				"engine.RenderLight has no width or height, so a rectangular light adds no light"))
-		}
-	}
 	primary := primaryDirectionalIndex(b.Lights)
 	for i := range b.Lights {
 		if b.Lights[i].CastShadow && i != primary {

@@ -332,6 +332,31 @@ var litSharedTerms = []sharedTerm{
 		jsPat:  `let specular = radiance \* FssEss \+ irradiance \* gosxMultiscatter\(FssEss, F0, dfg\);`,
 	},
 	{
+		id:     "rect-area-light",
+		effect: "A rect-area light contributes nothing on one backend.",
+		goPat:  `if \(kind == 5u\) \{\s*directSum = directSum \+ rectAreaLightRadiance\(`,
+		jsPat:  `Lo = Lo \+ rectAreaLightRadiance\(`,
+	},
+	{
+		id:     "rect-area-diffuse",
+		effect: "A rect-area light is brighter or darker on one backend.",
+		goPat:  `let a = (0\.8543985 \+ \(0\.4965155 \+ 0\.0145206 \* y\) \* y);\s*let b = 3\.4175940 \+ \(4\.1616724 \+ y\) \* y;`,
+		jsPat:  `let a = (0\.8543985 \+ \(0\.4965155 \+ 0\.0145206 \* y\) \* y);\s*let b = 3\.4175940 \+ \(4\.1616724 \+ y\) \* y;`,
+		want:   "0.8543985 + (0.4965155 + 0.0145206 * y) * y",
+	},
+	{
+		id:     "rect-area-specular",
+		effect: "The highlight of a rect-area light has another strength on one backend.",
+		goPat:  `\(F0 \* fit\.amplitude\.x \+ \(vec3f\(F90\) - F0\) \* fit\.amplitude\.y\)`,
+		jsPat:  `let amplitude = F0 \* fit\.amplitude\.x \+ \(F90 - F0\) \* fit\.amplitude\.y;`,
+	},
+	{
+		id:     "rect-area-falloff",
+		effect: "A rect-area light reaches farther on one backend.",
+		goPat:  `var fade = pow\(max\(dist, 1\.0\), 2\.0 - decay\);`,
+		jsPat:  `var fade = pow\(max\(distance, 1\.0\), 2\.0 - decay\);`,
+	},
+	{
 		id:     "light-probe-harmonics",
 		effect: "Light probes and environment harmonics light diffuse surfaces from another direction on one backend.",
 		goPat:  `dot\(scene\.probeSH\[5\], quadraticSH\)\)\s*\+ scene\.probeSH\[6\]\.rgb \* \(N\.x \* N\.x - N\.y \* N\.y\)`,
@@ -941,26 +966,6 @@ var litDivergentTerms = []divergentTerm{
 		goLine:  "let raw = (q1 * dy.y - q2 * dx.y) / det;",
 		jsLine:  "let TBN = mat3x3f(T, B, N);",
 	},
-	{
-		// This row is not closable in the shader. The rectangle the polygon form
-		// factor integrates over needs a width and a height, and
-		// engine.RenderLight declares neither, so the two edge vectors the
-		// browser builds in sceneWebGPURectAreaBasis cannot be built here. The
-		// native Light record stops at five vec4 for the same reason.
-		//
-		// Closing this row means, in order: add Width and Height to
-		// engine.RenderLight, carry them through scene/preview/preview.go, pack
-		// two more vec4 into resolveSceneLights, port the three LTC functions
-		// into litWGSL, and then change the rect-area-light cell in
-		// scene/capability/capability.go from browser support to name
-		// the native backend as well. Do not change that cell before the shader
-		// draws the light: a false cell that reads true is worse than a gap.
-		id:      "rect-area-light",
-		effect:  "A rect-area light lights the scene in the browser under WebGPU and contributes nothing under server side rendering, on the desktop, or in a poster.",
-		verdict: "Keep the native copy silent. The browser evaluates the exact three.js diffuse form factor plus a representative-point specular lobe. The native path has no rectangle to integrate, because engine.RenderLight carries no width and no height, so any native answer would be invented. scene/preview/coverage.go reports the drop to the author.",
-		goLine:  "if (kind == 5u) {",
-		jsLine:  "Lo = Lo + rectAreaLightRadiance(light, in.worldPos, N, V, frontAlbedo, roughness, metalness, F0, F90, NoV);",
-	},
 }
 
 // TestLitWGSLKnownDivergenceFromJSWebGPU pins the recorded differences between
@@ -1096,6 +1101,20 @@ type litGuardMutation struct {
 
 // litSharedGuardMutations are edits that break agreement between the copies.
 var litSharedGuardMutations = []litGuardMutation{
+	{
+		name:    "native renderer stops shading a rect-area light",
+		side:    "go",
+		from:    "if (kind == 5u) {",
+		to:      "if (kind == 6u) {",
+		wantRow: "rect-area-light",
+	},
+	{
+		name:    "browser stops shading a rect-area light",
+		side:    "js",
+		from:    "Lo = Lo + rectAreaLightRadiance(light, in.worldPos, N, V, frontAlbedo, roughness, metalness, F0, F90, NoV);",
+		to:      "Lo = Lo + vec3f(0.0);",
+		wantRow: "rect-area-light",
+	},
 	{
 		name:    "browser drops the multiple-scattering energy",
 		side:    "js",
@@ -1475,20 +1494,6 @@ var litDivergentGuardMutations = []litGuardMutation{
 		from:    "let raw = (q1 * dy.y - q2 * dx.y) / det;",
 		to:      "let raw = in.tangent.xyz;",
 		wantRow: "normal-map-tangent-basis",
-	},
-	{
-		name:    "native renderer starts approximating a rect-area light without updating the ledger",
-		side:    "go",
-		from:    "if (kind == 5u) {",
-		to:      "if (kind == 6u) {",
-		wantRow: "rect-area-light",
-	},
-	{
-		name:    "browser stops shading a rect-area light without updating the ledger",
-		side:    "js",
-		from:    "Lo = Lo + rectAreaLightRadiance(light, in.worldPos, N, V, frontAlbedo, roughness, metalness, F0, F90, NoV);",
-		to:      "Lo = Lo + vec3f(0.0);",
-		wantRow: "rect-area-light",
 	},
 }
 

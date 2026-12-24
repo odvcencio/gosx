@@ -243,8 +243,7 @@ func TestLineGeometryIsHonestlyUnsupported(t *testing.T) {
 }
 
 // TestIgnoredLightKindsAreAllReported walks every light the typed scene package
-// can emit. Only the first directional light reaches a CPU pixel, so each other
-// kind must name itself in the frame.
+// can emit. The CPU path shades every one, so none may be reported.
 func TestIgnoredLightKindsAreAllReported(t *testing.T) {
 	props := scene.Props{
 		Background: "#000000",
@@ -273,22 +272,9 @@ func TestIgnoredLightKindsAreAllReported(t *testing.T) {
 			ignored[diagnostic.Target] = diagnostic.Message
 		}
 	}
-	// Only "panel", the rect-area light, is still reported. Every other kind now
-	// shades through the runtime light loop, so this list shrank from six to one.
-	// Rect-area is blocked structurally: engine.RenderLight carries no width and
-	// no height, so the rectangle the form factor integrates over cannot exist.
-	if len(ignored) != 1 {
-		t.Fatalf("expected only the rect-area light to be reported, got %v", ignored)
-	}
-	for _, id := range []string{"key", "fill", "amb", "lamp", "spot", "hemi"} {
-		if message, ok := ignored[id]; ok {
-			t.Fatalf("%q shades on the CPU path and must not be reported ignored: %q", id, message)
-		}
-	}
-	for _, id := range []string{"panel"} {
-		if _, ok := ignored[id]; !ok {
-			t.Errorf("light %q changes no pixel and carries no diagnostic: %v", id, ignored)
-		}
+	// Every kind shades through the runtime light loop.
+	if len(ignored) != 0 {
+		t.Errorf("these lights shade and must not be reported: %v", ignored)
 	}
 	// The frame must still show the sphere. A light table that drops every light
 	// would pass the checks above and render nothing.

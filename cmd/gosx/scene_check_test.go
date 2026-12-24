@@ -184,9 +184,8 @@ func TestRunSceneCheckSurfacesPreviewCoverageGaps(t *testing.T) {
 	// handles bundle.lit, bundle.unlit, bundle.shadow and particles, and skips
 	// bundle.worldLine, so a line list draws nothing on the CPU path.
 	//
-	// "lamp" is a rect-area light because that is the one authored light kind
-	// the CPU preview genuinely cannot shade. Point lights are supported and
-	// must not be used as the positive fixture for unsupported_light.
+	// The preview shades every light kind the schema accepts, so no light here
+	// may be reported.
 	//
 	// Note that a polyhedron would NOT work here: tetrahedron, icosahedron and
 	// the rest carry no wire kind of their own. They lower to "gltf-mesh" with
@@ -220,24 +219,19 @@ func TestRunSceneCheckSurfacesPreviewCoverageGaps(t *testing.T) {
 			codes[diag.Code+"/"+diag.Target] = diag.Message
 		}
 	}
-	// "lamp" is a RECT-AREA light, not a point light. A point light used to be
-	// reported here and now shades: the CPU rasterizer runs the same runtime
-	// light loop the native shader runs, covering ambient, directional, point,
-	// spot and hemisphere. Rect-area is the one kind still dropped, and for a
-	// structural reason — engine.RenderLight carries no width and no height, so
-	// the rectangle the polygon form factor integrates over cannot be built.
-	for _, key := range []string{"scene.preview.unsupported_geometry/gap", "scene.preview.unsupported_light/lamp"} {
+	for _, key := range []string{"scene.preview.unsupported_geometry/gap"} {
 		if _, ok := codes[key]; !ok {
 			t.Fatalf("expected %s in frame diagnostics: %v", key, codes)
 		}
 	}
 	// The two negatives matter as much as the positives. A diagnostic that names
 	// a kind the rasterizer DOES draw sends an author to delete working
-	// geometry, so both of these must stay absent.
+	// geometry, so all of these must stay absent.
 	for _, key := range []string{
 		"scene.preview.unsupported_geometry/ok",
 		"scene.preview.unsupported_geometry/knot",
 		"scene.preview.unsupported_light/shaded",
+		"scene.preview.unsupported_light/lamp",
 		"scene.preview.unsupported_light/key",
 	} {
 		if message, ok := codes[key]; ok {

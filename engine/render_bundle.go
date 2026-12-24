@@ -118,6 +118,9 @@ type RenderLight struct {
 	CastShadow  bool    `json:"castShadow,omitempty"`
 	ShadowBias  float64 `json:"shadowBias,omitempty"`
 	ShadowSize  int     `json:"shadowSize,omitempty"`
+	// Width and Height are the edges of a "rect-area" light. Zero means 1.
+	Width  float64 `json:"width,omitempty"`
+	Height float64 `json:"height,omitempty"`
 	// Coefficients are the spherical harmonics of a light probe, as nine linear
 	// RGB values in the order of scene.LightProbe.Coefficients. They take the
 	// place of its flat light.

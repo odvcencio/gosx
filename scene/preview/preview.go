@@ -348,12 +348,9 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			DirectionX: light.DirectionX, DirectionY: light.DirectionY, DirectionZ: light.DirectionZ,
 			Angle: light.Angle, Penumbra: light.Penumbra, Range: light.Range, Decay: light.Decay,
 			CastShadow: light.CastShadow, ShadowBias: light.ShadowBias, ShadowSize: light.ShadowSize,
+			Width: light.Width, Height: light.Height,
 			Coefficients: probeCoefficients(light.Coefficients),
 		})
-	}
-
-	if diagnostics := lightDiagnostics(frame.Lights); len(diagnostics) > 0 {
-		frame.Diagnostics = append(frame.Diagnostics, diagnostics...)
 	}
 
 	if diagnostic, ok := materialCoverageDiagnostic(ir); ok {

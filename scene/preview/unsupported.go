@@ -138,12 +138,11 @@ var modelInstanceFields = fieldTable{
 }
 
 var lightFields = fieldTable{
-	drawn: "ParentNode ID Kind Color GroundColor Intensity X Y Z DirectionX DirectionY DirectionZ Angle Penumbra Range Decay Coefficients",
+	drawn: "ParentNode ID Kind Color GroundColor Intensity X Y Z DirectionX DirectionY DirectionZ Angle Penumbra Range Decay Width Height Coefficients",
 	ignored: "ShadowBias ShadowSize ShadowCascades ShadowSoftness ShadowDistance " +
 		"LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter Transition InState OutState Live",
-	// lightDiagnostics reports a rect-area light as a whole. shadowlessLights
-	// reports CastShadow on a light that casts none.
-	elsewhere: "Width Height CastShadow",
+	// shadowlessLights reports CastShadow on a light that casts none.
+	elsewhere: "CastShadow",
 }
 
 // waterFields leaves out the shader sources, which appendNativeWaterPreview

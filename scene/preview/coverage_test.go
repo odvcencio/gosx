@@ -1,6 +1,7 @@
 package preview_test
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"image"
@@ -85,70 +86,48 @@ func TestUnsupportedGeometryKindsAreReported(t *testing.T) {
 	}
 }
 
-// TestIgnoredLightsAreReported records a diagnostic that is now wrong.
-//
-// The CPU rasterizer read one directional light until 2026-07-27. It now shades
-// ambient, directional, point, spot and hemisphere lights from the same runtime
-// light array litWGSL reads, so every diagnostic this test asserts is false
-// except the one for a rect-area light.
-// TestEveryLightKindReachesAPixel in render/gpu/headless holds the proof, and
-// TestEveryAuthoredLightKindChangesThePreviewFrame below repeats it through this
-// package.
-//
-// The edit is in scene/preview/coverage.go. Replace the body of lightDiagnostics
-// with a report for the one kind the rasterizer still drops:
-//
-//	func lightDiagnostics(lights []engine.RenderLight) []engine.RenderDiagnostic {
-//	    var out []engine.RenderDiagnostic
-//	    for _, light := range lights {
-//	        if normalizeKind(light.Kind) != "area" {
-//	            continue
-//	        }
-//	        out = append(out, unsupported("light", light.ID,
-//	            "native preview does not shade a rect-area light; engine.RenderLight carries no width and no "+
-//	                "height, so the rectangle the form factor integrates over does not exist on this path"))
-//	    }
-//	    return out
-//	}
-//
-// and reword the doc comment above it, which still says the rasterizer resolves
-// one directional light.
-//
-// This test fails when that edit lands. Replace it in the same change with one
-// that asserts the rect-area report alone; that is the forcing function which
-// keeps the note and the renderer together.
+// TestIgnoredLightsAreReported proves that the preview reports a light exactly
+// when it does not shade it. Each light of a kind that it knows changes the
+// picture, a rect-area light under both of its names too, and carries no
+// diagnostic. A light of an unknown kind changes nothing and is reported.
 func TestIgnoredLightsAreReported(t *testing.T) {
-	doc := `{"schema":"gosx.scene3d.ir.v1","objects":[{"id":"cube","kind":"cube","size":1}],"lights":[
-		{"id":"key","kind":"directional","directionY":-1,"intensity":1},
-		{"id":"fill","kind":"directional","directionX":1,"intensity":0.4},
-		{"id":"lamp","kind":"point","intensity":3,"x":2,"y":4},
-		{"id":"rim","kind":"area","intensity":2,"width":4,"height":4}
-	]}`
-	result, err := preview.RenderJSON([]byte(doc), preview.Options{Width: 48, Height: 32, DisableShadows: true, DisablePostFX: true})
-	if err != nil {
-		t.Fatal(err)
+	lights := []struct{ id, record string }{
+		{"key", `{"id":"key","kind":"directional","directionX":-1,"directionZ":-1,"intensity":0.2}`},
+		{"fill", `{"id":"fill","kind":"directional","directionX":1,"directionZ":-1,"intensity":0.2}`},
+		{"lamp", `{"id":"lamp","kind":"point","intensity":1,"y":1,"z":3}`},
+		{"rim", `{"id":"rim","kind":"area","intensity":1,"z":2,"directionZ":-1,"width":2,"height":2}`},
+		{"panel", `{"id":"panel","kind":"rect-area","intensity":1,"y":1,"z":2,"directionZ":-1,"width":1,"height":1}`},
+		{"odd", `{"id":"odd","kind":"laser","intensity":1,"z":2,"directionZ":-1}`},
 	}
-	ignored := map[string]string{}
-	for _, diagnostic := range result.Bundle.Diagnostics {
+	render := func(without string) *preview.Result {
+		t.Helper()
+		var records []string
+		for _, light := range lights {
+			if light.id != without {
+				records = append(records, light.record)
+			}
+		}
+		doc := `{"schema":"gosx.scene3d.ir.v1","objects":[{"id":"ball","kind":"sphere","radius":1}],"lights":[` + strings.Join(records, ",") + `]}`
+		result, err := preview.RenderJSON([]byte(doc), preview.Options{Width: 48, Height: 32, DisableShadows: true, DisablePostFX: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	all := render("")
+	reported := map[string]bool{}
+	for _, diagnostic := range all.Bundle.Diagnostics {
 		if diagnostic.Code == "scene.preview.unsupported_light" {
-			ignored[diagnostic.Target] = diagnostic.Message
+			reported[diagnostic.Target] = true
 		}
 	}
-	// Rect-area is the ONLY kind still reported. The rasterizer now runs the same
-	// runtime light loop litWGSL runs, so a second directional light and a point
-	// light both shade. Reporting them would tell an author their lighting does
-	// nothing while it is lighting the scene.
-	if len(ignored) != 1 {
-		t.Fatalf("expected only the rect-area light to be reported, got %v", ignored)
-	}
-	if !strings.Contains(ignored["rim"], "carries no width and no height") {
-		t.Fatalf("rect-area diagnostic must name the missing fields, got %q", ignored["rim"])
-	}
-	// The shaded kinds must stay absent. This half is what fails if somebody
-	// widens the report again.
-	for _, id := range []string{"key", "fill", "lamp"} {
-		if message, ok := ignored[id]; ok {
-			t.Fatalf("%q shades on the CPU path and must not be reported ignored: %q", id, message)
+	for _, light := range lights {
+		shades := !bytes.Equal(all.Image.Pix, render(light.id).Image.Pix)
+		if want := light.id != "odd"; shades != want {
+			t.Errorf("light %q shades the picture: %v, want %v", light.id, shades, want)
+		}
+		if shades == reported[light.id] {
+			t.Errorf("light %q shades the picture: %v, and is reported: %v", light.id, shades, reported[light.id])
 		}
 	}
 }

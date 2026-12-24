@@ -29,8 +29,26 @@ type columnCase struct {
 	works func(*testing.T)
 }
 
-func addLight(light scene.LightIR) func(*scene.SceneIR) {
-	return func(ir *scene.SceneIR) { ir.Lights = append(ir.Lights, light) }
+// panelWorks lights a wall with a rectangular light and checks that its size
+// counts.
+func panelWorks(t *testing.T, material scene.StandardMaterial) {
+	t.Helper()
+	brightness := func(width float64) (sum int) {
+		result := renderProbe(t, scene.Props{Graph: scene.NewGraph(
+			scene.Mesh{ID: "wall", Geometry: scene.BoxGeometry{Width: 6, Height: 6, Depth: 0.2}, Material: material},
+			scene.RectAreaLight{ID: "panel", Position: scene.Vec3(0, 0, 3), Direction: scene.Vec3(0, 0, -1), Width: width, Height: 2},
+		)}.SceneIR())
+		if len(result.Bundle.Diagnostics) != 0 {
+			t.Errorf("diagnostics: %+v", result.Bundle.Diagnostics)
+		}
+		for _, v := range result.Image.Pix {
+			sum += int(v)
+		}
+		return sum
+	}
+	if small, large := brightness(0.5), brightness(3); large <= small {
+		t.Errorf("a wide panel gives %d and a narrow one %d", large, small)
+	}
 }
 
 // skyWorks draws the skies in turn. Each picture must differ from the one before.
@@ -108,10 +126,12 @@ var nativeColumn = map[capability.Feature]columnCase{
 	capability.FeatureSkyGradient: {works: func(t *testing.T) {
 		skyWorks(t, probeScene(), scene.Sky{TopColor: "#0000ff"}, scene.Sky{Mode: "gradient", HorizonColor: "#0000ff"}, scene.Sky{Mode: "gradient", BottomColor: "#0000ff"})
 	}},
-	capability.FeatureRectAreaLight:    {gap: addLight(scene.LightIR{ID: "panel", Kind: "rect-area", Intensity: 9, Z: 3, Width: 4, Height: 4}), report: "unsupported_light"},
-	capability.FeatureRectAreaSpecular: {gap: addLight(scene.LightIR{ID: "panel", Kind: "rect-area", Intensity: 9, Z: 3, Width: 4, Height: 4}), report: "unsupported_light"},
-	capability.FeatureTemporalUpscale:  {gap: addPost(scene.TAAIR{Upscale: true}), report: "post_effect_unsupported"},
-	capability.FeatureMipStreaming:     {gap: customObject, report: "custom_material_fallback"},
+	capability.FeatureRectAreaLight: {works: func(t *testing.T) { panelWorks(t, scene.StandardMaterial{Color: "#ffffff", Roughness: 1}) }},
+	capability.FeatureRectAreaSpecular: {works: func(t *testing.T) {
+		panelWorks(t, scene.StandardMaterial{Color: "#ffffff", Metalness: 1, Roughness: 0.2})
+	}},
+	capability.FeatureTemporalUpscale: {gap: addPost(scene.TAAIR{Upscale: true}), report: "post_effect_unsupported"},
+	capability.FeatureMipStreaming:    {gap: customObject, report: "custom_material_fallback"},
 	capability.FeatureLineDashed: {
 		gap: func(ir *scene.SceneIR) {
 			dashed := true
