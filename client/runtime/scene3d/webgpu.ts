@@ -1151,7 +1151,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     var mats = Array.isArray(bundle?.materials) ? bundle.materials : [];
     for (var i = 0; i < mats.length; i++) {
       var m = mats[i];
-      if (m && (m.specularIntensityMap || m.specularColorMap || m.thicknessMap || m.transmissionFactor > 0 || m.detail || m.customFragmentWGSL || m.shaderBackend || m.envMap ||
+      if (m && (m.specularIntensityMap || m.specularColorMap || m.thicknessMap || m.transmission > 0 || m.detail || m.customFragmentWGSL || m.shaderBackend || m.envMap ||
         wgpuHasLobeMaps(m) || m.textureDescriptors?.specularIntensity || m.textureDescriptors?.specularColor || m.textureDescriptors?.thickness ||
         ((m.heightMap || m.textureDescriptors?.height) && m.parallaxScale > 0 && sceneReliefBindings(m, WGPU_SURFACE_SLOTS, true)?.source === 7))) return true;
     }

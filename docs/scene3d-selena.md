@@ -339,7 +339,9 @@ material to the same city geometry.
 On the Scene3D mount, `data-gosx-scene3d-webgpu-gpu-driven-active` identifies
 active GPU-driven draws. The `-meshes`, `-instances` and `-camera-visible`
 attributes with the same prefix report the owned batches, candidate instances
-and most recent visible-instance readback during profiling.
+and most recent visible-instance readback during profiling. The readback is off
+by default, so `-camera-visible` stays at 0 until you run
+`window.__gosx_scene3d_gpu_driven_readback = true` in the browser console.
 `-dispatches` counts the camera culls, shadow culls and depth-pyramid
 dispatches issued by the instancing host in that frame. Each depth-pyramid
 dispatch writes up to four levels, including when it reads the depth
