@@ -1465,6 +1465,10 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 		r.rasterizeWideLines(instanceCount, firstInstance)
 		return
 	}
+	if strings.HasPrefix(label, "bundle.motion") {
+		r.rasterizeMotion(vertexCount, instanceCount)
+		return
+	}
 	if label == "bundle.sky" {
 		r.drawSky()
 		return
@@ -2996,6 +3000,7 @@ func decodeSceneLights(data []byte, offset int) []sceneLight {
 // correct.
 type litProgram struct {
 	depthOnly bool
+	motion    *motionProgram // replaces the lighting in the motion pass
 	// orientation is the sign of the current instance's model determinant, set
 	// per instance by rasterizeDraw. Zero means no instance matrix, so no winding
 	// test.
@@ -3964,7 +3969,17 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 			for i := 0; i < 4; i++ {
 				out[i] = float32(verts[0].color[i]*p0) + float32(verts[1].color[i]*p1) + float32(verts[2].color[i]*p2)
 			}
-			if shading != nil {
+			if shading != nil && shading.motion != nil {
+				var world [3]float32
+				for i := range world {
+					world[i] = float32(verts[0].world[i]*p0) + float32(verts[1].world[i]*p1) + float32(verts[2].world[i]*p2)
+				}
+				color, seen := shading.motion.pixel(target, x, y, depth, out, world)
+				if !seen {
+					continue
+				}
+				out = color
+			} else if shading != nil {
 				frag := fragment{
 					base:  [3]float32{out[0], out[1], out[2]},
 					frame: frame,

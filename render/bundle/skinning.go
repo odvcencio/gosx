@@ -3,6 +3,7 @@ package bundle
 import (
 	_ "embed"
 	"fmt"
+	"slices"
 
 	"m31labs.dev/gosx/render/gpu"
 )
@@ -61,6 +62,17 @@ type BonePalette struct {
 	bindGroup gpu.BindGroup
 	// blendedBindGroup is the same buffer for the blended skinned pipeline.
 	blendedBindGroup gpu.BindGroup
+	motion           *paletteMotion
+}
+
+// paletteMotion holds the matrices of a palette and those of the last frame.
+type paletteMotion struct {
+	uploaded, drawn []float32
+	moved           bool       // they differ
+	previous        gpu.Buffer // drawn on the GPU
+	previousFrame   uint64
+	groups          [2]gpu.BindGroup      // solid and see-through
+	pipelines       [2]gpu.RenderPipeline // that the groups were made for
 }
 
 // CreateBonePalette allocates a storage buffer sized for capacity bones and
@@ -132,6 +144,12 @@ func (r *Renderer) UploadBonePalette(palette *BonePalette, matrices []float32) e
 			boneCount, palette.Capacity)
 	}
 	r.device.Queue().WriteBuffer(palette.Buffer, 0, float32sToBytes(matrices))
+	if palette.motion == nil {
+		palette.motion = &paletteMotion{uploaded: make([]float32, palette.Capacity*16), drawn: make([]float32, palette.Capacity*16)}
+	}
+	motion := palette.motion
+	copy(motion.uploaded, matrices)
+	motion.moved = !slices.Equal(motion.uploaded, motion.drawn)
 	return nil
 }
 
@@ -147,6 +165,17 @@ func (r *Renderer) DestroyBonePalette(palette *BonePalette) {
 	if palette.blendedBindGroup != nil {
 		palette.blendedBindGroup.Destroy()
 		palette.blendedBindGroup = nil
+	}
+	if palette.motion != nil {
+		for _, group := range palette.motion.groups {
+			if group != nil {
+				group.Destroy()
+			}
+		}
+		if palette.motion.previous != nil {
+			palette.motion.previous.Destroy()
+		}
+		palette.motion = nil
 	}
 	palette.Buffer.Destroy()
 	palette.Buffer = nil

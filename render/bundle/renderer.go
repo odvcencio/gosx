@@ -1060,6 +1060,10 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return err
 	}
 
+	if err := r.finishTemporal(b, viewProj); err != nil {
+		return err
+	}
+
 	// 3) Main pass — lit scene rendered to the HDR intermediate with depth,
 	// plus the GPU picking id buffer as a second color attachment.
 	background := parseBackground(b.Background)
@@ -1189,6 +1193,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	// passes that might clobber it.
 	r.recordPickCopy(enc, b, width, height)
 
+	if err := r.recordMotion(enc, b, depthView); err != nil {
+		return err
+	}
 	if err := r.recordTemporal(enc, depthView); err != nil {
 		return err
 	}

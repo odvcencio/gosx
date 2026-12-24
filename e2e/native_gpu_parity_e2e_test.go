@@ -86,6 +86,11 @@ func TestNativeGPUShaderParity(t *testing.T) {
 	for _, fixture := range nativeGPUFixtures(t) {
 		t.Run(fixture.name, func(t *testing.T) {
 			frame := preview.Bundle(fixture.props, preview.Options{Width: nativeGPUWidth, Height: nativeGPUHeight})
+			for i := range frame.InstancedMeshes {
+				if mesh := &frame.InstancedMeshes[i]; strings.HasPrefix(mesh.ID, "skinned") {
+					mesh.SkinID = mesh.ID // draws with the palette of one bone at rest
+				}
+			}
 			frameJSON, err := json.Marshal(frame)
 			if err != nil {
 				t.Fatal(err)
@@ -94,7 +99,7 @@ func TestNativeGPUShaderParity(t *testing.T) {
 			nativeGPUAssertFixture(t, fixture.name, frame, reference)
 			request, err := json.Marshal(map[string]any{
 				"id": fixture.name, "bundle": string(frameJSON),
-				"width": nativeGPUWidth, "height": nativeGPUHeight, "frames": nativeGPUFrames(frame),
+				"width": nativeGPUWidth, "height": nativeGPUHeight, "frames": nativeGPUFrames(frame), "step": nativeGPUStep(frame),
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -350,7 +355,15 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 	)
 	settled := lit
 	settled.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.TAA{}}}
-	return []nativeGPUFixture{{"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	moving := settled
+	moving.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.TAA{TrackInstances: true}}}
+	mover := func(id string, x, y, z float64, material scene.Material) scene.Mesh {
+		return scene.Mesh{ID: id, Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}, Position: scene.Vec3(x, y, z), Rotation: scene.Euler{X: 0.25, Y: 0.45, Z: 0.2}, Material: material}
+	}
+	glass := scene.StandardMaterial{Color: "#60a0ff", Opacity: &half}
+	moving.Graph = scene.NewGraph(light, mover("box", -2, 0.9, 0, material), mover("skinned-box", -1, -0.9, 0, material),
+		mover("glass", -1.3, 0.6, 1, glass), mover("skinned-glass", -0.3, -0.6, 1, glass))
+	return []nativeGPUFixture{{"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {
@@ -375,12 +388,35 @@ func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows 
 	}
 	defer device.Destroy()
 	defer renderer.Destroy()
+	step := nativeGPUStep(frame)
+	if step != 0 {
+		frame.InstancedMeshes = slices.Clone(frame.InstancedMeshes)
+		for i := range frame.InstancedMeshes {
+			frame.InstancedMeshes[i].Transforms = slices.Clone(frame.InstancedMeshes[i].Transforms)
+		}
+	}
 	for range nativeGPUFrames(frame) {
+		for i := range frame.InstancedMeshes {
+			for x := 12; x < len(frame.InstancedMeshes[i].Transforms); x += 16 {
+				frame.InstancedMeshes[i].Transforms[x] += step
+			}
+		}
 		if err := renderer.Frame(frame, nativeGPUWidth, nativeGPUHeight, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
 	return device.Framebuffer()
+}
+
+// nativeGPUStep is how far every mesh moves before each frame. The fixture with
+// movers is the one that tracks instances.
+func nativeGPUStep(frame engine.RenderBundle) float64 {
+	for _, effect := range frame.PostEffects {
+		if effect.Params["trackInstances"] > 0 {
+			return 0.08
+		}
+	}
+	return 0
 }
 
 // nativeGPUFrames is the number of frames to draw before the picture is read.
@@ -583,8 +619,8 @@ async function nativeGPULoad() {
   }
   if (typeof __gosx_native_gpu_prepare !== 'function') throw new Error('missing test-only WASM prepare hook');
 }
-function nativeGPUDraw(req) {
-  const error = __gosx_native_gpu_frame();
+function nativeGPUDraw(req, step = 0) {
+  const error = __gosx_native_gpu_frame(step);
   if (error !== null) throw new Error('native frame: ' + error);
 }
 async function nativeGPUPixels(req) {
@@ -592,7 +628,7 @@ async function nativeGPUPixels(req) {
   const buffer = device.createBuffer({size: rowBytes * req.height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ});
   // Submit the frame and copy its current swap-chain texture in the same JS
   // turn, before Chrome can present and replace that texture.
-  for (let i = 0; i < req.frames; i++) nativeGPUDraw(req);
+  for (let i = 0; i < req.frames; i++) nativeGPUDraw(req, req.step);
   const encoder = device.createCommandEncoder();
   encoder.copyTextureToBuffer({texture: nativeState.context.getCurrentTexture()}, {buffer, bytesPerRow: rowBytes}, [req.width, req.height]);
   device.queue.submit([encoder.finish()]);

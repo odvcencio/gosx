@@ -315,7 +315,6 @@ var nativeGaps = map[string][]columnCase{
 	"screen-space reflections": {{gap: addPost(scene.SSRIR{}), report: "post_effect_unsupported"}},
 	"splats":                   {{gap: func(ir *scene.SceneIR) { ir.Splats = []scene.SplatIR{{ID: "scan"}} }, report: "unsupported_splat"}},
 	"HTML surfaces":            {{gap: func(ir *scene.SceneIR) { ir.HTML = []scene.HTMLIR{{ID: "panel"}} }, report: "unsupported_html"}},
-	"motion vectors":           {{gap: addPost(scene.TAAIR{TrackInstances: true}), report: "taa.trackInstances"}},
 	"terrain":                  {{gap: func(ir *scene.SceneIR) { ir.Environment.Terrain = &scene.TerrainIR{} }, report: "terrain"}},
 }
 

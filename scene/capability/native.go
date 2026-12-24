@@ -70,7 +70,6 @@ var NativeGaps = map[string]string{
 	"screen-space reflections":     "there is no SSR pass",
 	"splats":                       "there is no Gaussian splat pipeline",
 	"HTML surfaces":                "the renderer draws no page elements over the scene",
-	"motion vectors":               "temporal anti-aliasing follows the camera, but an object that moves restarts its history",
 	"terrain":                      "no terrain mesh is built",
 }
 
