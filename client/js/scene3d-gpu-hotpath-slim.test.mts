@@ -46,6 +46,14 @@ test("VSM caster streaming hash invalidates changed static inputs but ignores dy
   assert.notEqual(hash([makeCaster(), makeCaster()]), baseHash);
   const noShadow = makeCaster(); noShadow.castShadow = false;
   assert.notEqual(hash([noShadow]), baseHash);
+  // Round numbers and mirrored places differ only in the top bits of a float.
+  const steps = Array.from({ length: 21 }, (_, i) => i - 10);
+  const places = new Set<number>();
+  for (const x of steps) for (const y of steps) for (const z of steps) {
+    const moved = makeCaster(); moved.modelMatrix.set([x, y, z], 12);
+    places.add(hash([moved]));
+  }
+  assert.equal(places.size, 21 ** 3);
 });
 
 function expectedVisibleRequests(lights: AnyRecord[], capacity: number, axis: number): AnyRecord[] {

@@ -36,3 +36,13 @@ test("an instanced caster whose material moves its vertices redraws the atlas ti
   assert.notEqual(hash(bundle(true)).staticHash, hash(bundle(true)).staticHash);
   assert.equal(hash(bundle(false)).staticHash, hash(bundle(false)).staticHash, "a plain batch keeps its tiles");
 });
+
+test("a static caster at another place redraws its atlas tiles, also at a mirrored one", () => {
+  const hash = loadHash();
+  const steps = Array.from({ length: 21 }, (_, i) => i - 10);
+  const hashes = new Set<string>();
+  for (const x of steps) for (const y of steps) for (const z of steps) {
+    hashes.add(hash({ meshObjects: [{ id: "box", castShadow: true, vertexOffset: 0, vertexCount: 36, modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1] }] }).staticHash);
+  }
+  assert.equal(hashes.size, 21 ** 3);
+});

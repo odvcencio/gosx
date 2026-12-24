@@ -300,6 +300,16 @@ test("3. N-Light Shadow Atlas & Alpha-Cutout Depth-Discard Shadow Pass", () => {
   assert.equal(atlasRenderer.renderTiles(encoder, plan, (_t, _v, idx) => drew.push(idx), { staticHash: "s1", dynamicHash: "d2", hasDynamicCasters: false }), 1);
   assert.deepEqual(drew, [3]);
   assert.ok(calls.renderPasses.some((p) => p.label === "gosx-shadow-atlas-tile-clear"));
+  // Two signs that change at once, as when a light crosses the middle, are news too.
+  const writeBuffer = device.queue.writeBuffer;
+  let uploads = 0;
+  device.queue.writeBuffer = (...args: Parameters<typeof writeBuffer>) => { uploads++; return writeBuffer.apply(device.queue, args); };
+  for (const [x, y, want] of [[3, 4, 1], [3, 4, 1], [-3, -4, 2], [3, -4, 3]]) {
+    Object.assign(plan.lights[0], { x, y });
+    atlasRenderer.uploadPlan(plan);
+    assert.equal(uploads, want, `uploads with the light at ${x}, ${y}`);
+  }
+  device.queue.writeBuffer = writeBuffer;
   atlasRenderer.dispose();
 
   // Alpha-cutout WGSL & helpers.

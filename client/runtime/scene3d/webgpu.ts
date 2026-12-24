@@ -3042,7 +3042,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     return { sc, dc, sh, dh };
   }
   function wgpuShadowAtlasCastersHash(bundle: any) {
-    var mix = (h: number, v: number) => ((h ^ v) * 16777619) >>> 0, sc = 0, dc = 0, sh = 0, dh = 0;
+    var mix = (h: number, v: number) => Math.imul(h ^ v, 16777619) >>> 0, sc = 0, dc = 0, sh = 0, dh = 0;
     for (var o of bundle?.meshObjects || []) if (o?.castShadow) {
       var h = (o.id ? String(o.id).length : 1) + (o.vertexOffset | 0) * 31 + (o.vertexCount | 0) * 7;
       h += wgpuShadowAuthoredStamp(bundle.materials?.[o.materialIndex | 0]);

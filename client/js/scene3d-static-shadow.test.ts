@@ -125,6 +125,20 @@ test("the static key changes with the light, the size and a static caster, and n
   assert.equal(key(withCamera), base, "the camera does not touch it");
 });
 
+// Round numbers and mirrored places differ only in the top bits of a float.
+test("every place on a grid of round positions has a static key of its own", () => {
+  const light = { kind: "directional", directionX: 0.3, directionY: -1, directionZ: 0.1 };
+  const steps = Array.from({ length: 21 }, (_, i) => i - 10);
+  const keys = new Set<number>();
+  for (const x of steps) for (const y of steps) for (const z of steps) {
+    keys.add(helpers.sceneShadowStaticKey({ meshObjects: [mesh("box", {
+      bounds: { minX: x - 1, minY: y - 1, minZ: z - 1, maxX: x + 1, maxY: y + 1, maxZ: z + 1 },
+      modelMatrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]),
+    })] }, light, 1024));
+  }
+  assert.equal(keys.size, 21 ** 3);
+});
+
 // --- WebGPU ---------------------------------------------------------------
 
 function loadCSM() {

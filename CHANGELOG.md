@@ -56,6 +56,8 @@
   - WebGPU fog keeps its history when the camera's near and far distances differ from the fog's, so it is smoother.
 - **Shared IDs (`scene`):**
   - A scene with two meshes or two groups that share an ID mounts again. Children stand where they were authored, and a log line asks for separate IDs. The browser draws the last mesh of an ID and moves its children with it, unless an earlier mesh with the same ID has children too: then the last mesh's children stay where they are, as the log line says.
+- **Static shadows (`client/runtime/scene3d`):**
+  - A static shadow follows its object after every move. Some moves between round positions, such as a box 2 units wide from (1, 0, 0) to (-1, 0, 0), left the shadow behind under some lights.
 
 ### Changed
 

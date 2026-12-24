@@ -851,8 +851,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-vsm.js",
-      "sha256": "9b1433a31cffb33c9051175dfa24024de0e72d3457d046035599b0081c12107d",
-      "size": 43310,
+      "sha256": "6bb150b6a6190555ba9ad6fe5374b151b1d210863605c6a448bfd3c98c7e8ee3",
+      "size": 43323,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -931,8 +931,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-webgpu.js",
-      "sha256": "a8debfce243a7ad4fa0e26b48c5d59431f8e2112339c39f3b668b2e71bfd1c25",
-      "size": 553730,
+      "sha256": "66405b1aea957b82f2025655f5e196c85fea09b8d89f667e7108836827d5a638",
+      "size": 553752,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -971,8 +971,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d.js",
-      "sha256": "faa4936b6147be593790f4b81550cb015cf42ffbb6cba2d81dfbae5480a5f094",
-      "size": 644174,
+      "sha256": "317c93896def3d9a326732aacdd6493b1770d6a931c937709112f60af371b022",
+      "size": 644200,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1050,8 +1050,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "c52d37ed6df83e3db69347c8a704c29414721603e6aafdb939c338c4e7e0c522",
-      "size": 2591757,
+      "sha256": "9a2f65b5a5bbeeeee35345784ff80716a9ffee5e91909abadcd202672eb2e9c7",
+      "size": 2591805,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1259,7 +1259,7 @@
     "client/js/bootstrap-src/15c-scene-backend-registry.ts": "b9e38c986240a737c2d4a2c15f98f932fb5910ffdac142a74cc831f94fdc9fb1",
     "client/js/bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts": "8476faf658ca4fcee4a7908ec370687219c5bb383e5e5e96086f562359208a9b",
     "client/js/bootstrap-src/16b-scene-hdr.ts": "3cf59c32a00ae1e24074a22f289f39082a80baa2e1643f0eef24d8c93a2e7db0",
-    "client/js/bootstrap-src/16c-scene-shared-pbr.ts": "57bffdc608846588ba540c74d2b8683a47ccad290c6931b5d1185683f093fa6d",
+    "client/js/bootstrap-src/16c-scene-shared-pbr.ts": "dfdaa914d4f24e470b84729bf046eeab231b12952bda0ad4789b07fa30c8eb5a",
     "client/js/bootstrap-src/16c1-scene-detail.ts": "7bb0c7ff83e7caef01b66ad0e18a8a9387303612e3acc93ce465414e36e8e532",
     "client/js/bootstrap-src/16c2-scene-selena-lighting.ts": "abccaac382e5e281ab3b0a28e8b6245a4b90c24b7c5c9c0780a08f50c5d2cd6b",
     "client/js/bootstrap-src/16c3-scene-data-texture-shims.ts": "d53c6bbca31e1b4d133504880411671d8b217b11e70f3e48867821b52aa66361",
@@ -1613,7 +1613,7 @@
     "client/runtime/scene3d/visbuffer-wgpu.ts": "e0bdda009bf2e2fce61606db80ab6abe816b5680683603b9680bb3528c5f4dca",
     "client/runtime/scene3d/volumetric-fog-gl.ts": "3fe9ed0c7824cd13ebe7b9056c9562fcb4489b27e580777295df153a3b179f2c",
     "client/runtime/scene3d/volumetrics-wgpu.ts": "4904379303b70c2d3152be2b642025a83118ff7ce95135f6495d7ac6ade37680",
-    "client/runtime/scene3d/vsm-wgpu.ts": "20c80dca351f47f7478b02f39fd3f68a3ad083bdfe48bee57f1f0582edf4da26",
+    "client/runtime/scene3d/vsm-wgpu.ts": "db2cea6cd1dd60c26ecf6fa6f0aefb2963ce99cd24e59542a5e34268c9631cbe",
     "client/runtime/scene3d/walk-input.ts": "f27f08f25754971acc711aedfbc99a83769706b4fa0c4d7195ba2903a2b38608",
     "client/runtime/scene3d/walk-surfaces.ts": "fa288c205eea449fdb1350745b9d5ea1497b713b2093a549f91c6d02cb39e905",
     "client/runtime/scene3d/water-wakes-bridge.ts": "bc417cad085a3148c37f8bb0191698d78edb9c3db11058aa8656669cc7b121f2",
@@ -1678,7 +1678,7 @@
     "client/runtime/scene3d/webgpu-selena-post.ts": "b206420d316e3347590f94df8c3d9cd9212b7fffca89473114399cdf3181d3a5",
     "client/runtime/scene3d/webgpu-selena-surface.ts": "31da0d4a31a452b871e7d7c74ce0e234dba1da069b9148ae64e47b57630dd270",
     "client/runtime/scene3d/webgpu-selena-textures.ts": "cc1ef7b919555480dea65c1e887d709a26012fc5da8b99c078fda45a84b6c8f7",
-    "client/runtime/scene3d/webgpu-shadow-atlas.ts": "11bb4e04db03a3addf11bdb0d72478f78f6ff48116d3a062da6f0b9768b63ced",
+    "client/runtime/scene3d/webgpu-shadow-atlas.ts": "d5c9e7137f33a0427326ce390b83b62a5cc5c9597b5a385032ebd102acc91d61",
     "client/runtime/scene3d/webgpu-shadow-authored.ts": "5431a57c6791aeee141cd44880a9e156a0f64a2710004231b6d238ca16a5a9ad",
     "client/runtime/scene3d/webgpu-shadows.ts": "1685324c7dccb27755115102777e17ff6a55dc07fef5aac4bf4b2914707b74ee",
     "client/runtime/scene3d/webgpu-soft-particles.ts": "b7dccdf4480aab308a41fb86d51098a39d49f7759dffbe7c01d8bd8169dc2415",
@@ -1688,7 +1688,7 @@
     "client/runtime/scene3d/webgpu-transmission.ts": "a97307c7a0867029ad1e2e5292f2b79a5e97fdc8c6c18ff6cab0131cdfc1d929",
     "client/runtime/scene3d/webgpu-vsm-forward.ts": "a1341568d2b469d56050051533e43328039810145478636ec035933722982872",
     "client/runtime/scene3d/webgpu-water.ts": "b8167173d1e982f2e16e8d19822b10b34a11e451fed37be7d5c0bdc8a2235604",
-    "client/runtime/scene3d/webgpu.ts": "358fd737fa6e6927cfe7bb8bb7dbfc263869a8339ebf12682683697c34f2a74a",
+    "client/runtime/scene3d/webgpu.ts": "2287d7982af4d9ca959ce95db00618ca3d7dc71a45bd0f3c6f831dbcb60de955",
     "client/runtime/scene3d/world-host.ts": "482fa405ef2b28d3e08f110f82f081206a68359b4bd34323ae5486762b7dd6b0",
     "client/runtime/scene3d/world-stream.ts": "b9a1f73fc78e5fcf0d49314d4fe90a6c908de2d67b990000fdd1cce94ecd88f5",
     "client/runtime/scene3d/xr-attach.ts": "8b0203a89cc9e55fc523d93f181bff812b6acdb24d223b9b8a34887bddc53789",
