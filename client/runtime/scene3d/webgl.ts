@@ -9389,8 +9389,8 @@
           if (!bindScenePBRDirectAttribute(obj, "uvs1", uv1Loc, 2, dUV1)) uv1Ext?.bind?.(gl, currentProgram, obj, mat);
           else setUV1Flags();
           bindSkinStreams(obj, directVertices, count, isSkinned, currentAttribs);
-          directIndexCount = bindScenePBRDirectIndexBuffer(directVertices ? obj : null);
-          boundDirectVAO = sceneWebGLSafeBindDirectVAO(gl, currentProgram, obj, currentAttribs, directMeshAttributeCache);
+          const direct = directVertices ? obj : null; directIndexCount = bindScenePBRDirectIndexBuffer(direct);
+          boundDirectVAO = sceneWebGLSafeBindDirectVAO(gl, currentProgram, direct, currentAttribs, directMeshAttributeCache);
         } else {
           if (uv1Want) setUV1Flags();
           directIndexCount = (cachedDirect.attributes.indices?.byteLength || 0) / Uint32Array.BYTES_PER_ELEMENT;
