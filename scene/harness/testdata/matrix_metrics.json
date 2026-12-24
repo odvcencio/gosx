@@ -171,11 +171,11 @@
     "materials": 1
   },
   "postfx-chain": {
-    "pixelSHA256": "3d461bf4eb7afd3aedde6aec712653da9e2001f4f07a8b28425866b1a7ff6d39",
-    "coverage": 0.45458984375,
-    "uniqueColors": 1074,
-    "luminanceVariance": 0.10745969135345179,
-    "edgeEnergy": 0.021661827384599444,
+    "pixelSHA256": "a2ddeb9f06cc4e528c3c31711aacc5dcfb7562d26b05e84e4211030972816779",
+    "coverage": 0.48486328125,
+    "uniqueColors": 1150,
+    "luminanceVariance": 0.11701752367662303,
+    "edgeEnergy": 0.02274347515829216,
     "batches": 1,
     "materials": 1
   },

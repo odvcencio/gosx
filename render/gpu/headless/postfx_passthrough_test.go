@@ -188,7 +188,7 @@ func TestFullscreenCopyPassLabels(t *testing.T) {
 	// isFullscreenCopyPass, so these labels never reach the copy.
 	shadedLabels := []string{
 		"bundle.present", "bundle.present.compose",
-		"bundle.postfx.ssao", "bundle.postfx.dof", "bundle.fxaa311",
+		"bundle.postfx.dof", "bundle.fxaa311",
 		"bundle.postfx.vignette", "bundle.postfx.colorGrade",
 		"bundle.postfx.temporalStore", "bundle.postfx.final",
 		"bundle.bloom.bright", "bundle.bloom.blurH", "bundle.bloom.blurV",

@@ -536,19 +536,23 @@ func messageOf(notes []engine.RenderDiagnostic) string {
 // the frames that the passes draw.
 func TestIgnoredPostEffectSettingsAreReported(t *testing.T) {
 	ir := probeScene()
-	ir.PostEffects = []scene.PostEffectIR{scene.SSAOIR{Radius: 6, Intensity: 1}}
+	ir.PostEffects = []scene.PostEffectIR{scene.SSAOIR{Radius: 6, Intensity: 1, Slices: 4, Falloff: 0.5}}
+	if message := messageFor(renderProbe(t, ir), "scene.preview.post_effect_fields_ignored"); message != "" {
+		t.Errorf("an SSAO setting is reported: %s", message)
+	}
+	ir.PostEffects = []scene.PostEffectIR{scene.TAAIR{HistoryWeight: 0.9}}
 	base := renderProbe(t, ir)
 	if message := messageFor(base, "scene.preview.post_effect_fields_ignored"); message != "" {
-		t.Errorf("a plain SSAO effect is reported: %s", message)
+		t.Errorf("a plain TAA effect is reported: %s", message)
 	}
-	ir.PostEffects = []scene.PostEffectIR{scene.SSAOIR{Radius: 6, Intensity: 1, Slices: 4, Falloff: 0.5}}
+	ir.PostEffects = []scene.PostEffectIR{scene.TAAIR{HistoryWeight: 0.9, Upscale: true}}
 	result := renderProbe(t, ir)
 	if !bytes.Equal(result.Image.Pix, base.Image.Pix) {
-		t.Error("SSAO slices or falloff now change the frame; add them to postEffectParameters")
+		t.Error("TAA upscaling now changes the frame; add it to postEffectParameters")
 	}
 	message := messageFor(result, "scene.preview.post_effect_fields_ignored")
-	if !strings.Contains(message, "ssao.falloff") || !strings.Contains(message, "ssao.slices") {
-		t.Errorf("the ignored SSAO settings are not named: %q", message)
+	if !strings.Contains(message, "taa.upscale") {
+		t.Errorf("the ignored TAA setting is not named: %q", message)
 	}
 }
 

@@ -110,6 +110,8 @@
   - Native scenes with post effects therefore change their look. Scenes without effects stay as they are. Previews no longer warn about `toneMapping.environment`.
 - **Default light of a scene in the native renderer (`scene/preview`):**
   - Native scenes, previews and posters add no light of their own any more, so they are as dark as in the browser. Before, a scene without `SkyIntensity` or `GroundIntensity` got a full sky and ground light on top of its own. Now a scene that has lights, or sets any light in `Environment`, gets exactly that light, and a scene without either gets the soft sky of the browser. To brighten a scene, raise its `AmbientIntensity` or `SkyIntensity`. A program that fills `engine.RenderBundle` itself keeps the old light unless it sets the new `RenderEnvironment.NoDefaultLight`.
+- **SSAO in the native renderer (`render/bundle`):**
+  - `scene.SSAO` draws in native scenes, previews and posters as in the browser, with the same pass as `scene.GTAO` and all its settings. Before, native scenes ran an older effect that put dark rings around objects in front of a distant background, dimmed direct light and ignored `Slices`, `Steps`, `Falloff`, `BilateralBlur` and `IndirectStrength`. A scene that lists both effects runs the first.
 - **Bright colors in CPU-rendered 3D pictures (`render/gpu/headless`):**
   - Posters, `gosx scene` and picture tests cut every color at full brightness before tone mapping, which shifted the hue of bright objects and weakened bloom. Half-float targets now keep the bright values, as a GPU does. GPU rendering is unchanged.
 - **Material changes on meshlet assets (`client/runtime/scene3d`):**

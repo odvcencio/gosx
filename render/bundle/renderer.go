@@ -204,8 +204,6 @@ type Renderer struct {
 	brightSourceKey, presentSourceKey string
 
 	// Native depth-backed post-FX run in HDR before bloom/present.
-	ssaoPipeline       gpu.RenderPipeline
-	ssaoBGLayout       gpu.BindGroupLayout
 	dofPipeline        gpu.RenderPipeline
 	dofBGLayout        gpu.BindGroupLayout
 	vignettePipeline   gpu.RenderPipeline
@@ -716,9 +714,6 @@ func (r *Renderer) Destroy() {
 	}
 	if r.blurPipeline != nil {
 		r.blurPipeline.Destroy()
-	}
-	if r.ssaoPipeline != nil {
-		r.ssaoPipeline.Destroy()
 	}
 	if r.dofPipeline != nil {
 		r.dofPipeline.Destroy()

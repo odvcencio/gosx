@@ -521,7 +521,7 @@ func TestFrameSkipsSteadyStatePostFXBindGroupRebuild(t *testing.T) {
 	b := engine.RenderBundle{
 		Camera: engine.RenderCamera{Z: 5, FOV: 1, Near: 0.1, Far: 100},
 		PostEffects: []engine.RenderPostEffect{
-			{Kind: "ssao", Intensity: 0.8, Radius: 9, Params: map[string]float64{"bias": 0.002}},
+			{Kind: "dof", Params: map[string]float64{"focusDistance": 7, "aperture": 0.06, "maxBlur": 4}},
 			{Kind: "colorGrade", Params: map[string]float64{"exposure": 0.9, "contrast": 1.1, "saturation": 0.75}},
 		},
 	}

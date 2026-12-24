@@ -488,7 +488,7 @@ func envelopeDiagnostics(data []byte) []engine.RenderDiagnostic {
 // postEffectParameters lists the numeric parameters that each native pass
 // reads. An effect that is absent has no pass, and its own diagnostic says so.
 var postEffectParameters = map[string]string{
-	"ssao":       "radius intensity strength bias",
+	"ssao":       "radius intensity bias falloff slices steps bilateralBlur indirectStrength",
 	"dof":        "focusDistance aperture maxBlur",
 	"gtao":       "radius intensity bias falloff slices steps bilateralBlur indirectStrength",
 	"ssr":        "maxDistance thickness roughnessLimit intensity maxSteps binarySteps edgeFade",

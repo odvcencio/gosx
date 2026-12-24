@@ -11,8 +11,7 @@ import (
 type nativePostFXKind int
 
 const (
-	nativePostFXSSAO nativePostFXKind = iota + 1
-	nativePostFXDOF
+	nativePostFXDOF nativePostFXKind = iota + 1
 	nativePostFXVignette
 	nativePostFXColorGrade
 	nativePostFXDecals
@@ -33,8 +32,6 @@ type nativePostFXEffect struct {
 	order      int
 	kind       nativePostFXKind
 	intensity  float64
-	radius     float64
-	bias       float64
 	focus      float64
 	aperture   float64
 	maxBlur    float64
@@ -61,20 +58,16 @@ type nativePostFXResources struct {
 	tex           gpu.Texture
 	view          gpu.TextureView
 
-	ssaoUniform       gpu.Buffer
 	dofUniform        gpu.Buffer
 	vignetteUniform   gpu.Buffer
 	colorGradeUniform gpu.Buffer
 
 	// Last value written to each uniform above. The caches live here so a
 	// rebuilt post-FX chain starts with them invalid.
-	ssaoCache       vec4Cache
 	dofCache        vec4Cache
 	vignetteCache   vec4Cache
 	colorGradeCache vec4Cache
 
-	ssaoFromHDR           gpu.BindGroup
-	ssaoFromScratch       gpu.BindGroup
 	dofFromHDR            gpu.BindGroup
 	dofFromScratch        gpu.BindGroup
 	vignetteFromHDR       gpu.BindGroup
@@ -89,74 +82,6 @@ type nativePostFXResources struct {
 	lastDepthView   gpu.TextureView
 	lastSampler     gpu.Sampler
 }
-
-const ssaoWGSL = `
-struct VSOut {
-  @builtin(position) pos : vec4<f32>,
-  @location(0) uv : vec2<f32>,
-};
-
-@group(0) @binding(0) var srcTexture : texture_2d<f32>;
-@group(0) @binding(1) var srcSampler : sampler;
-@group(0) @binding(2) var depthTexture : texture_depth_2d;
-
-struct SSAOUniforms {
-  params : vec4<f32>, // x=radius pixels, y=intensity, z=bias
-};
-@group(0) @binding(3) var<uniform> ssao : SSAOUniforms;
-
-fn depthAt(uv : vec2<f32>) -> f32 {
-  let dims = vec2<i32>(textureDimensions(depthTexture));
-  let xy = clamp(vec2<i32>(uv * vec2<f32>(dims)), vec2<i32>(0, 0), dims - vec2<i32>(1, 1));
-  return textureLoad(depthTexture, xy, 0);
-}
-
-@vertex
-fn vs_main(@builtin(vertex_index) vid : u32) -> VSOut {
-  var p = array<vec2<f32>, 3>(
-    vec2<f32>(-1.0, -1.0),
-    vec2<f32>( 3.0, -1.0),
-    vec2<f32>(-1.0,  3.0),
-  );
-  var uv = array<vec2<f32>, 3>(
-    vec2<f32>(0.0, 1.0),
-    vec2<f32>(2.0, 1.0),
-    vec2<f32>(0.0, -1.0),
-  );
-  var out : VSOut;
-  out.pos = vec4<f32>(p[vid], 0.0, 1.0);
-  out.uv = uv[vid];
-  return out;
-}
-
-@fragment
-fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
-  let dims = vec2<f32>(textureDimensions(srcTexture, 0));
-  let inv = 1.0 / max(dims, vec2<f32>(1.0, 1.0));
-  let color = textureSample(srcTexture, srcSampler, in.uv).rgb;
-  let centerDepth = depthAt(in.uv);
-  let radius = max(ssao.params.x, 1.0);
-  let intensity = max(ssao.params.y, 0.0);
-  let bias = max(ssao.params.z, 0.0);
-  var occlusion = 0.0;
-  let offsets = array<vec2<f32>, 8>(
-    vec2<f32>( 1.0,  0.0),
-    vec2<f32>(-1.0,  0.0),
-    vec2<f32>( 0.0,  1.0),
-    vec2<f32>( 0.0, -1.0),
-    vec2<f32>( 0.707,  0.707),
-    vec2<f32>(-0.707,  0.707),
-    vec2<f32>( 0.707, -0.707),
-    vec2<f32>(-0.707, -0.707),
-  );
-  for (var i = 0; i < 8; i = i + 1) {
-    let sampleDepth = depthAt(in.uv + offsets[i] * inv * radius);
-    occlusion = occlusion + select(0.0, 1.0, sampleDepth < centerDepth - bias);
-  }
-  occlusion = clamp(occlusion / 8.0 * intensity, 0.0, 0.85);
-  return vec4<f32>(color * (1.0 - occlusion), 1.0);
-}
-`
 
 const dofWGSL = `
 struct VSOut {
@@ -306,9 +231,6 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
 `
 
 func (r *Renderer) buildNativePostFXPipelines() error {
-	if err := r.buildSSAOPipeline(); err != nil {
-		return err
-	}
 	if err := r.buildDOFPipeline(); err != nil {
 		return err
 	}
@@ -316,29 +238,6 @@ func (r *Renderer) buildNativePostFXPipelines() error {
 		return err
 	}
 	return r.buildColorGradePipeline()
-}
-
-func (r *Renderer) buildSSAOPipeline() error {
-	shader, err := r.device.CreateShaderModule(gpu.ShaderDesc{SourceWGSL: ssaoWGSL, Label: "bundle.postfx.ssao"})
-	if err != nil {
-		return fmt.Errorf("bundle.buildSSAOPipeline: %w", err)
-	}
-	pipeline, err := r.device.CreateRenderPipeline(gpu.RenderPipelineDesc{
-		Vertex:   gpu.VertexStageDesc{Module: shader, EntryPoint: "vs_main"},
-		Fragment: gpu.FragmentStageDesc{Module: shader, EntryPoint: "fs_main", Targets: []gpu.ColorTargetState{{Format: r.hdrFormat, WriteMask: gpu.ColorWriteAll}}},
-		Primitive: gpu.PrimitiveState{
-			Topology: gpu.TopologyTriangleList,
-			CullMode: gpu.CullNone,
-		},
-		AutoLayout: true,
-		Label:      "bundle.postfx.ssao",
-	})
-	if err != nil {
-		return fmt.Errorf("bundle.buildSSAOPipeline: %w", err)
-	}
-	r.ssaoPipeline = pipeline
-	r.ssaoBGLayout = pipeline.GetBindGroupLayout(0)
-	return nil
 }
 
 func (r *Renderer) buildDOFPipeline() error {
@@ -493,15 +392,6 @@ func (r *Renderer) ensureNativePostFX(width, height int, depthView gpu.TextureVi
 		if err != nil {
 			return false, fmt.Errorf("bundle.ensureNativePostFX: %w", err)
 		}
-		ssaoUniform, err := r.device.CreateBuffer(gpu.BufferDesc{
-			Size:  16,
-			Usage: gpu.BufferUsageUniform | gpu.BufferUsageCopyDst,
-			Label: "bundle.postfx.ssao.uniform",
-		})
-		if err != nil {
-			tex.Destroy()
-			return false, fmt.Errorf("bundle.ensureNativePostFX: %w", err)
-		}
 		dofUniform, err := r.device.CreateBuffer(gpu.BufferDesc{
 			Size:  16,
 			Usage: gpu.BufferUsageUniform | gpu.BufferUsageCopyDst,
@@ -509,7 +399,6 @@ func (r *Renderer) ensureNativePostFX(width, height int, depthView gpu.TextureVi
 		})
 		if err != nil {
 			tex.Destroy()
-			ssaoUniform.Destroy()
 			return false, fmt.Errorf("bundle.ensureNativePostFX: %w", err)
 		}
 		vignetteUniform, err := r.device.CreateBuffer(gpu.BufferDesc{
@@ -519,7 +408,6 @@ func (r *Renderer) ensureNativePostFX(width, height int, depthView gpu.TextureVi
 		})
 		if err != nil {
 			tex.Destroy()
-			ssaoUniform.Destroy()
 			dofUniform.Destroy()
 			return false, fmt.Errorf("bundle.ensureNativePostFX: %w", err)
 		}
@@ -530,7 +418,6 @@ func (r *Renderer) ensureNativePostFX(width, height int, depthView gpu.TextureVi
 		})
 		if err != nil {
 			tex.Destroy()
-			ssaoUniform.Destroy()
 			dofUniform.Destroy()
 			vignetteUniform.Destroy()
 			return false, fmt.Errorf("bundle.ensureNativePostFX: %w", err)
@@ -540,7 +427,6 @@ func (r *Renderer) ensureNativePostFX(width, height int, depthView gpu.TextureVi
 			height:            height,
 			tex:               tex,
 			view:              tex.CreateView(),
-			ssaoUniform:       ssaoUniform,
 			dofUniform:        dofUniform,
 			vignetteUniform:   vignetteUniform,
 			colorGradeUniform: colorGradeUniform,
@@ -558,7 +444,7 @@ func (r *Renderer) rebuildNativePostFXBindGroups(depthView gpu.TextureView) erro
 	if res == nil {
 		return nil
 	}
-	if res.ssaoFromHDR != nil &&
+	if res.dofFromHDR != nil &&
 		res.lastHDRView == r.hdrView &&
 		res.lastScratchView == res.view &&
 		res.lastDepthView == depthView &&
@@ -567,14 +453,6 @@ func (r *Renderer) rebuildNativePostFXBindGroups(depthView gpu.TextureView) erro
 	}
 	destroyNativePostFXBindGroups(res)
 	var err error
-	res.ssaoFromHDR, err = r.createNativePostFXBindGroup(r.ssaoBGLayout, r.hdrView, depthView, res.ssaoUniform, "bundle.postfx.ssao.bg.hdr")
-	if err != nil {
-		return err
-	}
-	res.ssaoFromScratch, err = r.createNativePostFXBindGroup(r.ssaoBGLayout, res.view, depthView, res.ssaoUniform, "bundle.postfx.ssao.bg.scratch")
-	if err != nil {
-		return err
-	}
 	res.dofFromHDR, err = r.createNativePostFXBindGroup(r.dofBGLayout, r.hdrView, depthView, res.dofUniform, "bundle.postfx.dof.bg.hdr")
 	if err != nil {
 		return err
@@ -607,8 +485,8 @@ func (r *Renderer) rebuildNativePostFXBindGroups(depthView gpu.TextureView) erro
 }
 
 // createNativePostFXBindGroup builds one post-FX bind group. Binding 2
-// (depth) is included only when depth is non-nil: only the SSAO and DOF
-// shaders read it, so the vignette and color-grade automatic layouts do
+// (depth) is included only when depth is non-nil: only the DOF
+// shader reads it, so the vignette and color-grade automatic layouts do
 // not contain it and a group supplying it would be incompatible.
 func (r *Renderer) createNativePostFXBindGroup(layout gpu.BindGroupLayout, source, depth gpu.TextureView, uniform gpu.Buffer, label string) (gpu.BindGroup, error) {
 	entries := []gpu.BindGroupEntry{
@@ -635,8 +513,6 @@ func (r *Renderer) createNativePostFXBindGroup(layout gpu.BindGroupLayout, sourc
 // TestEveryPostEffectKindRunsOrIsReported checks it against the scene package.
 func nativePostEffectKind(kind string) string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case "ssao":
-		return "ssao"
 	case "dof":
 		return "dof"
 	case "decals":
@@ -669,8 +545,8 @@ func nativePostEffectKind(kind string) string {
 		return "wboit"
 	case "ssr":
 		return "ssr"
-	case "gtao":
-		return "gtao"
+	case "gtao", "ssao":
+		return "gtao" // One pass runs both, as in the browser.
 	case "custompost":
 		return "custompost"
 	}
@@ -679,7 +555,6 @@ func nativePostEffectKind(kind string) string {
 
 func resolveNativePostFXEffects(b engine.RenderBundle) []nativePostFXEffect {
 	effects := make([]nativePostFXEffect, 0, len(b.PostEffects))
-	seenSSAO := false
 	seenDOF := false
 	seenDecals := false
 	seenContacts := false
@@ -694,17 +569,6 @@ func resolveNativePostFXEffects(b engine.RenderBundle) []nativePostFXEffect {
 	for order, effect := range b.PostEffects {
 		known := len(effects)
 		switch strings.ToLower(strings.TrimSpace(effect.Kind)) {
-		case "ssao":
-			if seenSSAO {
-				continue
-			}
-			seenSSAO = true
-			effects = append(effects, nativePostFXEffect{
-				kind:      nativePostFXSSAO,
-				radius:    postEffectNumber(effect, "radius", 6),
-				intensity: postEffectNumber(effect, "intensity", 0.6, "strength"),
-				bias:      postEffectNumber(effect, "bias", 0.001),
-			})
 		case "dof":
 			if seenDOF {
 				continue
@@ -722,7 +586,7 @@ func resolveNativePostFXEffects(b engine.RenderBundle) []nativePostFXEffect {
 			}
 			seenReflections = true
 			effects = append(effects, nativePostFXEffect{kind: nativePostFXReflections})
-		case "gtao":
+		case "gtao", "ssao":
 			if seenOcclusion {
 				continue
 			}
@@ -842,11 +706,6 @@ func (r *Renderer) configureNativePostFX(effects []nativePostFXEffect) {
 	}
 	for _, effect := range effects {
 		switch effect.kind {
-		case nativePostFXSSAO:
-			r.writeVec4IfChanged(&r.nativePostFX.ssaoCache, r.nativePostFX.ssaoUniform,
-				float32(maxFloat(effect.radius, 1)),
-				float32(maxFloat(effect.intensity, 0)),
-				float32(maxFloat(effect.bias, 0)), 0)
 		case nativePostFXDOF:
 			focusDepth := effect.focus / (effect.focus + 1)
 			if focusDepth < 0 {
@@ -886,14 +745,6 @@ func (r *Renderer) recordNativePostFXPasses(enc gpu.CommandEncoder, effects []na
 		var bg gpu.BindGroup
 		var customBG gpu.BindGroup
 		switch effect.kind {
-		case nativePostFXSSAO:
-			label = "bundle.postfx.ssao"
-			pipeline = r.ssaoPipeline
-			if sourceScratch {
-				bg = r.nativePostFX.ssaoFromScratch
-			} else {
-				bg = r.nativePostFX.ssaoFromHDR
-			}
 		case nativePostFXDOF:
 			label = "bundle.postfx.dof"
 			pipeline = r.dofPipeline
@@ -1073,9 +924,6 @@ func destroyNativePostFXResources(res *nativePostFXResources) {
 	if res.tex != nil {
 		res.tex.Destroy()
 	}
-	if res.ssaoUniform != nil {
-		res.ssaoUniform.Destroy()
-	}
 	if res.dofUniform != nil {
 		res.dofUniform.Destroy()
 	}
@@ -1098,7 +946,6 @@ func destroyNativePostFXBindGroups(res *nativePostFXResources) {
 		return
 	}
 	for _, bg := range []gpu.BindGroup{
-		res.ssaoFromHDR, res.ssaoFromScratch,
 		res.dofFromHDR, res.dofFromScratch,
 		res.vignetteFromHDR, res.vignetteFromScratch,
 		res.colorGradeFromHDR, res.colorGradeFromScratch,
@@ -1107,8 +954,6 @@ func destroyNativePostFXBindGroups(res *nativePostFXResources) {
 			bg.Destroy()
 		}
 	}
-	res.ssaoFromHDR = nil
-	res.ssaoFromScratch = nil
 	res.dofFromHDR = nil
 	res.dofFromScratch = nil
 	res.vignetteFromHDR = nil

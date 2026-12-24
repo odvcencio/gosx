@@ -7,10 +7,11 @@ import (
 	"m31labs.dev/gosx/render/gpu"
 )
 
-// The GTAO effect runs in three full-screen passes, with the numbers and the noise
-// of the browser: how far the surroundings of a pixel cover it, a history that
-// averages the noise over frames, and a blur that dims the ambient light of the
-// scene. render/gpu/headless runs a CPU copy of each.
+// The GTAO and SSAO effects are the same one, as in the browser. It runs in three
+// full-screen passes, with the numbers and the noise of the browser: how far the
+// surroundings of a pixel cover it, a history that averages the noise over frames,
+// and a blur that dims the ambient light of the scene. render/gpu/headless runs a CPU
+// copy of each.
 
 const occlusionUniformSize = 320
 
