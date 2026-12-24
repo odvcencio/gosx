@@ -856,6 +856,10 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if r.shadowPCF {
 		shadowPCF = 1
 	}
+	var orthographic float32
+	if b.Camera.Mode == "orthographic" {
+		orthographic = 1
+	}
 	r.device.Queue().WriteBuffer(r.sceneUniformBuf, 0, r.sceneUniformBytes(sceneUniformBlock{
 		viewProj:            viewProj,
 		lightViewProjs:      cascades.viewProjs,
@@ -867,7 +871,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		groundColor:         groundColor,
 		cascadeSplits:       cascades.farSplits,
 		envParams:           environmentParams(b.Environment),
-		lightParams:         [4]float32{float32(lightCount), float32(shadowLightIndex), shadowPCF, 0},
+		lightParams:         [4]float32{float32(lightCount), float32(shadowLightIndex), shadowPCF, orthographic},
 		staticLightViewProj: static.matrix,
 		staticParams:        staticParams,
 	}))
@@ -2289,7 +2293,8 @@ type sceneUniformBlock struct {
 	envParams [4]float32
 	// lightParams.x is how many records the light storage buffer holds this
 	// frame. lightParams.y is the index of the light the cascaded shadow map is
-	// fitted to, or -1 when no light reads it.
+	// fitted to, or -1 when no light reads it. z turns on four-tap shadows, and w
+	// is one for an orthographic camera.
 	lightParams [4]float32
 	// staticLightViewProj and staticParams describe the static shadow layer:
 	// staticParams.x is one when the layer holds a map this frame and y is its

@@ -66,7 +66,6 @@ var NativeGaps = map[string]string{
 	"fog":                                 "the material shader has no fog term",
 	"glTF models":                         "model files are not loaded",
 	"inline and generated mesh geometry":  "only the built-in shapes are drawn",
-	"orthographic camera in scene props":  "previews always use the perspective camera",
 	"per-instance colors and attributes":  "every instance has the same color",
 	"point clouds":                        "there is no point pipeline",
 	"ribbons":                             "there is no ribbon pipeline",

@@ -64,7 +64,7 @@ struct Scene {
   groundColor      : vec4<f32>,
   cascadeSplits    : vec4<f32>, // xyz = view-space far distances for cascades 0/1/2
   envParams        : vec4<f32>, // x = cubemap intensity, y = Y rotation, z = has cubemap
-  lightParams      : vec4<f32>, // x = light count, y = shadowed light index, z = four-tap PCF
+  lightParams      : vec4<f32>, // x = light count, y = shadowed light index, z = four-tap PCF, w = orthographic camera
   staticLightViewProj : mat4x4<f32>, // light view-projection of the static shadow layer
   staticParams     : vec4<f32>, // x = 1 when the static layer holds a map, y = depth bias
 };
@@ -178,9 +178,10 @@ fn vs_main(
   out.worldNrm = worldNormal;
   out.color    = color;
   // Perspective clip W is view depth. The single-tap path still selects
-  // cascades by radial distance, while PCF uses the browser's view depth.
+  // cascades by radial distance, while PCF uses the browser's view depth. An
+  // orthographic clip W is always one, so that camera keeps the radial distance.
   let toCam = world.xyz - scene.cameraPos.xyz;
-  out.viewZ    = select(length(toCam), out.pos.w, scene.lightParams.z > 0.0);
+  out.viewZ    = select(length(toCam), out.pos.w, scene.lightParams.z > 0.0 && scene.lightParams.w <= 0.0);
   out.uv       = uv;
   out.pickId   = pickData.x;
   out.orientation = affine.orientation;

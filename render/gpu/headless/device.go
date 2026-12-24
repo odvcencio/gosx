@@ -3368,6 +3368,10 @@ func (l sceneLighting) sampleCascadeShadow(worldPos [3]float32) float32 {
 		return l.sampleCascadeTap(worldPos, l.pickCascade(worldPos))
 	}
 	viewZ := transformToClip(l.viewProj, worldPos)[3]
+	if l.lightParams[3] > 0 {
+		// The clip W of an orthographic camera is always one.
+		viewZ = length3(subVec3(worldPos, l.cameraPos))
+	}
 	idx := l.pickCascadeViewZ(viewZ)
 	if l.cascadeSplits[2] > 0 && viewZ >= l.cascadeSplits[2] {
 		return 1

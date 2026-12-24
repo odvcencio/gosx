@@ -332,6 +332,84 @@ func TestRenderJSONMatchesTypedOrbitCamera(t *testing.T) {
 	}
 }
 
+// TestOrthographicCameraReachesTheFrame checks the parallel projection through
+// typed props, their JSON form and an Options override.
+func TestOrthographicCameraReachesTheFrame(t *testing.T) {
+	box := func(id string, x, z float64) scene.Mesh {
+		return scene.Mesh{ID: id, Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1},
+			Material: scene.StandardMaterial{Color: "#ffffff"}, Position: scene.Vec3(x, 0, z)}
+	}
+	props := scene.Props{
+		Background:         "#000000",
+		OrthographicCamera: &scene.OrthographicCamera{Position: scene.Vec3(0, 0, 10), Left: -4, Right: 4, Top: 3, Bottom: -3, Near: 0.1, Far: 50},
+		Environment:        scene.Environment{AmbientColor: "#ffffff", AmbientIntensity: 1},
+		Graph:              scene.NewGraph(box("near", -2, 0), box("far", 2, -20)),
+	}
+	opts := preview.Options{Width: 80, Height: 60, DisablePostFX: true}
+	typed, err := preview.Render(props, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One world unit is ten pixels, whatever the depth. FXAA may soften an edge.
+	for _, half := range []image.Rectangle{image.Rect(0, 0, 40, 60), image.Rect(40, 0, 80, 60)} {
+		covered := 0
+		for y := half.Min.Y; y < half.Max.Y; y++ {
+			for x := half.Min.X; x < half.Max.X; x++ {
+				if typed.Image.RGBAAt(x, y) != (color.RGBA{A: 255}) {
+					covered++
+				}
+			}
+		}
+		if covered < 95 || covered > 145 {
+			t.Errorf("the box in %v covers %d pixels, want about 100", half, covered)
+		}
+	}
+	data, err := json.Marshal(props)
+	if err != nil {
+		t.Fatal(err)
+	}
+	viaJSON, err := preview.RenderJSON(data, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if viaJSON.Bundle.Camera != typed.Bundle.Camera || countImageDifferences(typed.Image, viaJSON.Image) != 0 {
+		t.Errorf("JSON camera = %+v, typed camera = %+v", viaJSON.Bundle.Camera, typed.Bundle.Camera)
+	}
+	opts.Camera = &scene.PerspectiveCamera{Position: scene.Vec3(0, 0, 5), FOV: 50}
+	if frame := preview.Bundle(props, opts); frame.Camera.Mode != "" {
+		t.Errorf("Options.Camera does not replace the authored camera: %+v", frame.Camera)
+	}
+	opts.OrthographicCamera = &scene.OrthographicCamera{Zoom: 2}
+	if frame := preview.Bundle(props, opts); frame.Camera.Mode != "orthographic" || frame.Camera.Zoom != 2 || frame.Camera.Far != 128 {
+		t.Errorf("Options.OrthographicCamera is not used: %+v", frame.Camera)
+	}
+}
+
+// TestEmptyOrthographicCameraIsUsed: only a nil camera leaves the perspective
+// one in place, so the typed form and its JSON draw the same picture.
+func TestEmptyOrthographicCameraIsUsed(t *testing.T) {
+	props := scene.Props{
+		Camera:             scene.PerspectiveCamera{Position: scene.Vec3(0, 0, 5), FOV: 50},
+		OrthographicCamera: &scene.OrthographicCamera{},
+		Graph:              scene.NewGraph(scene.Mesh{ID: "box", Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}}),
+	}
+	typed := preview.Bundle(props, preview.Options{Width: 80, Height: 60})
+	if typed.Camera.Mode != "orthographic" {
+		t.Errorf("typed camera = %+v, want an orthographic one", typed.Camera)
+	}
+	data, err := json.Marshal(props)
+	if err != nil {
+		t.Fatal(err)
+	}
+	viaJSON, err := preview.RenderJSON(data, preview.Options{Width: 80, Height: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if viaJSON.Bundle.Camera != typed.Camera {
+		t.Errorf("JSON camera = %+v, typed camera = %+v", viaJSON.Bundle.Camera, typed.Camera)
+	}
+}
+
 func TestBundleConvertsNarrowFOVDegreesToRadians(t *testing.T) {
 	bundle := preview.Bundle(scene.Props{
 		Camera: scene.PerspectiveCamera{Position: scene.Vec3(0, 0, 5), FOV: 2, Near: 0.1, Far: 100},

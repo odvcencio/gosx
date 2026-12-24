@@ -95,7 +95,6 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | fog | unsupported | the material shader has no fog term |
 | glTF models | unsupported | model files are not loaded |
 | inline and generated mesh geometry | unsupported | only the built-in shapes are drawn |
-| orthographic camera in scene props | unsupported | previews always use the perspective camera |
 | per-instance colors and attributes | unsupported | every instance has the same color |
 | point clouds | unsupported | there is no point pipeline |
 | ribbons | unsupported | there is no ribbon pipeline |

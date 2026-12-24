@@ -214,9 +214,6 @@ var nativeGaps = map[string][]columnCase{
 	"inline and generated mesh geometry": {{gap: func(ir *scene.SceneIR) {
 		ir.Objects = append(ir.Objects, scene.ObjectIR{ID: "ring", Kind: "gltf-mesh", Vertices: &scene.MeshVertices{}})
 	}, report: "unsupported_geometry"}},
-	"orthographic camera in scene props": {{props: func(p *scene.Props) {
-		p.OrthographicCamera = &scene.OrthographicCamera{Zoom: 4}
-	}, report: "orthographicCamera"}},
 	"per-instance colors and attributes": {
 		{gap: func(ir *scene.SceneIR) { ir.InstancedMeshes[0].Colors = []string{"#ff0000"} }, report: "colors"},
 		{gap: func(ir *scene.SceneIR) { ir.InstancedMeshes[0].Attributes = map[string][]float64{"heat": {1}} }, report: "attributes"},

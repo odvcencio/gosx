@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- **More of a scene in the native renderer (`render/bundle`, `scene/preview`):**
+  - `scene/preview` and `gosx scene` draw `Props.OrthographicCamera`, from typed props and from JSON, with the same edges and zoom as the browser. Shadow cascades fit its box. `preview.Options.OrthographicCamera` sets one directly.
+
 ### Fixed
 
 - **Bright colors in CPU-rendered 3D pictures (`render/gpu/headless`):**

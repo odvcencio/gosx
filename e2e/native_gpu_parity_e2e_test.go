@@ -205,7 +205,10 @@ func nativeGPUFixtures() []nativeGPUFixture {
 		Positions: []scene.Vector3{{X: -2, Y: -0.5}, {X: -1, Y: 0.5}, {}, {X: 1, Y: 0.5}, {X: 2, Y: -0.5}},
 		Rotations: []scene.Euler{{Y: -0.4}, {X: 0.3}, {Y: 0.4}, {X: -0.3}, {Y: 0.6}},
 	})
-	return []nativeGPUFixture{{"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}}
+	orthographic := shadowed
+	orthographic.OrthographicCamera = &scene.OrthographicCamera{Position: shadowed.Camera.Position, Rotation: shadowed.Camera.Rotation,
+		Left: -4, Right: 4, Top: 3, Bottom: -3, Near: 0.1, Far: 60}
+	return []nativeGPUFixture{{"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {

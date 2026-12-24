@@ -354,12 +354,11 @@ func TestShadowRequestsThatChangeNothingAreReported(t *testing.T) {
 func TestPageSettingsAreReportedFromPropsAndJSON(t *testing.T) {
 	yes := true
 	props := scene.Props{
-		OrthographicCamera: &scene.OrthographicCamera{Zoom: 2, Position: scene.Vec3(0, 0, 5)},
-		Graph:              scene.NewGraph(scene.Mesh{ID: "box", Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}}),
-		AutoRotate:         &yes, MSAASamples: 4, ScrollCameraEnd: 3, XR: &scene.XR{},
+		Graph:      scene.NewGraph(scene.Mesh{ID: "box", Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}}),
+		AutoRotate: &yes, MSAASamples: 4, ScrollCameraEnd: 3, XR: &scene.XR{},
 	}
 	want := messageOf(propsDiagnostics(props))
-	for _, name := range []string{"orthographicCamera", "autoRotate", "msaaSamples", "scrollCameraEnd", "xr"} {
+	for _, name := range []string{"autoRotate", "msaaSamples", "scrollCameraEnd", "xr"} {
 		if !strings.Contains(want, name) {
 			t.Errorf("%s is not named: %q", name, want)
 		}
