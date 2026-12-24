@@ -47,6 +47,8 @@ type localShadows struct {
 	maps    []localShadowMap
 	records gpu.Buffer
 	matrix  []mat4 // of the maps of this frame
+	// The places of the meshes and objects of this frame, for culling.
+	meshes, objects []casterBox
 }
 
 // localShadowMapCount returns how many maps the shadow of a light takes, or zero
@@ -197,36 +199,71 @@ func (r *Renderer) anyCaster(b engine.RenderBundle) bool {
 		slices.ContainsFunc(b.Objects, func(o engine.RenderObject) bool { return o.CastShadow && nativeObjectDrawable(b, o) })
 }
 
-// sceneBounds is the box of everything that a frame draws, casters and receivers.
-func (r *Renderer) sceneBounds(b engine.RenderBundle) (lo, hi [3]float32) {
+// casterBox holds a mesh with all its instances, or a world-space object. An
+// empty box, with lo above hi, belongs to one that is not drawn.
+type casterBox struct{ lo, hi [3]float32 }
+
+func emptyBox() casterBox {
 	inf := float32(math.Inf(1))
-	lo, hi = [3]float32{inf, inf, inf}, [3]float32{-inf, -inf, -inf}
-	grow := func(x, y, z, pad float32) {
-		for axis, v := range [3]float32{x, y, z} {
-			lo[axis], hi[axis] = min(lo[axis], v-pad), max(hi[axis], v+pad)
+	return casterBox{[3]float32{inf, inf, inf}, [3]float32{-inf, -inf, -inf}}
+}
+
+func (c *casterBox) grow(x, y, z, pad float32) {
+	for axis, v := range [3]float32{x, y, z} {
+		c.lo[axis], c.hi[axis] = min(c.lo[axis], v-pad), max(c.hi[axis], v+pad)
+	}
+}
+
+// outside reports whether the whole box lies behind one of the planes.
+func (c *casterBox) outside(planes *[6][4]float32) bool {
+	for _, plane := range planes {
+		distance := plane[3]
+		for axis := range 3 {
+			corner := c.lo[axis]
+			if plane[axis] > 0 {
+				corner = c.hi[axis]
+			}
+			distance += float32(plane[axis] * corner)
+		}
+		if distance < 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// sceneBounds is the box of everything that a frame draws, casters and
+// receivers. It keeps the box of each mesh and object for drawCasters.
+func (r *Renderer) sceneBounds(b engine.RenderBundle) (lo, hi [3]float32) {
+	whole := emptyBox()
+	r.local.meshes, r.local.objects = r.local.meshes[:0], r.local.objects[:0]
+	keep := func(list *[]casterBox, box casterBox) {
+		*list = append(*list, box)
+		for axis := range 3 {
+			whole.lo[axis], whole.hi[axis] = min(whole.lo[axis], box.lo[axis]), max(whole.hi[axis], box.hi[axis])
 		}
 	}
 	for i := range r.meshStates {
 		st := &r.meshStates[i]
 		transforms := b.InstancedMeshes[i].Transforms
-		if !st.drawable {
-			continue
-		}
-		for inst := 0; inst < st.instanceCount && inst*16+15 < len(transforms); inst++ {
+		box := emptyBox()
+		for inst := 0; st.drawable && inst < st.instanceCount && inst*16+15 < len(transforms); inst++ {
 			model := mat4FromFloat64(transforms[inst*16 : inst*16+16])
-			grow(model[12], model[13], model[14], instanceCullRadius(st.radius, model))
+			box.grow(model[12], model[13], model[14], instanceCullRadius(st.radius, model))
 		}
+		keep(&r.local.meshes, box)
 	}
 	for _, object := range b.Objects {
-		if !nativeObjectDrawable(b, object) {
-			continue
+		box := emptyBox()
+		if nativeObjectDrawable(b, object) {
+			start := object.VertexOffset * 3
+			for k := start; k < start+object.VertexCount*3; k += 3 {
+				box.grow(float32(b.WorldPositions[k]), float32(b.WorldPositions[k+1]), float32(b.WorldPositions[k+2]), 0)
+			}
 		}
-		start := object.VertexOffset * 3
-		for k := start; k < start+object.VertexCount*3; k += 3 {
-			grow(float32(b.WorldPositions[k]), float32(b.WorldPositions[k+1]), float32(b.WorldPositions[k+2]), 0)
-		}
+		keep(&r.local.objects, box)
 	}
-	return lo, hi
+	return whole.lo, whole.hi
 }
 
 // uploadLocalShadows makes room for the maps of this frame. A scene without them
@@ -311,15 +348,17 @@ func (r *Renderer) recordLocalShadowPasses(enc gpu.CommandEncoder, b engine.Rend
 			},
 			Label: "bundle.shadow.local",
 		})
-		r.drawCasters(pass, b, shadowGroups{m.opaque, m.masked}, false)
+		planes := extractFrustumPlanes(r.local.matrix[i])
+		r.drawCasters(pass, b, shadowGroups{m.opaque, m.masked}, false, &planes)
 		pass.End()
 	}
 	return nil
 }
 
-// drawCasters draws whole casters, without culling: all of them, or only the
-// static ones.
-func (r *Renderer) drawCasters(pass gpu.RenderPassEncoder, b engine.RenderBundle, groups shadowGroups, staticOnly bool) {
+// drawCasters draws whole casters: all of them, or only the static ones. With
+// planes it skips a mesh whose box in r.local lies outside of them. A mesh that a
+// skeleton or a compute pass moves can leave its box, so it is never skipped.
+func (r *Renderer) drawCasters(pass gpu.RenderPassEncoder, b engine.RenderBundle, groups shadowGroups, staticOnly bool, planes *[6][4]float32) {
 	pass.SetPipeline(r.shadowPipeline)
 	pass.SetBindGroup(0, groups.opaque)
 	masked := false
@@ -331,6 +370,9 @@ func (r *Renderer) drawCasters(pass gpu.RenderPassEncoder, b engine.RenderBundle
 		positions := st.prim.positions
 		if !staticOnly {
 			positions, _ = r.instancedVertexDrawSource(st, b.InstancedMeshes[i].ID)
+		}
+		if planes != nil && !st.skinned && positions == st.prim.positions && r.local.meshes[i].outside(planes) {
+			continue
 		}
 		r.bindShadowMask(pass, groups, &masked, st.mat.shadowMask, st.prim.uvs)
 		pass.SetVertexBuffer(0, positions)
@@ -349,6 +391,9 @@ func (r *Renderer) drawCasters(pass gpu.RenderPassEncoder, b engine.RenderBundle
 		positions := res.positions
 		if !staticOnly {
 			positions, _ = r.objectVertexDrawSource(key, object.ID, res.positions, res.normals)
+		}
+		if planes != nil && positions == res.positions && r.local.objects[i].outside(planes) {
+			continue
 		}
 		r.bindShadowMask(pass, groups, &masked, res.shadowMask, res.uvs)
 		pass.SetVertexBuffer(0, positions)

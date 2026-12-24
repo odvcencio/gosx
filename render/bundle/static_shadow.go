@@ -174,7 +174,7 @@ func (r *Renderer) recordStaticShadowPass(enc gpu.CommandEncoder, b engine.Rende
 		DepthStencilAttachment: &r.shadowDepthAttachment[staticShadowLayer],
 		Label:                  "bundle.shadow.static",
 	})
-	r.drawCasters(pass, b, shadowGroups{r.shadowBindGrps[staticShadowLayer], r.shadowMaskGroups[staticShadowLayer]}, true)
+	r.drawCasters(pass, b, shadowGroups{r.shadowBindGrps[staticShadowLayer], r.shadowMaskGroups[staticShadowLayer]}, true, nil)
 	pass.End()
 	return true
 }
