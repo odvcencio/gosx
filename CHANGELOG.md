@@ -188,6 +188,9 @@
 
 ### Changed
 
+- **Shadows only on meshes that ask for them in the native renderer (`render/bundle`):**
+  - A mesh, instanced mesh or model without `ReceiveShadow` stays lit inside a shadow, as in the browser. Before, the native renderer drew every shadow on every surface, and reported the setting as ignored.
+  - A program that fills `engine.RenderBundle` itself sets `ReceiveShadow` on the `RenderObject` and `RenderInstancedMesh` records that should show shadows.
 - **Packages that link less (`assetpipe`, `field`, `highlight`, `strictcheck`, `telemetry`):**
   - The KTX2 reader and writer moved from `render/bundle/ktx2` to `assetpipe/ktx2`, so asset tools no longer link a render package. The old import path still works and is deprecated.
   - `assetpipe/variantsel` no longer imports `scene/capability`. `FromBackendCaps` takes any value with `CapableBackends` and `DegradedFeatures`, two new methods of `capability.BackendCaps`, and the token functions take any string type. Existing calls compile unchanged.

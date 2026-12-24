@@ -449,6 +449,11 @@ fn rectAreaFade(dist : f32, range : f32, decay : f32) -> f32 {
   return fade;
 }
 
+// receivesShadow is false on a mesh that asks to stay out of every shadow.
+fn receivesShadow() -> bool {
+  return (u32(material.physicalParams2.w) & LOOK_NO_SHADOW) == 0u;
+}
+
 fn rectAreaLightRadiance(light : Light, P : vec3<f32>, N : vec3<f32>, V : vec3<f32>, albedo : vec3<f32>,
     roughness : f32, metalness : f32, F0 : vec3<f32>, F90 : f32, NdotV : f32) -> vec3<f32> {
   let center = light.position.xyz - P;
@@ -483,7 +488,7 @@ fn rectAreaLightRadiance(light : Light, P : vec3<f32>, N : vec3<f32>, V : vec3<f
   let highlight = (F0 * fit.amplitude.x + (vec3<f32>(F90) - F0) * fit.amplitude.y)
     * rectFormFactor(lobe * center, lobe * halfWidth, lobe * halfHeight);
   var shadow = 1.0;
-  if (light.params.z > 0.0) { shadow = sampleLocalShadow(light, P); }
+  if (light.params.z > 0.0 && receivesShadow()) { shadow = sampleLocalShadow(light, P); }
   return light.color.rgb * light.direction.w * shadow * rectAreaFade(length(center), light.color.a, light.params.x)
     * (albedo * (1.0 - metalness) * formFactor + highlight);
 }
@@ -591,6 +596,7 @@ const LOOK_BLENDED : u32 = 1u;
 const LOOK_UNLIT : u32 = 2u;
 const LOOK_ADDITIVE : u32 = 4u;
 const LOOK_DOUBLE_SIDED : u32 = 8u;
+const LOOK_NO_SHADOW : u32 = 16u;
 
 // encodeDisplay applies the sRGB transfer when the renderer decoded the authored
 // colors.
@@ -829,6 +835,7 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   if (scene.probeSH[6].w > 0.0) { directSum = baseColor * probeDiffuse(N) * ao; }
   let lightCount = min(u32(max(scene.lightParams.x, 0.0)), arrayLength(&lights));
   let shadowLightIndex = i32(scene.lightParams.y);
+  let receives = receivesShadow();
   for (var i = 0u; i < lightCount; i = i + 1u) {
     let light = lights[i];
     let kind = u32(light.position.w);
@@ -895,7 +902,9 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
     // The cascades are fitted to the light in scene.lightDir. The other lights
     // have maps of their own.
     var shadow = 1.0;
-    if (kind == 1u && i32(i) == shadowLightIndex) {
+    if (!receives) {
+      shadow = 1.0;
+    } else if (kind == 1u && i32(i) == shadowLightIndex) {
       shadow = min(sampleShadow(in.worldPos, in.viewZ), sampleStaticShadow(in.worldPos));
     } else if (light.params.z > 0.0) {
       shadow = sampleLocalShadow(light, in.worldPos);

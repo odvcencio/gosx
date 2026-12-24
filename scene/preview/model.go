@@ -268,7 +268,7 @@ func appendModelBatch(ir *scene.SceneIR, batch *scene.InstancedGLBMeshIR, pose i
 		prefix += "/pose-" + strconv.Itoa(pose)
 	}
 	for _, part := range asset.parts {
-		mesh := scene.InstancedMeshIR{ID: prefix + "/" + part.name, Kind: "gltf-mesh", Vertices: part.vertices, ReceiveShadow: true}
+		mesh := scene.InstancedMeshIR{ID: prefix + "/" + part.name, Kind: "gltf-mesh", Vertices: part.vertices}
 		fillUnset(&mesh, batch)
 		fillUnset(&mesh, &part.material)
 		tinted := false

@@ -374,6 +374,11 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 					field.Set(reflect.ValueOf(trsMatrix(0.5, 0.3, 0, 0, 0, 0, 1, 1, 1)))
 				case "CastShadow":
 					field.SetBool(false)
+				case "ReceiveShadow":
+					ir.Objects = append(ir.Objects, scene.ObjectIR{ID: "roof", Kind: "box", Width: 6, Height: 0.1, Depth: 6, Y: 1.6, CastShadow: true})
+					value = record.at(&ir)
+					base = renderProbe(t, ir)
+					value.FieldByName(name).SetBool(false)
 				case "Vertices":
 					field.Set(reflect.ValueOf(&scene.MeshVertices{Positions: []float64{-1, -1, 0, 1, -1, 0, 0, 1, 0}}))
 				default:
@@ -428,18 +433,19 @@ func TestDroppedRecordsAreReported(t *testing.T) {
 	}
 }
 
-// TestShadowRequestsThatChangeNothingAreReported covers the two shadow flags
-// whose effect depends on the other records.
+// TestShadowRequestsThatChangeNothingAreReported covers the shadow settings of
+// lights, whose effect depends on the kind of light.
 func TestShadowRequestsThatChangeNothingAreReported(t *testing.T) {
+	// ReceiveShadow used to be ignored and named here.
 	ir := probeScene()
 	base := renderProbe(t, ir)
 	ir.Objects[1].ReceiveShadow = false
 	result := renderProbe(t, ir)
-	if !bytes.Equal(result.Image.Pix, base.Image.Pix) {
-		t.Error("receiveShadow now changes the frame; remove receiveShadowIgnored")
+	if bytes.Equal(result.Image.Pix, base.Image.Pix) {
+		t.Error("the floor keeps its shadow without ReceiveShadow")
 	}
-	if message := messageFor(result, "scene.preview.object_fields_ignored"); !strings.Contains(message, "receiveShadow=false(1)") {
-		t.Errorf("receiveShadow is not named: %q", message)
+	if message := messageFor(result, "scene.preview.object_fields_ignored"); strings.Contains(message, "receiveShadow") {
+		t.Errorf("receiveShadow is drawn and must not be named: %q", message)
 	}
 
 	ir = probeScene()

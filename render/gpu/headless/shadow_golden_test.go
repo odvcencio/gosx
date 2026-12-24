@@ -93,7 +93,7 @@ func shadowScene(headingRadians float64) engine.RenderBundle {
 		InstancedMeshes: []engine.RenderInstancedMesh{
 			{
 				ID: "ground", Kind: "plane", Width: 40, Height: 40,
-				MaterialIndex: 0, InstanceCount: 1, Transforms: ground,
+				MaterialIndex: 0, InstanceCount: 1, Transforms: ground, ReceiveShadow: true,
 			},
 			{
 				ID: "casters", Kind: "cube", Size: 1.6,
