@@ -142,7 +142,7 @@ var nativeColumn = map[capability.Feature]columnCase{
 		}},
 	capability.FeatureEnvironmentMap: {
 		report: "scene.native.texture_placeholder",
-		gap:    func(ir *scene.SceneIR) { ir.Environment.EnvMap = "/studio.ktx2" },
+		gap:    func(ir *scene.SceneIR) { ir.Environment.EnvMap = "/studio.webp" },
 		works: func(t *testing.T) {
 			ir := probeScene()
 			ir.Environment.EnvMap, ir.Environment.EnvIntensity = "/studio.ktx2", 2

@@ -244,7 +244,15 @@ func nativeGPUFixtures() []nativeGPUFixture {
 		scene.Mesh{ID: "glow", Geometry: scene.BoxGeometry{Width: 1.3, Height: 1.3, Depth: 1.3}, Rotation: scene.Euler{X: 0.25, Y: 0.45}, Material: scene.StandardMaterial{Color: "#404040", Roughness: 0.8, Emissive: 0.6, EmissiveMap: texels, EmissiveColor: &[3]float64{1, 0.6, 0.3}}},
 		scene.Mesh{ID: "relief", Geometry: scene.BoxGeometry{Width: 1.3, Height: 1.3, Depth: 1.3}, Position: scene.Vec3(1.8, 0, 0), Rotation: scene.Euler{X: 0.25, Y: 0.45}, Material: scene.StandardMaterial{Color: "#b87848", Roughness: 0.8, NormalMap: texels, NormalScale: scene.Float(0.4)}},
 	)
-	return []nativeGPUFixture{{"textured", textured}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	// Metal and rough balls under a turned environment image.
+	reflected := base
+	reflected.Environment.EnvironmentMap, reflected.Environment.EnvRotation = texels, 0.6
+	reflected.Graph = scene.NewGraph(light,
+		scene.Mesh{ID: "mirror", Geometry: scene.SphereGeometry{Radius: 0.8}, Position: scene.Vec3(-1.8, 0, 0), Material: scene.StandardMaterial{Color: "#ffffff", Roughness: 0.05, Metalness: 1}},
+		scene.Mesh{ID: "satin", Geometry: scene.SphereGeometry{Radius: 0.8}, Material: scene.StandardMaterial{Color: "#ffcc88", Roughness: 0.4, Metalness: 1}},
+		scene.Mesh{ID: "chalk", Geometry: scene.SphereGeometry{Radius: 0.8}, Position: scene.Vec3(1.8, 0, 0), Material: scene.StandardMaterial{Color: "#ffffff", Roughness: 1}},
+	)
+	return []nativeGPUFixture{{"textured", textured}, {"reflected", reflected}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {

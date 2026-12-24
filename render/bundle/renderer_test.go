@@ -37,8 +37,8 @@ func TestNewBuildsAllPipelines(t *testing.T) {
 	if got := len(d.textures); got != 3 {
 		t.Errorf("expected 3 textures at construction (shadow map + 1x1 fallback + fallback env cube), got %d", got)
 	}
-	if got := len(d.samplers); got != 3 {
-		t.Errorf("expected 3 samplers (shadow + material + present), got %d", got)
+	if got := len(d.samplers); got != 4 {
+		t.Errorf("expected 4 samplers (shadow + material + environment image + present), got %d", got)
 	}
 	if got := len(d.bindGroups); got != 12 {
 		t.Errorf("expected 12 bind groups (default bone + unlit + 3 surface modes + worldLine + lit + skinned lit + 3 shadow cascades + static shadow layer), got %d", got)
@@ -146,8 +146,8 @@ func TestNewBuildsAllPipelines(t *testing.T) {
 
 	// Lit bind group (group 0) has scene, shadow, environment and light entries.
 	litBG := findBindGroup(t, d, "bundle.lit.bindgroup")
-	if got := len(litBG.desc.Entries); got != 6 {
-		t.Errorf("lit group-0 bindgroup: expected 6 entries, got %d", got)
+	if got := len(litBG.desc.Entries); got != 8 {
+		t.Errorf("lit group-0 bindgroup: expected 8 entries, got %d", got)
 	}
 	if litBG.desc.Entries[3].TextureView == nil {
 		t.Error("lit group-0 bindgroup must include environment cubemap")

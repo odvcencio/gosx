@@ -109,7 +109,8 @@ func DecodeRadiance(data []byte) (*Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	if int64(width)*int64(height) > MaxPixels {
+	// Divide, because the product of two hostile sizes can wrap around.
+	if width > MaxPixels/height {
 		return nil, fmt.Errorf("%w: %dx%d", ErrTooLarge, width, height)
 	}
 

@@ -880,18 +880,18 @@ var litDivergentTerms = []divergentTerm{
 		// Closing it requires one transport vocabulary (preferably the generated
 		// products) across native and browser, not removal of either live path.
 		id:      "environment-map",
-		effect:  "The native renderer consumes the authored raw environment cube while browser WebGPU consumes only generated split-sum IBL products, so the two surfaces can light differently.",
-		verdict: "Keep both honest paths and record the remaining carrier gap. Browser WebGPU now consumes assetpipe split-sum products, but it still does not consume the raw EnvironmentMap field that the native renderer samples.",
+		effect:  "Both read an equirectangular Environment.EnvironmentMap with one formula. Native also lights with a cube that Go code registers, and browser WebGPU with generated split-sum IBL products, which native does not read, so those scenes can light differently.",
+		verdict: "Keep both honest paths and record the remaining carrier gap: the native renderer does not load assetpipe split-sum products.",
 		goLine:  "let cubeIBL = (cubeDiffuse + envSpecular) * scene.envParams.x * scene.envParams.z * ao;",
 		jsLine:  "ambient = ibl.color * env.envIntensity;",
 	},
 	{
-		// This row records the same underived factor from the other side. The
-		// native copy carries it and the browser WebGPU copy carries nothing,
-		// so a reader who deletes the row above must still meet the factor.
+		// Both copies carry this underived factor for an equirectangular
+		// image. Only the native copy has the registered cube, which also has
+		// no prefiltered level to read.
 		id:      "environment-specular-roughness-factor",
-		effect:  "Follows from the row above. A rough native surface reflects the environment through a linear falloff instead of a prefiltered mip level, so a poster reads glossier than a split-sum fit would.",
-		verdict: "Record only. The factor is not defensible on its own, and neither is deleting it while the native path is the one backend that reads the image at all. It retires when a prefiltered cube and a BRDF lookup table land, which is the same work that closes the row above.",
+		effect:  "Follows from the row above. A rough native surface reflects a registered cube through a linear falloff instead of a prefiltered mip level, so a poster reads glossier than a split-sum fit would.",
+		verdict: "Record only. The factor is not defensible on its own, and neither is deleting it while the cube has no prefiltered levels. It retires when a prefiltered cube and a BRDF lookup table land, which is the same work that closes the row above.",
 		goLine:  "let envSpecular = textureSample(envCubeTexture, envCubeSampler, envReflect).rgb * F * (1.0 - roughness * 0.65);",
 		jsLine:  "var color = ambient + Lo + emission;",
 	},

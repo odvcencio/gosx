@@ -358,6 +358,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 	frame.Diagnostics = append(frame.Diagnostics, ignoredFieldDiagnostics(ir)...)
 
 	materialIndexes := make(map[string]int)
+	frame.Environment.EnvMap = textures.resolve(frame.Environment.EnvMap)
 	for _, object := range ir.Objects {
 		object.ParentMatrix = parentMatrix(object.ParentNode, object.ParentMatrix)
 		vertices := objectVertices(object.Vertices)

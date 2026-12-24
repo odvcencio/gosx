@@ -30,7 +30,7 @@ var Native = map[Feature]NativeNote{
 	FeatureClusteredLighting:         {NativeUnsupported, "every light is shaded for every pixel, without light clusters"},
 	FeatureComputeParts:              {NativePartial, "a program that renders many frames sees particles; a one-frame preview does not. Authored kernels, emitter shapes, alpha blending and fog are ignored"},
 	FeatureElioVFX:                   {NativeUnsupported, "the particle fountain is not simulated or drawn"},
-	FeatureEnvironmentMap:            {NativePartial, "the program must register a KTX2 cube; other sources are replaced by colors made from the file name"},
+	FeatureEnvironmentMap:            {NativePartial, "PNG, JPEG, HDR and KTX2 images light the scene; WebP and AVIF images are replaced by colors made from the file name"},
 	FeatureEnvironmentProbes:         {NativeUnsupported, "no probe data is loaded or blended"},
 	FeatureGlobalIllumination:        {NativeUnsupported, "surfaces get no light from other surfaces"},
 	FeatureGPUBVH:                    {NativeUnsupported, "no triangle tree is built, because nothing traces rays"},

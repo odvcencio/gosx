@@ -2632,8 +2632,11 @@ type sceneLighting struct {
 	// intensity, y is the rotation about Y in radians, z is one when a cubemap
 	// is authored. z stays zero for a scene with no environment map, and then
 	// the whole image-based term drops out.
-	envParams   [4]float32
-	envCube     textureBinding
+	envParams [4]float32
+	envCube   textureBinding
+	// panorama is the environment image. envParams.w is one more than its last mip
+	// level, or zero for a scene without one.
+	panorama    textureBinding
 	shadow      *Texture
 	shadowLayer int
 
@@ -2723,6 +2726,7 @@ func defaultSceneLighting() sceneLighting {
 		skyColor:     [4]float32{0.8, 0.88, 1, 1},
 		groundColor:  [4]float32{0.28, 0.24, 0.22, 1},
 		envCube:      textureBinding{layer: -1},
+		panorama:     textureBinding{layer: -1},
 		shadowLayer:  -1,
 	}
 	for i := range state.lightViewProjs {
@@ -2822,6 +2826,12 @@ func (r *RenderPassEncoder) activeLighting() sceneLighting {
 				continue
 			}
 			state.envCube = textureBinding{tex: view.owner, layer: view.layer}
+		case 6:
+			view, ok := entry.TextureView.(*TextureView)
+			if !ok || view == nil {
+				continue
+			}
+			state.panorama = textureBinding{tex: view.owner, layer: view.layer}
 		}
 	}
 	// A caller that bound a scene uniform and no light storage buffer gets the
@@ -3153,7 +3163,7 @@ func rotateEnvY(v [3]float32, radians float32) [3]float32 {
 	}
 	c := float32(det.Cos(float64(radians)))
 	s := float32(det.Sin(float64(radians)))
-	return [3]float32{float32(v[0]*c) - float32(v[2]*s), v[1], float32(v[0]*s) + float32(v[2]*c)}
+	return [3]float32{float32(v[0]*c) + float32(v[2]*s), v[1], float32(v[2]*c) - float32(v[0]*s)}
 }
 
 // The constants below are the numbers litProgram.shade shares with litWGSL in
@@ -3429,6 +3439,13 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 			cubeDiffuse := float32(diffuseEnv[i] * baseColor[i] * kD)
 			cubeSpecular := float32(specularEnv[i] * fresnel[i] * roughFade)
 			color[i] += float32((cubeDiffuse + cubeSpecular) * gain)
+		}
+	}
+
+	if l.envParams[3] > 0 {
+		light := l.panoramaLight(N, V, baseColor, f0, f90, specF0, specF90, metalness, roughness, NdotV)
+		for i := range color {
+			color[i] += float32(light[i] * ao)
 		}
 	}
 

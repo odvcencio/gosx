@@ -128,6 +128,8 @@ type Renderer struct {
 	// Shared material texture sampler (separate from the comparison sampler
 	// used for shadows; this one does anisotropic color lookup).
 	materialSampler gpu.Sampler
+	// panoramaSampler wraps around an equirectangular image and stops at its poles.
+	panoramaSampler gpu.Sampler
 	// 1x1 white fallback texture bound when a material has no Texture URL.
 	fallbackTexture     *textureResources
 	fallbackCubeTexture *textureResources
@@ -870,6 +872,15 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if b.Camera.Mode == "orthographic" {
 		orthographic = 1
 	}
+	env, err := r.environmentTexture(b.Environment.EnvMap)
+	if err != nil {
+		return err
+	}
+	envParams := environmentParams(b.Environment)
+	if env.levels > 0 {
+		envParams[2], envParams[3] = 0, float32(env.levels)
+		ambientColor, skyColor, groundColor = [4]float32{}, [4]float32{}, [4]float32{}
+	}
 	r.device.Queue().WriteBuffer(r.sceneUniformBuf, 0, r.sceneUniformBytes(sceneUniformBlock{
 		viewProj:            viewProj,
 		lightViewProjs:      cascades.viewProjs,
@@ -880,7 +891,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		skyColor:            skyColor,
 		groundColor:         groundColor,
 		cascadeSplits:       cascades.farSplits,
-		envParams:           environmentParams(b.Environment),
+		envParams:           envParams,
 		lightParams:         [4]float32{float32(lightCount), float32(shadowLightIndex), shadowPCF, orthographic},
 		staticLightViewProj: static.matrix,
 		staticParams:        staticParams,
@@ -989,7 +1000,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		}
 		r.configureNativePostFX(nativePostFX)
 	}
-	if err := r.ensureEnvironmentBindGroups(b.Environment); err != nil {
+	if err := r.bindEnvironment(env); err != nil {
 		return err
 	}
 
@@ -1976,6 +1987,15 @@ func (r *Renderer) buildMaterialSampler() error {
 		return fmt.Errorf("bundle.buildMaterialSampler: %w", err)
 	}
 	r.materialSampler = s
+	s, err = r.device.CreateSampler(gpu.SamplerDesc{
+		MagFilter: gpu.FilterLinear, MinFilter: gpu.FilterLinear, MipmapFilter: gpu.FilterLinear,
+		AddressU: gpu.AddressRepeat, AddressV: gpu.AddressClampToEdge, AddressW: gpu.AddressClampToEdge,
+		Label: "bundle.environment.sampler",
+	})
+	if err != nil {
+		return fmt.Errorf("bundle.buildMaterialSampler (environment): %w", err)
+	}
+	r.panoramaSampler = s
 	return nil
 }
 
@@ -2239,15 +2259,15 @@ func (r *Renderer) buildBindGroups() error {
 	if err != nil {
 		return fmt.Errorf("bundle.buildBindGroups (worldLine): %w", err)
 	}
-	envTex, err := r.ensureFallbackCubeTexture()
+	env, err := r.fallbackEnvironment()
 	if err != nil {
 		return fmt.Errorf("bundle.buildBindGroups (environment): %w", err)
 	}
-	lit, err := r.createLitSceneBindGroup(r.litBGLayout, envTex, "bundle.lit.bindgroup")
+	lit, err := r.createLitSceneBindGroup(r.litBGLayout, env, "bundle.lit.bindgroup")
 	if err != nil {
 		return fmt.Errorf("bundle.buildBindGroups (lit): %w", err)
 	}
-	skinnedLit, err := r.createLitSceneBindGroup(r.skinnedLitBGLayout, envTex, "bundle.lit.skinned.bindgroup")
+	skinnedLit, err := r.createLitSceneBindGroup(r.skinnedLitBGLayout, env, "bundle.lit.skinned.bindgroup")
 	if err != nil {
 		return fmt.Errorf("bundle.buildBindGroups (skinned lit): %w", err)
 	}
@@ -2272,16 +2292,18 @@ func (r *Renderer) buildBindGroups() error {
 	return nil
 }
 
-func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, envTex *textureResources, label string) (gpu.BindGroup, error) {
+func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, env environmentTextures, label string) (gpu.BindGroup, error) {
 	return r.device.CreateBindGroup(gpu.BindGroupDesc{
 		Layout: layout,
 		Entries: []gpu.BindGroupEntry{
 			{Binding: 0, Buffer: r.sceneUniformBuf, Size: sceneUniformSize},
 			{Binding: 1, TextureView: r.shadowArrayView},
 			{Binding: 2, Sampler: r.shadowSampler},
-			{Binding: 3, TextureView: envTex.view},
+			{Binding: 3, TextureView: env.cube.view},
 			{Binding: 4, Sampler: r.materialSampler},
 			{Binding: 5, Buffer: r.lightStorageBuf, Size: r.lightStorageCap * lightRecordSize},
+			{Binding: 6, TextureView: env.panorama.view},
+			{Binding: 7, Sampler: r.panoramaSampler},
 		},
 		Label: label,
 	})
@@ -2311,7 +2333,8 @@ type sceneUniformBlock struct {
 	// Cascade i covers the frustum slice [split_{i-1}, split_i] (split_{-1} =
 	// camera near). Cascade 2 extends to the camera far plane regardless.
 	cascadeSplits [4]float32
-	// envParams.x = cubemap intensity, y = Y rotation radians, z = has env.
+	// envParams.x = intensity, y = Y rotation radians, z = has a cubemap, w = one
+	// more than the last mip level of an environment image, or zero without one.
 	envParams [4]float32
 	// lightParams.x is how many records the light storage buffer holds this
 	// frame. lightParams.y is the index of the light the cascaded shadow map is

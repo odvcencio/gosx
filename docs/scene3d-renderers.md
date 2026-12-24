@@ -66,7 +66,7 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | clustered-lighting | unsupported | every light is shaded for every pixel, without light clusters |
 | compute-particles | partial | a program that renders many frames sees particles; a one-frame preview does not. Authored kernels, emitter shapes, alpha blending and fog are ignored |
 | elio-vfx | unsupported | the particle fountain is not simulated or drawn |
-| environment-map | partial | the program must register a KTX2 cube; other sources are replaced by colors made from the file name |
+| environment-map | partial | PNG, JPEG, HDR and KTX2 images light the scene; WebP and AVIF images are replaced by colors made from the file name |
 | environment-probes | unsupported | no probe data is loaded or blended |
 | global-illumination | unsupported | surfaces get no light from other surfaces |
 | gpu-bvh | unsupported | no triangle tree is built, because nothing traces rays |

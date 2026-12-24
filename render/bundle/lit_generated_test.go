@@ -54,10 +54,15 @@ import (
 // colors, which travel in unused lanes of the instance record. Double-sided
 // materials, emissive colors and normal map strength added one Material member
 // to the lit shaders and a flag test to the masked shadow caster.
+//
+// They changed for environment images, which add a 2D texture and its sampler to
+// the lit group and turn EnvRotation the way the browser does. The "reflected"
+// scene of TestNativeGPUShaderParity ran on Chrome's software WebGPU adapter
+// and not on a hardware GPU.
 func TestGeneratedLitShadersPreserveMainBytes(t *testing.T) {
 	for _, shader := range []struct{ file, constant, embedded, hash string }{
-		{"lit.wgsl", "litWGSL", litWGSL, "bd51e6fd7316f3b5b231ae48121e28fe6d414563158ee8124cbbc5754dc8afe3"},
-		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "d804226a08efbb6ee6f5a50f72a27cff57484ac20242d1c6616abc19b54b94a0"},
+		{"lit.wgsl", "litWGSL", litWGSL, "68aa73aeb9e516842e2604762846db0643773cf1567b4e9ae437de1494244e44"},
+		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "728367c5a873421c068fc39f9c2e52cf1a134f48ead267555060598ceeb1a052"},
 		{"shadow.wgsl", "shadowWGSL", shadowWGSL, "bc42134038ce7ced07f3e0a7be70b623896795bc4a006645e8cb598cc1cc8c7b"},
 		{"skinning.wgsl", "skinningWGSL / SkinningSource()", SkinningSource(), "ae3033817d6fbe0bf302a6133e512c4a06a34a419ecf4ea098a37f97ac4b633b"},
 	} {

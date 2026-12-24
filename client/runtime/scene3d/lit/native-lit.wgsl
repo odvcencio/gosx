@@ -31,7 +31,7 @@ struct Scene {
   skyColor         : vec4<f32>,
   groundColor      : vec4<f32>,
   cascadeSplits    : vec4<f32>, // xyz = view-space far distances for cascades 0/1/2
-  envParams        : vec4<f32>, // x = cubemap intensity, y = Y rotation, z = has cubemap
+  envParams        : vec4<f32>, // x = cubemap intensity, y = Y rotation, z = has cubemap, w = 1 + last mip level of an environment image, or 0
   lightParams      : vec4<f32>, // x = light count, y = shadowed light index, z = four-tap PCF, w = orthographic camera
   staticLightViewProj : mat4x4<f32>, // light view-projection of the static shadow layer
   staticParams     : vec4<f32>, // x = 1 when the static layer holds a map, y = depth bias
@@ -60,6 +60,8 @@ struct Material {
 // compile-time light cap exists. The fragment loop bounds itself with
 // arrayLength, exactly as the browser copy does.
 @group(0) @binding(5) var<storage, read> lights       : array<Light>;
+@group(0) @binding(6) var          panoramaTexture   : texture_2d<f32>;
+@group(0) @binding(7) var          panoramaSampler   : sampler;
 @group(1) @binding(0) var<uniform> material          : Material;
 @group(1) @binding(1) var          baseColorTexture  : texture_2d<f32>;
 @group(1) @binding(2) var          baseColorSampler  : sampler;
@@ -310,10 +312,33 @@ fn rotateEnvY(v : vec3<f32>, radians : f32) -> vec3<f32> {
   let c = cos(radians);
   let s = sin(radians);
   return vec3<f32>(
-    v.x * c - v.z * s,
+    v.x * c + v.z * s,
     v.y,
-    v.x * s + v.z * c,
+    -v.x * s + v.z * c,
   );
+}
+
+// samplePanorama reads the equirectangular environment image along dir.
+fn samplePanorama(dir : vec3<f32>, lod : f32) -> vec3<f32> {
+  let d = normalize(rotateEnvY(dir, scene.envParams.y));
+  let uv = vec2<f32>(atan2(d.z, d.x) / 6.283185307179586 + 0.5, 0.5 - asin(clamp(d.y, -1.0, 1.0)) / 3.141592653589793);
+  return textureSampleLevel(panoramaTexture, panoramaSampler, uv, lod).rgb;
+}
+
+// panoramaLight lights a surface from the environment image as both browser
+// renderers do: the smallest mip level is the diffuse light, and roughness picks
+// the level of the reflection. The image replaces the ambient, sky and ground
+// colors, which the renderer sets to zero.
+fn panoramaLight(N : vec3<f32>, V : vec3<f32>, NdotV : f32, baseColor : vec3<f32>, metalness : f32, roughness : f32,
+                 F0 : vec3<f32>, F90 : f32, specF0 : vec3<f32>, specF90 : f32) -> vec3<f32> {
+  let maxLod = scene.envParams.w - 1.0;
+  let grazing = pow(clamp(1.0 - NdotV, 0.0, 1.0), 5.0);
+  let F = F0 + (max(vec3<f32>((1.0 - roughness) * F90), F0) - F0) * grazing;
+  let Fdiel = specF0 + (max(vec3<f32>((1.0 - roughness) * specF90), specF0) - specF0) * grazing;
+  let kD = (1.0 - max(Fdiel.x, max(Fdiel.y, Fdiel.z))) * (1.0 - metalness);
+  let diffuse = kD * baseColor * samplePanorama(N, maxLod);
+  let specular = samplePanorama(reflect(-V, N), roughness * maxLod) * F * (1.0 - roughness * 0.65);
+  return (diffuse + specular) * scene.envParams.x;
 }
 
 // These bits are shared with render/internal/litmaps. A packed surface
@@ -692,6 +717,9 @@ fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut
   let envSpecular = textureSample(envCubeTexture, envCubeSampler, envReflect).rgb * F * (1.0 - roughness * 0.65);
   let cubeIBL = (cubeDiffuse + envSpecular) * scene.envParams.x * scene.envParams.z * ao;
   var color = direct + ambient + cubeIBL + emissive;
+  if (scene.envParams.w > 0.0) {
+    color = color + panoramaLight(N, V, NdotV, baseColor, metalness, roughness, F0, F90, specF0, specF90) * ao;
+  }
   // Clear coat: scale the lobe by 0.28, as both browser renderers do. The
   // earlier gain of 1.0 made a coated highlight about 3.6 times too bright.
   let clearcoat = clamp(material.physicalParams.x, 0.0, 1.0);
