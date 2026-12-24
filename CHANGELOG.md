@@ -9,6 +9,8 @@
 - **`det.Log2` is accurate near 1 (`det`):**
   - Just above 1 most digits of its result were wrong, and up to about 1.25 the last ones. Between 0.5 and 2 it now uses the method of Go 1.28's `math.Log2`, within 2 units in the last place.
   - Results in that range change, in the same way on every platform. Regenerate recorded values, such as replays or golden files, that depend on them.
+- **Page expressions (`route`):**
+  - Pages read their expressions from their own table again instead of a shared cache behind a lock. A page with 100 rows takes 25% less time when four processor cores render at once. `gosx dev` frees old versions of a page that uses a Go struct of its folder.
 
 ### Changed
 
