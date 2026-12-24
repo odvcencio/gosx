@@ -14,6 +14,7 @@ import (
 	"github.com/gogpu/naga/ir"
 	"github.com/gogpu/naga/valid"
 	"github.com/gogpu/naga/wgsl"
+	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/render/bundle"
 	"m31labs.dev/gosx/render/gpu"
 	"m31labs.dev/gosx/scene"
@@ -207,13 +208,27 @@ func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
 		),
 		PostFX: scene.PostFX{Effects: []scene.PostEffect{scene.TAA{}}},
 	}, preview.Options{})
-	for range 2 { // the second frame blends with the first
+	// The box is see-through. Add the other three kinds of movers.
+	solid, bent, bentSolid := frame.InstancedMeshes[0], frame.InstancedMeshes[0], frame.InstancedMeshes[0]
+	frame.Materials = append(frame.Materials, engine.RenderMaterial{Kind: "standard", Color: "#ff2000"})
+	solid.ID, solid.MaterialIndex = "solid", len(frame.Materials)-1
+	bent.ID, bent.SkinID = "bent", "rig"
+	bentSolid.ID, bentSolid.SkinID, bentSolid.MaterialIndex = "bent-solid", "rig", solid.MaterialIndex
+	frame.InstancedMeshes = append(frame.InstancedMeshes, solid, bent, bentSolid)
+	for i := range frame.InstancedMeshes {
+		frame.InstancedMeshes[i].Transforms = slices.Clone(frame.InstancedMeshes[i].Transforms)
+	}
+	for range 2 { // the second frame blends with the first, and its meshes have moved
+		for i := range frame.InstancedMeshes {
+			frame.InstancedMeshes[i].Transforms[12] += 0.1
+		}
 		if err := renderer.Frame(frame, 16, 16, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, label := range []string{"bundle.sky", "bundle.points", "bundle.sprites", "bundle.wideLine.opaque",
-		"bundle.postfx.temporal", "bundle.postfx.temporalStore", "bundle.postfx.final"} {
+		"bundle.postfx.temporal", "bundle.postfx.temporalStore", "bundle.postfx.final",
+		"bundle.motion", "bundle.motion.mask", "bundle.motion.skinned", "bundle.motion.skinned.mask"} {
 		if !device.built[label] {
 			t.Errorf("the frame builds no pipeline %s", label)
 		}

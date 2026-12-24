@@ -46,9 +46,15 @@ func init() {
 		}()
 		return promise
 	}))
-	js.Global().Set("__gosx_native_gpu_frame", funcOf(func(js.Value, []js.Value) any {
+	js.Global().Set("__gosx_native_gpu_frame", funcOf(func(_ js.Value, args []js.Value) any {
 		if renderer == nil {
 			return "native GPU fixture is not mounted"
+		}
+		// The argument moves every mesh to the right before the frame.
+		for i := range frame.InstancedMeshes {
+			for x := 12; x < len(frame.InstancedMeshes[i].Transforms); x += 16 {
+				frame.InstancedMeshes[i].Transforms[x] += args[0].Float()
+			}
 		}
 		if err := renderer.renderer.Frame(frame, width, height, 0); err != nil {
 			return err.Error()

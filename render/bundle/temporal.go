@@ -23,7 +23,7 @@ struct TemporalUniforms {
   inverseW         : vec4<f32>,   // w of the world position behind a clip position
   currentDistance  : vec4<f32>,
   previousDistance : vec4<f32>,
-  jitter           : vec4<f32>,   // shift of this frame in xy, as part of the frame
+  jitter           : vec4<f32>,   // shift of this frame in xy, as part of the frame; z is 1 when meshes moved
   params           : vec4<f32>,   // weight, clamp gamma, depth tolerance, 1 with history
 };
 
@@ -32,6 +32,7 @@ struct TemporalUniforms {
 @group(0) @binding(2) var history : texture_2d<f32>;
 @group(0) @binding(3) var historySampler : sampler;
 @group(0) @binding(4) var<uniform> temporal : TemporalUniforms;
+@group(0) @binding(5) var motionVectors : texture_2d<f32>;
 
 @vertex
 fn vs_main(@builtin(vertex_index) vid : u32) -> @builtin(position) vec4<f32> {
@@ -98,19 +99,31 @@ fn fs_main(@builtin(position) position : vec4<f32>) -> @location(0) vec4<f32> {
     return fresh;
   }
 
-  let previous = temporal.toPrevious * nearClip;
-  if (previous.w / dot(temporal.inverseW, nearClip) <= 0.0) {
-    return fresh;
+  // The way back to where the surface was, and its distance then. A mesh that
+  // moved brings its own.
+  var vector = vec4<f32>(0.0);
+  var covered = false;
+  if (temporal.jitter.z > 0.5) {
+    vector = textureLoad(motionVectors, nearPixel, 0);
+    covered = textureLoad(motionVectors, pixel, 0).w < 0.0;
   }
-  let previousUV = vec2<f32>(previous.x / previous.w * 0.5 + 0.5, 0.5 - previous.y / previous.w * 0.5);
+  var way = vector.xy;
+  var expected = vector.w;
+  if (vector.w <= 0.0 || abs(vector.z - nearest) > 0.02 * nearest + 0.02) {
+    let previous = temporal.toPrevious * nearClip;
+    if (previous.w / dot(temporal.inverseW, nearClip) <= 0.0) {
+      return fresh;
+    }
+    way = vec2<f32>(previous.x / previous.w * 0.5 + 0.5, 0.5 - previous.y / previous.w * 0.5) - nearUV;
+    expected = distanceAt(nearClip, temporal.previousDistance);
+  }
   let uv = position.xy / size;
-  let historyUV = uv + previousUV + temporal.jitter.xy - nearUV;
+  let historyUV = uv + way + temporal.jitter.xy;
   if (historyUV.x < 0.0 || historyUV.y < 0.0 || historyUV.x > 1.0 || historyUV.y > 1.0) {
     return fresh;
   }
 
   // Of the four history pixels around the point, one must show this surface.
-  let expected = distanceAt(nearClip, temporal.previousDistance);
   let base = vec2<i32>(floor(historyUV * size - 0.5));
   var closest = 1e20;
   var farthest = 0.0;
@@ -134,6 +147,10 @@ fn fs_main(@builtin(position) position : vec4<f32>) -> @location(0) vec4<f32> {
   if (farthestNow <= nearest * 1.05) {
     // Inside a surface, a change of brightness is more likely a change of light.
     weight = weight / (1.0 + abs(old.x - toYCoCg(color).x) * 8.0);
+  }
+  if (covered) {
+    // A see-through mesh moves here, and the history shows it where it was.
+    weight = weight * 0.15;
   }
   return vec4<f32>(mix(color, fromYCoCg(old), weight), nearest);
 }
@@ -176,6 +193,9 @@ type temporalLayer struct {
 	temporalStore      [2]gpu.BindGroup
 	temporalSceneView  gpu.TextureView // what the bind groups read
 	temporalDepthView  gpu.TextureView
+	temporalMotionView gpu.TextureView
+
+	motionLayer
 }
 
 type temporalCamera struct {
@@ -219,7 +239,7 @@ func (c temporalCamera) cutsHistory(next temporalCamera) bool {
 // with. The first frame and a frame after a cut draw without a shift; FXAA smooths
 // them.
 func (r *Renderer) prepareTemporal(b engine.RenderBundle, viewProj mat4, width, height int, time float64) (mat4, error) {
-	effect, asked := temporalEffect(b.PostEffects)
+	_, asked := temporalEffect(b.PostEffects)
 	r.temporalActive = asked && r.hdrFormat == gpu.FormatRGBA16Float
 	if !r.temporalActive {
 		if r.temporalPipeline != nil {
@@ -250,8 +270,21 @@ func (r *Renderer) prepareTemporal(b engine.RenderBundle, viewProj mat4, width, 
 		}
 		r.temporalJitter = [2]float32{x * 0.5, -y * 0.5}
 	}
-	r.device.Queue().WriteBuffer(r.temporalUniform, 0, r.temporalUniforms(effect, drawn))
 	return drawn, nil
+}
+
+// finishTemporal looks for meshes that moved and writes the numbers of the
+// effect, before the first pass that needs them.
+func (r *Renderer) finishTemporal(b engine.RenderBundle, drawn mat4) error {
+	if !r.temporalActive {
+		return nil
+	}
+	if err := r.prepareMotion(b, drawn); err != nil {
+		return err
+	}
+	effect, _ := temporalEffect(b.PostEffects)
+	r.device.Queue().WriteBuffer(r.temporalUniform, 0, r.temporalUniforms(effect, drawn))
+	return nil
 }
 
 func halton(index, base int) float32 {
@@ -304,6 +337,9 @@ func (r *Renderer) temporalUniforms(effect engine.RenderPostEffect, drawn mat4) 
 	copy(values[20:], current[:])
 	copy(values[24:], last[:])
 	copy(values[28:], r.temporalJitter[:])
+	if len(r.motionMovers) > 0 {
+		values[30] = 1
+	}
 	// A young history weighs as much as the frames in it.
 	weight := min(setting("historyWeight", 0.9, 0, 0.95), float32(r.temporalFrames)/float32(r.temporalFrames+1))
 	ready := float32(0)
@@ -363,7 +399,11 @@ func (r *Renderer) temporalPass(label, source, entry string, format gpu.TextureF
 }
 
 func (r *Renderer) bindTemporal(depthView gpu.TextureView) error {
-	if r.temporalSceneView == r.hdrView && r.temporalDepthView == depthView && r.temporalResolve[0] != nil {
+	vectors := r.motionViews[0]
+	if vectors == nil {
+		vectors = r.hdrView // the shader reads no vector then
+	}
+	if r.temporalSceneView == r.hdrView && r.temporalDepthView == depthView && r.temporalMotionView == vectors && r.temporalResolve[0] != nil {
 		return nil
 	}
 	r.destroyTemporalGroups()
@@ -372,6 +412,7 @@ func (r *Renderer) bindTemporal(depthView gpu.TextureView) error {
 		if r.temporalResolve[i], err = r.device.CreateBindGroup(gpu.BindGroupDesc{Layout: r.temporalPipeline.GetBindGroupLayout(0), Entries: []gpu.BindGroupEntry{
 			{Binding: 0, TextureView: r.hdrView}, {Binding: 1, TextureView: depthView}, {Binding: 2, TextureView: r.temporalViews[1-i]},
 			{Binding: 3, Sampler: r.presentSampler}, {Binding: 4, Buffer: r.temporalUniform, Size: temporalUniformSize},
+			{Binding: 5, TextureView: vectors},
 		}, Label: "bundle.postfx.temporal.bg"}); err != nil {
 			return fmt.Errorf("bundle.temporal: %w", err)
 		}
@@ -380,7 +421,7 @@ func (r *Renderer) bindTemporal(depthView gpu.TextureView) error {
 			return fmt.Errorf("bundle.temporal: %w", err)
 		}
 	}
-	r.temporalSceneView, r.temporalDepthView = r.hdrView, depthView
+	r.temporalSceneView, r.temporalDepthView, r.temporalMotionView = r.hdrView, depthView, vectors
 	return nil
 }
 
@@ -405,6 +446,7 @@ func (r *Renderer) keepTemporal() {
 		r.temporalCamera = r.temporalPending
 		r.temporalFrames++
 	}
+	r.keepMotion()
 }
 
 func (r *Renderer) destroyTemporalGroups() {
@@ -420,6 +462,7 @@ func (r *Renderer) destroyTemporalGroups() {
 
 func (r *Renderer) destroyTemporalTargets() {
 	r.destroyTemporalGroups()
+	r.destroyMotionTargets()
 	for i, texture := range r.temporalHistory {
 		if texture != nil {
 			texture.Destroy()
@@ -430,6 +473,7 @@ func (r *Renderer) destroyTemporalTargets() {
 
 func (r *Renderer) destroyTemporal() {
 	r.destroyTemporalTargets()
+	r.destroyMotion()
 	for _, pipeline := range [...]gpu.RenderPipeline{r.temporalPipeline, r.temporalCopy, r.temporalFinal} {
 		if pipeline != nil {
 			pipeline.Destroy()

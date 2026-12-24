@@ -18,7 +18,7 @@ func (r *RenderPassEncoder) resolveTemporal(dst postTarget) bool {
 	for i := range rows {
 		rows[i] = postBindVec4At(r.bindGroup, 4, i*16)
 	}
-	t := temporalResolve{color: color, depth: depth, history: history, w: dst.w, h: dst.h,
+	t := temporalResolve{color: color, depth: depth, history: history, vectors: postBindTexture(r.bindGroup, 5), w: dst.w, h: dst.h,
 		inverseW: rows[4], current: rows[5], previous: rows[6], jitter: rows[7], params: rows[8]}
 	copy(t.toPrevious[:], rows[:4])
 	for y := range dst.h {
@@ -30,7 +30,7 @@ func (r *RenderPassEncoder) resolveTemporal(dst postTarget) bool {
 }
 
 type temporalResolve struct {
-	color, depth, history                       *Texture
+	color, depth, history, vectors              *Texture
 	w, h                                        int
 	toPrevious                                  [4][4]float32 // columns
 	inverseW, current, previous, jitter, params [4]float32
@@ -92,23 +92,36 @@ func (t *temporalResolve) pixel(x, y int) [4]float32 {
 		return fresh
 	}
 
-	var previous [4]float32
-	for column, value := range nearClip {
-		for i := range previous {
-			previous[i] += float32(t.toPrevious[column][i] * value)
-		}
-	}
-	if previous[3]/dot4(t.inverseW, nearClip) <= 0 {
-		return fresh
-	}
 	w, h := float32(t.w), float32(t.h)
-	u := float32(previous[0]/previous[3]*0.5) + 0.5 + t.jitter[0] + float32(x-near[0])/w
-	v := 0.5 - float32(previous[1]/previous[3]*0.5) + t.jitter[1] + float32(y-near[1])/h
+	var vector [4]float32
+	covered := false
+	if t.jitter[2] > 0.5 && t.vectors != nil {
+		vector = readTextureHalf(t.vectors, 0, near[0], near[1])
+		covered = readTextureHalf(t.vectors, 0, x, y)[3] < 0
+	}
+	way, expected := [2]float32{vector[0], vector[1]}, vector[3]
+	if expected <= 0 || absf(vector[2]-nearest) > float32(0.02*nearest)+0.02 {
+		var previous [4]float32
+		for column, value := range nearClip {
+			for i := range previous {
+				previous[i] += float32(t.toPrevious[column][i] * value)
+			}
+		}
+		if previous[3]/dot4(t.inverseW, nearClip) <= 0 {
+			return fresh
+		}
+		way = [2]float32{
+			float32(previous[0]/previous[3]*0.5) + 0.5 - (float32(near[0])+0.5)/w,
+			0.5 - float32(previous[1]/previous[3]*0.5) - (float32(near[1])+0.5)/h,
+		}
+		expected = t.distance(nearClip, t.previous)
+	}
+	u := (float32(x)+0.5)/w + way[0] + t.jitter[0]
+	v := (float32(y)+0.5)/h + way[1] + t.jitter[1]
 	if u < 0 || v < 0 || u > 1 || v > 1 {
 		return fresh
 	}
 
-	expected := t.distance(nearClip, t.previous)
 	baseX := int(math.Floor(float64(float32(u*w) - 0.5)))
 	baseY := int(math.Floor(float64(float32(v*h) - 0.5)))
 	closest, farthest := float32(1e20), float32(0)
@@ -131,6 +144,9 @@ func (t *temporalResolve) pixel(x, y int) [4]float32 {
 	weight := float32(t.params[0] * float32(det.Exp(float64(-0.05*motion))))
 	if t.distance(t.clip(far[0], far[1], farDepth), t.current) <= float32(nearest*1.05) {
 		weight /= 1 + float32(absf(old[0]-toYCoCg(color)[0])*8)
+	}
+	if covered {
+		weight = float32(weight * 0.15)
 	}
 	kept := fromYCoCg(old)
 	return [4]float32{mix(color[0], kept[0], weight), mix(color[1], kept[1], weight), mix(color[2], kept[2], weight), nearest}

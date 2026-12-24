@@ -157,6 +157,7 @@ func (r *Renderer) prepareMeshStates(b engine.RenderBundle) error {
 		}
 		st.drawable = true
 	}
+	r.holdLastVertices()
 	r.evictMeshVertices()
 	return nil
 }

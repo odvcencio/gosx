@@ -5,6 +5,7 @@ package bundle
 import (
 	"image"
 	"math"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -226,7 +227,7 @@ func TestTemporalResourcesFollowTheEffect(t *testing.T) {
 		t.Error("the history survives another size")
 	}
 	frame(temporalScene(false), 48)
-	if r.temporalLayer != (temporalLayer{}) {
+	if !reflect.ValueOf(r.temporalLayer).IsZero() {
 		t.Errorf("the effect leaves %+v behind", r.temporalLayer)
 	}
 }
