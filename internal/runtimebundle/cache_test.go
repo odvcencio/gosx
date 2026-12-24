@@ -142,10 +142,14 @@ func TestBuilderVersionDependsOnBuilderModulesOnly(t *testing.T) {
 	}
 }
 
-// Go records no modules in the test binary of a library package, such as this
-// one, so there the key takes them from go.mod. Without that, tests keep the old
-// bundle after a bundler update.
+// Go before 1.28 records no modules in the test binary of a library package, such
+// as this one, so there the key takes them from go.mod. Without that, tests keep
+// the old bundle after a bundler update. The test takes the recorded modules
+// away, so that it checks the same path on every Go version.
 func TestRuntimeCacheInTestsFollowsGoMod(t *testing.T) {
+	read := readBuildInfo
+	readBuildInfo = func() (*debug.BuildInfo, bool) { return &debug.BuildInfo{}, true }
+	t.Cleanup(func() { readBuildInfo = read })
 	root, cacheRoot := t.TempDir(), t.TempDir()
 	f := &fixture{dir: filepath.Join(root, "client/js"), t: t}
 	for _, dir := range []string{f.path("bootstrap-src"), filepath.Dir(filepath.Join(root, LockPath))} {

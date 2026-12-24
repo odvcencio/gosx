@@ -129,16 +129,19 @@ var builderModules = []string{
 	"m31labs.dev/selena",
 }
 
+// readBuildInfo is a variable so that a test can run without recorded modules.
+var readBuildInfo = debug.ReadBuildInfo
+
 func builderVersion(moduleRoot string) string {
-	if info, ok := debug.ReadBuildInfo(); ok && len(info.Deps) > 0 {
+	if info, ok := readBuildInfo(); ok && len(info.Deps) > 0 {
 		return builderVersionWith(info.Deps)
 	}
 	goMod, _ := os.ReadFile(filepath.Join(moduleRoot, "go.mod"))
 	return builderVersionWith(requiredModules(string(goMod)))
 }
 
-// requiredModules stands in for the module list that Go leaves out of the test
-// binary of a library package: the lines of goMod that name a builder module. A
+// requiredModules stands in for the module list that Go before 1.28 leaves out
+// of the test binary of a library package: the lines of goMod that name a builder module. A
 // line is not a bare version, so such a binary never shares a key with a
 // program. In a workspace the two can link different versions.
 func requiredModules(goMod string) []*debug.Module {
