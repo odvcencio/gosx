@@ -21,7 +21,7 @@ function sceneOverlayHDRPolicy(settings?: any): any {
 // triangles. The elements take turns, and the rest keep their last answer.
 function createSceneOverlayCover() {
   const trianglesPerFrame = 100000;
-  const answers = new Map<string, any>(), poses = new WeakMap<any, Float32Array>();
+  const answers = new Map<string, any>();
   const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
   let frame = 0, turn = 0, turnFrame = 0, spent = 0, waiting = false, changed = false, scene = 0;
   let meshes: any[] | null = null, shapes = new Map<any, any>();
@@ -39,30 +39,13 @@ function createSceneOverlayCover() {
     scene = now;
   }
 
-  // posed moves the bind pose by the joints, as the skinning shaders do. The
-  // parts of a character share a skin, so each part has a buffer of its own.
-  function posed(mesh: any): Float32Array {
-    const { positions, joints, weights, count } = mesh.vertices, matrices = mesh.skin.jointMatrices;
-    const owner = mesh.resourceOwner || mesh;
-    let out = poses.get(owner);
-    if (out?.length !== count * 3) poses.set(owner, out = new Float32Array(count * 3));
-    else out.fill(0);
-    for (let i = 0; i < count * 4; i++) {
-      const weight = weights[i], m = joints[i] * 16, to = (i >> 2) * 3;
-      if (!weight || m + 16 > matrices.length) continue;
-      const x = positions[to], y = positions[to + 1], z = positions[to + 2];
-      for (let axis = 0; axis < 3; axis++) out[to + axis] += weight * (matrices[m + axis] * x + matrices[m + axis + 4] * y + matrices[m + axis + 8] * z + matrices[m + axis + 12]);
-    }
-    spent += count;
-    return out;
-  }
-
   // shapeOf is the geometry of a mesh in this frame, with a sphere around it.
   function shapeOf(mesh: any, bundle: any): any {
     let shape = shapes.get(mesh);
     if (shape) return shape;
+    const skinned = (window as any).__gosx_scene3d_api.sceneSkinnedMesh; // comes with the models
     const own = mesh.transforms || mesh.directVertices, first = own ? 0 : mesh.vertexOffset * 3;
-    const positions = (own ? mesh.skin ? posed(mesh) : mesh.vertices?.positions : bundle.worldMeshPositions) || [];
+    const positions = (own ? mesh.skin ? skinned?.positions(mesh) : mesh.vertices?.positions : bundle.worldMeshPositions) || [];
     const count = Math.min(own ? mesh.vertices?.count || 0 : mesh.vertexCount, (positions.length - first) / 3);
     const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < count * 3; i++) {
@@ -73,7 +56,7 @@ function createSceneOverlayCover() {
     const x = (low[0] + high[0]) / 2, y = (low[1] + high[1]) / 2, z = (low[2] + high[2]) / 2;
     let radius = 0;
     for (let i = first; i < first + count * 3; i += 3) radius = Math.max(radius, (positions[i] - x) ** 2 + (positions[i + 1] - y) ** 2 + (positions[i + 2] - z) ** 2);
-    spent += count / 3;
+    spent += mesh.skin ? count * 4 / 3 : count / 3;
     const indices = own && mesh.vertices.indices?.length >= 3 ? mesh.vertices.indices : null;
     shape = { positions, first, indices, total: indices ? indices.length : count, x, y, z, radius: radius * 1.0001 };
     shapes.set(mesh, shape);

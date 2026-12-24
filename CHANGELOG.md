@@ -121,6 +121,12 @@
   - The motion inspector no longer throws when a picked target leaves the page, and a saved draft that no longer fits its program can be opened and discarded.
   - An edit of a key stays on that key when another draft slot saves a new key or moves one. Before, the edit could be written to the wrong key.
   - The inspector can save to the source again. On the dev server it showed "Could not read motion source."
+- **Animated characters under the pointer (`client/runtime/scene3d`):**
+  - Hover, click and drag find an animated character where it stands and in its
+    current pose. Before, they tested the pose and the place it was modelled in.
+  - If a page follows a character with an invisible picking box, the character
+    itself can now be the nearer hit; set `pickable: false` on the character to
+    keep the box's ID.
 
 ### Changed
 

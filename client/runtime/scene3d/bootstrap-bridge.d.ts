@@ -232,6 +232,7 @@ declare var sceneLoadMotion: any;
 declare var sceneMaterialLookup: any;
 declare var sceneNormalizeEntryByKind: any;
 declare var sceneStartEntryTransition: any;
+declare function sceneTransformMeshBounds(localBounds: object, modelMatrix: ArrayLike<number> | undefined): any;
 declare var sceneTransitionBuildDelta: any;
 declare var sceneTransitionKey: any;
 declare var sceneTransitionStatePatch: any;

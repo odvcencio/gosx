@@ -769,21 +769,6 @@
     return edges;
   }
 
-  // sceneSkinnedPoint moves a bind-pose point by its four weighted joints, as
-  // the skinning shaders do.
-  function sceneSkinnedPoint(vertices, joints, index, x, y, z) {
-    let outX = 0, outY = 0, outZ = 0;
-    for (let lane = 0; lane < 4; lane += 1) {
-      const weight = vertices.weights[index * 4 + lane] || 0;
-      const m = (vertices.joints[index * 4 + lane] | 0) * 16;
-      if (!weight || m + 16 > joints.length) continue;
-      outX += weight * (joints[m] * x + joints[m + 4] * y + joints[m + 8] * z + joints[m + 12]);
-      outY += weight * (joints[m + 1] * x + joints[m + 5] * y + joints[m + 9] * z + joints[m + 13]);
-      outZ += weight * (joints[m + 2] * x + joints[m + 6] * y + joints[m + 10] * z + joints[m + 14]);
-    }
-    return { x: outX, y: outY, z: outZ };
-  }
-
   const sceneWireframeStandIns = new WeakMap();
 
   // sceneWireframeStandIn returns the line object that draws the triangle
@@ -795,13 +780,10 @@
       held = { indices: vertices.indices, count: vertices.count, edges: sceneTriangleEdges(vertices), line: {} };
       sceneWireframeStandIns.set(object, held);
     }
-    const positions = vertices.positions;
-    const joints = object.skin && vertices.joints && vertices.weights && object.skin.jointMatrices;
+    const skinned = object.skin && window.__gosx_scene3d_api.sceneSkinnedMesh;
+    const positions = skinned ? skinned.positions(object) : vertices.positions;
     const points = [];
-    for (let i = 0; i < vertices.count; i += 1) {
-      const x = positions[i * 3], y = positions[i * 3 + 1], z = positions[i * 3 + 2];
-      points.push(joints ? sceneSkinnedPoint(vertices, joints, i, x, y, z) : { x, y, z });
-    }
+    for (let i = 0; i < vertices.count; i += 1) points.push({ x: positions[i * 3], y: positions[i * 3 + 1], z: positions[i * 3 + 2] });
     return Object.assign(held.line, object, { kind: "lines", vertices: null, edgesOnly: false, points, lineSegments: held.edges });
   }
 
