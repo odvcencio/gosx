@@ -1,7 +1,9 @@
 package scene
 
 import (
+	"maps"
 	"math"
+	"slices"
 	"strings"
 
 	"m31labs.dev/gosx/internal/scenehierarchy"
@@ -177,7 +179,8 @@ func (l *graphLowerer) settleSharedIDs() {
 	for i, object := range l.objects {
 		last[object.ID] = i
 	}
-	for id, at := range l.followed {
+	for _, id := range slices.Sorted(maps.Keys(l.followed)) {
+		at := l.followed[id]
 		if last[id] == at.object {
 			continue
 		}
