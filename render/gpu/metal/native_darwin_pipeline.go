@@ -834,6 +834,10 @@ func (d *nativeDevice) CreateRenderPipeline(desc gpu.RenderPipelineDesc) (gpu.Re
 			metalCloseLibrary(framework)
 			return nil, fmt.Errorf("metal: %w: invalid depth compare", gpu.ErrInvalidDesc)
 		}
+		if desc.DepthStencil.DepthBias != 0 || desc.DepthStencil.DepthBiasSlopeScale != 0 {
+			metalCloseLibrary(framework)
+			return nil, fmt.Errorf("metal: %w: depth bias is not supported", gpu.ErrInvalidDesc)
+		}
 		metalSet(pipelineDescriptor, "setDepthAttachmentPixelFormat:", uintptr(pixel))
 		depthDesc := metalNewObject("MTLDepthStencilDescriptor")
 		if depthDesc == 0 {

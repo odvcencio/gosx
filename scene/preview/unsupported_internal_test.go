@@ -363,7 +363,22 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 					value.FieldByName("Selected").SetBool(true) // Only a selected mesh has an outline.
 					base = renderProbe(t, ir)
 				}
+				if strings.HasPrefix(name, "Overlay") {
+					// An overlay shows through a box in front, and the later of two hides the other.
+					cover := scene.ObjectIR{ID: "cover", Kind: "box", Width: 1, Height: 1, Depth: 1, Z: 1.5, Color: "#2040ff"}
+					if name == "OverlayOrder" {
+						cover.Overlay, cover.OverlayOrder = "always", 1
+						value.FieldByName("Overlay").SetString("always")
+					}
+					ir.Objects = append(ir.Objects, cover)
+					value = record.at(&ir)
+					base = renderProbe(t, ir)
+				}
 				switch name {
+				case "Overlay":
+					value.FieldByName(name).SetString("always")
+				case "OverlayOrder":
+					value.FieldByName(name).SetInt(2)
 				case "Points":
 					field.Set(reflect.ValueOf([]scene.Vector3{scene.Vec3(0, 1, 0), scene.Vec3(0, -1, 0)}))
 				case "LineSegments":

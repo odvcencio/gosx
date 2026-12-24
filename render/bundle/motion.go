@@ -216,7 +216,7 @@ func (r *Renderer) prepareMotion(b engine.RenderBundle, drawn mat4) error {
 	every := effect.Params["trackInstances"] > 0
 	for i := range r.meshStates {
 		st, mesh := &r.meshStates[i], &b.InstancedMeshes[i]
-		if !st.drawable || !st.skinned && !every && st.instanceCount != 1 || len(mesh.Transforms) < st.instanceCount*16 {
+		if !st.drawable || st.overlay != overlayNone || !st.skinned && !every && st.instanceCount != 1 || len(mesh.Transforms) < st.instanceCount*16 {
 			continue
 		}
 		if positions, _ := r.instancedVertexDrawSource(st, mesh.ID); positions != st.prim.positions {

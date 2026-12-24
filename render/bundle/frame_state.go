@@ -37,6 +37,9 @@ type meshFrameState struct {
 	fp     materialFingerprint
 	haveFP bool
 
+	// overlay takes the mesh out of the ordinary passes, see drawOverlays.
+	overlay overlayMode
+
 	// skinHash fingerprints the encoded joint indices, weights, and bind
 	// pose last uploaded for this slot. ensureSkinBuffers caches purely
 	// by slot key, so a changed skin in the same slot must evict the
@@ -137,6 +140,7 @@ func (r *Renderer) prepareMeshStates(b engine.RenderBundle) error {
 				st.haveSkinHash = true
 			}
 		}
+		st.overlay = overlayModeOf(im.Overlay)
 		fp := r.materialFPs.lookup(b.Materials, im.MaterialIndex).receiving(im.ReceiveShadow)
 		if !st.haveFP || st.mat == nil || st.fp != fp {
 			mat, err := r.ensureMaterial(fp)
@@ -375,4 +379,9 @@ func putFloat32s(dst []byte, src []float32) {
 	for i, f := range src {
 		binary.LittleEndian.PutUint32(dst[i*4:], math.Float32bits(f))
 	}
+}
+
+// solid says if the mesh draws with the opaque ones, which write depth.
+func (st *meshFrameState) solid() bool {
+	return st.drawable && st.overlay == overlayNone && !st.fp.blended()
 }

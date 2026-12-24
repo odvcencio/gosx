@@ -59,6 +59,7 @@ type Renderer struct {
 	decalLayer
 	contactLayer
 	weightedLayer
+	overlayLayer
 	smaaLayer
 	rayLayer
 	blendedLayer
@@ -807,6 +808,9 @@ func (r *Renderer) Destroy() {
 	r.earlyEdges.destroy()
 	r.destroyWeighted()
 	r.blended.destroy()
+	for i := range r.overlays {
+		r.overlays[i].destroy()
+	}
 	r.destroyReflections()
 	r.destroyOcclusion()
 	r.destroyToneCurve()
@@ -1086,6 +1090,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if err := r.prepareWeighted(b, width, height); err != nil {
 		return err
 	}
+	if err := r.prepareOverlays(b); err != nil {
+		return err
+	}
 	if err := r.prepareOcclusion(b, nativePostFX, viewProj, depthView, width, height); err != nil {
 		return err
 	}
@@ -1184,7 +1191,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		mainPass.SetBindGroup(0, r.litBindGrp)
 		for i := range r.meshStates {
 			st := &r.meshStates[i]
-			if !st.drawable || st.skinned || st.fp.blended() {
+			if !st.solid() || st.skinned {
 				continue
 			}
 			r.drawRigidMesh(mainPass, st, b.InstancedMeshes[i].ID, st.mat.bindGroup)
@@ -1194,7 +1201,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		mainPass.SetBindGroup(0, r.skinnedLitBindGrp)
 		for i := range r.meshStates {
 			st := &r.meshStates[i]
-			if !st.drawable || !st.skinned || st.fp.blended() {
+			if !st.solid() || !st.skinned {
 				continue
 			}
 			bones, err := r.meshBones(b.InstancedMeshes[i], r.skinnedLitPipeline, 0)
@@ -1244,6 +1251,13 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		}
 	}
 
+	if !r.weightedActive {
+		if err := r.drawOverlays(mainPass, b); err != nil {
+			mainPass.End()
+			return err
+		}
+	}
+
 	r.drawPoints(mainPass)
 
 	// Particles last in the main pass so they composite additively over the
@@ -1253,6 +1267,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	mainPass.End()
 
 	if err := r.recordWeighted(enc, b, viewProj, depthView); err != nil {
+		return err
+	}
+	if err := r.recordOverlays(enc, b, depthView); err != nil {
 		return err
 	}
 

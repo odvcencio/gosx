@@ -509,6 +509,10 @@ type RenderInstancedMesh struct {
 	// the cascades. See scene.Mesh.StaticShadow.
 	StaticShadow  bool `json:"staticShadow,omitempty"`
 	ReceiveShadow bool `json:"receiveShadow,omitempty"`
+	// Overlay is "always" or "bias" for a mesh that draws over the rest of the
+	// scene, by OverlayOrder. See scene.OverlayMode.
+	Overlay      string `json:"overlay,omitempty"`
+	OverlayOrder int    `json:"overlayOrder,omitempty"`
 	// Vertices replaces the built-in shape that Kind and the sizes name.
 	Vertices *RenderMeshVertices `json:"vertices,omitempty"`
 }

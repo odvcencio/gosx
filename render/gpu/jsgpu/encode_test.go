@@ -237,6 +237,10 @@ func TestEncodeDepthStencilCarriesCompareAndWrite(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("encodeDepthStencil produced\n %#v\nwant\n %#v", got, want)
 	}
+	biased := encodeDepthStencil(gpu.DepthStencilState{DepthBias: -2000, DepthBiasSlopeScale: -2})
+	if biased["depthBias"] != int32(-2000) || biased["depthBiasSlopeScale"] != float32(-2) {
+		t.Errorf("encodeDepthStencil lost the depth bias: %#v", biased)
+	}
 }
 
 func TestEncodeCompareNamesEveryFunction(t *testing.T) {

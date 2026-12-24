@@ -137,7 +137,7 @@ func (r *Renderer) drawBlendedMeshes(pass gpu.RenderPassEncoder, b engine.Render
 	if err := r.bindLitVariant(&r.blended, "blended", b.Environment); err != nil {
 		return err
 	}
-	return r.drawBlended(pass, b, &r.blended)
+	return r.drawBlended(pass, b, r.blendedDraws, &r.blended)
 }
 
 // collectBlended lists the see-through meshes of one kind in r.blendedDraws, the
@@ -148,7 +148,7 @@ func (r *Renderer) collectBlended(b engine.RenderBundle, viewProj mat4, additive
 		return fp.blended() && (fp.look&lookAdditive != 0) == additive
 	}
 	for i := range r.meshStates {
-		if st := &r.meshStates[i]; st.drawable && wanted(&st.fp) {
+		if st := &r.meshStates[i]; st.drawable && st.overlay == overlayNone && wanted(&st.fp) {
 			draws = append(draws, blendedDraw{
 				depth: transformsDepth(viewProj, b.InstancedMeshes[i].Transforms, st.center), index: i, id: b.InstancedMeshes[i].ID, fp: st.fp,
 			})
@@ -175,12 +175,21 @@ func (r *Renderer) collectBlended(b engine.RenderBundle, viewProj mat4, additive
 	return len(draws)
 }
 
-// drawBlended draws r.blendedDraws with the pipelines of v. The material holds bind
-// groups for those of r.blended.
-func (r *Renderer) drawBlended(pass gpu.RenderPassEncoder, b engine.RenderBundle, v *litVariant) error {
+// drawBlended draws meshes with the pipelines of v. The material holds bind groups
+// for those of r.blended.
+func (r *Renderer) drawBlended(pass gpu.RenderPassEncoder, b engine.RenderBundle, draws []blendedDraw, v *litVariant) error {
+	name, use := "", blendedBones
+	switch v {
+	case &r.weighted:
+		name, use = "weighted", weightedBones
+	case &r.overlays[overlayAlways-1]:
+		name, use = overlayVariantName(overlayAlways), overlayAlwaysBones
+	case &r.overlays[overlayBias-1]:
+		name, use = overlayVariantName(overlayBias), overlayBiasBones
+	}
 	var current gpu.RenderPipeline
-	for i := range r.blendedDraws {
-		draw := &r.blendedDraws[i]
+	for i := range draws {
+		draw := &draws[i]
 		skinned := !draw.object && r.meshStates[draw.index].skinned
 		pipeline, scene := v.rigid, v.rigidScene
 		if skinned {
@@ -193,10 +202,8 @@ func (r *Renderer) drawBlended(pass gpu.RenderPassEncoder, b engine.RenderBundle
 		}
 		var material gpu.BindGroup
 		var err error
-		use := blendedBones
-		if v == &r.weighted {
-			use = weightedBones
-			if material, err = r.variantMaterial(v, "weighted", draw.fp, skinned); err != nil {
+		if name != "" {
+			if material, err = r.variantMaterial(v, name, draw.fp, skinned); err != nil {
 				return err
 			}
 		} else if !draw.object {

@@ -321,7 +321,8 @@ func (d *Device) CreateRenderPipeline(desc gpu.RenderPipelineDesc) (gpu.RenderPi
 	if desc.DepthStencil != nil {
 		depth := desc.DepthStencil
 		native.DepthStencil = &wgpu.DepthStencilState{Format: textureFormat(depth.Format),
-			DepthWriteEnabled: depth.DepthWriteEnabled, DepthCompare: compareFunctions[depth.DepthCompare]}
+			DepthWriteEnabled: depth.DepthWriteEnabled, DepthCompare: compareFunctions[depth.DepthCompare],
+			DepthBias: depth.DepthBias, DepthBiasSlopeScale: depth.DepthBiasSlopeScale}
 	}
 	layout, err := d.createLayout(desc.Label, stages...)
 	if err != nil {

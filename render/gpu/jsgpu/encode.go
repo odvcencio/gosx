@@ -284,11 +284,15 @@ func encodeWriteMask(m gpu.ColorWriteMask) int {
 }
 
 func encodeDepthStencil(ds gpu.DepthStencilState) map[string]any {
-	return map[string]any{
+	out := map[string]any{
 		"format":            encodeTextureFormat(ds.Format),
 		"depthWriteEnabled": ds.DepthWriteEnabled,
 		"depthCompare":      encodeCompare(ds.DepthCompare),
 	}
+	if ds.DepthBias != 0 || ds.DepthBiasSlopeScale != 0 {
+		out["depthBias"], out["depthBiasSlopeScale"] = ds.DepthBias, ds.DepthBiasSlopeScale
+	}
+	return out
 }
 
 func encodeCompare(c gpu.CompareFunc) string {

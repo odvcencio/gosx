@@ -1057,8 +1057,11 @@ type rasterTarget struct {
 	depthLayer   int
 	depthCompare gpu.CompareFunc
 	depthWrite   bool
-	width        int
-	height       int
+	// depthBias and depthSlope are the bias of the pipeline.
+	depthBias  int32
+	depthSlope float32
+	width      int
+	height     int
 }
 
 // instanceRecordStride is the byte size of one InstanceRecord in the cull
@@ -1504,7 +1507,9 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	}
 	// The blended pipelines run the same shader. Their descriptor holds what
 	// differs: the blend state and the depth write.
-	label = strings.TrimSuffix(label, ".blended")
+	for _, variant := range [...]string{".blended", ".overlay.always", ".overlay.bias"} {
+		label = strings.TrimSuffix(label, variant)
+	}
 	label, normalsOnly := strings.CutSuffix(label, ".normals")
 	label, weighted := strings.CutSuffix(label, ".weighted")
 	if label != "bundle.unlit" && label != "bundle.lit" && label != "bundle.lit.skinned" && label != "bundle.shadow" {
@@ -2065,6 +2070,8 @@ func (r *RenderPassEncoder) depthRasterTarget() (rasterTarget, bool) {
 		depthLayer:   view.layer,
 		depthCompare: r.pipeline.desc.DepthStencil.DepthCompare,
 		depthWrite:   r.pipeline.desc.DepthStencil.DepthWriteEnabled,
+		depthBias:    r.pipeline.desc.DepthStencil.DepthBias,
+		depthSlope:   r.pipeline.desc.DepthStencil.DepthBiasSlopeScale,
 		texLayer:     -1,
 		idLayer:      -1,
 		width:        view.owner.width,
@@ -2086,6 +2093,7 @@ func (r *RenderPassEncoder) attachDepth(target *rasterTarget) {
 	target.depthLayer = view.layer
 	target.depthCompare = r.pipeline.desc.DepthStencil.DepthCompare
 	target.depthWrite = r.pipeline.desc.DepthStencil.DepthWriteEnabled
+	target.depthBias, target.depthSlope = r.pipeline.desc.DepthStencil.DepthBias, r.pipeline.desc.DepthStencil.DepthBiasSlopeScale
 }
 
 func (r *RenderPassEncoder) attachID(target *rasterTarget) {
@@ -3983,6 +3991,7 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 	if maxX < minX || maxY < minY {
 		return
 	}
+	bias := target.triangleBias(pts, [3]float32{verts[0].depth, verts[1].depth, verts[2].depth}, area)
 	for y := minY; y <= maxY; y++ {
 		for x := minX; x <= maxX; x++ {
 			p := [2]float32{float32(x) + 0.5, float32(y) + 0.5}
@@ -3996,6 +4005,9 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 			w1 /= area
 			w2 /= area
 			depth := float32(verts[0].depth*w0) + float32(verts[1].depth*w1) + float32(verts[2].depth*w2)
+			if bias != 0 && !pointOutsideClip(depth) {
+				depth = min(max(depth+bias, -1), 1)
+			}
 			if !depthPasses(target, x, y, depth) {
 				continue
 			}

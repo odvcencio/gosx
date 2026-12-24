@@ -401,7 +401,22 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 	graded := settled
 	graded.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.Bloom{Threshold: 0.4, Strength: 0.8}, scene.Tonemap{Mode: scene.TonemapReinhard, Exposure: 1.5},
 		scene.ColorGrade{Exposure: 1, Contrast: 1.2, Saturation: 1.3}, scene.Vignette{Intensity: 1}, scene.FXAA{}, scene.Sharpen{Strength: 1}, scene.Grain{Intensity: 0.05}}}
-	return []nativeGPUFixture{{"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	// Overlay meshes behind a wall, except for the last one, which lies too far behind it.
+	overlays := base
+	over := func(mesh scene.Mesh, mode scene.OverlayMode, order int) scene.Mesh {
+		mesh.Overlay, mesh.OverlayOrder = mode, order
+		return mesh
+	}
+	tile := func(id string, x, z float64) scene.Mesh {
+		return scene.Mesh{ID: id, Geometry: scene.BoxGeometry{Width: 0.8, Height: 0.8, Depth: 0.02}, Position: scene.Vector3{X: x, Y: -0.8, Z: z}, Material: material}
+	}
+	overlays.Graph = scene.NewGraph(light,
+		scene.Mesh{ID: "wall", Geometry: scene.BoxGeometry{Width: 6, Height: 4, Depth: 0.2}, Material: scene.StandardMaterial{Color: "#406080", Roughness: 0.8}},
+		over(mover("box", -1.4, 0.8, -1, material), scene.OverlayAlways, 1),
+		over(mover("skinned-box", 0.2, 0.8, -1, scene.StandardMaterial{Color: "#40c0ff", Roughness: 0.8}), scene.OverlayAlways, 1),
+		over(mover("glass", 1, 0.6, -1.5, scene.StandardMaterial{Color: "#ffffff", Opacity: scene.Float(0.5)}), scene.OverlayAlways, 2),
+		over(tile("close", -1, 0.075), scene.OverlayBias, 0), over(tile("far", 1, -0.05), scene.OverlayBias, 0))
+	return []nativeGPUFixture{{"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {

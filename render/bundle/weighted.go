@@ -204,7 +204,7 @@ func (r *Renderer) recordWeighted(enc gpu.CommandEncoder, b engine.RenderBundle,
 	}
 	r.weightedDepth = gpu.RenderPassDepthStencilAttachment{View: depthView, DepthLoadOp: gpu.LoadOpLoad, DepthStoreOp: gpu.StoreOpStore, DepthClearValue: 1}
 	pass := enc.BeginRenderPass(gpu.RenderPassDesc{ColorAttachments: r.weightedColors[:], DepthStencilAttachment: &r.weightedDepth, Label: "bundle.weighted"})
-	err := r.drawBlended(pass, b, &r.weighted)
+	err := r.drawBlended(pass, b, r.blendedDraws, &r.weighted)
 	pass.End()
 	if err != nil {
 		return err

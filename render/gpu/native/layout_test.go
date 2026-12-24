@@ -220,6 +220,12 @@ func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
 	bent.ID, bent.SkinID = "bent", "rig"
 	bentSolid.ID, bentSolid.SkinID, bentSolid.MaterialIndex = "bent-solid", "rig", solid.MaterialIndex
 	frame.InstancedMeshes = append(frame.InstancedMeshes, solid, bent, bentSolid)
+	for _, mode := range []string{"always", "bias"} {
+		over, bentOver := solid, bentSolid
+		over.ID, over.Overlay = "over-"+mode, mode
+		bentOver.ID, bentOver.Overlay = "bent-over-"+mode, mode
+		frame.InstancedMeshes = append(frame.InstancedMeshes, over, bentOver)
+	}
 	for i := range frame.InstancedMeshes {
 		frame.InstancedMeshes[i].Transforms = slices.Clone(frame.InstancedMeshes[i].Transforms)
 	}
@@ -240,6 +246,7 @@ func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, label := range []string{"bundle.postfx.contacts", "bundle.postfx.sharpen", "bundle.postfx.edges", "bundle.postfx.grain", "bundle.motionBlur.velocity", "bundle.motionBlur.tiles", "bundle.motionBlur.neighbors", "bundle.postfx.motionBlur", "bundle.lit.weighted", "bundle.lit.skinned.weighted", "bundle.weighted.over", "bundle.godRays.trace", "bundle.postfx.godRays", "bundle.smaa.edges", "bundle.smaa.weights", "bundle.postfx.smaa",
+		"bundle.lit.overlay.always", "bundle.lit.overlay.bias", "bundle.lit.skinned.overlay.always", "bundle.lit.skinned.overlay.bias",
 		"bundle.decals", "bundle.decals.multiply", "bundle.sky", "bundle.points", "bundle.sprites", "bundle.wideLine.opaque",
 		"bundle.postfx.temporal", "bundle.postfx.temporalStore", "bundle.postfx.final",
 		"bundle.motion", "bundle.motion.mask", "bundle.motion.skinned", "bundle.motion.skinned.mask",
