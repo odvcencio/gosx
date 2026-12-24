@@ -51,7 +51,9 @@ case "$1" in
   test "$#" = 4 && test "$2" = edit && test "$3" = -replace
   printf '%s\n' "$4" > "$FAKE_TOOLS/mod-edit.log"
   ;;
- run) shift 2; exec "$FAKE_TOOLS/gosx" "$@" ;;
+ run)
+  if [ "$2" = ./internal/toolcache ]; then printf '%s\n' "$FAKE_TOOLS"; exit 0; fi
+  shift 2; exec "$FAKE_TOOLS/gosx" "$@" ;;
  *) exit 98 ;;
 esac
 GO

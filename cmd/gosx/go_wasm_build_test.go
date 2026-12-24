@@ -92,6 +92,7 @@ func TestGoWASMBuildRejectsMissingNonMainAndEscapingPackages(t *testing.T) {
 
 func TestGoWASMBuildCompilesHashesCompressesAndReports(t *testing.T) {
 	sizeTestCompressor(t)
+	usePrivateRuntimeCache(t) // Its sidecars are written here, not by an earlier run.
 	dir := t.TempDir()
 	t.Chdir(t.TempDir()) // Project and relative output have different parents.
 	mustWriteFile(t, filepath.Join(dir, "go.mod"), "module example.com/browser\n\ngo 1.24\n")

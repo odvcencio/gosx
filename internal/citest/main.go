@@ -140,7 +140,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: citest verify | unit <0|1|2> | race <0..3> | cli <0|1|2> | cli-race <0|1|2> | browser <0..7> | browser-nightly <0|1> | list <unit|cli|race|full-race> | test <unit|race|full-race|ouroboros-race>")
+		return errors.New("usage: citest verify | unit <0|1|2> | race <0..3> | cli <0|1|2> | cli-race <0|1|2> | browser <0..9> | browser-nightly <0|1> | list <unit|cli|race|full-race> | test <unit|race|full-race|ouroboros-race>")
 	}
 
 	goBinary := os.Getenv("GOSX_CI_GO")
@@ -939,27 +939,29 @@ func shardSizes(shards [][]string) string {
 }
 
 // cliLayout: lane 0 also runs the documentation example tests, the tutorial
-// build and the docs-site compile (about 160s), so it takes the smaller share.
+// build and the docs-site compile (about 250s), so it takes the smaller share.
 //
-// Pins spread the eight production-build tests that each take 90-230s; the hash
-// leaves them lumpy (run 37910090971: lane 0 ran 582s of tests, lane 1 313s).
-// Seconds are the measured test durations from that run. Re-measure with the
-// -v output of a full run before moving a pin.
+// The six tests in lane 1 build the same TinyGo runtime. Only the first one in a
+// process compiles it (reuseCompiledRuntime), so keep them in one lane: each
+// further lane with one of them repeats more than a minute of work.
 //
-// The first two pins keep two export builds of 21s and 28s out of lane 2, which
-// has the most work.
-var cliLayout = shardLayout{name: "CLI", cutoffs: []int{28, 64}, pins: map[string]int{
-	"TestRunExportWritesOutFolderWithoutPrecompressedCopiesAndSingleFile": 0,
-	"TestRunExportWritesStaticBundleForStarterApp":                        1,
+// Seconds are means of ci runs 51603627753, 51611967592 and 51618260950, less the
+// compiles that the tests no longer repeat. Measure again from the -v output of a
+// full run before moving a pin.
+var cliLayout = shardLayout{name: "CLI", cutoffs: []int{10, 20}, pins: map[string]int{
+	"TestRunInitStrictFormsBuildAndServe": 0, // 28s
 
-	"TestRunBuildProdPreservesFileModuleHooksInStaticExport": 0, // 214s
-	"TestRunBuildProdPrerenderDisabledKeepsServerAndAssets":  0, // 163s
-	"TestDefaultBuildWritesProductionStarterBundle":          1, // 229s
-	"TestControllerInputAssetsAcrossBuildModes":              1, // 194s
-	"TestRunInitStrictFormsBuildAndServe":                    1, //  89s
-	"TestExportStagesExternalFileCSS":                        2, // 187s
-	"TestRunBuildRelocatedBundleRendersSiblingFragment":      2, // 167s
-	"TestRunBuildProdHandlesRelativeProjectDir":              2, // 128s
+	"TestRunBuildRelocatedBundleRendersSiblingFragment":      1, // 173s
+	"TestRunBuildProdPreservesFileModuleHooksInStaticExport": 1, // 48s
+	"TestRuntimeCacheMatchesEveryCommittedOutput":            1, // 24s
+	"TestControllerInputAssetsAcrossBuildModes":              1, // 15s
+	"TestRunBuildProdPrerenderDisabledKeepsServerAndAssets":  1, // 11s
+	"TestRunBuildProdHandlesRelativeProjectDir":              1, // 10s
+	"TestRunInitStarterFormPrerenderAndCSRF":                 1, // 9s
+	"TestRunBuildProdSkipsLoadAndActionsUnlessOptedIn":       1, // 6s
+
+	"TestDefaultBuildWritesProductionStarterBundle": 2, // 74s
+	"TestCompiledPagesCorpus":                       2, // 44s
 }}
 
 // raceCLILayout splits the same tests for the race detector, which slows them
@@ -985,109 +987,97 @@ var raceCLILayout = shardLayout{name: "cli-race", cutoffs: []int{38, 68}, pins: 
 }}
 
 // browserLayout: shard 0 also runs the Ouroboros media smoke, the perf driver
-// tests and the perf budget gate (about 250s), so it takes the smaller share.
+// tests and the perf budget gate (about 300s), so it takes the smaller share.
 //
-// Seconds are means of ci runs 51535296440, 51540364784, 51549299392 and
-// 51560866131, over the runs that have the test. The pins bring each job to about
-// 13 minutes of tests; the limit is 30. Tests of startProductionDocsApp stay in
-// one shard, because the first of them in a job builds the production docs, which
-// takes 4 to 5.5 minutes.
-var browserLayout = shardLayout{name: "browser", cutoffs: []int{12, 25, 38, 50, 62, 75, 88}, pins: map[string]int{
-	"TestScene3DValueSettings":                            0, // 104s
-	"TestScene3DCommandTurnsOnAChunkFoundThroughTheIndex": 0, // 80s
-	"TestWaterRendererLifecycle":                          0, // 54s
-	"TestDOFGatherOnGPU":                                  0, // 43s
-	"TestManagedFormFeedbackAfterRedirect":                0, // 37s
-	"TestScene3DDisplayWedge":                             0, // 24s
-	"TestFirstCompleteFrameOnGPU":                         0, // 23s
-	"TestScene3DXRSkyPixels":                              0, // 20s
-	"TestScene3DRadianceCascadesLampPixels":               0, // 12s
+// Seconds are means of ci runs 51603627753, 51611967592 and 51618260950, less the
+// work that the tests no longer repeat. The pins bring each job to about 11
+// minutes of tests; the limit is 30. Shard 1 has the production builds: the first
+// one compiles the TinyGo runtime, about 90s, and builds the production docs, and
+// the others reuse both. Shard 2 has the tests of gosx dev on the docs site,
+// whose first start compresses the WASM module of the site.
+var browserLayout = shardLayout{name: "browser", cutoffs: []int{10, 20, 30, 40, 50, 60, 70, 80, 90}, pins: map[string]int{
+	"TestScene3DInstancedShadowFacePixels": 0, // 79s
+	"TestScene3DSplatSettings":             0, // 55s
+	"TestScene3DPostEffectsKeepBrightness": 0, // 37s
+	"TestScene3DMirrorGlassPixels":         0, // 14s
+	"TestScene3DOpticsAgXPixels":           0, // 14s
 
-	"TestDocsGalleryInitializesPageOwnedDemoScripts":  1, // 294s
-	"TestScene3DViewsPixels":                          1, // 120s
-	"TestScene3DPipelineIDBCache":                     1, // 54s
-	"TestGameStressSmoke":                             1, // 53s; too slow when it runs first on a cold machine, so it follows the docs tests
-	"TestScene3DOutputSettings":                       1, // 52s
-	"TestOrreryReducedMotionDisablesToggleTruthfully": 1, // 38s
-	"TestColdDevRuntimeHydratesAndRejectsTampering":   1, // 34s
-	"TestScene3DStreamSettingsLive":                   1, // 23s
-	"TestScene3DXRStereoPixels":                       1, // 20s
-	"TestScene3DMirrorGlassPixels":                    1, // 15s
-	"TestDocsHomeSceneCanvasesStayBounded":            1, // 6s
-	"TestPlaygroundCounterHydratesAndUpdates":         1, // 3s
-	"TestMotionMaterialProgramShips":                  1, // 2s
-	"TestPlaygroundDirectLoadMetadataAndMobileHeader": 1, // 2s
+	"TestDeferredIslandsHydrate":                           1, // 236s
+	"TestDocsGalleryInitializesPageOwnedDemoScripts":       1, // 116s
+	"TestPrefixedProductionBuild":                          1, // 37s
+	"TestProductionBuildHydratesStrictIsland":              1, // 24s
+	"TestProductionBuildRunsMixedTinyGoAndStandardGoWASM":  1, // 23s
+	"TestScene3DVisBufferShadowPixels":                     1, // 21s
+	"TestProductionBuildLoadsNavigationAndRuntimeOnDemand": 1, // 14s
+	"TestProductionBuildHydratesIslandsAcrossFiles":        1, // 12s
+	"TestScene3DXRStereoPixels":                            1, // 10s
+	"TestScene3DSharpenPixels":                             1, // 10s
+	"TestDocsHomeSceneCanvasesStayBounded":                 1, // 5s
+	"TestPlaygroundCounterHydratesAndUpdates":              1, // 3s
+	"TestMotionMaterialProgramShips":                       1, // 2s
+	"TestPlaygroundDirectLoadMetadataAndMobileHeader":      1, // 2s
 
-	"TestProductionBuildHydratesStrictIsland":               2, // 154s
-	"TestScene3DSelenaSettings":                             2, // 153s
-	"TestScene3DFoliagePixelsOnWebGPU":                      2, // 142s
-	"TestScene3DInstancedShadowFacePixels":                  2, // 82s
-	"TestDocsMobileNavigationWorksWithoutDisclosureRuntime": 2, // 74s
-	"TestScene3DSWRasterWatertight":                         2, // 44s
-	"TestDocsAccessibilityInvariants":                       2, // 42s
-	"TestScene3DClusteredLightPixels":                       2, // 28s
-	"TestScene3DMotionModelsAndIR":                          2, // 25s
-	"TestShippedWebGLShaderVariantsLinkAndDraw":             2, // 23s
+	"TestScene3DShadowsMatchAfterLiveUpdate":                2, // 76s
+	"TestGameStressSmoke":                                   2, // 49s; too slow when it runs first on a cold machine, so it follows the docs tests
+	"TestScene3DOutputSettings":                             2, // 49s
+	"TestDocsRoomsDemoPlaysAFullRoundWithABot":              2, // 38s
+	"TestWaterRendererLifecycle":                            2, // 37s
+	"TestDocsSiteServes":                                    2, // 28s
+	"TestOrreryDeclarativeAnimationPauseResume":             2, // 27s
+	"TestMotionSpinAnimates":                                2, // 25s
+	"TestWaterUnsupportedHonesty":                           2, // 22s
+	"TestMotionMaterialProgramDev":                          2, // 21s
+	"TestScene3DRadianceCascadesLampPixels":                 2, // 14s
+	"TestDocsRendererBenchControlsRemainVisible":            2, // 14s
+	"TestScene3DSWRasterPixels":                             2, // 13s
+	"TestDocsMobileNavigationWorksWithoutDisclosureRuntime": 2, // 12s
+	"TestOrreryReducedMotionDisablesToggleTruthfully":       2, // 12s
+	"TestDocsAccessibilityInvariants":                       2, // 11s
+	"TestWebGPUHonestyGate":                                 2, // 11s
+	"TestDocsScenePosterDemoLayouts":                        2, // 8s
+	"TestWaterPixelParitySnapshot":                          2, // 0s
 
-	"TestDeferredIslandsHydrate":                             3, // 223s
-	"TestProductionBuildLoadsNavigationAndRuntimeOnDemand":   3, // 142s
-	"TestScene3DInstanceSettings":                            3, // 84s
-	"TestScene3DGPUDrivenPixels":                             3, // 77s
-	"TestScene3DPostSettings":                                3, // 75s
-	"TestScene3DSplatSettings":                               3, // 48s
-	"TestDocsSiteServes":                                     3, // 42s
-	"TestDeclarativeTransferAutoScrollTouchWithSmoothScroll": 3, // 27s
-	"TestLit2DUnlitPresentWithClasses":                       3, // 27s
+	"TestScene3DWarmupCounts":                             3, // 242s
+	"TestScene3DCommandTurnsOnAChunkFoundThroughTheIndex": 3, // 100s
+	"TestScene3DGPUDrivenPixels":                          3, // 93s
+	"TestScene3DOceanFileLoadsWithTheOcean":               3, // 55s
+	"TestScene3DClusteredLightPixels":                     3, // 38s
 
-	"TestScene3DTracedSettings":                 4, // 282s
-	"TestScene3DLazyFeaturesOnWebGPU":           4, // 117s
-	"TestScene3DEffectSettings":                 4, // 102s
-	"TestScene3DSplatLiveSettings":              4, // 64s
-	"TestOrreryDeclarativeAnimationPauseResume": 4, // 53s
-	"TestMotionMaterialProgramDev":              4, // 40s
-	"TestScene3DPostEffectsKeepBrightness":      4, // 36s
-	"TestScene3DWaterWakesRoundedPool":          4, // 25s
-	"TestScene3DPostSettingsLive":               4, // 23s
-	"TestScene3DOpticsAgXPixels":                4, // 13s
-	"TestScene3DSWRasterPixels":                 4, // 13s
+	"TestScene3DShadowSettings":                       4, // 217s
+	"TestScene3DInstanceSettings":                     4, // 109s
+	"TestScene3DSplatLiveSettings":                    4, // 66s
+	"TestScene3DOffscreenWorkerPixels":                4, // 51s
+	"TestScene3DClusterHierarchyStaysWithinItsMemory": 4, // 30s
 
-	"TestScene3DShadowSettings":                      5, // 176s
-	"TestPrefixedProductionBuild":                    5, // 138s
-	"TestScene3DNightSkyDrawsStarsMoonAndMoonlitSea": 5, // 83s
-	"TestScene3DShadowsMatchAfterLiveUpdate":         5, // 64s
-	"TestScene3DMotionCommands":                      5, // 54s
-	"TestMotionSpinAnimates":                         5, // 41s
-	"TestScene3DObjectBatchPixels":                   5, // 32s
-	"TestAnimationGraphCharacterOnTheGPU":            5, // 30s
-	"TestScene3DOutputShadowCadence":                 5, // 25s
-	"TestScene3DStudioProbePixels":                   5, // 21s
-	"TestStandardMaterialShadowOnGPU":                5, // 20s
-	"TestScene3DSelenaParticlesOnlyPixels":           5, // 4s
+	"TestScene3DFoliagePixelsOnWebGPU":        5, // 149s
+	"TestScene3DLazyPixels":                   5, // 141s
+	"TestScene3DValueSettings":                5, // 121s
+	"TestScene3DClusterHierarchyCastsShadows": 5, // 72s
+	"TestShaderWarmupRemovesFirstUseHitches":  5, // 46s
 
-	"TestProductionBuildHydratesIslandsAcrossFiles": 6, // 199s
-	"TestScene3DLightSettings":                      6, // 114s
-	"TestScene3DLazyPixels":                         6, // 100s
-	"TestScene3DStreamSettings":                     6, // 64s
-	"TestScene3DOceanFileLoadsWithTheOcean":         6, // 47s
-	"TestWaterUnsupportedHonesty":                   6, // 42s
-	"TestAnimationPairedLODMascotOnTheGPU":          6, // 30s
-	"TestGameKitBrowserAdapters":                    6, // 25s
-	"TestScene3DShadowAtlasRedrawsMovedTiles":       6, // 20s
-	"TestScene3DVisBufferShadowPixels":              6, // 19s
-	"TestScene3DVisBufferMeshPixels":                6, // 15s
-	"TestScene3DSharpenPixels":                      6, // 9s
+	"TestScene3DSelenaSettings":     6, // 167s
+	"TestScene3DEffectSettings":     6, // 113s
+	"TestScene3DStreamSettings":     6, // 66s
+	"TestScene3DSWRasterWatertight": 6, // 48s
+	"TestScene3DObjectBatchPixels":  6, // 37s
+	"TestScene3DStudioProbePixels":  6, // 26s
 
-	"TestProductionBuildRunsMixedTinyGoAndStandardGoWASM": 7, // 209s
-	"TestDocsRoomsDemoPlaysAFullRoundWithABot":            7, // 109s
-	"TestDocsScenePosterDemoLayouts":                      7, // 96s
-	"TestDocsRendererBenchControlsRemainVisible":          7, // 64s
-	"TestScene3DOffscreenWorkerPixels":                    7, // 54s
-	"TestShaderWarmupRemovesFirstUseHitches":              7, // 53s
-	"TestWebGPUHonestyGate":                               7, // 40s
-	"TestScene3DSelenaPostChainGlowPixels":                7, // 31s
-	"TestScene3DMotionSettings":                           7, // 24s
-	"TestScene3DShadowMapSizeFollowsTheSceneCap":          7, // 22s
-	"TestScene3DSelenaPostChainHighlightPixels":           7, // 13s
+	"TestScene3DLazyFeaturesOnWebGPU":                    7, // 127s
+	"TestScene3DViewsPixels":                             7, // 102s
+	"TestScene3DNightSkyDrawsStarsMoonAndMoonlitSea":     7, // 97s
+	"TestScene3DClusterHierarchyMovedCopyTakesItsShadow": 7, // 50s
+	"TestScene3DVisBufferMeshPixels":                     7, // 17s
+
+	"TestScene3DTracedSettings":            8, // 379s
+	"TestScene3DMotionCommands":            8, // 54s
+	"TestScene3DWaterWakesRoundedPool":     8, // 28s
+	"TestScene3DSelenaParticlesOnlyPixels": 8, // 4s
+
+	"TestScene3DLightSettings":                  9, // 141s
+	"TestScene3DPostSettings":                   9, // 99s
+	"TestScene3DPipelineIDBCache":               9, // 53s
+	"TestScene3DXRSkyPixels":                    9, // 26s
+	"TestScene3DSelenaPostChainHighlightPixels": 9, // 13s
 }}
 
 const (

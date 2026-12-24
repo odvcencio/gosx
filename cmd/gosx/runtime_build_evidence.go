@@ -173,40 +173,25 @@ func RunBuildRuntimeWithOptions(outDir string, opts buildRuntimeOptions) error {
 
 	optimize := runtimeNewWASMOptimizer()
 	targets := runtimeBuildTargets()
-	for targetIndex, target := range targets {
-		outputPath := filepath.Join(buildOutDir, target.file)
-		if err := runtimeBuildTinyGoWASM(gosxRoot, gosxRoot, outputPath, tinygoPath, target.tags...); err != nil {
-			recordRuntimeBuildFailure(evidence, targets, targetIndex, target, err, canonical, buildOutDir, outDir, gosxRoot)
-			return fmt.Errorf("build %s runtime with TinyGo: %w", target.label, err)
+	builds := make([]runtimeTargetBuild, len(targets))
+	tasks := make([]func() error, len(targets))
+	for i, target := range targets {
+		tasks[i] = func() error {
+			return builds[i].run(target, filepath.Join(buildOutDir, target.file), gosxRoot, tinygoPath, shim, optimize)
 		}
-		if err := validateTinyGoWASMExec(shim, buildOutDir); err != nil {
-			recordRuntimeBuildFailure(evidence, targets, targetIndex, target, err, canonical, buildOutDir, outDir, gosxRoot)
-			return fmt.Errorf("validate TinyGo wasm_exec.js after %s build: %w", target.label, err)
-		}
-		optimized, err := optimize(outputPath)
+	}
+	// The variants compile side by side and are reported in target order.
+	for i, err := range runRuntimeBuildTasks(tasks) {
+		target, build := targets[i], builds[i]
 		if err != nil {
-			recordRuntimeBuildFailure(evidence, targets, targetIndex, target, err, canonical, buildOutDir, outDir, gosxRoot)
-			return fmt.Errorf("optimize %s runtime: %w", target.label, err)
+			recordRuntimeBuildFailure(evidence, targets, i, target, errors.Unwrap(err), canonical, buildOutDir, outDir, gosxRoot)
+			return err
 		}
-		if optimized {
+		if build.optimized {
 			fmt.Printf("Applied wasm-opt -Oz (%s)\n", target.label)
 		}
-		data, err := os.ReadFile(outputPath)
-		if err != nil {
-			recordRuntimeBuildFailure(evidence, targets, targetIndex, target, err, canonical, buildOutDir, outDir, gosxRoot)
-			return fmt.Errorf("read %s runtime: %w", target.label, err)
-		}
-		if err := writeCompressedSidecarsIfSmaller(outputPath, data); err != nil {
-			recordRuntimeBuildFailure(evidence, targets, targetIndex, target, err, canonical, buildOutDir, outDir, gosxRoot)
-			return fmt.Errorf("write %s runtime compression sidecars: %w", target.label, err)
-		}
-		metrics, err := runtimeMetricsForFile(outputPath)
-		if err != nil {
-			recordRuntimeBuildFailure(evidence, targets, targetIndex, target, err, canonical, buildOutDir, outDir, gosxRoot)
-			return fmt.Errorf("measure %s runtime: %w", target.label, err)
-		}
-		evidence.Variants = append(evidence.Variants, measuredRuntimeVariant(target, metrics, evidence, optimized, shim, canonical))
-		fmt.Printf("%s (%d bytes)\n", target.file, len(data))
+		evidence.Variants = append(evidence.Variants, measuredRuntimeVariant(target, build.metrics, evidence, build.optimized, shim, canonical))
+		fmt.Printf("%s (%d bytes)\n", target.file, build.size)
 	}
 	if err := validateTinyGoWASMExec(shim, buildOutDir); err != nil {
 		return fmt.Errorf("validate TinyGo wasm_exec.js before runtime output completion: %w", err)
@@ -232,6 +217,40 @@ func RunBuildRuntimeWithOptions(outDir string, opts buildRuntimeOptions) error {
 		}
 		// The temporary path was renamed to outDir and the receipt is durable.
 		tempBuildDir = ""
+	}
+	return nil
+}
+
+type runtimeTargetBuild struct {
+	optimized bool
+	size      int
+	metrics   ouroboros.AssetMetrics
+}
+
+// run builds, optimizes, compresses and measures one variant. An error wraps
+// its cause directly, which is what the evidence records.
+func (b *runtimeTargetBuild) run(target runtimeBuildTarget, outputPath, gosxRoot, tinygoPath string, shim runtimeShimPublication, optimize func(string) (bool, error)) error {
+	if err := runtimeBuildTinyGoWASM(gosxRoot, gosxRoot, outputPath, tinygoPath, target.tags...); err != nil {
+		return fmt.Errorf("build %s runtime with TinyGo: %w", target.label, err)
+	}
+	if err := validateTinyGoWASMExec(shim, filepath.Dir(outputPath)); err != nil {
+		return fmt.Errorf("validate TinyGo wasm_exec.js after %s build: %w", target.label, err)
+	}
+	var err error
+	if b.optimized, err = optimize(outputPath); err != nil {
+		return fmt.Errorf("optimize %s runtime: %w", target.label, err)
+	}
+	data, err := os.ReadFile(outputPath)
+	if err != nil {
+		return fmt.Errorf("read %s runtime: %w", target.label, err)
+	}
+	b.size = len(data)
+	// Not from the sidecar cache: the WASM size gate measures these files.
+	if err := writeCompressedSidecarsIfSmaller(outputPath, data); err != nil {
+		return fmt.Errorf("write %s runtime compression sidecars: %w", target.label, err)
+	}
+	if b.metrics, err = runtimeMetricsForFile(outputPath); err != nil {
+		return fmt.Errorf("measure %s runtime: %w", target.label, err)
 	}
 	return nil
 }

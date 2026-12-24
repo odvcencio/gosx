@@ -57,7 +57,7 @@ func TestProductionBuildLoadsNavigationAndRuntimeOnDemand(t *testing.T) {
 	chrome := e2eChromePath(t)
 	root := e2eRepoRoot(t)
 	work := t.TempDir()
-	gosxBin := filepath.Join(work, "gosx")
+	gosxBin := gosxDevBinary(t, root)
 	app := filepath.Join(work, "app")
 	run := func(dir, name string, args ...string) string {
 		command := exec.Command(name, args...)
@@ -69,7 +69,6 @@ func TestProductionBuildLoadsNavigationAndRuntimeOnDemand(t *testing.T) {
 		}
 		return string(output)
 	}
-	run(root, "go", "build", "-o", gosxBin, "./cmd/gosx")
 	run(work, gosxBin, "init", app, "--module", "example.com/ondemand")
 	run(app, "go", "mod", "edit", "-replace", "m31labs.dev/gosx="+root)
 	write := func(rel string, body []byte) {
@@ -90,7 +89,9 @@ func TestProductionBuildLoadsNavigationAndRuntimeOnDemand(t *testing.T) {
 	}
 	write("app/plain/page.gsx", []byte(onDemandPlainPage))
 	write("app/vmcounter/page.gsx", []byte(onDemandVMPage))
-	run(app, gosxBin, "build", "--prod", ".")
+	if output, err := productionBuild(t, app, ".").CombinedOutput(); err != nil {
+		t.Fatalf("gosx build --prod: %v\n%s", err, output)
+	}
 
 	port := freeE2EPort(t)
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)

@@ -76,6 +76,7 @@ func TestRunBuildProdPrerenderDisabledKeepsServerAndAssets(t *testing.T) {
 	if raceDetectorEnabled {
 		t.Skip("production compiler subprocess is covered by the CLI partition")
 	}
+	reuseCompiledRuntime(t)
 	dir := filepath.Join(t.TempDir(), "authenticated-app")
 	if err := RunInit(dir, "example.com/authenticated-app", ""); err != nil {
 		t.Fatal(err)

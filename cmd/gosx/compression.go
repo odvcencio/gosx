@@ -19,7 +19,8 @@ func writeTextSidecars(root string, policy bundlepolicy.Config) error {
 	if _, err := os.Stat(root); os.IsNotExist(err) {
 		return nil
 	}
-	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+	var tasks []func() error
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -65,23 +66,49 @@ func writeTextSidecars(root string, policy bundlepolicy.Config) error {
 		if !httpcompress.Compressible(contentType) {
 			return nil
 		}
-		data, err := os.ReadFile(path)
+		tasks = append(tasks, func() error {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if err := writeAllowedSidecars(path, policyPath, data, policy); err != nil {
+				return fmt.Errorf("compress %s: %w", path, err)
+			}
+			return nil
+		})
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, err := range runRuntimeBuildTasks(tasks) {
 		if err != nil {
 			return err
 		}
-		for _, variant := range []struct {
-			ext   string
-			write func(string, []byte) error
-		}{{".br", writeBrotliSidecarIfSmaller}, {".gz", writeGzipSidecarIfSmaller}} {
-			if bundlepolicy.IsExcluded(policyPath+variant.ext, policy.Exclude) {
-				err = removeFileIfExists(path + variant.ext)
-			} else {
-				err = variant.write(path, data)
-			}
-			if err != nil {
-				return fmt.Errorf("compress %s: %w", path, err)
-			}
+	}
+	return nil
+}
+
+// writeAllowedSidecars writes the sidecars of one file and removes those that
+// the policy excludes.
+func writeAllowedSidecars(path, policyPath string, data []byte, policy bundlepolicy.Config) error {
+	noBrotli := bundlepolicy.IsExcluded(policyPath+".br", policy.Exclude)
+	noGzip := bundlepolicy.IsExcluded(policyPath+".gz", policy.Exclude)
+	if !noBrotli && !noGzip {
+		return writeSidecarsIfSmaller(path, data)
+	}
+	for _, variant := range []struct {
+		ext      string
+		excluded bool
+		write    func(string, []byte) error
+	}{{".br", noBrotli, writeBrotliSidecarIfSmaller}, {".gz", noGzip, writeGzipSidecarIfSmaller}} {
+		write := variant.write
+		if variant.excluded {
+			write = func(path string, _ []byte) error { return removeFileIfExists(path + variant.ext) }
 		}
-		return nil
-	})
+		if err := write(path, data); err != nil {
+			return err
+		}
+	}
+	return nil
 }
