@@ -6,9 +6,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"m31labs.dev/gosx/runtimetest"
 )
 
 func TestRunBuildProdSkipsLoadAndActionsUnlessOptedIn(t *testing.T) {
+	runtimetest.Root(t) // Compiles the shared runtime JavaScript outside the race detector.
 	dir := filepath.Join(t.TempDir(), "safe-export")
 	if err := RunInit(dir, "example.com/safe-export", ""); err != nil {
 		t.Fatal(err)

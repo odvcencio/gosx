@@ -140,7 +140,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: citest verify | unit <0|1|2> | race <0..3> | cli <0|1|2> | cli-race <0..4> | browser <0..7> | browser-nightly <0|1> | list <unit|cli|race|full-race> | test <unit|race|full-race|ouroboros-race>")
+		return errors.New("usage: citest verify | unit <0|1|2> | race <0..3> | cli <0|1|2> | cli-race <0|1|2> | browser <0..7> | browser-nightly <0|1> | list <unit|cli|race|full-race> | test <unit|race|full-race|ouroboros-race>")
 	}
 
 	goBinary := os.Getenv("GOSX_CI_GO")
@@ -964,38 +964,34 @@ var cliLayout = shardLayout{name: "CLI", cutoffs: []int{28, 64}, pins: map[strin
 
 // raceCLILayout splits the same tests for the race detector, which slows them
 // unevenly: compression in the test process takes about ten times as long, while
-// the compilers that the tests start take the same time. Seconds are means of
-// ci runs 51535296440, 51540364784, 51549299392 and 51560866131, over the runs
-// that have the test.
-var raceCLILayout = shardLayout{name: "cli-race", cutoffs: []int{20, 40, 60, 80}, pins: map[string]int{
-	"TestExportStagesExternalFileCSS":                0, // 270s
-	"TestDevRuntimeManifestBindsEveryStagedAsset":    0, // 230s
-	"TestGoWASMBuildTagsApplyToDiscoveryAndWASMOnly": 0, // 81s
+// the compilers that the tests start take the same time. Seconds are those of
+// main run 51560866131, less the runtime compiles that the tests no longer
+// repeat. Six tests of lane 2 call t.Parallel and overlap only in one process.
+var raceCLILayout = shardLayout{name: "cli-race", cutoffs: []int{38, 68}, pins: map[string]int{
+	"TestRunBuildProdSkipsLoadAndActionsUnlessOptedIn": 0, // 255s
+	"TestBuildLeavesExcludedFoldersOutOfTheArtifact":   0, // 95s
 
-	"TestRunExportWritesStaticBundleForStarterApp":              1, // 277s
-	"TestRuntimeCacheMatchesEveryCommittedOutput":               1, // 241s
-	"TestGoWASMOnlyBuildSkipsApplicationAndPreservesFullOutput": 1, // 42s
+	"TestRuntimeCacheMatchesEveryCommittedOutput":       1, // 293s
+	"TestGoWASMBuildCompilesHashesCompressesAndReports": 1, // 138s
 
-	"TestBuildLeavesExcludedFoldersOutOfTheArtifact": 2, // 608s
-	"TestRunCheckAcceptsDocsAppPages":                2, // 35s
-
-	"TestRunBuildProdSkipsLoadAndActionsUnlessOptedIn": 3, // 495s
-	"TestGoWASMBuildTagsSelectSource":                  3, // 91s
-	"TestInitTemplatesTeachStrictSyntax":               3, // 37s
-
-	"TestRunExportWritesOutFolderWithoutPrecompressedCopiesAndSingleFile": 4, // 300s
-	"TestGoWASMBuildCompilesHashesCompressesAndReports":                   4, // 136s
-	"TestCompiledPagesCorpus":                                             4, // 97s
-	"TestGoWASMOnlyCustomOutputAndMissingConfig":                          4, // 46s
+	"TestCompiledPagesCorpus":                                             2, // 109s
+	"TestGoWASMBuildTagsSelectSource":                                     2, // 107s
+	"TestGoWASMBuildTagsApplyToDiscoveryAndWASMOnly":                      2, // 83s
+	"TestRunExportWritesOutFolderWithoutPrecompressedCopiesAndSingleFile": 2, // 74s
+	"TestGoWASMOnlyCustomOutputAndMissingConfig":                          2, // 54s
+	"TestGoWASMOnlyBuildSkipsApplicationAndPreservesFullOutput":           2, // 54s
+	"TestInitTemplatesTeachStrictSyntax":                                  2, // 45s
+	"TestRunCheckAcceptsDocsAppPages":                                     2, // 42s
 }}
 
 // browserLayout: shard 0 also runs the Ouroboros media smoke, the perf driver
 // tests and the perf budget gate (about 250s), so it takes the smaller share.
 //
-// Seconds are means of the runs that raceCLILayout names. The pins bring each
-// job to about 13 minutes of tests; the limit is 30. Tests of
-// startProductionDocsApp stay in one shard, because the first of them in a job
-// builds the production docs, which takes 4 to 5.5 minutes.
+// Seconds are means of ci runs 51535296440, 51540364784, 51549299392 and
+// 51560866131, over the runs that have the test. The pins bring each job to about
+// 13 minutes of tests; the limit is 30. Tests of startProductionDocsApp stay in
+// one shard, because the first of them in a job builds the production docs, which
+// takes 4 to 5.5 minutes.
 var browserLayout = shardLayout{name: "browser", cutoffs: []int{12, 25, 38, 50, 62, 75, 88}, pins: map[string]int{
 	"TestScene3DValueSettings":                            0, // 104s
 	"TestScene3DCommandTurnsOnAChunkFoundThroughTheIndex": 0, // 80s

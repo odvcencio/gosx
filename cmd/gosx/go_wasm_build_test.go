@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"m31labs.dev/gosx/runtimetest"
@@ -227,8 +228,7 @@ func TestGoWASMProductionBuildArguments(t *testing.T) {
 }
 
 func TestGoWASMOnlyBuildSkipsApplicationAndPreservesFullOutput(t *testing.T) {
-	sizeTestCompressor(t)
-	t.Setenv("GOSX_SKIP_VERSION_CHECK", "1")
+	t.Parallel()
 	dir := t.TempDir()
 	mustWriteFile(t, filepath.Join(dir, "go.mod"), "module example.com/module-only\n\ngo 1.24\n")
 	mustWriteFile(t, filepath.Join(dir, "gosx.config.json"), `{"build":{"goWASM":{"controls":"./cmd/browser"},"hooks":{"pre":["exit 72"],"post":["exit 73"]}}}`)
@@ -270,7 +270,7 @@ func TestGoWASMOnlyBuildSkipsApplicationAndPreservesFullOutput(t *testing.T) {
 }
 
 func TestGoWASMOnlyCustomOutputAndMissingConfig(t *testing.T) {
-	t.Setenv("GOSX_SKIP_VERSION_CHECK", "1")
+	t.Parallel()
 	dir := t.TempDir()
 	mustWriteFile(t, filepath.Join(dir, "go.mod"), "module example.com/module-only\n\ngo 1.24\n")
 	mustWriteFile(t, filepath.Join(dir, "gosx.config.json"), `{}`)
@@ -280,7 +280,6 @@ func TestGoWASMOnlyCustomOutputAndMissingConfig(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "dist")); !os.IsNotExist(err) {
 		t.Fatal("unconfigured module-only build created output")
 	}
-	sizeTestCompressor(t)
 	mustWriteFile(t, filepath.Join(dir, "gosx.config.json"), `{"build":{"goWASM":{"controls":"."}}}`)
 	mustWriteFile(t, filepath.Join(dir, "main.go"), "package main\nfunc main(){}\n")
 	output := filepath.Join(t.TempDir(), "staged-modules")
@@ -343,6 +342,7 @@ func TestGoWASMModuleBuildArgsTags(t *testing.T) {
 }
 
 func TestGoWASMBuildTagsSelectSource(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	mustWriteFile(t, filepath.Join(dir, "go.mod"), "module example.com/tagged\n\ngo 1.24\n")
 	mustWriteFile(t, filepath.Join(dir, "cmd", "app", "on.go"), "//go:build foo\n\npackage main\n\nconst marker = \"TAGGED-MARKER-ON-7f3a\"\n")
@@ -352,15 +352,23 @@ func TestGoWASMBuildTagsSelectSource(t *testing.T) {
 	build := func(out string, tags ...string) string {
 		assets, err := buildGoWASMAssetsWithOptions(dir, filepath.Join(dir, out), entries, false, tags...)
 		if err != nil {
-			t.Fatal(err)
+			t.Error(err)
+			return ""
 		}
 		data, err := os.ReadFile(filepath.Join(dir, out, "assets", "go-wasm", assets["app"].File))
 		if err != nil {
-			t.Fatal(err)
+			t.Error(err)
 		}
 		return string(data)
 	}
-	plain, tagged := build("plain"), build("tagged", "foo")
+	var plain, tagged string
+	var builds sync.WaitGroup
+	builds.Go(func() { plain = build("plain") })
+	builds.Go(func() { tagged = build("tagged", "foo") })
+	builds.Wait()
+	if t.Failed() {
+		return
+	}
 	if !strings.Contains(tagged, "TAGGED-MARKER-ON-7f3a") || strings.Contains(tagged, "TAGGED-MARKER-OFF-9c1d") {
 		t.Fatal("tagged build did not select the foo source")
 	}
@@ -370,8 +378,7 @@ func TestGoWASMBuildTagsSelectSource(t *testing.T) {
 }
 
 func TestGoWASMBuildTagsApplyToDiscoveryAndWASMOnly(t *testing.T) {
-	sizeTestCompressor(t)
-	t.Setenv("GOSX_SKIP_VERSION_CHECK", "1")
+	t.Parallel()
 	dir := t.TempDir()
 	mustWriteFile(t, filepath.Join(dir, "go.mod"), "module example.com/tag-only\n\ngo 1.24\n")
 	mustWriteFile(t, filepath.Join(dir, "gosx.config.json"), `{"build":{"goWASM":{"app":"./cmd/app"}}}`)

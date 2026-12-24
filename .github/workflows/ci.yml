@@ -565,8 +565,8 @@ jobs:
       - name: Full repository race tests
         run: make test-race RACE_SHARD=${{ matrix.shard }}
 
-  # go-race-cli: the CLI package under the race detector, in five name shards. In
-  # one process it hit the 60-minute package alarm: compression in the tests is
+  # go-race-cli: the CLI package under the race detector, in three name shards.
+  # In one process it hit the 60-minute package alarm: compression in the tests is
   # about ten times slower under the race detector.
   # Pull requests run the focused test-race-pr suite, which leaves out cmd/gosx.
   go-race-cli:
@@ -576,7 +576,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4]
+        shard: [0, 1, 2]
 
     steps:
       - name: Check out repository

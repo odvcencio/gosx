@@ -445,6 +445,7 @@ var legacyPropsDeclaration = regexp.MustCompile(`(?m)^func\s+[A-Z]\w*\(\s*props\
 // TestInitTemplatesTeachStrictSyntax guards decision D3 from the v0.60.0
 // re-examination: neither scaffold may teach syntax the README deprecates.
 func TestInitTemplatesTeachStrictSyntax(t *testing.T) {
+	t.Parallel()
 	for _, template := range []string{"app", "docs"} {
 		t.Run(template, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), template)
