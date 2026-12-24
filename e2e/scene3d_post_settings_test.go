@@ -5,6 +5,7 @@ package e2e
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -76,6 +77,36 @@ func darkensToTheWall(without, with image.Image) error {
 		return fmt.Errorf("the darkest row of the corner loses %.1f, want at least 43", deepest)
 	}
 	return nil
+}
+
+// reachesTheWall wants the row of a gray floor that touches a brown wall to change at
+// least half as much as the rows below it. With the direction of the wall the effect
+// leaves that row alone, which shows as a line.
+func reachesTheWall(without, with image.Image) error {
+	change := func(y int) float64 { // in blue, which the wall has least of
+		sum := 0
+		for x := 100; x < 220; x++ {
+			sum += int(pixel8(without, x, y)[2]) - int(pixel8(with, x, y)[2])
+		}
+		return float64(sum) / 120
+	}
+	wall := false
+	for y := range settingHeight - 6 {
+		p := pixel8(without, 160, y)
+		if brown := int(p[0])-int(p[2]) > 30; brown || !wall {
+			wall = wall || brown
+			continue // the sky, then the wall
+		}
+		deepest := 0.0
+		for next := y + 1; next < y+6; next++ {
+			deepest = max(deepest, change(next))
+		}
+		if first := change(y); deepest < 10 || first < deepest/2 {
+			return fmt.Errorf("the row at the wall changes by %.1f and those below by up to %.1f, want at least half of 10 or more", first, deepest)
+		}
+		return nil
+	}
+	return errors.New("no floor in the picture")
 }
 
 // keepsThinWires wants wires two pixels wide, far in front of a wall, to keep their
@@ -213,6 +244,17 @@ func TestScene3DPostSettings(t *testing.T) {
 		p := low(effects...)
 		p.Graph = scene.NewGraph(box("floor", [3]float64{20, 0.2, 14}, scene.Vector3{Y: -0.1}, flat("#808080", 0.9, 0)),
 			box("wall", [3]float64{20, 1.2, 0.2}, scene.Vector3{Y: 0.6}, flat("#808080", 0.9, 0)))
+		return p
+	}
+	// A smooth floor in front of a brown wall, with the light behind the wall.
+	skirting := func(height float64, effects ...scene.PostEffect) scene.Props {
+		p := room(effects...)
+		p.Camera = scene.PerspectiveCamera{Position: scene.Vector3{Y: height, Z: 5}, Rotation: scene.Euler{X: -0.16 * height}, FOV: 50, Near: 0.1, Far: 50}
+		p.Environment.AmbientIntensity = 0.4
+		p.Graph = scene.NewGraph(
+			scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 1.5, Direction: scene.Vector3{Y: -1, Z: 0.4}},
+			box("floor", [3]float64{20, 0.2, 14}, scene.Vector3{Y: -0.1}, flat("#808080", 0.1, 0)),
+			box("wall", [3]float64{20, 1.2, 0.2}, scene.Vector3{Y: 0.6}, flat("#c08040", 0.9, 0)))
 		return p
 	}
 	// Wires about two pixels wide in front of the back wall.
@@ -359,6 +401,8 @@ func TestScene3DPostSettings(t *testing.T) {
 		{name: "ssao-slices-steps", without: room(scene.SSAO{Radius: 24, Intensity: 1.6, Slices: 1, Steps: 2, BilateralBlur: scene.Zero}),
 			with: room(scene.SSAO{Radius: 24, Intensity: 1.6, Slices: 8, Steps: 12}), check: changesPixels(300, 4), moving: true},
 		{name: "ssr", without: mirror(), with: mirror(scene.SSR{Thickness: 0.5, Intensity: 2}), check: reflects(below, 28)},
+		{name: "ssr-wall-line", without: skirting(0.85), with: skirting(0.85, scene.SSR{MaxDistance: 6}), check: reachesTheWall},
+		{name: "contact-shadows-wall-line", without: skirting(1.2), with: skirting(1.2, scene.ContactShadows{Distance: 1.5, Thickness: 0.8, Intensity: 0.9}), check: reachesTheWall},
 		{name: "wboit", without: panes(), with: panes(scene.WBOIT{}), check: changesPixels(2000, 8)},
 		{name: "wboit-opacity", without: panes(scene.WBOIT{}), with: panes(scene.WBOIT{Opacity: 0.3}), check: changesPixels(2000, 8)},
 		{name: "glare", without: lamp(scene.OpticsConfig{}), with: lamp(scene.OpticsConfig{Glare: true, GlareStrength: 1.5, AnamorphicGlare: 1}), check: changesPixels(200, 6)},

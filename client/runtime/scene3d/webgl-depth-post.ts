@@ -11,17 +11,17 @@ vec3 postViewPosition(vec2 uv, float depth) {
     return vec3((ndc.xy * w - u_projection[2].xy * z - u_projection[3].xy) /
                 vec2(u_projection[0][0], u_projection[1][1]), z);
 }
+float postDepth(vec2 uv) { return texture(u_depthTexture, uv).r; }
+// The step to the neighbor on the side where the depths form a straight line, as on a flat surface: the nearer one can lie on a
+// wall behind the last floor pixel. A wire two pixels wide bends alike on both sides, and there its own pixel is the nearer one.
+vec3 postViewStep(vec2 uv, vec2 t, vec3 p) {
+    vec2 a = uv - t, b = uv + t; float d = postDepth(uv), before = postDepth(a), after = postDepth(b), bendA = abs(2.0 * before - postDepth(a - t) - d), bendB = abs(2.0 * after - postDepth(b + t) - d);
+    bool nearer = abs(bendA - bendB) <= 0.2 * max(bendA, bendB) ? abs(after - d) < abs(before - d) : bendB < bendA;
+    return min(a.x, a.y) < 0.0 || (max(b.x, b.y) < 1.0 && nearer) ? postViewPosition(b, after) - p : p - postViewPosition(a, before);
+}
 vec3 postViewNormal(vec2 uv, vec3 p) {
-    vec2 t = 1.0 / vec2(textureSize(u_depthTexture, 0));
-    vec3 l = postViewPosition(uv - vec2(t.x, 0), texture(u_depthTexture, uv - vec2(t.x, 0)).r);
-    vec3 r = postViewPosition(uv + vec2(t.x, 0), texture(u_depthTexture, uv + vec2(t.x, 0)).r);
-    vec3 b = postViewPosition(uv - vec2(0, t.y), texture(u_depthTexture, uv - vec2(0, t.y)).r);
-    vec3 a = postViewPosition(uv + vec2(0, t.y), texture(u_depthTexture, uv + vec2(0, t.y)).r);
-    vec3 dx = abs(r.z - p.z) < abs(p.z - l.z) ? r - p : p - l;
-    vec3 dy = abs(a.z - p.z) < abs(p.z - b.z) ? a - p : p - b;
-    vec3 n = cross(dx, dy);
-    n /= max(length(n), 0.000001);
-    vec3 viewRay = u_projection[2][3] == 0.0 ? vec3(0, 0, -1) : p;
+    vec2 t = 1.0 / vec2(textureSize(u_depthTexture, 0)); vec3 n = cross(postViewStep(uv, vec2(t.x, 0), p), postViewStep(uv, vec2(0, t.y), p));
+    n /= max(length(n), 0.000001); vec3 viewRay = u_projection[2][3] == 0.0 ? vec3(0, 0, -1) : p;
     return dot(n, viewRay) > 0.0 ? -n : n;
 }`;
 

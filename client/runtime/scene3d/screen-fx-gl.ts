@@ -41,24 +41,6 @@ uniform vec4 u_settings; // radius, intensity, bias, falloff
 uniform vec2 u_count;    // slices, steps
 const float PI = 3.14159265, HALF_PI = 1.57079633;
 float arc(float h, float n) { return 0.25 * (-cos(2.0 * h - n) + cos(n) + 2.0 * h * sin(n)); }
-float depthAt(vec2 uv) { return texture(u_depthTexture, uv).r; }
-// The step to the neighbor on the side where the depths form a straight line, as they do
-// on a flat surface. The nearer neighbor can lie on a wall behind the last floor pixel.
-vec3 surfaceStep(vec2 uv, vec2 texel, vec3 p) {
-  vec2 a = uv - texel, b = uv + texel;
-  float depth = depthAt(uv), before = depthAt(a), after = depthAt(b);
-  float bendA = abs(2.0 * before - depthAt(a - texel) - depth), bendB = abs(2.0 * after - depthAt(b + texel) - depth);
-  // A wire two pixels wide bends alike on both sides. Its own pixel is the nearer one.
-  bool alike = abs(bendA - bendB) <= 0.2 * max(bendA, bendB);
-  bool ahead = min(a.x, a.y) < 0.0 || (max(b.x, b.y) < 1.0 &&
-    (alike ? abs(after - depth) < abs(before - depth) : bendB < bendA));
-  return ahead ? postViewPosition(b, after) - p : p - postViewPosition(a, before);
-}
-vec3 surfaceNormal(vec2 uv, vec3 p) {
-  vec2 texel = 1.0 / vec2(textureSize(u_depthTexture, 0));
-  vec3 n = cross(surfaceStep(uv, vec2(texel.x, 0.0), p), surfaceStep(uv, vec2(0.0, texel.y), p));
-  return n / max(length(n), 0.000001); // x and y point right and up, so it faces the camera
-}
 // Only a sample that stands above the surface hides it. Its depth belongs to the middle
 // of its pixel; taken anywhere else, a floor at a flat angle rises above itself.
 vec2 pixelMiddle(vec2 uv) {
@@ -81,7 +63,7 @@ void main() {
   if (depth >= 0.99999) { fragColor = vec4(1.0, 0.5, 0.5, 1.0); return; }
   vec2 middle = pixelMiddle(v_uv);
   vec3 p = postViewPosition(middle, depth);
-  vec3 normal = surfaceNormal(middle, p);
+  vec3 normal = postViewNormal(middle, p);
   vec3 V = u_projection[2][3] == 0.0 ? vec3(0.0, 0.0, 1.0) : normalize(-p);
   vec2 texel = 1.0 / vec2(textureSize(u_depthTexture, 0));
   int slices = int(clamp(u_count.x, 1.0, 8.0)), steps = int(clamp(u_count.y, 2.0, 12.0));
