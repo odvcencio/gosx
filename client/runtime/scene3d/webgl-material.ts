@@ -90,24 +90,11 @@ function gosxSelectWebGLLightingMode(lights: readonly any[], capabilities: any =
   // Keep small scenes byte-for-byte on the original uniform path: no filtering,
   // normalization, or reordering is applied to their light records.
   if (lights.length <= 8) return { mode: "legacy", lights: Array.from(lights) };
-  const shadowed = lights.map(function(light: any, sourceIndex: number) { return { light, sourceIndex }; })
-    .filter(function(entry: any) { return !!entry.light?.castsShadow; })
-    .sort(function(a: any, b: any) {
-      const ap = Number.isFinite(a.light.shadowPriority) ? a.light.shadowPriority : 0;
-      const bp = Number.isFinite(b.light.shadowPriority) ? b.light.shadowPriority : 0;
-      return bp - ap || a.sourceIndex - b.sourceIndex;
-    });
-  const nonShadowed = lights.map(function(light: any, sourceIndex: number) { return { light, sourceIndex }; })
-    .filter(function(entry: any) { return !entry.light?.castsShadow; });
-  const selected = shadowed.concat(nonShadowed);
+  // Shadow maps name their light by its place in the scene's list, so keep that order.
   if (!forceLegacy && webgl2 && rgba32f && maxTextureSize >= 4) {
-    const clusterShadowSlots = selected.map(function(entry: any, index: number) {
-      return entry.light?.castsShadow && index < 64 ? index : -1;
-    });
-    return { mode: "clustered", lights: selected.map(function(entry: any) { return entry.light; }),
-      lightTextureFormat: "RGBA32F", clusterShadowSlots };
+    return { mode: "clustered", lights: Array.from(lights), lightTextureFormat: "RGBA32F" };
   }
-  return { mode: "legacy", lights: selected.slice(0, 8).map(function(entry: any) { return entry.light; }) };
+  return { mode: "legacy", lights: lights.slice(0, 8) };
 }
 
 function sceneWebGLMaterialHasPBRLobeMaps(mat: any): boolean {

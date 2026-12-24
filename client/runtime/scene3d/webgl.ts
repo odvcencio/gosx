@@ -4981,7 +4981,7 @@
 
   function sceneWebGLSelectClusterLights(gl: any, lights: any, environment: any = null) {
     if (!Array.isArray(lights) || lights.length <= 8 || environment?.ibl || typeof gosxSelectWebGLLightingMode !== "function") return null;
-    if (lights.some(function(light: any) { const kind = String(light && light.kind || "point").toLowerCase(); return !["point", "spot", "directional"].includes(kind) || !!(light && light.castsShadow); })) return null;
+    if (lights.some(function(light: any) { const kind = String(light && light.kind || "point").toLowerCase(); return !["point", "spot", "directional"].includes(kind); })) return null;
     const selection = gosxSelectWebGLLightingMode(lights, { gl });
     if (selection.mode !== "clustered") return null;
     const maxTextureSize = gl && typeof gl.getParameter === "function" ? gl.getParameter(gl.MAX_TEXTURE_SIZE) : 0;
