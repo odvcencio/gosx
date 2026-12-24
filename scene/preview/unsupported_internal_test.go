@@ -28,6 +28,8 @@ func TestEverySceneFieldIsClassified(t *testing.T) {
 		{scene.EnvironmentIR{}, environmentFields},
 		{scene.ObjectIR{}, join(objectFields, objectMaterialFields)},
 		{scene.InstancedMeshIR{}, join(instanceFields, instanceMaterialFields)},
+		{scene.ModelIR{}, modelFields},
+		{scene.MeshInstanceIR{}, modelInstanceFields},
 		{scene.LightIR{}, lightFields},
 		{scene.WaterSystemIR{}, waterFields},
 		{scene.Props{}, propsFields},
@@ -46,6 +48,9 @@ func TestEverySceneFieldIsClassified(t *testing.T) {
 			name := field.Name
 			if field.Anonymous {
 				continue // Its own fields follow.
+			}
+			if len(field.Index) > 1 && listed[kind.Field(field.Index[0]).Name] == 1 {
+				continue // The table names the embedded struct, which has a table of its own.
 			}
 			if kind == reflect.TypeFor[scene.WaterSystemIR]() && waterShaderField.MatchString(name) {
 				continue

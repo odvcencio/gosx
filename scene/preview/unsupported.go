@@ -34,11 +34,11 @@ type fieldTable struct {
 }
 
 var sceneFields = fieldTable{
-	drawn:   "Groups Objects InstancedMeshes WaterSystems Animations Lights Environment PostEffects ShaderLib",
+	drawn:   "Groups Objects InstancedMeshes Models InstancedGLBMeshes WaterSystems Animations Lights Environment PostEffects ShaderLib",
 	ignored: "ShadowAtlas ShadowAtlasSize MaterialMotionProgram",
 	// SpinTracks and MotionProgram encode the spin fields of each object.
 	// MaterialTracks encodes MaterialMotionProgram.
-	elsewhere: "Models InstancedGLBMeshes ModelTemplates Points ComputeParticles ComputeGraphs Deformables " +
+	elsewhere: "ModelTemplates Points ComputeParticles ComputeGraphs Deformables " +
 		"Labels Sprites Splats Ribbons HTML SpinTracks MotionProgram MaterialTracks",
 	inert: "Schema PostFXMaxPixels ShadowMaxPixels ShadowAtlasMaxPixels GPUDriven QualityLadder QualityStartRung " +
 		"PointQualityGroups AdaptiveCooldownMS AdaptiveSevereCooldownMS AutoQualityGovernor BackendCaps",
@@ -108,6 +108,32 @@ var instanceFields = fieldTable{
 	// PreviewTransforms is an early copy of Transforms. X, Y and Z hold the
 	// centre that the LOD fields measure from.
 	inert: "Pickable PreviewTransforms CullKernelWGSLRef CullKernelEntry CullRadius CullBackend X Y Z",
+}
+
+// modelFields holds the fields that ModelIR adds to ObjectIR. appendModel passes
+// the others on to the meshes of the file.
+var modelFields = fieldTable{
+	drawn:   "Src ScaleX ScaleY ScaleZ Bounds Fit FitAlign MorphWeights",
+	ignored: "Animation AnimationSeq Attachments JointScales",
+	// These count under Animation, which they adjust.
+	elsewhere: "AnimationSpeed AnimationWeight AnimationFadeInMS AnimationFadeOutMS Loop RootMotion ClipSampled",
+	inert:     "ObjectIR PreviewSrc FullSrc Progressive Static Template",
+}
+
+// modelBatchFields leaves out the material fields. appendModelBatch passes them
+// on to the meshes of the file.
+var modelBatchFields = fieldTable{
+	drawn:     "ID Src Instances Palette ParentNode CastShadow",
+	ignored:   "Visible",
+	elsewhere: "Detail",
+	inert:     "Pickable Static SharedAppearance",
+}
+
+var modelInstanceFields = fieldTable{
+	drawn:     "X Y Z ScaleX ScaleY ScaleZ RotationX RotationY RotationZ ParentMatrix Tint",
+	ignored:   "Animation",
+	elsewhere: "AnimationTime AnimationLoop",
+	inert:     "ID",
 }
 
 var lightFields = fieldTable{
@@ -215,6 +241,9 @@ var (
 	instanceReader         = newReader(scene.InstancedMeshIR{}, instanceFields)
 	objectMaterialReader   = newReader(scene.ObjectIR{}, objectMaterialFields)
 	instanceMaterialReader = newReader(scene.InstancedMeshIR{}, instanceMaterialFields)
+	modelReader            = newReader(scene.ModelIR{}, modelFields)
+	modelBatchReader       = newReader(scene.InstancedGLBMeshIR{}, modelBatchFields)
+	modelInstanceReader    = newReader(scene.MeshInstanceIR{}, modelInstanceFields)
 	lightReader            = newReader(scene.LightIR{}, lightFields)
 	waterReader            = newReader(scene.WaterSystemIR{}, waterFields)
 	propsReader            = newReader(scene.Props{}, propsFields)
@@ -286,6 +315,15 @@ func ignoredFieldDiagnostics(ir scene.SceneIR) []engine.RenderDiagnostic {
 	}
 	for i := range ir.InstancedMeshes {
 		instanceReader.count(objects, &ir.InstancedMeshes[i])
+	}
+	for i := range ir.Models {
+		modelReader.count(objects, &ir.Models[i])
+	}
+	for i := range ir.InstancedGLBMeshes {
+		modelBatchReader.count(objects, &ir.InstancedGLBMeshes[i])
+		for j := range ir.InstancedGLBMeshes[i].Instances {
+			modelInstanceReader.count(objects, &ir.InstancedGLBMeshes[i].Instances[j])
+		}
 	}
 	if n := receiveShadowIgnored(ir); n > 0 {
 		objects["receiveShadow=false"] = n

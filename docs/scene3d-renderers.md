@@ -79,7 +79,7 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | path-tracing | unsupported | the scene is always rasterized |
 | rect-area-light | unsupported | the light adds nothing, because its width and height do not reach the renderer |
 | rect-area-specular | unsupported | the light adds nothing, because its width and height do not reach the renderer |
-| skinning | partial | a program can supply a skinned mesh and its bones; scenes cannot, because glTF models are not loaded |
+| skinning | partial | a model stands in the pose of its file, and its animation clips do not play; a program can move the bones of its own mesh |
 | sky-environment | unsupported | the background is one color |
 | sky-gradient | unsupported | the background is one color |
 | sky-physical | unsupported | the background is one color |
@@ -92,7 +92,7 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | custom materials and shaders | unsupported | standard shading replaces the authored shader |
 | decals | unsupported | there is no decal pass |
 | deformable bodies | unsupported | there is no deformable solver |
-| glTF models | unsupported | model files are not loaded |
+| glTF model parts | unsupported | a model draws its triangles, but not its points, lines, vertex colors, animation clips or attachments; Draco and KTX2 files are not decoded |
 | mesh geometry behind a URL | unsupported | vertices that GeometryAssets serves are not loaded |
 | per-instance attributes | unsupported | only custom shaders read them, and standard shading replaces those |
 | point clouds | unsupported | there is no point pipeline |

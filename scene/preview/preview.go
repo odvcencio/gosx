@@ -314,6 +314,9 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 		frame.Diagnostics = append(frame.Diagnostics, engine.RenderDiagnostic{Severity: "error", Code: "scene-group-invalid", Backend: "native", Message: groupError.Error()})
 		return frame
 	}
+	textures := newTextureResolver(opts.AssetRoots)
+	ir, modelDiagnostics := expandModels(ir, textures)
+	frame.Diagnostics = append(frame.Diagnostics, modelDiagnostics...)
 	parentMatrix := func(id string, prefix []float64) []float64 {
 		if matrix, ok := groupMatrices[id]; ok {
 			if len(prefix) == 16 {
@@ -353,7 +356,6 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 	}
 	frame.Diagnostics = append(frame.Diagnostics, unsupportedRecordDiagnostics(ir)...)
 	frame.Diagnostics = append(frame.Diagnostics, ignoredFieldDiagnostics(ir)...)
-	textures := newTextureResolver(opts.AssetRoots)
 
 	materialIndexes := make(map[string]int)
 	for _, object := range ir.Objects {
@@ -485,12 +487,6 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			intensity = 0.16
 		}
 		frame.PostEffects = append(frame.PostEffects, engine.RenderPostEffect{Kind: "bloom", Threshold: 1, Intensity: max(intensity, 0), Radius: 4})
-	}
-	for _, model := range ir.Models {
-		frame.Diagnostics = append(frame.Diagnostics, unsupported("model", model.ID, "native preview does not load glTF/GLB assets yet"))
-	}
-	for _, model := range ir.InstancedGLBMeshes {
-		frame.Diagnostics = append(frame.Diagnostics, unsupported("instanced-model", model.ID, "native preview does not load glTF/GLB assets yet"))
 	}
 	for _, label := range ir.Labels {
 		frame.Diagnostics = append(frame.Diagnostics, unsupported("label", label.ID, "native PNG previews do not rasterize text overlays yet"))

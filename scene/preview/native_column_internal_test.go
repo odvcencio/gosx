@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/assetpipe/gltfedit"
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/render/bundle"
 	"m31labs.dev/gosx/render/bundle/ktx2"
@@ -159,8 +160,9 @@ var nativeColumn = map[capability.Feature]columnCase{
 		}},
 	capability.FeatureSkinning: {
 		gap: func(ir *scene.SceneIR) {
-			ir.Models = []scene.ModelIR{{ObjectIR: scene.ObjectIR{ID: "hero"}, Src: "/hero.glb"}}
-		}, report: "unsupported_model",
+			// Only the clip is a gap. The model itself stands far behind the camera.
+			ir.Models = []scene.ModelIR{{ObjectIR: scene.ObjectIR{ID: "hero", Z: 1000}, Src: docsModels + "wind-frond.glb", Animation: "sway"}}
+		}, report: "animation",
 		works: func(t *testing.T) {
 			frame := BundleIR(scene.SceneIR{Objects: []scene.ObjectIR{{ID: "box", Kind: "box", Width: 1, Height: 1, Depth: 1}}}, Options{})
 			mesh := &frame.InstancedMeshes[0]
@@ -207,9 +209,23 @@ var nativeGaps = map[string][]columnCase{
 	"decals":                       {{gap: addPost(scene.DecalsIR{}), report: "post_effect_unsupported"}},
 	"deformable bodies": {{gap: func(ir *scene.SceneIR) { ir.Deformables = []scene.DeformableIR{{ID: "flag"}} },
 		report: "unsupported_deformable"}},
-	"glTF models": {{gap: func(ir *scene.SceneIR) {
-		ir.Models = []scene.ModelIR{{ObjectIR: scene.ObjectIR{ID: "tree"}, Src: "/tree.glb"}}
-	}, report: "unsupported_model"}},
+	"glTF model parts": {
+		{gap: func(ir *scene.SceneIR) {
+			ir.Models = []scene.ModelIR{{ObjectIR: scene.ObjectIR{ID: "cloud"}, Src: writeModel(func(doc *gltfedit.Document) {
+				mode := 0
+				doc.Meshes = []gltfedit.Mesh{{Primitives: []gltfedit.Primitive{{Attributes: map[string]int{"POSITION": addVec3(doc, 0, 0, 1)}, Mode: &mode}}}}
+			})}}
+		}, report: "model_partial"},
+		{gap: func(ir *scene.SceneIR) {
+			ir.Models = []scene.ModelIR{{ObjectIR: scene.ObjectIR{ID: "packed"}, Src: writeModel(func(doc *gltfedit.Document) {
+				doc.DeclareRequiredExtension("KHR_draco_mesh_compression")
+			})}}
+		}, report: "KHR_draco_mesh_compression"},
+		{gap: func(ir *scene.SceneIR) {
+			ir.Models = []scene.ModelIR{{ObjectIR: scene.ObjectIR{ID: "hand", Z: 1000}, Src: docsModels + "wind-frond.glb",
+				Attachments: []scene.AttachmentIR{{}}}}
+		}, report: "attachments"},
+	},
 	"mesh geometry behind a URL": {{gap: func(ir *scene.SceneIR) {
 		ir.Objects = append(ir.Objects, scene.ObjectIR{ID: "ring", Kind: "gltf-mesh", VerticesURL: "/geometry/ab.json"})
 	}, report: "unsupported_geometry"}},
