@@ -119,29 +119,15 @@ const (
 // "ring full" path for a stuck host only.
 const ringEvents = 256
 
-// The recorder and its stubs, in assembly. They are never called from Go
-// (tests excepted, through syscall_syscall6); each is declared so that go vet
-// can check the assembly's frame against it. AppKit reaches them through
-// impStubs, because the func value of an assembly function points at an
-// ABIInternal wrapper rather than at the C-ABI entry.
-func impRecord()
-func impWindowShouldClose()
-func impApplicationShouldTerminate()
-func impNavigationFinished()
-func impNavigationFailed()
-func impMenuAction()
-func impOpenFiles()
-func impOpenURLs()
-func impWebMessage()
-func impWebUIRecord()
-func impWebFilePanel()
-func impWebAlert()
-func impWebConfirm()
-func impWebPrompt()
-
 // impStubs holds the C-ABI entry address of each stub, published by the
 // assembly: windowShouldClose:, applicationShouldTerminate:,
 // webView:didFinishNavigation:, the two didFail methods, and menuAction:.
+//
+// The recorder and its stubs are written in assembly and have no Go
+// declaration, because nothing calls them from Go (tests go through
+// syscall_syscall6). The func value of a declared one would not help: it points
+// at an ABIInternal wrapper rather than at the C-ABI entry. So go vet does not
+// check their frames, which are all $0-0.
 var impStubs [impStubCount]uintptr
 
 const (

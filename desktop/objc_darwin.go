@@ -28,15 +28,11 @@ import (
 	"unsafe"
 )
 
-// Argument shims (msgsend_darwin_{arm64,amd64}.s). The functions are never
-// called from Go; they are declared so that go vet can check the assembly's
-// frame against them, and their C-ABI entry addresses are published through the
-// fnMsgSend* variables, because the func value of an assembly function points
-// at an ABIInternal wrapper rather than at the entry.
-func msgSendRect()
-func msgSend4F()
-func msgSendZeroFP3()
-
+// The C-ABI entry addresses of the argument shims, published by the assembly
+// (msgsend_darwin_{arm64,amd64}.s). The shims have no Go declaration: nothing
+// calls them from Go, and the func value of a declared one points at an
+// ABIInternal wrapper rather than at the entry. So go vet does not check their
+// frames, which are all $0-0.
 var (
 	fnMsgSendRect    uintptr
 	fnMsgSend4F      uintptr
