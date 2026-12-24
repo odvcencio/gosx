@@ -243,6 +243,8 @@
 - **Fog that darkened the scene (`client/js/bootstrap-src`, `client/runtime/scene3d`):**
   `Environment.VolumetricFog` or `Environment.Haze` in a scene without `PostFX` showed the picture without its tone curve and sRGB conversion, so everything looked too dark: in a test scene with fog too thin to see, a wall went from 165 to 64 of 255. GoSX now ends such a scene with the environment's tone curve. A scene that was brightened to make up for this may need less light. A `PostFX` chain without a `scene.Tonemap` still shows linear values.
 
+- **Dark halves in WebGPU crowds (`client/runtime/scene3d`):**
+  - A crowd of a model with a double-sided material lights the back of its faces, as WebGL does. Before, those parts drew too dark on WebGPU.
 - **Crowds without their colours (`client/runtime/scene3d`):**
   - An animated `InstancedGLBMesh` always draws as one batch per body part and shows the `Color` of each instance. Before, each figure was drawn on its own, without its colour, on pages that load `bootstrap.js`, and on any page where the model file was ready before the renderer.
 - **Damaged compressed data (`scene`):**

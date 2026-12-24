@@ -899,8 +899,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-webgpu-crowd.js",
-      "sha256": "4911db1115900e8c944615d764aaeaa4404635f2c1bcf501940006ddc3625d61",
-      "size": 38029,
+      "sha256": "557c6edf827bc338a2801c857ca431b9b8b24ce72c4e30036d3e60b5c152f475",
+      "size": 38424,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1050,8 +1050,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "501389dbf5e4588224bbc1d956492d0bfc5ad75f604ebf8893217b3958e5c01f",
-      "size": 2593578,
+      "sha256": "3918f47ddde1390101a7fdee4484ab65e01cb3236d0744ffca995f666fd18f1e",
+      "size": 2593973,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1649,7 +1649,7 @@
     "client/runtime/scene3d/webgpu-clustered-lights.ts": "4f0a9f6a5bf6e9e44dcdc860333dd27d98acc76958ba908219f0ed363c8f939d",
     "client/runtime/scene3d/webgpu-compose-present-shader.ts": "c8d1acb88626302cf86895f3760f7cabf24f7850c7f980fbb3bb371e5660df4f",
     "client/runtime/scene3d/webgpu-contact-shadows.ts": "1de1ac7af8def2d90f5efcac3b591d22011dc7f4b32f4d113da1816bc6fdda55",
-    "client/runtime/scene3d/webgpu-crowd.ts": "083444060184aa1d971f8a2623204973bce04b658204ba28333ac6f3bcc25f78",
+    "client/runtime/scene3d/webgpu-crowd.ts": "1a209227d9b930c4d5b097330ee05aad6657e9e173f0ebdce0b79d112798716c",
     "client/runtime/scene3d/webgpu-cutaway.ts": "cc38d81c4302d52c9888a034a5ff5786b88c429ece2d442eecf71170f366bd5a",
     "client/runtime/scene3d/webgpu-detail.ts": "045b0c73a3c6b430b319119aba30f655bad35181d2e1b03147a604fc804cbda1",
     "client/runtime/scene3d/webgpu-frame-graph.mts": "54fd39c56cb24202eef2c6309ca15644427ffa8844cd49eb8071165d41845ef7",
