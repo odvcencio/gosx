@@ -1040,7 +1040,15 @@ func Page() Node {
 				<span class="inline-code">ShadowCulling</span>
 				defaults to true. The mode changes no pixels, so WebGL, Canvas, and the headless renderer ignore it. The mount publishes
 				<span class="inline-code">data-gosx-scene3d-webgpu-gpu-driven-*</span>
-				attributes: whether the path is active and why, owned meshes and instances, and the survivors of the last frame. The GPU-driven city workload on the Scene3D Bench compares it with the classic path. Transforms are detected by array identity, so replace the transforms array, or stream them with the instance stream, rather than editing one in place.
+				attributes: whether the path is active and why, and the owned meshes and instances. Three more count the instances that survive culling:
+				<span class="inline-code">-camera-visible</span>
+				,
+				<span class="inline-code">-late-visible</span>
+				, and
+				<span class="inline-code">-shadow-casters</span>
+				. They need a GPU readback, so they stay at 0 until the page sets
+				<span class="inline-code">window.__gosx_scene3d_gpu_driven_readback = true</span>
+				. The GPU-driven city workload on the Scene3D Bench compares it with the classic path. Transforms are detected by array identity, so replace the transforms array, or stream them with the instance stream, rather than editing one in place.
 			</p>
 			<h3>Instanced glTF</h3>
 			<p>
