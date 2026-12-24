@@ -63,6 +63,8 @@ type texture struct {
 	native *wgpu.Texture
 	desc   gpu.TextureDesc
 	views  map[gpu.TextureViewDesc]*wgpu.TextureView
+
+	depthLayers map[int]*depthLayer
 }
 
 func (d *Device) SupportsTextureFormat(format gpu.TextureFormat) bool {
@@ -95,9 +97,13 @@ func (d *Device) CreateTexture(desc gpu.TextureDesc) (gpu.Texture, error) {
 	if desc.Dimension == gpu.TextureDimension3D {
 		dimension = gputypes.TextureDimension3D
 	}
+	usage := textureUsage(desc.Usage)
+	if d.needsDepthLayers(desc) {
+		usage |= gputypes.TextureUsageCopyDst
+	}
 	native, err := d.device.CreateTexture(&wgpu.TextureDescriptor{
 		Label: desc.Label, Size: extent(desc.Width, desc.Height, max(1, desc.DepthOrArrayLayers)),
-		Dimension: dimension, Format: textureFormat(desc.Format), Usage: textureUsage(desc.Usage),
+		Dimension: dimension, Format: textureFormat(desc.Format), Usage: usage,
 		SampleCount: uint32(max(1, desc.SampleCount)), MipLevelCount: uint32(max(1, desc.MipLevelCount)),
 	})
 	if err != nil {
@@ -117,6 +123,9 @@ func (t *texture) CreateView() gpu.TextureView { return t.CreateViewDesc(gpu.Tex
 func (t *texture) CreateLayerView(layer int) gpu.TextureView {
 	if t.desc.DepthOrArrayLayers <= 1 {
 		return t.CreateView()
+	}
+	if t.owner.needsDepthLayers(t.desc) {
+		return t.depthLayerView(layer)
 	}
 	return t.CreateViewDesc(gpu.TextureViewDesc{
 		Dimension: gpu.TextureViewDimension2D, BaseArrayLayer: layer, ArrayLayerCount: 1,
@@ -144,6 +153,7 @@ func (t *texture) CreateViewDesc(desc gpu.TextureViewDesc) gpu.TextureView {
 }
 
 func (t *texture) Destroy() {
+	t.destroyDepthLayers()
 	for _, view := range t.views {
 		view.Release()
 	}

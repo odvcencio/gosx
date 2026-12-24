@@ -32,17 +32,9 @@ jobs:
         include:
           - { runner: ubuntu-24.04, api: Vulkan }
           - { runner: macos-15, api: Metal }
-          # Known gap: this runner reads a cleared shadow map back as 0, so
-          # shadow darkens the whole scene (TestClearedShadowMapIsLit). Its
-          # virtual GPU is the likely cause, but a GoGPU bug on every Intel or
-          # AMD Mac is not ruled out: GoGPU gives those Macs private texture
-          # storage and Apple silicon shared storage. Run that test on a
-          # physical Intel Mac, or a Metal program without GoGPU on this runner,
-          # to settle it. Remove known_gap when the job passes.
-          - { runner: macos-15-intel, api: Metal, known_gap: true }
+          - { runner: macos-15-intel, api: Metal }
           - { runner: windows-2025, api: D3D12 }
     runs-on: ${{ matrix.runner }}
-    continue-on-error: ${{ matrix.known_gap == true }}
     timeout-minutes: 20
 
     steps:

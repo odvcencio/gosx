@@ -6,9 +6,7 @@
 // The caller owns the window. Open takes its handle as a SurfaceTarget, and
 // package render/gpu/native/window opens a plain window that supplies one.
 //
-// Intel Macs are not supported yet. On GitHub's virtual Intel Mac, a shadow map
-// reads back as 0 where nothing was drawn, so shadow darkens the whole scene.
-// No physical Intel Mac has been tested.
+// No physical Intel Mac has been tested, only GitHub's virtual one.
 package native
 
 import (
@@ -122,6 +120,8 @@ type Device struct {
 	config    wgpu.SurfaceConfiguration
 	frame     *wgpu.SurfaceTexture
 	frameView *wgpu.TextureView
+
+	depthLayers map[*wgpu.TextureView]*depthLayer
 
 	captureNext   bool
 	captureTarget *texture
