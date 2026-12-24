@@ -25,19 +25,8 @@ import (
 // the frame silently showed a placeholder checker. AssetRoots resolves those
 // paths against real directories before the frame is built.
 
-// ignoredMaterialFields lists the material fields that reach the renderer and
-// never reach the CPU pixel.
-//
-// The list used to hold thirteen entries and was accurate then: the rasterizer
-// shaded a Lambert term and read base colour, opacity, emissive and one base
-// colour texture. render/gpu/headless now runs the whole litWGSL fragment
-// stage, so roughness, metalness, clearcoat, sheen, iridescence, anisotropy,
-// transmission, the normal map, the roughness map, the metalness map and the
-// emissive map all reach a pixel. Keeping them here told an author their
-// material was ignored when it was not, which is the more expensive direction
-// of a wrong diagnostic: it invites deleting work that functions.
-//
-// The remaining fields affect browser rendering.
+// The tables objectMaterialFields and instanceMaterialFields list the material
+// fields that the native renderer does not draw.
 //
 // materialKind: render/bundle drops it before the GPU. materialFromRender reads
 // colour, opacity, the physical scalars and the map slots, and never reads Kind.
@@ -49,20 +38,10 @@ import (
 // material uniform at all. It needs a line-topology pipeline and an edge walk in
 // render/bundle.
 //
-// thicknessMap and specularAA: browser fragment stages sample spatial volume
-// thickness and filter geometric normal variance. Native headless currently
-// consumes neither control; scalar volume behavior remains unchanged.
-//
 // Note on metalnessMap and emissiveMap: both are MODULATING maps. They scale a
 // factor, so they change nothing when that factor is zero. They are sampled, and
 // therefore not ignored — but an author who sees no change should check the
 // scalar before suspecting the map.
-var ignoredMaterialFields = []string{
-	"materialKind",
-	"wireframe",
-	"thicknessMap",
-	"specularAA",
-}
 
 // cpuBaselineMaterialKind is the one authored material kind that describes what
 // the CPU rasterizer actually does. Any other kind changes nothing, so the frame
@@ -80,7 +59,7 @@ func materialKindIgnored(kind string) bool {
 // IgnoredMaterialFields returns the authored material fields that the CPU
 // preview does not read, in sorted order.
 func IgnoredMaterialFields() []string {
-	out := append([]string(nil), ignoredMaterialFields...)
+	out := append([]string(nil), objectMaterialReader.name...)
 	sort.Strings(out)
 	return out
 }
@@ -94,51 +73,18 @@ func IgnoredMaterialFields() []string {
 // diagnostics that name a broken record.
 func materialCoverageDiagnostic(ir scene.SceneIR) (engine.RenderDiagnostic, bool) {
 	used := map[string]int{}
-	count := func(name string, set bool) {
-		if set {
-			used[name]++
-		}
+	for i := range ir.Objects {
+		objectMaterialReader.count(used, &ir.Objects[i])
 	}
-	for _, object := range ir.Objects {
-		countIgnoredMaterialFields(count, boolValue(object.Wireframe))
-		count("materialKind", materialKindIgnored(object.MaterialKind))
-		count("thicknessMap", object.ThicknessMap != "")
-		count("specularAA", object.SpecularAA != nil && object.SpecularAA.Variance > 0 && object.SpecularAA.Threshold > 0)
+	for i := range ir.InstancedMeshes {
+		instanceMaterialReader.count(used, &ir.InstancedMeshes[i])
 	}
-	for _, mesh := range ir.InstancedMeshes {
-		countIgnoredMaterialFields(count, boolValue(mesh.Wireframe))
-		count("materialKind", materialKindIgnored(mesh.MaterialKind))
-		count("thicknessMap", mesh.ThicknessMap != "")
-		count("specularAA", mesh.SpecularAA != nil && mesh.SpecularAA.Variance > 0 && mesh.SpecularAA.Threshold > 0)
-	}
-	if len(used) == 0 {
+	notes := fieldNote("info", "material", "native preview runs the full physically-based fragment stage; "+
+		"these authored fields still did not change the frame, with the number of records that set each: ", used, true)
+	if len(notes) == 0 {
 		return engine.RenderDiagnostic{}, false
 	}
-	names := make([]string, 0, len(used))
-	//gosx:allow map-range names are sorted on the next lines
-	for name := range used {
-		names = append(names, fmt.Sprintf("%s(%d)", name, used[name]))
-	}
-	sort.Strings(names)
-	return engine.RenderDiagnostic{
-		Severity: "info",
-		Code:     "scene.preview.material_fields_ignored",
-		Backend:  "headless",
-		Message: "native preview runs the full physically-based fragment stage; " +
-			"these authored fields still did not change the frame, with the number of records that set each: " +
-			strings.Join(names, ", "),
-	}, true
-}
-
-// countIgnoredMaterialFields counts only the fields the CPU rasterizer really
-// cannot express. It used to count eleven more, and every one of those now
-// reaches a pixel through the litWGSL fragment stage. Counting them told an
-// author their roughness or normal map was ignored while it was shading, which
-// is the expensive direction of a wrong diagnostic.
-//
-// Keep this function in step with ignoredMaterialFields.
-func countIgnoredMaterialFields(count func(string, bool), wireframe bool) {
-	count("wireframe", wireframe)
+	return notes[0], true
 }
 
 // textureResolver rewrites base colour texture sources onto real files.
