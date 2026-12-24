@@ -2,6 +2,7 @@ package bundle
 
 import (
 	"fmt"
+	"strconv"
 	"testing"
 
 	"m31labs.dev/gosx/engine"
@@ -193,6 +194,57 @@ func BenchmarkFrameNull1000Mesh1InstanceEach(b *testing.B) { benchFrameNull(b, 1
 // far more than the 1-mesh case. If per-instance work drives it, the two match.
 func BenchmarkFrameNull1Mesh20000Total(b *testing.B)    { benchFrameNull(b, 1, 20000) }
 func BenchmarkFrameNull1000Mesh20000Total(b *testing.B) { benchFrameNull(b, 1000, 20) }
+
+// benchFrameNullPointShadow is benchFrameNull with a point light that casts a
+// shadow. Such a light needs the box around the scene.
+func benchFrameNullPointShadow(b *testing.B, bundle engine.RenderBundle, move bool) {
+	b.Helper()
+	r, err := New(Config{Device: newNullDevice(), Surface: fakeSurface{}})
+	if err != nil {
+		b.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+	bundle.Lights = append(bundle.Lights, engine.RenderLight{Kind: "point", Y: 4, Intensity: 1, CastShadow: true})
+	frame := func(i int) {
+		if move {
+			for _, mesh := range bundle.InstancedMeshes {
+				mesh.Transforms[12] = float64(i)
+			}
+		}
+		if err := r.Frame(bundle, 64, 64, float64(i)*0.016); err != nil {
+			b.Fatalf("Frame: %v", err)
+		}
+	}
+	for i := range 3 {
+		frame(i)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		frame(i + 3)
+	}
+}
+
+func BenchmarkFrameNullPointShadow20Mesh500Instance(b *testing.B) {
+	benchFrameNullPointShadow(b, benchFrameBundle(20, 500), false)
+}
+
+func BenchmarkFrameNullPointShadowMoving20Mesh500Instance(b *testing.B) {
+	benchFrameNullPointShadow(b, benchFrameBundle(20, 500), true)
+}
+
+// BenchmarkFrameNullPointShadow100Object900Vertex holds world-space objects.
+func BenchmarkFrameNullPointShadow100Object900Vertex(b *testing.B) {
+	bundle := benchFrameBundle(1, 1)
+	for i := range 100 {
+		bundle.Objects = append(bundle.Objects, engine.RenderObject{ID: strconv.Itoa(i), Kind: "box", MaterialIndex: 0, CastShadow: true, VertexOffset: i * 900, VertexCount: 900})
+	}
+	for i := range 100 * 900 {
+		bundle.WorldPositions = append(bundle.WorldPositions, float64(i%7), float64(i%5), float64(i%3))
+		bundle.WorldNormals = append(bundle.WorldNormals, 0, 1, 0)
+	}
+	benchFrameNullPointShadow(b, bundle, false)
+}
 
 func BenchmarkFrame1Mesh1Instance64(b *testing.B)     { benchFrame(b, 1, 1, 64, 64) }
 func BenchmarkFrame1Mesh1000Instance64(b *testing.B)  { benchFrame(b, 1, 1000, 64, 64) }

@@ -1458,12 +1458,20 @@ func (r *Renderer) recordCullPass(enc gpu.CommandEncoder, b engine.RenderBundle,
 		cull := st.cull
 		transforms := b.InstancedMeshes[i].Transforms
 		colors := liveColors(b.InstancedMeshes[i].Colors, st.instanceCount)
-		if !cull.holds(transforms, colors, st.instanceCount, st.pickBase) {
+		// sceneBounds compares the instances first when a light needs the box.
+		held := st.held
+		if !st.compared {
+			held = cull.holds(transforms, colors, st.instanceCount, st.pickBase)
+		}
+		if !held {
 			records := r.instanceScratch(st.instanceCount * instanceRecordStride)
 			instanceRecordInto(records, transforms, st.instanceCount, st.pickBase)
 			instanceColorsInto(records, colors, st.instanceCount, r.srgbColors)
 			r.device.Queue().WriteBuffer(cull.inputBuf, 0, records)
 			cull.remember(transforms, colors, st.instanceCount, st.pickBase)
+		}
+		if st.compared && !cull.haveBox {
+			cull.box, cull.boxRadius, cull.haveBox = r.local.meshes[i], st.radius, true
 		}
 		r.device.Queue().WriteBuffer(cull.drawArgsBuf, 0, r.drawArgsResetBytes(uint32(st.vertexCount)))
 		// Pass the live instance count so the kernel bounds its threads on

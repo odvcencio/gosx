@@ -38,6 +38,12 @@ type cullResources struct {
 	uploadedPickBase uint32
 	haveUpload       bool
 
+	// box surrounds the uploaded instances for a shape of radius boxRadius.
+	// haveBox is false until a light needed it.
+	box       casterBox
+	boxRadius float32
+	haveBox   bool
+
 	// casters hold the per-cascade shadow-caster cull outputs. They are built
 	// only for meshes that cast shadows. Each shares inputBuf and owns its own
 	// compacted output plus indirect draw args.

@@ -237,6 +237,44 @@ func (c *casterBox) outside(planes *[6][4]float32) bool {
 	return false
 }
 
+func instancesBox(transforms []float64, count int, radius float32) casterBox {
+	box := emptyBox()
+	for inst := 0; inst < count && inst*16+15 < len(transforms); inst++ {
+		model := mat4FromFloat64(transforms[inst*16 : inst*16+16])
+		box.grow(model[12], model[13], model[14], instanceCullRadius(radius, model))
+	}
+	return box
+}
+
+// pointsBox is the box of a list of coordinates. The plain comparisons take a
+// fraction of the time of min and max, which look for NaN.
+func pointsBox(points []float64) casterBox {
+	inf := math.Inf(1)
+	x0, y0, z0, x1, y1, z1 := inf, inf, inf, -inf, -inf, -inf
+	for ; len(points) >= 3; points = points[3:] {
+		x, y, z := points[0], points[1], points[2]
+		if x < x0 {
+			x0 = x
+		}
+		if x > x1 {
+			x1 = x
+		}
+		if y < y0 {
+			y0 = y
+		}
+		if y > y1 {
+			y1 = y
+		}
+		if z < z0 {
+			z0 = z
+		}
+		if z > z1 {
+			z1 = z
+		}
+	}
+	return casterBox{[3]float32{float32(x0), float32(y0), float32(z0)}, [3]float32{float32(x1), float32(y1), float32(z1)}}
+}
+
 // sceneBounds is the box of everything that a frame draws, casters and
 // receivers. It keeps the box of each mesh and object for drawCasters.
 func (r *Renderer) sceneBounds(b engine.RenderBundle) (lo, hi [3]float32) {
@@ -250,11 +288,17 @@ func (r *Renderer) sceneBounds(b engine.RenderBundle) (lo, hi [3]float32) {
 	}
 	for i := range r.meshStates {
 		st := &r.meshStates[i]
-		transforms := b.InstancedMeshes[i].Transforms
 		box := emptyBox()
-		for inst := 0; st.drawable && inst < st.instanceCount && inst*16+15 < len(transforms); inst++ {
-			model := mat4FromFloat64(transforms[inst*16 : inst*16+16])
-			box.grow(model[12], model[13], model[14], instanceCullRadius(st.radius, model))
+		if st.drawable {
+			mesh := &b.InstancedMeshes[i]
+			st.compared = true
+			st.held = st.cull.holds(mesh.Transforms, liveColors(mesh.Colors, st.instanceCount), st.instanceCount, st.pickBase)
+			if st.held && st.cull.haveBox && st.cull.boxRadius == st.radius {
+				box = st.cull.box
+			} else {
+				box = instancesBox(mesh.Transforms, st.instanceCount, st.radius)
+				st.cull.haveBox = false
+			}
 		}
 		keep(&r.local.meshes, box)
 	}
@@ -262,9 +306,7 @@ func (r *Renderer) sceneBounds(b engine.RenderBundle) (lo, hi [3]float32) {
 		box := emptyBox()
 		if nativeObjectDrawable(b, object) {
 			start := object.VertexOffset * 3
-			for k := start; k < start+object.VertexCount*3; k += 3 {
-				box.grow(float32(b.WorldPositions[k]), float32(b.WorldPositions[k+1]), float32(b.WorldPositions[k+2]), 0)
-			}
+			box = pointsBox(b.WorldPositions[start : start+object.VertexCount*3])
 		}
 		keep(&r.local.objects, box)
 	}
