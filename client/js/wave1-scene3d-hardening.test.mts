@@ -438,7 +438,7 @@ test("wave1 1A-f: compute instanced cull binds liveCount * 80 bytes and stops po
 });
 
 test("wave1 1A-g: Ocean FFT probe pipeline avoids pushErrorScope on createComputePipelineAsync", async () => {
-  const { device } = makeFakeGPUDeviceForCompute({
+  const { device, computePipelineAsyncCalls } = makeFakeGPUDeviceForCompute({
     pipelineAsyncBehavior: () => Promise.reject(new Error("boom-wgsl")),
   });
   let scopeCalls = 0;
@@ -446,6 +446,7 @@ test("wave1 1A-g: Ocean FFT probe pipeline avoids pushErrorScope on createComput
   device.popErrorScope = () => { scopeCalls++; return Promise.resolve(null); };
 
   const env = createContext({ enableWebGPU: true });
+  Object.assign(env.context, gpuStubGlobals());
   runScript(bootstrapRuntimeSource, env.context);
   runScript(bootstrapFeatureScene3DSource, env.context);
   runScript(readBuilt("bootstrap-feature-scene3d-ocean-fft.js"), env.context);
@@ -455,6 +456,25 @@ test("wave1 1A-g: Ocean FFT probe pipeline avoids pushErrorScope on createComput
   const fftSrc = fs.readFileSync(new URL("../runtime/scene3d/ocean-fft.ts", import.meta.url), "utf8");
   assert.match(fftSrc, /function probeWGSL\(\)/);
   assert.doesNotMatch(fftSrc, /pushErrorScope/, "probe pipeline creation must not wrap createComputePipelineAsync in pushErrorScope");
+
+  // A host that asks for one point makes the running ocean build the probe pipeline.
+  const COUNT = 10, FLAGS = 13, UNAVAILABLE = 4, water = new Float64Array(340);
+  const resources = {}, validation = new Map<object, { ready: boolean }>();
+  const frame = (time: number) => {
+    oceanFFT.frame(resources, {
+      device, validation, tier: "high", time, camera: { x: 0, y: 30, z: 0 }, encoder: device.createCommandEncoder(),
+      environment: { ocean: { level: 0, spectrum: { windSpeed: 9 } } },
+      create: (_device: object, _kind: string, desc: { label: string }) => { const made = { label: desc.label }; validation.set(made, { ready: true }); return made; },
+    });
+    oceanFFT.fill(water);
+  };
+  water[COUNT] = 1;
+  frame(1);
+  frame(1.02);
+  await flushAsyncWork();
+  frame(1.04);
+  assert.deepEqual(computePipelineAsyncCalls.map((desc: { label?: string }) => desc.label), ["gosx-probe-ocean"]);
+  assert.equal(water[FLAGS], UNAVAILABLE, "the rejected pipeline must reach the host that asked");
   assert.equal(scopeCalls, 0);
 });
 

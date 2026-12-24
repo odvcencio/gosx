@@ -52,8 +52,7 @@ function bundleFor(api: GeometrySceneAPI, verts: Vertices) {
   }, { tier: "full" });
   return api.createSceneRenderBundle(
     320, 180, "#000000", { x: 0, y: 2, z: 8, fov: 60, near: 0.1, far: 100 },
-    // The runtime uses lights only from an array, so this Map lights nothing. api.sceneStateLights(state) is the array.
-    [], [], [], [], state.lights as unknown as object[], state.environment, 0,
+    [], [], [], [], api.sceneStateLights(state), state.environment, 0,
     [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false,
   );
 }

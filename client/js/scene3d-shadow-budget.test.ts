@@ -309,8 +309,9 @@ function assertDrawTimeShadowEvidence(gl: TrackingGL, expectedDepthResources: nu
     assert.equal(splits.length, 4);
     assert.equal(splits[cascades - 1], 100, "last active split of slot " + slot + " reaches camera far");
     for (let c = 0; c < cascades; c++) {
-      const textureID = snap.unitTextures[snap.samplerUnits[slot + "_" + c]] + ":" + c;
-      assert.ok(textureID != null, "slot " + slot + " cascade " + c + " texture bound at draw time");
+      const boundTexture = snap.unitTextures[snap.samplerUnits[slot + "_" + c]];
+      assert.ok(boundTexture != null, "slot " + slot + " cascade " + c + " texture bound at draw time");
+      const textureID = boundTexture + ":" + c;
       assert.ok(!seen.has(textureID), "slot " + slot + " cascade " + c + " texture is distinct");
       seen.add(textureID);
       assert.ok(gl.shadowDrawMatrices.has(textureID), "depth texture " + textureID + " rendered a shadow pass");

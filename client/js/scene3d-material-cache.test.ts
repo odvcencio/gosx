@@ -226,7 +226,7 @@ for (const bundles of [false, true]) test(`400 retained meshes batch uploads (bu
       encoder.beginRenderPass = (...args) => {
         const pass = beginPass(...args), bind = pass.setBindGroup.bind(pass);
         pass.setBindGroup = (slot, group, offsets, ...rest) => {
-          if (slot === 1 && offsets?.[0]! > 0) offsetViews.add(offsets);
+          if (slot === 1 && offsets && offsets[0] > 0) offsetViews.add(offsets);
           return bind(slot, group, offsets, ...rest);
         };
         return pass;

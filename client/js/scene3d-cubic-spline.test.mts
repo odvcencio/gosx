@@ -477,7 +477,7 @@ test("gltfExtractAnimations preserves CUBICSPLINE triplets and feeds the mixer",
       seenTranslation: seenTranslation,
       seenWeights: seenWeights,
     };
-  })()`, context);
+  })()`);
 
   // Extractor preservation: triplet layout and true component widths.
   assert.equal(out.duration, 2);

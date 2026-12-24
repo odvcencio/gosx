@@ -56,8 +56,7 @@ const api: VesselPhysics=context.window.__gosx_scene3d_vessel_physics,touch: Tou
 const flat: Water=(x,z,t)=>({y:0}),deep=()=>-10,radians=Math.PI/180;
 function ship(config={},collision={}) {return api.create({nodeId:'ship',...config},{windDirection:0},collision);}
 function sail(s: Vessel,seconds: number,input: Steering={rudder:0,sail:0},floor: Floor=deep) {for(let i=0;i<seconds*60;i++)api.advance(s,1/60,i/60,input,flat,floor);}
-// Some calls add a message, which near ignores.
-const near: (a: number, b: number, e?: number, message?: string) => void=(a,b,e=1e-5)=>assert.ok(Math.abs(a-b)<e,`${a} != ${b}`);
+const near: (a: number, b: number, e?: number, message?: string) => void=(a,b,e=1e-5,message='values differ')=>assert.ok(Math.abs(a-b)<e,`${message}: ${a} != ${b}`);
 test('course hold turns out of irons and converges without teleporting the vessel',()=>{
  const s=ship({navigation:true,heading:8*radians,windDirection:8});s.mode='sailing';s.trim=1;
  assert.equal(context.window.__gosx_scene3d_vessel_navigation.holdCourse(s,60),true);const initial=s.heading;sail(s,30);

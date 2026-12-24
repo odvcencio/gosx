@@ -12,7 +12,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scene-detail-shaders-"));
 let passed = 0;
 function validate(tool: string, args: string[]) {
   const result = spawnSync(tool, args, { encoding: "utf8" });
-  if (result.error || result.status !== 0) throw new Error(result.error || result.stdout + result.stderr);
+  if (result.error || result.status !== 0) throw result.error || new Error(result.stdout + result.stderr);
   passed++;
 }
 try {

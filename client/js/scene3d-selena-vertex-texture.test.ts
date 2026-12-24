@@ -193,7 +193,8 @@ async function webglShaderSources(vertexUnits: number, requires?: object) {
     },
   };
   const bundle = api.createSceneRenderBundle(64, 64, "#000000", { x: 0, y: 0, z: 6, fov: 72, near: 0.05, far: 128 },
-    [object], [], [], [], [], {}, undefined, 0, [], [], [], [], [], 0, false, { retainedGeometry: true });
+    [object], [], [], [], [], {}, 0, [], [], [], [], [], 0, false, { retainedGeometry: true });
+  assert.equal(bundle.meshObjects[0].retainedGeometry, true);
   renderer.render(bundle, { cssWidth: 64, cssHeight: 64, pixelWidth: 64, pixelHeight: 64, pixelRatio: 1 });
   renderer.dispose();
   return sources;

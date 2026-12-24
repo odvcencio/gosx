@@ -20,7 +20,7 @@ function plain(list: any, read: (entry: any) => any): any[] {
 }
 
 function bundleOf(api: any, state: any): any {
-  return api.createSceneRenderBundle(320, 180, "#000000", CAMERA, api.sceneStateObjectsWithMaterials(state), [], [], [], state.lights,
+  return api.createSceneRenderBundle(320, 180, "#000000", CAMERA, api.sceneStateObjectsWithMaterials(state), [], [], [], api.sceneStateLights(state),
     state.environment, 0, [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false);
 }
 

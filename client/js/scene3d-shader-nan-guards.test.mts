@@ -44,8 +44,9 @@ test("BRDF, gtCurve, DOF, PathTracer, and VisBuffer shaders guard NaN/+Inf/oppos
   const glHarness = createWebGLRendererForPost({ fresh: true });
   runScript(bootstrapFeatureScene3DPostFXWebGLSource, glHarness.env.context, "bootstrap-feature-scene3d-postfx-webgl.js");
   const dofGL = glHarness.env.context.__gosx_scene3d_postfx_webgl_api.dofSource;
-  assert.match(dofGL, /clamp\(mix\(rawCenter, vec3\(0\.0\), isnan\(rawCenter\)\), vec3\(0\.0\), vec3\(64\.0\)\)/);
-  assert.match(dofGL, /clamp\(mix\(rawSample, vec3\(0\.0\), isnan\(rawSample\)\), vec3\(0\.0\), vec3\(64\.0\)\)/);
+  // The build renames the locals: the centre pixel, then each sample, is guarded as soon as it is read.
+  assert.match(dofGL, /vec3 (\w+)=\w+\.rgb;\s*vec3 \w+=clamp\(mix\(\1,vec3\(0\.0\),isnan\(\1\)\),vec3\(0\.0\),vec3\(64\.0\)\)/);
+  assert.match(dofGL, /vec3 (\w+)=texture\(u_texture,\w+\)\.rgb;\s*vec3 \w+=clamp\(mix\(\1,vec3\(0\.0\),isnan\(\1\)\),vec3\(0\.0\),vec3\(64\.0\)\)/);
   glHarness.renderer.dispose();
 
   const ptSrc = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "../runtime/scene3d/pathtracer-wgpu.ts"), "utf8");

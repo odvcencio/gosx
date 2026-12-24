@@ -63,7 +63,7 @@ async function pool(options: { chunk: boolean; wakes: boolean }) {
       compose: passes.filter((l) => l === "gosx-water-wake-compose").length,
       atRest: h.mount.getAttribute("data-gosx-scene3d-webgpu-water-at-rest-systems"),
       // Everything the frames asked the device for.
-      calls: JSON.stringify([passes, state0.writeBuffers?.length, state0.bindGroups?.length, state0.buffers?.length, state0.textures?.length,
+      calls: JSON.stringify([passes, state0.writeBufferCalls.length, state0.bindGroups?.length, state0.buffers?.length, state0.textures?.length,
         state0.shaderModules?.length, state0.renderPipelines?.length, state0.computePipelines?.length]),
     };
   };

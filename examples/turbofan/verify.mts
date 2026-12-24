@@ -8,7 +8,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { JSHandle, Page, Request } from 'playwright';
+import type { Page, Request } from 'playwright';
 
 // What the scene runtime hangs on the element of a scene.
 interface SceneObject {
@@ -122,7 +122,7 @@ async function sceneSummary(target = page) {
       groups: state.groups.map(g => ({ id: g.id, spinX: g.spinX, rotationX: g.rotationX, matrix: [...window.__gosx_scene3d_hierarchy_api.matrices(state, element.__gosxScene3DHandle.getAnimationClock().timeSeconds).get(g.id)!] })),
       combustorColor: state.objects.get('combustor-liner')!.color,
       fanVertices: state.objects.get('fan')?.vertices?.count,
-      triangles: [...state.objects.values()].reduce((sum, o) => sum + (o.vertices?.indices?.length || o.vertices?.positions?.length! / 3 || 0) / 3, 0),
+      triangles: [...state.objects.values()].reduce((sum, o) => sum + (o.vertices?.indices?.length || (o.vertices?.positions?.length ?? 0) / 3) / 3, 0),
       renderTruth: JSON.parse(element.getAttribute('data-gosx-scene3d-render-backend-truth') || '{}'),
     };
   });
@@ -166,8 +166,7 @@ try {
   await page.screenshot({ path: path.join(root, 'preview.png'), fullPage: true });
 
   const canvas = (await page.locator('canvas').elementHandle())!;
-  // Inside a page function `document` is the page's own document, not this handle.
-  const document = await page.evaluateHandle(() => window.document) as JSHandle<Document> as JSHandle<Document> & Document;
+  const pageDocument = await page.evaluateHandle(() => document);
   const requests: string[] = [];
   const collect = (r: Request) => {
     if (!['document','fetch','xhr'].includes(r.resourceType())) return;
@@ -238,7 +237,7 @@ try {
   assert.equal((await cycleState()).valid, true, 'reset must recover from an infeasible point');
   assert.deepEqual((await cycleState()).result, baselineCycle.result);
   assert(await canvas.evaluate(element => element === document.querySelector('canvas')), 'cycle inputs must preserve the mounted scene');
-  assert(await document.evaluate(element => element === window.document), 'cycle inputs must preserve the document');
+  assert(await pageDocument.evaluate(element => element === document), 'cycle inputs must preserve the document');
   assert.deepEqual(requests, [], 'cycle controls and CSV export must not navigate or fetch application data');
   await page.locator('#cycle-workbench').screenshot({ path: path.join(root, 'cycle-preview.png') });
   report.checks.push({ name: 'local thermodynamic cycle and export', observed: {
@@ -306,7 +305,7 @@ try {
   await click('Takeoff 100%');
   assert((await cycleState()).valid);
   assert(await canvas.evaluate(element => element === document.querySelector('canvas')));
-  assert(await document.evaluate(element => element === window.document));
+  assert(await pageDocument.evaluate(element => element === document));
   assert.deepEqual(requests, [], 'model switching, matching and mapped CSV export must stay local');
   report.checks.push({ name: 'five-map JT9D ground profile', observed: {
     rated: ratedMap.matched, climbout: climboutMap.matched, approach: approachMap.matched,
@@ -483,7 +482,7 @@ try {
   await click('Resume rotation');
   await page.waitForFunction(selector => document.querySelector<SceneMount>(selector)!.__gosxScene3DHandle.getAnimationClock().paused === false, mount);
   assert(await canvas.evaluate(element => element === document.querySelector('canvas')), 'controls must keep the same canvas');
-  assert(await document.evaluate(element => element === window.document), 'controls must keep the same document');
+  assert(await pageDocument.evaluate(element => element === document), 'controls must keep the same document');
   page.off('request', collect);
   assert.deepEqual(requests, [], 'controls must not navigate or fetch application data');
   report.checks.push({ name: 'immediate controls preserve scene', observed: 'same document and canvas; zero document/fetch/XHR requests; casing preserves camera and clock; camera presets, orbit, zoom, Back/Forward and resume pass' });

@@ -32,11 +32,11 @@ interface GoSXCompatibilityGlobals {
   __gosx_disconnect_hub: GoSXHostDispose;
   __gosx_dispose_compute_island: GoSXHostDispose;
   __gosx_dispose_controller: GoSXHostDispose;
-  __gosx_dispose_declarative_regions: (root?: GoSXHostRoot, options?: { includeRoot?: boolean }) => void;
+  __gosx_dispose_declarative_regions: (root?: GoSXHostRoot, options?: { preserveRoot?: boolean }) => void;
   __gosx_dispose_engine: GoSXHostDispose;
   __gosx_dispose_island: GoSXHostDispose;
   __gosx_dispose_page: (reuseEngineIDs?: Set<string>, nextDoc?: Document) => Promise<void>;
-  __gosx_dispose_runtime_content: (root: GoSXHostRoot, options?: { includeRoot?: boolean }) => void;
+  __gosx_dispose_runtime_content: (root: GoSXHostRoot, options?: { preserveRegionRoot?: boolean }) => void;
   __gosx_dispose_runtime_surfaces: (root?: GoSXHostRoot) => void;
   __gosx_engine_frame: (id: string) => unknown;
   __gosx_loaded_scripts: Map<string, Promise<unknown>>;
@@ -46,7 +46,7 @@ interface GoSXCompatibilityGlobals {
   __gosx_mount_stream_templates: GoSXHostMount;
   __gosx_page_cache: Map<string, Promise<{ html: string; url: string; fetchID: number }> & { __gosxCachedAt?: number }>;
   __gosx_page_nav: GoSXHostNavigation;
-  __gosx_reconcile_runtime_content: (target: Element, updater: () => unknown, options?: { includeRoot?: boolean }) => boolean;
+  __gosx_reconcile_runtime_content: (target: Element, updater: (target: Element) => unknown, options?: { preserveRegionRoot?: boolean }) => Record<string, unknown> | null;
   __gosx_register_runtime_surface: (name: string, factory: GoSXHostSurfaceFactory) => GoSXHostSurfaceFactory | null;
   __gosx_relay_configure: (configs: GoSXHostRelayConfig[]) => void;
   __gosx_relay_enabled: boolean;
@@ -74,7 +74,7 @@ interface GoSXHostCompatibility {
 
 interface GoSXHostDOM {
   mount?: GoSXHostMount;
-  dispose?: (root: GoSXHostRoot, options?: { includeRoot?: boolean }) => void;
+  dispose?: (root: GoSXHostRoot, options?: { preserveRegionRoot?: boolean }) => void;
   replace: GoSXCompatibilityGlobals["__gosx_replace_runtime_content"];
   replaceFragment: GoSXCompatibilityGlobals["__gosx_replace_runtime_fragment"];
   reconcile: GoSXCompatibilityGlobals["__gosx_reconcile_runtime_content"];
@@ -120,7 +120,7 @@ interface GoSXHostSchedulerScope {
 
 interface GoSXHostRegions {
   mount: GoSXHostMount;
-  dispose: (root?: GoSXHostRoot, options?: { includeRoot?: boolean }) => unknown;
+  dispose: (root?: GoSXHostRoot, options?: { preserveRoot?: boolean }) => unknown;
   refresh?: (element: Element) => Promise<unknown>;
   invalidateTags?: (tags: string[]) => unknown;
 }
@@ -133,7 +133,7 @@ interface GoSXHostNavigation {
   navigate: (url: string, options?: unknown) => Promise<unknown>;
   submitAction?: GoSXCompatibilityGlobals["__gosx_submit_action"];
   getState?: () => { phase: string; currentURL: string; pendingURL: string };
-  getFetchEpoch?: () => number;
+  getFetchEpoch?: () => { started: number; applied: number };
   refresh?: (options?: unknown) => unknown;
   refreshState?: (options?: unknown) => unknown;
   revalidate?: (options?: unknown) => unknown;

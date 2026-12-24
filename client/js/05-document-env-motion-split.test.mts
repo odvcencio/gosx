@@ -343,18 +343,6 @@ test("line mode: one unit per newline-delimited line", () => {
   }
 });
 
-// BUG (found while testing, implementation left unchanged): unlike char and
-// word mode, line mode's split does not preserve its separators. It splits
-// on `text.split(/\r?\n/)` with no capturing group, so the newline
-// characters between lines are discarded rather than kept as plain text
-// nodes. Rebuilding the element from the returned spans therefore loses both
-// the newlines AND any inter-line spacing -- textContent goes from
-// "First line\nSecond line" to "First lineSecond line" (line 3 words run
-// together with no separator at all, not even a line break). Char and word
-// mode do not have this defect: both use a capturing split
-// (`text.split(/(\s+)/)` for word) that keeps whitespace as sibling text
-// nodes. This test pins the current (lossy) behavior; it is not asserting
-// this is correct.
 // Regression: line mode originally split on /\r?\n/ with no capturing group,
 // which discarded the separators. Rebuilding the element from the units then
 // ran adjacent lines together — "First line\nSecond line" rendered as

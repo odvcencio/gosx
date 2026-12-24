@@ -90,9 +90,9 @@ test("Elio reuses the layout uploads and rebuilds on view, light or buffer chang
   assert.equal(gpu.build(next)!.inputBytes, 192);
   assert.equal(first.buffer.destroyed, true, "the larger grid owns a new buffer");
   gpu.dispose();
-  for (const buffer of state.buffers.filter(b => b.label?.startsWith("gosx-elio-cluster"))) {
-    assert.equal(buffer.destroyed, true);
-  }
+  const owned = state.buffers.filter(b => b.label?.startsWith("gosx-elio-cluster"));
+  assert.equal(owned.length, 4, "the params, the view lights and two grids");
+  for (const buffer of owned) assert.equal(buffer.destroyed, true);
 });
 
 test("the cluster kernel module exports the native generated WGSL", () => {

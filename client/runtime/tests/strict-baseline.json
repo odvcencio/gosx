@@ -1,17 +1,1 @@
-{
-  "../../scripts/generate-ocean-waves.mts": 1,
-  "../../scripts/validate-scene-detail-shaders.mts": 1,
-  "../../scripts/windows-scene3d-probe.mts": 1,
-  "../js/runtime-18-scene-webgpu-board-water.test.ts": 1,
-  "../js/runtime-24-imported-mesh-surfaces.test.ts": 3,
-  "../js/scene3d-cubic-spline.test.mts": 1,
-  "../js/scene3d-instanced-buffergeometry.test.mts": 1,
-  "../js/scene3d-ocean-water-frame.test.ts": 2,
-  "../js/scene3d-reflections.test.ts": 1,
-  "../js/scene3d-shader-nan-guards.test.mts": 1,
-  "../js/scene3d-sky-physical.test.ts": 4,
-  "../js/scene3d-transmission.test.ts": 1,
-  "../js/scene3d-water-at-rest.test.mts": 1,
-  "../js/scene3d-webgpu-post-pixels.test.ts": 1,
-  "host/engine-worker.test.ts": 2
-}
+{}

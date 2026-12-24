@@ -6,7 +6,7 @@ interface VesselPose extends Vector3 {
   id: string; time: number; heading?: number; pitch?: number; roll?: number; speed?: number; snap?: boolean;
 }
 interface PoseChannel {
-  duration: number; dropped: number;
+  duration: number; dropped: number; time: number;
   push(pose: VesselPose, now: number): boolean;
   // null before the first push.
   pose(now: number): Required<VesselPose> | null;
@@ -14,7 +14,7 @@ interface PoseChannel {
 }
 interface ExternalPoses {
   decode(bytes: Uint8Array): Required<VesselPose>[];
-  create(): PoseChannel;
+  create(onPush?: () => void): PoseChannel;
   register(mountID: string, shipID: string, channel: PoseChannel): void;
   unregister(mountID: string, shipID: string, channel: PoseChannel): void;
   now(): number;
@@ -76,7 +76,7 @@ test('active covers a blend and a short gap, then goes idle',()=>{
  assert.equal(c.active(1.5),true);assert.equal(c.active(3),false);
 });
 test('dispatch routes by mount ID and ship ID and reports whether a vessel took the frame',()=>{
- const taken: unknown[]=[],c=api.create();api.register('scene-1','liner',c);
+ const taken: number[]=[],c=api.create(()=>taken.push(c.time));api.register('scene-1','liner',c);
  api.now=()=>5;
  assert.equal(context.window.__gosx_scene3d_vessel_pose('scene-1',frame({id:'liner',time:1,x:3,y:0,z:4})),true);
  assert.equal(c.pose(5)!.x,3);
@@ -84,7 +84,7 @@ test('dispatch routes by mount ID and ship ID and reports whether a vessel took 
  assert.equal(context.window.__gosx_scene3d_vessel_pose('scene-1',frame({id:'other',time:2,x:3,y:0,z:4})),false);
  api.unregister('scene-1','liner',c);
  assert.equal(context.window.__gosx_scene3d_vessel_pose('scene-1',frame({id:'liner',time:3,x:3,y:0,z:4})),false);
- assert.deepEqual(taken,[]);
+ assert.deepEqual(taken,[1],'only the frame for this mount and ship reaches the channel');
 });
 
 // Mount-level checks use the built vessel chunk, like scene3d-vessel.test.ts.

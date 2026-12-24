@@ -673,7 +673,7 @@ test("S3D-48: built-in indexed indirect cull uses 20B drawIndexedIndirect while 
     const inputs = harness.fake.state.writeBufferCalls.filter((c) => label(c.buffer) === "gosx.cull.input");
     assert.deepEqual(inputs.map((c) => c.data.byteLength), [256 * 64, 256 * 80], "built-in uploads matrices and custom uploads records");
     assert.equal(inputs[0].buffer, matrices, "pipeline readiness must not cause a second matrix upload");
-    const entries = harness.fake.state.bindGroups.find((g) => g.desc.entries.some((e) => e.resource?.buffer === matrices))?.desc.entries!;
+    const entries = harness.fake.state.bindGroups.find((g) => g.desc.entries.some((e) => e.resource?.buffer === matrices))!.desc.entries;
     assert.equal(entries.find((e) => e.binding === 4)?.resource.size, 256 * 64);
     assert.equal(entries.find((e) => e.binding === 5)?.resource.buffer, visible);
     assert.equal(entries.find((e) => e.binding === 5)?.resource.size, 256 * 64);

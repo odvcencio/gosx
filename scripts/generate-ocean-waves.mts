@@ -6,8 +6,8 @@ const table = fs.readFileSync(new URL('../scene/ocean_waves.json', import.meta.u
 const source = `// Wave constants from scene/ocean_waves.json; regenerate with scripts/generate-ocean-waves.mjs.
 (function() {
   const constants = ${table};
-  // @ts-ignore TS7006 -- shared wave packer is also evaluated as plain JS by Node.
-  function write(ocean, quality, out) {
+  //
+  function write(ocean: any, quality: any, out: any) {
     const o = ocean || {}, count = quality === "low" ? 4 : 6;
     const height = Number.isFinite(o.waveHeight) ? o.waveHeight : 0.8;
     const length = Number.isFinite(o.waveLength) ? o.waveLength : 18;

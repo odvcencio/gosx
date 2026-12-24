@@ -1632,9 +1632,15 @@ class FakeElement {
     return node;
   }
 
-  insertBefore<T extends FakeChildNode>(node: T, before?: FakeChildNode | null): T {
+  insertBefore<T extends FakeNode>(node: T, before?: FakeChildNode | null): T {
     if (!before) {
       return this.appendChild(node);
+    }
+    if (node.nodeType === DOCUMENT_FRAGMENT_NODE) {
+      while (node.firstChild) {
+        this.insertBefore(node.firstChild, before);
+      }
+      return node;
     }
     if (node.parentNode) {
       node.parentNode.removeChild(node);
@@ -2253,8 +2259,8 @@ interface FakeResponseInit {
   headers?: Record<string, string>;
 }
 
-// What a route answers a fetch with. A handler computes its answer. Being a
-// function, it has no text or status for the <script src> loader to read.
+// What a route answers a fetch or a <script src> with. A handler computes its
+// answer. Being a function, it has no text or status of its own.
 interface FetchReply extends FakeResponseInit { delayMs?: number }
 type FetchAnswer = FetchReply | null | undefined;
 type FetchHandler = { answer(url: string, init: FakeFetchInit, callCount: number): FetchAnswer | Promise<FetchAnswer> }["answer"]
@@ -2324,7 +2330,7 @@ class FakeResponse {
 // keeps the fixture hash honest instead of pinning it to a constant that
 // would pass regardless of which bytes the route serves.
 function runtimeAssetHashForRoute(route: FetchRoute | undefined) {
-  const bytes = route && typeof route !== "function" && Array.isArray(route.bytes) ? route.bytes : [];
+  const bytes = typeof route === "function" ? [] : route?.bytes || [];
   return nodeCrypto.createHash("sha256").update(Buffer.from(Uint8Array.from(bytes))).digest("hex").slice(0, 16);
 }
 
@@ -3504,10 +3510,10 @@ function createContext<Socket = unknown, Body extends FetchBody = FetchBody>(
     const route = routes.get(src);
     const companion = companionName && navigationCompanionSources[companionName];
     const testSource = companion && companion[options.navigationCompanionMode || "readable"];
-    const source = route?.text ?? (pathname.endsWith("/bootstrap-feature-video.js") ? bootstrapFeatureVideoSource : testSource);
-    const deliver = function() {
+    const deliver = function(answer: FetchAnswer) {
       try {
-        if (route?.status! >= 400 || source == null) {
+        const source = answer?.text ?? (pathname.endsWith("/bootstrap-feature-video.js") ? bootstrapFeatureVideoSource : testSource);
+        if ((answer?.status ?? 0) >= 400 || source == null) {
           scriptElement.onerror?.(new Error("script not found: " + src));
           return;
         }
@@ -3521,8 +3527,11 @@ function createContext<Socket = unknown, Body extends FetchBody = FetchBody>(
       }
       if (typeof scriptElement.onload === "function") scriptElement.onload({});
     };
-    if (companion && !route) deliver();
-    else setTimeout(deliver, route?.delayMs || 0);
+    if (typeof route === "function") {
+      new Promise<FetchAnswer>((resolve) => resolve(route(src, {}, fetchCalls.length)))
+        .then((answer) => setTimeout(deliver, answer?.delayMs || 0, answer), (error) => scriptElement.onerror?.(error));
+    } else if (companion && !route) deliver(route);
+    else setTimeout(deliver, route?.delayMs || 0, route);
   };
 
   if (options.manifest) {
@@ -5108,7 +5117,7 @@ interface FakeGPUDeviceLoss { reason?: string; message?: string }
 interface FakeGPUBuffer {
   __kind: "buffer"; size: number; usage: number; destroyed?: boolean;
   destroy(): void;
-  // The fake keeps no label. A test that wants one, or a record of the destroy calls, wraps createBuffer.
+  // The fake keeps no record of the destroy calls. A test that wants one wraps createBuffer.
   label?: string; destroyCalls?: number; _destroyed?: boolean;
   _backing?: ArrayBuffer;
   mapAsync?(): Promise<void>;
@@ -5123,8 +5132,8 @@ interface FakeGPUTexture {
   createView(desc?: GPUTextureViewDescriptor): FakeGPUTextureView;
   destroy(): void;
 }
-// What a bind group entry can hold. The fake views do not name their texture,
-// so a test that needs it replaces createView and gives a view of its own.
+// What a bind group entry can hold. The fake views give only the id of their
+// texture, so a test that needs more replaces createView and gives a view of its own.
 interface FakeGPUTextureView {
   __kind?: "textureView" | "canvasTextureView"; textureId?: number;
   texture?: FakeGPUTexture; desc?: GPUTextureViewDescriptor;
@@ -5707,7 +5716,7 @@ function makeFakeGPUDevice(options?: FakeGPUDeviceOptions): FakeGPU {
         id: textureSeq,
         desc,
         createView() {
-          return { __kind: "textureView", textureId: textureSeq };
+          return { __kind: "textureView", textureId: texture.id };
         },
         destroy() { texture.destroyed = true; },
       };
@@ -5717,6 +5726,7 @@ function makeFakeGPUDevice(options?: FakeGPUDeviceOptions): FakeGPU {
     createBuffer(desc) {
       const buffer: FakeGPUBuffer = {
         __kind: "buffer",
+        label: desc && desc.label,
         size: desc && desc.size || 0,
         usage: desc && desc.usage,
         destroy() { buffer.destroyed = true; },
@@ -7596,6 +7606,7 @@ const shared = module.exports = {
   bootstrapFeatureScene3DComputeSource,
   bootstrapFeatureScene3DDecompressSource,
   bootstrapFeatureScene3DWebGLSource,
+  bootstrapFeatureScene3DPostFXWebGLSource,
   bootstrapFeatureScene3DWebGPUSource,
   scene3DWebGPUBackendSource,
   bootstrapScene3DInputSourceFile,

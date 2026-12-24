@@ -6,7 +6,7 @@
 // renderers: field(device).
 import { createWaterWakeController } from "./water-wakes-wgpu.mts";
 
-declare const GPUBufferUsage: any; // a browser global; the test type check has no WebGPU types
+declare const GPUBufferUsage: Record<"COPY_SRC" | "COPY_DST" | "UNIFORM" | "STORAGE", number>; // a browser global; the DOM library has no WebGPU types
 
 const MIN_SPEED = 0.05; // m/s; slower bodies leave no wake
 const MAX_SPEED = 200; // m/s; a faster jump is a teleport

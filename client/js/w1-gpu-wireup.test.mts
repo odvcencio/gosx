@@ -641,9 +641,7 @@ interface GizmoSignals { $gizmoCommit?: GizmoCommit }
 function mountControlAndGizmoProof(backendMode: string) {
   const mount = new FakeElement("div", null);
   mount.id = `scene-${backendMode}-gizmo-root`;
-  const camEvents: object[] = [];
   const inputEvents: SceneInputEvent[] = [];
-  mount.addEventListener("gosx:scene3d:camera", (e) => camEvents.push(e));
   mount.addEventListener("gosx:scene3d:input", (e: SceneInputEvent) => inputEvents.push(e));
 
   const targetObj = {
@@ -730,7 +728,7 @@ function mountControlAndGizmoProof(backendMode: string) {
       objectCount: 1,
     }),
   };
-  return { ctxOpts, mount, targetObj, camEvents, inputEvents, getSignals: () => signalWrites };
+  return { ctxOpts, mount, targetObj, inputEvents, getSignals: () => signalWrites };
 }
 
 function installWebGPUGlobals(ctx: Context) {
@@ -742,8 +740,10 @@ function installWebGPUGlobals(ctx: Context) {
 }
 
 async function runFlyPointerLockDragAndGizmo(backendMode: string) {
-  const { ctxOpts, mount, targetObj, camEvents, inputEvents, getSignals } = mountControlAndGizmoProof(backendMode);
+  const { ctxOpts, mount, targetObj, inputEvents, getSignals } = mountControlAndGizmoProof(backendMode);
   const env = createContext(ctxOpts);
+  const camEvents: object[] = [];
+  env.document.addEventListener("gosx:engine:scene-camera", (e: { detail: { detail: { camera: object } } }) => camEvents.push(e.detail.detail.camera));
   if (backendMode === "webgpu") installWebGPUGlobals(env.context);
   const raf = installManualRAF(env.context);
   const signalBatch: GizmoSignals = {};
@@ -903,7 +903,7 @@ async function runFlyPointerLockDragAndGizmo(backendMode: string) {
     dragEnv.inputBatchCalls.length > 0 && (dragSignals["$scene.test.drag.targetIndex"] === 0 || Math.abs(dragSignals["$scene.test.drag.x"] || 0) > 0),
     `${backendMode}: expected object drag signals, got batches=${JSON.stringify(dragEnv.inputBatchCalls)} parsed=${JSON.stringify(dragSignals)}`,
   );
-  assert.ok(camEvents.length >= 1 || true);
+  assert.deepEqual(camEvents, [camAfterFly, mounted.handle.getCamera()], `${backendMode}: expected one scene-camera event for the flight and one for the reset`);
   assert.equal(env.consoleLogs.error.length, 0);
 }
 

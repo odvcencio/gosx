@@ -11,15 +11,7 @@ const path = require("node:path");
 const test = require("node:test");
 
 const runtimeRoot = path.resolve(__dirname, "../runtime");
-type TypeScript = typeof import("../runtime/node_modules/typescript");
-type CompilerOptions = import("../runtime/node_modules/typescript").CompilerOptions;
-type ParseConfigHost = import("../runtime/node_modules/typescript").ParseConfigHost;
-type ParsedCommandLine = import("../runtime/node_modules/typescript").ParsedCommandLine;
-// ts.sys lacks one callback of a ParseConfigFileHost, which TypeScript calls only for a config that it cannot read.
-interface ConfigParser {
-  getParsedCommandLineOfConfigFile(file: string, options: CompilerOptions, host: ParseConfigHost): ParsedCommandLine | undefined;
-}
-const ts: Omit<TypeScript, keyof ConfigParser> & ConfigParser = require("../runtime/node_modules/typescript");
+const ts: typeof import("../runtime/node_modules/typescript") = require("../runtime/node_modules/typescript");
 type RatchetCheck = { config: string; joined?: Record<string, string[]> };
 const ratchets: Record<string, RatchetCheck> = JSON.parse(fs.readFileSync(path.join(runtimeRoot, "typecheck-ratchets.json"), "utf8"));
 const relative = (file: string): string => path.relative(runtimeRoot, file).split(path.sep).join("/");
@@ -35,8 +27,14 @@ function runtimeSources(dir: string = runtimeRoot): string[] {
   return found.sort();
 }
 
+function parseConfig(config: string) {
+  return ts.getParsedCommandLineOfConfigFile(path.join(runtimeRoot, config), {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic(diagnostic) {
+    throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"));
+  } })!;
+}
+
 function programFiles(config: string): string[] {
-  const parsed = ts.getParsedCommandLineOfConfigFile(path.join(runtimeRoot, config), {}, ts.sys)!;
+  const parsed = parseConfig(config);
   assert.deepEqual(parsed.errors, [], config + " has config errors");
   return parsed.fileNames.map(relative);
 }
@@ -91,16 +89,16 @@ test("runtime TypeScript sources never switch the checker off", () => {
 
 test("the type checks pin their ambient types and the host check is strict", () => {
   for (const config of ["tsconfig.json", "tsconfig.lit2d.json", "tsconfig.scene3d.json", ...Object.values(ratchets).map((check) => check.config)]) {
-    const parsed = ts.getParsedCommandLineOfConfigFile(path.join(runtimeRoot, config), {}, ts.sys)!;
+    const parsed = parseConfig(config);
     assert.deepEqual(parsed.options.types, [], config + " must set types: [] so installed @types packages cannot change results");
   }
-  const host = ts.getParsedCommandLineOfConfigFile(path.join(runtimeRoot, "tsconfig.host.json"), {}, ts.sys)!;
+  const host = parseConfig("tsconfig.host.json");
   assert.equal(host.options.strict, true);
-  const scene = ts.getParsedCommandLineOfConfigFile(path.join(runtimeRoot, "tsconfig.scene3d.json"), {}, ts.sys)!;
+  const scene = parseConfig("tsconfig.scene3d.json");
   assert.equal(scene.options.strict, true);
-  const ratchet = ts.getParsedCommandLineOfConfigFile(path.join(runtimeRoot, "tsconfig.scene3d.ratchet.json"), {}, ts.sys)!;
+  const ratchet = parseConfig("tsconfig.scene3d.ratchet.json");
   assert.equal(ratchet.options.noImplicitAny, true);
-  const tests = ts.getParsedCommandLineOfConfigFile(path.join(runtimeRoot, "tsconfig.tests.json"), {}, ts.sys)!;
+  const tests = parseConfig("tsconfig.tests.json");
   assert.equal(tests.options.strict, true);
   assert.equal(tests.options.erasableSyntaxOnly, true);
   assert.equal(tests.options.noEmit, true);
@@ -144,7 +142,7 @@ function embeddedBuildSources() {
 test("every embedded TypeScript source has strict coverage without suppressions", () => {
   const check = ratchets["embedded-strict"];
   assert.ok(check, "embedded-strict ratchet missing");
-  const config = ts.getParsedCommandLineOfConfigFile(path.join(runtimeRoot, check.config), {}, ts.sys)!;
+  const config = parseConfig(check.config);
   assert.equal(config.options.strict, true);
   assert.deepEqual(config.options.types, []);
   const sources = embeddedBuildSources(), program = new Set(programFiles(check.config));

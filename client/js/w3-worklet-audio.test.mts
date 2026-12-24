@@ -228,8 +228,6 @@ test("generated AudioWorkletProcessor handles SAB quanta, gain/mute, underruns, 
   assert.equal(writer.underruns(), 1);
 
   hostPort.postMessage({ type: "stats" });
-  const statsMsg = hostPort.onmessage ? null : null;
-  void statsMsg;
   const statsReply = instance.port.sent.find((e) => e.msg.type === "stats");
   assert.ok(statsReply);
   assert.equal(statsReply.msg.transport, "sab");

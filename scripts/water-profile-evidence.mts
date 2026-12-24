@@ -489,7 +489,7 @@ async function navigateAndWait(page: Page, targetURL: string, timeoutMS: number,
     const renderer = mount?.getAttribute("data-gosx-scene3d-water-renderer") || "";
     const frame = Number(mount?.__gosxScene3DWaterFrameSeq || mount?.getAttribute("data-gosx-scene3d-water-frame-seq") || 0);
     return renderer === "unsupported" || (renderer === "active" && frame > 0);
-  }, { timeout: timeoutMS });
+  }, null, { timeout: timeoutMS });
   await waitAnimationFrames(page, 2);
   const navigation = await page.evaluate(() => {
     const entry = performance.getEntriesByType("navigation")[0];
@@ -513,7 +513,7 @@ async function selectDuck(page: Page, timeoutMS: number) {
   await page.waitForFunction(() => {
     const mount = document.querySelector("[data-gosx-scene3d-mounted]");
     return mount?.getAttribute("data-gosx-scene3d-water-state-active-object") === "Rubber Duck";
-  }, { timeout: timeoutMS });
+  }, null, { timeout: timeoutMS });
   await page.waitForFunction(() => {
     const paths = performance.getEntriesByType("resource").map((entry) => {
       try {
@@ -527,7 +527,7 @@ async function selectDuck(page: Page, timeoutMS: number) {
       /\/water\/models\/duck\/Duck0\.bin$/i,
       /\/water\/models\/duck\/DuckCM\.(?:png|jpe?g)$/i,
     ].every((pattern) => paths.some((pathname) => pattern.test(pathname)));
-  }, { timeout: timeoutMS });
+  }, null, { timeout: timeoutMS });
 }
 
 async function readAuthoredManifest(page: Page) {

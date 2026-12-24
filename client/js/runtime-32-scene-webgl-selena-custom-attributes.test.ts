@@ -40,7 +40,7 @@ interface SelenaObjectOptions { env?: { context: import("node:vm").Context }; om
 interface SelenaMesh extends SceneMeshRecord { vertices: MeshVertices; }
 // renderBundle passes {} as the lights and undefined as the environment. SceneBundleArgs
 // refuses both, so the arguments stay unchecked. The runtime reads both as absent.
-interface SelenaSceneAPI { createSceneRenderBundle(...frame: unknown[]): SceneBuiltBundle<SelenaMesh>; }
+interface SelenaSceneAPI { createSceneRenderBundle(...frame: import("./runtime-test-harness.ts").SceneBundleArgs): SceneBuiltBundle<SelenaMesh>; }
 
 function loadFreshSceneAPI() {
   const env = createContext({});
@@ -206,8 +206,8 @@ function renderBundle(api: SelenaSceneAPI, objects: SceneObjectRecord[], timeSec
     [],
     [],
     [],
-    {}, // lights
-    undefined, // environment
+    [], // lights
+    {}, // environment
     timeSeconds || 0,
     [],
     [],

@@ -20,7 +20,9 @@ test("the typecheck and its inherited ratchet cover the shipped Scene3D bootstra
   const root = path.resolve(__dirname, "../runtime");
   const files = fs.readdirSync(path.join(__dirname, "bootstrap-src")).filter(name => /^scene3d-.*\.ts$/.test(name));
   for (const name of ["tsconfig.scene3d.json", "tsconfig.scene3d.ratchet.json"]) {
-    const config = ts.getParsedCommandLineOfConfigFile(path.join(root, name), {}, ts.sys as typeof ts.sys & import("../runtime/node_modules/typescript").ParseConfigFileHost)!;
+    const config = ts.getParsedCommandLineOfConfigFile(path.join(root, name), {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic(diagnostic) {
+      throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"));
+    } })!;
     for (const file of files) assert.ok(config.fileNames.includes(path.join(__dirname, "bootstrap-src", file)), file + " missing from " + name);
   }
 });

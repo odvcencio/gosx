@@ -140,7 +140,7 @@ async function comparePixels({ shaders, blit, width, height, hardware }: PixelRe
     device.queue.submit([encoder.finish()]);
     await Promise.all(readbacks.map(buffer => buffer.mapAsync(GPUMapMode.READ)));
     const bytes = readbacks.map(buffer => new Uint8Array(buffer.getMappedRange()));
-    results.push({ kind: shader.kind, differentBytes: bytes[0].reduce((n, value, i) => n + (value !== bytes[1][i]), 0) });
+    results.push({ kind: shader.kind, differentBytes: bytes[0].reduce((n, value, i) => n + Number(value !== bytes[1][i]), 0) });
     for (const buffer of readbacks) buffer.destroy();
     for (const target of [hdr, old, direct]) target.destroy();
     params.destroy();

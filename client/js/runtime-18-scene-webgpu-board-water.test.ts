@@ -334,37 +334,33 @@ test("Scene3D WebGPU water surface/surface-below/caustics passes route through t
   const normalScale = waterSelenaFieldFloats(waterSurfaceSelenaFixture.layout, surfaceFloats, "normalScale", 1)[0];
   assert.equal(normalScale, 1, "normalScale must reach the surface pass uniform buffer (entry.normalScale, default 1.0)");
 
-  // Every real (non-mesh-RTT-dependent) texture binding must resolve to a
-  // LIVE view, not silently collapse to the shared 1x1 placeholder. With
-  // tileTexture/cubeMap URLs supplied and the caustics pass having rendered
-  // this frame, tile(1)/caustic(3)/sky(5) must each be genuinely distinct
-  // resources; objectRefractionTex(7)/objectReflectionTex(9)/
-  // objectClippedReflectionTex(11) legitimately fall back to the SAME shared
-  // placeholder here (a plain Sphere, kind<2.5, never populates the
-  // mesh-projected RTT targets) -- comparing against that known-placeholder
-  // group is a robust way to prove the other three are NOT placeholders
-  // without reaching into renderer-private state.
+  // Every texture binding must resolve to a LIVE view, not silently collapse
+  // to a shared placeholder. The water system owns its caustics target
+  // and its three object targets, also while no mesh is projected into them.
   // The fake device's createTexture().createView() mints a FRESH wrapper
-  // object on every call (even for the same underlying texture), so identity
-  // is compared via textureId (the fake's real per-texture identity marker),
-  // not object reference equality.
-  function textureIdFor(binding: number) {
-    const entry = surfaceBindGroup!.desc.entries.find((e) => e.binding === binding);
+  // object on every call (even for the same underlying texture), so the
+  // texture is found via textureId (the fake's real per-texture identity
+  // marker), not object reference equality.
+  function textureFor(binding: number) {
+    const group = harness.fake.state.bindGroups.findLast((bg) => bg.desc && bg.desc.layout === surfaceBGL)!;
+    const entry = group.desc.entries.find((e) => e.binding === binding);
     assert.ok(entry, "expected a texture entry at binding " + binding);
-    assert.ok(entry.resource && entry.resource.__kind === "textureView", "expected binding " + binding + " to resolve to a textureView resource");
-    return entry.resource.textureId;
+    const resource = entry.resource;
+    assert.ok(resource && resource.__kind === "textureView", "expected binding " + binding + " to resolve to a textureView resource");
+    return harness.fake.state.textures.find((texture) => texture.id === resource.textureId)!;
   }
-  const tileId = textureIdFor(1);
-  const causticId = textureIdFor(3);
-  const skyId = textureIdFor(5);
-  const refractionId = textureIdFor(7);
-  const reflectionId = textureIdFor(9);
-  const clippedReflectionId = textureIdFor(11);
-  assert.equal(reflectionId, refractionId, "sanity: with no active mesh-RTT subject, objectReflectionTex shares the same placeholder as objectRefractionTex");
-  assert.equal(clippedReflectionId, refractionId, "sanity: with no active mesh-RTT subject, objectClippedReflectionTex shares the same placeholder as objectRefractionTex");
-  assert.notEqual(tileId, refractionId, "tileTexture must resolve to the loaded /water/tiles.jpg view, not fall back to the placeholder");
-  assert.notEqual(causticId, refractionId, "causticTexture must resolve to the live gosx:water:*:caustics render-target view, not fall back to the placeholder");
-  assert.notEqual(skyId, refractionId, "sky must resolve to the loaded cube-map view, not fall back to the placeholder");
+  // The tile and sky images load after the first frame, so the second frame
+  // binds the textures that their pixels were copied to.
+  await flushAsyncWork();
+  await renderPreparedFrame(harness.renderer, sceneState, { width: 64, height: 64 });
+  const loaded = harness.fake.state.copyExternalCalls.map((call) => call.texture);
+  assert.deepEqual(harness.env.imageLoads.filter((src) => !/[xyz](pos|neg)/.test(src)), ["/water/tiles.jpg"], "the only image besides the sky faces is the tile image");
+  assert.ok(loaded.includes(textureFor(1)), "tileTexture must resolve to the /water/tiles.jpg view, not fall back to the placeholder");
+  assert.equal(textureFor(3).desc.label, "gosx-water-caustics-target", "causticTexture must resolve to the live gosx:water:*:caustics render-target view");
+  assert.ok(loaded.includes(textureFor(5)), "sky must resolve to the cube-map view, not fall back to the placeholder");
+  assert.equal(textureFor(7).desc.label, "gosx-water-object-refraction-target");
+  assert.equal(textureFor(9).desc.label, "gosx-water-object-reflection-target");
+  assert.equal(textureFor(11).desc.label, "gosx-water-object-clipped-reflection-target");
 });
 
 test("Scene3D WebGPU water compound-shadow / object-mesh-shadow passes route through the generic Selena render path (G1 array-uniform packing)", async () => {
@@ -1385,10 +1381,8 @@ test("[perf-shape] Scene3D WebGPU water: steady-state per-frame device calls sta
     // so the STEADY count itself may be reached over 2 frames, but it must not
     // grow without bound over 5.
     const steadyBindGroups = deltas.slice(2).map((d) => d.bindGroups);
-    const maxBindGroups = Math.max(...steadyBindGroups);
-    const lastBindGroups = steadyBindGroups[steadyBindGroups.length - 1];
     assert.ok(
-      lastBindGroups <= maxBindGroups,
+      steadyBindGroups.slice(1).every((n) => n === 0),
       label + ": createBindGroup count must plateau, not keep growing -- per-frame deltas were " + JSON.stringify(steadyBindGroups),
     );
     // writeBuffer volume: once caches are warm, only per-frame UNIFORM values
@@ -2722,7 +2716,7 @@ test("Pass timing stamps the skinning compute pass and reports it beside the fra
     camera: { x: 0, y: 0, z: 6, fov: 60, near: 0.1, far: 100 }, environment: {}, materials: [selenaMaterial], meshObjects: [skinned],
     objects: [], worldPositions: new Float32Array(0), worldColors: new Float32Array(0), worldMeshPositions: new Float32Array(0), worldMeshNormals: new Float32Array(0),
   };
-  for (let i = 0; i < 10; i++) { await renderPreparedFrame(harness.renderer, bundle, { nowMS: i * 16, active: true }); await flushAsyncWork(); }
+  for (let i = 0; i < 10; i++) { await renderPreparedFrame(harness.renderer, bundle, {}, { nowMS: i * 16, active: true }); await flushAsyncWork(); }
   const skins = harness.fake.state.computePasses.filter(p => p.descriptor && p.descriptor.label === "gosx-elio-skin-lbs" && p.descriptor.timestampWrites);
   assert.ok(skins.length > 0, "the skinning pass carries stamps once pass timing is on");
   const writes = skins.at(-1)!.descriptor.timestampWrites!;

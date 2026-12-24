@@ -47,7 +47,8 @@ test("WebGPU captures before ocean, allocates reduced targets, caches variants a
  const owned=h.fake.state.textures.filter(t=>t.desc.label==="gosx-reflection"); assert.ok(owned.length>0); assert.ok(owned.every(t=>t.desc.size[0]===32));
  const before=p.length; h.renderer.render(b,{width:64,height:64},{qualityEnabled:true,qualityRevision:1,qualityProfile:{tier:"survival"}});
  assert.equal(p.slice(before).filter(x=>x.descriptor?.label==="gosx-reflection-capture").length,0); assert.ok(owned.every(t=>t.destroyed));
- h.renderer.dispose(); assert.ok(h.fake.state.buffers.filter(x=>/gosx-reflection/.test(x.desc?.label||x.label||"")).every(x=>x.destroyed));
+ const uniforms=h.fake.state.buffers.filter(x=>x.label?.startsWith("gosx-reflection")); assert.ok(uniforms.length>0);
+ h.renderer.dispose(); assert.ok(uniforms.every(x=>x.destroyed));
 });
 test("WebGL allocates reflections only when enabled and disposes snapshots",() => {
  const h=createWebGLRendererForPost({fresh:true}),gl=h.canvas.getContext("webgl2");glSupport(gl);

@@ -65,7 +65,7 @@ test("WebGPU draws the physical sky from one 224-byte uniform block", async () =
   h.renderer.render(bundle, { width: 64, height: 64 });
   assert.equal(h.mount.getAttribute("data-gosx-scene3d-sky"), "physical");
   const module = h.fake.state.shaderModules.find(m => m.label === "gosx-sky")!;
-  assert.match(module.desc ? module.desc.code : module.code, /fn gosxPhysicalSky\(/);
+  assert.match(module.code, /fn gosxPhysicalSky\(/);
   const draw = h.fake.state.renderPasses.flatMap(p => p.draws).find(d => d.pipeline?.desc?.label === "gosx-sky");
   assert.ok(draw, "the physical sky draws with no geometry");
   assert.ok(h.fake.state.buffers.some(b => b.size === 224), "one 224-byte sky uniform buffer");
@@ -102,7 +102,7 @@ test("the sky pass draws the night function only in the sky shaders and packs th
   h.canvas.width = h.canvas.height = 64;
   h.renderer.render(bundle, { width: 64, height: 64 });
   const sky = h.fake.state.shaderModules.find(m => m.label === "gosx-sky")!;
-  assert.match(sky.desc ? sky.desc.code : sky.code, /fn gosxNightSky\(/);
+  assert.match(sky.code, /fn gosxNightSky\(/);
   h.renderer.dispose();
 });
 

@@ -174,7 +174,7 @@ function bootPage(opts: PageOptions = {}) {
   const context = vm.createContext({
     window: win, document, location: { href: "https://app.test/play/" }, console, URL, CustomEvent, AbortController, Worker: win.Worker,
     performance: { timeOrigin: 1000, now: () => 5 }, TextDecoder, TextEncoder, ArrayBuffer, Uint8Array, JSON, Promise, Map, Set, Math, Number, String, Object, Array, Error,
-    setTimeout, clearTimeout, setInterval, clearInterval, isFinite, Array, Set,
+    setTimeout, clearTimeout, setInterval, clearInterval, isFinite,
   });
   let factory!: FeatureFactory;
   win.__gosx_register_bootstrap_feature = (name, f) => { assert.equal(name, "engine-worker"); factory = f; };

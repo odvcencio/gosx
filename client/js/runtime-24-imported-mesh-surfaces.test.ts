@@ -1422,7 +1422,7 @@ test("instance-only hydration retains the static deck and bounds its cache to th
 });
 
 test("spawning and clearing waves preserve survivor wrappers and isolate failed stages", async () => {
-  const env=importedMeshRuntime({fetchRoutes:{"/actor.glb":{bytes:buildMinimalGLBBytes()},"/missing.glb":{status:500,body:"unavailable"}}});
+  const env=importedMeshRuntime({fetchRoutes:{"/actor.glb":{bytes:buildMinimalGLBBytes()},"/missing.glb":{ok:false,status:500,text:"unavailable"}}});
   runScript(freshFeatureBundleSource("scene3d-gltf"),env.context,"bootstrap-feature-scene3d-gltf.js");
   const api=env.context.__gosx_scene3d_api;
   const state: HydratedState=api.createSceneState({scene:{models:[{id:"survivor",src:"/actor.glb",x:1}]}});
@@ -1638,7 +1638,7 @@ test("832 moving rigid wrappers retain constant-time material profile cache hits
 test("rigid membership failures and stale additions preserve the complete committed generation", async () => {
   const env = importedMeshRuntime({ fetchRoutes: {
     "/actor.glb": { bytes: buildMinimalGLBBytes() },
-    "/missing.glb": { status: 500, body: "unavailable" },
+    "/missing.glb": { ok: false, status: 500, text: "unavailable" },
   } });
   runScript(freshFeatureBundleSource("scene3d-gltf"), env.context, "bootstrap-feature-scene3d-gltf.js");
   const api = env.context.__gosx_scene3d_api;
@@ -1820,7 +1820,7 @@ test("committed actor poses advance through held, rejected and superseded asset 
   for (const outcome of ["committed", "failed", "stale"]) await t.test(mode + "/" + outcome, async () => {
     const env = importedMeshRuntime({ fetchRoutes: {
       "/actor.glb": { bytes: buildMinimalGLBBytes() },
-      "/slow.glb": outcome === "failed" ? { status: 500, body: "unavailable" } : { bytes: buildMinimalGLBBytes() },
+      "/slow.glb": outcome === "failed" ? { ok: false, status: 500, text: "unavailable" } : { bytes: buildMinimalGLBBytes() },
     } });
     runScript(freshFeatureBundleSource("scene3d-gltf"), env.context, "bootstrap-feature-scene3d-gltf.js");
     const bridgeSource = freshFeatureBundleSource("scene3d-command");

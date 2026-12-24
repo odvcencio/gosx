@@ -302,7 +302,8 @@ test("gpu pass timing: a second shadow pass is not stamped over the first", asyn
 
   harness.renderer.render(bundle, { width: 64, height: 64 }, { nowMS: 0, active: true });
   const stamped = harness.fake.state.renderPasses.filter((p) => p.descriptor && p.descriptor.timestampWrites);
-  const shadowStamps = stamped.filter((p) => p.descriptor.timestampWrites!.beginningOfPassWriteIndex! % 4 === 0);
+  // Of the stamped passes, only a shadow pass has no color attachment.
+  const shadowStamps = stamped.filter((p) => p.descriptor.colorAttachments.length === 0);
   assert.equal(shadowStamps.length, 1, "exactly one shadow pass may be stamped per frame");
 });
 

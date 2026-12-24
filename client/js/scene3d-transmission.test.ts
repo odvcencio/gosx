@@ -208,7 +208,7 @@ for (const backend of ["WebGL", "WebGPU"]) {
       const frame = operations.slice(start);
       const mode = backend === "WebGL"
         ? frame.findLast((op): op is RendererCall & GLCall<"uniform1i"> => op[0] === "uniform1i" && op[1] === "u_toneMapMode")![2]
-        : tier === "constrained" ? new Uint32Array(frame.find(op => op.data?.length! >= 40 && op.offset === 0)!.data!.buffer!)[38]
+        : tier === "constrained" ? new Uint32Array(frame.find(op => (op.data?.length ?? 0) >= 40 && op.offset === 0)!.data!.buffer!)[38]
           : frame.findLast(op => op.data?.length === 4)!.data![1];
       assert.equal(mode, 1, `${tier} uses the existing ACES curve`);
     }
@@ -307,7 +307,7 @@ for (const backend of ["WebGL", "WebGPU"]) for (const purpose of ["pixel cap", "
     const clear = pass.descriptor.colorAttachments[0].clearValue!;
     rgb = [clear.r,clear.g,clear.b];
     if (purpose === "pixel cap" && tier !== "constrained") {
-     assert.ok(h.fake!.state.textures.some(tex => tex.descriptor?.size?.width === 256 || tex.desc?.size?.[0] === 256 && tex.desc?.size?.[1] === 256), "implicit target obeys the cap");
+     assert.ok(h.fake!.state.textures.some(tex => tex.desc.size[0] === 256 && tex.desc.size[1] === 256), "implicit target obeys the cap");
     }
    }
    if (purpose === "flat background") for (const channel of rgb) {

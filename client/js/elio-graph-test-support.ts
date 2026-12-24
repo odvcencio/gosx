@@ -420,7 +420,7 @@ function testGraph(backend: ElioGraph["backend"]): ElioGraph {
   }
   passes.push(assemble);
   if (gl) passes.push({ name: "mip-disp", type: "mipmap", resource: "disp", when: "param:mips" }, { name: "mip-slope", type: "mipmap", resource: "slope", when: "param:mips" });
-  return { name: "test", backend, tier: "high", version: 1, params: PARAMS,
+  return { name: "test", backend, tier: "high", version: 1, params: structuredClone(PARAMS),
     resources: [buffer("h0", "vec4<f32>"), buffer("omega", "f32"), buffer("a0", "vec4<f32>"), buffer("a1", "vec4<f32>"), buffer("b0", "vec4<f32>"), tex("disp"), tex("slope")],
     passes, frameSwaps: [], exports: { disp0: "disp", slope0: "slope" } };
 }

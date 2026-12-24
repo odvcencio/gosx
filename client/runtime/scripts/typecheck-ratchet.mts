@@ -33,10 +33,10 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const runtimeRoot = path.resolve(here, "..");
 
+interface Check { config: string; baseline: string; joined?: Record<string, string[]> }
 // "host-strict" joins the navigation fragments in the order cmd/buildbootstrap's
 // navigationSources uses; client/js/runtime-typecheck-coverage.test.ts keeps
 // the two in step.
-interface Check { config: string; baseline: string; joined?: Record<string, string[]> }
 const checks: Record<string, Check | undefined> = JSON.parse(readFileSync(path.join(runtimeRoot, "typecheck-ratchets.json"), "utf8"));
 
 const args = process.argv.slice(2);

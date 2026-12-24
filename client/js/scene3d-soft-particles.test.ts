@@ -8,7 +8,6 @@ const {
 } = require("./runtime-test-harness.ts");
 
 type BoardWebGPUHarness = import("./runtime-test-harness.ts").BoardWebGPUHarness;
-type FakeGPUShaderModule = import("./runtime-test-harness.ts").FakeGPUShaderModule;
 type ScenePostEffect = import("./runtime-test-harness.ts").ScenePostEffect;
 interface ParticleMaterial { color?: string; size?: number; blendMode?: string; softDistance?: number }
 
@@ -157,9 +156,7 @@ test("both backends skip a point that has faded out", async () => {
     gl.frame(); await flushAsyncWork(); gl.frame();
     const glsl = gl.sources.find((source) => source.includes("vec4 pointsShade()"))!;
     assert.match(glsl, /alpha \*= v_color\.a \* u_opacity;[^}]*if \(alpha <= 0\.003\) discard;/);
-    const wgsl = gpu.fake.state.shaderModules
-      .map((module: FakeGPUShaderModule & { desc?: GPUShaderModuleDescriptor }) => module.code || module.desc?.code || "")
-      .find((code) => code.includes("fn pointsShade("))!;
+    const wgsl = gpu.fake.state.shaderModules.map((module) => module.code).find((code) => code.includes("fn pointsShade("))!;
     assert.match(wgsl, /if \(alpha <= 0\.003\) \{\s*discard;/);
   } finally { gl.renderer.dispose(); gpu.renderer.dispose(); }
 });

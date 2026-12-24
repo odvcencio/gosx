@@ -410,7 +410,7 @@ test("probe, WebGPU: the pass samples the same textures as the surface, and a Go
   p.draw(o, 1.04);
   assert.equal(p.resources.fft!.runner.value("probeCount"), 1, "the vessel's point goes to the graph's probe");
   assert.equal(p.copies.length - before, 2, "the vessel's readback and the host's are separate copies");
-  const wgsl = (p.fake.state.shaderModules || []).map((m) => m.code || (m.descriptor && m.descriptor.code) || "").find((c) => /fn main\(@builtin/.test(c)) || "";
+  const wgsl = (p.fake.state.shaderModules || []).map((m) => m.code).find((c) => /fn main\(@builtin/.test(c)) || "";
   assert.match(wgsl, /textureSampleLevel\(d0, smp, uv, 0.0\)/);
   assert.match(wgsl, /textureSampleLevel\(s3, smp, uv, 0.0\)/, "all four cascades' displacement and slope textures");
   assert.doesNotMatch(wgsl, /var e = ev\(q\)/, "no wasted first evaluation");

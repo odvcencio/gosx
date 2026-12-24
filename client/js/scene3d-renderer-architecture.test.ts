@@ -480,7 +480,7 @@ test("governed renderer sources reject single listed hardlinks with out-of-roste
     try {
       fs.linkSync(outside, governed);
     } catch (err) {
-      t.skip(`hardlinks unavailable on this filesystem: ${(err as Error).message}`);
+      return t.skip(`hardlinks unavailable on this filesystem: ${(err as Error).message}`);
     }
     const chunk = "bootstrap-feature-scene3d-webgpu.js";
     const sources = ["../runtime/scene3d/webgpu.ts"];

@@ -137,7 +137,7 @@ test("a driver's views cull its frames and its camera stays out of the page's ou
   const sphereDraws = () => gl.ops.filter((op) => /^draw(Arrays|Elements)/.test(op[0]) && ((op[0].includes("Arrays") ? op[3] : op[2]) as number) > 100).length;
   const pageCamera = handle.getCamera();
   const reported: unknown[] = [];
-  scene.mount.addEventListener("scene-camera", (event) => reported.push(event.detail));
+  scene.env.document.addEventListener("gosx:engine:scene-camera", (event: { detail: unknown }) => reported.push(event.detail));
 
   // An eye at (0, 0, 6) looking away from the page camera, at the sphere.
   const f = 1 / Math.tan(Math.PI / 6), near = 0.05, far = 200;

@@ -44,8 +44,9 @@ test("BRDF, gtCurve, and DOF shaders guard NaN/+Inf/opposite-vector singularitie
   const glHarness = createWebGLRendererForPost({ fresh: true });
   runScript(bootstrapFeatureScene3DPostFXWebGLSource, glHarness.env.context, "bootstrap-feature-scene3d-postfx-webgl.js");
   const dofGL = glHarness.env.context.__gosx_scene3d_postfx_webgl_api.dofSource;
-  assert.match(dofGL, /clamp\(mix\(rawCenter, vec3\(0\.0\), isnan\(rawCenter\)\), vec3\(0\.0\), vec3\(64\.0\)\)/);
-  assert.match(dofGL, /clamp\(mix\(rawSample, vec3\(0\.0\), isnan\(rawSample\)\), vec3\(0\.0\), vec3\(64\.0\)\)/);
+  // The build renames the locals: the centre pixel, then each sample, is guarded as soon as it is read.
+  assert.match(dofGL, /vec3 (\w+)=\w+\.rgb;\s*vec3 \w+=clamp\(mix\(\1,vec3\(0\.0\),isnan\(\1\)\),vec3\(0\.0\),vec3\(64\.0\)\)/);
+  assert.match(dofGL, /vec3 (\w+)=texture\(u_texture,\w+\)\.rgb;\s*vec3 \w+=clamp\(mix\(\1,vec3\(0\.0\),isnan\(\1\)\),vec3\(0\.0\),vec3\(64\.0\)\)/);
   glHarness.renderer.dispose();
 });
 
@@ -164,7 +165,7 @@ test("WebGL renders indexed BufferGeometry InstancedMesh via drawElementsInstanc
   const bundle = api.createSceneRenderBundle(
     320, 180, "#000000",
     { x: 0, y: 2, z: 8, fov: 60, near: 0.1, far: 100 },
-    [], [], [], [], state.lights, state.environment, 0,
+    [], [], [], [], api.sceneStateLights(state), state.environment, 0,
     [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false,
   );
   const gl = h.canvas.getContext("webgl2");
@@ -234,7 +235,7 @@ test("WebGPU renders indexed BufferGeometry InstancedMesh via drawIndexed in col
   const bundle = api.createSceneRenderBundle(
     320, 180, "#000000",
     { x: 0, y: 2, z: 8, fov: 60, near: 0.1, far: 100 },
-    [], [], [], [], state.lights, state.environment, 0,
+    [], [], [], [], api.sceneStateLights(state), state.environment, 0,
     [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false,
   );
   for (let i = 0; i < 3; i++) {
@@ -281,7 +282,7 @@ test("WebGL2 unbinds ELEMENT_ARRAY_BUFFER after drawElementsInstanced and delete
     return api.createSceneRenderBundle(
       320, 180, "#000000",
       { x: 0, y: 2, z: 8, fov: 60, near: 0.1, far: 100 },
-      [], [], [], [], state.lights, state.environment, 0,
+      [], [], [], [], api.sceneStateLights(state), state.environment, 0,
       [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false,
     );
   };
@@ -367,7 +368,7 @@ test("WebGPU retires stale instanced GPU buffers after onSubmittedWorkDone when 
     return api.createSceneRenderBundle(
       320, 180, "#000000",
       { x: 0, y: 2, z: 8, fov: 60, near: 0.1, far: 100 },
-      [], [], [], [], state.lights, state.environment, 0,
+      [], [], [], [], api.sceneStateLights(state), state.environment, 0,
       [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false,
     );
   };
@@ -502,7 +503,7 @@ test("WebGL2 culls instances where CullBackend says, with the radius of the geom
   const drawn = (entry: object) => {
     const state = api.createSceneState({ scene: { instancedMeshes: [{ id: "batch", kind: "sphere", radius: 3, ...entry }] } });
     const bundle = api.createSceneRenderBundle(320, 180, "#000000", { x: 0, y: 0, z: 8, fov: 60, near: 0.1, far: 100 },
-      [], [], [], [], state.lights, state.environment, 0, [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false);
+      [], [], [], [], api.sceneStateLights(state), state.environment, 0, [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false);
     const gl = h.canvas.getContext("webgl2");
     gl.ops.length = 0;
     h.renderer.render(bundle, { cssWidth: 320, cssHeight: 180, width: 320, height: 180 });
