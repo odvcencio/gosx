@@ -1303,6 +1303,81 @@ test("immutable gear morph merges reuse only matching static streams across A-B-
   assert.equal(r.snapshotsUntouched, true, "A/B published position and static snapshots remain unchanged");
 });
 
+test("immutable gear static cache returns A across two intermediate sets without reusing published merges", () => {
+  const { context } = createLoaderContext();
+  loadFixture(context, { mesh: [0.5, 0.25], node: null });
+  const r = plain(call(context, `
+    morphDoc.meshes[0].extras = { targetNames: ["mass", "belly"] };
+    var meta = gltfExtractScene(morphDoc, buffer, true).objects[0]._morphAnim;
+    var body = gltfFoldAnimatedMorphStreams(meta, meta.defaults), n = body.positions.length / 3;
+    var vertices = { count: n, positions: body.positions, normals: body.normals, tangents: body.tangents,
+      uvs: new Float32Array(n * 2).fill(0.1), joints: new Float32Array(n * 4),
+      weights: new Float32Array(n * 4).fill(1), indices: new Uint16Array([1, 2, 0]), immutable: true, revision: 0 };
+    var entry = { meta: meta, vertices: vertices, skinned: true, lastWeights: meta.defaults.slice() };
+    function piece(uv, joint, index, position) {
+      return { count: 3, positions: new Float32Array(9).fill(position), normals: new Float32Array(9).fill(position / 10),
+        tangents: new Float32Array(12).fill(position / 20), uvs: new Float32Array(6).fill(uv),
+        joints: new Float32Array(12).fill(joint), weights: new Float32Array(12).fill(0.5), indices: new Uint16Array(index), immutable: true, revision: 0 };
+    }
+    var A = piece(0.25, 2, [2, 0, 1], 10), B = piece(0.5, 3, [1, 2, 0], 20), C = piece(0.75, 5, [0, 1, 2], 30);
+    function staticStreams() { return [vertices.uvs, vertices.joints, vertices.weights, vertices.indices]; }
+    function dynamicStreams() { return [vertices.positions, vertices.normals, vertices.tangents]; }
+    function values(streams) { return streams.map(function(stream) { return Array.from(stream); }); }
+    function snapshot() { return { statics: staticStreams(), staticValues: values(staticStreams()), dynamics: dynamicStreams(), dynamicValues: values(dynamicStreams()) }; }
+    gltfMergeGear(entry, [A]); var firstA = snapshot();
+    gltfMergeGear(entry, [B]); var atB = snapshot();
+    gltfMergeGear(entry, [C]); var atC = snapshot();
+    gltfMergeGear(entry, [A]); var returnedA = snapshot();
+    var cacheRef = entry.mergedStaticCache, cached = cacheRef && typeof cacheRef.deref === "function" ? cacheRef.deref() : null;
+    var priorRef = entry.mergedStaticPrior, priorCached = priorRef && typeof priorRef.deref === "function" ? priorRef.deref() : null;
+    var cachedShape = !!cached && typeof cached.key === "string" && typeof cached.bytes === "number" && cached.streams &&
+      [cached.streams.uvs, cached.streams.joints, cached.streams.weights, cached.streams.indices].every(ArrayBuffer.isView);
+    var cacheBytes = cached && cached.bytes, priorCacheBytes = priorCached && priorCached.bytes;
+    var cacheMatchesC = !!cached && [cached.streams.uvs, cached.streams.joints, cached.streams.weights, cached.streams.indices].every(function(stream, i) { return stream === atC.statics[i]; });
+    var priorCacheMatchesB = !!priorCached && [priorCached.streams.uvs, priorCached.streams.joints, priorCached.streams.weights, priorCached.streams.indices].every(function(stream, i) { return stream === atB.statics[i]; });
+    var aggregateCacheBytes = (cacheBytes || 0) + (priorCacheBytes || 0);
+    var cacheWithinBudget = aggregateCacheBytes <= GLTF_MERGED_STATIC_LIMIT;
+    cached = null; priorCached = null;
+    var returnedAStaticReused = returnedA.statics.every(function(stream, i) { return stream === firstA.statics[i]; });
+    var noIntermediateAliases = returnedA.statics.every(function(stream) { return atB.statics.indexOf(stream) < 0 && atC.statics.indexOf(stream) < 0; });
+    var newDynamic = returnedA.dynamics.every(function(stream) { return firstA.dynamics.indexOf(stream) < 0 && atB.dynamics.indexOf(stream) < 0 && atC.dynamics.indexOf(stream) < 0; });
+    var byteCount = returnedA.statics.reduce(function(sum, stream) { return sum + stream.byteLength; }, 0);
+    var beforeRevision = returnedA;
+    A.revision = 1; A.uvs[0] = 0.4; A.joints[0] = 9; A.indices.set([0, 2, 1]);
+    gltfMergeGear(entry, [B]); gltfMergeGear(entry, [C]); gltfMergeGear(entry, [A]); var revisedA = snapshot();
+    ({ n: n, firstA: firstA, atB: atB, atC: atC, returnedA: returnedA, revisedA: revisedA,
+      returnedAStaticReused: returnedAStaticReused, noIntermediateAliases: noIntermediateAliases, newDynamic: newDynamic,
+      revisionInvalidated: revisedA.statics.every(function(stream, i) { return stream !== beforeRevision.statics[i]; }),
+      weakCache: !!cacheRef && typeof cacheRef.deref === "function" && !Object.prototype.hasOwnProperty.call(cacheRef, "streams") &&
+        !!priorRef && typeof priorRef.deref === "function" && !Object.prototype.hasOwnProperty.call(priorRef, "streams"),
+      cachedShape: cachedShape, cacheMatchesC: cacheMatchesC, priorCacheMatchesB: priorCacheMatchesB,
+      cacheBytes: cacheBytes, priorCacheBytes: priorCacheBytes, aggregateCacheBytes: aggregateCacheBytes,
+      cacheWithinBudget: cacheWithinBudget, cacheLimit: GLTF_MERGED_STATIC_LIMIT, byteCount: byteCount,
+      snapshotsUntouched: [firstA, atB, atC, returnedA].every(function(s) {
+        return JSON.stringify(values(s.statics)) === JSON.stringify(s.staticValues) && JSON.stringify(values(s.dynamics)) === JSON.stringify(s.dynamicValues);
+      }) });
+  `));
+  assert.equal(r.returnedAStaticReused, true, "A's immutable UV, joint, weight, and index streams survive B and C");
+  assert.equal(r.noIntermediateAliases, true, "returning to A does not alias either intermediate static set");
+  assert.equal(r.newDynamic, true, "each published dynamic merge is rebuilt rather than reused");
+  assert.deepEqual(r.returnedA.staticValues[0].slice(r.n * 2), Array(6).fill(Math.fround(0.25)));
+  assert.deepEqual(r.returnedA.staticValues[1].slice(r.n * 4), Array(12).fill(2));
+  assert.deepEqual(r.returnedA.staticValues[2].slice(r.n * 4), Array(12).fill(0.5));
+  assert.deepEqual(r.returnedA.staticValues[3], [1, 2, 0, 5, 3, 4]);
+  assert.equal(r.revisionInvalidated, true, "a changed immutable revision cannot reuse A's stale static streams");
+  assert.deepEqual(r.revisedA.staticValues[0].slice(r.n * 2), [Math.fround(0.4), ...Array(5).fill(Math.fround(0.25))]);
+  assert.deepEqual(r.revisedA.staticValues[1].slice(r.n * 4), [9, ...Array(11).fill(2)]);
+  assert.deepEqual(r.revisedA.staticValues[3], [1, 2, 0, 3, 5, 4]);
+  assert.equal(r.weakCache, true, "the cache handle does not strongly own its static streams");
+  assert.equal(r.cachedShape, true, "the live cache entry keeps its stream snapshot and byte count behind a weak handle");
+  assert.equal(r.cacheMatchesC, true, "the outgoing weak cache entry retains the C arrays");
+  assert.equal(r.priorCacheMatchesB, true, "the prior weak cache entry retains the B arrays");
+  assert.ok(r.cacheBytes > 0 && r.priorCacheBytes > 0, "both cached snapshots have measurable byte counts");
+  assert.equal(r.cacheWithinBudget, true, "the C and B weak cache entries fit within the existing aggregate static-stream limit");
+  assert.ok(r.aggregateCacheBytes <= r.cacheLimit, "the measured aggregate cached bytes do not exceed GLTF_MERGED_STATIC_LIMIT");
+  assert.equal(r.snapshotsUntouched, true, "all published dynamic and static snapshots remain unchanged");
+});
+
 test("immutable gear stream cache rebuilds deterministically after simulated WeakRef eviction", () => {
   const { context } = createLoaderContext();
   loadFixture(context, { mesh: [0.5, 0.25], node: null });

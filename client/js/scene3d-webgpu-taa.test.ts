@@ -95,6 +95,52 @@ function frame(view, extra = {}) {
   return Object.assign({ postProcessing: true, perspective: true, width: 320, height: 180, samples: 1, view, projection, projectionOffset: 16, viewProjection: identity(), now: 0 }, extra);
 }
 
+test("native TAA exposes its color history for authorized post input and retains copy fallback otherwise", () => {
+  const device = stubDevice();
+  const temporal = api.wgpuCreateTemporalAA(() => ({
+    device, linearSampler: {}, materialGroup: () => ({}), previousSkin: () => null, skinRecord: () => null,
+    bindPositions: () => true, bindIndices: () => 0,
+  }));
+  const effects = [{ kind: "taa" }, { kind: "toneMapping" }, { kind: "sharpen" }];
+  const colorView = {}, depthView = {};
+  const step = (i, nativePostInput, colorFormat = "rgba16float") => {
+    temporal.beginFrame(effects, frame(identity(), { now: i * 16 }));
+    const log = [], encoder = stubEncoder(log), begin = encoder.beginRenderPass;
+    let resolvedColorView;
+    encoder.beginRenderPass = (desc) => {
+      if (desc.label === "gosx-taa-resolve") resolvedColorView = desc.colorAttachments[0].view;
+      return begin(desc);
+    };
+    temporal.resolve(encoder, effects, {
+      colorView, colorFormat, depthView, samples: 1, objects: [], particles: [], frameGroup: {}, bundle: {}, nativePostInput,
+    });
+    return { log, resolvedColorView };
+  };
+
+  const warmup = step(0, false);
+  assert.ok(warmup.log.some((entry) => entry[1] === "gosx-taa-copy"), "history-invalid fallback still copies");
+  assert.strictEqual(temporal.nativePostView(), null);
+  const first = step(1, true);
+  assert.ok(first.resolvedColorView, "the resolve writes a color history attachment");
+  assert.equal(temporal.stats().taaHistoryValid, 1, "native passthrough is exercised with valid temporal history");
+  assert.ok(!first.log.some((entry) => entry[1] === "gosx-taa-copy"), "authorized native input avoids the copy pass");
+  assert.strictEqual(temporal.nativePostView(), first.resolvedColorView);
+  assert.strictEqual(temporal.reconstructedView(), null);
+
+  const second = step(2, true);
+  assert.ok(!second.log.some((entry) => entry[1] === "gosx-taa-copy"));
+  assert.ok(second.resolvedColorView !== first.resolvedColorView, "color history advances to the other attachment");
+  assert.strictEqual(temporal.nativePostView(), second.resolvedColorView);
+  assert.strictEqual(temporal.reconstructedView(), null);
+
+  const unauthorized = step(3, false);
+  assert.ok(unauthorized.log.some((entry) => entry[1] === "gosx-taa-copy"), "unauthorized input retains the copy fallback");
+  assert.strictEqual(temporal.nativePostView(), null, "an unauthorized frame exports no stale history");
+  const unsupportedFormat = step(4, true, "rgba8unorm");
+  assert.ok(unsupportedFormat.log.some((entry) => entry[1] === "gosx-taa-copy"), "non-float input retains the copy fallback");
+  assert.strictEqual(temporal.nativePostView(), null, "an unsupported format exports no stale history");
+});
+
 test("a moving retained mesh and a skinned mesh draw motion vectors; still meshes do not", () => {
   const device = stubDevice(), log = [];
   const skin = { count: 900, outputBuffer: { size: 960 * 40 } }, positions = { tag: "positions" };

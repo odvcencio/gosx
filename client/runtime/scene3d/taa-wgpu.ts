@@ -730,6 +730,7 @@ function taaDrawParticleMask(st: any, r: any, pass: any, records: any[], depthVi
 // jitters the projection already written to the frame uniforms.
 function taaBeginFrame(st: any, effects: any[], frame: any): boolean {
   st.previousSkinFrame++;
+  st.nativePost = null;
   taaPrunePreviousSkins(st);
   var effect = Array.isArray(effects) ? effects.find(function(e: any) { return e && e.kind === "taa"; }) : null;
   var blur = Array.isArray(effects) && effects.some(function(e: any) { return e && e.kind === "motionBlur"; });
@@ -783,8 +784,9 @@ function taaFullscreen(r: any, encoder: any, label: string, pipeline: any, resou
 }
 
 function taaUpdateUpscaleMat(st: any) { if (st.valid && st.upscale && !st.stationary) { if (sceneWebGPUInvertMat4(st.previousViewProjection, st.previousInverse)) { sceneMat4MultiplyInto(st.previousToCurrent, st.viewProjection, st.previousInverse); st.params.set(st.previousToCurrent, 80); } else st.valid = false; } }
-// Native TAA blits to the scene. Upsampling passes read-only history to post.
+// Valid native history can be handed directly to read-only post; upsampling stays separate.
 function taaResolve(st: any, encoder: any, effects: any[], frame: any) {
+  st.nativePost = null;
   if (!encoder || !st.active || !st.velocity || (st.taa && (!st.history.length || !frame.colorView || !frame.depthView))) return effects;
   var r = st.resources(), ms = frame.samples > 1;
   // Create every pipeline this frame may need at once, so they validate together and cost at most one pending frame.
@@ -824,9 +826,12 @@ function taaResolve(st: any, encoder: any, effects: any[], frame: any) {
     { buffer: st.paramBuffer }, st.valid && st.previousDepthView || frame.depthView, previous.confidenceView];
   taaFullscreen(r, encoder, "gosx-taa-resolve", rp, inputs, [clr(target.view), clr(target.confidenceView)]);
   if (st.upscale) st.reconstructed = target;
-  else taaFullscreen(r, encoder, "gosx-taa-copy", taaBlitPipeline(st, r, frame.colorFormat), [target.view],
-    [{ view: frame.colorView, loadOp: "load", storeOp: "store" }]);
   var resolved = st.valid;
+  const nativePost = resolved && frame.nativePostInput === true && !ms && !st.upscale && st.outputWidth === st.width &&
+    st.outputHeight === st.height && frame.colorFormat === "rgba16float";
+  if (nativePost) st.nativePost = target;
+  else if (!st.upscale) taaFullscreen(r, encoder, "gosx-taa-copy", taaBlitPipeline(st, r, frame.colorFormat), [target.view],
+    [{ view: frame.colorView, loadOp: "load", storeOp: "store" }]);
   st.previousDepthView = frame.depthView;
   taaCommitCamera(st); st.cameraState.still = frame.bundle?.stillFrames > 0; st.historyIndex += 1; st.frameIndex += 1;
   return resolved || st.upscale ? effects.filter(function(e: any) { return !e || e.kind !== "taa"; }) : effects;
@@ -895,7 +900,7 @@ function taaCapturePreviousSkins(st: any, encoder: any, objects: any[]) {
 function wgpuCreateTemporalAA(resources: () => any) {
   var st: any = {
     resources: resources, history: [], historyIndex: 0, width: 0, height: 0, samples: 0, valid: false,
-    taa: false, upscale: false, reconstructed: null, outputWidth: 0, outputHeight: 0, jitterPhases: 8,
+    taa: false, upscale: false, reconstructed: null, nativePost: null, outputWidth: 0, outputHeight: 0, jitterPhases: 8,
     velocityView: null, stamp: "", frameIndex: 0, active: false, resets: 0, jitter: [0, 0], previousJitter: [0, 0],
     viewProjection: new Float32Array(16), jitteredViewProjection: new Float32Array(16), previousViewProjection: new Float32Array(16), inverse: new Float32Array(16),
     previousInverse: new Float32Array(16), previousToCurrent: new Float32Array(16),
@@ -922,6 +927,7 @@ function wgpuCreateTemporalAA(resources: () => any) {
     selectDepthView: function(main: any) { return taaMainDepthView(st, main); },
     resolve: function(encoder: any, effects: any[], frame: any) { return taaResolve(st, encoder, effects, frame); },
     reconstructedView: function() { return st.reconstructed?.view ?? null; }, reconstructedTexture: () => st.reconstructed?.texture ?? null,
+    nativePostView: function() { return st.nativePost?.view ?? null; }, nativePostTexture: function() { return st.nativePost?.texture ?? null; },
     applyRCAS: function(encoder: any, inputView: any, outputView: any, strength = 0.5, clampLimit = 0.25, format = "rgba16float") {
       if (!encoder || !inputView || !outputView) return false;
       var r = st.resources();

@@ -979,6 +979,8 @@
     function refreshOptimizerAttr(): void {
       let agg: string | null = null;
       entries.forEach((entry) => {
+        const targetId = entry && String(entry.targetObjectId || "");
+        if (!targetId || targetEntries.get(targetId) !== entry) return;
         const st = optimizerStatus(entry);
         if (st === "loading") agg = "loading";
         else if (st === "fallback" && agg !== "loading") agg = "fallback";
@@ -1122,6 +1124,7 @@
       if (enabledDefs.length === 0) {
         activeTargets.clear();
         targetEntries.clear();
+        hostStats.activeCount = 0;
         if (s.drawState) s.drawState.deformableSkipIds = null;
         hostStats.lastPassesEncoded = 0;
         hostStats.lastDispatchesEncoded = 0;

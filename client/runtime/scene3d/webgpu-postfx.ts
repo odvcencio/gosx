@@ -42,7 +42,8 @@ function wgpuPostfxTAAU(resources: () => any) {
 function wgpuPostfxTemporalAA(resources: () => any) {
   var legacy = wgpuPostfxModule("temporalAA", { prepare: function() {}, beginFrame: function() { return false; },
     resolve: function(_encoder: any, effects: any[]) { return effects; }, capturePreviousSkins: function() {}, velocityView: function(): any { return null; },
-    reconstructedView: function(): any { return null; }, reconstructedTexture: (): any => null, selectDepthView: function(main: any) { return main; },
+    reconstructedView: function(): any { return null; }, reconstructedTexture: (): any => null,
+    nativePostView: function(): any { return null; }, nativePostTexture: (): any => null, selectDepthView: function(main: any) { return main; },
     stats: function() { return { taaActive: 0, taaHistoryValid: 0, taaMovers: 0, taaResets: 0 }; }, dispose: function() {} }, resources);
   const taau = wgpuPostfxTAAU(resources), plain = [{ kind: "motionBlur" }], tracked = [{ kind: "motionBlur", trackInstances: true }];
   const velocityOnly = (effects: any[]) => effects?.some(e => e?.kind === "taa" && e.trackInstances === true) ? tracked : plain;
@@ -80,6 +81,8 @@ function wgpuPostfxTemporalAA(resources: () => any) {
     velocityView: function() { return (taauActive && taau.dilatedVelocityView()) || legacy.velocityView(); },
     reconstructedView: function() { return taauActive ? taau.outputView() : legacy.reconstructedView(); },
     reconstructedTexture: () => taauActive ? taau.outputTexture() : legacy.reconstructedTexture(),
+    nativePostView: function() { return taauActive ? null : legacy.nativePostView(); },
+    nativePostTexture: () => taauActive ? null : legacy.nativePostTexture(),
     selectDepthView: function(main: any) { return legacy.selectDepthView(main); },
     taau: function() { return taau; },
     stats: function() { return taauActive ? taau.stats() : { ...legacy.stats(), taauActive: 0 }; },

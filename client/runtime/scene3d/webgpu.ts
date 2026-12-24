@@ -3119,6 +3119,21 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var output = post.nextColorTarget?.(colorView, f.scaledW, f.scaledH) ?? post.wboitPass.ensureCompositeView(f.scaledW, f.scaledH, f.targetFormat);
     return post.wboitPass.resolve(encoder, colorView, output, effect, f.scaledW, f.scaledH, f.targetFormat) ? output : colorView;
   }
+  function wgpuNativePostEligible(f: any) {
+    var env = f.bundle?.environment, effects = f.postEffects, hasTAA = false, hasToneMapping = false;
+    if (f.samples !== 1 || f.targetFormat !== "rgba16float" || f.scaledW !== f.width || f.scaledH !== f.height ||
+        f.meta?.inspectBuffer?.view || (env?.taau && env.taau.enabled !== false) || env?.autoExposure) return false;
+    if (!Array.isArray(effects)) return false;
+    for (var i = 0; i < effects.length; i++) {
+      var e = effects[i];
+      if (!e || e.enabled === false) continue;
+      if (e.upscale === true) return false;
+      if (e.kind === "taa") hasTAA = true;
+      else if (e.kind !== SCENE_POST_TONE_MAPPING && e.kind !== "bloom" && e.kind !== "sharpen" && e.kind !== "decals" && e.kind !== "gtao") return false;
+      if (e.kind === SCENE_POST_TONE_MAPPING) hasToneMapping = true;
+    }
+    return hasTAA && hasToneMapping;
+  }
   function encodeWebGPUPostAndFrameEnd(s: any, encoder: any, usePostProcessing: any, f: any) {
     var screenView: any = null, b = f.bundle, pp = s.postProcessor, ta = s.temporalAA;
     if (usePostProcessing && pp) {
@@ -3131,18 +3146,19 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       var hdrColor = wgpuCompositeFrameTransparency(pp, encoder, lazyColor, f);
       screenView = wgpuDeferredCanvasView(s.pipelineGuard, s.viewTarget || s.gpuCtx);
       var effects = f.postEffects.filter((e: any) => e.kind !== "wboit");
-      var chain = ta.resolve(encoder, effects, { colorView: hdrColor, colorFormat: f.targetFormat, depthView: f.depthView, resolvedDepthView: dr ? rdv : null, samples: f.samples, objects: b.meshObjects, drawList: f.drawList, instancedDrawList: f.instancedDrawList, particles: f.particles, frameGroup: f.frameGroup, bundle: b, viewProjection: f.viewProj, view: f.viewMatrix, deformableHost: s.deformableHost });
+      var nativePostInput = wgpuNativePostEligible(f) && lazyColor === f.postTarget.colorView && hdrColor === lazyColor;
+      var chain = ta.resolve(encoder, effects, { colorView: hdrColor, colorFormat: f.targetFormat, nativePostInput: nativePostInput, depthView: f.depthView, resolvedDepthView: dr ? rdv : null, samples: f.samples, objects: b.meshObjects, drawList: f.drawList, instancedDrawList: f.instancedDrawList, particles: f.particles, frameGroup: f.frameGroup, bundle: b, viewProjection: f.viewProj, view: f.viewMatrix, deformableHost: s.deformableHost });
       if (chain !== effects || ta.stats?.()?.taaActive) wgpuRecordPass(s.telemetryState, "taa");
-      var rec = ta.reconstructedView();
-      // Upscaled TAA history stays in its own texture. Native TAA already
-      // copied history into HDR, which exposure can multiply in place.
+      var rec = ta.reconstructedView(), nativePostView = ta.nativePostView?.(), nativePostTexture = ta.nativePostTexture?.();
+      // Upscaled TAA history stays in its own texture. Native TAA copies its
+      // history into HDR; exposure can multiply that HDR result in place.
       var expT = { colorView: rec || hdrColor, outputColorView: rec && b.environment?.autoExposure ? pp.nextColorTarget(rec, f.width, f.height) : null };
       if (!s.pipelineGuard?.deferred?.has("autoExposure") && s.autoExposure.apply(encoder, b.environment, expT, f.cam, f.now)) {
         wgpuRecordPass(s.telemetryState, "auto-exposure");
         if (expT.outputColorView) rec = expT.outputColorView;
       }
       var inlineTiming = Boolean(s.timingState?.gpuTiming && !s.timingState.gpuFrameTimerUnusable), sr = s.skyResources?.renderer;
-      var postStats = pp.apply(encoder, chain, f.scaledW, f.scaledH, f.width, f.height, screenView, s.viewTarget ? f.cam : b.camera, { lights: b.lights, environment: b.environment, presentation: Object.assign({ edrHeadroom: b.environment?.optics?.edrHeadroom }, s.activePresentation), optics: typeof wgpuLazyOpticsStep === "function" ? wgpuLazyOpticsStep(s, b.environment) : null, camera: f.cam, proj: s.uniformState.scratchProjMatrix, viewMatrix: f.viewMatrix, viewProj: f.viewProj, depthView: rdv, depthResolved: dr, samples: f.samples, meta: f.meta, normalRoughnessView: f.normalRoughnessView, sceneColorView: hdrColor, shadowView: f.shadowView, shadowSampler: f.shadowSampler, shadowMatrix: f.shadowMatrix, shadowSlotData: s.uniformState._shadowUniformF, shadowAtlas: s.shadowAtlasBinding, skyTransmittanceLUT: sr?.transmittanceView?.(), skyViewLUT: sr?.skyViewLUT?.(), reconstructedColor: rec, reconstructedTexture: rec && ta.reconstructedTexture?.(), canvasTexture: s.pipelineGuard?.canvasTexture, motion: { velocityView: ta.velocityView() }, inlineTiming, computeBudgetScale: typeof b.computeBudgetScale === "number" ? b.computeBudgetScale : 1 });
+      var postStats = pp.apply(encoder, chain, f.scaledW, f.scaledH, f.width, f.height, screenView, s.viewTarget ? f.cam : b.camera, { lights: b.lights, environment: b.environment, presentation: Object.assign({ edrHeadroom: b.environment?.optics?.edrHeadroom }, s.activePresentation), optics: typeof wgpuLazyOpticsStep === "function" ? wgpuLazyOpticsStep(s, b.environment) : null, camera: f.cam, proj: s.uniformState.scratchProjMatrix, viewMatrix: f.viewMatrix, viewProj: f.viewProj, depthView: rdv, depthResolved: dr, samples: f.samples, meta: f.meta, normalRoughnessView: f.normalRoughnessView, sceneColorView: nativePostView || hdrColor, shadowView: f.shadowView, shadowSampler: f.shadowSampler, shadowMatrix: f.shadowMatrix, shadowSlotData: s.uniformState._shadowUniformF, shadowAtlas: s.shadowAtlasBinding, skyTransmittanceLUT: sr?.transmittanceView?.(), skyViewLUT: sr?.skyViewLUT?.(), reconstructedColor: rec, reconstructedTexture: nativePostView ? nativePostTexture : rec && ta.reconstructedTexture?.(), canvasTexture: s.pipelineGuard?.canvasTexture, motion: { velocityView: ta.velocityView() }, inlineTiming, computeBudgetScale: typeof b.computeBudgetScale === "number" ? b.computeBudgetScale : 1 });
       if (postStats && Array.isArray(postStats.postExecutedPasses)) {
         if (Array.isArray(s.telemetryState?.executedPasses)) Array.prototype.push.apply(s.telemetryState.executedPasses, postStats.postExecutedPasses);
         delete postStats.postExecutedPasses;

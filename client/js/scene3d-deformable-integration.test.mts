@@ -1639,6 +1639,47 @@ test("waitForOptimizer deferred success: no fallback step while loading, trained
   assert.equal(mountNode.getAttribute(ATTR), null, "dispose clears stale attribute");
 });
 
+test("waitForOptimizer clears inactive status when enabled meshes disappear and return", async () => {
+  let resolveFetch: ((v: any) => void) | null = null;
+  const fetchMock: ModelFetch = () => new Promise((res) => { resolveFetch = res; });
+  const ctx = loadDeformableHostSandbox({ fetchMock });
+  ctx.__gosx_scene3d_deformable_api.parseNeDOMLL = () => ({ parsed: 1 });
+  const systems = stubHostSystems(ctx);
+  const { device } = makeMockWebGPUDevice();
+  const { s, mountNode } = makeRendererState(device);
+  const host = createHost(ctx, s);
+  const enc = device.createCommandEncoder();
+  const bundle = optBundle(true, true, "/models/opt.mll", "/models/opt.mll");
+  const step = (meshObjects: any[]) => {
+    host.syncAndStep(enc, { ...bundle, meshObjects }, 1 / 60, {});
+    return host.activeCount();
+  };
+
+  step(bundle.meshObjects);
+  resolveFetch!({ ok: true, status: 200, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) });
+  await new Promise((r) => setTimeout(r, 10));
+  step(bundle.meshObjects);
+  assert.ok(systems.every((sys: any) => sys.loaded.length === 1), "both enabled targets train");
+  assert.ok(systems.every((sys: any) => sys.frames.length === 1), "both trained targets step");
+  assert.equal(mountNode.getAttribute(ATTR), "trained");
+
+  assert.equal(step([]), 0, "no mesh targets remain active");
+  assert.equal(host.activeCount(), 0);
+  assert.equal(host.stats.activeCount, 0);
+  assert.equal(mountNode.getAttribute(ATTR), null, "optimizer status clears when there are no active targets");
+  const unchangedWrites = mountNode.attrWrites;
+  assert.equal(step([]), 0);
+  assert.equal(mountNode.attrWrites, unchangedWrites, "unchanged zero telemetry and optimizer status do not rewrite attributes");
+
+  assert.equal(step([bundle.meshObjects[0]]), 1, "restoring one mesh restores one active target");
+  assert.equal(host.stats.activeCount, 1);
+  assert.equal(mountNode.getAttribute(ATTR), "trained");
+  assert.equal(systems[0].frames.length, 2, "the restored trained target steps");
+  assert.equal(systems[1].frames.length, 1, "the absent target does not step");
+  host.dispose();
+  assert.equal(mountNode.getAttribute(ATTR), null, "dispose clears optimizer status");
+});
+
 test("waitForOptimizer fetch failure: fallback steps resume, warn once, no-opt-in stays attribute-free", async () => {
   const warned: unknown[][] = [];
   const fetchMock: ModelFetch = () => Promise.reject(new Error("boom"));

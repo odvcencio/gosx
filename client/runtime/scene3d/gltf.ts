@@ -1864,10 +1864,16 @@
     var body = entry.body, oldParts: any[] = [body].concat(entry.tail || []), nextTail = pieces || [], nextParts: any[] = [body].concat(nextTail);
     var oldKey = entry.mergedStaticKey, nextKey = gltfMergedStaticKey(v, nextParts);
     var outgoing = oldKey && oldKey === gltfMergedStaticKey(v, oldParts) ? gltfCaptureMergedStatic(v, oldParts) : null;
-    // Keep the spare merge snapshot weak so inactive model streams can be collected.
+    // Keep spare merge snapshots weak so inactive model streams can be collected.
     var cache = typeof WeakRef !== "undefined" ? entry.mergedStaticCache?.deref() : null;
-    var reuse = nextKey && cache?.key === nextKey && cache.bytes <= GLTF_MERGED_STATIC_LIMIT ? cache.streams : null;
+    var prior = typeof WeakRef !== "undefined" ? entry.mergedStaticPrior?.deref() : null;
+    var validCache = cache?.key && Number.isSafeInteger(cache.bytes) && cache.bytes <= GLTF_MERGED_STATIC_LIMIT ? cache : null;
+    var validPrior = prior?.key && Number.isSafeInteger(prior.bytes) && prior.bytes <= GLTF_MERGED_STATIC_LIMIT ? prior : null;
+    var reused = nextKey && validCache?.key === nextKey ? validCache : nextKey && validPrior?.key === nextKey ? validPrior : null;
+    var reuse = reused?.streams || null;
+    var keepPrior = outgoing && validCache && validCache !== reused && validCache !== validPrior && outgoing.bytes + validCache.bytes <= GLTF_MERGED_STATIC_LIMIT ? validCache : null;
     entry.mergedStaticCache = typeof WeakRef !== "undefined" && nextKey && oldKey && outgoing ? new WeakRef({ key: oldKey, streams: outgoing.streams, bytes: outgoing.bytes }) : null;
+    entry.mergedStaticPrior = typeof WeakRef !== "undefined" && keepPrior ? new WeakRef(keepPrior) : null;
     var detached = gltfDetachMergedMorphBody(entry);
     entry.tail = nextTail;
     gltfRebuildMerged(entry, reuse);
