@@ -316,7 +316,7 @@ fn pointLightAttenuation(dist : f32, range : f32, decay : f32) -> f32 {
 // surface is the integral over the four edges of the rectangle, seen from the
 // surface. For a highlight, a table turns the GGX lobe into that same integral
 // (Heitz et al., "Real-Time Polygonal-Light Shading with Linearly Transformed
-// Cosines", SIGGRAPH 2016). The functions follow webgpu-brdf.ts.
+// Cosines", SIGGRAPH 2016). The functions follow the browser's WGSL_BRDF code.
 fn ltcEdgeVectorFormFactor(v1 : vec3<f32>, v2 : vec3<f32>) -> vec3<f32> {
   let x = dot(v1, v2);
   let y = abs(x);

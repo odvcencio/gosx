@@ -66,7 +66,7 @@ func rectTableBytes() []byte {
 
 // rectLightEdges returns half of each edge of a rectangular light. Their cross
 // product points against the direction in which the light shines. It mirrors
-// sceneWebGPURectAreaBasis in client/runtime/scene3d/webgpu.ts.
+// sceneWebGPURectAreaBasis in the WebGPU renderer of the browser.
 func rectLightEdges(l engine.RenderLight) (halfWidth, halfHeight [3]float32) {
 	unit := func(v, fallback [3]float64) [3]float64 {
 		length := math.Hypot(math.Hypot(v[0], v[1]), v[2])

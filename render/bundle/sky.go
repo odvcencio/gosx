@@ -46,7 +46,7 @@ return rad;
 }
 `
 
-// nightSkyWGSL is WGSL_SCENE_SKY_NIGHT in client/runtime/scene3d/webgpu.ts: the
+// nightSkyWGSL is WGSL_SCENE_SKY_NIGHT in the WebGPU renderer of the browser: the
 // stars, and the moon with its phase and halo.
 const nightSkyWGSL = `fn gosxNightHash(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; return x ^ (x >> 16u); }
 fn gosxNightRand(x: u32) -> f32 { return f32(gosxNightHash(x) >> 8u) / 16777216.0; }
@@ -82,7 +82,7 @@ return c + star.w * vec3f(0.004, 0.007, 0.014) * (1.2 - 0.6 * clamp(ray.y, 0.0, 
 }
 `
 
-// skyWGSL follows WGSL_SCENE_SKY in client/runtime/scene3d/webgpu.ts. drawSky in
+// skyWGSL follows WGSL_SCENE_SKY in the WebGPU renderer of the browser. drawSky in
 // render/gpu/headless/sky.go is its CPU copy.
 const skyWGSL = physicalSkyWGSL + nightSkyWGSL + `
 struct Sky {
