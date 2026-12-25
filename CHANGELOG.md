@@ -64,6 +64,8 @@
 - **Colors of native scenes without post effects (`render/bundle`, `scene/preview`):**
   - The native renderer tone mapped the background, so `#202830` came out as a light gray-blue. The background now shows as authored, and see-through and additive materials mix with the colors on screen, as in the browser. See-through surfaces look weaker for it: unlit white with `Opacity: 0.5` over black is 128 of 255, where v0.70.0 showed 157. A scene with a post effect, `Environment.ToneMapping` included, keeps its look.
   - Native previews (`gosx scene`, `scene/preview`, the CPU device in `render/gpu/headless`) drew color textures too bright, because they read the sRGB texels as linear light. A real GPU was right already.
+- **CSS colors in the native renderer (`render/bundle`, `scene/preview`, `render/gpu/scenehost`):**
+  - Native scenes, previews and posters read every color form that the browser renderers read: names such as `tomato`, `rgb()`, `hsl()`, `hwb()`, and hex colors with 3, 4, 6 or 8 digits. Before, most fields read only `#rrggbb`. A material with any other form was light gray and a background dark gray. Scenes that use such colors look different now.
 - **Hidden objects and levels of detail in native previews (`scene/preview`):**
   - `scene/preview`, `gosx scene` and posters leave out meshes and models with `Visible: false`. Before, they drew them.
   - Of a `LODGroup` they draw the level for the distance to the camera, as in the browser. Before, they drew all levels on top of each other.

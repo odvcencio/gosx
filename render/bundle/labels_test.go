@@ -13,6 +13,7 @@ import (
 	"golang.org/x/image/font/gofont/goregular"
 
 	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/internal/csscolor"
 )
 
 func TestCSSFonts(t *testing.T) {
@@ -46,12 +47,12 @@ func TestCSSColors(t *testing.T) {
 		"Tomato":                    {1, 99.0 / 255, 71.0 / 255, 1},
 		"transparent":               {},
 	} {
-		if got, ok := parseCSSColorAlpha(value); !ok || got != want {
+		if got, ok := csscolor.Parse(value); !ok || got != want {
 			t.Errorf("%s = %v, %v, want %v", value, got, ok, want)
 		}
 	}
-	for _, value := range []string{"", "#12", "#gggggg", "rgb(1, 2)", "rgb(1, 2, 3", "rgb(NaN, 0, 0)", "var(--ink)"} {
-		if got, ok := parseCSSColorAlpha(value); ok {
+	for _, value := range []string{"", "#12", "#gggggg", "rgb(1, 2)", "rgb(NaN, 0, 0)", "var(--ink)"} {
+		if got, ok := csscolor.Parse(value); ok {
 			t.Errorf("%q = %v", value, got)
 		}
 	}

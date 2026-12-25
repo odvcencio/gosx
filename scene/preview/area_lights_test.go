@@ -105,7 +105,8 @@ func TestAreaLightColorsAreLinear(t *testing.T) {
 		{"#808080", "#ffffff", half, true},
 		{"rgb(255, 128, 0)", "#ff3800", 1, true},
 		{"#000000", "#000000", 1, true},
-		{"tomato", "#ffffff", 1, false},
+		{"tomato", "#ff200f", 1, true},
+		{"tomatoes", "#ffffff", 1, false},
 		{"#12345", "#ffffff", 1, false},
 	} {
 		hex, strength, ok := linearColor(tc.css)

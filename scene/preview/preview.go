@@ -21,6 +21,7 @@ import (
 	"m31labs.dev/gosx/assetpipe/ibl"
 	"m31labs.dev/gosx/det"
 	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/internal/csscolor"
 	"m31labs.dev/gosx/render/bundle"
 	"m31labs.dev/gosx/render/gpu/headless"
 	"m31labs.dev/gosx/scene"
@@ -1042,31 +1043,16 @@ func colorsToFloats(colors []string) []float64 {
 	return out
 }
 
-func parseColor(value string) (float64, float64, float64, float64) {
-	s := strings.TrimPrefix(strings.TrimSpace(value), "#")
-	if len(s) == 3 || len(s) == 4 {
-		var expanded strings.Builder
-		for _, ch := range s {
-			expanded.WriteRune(ch)
-			expanded.WriteRune(ch)
-		}
-		s = expanded.String()
+// parseColor reads any CSS color, also hex digits without "#". Anything else is white.
+func parseColor(value string) (r, g, b, a float64) {
+	rgba, ok := csscolor.Parse(value)
+	if !ok {
+		rgba, ok = csscolor.Parse("#" + strings.TrimSpace(value))
 	}
-	if len(s) != 6 && len(s) != 8 {
+	if !ok {
 		return 1, 1, 1, 1
 	}
-	parse := func(part string) float64 {
-		v, err := strconv.ParseUint(part, 16, 8)
-		if err != nil {
-			return 255
-		}
-		return float64(v) / 255
-	}
-	a := 1.0
-	if len(s) == 8 {
-		a = parse(s[6:8])
-	}
-	return parse(s[0:2]), parse(s[2:4]), parse(s[4:6]), a
+	return rgba[0], rgba[1], rgba[2], rgba[3]
 }
 
 func renderPostEffect(effect scene.PostEffectIR) (engine.RenderPostEffect, bool) {

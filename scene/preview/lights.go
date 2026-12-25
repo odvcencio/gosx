@@ -4,11 +4,11 @@ import (
 	"cmp"
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 
 	"m31labs.dev/gosx/det"
 	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/internal/csscolor"
 	"m31labs.dev/gosx/scene"
 )
 
@@ -145,31 +145,14 @@ func areaLights(env scene.EnvironmentIR) ([]engine.RenderLight, []engine.RenderD
 // is a hex color with one channel at full, which keeps dark colors exact, and the
 // strength to multiply it with.
 func linearColor(css string) (hex string, strength float64, ok bool) {
-	css = strings.ToLower(strings.TrimSpace(css))
-	if css == "" {
+	if strings.TrimSpace(css) == "" {
 		return "#ffffff", 1, true
 	}
-	var channels [3]float64
-	if list, found := strings.CutPrefix(strings.Replace(css, "rgba(", "rgb(", 1), "rgb("); found {
-		parts := strings.FieldsFunc(strings.TrimSuffix(list, ")"), func(r rune) bool { return r == ',' || r == ' ' || r == '/' })
-		if len(parts) < 3 {
-			return "#ffffff", 1, false
-		}
-		for i := range channels {
-			value, err := strconv.ParseFloat(parts[i], 64)
-			if err != nil || math.IsNaN(value) {
-				return "#ffffff", 1, false
-			}
-			channels[i] = math.Min(math.Max(value, 0), 255) / 255
-		}
-	} else {
-		digits, found := strings.CutPrefix(css, "#")
-		if _, err := strconv.ParseUint(digits, 16, 64); !found || err != nil || len(digits) != 3 && len(digits) != 4 && len(digits) != 6 && len(digits) != 8 {
-			return "#ffffff", 1, false
-		}
-		channels[0], channels[1], channels[2], _ = parseColor(css)
+	channels, ok := csscolor.Parse(css)
+	if !ok {
+		return "#ffffff", 1, false
 	}
-	for i, v := range channels {
+	for i, v := range channels[:3] {
 		channels[i] = det.Pow(v, 2.2)
 	}
 	strength = max(channels[0], channels[1], channels[2])

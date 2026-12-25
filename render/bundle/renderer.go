@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/internal/csscolor"
 	"m31labs.dev/gosx/render/compute"
 	"m31labs.dev/gosx/render/gpu"
 )
@@ -3091,17 +3092,16 @@ func whiteColorsFor(vertexCount int) []byte {
 	return out
 }
 
-// parseBackground parses a #rrggbb clear-color string; malformed input falls
-// back to a visible near-black so bad data stays debuggable.
+// parseBackground reads a clear color. One that says nothing to look at becomes a
+// visible near-black, so bad data stays debuggable.
 func parseBackground(s string) gpu.Color {
-	if rgb, ok := tryParseCSSColor(s); ok {
-		return gpu.Color{R: float64(rgb[0]), G: float64(rgb[1]), B: float64(rgb[2]), A: 1}
+	if rgba, ok := csscolor.Parse(s); ok && rgba[3] > 0 {
+		return gpu.Color{R: rgba[0], G: rgba[1], B: rgba[2], A: 1}
 	}
 	return gpu.Color{R: 0.05, G: 0.06, B: 0.08, A: 1}
 }
 
-// parseCSSColor parses a #rrggbb string to a normalized RGB triplet; on
-// failure returns the provided fallback so call sites don't need to check.
+// parseCSSColor reads any CSS color that csscolor knows, or returns fallback.
 func parseCSSColor(s string, fallback [3]float32) [3]float32 {
 	if rgb, ok := tryParseCSSColor(s); ok {
 		return rgb
@@ -3109,37 +3109,7 @@ func parseCSSColor(s string, fallback [3]float32) [3]float32 {
 	return fallback
 }
 
-// tryParseCSSColor decodes "#rrggbb". It reads the hex digits directly instead
-// of going through fmt.Sscanf, which allocated a scan state on every call.
-// Frame parses the background plus several material and light colours, so this
-// used to be the largest remaining per-frame allocation source.
 func tryParseCSSColor(s string) ([3]float32, bool) {
-	if len(s) != 7 || s[0] != '#' {
-		return [3]float32{}, false
-	}
-	var channels [3]float32
-	for i := 0; i < 3; i++ {
-		hi, ok := hexNibble(s[1+i*2])
-		if !ok {
-			return [3]float32{}, false
-		}
-		lo, ok := hexNibble(s[2+i*2])
-		if !ok {
-			return [3]float32{}, false
-		}
-		channels[i] = float32(hi<<4|lo) / 255
-	}
-	return channels, true
-}
-
-func hexNibble(c byte) (byte, bool) {
-	switch {
-	case c >= '0' && c <= '9':
-		return c - '0', true
-	case c >= 'a' && c <= 'f':
-		return c - 'a' + 10, true
-	case c >= 'A' && c <= 'F':
-		return c - 'A' + 10, true
-	}
-	return 0, false
+	rgba, ok := csscolor.Parse(s)
+	return [3]float32{float32(rgba[0]), float32(rgba[1]), float32(rgba[2])}, ok
 }

@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 	"sync"
 
+	"m31labs.dev/gosx/internal/csscolor"
 	"m31labs.dev/gosx/render/gpu"
 	"m31labs.dev/gosx/scene"
 )
@@ -435,32 +435,16 @@ func objectMatrix(object scene.ObjectIR) [16]float32 {
 	return local
 }
 
+// parseColor reads any CSS color, also hex digits without "#". Anything else is white.
 func parseColor(value string) [4]float32 {
-	result := [4]float32{1, 1, 1, 1}
-	text := strings.TrimSpace(strings.TrimPrefix(value, "#"))
-	if len(text) == 3 || len(text) == 4 {
-		var expanded strings.Builder
-		expanded.Grow(len(text) * 2)
-		for _, r := range text {
-			expanded.WriteRune(r)
-			expanded.WriteRune(r)
-		}
-		text = expanded.String()
+	rgba, ok := csscolor.Parse(value)
+	if !ok {
+		rgba, ok = csscolor.Parse("#" + strings.TrimSpace(value))
 	}
-	if len(text) != 6 && len(text) != 8 {
-		return result
+	if !ok {
+		return [4]float32{1, 1, 1, 1}
 	}
-	for i := 0; i < len(text)/2; i++ {
-		component, err := strconv.ParseUint(text[i*2:i*2+2], 16, 8)
-		if err != nil {
-			return result
-		}
-		result[i] = float32(component) / 255
-	}
-	if len(text) == 6 {
-		result[3] = 1
-	}
-	return result
+	return [4]float32{float32(rgba[0]), float32(rgba[1]), float32(rgba[2]), float32(rgba[3])}
 }
 
 const opaqueShaderWGSL = `

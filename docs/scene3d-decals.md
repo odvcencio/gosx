@@ -52,7 +52,7 @@ reaches onto neighbouring surfaces, a shallower one misses bumps.
 | `Albedo` | Atlas image URL. Alpha is the coverage. |
 | `Columns`, `Rows` | Atlas grid, default 1 x 1. `Frame` picks a cell, row by row from the top left. |
 | `NormalMap`, `RoughnessMap`, `EmissiveMap` | Optional, same atlas layout. The roughness map reads its green channel. |
-| `Color` | Multiplies the albedo (`#rrggbb`). |
+| `Color` | Multiplies the albedo (any CSS color). |
 | `Roughness` | Constant, or the scale of the map. Default 0.8. |
 | `EmissiveColor`, `EmissiveIntensity` | Light the decal gives off, ignoring scene lights. |
 | `NormalStrength` | Scales the normal map. Default 1. |
