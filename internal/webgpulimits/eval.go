@@ -1,6 +1,7 @@
 package webgpulimits
 
 import (
+	"regexp"
 	"strings"
 )
 
@@ -29,7 +30,13 @@ type file struct {
 type corpus struct {
 	files  []*file
 	global map[string][]*decl // function names across all files
+	consts map[string][]*decl // CONSTANT names across all files
 }
+
+// constName matches the names of shared constants, such as WGSL_COMMON_CONSTANTS.
+// Other variables stay local to their file, because names such as code or src
+// are used for something else in every file.
+var constName = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 
 func newFile(path, src string) *file {
 	f := &file{path: path, src: src, toks: lex(src), byName: map[string][]*decl{}}
@@ -138,11 +145,13 @@ func arrowIndex(expr []token) int {
 }
 
 func newCorpus(files []*file) *corpus {
-	c := &corpus{files: files, global: map[string][]*decl{}}
+	c := &corpus{files: files, global: map[string][]*decl{}, consts: map[string][]*decl{}}
 	for _, f := range files {
 		for _, d := range f.decls {
 			if d.isFunc {
 				c.global[d.name] = append(c.global[d.name], d)
+			} else if constName.MatchString(d.name) {
+				c.consts[d.name] = append(c.consts[d.name], d)
 			}
 		}
 	}
@@ -352,7 +361,12 @@ func (e *evaluator) evalIdentChain(f *file, toks []token) text {
 		// A property read, such as limits.maxStorageBuffersPerShaderStage.
 		return text{}
 	}
-	if decls := f.byName[last]; len(decls) > 0 {
+	// The sources of a chunk share one scope, so a constant can sit in another file.
+	decls := f.byName[last]
+	if len(decls) == 0 {
+		decls = e.c.consts[last]
+	}
+	if len(decls) > 0 {
 		var out text
 		for _, d := range decls {
 			if !d.isFunc {

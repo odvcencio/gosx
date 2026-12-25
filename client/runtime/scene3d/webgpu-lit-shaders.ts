@@ -1,0 +1,265 @@
+  // Lit, shadow, line and surface shaders of the WebGPU renderer.
+  var WGSL_PBR_INSTANCED_VERTEX = [
+    WGSL_FRAME_STRUCTS, WGSL_MATERIAL_STRUCT,
+    WGSL_AFFINE_NORMAL,
+    "struct VertexInput { @location(0) position: vec3f, @location(1) normal: vec3f, @location(2) uv: vec2f, @location(3) tangent: vec4f, @location(4) instanceMatrix0: vec4f, @location(5) instanceMatrix1: vec4f, @location(6) instanceMatrix2: vec4f, @location(7) instanceMatrix3: vec4f, @location(8) instanceColor: vec4f, };",
+    WGSL_PBR_VOUT,
+    "@group(0) @binding(0) var<uniform> frame: FrameUniforms;", "@group(1) @binding(0) var<uniform> material: MaterialUniforms;", "fn gosxWindSway(m: mat4x4f, p: vec3f) -> vec4f { let w = m * vec4f(p, 1.0); let s = material.modelMatrix[2]; if (s.x <= 0.0) { return w; } let a = material.modelMatrix[0]; let b = material.modelMatrix[1]; let o = m[3].xz; let ph = (dot(o, a.xy) - b.z * a.w) * 6.2831853 / b.y + 0.35 * sin(dot(o, vec2f(a.y, -a.x)) * 6.2831853 / (b.y * 1.7)); let k = clamp(p.y / s.y, 0.0, 1.0); let f = s.x * a.z * 0.1 * (1.0 + b.x * sin(ph)) * (0.75 + 0.25 * sin(6.2831853 * b.w * a.w + o.x * 0.37 + o.y * 0.53)) * k * k * s.y * length(m[1].xyz); return vec4f(w.x + a.x * f, w.y - 0.3 * abs(f) * k, w.z + a.y * f, 1.0); }",
+    "@vertex fn vertexMain(in: VertexInput) -> VertexOutput {",
+    "var out: VertexOutput; let model = mat4x4f(in.instanceMatrix0, in.instanceMatrix1, in.instanceMatrix2, in.instanceMatrix3);",
+    "let world = gosxWindSway(model, in.position); out.worldPos = world.xyz; let an = gosxAffineNormal(model, in.normal); out.normal = an.xyz; out.uv = in.uv;",
+    "let rawT = (model * vec4f(in.tangent.xyz, 0.0)).xyz; let N = out.normal; var tangentFrame = rawT - N * dot(N, rawT);",
+    "if (dot(tangentFrame, tangentFrame) < 1e-12) { let axis = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(N.x) < 0.8); tangentFrame = axis - N * dot(N, axis); }",
+    "let T = normalize(tangentFrame); out.tangent = T; out.bitangent = cross(N, T) * in.tangent.w * an.w; out.instanceColor = in.instanceColor;",
+    "out.clipPos = frame.projMatrix * frame.viewMatrix * world; return out; }",
+  ].join("\n");
+
+  // Cull-path instanced vertex shader: an authored kernel compacts 80-byte
+  // records, whose pickData lane carries each instance's colour (white without
+  // Colors), so location 8 reads that instead of a colour buffer.
+  var WGSL_PBR_INSTANCED_CULL_VERTEX = WGSL_PBR_INSTANCED_VERTEX
+    .replace("instanceColor: vec4f,", "pickData: vec4u,")
+    .replace("out.instanceColor = in.instanceColor;", "out.instanceColor = bitcast<vec4f>(in.pickData);");
+
+  // PBR Fragment Shader (WGSL)
+
+  var WGSL_PBR_FRAGMENT = [
+    WGSL_VSM_FORWARD,
+    "var<private> gosxSpecularRadiance: vec3f;",
+    "var<private> gosxFrontFacing: bool = true;",
+    "var<private> gosxLastNR: vec4f = vec4f(0.5, 0.5, 1.0, 0.5);",
+    "var<private> gosxLastDiffuseAlbedo: vec4f = vec4f(0.0, 0.0, 0.0, 1.0);",
+    WGSL_COMMON_CONSTANTS, WGSL_ENCODE_SRGB, WGSL_FRAME_STRUCTS, WGSL_MATERIAL_STRUCT, WGSL_SHADOW_ATLAS_STRUCTS,
+    WGSL_PBR_VOUT,
+    "@group(0) @binding(0) var<uniform> frame: FrameUniforms;",
+    "@group(0) @binding(1) var<storage, read> lights: array<Light>;",
+    "@group(0) @binding(2) var<uniform> fog: FogUniforms;",
+    "@group(0) @binding(3) var<uniform> env: EnvUniforms;",
+    "@group(0) @binding(4) var shadowMap0: texture_depth_2d_array;",
+    "@group(0) @binding(5) var shadowSampler0: sampler_comparison;",
+    "@group(0) @binding(6) var shadowMap1: texture_depth_2d_array;",
+    "@group(0) @binding(7) var shadowSampler1: sampler_comparison;",
+    "@group(0) @binding(8) var<uniform> shadow: ShadowUniforms;",
+    "@group(0) @binding(9) var iblIrradiance: texture_cube_array<f32>;",
+    "@group(0) @binding(10) var iblRadiance: texture_cube_array<f32>;",
+    "@group(0) @binding(11) var iblBRDFLUT: texture_2d<f32>;",
+    "@group(0) @binding(12) var iblSampler: sampler;",
+    "@group(0) @binding(13) var envMapTex: texture_2d<f32>;",
+    "@group(0) @binding(14) var envMapSampler: sampler;",
+    "@group(1) @binding(0) var<uniform> material: MaterialUniforms;",
+    SCENE_WEBGPU_CUTAWAY_DECL_WGSL,
+    "@group(1) @binding(1) var albedoTex: texture_2d<f32>; @group(1) @binding(2) var albedoSamp: sampler;",
+    "@group(1) @binding(3) var normalTex: texture_2d<f32>; @group(1) @binding(4) var normalSamp: sampler;",
+    "@group(1) @binding(5) var roughnessTex: texture_2d<f32>; @group(1) @binding(6) var roughnessSamp: sampler;",
+    "@group(1) @binding(7) var metalnessTex: texture_2d<f32>; @group(1) @binding(8) var metalnessSamp: sampler;",
+    "@group(1) @binding(9) var emissiveTex: texture_2d<f32>; @group(1) @binding(10) var emissiveSamp: sampler;",
+    "@group(1) @binding(11) var occlusionTex: texture_2d<f32>; @group(1) @binding(12) var occlusionSamp: sampler;",
+    "@group(1) @binding(13) var specularIntensityTex: texture_2d<f32>; @group(1) @binding(14) var specularIntensitySamp: sampler;",
+    "@group(1) @binding(15) var specularColorTex: texture_2d<f32>; @group(1) @binding(16) var specularColorSamp: sampler;",
+    "@group(1) @binding(17) var thicknessTex: texture_2d<f32>; @group(1) @binding(18) var thicknessSamp: sampler;",
+    "@group(0) @binding(19) var<uniform> shadowAtlas: ShadowAtlasUniforms;",
+    WGSL_SHADOW_CASCADE_FNS, WGSL_SHADOW_ATLAS_FNS,
+    "fn gosxSampleShadowAtlas(lightIdx: i32, worldPos: vec3f) -> f32 { if (shadowAtlas.lightCount == 0u || shadowAtlas.tileCount == 0u) { return 1.0; } let vd = length(worldPos - frame.cameraPos); let count = min(shadowAtlas.lightCount, 16u); for (var a = 0u; a < count; a = a + 1u) { let al = shadowAtlas.lights[a]; if (al.lightIndex == lightIdx) { return shadowAtlasFactor(shadowMap1, shadowSampler1, al, shadowAtlas.tiles, worldPos, vd, shadowAtlas.atlasTexel); } } return 1.0; }",
+    "fn rotateEnvY(dir: vec3f, radians: f32) -> vec3f { let c = cos(radians); let s = sin(radians); return vec3f(dir.x * c + dir.z * s, dir.y, -dir.x * s + dir.z * c); }",
+    "fn envEquirectUV(dir: vec3f) -> vec2f { let d = normalize(dir); return vec2f(atan2(d.z, d.x) / (2.0 * PI) + 0.5, 0.5 - asin(clamp(d.y, -1.0, 1.0)) / PI); }",
+    "fn pointLightAttenuation(distance: f32, range: f32, decay: f32) -> f32 { if (range > 0.0) { let ratio = clamp(1.0 - pow(distance / range, 4.0), 0.0, 1.0); return ratio * ratio / max(pow(distance, decay), 0.0001); } return 1.0 / max(pow(distance, decay), 0.0001); }",
+    "fn spotConeAttenuation(L: vec3f, spotDir: vec3f, angle: f32, penumbra: f32) -> f32 {",
+    "    let cosAngle = dot(L, -normalize(spotDir));",
+    "    let outerCos = cos(angle);",
+    "    let innerCos = cos(angle * (1.0 - penumbra));",
+    "    return clamp((cosAngle - outerCos) / max(innerCos - outerCos, 0.001), 0.0, 1.0);",
+    "}",
+    "fn gsxSpecularRoughness(n: vec3f, r: f32, aa: vec2f) -> f32 { let dx = dpdx(n); let dy = dpdy(n); let kernel = min(2.0 * aa.x * (dot(dx, dx) + dot(dy, dy)), aa.y); if (kernel > 0.0) { return sqrt(sqrt(min(r*r*r*r + kernel, 1.0))); } return r; }",
+    WGSL_PBR_LOBE_MAP,
+    WGSL_BRDF, WGSL_LOCAL_IMAGE_LIGHT, WGSL_CLUSTERED_LIGHTS, WGSL_TRANSMISSION,
+    "fn gosxApplySheen(lit: GosxLit, NoV: f32, envDiffuse: vec3f) -> GosxLit { let pk = max(gosxSheenColor.x, max(gosxSheenColor.y, gosxSheenColor.z)); if (pk <= 0.0001) { return lit; } let sE = gosxSheenAlbedo(NoV, gosxSheenRoughness); let sS = 1.0 - pk * sE; let sI = gosxSheenColor * sE * envDiffuse; return GosxLit(lit.color * sS + sI, lit.specular * sS + sI); }",
+    "fn gosxPBRColor(in: VertexOutput) -> vec4f {",
+    SCENE_WEBGPU_CUTAWAY_DISCARD_WGSL, WGSL_RELIEF_INPUT,
+    "var albedo = material.albedo; var texAlpha = 1.0;",
+    "if (material.hasAlbedoMap != 0u) { let texAlbedo = textureSample(albedoTex, albedoSamp, materialUV); albedo = albedo * texAlbedo.rgb; texAlpha = texAlbedo.a; }",
+    "albedo = albedo * in.instanceColor.rgb; let finalOpacity = material.opacity * clamp(in.instanceColor.a, 0.0, 1.0); let cutoff = material.alphaCutoff; let alphaEnabled = cutoff >= 0.0; let coverage = finalOpacity * texAlpha; let blendOpacity = select(finalOpacity, coverage, cutoff < -1.5);",
+    "var orm = vec3f(1.0); if (material.hasRoughnessMap != 0u) { orm = textureSample(roughnessTex, roughnessSamp, materialUV).rgb; } var roughness = material.roughness * orm.g;",
+    "roughness = clamp(roughness, 0.04, 1.0);",
+    "let volumePathLength = volumeThickness(materialUV) * volumeThicknessScale(gosxObject.model);",
+    "var metalness = material.metalness; if (packedORM) { metalness *= orm.b; } else if (material.hasMetalnessMap != 0u) { metalness = metalness * textureSample(metalnessTex, metalnessSamp, materialUV).b; } metalness = clamp(metalness, 0.0, 1.0);",
+    "var ambientOcclusion = 1.0;",
+    "if (packedORM) { ambientOcclusion = mix(1.0, orm.r, clamp(material.occlusionStrength, 0.0, 1.0)); } else if ((reliefFlags & 1u) != 0u) { let occlusionSample = clamp(textureSample(occlusionTex, occlusionSamp, materialUV).r, 0.0, 1.0); ambientOcclusion = mix(1.0, occlusionSample, clamp(material.occlusionStrength, 0.0, 1.0)); }",
+    "let emissiveStrength = material.emissive; var emissiveColor: vec3f;",
+    "if (material.hasEmissiveColor != 0u) { emissiveColor = material.emissiveColor; if (material.hasEmissiveMap != 0u) { emissiveColor = emissiveColor * textureSample(emissiveTex, emissiveSamp, materialUV).rgb; } } else if (material.hasEmissiveMap != 0u) { emissiveColor = textureSample(emissiveTex, emissiveSamp, materialUV).rgb; } else { emissiveColor = albedo; }",
+    "if (material.unlit != 0u) { gosxLastNR = vec4f(normalize(in.normal) * 0.5 + 0.5, roughness); var color = albedo + emissiveColor * emissiveStrength; if (alphaEnabled && coverage < cutoff) { discard; } gosxLastDiffuseAlbedo = vec4f(albedo, 1.0); if (frame.toneMap != 4u && frame.toneMap != 3u) { color = gosxEncodeSRGB(color); } return vec4f(color, select(blendOpacity, 1.0, alphaEnabled)); }",
+    "if (alphaEnabled && coverage < cutoff) { discard; }",
+    "var N = normalize(in.normal); if (!gosxFrontFacing) { N = -N; }",
+    "if (material.hasNormalMap != 0u) { let T = normalize(in.tangent); let B = normalize(in.bitangent) * select(-1.0, 1.0, gosxFrontFacing); let TBN = mat3x3f(T, B, N); var mapNormal = textureSample(normalTex, normalSamp, materialUV * vec2f(material.modelScaleSigns.w, material.normalUVScaleV)).rgb * 2.0 - 1.0; mapNormal = vec3f(mapNormal.xy * material.normalScale, mapNormal.z); N = normalize(TBN * mapNormal); } roughness = gsxSpecularRoughness(N, roughness, vec2f(material.specularAAVariance, material.volume.w));",
+    "let surfaceClearcoat = material.clearcoat; var surfaceClearcoatRoughness = material.clearcoatRoughness; let surfaceSheen = material.sheen; var surfaceTransmission = material.transmission;",
+    "/* @selena:frag:surface-override */ gosxLastNR = vec4f(N * 0.5 + 0.5, roughness);",
+    "    let V = normalize(frame.cameraPos - in.worldPos);",
+    "let NoV = max(dot(N, V), 0.0);",
+    "var specIntensity = 1.0; if (material.hasSpecularIntensityMap != 0u) { specIntensity = textureSample(specularIntensityTex, specularIntensitySamp, materialUV).a; }",
+    "var specF0 = material.specularF0 * specIntensity; let specF90 = material.specularF90 * specIntensity;",
+    "if (material.hasSpecularColorMap != 0u) {",
+    "    let texColor = textureSample(specularColorTex, specularColorSamp, materialUV).rgb;",
+    "    var texF0 = vec3f(0.0);",
+    "    if (texColor.r == 1.0) { texF0.r = specF0.r; }",
+    "    else if (texColor.r > 0.0 && material.specularColorLog.r > -1e29) { texF0.r = exp2(min(material.specularColorLog.r + log2(texColor.r), 0.0)) * specF90; }",
+    "    if (texColor.g == 1.0) { texF0.g = specF0.g; }",
+    "    else if (texColor.g > 0.0 && material.specularColorLog.g > -1e29) { texF0.g = exp2(min(material.specularColorLog.g + log2(texColor.g), 0.0)) * specF90; }",
+    "    if (texColor.b == 1.0) { texF0.b = specF0.b; }",
+    "    else if (texColor.b > 0.0 && material.specularColorLog.b > -1e29) { texF0.b = exp2(min(material.specularColorLog.b + log2(texColor.b), 0.0)) * specF90; }",
+    "    specF0 = texF0;",
+    "}",
+    "var F0 = mix(specF0, albedo, metalness); var F90 = mix(specF90, 1.0, metalness); if (metalness >= 1.0) { F0 = albedo; F90 = 1.0; }",
+    "let geoN = select(-normalize(in.normal), normalize(in.normal), gosxFrontFacing);",
+    "let lobes = gosxSetupLobes(geoN, N, normalize(in.tangent), normalize(in.bitangent), materialUV, surfaceClearcoatRoughness, material.clearcoatNormalScale, material.sheenRoughness, material.sheenColor, surfaceSheen, material.iridescenceThicknessMin, material.iridescenceThicknessMax, material.anisotropy, material.anisotropyRotation, surfaceTransmission, material.pbrLobeMapMask);",
+    "surfaceClearcoatRoughness = lobes.x; let transmission = lobes.y * (1.0 - metalness); ",
+    "let thin = gosxDiffuseTransmission(materialUV, material.modelScaleSigns.xyz, material.pbrLobeMapMask); let frontAlbedo = albedo * (1.0 - thin.a); let tint = thin.rgb * thin.a;",
+    "let envAlbedo = frontAlbedo + tint; let back = tint * (1.0 - metalness) * (1.0 - transmission) * (1.0 - max(specF0.x, max(specF0.y, specF0.z)));",
+    "gosxLastDiffuseAlbedo = vec4f(frontAlbedo * (1.0 - transmission) * max(1.0 - metalness, 0.0039), metalness * 0.5 + select(2.0, 0.0, material.receiveShadow != 0u)); let iridescence = clamp(material.iridescence, 0.0, 1.0);",
+    "if (iridescence > 0.0001) { F0 = mix(F0, gosxThinFilm(mix(1.0, 1.5, clamp(surfaceClearcoat, 0.0, 1.0)), material.iridescenceIOR, lobes.z, F0, NoV), iridescence); }",
+    "let gosxLayer = gosxLayerSetup(NoV, roughness, F0, surfaceClearcoat, surfaceClearcoatRoughness); var Lo = vec3f(0.0); var indirectLight = vec3f(0.0);",
+    "if (env.probeSH[6].w > 0.0) {",
+    "let linearSH = vec4f(N, 1.0); let quadraticSH = N.xyzz * N.yzzx;",
+    "let probeDiffuse = max(vec3f(0.0), vec3f(dot(env.probeSH[0], linearSH), dot(env.probeSH[1], linearSH), dot(env.probeSH[2], linearSH)) + vec3f(dot(env.probeSH[3], quadraticSH), dot(env.probeSH[4], quadraticSH), dot(env.probeSH[5], quadraticSH)) + env.probeSH[6].rgb * (N.x * N.x - N.y * N.y));",
+    "if (env.lightModel == 1u) { indirectLight += probeDiffuse; } else { Lo += envAlbedo * probeDiffuse; } }",
+    "    let span = gosxLightSpan(in.clipPos.xy, in.worldPos);",
+    "for (var ordinal = span.x; ordinal < span.y; ordinal++) { var i = ordinal; if (frame.clusteredLighting != 0u) { i = gosxClusterLightIndex(ordinal); }",
+    "let light = lights[i]; let lightType = u32(light.position.w); let lightColor = light.color.rgb; let intensity = light.direction.w; let range = light.color.a; let decay = light.params.x;",
+    "if (lightType == 0u) { if (light.areaHalfWidth.w != 0.0) { continue; } if (env.lightModel == 1u) { indirectLight = indirectLight + lightColor * intensity; } else { Lo = Lo + envAlbedo * lightColor * intensity; } continue; }",
+    "if (lightType == 4u) { let hBlend = N.y * 0.5 + 0.5; let hemiColor = mix(light.groundPenumbra.rgb, lightColor, hBlend); Lo += (mix(lightColor, light.groundPenumbra.rgb, hBlend) - hemiColor) * intensity * tint * (1.0 - metalness) * (1.0 - transmission); if (env.lightModel == 1u) { indirectLight = indirectLight + hemiColor * intensity; } else { Lo = Lo + envAlbedo * hemiColor * intensity; } continue; }",
+    "if (lightType == 5u) { Lo = Lo + rectAreaLightRadiance(light, in.worldPos, N, V, frontAlbedo, roughness, metalness, F0, F90, NoV); if (thin.a > 0.0) { Lo += back * lightColor * intensity * rectAreaFade(distance(light.position.xyz, in.worldPos), range, decay) * rectAreaFormFactor(-N, in.worldPos, light.areaHalfWidth.xyz, light.areaHalfHeight.xyz, light.position.xyz); } continue; }",
+    "var L: vec3f; var attenuation: f32 = 1.0;",
+    "if (lightType == 1u) { L = normalize(-light.direction.xyz); } else { let toLight = light.position.xyz - in.worldPos; let dist = length(toLight); L = toLight / max(dist, 0.0001); attenuation = pointLightAttenuation(dist, range, decay); if (lightType == 3u) { attenuation *= spotConeAttenuation(L, light.direction.xyz, light.params.w, light.groundPenumbra.a); } }",
+    "let NdotL = dot(N, L); if (attenuation == 0.0 || (NdotL <= 0.0 && thin.a == 0.0)) { continue; }",
+    "var shadowAtten: f32 = 1.0;",
+    "if (material.receiveShadow != 0u && i32(i) == shadow.lightIndex.x) { shadowAtten = shadowSlotFactor(shadowMap0, shadowSampler0, shadow.slot0, in.worldPos); }",
+    "if (material.receiveShadow != 0u && i32(i) == shadow.lightIndex.y) { shadowAtten = shadowSlotFactor(shadowMap1, shadowSampler1, shadow.slot1, in.worldPos); }",
+    "var atlasAtten: f32 = 1.0;",
+    "if (material.receiveShadow != 0u) { let covered = gosxVSMShadow(u32(i), in.worldPos); if (covered >= 0.0) { shadowAtten = covered; atlasAtten = 1.0; } }",
+    "if (material.receiveShadow != 0u && shadowAtlas.lightCount > 0u) { atlasAtten = gosxSampleShadowAtlas(i32(i), in.worldPos); }",
+    "shadowAtten = min(shadowAtten, atlasAtten); if (shadowAtten == 0.0) { continue; }",
+    "if (NdotL <= 0.0) { Lo += back * lightColor * intensity * attenuation * shadowAtten * (-NdotL / PI); continue; }",
+    WGSL_RELIEF_SHADOW, "let lit = gosxDirectBRDF(N, V, L, frontAlbedo, metalness, roughness, F0, F90, specF0, specF90, transmission, gosxLayer);",
+    "let radiance = lightColor * intensity * attenuation; Lo = Lo + lit.color * radiance * NdotL * shadowAtten; gosxSpecularRadiance += lit.specular * radiance * NdotL * shadowAtten; }",
+    "    // Environment hemisphere lighting.",
+    "var ambient: vec3f; var specularEnvironment = vec3f(0.0);",
+    "if (env.hasIBL != 0u) { let ibl = gosxImageLight(N, V, NoV, envAlbedo, metalness, roughness, F0, F90, specF0, specF90, transmission, gosxLayer); ambient = ibl.color * env.envIntensity; specularEnvironment = ibl.specular * env.envIntensity;",
+    "} else if (env.hasEnvMap != 0u) {",
+    "let Nr = rotateEnvY(N, env.envRotation); let Rr = rotateEnvY(reflect(-V, gosxAnisoBentNormal(N, V, gosxAnisoB, roughness, gosxAnisoStrength)), env.envRotation); let Rc = rotateEnvY(reflect(-V, gosxCoatNormal), env.envRotation); let maxLod = env.envMapMaxLod;",
+    "var envDiffuse = textureSampleLevel(envMapTex, envMapSampler, envEquirectUV(Nr), maxLod).rgb * frontAlbedo; if (thin.a > 0.0) { envDiffuse += textureSampleLevel(envMapTex, envMapSampler, envEquirectUV(-Nr), maxLod).rgb * tint; }",
+    "let envSpecular = textureSampleLevel(envMapTex, envMapSampler, envEquirectUV(Rr), roughness * maxLod).rgb;",
+    "let Fenv = fresnelSchlickRoughness(NoV, F0, F90, roughness); let FdielEnv = fresnelSchlickRoughness(NoV, specF0, specF90, roughness);",
+    "let kDenv = (1.0 - max(FdielEnv.x, max(FdielEnv.y, FdielEnv.z))) * (1.0 - metalness);",
+    "let envSh = gosxApplySheen(GosxLit((kDenv * envDiffuse * (1.0 - transmission) + envSpecular * Fenv * (1.0 - roughness * 0.65)) * env.envIntensity, envSpecular * Fenv * (1.0 - roughness * 0.65) * env.envIntensity), NoV, envDiffuse);",
+    "let envLit = gosxCoatOver(envSh, textureSampleLevel(envMapTex, envMapSampler, envEquirectUV(Rc), gosxLayer.coatRoughness * maxLod).rgb * env.envIntensity, max(dot(gosxCoatNormal, V), 0.0), gosxLayer);",
+    "ambient = envLit.color; specularEnvironment = envLit.specular;",
+    "} else {",
+    "let eA = env.ambientColor * env.ambientIntensity; let eS = env.skyColor * env.skyIntensity; let eG = env.groundColor * env.groundIntensity; let hemi = N.y * 0.5 + 0.5; let envDiffuse = eA + mix(eG, eS, hemi); let envHemiSpec = select(vec3f(0.0), (eA + mix(eG, eS, clamp(reflect(-V, N).y * 0.5 + 0.5, 0.0, 1.0))) * fresnelSchlickRoughness(NoV, F0, F90, roughness) * (1.0 - roughness * 0.65), env.lightModel == 1u);",
+    "let hSh = gosxApplySheen(GosxLit((envDiffuse * frontAlbedo + (eA + mix(eS, eG, hemi)) * tint) * (1.0 - transmission) * select(1.0, 1.0 - metalness, env.lightModel == 1u) + envHemiSpec, envHemiSpec), NoV, envDiffuse);",
+    "let hemiLit = gosxCoatOver(hSh, envDiffuse, max(dot(gosxCoatNormal, V), 0.0), gosxLayer); ambient = hemiLit.color; specularEnvironment = hemiLit.specular; }",
+    "if (env.hasIBL == 0u && env.hasEnvMap == 0u) { let reflectedTransmission = transmission * transmissionEnvironment(reflect(-V, N), roughness) * fresnelSchlickRoughness(NoV, specF0, specF90, roughness); ambient += reflectedTransmission; specularEnvironment += reflectedTransmission; }",
+    "if (env.probeCount > 0u) { let probeLight = gosxLocalImageLight(GosxLit(ambient, specularEnvironment), in.worldPos, N, V, NoV, envAlbedo, metalness, roughness, F0, F90, specF0, specF90, transmission, gosxLayer); ambient = probeLight.color; specularEnvironment = probeLight.specular; }",
+    "if (env.lightModel == 1u) { ambient += indirectLight * envAlbedo * (1.0 - metalness) * (1.0 - transmission); } ambient *= ambientOcclusion;",
+    "gosxSpecularRadiance += specularEnvironment * ambientOcclusion;",
+    "let emission = emissiveColor * emissiveStrength; var color = ambient + Lo + emission;",
+    "if (material.rimStrength > 0.0001) { let rim = pow(clamp(1.0 - NoV, 0.0, 1.0), max(material.rimPower, 0.0001)) * material.rimStrength; color = color + material.rimColor * rim; }",
+    "if (transmission > 0.0001) { let Ft = fresnelSchlickRoughness(NoV, specF0, specF90, roughness); color = color + transmission * (vec3f(1.0) - Ft) * volumeTransmission(in.worldPos, N, V, roughness, volumePathLength); }",
+    "if (fog.hasFog != 0u) { let fogDist = length(in.worldPos - frame.cameraPos); let fogFactor = exp(-fog.fogDensity * fog.fogDensity * fogDist * fogDist); color = mix(fog.fogColor, color, clamp(fogFactor, 0.0, 1.0)); gosxSpecularRadiance *= clamp(fogFactor, 0.0, 1.0); }",
+    "if (frame.toneMap != 4u) { if (frame.toneMap == 1u) { color = (color * (2.51 * color + vec3f(0.03))) / (color * (2.43 * color + vec3f(0.59)) + vec3f(0.14)); } else if (frame.toneMap == 2u) { color = color / (color + vec3f(1.0)); } else if (frame.toneMap == 3u) { let hejl = max(vec3f(0.0), color - vec3f(0.004)); color = clamp((hejl * (6.2 * hejl + vec3f(0.5))) / (hejl * (6.2 * hejl + vec3f(1.7)) + vec3f(0.06)), vec3f(0.0), vec3f(1.0)); } if (frame.toneMap != 3u) { color = gosxEncodeSRGB(color); } }",
+    "return vec4f(color, select(blendOpacity, 1.0, alphaEnabled)); }",
+    "@fragment fn fragmentMain(in: VertexOutput) -> @location(0) vec4f { return gosxPBRColor(in); }",
+    "struct GosxSpecularOutput { @location(0) color: vec4f, @location(1) specular: vec4f };",
+    "@fragment fn fragmentMainSpecular(in: VertexOutput) -> GosxSpecularOutput { let color = gosxPBRColor(in); return GosxSpecularOutput(color, vec4f(max(gosxSpecularRadiance, vec3f(0)), color.a)); }",
+    "@fragment fn fragmentMainDoubleSided(in: VertexOutput, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f { gosxFrontFacing = frontFacing; return gosxPBRColor( in ); }",
+    "@fragment fn fragmentMainSpecularDoubleSided(in: VertexOutput, @builtin(front_facing) frontFacing: bool) -> GosxSpecularOutput { gosxFrontFacing = frontFacing; let color = gosxPBRColor( in ); return GosxSpecularOutput(color, vec4f(max(gosxSpecularRadiance, vec3f(0)), color.a)); }",
+    "struct GosxWBOITOutput { @location(0) accum: vec4f, @location(1) reveal: vec4f };",
+    "override GOSX_WBOIT_WEIGHT_POWER: f32 = 3.0;",
+    "override GOSX_WBOIT_DEPTH_SCALE: f32 = 1.0;",
+    "fn gosxWBOITAccumOut(color: vec4f, viewZ: f32) -> GosxWBOITOutput { let a = clamp(color.a, 0.0, 1.0); let z = clamp(abs(viewZ) * GOSX_WBOIT_DEPTH_SCALE * 0.01, 0.0, 1.0); let w = clamp(a * pow(min(1.0, a * 10.0) + 0.01, 3.0) * 1e4 * pow(max(0.05, 1.0 - z * 0.9), clamp(GOSX_WBOIT_WEIGHT_POWER, 0.5, 8.0)), 0.01, 3000.0); return GosxWBOITOutput(vec4f(color.rgb * a * w, a * w), vec4f(a, 0.0, 0.0, 1.0)); }",
+    "@fragment fn fragmentMainWBOIT(in: VertexOutput) -> GosxWBOITOutput { return gosxWBOITAccumOut(gosxPBRColor( in ), length(in.worldPos - frame.cameraPos)); }",
+    "@fragment fn fragmentMainWBOITDoubleSided(in: VertexOutput, @builtin(front_facing) frontFacing: bool) -> GosxWBOITOutput { gosxFrontFacing = frontFacing; return gosxWBOITAccumOut(gosxPBRColor( in ), length(in.worldPos - frame.cameraPos)); }",
+    "struct GosxMRTOutput { @location(0) color: vec4f, @location(1) normalRoughness: vec4f };",
+    "@fragment fn fragmentMainMRT(in: VertexOutput) -> GosxMRTOutput { return GosxMRTOutput(gosxPBRColor( in ), gosxLastNR); }",
+    "@fragment fn fragmentMainMRTDoubleSided(in: VertexOutput, @builtin(front_facing) frontFacing: bool) -> GosxMRTOutput { gosxFrontFacing = frontFacing; return GosxMRTOutput(gosxPBRColor( in ), gosxLastNR); }",
+    "@fragment fn fragmentMainNormalRoughness(in: VertexOutput) -> @location(0) vec4f { let _c = gosxPBRColor( in ); return gosxLastNR; }",
+    "@fragment fn fragmentMainNormalRoughnessDoubleSided(in: VertexOutput, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f { gosxFrontFacing = frontFacing; let _c = gosxPBRColor( in ); return gosxLastNR; }",
+    "struct GosxNormalSSS { @location(0) normalRoughness: vec4f, @location(1) mask: vec4f };",
+    "@fragment fn fragmentMainNormalSSS(in: VertexOutput, @builtin(front_facing) frontFacing: bool) -> GosxNormalSSS { gosxFrontFacing = frontFacing; let _c = gosxPBRColor(in); let strength = f32(material.pbrLobeMapMask >> 24u) / 255.0; return GosxNormalSSS(gosxLastNR, vec4f(0.0, 0.0, 0.0, select(strength, 0.0, material.unlit != 0u))); }",
+    "struct GosxNormalAlbedo { @location(0) normalRoughness: vec4f, @location(1) diffuseAlbedo: vec4f };",
+    "@fragment fn fragmentMainNormalAlbedo(in: VertexOutput) -> GosxNormalAlbedo { let _c = gosxPBRColor( in ); return GosxNormalAlbedo(gosxLastNR, gosxLastDiffuseAlbedo); }",
+    "@fragment fn fragmentMainNormalAlbedoDoubleSided(in: VertexOutput, @builtin(front_facing) frontFacing: bool) -> GosxNormalAlbedo { gosxFrontFacing = frontFacing; let _c = gosxPBRColor( in ); return GosxNormalAlbedo(gosxLastNR, gosxLastDiffuseAlbedo); }",
+    "struct GosxNormalSSSAlbedo { @location(0) normalRoughness: vec4f, @location(1) mask: vec4f, @location(2) diffuseAlbedo: vec4f };",
+    "@fragment fn fragmentMainNormalSSSAlbedo(in: VertexOutput, @builtin(front_facing) frontFacing: bool) -> GosxNormalSSSAlbedo { gosxFrontFacing = frontFacing; let _c = gosxPBRColor( in ); let strength = f32(material.pbrLobeMapMask >> 24u) / 255.0; return GosxNormalSSSAlbedo(gosxLastNR, vec4f(0.0, 0.0, 0.0, select(strength, 0.0, material.unlit != 0u)), gosxLastDiffuseAlbedo); }",
+    "@fragment fn fragmentMainNormalSSSAlbedoDoubleSided(in: VertexOutput, @builtin(front_facing) frontFacing: bool) -> GosxNormalSSSAlbedo { gosxFrontFacing = frontFacing; let _c = gosxPBRColor( in ); let strength = f32(material.pbrLobeMapMask >> 24u) / 255.0; return GosxNormalSSSAlbedo(gosxLastNR, vec4f(0.0, 0.0, 0.0, select(strength, 0.0, material.unlit != 0u)), gosxLastDiffuseAlbedo); }",
+    "@fragment fn fragmentMainNormalSSSDoubleSided(in: VertexOutput, @builtin(front_facing) frontFacing: bool) -> GosxNormalSSS { gosxFrontFacing = frontFacing; let _c = gosxPBRColor( in ); let strength = f32(material.pbrLobeMapMask >> 24u) / 255.0; return GosxNormalSSS(gosxLastNR, vec4f(0.0, 0.0, 0.0, select(strength, 0.0, material.unlit != 0u))); }",
+  ].join("\n");
+  var WGSL_SHADOW_VERTEX = `struct ShadowFrameUniforms { lightViewProjection: mat4x4f, };
+@group(0) @binding(0) var<uniform> shadowFrame: ShadowFrameUniforms;
+@vertex fn vertexMain(@location(0) position: vec3f) -> @builtin(position) vec4f { return shadowFrame.lightViewProjection * vec4f(position, 1.0); }`;
+  var WGSL_SHADOW_INSTANCED_VERTEX = [
+    WGSL_AFFINE_NORMAL,
+    "struct ShadowFrameUniforms { lightViewProjection: mat4x4f, };",
+    "struct VertexOutput { @builtin(position) clipPos: vec4f, @location(0) @interpolate(flat) orientation: f32, };",
+    "struct VertexInput { @location(0) position: vec3f, @location(4) instanceMatrix0: vec4f, @location(5) instanceMatrix1: vec4f, @location(6) instanceMatrix2: vec4f, @location(7) instanceMatrix3: vec4f, };",
+    "@group(0) @binding(0) var<uniform> shadowFrame: ShadowFrameUniforms;",
+    "@vertex fn vertexMain(in: VertexInput) -> VertexOutput {",
+    "let model = mat4x4f(in.instanceMatrix0, in.instanceMatrix1, in.instanceMatrix2, in.instanceMatrix3);",
+    "return VertexOutput(shadowFrame.lightViewProjection * model * vec4f(in.position, 1.0), gosxAffineNormal(model, vec3f(0.0,0.0,1.0)).w);",
+    "}",
+  ].join("\n");
+  // Keeps the face turned away from the light, as wgpuCreateShadowPipeline's
+  // front cull does. An instance can be mirrored, which turns its winding over,
+  // so the pipeline cannot cull and the fragment decides.
+  var WGSL_SHADOW_FRAGMENT = `struct VertexOutput { @location(0) @interpolate(flat) orientation: f32, };
+@fragment fn fragmentMain(in: VertexOutput, @builtin(front_facing) frontFacing: bool) { if (frontFacing == (in.orientation > 0.0)) { discard; } }`;
+  var WGSL_COLOR_OUTPUT_STRUCT = "struct ColorOutput { @builtin(position) clipPos: vec4f, @location(0) color: vec4f, @location(1) material: vec3f, };";
+  var WGSL_COLOR_INPUT_STRUCT = "struct ColorInput { @location(0) position: vec3f, @location(1) color: vec4f, @location(2) material: vec3f, };";
+  var WGSL_SCENE_COLOR_FRAGMENT = `${WGSL_COLOR_OUTPUT_STRUCT}
+@fragment fn fragmentMain(in: ColorOutput) -> @location(0) vec4f {
+var c = in.color; var rgb = c.rgb; let k = floor(in.material.x + 0.5); let e = max(in.material.y, 0.0); let t = clamp(in.material.z, 0.0, 1.0);
+if (k > 3.5) { rgb *= mix(0.78, 1.0, t); } else if (k > 2.5) { rgb *= (1.0 + e * 0.75); }
+else if (k > 1.5) { rgb = mix(rgb, vec3f(0.92, 0.98, 1.0), 0.28 + t * 0.16); c.a *= 0.84; }
+else if (k > 0.5) { rgb = mix(rgb, vec3f(0.84, 0.94, 1.0), 0.18 + t * 0.12); c.a *= 0.9; } else { rgb *= mix(0.9, 1.0, t); }
+return vec4f(clamp(rgb, vec3f(0.0), vec3f(1.0)), clamp(c.a, 0.0, 1.0));
+}`;
+  var WGSL_SCENE_WORLD_COLOR_VERTEX = [
+    WGSL_FRAME_STRUCTS,
+    WGSL_COLOR_INPUT_STRUCT,
+    WGSL_COLOR_OUTPUT_STRUCT,
+    "@group(0) @binding(0) var<uniform> frame: FrameUniforms;",
+    "@vertex fn vertexMain(in: ColorInput) -> ColorOutput { return ColorOutput(frame.projMatrix * frame.viewMatrix * vec4f(in.position, 1.0), in.color, in.material); }",
+  ].join("\n");
+  var WGSL_SCENE_CLIP_COLOR_VERTEX = [
+    WGSL_COLOR_INPUT_STRUCT,
+    WGSL_COLOR_OUTPUT_STRUCT,
+    "@vertex fn vertexMain(in: ColorInput) -> ColorOutput { return ColorOutput(vec4f(in.position, 1.0), in.color, in.material); }",
+  ].join("\n");
+  var WGSL_SURFACE_VERTEX = [
+    WGSL_FRAME_STRUCTS,
+    "struct SurfaceInput { @location(0) position: vec3f, @location(1) uv: vec2f, };",
+    "struct SurfaceOutput { @builtin(position) clipPos: vec4f, @location(0) uv: vec2f, };",
+    "@group(0) @binding(0) var<uniform> frame: FrameUniforms;",
+    "@vertex fn vertexMain(in: SurfaceInput) -> SurfaceOutput { return SurfaceOutput(frame.projMatrix * frame.viewMatrix * vec4f(in.position, 1.0), in.uv); }",
+  ].join("\n");
+  var WGSL_SURFACE_FRAGMENT = `${WGSL_MATERIAL_STRUCT}
+struct SurfaceOutput { @builtin(position) clipPos: vec4f, @location(0) uv: vec2f, };
+@group(1) @binding(0) var<uniform> material: MaterialUniforms;
+@group(1) @binding(1) var albedoTex: texture_2d<f32>; @group(1) @binding(2) var albedoSamp: sampler;
+@fragment fn fragmentMain(in: SurfaceOutput) -> @location(0) vec4f {
+let sc = textureSample(albedoTex, albedoSamp, in.uv);
+return vec4f(clamp(sc.rgb * material.albedo * (1.0 + max(material.emissive, 0.0) * 0.5), vec3f(0.0), vec3f(1.0)), clamp(sc.a * material.opacity, 0.0, 1.0));
+}`;
+  var WGSL_THICK_LINE_VERTEX = [
+    WGSL_FRAME_STRUCTS,
+    "struct ThickLineInput { @location(0) positionA: vec3f, @location(1) positionB: vec3f, @location(2) colorA: vec4f, @location(3) colorB: vec4f, @location(4) side: f32, @location(5) endpoint: f32, @location(6) width: f32, @location(7) dash: vec2f, };",
+    "struct ThickLineOutput { @builtin(position) clipPos: vec4f, @location(0) color: vec4f, @location(1) dash: vec4f, };",
+    "@group(0) @binding(0) var<uniform> frame: FrameUniforms;",
+    "fn safeNDC(clip: vec4f) -> vec2f { return clip.xy / max(clip.w, 0.0001); }",
+    "@vertex fn vertexMain(in: ThickLineInput) -> ThickLineOutput {",
+    "let cA = frame.projMatrix * frame.viewMatrix * vec4f(in.positionA, 1.0); let cB = frame.projMatrix * frame.viewMatrix * vec4f(in.positionB, 1.0);",
+    "let base = mix(cA, cB, clamp(in.endpoint, 0.0, 1.0)); let vp = max(vec2f(frame.viewportWidth, frame.viewportHeight), vec2f(1.0));",
+    "var dir = safeNDC(cB) * (vp * 0.5) - safeNDC(cA) * (vp * 0.5); let len = length(dir);",
+    "dir = select(vec2f(1.0, 0.0), dir / max(len, 0.0001), len >= 0.0001);",
+    "let ndcOff = (vec2f(-dir.y, dir.x) * (in.side * max(in.width, 1.0) * 0.5)) / max(vp * 0.5, vec2f(0.0001));",
+    "return ThickLineOutput(base + vec4f(ndcOff * base.w, 0.0, 0.0), mix(in.colorA, in.colorB, clamp(in.endpoint, 0.0, 1.0)), vec4f(in.dash, len * in.endpoint * base.w, base.w)); }",
+  ].join("\n");
+  var WGSL_THICK_LINE_FRAGMENT = `struct ThickLineOutput { @builtin(position) clipPos: vec4f, @location(0) color: vec4f, @location(1) dash: vec4f, };
+@fragment fn fragmentMain(in: ThickLineOutput) -> @location(0) vec4f { if (in.dash.x > 0.0 && (in.dash.z / in.dash.w) % (in.dash.x + in.dash.y) > in.dash.x) { discard; } return vec4f(clamp(in.color.rgb, vec3f(0.0), vec3f(1.0)), clamp(in.color.a, 0.0, 1.0)); }`;

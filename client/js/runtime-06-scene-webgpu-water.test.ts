@@ -212,7 +212,8 @@ test("bootstrap uploads Scene3D point pixel clamps to WebGL", async () => {
 
 test("bootstrap preserves Scene3D point maxPixelSize from GLB extras", () => {
   const core = fs.readFileSync(path.join(__dirname, "bootstrap-src", "10-runtime-scene-core.ts"), "utf8");
-  const gltf = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "gltf.ts"), "utf8");
+const { readSceneGLTFSource } = require("./scene3d-test-source.ts");
+  const gltf = readSceneGLTFSource();
 
   assert.match(core, /maxPixelSize: sceneClampNumberOrCSSVar\(item\.maxPixelSize/);
   assert.match(gltf, /"maxPixelSize"/);

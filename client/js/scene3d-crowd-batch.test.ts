@@ -557,7 +557,8 @@ test("a crowd parented on today's vessel rides its JS-computed pose", async () =
   const root = path.resolve(__dirname, "../..");
   const vessel = vm.createContext<import("node:vm").Context & { window: VesselWindow }>({ window: {}, Float32Array,
     Uint8Array, Uint16Array, Uint32Array, Int8Array, Int16Array, ArrayBuffer, DataView, TextDecoder });
-  for (const source of ["client/js/bootstrap-src/11-scene-math.ts", "client/runtime/scene3d/gltf.ts", "client/runtime/scene3d/vessel-navigation.ts",
+const { sceneGLTFFiles } = require("./scene3d-test-source.ts");
+  for (const source of ["client/js/bootstrap-src/11-scene-math.ts", ...sceneGLTFFiles.map((name) => "client/runtime/scene3d/" + name), "client/runtime/scene3d/vessel-navigation.ts",
     "client/runtime/scene3d/vessel-physics.ts", "client/runtime/scene3d/vessel-model.ts"]) {
     vm.runInContext(transpileScene3DSource(source, fs.readFileSync(path.join(root, source), "utf8")), vessel);
   }

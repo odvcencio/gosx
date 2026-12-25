@@ -213,7 +213,7 @@ test("a skinned mesh keeps one previous-skin copy on its owner while its draw re
 });
 
 test("a resized skin output survives until the encoding frame has submitted", async () => {
-  const passes = "../runtime/scene3d/webgpu-passes.ts";
+  const passes = "../runtime/scene3d/webgpu-mesh-buffers.ts";
   const functions = extract(passes, "webGPUElioEnsureOutputBuffer");
   const context: VMContext = {
     GPUBufferUsage: { STORAGE: 128, VERTEX: 32, COPY_DST: 8, COPY_SRC: 4 }, queueMicrotask,

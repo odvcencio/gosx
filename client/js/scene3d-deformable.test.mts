@@ -11,7 +11,7 @@ import { checkGPUBindings } from "./webgpu-binding-check.mts";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
-const DEFORMABLE_TS = path.join(REPO_ROOT, "client/runtime/scene3d/deformable-wgpu.ts");
+const { readSceneFiles, sceneDeformableFiles } = createRequire(import.meta.url)("./scene3d-test-source.ts");
 const HOST_TS = path.join(REPO_ROOT, "client/runtime/scene3d/deformable-host-wgpu.ts");
 
 const GPU_BUFFER_USAGE = {
@@ -235,7 +235,7 @@ function makeMockWebGPUDevice(opts: { timestampQuery?: boolean } = {}) {
 }
 
 function loadDeformableChunk(deviceOpts?: Parameters<typeof makeMockWebGPUDevice>[0]) {
-  const defCode = ts.transpileModule(fs.readFileSync(DEFORMABLE_TS, "utf8"), {
+  const defCode = ts.transpileModule(readSceneFiles(sceneDeformableFiles), {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const hostCode = ts.transpileModule(fs.readFileSync(HOST_TS, "utf8"), {
@@ -270,7 +270,7 @@ function loadDeformableChunk(deviceOpts?: Parameters<typeof makeMockWebGPUDevice
   ctx.window = ctx;
   ctx.globalThis = ctx;
   ctx.self = ctx;
-  vm.runInContext(defCode, ctx, { filename: DEFORMABLE_TS });
+  vm.runInContext(defCode, ctx, { filename: "deformable-wgpu.ts" });
   vm.runInContext(hostCode, ctx, { filename: HOST_TS });
   return { ctx, mock, api: ctx.window.__gosx_scene3d_deformable_api };
 }

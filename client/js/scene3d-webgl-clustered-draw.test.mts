@@ -20,7 +20,7 @@ readSceneRendererBackendSrc("webgl", {
   readSource(sourcePath: string): string {
     const content = readSourceFile(sourcePath);
     if (sourcePath.endsWith("/webgl-material.ts")) materialSource = content;
-    else if (sourcePath.endsWith("/webgl.ts")) webglSource = content;
+    else if (sourcePath.includes("/scene3d/webgl")) webglSource += content;
     return content;
   },
 });

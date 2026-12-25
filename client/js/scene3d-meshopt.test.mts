@@ -21,7 +21,8 @@ const transpile = (file: string) => ts.transpileModule(fs.readFileSync(path.join
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const meshoptSource = transpile("asset-meshopt.ts");
-const gltfSource = transpile("gltf.ts");
+const { sceneGLTFFiles } = require("./scene3d-test-source.ts");
+const gltfSource = sceneGLTFFiles.map((file: string) => transpile(file)).join("\n");
 const sceneMathSource = fs.readFileSync(path.join(__dirname, "bootstrap-src", "11-scene-math.ts"), "utf8");
 
 function meshopt() {

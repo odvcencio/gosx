@@ -2,7 +2,7 @@
 
 // Shared behavioral probe for the WebGL PBR base-uniform cache.
 //
-// Production (client/runtime/scene3d/webgl.ts) no longer spells uniform
+// Production (client/runtime/scene3d/webgl-lit-uniforms.ts) no longer spells uniform
 // lookups as `gl.getUniformLocation(program, "u_<name>")` literals in the
 // cache record. Instead scenePBRCacheBaseUniforms lists bare field names,
 // scenePBRProgramLocations / scenePBRUniformLocations look each one up as

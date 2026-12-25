@@ -27,7 +27,8 @@ const transpile = (rel: string) => ts.transpileModule(
 const meshoptSource = transpile("asset-meshopt.ts");
 const assetExtSource = transpile("asset-ext.ts");
 const workerSource = transpile("gltf-decode-worker.ts");
-const gltfSource = transpile("gltf.ts");
+const { sceneGLTFFiles } = require("./scene3d-test-source.ts");
+const gltfSource = sceneGLTFFiles.map((file: string) => transpile(file)).join("\n");
 const sceneMathSource = fs.readFileSync(path.join(__dirname, "bootstrap-src", "11-scene-math.ts"), "utf8");
 
 const GPUBufferUsageMock = {

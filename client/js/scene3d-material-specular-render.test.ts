@@ -45,7 +45,8 @@ function readSceneRuntimeSource(name: string) {
 }
 
 // Match the production TypeScript syntax before evaluating the real loader.
-const gltfSource = ts.transpileModule(readSceneRuntimeSource("gltf.ts"), {
+const { readSceneGLTFSource } = require("./scene3d-test-source.ts");
+const gltfSource = ts.transpileModule(readSceneGLTFSource(), {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
 

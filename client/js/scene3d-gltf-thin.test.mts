@@ -20,7 +20,8 @@ function run(file: string, dir = bootstrap, slice?: (source: string) => string):
 }
 for (const file of ["10-runtime-primitives", "10-runtime-scene-utils", "11-scene-math", "12-scene-geometry", "13-scene-material"]) run(file);
 run("10-runtime-scene-core", bootstrap, s => s.slice(0, s.indexOf("// Scene3D shared API")));
-run("gltf", runtime);
+const { sceneGLTFFiles } = createRequire(import.meta.url)("./scene3d-test-source.ts");
+for (const file of sceneGLTFFiles) run(path.basename(file, ".ts"), runtime);
 
 function plain<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T; }
 function extract(material: Record<string, unknown>, urls = ["factor.png", "color.png"]): Record<string, any> {

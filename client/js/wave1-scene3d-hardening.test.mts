@@ -535,7 +535,8 @@ test("wave1 1A-h: glTF FinalizationRegistry revokes embedded blob URLs on releas
   vm.runInContext(gltfSrc, ctx);
 
   // Extract via internal source check or public sceneLoadGLTFModel / gltfExtractScene if exported
-  const rawGltfSource = sourceBySymbol("function gltfExtractSceneOnce(");
+const { sceneGLTFFiles, transpileScene3DSource } = require("./scene3d-test-source.ts");
+  const rawGltfSource = sceneGLTFFiles.map((file: string) => transpileScene3DSource("../runtime/scene3d/" + file)).join("\n");
   const directCtx = vm.createContext({
     ArrayBuffer, Uint8Array, Float32Array, Uint16Array, Uint32Array, Int32Array, DataView,
     Map, WeakMap, Set, Math, JSON, Number, Array, String, Boolean, Object, Promise, Error, Reflect,

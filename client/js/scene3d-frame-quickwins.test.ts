@@ -214,7 +214,7 @@ test("a SwiftShader WebGPU adapter preserves constrained tier and one MSAA sampl
   const api = sceneCore();
   sourceSection("../runtime/scene3d/mount-backend.ts", "  function sceneWebGLRendererLooksSoftware", "  function sceneProbeWebGLRenderer", api);
   sourceSection("../runtime/scene3d/mount-backend.ts", "  function sceneWebGPUOptions", "  function sceneWebGPUPresentationOptions", api);
-  sourceSection("../runtime/scene3d/mount-webgl.ts", /  function sceneCapabilityProfile\(props[^)]*\)/, "  function sceneCapabilityWebGLPreference", api);
+  sourceSection("../runtime/scene3d/mount-capability.ts", /  function sceneCapabilityProfile\(props[^)]*\)/, "  function sceneCapabilityWebGLPreference", api);
   let probes = 0;
   const adapter: { info: Partial<GPUAdapterInfo>; isFallbackAdapter?: boolean } = { info: { vendor: "google", architecture: "swiftshader", description: "SwiftShader Device" }, isFallbackAdapter: false };
   Object.assign(api, {
@@ -271,7 +271,7 @@ test("an authored MSAA sample count overrides the WebGPU tier default", () => {
 test("settling WebGPU has no extra animation-frame boundary", async () => {
   let frames = 0;
   const preparation: string[] = [];
-  const api = sourceSection("../runtime/scene3d/mount-webgl.ts", "  async function ensurePreferredWebGPUBackend", "  function ensureWebGLFeatureLoaded", vm.createContext({
+  const api = sourceSection("../runtime/scene3d/mount-chunks.ts", "  async function ensurePreferredWebGPUBackend", "  function ensureWebGLFeatureLoaded", vm.createContext({
     window: { __gosx_scene3d_webgpu_probe_ready: async () => { preparation.push("probe"); return true; } },
     sceneCapabilityWebGPUPreference: () => "prefer",
     sceneNeedsWebGLForWebGPUCoverage: () => false, sceneNeedsWebGPUPost: () => false,
@@ -421,7 +421,7 @@ test("a still scene draws once more when a file for terrain, waves, particles, s
       window: {},
       ensureSceneGatedFeatureLoaded: (kind: string) => { fetched.add(kind); return file; },
     });
-    sourceSection("../runtime/scene3d/mount-webgl.ts", "function ensureComputeFeatureLoaded", "// Props.shaderWarmup can list", ctx);
+    sourceSection("../runtime/scene3d/mount-chunks.ts", "function ensureComputeFeatureLoaded", "// Props.shaderWarmup can list", ctx);
     const ask = () => ctx.requestSceneComputeFeatureIfNeeded(c.state, (reason: string) => redraws.push(reason));
     ask();
     ask();

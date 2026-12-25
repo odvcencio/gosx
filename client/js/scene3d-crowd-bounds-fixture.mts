@@ -25,7 +25,8 @@ export function crowdContext({ decode = false, baseline = false }: { decode?: bo
     constructor(...args: [length: number]) { super(...args); allocations++; }
   }
   const context = vm.createContext({ console, ArrayBuffer, Float32Array: TrackedFloat32Array, TextDecoder, URL, Blob });
-  for (const name of ['bootstrap-src/11-scene-math.ts', ...(decode ? ['../runtime/scene3d/gltf.ts'] : []), '../runtime/scene3d/animation.ts']) {
+const { sceneGLTFFiles } = createRequire(import.meta.url)("./scene3d-test-source.ts");
+  for (const name of ['bootstrap-src/11-scene-math.ts', ...(decode ? sceneGLTFFiles.map((file) => '../runtime/scene3d/' + file) : []), '../runtime/scene3d/animation.ts']) {
     let source = fs.readFileSync(new URL(name, import.meta.url), 'utf8');
     if (baseline && name.endsWith('animation.ts')) source = execFileSync('git', [
       'show', `${typeof baseline === 'string' ? baseline : 'origin/main'}:client/runtime/scene3d/animation.ts`,

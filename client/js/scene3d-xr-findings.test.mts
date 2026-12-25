@@ -25,8 +25,8 @@ const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const near = (got: number, want: number, what: string) => assert.ok(Math.abs(got - want) < 1e-5, `${what}: ${got}, want ${want}`);
 
 test('the water object pass puts the eye back, not the culling camera', () => {
-  const water = read('../runtime/scene3d/webgpu-water.ts');
-  const block = water.slice(water.indexOf('    if (restoredFrame) {'), water.indexOf('  function updateWaterSystems('));
+  const water = read('../runtime/scene3d/webgpu-water-object-passes.ts');
+  const block = water.slice(water.indexOf('    if (restoredFrame) {'));
   const uploads: any[][] = [];
   const view = { eye: 'left' };
   new Function('restoredFrame', 'uploadFrameUniforms', 'uploadLights', 'wgpuBundlePhysicalLights', 'waterState', 'device', 'bundle', 'width', 'height', 'toneMap', 'stats',

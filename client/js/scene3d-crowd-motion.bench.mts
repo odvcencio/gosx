@@ -20,6 +20,7 @@ const { webGLInstancedStreamSource } = createRequire(import.meta.url)('./scene3d
 const files = {
   animation: 'client/runtime/scene3d/animation.ts',
   webgl: 'client/runtime/scene3d/webgl.ts',
+  webglStreams: 'client/runtime/scene3d/webgl-context.ts',
   core: 'client/js/bootstrap-src/10-runtime-scene-core.ts',
 };
 function readSource(file: string, before: boolean) {
@@ -38,7 +39,9 @@ function evaluate(context: Context, source: string) {
 }
 function setup(before: boolean) {
   const animation = readSource(files.animation, before);
-  const webgl = readSource(files.webgl, before);
+  let webgl = readSource(files.webgl, before);
+  // Older baselines hold the stream helpers in webgl.ts itself.
+  if (!webgl.includes('function sceneWebGLStreamSubData(')) webgl += readSource(files.webglStreams, before);
   const core = readSource(files.core, before);
   const uploads = { bytes: 0, calls: 0 };
   let bufferID = 0;

@@ -195,7 +195,7 @@ test("shared completion preserves runtime/native ordering, overlays, quality and
 });
 
 test("WebGPU partial validation submission returns pending instead of a positive full-frame outcome", () => {
-  const gpu=source("webgpu.ts");const events: string[]=[];
+  const gpu=source("webgpu-frame-guard.ts");const events: string[]=[];
   const c=vm.createContext({guard:{},wgpuSubmitPendingFrame:()=>events.push('partial'),fail:()=>events.push('failure')});
   run(gpu.slice(gpu.indexOf("    function wrapFrame("),gpu.indexOf("    function release(")),c);
   assert.equal(run("wrapFrame(()=>{throw {pipelineValidation:true}},()=>{})(null,null,null)",c),'pending');

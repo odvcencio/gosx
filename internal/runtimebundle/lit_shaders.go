@@ -24,7 +24,7 @@ var litShaderFlagNames = map[string]bool{"SKINNED": true}
 
 var litShaderExternName = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*$`)
 
-const litShaderBrowserSource = "../runtime/scene3d/webgpu.ts"
+const litShaderBrowserSource = "../runtime/scene3d/webgpu-lit-shaders.ts"
 
 var nativeLitShaders = []struct {
 	source, file string

@@ -569,7 +569,7 @@ test("backends wire uint32 index buffers and indexed draws for indexed direct me
   assert.match(webgpu, /var selenaIndexCount = webGPUSelenaIndexCount\(drawState\.meshState, device, pass, obj\);\s*if \(selenaIndexCount > 0\) pass\.drawIndexed\(selenaIndexCount\)/);
   assert.match(webgpu, /webGPUBindElioSkinnedBuffers\([^)]*\)\) \{\s*var sIdx = webGPUBindRetainedMeshIndexBuffer\([^)]*\);\s*if \(sIdx > 0\) pass\.drawIndexed\(sIdx\)/);
 
-  const mountWebGL = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "mount-webgl.ts"), "utf8");
+  const mountWebGL = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "mount-model-transforms.ts"), "utf8");
   assert.match(mountWebGL, /function sceneCloneModelMeshIndices\(indices(?:\??:\s*any)?\s*,\s*reverseTriangles(?:\??:\s*any)?\s*,\s*count(?:\??:\s*any)?\s*\)/);
   const hydration = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "model-hydration.ts"), "utf8");
   assert.equal(

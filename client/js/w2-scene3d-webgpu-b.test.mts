@@ -77,15 +77,15 @@ type TestContext = {
   sceneWebGPUCloudsEnabled(environment: unknown, meta: unknown): boolean;
   __hash(bundle: { meshObjects: unknown[]; instancedMeshes: Array<{ castShadow: boolean; count?: number; transforms?: Float32Array }> }): { staticHash: unknown; hasDynamicCasters: boolean };
   wgpuPlanShadowAtlas(...args: unknown[]): { tiles: Array<{ matrix: number[] }>; lights: Array<{ kindCode: number }> };
-  createSceneWebGPUWater(host: { sceneNumber: (value: unknown, fallback: number) => number; sceneBool: (value: unknown, fallback: boolean) => boolean; sceneColorRGBA(): number[]; wgpuRequirePipeline(pipeline: unknown): unknown; wgpuCreateTrackedBuffer(ms: unknown, device: MockDevice, usage: number, size: number): MockBuffer }): { dispatchWaterDropEvents(system: unknown, entry: unknown, encoder: unknown, pipeline: unknown, frameIndex: number, state: unknown, device: MockDevice): { dispatches: number } };
+  __gosx_scene3d_webgpu_water_api: { create(host: { sceneNumber: (value: unknown, fallback: number) => number; sceneBool: (value: unknown, fallback: boolean) => boolean; sceneColorRGBA(): number[]; wgpuRequirePipeline(pipeline: unknown): unknown; wgpuCreateTrackedBuffer(ms: unknown, device: MockDevice, usage: number, size: number): MockBuffer }): { dispatchWaterDropEvents(system: unknown, entry: unknown, encoder: unknown, pipeline: unknown, frameIndex: number, state: unknown, device: MockDevice): { dispatches: number } } };
   wgpuCreateBuiltinSelenaPost(host: unknown): { run(...args: unknown[]): void };
   __gosx_scene3d_wboit_wgpu_api: { WGSL_WBOIT_RESOLVE_FRAGMENT: string };
   WGSL_POST_RCAS_FRAGMENT: string;
   __lazy(effects: PostEffect[], meta: unknown): PostEffect[];
 };
 
-function transpile(rel: string): string {
-  return ts.transpileModule(fs.readFileSync(path.join(ROOT, rel), "utf8"), {
+function transpile(...rels: string[]): string {
+  return ts.transpileModule(rels.map(srcOf).join("\n"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText;
 }
@@ -295,7 +295,7 @@ test("F3: physical-sky cloud predicate disables selective bloom (same check as t
 });
 
 test("F6: instanced caster translation changes the shadow-atlas caster hash", () => {
-  const webgpu = srcOf("client/runtime/scene3d/webgpu.ts");
+  const webgpu = srcOf("client/runtime/scene3d/webgpu-frame-passes.ts");
   // wgpuShadowAtlasCastersHash delegates instanced casters to the helper
   // defined immediately before it; include both in the sliced source.
   const start = webgpu.indexOf("function wgpuShadowAtlasInstancedHash(");
@@ -335,7 +335,9 @@ test("F7: paraboloid point lights get six usable cube-face tiles, not zero matri
 });
 
 test("F9: queued water drops bind distinct uniform ranges carrying their own event data", () => {
-  const raw = transpile("client/runtime/scene3d/webgpu-water.ts");
+  const { chunks }: { chunks: Array<{ name: string; sources: string[] }> } = JSON.parse(srcOf("client/js/bootstrap-src/chunks.json"));
+  const sources = chunks.find((chunk) => chunk.name === "bootstrap-feature-scene3d-webgpu-water.js")!.sources;
+  const raw = transpile(...sources.filter((source) => !source.endsWith("water-shaders.ts")).map((source) => path.join("client/js", source)));
   const exposed = raw.replace("updateWaterSystems,", "updateWaterSystems, dispatchWaterDropEvents, dispatchWaterObjectDisplacementEvents,");
   assert.notEqual(exposed, raw, "factory return exposed for the test");
   const { device, calls } = mockDevice();
@@ -348,7 +350,7 @@ test("F9: queued water drops bind distinct uniform ranges carrying their own eve
     wgpuRequirePipeline: (pipeline: unknown) => pipeline,
     wgpuCreateTrackedBuffer: (_ms: unknown, device: MockDevice, usage: number, size: number) => device.createBuffer({ size, usage }),
   };
-  const api = ctx.createSceneWebGPUWater(host);
+  const api = ctx.__gosx_scene3d_webgpu_water_api.create(host);
   const scratch = new ArrayBuffer(256);
   const waterState = { waterUniformScratch: scratch, waterUniformScratchF: new Float32Array(scratch), waterUniformScratchU: new Uint32Array(scratch),
     waterObjectSphereScratch: new Float32Array(128), waterComputeBindGroupLayout: { id: "compute-layout" } };
@@ -398,7 +400,7 @@ test("F10: repeated built-in tone-mapping uploads use distinct parameter buffers
 });
 
 test("F11: AgX atmosphere pass counts as the output transform (no second tone map)", () => {
-  const webgpu = srcOf("client/runtime/scene3d/webgpu.ts");
+  const webgpu = srcOf("client/runtime/scene3d/webgpu-frame-passes.ts");
   const start = webgpu.indexOf("function wgpuHasEnvAny(");
   const end = webgpu.indexOf("function wgpuComputeFrameScaling", start);
   const ctx = makeCtx({ SCENE_POST_TONE_MAPPING: "toneMapping",
@@ -421,8 +423,8 @@ test("F12: WBOIT resolve returns coverage-composited alpha", () => {
 });
 
 test("F13: PBR WBOIT accumulation uses the authored weight power and depth scale", () => {
-  const webgpu = srcOf("client/runtime/scene3d/webgpu.ts");
-  const passes = srcOf("client/runtime/scene3d/webgpu-passes.ts");
+  const webgpu = srcOf("client/runtime/scene3d/webgpu-lit-shaders.ts") + srcOf("client/runtime/scene3d/webgpu-frame-passes.ts");
+  const passes = srcOf("client/runtime/scene3d/webgpu-pipeline-cache.ts");
   assert.match(webgpu, /override GOSX_WBOIT_WEIGHT_POWER: f32 = 3\.0;/);
   assert.match(webgpu, /override GOSX_WBOIT_DEPTH_SCALE: f32 = 1\.0;/);
   const accum = webgpu.slice(webgpu.indexOf("fn gosxWBOITAccumOut"), webgpu.indexOf("fn gosxWBOITAccumOut") + 600);
@@ -444,7 +446,7 @@ test("F14: RCAS normalization bounds the largest channel and is reversible for c
 });
 
 test("F15: vignette and color grade preserve sampled alpha", () => {
-  const webgpu = srcOf("client/runtime/scene3d/webgpu.ts");
+  const webgpu = srcOf("client/runtime/scene3d/webgpu-post-programs.ts");
   const vignette = webgpu.slice(webgpu.indexOf("var WGSL_POST_VIGNETTE_FRAGMENT"), webgpu.indexOf("var WGSL_POST_VIGNETTE_FRAGMENT") + 900);
   const grade = webgpu.slice(webgpu.indexOf("var WGSL_POST_COLORGRADE_FRAGMENT"), webgpu.indexOf("var WGSL_POST_COLORGRADE_FRAGMENT") + 1200);
   for (const [name, seg] of [["vignette", vignette], ["colorGrade", grade]]) {
