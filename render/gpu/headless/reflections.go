@@ -71,17 +71,32 @@ func (t *reflectionTrace) behind(p, s [3]float32) float32 {
 	return t.viewPosition(s[0], s[1], depth)[2] - p[2]
 }
 
-func (t *depthSurface) depthNormal(x, y int, p [3]float32) [3]float32 {
+// surfaceStep is the CPU copy of the one in the shader.
+func (t *depthSurface) surfaceStep(x, y, dx, dy int, p [3]float32) [3]float32 {
 	neighbor := func(dx, dy int) [3]float32 {
 		return t.viewPosition((float32(x+dx)+0.5)/float32(t.depth.width), (float32(y+dy)+0.5)/float32(t.depth.height), t.depthAt(x+dx, y+dy))
 	}
-	shorter := func(a, b [3]float32) [3]float32 {
-		if absf(b[2]) < absf(a[2]) {
-			return b
-		}
-		return a
+	outside := func(x, y int) bool { return x < 0 || y < 0 || x >= t.depth.width || y >= t.depth.height }
+	depth, before, after := t.depthAt(x, y), t.depthAt(x-dx, y-dy), t.depthAt(x+dx, y+dy)
+	bendA := absf(float32(2*before) - t.depthAt(x-2*dx, y-2*dy) - depth)
+	bendB := absf(float32(2*after) - t.depthAt(x+2*dx, y+2*dy) - depth)
+	ahead := bendB < bendA
+	if absf(bendA-bendB) <= float32(0.2*max(bendA, bendB)) {
+		ahead = absf(after-depth) < absf(before-depth)
 	}
-	n := crossVec3(shorter(subVec3(p, neighbor(-1, 0)), subVec3(neighbor(1, 0), p)), shorter(subVec3(p, neighbor(0, 1)), subVec3(neighbor(0, -1), p)))
+	if outside(x-dx, y-dy) {
+		ahead = true
+	} else if outside(x+dx, y+dy) {
+		ahead = false
+	}
+	if ahead {
+		return subVec3(neighbor(dx, dy), p)
+	}
+	return subVec3(p, neighbor(-dx, -dy))
+}
+
+func (t *depthSurface) depthNormal(x, y int, p [3]float32) [3]float32 {
+	n := crossVec3(t.surfaceStep(x, y, 1, 0, p), t.surfaceStep(x, y, 0, -1, p))
 	size := float32(math.Sqrt(float64(dotVec3(n, n))))
 	if size < 1e-6 {
 		return [3]float32{0, 0, 1}

@@ -38,6 +38,7 @@
   - On arm64, the matrix products of bone palettes no longer use fused multiply-adds, so the last bits of a palette can change.
 - **Contact shadows in the native renderer (`render/bundle`):**
   - `scene.ContactShadows` runs in native scenes, previews and posters, with every setting of the browser. Before, native scenes reported the effect and left it out. `engine.RenderPostEffect` has the new field `Direction`.
+  - The last row of a floor in front of a wall no longer stays light under `ContactShadows`, as in the browser.
 - **SMAA in the native renderer (`render/bundle`):**
   - `scene.SMAA` runs in native scenes, previews and posters, with every setting of the browser, in place of the closing FXAA. Before, native scenes reported the effect and ran FXAA.
 - **God rays in the native renderer (`render/bundle`):**
