@@ -259,6 +259,35 @@ test("patches reach the meshes of a static model", async () => {
   assert.equal(scene.state.uniformPatchMisses, 0);
 });
 
+test("an opacity reaches the render pass that a model's file gave its parts", async () => {
+  const part = (id: string, extra: any = {}) => box(id, { opacity: 1, blendMode: "opaque", renderPass: "opaque", ...extra });
+  const scene = await mounted({
+    models: [{ id: "car", src: "/car.glb" }],
+    objects: [part("car/body"), part("car/leaves", { alphaCutoff: 0.5 }), part("wall"), box("panel/left")],
+  });
+  const patch = (target: string, id: string, opacity: number) => scene.send(19, "", { patches: [{ target, id, uniforms: { opacity } }] });
+  const look = (id: string) => (({ opacity, renderPass }) => [opacity, renderPass].join())(scene.state.objects.get(id));
+  patch("object", "car/body", 0.5);
+  assert.equal(look("car/body"), "0.5,alpha", "one part by its own ID");
+  patch("model", "car", 1);
+  assert.equal(look("car/body"), "1,opaque");
+  patch("model", "car", 0.5);
+  assert.deepEqual([look("car/body"), look("car/leaves")], ["0.5,alpha", "0.5,opaque"], "a cut-out part stays cut out");
+  // An ordinary mesh keeps the pass that its author chose, and an ID with a slash makes no model.
+  patch("object", "wall", 0.5);
+  patch("object", "panel", 0.5);
+  assert.deepEqual([look("wall"), scene.state.objects.get("panel/left").opacity], ["0.5,opaque", 0.5]);
+
+  // The same holds for a group that fades what it holds.
+  scene.state.groups = [{ id: "hall" }];
+  scene.state._gosxMotionRuntimeBindings = new Map([["timeline", new Map([
+    ["fade", { binding: { target: "sceneNode", node: "hall", property: "opacity" }, value: 0.5 }],
+  ])]]);
+  const held = ["car/body", "car/leaves", "wall"].map(id => ({ ...scene.state.objects.get(id), opacity: 1, renderPass: "opaque", parentNode: "hall" }));
+  const drawn = scene.motion().poser(scene.state, 1)("object", held);
+  assert.deepEqual(drawn.map((record: any) => [record.opacity, record.renderPass].join()), ["0.5,alpha", "0.5,opaque", "0.5,opaque"]);
+});
+
 test("a model plays its entry and exit transitions", async () => {
   const scene = await mounted({});
   const part = withModel(scene, { ...plainModel, _transition: { in: second }, _inState: { x: -4 } });

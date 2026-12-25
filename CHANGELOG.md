@@ -265,6 +265,7 @@
 - **Turned brushed metal in glTF files, native (`scene/preview`):** the rotation of `KHR_materials_anisotropy` turns the highlight and no longer changes its strength, as in the browser.
 - **See-through models (`client/runtime/scene3d`):** `Opacity` and `BlendMode` in the material of a glTF model work when the file's own material is opaque.
 - **Glass, ghost and glow on models (`client/runtime/scene3d`):** `GlassMaterial`, `GhostMaterial` and `GlowMaterial` show on glTF models as they do on meshes.
+- **Models that fade (`client/runtime/scene3d`):** a glTF model that fades in or out keeps the transparency of its own material and of its file, and a skinned model no longer stays invisible after it has faded in. An animated opacity works on models whose file is opaque. **A live `Opacity` on a model now scales the see-through parts of its file** instead of replacing their opacity.
 
 ### Changed
 

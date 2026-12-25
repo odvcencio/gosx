@@ -349,28 +349,27 @@
     return payload;
   }
 
+  // An imported part shows a share of its own opacity, as its model fades. An
+  // opaque one blends below the opacity that it had at rest.
+  function sceneSetModelPartLook(object: any, change: any): boolean {
+    const { blendMode, renderPass, depthWrite } = object, rest = sceneNumber(object.opacity, 1);
+    const own = object._ownLook = Object.assign({ opacity: rest, rest, share: 1, look: { blendMode, renderPass, depthWrite } }, object._ownLook, change);
+    const opacity = Math.max(0, Math.min(1, Math.min(1, sceneNumber(own.opacity, own.rest)) * own.share));
+    if (object.opacity === opacity) return false;
+    const blends = opacity < own.rest && own.look.renderPass === "opaque" && !(object.alphaCutoff > 0);
+    Object.assign(object, blends ? { blendMode: "alpha", renderPass: "alpha", depthWrite: undefined } : own.look, { opacity, _rigidMaterialProfileStable: false });
+    if (object._matRev >= 0) object._matRev += 1; // a cached material is renewed
+    return true;
+  }
+
+  // A model rests at the opacity of its material, or 1. At rest 0, only the live one counts.
   function sceneApplyModelLiveOpacity(state: any, record: any, patch: any) {
-    if (!state || !record || !sceneIsPlainObject(patch) || !Object.prototype.hasOwnProperty.call(patch, "opacity")) {
-      return false;
-    }
-    const opacity = Math.max(0, Math.min(1, sceneNumber(patch.opacity, sceneNumber(record.model && record.model.opacity, 1))));
-    if (record.model) {
-      record.model.opacity = opacity;
-    }
-    const objectIDs = Array.isArray(record.objectIDs) ? record.objectIDs : [];
-    let changed = false;
-    for (let index = 0; index < objectIDs.length; index += 1) {
-      const object = state.objects && state.objects.get ? state.objects.get(objectIDs[index]) : null;
-      if (!object || object.opacity === opacity) {
-        continue;
-      }
-      object.opacity = opacity;
-      if (opacity < 1 && (!object.blendMode || object.blendMode === "opaque")) {
-        object.blendMode = "alpha";
-      }
-      changed = true;
-    }
-    return changed;
+    if (!state || !record || !sceneIsPlainObject(patch) || !sceneOwns(patch, "opacity")) return false;
+    const model = record.model, rest = Math.min(1, sceneNumber(model?.materialOverride?.opacity, 1));
+    const live = Math.max(0, Math.min(1, sceneNumber(patch.opacity, sceneNumber(model?.opacity, rest))));
+    if (model) model.opacity = live;
+    const share = rest > 0 ? { share: live / rest } : { share: live, opacity: 1 };
+    return (record.objectIDs || []).map((id: string) => state.objects?.get?.(id)).filter((object: any) => object && sceneSetModelPartLook(object, share)).length > 0;
   }
 
   function sceneApplyStaticModelObjectTransform(state: any, record: any) {
@@ -383,6 +382,7 @@
     const orientation = sceneAffineDeterminant(modelMatrix, 0) < 0 ? -1 : 1;
     for (let index = 0; index < record.objectIDs.length; index += 1) {
       const object = state.objects && state.objects.get ? state.objects.get(record.objectIDs[index]) : null;
+      sceneApplyModelObjectHiddenState(object, record.model);
       const local = object && object._modelLocalVertices;
       if (!object || !object.vertices || !local || !local.positions) {
         continue;
@@ -406,7 +406,6 @@
         object.vertices.revision = Math.max(0, sceneNumber(object.vertices.revision, 0)) + 1;
       }
       Object.assign(object, { static: false, _lodAt: modelMatrix.slice(12, 15) });
-      sceneApplyModelObjectHiddenState(object, record.model);
       changed = true;
     }
     return changed;

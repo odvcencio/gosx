@@ -5671,6 +5671,9 @@
     const key = sceneObjectKey(objectID);
     const current = state.objects.get(key);
     if (current) {
+      // A part of a fading model starts from the look that it has of its own.
+      const own = current._ownLook;
+      const relooked = own && patch && ["opacity", "blendMode", "renderPass", "depthWrite", "material"].some(name => name in patch);
       const colorOnly = sceneColorOnlyPatchColor(patch);
       const colorFastPath = colorOnly !== null && sceneColorOnlyPatchEligible(current);
       const next = colorFastPath
@@ -5686,7 +5689,8 @@
         : sceneObjectFromPayload(objectID, {
             geometry: current.kind,
             props: patch || {},
-          }, current);
+          }, relooked ? { ...current, opacity: own.opacity, ...own.look } : current);
+      if (own) next._ownLook = relooked ? { share: own.share } : own;
       if (colorFastPath) sceneColorPatchProvenance.add(next);
       if (next.vertices === current.vertices) {
         // Normalization produces a new record even for a label/turn change.
@@ -5696,6 +5700,8 @@
           const record = cache.get(current);
           if (record) cache.set(next, record);
         }
+        // The part still follows its model.
+        if (current._modelLocalVertices) next._modelLocalVertices = current._modelLocalVertices;
       }
       if (next) {
         // The material profile cache validates itself against the object's

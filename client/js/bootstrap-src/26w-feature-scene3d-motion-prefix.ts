@@ -11,3 +11,5 @@
     sceneRehydrateModelsAfterCommand, sceneStartEntryTransition, sceneTransitionBuildDelta, sceneTransitionKey,
     sceneTransitionStatePatch, sceneTransitionTimingForPhase,
   } = window.__gosx_scene3d_api;
+  // A scene that has imported parts has loaded the model chunk.
+  const sceneSetModelPartLook = (object: any, change: any) => window.__gosx_scene3d_model_live_api?.sceneSetModelPartLook(object, change);

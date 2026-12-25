@@ -5,6 +5,6 @@ window.__gosx_scene3d_model_live_api = {
   scenePrepareRigidInstancePatch, sceneCommitRigidInstancePatch, sceneUpdateRigidInstancePoses, sceneUpdateRigidInstanceMotion,
   sceneRigidMembershipDescriptor, sceneReconcileRigidInstanceMembership,
   sceneCrowdBatchPartition, sceneAppendCrowdBatchRecords, sceneCrowdBatchTouch, scenePrepareCrowdColors,
-  sceneApplyStaticModelObjectTransform,
+  sceneApplyStaticModelObjectTransform, sceneSetModelPartLook,
 };
 })();

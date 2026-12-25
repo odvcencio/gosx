@@ -571,8 +571,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-model-hydration.js",
-      "sha256": "63d3639dfb937ed71474dba16aad7b646b7d05c6518e6b6594d7f208beaf6b8d",
-      "size": 74757,
+      "sha256": "4d39180e90b2871c65f39f112c7769036c696a8a38ce0fbc13dfced2cc4793f3",
+      "size": 75168,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -587,8 +587,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-motion.js",
-      "sha256": "ab6a0a06ae5f29d93ffc8dd34a49070668f7c1c8d18c70bc2027c24915d15950",
-      "size": 10961,
+      "sha256": "e3b5653cb757574c30c279fa5ab957fc4ab20d54fe083c8498a965126ab0dad8",
+      "size": 11435,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -971,8 +971,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d.js",
-      "sha256": "a430789f41a0f7f21b03e22a05a7cf64733e7d70fc36156d2ff0597d362a455a",
-      "size": 642624,
+      "sha256": "a4bddb8a82b5461ef717ac6c062f05b962ed13363b9a278750ecf4c131836f93",
+      "size": 642865,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1050,8 +1050,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "e24264d7c586c5ef6714c7189e06370dd521aa8e507d7a22b5d9f2f9fecbe8b3",
-      "size": 2554922,
+      "sha256": "b0ac8acf79143e4cdc33a4e9b35ed0df876da8c8f2d118ff604cba1b2d629707",
+      "size": 2555958,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1241,7 +1241,7 @@
     "client/js/bootstrap-src/05a-audio-mixer.ts": "13b613e13e041dae17813db02d74cf79e7dde3ca9a8c373b636d00e9704b8212",
     "client/js/bootstrap-src/06-motion-core.ts": "be8e7bbee70a886323bf7294de59b2be2009fe1cca89c46ad3dcf5292ee2090b",
     "client/js/bootstrap-src/10-runtime-primitives.ts": "bbc673fd3da6934ece7e0940a385b6f71c0abe76b197e62e96ee4c64f6effb61",
-    "client/js/bootstrap-src/10-runtime-scene-core.ts": "15a4b2d05f398a088cf62b699f2bae8d0dd088528b55c0fc7c27eabb7aec27e8",
+    "client/js/bootstrap-src/10-runtime-scene-core.ts": "6423c7e63c2acfa1ac79afd91a85e05566a4e43d19048ab79edc3d506c775170",
     "client/js/bootstrap-src/10-runtime-scene-utils.ts": "b7f7f1223eb3a6790997c7282bf44e4ad520e1c97f5a7c65958bb3cc259a9123",
     "client/js/bootstrap-src/11-scene-base64.ts": "49ea262182b7ba288a410cbd0d158b1264c1edd0b369202a767fc56015e5d70d",
     "client/js/bootstrap-src/11-scene-math.ts": "d895e050f10980b404016a9319c4f6f31c6461a7815be833606e6fa21b5c42c9",
@@ -1332,10 +1332,10 @@
     "client/js/bootstrap-src/26t-feature-scene3d-shadows-prefix.ts": "56a5741ca5721f33084ddd9953df1839ec2ef38f0570b777cae86425d7ff44f7",
     "client/js/bootstrap-src/26t-feature-scene3d-shadows-suffix.ts": "49fac5a3039bbad287ac815d533cf3abd4b4217920cbe2c93bb34a6e30003142",
     "client/js/bootstrap-src/26u-feature-scene3d-model-live-prefix.ts": "f4d0b55a70d30caabb69c243dad5da11304c5cee3018fd587bbd3c5f73945ae5",
-    "client/js/bootstrap-src/26u-feature-scene3d-model-live-suffix.ts": "8063d5c299a1fa224866f8da5a2f729d50007bd858b34368d78a838c235b4491",
+    "client/js/bootstrap-src/26u-feature-scene3d-model-live-suffix.ts": "27d9b00b7825241e2c893c8bffd7f085c82bf1721770a027ed86cbacdcabdcd2",
     "client/js/bootstrap-src/26v-feature-scene3d-offscreen-host-prefix.ts": "a095e4856711b5484447e780aa4e9b43eed922a4eeeee8afcefca46ffa53a6a1",
     "client/js/bootstrap-src/26v-feature-scene3d-offscreen-host-suffix.ts": "9079e64e2e5e8c58b7af2b5df9d2bff944a329c8dad24fd27dd641997b95c51b",
-    "client/js/bootstrap-src/26w-feature-scene3d-motion-prefix.ts": "a77eeb8f128ba64da0010eac145cdfd0c25ee47357bd7f2199783520b5830e8a",
+    "client/js/bootstrap-src/26w-feature-scene3d-motion-prefix.ts": "b2fdaf66a3f45001119e0206e6d815c58df5dc84e7cb85fd84eeb6132f5ddd3c",
     "client/js/bootstrap-src/26w-feature-scene3d-motion-suffix.ts": "49fac5a3039bbad287ac815d533cf3abd4b4217920cbe2c93bb34a6e30003142",
     "client/js/bootstrap-src/26x-feature-scene3d-webgl-ocean-api.ts": "541cb2c9283c094587b2acd2853555e09d6f9eec6e204d295fe9d2cc30accd0b",
     "client/js/bootstrap-src/26x-feature-scene3d-webgl-ocean-prefix.ts": "f0a4a73fbbcbabaa3da7bb0afd6ea907345d4e4a5bc13f3af774d65ad1181ff7",
@@ -1528,7 +1528,7 @@
     "client/runtime/scene3d/mount-lifecycle.ts": "027801d0325627b2e0beee21dcb0c8294a45c48fb283f5585d950d034e76cb31",
     "client/runtime/scene3d/mount-live-events.ts": "8d972989dfd0050d73af928306b5170ee11eeb2c72dfe986e1b3a2a71a2f62c6",
     "client/runtime/scene3d/mount-model-hydration.ts": "fba960fa7bebf848c8d912d3649bc0603738191dce07868bcdd02742dd073a36",
-    "client/runtime/scene3d/mount-model-live.ts": "86d0315a98f0e389dc6aaa69593345bdc2df103eba8d8cd99f25535f8a3dc54f",
+    "client/runtime/scene3d/mount-model-live.ts": "447973680576fae0202df0034b8e222ad98fafef5bfa475e22875a29607703a5",
     "client/runtime/scene3d/mount-model-status.ts": "259513bc7ada5c5b5887534670b2c4820003e9f17b05c5fc9fde5e1165f8a7a7",
     "client/runtime/scene3d/mount-model-transforms.ts": "8927e3f981a098e180e8acad959f0ab58c16c40f1e20fcf2954a0f8348f53dc4",
     "client/runtime/scene3d/mount-offscreen.ts": "22cc292cd9e38d409fde4d95faa2ffada94a12acce0b94e0deff5e163a041be2",
@@ -1581,7 +1581,7 @@
     "client/runtime/scene3d/residency.ts": "dd14c39d3b35b35e4f53db81c177521b5339c0a7af3b51aca1d4fbf642258856",
     "client/runtime/scene3d/ribbon.ts": "101d59fe9af993e73c0164f320cca7f4932ab499ffb760a9ac02b3fa0f98136b",
     "client/runtime/scene3d/sab-transform-ring.mts": "ee2bba9238e5dfd6d5907da510b6a3fc1a83705c9b35f72163e3dd21d5570a4c",
-    "client/runtime/scene3d/scene-motion.ts": "f4d0a1f339e989ee74dad79df51a37f40e825c9557ba6c90cb2198cb74c5f756",
+    "client/runtime/scene3d/scene-motion.ts": "a3745868f790aab0a82506bc9dadffa48bc5733980837e2360792a610e39f454",
     "client/runtime/scene3d/screen-fx-gl.ts": "974ff99a36f53ab2e85848082d3786cb53881b55211306f634a03a783f1959a1",
     "client/runtime/scene3d/screen-fx-mesh-gl.ts": "7d770eff78dbc6f8ee611c2a00899fa239a3a74e55846da47f558dcc3949bbf7",
     "client/runtime/scene3d/screen-fx.ts": "71ff4659b910f96e57937d2a8221c0bd2fd6a6ccdbe038bdcc9f0756d369cbfb",
