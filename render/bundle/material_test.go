@@ -142,6 +142,9 @@ func TestLitPipelinesEnableSourceAlphaBlend(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	defer r.Destroy()
+	if err := r.ensureLitPipelines(); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, label := range []string{"bundle.lit", "bundle.lit.skinned"} {
 		pipeline := findRenderPipeline(t, d, label)

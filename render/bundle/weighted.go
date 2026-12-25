@@ -108,7 +108,7 @@ func (r *Renderer) prepareWeighted(b engine.RenderBundle, width, height int) err
 	if !r.weightedActive {
 		return nil
 	}
-	if err := r.ensureLitVariant(&r.weighted, "weighted", func(d *gpu.RenderPipelineDesc) {
+	describe := func(d *gpu.RenderPipelineDesc) {
 		add := gpu.BlendComponent{SrcFactor: gpu.BlendOne, DstFactor: gpu.BlendOne, Operation: gpu.BlendOpAdd}
 		pass := gpu.BlendComponent{SrcFactor: gpu.BlendZero, DstFactor: gpu.BlendOneMinusSrcAlpha, Operation: gpu.BlendOpAdd}
 		d.Fragment.EntryPoint = "fs_weighted"
@@ -119,7 +119,12 @@ func (r *Renderer) prepareWeighted(b engine.RenderBundle, width, height int) err
 		}
 		d.DepthStencil.DepthWriteEnabled = false
 		d.DepthStencil.DepthCompare = gpu.CompareLessEqual
-	}); err != nil {
+	}
+	if !r.litVariantReady(&r.weighted, "weighted", describe) {
+		r.weightedActive = false // the main pass sorts the meshes meanwhile
+		return nil
+	}
+	if err := r.ensureLitVariant(&r.weighted, "weighted", describe); err != nil {
 		return err
 	}
 	if err := r.bindLitVariant(&r.weighted, "weighted", b.Environment, b.EnvironmentProbes); err != nil {

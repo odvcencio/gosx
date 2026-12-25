@@ -170,15 +170,20 @@ func textureFormatForRole(linear bool) gpu.TextureFormat {
 // destroyed texture view on the next frame. The environment bind group is
 // invalidated unconditionally, as before.
 func (r *Renderer) invalidateMaterialCacheForTexture(key string) {
-	referencesKey := func(fp materialFingerprint) bool {
+	r.dropMaterials(func(fp *materialFingerprint) bool {
 		return fp.textureURL == key || fp.normalURL == key || fp.roughnessURL == key ||
 			fp.metalnessURL == key || fp.emissiveURL == key || fp.occlusionURL == key ||
 			fp.heightURL == key || fp.specularIntensityURL == key || fp.specularColorURL == key ||
 			layerMapNamed(fp.layerMaps, key)
-	}
+	})
+	r.envBindGroupKey, r.skyKey = "", ""
+}
+
+// dropMaterials releases the cached materials that match, with their bind groups.
+func (r *Renderer) dropMaterials(matches func(*materialFingerprint) bool) {
 	//gosx:allow map-range entries are deleted in this loop
 	for fp, res := range r.materialCache {
-		if !referencesKey(fp) {
+		if !matches(&fp) {
 			continue
 		}
 		if res != nil {
@@ -204,12 +209,11 @@ func (r *Renderer) invalidateMaterialCacheForTexture(key string) {
 		delete(r.materialCache, fp)
 	}
 	for i := range r.meshStates {
-		if referencesKey(r.meshStates[i].fp) {
+		if matches(&r.meshStates[i].fp) {
 			r.meshStates[i].mat = nil
 			r.meshStates[i].haveFP = false
 		}
 	}
-	r.envBindGroupKey, r.skyKey = "", ""
 }
 
 // LoadImageTexture decodes PNG/JPEG/GIF bytes through Go's image package and

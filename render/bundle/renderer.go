@@ -79,13 +79,13 @@ type Renderer struct {
 	spriteLayer
 	labelLayer
 	unlitBGLayout            gpu.BindGroupLayout
+	lit                      litShaders
 	litPipeline              gpu.RenderPipeline
 	litBGLayout              gpu.BindGroupLayout
 	litMaterialLayout        gpu.BindGroupLayout
 	skinnedLitPipeline       gpu.RenderPipeline
 	skinnedLitBGLayout       gpu.BindGroupLayout
 	skinnedLitMaterialLayout gpu.BindGroupLayout
-	skinnedPaletteLayout     gpu.BindGroupLayout
 	surfacePipelines         map[string]gpu.RenderPipeline
 	surfaceBGLayouts         map[string]gpu.BindGroupLayout
 	surfaceMaterialLayouts   map[string]gpu.BindGroupLayout
@@ -507,8 +507,9 @@ type Config struct {
 	ParticleUpdateEntryPoint string
 }
 
-// New constructs a Renderer, building all pipelines, uniform buffers, and the
-// shadow map up-front so the first Frame call just issues draw commands.
+// New constructs a Renderer, building its uniform buffers, the shadow map and most
+// pipelines up-front. The first Frame call builds the lit pipelines, with the
+// features that its bundle needs.
 func New(cfg Config) (*Renderer, error) {
 	if cfg.Device == nil {
 		return nil, errors.New("bundle.New: device is required")
@@ -564,16 +565,10 @@ func New(cfg Config) (*Renderer, error) {
 	if err := r.buildMaterialSampler(); err != nil {
 		return nil, err
 	}
-	if _, err := r.ensureFallbackTexture(); err != nil {
+	if _, err := r.fallbackEnvironment(); err != nil {
 		return nil, err
 	}
 	if err := r.buildUnlitPipeline(); err != nil {
-		return nil, err
-	}
-	if err := r.buildLitPipeline(); err != nil {
-		return nil, err
-	}
-	if err := r.buildSkinnedLitPipeline(); err != nil {
 		return nil, err
 	}
 	if err := r.buildSurfacePipelines(); err != nil {
@@ -632,6 +627,7 @@ func (r *Renderer) Stats() FrameStats {
 // Destroy releases all GPU resources owned by the Renderer. The device is
 // not destroyed — callers retain ownership.
 func (r *Renderer) Destroy() {
+	r.destroyLit()
 	r.releaseTransientPassBuffers()
 	for _, p := range r.passCache {
 		destroyPassResources(p)
@@ -655,25 +651,6 @@ func (r *Renderer) Destroy() {
 	r.surfaceCache = nil
 	destroyWorldLineResources(r.worldLineCache)
 	r.worldLineCache = nil
-	for _, m := range r.materialCache {
-		if m != nil && m.buf != nil {
-			m.buf.Destroy()
-		}
-		if m != nil && m.bindGroup != nil {
-			m.bindGroup.Destroy()
-		}
-		if m != nil && m.skinnedBindGroup != nil {
-			m.skinnedBindGroup.Destroy()
-		}
-		if m != nil && m.shadowMask != nil {
-			m.shadowMask.Destroy()
-		}
-		for _, bg := range m.surfaceBindGroups {
-			if bg != nil {
-				bg.Destroy()
-			}
-		}
-	}
 	r.materialCache = nil
 	for _, tx := range r.textureCache {
 		if tx != nil && tx.tex != nil {
@@ -806,12 +783,6 @@ func (r *Renderer) Destroy() {
 	if r.unlitPipeline != nil {
 		r.unlitPipeline.Destroy()
 	}
-	if r.litPipeline != nil {
-		r.litPipeline.Destroy()
-	}
-	if r.skinnedLitPipeline != nil {
-		r.skinnedLitPipeline.Destroy()
-	}
 	r.destroyDecals()
 	r.destroyContacts()
 	r.destroySubsurface()
@@ -823,12 +794,6 @@ func (r *Renderer) Destroy() {
 	r.finish[1].destroy()
 	r.earlyEdges.destroy()
 	r.destroyWeighted()
-	r.blended.destroy()
-	r.depthless.destroy()
-	r.depthWriting.destroy()
-	for i := range r.overlays {
-		r.overlays[i].destroy()
-	}
 	r.destroyReflections()
 	r.destroyOcclusion()
 	r.destroyToneCurve()
@@ -905,6 +870,11 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	b = applyNativeAnimations(b, timeSeconds)
 	b.PostEffects = r.raysFirst(b)
 	r.updatePickSpans(b)
+	var shadowLightIndex int
+	r.lightRecords, shadowLightIndex = resolveSceneLights(b, r.lightRecords)
+	if err := r.prepareLit(r.sceneFeatures(&b, shadowLightIndex)); err != nil {
+		return err
+	}
 	if err := r.prepareMeshStates(b); err != nil {
 		return err
 	}
@@ -925,8 +895,6 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 
 	// The light array has to reach the GPU before the scene uniform, because the
 	// uniform carries the count the shader loops to.
-	var shadowLightIndex int
-	r.lightRecords, shadowLightIndex = resolveSceneLights(b, r.lightRecords)
 	if err := r.resolveLocalShadows(b, shadowLightIndex); err != nil {
 		return err
 	}
@@ -1161,6 +1129,8 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return err
 	}
 
+	r.stats.setShadersPending(r.lit.work != nil)
+
 	// 3) Main pass — lit scene rendered to the HDR intermediate with depth,
 	// plus the GPU picking id buffer as a second color attachment.
 	r.mainColorAttachments[0] = gpu.RenderPassColorAttachment{
@@ -1231,7 +1201,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 			if !st.solid() || !st.skinned || turnedOff(st.depthWrite) {
 				continue
 			}
-			bones, err := r.meshBones(b.InstancedMeshes[i], r.skinnedLitPipeline, 0)
+			bones, err := r.meshBones(b.InstancedMeshes[i], r.skinnedLitPipeline, opaqueBones)
 			if err == nil {
 				err = r.drawSkinnedMesh(mainPass, st, b.InstancedMeshes[i], st.mat.skinnedBindGroup, bones)
 			}
@@ -2234,31 +2204,12 @@ func alphaBlendState() *gpu.BlendState {
 	}
 }
 
-// buildLitPipeline is the directional-lit + shadowed pipeline used for
-// RenderInstancedMesh entries. 5 vertex buffers: positions, colors, normals,
-// uvs, per-instance mat4 (as 4 vec4 attributes).
-func (r *Renderer) buildLitPipeline() error {
-	shader, err := r.device.CreateShaderModule(gpu.ShaderDesc{
-		SourceWGSL: litWGSL,
-		Label:      "bundle.lit",
-	})
-	if err != nil {
-		return fmt.Errorf("bundle.buildLitPipeline: %w", err)
-	}
-	pipeline, err := r.device.CreateRenderPipeline(r.litPipelineDesc(shader))
-	if err != nil {
-		return fmt.Errorf("bundle.buildLitPipeline: %w", err)
-	}
-	r.litPipeline = pipeline
-	r.litBGLayout = pipeline.GetBindGroupLayout(0)
-	r.litMaterialLayout = pipeline.GetBindGroupLayout(1)
-	return nil
-}
-
-func (r *Renderer) litPipelineDesc(shader gpu.ShaderModule) gpu.RenderPipelineDesc {
+// litPipelineDesc is the directional-lit + shadowed pipeline used for
+// RenderInstancedMesh entries, without its shader modules. 5 vertex buffers:
+// positions, colors, normals, uvs, per-instance mat4 (as 4 vec4 attributes).
+func (r *Renderer) litPipelineDesc() gpu.RenderPipelineDesc {
 	return gpu.RenderPipelineDesc{
 		Vertex: gpu.VertexStageDesc{
-			Module:     shader,
 			EntryPoint: "vs_main",
 			Buffers: []gpu.VertexBufferLayout{
 				{ArrayStride: 12, StepMode: gpu.StepVertex, Attributes: []gpu.VertexAttribute{
@@ -2283,7 +2234,6 @@ func (r *Renderer) litPipelineDesc(shader gpu.ShaderModule) gpu.RenderPipelineDe
 			},
 		},
 		Fragment: gpu.FragmentStageDesc{
-			Module:     shader,
 			EntryPoint: "fs_main",
 			Targets: []gpu.ColorTargetState{
 				{Format: r.hdrFormat, Blend: alphaBlendState(), WriteMask: gpu.ColorWriteAll},
@@ -2305,33 +2255,13 @@ func (r *Renderer) litPipelineDesc(shader gpu.ShaderModule) gpu.RenderPipelineDe
 	}
 }
 
-// buildSkinnedLitPipeline is the skeletal-animation variant of the lit
+// skinnedLitPipelineDesc is the skeletal-animation variant of the lit
 // pipeline. It keeps group 0/1 compatible with the rigid lit path and adds
 // group 2 for the bone palette plus three vertex streams: joints, weights,
 // and per-vertex bind-pose transforms.
-func (r *Renderer) buildSkinnedLitPipeline() error {
-	shader, err := r.device.CreateShaderModule(gpu.ShaderDesc{
-		SourceWGSL: skinnedLitWGSL(),
-		Label:      "bundle.lit.skinned",
-	})
-	if err != nil {
-		return fmt.Errorf("bundle.buildSkinnedLitPipeline: %w", err)
-	}
-	pipeline, err := r.device.CreateRenderPipeline(r.skinnedLitPipelineDesc(shader))
-	if err != nil {
-		return fmt.Errorf("bundle.buildSkinnedLitPipeline: %w", err)
-	}
-	r.skinnedLitPipeline = pipeline
-	r.skinnedLitBGLayout = pipeline.GetBindGroupLayout(0)
-	r.skinnedLitMaterialLayout = pipeline.GetBindGroupLayout(1)
-	r.skinnedPaletteLayout = pipeline.GetBindGroupLayout(2)
-	return nil
-}
-
-func (r *Renderer) skinnedLitPipelineDesc(shader gpu.ShaderModule) gpu.RenderPipelineDesc {
+func (r *Renderer) skinnedLitPipelineDesc() gpu.RenderPipelineDesc {
 	return gpu.RenderPipelineDesc{
 		Vertex: gpu.VertexStageDesc{
-			Module:     shader,
 			EntryPoint: "vs_main",
 			Buffers: []gpu.VertexBufferLayout{
 				{ArrayStride: 12, StepMode: gpu.StepVertex, Attributes: []gpu.VertexAttribute{
@@ -2368,7 +2298,6 @@ func (r *Renderer) skinnedLitPipelineDesc(shader gpu.ShaderModule) gpu.RenderPip
 			},
 		},
 		Fragment: gpu.FragmentStageDesc{
-			Module:     shader,
 			EntryPoint: "fs_main",
 			Targets: []gpu.ColorTargetState{
 				{Format: r.hdrFormat, Blend: alphaBlendState(), WriteMask: gpu.ColorWriteAll},
@@ -2457,8 +2386,8 @@ func (r *Renderer) newCasterPipeline(masked bool) (gpu.RenderPipeline, error) {
 	return pipeline, nil
 }
 
-// buildBindGroups builds the per-pipeline bind groups. The lit bind group
-// holds scene uniforms, shadow resources, and the environment cubemap.
+// buildBindGroups builds the per-pipeline bind groups. bindEnvironment builds those
+// of the lit pipelines.
 func (r *Renderer) buildBindGroups() error {
 	unlit, err := r.device.CreateBindGroup(gpu.BindGroupDesc{
 		Layout:  r.unlitBGLayout,
@@ -2487,18 +2416,6 @@ func (r *Renderer) buildBindGroups() error {
 	if err != nil {
 		return fmt.Errorf("bundle.buildBindGroups (worldLine): %w", err)
 	}
-	env, err := r.fallbackEnvironment()
-	if err != nil {
-		return fmt.Errorf("bundle.buildBindGroups (environment): %w", err)
-	}
-	lit, err := r.createLitSceneBindGroup(r.litBGLayout, env, "bundle.lit.bindgroup")
-	if err != nil {
-		return fmt.Errorf("bundle.buildBindGroups (lit): %w", err)
-	}
-	skinnedLit, err := r.createLitSceneBindGroup(r.skinnedLitBGLayout, env, "bundle.lit.skinned.bindgroup")
-	if err != nil {
-		return fmt.Errorf("bundle.buildBindGroups (skinned lit): %w", err)
-	}
 	for i := 0; i < shadowLayerCount; i++ {
 		bg, err := r.device.CreateBindGroup(gpu.BindGroupDesc{
 			Layout: r.shadowBGLayout,
@@ -2514,9 +2431,6 @@ func (r *Renderer) buildBindGroups() error {
 	}
 	r.unlitBindGrp = unlit
 	r.worldLineBindGrp = worldLine
-	r.litBindGrp = lit
-	r.skinnedLitBindGrp = skinnedLit
-	r.envBindGroupKey = fallbackEnvironmentKey
 	return nil
 }
 

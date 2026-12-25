@@ -644,11 +644,11 @@ func dequantizeSignedUnit(v int16) float32 { return float32(v) / 1024 }
 // view, and shared color sampler — WebGPU bind-group layouts are fixed, so
 // unspecified texture URLs fall back to the 1×1 white texture.
 func (r *Renderer) ensureMaterial(fp materialFingerprint) (*materialResources, error) {
-	if r.litMaterialLayout == nil {
-		return nil, fmt.Errorf("bundle: material layout not built")
-	}
 	if cached, ok := r.materialCache[fp]; ok {
 		return cached, nil
+	}
+	if err := r.ensureLitPipelines(); err != nil {
+		return nil, err
 	}
 	buf, err := r.device.CreateBuffer(gpu.BufferDesc{
 		Size:  materialUniformSize,

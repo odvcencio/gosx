@@ -83,7 +83,6 @@ func (r *Renderer) prepareMeshStates(b engine.RenderBundle) error {
 		r.meshStates = grown
 	}
 	r.meshStates = r.meshStates[:len(meshes)]
-	r.materialFPs.reset(len(b.Materials))
 	for i := range meshes {
 		im := &meshes[i]
 		st := &r.meshStates[i]

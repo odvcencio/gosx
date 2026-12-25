@@ -59,15 +59,17 @@ type BonePalette struct {
 	// Buffer is the backing storage buffer, usage = storage | copy_dst.
 	Buffer gpu.Buffer
 
-	bindGroup gpu.BindGroup
-	// variants bind the same buffer for the other skinned pipelines.
-	variants [8]gpu.BindGroup
-	motion   *paletteMotion
+	// groups bind the buffer for the skinned pipelines, each made for the pipeline
+	// at the same place.
+	groups    [paletteUses]gpu.BindGroup
+	pipelines [paletteUses]gpu.RenderPipeline
+	motion    *paletteMotion
 }
 
-// The places in BonePalette.variants.
+// The places in BonePalette.groups.
 const (
-	blendedBones = iota
+	opaqueBones = iota
+	blendedBones
 	normalsBones
 	weightedBones
 	overlayAlwaysBones
@@ -75,6 +77,7 @@ const (
 	depthlessBones
 	depthWritingBones
 	subsurfaceBones
+	paletteUses
 )
 
 // paletteMotion holds the matrices of a palette and those of the last frame.
@@ -87,15 +90,12 @@ type paletteMotion struct {
 	pipelines       [2]gpu.RenderPipeline // that the groups were made for
 }
 
-// CreateBonePalette allocates a storage buffer sized for capacity bones and
-// a bind group for the skinned lit pipeline's @group(2) palette slot.
+// CreateBonePalette allocates a storage buffer sized for capacity bones. The first
+// frame that draws with it binds it to the @group(2) palette slot.
 func (r *Renderer) CreateBonePalette(capacity int) (*BonePalette, error) {
 	if capacity <= 0 || capacity > MaxBonesPerPalette {
 		return nil, fmt.Errorf("bundle.CreateBonePalette: capacity %d out of range (1..%d)",
 			capacity, MaxBonesPerPalette)
-	}
-	if r.skinnedPaletteLayout == nil {
-		return nil, fmt.Errorf("bundle.CreateBonePalette: skinned pipeline not built")
 	}
 	buf, err := r.device.CreateBuffer(gpu.BufferDesc{
 		Size:  capacity * BonePaletteSize,
@@ -105,12 +105,7 @@ func (r *Renderer) CreateBonePalette(capacity int) (*BonePalette, error) {
 	if err != nil {
 		return nil, fmt.Errorf("bundle.CreateBonePalette: %w", err)
 	}
-	bg, err := r.createPaletteBindGroup(r.skinnedPaletteLayout, buf, capacity)
-	if err != nil {
-		buf.Destroy()
-		return nil, fmt.Errorf("bundle.CreateBonePalette: bind group: %w", err)
-	}
-	return &BonePalette{Capacity: capacity, Buffer: buf, bindGroup: bg}, nil
+	return &BonePalette{Capacity: capacity, Buffer: buf}, nil
 }
 
 func (r *Renderer) createPaletteBindGroup(layout gpu.BindGroupLayout, buf gpu.Buffer, capacity int) (gpu.BindGroup, error) {
@@ -133,7 +128,7 @@ func (r *Renderer) RegisterBonePalette(id string, palette *BonePalette) error {
 		delete(r.bonePalettes, id)
 		return nil
 	}
-	if palette.Buffer == nil || palette.bindGroup == nil {
+	if palette.Buffer == nil {
 		return fmt.Errorf("bundle.RegisterBonePalette: incomplete palette %q", id)
 	}
 	r.bonePalettes[id] = palette
@@ -170,15 +165,11 @@ func (r *Renderer) DestroyBonePalette(palette *BonePalette) {
 	if palette == nil || palette.Buffer == nil {
 		return
 	}
-	if palette.bindGroup != nil {
-		palette.bindGroup.Destroy()
-		palette.bindGroup = nil
-	}
-	for i, group := range palette.variants {
+	for i, group := range palette.groups {
 		if group != nil {
 			group.Destroy()
 		}
-		palette.variants[i] = nil
+		palette.groups[i], palette.pipelines[i] = nil, nil
 	}
 	if palette.motion != nil {
 		for _, group := range palette.motion.groups {

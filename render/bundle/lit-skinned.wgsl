@@ -154,8 +154,27 @@ const MAPPED_THICKNESS = 7u;
 const MAPPED_THIN = 8u;
 const MAPPED_THIN_COLOR = 9u;
 
+// The parts of the shader that many scenes do without. The renderer turns one off
+// when no material, light or environment uses it (lit_features.go), because
+// Direct3D's compiler needs several seconds for all of them.
+const USES_SHADOW : bool = true;
+const USES_LOCAL_SHADOWS : bool = true;
+const USES_RECT_LIGHTS : bool = true;
+const USES_IMAGE_LIGHT : bool = true;
+const USES_PROBES : bool = true;
+const USES_RELIEF : bool = true;
+const USES_LAYER_MAPS : bool = true;
+const USES_COAT : bool = true;
+const USES_SHEEN : bool = true;
+const USES_FILM : bool = true;
+const USES_STRETCH : bool = true;
+const USES_GLASS : bool = true;
+// Only the color needs light. The passes for the normals and for the light under
+// the surface turn it off.
+const USES_LIGHT : bool = true;
+
 fn hasLayerMap(map : u32) -> bool {
-  return (u32(material.film.w) & (1u << map)) != 0u;
+  return USES_LAYER_MAPS && (u32(material.film.w) & (1u << map)) != 0u;
 }
 
 fn readLayerMap(map : u32, uv : vec2<f32>) -> vec4<f32> {
@@ -1099,7 +1118,7 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   if (scale > 0.0 || material.textureParams.y > 0.5 || stretch > 0.0 || coatBumps) {
     basis = surfaceFrame(geomN, dpdx(in.worldPos), dpdy(in.worldPos), uvDx, uvDy);
     let valid = dot(basis[0], basis[0]) > 0.5;
-    if (scale > 0.0 && valid) {
+    if (USES_RELIEF && scale > 0.0 && valid) {
       hit = gosxParallax(in.uv, uvDx, uvDy, transpose(basis) * V, source, scale);
       in.uv = hit.xy;
     }
@@ -1192,6 +1211,7 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   var roughness = clamp(material.pbrParams.y * orm.g, 0.04, 1.0);
   roughness = specularRoughness(N, roughness);
   shadedNormalRoughness = vec4<f32>(N * 0.5 + 0.5, roughness);
+  if (!USES_LIGHT) { return finish(emissive, opacity, look, in.pickId); }
 
   // Specular: the prepared material carries the effective dielectric F0 in
   // linear light in specularParams.xyz (min(IOR F0 * colour, 1) * intensity)
@@ -1226,7 +1246,7 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
     F90 = 1.0;
   }
   let iridescence = clamp(material.physicalParams.w, 0.0, 1.0);
-  if (iridescence > 0.0001) {
+  if (USES_FILM && iridescence > 0.0001) {
     // The film lies on the surface, under the clear coat.
     let outsideIOR = mix(1.0, 1.5, clamp(material.physicalParams.x, 0.0, 1.0));
     var thickness = material.film.y;
@@ -1251,7 +1271,7 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   // A single lobe loses the light that bounces between the facets of a rough
   // surface. This factor gives it back, as in the browser.
   var dfg = approximateDFG(NdotV, roughness);
-  if (scene.envParams.w < 0.0) { dfg = bakedDFG(NdotV, roughness); }
+  if (USES_IMAGE_LIGHT && scene.envParams.w < 0.0) { dfg = bakedDFG(NdotV, roughness); }
   let energy = vec3<f32>(1.0) + F0 * (1.0 / max(dfg.x + dfg.y, 0.05) - 1.0);
 
   // The clear coat mirrors coatEdge of the light around the surface.
@@ -1267,10 +1287,10 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
     if (dot(bump, bump) > 1e-12) { coatN = normalize(basis[0] * bump.x + basis[1] * bump.y + coatN * bump.z); }
   }
   var coatEdge = 0.0;
-  if (coat > 0.0) {
+  if (USES_COAT && coat > 0.0) {
     let coatNdotV = max(dot(coatN, V), 0.0);
     var coatDFG = approximateDFG(coatNdotV, coatRoughness);
-    if (scene.envParams.w < 0.0) { coatDFG = bakedDFG(coatNdotV, coatRoughness); }
+    if (USES_IMAGE_LIGHT && scene.envParams.w < 0.0) { coatDFG = bakedDFG(coatNdotV, coatRoughness); }
     coatEdge = (0.04 * coatDFG.x + coatDFG.y) * coat;
   }
 
@@ -1286,7 +1306,7 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   fuzzRoughness = clamp(fuzzRoughness, 0.07, 1.0);
   var fuzzShare = 0.0;
   var fuzzView = 0.0;
-  if (fuzzPeak > 0.0001) {
+  if (USES_SHEEN && fuzzPeak > 0.0001) {
     fuzzShare = fuzzAlbedo(NdotV, fuzzRoughness);
     fuzzView = fuzzLambda(max(NdotV, 0.0001), fuzzRoughness * fuzzRoughness);
   }
@@ -1294,7 +1314,7 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   // A brushed surface stretches its highlight along the texture, turned by an angle.
   var stretchT = vec3<f32>(0.0);
   var mirrorRay = reflect(-V, N);
-  if (stretch > 0.0001) {
+  if (USES_STRETCH && stretch > 0.0001) {
     var along = basis[0];
     if (dot(along, along) < 0.5) {
       along = vec3<f32>(1.0, 0.0, 0.0);
@@ -1323,6 +1343,7 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
 
   // What passes through the surface scatters no light in it.
   var transmission = clamp(material.physicalParams.z, 0.0, 1.0) * (1.0 - metalness);
+  if (!USES_GLASS) { transmission = 0.0; } // solid until the shader for glass is ready
   if (hasLayerMap(MAPPED_TRANSMISSION)) { transmission *= readLayerMap(MAPPED_TRANSMISSION, in.uv).r; }
   // A thin surface lets a share of its diffuse light out on the other side. Even
   // light, such as the ambient light, shows both shares at once.
@@ -1372,7 +1393,9 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
       continue;
     }
     if (kind == 5u) {
-      directSum = directSum + rectAreaLightRadiance(light, in.worldPos, N, V, frontColor, behindColor, roughness, metalness, F0, F90, NdotV);
+      if (USES_RECT_LIGHTS) {
+        directSum = directSum + rectAreaLightRadiance(light, in.worldPos, N, V, frontColor, behindColor, roughness, metalness, F0, F90, NdotV);
+      }
       continue;
     }
 
@@ -1380,7 +1403,7 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
     var attenuation = 1.0;
     if (kind == 1u) {
       L = normalize(-light.direction.xyz);
-      if (reliefPending) {
+      if (USES_RELIEF && reliefPending) {
         attenuation *= gosxReliefShadow(hit, uvDx, uvDy, transpose(basis) * L, source, scale);
         reliefPending = false;
       }
@@ -1404,7 +1427,7 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
 
     var D = distributionGGX(NdotH, roughness);
     var G = geometrySmith(NdotV, NdotL, roughness);
-    if (stretch > 0.0001) {
+    if (USES_STRETCH && stretch > 0.0001) {
       D = stretchedGGX(N, V, L, H, stretchT, roughness, stretch);
       G = 1.0;
     }
@@ -1423,9 +1446,9 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
     var shadow = 1.0;
     if (!receives) {
       shadow = 1.0;
-    } else if (kind == 1u && i32(i) == shadowLightIndex) {
+    } else if (USES_SHADOW && kind == 1u && i32(i) == shadowLightIndex) {
       shadow = min(sampleShadow(in.worldPos, in.viewZ), sampleStaticShadow(in.worldPos));
-    } else if (light.params.z > 0.0) {
+    } else if (USES_LOCAL_SHADOWS && light.params.z > 0.0) {
       shadow = sampleLocalShadow(light, in.worldPos);
     }
     let behind = -dot(N, L);
@@ -1436,11 +1459,11 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
     }
     let direct = (diffuse + specular) * radiance * NdotL * shadow;
     var lit = direct;
-    if (fuzzPeak > 0.0001) {
+    if (USES_SHEEN && fuzzPeak > 0.0001) {
       lit = direct * (1.0 - fuzzPeak * max(fuzzShare, fuzzAlbedo(NdotL, fuzzRoughness)))
         + fuzz * fuzzLobe(NdotH, NdotV, NdotL, fuzzView, fuzzRoughness) * radiance * NdotL * shadow;
     }
-    if (coat <= 0.0) {
+    if (!USES_COAT || coat <= 0.0) {
       directSum = directSum + lit;
       continue;
     }
@@ -1473,25 +1496,25 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   var color = direct + ambient + cubeIBL + emissive;
   var around = ambient + cubeIBL;
   var imageLight = vec3<f32>(0.0);
-  if (scene.envParams.w > 0.0) {
+  if (USES_IMAGE_LIGHT && scene.envParams.w > 0.0) {
     imageLight = panoramaLight(N, mirrorRay, NdotV, bodyColor, thinBody, metalness, roughness, F0, F90, specF0, specF90) * ao;
-  } else if (scene.envParams.w < 0.0) {
+  } else if (USES_IMAGE_LIGHT && scene.envParams.w < 0.0) {
     imageLight = bakedLight(N, mirrorRay, bodyColor + thinBody, metalness, roughness, F0, F90, specF0, specF90, dfg) * ao;
   }
   color = color + imageLight;
   around = around + imageLight;
-  if (fuzzPeak > 0.0001) {
+  if (USES_SHEEN && fuzzPeak > 0.0001) {
     let sheened = around * (1.0 - fuzzPeak * fuzzShare) + fuzz * fuzzShare * (envDiffuse + fuzzSurroundings(N)) * ao;
     color = color + sheened - around;
     around = sheened;
   }
-  if (coat > 0.0) {
+  if (USES_COAT && coat > 0.0) {
     let mirrored = (envDiffuse + coatReflection(reflect(-V, coatN), coatRoughness)) * ao;
     let coated = (mirrored - around) * coatEdge;
     color = color + coated;
     around = around + coated;
   }
-  if (transmission > 0.0) {
+  if (USES_GLASS && transmission > 0.0) {
     let glassEdge = fresnelRoughness(NdotV, specF0, specF90, roughness);
     if (scene.envParams.z == 0.0 && scene.envParams.w == 0.0) {
       // An environment image has its reflection above. Without one, glass mirrors
@@ -1504,7 +1527,7 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
     if (hasLayerMap(MAPPED_THICKNESS)) { depth = depth * readLayerMap(MAPPED_THICKNESS, in.uv).g; }
     color = color + transmission * (vec3<f32>(1.0) - glassEdge) * throughGlass(in.worldPos, N, V, roughness, depth);
   }
-  if (scene.probeInfo.x > 0.0) {
+  if (USES_PROBES && scene.probeInfo.x > 0.0) {
     color = color - around + probeLight(around, in.worldPos, N, V, NdotV, bodyColor + thinBody, metalness, roughness, F0, F90, specF0, specF90, coat, coatRoughness, ao);
   }
   // Rim: light at the silhouette, on top of the lit surface.
