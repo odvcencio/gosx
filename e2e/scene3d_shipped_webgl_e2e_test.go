@@ -74,7 +74,7 @@ type webGLProgramReport struct {
 }
 
 // splitScenePage mounts one scene from the split runtime and Scene3D bundles.
-func splitScenePage(t *testing.T, width, height int, props scene.Props) string {
+func splitScenePage(t *testing.T, width, height int, props any) string {
 	t.Helper()
 	payload, err := json.Marshal(props)
 	if err != nil {

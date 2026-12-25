@@ -50,7 +50,7 @@ let uv = vec2f(atan2(d.z,d.x)/6.28318530718+0.5, 0.5-asin(clamp(d.y,-1.0,1.0))/3
 color = textureSampleLevel(skyImage, skySampler, uv, sky.horizon.w).rgb;
 } else if (sky.bottom.w == 2) { color = textureSampleLevel(skyCube, skySampler, d, sky.horizon.w).rgb;
 } else if (sky.bottom.w == 3) { color = sky.horizon.xyz; } else if (sky.bottom.w == 4) { color = gosxPhysicalSky(ray, sky.betaR, sky.betaM, sky.sun, sky.extra.x, sky.extra.yzw); if (sky.stars.x > 0 || sky.stars.w > 0 || sky.phase.z > 0) { color = color * (1.0 - 0.85 * sky.stars.w) + gosxNightSky(ray, sky.moon, sky.stars, sky.phase, px) / max(sky.top.w, 0.001); } }
-color = max(color * sky.top.w, vec3f(0));
+color = clamp(color * sky.top.w, vec3f(0), vec3f(65000));
 if (sky.output.x == 0) { color = gosxEncodeSRGB(color); }
 return vec4f(color, 1);
 }

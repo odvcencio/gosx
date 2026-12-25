@@ -126,7 +126,7 @@
   ].join("\n");
 
   const SCENE_POST_HDR = "#version 300 es\nprecision highp float;\nin vec2 v_uv;\nuniform sampler2D u_texture;\n";
-  const SCENE_POST_BLOOM_COMPOSITE_SOURCE = SCENE_POST_HDR + "uniform sampler2D u_bloomTexture;\nuniform float u_intensity;\nout vec4 fragColor;\nvoid main() {\nvec4 base = texture(u_texture, v_uv);\nvec3 scene = base.rgb;\nvec3 bloom = texture(u_bloomTexture, v_uv).rgb;\nfragColor = vec4(scene + bloom * u_intensity, base.a);\n}";
+  const SCENE_POST_BLOOM_COMPOSITE_SOURCE = SCENE_POST_HDR + "uniform sampler2D u_bloomTexture;\nuniform float u_intensity;\nout vec4 fragColor;\nvoid main() {\nvec4 base = texture(u_texture, v_uv);\nvec3 scene = base.rgb;\nvec3 bloom = texture(u_bloomTexture, v_uv).rgb;\nfragColor = vec4(min(scene + bloom * u_intensity, 65000.0), base.a);\n}";
   const SCENE_POST_VIGNETTE_SOURCE = SCENE_POST_HDR + "uniform float u_intensity;\nout vec4 fragColor;\nvoid main() {\nvec4 sampleColor = texture(u_texture, v_uv);\nfloat vignette = 1.0 - smoothstep(0.3, 0.7, length(v_uv - 0.5) * u_intensity);\nfragColor = vec4(sampleColor.rgb * vignette, sampleColor.a);\n}";
   const SCENE_POST_COLORGRADE_SOURCE = SCENE_POST_HDR + "uniform float u_exposure;\nuniform float u_contrast;\nuniform float u_saturation;\nout vec4 fragColor;\nvoid main() {\nvec4 sampleColor = texture(u_texture, v_uv);\nvec3 color = mix(vec3(0.5), sampleColor.rgb * u_exposure, u_contrast);\ncolor = mix(vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), color, u_saturation);\nfragColor = vec4(clamp(color, 0.0, 1.0), sampleColor.a);\n}";
   const SCENE_POST_FXAA_SOURCE = [

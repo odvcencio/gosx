@@ -1202,6 +1202,7 @@ function hydrationContext(loadGLTF?: (src: string, variant: unknown, retain: unk
     publishSceneModelHydrationStatus: noop,
     gosxSceneEmit: (level: string, event: string) => { if (level === "warn") warnings.push(event); },
     sceneModelFinalizeBounds: (): null => null,
+    sceneInstancedGLBTints: new WeakMap(),
   };
   const host: any = new Proxy(hostObj, {
     get: (target: Record<string, unknown>, prop: string): unknown => (prop in target ? target[prop] : noop),

@@ -527,7 +527,7 @@ const paintVisBufferShading = `
 		const create = GPUDevice.prototype.createShaderModule;
 		GPUDevice.prototype.createShaderModule = function(descriptor) {
 			if (descriptor.code.includes("fn vbShade(")) {
-				descriptor = Object.assign({}, descriptor, { code: descriptor.code.replace("vec4f(hdr, 1.0)", "vec4f(1.0, 0.0, 1.0, 1.0)") });
+				descriptor = Object.assign({}, descriptor, { code: descriptor.code.replace("vec4f(min(hdr, vec3f(65000.0)), 1.0)", "vec4f(1.0, 0.0, 1.0, 1.0)") });
 			}
 			return create.call(this, descriptor);
 		};

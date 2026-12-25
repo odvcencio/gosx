@@ -108,7 +108,7 @@ struct FOut { @location(0) color: vec4f };
   var emit = vec3f(0.0);
   if (mat.emissive.w > 0.5) { emit = textureSampleGrad(emissiveTex, samp, uv, ddx, ddy).rgb * mat.emissive.rgb * mat.pbr.y; }
   else { emit = mat.emissive.rgb * mat.pbr.y; }
-  o.color = vec4f((base * light + spec + emit) * alpha, alpha);
+  o.color = vec4f(min(base * light + spec + emit, vec3f(65000.0)) * alpha, alpha);
   return o;
 }`;
 

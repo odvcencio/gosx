@@ -58,7 +58,7 @@ function fixture() {
   vm.runInContext(
     hydrationFunctions('sceneModelLocalTransformVector', 'sceneModelFitMode') +
     functions('sceneModelTransformMatrix', 'sceneCloneModelAnimations') +
-    functions('sceneApplyModelLiveOpacity', 'sceneApplyModelComputedPose') +
+    functions('sceneSetModelPartLook', 'sceneApplyModelComputedPose') +
     functions('sceneApplyModelLivePatch', 'sceneApplyModelLiveEvent') +
     functions('sceneModelEffectivelyHidden', 'sceneModelTransformMatrix') + looks,
     context,
@@ -282,4 +282,87 @@ test('an attachment named constructor hydrates and toggles like any other name',
   assert.deepEqual([...run('window.__mergedCounts')], [], 'hidden gear leaves the merged body');
   run("model.attachments[0].hidden = false; sceneMergeModelGear(host, model.attachments);");
   assert.deepEqual([...run('window.__mergedCounts')], [3], 'shown gear restores its vertex count');
+});
+
+test('a live opacity keeps the look that each part has of its own', () => {
+  const run = fixture();
+  run(`lineman.objectIDs = ['body', 'window', 'leaves'];
+    state.objects.set('body', { opacity: 1, blendMode: 'opaque', renderPass: 'opaque', depthWrite: true, _matRev: 0 });
+    state.objects.set('window', { opacity: .4, blendMode: 'alpha', renderPass: 'alpha', depthWrite: false });
+    state.objects.set('leaves', { opacity: 1, blendMode: 'opaque', renderPass: 'opaque', depthWrite: true, alphaCutoff: .5 })`);
+  const look = (id: string) => run(`(({ opacity, blendMode, renderPass, depthWrite }) => [opacity, blendMode, renderPass, depthWrite].join())(state.objects.get('${id}'))`);
+  const fade = (opacity: number) => run(`sceneApplyModelLivePatch(state, lineman, { opacity: ${opacity} })`);
+  const solid = '1,opaque,opaque,true', clear = '0.4,alpha,alpha,false';
+
+  assert.equal(fade(1), false, 'nothing to change');
+  assert.equal(fade(.5), true);
+  assert.equal(look('body'), '0.5,alpha,alpha,', 'an opaque part blends while it is see-through');
+  assert.equal(look('window'), '0.2,alpha,alpha,false', 'a clear part stays clearer');
+  assert.equal(look('leaves'), '0.5,opaque,opaque,true', 'a cut-out part stays cut out');
+  const revision = run("state.objects.get('body')._matRev");
+  fade(1);
+  assert.deepEqual([look('body'), look('window'), look('leaves')], [solid, clear, solid]);
+  assert.ok(run("state.objects.get('body')._matRev") > revision, 'a cached material is built again');
+  // Without a revision, the material cache compares the values themselves.
+  assert.equal(run("state.objects.get('window')._matRev"), undefined);
+
+  // An animated opacity takes the place of a part's own one, and still fades.
+  run("sceneSetModelPartLook(state.objects.get('body'), { opacity: .5 })");
+  assert.equal(look('body'), '0.5,alpha,alpha,');
+  fade(.5);
+  assert.equal(look('body'), '0.25,alpha,alpha,');
+  run("sceneSetModelPartLook(state.objects.get('body'), { opacity: 1 })");
+  fade(1);
+  assert.equal(look('body'), solid);
+
+  // With an opacity of its own, the model is at rest there.
+  run("lineman.model.materialOverride = { opacity: .5 }; state.objects.set('body', { opacity: .5, blendMode: 'alpha', renderPass: 'alpha' })");
+  fade(.25);
+  assert.equal(look('body'), '0.25,alpha,alpha,');
+  fade(.5);
+  assert.equal(look('body'), '0.5,alpha,alpha,');
+  // One that rests invisible takes the live value as it is.
+  run("lineman.model.materialOverride = { opacity: 0 }; state.objects.set('body', { opacity: 0, blendMode: 'alpha', renderPass: 'alpha' })");
+  fade(.8);
+  assert.equal(look('body'), '0.8,alpha,alpha,');
+  // One authored solid at half opacity is solid at rest.
+  run("lineman.model.materialOverride = { opacity: .5 }; state.objects.set('body', { opacity: .5, renderPass: 'opaque' })");
+  fade(.25);
+  assert.equal(look('body'), '0.25,alpha,alpha,');
+  fade(.5);
+  assert.equal(look('body'), '0.5,,opaque,');
+  // Values that are no opacity never reach a part.
+  run("lineman.model.materialOverride = { opacity: 2 }; state.objects.set('body', { opacity: 1, renderPass: 'opaque' })");
+  fade(.5);
+  run("sceneSetModelPartLook(state.objects.get('body'), { opacity: 'x' })");
+  assert.equal(look('body'), '0.5,alpha,alpha,');
+  run("sceneSetModelPartLook(state.objects.get('body'), { opacity: 7 })");
+  assert.equal(look('body'), '0.5,alpha,alpha,');
+  fade(1);
+  assert.equal(look('body'), '1,,opaque,');
+});
+
+test('a part that another command changes during a fade keeps its own look', () => {
+  const look = (run: any) => run("(({ opacity, blendMode, renderPass }) => [opacity, blendMode, renderPass].join())(state.objects.get('body'))");
+  const cases: [string, string, string, string][] = [
+    ['a selection', "{ selected: true }", '0.5,alpha,alpha', '1,opaque,opaque'],
+    ['a color', "{ color: '#ff0000' }", '0.5,alpha,alpha', '1,opaque,opaque'],
+    ['a place', "{ x: 2 }", '0.5,alpha,alpha', '1,opaque,opaque'],
+    ['an opacity', "{ opacity: .8, blendMode: 'alpha', renderPass: 'alpha' }", '0.8,alpha,alpha', '0.8,alpha,alpha'],
+    ['a solid look', "{ opacity: 1 }", '1,opaque,opaque', '1,opaque,opaque'],
+  ];
+  for (const [name, patch, during, after] of cases) {
+    const run = fixture();
+    run(`lineman.objectIDs = ['body'];
+      const local = { positions: new Float32Array(9), count: 3 };
+      state.objects.set('body', normalizeSceneObject({ id: 'body', kind: 'gltf-mesh', vertices: local, materialKind: 'standard', opacity: 1, blendMode: 'opaque', renderPass: 'opaque' }, 0));
+      const body = state.objects.get('body');
+      body._modelLocalVertices = body.vertices`);
+    run('sceneApplyModelLivePatch(state, lineman, { opacity: .5 })');
+    run(`applySceneObjectPatch(state, 'body', ${patch})`);
+    assert.equal(look(run), during, name + ' during the fade');
+    assert.equal(run("Boolean(state.objects.get('body')._modelLocalVertices)"), true, name + ': the part still follows its model');
+    run('sceneApplyModelLivePatch(state, lineman, { opacity: 1 })');
+    assert.equal(look(run), after, name + ' after the fade');
+  }
 });

@@ -19,7 +19,7 @@
   function createScenePBRSkinnedProgram(gl: any, detail = false, variant: any = null) {
     const baseFrag = detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : variant ? variant.fragment(SCENE_PBR_FRAGMENT_SOURCE) : SCENE_PBR_FRAGMENT_SOURCE;
     return scenePBRCreateProgramInfo(gl, variant ? variant.vertex(SCENE_PBR_SKINNED_VERTEX_SOURCE) : SCENE_PBR_SKINNED_VERTEX_SOURCE, scenePBRFragmentSourceForContext(gl, baseFrag), "Skinned PBR shader", function(program: any) {
-      var attributes = scenePBRAttributeLocations(gl, program, "position normal uv tangent joints weights");
+      var attributes = scenePBRAttributeLocations(gl, program, "position normal uv tangent joints weights uv1 color0");
       var uniforms = Object.assign(scenePBRCacheBaseUniforms(gl, program), scenePBRUniformLocations(gl, program, "hasSkin jointTexture jointTexCount"), {
         jointMatrices: gl.getUniformLocation(program, "u_jointMatrices[0]"),
       });
@@ -52,13 +52,13 @@
 
   // Compile the instanced PBR vertex shader with the shared PBR fragment shader.
   // Returns a program object with cached attribute/uniform locations, or null.
-  function createScenePBRInstancedProgram(gl: any, crowd = false, detail = false, lobeMaps = false) {
-    var warmed = crowd && !detail && !lobeMaps ? scenePBRTakeInitialProgram(gl, "crowd") : null;
+  function createScenePBRInstancedProgram(gl: any, crowd = false, detail = false, lobeMaps = false, variant: any = SCENE_PBR_NO_VARIANT) {
+    var warmed = crowd && !detail && !lobeMaps && variant === SCENE_PBR_NO_VARIANT ? scenePBRTakeInitialProgram(gl, "crowd") : null;
     if (warmed === false) return null;
     if (warmed) return scenePBRFinalizeInstancedProgram(gl, warmed, true);
     const baseFrag = detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : SCENE_PBR_FRAGMENT_SOURCE;
-    const frag = scenePBRFragmentSourceForContext(gl, typeof sceneWebGLPBRLobeFragment === "function" ? sceneWebGLPBRLobeFragment(baseFrag, lobeMaps) : baseFrag);
-    return scenePBRCreateShaderProgram(gl, crowd ? SCENE_PBR_CROWD_VERTEX_SOURCE : SCENE_PBR_INSTANCED_VERTEX_SOURCE, frag, "Instanced PBR shader", (program: any, vertexShader: any, fragmentShader: any) =>
+    const frag = scenePBRFragmentSourceForContext(gl, variant.fragment(typeof sceneWebGLPBRLobeFragment === "function" ? sceneWebGLPBRLobeFragment(baseFrag, lobeMaps) : baseFrag));
+    return scenePBRCreateShaderProgram(gl, variant.vertex(crowd ? SCENE_PBR_CROWD_VERTEX_SOURCE : SCENE_PBR_INSTANCED_VERTEX_SOURCE), frag, "Instanced PBR shader", (program: any, vertexShader: any, fragmentShader: any) =>
       scenePBRFinalizeInstancedProgram(gl, { program, vertexShader, fragmentShader }, crowd));
   }
 
@@ -70,11 +70,11 @@
   }
 
   // Crowd-motion shaders join the shared parallel queue on first use.
-  //
-  function createScenePBRCrowdMotionProgram(gl: any, detail = false, lobeMaps = false) {
+  const SCENE_PBR_NO_VARIANT = { vertex: (source: string) => source, fragment: (source: string) => source };
+  function createScenePBRCrowdMotionProgram(gl: any, detail = false, lobeMaps = false, variant: any = SCENE_PBR_NO_VARIANT) {
     const baseFrag = detail ? sceneWebGLDetailFragment(SCENE_PBR_FRAGMENT_SOURCE, true) : SCENE_PBR_FRAGMENT_SOURCE;
-    const frag = scenePBRFragmentSourceForContext(gl, typeof sceneWebGLPBRLobeFragment === "function" ? sceneWebGLPBRLobeFragment(baseFrag, lobeMaps) : baseFrag);
-    return scenePBRCreateProgramInfo(gl, SCENE_PBR_CROWD_MOTION_VERTEX_SOURCE, frag, "Crowd motion PBR shader", function(program: any) {
+    const frag = scenePBRFragmentSourceForContext(gl, variant.fragment(typeof sceneWebGLPBRLobeFragment === "function" ? sceneWebGLPBRLobeFragment(baseFrag, lobeMaps) : baseFrag));
+    return scenePBRCreateProgramInfo(gl, variant.vertex(SCENE_PBR_CROWD_MOTION_VERTEX_SOURCE), frag, "Crowd motion PBR shader", function(program: any) {
       var attributes = scenePBRAttributeLocations(gl, program, "position normal uv tangent joints weights motionPrevPos motionPrevRot motionPrevScale tPrev motionNextPos motionNextRot motionNextScale tNext animState instanceColor");
       var uniforms = Object.assign(scenePBRCacheBaseUniforms(gl, program), scenePBRUniformLocations(gl, program, "hasInstanceColor crowdAtlas crowdClipTable now motionExtrapolationSeconds crowdParent crowdCut"));
       return { attributes, uniforms };

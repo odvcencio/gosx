@@ -138,7 +138,7 @@ const WGSL_SCENE_OCEAN = [
   "  if (ocean.p[7].w == 0.0) {",
   "    color = gosxEncodeSRGB(color / max(alpha, 1e-4)) * alpha;",
   "  }",
-  "  return vec4f(color, alpha);",
+  "  color = min(color, vec3f(65000.0));", "  return vec4f(color, alpha);",
   "}",
 ].join("\n");
 // wgpuCreateOceanRenderer builds the pass lazily; pipelines are cached per

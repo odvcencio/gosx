@@ -189,3 +189,26 @@ function wgpuCreateShadowAtlasRenderer(device: any, maxSize: number = 4096) {
     dispose: () => { tex?.destroy(); uBuf?.destroy(); tex = view = rView = uBuf = clearPipe = null; resetCache(); allocSize = 0; },
   };
 }
+
+// wgpuHoldShadowSlot reports whether a slot keeps its map in this frame: a
+// quality rung may redraw shadow maps every Nth frame only. A held map keeps
+// the matrices and the static layer it was drawn with, and slot.held tells the
+// visibility buffer to add no copies to it. light names the light and the
+// floating origin that the map is for. The views of a frame share the slots,
+// so each view draws its own maps. The mount draws the last frame of a still
+// scene in full, so no map stays behind its casters.
+function wgpuHoldShadowSlot(s: any, slot: any, index: number, light: string, frame: any): boolean {
+  var owner = s.viewTarget ? "" : light;
+  slot.held = owner !== "" && slot.owner === owner && ++slot.frames < wgpuActiveExpensivePassCadence(s.drawState, frame.bundle);
+  if (!slot.held) {
+    // The map counts as drawn once the frame is submitted: an interrupted frame may leave it cleared.
+    slot.owner = "";
+    frame.submitted.push(function() { slot.owner = owner; slot.frames = 0; });
+    return false;
+  }
+  frame.matrices[index] = slot.sceneMatrix;
+  var telemetry = s.telemetryState;
+  telemetry.staticShadowLayers = (index === 0 ? 0 : telemetry.staticShadowLayers || 0) + (slot.staticReady ? 1 : 0);
+  if (index === 0) telemetry.shadowCasterDraws = 0;
+  return true;
+}

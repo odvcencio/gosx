@@ -587,7 +587,7 @@ interface VisBufferController {
       "    let receives = (instMeta.w & 0x80000000u) != 0u;",
       "    var hdr = vbShade(worldPos, N, baseColor, metallic, roughness, ior, clearcoat, clearcoatRoughness, emissive, receives, px, uvScreen, dim);",
       "    if ((instancesMaterials[matBase + 3u].w & 1u) != 0u) { hdr = baseColor + emissive; }",
-      "    return VBSurface(vec4f(hdr, 1.0), vec4f(N * 0.5 + 0.5, roughness));",
+      "    return VBSurface(vec4f(min(hdr, vec3f(65000.0)), 1.0), vec4f(N * 0.5 + 0.5, roughness));",
       "}",
       // As multisampled drawing does: each triangle in a pixel is shaded once,
       // at the pixel centre, and fills the samples it covers.

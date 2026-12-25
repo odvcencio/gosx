@@ -353,7 +353,7 @@ let support = max(0.25, 1.0 - 1.5 * dot(offset, offset));
 let supH = weight / (weight + (1.0 - weight) * support);
 weight = mix(weight, min(taa.settings.x, supH), cf);
 }
-let color = vec4f(mix(cur.rgb, fromYCoCg(bounded.rgb), weight), mix(cur.a, bounded.a, weight));
+let color = vec4f(mix(cur.rgb, min(fromYCoCg(bounded.rgb), vec3f(65000.0)), weight), mix(cur.a, bounded.a, weight));
 return RO(color, pkC(cf, 0u));
 }`;
 }

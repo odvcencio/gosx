@@ -708,6 +708,8 @@
         baseNormals: normals ? new Float32Array(normals) : null,
         baseTangents: tangents ? new Float32Array(tangents) : null,
         baseUVs: null as Float32Array | null,
+        baseUVs1: null as Float32Array | null,
+        baseColors: null as Float32Array | null,
         indices: null as Uint32Array | null,
         targetPositions: [] as any,
         targetNormals: [] as any,
@@ -887,6 +889,8 @@
 
       if (morphMeta) {
         morphMeta.baseUVs = new Float32Array(uvs);
+        morphMeta.baseUVs1 = uvs1;
+        morphMeta.baseColors = colors;
         if (preservedIndices) morphMeta.indices = preservedIndices;
       }
 

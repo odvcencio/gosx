@@ -16,12 +16,18 @@
 //   bind(gl, program, obj, mat)    bind a_uv1 and the per-map set flags (variant programs only)
 //   dispose(gl)                    release the cached programs and buffer
 //
-// WebGPU counterparts, for world-baked meshes (not skinned, retained or morphed):
-//   gpuWanted(obj, mat)            "" or "o", "e", "oe": which maps read UV1
+// WebGPU counterparts. The second UV set works on world-baked meshes only:
+//   gpuWanted(obj, mat)            which maps read UV1, "o" and "e", then "c" for
+//                                  vertex colors
 //   gpuModules(device, vs, fs, c)  vertex and fragment modules for that code
 //   gpuDraw(device, pass, obj, offset, count, bindRange, buffers)
 //                                  bind the five vertex slots and draw
 //   gpuDispose(device)             release the per-object buffers
+//
+// window.__gosx_scene3d_asset_ext.color0 does the same for vertex colors
+// (COLOR_0), which multiply the base color and the opacity. A mesh can need
+// both, so the renderers call uv1 alone, whose use, bind, gpuWanted, gpuModules,
+// gpuBind and gpuDraw include the colors.
 (function () {
   var win: any = window;
   var ext: any = win.__gosx_scene3d_asset_ext || (win.__gosx_scene3d_asset_ext = {});
@@ -30,7 +36,7 @@
   function state(gl: any) {
     var s = perContext.get(gl);
     if (!s) {
-      s = { programs: Object.create(null), buffer: null, locations: new WeakMap() };
+      s = { programs: Object.create(null), buffers: Object.create(null), locations: new WeakMap() };
       perContext.set(gl, s);
     }
     return s;
@@ -40,7 +46,16 @@
   // or the retained vertices of skinned and cached meshes.
   function streamOf(obj: any): any { return obj ? (obj.uvs1 || (obj.directVertices && obj.vertices && obj.vertices.uvs1) || null) : null; }
   function retainedStreamOf(obj: any): any { return obj ? (obj.uvs1 || (obj.vertices && obj.vertices.uvs1) || null) : null; }
-  function colorStreamOf(obj: any): any { return obj ? (obj.colors || (obj.vertices && obj.vertices.colors) || null) : null; }
+  // Vertex colors in the order of the mesh as it is drawn, or null.
+  function colorStreamOf(obj: any): any {
+    var data = obj && (obj.colors || ((obj.directVertices || obj.retainedGeometry) && obj.vertices && obj.vertices.colors));
+    return data && data.length >= (obj.vertexCount || 0) * 4 ? data : null;
+  }
+
+  var both: any = {
+    vertex: function (src: string): string { return color0.vertex(uv1.vertex(src)); },
+    fragment: function (src: string): string { return color0.fragment(uv1.fragment(src)); },
+  };
 
   var uv1: any = {
     failed: false,
@@ -66,27 +81,40 @@
 
     // The program a draw should use, or null for the default path. creators is
     // the renderer's own factories: base and skinned build a program for the
-    // variant, usable filters out one that failed to link.
-    use: function (gl: any, obj: any, mat: any, skinned: boolean, creators: any): any {
-      if (!uv1.wanted(obj, mat) || mat.customVertex || mat.customFragment || mat.shaderBackend) return null;
-      var s = state(gl);
-      var key = skinned ? "skinned" : "base";
+    // variant, and so do the names of its batches, which callers pass in place
+    // of skinned. usable filters out one that failed to link. lobes says whether
+    // the material reads lobe maps, and lobeFragment adds them to a shader.
+    use: function (gl: any, obj: any, mat: any, skinned: boolean | string, creators: any): any {
+      var u = uv1.wanted(obj, mat), c = color0.wanted(obj, mat);
+      if (!(u || c) || mat.customVertex || mat.customFragment || mat.shaderBackend) return null;
+      var s = state(gl), kind = skinned === true ? "skinned" : skinned || "base", lobes = creators.lobes && creators.lobes(gl, mat);
+      var key = kind + (u ? ":uv1" : "") + (c ? ":color" : "") + (lobes ? ":lobes" : kind === "base" && creators.many ? ":many" : "");
       if (!(key in s.programs)) {
-        s.programs[key] = (skinned ? creators.skinned : creators.base)(gl, false, uv1);
+        var variant = u && c ? both : u ? uv1 : color0;
+        s.programs[key] = creators[kind](gl, false, lobes ? {
+          vertex: variant.vertex, fragment: function (src: string): string { return creators.lobeFragment(variant.fragment(src), true); },
+        } : variant);
         // A variant that fails to build stops being wanted, so the objects
         // fall back to the default program on the next frame.
-        if (!s.programs[key]) uv1.failed = true;
+        if (!s.programs[key]) { if (u) uv1.failed = true; if (c) color0.failed = true; }
       }
       return creators.usable(s.programs[key]);
     },
 
-    bind: function (gl: any, program: any, obj: any, mat: any): void {
+    // direct(name, location, width) binds a stream that the renderer keeps with
+    // the mesh, and returns false for the others, which are uploaded here.
+    bind: function (gl: any, program: any, obj: any, mat: any, direct?: any): void {
       var s = state(gl);
       var cached = s.locations.get(program);
       if (!cached) {
-        cached = {
-          variant: Object.keys(s.programs).some(function (key: string) { return s.programs[key] && s.programs[key].program === program; }),
-          attrib: gl.getAttribLocation(program, "a_uv1"),
+        var info = Object.keys(s.programs).map(function (key: string) { return s.programs[key]; })
+          .filter(function (built: any) { return built && built.program === program; })[0];
+        // Asking for a location would wait for a program that is still linking.
+        if (info && info.attributes && info.attributes.position === undefined) return;
+        cached = !info ? {} : {
+          variant: true,
+          uvs1: gl.getAttribLocation(program, "a_uv1"),
+          colors: gl.getAttribLocation(program, "a_color0"),
           occlusion: gl.getUniformLocation(program, "u_occlusionUV1"),
           emissive: gl.getUniformLocation(program, "u_emissiveUV1"),
         };
@@ -96,13 +124,17 @@
       if (!cached.variant) return;
       if (cached.occlusion) gl.uniform1i(cached.occlusion, mat && mat.occlusionTexCoord === 1 ? 1 : 0);
       if (cached.emissive) gl.uniform1i(cached.emissive, mat && mat.emissiveTexCoord === 1 ? 1 : 0);
-      var data = streamOf(obj);
-      if (cached.attrib < 0 || !data) return;
-      if (!s.buffer) s.buffer = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, s.buffer);
-      gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
-      gl.enableVertexAttribArray(cached.attrib);
-      gl.vertexAttribPointer(cached.attrib, 2, gl.FLOAT, false, 0, 0);
+      stream("uvs1", streamOf(obj), 2);
+      stream("colors", colorStreamOf(obj), 4);
+
+      function stream(name: string, data: any, width: number): void {
+        if (cached[name] < 0 || !data || (direct && direct(name, cached[name], width))) return;
+        if (!s.buffers[name]) s.buffers[name] = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, s.buffers[name]);
+        gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+        gl.enableVertexAttribArray(cached[name]);
+        gl.vertexAttribPointer(cached[name], width, gl.FLOAT, false, 0, 0);
+      }
     },
 
     dispose: function (gl: any): void {
@@ -112,7 +144,7 @@
         var p = s.programs[key];
         if (p) { gl.deleteProgram(p.program); gl.deleteShader(p.vertexShader); gl.deleteShader(p.fragmentShader); }
       }
-      if (s.buffer) gl.deleteBuffer(s.buffer);
+      for (var name in s.buffers) gl.deleteBuffer(s.buffers[name]);
       perContext.delete(gl);
     },
   };
@@ -134,8 +166,29 @@
   function gpuState(device: any, owner?: any) {
     var k = owner || (device && device.owner) || device;
     var g = gpuStates.get(k);
-    if (!g) { g = { modules: Object.create(null), buffers: new WeakMap(), owned: new Set() }; gpuStates.set(k, g); }
+    if (!g) { g = { modules: Object.create(null), uv1: new Map(), color0: new Map() }; gpuStates.set(k, g); }
     return g;
+  }
+
+  // The buffer of an object's extra stream. A baked mesh gets a new array in
+  // every frame, so its buffer goes by its ID.
+  function streamBuffer(buffers: any, name: string, device: any, obj: any, data: any, count: number, width: number): any {
+    if (!data || data.length < count * width) return null;
+    var bytes = Math.max(16, count * width * 4);
+    var entry = buffers.get(obj.id);
+    var revision = obj.revision === undefined ? (data.revision || obj.geometryRevision || 0) : obj.revision;
+    if (!entry || entry.size < bytes) {
+      if (entry) entry.buffer.destroy();
+      entry = { size: bytes, data: null, revision: null, count: 0, buffer: device.createBuffer({ label: name + "-" + (obj.id || "mesh"), size: bytes, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) };
+      buffers.set(obj.id, entry);
+    }
+    if (entry.data !== data || entry.revision !== revision || entry.count !== count) {
+      device.queue.writeBuffer(entry.buffer, 0, data.subarray(0, count * width));
+      entry.data = data;
+      entry.revision = revision;
+      entry.count = count;
+    }
+    return entry.buffer;
   }
 
   function wgslUV1Varying(src: string): string {
@@ -165,27 +218,6 @@
     gpuLayout[4],
   ]);
 
-  function ensureUV1GPUBuffer(device: any, obj: any, count: number, owner?: any): any {
-    var data = retainedStreamOf(obj);
-    if (!data || data.length < count * 2) return null;
-    var g = gpuState(device, owner);
-    var bytes = Math.max(16, count * 8);
-    var entry = g.buffers.get(data);
-    var revision = obj.revision === undefined ? (data.revision || obj.geometryRevision || 0) : obj.revision;
-    if (!entry || entry.size < bytes) {
-      if (entry) { entry.buffer.destroy(); g.owned.delete(entry.buffer); }
-      entry = { size: bytes, revision: null, count: 0, buffer: device.createBuffer({ label: "uv1-" + (obj.id || "mesh"), size: bytes, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) };
-      g.buffers.set(data, entry);
-      g.owned.add(entry.buffer);
-    }
-    if (entry.revision !== revision || entry.count !== count) {
-      device.queue.writeBuffer(entry.buffer, 0, data.subarray(0, count * 2));
-      entry.revision = revision;
-      entry.count = count;
-    }
-    return entry.buffer;
-  }
-
   uv1.wgslVertex = wgslVertex;
   uv1.wgslSkinnedVertex = wgslSkinnedVertex;
   uv1.wgslFragment = wgslFragment;
@@ -194,12 +226,13 @@
 
   // World-baked records carry the second stream themselves. Retained records,
   // which most static models are, share it through their vertices.
-  uv1.gpuWanted = function (obj: any, mat: any): string {
+  uv1.gpuWanted = function (obj: any, mat: any): string { return gpuWantedMaps(obj, mat) + color0.gpuWanted(obj, mat); };
+  function gpuWantedMaps(obj: any, mat: any): string {
     if (uv1.gpuFailed || !obj || !mat || obj.computedMorph || obj.skin) return "";
     if (obj.retainedGeometry ? !(obj.vertices && obj.vertices.uvs1) : (obj.directVertices || !obj.uvs1)) return "";
     if (mat.detail || mat.customVertexWGSL || mat.customFragmentWGSL || mat.shaderBackend) return "";
     return (mat.occlusionTexCoord === 1 ? "o" : "") + (mat.emissiveTexCoord === 1 ? "e" : "");
-  };
+  }
 
   // Extended WebGPU selector covering retained, indexed, and skinned meshes.
   uv1.gpuWantedForMesh = function (obj: any, mat: any): string {
@@ -212,9 +245,11 @@
     var g = gpuState(device, owner);
     var entry = g.modules[code];
     if (!entry || entry.vertexSource !== vertexSource || entry.fragmentSource !== fragmentSource) {
-      var vertex = device.createShaderModule({ label: "pbr-vert-uv1" + code, code: wgslVertex(vertexSource) });
-      vertex.gosxVertexLayout = gpuLayout;
-      g.modules[code] = { vertexSource, fragmentSource, vertex, fragment: device.createShaderModule({ label: "pbr-frag-uv1" + code, code: wgslFragment(fragmentSource, code) }) };
+      var maps = code !== "c", colors = code.slice(-1) === "c", label = maps ? "uv1" + code : "color0";
+      var vs = maps ? wgslVertex(vertexSource) : vertexSource, fs = maps ? wgslFragment(fragmentSource, code) : fragmentSource;
+      var vertex = device.createShaderModule({ label: "pbr-vert-" + label, code: colors ? color0.wgslVertex(vs) : vs });
+      vertex.gosxVertexLayout = ext.vertexLayout(maps, colors);
+      g.modules[code] = { vertexSource, fragmentSource, vertex, fragment: device.createShaderModule({ label: "pbr-frag-" + label, code: colors ? color0.wgslFragment(fs) : fs }) };
     }
     return g.modules[code];
   };
@@ -230,27 +265,28 @@
     return g.modules[key];
   };
 
-  uv1.gpuBind = function (device: any, pass: any, obj: any, slot?: number, owner?: any): boolean {
-    var data = retainedStreamOf(obj);
-    if (!data) return false;
-    var count = Math.floor(data.length / 2);
-    if (count <= 0) return false;
-    var buf = ensureUV1GPUBuffer(device, obj, count, owner);
-    if (!buf) { uv1.gpuFailed = true; return false; }
-    pass.setVertexBuffer(typeof slot === "number" ? slot : 4, buf, 0, count * 8);
-    return true;
+  // The code is that of the pipeline. Without one only the second UV set binds.
+  uv1.gpuBind = function (device: any, pass: any, obj: any, slot?: number, owner?: any, code?: string): boolean {
+    var at = typeof slot === "number" ? slot : 4;
+    if (code !== "c") {
+      var data = retainedStreamOf(obj);
+      var count = data ? Math.floor(data.length / 2) : 0;
+      if (count <= 0) return false;
+      var buf = streamBuffer(gpuState(device, owner).uv1, "uv1", device, obj, data, count, 2);
+      if (!buf) { uv1.gpuFailed = true; return false; }
+      pass.setVertexBuffer(at++, buf, 0, count * 8);
+    }
+    return !code || code.slice(-1) !== "c" || color0.gpuBind(device, pass, obj, at, owner);
   };
 
-  // Binds the four world-mesh slots by sub-range, so the per-object UV1 buffer
-  // starts at vertex 0, then draws. Returns false when a slot could not bind.
-  uv1.gpuDraw = function (device: any, pass: any, obj: any, offset: number, count: number, bindRange: any, buffers: any, owner?: any): boolean {
+  // Binds the four world-mesh slots by sub-range, so the per-object buffers
+  // start at vertex 0, then draws. Returns false when a slot could not bind.
+  uv1.gpuDraw = function (device: any, pass: any, obj: any, offset: number, count: number, bindRange: any, buffers: any, owner?: any, code?: string): boolean {
     var data = retainedStreamOf(obj);
-    if (!buffers || !data || data.length < count * 2) { uv1.gpuFailed = true; return false; }
+    if (!buffers || (code !== "c" && (!data || data.length < count * 2))) { uv1.gpuFailed = true; return false; }
     if (!bindRange(pass, 0, buffers.positions, offset, count) || !bindRange(pass, 1, buffers.normals, offset, count) ||
-        !bindRange(pass, 2, buffers.uvs, offset, count) || !bindRange(pass, 3, buffers.tangents, offset, count)) return false;
-    var buf = ensureUV1GPUBuffer(device, obj, count, owner);
-    if (!buf) { uv1.gpuFailed = true; return false; }
-    pass.setVertexBuffer(4, buf, 0, count * 8);
+        !bindRange(pass, 2, buffers.uvs, offset, count) || !bindRange(pass, 3, buffers.tangents, offset, count) ||
+        !uv1.gpuBind(device, pass, obj, 4, owner, code)) return false;
     pass.draw(count);
     return true;
   };
@@ -265,57 +301,20 @@
   uv1.gpuDispose = function (ownerOrDevice: any): void {
     var g = gpuStates.get(ownerOrDevice);
     if (!g) return;
-    g.owned.forEach(function (buffer: any) { buffer.destroy(); });
+    [g.uv1, g.color0].forEach(function (buffers: any) { buffers.forEach(function (entry: any) { entry.buffer.destroy(); }); });
     gpuStates.delete(ownerOrDevice);
   };
 
-  // --- COLOR_0 (WebGL + WebGPU for static, retained, indexed & skinned) ---
-  var colorPerContext: WeakMap<any, any> = new WeakMap();
-  var colorGpuStates: WeakMap<any, any> = new WeakMap();
-  var colorGpuLayout: any[] = gpuLayout.slice(0, 4).concat([
-    { arrayStride: 16, stepMode: "vertex", attributes: [{ format: "float32x4", offset: 0, shaderLocation: 10 }] },
-  ]);
-  var colorGpuSkinnedLayout: any[] = gpuSkinnedLayout.slice(0, 6).concat(colorGpuLayout[4]);
-
-  function colorGLState(gl: any): any {
-    var s = colorPerContext.get(gl);
-    if (!s) { s = { programs: Object.create(null), buffer: null, locations: new WeakMap() }; colorPerContext.set(gl, s); }
-    return s;
-  }
-
-  function colorGPUState(device: any, owner?: any): any {
-    var k = owner || (device && device.owner) || device;
-    var g = colorGpuStates.get(k);
-    if (!g) { g = { modules: Object.create(null), buffers: new WeakMap(), owned: new Set() }; colorGpuStates.set(k, g); }
-    return g;
-  }
-
-  function ensureColorGPUBuffer(device: any, obj: any, count: number, owner?: any): any {
-    var data = colorStreamOf(obj);
-    if (!data || data.length < count * 4) return null;
-    var g = colorGPUState(device, owner);
-    var bytes = Math.max(16, count * 16);
-    var entry = g.buffers.get(data);
-    var revision = obj.revision === undefined ? (data.revision || 0) : obj.revision;
-    if (!entry || entry.size < bytes) {
-      if (entry) { entry.buffer.destroy(); g.owned.delete(entry.buffer); }
-      entry = { size: bytes, revision: null, count: 0, buffer: device.createBuffer({ label: "color0-" + (obj.id || "mesh"), size: bytes, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) };
-      g.buffers.set(data, entry);
-      g.owned.add(entry.buffer);
-    }
-    if (entry.revision !== revision || entry.count !== count) {
-      device.queue.writeBuffer(entry.buffer, 0, data.subarray(0, count * 4));
-      entry.revision = revision;
-      entry.count = count;
-    }
-    return entry.buffer;
-  }
+  // --- COLOR_0 ------------------------------------------------------------
+  // Every PBR shader multiplies the base color and the opacity by the color of
+  // the instance. A variant multiplies the vertex color into it. The instance
+  // color is flat, because it is the same for all corners; the variant blends it.
+  var colorSlot: any = { arrayStride: 16, stepMode: "vertex", attributes: [{ format: "float32x4", offset: 0, shaderLocation: 10 }] };
 
   var color0: any = {
+    slot: colorSlot,
     failed: false,
     gpuFailed: false,
-    gpuLayout: colorGpuLayout,
-    gpuSkinnedLayout: colorGpuSkinnedLayout,
 
     wanted: function (obj: any, mat: any): boolean {
       return !color0.failed && !!mat && !mat.detail && !!colorStreamOf(obj);
@@ -323,116 +322,41 @@
 
     vertex: function (src: string): string {
       return src
-        .replace("out vec2 v_uv;", "out vec2 v_uv;\nout vec4 v_color0;\nin vec4 a_color0;")
-        .replace(/(\n[ \t]*v_uv ?= ?[^;\n]+;)/, "$1\n    v_color0 = a_color0;");
+        .replace("flat out vec4 v_instanceColor;", "out vec4 v_instanceColor;\nin vec4 a_color0;")
+        .replace(/gl_Position ?= ?u_projectionMatrix/, "v_instanceColor *= a_color0;\n$&");
     },
 
     fragment: function (src: string): string {
-      return src
-        .replace("in vec2 v_uv;", "in vec2 v_uv;\nin vec4 v_color0;\nuniform bool u_hasColor0;")
-        .replace(/(\n[ \t]*vec4 baseColor\s*=\s*[^;\n]+;)/, "$1\n    if (u_hasColor0) baseColor *= v_color0;");
-    },
-
-    use: function (gl: any, obj: any, mat: any, skinned: boolean, creators: any): any {
-      if (!color0.wanted(obj, mat) || mat.customVertex || mat.customFragment || mat.shaderBackend) return null;
-      var s = colorGLState(gl);
-      var key = skinned ? "skin" : "base";
-      if (!(key in s.programs)) {
-        s.programs[key] = (skinned ? creators.skinned : creators.base)(gl, false, color0);
-        if (!s.programs[key]) color0.failed = true;
-      }
-      return s.programs[key] || null;
-    },
-
-    bind: function (gl: any, program: any, obj: any): void {
-      var s = colorGLState(gl);
-      var cached = s.locations.get(program);
-      if (!cached) {
-        cached = { attrib: gl.getAttribLocation(program, "a_color0"), flag: gl.getUniformLocation(program, "u_hasColor0") };
-        s.locations.set(program, cached);
-      }
-      var data = colorStreamOf(obj);
-      if (cached.flag !== null) gl.uniform1i(cached.flag, data ? 1 : 0);
-      if (cached.attrib < 0) return;
-      if (!data) { gl.disableVertexAttribArray(cached.attrib); return; }
-      if (!s.buffer) s.buffer = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, s.buffer);
-      gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
-      gl.enableVertexAttribArray(cached.attrib);
-      gl.vertexAttribPointer(cached.attrib, 4, gl.FLOAT, false, 0, 0);
-    },
-
-    dispose: function (gl: any): void {
-      var s = colorPerContext.get(gl);
-      if (!s) return;
-      for (var key in s.programs) {
-        var p = s.programs[key];
-        if (p) { gl.deleteProgram(p.program); gl.deleteShader(p.vertexShader); gl.deleteShader(p.fragmentShader); }
-      }
-      if (s.buffer) gl.deleteBuffer(s.buffer);
-      colorPerContext.delete(gl);
+      return src.replace("flat in vec4 v_instanceColor;", "in vec4 v_instanceColor;");
     },
 
     gpuWanted: function (obj: any, mat: any): string {
-      if (color0.gpuFailed || !obj || !mat || !colorStreamOf(obj)) return "";
-      if (mat.detail || mat.customVertexWGSL || mat.customFragmentWGSL || mat.shaderBackend) return "";
-      return "c";
-    },
-
-    wgslVertex: function (src: string): string {
-      return src
-        .replace("    @location(3) tangent: vec4f,\n};", "    @location(3) tangent: vec4f,\n    @location(10) color0: vec4f,\n};")
-        .replace("    @location(5) @interpolate(flat) instanceColor: vec4f,\n};", "    @location(5) @interpolate(flat) instanceColor: vec4f,\n    @location(7) color0: vec4f,\n};")
-        .replace("    out.uv = in.uv;\n", "    out.uv = in.uv;\n    out.color0 = in.color0;\n");
-    },
-
-    wgslSkinnedVertex: function (src: string): string {
-      var out = color0.wgslVertex(src);
-      if (out.indexOf("color0:") < 0) {
-        out = out
-          .replace("    @location(5) weights: vec4f,\n};", "    @location(5) weights: vec4f,\n    @location(10) color0: vec4f,\n};")
-          .replace("    out.uv = in.uv;", "    out.uv = in.uv;\n    out.color0 = in.color0;");
-      }
-      return out;
+      if (color0.gpuFailed || !mat || !colorStreamOf(obj)) return "";
+      return mat.detail || mat.customVertexWGSL || mat.customFragmentWGSL || mat.shaderBackend ? "" : "c";
     },
 
     wgslFragment: function (src: string): string {
-      return src
-        .replace("    @location(5) @interpolate(flat) instanceColor: vec4f,\n};", "    @location(5) @interpolate(flat) instanceColor: vec4f,\n    @location(7) color0: vec4f,\n};")
-        .replace("in.instanceColor", "(in.instanceColor * in.color0)");
+      return src.replace(/@interpolate\(flat\)\s*(?=instanceColor)/, "");
     },
 
-    gpuModules: function (device: any, vertexSource: string, fragmentSource: string, skinned?: boolean, owner?: any): any {
-      var g = colorGPUState(device, owner);
-      var key = skinned ? "skin" : "base";
-      if (!g.modules[key]) {
-        var vertex = device.createShaderModule({ label: "pbr-vert-color0-" + key, code: skinned ? color0.wgslSkinnedVertex(vertexSource) : color0.wgslVertex(vertexSource) });
-        vertex.gosxVertexLayout = skinned ? colorGpuSkinnedLayout : colorGpuLayout;
-        g.modules[key] = { vertex: vertex, fragment: device.createShaderModule({ label: "pbr-frag-color0-" + key, code: color0.wgslFragment(fragmentSource) }) };
-      }
-      return g.modules[key];
+    wgslVertex: function (src: string): string {
+      return color0.wgslFragment(src)
+        .replace(/(struct VertexInput\s*\{[^}]*)(\};)/, "$1 @location(10) color0: vec4f, $2")
+        .replace(/out\.instanceColor ?= ?vec4f\([^)]*\);/, "out.instanceColor = in.color0;")
+        .replace(/out\.instanceColor ?= ?crowdTints/, "out.instanceColor *= crowdTints");
+    },
+
+    gpuModules: function (device: any, vertexSource: string, fragmentSource: string, _skinned?: boolean, owner?: any): any {
+      return uv1.gpuModules(device, vertexSource, fragmentSource, "c", owner);
     },
 
     gpuBind: function (device: any, pass: any, obj: any, slot?: number, owner?: any): boolean {
       var data = colorStreamOf(obj);
-      if (!data) return false;
-      var count = Math.floor(data.length / 4);
+      var count = data ? Math.floor(data.length / 4) : 0;
       if (count <= 0) return false;
-      var buf = ensureColorGPUBuffer(device, obj, count, owner);
-      if (!buf) return false;
-      pass.setVertexBuffer(typeof slot === "number" ? slot : 4, buf, 0, count * 16);
-      return true;
-    },
-
-    gpuDraw: function (device: any, pass: any, obj: any, offset: number, count: number, bindRange: any, buffers: any, owner?: any): boolean {
-      var data = colorStreamOf(obj);
-      if (!buffers || !data || data.length < count * 4) { color0.gpuFailed = true; return false; }
-      if (!bindRange(pass, 0, buffers.positions, offset, count) || !bindRange(pass, 1, buffers.normals, offset, count) ||
-          !bindRange(pass, 2, buffers.uvs, offset, count) || !bindRange(pass, 3, buffers.tangents, offset, count)) return false;
-      var buf = ensureColorGPUBuffer(device, obj, count, owner);
+      var buf = streamBuffer(gpuState(device, owner).color0, "color0", device, obj, data, count, 4);
       if (!buf) { color0.gpuFailed = true; return false; }
-      pass.setVertexBuffer(4, buf, 0, count * 16);
-      pass.draw(count);
+      pass.setVertexBuffer(typeof slot === "number" ? slot : 4, buf, 0, count * 16);
       return true;
     },
 
@@ -443,17 +367,13 @@
       return true;
     },
 
-    gpuDispose: function (ownerOrDevice: any): void {
-      var g = colorGpuStates.get(ownerOrDevice);
-      if (!g) return;
-      g.owned.forEach(function (buffer: any) { buffer.destroy(); });
-      colorGpuStates.delete(ownerOrDevice);
-    },
+    // The colors live with the second UV set.
+    gpuDispose: uv1.gpuDispose,
   };
 
   ext.uv1 = uv1;
   ext.color0 = color0;
   ext.vertexLayout = function (hasUV1: boolean, hasColor0: boolean, skinned?: boolean): any[] {
-    return gpuLayout.slice(0, 4).concat(skinned ? gpuSkinnedLayout.slice(4, 6) : [], hasUV1 ? gpuLayout[4] : [], hasColor0 ? colorGpuLayout[4] : []);
+    return gpuLayout.slice(0, 4).concat(skinned ? gpuSkinnedLayout.slice(4, 6) : [], hasUV1 ? gpuLayout[4] : [], hasColor0 ? colorSlot : []);
   };
 })();

@@ -970,12 +970,13 @@ type MeshInstance struct {
 	Position      Vector3
 	Scale         Vector3
 	Rotation      Euler
-	// Color tints this instance of an animated crowd batch (a CSS hex or rgb()
-	// colour). It multiplies the batch material's colour and texture in linear
-	// light, so a batch whose Material is white shows the instance colour as
-	// written. Empty leaves the instance untinted. A crowd that differs only
-	// by colour then needs one batch per body part, not one per colour. Only
-	// the opaque crowd path on WebGL and WebGPU tints; other draws ignore it.
+	// Color tints this instance (a CSS hex or rgb() colour). It multiplies the
+	// colours and textures of the model's materials in linear light, so a white
+	// model shows the instance colour as written. Empty leaves the instance
+	// untinted. An opaque animated crowd draws all its colours together, one
+	// batch per body part. Other instances get a material per colour, so with
+	// SharedAppearance each colour is a batch of its own on WebGL. The model's
+	// points, lines and sprites and the batch's attachments keep their colours.
 	Color string
 }
 

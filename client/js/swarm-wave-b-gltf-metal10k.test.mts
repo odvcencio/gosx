@@ -251,8 +251,10 @@ test("A.3: asset-ext COLOR_0 and WebGPU TEXCOORD_1 support retained, indexed, an
     },
   };
 
-  // Backward compat: gpuWanted stays "" for retained/skinned while gpuWantedForMesh opts in.
-  assert.equal(uv1.gpuWanted(mesh, mat), "");
+  // gpuWanted leaves a skinned mesh's maps on the first UV set, while gpuWantedForMesh
+  // opts in. Its code ends in "c" for a mesh with vertex colors, skinned or not.
+  assert.equal(uv1.gpuWanted({ ...mesh, vertices: { uvs1: mesh.vertices.uvs1 } }, mat), "");
+  assert.equal(uv1.gpuWanted(mesh, mat), "c");
   assert.equal(uv1.gpuWantedForMesh(mesh, mat), "oe");
   assert.equal(color0.gpuWanted(mesh, mat), "c");
 

@@ -86,6 +86,8 @@
 - **Glass in the native renderer as in the browser (`render/bundle`, `scene/preview`):**
   - **This changes how existing native scenes look.** A material with `Transmission` shows the scene behind it, bent by `IOR` and `Thickness`, blurred by its roughness, and colored by `AttenuationColor` and `AttenuationDistance`. `Dispersion` splits the colors. Before, it only got a paler color, and native scenes reported the last four fields and left them out. The presets `PBRGlassMaterial`, `CrystalMaterial`, `FrostedAcrylicMaterial`, `HologramMaterial` and `JadeMaterial` set it. `engine.RenderMaterial` has the four fields too.
   - Glass shows the solid meshes behind it, but no other glass, as in the browser.
+- **Vertex colors of glTF models (`client/runtime/scene3d`):** meshes of a model draw their vertex colors (`COLOR_0`), multiplied with the base color, on WebGL2 and WebGPU. **A model that carries them looks different.**
+- **Colors of model instances (`client/runtime/scene3d`, `scene`):** `MeshInstance.Color` colors every instance of a model in the browser, not only animated opaque crowds.
 
 ### Fixed
 
@@ -263,6 +265,10 @@
 - **Fabric under an environment image in WebGPU (`client/runtime`):** sheen takes the light of the image as it is, as in WebGL2. It was tinted with the color of the surface and left `EnvIntensity` out, so dark fabric stayed dark. **Such fabric looks brighter in WebGPU now.**
 - **Turned brushed metal in glTF files (`client/runtime/scene3d`):** `anisotropyRotation` turns the highlight and no longer changes its strength. At 45 degrees the effect was gone, and at 90 degrees it pointed along the wrong axis. **Models with a rotation look different in the browser now.**
 - **Turned brushed metal in glTF files, native (`scene/preview`):** the rotation of `KHR_materials_anisotropy` turns the highlight and no longer changes its strength, as in the browser.
+- **See-through models (`client/runtime/scene3d`):** `Opacity` and `BlendMode` in the material of a glTF model work when the file's own material is opaque.
+- **Glass, ghost and glow on models (`client/runtime/scene3d`):** `GlassMaterial`, `GhostMaterial` and `GlowMaterial` show on glTF models as they do on meshes.
+- **Models that fade (`client/runtime/scene3d`):** a glTF model that fades in or out keeps the transparency of its own material and of its file, and a skinned model no longer stays invisible after it has faded in. An animated opacity works on models whose file is opaque. **A live `Opacity` on a model now scales the see-through parts of its file** instead of replacing their opacity.
+- **Very bright light (`client/runtime/scene3d`):** very bright lights no longer turn parts of a Scene3D picture black or a wrong color. Order-independent transparency stays right under bright light too.
 
 ### Changed
 

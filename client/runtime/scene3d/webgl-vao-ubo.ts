@@ -676,9 +676,8 @@ function sceneWebGLBindDirectVAO(gl: any, program: object | null, obj: any, attr
   const state: any = sceneWebGLGetTurboState(gl), map = state && obj?.vertices && directMeshCache && attribs ? directMeshCache.get(obj.vertices)?.attributes : null;
   if (!map || !state) return false;
   if (program) state.activeProgram = program;
-  if (!(Number.isFinite(attribs.uv1) && attribs.uv1 >= 0) && map.uvs1 && program && gl.getAttribLocation) attribs.uv1 = gl.getAttribLocation(program, "a_uv1");
   const attrs: SceneWebGLVAOAttributeSpec[] = [];
-  for (const row of "positions:position:3 normals:normal:3 uvs:uv:2 uvs1:uv1:2 tangents:tangent:4 joints:joints:4 weights:weights:4".split(" ")) {
+  for (const row of "positions:position:3 normals:normal:3 uvs:uv:2 uvs1:uv1:2 colors:color0:4 tangents:tangent:4 joints:joints:4 weights:weights:4".split(" ")) {
     const [k, ak, sz] = row.split(":"), rec = map[k], loc = attribs[ak];
     if (!Number.isFinite(loc) || loc < 0) continue;
     // A shadow pass can seed the cache with just positions and indices.

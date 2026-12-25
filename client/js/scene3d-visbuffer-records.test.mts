@@ -110,6 +110,8 @@ test("meshes the visibility buffer cannot draw correctly stay forward", () => {
   assert.deepEqual([cut.drawn.length, cut.forward], [0, 1], "cutaway");
   const dynamic = extract([{}], {}, (objects) => { objects[0].vertices.dynamic = true; });
   assert.deepEqual([dynamic.drawn.length, dynamic.forward], [0, 1], "dynamic geometry");
+  const painted = extract([{}], {}, (objects) => { objects[0].vertices.colors = new Float32Array(objects[0].vertices.count * 4); });
+  assert.deepEqual([painted.drawn.length, painted.forward], [0, 1], "vertex colors");
   const mixed = extract([{}, { x: -1, doubleSided: true }]);
   assert.deepEqual([mixed.drawn, mixed.forward], [[[1, 2, 3]], 1], "one of two");
   for (const [name, settings] of Object.entries({ clearcoat: { clearcoat: 1 }, emissive: { emissive: 0.5 }, flat: { materialKind: "flat" } })) {

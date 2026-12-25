@@ -65,7 +65,8 @@ function sceneMotionModelApply(state: any, id: string, values: any) {
 
 function sceneMotionModelPose(model: any, keys: string[]): any {
   const out: any = {};
-  for (const key of keys) out[key] = sceneNumber(model[key], key.startsWith("scale") || key === "opacity" ? 1 : 0);
+  const own = (key: string) => key === "opacity" ? sceneNumber(model.materialOverride?.opacity, 1) : key.startsWith("scale") ? 1 : 0;
+  for (const key of keys) out[key] = sceneNumber(model[key], own(key));
   return out;
 }
 
@@ -372,6 +373,9 @@ function sceneMotionPoser(state: any, seconds: number): (kind: string, list: any
       if (!Object.keys(values).length) continue;
       if (out === list) out = list.slice();
       if (values.opacity < 1 && (!record.blendMode || record.blendMode === "opaque")) values.blendMode = "alpha";
+      if (values.opacity < 1 && record.renderPass === "opaque" && !(record.alphaCutoff > 0) && sceneIsModelPart(state, record)) {
+        Object.assign(values, { renderPass: "alpha", depthWrite: undefined, _rigidMaterialProfileStable: false });
+      }
       out[i] = kind === "points" ? sceneMotionView(record, values) : { ...record, ...values };
     }
     return out;
@@ -382,9 +386,15 @@ function sceneModelObjects(state: any, id: string): any[] {
   return Array.from<any>(state.objects?.values() || []).filter(object => String(object.id).startsWith(id + "/"));
 }
 
+// An imported part has a render pass from its file, which its opacity can change.
+function sceneIsModelPart(state: any, record: any): boolean {
+  const id = String(record.id);
+  return id.includes("/") && [state.models, state.instancedGLBMeshes].some(list => (list || []).some((model: any) => model?.id && id.startsWith(model.id + "/")));
+}
+
 // sceneWriteMaterialValues writes values where the record's shader reads them:
 // uniforms for a shader of its own, else the standard material fields.
-function sceneWriteMaterialValues(record: any, values: any) {
+function sceneWriteMaterialValues(state: any, record: any, values: any) {
   if (record.shaderBackend || record.customVertex || record.customFragment || record.customVertexWGSL || record.customFragmentWGSL
       || record.materialKind === "custom" || record.kind === "custom") {
     // The bag is written in place, but model instances start out sharing one.
@@ -404,6 +414,10 @@ function sceneWriteMaterialValues(record: any, values: any) {
       }
       if (Array.isArray(value)) {
         value = "#" + value.slice(0, 3).map(part => Math.round(Math.min(1, Math.max(0, part)) * 255).toString(16).padStart(2, "0")).join("");
+      }
+      if (name === "opacity" && sceneIsModelPart(state, record)) {
+        sceneSetModelPartLook(record, { opacity: value });
+        continue;
       }
       record[name] = value;
       if (name === "opacity" && value < 1 && (!record.blendMode || record.blendMode === "opaque")) record.blendMode = "alpha";
@@ -434,7 +448,7 @@ function sceneMotionMaterial(state: any, ref: string, name: string, value: any):
   for (const record of records) {
     if (!record) continue;
     const named = record.material && sceneMaterialLookup(state).get(record.material);
-    sceneWriteMaterialValues(named || record, { [name]: value });
+    sceneWriteMaterialValues(state, named || record, { [name]: value });
     // The drawn record must rebuild its profile when its named material changed.
     if (named) sceneMotionRevise(record);
     written = true;
@@ -462,7 +476,7 @@ function sceneMotionPatchUniforms(state: any, patch: any, uniforms: any, matched
   } else if (patch.target === "instancedMesh" || patch.target === "points") {
     records = [sceneFindById(state[patch.target === "points" ? "points" : "instancedMeshes"], id)].filter(Boolean);
   }
-  for (const record of records) sceneWriteMaterialValues(record, uniforms);
+  for (const record of records) sceneWriteMaterialValues(state, record, uniforms);
   return matched ? 0 : records.length ? 1 : 0;
 }
 

@@ -357,12 +357,12 @@ func TestScene3DMotionModelsAndIR(t *testing.T) {
 	}
 }
 
-// Material animations play in the motion kernel, which the page loads here.
-func TestScene3DMotionMaterials(t *testing.T) {
-	root := e2eRepoRoot(t)
+// motionKernel builds the motion kernel and the script that a page runs it with.
+func motionKernel(t *testing.T) map[string][]byte {
+	t.Helper()
 	kernel := filepath.Join(t.TempDir(), "kernel.wasm")
 	build := exec.Command("go", "build", "-o", kernel, "./client/wasm")
-	build.Dir, build.Env = root, append(os.Environ(), "GOOS=js", "GOARCH=wasm", "GOWORK=off")
+	build.Dir, build.Env = e2eRepoRoot(t), append(os.Environ(), "GOOS=js", "GOARCH=wasm", "GOWORK=off")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build the kernel: %v\n%s", err, out)
 	}
@@ -376,6 +376,18 @@ func TestScene3DMotionMaterials(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return assets
+}
+
+const startMotionKernel = `(async () => {
+	await new Promise((resolve, reject) => document.head.append(Object.assign(document.createElement("script"), { src: "/wasm_exec.js", onload: resolve, onerror: reject })));
+	const go = new Go(), wasm = await (await fetch("/kernel.wasm")).arrayBuffer();
+	go.run((await WebAssembly.instantiate(wasm, go.importObject)).instance);
+})()`
+
+// Material animations play in the motion kernel, which the page loads here.
+func TestScene3DMotionMaterials(t *testing.T) {
+	root, assets := e2eRepoRoot(t), motionKernel(t)
 
 	cube := func(material scene.StandardMaterial, anim ...scene.MaterialUniformAnim) scene.Props {
 		return motionScene(scene.Mesh{ID: "cube", Geometry: scene.CubeGeometry{Size: 1.4}, Material: material, MaterialAnims: anim})
@@ -413,11 +425,7 @@ func TestScene3DMotionMaterials(t *testing.T) {
 			studio.browser.navigate(t, renderUpgradeServerWithAssets(t, root, page, assets)+"/")
 			studio.browser.eval(t, countLoadingScripts, nil)
 			studio.waitForFrame(t)
-			studio.browser.eval(t, `(async () => {
-				await new Promise((resolve, reject) => document.head.append(Object.assign(document.createElement("script"), { src: "/wasm_exec.js", onload: resolve, onerror: reject })));
-				const go = new Go(), wasm = await (await fetch("/kernel.wasm")).arrayBuffer();
-				go.run((await WebAssembly.instantiate(wasm, go.importObject)).instance);
-			})()`, nil)
+			studio.browser.eval(t, startMotionKernel, nil)
 			for _, c := range cases {
 				t.Run(c.name, func(t *testing.T) { studio.compare(t, c) })
 			}

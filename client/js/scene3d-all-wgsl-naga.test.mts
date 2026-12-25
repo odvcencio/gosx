@@ -623,6 +623,14 @@ function collectBatch1ShaderVariants(collected: CollectedShader[], backend: Retu
   const uv1Modules = collected.filter(({ label }) => label.includes("uv1oe"));
   assert.equal(uv1Modules.length, 4);
   assert.ok(uv1Modules.every(({ code }) => code.includes("@location(6) uv1: vec2f")));
+  // Vertex colors, alone and with the second UV set.
+  for (const code of ["c", "oec"]) uv1.gpuModules(device, ctx.WGSL_PBR_VERTEX, pbr, code, owner);
+  const colorModules = collected.filter(({ label }) => /color0|uv1oec/.test(label));
+  assert.equal(colorModules.length, 4);
+  for (const { label, code } of colorModules) {
+    assert.match(code, /@location\(5\)\s*instanceColor: vec4f/, label + " blends the color between corners");
+    if (/@vertex/.test(code)) assert.match(code, /@location\(10\) color0: vec4f,[\s\S]*out\.instanceColor = in\.color0;/, label);
+  }
 
   for (const [label, code] of Object.entries({
     "lobe-bake": vm.runInContext("WGSL_PBR_LOBE_BAKE", ctx),

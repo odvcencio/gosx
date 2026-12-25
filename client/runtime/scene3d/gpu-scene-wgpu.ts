@@ -2129,11 +2129,11 @@ function gpuSceneDeterminantSign(m: ArrayLike<number> | undefined): number {
 }
 
 // The raster passes cull back faces, assume counterclockwise front faces and
-// draw fixed positions. Everything else stays in the forward pass.
+// draw fixed positions without vertex colors. Everything else stays in the forward pass.
 function gpuSceneMeshRequiresForwardDraw(mesh: any, material: any): boolean {
   return Boolean(mesh.nonIndexed || mesh.skinned || mesh.skin || mesh._gosxWGPUElioSkinOutputBuffer ||
     mesh.morphTargets || mesh.computedMorph || mesh.vertices?.dynamic || mesh._crowdBatch || mesh._crowdSkin ||
-    mesh.cutaway || mesh.cut || mesh.wind || mesh.texture || mesh.overlay || mesh.depthWrite === false ||
+    mesh.cutaway || mesh.cut || mesh.wind || mesh.colors || mesh.vertices?.colors || mesh.texture || mesh.overlay || mesh.depthWrite === false ||
     mesh.doubleSided || mesh.kind === "sprite" || material?.doubleSided || material?.kind === "sprite" ||
     gpuSceneDeterminantSign(mesh.modelMatrix || mesh.model) < 0);
 }

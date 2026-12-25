@@ -87,7 +87,7 @@ void main() {
     if (any(lessThan(historyUV, vec2(0))) || any(greaterThan(historyUV, vec2(1)))) { fragColor = current; return; }
     vec4 historySample = texture(u_history, historyUV);
     vec4 bounded = clamp(vec4(toYCoCg(historySample.rgb), historySample.a), low, high);
-    vec3 history = fromYCoCg(bounded.rgb);
+    vec3 history = min(fromYCoCg(bounded.rgb), 65000.0);
     float motion = length((historyUV - v_uv) / texel);
     float change = abs(toYCoCg(history).x - toYCoCg(current.rgb).x);
     float reactive = max(maskReactive, waterAt(world.xyz) ? 0.75 : 0.0);

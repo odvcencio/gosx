@@ -698,6 +698,75 @@ test("mount model override plumbing applies alphaCutoff to raw and nested materi
   assert.strictEqual(normalized.material.alphaCutoff, 0.2);
 });
 
+test("a model's own opacity or blend mode chooses the pass that the file's alpha mode took", () => {
+  const context = createSceneCoreContext();
+  loadMaterialOverride(context);
+  const file = (pass: string) => ({ id: "quad", kind: "gltf-mesh", renderPass: pass, blendMode: pass, depthWrite: pass === "opaque", material: { kind: "standard", opacity: 1 } });
+  const routed = (raw: object, override: object) => callIn(context, "(() => {" +
+    "const object = normalizeSceneObject(sceneApplyMaterialOverride(" + JSON.stringify(raw) + ", { materialOverride: " + JSON.stringify(override) + " }), 0);" +
+    "return [object.renderPass, object.blendMode, object.depthWrite].join();" +
+    "})()");
+  const mesh = (material: object) => routed({ id: "quad", kind: "gltf-mesh" }, material);
+  for (const material of [{ opacity: 0.5 }, { opacity: 0.5, blendMode: "alpha" }, { blendMode: "additive" }, { opacity: 0.5, blendMode: "additive" },
+    { opacity: 0.5, renderPass: "alpha" }, { opacity: 0.5, renderPass: "opaque" }, { renderPass: "additive" },
+    { opacity: 0.5, renderPass: "" }, { opacity: "var(--fade)" }] as { opacity?: number | string; blendMode?: string; renderPass?: string }[])
+    for (const pass of ["opaque", "alpha"]) {
+      if (pass === "alpha" && !material.blendMode && !material.renderPass) continue;
+      assert.equal(routed(file(pass), material), mesh(material), pass + " file with " + JSON.stringify(material));
+    }
+  // A cut-out file stays cut out, unless the model turns its cutoff off.
+  const cutOut = { ...file("opaque"), alphaCutoff: 0.5 };
+  for (const material of [{ opacity: 0.6 }, { blendMode: "alpha", opacity: 0.6 }])
+    assert.equal(routed(cutOut, material).split(",")[2], "true", JSON.stringify(material));
+  assert.equal(routed(cutOut, { opacity: 0.6, alphaCutoff: null }), mesh({ opacity: 0.6 }));
+  // Nothing else gives up the file's choice.
+  const opaque = "opaque,opaque,true", alpha = "alpha,alpha,false";
+  assert.equal(routed(file("opaque"), { color: "#ff0000" }), opaque);
+  assert.equal(routed(file("opaque"), { opacity: 1 }), opaque);
+  assert.equal(routed(file("alpha"), { opacity: 1 }), alpha);
+  assert.equal(routed(file("alpha"), { opacity: 0.5 }), alpha);
+  // Instances without a blend mode of their own keep the file's choice too.
+  const instances = (material: object) => JSON.stringify({ id: "row", src: "/leaves.glb", instances: [{ id: "one" }], ...material });
+  for (const [material, want] of [[{}, alpha], [{ materialKind: "standard", color: "#ff0000" }, alpha], [{ blendMode: "additive" }, "additive,additive,"]] as [object, string][])
+    assert.equal(callIn(context, "(() => {" +
+      "const [model] = sceneInstancedGLBMeshToModels(normalizeSceneInstancedGLBMeshEntry(" + instances(material) + ", 0), 0);" +
+      "const object = normalizeSceneObject(sceneApplyMaterialOverride(" + JSON.stringify(file("alpha")) + ", model), 0);" +
+      "return [object.renderPass, object.blendMode, object.depthWrite].join();" +
+      "})()"), want, JSON.stringify(material));
+});
+
+test("glass, ghost and glow on a model bring the look that they give a mesh", () => {
+  const context = createSceneCoreContext();
+  loadMaterialOverride(context);
+  const file = (pass: string, material: object) => ({ id: "quad", kind: "gltf-mesh", renderPass: pass, blendMode: pass, depthWrite: pass === "opaque",
+    material: { kind: "standard", opacity: 1, emissive: 1, emissiveColor: [0, 0, 0], emissiveMap: "", ...material } });
+  const look = (raw: object, model: string) => JSON.parse(callIn(context, "(() => {" +
+    "const object = normalizeSceneObject(sceneApplyMaterialOverride(" + JSON.stringify(raw) + ", " + model + "), 0);" +
+    "return JSON.stringify(['renderPass', 'blendMode', 'depthWrite', 'opacity', 'emissive', 'emissiveColor', 'emissiveMap', 'alphaCutoff', 'transmission', 'textureDescriptors'].map(key => object[key] ?? null));" +
+    "})()"));
+  const single = (material: object) => JSON.stringify({ materialOverride: material });
+  const instanced = (material: object) => "sceneInstancedGLBMeshToModels(normalizeSceneInstancedGLBMeshEntry(" +
+    JSON.stringify({ id: "row", src: "/quad.glb", instances: [{ id: "one" }], ...material }) + ", 0), 0)[0]";
+  const files = {
+    opaque: file("opaque", {}), "see-through": file("alpha", { opacity: 0.5 }), "cut out": file("opaque", { alphaCutoff: 0.5 }),
+    "dark lamp": file("opaque", { emissiveMap: "/lamp.png", textureDescriptors: { emissive: { src: "/lamp.png" } } }),
+    bottle: file("opaque", { transmission: 1 }),
+  };
+  for (const materialKind of ["glass", "ghost", "glow"])
+    for (const own of [{}, { opacity: 0.7 }, { opacity: 1 }, { emissive: 2 }, { emissiveColor: [1, 0, 0] }, { blendMode: "alpha" }, { alphaCutoff: 0.1 }]) {
+      const material = { materialKind, ...own }, mesh = look({ id: "quad", kind: "gltf-mesh" }, single(material));
+      for (const [name, raw] of Object.entries(files)) for (const model of [single, instanced])
+        assert.deepEqual(look(raw, model(material)), mesh, name + " file, " + model.name + ", " + JSON.stringify(material));
+    }
+  // Light that the file gives off itself stays, and so do the solid kinds.
+  const lamp = file("opaque", { emissive: 3, emissiveColor: [1, 0, 0], emissiveMap: "/lamp.png" });
+  assert.deepEqual(look(lamp, single({ materialKind: "glow" })).slice(0, 7), ["additive", "additive", null, 0.92, 3, [1, 0, 0], "/lamp.png"]);
+  assert.equal(look({ id: "box", kind: "box", emissive: 2 }, single({ materialKind: "glass" }))[4], 2, "without a color of its own");
+  assert.equal(look({ id: "box", kind: "box", emissive: 2, emissiveColor: "#ff0000" }, single({ materialKind: "glass" }))[4], 2, "with a color that is no array");
+  for (const materialKind of ["standard", "flat", "matte"])
+    assert.deepEqual(look(lamp, single({ materialKind })).slice(0, 7), ["opaque", "opaque", true, 1, 3, [1, 0, 0], "/lamp.png"], materialKind);
+});
+
 test("instanced GLB -> override chain preserves alphaCutoff masking end to end", () => {
   const context = createSceneCoreContext();
   loadMaterialOverride(context);

@@ -360,6 +360,21 @@ function sceneWebGLWarmupSelenaSurfaces(gl: WebGL2RenderingContext, cache: Map<s
   return sceneWebGLSelenaSurfaceStats(cache);
 }
 
+// Builders for the programs with a second UV set or vertex colors, which
+// asset-ext.ts picks by mesh and batch. many is set while the scene has more
+// lights than the plain shader takes.
+function sceneWebGLVariantCreators(lobeResources: any): any {
+  const creators: any = {
+    many: false, usable: scenePBRUsableProgramInfo, lobeFragment: sceneWebGLPBRLobeFragment, skinned: createScenePBRSkinnedProgram,
+    base: (gl: any, detail: boolean, variant: any) => createScenePBRProgram(gl, detail, variant, false, creators.many ? "clustered" : null),
+    instanced: (gl: any, detail: boolean, variant: any) => createScenePBRInstancedProgram(gl, false, detail, false, variant),
+    crowd: (gl: any, detail: boolean, variant: any) => createScenePBRInstancedProgram(gl, true, detail, false, variant),
+    motion: (gl: any, detail: boolean, variant: any) => createScenePBRCrowdMotionProgram(gl, detail, false, variant),
+    lobes: (gl: any, material: any) => sceneWebGLMaterialHasPBRLobeMaps(material) && sceneWebGLPBRLobeBakeResources(gl, lobeResources),
+  };
+  return creators;
+}
+
 function sceneWebGLAuthoredProgram(gl: WebGL2RenderingContext, cache: Map<string, any>, material: any, skinned: boolean, ensureCustom: (material: any) => any, obj: any = null, creators: any = null): any {
   const surface = sceneWebGLSelenaSurfaceProgram(gl, cache, material, skinned);
   if (surface !== null) return surface;

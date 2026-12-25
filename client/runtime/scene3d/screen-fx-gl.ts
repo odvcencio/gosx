@@ -244,7 +244,7 @@ void main() {
     }
     glare /= float(near);
   }
-  fragColor = vec4(color.rgb + glare * max(u_params.x, 0.0), color.a);
+  fragColor = vec4(min(color.rgb + glare * max(u_params.x, 0.0), 65000.0), color.a);
 }`;
 
   // program compiles one fullscreen pass; null when the driver refuses it.

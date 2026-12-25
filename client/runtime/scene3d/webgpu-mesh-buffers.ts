@@ -259,13 +259,13 @@
     entry.lastSeenEpoch = meshState.retainedMeshAttributeEpoch;
     return entry;
   }
-  // Skinned UVs stay fixed. Share the two-component stream with retained draws,
-  // using one zero-filled buffer per stream when the mesh has no UVs.
-  function webGPUBindSkinnedUVBuffer(meshState: any, device: any, pass: any, slot: number, obj: any, count: number) {
+  // Skinned UVs, second UVs and colors stay fixed. Share the stream with retained
+  // draws, using one zero-filled buffer when the mesh has no UVs.
+  function webGPUBindSkinnedUVBuffer(meshState: any, device: any, pass: any, slot: number, obj: any, count: number, stream = "uvs", size = 2) {
     if (!(count > 0)) return false;
     var entry = webGPUDirectMeshEntry(meshState, obj);
-    var data = webGPUDirectAttribute(obj, "uvs", count, 2);
-    var key = data ? "uvs" : "uvs:default";
+    var data = webGPUDirectAttribute(obj, stream, count, size);
+    var key = data ? stream : "uvs:default";
     var record = entry.attributes[key];
     if (!data) data = record && record.data.length === count * 2 ? record.data : new Float32Array(count * 2);
     if (!record || record.data !== data) {
@@ -276,7 +276,7 @@
       var buffer = wgpuCreateTrackedBuffer(meshState, device, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, data.byteLength || 4);
       if (!buffer) return false;
       device.queue.writeBuffer(buffer, 0, data);
-      record = { buffer: buffer, data: data, components: 2, byteLength: data.byteLength };
+      record = { buffer: buffer, data: data, components: size, byteLength: data.byteLength };
       entry.attributes[key] = record;
       meshState.retainedMeshBufferStats.misses += 1;
       meshState.retainedMeshBufferStats.allocations += 1;
@@ -286,7 +286,7 @@
     } else {
       meshState.retainedMeshBufferStats.hits += 1;
     }
-    pass.setVertexBuffer(slot, record.buffer, 0, Math.max(4, count * 2 * 4));
+    pass.setVertexBuffer(slot, record.buffer, 0, Math.max(4, count * size * 4));
     return true;
   }
   // Direct meshes share uint32 indices by revision or skinned array identity.

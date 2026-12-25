@@ -704,7 +704,7 @@ test("WebGL2 UBOs, direct-VAO UV1, Selena v3 overrides, color0/uv1 safeDispose, 
 
   // 2. WebGL2 backend checks: color0 + uv1 safeDispose, direct-VAO UV1, Selena v3 overrides, std140 UBOs
   assert.match(webglSrc, /safeDispose[\s\S]{0,120}\["uv1",\s*"color0"\]|safeDispose[\s\S]{0,120}color0[\s\S]{0,120}uv1/);
-  assert.match(webglSrc, /a_uv1/);
+  assert.match(webglSrc, /uvs1:uv1:2 colors:color0:4/, "a mesh's vertex array keeps the second UV set and the vertex colors");
   assert.match(webglSrc, /layout\(std140\)\s+uniform\s+SceneFrameUBO/);
   assert.match(webglSrc, /layout\(std140\)\s+uniform\s+SceneMaterialUBO/);
   assert.match(webglSrc, /layout\(std140\)\s+uniform\s+SceneLightsUBO/);

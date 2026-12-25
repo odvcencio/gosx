@@ -61,7 +61,7 @@ test("WebGL detail is a cached compile variant with nil source unchanged", () =>
   assert.equal(c.sceneWebGLDetailFragment(base, null), base);
   // Lock the base source alongside the nil-variant equality check. The browser
   // comparison also renders height and optical maps with and without detail.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "ec9db08e5c8508f83958043c023b938c6ad8c087cc8cd2bab1c158181140b5b4");
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "354c5845db763102eac1f13b9f6a5bd5764d9873983a88b140c55c8a9ed6ce91");
   const shader = c.sceneWebGLDetailFragment(base, true);
   const glWithUnits = (units: number) => ({ MAX_TEXTURE_IMAGE_UNITS: 1, getParameter: () => units });
   assert.match(c.scenePBRFragmentSourceForContext(glWithUnits(16), base), /#define GOSX_HDR_IBL 1/);
@@ -96,7 +96,7 @@ test("WebGPU detail preserves the nil shader and uses a separate array binding",
   assert.equal(c.sceneWebGPUDetailFragment(base, null), base);
   // Keep the full PBR program stable when the detail atlas is absent.
   // Wave 45 updates the base WGSL PBR source; nil detail still leaves it byte-identical.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "fd31cd99f728106e083a686ee5cb8520498b23809298187c92b946467b30ad6f");
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "8ae684dd43d071b168085f047628e9a97478020e68f465794f4e512e69ec062a");
   const shader = c.sceneWebGPUDetailFragment(base, true);
   assert.match(shader, /textureSampleGrad\(detailAtlas/);
   assert.match(shader, /@group\(2\) @binding\(1\) var detailAtlas: texture_2d_array/);

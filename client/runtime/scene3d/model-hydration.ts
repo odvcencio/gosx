@@ -70,8 +70,21 @@ function createSceneModelHydration(host: any, ...values: any[]) {
     next[key] = override[sourceKey];
     if (material) material[key] = override[sourceKey];
   }
+  // Glass, ghost and glow are see-through by themselves. What the author leaves
+  // open comes from the kind, as on a mesh, and not from the file: undefined
+  // makes normalizeSceneObject take the kind's default. The file's cutoff would
+  // cut the faint surface away. Light that the file gives off itself stays.
+  function sceneSeeThroughOverride(raw: any, override: any) {
+    if (!["glass", "ghost", "glow"].includes(override?.materialKind)) return override;
+    const open: any = { opacity: undefined, blendMode: undefined, alphaCutoff: null, transmission: undefined };
+    const light = sceneObjectMaterialValue(raw, "emissiveColor");
+    if (!(Array.isArray(light) ? light.some((channel: number) => channel > 0) : sceneObjectMaterialValue(raw, "emissive") > 0)) {
+      Object.assign(open, { emissive: undefined, emissiveColor: undefined, emissiveMap: "" });
+    }
+    return Object.assign(open, override);
+  }
   function sceneApplyMaterialOverride(raw: any, model: any) {
-    const override = sceneModelMaterialOverrideSource(model);
+    const own = sceneModelMaterialOverrideSource(model), override = sceneSeeThroughOverride(raw, own);
     if (!override) return raw && typeof raw === "object" ? Object.assign({}, raw) : {};
     const next = raw && typeof raw === "object" ? Object.assign({}, raw) : {};
     const material = next.material && typeof next.material === "object" ? Object.assign({}, next.material) : null;
@@ -84,6 +97,15 @@ function createSceneModelHydration(host: any, ...values: any[]) {
     if (namedMaterialOverride) next.material = override.material.trim();
     for (let index = 0; index < SCENE_MATERIAL_OVERRIDE_BEFORE_CUTOFF_KEYS.length; index += 1) { const key = SCENE_MATERIAL_OVERRIDE_BEFORE_CUTOFF_KEYS[index]; sceneAssignMaterialOverride(next, material, key, key, override); }
     if (override.alphaCutoff !== undefined) sceneAssignMaterialOverride(next, material, "alphaCutoff", "alphaCutoff", override);
+    // The loader takes pass, blend mode and depth write from the file's alpha
+    // mode. A model's own pass, blend mode, or opacity on an opaque file
+    // chooses them again, as on a mesh. A cut-out file stays cut out.
+    if (override !== own || !(sceneObjectMaterialValue(next, "alphaCutoff") > 0) && (override.renderPass || override.blendMode ||
+        (raw?.renderPass === "opaque" && override.opacity != null && !(override.opacity >= 1)))) {
+      if (!override.renderPass) delete next.renderPass;
+      if (!override.blendMode) delete next.blendMode;
+      delete next.depthWrite;
+    }
     const unlitOverride = sceneBool(override.unlit, undefined);
     if (unlitOverride !== undefined) { next.unlit = unlitOverride; if (material) material.unlit = unlitOverride; }
     for (let index = 0; index < SCENE_MATERIAL_OVERRIDE_AFTER_UNLIT_KEYS.length; index += 1) { const key = SCENE_MATERIAL_OVERRIDE_AFTER_UNLIT_KEYS[index]; sceneAssignMaterialOverride(next, material, key, key, override); }
@@ -618,7 +640,7 @@ function createSceneModelHydration(host: any, ...values: any[]) {
         count: vertexCount,
         positions: vertices.positions instanceof Float32Array ? new Float32Array(vertices.positions) : sceneTypedFloatArray(vertices.positions),
         normals: vertices.normals instanceof Float32Array ? new Float32Array(vertices.normals) : sceneTypedFloatArray(vertices.normals),
-        uvs: vertices.uvs instanceof Float32Array ? new Float32Array(vertices.uvs) : sceneTypedFloatArray(vertices.uvs), uvs1: vertices.uvs1 instanceof Float32Array ? new Float32Array(vertices.uvs1) : null,
+        uvs: vertices.uvs instanceof Float32Array ? new Float32Array(vertices.uvs) : sceneTypedFloatArray(vertices.uvs), uvs1: vertices.uvs1 instanceof Float32Array ? new Float32Array(vertices.uvs1) : null, colors: vertices.colors instanceof Float32Array ? new Float32Array(vertices.colors) : null,
         tangents: vertices.tangents instanceof Float32Array ? new Float32Array(vertices.tangents) : sceneTypedFloatArray(vertices.tangents),
         joints: vertices.joints instanceof Float32Array ? new Float32Array(vertices.joints) : sceneTypedFloatArray(vertices.joints),
         weights: vertices.weights instanceof Float32Array ? new Float32Array(vertices.weights) : sceneTypedFloatArray(vertices.weights),
@@ -634,7 +656,7 @@ function createSceneModelHydration(host: any, ...values: any[]) {
           return sceneMatrixTransformInto({}, modelMatrix, x, y, z, 4, true);
         }),
         normals: transformedNormals,
-        uvs: vertices.uvs instanceof Float32Array ? new Float32Array(vertices.uvs) : sceneTypedFloatArray(vertices.uvs), uvs1: vertices.uvs1 instanceof Float32Array ? new Float32Array(vertices.uvs1) : null,
+        uvs: vertices.uvs instanceof Float32Array ? new Float32Array(vertices.uvs) : sceneTypedFloatArray(vertices.uvs), uvs1: vertices.uvs1 instanceof Float32Array ? new Float32Array(vertices.uvs1) : null, colors: vertices.colors instanceof Float32Array ? new Float32Array(vertices.colors) : null,
         tangents: sceneModelTransformTangents(vertices.tangents, transformedNormals, model, modelOrientation),
         joints: vertices.joints instanceof Float32Array ? new Float32Array(vertices.joints) : sceneTypedFloatArray(vertices.joints),
         weights: vertices.weights instanceof Float32Array ? new Float32Array(vertices.weights) : sceneTypedFloatArray(vertices.weights),
@@ -1263,7 +1285,7 @@ function createSceneModelHydration(host: any, ...values: any[]) {
       lights: [] as any[],
       modelAnimations: [] as any[],
       modelSkins: [] as any[],
-      rigidInstanceModel: null as any,
+      tint: undefined as Float32Array | null | undefined, rigidInstanceModel: null as any,
     };
     const stageState = {
       _modelAnimations: staged.modelAnimations,
@@ -1347,6 +1369,7 @@ function createSceneModelHydration(host: any, ...values: any[]) {
         staged.rigidInstanceModel = instanceModel;
         return { ok: true, staged };
       }
+      const tint = staged.tint = sceneInstancedGLBTints.get(model) || null;
       const rigidInstance = (model.static !== true || model._instancedGLB === true) &&
         !sceneModelHasSkins(asset.skins) && !sceneModelHasWeightAnimations(asset) && !sceneModelHasNodeAnimations(asset) &&
         !asset.points.length && !asset.labels.length && !asset.sprites.length && !asset.html.length && !asset.lights.length &&
@@ -1371,6 +1394,7 @@ function createSceneModelHydration(host: any, ...values: any[]) {
         if (!object) {
           continue;
         }
+        if (tint && object.vertices) sceneTintModelObject(object, tint);
         if (rigidInstance) {
           const shared = sceneRigidPrimitiveGeometry.get(asset.objects[i].vertices);
           object.vertices = shared;
@@ -1444,6 +1468,17 @@ function createSceneModelHydration(host: any, ...values: any[]) {
     }
   }
 
+  // The color of an instance outside a crowd goes into the colors of its objects,
+  // multiplied in linear light as a crowd's shader does it.
+  function sceneTintModelObject(object: any, tint: Float32Array) {
+    if (/var\(/.test(object.color)) return;
+    const base = window.__gosx_scene3d_api.sceneColorRGBA(object.color, [1, 1, 1, 1]);
+    object.color = "rgb(" + [0, 1, 2].map(function(at) {
+      const linear = tint[at] * (base[at] <= 0.04045 ? base[at] / 12.92 : ((base[at] + 0.055) / 1.055) ** 2.4);
+      return Math.round(255 * (linear <= 0.0031308 ? linear * 12.92 : 1.055 * linear ** (1 / 2.4) - 0.055));
+    }).join(", ") + ")";
+  }
+
   // A skinned or animated model whose declaration did not change keeps its staged objects and playback
   // record through the next generation. Restaging it copies its streams again, makes new objects the
   // renderers upload again, and restarts its clip, all for a model nothing touched: a venue or crowd
@@ -1479,11 +1514,11 @@ function createSceneModelHydration(host: any, ...values: any[]) {
       if (animated && sceneReusableAnimatedModelHydration(animated, state)) return { ok: true, staged: animated, reused: true };
       const key = staticKeys[modelIndex];
       const cached = key && previousStaticModels && previousStaticModels.get(key);
-      if (cached && sceneReusableStaticModelHydration(cached, state)) {
+      if (cached && sceneReusableStaticModelHydration(cached, state) && sceneKeepsModelTint(cached, model)) {
         return { ok: true, staged: cached };
       }
       const rigid = rigidKeys[modelIndex] && previousRigidInstances && previousRigidInstances.get(rigidKeys[modelIndex]);
-      if (sceneReusableRigidInstance(rigid, state)) {
+      if (sceneReusableRigidInstance(rigid, state) && sceneKeepsModelTint(rigid, model)) {
         const matrix = new Float32Array(sceneModelTransformMatrix(model));
         // Keep the live wrappers and their material/cache identities when
         // another actor spawns or dies. Defer pose mutation until the entire
@@ -1658,6 +1693,12 @@ function createSceneModelHydration(host: any, ...values: any[]) {
     }, counts));
     return sceneModelHydrationOutcome(counts, generation, "committed", true, false, "");
   }
+  // Such an instance needs new objects for a new color. A crowd's agents, whose
+  // stage has no tint, take one without them.
+  function sceneKeepsModelTint(staged: any, model: any) {
+    return staged.tint === undefined || String(staged.tint) === String(sceneInstancedGLBTints.get(model) || null);
+  }
+
   return { loadSceneModelAsset, instantiateObject: sceneInstantiateModelObject, stage: sceneStageModelHydration, hydrateGeneration, withAssetFit: sceneModelWithAssetFit };
 }
 

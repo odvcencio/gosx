@@ -939,7 +939,7 @@ interface HairSSSIntegrationDescriptor {
     "    let depthDelta = max(0.0, (1.0 - abs(dot(T, L))) * 0.45 + max(0.0, dot(vec3f(0.0, 1.0, 0.0) - in.worldPos, L)) * 0.35);",
     "    let shadow = hairDeepOpacityShadow(vec4f(0.25, 0.5, 0.75, 1.0), depthDelta, hair.roughness.z);",
     "    let col = bsdf * hair.sunColor.rgb * shadow * hair.roughness.w + exp(-hair.absorption.rgb) * 0.06;",
-    "    return vec4f(col, 1.0);",
+    "    return vec4f(min(col, vec3f(65000.0)), 1.0);",
     "}",
   ].join("\n");
 
@@ -1013,7 +1013,7 @@ interface HairSSSIntegrationDescriptor {
         color = mix(1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055, color * 12.92, vec3(lessThanEqual(color, vec3(0.0031308))));
       }
     }
-    fragColor = vec4(color, 1.0);
+    fragColor = vec4(min(color, 65000.0), 1.0);
     fragSpecular = vec4(0.0);
   }`;
 
@@ -1255,7 +1255,7 @@ interface HairSSSIntegrationDescriptor {
     "        }",
     "        if (flags > 1u && receives) { total = before + (total - before) * ltcShadow((flags >> 1u) - 1u, P + (N + normalize(center - P)) * 0.02); }",
     "    }",
-    "    textureStore(outputColorTex, px, vec4f(max(baseCol.rgb + total, vec3f(0.0)), baseCol.a));",
+    "    textureStore(outputColorTex, px, vec4f(clamp(baseCol.rgb + total, vec3f(0.0), vec3f(65000.0)), baseCol.a));",
     "}",
   ].join("\n");
 

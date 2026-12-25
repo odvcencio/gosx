@@ -870,6 +870,7 @@
       uvs: sceneMeshSnapshotAttribute(uvs, count, [0, 0], snapshot),
       // Optional second UV set (TEXCOORD_1) for occlusion and emissive maps.
       uvs1: item.uvs1 && item.uvs1.length >= count * 2 ? sceneNormalizeMeshFloatArray(item.uvs1, 2).slice(0, count * 2) : null,
+      colors: item.colors && item.colors.length >= count * 4 ? sceneNormalizeMeshFloatArray(item.colors, 4).slice(0, count * 4) : null,
       tangents: sceneMeshSnapshotAttribute(tangents, count, [1, 0, 0, 1], snapshot),
       joints: joints.length >= count * 4 ? joints.slice(0, count * 4) : new Float32Array(0),
       weights: weights.length >= count * 4 ? weights.slice(0, count * 4) : new Float32Array(0),
@@ -1926,11 +1927,8 @@
           ? clamp01(sceneNumber(current.occlusionStrength, 1))
           : undefined),
       ...sceneMaterialUVSets(sceneObjectMaterialValue(raw, "occlusionTexCoord") ?? current.occlusionTexCoord, sceneObjectMaterialValue(raw, "emissiveTexCoord") ?? current.emissiveTexCoord),
-      blendMode: normalizeSceneMaterialBlendMode(
-        sceneObjectMaterialHasValue(raw, "blendMode") ? sceneObjectMaterialValue(raw, "blendMode") : current.blendMode,
-        materialKind || current.materialKind || "flat",
-        sceneNumber(sceneObjectMaterialValue(raw, "opacity"), sceneNumber(current.opacity, 1)),
-      ),
+      // Without a blend mode of its own, the batch keeps the one of its file.
+      blendMode: sceneObjectMaterialHasValue(raw, "blendMode") ? sceneObjectMaterialValue(raw, "blendMode") : current.blendMode,
       roughness: sceneObjectMaterialHasValue(raw, "roughness") ? sceneNumberOrCSSVar(sceneObjectMaterialValue(raw, "roughness"), sceneNumber(current.roughness, 0.5)) : current.roughness,
       metalness: sceneObjectMaterialHasValue(raw, "metalness") ? sceneNumberOrCSSVar(sceneObjectMaterialValue(raw, "metalness"), sceneNumber(current.metalness, 0)) : current.metalness,
       ior: sceneObjectMaterialHasValue(raw, "ior")
@@ -5673,6 +5671,9 @@
     const key = sceneObjectKey(objectID);
     const current = state.objects.get(key);
     if (current) {
+      // A part of a fading model starts from the look that it has of its own.
+      const own = current._ownLook;
+      const relooked = own && patch && ["opacity", "blendMode", "renderPass", "depthWrite", "material"].some(name => name in patch);
       const colorOnly = sceneColorOnlyPatchColor(patch);
       const colorFastPath = colorOnly !== null && sceneColorOnlyPatchEligible(current);
       const next = colorFastPath
@@ -5688,7 +5689,8 @@
         : sceneObjectFromPayload(objectID, {
             geometry: current.kind,
             props: patch || {},
-          }, current);
+          }, relooked ? { ...current, opacity: own.opacity, ...own.look } : current);
+      if (own) next._ownLook = relooked ? { share: own.share } : own;
       if (colorFastPath) sceneColorPatchProvenance.add(next);
       if (next.vertices === current.vertices) {
         // Normalization produces a new record even for a label/turn change.
@@ -5698,6 +5700,8 @@
           const record = cache.get(current);
           if (record) cache.set(next, record);
         }
+        // The part still follows its model.
+        if (current._modelLocalVertices) next._modelLocalVertices = current._modelLocalVertices;
       }
       if (next) {
         // The material profile cache validates itself against the object's
@@ -7287,12 +7291,13 @@
     record.epoch = sceneRigidImportedBatchEpoch;
     // Appearance replacement can create new immutable material keys for one
     // shared primitive. Bound the stable-ID cache while preserving ordinary
-    // wave disappearance/repopulation identity for the recent working set.
+    // wave disappearance/repopulation identity for the recent working set,
+    // which can be larger when each instance has a color of its own.
     if (records.size > 32) {
       let oldestKey = null;
-      let oldestEpoch = Number.POSITIVE_INFINITY;
+      let oldestEpoch = sceneRigidImportedBatchEpoch - 1;
       for (const [candidateKey, candidate] of records) {
-        if (candidateKey !== key && candidate.epoch < oldestEpoch) {
+        if (candidate.epoch < oldestEpoch) {
           oldestKey = candidateKey;
           oldestEpoch = candidate.epoch;
         }
@@ -8661,10 +8666,12 @@
       sceneReserveWorldMeshAttributes(bundle, bakedVertexCount);
     }
     if (!cacheEligible) sceneDropWorldBakedGeometryCache(object);
-    // Occlusion and emissive maps on TEXCOORD_1 read this per-object stream. It
-    // follows the same corner order as the world stream: index dereference and
-    // the mirrored-winding swap. The renderers bind it with the object.
-    const uvs1Out = !cachedGeometry && vertices.uvs1 ? new Float32Array(bakedVertexCount * 2) : null;
+    // Occlusion and emissive maps on TEXCOORD_1 and vertex colors read these
+    // per-object streams. They follow the same corner order as the world stream:
+    // index dereference and the mirrored-winding swap. The renderers bind them
+    // with the object.
+    const extraStreams = cachedGeometry ? [] : [["uvs1", 2], ["colors", 4]].filter(([name]) => vertices[name])
+      .map(([name, width]) => ({ name, width, source: vertices[name], out: new Float32Array(bakedVertexCount * width) }));
     if (cachedGeometry) {
       // Cached attributes already have the final Float32 representation.
       // Backends without direct world views receive their own aggregate copy.
@@ -8757,12 +8764,13 @@
         sceneMeshVertexUVInto(uvs[0], vertices, source0);
         sceneMeshVertexUVInto(uvs[1], vertices, source1);
         sceneMeshVertexUVInto(uvs[2], vertices, source2);
-        if (uvs1Out) {
-          const u1 = vertices.uvs1;
-          const o1 = meshVertexCount * 2;
-          uvs1Out[o1] = u1[source0 * 2]; uvs1Out[o1 + 1] = u1[source0 * 2 + 1];
-          uvs1Out[o1 + 2] = u1[source1 * 2]; uvs1Out[o1 + 3] = u1[source1 * 2 + 1];
-          uvs1Out[o1 + 4] = u1[source2 * 2]; uvs1Out[o1 + 5] = u1[source2 * 2 + 1];
+        for (const { width, source, out } of extraStreams) {
+          const at = meshVertexCount * width;
+          for (let c = 0; c < width; c += 1) {
+            out[at + c] = source[source0 * width + c];
+            out[at + width + c] = source[source1 * width + c];
+            out[at + 2 * width + c] = source[source2 * width + c];
+          }
         }
 
         for (let index = 0; index < 3; index += 1) {
@@ -8865,7 +8873,7 @@
       vertexOffset: meshVertexOffset,
       vertexCount: meshVertexCount,
     });
-    if (uvs1Out) meshRecord.uvs1 = meshVertexCount * 2 === uvs1Out.length ? uvs1Out : uvs1Out.subarray(0, meshVertexCount * 2);
+    for (const { name, width, out } of extraStreams) meshRecord[name] = out.subarray(0, meshVertexCount * width);
     if (cachedView) {
       // These vertices already include the authored transform, index expansion
       // and mirrored winding. Use the ordinary direct draw contract with an

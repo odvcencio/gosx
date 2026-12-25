@@ -159,7 +159,7 @@ const SCENE_OCEAN_FRAGMENT_GLSL = [
   "color = mix(1.055 * pow(c, vec3(1. / 2.4)) - 0.055, c * 12.92, lessThanEqual(c, vec3(0.0031308))) * alpha;",
   "}",
   "//GOSX_REFLECTION_APPLY",
-  "  fragColor = vec4(color, alpha);",
+  "  color = min(color, 65000.);", "  fragColor = vec4(color, alpha);",
   "}",
 ].join("\n");
 
