@@ -13,48 +13,29 @@ interface SceneCommandHost extends SceneMountHost {
 function createSceneCommands(host: SceneCommandHost) {
   const { mount, props, sceneState, adaptiveQuality, camera, scheduleRender } = host;
 
-  // The hydration outcome of commands that had no model to load.
-  function committed() {
-    return Promise.resolve({
-      generation: Math.max(0, Math.floor(sceneNumber(sceneState._modelHydrationGeneration, 0))),
-      committed: true,
-      stale: false,
-    });
-  }
-
-  function applyFullModels(models: any) {
-    const result = applySceneCommands(sceneState, [{ kind: 10, data: { models } }]);
-    host.changed("progressive-models");
-    if (result && typeof result.then === "function") {
-      scheduleRender("progressive-models");
-      return result.then(function(outcome: any) {
-        scheduleRender("progressive-models-hydrated");
-        return sceneModelHydrationOutcomeDetail(outcome) || outcome;
-      });
-    }
-    scheduleRender("progressive-models");
-    return committed();
+  // Exchange model records that are normalized already, and load their files.
+  async function applyModels(models: any, reason: string) {
+    sceneState.models = models;
+    const hydration = sceneRehydrateModelsAfterCommand(sceneState);
+    host.changed(reason);
+    scheduleRender(reason);
+    const outcome = await hydration;
+    scheduleRender(reason + "-hydrated");
+    return outcome;
   }
 
   // Load the full models once the preview is drawn.
   function followModels(initialHydration: any) {
-    return scheduleSceneProgressiveModelLifecycle(sceneState, mount, initialHydration, applyFullModels, {
+    return scheduleSceneProgressiveModelLifecycle(sceneState, mount, initialHydration, applyModels, {
       canRender: host.canRender,
       renderTimeoutMS: sceneNumber(props && props.progressiveModelRenderTimeoutMS, 2000),
-      restorePreview(models: any) {
-        sceneState.models = models;
-        applySceneCommands(sceneState, [{ kind: 10, data: { models } }]);
-        scheduleRender("progressive-models-restore-preview");
-      },
     });
   }
 
   // Apply one batch of scene commands to the mounted scene.
   function apply(commands: any, reason: string) {
     const setModelsCommands = Array.isArray(commands) && commands.some((command: any) => command?.kind === 10);
-    if (setModelsCommands) {
-      cancelSceneProgressiveModelLifecycle(sceneState);
-    }
+    if (setModelsCommands) cancelSceneProgressiveModelLifecycle(sceneState, true);
     // A camera command that carries TransitionMS eases; the rest of the batch applies as usual.
     const eased = sceneSplitEasedCamera(commands);
     if (eased) commands = eased.rest;
@@ -64,19 +45,13 @@ function createSceneCommands(host: SceneCommandHost) {
     if (eased) camera.move(eased.camera, reason);
     if (postSource !== sceneState._adaptiveSourcePostEffects) sceneApplyAdaptivePostFX(sceneState, adaptiveQuality);
     host.changed(reason);
+    if (setModelsCommands) followModels(result);
+    scheduleRender(reason);
     if (result && typeof result.then === "function") {
-      scheduleRender(reason);
       return result.then(function() {
         scheduleRender(reason + "-async");
-        if (setModelsCommands) {
-          followModels(result);
-        }
         return { applied: true };
       });
-    }
-    scheduleRender(reason);
-    if (setModelsCommands) {
-      followModels(committed());
     }
     return Promise.resolve({ applied: true });
   }

@@ -96,16 +96,15 @@
     }
   }
 
-  function publishSceneProgressiveModelStatus(mount: any, status: any, detail?: any) {
+  function publishSceneProgressiveModelStatus(mount: any, status: string, entry: any, error?: any) {
     if (!mount) return;
-    const source = detail && typeof detail === "object" ? detail : {};
     const eventDetail = {
-      status: String(status || ""),
-      modelID: String(source.modelID || ""),
-      modelIndex: Math.max(0, Math.floor(sceneNumber(source.modelIndex, 0))),
-      previewSrc: String(source.previewSrc || ""),
-      fullSrc: String(source.fullSrc || ""),
-      error: source.error ? String(source.error) : "",
+      status,
+      modelID: String(entry?.model.id || ""),
+      modelIndex: entry?.index || 0,
+      previewSrc: String(entry?.model.previewSrc || ""),
+      fullSrc: String(entry?.model.fullSrc || ""),
+      error: error ? String(error) : "",
     };
     setAttrValue(mount, "data-gosx-scene3d-progressive-model-status", eventDetail.status);
     setAttrValue(mount, "data-gosx-scene3d-progressive-model-id", eventDetail.modelID);
@@ -117,24 +116,18 @@
     }
   }
 
+  // A model that plays its exit transition keeps its preview.
   function sceneProgressiveModelEntries(models: any) {
     const entries = [];
     const source = Array.isArray(models) ? models : [];
     for (let index = 0; index < source.length; index += 1) {
       const model = source[index];
-      if (!model || model.progressive !== true || !model.previewSrc || !model.fullSrc) {
+      if (!model || model._motionExit || model.progressive !== true || !model.previewSrc || !model.fullSrc) {
         continue;
       }
       entries.push({ model, index });
     }
     return entries;
-  }
-
-  function sceneFullModelFromProgressive(model: any) {
-    const next = Object.assign({}, model);
-    next.src = String(model.fullSrc || "").trim();
-    next.progressive = false;
-    return next;
   }
 
   function sceneModelAssetHasContent(asset: any) {
@@ -150,42 +143,46 @@
       || (Array.isArray(asset.nodes) && asset.nodes.length > 0);
   }
 
-  function sceneModelHydrationOutcomeDetail(outcome: any, expectedGeneration?: any) {
-    if (Array.isArray(outcome)) {
-      const entries = outcome.filter(function(entry) { return entry && typeof entry === "object"; });
-      const expected = Math.max(0, Math.floor(sceneNumber(expectedGeneration, 0)));
-      const committed = entries.filter(function(entry) {
-        return entry.committed === true && entry.stale !== true && (expected <= 0 || Number(entry.generation) === expected);
-      });
-      const source = committed.length ? committed : entries;
-      return source.sort(function(a, b) {
-        return Math.max(0, Math.floor(sceneNumber(b.generation, 0))) - Math.max(0, Math.floor(sceneNumber(a.generation, 0)));
-      })[0] || null;
-    }
-    return outcome && typeof outcome === "object" ? outcome : null;
-  }
-
-  function sceneCreateProgressiveModelToken(state: any, models: any, previewGeneration?: any) {
-    if (!state) return null;
-    const token = {
-      id: Math.max(0, Math.floor(sceneNumber(state._modelProgressiveTokenID, 0))) + 1,
-      models,
-      previewGeneration: Math.max(0, Math.floor(sceneNumber(previewGeneration, state._modelHydrationGeneration))),
-      fullGeneration: 0,
+  function sceneCreateProgressiveModelToken(state: any) {
+    return state._modelProgressiveToken = {
       cancelled: false,
       resolveRender: null as any,
       renderTimeout: null as any,
     };
-    state._modelProgressiveTokenID = token.id;
-    state._modelProgressiveToken = token;
-    return token;
+  }
+
+  // The loads of full files belong to the scene and not to one run, so that
+  // SetModels doesn't start a download again that the new models need as well.
+  // They have a signal of their own, because commands which hydrate the models
+  // again abort the loads of the hydration before. And they have a scope of
+  // their own, because four loads that run in one scope hold up all others.
+  function sceneProgressiveModelLoad(state: any, model: any) {
+    const loads: Map<string, AbortController> = state._modelProgressiveLoads ||= new Map(), key = sceneProgressiveModelKey(model);
+    if (!loads.has(key)) loads.set(key, new AbortController());
+    return { signal: loads.get(key)!.signal, scope: loads };
+  }
+
+  // A model with morph weights of its own loads another copy of the file.
+  function sceneProgressiveModelKey(model: any): string {
+    return model.fullSrc + (model.morphWeights ? " morph" : "");
+  }
+
+  // Aborts the loads that none of these entries needs.
+  function sceneKeepProgressiveModelLoads(state: any, entries: any[]) {
+    for (const [key, load] of state._modelProgressiveLoads || []) {
+      if (entries.some((entry) => sceneProgressiveModelKey(entry.model) === key)) continue;
+      state._modelProgressiveLoads.delete(key);
+      load.abort();
+    }
   }
 
   function sceneProgressiveModelTokenCurrent(state: any, token: any) {
     return Boolean(state && token && state._modelProgressiveToken === token && token.cancelled !== true);
   }
 
-  function cancelSceneProgressiveModelLifecycle(state: any) {
+  // The loads end as well, unless new models follow, which may need the same files.
+  function cancelSceneProgressiveModelLifecycle(state: any, modelsFollow = false) {
+    if (state && !modelsFollow) sceneKeepProgressiveModelLoads(state, []);
     if (!state || !state._modelProgressiveToken) return;
     state._modelProgressiveToken.cancelled = true;
     if (typeof state._modelProgressiveToken.resolveRender === "function") {
@@ -218,13 +215,7 @@
       }
       token.resolveRender = resolve;
       if (typeof canRender === "function" && !canRender()) {
-        publishSceneProgressiveModelStatus(mount, "full-pending-render", {
-          modelID: entry && entry.model ? entry.model.id : "",
-          modelIndex: entry ? entry.index : 0,
-          previewSrc: entry && entry.model ? entry.model.previewSrc : "",
-          fullSrc: entry && entry.model ? entry.model.fullSrc : "",
-          error: "render paused",
-        });
+        publishSceneProgressiveModelStatus(mount, "full-pending-render", entry, "render paused");
         return;
       }
       token.renderTimeout = setTimeout(function() {
@@ -235,146 +226,83 @@
           state._modelProgressiveToken = null;
         }
         token.cancelled = true;
-        publishSceneProgressiveModelStatus(mount, "full-render-timeout", {
-          modelID: entry && entry.model ? entry.model.id : "",
-          modelIndex: entry ? entry.index : 0,
-          previewSrc: entry && entry.model ? entry.model.previewSrc : "",
-          fullSrc: entry && entry.model ? entry.model.fullSrc : "",
-          error: "render wait timed out",
-        });
+        publishSceneProgressiveModelStatus(mount, "full-render-timeout", entry, "render wait timed out");
       }, Math.max(1, Math.floor(sceneNumber(timeoutMS, 2000))));
     });
   }
 
-  function scheduleSceneProgressiveModelLifecycle(state: any, mount: any, initialHydration: any, applyModels: any, options?: any) {
-    if (!state || typeof applyModels !== "function") return null;
-    const opts = options && typeof options === "object" ? options : {};
-    const canRender = typeof opts.canRender === "function" ? opts.canRender : null;
-    const renderTimeoutMS = Math.max(1, Math.floor(sceneNumber(opts.renderTimeoutMS, 2000)));
-    const restorePreview = typeof opts.restorePreview === "function" ? opts.restorePreview : null;
-    const models = Array.isArray(opts.models) ? opts.models : (Array.isArray(state.models) ? state.models : []);
-    const entries = sceneProgressiveModelEntries(models);
-    if (!entries.length) return null;
-    const previewGeneration = Math.max(0, Math.floor(sceneNumber(state._modelHydrationGeneration, 0)));
-    const variantScope = state._modelTextureVariantScope;
-    let token: any = null;
-    const lifecycle = Promise.resolve(initialHydration).then(function(outcome) {
-      const hydration = sceneModelHydrationOutcomeDetail(outcome, previewGeneration);
-      if (!hydration || hydration.committed !== true || hydration.stale === true || Number(hydration.generation) !== previewGeneration || state.models !== models) {
-        return null;
+  // Loads the full files of progressive models once their previews are in the
+  // scene, and then puts them in. Live commands go on meanwhile. A move changes
+  // the record in state.models and may hydrate the models again, an exit takes
+  // a model off the list, and SetModels cancels the token. So each step waits
+  // for the last hydration and reads the list anew.
+  async function scheduleSceneProgressiveModelLifecycle(state: any, mount: any, initialHydration: any, applyModels: any, options: any) {
+    // A command can bring models before the scene's first ones have loaded. Its own run counts then.
+    if (state._modelProgressiveToken) return;
+    const token = sceneCreateProgressiveModelToken(state);
+    const current = () => sceneProgressiveModelTokenCurrent(state, token);
+    const pending = () => state._motionWait || state._modelHydrationPromise;
+    const progressiveEntries = () => {
+      const entries = sceneProgressiveModelEntries(state.models);
+      sceneKeepProgressiveModelLoads(state, entries);
+      return entries;
+    };
+    let first: any = null;
+    try {
+      if (!state._motionWait) progressiveEntries();
+      await initialHydration;
+      while (pending()) await pending();
+      if (!current() || state._modelHydrationUncommitted) return;
+      const previews = progressiveEntries();
+      for (const entry of previews) {
+        publishSceneProgressiveModelStatus(mount, "preview-ready", entry);
+        if (!current()) return;
       }
-      token = sceneCreateProgressiveModelToken(state, models, previewGeneration);
-      if (!sceneProgressiveModelTokenCurrent(state, token)) {
-        return null;
-      }
-      entries.forEach(function(entry) {
-        publishSceneProgressiveModelStatus(mount, "preview-ready", {
-          modelID: entry.model.id,
-          modelIndex: entry.index,
-          previewSrc: entry.model.previewSrc,
-          fullSrc: entry.model.fullSrc,
-        });
-      });
-      return Promise.all(entries.map(function(entry) {
-        return loadSceneModelAsset(entry.model.fullSrc, mount, {
-          state,
-          generation: previewGeneration,
-          modelID: entry.model.id || "",
-          modelIndex: entry.index,
-          morphWeights: entry.model.morphWeights || null,
-          stage: "progressive-preload",
-          variantScope,
-        }).then(function(asset) {
-          if (!sceneModelAssetHasContent(asset)) {
-            publishSceneProgressiveModelStatus(mount, "full-preload-failed", {
-              modelID: entry.model.id,
-              modelIndex: entry.index,
-              previewSrc: entry.model.previewSrc,
-              fullSrc: entry.model.fullSrc,
-              error: "empty model asset",
-            });
-            return { ok: false, entry, error: "empty model asset" };
-          }
-          return { ok: true, entry, asset };
-        }, function(error) {
-          publishSceneProgressiveModelStatus(mount, "full-preload-failed", {
-            modelID: entry.model.id,
+      const loads = await Promise.all(previews.map(async function(entry) {
+        let error: any = "empty model asset";
+        try {
+          if (sceneModelAssetHasContent(await loadSceneModelAsset(entry.model.fullSrc, mount, {
+            state,
+            generation: state._modelHydrationGeneration,
+            ...sceneProgressiveModelLoad(state, entry.model),
+            modelID: entry.model.id || "",
             modelIndex: entry.index,
-            previewSrc: entry.model.previewSrc,
-            fullSrc: entry.model.fullSrc,
-            error: error && error.message ? error.message : error,
-          });
-          return { ok: false, entry, error };
-        });
-      }));
-    }).then(function(results) {
-      if (!sceneProgressiveModelTokenCurrent(state, token) || !Array.isArray(results) || !results.some(function(result) { return result && result.ok; })) {
-        return null;
-      }
-      const nextModels = models.map(function(model: any, index: any) {
-        const matched = results.find(function(result) {
-          return result && result.ok && result.entry && result.entry.index === index;
-        });
-        return matched ? sceneFullModelFromProgressive(model) : model;
-      });
-      const firstOK = results.find(function(result) { return result && result.ok; })!;
-      publishSceneProgressiveModelStatus(mount, "swap-issued", {
-        modelID: firstOK.entry.model.id,
-        modelIndex: firstOK.entry.index,
-        previewSrc: firstOK.entry.model.previewSrc,
-        fullSrc: firstOK.entry.model.fullSrc,
-      });
-      if (!sceneProgressiveModelTokenCurrent(state, token) || state.models !== models) {
-        return null;
-      }
-      const swapResult = applyModels(nextModels);
-      token.fullGeneration = Math.max(0, Math.floor(sceneNumber(state._modelHydrationGeneration, 0)));
-      return Promise.resolve(swapResult).then(function(outcome) {
-        const hydration = sceneModelHydrationOutcomeDetail(outcome, token.fullGeneration);
-        if (!sceneProgressiveModelTokenCurrent(state, token) || !hydration || hydration.committed !== true || hydration.stale === true || Number(hydration.generation) !== Number(token.fullGeneration)) {
-          if (restorePreview) {
-            restorePreview(models);
-          }
-          publishSceneProgressiveModelStatus(mount, "full-preload-failed", {
-            modelID: firstOK.entry.model.id,
-            modelIndex: firstOK.entry.index,
-            previewSrc: firstOK.entry.model.previewSrc,
-            fullSrc: firstOK.entry.model.fullSrc,
-            error: hydration && hydration.failureStage ? hydration.failureStage : "full hydration failed",
-          });
-          return null;
+            morphWeights: entry.model.morphWeights || null,
+            stage: "progressive-preload",
+            variantScope: state._modelTextureVariantScope,
+          }))) return entry;
+        } catch (cause: any) {
+          error = cause && cause.message ? cause.message : cause;
         }
-        return sceneProgressiveModelWaitForRender(state, token, mount, firstOK.entry, canRender, renderTimeoutMS).then(function(rendered) {
-          if (!rendered || !sceneProgressiveModelTokenCurrent(state, token)) {
-            return null;
-          }
-          const settled = firstOK;
-          state._modelProgressiveToken = null;
-          state._modelProgressiveLastSettledGeneration = token.fullGeneration;
-          token.cancelled = true;
-          token.resolveRender = null;
-          return settled;
-        });
-      }).then((settled: any): any => {
-        if (!settled) return null;
-        publishSceneProgressiveModelStatus(mount, "full-settled", {
-          modelID: settled.entry.model.id,
-          modelIndex: settled.entry.index,
-          previewSrc: settled.entry.model.previewSrc,
-          fullSrc: settled.entry.model.fullSrc,
-        });
+        if (current()) publishSceneProgressiveModelStatus(mount, "full-preload-failed", entry, error);
         return null;
+      }));
+      while (state._motionWait) await state._motionWait;
+      const loaded = loads.filter(Boolean);
+      first = loaded[0];
+      if (!first || !current()) return;
+      publishSceneProgressiveModelStatus(mount, "swap-issued", first);
+      if (!current()) return;
+      const modelsWith = (progressive: boolean) => state.models.map(function(model: any) {
+        return loaded.some((entry: any) => entry.model.id === model.id && entry.model.fullSrc === model.fullSrc)
+          ? Object.assign({}, model, { src: progressive ? model.previewSrc : model.fullSrc, progressive }) : model;
       });
-    }).catch(function(error) {
-      if (sceneProgressiveModelTokenCurrent(state, token)) {
-        publishSceneProgressiveModelStatus(mount, "full-preload-failed", {
-          error: error && error.message ? error.message : error,
-        });
+      let outcome = await applyModels(modelsWith(false), "progressive-models");
+      while (pending()) outcome = await pending() || outcome;
+      if (!current()) return;
+      if (state._modelHydrationUncommitted) {
+        applyModels(modelsWith(true), "progressive-models-restore-preview");
+        publishSceneProgressiveModelStatus(mount, "full-preload-failed", first, outcome?.failureStage || "full hydration failed");
+        return;
       }
-    });
-    return lifecycle;
+      const rendered = await sceneProgressiveModelWaitForRender(state, token, mount, first, options.canRender, options.renderTimeoutMS);
+      if (!rendered || !current()) return;
+      state._modelProgressiveToken = null;
+      publishSceneProgressiveModelStatus(mount, "full-settled", first);
+    } catch (error: any) {
+      if (first && current()) publishSceneProgressiveModelStatus(mount, "full-preload-failed", first, error && error.message ? error.message : error);
+    }
   }
-
 
   // Public prewarm hook for progressive single-engine upgrades (e.g. a boot
   // script that swaps a preview mount from a small preview GLB to the full

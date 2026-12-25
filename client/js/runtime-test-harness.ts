@@ -1242,6 +1242,7 @@ interface SceneState {
   postFXMaxPixels: number;
   computeGraphs: { module?: { sha256?: string }; params?: Record<string, number> }[];
   waterSystems: object[];
+  models: { id: string; src: string; x?: number }[];
   _transitions: { startTime: number; duration: number; entry: object; delta: object; target: object }[];
   _hydratedModelRecords?: { objects: string[] } | null;
   _modelAnimations?: SceneModelRecord[]; _modelSkins?: SceneModelRecord[];

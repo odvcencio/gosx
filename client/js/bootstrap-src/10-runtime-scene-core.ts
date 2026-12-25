@@ -4863,8 +4863,11 @@
     };
     if (!state._motionWait && (window.__gosx_scene3d_motion_api || !sceneCommandsAnimate(commands)
         || typeof ensureSceneGatedFeatureLoaded !== "function")) return run();
-    const waiting = state._motionWait = (state._motionWait || sceneLoadMotion()).then(run).then(function() { if (state._motionWait === waiting) state._motionWait = null; });
-    return waiting;
+    const result = (state._motionWait || sceneLoadMotion()).then(run);
+    // A batch that fails doesn't hold back the ones after it.
+    const done = () => { if (state._motionWait === waiting) state._motionWait = null; };
+    const waiting = state._motionWait = result.then(done, done);
+    return result;
   }
 
   function sceneRunCommands(state, commands) {
