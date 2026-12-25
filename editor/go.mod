@@ -5,7 +5,7 @@ go 1.26.0
 toolchain go1.26.12
 
 require (
-	github.com/odvcencio/gotreesitter v1.0.0-rc.2.0.20261206233540-b2a69f5a301a
+	github.com/odvcencio/gotreesitter v1.0.0-rc.4.0.20261224103712-af445dde67b2
 	m31labs.dev/gosx v0.35.10
 )
 

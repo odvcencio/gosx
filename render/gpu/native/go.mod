@@ -17,7 +17,7 @@ require (
 	github.com/andybalholm/brotli v1.2.7 // indirect
 	github.com/go-webgpu/webgpu v0.5.5 // indirect
 	github.com/gogpu/gpucontext v0.32.1 // indirect
-	github.com/odvcencio/gotreesitter v1.0.0-rc.2.0.20261206233540-b2a69f5a301a // indirect
+	github.com/odvcencio/gotreesitter v1.0.0-rc.4.0.20261224103712-af445dde67b2 // indirect
 	github.com/rivo/uniseg v0.4.7 // indirect
 	golang.org/x/image v0.45.0 // indirect
 	golang.org/x/net v0.64.0 // indirect

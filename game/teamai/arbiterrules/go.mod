@@ -11,7 +11,7 @@ require (
 
 require (
 	github.com/BurntSushi/toml v1.6.0 // indirect
-	github.com/odvcencio/gotreesitter v1.0.0-rc.2.0.20261206233540-b2a69f5a301a // indirect
+	github.com/odvcencio/gotreesitter v1.0.0-rc.4.0.20261224103712-af445dde67b2 // indirect
 	google.golang.org/protobuf v1.36.11 // indirect
 )
 
