@@ -117,6 +117,10 @@ func FormatTable(r *Report) string {
 			if mount.Fallback != "" {
 				b.WriteString(fmt.Sprintf("      fallback %s\n", mount.Fallback))
 			}
+			if loss := mount.DeviceLoss; loss != nil {
+				b.WriteString(fmt.Sprintf("      lost its WebGPU device %d times, first %.1fms after navigation\n",
+					loss.Count, loss.AfterNavigationMs))
+			}
 			if ready := mount.FirstCompleteFrame; ready != nil {
 				b.WriteString(fmt.Sprintf("      first complete frame %.1fms after navigation (%.1fms renderer elapsed, %d failed resources)\n",
 					ready.AfterNavigationMs, ready.RendererElapsedMs, ready.FailedResources))

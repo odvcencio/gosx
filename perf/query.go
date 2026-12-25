@@ -75,6 +75,13 @@ type SceneFirstCompleteFrame struct {
 	FailedResources   int     `json:"failedResources"`
 }
 
+// SceneDeviceLoss counts the WebGPU devices a mount lost while the page was
+// measured, and records when it noticed the first loss.
+type SceneDeviceLoss struct {
+	Count             int     `json:"count"`
+	AfterNavigationMs float64 `json:"afterNavigationMs"`
+}
+
 // SceneMountSnapshot contains the latest stable Scene3D diagnostic attributes
 // for one mount.
 type SceneMountSnapshot struct {
@@ -84,6 +91,7 @@ type SceneMountSnapshot struct {
 	Canvas     *SceneCanvasSnapshot `json:"canvas,omitempty"`
 
 	FirstCompleteFrame *SceneFirstCompleteFrame `json:"firstCompleteFrame,omitempty"`
+	DeviceLoss         *SceneDeviceLoss         `json:"deviceLoss,omitempty"`
 }
 
 // SceneTelemetryEvent preserves an optional structured renderer event.

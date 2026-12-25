@@ -4,6 +4,7 @@ type PerfInterval = {duration: number; startTime: number; phase: PerfPhase};
 type PerfAttribute = {mount: number; name: string; value: string | null; numericValue: number; startTime: number; phase: PerfPhase};
 type PerfTelemetry = {type: string; detail: unknown; startTime: number; phase: PerfPhase};
 type PerfFirstFrame = {afterNavigationMs: number; rendererElapsedMs: number; failedResources: number};
+type PerfDeviceLoss = {count: number; afterNavigationMs: number};
 interface PerfState {
   ready: boolean; firstFrame: boolean;
   dispatchLog: {island: string; handler: string; ms: number; patches: number}[];
@@ -262,6 +263,18 @@ interface PerfBrowserEntry extends PerformanceEntry {
     });
   }, true); // Scene3D dispatches on the mount without bubbling.
 
+  // Count the WebGPU devices a mount loses. When the next renderer is WebGPU
+  // again, the mount's attributes stop naming the loss after a few frames.
+  var _deviceLosses = new WeakMap<EventTarget, PerfDeviceLoss>();
+  document.addEventListener("gosx:scene3d:graphics-reset", function(event) {
+    var mount = event.target as Element;
+    var detail = (event as CustomEvent).detail;
+    if (!mount || mount.nodeType !== 1 || !detail || detail.phase !== "lost" || detail.reason !== "webgpu-device-lost") return;
+    var loss = _deviceLosses.get(mount);
+    if (loss) loss.count++;
+    else _deviceLosses.set(mount, {count: 1, afterNavigationMs: performance.now()});
+  }, true);
+
   window.__gosx_perf_scene_snapshot = function() {
     var mounts = _sceneMounts();
     var mountSnapshots = [];
@@ -291,7 +304,8 @@ interface PerfBrowserEntry extends PerformanceEntry {
         id: mount.id || "",
         attributes: attributes,
         canvas: canvasSnapshot,
-        firstCompleteFrame: _firstCompleteFrames.get(mount)
+        firstCompleteFrame: _firstCompleteFrames.get(mount),
+        deviceLoss: _deviceLosses.get(mount)
       });
     }
     return {

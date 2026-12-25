@@ -12,10 +12,11 @@ import (
 // fresh browser with a cold cache, like the first attempt.
 //
 // A renderer recovery on a CI software rasterizer (WebGPU device loss, then a
-// swap to WebGL) re-fetches the fallback chunk and replaces the canvas, which
-// makes LCP and byte counts describe the recovery instead of the page. One
-// clean retry gives the budget gate a real measurement; if the retry recovers
-// again, EvaluateBudget reports the page as inconclusive.
+// new WebGPU renderer or a swap to WebGL) starts the scene again, and the swap
+// also fetches the fallback chunk and replaces the canvas. So LCP and byte
+// counts describe the recovery instead of the page. One clean retry gives the
+// budget gate a real measurement; if the retry recovers again, EvaluateBudget
+// reports the page as inconclusive.
 func RetryRecoveredPages(s *Scenario, report *Report) {
 	retryRecoveredPages(s, report, RunScenario)
 }

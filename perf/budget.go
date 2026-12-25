@@ -204,10 +204,12 @@ func FormatBudgetResult(result BudgetCheckResult) string {
 }
 
 // RendererRecovery reports why the Scene3D renderer was replaced after it
-// started drawing, or "" when it was not. It covers WebGPU device loss, render
-// stalls and persistent frame errors, which the runtime recovers from by
-// swapping to WebGL mid-load. A fallback chosen before the first frame (for
-// example "webgpu-unavailable") is the page's normal path and returns "".
+// started drawing, or "" when it was not. It covers WebGPU device loss, and the
+// render stalls and persistent frame errors that end in a swap to WebGL
+// mid-load. A fallback chosen before the first frame (for example
+// "webgpu-unavailable") is the page's normal path and returns "". So does a
+// stall that a new WebGPU renderer ended: a page that is slow to draw causes
+// one itself, and must not excuse its own load time.
 func RendererRecovery(page PageReport) string {
 	if page.CollectionStall != "" {
 		return "collection-stall"
@@ -221,6 +223,11 @@ func RendererRecovery(page PageReport) string {
 			mount.Fallback == "webgpu-render-stall",
 			strings.HasPrefix(mount.Fallback, "webgpu-persistent-frame-error"):
 			return mount.Fallback
+		case mount.DeviceLoss != nil,
+			mount.Attributes["data-gosx-scene3d-offscreen-fallback"] == "offscreen-worker-error: webgpu-device-lost":
+			// Another WebGPU renderer took over, which leaves Fallback empty. A
+			// device lost in an offscreen worker shows only in the attribute.
+			return "webgpu-device-lost"
 		}
 	}
 	if page.Scene.Counters["render-watchdog-fallbacks"] > 0 {
@@ -230,8 +237,9 @@ func RendererRecovery(page PageReport) string {
 }
 
 // fallbackChunkName is the renderer chunk a recovery swaps to. Scene3D starts
-// on WebGPU and a recovery lands on WebGL, so the fallback chunk is the WebGL
-// one. A page that never fetched it has nothing to subtract.
+// on WebGPU and falls back to WebGL, so the fallback chunk is the WebGL one. A
+// page that never fetched it, for example because another WebGPU renderer took
+// over, has nothing to subtract.
 const fallbackChunkName = "/gosx/bootstrap-feature-scene3d-webgl.js"
 
 // fallbackChunkBytes sums the transfer size of the fallback renderer chunk.
@@ -250,11 +258,11 @@ func fallbackChunkBytes(page PageReport) int64 {
 }
 
 // applyFallbackByteAdjustment re-judges network_kb assertions of a recovered
-// page on its bytes minus the fallback chunk. The recovery adds that chunk and
-// nothing else a renderer choice changes, so the remainder is the page's own
-// weight: over the limit it is real growth and fails; under it the assertion
-// passes whether or not the chunk was fetched. A stalled collection has no
-// bytes and is handled as inconclusive elsewhere.
+// page on its bytes minus the fallback chunk. The recovery adds at most that
+// chunk and nothing else a renderer choice changes, so the remainder is the
+// page's own weight: over the limit it is real growth and fails; under it the
+// assertion passes whether or not the chunk was fetched. A stalled collection
+// has no bytes and is handled as inconclusive elsewhere.
 func applyFallbackByteAdjustment(result *BudgetPageResult, page PageReport) {
 	if page.CollectionStall != "" {
 		result.StallReason = page.CollectionStall
@@ -402,12 +410,12 @@ func samePath(a, b string) bool {
 }
 
 // exemptRecoveredMeasurements handles a failed page whose renderer recovered
-// mid-load. The swap re-fetches the fallback chunk and replaces the canvas, so
-// every measured value (LCP, bytes, blocking time, frames) describes the
-// recovery, not the page, and is no evidence of a regression either way. Such
-// failures become inconclusive. A malformed expression or a required metric
-// the report lacks is a budget or evidence error, not a measurement, and keeps
-// failing the page.
+// mid-load. The new renderer starts the scene again, and a swap to WebGL also
+// fetches the fallback chunk and replaces the canvas, so every measured value
+// (LCP, bytes, blocking time, frames) describes the recovery, not the page, and
+// is no evidence of a regression either way. Such failures become inconclusive.
+// A malformed expression or a required metric the report lacks is a budget or
+// evidence error, not a measurement, and keeps failing the page.
 func exemptRecoveredMeasurements(page *BudgetPageResult) {
 	passed := true
 	for i := range page.Assertions {
