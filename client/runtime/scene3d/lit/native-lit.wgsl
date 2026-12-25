@@ -144,7 +144,8 @@ fn affineNormal(model : mat4x4<f32>, localNormal : vec3<f32>) -> AffineNormalRes
 
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
-  @location(0) color    : vec3<f32>,
+  // The opacity is -1 for a mesh whose vertices do not tint the material.
+  @location(0) color    : vec4<f32>,
   @location(1) worldPos : vec3<f32>,
   @location(2) worldNrm : vec3<f32>,
   @location(3) viewZ    : f32,
@@ -171,7 +172,7 @@ struct FSOut {
 //#if SKINNED
 fn vs_main(
   @location(0) pos     : vec3<f32>,
-  @location(1) color   : vec3<f32>,
+  @location(1) color   : vec4<f32>,
   @location(2) normal  : vec3<f32>,
   @location(3) uv      : vec2<f32>,
   @location(4) m0      : vec4<f32>,
@@ -189,7 +190,7 @@ fn vs_main(
 //#else
 fn vs_main(
   @location(0) pos    : vec3<f32>,
-  @location(1) color  : vec3<f32>,
+  @location(1) color  : vec4<f32>,
   @location(2) normal : vec3<f32>,
   @location(3) uv     : vec2<f32>,
   @location(4) m0     : vec4<f32>,
@@ -992,9 +993,14 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   // 1×1 fallback when none specified) modulates the resolved baseColor so
   // textures tint rather than replace.
   let useVertex = step(0.5, material.pbrParams.w);
-  let solid = mix(material.baseColor.rgb, in.color, useVertex);
+  var solid = mix(material.baseColor.rgb, in.color.rgb, useVertex);
+  var vertexAlpha = 1.0;
+  if (in.color.a > -0.5) {
+    if (useVertex < 0.5) { solid = solid * in.color.rgb; }
+    vertexAlpha = in.color.a;
+  }
   let sampled = textureSample(baseColorTexture, baseColorSampler, in.uv);
-  let instanceAlpha = clamp(in.instanceColor.a, 0.0, 1.0);
+  let instanceAlpha = clamp(in.instanceColor.a * vertexAlpha, 0.0, 1.0);
   if (sampled.a * material.baseColor.a * instanceAlpha < material.textureParams2.y) { discard; }
   let baseColor = solid * sampled.rgb * in.instanceColor.rgb;
   let opacity = material.baseColor.a * instanceAlpha;

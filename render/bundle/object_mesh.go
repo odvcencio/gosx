@@ -79,8 +79,8 @@ func (r *Renderer) ensureBoardPainterPipeline() (gpu.RenderPipeline, error) {
 				{ArrayStride: 12, StepMode: gpu.StepVertex, Attributes: []gpu.VertexAttribute{
 					{ShaderLocation: 0, Offset: 0, Format: gpu.VertexFormatFloat32x3},
 				}},
-				{ArrayStride: 12, StepMode: gpu.StepVertex, Attributes: []gpu.VertexAttribute{
-					{ShaderLocation: 1, Offset: 0, Format: gpu.VertexFormatFloat32x3},
+				{ArrayStride: 16, StepMode: gpu.StepVertex, Attributes: []gpu.VertexAttribute{
+					{ShaderLocation: 1, Offset: 0, Format: gpu.VertexFormatFloat32x4},
 				}},
 				{ArrayStride: 12, StepMode: gpu.StepVertex, Attributes: []gpu.VertexAttribute{
 					{ShaderLocation: 2, Offset: 0, Format: gpu.VertexFormatFloat32x3},
@@ -333,7 +333,7 @@ func objectColorBytes(b engine.RenderBundle, object engine.RenderObject) []byte 
 			out[dst+1] = float32(b.WorldColors[src+1])
 			out[dst+2] = float32(b.WorldColors[src+2])
 		}
-		return float32sToBytes(out)
+		return float32sToBytes(withoutTint(out))
 	}
 	if objectComponentRangeOK(b.WorldColors, object, 3) {
 		start := object.VertexOffset * 3
@@ -344,7 +344,7 @@ func objectColorBytes(b engine.RenderBundle, object engine.RenderObject) []byte 
 			out[dst+1] = float32(b.WorldColors[src+1])
 			out[dst+2] = float32(b.WorldColors[src+2])
 		}
-		return float32sToBytes(out)
+		return float32sToBytes(withoutTint(out))
 	}
 	color := [3]float32{0.8, 0.8, 0.8}
 	if object.MaterialIndex >= 0 && object.MaterialIndex < len(b.Materials) {
@@ -356,7 +356,7 @@ func objectColorBytes(b engine.RenderBundle, object engine.RenderObject) []byte 
 		out[dst+1] = color[1]
 		out[dst+2] = color[2]
 	}
-	return float32sToBytes(out)
+	return float32sToBytes(withoutTint(out))
 }
 
 func objectNormalBytes(b engine.RenderBundle, object engine.RenderObject) []byte {

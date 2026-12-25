@@ -1620,6 +1620,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	if isLit {
 		program := newLitProgram(lighting, material)
 		program.normalsOnly = normalsOnly
+		program.tinted = tints(readVertexColor(colorBuf, 0))
 		if weighted {
 			program.weighted = r.weighted(target)
 		}
@@ -1738,7 +1739,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 					// pixel as litWGSL does. Every map is sampled there, not here:
 					// sampling at the corners quantized a texture to the triangle
 					// and left a normal map with nothing to perturb.
-					tri[i].color = shading.tint(material.solidColor(readColor(colorBuf, vertex)))
+					tri[i].color = shading.tint(material.solidColor(readVertexColor(colorBuf, vertex)))
 					tri[i].uv = readUV(uvBuf, vertex)
 					normal := readNormal(normalBuf, vertex)
 					if hasSkinnedNormal {
@@ -2349,6 +2350,15 @@ func readColor(buf *Buffer, vertex int) [3]float32 {
 	return [3]float32{1, 1, 1}
 }
 
+// readVertexColor reads the color stream of the lit pipelines, which has four
+// floats per vertex.
+func readVertexColor(buf *Buffer, vertex int) [4]float32 {
+	if buf != nil && vertex >= 0 && vertex < len(buf.data)/16 {
+		return readVec4At(buf.data, vertex*16)
+	}
+	return [4]float32{1, 1, 1, -1}
+}
+
 func readNormal(buf *Buffer, vertex int) [3]float32 {
 	if n, ok := readVec3(buf, vertex); ok {
 		return normalize3(n)
@@ -2718,21 +2728,33 @@ func materialSpecularParams(data []byte, offset, size int, legacyF0 float32) ([3
 	return readVec3At(data, offset+112), readFloat32At(data, offset+124), true
 }
 
-// solidColor returns the untextured base colour and the opacity, which is what
+// solidColor returns the untextured base colour, times the vertex color of a mesh
+// whose vertices tint the material, and the opacity, which is what
 // litWGSL resolves before it samples the base colour map. The rasterizer carries
 // this value on the vertex and applies the map per pixel, so a texture no longer
 // gets quantized to the triangle corners.
-func (m *materialState) solidColor(vertex [3]float32) [4]float32 {
-	base := m.baseColor
-	if m.useVertexColor {
-		base = vertex
+func (m *materialState) solidColor(vertex [4]float32) [4]float32 {
+	base, opacity := m.baseColor, m.opacity
+	if tints(vertex) {
+		opacity = float32(opacity * vertex[3])
 	}
-	return [4]float32{base[0], base[1], base[2], m.opacity}
+	for i := range base {
+		if m.useVertexColor {
+			base[i] = vertex[i]
+		} else if tints(vertex) {
+			base[i] = float32(base[i] * vertex[i])
+		}
+	}
+	return [4]float32{base[0], base[1], base[2], opacity}
 }
+
+// tints reports whether a color of the lit stream multiplies the material. The
+// opacity is -1 in a mesh whose vertices have no colors of their own.
+func tints(vertex [4]float32) bool { return vertex[3] >= 0 }
 
 // resolve composes the solid colour with the base colour map at one UV.
 func (m materialState) resolve(vertex [3]float32, uv [2]float32) [4]float32 {
-	solid := m.solidColor(vertex)
+	solid := m.solidColor([4]float32{vertex[0], vertex[1], vertex[2], -1})
 	sample := m.baseColorMap.sampleRGB(uv)
 	return [4]float32{
 		float32(solid[0] * sample[0]),
@@ -3104,6 +3126,8 @@ type litProgram struct {
 	// per instance by rasterizeDraw. Zero means no instance matrix, so no winding
 	// test.
 	orientation float32
+	// tinted is true while the vertices of the mesh have colors of their own.
+	tinted bool
 	// instanceColor is the color of the current instance, white when it has none.
 	instanceColor [4]float32
 	lighting      sceneLighting
@@ -3136,6 +3160,15 @@ func (p *litProgram) tint(solid [4]float32) [4]float32 {
 	}
 	solid[3] = float32(solid[3] * p.instanceColor[3])
 	return solid
+}
+
+// opacity returns the opacity of a pixel without its texture. Without vertex colors
+// it is the same everywhere, and the interpolated value would not be exact.
+func (p *litProgram) opacity(interpolated float32) float32 {
+	if p.tinted {
+		return interpolated
+	}
+	return float32(p.material.opacity * p.instanceColor[3])
 }
 
 // maxLight is the brightest color that a shader writes. The scene is drawn into half
@@ -4199,7 +4232,7 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 						frag.turn = shading.normalTurn(verts, frame, x, y)
 					}
 				}
-				if m := &shading.material; m.alphaCutoff > 0 && m.opacity*shading.instanceColor[3]*m.baseColorMap.sampleAlpha(frag.uv) < m.alphaCutoff {
+				if m := &shading.material; m.alphaCutoff > 0 && shading.opacity(out[3])*m.baseColorMap.sampleAlpha(frag.uv) < m.alphaCutoff {
 					continue
 				}
 				if shading.depthOnly {

@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/assetpipe/gltfedit"
 	"m31labs.dev/gosx/assetpipe/ibl"
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/render/bundle"
@@ -458,7 +459,46 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 	blinding.Graph = scene.NewGraph(strong, mover("box", -1.4, 0, 0, material), mover("target", 1.4, 0, 0, material),
 		mover("glass", -0.6, 0.3, 1, glass), mover("rear-glass", 0.3, -0.3, 0.5, scene.StandardMaterial{Color: "#ff8040", Opacity: &half}))
 
-	return []nativeGPUFixture{{"blinding", blinding}, {"layered", layered}, {"mapped", mapped}, {"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	painted := lit
+	painted.Graph = scene.NewGraph(light, scene.Model{ID: "solid", Src: nativeGPUPaintedModel(t, "OPAQUE"), Position: scene.Vec3(-1.4, 0, 0)},
+		scene.Model{ID: "clear", Src: nativeGPUPaintedModel(t, "BLEND"), Position: scene.Vec3(1.4, 0.8, 0)},
+		scene.Model{ID: "cut", Src: nativeGPUPaintedModel(t, "MASK"), Position: scene.Vec3(1.4, -0.9, 0)})
+
+	return []nativeGPUFixture{{"painted", painted}, {"blinding", blinding}, {"layered", layered}, {"mapped", mapped}, {"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+}
+
+// nativeGPUPaintedModel writes a square whose corners differ in color and opacity.
+func nativeGPUPaintedModel(t *testing.T, alphaMode string) string {
+	t.Helper()
+	doc := gltfedit.New("gosx parity test")
+	accessor := func(kind string, values ...float64) int {
+		index, err := doc.AddAccessor(values, kind, gltfedit.ComponentFloat, false, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return index
+	}
+	mesh := 0
+	doc.Meshes = []gltfedit.Mesh{{Primitives: []gltfedit.Primitive{{Material: &mesh, Attributes: map[string]int{
+		"POSITION": accessor("VEC3", -1, -0.8, 0, 1, -0.8, 0, 1, 0.8, 0.4, -1, -0.8, 0, 1, 0.8, 0.4, -1, 0.8, 0.4),
+		"COLOR_0":  accessor("VEC4", 1, 0.1, 0.1, 1, 0.1, 1, 0.1, 0.2, 0.1, 0.1, 1, 1, 1, 0.1, 0.1, 1, 0.1, 0.1, 1, 1, 1, 1, 0.2, 0.1),
+	}}}}}
+	doc.AddNode(gltfedit.Node{Mesh: &mesh})
+	doc.Scenes = []gltfedit.Scene{{Nodes: []int{0}}}
+	doc.MarkScenesChanged()
+	material := map[string]any{"alphaMode": alphaMode, "doubleSided": true, "pbrMetallicRoughness": map[string]any{"baseColorFactor": []float64{0.8, 0.9, 1, 1}, "metallicFactor": 0, "roughnessFactor": 0.7}}
+	if err := doc.SetSection("materials", []any{material}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := doc.WriteGLB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(t.TempDir(), "painted.glb")
+	if err := os.WriteFile(name, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return name
 }
 
 func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {

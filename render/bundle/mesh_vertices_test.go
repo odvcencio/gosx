@@ -3,6 +3,7 @@ package bundle
 import (
 	"bytes"
 	"math"
+	"slices"
 	"testing"
 
 	"m31labs.dev/gosx/engine"
@@ -188,5 +189,30 @@ func TestDamagedVerticesAreReportedNotDrawn(t *testing.T) {
 		if len(notes) != 1 || notes[0].Code != "scene.native.unsupported_geometry" || notes[0].Target != "probe" {
 			t.Errorf("%s: diagnostics = %+v", name, notes)
 		}
+	}
+}
+
+// TestVertexColorsReachTheirVertices: indices spread the colors, a negative number
+// counts as zero, colors that do not cover every vertex tint nothing, and a change of
+// color alone makes a new upload.
+func TestVertexColorsReachTheirVertices(t *testing.T) {
+	mesh := func(colors ...float64) *engine.RenderMeshVertices {
+		return &engine.RenderMeshVertices{Positions: []float64{0, 0, 0, 1, 0, 0, 0, 1, 0}, Indices: []uint32{2, 0, 1}, Colors: colors}
+	}
+	tinted := mesh(1, 0, 0, 0.25, 0, 1, 0, 0.5, 0, 0, -1, 2)
+	if got, want := vertexColorStream(meshVerticesGeometry(tinted), true), []float32{0, 0, 0, 2, 1, 0, 0, 0.25, 0, 1, 0, 0.5}; !slices.Equal(got, want) {
+		t.Errorf("colors %v, want %v", got, want)
+	}
+	half := mesh(0.5, 0.5, 0.5, 0.5, 1, 1, 1, 1, 0, 0, 0, 0)
+	if got := vertexColorStream(meshVerticesGeometry(half), false)[4:8]; math.Abs(float64(got[0])-0.7354) > 1e-3 || got[3] != 0.5 {
+		t.Errorf("among sRGB colors, half red with half opacity is %v, want 0.7354 and 0.5", got)
+	}
+	for _, plain := range []*engine.RenderMeshVertices{mesh(), mesh(1, 0, 0, 1)} {
+		if got, want := vertexColorStream(meshVerticesGeometry(plain), true), []float32{1, 1, 1, noTint, 1, 1, 1, noTint, 1, 1, 1, noTint}; !slices.Equal(got, want) {
+			t.Errorf("without colors the stream is %v, want %v", got, want)
+		}
+	}
+	if meshVerticesHash(tinted) == meshVerticesHash(mesh()) {
+		t.Error("a mesh with colors shares the upload of one without")
 	}
 }

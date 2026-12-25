@@ -15,6 +15,10 @@ type RenderMeshVertices struct {
 	Normals []float64 `json:"normals,omitempty"`
 	// UVs holds u and v per vertex.
 	UVs []float64 `json:"uvs,omitempty"`
+	// Colors holds linear red, green, blue and opacity per vertex. They multiply
+	// the color and the opacity of the material. Colors that do not cover every
+	// vertex count as missing.
+	Colors []float64 `json:"colors,omitempty"`
 	// Indices lists three vertices per triangle. The joint data of a skinned
 	// mesh counts drawn vertices, so a skinned mesh leaves Indices empty.
 	Indices []uint32 `json:"indices,omitempty"`

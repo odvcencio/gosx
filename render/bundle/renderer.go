@@ -1856,7 +1856,7 @@ func (r *Renderer) uploadPrimitive(key string, geo *primitiveGeometry) (*primiti
 	if err != nil {
 		return nil, err
 	}
-	colBuf, err := r.uploadVertexBuffer(geo.colors, "bundle.primitive.colors:"+key)
+	colBuf, err := r.uploadVertexBuffer(vertexColorStream(geo, r.srgbColors), "bundle.primitive.colors:"+key)
 	if err != nil {
 		posBuf.Destroy()
 		return nil, err
@@ -2247,8 +2247,8 @@ func (r *Renderer) litPipelineDesc(shader gpu.ShaderModule) gpu.RenderPipelineDe
 				{ArrayStride: 12, StepMode: gpu.StepVertex, Attributes: []gpu.VertexAttribute{
 					{ShaderLocation: 0, Offset: 0, Format: gpu.VertexFormatFloat32x3},
 				}},
-				{ArrayStride: 12, StepMode: gpu.StepVertex, Attributes: []gpu.VertexAttribute{
-					{ShaderLocation: 1, Offset: 0, Format: gpu.VertexFormatFloat32x3},
+				{ArrayStride: 16, StepMode: gpu.StepVertex, Attributes: []gpu.VertexAttribute{
+					{ShaderLocation: 1, Offset: 0, Format: gpu.VertexFormatFloat32x4},
 				}},
 				{ArrayStride: 12, StepMode: gpu.StepVertex, Attributes: []gpu.VertexAttribute{
 					{ShaderLocation: 2, Offset: 0, Format: gpu.VertexFormatFloat32x3},
@@ -2320,8 +2320,8 @@ func (r *Renderer) skinnedLitPipelineDesc(shader gpu.ShaderModule) gpu.RenderPip
 				{ArrayStride: 12, StepMode: gpu.StepVertex, Attributes: []gpu.VertexAttribute{
 					{ShaderLocation: 0, Offset: 0, Format: gpu.VertexFormatFloat32x3},
 				}},
-				{ArrayStride: 12, StepMode: gpu.StepVertex, Attributes: []gpu.VertexAttribute{
-					{ShaderLocation: 1, Offset: 0, Format: gpu.VertexFormatFloat32x3},
+				{ArrayStride: 16, StepMode: gpu.StepVertex, Attributes: []gpu.VertexAttribute{
+					{ShaderLocation: 1, Offset: 0, Format: gpu.VertexFormatFloat32x4},
 				}},
 				{ArrayStride: 12, StepMode: gpu.StepVertex, Attributes: []gpu.VertexAttribute{
 					{ShaderLocation: 2, Offset: 0, Format: gpu.VertexFormatFloat32x3},

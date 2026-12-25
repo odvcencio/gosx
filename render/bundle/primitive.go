@@ -24,8 +24,11 @@ import (
 // index-split pass, and keeps every native primitive upload as four tightly
 // packed vertex buffers: positions, colors, normals, and uvs.
 type primitiveGeometry struct {
-	positions   []float32
-	colors      []float32
+	positions []float32
+	colors    []float32
+	// tints holds four floats per vertex, or nothing for a mesh whose vertices
+	// have no colors of their own.
+	tints       []float32
 	normals     []float32
 	uvs         []float32
 	vertexCount int

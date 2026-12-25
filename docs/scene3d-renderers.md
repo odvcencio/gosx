@@ -84,7 +84,7 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | custom materials and shaders | unsupported | standard shading replaces the authored shader |
 | decal pools by name | unsupported | fixed decals are drawn; a native program appends the records of a DecalPool to the effect itself |
 | deformable bodies | unsupported | there is no deformable solver |
-| glTF model parts | unsupported | a model draws its triangles, lines and points, but not the vertex colors of its triangles; Draco and KTX2 files are not decoded |
+| glTF model parts | unsupported | a model draws its triangles, lines and points; Draco and KTX2 files are not decoded |
 | mesh geometry behind a URL | unsupported | vertices that GeometryAssets serves are not loaded |
 | per-instance attributes | unsupported | only custom shaders read them, and standard shading replaces those |
 | ribbons | unsupported | there is no ribbon pipeline |

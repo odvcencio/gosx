@@ -483,14 +483,7 @@ func linearToSRGBByte(v float32) byte {
 	if v >= 1 {
 		return 255
 	}
-	c := float64(v)
-	var encoded float64
-	if c <= 0.0031308 {
-		encoded = c * 12.92
-	} else {
-		encoded = 1.055*math.Pow(c, 1.0/2.4) - 0.055
-	}
-	return clampByte(float32(encoded * 255.0))
+	return clampByte(float32(encodeSRGB(float64(v)) * 255.0))
 }
 
 // clampByte narrows a float in [0, 255] to a byte, rounding to nearest.

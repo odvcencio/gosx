@@ -174,36 +174,6 @@ func TestDamagedModelStrokesAreReported(t *testing.T) {
 	}
 }
 
-// TestModelVertexColorsAreReported proves the row "glTF model parts" of the support
-// table: colors per vertex change nothing in the picture, and the preview says so.
-func TestModelVertexColorsAreReported(t *testing.T) {
-	picture := func(painted bool) *Result {
-		result, err := RenderIR(scene.SceneIR{Models: []scene.ModelIR{{ObjectIR: scene.ObjectIR{ID: "m"}, Src: writeModel(func(doc *gltfedit.Document) {
-			square := quad(doc, 1)
-			if painted {
-				square.Attributes["COLOR_0"] = addFloats(doc, "VEC3", 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0)
-			}
-			doc.Meshes = []gltfedit.Mesh{{Primitives: []gltfedit.Primitive{square}}}
-		})}}}, Options{Width: 32, Height: 32})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return result
-	}
-	painted, plain := picture(true), picture(false)
-	if !same(painted, plain) {
-		t.Error("vertex colors change the picture; update scene/capability/native.go")
-	}
-	reported := func(result *Result) bool {
-		return slices.ContainsFunc(result.Bundle.Diagnostics, func(d engine.RenderDiagnostic) bool {
-			return d.Code == "scene.preview.model_partial" && strings.Contains(d.Message, "vertex colors")
-		})
-	}
-	if !reported(painted) || reported(plain) {
-		t.Errorf("reports: painted %v, plain %v", painted.Bundle.Diagnostics, plain.Bundle.Diagnostics)
-	}
-}
-
 // TestModelLinesSpinByTheirExtras: a file may turn its lines over time, and a model
 // adds no motion of its own to them.
 func TestModelLinesSpinByTheirExtras(t *testing.T) {
