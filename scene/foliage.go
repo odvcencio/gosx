@@ -24,6 +24,10 @@ type FoliageField struct {
 	// TrampleNodes names scene nodes (meshes or posed nodes) that press the
 	// grass as they move. It has no effect unless TrampleEnabled is set.
 	TrampleNodes []string
+	// FollowCamera anchors the grass blade window to integer world-grid cells
+	// around the camera so foliage slides continuously across floating-origin
+	// rebases and large worlds without reallocating the GPU blade buffer.
+	FollowCamera bool
 }
 
 // FoliageOption customizes a foliage field. Options are applied in argument order.
@@ -94,6 +98,14 @@ func WithFoliageTrampleNodes(ids ...string) FoliageOption {
 	return func(field *FoliageField) {
 		field.TrampleNodes = append([]string(nil), ids...)
 		field.TrampleEnabled = true
+	}
+}
+
+// WithFoliageFollowCamera enables a camera-centered, world-cell-anchored
+// sliding foliage window that remains seamless across floating-origin shifts.
+func WithFoliageFollowCamera() FoliageOption {
+	return func(field *FoliageField) {
+		field.FollowCamera = true
 	}
 }
 

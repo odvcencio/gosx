@@ -86,3 +86,29 @@ func TestInvalidFoliageFieldFallsBackToDefaults(t *testing.T) {
 		t.Fatalf("foliage = %v", wire)
 	}
 }
+
+func TestFoliageFollowCameraWireRoundTrip(t *testing.T) {
+	off := NewFoliageField()
+	offWire := foliageWireMap(t, &FoliageConfig{Enabled: true, Field: &off})
+	if _, present := offWire["followCamera"]; present {
+		t.Fatalf("followCamera should be omitted when false, got %v", offWire["followCamera"])
+	}
+
+	on := NewFoliageField(WithFoliageFollowCamera())
+	onWire := foliageWireMap(t, &FoliageConfig{Enabled: true, Field: &on})
+	if onWire["followCamera"] != true {
+		t.Fatalf("followCamera = %v, want true", onWire["followCamera"])
+	}
+
+	raw, err := json.Marshal(FoliageConfig{Enabled: true, Field: &on})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded FoliageConfig
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Field == nil || !decoded.Field.FollowCamera {
+		t.Fatalf("decoded FollowCamera = %+v, want true", decoded.Field)
+	}
+}

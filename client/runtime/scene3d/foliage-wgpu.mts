@@ -16,6 +16,7 @@ export interface FoliageConfig {
   baseColor: FoliageColor;
   tipColor: FoliageColor;
   subsurfaceStrength: number;
+  followCamera: boolean;
 }
 
 export interface FoliageFrameParams {
@@ -23,6 +24,7 @@ export interface FoliageFrameParams {
   time?: number;
   cameraPosition?: ArrayLike<number>;
   frustumPlanes?: ArrayLike<number> | ReadonlyArray<ArrayLike<number>>;
+  worldOrigin?: ArrayLike<number> | { x?: number; y?: number; z?: number } | null;
 }
 
 // The terrain renderer's CPU model: heights are samples in [0, 1].
@@ -73,6 +75,7 @@ export interface FoliageController {
   // A presser keeps one mark while it stands and leaves a trail when it moves.
   pressTrample(key: string, x: number, z: number, radius: number): void;
   releaseTrample(pressing: ReadonlySet<string>): void;
+  shiftTrample(dx: number, dz: number): void;
   clearTrample(): void;
   setTrampleClock(time: number): void;
   // Applies new settings. False means the blade count changed: build anew.
@@ -99,6 +102,7 @@ const DEFAULT_CONFIG: FoliageConfig = {
   baseColor: [0.006995, 0.046665, 0.003035],
   tipColor: [0.09759, 0.30054, 0.01370],
   subsurfaceStrength: 0.5,
+  followCamera: false,
 };
 
 export function defaultFoliageConfig(): FoliageConfig {
@@ -143,6 +147,7 @@ export function validateFoliageConfig(config: Partial<FoliageConfig> = {}): Foli
     baseColor: normalizedColor(config.baseColor, defaults.baseColor, "baseColor"),
     tipColor: normalizedColor(config.tipColor, defaults.tipColor, "tipColor"),
     subsurfaceStrength: finiteInRange(config.subsurfaceStrength ?? defaults.subsurfaceStrength, "subsurfaceStrength", 0, 1),
+    followCamera: config.followCamera === true,
   };
 }
 
@@ -158,6 +163,8 @@ struct FoliageUniforms {
   optics: vec4<f32>,
   terrainArea: vec4<f32>,
   terrainGrid: vec4<f32>,
+  windowOrigin: vec4<f32>,
+  windowCell: vec4<i32>,
 };
 struct BladeInstance {
   rootAndHeight: vec4<f32>,
@@ -219,6 +226,13 @@ fn hash1(seed: u32) -> f32 {
   return f32(value) * (1.0 / 4294967295.0);
 }
 
+fn hashCell(cx: u32, cz: u32) -> u32 {
+  var h = cx * 0x8da6b343u ^ cz * 0xd8163841u;
+  h = (h ^ (h >> 16u)) * 0x7feb352du;
+  h = (h ^ (h >> 15u)) * 0x846ca68bu;
+  return h ^ (h >> 16u);
+}
+
 fn visibleInFrustum(position: vec3<f32>, radius: f32) -> bool {
   for (var planeIndex = 0u; planeIndex < 6u; planeIndex += 1u) {
     let plane = uniforms.frustumPlanes[planeIndex];
@@ -237,18 +251,33 @@ fn simulateFoliage(@builtin(global_invocation_id) invocation: vec3<u32>) {
   let columns = max(1u, u32(ceil(sqrt(f32(bladeCount)))));
   let column = bladeIndex % columns;
   let row = bladeIndex / columns;
-  let seed = bladeIndex * 747796405u + 2891336453u;
-  let jitterX = hash1(seed);
-  let jitterZ = hash1(seed ^ 0x9e3779b9u);
-  let gridWidth = f32(columns);
-  // With terrain, the field is centred on it and never larger than it.
-  var extent = vec2<f32>(uniforms.field.x);
-  var center = vec2<f32>(0.0);
-  if (uniforms.terrainGrid.z >= 2.0) {
-    extent = min(extent, uniforms.terrainArea.zw);
-    center = uniforms.terrainArea.xy + uniforms.terrainArea.zw * 0.5;
+  var seed = bladeIndex * 747796405u + 2891336453u;
+  var rootXZ = vec2<f32>(0.0);
+  if (uniforms.windowCell.z != 0) {
+    let cellX = uniforms.windowCell.x + i32(column);
+    let cellZ = uniforms.windowCell.y + i32(row);
+    seed = hashCell(u32(cellX), u32(cellZ));
+    let jitterX = hash1(seed);
+    let jitterZ = hash1(seed ^ 0x9e3779b9u);
+    rootXZ = uniforms.windowOrigin.xy + vec2<f32>(f32(column) + jitterX, f32(row) + jitterZ) * uniforms.windowOrigin.zw;
+    if (uniforms.terrainGrid.z >= 2.0) {
+      let areaMin = uniforms.terrainArea.xy;
+      let areaMax = areaMin + uniforms.terrainArea.zw;
+      if (rootXZ.x < areaMin.x || rootXZ.x > areaMax.x || rootXZ.y < areaMin.y || rootXZ.y > areaMax.y) { return; }
+    }
+  } else {
+    let jitterX = hash1(seed);
+    let jitterZ = hash1(seed ^ 0x9e3779b9u);
+    let gridWidth = f32(columns);
+    // With terrain, the field is centred on it and never larger than it.
+    var extent = vec2<f32>(uniforms.field.x);
+    var center = vec2<f32>(0.0);
+    if (uniforms.terrainGrid.z >= 2.0) {
+      extent = min(extent, uniforms.terrainArea.zw);
+      center = uniforms.terrainArea.xy + uniforms.terrainArea.zw * 0.5;
+    }
+    rootXZ = center + (vec2<f32>(f32(column) + jitterX, f32(row) + jitterZ) / gridWidth - vec2<f32>(0.5)) * extent;
   }
-  let rootXZ = center + (vec2<f32>(f32(column) + jitterX, f32(row) + jitterZ) / gridWidth - vec2<f32>(0.5)) * extent;
   let root = vec3<f32>(rootXZ.x, groundHeight(rootXZ), rootXZ.y);
   var height = uniforms.field.y * mix(0.72, 1.28, hash1(seed ^ 0x68bc21ebu));
   let width = uniforms.field.z * mix(0.72, 1.3, hash1(seed ^ 0x02e5be93u));
@@ -262,7 +291,7 @@ fn simulateFoliage(@builtin(global_invocation_id) invocation: vec3<u32>) {
   if (hash1(seed ^ 0x27d4eb2fu) >= uniforms.frame.z) { return; }
 
   let time = uniforms.cameraTime.w;
-  let phase = dot(rootXZ, vec2<f32>(0.071, 0.113));
+  let phase = dot(rootXZ, vec2<f32>(0.071, 0.113)) + uniforms.optics.y;
   // Three incommensurate octaves make gusts roll through the field rather than sway uniformly.
   let gust0 = sin(time * uniforms.wind.y + phase) * 0.58;
   let gust1 = sin(time * uniforms.wind.y * 1.91 + phase * 2.17 + 1.7) * 0.28;
@@ -510,7 +539,7 @@ const BUFFER_UNIFORM = 0x0040;
 const BUFFER_COPY_DST = 0x0008;
 const BUFFER_INDIRECT = 0x0100;
 const INSTANCE_BYTES = 32;
-const UNIFORM_FLOATS = 60;
+const UNIFORM_FLOATS = 68;
 const WORKGROUP_SIZE = 64;
 const TRAMPLE_CAPACITY = 128; // the ring's first size; it doubles when live marks fill it
 const TRAMPLE_MAX_CAPACITY = 1024;
@@ -536,6 +565,20 @@ function readVector(values: ArrayLike<number> | undefined, count: number, fallba
   return result;
 }
 
+function readOrigin(origin: FoliageFrameParams["worldOrigin"]): [number, number] {
+  if (!origin || typeof origin !== "object") return [0, 0];
+  if (typeof (origin as ArrayLike<number>).length === "number") {
+    const arr = origin as ArrayLike<number>;
+    const ox = Number(arr[0]);
+    const oz = Number(arr[2]);
+    return [Number.isFinite(ox) ? ox : 0, Number.isFinite(oz) ? oz : 0];
+  }
+  const obj = origin as { x?: number; z?: number };
+  const ox = Number(obj.x);
+  const oz = Number(obj.z);
+  return [Number.isFinite(ox) ? ox : 0, Number.isFinite(oz) ? oz : 0];
+}
+
 function flattenFrustum(values: FoliageFrameParams["frustumPlanes"]): number[] {
   if (values === undefined || values === null) return Array.from({ length: 24 }, () => 0);
   if (values.length === 6 && typeof values[0] !== "number") {
@@ -555,7 +598,9 @@ export function createFoliageController(device: object, config: Partial<FoliageC
   const indirectBuffer = gpu.createBuffer({ label: `${label}-indirect-draw`, size: 16, usage: BUFFER_STORAGE | BUFFER_INDIRECT | BUFFER_COPY_DST });
   const uniformBuffer = gpu.createBuffer({ label: `${label}-uniforms`, size: UNIFORM_FLOATS * Float32Array.BYTES_PER_ELEMENT, usage: BUFFER_UNIFORM | BUFFER_COPY_DST });
   let trampleBuffer = gpu.createBuffer({ label: `${label}-trample-ring`, size: TRAMPLE_CAPACITY * 32, usage: BUFFER_STORAGE | BUFFER_COPY_DST });
-  const uniformData = new Float32Array(UNIFORM_FLOATS);
+  const uniformArray = new ArrayBuffer(UNIFORM_FLOATS * Float32Array.BYTES_PER_ELEMENT);
+  const uniformData = new Float32Array(uniformArray);
+  const uniformIntData = new Int32Array(uniformArray);
   function writeSettings(): void {
     uniformData.set([settings.fieldSize, settings.bladeHeight, settings.bladeWidth, settings.lodDistance], 32);
     uniformData.set([settings.windStrength, settings.windSpeed, 0, 0], 36);
@@ -685,6 +730,21 @@ export function createFoliageController(device: object, config: Partial<FoliageC
         holds.delete(key);
       }
     },
+    shiftTrample(dx: number, dz: number): void {
+      assertLive();
+      if (!Number.isFinite(dx) || !Number.isFinite(dz) || (dx === 0 && dz === 0)) return;
+      if (!slots.length) return;
+      for (let index = 0; index < slots.length; index++) {
+        if (!slots[index]) continue;
+        trampleData[index * 8] += dx;
+        trampleData[index * 8 + 1] += dz;
+      }
+      for (const held of holds.values()) {
+        held.x += dx;
+        held.z += dz;
+      }
+      gpu.queue.writeBuffer(trampleBuffer, 0, trampleData);
+    },
     clearTrample,
     setTrampleClock(time: number): void { trampleClock = time; },
     update(config: Partial<FoliageConfig>): boolean {
@@ -707,7 +767,7 @@ export function createFoliageController(device: object, config: Partial<FoliageC
     setTerrain(next: FoliageTerrain | null): void {
       assertLive();
       // A floating origin moves the terrain in place, so its place is read again every time.
-      const sameHeights = next?.heights === terrain?.heights;
+      const sameHeights = Boolean(terrain && next && next.heights === terrain.heights && next.columns === terrain.columns && next.rows === terrain.rows);
       terrain = next;
       if (!next) { uniformData.fill(0, 52, 60); return; }
       uniformData.set([next.minX, next.minZ, next.sizeX, next.sizeZ, next.baseY, next.scale, next.columns, next.rows], 52);
@@ -727,6 +787,27 @@ export function createFoliageController(device: object, config: Partial<FoliageC
       uniformData.set(flattenFrustum(frameParams.frustumPlanes), 0);
       uniformData.set([...camera, simulationTime], 24);
       uniformData.set([now(), bladeCount, settings.density, liveSlots()], 28);
+      if (settings.followCamera) {
+        const extentX = terrain ? Math.min(settings.fieldSize, terrain.sizeX) : settings.fieldSize;
+        const extentZ = terrain ? Math.min(settings.fieldSize, terrain.sizeZ) : settings.fieldSize;
+        const columns = Math.max(1, Math.ceil(Math.sqrt(bladeCount)));
+        const stepX = extentX / columns;
+        const stepZ = extentZ / columns;
+        const [ox, oz] = readOrigin(frameParams.worldOrigin);
+        const worldCamX = camera[0] + ox;
+        const worldCamZ = camera[2] + oz;
+        const baseCellX = Math.floor(worldCamX / stepX) - Math.floor(columns / 2);
+        const baseCellZ = Math.floor(worldCamZ / stepZ) - Math.floor(columns / 2);
+        const originLocalX = baseCellX * stepX - ox;
+        const originLocalZ = baseCellZ * stepZ - oz;
+        uniformData[49] = ox * 0.071 + oz * 0.113;
+        uniformData.set([originLocalX, originLocalZ, stepX, stepZ], 60);
+        uniformIntData.set([baseCellX | 0, baseCellZ | 0, 1, 0], 64);
+      } else {
+        uniformData[49] = 0;
+        uniformData.fill(0, 60, 64);
+        uniformIntData.fill(0, 64, 68);
+      }
       gpu.queue.writeBuffer(uniformBuffer, 0, uniformData);
       computeBindGroup ||= gpu.createBindGroup({
         label: `${label}-simulation-bind-group`,

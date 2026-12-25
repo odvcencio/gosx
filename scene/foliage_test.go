@@ -66,3 +66,17 @@ func TestFoliageOptionsAreAppliedInOrder(t *testing.T) {
 		t.Fatalf("last option should win, got density %v", field.Density)
 	}
 }
+
+func TestFoliageFollowCameraOption(t *testing.T) {
+	def := DefaultFoliageField()
+	if def.FollowCamera {
+		t.Fatal("default foliage field should have FollowCamera false")
+	}
+	field := NewFoliageField(WithFoliageFollowCamera())
+	if !field.FollowCamera {
+		t.Fatal("WithFoliageFollowCamera should set FollowCamera true")
+	}
+	if err := field.Validate(); err != nil {
+		t.Fatalf("follow-camera foliage field should validate: %v", err)
+	}
+}
