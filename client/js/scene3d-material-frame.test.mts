@@ -55,6 +55,43 @@ test('material signature is lazy on hits and catches nested mutation', () => {
   assert.equal(c.webGPUMaterialSignature(mat), s2);
 });
 
+test('material signature cache preserves exact small-array values and detects mutations', () => {
+  const c = fixture();
+  const mat: any = { kind: 'pbr', color: [1, 2, 3] };
+  const sig = () => c.webGPUMaterialSignature(mat);
+
+  const initial = sig();
+  assert.equal(c.window.__gosx_scene3d_counters.materialSignatures, 1);
+  mat.color = [1, 2, 3]; // A new array with equivalent primitive values is still a cache hit.
+  assert.equal(sig(), initial);
+  assert.equal(c.window.__gosx_scene3d_counters.materialSignatures, 1);
+
+  const sameArray = mat.color;
+  sameArray[1] = 4;
+  const mutated = sig();
+  assert.notEqual(mutated, initial);
+  assert.equal(c.window.__gosx_scene3d_counters.materialSignatures, 2);
+
+  sameArray[0] = '1'; sameArray[1] = '4'; // Same comma-joined text, different element types.
+  const typed = sig();
+  assert.notEqual(typed, mutated);
+  assert.equal(c.window.__gosx_scene3d_counters.materialSignatures, 3);
+
+  sameArray[0] = 'a,b'; sameArray[1] = 'c';
+  const firstCollision = sig();
+  sameArray[0] = 'a'; sameArray[1] = 'b,c'; // Also the same comma-joined text.
+  const secondCollision = sig();
+  assert.notEqual(secondCollision, firstCollision);
+  assert.equal(c.window.__gosx_scene3d_counters.materialSignatures, 5);
+
+  mat.texture = { uri: 'before' };
+  const beforeNestedMutation = sig();
+  mat.texture.uri = 'after';
+  const afterNestedMutation = sig();
+  assert.notEqual(afterNestedMutation, beforeNestedMutation);
+  assert.equal(c.window.__gosx_scene3d_counters.materialSignatures, 7);
+});
+
 test('unchanged Float32Array matrix skips dirty runs; edits, signed zero and nonfinite still upload sanitized', () => {
   const c = fixture();
   const matrix = new Float32Array(16);

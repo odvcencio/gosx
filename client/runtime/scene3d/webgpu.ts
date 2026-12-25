@@ -4526,9 +4526,26 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var mat = material || {}, last = material && typeof material === "object" ? webGPUSignatureReads.get(material) : undefined;
     var values = last ? null : new Array(materialCacheFields.length), same = Boolean(last);
     for (var i = 0; i < materialCacheFields.length; i++) {
-      var value = mat[materialCacheFields[i]];
-      if (value && typeof value === "object") value = Array.isArray(value) && value.length <= 8 && !value.some((v: any) => v && typeof v === "object") ? value.join(",") : JSON.stringify(value);
-      if (same && !Object.is(value, last.values[i])) { same = false; values = last.values.slice(0, i); }
+      var value = mat[materialCacheFields[i]], previous = last && last.values[i], primitiveArray = false;
+      if (Array.isArray(value) && value.length <= 8) {
+        primitiveArray = true;
+        for (var j = 0; j < value.length; j++) {
+          if (value[j] && typeof value[j] === "object") { primitiveArray = false; break; }
+        }
+      }
+      if (primitiveArray) {
+        var arraySame = Array.isArray(previous) && previous.length === value.length;
+        if (arraySame) {
+          for (var k = 0; k < value.length; k++) {
+            if (!Object.is(value[k], previous[k])) { arraySame = false; break; }
+          }
+        }
+        if (same && !arraySame) { same = false; values = last.values.slice(0, i); }
+        if (values) values[i] = arraySame ? previous : value.slice();
+        continue;
+      }
+      if (value && typeof value === "object") value = JSON.stringify(value);
+      if (same && !Object.is(value, previous)) { same = false; values = last.values.slice(0, i); }
       if (values) values[i] = value;
     }
     if (same) return last.signature;
