@@ -75,7 +75,7 @@
   - **This changes how existing native scenes look.** `Iridescence` lays a thin film over the surface, whose colors come from its thickness (`IridescenceThicknessMax`, 400 nm by default) and refractive index (`IridescenceIOR`, 1.3 by default). Before, it only tinted the edge of an object, and native scenes reported the two fields and left them out. The presets `HologramMaterial`, `IridescentMaterial`, `CrystalMaterial`, `AnodizedMetalMaterial`, `TitaniumMaterial` and `CarPaintMaterial` set it. `engine.RenderMaterial` has the two fields too.
 - **Glass in the native renderer as in the browser (`render/bundle`, `scene/preview`):**
   - **This changes how existing native scenes look.** A material with `Transmission` shows the scene behind it, bent by `IOR` and `Thickness`, blurred by its roughness, and colored by `AttenuationColor` and `AttenuationDistance`. `Dispersion` splits the colors. Before, it only got a paler color, and native scenes reported the last four fields and left them out. The presets `PBRGlassMaterial`, `CrystalMaterial`, `FrostedAcrylicMaterial`, `HologramMaterial` and `JadeMaterial` set it. `engine.RenderMaterial` has the four fields too.
-  - Glass shows the solid meshes behind it, but no other glass, as in the browser. `TransmissionMap` and `ThicknessMap` are still reported and left out.
+  - Glass shows the solid meshes behind it, but no other glass, as in the browser.
 
 ### Fixed
 
