@@ -53,7 +53,12 @@ func signOf(v float32) float32 {
 	return 0
 }
 
-func arcCosine(v float32) float32 { return float32(det.Acos(float64(clampRange(v, -1, 1)))) }
+func arcCosine(v float32) float32 {
+	if !(v > -1) { // a horizon with nothing in sight, or not a number
+		return math.Pi
+	}
+	return float32(det.Acos(float64(min(v, 1))))
+}
 
 func sineOf(v float32) float32   { return float32(det.Sin(float64(v))) }
 func cosineOf(v float32) float32 { return float32(det.Cos(float64(v))) }
@@ -67,6 +72,7 @@ func (r *RenderPassEncoder) gatherOcclusion(dst postTarget) bool {
 	}
 	u := readOcclusionUniforms(r.bindGroup, 2)
 	g := occlusionGather{occlusionUniforms: u, depthSurface: depthSurface{depth: depth, invProj: u.invProj}, normals: normals}
+	g.findPoints()
 	halfPass(dst, g.pixel)
 	return true
 }
@@ -75,6 +81,27 @@ type occlusionGather struct {
 	occlusionUniforms
 	depthSurface
 	normals *Texture
+	points  []viewPoint // of every pixel
+}
+
+// viewPoint is what a pixel shows, in view space.
+type viewPoint struct {
+	at    [3]float32
+	depth float32
+}
+
+// findPoints runs once, because each pixel is looked at from dozens of others.
+func (g *occlusionGather) findPoints() {
+	w, h := g.depth.width, g.depth.height
+	g.points = make([]viewPoint, w*h)
+	inRows(h, w*h, func(first, step int) {
+		for y := first; y < h; y += step {
+			for x := range w {
+				depth := g.depthAt(x, y)
+				g.points[y*w+x] = viewPoint{g.viewPosition((float32(x)+0.5)/float32(w), (float32(y)+0.5)/float32(h), depth), depth}
+			}
+		}
+	})
 }
 
 func occlusionNoise(x, y, frame float32) float32 {
@@ -82,36 +109,49 @@ func occlusionNoise(x, y, frame float32) float32 {
 	return fractional(float32(52.9829189 * fractional(float32((x+shift)*0.06711056)+float32((y+shift)*0.00583715))))
 }
 
-func occlusionArc(h, n float32) float32 {
-	return float32(0.25 * (-cosineOf(float32(2*h)-n) + cosineOf(n) + float32(2*h*sineOf(n))))
+// occlusionArc takes the cosine and the sine of n as well.
+func occlusionArc(h, n, cosN, sinN float32) float32 {
+	return float32(0.25 * (-cosineOf(float32(2*h)-n) + cosN + float32(2*h*sinN)))
 }
 
 func (g *occlusionGather) higher(horizon, u, v float32, p, n, eye [3]float32, reach float32) float32 {
-	if min(u, v) < 0 || max(u, v) > 1 {
+	if u < 0 || v < 0 || u > 1 || v > 1 {
 		return horizon
 	}
-	x, y := int(u*float32(g.depth.width)), int(v*float32(g.depth.height))
-	depth := g.depthAt(x, y)
-	if depth >= 0.99999 {
+	w, h := g.depth.width, g.depth.height
+	x, y := int(u*float32(w)), int(v*float32(h))
+	point := &g.points[clampIndex(y, h)*w+clampIndex(x, w)]
+	if point.depth >= 0.99999 {
 		return horizon
 	}
-	away := subVec3(g.viewPosition((float32(x)+0.5)/float32(g.depth.width), (float32(y)+0.5)/float32(g.depth.height), depth), p)
+	at := point.at
+	if x == w || y == h { // on the last edge the shader takes the last depth, half a pixel outside
+		at = g.viewPosition((float32(x)+0.5)/float32(w), (float32(y)+0.5)/float32(h), point.depth)
+	}
+	away := subVec3(at, p)
+	above := float32(away[0]*n[0]) + float32(away[1]*n[1]) + float32(away[2]*n[2])
+	if above <= 0 { // the test below would say the same, after a square root
+		return horizon
+	}
 	far := length3(away)
-	if dotVec3(away, n) <= float32(g.shape[2]*far) {
+	if above <= float32(g.shape[2]*far) || far >= reach {
 		return horizon
 	}
-	near := smoothstep(0, 1, 1-far/reach)
-	return max(horizon, mix(horizon, dotVec3(away, eye)/max(far, 1e-5)-g.shape[2], near))
+	height := dotVec3(away, eye)/max(far, 1e-5) - g.shape[2]
+	if height <= horizon {
+		return horizon
+	}
+	return mix(horizon, height, smoothstep(0, 1, 1-far/reach))
 }
 
 func (g *occlusionGather) pixel(x, y int) [4]float32 {
-	depth := g.depthAt(x, y)
-	if depth >= 0.99999 {
+	point := &g.points[y*g.depth.width+x]
+	if point.depth >= 0.99999 {
 		return [4]float32{1, 1, 0, 1}
 	}
 	w, h := float32(g.depth.width), float32(g.depth.height)
 	fx, fy := float32(x)+0.5, float32(y)+0.5
-	p := g.viewPosition(fx/w, fy/h, depth)
+	p := point.at
 	var n [3]float32
 	if g.quality[3] > 0.5 {
 		s := readTextureHalf(g.normals, 0, x, y)
@@ -130,6 +170,13 @@ func (g *occlusionGather) pixel(x, y int) [4]float32 {
 	reach := float32(max(0.15, float32(absf(float32(g.proj[11]*p[2])+g.proj[15])*g.shape[0])/float32(h*max(absf(g.proj[5]), 0.1))) * g.shape[3])
 	turn := float32(occlusionNoise(fx, fy, g.quality[2]) * math.Pi)
 	shift := occlusionNoise(fx+17, fy+31, g.quality[2])
+	u, v := fx/w, fy/h
+	var steps [12]float32
+	count := min(int(g.quality[1]), len(steps))
+	for k := range count {
+		t := (float32(k) + shift) / g.quality[1]
+		steps[k] = float32(mix(t, float32(t*t), 0.55) * g.shape[0])
+	}
 	var open, total, shares float32
 	bent := n
 	for slice := range int(g.quality[0]) {
@@ -146,17 +193,24 @@ func (g *occlusionGather) pixel(x, y int) [4]float32 {
 		tangent := crossVec3(eye, axis)
 		lean := float32(signOf(dotVec3(flat, tangent)) * arcCosine(dotVec3(flat, eye)/max(weight, 1e-5)))
 		right, left := float32(-1), float32(-1)
-		for k := range int(g.quality[1]) {
-			t := (float32(k) + shift) / g.quality[1]
-			step := float32(mix(t, float32(t*t), 0.55) * g.shape[0])
+		for _, step := range steps[:count] {
 			dx, dy := float32(ax*step)/w, float32(ay*step)/h
-			right = g.higher(right, fx/w+dx, fy/h+dy, p, n, eye, reach)
-			left = g.higher(left, fx/w-dx, fy/h-dy, p, n, eye, reach)
+			right = g.higher(right, u+dx, v+dy, p, n, eye, reach)
+			left = g.higher(left, u-dx, v-dy, p, n, eye, reach)
 		}
 		from := lean + max(-arcCosine(left)-lean, -math.Pi/2)
 		to := lean + min(arcCosine(right)-lean, math.Pi/2)
-		whole := occlusionArc(lean-math.Pi/2, lean) + occlusionArc(lean+math.Pi/2, lean)
-		share := clamp01f((occlusionArc(from, lean) + occlusionArc(to, lean)) / max(whole, 1e-4))
+		cosLean, sinLean := cosineOf(lean), sineOf(lean)
+		lowest, highest := lean-math.Pi/2, lean+math.Pi/2
+		wholeFrom, wholeTo := occlusionArc(lowest, lean, cosLean, sinLean), occlusionArc(highest, lean, cosLean, sinLean)
+		openFrom, openTo := wholeFrom, wholeTo // nothing in sight, as on most pixels
+		if from != lowest {
+			openFrom = occlusionArc(from, lean, cosLean, sinLean)
+		}
+		if to != highest {
+			openTo = occlusionArc(to, lean, cosLean, sinLean)
+		}
+		share := clamp01f((openFrom + openTo) / max(wholeFrom+wholeTo, 1e-4))
 		open += float32(share * weight)
 		total += weight
 		shares += share
@@ -180,6 +234,10 @@ func (r *RenderPassEncoder) blendOcclusion(dst postTarget) bool {
 		return false
 	}
 	u := readOcclusionUniforms(r.bindGroup, 2)
+	if u.soften[2] < 0.5 && len(gathered.data) == len(dst.tex.data) {
+		copy(dst.tex.data, gathered.data) // the first frame has nothing to blend with
+		return true
+	}
 	halfPass(dst, func(x, y int) [4]float32 { return u.blend(gathered, history, x, y) })
 	return true
 }
@@ -241,6 +299,30 @@ func sampleHalf(t *Texture, x, y float32) (out [4]float32) {
 	return out
 }
 
+// openTexel is a pixel of the gathered occlusion.
+type openTexel struct {
+	value     [4]float32
+	direction [3]float32 // unpacked
+}
+
+func openTexels(t *Texture) []openTexel {
+	texels := make([]openTexel, t.width*t.height)
+	inRows(t.height, len(texels), func(first, step int) {
+		for y := first; y < t.height; y += step {
+			for x := range t.width {
+				value := readTextureHalf(t, 0, x, y)
+				texels[y*t.width+x] = openTexel{value, unpackDirection(value[1], value[2])}
+			}
+		}
+	})
+	return texels
+}
+
+// blurWeight falls with the squared distance on the screen and the gap in depth.
+func blurWeight(square int, gap float32) float32 {
+	return float32(det.Exp(float64(-float32(0.5*float32(square)) - float32(gap*24))))
+}
+
 // newGroundTruthFragment is the CPU copy of occlusionApplyWGSL.
 func newGroundTruthFragment(bg *BindGroup, dst postTarget) postFragment {
 	src, occlusion, normals := postBindTexture(bg, 0), postBindTexture(bg, 1), postBindTexture(bg, 3)
@@ -249,10 +331,13 @@ func newGroundTruthFragment(bg *BindGroup, dst postTarget) postFragment {
 	}
 	u := readOcclusionUniforms(bg, 4)
 	colors := newPostSampler(src, dst)
+	w, h := occlusion.width, occlusion.height
+	texels := openTexels(occlusion)
+	beside, across := blurWeight(1, 0), blurWeight(2, 0)
 	return func(uv [2]float32) [3]float32 {
-		x, y := int(uv[0]*float32(occlusion.width)), int(uv[1]*float32(occlusion.height))
-		center := readTextureHalf(occlusion, 0, x, y)
-		direction := unpackDirection(center[1], center[2])
+		x, y := int(uv[0]*float32(w)), int(uv[1]*float32(h))
+		texel := &texels[clampIndex(y, h)*w+clampIndex(x, w)]
+		center, direction := texel.value, texel.direction
 		sum, total := center, float32(1)
 		if u.soften[0] > 0.01 {
 			for dy := -1; dy <= 1; dy++ {
@@ -260,10 +345,24 @@ func newGroundTruthFragment(bg *BindGroup, dst postTarget) postFragment {
 					if dx == 0 && dy == 0 {
 						continue
 					}
-					near := sampleHalf(occlusion, float32(x)+0.5+float32(float32(dx)*u.soften[0]), float32(y)+0.5+float32(float32(dy)*u.soften[0]))
+					// The default blur reaches the middle of the next pixel, where a
+					// sample is that pixel.
+					texel := &texels[clampIndex(y+dy, h)*w+clampIndex(x+dx, w)]
+					if u.soften[0] != 1 {
+						value := sampleHalf(occlusion, float32(x)+0.5+float32(float32(dx)*u.soften[0]), float32(y)+0.5+float32(float32(dy)*u.soften[0]))
+						texel = &openTexel{value, unpackDirection(value[1], value[2])}
+					}
+					near := &texel.value
 					gap := absf(near[3]-center[3]) / max(center[3], 0.25)
-					agree := max(dotVec3(unpackDirection(near[1], near[2]), direction), 0)
-					weight := float32(float32(det.Exp(float64(-float32(0.5*float32(dx*dx+dy*dy))-float32(gap*24)))) * agree * agree * agree * agree)
+					agree := max(dotVec3(texel.direction, direction), 0)
+					weight := beside
+					switch {
+					case gap != 0:
+						weight = blurWeight(dx*dx+dy*dy, gap)
+					case dx*dy != 0:
+						weight = across
+					}
+					weight = float32(weight * agree * agree * agree * agree)
 					for c := range 3 {
 						sum[c] += float32(near[c] * weight)
 					}
@@ -273,12 +372,15 @@ func newGroundTruthFragment(bg *BindGroup, dst postTarget) postFragment {
 		}
 		open := clampRange(sum[0]/total, 0.04, 1)
 		bent := unpackDirection(sum[1]/total, sum[2]/total)
-		roughness := float32(1)
-		if u.quality[3] > 0.5 {
-			roughness = readTextureHalf(normals, 0, x, y)[3]
+		mirrored := open
+		if seen := clamp01f(direction[2]) + open; seen != 1 { // one to any power is one
+			roughness := float32(1)
+			if u.quality[3] > 0.5 {
+				roughness = readTextureHalf(normals, 0, x, y)[3]
+			}
+			exponent := det.Exp2(float64(-float32(16*roughness) - 1))
+			mirrored = clamp01f(float32(det.Pow(float64(seen), exponent)) - 1 + open)
 		}
-		exponent := det.Exp2(float64(-float32(16*roughness) - 1))
-		mirrored := clamp01f(float32(det.Pow(float64(clamp01f(direction[2])+open), exponent)) - 1 + open)
 		color := colors.at(uv)
 		for i, channel := range color {
 			ambient := min(channel, u.ambient[i])

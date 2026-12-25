@@ -124,6 +124,7 @@ func TestOcclusionFollowsItsSettings(t *testing.T) {
 			}
 			// The view position goes from -1 to 1 and depth from 0 to deep.
 			g.depthSurface = depthSurface{depth: depth, invProj: [16]float32{0: 1, 5: 1, 10: -deep / 2, 15: 1}}
+			g.findPoints()
 			if got := g.pixel(2, 2)[0]; got < tc.low-1e-5 || got > tc.high+1e-5 {
 				t.Errorf("the pixel keeps %g of its light, want %g to %g", got, tc.low, tc.high)
 			}
