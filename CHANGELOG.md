@@ -82,6 +82,13 @@
 
 ### Fixed
 
+- **Meshes that spin or float (`scene`, `client/vm`):**
+  - A mesh turned by more than 90 degrees around Y spins the way that `Spin` says, not backwards. A mesh that spins or floats inside a turned `Group` does so along the axes of that group, as it already did in a scaled or spinning group.
+  - Go raycasts find these meshes where the browser draws them at `scene.AtTime`. That holds for `Raycast`, `SceneAccelerator`, `PackGraph`, HTML surfaces that spin, and copies that hang on a moving mesh. Without a time they use time 0, where a floating mesh can already be away from its `Position`.
+  - In the render bundles that Go builds in `client/vm`, a light or a sprite that is a child of a spinning mesh stands where it was authored. The position of the mesh was added twice.
+  - In the same bundles, the children of a mesh with `Drift` float with it. They stayed where they were authored while the mesh moved away.
+- **Traces of the scene harness (`scene/harness`):**
+  - `Session.Trace` and `TracePointer` meet the scene as the last `Render` call showed it, or as at `Options.Time` before the first one. They always used time 0.
 - **Opacity and see-through materials of glTF models in the native renderer (`scene/preview`):**
   - A `Model`, `InstancedGLBMesh` or attachment with an `Opacity` below 1, a `BlendMode`, or `GlassMaterial`, `GhostMaterial` or `GlowMaterial` draws like a mesh with that material. Before, a file whose own material is opaque stayed solid. **This changes how existing native scenes look** where a model sets one of these.
   - A cut-out file keeps its cutoff under an `Opacity`, and loses it under the three see-through materials.
@@ -239,6 +246,8 @@
 
 ### Changed
 
+- **Live positions of moving meshes in a turned `Group` (`scene`):**
+  - A live command or timeline that sets only a position (`x`, `y` or `z`) or an angle on a mesh with `Spin` or `Drift` in a turned `Group` now moves the mesh inside the group. Before, the values counted from the world. Send the values that you would write in `Mesh.Position`, inside the group. To place the mesh in the world instead, send `scene.SetTransformCommand` with a full `scene.TransformPatch` and no `ParentMatrix`; that works as before. Still meshes and groups that are only shifted don't change.
 - **Shadows only on meshes that ask for them in the native renderer (`render/bundle`):**
   - A mesh, instanced mesh or model without `ReceiveShadow` stays lit inside a shadow, as in the browser. Before, the native renderer drew every shadow on every surface, and reported the setting as ignored.
   - A program that fills `engine.RenderBundle` itself sets `ReceiveShadow` on the `RenderObject` and `RenderInstancedMesh` records that should show shadows.
