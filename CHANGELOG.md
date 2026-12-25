@@ -258,6 +258,7 @@
   - A software GPU gets the constrained quality tier in browsers that report `isFallbackAdapter` on the adapter's info.
 - **Post effects of engine programs (`client/vm`):**
   - `SceneAdapter.RenderBundle` now carries every setting of a post effect, and the materials and decals of `scene.Decals`. Before, it kept a dozen settings by name and dropped the rest, for example `Slices` of `GTAO` and `MaxDistance` of `SSR`. The diagnostic `native-postfx-unsupported` no longer names effects that the native renderer runs.
+- **Fabric under an environment image in WebGPU (`client/runtime`):** sheen takes the light of the image as it is, as in WebGL2. It was tinted with the color of the surface and left `EnvIntensity` out, so dark fabric stayed dark. **Such fabric looks brighter in WebGPU now.**
 
 ### Changed
 
