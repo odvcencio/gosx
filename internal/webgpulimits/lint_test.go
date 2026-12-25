@@ -114,6 +114,28 @@ func TestStorageBuffersAcrossHelperAndTemplate(t *testing.T) {
 	}
 }
 
+// The sources of a chunk share one scope, so a shader and the constants it is
+// built from can sit in different files.
+func TestStorageBuffersInAConstantOfAnotherFile(t *testing.T) {
+	shared := newFile("common.ts", "const WGSL_SHARED = [\"@group(1) @binding(0) var<storage, read> shared: array<u32>;\"].join(\"\\n\");\n")
+	shader := func(own int) *file {
+		return newFile("shader.ts", "const WGSL_MAIN = [WGSL_SHARED, "+quoteAll(storageDecls(own))+", \"@compute @workgroup_size(1) fn main() {}\"].join(\"\\n\");\n")
+	}
+	if rep := ScanFiles([]*file{shared, shader(7)}); len(rep.Findings) != 0 || rep.MaxStorageBuffers != 8 {
+		t.Fatalf("7 storage buffers and a shared one should pass: %+v", rep)
+	}
+	rep := ScanFiles([]*file{shared, shader(8)})
+	if len(rep.Findings) != 1 || rep.Findings[0].File != "shader.ts" || !strings.Contains(rep.Findings[0].Detail, "sees 9 ") {
+		t.Fatalf("8 storage buffers and a shared one should fail in shader.ts: %+v", rep.Findings)
+	}
+	// A name such as code means something else in every file.
+	local := newFile("local.ts", "const code = \"@group(1) @binding(0) var<storage, read> other: array<u32>;\";\n")
+	user := newFile("user.ts", "function build(code) { return [code, "+quoteAll(storageDecls(8))+", \"@compute @workgroup_size(1) fn main() {}\"].join(\"\\n\"); }\n")
+	if rep := ScanFiles([]*file{local, user}); len(rep.Findings) != 0 {
+		t.Fatalf("a local variable of another file should not count: %+v", rep.Findings)
+	}
+}
+
 func quoteAll(lines []string) string {
 	var out []string
 	for _, l := range lines {
