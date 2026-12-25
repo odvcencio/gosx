@@ -36,6 +36,9 @@
   - Build with Go 1.28 and `-tags gosx_simd` to multiply animated instances and bone palettes with the processor's vector instructions, on amd64, arm64 and WebAssembly. The results are the same to the last bit as in the default build, which still uses plain Go. Older Go versions ignore the tag. A WebAssembly build with the tag loads only where the runtime supports SIMD.
   - The default build got faster too. With 10,000 animated instances, the renderer's processor time per frame fell from 1.9 to 1.3 ms on a 2.1 GHz Xeon, and to 0.9 ms with the tag.
   - On arm64, the matrix products of bone palettes no longer use fused multiply-adds, so the last bits of a palette can change.
+- **Previews and posters on all processors (`render/gpu/headless`, `scene/preview`):**
+  - The CPU renderer draws the rows of a picture on every processor that `GOMAXPROCS` allows. Each pixel is the same as before. On 4 cores, a 640 by 360 preview with four materials and shadows takes 127 instead of 212 ms, and 288 instead of 805 ms with `SSAO`.
+  - A post effect registered with `RegisterPostExecutor` still runs on one goroutine.
 - **Contact shadows in the native renderer (`render/bundle`):**
   - `scene.ContactShadows` runs in native scenes, previews and posters, with every setting of the browser. Before, native scenes reported the effect and left it out. `engine.RenderPostEffect` has the new field `Direction`.
   - The last row of a floor in front of a wall no longer stays light under `ContactShadows`, as in the browser.

@@ -41,6 +41,8 @@ func (r *RenderPassEncoder) rasterizeMotion(vertexCount, instanceCount int) {
 	stride := r.pipeline.desc.Vertex.Buffers[1].ArrayStride
 	var tri [3]clipVertex
 	var scratch [4]clipVertex
+	batch := newTriangleBatch()
+	defer triangleBatches.Put(batch)
 	for inst := range instanceCount {
 		model, okNow := readMat4Stride(r.vertexBuffers[1], inst, stride)
 		old, okOld := readMat4Stride(r.vertexBuffers[2], inst, 64)
@@ -71,9 +73,10 @@ func (r *RenderPassEncoder) rasterizeMotion(vertexCount, instanceCount int) {
 					world: [3]float32{dot4(nowRow, now), dot4(beforeRow, before)}}
 			}
 			if valid {
-				r.rasterizeClippedTriangle(target, tri, scratch[:0], shading)
+				batch.addClipped(target, tri, scratch[:0], shading)
 			}
 		}
+		batch.flush(target, shading)
 	}
 }
 

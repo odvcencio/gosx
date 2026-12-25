@@ -34,11 +34,7 @@ func (r *RenderPassEncoder) traceReflections(dst postTarget) bool {
 		copy(t.view[i*4:], view[:])
 	}
 	t.limits, t.steps, t.flags = postBindVec4At(r.bindGroup, 2, 192), postBindVec4At(r.bindGroup, 2, 208), postBindVec4At(r.bindGroup, 2, 224)
-	for y := range dst.h {
-		for x := range dst.w {
-			writeTextureHalf(dst.tex, -1, x, y, t.pixel(x, y))
-		}
-	}
+	halfPass(dst, t.pixel)
 	return true
 }
 

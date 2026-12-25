@@ -71,10 +71,25 @@ func Mod(x, y float64) float64 { return math.Mod(x, y) }
 func Modf(f float64) (float64, float64) { return math.Modf(f) }
 
 // Frexp breaks f into a normalized fraction and a power of two.
-func Frexp(f float64) (float64, int) { return math.Frexp(f) }
+func Frexp(f float64) (float64, int) {
+	bits := math.Float64bits(f)
+	exponent := int(bits >> 52 & 0x7ff)
+	if exponent == 0 || exponent == 0x7ff { // zero, subnormal, infinite or not a number
+		return math.Frexp(f)
+	}
+	return math.Float64frombits(bits&^(0x7ff<<52) | 1022<<52), exponent - 1022
+}
 
 // Ldexp is the inverse of [Frexp]. It returns frac × 2**exp.
-func Ldexp(frac float64, exp int) float64 { return math.Ldexp(frac, exp) }
+func Ldexp(frac float64, exp int) float64 {
+	bits := math.Float64bits(frac)
+	exponent := int(bits >> 52 & 0x7ff)
+	// The usual case changes the exponent bits and nothing else.
+	if exponent != 0 && exponent != 0x7ff && exp > -0x7ff && exp < 0x7ff && exponent+exp > 0 && exponent+exp < 0x7ff {
+		return math.Float64frombits(bits&^(0x7ff<<52) | uint64(exponent+exp)<<52)
+	}
+	return math.Ldexp(frac, exp)
+}
 
 // IsNaN reports whether f is a NaN.
 func IsNaN(f float64) bool { return f != f }

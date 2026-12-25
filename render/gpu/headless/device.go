@@ -646,7 +646,10 @@ func (r *RenderPassEncoder) Draw(vertexCount, instanceCount, firstVertex, firstI
 				r.desc.Label == "bundle.weighted.over" && r.layWeightedOver(dst) {
 				return
 			}
-			if shade := r.postFragment(dst); shade != nil {
+			if shade, custom := r.postFragment(dst); custom {
+				shadeRows(dst, shade, 0, 1) // nobody promised that it runs on several goroutines
+				return
+			} else if shade != nil {
 				runPostPass(dst, shade)
 				return
 			}
@@ -1062,6 +1065,9 @@ type rasterTarget struct {
 	depthSlope float32
 	width      int
 	height     int
+	// firstRow and rowStep pick the rows that this worker draws. A step below two
+	// means all of them.
+	firstRow, rowStep int
 }
 
 // instanceRecordStride is the byte size of one InstanceRecord in the cull
@@ -1615,6 +1621,8 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	var tri [3]clipVertex
 	var clipScratch [4]clipVertex
 	var basis affineBasis
+	batch := newTriangleBatch()
+	defer triangleBatches.Put(batch)
 	for inst := firstInstance; inst < firstInstance+instanceCount; inst++ {
 		model, ok := readMat4Stride(instanceBuf, inst, instanceStride)
 		if !ok {
@@ -1737,8 +1745,9 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 			if !valid {
 				continue
 			}
-			r.rasterizeClippedTriangle(target, tri, clipScratch[:0], shading)
+			batch.addClipped(target, tri, clipScratch[:0], shading)
 		}
+		batch.flush(target, shading)
 	}
 }
 
@@ -1752,8 +1761,8 @@ type clipVertex struct {
 	uv     [2]float32
 }
 
-// rasterizeClippedTriangle clips one triangle against the near plane and draws
-// the surviving polygon as a fan.
+// addClipped clips one triangle against the near plane and adds the surviving
+// polygon as a fan.
 //
 // The rasterizer used to drop any triangle with a vertex behind the camera,
 // because the projection of such a vertex has a non-positive w. That silently
@@ -1761,7 +1770,7 @@ type clipVertex struct {
 // enough to receive a shadow always has one corner behind the camera. No test
 // in this package could witness a shadow landing on a ground plane, and the
 // backend reported a black frame instead of failing.
-func (r *RenderPassEncoder) rasterizeClippedTriangle(
+func (b *triangleBatch) addClipped(
 	target rasterTarget, tri [3]clipVertex, scratch []clipVertex, shading *litProgram,
 ) {
 	poly := clipTriangleNearPlane(tri, scratch)
@@ -1784,7 +1793,7 @@ func (r *RenderPassEncoder) rasterizeClippedTriangle(
 			}
 		}
 		if ok && !triangleOutsideClip([3]float32{verts[0].depth, verts[1].depth, verts[2].depth}) {
-			rasterizeTriangle(target, verts, shading)
+			b.add(target, verts, shading)
 		}
 	}
 }
@@ -4055,15 +4064,12 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 			return
 		}
 	}
-	minX := max(0, int(math.Floor(float64(min3(pts[0][0], pts[1][0], pts[2][0])))))
-	minY := max(0, int(math.Floor(float64(min3(pts[0][1], pts[1][1], pts[2][1])))))
-	maxX := min(target.width-1, int(math.Ceil(float64(max3(pts[0][0], pts[1][0], pts[2][0])))))
-	maxY := min(target.height-1, int(math.Ceil(float64(max3(pts[0][1], pts[1][1], pts[2][1])))))
+	minX, minY, maxX, maxY := triangleBox(target, &verts)
 	if maxX < minX || maxY < minY {
 		return
 	}
 	bias := target.triangleBias(pts, [3]float32{verts[0].depth, verts[1].depth, verts[2].depth}, area)
-	for y := minY; y <= maxY; y++ {
+	for y := target.firstRowFrom(minY); y <= maxY; y += max(target.rowStep, 1) {
 		for x := minX; x <= maxX; x++ {
 			p := [2]float32{float32(x) + 0.5, float32(y) + 0.5}
 			w0 := edge(pts[1], pts[2], p)
@@ -4151,6 +4157,14 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 			}
 		}
 	}
+}
+
+// triangleBox returns the pixels that a triangle can cover, the last ones included.
+func triangleBox(target rasterTarget, v *[3]rasterVertex) (minX, minY, maxX, maxY int) {
+	return max(0, int(math.Floor(float64(min3(v[0].x, v[1].x, v[2].x))))),
+		max(0, int(math.Floor(float64(min3(v[0].y, v[1].y, v[2].y))))),
+		min(target.width-1, int(math.Ceil(float64(max3(v[0].x, v[1].x, v[2].x))))),
+		min(target.height-1, int(math.Ceil(float64(max3(v[0].y, v[1].y, v[2].y)))))
 }
 
 // ndcToDepth maps a clip-space depth into the zero-to-one range a depth texture
