@@ -267,7 +267,7 @@ func TestPhysicallyBasedMaterialFieldsReachThePixels(t *testing.T) {
 			base:     engine.RenderMaterial{Kind: "standard", Color: "#4080c0", Roughness: 0.5},
 			mutate:   func(m *engine.RenderMaterial) { m.Anisotropy = 1 },
 			minDelta: 10,
-			why:      "the roughness drops by 28 percent, so the highlight tightens",
+			why:      "the highlight stretches along the texture",
 		},
 		{
 			feature:  "normalMap",

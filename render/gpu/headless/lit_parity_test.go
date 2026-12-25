@@ -119,13 +119,7 @@ var litSharedConstants = []litConstantRow{
 		id:      "roughness-floor",
 		effect:  "A polished material turns into a pinpoint mirror on one backend only.",
 		value:   roughnessFloor,
-		pattern: `clamp\(roughness \* \(1\.0 - abs\(anisotropy\) \* [0-9.]+\), ([0-9.]+), 1\.0\)`,
-	},
-	{
-		id:      "anisotropy-roughness-gain",
-		effect:  "An anisotropic material reads sharper on one backend than the other.",
-		value:   anisotropyRoughnessGain,
-		pattern: `roughness \* \(1\.0 - abs\(anisotropy\) \* ([0-9.]+)\)`,
+		pattern: `clamp\(material\.pbrParams\.y \* orm\.g, ([0-9.]+), 1\.0\)`,
 	},
 	{
 		id:      "coat-roughness-floor",
@@ -457,12 +451,6 @@ func TestLitProgramConstantGuardsDetectMutation(t *testing.T) {
 			from:    "transmission * 0.55)",
 			to:      "transmission * 0.35)",
 			wantRow: "transmission-mix-gain",
-		},
-		{
-			name:    "the shader deletes the anisotropy narrowing",
-			from:    "clamp(roughness * (1.0 - abs(anisotropy) * 0.28), 0.04, 1.0)",
-			to:      "clamp(roughness, 0.04, 1.0)",
-			wantRow: "anisotropy-roughness-gain",
 		},
 		{
 			name:    "the shader changes the range window exponent",

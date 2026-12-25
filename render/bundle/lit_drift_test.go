@@ -146,7 +146,7 @@ var litSharedTerms = []sharedTerm{
 	{
 		id:     "roughness-floor",
 		effect: "A polished material turns into a pinpoint mirror on one backend only.",
-		goPat:  `clamp\(roughness \* \(1\.0 - abs\([A-Za-z.]+\) \* [0-9.]+\), ([0-9.]+), 1\.0\)`,
+		goPat:  `clamp\(material\.pbrParams\.y \* orm\.g, ([0-9.]+), 1\.0\)`,
 		jsPat:  `roughness = clamp\(roughness, ([0-9.]+), 1\.0\);`,
 		want:   "0.04",
 	},
@@ -331,6 +331,18 @@ var litSharedTerms = []sharedTerm{
 		effect: "The bright edge of fabric is wider on one backend.",
 		goPat:  `\(2\.0 \+ 1\.0 / alpha\) \* pow\(sin2h, 0\.5 / alpha\) / 6\.283185307179586`,
 		jsPat:  `\(2\.0 \+ invR\) \* pow\(sin2h, invR \* 0\.5\) / \(2\.0 \* PI\)`,
+	},
+	{
+		id:     "anisotropy-lobe",
+		effect: "The highlight of brushed metal is longer on one backend, or round.",
+		goPat:  `let at = max\(mix\(a, 1\.0, strength \* strength\), 0\.0016\);`,
+		jsPat:  `let at = max\(mix\(a, 1\.0, s \* s\), 0\.0016\);`,
+	},
+	{
+		id:     "anisotropy-reflection",
+		effect: "Brushed metal smears its surroundings on one backend only.",
+		goPat:  `normalize\(mix\(N, normalize\(bent\), strength \* clamp\(1\.0 - roughness, 0\.0, 1\.0\)\)\)`,
+		jsPat:  `let weight = s \* clamp\(1\.0 - roughness, 0\.0, 1\.0\);`,
 	},
 	{
 		// Closed from litDivergentTerms. It follows Fdez-Aguera 2019. The
@@ -928,14 +940,7 @@ var litDivergentTerms = []divergentTerm{
 		jsLine:  "color = color + transmission * (vec3f(1.0) - Ft) * volumeTransmission(in.worldPos, N, V, roughness, volumePathLength);",
 	},
 	// Closed rows specular-geometry-term and specular-denominator were moved to litSharedTerms (specular-visibility-correlated),
-	// and so were clearcoat-lobe, clearcoat-energy and sheen-lobe.
-	{
-		id:      "anisotropy-lobe",
-		effect:  "Brushed/anisotropic specular highlights stretch asymmetrically in browser WebGPU while native stays isotropic with scaled roughness.",
-		verdict: "Keep the browser form. Browser WebGPU uses Burley/Heitz tangent-frame anisotropic GGX (gosxAnisotropicGGX); native lit.go scales scalar roughness by 0.28 because its vertex format has no tangent attribute.",
-		goLine:  "roughness = clamp(roughness * (1.0 - abs(anisotropy) * 0.28), 0.04, 1.0);",
-		jsLine:  "let at = max(mix(a, 1.0, s * s), 0.0016);",
-	},
+	// and so were clearcoat-lobe, clearcoat-energy, sheen-lobe and anisotropy-lobe.
 	{
 		id:      "iridescence-lobe",
 		effect:  "Thin-film iridescence computes wavelength phase interference over IOR/thickness in browser WebGPU instead of a cosine tint ramp.",
@@ -1355,6 +1360,27 @@ var litSharedGuardMutations = []litGuardMutation{
 		to:      "pow(sin2h, 0.25 / alpha)",
 		wantRow: "sheen-distribution",
 	},
+	{
+		name:    "browser drops the stretch of brushed metal",
+		side:    "js",
+		from:    "let at = max(mix(a, 1.0, s * s), 0.0016);",
+		to:      "let at = max(a, 0.0016);",
+		wantRow: "anisotropy-lobe",
+	},
+	{
+		name:    "native renderer drops the stretch of brushed metal",
+		side:    "go",
+		from:    "let at = max(mix(a, 1.0, strength * strength), 0.0016);",
+		to:      "let at = max(a, 0.0016);",
+		wantRow: "anisotropy-lobe",
+	},
+	{
+		name:    "native renderer mirrors a sharp image in brushed metal",
+		side:    "go",
+		from:    "strength * clamp(1.0 - roughness, 0.0, 1.0)",
+		to:      "0.0",
+		wantRow: "anisotropy-reflection",
+	},
 	// The mutations below cover the rows the scene light array added. Each one
 	// breaks a light term on one backend only, which is exactly how a scene
 	// starts shading differently under server side rendering than in a browser.
@@ -1474,20 +1500,6 @@ var litDivergentGuardMutations = []litGuardMutation{
 		from:    "ambient = ibl.color * env.envIntensity;",
 		to:      "ambient = ibl.specular * env.envIntensity;",
 		wantRow: "environment-map",
-	},
-	{
-		name:    "native renderer changes anisotropy roughness gain without updating the ledger",
-		side:    "go",
-		from:    "roughness = clamp(roughness * (1.0 - abs(anisotropy) * 0.28), 0.04, 1.0);",
-		to:      "roughness = clamp(roughness * (1.0 - abs(anisotropy) * 0.30), 0.04, 1.0);",
-		wantRow: "anisotropy-lobe",
-	},
-	{
-		name:    "browser drops anisotropic GGX stretch without updating the ledger",
-		side:    "js",
-		from:    "let at = max(mix(a, 1.0, s * s), 0.0016);",
-		to:      "let at = max(a, 0.0016);",
-		wantRow: "anisotropy-lobe",
 	},
 	{
 		name:    "native renderer changes iridescence curve without updating the ledger",

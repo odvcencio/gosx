@@ -48,6 +48,8 @@ type materialFingerprint struct {
 	specularAA [2]float32
 	// coatRoughness is the roughness of the clear coat, or zero without one.
 	coatRoughness float32
+	// stretchTurn is the angle of the stretched highlight, in radians.
+	stretchTurn float32
 	// sheen is the fabric layer: a linear color times its strength, and its roughness.
 	sheenLayer [4]float32
 	// textureURL: "" means no texture; the fallback 1×1 white is bound so
@@ -364,6 +366,16 @@ func materialFromRender(mat engine.RenderMaterial) materialFingerprint {
 	}
 	fp.rim = rimLight(mat)
 	fp.sheenLayer = sheenLayer(mat)
+	if fp.anisotropy != 0 {
+		turn := mat.AnisotropyRotation
+		if fp.anisotropy < 0 {
+			// A negative strength stretches the other way.
+			turn += math.Pi / 2
+		}
+		if turn = math.Remainder(turn, 2*math.Pi); !math.IsNaN(turn) {
+			fp.stretchTurn = float32(turn)
+		}
+	}
 	if fp.clearcoat > 0 && mat.ClearcoatRoughness > 0 {
 		fp.coatRoughness = float32(min(mat.ClearcoatRoughness, 1))
 	}
@@ -712,7 +724,7 @@ func validEmissionColor(color [4]float32) bool {
 //	112..128 specularParams vec4 (effective F0 rgb, F90)
 //	128..144 emissionColor vec4 (authored emissive rgb, 1 when there is one)
 //	144..160 rimLight vec4 (linear rgb times strength, power)
-//	160..176 specularAA vec4 (variance, threshold, coat roughness, one free lane)
+//	160..176 specularAA vec4 (variance, threshold, coat roughness, turn of the anisotropy)
 //	176..192 sheen vec4 (linear rgb times strength, roughness)
 func materialUniformBytes(fp materialFingerprint) []byte {
 	useVertex := float32(0)
@@ -750,8 +762,8 @@ func materialUniformBytes(fp materialFingerprint) []byte {
 		fp.emissionColor[0], fp.emissionColor[1], fp.emissionColor[2], fp.emissionColor[3],
 		// rimLight (rgb, power)
 		fp.rim[0], fp.rim[1], fp.rim[2], fp.rim[3],
-		// specularAA (variance, threshold), coat roughness
-		fp.specularAA[0], fp.specularAA[1], fp.coatRoughness, 0,
+		// specularAA (variance, threshold), coat roughness, turn of the anisotropy
+		fp.specularAA[0], fp.specularAA[1], fp.coatRoughness, fp.stretchTurn,
 		// sheen (rgb, roughness)
 		fp.sheenLayer[0], fp.sheenLayer[1], fp.sheenLayer[2], fp.sheenLayer[3],
 	}

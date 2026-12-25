@@ -270,18 +270,20 @@ type RenderMaterial struct {
 	Clearcoat   float64   `json:"clearcoat,omitempty"`
 	Sheen       float64   `json:"sheen,omitempty"`
 	// SheenColor is linear and white by default. SheenRoughness is 0.5 by default.
-	SheenColor        *[3]float64 `json:"sheenColor,omitempty"`
-	SheenRoughness    *float64    `json:"sheenRoughness,omitempty"`
-	Transmission      float64     `json:"transmission,omitempty"`
-	Iridescence       float64     `json:"iridescence,omitempty"`
-	Anisotropy        float64     `json:"anisotropy,omitempty"`
-	SpecularIntensity *float64    `json:"specularIntensity,omitempty"`
-	SpecularColor     *[3]float64 `json:"specularColor,omitempty"`
-	IOR               *float64    `json:"ior,omitempty"`
-	NormalMap         string      `json:"normalMap,omitempty"`
-	RoughnessMap      string      `json:"roughnessMap,omitempty"`
-	MetalnessMap      string      `json:"metalnessMap,omitempty"`
-	EmissiveMap       string      `json:"emissiveMap,omitempty"`
+	SheenColor     *[3]float64 `json:"sheenColor,omitempty"`
+	SheenRoughness *float64    `json:"sheenRoughness,omitempty"`
+	Transmission   float64     `json:"transmission,omitempty"`
+	Iridescence    float64     `json:"iridescence,omitempty"`
+	Anisotropy     float64     `json:"anisotropy,omitempty"`
+	// AnisotropyRotation turns the stretched highlight, in radians.
+	AnisotropyRotation float64     `json:"anisotropyRotation,omitempty"`
+	SpecularIntensity  *float64    `json:"specularIntensity,omitempty"`
+	SpecularColor      *[3]float64 `json:"specularColor,omitempty"`
+	IOR                *float64    `json:"ior,omitempty"`
+	NormalMap          string      `json:"normalMap,omitempty"`
+	RoughnessMap       string      `json:"roughnessMap,omitempty"`
+	MetalnessMap       string      `json:"metalnessMap,omitempty"`
+	EmissiveMap        string      `json:"emissiveMap,omitempty"`
 	// ORMMap supplies linear occlusion, roughness and metalness in RGB.
 	// Parallax reads HeightMap.r or, if omitted, ORMMap.a. White is the top.
 	ORMMap                      string         `json:"ormMap,omitempty"`

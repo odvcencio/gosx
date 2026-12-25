@@ -10,13 +10,13 @@ import (
 
 // panoramaLight is the CPU copy of panoramaLight in litWGSL: the light that a
 // surface takes from an equirectangular environment image.
-func (l *sceneLighting) panoramaLight(N, V, baseColor, f0 [3]float32, f90 float32, specF0 [3]float32, specF90, metalness, roughness, NdotV float32) [3]float32 {
+func (l *sceneLighting) panoramaLight(N, mirrored, baseColor, f0 [3]float32, f90 float32, specF0 [3]float32, specF90, metalness, roughness, NdotV float32) [3]float32 {
 	maxLod := l.envParams[3] - 1
 	fresnel := fresnelSchlickRoughness(f0, f90, NdotV, roughness)
 	fdiel := fresnelSchlickRoughness(specF0, specF90, NdotV, roughness)
 	kD := float32((1 - max(fdiel[0], fdiel[1], fdiel[2])) * (1 - metalness))
 	diffuse := l.samplePanorama(N, maxLod)
-	specular := l.samplePanorama(reflect3(V, N), float32(roughness*maxLod))
+	specular := l.samplePanorama(mirrored, float32(roughness*maxLod))
 	fade := 1 - float32(roughness*envSpecularRoughFade)
 	var out [3]float32
 	for i := range out {

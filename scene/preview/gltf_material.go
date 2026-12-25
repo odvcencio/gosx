@@ -247,8 +247,7 @@ func (r *gltfReader) material(index *int) (scene.ObjectIR, gltfUVs) {
 			r.asset.skipped["iridescence strength maps"]++
 		}
 	}
-	// The native shader has no rotation, so the strength along the tangent
-	// stands in for it, as it does in the browser's fallback.
+	// The browser weakens a turned stretch in the same way.
 	a := ext.Anisotropy
 	o.Anisotropy = float64(*unitFactor(a.Strength) * det.Cos(2*a.Rotation))
 	o.AnisotropyRotation, o.AnisotropyMap = a.Rotation, r.image(a.Texture)
