@@ -6,7 +6,7 @@ import (
 	"m31labs.dev/gosx/internal/scenehierarchy"
 )
 
-func sceneGroupWorldMatrices(props map[string]any, seconds float64) (map[string][16]float64, error) {
+func sceneGroupWorldMatrices(props map[string]any, nodes []resolvedNode, seconds float64) (map[string][16]float64, error) {
 	raw := sceneValue(props, "groups")
 	if raw == nil {
 		raw = propValue(props, "groups")
@@ -16,6 +16,7 @@ func sceneGroupWorldMatrices(props map[string]any, seconds float64) (map[string]
 		return nil, nil
 	}
 	groups := make([]scenehierarchy.Group, len(records))
+	var meshes map[string]map[string]any
 	for i, r := range records {
 		g := &groups[i]
 		g.ID = stringFromAny(r["id"], "")
@@ -34,8 +35,38 @@ func sceneGroupWorldMatrices(props map[string]any, seconds float64) (map[string]
 		g.ScaleZ = numberFromAny(r["scaleZ"], 0)
 		g.ParentMatrix = numberSliceFromAny(r["parentMatrix"])
 		g.Rest = numberSliceFromAny(r["rest"])
+		if follow := stringFromAny(r["follow"], ""); follow != "" {
+			if meshes == nil {
+				meshes = sceneMeshRecords(props, nodes)
+			}
+			drift := sceneMeshDrift(meshes[follow], seconds)
+			g.X, g.Y, g.Z = g.X+drift.X, g.Y+drift.Y, g.Z+drift.Z
+		}
 	}
 	return scenehierarchy.WorldMatrices(groups, seconds)
+}
+
+// sceneMeshRecords finds the records of the meshes by ID. The last one wins.
+func sceneMeshRecords(props map[string]any, nodes []resolvedNode) map[string]map[string]any {
+	meshes := map[string]map[string]any{}
+	for _, r := range sceneLightList(sceneValue(props, "objects")) {
+		meshes[stringFromAny(r["id"], "")] = r
+	}
+	for i := range nodes {
+		if nodes[i].Kind == "mesh" {
+			meshes[stringFromAny(nodes[i].Props["id"], "")] = nodes[i].Props
+		}
+	}
+	return meshes
+}
+
+// sceneMeshDrift is how far a mesh has floated from its authored place. The group
+// that follows the mesh has only its spin.
+func sceneMeshDrift(r map[string]any, seconds float64) point3 {
+	return sceneMotionOffset(sceneObject{
+		ShiftX: numberFromAny(r["shiftX"], 0), ShiftY: numberFromAny(r["shiftY"], 0), ShiftZ: numberFromAny(r["shiftZ"], 0),
+		DriftSpeed: numberFromAny(r["driftSpeed"], 0), DriftPhase: numberFromAny(r["driftPhase"], 0),
+	}, seconds)
 }
 
 func sceneGroupNode(node resolvedNode, matrices map[string][16]float64) (resolvedNode, bool) {

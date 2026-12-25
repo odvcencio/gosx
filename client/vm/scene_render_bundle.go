@@ -225,7 +225,7 @@ func buildRenderBundleCached(props map[string]any, nodes []resolvedNode, width, 
 		Diagnostics:     diagnostics,
 	}
 
-	groupMatrices, groupError := sceneGroupWorldMatrices(props, timeSeconds)
+	groupMatrices, groupError := sceneGroupWorldMatrices(props, nodes, timeSeconds)
 	if groupError != nil {
 		bundle.Diagnostics = append(bundle.Diagnostics, rootengine.RenderDiagnostic{Severity: "error", Code: "scene-group-invalid", Backend: "native", Message: groupError.Error()})
 		return bundle
