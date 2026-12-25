@@ -73,6 +73,11 @@ import (
 //
 // Regenerated for meshes that share an ID. One case moved: its two meshes named
 // "mesh-9" no longer write a group that follows the wrong one of them.
+//
+// Regenerated for authored angles: rotationX, rotationY and rotationZ of an
+// object that no parent turns are the numbers of the author, not the same
+// rotation read back from a quaternion. 324 cases moved, all in the last digits
+// of these three keys.
 const sceneIRGoldenPath = "testdata/sceneir_marshal_golden.json"
 
 // sceneIRGoldenCases is the number of generated scenes in the corpus.
