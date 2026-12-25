@@ -825,10 +825,10 @@
     }
     // The packed path owns one workspace per actor. Its samples never
     // alias the committed rows, including when a later actor rejects.
-    const patch = scratch || {};
-    const tint = sceneInstancedGLBTints.get(model) || null;
-    let rows = patch.crowdRows, count = 0, groups = 0;
-    let sample = null, previous = null;
+    const patch = scratch || {}, tint = sceneInstancedGLBTints.get(model) || null;
+    // Outside a crowd the color is part of the objects, so a new one needs new objects.
+    if (staged.tint !== undefined && staged.tint !== tint && String(staged.tint) !== String(tint)) return null;
+    let rows = patch.crowdRows, count = 0, groups = 0, sample = null, previous = null;
     for (const object of staged.objects) {
       const skin = object._crowdSkin;
       if (!skin) continue;

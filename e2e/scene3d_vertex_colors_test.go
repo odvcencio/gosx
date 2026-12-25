@@ -78,7 +78,8 @@ func writeColoured(t *testing.T, doc *gltfedit.Document, material map[string]any
 }
 
 // colouredFan is the skinned figure of the stress demo with one vertex color.
-func colouredFan(t *testing.T, colour rgba) []byte {
+// A nil material is white.
+func colouredFan(t *testing.T, colour rgba, material map[string]any) []byte {
 	t.Helper()
 	doc, err := gltfedit.Parse(stressweb.FanGLB(), nil)
 	if err != nil {
@@ -95,7 +96,11 @@ func colouredFan(t *testing.T, colour rgba) []byte {
 	white := 0
 	primitive.Material = &white
 	doc.DeclareExtension("KHR_materials_unlit")
-	return writeColoured(t, doc, map[string]any{"extensions": unlitExtension})
+	if material == nil {
+		material = map[string]any{}
+	}
+	material["extensions"] = unlitExtension
+	return writeColoured(t, doc, material)
 }
 
 // TestScene3DVertexColors draws models with COLOR_0 along each path that a
@@ -109,7 +114,7 @@ func TestScene3DVertexColors(t *testing.T) {
 		"/dark.glb":   colouredQuad(t, rgba{0.5, 0.5, 0.5, 1}, rgba{0.5, 0.5, 0.5, 1}, map[string]any{"pbrMetallicRoughness": map[string]any{"baseColorFactor": []float64{0.5, 1, 0, 1}}}, false),
 		"/mask.glb":   colouredQuad(t, clear, white, map[string]any{"alphaMode": "MASK", "alphaCutoff": 0.5}, false),
 		"/blend.glb":  colouredQuad(t, clear, white, map[string]any{"alphaMode": "BLEND"}, false),
-		"/fan.glb":    colouredFan(t, rgba{1, 1, 0, 1}),
+		"/fan.glb":    colouredFan(t, rgba{1, 1, 0, 1}, nil),
 	}
 	at := func(x, y float64) scene.Vector3 { return scene.Vector3{X: x, Y: y} }
 	model := func(id, src string, position scene.Vector3) scene.Model {

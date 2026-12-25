@@ -7288,12 +7288,13 @@
     record.epoch = sceneRigidImportedBatchEpoch;
     // Appearance replacement can create new immutable material keys for one
     // shared primitive. Bound the stable-ID cache while preserving ordinary
-    // wave disappearance/repopulation identity for the recent working set.
+    // wave disappearance/repopulation identity for the recent working set,
+    // which can be larger when each instance has a color of its own.
     if (records.size > 32) {
       let oldestKey = null;
-      let oldestEpoch = Number.POSITIVE_INFINITY;
+      let oldestEpoch = sceneRigidImportedBatchEpoch - 1;
       for (const [candidateKey, candidate] of records) {
-        if (candidateKey !== key && candidate.epoch < oldestEpoch) {
+        if (candidate.epoch < oldestEpoch) {
           oldestKey = candidateKey;
           oldestEpoch = candidate.epoch;
         }

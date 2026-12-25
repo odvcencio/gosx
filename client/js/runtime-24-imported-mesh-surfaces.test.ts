@@ -1532,6 +1532,47 @@ test("rigid actor pose and membership commands preserve survivors without full h
   assert.equal(first.parentMatrix, before, "replacing a collection must not mutate an old committed wrapper");
 });
 
+test("an instance outside a crowd draws in its color, and only a new color makes new objects", async () => {
+  const env = importedMeshRuntime({ fetchRoutes: { "/actor.glb": { bytes: buildMinimalGLBBytes() } } });
+  runScript(freshFeatureBundleSource("scene3d-gltf"), env.context, "bootstrap-feature-scene3d-gltf.js");
+  const api = env.context.__gosx_scene3d_api;
+  for (const fixed of [false, true]) {
+    const batch = (x: number, second: string, base = "#bcbcbc") => ({ instancedGLBMeshes: [
+      { id: "row", src: "/actor.glb", color: base, static: fixed, palette: ["#ff0000", second],
+        instances: [{ id: "one", x, tint: 1 }, { id: "two", tint: 2 }, { id: "three" }] },
+    ] });
+    const state: HydratedState = api.createSceneState({ scene: batch(0, "#00ff00") });
+    await env.context.__meshTest.hydrate(state, null);
+    const parts = () => ["one", "two", "three"].map(id => Array.from(state.objects.values()).find(o => o.id.startsWith("row/" + id + "/"))!);
+    const colors = () => parts().map(object => object.color);
+    // #bcbcbc is half of white in linear light, and so is its product with a full channel.
+    assert.deepEqual(colors(), ["rgb(188, 0, 0)", "rgb(0, 188, 0)", "#bcbcbc"]);
+    const first = parts();
+    await api.applySceneCommands(state, [{ kind: 11, data: batch(2, "#00ff00") }]);
+    assert.deepEqual(parts(), first, "a move keeps every object");
+    assert.equal(first[0].parentMatrix[12], 2);
+    await api.applySceneCommands(state, [{ kind: 11, data: batch(2, "#0000ff") }]);
+    assert.deepEqual(colors(), ["rgb(188, 0, 0)", "rgb(0, 0, 188)", "#bcbcbc"]);
+    assert.equal(parts()[0], first[0], "an instance with the old color keeps its objects");
+    assert.equal(parts()[2], first[2]);
+    await api.applySceneCommands(state, [{ kind: 11, data: batch(2, "#0000ff", "#ffffff") }]);
+    assert.deepEqual(colors(), ["rgb(255, 0, 0)", "rgb(0, 0, 255)", "#ffffff"]);
+    await api.applySceneCommands(state, [{ kind: 11, data: batch(2, "#0000ff", "var(--row)") }]);
+    assert.deepEqual(colors(), ["var(--row)", "var(--row)", "var(--row)"], "a page's variable has no color yet");
+  }
+});
+
+test("batches keep their identity when the instances of a model have many colors", () => {
+  const h = earlyRigidFixture(true, Array.from({ length: 50 }, (_, i) => i / 100));
+  h.objects.forEach((object, i) => { object.color = `rgb(${i}, 0, 0)`; });
+  const ids = () => h.build().meshObjects.map(object => object.id);
+  const first = ids();
+  assert.equal(new Set(first).size, 50);
+  assert.deepEqual(ids(), first);
+  assert.deepEqual(ids(), first);
+  h.renderer.dispose();
+});
+
 test("rigid imported material profiles skip deep comparison until a supported mutable route is used", async () => {
   const env = importedMeshRuntime({ fetchRoutes: { "/actor.glb": { bytes: buildMinimalGLBBytes() } } });
   runScript(freshFeatureBundleSource("scene3d-gltf"), env.context, "bootstrap-feature-scene3d-gltf.js");

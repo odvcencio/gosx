@@ -129,11 +129,14 @@ rebuild the batch.
 
 Limits:
 
-- Only the opaque crowd path tints: WebGL (pose and motion modes) and WebGPU.
-  A translucent crowd, which draws one record per agent for depth sorting, and
-  the Canvas fallback ignore `Color`.
+- A translucent crowd, which draws one record per agent for depth sorting, and
+  the Canvas fallback tint each agent through its materials. So do instances of
+  a model that doesn't animate. A recolour there builds the agent's objects
+  again, and on WebGL a batch with `SharedAppearance` draws once per colour.
 - An agent that leaves its batch because its transform is not a plain matrix or
   its appearance differs still draws on the crowd shader, and keeps its colour.
+- The points, lines and sprites of a model and the batch's attachments keep
+  their own colours.
 - An agent's colour also multiplies the vertex colours of its model. Shadows,
   materials with `Detail` and authored shaders ignore vertex colours.
 

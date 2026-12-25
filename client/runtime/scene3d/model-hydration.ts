@@ -1263,7 +1263,7 @@ function createSceneModelHydration(host: any, ...values: any[]) {
       lights: [] as any[],
       modelAnimations: [] as any[],
       modelSkins: [] as any[],
-      rigidInstanceModel: null as any,
+      tint: undefined as Float32Array | null | undefined, rigidInstanceModel: null as any,
     };
     const stageState = {
       _modelAnimations: staged.modelAnimations,
@@ -1347,6 +1347,7 @@ function createSceneModelHydration(host: any, ...values: any[]) {
         staged.rigidInstanceModel = instanceModel;
         return { ok: true, staged };
       }
+      const tint = staged.tint = sceneInstancedGLBTints.get(model) || null;
       const rigidInstance = (model.static !== true || model._instancedGLB === true) &&
         !sceneModelHasSkins(asset.skins) && !sceneModelHasWeightAnimations(asset) && !sceneModelHasNodeAnimations(asset) &&
         !asset.points.length && !asset.labels.length && !asset.sprites.length && !asset.html.length && !asset.lights.length &&
@@ -1371,6 +1372,7 @@ function createSceneModelHydration(host: any, ...values: any[]) {
         if (!object) {
           continue;
         }
+        if (tint && object.vertices) sceneTintModelObject(object, tint);
         if (rigidInstance) {
           const shared = sceneRigidPrimitiveGeometry.get(asset.objects[i].vertices);
           object.vertices = shared;
@@ -1444,6 +1446,17 @@ function createSceneModelHydration(host: any, ...values: any[]) {
     }
   }
 
+  // The color of an instance outside a crowd goes into the colors of its objects,
+  // multiplied in linear light as a crowd's shader does it.
+  function sceneTintModelObject(object: any, tint: Float32Array) {
+    if (/var\(/.test(object.color)) return;
+    const base = window.__gosx_scene3d_api.sceneColorRGBA(object.color, [1, 1, 1, 1]);
+    object.color = "rgb(" + [0, 1, 2].map(function(at) {
+      const linear = tint[at] * (base[at] <= 0.04045 ? base[at] / 12.92 : ((base[at] + 0.055) / 1.055) ** 2.4);
+      return Math.round(255 * (linear <= 0.0031308 ? linear * 12.92 : 1.055 * linear ** (1 / 2.4) - 0.055));
+    }).join(", ") + ")";
+  }
+
   // A skinned or animated model whose declaration did not change keeps its staged objects and playback
   // record through the next generation. Restaging it copies its streams again, makes new objects the
   // renderers upload again, and restarts its clip, all for a model nothing touched: a venue or crowd
@@ -1479,11 +1492,11 @@ function createSceneModelHydration(host: any, ...values: any[]) {
       if (animated && sceneReusableAnimatedModelHydration(animated, state)) return { ok: true, staged: animated, reused: true };
       const key = staticKeys[modelIndex];
       const cached = key && previousStaticModels && previousStaticModels.get(key);
-      if (cached && sceneReusableStaticModelHydration(cached, state)) {
+      if (cached && sceneReusableStaticModelHydration(cached, state) && sceneKeepsModelTint(cached, model)) {
         return { ok: true, staged: cached };
       }
       const rigid = rigidKeys[modelIndex] && previousRigidInstances && previousRigidInstances.get(rigidKeys[modelIndex]);
-      if (sceneReusableRigidInstance(rigid, state)) {
+      if (sceneReusableRigidInstance(rigid, state) && sceneKeepsModelTint(rigid, model)) {
         const matrix = new Float32Array(sceneModelTransformMatrix(model));
         // Keep the live wrappers and their material/cache identities when
         // another actor spawns or dies. Defer pose mutation until the entire
@@ -1658,6 +1671,12 @@ function createSceneModelHydration(host: any, ...values: any[]) {
     }, counts));
     return sceneModelHydrationOutcome(counts, generation, "committed", true, false, "");
   }
+  // Such an instance needs new objects for a new color. A crowd's agents, whose
+  // stage has no tint, take one without them.
+  function sceneKeepsModelTint(staged: any, model: any) {
+    return staged.tint === undefined || String(staged.tint) === String(sceneInstancedGLBTints.get(model) || null);
+  }
+
   return { loadSceneModelAsset, instantiateObject: sceneInstantiateModelObject, stage: sceneStageModelHydration, hydrateGeneration, withAssetFit: sceneModelWithAssetFit };
 }
 
