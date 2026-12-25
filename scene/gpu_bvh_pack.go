@@ -1064,10 +1064,14 @@ func (c *gpubvhCollector) visit(node Node, parent worldTransform) {
 }
 
 func (c *gpubvhCollector) visitMesh(mesh Mesh, parent worldTransform) {
-	if !validSpinTime(mesh.Spin, c.timeSeconds) {
-		return
+	local := localTransform(mesh.Position, mesh.Rotation)
+	if mesh.Spin != (Euler{}) || mesh.Drift != (Vector3{}) {
+		var valid bool
+		if local, valid = meshTransform(&mesh, c.timeSeconds); !valid {
+			return
+		}
 	}
-	world := combineTransforms(parent, spinningTransform(mesh.Position, mesh.Rotation, Vector3{}, mesh.Spin, c.timeSeconds))
+	world := combineTransforms(parent, local)
 	if c.includeHidden || mesh.Visible == nil || *mesh.Visible {
 		scale := meshScaleOrUnit(mesh.Scale)
 		matIdx := c.internMaterial(mesh.Material)

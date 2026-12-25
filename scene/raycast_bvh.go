@@ -885,7 +885,8 @@ func (accel *SceneAccelerator) Update(graph Graph) {
 	accel.UpdateAtTime(graph, 0)
 }
 
-// UpdateAtTime replaces the graph and samples its animated parent transforms.
+// UpdateAtTime replaces the graph and samples its moving groups, meshes and
+// sprites.
 // Geometry hierarchy reuse follows Update; the scene clock owns the pose.
 func (accel *SceneAccelerator) UpdateAtTime(graph Graph, seconds float64) {
 	accel.graph, accel.timeSeconds = graph, seconds
@@ -1174,7 +1175,14 @@ func (a *SceneAccelerator) flattenLODGroup(group LODGroup, parent worldTransform
 }
 
 func (a *SceneAccelerator) flattenMesh(mesh Mesh, parent worldTransform) {
-	world := combineTransforms(parent, localTransform(mesh.Position, mesh.Rotation))
+	local := localTransform(mesh.Position, mesh.Rotation)
+	if mesh.Spin != (Euler{}) || mesh.Drift != (Vector3{}) {
+		var valid bool
+		if local, valid = meshTransform(&mesh, a.timeSeconds); !valid {
+			return
+		}
+	}
+	world := combineTransforms(parent, local)
 	scale := meshScaleOrUnit(mesh.Scale)
 	radius, strokes := geometryBounds(mesh.Geometry)
 	a.append(accelPrim{
@@ -1341,9 +1349,13 @@ func (a *SceneAccelerator) flattenSprite(sprite Sprite, parent worldTransform) {
 	if strings.TrimSpace(sprite.Target) != "" {
 		return
 	}
+	local, valid := spriteTransform(&sprite, a.timeSeconds)
+	if !valid {
+		return
+	}
 	radiusScale := spriteRadiusScale(sprite)
 	a.append(accelPrim{
-		world:    worldTransform{Position: combineTransforms(parent, localTransform(sprite.Position, Euler{})).Position, Rotation: quaternion{W: 1}},
+		world:    worldTransform{Position: combineTransforms(parent, local).Position, Rotation: quaternion{W: 1}},
 		scale:    Vector3{X: radiusScale, Y: radiusScale, Z: radiusScale},
 		id:       strings.TrimSpace(sprite.ID),
 		kind:     primSprite,

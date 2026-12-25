@@ -595,8 +595,8 @@ type Group struct {
 	// matching the existing Mesh and Model scale defaults. Non-uniform scale is
 	// retained as an exact affine transform so rotated children may carry shear.
 	Scale Vector3
-	// Spin is angular velocity in radians per second, matching Mesh.Spin.
-	// It rotates descendants around this group's local origin.
+	// Spin is angular velocity in radians per second. It rotates descendants
+	// around this group's local origin, on top of Rotation.
 	Spin     Euler
 	Children []Node
 	// animated marks the groups the behavior helpers make for their clips.

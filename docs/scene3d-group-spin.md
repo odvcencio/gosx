@@ -25,7 +25,8 @@ angles and scale.
 
 Animation uses scene-clock seconds. WebGL and WebGPU consume the same evaluated
 parent matrices, and browser picking uses those rendered positions. Native graph
-queries accept `scene.AtTime(seconds)`. An accelerator can sample a pose with
+queries accept `scene.AtTime(seconds)`, which also places meshes and sprites that
+spin or float by themselves. An accelerator can sample a pose with
 `UpdateAtTime(graph, seconds)` or an explicit `AtTime` query; sampling a different
 time rebuilds its bounds. Queries without a time keep the accelerator's last pose.
 

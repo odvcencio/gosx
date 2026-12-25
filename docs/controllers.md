@@ -116,6 +116,9 @@ return subscription, err
 // scene.NewSceneAccelerator(graph).Raycast(ray) uses the same result type.
 ```
 
+`RaycastGraph` picks the scene as it is at time 0. When something in it spins or
+floats, add `scene.AtTime(seconds)` with the time of the scene.
+
 For repeated native picking, keep a `scene.SceneAccelerator` and call
 `accelerator.Update(nextGraph)` after scene changes. It rebuilds world transforms
 and interaction flags while reusing triangle hierarchies for named meshes whose
