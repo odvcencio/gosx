@@ -327,9 +327,6 @@ func (r *gltfReader) primitive(nodeIndex, meshIndex, index int, primitive gltfed
 		part.vertices = r.geometry[key]
 		return part, true, nil
 	}
-	if has(primitive.Attributes, "COLOR_0") {
-		r.asset.skipped["vertex colors"]++
-	}
 	v := &scene.MeshVertices{}
 	if v.Positions, err = r.stream(position, 3); err != nil {
 		return part, false, err
@@ -349,6 +346,9 @@ func (r *gltfReader) primitive(nodeIndex, meshIndex, index int, primitive gltfed
 	v.Normals = optional("NORMAL", 3)
 	if v.UVs = optional("TEXCOORD_"+strconv.Itoa(uvs.set), 2); v.UVs == nil && uvs.set != 0 {
 		v.UVs = optional("TEXCOORD_0", 2)
+	}
+	if err == nil {
+		err = r.vertexColors(primitive, v)
 	}
 	var joints, jointWeights []float64
 	if skinned {
@@ -395,6 +395,38 @@ func (r *gltfReader) primitive(nodeIndex, meshIndex, index int, primitive gltfed
 		r.geometry[key] = v
 	}
 	return part, true, nil
+}
+
+// vertexColors reads COLOR_0, which holds linear colors with or without an opacity.
+func (r *gltfReader) vertexColors(primitive gltfedit.Primitive, v *scene.MeshVertices) error {
+	accessor, ok := primitive.Attributes["COLOR_0"]
+	if !ok {
+		return nil
+	}
+	_, width, err := r.doc.ReadAccessor(accessor)
+	if err != nil {
+		return err
+	}
+	if width != 3 && width != 4 {
+		return fmt.Errorf("%w: COLOR_0 holds %d numbers per vertex, want 3 or 4", gltfedit.ErrFormat, width)
+	}
+	values, err := r.stream(accessor, width)
+	if err != nil {
+		return err
+	}
+	if len(values) != v.Count*width {
+		return fmt.Errorf("%w: COLOR_0 and POSITION differ in length", gltfedit.ErrFormat)
+	}
+	colors := make([]float64, 0, v.Count*4)
+	for i := 0; i < len(values); i += width {
+		opacity := 1.0
+		if width == 4 {
+			opacity = values[i+3]
+		}
+		colors = append(colors, values[i], values[i+1], values[i+2], opacity)
+	}
+	v.Attributes = map[string]scene.MeshAttribute{modelColors: {ItemSize: 4, Data: colors}}
+	return nil
 }
 
 // morph adds one stream of a morph target to the vertices.
@@ -636,6 +668,10 @@ func flatNormals(v *scene.MeshVertices) {
 		return out
 	}
 	v.Positions, v.UVs, v.Indices, v.Count = gather(v.Positions, 3), gather(v.UVs, 2), nil, len(corners)
+	if colors, ok := v.Attributes[modelColors]; ok {
+		colors.Data = gather(colors.Data, 4)
+		v.Attributes[modelColors] = colors
+	}
 	v.Normals = make([]float64, 0, len(v.Positions))
 	for i := 0; i+8 < len(v.Positions); i += 9 {
 		p := v.Positions[i : i+9]

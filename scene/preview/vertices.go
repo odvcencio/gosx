@@ -5,6 +5,10 @@ import (
 	"m31labs.dev/gosx/scene"
 )
 
+// modelColors names the attribute that carries the vertex colors of a model from
+// its reader to meshVertices. The space keeps it apart from every authored name.
+const modelColors = "model colors"
+
 // meshVertices lowers inline mesh data, or returns nil for data that the browser
 // runtime rejects too. The result shares its slices with v.
 func meshVertices(v *scene.MeshVertices) *engine.RenderMeshVertices {
@@ -24,6 +28,9 @@ func meshVertices(v *scene.MeshVertices) *engine.RenderMeshVertices {
 	}
 	if len(v.UVs) >= count*2 {
 		out.UVs = v.UVs[:count*2]
+	}
+	if colors := v.Attributes[modelColors].Data; len(colors) >= count*4 {
+		out.Colors = colors[:count*4]
 	}
 	return out
 }

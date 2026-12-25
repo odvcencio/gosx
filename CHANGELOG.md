@@ -20,6 +20,7 @@
   - `Wireframe: true` draws the outline of a mesh with the same lines and line colors as the browser. An `InstancedMesh` stays filled, also as in the browser. The renderer now applies the opacity, blend mode and kind of a material to the world lines of an object, and the CPU device draws those lines.
   - Meshes with inline vertices draw: `BufferGeometry` and every generator built on it, such as `ExtrudeGeometry`, `RingGeometry` and `IcosahedronGeometry`, for a `Mesh` and an `InstancedMesh`. They cast shadows and take clicks. `engine.RenderInstancedMesh.Vertices` carries the triangles. Vertices behind a URL of `GeometryAssets` are still reported and not drawn.
   - `DoubleSided`, `EmissiveColor` and `NormalScale` work. A double-sided material shows its back faces and casts shadows from them.
+  - The vertex colors of a model (`COLOR_0`) multiply the color and the opacity of its material. `engine.RenderMeshVertices.Colors` holds them for programs that build their own frames. **This changes how existing native scenes look**, if they show a model whose file has vertex colors.
   - glTF and GLB models draw, for `Model` and `InstancedGLBMesh`: the node tree, materials with embedded or separate PNG and JPEG textures, lights, `Fit` and `FitAlign`, `MorphWeights`, instancing, quantized and meshopt-compressed vertices. Name the folder of the files in `preview.Options.AssetRoots`. Points, lines, vertex colors, Draco and KTX2 are reported and not drawn.
   - Models play the clip that `Animation` names, at `preview.Options.Time`, with their `AnimationSpeed` and `Loop`. Clips move nodes, skins and morph weights, and an instance of an `InstancedGLBMesh` stands at its own `AnimationTime`. A clip that the file does not hold gives `scene.preview.model_clip_missing`.
 - **Reading compressed GLB files in Go (`assetpipe/gltfedit`):**
@@ -65,6 +66,8 @@
   - `RimStrength`, `RimColor` and `RimPower` of a `StandardMaterial` add light at the silhouette of a mesh. Before, native scenes reported the fields and left them out. `engine.RenderMaterial` has the same three fields.
 - **`SpecularAA` in the native renderer (`render/bundle`, `scene/preview`):**
   - A material with `SpecularAA` gets rougher where its normal turns fast, so highlights on small and curved parts don't flicker, as in the browser. Before, native scenes reported the field and left it out. The presets that set it look a little softer: `AnodizedMetalMaterial`, `CarPaintMaterial`, `CarbonFiberMaterial`, `CopperMaterial`, `GoldMaterial`, `JadeMaterial`, `MarbleMaterial`, `MatteClayMaterial`, `ObsidianMaterial` and `TitaniumMaterial`. `engine.RenderMaterial` has `SpecularAAVariance` and `SpecularAAThreshold`.
+- **Spinning and floating meshes in native previews (`scene/preview`):**
+  - `Spin`, `Drift`, `DriftSpeed` and `DriftPhase` of a `Mesh` work in native previews and posters, at `preview.Options.Time`, with the formulas of the browser. Its children and the instances with it as `ParentNode` move along. Before, native previews reported the fields and drew the mesh where it was authored.
 - **Clear coat in the native renderer as in the browser (`render/bundle`, `scene/preview`):**
   - **This changes how existing native scenes look.** `Clearcoat` is a reflecting layer with its own `ClearcoatRoughness` now. Its highlight follows the light and it mirrors the surroundings. Before, a white spot faced the camera wherever the light was, and native scenes reported `ClearcoatRoughness` and left it out. `engine.RenderMaterial` has `ClearcoatRoughness`; zero is a polished coat.
 - **Sheen in the native renderer as in the browser (`render/bundle`, `scene/preview`):**
@@ -79,6 +82,10 @@
 
 ### Fixed
 
+- **Opacity and see-through materials of glTF models in the native renderer (`scene/preview`):**
+  - A `Model`, `InstancedGLBMesh` or attachment with an `Opacity` below 1, a `BlendMode`, or `GlassMaterial`, `GhostMaterial` or `GlowMaterial` draws like a mesh with that material. Before, a file whose own material is opaque stayed solid. **This changes how existing native scenes look** where a model sets one of these.
+  - A cut-out file keeps its cutoff under an `Opacity`, and loses it under the three see-through materials.
+  - A mesh with `Opacity: scene.Float(0)` is invisible in previews and posters, as in the browser. Before, it was solid.
 - **Very bright light in the native renderer (`render/bundle`):**
   - Light of about 100,000 or more no longer turns surfaces, glowing decals, the sky or god rays black under post effects. Colors stop at 65,000, just below the end of the half floats that a scene is drawn into. Pictures below that stay the same.
   - See-through meshes under `WBOIT` keep their colors in bright light. Before, they went wrong from a light of about 300 on.

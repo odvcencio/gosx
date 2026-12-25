@@ -750,6 +750,14 @@ func linearizeSRGB16(encoded uint16) uint16 {
 	return quantize(float32(linearizeSRGB(float64(dequantize(encoded)))))
 }
 
+// encodeSRGB is the inverse of linearizeSRGB.
+func encodeSRGB(value float64) float64 {
+	if value <= 0.0031308 {
+		return value * 12.92
+	}
+	return float64(1.055*math.Pow(value, 1/2.4)) - 0.055
+}
+
 func linearizeSRGB(value float64) float64 {
 	if value <= 0.04045 {
 		return value / 12.92

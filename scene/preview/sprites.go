@@ -3,7 +3,6 @@ package preview
 import (
 	"strings"
 
-	"m31labs.dev/gosx/det"
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/render/bundle"
 	"m31labs.dev/gosx/scene"
@@ -25,10 +24,8 @@ type pageDrift struct{ x, y, z, shiftX, shiftY, shiftZ, speed, phase float64 }
 func (d pageDrift) project(parent *[16]float64, camera engine.RenderCamera, opts Options) (px, py, depth float64, ok bool) {
 	x, y, z := d.x, d.y, d.z
 	if d.shiftX != 0 || d.shiftY != 0 || d.shiftZ != 0 {
-		angle := d.phase + float64(opts.Time*d.speed)
-		x += float64(det.Cos(angle) * d.shiftX)
-		y += float64(det.Sin(float64(angle*0.82)+float64(d.phase*0.35)) * d.shiftY)
-		z += float64(det.Sin(angle) * d.shiftZ)
+		dx, dy, dz := driftOffset(d.shiftX, d.shiftY, d.shiftZ, d.speed, d.phase, opts.Time)
+		x, y, z = x+dx, y+dy, z+dz
 	}
 	if m := parent; m != nil {
 		x, y, z = float64(m[0]*x)+float64(m[4]*y)+float64(m[8]*z)+m[12],

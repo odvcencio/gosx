@@ -2,6 +2,7 @@ package bundle
 
 import (
 	"math"
+	"slices"
 	"strconv"
 
 	"m31labs.dev/gosx/engine"
@@ -98,6 +99,10 @@ func meshVerticesGeometry(v *engine.RenderMeshVertices) *primitiveGeometry {
 		normals: make([]float32, count*3), uvs: make([]float32, count*2), vertexCount: count,
 	}
 	hasNormals, hasUVs := len(v.Normals) >= source*3, len(v.UVs) >= source*2
+	hasColors := len(v.Colors) >= source*4
+	if hasColors {
+		geo.tints = make([]float32, count*4)
+	}
 	for i := range count {
 		from := at(i)
 		for axis := range 3 {
@@ -105,6 +110,11 @@ func meshVerticesGeometry(v *engine.RenderMeshVertices) *primitiveGeometry {
 			geo.colors[i*3+axis] = 1
 			if hasNormals {
 				geo.normals[i*3+axis] = float32(v.Normals[from*3+axis])
+			}
+		}
+		if hasColors {
+			for lane, value := range v.Colors[from*4 : from*4+4] {
+				geo.tints[i*4+lane] = max(float32(value), 0)
 			}
 		}
 		if hasUVs {
@@ -121,6 +131,38 @@ func meshVerticesGeometry(v *engine.RenderMeshVertices) *primitiveGeometry {
 		}
 	}
 	return geo
+}
+
+// noTint is the opacity in the color stream of a mesh whose vertices do not tint
+// the material. vs_main of litWGSL tests its sign.
+const noTint = -1
+
+// vertexColorStream packs the colors of a mesh for litWGSL, four floats per vertex.
+// Without linear, the renderer multiplies material colors as they are authored, in
+// sRGB, so the linear vertex colors are encoded to match.
+func vertexColorStream(geo *primitiveGeometry, linear bool) []float32 {
+	if geo.tints == nil {
+		return withoutTint(geo.colors)
+	}
+	if linear {
+		return geo.tints
+	}
+	out := slices.Clone(geo.tints)
+	for i, value := range out {
+		if i%4 != 3 {
+			out[i] = float32(encodeSRGB(float64(value)))
+		}
+	}
+	return out
+}
+
+// withoutTint adds the lane that says that these colors tint nothing.
+func withoutTint(colors []float32) []float32 {
+	out := make([]float32, 0, len(colors)/3*4)
+	for i := 0; i+2 < len(colors); i += 3 {
+		out = append(out, colors[i], colors[i+1], colors[i+2], noTint)
+	}
+	return out
 }
 
 // meshVerticesBounds returns the cull radius around the local origin, which is
@@ -154,7 +196,7 @@ func meshVerticesHash(v *engine.RenderMeshVertices) uint64 {
 		hash = (hash ^ value) * prime
 		hash ^= hash >> 32
 	}
-	for _, stream := range [][]float64{v.Positions, v.Normals, v.UVs} {
+	for _, stream := range [][]float64{v.Positions, v.Normals, v.UVs, v.Colors} {
 		mix(uint64(len(stream)))
 		for _, value := range stream {
 			mix(math.Float64bits(value))
