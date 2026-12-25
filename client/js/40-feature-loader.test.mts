@@ -97,3 +97,20 @@ test("text layout releases a failed load during the error event without clearing
   scripts[1].onload!();
   assert.equal(await second, false);
 });
+
+test("text that arrives after the page started gets the layout engine", async () => {
+  const env = createContext({});
+  runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
+  await flushAsyncWork();
+  const styles = () => env.document.head.children.filter((node: FakeElement) => node.hasAttribute?.("data-gosx-text-layout-styles")).length;
+  assert.equal(styles(), 0, "a page without text must not start the engine");
+
+  // The first label of a scene lays out its text like this.
+  const layout = () => env.context.__gosx.textLayout.layout("one two", "12px serif", 1000, "normal", 20);
+  layout();
+  await flushAsyncWork();
+  assert.equal(env.context.__gosx_text_layout_engine_ready(), true);
+  assert.equal(await env.context.__gosx_load_text_layout_engine(), true);
+  assert.equal(styles(), 1, "labels get their place from these styles");
+  assert.deepEqual(env.fetchCalls.map(call => String(call.url)), ["/gosx/bootstrap-feature-textlayout.js"]);
+});

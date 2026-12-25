@@ -270,6 +270,7 @@
 - **Scenes that run as an engine program (`engine`):**
   - The first mesh of a scene with `ProgramRef` was missing on WebGL2 and WebGPU. The frame left out a first vertex of 0, and the page skips a mesh without one.
   - A camera at a `z` of 0 stays there. The page used to move it to 6. **This changes how such a program looks.**
+- **Labels that arrive after a page has started (`client/runtime`):** the first `Label` that a live command or an engine program adds to a scene now gets its place and style. It used to stay in the top left corner.
 
 ### Changed
 

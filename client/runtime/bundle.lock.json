@@ -979,16 +979,16 @@
     },
     {
       "path": "client/js/bootstrap-feature-textlayout.js",
-      "sha256": "4c019aa5c6f79e1000a308d05f6ad426163cea70729c9aaefa7232e63e512d77",
-      "size": 42919,
+      "sha256": "6971cc80aad1e3b05201628ae2acafb4400d096b6d64c32832044969dcaf4954",
+      "size": 42944,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap-feature-textlayout.js.map",
-      "sha256": "94bd39fd331da8e4e16bc0db0fdf2861b5be3541091935e65222126b7e386a34",
-      "size": 156760,
+      "sha256": "fa3384c4c5920874e26edf4438501cdcc020c0a1c75490bf879c30cc95a99f80",
+      "size": 157119,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1301,8 +1301,8 @@
     "client/js/bootstrap-src/26g-feature-scene3d-animation-suffix.ts": "83cf4ec32801ffb01c9cca109d8154a732d9573c5381b1b66f24fa98b0c84d68",
     "client/js/bootstrap-src/26h-feature-controllers-prefix.ts": "04a7a0af7fade017f0fc1189518d2cdbed96943d5e84d9e990867f7354e8e8ce",
     "client/js/bootstrap-src/26h-feature-controllers-suffix.ts": "421da2da3cfbeec6129a91c2a0c91fd37d6be0c3c82534ae171878a61312af63",
-    "client/js/bootstrap-src/26i-feature-textlayout-prefix.ts": "45453d2eee247f0cc62d653184720096db929150e44112121bd47c04c1a82e5b",
-    "client/js/bootstrap-src/26i-feature-textlayout-suffix.ts": "d222c519871eecb185eaa83f40cf40839b52c347d6d270330b1dc6e76693e0e0",
+    "client/js/bootstrap-src/26i-feature-textlayout-prefix.ts": "3048f88f4a08d216ee2dbb5ffd65b5404442c4af8099796ded74702b7e1954c7",
+    "client/js/bootstrap-src/26i-feature-textlayout-suffix.ts": "13cb0a5ddb566c210f489dde16c25a15ade7630e341197fe1be5bdad5137b111",
     "client/js/bootstrap-src/26j-feature-scene3d-webgl-prefix.ts": "07a93651bd7b83767c7f915befe50543376e21ac441bdedc71e1940d8e97ffe3",
     "client/js/bootstrap-src/26j-feature-scene3d-webgl-suffix.ts": "166304a362d8188e153e0adaecab080e12cf6d993c0b490e203ade465f180276",
     "client/js/bootstrap-src/26k-feature-scene3d-compute-prefix.ts": "de0d1668bc6a9432482bb5102f9b569098b8d283b0f39747285aab9161b36285",
