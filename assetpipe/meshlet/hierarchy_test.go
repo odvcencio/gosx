@@ -101,6 +101,141 @@ func TestHierarchyPagesAlwaysShowTheWholeMesh(t *testing.T) {
 	}
 }
 
+// separateRocks makes a mesh of many small pieces, side by side.
+func separateRocks(wide int) Mesh {
+	rock, _ := bumpySphere(4, 0.4)
+	var m Mesh
+	for i := range wide * wide {
+		at := [3]float32{float32(i % wide), float32(i / wide), float32(i%7) / 7}
+		first := uint32(m.VertexCount())
+		for v, x := range rock.Positions {
+			m.Positions = append(m.Positions, x+at[v%3])
+		}
+		m.Normals, m.UVs = append(m.Normals, rock.Normals...), append(m.UVs, rock.UVs...)
+		for _, v := range rock.Indices {
+			m.Indices = append(m.Indices, first+v)
+		}
+	}
+	return m
+}
+
+// Separate pieces never become one, so the coarsest clusters of a mesh of
+// thousands need more than one page. Those come first, and are always drawn.
+func TestHierarchyOfManyPieces(t *testing.T) {
+	m := separateRocks(36)
+	d, err := BuildDAG(m, DAGOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := PackHierarchy(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, roots := 0, 0
+	for _, n := range p.Nodes {
+		if n.Leaf && n.MaxParentError >= math.MaxFloat32 {
+			base, roots = max(base, int(n.Page)+1), roots+int(n.Count)
+		}
+	}
+	if base < 2 || roots != len(d.RootIDs) || int(p.Pages[base-1].First) >= roots || base > len(p.Pages)/2 {
+		t.Fatalf("%d of %d coarsest clusters are in the first %d of %d pages", roots, len(d.RootIDs), base, len(p.Pages))
+	}
+	point := weldPositions(d.Positions, m.Indices)
+	for _, eye := range [][3]float32{{18, 18, 1.5}, {18, 18, 1e5}} {
+		for pages := base; pages <= len(p.Pages); pages++ {
+			cut, _ := walk(p, d, eye, 0.001, pages)
+			if e := looseEdge(triangles(d, cut), point); e != nil {
+				t.Fatalf("eye %v, %d of %d pages: edge %v is open or doubled", eye, pages, len(p.Pages), *e)
+			}
+			pieces := map[uint32]bool{}
+			for _, tri := range triangles(d, cut) {
+				pieces[tri[0]/uint32(m.VertexCount()/(36*36))] = true
+			}
+			if len(pieces) != 36*36 {
+				t.Fatalf("eye %v, %d of %d pages: %d pieces are there", eye, pages, len(p.Pages), len(pieces))
+			}
+		}
+		cut, _ := walk(p, d, eye, 0.001, len(p.Pages))
+		if want := SelectDAGCutAt(d, eye, 0.001); !slices.Equal(cut, want) {
+			t.Fatalf("eye %v: the walk draws %d clusters, the cut has %d", eye, len(cut), len(want))
+		}
+	}
+	if got := needs(t, d); got != hierarchyNeedsFirstPages {
+		t.Errorf("the file needs %b", got)
+	}
+}
+
+// needs returns what the file asks of its reader.
+func needs(t *testing.T, d DAGResult) uint32 {
+	t.Helper()
+	var b bytes.Buffer
+	if err := WriteHierarchy(&b, d); err != nil {
+		t.Fatal(err)
+	}
+	return binary.LittleEndian.Uint32(b.Bytes()[36:])
+}
+
+// Zeros for normals light each triangle on its own. The file says so for each
+// vertex, and a level that turns its triangles away has an error for it.
+func TestHierarchyLightsTrianglesOnTheirOwn(t *testing.T) {
+	m, _ := bumpySphere(48, 1)
+	m.UVs = nil
+	cut := map[bool]int{}
+	for _, flat := range []bool{false, true} {
+		for v := range m.VertexCount() {
+			up := []float32{0, 1, 0} // one direction everywhere, so light doesn't count
+			if flat {
+				up[1] = 0
+			}
+			copy(m.Normals[v*3:], up)
+		}
+		d, err := BuildDAG(m, DAGOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cut[flat] = len(triangles(d, SelectDAGCut(d, 0.01)))
+		p, err := PackHierarchy(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for v := range int(p.VertexCount) {
+			if n := binary.LittleEndian.Uint32(p.VertexPool[v*GPUVertexStrideBytes+12:]); (n == flatNormal) != flat {
+				t.Fatalf("vertex %d has the normal %#x, and flat is %t", v, n, flat)
+			}
+		}
+		if want := map[bool]uint32{true: hierarchyNeedsFlatNormals}[flat]; needs(t, d) != want {
+			t.Errorf("the file needs %b, want %b", needs(t, d), want)
+		}
+	}
+	// A vertex that no triangle uses isn't in the file, so it needs nothing.
+	m.Positions, m.Normals = append(m.Positions, 9, 9, 9), append(m.Normals, 0, 0, 0)
+	for v := range m.VertexCount() - 1 {
+		m.Normals[v*3+1] = 1
+	}
+	d, err := BuildDAG(m, DAGOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := needs(t, d); got != 0 {
+		t.Errorf("with an unused vertex, the file needs %b", got)
+	}
+	if cut[true] < cut[false]*3/2 {
+		t.Errorf("%d triangles where each is lit on its own, and %d where light doesn't count", cut[true], cut[false])
+	}
+}
+
+func TestNoDirectionPacksToTheFlatNormal(t *testing.T) {
+	for _, x := range []float32{-1, 0, 1, float32(math.Copysign(0, -1)), 1e-20, -1e-20} {
+		for _, y := range []float32{-1, 0, 1, 1e-20} {
+			for _, z := range []float32{-1, 0, 1, -1e-20} {
+				if packNormal(x, y, z) == flatNormal != (x == 0 && y == 0 && z == 0) {
+					t.Errorf("(%v, %v, %v) packs to %#x", x, y, z, packNormal(x, y, z))
+				}
+			}
+		}
+	}
+}
+
 func TestHierarchyVerticesCarryMaps(t *testing.T) {
 	m, _ := bumpySphere(16, 1)
 	m.UVs = nil

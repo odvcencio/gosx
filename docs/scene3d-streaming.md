@@ -16,7 +16,7 @@ func writeMesh(w io.Writer, mesh meshlet.Mesh) error {
 }
 ```
 
-Set `mesh.Positions` to three floats per vertex and `mesh.Indices` to three indices per triangle. `BuildDAG` computes smooth normals when you omit them. Each meshlet holds up to 64 vertices and 124 triangles.
+Set `mesh.Positions` to three floats per vertex and `mesh.Indices` to three indices per triangle. `BuildDAG` computes smooth normals when you omit them. Zeros for normals light each triangle by the way it faces, so that a mesh with flat faces needs no vertices of its own for each. Only `WriteHierarchy` can hold that. Each meshlet holds up to 64 vertices and 124 triangles.
 
 `mesh.Materials` holds the number of a material for each triangle. `mesh.MaterialID` is the number for a mesh with one. `meshlet.Join` makes one mesh of several, such as the parts of a model that have a material each. Join them before `BuildDAG`: then the parts stay together at every level of detail, without cracks.
 
@@ -37,7 +37,7 @@ The first material shows on the triangles with number 0, the second on those wit
 
 The file starts with the coarsest detail. The mesh appears as soon as that has arrived, whole but coarse, and sharpens while more of it loads. The GPU walks the hierarchy every frame and draws each part of the mesh with the detail it needs there. `LODErrorPixels` is how far the drawn surface, and a texture on it, may be from the original, one pixel by default. A shadow may be off by twice as many pixels of its shadow map. `Placements` draws a copy of the mesh for each entry, so an empty list draws nothing. When it is not set, the mesh is drawn once in world space.
 
-The geometry is stored in pages of up to 110 KB. The GPU reports which pages the picture and the shadow maps need, and the page loads the ones that are missing, the coarsest first. `CacheBytes` is the graphics memory for them, 256 MB by default. When it is full, the pages that have not been needed for longest make room. A picture that needs more than fits is drawn with coarser parts, without holes. The list of all pages and meshlets, about 4% of the file, always stays in memory.
+The geometry is stored in pages of up to 110 KB. The GPU reports which pages the picture and the shadow maps need, and the page loads the ones that are missing, the coarsest first. `CacheBytes` is the graphics memory for them, 256 MB by default. When it is full, the pages that have not been needed for longest make room. A picture that needs more than fits is drawn with coarser parts, without holes. The list of all pages and meshlets, about 4% of the file, always stays in memory. So does the coarsest version of the mesh, which is one page for most, and more for a mesh of thousands of separate pieces.
 
 A file says what it needs from the browser's runtime. If a newer GoSX wrote it than the page has, and the page can't show it right, the mesh isn't drawn, and the browser's console says so. Build the site and its files with the same version.
 
@@ -47,7 +47,7 @@ If there is more than 5 MB of geometry, the browser reads only the start of the 
 
 `meshlet.WriteDAG` writes the older GSD1 asset, which draws each copy with one level of detail and is limited to smaller scenes, because the GPU looks at every meshlet of every copy. There a `LODErrorPixels` of zero draws the finest level.
 
-The mesh shows the texture maps of its materials: color, normal, roughness, metalness, occlusion, the packed map of the last three, and glow. That needs `mesh.UVs`, two floats per vertex. `mesh.Tangents`, four floats per vertex, are optional: without them a normal map follows the UVs of each triangle. Leave the UVs out if no material has maps. A mesh with UVs may keep more triangles, so that a texture doesn't slide over it as the detail changes. So may one whose materials change every few triangles, because a point where three or more of them meet stays where it is. With tens of thousands of such points, `WriteHierarchy` refuses the mesh. Paint such a pattern with a texture instead.
+The mesh shows the texture maps of its materials: color, normal, roughness, metalness, occlusion, the packed map of the last three, and glow. That needs `mesh.UVs`, two floats per vertex. `mesh.Tangents`, four floats per vertex, are optional: without them a normal map follows the UVs of each triangle. Leave the UVs out if no material has maps. A mesh with UVs may keep more triangles, so that a texture doesn't slide over it as the detail changes. So may one whose materials change every few triangles, because a point where three or more of them meet stays where it is. With thousands of such points, the coarsest version is still big. Paint such a pattern with a texture instead.
 
 Up to 63 materials of a mesh can have maps, or 59 in a picture of 8,192 by 4,320 pixels on a device that allows no more than 128 MB in one buffer. The ones after that show their color. All of them are drawn opaque and from the front only. Shaders, CSS variables, height maps and the maps of effects such as clearcoat and sheen have no effect on the mesh, and a `meshlet.WriteDAG` asset shows no maps at all.
 

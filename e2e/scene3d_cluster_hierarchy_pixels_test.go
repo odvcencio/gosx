@@ -558,6 +558,73 @@ func TestScene3DClusterHierarchySharpensAsItLoads(t *testing.T) {
 	}
 }
 
+// Hundreds of separate pieces need several pages for their coarsest version, and
+// zeros for normals light each triangle on its own. The picture must be the one of
+// an ordinary mesh with three vertices of its own for each triangle.
+func TestScene3DClusterHierarchyOfManyFlatPieces(t *testing.T) {
+	root := e2eRepoRoot(t)
+	const wide, deep, size = 24, 24, 0.2
+	var pieces, plain meshlet.Mesh
+	stone := rock(4)
+	for i := range wide * deep {
+		first := uint32(pieces.VertexCount())
+		for v, x := range stone.Positions {
+			pieces.Positions = append(pieces.Positions, x*size+[3]float32{0.6 * float32(i%wide-wide/2), 0.1 * float32(i%5), -0.6 * float32(i/wide)}[v%3])
+		}
+		for _, v := range stone.Indices {
+			pieces.Indices = append(pieces.Indices, first+v)
+		}
+	}
+	pieces.Normals = make([]float32, len(pieces.Positions))
+	for t := 0; t < len(pieces.Indices); t += 3 {
+		var p [3][3]float64
+		for k, v := range pieces.Indices[t : t+3] {
+			for d := range 3 {
+				p[k][d] = float64(pieces.Positions[int(v)*3+d])
+			}
+			plain.Positions = append(plain.Positions, pieces.Positions[v*3:v*3+3]...)
+			plain.Indices = append(plain.Indices, uint32(t+k))
+		}
+		u, v := [3]float64{}, [3]float64{}
+		for d := range 3 {
+			u[d], v[d] = p[1][d]-p[0][d], p[2][d]-p[0][d]
+		}
+		n := [3]float64{u[1]*v[2] - u[2]*v[1], u[2]*v[0] - u[0]*v[2], u[0]*v[1] - u[1]*v[0]}
+		l := math.Sqrt(n[0]*n[0] + n[1]*n[1] + n[2]*n[2])
+		for range 3 {
+			plain.Normals = append(plain.Normals, float32(n[0]/l), float32(n[1]/l), float32(n[2]/l))
+		}
+	}
+	asset := meshAsset(t, pieces, meshlet.WriteHierarchy)
+	if needs := binary.LittleEndian.Uint32(asset[36:]); needs != 3 {
+		t.Fatalf("the file needs %b, so this tests less than it says", needs)
+	}
+	// It is turned and scaled, and so must be the directions of its triangles.
+	placements := scene.VisBufferPlacements{{Rotation: scene.Euler{Y: 0.3, Z: 0.1}, Scale: 1.3}}
+	camera := scene.PerspectiveCamera{Position: scene.Vector3{Y: 1.5, Z: 2}, Rotation: scene.Euler{X: -0.25}, FOV: 50, Near: 0.1, Far: 100}
+	want := shootWebGPUScene(t, root, "pieces-mesh", rockScene(t, camera, nil, meshCopies(meshGeometry(plain), rockMaterial, placements)...))
+	if drawn := differingPixels(want, shootWebGPUScene(t, root, "pieces-none", rockScene(t, camera, nil)), 14); drawn < 15000 {
+		t.Fatalf("the mesh covers %d pixels", drawn)
+	}
+	counts := map[float64]int{}
+	for _, pixels := range []float64{0.01, 6} {
+		vis := &scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", Placements: &placements, LODErrorPixels: pixels}
+		got, browser := openWebGPUSceneWithAssets(t, root, fmt.Sprintf("pieces-%g", pixels), rockScene(t, camera, vis), map[string][]byte{"/rock.gsd": asset}, "gosx-visbuffer-deferred-pbr")
+		off, open := differingPixels(want, got, 14), holes(want, got, 12)
+		counts[pixels] = readHierarchyCounts(t, browser).HardwareTriangles
+		t.Logf("an error of %g pixels: %d triangles of %d, %d pixels differ, %d are open", pixels, counts[pixels], pieces.TriangleCount(), off, open)
+		if pixels < 1 && off > 150 {
+			t.Errorf("%d pixels differ from an ordinary mesh", off)
+		}
+		if open > 0 {
+			t.Errorf("%d pixels are open with an error of %g pixels", open, pixels)
+		}
+	}
+	if counts[6]*4 > counts[0.01]*3 {
+		t.Errorf("%d triangles with a large error, and %d with none", counts[6], counts[0.01])
+	}
+}
+
 // partServer serves an asset, or parts of it, and counts what it sends.
 type partServer struct {
 	asset             []byte

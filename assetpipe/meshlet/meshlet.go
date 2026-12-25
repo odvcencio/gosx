@@ -24,7 +24,7 @@ const (
 // Mesh is an indexed triangle mesh input to meshlet clustering.
 type Mesh struct {
 	Positions  []float32 // 3 floats per vertex
-	Normals    []float32 // optional, 3 floats per vertex
+	Normals    []float32 // optional, 3 floats per vertex; in a hierarchy, zeros light each triangle on its own
 	UVs        []float32 // optional, 2 floats per vertex
 	Tangents   []float32 // optional, 4 floats per vertex
 	Indices    []uint32  // 3 indices per triangle

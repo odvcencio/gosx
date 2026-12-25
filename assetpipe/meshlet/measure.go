@@ -450,10 +450,14 @@ func (s *surface) at(tri [3]uint32, w [3]float64) (p [3]float64, uv [2]float64) 
 }
 
 // normalAt is the direction that a triangle is lit with, at the place with these
-// weights.
+// weights. A corner without a normal has the triangle's own.
 func (s *surface) normalAt(tri *[3]uint32, w [3]float64) (n [3]float64) {
 	for k, v := range tri {
-		for i, x := range s.normal[v] {
+		at := s.normal[v]
+		if at == [3]float64{} {
+			at = unitVector(triCross(s.pos[tri[0]], s.pos[tri[1]], s.pos[tri[2]]))
+		}
+		for i, x := range at {
 			n[i] += w[k] * x
 		}
 	}

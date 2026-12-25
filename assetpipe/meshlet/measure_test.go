@@ -11,7 +11,9 @@ import (
 func TestBuildDAGErrorIsTheRealDistance(t *testing.T) {
 	m, _ := bumpySphere(48, 1)
 	m.UVs = nil
-	m.Normals = make([]float32, len(m.Positions)) // no direction, so light doesn't count
+	for v := range m.VertexCount() { // one direction everywhere, so light doesn't count
+		copy(m.Normals[v*3:], []float32{0, 1, 0})
+	}
 	d, err := BuildDAG(m, DAGOptions{})
 	if err != nil {
 		t.Fatal(err)
