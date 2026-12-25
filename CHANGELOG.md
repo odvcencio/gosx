@@ -259,6 +259,7 @@
 - **Post effects of engine programs (`client/vm`):**
   - `SceneAdapter.RenderBundle` now carries every setting of a post effect, and the materials and decals of `scene.Decals`. Before, it kept a dozen settings by name and dropped the rest, for example `Slices` of `GTAO` and `MaxDistance` of `SSR`. The diagnostic `native-postfx-unsupported` no longer names effects that the native renderer runs.
 - **Fabric under an environment image in WebGPU (`client/runtime`):** sheen takes the light of the image as it is, as in WebGL2. It was tinted with the color of the surface and left `EnvIntensity` out, so dark fabric stayed dark. **Such fabric looks brighter in WebGPU now.**
+- **Turned brushed metal in glTF files (`client/runtime/scene3d`):** `anisotropyRotation` turns the highlight and no longer changes its strength. At 45 degrees the effect was gone, and at 90 degrees it pointed along the wrong axis. **Models with a rotation look different in the browser now.**
 
 ### Changed
 

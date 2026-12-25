@@ -246,7 +246,7 @@
     if (anisotropy) {
       var strength = gltfExtensionFactor(anisotropy, "anisotropyStrength", 0, 0, 1);
       var rotation = Number(anisotropy.anisotropyRotation) || 0;
-      record.anisotropy = Math.max(-1, Math.min(1, strength * Math.cos(2 * rotation)));
+      record.anisotropy = strength;
       record.anisotropyStrength = strength;
       record.anisotropyRotation = rotation;
     }
