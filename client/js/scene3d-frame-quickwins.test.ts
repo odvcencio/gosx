@@ -268,6 +268,21 @@ test("an authored MSAA sample count overrides the WebGPU tier default", () => {
   assert.equal(api.sceneWebGPUOptions({ msaaSamples: 4 }, { tier: "constrained" }).msaaSamples, 4);
 });
 
+test("compressed maps have their reader before the renderer starts", async () => {
+  const loads = async (scene: object) => {
+    let loaded = 0;
+    const api = sourceSection("../runtime/scene3d/mount-chunks.ts", "  function scenePropsHasKTX2Textures", "  // Cached promise for the animation sub-feature chunk", vm.createContext({
+      window: { __gosx_scene3d_ktx2: {} }, ensureGLTFFeatureLoaded: async () => { loaded++; },
+    }));
+    assert.equal(await api.settleSceneIBLFeature({ scene }), true);
+    return loaded;
+  };
+  assert.equal(await loads({ objects: [{ texture: "/a.png" }], environment: { visBuffer: true } }), 0);
+  assert.equal(await loads({ objects: [{}, { normalMap: "/a.ktx2?v=1" }] }), 1);
+  assert.equal(await loads({ environment: { visBuffer: { materials: [{ color: "#fff" }] } } }), 0);
+  assert.equal(await loads({ environment: { visBuffer: { materials: [{}, { ormMap: "/a.ktx2" }] } } }), 1);
+});
+
 test("settling WebGPU has no extra animation-frame boundary", async () => {
   let frames = 0;
   const preparation: string[] = [];

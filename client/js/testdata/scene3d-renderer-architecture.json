@@ -216,7 +216,7 @@
     {"file": "client/js/scene3d-fitted-model-updates.test.mts", "source": "mount-webgl.ts", "count": 1},
     {"file": "client/js/scene3d-frame-quickwins.test.ts", "source": "webgl-textures.ts", "count": 1},
     {"file": "client/js/scene3d-frame-quickwins.test.ts", "source": "mount-capability.ts", "count": 1},
-    {"file": "client/js/scene3d-frame-quickwins.test.ts", "source": "mount-chunks.ts", "count": 2},
+    {"file": "client/js/scene3d-frame-quickwins.test.ts", "source": "mount-chunks.ts", "count": 3},
     {"file": "client/js/scene3d-group-scale-affine.test.mts", "source": "mount-webgl.ts", "count": 3},
     {"file": "client/js/scene3d-material-override-fixture.ts", "source": "mount-webgl.ts", "count": 1},
     {"file": "client/js/scene3d-model-hydration-reuse.test.mts", "source": "mount-webgl.ts", "count": 2},

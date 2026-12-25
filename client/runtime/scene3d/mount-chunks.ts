@@ -249,7 +249,7 @@
     if (!scene) return false;
     const isKTX2 = (src: any) => typeof src === "string" && /\.ktx2(?:[?#]|$)/i.test(src.trim());
     if (isKTX2(scene.environment && scene.environment.envMap)) return true;
-    for (const list of [scene.objects, scene.models, scene.instancedMeshes, scene.points, scene.sprites]) {
+    for (const list of [scene.objects, scene.models, scene.instancedMeshes, scene.points, scene.sprites, scene.environment?.visBuffer?.materials]) {
       for (const node of Array.isArray(list) ? list : []) {
         if (!node) continue;
         for (const key of ["texture", "normalMap", "roughnessMap", "metalnessMap", "occlusionMap", "ormMap", "heightMap", "emissiveMap", "specularIntensityMap", "specularColorMap", "thicknessMap"]) {

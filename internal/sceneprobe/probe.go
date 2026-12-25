@@ -17,8 +17,8 @@ type Texture struct{ URI string }
 type IBLTextures struct{ Radiance, Irradiance, BRDFLUT Texture }
 
 func (m Record) Textures() []string {
-	sources := []string{m.Texture, m.NormalMap, m.RoughnessMap, m.MetalnessMap, m.OcclusionMap, m.EmissiveMap, m.SpecularIntensityMap, m.SpecularColorMap}
-	for i, name := range []string{"baseColor", "normal", "roughness", "metalness", "occlusion", "emissive", "specularIntensity", "specularColor"} {
+	sources := []string{m.Texture, m.NormalMap, m.RoughnessMap, m.MetalnessMap, m.OcclusionMap, m.EmissiveMap, m.SpecularIntensityMap, m.SpecularColorMap, m.ORMMap}
+	for i, name := range []string{"baseColor", "normal", "roughness", "metalness", "occlusion", "emissive", "specularIntensity", "specularColor", "orm"} {
 		descriptor, ok := m.TextureDescriptors[name]
 		if !ok {
 			for key, value := range m.TextureDescriptors {
@@ -54,7 +54,7 @@ type Record struct {
 	Instances                                                         []struct{ Animation string }
 	Texture, NormalMap, RoughnessMap, MetalnessMap                    string
 	OcclusionMap, EmissiveMap, SpecularIntensityMap, SpecularColorMap string
-	TileTexture, CubeMap                                              string
+	ORMMap, TileTexture, CubeMap                                      string
 	TextureDescriptors                                                map[string]Texture
 	// ShaderLayout is the Selena binding descriptor of a custom material;
 	// only the parts that gate the Selena lighting chunk are decoded.
@@ -894,6 +894,16 @@ func probeHasNonEmptyArray(raw json.RawMessage) bool {
 	}
 	var items []json.RawMessage
 	return json.Unmarshal(trimmed, &items) == nil && len(items) > 0
+}
+
+// VisBufferMaterials lists the materials that a scene names for its huge mesh
+// (scene.VisBufferConfig.Materials).
+func (f *LazyFields) VisBufferMaterials() []Record {
+	var config struct{ Materials []Record }
+	if json.Unmarshal(f.VisBuffer, &config) != nil { // the config may be true instead of an object
+		return nil
+	}
+	return config.Materials
 }
 
 func probeVisBufferSubflags(raw json.RawMessage) (hybridSW, tileClassify bool) {

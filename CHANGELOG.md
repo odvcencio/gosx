@@ -36,6 +36,7 @@
   - Of a big file, the browser loads only the parts that the picture needs, with HTTP range requests. `VisBufferConfig.CacheBytes` limits the graphics memory for them, 256 MB by default.
   - The mesh shows the color, normal, roughness, metalness, occlusion and glow maps of its material. They stay in place as the detail changes.
   - A mesh can have several materials. `meshlet.Mesh.Materials` gives each triangle its own, and `meshlet.Join` makes one mesh of parts that have one each. The borders between them stay closed and in place at every level of detail.
+  - `VisBufferConfig.Materials` names the materials of the mesh. Each shows its own maps, and a change shows at once in a scene that is open.
   - `VisBufferConfig.Placements` draws thousands of copies of the mesh with two draw calls. A picture that needs more pieces than the GPU's lists hold gets coarser until they fit.
   - `VisBufferConfig.CastShadow` and `ReceiveShadow` give the mesh and its copies shadows. The GPU picks their detail for each shadow map as well, half as fine as in the picture. `Environment.VSM` holds them too.
   - `BuildDAG` measures how far each coarser level is from the mesh in shape, texture and light, instead of adding up estimates. A picture of 10,000 copies of a mesh with 1.2 million triangles needs 1.3 instead of 3.4 million triangles, and highlights on shiny copies are closer to the mesh. Holes and loose parts, such as leaves, count with their real size, and signs, posters and windows that have their own piece of the texture keep their outline. A single mesh seen from near keeps more triangles than before, 51,000 instead of 36,000 in our test rock at one pixel, and loads about half as many pages again. With a small `CacheBytes` it can look coarser; a higher `LODErrorPixels` or more memory brings the old cost back. A build takes about twice as long. Build assets for `WriteDAG` and `WriteHierarchy` again to get this.
@@ -118,6 +119,8 @@
   - Rectangles in the first color that a board uses were painted grey (`#888888`) by the default 2D painter. They have their own color now.
 - **Black meshes in large pictures with `VisBufferConfig.TileClassify` (`client/runtime/scene3d`):**
   - In a picture of more than 65,535 tiles of 8 by 8 pixels, about 2720 by 1540, a material that covered most of it was not drawn, because WebGPU allows no more workgroups in a row. That takes a raised `Props.MaxPixels` and a raised `PostFX.MaxPixels`.
+- **Packed maps in KTX2 files (`island`):**
+  - The page asks for the KTX2 reader at once if the `ORMMap` of a material needs it, as it does for the other maps. Before, the browser found out later.
 - **Virtual shadow maps that follow the camera (`client/runtime/scene3d`):**
   - With `VSMConfig.ClipmapLevels`, the finest shadows are around the camera. Before, they were always around the middle of the world, so shadows elsewhere stayed coarse.
   - With `StaticPageCache`, a caster that moves draws only the pages under its old and its new place again. Before, every page was drawn again, and in every frame if one animated body was in the scene. A page now draws only the casters that reach into it. The copies of a meshlet asset count one by one too.

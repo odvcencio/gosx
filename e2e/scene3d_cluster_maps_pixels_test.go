@@ -105,7 +105,8 @@ func TestScene3DClusterMapsMatchMeshes(t *testing.T) {
 	}
 }
 
-// The copies must follow their material in a scene that is open.
+// The copies must follow their material in a scene that is open, whether it comes
+// from an object of the scene or is named for the asset.
 func TestScene3DClusterMaterialChangesLive(t *testing.T) {
 	root := e2eRepoRoot(t)
 	assets := map[string][]byte{
@@ -115,34 +116,45 @@ func TestScene3DClusterMaterialChangesLive(t *testing.T) {
 		}),
 	}
 	camera := scene.PerspectiveCamera{Position: scene.Vector3{Z: 4}, FOV: 45, Near: 0.1, Far: 100}
-	vis := &scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", Placements: &scene.VisBufferPlacements{{}}}
+	of := map[string]func(material scene.Material) scene.Props{
+		"scene": func(material scene.Material) scene.Props {
+			return materialProps(material, camera, &scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", Placements: &scene.VisBufferPlacements{{}}})
+		},
+		"asset": func(material scene.Material) scene.Props {
+			return materialProps(rockMaterial, camera, &scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", Placements: &scene.VisBufferPlacements{{}}, Materials: &scene.VisBufferMaterials{material}})
+		},
+	}
 	materials := []scene.StandardMaterial{
 		{Color: "#d03020", Roughness: 0.9},
 		{Color: "#2040d0", Roughness: 0.3},
 		{Color: "#ffffff", Roughness: 0.3, Texture: "/color.png"},
 		{Color: "#d03020", Roughness: 0.9},
 	}
-	_, browser := openWebGPUSceneWithAssets(t, root, "material-live", materialScene(t, materials[0], camera, vis), assets, "gosx-visbuffer-deferred-pbr")
-	for i, material := range materials[1:] {
-		commands, err := json.Marshal(scene.DiffPropsCommands(materialProps(materials[i], camera, vis), materialProps(material, camera, vis)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var done bool
-		browser.eval(t, fmt.Sprintf(`(async () => {
-			const scene = document.getElementById("feature-shot").__gosxScene3DHandle;
-			await scene.applyCommands(%s);
-			for (let i = 0; i < 90; i++) await new Promise((r) => requestAnimationFrame(r));
-			await window.__wgpuDevice?.queue.onSubmittedWorkDone();
-			return true;
-		})()`, commands), &done)
-		got, err := png.Decode(bytes.NewReader(browser.screenshotElement(t, "canvas")))
-		if err != nil {
-			t.Fatal(err)
-		}
-		want, _ := openWebGPUSceneWithAssets(t, root, fmt.Sprint("material-fresh-", i), materialScene(t, material, camera, vis), assets, "gosx-visbuffer-deferred-pbr")
-		if off := differingPixels(want, got, 14); off > 20 {
-			t.Errorf("change %d: %d pixels differ from a fresh scene\n%s", i+1, off, commands)
-		}
+	for owner, props := range of {
+		t.Run(owner, func(t *testing.T) {
+			_, browser := openWebGPUSceneWithAssets(t, root, "material-live-"+owner, propsMap(t, props(materials[0])), assets, "gosx-visbuffer-deferred-pbr")
+			for i, material := range materials[1:] {
+				commands, err := json.Marshal(scene.DiffPropsCommands(props(materials[i]), props(material)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var done bool
+				browser.eval(t, fmt.Sprintf(`(async () => {
+					const scene = document.getElementById("feature-shot").__gosxScene3DHandle;
+					await scene.applyCommands(%s);
+					for (let i = 0; i < 90; i++) await new Promise((r) => requestAnimationFrame(r));
+					await window.__wgpuDevice?.queue.onSubmittedWorkDone();
+					return true;
+				})()`, commands), &done)
+				got, err := png.Decode(bytes.NewReader(browser.screenshotElement(t, "canvas")))
+				if err != nil {
+					t.Fatal(err)
+				}
+				want, _ := openWebGPUSceneWithAssets(t, root, fmt.Sprintf("material-fresh-%s-%d", owner, i), propsMap(t, props(material)), assets, "gosx-visbuffer-deferred-pbr")
+				if off := differingPixels(want, got, 14); off > 20 {
+					t.Errorf("change %d: %d pixels differ from a fresh scene\n%s", i+1, off, commands)
+				}
+			}
+		})
 	}
 }

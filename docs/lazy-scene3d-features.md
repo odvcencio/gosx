@@ -238,8 +238,9 @@ front of a mesh, the traced picture covers them.
 
 ### Stream a meshlet hierarchy
 
-Build a hierarchy from a triangle mesh with world-space vertices. The
-asset's material IDs must match the scene's material palette.
+Build a hierarchy from a triangle mesh with world-space vertices.
+`mesh.Materials` holds the number of a material for each triangle, and
+`VisBufferConfig.Materials` lists the materials.
 
 ```go
 func bakeMeshlets(w io.Writer, mesh meshlet.Mesh) error {

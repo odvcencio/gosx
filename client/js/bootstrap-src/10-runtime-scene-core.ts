@@ -9497,6 +9497,7 @@
     sceneWaterAdvanceClock,
     sceneWaterResetClock,
     sceneObjectAnimated,
+    sceneObjectMaterialProfile,
     scenePointStyleCode,
     scenePrimeInitialTransitions,
     sceneProps,

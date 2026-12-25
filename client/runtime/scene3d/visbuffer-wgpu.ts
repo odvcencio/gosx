@@ -2195,18 +2195,25 @@ interface VisDAGAsset {
   placements?: ArrayLike<number>;
   receives?: boolean;
   placed?: any;
+  materials?: any[]; // the ones it was drawn with last
+  known: number; // how many materials there were when it was opened
   failure?: string;
 }
 
 function visBufferPlacedDAG(asset: VisDAGAsset, options: any, api: any, palette?: any[]): any {
   const placements = options.placements || undefined, receives = Boolean(options.receiveShadow);
-  if (!placements && !receives) return asset.input = api.repaintDAG(asset.input, palette);
+  const repaint = (input: any) => {
+    const painted = api.repaintDAG(input, palette, Boolean(options.materials), asset.materials);
+    asset.materials = painted.materials;
+    return painted;
+  };
+  if (!placements && !receives) return asset.input = repaint(asset.input);
   if (!asset.placed || asset.placements !== placements || asset.receives !== receives) {
     asset.placements = placements;
     asset.receives = receives;
     asset.placed = api.placeInstances(asset.input, placements, receives);
   }
-  return asset.placed = api.repaintDAG(asset.placed, palette);
+  return asset.placed = repaint(asset.placed);
 }
 
 // A pending load may predate the first GPU controller. Tie cancellation
@@ -2237,13 +2244,16 @@ function visBufferHasDAG(asset: VisDAGAsset | undefined, options: any): boolean 
 function visBufferOpenDAG(ctx: any, device: any, owner: object, url: string, api: any): VisDAGAsset {
   const previous = visDAGAssets.get(owner);
   const cacheBytes = ctx.options?.cacheBytes || 0;
-  if (previous && visBufferHasDAG(previous, ctx.options)) {
+  const palette = visBufferPalette(ctx), known = palette?.length || 0;
+  // An asset that failed may have lacked a material, so more of them are worth
+  // another try.
+  if (previous && visBufferHasDAG(previous, ctx.options) && !(previous.failure && known > previous.known)) {
     // Losing the device replaces the callback.
     previous.redraw = ctx.onDAGReady;
     return previous;
   }
   visBufferReleaseDAG(owner);
-  const asset: VisDAGAsset = { url, cacheBytes, abort: new AbortController(), redraw: ctx.onDAGReady };
+  const asset: VisDAGAsset = { url, cacheBytes, abort: new AbortController(), redraw: ctx.onDAGReady, known };
   visDAGAssets.set(owner, asset);
   visDAGPending.add(asset);
   // A hierarchy asset is drawn from its first page on, and sharpens with each.
@@ -2253,7 +2263,7 @@ function visBufferOpenDAG(ctx: any, device: any, owner: object, url: string, api
     asset.input = input || asset.input;
     redraw();
   };
-  api.fetchDAG(url, ctx.materials || ctx.bundle?.materials, device?.limits, asset.abort.signal, show, cacheBytes).then(
+  api.fetchDAG(url, known || ctx.options?.materials ? palette : undefined, device?.limits, asset.abort.signal, show, cacheBytes).then(
     (input: any) => { if (asset.input !== input) show(input); },
     (err: any) => {
       if (asset.abort.signal.aborted) return;
@@ -2365,12 +2375,19 @@ function visBufferFrameParams(ctx: any, ownerKey: any) {
   };
 }
 
+// The materials that an asset's material IDs index: its own if the scene names
+// them, read as those of an object are, or else the scene palette.
+function visBufferPalette(ctx: any): any[] | undefined {
+  const own = ctx.options?.materials;
+  return own ? own.map((window as any).__gosx_scene3d_api.sceneObjectMaterialProfile) : ctx.materials || ctx.bundle?.materials;
+}
+
 // The maps of a hierarchy asset's material. Every cluster names that material.
 function visBufferMaterialMaps(ctx: any): any {
   const clusters: Uint8Array | undefined = ctx.uploadInput?.hierarchy?.meshlets;
   if (!clusters) return null;
   const material = new DataView(clusters.buffer, clusters.byteOffset).getUint32(40, true);
-  return (window as any).__gosx_scene3d_gpu_scene_wgpu_api.materialMaps(ctx.maps, ctx.materials || ctx.bundle?.materials, material);
+  return (window as any).__gosx_scene3d_gpu_scene_wgpu_api.materialMaps(ctx.maps, visBufferPalette(ctx), material);
 }
 
 // Every cascade of the renderer's shadow maps that was drawn earlier this frame.
@@ -2423,7 +2440,7 @@ function visBufferRenderFrame(ctx: any): Record<string, unknown> {
   if (dagURL && !ctx.uploadInput && device && neg.supported && gpuSceneApi?.fetchDAG) {
     const dag = visBufferOpenDAG(ctx, device, ownerKey, dagURL, gpuSceneApi);
     if (!dag.input) return visBufferFallbackResult(!dag.failure, "forward-fallback", dag.failure || "loading-dag", emptyFallback);
-    ctx = { ...ctx, uploadInput: visBufferPlacedDAG(dag, ctx.options, gpuSceneApi, ctx.materials || ctx.bundle?.materials) };
+    ctx = { ...ctx, uploadInput: visBufferPlacedDAG(dag, ctx.options, gpuSceneApi, visBufferPalette(ctx)) };
     visBufferSetCasterBounds(ctx, gpuSceneApi);
   }
   const extracted = gpuSceneApi && typeof gpuSceneApi.extractSceneForVisBuffer === "function"

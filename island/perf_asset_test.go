@@ -185,6 +185,10 @@ func TestPerfAssetRendererSceneContentGates(t *testing.T) {
 		{"ktx2", `{"objects":[{"texture":"/a.KTX2#x"}]}`, "gltf", "startup"},
 		{"ktx2-descriptor", `{"sprites":[{"textureDescriptors":{"base":{"uri":"/a.ktx2?q=1"}}}]}`, "gltf", "startup"},
 		{"ktx2-query-value", `{"sprites":[{"textureDescriptors":{"base":{"uri":"/texture?asset=a.ktx2"}}}]}`, "gltf", "startup"},
+		{"ktx2-asset-material", `{"scene":{"environment":{"visBuffer":{"materials":[{},{"normalMap":"/texture?asset=a.ktx2"}]}}}}`, "gltf", "startup"},
+		{"ktx2-asset-material-packed", `{"scene":{"environment":{"visBuffer":{"materials":[{"ormMap":"/texture?asset=a.ktx2"}]}}}}`, "gltf", "startup"},
+		{"ktx2-asset-material-untyped", `{"controlZoom":"odd","scene":{"environment":{"visBuffer":{"materials":[{"normalMap":"/texture?asset=a.ktx2"}]}}}}`, "gltf", "startup"},
+		{"ktx2-asset-material-packed-untyped", `{"controlZoom":"odd","scene":{"environment":{"visBuffer":{"materials":[{"ormMap":"/texture?asset=a.ktx2"}]}}}}`, "gltf", "startup"},
 		{"plain-texture", `{"environment":{"envMap":"/a.png"}}`, "gltf", "dormant"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

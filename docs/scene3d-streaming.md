@@ -16,16 +16,24 @@ func writeMesh(w io.Writer, mesh meshlet.Mesh) error {
 }
 ```
 
-Set `mesh.Positions` to three floats per vertex and `mesh.Indices` to three indices per triangle. `BuildDAG` computes smooth normals when you omit them. Each meshlet holds up to 64 vertices and 124 triangles. Set `mesh.MaterialID` to the material's index in the Scene3D palette.
+Set `mesh.Positions` to three floats per vertex and `mesh.Indices` to three indices per triangle. `BuildDAG` computes smooth normals when you omit them. Each meshlet holds up to 64 vertices and 124 triangles.
 
-Serve the file from your origin and enable the visibility buffer on the scene.
+`mesh.Materials` holds the number of a material for each triangle. `mesh.MaterialID` is the number for a mesh with one. `meshlet.Join` makes one mesh of several, such as the parts of a model that have a material each. Join them before `BuildDAG`: then the parts stay together at every level of detail, without cracks.
+
+Serve the file from your origin, enable the visibility buffer on the scene and name the materials.
 
 ```go
 props.VisBuffer = &scene.VisBufferConfig{
     Enabled: true,
     DAGURL: "/meshes/hall.gsd",
+    Materials: &scene.VisBufferMaterials{
+        scene.StandardMaterial{Texture: "/textures/stone.png", NormalMap: "/textures/stone-normal.png"},
+        scene.StandardMaterial{Color: "#806040", Roughness: 0.7},
+    },
 }
 ```
+
+The first material shows on the triangles with number 0, the second on those with 1, and so on. If the mesh has a number that the list lacks, it isn't drawn, and the browser's console says which. It is drawn as soon as the list has it. A change to the list shows at once in a scene that is open. Without `Materials`, the numbers count the materials that the scene's objects use, in the order in which the browser finds them.
 
 The file starts with the coarsest detail. The mesh appears as soon as that has arrived, whole but coarse, and sharpens while more of it loads. The GPU walks the hierarchy every frame and draws each part of the mesh with the detail it needs there. `LODErrorPixels` is how far the drawn surface, and a texture on it, may be from the original, one pixel by default. A shadow may be off by twice as many pixels of its shadow map. `Placements` draws a copy of the mesh for each entry, so an empty list draws nothing. When it is not set, the mesh is drawn once in world space.
 

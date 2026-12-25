@@ -85,10 +85,15 @@ type VisBufferConfig struct {
 	MeshletMaxVertices  int `json:"meshletMaxVertices,omitempty"`
 	MeshletMaxTriangles int `json:"meshletMaxTriangles,omitempty"`
 	// DAGURL loads a same-origin meshlet.WriteHierarchy or meshlet.WriteDAG
-	// asset. Its material IDs index the scene palette. A WriteHierarchy asset
-	// with UVs also shows the texture maps of its material. Regular draws remain
-	// available while loading and on devices that use the forward fallback.
+	// asset. Its material IDs index Materials. A WriteHierarchy asset with UVs
+	// also shows their texture maps. Regular draws remain available while loading
+	// and on devices that use the forward fallback.
 	DAGURL string `json:"dagURL,omitempty"`
+	// Materials are the materials of the DAGURL asset. Without them, its material
+	// IDs index the materials that the scene's objects use, in the order in which
+	// the browser finds them. It is a pointer because configs can be compared
+	// with ==.
+	Materials *VisBufferMaterials `json:"materials,omitempty"`
 	// Placements draws a copy of the DAGURL asset for each entry, so an empty
 	// list draws nothing. When it is not set, the asset is drawn once, in world
 	// space. It is a pointer because configs can be compared with ==.
