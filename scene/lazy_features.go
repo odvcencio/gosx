@@ -95,7 +95,7 @@ type VisBufferConfig struct {
 	Placements *VisBufferPlacements `json:"placements,omitempty"`
 	// CastShadow draws a WriteHierarchy asset, with all its copies, into the
 	// shadow maps of directional and spot lights, with half the detail that each
-	// map can hold. It does not reach Environment.VSM or the shadow atlas.
+	// map can hold. Environment.VSM holds them too, but not the shadow atlas.
 	CastShadow bool `json:"castShadow,omitempty"`
 	// ReceiveShadow lets shadows fall on the DAGURL asset and its copies.
 	ReceiveShadow bool `json:"receiveShadow,omitempty"`
@@ -286,8 +286,9 @@ type VSMConfig struct {
 	// PhysicalPages is how many pages the pool holds, rounded up to a square.
 	// Zero means a 4096 by 4096 pool.
 	PhysicalPages int `json:"physicalPages,omitempty"`
-	// StaticPageCache keeps drawn pages between frames while no caster changes.
-	// False (default) draws the visible pages again every frame.
+	// StaticPageCache keeps drawn pages between frames while no caster changes,
+	// so a moving camera draws only the pages that come into view. False
+	// (default) draws the visible pages again every frame.
 	StaticPageCache bool `json:"staticPageCache,omitempty"`
 	// ClipmapLevels gives a directional light this many maps of growing size
 	// around the camera, so near shadows are finer. Each level takes the area

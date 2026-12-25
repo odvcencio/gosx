@@ -72,6 +72,8 @@ export interface HierarchyData {
   ranged: boolean;
   // The geometry that came with the start of the file, in page order.
   loaded: Uint8Array[];
+  // Whether the file is still being read from its start.
+  arriving: boolean;
   fetchPage: ((page: number, signal: AbortSignal) => Promise<Uint8Array>) | null;
   // Called when a new frame would look different.
   changed?: () => void;
@@ -298,7 +300,7 @@ export class HierarchyReader<Input extends object> {
       (this.#options.cacheBytes || PAGED_CACHE_BYTES) / (roomVertices * PAGED_VERTEX_BYTES + roomIndices * 4));
     const slots = Math.min(pages.length, Math.max(PAGED_MIN_SLOTS, Math.floor(fits)));
     return { ...input, hierarchy: { tree: part.subarray(layout.treeStart, layout.sourceStart), clusters, nodes, depth, roomVertices, roomIndices,
-      pages, meshlets, slots, ranged, feedback: ranged || slots < pages.length, loaded: [], fetchPage: null } };
+      pages, meshlets, slots, ranged, feedback: ranged || slots < pages.length, loaded: [], arriving: true, fetchPage: null } };
   }
 }
 

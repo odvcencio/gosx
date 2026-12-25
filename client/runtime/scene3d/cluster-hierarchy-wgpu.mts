@@ -18,12 +18,15 @@
 // can leave pieces out for a few frames before that.
 //
 // view.control.y says which phase it is: 0 or 1, or 2 for a shadow map, which
-// has no depth to test against and needs one phase.
+// has no depth to test against and needs one phase. The first two of its hzbSizes
+// have a bit for each cell of 16 by 16 of the map, and only what touches a cell
+// whose bit is set is drawn. The third says whether the map is only being added to.
 //
 // The geometry comes in pages, which cluster-pages-wgpu.mts explains. A leaf
 // whose page is not there is closed, and its parents are drawn instead. The walk
 // notes the pages of the leaves that it reaches, open or closed, and
-// cluster-residency-wgpu.mts loads them.
+// cluster-residency-wgpu.mts loads them. Shadow maps have a second set of notes,
+// because they are not drawn in every frame.
 import { largestBinding } from "./cluster-pages-wgpu.mts";
 import type { HierarchyData, HierarchyLimits } from "./cluster-pages-wgpu.mts";
 
@@ -61,8 +64,9 @@ export interface HierarchyScene {
 }
 
 // What the bits of the walk's note for the first page say, which is always there:
-// that the next frame would look different, and that pieces are missing for good.
-export const NOTE_AGAIN = 1, NOTE_LOST = 2;
+// that the next frame would look different, that pieces are missing for good, and
+// that a shadow map would look different if it was drawn again.
+export const NOTE_AGAIN = 1, NOTE_LOST = 2, NOTE_REDRAW = 4;
 
 // Clusters a draw can name: 14 bits of the visibility buffer's word.
 export const HIERARCHY_SECTION = 0x3fff;
@@ -190,6 +194,14 @@ fn edges(row: vec4f, w: vec4f, sphere: vec4f) -> vec2f {
     return vec2f(mid - root, mid + root) / (q * q - r * r * dot(w.xyz, w.xyz));
 }
 
+fn inCells(first: vec2u, last: vec2u) -> bool {
+    let wide = ((2u << (last.x - first.x)) - 1u) << first.x;
+    for (var row = first.y; row <= last.y; row = row + 1u) {
+        if (((view.hzbSizes[row / 8u][row / 2u % 4u] >> (row % 2u * 16u)) & wide) != 0u) { return true; }
+    }
+    return false;
+}
+
 // Whether any of a sphere may show through the depth in hizTex, drawn with vp.
 fn inSight(vp: mat4x4f, sphere: vec4f) -> bool {
     let rows = transpose(vp);
@@ -206,7 +218,7 @@ fn inSight(vp: mat4x4f, sphere: vec4f) -> bool {
     let hi = clamp(vec2f(x.y, -y.x) * 0.5 + 0.5, vec2f(0.0), vec2f(1.0)) * size;
     let extent = max(hi.x - lo.x, hi.y - lo.y);
     let mips = view.control.z;
-    if (mips == 0u) { return true; }
+    if (mips == 0u) { return view.control.y != 2u || inCells(vec2u(min(lo / size, vec2f(0.99)) * 16.0), vec2u(min(hi / size, vec2f(0.99)) * 16.0)); }
     // Texels a third of the box wide: it touches four of them at most each way.
     let mip = min(u32(max(ceil(log2(max(extent / 3.0, 1.0))) - 1.0, 0.0)), mips - 1u);
     // Each level folds an odd edge into its last texel.
@@ -259,7 +271,8 @@ fn open(instance: u32, node: u32, info: vec4u, sphere: vec4f, scale: f32) {
     if (walk.feedback != 0u && page != 0u) {
         // How many times too coarse the surface is without this leaf.
         let error = worldError(min(bitcast<f32>(info.x), 1e30), scale);
-        atomicMax(&notes[page], u32(16.0 * error / max(allowedError(sphere), error * 1e-8)));
+        let mine = page + select(0u, arrayLength(&notes) / 2u, view.control.y == 2u);
+        atomicMax(&notes[mine], u32(16.0 * error / max(allowedError(sphere), error * 1e-8)));
     }
     if (info.w < CLOSED) { putClusters(instance, info.y, info.z - HIDDEN); }
 }
@@ -349,6 +362,9 @@ fn persistent(word: u32) -> f32 { return bitcast<f32>(atomicLoad(&counters[word]
 // lists are too full at one value and nearly empty at the next. A still picture
 // comes to rest because the last value that fitted is kept: if a finer picture
 // was too much, that value comes back and holds until the lists get emptier.
+//
+// A strip of new pages along the edge of a shadow map can say that the map needs
+// a coarser picture, but not that all of it could do with a finer one.
 @compute @workgroup_size(1)
 fn settle() {
     let drawn = max(atomicLoad(&drawArgsAndVis[5]), atomicLoad(&drawArgsAndVis[9]));
@@ -356,6 +372,8 @@ fn settle() {
     let full = max(max(f32(atomicLoad(&counters[FULLEST])) / 1024.0, f32(drawn) / f32(view.offsets.w)), select(0.0, 1.2, lost));
     let now = coarser();
     let trend = atomicLoad(&counters[TREND]);
+    let shadow = view.control.y == 2u;
+    let strip = shadow && view.hzbSizes[2].x != 0u;
     var next = now;
     var after = STEADY;
     if (full > 0.95) {
@@ -363,8 +381,8 @@ fn settle() {
             next = persistent(FIT);
             after = HOLDS;
         } else { next = now * max(1.05, sqrt(full) * 1.1); }
-    } else if (trend == HOLDS && full > persistent(FIT_FULL) * 0.85) {
-        after = HOLDS;
+    } else if (strip || (trend == HOLDS && full > persistent(FIT_FULL) * 0.85)) {
+        after = trend;
     } else if (now > 1.0 && full < 0.8) {
         atomicStore(&counters[FIT], bitcast<u32>(now));
         atomicStore(&counters[FIT_FULL], bitcast<u32>(full));
@@ -379,7 +397,7 @@ fn settle() {
     atomicStore(&counters[TREND], after);
     // Asks for another frame, which a scene that draws only on a change needs, or
     // says that pieces are missing and that a coarser picture is no way out.
-    if (next != now) { atomicOr(&notes[0], NOTE_AGAIN); }
+    if (next != now) { atomicOr(&notes[0], select(NOTE_AGAIN, NOTE_AGAIN | NOTE_REDRAW, shadow)); }
     else if (lost) { atomicOr(&notes[0], NOTE_LOST); }
 }
 `;
@@ -427,7 +445,7 @@ fn hand(wanted: u32, room: u32, tested: u32) {
 `;
 
 export function hierarchyWalkWGSL(structsWGSL: string, emitWGSL: string): string {
-  const notes = `const NOTE_AGAIN = ${NOTE_AGAIN}u;\nconst NOTE_LOST = ${NOTE_LOST}u;\n`;
+  const notes = `const NOTE_AGAIN = ${NOTE_AGAIN}u;\nconst NOTE_LOST = ${NOTE_LOST}u;\nconst NOTE_REDRAW = ${NOTE_REDRAW}u;\n`;
   return structsWGSL + BINDINGS + COUNTERS + notes + emitWGSL + WALK_KERNELS;
 }
 
@@ -456,12 +474,12 @@ export class ClusterHierarchy {
   #walk: HierarchyBuffer;
   #work: HierarchyBuffer | null = null;
   #dispatch: HierarchyBuffer;
-  // The camera, then the shadow maps. Each is as coarse as its own lists need.
-  #views: Array<{ counters: HierarchyBuffer; steps: unknown }> = [];
-  // How many shadow maps the last frame had, and this one so far.
-  #maps = 0;
-  #cast = 0;
-  #groups: Array<{ bound: unknown[]; group: unknown }> = [];
+  // The camera, and the shadow maps from 1 on. Each is as coarse as its own lists need.
+  #views = new Map<number, { counters: HierarchyBuffer; steps: unknown }>();
+  // The shadow maps of the last frame, or of this one so far.
+  #maps: number[] = [];
+  #fresh = false;
+  #groups = new Map<number, { bound: unknown[]; group: unknown }>();
   #uniform = new ArrayBuffer(96);
   // The camera whose depth the Hi-Z texture holds.
   #seen = new Float32Array(16);
@@ -505,7 +523,7 @@ export class ClusterHierarchy {
     }
     const tight = all > Math.min(this.#items, this.#clusters, this.draws);
     // Nobody reads the notes of a scene that always fits, so it starts at full detail.
-    if (this.tight && !tight) for (const { counters } of this.#views) this.#device.queue.writeBuffer(counters, 0, new Uint8Array(64));
+    if (this.tight && !tight) for (const { counters } of this.#views.values()) this.#device.queue.writeBuffer(counters, 0, new Uint8Array(64));
     this.tight = tight;
     if (this.#data === data) return;
     this.#tree?.destroy?.();
@@ -517,7 +535,7 @@ export class ClusterHierarchy {
   tree(): HierarchyBuffer | null { return this.#tree; }
 
   // What the last frame counted, for the camera and then for each shadow map.
-  counters(): HierarchyBuffer[] { return this.#views.slice(0, 1 + this.#maps).map((view) => view.counters); }
+  counters(): HierarchyBuffer[] { return [0, ...this.#maps].flatMap((view) => this.#views.get(view)?.counters ?? []); }
 
   // counts explains a copy of five words from byte 32 on of each of counters().
   counts(words: Uint32Array): Record<string, number> {
@@ -534,8 +552,8 @@ export class ClusterHierarchy {
     if (!data || !this.#tree) return false;
     if (phase === 0) {
       this.#writeWalk(data, scene, viewProj);
-      this.#maps = this.#cast;
-      this.#cast = 0;
+      if (!this.#fresh) this.#maps = [];
+      this.#fresh = false;
     }
     this.#record(pass, data, scene, phase, 0);
     return true;
@@ -543,15 +561,19 @@ export class ClusterHierarchy {
 
   // encodeView records a walk for a shadow map, whose uniforms are scene.view.
   // It goes with the camera's phases of the same frame. slot tells the maps of
-  // a frame apart.
+  // a frame apart, and is the same in every frame for the same part of a map.
   encodeView(pass: HierarchyComputePass, scene: HierarchyScene, slot: number): void {
     if (!this.#data || !this.#tree) return;
-    this.#maps = this.#cast = slot + 1;
+    if (!this.#fresh) this.#maps = [];
+    this.#fresh = true;
+    this.#maps.push(1 + slot);
     this.#record(pass, this.#data, scene, 2 + slot, 1 + slot);
   }
 
   #record(pass: HierarchyComputePass, data: HierarchyData, scene: HierarchyScene, phase: number, view: number): void {
-    const { counters, steps } = this.#views[view] ??= this.#newView();
+    let known = this.#views.get(view);
+    if (!known) this.#views.set(view, known = this.#newView());
+    const { counters, steps } = known;
     const group = this.#group(scene, phase, counters);
     const step = (name: Step) => {
       pass.setPipeline(this.#steps[name]);
@@ -588,10 +610,10 @@ export class ClusterHierarchy {
   }
 
   destroy(): void {
-    for (const buffer of [this.#walk, this.#work, this.#dispatch, this.#tree, ...this.#views.map((view) => view.counters)]) buffer?.destroy?.();
+    for (const buffer of [this.#walk, this.#work, this.#dispatch, this.#tree, ...[...this.#views.values()].map((view) => view.counters)]) buffer?.destroy?.();
     this.#tree = this.#data = null;
-    this.#groups = [];
-    this.#views = [];
+    this.#groups.clear();
+    this.#views.clear();
   }
 
   #writeWalk(data: HierarchyData, scene: HierarchyScene, viewProj: ArrayLike<number>): void {
@@ -608,11 +630,11 @@ export class ClusterHierarchy {
   #group(scene: HierarchyScene, phase: number, counters: HierarchyBuffer): unknown {
     const bound = [phase === 1 ? scene.viewLate : scene.view, this.#walk, scene.meshlets, scene.instances, this.#tree,
       this.#work, counters, scene.drawArgs, scene.hiz, scene.notes];
-    const cached = this.#groups[phase];
+    const cached = this.#groups.get(phase);
     if (cached && bound.every((value, i) => value === cached.bound[i])) return cached.group;
     const group = this.#device.createBindGroup({ label: "gosx-hierarchy-walk", layout: this.#layout,
       entries: bound.map((resource, binding) => ({ binding, resource: binding === 8 ? resource : { buffer: resource } })) });
-    this.#groups[phase] = { bound, group };
+    this.#groups.set(phase, { bound, group });
     return group;
   }
 }

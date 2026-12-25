@@ -76,7 +76,7 @@ interface GPUSceneCullFrameInput {
   ambientColor?: [number, number, number];
   skyColor?: [number, number, number]; groundColor?: [number, number, number];
   iblStrength?: number; envIntensity?: number; shadowMatrix?: ArrayLike<number>;
-  hasShadowMap?: boolean; hasVSM?: boolean; shadowStrength?: number; shadowBias?: number;
+  hasShadowMap?: boolean; cells?: Uint32Array; hasVSM?: boolean; shadowStrength?: number; shadowBias?: number;
   viewportWidth: number;
   viewportHeight: number;
   inlineTiming?: boolean;
@@ -97,7 +97,7 @@ interface GPUSceneHostController {
   hizView: () => any;
   hizLevels: () => Array<{ x: number; y: number; w: number; h: number }>;
   counts: () => { instanceCount: number; meshletCount: number; materialCount: number; totalClusterDraws: number; maxDrawArgs: number; drawIndirectByteOffset: number; dispatchVec4Offset?: number; };
-  stats: () => Record<string, unknown>; walkCounters: () => any[]; walkCounts: (words: Uint32Array) => Record<string, number>; pageStats: () => { pages: number; resident: number; slots: number } | null; castShadows: (encoder: any, maps: any[], rasterWGSL: () => string, lodErrorPixels?: number) => void; shadowTriangles: () => any; partitionSurvivingClusters: <T extends { screenExtentPx: number; triangleCount?: number }>(clusters: T[], thresholdPx?: number) => { hwClusters: T[]; swClusters: T[]; thresholdPx: number; swTriangleCount: number; indirectArgs: Uint32Array }; swIndirectArgsBuffer: () => any; dispatchSWRaster: (pass: any, controller: { dispatch: (pass: any, indirectBuffer?: any) => void; updateTriangleCount?: (count: number) => void }) => boolean;
+  stats: () => Record<string, unknown>; walkCounters: () => any[]; walkCounts: (words: Uint32Array) => Record<string, number>; pageStats: () => { pages: number; resident: number; slots: number } | null; castShadows: (encoder: any, maps: any[], rasterWGSL: () => string, lodErrorPixels?: number, newPages?: any) => void; shadowVersion: () => number; shadowTriangles: () => any; partitionSurvivingClusters: <T extends { screenExtentPx: number; triangleCount?: number }>(clusters: T[], thresholdPx?: number) => { hwClusters: T[]; swClusters: T[]; thresholdPx: number; swTriangleCount: number; indirectArgs: Uint32Array }; swIndirectArgsBuffer: () => any; dispatchSWRaster: (pass: any, controller: { dispatch: (pass: any, indirectBuffer?: any) => void; updateTriangleCount?: (count: number) => void }) => boolean;
   dispose: () => void;
   isDisposed: () => boolean;
 }
@@ -938,8 +938,8 @@ interface GPUSceneHostController {
         swListByteOffset: (st.drawArgsU32Offset + st.maxDrawArgs * 10) * 4,
       }),
       stats: () => gpuSceneHostStats(st),
-      walkCounters: () => st.walk?.counters() ?? [], walkCounts: (words: Uint32Array) => st.walk?.counts(words), pageStats: () => st.pages?.stats() ?? null,
-      castShadows: (encoder: any, maps: any[], rasterWGSL: () => string, lodErrorPixels?: number) => gpuSceneCastShadows(st, encoder, maps, rasterWGSL, lodErrorPixels),
+      walkCounters: () => st.walk?.counters() ?? [], walkCounts: (words: Uint32Array) => st.walk?.counts(words), pageStats: () => st.pages?.stats() ?? null, shadowVersion: () => st.pages?.shadowVersion() ?? 0,
+      castShadows: (encoder: any, maps: any[], rasterWGSL: () => string, lodErrorPixels?: number, newPages?: any) => gpuSceneCastShadows(st, encoder, maps, rasterWGSL, lodErrorPixels, newPages),
       shadowTriangles: () => st.shadows?.triangles() ?? null,
       dispose: () => gpuSceneDisposeHostState(st, host),
       isDisposed: () => st.disposed,
@@ -1458,8 +1458,8 @@ function gpuSceneSyncWalk(st: any, device: any, input: GPUSceneUploadInput): voi
   st.walkInput = null;
   if (!input.hierarchy) {
     st.walk?.destroy();
-    st.shadows?.destroy();
-    st.walk = st.shadows = null;
+    st.shadows?.destroy(); st.shadowPages?.destroy();
+    st.walk = st.shadows = st.shadowPages = null;
     return;
   }
   st.walk ??= new api.ClusterHierarchy(device, api.WGSL_GPU_SCENE_STRUCTS, gpuSceneEmitWGSL());
@@ -1519,13 +1519,13 @@ function gpuSceneWriteViewUniforms(st: any, frame: GPUSceneCullFrameInput, phase
   u32[66] = phase === 2 ? 0 : st.hizLevelList.length >>> 0; u32[67] = bitsetWords | (frame.compactRaster ? 0x80000000 : 0);
   u32[68] = st.instVec4Offset >>> 0; u32[69] = st.matVec4Offset >>> 0;
   u32[70] = st.drawArgsU32Offset >>> 0; u32[71] = st.maxDrawArgs >>> 0;
-
   const sd = frame.sunDir || [0.5, 0.8, 0.3], sc = frame.sunColor || [3.0, 2.85, 2.6], ac = frame.ambientColor || [0.18, 0.22, 0.28];
   f32.set([sd[0], sd[1], sd[2], 1.0, sc[0], sc[1], sc[2], 1.0, ac[0], ac[1], ac[2], 1.0], 72);
   for (let m = 0; m < st.hizLevelList.length && m < 12; m++) {
     const lv = st.hizLevelList[m]!;
     u32.set([lv.w >>> 0, lv.h >>> 0, m >>> 0, 0], 84 + m * 4);
   }
+  if (phase === 2) u32.set(frame.cells || new Uint32Array(9).fill(0xffffffff, 0, 8), 84);
   const sky = frame.skyColor || [0.42, 0.62, 0.92], ground = frame.groundColor || [0.14, 0.12, 0.10];
   f32.set([sky[0], sky[1], sky[2], frame.iblStrength ?? 1.0, ground[0], ground[1], ground[2], frame.envIntensity ?? 1.0,
     frame.swThresholdPx ?? 0.0, frame.shadowStrength ?? 1.0, frame.swCapacity ?? 0.0, frame.hasVSM ? 1.0 : 0.0], 132);
@@ -1534,16 +1534,22 @@ function gpuSceneWriteViewUniforms(st: any, frame: GPUSceneCullFrameInput, phase
 }
 
 // Draws the copies of a hierarchy asset into maps, a list of ShadowMap from cluster-shadows-wgpu.mts, along with the
-// camera's phases of the same frame. A shadow may be twice as far off as the picture, because its edge is soft.
-function gpuSceneCastShadows(st: any, encoder: any, maps: any[], rasterWGSL: () => string, lodErrorPixels?: number): void {
+// camera's phases of the same frame, and into newPages, the NewPages of cluster-shadow-pages-wgpu.mts. That is null if
+// no page is new, and undefined without virtual shadow maps. A shadow may be twice as far off as the picture, because
+// its edge is soft.
+function gpuSceneCastShadows(st: any, encoder: any, maps: any[], rasterWGSL: () => string, lodErrorPixels?: number, newPages?: any): void {
   const device = gpuSceneResolveDevice(st);
-  if (st.disposed || !st.walk || !st.hizFullView) return;
-  st.shadows ??= new (window as any).__gosx_scene3d_gpu_scene_wgpu_api.ClusterShadows(device, rasterWGSL());
+  if (newPages === undefined) { st.shadowPages?.destroy(); st.shadowPages = null; }
+  if (st.disposed || !st.walk || !st.hizFullView || (newPages === undefined && !maps.length)) return;
+  const { ClusterShadows, ShadowPages } = (window as any).__gosx_scene3d_gpu_scene_wgpu_api;
+  st.shadows ??= new ClusterShadows(device, rasterWGSL());
+  if (newPages) maps = maps.concat((st.shadowPages ??= new ShadowPages(device)).maps(newPages));
+  if (newPages === undefined || newPages?.whole) st.pages.forgetShadows(encoder);
   st.shadows.encode(encoder, st.walk, {
     meshlets: st.meshletsBuf, instances: st.instancesMaterialsBuf, vertices: st.vertexPoolBuf, indices: st.indexPoolBuf,
     notes: st.pages.notes, hiz: st.hizFullView, instanceCount: st.instanceCount, recordStart: st.drawArgsU32Offset * 4, viewBytes: st.VIEW_UNIFORM_BYTES,
     writeView: (map: any, eye: [number, number, number], buffer: any) => gpuSceneWriteViewUniforms(st,
-      { viewProj: map.matrix, eye, viewportWidth: map.size, viewportHeight: map.size, compactRaster: true, lodErrorPixels: 2 * (lodErrorPixels || 1) }, 2, buffer),
+      { viewProj: map.matrix, eye, viewportWidth: map.size, viewportHeight: map.size, compactRaster: true, cells: map.cells, lodErrorPixels: 2 * (lodErrorPixels || 1) }, 2, buffer),
   }, maps);
 }
 
@@ -1654,8 +1660,8 @@ function gpuSceneDisposeHostState(st: any, host: GPUSceneHostController): void {
   st.disposed = true;
   gpuSceneDestroyBuf(st.swIndirectArgsBuf);
   st.swIndirectArgsBuf = null;
-  for (const part of [st.walk, st.shadows, st.pages]) part?.destroy();
-  st.walk = st.shadows = st.pages = st.walkInput = null;
+  for (const part of [st.walk, st.shadows, st.shadowPages, st.pages]) part?.destroy();
+  st.walk = st.shadows = st.shadowPages = st.pages = st.walkInput = null;
   for (const key of ["vertexPoolBuf", "indexPoolBuf", "meshletsBuf", "instancesMaterialsBuf", "drawArgsAndVisBuf", "viewUniformBuf", "viewUniformBufLate"]) {
     gpuSceneDestroyBuf(st[key]);
     st[key] = null;
@@ -2473,6 +2479,7 @@ async function gpuSceneFetchDAG(path: string, materialInputs: any[], limits: any
     if (pos !== bytes.length) throw new Error("Truncated meshlet asset");
     return gpuSceneDecodeDAG(bytes, materials, limits);
   } finally {
+    if (paged?.input) paged.input.hierarchy.arriving = false;
     if (!complete) await reader.cancel().catch(() => {});
     reader.releaseLock();
   }

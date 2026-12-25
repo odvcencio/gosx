@@ -14,12 +14,21 @@ export interface ShadowMap {
   // World space to the map's clip space, with depth from 0 to 1.
   matrix: ArrayLike<number>;
   size: number;
+  // For a map that is cleared first: a bit for each cell of 16 by 16 that is of
+  // interest, two rows to a word, then whether the light has more pages than the
+  // new ones, and what to do when the map is drawn.
+  cells?: Uint32Array;
+  // Which map of the scene this is, if that is not its place in the list.
+  slot?: number;
+  copy?: (encoder: ShadowEncoder) => void;
 }
 
 interface ShadowPass {
   setPipeline(pipeline: unknown): void;
   setBindGroup(index: number, group: unknown): void;
   setVertexBuffer(slot: number, buffer: HierarchyBuffer, offset: number, size: number): void;
+  setViewport(x: number, y: number, width: number, height: number, near: number, far: number): void;
+  draw(vertices: number, instances: number, firstVertex: number, firstInstance: number): void;
   drawIndirect(buffer: HierarchyBuffer, offset: number): void;
   end(): void;
 }
@@ -99,7 +108,7 @@ export class ClusterShadows {
   #layout: unknown;
   #pipeline: unknown;
   #records: HierarchyBuffer | null = null;
-  #views: Array<{ uniforms: HierarchyBuffer; bound: unknown[]; group: unknown }> = [];
+  #views = new Map<number, { uniforms: HierarchyBuffer; bound: unknown[]; group: unknown }>();
 
   // rasterWGSL is the visibility buffer's own vertex shader for the same records.
   constructor(device: ShadowDevice, rasterWGSL: string) {
@@ -127,20 +136,21 @@ export class ClusterShadows {
     const records = this.#records;
     encoder.clearBuffer(records, 0, 64);
     maps.forEach((map, i) => {
-      const { uniforms, group } = this.#view(i, scene);
+      const slot = map.slot ?? i, { uniforms, group } = this.#view(slot, scene);
       scene.writeView(map, lightEye(map.matrix), uniforms);
       if (i > 0) encoder.clearBuffer(records, SHADOW_DRAW_AT, 16);
       const find = encoder.beginComputePass({ label: "gosx-cluster-shadow-cull" });
       walk.encodeView(find, { view: uniforms, viewLate: uniforms, meshlets: scene.meshlets, instances: scene.instances, drawArgs: records,
-        notes: scene.notes, hiz: scene.hiz, instanceCount: scene.instanceCount }, i);
+        notes: scene.notes, hiz: scene.hiz, instanceCount: scene.instanceCount }, slot);
       find.end();
       const draw = encoder.beginRenderPass({ label: "gosx-cluster-shadow", colorAttachments: [],
-        depthStencilAttachment: { view: map.view, depthLoadOp: "load", depthStoreOp: "store" } });
+        depthStencilAttachment: { view: map.view, depthLoadOp: map.copy ? "clear" : "load", depthClearValue: 1, depthStoreOp: "store" } });
       draw.setPipeline(this.#pipeline);
       draw.setBindGroup(0, group);
       draw.setVertexBuffer(0, records, scene.recordStart, walk.draws * SHADOW_RECORD_BYTES);
       draw.drawIndirect(records, SHADOW_DRAW_AT);
       draw.end();
+      map.copy?.(encoder);
     });
   }
 
@@ -151,19 +161,21 @@ export class ClusterShadows {
 
   destroy(): void {
     this.#records?.destroy?.();
-    for (const { uniforms } of this.#views) uniforms.destroy?.();
+    for (const { uniforms } of this.#views.values()) uniforms.destroy?.();
     this.#records = null;
-    this.#views = [];
+    this.#views.clear();
   }
 
   // Every map has uniforms of its own: they are all written before any map is drawn.
-  #view(i: number, scene: ShadowScene) {
+  #view(slot: number, scene: ShadowScene) {
     const bound = [scene.vertices, scene.indices, scene.instances];
-    const known = this.#views[i];
+    const known = this.#views.get(slot);
     if (known && bound.every((buffer, k) => buffer === known.bound[k])) return known;
     const uniforms = known?.uniforms || this.#device.createBuffer({ label: "gosx-cluster-shadow-view", size: scene.viewBytes, usage: SHADOW_VIEW_USAGE });
     const group = this.#device.createBindGroup({ label: "gosx-cluster-shadow", layout: this.#layout,
       entries: [uniforms, ...bound].map((buffer, binding) => ({ binding, resource: { buffer } })) });
-    return this.#views[i] = { uniforms, bound, group };
+    const view = { uniforms, bound, group };
+    this.#views.set(slot, view);
+    return view;
   }
 }

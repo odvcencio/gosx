@@ -36,7 +36,7 @@
   - Of a big file, the browser loads only the parts that the picture needs, with HTTP range requests. `VisBufferConfig.CacheBytes` limits the graphics memory for them, 256 MB by default.
   - The mesh shows the color, normal, roughness, metalness, occlusion and glow maps of its material. They stay in place as the detail changes.
   - `VisBufferConfig.Placements` draws thousands of copies of the mesh with two draw calls. A picture that needs more pieces than the GPU's lists hold gets coarser until they fit.
-  - `VisBufferConfig.CastShadow` and `ReceiveShadow` give the mesh and its copies shadows. The GPU picks their detail for each shadow map as well, half as fine as in the picture.
+  - `VisBufferConfig.CastShadow` and `ReceiveShadow` give the mesh and its copies shadows. The GPU picks their detail for each shadow map as well, half as fine as in the picture. `Environment.VSM` holds them too.
   - `BuildDAG` measures how far each coarser level is from the mesh in shape, texture and light, instead of adding up estimates. A picture of 10,000 copies of a mesh with 1.2 million triangles needs 1.3 instead of 3.4 million triangles, and highlights on shiny copies are closer to the mesh. Holes and loose parts, such as leaves, count with their real size, and signs, posters and windows that have their own piece of the texture keep their outline. A single mesh seen from near keeps more triangles than before, 51,000 instead of 36,000 in our test rock at one pixel, and loads about half as many pages again. With a small `CacheBytes` it can look coarser; a higher `LODErrorPixels` or more memory brings the old cost back. A build takes about twice as long. Build assets for `WriteDAG` and `WriteHierarchy` again to get this.
 - **Preset materials that draw both sides (`scene`):**
   - `scene.MaterialStyle` has `DoubleSided`. Glass, ghost, glow, flat and matte meshes draw the front only, and `DoubleSided: scene.Bool(true)` brings the far side back.
@@ -115,6 +115,14 @@
   - `RimStrength`, `RimColor` and `RimPower` of a mesh now draw in the browser on WebGL2 and WebGPU. The fields reached the page but got lost before the shaders, so only models with a material override showed a rim. A scene that sets `RimStrength` looks different.
 - **First color of a `CanvasBoard` (`client/js`):**
   - Rectangles in the first color that a board uses were painted grey (`#888888`) by the default 2D painter. They have their own color now.
+- **Virtual shadow maps that follow the camera (`client/runtime/scene3d`):**
+  - With `VSMConfig.ClipmapLevels`, the finest shadows are around the camera. Before, they were always around the middle of the world, so shadows elsewhere stayed coarse.
+  - With `StaticPageCache`, a moving camera draws only the pages that come into view. Before, a pool with too few pages drew some of them again in every frame, even for a still camera.
+  - A light that is turned off and on again no longer brings back pages from before a caster moved.
+  - With `StaticPageCache`, a sun that turns slowly over a wide scene no longer leaves old shadows behind. They could be hundreds of texels off.
+  - The maps reach as far as procedural geometry casts shadows, not only as far as the meshes do.
+  - With `StaticPageCache`, a mesh that is hidden takes its shadow with it. In scenes that a Go island plans, a mesh that comes back into sight brings its shadow again.
+  - What is out of the camera's sight casts its whole shadow into view. Before, the upper part of a tall object could be missing from it.
 - **Shadows of instanced meshes (`client/runtime/scene3d`):**
   - Shadow maps fit instanced meshes. In a scene without ordinary meshes in view, a group far from the origin had no shadows on WebGL2 and coarse ones on WebGPU.
 - **Colors of native scenes without post effects (`render/bundle`, `scene/preview`):**

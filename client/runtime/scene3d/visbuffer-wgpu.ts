@@ -94,7 +94,7 @@ interface VisBufferFrameInput {
   onReady?: () => void; // asks for another frame
   inlineTiming?: boolean;
   timestampWrites?: Record<string, unknown>;
-  swRaster?: any; hybridSW?: any; shadowMaps?: any[]; maps?: any; // ShadowMap of cluster-shadows-wgpu.mts, for the copies, and MaterialMaps
+  swRaster?: any; hybridSW?: any; shadowMaps?: any[]; newPages?: any; maps?: any; // ShadowMap of cluster-shadows-wgpu.mts and NewPages, for the copies, and MaterialMaps
 }
 
 const VB_MAX_LIGHTS = 256; // the forward renderer's limit, which reports "light-cap" above it
@@ -2018,7 +2018,7 @@ function visBufferRenderFrameInternal(
   visBufferEncodeRasterPhase({ st, encoder, bufs, rasterBG, byteOffset: baseOffset + strideDraws * 20, maxDraws, late: true, multiDrawIndirect: neg.multiDrawIndirect });
   if (sw) visBufferEncodeSWRaster(st, device, encoder, bufs, sw, counts.swListByteOffset, frame.onReady);
   visBufferResolveDepth(st, device, encoder, "nearest");
-  if (frame.shadowMaps?.length) st.gpuScene.castShadows(encoder, frame.shadowMaps, () => api.wgpuVisBufferRasterWGSL(true, true), frame.lodErrorPixels);
+  st.gpuScene.castShadows(encoder, frame.shadowMaps || [], () => api.wgpuVisBufferRasterWGSL(true, true), frame.lodErrorPixels, frame.newPages);
 
   const activeShadowView = hasVSM ? visBufferEncodeVSMPass(st, device, encoder, vsmBindings) : st.fallbackShadowView;
   visBufferPrepareLighting(st, device, encoder, bufs, frame, hasVSM);
@@ -2229,10 +2229,14 @@ function visBufferReleaseDAG(owner?: object) {
   visDAGAssets = new WeakMap();
 }
 
+function visBufferHasDAG(asset: VisDAGAsset | undefined, options: any): boolean {
+  return asset?.url === options?.dagURL && asset?.cacheBytes === (options?.cacheBytes || 0);
+}
+
 function visBufferOpenDAG(ctx: any, device: any, owner: object, url: string, api: any): VisDAGAsset {
   const previous = visDAGAssets.get(owner);
   const cacheBytes = ctx.options?.cacheBytes || 0;
-  if (previous?.url === url && previous.cacheBytes === cacheBytes) {
+  if (previous && visBufferHasDAG(previous, ctx.options)) {
     // Losing the device replaces the callback.
     previous.redraw = ctx.onDAGReady;
     return previous;
@@ -2352,7 +2356,7 @@ function visBufferFrameParams(ctx: any, ownerKey: any) {
     samples: ctx.samples,
     onReady: ctx.onDAGReady,
     lights: ctx.lights || ctx.bundle?.lights,
-    lighting: ctx.lighting, shadowMaps: ctx.options?.castShadow ? visBufferShadowMaps(ctx) : undefined,
+    lighting: ctx.lighting, shadowMaps: ctx.options?.castShadow ? visBufferShadowMaps(ctx) : undefined, newPages: ctx.options?.castShadow ? vsmApi?.takeNewPages?.(ownerKey) : undefined,
     maps: visBufferMaterialMaps(ctx),
     hybridSW: ctx.hybridSW || ctx.options?.hybridSW || false,
     tileClassify: Boolean(ctx.options?.tileClassify),
@@ -2373,6 +2377,18 @@ function visBufferMaterialMaps(ctx: any): any {
 function visBufferShadowMaps(ctx: any): any[] {
   return (ctx.lighting?.shadowMaps || []).filter((slot: any) => slot && !slot.held).flatMap((slot: any) =>
     slot.cascades.map((cascade: any, i: number) => ({ view: slot.layerViews[i], matrix: cascade.lightMatrix, size: slot.size })));
+}
+
+// What virtual shadow maps look at before they keep a page: it changes with the
+// shadows of the copies, and is empty when they cast none. They are drawn before
+// a scene's new asset replaces the old one.
+const visBufferPlacementIDs = new WeakMap<object, number>();
+let visBufferPlacementLists = 0;
+function visBufferShadowKey(owner: object, config: any): string {
+  const asset = visDAGAssets.get(owner), placements = config?.placements;
+  if (!config?.castShadow || !asset?.input?.hierarchy || !visBufferHasDAG(asset, config) || placements?.length < 7) return "";
+  if (placements && !visBufferPlacementIDs.has(placements)) visBufferPlacementIDs.set(placements, ++visBufferPlacementLists);
+  return [visBufferPlacementIDs.get(placements), visActiveControllersByOwner.get(owner)?.gpuScene()?.shadowVersion() ?? 0].join(":");
 }
 
 // The renderer fits its shadow maps around the casters before this file runs,
@@ -2504,6 +2520,7 @@ Object.assign((window as any).__gosx_scene3d_visbuffer_wgpu_api, {
   seedForwardPass: visBufferSeedForwardPass,
   forwardOpaque: visBufferForwardOpaque,
   renderVisBufferFrame: visBufferRenderFrame,
+  shadowKey: visBufferShadowKey,
   buildResidentMaterialTextureTable: visBufferBuildResidentMaterialTextureTable,
   dispose: visBufferDisposeAll,
 });
