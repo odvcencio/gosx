@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -140,5 +141,91 @@ func build() {
 	}
 	if rr = get(); rr.Code != 409 {
 		t.Fatalf("stale lookup returned %d", rr.Code)
+	}
+}
+
+func TestInspectorMotionProgramLines(t *testing.T) {
+	source := []byte(`package app
+import m "m31labs.dev/gosx/motion"
+func a() { m.NewProgram("test").Time("time") }
+func b() { m.NewProgram("other") }
+func c() {
+	p := m.NewProgram("test")
+	p.WithTransport(m.TransportOptions{})
+	for _, p = range []*m.Program{p, m.NewProgram("test")} {
+		p.Time("shared")
+	}
+}
+var literal = (&m.Program{ID: "test"}).Time("literal")
+`)
+	s := &Server{Dir: t.TempDir()}
+	if err := os.WriteFile(filepath.Join(s.Dir, "app.go"), source, 0600); err != nil {
+		t.Fatal(err)
+	}
+	q := url.Values{"file": {"app.go"}, "program": {"test"}, "revision": {studioSHA(source)}}
+	rr := httptest.NewRecorder()
+	s.StudioHandler().ServeHTTP(rr, httptest.NewRequest("GET", "/gosx/dev/studio/origins?"+q.Encode(), nil))
+	var sites []struct {
+		Line, Column int
+		SignalID     string
+		Program      bool
+		Owner        int
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &sites); err != nil {
+		t.Fatal(rr.Body.String(), err)
+	}
+	var programs [][2]int
+	owners := map[string]int{}
+	for _, site := range sites {
+		if site.Program {
+			programs = append(programs, [2]int{site.Line, site.Column})
+		} else if site.SignalID != "" {
+			owners[site.SignalID] = site.Owner
+		}
+	}
+	if want := "[[3 12] [6 7] [8 35]]"; fmt.Sprint(programs) != want {
+		t.Errorf("programs at %v, want %s: %s", programs, want, rr.Body)
+	}
+	// The loop runs one call for two programs. It belongs to the one that declares p.
+	if want := "map[literal:-1 shared:1 time:0]"; fmt.Sprint(owners) != want {
+		t.Errorf("signals belong to %v, want %s: %s", owners, want, rr.Body)
+	}
+}
+
+// The panel keeps the draft of a program fresh when another program in the file saves. For a
+// recipe that both use, it relies on this refusal.
+func TestInspectorMotionSharedRecipeKeepsTheSavedValue(t *testing.T) {
+	source := []byte(`package app
+import m "m31labs.dev/gosx/motion"
+func build() {
+	tracks := m.ExpandStagger(m.Track{}, []int{9, 3}, m.StaggerSpec{Delay: 0.25})
+	a := m.NewProgram("a")
+	a.SampleTrack("shift", "time", tracks[0])
+	b := m.NewProgram("b")
+	b.SampleTrack("shift", "time", tracks[1])
+}
+`)
+	root := t.TempDir()
+	path := filepath.Join(root, "app.go")
+	if err := os.WriteFile(path, source, 0600); err != nil {
+		t.Fatal(err)
+	}
+	save := func(program string, expected, value float64) error {
+		src, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = applyStudioBatch(root, []StudioEdit{{File: "app.go", Line: 4, Column: 12, Field: "stagger.delay", Expected: expected, Value: value,
+			BaseSHA256: studioSHA(src), Motion: &StudioMotionTarget{program, "shift"}, Op: "set"}}, map[string]string{})
+		return err
+	}
+	if err := save("a", 0.25, 0.5); err != nil {
+		t.Fatal(err)
+	}
+	if err := save("b", 0.25, 0.75); !errors.Is(err, ErrStudioConflict) {
+		t.Fatalf("an edit made before the other save returned %v", err)
+	}
+	if err := save("b", 0.5, 0.75); err != nil {
+		t.Fatal(err)
 	}
 }

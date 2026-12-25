@@ -31,7 +31,7 @@ interface MotionProgram {
 }
 interface MotionOrigin {
   file: string; line: number; column: number; sha256?: string; editable?: boolean;
-  signalId?: string; recipe?: boolean; fields?: Record<string, unknown>;
+  signalId?: string; recipe?: boolean; program?: boolean; owner?: number; fields?: Record<string, unknown>;
   frames?: MotionOrigin | MotionFrame[]; expected?: MotionFrame[]; trackIds?: number[];
 }
 interface MotionOrigins {
@@ -44,6 +44,8 @@ interface MotionEdit {
   kind?: string; nodeType?: string;
   /** For a changed list of keys: the old number of each key in the new list. See newKey() for new keys. */
   keys?: number[];
+  /** The number of the signal's declaration if there are more than one, see siteNumber(). */
+  place?: number;
   motion?: { programId: string; signalId: string };
 }
 interface MotionDraft {
@@ -52,6 +54,10 @@ interface MotionDraft {
   slots: Record<string, { edits: MotionEdit[]; attempt?: { key: string; edits: MotionEdit[] } }>;
   /** How many new keys all slots have added so far. */
   newKeys?: number;
+  /** [i, n]: the program is number i of the n programs with its id in the file. */
+  place?: [number, number];
+  /** The page on which the program was opened last. */
+  page?: string;
 }
 interface MotionCell {
   get(): MotionValue; set(value: MotionValue): unknown;
@@ -62,7 +68,11 @@ interface MotionEntry {
   record: MotionRecord; program: MotionProgram; origins: MotionOrigins;
   metadata: Map<string, { fields: Record<string, unknown>; inline?: string[]; trackIndex?: number }>;
   locations: Map<string, MotionOrigin[]>; base: Record<string, string>; identity: string | null;
+  /** The revisions after saves of other programs, which this page knows only after a reload. */
+  next?: Record<string, string>;
   draft?: MotionDraft; read?: Promise<void> | null;
+  /** The place of the program, as in its draft. Its line on the page tells it only before the first save. */
+  place?: [number, number]; settled?: boolean; saved?: boolean;
 }
 interface MotionTransportHandle {
   state(): { paused: boolean; time: number; duration: number }; restore(saved: unknown): void; pause(): void; seek(ms: number): void;
@@ -111,9 +121,14 @@ interface Window {
   const unfit = "An edit in this slot does not fit the program, so the preview shows the source. ";
   // A reload can be enough when the page is older than its source.
   const unfitNote = (p: MotionPreview) => unfit+(p.sourceError || "Discard the slot to go on.");
+  const reloadNote = "Source revision changed. Reload before saving.";
   const project = (document.currentScript as HTMLScriptElement | null)?.dataset.gosxMotionProject || location.origin;
   const programs = new Map<HTMLElement, MotionEntry>(), previewRoots = new WeakMap<HTMLElement, MotionRecord | null>(), assets = new Map<string, Promise<void>>();
   const drafts = new Map<string, MotionDraft>(), pendingSaves = new WeakMap<MotionDraft, Promise<unknown>>();
+  const unstored = new WeakSet<MotionDraft>();
+  // The storage has these drafts under the line where their program was before.
+  const oldNames = new Map<MotionDraft, string>();
+  let strays: HTMLElement[] = [];
   const mountIds = new WeakMap<HTMLElement, string>();
   const missing: { missing?: boolean } = {missing: true};
   const copy = <T>(value: T): T => value === undefined ? undefined as T : JSON.parse(JSON.stringify(value));
@@ -185,45 +200,205 @@ interface Window {
     if (active) queueMicrotask(refreshPrograms);
   }
   function refreshPrograms() {
+    findStrays();
     if (active && !preview && programs.size) guarded(select)(programs.keys().next().value!);
     else if (active) render();
   }
 
-  // The server does not know the key numbers, so they do not count here.
+  // The server does not know these numbers, so they do not count here.
   const sameEdits = (a: MotionEdit[], b: MotionEdit[]) => {
-    const bare = ({keys,...edit}: MotionEdit) => edit;
+    const bare = ({keys,place,...edit}: MotionEdit) => edit;
     return same(a.map(bare),b.map(bare));
   };
-  function draftFor(entry: MotionEntry) {
-    const id = entry.program.id, key = entry.identity && "gosx:inspector:motion:2:" + JSON.stringify([project,entry.identity]);
-    let d = key ? drafts.get(key) : entry.draft;
-    if (!d) {
-      if (key) try { d = JSON.parse(window.localStorage.getItem(key as string) as string); } catch {}
-      if (d?.schema !== 2 || d.programId !== id || d.identity !== entry.identity || !slots.includes(d!.active) ||
-          !slots.every(s => Array.isArray(d!.slots?.[s]?.edits))) {
-        d = {schema: 2, programId: id, identity:entry.identity, base: {...entry.base}, active: "v1", compare: null,
-          playheadMs: 0, slots: Object.fromEntries(slots.map(s => [s, {edits: []}])) as Record<string, { edits: MotionEdit[] }>};
-      }
+  const draftPrefix = "gosx:inspector:motion:2:";
+  // A draft without a program has a third part, so that it cannot get in the way of another one.
+  const draftKey = (...parts: string[]) => draftPrefix+JSON.stringify([project,...parts]);
+  const dirty = (d: MotionDraft) => slots.some(s => d.slots[s].edits.length);
+  const heldNote = "Browser storage unavailable. This draft is held in memory.";
+  // Where a draft is stored. Its own name can still belong to another draft that did not fit under a new one.
+  const recordName = (key: string, d?: MotionDraft) => oldNames.get(d!) || ([...oldNames.values()].includes(key) ? "" : key);
+  function readDraft(key: string) {
+    // Another tab can change a stored draft, so memory counts only for a draft in use here.
+    const held = drafts.get(key);
+    if (held && (held === preview?.d || pendingSaves.has(held) || unstored.has(held))) return held;
+    if (!recordName(key)) return;
+    try {
+      const d = JSON.parse(window.localStorage.getItem(key)!) as MotionDraft;
+      const [owner,identity] = JSON.parse(key.slice(draftPrefix.length));
+      if (owner !== project || d.identity !== identity || d.schema !== 2 || d.programId !== JSON.parse(identity)[0] ||
+          !slots.includes(d.active) || !slots.every(s => Array.isArray(d.slots[s].edits))) return;
       // A list from an older version of the panel has no key numbers.
-      for (const e of slots.flatMap(s => d!.slots[s].edits)) {
+      for (const e of slots.flatMap(s => d.slots[s].edits)) {
         if (e.op !== "splice" || e.keys || !Array.isArray(e.expected) || !Array.isArray(e.value)) continue;
         const end = e.index!+e.value.length, more = e.value.length-(e.deleteCount || 0);
-        e.keys = editedFrames(e).map((_,i) => i < e.index! ? i : i >= end ? i-more : newKey(d!));
+        e.keys = editedFrames(e).map((_,i) => i < e.index! ? i : i >= end ? i-more : newKey(d));
       }
-      if (key) drafts.set(key,d);
-      else entry.draft = d;
+      return d;
+    } catch {}
+  }
+  function forget(key: string) {
+    const d = drafts.get(key), name = recordName(key,d);
+    try { if (name) window.localStorage.removeItem(name); } catch {}
+    drafts.delete(key); oldNames.delete(d!);
+  }
+  function store(key: string, d: MotionDraft) {
+    const name = recordName(key,d);
+    if (name) try {
+      window.localStorage.setItem(name,JSON.stringify({...d,identity:JSON.parse(name.slice(draftPrefix.length))[1]}));
+      return true;
+    } catch {}
+    unstored.add(d);
+    note(heldNote);
+  }
+  // There can be room now, or a name can be free again.
+  function storeHeld() {
+    if (status?.textContent === heldNote) note("");
+    for (const [key,d] of drafts) if (unstored.has(d) && dirty(d)) store(key,d);
+  }
+  function allDrafts() {
+    const keys = new Set(drafts.keys());
+    try { for (let i = 0; i < window.localStorage.length; i++) keys.add(window.localStorage.key(i)!); } catch {}
+    return [...keys].filter(key => key.startsWith(draftPrefix)).flatMap(key => {
+      const d = readDraft(key);
+      return d ? [{key,d,stray:JSON.parse(key.slice(draftPrefix.length)).length > 2}] : [];
+    });
+  }
+  function placesOf(entry: MotionEntry) {
+    const [id,file] = JSON.parse(entry.identity!);
+    return (entry.locations.get(file) || []).filter(s => s.program).map(s => JSON.stringify([id,file,s.line,s.column]));
+  }
+  // A program is known by its line, which a saved key or the editor can change. The order of
+  // the programs with the same id stays, so it tells where each draft belongs now.
+  function settle(entry: MotionEntry) {
+    if (!entry.identity) return;
+    const [id,file] = JSON.parse(entry.identity), places = placesOf(entry);
+    if (!places.includes(entry.identity)) return;
+    const group = allDrafts().filter(({d}) => d.programId === id && JSON.parse(d.identity!)[1] === file);
+    // Two drafts can want one place, if the page could not read the source for a while.
+    const rank = ({key,d,stray}: typeof group[number]) => Number(dirty(d))*4+Number(places.some(place => draftKey(place) === key))*2+Number(!stray);
+    const next = new Map<string, MotionDraft>();
+    for (const {key,d,stray} of group.sort((a,b) => rank(b)-rank(a))) {
+      // Drafts of older panels have no number. Their line can be out of date, so it has to be the only one.
+      const i = !d.place ? places.length === 1 ? places.indexOf(d.identity!) : -1 :
+        d.place[1] === places.length ? d.place[0] : -1;
+      if (i >= 0 && !next.has(draftKey(places[i]))) {
+        d.identity = places[i];
+        next.set(draftKey(places[i]),d);
+      } else if (dirty(d)) {
+        d.page ??= location.pathname;
+        next.set(stray ? key : draftKey(d.identity!,uniqueKey()),d);
+      }
     }
-    const dirty = slots.some(s => d!.slots[s].edits.length);
-    if (!dirty) d!.base = {...entry.base};
-    return {key, d: d!, stale: dirty && Object.entries(d!.base).some(([f, hash]) => entry.base[f] && entry.base[f] !== hash)};
+    if (group.some(({key,d}) => next.get(key) !== d || recordName(key,d) !== key)) {
+      // Without the old records there is room for the new ones, also in a full storage.
+      const records = group.map(({key,d}) => ({d,name:recordName(key,d),text:""}));
+      try { for (const record of records) record.text = window.localStorage.getItem(record.name) || ""; } catch {}
+      for (const {key} of group) forget(key);
+      for (const [key,d] of next) drafts.set(key,d);
+      if ([...next].some(([key,d]) => !store(key,d))) {
+        // The old records fitted before, so they fit again.
+        for (const [key,d] of next) { forget(key); drafts.set(key,d); }
+        for (const {d,name,text} of records) if (text && [...next.values()].includes(d)) {
+          try { window.localStorage.setItem(name,text); } catch {}
+          unstored.add(d); oldNames.set(d,name);
+        }
+      }
+    } else storeHeld();
+    for (const e of programs.values()) {
+      const i = e.base[file] === entry.base[file] ? places.indexOf(e.identity!) : -1;
+      if (i >= 0) e.place = [i,places.length];
+    }
+  }
+  // One program can declare a signal more than once, for example in both branches of an if.
+  // The edit of such a signal has the number of its declaration.
+  function siteNumber(entry: MotionEntry, id: string, site: MotionOrigin) {
+    const all = (entry.locations.get(site.file!) || []).filter(s => s.signalId === id);
+    return all.length > 1 ? all.findIndex(s => s.line === site.line && s.column === site.column) : undefined;
+  }
+  const atSite = (entry: MotionEntry, edit: MotionEdit, site: MotionOrigin) =>
+    edit.place === siteNumber(entry,edit.motion!.signalId,site);
+  // An edit moves along with its declaration. While a save has no answer all lines
+  // stay as they were sent, so that the second try and its answer fit them.
+  function moveLines(p: MotionPreview) {
+    if (slots.some(s => p.d.slots[s].attempt)) return;
+    for (const slot of Object.values(p.d.slots)) {
+      for (const edit of slot.edits) {
+        const site = edit.motion && fieldOrigin(p.entry,edit.motion.signalId,edit.field);
+        if (!site || !atSite(p.entry,edit,site)) continue;
+        edit.line = site.line; edit.column = site.column;
+      }
+      // An edit made while the lines differed is behind the older one that it replaces.
+      const ids = slot.edits.map(patchId);
+      slot.edits = slot.edits.filter((_,i) => ids.lastIndexOf(ids[i]) === i);
+    }
+  }
+  // A late answer can name a revision that a save of another program has replaced since.
+  const latest = (p: MotionPreview, file: string, revision: string) =>
+    p.entry.base[file] === revision && p.entry.next?.[file] || revision;
+  // A save changes only the values that it sends, so the drafts of the other programs in the
+  // file fit the new source as well. Only a recipe can belong to two programs, so checkEdits()
+  // compares its values. This page has the old lines, so its programs wait for the next.
+  function carryDrafts(p: MotionPreview, sent: MotionEdit[], revisions: Record<string, string>) {
+    for (const [file,hash] of Object.entries(revisions)) {
+      const revision = latest(p,file,hash), old = sent.find(e => e.file === file)?.baseSha256;
+      if (!old || old === revision) continue;
+      for (const {key,d,stray} of allDrafts()) {
+        const edits = slots.flatMap(s => d.slots[s].edits.filter(e => e.file === file));
+        if (stray || d === p.d || !d.place || d.base[file] !== old || slots.some(s => d.slots[s].attempt) ||
+            edits.some(e => e.baseSha256 !== old || !e.motion)) continue;
+        d.base[file] = revision;
+        for (const e of edits) e.baseSha256 = revision;
+        store(key,d);
+      }
+      for (const entry of programs.values()) {
+        if (entry.identity === p.entry.identity || (entry.next?.[file] ?? entry.base[file]) !== old) continue;
+        entry.next = {...entry.next,[file]:revision}; entry.read = null;
+        if (preview?.entry === entry) { preview.sourceError = reloadNote; note(reloadNote); }
+      }
+    }
+  }
+  // Nothing on the page shows a draft whose program is gone, so the panel lists its edits.
+  function findStrays() {
+    const group = (identity: string) => JSON.stringify(JSON.parse(identity).slice(0,2));
+    const mounted = [...programs.values()].filter(e => e.identity);
+    const found = allDrafts().filter(({d,stray}) => {
+      if (!dirty(d) || d.page !== location.pathname) return;
+      const near = mounted.filter(e => group(e.identity!) === group(d.identity!));
+      return stray || near.every(e => e.place && !same(e.place,d.place));
+    });
+    strays = found.map(({key,d}) => {
+      const [id,file,line] = JSON.parse(d.identity!), box = node("details");
+      const edits = slots.flatMap(s => d.slots[s].edits.map(e => [s,e.motion?.signalId || e.nodeId,e.field,
+        JSON.stringify(e.op === "splice" ? editedFrames(e) : e.value)].join(" · ")));
+      box.append(node("summary",edits.length+" unsaved edit"+(edits.length > 1 ? "s" : "")+" without a program: "+id+", "+file+":"+line),
+        ...edits.map(text => node("div",text)),button("Discard these edits",() => {
+          forget(key); storeHeld(); findStrays(); render();
+        }));
+      return box;
+    });
+  }
+  function draftFor(entry: MotionEntry) {
+    const id = entry.program.id, key = entry.identity && draftKey(entry.identity);
+    // Another tab with a newer page can have moved the record.
+    let d = key ? readDraft(key) || drafts.get(key) : entry.draft;
+    if (!d) {
+      d = {schema: 2, programId: id, identity:entry.identity, base: {}, active: "v1", compare: null,
+        playheadMs: 0, slots: Object.fromEntries(slots.map(s => [s, {edits: []}])) as Record<string, { edits: MotionEdit[] }>};
+      if (!key) entry.draft = d;
+    }
+    if (key) drafts.set(key,d);
+    const changed = dirty(d), base = {...entry.base,...entry.next};
+    // On a page that is older than its source, this can be the draft of another program.
+    if (entry.place && !(changed && d.place)) d.place = entry.place;
+    if (!changed) d.base = base;
+    return {key, d, stale: changed && Object.entries(d.base).some(([f, hash]) => base[f] && base[f] !== hash)};
   }
   function persist(p: MotionPreview) {
     for (const slot of Object.values(p.d.slots)) {
       if (slot.attempt && !sameEdits(slot.attempt.edits,slot.edits)) delete slot.attempt;
     }
     if (!p.key) return;
-    try { window.localStorage.setItem(p.key, JSON.stringify(p.d)); }
-    catch { note("Browser storage unavailable. This draft is held in memory."); }
+    store(p.key,p.d);
   }
   const siteKey = (id: string | undefined, origin: Partial<MotionOrigin> | undefined) => JSON.stringify([origin?.file, origin?.line, origin?.column, id]);
   function uniqueKey() {
@@ -249,7 +424,7 @@ interface Window {
       const url = new URL("/gosx/dev/studio/origins", location.href);
       url.search = new URLSearchParams({file, revision, program: entry.program.id}).toString();
       const response = await fetch(url);
-      if (!response.ok) throw new Error(response.status === 409 ? "Source revision changed. Reload before saving." : "Could not read motion source.");
+      if (!response.ok) throw new Error(response.status === 409 ? reloadNote : "Could not read motion source.");
       const sites: (MotionOrigin & { signalId: string; fields: Record<string, unknown>; inline?: string[] })[] = await response.json();
       if (rebase) {
         // A preceding literal can change a later owner's byte column or line.
@@ -266,7 +441,8 @@ interface Window {
           const index = previous.findIndex(s => s.line === site.line && s.column === site.column);
           const fresh = (previous.length ? previous.length === matches.length && matches[index] :
             matches.length === 1 && matches[0]) as MotionOrigin | undefined;
-          if (!fresh) {rebase.stale = true;continue;}
+          // Without its line no edit of this page can be saved, also after "Discard slot".
+          if (!fresh) throw new Error(reloadNote);
           for (const slot of slots) for (const edit of rebase.d.slots[slot].edits) {
             if (edit.file === file && edit.motion?.signalId === id && fieldOrigin(entry,id!,edit.field) === site) {
               if (edit.line !== site.line || edit.column !== site.column) { rebase.stale = true; continue; }
@@ -278,7 +454,15 @@ interface Window {
         }
       }
       entry.locations.set(file,sites);
+      // After a save the page has older lines than this answer, but the draft knows the number of its program.
+      const own = entry.identity && JSON.parse(entry.identity)[1] === file, places = own ? placesOf(entry) : [], place = rebase?.d.place;
+      const number = place ? place[1] === places.length ? place[0] : -1 : entry.saved ? -1 : places.indexOf(entry.identity!);
+      // Nobody knows which lines a program without a number runs, so it cannot edit any of them.
+      if (own && number < 0) entry.metadata.clear();
       for (const site of sites) {
+        // Two programs can run one line of code. Only the one that the source names for it can
+        // edit it, or a save of one would move the keys under the edits of the other.
+        if (site.owner !== undefined && (site.owner < 0 || site.owner !== number)) continue;
         const key = siteKey(site.signalId, {...site,file});
         const prior = entry.metadata.get(key), fields: Record<string, unknown> = {};
         for (const field of prior?.inline || []) {
@@ -291,8 +475,8 @@ interface Window {
   }
 
   function patchId(e: MotionEdit) {
-    return JSON.stringify([e.file, e.mountId, e.nodeId, e.line, e.column,
-      e.motion?.programId, e.field.startsWith("stagger.") ? "" : e.motion?.signalId, e.field]);
+    return JSON.stringify([e.file, e.mountId, e.nodeId, e.line, e.column, e.motion?.programId,
+      e.field.startsWith("stagger.") ? "" : [e.motion?.signalId,e.place], e.field]);
   }
   function pathParts(field: string) {
     return field.replace(/\[(\d+)\]/g, ".$1").split(".");
@@ -321,12 +505,21 @@ interface Window {
       (parent !== "frames" || Array.isArray(meta?.fields.frames));
     if (!editable) expected = getField(signal(e.program, id), specPath(field)) ?? missing;
     return {file: editable ? origin!.file : "", line: origin?.line, column: origin?.column,
-      baseSha256: editable ? p.d.base[origin!.file] : undefined, motion: {programId:e.program.id, signalId:id},
-      field, op, expected:copy(expected), value:copy(value)};
+      baseSha256: editable ? e.next?.[origin!.file] ?? e.base[origin!.file] : undefined, motion: {programId:e.program.id, signalId:id},
+      place: editable ? siteNumber(e,id,origin!) : undefined, field, op, expected:copy(expected), value:copy(value)};
+  }
+  // A key has another number in another version of the source or in another branch.
+  function checkKeys(p: MotionPreview, edits: MotionEdit[], edit: MotionEdit) {
+    if (edit.field.startsWith("frames") && edits.some(e => e.motion?.signalId === edit.motion!.signalId && e.field.startsWith("frames") &&
+        (e.baseSha256 !== edit.baseSha256 || e.place !== edit.place))) {
+      throw new Error("The keys in this slot are for another version of the source. "+
+        (slots.some(s => p.d.slots[s].attempt) ? "Try the last save again first." : "Discard the slot first."));
+    }
   }
   function put(p: MotionPreview, edit: MotionEdit) {
     if (edit.file && edit.baseSha256) p.d.base[edit.file] ||= edit.baseSha256;
     const edits = edit.file ? p.d.slots[p.d.active].edits : p.local[p.d.active];
+    checkKeys(p,edits,edit);
     const whole = edits.findIndex(e => e.field === "frames" && e.motion?.signalId === edit.motion?.signalId);
     if (whole >= 0 && edit.field.startsWith("frames[")) {
       const prior=edits[whole], frames=editedFrames(prior);
@@ -336,7 +529,7 @@ interface Window {
     }
     const index = edits.findIndex(e => patchId(e) === patchId(edit));
     if (index >= 0) {
-      edit.expected = edits[index].expected;
+      if (edits[index].baseSha256 === edit.baseSha256) edit.expected = edits[index].expected;
       edits[index] = edit;
     } else edits.push(edit);
     if (!edit.file) note("Preview only — no editable source literal.");
@@ -564,6 +757,22 @@ interface Window {
     }
   }
 
+  // A draft without edits fits every version of the source.
+  function freshen(p: MotionPreview) {
+    if (!dirty(p.d)) { p.d.base = {...p.entry.base,...p.entry.next}; p.stale = false; }
+  }
+  function checkEdits(p: MotionPreview) {
+    const entry = p.entry;
+    if (p.stale || p.sourceError || p.d.identity !== entry.identity) return;
+    for (const slot of slots) for (const edit of p.d.slots[slot].edits) {
+      if (!edit.motion) continue;
+      const id = edit.motion.signalId;
+      const site = fieldOrigin(entry,id,edit.field);
+      if (!site?.editable || !entry.metadata.has(siteKey(id,site)) || site.file !== edit.file || site.sha256 !== edit.baseSha256 ||
+          edit.motion.programId !== entry.program.id || site.line !== edit.line || site.column !== edit.column || !atSite(entry,edit,site) ||
+          edit.field.startsWith("stagger.") && !same(edit.expected,motionEdit(p,id,edit.field,null).expected)) p.stale = true;
+    }
+  }
   async function select(root: HTMLElement) {
     const entry = programs.get(root);
     if (!entry) throw new RangeError("Motion program is no longer mounted");
@@ -580,19 +789,19 @@ interface Window {
       if (entry.program.signals.some(s => s.kind === "track")) {
         await loadAsset("bootstrapFeatureMotionTrackPath","bootstrap-feature-motion-track",() => m.createTrackSampler);
       }
-      if (!entry.read) entry.read = readOrigins(entry).catch(error => { entry.read = null; throw error; });
+      // After a save that this page could not follow, only the next page knows the lines.
+      if (!entry.read) entry.read = (entry.saved ? Promise.reject(new Error(reloadNote)) : readOrigins(entry))
+        .catch(error => { entry.read = null; throw error; });
       try { await entry.read; }
       catch (e) { p.sourceError = (e as Error).message; }
       if (ticket !== selection) return;
-      if (!p.stale && !p.sourceError && p.d.identity === entry.identity) {
-        for (const slot of slots) for (const edit of p.d.slots[slot].edits) {
-          if (!edit.motion) continue;
-          const id = edit.motion.signalId;
-          const site = fieldOrigin(entry,id,edit.field);
-          if (!site?.editable || site.file !== edit.file || site.sha256 !== edit.baseSha256 ||
-              edit.motion.programId !== entry.program.id || site.line !== edit.line || site.column !== edit.column) p.stale = true;
-        }
-      }
+      if (!p.sourceError && !entry.settled) { entry.settled = true; settle(entry); }
+      Object.assign(p,draftFor(entry));
+      p.d.page = location.pathname;
+      moveLines(p);
+      p.initialMs = Number.isFinite(p.d.playheadMs) ? p.d.playheadMs : 0;
+      findStrays();
+      checkEdits(p);
       p.transport = m.transport(root)!;
       if (p.transport) p.saved = p.transport.state();
       else {
@@ -659,7 +868,6 @@ interface Window {
       if (p.stale) note("Draft source revision changed. Reload or discard this draft before saving.");
       if (p.unfit) note(unfitNote(p));
     })().catch(error => { if (preview === p) dispose(); throw error; });
-    p.initialMs = Number.isFinite(p.d.playheadMs) ? p.d.playheadMs : 0;
     return p.ready;
   }
   function dispose() {
@@ -751,6 +959,7 @@ interface Window {
     const edit = motionEdit(p,s.id,"frames",[],"splice");
     const base = edit.expected as MotionFrame[];
     const edits = edit.file ? p.d.slots[p.d.active].edits : p.local[p.d.active];
+    checkKeys(p,edits,edit);
     const prior = edits.find(e => e.motion?.signalId === s.id && e.field === "frames");
     const frames = prior ? editedFrames(prior) : copy(base);
     for (const e of edits) {
@@ -775,7 +984,7 @@ interface Window {
     const start = whole?.index ?? base.length, end = start+(whole?.deleteCount || 0);
     const old = whole ? whole.keys! : base.map((_,i) => i);
     const number = (i: number) => i < base.length ? old.indexOf(i) : i+next.length-base.length;
-    const mine = edits.filter(e => e.field.startsWith("frames[") && patchId({...e,field:""}) === patchId({...saved[0],field:""})).map(e => {
+    const mine = edits.filter(e => e.field.startsWith("frames[") && e.baseSha256 === saved[0].baseSha256 && patchId({...e,field:""}) === patchId({...saved[0],field:""})).map(e => {
       const from = Number(/\d+/.exec(e.field)![0]), to = number(from);
       return {e,from,to,field:e.field.replace(/\d+/,String(to))};
     });
@@ -799,6 +1008,7 @@ interface Window {
   function acknowledge(p: MotionPreview, name: string, sent: MotionEdit[], result: { results?: { ok?: boolean; file: string }[] }, revisions: Record<string, string>) {
     const d = p.d;
     const files = new Set((result.results || []).filter(r => r.ok).map(r => r.file));
+    carryDrafts(p,sent.filter(e => files.has(e.file)),revisions);
     // 6A renames a whole file, so partial responses acknowledge whole files.
     for (const e of sent.filter(e => files.has(e.file))) {
       const id = patchId(e), next = e.op === "splice" ? editedFrames(e) : e.value;
@@ -849,12 +1059,14 @@ interface Window {
         }
       }
       // After a reload the page can hold a later source without a place for this edit.
-      if (!alreadyApplied) try { applyEdit(p.entry.program,e); } catch {}
+      const site = e.motion && fieldOrigin(p.entry,e.motion.signalId,e.field);
+      const here = !site || site.line === e.line && site.column === e.column;
+      if (here && !alreadyApplied) try { applyEdit(p.entry.program,e); } catch {}
       if (e.motion && e.field === "to") p.initial.set("target:"+e.motion.signalId,next as MotionValue);
       for (const slot of slots) {
         const edits = d.slots[slot].edits;
         if (e.motion && e.field.startsWith("frames[")) {
-          const whole = edits.findIndex(other => other.field === "frames" && other.file === e.file &&
+          const whole = edits.findIndex(other => other.field === "frames" && other.file === e.file && other.baseSha256 === e.baseSha256 &&
             other.line === e.line && other.column === e.column && other.motion?.signalId === e.motion!.signalId);
           if (whole >= 0) {
             const pending = edits[whole], base = copy(pending.expected as MotionFrame[]);
@@ -862,7 +1074,7 @@ interface Window {
             edits[whole] = spliceEdit(pending,base,editedFrames(pending));
           }
         }
-        const index = edits.findIndex(other => patchId(other) === id);
+        const index = edits.findIndex(other => patchId(other) === id && other.baseSha256 === e.baseSha256);
         if (index < 0) continue;
         if (slot === name && sameEdits([edits[index]],[e])) edits.splice(index,1);
         else if (edits[index].op === "splice") {
@@ -885,10 +1097,20 @@ interface Window {
       if (Array.isArray(next)) for (const slot of slots) moveKeyEdits(d,slot,saved,next as MotionFrame[],fields);
     }
     for (const [file,hash] of Object.entries(revisions)) {
-      d.base[file] = p.entry.base[file] = hash;
-      for (const {site} of signalSites(p.entry)) if (site.file === file) site.sha256 = hash;
-      for (const slot of slots) for (const e of d.slots[slot].edits) if (e.file === file) e.baseSha256 = hash;
+      const now = latest(p,file,hash), old = sent.find(e => e.file === file)?.baseSha256;
+      d.base[file] = now;
+      const shown = p.entry.base[file];
+      if (shown === old) {
+        p.entry.saved ||= hash !== old;
+        p.entry.base[file] = hash;
+        for (const {site} of signalSites(p.entry)) if (site.file === file) site.sha256 = hash;
+      } else if (shown) {
+        // The page can show a third version, if the file changed again before a second try.
+        p.sourceError = reloadNote;
+      }
+      for (const slot of slots) for (const e of d.slots[slot].edits) if (e.file === file && e.baseSha256 === old) e.baseSha256 = now;
     }
+    freshen(p);
     persist(p);
   }
   async function commit() {
@@ -907,7 +1129,7 @@ interface Window {
       if (!retry) draft.attempt = {key:uniqueKey(),edits:sent};
       persist(p);
       const {key,edits} = draft.attempt!;
-      const body = JSON.stringify({idempotencyKey:key,edits:edits.map(({mountId,keys,...edit}) => edit)});
+      const body = JSON.stringify({idempotencyKey:key,edits:edits.map(({mountId,keys,place,...edit}) => edit)});
       const response = await fetch("/gosx/dev/studio",{method:"POST",headers:{"Content-Type":"application/json"},body});
       const result: { results?: { ok?: boolean; file: string }[]; error?: string; ok?: boolean } = await response.json();
       const hashes = JSON.parse(response.headers.get("X-GoSX-Studio-Revisions") || "{}");
@@ -920,7 +1142,10 @@ interface Window {
         const changed = Object.entries(p.d.base).filter(([file,hash]) => p.entry.base[file] && p.entry.base[file] !== hash);
         if (changed.length && changed.every(([file]) => hashes[file] === p.entry.base[file])) p.stale = false;
       }
-      const saved = result.results?.some(r => r.ok), field = document.activeElement as HTMLElement | null;
+      const saved = result.results?.some(r => r.ok);
+      // A refused save wrote nothing, so the next one is no second try.
+      if (!saved && !response.ok) delete draft.attempt;
+      const field = document.activeElement as HTMLElement | null;
       // A value that is still being typed belongs to the key that the panel shows now.
       let refused = "";
       if (saved && preview === p && controls?.contains(field)) {
@@ -932,6 +1157,7 @@ interface Window {
         if (!p.unfit) refused = status.textContent!;
       }
       acknowledge(p,slot,sent,result,hashes);
+      moveLines(p);
       // The next edit must see the saved keys, also while the origins load.
       if (saved && preview === p) { rebuild(p); render(); }
       if (Object.keys(hashes).length) {
@@ -940,8 +1166,12 @@ interface Window {
         try {
           await readOrigins(p.entry,p.sourceError ? p.entry.base : hashes,p);
           p.sourceError = null;
+          checkEdits(p);
         }
-        catch (e) { p.sourceError=(e as Error).message; }
+        catch (e) {
+          p.sourceError=(e as Error).message;
+          if (Object.keys(hashes).some(file => p.entry.base[file])) p.entry.read = null;
+        }
         persist(p);
       }
       if (saved && preview === p) {
@@ -1576,15 +1806,16 @@ interface Window {
     const body = node("div",null,"ln-sec");
     controls.replaceChildren(body);
     const p=preview, entries=[...programs.values()];
-    if (!entries.length) { body.textContent="No motion programs mounted."; return; }
+    if (!entries.length) { body.append(node("div","No motion programs mounted."),...strays); return; }
     choices(body,"Program",entries.map((e,i)=>[i,e.program.id+(entries.some(x=>x!==e && x.program.id===e.program.id) ? " · "+(i+1) : "")]),
       Math.max(0,entries.indexOf(p?.entry as MotionEntry)),v=>select(entries[Number(v)].record.root));
+    body.append(...strays);
     if (!p?.values) return;
     const bar=node("div",null,"ln-toolbar");
     for (const s of slots) bar.append(button(s,()=>useSlot(s),s===p.d.active));
     bar.append(button("Save",commit),button("Discard slot",async()=>{
       p.d.slots[p.d.active].edits=[]; p.local[p.d.active]=[];
-      if (!slots.some(s=>p.d.slots[s].edits.length)) {p.d.base={...p.entry.base}; p.stale=false;}
+      freshen(p);
       await useSlot(p.d.active);
     }));
     const play = button("Play",() => {
@@ -1606,7 +1837,7 @@ interface Window {
     choices(body,"Destination",["Node","Keyframe"].map(v=>[v,v]),destination,v=>{destination=v;});
     editInput(body,"Source file",sceneFile,v=>{sceneFile=v as string;});
     body.append(button("Pick target",()=>{pickMode=true;note("Pick a mesh or element in the motion scope.");}));
-    if (p.stale) note("Stale source revision. Draft retained.");
+    if (p.stale) note("Stale source revision. Draft retained."+(p.local[p.d.active].length ? " Newer edits are a preview only." : ""));
     if (p.unfit) note(unfitNote(p));
     else if (status?.textContent?.startsWith(unfit)) note("");
   }

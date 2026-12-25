@@ -1183,8 +1183,8 @@
     },
     {
       "path": "dev/devtools_inspector_motion.js",
-      "sha256": "646aeeea3cd13e650d5349f6a48ea8236cdcc6dae750c193f8e890c37250f129",
-      "size": 48532,
+      "sha256": "22bad395b752381bc40f58a5215e3657dde2ee2eb11cab5ae4d787e27bbcefcd",
+      "size": 54224,
       "gzipSize": 0,
       "brotliSize": 0
     },

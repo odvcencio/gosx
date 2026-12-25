@@ -15,6 +15,8 @@ const controller = readBuilt("bootstrap-controller-input.js");
 const copy = v => JSON.parse(JSON.stringify(v));
 const sha = "a".repeat(64), nextSHA = "b".repeat(64);
 const ok = (body, status=200, headers={}) => new Response(JSON.stringify(body),{status,headers});
+// The same code for a second program with the same ID.
+const again = (sites,by) => sites.map(s=>({...s,line:s.line+by,...(s.program ? {} : {owner:1})}));
 const frame = () => new Promise(resolve=>setImmediate(resolve));
 
 class Style {
@@ -90,8 +92,9 @@ function fixture(opts={}) {
   document.currentScript={dataset:{gosxMotionProject:"test"}};
   document.disableCanvas2D=true;
   const store=opts.store || new Map();
-  const storage={getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)};
-  const location=new URL("http://dev.test/");
+  const storage={getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k),
+    get length(){return store.size;},key:i=>[...store.keys()][i]};
+  const location=new URL(opts.page || "/","http://dev.test/");
   const ctx=vm.createContext({window,document,console:{...console,info(){}},performance,DOMMatrix:Matrix,DOMPoint:Point,
     URL,URLSearchParams,setTimeout,clearTimeout,queueMicrotask,location,crypto:webcrypto,
     setInterval:fn=>{timers.add(fn);return fn;},clearInterval:fn=>timers.delete(fn),
@@ -130,12 +133,13 @@ function fixture(opts={}) {
     const o=origins.signals[s.id]={file,line:10+index,column:3,sha256:sha,editable:true};
     const fields=Object.fromEntries(["from","to","duration","mass","stiffness","damping","velocity","min","max","frames"]
       .filter(field=>s[field]!==undefined).map(field=>[field,copy(s[field])]));
-    sites.push({...o,signalId:s.id,fields:{...fields,axis:s.source?.axis,selector:s.source?.selector ?? "",ease:s.ease || {missing:true}}});
+    sites.push({...o,signalId:s.id,...(file==="a.go" && {owner:0}),fields:{...fields,axis:s.source?.axis,selector:s.source?.selector ?? "",ease:s.ease || {missing:true}}});
   }
   if(opts.stagger) {
     origins.stagger=[{...origins.signals.keys,line:20,signalId:"keys",trackIds:[5,3,1]}];
-    sites.push({...origins.stagger[0],recipe:true,fields:{"stagger.delay":.25,"stagger.from":0,"stagger.fromIdx":{missing:true},"stagger.grid":{missing:true}},trackIndex:1});
+    sites.push({...origins.stagger[0],recipe:true,owner:0,fields:{"stagger.delay":.25,"stagger.from":0,"stagger.fromIdx":{missing:true},"stagger.grid":{missing:true}},trackIndex:1});
   }
+  sites.push({...origin,signalId:"",fields:{},program:true});
   opts.source?.(origins,sites);
   root.setAttribute("data-gosx-motion-program",JSON.stringify(program));
   root.setAttribute("data-gosx-motion-origins",JSON.stringify(origins));
@@ -155,7 +159,7 @@ function fixture(opts={}) {
   const event=(el,type,fields={})=>{const e={type,target:el,currentTarget:el,button:0,preventDefault(){this.prevented=true;},...fields};el.dispatchEvent(e);return e;};
   const r={window,root,target,mount,canvas,document,api,run,ctx,sites,m,obj,event,notify,store,requests,writes,clock:()=>clock,
     respond:body=>ok({ok:true,results:body.edits.map(e=>({file:e.file,field:e.field,ok:true}))},200,{"X-GoSX-Studio-Revisions":JSON.stringify(Object.fromEntries(body.edits.map(e=>[e.file,nextSHA])))}),
-    storageKey:()=>[...store.keys()].find(k=>JSON.parse(store.get(k)).identity===JSON.stringify([program.id,origin.file,origin.line,origin.column])),
+    storageKey:()=>[...store.keys()].find(k=>k.endsWith(JSON.stringify(["test",JSON.stringify([program.id,origin.file,origin.line,origin.column])]))),
     draft:()=>JSON.parse(store.get(r.storageKey())),
     async open(){
       window.__gosx_inspector.open(); const panel=window.__gosx_inspector.state.panel;
@@ -449,7 +453,7 @@ test("duplicate program IDs keep drafts at their authored declarations",async t=
   let locations;
   const r=fixture({source(_o,sites){
     locations=sites;
-    sites.push(...sites.map(s=>({...s,line:s.line+100})));
+    sites.push(...again(sites,100));
   }});t.after(()=>r.close());await r.open();
   await r.change("Signal","gain");await r.change("End",4);
   const first=r.draft();
@@ -1485,4 +1489,1287 @@ if (process.env.GOSX_E2E_CHROME || process.env.GPU_CHROME_ENDPOINT) test("Chrome
   await page.locator("#target").evaluate(el=>{el.replaceWith(el.cloneNode(true));window.dispatchEvent(new Event("scroll"));});
   assert.equal(await page.locator(".ln-motion-gizmo").count(),0);
   assert.deepEqual(errors,[]);
+});
+
+// The same source some lines further down, as after a save or a change in the editor.
+const lower = (by,hash=nextSHA) => (o,sites) => {
+  for (const site of [o.program,...Object.values(o.signals),...sites]) {site.line+=by;site.sha256=hash;}
+};
+const kept = store => [...store.values()].map(v=>JSON.parse(v)).filter(d=>Object.values(d.slots).some(s=>s.edits.length));
+const listed = r => r.body().querySelectorAll("details").map(el=>el.children.slice(0,-1).map(line=>line.textContent));
+async function edit(r,values,signal="gain",label="End") {
+  await r.change("Signal",signal);
+  for (const [slot,value] of Object.entries(values)) {await r.api.useSlot(slot);await r.change(label,value);}
+}
+
+test("a save that moves the program keeps the edits of the other slots",async t=>{
+  const store=new Map(), r=fixture({store});t.after(()=>r.close());
+  await r.open();await edit(r,{v2:3,v3:4,v1:2});
+  // The save adds a line above the program.
+  const respond=r.respond;
+  r.respond=body=>{lower(1)({program:{},signals:{}},r.sites);return respond(body);};
+  await r.api.commit();
+  const next=fixture({store,source:lower(1)});t.after(()=>next.close());await next.open();
+  assert.equal(next.body().textContent.includes("without a program"),false);
+  for (const [slot,value] of [["v2",3],["v3",4]]) {
+    await next.api.useSlot(slot);await next.change("Signal","gain");
+    assert.equal(Number(next.control("End").value),value);
+  }
+  await next.api.commit();
+  const [sent]=JSON.parse(next.requests.find(q=>q.init).init.body).edits;
+  assert.deepEqual([sent.line,sent.baseSha256,sent.expected,sent.value],[12,nextSHA,2,4]);
+  assert.equal(store.size,1);
+});
+
+test("a change in the editor that moves the program keeps the draft and says that it is stale",async t=>{
+  const store=new Map(), r=fixture({store});t.after(()=>r.close());
+  await r.open();await edit(r,{v1:2});
+  // The program has one more signal too.
+  const next=fixture({store,source(o,sites){lower(7)(o,sites);sites.push({...sites[0],line:40,signalId:"new"});}});
+  t.after(()=>next.close());await next.open();
+  assert.match(next.document.querySelector(".ln-motion-status").textContent,/Draft source revision changed/);
+  await next.change("Signal","gain");assert.equal(Number(next.control("End").value),2);
+  await assert.rejects(next.api.commit(),/Stale/);
+  assert.deepEqual(listed(next),[]);
+  assert.equal(kept(store).length,1);
+});
+
+test("programs with one ID keep their own drafts when one moves to the old line of the other",async t=>{
+  const store=new Map();
+  // Two programs, five lines apart. mine says which one the page shows.
+  const pair = (mine,by) => (o,sites) => {
+    sites.push(...again(sites,5));
+    for (const site of sites) {site.line+=by;if(by)site.sha256=nextSHA;}
+    for (const site of [o.program,...Object.values(o.signals)]) {site.line+=by+mine*5;if(by)site.sha256=nextSHA;}
+  };
+  for (const mine of [0,1]) {
+    const r=fixture({store,source:pair(mine,0),page:"/"+mine});t.after(()=>r.close());
+    await r.open();await edit(r,{v1:10+mine});
+  }
+  for (const by of [5,0,5]) for (const mine of [0,1]) {
+    const r=fixture({store,source:pair(mine,by),page:"/"+mine});t.after(()=>r.close());
+    await r.open();await r.change("Signal","gain");
+    assert.equal(Number(r.control("End").value),10+mine);
+    assert.deepEqual(listed(r),[]);
+  }
+  assert.equal(store.size,2);
+});
+
+test("edits whose program is gone are listed with their values until they are discarded",async t=>{
+  const store=new Map(), first=fixture({store});t.after(()=>first.close());
+  const intro={...JSON.parse(first.root.getAttribute("data-gosx-motion-program")),id:"intro"};
+  sceneInput(first);await first.open();await edit(first,{v1:2,v3:4});
+  await insertKey(first,500);
+  // Another page does not show the program, but it has not lost it.
+  const other=fixture({store,program:intro,page:"/about"});t.after(()=>other.close());await other.open();
+  assert.deepEqual(listed(other),[]);
+  // A program that was only looked at is nothing to keep.
+  const old=fixture({store,program:{...intro,id:"old"}});t.after(()=>old.close());await old.open();
+  // An edit of a scene node has no signal.
+  const [key]=store.keys(), draft=JSON.parse(store.get(key));
+  draft.slots.v3.edits.push({file:"a.go",field:"Position",value:[1,2,3],nodeId:"mesh"});store.set(key,JSON.stringify(draft));
+  // The program has another name now.
+  const renamed=fixture({store,program:intro});t.after(()=>renamed.close());await renamed.open();
+  const [lines,...more]=listed(renamed);assert.deepEqual(more,[]);
+  assert.equal(lines[4],"v3 · mesh · Position · [1,2,3]");
+  assert.equal(lines[0],"4 unsaved edits without a program: studio, a.go:5");
+  assert.deepEqual(lines.slice(1,3),["v1 · gain · to · 2","v3 · gain · to · 4"]);
+  assert.match(lines[3],/^v3 · keys · frames · \[\{"at":0,"value":\[0,0,0\]\},\{"at":0\.5,.*\{"at":1,"value":\[2,1,0\]\}\]$/);
+  // An edit draws the panel again and leaves the list as it is.
+  const box=renamed.body().querySelector("details");
+  await edit(renamed,{v1:9});assert.equal(renamed.body().querySelector("details"),box);
+  assert.equal(kept(store).length,2);
+  await renamed.button("Discard these edits");
+  assert.deepEqual(listed(renamed),[]);
+  assert.deepEqual(kept(store).map(d=>d.programId),["intro"]);
+  // No program is left on the page.
+  renamed.m.disposePrograms(renamed.root);await frame();
+  assert.match(renamed.body().textContent,/^No motion programs mounted\.1 unsaved edit without a program: intro, a\.go:5/);
+});
+
+test("a draft is listed when the file has more or fewer programs with its ID",async t=>{
+  const store=new Map();
+  const r=fixture({store});t.after(()=>r.close());await r.open();await edit(r,{v1:2});
+  const twice=(o,sites)=>{lower(3)(o,sites);sites.push(...again(sites,-3));};
+  let key;
+  for (let i=0;i<2;i++) {
+    const more=fixture({store,source:twice});t.after(()=>more.close());await more.open();
+    assert.deepEqual(listed(more),[["1 unsaved edit without a program: studio, a.go:5","v1 · gain · to · 2"]]);
+    await more.change("Signal","gain");assert.equal(Number(more.control("End").value),1);
+    assert.equal(kept(store).length,1);
+    const [last]=[...store.keys()].filter(k=>JSON.parse(store.get(k)).slots.v1.edits.length);
+    assert.equal(last,key ??= last);
+  }
+  // Its own page lists it, not another one that has a program with that ID.
+  const about=fixture({store,source:twice,page:"/about"});t.after(()=>about.close());await about.open();
+  assert.deepEqual(listed(about),[]);
+  // The source is as before, and so is the draft.
+  const back=fixture({store});t.after(()=>back.close());await back.open();
+  assert.deepEqual(listed(back),[]);
+  await back.change("Signal","gain");assert.equal(Number(back.control("End").value),2);
+  await back.api.commit();assert.equal(back.requests.filter(q=>q.init).length,1);
+});
+
+test("a page that cannot read the source leaves the drafts for the next one",async t=>{
+  const store=new Map(), r=fixture({store});t.after(()=>r.close());
+  await r.open();await edit(r,{v1:2});
+  const older=fixture({store,older:true,source(o,sites){lower(1)(o,sites);o.signals.gain.fields={to:1};}});t.after(()=>older.close());await older.open();
+  assert.match(older.document.querySelector(".ln-motion-status").textContent,/Reload before saving/);
+  assert.deepEqual(listed(older),[]);assert.equal(kept(store).length,1);
+  // An edit made meanwhile belongs to the program at its new line.
+  await edit(older,{v1:5});
+  const next=fixture({store,source:lower(1)});t.after(()=>next.close());await next.open();
+  await next.change("Signal","gain");assert.equal(Number(next.control("End").value),5);
+  assert.deepEqual(listed(next).map(l=>l[1]),["v1 · gain · to · 2"]);
+});
+
+test("a draft from an older version of the panel stays at its line or is listed",async t=>{
+  const store=new Map(), r=fixture({store});t.after(()=>r.close());
+  await r.open();await edit(r,{v1:2});
+  const [key]=store.keys(), old=JSON.parse(store.get(key));delete old.place;delete old.page;
+  const before=new Map([[key,JSON.stringify(old)]]);
+  const here=fixture({store:new Map(before)});t.after(()=>here.close());await here.open();
+  await here.change("Signal","gain");assert.equal(Number(here.control("End").value),2);
+  const there=fixture({store:new Map(before),source:lower(1)});t.after(()=>there.close());await there.open();
+  assert.deepEqual(listed(there),[["1 unsaved edit without a program: studio, a.go:5","v1 · gain · to · 2"]]);
+});
+
+test("a full browser storage keeps the drafts of all programs",async t=>{
+  const store=new Map(), size=()=>[...store].reduce((n,[k,v])=>n+k.length+v.length,0), pair=(mine,by) => (o,sites) => {
+    sites.push(...again(sites,5));lower(by,by ? nextSHA : sha)(o,sites);
+    if(mine) lower(5,by ? nextSHA : sha)({program:o.program,signals:o.signals},[]);
+  };
+  const open=async(mine,by,full)=>{
+    const r=fixture({store,source:pair(mine,by),page:"/"+mine});t.after(()=>r.close());
+    r.window.localStorage.setItem=(k,v)=>{
+      if(full && size()-(store.has(k) ? k.length+store.get(k).length : 0)+k.length+v.length>full) throw new DOMException("Full","QuotaExceededError");
+      store.set(k,v);
+    };
+    await r.open();return r;
+  };
+  for(const mine of [0,1]) await edit(await open(mine,0),{v1:10+mine});
+  // The second program moves to the old line of the first, and the storage has no room for one more draft.
+  const full=size()+50;
+  for(const mine of [0,1,0,1]){
+    const r=await open(mine,5,full);await r.change("Signal","gain");
+    assert.equal(Number(r.control("End").value),10+mine);assert.deepEqual(listed(r),[]);
+  }
+  assert.equal(store.size,2);
+});
+
+test("a storage that takes no drafts keeps them in memory",async t=>{
+  const store=new Map(), r=fixture({store});t.after(()=>r.close());
+  await r.open();await edit(r,{v1:2});
+  const refuse=()=>{throw new DOMException("Full","QuotaExceededError");};
+  const next=fixture({store:new Map(store),source:lower(1)});t.after(()=>next.close());
+  next.window.localStorage.setItem=refuse;await next.open();await next.change("Signal","gain");
+  assert.equal(Number(next.control("End").value),2);
+  const gone=fixture({store,source(o,sites){sites.push({...sites.at(-1),line:90});}});t.after(()=>gone.close());
+  gone.window.localStorage.setItem=refuse;await gone.open();assert.equal(listed(gone).length,1);
+  await gone.button("Discard these edits");assert.deepEqual(listed(gone),[]);
+});
+
+const named=(r,id)=>({...JSON.parse(r.root.getAttribute("data-gosx-motion-program")),id});
+test("a save leaves the drafts of the other programs in the file ready to save",async t=>{
+  const store=new Map(), below=(by,hash=sha)=>lower(100+by,hash);
+  const r=fixture({store});t.after(()=>r.close());
+  const intro=named(r,"intro"), other=fixture({store,program:intro,source:below(0)});t.after(()=>other.close());
+  await other.open();await edit(other,{v1:3,v2:4});
+  await r.open();await edit(r,{v1:2});await r.api.commit();
+  // The save added a line to the first program, so the second one is a line further down.
+  const next=fixture({store,program:intro,source:below(1,nextSHA)});t.after(()=>next.close());await next.open();
+  assert.equal(next.document.querySelector(".ln-motion-status").textContent,"");
+  await edit(next,{v1:5});await next.api.commit();
+  await next.api.useSlot("v2");await next.api.commit();
+  const sent=next.requests.filter(q=>q.init).flatMap(q=>JSON.parse(q.init.body).edits);
+  assert.deepEqual(sent.map(e=>[e.line,e.column,e.baseSha256,e.expected,e.value]),[[112,3,nextSHA,1,5],[112,3,nextSHA,5,4]]);
+  assert.deepEqual(kept(store),[]);
+});
+
+// One more program on the page, further down in the same file.
+function addRoot(t,r,id,by,hash) {
+  const root=r.document.createElement("section"), origins=JSON.parse(r.root.getAttribute("data-gosx-motion-origins"));
+  lower(by,hash || origins.program.sha256)({program:origins.program,signals:origins.signals},[]);
+  root.setAttribute("data-gosx-motion-program",JSON.stringify(named(r,id)));
+  root.setAttribute("data-gosx-motion-origins",JSON.stringify({...origins,programId:id}));
+  r.document.body.append(root);r.m.mountPrograms(root);t.after(()=>r.m.disposePrograms(root));
+  return root;
+}
+// As the server answers: only the page that shows the current file can read its source.
+function served(r,sites) {
+  let now=sha;const {fetch}=r.ctx,write=r.respond;
+  r.respond=body=>{assert.ok(body.edits.every(e=>e.baseSha256===now));now=nextSHA;return write(body);};
+  r.ctx.fetch=(url,init)=>{
+    if(init) return fetch(url,init);
+    const q=new URL(url).searchParams;
+    if(q.get("revision")!==now) return ok({},409);
+    return sites && q.get("program")==="intro" ? ok(sites) : fetch(url);
+  };
+}
+const saved = (revision,file="a.go") => body => ok({ok:true,results:body.edits.map(e=>({file:e.file,ok:true}))},200,
+  {"X-GoSX-Studio-Revisions":JSON.stringify({[file]:revision})});
+const introSites=r=>r.sites.map(s=>({...s,line:s.line+100}));
+function introSource(r) {
+  const {fetch}=r.ctx;
+  r.ctx.fetch=(url,init)=>!init && new URL(url).searchParams.get("program")==="intro" ? ok(introSites(r)) : fetch(url,init);
+}
+
+test("an edit of another program between a save and the reload can be saved after it",async t=>{
+  for(const [name,start] of Object.entries({
+    "it had no edits":async(r,intro)=>{await r.api.select(intro);await r.api.select(r.root);},
+    "it had one":async(r,intro)=>{await r.api.select(intro);await edit(r,{v2:4});await r.api.select(r.root);},
+    "it was opened while the save ran":async(r,intro)=>{
+      await r.api.select(intro);await r.api.select(r.root);
+      const write=r.respond;r.respond=async body=>{await r.api.select(intro);return write(body);};
+    },
+    "its slot was discarded":async(r,intro)=>{await r.api.select(intro);await edit(r,{v1:4});await r.api.select(r.root);}})) {
+    const store=new Map(), r=fixture({store});t.after(()=>r.close());
+    const intro=addRoot(t,r,"intro",100);served(r,introSites(r));await r.open();
+    await edit(r,{v1:2});await start(r,intro);
+    await edit(r,{v1:2});await r.api.commit();
+    await r.api.select(intro);assert.match(statusText(r),/Reload before saving/,name);
+    if(name.endsWith("discarded")) await r.button("Discard slot");
+    await edit(r,{v1:5});await assert.rejects(r.api.commit(),/Reload before saving/);
+    assert.equal(r.requests.filter(q=>q.init).length,1);r.close();
+    const next=fixture({store,program:named(r,"intro"),source:lower(101,nextSHA)});t.after(()=>next.close());await next.open();
+    assert.equal(statusText(next),"",name);
+    await next.api.useSlot("v1");await next.api.commit();
+    const sent=JSON.parse(next.requests.find(q=>q.init).init.body).edits;
+    assert.deepEqual(sent.map(e=>[e.line,e.baseSha256,e.expected,e.value]),[[112,nextSHA,1,5]],name);
+  }
+});
+
+test("an edit of another program can be saved after two saves and the reload",async t=>{
+  const store=new Map(), r=fixture({store}), third="c".repeat(64);t.after(()=>r.close());
+  const intro=addRoot(t,r,"intro",100);introSource(r);await r.open();await r.api.select(intro);await r.api.select(r.root);
+  await edit(r,{v2:3,v1:2});await r.api.commit();
+  r.respond=saved(third);await r.api.useSlot("v2");await r.api.commit();
+  await r.api.select(intro);await edit(r,{v1:5});r.close();
+  const next=fixture({store,program:named(r,"intro"),source:lower(101,third)});t.after(()=>next.close());await next.open();
+  assert.equal(statusText(next),"");await next.api.commit();
+  assert.deepEqual(JSON.parse(next.requests.find(q=>q.init).init.body).edits.map(e=>[e.baseSha256,e.value]),[[third,5]]);
+});
+
+test("a save that changes nothing leaves the other programs as they are",async t=>{
+  const r=fixture();t.after(()=>r.close());
+  const intro=addRoot(t,r,"intro",100);await r.open();await edit(r,{v1:2});await edit(r,{v1:1});
+  r.respond=async body=>{await r.api.select(intro);return saved(sha)(body);};
+  await r.api.commit();assert.equal(statusText(r),"");
+  await edit(r,{v1:5});r.respond=saved(nextSHA);await r.api.commit();
+  assert.equal(JSON.parse(r.requests.findLast(q=>q.init).init.body).edits[0].baseSha256,sha);
+});
+
+test("a program from another revision of the page stays on it when another one saves",async t=>{
+  const store=new Map(), r=fixture({store}), old="c".repeat(64);t.after(()=>r.close());
+  const root=r.document.createElement("section"), origins=JSON.parse(r.root.getAttribute("data-gosx-motion-origins"));
+  lower(100,old)({program:origins.program,signals:origins.signals},[]);
+  root.setAttribute("data-gosx-motion-program",JSON.stringify(named(r,"intro")));
+  root.setAttribute("data-gosx-motion-origins",JSON.stringify({...origins,programId:"intro"}));
+  r.document.body.append(root);r.m.mountPrograms(root);t.after(()=>r.m.disposePrograms(root));introSource(r);
+  await r.open();await r.api.select(root);await r.api.select(r.root);await edit(r,{v1:2});await r.api.commit();
+  await r.api.select(root);await edit(r,{v1:5});
+  assert.deepEqual(kept(store).map(d=>[d.base["a.go"],d.slots.v1.edits[0].baseSha256]),[[old,old]]);
+});
+
+test("a second root of the saved program has to be reloaded and does not take the new revision",async t=>{
+  const store=new Map(), r=fixture({store});t.after(()=>r.close());
+  const twin=addRoot(t,r,"studio",0);served(r);await r.open();await r.api.select(twin);await r.api.select(r.root);
+  await edit(r,{v2:3,v1:2});await r.api.commit();
+  await r.api.select(twin);await edit(r,{v3:7});
+  assert.match(statusText(r),/Stale/);
+  assert.equal(r.draft().slots.v3.edits[0].baseSha256,sha);
+});
+
+test("an edit in a stale draft does not count as fresh when the old source comes back",async t=>{
+  const store=new Map(), r=fixture({store});t.after(()=>r.close());await r.open();
+  await r.change("Signal","keys");await r.change("Key",0);await r.change("Key value","[9,9,9]");
+  // The editor changes the file, and the slot gets one more edit before the change is undone.
+  const next=fixture({store,source:lower(1)});t.after(()=>next.close());await next.open();await edit(next,{v1:3});
+  const back=fixture({store});t.after(()=>back.close());await back.open();
+  assert.match(statusText(back),/Stale|revision changed/);
+  await assert.rejects(back.api.commit(),/Stale/);
+});
+
+test("a refused save does not keep the other slots from following the next save of the file",async t=>{
+  const store=new Map(), r=fixture({store});t.after(()=>r.close());
+  const other=fixture({store,program:named(r,"intro"),source:lower(100,sha)});t.after(()=>other.close());
+  await other.open();await edit(other,{v2:4,v1:3});
+  const keys=[],refuse=body=>{keys.push(body.idempotencyKey);return ok({ok:false,error:"not a literal",results:body.edits.map(e=>({file:e.file,ok:false}))},422);};
+  other.respond=refuse;await assert.rejects(other.api.commit(),/not a literal/);await assert.rejects(other.api.commit(),/not a literal/);
+  assert.notEqual(keys[0],keys[1]);
+  await r.open();await edit(r,{v1:2});await r.api.commit();
+  const next=fixture({store,program:named(r,"intro"),source:lower(101,nextSHA)});t.after(()=>next.close());await next.open();
+  assert.equal(statusText(next),"");await next.api.useSlot("v2");await next.api.commit();
+  assert.deepEqual(kept(store).map(d=>d.slots.v1.edits.length),[1]);
+});
+
+test("a draft with edits in another file only follows a save of the file with its program",async t=>{
+  const store=new Map(), r=fixture({store});t.after(()=>r.close());
+  const other=fixture({store,program:named(r,"intro"),source:lower(100,sha)});t.after(()=>other.close());await other.open();await edit(other,{v1:3});
+  const key=other.storageKey(), draft=JSON.parse(store.get(key));
+  draft.slots.v1.edits=[{file:"page.gsx",baseSha256:"d".repeat(64),field:"style",value:"left:2px",expected:"left:1px",nodeId:"target"}];
+  draft.base["page.gsx"]="d".repeat(64);store.set(key,JSON.stringify(draft));
+  await r.open();await edit(r,{v1:2});await r.api.commit();
+  const next=fixture({store,program:named(r,"intro"),source:lower(101,nextSHA)});t.after(()=>next.close());await next.open();
+  assert.equal(statusText(next),"");assert.equal(kept(store).length,1);
+});
+
+test("a stale draft on a page that cannot read the source says that newer edits are a preview only",async t=>{
+  const store=new Map(), r=fixture({store});t.after(()=>r.close());await r.open();await edit(r,{v1:3});
+  const next=fixture({store,older:true,source:lower(0,nextSHA)});t.after(()=>next.close());await next.open();await edit(next,{v1:5});
+  assert.equal(statusText(next),"Stale source revision. Draft retained. Newer edits are a preview only.");
+  await next.api.useSlot("v2");assert.equal(statusText(next),"Stale source revision. Draft retained.");
+  assert.deepEqual(kept(store).map(d=>d.slots.v1.edits.map(e=>e.value)),[[3]]);
+});
+
+for (const [name,opts] of Object.entries({
+  "the save failed":{respond:body=>ok({ok:false,results:body.edits.map(e=>({file:e.file,ok:false}))},409,{"X-GoSX-Studio-Revisions":JSON.stringify({"a.go":nextSHA})})},
+  "the draft was made on another revision":{change:d=>{d.base["a.go"]="c".repeat(64);for(const slot of ["v1","v2"]) d.slots[slot].edits[0].baseSha256=d.base["a.go"];}},
+  "one of its edits was":{change:d=>{d.slots.v2.edits[0].baseSha256="c".repeat(64);}},
+  "its edits are in another file, and it was made on another revision":{change:d=>{
+    d.base={"a.go":"c".repeat(64),"page.gsx":"d".repeat(64)};
+    for(const slot of ["v1","v2"]) Object.assign(d.slots[slot].edits[0],{file:"page.gsx",baseSha256:"d".repeat(64)});}},
+  "it moves a scene node":{change:d=>{delete d.slots.v2.edits[0].motion;d.slots.v2.edits[0].nodeId="mesh";}},
+  "one of its own saves has no answer yet":{change:d=>{d.slots.v3.attempt={key:"k",edits:[]};}},
+  "it does not know its place among the programs with its ID":{change:d=>{delete d.place;}},
+})) test("a save does not touch the draft of another program · "+name,async t=>{
+  const store=new Map(), r=fixture({store});t.after(()=>r.close());
+  const other=fixture({store,program:named(r,"intro"),source:lower(100,sha)});t.after(()=>other.close());
+  await other.open();await edit(other,{v1:3,v2:4});
+  const key=other.storageKey(), draft=JSON.parse(store.get(key));
+  opts.change?.(draft);store.set(key,JSON.stringify(draft));
+  await r.open();await edit(r,{v1:2});
+  if(opts.respond){r.respond=opts.respond;await assert.rejects(r.api.commit());} else await r.api.commit();
+  assert.deepEqual(JSON.parse(store.get(key)),draft);
+});
+
+test("a draft follows a save of another program that now has a signal on its old line",async t=>{
+  const store=new Map(), r=fixture({store});t.after(()=>r.close());
+  const other=fixture({store,program:named(r,"intro"),source:lower(5,sha)});t.after(()=>other.close());await other.open();await edit(other,{v1:3});
+  const third="c".repeat(64), line=JSON.parse(store.get(other.storageKey())).slots.v1.edits[0].line;
+  await r.open();await edit(r,{v2:3,v1:2});await r.api.commit();r.close();
+  // The first save added lines above the signals of both programs.
+  const next=fixture({store,source:lower(5)});t.after(()=>next.close());await next.open();await next.api.useSlot("v2");
+  next.respond=body=>{assert.equal(body.edits[0].line,line);return saved(third)(body);};
+  await next.api.commit();next.close();
+  const last=fixture({store,program:named(r,"intro"),source:lower(10,third)});t.after(()=>last.close());await last.open();
+  assert.equal(statusText(last),"");await last.api.commit();
+  assert.deepEqual(JSON.parse(last.requests.find(q=>q.init).init.body).edits.map(e=>[e.baseSha256,e.value]),[[third,3]]);
+});
+
+test("a revision of a file that the save did not change is not taken over",async t=>{
+  const store=new Map(), r=fixture({store});t.after(()=>r.close());
+  const other=fixture({store,program:named(r,"intro"),source:lower(100,sha)});t.after(()=>other.close());await other.open();await edit(other,{v1:3});
+  r.respond=body=>ok({ok:true,results:body.edits.map(e=>({file:e.file,ok:true}))},200,{"X-GoSX-Studio-Revisions":JSON.stringify({"a.go":nextSHA,"b.go":nextSHA})});
+  await r.open();await edit(r,{v1:2});await r.api.commit();
+  assert.deepEqual(JSON.parse(store.get(other.storageKey())).base,{"a.go":nextSHA});
+});
+
+test("a save keeps its own draft in order while the storage is full",async t=>{
+  const r=fixture();t.after(()=>r.close());r.window.localStorage.setItem=()=>{throw Error("full");};
+  await r.open();await edit(r,{v2:4,v1:2});await r.api.commit();
+  await r.api.commit();assert.equal(statusText(r),"No source edits to save.");
+  await r.api.useSlot("v2");await r.api.commit();
+  assert.deepEqual(r.requests.filter(q=>q.init).map(q=>JSON.parse(q.init.body).edits.map(e=>[e.baseSha256,e.expected,e.value])),[[[sha,1,2]],[[nextSHA,2,4]]]);
+});
+
+test("a draft without a program does not follow a save of the file",async t=>{
+  const store=new Map(), r=fixture({store});t.after(()=>r.close());await r.open();await edit(r,{v1:2});
+  // An older version of the file had two programs with this ID.
+  const [[key,text]]=store, d=JSON.parse(text), lost=JSON.parse(key.slice(key.indexOf("[")));
+  const copyKey=key.slice(0,key.indexOf("["))+JSON.stringify([...lost,"1"]);
+  store.set(copyKey,JSON.stringify({...d,place:[0,2]}));
+  await r.api.commit();
+  assert.equal(JSON.parse(store.get(copyKey)).base["a.go"],sha);
+});
+
+for (const [name,changed] of [["leaves the other slots ready to save",false],["leaves the other slots stale if the editor changed the file as well",true]])
+  test("an answer that comes after a save of another program "+name,async t=>{
+    const store=new Map(), r=fixture({store}), third="c".repeat(64);t.after(()=>r.close());
+    const outro=fixture({store,program:named(r,"outro"),source:lower(200,sha)});t.after(()=>outro.close());await outro.open();await edit(outro,{v1:3});
+    await r.open();await edit(r,{v2:4,v1:2});
+    let answer;const write=r.respond;r.respond=body=>{answer=write(body);throw Error("response lost");};
+    await assert.rejects(r.api.commit(),/response lost/);r.close();
+    const program=named(r,"studio");program.signals.find(s=>s.id==="gain").to=2;
+    const next=fixture({store,program,source:lower(1,changed ? "e".repeat(64) : nextSHA)});t.after(()=>next.close());const intro=addRoot(t,next,"intro",100);
+    introSource(next);await next.open();await next.api.select(intro);await edit(next,{v1:5});
+    next.respond=saved(third);await next.api.commit();assert.equal(next.requests.filter(q=>q.init).length,1);
+    next.respond=()=>answer;await next.api.select(next.root);await next.api.useSlot("v1");await next.api.commit();next.close();
+    const last=fixture({store,program,source:lower(2,third)});t.after(()=>last.close());await last.open();await last.api.useSlot("v2");
+    // The draft of a third program follows both saves.
+    const other=fixture({store:new Map(store),program:named(r,"outro"),source:lower(202,third)});t.after(()=>other.close());await other.open();
+    if(changed){
+      await assert.rejects(last.api.commit(),/Stale/);await assert.rejects(other.api.commit(),/Stale/);return;
+    }
+    assert.equal(statusText(other),"");await other.api.commit();
+    assert.deepEqual(JSON.parse(other.requests.find(q=>q.init).init.body).edits.map(e=>[e.baseSha256,e.value]),[[third,3]]);
+    assert.equal(statusText(last),"");await last.api.commit();
+    const sent=JSON.parse(last.requests.find(q=>q.init).init.body).edits;
+    assert.deepEqual(sent.map(e=>[e.line,e.baseSha256,e.expected,e.value]),[[13,third,2,4]]);
+  });
+
+test("an answer that was lost in the reload leaves the edits of another slot on their keys, further down in the file",async t=>{
+  const store=new Map();let r=fixture({store,program:keysProgram([0,1].map(at=>({at,value:[at,at,at]})))});t.after(()=>r.close());
+  sceneInput(r);await r.open();const frames=keySource(r,[0,1].map(at=>({at,value:[at,at,at]})));
+  await r.change("Signal","keys");await r.api.useSlot("v2");await r.change("Key",1);await r.change(outgoing,"[0.2,0,0.5,1]");
+  await r.api.useSlot("v1");await insertKey(r,500);
+  let answer;const write=r.respond;r.respond=async body=>{answer=await write(body);throw Error("response lost");};
+  await assert.rejects(r.api.commit(),/response lost/);r.close();assert.deepEqual(frames.map(f=>f.at),[0,.5,1]);
+  r=fixture({store,program:keysProgram(copy(frames)),source:lower(3)});const second=keySource(r,frames);await r.open();
+  const save=r.respond;r.respond=()=>answer;await r.api.commit();r.respond=save;
+  assert.match(statusText(r),/^Saved 1 source edits/);
+  await r.api.useSlot("v2");await r.api.commit();
+  assert.deepEqual(second.map(f=>[f.at,f.ease]),[[0,undefined],[.5,undefined],[1,curve]]);
+  const sent=JSON.parse(r.requests.findLast(q=>q.init).init.body).edits;
+  assert.deepEqual(sent.map(e=>[e.field,e.line]),[["frames[2].ease",14]]);
+});
+
+for(const by of [1,0]) test("an edit made before the lost answer comes takes the place of the older one, "+(by ? "further down in the file" : "on the same line"),async t=>{
+  const store=new Map(), r=fixture({store});t.after(()=>r.close());await r.open();await edit(r,{v2:3,v1:2});
+  let answer;const write=r.respond;r.respond=body=>{answer=write(body);throw Error("response lost");};
+  await assert.rejects(r.api.commit(),/response lost/);r.close();
+  const program=named(r,"studio");program.signals.find(s=>s.id==="gain").to=2;
+  const next=fixture({store,program,source:lower(by)});t.after(()=>next.close());await next.open();
+  await edit(next,{v2:4});await next.api.useSlot("v1");
+  const save=next.respond;next.respond=()=>answer;await next.api.commit();next.respond=save;
+  await next.api.useSlot("v2");await next.api.commit();
+  const sent=JSON.parse(next.requests.findLast(q=>q.init).init.body).edits;
+  assert.deepEqual(sent.map(e=>[e.line,e.expected,e.value]),[[11+by,2,4]]);
+  assert.deepEqual(kept(store),[]);
+});
+
+test("records that are no drafts of this project stay as they are",async t=>{
+  const r=fixture();t.after(()=>r.close());await r.open();await edit(r,{v1:2});
+  const [[key,text]]=r.store, prefix=key.slice(0,key.indexOf("[")), identity=JSON.stringify(["studio","a.go",9,1]);
+  const draft=change=>{const d={...JSON.parse(text),identity};change?.(d);return JSON.stringify(d);};
+  const own=(...parts)=>prefix+JSON.stringify(["test",...parts]);
+  const foreign=new Map([
+    [prefix+JSON.stringify(["shop",identity]),draft()],
+    [own(JSON.stringify(["studio","a.go",8,1])),draft()],
+    [own(identity,"schema"),draft(d=>{d.schema=1;})],
+    [own(identity,"program"),draft(d=>{d.programId="intro";})],
+    [own(identity,"active"),draft(d=>{d.active="v9";})],
+    [own(identity,"slots"),draft(d=>{d.slots.v3.edits=5;})],
+    [own(identity,"edits"),draft(d=>{d.slots.v3.edits=[null];})],
+    [own(identity,"text"),"no JSON"],[prefix+"no JSON",draft()],["other",draft()]]);
+  const next=fixture({store:new Map([...foreign,[key,text]]),source:lower(1)});t.after(()=>next.close());await next.open();
+  assert.deepEqual(listed(next),[]);
+  await next.change("Signal","gain");assert.equal(Number(next.control("End").value),2);
+  for(const [key,text] of foreign) assert.equal(next.store.get(key),text,key);
+  assert.equal(next.store.size,foreign.size+1);
+});
+
+test("a program cannot edit the line of code of another program",async t=>{
+  // for _, p = range []*motion.Program{first, second} { p.Tween("gain", …) }
+  for(const source of [
+    (o,sites)=>{o.program.line=105;sites.push({...sites.at(-1),line:105});},
+    (o,sites)=>{o.program.file="b.go";sites.push({...sites.at(-1),file:"b.go"});}]) {
+    const store=new Map(), r=fixture({store,source});t.after(()=>r.close());await r.open();await edit(r,{v1:2});
+    assert.match(statusText(r),/preview only/i);assert.deepEqual(kept(store),[]);
+    await r.api.commit();assert.equal(statusText(r),"No source edits to save.");
+  }
+  const store=new Map(), r=fixture({store,source(_o,sites){sites.push({...sites.at(-1),line:105});}});t.after(()=>r.close());
+  await r.open();await edit(r,{v2:3,v1:2});await r.api.commit();await edit(r,{v3:4});await r.api.commit();
+  assert.deepEqual(r.requests.filter(q=>q.init).map(q=>JSON.parse(q.init.body).edits.map(e=>[e.line,e.value])),[[[11,2]],[[11,4]]]);
+});
+
+test("a program cannot edit a shared line after the retry of a save on an older page",async t=>{
+  // Two signals of the second program: gain is its own, keys belongs to the first one.
+  const pair=owner=>(o,sites)=>{
+    sites.push({...sites.at(-1),line:105});o.program.line=105;
+    sites.find(s=>s.signalId==="gain").owner=1;sites.find(s=>s.signalId==="keys").owner=owner;
+  };
+  for(const [name,owner,start] of [
+    ["the draft knows its number",0,d=>d],
+    ["keys belongs to no program",-1,d=>d],
+    ["the file has another number of programs now",0,d=>({...d,place:[1,3]})],
+    ["the same, and keys belongs to no program",-1,d=>({...d,place:[1,3]})],
+    ["another program has the line now, and the draft has no number",0,({place,...d})=>d]]) {
+    const store=new Map(), r=fixture({store,source:pair(owner)});t.after(()=>r.close());await r.open();await edit(r,{v1:2});
+    let answer;const write=r.respond;r.respond=body=>{answer=write(body);throw Error("response lost");};
+    await assert.rejects(r.api.commit(),/response lost/);r.close();
+    const [[key,text]]=store;store.set(key,JSON.stringify(start(JSON.parse(text))));
+    // The page still shows the old build, so its first read is refused.
+    const next=fixture({store,source:pair(owner)}), {fetch}=next.ctx;t.after(()=>next.close());
+    if(/has the line/.test(name)) for(const s of next.sites) if(s.program) s.line+=100;
+    next.ctx.fetch=(url,init)=>!init && new URL(url).searchParams.get("revision")===sha ? ok({},409) : fetch(url,init);
+    await next.open();next.respond=()=>answer;await next.api.commit();assert.match(statusText(next),/^Saved 1/,name);
+    await next.api.useSlot("v2");await next.change("Signal","keys");await next.change("Key",0);await next.change("Key value","[9,9,9]");
+    assert.match(statusText(next),/preview only/i,name);assert.deepEqual(kept(store),[],name);
+    await edit(next,{v2:4});
+    assert.equal(kept(store).length,/another|same/.test(name) ? 0 : 1,name);
+  }
+});
+
+test("a stored edit of a line that belongs to another program is stale",async t=>{
+  const store=new Map(), r=fixture({store});t.after(()=>r.close());await r.open();await edit(r,{v1:2});
+  const [[key,text]]=store;store.set(key,JSON.stringify({...JSON.parse(text),place:[0,2]}));
+  const next=fixture({store,source(_o,sites){sites.push({...sites.at(-1),line:105});sites.find(s=>s.signalId==="gain").owner=1;}});
+  t.after(()=>next.close());await next.open();
+  assert.match(statusText(next),/revision changed/);await assert.rejects(next.api.commit(),/Stale/);
+  assert.equal(kept(store).length,1);
+});
+
+test("a program with the same ID in another file has its own drafts",async t=>{
+  const store=new Map(), elsewhere=(o,sites)=>{for(const site of [o.program,...Object.values(o.signals),...sites]) site.file="b.go";};
+  for(const [page,source,value] of [["/",undefined,2],["/b",elsewhere,3]]){
+    const r=fixture({store,source,page});t.after(()=>r.close());await r.open();await edit(r,{v1:value});
+  }
+  for(const [page,source,value] of [["/",lower(1),2],["/b",elsewhere,3]]){
+    const r=fixture({store,source,page});t.after(()=>r.close());await r.open();
+    await r.change("Signal","gain");assert.equal(Number(r.control("End").value),value);assert.deepEqual(listed(r),[]);
+  }
+  assert.equal(store.size,2);
+});
+
+test("a program without a known place in the source opens as preview only",async t=>{
+  const r=fixture({source(o){for(const name of Object.keys(o)) delete o[name];}});t.after(()=>r.close());await r.open();
+  assert.equal(statusText(r),"");assert.equal(r.store.size,0);
+  // The answer has another line for the program than the page. An older edit is kept, but it cannot be saved.
+  const store=new Map(), first=fixture({store});t.after(()=>first.close());await first.open();await edit(first,{v1:2});
+  const next=fixture({store,source(_o,sites){sites.find(s=>s.program).line++;}});t.after(()=>next.close());await next.open();
+  assert.match(statusText(next),/revision changed/);
+  await next.change("Signal","gain");assert.equal(Number(next.control("End").value),2);await assert.rejects(next.api.commit(),/Stale/);
+  assert.deepEqual(kept(store).map(d=>d.slots.v1.edits.length),[1]);
+});
+
+test("the newer of two drafts for one place stays with the program",async t=>{
+  const store=new Map(), pair=(mine,by,hash) => (o,sites) => {
+    sites.push(...again(sites,100));lower(by,hash)(o,sites);
+    if(mine) lower(100,hash)({program:o.program,signals:o.signals},[]);
+    o.signals.gain.fields={to:1};
+  };
+  const open=async(mine,by,opts={})=>{const r=fixture({store,source:pair(mine,by,by ? nextSHA : sha),...opts});t.after(()=>r.close());await r.open();return r;};
+  // An older tab stays open and writes its draft again.
+  const tab=await open(1,0);await edit(tab,{v1:4});
+  await edit(await open(1,3),{v1:3});
+  await edit(tab,{v1:2});assert.equal(store.size,2);
+  // Their order in the storage does not matter.
+  const turn=()=>{for(const entry of [...store].reverse()) {store.delete(entry[0]);store.set(...entry);}};turn();
+  // A page with the other program only is opened first, so it lists both.
+  assert.deepEqual(listed(await open(0,3)).map(l=>l[1]).sort(),["v1 · gain · to · 2","v1 · gain · to · 3"]);
+  for(const by of [3,6]){
+    if(by>3) turn();
+    const r=await open(1,by);await r.change("Signal","gain");assert.equal(Number(r.control("End").value),3);
+    assert.deepEqual(listed(r).map(l=>l[1]),["v1 · gain · to · 2"]);
+  }
+});
+
+test("a draft from an older version of the panel is listed if two programs have its ID",async t=>{
+  // The older panel kept the old line after its own save, so the draft can name the line of the first program now.
+  const store=new Map(), pair=mine=>(o,sites)=>{
+    sites.push(...again(sites,100));if(mine) lower(100,sha)({program:o.program,signals:o.signals},[]);
+  };
+  const open=async mine=>{const r=fixture({store,source:pair(mine)});t.after(()=>r.close());await r.open();return r;};
+  await edit(await open(0),{v1:2});
+  const [[key,text]]=store, {place,page,...old}=JSON.parse(text);store.set(key,JSON.stringify(old));
+  for(const mine of [0,1]) {
+    const r=await open(mine);assert.deepEqual(listed(r),[["1 unsaved edit without a program: studio, a.go:5","v1 · gain · to · 2"]]);
+    await r.change("Signal","gain");assert.equal(Number(r.control("End").value),1);await r.api.commit();assert.deepEqual(written(r),[]);
+  }
+});
+
+test("a draft from an older version of the panel stays with the only program on its line",async t=>{
+  const store=new Map(), first=fixture({store});t.after(()=>first.close());await first.open();await edit(first,{v1:2});first.close();
+  const [[key,text]]=store, {place,...old}=JSON.parse(text);store.set(key,JSON.stringify(old));
+  // The editor changed another part of the file.
+  const next=fixture({store,source:lower(0)});t.after(()=>next.close());await next.open();
+  assert.match(statusText(next),/revision changed/);assert.deepEqual(listed(next),[]);
+  await next.change("Signal","gain");assert.equal(Number(next.control("End").value),2);
+});
+
+test("a new draft knows its place when the number of programs with its ID has changed",async t=>{
+  const store=new Map(), twice=(o,sites)=>{sites.push(...again(sites,100));};
+  const two=fixture({store,source:twice});t.after(()=>two.close());await two.open();two.close();
+  const r=fixture({store});t.after(()=>r.close());await r.open();await edit(r,{v2:3,v1:2});await r.api.commit();r.close();
+  const next=fixture({store,source:lower(1)});t.after(()=>next.close());await next.open();
+  assert.deepEqual(listed(next),[]);await next.api.useSlot("v2");await next.change("Signal","gain");
+  assert.equal(Number(next.control("End").value),3);
+});
+
+test("a program that is closed before its source arrives does not write over a draft that just moved",async t=>{
+  const store=new Map(), r=fixture({store});t.after(()=>r.close());await r.open();await edit(r,{v2:3});r.close();
+  const next=fixture({store,source:lower(1)});t.after(()=>next.close());
+  const twin=addRoot(t,next,"studio",0), {fetch}=next.ctx, waiting=[];
+  next.ctx.fetch=url=>new Promise(done=>waiting.push(()=>done(fetch(url))));
+  const first=next.api.select(next.root);await frame();const second=next.api.select(twin);await frame();await frame();
+  assert.equal(waiting.length,2);waiting[0]();await frame();await frame();
+  next.api.dispose();assert.equal(kept(store).length,1);waiting[1]();await Promise.allSettled([first,second]);next.close();
+  const last=fixture({store,source:lower(1)});t.after(()=>last.close());await last.open();
+  await last.api.useSlot("v2");await last.change("Signal","gain");assert.equal(Number(last.control("End").value),3);
+});
+
+test("a draft that another tab changed is read again when its program is opened",async t=>{
+  const store=new Map(), source=(o,sites)=>{sites.push(...again(sites,100));}, r=fixture({store,source});t.after(()=>r.close());
+  const below=fixture({store,source(o,sites){source(o,sites);lower(100,sha)({program:o.program,signals:o.signals},[]);}});t.after(()=>below.close());
+  await below.open();await edit(below,{v1:2});
+  const root=r.document.createElement("section");
+  for(const name of ["program","origins"]) root.setAttribute("data-gosx-motion-"+name,below.root.getAttribute("data-gosx-motion-"+name));
+  r.document.body.append(root);r.m.mountPrograms(root);t.after(()=>r.m.disposePrograms(root));
+  await r.open();await edit(below,{v1:5});
+  await r.api.select(root);await r.change("Signal","gain");assert.equal(Number(r.control("End").value),5);
+});
+
+test("a draft belongs to the page on which its program was opened",async t=>{
+  const r=fixture();t.after(()=>r.close());await r.open();await edit(r,{v1:2});
+  // The address changes before the panel hears of the new page.
+  r.run('location.pathname="/about"');r.document.dispatchEvent({type:"gosx:navigate"});
+  assert.equal(r.draft().page,"/");
+});
+
+// motion.NewProgram("studio") is on line 5 and motion.NewProgram(id) on line 105. A loop runs
+// the signal lines for both, but the source shows only the first one.
+function computedTwin(t,r,inline) {
+  const root=r.document.createElement("section"), origins=JSON.parse(r.root.getAttribute("data-gosx-motion-origins"));
+  origins.program.line=105;
+  if(inline) for(const s of r.sites.filter(s=>s.signalId)) origins.signals[s.signalId].fields=copy(s.fields);
+  root.setAttribute("data-gosx-motion-program",r.root.getAttribute("data-gosx-motion-program"));
+  root.setAttribute("data-gosx-motion-origins",JSON.stringify(origins));
+  r.document.body.append(root);r.m.mountPrograms(root);t.after(()=>r.m.disposePrograms(root));
+  return root;
+}
+const written = r => r.requests.filter(q=>q.init).map(q=>JSON.parse(q.init.body).edits.map(e=>e.value));
+
+test("a program without a known place never writes to the lines of another one",async t=>{
+  for(const inline of [false,true]) for(const computedFirst of [false,true]) {
+    const name=(inline ? "with" : "without")+" fields on the page, "+(computedFirst ? "it" : "the other one")+" saves first";
+    const store=new Map(), r=fixture({store});t.after(()=>r.close());
+    const twin=computedTwin(t,r,inline);served(r);await r.open();await r.api.select(twin);
+    const save=async(root,value)=>{await r.api.select(root);await edit(r,{v1:value});await r.api.commit();};
+    if(computedFirst) await save(twin,9);
+    await save(r.root,2);
+    await r.api.select(twin);
+    await r.change("Signal","keys");await r.change("Key",1);await r.change("Key value","[7,7,7]");
+    assert.match(statusText(r),/^Preview only/,name);await r.api.commit().catch(()=>{});
+    assert.deepEqual(written(r),[[2]],name);r.close();
+    // The save put a copy of the last key before it, so the edit would now name the wrong one.
+    const next=fixture({store,source(o,sites){
+      lower(0,nextSHA)(o,sites);o.program.line=105;
+      if(inline) for(const s of sites.filter(s=>s.signalId)) o.signals[s.signalId].fields=copy(s.fields);
+    }});t.after(()=>next.close());
+    await next.open();await next.api.commit().catch(()=>{});assert.deepEqual(written(next),[],name);
+  }
+});
+
+test("an edit from before its program lost its place is kept and not written",async t=>{
+  // The ID was a literal when the edit was made, and motion.NewProgram(id) has the same line now.
+  const store=new Map(), pair=by=>(o,sites)=>{sites.push(...again(sites,100));lower(100,by)({program:o.program,signals:o.signals},[]);for(const s of sites) s.sha256=by;};
+  const first=fixture({store,source:pair(sha)});t.after(()=>first.close());await first.open();await edit(first,{v1:2});
+  assert.deepEqual(kept(store).map(d=>d.place),[[1,2]]);first.close();
+  for(const now of [sha,nextSHA]) {
+    const next=fixture({store,source(o,sites){pair(now)(o,sites);sites.splice(sites.findIndex(s=>s.program && s.line===105),1);}});t.after(()=>next.close());
+    await next.open();assert.match(statusText(next),/revision changed/);
+    await assert.rejects(next.api.commit(),/Stale/);assert.deepEqual(written(next),[]);
+    assert.equal(kept(store).length,1);next.close();
+  }
+});
+
+test("a scene node saved from a program without a place leaves the other drafts fresh",async t=>{
+  // The page gets no line for motion.NewProgram(id) or &motion.Program{}, but its nodes can be saved.
+  const store=new Map(), full=fixture(), r=fixture({store,source(o){
+    o.program={editable:false};for(const id of Object.keys(o.signals)) o.signals[id]={editable:false};
+  }});t.after(()=>{r.close();full.close();});
+  const intro=addRoot(t,{...r,root:full.root},"intro",100);introSource(r);sceneInput(r);
+  await r.open();await r.api.select(intro);await edit(r,{v1:5});
+  await r.api.select(r.root);await r.pick(r.canvas,300,150);await drag(r,handle(r,"x"),20,0);await r.api.commit();
+  assert.equal(written(r)[0].length,1);r.close();
+  const next=fixture({store,program:named(full,"intro"),source:lower(100,nextSHA)});t.after(()=>next.close());await next.open();
+  assert.equal(statusText(next),"");await next.api.commit();assert.deepEqual(written(next),[[5]]);
+});
+
+test("a draft without a place that was opened on another revision does not change its program",async t=>{
+  // Drafts of older panels have no place. The second program had line 105, where the first one is for a while.
+  const pair=(by,hash)=>(o,sites)=>{sites.push(...again(sites,100));lower(by,hash)(o,sites);};
+  const second=(o,sites)=>{pair(0,sha)(o,sites);lower(100,sha)({program:o.program,signals:o.signals},[]);};
+  const store=new Map(), first=fixture({store,source:second});t.after(()=>first.close());
+  await first.open();await edit(first,{v1:2});first.close();
+  for(const [key,text] of store) {const d=JSON.parse(text);delete d.place;store.set(key,JSON.stringify(d));}
+  const moved=fixture({store,source:pair(100,nextSHA)});t.after(()=>moved.close());await moved.open();moved.close();
+  const back=fixture({store,source:pair(0,sha)});t.after(()=>back.close());await back.open();
+  await back.api.commit().catch(()=>{});assert.deepEqual(written(back),[]);
+  assert.equal(kept(store).length,1);
+});
+
+// if wide { p.Tween("gain", …) } else { p.Tween("gain", …) }: lines 11 and 31 belong to one program,
+// and the page runs one of them.
+const branch=(wide,by=0,hash=sha,id="gain")=>(o,sites)=>{
+  const i=sites.findIndex(s=>s.signalId===id);sites.splice(i+1,0,{...sites[i],line:31});
+  if(wide) o.signals[id].line=31;
+  lower(by,hash)(o,sites);
+};
+const lines=store=>kept(store).flatMap(d=>Object.values(d.slots).flatMap(s=>s.edits.map(e=>[e.line,e.value])));
+
+test("an edit stays with its branch when the page runs the other one",async t=>{
+  // A .gsx file can have both branches on one line.
+  const oneLine=wide=>(o,sites)=>{branch(wide)(o,sites);for(const s of [o.signals.gain,...sites]) if(s.line===31) {s.line=11;s.column=40;}};
+  for(const source of [branch,oneLine]) {
+    const store=new Map(), open=async wide=>{const r=fixture({store,source:source(wide)});t.after(()=>r.close());await r.open();return r;};
+    const narrow=await open(false);await edit(narrow,{v1:2});narrow.close();
+    const wide=await open(true);
+    assert.match(statusText(wide),/revision changed/);await assert.rejects(wide.api.commit(),/Stale/);
+    assert.deepEqual(written(wide),[]);wide.close();
+    assert.deepEqual(lines(store),[[11,2]]);
+    const again=await open(false);assert.equal(statusText(again),"");await again.api.commit();
+    assert.deepEqual(JSON.parse(again.requests.find(q=>q.init).init.body).edits.map(e=>[e.line,e.column,e.value,e.place]),[[11,3,2,undefined]]);
+  }
+});
+
+test("edits of two branches stay apart when a save moves one to the old line of the other",async t=>{
+  for(const both of [false,true]) {
+    const store=new Map(), open=async(...args)=>{const r=fixture({store,source:branch(...args)});t.after(()=>r.close());await r.open();return r;};
+    if(both) {const narrow=await open(false);await edit(narrow,{v1:3});narrow.close();}
+    // Another program on the page of the wide branch saves 20 new lines above both branches.
+    const r=await open(true), intro=addRoot(t,r,"intro",100);introSource(r);await edit(r,{v1:2});
+    await r.api.select(intro);await edit(r,{v1:5});await r.api.commit();r.close();
+    const narrow=await open(false,20,nextSHA);
+    assert.match(statusText(narrow),/revision changed/);narrow.close();
+    assert.deepEqual(lines(store),both ? [[31,3],[31,2]] : [[31,2]]);
+    const wide=await open(true,20,nextSHA);
+    if(both) {assert.match(statusText(wide),/revision changed/);assert.deepEqual(lines(store),[[31,3],[51,2]]);continue;}
+    assert.equal(statusText(wide),"");await wide.api.commit();
+    assert.deepEqual(JSON.parse(wide.requests.find(q=>q.init).init.body).edits.map(e=>[e.line,e.value]),[[51,2]]);
+  }
+});
+
+test("a recipe without a line on this page does not take the lines of its edits",async t=>{
+  const store=new Map(), first=fixture({store,stagger:true});t.after(()=>first.close());await first.open();
+  await first.change("Signal","keys");await first.change("Delay (s)",.5);first.close();
+  const [[key,text]]=store, d=JSON.parse(text), [e]=d.slots.v1.edits;
+  d.slots.v1.edits.push({...e,line:21,value:.75,motion:{...e.motion,signalId:"gain"}});store.set(key,JSON.stringify(d));
+  // The delay is no literal now, so the page gets the tracks of the recipe without a line.
+  const next=fixture({store,stagger:true,source(o,sites){
+    o.stagger=["keys","gain"].map(signalId=>({editable:false,trackIds:[5,3,1],signalId}));lower(0)(o,sites);
+  }});t.after(()=>next.close());await next.open();
+  assert.match(statusText(next),/revision changed/);
+  assert.deepEqual(lines(store),[[20,.5],[21,.75]]);
+});
+
+test("a save or a first look at a program does not undo what another tab did",async t=>{
+  // Two programs with different IDs: this tab saves the first one.
+  const store=new Map(), r=fixture({store});t.after(()=>r.close());
+  const intro=addRoot(t,r,"intro",100);introSource(r);await r.open();await r.api.select(intro);await r.api.select(r.root);
+  const tab=fixture({store,program:named(r,"intro"),source:lower(100,sha)});await tab.open();await edit(tab,{v1:7});tab.close();
+  await edit(r,{v1:2});await r.api.commit();r.close();
+  const next=fixture({store,program:named(r,"intro"),source:lower(101,nextSHA)});t.after(()=>next.close());await next.open();
+  assert.equal(statusText(next),"");await next.change("Signal","gain");assert.equal(Number(next.control("End").value),7);
+  // Two programs with one ID: this tab looked at the second one and opens the first one later.
+  const pair=mine=>(o,sites)=>{sites.push(...again(sites,100));if(mine) lower(100,sha)({program:o.program,signals:o.signals},[]);};
+  const both=new Map(), one=fixture({store:both,source:pair(0)});t.after(()=>one.close());
+  const second=addRoot(t,one,"studio",100);one.window.__gosx_inspector.open();await one.api.select(second);await one.api.dispose();
+  const other=fixture({store:both,source:pair(1)});await other.open();await edit(other,{v1:7});other.close();
+  await one.api.select(one.root);assert.deepEqual(kept(both).map(d=>d.slots.v1.edits[0].value),[7]);
+});
+
+test("a changed list of keys takes no key of another version of the source",async t=>{
+  const base=[0,.4,1].map(at=>({at,value:[at,at,at]}));
+  for(const list of [true,false]) {
+  const store=new Map(), r=fixture({store,program:keysProgram(base)});t.after(()=>r.close());sceneInput(r);await r.open();
+  if(list) await insertKey(r,500);else {await r.change("Signal","keys");await r.change("Key",1);await r.change("Key value","[5,5,5]");}
+  r.close();const before=lines(store).map(l=>l[1]);
+  // The editor adds a key, so key 2 on the screen is not key 2 of the list.
+  const changed=[base[0],{at:.25,value:[.25,.25,.25]},base[1],base[2]];
+  const next=fixture({store,program:keysProgram(changed),source:lower(0)});t.after(()=>next.close());sceneInput(next);await next.open();
+  await next.change("Signal","keys");await next.change("Key",1);await next.change("Key value","[9,9,9]");
+  assert.match(statusText(next),/another version of the source/);assert.deepEqual(lines(store).map(l=>l[1]),before);
+  await insertKey(next,700);assert.match(statusText(next),/another version of the source/);assert.deepEqual(lines(store).map(l=>l[1]),before);
+  await next.button("Discard slot");await next.change("Key",1);await next.change("Key value","[9,9,9]");
+  assert.deepEqual(kept(store).map(d=>d.slots.v1.edits.map(e=>[e.field,e.baseSha256])),[[["frames[1].value",nextSHA]]]);
+  }
+});
+
+test("the second try of a save leaves the edits alone that were made after it",async t=>{
+  const base=[0,1].map(at=>({at,value:[2,1,0]}));
+  for(const undone of [false,true]) {
+    const store=new Map(), r=fixture({store,program:keysProgram(base)});t.after(()=>r.close());sceneInput(r);await r.open();
+    await insertKey(r,500);let answer;const write=r.respond;r.respond=body=>{answer=write(body);throw Error("response lost");};
+    await assert.rejects(r.api.commit(),/response lost/);r.close();
+    // The source has the new key, or one more from the editor. The person changes that one in another slot.
+    const [saved]=kept(store)[0].slots.v1.edits, now=copy(base);now.splice(saved.index,0,...copy(saved.value));
+    if(undone) now.splice(1,0,{at:.25,value:[2,1,0]});
+    const hash=undone ? "c".repeat(64) : nextSHA;
+    const next=fixture({store,program:keysProgram(now),source:lower(0,hash)});t.after(()=>next.close());await next.open();
+    await next.change("Signal","keys");await next.change("Key",1);await next.change("Key value","[9,9,9]");
+    assert.match(statusText(next),/another version of the source\. Try the last save again first/);
+    await next.api.useSlot("v2");await next.change("Key",1);await next.change(outgoing,"[0.2,0,0.5,1]");
+    next.respond=()=>answer;await next.api.useSlot("v1");await next.api.commit();
+    assert.deepEqual(kept(store).map(d=>d.slots.v2.edits.map(e=>[e.field,e.baseSha256])),[[["frames[1].ease",hash]]]);
+    if(undone) continue;
+    next.respond=write;await next.api.useSlot("v2");await next.api.commit();
+    assert.deepEqual(JSON.parse(next.requests.findLast(q=>q.init).init.body).edits.map(e=>[e.field,e.baseSha256]),[["frames[1].ease",nextSHA]]);
+  }
+});
+
+test("a slow read of a program that is not open any more does not move drafts",async t=>{
+  const pair=(by,hash)=>(o,sites)=>{sites.push(...again(sites,1));lower(by,hash)(o,sites);};
+  const store=new Map(), first=fixture({store,source:pair(0,sha)});t.after(()=>first.close());await first.open();await edit(first,{v1:7});first.close();
+  // One more line above both. The second program is opened and left while its source is on the way.
+  const r=fixture({store,source:pair(1,nextSHA)}), other=addRoot(t,r,"studio",1), {fetch}=r.ctx;t.after(()=>r.close());
+  let arrive;r.ctx.fetch=()=>new Promise(done=>{arrive=()=>done(fetch("http://dev.test/gosx/dev/studio/origins?file=a.go&program=studio"));});
+  r.window.__gosx_inspector.open();const slow=r.api.select(other);await waitFor(()=>arrive);
+  r.ctx.fetch=async()=>ok({},409);await r.api.select(r.root);arrive();await slow;await frame();r.close();
+  const next=fixture({store,source:pair(1,nextSHA)});t.after(()=>next.close());await next.open();
+  await next.change("Signal","gain");assert.equal(Number(next.control("End").value),7);
+});
+
+test("the panel says so when a moved draft does not fit into the storage",async t=>{
+  const store=new Map(), pair=mine=>(o,sites)=>{sites.push(...again(sites,100));if(mine) lower(100,sha)({program:o.program,signals:o.signals},[]);};
+  for(const mine of [0,1]) {const r=fixture({store,source:pair(mine)});t.after(()=>r.close());await r.open();await edit(r,{v1:10+mine});r.close();}
+  // A third program with the ID, so both drafts are listed under longer names.
+  const size=()=>[...store].reduce((n,[k,v])=>n+k.length+v.length,0), full=size();
+  const next=fixture({store,source(o,sites){pair(0)(o,sites);sites.push({...sites.at(-1),line:205});lower(0)(o,sites);}});t.after(()=>next.close());
+  next.window.localStorage.setItem=(k,v)=>{
+    if(size()-(store.has(k) ? k.length+store.get(k).length : 0)+k.length+v.length>full) throw new DOMException("Full","QuotaExceededError");
+    store.set(k,v);
+  };
+  await next.open();
+  assert.match(statusText(next),/held in memory/);
+  assert.deepEqual(listed(next).map(l=>l[1]).sort(),["v1 · gain · to · 10","v1 · gain · to · 11"]);
+});
+
+test("the edit of a program that the page does not run is listed next to one with the same ID",async t=>{
+  const store=new Map(), pair=mine=>(o,sites)=>{sites.push(...again(sites,100));if(mine) lower(100,sha)({program:o.program,signals:o.signals},[]);};
+  const first=fixture({store,source:pair(1)});t.after(()=>first.close());await first.open();await edit(first,{v1:7});first.close();
+  const next=fixture({store,source:pair(0)});t.after(()=>next.close());await next.open();
+  assert.deepEqual(listed(next),[["1 unsaved edit without a program: studio, a.go:105","v1 · gain · to · 7"]]);
+  // It is not listed while its program is on the page, also before that program is opened.
+  const both=fixture({store,source:pair(0)});t.after(()=>both.close());addRoot(t,both,"studio",100);await both.open();
+  assert.deepEqual(listed(both),[]);
+});
+
+test("an older tab that looks at a program does not take the draft that has its line now",async t=>{
+  const pair=(mine,by,hash)=>(o,sites)=>{sites.push(...again(sites,100));lower(by,hash)(o,sites);if(mine) lower(100,hash)({program:o.program,signals:o.signals},[]);};
+  const store=new Map(), tab=fixture({store,source:pair(0,0,sha)});t.after(()=>tab.close());
+  const second=addRoot(t,tab,"studio",100);await tab.open();await tab.api.dispose();
+  // 100 new lines above: the first program is where the second one was.
+  const first=fixture({store,source:pair(0,100,nextSHA)});await first.open();await edit(first,{v1:7});first.close();
+  tab.ctx.fetch=async()=>ok({},409);await tab.api.select(second);tab.close();
+  for(const mine of [0,1]) {
+    const next=fixture({store,source:pair(mine,100,nextSHA)});t.after(()=>next.close());await next.open();
+    await next.change("Signal","gain");assert.equal(Number(next.control("End").value),mine ? 1 : 7);next.close();
+  }
+});
+
+test("a key edit stays with its branch when the person changes the keys of the other one",async t=>{
+  for(const list of [false,true]) for(const insert of [false,true]) {
+    const store=new Map(), open=async wide=>{const r=fixture({store,source:branch(wide,0,sha,"keys")});t.after(()=>r.close());sceneInput(r);await r.open();return r;};
+    const value=async (r,v)=>{await r.change("Signal","keys");await r.change("Key",1);await r.change("Key value",v);};
+    const wide=await open(true);if(list) await insertKey(wide,500);else await value(wide,"[5,5,5]");wide.close();
+    const before=lines(store), narrow=await open(false);
+    if(insert) await insertKey(narrow,700);else await value(narrow,"[9,9,9]");
+    assert.match(statusText(narrow),/another version of the source\. Discard/);assert.deepEqual(lines(store),before);
+  }
+});
+
+test("the edit of one branch stays out of the other one after the second try of a save",async t=>{
+  const store=new Map(), both=(wide,by,hash)=>branch(wide,by,hash), open=async(...args)=>{const r=fixture({store,source:both(...args)});t.after(()=>r.close());sceneInput(r);await r.open();return r;};
+  const wide=await open(true,0,sha);await wide.api.useSlot("v2");await wide.change("Signal","gain");await wide.change("End",7);
+  await wide.api.useSlot("v1");await insertKey(wide,500);
+  let answer;const write=wide.respond;wide.respond=body=>{answer=write(body);throw Error("response lost");};
+  await assert.rejects(wide.api.commit(),/response lost/);wide.close();
+  // The save put 20 lines above both branches, so the other branch has the old line of the edit.
+  const narrow=await open(false,20,nextSHA);const again=narrow.respond;narrow.respond=()=>answer;await narrow.api.commit();narrow.respond=again;
+  await narrow.api.useSlot("v2");await assert.rejects(narrow.api.commit(),/Stale/);
+  assert.equal(written(narrow).length,1);assert.deepEqual(lines(store).map(l=>l[1]),[7]);
+});
+
+test("the second try of a save of one branch does not show its key in the other one",async t=>{
+  const store=new Map(), open=async wide=>{const r=fixture({store,source:branch(wide,0,sha,"keys")});t.after(()=>r.close());sceneInput(r);await r.open();return r;};
+  const wide=await open(true);await insertKey(wide,500);
+  wide.respond=()=>{throw Error("network down");};await assert.rejects(wide.api.commit(),/network down/);wide.close();
+  const narrow=await open(false);await narrow.change("Signal","keys");
+  await narrow.api.commit();assert.deepEqual(kept(store),[]);
+  assert.deepEqual(narrow.control("Key").children.map(o=>o.textContent),["1 · 0","2 · 1"]);
+});
+
+test("the second try of a save does not make a page of a third version look current",async t=>{
+  const base=[0,1].map(at=>({at,value:[at,at,at]})), third="c".repeat(64);
+  const store=new Map(), r=fixture({store,program:keysProgram(base)});t.after(()=>r.close());await r.open();
+  await r.change("Signal","keys");await r.change("Key",0);await r.change("Key value","[5,5,5]");
+  let answer;const write=r.respond;r.respond=body=>{answer=write(body);throw Error("response lost");};
+  await assert.rejects(r.api.commit(),/response lost/);r.close();
+  // The editor adds a key. This page shows it, and then the editor takes it away again.
+  const next=fixture({store,program:keysProgram([base[0],{at:.25,value:[1,1,1]},base[1]]),source:lower(0,third)});t.after(()=>next.close());
+  const {fetch}=next.ctx;let now=third;
+  next.ctx.fetch=(url,init)=>init || new URL(url).searchParams.get("revision")===now ? fetch(url,init) : ok({},409);
+  await next.open();now=nextSHA;const again=next.respond;next.respond=()=>answer;await next.api.commit();next.respond=again;
+  assert.match(statusText(next),/^Saved 1 source edits.*Reload before saving/);
+  await next.api.dispose();await next.api.select(next.root);
+  await next.change("Signal","keys");await next.change("Key",1);await next.change("Key value","[9,9,9]");
+  await next.api.commit().catch(()=>{});assert.equal(written(next).length,1);
+});
+
+test("the second try of a save does not change what a later edit expects",async t=>{
+  // The source has 6 since the lost save, and the page knows that.
+  const store=new Map(), third="c".repeat(64), values=[[0,0,0],[6,6,6]], frames=values.map((value,at)=>({at,value}));
+  for(const [signal,labels,lost,shown] of [["gain",["End"],2,6],["keys",["Key value"],"[5,5,5]",[6,6,6]]]) for(const list of signal==="keys" ? [false,true] : [false]) {
+    store.clear();const change=async(r,v)=>{await r.change("Signal",signal);if(signal==="keys") await r.change("Key",1);await r.change(labels[0],v);};
+    const r=fixture({store});t.after(()=>r.close());await r.open();await change(r,lost);
+    let answer;const write=r.respond;r.respond=body=>{answer=write(body);throw Error("response lost");};
+    await assert.rejects(r.api.commit(),/response lost/);const program=named(r,"studio");r.close();
+    program.signals.find(s=>s.id==="gain").to=6;program.signals.find(s=>s.id==="keys").frames=copy(frames);
+    const next=fixture({store,program,source:lower(0,third)});t.after(()=>next.close());sceneInput(next);await next.open();
+    await next.api.useSlot("v2");if(list) await insertKey(next,500);else await change(next,signal==="gain" ? 8 : "[8,8,8]");
+    next.respond=()=>answer;await next.api.useSlot("v1");await next.api.commit();
+    assert.deepEqual(kept(store).map(d=>d.slots.v2.edits.map(e=>e.expected)),[[list ? frames : shown]],signal+" "+list);
+  }
+});
+
+test("a draft is stale after another program saves the same field of their recipe",async t=>{
+  for(const {label,delay,stale} of [{label:"Delay (s)",delay:.5,stale:true},{label:"Origin index",delay:.5},{label:"End",delay:.25},
+    // The second program has a recipe of its own, so its delay is still the old one.
+    {label:"Delay (s)",delay:.25}]) {
+    const store=new Map(), r=fixture({store,stagger:true});t.after(()=>r.close());
+    const change=async(r,label,value)=>{await r.change("Signal",label==="End" ? "gain" : "keys");await r.change(label,value);};
+    const other=fixture({store,stagger:true,program:named(r,"intro"),source:lower(0,sha)});await other.open();await change(other,label,.75);other.close();
+    await r.open();await change(r,label==="End" ? label : "Delay (s)",.5);await r.api.commit();r.close();
+    const next=fixture({store,stagger:true,program:named(r,"intro"),source(o,sites){
+      lower(0)(o,sites);o.stagger[0].sha256=nextSHA;sites.find(s=>s.recipe).fields["stagger.delay"]=delay;
+    }});
+    t.after(()=>next.close());await next.open();
+    if(stale) {assert.match(statusText(next),/revision changed/);await assert.rejects(next.api.commit(),/Stale/);}
+    else {assert.equal(statusText(next),"",label);await next.api.commit();assert.deepEqual(written(next),[[.75]]);}
+  }
+});
+
+test("a save in a file without lines of the other programs does not block them",async t=>{
+  const r=fixture();t.after(()=>r.close());const intro=addRoot(t,r,"intro",100);introSource(r);sceneInput(r);r.obj.sourceFile="scene.gsx";
+  const revisions=["b","c"].map(c=>c.repeat(64));
+  const move=async root=>{
+    await r.api.select(root);await r.pick(r.canvas,300,150);await drag(r,handle(r,"x"),20,0);
+    now=revisions[0];r.respond=saved(revisions.shift(),"scene.gsx");await r.api.commit();
+  };
+  const {fetch}=r.ctx;let now=sha;
+  r.ctx.fetch=(url,init)=>{
+    const q=new URL(url,"http://dev.test/").searchParams;
+    if(q.get("field")==="pose") return ok({value:{Position:[0,0,0],Rotation:[0,0,0],Scale:[1,1,1]},revision:now});
+    return !init && q.get("file")==="scene.gsx" && q.has("revision") && q.get("revision")!==now ? ok({},409) : fetch(url,init);
+  };
+  await r.open();
+  // The scene belongs to both programs. This fixture gives it to one after the other.
+  await move(r.root);await r.api.dispose();intro.append(r.mount);await move(intro);await r.api.dispose();r.root.append(r.mount);
+  await r.api.select(r.root);assert.doesNotMatch(statusText(r),/Reload/);
+  await edit(r,{v1:7});r.respond=saved(nextSHA);await r.api.commit();assert.deepEqual(written(r).at(-1),[7]);
+});
+
+const sizeOf=store=>[...store].reduce((n,[k,v])=>n+k.length+v.length,0);
+function limit(r,store,full) {
+  r.window.localStorage.setItem=(k,v)=>{
+    if(sizeOf(store)-(store.has(k) ? k.length+store.get(k).length : 0)+k.length+v.length>full) throw new DOMException("Full","QuotaExceededError");
+    store.set(k,v);
+  };
+}
+test("a draft whose moved record does not fit into the storage is still there after a reload",async t=>{
+  for(const last of [null,"save","discard"]) {
+    const store=new Map(), first=fixture({store});t.after(()=>first.close());await first.open();await edit(first,{v2:8,v1:7});first.close();
+    const full=sizeOf(store), open=async(...args)=>{
+      const r=fixture({store,source:lower(...args)});t.after(()=>r.close());
+      limit(r,store,full);await r.open();await r.change("Signal","gain");return r;
+    };
+    const values=()=>kept(store).flatMap(d=>Object.values(d.slots).flatMap(s=>s.edits.map(e=>e.value)));
+    for(const args of [[1000],[1000],[0,sha]]) {
+      const r=await open(...args);assert.equal(Number(r.control("End").value),7);r.close();assert.deepEqual(values(),[7,8]);
+    }
+    // What is saved or discarded does not come back.
+    if(!last) continue;
+    const r=await open(1000,sha);
+    if(last==="save") await r.api.commit();else await r.button("Discard slot");
+    r.close();assert.deepEqual(values(),[8]);
+    const next=await open(1000,last==="save" ? nextSHA : sha);assert.equal(Number(next.control("End").value),1);
+    await next.api.useSlot("v2");assert.equal(Number(next.control("End").value),8);assert.equal(statusText(next).includes("revision"),false);
+  }
+});
+
+test("a listed draft can be discarded while the browser blocks the storage",async t=>{
+  const r=fixture();t.after(()=>r.close());const intro=addRoot(t,r,"intro",100);introSource(r);
+  Object.defineProperty(r.window,"localStorage",{get(){throw new DOMException("The operation is insecure.","SecurityError");}});
+  await r.open();await r.api.select(intro);await edit(r,{v1:7});await r.api.select(r.root);
+  r.m.disposePrograms(intro);intro.remove();r.notify(r.document.body,{type:"childList",target:r.document.body,addedNodes:[],removedNodes:[intro]});await frame();
+  assert.equal(listed(r).length,1);await r.button("Discard these edits");assert.deepEqual(listed(r),[]);
+});
+
+test("a draft moves with its program when the source can be read at the second try",async t=>{
+  const store=new Map(), first=fixture({store});t.after(()=>first.close());await first.open();await edit(first,{v1:7});first.close();
+  const next=fixture({store,source:lower(1)});t.after(()=>next.close());const {fetch}=next.ctx;
+  next.ctx.fetch=async()=>{throw Error("network down");};await next.open();await next.api.dispose();
+  next.ctx.fetch=fetch;await next.api.select(next.root);
+  await next.change("Signal","gain");assert.equal(Number(next.control("End").value),7);assert.deepEqual(lines(store),[[12,7]]);
+});
+
+test("an older tab does not move a draft again",async t=>{
+  const store=new Map(), tab=fixture({store});t.after(()=>tab.close());const intro=addRoot(t,tab,"intro",100);introSource(tab);
+  await tab.open();await edit(tab,{v1:7});await tab.api.select(intro);
+  const next=fixture({store,source:lower(50)});t.after(()=>next.close());await next.open();next.close();
+  const key=next.storageKey();assert.ok(kept(store).length===1 && key);
+  await tab.api.select(tab.root);await tab.api.dispose();assert.equal(JSON.parse(store.get(key)).slots.v1.edits[0].value,7);
+});
+
+test("a save that a reload finds in the source leaves the program editable",async t=>{
+  // The draft has no number, as in an older panel, and the first read of the source fails.
+  const store=new Map(), r=fixture({store});t.after(()=>r.close());await r.open();await edit(r,{v1:2});
+  let answer;const write=r.respond;r.respond=body=>{answer=write(body);throw Error("response lost");};
+  await assert.rejects(r.api.commit(),/response lost/);r.close();
+  for(const [key,text] of store) {const d=JSON.parse(text);delete d.place;store.set(key,JSON.stringify(d));}
+  const program=named(r,"studio");program.signals.find(s=>s.id==="gain").to=2;
+  const next=fixture({store,program,source:lower(0)});t.after(()=>next.close());const {fetch}=next.ctx, save=next.respond;
+  next.ctx.fetch=async()=>{throw Error("network down");};await next.open();
+  next.ctx.fetch=fetch;next.respond=()=>answer;await next.api.commit();next.respond=save;
+  await edit(next,{v1:3});await next.api.commit();assert.deepEqual(written(next).at(-1),[3]);
+});
+
+test("an edit from an older version of the panel does not move to the other branch",async t=>{
+  const store=new Map(), open=async wide=>{const r=fixture({store,source:branch(wide)});t.after(()=>r.close());await r.open();return r;};
+  const wide=await open(true);await edit(wide,{v1:2});wide.close();
+  for(const [key,text] of store) {const d=JSON.parse(text);delete d.place;delete d.slots.v1.edits[0].place;store.set(key,JSON.stringify(d));}
+  const narrow=await open(false);assert.match(statusText(narrow),/revision changed/);await assert.rejects(narrow.api.commit(),/Stale/);
+  assert.deepEqual(written(narrow),[]);assert.deepEqual(lines(store),[[31,2]]);
+});
+
+test("the keys of a signal with two branches do not block the keys of another signal",async t=>{
+  const program=keysProgram([0,1].map(at=>({at,value:[at,at,at]})));program.signals.push({...copy(program.signals[1]),id:"more"});
+  const r=fixture({program,source:branch(true,0,sha,"keys")});t.after(()=>r.close());await r.open();
+  for(const id of ["keys","more"]) {await r.change("Signal",id);await r.change("Key",1);await r.change("Key value","[5,5,5]");}
+  assert.equal(statusText(r),"");await r.api.commit();assert.deepEqual(written(r),[[[5,5,5],[5,5,5]]]);
+});
+
+// The page shows one of several programs with the same ID, each 100 lines below the one before.
+const row=(count,mine,by=0,hash=sha)=>(o,sites)=>{
+  const one=[...sites];for(let n=1;n<count;n++) sites.push(...again(one,n*100).map(s=>s.program ? s : {...s,owner:n}));
+  lower(by,hash)(o,sites);if(mine) lower(mine*100,hash)({program:o.program,signals:o.signals},[]);
+};
+test("a draft that does not fit into the storage leaves the record that has its old name",async t=>{
+  const store=new Map();
+  for(const mine of [1,2,0]) {const r=fixture({store,source:row(3,mine)});await r.open();await edit(r,{v1:10+mine});r.close();}
+  // Each program is where the next one was, and the last draft does not fit, so all records stay as they are.
+  const next=fixture({store,source:row(3,0,100,nextSHA)});t.after(()=>next.close());
+  next.window.localStorage.setItem=(k,v)=>{if(k.includes(",305,")) throw new DOMException("Full","QuotaExceededError");store.set(k,v);};
+  await next.open();assert.deepEqual(lines(store).map(l=>l[1]).sort(),[10,11,12]);
+});
+
+test("a full storage keeps the drafts of two programs that moved",async t=>{
+  const store=new Map();
+  for(const mine of [0,1]) {const r=fixture({store,source:row(2,mine)});await r.open();await edit(r,{v1:7+mine});r.close();}
+  const full=sizeOf(store), values=()=>kept(store).map(d=>d.slots.v1.edits[0].value).sort();
+  const open=async(mine,size)=>{
+    const r=fixture({store,source:row(2,mine,1000)});t.after(()=>r.close());limit(r,store,size);
+    await r.open();await r.change("Signal","gain");assert.equal(Number(r.control("End").value),7+mine);return r;
+  };
+  for(const mine of [0,1]) {const r=await open(mine,full);r.close();assert.deepEqual(values(),[7,8]);}
+  for(const mine of [0,1]) {const r=await open(mine,Infinity);assert.equal(statusText(r),"");r.close();}
+  assert.deepEqual(lines(store).sort(),[[1011,7],[1111,8]]);
+});
+
+test("a record that cannot be put back does not take another one with it",async t=>{
+  for(const lost of [5,105]) {
+    const store=new Map();
+    for(const mine of [0,1]) {const r=fixture({store,source:row(2,mine)});await r.open();await edit(r,{v1:7+mine});r.close();}
+    const next=fixture({store,source:row(2,0,1000)}), {setItem}=next.window.localStorage;t.after(()=>next.close());
+    next.window.localStorage.setItem=(k,v)=>{if(!k.includes(`,${110-lost},`)) throw new DOMException("Full","QuotaExceededError");setItem(k,v);};
+    await next.open();assert.deepEqual(kept(store).map(d=>d.slots.v1.edits[0].value),[lost===5 ? 8 : 7]);
+  }
+});
+
+test("a full storage keeps a draft without a program whose old line has one",async t=>{
+  const store=new Map(), first=fixture({store});await first.open();await edit(first,{v1:7});first.close();
+  const full=sizeOf(store), open=async size=>{
+    // The person added a second program with the same ID in the editor.
+    const r=fixture({store,source:row(2,0,0,nextSHA)});t.after(()=>r.close());limit(r,store,size);await r.open();
+    assert.deepEqual(listed(r),[["1 unsaved edit without a program: studio, a.go:5","v1 · gain · to · 7"]]);
+    await r.change("Signal","gain");assert.equal(Number(r.control("End").value),1);return r;
+  };
+  for(let i=0;i<2;i++) {
+    // The other program looks at all drafts of the file again.
+    const r=await open(full);await r.api.select(addRoot(t,r,"studio",100));await r.api.select(r.root);
+    assert.equal(listed(r).length,1);r.close();assert.deepEqual(lines(store),[[11,7]]);
+  }
+  // An edit of the program on that line stays in memory and does not replace the record.
+  const r=await open(full);await r.change("End",9);assert.match(statusText(r),/held in memory/);assert.deepEqual(lines(store),[[11,7]]);
+  await r.api.dispose();await r.api.select(r.root);await r.change("Signal","gain");assert.equal(Number(r.control("End").value),9);r.close();
+  const last=await open(Infinity);assert.equal(statusText(last),"");assert.equal(store.size,2);
+});
+
+test("an edit that was held in memory is stored when a listed draft is discarded",async t=>{
+  for(const other of [false,true]) {
+    const store=new Map(), first=fixture({store});await first.open();await edit(first,{v1:7});first.close();
+    const r=fixture({store,source:row(2,0,0,nextSHA)}), second=addRoot(t,r,"studio",100);t.after(()=>r.close());
+    // There is room for one draft, and one without edits does not get it.
+    limit(r,store,sizeOf(store)+(other ? 40 : 30));await r.open();if(other) await r.api.select(second);
+    await edit(r,{v1:9});assert.match(statusText(r),/held in memory/);assert.deepEqual(lines(store),[[11,7]]);
+    await r.button("Discard these edits");assert.deepEqual([statusText(r),listed(r),lines(store)],["",[],[[other ? 111 : 11,9]]]);
+  }
+});
+
+test("a program whose lines moved opens while the storage takes nothing or is blocked",async t=>{
+  const store=new Map(), first=fixture({store});await first.open();await edit(first,{v1:7});first.close();
+  const full=fixture({store,source:lower(1,sha)});t.after(()=>full.close());limit(full,store,0);await full.open();
+  await full.change("Signal","gain");assert.equal(Number(full.control("End").value),7);assert.match(statusText(full),/held in memory/);
+  // The newer source comes with a part of the page.
+  const r=fixture();t.after(()=>r.close());
+  Object.defineProperty(r.window,"localStorage",{get(){throw new DOMException("The operation is insecure.","SecurityError");}});
+  await r.open();await edit(r,{v1:7});const second=addRoot(t,r,"studio",100,nextSHA);lower(100)({program:{},signals:{}},r.sites);
+  await r.api.select(second);await r.change("Signal","gain");assert.equal(Number(r.control("End").value),7);
+});
+
+test("an edit that was held in memory is stored when there is room and another program is opened",async t=>{
+  const store=new Map(), r=fixture({store,source:row(2,0)}), second=addRoot(t,r,"studio",100);t.after(()=>r.close());
+  limit(r,store,0);await r.open();await edit(r,{v1:7});assert.match(statusText(r),/held in memory/);assert.equal(store.size,0);
+  limit(r,store,Infinity);await r.api.select(second);assert.deepEqual([statusText(r),lines(store)],["",[[11,7]]]);
+});
+
+test("discarding a listed draft leaves what another tab stored",async t=>{
+  const store=new Map(), first=fixture({store});await first.open();await edit(first,{v1:7});first.close();
+  const r=fixture({store,source:row(2,0,0,nextSHA)}), second=addRoot(t,r,"studio",100);t.after(()=>r.close());
+  await r.open();await edit(r,{v1:8});await r.api.select(second);await edit(r,{v1:2});await r.api.commit();
+  const [key]=[...store].find(([,v])=>v.includes('"value":8'));store.set(key,store.get(key).replace('"value":8','"value":9'));
+  await r.button("Discard these edits");assert.deepEqual(lines(store),[[11,9]]);assert.equal(statusText(r),"Saved 1 source edits.");
+});
+
+test("a draft without edits that lost its number does not block the storage",async t=>{
+  const store=new Map();
+  for(const mine of [0,1]) {const r=fixture({store,source:row(2,mine)});await r.open();if(!mine) await edit(r,{v1:7});r.close();}
+  // The person added a third program with the same ID, and for a while the storage has no room for a longer name.
+  const r=fixture({store,source:row(3,0,0,nextSHA)}), second=addRoot(t,r,"studio",100), {setItem}=r.window.localStorage;t.after(()=>r.close());
+  r.window.localStorage.setItem=(k,v)=>{if(JSON.parse(k.slice(k.indexOf("["))).length>2) throw new DOMException("Full","QuotaExceededError");setItem(k,v);};
+  await r.open();assert.equal(listed(r).length,1);r.window.localStorage.setItem=setItem;
+  await r.api.select(second);await edit(r,{v1:9});assert.deepEqual(lines(store).sort(),[[11,7],[111,9]]);
+});
+
+test("a draft that stays where it is keeps its record in a storage that takes nothing more",async t=>{
+  const store=new Map(), first=fixture({store});await first.open();await edit(first,{v1:7});first.close();
+  const r=fixture({store});t.after(()=>r.close());limit(r,store,sizeOf(store)-10);await r.open();assert.deepEqual(lines(store),[[11,7]]);
+});
+
+test("a draft that was never stored leaves no record behind when its place is gone",async t=>{
+  const store=new Map(), r=fixture({store}), second=addRoot(t,r,"studio",100,nextSHA), sites=copy(r.sites);t.after(()=>r.close());
+  r.window.localStorage.setItem=(k,v)=>{if(String(v).length>100) throw new DOMException("Full","QuotaExceededError");store.set(k,String(v));};
+  await r.open();await edit(r,{v1:7});
+  // The second program came with a part of the page from a newer source.
+  row(2,0,0,nextSHA)({program:{},signals:{}},sites);r.ctx.fetch=()=>ok(sites);await r.api.select(second);
+  assert.equal(store.size,0);assert.deepEqual(listed(r),[["1 unsaved edit without a program: studio, a.go:5","v1 · gain · to · 7"]]);
+});
+
+test("an edit on an older page is listed when a new program has its line",async t=>{
+  for(const name of ["another tab opened the new program","the new source came with a part of the page"]) {
+    const store=new Map(), r=fixture({store}), newer=row(2,0,0,nextSHA);t.after(()=>r.close());await r.open();await r.api.dispose();
+    if(name.startsWith("another")) {const tab=fixture({store,source:newer});await tab.open();tab.close();}
+    else {
+      const second=addRoot(t,r,"studio",100,nextSHA), sites=copy(r.sites), {fetch}=r.ctx;newer({program:{},signals:{}},sites);
+      r.ctx.fetch=()=>ok(sites);await r.api.select(second);r.ctx.fetch=fetch;
+    }
+    await r.api.select(r.root);await edit(r,{v1:7});r.close();
+    const next=fixture({store,source:newer});t.after(()=>next.close());await next.open();
+    assert.deepEqual(listed(next),[["1 unsaved edit without a program: studio, a.go:5","v1 · gain · to · 7"]],name);
+  }
+});
+
+test("a program that its own save moved to the old line of another keeps its draft on the page",async t=>{
+  const store=new Map(), open=()=>{const r=fixture({store,source:row(2,1)});t.after(()=>r.close());return r;};
+  const r=open();await r.open();await edit(r,{v2:7,v1:2});
+  r.respond=()=>{throw Error("network down");};await assert.rejects(r.api.commit(),/network down/);r.close();
+  // The first read fails too. The second try puts 100 lines above both programs.
+  const next=open(), {fetch}=next.ctx, write=next.respond;next.ctx.fetch=async()=>{throw Error("network down");};await next.open();
+  next.ctx.fetch=fetch;next.respond=body=>{lower(100)({program:{},signals:{}},next.sites);return write(body);};
+  await next.api.commit();await next.api.dispose();await next.api.select(next.root);
+  await next.api.useSlot("v2");await next.change("Signal","gain");assert.equal(Number(next.control("End").value),7);
+});
+
+test("a program does not get the draft that another one on its line could not take along",async t=>{
+  const store=new Map(), first=fixture({store,source:row(2,1)});await first.open();await edit(first,{v1:7});first.close();
+  // The first program is where the second one was.
+  const next=fixture({store,source:row(2,0,100,sha)});t.after(()=>next.close());limit(next,store,sizeOf(store)-1);
+  await next.open();await next.change("Signal","gain");assert.equal(Number(next.control("End").value),1);assert.deepEqual(kept(store),[]);
+});
+
+test("a draft with an old name in a full storage is listed once and can be discarded",async t=>{
+  for(const room of [false,true]) {
+    const store=new Map(), first=fixture({store,source:row(2,0)});await first.open();await edit(first,{v1:7});first.close();
+    // Three programs have the ID now, and the page shows two of them.
+    const r=fixture({store,source:row(3,0,1000)}), second=addRoot(t,r,"studio",100);t.after(()=>r.close());limit(r,store,sizeOf(store));
+    await r.open();const [old]=store.keys();if(room) limit(r,store,Infinity);
+    await r.api.select(second);assert.equal(listed(r).length,1);assert.equal(kept(store).length,1);assert.equal(store.has(old),!room);
+    await r.button("Discard these edits");assert.deepEqual(listed(r),[]);assert.deepEqual(kept(store),[]);
+  }
+});
+
+test("an edit after the second try of a save fits a page that is newer than its answer",async t=>{
+  const store=new Map(), third="c".repeat(64), r=fixture({store});t.after(()=>r.close());await r.open();await edit(r,{v1:2});
+  let answer;const write=r.respond;r.respond=body=>{answer=write(body);throw Error("response lost");};
+  await assert.rejects(r.api.commit(),/response lost/);const program=named(r,"studio");r.close();
+  // The person adds a comment in the editor before the page loads again.
+  program.signals.find(s=>s.id==="gain").to=2;
+  const open=async()=>{const r=fixture({store,program,source:lower(0,third)});t.after(()=>r.close());await r.open();return r;};
+  const next=await open();next.respond=()=>answer;await next.api.commit();assert.equal(statusText(next),"Saved 1 source edits.");
+  await edit(next,{v1:3});assert.equal(statusText(next),"Saved 1 source edits.");next.close();
+  const last=await open();assert.equal(statusText(last),"");await last.api.commit();
+  assert.deepEqual(JSON.parse(last.requests.find(q=>q.init).init.body).edits.map(e=>[e.baseSha256,e.expected,e.value]),[[third,2,3]]);
+});
+
+test("a stale draft stays stale while one of its slots has edits",async t=>{
+  const store=new Map(), r=fixture({store});t.after(()=>r.close());await r.open();await edit(r,{v2:3,v1:2});r.close();
+  const next=fixture({store,source:lower(0)});t.after(()=>next.close());await next.open();
+  await next.button("Discard slot");await next.api.useSlot("v2");await assert.rejects(next.api.commit(),/Stale/);
+  await next.button("Discard slot");await edit(next,{v2:4});await next.api.commit();assert.deepEqual(written(next),[[4]]);
+});
+
+test("a scene node can be saved while the source of the program is out of date",async t=>{
+  const r=fixture();t.after(()=>r.close());sceneInput(r);r.obj.sourceFile="scene.gsx";await r.open();
+  const {fetch}=r.ctx;r.ctx.fetch=(url,init)=>!init && new URL(url).searchParams.get("file")==="a.go" ? ok({},409) : fetch(url,init);
+  await r.pick(r.canvas,300,150);await drag(r,handle(r,"x"),20,0);await r.api.commit();
+  assert.equal(statusText(r),"Saved 1 source edits.");
+});
+
+test("a program can be edited after a value and a scene node were saved and it is opened again",async t=>{
+  const r=fixture();t.after(()=>r.close());sceneInput(r);r.obj.sourceFile="scene.gsx";await r.open();
+  const save=async()=>{await r.api.commit();assert.equal(statusText(r),"Saved 1 source edits.");};
+  await edit(r,{v1:2});await save();
+  await r.pick(r.canvas,300,150);await drag(r,handle(r,"x"),20,0);await save();
+  await r.api.dispose();await r.api.select(r.root);
+  await edit(r,{v1:3});await save();assert.deepEqual(written(r).at(-1),[3]);
+});
+
+test("a program asks for a reload when the source could not be read after its save",async t=>{
+  // The save puts the signal of one branch on the old line of the other.
+  for(const again of [false,true]) {
+    const store=new Map(), r=fixture({store,source:branch(false)}), {fetch}=r.ctx;t.after(()=>r.close());await r.open();await edit(r,{v1:2});
+    // The second save changes nothing in the file.
+    if(again) {await r.api.commit();await edit(r,{v1:2});r.respond=saved(nextSHA);}
+    r.ctx.fetch=(url,init)=>init ? fetch(url,init) : Promise.reject(Error("network down"));await r.api.commit();
+    assert.match(statusText(r),/network down/);r.ctx.fetch=fetch;lower(-20)({program:{},signals:{}},r.sites);
+    const before=written(r).length;await r.api.dispose();await r.api.select(r.root);await edit(r,{v1:4});
+    await assert.rejects(r.api.commit(),/Reload before saving/);assert.equal(written(r).length,before);
+  }
+});
+
+test("a draft without edits keeps its slot and its playhead after a reload",async t=>{
+  const store=new Map(), open=async by=>{const r=fixture({store,source:row(2,1,by)});t.after(()=>r.close());await r.open();return r;};
+  const r=await open(0);await r.api.useSlot("v3");await r.api.seek(400);r.close();
+  for(const by of [0,1]) {
+    const next=await open(by), [text]=[...store.values()].filter(v=>JSON.parse(v).place[0]===1);next.close();
+    assert.deepEqual([JSON.parse(text).active,JSON.parse(text).playheadMs],["v3",400]);
+  }
+});
+
+test("Discard slot does not open a program whose lines are unknown",async t=>{
+  // The page runs the second branch of an if, and the save puts the first one on its line.
+  const store=new Map(), open=()=>{const r=fixture({store,source:branch(true)});t.after(()=>r.close());return r;};
+  const r=open();await r.open();await edit(r,{v1:2});
+  r.respond=()=>{throw Error("network down");};await assert.rejects(r.api.commit(),/network down/);r.close();
+  const next=open(), {fetch}=next.ctx, write=next.respond;next.ctx.fetch=async()=>{throw Error("network down");};await next.open();
+  next.ctx.fetch=fetch;next.respond=body=>{lower(20)({program:{},signals:{}},next.sites);return write(body);};
+  await next.api.commit();assert.match(statusText(next),/Reload before saving/);
+  await next.button("Discard slot");await edit(next,{v1:3});
+  await assert.rejects(next.api.commit(),/Reload before saving/);assert.deepEqual(written(next),[[2]]);
+});
+
+test("a save that changed nothing in the file of the program does not ask for a reload",async t=>{
+  for(const name of ["another file","the same value"]) {
+    const r=fixture(), {fetch}=r.ctx;t.after(()=>r.close());sceneInput(r);r.obj.sourceFile="scene.gsx";await r.open();
+    if(name==="another file") {
+      await edit(r,{v1:2});await r.api.commit();
+      await r.pick(r.canvas,300,150);await drag(r,handle(r,"x"),20,0);
+    } else {await edit(r,{v1:1});r.respond=saved(sha);}
+    r.ctx.fetch=(url,init)=>init ? fetch(url,init) : Promise.reject(Error("network down"));await r.api.commit();
+    assert.match(statusText(r),/network down/,name);r.ctx.fetch=fetch;
+    await r.api.dispose();await r.api.select(r.root);
+    await edit(r,{v1:3});await r.api.commit();assert.deepEqual(written(r).at(-1),[3],name);
+  }
 });
