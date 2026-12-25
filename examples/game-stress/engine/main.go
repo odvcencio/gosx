@@ -239,33 +239,23 @@ func (e *stressEngine) writePoses(alpha, dt float64) {
 	}
 }
 
-// startCrowd sends one motion frame with a batch per stand section: every
-// figure holds its seat and loops its clip from its own start time. The
-// renderer then animates the whole crowd on the GPU with no per-frame work
-// for it on any thread. It is one frame because the page keeps only the newest
-// pending full motion frame per mount: eight frames sent back to back would
-// supersede each other.
+// startCrowd sends one compact CrowdFrame from the stand description: the
+// renderer expands every seat locally and animates the whole crowd on the GPU
+// with no per-frame or per-fan data crossing to the browser.
 func (e *stressEngine) startCrowd() error {
 	if e.props.Crowd <= 0 {
 		return nil
 	}
 	cfg := e.props.SimConfig()
-	var frame scene.MotionFrame
-	for _, sec := range stage.Crowd(e.props.Crowd, e.props.Sections, cfg.HalfX, cfg.HalfZ) {
-		instances := make([]scene.MotionInstanceIR, len(sec.Seats))
-		for i, s := range sec.Seats {
-			clip, rate := stage.ClipSway, 1.0
-			if s.Cheer {
-				clip, rate = stage.ClipCheer, 0.85+0.3*s.Phase/1.1
-			}
-			instances[i] = scene.MotionInstanceIR{ID: stage.SeatID(i),
-				PrevX: s.X, PrevY: s.Y, PrevZ: s.Z, PrevRotationY: s.Yaw, PrevScaleX: 1, PrevScaleY: 1, PrevScaleZ: 1, TPrev: 0,
-				NextX: s.X, NextY: s.Y, NextZ: s.Z, NextRotationY: s.Yaw, NextScaleX: 1, NextScaleY: 1, NextScaleZ: 1, TNext: 1e6,
-				Animation: clip, ClipStartTime: -s.Phase, AnimationLoop: true, PlaybackRate: rate}
-		}
-		frame.Batches = append(frame.Batches, scene.MotionBatch{ID: sec.ID, Instances: instances})
+	crowd, ok := stage.StandCrowd(e.props.Crowd, e.props.Sections, cfg.HalfX, cfg.HalfZ)
+	if !ok {
+		return nil
 	}
-	return scene.DispatchMotionFrame(e.props.Target, frame, nil)
+	dir, err := scene.NewCrowdDirector(crowd)
+	if err != nil {
+		return err
+	}
+	return scene.DispatchCrowdFrame(e.props.Target, dir.FullFrame(0))
 }
 
 // timedSource records when each frame callback starts, so a frame's whole

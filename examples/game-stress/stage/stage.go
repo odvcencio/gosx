@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"m31labs.dev/gosx/examples/game-stress/stress"
+	"m31labs.dev/gosx/scene"
 )
 
 // MountID is the Scene3D mount the engine drives.
@@ -17,6 +18,7 @@ const MountID = "arena"
 // Batch IDs of the scene's instanced figures.
 const (
 	PlayersBatch = "figures"
+	CrowdID      = "crowd"
 	CrowdPrefix  = "crowd-"
 )
 
@@ -143,6 +145,155 @@ func Crowd(total, sections int, halfX, halfZ float64) []Section {
 		}
 	}
 	return out
+}
+
+// StandCrowd describes total seated fans around an arena of half extents
+// halfX by halfZ using scene.Crowd line stands so the page carries a small
+// fixed manifest instead of one JSON record per fan.
+func StandCrowd(total, sections int, halfX, halfZ float64) (scene.Crowd, bool) {
+	if total <= 0 || sections <= 0 {
+		return scene.Crowd{}, false
+	}
+	if sections%4 != 0 {
+		sections = 4 * ((sections + 3) / 4)
+	}
+	perSide := sections / 4
+	const spacing, rowDepth, rise, gap, frontHeight = 0.62, 0.85, 0.42, 4.0, 0.05
+	palettes := [2][]scene.CrowdColor{
+		paletteColors(Palette[:4]),
+		paletteColors(Palette[4:8]),
+	}
+	stands := make([]scene.CrowdStand, 0, 4)
+	assigned := 0
+	secIdx := 0
+	addStand := func(id string, start, end scene.Vector3, nx, nz, sideLen float64, secCount, cols, rows int, offset float64) {
+		if secCount <= 0 || cols <= 0 || rows <= 0 {
+			return
+		}
+		secSpan := sideLen / float64(secCount)
+		secs := make([]scene.CrowdSection, secCount)
+		for k := 0; k < secCount; k++ {
+			action := scene.CrowdIdle
+			standing := true
+			if (secIdx+k)%2 == 0 {
+				action, standing = scene.CrowdCheer, false
+			}
+			secs[k] = scene.CrowdSection{
+				ID:         CrowdPrefix + strconv.Itoa(secIdx+k),
+				Span:       1,
+				Colors:     palettes[(secIdx+k)%2],
+				Standing:   standing,
+				Action:     action,
+				Excitement: 0.75,
+			}
+		}
+		secIdx += secCount
+		s0 := scene.Vector3{X: start.X + nx*offset, Z: start.Z + nz*offset}
+		s1 := scene.Vector3{X: end.X + nx*offset, Z: end.Z + nz*offset}
+		stands = append(stands, scene.CrowdStand{
+			ID:          id,
+			Shape:       scene.CrowdShapeLine,
+			Start:       s0,
+			End:         s1,
+			Facing:      scene.Vector3{},
+			Rows:        rows,
+			RowDepth:    rowDepth,
+			RowRise:     rise,
+			FrontHeight: frontHeight + offset/rowDepth*rise,
+			SeatWidth:   secSpan / float64(cols),
+			AisleWidth:  -1,
+			Sections:    secs,
+		})
+	}
+	type sideSpec struct {
+		name       string
+		start, end scene.Vector3
+		nx, nz     float64
+		length     float64
+		share      float64
+	}
+	sides := [4]sideSpec{
+		{"south", scene.Vector3{X: -halfX, Z: halfZ + gap}, scene.Vector3{X: halfX, Z: halfZ + gap}, 0, 1, 2 * halfX, 0.3},
+		{"north", scene.Vector3{X: -halfX, Z: -(halfZ + gap)}, scene.Vector3{X: halfX, Z: -(halfZ + gap)}, 0, -1, 2 * halfX, 0.3},
+		{"east", scene.Vector3{X: halfX + gap, Z: -halfZ}, scene.Vector3{X: halfX + gap, Z: halfZ}, 1, 0, 2 * halfZ, 0.2},
+		{"west", scene.Vector3{X: -(halfX + gap), Z: -halfZ}, scene.Vector3{X: -(halfX + gap), Z: halfZ}, -1, 0, 2 * halfZ, 0.2},
+	}
+	for i, s := range sides {
+		target := int(float64(total) * s.share)
+		if i == len(sides)-1 {
+			target = total - assigned
+		}
+		target = max(0, min(target, total-assigned))
+		assigned += target
+		if target == 0 {
+			continue
+		}
+		secCount := perSide
+		if target < secCount {
+			secCount = target
+		}
+		perSec := target / secCount
+		rem := target % secCount
+		ideal := max(1, int(s.length/float64(secCount)/spacing))
+		cols, rows := factorStandGrid(perSec, ideal)
+		addStand("stand-"+s.name, s.start, s.end, s.nx, s.nz, s.length, secCount, cols, rows, 0)
+		// Any remainder (e.g. prime/tiny test counts) goes in a compact back row
+		// so total seat count stays exact.
+		if rem > 0 {
+			addStand("stand-"+s.name+"-extra", s.start, s.end, s.nx, s.nz, s.length, 1, rem, 1, float64(rows)*rowDepth)
+		}
+		extra := perSec - cols*rows
+		if extra > 0 {
+			addStand("stand-"+s.name+"-fill", s.start, s.end, s.nx, s.nz, s.length, secCount, extra, 1, float64(rows)*rowDepth)
+		}
+	}
+	return scene.Crowd{
+		ID:             CrowdID,
+		Seed:           7,
+		Stands:         stands,
+		Figure:         scene.CrowdFigurePerson,
+		ShadeVariation: 0.15,
+	}, len(stands) > 0
+}
+
+func paletteColors(hexes []string) []scene.CrowdColor {
+	out := make([]scene.CrowdColor, len(hexes))
+	for i, h := range hexes {
+		out[i] = scene.CrowdColor{Color: h, Weight: 1}
+	}
+	return out
+}
+
+// factorStandGrid picks cols*rows == n closest to idealCols when a balanced
+// factor pair exists (rows <= 200), else falls back to a rectangular grid
+// whose small remainder is emitted as one extra row.
+func factorStandGrid(n, idealCols int) (cols, rows int) {
+	if n <= 0 {
+		return 0, 0
+	}
+	bestCols, bestDiff := 0, n+1
+	for d := 1; d*d <= n; d++ {
+		if n%d != 0 {
+			continue
+		}
+		for _, cand := range [2]int{d, n / d} {
+			if n/cand > 200 {
+				continue
+			}
+			diff := cand - idealCols
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff < bestDiff {
+				bestDiff, bestCols = diff, cand
+			}
+		}
+	}
+	if bestCols > 0 {
+		return bestCols, n / bestCols
+	}
+	cols = min(idealCols, n)
+	return cols, n / cols
 }
 
 // EngineProps is what the page passes to the Go engine.
