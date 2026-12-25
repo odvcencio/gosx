@@ -2381,15 +2381,22 @@ function visBufferShadowMaps(ctx: any): any[] {
 }
 
 // What virtual shadow maps look at before they keep a page: it changes with the
-// shadows of the copies, and is empty when they cast none. They are drawn before
+// shadows of all copies, and is empty when they cast none. They are drawn before
 // a scene's new asset replaces the old one.
-const visBufferPlacementIDs = new WeakMap<object, number>();
-let visBufferPlacementLists = 0;
+function visBufferShadowInput(owner: object, config: any): any {
+  const asset = visDAGAssets.get(owner);
+  return config?.castShadow && visBufferHasDAG(asset, config) && !(config.placements?.length < 7) && asset!.input?.hierarchy ? asset!.input : null;
+}
 function visBufferShadowKey(owner: object, config: any): string {
-  const asset = visDAGAssets.get(owner), placements = config?.placements;
-  if (!config?.castShadow || !asset?.input?.hierarchy || !visBufferHasDAG(asset, config) || placements?.length < 7) return "";
-  if (placements && !visBufferPlacementIDs.has(placements)) visBufferPlacementIDs.set(placements, ++visBufferPlacementLists);
-  return [visBufferPlacementIDs.get(placements), visActiveControllersByOwner.get(owner)?.gpuScene()?.shadowVersion() ?? 0].join(":");
+  if (!visBufferShadowInput(owner, config)) return "";
+  return String(visActiveControllersByOwner.get(owner)?.gpuScene()?.shadowVersion() ?? 0);
+}
+
+// Where those copies are, and the box of one, so that a copy that moves changes only
+// the pages under it.
+function visBufferShadowCopies(owner: object, config: any): object | null {
+  const input = visBufferShadowInput(owner, config), api = (window as any).__gosx_scene3d_gpu_scene_wgpu_api;
+  return input && config.placements && { places: config.placements, box: (places: ArrayLike<number>, copy: number) => api.copyBounds(api.placeInstances(input, Array.prototype.slice.call(places, copy * 7, copy * 7 + 7))) };
 }
 
 // The renderer fits its shadow maps around the casters before this file runs,
@@ -2522,6 +2529,7 @@ Object.assign((window as any).__gosx_scene3d_visbuffer_wgpu_api, {
   forwardOpaque: visBufferForwardOpaque,
   renderVisBufferFrame: visBufferRenderFrame,
   shadowKey: visBufferShadowKey,
+  shadowCopies: visBufferShadowCopies,
   buildResidentMaterialTextureTable: visBufferBuildResidentMaterialTextureTable,
   dispose: visBufferDisposeAll,
 });

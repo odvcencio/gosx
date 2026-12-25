@@ -28,32 +28,40 @@ const renderGraphAPI: AnyRecord = renderGraphContext.__gosx_scene3d_rendergraph_
 
 const identityMatrix = (): number[] => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
-test("VSM caster streaming hash invalidates changed static inputs but ignores dynamic casters", () => {
+test("a virtual shadow map notices each change of a caster, and nothing else", async () => {
+  const { ShadowCasters, hashNumbers } = await import("../runtime/scene3d/vsm-casters-wgpu.mts");
   const makeCaster = (): AnyRecord => ({
-    id: "static-1", castShadow: true, geometryRevision: 2, vertexOffset: 4, vertexCount: 12,
+    id: "static-1", castShadow: true, geometryRevision: 2, vertexOffset: 4, vertexCount: 12, directVertices: true,
     bounds: { min: [-1, -2, -3], max: [1, 2, 3] }, modelMatrix: new Float32Array(identityMatrix()),
   });
-  const hash = (casters: AnyRecord[]): number => vsmAPI.vsmCasterHash({ meshObjects: casters });
-  const baseCaster = makeCaster();
-  const baseHash = hash([baseCaster]);
-  assert.equal(hash([makeCaster(), { id: "animated", castShadow: true, dynamic: true }]), baseHash);
+  // How many boxes change from a frame with the usual caster to one with these.
+  const changes = (meshObjects: AnyRecord[]): number => {
+    const casters = new ShadowCasters();
+    casters.update({ bundle: { meshObjects: [makeCaster()] }, instancedBounds: () => null });
+    return casters.update({ bundle: { meshObjects }, instancedBounds: () => null })!.length;
+  };
+  assert.equal(changes([makeCaster()]), 0);
+  assert.equal(changes([{ id: "receiver", bounds: makeCaster().bounds }, makeCaster()]), 0);
   const changedId = makeCaster(); changedId.id = "static-2";
-  assert.notEqual(hash([changedId]), baseHash);
+  assert.equal(changes([changedId]), 2);
   const changedBounds = makeCaster(); changedBounds.bounds.min[1] = -2.5;
-  assert.notEqual(hash([changedBounds]), baseHash);
+  assert.equal(changes([changedBounds]), 2);
   const changedMatrix = makeCaster(); changedMatrix.modelMatrix[12] = 0.25;
-  assert.notEqual(hash([changedMatrix]), baseHash);
-  assert.notEqual(hash([makeCaster(), makeCaster()]), baseHash);
+  assert.equal(changes([changedMatrix]), 2);
+  for (const name of ["geometryRevision", "vertexOffset", "vertexCount"]) {
+    const other = makeCaster(); other[name]++;
+    assert.equal(changes([other]), 2, name);
+  }
+  assert.equal(changes([makeCaster(), makeCaster()]), 1);
   const noShadow = makeCaster(); noShadow.castShadow = false;
-  assert.notEqual(hash([noShadow]), baseHash);
+  assert.equal(changes([noShadow]), 1);
   // Round numbers and mirrored places differ only in the top bits of a float.
   const steps = Array.from({ length: 21 }, (_, i) => i - 10);
-  const places = new Set<number>();
-  for (const x of steps) for (const y of steps) for (const z of steps) {
-    const moved = makeCaster(); moved.modelMatrix.set([x, y, z], 12);
-    places.add(hash([moved]));
+  for (const list of [(values: number[]) => Float32Array.from(values), (values: number[]) => values]) {
+    const places = new Set<number>();
+    for (const x of steps) for (const y of steps) for (const z of steps) places.add(hashNumbers(2166136261, list([...identityMatrix().slice(0, 12), x, y, z, 1])));
+    assert.equal(places.size, 21 ** 3);
   }
-  assert.equal(places.size, 21 ** 3);
 });
 
 function expectedVisibleRequests(lights: AnyRecord[], capacity: number, axis: number): AnyRecord[] {

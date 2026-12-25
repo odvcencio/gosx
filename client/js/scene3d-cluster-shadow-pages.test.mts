@@ -9,7 +9,7 @@ import type { NewPages } from "../runtime/scene3d/cluster-shadow-pages-wgpu.mts"
 import type { ShadowMap } from "../runtime/scene3d/cluster-shadows-wgpu.mts";
 
 const FILES = ["residency.ts", "gpu-scene-wgpu.ts", "cluster-pages-wgpu.mts", "cluster-hierarchy-wgpu.mts", "cluster-material-wgpu.mts", "cluster-residency-wgpu.mts",
-  "cluster-shadows-wgpu.mts", "cluster-shadow-pages-wgpu.mts", "sw-raster-wgpu.mts", "vsm-wgpu.ts", "visbuffer-wgpu.ts"];
+  "cluster-shadows-wgpu.mts", "cluster-shadow-pages-wgpu.mts", "sw-raster-wgpu.mts", "vsm-casters-wgpu.mts", "vsm-wgpu.ts", "visbuffer-wgpu.ts"];
 
 // A level that shows x and z from -8 to 8, z downwards.
 const LEVEL = [1 / 8, 0, 0, 0, 0, 0, -0.01, 0, 0, -1 / 8, 0, 0, 0, 0, 0.5, 1];
@@ -146,8 +146,8 @@ test("the copies are drawn into new pages, once", async () => {
     assert.equal(scene.shadows(), 0);
     assert.equal(await scene.picture(), false, "a kept page has its copies");
   }
-  // The program moves a copy.
-  scene.vis.placements = [2, 0, 0, 0, 0, 0, 1];
+  // The program changes a copy, which is so large now that it is in both pages.
+  scene.vis.placements = [2, 0, 0, 0, 0, 0, 99];
   assert.equal(scene.shadows(), 2);
   assert.equal(await scene.picture(), true);
   assert.equal(scene.shadows(), 0);
@@ -167,7 +167,7 @@ test("the copies go into the frame's ordinary maps and then into its new pages",
   const uniform = () => ({ size: 256, destroy() {} });
   Object.assign(scene.extra, { lighting: { frameUniforms: uniform(), envUniforms: uniform(), fogUniforms: uniform(), shadowUniforms: uniform(), shadowViews: [{}, {}], sampler: {}, shadowWGSL: "fn wgpuShadow() {}",
     shadowMaps: [{ size: 1024, cascades: [{ lightMatrix: LEVEL }], layerViews: ["map"] }] } });
-  scene.vis.placements = [2, 0, 0, 0, 0, 0, 1];
+  scene.vis.placements = [2, 0, 0, 0, 0, 0, 99];
   assert.equal(scene.shadows(), 2);
   calls.bufferWrites.length = 0;
   assert.equal(await scene.picture(), true);
@@ -182,7 +182,7 @@ test("the copies go into the frame's ordinary maps and then into its new pages",
   rows[4] = rows[5] = 0b11 << 10;
   assert.deepEqual(cells, [[...Array(8).fill(0xffffffff), 0], [...Array.from({ length: 8 }, (_, i) => rows[2 * i] | rows[2 * i + 1] << 16), 0]]);
   // A page that lacks the ordinary casters is drawn again, so it gets no copies.
-  scene.vis.placements = [3, 0, 0, 0, 0, 0, 1];
+  scene.vis.placements = [3, 0, 0, 0, 0, 0, 99];
   assert.equal(scene.shadows(1), 1);
   assert.deepEqual(Array.from(scene.newPages()!.levels[0]!.pages, ({ vx, vy }) => [vx, vy]), [[1, 1]]);
   assert.equal(scene.shadows(), 1);
@@ -192,12 +192,46 @@ test("the copies go into the frame's ordinary maps and then into its new pages",
 test("a page that never got its copies is drawn again", async () => {
   const scene = makeScene();
   await loaded(scene);
-  scene.vis.placements = [2, 0, 0, 0, 0, 0, 1];
+  scene.vis.placements = [2, 0, 0, 0, 0, 0, 99];
   assert.equal(scene.shadows(), 2);
   // The visibility buffer did not draw this time, for one of its many reasons.
   assert.equal(scene.shadows(), 2);
   assert.equal(await scene.picture(), true);
   assert.equal(scene.shadows(), 0);
+});
+
+test("a copy that moves changes only the pages under it", async () => {
+  // Five small copies in the middle of each of the 64 pages.
+  const copies = Array.from({ length: 320 }, (_, i) => [i % 8 * 2 - 7 + (i >> 6) / 9, 0, (i >> 3) % 8 * 2 - 7, 0, i, 0, 0.1]);
+  const scene = makeScene([2, 3], { placements: copies.flat() }), at = ([x, , z]: number[]) => [x, z].map((v) => Math.floor((v! + 8) / 2)).join();
+  scene.pages.splice(0, 2, ...Array.from({ length: 64 }, (_, i) => ({ lightId: 0, vx: i % 8, vy: i >> 3 })));
+  await loaded(scene);
+  assert.equal(scene.shadows(), 0);
+  // Changes the list, and returns the pages that are new, in which the copies are drawn.
+  const change = async (places: number[][]) => {
+    scene.vis.placements = places.flat();
+    scene.shadows();
+    const pages = scene.newPages();
+    await atRest(scene);
+    return Array.from(pages?.levels[0]!.pages || [], ({ vx, vy }) => [vx, vy].join()).sort();
+  };
+  const both = (a: number[], b: number[]) => [...new Set([at(a), at(b)])].sort();
+  assert.deepEqual(await change(copies.map((copy) => [...copy])), [], "another list of the same places");
+  const moved = [5.1, 0, 5.1, 0, 1, 0, 0.1], old = copies[47]!;
+  copies[47] = moved;
+  assert.deepEqual(await change(copies), both(old, moved));
+  const added = [-2.9, 0, 6.9, 0, 0, 0, 0.1];
+  assert.deepEqual(await change([...copies, added]), [at(added)]);
+  assert.deepEqual(await change(copies), [at(added)], "and gone again");
+  // The whole list in another order: many copies have moved.
+  assert.equal((await change([...copies].reverse())).length, 64);
+  copies[3]![0] = NaN;
+  assert.equal((await change(copies)).length, 64, "nobody knows where that is");
+  // Without a list the mesh is drawn once, as it is.
+  scene.vis.placements = undefined as any;
+  assert.equal(scene.shadows(), 64);
+  await atRest(scene);
+  assert.equal((await change([moved])).length, 64);
 });
 
 test("copies that go away take their shadows with them", async () => {
@@ -399,14 +433,14 @@ test("new pages tell whether they are all there is", async () => {
   scene.pages.push({ lightId: 0, vx: 7, vy: 7 });
   assert.equal(scene.shadows(), 1);
   assert.equal(await forgotten(), 0);
-  scene.vis.placements = [1, 0, 0, 0, 0, 0, 1];
+  scene.vis.placements = [1, 0, 0, 0, 0, 0, 99];
   assert.equal(scene.shadows(), 3);
   assert.equal(await forgotten(), 1);
   scene.pages.push({ lightId: 0, vx: 2, vy: 1 });
   assert.equal(scene.shadows(), 1);
   let news = scene.newPages()!;
   assert.deepEqual([news.whole, news.levels[0]!.whole, news.levels[0]!.pages.length], [false, false, 1]);
-  scene.vis.placements = [2, 0, 0, 0, 0, 0, 1];
+  scene.vis.placements = [2, 0, 0, 0, 0, 0, 99];
   assert.equal(scene.shadows(), 4);
   news = scene.newPages()!;
   assert.deepEqual([news.whole, news.levels[0]!.whole], [true, true]);

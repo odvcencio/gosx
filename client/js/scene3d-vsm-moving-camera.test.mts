@@ -1,5 +1,5 @@
-// The pages of virtual shadow maps while the camera moves: what was drawn stays
-// where it belongs, and only what comes into view is drawn.
+// The pages of virtual shadow maps while the camera or a caster moves: what was
+// drawn stays where it belongs, and only what comes into view or has changed is drawn.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { checkGPUBindings } from "./webgpu-binding-check.mts";
@@ -17,6 +17,7 @@ const usage = new Proxy({}, { get: () => 1 });
 Object.assign(globalThis, { window: globalThis, GPUBufferUsage: usage, GPUTextureUsage: { TEXTURE_BINDING: 4, RENDER_ATTACHMENT: 16 }, GPUShaderStage: usage });
 await import("../runtime/scene3d/vsm-wgpu.ts" as string);
 const vsm = (globalThis as unknown as { __gosx_scene3d_vsm_wgpu_api: VSM }).__gosx_scene3d_vsm_wgpu_api;
+Object.assign(vsm, await import("../runtime/scene3d/vsm-casters-wgpu.mts"));
 
 const PAGE = 32, AXIS = 16, REACH = 64;
 
@@ -24,9 +25,33 @@ const PAGE = 32, AXIS = 16, REACH = 64;
 // map, and z goes down.
 const SUN = [1 / REACH, 0, 0, 0, 0, 0, -1 / REACH, 0, 0, -1 / REACH, 0, 0, 0, 0, 0.5, 1];
 
-// A scene whose GPU remembers with which matrix each page of the pool was drawn.
+interface Box { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number }
+interface Caster { id: string; bounds?: Box; transforms?: ArrayLike<number>; [key: string]: unknown }
+interface Casters { meshObjects?: Array<Caster | null>; instancedMeshes?: Array<Caster | null> }
+
+// A box of a size each way around a place on the ground.
+const boxAt = (x: number, z: number, size: number): Box => ({ minX: x - size / 2, minY: 0, minZ: z - size / 2, maxX: x + size / 2, maxY: 1, maxZ: z + size / 2 });
+const moveTo = (x: number, z: number): number[] => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, z, 1];
+const crate = (id: string, x: number, z: number, size = 1): Caster => ({ id, castShadow: true, vertexCount: 36, directVertices: true, modelMatrix: moveTo(x, z), bounds: boxAt(x, z, size) });
+const grove = (id: string, places: Array<[number, number]>): Caster => ({ id, castShadow: true, count: places.length, transforms: Float32Array.from(places.flatMap(([x, z]) => moveTo(x, z))) });
+const placesOf = ({ transforms, count }: Caster): Box[] => Array.from({ length: Number(count) }, (_, i) => boxAt(transforms![i * 16 + 12]!, transforms![i * 16 + 14]!, 1));
+
+// What a page of the sun's map holds, seen from above: each caster that is in it, and where.
+function contentOf(casters: Casters, page: ArrayLike<number>): string {
+  const inside = ({ minX, minZ, maxX, maxZ }: Box) => {
+    const x = [minX, maxX].map((at) => page[0]! * at + page[12]!), z = [minZ, maxZ].map((at) => page[9]! * at + page[13]!), hair = 1e-3;
+    return Math.max(...x) > hair - 1 && Math.min(...x) < 1 - hair && Math.max(...z) > hair - 1 && Math.min(...z) < 1 - hair;
+  };
+  const seen: string[] = [];
+  const add = (mesh: Caster, box: Box | undefined) => { if (box && inside(box)) seen.push(`${mesh.id} at ${box.minX} ${box.minZ}`); };
+  for (const mesh of casters.meshObjects || []) if (mesh?.castShadow) add(mesh, mesh.bounds);
+  for (const mesh of casters.instancedMeshes || []) if (mesh?.castShadow) for (const box of placesOf(mesh)) add(mesh, box);
+  return seen.sort().join(", ");
+}
+
+// A scene whose GPU remembers with which matrix each page of the pool was drawn, and what it holds.
 function makeScene(config: object = {}, see = 30) {
-  const drawn = new Map<string, ArrayLike<number>>();
+  const drawn = new Map<string, { matrix: ArrayLike<number>; content: string }>();
   let table = new Uint32Array(0), at = "";
   const pass = { setPipeline() {}, setBindGroup() {}, draw() {}, end() {}, setScissorRect() {}, setViewport: (x: number, y: number) => { at = x / PAGE + "," + y / PAGE; } };
   const thing = () => ({ createView: () => ({}), destroy() {} });
@@ -36,20 +61,34 @@ function makeScene(config: object = {}, see = 30) {
     createBuffer: (descriptor: object) => ({ ...descriptor, destroy() {} }), createTexture: thing, createSampler: thing, createBindGroupLayout: thing,
     createPipelineLayout: thing, createBindGroup: thing, createShaderModule: thing, createRenderPipeline: thing, createComputePipeline: thing,
   });
-  const owner = { drawState: {} };
-  const bundle = { lights: [{ kind: "directional" }], meshObjects: [{ id: "tree", castShadow: true, vertexCount: 3, modelMatrix: [1, 0, 0] }] as object[] };
+  const owner = { drawState: {} as { [key: string]: unknown }, gpuRes: { textureCache: new Map<string, { loaded: boolean }>() } };
+  const bundle: { lights: object[]; meshObjects: object[]; instancedMeshes: object[]; materials?: object[] } = { lights: [{ kind: "directional" }], meshObjects: [{ id: "tree", castShadow: true, vertexCount: 3, modelMatrix: [1, 0, 0] }], instancedMeshes: [] };
   let sun = SUN;
+  let calls = 0, reach = REACH;
   return {
-    bundle, setSun(matrix: number[]) { sun = matrix; },
+    bundle, owner, setSun(matrix: number[]) { sun = matrix; },
+    // How far the scene goes each way. The sun's map covers it.
+    setReach(of: number) { reach = of; },
+    // How many casters the pages of the last frame had to draw.
+    calls: () => calls,
     // Draws a frame and returns how many pages it drew.
     frame(eye: Vec3): number {
       const ctx = { device, owner, bundle, environment: { vsm: { pageSize: PAGE, virtualResolution: PAGE * AXIS, physicalPages: 2304,
         clipmapLevels: 4, staticPageCache: true, ...config } }, cameraPos: eye };
       const inputs = vsm.rendererFrameInputs(ctx, {}, {
-        computeBounds: () => ({ minX: -REACH, minY: 0, minZ: -REACH, maxX: REACH, maxY: 1, maxZ: REACH }),
-        castsShadow: () => true, fitLight: () => sun, depthMatrix: (matrix: number[]) => matrix,
-        drawCasters: (_state: unknown, _device: unknown, _pass: unknown, matrix: ArrayLike<number>) => { drawn.set(at, matrix); return 1; },
+        computeBounds: (_state: unknown, _device: unknown, of: Casters) => {
+          const boxes = of.meshObjects ? [boxAt(0, 0, 2 * reach)] : of.instancedMeshes!.flatMap((mesh) => placesOf(mesh!));
+          return { minX: Math.min(...boxes.map((box) => box.minX)), minY: 0, minZ: Math.min(...boxes.map((box) => box.minZ)), maxX: Math.max(...boxes.map((box) => box.maxX)), maxY: 1, maxZ: Math.max(...boxes.map((box) => box.maxZ)) };
+        },
+        castsShadow: () => true, fitLight: (_light: unknown, bounds: Box) => sun.map((value, i) => i < 12 ? value * REACH / bounds.maxX : value), depthMatrix: (matrix: number[]) => matrix,
+        drawCasters: (_state: unknown, _device: unknown, _pass: unknown, matrix: ArrayLike<number>, casters: Casters) => {
+          drawn.set(at, { matrix, content: contentOf(casters, matrix) });
+          assert.equal(casters.meshObjects!.length, bundle.meshObjects.length, "each caster keeps its place in the list");
+          calls += [...casters.meshObjects!, ...casters.instancedMeshes!].filter(Boolean).length;
+          return 1;
+        },
       });
+      calls = 0;
       // Looks straight down on the ground around the eye.
       const inverse = [see, 0, 0, 0, 0, 0, see, 0, 0, 1, 0, 0, eye[0], 0, eye[2], 1];
       const { dirtyPagesRendered } = vsm.renderVSMFrame({ ...ctx, ...inputs, encoder: { beginRenderPass: () => pass },
@@ -60,7 +99,7 @@ function makeScene(config: object = {}, see = 30) {
   };
 
   // Every page that the picture may read must hold what this frame's own matrix
-  // would have drawn there.
+  // and casters would have drawn there.
   function check(lights: Record[]): void {
     let read = 0;
     const perLight = table.length / lights.length;
@@ -69,7 +108,8 @@ function makeScene(config: object = {}, see = 30) {
         const entry = table[light * perLight + cell]!;
         if (entry >>> 30 !== 2) continue;
         read++;
-        const page = drawn.get((entry & 0xfff) + "," + (entry >>> 12 & 0xfff))!;
+        const { matrix: page, content } = drawn.get((entry & 0xfff) + "," + (entry >>> 12 & 0xfff))!;
+        assert.equal(content, contentOf(bundle as Casters, page), "a page holds what is there now");
         const x = cell % AXIS, y = Math.floor(cell / AXIS);
         for (let i = 0; i < 16; i += 4) {
           near(page[i]!, AXIS * viewProj[i]! + (AXIS - 2 * x - 1) * viewProj[i + 3]!);
@@ -165,6 +205,128 @@ test("pages are drawn again when the renderer draws a mesh that it left out befo
   // Without shadowCulled, the renderer draws no shadow for a mesh out of sight.
   assert.equal(draw({ viewCulled: true }), all);
   assert.equal(draw({ viewCulled: false }), all, "in sight again");
+});
+
+test("a caster that moves draws only the pages under it again", () => {
+  const scene = makeScene();
+  scene.bundle.meshObjects = [crate("house", -8, -8, 6), crate("ball", 0, 0)];
+  scene.bundle.instancedMeshes = [grove("trees", [[5, 5], [9, -3], [-12, 4]])];
+  const all = scene.frame([0, 5, 0]);
+  const few = (what: string) => {
+    const pages = scene.frame([0, 5, 0]);
+    // In each of the four levels, a caster of one unit reaches into four pages at most where it was and as many where it is.
+    assert.ok(pages > 0 && pages <= 32, `${what} drew ${pages} of ${all} pages`);
+    assert.equal(scene.frame([0, 5, 0]), 0, `${what}, and then stood still`);
+  };
+  for (let i = 1; i <= 20; i++) { scene.bundle.meshObjects[1] = crate("ball", i / 7, i / 11); few("the ball rolled"); }
+  scene.bundle.meshObjects.push(crate("box", 12, 12)); few("a box fell");
+  scene.bundle.meshObjects.splice(1, 1); few("the ball went away");
+  scene.bundle.instancedMeshes = [grove("trees", [[5, 5], [9.5, -3], [-12, 4]])]; few("one tree of a grove moved");
+  scene.bundle.instancedMeshes = []; assert.ok(scene.frame([0, 5, 0]) < all / 3, "the grove went away");
+});
+
+test("many random changes leave no page behind", () => {
+  let seed = 7;
+  const random = (below: number) => (seed = Math.imul(seed, 48271) >>> 0) % 1009 / 1009 * below;
+  const place = (): [number, number] => [random(40) - 20, random(40) - 20];
+  const scene = makeScene({}, 12), { bundle } = scene;
+  bundle.meshObjects = Array.from({ length: 12 }, (_, i) => crate("mesh " + i, ...place(), 0.3 + random(4)));
+  bundle.instancedMeshes = [grove("a", [place(), place(), place()]), grove("b", [place()])];
+  const eye: Vec3 = [0, 5, 0];
+  for (let i = 0; i < 150; i++) {
+    const at = Math.floor(random(bundle.meshObjects.length)), which = Math.floor(random(7));
+    const mesh = bundle.meshObjects[at] as Caster;
+    if (which === 0 && bundle.meshObjects.length > 4) bundle.meshObjects.splice(at, 1);
+    else if (which === 1) bundle.meshObjects.splice(at, 0, crate("new " + i, ...place(), 0.3 + random(4)));
+    else if (which === 2) bundle.instancedMeshes[0] = grove("a", Array.from({ length: Math.floor(random(5)) }, place));
+    else if (which === 3) { // in place, as a program that keeps its list does
+      const trees = bundle.instancedMeshes[1] as Caster & { transforms: Float32Array };
+      trees.transforms.set(moveTo(...place()));
+    } else if (which === 4) bundle.meshObjects[at] = { ...mesh, castShadow: !mesh.castShadow };
+    else if (which === 5) { eye[0] += random(4) - 2; eye[2] += random(4) - 2; }
+    else bundle.meshObjects[at] = crate(mesh.id, ...place(), 0.3 + random(4));
+    scene.frame(eye); // checks every page
+  }
+});
+
+test("what the renderer hands over reaches the pages", () => {
+  const scene = makeScene(), { owner, bundle } = scene, frame = () => scene.frame([0, 5, 0]);
+  bundle.meshObjects = [{ ...crate("leaf", 0, 0), materialIndex: 0 }];
+  bundle.materials = [{ alphaCutoff: 0.5, texture: "leaf.png" }];
+  const all = frame(), few = (what: string) => { const pages = frame(); assert.ok(pages > 0 && pages <= 32, `${what} drew ${pages} of ${all} pages`); };
+  assert.equal(frame(), 0);
+  owner.gpuRes.textureCache.set("leaf.png", { loaded: true });
+  few("a cut-out whose picture has arrived");
+  assert.equal(frame(), 0);
+  // Grass that the graphics card grows, and that may sway.
+  owner.drawState.proceduralGeometry = { drawShadow() {}, shadowBounds: boxAt(5, 5, 1) };
+  few("grass that has come");
+  few("grass that sways");
+  owner.drawState.proceduralGeometry = null;
+  few("grass that is gone");
+  assert.equal(frame(), 0);
+  owner.drawState.deformableSkipIds = new Set(["leaf"]);
+  assert.equal(frame(), all, "a cloth may hang anywhere");
+  assert.equal(frame(), all);
+});
+
+test("no page keeps a caster that has moved out of sight", () => {
+  // Nothing in view changes, but a mirror also reads the pages behind the camera.
+  const scene = makeScene({}, 3), away: Vec3 = [-10, 5, 0];
+  scene.bundle.meshObjects = [crate("near", 0, 0), crate("far", 20, 0)];
+  scene.frame([20, 5, 0]);
+  scene.frame(away);
+  assert.equal(scene.frame(away), 0);
+  scene.bundle.meshObjects[1] = crate("far", 23, 3);
+  scene.frame(away); // checks every page that may be read
+});
+
+test("a caster outside a level's map changes nothing in it", () => {
+  for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+    const scene = makeScene({}, 8), eye: Vec3 = [-10 * x, 5, -10 * z];
+    for (let i = 0; i < 9; i++) {
+      scene.bundle.meshObjects = [crate("far", 20 * x + i / 3, 20 * z + i / 3)];
+      assert.equal(scene.frame(eye) === 0, i > 0, `to ${x} ${z}`);
+    }
+  }
+});
+
+test("casters are compared only where pages are kept", () => {
+  let compared = 0;
+  const tree = { ...crate("tree", 0, 0), get geometryRevision() { compared++; return 1; } };
+  for (const staticPageCache of [true, false]) {
+    const scene = makeScene({ staticPageCache });
+    scene.bundle.meshObjects = [tree];
+    scene.frame([0, 5, 0]);
+    assert.equal(compared > 0, staticPageCache);
+    compared = 0;
+  }
+});
+
+test("the sun's map stays while the edge of the scene moves in it", () => {
+  const scene = makeScene(), all = scene.frame([0, 5, 0]);
+  scene.setReach(REACH - 2);
+  assert.equal(scene.frame([0, 5, 0]), 0);
+  scene.setReach(REACH + 2);
+  assert.ok(scene.frame([0, 5, 0]) > all * 0.9, "the scene has outgrown it");
+  for (const more of [1, 3, 2, 4]) { scene.setReach(REACH + more); assert.equal(scene.frame([0, 5, 0]), 0, "there is room for more"); }
+  // Another caster comes, and the map is as sharp as it can be again.
+  scene.setReach(REACH - 2);
+  assert.equal(scene.frame([0, 5, 0]), 0);
+  scene.bundle.meshObjects.push(crate("model", 0, 0));
+  assert.ok(scene.frame([0, 5, 0]) > all * 0.9);
+  assert.equal(scene.frame([0, 5, 0]), 0);
+});
+
+test("a page draws only the casters that reach into it", () => {
+  const scene = makeScene();
+  scene.bundle.meshObjects = Array.from({ length: 100 }, (_, i) => crate("crate " + i, i % 10 * 5 - 22, Math.floor(i / 10) * 5 - 22));
+  const pages = scene.frame([0, 5, 0]);
+  assert.ok(scene.calls() < 100 * 4 * 4, `${pages} pages drew ${scene.calls()} casters`);
+  // Nobody knows how far a body goes that a simulation or a shader of the scene's own moves.
+  scene.bundle.meshObjects = [{ ...crate("cloth", 0, 0), computedMorph: {} }];
+  assert.equal(scene.frame([0, 5, 0]), pages);
+  assert.equal(scene.calls(), pages);
 });
 
 test("a sun that turns draws everything again", () => {

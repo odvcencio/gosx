@@ -296,7 +296,7 @@ ordinary maps.
 | `VirtualResolution` | the pages in the pool | side of each light's map in texels |
 | `PageSize` | 128 | side of a page, a power of two from 32 to 1024 |
 | `PhysicalPages` | a 4096 by 4096 pool | pages the pool holds |
-| `StaticPageCache` | false: redraw every frame | keep pages while no caster changes, also as the camera moves |
+| `StaticPageCache` | false: redraw every frame | keep pages while nothing in them changes, also as the camera moves |
 | `ClipmapLevels` | one level | finer maps around the camera for directional lights |
 
 A part of the scene for which the pool has no page is lit. Raise
@@ -304,8 +304,17 @@ A part of the scene for which the pool has no page is lit. Raise
 
 For a large scene whose casters mostly stand still, set `StaticPageCache` and
 several `ClipmapLevels`. Each level then moves with the camera in steps of a
-page, and a frame draws only the pages that come into view. When a caster
-changes, every page is drawn again.
+page, and a frame draws only the pages that come into view and those that a
+moving caster leaves or enters. Up to 256 instances of a mesh, or copies of a
+meshlet asset, are followed one by one. When more of them move at once, all
+count as moved. An `InstanceStreamQuantizedTRS` batch always counts as one.
+
+All pages of a light are drawn again when it turns, and when the scene grows
+out of what its map covers. Every page is drawn again in each frame while the
+engine can't tell what a caster will look like: with morph targets on the GPU,
+cloth and soft bodies, and with a Selena material that casts a shadow through
+vertex code, a cutout or a whole shader of its own, also if the mesh stands
+still. A mesh with other vertex code of its own does so only when it moves.
 
 ### Shadows, small triangles and radiance cascades
 

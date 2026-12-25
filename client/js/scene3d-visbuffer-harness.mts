@@ -91,6 +91,9 @@ export function loadVisBuffer(files = ["gpu-scene-wgpu.ts", "sw-raster-wgpu.mts"
   if (files.includes("cluster-shadow-pages-wgpu.mts")) {
     vm.runInContext("Object.assign(window.__gosx_scene3d_gpu_scene_wgpu_api, { ShadowPages, tileMatrix });", context);
   }
+  if (files.includes("vsm-casters-wgpu.mts")) {
+    vm.runInContext("Object.assign(window.__gosx_scene3d_vsm_wgpu_api, { ShadowCasters, steadyBounds });", context);
+  }
   if (files.includes("cluster-material-wgpu.mts")) {
     vm.runInContext("Object.assign(window.__gosx_scene3d_gpu_scene_wgpu_api, { MapShading, mapSnippets, materialMaps });", context);
   }

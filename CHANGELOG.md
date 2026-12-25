@@ -119,6 +119,8 @@
   - In a picture of more than 65,535 tiles of 8 by 8 pixels, about 2720 by 1540, a material that covered most of it was not drawn, because WebGPU allows no more workgroups in a row. That takes a raised `Props.MaxPixels` and a raised `PostFX.MaxPixels`.
 - **Virtual shadow maps that follow the camera (`client/runtime/scene3d`):**
   - With `VSMConfig.ClipmapLevels`, the finest shadows are around the camera. Before, they were always around the middle of the world, so shadows elsewhere stayed coarse.
+  - With `StaticPageCache`, a caster that moves draws only the pages under its old and its new place again. Before, every page was drawn again, and in every frame if one animated body was in the scene. A page now draws only the casters that reach into it. The copies of a meshlet asset count one by one too.
+  - With `StaticPageCache`, a shadow changes with its caster: when the texture, the UVs or the `AlphaCutoff` of a cut-out change, or its texture arrives late, when an instanced mesh gets another shape, and when cloth or procedural geometry moves.
   - With `StaticPageCache`, a moving camera draws only the pages that come into view. Before, a pool with too few pages drew some of them again in every frame, even for a still camera.
   - A light that is turned off and on again no longer brings back pages from before a caster moved.
   - With `StaticPageCache`, a sun that turns slowly over a wide scene no longer leaves old shadows behind. They could be hundreds of texels off.

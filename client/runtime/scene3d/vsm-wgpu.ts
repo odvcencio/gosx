@@ -35,15 +35,6 @@ interface VSMShadowLODInput {
   pixelError?: number;
 }
 
-interface VSMDynamicCasterDescriptor {
-  isDynamic?: boolean;
-  skin?: unknown;
-  computedMorph?: unknown;
-  dynamic?: boolean;
-  _crowdBatch?: boolean;
-  _crowdSkin?: unknown;
-}
-
 interface VSMResidencyPolicy {
   recencyWeight?: number;
   screenWeight?: number;
@@ -386,6 +377,7 @@ interface VSMController {
         changed = true;
       }
       if (changed) totalInvalidations++;
+      tableStale ||= !slot.dirty;
       slot.dirty = slot.staticDirty || slot.dynamicDirty;
       return changed;
     }
@@ -593,10 +585,10 @@ interface VSMController {
       for (let li = 0; li < lights.length; li++) {
         const light = lights[li]!;
         const mip = light.mipLevel || 0;
-        let minU = 1.0;
-        let maxU = 0.0;
-        let minV = 1.0;
-        let maxV = 0.0;
+        let minU = Infinity;
+        let maxU = -Infinity;
+        let minV = Infinity;
+        let maxV = -Infinity;
         let anyFront = false;
         let anyBehind = false;
 
@@ -646,8 +638,8 @@ interface VSMController {
 
     function invalidatePage(slot: VSMPhysicalSlot): void { setSlotDirty(slot, "both"); }
 
-    // Whether pages have moved since the table was packed.
-    let scrolled = false;
+    // Whether pages have moved, or must no longer be read, since the table was packed.
+    let tableStale = false;
 
     function invalidateLight(lightId: number): number {
       let count = 0;
@@ -662,7 +654,7 @@ interface VSMController {
     // free again, and the others keep what was drawn.
     function scrollLight(lightId: number, dx: number, dy: number): void {
       if (dx === 0 && dy === 0) return;
-      scrolled = true;
+      tableStale = true;
       const mine = slots.filter((slot) => slot.allocated && slot.lightId === lightId);
       for (const slot of mine) virtualMap.delete(slot.key);
       for (const slot of mine) {
@@ -703,7 +695,7 @@ interface VSMController {
       const entries = maxLights * perLight * mipCount;
       if (pageTableScratch.length !== entries) pageTableScratch = new Uint32Array(entries);
       else pageTableScratch.fill(0);
-      scrolled = false;
+      tableStale = false;
       const out = pageTableScratch;
       for (let i = 0; i < slots.length; i++) {
         const s = slots[i]!;
@@ -790,7 +782,7 @@ interface VSMController {
       invalidatePage,
       invalidateLight,
       scrollLight,
-      hasScrolled: () => scrolled,
+      isTableStale: () => tableStale,
       markClean,
       getDirtySlots,
       packPageTable,
@@ -1081,7 +1073,7 @@ interface VSMController {
     "}",
   ].join("\n");
 
-  const activeVSMByOwner = new WeakMap<object, { controller: VSMController; key?: string; staticHash: string | number; lights: Map<number, VSMKnownLight>; newPages: any; frameSeq: number }>();
+  const activeVSMByOwner = new WeakMap<object, { controller: VSMController; key?: string; staticHash: string | number; lights: Map<number, VSMKnownLight>; newPages: any; casters: import("./vsm-casters-wgpu.mts").ShadowCasters | null; frameSeq: number }>();
   const allVSMControllers = new Set<VSMController>();
 
   function resolveVSMOwnerKey(ownerOrCtx: any, deviceHint?: any): object | null {
@@ -1478,7 +1470,8 @@ interface VSMController {
       if (disposed || !encoder) return 0;
       if (!dirtyPages.length) {
         cachedFramesSkipped++;
-        if (alloc.hasScrolled()) uploadPageTable();
+        // A mirror also reads pages that the camera doesn't need.
+        if (alloc.isTableStale()) uploadPageTable();
         return 0;
       }
       if (!drawTileCasters || !prepare() || !poolView || !clearPipeline) {
@@ -1784,77 +1777,6 @@ interface VSMController {
     return out;
   }
 
-  function isVSMDynamicCaster(object: VSMDynamicCasterDescriptor | null | undefined): boolean {
-    return Boolean(object?.isDynamic || object?.skin || object?.computedMorph || object?.dynamic || object?._crowdBatch || object?._crowdSkin);
-  }
-
-  const vsmHashNumberView = new DataView(new ArrayBuffer(8));
-  function vsmHashWord(hash: number, word: number): number {
-    return Math.imul((hash << 13 | hash >>> 19) ^ word, 16777619) >>> 0; // turned as in sceneShadowHashNumber
-  }
-  function vsmHashNumber(hash: number, value: number): number {
-    vsmHashNumberView.setFloat64(0, value === 0 ? 0 : value, true);
-    return vsmHashWord(vsmHashWord(hash, vsmHashNumberView.getUint32(0, true)), vsmHashNumberView.getUint32(4, true));
-  }
-  function vsmHashText(hash: number, value: string): number {
-    hash = vsmHashWord(hash, value.length);
-    for (let i = 0; i < value.length; i++) hash = vsmHashWord(hash, value.charCodeAt(i));
-    return hash;
-  }
-  function vsmHashScalar(hash: number, value: any): number {
-    if (typeof value === "number") return vsmHashNumber(vsmHashWord(hash, 1), value);
-    if (typeof value === "string") return vsmHashText(vsmHashWord(hash, 2), value);
-    if (value === null) return vsmHashWord(hash, 3);
-    if (value === undefined) return vsmHashWord(hash, 4);
-    if (typeof value === "boolean") return vsmHashWord(hash, value ? 5 : 6);
-    return vsmHashText(vsmHashWord(hash, 7), String(value));
-  }
-  function vsmCasterHash(bundle: any): number {
-    const objects = bundle.meshObjects;
-    if (!objects) return vsmHashWord(2166136261, 0);
-    let hash = 2166136261, casterCount = 0;
-    // As the renderer decides it when it draws a shadow map.
-    const casts = (mesh: any) => mesh?.castShadow && !(mesh.shadowCulled ?? mesh.viewCulled);
-    for (let i = 0; i < objects.length; i++) {
-      const object = objects[i];
-      if (!casts(object) || isVSMDynamicCaster(object)) continue;
-      casterCount++;
-      hash = vsmHashWord(hash, 0x51a7);
-      hash = vsmHashScalar(hash, object.id);
-      hash = vsmHashScalar(hash, object.geometryRevision);
-      hash = vsmHashScalar(hash, object.vertexOffset);
-      hash = vsmHashScalar(hash, object.vertexCount);
-      const bounds = object.bounds;
-      if (bounds) {
-        let boundCount = 0;
-        hash = vsmHashWord(hash, 8);
-        for (const key in bounds) if (Object.prototype.hasOwnProperty.call(bounds, key)) {
-          const values = bounds[key];
-          if (values && typeof values.length === "number") {
-            hash = vsmHashWord(hash, values.length);
-            for (let j = 0; j < values.length; j++) hash = vsmHashScalar(hash, values[j]);
-          } else hash = vsmHashScalar(hash, values);
-          boundCount++;
-        }
-        hash = vsmHashWord(hash, boundCount);
-      } else hash = vsmHashWord(hash, 9);
-      const matrix = object.modelMatrix;
-      if (matrix) {
-        hash = vsmHashWord(hash, matrix.length);
-        for (let j = 0; j < matrix.length; j++) hash = vsmHashScalar(hash, matrix[j]);
-      } else hash = vsmHashWord(hash, 10);
-    }
-    for (const mesh of bundle.instancedMeshes || []) {
-      if (!casts(mesh)) continue;
-      casterCount++;
-      hash = vsmHashScalar(hash, mesh.id);
-      hash = vsmHashScalar(hash, mesh.instanceCount ?? mesh.count);
-      const transforms = mesh.transforms || [];
-      for (let j = 0; j < transforms.length; j++) hash = vsmHashScalar(hash, transforms[j]);
-    }
-    return vsmHashWord(hash, casterCount);
-  }
-
   // The shadow records of a frame. A directional light gets one record per
   // clipmap level: level 0 covers the neighbourhood of the camera most finely,
   // the last one the whole scene. Point lights keep their ordinary maps.
@@ -1914,12 +1836,25 @@ interface VSMController {
     return { minX: least("minX"), minY: least("minY"), minZ: least("minZ"), maxX: most("maxX"), maxY: most("maxY"), maxZ: most("maxZ") };
   }
 
+  // Of a page in its light's map: least x and y and greatest x and y.
+  function pageEdges({ vx, vy }: VSMPhysicalSlot, axis: number): number[] {
+    const x = 2 * vx / axis - 1, y = 1 - 2 * (vy + 1) / axis;
+    return [x, y, x + 2 / axis, y + 2 / axis];
+  }
+
+  // vsm-bridge.ts joins the module to this one.
+  const vsmCasters = () => (window as any).__gosx_scene3d_vsm_wgpu_api as typeof import("./vsm-casters-wgpu.mts");
+
   function vsmRendererFrameInputs(ctx: any, buffers: any, host: any): any {
     const { bundle, device, owner } = ctx;
     const config = ctx.environment.vsm;
     const bounds = vsmCasterBounds(owner.drawState, device, bundle, host);
+    // The light's maps cover what they covered in the last frame, if that will do: pages last no longer than their map.
+    const count = [bundle.meshObjects?.length, bundle.instancedMeshes?.length, Boolean(owner.drawState?.meshletBounds)].join();
+    const covered = owner.vsmCovered = config.staticPageCache ? vsmCasters().steadyBounds(owner.vsmCovered, bounds, count !== owner.vsmCasterCount) : bounds;
+    owner.vsmCasterCount = count;
     const pageSize = vsmPageSize(config.pageSize);
-    const vsmLights = vsmRecords(bundle, bounds, config, host);
+    const vsmLights = vsmRecords(bundle, covered, config, host);
     // Go-authored wire settings arrive as physicalPages/virtualResolution;
     // translate them to the controller's pool-size/axis units. The empty-light
     // path carries the same options so a controller created before the first
@@ -1949,15 +1884,18 @@ interface VSMController {
       : (Array.isArray(bundle.movedShadowAABBs)
         ? bundle.movedShadowAABBs
         : (Array.isArray(bundle.dynamicAABBs) ? bundle.dynamicAABBs : []));
+    const procedural = owner.drawState?.proceduralGeometry, visBuffer = (window as any).__gosx_scene3d_visbuffer_wgpu_api;
+    // The visibility buffer needs the post-processing chain to be seen.
+    const copying = ctx.frame?.usePostProcessing === false ? null : ctx.environment.visBuffer;
     const inputs = {
       vsmLights, options: { ...config, pageSize, maxLights: vsmLights.length, depthFormat: "depth24plus", physicalPoolSize: poolSize, virtualPagesPerAxis: authoredAxis || axis },
       bounds: { min: [bounds.minX, bounds.minY, bounds.minZ], max: [bounds.maxX, bounds.maxY, bounds.maxZ] },
-      staticGeometryHash: vsmCasterHash(bundle) + ":" + (host.casterStamp?.(bundle) || 0),
-      // The visibility buffer needs the post-processing chain to be seen.
-      copies: (window as any).__gosx_scene3d_visbuffer_wgpu_api?.shadowKey?.(owner, ctx.frame?.usePostProcessing === false ? null : ctx.environment.visBuffer) || "",
-      // Pages are kept between frames only with StaticPageCache, and never
-      // while a caster changes its shape.
-      invalidateCasters: !config.staticPageCache || Boolean(bundle.invalidateShadowCasters) || (bundle.meshObjects || []).some((object: any) => object?.castShadow && isVSMDynamicCaster(object)),
+      staticGeometryHash: String(host.casterStamp?.(bundle) || 0),
+      casters: { bundle, redrawn: !config.staticPageCache, restless: procedural?.drawShadow ? [procedural.shadowBounds] : [], simulated: owner.drawState?.deformableSkipIds, textures: owner.gpuRes?.textureCache,
+        copies: visBuffer?.shadowCopies?.(owner, copying), instancedBounds: (mesh: any) => host.computeBounds(owner.drawState, device, { instancedMeshes: [mesh] }, null) },
+      copies: visBuffer?.shadowKey?.(owner, copying) || "",
+      // Pages are kept between frames only with StaticPageCache.
+      invalidateCasters: !config.staticPageCache || Boolean(bundle.invalidateShadowCasters),
       movedAABBs,
       drawTileCasters: (pass: any, slot: VSMPhysicalSlot, light: VSMVirtualLight, tile: {
         axis: number;
@@ -1969,8 +1907,9 @@ interface VSMController {
         staticCached: boolean;
       }) => {
         let drawn: any;
+        const matrix = vsmTileMatrix(light.viewProj, slot, tile.axis), casters = activeVSMByOwner.get(resolveVSMOwnerKey(ctx, device)!)?.casters;
         try {
-          drawn = host.drawCasters(state, device, pass, vsmTileMatrix(light.viewProj, slot, tile.axis), bundle,
+          drawn = host.drawCasters(state, device, pass, matrix, casters ? casters.near(bundle, light.viewProj, pageEdges(slot, tile.axis)) : bundle,
             { arenaSlot: tile.index, arenaSlots: tile.count, lightSlot: -1, staticDirty: tile.staticDirty, dynamicDirty: tile.dynamicDirty, staticCached: tile.staticCached }, buffers);
         } finally {
           if (!tile?.deferFlush) host.flushCasters?.(state, device);
@@ -2147,6 +2086,7 @@ interface VSMController {
         key,
         controller: createVSMController({ device, owner: ownerKey }, opts),
         staticHash: "",
+        casters: null,
         lights: new Map(),
         newPages: null,
         frameSeq: 0,
@@ -2266,8 +2206,13 @@ interface VSMController {
     if (ctx.copies && state.newPages) for (const slot of state.newPages.slots) alloc.invalidatePage(slot);
     state.newPages = null;
 
+    // A caster that has changed takes with it the pages under its box.
+    const { ShadowCasters } = vsmCasters();
+    const changed = ctx.casters ? (state.casters ||= new ShadowCasters()).update(ctx.casters) : [];
+    for (const box of changed || []) hashInvalidatedCount += alloc.invalidateAABB(box, lights, "static");
+
     const staticHash = computeStaticGeoHash(ctx) + "|" + (ctx.copies || "");
-    if (ctx.invalidateCasters || (state.staticHash !== "" && state.staticHash !== staticHash)) {
+    if (ctx.invalidateCasters || !changed || (state.staticHash !== "" && state.staticHash !== staticHash)) {
       if (Array.isArray(ctx.invalidatedAABBs) && ctx.invalidatedAABBs.length > 0) {
         for (let i = 0; i < ctx.invalidatedAABBs.length; i++) {
           hashInvalidatedCount += alloc.invalidateAABB(ctx.invalidatedAABBs[i]!, lights, "static");
@@ -2394,7 +2339,6 @@ interface VSMController {
     rendererFrameInputs: vsmRendererFrameInputs,
     forwardData: (owner: any) => activeVSMByOwner.get(owner)?.controller.forwardData() || null,
     forward: wgpuVSMForward,
-    vsmCasterHash,
     dispose: disposeVSM,
   };
 })();
