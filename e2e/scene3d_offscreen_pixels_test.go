@@ -8,6 +8,8 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -81,8 +83,8 @@ func TestScene3DOffscreenWorkerPixels(t *testing.T) {
 			}
 
 			// shoot loads one page and returns its canvas before and after a resize.
-			// complete, when set, tells whether the first picture shows everything.
-			shoot := func(extra map[string]any, wantOffscreen, wantFallback bool, complete func(image.Image) bool) (image.Image, image.Image) {
+			// complete and resizedComplete, when set, tell whether a picture shows everything.
+			shoot := func(extra map[string]any, wantOffscreen, wantFallback bool, complete, resizedComplete func(image.Image) bool) (image.Image, image.Image) {
 				browser := renderUpgradeBrowser(t, backend, 320, 240, `window.__gosx_scene3d_render_truth = true;`)
 				browser.navigate(t, renderUpgradeServerWithAssets(t, root, page(extra), assets)+"/")
 				state := func() (got struct{ Ready, Backend, Offscreen, Fallback string }) {
@@ -125,7 +127,7 @@ func TestScene3DOffscreenWorkerPixels(t *testing.T) {
 				first := settled(complete)
 				var ignored bool
 				browser.eval(t, `(() => { const m = document.getElementById("offscreen"); m.style.width = "240px"; m.style.height = "180px"; return true; })()`, &ignored)
-				second := settled(nil)
+				second := settled(resizedComplete)
 				if errs := browser.PageErrors(); len(errs) > 0 {
 					t.Fatalf("page errors: %v console=%s", errs, browser.Console())
 				}
@@ -138,29 +140,33 @@ func TestScene3DOffscreenWorkerPixels(t *testing.T) {
 					return differingPixels(want, img, 2) <= img.Bounds().Dx()*img.Bounds().Dy()/500
 				}
 			}
-			mainFirst, mainResized := shoot(nil, false, false, func(img image.Image) bool { return distinctColors(img) >= 6 })
-			workerFirst, workerResized := shoot(map[string]any{"offscreenWorker": true}, true, false, matches(mainFirst))
-			if stats := distinctColors(mainFirst); stats < 6 {
-				t.Fatalf("the reference picture has only %d colors", stats)
-			}
+			sixColors := func(img image.Image) bool { return distinctColors(img) >= 6 }
+			mainFirst, mainResized := shoot(nil, false, false, sixColors, sixColors)
+			workerFirst, workerResized := shoot(map[string]any{"offscreenWorker": true}, true, false, matches(mainFirst), matches(mainResized))
 			for _, pair := range []struct {
 				name string
 				a, b image.Image
 			}{{"first", mainFirst, workerFirst}, {"resized", mainResized, workerResized}} {
+				if !sixColors(pair.a) {
+					savePagePair(t, "offscreen-"+backend+"-"+pair.name, pair.a, pair.b)
+					t.Fatalf("%s: the reference picture has only %d colors", pair.name, distinctColors(pair.a))
+				}
 				if pair.a.Bounds().Size() != pair.b.Bounds().Size() {
+					savePagePair(t, "offscreen-"+backend+"-"+pair.name, pair.a, pair.b)
 					t.Fatalf("%s: sizes differ: %v and %v", pair.name, pair.a.Bounds(), pair.b.Bounds())
 				}
 				changed := differingPixels(pair.a, pair.b, 2)
 				t.Logf("%s: %d pixels differ between page and worker", pair.name, changed)
 				if changed > pair.a.Bounds().Dx()*pair.a.Bounds().Dy()/500 {
+					savePagePair(t, "offscreen-"+backend+"-"+pair.name, pair.a, pair.b)
 					t.Errorf("%s: %d pixels differ between page and worker", pair.name, changed)
 				}
 			}
 
 			// A decal on the box needs the depth-effects chunk in the worker.
 			decals = true
-			decalFirst, _ := shoot(nil, false, false, func(img image.Image) bool { return greenPixels(img) >= 200 })
-			decalWorker, _ := shoot(map[string]any{"offscreenWorker": true}, true, false, matches(decalFirst))
+			decalFirst, _ := shoot(nil, false, false, func(img image.Image) bool { return greenPixels(img) >= 200 }, nil)
+			decalWorker, _ := shoot(map[string]any{"offscreenWorker": true}, true, false, matches(decalFirst), nil)
 			decals = false
 			if differingPixels(mainFirst, decalFirst, 8) < 500 || greenPixels(decalFirst) < 200 {
 				t.Fatal("the decal does not show on the page, so the comparison proves nothing")
@@ -168,10 +174,11 @@ func TestScene3DOffscreenWorkerPixels(t *testing.T) {
 			changed := differingPixels(decalFirst, decalWorker, 2)
 			t.Logf("decal: %d pixels differ between page and worker", changed)
 			if changed > decalFirst.Bounds().Dx()*decalFirst.Bounds().Dy()/500 {
+				savePagePair(t, "offscreen-"+backend+"-decal", decalFirst, decalWorker)
 				t.Errorf("decal: %d pixels differ between page and worker", changed)
 			}
 
-			shoot(map[string]any{"offscreenWorker": true, "offscreenWorkerURL": "/missing-worker.js"}, false, true, nil)
+			shoot(map[string]any{"offscreenWorker": true, "offscreenWorkerURL": "/missing-worker.js"}, false, true, nil, nil)
 		})
 	}
 }
@@ -202,4 +209,28 @@ func greenPixels(img image.Image) int {
 		}
 	}
 	return count
+}
+
+// savePagePair keeps the pictures of the page and the worker of a failed
+// comparison. The hosted browser jobs upload GOSX_E2E_PROOF_DIR.
+func savePagePair(t *testing.T, name string, page, worker image.Image) {
+	t.Helper()
+	dir := os.Getenv("GOSX_E2E_PROOF_DIR")
+	if dir == "" {
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Error(err)
+		return
+	}
+	for side, img := range map[string]image.Image{"page": page, "worker": worker} {
+		var data bytes.Buffer
+		if err := png.Encode(&data, img); err != nil {
+			t.Error(err)
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(dir, name+"-"+side+".png"), data.Bytes(), 0o644); err != nil {
+			t.Error(err)
+		}
+	}
 }
