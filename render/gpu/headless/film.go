@@ -26,7 +26,7 @@ func filmSpectrum(pathNm float64, shift [3]float64) [3]float64 {
 }
 
 // filmReflectance mirrors the function of that name in litWGSL.
-func (m *materialState) filmReflectance(f0 [3]float32, NdotV float32) [3]float32 {
+func (m *materialState) filmReflectance(f0 [3]float32, NdotV, thickness float32) [3]float32 {
 	outside, ior, facing := float64(mix(1, 1.5, clamp01f(m.clearcoat))), float64(m.film[0]), float64(NdotV)
 	bend := outside / ior
 	inside := 1 - float64(bend*bend*max(1-float64(facing*facing), 0))
@@ -56,7 +56,7 @@ func (m *materialState) filmReflectance(f0 [3]float32, NdotV float32) [3]float32
 		both[i] = min(max(float64(top*bottom), 1e-5), 0.9999)
 		below[i] = float64(through*through*bottom) / (1 - both[i])
 	}
-	path := float64(2 * ior * float64(m.film[1]) * inside)
+	path := float64(2 * ior * float64(thickness) * inside)
 	first, second := filmSpectrum(path, shift), filmSpectrum(2*path, twice)
 	var out [3]float32
 	for i := range out {

@@ -130,6 +130,7 @@ func (r *Renderer) RegisterRGBATexture(key string, rgba []byte, width, height in
 func (r *Renderer) evictTextureCacheEntries(key string) {
 	r.clearPlaceholder(key)
 	r.dropSpriteImage(key)
+	r.dropLayerMaps(key)
 	for _, k := range []string{key, materialTextureCacheKey(key, true)} {
 		if old := r.textureCache[k]; old != nil && old.tex != nil {
 			old.tex.Destroy()
@@ -168,7 +169,9 @@ func textureFormatForRole(linear bool) gpu.TextureFormat {
 func (r *Renderer) invalidateMaterialCacheForTexture(key string) {
 	referencesKey := func(fp materialFingerprint) bool {
 		return fp.textureURL == key || fp.normalURL == key || fp.roughnessURL == key ||
-			fp.metalnessURL == key || fp.emissiveURL == key
+			fp.metalnessURL == key || fp.emissiveURL == key || fp.occlusionURL == key ||
+			fp.heightURL == key || fp.specularIntensityURL == key || fp.specularColorURL == key ||
+			layerMapNamed(fp.layerMaps, key)
 	}
 	//gosx:allow map-range entries are deleted in this loop
 	for fp, res := range r.materialCache {

@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"testing"
 
+	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/render/gpu"
 )
 
@@ -232,5 +233,66 @@ func TestMaterialTextureRolesUseDistinctFormats(t *testing.T) {
 	mapped := float64(128)/255*2 - 1
 	if mapped < -0.01 || mapped > 0.01 {
 		t.Fatalf("linear neutral-normal component = %v, want near 0", mapped)
+	}
+}
+
+// TestEveryMapFollowsReplacedPixels covers the maps that TestRegisterTextureReplacementInvalidatesMaterialCache
+// does not: a material must not keep the destroyed texture of any of them.
+func TestEveryMapFollowsReplacedPixels(t *testing.T) {
+	strength := engine.RenderMaterial{Clearcoat: 1, Sheen: 1, Iridescence: 1, Anisotropy: 1, Transmission: 1}
+	cases := []struct {
+		name    string
+		binding int
+		set     func(*engine.RenderMaterial)
+	}{
+		{"occlusion", 8, func(m *engine.RenderMaterial) { m.OcclusionMap = "map" }},
+		{"height", 9, func(m *engine.RenderMaterial) { m.HeightMap, m.ParallaxScale = "map", 0.05 }},
+		{"specular intensity", 10, func(m *engine.RenderMaterial) { m.SpecularIntensityMap = "map" }},
+		{"specular color", 11, func(m *engine.RenderMaterial) { m.SpecularColorMap = "map" }},
+		{"coat roughness", 12, func(m *engine.RenderMaterial) { m.ClearcoatRoughnessMap = "map" }},
+		{"coat normal", 12, func(m *engine.RenderMaterial) { m.ClearcoatNormalMap = "map" }},
+		{"sheen color", 12, func(m *engine.RenderMaterial) { m.SheenColorMap = "map" }},
+		{"sheen roughness", 12, func(m *engine.RenderMaterial) { m.SheenRoughnessMap = "map" }},
+		{"film thickness", 12, func(m *engine.RenderMaterial) { m.IridescenceThicknessMap = "map" }},
+		{"anisotropy", 12, func(m *engine.RenderMaterial) { m.AnisotropyMap = "map" }},
+		{"transmission", 12, func(m *engine.RenderMaterial) { m.TransmissionMap = "map" }},
+		{"thickness", 12, func(m *engine.RenderMaterial) { m.Thickness, m.ThicknessMap = 1, "map" }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r, err := New(Config{Device: newFakeDevice(), Surface: fakeSurface{}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Destroy()
+			material := strength
+			c.set(&material)
+			fp := materialFromRender(material)
+			view := func() gpu.TextureView {
+				t.Helper()
+				res, err := r.ensureMaterial(fp)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return res.bindGroup.(*fakeBindGroup).desc.Entries[c.binding].TextureView
+			}
+			missing := view()
+			if c.binding == 12 && len(r.placeholders) == 0 {
+				t.Error("a map that cannot be read is not reported")
+			}
+			if err := r.RegisterRGBATexture("map", []byte{255, 0, 0, 255}, 1, 1); err != nil {
+				t.Fatal(err)
+			}
+			first := view()
+			if len(r.placeholders) != 0 {
+				t.Errorf("still reported after its pixels arrived: %v", r.placeholders)
+			}
+			if err := r.RegisterRGBATexture("map", []byte{0, 0, 255, 255}, 1, 1); err != nil {
+				t.Fatal(err)
+			}
+			if second := view(); first == missing || second == first {
+				t.Error("the material keeps the old texture")
+			}
+		})
 	}
 }

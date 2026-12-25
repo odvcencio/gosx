@@ -59,6 +59,12 @@ type materialFingerprint struct {
 	// when no light passes through.
 	glass      [4]float32
 	glassColor [3]float32
+	// layerMaps joins the maps of the layers above and of the glass, see layerMaps.
+	layerMaps       string
+	coatNormalScale float32
+	filmLeast       float32 // the thickness where its map is black
+	// layerMask is zero in a key. It tells the shader which layer maps were read.
+	layerMask uint32
 	// textureURL: "" means no texture; the fallback 1×1 white is bound so
 	// the bind group layout stays static.
 	textureURL string
@@ -399,12 +405,22 @@ func materialFromRender(mat engine.RenderMaterial) materialFingerprint {
 		if thickness := mat.IridescenceThicknessMax; thickness != nil {
 			fp.film[1] = float32(min(max(*thickness, 0), 1e6))
 		}
+		fp.filmLeast = 100
+		if thickness := mat.IridescenceThicknessMin; thickness != nil {
+			fp.filmLeast = float32(min(max(*thickness, 0), 1e6))
+		}
 	}
 	if fp.transmission > 0 {
 		fp.glass, fp.glassColor = glassVolume(&mat)
 	}
 	if fp.clearcoat > 0 && mat.ClearcoatRoughness > 0 {
 		fp.coatRoughness = float32(min(mat.ClearcoatRoughness, 1))
+	}
+	if fp.layerMaps = layerMaps(&mat, &fp); fp.layerMaps != "" {
+		fp.coatNormalScale = 1
+		if scale := mat.ClearcoatNormalScale; scale != nil && math.Abs(*scale) <= math.MaxFloat32 {
+			fp.coatNormalScale = float32(*scale)
+		}
 	}
 	if mat.SpecularAAVariance > 0 && mat.SpecularAAThreshold > 0 {
 		fp.specularAA = [2]float32{float32(min(mat.SpecularAAVariance, 1)), float32(min(mat.SpecularAAThreshold, 1))}
@@ -471,8 +487,8 @@ func rimLight(mat engine.RenderMaterial) (rim [4]float32) {
 	return rim
 }
 
-// sheenLayer returns zeros for a material without sheen. A color alone counts as
-// full sheen, as in the browser.
+// sheenLayer returns zeros for a material without sheen. A color or a color map alone
+// counts as full sheen, as in the browser.
 func sheenLayer(mat engine.RenderMaterial) (layer [4]float32) {
 	strength := clamp01f(float32(mat.Sheen))
 	color := [3]float64{1, 1, 1}
@@ -482,6 +498,9 @@ func sheenLayer(mat engine.RenderMaterial) (layer [4]float32) {
 			strength = 1
 		}
 	}
+	if strength == 0 && strings.TrimSpace(mat.SheenColorMap) != "" {
+		strength = 1
+	}
 	if strength == 0 {
 		return layer
 	}
@@ -489,6 +508,9 @@ func sheenLayer(mat engine.RenderMaterial) (layer [4]float32) {
 		layer[i] = float32(channel) * strength
 	}
 	layer[3] = 0.5
+	if strings.TrimSpace(mat.SheenRoughnessMap) != "" {
+		layer[3] = 1
+	}
 	if r := mat.SheenRoughness; r != nil && *r == *r {
 		layer[3] = clamp01f(float32(*r))
 	}
@@ -626,13 +648,13 @@ func (r *Renderer) ensureMaterial(fp materialFingerprint) (*materialResources, e
 		upload.baseColorG = linearizeSRGB16(fp.baseColorG)
 		upload.baseColorB = linearizeSRGB16(fp.baseColorB)
 	}
-	r.device.Queue().WriteBuffer(buf, 0, materialUniformBytes(upload))
-
 	textures, err := r.materialTextures(fp)
 	if err != nil {
 		buf.Destroy()
 		return nil, err
 	}
+	upload.layerMask = textures.layers.mask
+	r.device.Queue().WriteBuffer(buf, 0, materialUniformBytes(upload))
 	rigidLayout, skinnedLayout := r.litMaterialLayout, r.skinnedLitMaterialLayout
 	if fp.blended() {
 		// Each pipeline has a layout of its own, and only the blended pair draws
@@ -657,7 +679,7 @@ func (r *Renderer) ensureMaterial(fp materialFingerprint) (*materialResources, e
 	}
 	res := &materialResources{buf: buf, bindGroup: bg, skinnedBindGroup: skinnedBG, surfaceBindGroups: make(map[string]gpu.BindGroup)}
 	if (fp.alphaCutoff > 0 || fp.look&lookDoubleSided != 0) && r.shadowPipeline != nil {
-		res.shadowMask, err = r.newShadowMask(buf, textures[0].view)
+		res.shadowMask, err = r.newShadowMask(buf, textures.maps[0].view)
 		if err != nil {
 			skinnedBG.Destroy()
 			bg.Destroy()
@@ -669,7 +691,7 @@ func (r *Renderer) ensureMaterial(fp materialFingerprint) (*materialResources, e
 	return res, nil
 }
 
-func (r *Renderer) materialTextures(fp materialFingerprint) (textures [9]*textureResources, err error) {
+func (r *Renderer) materialTextures(fp materialFingerprint) (textures materialTextureSet, err error) {
 	// All absent maps share the existing white fallback. Color and data
 	// views of the same file must retain their distinct transfer functions.
 	sources := [...]struct {
@@ -688,29 +710,37 @@ func (r *Renderer) materialTextures(fp materialFingerprint) (textures [9]*textur
 		{fp.specularColorURL, false, "specular color map"},
 	}
 	for i, source := range sources {
-		if textures[i], err = r.ensureMaterialTexture(source.url, source.linear); err != nil {
+		if textures.maps[i], err = r.ensureMaterialTexture(source.url, source.linear); err != nil {
 			return textures, fmt.Errorf("bundle: resolve %s: %w", source.label, err)
 		}
 	}
-	return textures, nil
+	textures.layers, err = r.ensureLayerMaps(fp.layerMaps)
+	return textures, err
 }
 
-func (r *Renderer) createMaterialBindGroup(layout gpu.BindGroupLayout, buf gpu.Buffer, textures *[9]*textureResources, label string) (gpu.BindGroup, error) {
+// materialTextureSet holds the textures of group 1.
+type materialTextureSet struct {
+	maps   [9]*textureResources
+	layers *layerMapStack
+}
+
+func (r *Renderer) createMaterialBindGroup(layout gpu.BindGroupLayout, buf gpu.Buffer, textures *materialTextureSet, label string) (gpu.BindGroup, error) {
 	return r.device.CreateBindGroup(gpu.BindGroupDesc{
 		Layout: layout,
 		Entries: []gpu.BindGroupEntry{
 			{Binding: 0, Buffer: buf, Size: materialUniformSize},
-			{Binding: 1, TextureView: textures[0].view},
+			{Binding: 1, TextureView: textures.maps[0].view},
 			{Binding: 2, Sampler: r.materialSampler},
-			{Binding: 3, TextureView: textures[1].view},
+			{Binding: 3, TextureView: textures.maps[1].view},
 			{Binding: 4, Sampler: r.materialSampler},
-			{Binding: 5, TextureView: textures[2].view},
-			{Binding: 6, TextureView: textures[3].view},
-			{Binding: 7, TextureView: textures[4].view},
-			{Binding: 8, TextureView: textures[5].view},
-			{Binding: 9, TextureView: textures[6].view},
-			{Binding: 10, TextureView: textures[7].view},
-			{Binding: 11, TextureView: textures[8].view},
+			{Binding: 5, TextureView: textures.maps[2].view},
+			{Binding: 6, TextureView: textures.maps[3].view},
+			{Binding: 7, TextureView: textures.maps[4].view},
+			{Binding: 8, TextureView: textures.maps[5].view},
+			{Binding: 9, TextureView: textures.maps[6].view},
+			{Binding: 10, TextureView: textures.maps[7].view},
+			{Binding: 11, TextureView: textures.maps[8].view},
+			{Binding: 12, TextureView: textures.layers.view},
 		},
 		Label: label,
 	})
@@ -796,12 +826,12 @@ func materialUniformBytes(fp materialFingerprint) []byte {
 		fp.specularAA[0], fp.specularAA[1], fp.coatRoughness, fp.stretchTurn,
 		// sheen (rgb, roughness)
 		fp.sheenLayer[0], fp.sheenLayer[1], fp.sheenLayer[2], fp.sheenLayer[3],
-		// film (refractive index, thickness)
-		fp.film[0], fp.film[1], 0, 0,
+		// film (refractive index, thickness, least thickness), layer maps
+		fp.film[0], fp.film[1], fp.filmLeast, float32(fp.layerMask),
 		// glass (thickness, refractive index, 1 / attenuation distance, dispersion)
 		fp.glass[0], fp.glass[1], fp.glass[2], fp.glass[3],
-		// glassColor (attenuation rgb)
-		fp.glassColor[0], fp.glassColor[1], fp.glassColor[2], 0,
+		// glassColor (attenuation rgb), strength of the clear coat normal map
+		fp.glassColor[0], fp.glassColor[1], fp.glassColor[2], fp.coatNormalScale,
 	}
 	out := make([]byte, materialUniformSize)
 	copy(out[:len(values)*4], float32sToBytes(values))

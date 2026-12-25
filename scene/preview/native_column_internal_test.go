@@ -161,7 +161,6 @@ var nativeColumn = map[capability.Feature]columnCase{
 		}
 	}},
 	capability.FeatureTransmission: {
-		gap: func(ir *scene.SceneIR) { ir.Objects[0].TransmissionMap = "/glass.png" }, report: "transmissionMap",
 		works: func(t *testing.T) {
 			ir := probeScene()
 			ir.Objects[0].Transmission = 1

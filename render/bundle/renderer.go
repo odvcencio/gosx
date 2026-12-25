@@ -262,6 +262,7 @@ type Renderer struct {
 	worldLineCache     *worldLineResources
 	materialCache      map[materialFingerprint]*materialResources
 	textureCache       map[string]*textureResources
+	layerMapStacks     map[string]*layerMapStack
 	cullCache          map[string]*cullResources
 	particleCache      map[string]*particleResources
 	skinCache          map[string]*skinResources
@@ -674,6 +675,10 @@ func (r *Renderer) Destroy() {
 		}
 	}
 	r.textureCache = nil
+	for _, stack := range r.layerMapStacks {
+		stack.tex.Destroy()
+	}
+	r.layerMapStacks = nil
 	for _, c := range r.cullCache {
 		destroyCullResources(c)
 	}

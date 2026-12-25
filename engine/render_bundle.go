@@ -286,6 +286,9 @@ type RenderMaterial struct {
 	IridescenceIOR          *float64 `json:"iridescenceIOR,omitempty"`
 	IridescenceThicknessMax *float64 `json:"iridescenceThicknessMax,omitempty"`
 	Anisotropy              float64  `json:"anisotropy,omitempty"`
+	// IridescenceThicknessMin is the thickness where IridescenceThicknessMap is
+	// black, 100 nanometers by default.
+	IridescenceThicknessMin *float64 `json:"iridescenceThicknessMin,omitempty"`
 	// AnisotropyRotation turns the stretched highlight, in radians.
 	AnisotropyRotation float64     `json:"anisotropyRotation,omitempty"`
 	SpecularIntensity  *float64    `json:"specularIntensity,omitempty"`
@@ -335,6 +338,20 @@ type RenderMaterial struct {
 	SpecularAAThreshold float64 `json:"specularAAThreshold,omitempty"`
 	// ClearcoatRoughness is the roughness of the layer that Clearcoat adds.
 	ClearcoatRoughness float64 `json:"clearcoatRoughness,omitempty"`
+	// These maps scale the fields above for each pixel, in the channels that glTF
+	// gives them: the roughness and the thickness maps in green, the sheen roughness
+	// in alpha, the transmission in red. ClearcoatNormalMap bends the clear coat only,
+	// SheenColorMap holds sRGB colors, and AnisotropyMap a direction in red and green
+	// and the strength in blue.
+	ClearcoatRoughnessMap   string   `json:"clearcoatRoughnessMap,omitempty"`
+	ClearcoatNormalMap      string   `json:"clearcoatNormalMap,omitempty"`
+	ClearcoatNormalScale    *float64 `json:"clearcoatNormalScale,omitempty"`
+	SheenColorMap           string   `json:"sheenColorMap,omitempty"`
+	SheenRoughnessMap       string   `json:"sheenRoughnessMap,omitempty"`
+	IridescenceThicknessMap string   `json:"iridescenceThicknessMap,omitempty"`
+	AnisotropyMap           string   `json:"anisotropyMap,omitempty"`
+	TransmissionMap         string   `json:"transmissionMap,omitempty"`
+	ThicknessMap            string   `json:"thicknessMap,omitempty"`
 }
 
 // RenderSurface is a textured world-space quad emitted alongside line geometry.

@@ -2474,9 +2474,15 @@ type materialState struct {
 	rimLight      [4]float32
 	specularAA    [2]float32
 	coatRoughness float32
+	// layerMask holds the maps in layerMaps, one MAPPED_ bit of litWGSL each.
+	layerMask       uint32
+	layerMaps       *Texture
+	coatNormalScale float32
+	filmLeast       float32
 	// stretchTurn is the cosine and the sine of the turned anisotropy.
 	stretchTurn    [2]float32
 	sheen          fabricSheen
+	sheenParams    [4]float32
 	film           [2]float32
 	glass          [4]float32
 	glassColor     [3]float32
@@ -2604,13 +2610,16 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 				state.stretchTurn = [2]float32{float32(det.Cos(turn)), float32(det.Sin(turn))}
 			}
 			if len(data)-offset >= 192 {
-				state.sheen = newFabricSheen(readVec4At(data, offset+176))
+				state.sheenParams = readVec4At(data, offset+176)
+				state.sheen = newFabricSheen(state.sheenParams)
 			}
 			if len(data)-offset >= 208 {
 				state.film = [2]float32{readFloat32At(data, offset+192), readFloat32At(data, offset+196)}
+				state.filmLeast, state.layerMask = readFloat32At(data, offset+200), uint32(readFloat32At(data, offset+204))
 			}
 			if len(data)-offset >= 240 {
 				state.glass, state.glassColor = readVec4At(data, offset+208), readVec3At(data, offset+224)
+				state.coatNormalScale = readFloat32At(data, offset+236)
 			}
 			state.hasNormalMap = readFloat32At(data, offset+52) >= 0.5
 			state.hasRoughMap = readFloat32At(data, offset+56) >= 0.5
@@ -2660,6 +2669,8 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 			state.specIntensityMap = boundTexture(entry)
 		case 11:
 			state.specColorMap = boundTexture(entry)
+		case 12:
+			state.layerMaps = boundTexture(entry).tex
 		}
 	}
 	return state
@@ -3676,7 +3687,7 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 		f90 = 1
 	}
 	if iridescence := clamp01f(m.iridescence); iridescence > 0.0001 {
-		film := m.filmReflectance(f0, NdotV)
+		film := m.filmReflectance(f0, NdotV, m.filmThickness(f.uv))
 		for i := range f0 {
 			f0[i] = mix(f0[i], film[i], iridescence)
 		}
@@ -3697,17 +3708,19 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 		dfg = l.bakedDFG(NdotV, roughness)
 	}
 
-	coat := clearCoat{strength: clamp01f(m.clearcoat), roughness: clampRange(m.coatRoughness, roughnessFloor, 1), normal: geomN}
+	coat := clearCoat{strength: clamp01f(m.clearcoat), roughness: m.mappedCoatRoughness(f.uv), normal: geomN}
 	if p.backSide {
 		coat.normal = scaleVec3(coat.normal, -1)
 	}
+	coat.normal = m.mappedCoatNormal(f, geomN, coat.normal)
 
-	fuzz := m.sheen.seen(NdotV)
-	brushed := newBrushedHighlight(m.anisotropy, m.stretchTurn, f.frame, geomN, N)
+	fuzz := m.mappedSheen(f.uv).seen(NdotV)
+	stretch, turn := m.mappedStretch(f.uv)
+	brushed := newBrushedHighlight(stretch, turn, f.frame, geomN, N)
 	mirrorRay := reflect3(V, brushed.bentNormal(N, V, roughness))
 
 	// What passes through the surface scatters no light in it.
-	transmission := float32(clamp01f(m.transmission) * (1 - metalness))
+	transmission := float32(clamp01f(m.transmission) * (1 - metalness) * m.mappedTransmission(f.uv))
 	bodyColor := scaleVec3(baseColor, 1-transmission)
 
 	// Direct light: one Cook-Torrance lobe per scene light, summed.
@@ -3783,7 +3796,7 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 			// mirrors the ambient light.
 			mirrored = l.surroundings(reflect3(V, N), roughness)
 		}
-		through := p.throughGlass(f.world, N, V, roughness)
+		through := p.throughGlass(f.world, N, V, roughness, m.mappedThickness(f.uv))
 		for i := range color {
 			color[i] += float32(transmission * (float32(glassEdge[i]*mirrored[i]*ao) + float32((1-glassEdge[i])*through[i])))
 		}
@@ -4085,7 +4098,7 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 	// The texture-space basis is a property of the triangle, so solve it once
 	// outside the pixel loop, and only for a material that reads it.
 	var frame tangentFrame
-	if shading != nil && !shading.depthOnly && (shading.material.hasNormalMap || shading.material.parallaxScale > 0 || shading.material.anisotropy != 0) {
+	if shading != nil && !shading.depthOnly && (shading.material.hasNormalMap || shading.material.parallaxScale > 0 || shading.material.anisotropy != 0 || shading.material.hasLayerMap(litmaps.MappedCoatNormal)) {
 		frame = triangleTangent(verts)
 	}
 	pts := [3][2]float32{

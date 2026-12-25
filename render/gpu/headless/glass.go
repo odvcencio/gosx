@@ -59,9 +59,9 @@ func (l *sceneLighting) behindGlass(position, ray [3]float32, roughness, path fl
 }
 
 // throughGlass mirrors the function of that name in litWGSL.
-func (p *litProgram) throughGlass(position, N, V [3]float32, roughness float32) [3]float32 {
+func (p *litProgram) throughGlass(position, N, V [3]float32, roughness, thickness float32) [3]float32 {
 	m, l := &p.material, &p.lighting
-	ior, path := m.glass[1], float32(m.glass[0]*p.glassScale)
+	ior, path := m.glass[1], float32(thickness*p.glassScale)
 	if ior == 0 {
 		return [3]float32{}
 	}

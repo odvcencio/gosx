@@ -317,8 +317,9 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 		"Priority Occlude Collision " +
 		// TestRimLightFollowsItsFields covers these.
 		"RimColor RimPower " +
-		// The least thickness counts only with a thickness map, which is reported.
-		"IridescenceThicknessMin " +
+		// TestLayerMapsReadTheirChannel and TestClearcoatNormalMapBendsOnlyTheCoat cover these.
+		"IridescenceThicknessMin ClearcoatRoughnessMap ClearcoatNormalMap ClearcoatNormalScale SheenColorMap SheenRoughnessMap " +
+		"IridescenceThicknessMap AnisotropyMap TransmissionMap ThicknessMap " +
 		// A box has flat sides. TestSpecularAAWidensHighlightsOfCurvedMeshes covers it.
 		"SpecularAA " +
 		// TestGlassFollowsItsFields covers these.

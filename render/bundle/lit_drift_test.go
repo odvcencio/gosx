@@ -193,7 +193,7 @@ var litSharedTerms = []sharedTerm{
 	{
 		id:     "volume-transmission",
 		effect: "Glass stops bending the scene behind it on one backend, or shows it at another strength.",
-		goPat:  `color = color \+ transmission \* \(vec3f\(1\.0\) - glassEdge\) \* throughGlass\(in\.worldPos, N, V, roughness, material\.glass\.x \* in\.glassScale\);`,
+		goPat:  `color = color \+ transmission \* \(vec3f\(1\.0\) - glassEdge\) \* throughGlass\(in\.worldPos, N, V, roughness, depth\);`,
 		jsPat:  `color = color \+ transmission \* \(vec3f\(1\.0\) - Ft\) \* volumeTransmission\(in\.worldPos, N, V, roughness, volumePathLength\);`,
 	},
 	{
@@ -353,7 +353,7 @@ var litSharedTerms = []sharedTerm{
 	{
 		id:     "iridescence-lobe",
 		effect: "An oil film or a soap bubble shows its colors on one backend only.",
-		goPat:  `F0 = mix\(F0, filmReflectance\(outsideIOR, F0, NdotV\), iridescence\);`,
+		goPat:  `F0 = mix\(F0, filmReflectance\(outsideIOR, F0, NdotV, thickness\), iridescence\);`,
 		jsPat:  `F0 = mix\(F0, gosxThinFilm\(mix\(1\.0, 1\.5, clamp\(surfaceClearcoat, 0\.0, 1\.0\)\), material\.iridescenceIOR, lobes\.z, F0, NoV\), iridescence\);`,
 	},
 	{
@@ -1396,7 +1396,7 @@ var litSharedGuardMutations = []litGuardMutation{
 	{
 		name:    "native renderer drops the iridescent film",
 		side:    "go",
-		from:    "F0 = mix(F0, filmReflectance(outsideIOR, F0, NdotV), iridescence);",
+		from:    "F0 = mix(F0, filmReflectance(outsideIOR, F0, NdotV, thickness), iridescence);",
 		to:      "F0 = F0;",
 		wantRow: "iridescence-lobe",
 	},

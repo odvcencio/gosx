@@ -51,7 +51,7 @@ Native is the Go renderer in `render/bundle`, which draws `scene/preview` images
 | sky-gradient | supported | supported | unsupported | supported |
 | sky-physical | supported | supported | unsupported | partial |
 | temporal-upscale | supported | unsupported | unsupported | unsupported |
-| transmission | supported | supported | unsupported | partial |
+| transmission | supported | supported | unsupported | supported |
 | virtual-shadow-maps | supported | unsupported | unsupported | unsupported |
 | water-object-mesh-shadow-pass | supported | unsupported | unsupported | unsupported |
 | water-object-texture-pass | supported | supported | unsupported | unsupported |
@@ -76,7 +76,6 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | path-tracing | unsupported | the scene is always rasterized |
 | sky-physical | partial | clouds and neural image light are not drawn |
 | temporal-upscale | unsupported | temporal anti-aliasing runs, but at full resolution |
-| transmission | partial | glass bends the light of the scene behind it, but transmissionMap and thicknessMap are ignored |
 | virtual-shadow-maps | unsupported | one ordinary shadow map is drawn instead |
 | water-object-mesh-shadow-pass | unsupported | objects cast no shadow into the water |
 | water-object-texture-pass | unsupported | objects are not refracted or reflected by the water |

@@ -28,9 +28,9 @@ func TestMaterialBindGroupIncludesNormalMap(t *testing.T) {
 	if !ok {
 		t.Fatalf("material bind group type = %T", res.bindGroup)
 	}
-	// One uniform, two samplers and nine texture views, including fallback views.
-	if got := len(bg.desc.Entries); got != 12 {
-		t.Fatalf("material bind group entries = %d, want 12", got)
+	// One uniform, two samplers, nine texture views and the array of layer maps, including fallback views.
+	if got := len(bg.desc.Entries); got != 13 {
+		t.Fatalf("material bind group entries = %d, want 13", got)
 	}
 	if bg.desc.Entries[3].TextureView == nil {
 		t.Fatal("normal-map texture view was not bound")

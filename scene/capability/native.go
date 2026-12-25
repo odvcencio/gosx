@@ -50,7 +50,7 @@ var Native = map[Feature]NativeNote{
 	FeatureSkyGradient:               {NativeSupported, ""},
 	FeatureSkyPhysical:               {NativePartial, "clouds and neural image light are not drawn"},
 	FeatureTemporalUpscale:           {NativeUnsupported, "temporal anti-aliasing runs, but at full resolution"},
-	FeatureTransmission:              {NativePartial, "glass bends the light of the scene behind it, but transmissionMap and thicknessMap are ignored"},
+	FeatureTransmission:              {NativeSupported, ""},
 	FeatureVirtualShadowMaps:         {NativeUnsupported, "one ordinary shadow map is drawn instead"},
 	FeatureWaterObjectMeshShadowPass: {NativeUnsupported, "objects cast no shadow into the water"},
 	FeatureWaterObjectTexturePass:    {NativeUnsupported, "objects are not refracted or reflected by the water"},

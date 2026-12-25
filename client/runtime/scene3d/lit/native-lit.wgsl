@@ -50,9 +50,9 @@ struct Material {
   rimLight       : vec4<f32>, // rgb = linear color times strength, w = power
   specularAA     : vec4<f32>, // x = variance, y = threshold, z = clear coat roughness, w = turn of the anisotropy
   sheen          : vec4<f32>, // rgb = linear color times strength, w = roughness
-  film           : vec4<f32>, // x = refractive index of the iridescent film, y = thickness in nanometers, zw free
+  film           : vec4<f32>, // x = refractive index of the iridescent film, y = thickness in nanometers, z = the least one of its map, w = MAPPED_ bits
   glass          : vec4<f32>, // x = thickness, y = refractive index, z = 1 / attenuation distance, w = dispersion
-  glassColor     : vec4<f32>, // rgb = color of the light after that distance
+  glassColor     : vec4<f32>, // rgb = color of the light after that distance, w = strength of the clear coat normal map
 };
 
 @group(0) @binding(0) var<uniform> scene             : Scene;
@@ -90,6 +90,33 @@ struct Material {
 @group(1) @binding(9) var          heightMapTex      : texture_2d<f32>;
 @group(1) @binding(10) var         specIntensityTex  : texture_2d<f32>;
 @group(1) @binding(11) var         specColorTex      : texture_2d<f32>;
+// One layer for each bit of MAPPED_ that the material sets, in order. Together they
+// take one of the 16 textures that a fragment shader may read.
+@group(1) @binding(12) var         layerMaps         : texture_2d_array<f32>;
+
+// render/internal/litmaps has the same numbers.
+const MAPPED_COAT_ROUGHNESS = 0u;
+const MAPPED_COAT_NORMAL = 1u;
+const MAPPED_SHEEN_COLOR = 2u;
+const MAPPED_SHEEN_ROUGHNESS = 3u;
+const MAPPED_FILM_THICKNESS = 4u;
+const MAPPED_STRETCH = 5u;
+const MAPPED_TRANSMISSION = 6u;
+const MAPPED_THICKNESS = 7u;
+
+fn hasLayerMap(map : u32) -> bool {
+  return (u32(material.film.w) & (1u << map)) != 0u;
+}
+
+fn readLayerMap(map : u32, uv : vec2<f32>) -> vec4<f32> {
+  let layer = countOneBits(u32(material.film.w) & ((1u << map) - 1u));
+  return textureSampleLevel(layerMaps, baseColorSampler, uv, i32(layer), 0.0);
+}
+
+fn layerMapLight(encoded : f32) -> f32 {
+  if (encoded <= 0.04045) { return encoded / 12.92; }
+  return pow((encoded + 0.055) / 1.055, 2.4);
+}
 
 struct AffineNormalResult {
   normal : vec3<f32>,
@@ -422,7 +449,7 @@ fn filmSpectrum(pathNm : f32, shift : vec3<f32>) -> vec3<f32> {
 
 // filmReflectance is F0 of a surface under a thin film, such as oil on water.
 // Light that the film reflects interferes with light that the surface reflects.
-fn filmReflectance(outsideIOR : f32, F0 : vec3<f32>, NdotV : f32) -> vec3<f32> {
+fn filmReflectance(outsideIOR : f32, F0 : vec3<f32>, NdotV : f32, thickness : f32) -> vec3<f32> {
   let ior = material.film.x;
   let inside2 = 1.0 - (outsideIOR / ior) * (outsideIOR / ior) * max(1.0 - NdotV * NdotV, 0.0);
   if (inside2 <= 0.0) { return vec3<f32>(1.0); }
@@ -438,7 +465,7 @@ fn filmReflectance(outsideIOR : f32, F0 : vec3<f32>, NdotV : f32) -> vec3<f32> {
   let pi = 3.141592653589793;
   let shift = vec3<f32>(select(pi, 0.0, ior < outsideIOR))
     + vec3<f32>(select(0.0, pi, base.r < ior), select(0.0, pi, base.g < ior), select(0.0, pi, base.b < ior));
-  let path = 2.0 * ior * material.film.y * inside;
+  let path = 2.0 * ior * thickness * inside;
   let both = clamp(top * bottom, vec3<f32>(1e-5), vec3<f32>(0.9999));
   let below = through * through * bottom / (vec3<f32>(1.0) - both);
   let echo = (below - vec3<f32>(through)) * sqrt(both);
@@ -926,8 +953,9 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   var basis: mat3x3f;
   var hit = vec3f(in.uv, 0.0);
   var N = geomN;
-  let stretch = clamp(abs(material.physicalParams2.x), 0.0, 1.0);
-  if (scale > 0.0 || material.textureParams.y > 0.5 || stretch > 0.0) {
+  var stretch = clamp(abs(material.physicalParams2.x), 0.0, 1.0);
+  let coatBumps = hasLayerMap(MAPPED_COAT_NORMAL);
+  if (scale > 0.0 || material.textureParams.y > 0.5 || stretch > 0.0 || coatBumps) {
     basis = surfaceFrame(geomN, dpdx(in.worldPos), dpdy(in.worldPos), uvDx, uvDy);
     let valid = dot(basis[0], basis[0]) > 0.5;
     if (scale > 0.0 && valid) {
@@ -1055,7 +1083,11 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   if (iridescence > 0.0001) {
     // The film lies on the surface, under the clear coat.
     let outsideIOR = mix(1.0, 1.5, clamp(material.physicalParams.x, 0.0, 1.0));
-    F0 = mix(F0, filmReflectance(outsideIOR, F0, NdotV), iridescence);
+    var thickness = material.film.y;
+    if (hasLayerMap(MAPPED_FILM_THICKNESS)) {
+      thickness = mix(material.film.z, thickness, readLayerMap(MAPPED_FILM_THICKNESS, in.uv).g);
+    }
+    F0 = mix(F0, filmReflectance(outsideIOR, F0, NdotV, thickness), iridescence);
   }
 
   // Fresnel at the primary light. The image-based terms below reuse it, so a
@@ -1078,9 +1110,16 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
 
   // The clear coat mirrors coatEdge of the light around the surface.
   let coat = clamp(material.physicalParams.x, 0.0, 1.0);
-  let coatRoughness = clamp(material.specularAA.z, 0.04, 1.0);
+  var coatRoughness = material.specularAA.z;
+  if (hasLayerMap(MAPPED_COAT_ROUGHNESS)) { coatRoughness *= readLayerMap(MAPPED_COAT_ROUGHNESS, in.uv).g; }
+  coatRoughness = clamp(coatRoughness, 0.04, 1.0);
   var coatN = geomN;
   if (backSide) { coatN = -coatN; }
+  if (coatBumps && dot(basis[0], basis[0]) > 0.5) {
+    var bump = readLayerMap(MAPPED_COAT_NORMAL, in.uv).xyz * 2.0 - vec3f(1.0);
+    bump = vec3f(bump.xy * material.glassColor.w, bump.z);
+    if (dot(bump, bump) > 1e-12) { coatN = normalize(basis[0] * bump.x + basis[1] * bump.y + coatN * bump.z); }
+  }
   var coatEdge = 0.0;
   if (coat > 0.0) {
     let coatNdotV = max(dot(coatN, V), 0.0);
@@ -1090,9 +1129,15 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   }
 
   // Sheen: a layer of fibers over the surface, which gets the light that is left.
-  let fuzz = material.sheen.rgb;
+  var fuzz = material.sheen.rgb;
+  if (hasLayerMap(MAPPED_SHEEN_COLOR)) {
+    let tint = readLayerMap(MAPPED_SHEEN_COLOR, in.uv).rgb;
+    fuzz = fuzz * vec3<f32>(layerMapLight(tint.r), layerMapLight(tint.g), layerMapLight(tint.b));
+  }
   let fuzzPeak = max(fuzz.r, max(fuzz.g, fuzz.b));
-  let fuzzRoughness = clamp(material.sheen.w, 0.07, 1.0);
+  var fuzzRoughness = material.sheen.w;
+  if (hasLayerMap(MAPPED_SHEEN_ROUGHNESS)) { fuzzRoughness *= readLayerMap(MAPPED_SHEEN_ROUGHNESS, in.uv).a; }
+  fuzzRoughness = clamp(fuzzRoughness, 0.07, 1.0);
   var fuzzShare = 0.0;
   var fuzzView = 0.0;
   if (fuzzPeak > 0.0001) {
@@ -1112,12 +1157,27 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
     along = normalize(along - N * dot(N, along));
     var side = cross(N, along);
     if (dot(side, basis[1]) < 0.0) { side = -side; }
-    stretchT = normalize(along * cos(material.specularAA.w) + side * sin(material.specularAA.w));
+    var turn = material.specularAA.w;
+    var heading = vec2<f32>(1.0, 0.0);
+    if (hasLayerMap(MAPPED_STRETCH)) {
+      let mapped = readLayerMap(MAPPED_STRETCH, in.uv).rgb;
+      stretch = stretch * mapped.b;
+      let direction = mapped.rg * 2.0 - vec2<f32>(1.0);
+      if (dot(direction, direction) > 1e-6) {
+        heading = normalize(direction);
+        // The map alone gives the direction, so a negative strength turns nothing.
+        if (material.physicalParams2.x < 0.0) { turn = turn - 1.5707963267948966; }
+      }
+    }
+    let c = cos(turn);
+    let s = sin(turn);
+    stretchT = normalize(along * (c * heading.x - s * heading.y) + side * (s * heading.x + c * heading.y));
     mirrorRay = reflect(-V, stretchedNormal(N, V, stretchT, roughness, stretch));
   }
 
   // What passes through the surface scatters no light in it.
-  let transmission = clamp(material.physicalParams.z, 0.0, 1.0) * (1.0 - metalness);
+  var transmission = clamp(material.physicalParams.z, 0.0, 1.0) * (1.0 - metalness);
+  if (hasLayerMap(MAPPED_TRANSMISSION)) { transmission *= readLayerMap(MAPPED_TRANSMISSION, in.uv).r; }
   let bodyColor = baseColor * (1.0 - transmission);
 
   // Direct light: one Cook-Torrance lobe per scene light.
@@ -1275,7 +1335,9 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
       // the ambient light.
       color = color + transmission * glassEdge * surroundings(reflect(-V, N), roughness) * ao;
     }
-    color = color + transmission * (vec3<f32>(1.0) - glassEdge) * throughGlass(in.worldPos, N, V, roughness, material.glass.x * in.glassScale);
+    var depth = material.glass.x * in.glassScale;
+    if (hasLayerMap(MAPPED_THICKNESS)) { depth = depth * readLayerMap(MAPPED_THICKNESS, in.uv).g; }
+    color = color + transmission * (vec3<f32>(1.0) - glassEdge) * throughGlass(in.worldPos, N, V, roughness, depth);
   }
   // Rim: light at the silhouette, on top of the lit surface.
   if (material.rimLight.w > 0.0) {
