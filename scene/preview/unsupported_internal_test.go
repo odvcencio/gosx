@@ -317,6 +317,8 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 		"Priority Occlude Collision " +
 		// TestRimLightFollowsItsFields covers these.
 		"RimColor RimPower " +
+		// A box has flat sides. TestSpecularAAWidensHighlightsOfCurvedMeshes covers it.
+		"SpecularAA " +
 		// TestOneLevelOfDetailDraws covers these.
 		"LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter")
 	on, lineFields := true, strings.Fields("Points LineSegments LineWidth LineDash DashSize GapSize")

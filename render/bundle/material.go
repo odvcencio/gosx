@@ -44,6 +44,8 @@ type materialFingerprint struct {
 	normalScale float32
 	// rim is the light at the silhouette, linear and times its strength, and its power.
 	rim [4]float32
+	// specularAA is the variance and the threshold of the highlight filter.
+	specularAA [2]float32
 	// textureURL: "" means no texture; the fallback 1×1 white is bound so
 	// the bind group layout stays static.
 	textureURL string
@@ -161,9 +163,9 @@ type materialResources struct {
 }
 
 // materialUniformSize is the std140-aligned size of the WGSL Material struct.
-// Ten vec4 records = 160 bytes (baseColor + pbrParams + emissive + two
+// Eleven vec4 records = 176 bytes (baseColor + pbrParams + emissive + two
 // texture-flag vectors + two physical-material vectors + one specular vector).
-const materialUniformSize = 160
+const materialUniformSize = 176
 
 // resolveMaterialFingerprint picks the effective material for one instanced
 // mesh. Lookup prefers materials[MaterialIndex]; out-of-range or missing
@@ -356,6 +358,9 @@ func materialFromRender(mat engine.RenderMaterial) materialFingerprint {
 		}
 	}
 	fp.rim = rimLight(mat)
+	if mat.SpecularAAVariance > 0 && mat.SpecularAAThreshold > 0 {
+		fp.specularAA = [2]float32{float32(min(mat.SpecularAAVariance, 1)), float32(min(mat.SpecularAAThreshold, 1))}
+	}
 	if mat.ORMMap != "" {
 		fp.mapFlags |= litmaps.ORM
 		fp.roughnessURL = mat.ORMMap
@@ -674,6 +679,7 @@ func validEmissionColor(color [4]float32) bool {
 //	112..128 specularParams vec4 (effective F0 rgb, F90)
 //	128..144 emissionColor vec4 (authored emissive rgb, 1 when there is one)
 //	144..160 rimLight vec4 (linear rgb times strength, power)
+//	160..176 specularAA vec4 (variance, threshold, two free lanes)
 func materialUniformBytes(fp materialFingerprint) []byte {
 	useVertex := float32(0)
 	if fp.useVertexColor {
@@ -710,6 +716,8 @@ func materialUniformBytes(fp materialFingerprint) []byte {
 		fp.emissionColor[0], fp.emissionColor[1], fp.emissionColor[2], fp.emissionColor[3],
 		// rimLight (rgb, power)
 		fp.rim[0], fp.rim[1], fp.rim[2], fp.rim[3],
+		// specularAA (variance, threshold)
+		fp.specularAA[0], fp.specularAA[1], 0, 0,
 	}
 	out := make([]byte, materialUniformSize)
 	copy(out[:len(values)*4], float32sToBytes(values))

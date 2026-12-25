@@ -312,6 +312,11 @@ type RenderMaterial struct {
 	RimColor    *[3]float64 `json:"rimColor,omitempty"`
 	RimPower    float64     `json:"rimPower,omitempty"`
 	RimStrength float64     `json:"rimStrength,omitempty"`
+	// SpecularAAVariance and SpecularAAThreshold, both from 0 to 1, make the surface
+	// rougher where its normal turns fast, so that highlights don't flicker. Either
+	// zero turns the filter off.
+	SpecularAAVariance  float64 `json:"specularAAVariance,omitempty"`
+	SpecularAAThreshold float64 `json:"specularAAThreshold,omitempty"`
 }
 
 // RenderSurface is a textured world-space quad emitted alongside line geometry.

@@ -747,7 +747,7 @@ func bakedLight(light scene.EnvironmentIBL) (engine.RenderIBL, bool) {
 }
 
 func materialFromObject(o scene.ObjectIR) engine.RenderMaterial {
-	return newMaterial(engine.RenderMaterial{
+	return newMaterial(withSpecularAA(o.SpecularAA, engine.RenderMaterial{
 		Kind: o.MaterialKind, Color: o.Color, Texture: o.Texture, Wireframe: boolValue(o.Wireframe),
 		BlendMode: o.BlendMode, RenderPass: o.RenderPass, Roughness: o.Roughness, Metalness: o.Metalness,
 		Clearcoat: o.Clearcoat, Sheen: o.Sheen, Transmission: o.Transmission,
@@ -764,11 +764,11 @@ func materialFromObject(o scene.ObjectIR) engine.RenderMaterial {
 		ShaderBackend: o.ShaderBackend, ShaderLayout: o.ShaderLayout,
 		DoubleSided: boolValue(o.DoubleSided), EmissiveColor: o.EmissiveColor, NormalScale: o.NormalScale,
 		RimColor: o.RimColor, RimPower: o.RimPower, RimStrength: o.RimStrength,
-	}, o.Opacity, o.Emissive, o.AlphaCutoff)
+	}), o.Opacity, o.Emissive, o.AlphaCutoff)
 }
 
 func materialFromInstance(m scene.InstancedMeshIR) engine.RenderMaterial {
-	return newMaterial(engine.RenderMaterial{
+	return newMaterial(withSpecularAA(m.SpecularAA, engine.RenderMaterial{
 		Kind: m.MaterialKind, Color: m.Color, Texture: m.Texture, Wireframe: boolValue(m.Wireframe),
 		BlendMode: m.BlendMode, RenderPass: m.RenderPass, Roughness: m.Roughness, Metalness: m.Metalness,
 		Clearcoat: m.Clearcoat, Sheen: m.Sheen, Transmission: m.Transmission,
@@ -784,7 +784,14 @@ func materialFromInstance(m scene.InstancedMeshIR) engine.RenderMaterial {
 		CustomFragmentWGSL: m.CustomFragmentWGSL, CustomUniforms: m.CustomUniforms,
 		ShaderBackend: m.ShaderBackend, ShaderLayout: m.ShaderLayout,
 		DoubleSided: boolValue(m.DoubleSided), EmissiveColor: m.EmissiveColor, NormalScale: m.NormalScale,
-	}, m.Opacity, m.Emissive, m.AlphaCutoff)
+	}), m.Opacity, m.Emissive, m.AlphaCutoff)
+}
+
+func withSpecularAA(aa *scene.GeometricSpecularAA, material engine.RenderMaterial) engine.RenderMaterial {
+	if aa != nil {
+		material.SpecularAAVariance, material.SpecularAAThreshold = aa.Variance, aa.Threshold
+	}
+	return material
 }
 
 // previewUnitFactor passes an authored occlusion or specular strength through only

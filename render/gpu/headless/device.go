@@ -2449,6 +2449,7 @@ type materialState struct {
 	emissiveScale  float32
 	emissionColor  [4]float32
 	rimLight       [4]float32
+	specularAA     [2]float32
 	normalScale    float32
 	useVertexColor bool
 	// A specular tint map uses Material.emissive.rgb for unclamped dielectric
@@ -2566,6 +2567,9 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 			}
 			if len(data)-offset >= 160 {
 				state.rimLight = readVec4At(data, offset+144)
+			}
+			if len(data)-offset >= 176 {
+				state.specularAA = [2]float32{readFloat32At(data, offset+160), readFloat32At(data, offset+164)}
 			}
 			state.hasNormalMap = readFloat32At(data, offset+52) >= 0.5
 			state.hasRoughMap = readFloat32At(data, offset+56) >= 0.5
@@ -3175,6 +3179,9 @@ type fragment struct {
 	uv              [2]float32
 	frame           tangentFrame
 	reliefDepth, ao float32
+	// turn is how fast the shaded normal changes from pixel to pixel: the squared
+	// lengths of both screen derivatives, added.
+	turn float32
 }
 
 // tangentFrame is the texture-space tangent of one triangle.
@@ -3487,6 +3494,58 @@ func stretchedRoughness(roughness, anisotropy float32) float32 {
 	return clampRange(float32(roughness*(1-float32(absf(anisotropy)*anisotropyRoughnessGain))), roughnessFloor, 1)
 }
 
+// filteredRoughness mirrors specularRoughness in litWGSL.
+func (m *materialState) filteredRoughness(f fragment, roughness float32) float32 {
+	kernel := min(float32(2*m.specularAA[0]*f.turn), m.specularAA[1])
+	if !(kernel > 0) {
+		return roughness
+	}
+	square := float32(roughness * roughness)
+	return float32(math.Sqrt(math.Sqrt(float64(min(float32(square*square)+kernel, 1)))))
+}
+
+// normalTurn measures fragment.turn as a GPU does, over the block of two by two
+// pixels that holds x and y.
+func (p *litProgram) normalTurn(verts [3]rasterVertex, frame tangentFrame, x, y int) float32 {
+	at := func(x, y int) [3]float32 {
+		f := surfacePoint(verts, x, y)
+		f.frame = frame
+		if p.material.parallaxScale > 0 && frame.valid {
+			p.displace(&f)
+		}
+		return p.bentNormal(f, normalize3(f.normal))
+	}
+	left, top := x&^1, y&^1
+	dx := subVec3(at(left+1, y), at(left, y))
+	dy := subVec3(at(x, top+1), at(x, top))
+	return dotVec3(dx, dx) + dotVec3(dy, dy)
+}
+
+// surfacePoint interpolates the triangle at a pixel, which may lie outside it.
+func surfacePoint(verts [3]rasterVertex, x, y int) (f fragment) {
+	a, b, c := [2]float32{verts[0].x, verts[0].y}, [2]float32{verts[1].x, verts[1].y}, [2]float32{verts[2].x, verts[2].y}
+	pixel := [2]float32{float32(x) + 0.5, float32(y) + 0.5}
+	weights := [3]float32{edge(b, c, pixel), edge(c, a, pixel), edge(a, b, pixel)}
+	total := float32(0)
+	for i := range weights {
+		weights[i] = float32(weights[i] * verts[i].invW)
+		total += weights[i]
+	}
+	if total == 0 {
+		return f
+	}
+	for i, vertex := range verts {
+		weight := weights[i] / total
+		for k := range f.world {
+			f.world[k] += float32(vertex.world[k] * weight)
+			f.normal[k] += float32(vertex.normal[k] * weight)
+		}
+		f.uv[0] += float32(vertex.uv[0] * weight)
+		f.uv[1] += float32(vertex.uv[1] * weight)
+	}
+	return f
+}
+
 // normalRoughness mirrors fs_normals in litWGSL.
 func (p *litProgram) normalRoughness(f fragment) [4]float32 {
 	m := &p.material
@@ -3494,7 +3553,7 @@ func (p *litProgram) normalRoughness(f fragment) [4]float32 {
 	roughness := clampRange(m.roughness, roughnessFloor, 1)
 	if m.look&lookUnlit == 0 {
 		roughness, _, _ = m.surfaceFactors(f.uv)
-		roughness = stretchedRoughness(roughness, clampSignedUnit(m.anisotropy))
+		roughness = m.filteredRoughness(f, stretchedRoughness(roughness, clampSignedUnit(m.anisotropy)))
 	}
 	return [4]float32{float32(n[0]*0.5) + 0.5, float32(n[1]*0.5) + 0.5, float32(n[2]*0.5) + 0.5, roughness}
 }
@@ -3555,7 +3614,7 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 	roughness, metalness, ao := m.surfaceFactors(f.uv)
 	f.ao = ao
 	anisotropy := clampSignedUnit(m.anisotropy)
-	roughness = stretchedRoughness(roughness, anisotropy)
+	roughness = m.filteredRoughness(f, stretchedRoughness(roughness, anisotropy))
 
 	// F0 is the effective dielectric F0 the material preparation uploaded
 	// (min(IOR F0 * colour, 1) * intensity), and F90 its grazing reflectance
@@ -4060,6 +4119,9 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 					}
 					if shading.material.parallaxScale > 0 && frame.valid {
 						shading.displace(&frag)
+					}
+					if aa := shading.material.specularAA; aa[0] > 0 && aa[1] > 0 {
+						frag.turn = shading.normalTurn(verts, frame, x, y)
 					}
 				}
 				if m := &shading.material; m.alphaCutoff > 0 && m.opacity*shading.instanceColor[3]*m.baseColorMap.sampleAlpha(frag.uv) < m.alphaCutoff {

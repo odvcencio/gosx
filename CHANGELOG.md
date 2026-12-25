@@ -60,6 +60,8 @@
   - An opaque mesh with `DepthWrite` off no longer hides what draws after it, and a see-through mesh with `DepthWrite` on hides what lies behind it, as in the browser. Before, native scenes reported the field and left it out. `engine.RenderInstancedMesh` has the new field `DepthWrite`, and native scenes now follow the one of `engine.RenderObject`.
 - **Rim light of materials in the native renderer (`render/bundle`, `scene/preview`):**
   - `RimStrength`, `RimColor` and `RimPower` of a `StandardMaterial` add light at the silhouette of a mesh. Before, native scenes reported the fields and left them out. `engine.RenderMaterial` has the same three fields.
+- **`SpecularAA` in the native renderer (`render/bundle`, `scene/preview`):**
+  - A material with `SpecularAA` gets rougher where its normal turns fast, so highlights on small and curved parts don't flicker, as in the browser. Before, native scenes reported the field and left it out. The presets that set it look a little softer: `AnodizedMetalMaterial`, `CarPaintMaterial`, `CarbonFiberMaterial`, `CopperMaterial`, `GoldMaterial`, `JadeMaterial`, `MarbleMaterial`, `MatteClayMaterial`, `ObsidianMaterial` and `TitaniumMaterial`. `engine.RenderMaterial` has `SpecularAAVariance` and `SpecularAAThreshold`.
 
 ### Fixed
 

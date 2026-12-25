@@ -48,6 +48,7 @@ struct Material {
   specularParams : vec4<f32>, // xyz = effective dielectric F0, w = F90
   emissionColor  : vec4<f32>, // rgb = authored emissive color, w = 1 when there is one
   rimLight       : vec4<f32>, // rgb = linear color times strength, w = power
+  specularAA     : vec4<f32>, // x = variance, y = threshold, zw free
 };
 
 @group(0) @binding(0) var<uniform> scene             : Scene;
@@ -367,6 +368,16 @@ fn geometrySmith(NdotV : f32, NdotL : f32, roughness : f32) -> f32 {
 fn fresnelSchlick(F0 : vec3<f32>, F90 : f32, VdotH : f32) -> vec3<f32> {
   let k = pow(clamp(1.0 - VdotH, 0.0, 1.0), 5.0);
   return F0 + (vec3<f32>(F90) - F0) * k;
+}
+
+// specularRoughness widens the highlight where the normal turns fast from pixel
+// to pixel, or polished edges flicker.
+fn specularRoughness(n : vec3<f32>, roughness : f32) -> f32 {
+  let dx = dpdx(n);
+  let dy = dpdy(n);
+  let kernel = min(2.0 * material.specularAA.x * (dot(dx, dx) + dot(dy, dy)), material.specularAA.y);
+  if (kernel <= 0.0) { return roughness; }
+  return sqrt(sqrt(min(roughness * roughness * roughness * roughness + kernel, 1.0)));
 }
 
 // approximateDFG fits the split-sum BRDF table: x scales F0 and y scales F90.
@@ -802,6 +813,7 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   var roughness = clamp(material.pbrParams.y * orm.g, 0.04, 1.0);
   let anisotropy = clamp(material.physicalParams2.x, -1.0, 1.0);
   roughness = clamp(roughness * (1.0 - abs(anisotropy) * 0.28), 0.04, 1.0);
+  roughness = specularRoughness(N, roughness);
   shadedNormalRoughness = vec4<f32>(N * 0.5 + 0.5, roughness);
 
   // Specular: the prepared material carries the effective dielectric F0 in

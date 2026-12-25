@@ -270,7 +270,7 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 		scene.Mesh{ID: "floor", Geometry: scene.BoxGeometry{Width: 18, Height: 0.2, Depth: 18}, Position: scene.Vector3{Y: -0.1}, Material: scene.StandardMaterial{Color: "#888888", Roughness: 1}, ReceiveShadow: true},
 		scene.Mesh{ID: "both", Geometry: wall, Position: scene.Vec3(-2, 1.2, 0), Rotation: scene.Euler{X: math.Pi / 3}, Material: scene.StandardMaterial{Color: "#b87848", Roughness: 0.8, DoubleSided: &yes}, CastShadow: true},
 		scene.Mesh{ID: "one", Geometry: wall, Position: scene.Vec3(0.5, 1.2, 0), Rotation: scene.Euler{X: -math.Pi / 3}, Material: material, CastShadow: true},
-		scene.Mesh{ID: "glow", Geometry: scene.SphereGeometry{Radius: 0.6}, Position: scene.Vec3(2, 0.7, 1), Material: scene.StandardMaterial{Color: "#303030", Roughness: 0.8, Emissive: 0.7, EmissiveColor: &[3]float64{0.1, 0.6, 1}, RimColor: &[3]float64{1, 0.6, 0.2}, RimPower: 3, RimStrength: 0.8}},
+		scene.Mesh{ID: "glow", Geometry: scene.SphereGeometry{Radius: 0.6}, Position: scene.Vec3(2, 0.7, 1), Material: scene.StandardMaterial{Color: "#303030", Roughness: 0.8, Emissive: 0.7, EmissiveColor: &[3]float64{0.1, 0.6, 1}, RimColor: &[3]float64{1, 0.6, 0.2}, RimPower: 3, RimStrength: 0.8, SpecularAA: &scene.GeometricSpecularAA{Variance: 0.5, Threshold: 0.3}}},
 	)
 	// Four mid-tone sRGB texels, as a base color, an emissive map and a normal map.
 	const texels = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGM4Mc3GZtoJxjybaRo9RwAqIwXu7gJnSAAAAABJRU5ErkJggg=="
