@@ -553,6 +553,56 @@ func TestRelayPausesDoNotFlagEitherPlayerAsCrawling(t *testing.T) {
 	}
 }
 
+func TestSlowTickRelayCrawlDetectionAndPauseReset(t *testing.T) {
+	const tickEvery = 600 * time.Millisecond
+	t.Run("detects crawler with scaled TickInterval", func(t *testing.T) {
+		r := newRig(t, rigOpts{
+			links: [2]NetConfig{{Seed: 1, Delay: d20()}, {Seed: 2, Delay: d20()}},
+			relay: func(c *RelayConfig[pad]) { c.TickInterval = tickEvery },
+		})
+		r.r2run(2*time.Second, tickEvery, nil)
+		for r.now < 24*time.Second {
+			r.next[1] += 2*time.Second - frameDur
+			r.r2run(2*time.Second, tickEvery, nil)
+			if r.s[0].Err() != nil {
+				break
+			}
+		}
+		rep := r.relay.Report()
+		p0, p1 := rep.Players[0], rep.Players[1]
+		if !p1.CrawlFlagged || p1.SlowGaps < 3 || p1.MaxLogGap < 1500*time.Millisecond {
+			t.Fatalf("crawler not flagged on 600ms relay tick: %+v", p1)
+		}
+		if p0.CrawlFlagged || p0.SlowGaps != 0 {
+			t.Fatalf("honest waiting player flagged: %+v", p0)
+		}
+	})
+	t.Run("resets behind clock after pause beyond 2x TickInterval", func(t *testing.T) {
+		r := newRig(t, rigOpts{
+			links: [2]NetConfig{{Seed: 1, Delay: d20()}, {Seed: 2, Delay: d20()}},
+			relay: func(c *RelayConfig[pad]) { c.TickInterval = tickEvery },
+		})
+		paused := func(now time.Duration) bool { return now%(10*time.Second) > 8200*time.Millisecond }
+		r.r2run(35*time.Second, tickEvery, paused)
+		for i, p := range r.relay.Report().Players {
+			if p.CrawlFlagged || p.SlowGaps != 0 {
+				t.Fatalf("player %d flagged during relay pause: %+v", i, p)
+			}
+		}
+	})
+	t.Run("default TickInterval keeps 500ms pause reset", func(t *testing.T) {
+		r := newRig(t, rigOpts{links: [2]NetConfig{{Seed: 1, Delay: d20()}, {Seed: 2, Delay: d20()}}})
+		r.r2run(2*time.Second, tickEvery, nil)
+		for r.now < 14*time.Second {
+			r.next[1] += 2*time.Second - frameDur
+			r.r2run(2*time.Second, tickEvery, nil)
+		}
+		if p := r.relay.Report().Players[1]; p.CrawlFlagged || p.SlowGaps != 0 {
+			t.Fatalf("expected unconfigured 600ms relay to reset pause clocks at 500ms: %+v", p)
+		}
+	})
+}
+
 // Three 1.6 s outages on player 0's own link: only player 0 can be slow.
 func TestOutagesOnOnePlayersLinkDoNotFlagTheOther(t *testing.T) {
 	r := newRig(t, rigOpts{links: [2]NetConfig{{Seed: 1, Delay: d20()}, {Seed: 2, Delay: d20()}}})

@@ -88,7 +88,7 @@ jobs:
             ':(glob)client/js/scene3d-*.test.*' engine/ assetpipe/ vessel/ \
             motion/ physics/ island/scene_preload.go dev/studio_ui/ \
             render/bundle/ cmd/buildbootstrap/ internal/runtimebundle/ scripts/scene3d-temporal-reference/
-          emit_flag nested_mods netplay/webrtc/ hub/webtransport/ editor/ build/ \
+          emit_flag nested_mods netplay/ netplay/webrtc/ hub/webtransport/ editor/ build/ \
             examples/native-webgpu/ render/gpu/native/ game/teamai/arbiterrules/ ':(glob)**/go.mod'
           emit_flag pr_gates scripts/provefix/ scripts/prtext/ \
             scripts/check-commits-build.sh scripts/check-commits-build-test.sh .github/scripts/
@@ -749,6 +749,9 @@ jobs:
 
       - name: Nested module tests
         run: make test-nested-modules
+
+      - name: Netplay WebRTC race tests
+        run: make test-netplay-webrtc
 
   # js-tests: Node for `node --test`, plus Go — `make test-js` also runs the
   # unit tests of internal/runtimebundle and then buildbootstrap --check (the bundle

@@ -54,6 +54,11 @@ type RelayConfig[I any] struct {
 	// (default 1.5 s). CrawlGaps slow gaps set CrawlFlagged (default 3).
 	CrawlAfter time.Duration
 	CrawlGaps  int
+	// TickInterval is the expected interval between Tick calls. When set, the
+	// relay pause-reset threshold for crawl detection scales to
+	// max(500 ms, 2*TickInterval) so relays ticked slower than 500 ms still
+	// detect crawling clients without false resets on normal ticks.
+	TickInterval time.Duration
 	// EndRepeatEvery and EndRepeats pace the End packets sent after the
 	// match ends (defaults 100 ms and 20), by relay time, one per Tick at most.
 	EndRepeatEvery time.Duration
@@ -115,10 +120,13 @@ func (k ViolationKind) String() string {
 
 // PlayerReport is the relay's view of one player.
 type PlayerReport struct {
-	InputDelay         int
-	FramesLogged       int
-	LateInputs         int
-	MaxLateness        time.Duration
+	InputDelay   int
+	FramesLogged int
+	LateInputs   int
+	MaxLateness  time.Duration
+	// Deprecated: honest players on paths above ~100 ms one way can trip
+	// Flagged because the due time assumes a short link. Read LateInputs and
+	// MaxLateness alongside Violations, AckLagFlagged, and CrawlFlagged.
 	Flagged            bool
 	DuplicateEntries   int
 	ConflictingEntries int
@@ -760,7 +768,7 @@ func (r *Relay[I]) SimFrame() int64 { return r.simFrame }
 func (r *Relay[I]) Tick(now time.Duration) {
 	r.now = now
 	r.ticks++
-	if r.ticks > 1 && now-r.prevNow > relayStallGap {
+	if r.ticks > 1 && now-r.prevNow > r.stallGap() {
 		// The relay itself did not run for a while: both players' packets
 		// arrive in one burst, and a gap that spans the pause says nothing
 		// about either player. Start the behind clocks again.
@@ -1244,6 +1252,13 @@ func (r *Relay[I]) judge(p int, f int64) {
 // relayStallGap is how long the relay may go without a Tick before its own
 // pause is taken into account in crawl measurement.
 const relayStallGap = 500 * time.Millisecond
+
+func (r *Relay[I]) stallGap() time.Duration {
+	if gap := 2 * r.cfg.TickInterval; gap > relayStallGap {
+		return gap
+	}
+	return relayStallGap
+}
 
 // endBurst is how many End packets go out at once, before the repeats that
 // later Tick calls send. Copies in one burst do not help against a burst of
