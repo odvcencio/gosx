@@ -355,7 +355,7 @@ func simplifyGroup(pool Mesh, nodes []ClusterNode, clusters []uint32, point []ui
 	}
 	// Every level is measured against the mesh itself. A parent's error has to be
 	// the greater one all the same.
-	far, held := from.measure(clusters, built)
+	far, held := from.measure(clusters, built, float64(worst))
 	total := max(float32(far), math.Nextafter32(worst, math.MaxFloat32))
 	return groupLevel{meshlets: built, held: held, bounds: around, err: total}, nil
 }

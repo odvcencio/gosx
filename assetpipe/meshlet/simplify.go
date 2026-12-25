@@ -107,6 +107,7 @@ type simplifier struct {
 	normal    []([3]float32) // per local vertex; nil without normals
 	vertPoint []int32        // local vertex -> point
 	tris      [][3]int32     // local vertices
+	size      []float64      // of each triangle, see measure
 	alive     []bool
 	adj       [][]int32 // point -> triangles, may hold dead ones
 	quadrics  []quadric
@@ -169,13 +170,18 @@ func (s *simplifier) candidate(from, to int32) (collapse, bool) {
 	return collapse{from: from, to: to, stamp: s.stamps[from], cost: cost}, true
 }
 
+// measure sets the size that light covers on a triangle.
+func (s *simplifier) measure(t int32) {
+	at := s.triPoints(t)
+	s.size[t] = math.Sqrt(lightSize(&[3][3]float64{s.pos[at[0]], s.pos[at[1]], s.pos[at[2]]}))
+}
+
 // sizeAround is the average size of the triangles at a point.
 func (s *simplifier) sizeAround(p int32) float64 {
 	var sum, count float64
 	for _, t := range s.adj[p] {
 		if s.alive[t] {
-			at := s.triPoints(t)
-			sum += math.Sqrt(lightSize(&[3][3]float64{s.pos[at[0]], s.pos[at[1]], s.pos[at[2]]}))
+			sum += s.size[t]
 			count++
 		}
 	}
@@ -304,6 +310,7 @@ func (s *simplifier) apply(from, to int32, wedges [][2]int32) {
 			continue
 		}
 		s.tris[t] = tr
+		s.measure(t)
 		s.adj[to] = append(s.adj[to], t)
 	}
 	s.gone[from] = true
@@ -328,6 +335,7 @@ func (s *simplifier) apply(from, to int32, wedges [][2]int32) {
 func (s *simplifier) prepare() {
 	points := len(s.pos)
 	s.alive = make([]bool, len(s.tris))
+	s.size = make([]float64, len(s.tris))
 	s.adj = make([][]int32, points)
 	s.quadrics = make([]quadric, points)
 	s.border = make([]bool, points)
@@ -340,6 +348,7 @@ func (s *simplifier) prepare() {
 			continue
 		}
 		s.alive[t] = true
+		s.measure(int32(t))
 		s.live++
 		for _, v := range p {
 			s.adj[v] = append(s.adj[v], int32(t))

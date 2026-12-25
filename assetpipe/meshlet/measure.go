@@ -1,6 +1,9 @@
 package meshlet
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 // original is the mesh as it came. Every level of detail is measured against it.
 // Samples are its vertices, and then the middle of each triangle.
@@ -60,44 +63,72 @@ func newOriginal(mesh Mesh, point []uint32, finest []Meshlet, uvUnit float64) *o
 // triangle. Two triangles are on one part if they share an edge and their
 // texture goes on across it, without a seam and without a turn back.
 func findParts(s *surface, point []uint32) []int32 {
+	// Vertices with the same place and texture are one corner, named by one of them.
 	type corner struct {
 		point uint32
 		uv    [2]float64
 	}
-	type edge struct {
-		from, to uint32
-		turned   bool
+	shared := make([]bool, len(point))
+	for v, p := range point {
+		if int(p) != v {
+			shared[p] = true
+		}
 	}
-	corners, across := make(map[corner]uint32, len(point)), make(map[edge]int32, len(s.tris)*3/2)
+	corners, name := map[corner]uint32{}, make([]uint32, len(point))
+	for v, p := range point {
+		name[v] = uint32(v)
+		if !shared[p] {
+			continue
+		}
+		c := corner{point: p}
+		if s.uv != nil {
+			c.uv = s.uv[v]
+		}
+		if first, ok := corners[c]; ok {
+			name[v] = first
+		} else {
+			corners[c] = uint32(v)
+		}
+	}
+	// The edges from each corner to a later one, in a row that begins at start.
+	start := make([]int, len(point)+2)
+	each := func(visit func(from, to uint32, t int)) {
+		for t, tri := range s.tris {
+			for k := range tri {
+				a, b := name[tri[k]], name[tri[(k+1)%3]]
+				visit(min(a, b), max(a, b), t)
+			}
+		}
+	}
+	each(func(from, _ uint32, _ int) { start[from+2]++ })
+	for i := range point {
+		start[i+2] += start[i+1]
+	}
+	edges := make([]uint64, len(s.tris)*3)
+	each(func(from, to uint32, t int) {
+		e := uint64(to)<<33 | uint64(t)
+		if tri := s.tris[t]; s.uv != nil && uvCross([3][2]float64{s.uv[tri[0]], s.uv[tri[1]], s.uv[tri[2]]}) < 0 {
+			e |= 1 << 32
+		}
+		edges[start[from+1]] = e
+		start[from+1]++
+	})
 	next := make([]int32, len(s.tris))
+	for t := range next {
+		next[t] = int32(t)
+	}
 	part := func(t int32) int32 {
 		for ; next[t] != t; t = next[t] {
 			next[t] = next[next[t]]
 		}
 		return t
 	}
-	for t, tri := range s.tris {
-		next[t] = int32(t)
-		var at [3]uint32
-		var uv [3][2]float64
-		for k, v := range tri {
-			if s.uv != nil {
-				uv[k] = s.uv[v]
-			}
-			id, ok := corners[corner{point[v], uv[k]}]
-			if !ok {
-				id = uint32(len(corners))
-				corners[corner{point[v], uv[k]}] = id
-			}
-			at[k] = id
-		}
-		turned := uvCross(uv) < 0
-		for k, a := range at {
-			e := edge{min(a, at[(k+1)%3]), max(a, at[(k+1)%3]), turned}
-			if other, ok := across[e]; ok {
-				next[part(int32(t))] = part(other)
-			} else {
-				across[e] = int32(t)
+	for i := range point {
+		row := edges[start[i]:start[i+1]]
+		slices.Sort(row)
+		for k := 1; k < len(row); k++ {
+			if row[k]>>32 == row[k-1]>>32 {
+				next[part(int32(uint32(row[k])))] = part(int32(uint32(row[k-1])))
 			}
 		}
 	}
@@ -118,8 +149,9 @@ func unitVector(v [3]float64) [3]float64 {
 }
 
 // measure is how far the meshlets are from the part of the mesh that the
-// clusters stand for. It also returns the samples of each meshlet.
-func (o *original) measure(clusters []uint32, meshlets []Meshlet) (float64, [][]int32) {
+// clusters stand for, or least if they are nearer than that. It also returns the
+// samples of each meshlet.
+func (o *original) measure(clusters []uint32, meshlets []Meshlet, least float64) (float64, [][]int32) {
 	var on []int32
 	for _, id := range clusters {
 		on = append(on, o.held[id]...)
@@ -153,10 +185,18 @@ func (o *original) measure(clusters []uint32, meshlets []Meshlet) (float64, [][]
 	}) {
 		far = max(far, d)
 	}
-	far = max(far, o.lost(on, near, nearest, first))
-	count := make([]int32, len(near.tris))
+	far = max(least, far, o.lost(on, near, nearest, first))
+	// The samples of each triangle, in a row that begins at start.
+	start, row := make([]int32, len(near.tris)+2), make([]int32, len(on))
 	for _, t := range nearest {
-		count[t]++
+		start[t+2]++
+	}
+	for t := range near.tris {
+		start[t+2] += start[t+1]
+	}
+	for k, t := range nearest {
+		row[start[t+1]] = on[k]
+		start[t+1]++
 	}
 	// The other way round, from the meshlets to the mesh, this finds holes that
 	// have closed, texture that is not in its place, and light that falls across a
@@ -167,12 +207,16 @@ func (o *original) measure(clusters []uint32, meshlets []Meshlet) (float64, [][]
 			last := o.around[near.tris[t][0]]
 			// The corners are on the mesh. A hole reaches deepest into the middle
 			// of an edge, which an even number of steps meets.
-			steps := 2 * max(2, int(math.Sqrt(float64(count[t]))/3))
+			samples := row[start[t]:start[t+1]]
+			steps := 2 * max(2, int(math.Sqrt(float64(len(samples)))/3))
 			eachPlace(steps, func(w [3]float64) {
 				q := query{part: -1, texture: o.uv != nil, enough: far}
 				q.p, q.uv = o.surface.at(near.tris[t], w)
 				if near.size[t] > 0 {
 					q.light, q.size = near.normalAt(&near.tris[t], w), near.size[t]
+				}
+				if i, ok := o.closest(samples, &q.p); ok {
+					last = o.triangle(i)
 				}
 				var d float64
 				d, last = o.surface.nearest(&q, last)
@@ -184,6 +228,27 @@ func (o *original) measure(clusters []uint32, meshlets []Meshlet) (float64, [][]
 		far = max(far, d)
 	}
 	return far, o.share(on, nearest, dist, near, meshlets)
+}
+
+// closest is the sample that is closest to a point.
+func (o *original) closest(samples []int32, p *[3]float64) (best int32, ok bool) {
+	least := math.Inf(1)
+	for _, i := range samples {
+		at := &o.pos[i]
+		d := [3]float64{at[0] - p[0], at[1] - p[1], at[2] - p[2]}
+		if away := dot3(d, d); away < least {
+			least, best, ok = away, i, true
+		}
+	}
+	return best, ok
+}
+
+// triangle is one of the mesh's triangles that has the sample.
+func (o *original) triangle(sample int32) int32 {
+	if points := int32(len(o.around)); sample >= points {
+		return sample - points
+	}
+	return o.around[sample]
 }
 
 // nameParts gives each triangle of a level its part of the mesh, and returns the
@@ -313,9 +378,10 @@ type surface struct {
 	uv     [][2]float64 // nil if the texture doesn't count
 	unit   []float64    // length on each triangle that a unit of UV counts for in the search
 	tris   [][3]uint32
-	size   []float64 // see lightSize
-	owner  []int32   // the meshlet of each triangle
-	part   []int32   // the part of the mesh that each triangle is on
+	size   []float64    // see lightSize
+	lo, hi [][3]float64 // the box of each triangle
+	owner  []int32      // the meshlet of each triangle
+	part   []int32      // the part of the mesh that each triangle is on
 	boxes  []surfaceBox
 }
 
@@ -336,6 +402,13 @@ func newSurface(pos, normal [][3]float64, uv [][2]float64, meshlets []Meshlet, u
 			s.owner = append(s.owner, int32(i))
 			c := s.corners(int32(len(s.tris) - 1))
 			s.size = append(s.size, lightSize(&c))
+			lo, hi := c[0], c[0]
+			for _, p := range c[1:] {
+				for k, x := range p {
+					lo[k], hi[k] = min(lo[k], x), max(hi[k], x)
+				}
+			}
+			s.lo, s.hi = append(s.lo, lo), append(s.hi, hi)
 		}
 	}
 	if uv != nil {
@@ -389,14 +462,28 @@ func eachPlace(steps int, visit func(w [3]float64)) {
 }
 
 func (s *surface) split(from, to int) {
-	box := surfaceBox{first: int32(from), count: int32(to - from)}
+	at := len(s.boxes)
+	s.boxes = append(s.boxes, surfaceBox{first: int32(from), count: int32(to - from)})
+	if to-from > 4 {
+		half := (from + to) / 2
+		s.split(from, half)
+		other := len(s.boxes)
+		s.split(half, to)
+		box, a, b := &s.boxes[at], &s.boxes[at+1], &s.boxes[other]
+		box.first, box.count, box.unit = int32(other), 0, min(a.unit, b.unit)
+		for k := range box.lo {
+			box.lo[k], box.hi[k] = min(a.lo[k], b.lo[k]), max(a.hi[k], b.hi[k])
+		}
+		return
+	}
+	box := &s.boxes[at]
 	for k := range box.lo {
 		box.lo[k], box.hi[k] = math.Inf(1), math.Inf(-1)
 	}
+	if s.uv != nil {
+		box.unit = slices.Min(s.unit[from:to])
+	}
 	for t := from; t < to; t++ {
-		if s.uv != nil && (t == from || s.unit[t] < box.unit) {
-			box.unit = s.unit[t]
-		}
 		for _, v := range s.tris[t] {
 			at := texel{s.pos[v][0], s.pos[v][1], s.pos[v][2]}
 			if s.uv != nil {
@@ -407,15 +494,6 @@ func (s *surface) split(from, to int) {
 			}
 		}
 	}
-	at := len(s.boxes)
-	s.boxes = append(s.boxes, box)
-	if to-from <= 4 {
-		return
-	}
-	half := (from + to) / 2
-	s.split(from, half)
-	s.boxes[at].first, s.boxes[at].count = int32(len(s.boxes)), 0
-	s.split(half, to)
 }
 
 // The nearest place is between the one where the point is and the one where its
@@ -490,6 +568,10 @@ func (s *surface) nearest(q *query, last int32) (float64, int32) {
 			if q.part >= 0 && s.part[t] != q.part {
 				continue
 			}
+			// Rounding must not cost a triangle that is as near as the best.
+			if outside2(&q.p, &s.lo[t], &s.hi[t])*(1-1e-9) >= best {
+				continue
+			}
 			if d, real := s.from2(q, t, best); d < best {
 				best, dist, last = d, real, t
 			}
@@ -498,21 +580,26 @@ func (s *surface) nearest(q *query, last int32) (float64, int32) {
 	return math.Sqrt(dist), last
 }
 
+// outside2 is the squared distance from a point to a box.
+func outside2(p, lo, hi *[3]float64) float64 {
+	x := max(lo[0]-p[0], p[0]-hi[0], 0)
+	y := max(lo[1]-p[1], p[1]-hi[1], 0)
+	z := max(lo[2]-p[2], p[2]-hi[2], 0)
+	return x*x + y*y + z*z
+}
+
 // from2 is at most the squared distance in the search from the point to any
 // triangle in the box.
 func (b *surfaceBox) from2(q *query) float64 {
-	var sum float64
-	for k, x := range q.p {
-		d := max(b.lo[k]-x, x-b.hi[k], 0)
-		sum += d * d
+	x := max(b.lo[0]-q.p[0], q.p[0]-b.hi[0], 0)
+	y := max(b.lo[1]-q.p[1], q.p[1]-b.hi[1], 0)
+	z := max(b.lo[2]-q.p[2], q.p[2]-b.hi[2], 0)
+	if !q.texture {
+		return x*x + y*y + z*z
 	}
-	if q.texture {
-		for k, x := range q.uv {
-			d := max(b.lo[k+3]-x, x-b.hi[k+3], 0) * b.unit
-			sum += d * d
-		}
-	}
-	return sum
+	u := max(b.lo[3]-q.uv[0], q.uv[0]-b.hi[3], 0) * b.unit
+	v := max(b.lo[4]-q.uv[1], q.uv[1]-b.hi[4], 0) * b.unit
+	return x*x + y*y + z*z + u*u + v*v
 }
 
 // from2 is the squared distance in the search from the point to its place on

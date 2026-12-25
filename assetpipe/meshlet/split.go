@@ -118,18 +118,30 @@ func (s *splitter) cut(tris []int32) int {
 	center := make([][3]float32, len(tris))
 	order, best := make([]int32, len(tris)), make([]int32, len(tris))
 	for i, t := range tris {
-		center[i], order[i] = s.center[t], int32(i)
+		center[i] = s.center[t]
 	}
 	at, cost := len(tris)/2, math.Inf(1)
 	points, vertices := newSpans(tris, s, s.point), newSpans(tris, s, nil)
+	seams := len(points.first) != len(vertices.first)
+	if !seams {
+		vertices = points
+	}
+	keys := make([]uint64, 2*len(tris))
 	for _, dir := range [][3]float32{
 		{1, 0, 0}, {0, 1, 0}, {0, 0, 1},
 		{diagonal, diagonal, 0}, {diagonal, -diagonal, 0}, {diagonal, 0, diagonal},
 		{diagonal, 0, -diagonal}, {0, diagonal, diagonal}, {0, diagonal, -diagonal},
 	} {
-		sortAlong(order, center, dir)
+		for i, c := range center {
+			keys[i] = uint64(alongBits(c, dir))<<32 | uint64(i)
+		}
+		for i, k := range sortKeys(keys[:len(tris)], keys[len(tris):]) {
+			order[i] = int32(uint32(k))
+		}
 		points.scan(order)
-		vertices.scan(order)
+		if seams {
+			vertices.scan(order)
+		}
 		found := false
 		for i := max(1, len(order)/3); i <= min(len(order)-1, len(order)*2/3); i++ {
 			// A meshlet more is worth a longer cut.
@@ -163,15 +175,52 @@ func sortAlong(tris []int32, center [][3]float32, dir [3]float32) {
 	keys := make([]uint64, len(tris))
 	for i, t := range tris {
 		c := center[t]
-		// These bits sort as the number does.
-		at := math.Float32bits(c[0]*dir[0] + c[1]*dir[1] + c[2]*dir[2])
-		at ^= uint32(int32(at)>>31) | 1<<31
-		keys[i] = uint64(at)<<32 | uint64(uint32(t))
+		keys[i] = uint64(alongBits(c, dir))<<32 | uint64(uint32(t))
 	}
 	slices.Sort(keys)
 	for i, k := range keys {
 		tris[i] = int32(uint32(k))
 	}
+}
+
+// alongBits is how far c is in a direction, in bits that sort as the number does.
+func alongBits(c, dir [3]float32) uint32 {
+	at := math.Float32bits(c[0]*dir[0] + c[1]*dir[1] + c[2]*dir[2])
+	return at ^ (uint32(int32(at)>>31) | 1<<31)
+}
+
+// sortKeys sorts keys whose lower halves already rise. It moves them back and
+// forth between keys and spare, and returns the one that they end up in.
+func sortKeys(keys, spare []uint64) []uint64 {
+	if len(keys) < 64 {
+		slices.Sort(keys)
+		return keys
+	}
+	var count [4][256]int32
+	for _, k := range keys {
+		count[0][k>>32&255]++
+		count[1][k>>40&255]++
+		count[2][k>>48&255]++
+		count[3][k>>56]++
+	}
+	for digit := range count {
+		at, shift := &count[digit], 32+8*digit
+		if int(at[keys[0]>>shift&255]) == len(keys) {
+			continue
+		}
+		var sum int32
+		for i, n := range at {
+			at[i] = sum
+			sum += n
+		}
+		for _, k := range keys {
+			d := k >> shift & 255
+			spare[at[d]] = k
+			at[d]++
+		}
+		keys, spare = spare, keys
+	}
+	return keys
 }
 
 // spans counts, for every place to cut a row of triangles, the vertices to its
