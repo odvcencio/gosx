@@ -49,10 +49,10 @@ func TestBuildDAGErrorCoversTheTexture(t *testing.T) {
 					u += w[k] * float64(d.UVs[i*2])
 					v += w[k] * float64(d.UVs[i*2+1])
 				}
-				// The error is the mean over the triangles around a vertex, so
-				// single points may be a little worse.
+				// The error is taken at some places of each triangle, and counts
+				// a little less where the texture is stretched.
 				uv := at(x, y)
-				if slide := math.Hypot(u-uv[0], v-uv[1]); slide > 2.5*float64(n.LODError) {
+				if slide := math.Hypot(u-uv[0], v-uv[1]); slide > 1.5*float64(n.LODError) {
 					t.Fatalf("level %d: the texture is %g away at (%.2f, %.2f), with an error of %g", n.Level, slide, x, y, n.LODError)
 				}
 			}
@@ -109,7 +109,7 @@ func TestAnEvenTextureCostsNothing(t *testing.T) {
 }
 
 func TestOneBadTexturePointDoesNotSpoilTheMesh(t *testing.T) {
-	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), 3e38, 1e6} {
 		m, _ := wavySheet(32)
 		m.UVs[len(m.UVs)/2] = float32(bad)
 		d, err := BuildDAG(m, DAGOptions{})
@@ -117,9 +117,21 @@ func TestOneBadTexturePointDoesNotSpoilTheMesh(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i, node := range d.Nodes {
-			if e := float64(node.LODError); math.IsNaN(e) || math.IsInf(e, 0) {
+			if e := float64(node.LODError); !(e < 1) {
 				t.Fatalf("with a UV of %g, cluster %d has an error of %g", bad, i, e)
 			}
 		}
+	}
+}
+
+func TestOneStretchedTriangleDoesNotSpoilTheTexture(t *testing.T) {
+	m, _ := wavySheet(32)
+	want := uvUnit(m)
+	first := uint32(m.VertexCount())
+	m.Positions = append(m.Positions, 2, 0, 0, 2.02, 0, 0, 2, 0.02, 0)
+	m.UVs = append(m.UVs, 0, 0, 1e4, 0, 0, 1)
+	m.Indices = append(m.Indices, first, first+1, first+2)
+	if got := uvUnit(m); math.Abs(got-want) > 0.05*want {
+		t.Errorf("a unit of the texture is %g long, and %g with one stretched triangle", want, got)
 	}
 }

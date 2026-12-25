@@ -462,7 +462,7 @@ func TestScene3DClusterHierarchyEqualCopiesComeToRest(t *testing.T) {
 	}
 	page := renderUpgradePage(t, "feature-shot", 320, 240, rockScene(t,
 		scene.PerspectiveCamera{Position: scene.Vector3{Y: 30, Z: 20}, Rotation: scene.Euler{X: -0.5}, FOV: 60, Near: 0.1, Far: 600},
-		&scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", Placements: &copies, CastShadow: true, ReceiveShadow: true},
+		&scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", Placements: &copies, LODErrorPixels: 0.5, CastShadow: true, ReceiveShadow: true},
 		scene.DirectionalLight{ID: "shade", Color: "#ffffff", Intensity: 2, Direction: scene.Vector3{X: 1, Y: -0.6, Z: 0.2}, CastShadow: true, ShadowSize: 1024}))
 	browser := renderUpgradeBrowser(t, "webgpu", 320, 240, smallBuffers)
 	browser.navigate(t, renderUpgradeServerWithAssets(t, root, page, map[string][]byte{"/rock.gsd": rockAsset(t, 64, meshlet.WriteHierarchy)})+"/")
@@ -635,7 +635,7 @@ func TestScene3DClusterHierarchyStaysWithinItsMemory(t *testing.T) {
 	asset := meshAsset(t, bumpyRock(224, 0.02), meshlet.WriteHierarchy)
 	page := func(cacheBytes int) map[string]any {
 		return rockScene(t, scene.PerspectiveCamera{Position: scene.Vector3{Z: 3.4}, FOV: 45, Near: 0.1, Far: 100},
-			&scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", CacheBytes: cacheBytes, CastShadow: true, ReceiveShadow: true},
+			&scene.VisBufferConfig{Enabled: true, DAGURL: "/rock.gsd", CacheBytes: cacheBytes, LODErrorPixels: 2, CastShadow: true, ReceiveShadow: true},
 			scene.DirectionalLight{ID: "back", Color: "#ffffff", Intensity: 1.5, Direction: scene.Vector3{X: 0.5, Y: -0.7, Z: 1}, CastShadow: true, ShadowSize: 1024},
 			scene.Mesh{ID: "floor", Position: scene.Vector3{Y: -1.3}, ReceiveShadow: true,
 				Geometry: scene.BoxGeometry{Width: 6, Height: 0.2, Depth: 6}, Material: scene.StandardMaterial{Color: "#d8d2c4", Roughness: 0.8}})
@@ -643,6 +643,8 @@ func TestScene3DClusterHierarchyStaysWithinItsMemory(t *testing.T) {
 	whole := openRock(t, root, page(0), func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(asset) })
 	server := &partServer{asset: asset}
 	small := openRock(t, root, page(5<<20), server.ServeHTTP)
+	// The first picture of a slow GPU may come after everything has loaded.
+	shootWebGPUPage(t, small, "rock-memory-start")
 	before, _ := server.settle()
 	for _, view := range []struct {
 		name, camera string

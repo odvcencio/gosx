@@ -81,7 +81,7 @@ func TestHierarchyPagesAlwaysShowTheWholeMesh(t *testing.T) {
 	if len(p.Pages) < 12 {
 		t.Fatalf("%d clusters in %d pages", p.MeshletCount, len(p.Pages))
 	}
-	point := weldPositions(d.Positions)
+	point := weldPositions(d.Positions, m.Indices)
 	for _, eye := range [][3]float32{{0, 0, 1.05}, {1.5, 0.5, 0}} {
 		before := 0
 		for pages := 1; pages <= len(p.Pages); pages++ {

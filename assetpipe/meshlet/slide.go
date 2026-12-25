@@ -1,6 +1,10 @@
 package meshlet
 
-import "math"
+import (
+	"cmp"
+	"math"
+	"slices"
+)
 
 // A stretched texture shows a shift less than its size on the surface says.
 // This limits the stretch that counts, as a multiple of the mesh's average.
@@ -53,10 +57,14 @@ func (q *slideQuadric) distance(p [3]float64, uv [2]float64) float64 {
 	return math.Sqrt(math.Max(0, sum) / q.weight)
 }
 
-// uvUnit is the average length on the mesh of a unit of UV, or 0 if the mesh has
-// no texture coordinates.
+// uvUnit is the length of a unit of UV on the mesh, or 0 if the mesh has no
+// texture coordinates. Half of the surface has a longer one, so a few triangles
+// with odd UVs don't matter. If every triangle has one color of a palette, it is
+// the size of the mesh over that of the palette.
 func uvUnit(mesh Mesh) float64 {
-	var surface, texture float64
+	type share struct{ unit, surface float64 }
+	var textured []share
+	var surface, half float64
 	for t := 0; t+2 < len(mesh.Indices); t += 3 {
 		var p [3][3]float64
 		var uv [3][2]float64
@@ -66,13 +74,30 @@ func uvUnit(mesh Mesh) float64 {
 			uv[k] = [2]float64{float64(mesh.UVs[v*2]), float64(mesh.UVs[v*2+1])}
 		}
 		n := triCross(p[0], p[1], p[2])
-		surface += math.Sqrt(dot3(n, n))
-		texture += math.Abs(uvCross(uv))
+		area, texture := math.Sqrt(dot3(n, n)), math.Abs(uvCross(uv))
+		surface += area
+		if area > 0 && texture > 0 {
+			textured = append(textured, share{math.Sqrt(area / texture), area})
+			half += area / 2
+		}
 	}
-	if texture <= 0 {
-		return 0
+	slices.SortFunc(textured, func(a, b share) int { return cmp.Compare(a.unit, b.unit) })
+	for _, t := range textured {
+		if half -= t.surface; half <= 0 {
+			return t.unit
+		}
 	}
-	return math.Sqrt(surface / texture)
+	lo, hi := [2]float32{}, [2]float32{}
+	for i, uv := range mesh.UVs {
+		if i < 2 {
+			lo[i], hi[i] = uv, uv
+		}
+		lo[i%2], hi[i%2] = min(lo[i%2], uv), max(hi[i%2], uv)
+	}
+	if palette := math.Hypot(float64(hi[0]-lo[0]), float64(hi[1]-lo[1])); palette > 0 {
+		return math.Sqrt(surface) / palette
+	}
+	return 0
 }
 
 func uvCross(uv [3][2]float64) float64 {
