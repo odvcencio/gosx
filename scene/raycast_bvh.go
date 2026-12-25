@@ -891,6 +891,7 @@ func (accel *SceneAccelerator) Update(graph Graph) {
 func (accel *SceneAccelerator) UpdateAtTime(graph Graph, seconds float64) {
 	accel.graph, accel.timeSeconds = graph, seconds
 	accel.parents = rayParentResolver{graph: graph, seconds: seconds}
+	accel.nodesVisited = 0
 	if math.IsNaN(seconds) || math.IsInf(seconds, 0) {
 		accel.dropGeometry()
 		return
