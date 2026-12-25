@@ -11,8 +11,8 @@
 //
 // Byte-identity with the WASM path is the contract (see the parity test): both
 // paths funnel the same []gosx.CanvasBoardNode through the same rect/line/label/
-// sprite/material helpers in package vm, and both serialize with the same
-// json.Marshal via bridge.MarshalEngineRenderBundle.
+// sprite/material helpers in package vm, and both serialize with
+// bridge.MarshalEngineRenderBundle.
 package bundle2d
 
 import (
