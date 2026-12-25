@@ -202,8 +202,8 @@
         qualityPostfxSuppressed: boolAttr("quality-postfx-suppressed"),
         adaptiveQuality: attr("adaptive-quality"),
         // framePacing* surfaces the vsync-divisor governor (opt-in via
-        // props.framePacing === "vsync-divisor"; see mount.ts's
-        // sceneFramePacing* helpers). Absent for every other scene.
+        // props.framePacing === "vsync-divisor"; see
+        // mount-frame-pacing.ts). Absent for every other scene.
         framePacing: attr("frame-pacing"),
         framePacingK: numAttr("frame-pacing-k"),
         framePacingVsyncMs: numAttr("frame-pacing-vsync-ms"),

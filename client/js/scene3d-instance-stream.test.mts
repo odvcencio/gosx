@@ -483,7 +483,7 @@ test("one loop snapshot covers consecutive stream writes to a pending frame", ()
   assert.ok(begin >= 0 && end > begin);
   const run = new Function(`
     let renderHandle = null, lastRenderReason = "", writes = 0, frames = 0;
-    const disposed = false, sceneWebGLFallbackOwner = null, renderer = {}, initPending = false;
+    const disposed = false, rendererFallback = { state: () => "" }, initPending = false;
     const frameOwner = {}, sceneState = {}, snapshots = [], latestBundle = null, frameDriver = { active: () => false };
     const sceneFrameRegistration = { invalidate() { frames++; } };
     function sceneFrameOwnerScheduled() { writes++; }

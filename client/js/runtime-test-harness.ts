@@ -3902,8 +3902,8 @@ function buildNavigatedDocument(options: { title?: string; headNodes?: FakeNode[
 type MotionTick = (handle: number, timeSeconds: number, reduced: boolean, out: Uint8Array) => number;
 
 // Mounts a shared-runtime Scene3D whose program creates a long box ("cube") and
-// drives one frame. The scene IR carries a motionProgram so the P2.4b WASM
-// motion seam (applyWasmMotionFrame) can lazy-load + tick + decode. Returns the
+// drives one frame. The scene IR carries a motionProgram so the WASM motion
+// seam (mount-wasm-motion.ts) can lazy-load + tick + decode. Returns the
 // FakeWebGLContext so the caller can read uploaded world-mesh positions.
 async function mountMotionSeamScene(motionFlag: boolean, tickFn: MotionTick) {
   const mount = new FakeElement("div", null);
@@ -4459,20 +4459,17 @@ interface SceneFramePacingAPI {
     SceneFramePacingPending & { vsyncEstimateMS: number; activeK: number; ticksSinceRender: number; shouldRender: boolean };
 }
 
-// loadSceneFramePacingAPI exposes mount.ts's sceneFramePacing* pure decision
+// loadSceneFramePacingAPI exposes mount-frame-pacing.ts's pure decision
 // helpers (the "vsync-divisor" adaptive frame pacing governor) for direct,
 // no-DOM unit testing. Every helper is a pure function of primitive
 // arguments with no external dependency (no sceneNumber/setAttrValue/
-// performance), so the loader needs no stub preamble -- it just isolates
-// the trailing section of mount.ts where they live and republishes them by
-// name, exactly like loadSceneAdaptiveQualityAPI does for the quality
+// performance), so the loader needs no stub preamble -- it just evaluates
+// the file and republishes them by name, exactly like loadSceneAdaptiveQualityAPI does for the quality
 // ladder governor above.
 function loadSceneFramePacingAPI(): { api: SceneFramePacingAPI } {
-  const source = readSceneMountSrc();
-  const start = source.indexOf("function sceneFramePacingMedianOf3");
-  assert.notEqual(start, -1, "frame pacing helpers start anchor missing");
+  const source = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "mount-frame-pacing.ts"), "utf8");
   const context: SandboxContext = {};
-  vm.runInNewContext(runtimeTypescript.transpileModule(source.slice(start), { compilerOptions: { target: runtimeTypescript.ScriptTarget.ES2022 } }).outputText + `
+  vm.runInNewContext(runtimeTypescript.transpileModule(source, { compilerOptions: { target: runtimeTypescript.ScriptTarget.ES2022 } }).outputText + `
     globalThis.framePacingAPI = {
       sceneFramePacingMedianOf3, sceneFramePacingBlendVsync, sceneFramePacingBlendCost,
       sceneFramePacingCandidateK, sceneFramePacingMinKForInterval,
@@ -5863,7 +5860,7 @@ function readBootstrapSrc(...names: string[]) {
 // Scene3D chunk; its mount path plus lazy initial-hydrate boundary is split into
 // governed sources. A source assertion about that path must read them all.
 function readSceneMountSrc(options: { leaves?: string[] } = {}): string {
-  const { sceneMountWebGLFiles } = require("./scene3d-test-source.ts");
+  const { sceneMountWebGLFiles, sceneMountFiles } = require("./scene3d-test-source.ts");
   const core = [
     "../runtime/scene3d/mount-backend.ts",
     "../runtime/scene3d/mount-model-live.ts",
@@ -5877,7 +5874,7 @@ function readSceneMountSrc(options: { leaves?: string[] } = {}): string {
     "../runtime/scene3d/mount-telemetry.ts",
     "../runtime/scene3d/hydrate-input.ts",
     "../runtime/scene3d/mount-lifecycle.ts",
-    "../runtime/scene3d/mount.ts",
+    ...sceneMountFiles.map((name) => "../runtime/scene3d/" + name),
   ];
   const sources: string[] = options.leaves ? require("./scene3d-renderer-source-set.ts").orderedSceneSources(core, options.leaves) : core;
   const source = readBootstrapSrc(...sources);

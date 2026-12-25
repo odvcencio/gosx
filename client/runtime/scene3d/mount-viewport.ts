@@ -428,3 +428,121 @@ function sceneSyncNodeSentinelLayer(sentinelLayer: any, sentinels: Map<string, a
     sentinels.delete(id);
   });
 }
+
+// Scroll-driven camera: scroll input should be visible immediately even
+// when an animated scene already has a frame loop running. The returned
+// function stops listening.
+function observeSceneScrollCamera(sceneState: any, scheduleRender: (reason: string) => void): () => void {
+  if (!sceneState._scrollCamera) return () => {};
+  sceneState._scrollCamera._progress = 0;
+  sceneState._scrollCamera._smoothProgress = 0;
+  sceneUpdateScrollCameraMetrics(sceneState._scrollCamera, true);
+  const scrollHandler = function() {
+    sceneUpdateScrollCameraMetrics(sceneState._scrollCamera, false, true);
+    scheduleRender("scroll");
+  };
+  window.addEventListener("scroll", scrollHandler, { passive: true });
+  // visualViewport listeners are only meaningful on touch devices where
+  // the visual viewport can differ from the layout viewport (mobile URL
+  // bar animations, virtual keyboard, pinch-zoom). On desktop browsers
+  // the visual viewport tracks the window 1:1 and the listeners just
+  // add event-handler overhead — on Firefox specifically they've been
+  // observed to contribute to sustained-scroll jank because each fire
+  // re-wakes the render loop.
+  const isTouchDevice =
+    (typeof navigator !== "undefined" && navigator.maxTouchPoints > 0) ||
+    ("ontouchstart" in window);
+  let visualViewportScrollHandler: any = null;
+  if (
+    isTouchDevice &&
+    window.visualViewport &&
+    typeof window.visualViewport.addEventListener === "function"
+  ) {
+    visualViewportScrollHandler = function() {
+      sceneUpdateScrollCameraMetrics(sceneState._scrollCamera, true, true);
+      scheduleRender("visual-viewport");
+    };
+    window.visualViewport.addEventListener("scroll", visualViewportScrollHandler, { passive: true });
+    window.visualViewport.addEventListener("resize", visualViewportScrollHandler, { passive: true });
+  }
+  sceneAdvanceScrollCamera(sceneState._scrollCamera);
+  return function() {
+    window.removeEventListener("scroll", scrollHandler);
+    if (visualViewportScrollHandler && window.visualViewport && typeof window.visualViewport.removeEventListener === "function") {
+      window.visualViewport.removeEventListener("scroll", visualViewportScrollHandler);
+      window.visualViewport.removeEventListener("resize", visualViewportScrollHandler);
+    }
+  };
+}
+
+// sceneUpdateMountProps merges a partial props object into the mount's
+// live props in place. Most Scene3D state (models, points, postFX,
+// camera, ...) is already reachable through applyCommands(), which
+// re-derives sceneState from the command payload. A handful of
+// fields are instead read once at mount time into closure-captured
+// derived state — currently just maxDevicePixelRatio/maxPixelRatio,
+// baked into viewportBase — so patching props alone would not take
+// effect. This is the minimal escape hatch for those: it mutates the
+// live props object and, for viewport-affecting keys, recomputes
+// viewportBase and returns true for a re-measured render. Used by progressive
+// single-engine upgrades (preview -> full in place, no re-mount) to
+// restore the full-quality device pixel ratio after the preview
+// phase intentionally capped it for a cheap first paint.
+//
+// G1: postFXMaxPixels is a second escape-hatch key, live-patched
+// WITHOUT going through applyCommands()'s CommandSetPostEffects path
+// (applyScenePostEffectsCommand in 10-runtime-scene-core.js) — that
+// command rebuilds sceneState.postEffects from a caller-supplied raw
+// effects array, and when the caller only wants to change the pixel
+// cap (no effects payload in hand) it destructively rebuilds an EMPTY
+// effects list, dropping any compiled custom Selena pass source.
+// Writing sceneState.postFXMaxPixels directly, here, leaves
+// sceneState.postEffects completely untouched — non-destructive by
+// construction — and is sufficient on its own: both postfx backends
+// already read sceneState.postFXMaxPixels fresh off the render bundle
+// every frame and resize their offscreen targets when the scaled dims
+// change (createScenePostProcessor.begin in 16-scene-webgl.js;
+// ensureFBOs/getSceneTarget in 16a-scene-webgpu.js).
+function sceneUpdateMountProps(partial: any, props: any, mount: any, sceneState: any, viewportBase: any, adaptiveQuality: any, domRegionTracker: ReturnType<typeof sceneLazyDOMRegionTracker>): boolean {
+  let touchedViewport = false;
+  let touchedPostFXMaxPixels = false;
+  for (const key in partial) {
+    if (!Object.prototype.hasOwnProperty.call(partial, key)) {
+      continue;
+    }
+    props[key] = partial[key];
+    if (key === "maxDevicePixelRatio" || key === "maxPixelRatio") {
+      touchedViewport = true;
+    } else if (key === "postFXMaxPixels") {
+      touchedPostFXMaxPixels = true;
+    }
+  }
+  if (touchedPostFXMaxPixels) {
+    const nextPostFXMaxPixels = Math.max(0, Math.floor(sceneNumber(partial.postFXMaxPixels, sceneState.postFXMaxPixels)));
+    if (nextPostFXMaxPixels !== sceneState.postFXMaxPixels) {
+      sceneState.postFXMaxPixels = nextPostFXMaxPixels;
+      applyScenePostFXState(mount, sceneState);
+    }
+  }
+  sceneUpdateGovernorSettings(adaptiveQuality, props, partial);
+  const bindings = sceneDOMRegionBindings(partial);
+  if (bindings !== undefined) domRegionTracker.configureBindings(bindings);
+  if (Object.prototype.hasOwnProperty.call(partial, "qualityRung") && adaptiveQuality.mode === "ladder") {
+    const rung = Math.floor(sceneNumber(partial.qualityRung, -1));
+    const now = sceneNowMilliseconds();
+    Object.assign(adaptiveQuality, { rungPinned: rung >= 0 });
+    if (rung >= 0) {
+      sceneQualityLadderSetRung(adaptiveQuality, rung, "manual", now);
+    } else {
+      adaptiveQuality.resumePending = true;
+      adaptiveQuality.badFrames = adaptiveQuality.goodFrames = adaptiveQuality.severeFrames = 0;
+    }
+    if (sceneApplyQualityLadderRung(sceneState, adaptiveQuality)) applyScenePostFXState(mount, sceneState);
+    applySceneAdaptiveQualityState(mount, adaptiveQuality, now, true);
+  }
+  if (Object.prototype.hasOwnProperty.call(partial, "postEffects")) {
+    domRegionTracker.configure(sceneState.postEffects);
+  }
+  if (touchedViewport) Object.assign(viewportBase, sceneViewportBase(props));
+  return touchedViewport;
+}

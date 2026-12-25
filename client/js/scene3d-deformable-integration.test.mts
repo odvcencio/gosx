@@ -366,7 +366,7 @@ test("mount, backend selector, and WebGPU renderer source-set wire lazy deformab
   const combinedWebgpuSrc = webgpuSources.map((rel: string) => fs.readFileSync(path.join(__dirname, rel), "utf8")).join("\n");
 
   assert.match(mountSrc, /"deformable",\s*"gosxScene3dDeformableUrl"/);
-  assert.match(mountSrc, /reason:\s*"deformable"/);
+  assert.match(readSceneFiles(["mount-frame-pacing.ts"]), /reason:\s*"deformable"/);
   assert.match(mountSrc, /latestBundle\.deformables\s*=/);
   assert.match(mountSrc, /effectiveBundle\.deformables\s*=/);
   assert.match(mountSrc, /setDeformableTimeScale\(/);

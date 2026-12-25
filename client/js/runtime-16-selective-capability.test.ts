@@ -894,7 +894,7 @@ test("Scene3D renderer recovery respects backendCaps fallbacks", () => {
 });
 
 test("Scene3D fallbackSceneRenderer honors window.__gosx_scene3d_require_gpu without touching the WebGL fallback", () => {
-  const source = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "mount.ts"), "utf8");
+  const source = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "mount-fallback.ts"), "utf8");
   // The gate is read once, right where allowCanvasFallback is computed, and
   // only that Canvas2D swap is disallowed -- the WebGL fallback attempt keeps
   // its own, unmodified allowWebGLFallback condition.
