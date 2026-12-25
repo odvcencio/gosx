@@ -1533,8 +1533,8 @@ function gpuSceneWriteViewUniforms(st: any, frame: GPUSceneCullFrameInput, phase
   device.queue.writeBuffer(targetBuf, 0, buf);
 }
 
-// Draws the copies of a hierarchy asset into maps, a list of ShadowMap from
-// cluster-shadows-wgpu.mts. It goes with the camera's phases of the same frame.
+// Draws the copies of a hierarchy asset into maps, a list of ShadowMap from cluster-shadows-wgpu.mts, along with the
+// camera's phases of the same frame. A shadow may be twice as far off as the picture, because its edge is soft.
 function gpuSceneCastShadows(st: any, encoder: any, maps: any[], rasterWGSL: () => string, lodErrorPixels?: number): void {
   const device = gpuSceneResolveDevice(st);
   if (st.disposed || !st.walk || !st.hizFullView) return;
@@ -1543,7 +1543,7 @@ function gpuSceneCastShadows(st: any, encoder: any, maps: any[], rasterWGSL: () 
     meshlets: st.meshletsBuf, instances: st.instancesMaterialsBuf, vertices: st.vertexPoolBuf, indices: st.indexPoolBuf,
     notes: st.pages.notes, hiz: st.hizFullView, instanceCount: st.instanceCount, recordStart: st.drawArgsU32Offset * 4, viewBytes: st.VIEW_UNIFORM_BYTES,
     writeView: (map: any, eye: [number, number, number], buffer: any) => gpuSceneWriteViewUniforms(st,
-      { viewProj: map.matrix, eye, viewportWidth: map.size, viewportHeight: map.size, compactRaster: true, lodErrorPixels: lodErrorPixels || 1 }, 2, buffer),
+      { viewProj: map.matrix, eye, viewportWidth: map.size, viewportHeight: map.size, compactRaster: true, lodErrorPixels: 2 * (lodErrorPixels || 1) }, 2, buffer),
   }, maps);
 }
 

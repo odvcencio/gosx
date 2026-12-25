@@ -27,7 +27,7 @@ props.VisBuffer = &scene.VisBufferConfig{
 }
 ```
 
-The file starts with the coarsest detail. The mesh appears as soon as that has arrived, whole but coarse, and sharpens while more of it loads. The GPU walks the hierarchy every frame and draws each part of the mesh with the detail it needs there. `LODErrorPixels` is how far the drawn surface, and a texture on it, may be from the original, one pixel by default. `Placements` draws a copy of the mesh for each entry, so an empty list draws nothing. When it is not set, the mesh is drawn once in world space.
+The file starts with the coarsest detail. The mesh appears as soon as that has arrived, whole but coarse, and sharpens while more of it loads. The GPU walks the hierarchy every frame and draws each part of the mesh with the detail it needs there. `LODErrorPixels` is how far the drawn surface, and a texture on it, may be from the original, one pixel by default. A shadow may be off by twice as many pixels of its shadow map. `Placements` draws a copy of the mesh for each entry, so an empty list draws nothing. When it is not set, the mesh is drawn once in world space.
 
 The geometry is stored in pages of up to 110 KB. The GPU reports which pages the picture and the shadow maps need, and the page loads the ones that are missing, the coarsest first. `CacheBytes` is the graphics memory for them, 256 MB by default. When it is full, the pages that have not been needed for longest make room. A picture that needs more than fits is drawn with coarser parts, without holes. The list of all pages and meshlets, about 4% of the file, always stays in memory.
 

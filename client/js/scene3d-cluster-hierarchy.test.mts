@@ -610,8 +610,8 @@ test("the copies are added to every cascade of every light's shadow map", () => 
   assert.ok(calls.passes.lastIndexOf("gosx-cluster-shadow") < calls.passes.findIndex((label) => label.endsWith("cascade-shadow")), "the copies must read their own shadows");
   const views = calls.bufferWrites.filter((w) => w.label === "gosx-cluster-shadow-view").map((w) => new Float32Array(w.data.buffer));
   assert.deepEqual(views.map((v) => Math.fround(v[0]!)), [0.2, 0.1, 0.05].map(Math.fround));
-  // One texel of each map: 512 texels show 2 / scale units.
-  views.forEach((v, i) => assert.ok(Math.abs(v[62]! * -256 * [0.2, 0.1, 0.05][i]! - 1) < 1e-5));
+  // Two texels of each map: 512 texels show 2 / scale units.
+  views.forEach((v, i) => assert.ok(Math.abs(v[62]! * -128 * [0.2, 0.1, 0.05][i]! - 1) < 1e-5));
 });
 
 test("a held shadow map gets no copies on top of the ones it has", () => {
