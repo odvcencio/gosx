@@ -106,7 +106,7 @@ void main() {
   float shininess = 2.0 / (rough * rough) - 2.0;
   vec3 spec = ndl > 0.0 ? u_sunColor * pow(max(dot(nm, h), 0.0), shininess) * (1.0 - rough) * 0.25 : vec3(0.0);
   vec3 emit = u_emissiveColor.w > 0.5 ? textureGrad(u_emissive, uv, ddx, ddy).rgb * u_emissiveColor.rgb * u_pbr.y : u_emissiveColor.rgb * u_pbr.y;
-  fragColor = vec4((base * light + spec + emit) * alpha, alpha);
+  fragColor = vec4(min(base * light + spec + emit, 65000.0) * alpha, alpha);
 }`;
 
   const GLSL_DECAL_BLIT_VERT = `#version 300 es

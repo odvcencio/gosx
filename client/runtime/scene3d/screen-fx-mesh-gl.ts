@@ -34,6 +34,7 @@ void main() {
     highp float a = clamp(${colour}.a, 0.0, 1.0);
     highp float z = clamp(gosxScreenPass.z * 0.01 / gl_FragCoord.w, 0.0, 1.0);
     highp float k = clamp(a * pow(min(1.0, a * 10.0) + 0.01, 3.0) * 1e4 * pow(max(0.05, 1.0 - z * 0.9), gosxScreenPass.y), 0.01, 3000.0);
+    k = min(k, 16000.0 / max(a * max(${colour}.r, max(${colour}.g, ${colour}.b)), 1.0)); // the sum of four such layers fits a half float
     ${second} = vec4(a * k);
     ${colour} = vec4(${colour}.rgb * a * k, a);
   }

@@ -301,7 +301,7 @@ test("the surface splice matches the packed shaders in the shipped chunks", () =
   for (const [backend, chunk, start, albedoRead, end, splice, names] of [
     ["webgpu", "bootstrap-feature-scene3d-webgpu.js", "fn gosxPBRColor(in: VertexOutput) -> vec4f {", /["`\n][ \t]*var albedo = material\.albedo;/, /["`\n]@fragment fn fragmentMain/, "sceneWebGPUSelenaSurfaceFragment",
       ["albedo", "roughness", "metalness", "volumePathLength", "ambientOcclusion", "emissiveColor", "emissiveStrength", "alphaEnabled", "coverage", "cutoff", "blendOpacity", "surfaceClearcoat", "surfaceClearcoatRoughness", "surfaceSheen", "surfaceTransmission"]],
-    ["webgl", "bootstrap-feature-scene3d-webgl.js", "void main() {", /["`\n][ \t]*vec3 albedo ?= ?u_albedo;/, /["`\n][ \t]*gosxSpecularOutput ?= ?vec4\(max\(/, "sceneWebGLSelenaSurfaceFragment",
+    ["webgl", "bootstrap-feature-scene3d-webgl.js", "void main() {", /["`\n][ \t]*vec3 albedo ?= ?u_albedo;/, /["`\n][ \t]*gosxSpecularOutput ?= ?vec4\(clamp\(/, "sceneWebGLSelenaSurfaceFragment",
       ["albedo", "roughness", "metalness", "volumePathLength", "ambientOcclusion", "emissiveColor", "emissiveStrength", "masked", "blendTexAlpha", "surfaceClearcoat", "surfaceClearcoatRoughness", "surfaceSheen", "surfaceTransmission"]],
   ] as const) {
     const code = readBuilt(chunk);

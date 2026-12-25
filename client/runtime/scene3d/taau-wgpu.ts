@@ -490,7 +490,7 @@ if ((params.flags.x != 0u) && all(pUV >= vec2f(0.0)) && all(pUV <= vec2f(1.0))) 
     if (any(historyPixel != candidate)) { hSample = textureLoad(hTex, historyPixel, 0); }
     else if (params.rcasParams.w > 0.5) { hSample = sHistLanczos2(pUV, params.outputSize.xy); }
     else { hSample = sHistCR(pUV, params.outputSize.xy); }
-    let hc = max(fromYCoCg(clipAABB(mn, mx, toYCoCg(max(hSample.rgb, vec3f(0.0))))), vec3f(0.0));
+    let hc = clamp(fromYCoCg(clipAABB(mn, mx, toYCoCg(max(hSample.rgb, vec3f(0.0))))), vec3f(0.0), vec3f(65000.0));
     let alphaDelta = clamp(abs(hSample.a - cSample.a) * 4.0, 0.0, 1.0);
     let rct = max(rD2.r, alphaDelta);
     let staticBoost = select(1.0, clamp(params.depthRejectParams.w, 0.5, 1.05), all(historyPixel == candidate) && rct <= 0.05);

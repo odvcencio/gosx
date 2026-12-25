@@ -54,7 +54,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
 
   var WGSL_POST_BLOOM_COMPOSITE_FRAGMENT = `struct BloomCompositeParams { intensity: f32, _pad0: f32, _pad1: f32, _pad2: f32, };
 @group(0) @binding(0) var sceneTex: texture_2d<f32>; @group(0) @binding(1) var sceneSamp: sampler; @group(0) @binding(2) var bloomTex: texture_2d<f32>; @group(0) @binding(3) var bloomSamp: sampler; @group(0) @binding(4) var<uniform> params: BloomCompositeParams;
-@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f { return vec4f(textureSample(sceneTex, sceneSamp, uv).rgb + textureSample(bloomTex, bloomSamp, uv).rgb * params.intensity, 1.0); }`;
+@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f { return vec4f(min(textureSample(sceneTex, sceneSamp, uv).rgb + textureSample(bloomTex, bloomSamp, uv).rgb * params.intensity, vec3f(65000.0)), 1.0); }`;
   var WGSL_POST_VIGNETTE_FRAGMENT = `struct VignetteParams { intensity: f32, _pad0: f32, _pad1: f32, _pad2: f32, };
 @group(0) @binding(0) var inputTex: texture_2d<f32>; @group(0) @binding(1) var inputSamp: sampler; @group(0) @binding(2) var<uniform> params: VignetteParams;
 @fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f { let sampled = textureSample(inputTex, inputSamp, uv); return vec4f(sampled.rgb * (1.0 - smoothstep(0.3, 0.7, length(uv - 0.5) * params.intensity)), sampled.a); }`;

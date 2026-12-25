@@ -469,7 +469,7 @@ ${shadowWGSL ? "    radiance *= foliageShadow(i32(i), input.worldPosition);\n" :
     }
   }
   var output: FragmentOutput;
-  output.color = vec4<f32>(color, 1.0);
+  output.color = vec4<f32>(min(color, vec3<f32>(65000.0)), 1.0);
 ${extra.map((index) => `  output.extra${index} = vec4<f32>(0.0);`).join("\n")}
   return output;
 }

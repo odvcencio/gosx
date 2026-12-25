@@ -513,7 +513,7 @@ fn atmosphereDepth(uv: vec2f) -> f32 {
    effect.agx?"color=gosxEncodeSRGB(gosxAgX(color*atmo.p[12].x));":"",
    effect.grain?SCENE_ATMOSPHERE_WGSL_GRAIN:"",
    effect.agx || effect.grain?"color+=vec3f(atmosphereHash(position.xy)-0.5)/255.0;":"",
-   "return vec4f(max(color,vec3f(0.0)),"+(rayOnly?"1.0":"textureSampleLevel(inputTex,inputSampler,uv,0.0).a")+");}",
+   "return vec4f(clamp(color,vec3f(0.0),vec3f(65000.0)),"+(rayOnly?"1.0":"textureSampleLevel(inputTex,inputSampler,uv,0.0).a")+");}",
  ].join("\n");
 }
 function createSceneAtmospherePostWebGPU(host: any) {

@@ -499,7 +499,7 @@
     "        vec3 color = albedo + emissiveColor * emissiveStrength;",
     "        float opacity = u_opacity;",
     "        gosxApplyCustomFragment(color, opacity, normalize(v_normal), v_worldPosition, materialUV);",
-    "        fragColor = vec4(u_outputLinear == 0 ? gosxEncodeSRGB(color) : color, masked ? 1.0 : opacity * v_instanceColor.a * blendTexAlpha);",
+    "        fragColor = vec4(min(u_outputLinear == 0 ? gosxEncodeSRGB(color) : color, 65000.0), masked ? 1.0 : opacity * v_instanceColor.a * blendTexAlpha);",
     "        gosxSpecularOutput = vec4(0.0, 0.0, 0.0, fragColor.a);",
     "        return;",
     "    }",
@@ -822,14 +822,14 @@
     "        }",
     // else: mode 0, no curve. The draw target is 8-bit, so it clamps on write;
     // an explicit clamp here would also clamp the post chain, which forces mode
-    // 0 and needs values above one to feed the bloom bright pass.
+    // 0 and needs values above one for bloom. Half floats end at 65504: more turns black.
     "        color = gosxEncodeSRGB(color);",
     "    }",
     "",
     "    float opacity = u_opacity;",
     "    gosxApplyCustomFragment(color, opacity, N, v_worldPosition, v_uv);",
-    "    fragColor = vec4(color, masked ? 1.0 : opacity * v_instanceColor.a * blendTexAlpha);",
-    "    gosxSpecularOutput = vec4(max(specularRadiance, vec3(0.0)), fragColor.a);",
+    "    fragColor = vec4(min(color, 65000.0), masked ? 1.0 : opacity * v_instanceColor.a * blendTexAlpha);",
+    "    gosxSpecularOutput = vec4(clamp(specularRadiance, 0.0, 65000.0), fragColor.a);",
     "}",
   ].join("\n");
 

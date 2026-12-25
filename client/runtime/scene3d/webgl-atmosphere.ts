@@ -110,7 +110,7 @@ function sceneAtmospherePostGLSL(effect: any,rayOnly: any) {
    effect.grain?SCENE_ATMOSPHERE_GLSL_GRAIN:"",
    effect.agx?"color=gosxAgX(color*u_atmo[12].x); color=mix(1.055*pow(color,vec3(1./2.4))-.055,color*12.92,lessThanEqual(color,vec3(.0031308)));":"",
    effect.agx || effect.grain?"color+=vec3(atmosphereHash(gl_FragCoord.xy)-0.5)/255.;":"",
-   "fragColor=vec4(max(color,vec3(0.)),"+(rayOnly?"1.":"texture(u_texture,v_uv).a")+");}",
+   "fragColor=vec4(clamp(color,0.,65000.),"+(rayOnly?"1.":"texture(u_texture,v_uv).a")+");}",
  ].join("\n");
 }
 function createSceneAtmospherePostWebGL(host: any) {
