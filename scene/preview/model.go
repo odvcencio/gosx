@@ -299,8 +299,36 @@ func appendModelBatch(ir *scene.SceneIR, batch *scene.InstancedGLBMeshIR, pose i
 			mesh.Colors = nil
 		}
 		mesh.Count = len(mesh.Transforms) / 16
+		if mesh.Count > 1 && seeThrough(materialFromInstance(mesh)) {
+			ir.InstancedMeshes = append(ir.InstancedMeshes, separateInstances(mesh)...)
+			continue
+		}
 		ir.InstancedMeshes = append(ir.InstancedMeshes, mesh)
 	}
+}
+
+// seeThrough reports whether a material may blend with what is behind it.
+func seeThrough(m engine.RenderMaterial) bool {
+	pass, blend := strings.ToLower(m.RenderPass), strings.ToLower(m.BlendMode)
+	return pass != "opaque" && (pass != "" || blend != "" && blend != "opaque" || m.Opacity < 1 || m.Transmission > 0)
+}
+
+// separateInstances gives every instance a mesh of its own. The renderer sorts
+// see-through meshes by distance, but keeps the order of the instances in one. The
+// browser runtime draws each model of a batch by itself, so it sorts them all.
+func separateInstances(mesh scene.InstancedMeshIR) []scene.InstancedMeshIR {
+	out := make([]scene.InstancedMeshIR, mesh.Count)
+	for i := range out {
+		out[i] = mesh
+		out[i].Count, out[i].Transforms = 1, mesh.Transforms[i*16:i*16+16]
+		if i > 0 {
+			out[i].ID = mesh.ID + "#" + strconv.Itoa(i)
+		}
+		if mesh.Colors != nil {
+			out[i].Colors = mesh.Colors[i : i+1]
+		}
+	}
+	return out
 }
 
 func instancePlacement(instance *scene.MeshInstanceIR) []float64 {
