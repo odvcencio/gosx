@@ -65,7 +65,18 @@ func (s *Server) serveMotionOrigins(w http.ResponseWriter, r *http.Request) {
 		Signal string         `json:"signalId"`
 		Fields map[string]any `json:"fields"`
 		Recipe bool           `json:"recipe,omitempty"`
-		Index  *int           `json:"trackIndex,omitempty"`
+		// Program marks a declaration of a program with this ID.
+		Program bool `json:"program,omitempty"`
+		// Owner is the number of the declaration that a signal belongs to, or -1. A
+		// program that runs the code of another one must not edit it.
+		Owner int  `json:"owner"`
+		Index *int `json:"trackIndex,omitempty"`
+	}
+	owners := map[ast.Expr]int{}
+	for _, site := range source.Sites {
+		if site.ProgramID == q.Get("program") && site.Builder == "NewProgram" {
+			owners[site.Expr] = len(owners)
+		}
 	}
 	sites := make([]location, 0)
 	for _, site := range source.Sites {
@@ -73,7 +84,10 @@ func (s *Server) serveMotionOrigins(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		line, col := source.Position(site.Expr.Pos())
-		loc := location{Line: line, Column: col, Signal: site.SignalID, Fields: map[string]any{}}
+		loc := location{Line: line, Column: col, Signal: site.SignalID, Fields: map[string]any{}, Program: site.Builder == "NewProgram", Owner: -1}
+		if number, ok := owners[site.Program]; ok {
+			loc.Owner = number
+		}
 		names := []string{"from", "to", "duration", "ease", "mass", "velocity", "stiffness", "damping", "axis", "selector", "min", "max", "frames"}
 		if site.Builder == "ExpandStagger" {
 			loc.Recipe = true

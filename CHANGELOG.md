@@ -98,6 +98,8 @@
   - A `Model`, `InstancedGLBMesh` or attachment with an `Opacity` below 1, a `BlendMode`, or `GlassMaterial`, `GhostMaterial` or `GlowMaterial` draws like a mesh with that material. Before, a file whose own material is opaque stayed solid. **This changes how existing native scenes look** where a model sets one of these.
   - A cut-out file keeps its cutoff under an `Opacity`, and loses it under the three see-through materials.
   - A mesh with `Opacity: scene.Float(0)` is invisible in previews and posters, as in the browser. Before, it was solid.
+- **Unsaved edits in the motion inspector (`gosx dev`):**
+  - The motion inspector keeps unsaved edits when a save or the editor moves their program to another line, and lists edits whose program is gone.
 - **Very bright light in the native renderer (`render/bundle`):**
   - Light of about 100,000 or more no longer turns surfaces, glowing decals, the sky or god rays black under post effects. Colors stop at 65,000, just below the end of the half floats that a scene is drawn into. Pictures below that stay the same.
   - See-through meshes under `WBOIT` keep their colors in bright light. Before, they went wrong from a light of about 300 on.
