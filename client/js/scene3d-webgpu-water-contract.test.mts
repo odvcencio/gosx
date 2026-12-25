@@ -35,9 +35,9 @@ function producedSymbols(): string[] {
 test("webgpu water host tuple order matches producer and leaf", () => {
   const produced = producedSymbols();
 
-  const leafStart = leaf.indexOf("  [\n    sceneMat4MultiplyInto");
+  const leafStart = leaf.indexOf("const [\n    sceneMat4MultiplyInto");
   const leafSegment = leaf.slice(leafStart, leaf.indexOf("] = vals;", leafStart));
-  const consumed = identifiers(leafSegment.replace("[", ""));
+  const consumed = identifiers(leafSegment.replace("const [", ""));
 
   assert.equal(produced.length, 45);
   assert.deepEqual(consumed, produced);

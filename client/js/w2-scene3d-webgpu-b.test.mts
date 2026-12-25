@@ -77,7 +77,7 @@ type TestContext = {
   sceneWebGPUCloudsEnabled(environment: unknown, meta: unknown): boolean;
   __hash(bundle: { meshObjects: unknown[]; instancedMeshes: Array<{ castShadow: boolean; count?: number; transforms?: Float32Array }> }): { staticHash: unknown; hasDynamicCasters: boolean };
   wgpuPlanShadowAtlas(...args: unknown[]): { tiles: Array<{ matrix: number[] }>; lights: Array<{ kindCode: number }> };
-  __gosx_scene3d_webgpu_water_api: { create(host: { sceneNumber: (value: unknown, fallback: number) => number; sceneBool: (value: unknown, fallback: boolean) => boolean; sceneColorRGBA(): number[]; wgpuRequirePipeline(pipeline: unknown): unknown; wgpuCreateTrackedBuffer(ms: unknown, device: MockDevice, usage: number, size: number): MockBuffer }): { dispatchWaterDropEvents(system: unknown, entry: unknown, encoder: unknown, pipeline: unknown, frameIndex: number, state: unknown, device: MockDevice): { dispatches: number } } };
+  __gosx_scene3d_webgpu_water_api: { create(host: Partial<{ sceneNumber: (value: unknown, fallback: number) => number; sceneBool: (value: unknown, fallback: boolean) => boolean; sceneColorRGBA(): number[]; wgpuRequirePipeline(pipeline: unknown): unknown; wgpuCreateTrackedBuffer(ms: unknown, device: MockDevice, usage: number, size: number): MockBuffer }>): { setLifecycle(state: unknown, lifecycle: object): void; dispatchWaterDropEvents(system: unknown, entry: unknown, encoder: unknown, pipeline: unknown, frameIndex: number, state: unknown, device: MockDevice): { dispatches: number } } };
   wgpuCreateBuiltinSelenaPost(host: unknown): { run(...args: unknown[]): void };
   __gosx_scene3d_wboit_wgpu_api: { WGSL_WBOIT_RESOLVE_FRAGMENT: string };
   WGSL_POST_RCAS_FRAGMENT: string;
@@ -334,10 +334,27 @@ test("F7: paraboloid point lights get six usable cube-face tiles, not zero matri
   for (const tile of plan.tiles) assert.ok(tile.matrix.some((v) => v !== 0), "every tile matrix is non-zero");
 });
 
-test("F9: queued water drops bind distinct uniform ranges carrying their own event data", () => {
+// The water chunk without its shader text, which these tests replace.
+function waterSource(): string {
   const { chunks }: { chunks: Array<{ name: string; sources: string[] }> } = JSON.parse(srcOf("client/js/bootstrap-src/chunks.json"));
   const sources = chunks.find((chunk) => chunk.name === "bootstrap-feature-scene3d-webgpu-water.js")!.sources;
-  const raw = transpile(...sources.filter((source) => !source.endsWith("water-shaders.ts")).map((source) => path.join("client/js", source)));
+  return transpile(...sources.filter((source) => !source.endsWith("water-shaders.ts")).map((source) => path.join("client/js", source)));
+}
+
+test("each renderer's water keeps the helpers that it was started with", () => {
+  const ctx = makeCtx({ sceneWebGPUWaterShaders: () => ({}) });
+  vm.runInContext(waterSource(), ctx);
+  const calls: string[] = [];
+  const start = (name: string) => ctx.__gosx_scene3d_webgpu_water_api.create({ sceneBool: () => { calls.push(name); return false; } });
+  const state = { waterSystems: new Map([["w", { system: { waterClock: {} } }]]), waterClockAPI: { sceneWaterResetClock() {} } };
+  const first = start("first"), second = start("second");
+  first.setLifecycle(state, {});
+  second.setLifecycle(state, {});
+  assert.deepEqual(calls, ["first", "second"]);
+});
+
+test("F9: queued water drops bind distinct uniform ranges carrying their own event data", () => {
+  const raw = waterSource();
   const exposed = raw.replace("updateWaterSystems,", "updateWaterSystems, dispatchWaterDropEvents, dispatchWaterObjectDisplacementEvents,");
   assert.notEqual(exposed, raw, "factory return exposed for the test");
   const { device, calls } = mockDevice();
