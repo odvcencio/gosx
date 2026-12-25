@@ -534,7 +534,7 @@
     try {
       if (record.handle && typeof record.handle.dispose === "function") record.handle.dispose();
     } catch (error) {
-      console.error("[gosx] runtime surface dispose failed:", record.name, error);
+      console.error("[gosx] surface dispose:", record.name, error);
     }
     record.context.abort();
     mounts.delete(root);
@@ -588,9 +588,9 @@
           fallback: "server",
         });
       } else {
-        console.error("[gosx] runtime surface mount failed:", name, error);
+        console.error("[gosx] surface mount:", name, error);
       }
-      observe("error", "runtime surface mount failed", { name, version: context.version || "" });
+      observe("error", "surface mount failed", { name, version: context.version || "" });
       context.abort();
       return null;
     }
@@ -604,7 +604,7 @@
   function registerRuntimeSurface(name: any, factory: any) {
     const key = String(name || "").trim();
     if (!key || typeof factory !== "function") {
-      console.error("[gosx] invalid runtime surface registration");
+      console.error("[gosx] invalid surface");
       return null;
     }
     factories[key] = factory;

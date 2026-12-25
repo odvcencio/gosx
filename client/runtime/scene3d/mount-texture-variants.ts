@@ -182,15 +182,15 @@
   async function sceneApplyMountedTextureProfile(state: any, mount: any, requests: any[], profile: string,
       signal: AbortSignal, module: any, hooks: any) {
     const nextProfile = String(profile || "").trim().toLowerCase();
-    if (!["auto", "low", "standard", "high"].includes(nextProfile)) throw new TypeError("invalid Scene3D texture delivery profile");
-    if (!Array.isArray(requests) || requests.length < 1 || requests.length > 256) throw new TypeError("Scene3D texture profile requires 1–256 models");
-    if (hooks.disposed() || !module || typeof module.prepare !== "function") throw new Error("Scene3D preparation unavailable");
+    if (!["auto", "low", "standard", "high"].includes(nextProfile)) throw new TypeError("invalid texture profile");
+    if (!Array.isArray(requests) || requests.length < 1 || requests.length > 256) throw new TypeError("texture profile: 1-256 models");
+    if (hooks.disposed() || !module || typeof module.prepare !== "function") throw new Error("preparation unavailable");
     if (state._modelTextureProfileStage) throw new Error("Scene3D texture profile commit already staged");
     const requested = new Set(requests.map(request => String(request.src || "").trim()));
     const activeModels = sceneHydrationModels(state, null).map((model: any) => ({ id: String(model?.id || ""), src: String(model?.src || "") }));
     for (const model of activeModels) {
       if (model && model.src && !requested.has(String(model.src).trim())) {
-        throw new Error("Scene3D texture profile requires every active model: " + model.src);
+        throw new Error("missing active model: " + model.src);
       }
     }
     const generation = hooks.nextGeneration();
@@ -205,14 +205,14 @@
       if (Array.isArray(batch?.records)) for (const record of batch.records) nativeRecords.add(record);
       else preparedTextures += Number(batch?.textures) || 0;
     }
-    if (signal?.aborted) throw new DOMException("Scene3D texture profile canceled", "AbortError");
+    if (signal?.aborted) throw new DOMException("texture profile canceled", "AbortError");
     if (candidate.retired || candidate.manifest !== (typeof loadManifest === "function" ? loadManifest() : null) ||
         hooks.disposed() || hooks.renderer() !== activeRenderer || !hooks.current(generation) ||
-        state._modelTextureVariantScope !== previousScope) throw new Error("Scene3D texture profile preparation became stale");
+        state._modelTextureVariantScope !== previousScope) throw new Error("stale texture profile");
     const currentModels = sceneHydrationModels(state, null);
     if (currentModels.length !== activeModels.length || currentModels.some((model: any, index: any) =>
         String(model.id || "") !== String(activeModels[index].id || "") || String(model.src || "") !== String(activeModels[index].src || "")))
-      throw new Error("Scene3D texture profile active models changed during preparation");
+      throw new Error("active models changed");
     state._modelTextureProfileStage = { candidate, previousScope };
     state._modelTextureVariantScope = candidate;
     try {
@@ -227,7 +227,7 @@
         signal?.removeEventListener("abort", abortHydration);
       }
       if (!hydration || !hydration.committed || hydration.stale || hooks.renderer() !== activeRenderer ||
-          state._modelTextureVariantScope !== candidate) throw new Error("Scene3D texture profile hydration did not commit");
+          state._modelTextureVariantScope !== candidate) throw new Error("did not commit");
       // Once the staged hydration committed, a late abort cannot restore the
       // old scope: those old material records are no longer the drawn scene.
       // The next profile request may supersede this one after this commit.

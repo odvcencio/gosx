@@ -28,7 +28,7 @@
 
   async function read(url: string): Promise<any> {
     const response = await fetch(url, { credentials: "same-origin", redirect: "error" });
-    if (!response.ok) throw new Error("Scene3D geometry fetch failed: " + response.status);
+    if (!response.ok) throw new Error("geometry HTTP " + response.status);
     if (Number(response.headers.get("content-length")) > maxAssetBytes) throw new Error("Scene3D geometry exceeds asset budget");
     let text: string;
     if (response.body && typeof response.body.getReader === "function") {
@@ -64,7 +64,7 @@
 
   function load(value: string): Promise<any> {
     const url = new URL(value, window.location.href);
-    if (!/^https?:$/.test(url.protocol) || url.origin !== window.location.origin || url.username || url.password) return Promise.reject(new Error("Scene3D geometry must use a same-origin HTTP URL"));
+    if (!/^https?:$/.test(url.protocol) || url.origin !== window.location.origin || url.username || url.password) return Promise.reject(new Error("geometry URL must be same-origin"));
     const key = url.href;
     const hit = cache.get(key);
     if (hit) { cache.delete(key); cache.set(key, hit); return Promise.resolve(hit.data); }

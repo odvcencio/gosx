@@ -21,7 +21,7 @@
   window.__gosx_register_engine_factory("GoSXScene3D", async function(ctx: any) {
     const mount = ctx.mount;
     if (!mount || typeof document.createElement !== "function") {
-      console.warn("[gosx] Scene3D requires a mount element");
+      console.warn("[gosx] Scene3D mount missing");
       return {};
     }
     sceneMarkStartup("mount-start");
@@ -137,9 +137,8 @@
     // guard also covers an unexpected producer/listener exception without
     // leaving a long gap in which the browser can report unhandledrejection.
     const sceneModelHydration = Promise.resolve(hydrateSceneStateModels(sceneState, props)).catch(function(error) {
-      const message = error && error.message ? error.message : error;
-      console.warn("[gosx] Scene3D model hydration failed; mounting without the affected model(s):",
-        message);
+      const message = error?.message || error;
+      console.warn("[gosx] Scene3D hydration failed:", message);
       const generation = Math.max(0, Math.floor(sceneNumber(sceneState._modelHydrationGeneration, 0)));
       gosxSceneEmit("warn", "model-hydration-failed", {
         generation,
@@ -361,7 +360,7 @@
       initialRenderer = createSceneRenderer(canvas, props, capability);
     } catch (error) {
       discardSceneInitialWebGLRenderer(initialShaderPreparation);
-      console.warn("[gosx] Scene3D initial renderer creation failed:", error && (error as Error).message ? (error as Error).message : error);
+      console.warn("[gosx] Scene3D init failed:", (error as Error)?.message || error);
     }
     if (!initialRenderer || !initialRenderer.renderer || initialRenderer.renderer.type !== "webgl-pbr") {
       discardSceneInitialWebGLRenderer(initialShaderPreparation);
@@ -376,7 +375,7 @@
         sceneModelTextureVariantContextForRenderer(null, sceneState._textureDeliveryProfile)
       );
       publishSceneModelTextureVariantContext(mount, sceneState._modelTextureVariantScope);
-      console.warn("[gosx] Scene3D could not acquire a renderer");
+      console.warn("[gosx] Scene3D no renderer");
       const unsupportedReason = initialRenderer && (initialRenderer as any).unsupportedReason
         ? (initialRenderer as any).unsupportedReason
         : (sceneRequiresWebGL(props) ? "webgl-required" : "renderer-unavailable");

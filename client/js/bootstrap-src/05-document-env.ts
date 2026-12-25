@@ -1388,7 +1388,7 @@
       try {
         listener(cloneGosxEnvironment(next), reason || "refresh");
       } catch (error) {
-        console.error("[gosx] environment listener failed:", error);
+        console.error("[gosx] env:", error);
       }
     }
     dispatchGosxEnvironment(reason);
@@ -1555,7 +1555,7 @@
       const payload = JSON.parse(String(node.textContent || "{}"));
       return payload && typeof payload === "object" ? payload : null;
     } catch (error) {
-      console.error("[gosx] invalid document contract:", error);
+      console.error("[gosx] document contract:", error);
       return null;
     }
   }
@@ -2134,7 +2134,7 @@
       try {
         listener(cloneGosxDocumentState(next), reason || "refresh");
       } catch (error) {
-        console.error("[gosx] document listener failed:", error);
+        console.error("[gosx] document:", error);
       }
     }
     dispatchGosxDocument(reason);
@@ -2329,7 +2329,7 @@
       try {
         listener(snapshot, reason || "presentation");
       } catch (error) {
-        console.error("[gosx] presentation listener failed:", error);
+        console.error("[gosx] presentation:", error);
       }
     }
   }

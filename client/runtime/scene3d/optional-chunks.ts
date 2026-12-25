@@ -288,7 +288,7 @@ function sceneLoadLazyChunks(bundle: any, opts?: SceneLazyLoadOptions): Promise<
   return Promise.all(tasks).then(() => {
     if (loaded.length > 0 && typeof CustomEvent === "function") opts?.mount?.dispatchEvent?.(new CustomEvent("gosx:scene3d:lazy-chunks-ready", { detail: { loaded, requested } }));
     if (opts && opts.throwOnError && failed.length > 0) {
-      throw new Error("failed Lazy chunks: " + failed.map((f) => f.key + " (" + f.error + ")").join(", "));
+      throw new Error("chunks: " + failed.map((f) => f.key + ":" + f.error).join(","));
     }
     return { requested, loaded, failed };
   });

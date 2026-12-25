@@ -10,6 +10,15 @@
     return Object.prototype.hasOwnProperty.call(obj, key);
   }
 
+  function sceneTrimLower(v) {
+    return typeof v === "string" ? v.trim().toLowerCase() : "";
+  }
+
+  const SCENE_MAT_TEX_KEYS = "normalMap roughnessMap metalnessMap occlusionMap emissiveMap specularIntensityMap specularColorMap diffuseTransmission diffuseTransmissionColor diffuseTransmissionMap diffuseTransmissionColorMap ormMap heightMap parallaxScale neuralBRDF textureDescriptors".split(" ");
+  const SCENE_MAT_ADVANCED_KEYS = "clearcoat clearcoatRoughness clearcoatRoughnessMap clearcoatNormalMap clearcoatNormalScale sheen sheenColor sheenRoughness sheenColorMap sheenRoughnessMap transmission transmissionMap dispersion iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax iridescenceThicknessMap anisotropy anisotropyRotation anisotropyMap thickness thicknessMap specularAA attenuationDistance attenuationColor subsurface rimColor rimPower rimStrength".split(" ");
+  const SCENE_MAT_SHADER_KEYS = "customVertex customFragment customVertexWGSL customFragmentWGSL specularFragmentGLSL specularFragmentWGSL customUniforms shaderBackend shaderLayout shaderSource shaderSourceFiles".split(" ");
+  const SCENE_TRANSFORM_KEYS = "x y z rotationX rotationY rotationZ scaleX scaleY scaleZ parentMatrix".split(" ");
+
   function sceneBoolFallback(source, base, key, fallback) {
     return sceneBool(sceneHasOwn(source, key) ? source[key] : base[key], fallback);
   }
@@ -1043,17 +1052,12 @@
   /** @param {*} overlay @param {*} raw */
   function sceneNormalizeOverlayBias(overlay, raw) {
     if (overlay !== "bias" || !raw || typeof raw !== "object") return undefined;
-    let slope = Number(raw.slope);
-    if (!Number.isFinite(slope) || slope === 0) slope = -2;
-    else if (slope < -64) slope = -64;
-    else if (slope > 64) slope = 64;
-    let units = Number(raw.units);
-    if (!Number.isFinite(units) || units === 0) units = -2000;
-    else units = Math.trunc(units);
-    if (units === 0) units = -2000;
-    else if (units < -65536) units = -65536;
-    else if (units > 65536) units = 65536;
-    return { slope, units };
+    const c = (v, fb, lo, hi, t) => {
+      const n = Number(v);
+      const x = !Number.isFinite(n) || !n ? fb : (t ? Math.trunc(n) : n);
+      return !x ? fb : x < lo ? lo : x > hi ? hi : x;
+    };
+    return { slope: c(raw.slope, -2, -64, 64, 0), units: c(raw.units, -2000, -65536, 65536, 1) };
   }
 
   // Provenance for the color-only fast path; eligibility is checked at patch time.
@@ -1280,7 +1284,7 @@
   }
 
   function normalizeSceneLightKind(value) {
-    const kind = typeof value === "string" ? value.trim().toLowerCase() : "";
+    const kind = sceneTrimLower(value);
     switch (kind) {
       case "ambient":
         return "ambient";
@@ -1442,7 +1446,7 @@
   }
 
   function normalizeSceneSpriteFit(value) {
-    const mode = typeof value === "string" ? value.trim().toLowerCase() : "";
+    const mode = sceneTrimLower(value);
     switch (mode) {
       case "cover":
         return "cover";
@@ -1503,7 +1507,7 @@
   }
 
   function normalizeSceneHTMLPointerEvents(value, fallback) {
-    const raw = typeof value === "string" ? value.trim().toLowerCase() : "";
+    const raw = sceneTrimLower(value);
     switch (raw) {
       case "auto":
       case "true":
@@ -1518,7 +1522,7 @@
   }
 
   function normalizeSceneHTMLMode(value, fallback) {
-    const raw = typeof value === "string" ? value.trim().toLowerCase() : "";
+    const raw = sceneTrimLower(value);
     switch (raw) {
       case "texture":
       case "htmltexture":
@@ -1653,7 +1657,7 @@
   }
 
   function normalizeSceneKind(value) {
-    const kind = typeof value === "string" ? value.trim().toLowerCase() : "";
+    const kind = sceneTrimLower(value);
     switch (kind) {
       case "boxgeometry":
         return "box";
@@ -1803,8 +1807,7 @@
       override.alphaCutoff = sceneNormalizeMaterialAlphaCutoff(sceneObjectMaterialValue(current, "alphaCutoff"), null);
     }
     if (sceneObjectMaterialHasValue(current, "detail")) override.detail = sceneNormalizeDetail(sceneObjectMaterialValue(current, "detail"));
-    for (const key of ["normalMap", "roughnessMap", "metalnessMap", "occlusionMap", "emissiveMap", "specularIntensityMap", "specularColorMap", "diffuseTransmission", "diffuseTransmissionColor", "diffuseTransmissionMap", "diffuseTransmissionColorMap", "ormMap", "heightMap", "parallaxScale", "neuralBRDF", "textureDescriptors",
-      "clearcoat", "clearcoatRoughness", "clearcoatRoughnessMap", "clearcoatNormalMap", "clearcoatNormalScale", "sheen", "sheenColor", "sheenRoughness", "sheenColorMap", "sheenRoughnessMap", "transmission", "transmissionMap", "dispersion", "iridescence", "iridescenceIOR", "iridescenceThicknessMin", "iridescenceThicknessMax", "iridescenceThicknessMap", "anisotropy", "anisotropyRotation", "anisotropyMap", "thickness", "thicknessMap", "specularAA", "attenuationDistance", "attenuationColor", "subsurface", "rimColor", "rimPower", "rimStrength"]) {
+    for (const key of SCENE_MAT_TEX_KEYS.concat(SCENE_MAT_ADVANCED_KEYS)) {
       if (sceneObjectMaterialHasValue(current, key)) {
         override[key] = sceneObjectMaterialValue(current, key);
       }
@@ -1818,7 +1821,7 @@
     if (sceneObjectMaterialHasValue(current, "wireframe")) {
       override.wireframe = sceneObjectMaterialValue(current, "wireframe");
     }
-    for (const key of ["customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "specularFragmentGLSL", "specularFragmentWGSL", "customUniforms", "shaderBackend", "shaderLayout", "shaderSource", "shaderSourceFiles"]) {
+    for (const key of SCENE_MAT_SHADER_KEYS) {
       if (sceneObjectMaterialHasValue(current, key)) {
         override[key] = sceneObjectMaterialValue(current, key);
       }
@@ -1992,7 +1995,7 @@
     if (rawPalette && rawPalette.length) {
       batch.palette = rawPalette.map(function(color) { return typeof color === "string" ? color.trim() : ""; });
     }
-    for (const key of ["customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "specularFragmentGLSL", "specularFragmentWGSL", "customUniforms", "shaderBackend", "shaderLayout", "shaderSource", "shaderSourceFiles"]) {
+    for (const key of SCENE_MAT_SHADER_KEYS) {
       if (sceneObjectMaterialHasValue(raw, key)) {
         batch[key] = sceneCloneData(sceneObjectMaterialValue(raw, key));
       } else if (sceneHasOwn(current, key)) {
@@ -2009,7 +2012,7 @@
     // inherited field) stays absent for the same reason: the override
     // plumbing must not erase asset-authored specular factors with
     // defaulted values.
-    for (const key of ["normalMap", "roughnessMap", "metalnessMap", "occlusionMap", "emissiveMap", "specularIntensityMap", "specularColorMap", "diffuseTransmission", "diffuseTransmissionColor", "diffuseTransmissionMap", "diffuseTransmissionColorMap", "ormMap", "heightMap", "parallaxScale", "neuralBRDF", "textureDescriptors"]) {
+    for (const key of SCENE_MAT_TEX_KEYS) {
       const value = sceneObjectMaterialHasValue(raw, key) ? sceneObjectMaterialValue(raw, key) : current[key];
       if (value !== undefined) batch[key] = value;
     }
@@ -2096,7 +2099,7 @@
     // identity and pose vary here. Do not share these across command batches:
     // material/lifecycle changes must still participate in hydration.
     const raw = { src: batch.src };
-    for (const key of ["material", "materialKind", "color", "texture", "opacity", "emissive", "emissiveColor", "normalScale", "occlusionStrength", "blendMode", "roughness", "metalness", "ior", "specularIntensity", "specularColor", "unlit", "normalMap", "roughnessMap", "metalnessMap", "occlusionMap", "emissiveMap", "specularIntensityMap", "specularColorMap", "diffuseTransmission", "diffuseTransmissionColor", "diffuseTransmissionMap", "diffuseTransmissionColorMap", "ormMap", "heightMap", "parallaxScale", "neuralBRDF", "textureDescriptors", "customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "specularFragmentGLSL", "specularFragmentWGSL", "customUniforms", "shaderBackend", "shaderLayout", "shaderSource", "shaderSourceFiles", "pickable", "visible", "static", "castShadow", "lodGroup", "lodLevel", "lodMinDistance", "lodMaxDistance", "lodHysteresis"]) {
+    for (const key of ["material", "materialKind", "color", "texture", "opacity", "emissive", "emissiveColor", "normalScale", "occlusionStrength", "blendMode", "roughness", "metalness", "ior", "specularIntensity", "specularColor", "unlit", ...SCENE_MAT_TEX_KEYS, ...SCENE_MAT_SHADER_KEYS, "pickable", "visible", "static", "castShadow", "lodGroup", "lodLevel", "lodMinDistance", "lodMaxDistance", "lodHysteresis"]) {
       if (batch[key] !== undefined && batch[key] !== null && batch[key] !== "") raw[key] = batch[key];
     }
     // Preserve an explicit null, which disables masking, as well as a numeric
@@ -2106,7 +2109,7 @@
     template._instancedGLB = true;
     template._instancedGLBSharedAppearance = batch.sharedAppearance === true;
     const declaration = Object.assign({}, template);
-    for (const key of ["id", "x", "y", "z", "rotationX", "rotationY", "rotationZ", "scaleX", "scaleY", "scaleZ", "parentMatrix"]) delete declaration[key];
+    for (const key of ["id", ...SCENE_TRANSFORM_KEYS]) delete declaration[key];
     const hydrationTemplate = JSON.stringify(declaration);
     const paletteTints = sceneInstancedGLBPaletteTints(batch.palette);
     const models = [];
@@ -2194,7 +2197,7 @@
   }
 
   function normalizeSceneLabelWhiteSpace(value) {
-    const mode = typeof value === "string" ? value.trim().toLowerCase() : "";
+    const mode = sceneTrimLower(value);
     switch (mode) {
       case "pre-wrap":
         return "pre-wrap";
@@ -2206,7 +2209,7 @@
   }
 
   function normalizeSceneLabelAlign(value) {
-    const align = typeof value === "string" ? value.trim().toLowerCase() : "";
+    const align = sceneTrimLower(value);
     switch (align) {
       case "left":
       case "start":
@@ -2220,7 +2223,7 @@
   }
 
   function normalizeSceneLabelCollision(value) {
-    const mode = typeof value === "string" ? value.trim().toLowerCase() : "";
+    const mode = sceneTrimLower(value);
     switch (mode) {
       case "allow":
       case "none":
@@ -2264,7 +2267,7 @@
 
   function normalizeScenePointStyle(value, fallback) {
     const current = typeof fallback === "string" && fallback ? fallback : "square";
-    const raw = typeof value === "string" ? value.trim().toLowerCase() : "";
+    const raw = sceneTrimLower(value);
     switch (raw) {
       case "focus":
       case "focused":
@@ -3346,7 +3349,7 @@
   }
 
   function normalizeSceneCameraKind(value, fallback) {
-    const kind = typeof value === "string" ? value.trim().toLowerCase() : "";
+    const kind = sceneTrimLower(value);
     if (kind === "orthographic" || kind === "ortho") {
       return "orthographic";
     }
@@ -3574,7 +3577,7 @@
 
   function normalizeSceneEnvironment(raw, fallback) {
     const base = sceneIsPlainObject(fallback) ? fallback : {}, src = sceneIsPlainObject(raw) ? raw : {};
-    const has = k => Object.prototype.hasOwnProperty.call(src, k), pick = k => has(k) ? src[k] : base[k];
+    const has = k => sceneHasOwn(src, k), pick = k => has(k) ? src[k] : base[k];
     const text = k => sceneEnvironmentText(src, k) || sceneEnvironmentText(base, k);
     const scalar = (k, mn = 0) => sceneClampNumberOrCSSVar(src[k], sceneNumber(base[k], 0), mn, Infinity);
     const hz = pick("haze"), ae = pick("autoExposure"), vf = pick("volumetricFog");
@@ -3610,7 +3613,7 @@
 
   function sceneResolveLightingEnvironment(environment, hasLights) {
     const e = environment, base = normalizeSceneEnvironment(e, null);
-    if (e && Object.prototype.hasOwnProperty.call(e, "specified")) {
+    if (e && sceneHasOwn(e, "specified")) {
       for (const k of "ocean,haze,volumetricFog,autoExposure,crowds".split(",")) base[k] = e[k] || null;
       base.clusteredLighting = e.clusteredLighting; base.specified = Boolean(e.specified || base.specified);
     }
@@ -3984,7 +3987,7 @@
           if (bag) {
             return bag;
           }
-          if (Object.prototype.hasOwnProperty.call(target, "renderUniforms") || sceneIsPlainObject(target.material)) {
+          if (sceneHasOwn(target, "renderUniforms") || sceneIsPlainObject(target.material)) {
             return ensureBag(target, "renderUniforms");
           }
           return ensureBag(target, "customUniforms");
@@ -4001,7 +4004,7 @@
         if (bag) {
           return bag;
         }
-        if (sceneIsPlainObject(target.materialOverride) || Object.prototype.hasOwnProperty.call(target, "materialOverride")) {
+        if (sceneIsPlainObject(target.materialOverride) || sceneHasOwn(target, "materialOverride")) {
           if (!sceneIsPlainObject(target.materialOverride)) {
             target.materialOverride = {};
           }
@@ -4029,7 +4032,7 @@
     return target.customUniforms;
   }
 
-  const SCENE_NAMED_MATERIAL_COPY_KEYS = "normalScale normalUVScale occlusionStrength roughness metalness ior specularIntensity specularColor clearcoat clearcoatRoughness clearcoatRoughnessMap clearcoatNormalMap clearcoatNormalScale sheen sheenColor sheenRoughness sheenColorMap sheenRoughnessMap transmission transmissionMap diffuseTransmission diffuseTransmissionColor diffuseTransmissionMap diffuseTransmissionColorMap dispersion iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax iridescenceThicknessMap anisotropy anisotropyRotation anisotropyMap thickness thicknessMap subsurface specularAA attenuationDistance attenuationColor opacity emissive wireframe doubleSided depthWrite lineDash dashSize gapSize rimColor rimPower rimStrength".split(" ");
+  const SCENE_NAMED_MATERIAL_COPY_KEYS = "normalScale normalUVScale occlusionStrength roughness metalness ior specularIntensity specularColor diffuseTransmission diffuseTransmissionColor diffuseTransmissionMap diffuseTransmissionColorMap opacity emissive wireframe doubleSided depthWrite lineDash dashSize gapSize".split(" ").concat(SCENE_MAT_ADVANCED_KEYS);
   function sceneApplyNamedMaterialToObject(object, material) {
     const resolved = Object.assign({}, object, {
       resourceOwner: object.resourceOwner || object,
@@ -4204,7 +4207,7 @@
 
   function sceneTransitionTimingForPhase(entry, phase) {
     const transition = sceneIsPlainObject(entry && entry._transition) ? entry._transition : null;
-    const hasPhase = transition && Object.prototype.hasOwnProperty.call(transition, phase);
+    const hasPhase = transition && sceneHasOwn(transition, phase);
     const fallback = transition && phase === "update" && !hasPhase ? transition.in : null;
     const timing = transition && sceneIsPlainObject(transition[phase]) ? transition[phase] : null;
     const duration = Math.max(0, Math.round(sceneNumber(timing && timing.duration, sceneNumber(fallback && fallback.duration, 0))));
@@ -4394,7 +4397,7 @@
     if (!delta || typeof delta !== "object") {
       return null;
     }
-    if (Object.prototype.hasOwnProperty.call(delta, "__from")) {
+    if (sceneHasOwn(delta, "__from")) {
       return sceneTransitionLeafValue(delta.__from, delta.__to, t, delta.__key);
     }
     const patch = {};
@@ -4433,17 +4436,17 @@
         // patch correctly mutates entry.colors — but the galaxy never
         // actually re-paints because _cachedColors is never invalidated.
         if (key === "colors") {
-          if (Object.prototype.hasOwnProperty.call(target, "_cachedColors")) {
+          if (sceneHasOwn(target, "_cachedColors")) {
             target._cachedColors = null;
           }
-          if (Object.prototype.hasOwnProperty.call(target, "_cachedInstanceColors")) {
+          if (sceneHasOwn(target, "_cachedInstanceColors")) {
             target._cachedInstanceColors = null;
           }
-        } else if (key === "positions" && Object.prototype.hasOwnProperty.call(target, "_cachedPos")) {
+        } else if (key === "positions" && sceneHasOwn(target, "_cachedPos")) {
           target._cachedPos = null;
-        } else if (key === "sizes" && Object.prototype.hasOwnProperty.call(target, "_cachedSizes")) {
+        } else if (key === "sizes" && sceneHasOwn(target, "_cachedSizes")) {
           target._cachedSizes = null;
-        } else if (key === "transforms" && Object.prototype.hasOwnProperty.call(target, "_cachedTransforms")) {
+        } else if (key === "transforms" && sceneHasOwn(target, "_cachedTransforms")) {
           // Same pattern for instanced mesh transforms — without this,
           // live transition patches mutating mesh.transforms would
           // leave the renderer binding the stale cached typed array
@@ -4509,7 +4512,7 @@
     let changed = false;
     for (let i = 0; i < keys.length; i += 1) {
       const key = keys[i];
-      if (!Object.prototype.hasOwnProperty.call(payload, key)) {
+      if (!sceneHasOwn(payload, key)) {
         continue;
       }
       if (!sceneTransitionValuesEqual(entry[key], target[key])) {
@@ -4769,7 +4772,7 @@
     // Hidden helper geometry must not keep the shared mount scheduler awake.
     // This is especially important for water scenes, where an invisible
     // spinning placeholder previously masked the missing water animation reason.
-    if (Object.prototype.hasOwnProperty.call(object, "visible") && !sceneBool(object.visible, true)) {
+    if (sceneHasOwn(object, "visible") && !sceneBool(object.visible, true)) {
       return false;
     }
     if (sceneNumber(object.spinX, 0) !== 0 || sceneNumber(object.spinY, 0) !== 0 || sceneNumber(object.spinZ, 0) !== 0) {
@@ -5154,7 +5157,7 @@
     if (index < 0) return false;
     const current = models[index];
     const next = Object.assign({}, current);
-    for (const key of ["x", "y", "z", "rotationX", "rotationY", "rotationZ", "scaleX", "scaleY", "scaleZ", "parentMatrix"]) {
+    for (const key of SCENE_TRANSFORM_KEYS) {
       if (!sceneOwns(data, key)) continue;
       next[key] = key === "parentMatrix" ? sceneNormalizeParentMatrix(data[key], current[key])
         : sceneNumber(data[key], current[key]);
@@ -5252,14 +5255,14 @@
     state.postEffects = postEffects;
     state._adaptiveSourcePostEffects = postEffects.slice();
     state._deferredPostEffects = null;
-    if (Object.prototype.hasOwnProperty.call(payload, "postFXMaxPixels")) {
+    if (sceneHasOwn(payload, "postFXMaxPixels")) {
       state.postFXMaxPixels = Math.max(0, Math.floor(sceneNumber(payload.postFXMaxPixels, 0)));
     }
   }
 
   function sceneNormalizePostDOMRegionBounds(raw) {
     if (!sceneIsPlainObject(raw)) return null;
-    const mode = typeof raw.mode === "string" ? raw.mode.trim().toLowerCase() : "";
+    const mode = sceneTrimLower(raw.mode);
     if (mode !== "union") return null;
     const left = Math.max(0, Math.min(1, sceneNumber(raw.left, 0)));
     const top = Math.max(0, Math.min(1, sceneNumber(raw.top, 0)));
@@ -5340,7 +5343,7 @@
       if (!sceneIsPlainObject(entry)) continue;
       const name = typeof entry.name === "string" ? entry.name.trim() : "";
       const patch = sceneIsPlainObject(entry.uniforms) ? entry.uniforms : null;
-      const ownsBounds = Object.prototype.hasOwnProperty.call(entry, "domRegionBounds");
+      const ownsBounds = sceneHasOwn(entry, "domRegionBounds");
       const bounds = ownsBounds && entry.domRegionBounds !== null
         ? sceneNormalizePostDOMRegionBounds(entry.domRegionBounds)
         : null;
@@ -5417,11 +5420,11 @@
       const entry = rawEntries[index];
       if (!sceneIsPlainObject(entry) || !sceneIsPlainObject(entry.params)) continue;
       const kind = sceneCanonicalPostEffectKind(entry.kind);
-      const spec = Object.prototype.hasOwnProperty.call(SCENE_POST_EFFECT_PATCHABLE, kind) ? SCENE_POST_EFFECT_PATCHABLE[kind] : null;
+      const spec = sceneHasOwn(SCENE_POST_EFFECT_PATCHABLE, kind) ? SCENE_POST_EFFECT_PATCHABLE[kind] : null;
       const keys = Array.isArray(spec) ? spec : (spec && Array.isArray(spec.params) ? spec.params : null);
       if (!keys) {
         state.postEffectPatchMisses += 1;
-        scenePostEffectPatchWarn(state, "kind:" + String(entry.kind), "scene3d: post effect patch for kind \"" + String(entry.kind) + "\" is not patchable");
+        scenePostEffectPatchWarn(state, "kind:" + String(entry.kind), "scene3d: post effect \"" + String(entry.kind) + "\" unsupported");
         continue;
       }
       let matched = 0;
@@ -5443,7 +5446,7 @@
         state.postEffectPatches += matched;
       } else {
         state.postEffectPatchMisses += 1;
-        scenePostEffectPatchWarn(state, "miss:" + kind, "scene3d: post effect patch for kind \"" + kind + "\" found no such effect in the chain");
+        scenePostEffectPatchWarn(state, "miss:" + kind, "scene3d: post effect \"" + kind + "\" missing");
       }
     }
   }
@@ -5787,7 +5790,7 @@
     // The fallback already owns normalized streams. Passing those back as
     // authored input creates another snapshot (and another GPU buffer set) on
     // every transform/state patch. Geometry changes still normalize explicitly.
-    if (!Object.prototype.hasOwnProperty.call(props, "vertices")) delete merged.vertices;
+    if (!sceneHasOwn(props, "vertices")) delete merged.vertices;
     // edgesOnly follows from an authored wireframe: a new wireframe value
     // decides it again.
     if (sceneObjectMaterialHasValue(props, "wireframe") && props.edgesOnly === undefined) delete merged.edgesOnly;
@@ -7368,10 +7371,6 @@
     return record;
   }
 
-  function sceneRigidImportedBatchID(vertices, key) {
-    return sceneRigidImportedBatchRecord(vertices, key).id;
-  }
-
   function sceneRigidImportedBatchCandidate(bundle, camera, object, timeSeconds) {
     const vertices = object && object.vertices;
     if (!bundle || bundle.rigidImportedBatchesEnabled !== true || !object ||
@@ -7876,11 +7875,11 @@
 	  }
 
 	  function sceneMeshGeometryRevision(object, vertices) {
-	    if (object && Object.prototype.hasOwnProperty.call(object, "geometryRevision") && object.geometryRevision != null) {
+	    if (object && sceneHasOwn(object, "geometryRevision") && object.geometryRevision != null) {
 	      const revision = Number(object.geometryRevision);
 	      return Number.isFinite(revision) && revision >= 0 ? Math.floor(revision) : null;
 	    }
-	    if (vertices && Object.prototype.hasOwnProperty.call(vertices, "revision") && vertices.revision != null) {
+	    if (vertices && sceneHasOwn(vertices, "revision") && vertices.revision != null) {
 	      const revision = Number(vertices.revision);
 	      return Number.isFinite(revision) && revision >= 0 ? Math.floor(revision) : null;
 	    }
@@ -9195,7 +9194,7 @@
       mode,
       perspective: Boolean(entry.perspective),
       perspectiveCorners,
-      perspectiveError: entry.perspective && mode !== "dom" ? "Perspective positioning applies only to DOM mode" : (perspective && !perspectiveCorners ? "perspective requires positive surfaceWidth and surfaceHeight" : ""),
+      perspectiveError: entry.perspective && mode !== "dom" ? "DOM mode only" : (perspective && !perspectiveCorners ? "invalid perspective size" : ""),
       html: entry.html,
       className: entry.className,
       fallback: entry.fallback,

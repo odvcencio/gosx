@@ -157,7 +157,7 @@
         isCurrent,
       });
     } catch (error) {
-      console.warn("[gosx] failed to prepare initial Scene3D shaders:", error && (error as Error).message ? (error as Error).message : error);
+      console.warn("[gosx] Scene3D shaders:", (error as Error)?.message || error);
       return null;
     }
   }

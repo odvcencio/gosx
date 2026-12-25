@@ -2010,19 +2010,14 @@
     return matrix && matrix.length >= 16 && sceneAffineDeterminant(matrix, 0) < 0 ? 1 : 0;
   }
 
-  function scenePlannerOverlayBiasSlope(object) {
+  function scenePlannerOverlayBiasField(object, key, fallback) {
     return object && object.overlay === "bias" && object.overlayBias && typeof object.overlayBias === "object"
-      ? sceneNumber(object.overlayBias.slope, -2) : NaN;
-  }
-
-  function scenePlannerOverlayBiasUnits(object) {
-    return object && object.overlay === "bias" && object.overlayBias && typeof object.overlayBias === "object"
-      ? sceneNumber(object.overlayBias.units, -2000) : NaN;
+      ? sceneNumber(object.overlayBias[key], fallback) : NaN;
   }
 
   function scenePlannerMeshDigestFresh(entry, object) {
-    const biasSlope = scenePlannerOverlayBiasSlope(object);
-    const biasUnits = scenePlannerOverlayBiasUnits(object);
+    const biasSlope = scenePlannerOverlayBiasField(object, "slope", -2);
+    const biasUnits = scenePlannerOverlayBiasField(object, "units", -2000);
     return entry.id === object.id && entry.kind === object.kind &&
       entry.materialIndex === object.materialIndex && entry.vertexOffset === object.vertexOffset &&
       entry.vertexCount === object.vertexCount && entry.viewCulled === object.viewCulled &&
@@ -2058,8 +2053,8 @@
     entry.receiveShadow = object.receiveShadow; entry.renderPass = object.renderPass;
     entry.staticShadow = object.staticShadow;
     entry.overlay = object.overlay; entry.overlayOrder = object.overlayOrder;
-    entry.overlayBiasSlope = scenePlannerOverlayBiasSlope(object);
-    entry.overlayBiasUnits = scenePlannerOverlayBiasUnits(object);
+    entry.overlayBiasSlope = scenePlannerOverlayBiasField(object, "slope", -2);
+    entry.overlayBiasUnits = scenePlannerOverlayBiasField(object, "units", -2000);
     entry.derived = object._renderPassDerived; entry.geometryRevision = object.geometryRevision;
     entry.rigid = object._rigidImportedBatch; entry.crowd = object._crowdBatch;
     entry.crowdMotion = object.crowdMotion; entry.instanceCount = object.instanceCount;

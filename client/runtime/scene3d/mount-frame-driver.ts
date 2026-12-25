@@ -47,7 +47,7 @@ function createSceneFrameDriverHost(mountHooks: {
     const stop = unsubscribe;
     unsubscribe = null;
     if (typeof stop === "function") { try { stop(); } catch (_) {} }
-    try { previous.released?.(reason); } catch (error) { console.error("[gosx] scene3d frame driver release failed", error); }
+    try { previous.released?.(reason); } catch (error) { console.error("[gosx] driver release", error); }
     return true;
   }
 
@@ -74,7 +74,7 @@ function createSceneFrameDriverHost(mountHooks: {
           }
           mountHooks.render(typeof now === "number" ? now : 0, views);
         } catch (error) {
-          console.error("[gosx] scene3d driven frame failed", error);
+          console.error("[gosx] driven frame", error);
         } finally {
           views = null;
           camera = null;
@@ -82,7 +82,7 @@ function createSceneFrameDriverHost(mountHooks: {
         }
       });
     } catch (error) {
-      console.error("[gosx] scene3d frame driver requestFrame failed", error);
+      console.error("[gosx] driver requestFrame", error);
       request = null;
       end(owner, "failed");
     }
@@ -94,7 +94,7 @@ function createSceneFrameDriverHost(mountHooks: {
     camera: () => camera,
     set(next: any) {
       if (next != null && (typeof next.requestFrame !== "function" || typeof next.cancelFrame !== "function")) {
-        throw new TypeError("frame driver needs requestFrame and cancelFrame");
+        throw new TypeError("needs requestFrame/cancelFrame");
       }
       if (!next) {
         if (release("cleared")) mountHooks.handBack();

@@ -109,7 +109,7 @@
       if (capability && (props.scene || props).waterSystems?.length) await sceneEnsureLazyChunkLoaded("webgpu-water");
       return sceneWebGPUAvailable();
     } catch (error) {
-      console.warn("[gosx] failed to prepare Scene3D WebGPU backend:", error && (error as Error).message ? (error as Error).message : error);
+      console.warn("[gosx] Scene3D " + "WebGPU" + ":", (error as Error)?.message || error);
       return false;
     }
   }
@@ -210,7 +210,7 @@
     try {
       return !!(await ensureWebGLFeatureLoaded());
     } catch (error) {
-      console.warn("[gosx] failed to prepare Scene3D WebGL backend:", error && (error as Error).message ? (error as Error).message : error);
+      console.warn("[gosx] Scene3D " + "WebGL" + ":", (error as Error)?.message || error);
       return false;
     }
   }
@@ -296,7 +296,7 @@
       }
       return ready;
     } catch (error) {
-      console.warn("[gosx] failed to prepare Scene3D IBL products:", error && (error as Error).message ? (error as Error).message : error);
+      console.warn("[gosx] Scene3D IBL:", (error as Error)?.message || error);
       gosxSceneEmit("warn", "ibl-loader-unavailable", {
         reason: "ktx2-feature-load-failed",
         error: error && (error as Error).message ? String((error as Error).message) : String(error),
@@ -450,8 +450,7 @@
     try {
       return !!(await ensureComputeFeatureLoaded());
     } catch (error) {
-      console.warn("[gosx] failed to prepare Scene3D compute systems:",
-        error && (error as Error).message ? (error as Error).message : error);
+      console.warn("[gosx] Scene3D compute:", (error as Error)?.message || error);
       return false;
     }
   }
@@ -539,8 +538,7 @@
     try {
       return !!(await ensureDecompressFeatureLoaded());
     } catch (error) {
-      console.warn("[gosx] failed to prepare Scene3D compressed data:",
-        error && (error as Error).message ? (error as Error).message : error);
+      console.warn("[gosx] Scene3D decompress:", (error as Error)?.message || error);
       return false;
     }
   }

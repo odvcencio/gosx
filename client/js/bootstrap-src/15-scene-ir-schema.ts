@@ -365,7 +365,7 @@
     }
     if (entry.perspective === true && String(entry.mode || "dom").toLowerCase() === "dom") {
       if (!(typeof entry.surfaceWidth === "number" && Number.isFinite(entry.surfaceWidth) && entry.surfaceWidth > 0) || !(typeof entry.surfaceHeight === "number" && Number.isFinite(entry.surfaceHeight) && entry.surfaceHeight > 0)) {
-        errors.push(label + " perspective requires positive surfaceWidth and surfaceHeight");
+        errors.push(label + " invalid perspective size");
       }
     }
   }

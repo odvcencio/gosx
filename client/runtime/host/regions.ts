@@ -460,7 +460,7 @@
           // failure and sets the region to the error state, matching the
           // pre-migration behavior.
           if (gosxHost.dom.replace(el, html) === false) {
-            throw new Error("runtime content replacement failed");
+            throw new Error("replace failed");
           }
         } else {
           if (gosxHost.surfaces && typeof gosxHost.surfaces.dispose === "function") {

@@ -210,18 +210,7 @@
     if (!mount || !capability) {
       return;
     }
-    setAttrValue(mount, "data-gosx-scene3d-capability-tier", capability.tier);
-    setAttrValue(mount, "data-gosx-scene3d-coarse-pointer", capability.coarsePointer ? "true" : "false");
-    setAttrValue(mount, "data-gosx-scene3d-hover", capability.hover ? "true" : "false");
-    setAttrValue(mount, "data-gosx-scene3d-reduced-data", capability.reducedData ? "true" : "false");
-    setAttrValue(mount, "data-gosx-scene3d-low-power", capability.lowPower ? "true" : "false");
-    setAttrValue(mount, "data-gosx-scene3d-software-webgl", capability.softwareWebGL ? "true" : "false");
-    setAttrValue(mount, "data-gosx-scene3d-require-webgl", sceneRequiresWebGL(props) ? "true" : "false");
-    setAttrValue(mount, "data-gosx-scene3d-visual-viewport", capability.visualViewportActive ? "true" : "false");
-    setAttrValue(mount, "data-gosx-scene3d-webgl-preference", sceneCapabilityWebGLPreference(props, capability));
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-preference", sceneCapabilityWebGPUPreference(props, capability));
-    setAttrValue(mount, "data-gosx-scene3d-device-memory", capability.deviceMemory > 0 ? capability.deviceMemory : "");
-    setAttrValue(mount, "data-gosx-scene3d-hardware-concurrency", capability.hardwareConcurrency > 0 ? capability.hardwareConcurrency : "");
+    for (const [k, v] of [["capability-tier", capability.tier], ["coarse-pointer", capability.coarsePointer ? "true" : "false"], ["hover", capability.hover ? "true" : "false"], ["reduced-data", capability.reducedData ? "true" : "false"], ["low-power", capability.lowPower ? "true" : "false"], ["software-webgl", capability.softwareWebGL ? "true" : "false"], ["require-webgl", sceneRequiresWebGL(props) ? "true" : "false"], ["visual-viewport", capability.visualViewportActive ? "true" : "false"], ["webgl-preference", sceneCapabilityWebGLPreference(props, capability)], ["webgpu-preference", sceneCapabilityWebGPUPreference(props, capability)], ["device-memory", capability.deviceMemory > 0 ? capability.deviceMemory : ""], ["hardware-concurrency", capability.hardwareConcurrency > 0 ? capability.hardwareConcurrency : ""]]) setAttrValue(mount, "data-gosx-scene3d-" + k, v);
   }
 
   function sceneWebGPULimitKey(name: any) {
@@ -336,26 +325,10 @@
     const webgpuAdapterLimits = webgpuDiagnostics && webgpuDiagnostics.adapterLimits ? webgpuDiagnostics.adapterLimits : null;
     const webgpuDeviceLimits = webgpuDiagnostics && webgpuDiagnostics.deviceLimits ? webgpuDiagnostics.deviceLimits : null;
     const webgpuRequiredLimits = webgpuDiagnostics && webgpuDiagnostics.requiredLimits ? webgpuDiagnostics.requiredLimits : null;
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-features", webgpuDiagnostics && Array.isArray(webgpuDiagnostics.requestedFeatures) ? webgpuDiagnostics.requestedFeatures.join(",") : "");
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-required-features", webgpuDiagnostics && Array.isArray(webgpuDiagnostics.requiredFeatures) ? webgpuDiagnostics.requiredFeatures.join(",") : "");
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-device-features", webgpuDiagnostics && Array.isArray(webgpuDiagnostics.deviceFeatures) ? webgpuDiagnostics.deviceFeatures.join(",") : "");
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-required-limits", sceneWebGPULimitList(webgpuRequiredLimits));
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-sample-count", webgpuDiagnostics && webgpuDiagnostics.activeSampleCount > 0 ? webgpuDiagnostics.activeSampleCount : "");
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-target-format", webgpuDiagnostics && webgpuDiagnostics.targetFormat ? webgpuDiagnostics.targetFormat : "");
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-presentation-alpha-mode", webgpuDiagnostics && webgpuDiagnostics.presentationAlphaMode ? webgpuDiagnostics.presentationAlphaMode : "");
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-presentation-color-space", webgpuDiagnostics && webgpuDiagnostics.presentationColorSpace ? webgpuDiagnostics.presentationColorSpace : "");
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-presentation-tone-mapping", webgpuDiagnostics && webgpuDiagnostics.presentationToneMappingMode ? webgpuDiagnostics.presentationToneMappingMode : "");
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-power-preference", webgpuDiagnostics && webgpuDiagnostics.powerPreference ? webgpuDiagnostics.powerPreference : "");
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-adapter-limits", sceneWebGPULimitList(webgpuAdapterLimits));
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-device-limits", sceneWebGPULimitList(webgpuDeviceLimits));
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-adapter-max-texture-2d", sceneWebGPULimitValue(webgpuAdapterLimits, "maxTextureDimension2D"));
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-device-max-texture-2d", sceneWebGPULimitValue(webgpuDeviceLimits, "maxTextureDimension2D"));
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-adapter-max-buffer-size", sceneWebGPULimitValue(webgpuAdapterLimits, "maxBufferSize"));
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-device-max-buffer-size", sceneWebGPULimitValue(webgpuDeviceLimits, "maxBufferSize"));
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-adapter-max-compute-workgroup-size-x", sceneWebGPULimitValue(webgpuAdapterLimits, "maxComputeWorkgroupSizeX"));
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-device-max-compute-workgroup-size-x", sceneWebGPULimitValue(webgpuDeviceLimits, "maxComputeWorkgroupSizeX"));
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-adapter-max-compute-workgroups-per-dimension", sceneWebGPULimitValue(webgpuAdapterLimits, "maxComputeWorkgroupsPerDimension"));
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-device-max-compute-workgroups-per-dimension", sceneWebGPULimitValue(webgpuDeviceLimits, "maxComputeWorkgroupsPerDimension"));
+    const gp = "data-gosx-scene3d-webgpu-", d = webgpuDiagnostics, j = (k: string) => d && Array.isArray(d[k]) ? d[k].join(",") : "";
+    for (const [k, v] of [["features", j("requestedFeatures")], ["required-features", j("requiredFeatures")], ["device-features", j("deviceFeatures")], ["required-limits", sceneWebGPULimitList(webgpuRequiredLimits)], ["sample-count", d && d.activeSampleCount > 0 ? d.activeSampleCount : ""], ["target-format", d?.targetFormat || ""], ["presentation-alpha-mode", d?.presentationAlphaMode || ""], ["presentation-color-space", d?.presentationColorSpace || ""], ["presentation-tone-mapping", d?.presentationToneMappingMode || ""], ["power-preference", d?.powerPreference || ""], ["adapter-limits", sceneWebGPULimitList(webgpuAdapterLimits)], ["device-limits", sceneWebGPULimitList(webgpuDeviceLimits)]]) setAttrValue(mount, gp + k, v);
+    for (const [side, lim] of [["adapter", webgpuAdapterLimits], ["device", webgpuDeviceLimits]] as const)
+      for (const [attr, name] of [["-max-texture-2d", "maxTextureDimension2D"], ["-max-buffer-size", "maxBufferSize"], ["-max-compute-workgroup-size-x", "maxComputeWorkgroupSizeX"], ["-max-compute-workgroups-per-dimension", "maxComputeWorkgroupsPerDimension"]] as const) setAttrValue(mount, gp + side + attr, sceneWebGPULimitValue(lim, name));
     setAttrValue(mount, "data-gosx-scene3d-webgpu-adapter", webgpuDiagnostics && webgpuDiagnostics.adapterInfo ? [
       webgpuDiagnostics.adapterInfo.vendor || "",
       webgpuDiagnostics.adapterInfo.architecture || "",
@@ -369,8 +342,8 @@
       return;
     }
     const defaultMessage = sceneRequiresWebGL(props)
-      ? "Accelerated WebGL is required. Update your browser or enable hardware acceleration."
-      : "Scene rendering is unavailable in this browser.";
+      ? "WebGL required."
+      : "Scene unavailable.";
     const message = String(
       props && props.unsupportedMessage
         ? props.unsupportedMessage
