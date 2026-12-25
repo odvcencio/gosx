@@ -315,6 +315,8 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 		"Positions Sizes CompressedPositions CompressedSizes PositionStride Generator DepthWrite SpinX SpinY SpinZ " +
 		// TestSpritesFollowTheirRecord and the label tests of render/bundle cover these.
 		"Priority Occlude Collision " +
+		// TestRimLightFollowsItsFields covers these.
+		"RimColor RimPower " +
 		// TestOneLevelOfDetailDraws covers these.
 		"LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter")
 	on, lineFields := true, strings.Fields("Points LineSegments LineWidth LineDash DashSize GapSize")

@@ -2448,6 +2448,7 @@ type materialState struct {
 	roughness      float32
 	emissiveScale  float32
 	emissionColor  [4]float32
+	rimLight       [4]float32
 	normalScale    float32
 	useVertexColor bool
 	// A specular tint map uses Material.emissive.rgb for unclamped dielectric
@@ -2562,6 +2563,9 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 				state.normalScale = readFloat32At(data, offset+44)
 				color := readVec3At(data, offset+128)
 				state.emissionColor = [4]float32{color[0], color[1], color[2], readFloat32At(data, offset+140)}
+			}
+			if len(data)-offset >= 160 {
+				state.rimLight = readVec4At(data, offset+144)
 			}
 			state.hasNormalMap = readFloat32At(data, offset+52) >= 0.5
 			state.hasRoughMap = readFloat32At(data, offset+56) >= 0.5
@@ -3667,6 +3671,14 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 		weight := float32(transmission * transmissionMixGain)
 		for i := 0; i < 3; i++ {
 			color[i] = mix(color[i], ambient[i]+float32(baseColor[i]*transmissionBaseGain), weight)
+		}
+	}
+
+	// Rim: light at the silhouette, on top of the lit surface.
+	if rim := m.rimLight; rim[3] > 0 {
+		weight := float32(det.Pow(float64(clamp01f(1-NdotV)), float64(rim[3])))
+		for i := 0; i < 3; i++ {
+			color[i] += float32(rim[i] * weight)
 		}
 	}
 

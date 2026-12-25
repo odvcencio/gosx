@@ -307,6 +307,11 @@ type RenderMaterial struct {
 	EmissiveColor *[3]float64 `json:"emissiveColor,omitempty"`
 	// NormalScale scales the tilt of NormalMap. Nil means 1.
 	NormalScale *float64 `json:"normalScale,omitempty"`
+	// RimStrength adds light at the silhouette, in the linear RGB of RimColor or in
+	// white. RimPower narrows it; zero means 2.
+	RimColor    *[3]float64 `json:"rimColor,omitempty"`
+	RimPower    float64     `json:"rimPower,omitempty"`
+	RimStrength float64     `json:"rimStrength,omitempty"`
 }
 
 // RenderSurface is a textured world-space quad emitted alongside line geometry.

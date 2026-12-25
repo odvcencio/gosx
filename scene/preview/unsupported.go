@@ -76,8 +76,8 @@ const (
 // objectMaterialFields and instanceMaterialFields feed the note about material
 // fields. The remaining object fields go in a note of their own.
 var objectMaterialFields = fieldTable{
-	drawn:     surfaceDrawn + "Wireframe LineWidth LineDash DashSize GapSize",
-	ignored:   surfaceIgnored + "RimColor RimPower RimStrength",
+	drawn:     surfaceDrawn + "Wireframe LineWidth LineDash DashSize GapSize RimColor RimPower RimStrength",
+	ignored:   surfaceIgnored,
 	elsewhere: surfaceElsewhere + "CustomVertexRef CustomFragmentRef CustomVertexWGSLRef CustomFragmentWGSLRef SpecularFragmentGLSLRef SpecularFragmentWGSLRef",
 	inert:     "ShaderSource ShaderSourceFiles",
 }

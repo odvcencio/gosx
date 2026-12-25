@@ -42,6 +42,8 @@ type materialFingerprint struct {
 	emissionColor [4]float32
 	// normalScale scales the tilt of the normal map.
 	normalScale float32
+	// rim is the light at the silhouette, linear and times its strength, and its power.
+	rim [4]float32
 	// textureURL: "" means no texture; the fallback 1×1 white is bound so
 	// the bind group layout stays static.
 	textureURL string
@@ -159,9 +161,9 @@ type materialResources struct {
 }
 
 // materialUniformSize is the std140-aligned size of the WGSL Material struct.
-// Nine vec4 records = 144 bytes (baseColor + pbrParams + emissive + two
+// Ten vec4 records = 160 bytes (baseColor + pbrParams + emissive + two
 // texture-flag vectors + two physical-material vectors + one specular vector).
-const materialUniformSize = 144
+const materialUniformSize = 160
 
 // resolveMaterialFingerprint picks the effective material for one instanced
 // mesh. Lookup prefers materials[MaterialIndex]; out-of-range or missing
@@ -353,6 +355,7 @@ func materialFromRender(mat engine.RenderMaterial) materialFingerprint {
 			fp.emissionColor = color
 		}
 	}
+	fp.rim = rimLight(mat)
 	if mat.ORMMap != "" {
 		fp.mapFlags |= litmaps.ORM
 		fp.roughnessURL = mat.ORMMap
@@ -392,6 +395,27 @@ func materialFromRender(mat engine.RenderMaterial) materialFingerprint {
 		}
 	}
 	return fp
+}
+
+// rimLight packs the rim of a material, or returns zero without one. The browser
+// takes white for a color that it cannot use, and a power of 2 for none.
+func rimLight(mat engine.RenderMaterial) (rim [4]float32) {
+	strength := float32(mat.RimStrength)
+	if !(strength > 0.0001 && strength <= math.MaxFloat32) {
+		return rim
+	}
+	color := [3]float64{1, 1, 1}
+	if c := mat.RimColor; c != nil && c[0] >= 0 && c[1] >= 0 && c[2] >= 0 && max(c[0], c[1], c[2]) <= math.MaxFloat32 {
+		color = *c
+	}
+	for i, channel := range color {
+		rim[i] = min(float32(channel)*strength, math.MaxFloat32)
+	}
+	rim[3] = 2
+	if power := float32(mat.RimPower); power != 0 && !math.IsNaN(float64(power)) && !math.IsInf(float64(power), 0) {
+		rim[3] = max(power, 0.0001)
+	}
+	return rim
 }
 
 // effectiveDielectricSpecular folds the authored specular intensity and
@@ -649,6 +673,7 @@ func validEmissionColor(color [4]float32) bool {
 //	96..112 physicalParams2 vec4 (anisotropy, dielectricF0, occlusionStrength, look flags)
 //	112..128 specularParams vec4 (effective F0 rgb, F90)
 //	128..144 emissionColor vec4 (authored emissive rgb, 1 when there is one)
+//	144..160 rimLight vec4 (linear rgb times strength, power)
 func materialUniformBytes(fp materialFingerprint) []byte {
 	useVertex := float32(0)
 	if fp.useVertexColor {
@@ -683,6 +708,8 @@ func materialUniformBytes(fp materialFingerprint) []byte {
 		fp.specF0R, fp.specF0G, fp.specF0B, fp.specF90,
 		// emissionColor (rgb, 1 when authored)
 		fp.emissionColor[0], fp.emissionColor[1], fp.emissionColor[2], fp.emissionColor[3],
+		// rimLight (rgb, power)
+		fp.rim[0], fp.rim[1], fp.rim[2], fp.rim[3],
 	}
 	out := make([]byte, materialUniformSize)
 	copy(out[:len(values)*4], float32sToBytes(values))

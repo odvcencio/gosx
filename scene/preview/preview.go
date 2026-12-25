@@ -763,6 +763,7 @@ func materialFromObject(o scene.ObjectIR) engine.RenderMaterial {
 		CustomFragmentWGSL: o.CustomFragmentWGSL, CustomUniforms: o.CustomUniforms,
 		ShaderBackend: o.ShaderBackend, ShaderLayout: o.ShaderLayout,
 		DoubleSided: boolValue(o.DoubleSided), EmissiveColor: o.EmissiveColor, NormalScale: o.NormalScale,
+		RimColor: o.RimColor, RimPower: o.RimPower, RimStrength: o.RimStrength,
 	}, o.Opacity, o.Emissive, o.AlphaCutoff)
 }
 

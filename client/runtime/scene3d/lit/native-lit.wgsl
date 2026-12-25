@@ -47,6 +47,7 @@ struct Material {
   physicalParams2: vec4<f32>, // x=anisotropy, y=dielectricF0, z=occlusion strength, w=look flags
   specularParams : vec4<f32>, // xyz = effective dielectric F0, w = F90
   emissionColor  : vec4<f32>, // rgb = authored emissive color, w = 1 when there is one
+  rimLight       : vec4<f32>, // rgb = linear color times strength, w = power
 };
 
 @group(0) @binding(0) var<uniform> scene             : Scene;
@@ -995,6 +996,10 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   color = mix(color, color * (vec3<f32>(0.65) + iri * 0.7), iridescence * pow(1.0 - NdotV, 2.0));
   let transmission = clamp(material.physicalParams.z, 0.0, 1.0) * (1.0 - metalness);
   color = mix(color, ambient + baseColor * 0.1, transmission * 0.55);
+  // Rim: light at the silhouette, on top of the lit surface.
+  if (material.rimLight.w > 0.0) {
+    color = color + material.rimLight.rgb * pow(clamp(1.0 - NdotV, 0.0, 1.0), material.rimLight.w);
+  }
   // Fog: fade the finished color toward the fog color with the square of the
   // distance, as both browser renderers do.
   if (scene.fogParams.w > 0.0) {
