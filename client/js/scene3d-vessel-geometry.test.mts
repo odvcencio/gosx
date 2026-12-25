@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { transpileScene3DSource } from "./scene3d-test-source.ts";
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,7 +21,8 @@ interface ShipObject {
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 const context:Context=vm.createContext({window:{},Float32Array,Uint8Array,Uint16Array,Uint32Array,Int8Array,Int16Array,ArrayBuffer,DataView,TextDecoder});
-for(const source of ['client/js/bootstrap-src/11-scene-math.ts','client/runtime/scene3d/gltf.ts',
+const { sceneGLTFFiles } = createRequire(import.meta.url)("./scene3d-test-source.ts");
+for(const source of ['client/js/bootstrap-src/11-scene-math.ts',...sceneGLTFFiles.map(name=>'client/runtime/scene3d/'+name),
  'client/runtime/scene3d/vessel-navigation.ts','client/runtime/scene3d/vessel-physics.ts','client/runtime/scene3d/vessel-model.ts']) {
  vm.runInContext(transpileScene3DSource(source, fs.readFileSync(path.join(root, source), "utf8")),context);
 }

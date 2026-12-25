@@ -10,7 +10,8 @@ const require = createRequire(import.meta.url);
 const ts = require("../runtime/node_modules/typescript");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const math = fs.readFileSync(path.join(here, "bootstrap-src", "11-scene-math.ts"), "utf8");
-const loaderSource = ts.transpileModule(fs.readFileSync(path.join(here, "../runtime/scene3d/gltf.ts"), "utf8"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+const { readSceneGLTFSource } = require("./scene3d-test-source.ts");
+const loaderSource = ts.transpileModule(readSceneGLTFSource(), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const codecsSource = fs.readFileSync(path.join(here, "../runtime/scene3d/gltf-codecs.ts"), "utf8");
 const codecs = ts.transpileModule(codecsSource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 

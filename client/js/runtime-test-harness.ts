@@ -5863,10 +5863,11 @@ function readBootstrapSrc(...names: string[]) {
 // Scene3D chunk; its mount path plus lazy initial-hydrate boundary is split into
 // governed sources. A source assertion about that path must read them all.
 function readSceneMountSrc(options: { leaves?: string[] } = {}): string {
+  const { sceneMountWebGLFiles } = require("./scene3d-test-source.ts");
   const core = [
     "../runtime/scene3d/mount-backend.ts",
     "../runtime/scene3d/mount-model-live.ts",
-    "../runtime/scene3d/mount-webgl.ts",
+    ...sceneMountWebGLFiles.map((name) => "../runtime/scene3d/" + name),
     "../runtime/scene3d/mount-quality.ts",
     "../runtime/scene3d/overlays.ts",
     "../runtime/scene3d/mount-viewport.ts",

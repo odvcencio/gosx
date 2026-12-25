@@ -14,7 +14,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 const ts = require("../runtime/node_modules/typescript");
 const sceneMathSource = fs.readFileSync(path.join(__dirname, "bootstrap-src", "11-scene-math.ts"), "utf8");
-const gltfSource = ts.transpileModule(fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "gltf.ts"), "utf8"), {
+const { readSceneGLTFSource } = require("./scene3d-test-source.ts");
+const gltfSource = ts.transpileModule(readSceneGLTFSource(), {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const fixtureDir = path.join(__dirname, "testdata", "blender-ktx2", "props");

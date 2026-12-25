@@ -287,7 +287,7 @@ test("WebGPU consumes the same split-sum contract and keeps color/data texture f
 });
 
 test("mount preloads the real KTX2 reader for complete IBL descriptors and never flips support silently", () => {
-  const mount = readRuntimeSource("mount.ts") + "\n" + readRuntimeSource("mount-webgl.ts");
+  const mount = readRuntimeSource("mount.ts") + "\n" + readRuntimeSource("mount-chunks.ts");
   assert.match(mount, /await Promise\.all\(\[[^\]]*settleSceneIBLFeature\(props\)/);
   assert.match(mount, /scenePropsHasIBLProducts/);
   assert.match(mount, /ensureGLTFFeatureLoaded\(\)/);

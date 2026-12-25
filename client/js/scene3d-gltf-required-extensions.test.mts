@@ -20,7 +20,8 @@ const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("t
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const mathSource = fs.readFileSync(path.join(__dirname, "bootstrap-src", "11-scene-math.ts"), "utf8");
-const rawGltfSource = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "gltf.ts"), "utf8");
+const { readSceneGLTFSource } = createRequire(import.meta.url)("./scene3d-test-source.ts");
+const rawGltfSource = readSceneGLTFSource();
 const gltfSource = ts.transpileModule(rawGltfSource, {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;

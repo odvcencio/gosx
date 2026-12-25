@@ -21,7 +21,8 @@ const transpile = (file: string): string =>
   }).outputText;
 const meshoptSource: string = transpile("asset-meshopt.ts");
 const workerHostSource: string = transpile("gltf-decode-worker.ts");
-const gltfSource: string = transpile("gltf.ts");
+const { sceneGLTFFiles } = require("./scene3d-test-source.ts");
+const gltfSource: string = sceneGLTFFiles.map((file: string) => transpile(file)).join("\n");
 const sceneMathSource: string = fs.readFileSync(path.join(__dirname, "bootstrap-src", "11-scene-math.ts"), "utf8");
 
 type DecodeOptions = { retainMorphs?: boolean; inline?: boolean; keepInput?: boolean; decodeMeshopt?: boolean; signal?: AbortSignal; scope?: unknown; extractStatic?: boolean };

@@ -58,7 +58,7 @@ test('both renderers send smaa to the SMAA chunk through the depth-effect hook a
     assert.match(line, /return api \? .* : rest\[[01]\]/, file + ': without the chunk the chain continues from its input');
     assert.match(source, /window\.__gosx_scene3d_smaa_api\?\.dispose\(state\)/, file + ': the post processor releases SMAA targets');
   }
-  assert.match(read('../runtime/scene3d/mount-webgl.ts'), /ensureSceneGatedFeatureLoaded\(kind, key, "", false, true\)\.catch[\s\S]{0,300}listed\("smaa", "gosxScene3dSmaaUrl"\)/, 'the mount fetches the chunk with the renderer, and only when advertised');
+  assert.match(read('../runtime/scene3d/mount-chunks.ts'), /ensureSceneGatedFeatureLoaded\(kind, key, "", false, true\)\.catch[\s\S]{0,300}listed\("smaa", "gosxScene3dSmaaUrl"\)/, 'the mount fetches the chunk with the renderer, and only when advertised');
 });
 
 test('WebGPU encodes edges, weights and blend into RG8, RGBA8 and the chain target, and reuses its targets', () => {

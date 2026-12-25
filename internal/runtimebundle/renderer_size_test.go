@@ -169,7 +169,7 @@ func rendererVariantESBuild(entry output, built builtBundle, mutate func(*esbuil
 		Sourcemap:         esbuild.SourceMapExternal,
 		Target:            esbuild.ES2020,
 	}
-	if entry.name == "bootstrap-feature-scene3d-crowd.js" || entry.name == "bootstrap-feature-scene3d-terrain.js" {
+	if iifeChunks[entry.name] {
 		options.Format = esbuild.FormatIIFE
 	}
 	if entry.name == "bootstrap-feature-scene3d-webgl.js" {

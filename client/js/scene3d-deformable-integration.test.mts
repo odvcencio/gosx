@@ -14,7 +14,7 @@ const REPO_ROOT = path.resolve(__dirname, "../..");
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
 const MOUNT_TS = path.join(REPO_ROOT, "client/runtime/scene3d/mount.ts");
 const MOUNT_BACKEND_TS = path.join(REPO_ROOT, "client/runtime/scene3d/mount-backend.ts");
-const DEFORMABLE_TS = path.join(REPO_ROOT, "client/runtime/scene3d/deformable-wgpu.ts");
+const { readSceneFiles, sceneDeformableFiles } = createRequire(import.meta.url)("./scene3d-test-source.ts");
 const HOST_TS = path.join(REPO_ROOT, "client/runtime/scene3d/deformable-host-wgpu.ts");
 const { rendererBackendSources } = createRequire(import.meta.url)("./scene3d-renderer-source-set.ts");
 
@@ -226,7 +226,7 @@ type ModelResponse = { ok: boolean; status: number; arrayBuffer(): Promise<Array
 type ModelFetch = (url: string, opts?: { signal?: AbortSignal }) => Promise<ModelResponse>;
 
 function loadDeformableHostSandbox({ fetchMock, consoleWarn, nowMock }: { fetchMock?: ModelFetch; consoleWarn?: (...args: unknown[]) => void; nowMock?: () => number } = {}) {
-  const defCode = ts.transpileModule(fs.readFileSync(DEFORMABLE_TS, "utf8"), {
+  const defCode = ts.transpileModule(readSceneFiles(sceneDeformableFiles), {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const hostCode = ts.transpileModule(fs.readFileSync(HOST_TS, "utf8"), {
@@ -271,7 +271,7 @@ function loadDeformableHostSandbox({ fetchMock, consoleWarn, nowMock }: { fetchM
   sandbox.self = sandbox;
 
   const ctx = vm.createContext(sandbox);
-  vm.runInContext(defCode, ctx, { filename: DEFORMABLE_TS });
+  vm.runInContext(defCode, ctx, { filename: "deformable-wgpu.ts" });
   vm.runInContext(hostCode, ctx, { filename: HOST_TS });
   return ctx;
 }

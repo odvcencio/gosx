@@ -36,7 +36,8 @@ const webgpuSource = readSceneRendererBackendSrc("webgpu");
 // 20b-scene-mount-webgl-chunk.js, not 20-scene-mount.js: applySceneRendererState
 // (its only caller) moved there when the former single 20-scene-mount.js split
 // into the 20a..20h file set.
-const backendMountSource = eraseTypeScriptAnnotations(readSrc("../runtime/scene3d/mount-webgl.ts"));
+const { readSceneFiles, sceneMountWebGLFiles } = createRequire(import.meta.url)("./scene3d-test-source.ts");
+const backendMountSource = eraseTypeScriptAnnotations(readSceneFiles(sceneMountWebGLFiles));
 const pipelineRecoverySource = readSrc("../runtime/scene3d/pipeline-recovery.ts");
 
 type VMContext = import("node:vm").Context;

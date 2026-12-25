@@ -334,6 +334,12 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/gltf-draco.ts"),
 			sourceFile("../runtime/scene3d/gltf-basis.ts"),
 			sourceFile("../runtime/scene3d/gltf-codecs.ts"),
+			sourceFile("../runtime/scene3d/gltf-decoder.ts"),
+			sourceFile("../runtime/scene3d/gltf-extras.ts"),
+			sourceFile("../runtime/scene3d/gltf-animation.ts"),
+			sourceFile("../runtime/scene3d/gltf-materials.ts"),
+			sourceFile("../runtime/scene3d/gltf-scene.ts"),
+			sourceFile("../runtime/scene3d/gltf-variants.ts"),
 			sourceFile("../runtime/scene3d/gltf.ts"),
 			sourceFile("../runtime/scene3d/asset-ext.ts"),
 			sourceFile("../runtime/scene3d/asset-meshopt.ts"),
@@ -350,6 +356,13 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/mount-model-live.ts"),
 			sourceFile("../runtime/scene3d/skinned-mesh.ts"),
 			sourceFile("../runtime/scene3d/mount-webgl.ts"),
+			sourceFile("../runtime/scene3d/mount-texture-variants.ts"),
+			sourceFile("../runtime/scene3d/mount-model-transforms.ts"),
+			sourceFile("../runtime/scene3d/mount-chunks.ts"),
+			sourceFile("../runtime/scene3d/mount-model-status.ts"),
+			sourceFile("../runtime/scene3d/mount-model-hydration.ts"),
+			sourceFile("../runtime/scene3d/mount-capability.ts"),
+			sourceFile("../runtime/scene3d/mount-adaptive-quality.ts"),
 			sourceFile("../runtime/scene3d/model-looks.ts"),
 			sourceFile("../runtime/scene3d/mount-quality.ts"),
 			sourceFile("../runtime/scene3d/overlays.ts"),
@@ -718,6 +731,13 @@ var outputs = append([]output{
 			sourceFile("bootstrap-src/16d-scene-webgl-bridge.ts"),
 			sourceFile("../runtime/scene3d/mount-backend.ts"),
 			sourceFile("../runtime/scene3d/mount-webgl.ts"),
+			sourceFile("../runtime/scene3d/mount-texture-variants.ts"),
+			sourceFile("../runtime/scene3d/mount-model-transforms.ts"),
+			sourceFile("../runtime/scene3d/mount-chunks.ts"),
+			sourceFile("../runtime/scene3d/mount-model-status.ts"),
+			sourceFile("../runtime/scene3d/mount-model-hydration.ts"),
+			sourceFile("../runtime/scene3d/mount-capability.ts"),
+			sourceFile("../runtime/scene3d/mount-adaptive-quality.ts"),
 			sourceFile("../runtime/scene3d/model-looks.ts"),
 			sourceFile("../runtime/scene3d/mount-quality.ts"),
 			sourceFile("../runtime/scene3d/mount-viewport.ts"),
@@ -1495,6 +1515,14 @@ func packChunkShaders(chunk, code string) string {
 	return code
 }
 
+// iifeChunks have several sources that share top-level names. The minifier
+// wraps each of these chunks in a function, so the names stay off the page.
+var iifeChunks = map[string]bool{
+	"bootstrap-feature-scene3d-crowd.js":      true,
+	"bootstrap-feature-scene3d-deformable.js": true,
+	"bootstrap-feature-scene3d-terrain.js":    true,
+}
+
 func minifyESBuildWithMap(entry output, built builtBundle, needMap bool) (builtBundle, error) {
 	code := built.code
 	if deadFunctionChunks[entry.name] {
@@ -1519,7 +1547,7 @@ func minifyESBuildWithMap(entry output, built builtBundle, needMap bool) (builtB
 		Sourcemap:         sourcemap,
 		Target:            esbuild.ES2020,
 	}
-	if entry.name == "bootstrap-feature-scene3d-crowd.js" || entry.name == "bootstrap-feature-scene3d-terrain.js" {
+	if iifeChunks[entry.name] {
 		options.Format = esbuild.FormatIIFE
 	}
 	if entry.name == "bootstrap-feature-scene3d-webgl.js" {
