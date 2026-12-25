@@ -1468,20 +1468,17 @@ func TestSceneAdapterRenderBundleMarksOffscreenObjectsCulled(t *testing.T) {
 
 func TestClipWorldSegmentForCameraClipsNearPlane(t *testing.T) {
 	camera := sceneCamera{Z: 6, FOV: 72, Near: 0.05, Far: 128}
-	from, to, ok := clipWorldSegmentForCamera(
-		point3{X: -2, Y: 0, Z: -7},
-		point3{X: 2, Y: 0, Z: 1},
-		camera,
-		640.0/360.0,
-	)
-	if !ok {
-		t.Fatal("expected segment crossing near plane to stay visible")
+	behind, seen, clipped := point3{X: -2, Z: 7}, point3{X: 2, Z: -1}, point3{X: -1.475, Z: 5.95}
+	near := func(got, want point3) bool {
+		return math.Abs(got.X-want.X) < 0.001 && math.Abs(got.Y-want.Y) < 0.001 && math.Abs(got.Z-want.Z) < 0.001
 	}
-	if math.Abs(from.X+1.475) > 0.001 || math.Abs(from.Y) > 0.001 || math.Abs(from.Z+5.95) > 0.001 {
-		t.Fatalf("expected clipped near-plane point, got %#v", from)
+	from, to, ok := clipWorldSegmentForCamera(behind, seen, camera, 640.0/360.0)
+	if !ok || !near(from, clipped) || to != seen {
+		t.Fatalf("a segment from behind the camera became %v to %v (%v), want %v to %v", from, to, ok, clipped, seen)
 	}
-	if to != (point3{X: 2, Y: 0, Z: 1}) {
-		t.Fatalf("expected far endpoint to stay intact, got %#v", to)
+	from, to, ok = clipWorldSegmentForCamera(seen, behind, camera, 640.0/360.0)
+	if !ok || from != seen || !near(to, clipped) {
+		t.Fatalf("a segment to behind the camera became %v to %v (%v), want %v to %v", from, to, ok, seen, clipped)
 	}
 }
 
