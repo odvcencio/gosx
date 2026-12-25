@@ -121,7 +121,6 @@ var builderModules = []string{
 	"github.com/rivo/uniseg",
 	"github.com/tdewolff/minify/v2",
 	"github.com/tdewolff/parse/v2",
-	"golang.org/x/image",
 	"golang.org/x/sys",
 	"m31labs.dev/elio",
 	"m31labs.dev/gosx",
