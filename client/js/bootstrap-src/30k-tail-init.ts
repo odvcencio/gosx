@@ -10,6 +10,48 @@
   // loader. The selective engines factory receives a feature loader instead.
   const ensureBootstrapFeature = null;
 
+  // The features whose code is in this file or that it can load.
+  const includedFeatures = ["arcade-audio", "browser-services", "controllers", "deferred-engines", "engine-worker", "engines", "hubs", "islands", "textlayout", "video"];
+  // Where the chunks of other features leave what they bring. A script tag
+  // after bootstrap.js is enough for these. The chunks that aren't named here
+  // do nothing without a loader, and this file has none for them.
+  const featureAPIs = {
+    "audio-worklet": "goSXAudioWorklet",
+    "motion-scene": "__gosx.motion.prepareSceneTransition",
+    "motion-svg": "__gosx.motion.createSVGMorph",
+    "motion-track": "__gosx.motion.createTrackSampler",
+    "motion-transport": "__gosx.motion.createTransport",
+    netplay: "__gosx.netplay",
+    opengame: "__gosx.opengame",
+    "opengame-sdk": "OpenGame.bridge",
+    "scene3d-animation-graph": "__gosx_scene3d_animation_graph_api",
+  };
+  let missingFeaturesReported = false;
+
+  // reportMissingFeatures says once per page what the page asks for and this
+  // file doesn't have. Without it those parts of the page just stay empty.
+  function reportMissingFeatures(manifest) {
+    // The page's other scripts have to run first.
+    if (document.readyState !== "complete") {
+      const page = goWASMEnginePageGeneration; // disposePage counts it up.
+      return window.addEventListener("load", () => { if (page === goWASMEnginePageGeneration) reportMissingFeatures(manifest); }, { once: true });
+    }
+    const has = path => path?.split(".").reduce((value, key) => value?.[key], window) != null;
+    const missing = (manifest?.features || []).filter(name => !includedFeatures.includes(name) && !has(featureAPIs[name]));
+    // In a frame the OpenGame adapter waits for its SDK.
+    if (manifest?.features?.includes("opengame") && has(featureAPIs.opengame) && window.parent !== window && !has(featureAPIs["opengame-sdk"])) missing.push("opengame-sdk");
+    // Engines that ask for a worker run on the main thread here, and these must not.
+    if (manifest?.engines?.some(entry => entry?.workerMode === "required")) missing.push("engine-worker");
+    if (document.querySelector("[data-gosx-surface-kind]:not([data-gosx-engine-bytecode])")) missing.push("gosx.CanvasBoard");
+    // The loader of surface.HeadAssets() mounts the surfaces of a page load only.
+    if (document.querySelector("[data-gosx-engine-bytecode]") && (pendingIsNavigationBootstrap || !window.__gosx_surface_discover)) missing.push("engine surfaces");
+    if (missingFeaturesReported || !missing.length) return;
+    missingFeaturesReported = true;
+    const message = "bootstrap.js does not include " + missing.join(", ") + ". See docs/immutable-asset-caching.md for what to use instead.";
+    console.error("[gosx] " + message);
+    window.__gosx?.reportIssue?.({ scope: "bootstrap", type: "feature", ref: missing.join(","), source: "bootstrap.js", message });
+  }
+
   // pendingEngineReuseIDs stashes the current bootstrapPage() call's reuse
   // set for window.__gosx_runtime_ready to read — mirrors the pendingManifest
   // pattern above (window.__gosx_runtime_ready is invoked by the Go-WASM
@@ -34,6 +76,8 @@
     mountManagedTextLayouts(document.body || document.documentElement);
 
     const manifest = loadManifest();
+    missingFeaturesReported = false;
+    reportMissingFeatures(manifest);
     if (!manifestHasEntries(manifest, "hubs")) await gosxHost.hubs.connectAll(manifest);
     if (!manifest) {
       // No manifest — pure server-rendered page, no islands to hydrate.
@@ -178,6 +222,7 @@
     const needsRuntime = manifestNeedsRuntime(delta), ready = needsRuntime && await hasRuntimeFor(delta);
     if (gone()) return;
     inflateManifestShaderLibs(delta);
+    reportMissingFeatures(delta);
     if (needsRuntime && !ready) {
       // The page booted without the WASM runtime. Loading it fires
       // __gosx_runtime_ready, which mounts pendingManifest, so point that at

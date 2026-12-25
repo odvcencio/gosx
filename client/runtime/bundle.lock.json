@@ -1050,8 +1050,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "95c0c37c00ec9cbbf7c02bb4a5ea05b9a71d55aea962448b7fcda44931cf5028",
-      "size": 2552210,
+      "sha256": "ca8ed3437032d7a2fbe6e0081b62e53e73447c7d44042f4c98d4a7ec97d36865",
+      "size": 2553735,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1351,7 +1351,7 @@
     "client/js/bootstrap-src/30c2-tail-arcade-audio.ts": "6f505e645cdf0d94b153181b1df52f7782a58bb68f60877b5796b8fb5e32f06d",
     "client/js/bootstrap-src/30h-tail-capability-probe.ts": "d06287c7dec50bbefbd3cd4ec7ddbcd941ae5efff424d0a604e6db9994f956e9",
     "client/js/bootstrap-src/30j-tail-runtime-ready.ts": "5eb128d0bbd111abe099542a7e931b86f22101883a4f7defd50f7aee27a2fd0d",
-    "client/js/bootstrap-src/30k-tail-init.ts": "4bb13d20f0e9c34a80dfab030d268a89bc386d071657e1d2bac545c7942028fb",
+    "client/js/bootstrap-src/30k-tail-init.ts": "f1994d0e10057d6f41a4c34c9213bbd926dd4a083a17b8d02d4b27082f02d7ea",
     "client/js/bootstrap-src/deferred-engines-suffix.ts": "636628a0ed7b99c2a3c4588fca9009d6b5fa6cd4a3adfa22a1f2cac08ccbe0ee",
     "client/js/bootstrap-src/feature-registration-prefix.ts": "713363766d541cbdfd27b6b2d76ae04d038399666dd13c1d2207af595302ed34",
     "client/js/bootstrap-src/feature-registration-suffix.ts": "49fac5a3039bbad287ac815d533cf3abd4b4217920cbe2c93bb34a6e30003142",
