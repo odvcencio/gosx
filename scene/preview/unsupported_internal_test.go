@@ -317,6 +317,8 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 		"Priority Occlude Collision " +
 		// TestRimLightFollowsItsFields covers these.
 		"RimColor RimPower " +
+		// The least thickness counts only with a thickness map, which is reported.
+		"IridescenceThicknessMin " +
 		// A box has flat sides. TestSpecularAAWidensHighlightsOfCurvedMeshes covers it.
 		"SpecularAA " +
 		// TestOneLevelOfDetailDraws covers these.
@@ -506,7 +508,13 @@ func TestLocalShadowSettingsShade(t *testing.T) {
 		ir.Lights = append(ir.Lights, scene.LightIR{ID: "lamp", Kind: kind, Color: "#ffffff", Intensity: 9, X: -4, Y: 0.5, DirectionX: 1, DirectionY: -0.1})
 		last := renderProbe(t, ir)
 		lamp := &ir.Lights[1]
-		steps := []func(){func() { lamp.CastShadow = true }, func() { lamp.ShadowBias = 0.3 }, func() { lamp.ShadowBias = 0; lamp.ShadowSize = 1024 }, func() { lamp.ShadowSoftness = 0.9 }}
+		softness := 0.9
+		if kind == "spot" {
+			// 0.9 moves the shadow edge of this lamp by less than one step of a color
+			// channel, so a softness beyond the documented 1 makes it visible.
+			softness = 40
+		}
+		steps := []func(){func() { lamp.CastShadow = true }, func() { lamp.ShadowBias = 0.3 }, func() { lamp.ShadowBias = 0; lamp.ShadowSize = 1024 }, func() { lamp.ShadowSoftness = softness }}
 		for i, step := range steps {
 			step()
 			result := renderProbe(t, ir)

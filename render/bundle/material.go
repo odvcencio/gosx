@@ -52,6 +52,9 @@ type materialFingerprint struct {
 	stretchTurn float32
 	// sheen is the fabric layer: a linear color times its strength, and its roughness.
 	sheenLayer [4]float32
+	// film is the refractive index and thickness in nanometers of an iridescent
+	// film, or zero without one.
+	film [2]float32
 	// textureURL: "" means no texture; the fallback 1×1 white is bound so
 	// the bind group layout stays static.
 	textureURL string
@@ -169,10 +172,10 @@ type materialResources struct {
 }
 
 // materialUniformSize is the std140-aligned size of the WGSL Material struct.
-// Twelve vec4 records = 192 bytes (baseColor + pbrParams + emissive + two
+// Thirteen vec4 records = 208 bytes (baseColor + pbrParams + emissive + two
 // texture-flag vectors + two physical-material vectors + specularParams +
-// emissionColor + rimLight + specularAA + sheen).
-const materialUniformSize = 192
+// emissionColor + rimLight + specularAA + sheen + film).
+const materialUniformSize = 208
 
 // resolveMaterialFingerprint picks the effective material for one instanced
 // mesh. Lookup prefers materials[MaterialIndex]; out-of-range or missing
@@ -374,6 +377,15 @@ func materialFromRender(mat engine.RenderMaterial) materialFingerprint {
 		}
 		if turn = math.Remainder(turn, 2*math.Pi); !math.IsNaN(turn) {
 			fp.stretchTurn = float32(turn)
+		}
+	}
+	if fp.iridescence > 0 {
+		fp.film = [2]float32{1.3, 400}
+		if ior := mat.IridescenceIOR; ior != nil {
+			fp.film[0] = float32(min(max(*ior, 1), 100))
+		}
+		if thickness := mat.IridescenceThicknessMax; thickness != nil {
+			fp.film[1] = float32(min(max(*thickness, 0), 1e6))
 		}
 	}
 	if fp.clearcoat > 0 && mat.ClearcoatRoughness > 0 {
@@ -726,6 +738,7 @@ func validEmissionColor(color [4]float32) bool {
 //	144..160 rimLight vec4 (linear rgb times strength, power)
 //	160..176 specularAA vec4 (variance, threshold, coat roughness, turn of the anisotropy)
 //	176..192 sheen vec4 (linear rgb times strength, roughness)
+//	192..208 film vec4 (refractive index, thickness in nanometers, two free lanes)
 func materialUniformBytes(fp materialFingerprint) []byte {
 	useVertex := float32(0)
 	if fp.useVertexColor {
@@ -766,6 +779,8 @@ func materialUniformBytes(fp materialFingerprint) []byte {
 		fp.specularAA[0], fp.specularAA[1], fp.coatRoughness, fp.stretchTurn,
 		// sheen (rgb, roughness)
 		fp.sheenLayer[0], fp.sheenLayer[1], fp.sheenLayer[2], fp.sheenLayer[3],
+		// film (refractive index, thickness)
+		fp.film[0], fp.film[1], 0, 0,
 	}
 	out := make([]byte, materialUniformSize)
 	copy(out[:len(values)*4], float32sToBytes(values))

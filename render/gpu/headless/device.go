@@ -2463,6 +2463,7 @@ type materialState struct {
 	// stretchTurn is the cosine and the sine of the turned anisotropy.
 	stretchTurn    [2]float32
 	sheen          [4]float32
+	film           [2]float32
 	normalScale    float32
 	useVertexColor bool
 	// A specular tint map uses Material.emissive.rgb for unclamped dielectric
@@ -2588,6 +2589,9 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 			}
 			if len(data)-offset >= 192 {
 				state.sheen = readVec4At(data, offset+176)
+			}
+			if len(data)-offset >= 208 {
+				state.film = [2]float32{readFloat32At(data, offset+192), readFloat32At(data, offset+196)}
 			}
 			state.hasNormalMap = readFloat32At(data, offset+52) >= 0.5
 			state.hasRoughMap = readFloat32At(data, offset+56) >= 0.5
@@ -3347,13 +3351,6 @@ const (
 	// coatRoughnessFloor and coatLightLimit bound the highlight of the clear coat.
 	coatRoughnessFloor = float32(0.06)
 	coatLightLimit     = float32(64)
-	// iridescencePhaseGreen, iridescencePhaseBlue and iridescenceFrequency set
-	// the hue sweep. iridescenceTintBase and iridescenceTintGain set its depth.
-	iridescencePhaseGreen = float32(2.1)
-	iridescencePhaseBlue  = float32(4.2)
-	iridescenceFrequency  = float32(8.0)
-	iridescenceTintBase   = float32(0.65)
-	iridescenceTintGain   = float32(0.7)
 	// transmissionBaseGain and transmissionMixGain set how far a transmissive
 	// surface fades toward the ambient term.
 	transmissionBaseGain = float32(0.1)
@@ -3652,6 +3649,12 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 		f0 = baseColor
 		f90 = 1
 	}
+	if iridescence := clamp01f(m.iridescence); iridescence > 0.0001 {
+		film := m.filmReflectance(f0, NdotV)
+		for i := range f0 {
+			f0[i] = mix(f0[i], film[i], iridescence)
+		}
+	}
 	// Fresnel at the primary light. The image-based terms at the end reuse it,
 	// so a cubemap keeps the exact response it had before the light array
 	// arrived. Each light in the loop below computes its own pair. The
@@ -3740,17 +3743,6 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 
 	// The emissive term is added after the light, so a dark face still glows.
 	color = add3(color, emissive)
-
-	// Iridescence: a thin-film hue sweep that grows toward the silhouette.
-	if iridescence := clamp01f(m.iridescence); iridescence > 0 {
-		facing := 1 - NdotV
-		weight := float32(iridescence * facing * facing)
-		phases := [3]float32{0, iridescencePhaseGreen, iridescencePhaseBlue}
-		for i := 0; i < 3; i++ {
-			iri := 0.5 + 0.5*float32(det.Cos(float64(phases[i]+NdotV*iridescenceFrequency)))
-			color[i] = mix(color[i], float32(color[i]*(iridescenceTintBase+float32(iri*iridescenceTintGain))), weight)
-		}
-	}
 
 	// Transmission. This is the same single-pixel approximation litWGSL and both
 	// browser renderers use: fade the shaded colour toward the ambient term plus

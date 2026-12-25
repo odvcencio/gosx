@@ -274,7 +274,11 @@ type RenderMaterial struct {
 	SheenRoughness *float64    `json:"sheenRoughness,omitempty"`
 	Transmission   float64     `json:"transmission,omitempty"`
 	Iridescence    float64     `json:"iridescence,omitempty"`
-	Anisotropy     float64     `json:"anisotropy,omitempty"`
+	// IridescenceIOR is the refractive index of the film, 1.3 by default.
+	// IridescenceThicknessMax is its thickness in nanometers, 400 by default.
+	IridescenceIOR          *float64 `json:"iridescenceIOR,omitempty"`
+	IridescenceThicknessMax *float64 `json:"iridescenceThicknessMax,omitempty"`
+	Anisotropy              float64  `json:"anisotropy,omitempty"`
 	// AnisotropyRotation turns the stretched highlight, in radians.
 	AnisotropyRotation float64     `json:"anisotropyRotation,omitempty"`
 	SpecularIntensity  *float64    `json:"specularIntensity,omitempty"`

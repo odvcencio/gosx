@@ -429,6 +429,7 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 		ball("velvet", 0.8, 0.8, scene.StandardMaterial{Sheen: 1, SheenColor: &[3]float64{1, 0.6, 0.3}, SheenRoughness: scene.Float(0.3)}),
 		ball("brushed", -2.2, -0.7, scene.StandardMaterial{Metalness: 1, Anisotropy: 0.8, AnisotropyRotation: 0.6}),
 		ball("brushed-across", -0.7, -0.7, scene.StandardMaterial{Metalness: 0.5, Anisotropy: -0.6}),
+		ball("oiled", 0.8, -0.7, scene.StandardMaterial{Metalness: 1, Iridescence: 1, IridescenceIOR: scene.Float(1.6), IridescenceThicknessMax: scene.Float(300)}),
 		ball("coated-velvet", 2.3, 0.8, scene.StandardMaterial{Sheen: 0.8, Clearcoat: 1}),
 	)
 	return []nativeGPUFixture{{"layered", layered}, {"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}

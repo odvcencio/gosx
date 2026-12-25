@@ -50,6 +50,7 @@ struct Material {
   rimLight       : vec4<f32>, // rgb = linear color times strength, w = power
   specularAA     : vec4<f32>, // x = variance, y = threshold, z = clear coat roughness, w = turn of the anisotropy
   sheen          : vec4<f32>, // rgb = linear color times strength, w = roughness
+  film           : vec4<f32>, // x = refractive index of the iridescent film, y = thickness in nanometers, zw free
 };
 
 @group(0) @binding(0) var<uniform> scene             : Scene;
@@ -385,6 +386,49 @@ fn coatLobe(N : vec3<f32>, V : vec3<f32>, L : vec3<f32>, H : vec3<f32>, NdotL : 
   var weight = 0.0;
   if (NdotL > 0.0001) { weight = min(nl / max(NdotL, 0.01), 4.0); }
   return distributionGGX(dot(N, H), roughness) * visibility * weight;
+}
+
+// filmSpectrum is the color of light whose two paths differ by pathNm nanometers
+// (Belcour and Barla, "A Practical Extension to Microfacet Theory for the Modeling
+// of Varying Iridescence", 2017). It fits the sensitivity of the eye with Gaussians.
+fn filmSpectrum(pathNm : f32, shift : vec3<f32>) -> vec3<f32> {
+  let phase = 2.0 * 3.141592653589793 * pathNm * 1.0e-9;
+  let width = vec3<f32>(4.3278e+09, 9.3046e+09, 6.6121e+09);
+  var xyz = vec3<f32>(5.4856e-13, 4.4201e-13, 5.2481e-13) * sqrt(2.0 * 3.141592653589793 * width)
+    * cos(vec3<f32>(1.6810e+06, 1.7953e+06, 2.2084e+06) * phase + shift) * exp(-width * phase * phase);
+  xyz.x += 9.7470e-14 * sqrt(2.0 * 3.141592653589793 * 4.5282e+09) * cos(2.2399e+06 * phase + shift.x) * exp(-4.5282e+09 * phase * phase);
+  xyz = xyz / 1.0685e-7 * vec3<f32>(0.95047, 1.0, 1.08883);
+  return vec3<f32>(
+    dot(xyz, vec3<f32>(3.2404542, -1.5371385, -0.4985314)),
+    dot(xyz, vec3<f32>(-0.9692660, 1.8760108, 0.0415560)),
+    dot(xyz, vec3<f32>(0.0556434, -0.2040259, 1.0572252)));
+}
+
+// filmReflectance is F0 of a surface under a thin film, such as oil on water.
+// Light that the film reflects interferes with light that the surface reflects.
+fn filmReflectance(outsideIOR : f32, F0 : vec3<f32>, NdotV : f32) -> vec3<f32> {
+  let ior = material.film.x;
+  let inside2 = 1.0 - (outsideIOR / ior) * (outsideIOR / ior) * max(1.0 - NdotV * NdotV, 0.0);
+  if (inside2 <= 0.0) { return vec3<f32>(1.0); }
+  let inside = sqrt(inside2);
+  let r0 = (ior - outsideIOR) / (ior + outsideIOR);
+  let top = r0 * r0 + (1.0 - r0 * r0) * pow(clamp(1.0 - NdotV, 0.0, 1.0), 5.0);
+  let through = 1.0 - top;
+  let s = sqrt(clamp(F0, vec3<f32>(0.0), vec3<f32>(0.9999)));
+  let base = (vec3<f32>(1.0) + s) / (vec3<f32>(1.0) - s);
+  let r1 = (base - vec3<f32>(ior)) / (base + vec3<f32>(ior));
+  let bottom = fresnelSchlick(r1 * r1, 1.0, inside);
+  // A wave turns over where it meets a denser medium.
+  let pi = 3.141592653589793;
+  let shift = vec3<f32>(select(pi, 0.0, ior < outsideIOR))
+    + vec3<f32>(select(0.0, pi, base.r < ior), select(0.0, pi, base.g < ior), select(0.0, pi, base.b < ior));
+  let path = 2.0 * ior * material.film.y * inside;
+  let both = clamp(top * bottom, vec3<f32>(1e-5), vec3<f32>(0.9999));
+  let below = through * through * bottom / (vec3<f32>(1.0) - both);
+  let echo = (below - vec3<f32>(through)) * sqrt(both);
+  let sum = vec3<f32>(top) + below + echo * 2.0 * filmSpectrum(path, shift)
+    + echo * sqrt(both) * 2.0 * filmSpectrum(2.0 * path, 2.0 * shift);
+  return clamp(sum, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 // stretchedGGX is the highlight of a brushed surface, long across the grooves
@@ -944,6 +988,12 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
     F0 = baseColor;
     F90 = 1.0;
   }
+  let iridescence = clamp(material.physicalParams.w, 0.0, 1.0);
+  if (iridescence > 0.0001) {
+    // The film lies on the surface, under the clear coat.
+    let outsideIOR = mix(1.0, 1.5, clamp(material.physicalParams.x, 0.0, 1.0));
+    F0 = mix(F0, filmReflectance(outsideIOR, F0, NdotV), iridescence);
+  }
 
   // Fresnel at the primary light. The image-based terms below reuse it, so a
   // cubemap keeps the exact response it had before the light array arrived.
@@ -1154,12 +1204,6 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
     let mirrored = (envDiffuse + coatReflection(reflect(-V, coatN), coatRoughness)) * ao;
     color = color + (mirrored - around) * coatEdge;
   }
-  // Iridescence: take the phases and the frequency both browser renderers use.
-  // The earlier constants swept one full turn (6.2831853 radians) across the
-  // facing range, so the hue bands sat about 1.27 times wider apart.
-  let iridescence = clamp(material.physicalParams.w, 0.0, 1.0);
-  let iri = 0.5 + 0.5 * cos(vec3<f32>(0.0, 2.1, 4.2) + NdotV * 8.0);
-  color = mix(color, color * (vec3<f32>(0.65) + iri * 0.7), iridescence * pow(1.0 - NdotV, 2.0));
   let transmission = clamp(material.physicalParams.z, 0.0, 1.0) * (1.0 - metalness);
   color = mix(color, ambient + baseColor * 0.1, transmission * 0.55);
   // Rim: light at the silhouette, on top of the lit surface.

@@ -311,7 +311,7 @@ func TestPhysicallyBasedMaterialFieldsReachThePixels(t *testing.T) {
 			mutate:   func(m *engine.RenderMaterial) { m.Iridescence = 1 },
 			scene:    litSphereScene,
 			minDelta: 8,
-			why:      "the thin-film hue sweep grows toward the silhouette",
+			why:      "light from both sides of a thin film interferes, which tints the highlight",
 		},
 	} {
 		t.Run(tc.feature, func(t *testing.T) {

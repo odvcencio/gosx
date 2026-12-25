@@ -345,6 +345,19 @@ var litSharedTerms = []sharedTerm{
 		jsPat:  `let weight = s \* clamp\(1\.0 - roughness, 0\.0, 1\.0\);`,
 	},
 	{
+		id:     "iridescence-lobe",
+		effect: "An oil film or a soap bubble shows its colors on one backend only.",
+		goPat:  `F0 = mix\(F0, filmReflectance\(outsideIOR, F0, NdotV\), iridescence\);`,
+		jsPat:  `F0 = mix\(F0, gosxThinFilm\(mix\(1\.0, 1\.5, clamp\(surfaceClearcoat, 0\.0, 1\.0\)\), material\.iridescenceIOR, lobes\.z, F0, NoV\), iridescence\);`,
+	},
+	{
+		id:     "iridescence-spectrum",
+		effect: "A film of the same thickness has another color on one backend.",
+		goPat:  `vec3f\((1\.6810e\+06, 1\.7953e\+06, 2\.2084e\+06)\) \* phase \+ shift`,
+		jsPat:  `let pos = vec3f\((1\.6810e\+06, 1\.7953e\+06, 2\.2084e\+06)\);`,
+		want:   "1.6810e+06, 1.7953e+06, 2.2084e+06",
+	},
+	{
 		// Closed from litDivergentTerms. It follows Fdez-Aguera 2019. The
 		// browser reads the BRDF table of a scene with baked light, and both
 		// copies use a fit for every other scene.
@@ -940,14 +953,7 @@ var litDivergentTerms = []divergentTerm{
 		jsLine:  "color = color + transmission * (vec3f(1.0) - Ft) * volumeTransmission(in.worldPos, N, V, roughness, volumePathLength);",
 	},
 	// Closed rows specular-geometry-term and specular-denominator were moved to litSharedTerms (specular-visibility-correlated),
-	// and so were clearcoat-lobe, clearcoat-energy, sheen-lobe and anisotropy-lobe.
-	{
-		id:      "iridescence-lobe",
-		effect:  "Thin-film iridescence computes wavelength phase interference over IOR/thickness in browser WebGPU instead of a cosine tint ramp.",
-		verdict: "Keep the browser form. Browser WebGPU evaluates Belcour-Barla gosxThinFilm interference into F0; native lit.go applies a cosine tint ramp.",
-		goLine:  "color = mix(color, color * (vec3f(0.65) + iri * 0.7), iridescence * pow(1.0 - NdotV, 2.0));",
-		jsLine:  "if (iridescence > 0.0001) { F0 = mix(F0, gosxThinFilm(mix(1.0, 1.5, clamp(surfaceClearcoat, 0.0, 1.0)), material.iridescenceIOR, lobes.z, F0, NoV), iridescence); }",
-	},
+	// and so were clearcoat-lobe, clearcoat-energy, sheen-lobe, anisotropy-lobe and iridescence-lobe.
 	{
 		// Browser WebGPU now consumes the generated assetpipe split-sum
 		// radiance/irradiance/LUT products. This row remains because the native
@@ -1381,6 +1387,27 @@ var litSharedGuardMutations = []litGuardMutation{
 		to:      "0.0",
 		wantRow: "anisotropy-reflection",
 	},
+	{
+		name:    "browser drops the iridescent film",
+		side:    "js",
+		from:    "if (iridescence > 0.0001) { F0 = mix(F0, gosxThinFilm(mix(1.0, 1.5, clamp(surfaceClearcoat, 0.0, 1.0)), material.iridescenceIOR, lobes.z, F0, NoV), iridescence); }",
+		to:      "if (iridescence > 0.0001) { F0 = F0; }",
+		wantRow: "iridescence-lobe",
+	},
+	{
+		name:    "native renderer drops the iridescent film",
+		side:    "go",
+		from:    "F0 = mix(F0, filmReflectance(outsideIOR, F0, NdotV), iridescence);",
+		to:      "F0 = F0;",
+		wantRow: "iridescence-lobe",
+	},
+	{
+		name:    "native renderer shifts the colors of a film",
+		side:    "go",
+		from:    "vec3f(1.6810e+06, 1.7953e+06, 2.2084e+06) * phase",
+		to:      "vec3f(1.6810e+06, 1.6953e+06, 2.2084e+06) * phase",
+		wantRow: "iridescence-spectrum",
+	},
 	// The mutations below cover the rows the scene light array added. Each one
 	// breaks a light term on one backend only, which is exactly how a scene
 	// starts shading differently under server side rendering than in a browser.
@@ -1500,20 +1527,6 @@ var litDivergentGuardMutations = []litGuardMutation{
 		from:    "ambient = ibl.color * env.envIntensity;",
 		to:      "ambient = ibl.specular * env.envIntensity;",
 		wantRow: "environment-map",
-	},
-	{
-		name:    "native renderer changes iridescence curve without updating the ledger",
-		side:    "go",
-		from:    "color = mix(color, color * (vec3f(0.65) + iri * 0.7), iridescence * pow(1.0 - NdotV, 2.0));",
-		to:      "color = mix(color, color * iri, iridescence * pow(1.0 - NdotV, 2.0));",
-		wantRow: "iridescence-lobe",
-	},
-	{
-		name:    "browser drops Belcour thin-film iridescence without updating the ledger",
-		side:    "js",
-		from:    "if (iridescence > 0.0001) { F0 = mix(F0, gosxThinFilm(mix(1.0, 1.5, clamp(surfaceClearcoat, 0.0, 1.0)), material.iridescenceIOR, lobes.z, F0, NoV), iridescence); }",
-		to:      "if (iridescence > 0.0001) { F0 = F0; }",
-		wantRow: "iridescence-lobe",
 	},
 	{
 		name:    "native renderer replaces the underived roughness factor without updating the ledger",

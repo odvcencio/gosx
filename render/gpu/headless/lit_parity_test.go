@@ -134,36 +134,6 @@ var litSharedConstants = []litConstantRow{
 		pattern: `coatRoughness\) \* Fc, ([0-9.]+)\)`,
 	},
 	{
-		id:      "iridescence-phase-green",
-		effect:  "An iridescent surface shows a different hue at the same angle.",
-		value:   iridescencePhaseGreen,
-		pattern: `cos\(vec3<f32>\(0\.0, ([0-9.]+), 4\.2\)`,
-	},
-	{
-		id:      "iridescence-phase-blue",
-		effect:  "An iridescent surface shows a different hue at the same angle.",
-		value:   iridescencePhaseBlue,
-		pattern: `cos\(vec3<f32>\(0\.0, 2\.1, ([0-9.]+)\)`,
-	},
-	{
-		id:      "iridescence-frequency",
-		effect:  "The iridescent bands sit closer together or further apart.",
-		value:   iridescenceFrequency,
-		pattern: `\+ NdotV \* ([0-9.]+)\)`,
-	},
-	{
-		id:      "iridescence-tint-base",
-		effect:  "An iridescent surface darkens or brightens overall.",
-		value:   iridescenceTintBase,
-		pattern: `color \* \(vec3<f32>\(([0-9.]+)\) \+ iri \* [0-9.]+\)`,
-	},
-	{
-		id:      "iridescence-tint-gain",
-		effect:  "The iridescent hue swing gets deeper or shallower.",
-		value:   iridescenceTintGain,
-		pattern: `color \* \(vec3<f32>\([0-9.]+\) \+ iri \* ([0-9.]+)\)`,
-	},
-	{
 		id:      "transmission-base-gain",
 		effect:  "Glass keeps more or less of its own colour.",
 		value:   transmissionBaseGain,
@@ -439,12 +409,6 @@ func TestLitProgramConstantGuardsDetectMutation(t *testing.T) {
 			from:    "max(coatRoughness, 0.06)",
 			to:      "max(coatRoughness, 0.01)",
 			wantRow: "coat-roughness-floor",
-		},
-		{
-			name:    "the shader moves the iridescence frequency",
-			from:    "NdotV * 8.0)",
-			to:      "NdotV * 6.2831853)",
-			wantRow: "iridescence-frequency",
 		},
 		{
 			name:    "the shader lowers the transmission blend",

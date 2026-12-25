@@ -71,6 +71,8 @@
   - **This changes how existing native scenes look.** `Sheen` is a layer of fibers with its own `SheenColor` and `SheenRoughness` now. It takes its light from the lights and the surroundings and dims what lies below. Before, the edge glowed in the base color even in the dark, and native scenes reported the two fields and left them out. `engine.RenderMaterial` has both fields.
 - **Anisotropy in the native renderer as in the browser (`render/bundle`, `scene/preview`):**
   - **This changes how existing native scenes look.** `Anisotropy` stretches the highlight and smears the mirrored surroundings along the texture, turned by `AnisotropyRotation`. Before, it only made the highlight smaller, and native scenes reported the rotation and left it out. It is strongest in the presets `BrushedMetalMaterial` (0.72), `CarbonFiberMaterial` (0.64), `TitaniumMaterial` (0.34), `CopperMaterial` (0.28), `AnodizedMetalMaterial` (0.2) and `IridescentMaterial` (0.18). `ChromeMaterial` and `GoldMaterial` set 0.08. `engine.RenderMaterial` has `AnisotropyRotation`.
+- **Iridescence in the native renderer as in the browser (`render/bundle`, `scene/preview`):**
+  - **This changes how existing native scenes look.** `Iridescence` lays a thin film over the surface, whose colors come from its thickness (`IridescenceThicknessMax`, 400 nm by default) and refractive index (`IridescenceIOR`, 1.3 by default). Before, it only tinted the edge of an object, and native scenes reported the two fields and left them out. The presets `HologramMaterial`, `IridescentMaterial`, `CrystalMaterial`, `AnodizedMetalMaterial`, `TitaniumMaterial` and `CarPaintMaterial` set it. `engine.RenderMaterial` has the two fields too.
 
 ### Fixed
 
