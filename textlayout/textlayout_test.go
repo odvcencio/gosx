@@ -2,7 +2,9 @@ package textlayout
 
 import (
 	"slices"
+	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/rivo/uniseg"
 )
@@ -687,5 +689,146 @@ func TestSoftHyphenBreakOnlyWhenHyphenFits(t *testing.T) {
 		if ranges.Lines[0].SoftBreak != wantSoft {
 			t.Fatalf("width %v first line SoftBreak = %v, want %v", tc.width, ranges.Lines[0].SoftBreak, wantSoft)
 		}
+	}
+}
+
+func TestAppendWordRunKeepsEmptyPairsIntact(t *testing.T) {
+	cases := []struct {
+		name      string
+		input     string
+		maxWidth  float64
+		wantLines []string
+	}{
+		{
+			name:      "css functions sentence single line",
+			input:     "Sticky header, oklch() & color-mix() surfaces",
+			maxWidth:  99,
+			wantLines: []string{"Sticky header, oklch() & color-mix() surfaces"},
+		},
+		{
+			name:      "css functions sentence wrapped keeps empty parens intact",
+			input:     "Sticky header, oklch() & color-mix() surfaces",
+			maxWidth:  11,
+			wantLines: []string{"Sticky", "header,", "oklch() &", "color-mix()", "surfaces"},
+		},
+		{
+			name:      "word empty parens",
+			input:     "foo()",
+			maxWidth:  99,
+			wantLines: []string{"foo()"},
+		},
+		{
+			name:      "standalone empty parens",
+			input:     "()",
+			maxWidth:  99,
+			wantLines: []string{"()"},
+		},
+		{
+			name:      "nested parens around word",
+			input:     "((a))",
+			maxWidth:  99,
+			wantLines: []string{"((a))"},
+		},
+		{
+			name:      "nested empty parens after word",
+			input:     "foo(())",
+			maxWidth:  99,
+			wantLines: []string{"foo(())"},
+		},
+		{
+			name:      "word empty parens followed by word",
+			input:     "foo()bar",
+			maxWidth:  99,
+			wantLines: []string{"foo()bar"},
+		},
+		{
+			name:      "mixed brackets before word inside parens",
+			input:     "foo([]bar)",
+			maxWidth:  99,
+			wantLines: []string{"foo([]bar)"},
+		},
+		{
+			name:      "multiple bracket types separated by space",
+			input:     "a[] b{}",
+			maxWidth:  99,
+			wantLines: []string{"a[] b{}"},
+		},
+		{
+			name:      "intentional reversed parens stay reversed",
+			input:     ")(",
+			maxWidth:  99,
+			wantLines: []string{")("},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := LayoutText(
+				tc.input,
+				MonospaceMeasurer{Advance: 1},
+				"mono",
+				PrepareOptions{WhiteSpace: WhiteSpaceNormal},
+				LayoutOptions{MaxWidth: tc.maxWidth, LineHeight: 1},
+			)
+			if err != nil {
+				t.Fatalf("layout text: %v", err)
+			}
+
+			gotLines := lineTexts(result.Lines)
+			if !slices.Equal(gotLines, tc.wantLines) {
+				t.Errorf("line texts for %q (maxWidth=%v):\n got: %q\nwant: %q", tc.input, tc.maxWidth, gotLines, tc.wantLines)
+			}
+			assertMonotonicLineSpans(t, tc.input, result.Lines)
+
+			prepared := Prepare(tc.input, PrepareOptions{WhiteSpace: WhiteSpaceNormal})
+			assertMonotonicTokenSpans(t, tc.input, prepared.Tokens)
+		})
+	}
+}
+
+func assertMonotonicTokenSpans(t *testing.T, source string, tokens []Token) {
+	t.Helper()
+	runeTotal := len([]rune(source))
+	prevByte := 0
+	prevRune := 0
+	for i, tok := range tokens {
+		if tok.ByteStart < prevByte || tok.ByteEnd < tok.ByteStart || tok.ByteEnd > len(source) {
+			t.Fatalf("token %d (%q) invalid byte span [%d,%d) after %d (source len %d)",
+				i, tok.Text, tok.ByteStart, tok.ByteEnd, prevByte, len(source))
+		}
+		if tok.RuneStart < prevRune || tok.RuneEnd < tok.RuneStart || tok.RuneEnd > runeTotal {
+			t.Fatalf("token %d (%q) invalid rune span [%d,%d) after %d (source runes %d)",
+				i, tok.Text, tok.RuneStart, tok.RuneEnd, prevRune, runeTotal)
+		}
+		if tok.Kind == TokenWord {
+			if got := source[tok.ByteStart:tok.ByteEnd]; got != tok.Text {
+				t.Fatalf("token %d byte slice %q != token text %q", i, got, tok.Text)
+			}
+		}
+		prevByte = tok.ByteEnd
+		prevRune = tok.RuneEnd
+	}
+}
+
+func assertMonotonicLineSpans(t *testing.T, source string, lines []Line) {
+	t.Helper()
+	runeTotal := len([]rune(source))
+	prevByte := 0
+	prevRune := 0
+	for i, line := range lines {
+		if line.ByteStart < prevByte || line.ByteEnd < line.ByteStart || line.ByteEnd > len(source) {
+			t.Fatalf("line %d (%q) invalid byte span [%d,%d) after %d (source len %d)",
+				i, line.Text, line.ByteStart, line.ByteEnd, prevByte, len(source))
+		}
+		if line.RuneStart < prevRune || line.RuneEnd < line.RuneStart || line.RuneEnd > runeTotal {
+			t.Fatalf("line %d (%q) invalid rune span [%d,%d) after %d (source runes %d)",
+				i, line.Text, line.RuneStart, line.RuneEnd, prevRune, runeTotal)
+		}
+		slice := source[line.ByteStart:line.ByteEnd]
+		if got := strings.TrimRightFunc(slice, unicode.IsSpace); got != line.Text {
+			t.Fatalf("line %d trimmed byte slice %q (raw %q) != line text %q", i, got, slice, line.Text)
+		}
+		prevByte = line.ByteEnd
+		prevRune = line.RuneEnd
 	}
 }

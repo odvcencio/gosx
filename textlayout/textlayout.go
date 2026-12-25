@@ -595,14 +595,21 @@ func appendWordRunTokens(out []Token, text string, byteStart, runeStart int) []T
 		case lineEndProhibited(token.Text):
 			appendToPending(token)
 		case lineStartProhibited(token.Text):
+			if havePending {
+				if len(out) > 0 && out[len(out)-1].Kind == TokenWord {
+					out[len(out)-1].Text += pending.Text + token.Text
+					out[len(out)-1].ByteEnd = token.ByteEnd
+					out[len(out)-1].RuneEnd = token.RuneEnd
+					havePending = false
+					continue
+				}
+				appendToPending(token)
+				continue
+			}
 			if len(out) > 0 && out[len(out)-1].Kind == TokenWord {
 				out[len(out)-1].Text += token.Text
 				out[len(out)-1].ByteEnd = token.ByteEnd
 				out[len(out)-1].RuneEnd = token.RuneEnd
-				continue
-			}
-			if havePending {
-				appendToPending(token)
 				continue
 			}
 			emit(token, emitted)
