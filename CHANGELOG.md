@@ -67,6 +67,8 @@
   - A material with `SpecularAA` gets rougher where its normal turns fast, so highlights on small and curved parts don't flicker, as in the browser. Before, native scenes reported the field and left it out. The presets that set it look a little softer: `AnodizedMetalMaterial`, `CarPaintMaterial`, `CarbonFiberMaterial`, `CopperMaterial`, `GoldMaterial`, `JadeMaterial`, `MarbleMaterial`, `MatteClayMaterial`, `ObsidianMaterial` and `TitaniumMaterial`. `engine.RenderMaterial` has `SpecularAAVariance` and `SpecularAAThreshold`.
 - **Clear coat in the native renderer as in the browser (`render/bundle`, `scene/preview`):**
   - **This changes how existing native scenes look.** `Clearcoat` is a reflecting layer with its own `ClearcoatRoughness` now. Its highlight follows the light and it mirrors the surroundings. Before, a white spot faced the camera wherever the light was, and native scenes reported `ClearcoatRoughness` and left it out. `engine.RenderMaterial` has `ClearcoatRoughness`; zero is a polished coat.
+- **Sheen in the native renderer as in the browser (`render/bundle`, `scene/preview`):**
+  - **This changes how existing native scenes look.** `Sheen` is a layer of fibers with its own `SheenColor` and `SheenRoughness` now. It takes its light from the lights and the surroundings and dims what lies below. Before, the edge glowed in the base color even in the dark, and native scenes reported the two fields and left them out. `engine.RenderMaterial` has both fields.
 
 ### Fixed
 

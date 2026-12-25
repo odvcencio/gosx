@@ -62,9 +62,9 @@ const (
 	surfaceDrawn = " Color Texture Opacity Emissive EmissiveMap OcclusionMap OcclusionStrength Roughness RoughnessMap " +
 		"Metalness MetalnessMap ORMMap NormalMap HeightMap ParallaxScale AlphaCutoff Clearcoat Sheen Transmission " +
 		"Iridescence Anisotropy DepthWrite IOR SpecularIntensity SpecularIntensityMap SpecularColor SpecularColorMap RenderPass " +
-		"MaterialKind BlendMode EmissiveColor NormalScale DoubleSided SpecularAA ClearcoatRoughness "
+		"MaterialKind BlendMode EmissiveColor NormalScale DoubleSided SpecularAA ClearcoatRoughness SheenColor SheenRoughness "
 	surfaceIgnored = " SpecularFragmentGLSL SpecularFragmentWGSL ClearcoatRoughnessMap ClearcoatNormalMap " +
-		"ClearcoatNormalScale SheenColor SheenRoughness SheenColorMap SheenRoughnessMap TransmissionMap Dispersion " +
+		"ClearcoatNormalScale SheenColorMap SheenRoughnessMap TransmissionMap Dispersion " +
 		"Subsurface Thickness ThicknessMap AttenuationDistance AttenuationColor IridescenceIOR " +
 		"IridescenceThicknessMin IridescenceThicknessMax IridescenceThicknessMap AnisotropyRotation AnisotropyMap " +
 		"DiffuseTransmission DiffuseTransmissionColor DiffuseTransmissionMap DiffuseTransmissionColorMap NeuralBRDF " +

@@ -750,7 +750,7 @@ func materialFromObject(o scene.ObjectIR) engine.RenderMaterial {
 	return newMaterial(withSpecularAA(o.SpecularAA, engine.RenderMaterial{
 		Kind: o.MaterialKind, Color: o.Color, Texture: o.Texture, Wireframe: boolValue(o.Wireframe),
 		BlendMode: o.BlendMode, RenderPass: o.RenderPass, Roughness: o.Roughness, Metalness: o.Metalness,
-		Clearcoat: o.Clearcoat, ClearcoatRoughness: o.ClearcoatRoughness, Sheen: o.Sheen, Transmission: o.Transmission,
+		Clearcoat: o.Clearcoat, ClearcoatRoughness: o.ClearcoatRoughness, Sheen: o.Sheen, SheenColor: o.SheenColor, SheenRoughness: o.SheenRoughness, Transmission: o.Transmission,
 		Iridescence: o.Iridescence, Anisotropy: o.Anisotropy,
 		IOR: o.IOR, SpecularIntensity: o.SpecularIntensity, SpecularColor: o.SpecularColor,
 		NormalMap: o.NormalMap, RoughnessMap: o.RoughnessMap, MetalnessMap: o.MetalnessMap, EmissiveMap: o.EmissiveMap,
@@ -771,7 +771,7 @@ func materialFromInstance(m scene.InstancedMeshIR) engine.RenderMaterial {
 	return newMaterial(withSpecularAA(m.SpecularAA, engine.RenderMaterial{
 		Kind: m.MaterialKind, Color: m.Color, Texture: m.Texture, Wireframe: boolValue(m.Wireframe),
 		BlendMode: m.BlendMode, RenderPass: m.RenderPass, Roughness: m.Roughness, Metalness: m.Metalness,
-		Clearcoat: m.Clearcoat, ClearcoatRoughness: m.ClearcoatRoughness, Sheen: m.Sheen, Transmission: m.Transmission,
+		Clearcoat: m.Clearcoat, ClearcoatRoughness: m.ClearcoatRoughness, Sheen: m.Sheen, SheenColor: m.SheenColor, SheenRoughness: m.SheenRoughness, Transmission: m.Transmission,
 		Iridescence: m.Iridescence, Anisotropy: m.Anisotropy,
 		IOR: m.IOR, SpecularIntensity: m.SpecularIntensity, SpecularColor: m.SpecularColor,
 		NormalMap: m.NormalMap, RoughnessMap: m.RoughnessMap, MetalnessMap: m.MetalnessMap, EmissiveMap: m.EmissiveMap,

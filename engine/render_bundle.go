@@ -258,17 +258,20 @@ type RenderMaterial struct {
 	Texture string `json:"texture,omitempty"`
 	// AlphaCutoff discards a surface or shadow fragment when texture alpha
 	// times opacity falls below the threshold. Zero disables the test.
-	AlphaCutoff       float64     `json:"alphaCutoff,omitempty"`
-	Opacity           float64     `json:"opacity,omitempty"`
-	Wireframe         bool        `json:"wireframe,omitempty"`
-	BlendMode         string      `json:"blendMode,omitempty"`
-	RenderPass        string      `json:"renderPass,omitempty"`
-	ShaderData        []float64   `json:"shaderData,omitempty"`
-	Emissive          float64     `json:"emissive,omitempty"`
-	Roughness         float64     `json:"roughness,omitempty"`
-	Metalness         float64     `json:"metalness,omitempty"`
-	Clearcoat         float64     `json:"clearcoat,omitempty"`
-	Sheen             float64     `json:"sheen,omitempty"`
+	AlphaCutoff float64   `json:"alphaCutoff,omitempty"`
+	Opacity     float64   `json:"opacity,omitempty"`
+	Wireframe   bool      `json:"wireframe,omitempty"`
+	BlendMode   string    `json:"blendMode,omitempty"`
+	RenderPass  string    `json:"renderPass,omitempty"`
+	ShaderData  []float64 `json:"shaderData,omitempty"`
+	Emissive    float64   `json:"emissive,omitempty"`
+	Roughness   float64   `json:"roughness,omitempty"`
+	Metalness   float64   `json:"metalness,omitempty"`
+	Clearcoat   float64   `json:"clearcoat,omitempty"`
+	Sheen       float64   `json:"sheen,omitempty"`
+	// SheenColor is linear and white by default. SheenRoughness is 0.5 by default.
+	SheenColor        *[3]float64 `json:"sheenColor,omitempty"`
+	SheenRoughness    *float64    `json:"sheenRoughness,omitempty"`
 	Transmission      float64     `json:"transmission,omitempty"`
 	Iridescence       float64     `json:"iridescence,omitempty"`
 	Anisotropy        float64     `json:"anisotropy,omitempty"`

@@ -140,12 +140,6 @@ var litSharedConstants = []litConstantRow{
 		pattern: `coatRoughness\) \* Fc, ([0-9.]+)\)`,
 	},
 	{
-		id:      "sheen-gain",
-		effect:  "A fabric loses or gains brightness at its silhouette.",
-		value:   sheenGain,
-		pattern: `color = color \+ baseColor \* velvet \* ([0-9.]+);`,
-	},
-	{
 		id:      "iridescence-phase-green",
 		effect:  "An iridescent surface shows a different hue at the same angle.",
 		value:   iridescencePhaseGreen,
@@ -451,12 +445,6 @@ func TestLitProgramConstantGuardsDetectMutation(t *testing.T) {
 			from:    "max(coatRoughness, 0.06)",
 			to:      "max(coatRoughness, 0.01)",
 			wantRow: "coat-roughness-floor",
-		},
-		{
-			name:    "the shader lowers the sheen gain",
-			from:    "color = color + baseColor * velvet * 0.55;",
-			to:      "color = color + baseColor * velvet * 0.25;",
-			wantRow: "sheen-gain",
 		},
 		{
 			name:    "the shader moves the iridescence frequency",

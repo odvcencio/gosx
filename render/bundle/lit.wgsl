@@ -45,6 +45,7 @@ struct Material {
   emissionColor  : vec4<f32>, // rgb = authored emissive color, w = 1 when there is one
   rimLight       : vec4<f32>, // rgb = linear color times strength, w = power
   specularAA     : vec4<f32>, // x = variance, y = threshold, z = clear coat roughness, w free
+  sheen          : vec4<f32>, // rgb = linear color times strength, w = roughness
 };
 
 @group(0) @binding(0) var<uniform> scene             : Scene;
@@ -350,6 +351,50 @@ fn coatLobe(N : vec3<f32>, V : vec3<f32>, L : vec3<f32>, H : vec3<f32>, NdotL : 
   var weight = 0.0;
   if (NdotL > 0.0001) { weight = min(nl / max(NdotL, 0.01), 4.0); }
   return distributionGGX(dot(N, H), roughness) * visibility * weight;
+}
+
+// fuzzLobe is the light that the fibers of a fabric throw back at a grazing
+// angle (Estevez and Kulla, "Production Friendly Microfacet Sheen BRDF", 2017).
+// towardView is fuzzLambda of NdotV.
+fn fuzzLobe(NdotH : f32, NdotV : f32, NdotL : f32, towardView : f32, roughness : f32) -> f32 {
+  let alpha = roughness * roughness;
+  let sin2h = max(1.0 - NdotH * NdotH, 0.0078125);
+  let D = (2.0 + 1.0 / alpha) * pow(sin2h, 0.5 / alpha) / 6.283185307179586;
+  let nv = max(NdotV, 0.0001);
+  let nl = max(NdotL, 0.0001);
+  return D / ((1.0 + towardView + fuzzLambda(nl, alpha)) * max(4.0 * nv * nl, 0.0001));
+}
+
+fn fuzzLambda(x : f32, alpha : f32) -> f32 {
+  if (x < 0.5) { return exp(fuzzCurve(x, alpha)); }
+  return exp(2.0 * fuzzCurve(0.5, alpha) - fuzzCurve(1.0 - x, alpha));
+}
+
+fn fuzzCurve(x : f32, alpha : f32) -> f32 {
+  let w = (1.0 - alpha) * (1.0 - alpha);
+  let a = mix(21.5473, 25.3245, w);
+  let b = mix(3.82987, 3.32435, w);
+  let c = mix(0.19823, 0.16801, w);
+  let d = mix(-1.97760, -1.27393, w);
+  let e = mix(-4.32054, -4.85967, w);
+  return a / (1.0 + b * pow(max(x, 0.0001), c)) + d * x + e;
+}
+
+// fuzzAlbedo is the share of the light that the fibers throw back in all.
+fn fuzzAlbedo(cosine : f32, roughness : f32) -> f32 {
+  let low = mix(0.008, 0.32, roughness * roughness);
+  let high = mix(0.92, 0.56, sqrt(roughness));
+  let away = 1.0 - clamp(cosine, 0.0, 1.0);
+  return clamp(low + (high - low) * pow(away, mix(5.0, 1.6, roughness)), 0.0, 1.0);
+}
+
+// fuzzSurroundings is the light around that the fibers throw back.
+fn fuzzSurroundings(N : vec3<f32>) -> vec3<f32> {
+  if (scene.envParams.w > 0.0) { return samplePanorama(N, scene.envParams.w - 1.0) * scene.envParams.x; }
+  if (scene.envParams.w < 0.0) {
+    return textureSampleLevel(irradianceTexture, envCubeSampler, rotateEnvY(N, scene.envParams.y), 0.0).rgb * scene.envParams.x;
+  }
+  return textureSampleLevel(envCubeTexture, envCubeSampler, rotateEnvY(N, scene.envParams.y), 0.0).rgb * scene.envParams.x * scene.envParams.z;
 }
 
 // coatReflection is the environment that the clear coat mirrors.
@@ -871,6 +916,17 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
     coatEdge = (0.04 * coatDFG.x + coatDFG.y) * coat;
   }
 
+  // Sheen: a layer of fibers over the surface, which gets the light that is left.
+  let fuzz = material.sheen.rgb;
+  let fuzzPeak = max(fuzz.r, max(fuzz.g, fuzz.b));
+  let fuzzRoughness = clamp(material.sheen.w, 0.07, 1.0);
+  var fuzzShare = 0.0;
+  var fuzzView = 0.0;
+  if (fuzzPeak > 0.0001) {
+    fuzzShare = fuzzAlbedo(NdotV, fuzzRoughness);
+    fuzzView = fuzzLambda(max(NdotV, 0.0001), fuzzRoughness * fuzzRoughness);
+  }
+
   // Direct light: one Cook-Torrance lobe per scene light.
   //
   // The array holds every authored light, in bundle order, so a scene lit by a
@@ -961,14 +1017,19 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
       shadow = sampleLocalShadow(light, in.worldPos);
     }
     let direct = (diffuse + specular) * radiance * NdotL * shadow;
+    var lit = direct;
+    if (fuzzPeak > 0.0001) {
+      lit = direct * (1.0 - fuzzPeak * max(fuzzShare, fuzzAlbedo(NdotL, fuzzRoughness)))
+        + fuzz * fuzzLobe(NdotH, NdotV, NdotL, fuzzView, fuzzRoughness) * radiance * NdotL * shadow;
+    }
     if (coat <= 0.0) {
-      directSum = directSum + direct;
+      directSum = directSum + lit;
       continue;
     }
     // The coat reflects first, and the surface below gets the rest.
     let Fc = (0.04 + 0.96 * pow(1.0 - VdotH, 5.0)) * coat;
     let coatLight = min(coatLobe(coatN, V, L, H, NdotL, coatRoughness) * Fc, 64.0);
-    directSum = directSum + direct * (1.0 - Fc) + coatLight * radiance * NdotL * shadow;
+    directSum = directSum + lit * (1.0 - Fc) + coatLight * radiance * NdotL * shadow;
   }
   // direct names the summed direct light. The per-light line above keeps the
   // exact expression the browser copy and the CPU oracle in
@@ -995,6 +1056,7 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   let envSpecular = textureSample(envCubeTexture, envCubeSampler, envReflect).rgb * F * (1.0 - roughness * 0.65);
   let cubeIBL = (cubeDiffuse + envSpecular) * scene.envParams.x * scene.envParams.z * ao;
   var color = direct + ambient + cubeIBL + emissive;
+  var around = ambient + cubeIBL;
   var imageLight = vec3<f32>(0.0);
   if (scene.envParams.w > 0.0) {
     imageLight = panoramaLight(N, V, NdotV, baseColor, metalness, roughness, F0, F90, specF0, specF90) * ao;
@@ -1002,16 +1064,16 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
     imageLight = bakedLight(N, V, baseColor, metalness, roughness, F0, F90, specF0, specF90, dfg) * ao;
   }
   color = color + imageLight;
+  around = around + imageLight;
+  if (fuzzPeak > 0.0001) {
+    let sheened = around * (1.0 - fuzzPeak * fuzzShare) + fuzz * fuzzShare * (envDiffuse + fuzzSurroundings(N)) * ao;
+    color = color + sheened - around;
+    around = sheened;
+  }
   if (coat > 0.0) {
     let mirrored = (envDiffuse + coatReflection(reflect(-V, coatN), coatRoughness)) * ao;
-    color = color + (mirrored - ambient - cubeIBL - imageLight) * coatEdge;
+    color = color + (mirrored - around) * coatEdge;
   }
-  // Sheen: add the velvet term instead of blending toward it. The earlier
-  // blend pulled the lit colour toward the velvet colour, so a fabric lost
-  // brightness and saturation as sheen rose.
-  let sheen = clamp(material.physicalParams.y, 0.0, 1.0);
-  let velvet = pow(1.0 - NdotV, 3.0) * sheen;
-  color = color + baseColor * velvet * 0.55;
   // Iridescence: take the phases and the frequency both browser renderers use.
   // The earlier constants swept one full turn (6.2831853 radians) across the
   // facing range, so the hue bands sat about 1.27 times wider apart.

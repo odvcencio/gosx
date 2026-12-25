@@ -303,7 +303,7 @@ func TestPhysicallyBasedMaterialFieldsReachThePixels(t *testing.T) {
 			mutate:   func(m *engine.RenderMaterial) { m.Sheen = 1 },
 			scene:    litSphereScene,
 			minDelta: 8,
-			why:      "the velvet term rises as the surface turns away, so the silhouette brightens",
+			why:      "fibers throw light back at a grazing angle, so the silhouette brightens",
 		},
 		{
 			feature:  "iridescence",

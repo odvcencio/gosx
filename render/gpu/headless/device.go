@@ -2460,6 +2460,7 @@ type materialState struct {
 	rimLight       [4]float32
 	specularAA     [2]float32
 	coatRoughness  float32
+	sheen          [4]float32
 	normalScale    float32
 	useVertexColor bool
 	// A specular tint map uses Material.emissive.rgb for unclamped dielectric
@@ -2467,7 +2468,6 @@ type materialState struct {
 	emissive [3]float32
 
 	clearcoat    float32
-	sheen        float32
 	transmission float32
 	iridescence  float32
 	anisotropy   float32
@@ -2582,6 +2582,9 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 				state.specularAA = [2]float32{readFloat32At(data, offset+160), readFloat32At(data, offset+164)}
 				state.coatRoughness = readFloat32At(data, offset+168)
 			}
+			if len(data)-offset >= 192 {
+				state.sheen = readVec4At(data, offset+176)
+			}
 			state.hasNormalMap = readFloat32At(data, offset+52) >= 0.5
 			state.hasRoughMap = readFloat32At(data, offset+56) >= 0.5
 			state.hasMetalMap = readFloat32At(data, offset+60) >= 0.5
@@ -2593,7 +2596,6 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 			}
 			state.occlusionStrength = clamp01f(readFloat32At(data, offset+104))
 			state.clearcoat = readFloat32At(data, offset+80)
-			state.sheen = readFloat32At(data, offset+84)
 			state.transmission = readFloat32At(data, offset+88)
 			state.iridescence = readFloat32At(data, offset+92)
 			state.anisotropy = readFloat32At(data, offset+96)
@@ -3343,8 +3345,6 @@ const (
 	// coatRoughnessFloor and coatLightLimit bound the highlight of the clear coat.
 	coatRoughnessFloor = float32(0.06)
 	coatLightLimit     = float32(64)
-	// sheenGain scales the velvet term.
-	sheenGain = float32(0.55)
 	// iridescencePhaseGreen, iridescencePhaseBlue and iridescenceFrequency set
 	// the hue sweep. iridescenceTintBase and iridescenceTintGain set its depth.
 	iridescencePhaseGreen = float32(2.1)
@@ -3384,6 +3384,7 @@ const (
 func (p *litProgram) directLight(
 	f fragment,
 	coat clearCoat,
+	fuzz *fabricSheen,
 	N, V, baseColor, f0 [3]float32,
 	f90 float32,
 	dielectricF0 [3]float32,
@@ -3464,6 +3465,11 @@ func (p *litProgram) directLight(
 		} else if light.firstMap > 0 {
 			shadow = p.lighting.sampleLocalShadow(light, f.world)
 		}
+		sheenScale, sheenLight := float32(1), float32(0)
+		if fuzz.peak > 0 && NdotL > 0 {
+			sheenScale = 1 - float32(fuzz.peak*max(fuzz.share, fuzz.albedo(NdotL)))
+			sheenLight = fuzz.lobe(NdotH, NdotV, NdotL)
+		}
 		coatFresnel, coatLight := float32(0), float32(0)
 		if coat.strength > 0 {
 			coatFresnel, coatLight = coat.light(V, L, H, NdotL, VdotH)
@@ -3479,7 +3485,7 @@ func (p *litProgram) directLight(
 			// The falloff rides in the radiance, exactly as litWGSL puts it
 			// there, so the direct term is the same product in both copies.
 			radiance := float32(light.color[i] * light.intensity * attenuation)
-			sum[i] += float32((float32((diffuse+specular)*(1-coatFresnel)) + coatLight) * radiance * NdotL * shadow)
+			sum[i] += float32((float32((float32((diffuse+specular)*sheenScale)+float32(fuzz.color[i]*sheenLight))*(1-coatFresnel)) + coatLight) * radiance * NdotL * shadow)
 		}
 	}
 	return sum
@@ -3666,8 +3672,10 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 		coat.normal = scaleVec3(coat.normal, -1)
 	}
 
+	fuzz := newFabricSheen(m.sheen, NdotV)
+
 	// Direct light: one Cook-Torrance lobe per scene light, summed.
-	direct := p.directLight(f, coat, N, V, baseColor, f0, f90, specF0, specF90, metalness, roughness, NdotV, scatteringEnergy(f0, dfg))
+	direct := p.directLight(f, coat, &fuzz, N, V, baseColor, f0, f90, specF0, specF90, metalness, roughness, NdotV, scatteringEnergy(f0, dfg))
 
 	// Environment ambient: three independent terms, each gated by its own
 	// intensity only. The sky and ground intensities arrive premultiplied into
@@ -3710,6 +3718,13 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 		}
 	}
 
+	if fuzz.peak > 0 {
+		light := l.sheenSurroundings(N)
+		for i := range color {
+			around := color[i] - direct[i]
+			color[i] += float32(fuzz.color[i]*fuzz.share*(envDiffuse[i]+light[i])*ao) - float32(around*fuzz.peak*fuzz.share)
+		}
+	}
 	if coat.strength > 0 {
 		// Only the light around is left to coat: directLight coated its own.
 		mirrored := l.coatReflection(reflect3(V, coat.normal), coat.roughness)
@@ -3722,15 +3737,6 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 
 	// The emissive term is added after the light, so a dark face still glows.
 	color = add3(color, emissive)
-
-	// Sheen: the velvet edge of a fabric, added rather than blended.
-	if sheen := clamp01f(m.sheen); sheen > 0 {
-		facing := 1 - NdotV
-		velvet := float32(facing * facing * facing * sheen)
-		for i := 0; i < 3; i++ {
-			color[i] += float32(baseColor[i] * velvet * sheenGain)
-		}
-	}
 
 	// Iridescence: a thin-film hue sweep that grows toward the silhouette.
 	if iridescence := clamp01f(m.iridescence); iridescence > 0 {

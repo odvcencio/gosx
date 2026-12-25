@@ -311,7 +311,7 @@ var litSharedTerms = []sharedTerm{
 	{
 		id:     "clearcoat-energy",
 		effect: "A coated surface reflects more light than arrives on one backend, because the coat doesn't dim what lies below.",
-		goPat:  `directSum \+ direct \* \(1\.0 - Fc\) \+ coatLight \* radiance \* NdotL \* shadow;`,
+		goPat:  `directSum \+ lit \* \(1\.0 - Fc\) \+ coatLight \* radiance \* NdotL \* shadow;`,
 		jsPat:  `return GosxLit\(base \* \(1\.0 - Fc\) \+ coat, specOut \* \(1\.0 - Fc\) \+ coat\);`,
 	},
 	{
@@ -319,6 +319,18 @@ var litSharedTerms = []sharedTerm{
 		effect: "A clear coat mirrors more of its surroundings on one backend.",
 		goPat:  `coatEdge = \(0\.04 \* coatDFG\.x \+ coatDFG\.y\) \* coat;`,
 		jsPat:  `let Ec = \(0\.04 \* dfg\.x \+ dfg\.y\) \* layer\.coat;`,
+	},
+	{
+		id:     "sheen-lobe",
+		effect: "Fabric loses its bright edge on one backend, or glows more than the light allows.",
+		goPat:  `direct \* \(1\.0 - fuzzPeak \* max\(fuzzShare, fuzzAlbedo\(NdotL, fuzzRoughness\)\)\)\s*\+ fuzz \* fuzzLobe\(`,
+		jsPat:  `let sheenScale = 1\.0 - sheenPeak \* max\(gosxSheenAlbedo\(NdotV, gosxSheenRoughness\), gosxSheenAlbedo\(NdotL, gosxSheenRoughness\)\);`,
+	},
+	{
+		id:     "sheen-distribution",
+		effect: "The bright edge of fabric is wider on one backend.",
+		goPat:  `\(2\.0 \+ 1\.0 / alpha\) \* pow\(sin2h, 0\.5 / alpha\) / 6\.283185307179586`,
+		jsPat:  `\(2\.0 \+ invR\) \* pow\(sin2h, invR \* 0\.5\) / \(2\.0 \* PI\)`,
 	},
 	{
 		// Closed from litDivergentTerms. It follows Fdez-Aguera 2019. The
@@ -916,20 +928,13 @@ var litDivergentTerms = []divergentTerm{
 		jsLine:  "color = color + transmission * (vec3f(1.0) - Ft) * volumeTransmission(in.worldPos, N, V, roughness, volumePathLength);",
 	},
 	// Closed rows specular-geometry-term and specular-denominator were moved to litSharedTerms (specular-visibility-correlated),
-	// and so were clearcoat-lobe and clearcoat-energy.
+	// and so were clearcoat-lobe, clearcoat-energy and sheen-lobe.
 	{
 		id:      "anisotropy-lobe",
 		effect:  "Brushed/anisotropic specular highlights stretch asymmetrically in browser WebGPU while native stays isotropic with scaled roughness.",
 		verdict: "Keep the browser form. Browser WebGPU uses Burley/Heitz tangent-frame anisotropic GGX (gosxAnisotropicGGX); native lit.go scales scalar roughness by 0.28 because its vertex format has no tangent attribute.",
 		goLine:  "roughness = clamp(roughness * (1.0 - abs(anisotropy) * 0.28), 0.04, 1.0);",
 		jsLine:  "let at = max(mix(a, 1.0, s * s), 0.0016);",
-	},
-	{
-		id:      "sheen-lobe",
-		effect:  "Fabric sheen grazes with Charlie/Estevez-Kulla microflake scattering in browser WebGPU instead of a view-facing pow3 tint.",
-		verdict: "Keep the browser form. Browser WebGPU evaluates gosxSheenLobe with directional albedo conservation; native lit.go uses a pow(1 - NdotV, 3) * 0.55 approximation.",
-		goLine:  "color = color + baseColor * velvet * 0.55;",
-		jsLine:  "let sheenSpec = gosxSheenLobe(N, V, L, gosxSheenColor, gosxSheenRoughness);",
 	},
 	{
 		id:      "iridescence-lobe",
@@ -1317,8 +1322,8 @@ var litSharedGuardMutations = []litGuardMutation{
 	{
 		name:    "native renderer adds the clear coat on top of the base",
 		side:    "go",
-		from:    "directSum = directSum + direct * (1.0 - Fc) + coatLight * radiance * NdotL * shadow;",
-		to:      "directSum = directSum + direct + coatLight * radiance * NdotL * shadow;",
+		from:    "directSum = directSum + lit * (1.0 - Fc) + coatLight * radiance * NdotL * shadow;",
+		to:      "directSum = directSum + lit + coatLight * radiance * NdotL * shadow;",
 		wantRow: "clearcoat-energy",
 	},
 	{
@@ -1329,6 +1334,27 @@ var litSharedGuardMutations = []litGuardMutation{
 		wantRow: "clearcoat-reflection",
 	},
 
+	{
+		name:    "native renderer adds sheen without dimming what lies below",
+		side:    "go",
+		from:    "direct * (1.0 - fuzzPeak * max(fuzzShare, fuzzAlbedo(NdotL, fuzzRoughness)))",
+		to:      "direct",
+		wantRow: "sheen-lobe",
+	},
+	{
+		name:    "browser adds sheen without dimming what lies below",
+		side:    "js",
+		from:    "let sheenScale = 1.0 - sheenPeak * max(gosxSheenAlbedo(NdotV, gosxSheenRoughness), gosxSheenAlbedo(NdotL, gosxSheenRoughness));",
+		to:      "let sheenScale = 1.0;",
+		wantRow: "sheen-lobe",
+	},
+	{
+		name:    "native renderer widens the edge of fabric",
+		side:    "go",
+		from:    "pow(sin2h, 0.5 / alpha)",
+		to:      "pow(sin2h, 0.25 / alpha)",
+		wantRow: "sheen-distribution",
+	},
 	// The mutations below cover the rows the scene light array added. Each one
 	// breaks a light term on one backend only, which is exactly how a scene
 	// starts shading differently under server side rendering than in a browser.
@@ -1462,20 +1488,6 @@ var litDivergentGuardMutations = []litGuardMutation{
 		from:    "let at = max(mix(a, 1.0, s * s), 0.0016);",
 		to:      "let at = max(a, 0.0016);",
 		wantRow: "anisotropy-lobe",
-	},
-	{
-		name:    "native renderer reverts sheen to blend without updating the ledger",
-		side:    "go",
-		from:    "color = color + baseColor * velvet * 0.55;",
-		to:      "color = mix(color, color + baseColor * velvet, sheen * 0.35);",
-		wantRow: "sheen-lobe",
-	},
-	{
-		name:    "browser drops Charlie sheen lobe without updating the ledger",
-		side:    "js",
-		from:    "let sheenSpec = gosxSheenLobe(N, V, L, gosxSheenColor, gosxSheenRoughness);",
-		to:      "let sheenSpec = vec3f(0.0);",
-		wantRow: "sheen-lobe",
 	},
 	{
 		name:    "native renderer changes iridescence curve without updating the ledger",

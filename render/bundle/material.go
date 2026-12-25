@@ -48,6 +48,8 @@ type materialFingerprint struct {
 	specularAA [2]float32
 	// coatRoughness is the roughness of the clear coat, or zero without one.
 	coatRoughness float32
+	// sheen is the fabric layer: a linear color times its strength, and its roughness.
+	sheenLayer [4]float32
 	// textureURL: "" means no texture; the fallback 1×1 white is bound so
 	// the bind group layout stays static.
 	textureURL string
@@ -165,9 +167,10 @@ type materialResources struct {
 }
 
 // materialUniformSize is the std140-aligned size of the WGSL Material struct.
-// Eleven vec4 records = 176 bytes (baseColor + pbrParams + emissive + two
-// texture-flag vectors + two physical-material vectors + one specular vector).
-const materialUniformSize = 176
+// Twelve vec4 records = 192 bytes (baseColor + pbrParams + emissive + two
+// texture-flag vectors + two physical-material vectors + specularParams +
+// emissionColor + rimLight + specularAA + sheen).
+const materialUniformSize = 192
 
 // resolveMaterialFingerprint picks the effective material for one instanced
 // mesh. Lookup prefers materials[MaterialIndex]; out-of-range or missing
@@ -360,6 +363,7 @@ func materialFromRender(mat engine.RenderMaterial) materialFingerprint {
 		}
 	}
 	fp.rim = rimLight(mat)
+	fp.sheenLayer = sheenLayer(mat)
 	if fp.clearcoat > 0 && mat.ClearcoatRoughness > 0 {
 		fp.coatRoughness = float32(min(mat.ClearcoatRoughness, 1))
 	}
@@ -426,6 +430,30 @@ func rimLight(mat engine.RenderMaterial) (rim [4]float32) {
 		rim[3] = max(power, 0.0001)
 	}
 	return rim
+}
+
+// sheenLayer returns zeros for a material without sheen. A color alone counts as
+// full sheen, as in the browser.
+func sheenLayer(mat engine.RenderMaterial) (layer [4]float32) {
+	strength := clamp01f(float32(mat.Sheen))
+	color := [3]float64{1, 1, 1}
+	if c := mat.SheenColor; c != nil && c[0] >= 0 && c[1] >= 0 && c[2] >= 0 && max(c[0], c[1], c[2]) <= math.MaxFloat32 {
+		color = *c
+		if strength == 0 {
+			strength = 1
+		}
+	}
+	if strength == 0 {
+		return layer
+	}
+	for i, channel := range color {
+		layer[i] = float32(channel) * strength
+	}
+	layer[3] = 0.5
+	if r := mat.SheenRoughness; r != nil && *r == *r {
+		layer[3] = clamp01f(float32(*r))
+	}
+	return layer
 }
 
 // effectiveDielectricSpecular folds the authored specular intensity and
@@ -685,6 +713,7 @@ func validEmissionColor(color [4]float32) bool {
 //	128..144 emissionColor vec4 (authored emissive rgb, 1 when there is one)
 //	144..160 rimLight vec4 (linear rgb times strength, power)
 //	160..176 specularAA vec4 (variance, threshold, coat roughness, one free lane)
+//	176..192 sheen vec4 (linear rgb times strength, roughness)
 func materialUniformBytes(fp materialFingerprint) []byte {
 	useVertex := float32(0)
 	if fp.useVertexColor {
@@ -723,6 +752,8 @@ func materialUniformBytes(fp materialFingerprint) []byte {
 		fp.rim[0], fp.rim[1], fp.rim[2], fp.rim[3],
 		// specularAA (variance, threshold), coat roughness
 		fp.specularAA[0], fp.specularAA[1], fp.coatRoughness, 0,
+		// sheen (rgb, roughness)
+		fp.sheenLayer[0], fp.sheenLayer[1], fp.sheenLayer[2], fp.sheenLayer[3],
 	}
 	out := make([]byte, materialUniformSize)
 	copy(out[:len(values)*4], float32sToBytes(values))
