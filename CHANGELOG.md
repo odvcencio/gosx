@@ -115,6 +115,8 @@
   - `RimStrength`, `RimColor` and `RimPower` of a mesh now draw in the browser on WebGL2 and WebGPU. The fields reached the page but got lost before the shaders, so only models with a material override showed a rim. A scene that sets `RimStrength` looks different.
 - **First color of a `CanvasBoard` (`client/js`):**
   - Rectangles in the first color that a board uses were painted grey (`#888888`) by the default 2D painter. They have their own color now.
+- **Black meshes in large pictures with `VisBufferConfig.TileClassify` (`client/runtime/scene3d`):**
+  - In a picture of more than 65,535 tiles of 8 by 8 pixels, about 2720 by 1540, a material that covered most of it was not drawn, because WebGPU allows no more workgroups in a row. That takes a raised `Props.MaxPixels` and a raised `PostFX.MaxPixels`.
 - **Virtual shadow maps that follow the camera (`client/runtime/scene3d`):**
   - With `VSMConfig.ClipmapLevels`, the finest shadows are around the camera. Before, they were always around the middle of the world, so shadows elsewhere stayed coarse.
   - With `StaticPageCache`, a moving camera draws only the pages that come into view. Before, a pool with too few pages drew some of them again in every frame, even for a still camera.

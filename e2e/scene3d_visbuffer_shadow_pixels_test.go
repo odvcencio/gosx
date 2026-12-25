@@ -63,12 +63,19 @@ func visShadowScene(t *testing.T, castShadow bool, feature map[string]any) map[s
 
 const recordWGPUErrors = recordPassLabels + `
 	window.__wgpuErrors = [];
+	window.__wgpuTextureSizes = {}; // of the latest texture with each label
 	if (typeof GPUAdapter !== "undefined") {
 		const request = GPUAdapter.prototype.requestDevice;
 		GPUAdapter.prototype.requestDevice = async function(...args) {
 			const device = await request.apply(this, args);
 			window.__wgpuDevice = device;
 			device.addEventListener("uncapturederror", (ev) => window.__wgpuErrors.push(String(ev.error && ev.error.message)));
+			const createTexture = device.createTexture;
+			device.createTexture = function(descriptor) {
+				const texture = createTexture.call(this, descriptor);
+				window.__wgpuTextureSizes[texture.label] = [texture.width, texture.height];
+				return texture;
+			};
 			return device;
 		};
 	}

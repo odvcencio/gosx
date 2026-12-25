@@ -107,7 +107,12 @@ func rockScene(t *testing.T, camera scene.PerspectiveCamera, vis *scene.VisBuffe
 
 func materialScene(t *testing.T, material scene.Material, camera scene.PerspectiveCamera, vis *scene.VisBufferConfig, nodes ...scene.Node) map[string]any {
 	t.Helper()
-	raw, err := json.Marshal(materialProps(material, camera, vis, nodes...))
+	return propsMap(t, materialProps(material, camera, vis, nodes...))
+}
+
+func propsMap(t *testing.T, props scene.Props) map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(props)
 	if err != nil {
 		t.Fatal(err)
 	}

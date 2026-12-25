@@ -88,8 +88,11 @@ test("dispatch-args shader writes indirect dispatch triples from compacted count
   const wgsl = visBufferTileDispatchArgsWGSL();
   assert.match(wgsl, /var<storage, read_write> materialCounts: array<atomic<u32>>/);
   assert.match(wgsl, /atomicLoad\(&materialCounts\[materialId\]\)/);
-  assert.match(wgsl, /dispatchArgs\[base\] = count/);
-  assert.match(wgsl, /dispatchArgs\[base \+ 1u\] = 1u/);
+  // One row as long as a device takes it, because shaders from outside read the
+  // place in the list from the first number alone.
+  assert.match(wgsl, /rows = select\(1u, \(count \+ 255u\) \/ 256u, count > 65535u\)/);
+  assert.match(wgsl, /dispatchArgs\[base\] = select\(count, 256u, rows > 1u\)/);
+  assert.match(wgsl, /dispatchArgs\[base \+ 1u\] = rows/);
   assert.match(wgsl, /dispatchArgs\[base \+ 2u\] = 1u/);
   assert.match(wgsl, /materialOffset \+ copiedTiles/);
 });
