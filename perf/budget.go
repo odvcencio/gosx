@@ -18,8 +18,10 @@ type BudgetFile struct {
 
 // BudgetProfile is a named set of perf assertions.
 type BudgetProfile struct {
-	Description string   `json:"description,omitempty"`
-	Assertions  []string `json:"assertions"`
+	Description        string   `json:"description,omitempty"`
+	Backend            string   `json:"backend,omitempty"`
+	FailOnInconclusive bool     `json:"failOnInconclusive,omitempty"`
+	Assertions         []string `json:"assertions"`
 }
 
 // BudgetRoute applies a profile and optional extra assertions to one route.
@@ -46,6 +48,11 @@ type BudgetPageResult struct {
 	// that drew the page, so a gate log shows what the runner rendered with.
 	Renderer string `json:"renderer,omitempty"`
 	Backend  string `json:"backend,omitempty"`
+	// ExpectedBackend is the pinned backend required by the matched profile,
+	// if any. BackendMismatch is true when a measured Scene3D backend does not
+	// match ExpectedBackend without renderer recovery.
+	ExpectedBackend string `json:"expectedBackend,omitempty"`
+	BackendMismatch bool   `json:"backendMismatch,omitempty"`
 	// Recovery names a renderer recovery that happened while the page was
 	// measured (see RendererRecovery). When it is set and an assertion
 	// fails, the page is Inconclusive instead of failed.
@@ -123,12 +130,17 @@ func EvaluateBudgetWithOptions(report *Report, budget *BudgetFile, forceProfile 
 	result := BudgetCheckResult{Passed: true}
 	for i := range pages {
 		page := pages[i]
-		profileName, expressions, err := budgetExpressionsForPage(budget, page.URL, forceProfile)
+		profileName, profile, expressions, err := budgetProfileForPage(budget, page.URL, forceProfile)
 		if err != nil {
 			return BudgetCheckResult{}, err
 		}
+		expectedBackend, err := NormalizeBackend(profile.Backend)
+		if err != nil {
+			return BudgetCheckResult{}, fmt.Errorf("profile %q: %w", profileName, err)
+		}
 		pageResult := evalBudgetPage(page, profileName, expressions)
 		pageResult.Renderer, pageResult.Backend = pageRenderer(page)
+		pageResult.ExpectedBackend = expectedBackend
 		pageResult.Recovery = RendererRecovery(page)
 		if pageResult.Recovery != "" {
 			applyFallbackByteAdjustment(&pageResult, page)
@@ -137,7 +149,11 @@ func EvaluateBudgetWithOptions(report *Report, budget *BudgetFile, forceProfile 
 		if !pageResult.Passed && pageResult.Recovery != "" {
 			exemptRecoveredMeasurements(&pageResult)
 		}
-		if opts.FailOnInconclusive && pageResult.Inconclusive {
+		if expectedBackend != "" && pageResult.Backend != "" && !backendMatches(expectedBackend, pageResult.Backend) && pageResult.Recovery == "" {
+			pageResult.BackendMismatch = true
+			pageResult.Passed = false
+		}
+		if (opts.FailOnInconclusive || profile.FailOnInconclusive) && pageResult.Inconclusive {
 			pageResult.Passed = false
 		}
 		if !pageResult.Passed {
@@ -168,8 +184,15 @@ func FormatBudgetResult(result BudgetCheckResult) string {
 			profile = "custom"
 		}
 		b.WriteString(fmt.Sprintf("\n  %s  profile=%s  %s\n", page.URL, profile, pageStatus))
-		if page.Renderer != "" || page.Backend != "" || page.Recovery != "" {
-			b.WriteString(fmt.Sprintf("    renderer %q backend=%s recovery=%s\n", page.Renderer, orNone(page.Backend), orNone(page.Recovery)))
+		if page.Renderer != "" || page.Backend != "" || page.Recovery != "" || page.ExpectedBackend != "" {
+			if page.ExpectedBackend != "" {
+				b.WriteString(fmt.Sprintf("    renderer %q backend=%s expected=%s recovery=%s\n", page.Renderer, orNone(page.Backend), page.ExpectedBackend, orNone(page.Recovery)))
+			} else {
+				b.WriteString(fmt.Sprintf("    renderer %q backend=%s recovery=%s\n", page.Renderer, orNone(page.Backend), orNone(page.Recovery)))
+			}
+		}
+		if page.BackendMismatch {
+			b.WriteString(fmt.Sprintf("    fail: measured backend %s does not match pinned profile backend %s\n", orNone(page.Backend), page.ExpectedBackend))
 		}
 		if page.Inconclusive && page.StallReason != "" {
 			b.WriteString(fmt.Sprintf("    inconclusive: collection timed out while the renderer was stalled (%s), so this page has no measurements\n", page.StallReason))
@@ -322,26 +345,43 @@ func reportPages(report *Report) []PageReport {
 	return nil
 }
 
-func budgetExpressionsForPage(budget *BudgetFile, pageURL string, forceProfile string) (string, []string, error) {
+func budgetProfileForPage(budget *BudgetFile, pageURL string, forceProfile string) (string, BudgetProfile, []string, error) {
 	if forceProfile != "" {
 		profile, ok := budget.Profiles[forceProfile]
 		if !ok {
-			return "", nil, fmt.Errorf("unknown budget profile %q", forceProfile)
+			return "", BudgetProfile{}, nil, fmt.Errorf("unknown budget profile %q", forceProfile)
 		}
-		return forceProfile, append([]string(nil), profile.Assertions...), nil
+		return forceProfile, profile, append([]string(nil), profile.Assertions...), nil
 	}
 
 	if route, ok := matchBudgetRoute(budget.Routes, pageURL); ok {
-		return expressionsForRoute(budget, route)
+		var profile BudgetProfile
+		if route.Profile != "" {
+			var exists bool
+			profile, exists = budget.Profiles[route.Profile]
+			if !exists {
+				return "", BudgetProfile{}, nil, fmt.Errorf("unknown budget profile %q for route %q", route.Profile, route.URL)
+			}
+		}
+		name, expressions, err := expressionsForRoute(budget, route)
+		if err != nil {
+			return "", BudgetProfile{}, nil, err
+		}
+		return name, profile, expressions, nil
 	}
 	if budget.DefaultProfile == "" {
-		return "", nil, fmt.Errorf("no budget route matched %q and no defaultProfile is set", pageURL)
+		return "", BudgetProfile{}, nil, fmt.Errorf("no budget route matched %q and no defaultProfile is set", pageURL)
 	}
 	profile, ok := budget.Profiles[budget.DefaultProfile]
 	if !ok {
-		return "", nil, fmt.Errorf("unknown defaultProfile %q", budget.DefaultProfile)
+		return "", BudgetProfile{}, nil, fmt.Errorf("unknown defaultProfile %q", budget.DefaultProfile)
 	}
-	return budget.DefaultProfile, append([]string(nil), profile.Assertions...), nil
+	return budget.DefaultProfile, profile, append([]string(nil), profile.Assertions...), nil
+}
+
+func budgetExpressionsForPage(budget *BudgetFile, pageURL string, forceProfile string) (string, []string, error) {
+	name, _, expressions, err := budgetProfileForPage(budget, pageURL, forceProfile)
+	return name, expressions, err
 }
 
 func expressionsForRoute(budget *BudgetFile, route BudgetRoute) (string, []string, error) {

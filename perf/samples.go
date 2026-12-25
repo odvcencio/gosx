@@ -251,6 +251,8 @@ func sampleTimings(s *Scenario, report *Report, n int, run func(*Scenario) (*Rep
 		for k := 1; k < n; k++ {
 			extra := *s
 			extra.URLs = []string{page.URL}
+			extra.Backend = s.backendForURL(page.URL)
+			extra.RouteBackends = nil
 			extra.Coverage = false
 			extra.Interactions = nil
 			extra.RecordPath, extra.TracePath, extra.HeapSnapshotPath = "", "", ""

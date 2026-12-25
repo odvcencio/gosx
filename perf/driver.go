@@ -26,6 +26,7 @@ type Driver struct {
 	headless    bool
 	noSandbox   bool
 	remoteWSURL string
+	backend     string
 	allocator   AllocatorSelection
 }
 
@@ -69,10 +70,15 @@ func WithRemoteWebSocketURL(wsURL string) Option {
 	return func(d *Driver) { d.remoteWSURL = strings.TrimSpace(wsURL) }
 }
 
+// WithBackend pins the Scene3D renderer backend ("webgpu" or "webgl").
+func WithBackend(backend string) Option {
+	return func(d *Driver) { d.backend = backend }
+}
+
 // New creates a browser Driver from a remote CDP endpoint or a local Chrome binary.
 // Local mode uses FindChrome to locate the binary.
 func New(opts ...Option) (*Driver, error) {
-	return newDriverWithGPUFlags(browsertest.HardwareOrSwiftShaderGPUFlags(), opts...)
+	return newDriverWithGPUFlags(nil, opts...)
 }
 
 func newDriverWithGPUFlags(gpuFlags []string, opts ...Option) (*Driver, error) {
@@ -83,6 +89,14 @@ func newDriverWithGPUFlags(gpuFlags []string, opts ...Option) (*Driver, error) {
 	}
 	for _, o := range opts {
 		o(d)
+	}
+	backend, err := NormalizeBackend(d.backend)
+	if err != nil {
+		return nil, err
+	}
+	d.backend = backend
+	if gpuFlags == nil {
+		gpuFlags = GPUFlagsForBackend(d.backend)
 	}
 
 	selection, err := ResolveAllocatorSelection(d.remoteWSURL)
@@ -118,7 +132,7 @@ func newDriverWithGPUFlags(gpuFlags []string, opts ...Option) (*Driver, error) {
 			chromedp.Flag("headless", false),
 			chromedp.Flag("disable-component-update", true),
 		)
-		allocOpts = append(allocOpts, execAllocatorFlags(gpuFlags)...)
+		allocOpts = append(allocOpts, execAllocatorFlags(filterHeadlessFlags(gpuFlags))...)
 		if d.noSandbox {
 			allocOpts = append(allocOpts, chromedp.Flag("no-sandbox", true))
 		}

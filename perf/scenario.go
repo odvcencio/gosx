@@ -31,6 +31,16 @@ type Scenario struct {
 	CPUThrottle float64 // 1 = realtime, 4 = mid-range phone, 6 = low-end
 	MobileName  string  // "" | "pixel7" | "iphone14"
 
+	// Backend pins the Scene3D renderer backend ("", "webgpu", or "webgl")
+	// for routes without an entry in RouteBackends.
+	Backend string
+	// RouteBackends optionally pins a backend per URL (populated from budget
+	// profile backend fields). When URLs need different backends, RunScenario
+	// launches a separate browser per route backend.
+	RouteBackends map[string]string
+	// RecoveryRetries overrides DefaultRecoveryRetries for RetryRecoveredPages.
+	RecoveryRetries int
+
 	// Capture JS coverage (Profiler.startPreciseCoverage + blocks) for
 	// the first URL. Expensive enough that it's opt-in.
 	Coverage bool
@@ -59,9 +69,52 @@ type Interaction struct {
 	Value    string // text for type, pixels for scroll
 }
 
+func (s *Scenario) backendForURL(rawURL string) string {
+	if s == nil {
+		return BackendAuto
+	}
+	if b, ok := s.RouteBackends[rawURL]; ok {
+		return b
+	}
+	return s.Backend
+}
+
+func (s *Scenario) normalizedBackends() (string, bool, error) {
+	base, err := NormalizeBackend(s.Backend)
+	if err != nil {
+		return "", false, err
+	}
+	if len(s.URLs) == 0 {
+		return base, false, nil
+	}
+	first, err := NormalizeBackend(s.backendForURL(s.URLs[0]))
+	if err != nil {
+		return "", false, err
+	}
+	mixed := false
+	for _, u := range s.URLs[1:] {
+		b, err := NormalizeBackend(s.backendForURL(u))
+		if err != nil {
+			return "", false, err
+		}
+		if b != first {
+			mixed = true
+		}
+	}
+	return first, mixed, nil
+}
+
 // RunScenario executes a full profiling session and returns a Report.
 func RunScenario(s *Scenario) (*Report, error) {
-	opts := []Option{WithHeadless(s.Headless), WithTimeout(0)}
+	firstBackend, mixedBackends, err := s.normalizedBackends()
+	if err != nil {
+		return nil, err
+	}
+	if s.routeRunner == nil && mixedBackends {
+		return runScenarioMixedBackends(s)
+	}
+
+	opts := []Option{WithHeadless(s.Headless), WithTimeout(0), WithBackend(firstBackend)}
 
 	d, err := New(opts...)
 	if err != nil {
@@ -71,6 +124,9 @@ func RunScenario(s *Scenario) (*Report, error) {
 
 	if err := InjectDriver(d); err != nil {
 		return nil, fmt.Errorf("inject: %w", err)
+	}
+	if err := InjectBackendSelection(d.Context(), firstBackend); err != nil {
+		return nil, fmt.Errorf("backend selection: %w", err)
 	}
 
 	// Install console + exception capture BEFORE navigation so we see
@@ -391,11 +447,46 @@ func RunScenario(s *Scenario) (*Report, error) {
 	return report, nil
 }
 
+func runScenarioMixedBackends(s *Scenario) (*Report, error) {
+	report := &Report{Timestamp: time.Now()}
+	lastIdx := len(s.URLs) - 1
+	for i, u := range s.URLs {
+		sub := *s
+		sub.URLs = []string{u}
+		sub.Backend = s.backendForURL(u)
+		sub.RouteBackends = nil
+		sub.Coverage = s.Coverage && i == 0
+		if i != 0 {
+			sub.TracePath = ""
+			sub.RecordPath = ""
+		}
+		if i != lastIdx {
+			sub.Interactions = nil
+			sub.HeapSnapshotPath = ""
+		}
+		subReport, err := RunScenario(&sub)
+		if subReport != nil && len(subReport.Pages) > 0 {
+			report.Pages = append(report.Pages, subReport.Pages...)
+		}
+		if err != nil {
+			finalizeScenarioReport(report)
+			return report, fmt.Errorf("route %d/%d %s: %w", i+1, len(s.URLs), u, err)
+		}
+	}
+	finalizeScenarioReport(report)
+	return report, nil
+}
+
 func runScenarioRoutes(s *Scenario, report *Report, runRoute scenarioRouteRunner, diagnostics io.Writer) error {
 	total := len(s.URLs)
 	for i, url := range s.URLs {
 		routeStart := time.Now()
-		fmt.Fprintf(diagnostics, "gosx perf: route %d/%d %s start timeout=%s\n", i+1, total, url, formatPerfTimeout(s.Timeout))
+		pinned := s.backendForURL(url)
+		if pinned != "" {
+			fmt.Fprintf(diagnostics, "gosx perf: route %d/%d %s start timeout=%s backend=%s\n", i+1, total, url, formatPerfTimeout(s.Timeout), pinned)
+		} else {
+			fmt.Fprintf(diagnostics, "gosx perf: route %d/%d %s start timeout=%s\n", i+1, total, url, formatPerfTimeout(s.Timeout))
+		}
 		ctx := context.Background()
 		var cancel context.CancelFunc
 		if s.Timeout > 0 {
@@ -411,7 +502,8 @@ func runScenarioRoutes(s *Scenario, report *Report, runRoute scenarioRouteRunner
 			return fmt.Errorf("route %d/%d %s: %w", i+1, total, url, err)
 		}
 		report.Pages = append(report.Pages, *page)
-		fmt.Fprintf(diagnostics, "gosx perf: route %d/%d %s done elapsed=%s\n", i+1, total, url, elapsed)
+		_, measuredBackend := pageRenderer(*page)
+		fmt.Fprintf(diagnostics, "gosx perf: route %d/%d %s done elapsed=%s backend=%s\n", i+1, total, url, elapsed, orNone(measuredBackend))
 	}
 	return nil
 }
