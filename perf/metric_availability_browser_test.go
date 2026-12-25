@@ -4,6 +4,7 @@ package perf
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -208,10 +209,24 @@ reset('kept', 'restored', 'webgl', 'webgl-context-restored');
 	if p.Scene == nil || len(p.Scene.Mounts) != 2 {
 		t.Fatalf("expected two observed scene mounts: %+v", p.Scene)
 	}
-	if loss := p.Scene.Mounts[0].DeviceLoss; loss == nil || loss.Count != 2 || loss.AfterNavigationMs < lostAt {
+	// Read the losses from the JSON, as a reader of the report does.
+	data, err := json.Marshal(p.Scene.Mounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mounts []struct {
+		DeviceLoss *struct {
+			Count             int
+			AfterNavigationMs float64
+		}
+	}
+	if err := json.Unmarshal(data, &mounts); err != nil {
+		t.Fatal(err)
+	}
+	if loss := mounts[0].DeviceLoss; loss == nil || loss.Count != 2 || loss.AfterNavigationMs < lostAt {
 		t.Errorf("lost WebGPU device: %+v (event at %.2f ms)", loss, lostAt)
 	}
-	if loss := p.Scene.Mounts[1].DeviceLoss; loss != nil {
+	if loss := mounts[1].DeviceLoss; loss != nil {
 		t.Errorf("a lost WebGL context counts as a lost device: %+v", loss)
 	}
 	if got := RendererRecovery(*p); got != "webgpu-device-lost" {

@@ -2,6 +2,7 @@ package perf
 
 import (
 	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -48,15 +49,23 @@ func TestRendererRecoveryIgnoresInitialFallback(t *testing.T) {
 	}
 }
 
-// recoveredWebGPUWaterPage is a page that lost its WebGPU device and got
-// another one: the mount names no fallback.
-func recoveredWebGPUWaterPage() PageReport {
+// webGPUWaterPage is a page that WebGPU draws. Its mount has these fields as
+// well, written as in a report.
+func webGPUWaterPage(fields string) PageReport {
 	page := recoveredWaterPage("")
 	page.WebGL = nil
 	mount := &page.Scene.Mounts[0]
 	mount.Backend, mount.Renderer = "webgpu", "webgpu"
-	mount.DeviceLoss = &SceneDeviceLoss{Count: 2, AfterNavigationMs: 8290}
+	if err := json.Unmarshal([]byte(fields), mount); err != nil {
+		panic(err)
+	}
 	return page
+}
+
+// recoveredWebGPUWaterPage is a page that lost its WebGPU device and got
+// another one: the mount names no fallback.
+func recoveredWebGPUWaterPage() PageReport {
+	return webGPUWaterPage(`{"deviceLoss": {"count": 2, "afterNavigationMs": 8290}}`)
 }
 
 func TestRendererRecoverySeesALostDeviceThatWebGPUReplaced(t *testing.T) {
@@ -64,8 +73,7 @@ func TestRendererRecoverySeesALostDeviceThatWebGPUReplaced(t *testing.T) {
 		t.Errorf("lost device: recovery %q", got)
 	}
 
-	worker := recoveredWebGPUWaterPage()
-	worker.Scene.Mounts[0].DeviceLoss = nil
+	worker := webGPUWaterPage(`{}`)
 	worker.Scene.Mounts[0].Attributes = map[string]string{
 		"data-gosx-scene3d-offscreen-fallback": "offscreen-worker-error: webgpu-device-lost",
 	}
@@ -78,8 +86,7 @@ func TestRendererRecoverySeesALostDeviceThatWebGPUReplaced(t *testing.T) {
 	}
 
 	// The slow page itself causes this recovery, so it stays a measurement.
-	stalled := recoveredWebGPUWaterPage()
-	stalled.Scene.Mounts[0].DeviceLoss = nil
+	stalled := webGPUWaterPage(`{}`)
 	stalled.Scene.Mounts[0].Attributes = map[string]string{
 		"data-gosx-scene3d-render-watchdog":            "recovering",
 		"data-gosx-scene3d-render-watchdog-reason":     "webgpu-render-not-started",
