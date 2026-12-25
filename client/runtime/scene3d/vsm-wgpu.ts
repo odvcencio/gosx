@@ -644,6 +644,8 @@ interface VSMController {
       return invalidated;
     }
 
+    function invalidatePage(slot: VSMPhysicalSlot): void { setSlotDirty(slot, "both"); }
+
     // Whether pages have moved since the table was packed.
     let scrolled = false;
 
@@ -785,6 +787,7 @@ interface VSMController {
       requestPage,
       keepPage,
       invalidateAABB,
+      invalidatePage,
       invalidateLight,
       scrollLight,
       hasScrolled: () => scrolled,
@@ -1078,7 +1081,7 @@ interface VSMController {
     "}",
   ].join("\n");
 
-  const activeVSMByOwner = new WeakMap<object, { controller: VSMController; key?: string; staticHash: string | number; lights: Map<number, VSMKnownLight>; frameSeq: number }>();
+  const activeVSMByOwner = new WeakMap<object, { controller: VSMController; key?: string; staticHash: string | number; lights: Map<number, VSMKnownLight>; newPages: any; frameSeq: number }>();
   const allVSMControllers = new Set<VSMController>();
 
   function resolveVSMOwnerKey(ownerOrCtx: any, deviceHint?: any): object | null {
@@ -1899,11 +1902,11 @@ interface VSMController {
     record.viewProj = out;
   }
 
-  // The box around everything that casts, also procedural geometry, for which
-  // the renderer has no mesh. A mesh out of sight counts, or the box would change
-  // with the view and no page be kept.
+  // The box around everything that casts, also what the renderer has no mesh
+  // for: procedural geometry and the visibility buffer's copies. A mesh out of
+  // sight counts, or the box would change with the view and no page be kept.
   function vsmCasterBounds(drawState: any, device: any, bundle: any, host: any): any {
-    const extra = [drawState?.proceduralGeometry?.shadowBounds].filter(Boolean);
+    const extra = [drawState?.proceduralGeometry?.shadowBounds, drawState?.meshletBounds].filter(Boolean);
     const meshObjects = bundle.meshObjects?.map((mesh: any) => mesh?.viewCulled ? Object.assign(Object.create(mesh), { viewCulled: mesh.shadowCulled ?? true }) : mesh);
     const boxes = [host.computeBounds(drawState, device, { ...bundle, meshObjects }, extra.length ? null : undefined), ...extra].filter(Boolean);
     if (boxes.length === 1) return boxes[0];
@@ -1950,6 +1953,8 @@ interface VSMController {
       vsmLights, options: { ...config, pageSize, maxLights: vsmLights.length, depthFormat: "depth24plus", physicalPoolSize: poolSize, virtualPagesPerAxis: authoredAxis || axis },
       bounds: { min: [bounds.minX, bounds.minY, bounds.minZ], max: [bounds.maxX, bounds.maxY, bounds.maxZ] },
       staticGeometryHash: vsmCasterHash(bundle) + ":" + (host.casterStamp?.(bundle) || 0),
+      // The visibility buffer needs the post-processing chain to be seen.
+      copies: (window as any).__gosx_scene3d_visbuffer_wgpu_api?.shadowKey?.(owner, ctx.frame?.usePostProcessing === false ? null : ctx.environment.visBuffer) || "",
       // Pages are kept between frames only with StaticPageCache, and never
       // while a caster changes its shape.
       invalidateCasters: !config.staticPageCache || Boolean(bundle.invalidateShadowCasters) || (bundle.meshObjects || []).some((object: any) => object?.castShadow && isVSMDynamicCaster(object)),
@@ -2143,6 +2148,7 @@ interface VSMController {
         controller: createVSMController({ device, owner: ownerKey }, opts),
         staticHash: "",
         lights: new Map(),
+        newPages: null,
         frameSeq: 0,
       };
       activeVSMByOwner.set(ownerKey, state);
@@ -2176,6 +2182,22 @@ interface VSMController {
       c.dispose();
     }
     allVSMControllers.clear();
+  }
+
+  // What a frame has drawn, for others who add casters of their own.
+  function vsmNewPages(ctrl: VSMController, lights: VSMVirtualLight[], slots: VSMPhysicalSlot[], requests: VSMPageRequest[]): any {
+    const { virtualPagesPerAxis: axis, poolSize, poolPagesPerAxis } = ctrl.allocator().stats();
+    const levels = lights.map(({ lightId, viewProj }) => {
+      const pages = slots.filter((slot) => slot.lightId === lightId);
+      return { matrix: viewProj, pages, whole: pages.length >= requests.filter((request) => request.lightId === lightId).length };
+    });
+    return { slots, pool: ctrl.physicalPoolView(), pageSize: poolSize / poolPagesPerAxis, axis, levels, whole: levels.every((level) => level.whole) };
+  }
+  // Null if there are none, and undefined if the owner has no virtual shadow maps.
+  function takeNewPages(owner: object): any {
+    const state = activeVSMByOwner.get(owner), taken = state?.newPages;
+    if (state) state.newPages = null;
+    return taken;
   }
 
   function renderVSMFrame(ctx: any): Record<string, unknown> {
@@ -2239,7 +2261,12 @@ interface VSMController {
       state.lights.set(light.lightId, now);
     }
 
-    const staticHash = computeStaticGeoHash(ctx);
+    // The visibility buffer draws its copies into the pages that are new. If it
+    // did not in the last frame, those pages lack them.
+    if (ctx.copies && state.newPages) for (const slot of state.newPages.slots) alloc.invalidatePage(slot);
+    state.newPages = null;
+
+    const staticHash = computeStaticGeoHash(ctx) + "|" + (ctx.copies || "");
     if (ctx.invalidateCasters || (state.staticHash !== "" && state.staticHash !== staticHash)) {
       if (Array.isArray(ctx.invalidatedAABBs) && ctx.invalidatedAABBs.length > 0) {
         for (let i = 0; i < ctx.invalidatedAABBs.length; i++) {
@@ -2282,6 +2309,7 @@ interface VSMController {
 
     const drawCasters = ctx.drawTileCasters || ctx.drawCasters;
     const dirtyPagesRendered = ctrl.renderDirtyPages(encoder, allocRes.dirtyPages, lights, drawCasters);
+    if (dirtyPagesRendered) state.newPages = vsmNewPages(ctrl, lights, allocRes.dirtyPages.filter((slot) => !slot.dirty), requests);
     const skippedCachedRender = allocRes.dirtyPages.length === 0;
 
     return {
@@ -2361,6 +2389,7 @@ interface VSMController {
     getController: (device: any, opts?: VSMCreateOptions) => getVSMState(device, device, opts)?.controller || null,
     getBindings,
     renderVSMFrame,
+    takeNewPages,
     visiblePageRequests,
     rendererFrameInputs: vsmRendererFrameInputs,
     forwardData: (owner: any) => activeVSMByOwner.get(owner)?.controller.forwardData() || null,

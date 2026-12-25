@@ -20,6 +20,7 @@ var scene3DFrontierWGSLFiles = []string{
 	"sw-raster-wgpu.mts",
 	"visbuffer-tile-classify.mts",
 	"cluster-hierarchy-wgpu.mts",
+	"cluster-shadow-pages-wgpu.mts",
 	"radiance-cascades-wgpu.mts",
 	"optics-tonemap-wgpu.mts",
 	"vsm-wgpu.ts",

@@ -193,14 +193,15 @@ test("in a wide scene, the finest shadows start over first when the sun turns", 
   assert.ok(slowly > 0, "many steps that nobody can see add up");
 });
 
-test("the light's box holds what has no mesh", () => {
-  const grass = { minX: 0, minY: -7, minZ: 0, maxX: 1, maxY: 0, maxZ: 300 };
+test("the light's box holds the copies and what has no mesh", () => {
+  const copies = { minX: -50, minY: 0, minZ: 2, maxX: 4, maxY: 90, maxZ: 5 }, grass = { minX: 0, minY: -7, minZ: 0, maxX: 1, maxY: 0, maxZ: 300 };
   const fit = (drawState: object, meshes: object | undefined) => vsm.rendererFrameInputs({ device: {}, owner: { drawState }, bundle: { lights: [{ kind: "directional" }] },
     environment: { vsm: { pageSize: PAGE } } }, {}, { computeBounds: (_state: unknown, _device: unknown, _bundle: unknown, none: unknown = { minX: -10, minY: -10, minZ: -10, maxX: 10, maxY: 10, maxZ: 10 }) => meshes || none,
       castsShadow: () => true, fitLight: () => SUN, depthMatrix: (matrix: number[]) => matrix }).bounds;
   const box = { minX: -1, minY: -1, minZ: -1, maxX: 1, maxY: 1, maxZ: 1 };
   assert.deepEqual(fit({}, undefined), { min: [-10, -10, -10], max: [10, 10, 10] });
-  assert.deepEqual(fit({ proceduralGeometry: { shadowBounds: grass } }, box), { min: [-1, -7, -1], max: [1, 1, 300] });
+  assert.deepEqual(fit({ meshletBounds: copies }, undefined), { min: [-50, 0, 2], max: [4, 90, 5] });
+  assert.deepEqual(fit({ meshletBounds: copies, proceduralGeometry: { shadowBounds: grass } }, box), { min: [-50, -7, -1], max: [4, 90, 300] });
 });
 
 test("the light's box does not change with what the camera sees", () => {

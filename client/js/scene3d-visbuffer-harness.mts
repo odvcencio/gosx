@@ -23,6 +23,7 @@ export function loadVisBuffer(files = ["gpu-scene-wgpu.ts", "sw-raster-wgpu.mts"
     depthTargets: [] as DepthTarget[],
     // What the cluster walk notes for each page in every frame.
     notes: [] as number[],
+    clears: [] as Array<{ label: string; offset: number; size: number }>,
   };
   const object = (desc: any = {}) => ({ desc, getBindGroupLayout: () => ({}) });
   const device = checkGPUBindings({
@@ -61,6 +62,8 @@ export function loadVisBuffer(files = ["gpu-scene-wgpu.ts", "sw-raster-wgpu.mts"
     },
   }) as any;
 
+  const clearBuffer = ({ label }: any, offset = 0, size = 0) => { calls.clears.push({ label, offset, size }); };
+
   const context: any = {
     GPUBufferUsage: { VERTEX: 32, INDEX: 16, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, COPY_SRC: 4, COPY_DST: 8, MAP_READ: 1 },
     AbortController,
@@ -77,13 +80,16 @@ export function loadVisBuffer(files = ["gpu-scene-wgpu.ts", "sw-raster-wgpu.mts"
     }).outputText, context, { filename: file });
   }
   if (files.includes("cluster-residency-wgpu.mts")) {
-    device.createCommandEncoder = () => ({ copyBufferToBuffer() {}, clearBuffer() {}, finish: () => ({}) });
+    device.createCommandEncoder = () => ({ copyBufferToBuffer() {}, clearBuffer, finish: () => ({}) });
   }
   if (files.includes("cluster-hierarchy-wgpu.mts")) {
     vm.runInContext("Object.assign(window.__gosx_scene3d_gpu_scene_wgpu_api, { ClusterHierarchy, ClusterPages, HierarchyReader, rangeReader, hierarchyWalkWGSL });", context);
   }
   if (files.includes("cluster-shadows-wgpu.mts")) {
     vm.runInContext("Object.assign(window.__gosx_scene3d_gpu_scene_wgpu_api, { ClusterShadows, copyBounds, lightEye });", context);
+  }
+  if (files.includes("cluster-shadow-pages-wgpu.mts")) {
+    vm.runInContext("Object.assign(window.__gosx_scene3d_gpu_scene_wgpu_api, { ShadowPages, tileMatrix });", context);
   }
   if (files.includes("cluster-material-wgpu.mts")) {
     vm.runInContext("Object.assign(window.__gosx_scene3d_gpu_scene_wgpu_api, { MapShading, mapSnippets, materialMaps });", context);
@@ -94,13 +100,13 @@ export function loadVisBuffer(files = ["gpu-scene-wgpu.ts", "sw-raster-wgpu.mts"
 
   const computePass = () => ({ setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, dispatchWorkgroupsIndirect() {}, end() {} });
   const encoder = {
-    clearBuffer() {},
+    clearBuffer,
     beginComputePass(desc: any) { calls.passes.push(desc.label); return computePass(); },
     beginRenderPass(desc: any) {
       calls.passes.push(desc.label);
       calls.depthTargets.push(desc.depthStencilAttachment);
       return {
-        setPipeline() {}, setBindGroup() {}, setVertexBuffer() {}, setIndexBuffer() {}, end() {},
+        setPipeline() {}, setBindGroup() {}, setVertexBuffer() {}, setIndexBuffer() {}, setViewport() {}, setScissorRect() {}, end() {},
         draw() { calls.draws.push("draw"); }, drawIndirect() { calls.draws.push("drawIndirect"); },
         drawIndexedIndirect() { calls.draws.push("drawIndexedIndirect"); },
       };

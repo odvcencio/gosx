@@ -282,7 +282,7 @@ props.VisBuffer = &scene.VisBufferConfig{Enabled: true, DAGURL: "/meshes/rock.gs
 `CastShadow` draws the asset and its copies into the shadow maps of the scene's
 directional and spot lights, with no more detail than the texels of each map can
 show. `ReceiveShadow` lets shadows fall on them. Both are off by default, as for
-a mesh. Virtual shadow maps and the shadow atlas do not hold these copies.
+a mesh. Virtual shadow maps hold these copies too, but not the shadow atlas.
 
 ### Virtual shadow maps
 

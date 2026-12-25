@@ -9,17 +9,22 @@
 // the pages with the coarser clusters that it replaces. The first page is
 // always there, so the whole mesh can be drawn whatever else is missing.
 import { ResidentPages } from "./residency.ts";
-import { NOTE_AGAIN, NOTE_LOST } from "./cluster-hierarchy-wgpu.mts";
+import { NOTE_AGAIN, NOTE_LOST, NOTE_REDRAW } from "./cluster-hierarchy-wgpu.mts";
 import { PAGED_VERTEX_BYTES, pageIndices } from "./cluster-pages-wgpu.mts";
 import type { HierarchyData } from "./cluster-pages-wgpu.mts";
 
 interface PageBuffer { size: number; destroy?: () => void; mapAsync?: (mode: number) => Promise<void>; getMappedRange?: () => ArrayBuffer; unmap?: () => void }
 
+interface PageEncoder {
+  copyBufferToBuffer(from: PageBuffer, at: number, to: PageBuffer, offset: number, size: number): void;
+  clearBuffer(buffer: PageBuffer, offset: number, size: number): void;
+  finish(): unknown;
+}
+
 interface PageDevice {
   queue: { writeBuffer(buffer: PageBuffer, offset: number, data: Uint8Array | Uint32Array | Float32Array): void; submit(commands: unknown[]): void };
   createBuffer(descriptor: { label: string; size: number; usage: number }): PageBuffer;
-  createCommandEncoder(): { copyBufferToBuffer(from: PageBuffer, at: number, to: PageBuffer, offset: number, size: number): void;
-    clearBuffer(buffer: PageBuffer): void; finish(): unknown };
+  createCommandEncoder(): PageEncoder;
 }
 
 export interface PageBuffers { vertices: PageBuffer; indices: PageBuffer; meshlets: PageBuffer; tree: PageBuffer }
@@ -32,13 +37,16 @@ const PAGE_LOADS = 16, PAGE_READS = 64;
 // A page that does not load rests for half a second, then for twice as long each
 // time, up to about four minutes. After this many tries a warning says so.
 const PAGE_TRIES = 6, PAGE_REST = 250, PAGE_RESTS = 10;
+// Frames before kept shadows are drawn again while pages are still coming in.
+const PAGE_SHADOW_FRAMES = 30;
 // GPUBufferUsage: storage and copies both ways, then a map for reading and copies to it.
 const PAGE_NOTES_USAGE = 0x80 | 0x04 | 0x08, PAGE_READ_USAGE = 0x01 | 0x08;
 
 export class ClusterPages {
   readonly data: HierarchyData;
   // One word for each page: 0, or 16 times how much too coarse the picture was
-  // without it, at worst. The first page's word has the bits NOTE_AGAIN and NOTE_LOST.
+  // without it, at worst. The first page's word has the bits that start with NOTE_.
+  // Then the same for the shadow maps, which stays there for as long as they do.
   readonly notes: PageBuffer;
   #device: PageDevice;
   #to: PageBuffers;
@@ -57,6 +65,9 @@ export class ClusterPages {
   #wanted: number[] = [];
   #tries = new Map<number, number>();
   #resting = new Set<number>();
+  #version = 0;
+  // Frames since the first page that kept shadows don't show yet.
+  #news = 0;
   // What a page takes on the GPU.
   #pageBytes: number;
 
@@ -65,7 +76,7 @@ export class ClusterPages {
     this.#device = device;
     this.data = data;
     this.#to = to;
-    this.notes = device.createBuffer({ label: "gosx-hierarchy-notes", size: data.feedback ? data.pages.length * 4 : 4, usage: PAGE_NOTES_USAGE });
+    this.notes = device.createBuffer({ label: "gosx-hierarchy-notes", size: data.feedback ? data.pages.length * 8 : 4, usage: PAGE_NOTES_USAGE });
     this.#slot = new Int32Array(data.pages.length).fill(-1);
     this.#open = new Uint8Array(data.pages.length);
     const bytes = this.#pageBytes = data.roomVertices * PAGED_VERTEX_BYTES + data.roomIndices * 4;
@@ -96,6 +107,23 @@ export class ClusterPages {
     if (feedback || watch) void Promise.resolve().then(() => this.#read()).catch((err) => { if (!this.#dead) console.warn("Scene3D page feedback failed", err); });
   }
 
+  // shadowVersion changes when shadows that are kept from frame to frame should be
+  // drawn again: when the loading is over, and every now and then before that.
+  // It is asked once a frame.
+  shadowVersion(): number {
+    if (this.#news && (!this.#busy() || ++this.#news > PAGE_SHADOW_FRAMES)) {
+      this.#news = 0;
+      this.#version++;
+    }
+    return this.#version;
+  }
+
+  // forgetShadows goes before the walks for shadow maps when every shadow is drawn again.
+  forgetShadows(encoder: Pick<PageEncoder, "clearBuffer">): void {
+    const half = this.notes.size / 2;
+    if (this.data.feedback) encoder.clearBuffer(this.notes, half, half);
+  }
+
   stats(): { pages: number; resident: number; slots: number } {
     return { pages: this.data.pages.length, resident: this.#slot.reduce((sum, slot) => sum + Number(slot >= 0), 0), slots: this.data.slots };
   }
@@ -108,8 +136,16 @@ export class ClusterPages {
   }
 
   #load(): void {
-    const wanted = this.#resting.size ? this.#wanted.filter((page) => !this.#resting.has(page)) : this.#wanted;
+    const wanted = this.#resting.size ? this.#wanted.filter((page) => !this.#resting.has(page)) : this.#wanted, busy = this.#busy();
     this.#pages.frame(wanted, () => this.#pageBytes);
+    // Kept shadows wait for the last page, and nothing may want that one any more.
+    if (busy && this.#news && !this.#busy()) this.data.changed?.();
+  }
+
+  // busy says whether more pages are on their way.
+  #busy(): boolean {
+    const { active, pendingBytes } = this.#pages.stats(), { arriving, loaded, pages } = this.data;
+    return active > 0 || pendingBytes > 0 || (arriving && loaded.length < pages.length);
   }
 
   async #read(): Promise<void> {
@@ -123,13 +159,14 @@ export class ClusterPages {
         this.#staging ??= this.#device.createBuffer({ label: "gosx-hierarchy-notes-read", size, usage: PAGE_READ_USAGE });
         const encoder = this.#device.createCommandEncoder();
         encoder.copyBufferToBuffer(this.notes, 0, this.#staging, 0, size);
-        encoder.clearBuffer(this.notes);
+        encoder.clearBuffer(this.notes, 0, this.data.feedback ? size / 2 : size);
         this.#device.queue.submit([encoder.finish()]);
         await this.#staging.mapAsync!(1);
         if (this.#dead) return;
         const notes = new Uint32Array(this.#staging.getMappedRange!());
         this.#want(notes);
         const said = notes[0]!;
+        if (said & NOTE_REDRAW) this.#version++;
         if (said & NOTE_AGAIN) this.data.changed?.();
         if (said & NOTE_LOST && !this.#lost) console.warn("Scene3D has more copies in view than its lists on the GPU hold, so parts of them are missing");
         this.#lost ||= (said & NOTE_LOST) !== 0;
@@ -144,14 +181,16 @@ export class ClusterPages {
 
   // want lists the pages that were asked for, the worst missed first, each after
   // the pages that it needs. Between pages that are missed about as much, the
-  // ones that are there stay, or two would take turns in the last place.
+  // ones that are there stay, or two would take turns in the last place. What
+  // only shadows need goes last: some of them may be out of sight by now.
   #want(notes: Uint32Array): void {
     const { pages, loaded, fetchPage, slots } = this.data;
-    const asked: number[] = [];
-    for (let i = 1; i < notes.length; i++) if (notes[i] && (fetchPage || loaded[i])) asked.push(i);
+    const asked: number[] = [], shadows = notes.subarray(pages.length);
+    for (let i = 1; i < shadows.length; i++) if ((notes[i] || shadows[i]) && (fetchPage || loaded[i])) asked.push(i);
     if (!asked.length && !this.#asked) return;
-    const rank = (i: number) => 2 * Math.floor(Math.log2(notes[i]!)) + (this.#slot[i]! >= 0 ? 1 : 0);
-    asked.sort((a, b) => rank(b) - rank(a) || notes[b]! - notes[a]! || a - b);
+    const missed = (i: number) => notes[i] || shadows[i]!;
+    const rank = (i: number) => (notes[i] ? 64 : 0) + 2 * Math.floor(Math.log2(missed(i))) + (this.#slot[i]! >= 0 ? 1 : 0);
+    asked.sort((a, b) => rank(b) - rank(a) || missed(b) - missed(a) || a - b);
     const list = new Set<number>();
     const add = (i: number) => {
       if (!i || list.has(i)) return;
@@ -171,6 +210,7 @@ export class ClusterPages {
     this.#tries.set(page, tries);
     if (tries === PAGE_TRIES) console.warn("Scene3D meshlet page " + page + " did not load", err);
     this.#resting.add(page);
+    if (this.#news) this.data.changed?.();
     setTimeout(() => {
       this.#resting.delete(page);
       if (this.#dead) return;
@@ -212,6 +252,7 @@ export class ClusterPages {
     const { needs, usedBy } = this.data.pages[page]!;
     if (this.#open[page] || this.#slot[page]! < 0 || needs.some((i) => !this.#open[i])) return;
     this.#open[page] = 1;
+    this.#news ||= 1;
     this.#mark(page, true);
     for (const i of usedBy) this.#setOpen(i);
   }
