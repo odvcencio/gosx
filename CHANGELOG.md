@@ -340,6 +340,7 @@
   - The release workflow leaves out the unit and CLI tests on a commit whose newest push or manual `ci` run passed, because that run covers them. Any other commit gets them in full.
   - `scripts/check-release-ci.sh` no longer accepts a pull request run, which skips the slow jobs, as a passed `ci` run.
 - **Engine programs send their frames to the page in about a quarter of the time (`client/bridge`).** The frame of 1,000 solid boxes takes 27 ms instead of 122 in a WebAssembly build.
+- **Clouds (`Sky.Clouds`):** WebGPU drew a second layer of clouds over the one that WebGL2, native and the ocean's reflection have. It is gone, so the sky is clearer, stars show at night, and the clouds no longer end in a hard line at the horizon. **WebGPU skies with clouds look different now.** WebGL2 doesn't change. To get a fuller sky, raise `Coverage`.
 
 ## v0.70.0
 

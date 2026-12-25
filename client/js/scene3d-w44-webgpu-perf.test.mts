@@ -35,12 +35,12 @@ function evaluate(sourceText: string, globals: Record<string, unknown> = {}): Re
   return context;
 }
 
-test("volumetric cloud fragment uses one temporally jittered raymarch", { skip: sourceUnavailable }, () => {
+test("cloud fragment draws the clouds once, along one temporally jittered ray", { skip: sourceUnavailable }, () => {
   const start = source.indexOf("const SCENE_CLOUD_SHADER_WGSL = [");
   const end = source.indexOf("const SCENE_CLOUD_TEMPORAL_WGSL = [", start);
   assert.ok(start >= 0 && end > start, "cloud shader source must be present in the registered WebGPU sources");
   const shader = source.slice(start, end);
-  assert.equal((shader.match(/gosxVolumetricCloud\(/g) ?? []).length, 1);
+  assert.equal((shader.match(/gosx\w*Cloud\w*\(/g) ?? []).length, 1);
   assert.match(shader, /historyWeight=clamp\(cloud\.p\[6\]\.w,0\.0,1\.0\); let jitterScale=select\(0\.0,1\.0,historyWeight>0\.0\)/);
   assert.match(shader, /let ndc=in\.ndc\+cloud\.p\[6\]\.yz\*fwidth\(in\.ndc\)\*jitterScale/);
   assert.doesNotMatch(shader, /jitterVolume|jitterRay/);
