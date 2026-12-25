@@ -15,7 +15,7 @@ const WGSL_SCENE_OCEAN = [
   "if(ocean.p[6].z<0.5){return -1e4;}",
   "let uv=(xz-ocean.p[5].xy)/(ocean.p[5].zw-ocean.p[5].xy); if(any(uv<vec2f(0))||any(uv>vec2f(1))){return -1e4;}",
   "let r=textureSampleLevel(bathymetry,oceanSampler,uv,0.0).r;",
-  "  if (ocean.p[6].z > 1.5) { let s = 2.0 * r - 1.0; return sign(s) * s * s * ocean.p[6].y; }",
+  "  if (ocean.p[6].z > 1.5) { let s = 2.0 * r - 1.0; return sign(s) * s * s * ocean.p[6].y + ocean.p[6].x; }",
   "  return mix(ocean.p[6].x, ocean.p[6].y, r);",
   "}", "fn oceanShore(xz: vec2f) -> f32 { let uv=(xz-ocean.p[5].xy)/(ocean.p[5].zw-ocean.p[5].xy); if(ocean.p[23].x<=0.0||ocean.p[6].z<0.5||any(uv<vec2f(0))||any(uv>vec2f(1))){return 1e4;} return (0.5-textureSampleLevel(bathymetry,oceanSampler,uv,0.0).g)*2.0*ocean.p[23].x; }", // the baked shoreline: meters from the waterline, positive at sea
   "struct OceanVertex { @builtin(position) position: vec4f, @location(0) world: vec3f, @location(1) normal: vec3f,",

@@ -546,7 +546,7 @@ function volPackParams(
   w3(out, 44, cfg.ambientColor, [0.18, 0.22, 0.28], 0, 100);
   for (let i = 44; i < 47; i++) out[i] *= ambInt;
   out[47] = vc(cfg.godRaysIntensity, 0, 8, 1.0); out[48] = vc(cfg.baseDensity, 0, 2, 0.015);
-  out[49] = vc(cfg.heightFalloff, 0, 4, 0.08); out[50] = vc(cfg.baseHeight, -1e4, 1e4, 0);
+  out[49] = vc(cfg.heightFalloff, 0, 4, 0.08); out[50] = vc(cfg.baseHeight, -1e6, 1e6, 0);
   out[51] = vc(cfg.extinctionScale, 0, 8, 1.0); out[52] = grid[0]; out[53] = grid[1]; out[54] = grid[2];
   const nearZ = vc(cfg.near, 0.01, 100, 0.1);
   out[55] = nearZ; out[56] = Math.max(nearZ + 1.0, vc(cfg.far, 1, 1e4, 120));

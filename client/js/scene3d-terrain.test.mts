@@ -394,3 +394,107 @@ test("a live change to the look makes a new model and keeps the heights", () => 
     assert.equal(next.heights, first.heights);
   }
 });
+
+test("origin shifts reuse the cached terrain model, keep relative bounds, and reset shadowID", () => {
+  const { t } = runtime();
+  const res = {};
+  const baseIR = { ...fixture.terrain };
+  const first = t.sceneTerrainModelFor(res, baseIR);
+  if (!first) throw new Error("expected initial terrain model");
+  const min0 = first.nodeMin[0][0], max0 = first.nodeMax[0][0];
+  const sampleH0 = t.sceneTerrainHeight(first, first.minX + 10, first.minZ + 12);
+  (first as { shadowID?: number }).shadowID = 7;
+
+  const dx = -1024, dy = 512, dz = 2048;
+  const shiftedIR = { ...baseIR, minX: baseIR.minX + dx, minZ: baseIR.minZ + dz, baseY: baseIR.baseY + dy };
+  const shifted = t.sceneTerrainModelFor(res, shiftedIR);
+  if (!shifted) throw new Error("expected shifted terrain model");
+  const fresh = t.sceneTerrainModelFor({}, shiftedIR);
+  if (!fresh) throw new Error("expected fresh terrain model");
+
+  assert.equal(shifted, first, "origin shifts must keep the same model object so GPU textures are not re-uploaded");
+  assert.equal(shifted.minX, shiftedIR.minX);
+  assert.equal(shifted.minZ, shiftedIR.minZ);
+  assert.equal((shifted as { baseY?: number }).baseY, shiftedIR.baseY);
+  assert.equal(shifted.nodeMin[0][0], min0, "nodeMin stays relative to baseY");
+  assert.equal(shifted.nodeMax[0][0], max0, "nodeMax stays relative to baseY");
+  assert.equal((shifted as { shadowID?: number }).shadowID, 0, "cached shadow map invalidated on move");
+  assert.ok(Math.abs(t.sceneTerrainHeight(shifted, shifted.minX + 10, shifted.minZ + 12) - (sampleH0 + dy)) < 1e-4, "height follows shift");
+  const select = (m: TerrainModel) => {
+    const out = new Float32Array(4096 * 4), ranges = t.sceneTerrainRanges(m, 720, 50, 1, new Float64Array(12));
+    const count = t.sceneTerrainSelect(m, { x: shifted.minX + 10, y: sampleH0 + dy + 60, z: shifted.minZ + 12 }, null, ranges, out);
+    return [count, ...out.slice(0, count * 4)];
+  };
+  assert.deepEqual(select(shifted), select(fresh), "shifted selection matches fresh terrain at shifted eye");
+});
+
+test("terrain layer height bands follow ir.heightOffset without rebuilding the cached model", () => {
+  const { t } = runtime();
+  const res = {};
+  const baseIR = {
+    ...fixture.terrain,
+    layers: [{ color: "#808080", roughness: 0.9, scale: 4, minHeight: -50, maxHeight: 120, heightBlend: 2, minSlope: 0, maxSlope: 90, slopeBlend: 6 }],
+  };
+  const first = t.sceneTerrainModelFor(res, baseIR);
+  const shiftedIR = { ...baseIR, baseY: baseIR.baseY + 6144, heightOffset: 6144 };
+  const shifted = t.sceneTerrainModelFor(res, shiftedIR);
+  if (!shifted) throw new Error("expected shifted terrain model");
+  assert.equal(shifted, first, "heightOffset keeps the same cached model object");
+  const uniforms = t.sceneTerrainUniforms(shifted, new Float64Array(12), [0, 0, 0, 0], false, new Float32Array(144));
+  assert.equal(uniforms[64 + 8], -50 + 6144, "layer minHeight shifted by heightOffset");
+  assert.equal(uniforms[64 + 9], 120 + 6144, "layer maxHeight shifted by heightOffset");
+});
+
+test("terrain shadow selection key and uniforms refresh when an origin shift mutates the cached model", () => {
+  const shadowCode = transpile(read("terrain-shadow.ts"));
+  const context = vm.createContext({ window: { __gosx_scene3d_shadows_api: {} }, atob, Math, Float32Array, Float64Array, Uint8Array, Uint16Array, Number, Array, Object, String, JSON, Error, performance });
+  vm.runInContext(code + "\n" + shadowCode + "\nglobalThis.ts = { sceneTerrainModelFor, sceneTerrainFrame, sceneTerrainUniforms, SCENE_TERRAIN_VEC4S, sceneTerrainNumber, sceneTerrainShadows };", context);
+  const tsApi = context.ts;
+  let glUniformUploads = 0;
+  let glBufferUploads = 0;
+  let staticCalls = 0;
+  let modelCalls = 0;
+  const noop = () => {};
+  const fakeGL = {
+    VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, ARRAY_BUFFER: 3, DYNAMIC_DRAW: 4,
+    createProgram: () => ({}), attachShader: noop, bindAttribLocation: noop, linkProgram: noop,
+    deleteShader: noop, deleteProgram: noop, deleteVertexArray: noop, deleteBuffer: noop,
+    getUniformLocation: (_p: any, name: string) => name,
+    createVertexArray: () => ({}), createBuffer: () => ({}), bindVertexArray: noop,
+    bindBuffer: noop, enableVertexAttribArray: noop, vertexAttribPointer: noop, vertexAttribDivisor: noop,
+    bufferData: () => { glBufferUploads++; }, useProgram: noop, uniformMatrix4fv: noop, uniform3f: noop,
+    uniform4fv: () => { glUniformUploads++; },
+  };
+  const shadows = tsApi.sceneTerrainShadows([
+    () => { staticCalls++; },
+    () => { modelCalls++; },
+    () => ({}),
+    "",
+    1,
+    tsApi.sceneTerrainModelFor,
+    tsApi.sceneTerrainFrame,
+    tsApi.sceneTerrainUniforms,
+    tsApi.SCENE_TERRAIN_VEC4S,
+    tsApi.sceneTerrainNumber,
+    noop, noop, () => "",
+  ]);
+  const res: any = { indexBuffer: {}, indexCount: 6, heightUnit: 0, heightTex: {} };
+  const baseIR = { ...fixture.terrain };
+  const cam = { x: 0, y: 100, z: 0, fov: 60 };
+  const first = shadows.gl(res, fakeGL, { environment: { terrain: baseIR }, camera: cam, height: 1080 });
+  const firstModel = res.model;
+  assert.ok(first);
+  const buffersAfterFirst = glBufferUploads;
+
+  const shiftedIR = { ...baseIR, minX: baseIR.minX - 512, minZ: baseIR.minZ + 1024, baseY: baseIR.baseY + 256 };
+  const second = shadows.gl(res, fakeGL, { environment: { terrain: shiftedIR }, camera: cam, height: 1080 });
+  assert.equal(res.model, firstModel, "cached model identity preserved");
+  assert.notEqual(second.key, first.key, "shadow key must change on origin shift");
+  assert.ok(glBufferUploads > buffersAfterFirst, "shadow patch/uniform state must refresh on origin shift");
+  assert.equal(res.depth.uniforms[0], shiftedIR.minX);
+  assert.equal(res.depth.uniforms[1], shiftedIR.minZ);
+  assert.equal(res.depth.uniforms[4], shiftedIR.baseY);
+  assert.equal(staticCalls, 2);
+  assert.equal(modelCalls, 2);
+  void glUniformUploads;
+});

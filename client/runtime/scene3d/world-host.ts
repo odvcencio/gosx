@@ -62,7 +62,7 @@
     let entry = host.views.get(record);
     if (!entry) host.views.set(record, entry = { view: {}, seen: {} });
     const view = mirror(entry, record);
-    if (center) view.lodCenter = center.map((v: number, i: number) => v + d[i]);
+    if (center) view.lodCenter = moved(center, d);
     if (inParent) return view;
     if (record.transforms && record.transforms.length >= 16) {
       shiftTransforms(entry, record, d);
@@ -141,9 +141,13 @@
 
   function shiftTerrain(host: Host, ground: Item, d: Vec): Item {
     const lift = (at: any) => (Number.isFinite(at) ? at + d[1] : at);
+    const sizeX = Number.isFinite(ground.sizeX) ? ground.sizeX : 256;
+    const sizeZ = Number.isFinite(ground.sizeZ) ? ground.sizeZ : sizeX;
     return placed(host, ground, {
-      minX: ground.minX + d[0], minZ: ground.minZ + d[2],
-      baseY: lift(ground.baseY), minHeight: lift(ground.minHeight), maxHeight: lift(ground.maxHeight),
+      minX: (Number.isFinite(ground.minX) ? ground.minX : -sizeX / 2) + d[0],
+      minZ: (Number.isFinite(ground.minZ) ? ground.minZ : -sizeZ / 2) + d[2],
+      baseY: (Number.isFinite(ground.baseY) ? ground.baseY : 0) + d[1],
+      minHeight: lift(ground.minHeight), maxHeight: lift(ground.maxHeight),
       layers: d[1] && Array.isArray(ground.layers)
         ? ground.layers.map((layer: Item) => Object.assign({}, layer, { minHeight: lift(layer.minHeight), maxHeight: lift(layer.maxHeight) }))
         : ground.layers,
@@ -168,9 +172,48 @@
     if (Array.isArray(environment.probes)) put("probes", environment.probes.map((probe) => probe && shiftProbe(probe, d)));
     for (const key of Object.keys(environment)) {
       const feature = environment[key];
-      const center = feature && typeof feature === "object" ? feature.center : null;
-      if (!center || typeof center !== "object") continue;
-      put(key, Object.assign({}, feature, { center: moved(center, d) }));
+      if (!feature || typeof feature !== "object") continue;
+      let next: Item | null = key === "terrain" ? (out.terrain || feature) : null;
+      const patch = (fields: Item) => { next = Object.assign(next || Object.assign({}, feature), fields); };
+      const center = feature.center;
+      if (center && typeof center === "object") patch({ center: moved(center, d) });
+      if (key === "ocean") {
+        const fields: Item = { level: (Number.isFinite(feature.level) ? feature.level : 0) + d[1] };
+        const b = feature.bathymetry;
+        if (b && typeof b === "object") {
+          const nextB: Item = Object.assign({}, b, {
+            minX: b.minX + d[0], maxX: b.maxX + d[0],
+            minZ: b.minZ + d[2], maxZ: b.maxZ + d[2],
+          });
+          if (b.encoding === "signed-sqrt") {
+            nextB.heightOffset = (Number.isFinite(b.heightOffset) ? b.heightOffset : 0) + d[1];
+          } else {
+            nextB.minHeight = b.minHeight + d[1];
+            nextB.maxHeight = b.maxHeight + d[1];
+          }
+          fields.bathymetry = nextB;
+        }
+        patch(fields);
+      } else if (key === "volumetricFog" || key === "volumetrics") {
+        const fields: Item = { baseHeight: (Number.isFinite(feature.baseHeight) ? feature.baseHeight : 0) + d[1] };
+        if (Array.isArray(feature.lights)) {
+          fields.lights = feature.lights.map((light: any) => (
+            light && typeof light === "object" && Array.isArray(light.position)
+              ? Object.assign({}, light, { position: [light.position[0] + d[0], light.position[1] + d[1], light.position[2] + d[2]] })
+              : light
+          ));
+        }
+        patch(fields);
+      } else if (key === "waterWakes" && Array.isArray(feature.emitters)) {
+        patch({
+          emitters: feature.emitters.map((e: any) => (
+            e && typeof e === "object" && !e.nodeId
+              ? Object.assign({}, e, { x: (e.x || 0) + d[0], z: (e.z || 0) + d[2] })
+              : e
+          )),
+        });
+      }
+      if (next && next !== (key === "terrain" ? out.terrain : feature)) put(key, next);
     }
     return out;
   }

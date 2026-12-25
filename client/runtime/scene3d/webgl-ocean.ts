@@ -11,7 +11,7 @@ const SCENE_OCEAN_GLSL_COMMON = [
   "vec2 uv=(xz-u_ocean[5].xy)/(u_ocean[5].zw-u_ocean[5].xy);",
   "if(u_ocean[6].z<.5||any(lessThan(uv*(1.-uv),vec2(0))))return -1e4;", // uv*(1-uv) is nonnegative only inside the chart.
   "float r=textureLod(u_bathymetry,uv,0.).r;",
-  "if (u_ocean[6].z > 1.5) { float s = 2. * r - 1.; return sign(s) * s * s * u_ocean[6].y; }", // signed-sqrt: fine steps near y = 0
+  "if (u_ocean[6].z > 1.5) { float s = 2. * r - 1.; return sign(s) * s * s * u_ocean[6].y + u_ocean[6].x; }", // signed-sqrt: fine steps near y = 0
   "return mix(u_ocean[6].x, u_ocean[6].y, r);",
   "}", "float oceanShore(vec2 xz) { vec2 uv=(xz-u_ocean[5].xy)/(u_ocean[5].zw-u_ocean[5].xy); if(u_ocean[23].x<=0.||u_ocean[6].z<.5||any(lessThan(uv*(1.-uv),vec2(0))))return 1e4; return (.5-textureLod(u_bathymetry,uv,0.).g)*2.*u_ocean[23].x; }", // the baked shoreline: meters from the waterline, positive at sea
 ].join("\n");

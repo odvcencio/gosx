@@ -13,7 +13,7 @@ let sceneTerrainShadowModels = 0;
 function sceneTerrainShadowSelection(res: any, model: any, camera: any, height: number, pixelScale: number): any {
   const shadow = res.shadow || (res.shadow = {});
   model.shadowID ||= ++sceneTerrainShadowModels;
-  const key = [model.shadowID, camera?.x, camera?.y, camera?.z, camera?.fov, height, pixelScale, model.ir.pixelError, model.ir.patchBudget].join(":");
+  const key = [model.shadowID, model.minX, model.minZ, model.baseY, camera?.x, camera?.y, camera?.z, camera?.fov, height, pixelScale, model.ir.pixelError, model.ir.patchBudget].join(":");
   if (shadow.key !== key) {
     // Without a frustum the selection is several times the camera's.
     sceneTerrainFrame(shadow, model, camera, null, height, pixelScale, 4);
