@@ -1865,7 +1865,7 @@ function visBufferTileShading(st: any, device: any, frame: any, shadeEntries: ()
       { binding: 2, visibility: COMPUTE, buffer: { type: "read-only-storage" } },
     ] });
     const api = (window as any).__gosx_scene3d_visbuffer_wgpu_api;
-    const mod = device.createShaderModule({ label: st.labelPrefix + "tile-shade-wgsl", code: visBufferTileShadeWGSL(api.wgpuVisBufferShadeCS({ samples: st.samples }), st.samples) });
+    const mod = device.createShaderModule({ label: st.labelPrefix + "tile-shade-wgsl", code: visBufferTileShadeWGSL(api.wgpuVisBufferShadeCS({ samples: st.samples }), st.samples, tileApi.VISBUFFER_TILES_PER_ROW) });
     const pipeline = (entryPoint: string, groups: any[]) => device.createComputePipeline({
       label: st.labelPrefix + entryPoint, layout: device.createPipelineLayout({ bindGroupLayouts: groups }), compute: { module: mod, entryPoint },
     });
@@ -1904,8 +1904,9 @@ function visBufferTileShading(st: any, device: any, frame: any, shadeEntries: ()
 }
 
 // The shading shader with two more entry points, for tiled shading. A pixel is
-// in the tile list of the material of its first covered sample.
-function visBufferTileShadeWGSL(shadeWGSL: string, samples: number): string {
+// in the tile list of the material of its first covered sample. A last row that is
+// not full shades some tiles of the next list once more, which changes nothing.
+function visBufferTileShadeWGSL(shadeWGSL: string, samples: number, tilesPerRow: number): string {
   return shadeWGSL + `
 struct VBTileMaterial { materialId: u32, tilesWide: u32, offsetWord: u32, pad: u32 };
 @group(1) @binding(0) var<uniform> tileMaterial: VBTileMaterial;
@@ -1929,7 +1930,7 @@ fn shadeBackground(@builtin(global_invocation_id) gid: vec3u) {
 }
 @compute @workgroup_size(8, 8, 1)
 fn shadeTiles(@builtin(workgroup_id) cell: vec3u, @builtin(local_invocation_id) local: vec3u) {
-  let tile = materialTiles[tileArgs[tileMaterial.offsetWord] + cell.x];
+  let tile = materialTiles[tileArgs[tileMaterial.offsetWord] + cell.y * ${tilesPerRow}u + cell.x];
   let pixel = vec2u(tile % tileMaterial.tilesWide, tile / tileMaterial.tilesWide) * 8u + local.xy;
   let dim = textureDimensions(visTex);
   if (pixel.x >= dim.x || pixel.y >= dim.y) { return; }

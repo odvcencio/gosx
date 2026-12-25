@@ -2,6 +2,12 @@ export const VISBUFFER_TILE_SIZE = 8;
 export const VISBUFFER_TILE_PIXELS = VISBUFFER_TILE_SIZE * VISBUFFER_TILE_SIZE;
 export const VISBUFFER_INDIRECT_DISPATCH_BYTES = 12;
 export const VISBUFFER_MAX_UNIQUE_MATERIALS_PER_TILE = 8;
+/**
+ * Tiles in one row of the dispatch of a material with more than 65,535 tiles,
+ * which is as many workgroups as a device takes in one direction. A material
+ * with fewer has all of them in one row.
+ */
+export const VISBUFFER_TILES_PER_ROW = 256;
 
 export interface VisBufferTileClassifierResources {
   readonly viewUniforms: unknown;
@@ -139,8 +145,9 @@ fn writeMaterialDispatchArgs(@builtin(global_invocation_id) invocation: vec3u) {
   }
   // Dense buckets used candidate * params.tilesPerMaterial + slot; the compact list uses materialOffset + slot.
   let base = materialId * 3u;
-  dispatchArgs[base] = count;
-  dispatchArgs[base + 1u] = 1u;
+  let rows = select(1u, (count + ${VISBUFFER_TILES_PER_ROW - 1}u) / ${VISBUFFER_TILES_PER_ROW}u, count > 65535u);
+  dispatchArgs[base] = select(count, ${VISBUFFER_TILES_PER_ROW}u, rows > 1u);
+  dispatchArgs[base + 1u] = rows;
   dispatchArgs[base + 2u] = 1u;
 }
 `;
@@ -399,6 +406,7 @@ const tileClassifyGlobal = globalThis as typeof globalThis & {
 tileClassifyGlobal.__gosx_scene3d_visbuffer_tile_classify_api = {
   VISBUFFER_TILE_SIZE,
   VISBUFFER_TILE_PIXELS,
+  VISBUFFER_TILES_PER_ROW,
   VISBUFFER_MAX_UNIQUE_MATERIALS_PER_TILE,
   visBufferTileClassifyWGSL,
   visBufferTileDispatchArgsWGSL,

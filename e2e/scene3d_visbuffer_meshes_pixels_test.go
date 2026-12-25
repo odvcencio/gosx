@@ -87,6 +87,34 @@ func TestScene3DVisBufferMeshPixels(t *testing.T) {
 	}
 }
 
+// A large picture has more tiles of one material than a device takes in one row
+// of a dispatch. The mesh must not disappear.
+func TestScene3DVisBufferTilesOfLargePicture(t *testing.T) {
+	no, yes := false, true
+	props := propsMap(t, scene.Props{
+		Width: 2720, Height: 1700, Background: "#000000", AutoRotate: &no, PreferWebGPU: &yes, MSAASamples: 1, MaxDevicePixelRatio: 1,
+		Camera:      scene.PerspectiveCamera{Position: scene.Vector3{Z: 3}, FOV: 60, Near: 0.1, Far: 100},
+		Environment: scene.Environment{AmbientColor: "#ffffff", AmbientIntensity: 0.8},
+		Graph: scene.NewGraph(scene.Mesh{ID: "wall", Geometry: scene.BoxGeometry{Width: 20, Height: 20, Depth: 0.2},
+			Material: scene.StandardMaterial{Color: "#b0b0b0", Roughness: 1}}),
+	})
+	// The canvas and the drawing on it have a cap each.
+	props["maxPixels"], props["postFXMaxPixels"] = -1, scene.PostFXMaxPixelsUnbounded
+	_, environment := lazySceneEnvironment(t, props)
+	environment["visBuffer"] = map[string]any{"enabled": true, "tileClassify": true}
+	got, browser := openWebGPUScene(t, e2eRepoRoot(t), "tiles-large", props, "gosx-visbuffer-tile-classified-selena-materials")
+	var size [2]int
+	browser.eval(t, `window.__wgpuTextureSizes["gosx-visbuffer-vis"] || [0, 0]`, &size)
+	if tiles := ((size[0] + 7) / 8) * ((size[1] + 7) / 8); tiles <= 65535 {
+		t.Fatalf("a picture of %v pixels has only %d tiles", size, tiles)
+	}
+	for _, at := range []image.Point{{4, 4}, {1360, 850}, {2715, 1695}} {
+		if c := pixel8(got, at.X, at.Y); c[1] < 60 {
+			t.Errorf("the pixel at %v is %v; the wall covers the whole picture", at, c)
+		}
+	}
+}
+
 // surfacePixels counts the pixels of got with a channel outside the range that
 // channel takes within one pixel of the same place in want. An antialiased edge
 // of want, which the visibility buffer draws hard, lies inside that range.
