@@ -110,7 +110,8 @@ func openPostParamsPage(t *testing.T, root, backend string, chain []scene.PostEf
 		}
 	}
 	p := &postParamsPage{t: t, browser: browser, backend: backend}
-	p.frames(4)
+	browser.eval(t, `(window.postParamsDrawn=0,true)`, nil)
+	p.drawn("the first complete frame")
 	return p
 }
 
@@ -122,7 +123,8 @@ func (p *postParamsPage) frames(n int) {
 }
 
 // patch sends one SetPostEffectParamsCommand to the mounted scene, through the
-// public dispatchCommands call, and waits for a frame to draw with it.
+// public dispatchCommands call, and lets the page run for one animation frame.
+// The page counts the frames drawn until then, so that drawn can wait for one more.
 func (p *postParamsPage) patch(patches ...scene.PostEffectPatch) {
 	p.t.Helper()
 	command, err := scene.SetPostEffectParamsCommand(patches)
@@ -134,7 +136,15 @@ func (p *postParamsPage) patch(patches ...scene.PostEffectPatch) {
 		p.t.Fatal(err)
 	}
 	var ok bool
-	p.browser.eval(p.t, fmt.Sprintf(`(async()=>{await window.__gosx.scene3d.dispatchCommands(document.querySelector('[data-gosx-scene3d-mounted]'), %s);await new Promise(r=>requestAnimationFrame(r));return true})()`, raw), &ok)
+	p.browser.eval(p.t, fmt.Sprintf(`(async()=>{const mount=document.querySelector('[data-gosx-scene3d-mounted]');await window.__gosx.scene3d.dispatchCommands(mount, %s);window.postParamsDrawn=mount.__gosxScene3DHandle.getFrameStats().completeFrames;await new Promise(r=>requestAnimationFrame(r));return true})()`, raw), &ok)
+}
+
+// drawn waits for a frame drawn after the last patch, or for the first one. A
+// software WebGL2 renderer pauses for up to 0.8 seconds after a slow frame, longer
+// than a few animation frames take.
+func (p *postParamsPage) drawn(what string) {
+	p.t.Helper()
+	p.browser.waitFor(p.t, `(s => s.completeFrames > window.postParamsDrawn && !s.pendingResources)(document.querySelector('[data-gosx-scene3d-mounted]').__gosxScene3DHandle.getFrameStats())`, 20*time.Second, what)
 }
 
 func (p *postParamsPage) attr(name string) string {
@@ -193,6 +203,7 @@ func TestPostEffectParamsMoveTheFocusOnGPU(t *testing.T) {
 			for frame := 1; frame <= 30; frame++ {
 				p.patch(focusPatch(postParamsNearZ + (postParamsFarZ-postParamsNearZ)*float64(frame)/30))
 			}
+			p.drawn("a frame with the patch")
 			endNear, endFar := panelSharpness(p.shot("end"))
 			t.Logf("%s sharpness (mean luma step): start near %.2f far %.2f; end near %.2f far %.2f", backend, startNear, startFar, endNear, endFar)
 			if startNear < margin*startFar {
@@ -224,6 +235,7 @@ func TestPostEffectParamsForAMissingEffectOnGPU(t *testing.T) {
 			p := openPostParamsPage(t, root, backend, []scene.PostEffect{scene.FXAA{}})
 			before := p.shot("miss-before")
 			p.patch(focusPatch(postParamsFarZ))
+			p.drawn("a frame with the patch")
 			after := p.shot("miss-after")
 			if got := p.attr("data-gosx-scene3d-post-effect-patch-misses"); got != "1" {
 				t.Errorf("%s patch misses = %s, want 1", backend, got)
