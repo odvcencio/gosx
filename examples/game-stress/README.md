@@ -5,8 +5,9 @@ a 60 fps frame. It has:
 
 - 22 skinned figures (13 joints, 132 triangles each) with Run and Idle clips,
   posed every frame from a simulation;
-- a crowd of up to 40,000 skinned figures (60 triangles each) in eight stand
-  sections, animated on the GPU from one motion frame;
+- a crowd of up to 40,000 figures in eight stand sections described via
+  `scene.Crowd` (compact manifest; the browser expands seats and animates on
+  the GPU from one `CrowdFrame`);
 - a synthetic, deterministic simulation (package `stress`): 22 agents at a
   fixed 30 Hz with steering, ray casts through package `physics`, a table of 24
   rules per agent, and prediction-style replays of 6 ticks every third frame,

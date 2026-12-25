@@ -77,6 +77,62 @@ func TestPageDeclaresSceneAndEngine(t *testing.T) {
 	}
 }
 
+func TestDefaultCrowdManifestStaysCompact(t *testing.T) {
+	run := ParseRun(url.Values{})
+	if run.Crowd != 40000 {
+		t.Fatalf("default crowd = %d, want 40000", run.Crowd)
+	}
+	page := Page(run, false)
+	const startTag = `<script id="gosx-manifest" type="application/json">`
+	start := strings.Index(page, startTag)
+	if start < 0 {
+		t.Fatal("page missing gosx-manifest script")
+	}
+	rest := page[start+len(startTag):]
+	end := strings.Index(rest, `</script>`)
+	if end < 0 {
+		t.Fatal("unterminated gosx-manifest script")
+	}
+	manifest := rest[:end]
+	const maxManifestBytes = 100 * 1024
+	if len(manifest) >= maxManifestBytes {
+		t.Fatalf("40,000-figure manifest is %d bytes, want < %d bytes", len(manifest), maxManifestBytes)
+	}
+	var doc struct {
+		Engines []struct {
+			Props struct {
+				Scene struct {
+					InstancedGLBMeshes []struct {
+						ID string `json:"id"`
+					} `json:"instancedGLBMeshes"`
+					Environment struct {
+						Crowds []struct {
+							Seats int `json:"seats"`
+						} `json:"crowds"`
+					} `json:"environment"`
+				} `json:"scene"`
+			} `json:"props"`
+		} `json:"engines"`
+	}
+	if err := json.Unmarshal([]byte(manifest), &doc); err != nil {
+		t.Fatalf("decode manifest: %v", err)
+	}
+	seats := 0
+	for _, eng := range doc.Engines {
+		for _, m := range eng.Props.Scene.InstancedGLBMeshes {
+			if strings.HasPrefix(m.ID, stage.CrowdPrefix) {
+				t.Fatalf("manifest still carries per-figure instanced crowd batch %q", m.ID)
+			}
+		}
+		for _, c := range eng.Props.Scene.Environment.Crowds {
+			seats += c.Seats
+		}
+	}
+	if seats != run.Crowd {
+		t.Fatalf("manifest crowd seats = %d, want %d", seats, run.Crowd)
+	}
+}
+
 func TestHandlerServesTheHostCompatibilityScriptAdvertisedByThePage(t *testing.T) {
 	root := t.TempDir()
 	wasmExec := filepath.Join(root, "wasm_exec.js")

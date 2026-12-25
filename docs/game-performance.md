@@ -184,6 +184,20 @@ into the static bundle under `/gosx/geometry/`.
 
 One game's page went from 11.1 MiB to 1.2 MiB of scene this way.
 
+### Keep large crowds out of the page
+
+Describe stadium or arena crowds with `scene.Crowd` stand definitions instead
+of emitting one `MeshInstance` per fan. The browser expands the exact same
+deterministic seats from the stand description and animates every fan on the
+GPU. Moving `examples/game-stress` (40,000 figures in 8 sections) from
+per-figure `InstancedGLBMesh` batches to `scene.Crowd` line stands cut the
+manifest and page sharply:
+
+| Metric (`examples/game-stress`, 40,000 figures, 8 sections) | Before (`InstancedGLBMesh`) | After (`scene.Crowd`) |
+|---|---|---|
+| `gosx-manifest` JSON | 9,207,438 B (8.78 MiB) | 13,131 B (12.82 KiB) |
+| Rendered HTML page | 9,243,710 B (8.82 MiB) | 49,474 B (48.31 KiB) |
+
 ## Run the simulation in a Web Worker
 
 When the simulation and AI do not fit the main thread, move them to a worker

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -264,29 +265,45 @@ func Scene(run Run) scene.Props {
 	}
 	nodes = append(nodes, scene.InstancedGLBMesh{ID: stage.PlayersBatch, Src: "/assets/runner.glb",
 		Material: scene.StandardMaterial{Color: "#ffffff", Roughness: 0.7}, Instances: players})
-	for _, sec := range stage.Crowd(run.Crowd, run.Sections, cfg.HalfX, cfg.HalfZ) {
-		nodes = append(nodes, scene.Mesh{ID: "stand-" + sec.ID, Geometry: scene.BoxGeometry{Width: sec.W, Height: sec.H, Depth: sec.D},
-			Position: scene.Vector3{X: sec.CX, Y: sec.CY, Z: sec.CZ}, Rotation: scene.Euler{X: sec.Tilt, Y: sec.Yaw},
-			Material: scene.StandardMaterial{Color: "#4a4f5c", Roughness: 0.9}})
-		fans := make([]scene.MeshInstance, len(sec.Seats))
-		for i, s := range sec.Seats {
-			clip := stage.ClipSway
-			if s.Cheer {
-				clip = stage.ClipCheer
+	var env scene.Environment
+	if crowd, ok := stage.StandCrowd(run.Crowd, run.Sections, cfg.HalfX, cfg.HalfZ); ok {
+		env.Crowds = []scene.Crowd{crowd}
+		for _, stand := range crowd.Stands {
+			dx, dz := stand.End.X-stand.Start.X, stand.End.Z-stand.Start.Z
+			width := math.Hypot(dx, dz)
+			mx, mz := (stand.Start.X+stand.End.X)/2, (stand.Start.Z+stand.End.Z)/2
+			nx, nz := -dz/width, dx/width
+			if nx*(mx-stand.Facing.X)+nz*(mz-stand.Facing.Z) < 0 {
+				nx, nz = -nx, -nz
 			}
-			fans[i] = scene.MeshInstance{ID: stage.SeatID(i), Position: scene.Vector3{X: s.X, Y: s.Y, Z: s.Z},
-				Rotation: scene.Euler{Y: s.Yaw}, Scale: scene.Vector3{X: 1, Y: 1, Z: 1},
-				Animation: clip, AnimationTime: s.Phase, AnimationLoop: true, Color: stage.Palette[s.Tint]}
+			depth := float64(stand.Rows) * stand.RowDepth
+			height := float64(stand.Rows) * stand.RowRise
+			tilt := math.Atan2(stand.RowRise, stand.RowDepth)
+			yaw := 0.0
+			if math.Abs(nx) > math.Abs(nz) {
+				yaw = math.Pi / 2
+				if nx > 0 {
+					tilt = -tilt
+				}
+			} else if nz > 0 {
+				tilt = -tilt
+			}
+			nodes = append(nodes, scene.Mesh{
+				ID:       stand.ID,
+				Geometry: scene.BoxGeometry{Width: width, Height: 0.4, Depth: math.Hypot(depth, height)},
+				Position: scene.Vector3{X: mx + nx*depth/2, Y: stand.FrontHeight + height/2 - 0.35, Z: mz + nz*depth/2},
+				Rotation: scene.Euler{X: tilt, Y: yaw},
+				Material: scene.StandardMaterial{Color: "#4a4f5c", Roughness: 0.9},
+			})
 		}
-		nodes = append(nodes, scene.InstancedGLBMesh{ID: sec.ID, Src: "/assets/fan.glb",
-			Material: scene.StandardMaterial{Color: "#ffffff", Roughness: 0.8}, Instances: fans})
 	}
 	props := scene.Props{
 		Width: run.Width, Height: run.Height, Responsive: &no, Background: "#0d1420", Controls: "none", AutoRotate: &no,
 		MaxDevicePixelRatio: 1,
 		Camera: scene.PerspectiveCamera{Position: scene.Vector3{X: 0, Y: 46, Z: 92}, Rotation: scene.Euler{X: -0.46},
 			FOV: 48, Near: 0.5, Far: 600},
-		Graph: scene.NewGraph(nodes...),
+		Environment: env,
+		Graph:       scene.NewGraph(nodes...),
 	}
 	if run.Backend == "webgl" {
 		props.ForceWebGL, props.RequireWebGL = &yes, &yes

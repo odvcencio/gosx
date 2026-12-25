@@ -33,3 +33,25 @@ func TestCrowdPlacesEveryFigureOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestStandCrowdMatchesRequestedSeatCountAndIsCompact(t *testing.T) {
+	if _, ok := StandCrowd(0, 8, 50, 30); ok {
+		t.Fatal("StandCrowd(0) unexpectedly returned ok=true")
+	}
+	for _, total := range []int{1, 10, 100, 300, 5000, 40000} {
+		crowd, ok := StandCrowd(total, 8, 50, 30)
+		if !ok {
+			t.Fatalf("StandCrowd(%d) returned ok=false", total)
+		}
+		ir, err := crowd.IR()
+		if err != nil {
+			t.Fatalf("StandCrowd(%d).IR(): %v", total, err)
+		}
+		if ir.Seats != total {
+			t.Fatalf("StandCrowd(%d) IR.Seats = %d, want %d", total, ir.Seats, total)
+		}
+		if total == 40000 && (len(ir.Stands) != 4 || len(ir.Sections) != 8) {
+			t.Fatalf("StandCrowd(40000) stands=%d sections=%d, want 4 and 8", len(ir.Stands), len(ir.Sections))
+		}
+	}
+}
