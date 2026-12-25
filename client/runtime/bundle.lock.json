@@ -443,8 +443,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-foliage.js",
-      "sha256": "689c52daf6e5e4a46691ebf6cb4e02aefbb5cc6d27f24940acb3ed5ee36f144a",
-      "size": 29226,
+      "sha256": "adb730a1dff4587cb9196099964240b68a70ed080712c5e4e47dd62cc03fcf4b",
+      "size": 29230,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1481,7 +1481,7 @@
     "client/runtime/scene3d/floating-origin.ts": "1df711f7a9edc246d02e9879efea8ddfd330fd64dd8d0235422f5a6238682b54",
     "client/runtime/scene3d/foliage-bridge.ts": "217adfeb1533c98bd11cbea37893df55ec893be701b7bdf2ca0445b13245b1c9",
     "client/runtime/scene3d/foliage-entry.ts": "560da6dde29d6adc35f000afa99bac63c034e3bd7404d6370c714e8af35506ad",
-    "client/runtime/scene3d/foliage-wgpu.mts": "5496e0e59176c740c18c9157e82d767dcc5e4ce41b36082fb0bebf37f1759d6f",
+    "client/runtime/scene3d/foliage-wgpu.mts": "804e58bacc75f770f19ae362ec8d8e9b6742fd07c8e5106a55676b07d1a7c5f2",
     "client/runtime/scene3d/frame-owner.ts": "e17c9bfe06b72369f7b08f8dc1c652d77b852f912aeb0e30a267df703981ce99",
     "client/runtime/scene3d/geometry-assets.ts": "757271c6e2ee251c3fb1a248195aff902cd1edcc9bd0fcd18003adecca2232f6",
     "client/runtime/scene3d/gi-wgpu.ts": "27c9f0c265a7ef210ba004071bbffc5fa89a6802704a90c16b4f7feaccec198f",
