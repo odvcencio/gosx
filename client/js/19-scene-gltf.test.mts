@@ -1111,25 +1111,17 @@ test("KHR_materials_transmission and KHR_materials_iridescence map straight thro
   assert.equal(material.iridescence, 0.35);
 });
 
-test("KHR_materials_anisotropy projects rotation onto the signed tangent axis", () => {
+test("KHR_materials_anisotropy keeps its strength at every rotation", () => {
   const { context } = createLoaderContext();
-  // Rotation 0 points along the tangent, so the signed value stays positive.
-  const tangent = extractMaterial(context, {
-    extensions: { KHR_materials_anisotropy: { anisotropyStrength: 0.8, anisotropyRotation: 0 } },
-  });
-  assert.equal(tangent.anisotropy, 0.8);
-
-  // Rotation pi/2 points along the bitangent, so the sign flips.
-  const bitangent = extractMaterial(context, {
-    extensions: { KHR_materials_anisotropy: { anisotropyStrength: 0.8, anisotropyRotation: Math.PI / 2 } },
-  });
-  assert.ok(Math.abs(bitangent.anisotropy + 0.8) < 1e-12, `expected -0.8, got ${bitangent.anisotropy}`);
-
-  // Rotation pi/4 sits between both axes, so the projection reaches zero.
-  const between = extractMaterial(context, {
-    extensions: { KHR_materials_anisotropy: { anisotropyStrength: 0.8, anisotropyRotation: Math.PI / 4 } },
-  });
-  assert.ok(Math.abs(between.anisotropy) < 1e-12, `expected 0, got ${between.anisotropy}`);
+  // The shaders turn the direction by anisotropyRotation. The strength must not
+  // take the rotation too, or a turn of 45 degrees removes the effect.
+  for (const rotation of [0, Math.PI / 4, Math.PI / 2, 3]) {
+    const material = extractMaterial(context, {
+      extensions: { KHR_materials_anisotropy: { anisotropyStrength: 0.8, anisotropyRotation: rotation } },
+    });
+    assert.equal(material.anisotropy, 0.8);
+    assert.equal(material.anisotropyRotation, rotation);
+  }
 });
 
 test("emissiveFactor maps to a colour, not a scalar dropped onto emissive", () => {

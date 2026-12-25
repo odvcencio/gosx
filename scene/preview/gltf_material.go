@@ -247,9 +247,8 @@ func (r *gltfReader) material(index *int) (scene.ObjectIR, gltfUVs) {
 			r.asset.skipped["iridescence strength maps"]++
 		}
 	}
-	// The browser weakens a turned stretch in the same way.
 	a := ext.Anisotropy
-	o.Anisotropy = float64(*unitFactor(a.Strength) * det.Cos(2*a.Rotation))
+	o.Anisotropy = *unitFactor(a.Strength)
 	o.AnisotropyRotation, o.AnisotropyMap = a.Rotation, r.image(a.Texture)
 	o.Dispersion = ext.Dispersion.Dispersion
 	return o, uvs
