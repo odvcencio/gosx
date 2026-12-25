@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.71.0
 
 ### Breaking
 
@@ -91,8 +91,14 @@
   - Glass shows the solid meshes behind it, but no other glass, as in the browser.
 - **Vertex colors of glTF models (`client/runtime/scene3d`):** meshes of a model draw their vertex colors (`COLOR_0`), multiplied with the base color, on WebGL2 and WebGPU. **A model that carries them looks different.**
 - **Colors of model instances (`client/runtime/scene3d`, `scene`):** `MeshInstance.Color` colors every instance of a model in the browser, not only animated opaque crowds.
+- **Camera-following foliage window across floating-origin shifts (`scene`, `client/runtime/scene3d`, #1204):** opt-in `FollowCamera` mode anchors grass blades to world cells without reallocation, offsets wind phase and shifts trample stamps and footprints across floating-origin rebases, centers culling on the camera when enabled, and reuses the terrain storage buffer when heights and grid dimensions match (per-frame uniforms grow from 240 to 272 bytes).
+- **Spectral ocean query parity and live vessel ocean sync (`client/runtime/scene3d`, #1205):** browser `ocean-query.ts` matches Go's spectral `SwellWaves` evaluation (float64 time, clamped `choppiness`/`surf`, shoaling, tangents, velocity, and safe non-function `floor` handling) while keeping fallback `probe()` calls on Gerstner waves; mounted vessels rebuild queries and reload bathymetry charts when `environment.ocean` updates (including mapping changes with the same `src`, `reset()` before `advance()`, and generation-guarded in-flight loads).
+- **Multi-tile streamed terrain (`scene`, `scene/schema`, `client/runtime/scene3d`, #1206):** `Terrain.Tiles`, `TileLoadRadius`, and `TileUnloadRadius` stream terrain tiles with radius hysteresis eviction, symmetric X/Z seam normal blending, `WeakSet` seam-peer tracking, schema validation (`levels >= 1`, duplicate defaulted IDs, and rejecting `Environment.Foliage` combined with tiled terrain), and a dedicated lazy `bootstrap-feature-scene3d-terrain-tiles.js` chunk gated on non-empty `Terrain.Tiles`.
+- **Custom overlay depth bias and LOD hysteresis (`scene`, `scene/schema`, `client/runtime/scene3d`, #1208):** `OverlayBias` (`*OverlayDepthBias`) overrides depth bias on `OverlayBias` meshes, instanced meshes, and ribbons across WebGPU and WebGL2 (preserving distinct Selena pipelines and value-based retained mesh digest comparison); opt-in `LODHysteresis` prevents boundary flicker across LOD groups with independent per-kind state, array/object `lodCenter` support, and preservation through GLB batching and hydration.
 
 ### Fixed
+
+- **3-axis floating-origin environment and LOD center rebasing (`client/runtime/scene3d`, #1207):** `world-host.ts` rebases `lodCenter` arrays and objects without mutating caller records, shifts `terrain` (without double-shifting `layers` via `heightOffset`), `ocean` (linear bounds and `signed-sqrt` `heightOffset`), `volumetricFog`/`volumetrics` (`baseHeight` up to ±1e6 m and light arrays), and authored `waterWakes` emitters on all 3 axes; `terrain.ts` keeps `nodeMin`/`nodeMax` relative to `baseY` and invalidates `shadowID` via `sceneTerrainPlace` when moved; `foliage-wgpu.mts` refreshes terrain uniforms in place without reallocating `terrainBuffer`; `water-wakes-bridge.ts` aligns wake origins even while paused (`delta === 0`).
 
 - **Meshes that spin or float (`scene`, `client/vm`):**
   - A mesh turned by more than 90 degrees around Y spins the way that `Spin` says, not backwards. A mesh that spins or floats inside a turned `Group` does so along the axes of that group, as it already did in a scaled or spinning group.
