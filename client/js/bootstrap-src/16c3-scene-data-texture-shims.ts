@@ -212,7 +212,7 @@ function sceneDielectricF0(ior: any) {
       var knTube = Math.max(0.0001, sceneNumber(mesh.tube, 0.045));
       var knEnvelope = knMajor * 1.5 + knTube;
       var knHeight = knMajor * 0.5 + knTube;
-      return { minX: -knEnvelope, minY: -knHeight, minZ: -knEnvelope, maxX: knEnvelope, maxY: knHeight, maxZ: knEnvelope };
+      return { minX: -knEnvelope, minY: -knEnvelope, minZ: -knHeight, maxX: knEnvelope, maxY: knEnvelope, maxZ: knHeight };
     }
     var size = kind === "cube" && Math.max(0, sceneNumber(mesh.size, 0));
     var w = size || Math.max(0.0001, sceneNumber(mesh.width, 1));

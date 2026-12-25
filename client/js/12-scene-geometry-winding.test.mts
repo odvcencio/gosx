@@ -28,6 +28,7 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+import ts from "../runtime/node_modules/typescript/lib/typescript.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
@@ -371,6 +372,21 @@ test("scenePlaneSurfacePositions keeps its recorded triangle order", () => {
       geometricY < 0,
       `surface triangle ${base / 9} geometric normal y ${geometricY}, want the recorded negative value`,
     );
+  }
+});
+
+// A shadow page leaves out an instance whose box doesn't reach it, so the box must hold every vertex.
+test("the box of an instanced shape holds the shape", () => {
+  const context = loadGeometryModule(true), file = "16c3-scene-data-texture-shims.ts";
+  vm.runInContext("function normalizeInstancedGeometryKind(kind) { return kind; }", context);
+  vm.runInContext(ts.transpileModule(fs.readFileSync(path.join(srcDir, file), "utf8"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context, { filename: file });
+  for (const kind of ["box", "cube", "plane", "sphere", "torus", "torusknot", "cylinder", "cone", "pyramid"]) {
+    const mesh = JSON.stringify({ kind, radius: 2, width: 3, height: 5, depth: 7, tube: 0.4, radiusTop: 1, radiusBottom: 2 });
+    const { positions } = vm.runInContext(`generateInstancedGeometry("${kind}", ${mesh})`, context), box = vm.runInContext(`instancedLocalBounds(${mesh})`, context);
+    ["X", "Y", "Z"].forEach((name, axis) => {
+      const along = Array.from(positions as ArrayLike<number>).filter((_, i) => i % 3 === axis);
+      assert.ok(Math.min(...along) >= box["min" + name] - 1e-5 && Math.max(...along) <= box["max" + name] + 1e-5, `${kind} goes from ${Math.min(...along)} to ${Math.max(...along)} along ${name}, and its box from ${box["min" + name]} to ${box["max" + name]}`);
+    });
   }
 });
 

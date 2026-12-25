@@ -127,6 +127,8 @@
   - What is out of the camera's sight casts its whole shadow into view. Before, the upper part of a tall object could be missing from it.
 - **Shadows of instanced meshes (`client/runtime/scene3d`):**
   - Shadow maps fit instanced meshes. In a scene without ordinary meshes in view, a group far from the origin had no shadows on WebGL2 and coarse ones on WebGPU.
+  - On WebGPU, an `InstanceStreamQuantizedTRS` batch whose instances are all at one height no longer stretches the shadow maps to 65,535 units, which made their shadows far too coarse. An empty one no longer stretches them to the middle of the world. With `Environment.FloatingOrigin`, its shadows and its GPU-driven instances are where the batch is.
+  - Shadow maps hold the top and the bottom of instanced torus knots.
 - **Colors of native scenes without post effects (`render/bundle`, `scene/preview`):**
   - The native renderer tone mapped the background, so `#202830` came out as a light gray-blue. The background now shows as authored, and see-through and additive materials mix with the colors on screen, as in the browser. See-through surfaces look weaker for it: unlit white with `Opacity: 0.5` over black is 128 of 255, where v0.70.0 showed 157. A scene with a post effect, `Environment.ToneMapping` included, keeps its look.
   - Native previews (`gosx scene`, `scene/preview`, the CPU device in `render/gpu/headless`) drew color textures too bright, because they read the sRGB texels as linear light. A real GPU was right already.

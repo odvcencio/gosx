@@ -28,7 +28,7 @@ interface StreamBatch {
   transforms?: Float32Array; colors?: Float32Array; _cachedTransforms?: Float32Array; _cachedInstanceColors?: Float32Array;
   _instanceStreamColorStorage?: ArrayBuffer;
 }
-interface QuantizedBatch extends StreamBatch { transforms: Float32Array; _quantizedTRS?: { mirrored: boolean } | null; _instanceStreamRevision?: number }
+interface QuantizedBatch extends StreamBatch { transforms: Float32Array; _quantizedTRS?: { mirrored: boolean; bounds: Record<string, number> | null } | null; _instanceStreamRevision?: number }
 // An instance of the quantized frame, as the Go fixture prints it.
 interface DecodedInstance { Position: number[]; Rotation: number[]; Scale: number[]; Color: number[] }
 type FixtureFrames = Record<string, Uint8Array<ArrayBuffer>> & { "quantized-trs:decoded"?: DecodedInstance[] };
@@ -592,6 +592,29 @@ test("quantized frames with a bad cell or a non-finite half scale are rejected w
   assert.equal(apply(sceneState, badScale, () => {}, null).applied, false);
   assert.equal(entry._quantizedTRS, undefined);
   assert.equal(apply(sceneState, good, () => {}, null).applied, true);
+});
+
+test("the box of a quantized frame is around its instances", () => {
+  const { apply } = loadInstanceStream({}), good = goFixtureFrames()["quantized-trs"];
+  // On a floor all of them have one height, and Go then writes a step of 1 for it.
+  const flat = good.slice(), view = new DataView(flat.buffer, flat.byteOffset), cell = 24 + 8; // after the header and the id
+  view.setFloat32(cell + 12 + 4, 1, true);
+  for (let i = 0; i < 3; i++) view.setUint16(cell + 24 + i * 20 + 2, 0, true);
+  for (const [frame, height] of [[good, undefined], [flat, 0]] as const) {
+    const entry: QuantizedBatch = { id: "swarm", count: 0, transforms: new Float32Array(0) };
+    assert.equal(apply({ instancedMeshes: [entry] }, frame, () => {}, null).applied, true);
+    const bounds = entry._quantizedTRS!.bounds!;
+    ["X", "Y", "Z"].forEach((name, axis) => {
+      const places = [0, 1, 2].map((i) => entry.transforms[i * 16 + 12 + axis]!);
+      assert.ok(Math.abs(bounds["min" + name]! - Math.min(...places)) < 1e-5 && Math.abs(bounds["max" + name]! - Math.max(...places)) < 1e-5, `${name}: ${places} in ${bounds["min" + name]} to ${bounds["max" + name]}`);
+    });
+    if (height !== undefined) assert.equal(bounds.maxY - bounds.minY, height);
+  }
+  // The last one has gone. The cell of an empty frame is at the middle of the world, however far away the scene is.
+  const none = good.slice(0, cell + 24), head = new DataView(none.buffer, none.byteOffset), entry: QuantizedBatch = { id: "swarm", count: 3, transforms: new Float32Array(48) };
+  head.setUint32(16, 0, true);
+  assert.equal(apply({ instancedMeshes: [entry] }, none, () => {}, null).applied, true);
+  assert.equal(entry._quantizedTRS!.bounds, null);
 });
 
 test("a quantized frame knows whether it holds mirrored instances", () => {

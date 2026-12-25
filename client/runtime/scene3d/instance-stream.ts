@@ -236,9 +236,10 @@
     var words = frame.words;
     // Half-precision infinities and NaNs in a scale field would put a
     // non-finite matrix on the GPU. Reject the whole frame before publishing.
-    var maxBits = 0, mirrored = 0;
+    var maxBits = 0, mirrored = 0, farX = 0, farY = 0, farZ = 0;
     for (var n = 0; n < frame.count; n++) {
-      var b = n * 5, w1 = words[b + 1], w2 = words[b + 2];
+      var b = n * 5, w0 = words[b], w1 = words[b + 1], w2 = words[b + 2];
+      farX = Math.max(farX, w0 & 0xffff); farY = Math.max(farY, w0 >>> 16); farZ = Math.max(farZ, w1 & 0xffff);
       var sx = (w1 >>> 16) & 0x7fff, sy = w2 & 0x7fff, sz = (w2 >>> 16) & 0x7fff;
       if (sx >= 0x7c00 || sy >= 0x7c00 || sz >= 0x7c00) {
         return reportFailure(mount, "non-finite quantized instance scale", frame.batchId);
@@ -261,14 +262,17 @@
     q.step[0] = cell.step[0]; q.step[1] = cell.step[1]; q.step[2] = cell.step[2];
     q.revision = entry._instanceStreamChangeCounter = (entry._instanceStreamChangeCounter || 0) + 1;
     q.expanded = null;
-    // The cell is the exact AABB of the instance origins, and maxScale bounds
-    // every axis scale: enough for shadow bounds without expanding the stream.
+    // The least and the greatest place in the cell, and maxScale bounds every
+    // axis scale: enough for shadow bounds without expanding the stream. The
+    // cell's own size won't do. It is 65,535 units along an axis on which all
+    // instances have the same place, such as the height of a group on a floor.
     q.maxScale = half(maxBits);
     q.mirrored = mirrored === 1;
-    q.bounds = {
+    // No instances have no box, or the shadow maps would reach to the cell.
+    q.bounds = frame.count ? {
       minX: q.origin[0], minY: q.origin[1], minZ: q.origin[2],
-      maxX: q.origin[0] + 65535 * q.step[0], maxY: q.origin[1] + 65535 * q.step[1], maxZ: q.origin[2] + 65535 * q.step[2],
-    };
+      maxX: q.origin[0] + farX * q.step[0], maxY: q.origin[1] + farY * q.step[1], maxZ: q.origin[2] + farZ * q.step[2],
+    } : null;
     entry._quantizedTRS = q;
     entry._cachedTransforms = null;
     entry._cachedInstanceColors = null;
