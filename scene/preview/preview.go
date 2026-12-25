@@ -422,7 +422,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			RadialSegments: object.RadialSegments, TubularSegments: object.TubularSegments,
 			Vertices: vertices, MaterialIndex: materialIndex, InstanceCount: 1,
 			Transforms: objectMatrix(object), CastShadow: object.CastShadow, StaticShadow: object.StaticShadow, ReceiveShadow: object.ReceiveShadow,
-			Overlay: object.Overlay, OverlayOrder: object.OverlayOrder,
+			DepthWrite: object.DepthWrite, Overlay: object.Overlay, OverlayOrder: object.OverlayOrder,
 		})
 	}
 	for _, mesh := range ir.InstancedMeshes {
@@ -460,7 +460,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			Vertices: vertices, MaterialIndex: materialIndex, InstanceCount: count,
 			Transforms: append([]float64(nil), transforms...), Colors: instanceColors(mesh.Colors, count),
 			Attributes: cloneAttributes(mesh.Attributes), CastShadow: mesh.CastShadow, ReceiveShadow: mesh.ReceiveShadow,
-			Overlay: mesh.Overlay, OverlayOrder: mesh.OverlayOrder,
+			DepthWrite: mesh.DepthWrite, Overlay: mesh.Overlay, OverlayOrder: mesh.OverlayOrder,
 		})
 	}
 	for _, points := range ir.Points {

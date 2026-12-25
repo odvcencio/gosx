@@ -509,6 +509,9 @@ type RenderInstancedMesh struct {
 	// the cascades. See scene.Mesh.StaticShadow.
 	StaticShadow  bool `json:"staticShadow,omitempty"`
 	ReceiveShadow bool `json:"receiveShadow,omitempty"`
+	// DepthWrite overrides whether the mesh hides what draws later behind it. By
+	// default an opaque one does and a see-through one does not.
+	DepthWrite *bool `json:"depthWrite,omitempty"`
 	// Overlay is "always" or "bias" for a mesh that draws over the rest of the
 	// scene, by OverlayOrder. See scene.OverlayMode.
 	Overlay      string `json:"overlay,omitempty"`

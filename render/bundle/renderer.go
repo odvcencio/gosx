@@ -809,6 +809,8 @@ func (r *Renderer) Destroy() {
 	r.earlyEdges.destroy()
 	r.destroyWeighted()
 	r.blended.destroy()
+	r.depthless.destroy()
+	r.depthWriting.destroy()
 	for i := range r.overlays {
 		r.overlays[i].destroy()
 	}
@@ -1192,7 +1194,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		mainPass.SetBindGroup(0, r.litBindGrp)
 		for i := range r.meshStates {
 			st := &r.meshStates[i]
-			if !st.solid() || st.skinned {
+			if !st.solid() || st.skinned || turnedOff(st.depthWrite) {
 				continue
 			}
 			r.drawRigidMesh(mainPass, st, b.InstancedMeshes[i].ID, st.mat.bindGroup)
@@ -1202,7 +1204,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		mainPass.SetBindGroup(0, r.skinnedLitBindGrp)
 		for i := range r.meshStates {
 			st := &r.meshStates[i]
-			if !st.solid() || !st.skinned {
+			if !st.solid() || !st.skinned || turnedOff(st.depthWrite) {
 				continue
 			}
 			bones, err := r.meshBones(b.InstancedMeshes[i], r.skinnedLitPipeline, 0)
@@ -1217,6 +1219,10 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	}
 
 	if err := r.drawObjectMeshes(mainPass, b); err != nil {
+		mainPass.End()
+		return err
+	}
+	if err := r.drawDepthless(mainPass, b); err != nil {
 		mainPass.End()
 		return err
 	}

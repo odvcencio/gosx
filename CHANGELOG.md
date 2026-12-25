@@ -56,6 +56,8 @@
   - A mesh with `Selected` glows a little, and with `OutlineColor` or `OutlineWidth` it gets lines on its edges, as in the browser. Before, native previews and posters left both out and reported it.
 - **Overlay meshes in the native renderer (`render/bundle`, `scene/preview`):**
   - `Overlay` and `OverlayOrder` of a `Mesh` or an `InstancedMesh` work in native scenes, previews and posters as in the browser: `always` shows through everything, and `bias` through a surface just in front. Before, such a mesh stayed hidden, and previews reported it. `engine.RenderInstancedMesh` has both fields, and `gpu.DepthStencilState` has `DepthBias` and `DepthBiasSlopeScale`.
+- **`DepthWrite` of meshes in the native renderer (`render/bundle`, `scene/preview`):**
+  - An opaque mesh with `DepthWrite` off no longer hides what draws after it, and a see-through mesh with `DepthWrite` on hides what lies behind it, as in the browser. Before, native scenes reported the field and left it out. `engine.RenderInstancedMesh` has the new field `DepthWrite`, and native scenes now follow the one of `engine.RenderObject`.
 
 ### Fixed
 

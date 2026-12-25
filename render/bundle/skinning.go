@@ -61,7 +61,7 @@ type BonePalette struct {
 
 	bindGroup gpu.BindGroup
 	// variants bind the same buffer for the other skinned pipelines.
-	variants [5]gpu.BindGroup
+	variants [7]gpu.BindGroup
 	motion   *paletteMotion
 }
 
@@ -72,6 +72,8 @@ const (
 	weightedBones
 	overlayAlwaysBones
 	overlayBiasBones
+	depthlessBones
+	depthWritingBones
 )
 
 // paletteMotion holds the matrices of a palette and those of the last frame.

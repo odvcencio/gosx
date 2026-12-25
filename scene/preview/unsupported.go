@@ -61,10 +61,9 @@ var environmentFields = fieldTable{
 const (
 	surfaceDrawn = " Color Texture Opacity Emissive EmissiveMap OcclusionMap OcclusionStrength Roughness RoughnessMap " +
 		"Metalness MetalnessMap ORMMap NormalMap HeightMap ParallaxScale AlphaCutoff Clearcoat Sheen Transmission " +
-		"Iridescence Anisotropy IOR SpecularIntensity SpecularIntensityMap SpecularColor SpecularColorMap RenderPass " +
+		"Iridescence Anisotropy DepthWrite IOR SpecularIntensity SpecularIntensityMap SpecularColor SpecularColorMap RenderPass " +
 		"MaterialKind BlendMode EmissiveColor NormalScale DoubleSided "
-	surfaceIgnored = " DepthWrite " +
-		"SpecularFragmentGLSL SpecularFragmentWGSL ClearcoatRoughness ClearcoatRoughnessMap ClearcoatNormalMap " +
+	surfaceIgnored = " SpecularFragmentGLSL SpecularFragmentWGSL ClearcoatRoughness ClearcoatRoughnessMap ClearcoatNormalMap " +
 		"ClearcoatNormalScale SheenColor SheenRoughness SheenColorMap SheenRoughnessMap TransmissionMap Dispersion " +
 		"Subsurface Thickness ThicknessMap AttenuationDistance AttenuationColor SpecularAA IridescenceIOR " +
 		"IridescenceThicknessMin IridescenceThicknessMax IridescenceThicknessMap AnisotropyRotation AnisotropyMap " +

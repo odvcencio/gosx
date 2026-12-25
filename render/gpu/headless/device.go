@@ -1507,7 +1507,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	}
 	// The blended pipelines run the same shader. Their descriptor holds what
 	// differs: the blend state and the depth write.
-	for _, variant := range [...]string{".blended", ".overlay.always", ".overlay.bias"} {
+	for _, variant := range [...]string{".blended.depth", ".blended", ".depthless", ".overlay.always", ".overlay.bias"} {
 		label = strings.TrimSuffix(label, variant)
 	}
 	label, normalsOnly := strings.CutSuffix(label, ".normals")

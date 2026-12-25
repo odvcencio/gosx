@@ -226,6 +226,14 @@ func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
 		bentOver.ID, bentOver.Overlay = "bent-over-"+mode, mode
 		frame.InstancedMeshes = append(frame.InstancedMeshes, over, bentOver)
 	}
+	for _, mesh := range []engine.RenderInstancedMesh{solid, bentSolid} {
+		mesh.ID, mesh.DepthWrite = mesh.ID+"-depthless", new(false)
+		frame.InstancedMeshes = append(frame.InstancedMeshes, mesh)
+	}
+	for _, mesh := range []engine.RenderInstancedMesh{frame.InstancedMeshes[0], bent} {
+		mesh.ID, mesh.DepthWrite = mesh.ID+"-depth", new(true)
+		frame.InstancedMeshes = append(frame.InstancedMeshes, mesh)
+	}
 	for i := range frame.InstancedMeshes {
 		frame.InstancedMeshes[i].Transforms = slices.Clone(frame.InstancedMeshes[i].Transforms)
 	}
@@ -247,6 +255,7 @@ func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
 	}
 	for _, label := range []string{"bundle.postfx.contacts", "bundle.postfx.sharpen", "bundle.postfx.edges", "bundle.postfx.grain", "bundle.motionBlur.velocity", "bundle.motionBlur.tiles", "bundle.motionBlur.neighbors", "bundle.postfx.motionBlur", "bundle.lit.weighted", "bundle.lit.skinned.weighted", "bundle.weighted.over", "bundle.godRays.trace", "bundle.postfx.godRays", "bundle.smaa.edges", "bundle.smaa.weights", "bundle.postfx.smaa",
 		"bundle.lit.overlay.always", "bundle.lit.overlay.bias", "bundle.lit.skinned.overlay.always", "bundle.lit.skinned.overlay.bias",
+		"bundle.lit.depthless", "bundle.lit.skinned.depthless", "bundle.lit.blended.depth", "bundle.lit.skinned.blended.depth",
 		"bundle.decals", "bundle.decals.multiply", "bundle.sky", "bundle.points", "bundle.sprites", "bundle.wideLine.opaque",
 		"bundle.postfx.temporal", "bundle.postfx.temporalStore", "bundle.postfx.final",
 		"bundle.motion", "bundle.motion.mask", "bundle.motion.skinned", "bundle.motion.skinned.mask",
