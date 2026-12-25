@@ -933,12 +933,3 @@ func MarshalEngineCommands(commands []rootengine.Command) (string, error) {
 	}
 	return string(data), nil
 }
-
-// MarshalEngineRenderBundle serializes a render bundle to JSON.
-func MarshalEngineRenderBundle(bundle rootengine.RenderBundle) (string, error) {
-	data, err := json.Marshal(bundle)
-	if err != nil {
-		return "", err
-	}
-	return string(data), nil
-}

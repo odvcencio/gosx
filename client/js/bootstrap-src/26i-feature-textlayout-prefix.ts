@@ -6,9 +6,8 @@
 // never downloads it.
 //
 // Registration follows the same convention as islands, engines, hubs and
-// controllers: window.__gosx_register_bootstrap_feature(name, factory).
-// bootstrap-lite.js carries no feature host, so the suffix runs the engine
-// straight away in that case.
+// controllers: window.__gosx_register_bootstrap_feature(name, factory). The
+// suffix also starts the engine, because not every loader runs the factory.
 
 (function() {
   "use strict";
